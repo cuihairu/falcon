@@ -258,8 +258,8 @@ apps/
   证据：对比度 6 组合 0 失败 + token 纪律 + 42 面截图（6 主题 × 7 面，md5
   互异）+ 层级/排版/布局/边界态报告 `docs/review/README.md`；坏损当场修 1
   项（悬浮速度窗忽略主题家族，setup_speed_float 补 apply_family，三族浮窗
-  截图由字节相同→互异；回归测试 LateWidgetReadsCurrentFamily 9/9 绿）。
-  视觉类条目 UI-RD-002-C 仍待用户亲验。
+  截图由字节相同→互异；回归测试 LateWidgetReadsCurrentFamily 9/9 绿，全量
+  ctest 2591/2591）。视觉类条目 UI-RD-002-C 仍待用户亲验。
 - [ ] DOC-GIF（P2）：配置开关效果动态图——枚举全部「开启后有效果」的
   开关/配置项，自动流水线生成 off/on 对比 + GIF，落 `docs`「配置效果」
   页（双语）逐开关嵌入，兼作配置效果回归测试。
