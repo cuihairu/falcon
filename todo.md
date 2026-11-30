@@ -313,16 +313,17 @@ apps/
 - [x] LAY-001 [P1] 拆分 `libs/protocols/src/commands/http_commands.cpp`（3640 行）——HTTP 多连接分段、TLS/代理、文件分配与 V2 重试命令混合在单 TU（`libs/protocols/src/commands/http_commands.cpp:61`）（commit `c7c23ae`；V2 引擎后续在统一 V1 时移除）。
 - [x] LAY-002 [P1] 拆分 `apps/daemon/src/rpc/json_rpc_server.cpp`（1979 行 → 967 行）——aria2 方法分发 `dispatch_rpc` 拆到独立 TU，共享内部辅助（序列化/鉴权/分页）落 `json_rpc_server_detail.hpp`（commit `bfbabba`；build-desktop 全量 ctest 3219/3219）。
 - [x] LAY-003 [P1] 拆分 `apps/desktop/src/pages/download_page.cpp`（1666 行）——任务表格/网格视图、筛选、操作菜单与 QSettings 记忆集中（`apps/desktop/src/pages/download_page.cpp:81`、`apps/desktop/src/pages/download_page.cpp:847`）（commit `9b9dbc3`；desktop 8 二进制 113/113）。
-- [x] LAY-004 [P1] 拆分 `apps/desktop/src/main_window.cpp`（1372 行）——窗口装配、侧栏/页面创建、托盘、IPC、设置与 40+ 信号槽共存（`apps/desktop/src/main_window.cpp:187`、`apps/desktop/src/main_window.cpp:935`）（commit `82560f7`；base TU 407 行 + 五拆分 TU（ipc/settings/tray/frameless/service），双 target 构建绿，desktop 8 二进制 113/113）。- [ ] LAY-005 [P1] 拆分 `apps/desktop/src/pages/settings_page.cpp`（1346 行）——设置项 UI 与 engines.json 编辑/校验/持久化混合同页（`apps/desktop/src/pages/settings_page.cpp:791`、`apps/desktop/src/pages/settings_page.cpp:910`）。
-- [ ] LAY-006 [P1] 拆分 `libs/protocols/src/incremental_download.cpp`（1246 行）——增量差分/全量回退/哈希校验与流控同文件（`libs/protocols/src/incremental_download.cpp:1055`）。
-- [ ] LAY-007 [P1] 拆分 `libs/protocols/plugins/http/http_handler.cpp`（1182 行）——HTTP 头探测、分段入口、V1/V2 分流与 curl 适配同文件（`libs/protocols/plugins/http/http_handler.cpp:1`）。
-- [ ] LAY-008 [P1] 拆分 `apps/desktop/src/pages/cloud_page.cpp`（1178 行）——云连接表单、配置持久化与目录浏览 UI 共存（`apps/desktop/src/pages/cloud_page.cpp:24`、`apps/desktop/src/pages/cloud_page.cpp:911`）。
-- [ ] LAY-009 [P1] 拆分 `libs/core/src/task_manager.cpp`（1140 行）——队列/调度/恢复/清理/做种与统计集中在单实现（`libs/core/src/task_manager.cpp:191`）。
-- [ ] LAY-010 [P1] 拆分 `libs/drives/src/cloud_storage_plugin.cpp`（1132 行）——12+ 厂商插件与 HTTP 抓取/解析混居（`libs/drives/src/cloud_storage_plugin.cpp:320`）。
-- [ ] LAY-011 [P1] 拆分 `libs/protocols/src/download_engine_v2.cpp`（1079 行）——命令执行、socket 事件、节流窗口、任务状态与清理同引擎（`libs/protocols/src/download_engine_v2.cpp:458`）。
-- [ ] LAY-012 [P1] 拆分 `apps/cli/src/main.cpp`（1075 行）——参数装配、交互控制、进度显示与 P2SP 公告在单 TU（`apps/cli/src/main.cpp:864`、`apps/cli/src/main.cpp:1047`）。
-- [ ] LAY-013 [P1] 拆分 `libs/protocols/plugins/metalink/metalink_handler.cpp`（1013 行）——Metalink 解析/镜像选择/下载流程同文件（`libs/protocols/plugins/metalink/metalink_handler.cpp:1`）。
-- [ ] LAY-014 [P1] 拆分 `libs/protocols/plugins/bittorrent/dht_node.cpp`（1008 行）——DHT 节点路由/令牌/桶刷新与 UDP 网络态共文件（`libs/protocols/plugins/bittorrent/dht_node.cpp:1`）。
+- [x] LAY-004 [P1] 拆分 `apps/desktop/src/main_window.cpp`（1372 行）——窗口装配、侧栏/页面创建、托盘、IPC、设置与 40+ 信号槽共存（`apps/desktop/src/main_window.cpp:187`、`apps/desktop/src/main_window.cpp:935`）（commit `82560f7`；base TU 407 行 + 五拆分 TU（ipc/settings/tray/frameless/service），双 target 构建绿，desktop 8 二进制 113/113）。
+- [x] LAY-005 [P1] 拆分 `apps/desktop/src/pages/settings_page.cpp`（原 1346 行）——设置项 UI 与 engines.json 编辑/校验/持久化分 TU：主 TU 237 行 + fields 352 + search_engines 232 + sections 602（commit `ae51b29`；2026-12-01 全量重建绿 + ctest 2582/2582）。
+- [x] LAY-006 [P1] 拆分 `libs/protocols/src/incremental_download.cpp`（原 1246 行）——差分对比面（compare/parseHashList/downloadRange 等 + RollingChecksum，714 行）与哈希生成/rsync 面（applyPatch/planRsync/compareRsync 等，`incremental_download_core.cpp` 631 行）分 TU（commit `f9eeacc`；2026-12-01 全量重建绿 + ctest 2582/2582）。
+- [x] LAY-007 [P1] 拆分 `libs/protocols/plugins/http/http_handler.cpp`（原 1182 行）——V2 分流随引擎统一移除，现 659 行单 V1 数据面（commit `f9eeacc`；2026-12-01 全量重建绿 + ctest 2582/2582）。
+- [x] LAY-008 [P1] 拆分 `apps/desktop/src/pages/cloud_page.cpp`（原 1178 行）——主 TU 787 行 + `cloud_page_aux.cpp` 430 行（已入 desktop target）（commit `f9eeacc`；2026-12-01 全量重建绿 + ctest 2582/2582）。
+- [x] LAY-009 [P1] 拆分 `libs/core/src/task_manager.cpp`（原 1140 行）——现 150 行外观 + `task_manager_impl.hpp`/`task_manager_persist_helpers.hpp` 分层，持久化独立 `download_task.cpp`（commit `f9eeacc`；2026-12-01 全量重建绿 + ctest 2582/2582，out-of-line ctor/dtor 补丁 `dec389c`）。
+- [x] LAY-010 [P1] 拆分 `libs/drives/src/cloud_storage_plugin.cpp`（原 1132 行）——12+ 厂商实现迁 `plugins/drives/cloud_storage/` 独立 MODULE 插件，src 仅剩 Manager 288 行（commit `f9eeacc`；2026-12-01 全量重建绿 + ctest 2582/2582）。
+- [x] LAY-011 [P1] `libs/protocols/src/download_engine_v2.cpp`（原 1079 行）不再适用——引擎统一 V1，V2 整体删除（commit `f9eeacc` merge「keep V1-only engine」；2026-12-01 ctest 2582/2582）。
+- [x] LAY-012 [P1] 拆分 `apps/cli/src/main.cpp`（原 1075 行）——摘要统计与 P2SP 单发公告拆 `cli_summary.{cpp,hpp}`（main 811 行；拆出 TU 早期入库，导出补丁 `fa1f712`；2026-12-01 全量重建绿 + ctest 2582/2582）。
+- [x] LAY-013 [P1] 拆分 `libs/protocols/plugins/metalink/metalink_handler.cpp`（原 1013 行）——现 661 行 + `metalink_handler.hpp`/`metalink_xml_error.hpp` 独立头（commit `f9eeacc`；2026-12-01 全量重建绿 + ctest 2582/2582）。
+- [x] LAY-014 [P1] 拆分 `libs/protocols/plugins/bittorrent/dht_node.cpp`（原 1008 行）——现 539 行 + `dht_node.hpp`/`dht_node_client.cpp`（client 侧独立 TU；去重补丁 `3f8a749`）（commit `f9eeacc`；2026-12-01 全量重建绿 + ctest 2582/2582）。
 
 ### 目录/分类不合理处
 
