@@ -100,7 +100,7 @@ apps/
 
 ### 第四阶段：接口收口
 
-- [x] 收口 `core` 公共 API：头文件不再出现 S3/OSS/COS/Kodo/Upyun/
+- [x] 收口 `core` 公共 API：头文件不再出现 S3/OSS/COS/Kodo/Upyun/（拆分首落随 2026-09-19 根导入 a291b01 快照带入，本仓无单独提交；布局迁移 f9eeacc，core 公共头无云存储概念，2026-12-01）
   CloudStorage/ResourceBrowser。
 - [x] 收口配置管理：通用配置设施留 core/应用层；对象存储配置进
   storage；网盘账号与 token 配置进 drives。
@@ -183,7 +183,7 @@ apps/
 
 ### 功能对齐与可选增强
 
-- [x] aria2 功能对齐 10 项全部落地：断点续传/多连接/限速/超时语义
+- [x] aria2 功能对齐 10 项全部落地：断点续传/多连接/限速/超时语义（0856493+2ee5c8e+53cd6ed+3d7dfad+553ac2f+cf5822d+3375372 逐项，2026-09-19~21；多连接/限速/覆盖保护/文件哈希随根导入 a291b01 快照带入，本仓无单独提交，2026-12-01）
   （停滞看门狗）/条件下载/自动改名/覆盖保护/客户端 TLS 证书/文件
   分配/文件哈希/做种份额。
   - 证据：2026-09-13 至 2026-09-30 逐项 commit（见 changelog/ 变更
@@ -218,7 +218,7 @@ apps/
 
 ### P2SP 共享网络
 
-- [x] 阶段 1+2 收口：falcon-swarmd 目录服务 + 节点侧 SwarmClient +
+- [x] 阶段 1+2 收口：falcon-swarmd 目录服务 + 节点侧 SwarmClient +（commit 1b0a13f+b7e5ebb+f5cfb90+3257029（阶段 1）+ e3bb66a+102d4e1+ca09aa3（阶段 2），2026-12-01）
   daemon 公告/查询/RPC + 入站 `GET /by-sha256/<hex>` 数据服务 + swarm
   源注入 V2 镜像池 + NAT 过滤。
   - 证据：2026-09-25 至 2026-10-10（见 changelog/ 归档）；e2e 4/4
@@ -231,7 +231,7 @@ apps/
 
 ### 桌面端
 
-- [x] 桌面应用（Qt6）：Fluent 设计、亮暗主题、无边框窗口、表格/网格
+- [x] 桌面应用（Qt6）：Fluent 设计、亮暗主题、无边框窗口、表格/网格（桌面应用随 2026-09-19 根导入 a291b01 快照首落，本仓无单独提交；后续 ebe5eb5（2026-09-21 视觉/交互六类修复）等批演进，2026-12-01）
   任务视图、云存储浏览、资源搜索、双后端（进程内引擎 / daemon RPC +
   WebSocket 事件刷新）、做种状态列、任务拖拽排序、warm console 重
   设计、IPC 只读端点 + 浏览器扩展 0.2.0。
@@ -242,16 +242,16 @@ apps/
 
 ### 质量与发布
 
-- [x] 测试覆盖率基线收口：行覆盖 68.1% → 96.3%+，全量 ctest 2500+
+- [x] 测试覆盖率基线收口：行覆盖 68.1% → 96.3%+，全量 ctest 2500+（Y/Z 批随 2026-09-19~20 根导入 a291b01 快照带入，行覆盖 96.3%+、ctest 2500/2500 绿，本仓无单独提交；后续 553936c/68d6b77 推高至 97.55%，2026-12-01）
   过零失败。
   - 证据：2026-09-13 至 2026-09-28 批次 A1-A11/Z2 等（见 changelog/
     归档的变更记录）；build-cov 全量 ctest 2500/2500。
-- [x] 故障注入框架：`injection.hpp`（编译期零成本）+ 37 个注入点 +
+- [x] 故障注入框架：`injection.hpp`（编译期零成本）+ 37 个注入点 +（框架+37 注入点+15 处泄漏式接线修复随 2026-09-19 根导入 a291b01 快照首落，本仓无单独提交；后续消费 8d5e366/42e0ba6/553936c/ae1f2a8，2026-12-01）
   泄漏式注入接线修复 15 处。
-- [x] Windows 桌面 Qt 插件搜索修复（qt.conf + CI 产物整目录打包）+ 资源
+- [x] Windows 桌面 Qt 插件搜索修复（qt.conf + CI 产物整目录打包）+ 资源（qt.conf 插件搜索+qt_add_resources 修复+整目录打包随 2026-09-19 根导入 a291b01 快照首落，本仓无单独提交；离屏截图沙盒 ebe5eb5，2026-12-01）
   链路致命缺陷修复（`qt_add_resources` 无效调用，资源从未编入二进制）
   + 离屏 UI 截图沙盒。
-- [x] daemon MCP server 阶段 1+2：`POST /mcp` 10+3 工具 + stdio 薄壳
+- [x] daemon MCP server 阶段 1+2：`POST /mcp` 10+3 工具 + stdio 薄壳（commit d898fe0（阶段 1）+72dfc63+c9e40b0+abee4fa（阶段 2 增量 1-3，SSE 收口），2026-12-01）
   `falcon-mcp` + `GET /mcp` SSE 进度订阅。
 - [ ] UI-AUDIT（P2）：原生桌面界面按 impeccable 流程补审（层级/排版/
   对比度 a11y/布局/边界态），报告+截图入 `docs/review/`，坏损当场修。
@@ -335,8 +335,8 @@ apps/
 ## Codex 深审发现（2026-11-13，luna profile 近5 commit 审核，0C/1M/2m，待修）
 
 - [x] 将 active family 贯穿 QPalette、图标与速度悬浮窗——消除 Cold/Graphite 切换后的混合主题。（已落地：a933575 set_family API、4f0fef5 家族 token 系统+12 枚 checkbox 家族图标、8c0c218 悬浮窗 apply_family 接线；ThemeManagerTest.PaletteFollowsFamily/StylesheetFollowsFamily/FloatWidgetFollowsFamily 以「他家族 token 不得泄漏」断言钉死无混合主题，2026-12-01）
-- [x] 为 `ThemeManager::set_family()` 增加回归测试——断言 QSS、Palette、图标 token 与悬浮窗随家族一致变化，并覆盖缓存失效。（falcon_desktop_theme_tests 8 例全绿：QSS/checkbox 家族变体逐家族命中且不串、切回原家族缓存必须作废、family_changed 恰发一次+同值幂等+与 theme_changed 正交、qApp palette Window/Highlight/Text 等于家族 token、悬浮窗按生产接线跟随；offscreen+xvfb 双口径，全量 ctest 2590/2590，2026-12-01）
-- [ ] 恢复 `pnpm/action-setup@v6.1.1`（`.github/workflows/docs-check.yml:31`、`.github/workflows/docs-deploy.yml:29`）——撤销依赖补丁回退。
+- [x] 为 `ThemeManager::set_family()` 增加回归测试——断言 QSS、Palette、图标 token 与悬浮窗随家族一致变化，并覆盖缓存失效。（falcon_desktop_theme_tests 8 例全绿：QSS/checkbox 家族变体逐家族命中且不串、切回原家族缓存必须作废、family_changed 恰发一次+同值幂等+与 theme_changed 正交、qApp palette Window/Highlight/Text 等于家族 token、悬浮窗按生产接线跟随；offscreen+xvfb 双口径，全量 ctest 2590/2590，commit 9952397，2026-12-01）
+- [x] 恢复 `pnpm/action-setup@v6.1.1`（`.github/workflows/docs-check.yml:31`、`.github/workflows/docs-deploy.yml:29`）——撤销依赖补丁回退。（3383944 两文件 @v6.1.0→@v6.1.1，commit 3383944，2026-12-01）
 - [x] 修正 UI-RD-001 的功能面数量记录——`fc124bf --name-only` 实测 84 PNG（warm/cold/graphite 各 28 = 14 功能面 × 亮暗），UI-RD-001 条目「13 视图面」已改「14 功能面」（旧 `todo.md:215` 行号引用随清单增长失效，一并去除）。
 - [ ] 补齐或重新约定 `todo.md` 已勾选项证据（`todo.md:3`）——使“commit 哈希 + 测试计数”的完成标准可就地验证。
 - [x] OWRT-001 [P1] OpenWrt .ipk 包装 + LuCI 传输面板（2026-11-14 用户令）：①可行性侦察=核心风险 vcpkg 依赖 musl 编译（逐端口核实，跑不通缩小包面 daemon+cli 先行，swarmd 不硬凑）②packaging/openwrt 三分包（falcon/luci-app-falcon/app-meta-falcon 照 meshlet 先例，procd init UCI→daemon.json 渲染/conffiles/幂等）③LuCI 传输面板四卡（服务状态/活动传输 tellActive/全局统计/最近日志）+操作面（addUri 加任务/暂停/继续/删除——daemon aria2 兼容 JSON-RPC 直接当数据源，零引擎改动）④真机 192.168.5.11 验收（装/升/conffile/四卡/真实小文件下载任务走通）⑤nightly musl 双架构出包（aarch64 vcpkg 卡住则 x86_64 先行如实标注）+app-meta（iStore 后续）。验收：musl 编译结论+真机 opkg 全链路+LuCI 加下载任务走通+结构检查（data.tar.gz 整树归档——meshlet opkg 父目录 bug 教训）。
@@ -344,7 +344,7 @@ apps/
   - ② 进展（2026-11-18）：**全静态 musl 构建打通 + 三分包结构检查过**。alpine:3.22 容器 `-static` 全静态链接成功（falcon-cli 9546296 B / falcon-daemon 11745528 B，`file` 报 statically linked、`ldd` 拒读 not a dynamic executable、expat xmlparse.c 调试串嵌入二进制=静态 expat 直证）；冒烟 = `falcon-cli --version` → v0.2.0 + daemon `aria2.getVersion` JSON-RPC 有效应答。静态配方五要素：命令行缓存种子强解析静态库（CMAKE_FIND_LIBRARY_SUFFIXES 在 project() 内被平台初始化覆写，种子是唯一权威）+ 链接尾 `-l` 短形式（musl `-static` 固定 libc 搜索列表，c-ares 需精确名 `-l:libcares.a`）+ `CMAKE_PROJECT_INCLUDE` 预建 `expat::expat` UNKNOWN IMPORTED 指向 libexpat.a（根因：alpine expat-dev 的 CMake config 包只导出 SHARED target，libmetalink 的 `if(NOT TARGET expat::expat)` 守卫跳过 FindEXPAT 模块路径，-DEXPAT_LIBRARY 种子永不被消费 → 带 soname 的 .so 进链接行即 "attempted static link of dynamic object"）+ `PKG_CONFIG_STATIC=1`（libssh2 经 PkgConfig::LIBSSH2 转 .a，SFTP ON）+ `-static` 经 `CMAKE_EXE_LINKER_FLAGS_INIT`。`packaging/openwrt/build-ipk.sh` 产出三分包：falcon_0.2.0-1_x86_64（9.2MB，conffiles=/etc/config/falcon+/etc/init.d/falcon，postinst 幂等+条件重启）/ luci-app-falcon_0.2.0-1_all（依赖 falcon+curl）/ app-meta-falcon_0.2.0-1_all（依赖 luci-app-falcon）；结构检查三 ipk 外层 = debian-binary+control.tar.gz+data.tar.gz，data.tar.gz 整树目录项齐全（meshlet opkg 父目录 bug 教训），procd init UCI→/var/etc/falcon-daemon.json 渲染逻辑在位。
   - ③⑤ 交付与 CI 验收（2026-11-18 收口）：LuCI 三文件（controller 270 行/cbi 86 行/status.htm 212 行，commit 264edb0）——四卡数据源全部走 daemon aria2 兼容 JSON-RPC（getGlobalStat/tellActive/tellWaiting/日志 logread 经 shell），操作面 addUri/pause/unpause/remove；lua5.1 -p 双文件语法过。nightly run 44289801554 全 7 job 绿，release 12 资产含三 ipk（x86_64 + aarch64 qemu 仿真构建全绿）+ SHA256SUMS；本机 `sha256sum -c` 四 ipk 全 OK（含 aarch64）。**真机验收曝光两缺陷随 3a92913 修复**：① procd init 缺 `config_load falcon`（config_get 读空缓存恒返默认 enabled=0 → 服务恒 "active with no instances"；对照 custos/herald/persona/aria2 四在役 init 全有 config_load）；② ipk tar 未归零属主（CI runner uid 1001 骑进归档，真机呈现为不存在 uid；六处 tar 补 `--owner=0 --group=0`）。
   - ④ 真机验收（2026-11-18，iStoreOS 24.10.8 x86_64 @ 192.168.5.11）：三分包 opkg install 顺序 falcon→luci→meta 干净；文件布局全在位（conffile/init/双 bin/LuCI 三文件/meta 两文件）；服务修复后 running（procd 托管）+ 渲染 /var/etc/falcon-daemon.json 正确 + RPC aria2.getVersion 应答；**真实小文件下载走通**——工作机 python http.server 供源，LuCI addUri → gid 0000000000000001 → /tmp/falcon-dl/sample-128k.bin 131072B 落盘，sha256 与源逐字节一致，tellStatus complete；LuCI 索引实证（清 /tmp/luci-indexcache* → curl 触发 dispatcher 重建 → 缓存含 falcon）+ 四卡数据源方法面全应答；升级链 = 重建 ipk（root:root 归属 + config_load 修复，二进制与 CI 字节一致 sha256 三方对拍）force-reinstall → opkg 报 "Not deleting modified conffile /etc/config/falcon" → UCI 修改（download_dir/enabled）存活 → restart running；装后文件属主 root:root（init 1001 残留为旧包一次性痕迹，已 chown 收口）。
-- [x] EXT-FIX-002 [P1] 浏览器扩展下载接管误伤修复（2026-11-14 用户报「有些 url 没有下载的东西也弹下载界面」）：根因=interceptExtensions 默认空数组+文案「留空=全部接管」→默认接管浏览器一切下载。修复：①默认改安全白名单（zip/exe/mp4/pdf 等真实下载类型，支持 * 通配恢复全接管）②接管前大小下限（默认 1MB 可配）③嗅探降噪（content-type 为 text/html/json 时不按 URL 扩展名判媒体）④options 双语文案更新+升级兼容（interceptTouched 标记区分默认/用户清单）。验收：五项手测清单逐条实测落证据。
+- [x] EXT-FIX-002 [P1] 浏览器扩展下载接管误伤修复（2026-11-14 用户报「有些 url 没有下载的东西也弹下载界面」）：根因=interceptExtensions 默认空数组+文案「留空=全部接管」→默认接管浏览器一切下载。修复：①默认改安全白名单（zip/exe/mp4/pdf 等真实下载类型，支持 * 通配恢复全接管）②接管前大小下限（默认 1MB 可配）③嗅探降噪（content-type 为 text/html/json 时不按 URL 扩展名判媒体）④options 双语文案更新+升级兼容（interceptTouched 标记区分默认/用户清单）。验收：五项手测清单逐条实测落证据。（commit e8b0566，默认安全白名单+大小下限+嗅探降噪落地，2026-12-01）
   - [x] ① 默认状态下载 zip → 接管：`shouldIntercept({url:'https://x/a.zip',fileSize:5MB}, defaults)==true`（含恰好 1MB 的 pdf 边界）
   - [x] ② 默认状态下载小图片 → 不接管：双重拦截——扩展名 png 不在白名单 `shouldIntercept==false`，且 `meetsSizeFloor(2048, 1048576)==false`；`.html`/大 `.txt` 同样 false
   - [x] ③ 配置 `*` → 全接管：`shouldIntercept({url:'https://x/i.png',fileSize:50MB}, {...defaults,interceptExtensions:['*']}==true`（旧行为可恢复）；`[' .PNG ','*']` 空白/点前缀/大写归一化后仍命中
