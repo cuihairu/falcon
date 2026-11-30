@@ -18,6 +18,8 @@
 #include <QHBoxLayout>
 #include <QSizePolicy>
 #include <QFont>
+#include <QEvent>
+#include <QPointer>
 
 namespace falcon::desktop::proto {
 namespace {
@@ -114,6 +116,50 @@ QWidget* stat_card(const QString& value, const QString& caption, QWidget* parent
     return card;
 }
 
+namespace {
+
+/**
+ * @brief 依内部 layout 实高给 QPushButton 兜 minimumHeight。
+ *
+ * QPushButton::sizeHint()/minimumSizeHint() 走样式(CT_PushButton)，
+ * 只按按钮自身文本(空)估高，完全不看挂在按钮上的内部 layout；而
+ * QSS 的字号在 polish(展示)时才落到子件 label 上——构造期取到的
+ * layout 期望高是按未 polish 字体算的偏小值。三处事件(Show/
+ * LayoutRequest/StyleChange)覆盖：首次展示、子件 sizeHint 失效
+ * (字号落地)、主题切换重刷 QSS。
+ */
+class CardButtonContentSizer : public QObject
+{
+public:
+    explicit CardButtonContentSizer(QPushButton* button)
+        : QObject(button), m_button(button)
+    {
+        button->installEventFilter(this);
+    }
+
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        if (watched == m_button
+            && (event->type() == QEvent::Show
+                || event->type() == QEvent::LayoutRequest
+                || event->type() == QEvent::StyleChange)) {
+            const QLayout* layout = m_button->layout();
+            if (layout) {
+                const int needed = layout->sizeHint().height();
+                if (needed > m_button->minimumHeight()) {
+                    m_button->setMinimumHeight(needed);
+                }
+            }
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    QPointer<QPushButton> m_button;
+};
+
+} // namespace
+
 QWidget* action_card(const QString& glyph, const QString& title,
                      const QString& subtitle, QWidget* parent,
                      QObject* receiver, const char* member)
@@ -121,7 +167,7 @@ QWidget* action_card(const QString& glyph, const QString& title,
     auto* button = new QPushButton(parent);
     button->setObjectName("navTab");
     button->setCursor(Qt::PointingHandCursor);
-    button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
 
     auto* layout = new QHBoxLayout(button);
     layout->setContentsMargins(14, 12, 14, 12);
@@ -147,8 +193,10 @@ QWidget* action_card(const QString& glyph, const QString& title,
     text->addWidget(sub_label);
     layout->addLayout(text);
 
+    new CardButtonContentSizer(button);
+
     if (receiver && member) {
-        QObject::connect(button, &QPushButton::clicked, receiver, member);
+        QObject::connect(button, SIGNAL(clicked()), receiver, member);
     }
     return button;
 }

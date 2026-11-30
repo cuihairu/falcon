@@ -17,9 +17,9 @@
 
 #include <QString>
 
-class QVBoxLayout;
-class QLabel;
-class QPushButton;
+#include <QLabel>
+#include <QPushButton>
+#include <QVBoxLayout>
 
 namespace falcon::desktop::proto {
 

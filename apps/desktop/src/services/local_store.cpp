@@ -53,7 +53,7 @@ QString make_id(const QString& prefix)
 LocalStore::LocalStore()
 {
     const QString base = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
-    file_path_ = QDir(base).filePath(QStringLiteral(kFileName));
+    file_path_ = QDir(base).filePath(QString::fromUtf8(kFileName));
     load();
 }
 

@@ -37,10 +37,10 @@ QWidget* profile_stats(QWidget* parent)
     const LocalStore& store = LocalStore::instance();
     struct Item { QString value; QString caption; };
     const QVector<Item> items = {
-        { QString::number(store.paired_devices().size()), tr("绑定设备") },
-        { QString::number(store.friends().size()), tr("好友") },
-        { QString::number(store.share_groups().size()), tr("分享组") },
-        { QString::number(store.share_records().size()), tr("分享记录") },
+        { QString::number(store.paired_devices().size()), QObject::tr("绑定设备") },
+        { QString::number(store.friends().size()), QObject::tr("好友") },
+        { QString::number(store.share_groups().size()), QObject::tr("分享组") },
+        { QString::number(store.share_records().size()), QObject::tr("分享记录") },
     };
     for (const Item& item : items) {
         layout->addWidget(stat_card(item.value, item.caption, bar), 1);
@@ -86,7 +86,7 @@ QWidget* link_row(const QString& title, const QString& desc,
     auto* row = new QWidget(parent);
     auto* button = new QPushButton(button_text, row);
     button->setObjectName("toolButton");
-    QObject::connect(button, &QPushButton::clicked, receiver, member);
+    QObject::connect(button, SIGNAL(clicked()), receiver, member);
     return setting_row(title, desc, button, parent);
 }
 
@@ -98,7 +98,7 @@ QWidget* action_person_row(const QString& glyph, const QString& name, const QStr
     auto* button = new QPushButton(action_text, parent);
     button->setObjectName("toolButton");
     button->setProperty(kIdProperty, id);
-    QObject::connect(button, &QPushButton::clicked, receiver, member);
+    QObject::connect(button, SIGNAL(clicked()), receiver, member);
     return person_row(glyph, name, desc, button, parent);
 }
 

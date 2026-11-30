@@ -9,6 +9,11 @@
 #pragma once
 
 #include <QDialog>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QTimer>
+#include <QWidget>
 
 #include <rpc/aria2_snapshots.hpp>
 
@@ -46,10 +51,10 @@ private:
 
     void update_qr();
 
-    class QLabel* qr_label_;
-    class QLabel* code_label_;
-    class QLabel* countdown_label_;
-    class QTimer* timer_;
+    QLabel* qr_label_;
+    QLabel* code_label_;
+    QLabel* countdown_label_;
+    QTimer* timer_;
     int remaining_seconds_ = 120;
     QString code_;
 };
@@ -72,12 +77,12 @@ private slots:
     void paste_from_clipboard();
 
 private:
-    class QWidget* scan_pane_;
-    class QWidget* manual_pane_;
-    class QLineEdit* code_edit_;
-    class QLineEdit* scan_code_edit_;
-    class QPushButton* scan_tab_;
-    class QPushButton* manual_tab_;
+    QWidget* scan_pane_;
+    QWidget* manual_pane_;
+    QLineEdit* code_edit_;
+    QLineEdit* scan_code_edit_;
+    QPushButton* scan_tab_;
+    QPushButton* manual_tab_;
 };
 
 /** 添加 NAS 节点表单数据 */
@@ -107,12 +112,12 @@ private slots:
     void emit_save();
 
 private:
-    class QLineEdit* name_edit_ = nullptr;
-    class QLineEdit* protocol_edit_ = nullptr;
-    class QLineEdit* endpoint_edit_ = nullptr;
-    class QLineEdit* access_key_edit_ = nullptr;
-    class QLineEdit* secret_key_edit_ = nullptr;
-    class QLineEdit* region_edit_ = nullptr;
+    QLineEdit* name_edit_ = nullptr;
+    QLineEdit* protocol_edit_ = nullptr;
+    QLineEdit* endpoint_edit_ = nullptr;
+    QLineEdit* access_key_edit_ = nullptr;
+    QLineEdit* secret_key_edit_ = nullptr;
+    QLineEdit* region_edit_ = nullptr;
 
     NodeDraft draft() const;
 };
@@ -132,9 +137,9 @@ private slots:
     void emit_login();
 
 private:
-    class QLineEdit* phone_edit_ = nullptr;
-    class QLineEdit* code_edit_ = nullptr;
-    class QLabel* code_hint_ = nullptr;
+    QLineEdit* phone_edit_ = nullptr;
+    QLineEdit* code_edit_ = nullptr;
+    QLabel* code_hint_ = nullptr;
 };
 
 /** 编辑资料（屏22）：昵称本地持久化 */
@@ -148,7 +153,7 @@ private slots:
     void emit_save();
 
 private:
-    class QLineEdit* nickname_edit_ = nullptr;
+    QLineEdit* nickname_edit_ = nullptr;
 };
 
 } // namespace falcon::desktop::proto

@@ -8,7 +8,7 @@
 
 #pragma once
 
-#include "proto_page.hpp"
+#include "widgets/proto_page.hpp"
 
 namespace falcon::desktop::proto {
 

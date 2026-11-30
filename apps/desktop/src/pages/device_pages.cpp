@@ -65,7 +65,7 @@ QWidget* removable_node_card(const QString& glyph, const QString& name,
     auto* remove = new QPushButton(QObject::tr("移除"), host);
     remove->setObjectName("toolButton");
     remove->setProperty(kIdProperty, id);
-    QObject::connect(remove, &QPushButton::clicked, receiver, member);
+    QObject::connect(remove, SIGNAL(clicked()), receiver, member);
     layout->addWidget(remove, 0, Qt::AlignRight);
     return host;
 }

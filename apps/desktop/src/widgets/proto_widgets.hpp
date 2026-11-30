@@ -19,10 +19,10 @@
 #include <QString>
 #include <QStringList>
 
-class QLabel;
-class QPushButton;
-class QTableWidget;
-class QVBoxLayout;
+#include <QLabel>
+#include <QPushButton>
+#include <QTableWidget>
+#include <QVBoxLayout>
 
 namespace falcon::desktop::proto {
 

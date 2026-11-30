@@ -11,7 +11,7 @@
 
 #pragma once
 
-#include "proto_page.hpp"
+#include "widgets/proto_page.hpp"
 
 #include <QStringList>
 #include <QVector>

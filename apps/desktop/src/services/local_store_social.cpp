@@ -37,12 +37,12 @@ QJsonArray string_list_to_json(const QStringList& list)
 
 QString json_string(const QJsonObject& obj, const char* key)
 {
-    return obj.value(QStringLiteral(key)).toString();
+    return obj.value(QString::fromUtf8(key)).toString();
 }
 
 qint64 json_epoch(const QJsonObject& obj, const char* key)
 {
-    return static_cast<qint64>(obj.value(QStringLiteral(key)).toDouble());
+    return static_cast<qint64>(obj.value(QString::fromUtf8(key)).toDouble());
 }
 
 } // namespace
