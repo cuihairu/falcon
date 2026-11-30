@@ -50,6 +50,8 @@
 #include <unistd.h>
 #endif
 
+#include "websocket_rpc_client_test_common.hpp"
+
 namespace {
 /// 本文件回环基建含「写已断连 socket」剧本（客户端失败收口主动 abort
 /// 连接、服务器按剧本 drop 短 body/超限请求、超时清理关 fd 后仍有在途
@@ -119,6 +121,8 @@ public:
     bool supports_resume() const override { return false; }
 };
 
+} // namespace
+
 class WsRpcClientTest : public ::testing::Test {
 protected:
     void SetUp() override {
@@ -177,6 +181,9 @@ protected:
     JsonRpcServerConfig cfg_;
     std::unique_ptr<JsonRpcServer> server_;
 };
+
+namespace {
+
 
 
 TEST_F(WsRpcClientTest, SetUrlParsesIpv6Literal) {
@@ -336,4 +343,4 @@ TEST(WsRpcClientEdge, CallFailsWhenSendFrameInjected) {
 
 #endif  // FALCON_FAILURE_INJECTION
 
-} // namespace} // namespace
+} // namespace

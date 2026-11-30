@@ -9,6 +9,7 @@
 
 #include "rpc/json_rpc_server.hpp"
 #include "rpc/mcp_server.hpp"
+#include "mcp_server_test_common.hpp"
 
 #include <csignal>
 #include <gtest/gtest.h>
@@ -903,49 +904,3 @@ TEST(McpServerHttpTest, AddOptionWhitelistAndConflictsSurfaceAsIsError) {
     EXPECT_EQ(json::parse(shape->body).at("error").at("code"), -32602);
 }
 
-/// test:// 协议的阻塞 handler（json_rpc_storage_test.cpp 同款形态）。
-/// 测试二进制不引用 protocols 符号时 GNU ld 归档单次扫描会让 core 的
-/// weak 空 stub 生效（load_builtin_handlers 注册 0 个 handler），任何
-/// http:// URL 都抛 UnsupportedProtocolException——注册自定义 handler
-/// 既有确定性又规避该链接陷阱。download 阻塞至任务终态/暂停。
-class BlockingTestHandler final : public falcon::IProtocolHandler {
-public:
-    std::string protocol_name() const override { return "test"; }
-    std::vector<std::string> supported_schemes() const override { return {"test"}; }
-    bool can_handle(const std::string& url) const override {
-        return url.rfind("test://", 0) == 0;
-    }
-    falcon::FileInfo get_file_info(const std::string& url,
-                                   const falcon::DownloadOptions&) override {
-        falcon::FileInfo info;
-        info.url = url;
-        info.filename = "lifecycle.bin";
-        info.total_size = 1000;
-        info.supports_resume = true;
-        return info;
-    }
-    void download(falcon::DownloadTask::Ptr task, falcon::IEventListener*) override {
-        running_.fetch_add(1);
-        while (!task->is_finished() && task->status() != falcon::TaskStatus::Paused)
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
-        running_.fetch_sub(1);
-    }
-    void pause(falcon::DownloadTask::Ptr task) override {
-        task->set_status(falcon::TaskStatus::Paused);
-    }
-    void resume(falcon::DownloadTask::Ptr task, falcon::IEventListener*) override {
-        task->set_status(falcon::TaskStatus::Downloading);
-    }
-    void cancel(falcon::DownloadTask::Ptr task) override {
-        task->set_status(falcon::TaskStatus::Cancelled);
-    }
-    bool supports_resume() const override { return true; }
-
-    void wait_until_idle() {
-        while (running_.load() > 0)
-            std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    }
-
-private:
-    std::atomic<int> running_{0};
-};

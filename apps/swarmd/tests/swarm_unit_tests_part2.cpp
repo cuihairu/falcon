@@ -109,6 +109,96 @@ StateRegisterOutcome register_via_state(SwarmRendezvousState& state,
 // ===========================================================================
 
 
+// ===========================================================================
+// SwarmAnnounce：announce/retract 状态面 + 分派全链（§16.2，阶段 1）
+//
+// dispatch_swarm_method 驱动 handlers 形状/语义门 + state 归并/摘除；
+// 签名由 SwarmTestNode 独立重导 payload（防同一 bug 自我印证）。时钟
+// 纪律不变：虚拟时刻显式入参，session 过期由 heartbeat 续租精确控制。
+// ===========================================================================
+
+namespace {
+
+// 64 字符小写 hex 哈希工厂（首字符变化区分不同资源）
+std::string sha64(char variant) {
+    std::string s(64, '0');
+    s[0] = variant;
+    return s;
+}
+
+// announce params：session + resources + 对「去 sig 后 params」的签名
+// （与 register step2 同法——签名对象不含 sig 自身；§16.2 nonce 位填 session）
+nlohmann::json signed_announce(const SwarmTestNode& node,
+                               const std::string& session,
+                               const nlohmann::json& resources) {
+    nlohmann::json params;
+    params[kFieldSession] = session;
+    params[kFieldResources] = resources;
+    params[kFieldSig] = node.sign_announce(session, canonical_json(params));
+    return params;
+}
+
+// retract params：session + sha256s + 同法签名
+nlohmann::json signed_retract(const SwarmTestNode& node,
+                              const std::string& session,
+                              const nlohmann::json& sha256s) {
+    nlohmann::json params;
+    params[kFieldSession] = session;
+    params[kFieldSha256s] = sha256s;
+    params[kFieldSig] = node.sign_retract(session, canonical_json(params));
+    return params;
+}
+
+// file 条目（name/size/ttl_s 负值 = 缺省不携带）
+nlohmann::json file_entry(const std::string& sha, const std::string& name = {},
+                          std::int64_t size = -1, std::int64_t ttl_s = -1) {
+    nlohmann::json e;
+    e[kFieldKind] = "file";
+    e[kFieldSha256] = sha;
+    if (!name.empty()) e[kFieldName] = name;
+    if (size >= 0) e[kFieldSize] = size;
+    if (ttl_s >= 0) e[kFieldTtlS] = ttl_s;
+    return e;
+}
+
+// mirror 条目（etag/ttl_s 负值/空 = 缺省；accept_ranges 恒显式携带）
+nlohmann::json mirror_entry(const std::string& sha, const std::string& url,
+                            const std::string& etag = {},
+                            bool accept_ranges = false,
+                            std::int64_t ttl_s = -1) {
+    nlohmann::json e;
+    e[kFieldKind] = "mirror";
+    e[kFieldSha256] = sha;
+    e[kFieldUrl] = url;
+    if (!etag.empty()) e[kFieldEtag] = etag;
+    if (ttl_s >= 0) e[kFieldTtlS] = ttl_s;
+    e[kFieldAcceptRanges] = accept_ranges;
+    return e;
+}
+
+// 指定方法的通知条数
+std::size_t count_notifications(
+    const std::vector<SwarmRendezvousState::Notification>& ns,
+    const char* method) {
+    std::size_t n = 0;
+    for (const auto& item : ns) {
+        if (item.method == method) ++n;
+    }
+    return n;
+}
+
+}  // namespace
+
+namespace {
+
+void expect_shape_error(const SwarmReply& reply, const std::string& message) {
+    EXPECT_FALSE(reply.ok());
+    EXPECT_EQ(reply.error_code, -32602);  // JSON-RPC invalid params
+    EXPECT_EQ(reply.error_message, message);
+}
+
+}  // namespace
+
 TEST(SwarmAnnounce, MirrorOwnerUrlKeyAndMetadataRefresh) {
     SwarmRendezvousState state(state_config());
     const auto t0 = SwarmRendezvousState::Clock::now();

@@ -340,6 +340,21 @@ private:
 // ============================================================================
 
 
+namespace {
+
+// 按平台名从只读视图取插件指针（取不到返回空，由断言侧判空）
+ICloudStoragePlugin* find_plugin_by_name(CloudStorageManager& manager,
+                                         const std::string& name) {
+    for (auto* plugin : manager.plugins()) {
+        if (plugin->platform_name() == name) {
+            return plugin;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
 TEST(CloudStorageCovTest, AliyunAndQuarkFourPieceStubs) {
     CloudStorageManager manager;
     for (const auto& [name, platform_key] :

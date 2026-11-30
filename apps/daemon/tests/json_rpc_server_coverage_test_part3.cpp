@@ -1,72 +1,6 @@
-// JSON-RPC server coverage tests.
-//
-// Complements json_rpc_server_test.cpp with exhaustive coverage of the
-// HTTP layer (methods / paths / CORS / fragmented requests) and the
-// JSON-RPC dispatch layer (every aria2.* method, parameter validation,
-// error paths, notifications and system.multicall).
-
-#include "rpc/json_rpc_server.hpp"
-
-#include <csignal>
-#include <gtest/gtest.h>
-#include <nlohmann/json.hpp>
-
-#include <falcon/detail/injection.hpp>
-#include <falcon/download_engine.hpp>
-#include <falcon/download_task.hpp>
-
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#pragma comment(lib, "ws2_32.lib")
-#else
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
-#endif
-
-#include <atomic>
-#include <chrono>
-#include <condition_variable>
-#include <csignal>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <memory>
-#include <mutex>
-#include <optional>
-#include <string>
-#include <thread>
+#include "json_rpc_server_coverage_test_common.hpp"
 
 namespace {
-/// 本文件回环基建含「写已断连 socket」剧本（客户端失败收口主动 abort
-/// 连接、服务器按剧本 drop 短 body/超限请求、超时清理关 fd 后仍有在途
-/// 写）——POSIX 默认对 socket 写的 SIGPIPE 做进程级终止，任一写命中
-/// RST 即杀死整个测试进程（RangeLiarServer / TlsTestServer /
-/// ProxyTestServer 同族红面先例）。进程级忽略让写失败以 EPIPE 返回
-/// 值出现（各 send_all 的 n<=0 分支既有吞错路径正常收口）；Windows 无
-/// SIGPIPE 语义无需处理
-struct SigpipeImmunity {
-    SigpipeImmunity() {
-#if !defined(_WIN32)
-        ::signal(SIGPIPE, SIG_IGN);
-#endif
-    }
-};
-
-const SigpipeImmunity falcon_test_sigpipe_immunity;
-
-using json = nlohmann::json;
-
-#ifdef _WIN32
-using recv_send_size_t = int;
 
 TEST_F(JsonRpcCoverageTest, TruncatedRequestHeadersCloseConnection) {
     start_server();
@@ -218,4 +152,4 @@ TEST(JsonRpcLifecycleTest, StartFailsWhenListenInjected) {
 
 #endif  // FALCON_FAILURE_INJECTION
 
-} // namespace} // namespace
+} // namespace

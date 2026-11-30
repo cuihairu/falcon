@@ -103,8 +103,36 @@ bool write_file(const std::string& path, const std::string& data) {
 
 } // namespace
 
-#if !defined(FALCON_ENABLE_CONFIG_MANAGER)
+#if defined(FALCON_FAILURE_INJECTION)
 
+#include <falcon/detail/injection.hpp>
+#include <falcon/drives/plugin_loader.hpp>
+
+namespace {
+
+/// 注入状态是 inline 静态对象，插件 DLL 内是另一份副本；
+/// 经稳定 C ABI 的 set_injection 回调设置才能命中插件内部实现。
+class PluginInjectionGuard {
+public:
+    explicit PluginInjectionGuard(falcon::detail::InjectPoint point)
+        : point_(static_cast<uint32_t>(point)) { apply(true); }
+    ~PluginInjectionGuard() { apply(false); }
+
+    PluginInjectionGuard(const PluginInjectionGuard&) = delete;
+    PluginInjectionGuard& operator=(const PluginInjectionGuard&) = delete;
+
+private:
+    void apply(bool enabled) {
+        const auto* service = falcon::drives::PluginLoader::instance().config_storage();
+        if (service && service->set_injection) {
+            service->set_injection(service->service_data, point_, enabled);
+        }
+    }
+
+    uint32_t point_;
+};
+
+} // namespace
 
 TEST(ConfigManagerInjectionTest, DecryptFailuresYieldEmptyConfig) {
     auto dir = unique_temp_dir("falcon_cfg_inj_e_");

@@ -235,6 +235,8 @@ const std::string kTestInfoHash(40, 'a');  // 40 hex 字符 → 20 字节
 
 using PeerList = std::vector<std::pair<std::string, uint16_t>>;
 
+} // namespace
+
 class DhtClientTest : public ::testing::Test {
 protected:
     void SetUp() override { infoHashId_ = DhtUtils::nodeIdFromString(kTestInfoHash); }
@@ -251,6 +253,8 @@ protected:
 
     DhtNodeId infoHashId_;
 };
+
+namespace {
 
 } // namespace
 

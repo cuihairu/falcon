@@ -11,46 +11,8 @@
 //
 // 本文件全部走 V1 curl 数据面。
 
-#include "plugins/http/http_handler.hpp"
+#include "http_handler_edges_test_common.hpp"
 
-#include <falcon/download_options.hpp>
-#include <falcon/download_task.hpp>
-#include <falcon/event_listener.hpp>
-#include <falcon/exceptions.hpp>
-
-#include <falcon/detail/injection.hpp>
-#include "scripted_http_server.hpp"
-
-#include <curl/curl.h>
-
-#include <gtest/gtest.h>
-
-#include <algorithm>
-#include <cstdio>
-#include <cstring>
-#include <chrono>
-#include <filesystem>
-#include <fstream>
-#include <iostream>
-#include <memory>
-#include <mutex>
-#include <random>
-#include <string>
-#include <vector>
-
-namespace {
-
-using namespace falcon;
-namespace fs = std::filesystem;
-
-// 可编程 HTTP 测试服务器已抽取为共享基建（metalink 委托 e2e 同用）
-using falcon::testscripts::FakeResponse;
-using falcon::testscripts::RecordedRequest;
-using HttpTestServer = falcon::testscripts::ScriptedHttpServer;
-
-//==============================================================================
-// 夹具与辅助
-//==============================================================================
 
 
 TEST_F(HttpHandlerEdgesTest, SegmentedDownloadFailsOnRangeLyingServer) {
@@ -125,7 +87,6 @@ TEST_F(HttpHandlerEdgesTest, DownloadWithoutContentLengthCompletesWithUnknownTot
     EXPECT_GT(task->downloaded_bytes(), 0u);
 }
 
-} // namespace
 
 // 段文件路径被目录占用:download_segment_curl 打开段文件失败 →
 // 段下载函数返回 false → 重试耗尽 → 分段下载失败收口(FileIOException),

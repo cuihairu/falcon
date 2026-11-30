@@ -18,19 +18,8 @@
 #include <chrono>
 #include <cstddef>
 
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include <windows.h>
-// Windows 缺少 POSIX socket 语义的符号，测试服务器代码统一走这些别名
-#include <cstddef> // std::ptrdiff_t（MSVC 不经其他头传递提供）
-using ssize_t = std::ptrdiff_t;
-#define SHUT_WR SD_SEND
-#define CLOSE_SOCKET(fd) closesocket(fd)
-// socket()/bind() 前必须初始化 Winsock，否则 socket() 返回 INVALID_SOCKET
+#include "incremental_download_test_common.hpp"
+
 
 TEST_F(IncrementalDownloadTest, DownloadChangedVerifiesFileHashEndToEnd) {
     const std::string remote_content = make_content(2500, 7);
@@ -426,21 +415,6 @@ std::string replace_first(std::string text, const std::string& from,
     return text;
 }
 
-/// 生成一个「5 整块 + 100 字节尾巴」的远端内容（blockSize=1024）
-std::string make_rsync_remote(unsigned seed) {
-    // 伪随机字节（LCG，uint32 溢出回绕确定性）：不能用 make_content——
-    // 其 (i*13+seed)%251 序列以 251 为周期，周期内容会让错位扫描在预期
-    // 位置之前命中别名窗口（内容真相同，强哈希照常确认），破坏偏移断言
-    constexpr std::size_t kSize = 5 * 1024 + 100;
-    std::string content;
-    content.reserve(kSize);
-    uint32_t x = seed * 2654435761u + 1u;
-    for (std::size_t i = 0; i < kSize; ++i) {
-        x = x * 1103515245u + 12345u;
-        content.push_back(static_cast<char>((x >> 16) & 0xFFu));
-    }
-    return content;
-}
 
 }  // namespace
 

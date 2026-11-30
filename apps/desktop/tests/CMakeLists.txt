@@ -48,8 +48,13 @@ target_include_directories(falcon_desktop_backend_tests
 target_compile_features(falcon_desktop_backend_tests PRIVATE cxx_std_17)
 
 include(GoogleTest)
+# 网盘插件在构建树的位置随套件注入（PluginLoader 只搜 exe 旁/安装前缀；
+# 测试二进制在 bin/ 下找不到构建树 falcon/plugins 的 .so，加载失败会让
+# 依赖插件加载的用例报 load_config=false）
 gtest_discover_tests(falcon_desktop_backend_tests
     DISCOVERY_TIMEOUT 30
+    PROPERTIES ENVIRONMENT
+               "FALCON_PLUGIN_DIR=${CMAKE_BINARY_DIR}/falcon/plugins"
 )
 
 # UrlDetector 测试：网盘识别规则唯一事实源在 drives 层 CloudLinkDetector，

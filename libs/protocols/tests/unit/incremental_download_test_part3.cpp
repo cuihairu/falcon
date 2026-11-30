@@ -18,19 +18,8 @@
 #include <chrono>
 #include <cstddef>
 
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include <windows.h>
-// Windows 缺少 POSIX socket 语义的符号，测试服务器代码统一走这些别名
-#include <cstddef> // std::ptrdiff_t（MSVC 不经其他头传递提供）
-using ssize_t = std::ptrdiff_t;
-#define SHUT_WR SD_SEND
-#define CLOSE_SOCKET(fd) closesocket(fd)
-// socket()/bind() 前必须初始化 Winsock，否则 socket() 返回 INVALID_SOCKET
+#include "incremental_download_test_common.hpp"
+
 
 TEST_F(IncrementalDownloadTest, PlanRsyncDegenerateInputsFallToFullDownload) {
     const std::string local = createTestFile("rsync_degen_local.bin", 4096);

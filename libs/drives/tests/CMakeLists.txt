@@ -110,5 +110,10 @@ if(FALCON_DRIVES_TEST_SOURCES)
     add_test_includes(falcon_drives_tests)
 
     include(GoogleTest)
-    gtest_discover_tests(falcon_drives_tests)
+    # 驱动插件在构建树的位置随套件注入（PluginLoader 只搜 exe 旁/安装前缀；
+    # 测试二进制在 bin/ 下找不到构建树 falcon/plugins 的 .so，加载失败会让
+    # 所有依赖插件的用例报 load_config=false）
+    gtest_discover_tests(falcon_drives_tests
+        PROPERTIES ENVIRONMENT
+                   "FALCON_PLUGIN_DIR=${CMAKE_BINARY_DIR}/falcon/plugins")
 endif()

@@ -32,13 +32,7 @@ using namespace falcon;
 #define SKIP_NO_OPENSSL() (void)0
 #endif
 
-//==============================================================================
-// 测试辅助函数
-//==============================================================================
-
-/**
- * @brief 创建测试文件
- */
+#include "file_hash_test_helpers.hpp"
 
 TEST(PieceHashVerifier, LargePieceCount) {
     std::string path = make_unique_temp_path("test_pieces_many.bin");

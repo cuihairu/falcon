@@ -8,6 +8,7 @@
 
 #include "rpc/json_rpc_server.hpp"
 #include "rpc/mcp_server.hpp"
+#include "mcp_server_test_common.hpp"
 
 #include <csignal>
 #include <gtest/gtest.h>

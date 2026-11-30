@@ -990,3 +990,5 @@ TEST(ConfigManagerInjectionTest, EncryptFinalFailureFailsSave) {
     test_encrypt_injection("falcon_cfg_inj_d_",
                            falcon::detail::InjectPoint::ConfigEncryptFinal);
 }
+
+#endif  // FALCON_FAILURE_INJECTION

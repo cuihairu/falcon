@@ -505,6 +505,48 @@ std::string build_engine_config(const std::string& base_url,
 // ============================================================================
 
 
+// ============================================================================
+// 本地回环 HTTP 服务器驱动的 GenericSearchProvider 覆盖
+// ============================================================================
+
+class ResourceSearchCovNetTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        ASSERT_TRUE(server_.start());
+        server_.set_handler([](const HttpRequest& req) { return route(req); });
+    }
+
+    void TearDown() override { server_.stop(); }
+
+    static std::string route(const HttpRequest& req) {
+        if (req.path == "/search") return kJsonResultsBody;
+        if (req.path == "/array") return kJsonArrayBody;
+        if (req.path == "/single") return kJsonSingleBody;
+        if (req.path == "/nosource") return kJsonNoSourceBody;
+        if (req.path == "/badjson") return kBadJsonBody;
+        if (req.path == "/typeerr") return kTypeErrBody;
+        if (req.path == "/strsize") return kStringSizeBody;
+        if (req.path == "/mixednum") return kMixedNumBody;
+        if (req.path == "/mixednum2") return kMixedNumBody2;
+        if (req.path == "/scalaritem") return kScalarItemBody;
+        if (req.path == "/empty") return "";
+        if (req.path == "/items") return kHtmlItemsBody;
+        if (req.path.rfind("/find/", 0) == 0) return kJsonArrayBody;
+        if (req.path == "/") return "OK";
+        return "404 Not Found";
+    }
+
+    static bool saw_request(const std::vector<std::string>& requests,
+                            const std::string& needle) {
+        return std::any_of(requests.begin(), requests.end(),
+                           [&](const std::string& line) {
+                               return line.find(needle) != std::string::npos;
+                           });
+    }
+
+    LocalHttpServer server_;
+};
+
 TEST_F(ResourceSearchCovNetTest, SearchToleratesMixedNumericFieldTypes) {
     // 站点字段类型不可控：float/负整数/超界无符号/垃圾字符串/bool 混入，
     // 宽容提取逐字段降级而不丢结果（json_str/json_int/json_size 各分支）

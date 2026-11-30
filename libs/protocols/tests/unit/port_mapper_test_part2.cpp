@@ -85,6 +85,447 @@ const SigpipeImmunity falcon_test_sigpipe_immunity;
 // 共享 socket 辅助（NAT-PMP mock 网关与 UPnP mock IGD 服务器共用；
 // inline——后端全禁用的构建下保持零未用告警）
 
+#if defined(FALCON_ENABLE_NAT_UPNP)
+
+//==============================================================================
+// UPnP 无 IGD 优雅失败（miniupnpc 数据面）
+//==============================================================================
+
+/// host 若真有 IGD（家庭路由器场景），无法在测试内构造「无 IGD」
+/// 环境——skip 门禁。探测本身短超时有界。
+bool hostHasRealIgd() {
+    int err = 0;
+    UPNPDev* devlist = upnpDiscover(/*timeout=*/500, nullptr, nullptr, 0, 0,
+                                    2, &err);
+    if (devlist == nullptr) return false;
+    UPNPUrls urls{};
+    IGDdatas data{};
+    char lanaddr[64] = {0};
+    char wanaddr[64] = {0};
+    const int igd = UPNP_GetValidIGD(devlist, &urls, &data, lanaddr,
+                                     static_cast<int>(sizeof(lanaddr)),
+                                     wanaddr,
+                                     static_cast<int>(sizeof(wanaddr)));
+    freeUPNPDevlist(devlist);
+    // GetValidIGD 返回非 0 时 urls 已被内部 GetUPNPUrls 填充，必须释放
+    // （值初始化全零 + FreeUPNPUrls 对 NULL 字段安全——不释放即 LSan
+    //   报 5 处 URL 字段泄漏；生产侧由 UrlsGuard 承担同职责）
+    if (igd != 0) FreeUPNPUrls(&urls);
+    return igd == 1 || igd == 2;
+}
+
+TEST(UpnpLoopback, NoIgdFailsCleanlyWithinBudget) {
+    if (hostHasRealIgd()) {
+        GTEST_SKIP() << "host 存在真实 UPnP IGD，无法构造无 IGD 场景";
+    }
+
+    auto backend = make_upnp_backend(/*discover_timeout_ms=*/800);
+    ASSERT_NE(backend, nullptr);
+    EXPECT_EQ(backend->name(), "upnp");
+
+    const auto start = std::chrono::steady_clock::now();
+    PortMappingRequest req = makeReq(51414);
+    uint16_t external_port = 0;
+    std::string external_ip;
+    std::string error;
+    EXPECT_FALSE(backend->add(req, external_port, external_ip, error));
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+
+    // 错误可读 + 有界耗时（发现超时 800ms + 余量，绝不无限等待）
+    EXPECT_FALSE(error.empty());
+    EXPECT_LE(std::chrono::duration_cast<std::chrono::seconds>(elapsed)
+                  .count(),
+              10);
+    EXPECT_EQ(external_port, 0);
+}
+
+//==============================================================================
+// UPnP SOAP 段 mock IGD 直调（detail 接缝 + miniupnpc 真实编解码）
+//==============================================================================
+
+/// mock IGD 描述文档（标准三层嵌套；controlURL=/ctl/IPConn；无 URLBase
+/// ——GetUPNPUrls 从 descURL 推导 base，随机端口无需烤进 XML）
+constexpr char kDescXml[] = R"(<?xml version="1.0"?>
+<root xmlns="urn:schemas-upnp-org:device-1-0">
+  <specVersion><major>1</major><minor>0</minor></specVersion>
+  <device>
+    <deviceType>urn:schemas-upnp-org:device:InternetGatewayDevice:1</deviceType>
+    <friendlyName>MockIGD</friendlyName>
+    <serviceList>
+      <service>
+        <serviceType>urn:schemas-upnp-org:service:Layer3Forwarding:1</serviceType>
+        <serviceId>urn:upnp-org:serviceId:Layer3Forwarding</serviceId>
+        <controlURL>/ctl/L3F</controlURL>
+        <eventSubURL>/evt/L3F</eventSubURL>
+        <SCPDURL>/L3F.xml</SCPDURL>
+      </service>
+    </serviceList>
+    <deviceList>
+      <device>
+        <deviceType>urn:schemas-upnp-org:device:WANDevice:1</deviceType>
+        <friendlyName>WANDevice</friendlyName>
+        <serviceList>
+          <service>
+            <serviceType>urn:schemas-upnp-org:service:WANCommonInterfaceConfig:1</serviceType>
+            <serviceId>urn:upnp-org:serviceId:WANCommonInterfaceConfig</serviceId>
+            <controlURL>/ctl/CIF</controlURL>
+            <eventSubURL>/evt/CIF</eventSubURL>
+            <SCPDURL>/CIF.xml</SCPDURL>
+          </service>
+        </serviceList>
+        <deviceList>
+          <device>
+            <deviceType>urn:schemas-upnp-org:device:WANConnectionDevice:1</deviceType>
+            <friendlyName>WANConnectionDevice</friendlyName>
+            <serviceList>
+              <service>
+                <serviceType>urn:schemas-upnp-org:service:WANIPConnection:1</serviceType>
+                <serviceId>urn:upnp-org:serviceId:WANIPConnection</serviceId>
+                <controlURL>/ctl/IPConn</controlURL>
+                <eventSubURL>/evt/IPConn</eventSubURL>
+                <SCPDURL>/IPConn.xml</SCPDURL>
+              </service>
+            </serviceList>
+          </device>
+        </deviceList>
+      </device>
+    </deviceList>
+  </device>
+</root>
+)";
+
+std::string soap_envelope(const char* response_element) {
+    return std::string(
+               "<?xml version=\"1.0\"?>"
+               "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/"
+               "envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/"
+               "soap/encoding/\"><s:Body><u:") +
+           response_element +
+           " xmlns:u=\"urn:schemas-upnp-org:service:WANIPConnection:1\"/>"
+           "</s:Body></s:Envelope>";
+}
+
+std::string soap_fault(int code, const char* text) {
+    return std::string(
+               "<?xml version=\"1.0\"?>"
+               "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/"
+               "envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/"
+               "soap/encoding/\"><s:Body><s:Fault><detail><UPnPError "
+               "xmlns=\"urn:schemas-upnp-org:control-1-0\"><errorCode>") +
+           std::to_string(code) +
+           "</errorCode><errorDescription>" + text +
+           "</errorDescription></UPnPError></detail></s:Fault></s:Body>"
+           "</s:Envelope>";
+}
+
+/// 回环 TCP mock IGD：GET /desc.xml → 描述文档；POST /ctl/IPConn → 按
+/// 配置应答 SOAP envelope / Fault。一连接一请求（miniupnpc 客户端兼容
+/// Connection: close 语义）。miniupnpc 对 SOAP Fault 的判定基于 body
+/// 内 errorCode 而非 HTTP 状态码（探针实证），Fault 应答用 HTTP 500
+/// 忠实于真实网关。
+class MockIgdServer {
+public:
+    bool start() {
+        ensure_winsock();
+        fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (fd_ < 0) return false;
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = 0;
+        if (::bind(fd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) <
+                0 ||
+            ::listen(fd_, 4) < 0) {
+            closeSocket(fd_);
+            fd_ = -1;
+            return false;
+        }
+        sock_len len = sizeof(addr);
+        if (::getsockname(fd_, reinterpret_cast<sockaddr*>(&addr), &len) !=
+            0) {
+            ::shutdown(fd_, SHUT_RDWR);
+            closeSocket(fd_);
+            fd_ = -1;
+            return false;
+        }
+        port_ = ntohs(addr.sin_port);
+        running_ = true;
+        thread_ = std::thread([this] { loop(); });
+        return true;
+    }
+
+    ~MockIgdServer() {
+        if (fd_ >= 0) {
+            running_ = false;
+            // 先 shutdown 再 close（close 不唤醒阻塞在 accept 的线程）
+            ::shutdown(fd_, SHUT_RDWR);
+            closeSocket(fd_);
+            if (thread_.joinable()) thread_.join();
+        }
+    }
+
+    std::string desc_url() const {
+        return "http://127.0.0.1:" + std::to_string(port_) + "/desc.xml";
+    }
+
+    /// add 的 SOAP 调用改为应答 Fault 718（ConflictInMappingEntry）
+    void set_add_fault(bool on) { add_fault_.store(on); }
+    /// remove 的 SOAP 调用应答成功 envelope（默认回 Fault 714）
+    void set_remove_success(bool on) { remove_success_.store(on); }
+    /// remove 的默认 Fault 714 换成其他错误码（默认 714 幂等成功语义）
+    void set_remove_fault_code(int code) { remove_fault_code_.store(code); }
+
+    /// 已收到的全部请求原文（GET 描述文档 + POST SOAP），测试线程读
+    std::string snapshot_requests() {
+        std::lock_guard<std::mutex> lock(mu_);
+        return requests_;
+    }
+
+private:
+    void loop() {
+        while (running_.load()) {
+            sockaddr_in peer{};
+            sock_len plen = sizeof(peer);
+            const int conn = ::accept(fd_, reinterpret_cast<sockaddr*>(&peer),
+                                      &plen);
+            if (conn < 0) break;  // 停机 shutdown 唤醒
+            handle(conn);
+            closeSocket(conn);
+        }
+    }
+
+    void handle(int conn) {
+        std::string data;
+        char buf[2048];
+        while (true) {
+            const recv_ssize n =
+                ::recv(conn, buf, sizeof(buf), 0);
+            if (n <= 0) break;
+            data.append(buf, static_cast<size_t>(n));
+            if (request_complete(data)) break;
+        }
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            requests_ += data;
+        }
+
+        if (data.rfind("GET ", 0) == 0) {
+            send_all(conn, http_response(200, kDescXml));
+        } else if (data.rfind("POST ", 0) == 0) {
+            if (data.find("AddPortMapping") != std::string::npos) {
+                send_all(conn, http_response(add_fault_.load() ? 500 : 200,
+                                             add_fault_.load()
+                                                 ? soap_fault(718, "ConflictInMappingEntry")
+                                                 : soap_envelope("AddPortMappingResponse")));
+            } else {  // DeletePortMapping
+                if (remove_success_.load()) {
+                    send_all(conn, http_response(
+                                       200,
+                                       soap_envelope("DeletePortMappingResponse")));
+                } else {
+                    const int code = remove_fault_code_.load();
+                    send_all(conn, http_response(
+                                       500, soap_fault(code, "ActionFailed")));
+                }
+            }
+        }
+    }
+
+    /// 请求是否收完整（head 终结 + Content-Length 满足；无 Content-Length
+    /// 视为收完——GET 请求）
+    static bool request_complete(const std::string& data) {
+        const size_t head_end = data.find("\r\n\r\n");
+        if (head_end == std::string::npos) return false;
+        std::string lower;
+        lower.reserve(head_end);
+        for (size_t i = 0; i < head_end; ++i) {
+            lower.push_back(static_cast<char>(
+                ::tolower(static_cast<unsigned char>(data[i]))));
+        }
+        const size_t key = lower.find("content-length:");
+        if (key == std::string::npos) return true;
+        const size_t value_start = data.find_first_not_of(
+            " \t", key + sizeof("content-length:") - 1);
+        if (value_start == std::string::npos ||
+            value_start >= head_end) {
+            return true;
+        }
+        const int length = std::atoi(data.c_str() + value_start);
+        return static_cast<size_t>(length) <= data.size() - (head_end + 4);
+    }
+
+    static std::string http_response(int code, const std::string& body) {
+        return "HTTP/1.1 " + std::to_string(code) +
+               (code == 200 ? " OK" : " Internal Server Error") +
+               "\r\nContent-Type: text/xml; charset=\"utf-8\"\r\n"
+               "Connection: close\r\nContent-Length: " +
+               std::to_string(body.size()) + "\r\n\r\n" + body;
+    }
+
+    static void send_all(int conn, const std::string& payload) {
+        size_t sent = 0;
+        while (sent < payload.size()) {
+#ifdef _WIN32
+            const int n = ::send(conn, payload.data() + sent,
+                                 static_cast<int>(payload.size() - sent), 0);
+#else
+            const recv_ssize n =
+                ::send(conn, payload.data() + sent, payload.size() - sent, 0);
+#endif
+            if (n <= 0) return;
+            sent += static_cast<size_t>(n);
+        }
+    }
+
+    int fd_ = -1;
+    uint16_t port_ = 0;
+    std::atomic<bool> running_{false};
+    std::thread thread_;
+    std::atomic<bool> add_fault_{false};
+    std::atomic<bool> remove_success_{false};
+    std::atomic<int> remove_fault_code_{714};
+    std::mutex mu_;
+    std::string requests_;
+};
+
+/// parserootdesc + GetUPNPUrls 从 mock 描述文档装配真实结构。GetUPNPUrls
+/// 在 urls 内分配堆串（controlURL 等），RAII 析构 FreeUPNPUrls 回收
+/// （miniupnpc 对全零结构安全——各字段逐一判空）。出参引用形态：带
+/// 析构的类型不做 by-value 返回（规避移动后临时对象析构误释放）。
+struct IgdAssembly {
+    UPNPUrls urls{};
+    IGDdatas data{};
+    ~IgdAssembly() { FreeUPNPUrls(&urls); }
+};
+
+void assemble_igd(const std::string& desc_url, IgdAssembly& igd) {
+    std::memset(&igd.data, 0, sizeof(igd.data));
+    parserootdesc(kDescXml, static_cast<int>(sizeof(kDescXml) - 1), &igd.data);
+    std::memset(&igd.urls, 0, sizeof(igd.urls));
+    GetUPNPUrls(&igd.urls, &igd.data, desc_url.c_str(), 0);
+}
+
+TEST(UpnpDetailSoap, AddPortMappingRoundTripCarriesRequestFields) {
+    MockIgdServer server;
+    ASSERT_TRUE(server.start()) << "mock IGD 服务器启动失败";
+
+    IgdAssembly igd;
+    assemble_igd(server.desc_url(), igd);
+    ASSERT_NE(igd.urls.controlURL, nullptr);
+    ASSERT_STRNE(igd.urls.controlURL, "");
+
+    PortMappingRequest req = makeReq(51415);
+    req.external_port = 40000;  // 期望外部端口 ≠ 内部端口——两字段独立钉住
+    req.description = "falcon-test";
+    uint16_t out_port = 0;
+    std::string out_ip;
+    std::string error;
+    ASSERT_TRUE(detail::upnp_add_mapping(
+        igd.urls, igd.data, /*lanaddr=*/"192.0.2.9", /*wanaddr=*/"203.0.113.7",
+        req, /*want_port=*/40000, out_port, out_ip, error))
+        << "add failed: " << error;
+    EXPECT_EQ(out_port, 40000);        // 外部端口 == want_port
+    EXPECT_EQ(out_ip, "203.0.113.7");  // 外部地址 == wanaddr
+
+    const std::string request = server.snapshot_requests();
+    // SOAP 调用经 desc 推导的 controlURL（base + /ctl/IPConn）
+    EXPECT_NE(request.find("POST /ctl/IPConn"), std::string::npos);
+    // servicetype 原文进入请求（SOAPAction 头 / body SOAPAction 元素）
+    EXPECT_NE(request.find("AddPortMapping"), std::string::npos);
+    EXPECT_NE(request.find("WANIPConnection:1"), std::string::npos);
+    // UPnP 标准 tag：两端口独立、协议、内部地址、描述
+    EXPECT_NE(request.find("<NewExternalPort>40000</NewExternalPort>"),
+              std::string::npos);
+    EXPECT_NE(request.find("<NewInternalPort>51415</NewInternalPort>"),
+              std::string::npos);
+    EXPECT_NE(request.find("<NewInternalClient>192.0.2.9</NewInternalClient>"),
+              std::string::npos);
+    EXPECT_NE(request.find("<NewProtocol>TCP</NewProtocol>"),
+              std::string::npos);
+    EXPECT_NE(
+        request.find(
+            "<NewPortMappingDescription>falcon-test</NewPortMappingDescription>"),
+        std::string::npos);
+}
+
+TEST(UpnpDetailSoap, AddPortMappingFaultSurfacesConflictError) {
+    MockIgdServer server;
+    ASSERT_TRUE(server.start());
+    server.set_add_fault(true);  // HTTP 500 + SOAP Fault 718
+
+    IgdAssembly igd;
+    assemble_igd(server.desc_url(), igd);
+    ASSERT_NE(igd.urls.controlURL, nullptr);
+
+    PortMappingRequest req = makeReq(51416);
+    uint16_t out_port = 0;
+    std::string out_ip;
+    std::string error;
+    EXPECT_FALSE(detail::upnp_add_mapping(igd.urls, igd.data, "192.0.2.9",
+                                          /*wanaddr=*/"", req, 51416, out_port,
+                                          out_ip, error));
+    // miniupnpc 以 body 内 errorCode 判定失败（非 HTTP 状态码），
+    // 错误文本经 strupnperror 可读
+    EXPECT_NE(error.find("ConflictInMappingEntry"), std::string::npos);
+    EXPECT_EQ(out_port, 0);
+}
+
+TEST(UpnpDetailSoap, RemovePortMappingTreatsNoSuchEntryAsSuccess) {
+    MockIgdServer server;
+    ASSERT_TRUE(server.start());  // 默认回 Fault 714 NoSuchEntryInArray
+
+    IgdAssembly igd;
+    assemble_igd(server.desc_url(), igd);
+    ASSERT_NE(igd.urls.controlURL, nullptr);
+
+    PortMappingRequest req = makeReq(51417);
+    std::string error;
+    // 网关已回收映射 = 幂等成功（RAII 析构路径不误报）
+    EXPECT_TRUE(
+        detail::upnp_remove_mapping(igd.urls, igd.data, req, 40001, error));
+    EXPECT_TRUE(error.empty());
+
+    const std::string request = server.snapshot_requests();
+    EXPECT_NE(request.find("POST /ctl/IPConn"), std::string::npos);
+    EXPECT_NE(request.find("DeletePortMapping"), std::string::npos);
+    EXPECT_NE(request.find("<NewExternalPort>40001</NewExternalPort>"),
+              std::string::npos);
+}
+
+TEST(UpnpDetailSoap, RemovePortMappingSuccess) {
+    MockIgdServer server;
+    ASSERT_TRUE(server.start());
+    server.set_remove_success(true);  // 200 + DeletePortMappingResponse
+
+    IgdAssembly igd;
+    assemble_igd(server.desc_url(), igd);
+    ASSERT_NE(igd.urls.controlURL, nullptr);
+
+    PortMappingRequest req = makeReq(51418);
+    std::string error;
+    EXPECT_TRUE(
+        detail::upnp_remove_mapping(igd.urls, igd.data, req, 40002, error));
+    EXPECT_TRUE(error.empty());
+}
+
+TEST(UpnpDetailSoap, RemovePortMappingFaultSurfacesError) {
+    MockIgdServer server;
+    ASSERT_TRUE(server.start());
+    // 非 714 的 Fault（501 ActionFailed）：仅 714 走幂等成功，其余上抛
+    server.set_remove_fault_code(501);
+
+    IgdAssembly igd;
+    assemble_igd(server.desc_url(), igd);
+    ASSERT_NE(igd.urls.controlURL, nullptr);
+
+    PortMappingRequest req = makeReq(51419);
+    std::string error;
+    EXPECT_FALSE(
+        detail::upnp_remove_mapping(igd.urls, igd.data, req, 40003, error));
+    // 生产错误前缀确定性拼接；具体错误文本经 strupnperror 可读
+    EXPECT_NE(error.find("UPNP_DeletePortMapping failed"),
+              std::string::npos);
+#else
 TEST(UpnpLoopback, DisabledWithoutUpnp) {
     GTEST_SKIP() << "UPnP 后端仅在 FALCON_ENABLE_NAT_UPNP 构建下存在";
 }

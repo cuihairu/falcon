@@ -10,53 +10,9 @@
 
 #if !defined(_WIN32)
 
-#include <gtest/gtest.h>
-
-#include <algorithm>
-#include <atomic>
-#include <cerrno>
-#include <chrono>
-#include <csignal>
-#include <cstdlib>
-#include <cstring>
-#include <filesystem>
-#include <fstream>
-#include <iterator>
-#include <mutex>
-#include <string>
-#include <thread>
-#include <vector>
-
-#include <arpa/inet.h>
-#include <fcntl.h>
-#include <netinet/in.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <sys/wait.h>
-#include <termios.h>
-#include <unistd.h>
-
-#ifndef FALCON_CLI_BIN
-#error "FALCON_CLI_BIN must be provided by tests/CMakeLists.txt"
-#endif
+#include "cli_main_integration_test_common.hpp"
 
 namespace {
-
-using Clock = std::chrono::steady_clock;
-
-constexpr int kDefaultTimeoutSeconds = 30;
-
-// A URL that is refused immediately by the kernel (nothing listens on port 1).
-const char* const kRefusedUrlA = "http://127.0.0.1:1/falcon-it-a.bin";
-const char* const kRefusedUrlB = "http://127.0.0.1:1/falcon-it-b.bin";
-
-struct CliRunResult {
-    int exit_code = -1;
-    bool timed_out = false;
-    std::string out;
-    std::string err;
-};
-
 
 TEST_F(CliMainIntegrationTest, RichConfigMergedIntoSuccessfulDownload) {
     const std::string payload = make_payload(128 * 1024, 0x77);
