@@ -257,3 +257,39 @@ target_compile_features(falcon_desktop_storage_tests PRIVATE cxx_std_17)
 gtest_discover_tests(falcon_desktop_storage_tests
     DISCOVERY_TIMEOUT 30
 )
+
+# ThemeManager 家族切换回归测试（QApplication 级）：钉 set_family() 契约
+# ——QSS/QPalette/图标 checkbox 家族变体/悬浮速度窗随家族一致变化 +
+# 样式表缓存失效 + family_changed 信号语义（与 theme_changed 正交）。
+# resources.qrc 进 sources 由 AUTORCC 编入（stylesheet() 走 qrc 加载，
+# 与主程序同源样式）。自定义 main（QApplication + offscreen 回落，
+# 无 gtest_main）。
+add_executable(falcon_desktop_theme_tests
+    theme_manager_test.cpp
+    ../src/utils/theme_manager.cpp
+    ../src/utils/icon_utils.cpp
+    ../src/widgets/speed_float_widget.cpp
+    ../resources.qrc
+)
+
+target_link_libraries(falcon_desktop_theme_tests
+    PRIVATE
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Widgets
+        Qt6::Svg
+        GTest::gtest
+        Threads::Threads
+)
+
+target_include_directories(falcon_desktop_theme_tests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/..
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+
+target_compile_features(falcon_desktop_theme_tests PRIVATE cxx_std_17)
+
+gtest_discover_tests(falcon_desktop_theme_tests
+    DISCOVERY_TIMEOUT 30
+)

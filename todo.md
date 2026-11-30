@@ -334,8 +334,8 @@ apps/
 
 ## Codex 深审发现（2026-11-13，luna profile 近5 commit 审核，0C/1M/2m，待修）
 
-- [ ] 将 active family 贯穿 QPalette、图标与速度悬浮窗（`apps/desktop/src/utils/theme_manager.cpp:153`、`apps/desktop/src/utils/icon_utils.cpp:63`、`apps/desktop/src/widgets/speed_float_widget.cpp:256`）——消除 Cold/Graphite 切换后的混合主题。
-- [ ] 为 `ThemeManager::set_family()` 增加回归测试（`apps/desktop/tests/CMakeLists.txt:21`）——断言 QSS、Palette、图标 token 与悬浮窗随家族一致变化，并覆盖缓存失效。
+- [x] 将 active family 贯穿 QPalette、图标与速度悬浮窗——消除 Cold/Graphite 切换后的混合主题。（已落地：a933575 set_family API、4f0fef5 家族 token 系统+12 枚 checkbox 家族图标、8c0c218 悬浮窗 apply_family 接线；ThemeManagerTest.PaletteFollowsFamily/StylesheetFollowsFamily/FloatWidgetFollowsFamily 以「他家族 token 不得泄漏」断言钉死无混合主题，2026-12-01）
+- [x] 为 `ThemeManager::set_family()` 增加回归测试——断言 QSS、Palette、图标 token 与悬浮窗随家族一致变化，并覆盖缓存失效。（falcon_desktop_theme_tests 8 例全绿：QSS/checkbox 家族变体逐家族命中且不串、切回原家族缓存必须作废、family_changed 恰发一次+同值幂等+与 theme_changed 正交、qApp palette Window/Highlight/Text 等于家族 token、悬浮窗按生产接线跟随；offscreen+xvfb 双口径，全量 ctest 2590/2590，2026-12-01）
 - [ ] 恢复 `pnpm/action-setup@v6.1.1`（`.github/workflows/docs-check.yml:31`、`.github/workflows/docs-deploy.yml:29`）——撤销依赖补丁回退。
 - [x] 修正 UI-RD-001 的功能面数量记录——`fc124bf --name-only` 实测 84 PNG（warm/cold/graphite 各 28 = 14 功能面 × 亮暗），UI-RD-001 条目「13 视图面」已改「14 功能面」（旧 `todo.md:215` 行号引用随清单增长失效，一并去除）。
 - [ ] 补齐或重新约定 `todo.md` 已勾选项证据（`todo.md:3`）——使“commit 哈希 + 测试计数”的完成标准可就地验证。

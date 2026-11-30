@@ -1,0 +1,306 @@
+/**
+ * @file theme_manager_test.cpp
+ * @brief ThemeManager 家族切换回归测试
+ *
+ * 钉住 set_family() 的完整契约（todo UI 层）：QSS / QPalette / 图标 token
+ * （checkbox 家族变体）/ 悬浮速度窗随家族一致变化 + 样式表缓存失效 +
+ * family_changed 信号语义（实际变化才发、与 theme_changed 正交）。
+ *
+ * 断言色值全部取自 theme_tokens.hpp 的 tokens_for()（家族×主题唯一事实源），
+ * 不手抄 hex——token 表改动自动跟随，测试只锁「家族间必须互斥」的语义。
+ *
+ * 自定义 main（QApplication 级，无 gtest_main）；与 clipboard 测试同口径：
+ * 无显示环境自动回落 offscreen（QPalette/QStyle/QSS 渲染均可用）。
+ */
+
+#include "utils/icon_utils.hpp"
+#include "utils/theme_manager.hpp"
+#include "utils/theme_tokens.hpp"
+#include "widgets/speed_float_widget.hpp"
+
+#include <QApplication>
+#include <QPalette>
+#include <QStyle>
+#include <gtest/gtest.h>
+
+#include <memory>
+
+#include <QString>
+
+namespace falcon::desktop {
+namespace {
+
+const ThemeFamily kAllFamilies[] = {ThemeFamily::Warm, ThemeFamily::Cold,
+                                    ThemeFamily::Graphite};
+
+QString family_key(ThemeFamily family)
+{
+    return family == ThemeFamily::Warm   ? QStringLiteral("warm")
+           : family == ThemeFamily::Cold ? QStringLiteral("cold")
+                                        : QStringLiteral("graphite");
+}
+
+class ThemeManagerTest : public ::testing::Test {
+protected:
+    void SetUp() override { manager_ = std::make_unique<ThemeManager>(); }
+
+    void TearDown() override
+    {
+        // 清掉 apply_stylesheet 打到 qApp 的全局样式，防渗到同进程其他用例
+        manager_.reset();
+        qApp->setStyleSheet(QString());
+    }
+
+    std::unique_ptr<ThemeManager> manager_;
+};
+
+// QSS 随家族一致变化：每个家族的亮/暗样式表都必须命中本家族的
+// window/accent token 与 checkbox 图标家族变体，且不得混入其他家族的
+// window/accent（Cold/Graphite 切换后混合主题正是本回归的靶点）。
+TEST_F(ThemeManagerTest, StylesheetFollowsFamily)
+{
+    for (const ThemeFamily family : kAllFamilies) {
+        manager_->set_family(family);
+        const QString light = manager_->stylesheet(ThemeType::Light);
+        const QString dark = manager_->stylesheet(ThemeType::Dark);
+
+        const ThemeTokens light_tokens = tokens_for(family, ThemeType::Light);
+        const ThemeTokens dark_tokens = tokens_for(family, ThemeType::Dark);
+
+        // 本家族 token 全命中（QSS 底色 + 强调色 + 图标 token 家族变体路径）
+        EXPECT_TRUE(light.contains(light_tokens.window.name()))
+            << "light QSS misses " << family_key(family).toStdString() << " window "
+            << light_tokens.window.name().toStdString();
+        EXPECT_TRUE(light.contains(light_tokens.accent.name()))
+            << "light QSS misses " << family_key(family).toStdString() << " accent";
+        EXPECT_TRUE(light.contains(QStringLiteral(":/icons/checkbox-checked-%1-light.svg")
+                                       .arg(family_key(family))))
+            << "light QSS misses " << family_key(family).toStdString() << " checkbox variant";
+        EXPECT_TRUE(dark.contains(dark_tokens.window.name()))
+            << "dark QSS misses " << family_key(family).toStdString() << " window "
+            << dark_tokens.window.name().toStdString();
+        EXPECT_TRUE(dark.contains(dark_tokens.accent.name()))
+            << "dark QSS misses " << family_key(family).toStdString() << " accent";
+        EXPECT_TRUE(dark.contains(QStringLiteral(":/icons/checkbox-checked-%1-dark.svg")
+                                       .arg(family_key(family))))
+            << "dark QSS misses " << family_key(family).toStdString() << " checkbox variant";
+
+        // 其他家族 token 不得泄漏（模板已核实不含这些 hex 字面量）
+        for (const ThemeFamily other : kAllFamilies) {
+            if (other == family) {
+                continue;
+            }
+            EXPECT_FALSE(light.contains(tokens_for(other, ThemeType::Light).window.name()))
+                << family_key(family).toStdString() << " light QSS leaks " << family_key(other).toStdString() << " window";
+            EXPECT_FALSE(light.contains(tokens_for(other, ThemeType::Light).accent.name()))
+                << family_key(family).toStdString() << " light QSS leaks " << family_key(other).toStdString() << " accent";
+            EXPECT_FALSE(dark.contains(tokens_for(other, ThemeType::Dark).window.name()))
+                << family_key(family).toStdString() << " dark QSS leaks " << family_key(other).toStdString() << " window";
+            EXPECT_FALSE(dark.contains(tokens_for(other, ThemeType::Dark).accent.name()))
+                << family_key(family).toStdString() << " dark QSS leaks " << family_key(other).toStdString() << " accent";
+        }
+    }
+}
+
+// 缓存失效：set_family 必须作废两份主题缓存。回归点在「切回原家族」——
+// 若漏清缓存，切回 Warm 后 stylesheet(Light) 会返回上次 Cold 渲染串。
+TEST_F(ThemeManagerTest, SetFamilyInvalidatesCache)
+{
+    // 预热缓存（默认 Warm）：两份主题各渲染一次
+    const QString warm_light = manager_->stylesheet(ThemeType::Light);
+    manager_->set_theme(ThemeType::Dark);
+    const QString warm_dark = manager_->stylesheet(ThemeType::Dark);
+    manager_->set_theme(ThemeType::Light);
+
+    // 切到 Cold：缓存必须重渲为 Cold 家族
+    manager_->set_family(ThemeFamily::Cold);
+    const QString cold_light = manager_->stylesheet(ThemeType::Light);
+    const QString cold_dark = manager_->stylesheet(ThemeType::Dark);
+    EXPECT_NE(cold_light, warm_light);
+    EXPECT_NE(cold_dark, warm_dark);
+    EXPECT_TRUE(cold_light.contains(tokens_for(ThemeFamily::Cold, ThemeType::Light).window.name()));
+    EXPECT_TRUE(cold_dark.contains(tokens_for(ThemeFamily::Cold, ThemeType::Dark).window.name()));
+
+    // 切回 Warm：Cold 渲染串不得从缓存复活
+    manager_->set_family(ThemeFamily::Warm);
+    const QString back_light = manager_->stylesheet(ThemeType::Light);
+    EXPECT_TRUE(back_light.contains(tokens_for(ThemeFamily::Warm, ThemeType::Light).window.name()));
+    EXPECT_FALSE(back_light.contains(tokens_for(ThemeFamily::Cold, ThemeType::Light).window.name()));
+    EXPECT_EQ(back_light, warm_light);
+}
+
+// 信号契约：family_changed 仅在实际变化时发射、载荷为新家族；
+// 同值幂等；家族切换不得触碰 theme_changed（正交）。
+TEST_F(ThemeManagerTest, FamilyChangedSignalContract)
+{
+    int family_changes = 0;
+    ThemeFamily last_payload = manager_->family();
+    QObject::connect(manager_.get(), &ThemeManager::family_changed,
+                     [&](ThemeFamily family) {
+                         ++family_changes;
+                         last_payload = family;
+                     });
+    int theme_changes = 0;
+    QObject::connect(manager_.get(), &ThemeManager::theme_changed,
+                     [&](ThemeType) { ++theme_changes; });
+
+    manager_->set_family(ThemeFamily::Cold);
+    EXPECT_EQ(family_changes, 1);
+    EXPECT_EQ(last_payload, ThemeFamily::Cold);
+    EXPECT_EQ(manager_->family(), ThemeFamily::Cold);
+
+    // 同家族重设：幂等，不重发
+    manager_->set_family(ThemeFamily::Cold);
+    EXPECT_EQ(family_changes, 1);
+
+    manager_->set_family(ThemeFamily::Warm);
+    EXPECT_EQ(family_changes, 2);
+    EXPECT_EQ(last_payload, ThemeFamily::Warm);
+
+    // 家族切换不动主题类型：全程无 theme_changed
+    EXPECT_EQ(theme_changes, 0);
+}
+
+// QPalette 融合随家族一致变化：apply_stylesheet 后应用调色板的
+// Window/Highlight/Text 必须等于当前家族×主题的 token。
+TEST_F(ThemeManagerTest, PaletteFollowsFamily)
+{
+    // QColor 经 name() 比对（gtest 无法流式打印 QColor，QString 可）
+    manager_->set_theme(ThemeType::Light);
+
+    manager_->set_family(ThemeFamily::Cold);
+    EXPECT_EQ(QApplication::palette().color(QPalette::Window).name(),
+              tokens_for(ThemeFamily::Cold, ThemeType::Light).window.name());
+    EXPECT_EQ(QApplication::palette().color(QPalette::Highlight).name(),
+              tokens_for(ThemeFamily::Cold, ThemeType::Light).accent.name());
+
+    manager_->set_family(ThemeFamily::Graphite);
+    EXPECT_EQ(QApplication::palette().color(QPalette::Window).name(),
+              tokens_for(ThemeFamily::Graphite, ThemeType::Light).window.name());
+    EXPECT_EQ(QApplication::palette().color(QPalette::Text).name(),
+              tokens_for(ThemeFamily::Graphite, ThemeType::Light).text.name());
+
+    // 暗色主题同轨：palette 与 QSS 同源 token
+    manager_->set_theme(ThemeType::Dark);
+    EXPECT_EQ(QApplication::palette().color(QPalette::Window).name(),
+              tokens_for(ThemeFamily::Graphite, ThemeType::Dark).window.name());
+    EXPECT_EQ(QApplication::palette().color(QPalette::Highlight).name(),
+              tokens_for(ThemeFamily::Graphite, ThemeType::Dark).accent.name());
+
+    // Fusion 基座（token 融合的载体）：app QSS 生效期间 qApp->style() 是
+    // QStyleSheetStyle 包装层（objectName 为空），清掉后暴露的基样式
+    // 必须是 Fusion
+    qApp->setStyleSheet(QString());
+    EXPECT_EQ(QString::compare(qApp->style()->objectName(), QStringLiteral("fusion"),
+                               Qt::CaseInsensitive),
+              0);
+}
+
+// 悬浮速度窗随家族一致变化：按生产接线（main_window_runtime.cpp：
+// family_changed → apply_family）连接后，浮窗局部 QSS 的强调色/分隔线
+// 必须逐家族切换，且不串入其他家族或另一主题的强调色。
+TEST_F(ThemeManagerTest, FloatWidgetFollowsFamily)
+{
+    SpeedFloatWidget float_widget;
+    float_widget.apply_theme(ThemeType::Light);
+    QObject::connect(manager_.get(), &ThemeManager::family_changed, &float_widget,
+                     &SpeedFloatWidget::apply_family);
+
+    manager_->set_family(ThemeFamily::Warm);
+    QString sheet = float_widget.styleSheet();
+    EXPECT_TRUE(sheet.contains(tokens_for(ThemeFamily::Warm, ThemeType::Light).accent.name()));
+    EXPECT_TRUE(sheet.contains(tokens_for(ThemeFamily::Warm, ThemeType::Light).divider.name()));
+
+    manager_->set_family(ThemeFamily::Cold);
+    sheet = float_widget.styleSheet();
+    EXPECT_TRUE(sheet.contains(tokens_for(ThemeFamily::Cold, ThemeType::Light).accent.name()));
+    EXPECT_FALSE(sheet.contains(tokens_for(ThemeFamily::Warm, ThemeType::Light).accent.name()));
+
+    manager_->set_family(ThemeFamily::Graphite);
+    sheet = float_widget.styleSheet();
+    EXPECT_TRUE(sheet.contains(tokens_for(ThemeFamily::Graphite, ThemeType::Light).accent.name()));
+    EXPECT_FALSE(sheet.contains(tokens_for(ThemeFamily::Cold, ThemeType::Light).accent.name()));
+    // 家族切换不动主题类型：Light 主题下浮窗不得串入 Dark 家族强调色
+    EXPECT_FALSE(sheet.contains(tokens_for(ThemeFamily::Graphite, ThemeType::Dark).accent.name()));
+}
+
+// 家族×主题×模式名映射：非空且两两互异（设置页下拉唯一文案）
+TEST_F(ThemeManagerTest, NameMappingsDistinct)
+{
+    for (const ThemeFamily family : kAllFamilies) {
+        EXPECT_FALSE(ThemeManager::family_name(family).isEmpty());
+    }
+    EXPECT_NE(ThemeManager::family_name(ThemeFamily::Warm),
+              ThemeManager::family_name(ThemeFamily::Cold));
+    EXPECT_NE(ThemeManager::family_name(ThemeFamily::Cold),
+              ThemeManager::family_name(ThemeFamily::Graphite));
+    EXPECT_NE(ThemeManager::theme_name(ThemeType::Light),
+              ThemeManager::theme_name(ThemeType::Dark));
+    EXPECT_NE(ThemeManager::mode_name(ThemeMode::Light),
+              ThemeManager::mode_name(ThemeMode::Dark));
+    EXPECT_NE(ThemeManager::mode_name(ThemeMode::Dark),
+              ThemeManager::mode_name(ThemeMode::System));
+}
+
+// set_theme_mode 解析语义：显式浅色/深色直接生效，跟随系统按
+// detect_system_theme() 解析（环境无关地与探测结果对账）。
+TEST_F(ThemeManagerTest, SetThemeModeResolves)
+{
+    int theme_changes = 0;
+    QObject::connect(manager_.get(), &ThemeManager::theme_changed,
+                     [&](ThemeType) { ++theme_changes; });
+
+    manager_->set_theme_mode(ThemeMode::Dark);
+    EXPECT_EQ(manager_->mode(), ThemeMode::Dark);
+    EXPECT_EQ(manager_->current_theme(), ThemeType::Dark);
+    EXPECT_EQ(theme_changes, 1);
+
+    manager_->set_theme_mode(ThemeMode::Light);
+    EXPECT_EQ(manager_->mode(), ThemeMode::Light);
+    EXPECT_EQ(manager_->current_theme(), ThemeType::Light);
+    EXPECT_EQ(theme_changes, 2);
+
+    manager_->set_theme_mode(ThemeMode::System);
+    EXPECT_EQ(manager_->mode(), ThemeMode::System);
+    EXPECT_EQ(manager_->current_theme(), ThemeManager::detect_system_theme());
+}
+
+// toggle_theme 翻转 + theme_changed 每次实际翻转都发射
+TEST_F(ThemeManagerTest, ToggleThemeEmitsOnChange)
+{
+    manager_->set_theme(ThemeType::Light);
+    int theme_changes = 0;
+    ThemeType last_payload = manager_->current_theme();
+    QObject::connect(manager_.get(), &ThemeManager::theme_changed,
+                     [&](ThemeType theme) {
+                         ++theme_changes;
+                         last_payload = theme;
+                     });
+
+    manager_->toggle_theme();
+    EXPECT_EQ(manager_->current_theme(), ThemeType::Dark);
+    EXPECT_EQ(theme_changes, 1);
+    EXPECT_EQ(last_payload, ThemeType::Dark);
+
+    manager_->toggle_theme();
+    EXPECT_EQ(manager_->current_theme(), ThemeType::Light);
+    EXPECT_EQ(theme_changes, 2);
+}
+
+} // namespace
+} // namespace falcon::desktop
+
+int main(int argc, char** argv)
+{
+    // 与 clipboard 测试同口径：优先环境给出的真实平台（xvfb-run 的 xcb /
+    // 桌面会话）；无显示环境回落 offscreen——QPalette/QStyle/QSS 渲染在
+    // offscreen 均可用。
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM") &&
+        qEnvironmentVariableIsEmpty("DISPLAY") &&
+        qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")) {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+    }
+    QApplication app(argc, argv);
+    ::testing::InitGoogleTest(&argc, argv);
+    return RUN_ALL_TESTS();
+}
