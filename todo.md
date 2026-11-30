@@ -1,8 +1,8 @@
 # TODO
 
 > 本文件是需求清单，供人阅读：每条需求一行，完成项保留一行证据
-> （commit 哈希 + 测试计数）。历史工作叙述见 `CLAUDE.md` 变更记录
-> 与各 commit 信息，不在本文件复述。
+> （commit 哈希 + 测试计数）。历史工作叙述见 `changelog/` 变更记录
+> 归档与各 commit 信息，不在本文件复述。
 
 ## 目标
 
@@ -186,8 +186,8 @@ apps/
 - [x] aria2 功能对齐 10 项全部落地：断点续传/多连接/限速/超时语义
   （停滞看门狗）/条件下载/自动改名/覆盖保护/客户端 TLS 证书/文件
   分配/文件哈希/做种份额。
-  - 证据：2026-09-13 至 2026-09-30 逐项 commit（见 CLAUDE.md 变更
-    记录）；SFTP（#2）2026-10-01 落地（libssh2 真实实现 +
+  - 证据：2026-09-13 至 2026-09-30 逐项 commit（见 changelog/ 变更
+    记录归档）；SFTP（#2）2026-10-01 落地（libssh2 真实实现 +
     known_hosts 验证 + 真实 sshd 走查 4 项）。
 - [x] aria2 V2-原生化：HTTP Digest（V1 CURLAUTH_ANY 已含，V2 经适配层
   401 回退 V1 兜底）、socks/HTTPS 代理（V2 判 Unsupported 回退 V1）。
@@ -221,7 +221,7 @@ apps/
 - [x] 阶段 1+2 收口：falcon-swarmd 目录服务 + 节点侧 SwarmClient +
   daemon 公告/查询/RPC + 入站 `GET /by-sha256/<hex>` 数据服务 + swarm
   源注入 V2 镜像池 + NAT 过滤。
-  - 证据：2026-09-25 至 2026-10-10（见 CLAUDE.md 变更记录）；e2e 4/4
+  - 证据：2026-09-25 至 2026-10-10（见 changelog/ 归档）；e2e 4/4
     全绿，daemon 门禁全套件绿。
 - [ ] P2SP 阶段 3（可选，按需求触发）：动态加入源/mDNS/R3/多群组，
   触发条件见设计文档 §12/§13 延后表。
@@ -235,7 +235,7 @@ apps/
   任务视图、云存储浏览、资源搜索、双后端（进程内引擎 / daemon RPC +
   WebSocket 事件刷新）、做种状态列、任务拖拽排序、warm console 重
   设计、IPC 只读端点 + 浏览器扩展 0.2.0。
-  - 证据：build-desktop 全量 ctest 2610/2610（见 CLAUDE.md 变更记录）。
+  - 证据：build-desktop 全量 ctest 2610/2610（见 changelog/ 归档）。
 - [ ] 更多私有协议与网盘直链解析（百度/阿里云盘/夸克等；需点名目标
   网盘与接入方式）。
 - [ ] 移动端支持。
@@ -244,8 +244,8 @@ apps/
 
 - [x] 测试覆盖率基线收口：行覆盖 68.1% → 96.3%+，全量 ctest 2500+
   过零失败。
-  - 证据：2026-09-13 至 2026-09-28 批次 A1-A11/Z2 等（见 CLAUDE.md
-    变更记录）；build-cov 全量 ctest 2500/2500。
+  - 证据：2026-09-13 至 2026-09-28 批次 A1-A11/Z2 等（见 changelog/
+    归档的变更记录）；build-cov 全量 ctest 2500/2500。
 - [x] 故障注入框架：`injection.hpp`（编译期零成本）+ 37 个注入点 +
   泄漏式注入接线修复 15 处。
 - [x] Windows 桌面 Qt 插件搜索修复（qt.conf + CI 产物整目录打包）+ 资源
@@ -351,7 +351,7 @@ apps/
   - [x] ⑤ 嗅探列表不再出现 content-type=text/html 误报：`classifyMediaUrl('https://x/video/play.mp4','text/html; charset=utf-8')==null`、`('…/data.mp4','application/json')==null`、`('…/a.mp3','text/plain')==null`；对照 `('…/a.mp4','video/mp4').kind=='video'`、无 ct 路径 `('…/a.mp4','').kind=='video'` 不变
   - 验证方式：无浏览器环境，用 vm 沙箱打桩后执行**真实 service_worker.js**（非复制逻辑）跑 27 项断言全过；`node --check` 四 JS 全过 + ESM 解析确认无 top-level await（MV3 红线）；i18n 双 locale 各 60 键集合/占位符一致，options.js 30 个 DOM id 与 19 个 i18n 键全部可解析；manifest 版本保持 0.2.0 未动
 - [x] NIGHTLY-EXT-002 [P1] nightly 补浏览器扩展产物（Chrome/Edge MV3，2026-11-14 用户令）：nightly-build.yml 增 extension 打包步——apps/browser_extension 打 zip（manifest mv3 0.2.0：service_worker/_locales en+zh_CN/batch/options/popup 全量）资产 falcon-nightly-extension-chrome.zip + Edge 同包另名（Chromium 内核通用，双资产名覆盖两商店口径）+ SHA256SUMS；发布进 nightly release。验收：首跑产物可解压加载（chrome://developer mode load unpacked 口径说明进 README）。
-  - 证据：nightly-build.yml create-nightly-release 增打包/结构校验/SHA256SUMS 三步（zip 根含 manifest 本机实证：20 entries 71677B，manifest 0.2.0/mv3/default_locale en + _locales en 与 zh_CN 各 60 键 + 7 必备文件逐一 test -f 过）+ release files 清单与下载说明表补双 zip/SHA256SUMS 行；README 双语 Quick Start 增浏览器扩展安装小节（解压 → chrome://extensions/edge://extensions 开发者模式 → Load unpacked 选解压目录；Edge 可直接用 chrome 包）；workflow_dispatch 首跑结果见 CLAUDE.md 变更记录。
+  - 证据：nightly-build.yml create-nightly-release 增打包/结构校验/SHA256SUMS 三步（zip 根含 manifest 本机实证：20 entries 71677B，manifest 0.2.0/mv3/default_locale en + _locales en 与 zh_CN 各 60 键 + 7 必备文件逐一 test -f 过）+ release files 清单与下载说明表补双 zip/SHA256SUMS 行；README 双语 Quick Start 增浏览器扩展安装小节（解压 → chrome://extensions/edge://extensions 开发者模式 → Load unpacked 选解压目录；Edge 可直接用 chrome 包）；workflow_dispatch 首跑结果见 changelog/ 变更记录归档。
 - [x] EXT-FF-001 [P1] Firefox 扩展真适配 + 独立打包（2026-11-15 用户令「火狐单独的出插件打包」，同令 Chromium 收敛单包不回退）：①共享 API shim `api.js`（`var api = typeof browser !== "undefined" ? browser : chrome`，var 落全局对象保跨脚本可见）——45 处 `chrome.*` 调用点全改走 `api.*`（worker 23 + popup 15 + options 3 + batch 4），业务逻辑零改动；②manifest 变体构建期注入（`build_firefox.sh`：`background.scripts: [api.js, service_worker.js]` 替代 service_worker + `browser_specific_settings.gecko.id=falcon@cuihairu.github.io` + `strict_min_version 115.0` + del minimum_chrome_version）——Firefox 稳定版从未支持 MV3 service worker，event page 是其 MV3 background 形态；③webRequest `extraHeaders` Chromium 专属（Firefox 拒绝该值），两监听 spec 改引擎门禁三元（Firefox 暴露这些头无需该标志）；④基座 manifest 删 `"type": "module"`（死配置：全库零 ESM import，且 module worker 里 importScripts 抛异常）；⑤五 JS `node --check` 全过 + 本机双包构建/结构自检（chromium 8 必备文件 + firefox manifest 形态 jq 断言）+ `web-ext lint` 门禁；⑥README 双语 Firefox 安装小节（about:debugging 临时加载，重启失效）。
   - 证据：交付 commit 2ee6de6/6d4d78c；CI 验收（2026-11-18 复核）——nightly run 43665513328 五 job 全绿（Create Nightly Release 29s），release nightly 八资产 = 双扩展 zip + SHA256SUMS + 五桌面包（旧 chrome/edge zip 按名清扫）；firefox zip 下载核对：sha256 对 SHA256SUMS OK、manifest 落 zip 根、`background.scripts=api.js+service_worker.js`、gecko id falcon@cuihairu.github.io、strict_min_version 115.0、data_collection_permissions required=[none]、minimum_chrome_version 已删、api.js shim 在位、无构建脚本泄漏；chromium 包形态不变（service_worker 形态/minimum_chrome_version 保留）；CI Firefox 腿 web-ext lint 零 error 门禁（2ee6de6 run 43664988980 绿）。
 - [ ] EXT-AMO-001 [P2] 扩展上架 addons.mozilla.org（AMO 正式版，2026-11-15 立项随 EXT-FF-001）：阻塞=需用户提供 Mozilla 账号（addons.mozilla.org 注册）+ AMO 审核（首次审核通常数天）。准备面已就绪：gecko.id 固定（falcon@cuihairu.github.io）+ strict_min_version 115.0 + web-ext lint 门禁；上架即解决 Firefox 临时加载重启失效问题（README 已注记）。验收：AMO 提交→审核通过→签名 xpi 可永久安装。
