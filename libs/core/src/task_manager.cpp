@@ -8,6 +8,14 @@
 
 namespace falcon {
 
+// Impl 在公共头里只做前向声明（unique_ptr<Impl> 成员），析构必须在看到
+// Impl 完整类型的翻译单元里显式定义（= default 也要写出），否则消费方
+// 链接时报 undefined reference to TaskManager::~TaskManager()
+TaskManager::TaskManager(const TaskManagerConfig& config, EventDispatcher* event_dispatcher)
+    : impl_(std::make_unique<Impl>(config, event_dispatcher)) {}
+
+TaskManager::~TaskManager() = default;
+
 TaskId TaskManager::add_task(DownloadTask::Ptr task, TaskPriority priority) {
     return impl_->add_task(std::move(task), priority);
 }
