@@ -33,22 +33,6 @@
 #include <fcntl.h>
 #endif
 
-namespace {
-
-// 跨平台前导零计数
-inline int clzByte(uint8_t byte) {
-    if (byte == 0) return 8;
-#ifdef _WIN32
-    unsigned long index = 0;
-    _BitScanReverse(&index, byte);
-    return 7 - static_cast<int>(index);
-#else
-    return __builtin_clz(byte) - 24;
-#endif
-}
-
-} // anonymous namespace
-
 namespace falcon {
 namespace protocols {
 
@@ -116,76 +100,6 @@ std::vector<std::pair<std::string, uint16_t>> parseCompactPeers(const std::strin
 }
 
 } // anonymous namespace
-
-namespace DhtUtils {
-
-DhtNodeId generateRandomNodeId() {
-    DhtNodeId id;
-    std::random_device rd;
-    std::mt19937 gen(rd());
-    std::uniform_int_distribution<int> dis(0, 255);
-
-    for (auto& byte : id) {
-        byte = static_cast<uint8_t>(dis(gen));
-    }
-    return id;
-}
-
-DhtNodeId nodeIdFromString(const std::string& str) {
-    DhtNodeId id{};
-    // 40 位合法 hex → 20 字节解码（info_hash / 消息 id 字段的文本编码形式），
-    // 与 nodeIdToString 构成往返
-    auto hexVal = [](char c) -> int {
-        if (c >= '0' && c <= '9') return c - '0';
-        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-        return -1;
-    };
-    if (str.size() == id.size() * 2) {
-        bool valid = true;
-        for (size_t i = 0; i < id.size(); ++i) {
-            int hi = hexVal(str[i * 2]);
-            int lo = hexVal(str[i * 2 + 1]);
-            if (hi < 0 || lo < 0) {
-                valid = false;
-                break;
-            }
-            id[i] = static_cast<uint8_t>((hi << 4) | lo);
-        }
-        if (valid) {
-            return id;
-        }
-    }
-    // 非 hex 形态回退：按原始字节截断/补零
-    // （(std::min)：加括号防止 Windows.h 的 min 宏展开）
-    size_t len = (std::min)(str.size(), id.size());
-    std::memcpy(id.data(), str.data(), len);
-    return id;
-}
-
-std::string nodeIdToString(const DhtNodeId& id) {
-    std::ostringstream oss;
-    for (auto byte : id) {
-        oss << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(byte);
-    }
-    return oss.str();
-}
-
-DhtNodeId xorDistance(const DhtNodeId& a, const DhtNodeId& b) {
-    DhtNodeId result;
-    for (size_t i = 0; i < result.size(); ++i) {
-        result[i] = a[i] ^ b[i];
-    }
-    return result;
-}
-
-bool distanceLessThan(const DhtNodeId& a, const DhtNodeId& b, const DhtNodeId& target) {
-    auto distA = xorDistance(a, target);
-    auto distB = xorDistance(b, target);
-    return distA < distB;
-}
-
-} // namespace DhtUtils
 
 //==============================================================================
 // DhtNode
