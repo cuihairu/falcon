@@ -1,32 +1,270 @@
 /**
  * @file settings_page_sections.cpp
- * @brief Settings page implementation
+ * @brief Settings page section builders
  * @author Falcon Team
  * @date 2025-12-28
  */
 
 #include "settings_page.hpp"
 
-#include "../dialogs/search_engine_dialog.hpp"
-#include "../services/search_engine_catalog.hpp"
 #include "../services/update_checker.hpp"
 #include "../utils/theme_manager.hpp"
 
-#include <QFontMetrics>
-#include <QMessageBox>
-
-#include <QVBoxLayout>
-#include <QHBoxLayout>
+#include <QDir>
 #include <QFormLayout>
 #include <QGroupBox>
-#include <QFileDialog>
+#include <QHBoxLayout>
 #include <QLabel>
-#include <QHeaderView>
-#include <QScrollArea>
-#include <QFrame>
-#include <QStyle>
+#include <QVBoxLayout>
 
 namespace falcon::desktop {
+
+QWidget* SettingsPage::create_clipboard_section_widget()
+{
+    auto* group = new QGroupBox(tr("剪切板监听"), this);
+
+    auto* layout = new QVBoxLayout(group);
+    layout->setSpacing(16);
+    layout->setContentsMargins(16, 8, 16, 16);
+
+    // Enable monitoring checkbox
+    clipboard_monitoring_checkbox_ = new QCheckBox(tr("自动检测剪切板链接"), this);
+    // 勾选即时生效（沿搜索引擎复选框范式）：不经「应用」按钮立即启停监听；
+    // 持久化由 MainWindow 的 toggled 处理器即时落盘（悬浮窗位置同款范式）
+    connect(clipboard_monitoring_checkbox_, &QCheckBox::toggled, this,
+            [this](bool checked) { emit clipboard_monitoring_toggled(checked); });
+
+    auto* desc_label = new QLabel(
+        tr("自动从剪切板检测下载链接（HTTP、FTP、磁力链等）。"),
+        this
+    );
+    desc_label->setWordWrap(true);
+    desc_label->setObjectName("cardInfoLabel");
+
+    layout->addWidget(clipboard_monitoring_checkbox_);
+    layout->addWidget(desc_label);
+
+    // Detection delay
+    auto* delay_layout = new QHBoxLayout();
+    auto* delay_label = new QLabel(tr("检测间隔:"), this);
+
+    clipboard_delay_spin_ = new QSpinBox(this);
+    clipboard_delay_spin_->setRange(500, 10000);
+    clipboard_delay_spin_->setValue(1000);
+    clipboard_delay_spin_->setSuffix(" ms");
+
+    auto* delay_hint = new QLabel(tr("（避免重复触发）"), this);
+    delay_hint->setObjectName("cardInfoLabel");
+
+    delay_layout->addWidget(delay_label);
+    delay_layout->addWidget(clipboard_delay_spin_);
+    delay_layout->addWidget(delay_hint);
+    delay_layout->addStretch();
+
+    layout->addLayout(delay_layout);
+
+    return group;
+}
+
+QWidget* SettingsPage::create_download_section_widget()
+{
+    auto* group = new QGroupBox(tr("下载"), this);
+
+    auto* layout = new QFormLayout(group);
+    layout->setSpacing(16);
+    layout->setContentsMargins(16, 8, 16, 16);
+    layout->setLabelAlignment(Qt::AlignRight);
+
+    // Default download directory
+    auto* dir_label = new QLabel(tr("默认下载目录:"), this);
+
+    auto* dir_layout = new QHBoxLayout();
+    dir_layout->setSpacing(8);
+    download_dir_edit_ = new QLineEdit(QDir::homePath() + "/Downloads", this);
+    download_dir_edit_->setReadOnly(true);
+    dir_layout->addWidget(download_dir_edit_, 1);
+
+    auto* browse_btn = new QPushButton(tr("浏览..."), this);
+    browse_btn->setCursor(Qt::PointingHandCursor);
+    browse_btn->setObjectName("toolButton");
+    connect(browse_btn, &QPushButton::clicked, this, &SettingsPage::browse_download_dir);
+    dir_layout->addWidget(browse_btn);
+
+    layout->addRow(dir_label, dir_layout);
+
+    // Maximum concurrent downloads
+    auto* max_label = new QLabel(tr("最大并发下载数:"), this);
+    auto* max_layout = new QHBoxLayout();
+    max_layout->setSpacing(8);
+
+    max_downloads_spin_ = new QSpinBox(this);
+    max_downloads_spin_->setRange(1, 10);
+    max_downloads_spin_->setValue(3);
+    max_layout->addWidget(max_downloads_spin_);
+    max_layout->addStretch();
+
+    layout->addRow(max_label, max_layout);
+
+    return group;
+}
+
+QWidget* SettingsPage::create_speed_limit_section_widget()
+{
+    auto* group = new QGroupBox(tr("限速"), this);
+
+    auto* layout = new QFormLayout(group);
+    layout->setSpacing(16);
+    layout->setContentsMargins(16, 8, 16, 16);
+    layout->setLabelAlignment(Qt::AlignRight);
+
+    // Task speed limit
+    auto* task_limit_label = new QLabel(tr("单任务限速:"), this);
+    auto* task_limit_layout = new QHBoxLayout();
+    task_limit_layout->setSpacing(8);
+
+    task_speed_limit_spin_ = new QSpinBox(this);
+    task_speed_limit_spin_->setRange(0, 100000);
+    task_speed_limit_spin_->setValue(0);
+    task_speed_limit_spin_->setSuffix(" KB/s");
+    task_speed_limit_spin_->setSpecialValueText(tr("不限速"));
+    task_limit_layout->addWidget(task_speed_limit_spin_);
+
+    auto* task_limit_hint = new QLabel(tr("（0 = 不限速）"), this);
+    task_limit_hint->setObjectName("cardInfoLabel");
+    task_limit_layout->addWidget(task_limit_hint);
+    task_limit_layout->addStretch();
+
+    layout->addRow(task_limit_label, task_limit_layout);
+
+    // Global speed limit
+    auto* global_limit_label = new QLabel(tr("全局限速:"), this);
+    auto* global_limit_layout = new QHBoxLayout();
+    global_limit_layout->setSpacing(8);
+
+    global_speed_limit_spin_ = new QSpinBox(this);
+    global_speed_limit_spin_->setRange(0, 100000);
+    global_speed_limit_spin_->setValue(0);
+    global_speed_limit_spin_->setSuffix(" KB/s");
+    global_speed_limit_spin_->setSpecialValueText(tr("不限速"));
+    global_limit_layout->addWidget(global_speed_limit_spin_);
+
+    auto* global_limit_hint = new QLabel(tr("（0 = 不限速）"), this);
+    global_limit_hint->setObjectName("cardInfoLabel");
+    global_limit_layout->addWidget(global_limit_hint);
+    global_limit_layout->addStretch();
+
+    layout->addRow(global_limit_label, global_limit_layout);
+
+    // 说明文字
+    auto* desc_label = new QLabel(
+        tr("限速有助于控制带宽占用；全局限速对所有下载任务生效。"),
+        this
+    );
+    desc_label->setWordWrap(true);
+    desc_label->setObjectName("cardInfoLabel");
+    layout->addRow("", desc_label);
+
+    return group;
+}
+
+QWidget* SettingsPage::create_seeding_section_widget()
+{
+    auto* group = new QGroupBox(tr("做种（BitTorrent）"), this);
+
+    auto* layout = new QFormLayout(group);
+    layout->setSpacing(16);
+    layout->setContentsMargins(16, 8, 16, 16);
+    layout->setLabelAlignment(Qt::AlignRight);
+
+    // seed-ratio 默认值
+    auto* ratio_label = new QLabel(tr("做种份额比:"), this);
+    auto* ratio_layout = new QHBoxLayout();
+    ratio_layout->setSpacing(8);
+
+    seed_ratio_spin_ = new QDoubleSpinBox(this);
+    seed_ratio_spin_->setRange(0.0, 999.0);
+    seed_ratio_spin_->setSingleStep(0.05);
+    seed_ratio_spin_->setDecimals(2);
+    seed_ratio_spin_->setValue(1.0);
+    ratio_layout->addWidget(seed_ratio_spin_);
+
+    auto* ratio_hint = new QLabel(tr("（0 = 不按份额停止）"), this);
+    ratio_hint->setObjectName("cardInfoLabel");
+    ratio_layout->addWidget(ratio_hint);
+    ratio_layout->addStretch();
+
+    layout->addRow(ratio_label, ratio_layout);
+
+    // seed-time 默认值（分钟）
+    auto* time_label = new QLabel(tr("做种时长:"), this);
+    auto* time_layout = new QHBoxLayout();
+    time_layout->setSpacing(8);
+
+    seed_time_spin_ = new QSpinBox(this);
+    seed_time_spin_->setRange(0, 525600);
+    seed_time_spin_->setValue(0);
+    seed_time_spin_->setSuffix(tr(" 分钟"));
+    seed_time_spin_->setSpecialValueText(tr("不限时"));
+    time_layout->addWidget(seed_time_spin_);
+
+    auto* time_hint = new QLabel(tr("（0 = 不限时，仅按份额比停止）"), this);
+    time_hint->setObjectName("cardInfoLabel");
+    time_layout->addWidget(time_hint);
+    time_layout->addStretch();
+
+    layout->addRow(time_label, time_layout);
+
+    // 说明文字
+    auto* desc_label = new QLabel(
+        tr("做种默认值对新 BitTorrent 任务生效；满足任一条件（份额比或时长）即停止做种。"),
+        this
+    );
+    desc_label->setWordWrap(true);
+    desc_label->setObjectName("cardInfoLabel");
+    layout->addRow("", desc_label);
+
+    return group;
+}
+
+QWidget* SettingsPage::create_trash_section_widget()
+{
+    auto* group = new QGroupBox(tr("回收站"), this);
+
+    auto* layout = new QFormLayout(group);
+    layout->setSpacing(16);
+    layout->setContentsMargins(16, 8, 16, 16);
+    layout->setLabelAlignment(Qt::AlignRight);
+
+    // 保留天数
+    auto* days_label = new QLabel(tr("文件保留:"), this);
+    auto* days_layout = new QHBoxLayout();
+    days_layout->setSpacing(8);
+
+    trash_retention_spin_ = new QSpinBox(this);
+    trash_retention_spin_->setRange(0, 365);
+    trash_retention_spin_->setValue(7);
+    trash_retention_spin_->setSuffix(tr(" 天"));
+    trash_retention_spin_->setSpecialValueText(tr("不自动清理"));
+    days_layout->addWidget(trash_retention_spin_);
+
+    auto* days_hint = new QLabel(tr("（0 = 不自动清理，仅手动清空）"), this);
+    days_hint->setObjectName("cardInfoLabel");
+    days_layout->addWidget(days_hint);
+    days_layout->addStretch();
+
+    layout->addRow(days_label, days_layout);
+
+    // 说明文字
+    auto* desc_label = new QLabel(
+        tr("删除任务时，成品文件移入下载目录的 .falcon-trash 暂存；超过保留天数后启动时自动清理，期间可随时恢复。"),
+        this
+    );
+    desc_label->setWordWrap(true);
+    desc_label->setObjectName("cardInfoLabel");
+    layout->addRow("", desc_label);
+
+    return group;
+}
 
 QWidget* SettingsPage::create_completion_action_section_widget()
 {
@@ -284,31 +522,6 @@ QWidget* SettingsPage::create_about_section_widget()
     return group;
 }
 
-QLayout* SettingsPage::create_action_buttons_layout()
-{
-    auto* layout = new QHBoxLayout();
-    layout->setSpacing(12);
-    layout->setContentsMargins(0, 20, 0, 0);
-
-    layout->addStretch();
-
-    reset_button_ = new QPushButton(tr("重置"), this);
-    reset_button_->setCursor(Qt::PointingHandCursor);
-    reset_button_->setMinimumWidth(100);
-    reset_button_->setObjectName("toolButton");
-    connect(reset_button_, &QPushButton::clicked, this, &SettingsPage::reset_to_defaults);
-    layout->addWidget(reset_button_);
-
-    apply_button_ = new QPushButton(tr("应用"), this);
-    apply_button_->setCursor(Qt::PointingHandCursor);
-    apply_button_->setMinimumWidth(100);
-    apply_button_->setObjectName("primaryButton");
-    connect(apply_button_, &QPushButton::clicked, this, &SettingsPage::apply_settings);
-    layout->addWidget(apply_button_);
-
-    return layout;
-}
-
 QWidget* SettingsPage::create_appearance_section_widget()
 {
     auto* group = new QGroupBox(tr("外观"), this);
@@ -386,26 +599,4 @@ QWidget* SettingsPage::create_appearance_section_widget()
     return group;
 }
 
-void SettingsPage::set_task_view_grid(bool grid_view)
-{
-    if (!task_view_combo_) {
-        return;
-    }
-    const int want = task_view_combo_->findData(grid_view);
-    if (want < 0 || task_view_combo_->currentIndex() == want) {
-        return;
-    }
-    // 程序化回写不反向触发 task_view_grid_changed（避免设置页→下载页→设置页回环）
-    QSignalBlocker blocker(task_view_combo_);
-    task_view_combo_->setCurrentIndex(want);
 }
-
-bool SettingsPage::is_task_view_grid() const
-{
-    if (!task_view_combo_) {
-        return true;  // 默认卡片视图
-    }
-    return task_view_combo_->currentData().toBool();
-}
-
-} // namespace falcon::desktop

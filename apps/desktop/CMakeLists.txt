@@ -56,7 +56,9 @@ set(SOURCES
     src/pages/discovery_page.cpp
     src/pages/trash_page.cpp
     src/pages/settings_page.cpp
+    src/pages/settings_page_fields.cpp
     src/pages/settings_page_sections.cpp
+    src/pages/settings_page_search_engines.cpp
     src/pages/device_pages.cpp
     src/pages/social_pages.cpp
     src/dialogs/add_download_dialog.cpp
