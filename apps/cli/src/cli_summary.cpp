@@ -1,6 +1,6 @@
 /**
- * @file main.cpp
- * @brief falcon-cli 主程序入口
+ * @file cli_summary.cpp
+ * @brief falcon-cli 摘要统计与 P2SP 单发公告（自 main.cpp 拆出）
  * @author Falcon Team
  * @date 2025-12-21
  */
@@ -9,6 +9,7 @@
 #include <falcon/download_options.hpp>
 #include <falcon/event_listener.hpp>
 #include "arg_parser.hpp"
+#include "cli_summary.hpp"
 #include "config_loader.hpp"
 #include "terminal.hpp"
 
@@ -161,7 +162,7 @@ static bool parse_swarm_server(const std::string& spec,
  * TTL 到期摘除；announce 失败 WARN 不失败下载）。daemon 是共享的一等
  * 形态（SwarmAnnouncer 常驻续租），CLI 公告属尽力而为，绝不改变退出码。
  */
-static void announce_p2sp_resources(
+void announce_p2sp_resources(
     const CliArgs& args,
     const std::vector<std::shared_ptr<falcon::DownloadTask>>& tasks) {
     if (args.swarm_server.empty()) {
@@ -294,8 +295,3 @@ static void announce_p2sp_resources(
     client.stop();
 #endif
 }
-
-//==============================================================================
-// 主函数
-//==============================================================================
-
