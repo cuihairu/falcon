@@ -151,6 +151,10 @@ void MainWindow::setup_speed_float()
 {
     speed_float_ = new SpeedFloatWidget(nullptr); // 独立顶层悬浮窗
     speed_float_->apply_theme(theme_manager_->current_theme());
+    // 家族同样要显式喂一次：set_family() 在构造期（本方法之前）就发射过
+    // family_changed，此时浮窗尚未创建、槽未连接，信号已错过；不显式应用
+    // 则 family_ 恒为默认 Warm，冷灰两族下浮窗颜色与主窗不同源
+    speed_float_->apply_family(theme_manager_->family());
 
     // 拖动结束即持久化位置（不等设置页"应用"——位置是即时的空间状态）
     connect(speed_float_, &SpeedFloatWidget::position_changed, this,

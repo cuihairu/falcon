@@ -224,6 +224,29 @@ TEST_F(ThemeManagerTest, FloatWidgetFollowsFamily)
     EXPECT_FALSE(sheet.contains(tokens_for(ThemeFamily::Graphite, ThemeType::Dark).accent.name()));
 }
 
+// 迟到控件必须显式读当前家族：family_changed 在控件创建/连接之前发射时
+// （MainWindow 构造期 set_family 先于 setup_speed_float），信号不会回溯投递，
+// 新控件 family_ 恒为默认 Warm。模拟该时序：先 set_family(Cold) 再建浮窗、
+// 仅按生产路径喂 apply_theme + apply_family(manager->family())，浮窗必须显示
+// Cold 强调色而非 Warm——钉住「初始化须显式喂当前家族」这条不变量，防回归成
+// 永远暖橙的悬浮窗（本仓 2026-12-01 实证缺陷）。
+TEST_F(ThemeManagerTest, LateWidgetReadsCurrentFamily)
+{
+    // 构造期家族已是 Cold（信号已发射，此刻无浮窗接收）
+    manager_->set_theme(ThemeType::Light);
+    manager_->set_family(ThemeFamily::Cold);
+
+    // 生产接线顺序：apply_theme 后补 apply_family(manager->family())
+    SpeedFloatWidget float_widget;
+    float_widget.apply_theme(ThemeType::Light);
+    float_widget.apply_family(manager_->family());
+
+    const QString sheet = float_widget.styleSheet();
+    EXPECT_TRUE(sheet.contains(tokens_for(ThemeFamily::Cold, ThemeType::Light).accent.name()))
+        << "float stuck at default Warm family";
+    EXPECT_FALSE(sheet.contains(tokens_for(ThemeFamily::Warm, ThemeType::Light).accent.name()));
+}
+
 // 家族×主题×模式名映射：非空且两两互异（设置页下拉唯一文案）
 TEST_F(ThemeManagerTest, NameMappingsDistinct)
 {

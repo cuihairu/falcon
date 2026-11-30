@@ -9,6 +9,8 @@
 
 #include "../utils/icon_utils.hpp"
 
+#include <QShowEvent>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QButtonGroup>
 #include <QFrame>
@@ -34,6 +36,31 @@ SideBar::SideBar(QWidget* parent)
 {
     nav_group_->setExclusive(true);
     setup_ui();
+}
+
+void SideBar::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    // UI 审计/截图自动化的坐标调试口：FALCON_NAV_DUMP=1 时首展后延时打印
+    // 每个导航按钮的窗口坐标，供 xdotool 精确点击。延时因首展时刻布局
+    // 尚未 polish（QSS 字号/尺寸未落地），同步读几何会拿到过期值
+    if (!nav_dumped_ && qEnvironmentVariableIsSet("FALCON_NAV_DUMP")) {
+        nav_dumped_ = true;
+        QTimer::singleShot(600, this, &SideBar::dump_nav_geometry);
+    }
+}
+
+void SideBar::dump_nav_geometry()
+{
+    for (QPushButton* button : findChildren<QPushButton*>()) {
+        if (button->objectName() != QLatin1String("navTab")) {
+            continue;
+        }
+        const QRect rect = button->rect();
+        const QPoint top_left = button->mapTo(window(), rect.topLeft());
+        qInfo("NAVDUMP %s %d %d", qPrintable(button->text()),
+              top_left.x() + rect.width() / 2, top_left.y() + rect.height() / 2);
+    }
 }
 
 SideBar::~SideBar() = default;

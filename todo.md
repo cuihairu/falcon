@@ -253,8 +253,13 @@ apps/
   + 离屏 UI 截图沙盒。
 - [x] daemon MCP server 阶段 1+2：`POST /mcp` 10+3 工具 + stdio 薄壳（commit d898fe0（阶段 1）+72dfc63+c9e40b0+abee4fa（阶段 2 增量 1-3，SSE 收口），2026-12-01）
   `falcon-mcp` + `GET /mcp` SSE 进度订阅。
-- [ ] UI-AUDIT（P2）：原生桌面界面按 impeccable 流程补审（层级/排版/
+- [x] UI-AUDIT（P2）：原生桌面界面按 impeccable 流程补审（层级/排版/
   对比度 a11y/布局/边界态），报告+截图入 `docs/review/`，坏损当场修。
+  证据：对比度 6 组合 0 失败 + token 纪律 + 42 面截图（6 主题 × 7 面，md5
+  互异）+ 层级/排版/布局/边界态报告 `docs/review/README.md`；坏损当场修 1
+  项（悬浮速度窗忽略主题家族，setup_speed_float 补 apply_family，三族浮窗
+  截图由字节相同→互异；回归测试 LateWidgetReadsCurrentFamily 9/9 绿）。
+  视觉类条目 UI-RD-002-C 仍待用户亲验。
 - [ ] DOC-GIF（P2）：配置开关效果动态图——枚举全部「开启后有效果」的
   开关/配置项，自动流水线生成 off/on 对比 + GIF，落 `docs`「配置效果」
   页（双语）逐开关嵌入，兼作配置效果回归测试。

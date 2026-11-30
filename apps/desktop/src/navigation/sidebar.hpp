@@ -65,8 +65,18 @@ signals:
     void shareRecordsClicked();
     void nasWebClicked();
 
+protected:
+    /**
+     * 首展后（布局已激活）按需 dump 导航按钮几何——UI 审计/截图自动化的
+     * 坐标调试口（FALCON_NAV_DUMP=1），与 FALCON_PROTO_GEOM_DEBUG 同模式，
+     * 默认零开销
+     */
+    void showEvent(QShowEvent* event) override;
+
 private:
     void setup_ui();
+    void dump_nav_geometry();
+    bool nav_dumped_ = false;
     void create_download_section();
     void create_space_section();
     void create_device_section();
