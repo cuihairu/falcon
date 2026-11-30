@@ -275,7 +275,7 @@ apps/
 
 ## 桌面 UI 重设计第二轮（用户令 2026-11-07 晚：falcon UI 重新设计）
 
-- [x] UI-RD-001 [P1] 桌面 UI 重设计提案：先原型后实现（铁律）。产出=完整功能面原型集（主视图表格/网格、添加对话框、云盘、资源发现、设置、回收站、托盘菜单、亮暗双主题——13 视图面全覆盖，复用 ui-sandbox 真组件渲染管线与现有 design tokens），给出 2-3 个完整设计方向（warm console 迭代版 / cold utility 迭代版 / 新方向），每个方向出关键视图渲染图+对比说明，落 `docs/design/redesign-2026-11/`（含 index 对比页）。**只做原型，不改生产代码**；用户拍板方向后才排实现批次。原型图由 ui-sandbox 离屏渲染产出（真实 Qt 组件树），不许手绘假图。
+- [x] UI-RD-001 [P1] 桌面 UI 重设计提案：先原型后实现（铁律）。产出=完整功能面原型集（主视图表格/网格、添加对话框、云盘、资源发现、设置、回收站、托盘菜单、亮暗双主题——14 功能面全覆盖，复用 ui-sandbox 真组件渲染管线与现有 design tokens），给出 2-3 个完整设计方向（warm console 迭代版 / cold utility 迭代版 / 新方向），每个方向出关键视图渲染图+对比说明，落 `docs/design/redesign-2026-11/`（含 index 对比页）。**只做原型，不改生产代码**；用户拍板方向后才排实现批次。原型图由 ui-sandbox 离屏渲染产出（真实 Qt 组件树），不许手绘假图。
   - 交付（commit `fc124bf`）：3 方向（A warm console II / B cold utility II / C graphite emerald）× 14 功能面 × 亮暗双主题 = 84 张原型图 + 每方向双语 README（token 表与 `ui_sandbox.cpp` 六映射表逐 hex 核对一致）+ index.md 对比决策页；全部 24 对色 WCAG 检查 ≥4.5:1（A 暗色 text 16.73 / B 17.03 / C accent 于窗底 9.78）；生产代码零改动（`--redesign` 沙盒模式）。待用户拍板方向后排实现批次。
 
 - [ ] UI-RD-002 [P1] 桌面 UI 精修 + 三主题落地（2026-11-21 用户拍板「三套 ui 都是一样的，只是改了配色……根据这套 ui 精修下，把这几套主题都安装上，可以在配置里切换，默认第一个」）：warm 原型为唯一视觉真相，禁自由发挥。
@@ -336,7 +336,7 @@ apps/
 - [ ] 将 active family 贯穿 QPalette、图标与速度悬浮窗（`apps/desktop/src/utils/theme_manager.cpp:153`、`apps/desktop/src/utils/icon_utils.cpp:63`、`apps/desktop/src/widgets/speed_float_widget.cpp:256`）——消除 Cold/Graphite 切换后的混合主题。
 - [ ] 为 `ThemeManager::set_family()` 增加回归测试（`apps/desktop/tests/CMakeLists.txt:21`）——断言 QSS、Palette、图标 token 与悬浮窗随家族一致变化，并覆盖缓存失效。
 - [ ] 恢复 `pnpm/action-setup@v6.1.1`（`.github/workflows/docs-check.yml:31`、`.github/workflows/docs-deploy.yml:29`）——撤销依赖补丁回退。
-- [ ] 修正 UI-RD-001 的功能面数量记录（`todo.md:215`）——与 `fc124bf` 实际交付的 14 个功能面、84 张图保持一致。
+- [x] 修正 UI-RD-001 的功能面数量记录——`fc124bf --name-only` 实测 84 PNG（warm/cold/graphite 各 28 = 14 功能面 × 亮暗），UI-RD-001 条目「13 视图面」已改「14 功能面」（旧 `todo.md:215` 行号引用随清单增长失效，一并去除）。
 - [ ] 补齐或重新约定 `todo.md` 已勾选项证据（`todo.md:3`）——使“commit 哈希 + 测试计数”的完成标准可就地验证。
 - [x] OWRT-001 [P1] OpenWrt .ipk 包装 + LuCI 传输面板（2026-11-14 用户令）：①可行性侦察=核心风险 vcpkg 依赖 musl 编译（逐端口核实，跑不通缩小包面 daemon+cli 先行，swarmd 不硬凑）②packaging/openwrt 三分包（falcon/luci-app-falcon/app-meta-falcon 照 meshlet 先例，procd init UCI→daemon.json 渲染/conffiles/幂等）③LuCI 传输面板四卡（服务状态/活动传输 tellActive/全局统计/最近日志）+操作面（addUri 加任务/暂停/继续/删除——daemon aria2 兼容 JSON-RPC 直接当数据源，零引擎改动）④真机 192.168.5.11 验收（装/升/conffile/四卡/真实小文件下载任务走通）⑤nightly musl 双架构出包（aarch64 vcpkg 卡住则 x86_64 先行如实标注）+app-meta（iStore 后续）。验收：musl 编译结论+真机 opkg 全链路+LuCI 加下载任务走通+结构检查（data.tar.gz 整树归档——meshlet opkg 父目录 bug 教训）。
   - ① 结论（2026-11-15 侦察）：PASS——**方案 FALCON_USE_SYSTEM_LIBS=ON 系统库直链，零 vcpkg**。alpine:3.20（musl 1.2.5）容器内全源码构建成功：GNU 13.2.1，configure 2.3s exit 0，build [73/73] exit 0，产物 falcon-cli 1482808 B / falcon-daemon 2183312 B；strptime/timegm 系统自带（vendored libmetalink 的 MSVC compat 补编路径 musl 不需要）；SQLite3 3.45.3 系统包。包面裁剪：FALCON_ENABLE_{BITTORRENT,NAT}=OFF + FALCON_BUILD_{SWARMD,DESKTOP,TESTS,EXAMPLES}=OFF，HTTP/FTP/SFTP/WebDAV/METALINK=ON——aarch64 无需再探（已绕开 vcpkg 交叉编译主风险），⑤双架构出包路径打通。
