@@ -105,7 +105,7 @@ fs::path executable_dir() {
     uint32_t size = 0;
     _NSGetExecutablePath(nullptr, &size);
     std::vector<char> buffer(size + 1, '\0');
-    if (NSGetExecutablePath(buffer.data(), &size) != 0) return {};
+    if (_NSGetExecutablePath(buffer.data(), &size) != 0) return {};
     return fs::path(std::string(buffer.data(), size)).parent_path();
 #else
     std::error_code ec;
