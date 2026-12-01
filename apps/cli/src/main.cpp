@@ -30,6 +30,10 @@
 #include <termios.h>
 #include <unistd.h>
 #include <fcntl.h>
+// musl（Alpine/OpenWrt）不像 glibc 经 termios/unistd 间接暴露 select 族，
+// kbhit_check() 用到的 timeval/fd_set/FD_*/select 必须显式包含
+#include <sys/select.h>
+#include <sys/time.h>
 #endif
 
 // P2SP 单发公告（阶段 1 增量 4，§16.5）：仅当构建链接了 falcon_swarm_client
