@@ -83,7 +83,37 @@ struct SigpipeImmunity {
 const SigpipeImmunity falcon_test_sigpipe_immunity;
 
 // 共享 socket 辅助（NAT-PMP mock 网关与 UPnP mock IGD 服务器共用；
-// inline——后端全禁用的构建下保持零未用告警）
+// inline——后端全禁用的构建下保持零未用告警）。拆 TU 后各文件自含：
+// 匿名 namespace 不跨 TU 可见，helper 须逐份定义（TU1 同款）
+inline void closeSocket(int fd) {
+    if (fd < 0) return;
+#ifdef _WIN32
+    closesocket(fd);
+#else
+    ::close(fd);
+#endif
+}
+
+#if defined(_WIN32)
+inline void ensure_winsock() {
+    static bool initialized = false;
+    if (!initialized) {
+        WSADATA data{};
+        WSAStartup(MAKEWORD(2, 2), &data);
+        initialized = true;
+    }
+}
+#else
+inline void ensure_winsock() {}
+#endif
+
+inline PortMappingRequest makeReq(uint16_t port) {
+    PortMappingRequest req;
+    req.internal_port = port;
+    req.protocol = PortMappingProtocol::kTcp;
+    req.description = "falcon-test";
+    return req;
+}
 
 #if defined(FALCON_ENABLE_NAT_UPNP)
 
@@ -525,6 +555,8 @@ TEST(UpnpDetailSoap, RemovePortMappingFaultSurfacesError) {
     // 生产错误前缀确定性拼接；具体错误文本经 strupnperror 可读
     EXPECT_NE(error.find("UPNP_DeletePortMapping failed"),
               std::string::npos);
+}
+
 #else
 TEST(UpnpLoopback, DisabledWithoutUpnp) {
     GTEST_SKIP() << "UPnP 后端仅在 FALCON_ENABLE_NAT_UPNP 构建下存在";

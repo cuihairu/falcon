@@ -993,6 +993,8 @@ TEST(UpnpDetailSoap, RemovePortMappingFaultSurfacesError) {
     // 生产错误前缀确定性拼接；具体错误文本经 strupnperror 可读
     EXPECT_NE(error.find("UPNP_DeletePortMapping failed"),
               std::string::npos);
+}
+
 #endif  // FALCON_ENABLE_NAT_UPNP
 
 }  // namespace
