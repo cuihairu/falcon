@@ -44,6 +44,11 @@ public:
     /// 即见远端结果。
     void begin_external_upload(const QString& file_path);
 
+    /// 以给定配置直连并浏览远端（todo NAS-008：NAS 节点页「打开目录」
+    /// 入口）。面板字段按配置回填（用户所见即本次连接所用），连接成功
+    /// 后由 on_storage_connected 切浏览器面板并加载根目录。
+    void open_storage_config(const CloudStorageConfig& config);
+
     // 连接状态变化回调
     void on_storage_connected(const QString& config_name);
     void on_storage_disconnected(const QString& config_name);

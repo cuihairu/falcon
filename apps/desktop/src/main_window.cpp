@@ -894,6 +894,12 @@ void MainWindow::create_pages()
     content_stack_->addWidget(nas_nodes_page);
     connect(nas_nodes_page, &proto::NasNodesPage::add_node_requested,
             this, [this]() { open_add_node_dialog(); });
+    // 打开节点远端目录（NAS-008）：切云盘页以节点配置直连并浏览
+    connect(nas_nodes_page, &proto::NasNodesPage::browse_node_requested,
+            this, [this](const CloudStorageConfig& config) {
+                content_stack_->setCurrentIndex(PAGE_CLOUD);
+                cloud_page_->open_storage_config(config);
+            });
 
     auto* airdrop_page = new proto::AirdropPage(this);
     content_stack_->addWidget(airdrop_page);

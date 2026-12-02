@@ -251,6 +251,51 @@ TEST_F(CloudPageExternalUploadTest, ExternalUploadOnUnsupportedStorageStaysPendi
     QFile::remove(local);
 }
 
+TEST_F(CloudPageExternalUploadTest, OpenStorageConfigConnectsAndListsRemoteDirectory)
+{
+    // todo NAS-008 验收面：以节点换算的配置直连（open_storage_config）
+    // → 浏览器面板出现该节点远端根目录内容；面板字段按配置回填。
+    MockHttpServer server([](const std::string& method, const std::string& path) {
+        if (method == "PROPFIND" && path == "/") {
+            const std::string body =
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+                "<d:multistatus xmlns:d=\"DAV:\">"
+                "<d:response><d:href>/</d:href><d:propstat><d:prop>"
+                "<d:resourcetype><d:collection/></d:resourcetype>"
+                "</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>"
+                "</d:response>"
+                "<d:response><d:href>/falcon-nas-dav.bin</d:href>"
+                "<d:propstat><d:prop><d:resourcetype/>"
+                "<d:getcontentlength>1048576</d:getcontentlength></d:prop>"
+                "<d:status>HTTP/1.1 200 OK</d:status></d:propstat>"
+                "</d:response></d:multistatus>";
+            return MockHttpServer::Response{
+                207, body, {{"Content-Type", "application/xml"}}};
+        }
+        return MockHttpServer::Response{204, ""};
+    });
+    ASSERT_TRUE(server.start());
+
+    CloudStorageConfig config = make_config(
+        "nasdav", "webdav", QString::fromStdString(server.base_url()));
+    config.bucket.clear();
+    page_->open_storage_config(config);
+
+    // 远端根目录内容进表（打开对应远端目录的稳定证据）
+    EXPECT_TRUE(spin_until([&] {
+        return first_row_name(*page_) == "falcon-nas-dav.bin";
+    })) << "打开目录后云盘页必须列出该节点远端根目录内容";
+
+    // 面板字段按配置回填（用户所见即本次连接所用）
+    QString edits;
+    for (const auto* edit : page_->findChildren<QLineEdit*>()) {
+        edits += edit->text() + QChar(';');
+    }
+    EXPECT_TRUE(edits.contains(QString::fromStdString(server.base_url())))
+        << edits.toStdString();
+    EXPECT_EQ(error_count_, 0);
+}
+
 } // namespace
 } // namespace falcon::desktop
 

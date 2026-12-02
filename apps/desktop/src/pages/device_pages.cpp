@@ -25,6 +25,27 @@ namespace {
 const char* kSyncKeyProperty = "falcon_sync_key";
 const char* kIdProperty = "falcon_item_id";
 
+/** NasNode → 云存储连接配置（NAS 节点页探测/浏览共用，NAS-004/005/008）：
+ *  协议归一小写（节点存展示名 WebDAV/S3）；区域字段容错承载 Bucket
+ *  （「区域, Bucket」约定，S3 探活与列举必需） */
+CloudStorageConfig nas_node_to_config(const NasNode& node)
+{
+    CloudStorageConfig config;
+    config.name = node.id;
+    config.protocol = node.protocol.toLower();
+    config.endpoint = node.endpoint;
+    config.access_key = node.access_key;
+    config.secret_key = node.secret_key;
+    const QStringList region_bucket = node.region.split(QLatin1Char(','));
+    config.region = region_bucket.value(0).trimmed();
+    config.bucket = region_bucket.size() > 1 ? region_bucket.value(1).trimmed()
+                                             : region_bucket.value(0).trimmed();
+    if (config.protocol != QStringLiteral("s3")) {
+        config.bucket.clear();
+    }
+    return config;
+}
+
 /** 一行带开关的同步项（key 用于写回 LocalStore） */
 QWidget* sync_row(const QString& title, const QString& desc, bool on,
                   const QString& key, QWidget* parent)
@@ -224,7 +245,8 @@ void NasNodesPage::build_content()
     auto* content = content_layout();
     content->addWidget(notice(
         tr("接入优先级：WebDAV ＞ SMB ＞ SFTP/FTPS ＞ 厂商 API。节点配置保存在本机，"
-           "WebDAV/S3 节点可执行真实连接测试（成功、认证失败、超时分别提示）。"),
+           "WebDAV/S3 节点可执行真实连接测试（成功、认证失败、超时分别提示），"
+           "并经「打开目录」进入云盘浏览远端内容。"),
         this, true));
 
     auto* nodes_card = section_card(QString(), this);
@@ -271,6 +293,18 @@ void NasNodesPage::build_content()
                 host));
             auto* actions = new QHBoxLayout();
             actions->setSpacing(6);
+            auto* browse = new QPushButton(tr("打开目录"), host);
+            browse->setObjectName("toolButton");
+            browse->setProperty(kIdProperty, node.id);
+            browse->setEnabled(storage_service_->test_connection_supported(node.protocol));
+            if (browse->isEnabled()) {
+                connect(browse, &QPushButton::clicked,
+                        this, &NasNodesPage::on_browse_node);
+            }
+            browse->setToolTip(browse->isEnabled()
+                                   ? tr("跳转云盘页浏览该节点远端目录")
+                                   : tr("该协议暂不支持目录浏览（当前支持 WebDAV/S3）"));
+            actions->addWidget(browse);
             auto* test = new QPushButton(tr("测试连接"), host);
             test->setObjectName("toolButton");
             test->setProperty(kIdProperty, node.id);
@@ -340,25 +374,27 @@ void NasNodesPage::on_test_node_connection()
         return;
     }
 
-    // NasNode → 探测配置：协议归一小写（节点存展示名 WebDAV/S3）；
-    // 区域字段容错承载 Bucket（「区域, Bucket」约定，S3 探活必需）
-    CloudStorageConfig config;
-    config.name = node.id;
-    config.protocol = node.protocol.toLower();
-    config.endpoint = node.endpoint;
-    config.access_key = node.access_key;
-    config.secret_key = node.secret_key;
-    const QStringList region_bucket = node.region.split(QLatin1Char(','));
-    config.region = region_bucket.value(0).trimmed();
-    config.bucket = region_bucket.size() > 1 ? region_bucket.value(1).trimmed()
-                                             : region_bucket.value(0).trimmed();
-    if (config.protocol != QStringLiteral("s3")) {
-        config.bucket.clear();
-    }
+    const CloudStorageConfig config = nas_node_to_config(node);
 
     test_results_[id] = QStringLiteral("testing");
     refresh();
     storage_service_->test_connection(config);
+}
+
+void NasNodesPage::on_browse_node()
+{
+    auto* button = qobject_cast<QPushButton*>(sender());
+    if (button == nullptr) {
+        return;
+    }
+    const QString id = button->property(kIdProperty).toString();
+    for (const NasNode& entry : LocalStore::instance().nas_nodes()) {
+        if (entry.id == id) {
+            // 主窗口切云盘页直连并浏览该节点远端目录（NAS-008）
+            emit browse_node_requested(nas_node_to_config(entry));
+            return;
+        }
+    }
 }
 
 void NasNodesPage::on_connection_tested(const QString& config_name,

@@ -379,3 +379,44 @@ target_compile_features(falcon_desktop_cloud_page_tests PRIVATE cxx_std_17)
 gtest_discover_tests(falcon_desktop_cloud_page_tests
     DISCOVERY_TIMEOUT 30
 )
+
+# NasNodesPage 节点卡「打开目录」回归测试（todo NAS-008）：
+# 节点卡 → browse_node_requested 信号 + CloudStorageConfig 换算钉住；
+# LocalStore 落盘随 XDG_CONFIG_HOME 进临时目录，与真实配置隔离。
+# 自定义 main（QApplication + offscreen 回落，app name 与生产隔离）。
+add_executable(falcon_desktop_device_tests
+    device_pages_test.cpp
+    ../src/pages/device_pages.cpp
+    ../src/widgets/proto_widgets.cpp
+    ../src/widgets/proto_page.cpp
+    ../src/services/local_store.cpp
+    ../src/services/local_store_social.cpp
+    ../src/services/storage_service.cpp
+    ../src/utils/icon_utils.cpp
+    ../resources.qrc
+)
+
+target_link_libraries(falcon_desktop_device_tests
+    PRIVATE
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Widgets
+        Qt6::Concurrent
+        Qt6::Svg
+        Falcon::storage
+        Falcon::core
+        GTest::gtest
+        Threads::Threads
+)
+
+target_include_directories(falcon_desktop_device_tests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/..
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+
+target_compile_features(falcon_desktop_device_tests PRIVATE cxx_std_17)
+
+gtest_discover_tests(falcon_desktop_device_tests
+    DISCOVERY_TIMEOUT 30
+)

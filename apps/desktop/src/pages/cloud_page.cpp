@@ -680,6 +680,29 @@ void CloudPage::begin_external_upload(const QString& file_path)
     maybe_start_pending_upload();
 }
 
+void CloudPage::open_storage_config(const CloudStorageConfig& config)
+{
+    // 面板字段按配置回填：用户在浏览器面板所见即本次连接所用配置
+    const int protocol_index = storage_type_combo_->findData(config.protocol);
+    if (protocol_index >= 0) {
+        storage_type_combo_->setCurrentIndex(protocol_index);
+    }
+    endpoint_edit_->setText(config.endpoint);
+    access_key_edit_->setText(config.access_key);
+    secret_key_edit_->setText(config.secret_key);
+    region_edit_->setText(config.region);
+    bucket_edit_->setText(config.bucket);
+
+    current_config_ = config;
+    current_config_name_ = config.name;
+
+    // 连接成功回调（on_storage_connected）切浏览器面板并加载根目录；
+    // 面板切换不在此处抢跑（与面板路径 connect_to_storage 行为一致）
+    if (storage_service_->connect_storage(config)) {
+        status_label_->setText(tr("连接中..."));
+    }
+}
+
 void CloudPage::maybe_start_pending_upload()
 {
     if (pending_upload_path_.isEmpty()) {

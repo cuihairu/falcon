@@ -136,3 +136,6 @@ private:
 };
 
 } // namespace falcon::desktop
+
+/// 信号按值携带配置（NAS 节点页「打开目录」→ 云盘页，todo NAS-008）
+Q_DECLARE_METATYPE(falcon::desktop::CloudStorageConfig)

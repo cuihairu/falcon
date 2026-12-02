@@ -299,7 +299,7 @@ OpenWrt 已有 LuCI 任务面板。裸 daemon 回环复验确认 RPC 口令和
 - [x] NAS-005 [P1] NAS 节点页对 S3 配置执行真实连接测试。验收：可用凭据通过，错误凭据和不可达端点可区分。（2026-12-03：与 NAS-004 同一批——S3Browser perform_s3_request 落 curl 码/HTTP 状态 + test_connection（GET ?max-keys=1）按 SigV4 签名探活归类（403 AccessDenied→AuthRejected、curl 网络错误族→Unreachable），connect 支持 timeout_seconds；服务层 S3 缺 Bucket 直接 failed 零网络（区域字段「区域, Bucket」约定），节点页/对话框同套四态展示。测试：s3_browser_mock 增 4 例（200→Connected、403→AuthRejected、闭端口→Unreachable、超时→Unreachable）+ 服务层共用 4 例，全量 ctest 2664/2664 绿）
 - [ ] NAS-006 [P2] NAS 节点页接通 SMB 存储。验收：可认证并列目录，状态来自真实连接结果。
 - [ ] NAS-007 [P2] NAS 节点页接通 SFTP 存储。验收：可认证并列目录，状态来自真实连接结果。
-- [ ] NAS-008 [P1] 将已验证的 NAS 存储配置接到云盘浏览。验收：从节点卡打开对应远端目录。
+- [x] NAS-008 [P1] 将已验证的 NAS 存储配置接到云盘浏览。验收：从节点卡打开对应远端目录。（2026-12-03：节点卡增「打开目录」按钮（WebDAV/S3 可用，不支持协议置灰+tooltip）→ browse_node_requested 携带换算配置 → 主窗口切云盘页调 CloudPage::open_storage_config 直连——面板字段按配置回填（所见即所用），连接成功回调切浏览器面板加载根目录（复用既有 on_storage_connected）；NasNode→CloudStorageConfig 换算提为节点页探测/浏览共用 helper（协议归一小写、「区域, Bucket」拆分、非 S3 清 Bucket，与 NAS-004/005 同约定）；signal 携带结构体补 Q_DECLARE_METATYPE。测试：cloud_page_test 增 OpenStorageConfigConnectsAndListsRemoteDirectory（WebDAV mock 207 直连后表格列出远端根目录 + 字段回填 + 零 error）、新 target falcon_desktop_device_tests 增 2 例（打开目录按钮换算信号逐字段钉住 + SMB 置灰），聚焦子集 3 轮压测 15/15）
 - [ ] NAS-009 [P1] 桌面可向指定 NAS daemon 下发任务。验收：选定节点和保存目录后由节点执行，桌面退出后继续下载。
 - [ ] NAS-010 [P1] 通用 NAS Web 端接通任务管理。验收：局域网浏览器能认证、查看、添加及控制 daemon 任务。
 - [ ] NAS-011 [P1] 通用 NAS Web 端接通存储浏览。验收：已认证用户可浏览配置的存储与下载目录。
