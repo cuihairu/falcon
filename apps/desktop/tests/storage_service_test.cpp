@@ -465,7 +465,7 @@ TEST_F(StorageServiceTest, ListDirectoryMapsContentsAndFiltersHidden)
     EXPECT_TRUE(saw_list) << "ListObjectsV2 请求必须真实到达回环服务器";
 }
 
-TEST_F(StorageServiceTest, UploadLocalFileOpenFailureReports)
+TEST_F(StorageServiceTest, UploadWithoutRemoteWriteReportsUnsupported)
 {
     MockHttpServer server([](const std::string&, const std::string&) {
         return MockHttpServer::Response{200, "{}"};
@@ -474,10 +474,20 @@ TEST_F(StorageServiceTest, UploadLocalFileOpenFailureReports)
     ASSERT_TRUE(service->connect_storage(
         make_config("up", "s3", "testbucket", QString::fromStdString(server.base_url()))));
 
+    // todo UI-CLOUD-001：本地文件真实存在 + 已连接浏览器，未写远端必须明确
+    // 报告失败/不支持（旧占位硬编码回报成功并刷新目录）。回调经 QueuedConnection。
+    QTemporaryDir src_dir;
+    const QString src = src_dir.filePath("falcon-up-src.bin");
+    {
+        QFile file(src);
+        ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+        file.write("payload", 7);
+    }
+
     bool invoked = false;
     bool success = true;
     QString message;
-    service->upload_file("up", "/tmp/falcon-no-such-src-file.bin", "/remote/x.bin",
+    service->upload_file("up", src, "/remote/x.bin",
                          [&](bool ok, const QString& msg) {
                              invoked = true;
                              success = ok;
@@ -486,10 +496,18 @@ TEST_F(StorageServiceTest, UploadLocalFileOpenFailureReports)
 
     EXPECT_TRUE(spin_until([&] { return invoked; }));
     EXPECT_FALSE(success);
-    EXPECT_EQ(message.toStdString(), "Failed to open local file");
+    EXPECT_EQ(message.toStdString(),
+              "Upload is not supported by the current storage interface");
     EXPECT_TRUE(spin_until([&] { return error_count > 0; }));
     EXPECT_EQ(last_error_name.toStdString(), "up");
-    EXPECT_EQ(last_error_message.toStdString(), "Failed to open local file");
+    EXPECT_EQ(last_error_message.toStdString(),
+              "Upload is not supported by the current storage interface");
+    // 未写远端 = 不发假刷新信号（旧占位成功路径会 emit directory_loaded）
+    EXPECT_EQ(directory_loaded_count, 0);
+    // 远端零写入：回环服务器不得收到任何上传请求
+    for (const auto& [method, path] : server.requests()) {
+        EXPECT_NE(method, "PUT") << path;
+    }
 }
 
 int main(int argc, char** argv)
