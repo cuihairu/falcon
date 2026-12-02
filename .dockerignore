@@ -1,0 +1,12 @@
+# Docker build context = repo root (compose `context: ../../../`,
+# `COPY . /src` in apps/daemon/docker/Dockerfile). Local build trees and
+# scratch space are the bulk of the context — excluding them keeps the
+# transfer from multi-GB to source-only.
+build/
+build-*/
+.tmp-build/
+.git/
+.github/
+docs/.vitepress/cache/
+docs/.vitepress/dist/
+node_modules/
