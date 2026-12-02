@@ -37,13 +37,13 @@ namespace falcon::daemon::rpc {
 /// daemon.json "browse"."storages" 的一条存储定义（字段即 JSON 键）
 struct BrowseStorageDef {
     std::string name;              ///< 唯一名（Web 端下拉选择键）
-    std::string type;              ///< "webdav" | "s3" | "sftp"（其他值告警并跳过）
-    std::string endpoint;          ///< webdav: http(s)://host[:port]/base；s3: 自定义端点（可空=官方）；sftp: sftp://[user[:pass]@]host[:port][/base]
-    std::string username;          ///< webdav/sftp 用户名
-    std::string password;          ///< webdav/sftp 密码
+    std::string type;              ///< "webdav" | "s3" | "sftp" | "smb"（其他值告警并跳过）
+    std::string endpoint;          ///< webdav: http(s)://host[:port]/base；s3: 自定义端点（可空=官方）；sftp: sftp://[user[:pass]@]host[:port][/base]；smb: smb://[domain;][user[:pass]@]host[:port]/share[/path]
+    std::string username;          ///< webdav/sftp/smb 用户名
+    std::string password;          ///< webdav/sftp/smb 密码
     std::string access_key;        ///< s3 access key id；sftp 复用为本机私钥路径（可空）
     std::string secret_key;        ///< s3 secret access key
-    std::string region;            ///< s3 区域
+    std::string region;            ///< s3 区域；smb 复用为域（可空）
     std::string bucket;            ///< s3 bucket
     int timeout_seconds = 10;      ///< 连接/请求超时（秒）
 };

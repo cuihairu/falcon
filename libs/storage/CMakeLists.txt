@@ -219,6 +219,60 @@ if(FALCON_ENABLE_RESOURCE_BROWSER)
             message(WARNING "SFTP browser requires libssh2; disabling FALCON_ENABLE_STORAGE_SFTP")
             set(FALCON_ENABLE_STORAGE_SFTP OFF CACHE BOOL "Enable SFTP resource browser" FORCE)
         endif()
+
+        # SMB browser（libsmb2：上游/vcpkg 只装 libsmb2.pc + FindSMB2
+        # 模块，无 config target——pkg-config 探测为主，FindSMB2 模块
+        # 兜底覆盖 vcpkg Windows 无 pkg-config 形态；两者产出统一挂到
+        # 自建 FalconSmb2::libsmb2 imported target，导出闭包引用名确定
+        # 不随探测路径漂移）。PRIVATE 依赖但静态布局仍进导出闭包——
+        # 消费方由 FalconConfig 经 FALCON_PACKAGE_NEEDS_LIBSMB2 以同名重建
+        set(LIBSMB2_INCLUDE_DIR "")
+        set(LIBSMB2_LIBRARY "")
+        find_package(PkgConfig QUIET)
+        if(PkgConfig_FOUND)
+            pkg_check_modules(LIBSMB2_PC QUIET libsmb2)
+            if(LIBSMB2_PC_FOUND)
+                set(LIBSMB2_INCLUDE_DIR "${LIBSMB2_PC_INCLUDE_DIRS}")
+                set(LIBSMB2_LIBRARY ${LIBSMB2_PC_LIBRARIES})
+            endif()
+        endif()
+        if(NOT LIBSMB2_PC_FOUND)
+            find_package(smb2 QUIET)  # 模块模式：SMB2_INCLUDE_DIR/SMB2_LIBRARY
+            if(SMB2_FOUND)
+                set(LIBSMB2_INCLUDE_DIR "${SMB2_INCLUDE_DIR}")
+                set(LIBSMB2_LIBRARY "${SMB2_LIBRARY}")
+            endif()
+        endif()
+
+        set(LIBSMB2_TARGET_LIBSMB2 OFF)
+        if(LIBSMB2_LIBRARY)
+            if(NOT TARGET FalconSmb2::libsmb2)
+                add_library(FalconSmb2::libsmb2 UNKNOWN IMPORTED)
+                if(LIBSMB2_LIBRARY MATCHES "^/")
+                    set_target_properties(FalconSmb2::libsmb2 PROPERTIES
+                        IMPORTED_LOCATION "${LIBSMB2_LIBRARY}")
+                else()
+                    find_library(FALCON_SMB2_LIB_PATH NAMES ${LIBSMB2_LIBRARY})
+                    set_target_properties(FalconSmb2::libsmb2 PROPERTIES
+                        IMPORTED_LOCATION "${FALCON_SMB2_LIB_PATH}")
+                endif()
+                if(LIBSMB2_INCLUDE_DIR)
+                    set_target_properties(FalconSmb2::libsmb2 PROPERTIES
+                        INTERFACE_INCLUDE_DIRECTORIES "${LIBSMB2_INCLUDE_DIR}")
+                endif()
+            endif()
+            set(LIBSMB2_TARGET_LIBSMB2 ON)
+        endif()
+
+        if(FALCON_ENABLE_STORAGE_SMB AND LIBSMB2_TARGET_LIBSMB2)
+            target_sources(falcon_storage PRIVATE plugins/smb/smb_browser.cpp)
+            target_link_libraries(falcon_storage PRIVATE FalconSmb2::libsmb2)
+            target_compile_definitions(falcon_storage PRIVATE FALCON_ENABLE_STORAGE_SMB)
+            set(FALCON_PACKAGE_NEEDS_LIBSMB2 ON CACHE INTERNAL "consumer needs libsmb2" FORCE)
+        elseif(FALCON_ENABLE_STORAGE_SMB)
+            message(WARNING "SMB browser requires libsmb2; disabling FALCON_ENABLE_STORAGE_SMB")
+            set(FALCON_ENABLE_STORAGE_SMB OFF CACHE BOOL "Enable SMB resource browser" FORCE)
+        endif()
     endif()
 endif()
 

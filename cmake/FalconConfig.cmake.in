@@ -59,6 +59,22 @@ if(@FALCON_PACKAGE_NEEDS_LIBSSH2@)
     find_dependency(libssh2 CONFIG)
 endif()
 
+# SMB 插件的 PRIVATE 静态依赖（导出闭包引用 FalconSmb2::libsmb2；
+# libsmb2 无 config 包——上游只装 libsmb2.pc / FindSMB2 模块——与
+# 构建侧同款手工派生 imported target，同名 FalconSmb2::libsmb2）
+if(@FALCON_PACKAGE_NEEDS_LIBSMB2@)
+    find_path(FALCON_LIBSMB2_INCLUDE_DIR smb2/libsmb2.h)
+    find_library(FALCON_LIBSMB2_LIBRARY NAMES smb2)
+    if(NOT FALCON_LIBSMB2_INCLUDE_DIR OR NOT FALCON_LIBSMB2_LIBRARY)
+        set(Falcon_FOUND OFF)
+    elseif(NOT TARGET FalconSmb2::libsmb2)
+        add_library(FalconSmb2::libsmb2 UNKNOWN IMPORTED)
+        set_target_properties(FalconSmb2::libsmb2 PROPERTIES
+            IMPORTED_LOCATION "${FALCON_LIBSMB2_LIBRARY}"
+            INTERFACE_INCLUDE_DIRECTORIES "${FALCON_LIBSMB2_INCLUDE_DIR}")
+    endif()
+endif()
+
 # libnatpmp 无 config 包，按构建侧同款逻辑手工派生 imported target
 if(@FALCON_PACKAGE_NEEDS_NATPMP@)
     find_path(NATPMP_INCLUDE_DIR natpmp.h)

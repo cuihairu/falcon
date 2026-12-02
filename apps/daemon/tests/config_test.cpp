@@ -154,7 +154,7 @@ TEST(ConfigTest, BrowseSectionParsesStoragesAndSkipsInvalid) {
                     "bucket": "falcon-e2e"
                 },
                 { "type": "webdav" },
-                { "name": "weird", "type": "smb" }
+                { "name": "weird", "type": "nfs" }
             ]
         }
     })"));
@@ -212,6 +212,38 @@ TEST(ConfigTest, BrowseSectionParsesSftpEntry) {
               "sftp://192.168.1.20:2222/volumes/share");
     EXPECT_EQ(c.browse.storages[0].username, "admin");
     EXPECT_EQ(c.browse.storages[0].password, "sftp-pass");
+    EXPECT_EQ(c.browse.storages[0].timeout_seconds, 4);
+}
+
+TEST(ConfigTest, BrowseSectionParsesSmbEntry) {
+    const TempFile file(write_config(R"({
+        "browse": {
+            "storages": [
+                {
+                    "name": "boxsmb",
+                    "type": "smb",
+                    "endpoint": "smb://CORP;admin:pass@192.168.1.20/data",
+                    "username": "admin",
+                    "password": "smb-pass",
+                    "region": "CORP",
+                    "timeout_seconds": 4
+                }
+            ]
+        }
+    })"));
+
+    AllConfigs c;
+    const auto result = load(file.path, c);
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_TRUE(result.warnings.empty());
+    ASSERT_EQ(c.browse.storages.size(), 1u);
+    EXPECT_EQ(c.browse.storages[0].name, "boxsmb");
+    EXPECT_EQ(c.browse.storages[0].type, "smb");
+    EXPECT_EQ(c.browse.storages[0].endpoint,
+              "smb://CORP;admin:pass@192.168.1.20/data");
+    EXPECT_EQ(c.browse.storages[0].username, "admin");
+    EXPECT_EQ(c.browse.storages[0].password, "smb-pass");
+    EXPECT_EQ(c.browse.storages[0].region, "CORP");
     EXPECT_EQ(c.browse.storages[0].timeout_seconds, 4);
 }
 

@@ -170,7 +170,8 @@ BrowseService::BrowseService(std::string downloads_root,
                                        return def.name.empty()
                                            || (def.type != "webdav"
                                                && def.type != "s3"
-                                               && def.type != "sftp");
+                                               && def.type != "sftp"
+                                               && def.type != "smb");
                                    }),
                     storages_.end());
 }
@@ -241,6 +242,14 @@ falcon::IResourceBrowser* BrowseService::browser_for(
         options["username"] = def.username;
         options["password"] = def.password;
         options["private_key"] = def.access_key;
+    } else if (def.type == "smb") {
+        // endpoint 即 smb://[domain;][user[:pass]@]host[:port]/share[/path]
+        // 形态；username/password/domain 与桌面端 SMB 节点同约定（域
+        // 复用 region 字段）
+        url = def.endpoint;
+        options["username"] = def.username;
+        options["password"] = def.password;
+        options["domain"] = def.region;
     } else {  // s3（构造期已过滤非法类型）
         url = "s3://" + def.bucket;
         options["access_key_id"] = def.access_key;

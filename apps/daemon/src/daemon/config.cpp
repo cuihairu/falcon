@@ -366,11 +366,11 @@ ConfigLoadResult apply_config_file(const std::string& path,
                     continue;
                 }
                 if (entry.type != "webdav" && entry.type != "s3"
-                    && entry.type != "sftp") {
+                    && entry.type != "sftp" && entry.type != "smb") {
                     result.warnings.push_back(
                         "browse.storages[" + std::to_string(i)
                         + "] unsupported type '" + entry.type + "' (expected "
-                        "\"webdav\" or \"s3\"), skipped");
+                        "\"webdav\", \"s3\", \"sftp\" or \"smb\"), skipped");
                     continue;
                 }
                 browse_config.storages.push_back(std::move(entry));

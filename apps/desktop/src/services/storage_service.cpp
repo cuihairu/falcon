@@ -91,6 +91,15 @@ std::map<std::string, std::string> to_connection_options(const CloudStorageConfi
         return options;
     }
 
+    if (config.protocol.compare(QStringLiteral("smb"), Qt::CaseInsensitive) == 0) {
+        // SMB：Access Key 字段复用为用户名，Secret Key 为密码，Region
+        // 字段复用为域（domain;user 形态的域部分，可空）
+        options["username"] = config.access_key.toStdString();
+        options["password"] = config.secret_key.toStdString();
+        options["domain"] = config.region.toStdString();
+        return options;
+    }
+
     options["access_key_id"] = config.access_key.toStdString();
     options["secret_access_key"] = config.secret_key.toStdString();
     options["region"] = config.region.toStdString();
@@ -167,6 +176,20 @@ struct StorageService::Impl {
                 return ep;
             }
             return "sftp://" + ep;
+        }
+
+        // SMB：endpoint 即完整 URL（smb://[domain;][user[:pass]@]
+        // host[:port]/share[/path]；裸 host[:port][/share] 形态补 smb://
+        // 前缀），供 SmbUrlParser 解析
+        if (proto == "smb") {
+            std::string ep = config.endpoint.toStdString();
+            if (ep.empty()) {
+                return "";
+            }
+            if (ep.rfind("smb://", 0) == 0) {
+                return ep;
+            }
+            return "smb://" + ep;
         }
 
         // WebDAV 族：endpoint 即完整端点（预设模板/http(s):// 均可），

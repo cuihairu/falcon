@@ -107,12 +107,12 @@ TEST_F(NasNodesBrowseTest, BrowseButtonEmitsConvertedConfig)
 
 TEST_F(NasNodesBrowseTest, BrowseButtonDisabledForUnsupportedProtocol)
 {
-    ASSERT_TRUE(LocalStore::instance().add_nas_node(make_node("smb1", "SMB")));
+    ASSERT_TRUE(LocalStore::instance().add_nas_node(make_node("nfs1", "NFS")));
     page_->refresh();
 
     auto* browse = find_button(*page_, QStringLiteral("打开目录"));
     ASSERT_NE(browse, nullptr);
-    // 工厂尚无 SMB 浏览器：置灰 + tooltip 说明，点击不发信号
+    // 工厂尚无 NFS 浏览器：置灰 + tooltip 说明，点击不发信号
     EXPECT_FALSE(browse->isEnabled());
 }
 

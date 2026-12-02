@@ -73,6 +73,12 @@ if(FALCON_ENABLE_RESOURCE_BROWSER)
         target_sources(falcon_storage_tests
             PRIVATE unit/sftp_browser_sshd_test.cpp)
     endif()
+    # smb_browser_test POSIX-only（解析/工厂面 + 外部 samba 容器走查：
+    # FALCON_SMB_TEST_URL 缺失时 GTEST_SKIP，见测试文件头 docker 配方）
+    if(NOT WIN32 AND FALCON_ENABLE_STORAGE_SMB)
+        target_sources(falcon_storage_tests
+            PRIVATE unit/smb_browser_test.cpp)
+    endif()
 
     target_link_libraries(falcon_storage_tests
         PRIVATE
@@ -84,7 +90,7 @@ if(FALCON_ENABLE_RESOURCE_BROWSER)
     # per-provider 宏与库侧同值（§5.2：provider option 维度透传给测试
     # TU；OpenSSL 维度由下方与库同款的 OPENSSL_FOUND 条件承载，
     # FALCON_ENABLE_CRYPTO_STORAGE_BROWSERS 保持对测试 TU 不可见）
-    foreach(_provider S3 OSS COS KODO UPYUN SFTP)
+    foreach(_provider S3 OSS COS KODO UPYUN SFTP SMB)
         if(FALCON_ENABLE_STORAGE_${_provider})
             target_compile_definitions(falcon_storage_tests
                 PRIVATE FALCON_ENABLE_STORAGE_${_provider})
@@ -126,5 +132,17 @@ if(FALCON_ENABLE_RESOURCE_BROWSER)
     add_test_includes(falcon_storage_tests)
 
     include(GoogleTest)
-    gtest_discover_tests(falcon_storage_tests)
+    # SmbBrowserSambaTest 共用同一 samba 共享根（单服务器单 share，夹具路径
+    # 无法按用例隔离）：并发兄弟进程在根目录建 /fops 会让「根目录精确集」
+    # 断言偶发假红（全量 -j4 下实爆一次）→ RESOURCE_LOCK 串行化该 suite。
+    # TEST_FILTER/PROPERTIES 需 CMake 3.18+，旧版回落单路发现（无锁）。
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.18)
+        gtest_discover_tests(falcon_storage_tests
+            TEST_FILTER "SmbBrowserSambaTest.*"
+            PROPERTIES RESOURCE_LOCK "falcon_samba_share")
+        gtest_discover_tests(falcon_storage_tests
+            TEST_FILTER "*-SmbBrowserSambaTest.*")
+    else()
+        gtest_discover_tests(falcon_storage_tests)
+    endif()
 endif()

@@ -21,20 +21,39 @@
 FROM debian:bookworm-slim AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        build-essential cmake ninja-build git ca-certificates \
+        build-essential cmake ninja-build git curl ca-certificates pkg-config \
         libssl-dev libsqlite3-dev libcurl4-openssl-dev nlohmann-json3-dev \
         libexpat1-dev libssh2-1-dev \
     && rm -rf /var/lib/apt/lists/*
+
+# libsmb2 (SMB browser, todo NAS-006): bookworm ships no package, build it
+# from the pinned upstream tag. Static + PIC so it links into the PIE daemon
+# binary and the runtime layer needs nothing extra; krb5 disabled (NTLM only,
+# the NAS auth path) keeps the library dependency-free.
+ARG LIBSMB2_VERSION=6.0.0
+RUN curl -fsSL \
+        "https://github.com/sahlberg/libsmb2/archive/refs/tags/v${LIBSMB2_VERSION}.tar.gz" \
+        -o /tmp/libsmb2.tar.gz \
+    && tar -xzf /tmp/libsmb2.tar.gz -C /tmp \
+    && cmake -S "/tmp/libsmb2-${LIBSMB2_VERSION}" -B /tmp/libsmb2-build \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DBUILD_SHARED_LIBS=OFF \
+        -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+        -DCMAKE_DISABLE_FIND_PACKAGE_LibKrb5=ON \
+    && cmake --build /tmp/libsmb2-build --parallel "$(nproc)" \
+    && cmake --install /tmp/libsmb2-build \
+    && rm -rf /tmp/libsmb2*
 
 COPY . /src
 WORKDIR /src
 
 # Headless daemon only: tests/desktop/examples off. Resource browser stays ON
 # (todo NAS-011: the Web console browses configured storages + download dir);
-# only the storage faces the daemon needs are compiled (webdav + s3 + sftp;
-# the crypto-browser providers oss/cos/kodo/upyun stay off to keep the image
-# lean).
-RUN cmake -B /build \
+# only the storage faces the daemon needs are compiled (webdav + s3 + sftp +
+# smb; the crypto-browser providers oss/cos/kodo/upyun stay off to keep the
+# image lean). PKG_CONFIG_PATH exposes the source-built libsmb2.pc.
+RUN PKG_CONFIG_PATH=/usr/local/lib/pkgconfig \
+    cmake -B /build \
         -DCMAKE_BUILD_TYPE=Release \
         -DFALCON_BUILD_TESTS=OFF \
         -DFALCON_BUILD_CLI=OFF \
@@ -45,6 +64,7 @@ RUN cmake -B /build \
         -DFALCON_ENABLE_RESOURCE_SEARCH=OFF \
         -DFALCON_ENABLE_RESOURCE_BROWSER=ON \
         -DFALCON_ENABLE_STORAGE_S3=ON \
+        -DFALCON_ENABLE_STORAGE_SMB=ON \
         -S . \
     && cmake --build /build --target falcon-daemon --parallel "$(nproc)"
 

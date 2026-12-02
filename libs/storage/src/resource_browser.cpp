@@ -13,6 +13,9 @@
 #ifdef FALCON_ENABLE_STORAGE_SFTP
 #include <falcon/storage/sftp_browser.hpp>
 #endif
+#ifdef FALCON_ENABLE_STORAGE_SMB
+#include <falcon/storage/smb_browser.hpp>
+#endif
 #ifdef FALCON_ENABLE_CRYPTO_STORAGE_BROWSERS
 #ifdef FALCON_ENABLE_STORAGE_OSS
 #include <falcon/storage/oss_browser.hpp>
@@ -83,6 +86,11 @@ void register_default_browsers() {
         BrowserFactory::register_browser(
             {"sftp", "SFTP", "SSH File Transfer Protocol endpoints (NAS 场景)"},
             [] { return std::make_unique<SftpBrowser>(); });
+#endif
+#ifdef FALCON_ENABLE_STORAGE_SMB
+        BrowserFactory::register_browser(
+            {"smb", "SMB", "SMB2/3 shared folders (NAS 场景)"},
+            [] { return std::make_unique<SmbBrowser>(); });
 #endif
 #ifdef FALCON_ENABLE_CRYPTO_STORAGE_BROWSERS
 #ifdef FALCON_ENABLE_STORAGE_OSS

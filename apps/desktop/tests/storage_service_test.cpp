@@ -273,6 +273,25 @@ TEST_F(StorageServiceTest, TestConnectionSftpUnreachableClassified)
     EXPECT_EQ(last_tested_status.toStdString(), "unreachable");
 }
 
+TEST_F(StorageServiceTest, TestConnectionSmbUnreachableClassified)
+{
+    // SMB 节点探活（NAS-006）：URL 组装（endpoint 已带 scheme 直通）
+    // → BrowserFactory 建真实 SmbBrowser → 回环拒绝按 Unreachable
+    // 细分回显。endpoint 须含共享名（SMB 语义：缺共享名快速失败报
+    // Failed 而非 Unreachable）。回环端口 1 秒级失败，不出网。
+    CloudStorageConfig config;
+    config.name = QStringLiteral("boxsmb");
+    config.protocol = QStringLiteral("smb");
+    config.endpoint = QStringLiteral("smb://127.0.0.1:1/share");
+    config.access_key = QStringLiteral("user");
+    config.secret_key = QStringLiteral("pass");
+
+    service->test_connection(config);
+    EXPECT_TRUE(spin_until([this] { return connection_tested_count == 1; }));
+    EXPECT_EQ(last_tested_name.toStdString(), "boxsmb");
+    EXPECT_EQ(last_tested_status.toStdString(), "unreachable");
+}
+
 TEST_F(StorageServiceTest, ConnectSucceedsAgainstLoopbackMock)
 {
     MockHttpServer server([](const std::string&, const std::string&) {
