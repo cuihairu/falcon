@@ -110,7 +110,7 @@ private slots:
     /// 成品重命名结果（失败弹窗；成功随快照刷新自然更新）
     void on_task_rename_finished(falcon::TaskId id, bool ok, const QString& reason);
     void on_remove_finished_tasks_requested();
-    void on_redownload_requested(const QString& url);
+    void on_redownload_requested(const QString& url, const QString& output_dir);
     void on_priority_changed(falcon::TaskId id, falcon::TaskPriority priority);
     void on_minimize_requested();
     void on_maximize_requested();
@@ -145,6 +145,10 @@ private:
     void open_login_dialog();
     void open_edit_profile_dialog();
     bool add_download_task(const QString& url, bool start_immediately);
+    /// 带 output_directory / auto_file_renaming 的变体（todo UI-DL-008
+    /// 重新下载：沿用原保存目录 + 同名不覆盖）；dir 为空回默认下载目录
+    bool add_download_task(const QString& url, bool start_immediately,
+                           const QString& output_directory, bool auto_rename);
     void load_settings();
     void save_settings() const;
     void apply_settings_to_runtime();

@@ -257,7 +257,7 @@ Linux 桌面和截图沙盒已重新编译，桌面测试 122/122 通过，沙�
 - [ ] UI-DL-005 [P2] 在文件详情显示校验结果。验收：显示实际采用的算法、校验值及通过或失败状态。
 - [x] UI-DL-006 [P1] 重命名已完成文件。验收：磁盘、任务记录和打开文件入口指向新路径，重启保持。（2026-12-03 全链：表格/卡片已完成菜单「重命名」（QInputDialog 预填现名）→ DownloadService::rename_task（worker 执行，task_rename_finished 信号回 GUI，失败弹窗）→ IDownloadBackend::rename_task（返回空串=成功）；进程内后端 fs_rename.hpp 重试 helper 磁盘改名 + 引擎 set_output_path；RPC 后端走新 Falcon 扩展方法 falcon.renameTask——daemon 侧引擎态/storage 记录双源取当前路径、仅收已完成、文件名无分隔符+目标不存在（绝不覆盖）、rename_with_retry 改名后同步引擎内存与 storage 记录（update_task 回写），重启保持=记录 output_path 已更新；打开文件入口读快照 output_path 自然随动；RenameTask* 5/5（coverage 3：非法参数/-32602、gid 不存在/非法文件名 code 1、成功改名+磁盘+tellStatus 路径+目标已存在源不动；storage 1：记录分支改名回写+completedAt 保持；service 1：文件名透传），JsonRpcCoverage/Storage/Purge 回归全绿）
 - [ ] UI-DL-007 [P1] 已完成任务支持多选和全选。验收：批量动作只影响选中项，列表刷新后按任务 ID 保持选择。
-- [ ] UI-DL-008 [P1] 完成态右键菜单提供重新下载。验收：沿用原链接和保存目录，避免覆盖同名文件。
+- [x] UI-DL-008 [P1] 完成态右键菜单提供重新下载。验收：沿用原链接和保存目录，避免覆盖同名文件。（2026-12-03 信号升级 redownload_requested(url, output_dir)（save_path 父目录）→ on_redownload_requested 走新重载 add_download_task(url, start, dir, auto_rename=true)（显式目录优先于默认下载目录）；同名不覆盖：options.auto_file_renaming=true 进程内引擎自动改名 file.1.ext + desktop options_to_aria2 新增 auto-file-renaming 键透传（daemon 侧解析已有，缺省 false 显式写键与缺席同语义无行为变化）；DownloadBackendTest.DaemonAddUriAutoFileRenamingMapped（true→引擎任务 true / 缺省仍 false）绿）
 - [ ] UI-DL-009 [P1] 将「复制文件到」补为真正的移动动作。验收：跨卷移动成功后更新任务路径，失败时源文件可继续打开。
 - [ ] UI-DL-010 [P2] 提供可浏览的链接收藏库。验收：可以查看、移除和再次打开收藏的下载链接，重启保持。
 - [ ] UI-DL-011 [P1] 为 daemon 模式接通回收站。验收：远端文件可软删除、还原及到期清理，路径以 daemon 所在机器为准。

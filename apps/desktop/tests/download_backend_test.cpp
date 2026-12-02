@@ -438,3 +438,25 @@ TEST_F(DownloadBackendTest, InProcessBackendBasics) {
 }
 
 } // namespace
+
+TEST_F(DownloadBackendTest, DaemonAddUriAutoFileRenamingMapped) {
+    // UI-DL-008 重新下载依赖：desktop options_to_aria2 必须把
+    // auto_file_renaming 透传为 auto-file-renaming 键（daemon 侧解析回
+    // DownloadOptions），否则「同名不覆盖」在 daemon 模式失守
+    falcon::DownloadOptions options;
+    options.output_directory = "/tmp";
+    options.auto_file_renaming = true;
+    const auto result = daemon_backend_->add_task("test://rename-flag", options, false);
+    ASSERT_TRUE(result.ok) << result.error;
+    auto task = engine_.get_task(result.id);
+    ASSERT_TRUE(task);
+    EXPECT_TRUE(task->options().auto_file_renaming);
+
+    // 缺省（false）显式写键与键缺席同语义：仍是引擎缺省 false
+    falcon::DownloadOptions defaults;
+    const auto result2 = daemon_backend_->add_task("test://rename-flag-default", defaults, false);
+    ASSERT_TRUE(result2.ok) << result2.error;
+    auto task2 = engine_.get_task(result2.id);
+    ASSERT_TRUE(task2);
+    EXPECT_FALSE(task2->options().auto_file_renaming);
+}

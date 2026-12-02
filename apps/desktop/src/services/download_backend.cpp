@@ -271,6 +271,9 @@ nlohmann::json options_to_aria2(const falcon::DownloadOptions& options) {
         ratio_stream << options.seed_ratio;
         out["seed-ratio"] = ratio_stream.str();
     }
+    // UI-DL-008 重新下载依赖该键：daemon 侧 DownloadOptions 默认 false，
+    // 缺省显式写 false 与键缺席同语义（原样透传，无行为变化）
+    out["auto-file-renaming"] = options.auto_file_renaming ? "true" : "false";
     out["seed-time"] = std::to_string(options.seed_time_minutes);
     const auto cookie = options.headers.find("Cookie");
     if (cookie != options.headers.end() && !cookie->second.empty()) {

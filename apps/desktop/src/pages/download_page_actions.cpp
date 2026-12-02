@@ -128,7 +128,10 @@ void DownloadPage::on_more_options_clicked()
         auto* redownload_action = menu.addAction(tr("重新下载"));
         redownload_action->setEnabled(selected_id != 0 && !selected_url.isEmpty());
         connect(redownload_action, &QAction::triggered, this,
-                [this, selected_url]() { emit redownload_requested(selected_url); });
+                [this, selected_url, selected_dir]() {
+                    // UI-DL-008：沿用原链接与保存目录
+                    emit redownload_requested(selected_url, selected_dir);
+                });
 
         auto* open_dir_action = menu.addAction(tr("打开所在文件夹"));
         open_dir_action->setEnabled(selected_id != 0 && !selected_dir.isEmpty());

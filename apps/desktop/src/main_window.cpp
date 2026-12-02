@@ -551,6 +551,12 @@ void MainWindow::open_edit_profile_dialog()
 
 bool MainWindow::add_download_task(const QString& url, bool start_immediately)
 {
+    return add_download_task(url, start_immediately, QString(), false);
+}
+
+bool MainWindow::add_download_task(const QString& url, bool start_immediately,
+                                   const QString& output_directory, bool auto_rename)
+{
     ensure_download_service();
 
     falcon::DownloadOptions options;
@@ -568,6 +574,12 @@ bool MainWindow::add_download_task(const QString& url, bool start_immediately)
         options.max_retries =
             static_cast<std::size_t>(settings_page_->get_retry_count());
     }
+    // UI-DL-008 重新下载：显式目录优先于默认下载目录；auto_file_renaming
+    // 让目标同名时自动改名（file.1.ext），绝不覆盖既有文件
+    if (!output_directory.isEmpty()) {
+        options.output_directory = output_directory.toStdString();
+    }
+    options.auto_file_renaming = auto_rename;
 
     // 异步提交；被拒绝时经 task_add_failed 信号提示
     download_service_->add_task(url, options, start_immediately);

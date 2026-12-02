@@ -687,11 +687,11 @@ void MainWindow::on_remove_finished_tasks_requested()
     download_service_->remove_finished_tasks();
 }
 
-void MainWindow::on_redownload_requested(const QString& url)
+void MainWindow::on_redownload_requested(const QString& url, const QString& output_dir)
 {
-    // 重新下载（已完成视图批量菜单）：按原 URL 新建任务并立即开始，
-    // 走与「新建任务」同一条 add_download_task 路径（协议/对话框逻辑复用）
-    add_download_task(url, true);
+    // 重新下载（todo UI-DL-008）：沿用原链接与保存目录并立即开始，
+    // 同名目标不覆盖（auto_file_renaming 自动改名）
+    add_download_task(url, true, output_dir, true);
 }
 
 void MainWindow::on_priority_changed(falcon::TaskId id, falcon::TaskPriority priority)
