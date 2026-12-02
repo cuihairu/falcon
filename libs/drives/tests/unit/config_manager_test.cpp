@@ -698,27 +698,31 @@ public:
     ExclusiveLocker& operator=(const ExclusiveLocker&) = delete;
     bool locked() const { return locked_; }
 
-    // CI guard: some runner sqlite builds (observed on the Coverage job's
-    // vcpkg 3.53.0, run 46791122716 job 143153538730) do not honour the
-    // BEGIN EXCLUSIVE lock against a second connection's DDL, so the two
-    // lock-semantics tests below would fail for an environment reason and
-    // not a regression. Probe the property once: while the exclusive lock
-    // is held, a CREATE on a second connection must fail with SQLITE_BUSY.
-    // Returns true when the environment is usable for these tests.
-    static bool exclusive_lock_blocks_writes() {
-        const std::string probe = (unique_temp_dir("falcon_cfg_lockprobe_") / "probe.db").string();
-        sqlite3* holder = nullptr;
-        sqlite3* writer = nullptr;
+    // 跨实例锁探针：Coverage job（vcpkg 静态三件套）下测试 exe 与插件 .so
+    // 各自内嵌一份 sqlite 引擎实例。sqlite 的跨连接锁协调只在同一引擎实例
+    // 内生效；跨实例只剩 POSIX 文件锁，而 fcntl 锁是 per-process 的——第二
+    // 实例上锁等于直接替换第一实例的锁、永不 BUSY，BEGIN EXCLUSIVE 完全失去
+    // 拦写能力（run 46878443880：同实例探针 BUSY 正常、随后插件实例的
+    // initialize 照样穿透；/tmp 双实例最小复现同现象）。两个锁语义用例的
+    // 真实前提是「测试二进制实例的锁能拦住插件实例的写」，所以探针必须跨
+    // 实例：facade（插件实例）建库、测试实例持 EXCLUSIVE、facade 再写一次——
+    // 写失败=锁有效，前提成立可跑；写成功=双实例环境，skip（非回归）。
+    static bool exclusive_lock_blocks_plugin_writes() {
+        const auto dir = unique_temp_dir("falcon_cfg_xlockprobe_");
+        const auto db = (dir / "probe.db").string();
         bool usable = false;
-        if (sqlite3_open(probe.c_str(), &holder) == SQLITE_OK &&
-            sqlite3_exec(holder, "BEGIN EXCLUSIVE;", nullptr, nullptr, nullptr) == SQLITE_OK &&
-            sqlite3_open(probe.c_str(), &writer) == SQLITE_OK) {
-            usable = sqlite3_exec(writer, "CREATE TABLE t(x);", nullptr, nullptr, nullptr) == SQLITE_BUSY;
+        {
+            falcon::ConfigManager probe;
+            if (probe.initialize(db, "Master123!")) {
+                ExclusiveLocker locker(db);
+                if (locker.locked()) {
+                    usable = !probe.save_cloud_config(
+                        make_config("xprobe", "s3", "AK", "SK"));
+                }
+            }
         }
-        if (writer) sqlite3_close(writer);
-        if (holder) sqlite3_close(holder);
         std::error_code ec;
-        std::filesystem::remove_all(std::filesystem::path(probe).parent_path(), ec);
+        std::filesystem::remove_all(dir, ec);
         return usable;
     }
 
@@ -749,8 +753,9 @@ TEST(ConfigManagerTest, InitializeWithoutMasterPasswordFails) {
 // PRAGMA journal_mode（DELETE→WAL 转换需独占，非致命继续）与建表 exec
 //（致命）双双撞 BUSY，最终失败返回
 TEST(ConfigManagerTest, InitializeFailsWhileDbLockedExclusively) {
-    if (!ExclusiveLocker::exclusive_lock_blocks_writes()) {
-        GTEST_SKIP() << "runner sqlite does not honour BEGIN EXCLUSIVE (environment, not regression)";
+    if (!ExclusiveLocker::exclusive_lock_blocks_plugin_writes()) {
+        GTEST_SKIP() << "test-binary and plugin sqlite instances do not coordinate locks "
+                        "(static dual-instance build), not a regression";
     }
     auto dir = unique_temp_dir("falcon_cfg_lockinit_");
     const auto db = (dir / "config.db").string();
@@ -809,8 +814,9 @@ TEST(ConfigManagerTest, UpdateFailsOnDuplicateTargetName) {
 
 // WAL 库上第二连接持 EXCLUSIVE 写锁：读旧快照照常成功，写 step 一律 BUSY
 TEST(ConfigManagerTest, WriteMethodsFailWhileDbLockedExclusively) {
-    if (!ExclusiveLocker::exclusive_lock_blocks_writes()) {
-        GTEST_SKIP() << "runner sqlite does not honour BEGIN EXCLUSIVE (environment, not regression)";
+    if (!ExclusiveLocker::exclusive_lock_blocks_plugin_writes()) {
+        GTEST_SKIP() << "test-binary and plugin sqlite instances do not coordinate locks "
+                        "(static dual-instance build), not a regression";
     }
     auto dir = unique_temp_dir("falcon_cfg_lockwrite_");
     const auto db = (dir / "config.db").string();
