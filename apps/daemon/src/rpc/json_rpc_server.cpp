@@ -3,6 +3,7 @@
 #include "json_rpc_server_detail.hpp"
 
 #include "rpc/mcp_server.hpp"
+#include "rpc/web_console_assets.hpp"
 #include "rpc/websocket_frame.hpp"
 
 #ifdef FALCON_HAS_SQLITE3
@@ -884,6 +885,18 @@ JsonRpcServer::HttpResponse JsonRpcServer::handle_http_request(const HttpRequest
         resp.headers["Server"] = "falcon-daemon";
         resp.headers["Content-Type"] = "application/json";
         resp.headers["Connection"] = "close";
+        return resp;
+    }
+
+    // 内嵌 Web 控制台（GET /web，todo NAS-010）：页面壳公开（不含任何
+    // 密钥），认证完全走 JSON-RPC 的 token 闸门。POST 到此路径不走本分支
+    // （下方 POST-only 检查后按路径 404）。
+    if (req.method == "GET" && (req.path == "/web" || req.path == "/web/")) {
+        resp.headers["Content-Type"] = "text/html; charset=utf-8";
+        resp.headers["Cache-Control"] = "no-store";
+        resp.status_code = 200;
+        resp.status_text = "OK";
+        resp.body = web_console_html();
         return resp;
     }
 

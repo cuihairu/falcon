@@ -112,6 +112,8 @@ if(nlohmann_json_FOUND)
         ../desktop/src/services/trash_store.hpp
         src/rpc/mcp_server.cpp
         src/rpc/mcp_server.hpp
+        src/rpc/web_console_assets.cpp
+        src/rpc/web_console_assets.hpp
         src/rpc/json_rpc_client.cpp
         src/rpc/json_rpc_client.hpp
         src/rpc/aria2_snapshots.cpp

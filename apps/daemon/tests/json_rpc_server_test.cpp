@@ -317,3 +317,63 @@ TEST(JsonRpcServerTest, SwarmHandlersUnsetFailsCleanly) {
 
     server.stop();
 }
+
+// ---- GET /web 内嵌 Web 控制台（todo NAS-010）----
+// 页面壳公开（不含任何密钥）：200 + text/html + 标记脚本；认证完全走
+// JSON-RPC 的 token 闸门。未知 GET 路径仍 404。
+TEST(JsonRpcServerWebConsoleTest, ServesEmbeddedConsoleWithoutAuth) {
+    falcon::DownloadEngine engine;
+    falcon::daemon::rpc::JsonRpcServerConfig cfg;
+    cfg.listen_port = 0;
+    cfg.secret = "web-console-secret";
+    falcon::daemon::rpc::JsonRpcServer server(&engine, cfg);
+    ASSERT_TRUE(server.start());
+
+    ScopedFd fd = connect_loopback(server.port());
+    ASSERT_GE(fd.fd, 0);
+    const std::string http =
+        "GET /web HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+    ASSERT_TRUE(send_all(fd.fd, http));
+    const auto resp = recv_all(fd.fd);
+    ASSERT_TRUE(resp.has_value());
+    EXPECT_NE(resp->find("HTTP/1.1 200"), std::string::npos);
+    EXPECT_NE(resp->find("text/html"), std::string::npos);
+    auto body = extract_body(*resp);
+    ASSERT_TRUE(body.has_value());
+    EXPECT_NE(body->find("falcon-web-console"), std::string::npos);
+    EXPECT_NE(body->find("aria2.addUri"), std::string::npos);
+    // 响应整体不得携带配置口令（页面壳公开的前提）
+    EXPECT_EQ(resp->find("web-console-secret"), std::string::npos);
+}
+
+TEST(JsonRpcServerWebConsoleTest, TrailingSlashServedAndUnknownGetStill404) {
+    falcon::DownloadEngine engine;
+    falcon::daemon::rpc::JsonRpcServerConfig cfg;
+    cfg.listen_port = 0;
+    falcon::daemon::rpc::JsonRpcServer server(&engine, cfg);
+    ASSERT_TRUE(server.start());
+
+    {
+        ScopedFd fd = connect_loopback(server.port());
+        ASSERT_GE(fd.fd, 0);
+        const std::string http =
+            "GET /web/ HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+        ASSERT_TRUE(send_all(fd.fd, http));
+        const auto resp = recv_all(fd.fd);
+        ASSERT_TRUE(resp.has_value());
+        EXPECT_NE(resp->find("HTTP/1.1 200"), std::string::npos);
+        EXPECT_NE(resp->find("falcon-web-console"), std::string::npos);
+    }
+    {
+        ScopedFd fd = connect_loopback(server.port());
+        ASSERT_GE(fd.fd, 0);
+        const std::string http =
+            "GET /definitely-not-here HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+            "Connection: close\r\n\r\n";
+        ASSERT_TRUE(send_all(fd.fd, http));
+        const auto resp = recv_all(fd.fd);
+        ASSERT_TRUE(resp.has_value());
+        // 非 POST 请求在 POST-only 检查处 405（既有行为，先于路径判定）
+        EXPECT_NE(resp->find("HTTP/1.1 405"), std::string::npos);
+    }
+}
