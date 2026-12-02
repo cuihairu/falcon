@@ -108,8 +108,8 @@ irm https://raw.githubusercontent.com/cuihairu/falcon/main/scripts/install.ps1 |
 
 | 平台 | 产物 | 说明 |
 |------|------|------|
-| Linux x86_64 | `falcon-desktop-linux-nightly.AppImage` | 装到 `~/.local/bin/falcon-desktop` |
-| Linux aarch64 | `falcon-desktop-linux-arm64-nightly.AppImage` | 首次 arm64 nightly 构建完成后可用 |
+| Linux x86_64 | `falcon-desktop-x86_64-nightly.AppImage` | 装到 `~/.local/bin/falcon-desktop` |
+| Linux aarch64 | `falcon-desktop-aarch64-nightly.AppImage` | 首次 arm64 nightly 构建完成后可用 |
 | macOS Apple Silicon | `falcon-desktop-macos-arm64-nightly.dmg` | 装到 `/Applications`；ad-hoc 签名未公证，首次打开请右键 →「打开」 |
 | Windows x64 | `falcon-desktop-setup-nightly.exe` | Inno Setup 安装器，静默装到 `Program Files`；用户 PATH（注册表）+ 开始菜单快捷方式；旧版 `%LOCALAPPDATA%\Falcon` zip 布局自动清理 |
 | macOS Intel | — | 暂未构建，请用下方源码构建 |

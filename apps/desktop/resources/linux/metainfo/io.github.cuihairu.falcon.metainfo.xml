@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  AppStream metadata for the Falcon desktop application (Linux AppImage /
+  distro packaging). The metadata file itself is CC0-1.0 (metadata_license
+  describes THIS file, not the program — the program is Apache-2.0, see
+  project_license below). Validated with `appstreamcli validate` in the
+  nightly packaging pipeline.
+-->
+<component type="desktop-application">
+  <id>io.github.cuihairu.falcon</id>
+  <launchable type="desktop-id">falcon-desktop.desktop</launchable>
+  <name>Falcon</name>
+  <summary>Modern multi-protocol download manager</summary>
+  <description>
+    <p>
+      Falcon is a desktop download manager that brings HTTP, FTP, SFTP,
+      WebDAV and BitTorrent downloads, plus cloud-storage transfers, into
+      one Qt-based interface.
+    </p>
+    <ul>
+      <li>HTTP / FTP / SFTP / WebDAV downloads with pause-resume and retry</li>
+      <li>BitTorrent (libtorrent) with magnet links and selective file download</li>
+      <li>Multi-source P2SP acceleration: one task can pull segments from
+          multiple mirrors and peers simultaneously</li>
+      <li>Cloud storage: S3-compatible and WebDAV remotes as download sources
+          and backup targets</li>
+      <li>Browser companion (Firefox extension) to fling links at the daemon</li>
+      <li>Resource search across configured sources from inside the app</li>
+      <li>Themed desktop UI (three color families, light/dark, follows system)</li>
+    </ul>
+  </description>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <url type="homepage">https://github.com/cuihairu/falcon</url>
+  <url type="bugtracker">https://github.com/cuihairu/falcon/issues</url>
+  <url type="help">https://cuihairu.github.io/falcon/</url>
+  <update_contact>cuihairu@users.noreply.github.com</update_contact>
+  <!-- AppStream 1.0 prefers the structured <developer/> block over the
+       deprecated <developer_name/> tag. -->
+  <developer>
+    <name translate="no">cuihairu</name>
+    <id translate="no">cuihairu</id>
+  </developer>
+  <releases>
+    <!-- Nightly channel: the file version tracks the rolling release;
+         the nightly workflow stamps the real build date + commit into the
+         artifact name, not into this file. -->
+    <release version="nightly" date="2026-12-02" type="development">
+      <description>
+        <p>Rolling nightly build from the main branch.</p>
+      </description>
+    </release>
+  </releases>
+  <content_rating type="oars-1.1" />
+  <provides>
+    <binary>falcon-desktop</binary>
+    <binary>falcon-cli</binary>
+    <binary>falcon-daemon</binary>
+  </provides>
+  <screenshots>
+    <!-- Bundled desktop faces (warm theme, from the acceptance-evidence set
+         shipped in-repo so the XML validates and the links resolve on the
+         GitHub release page). -->
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/cuihairu/falcon/main/docs/acceptance-evidence/ui-rd-002/theme_warm_light.png</image>
+      <caption>Main window — warm theme, light mode</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/cuihairu/falcon/main/docs/acceptance-evidence/ui-rd-002/theme_warm_dark.png</image>
+      <caption>Main window — warm theme, dark mode</caption>
+    </screenshot>
+  </screenshots>
+  <keywords>
+    <keyword translate="no">download</keyword>
+    <keyword translate="no">bittorrent</keyword>
+    <keyword translate="no">http</keyword>
+    <keyword translate="no">ftp</keyword>
+    <keyword translate="no">p2sp</keyword>
+  </keywords>
+</component>

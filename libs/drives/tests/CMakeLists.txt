@@ -113,7 +113,19 @@ if(FALCON_DRIVES_TEST_SOURCES)
     # 驱动插件在构建树的位置随套件注入（PluginLoader 只搜 exe 旁/安装前缀；
     # 测试二进制在 bin/ 下找不到构建树 falcon/plugins 的 .so，加载失败会让
     # 所有依赖插件的用例报 load_config=false）
+    # 多配置生成器（Visual Studio / Ninja ClangCL 等 MSBuild 族）把 DLL 落在
+    # per-config 子目录 falcon/plugins/<Config>/ 下——固定路径会让 Windows
+    # 构建的 loader 目录为空，ConfigManagerTest 全家桶 1ms 内 initialize=false
+    # 全灭（run 46752783646 实证）。$<TARGET_FILE_DIR:...> 在单配置生成器
+    # 展开为 falcon/plugins、多配置展开为 falcon/plugins/Release，两族都对；
+    # 插件 target 可能被开关裁掉（drives 测试面有 gtest_skip 兜底），缺席时
+    # 回退构建树静态路径。
+    if(TARGET falcon_drive_config_storage)
+        set(FALCON_PLUGIN_DIR_FOR_TESTS "$<TARGET_FILE_DIR:falcon_drive_config_storage>")
+    else()
+        set(FALCON_PLUGIN_DIR_FOR_TESTS "${CMAKE_BINARY_DIR}/falcon/plugins")
+    endif()
     gtest_discover_tests(falcon_drives_tests
         PROPERTIES ENVIRONMENT
-                   "FALCON_PLUGIN_DIR=${CMAKE_BINARY_DIR}/falcon/plugins")
+                   "FALCON_PLUGIN_DIR=${FALCON_PLUGIN_DIR_FOR_TESTS}")
 endif()

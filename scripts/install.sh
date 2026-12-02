@@ -37,8 +37,10 @@ select_asset() {
   case "$os" in
     Linux)
       case "$arch" in
-        x86_64|amd64) printf 'falcon-desktop-linux-nightly.AppImage' ;;
-        aarch64|arm64) printf 'falcon-desktop-linux-arm64-nightly.AppImage' ;;
+        # AppImageHub 命名规范：文件名不含平台词（linux 隐含于 .AppImage
+        # 格式本身），架构为显式后缀（x86_64 / aarch64）
+        x86_64|amd64) printf 'falcon-desktop-x86_64-nightly.AppImage' ;;
+        aarch64|arm64) printf 'falcon-desktop-aarch64-nightly.AppImage' ;;
         *) die "不支持的 CPU 架构：Linux/${arch}（目前支持 x86_64、aarch64）" ;;
       esac ;;
     Darwin)
@@ -141,7 +143,15 @@ install_desktop_entry() {
     cp "$icon" "$icons/falcon-desktop.png" 2>/dev/null || true
   fi
 
-  cat > "$apps/falcon-desktop.desktop" 2>/dev/null <<EOF || true
+  # 桌面入口单一事实源：优先取 AppImage 包内（源自仓库维护的
+  # falcon-desktop.desktop，含 GenericName/Keywords），只替换 Exec 为本机
+  # 安装路径；包内抽取失败才回退内联最小模板（避免装不上入口）。
+  (cd "$work" && "$dest" --appimage-extract usr/share/applications >/dev/null 2>&1) || true
+  local entry_src="$work/squashfs-root/usr/share/applications/falcon-desktop.desktop"
+  if [ -f "$entry_src" ]; then
+    sed "s|^Exec=.*|Exec=${dest}|" "$entry_src" > "$apps/falcon-desktop.desktop" 2>/dev/null || true
+  else
+    cat > "$apps/falcon-desktop.desktop" 2>/dev/null <<EOF || true
 [Desktop Entry]
 Type=Application
 Name=Falcon
@@ -151,6 +161,7 @@ Icon=falcon-desktop
 Terminal=false
 Categories=Network;
 EOF
+  fi
   if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$apps" >/dev/null 2>&1 || true
   fi

@@ -32,6 +32,7 @@ jobs:
             vcpkg-triplet: 'x64-linux'
             cmake-generator: 'Unix Makefiles'
             artifact-name: 'falcon-desktop-linux'
+            appimage-name: 'falcon-desktop-x86_64'
             binary-name: 'falcon-desktop'
             binary-path: 'build-desktop/bin'
             package-extension: '.tar.gz'
@@ -41,6 +42,7 @@ jobs:
             vcpkg-triplet: 'arm64-linux'
             cmake-generator: 'Unix Makefiles'
             artifact-name: 'falcon-desktop-linux-arm64'
+            appimage-name: 'falcon-desktop-aarch64'
             binary-name: 'falcon-desktop'
             binary-path: 'build-desktop/bin'
             package-extension: '.tar.gz'
@@ -90,6 +92,7 @@ jobs:
             qt6-base-dev \
             qt6-svg-dev \
             patchelf \
+            appstream \
             wget
 
           # 安装 linuxdeploy（按 runner 架构取对应官方 AppImage：
@@ -211,19 +214,21 @@ jobs:
           mkdir -p FalconDesktop/AppDir/usr/share/icons/hicolor/256x256/apps
 
           cp falcon-desktop FalconDesktop/AppDir/usr/bin/
-          cp falcon-cli FalconDesktop/AppDir/usr/bin/ 2>/dev/null || true
-          cp falcon-daemon FalconDesktop/AppDir/usr/bin/ 2>/dev/null || true
+          # CLI 与 daemon 是 AppImage 对外承诺的产物（metainfo provides
+          # 列了三个 binary）——缺席即失败，不让空缺静默进包（此前
+          # `|| true` 会把构建异常藏进发布物）
+          cp falcon-cli FalconDesktop/AppDir/usr/bin/
+          cp falcon-daemon FalconDesktop/AppDir/usr/bin/
 
-          # 创建 .desktop 文件
-          cat > FalconDesktop/AppDir/usr/share/applications/falcon-desktop.desktop << 'EOF'
-          [Desktop Entry]
-          Type=Application
-          Name=Falcon Desktop
-          Comment=Modern download manager
-          Exec=falcon-desktop
-          Icon=falcon-desktop
-          Categories=Network;FileTransfer;
-          EOF
+          # 桌面入口单一事实源：直接用仓库维护的 .desktop（含
+          # GenericName/Keywords），不再在 workflow 里手写第二份漂移副本
+          mkdir -p FalconDesktop/AppDir/usr/share/metainfo
+          cp ../../apps/desktop/resources/linux/falcon-desktop.desktop \
+            FalconDesktop/AppDir/usr/share/applications/falcon-desktop.desktop
+          cp ../../apps/desktop/resources/linux/metainfo/io.github.cuihairu.falcon.metainfo.xml \
+            FalconDesktop/AppDir/usr/share/metainfo/io.github.cuihairu.falcon.metainfo.xml
+          # AppStream 元数据门禁：不合格直接红，不把坏 XML 发布出去
+          appstreamcli validate FalconDesktop/AppDir/usr/share/metainfo/io.github.cuihairu.falcon.metainfo.xml
           ln -sf usr/share/applications/falcon-desktop.desktop FalconDesktop/AppDir/falcon-desktop.desktop
 
           # 创建 AppRun
@@ -284,13 +289,50 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN=1 /usr/local/bin/linuxdeploy-$(uname -m).AppImage \
             --appdir FalconDesktop/AppDir \
             --executable FalconDesktop/AppDir/usr/bin/falcon-desktop \
+            --executable FalconDesktop/AppDir/usr/bin/falcon-cli \
+            --executable FalconDesktop/AppDir/usr/bin/falcon-daemon \
             --plugin qt \
             --output appimage
 
-          # 查找并移动生成的 AppImage（改名用 matrix.artifact-name：
-          # x86_64 输出名逐字节不变，arm64 为 falcon-desktop-linux-arm64-*）
+          # 查找并移动生成的 AppImage。AppImageHub 命名规范：文件名不带
+          # 平台词（"linux" 已隐含在 .AppImage 格式本身），架构显式后缀
+          # （x86_64 / aarch64）。改名用 matrix.appimage-name（仅 Linux 两
+          # 腿设置此变量）。
           ls -la *.AppImage 2>/dev/null || ls -la FalconDesktop*.AppImage 2>/dev/null || true
-          mv *.AppImage ../../${{ matrix.artifact-name }}-${{ steps.version.outputs.version }}.AppImage || mv FalconDesktop*.AppImage ../../${{ matrix.artifact-name }}-${{ steps.version.outputs.version }}.AppImage || true
+          mv *.AppImage ../../${{ matrix.appimage-name }}-${{ steps.version.outputs.version }}.AppImage || mv FalconDesktop*.AppImage ../../${{ matrix.appimage-name }}-${{ steps.version.outputs.version }}.AppImage
+
+          # 产物自证（发布物真的能跑，而不是文件存在即成立）：解包运行
+          # CLI --version 与 daemon --help（daemon 无 --version 旗标，
+          # banner 打印即证明二进制与其依赖闭包在包内自洽）——AppImage
+          # 无 FUSE 时走 APPIMAGE_EXTRACT_AND_RUN。GUI 启动面由 smoke 步骤覆盖。
+          cd ..
+          APPIMAGE_EXTRACT_AND_RUN=1 "./${{ matrix.appimage-name }}-${{ steps.version.outputs.version }}.AppImage" --appimage-extract >/dev/null
+          APPIMAGE_EXTRACT_AND_RUN=1 "./${{ matrix.appimage-name }}-${{ steps.version.outputs.version }}.AppImage" falcon-cli --version
+          APPIMAGE_EXTRACT_AND_RUN=1 "./${{ matrix.appimage-name }}-${{ steps.version.outputs.version }}.AppImage" falcon-daemon --help | head -n1
+          echo "AppImage payload smoke OK (cli + daemon)"
+
+      - name: Smoke (Linux GUI)
+        # AppImage 真启动：xvfb 虚显示下跑 3 秒桌面主程序，进程活着且无
+        # Qt 平台插件崩溃即通过（真实 GUI 交互测试仍属人工验收面）。
+        # linuxdeploy 打包的 AppImage 自带 qt.conf 重定向插件路径，本步
+        # 同时验证插件闭包完整性（缺 qxcb/libxcb-cursor 会立即死）。
+        if: runner.os == 'Linux'
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          sudo apt-get install -y xvfb libxcb-cursor0 >/dev/null 2>&1
+          APPIMAGE="${{ matrix.appimage-name }}-${{ steps.version.outputs.version }}.AppImage"
+          test -f "$APPIMAGE" || { echo "AppImage missing: $APPIMAGE"; exit 1; }
+          chmod +x "$APPIMAGE"
+          xvfb-run -a ./"$APPIMAGE" &
+          DESKTOP_PID=$!
+          sleep 3
+          if ! kill -0 $DESKTOP_PID 2>/dev/null; then
+            echo "falcon-desktop died within 3s under xvfb"
+            exit 1
+          fi
+          kill $DESKTOP_PID 2>/dev/null || true
+          echo "GUI smoke OK (desktop alive after 3s under xvfb)"
 
       - name: Package (macOS)
         if: startsWith(matrix.os, 'macos-')
@@ -808,7 +850,8 @@ jobs:
 
             | 平台 | 文件 | 说明 |
             |------|------|------|
-            | Linux | `falcon-desktop-linux-*.AppImage` | 通用 AppImage，双击运行 |
+            | Linux | `falcon-desktop-x86_64-nightly.AppImage` | 通用 AppImage（x86_64），双击运行 |
+            | Linux | `falcon-desktop-aarch64-nightly.AppImage` | 通用 AppImage（ARM64），双击运行 |
             | macOS | `falcon-desktop-macos-*.dmg` | 拖拽安装到 Applications |
             | Windows | `falcon-desktop-setup-*.exe` | 运行安装到 Program Files，开始菜单启动，自带卸载 |
             | Windows | `falcon-desktop-windows-*.zip` | 解压后运行 falcon-desktop.exe |
