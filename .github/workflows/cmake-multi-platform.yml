@@ -90,7 +90,10 @@ jobs:
 
       - name: Install dependencies (Ubuntu)
         if: matrix.os == 'ubuntu-latest'
-        timeout-minutes: 5
+        # apt 镜像偶发慢（run 46752783646 的 clang job：同步骤 gcc 通过、
+        # clang 5 分钟贴帽被杀，纯传输抖动非构建慢），5 分钟零余量；
+        # 放宽到 10 分钟吸收镜像窗口，正常路径仍 <1 分钟不受影响
+        timeout-minutes: 10
         run: |
           sudo apt-get update
           # libgtest-dev：GTest 缺席时 Dependencies.cmake 会静默跳过全部
@@ -323,7 +326,9 @@ jobs:
 
       - name: Install dependencies (Ubuntu)
         if: matrix.os == 'ubuntu-latest'
-        timeout-minutes: 5
+        # 与 build 矩阵同因：Qt 包列表更长、镜像慢窗口下 5 分钟必爆
+        #（同 run 46752783646 暴露的抖动类），放宽到 10 分钟
+        timeout-minutes: 10
         run: |
           sudo apt-get update
           # 桌面端 Qt 用发行版系统包（qt6-base-dev）：vcpkg qtbase[xcb]
