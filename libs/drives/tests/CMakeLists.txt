@@ -116,15 +116,24 @@ if(FALCON_DRIVES_TEST_SOURCES)
     # 多配置生成器（Visual Studio / Ninja ClangCL 等 MSBuild 族）把 DLL 落在
     # per-config 子目录 falcon/plugins/<Config>/ 下——固定路径会让 Windows
     # 构建的 loader 目录为空，ConfigManagerTest 全家桶 1ms 内 initialize=false
-    # 全灭（run 46752783646 实证）。$<TARGET_FILE_DIR:...> 在单配置生成器
-    # 展开为 falcon/plugins、多配置展开为 falcon/plugins/Release，两族都对；
-    # 插件 target 可能被开关裁掉（drives 测试面有 gtest_skip 兜底），缺席时
-    # 回退构建树静态路径。
-    if(TARGET falcon_drive_config_storage)
-        set(FALCON_PLUGIN_DIR_FOR_TESTS "$<TARGET_FILE_DIR:falcon_drive_config_storage>")
-    else()
-        set(FALCON_PLUGIN_DIR_FOR_TESTS "${CMAKE_BINARY_DIR}/falcon/plugins")
-    endif()
+    # 全灭（run 46752783646 实证）。注意 $<TARGET_FILE_DIR:...> 在
+    # gtest_discover_tests 的 POST_BUILD 语境被**提前展开且丢失 per-config
+    # 后缀**（本地 Ninja Multi-Config 复现：生成的 [1]_tests.cmake 里是
+    # .../falcon/plugins，插件实际在 .../falcon/plugins/Release，run
+    # 46878443880 Windows 全灭同因）——多配置必须用 $<CONFIG> 由 ctest 按
+    # -C 配置运行期求值；插件 target 可能被开关裁掉（drives 测试面有
+    # gtest_skip 兜底），缺席时回退构建树静态路径。
+    # 多配置生成器（Visual Studio 等 MSBuild 族）把 DLL 落在 per-config
+    # 子目录 falcon/plugins/<Config>/ 下。genex 注入 ENVIRONMENT 在
+    # gtest_discover_tests 里全线不可用：POST_BUILD 模式构建期求值，
+    # PRE_TEST 模式同样按构建期快照展开——$<CONFIG> 求成空串、
+    # $<TARGET_FILE_DIR:...> 丢 per-config 后缀（本地 Ninja Multi-Config
+    # 双实证），FALCON_PLUGIN_DIR 指到无配置父目录、插件加载失败、
+    # ConfigManagerTest 全家桶 1ms 内 initialize=false（run 45927741018
+    # 起的 Windows 全灭）。结构性兜底：插件 target 在多配置下 POST_BUILD
+    # 额外平铺一份到无配置父目录（见 plugins/drives/*/CMakeLists.txt），
+    # 这里固定用无 genex 的静态路径，任何生成器/配置组合都成立。
+    set(FALCON_PLUGIN_DIR_FOR_TESTS "${CMAKE_BINARY_DIR}/falcon/plugins")
     gtest_discover_tests(falcon_drives_tests
         PROPERTIES ENVIRONMENT
                    "FALCON_PLUGIN_DIR=${FALCON_PLUGIN_DIR_FOR_TESTS}")

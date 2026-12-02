@@ -43,6 +43,8 @@ set_target_properties(falcon_drive_cloud_storage PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${FALCON_DRIVES_PLUGIN_OUTPUT_DIR}"
     RUNTIME_OUTPUT_DIRECTORY "${FALCON_DRIVES_PLUGIN_OUTPUT_DIR}"
 )
+# 多配置下额外平铺一份到无配置父目录（见上级 CMakeLists 的函数说明）
+falcon_drives_plugin_flat_copy(falcon_drive_cloud_storage)
 
 include(GNUInstallDirs)
 install(TARGETS falcon_drive_cloud_storage
