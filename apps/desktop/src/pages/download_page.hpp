@@ -83,6 +83,10 @@ signals:
     /// 重命名已完成文件（todo UI-DL-006，表格/卡片菜单）：仅文件名，
     /// 磁盘与任务记录路径同步更新（daemon 模式由 daemon 所在机器执行）
     void rename_task_requested(falcon::TaskId id, const QString& new_name);
+    /// 移动已完成文件到目标目录（todo UI-DL-009，表格/卡片菜单）：跨卷走
+    /// copy+删除回退，磁盘与任务记录路径同步更新（daemon 模式由 daemon
+    /// 所在机器执行）
+    void move_task_requested(falcon::TaskId id, const QString& target_dir);
     void remove_finished_tasks_requested();
     void priority_changed(falcon::TaskId id, falcon::TaskPriority priority);
     void pause_requested(falcon::TaskId id);
@@ -161,9 +165,8 @@ private:
     // B18: 打开成品文件/所在文件夹；不存在或被移动时明确提示不静默
     void open_completed_target(const QString& save_path, bool open_folder);
 
-    // ui-next 右键能力：收藏夹（QSettings 本地持久化）/ 复制文件到目录（不破坏任务记录）
+    // ui-next 右键能力：收藏夹（QSettings 本地持久化）
     void toggle_favorite(const QString& save_path);
-    void copy_file_to(const QString& save_path, const QString& target_dir);
 
     const TaskRecord* record_by_id(qulonglong key) const;
     const TaskRecord* record_from_sender() const;

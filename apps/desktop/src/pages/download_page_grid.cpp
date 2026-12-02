@@ -273,16 +273,21 @@ void DownloadPage::show_grid_context_menu(const QPoint& pos)
         emit add_to_cloud_requested();
     });
 
-    // 移动文件到：子菜单列预设目录（真实复制文件到目标目录，不破坏任务记录）
-    auto* move_menu = menu.addMenu(tr("复制文件到"));
+    // 移动文件到（todo UI-DL-009）：子菜单列预设目录，真正的移动动作——
+    // 磁盘移动（跨卷 copy+删除 回退）+ 任务路径同步更新。同目录移动 =
+    // 目标已存在，无意义，预设目录不含 current_dir
+    auto* move_menu = menu.addMenu(tr("移动文件到"));
     const QString current_dir = QFileInfo(record->save_path).absolutePath();
-    const QStringList dirs = { current_dir, current_dir + QStringLiteral("/Software"),
+    const QStringList dirs = { current_dir + QStringLiteral("/Software"),
                                current_dir + QStringLiteral("/ISO") };
     for (const QString& dir : dirs) {
         auto* dir_action = move_menu->addAction(dir);
-        connect(dir_action, &QAction::triggered, this, [this, save_path_for_open, dir]() {
-            copy_file_to(save_path_for_open, dir);
-        });
+        connect(dir_action, &QAction::triggered, this,
+                [this, menu_task_id_for_detail, dir]() {
+                    emit move_task_requested(
+                        static_cast<falcon::TaskId>(menu_task_id_for_detail),
+                        dir);
+                });
     }
 
     auto* purge_action = menu.addAction(tr("彻底删除"));

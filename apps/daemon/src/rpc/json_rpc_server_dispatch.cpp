@@ -58,6 +58,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
             "aria2.removeDownloadResult",
             "falcon.stopSeeding",
             "falcon.renameTask",
+            "falcon.moveTask",
             "falcon.swarm.status",
             "falcon.swarm.setShare",
             "system.listMethods",
@@ -305,6 +306,93 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
 
         // 双源同步：引擎内存路径 + storage 记录（engine_ids 内的任务同样
         // 有记录——addUri 落库路径写显式 id）
+        if (task) {
+            task->set_output_path(target.string());
+        }
+#ifdef FALCON_HAS_SQLITE3
+        if (storage_) {
+            if (auto stored = storage_->get_task(*tid)) {
+                stored->output_path = target.string();
+                (void)storage_->update_task(*tid, *stored);
+            }
+        }
+#endif
+        return detail::task_id_to_gid(*tid);
+    }
+
+    if (method == "falcon.moveTask") {
+        // Falcon 扩展：params = [gid, targetDir]——移动已完成任务的成品
+        // 文件到目标目录（todo UI-DL-009）。rename 优先，跨卷（EXDEV/
+        // ERROR_NOT_SAME_DEVICE）走 copy+删除 回退（move_with_fallback）；
+        // 目标目录不存在时创建；绝不覆盖既有文件；磁盘移动与任务记录
+        // 路径同步更新，重启保持。仅收已完成任务。路径以 daemon 所在
+        // 机器为准。错误码约定：1 = 非法目标目录/目标已存在，
+        // 2 = gid 不存在，3 = 任务未完成，4 = 磁盘移动失败
+        if (!params.is_array() || params.size() != 2 ||
+            !params[0].is_string() || !params[1].is_string()) {
+            return json{{"error", json{{"code", -32602}, {"message", "Invalid params"}}}};
+        }
+        const auto tid = detail::gid_to_task_id(params[0].get<std::string>());
+        if (!tid) {
+            return json{{"error", json{{"code", 2}, {"message", "Task not found"}}}};
+        }
+        const std::string target_dir = params[1].get<std::string>();
+        if (target_dir.empty()) {
+            return json{{"error", json{{"code", 1}, {"message", "Invalid target directory"}}}};
+        }
+
+        // 当前成品路径：引擎内存态优先，storage 记录回落（重启后只有记录）
+        std::string current_path;
+        auto task = engine_->get_task(*tid);
+        if (task) {
+            current_path = task->output_path();
+        }
+#ifdef FALCON_HAS_SQLITE3
+        std::optional<TaskRecord> record;
+        if ((!task || current_path.empty()) && storage_) {
+            record = storage_->get_task(*tid);
+            if (record && current_path.empty()) {
+                current_path = record->output_path;
+            }
+        }
+#endif
+        if (current_path.empty()) {
+            return json{{"error", json{{"code", 2}, {"message", "Task not found"}}}};
+        }
+
+        if (task && task->status() != falcon::TaskStatus::Completed) {
+            return json{{"error", json{{"code", 3}, {"message", "Task is not completed"}}}};
+        }
+        if (!task) {
+#ifdef FALCON_HAS_SQLITE3
+            if (!record || record->status != falcon::TaskStatus::Completed) {
+                return json{{"error", json{{"code", 3}, {"message", "Task is not completed"}}}};
+            }
+#endif
+        }
+
+        const std::filesystem::path current(current_path);
+        const std::filesystem::path target =
+            std::filesystem::path(target_dir) / current.filename();
+        // 同目录移动同样命中 exists 检查（target == current 且在盘上）
+        if (std::filesystem::exists(std::filesystem::symlink_status(target))) {
+            return json{{"error", json{{"code", 1},
+                                       {"message", "Invalid target directory or target already exists"}}}};
+        }
+        std::error_code mkdir_ec;
+        std::filesystem::create_directories(target.parent_path(), mkdir_ec);
+        if (mkdir_ec) {
+            return json{{"error", json{{"code", 1},
+                                       {"message", "Invalid target directory: " + mkdir_ec.message()}}}};
+        }
+        const auto moved = falcon::protocols::detail::move_with_fallback(current, target);
+        if (!moved.ok) {
+            // 失败收口：源文件原地完好（copy 成功但源删除失败时目标已在、
+            // 源还在），任务路径不得更新
+            return json{{"error", json{{"code", 4}, {"message", moved.error}}}};
+        }
+
+        // 双源同步：引擎内存路径 + storage 记录
         if (task) {
             task->set_output_path(target.string());
         }

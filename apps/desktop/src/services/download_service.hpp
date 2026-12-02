@@ -84,6 +84,10 @@ public:
     /// 改名；磁盘与任务记录路径同步更新。结果经 task_rename_finished
     /// 投递（GUI 线程）。
     void rename_task(falcon::TaskId id, const QString& new_filename);
+    /// 移动已完成任务的成品文件到目标目录（todo UI-DL-009）：rename 优先
+    /// 跨卷走 copy+删除回退；磁盘与任务记录路径同步更新，目标目录不存在
+    /// 时创建。结果经 task_move_finished 投递（GUI 线程）。
+    void move_task(falcon::TaskId id, const QString& target_dir);
 
     // ---- 回收站 ----
     /// 回收站是否可用（进程内后端 + trash_dir 非空）
@@ -125,6 +129,8 @@ signals:
     void trash_changed();
     /// 成品重命名完成（todo UI-DL-006；reason 非空 = 失败原因）
     void task_rename_finished(falcon::TaskId id, bool ok, const QString& reason);
+    /// 成品移动完成（todo UI-DL-009；reason 非空 = 失败原因）
+    void task_move_finished(falcon::TaskId id, bool ok, const QString& reason);
 
 private:
     void enqueue(std::function<void()>&& job);

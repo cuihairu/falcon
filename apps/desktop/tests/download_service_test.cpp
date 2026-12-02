@@ -69,11 +69,19 @@ public:
         return rename_error_;
     }
 
+    // UI-DL-009：move_task 透传断言
+    std::string move_task(falcon::TaskId id,
+                          const std::string& target_dir) override {
+        move_calls_.emplace_back(id, target_dir);
+        return {};
+    }
+
     std::vector<rpc::TaskSnapshot> snapshots_;
     std::vector<falcon::TaskId> cancel_ids_;
     std::vector<falcon::TaskId> remove_ids_;
     std::string rename_error_;
     std::vector<std::pair<falcon::TaskId, std::string>> rename_calls_;
+    std::vector<std::pair<falcon::TaskId, std::string>> move_calls_;
 };
 
 rpc::TaskSnapshot make_completed(falcon::TaskId id, const std::string& output_path)
@@ -191,6 +199,24 @@ TEST_F(DownloadServicePurgeTest, RenameTaskForwardsNameToBackend)
     ASSERT_EQ(backend->rename_calls_.size(), size_t{1});
     EXPECT_EQ(backend->rename_calls_[0].first, falcon::TaskId{42});
     EXPECT_EQ(backend->rename_calls_[0].second, "renamed.bin");
+}
+
+// UI-DL-009：move_task 命令透传——目标目录原样到达后端（worker 线程），
+// 结果映射与信号投递同 rename（由后端返回值决定，Qt 排队连接投递）。
+TEST_F(DownloadServicePurgeTest, MoveTaskForwardsTargetDirToBackend)
+{
+    auto backend_impl = std::make_unique<FakeBackend>(
+        std::vector<rpc::TaskSnapshot>{make_completed(42, file_)});
+    FakeBackend* backend = backend_impl.get();
+    DownloadService service(std::move(backend_impl), trash_dir_);
+    service.start(60000);
+    service.move_task(42, dir_.path() + "/elsewhere");
+    EXPECT_TRUE(spin_until([&] { return !backend->move_calls_.empty(); }));
+    service.stop();
+
+    ASSERT_EQ(backend->move_calls_.size(), size_t{1});
+    EXPECT_EQ(backend->move_calls_[0].first, falcon::TaskId{42});
+    EXPECT_EQ(backend->move_calls_[0].second, (dir_.path() + "/elsewhere").toStdString());
 }
 
 } // namespace

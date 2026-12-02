@@ -705,3 +705,51 @@ TEST_F(JsonRpcStorageTest, RenameTaskOnStorageOnlyRecordUpdatesRecord) {
 
     (void)std::filesystem::remove(dst);
 }
+
+// falcon.moveTask：重启后 storage-only 记录分支——磁盘移动到新目录
+// （目标目录自动创建）+ 记录回写 + tellStatus 路径更新 + completedAt 保持。
+TEST_F(JsonRpcStorageTest, MoveTaskOnStorageOnlyRecordUpdatesRecord) {
+    const std::string dir = ::testing::TempDir();
+    const std::string src = dir + "falcon-move-store-src.bin";
+    {
+        std::ofstream out(src, std::ios::binary);
+        ASSERT_TRUE(out.is_open());
+        out << "rec";
+    }
+
+    falcon::daemon::TaskRecord record;
+    record.id = 45;
+    record.url = "test://seed-45";
+    record.output_path = src;
+    record.status = falcon::TaskStatus::Completed;
+    record.progress = 1.0;
+    record.total_bytes = 1000;
+    record.downloaded_bytes = 1000;
+    record.created_at = std::chrono::system_clock::now();
+    record.updated_at = std::chrono::system_clock::now();
+    record.completed_at =
+        std::chrono::system_clock::time_point(std::chrono::seconds(1764730000));
+    ASSERT_EQ(storage_->create_task(record), falcon::TaskId{45});
+
+    const std::string target_dir = dir + "falcon-move-store-target";
+    auto moved = call("falcon.moveTask", json::array({gid_of(45), target_dir}));
+    ASSERT_TRUE(moved.contains("result")) << moved.dump();
+
+    const std::string dst = target_dir + "/falcon-move-store-src.bin";
+    EXPECT_FALSE(std::filesystem::exists(src));
+    ASSERT_TRUE(std::filesystem::exists(dst));
+
+    // 记录路径已回写：tellStatus 走 storage 记录分支
+    json resp = call("aria2.tellStatus", json::array({gid_of(45)}));
+    ASSERT_TRUE(resp.contains("result")) << resp.dump();
+    EXPECT_EQ(resp["result"]["files"][0]["path"], dst);
+    // 移路径不动完成时刻（UI-DL-002 的值保持）
+    EXPECT_EQ(resp["result"]["completedAt"].get<std::string>(), "1764730000");
+
+    // storage 直读一致
+    auto stored = storage_->get_task(falcon::TaskId{45});
+    ASSERT_TRUE(stored.has_value());
+    EXPECT_EQ(stored->output_path, dst);
+
+    (void)std::filesystem::remove_all(target_dir);
+}

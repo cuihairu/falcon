@@ -211,6 +211,17 @@ void DownloadService::rename_task(falcon::TaskId id, const QString& new_filename
     });
 }
 
+void DownloadService::move_task(falcon::TaskId id, const QString& target_dir)
+{
+    const auto dir_utf8 = target_dir.toStdString();
+    enqueue([this, id, dir_utf8]() {
+        const auto error = backend_->move_task(id, dir_utf8);
+        // worker 线程发信号：QObject 跨线程 connect 自动排队到 GUI 线程
+        emit task_move_finished(id, error.empty(),
+                                QString::fromStdString(error));
+    });
+}
+
 void DownloadService::remove_task_to_trash(falcon::TaskId id)
 {
     enqueue([this, id]() {

@@ -398,6 +398,8 @@ TEST_F(JsonRpcCoverageTest, ListMethodsContainsAllAria2Methods) {
                              "system.listMethods",
                              "system.multicall",
                              "falcon.stopSeeding",
+                             "falcon.renameTask",
+                             "falcon.moveTask",
                              "falcon.swarm.status",
                              "falcon.swarm.setShare"}) {
         bool found = false;
@@ -789,4 +791,105 @@ TEST_F(JsonRpcCoverageTest, RenameTaskRenamesFileAndUpdatesPaths) {
 
     (void)std::filesystem::remove(dst);
     (void)std::filesystem::remove(dir + "falcon-rename-other.bin");
+}
+
+// falcon.moveTask：参数形状/-32602、gid 不存在 code 2、空目标目录 code 1。
+TEST_F(JsonRpcCoverageTest, MoveTaskInvalidParamsAndUnknownGid) {
+    start_server();
+    for (const auto& params :
+         {json::object(), json::array(),
+          json::array({"0000000000000abc"}),
+          json::array({"0000000000000abc", 42})}) {
+        auto parsed = call("falcon.moveTask", params);
+        ASSERT_TRUE(parsed.contains("error")) << parsed.dump();
+        EXPECT_EQ(parsed["error"]["code"], -32602);
+    }
+    auto missing =
+        call("falcon.moveTask", json::array({"0000000000000abc", "/tmp"}));
+    ASSERT_TRUE(missing.contains("error")) << missing.dump();
+    EXPECT_EQ(missing["error"]["code"], 2);
+    // 空目标目录：gid 可解析但目标目录非法 → code 1（先于任务查找）
+    auto empty_dir =
+        call("falcon.moveTask", json::array({"0000000000000abc", ""}));
+    ASSERT_TRUE(empty_dir.contains("error")) << empty_dir.dump();
+    EXPECT_EQ(empty_dir["error"]["code"], 1);
+}
+
+// falcon.moveTask：完成态任务移动成功——目标目录自动创建、磁盘文件与
+// tellStatus 路径同步、目标已存在（含移回原地）→ code 1 且文件不动。
+TEST_F(JsonRpcCoverageTest, MoveTaskMovesFileAndUpdatesPaths) {
+    start_server();
+    const std::string dir = ::testing::TempDir();
+    const std::string src = dir + "falcon-move-src.bin";
+    const std::string target_dir = dir + "falcon-move-target";
+    const std::string dst = target_dir + "/falcon-move-src.bin";
+
+    auto parsed = call("aria2.addUri",
+                       json::array({json::array({"test://local/move-ok.bin"}),
+                                    json{{"dir", dir}, {"out", "falcon-move-src.bin"}}}));
+    ASSERT_TRUE(parsed.contains("result")) << parsed.dump();
+    const std::string gid = parsed["result"].get<std::string>();
+
+    // 轮询到终态（StubHandler 瞬时完成，消除引擎线程启动竞态）
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    for (;;) {
+        auto status = call("aria2.tellStatus", json::array({gid}));
+        ASSERT_TRUE(status.contains("result")) << status.dump();
+        const std::string s = status["result"]["status"].get<std::string>();
+        if (s != "active" && s != "waiting") break;
+        ASSERT_LT(std::chrono::steady_clock::now(), deadline)
+            << "task did not reach a terminal state: " << status.dump();
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    // stub 不落盘，手工造出成品文件（等价于真实下载产物）
+    {
+        std::ofstream out(src, std::ios::binary);
+        ASSERT_TRUE(out.is_open());
+        out << "payload";
+    }
+
+    // 目标目录不存在：移动时自动创建
+    auto moved = call("falcon.moveTask", json::array({gid, target_dir}));
+    ASSERT_TRUE(moved.contains("result")) << moved.dump();
+    EXPECT_EQ(moved["result"].get<std::string>(), gid);
+
+    EXPECT_FALSE(std::filesystem::exists(src));
+    ASSERT_TRUE(std::filesystem::exists(dst));
+    {
+        std::ifstream in(dst, std::ios::binary);
+        std::string content((std::istreambuf_iterator<char>(in)),
+                            std::istreambuf_iterator<char>());
+        EXPECT_EQ(content, "payload");
+    }
+
+    // 引擎内存路径同步 → tellStatus files[0].path 指向新目录
+    auto status = call("aria2.tellStatus", json::array({gid}));
+    ASSERT_TRUE(status.contains("result")) << status.dump();
+    EXPECT_EQ(status["result"]["files"][0]["path"], dst);
+
+    // 重复移动到同一目标 → code 1（目标同名文件已在），文件保持不动
+    auto again = call("falcon.moveTask", json::array({gid, target_dir}));
+    ASSERT_TRUE(again.contains("error")) << again.dump();
+    EXPECT_EQ(again["error"]["code"], 1);
+    EXPECT_TRUE(std::filesystem::exists(dst));
+    EXPECT_FALSE(std::filesystem::exists(src));
+
+    // 移回原目录是合法移动（原位置已空）→ 往返成功，路径与磁盘同步还原
+    auto back = call("falcon.moveTask", json::array({gid, dir}));
+    ASSERT_TRUE(back.contains("result")) << back.dump();
+    ASSERT_TRUE(std::filesystem::exists(src));
+    EXPECT_FALSE(std::filesystem::exists(dst));
+    auto back_status = call("aria2.tellStatus", json::array({gid}));
+    ASSERT_TRUE(back_status.contains("result")) << back_status.dump();
+    EXPECT_EQ(back_status["result"]["files"][0]["path"], src);
+
+    // 目标目录不可创建（/proc 下建子目录被内核拒绝）→ code 1，文件不动
+    auto bad_vol = call("falcon.moveTask",
+                        json::array({gid, "/proc/falcon-no-such-volume"}));
+    ASSERT_TRUE(bad_vol.contains("error")) << bad_vol.dump();
+    EXPECT_EQ(bad_vol["error"]["code"], 1);
+    EXPECT_TRUE(std::filesystem::exists(src));  // 文件不动
+
+    (void)std::filesystem::remove_all(target_dir);
 }

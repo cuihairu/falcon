@@ -678,6 +678,26 @@ void MainWindow::on_task_rename_finished(falcon::TaskId id, bool ok, const QStri
     }
 }
 
+void MainWindow::on_move_task_requested(falcon::TaskId id, const QString& target_dir)
+{
+    if (!download_service_) {
+        return;
+    }
+
+    // 移动已完成文件（todo UI-DL-009）：结果经 task_move_finished 弹窗
+    download_service_->move_task(id, target_dir);
+}
+
+void MainWindow::on_task_move_finished(falcon::TaskId id, bool ok, const QString& reason)
+{
+    (void)id;
+    if (!ok) {
+        // 失败时源文件原地完好（后端保证），仅报错即可
+        QMessageBox::warning(this, tr("移动文件"),
+                             tr("移动失败：%1").arg(reason));
+    }
+}
+
 void MainWindow::on_remove_finished_tasks_requested()
 {
     if (!download_service_) {

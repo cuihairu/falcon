@@ -107,6 +107,10 @@ private slots:
     void on_purge_task_requested(falcon::TaskId id);
     /// 重命名已完成文件（todo UI-DL-006）
     void on_rename_task_requested(falcon::TaskId id, const QString& new_name);
+    /// 移动已完成文件到目标目录（todo UI-DL-009）
+    void on_move_task_requested(falcon::TaskId id, const QString& target_dir);
+    /// 成品移动结果（失败弹窗，成功静默——快照刷新后路径自然更新）
+    void on_task_move_finished(falcon::TaskId id, bool ok, const QString& reason);
     /// 成品重命名结果（失败弹窗；成功随快照刷新自然更新）
     void on_task_rename_finished(falcon::TaskId id, bool ok, const QString& reason);
     void on_remove_finished_tasks_requested();

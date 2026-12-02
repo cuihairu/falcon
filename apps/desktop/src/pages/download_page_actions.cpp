@@ -540,16 +540,20 @@ void DownloadPage::show_context_menu(const QPoint& pos)
         emit add_to_cloud_requested();
     });
 
-    // 移动文件到：子菜单列预设目录（真实复制文件到目标目录，不破坏任务记录）
-    auto* move_menu = menu.addMenu(tr("复制文件到"));
+    // 移动文件到（todo UI-DL-009）：子菜单列预设目录，真正的移动动作——
+    // 磁盘移动（跨卷 copy+删除 回退）+ 任务路径同步更新。同目录移动 =
+    // 目标已存在，无意义，预设目录不含 current_dir
+    auto* move_menu = menu.addMenu(tr("移动文件到"));
     const QString current_dir = QFileInfo(record->save_path).absolutePath();
-    const QStringList dirs = { current_dir, current_dir + QStringLiteral("/Software"),
+    const QStringList dirs = { current_dir + QStringLiteral("/Software"),
                                current_dir + QStringLiteral("/ISO") };
+    const auto move_task_id = record->snapshot.id;
     for (const QString& dir : dirs) {
         auto* dir_action = move_menu->addAction(dir);
-        connect(dir_action, &QAction::triggered, this, [this, record_save_path = record->save_path, dir]() {
-            copy_file_to(record_save_path, dir);
-        });
+        connect(dir_action, &QAction::triggered, this,
+                [this, move_task_id, dir]() {
+                    emit move_task_requested(move_task_id, dir);
+                });
     }
 
     auto* purge_action = menu.addAction(tr("彻底删除"));
@@ -613,29 +617,6 @@ void DownloadPage::toggle_favorite(const QString& save_path)
     }
     settings.setValue(QStringLiteral("favorites/paths"), favorites);
     settings.sync();
-}
-
-void DownloadPage::copy_file_to(const QString& save_path, const QString& target_dir)
-{
-    const QFileInfo source(save_path);
-    if (!source.exists()) {
-        QMessageBox::warning(this, tr("复制文件"),
-                             tr("源文件不存在或已被移动：\n%1").arg(save_path));
-        return;
-    }
-    QDir().mkpath(target_dir);
-    const QString destination = QDir(target_dir).filePath(source.fileName());
-    if (QFile::exists(destination)) {
-        QMessageBox::warning(this, tr("复制文件"),
-                             tr("目标已存在同名文件，未覆盖：\n%1").arg(destination));
-        return;
-    }
-    if (QFile::copy(source.absoluteFilePath(), destination)) {
-        QMessageBox::information(this, tr("复制文件"),
-                                 tr("已复制到：\n%1\n（保留原任务记录，任务路径不变）").arg(destination));
-    } else {
-        QMessageBox::warning(this, tr("复制文件"), tr("复制失败：%1").arg(destination));
-    }
 }
 
 } // namespace falcon::desktop

@@ -37,7 +37,8 @@ namespace detail {
 // 结果携带最后一次失败的 message()，调用方拼进自己的错误文案
 struct RenameRetryResult {
     bool ok = false;
-    std::string error;  // 失败时非空（error_code::message()）
+    std::string error;       // 失败时非空（error_code::message()）
+    std::error_code ec;      // 失败时非空（分类判断用，如跨设备回退）
 };
 
 // 缺省重试节奏（毫秒）：指数退避，6 段合计 6.3s、7 次尝试。
@@ -72,10 +73,10 @@ RenameRetryResult rename_with_retry_fn(RenameFn&& do_rename,
         std::error_code ec;
         do_rename(from, to, ec);
         if (!ec) {
-            return {true, {}};
+            return {true, {}, {}};
         }
         if (!is_transient_rename_error(ec) || attempt >= attempts) {
-            return {false, ec.message()};
+            return {false, ec.message(), ec};
         }
         // 每次失败都留痕：CI 再红时日志里能直接看到占用持续了多久
         FALCON_LOG_WARN_STREAM("[download] 发布改名被占用，重试 " << attempt << "/"
@@ -93,6 +94,58 @@ inline RenameRetryResult rename_with_retry(
     const std::vector<unsigned>& delays_ms =
         default_publish_retry_delays_ms()) {
     return rename_with_retry_fn(
+        [](const std::filesystem::path& f, const std::filesystem::path& t,
+           std::error_code& ec) { std::filesystem::rename(f, t, ec); },
+        from, to, delays_ms);
+}
+
+// 跨设备改名（todo UI-DL-009 移动到另一卷）：POSIX EXDEV 与 Windows
+// ERROR_NOT_SAME_DEVICE(17)——rename 不可能成功，走 copy+删除 回退
+inline bool is_cross_device_rename_error(const std::error_code& ec) {
+#ifdef _WIN32
+    return ec.value() == 17;  // ERROR_NOT_SAME_DEVICE
+#else
+    return ec.value() == EXDEV;
+#endif
+}
+
+// 注入式「移动」回退循环：先 rename（带占用重试）；跨设备错误时回退
+// copy_file + 删除源——copy 成功但源删除失败也按失败收口（目标已在、
+// 源还在，任务路径不得更新，调用方重试目标侧会得到「目标已存在」）。
+template <typename RenameFn>
+RenameRetryResult move_with_fallback_fn(RenameFn&& do_rename,
+                                        const std::filesystem::path& from,
+                                        const std::filesystem::path& to,
+                                        const std::vector<unsigned>& delays_ms) {
+    auto result = rename_with_retry_fn(do_rename, from, to, delays_ms);
+    if (result.ok) {
+        return result;
+    }
+    // 只有跨设备（rename 结构性不可能成功）才走 copy 回退；其余错误
+    // （占用耗尽、权限、源缺失）copy 不可能改变结果，原样收口
+    if (!is_cross_device_rename_error(result.ec)) {
+        return result;
+    }
+    std::error_code copy_ec;
+    std::filesystem::copy_file(from, to, std::filesystem::copy_options::none,
+                               copy_ec);
+    if (copy_ec) {
+        return {false, copy_ec.message(), copy_ec};
+    }
+    std::error_code remove_ec;
+    std::filesystem::remove(from, remove_ec);
+    if (remove_ec) {
+        return {false, remove_ec.message(), remove_ec};
+    }
+    return {true, {}, {}};
+}
+
+// 缺省：真实文件移动 + 缺省退避节奏（todo UI-DL-009 成品移动）
+inline RenameRetryResult move_with_fallback(
+    const std::filesystem::path& from, const std::filesystem::path& to,
+    const std::vector<unsigned>& delays_ms =
+        default_publish_retry_delays_ms()) {
+    return move_with_fallback_fn(
         [](const std::filesystem::path& f, const std::filesystem::path& t,
            std::error_code& ec) { std::filesystem::rename(f, t, ec); },
         from, to, delays_ms);

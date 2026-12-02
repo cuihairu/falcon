@@ -88,6 +88,17 @@ public:
         return "rename is not supported by this backend";
     }
 
+    /// 移动已完成任务的成品文件到目标目录（todo UI-DL-009）：跨卷走
+    /// copy+删除回退；磁盘移动与任务记录路径同步更新，重启保持。目标目录
+    /// 不存在时创建（含中间目录）；绝不覆盖既有文件。返回空串成功，非空
+    /// 为失败原因（失败时源文件原地完好，可继续打开）。
+    virtual std::string move_task(falcon::TaskId id,
+                                  const std::string& target_dir) {
+        (void)id;
+        (void)target_dir;
+        return "move is not supported by this backend";
+    }
+
     // ---- 事件驱动（可选能力） ----
     /// 注册"有新事件"唤醒回调：daemon 推送通知（任务状态变更/进度更新）时
     /// 触发，调用方据此立即刷新快照，把轮询降为兜底路径。

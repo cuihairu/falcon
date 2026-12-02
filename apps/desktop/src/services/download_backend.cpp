@@ -96,6 +96,35 @@ std::filesystem::path rename_target_path(const std::string& current_path,
 }
 
 // ============================================================================
+// 成品移动（todo UI-DL-009，进程内后端用）
+// ============================================================================
+
+/// 校验移动目标：源文件在、目标目录可拼出、目标文件不存在（绝不覆盖）。
+/// 非法/已存在返回空 path；成功时已创建目标目录（含中间目录）。
+std::filesystem::path move_target_path(const std::string& current_path,
+                                       const std::string& target_dir) {
+    if (target_dir.empty()) {
+        return {};
+    }
+    const std::filesystem::path current(current_path);
+    std::error_code exists_ec;
+    if (!std::filesystem::is_regular_file(current, exists_ec) || exists_ec) {
+        return {};
+    }
+    const std::filesystem::path target =
+        std::filesystem::path(target_dir) / current.filename();
+    if (std::filesystem::exists(std::filesystem::symlink_status(target))) {
+        return {};
+    }
+    std::error_code mkdir_ec;
+    std::filesystem::create_directories(target.parent_path(), mkdir_ec);
+    if (mkdir_ec) {
+        return {};
+    }
+    return target;
+}
+
+// ============================================================================
 // InProcessBackend
 // ============================================================================
 
@@ -178,6 +207,28 @@ public:
             return "invalid filename or target already exists";
         }
         const auto result = falcon::protocols::detail::rename_with_retry(
+            std::filesystem::path(current), target);
+        if (!result.ok) {
+            return result.error;
+        }
+        task->set_output_path(target.string());
+        return {};
+    }
+
+    std::string move_task(falcon::TaskId id,
+                          const std::string& target_dir) override {
+        const auto task = engine_->get_task(id);
+        if (!task || task->status() != falcon::TaskStatus::Completed) {
+            return "task not found or not completed";
+        }
+        // 进程内后端：磁盘移动（rename 优先，跨卷 copy+删除 回退）+ 引擎
+        // 内存路径同步——见 fs_rename.hpp；失败时源文件原地完好
+        const auto current = task->output_path();
+        const auto target = move_target_path(current, target_dir);
+        if (target.empty()) {
+            return "invalid target directory or target already exists";
+        }
+        const auto result = falcon::protocols::detail::move_with_fallback(
             std::filesystem::path(current), target);
         if (!result.ok) {
             return result.error;
@@ -394,6 +445,20 @@ public:
                                          &err);
         if (!result) {
             return err.message.empty() ? "renameTask failed" : err.message;
+        }
+        return {};
+    }
+
+    std::string move_task(falcon::TaskId id,
+                          const std::string& target_dir) override {
+        // daemon 所在机器执行磁盘移动并更新 storage 记录（todo UI-DL-009）
+        falcon::daemon::rpc::JsonRpcError err;
+        const auto result = client_.call("falcon.moveTask",
+                                         nlohmann::json::array({gid_for(id),
+                                                                target_dir}),
+                                         &err);
+        if (!result) {
+            return err.message.empty() ? "moveTask failed" : err.message;
         }
         return {};
     }
