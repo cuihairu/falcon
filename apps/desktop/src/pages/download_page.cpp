@@ -307,7 +307,7 @@ void DownloadPage::create_task_table()
         tr("标题"),       // 原型 ui-next 列名（原「文件名」）
         tr("进度"),
         tr("大小"),
-        tr("速度"),
+        tr("速度/剩余"),  // 下载中=速度·剩余时间，已完成时表头切为「完成时间」
         tr("状态"),
         tr("做种"),
         tr("操作"),
@@ -351,7 +351,7 @@ void DownloadPage::create_task_table()
     task_table_->horizontalHeader()->setSectionResizeMode(kColFilename, QHeaderView::Stretch);
     task_table_->setColumnWidth(kColProgress, 200);  // 进度(条 + 百分比)
     task_table_->setColumnWidth(kColSize, 100);      // 大小
-    task_table_->setColumnWidth(kColSpeed, 100);     // 速度
+    task_table_->setColumnWidth(kColSpeed, 150);     // 速度/剩余(已完成视图切「完成时间」)
     task_table_->setColumnWidth(kColStatus, 88);     // 状态
     task_table_->setColumnWidth(kColSeed, 200);      // 做种(状态 · ratio · 时长;单行不折)
     task_table_->setColumnWidth(kColAction, 80);     // 操作
@@ -595,9 +595,10 @@ void DownloadPage::sync_task_row(const TaskRecord& record)
     size_item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     task_table_->setItem(row, 2, size_item);
 
-    // 速度
+    // 速度（下载中=速度·剩余时间，已完成=完成时刻；表头随视图切换）
     auto* speed_item = new QTableWidgetItem(speed_display_text(record.snapshot));
     speed_item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    speed_item->setToolTip(speed_display_tooltip(record.snapshot));
     task_table_->setItem(row, 3, speed_item);
 
     // 状态
@@ -666,6 +667,7 @@ void DownloadPage::update_row_texts(int row, const TaskRecord& record)
     }
     if (auto* speed_item = task_table_->item(row, 3)) {
         speed_item->setText(speed_display_text(snap));
+        speed_item->setToolTip(speed_display_tooltip(snap));
     }
     if (auto* status_item = task_table_->item(row, 4)) {
         status_item->setText(record.status_text);
@@ -955,11 +957,15 @@ void DownloadPage::update_column_visibility()
         return;
     }
     const bool completed = (view_mode_ == DownloadViewMode::Completed);
-    // 已完成视图：进度（恒 100%）与速度（恒 "—"）是无信息量噪音 → 隐藏；
+    // 已完成视图：进度（恒 100%）是无信息量噪音 → 隐藏；
     // 下载中视图：做种列恒空（做种任务只出现在已完成视图）→ 隐藏
     task_table_->setColumnHidden(kColProgress, completed);
-    task_table_->setColumnHidden(kColSpeed, completed);
     task_table_->setColumnHidden(kColSeed, !completed);
+    // 速度列两视图都显示，但语义不同：下载中=速度·剩余时间，已完成=完成时刻
+    // （todo UI-DL-002/003；旧记录无完成时刻=空单元格）。表头与列宽随视图切换。
+    task_table_->setHorizontalHeaderItem(
+        kColSpeed, new QTableWidgetItem(completed ? tr("完成时间") : tr("速度/剩余")));
+    task_table_->setColumnWidth(kColSpeed, completed ? 110 : 150);
     // 追加列两视图都显示，但语义不同：下载中=来源，已完成=保存位置。
     // 表头切换；内容由 rerender 重插行时按视图生成（set_view_mode 已清行重渲染）。
     task_table_->setHorizontalHeaderItem(

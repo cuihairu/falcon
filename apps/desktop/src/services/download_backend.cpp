@@ -47,6 +47,10 @@ falcon::daemon::rpc::TaskSnapshot snapshot_from_download_task(
     snap.seeded_seconds = seed.seeded_seconds;
     snap.seeding_active = seed.seeding_active;
     snap.seed_stop_reason = seed.stop_reason;
+    // Falcon 扩展字段：完成时刻（todo UI-DL-002；未完成 = unset）
+    if (const auto epoch = task.completed_at_epoch(); epoch > 0) {
+        snap.completed_at = static_cast<std::uint64_t>(epoch);
+    }
     return snap;
 }
 

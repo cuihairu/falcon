@@ -37,6 +37,10 @@ struct TaskSnapshot {
     /// "manual" 用户手动停止（旧版 daemon 缺省空串）
     std::string seed_stop_reason;
 
+    /// 完成时刻（epoch 秒；未完成/旧记录缺省 = unset，UI 显示空值）
+    /// （todo UI-DL-002；Falcon 扩展字段 completedAt）
+    std::optional<std::uint64_t> completed_at;
+
     /// 做种份额比：uploaded / max(downloaded, total_size)；分母 0 返 0
     /// （与 seed_policy 的 ratio 分母同式）
     [[nodiscard]] double seed_ratio() const noexcept {

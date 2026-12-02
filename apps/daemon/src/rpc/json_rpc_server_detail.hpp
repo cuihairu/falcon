@@ -215,6 +215,10 @@ inline json task_to_status_json(const falcon::DownloadTask& task) {
     out["seededSeconds"] = seed.seeded_seconds;
     out["seedingActive"] = seed.seeding_active;
     out["seedStopReason"] = seed.stop_reason;
+    // Falcon 扩展字段：完成时刻（todo UI-DL-002；未完成时省略）
+    if (const auto epoch = task.completed_at_epoch(); epoch > 0) {
+        out["completedAt"] = std::to_string(epoch);
+    }
     return out;
 }
 
@@ -232,6 +236,12 @@ inline json task_record_to_status_json(const TaskRecord& record) {
     out["errorMessage"] = record.error_message;
     out["files"] = files_json(record.output_path, record.total_bytes,
                               record.downloaded_bytes, record.url, false);
+    // Falcon 扩展字段：完成时刻（todo UI-DL-002；旧记录缺省不写字段，UI 显示空值）
+    if (record.completed_at) {
+        out["completedAt"] = std::to_string(
+            std::chrono::duration_cast<std::chrono::seconds>(
+                record.completed_at->time_since_epoch()).count());
+    }
     return out;
 }
 

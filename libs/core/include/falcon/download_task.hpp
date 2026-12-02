@@ -65,6 +65,13 @@ public:
     /// Get current status
     [[nodiscard]] TaskStatus status() const noexcept { return status_.load(); }
 
+    /// 完成时刻（epoch 秒；0 = 未完成/旧记录无值）。set_status 转入
+    /// Completed 时盖章，重复转入不覆盖（首次盖章为准）。
+    /// daemon 侧持久化走 storage 的 completed_at，不消费此内存字段。
+    [[nodiscard]] std::int64_t completed_at_epoch() const noexcept {
+        return completed_at_epoch_.load();
+    }
+
     /// Get download progress (0.0 ~ 1.0)
     [[nodiscard]] float progress() const noexcept;
 
@@ -199,6 +206,8 @@ private:
     DownloadOptions options_;
 
     std::atomic<TaskStatus> status_{TaskStatus::Pending};
+    /// 完成时刻（epoch 秒；0 = 未完成）。set_status 首次转入 Completed 时盖章
+    std::atomic<std::int64_t> completed_at_epoch_{0};
     std::atomic<Bytes> total_bytes_{0};
     std::atomic<Bytes> downloaded_bytes_{0};
     std::atomic<BytesPerSecond> current_speed_{0};

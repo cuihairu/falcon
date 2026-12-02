@@ -12,6 +12,7 @@
 #include "widgets/task_table_widget.hpp"
 
 #include <QButtonGroup>
+#include <QDateTime>
 #include <QHeaderView>
 #include <QProgressBar>
 #include <QStyle>
@@ -277,12 +278,75 @@ QString DownloadPage::format_speed(uint64_t bytes_per_second)
     return format_bytes(bytes_per_second) + "/s";
 }
 
+QString DownloadPage::format_duration(uint64_t seconds)
+{
+    if (seconds >= 86400) {
+        return QObject::tr("%1天%2时").arg(seconds / 86400).arg((seconds % 86400) / 3600);
+    }
+    if (seconds >= 3600) {
+        return QObject::tr("%1时%2分").arg(seconds / 3600).arg((seconds % 3600) / 60);
+    }
+    if (seconds >= 60) {
+        return QObject::tr("%1分%2秒").arg(seconds / 60).arg(seconds % 60);
+    }
+    return QObject::tr("%1秒").arg(seconds);
+}
+
+// 剩余时间 = (total-downloaded)/speed。未知大小(total=0)、零速或已下载完
+// 返回空串——空值优先于误导数字(除零/无穷大)。向上取整:1 秒内完成也显示
+// "1秒",进度刷新周期内不闪 "0秒"。
+QString DownloadPage::remaining_time_text(
+    const falcon::daemon::rpc::TaskSnapshot& snapshot)
+{
+    if (snapshot.total_bytes == 0 || snapshot.speed == 0 ||
+        snapshot.downloaded_bytes >= snapshot.total_bytes) {
+        return QString();
+    }
+    const uint64_t remaining_bytes = snapshot.total_bytes - snapshot.downloaded_bytes;
+    const uint64_t seconds = (remaining_bytes + snapshot.speed - 1) / snapshot.speed;
+    return QObject::tr("剩余 %1").arg(format_duration(seconds));
+}
+
+// 完成时刻列文本(epoch 秒 → 本地时间短格式)。旧记录无 completedAt 字段
+// 返回空串——空单元格即「旧记录显示空值」验收项。
+QString DownloadPage::completed_time_text(
+    const falcon::daemon::rpc::TaskSnapshot& snapshot)
+{
+    if (!snapshot.completed_at) {
+        return QString();
+    }
+    return QDateTime::fromSecsSinceEpoch(
+                       static_cast<qint64>(*snapshot.completed_at))
+        .toString(QStringLiteral("MM-dd HH:mm"));
+}
+
+QString DownloadPage::speed_display_tooltip(
+    const falcon::daemon::rpc::TaskSnapshot& snapshot)
+{
+    if (snapshot.status != falcon::TaskStatus::Completed || !snapshot.completed_at) {
+        return QString();
+    }
+    return QDateTime::fromSecsSinceEpoch(
+                       static_cast<qint64>(*snapshot.completed_at))
+        .toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+}
+
 QString DownloadPage::speed_display_text(
     const falcon::daemon::rpc::TaskSnapshot& snapshot)
 {
+    if (snapshot.status == falcon::TaskStatus::Completed) {
+        return completed_time_text(snapshot);
+    }
     const bool active = snapshot.status == falcon::TaskStatus::Downloading ||
                         snapshot.status == falcon::TaskStatus::Preparing;
-    return active ? format_speed(snapshot.speed) : QStringLiteral("—");
+    if (!active) {
+        return QStringLiteral("—");
+    }
+    QString text = format_speed(snapshot.speed);
+    if (const QString remaining = remaining_time_text(snapshot); !remaining.isEmpty()) {
+        text += QStringLiteral(" · ") + remaining;
+    }
+    return text;
 }
 
 QString DownloadPage::seeding_text(

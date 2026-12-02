@@ -590,6 +590,9 @@ void StorageService::request_download(const QString& config_name, const QString&
 
 void StorageService::upload_file(const QString& config_name, const QString& local_path,
                                  const QString& remote_path, UploadCallback callback) {
+    // UI-CLOUD-001：上传未被 IResourceBrowser 支持，远端路径暂不消费；
+    // 签名保留——真实上传落地时 remote_path 就是目标键名
+    (void)remote_path;
     // 在后台线程执行上传
     QtConcurrent::run([this, config_name, callback]() {
         auto browser = p_impl_->get_browser(config_name);

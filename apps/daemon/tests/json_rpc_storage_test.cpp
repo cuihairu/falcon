@@ -313,6 +313,31 @@ TEST_F(JsonRpcStorageTest, TellStatusFallsBackToStorageRecord) {
     EXPECT_EQ(resp["result"]["status"], "complete");
     EXPECT_EQ(resp["result"]["completedLength"], "1000");
     EXPECT_EQ(resp["result"]["files"][0]["path"], "/downloads/seed_42.bin");
+    // UI-DL-002：旧记录无 completed_at → 不写 completedAt，UI 显示空值
+    EXPECT_FALSE(resp["result"].contains("completedAt"));
+}
+
+// 带 completed_at 的记录（重启前已完成）：tellStatus 回读 epoch 秒字符串
+TEST_F(JsonRpcStorageTest, TellStatusReturnsCompletedAtFromRecord) {
+    falcon::daemon::TaskRecord record;
+    record.id = 43;
+    record.url = "test://seed-43";
+    record.output_path = "/downloads/seed_43.bin";
+    record.status = falcon::TaskStatus::Completed;
+    record.progress = 1.0;
+    record.total_bytes = 1000;
+    record.downloaded_bytes = 1000;
+    record.created_at = std::chrono::system_clock::now();
+    record.updated_at = std::chrono::system_clock::now();
+    const auto completed =
+        std::chrono::system_clock::time_point(std::chrono::seconds(1764730000));
+    record.completed_at = completed;
+    ASSERT_EQ(storage_->create_task(record), falcon::TaskId{43});
+
+    json resp = call("aria2.tellStatus", json::array({gid_of(43)}));
+    ASSERT_TRUE(resp.contains("result")) << resp.dump();
+    ASSERT_TRUE(resp["result"].contains("completedAt")) << resp.dump();
+    EXPECT_EQ(resp["result"]["completedAt"].get<std::string>(), "1764730000");
 }
 
 TEST_F(JsonRpcStorageTest, TellStatusPrefersEngineState) {

@@ -215,3 +215,70 @@ TEST(Aria2SnapshotsTest, SeedMetricFieldsWrongTypesKeepDefaults) {
     EXPECT_FALSE(snap->seeding_active);
     EXPECT_TRUE(snap->seed_stop_reason.empty());
 }
+
+// Falcon 扩展字段 completedAt：字符串 epoch 秒 → 快照 completed_at
+// （todo UI-DL-002；桌面「完成时间」列数据源）
+TEST(Aria2SnapshotsTest, CompletedAtParsesFromExtensionField) {
+    auto status = make_status();
+    status["completedAt"] = "1764730000";
+    auto snap = snapshot_from_status_json(status);
+    ASSERT_TRUE(snap.has_value());
+    ASSERT_TRUE(snap->completed_at.has_value());
+    EXPECT_EQ(*snap->completed_at, 1764730000u);
+}
+
+// 旧版 daemon 无 completedAt 字段 → unset（UI 显示空值）；
+// 0 值与非法字符串同样按 unset 收口
+TEST(Aria2SnapshotsTest, CompletedAtAbsentOrInvalidMeansUnset) {
+    auto snap = snapshot_from_status_json(make_status());
+    ASSERT_TRUE(snap.has_value());
+    EXPECT_FALSE(snap->completed_at.has_value());
+
+    auto zero = make_status();
+    zero["completedAt"] = "0";
+    auto zero_snap = snapshot_from_status_json(zero);
+    ASSERT_TRUE(zero_snap.has_value());
+    EXPECT_FALSE(zero_snap->completed_at.has_value());
+
+    auto garbage = make_status();
+    garbage["completedAt"] = "not-a-number";
+    auto garbage_snap = snapshot_from_status_json(garbage);
+    ASSERT_TRUE(garbage_snap.has_value());
+    EXPECT_FALSE(garbage_snap->completed_at.has_value());
+}
+
+// ---------------------------------------------------------------------------
+// task_to_status_json（引擎侧序列化，json_rpc_server_detail.hpp 内联函数）
+// ---------------------------------------------------------------------------
+
+#include "rpc/json_rpc_server_detail.hpp"
+
+#include <chrono>
+#include <memory>
+
+TEST(Aria2SnapshotsTest, EngineStatusJsonWritesCompletedAtOnceFinished) {
+    falcon::DownloadOptions options;
+    const auto task = std::make_shared<falcon::DownloadTask>(
+        0x2a, "http://example.com/done.bin", options);
+    const auto before = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::system_clock::now().time_since_epoch())
+            .count());
+    task->set_status(falcon::TaskStatus::Completed);
+
+    const json out = falcon::daemon::rpc::detail::task_to_status_json(*task);
+    ASSERT_TRUE(out.contains("completedAt"));
+    const auto epoch = std::stoull(out["completedAt"].get<std::string>());
+    EXPECT_GE(epoch, before);
+    EXPECT_LE(epoch, before + 5);
+}
+
+TEST(Aria2SnapshotsTest, EngineStatusJsonOmitsCompletedAtWhenUnfinished) {
+    falcon::DownloadOptions options;
+    const auto task = std::make_shared<falcon::DownloadTask>(
+        0x2b, "http://example.com/active.bin", options);
+    task->set_status(falcon::TaskStatus::Downloading);
+
+    const json out = falcon::daemon::rpc::detail::task_to_status_json(*task);
+    EXPECT_FALSE(out.contains("completedAt"));
+}

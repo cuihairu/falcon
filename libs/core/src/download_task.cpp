@@ -146,6 +146,13 @@ void DownloadTask::set_listener(IEventListener* listener) {
 }
 
 void DownloadTask::set_status(TaskStatus new_status) {
+    // 首次转入 Completed 盖章完成时刻（compare_exchange 防并发重复盖章）
+    if (new_status == TaskStatus::Completed) {
+        std::int64_t expected = 0;
+        const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        completed_at_epoch_.compare_exchange_strong(expected, now);
+    }
     TaskStatus old_status = status_.exchange(new_status);
 
     if (old_status == new_status) {

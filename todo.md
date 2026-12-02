@@ -251,8 +251,8 @@ Linux 桌面和截图沙盒已重新编译，桌面测试 122/122 通过，沙�
 #### 下载、云盘与托盘
 
 - [x] UI-DL-001 [P0] 将已完成任务的「彻底删除」接到永久删除分支。验收：表格和卡片经确认后清除目标文件和记录，回收站无该条目。（2026-12-03 旧路径发 remove_task_requested 经 on_remove_task_requested 落 remove_task_to_trash——彻底删除实际进了回收站；新增 DownloadService::purge_task（取消活动任务→删记录→is_regular_file 守卫删成品文件，不经 trash_store）+ purge_task_requested 信号（表格/卡片两视图）+ 确认框文案如实；DownloadServicePurgeTest 3/3（purge 删文件删记录无回收站条目 / 活动任务先取消 / 常规删除仍进回收站回归守卫），桌面全量 ctest exit 0）
-- [ ] UI-DL-002 [P1] 已完成任务显示真实完成时间。验收：进程内和 daemon 下载完成后显示时间，重启保持，旧记录显示空值。
-- [ ] UI-DL-003 [P1] 下载中显示剩余时间。验收：用任务进度和当前速度更新，未知大小、暂停或零速时显示空值。
+- [x] UI-DL-002 [P1] 已完成任务显示真实完成时间。验收：进程内和 daemon 下载完成后显示时间，重启保持，旧记录显示空值。（2026-12-03 数据链：DownloadTask completed_at_epoch_ 原子盖章（首次转入 Completed CAS 防并发重盖）→ TaskSnapshot.completed_at（RPC completedAt 字符串字段，旧版 daemon 缺省 unset）→ 速度列已完成视图切「完成时间」表头（kColExtra 双语义同款模式）显示 MM-dd HH:mm，tooltip 全格式；重启保持走既有 storage completed_at 列 + task_record_to_status_json 回读；旧记录无值=空单元格；顺带修出 create_task 显式 id 固定下标绑参 bug（options_json 被覆盖/completed_at 漏绑 NULL，TaskStorageTest.CreateTaskWithExplicitIdPreservesAllBoundFields 回归）；DownloadTaskTest.CompletedAt* 2/2 + Aria2SnapshotsTest.CompletedAt* 2/2 + EngineStatusJson* 2/2 + JsonRpcStorageTest.TellStatusReturnsCompletedAtFromRecord 绿）
+- [x] UI-DL-003 [P1] 下载中显示剩余时间。验收：用任务进度和当前速度更新，未知大小、暂停或零速时显示空值。（2026-12-03 速度列单元格改「速度 · 剩余 X」（表头下载中视图切「速度/剩余」，列宽 150）；remaining_time_text=ceil((total-downloaded)/speed)，total=0/speed=0/已超前返回空串（空值优先于误导数字），暂停等非活动态整格 "—" 不含剩余段；进度刷新周期内向上取整不闪 0 秒；网格卡片同槽位复用 speed_display_text 三态；随 UI-DL-002 同批测试绿）
 - [ ] UI-DL-004 [P2] 在任务视图和详情显示实际节点计数。验收：使用协议层统计，数据缺失时显示空值。
 - [ ] UI-DL-005 [P2] 在文件详情显示校验结果。验收：显示实际采用的算法、校验值及通过或失败状态。
 - [ ] UI-DL-006 [P1] 重命名已完成文件。验收：磁盘、任务记录和打开文件入口指向新路径，重启保持。

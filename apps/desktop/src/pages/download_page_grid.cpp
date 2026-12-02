@@ -390,13 +390,16 @@ QWidget* DownloadPage::create_task_card(const TaskRecord& record)
     size_label->setObjectName("cardInfoLabel");
     info_layout->addWidget(size_label);
 
-    // 做种任务:速度槽位(终态恒为 "—")改显做种摘要,明细收进 tooltip
+    // 做种任务:速度槽位改显做种摘要,明细收进 tooltip;非做种任务该槽位
+    // 走 speed_display_text 三态(下载中=速度·剩余,已完成=完成时刻,其余="—")
     const QString seed_summary = seed_column_text(snap);
     auto* speed_label = new QLabel(
         seed_summary.isEmpty() ? speed_display_text(snap) : seed_summary, card);
     speed_label->setObjectName("cardInfoLabel");
     if (!seed_summary.isEmpty()) {
         speed_label->setToolTip(seed_column_tooltip(snap));
+    } else {
+        speed_label->setToolTip(speed_display_tooltip(snap));
     }
     info_layout->addWidget(speed_label);
 

@@ -606,3 +606,39 @@ TEST_F(DownloadTaskTest, ResumeWithHandlerForwardsToHandler) {
     ASSERT_EQ(handler->resumed_ids.size(), size_t{1});
     EXPECT_EQ(handler->resumed_ids[0], TaskId{11});
 }
+
+// 首次转入 Completed 盖章完成时刻（epoch 秒；UI-DL-002 数据链源头）。
+// 重复转入不覆盖——compare_exchange 只在 0→now 时写入，此处跨过 1 秒
+// 边界重放 Completed，验证首盖值保持不变。
+TEST_F(DownloadTaskTest, CompletedAtStampedOnceOnFirstCompletion) {
+    auto task = std::make_shared<DownloadTask>(12, "https://example.com/c.bin", options_);
+    EXPECT_EQ(task->completed_at_epoch(), 0);
+
+    task->set_status(TaskStatus::Downloading);
+    EXPECT_EQ(task->completed_at_epoch(), 0);
+
+    const auto before = std::chrono::duration_cast<std::chrono::seconds>(
+                            std::chrono::system_clock::now().time_since_epoch())
+                            .count();
+    task->set_status(TaskStatus::Completed);
+    const auto stamped = task->completed_at_epoch();
+    EXPECT_GE(stamped, before);
+    EXPECT_LE(stamped, before + 5);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    task->set_status(TaskStatus::Completed);
+    EXPECT_EQ(task->completed_at_epoch(), stamped);
+}
+
+// Failed/Cancelled 不盖章——只有 Completed 是「完成时刻」
+TEST_F(DownloadTaskTest, CompletedAtNotStampedForOtherFinalStates) {
+    auto failed = std::make_shared<DownloadTask>(13, "https://example.com/f.bin", options_);
+    failed->set_status(TaskStatus::Failed);
+    EXPECT_EQ(failed->completed_at_epoch(), 0);
+
+    auto cancelled =
+        std::make_shared<DownloadTask>(14, "https://example.com/x.bin", options_);
+    EXPECT_TRUE(cancelled->cancel());
+    EXPECT_EQ(cancelled->status(), TaskStatus::Cancelled);
+    EXPECT_EQ(cancelled->completed_at_epoch(), 0);
+}

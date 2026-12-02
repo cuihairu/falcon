@@ -177,8 +177,18 @@ private:
     // 做种列汇总("做种中 · 1.20 · 2时15分";无做种信息为空串)与明细 tooltip
     static QString seed_column_text(const falcon::daemon::rpc::TaskSnapshot& snapshot);
     static QString seed_column_tooltip(const falcon::daemon::rpc::TaskSnapshot& snapshot);
-    // 活动任务才显示速度,暂停/终态显示 "—"(0 B/s 是无信息量噪音)
+    // 速度列三态(todo UI-DL-002/003):已完成=完成时刻(旧记录无值=空串);
+    // 活动中="速度 · 剩余 X"(剩余在未知大小/零速时省略=空值);其余="—"
+    // (0 B/s 与占位符是无信息量噪音)。表头随视图切换:速度/剩余 ⇄ 完成时间。
     static QString speed_display_text(const falcon::daemon::rpc::TaskSnapshot& snapshot);
+    // 速度列悬浮明细:完成时刻全格式(yyyy-MM-dd HH:mm:ss),其余返回空串
+    static QString speed_display_tooltip(const falcon::daemon::rpc::TaskSnapshot& snapshot);
+    // 完成时刻短格式(MM-dd HH:mm;旧记录无值返回空串)
+    static QString completed_time_text(const falcon::daemon::rpc::TaskSnapshot& snapshot);
+    // 剩余时间文本("剩余 X";未知大小/零速返回空串=空值,向上取整不闪 0)
+    static QString remaining_time_text(const falcon::daemon::rpc::TaskSnapshot& snapshot);
+    // 秒数紧凑格式("42秒"/"3分24秒"/"1时23分"/"2天5时")
+    static QString format_duration(uint64_t seconds);
     // 追加列：下载中=来源域名(URL host)，已完成=保存位置目录(output_path 父目录)
     QString extra_column_text(const falcon::daemon::rpc::TaskSnapshot& snapshot) const;
 

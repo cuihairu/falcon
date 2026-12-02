@@ -132,6 +132,14 @@ std::optional<TaskSnapshot> snapshot_from_status_json(const nlohmann::json& stat
         it != status.end() && it->is_string()) {
         snap.seed_stop_reason = it->get<std::string>();
     }
+    // Falcon 扩展字段：完成时刻（todo UI-DL-002；旧版 daemon 无此字段 = unset）
+    if (const auto it = status.find("completedAt");
+        it != status.end() && it->is_string()) {
+        const auto v = parse_u64(status, "completedAt");
+        if (v > 0) {
+            snap.completed_at = v;
+        }
+    }
     return snap;
 }
 
