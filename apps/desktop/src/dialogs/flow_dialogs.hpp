@@ -31,7 +31,11 @@ public:
                               QWidget* parent = nullptr);
 
 signals:
-    void add_to_cloud_requested();
+    /// 「添加到云盘」携带成品文件（todo UI-CLOUD-004：output_path）
+    void add_to_cloud_requested(const QString& file_path);
+
+private:
+    falcon::daemon::rpc::TaskSnapshot snapshot_;
 };
 
 /** 展示传送码（屏19）：6 位码 + 120s 倒计时 + 复制/刷新（本地码库闭环） */

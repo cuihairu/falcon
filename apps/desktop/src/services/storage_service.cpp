@@ -107,6 +107,11 @@ struct StorageService::Impl {
     std::map<QString, std::shared_ptr<falcon::IResourceBrowser>> browsers;
     QMap<QString, bool> connected;
     QMutex mutex;
+    // 浏览器操作串行化：一个浏览器实例持一个 curl 句柄，两个 worker
+    // 并发跑同一句柄是未定义行为（连接成功后 list_directory 与挂起上传
+    // 同帧发车即触发 CURLE_FAILED_INIT/段错误——UI-CLOUD-004 实证）。
+    // 锁序恒 browser_mutex → mutex，无反序
+    QMutex browser_mutex;
 
     // 当前路径缓存
     QMap<QString, QString> current_paths;
@@ -433,7 +438,8 @@ void StorageService::list_directory(const QString& config_name, const QString& p
             // 转换路径
             std::string std_path = path.toStdString();
 
-            // 列出目录
+            // 列出目录（浏览器句柄串行化，见 browser_mutex 注释）
+            QMutexLocker browser_lock(&p_impl_->browser_mutex);
             falcon::ListOptions options;
             options.show_hidden = false;
             options.sort_by = "name";
@@ -476,6 +482,7 @@ RemoteResourceInfo StorageService::get_resource_info(const QString& config_name,
 
     try {
         std::string std_path = path.toStdString();
+        QMutexLocker browser_lock(&p_impl_->browser_mutex);
         falcon::RemoteResource resource = browser->get_resource_info(std_path);
         return to_qt_resource_info(resource);
     } catch (...) {
@@ -491,6 +498,7 @@ bool StorageService::create_directory(const QString& config_name, const QString&
 
     try {
         std::string std_path = path.toStdString();
+        QMutexLocker browser_lock(&p_impl_->browser_mutex);
         return browser->create_directory(std_path, false);
     } catch (...) {
         return false;
@@ -505,6 +513,7 @@ bool StorageService::remove_resource(const QString& config_name, const QString& 
 
     try {
         std::string std_path = path.toStdString();
+        QMutexLocker browser_lock(&p_impl_->browser_mutex);
         return browser->remove(std_path, recursive);
     } catch (...) {
         return false;
@@ -520,6 +529,7 @@ bool StorageService::rename_resource(const QString& config_name, const QString& 
     try {
         std::string std_old_path = old_path.toStdString();
         std::string std_new_path = new_path.toStdString();
+        QMutexLocker browser_lock(&p_impl_->browser_mutex);
         return browser->rename(std_old_path, std_new_path);
     } catch (...) {
         return false;
@@ -535,6 +545,7 @@ bool StorageService::copy_resource(const QString& config_name, const QString& so
     try {
         std::string std_source_path = source_path.toStdString();
         std::string std_dest_path = dest_path.toStdString();
+        QMutexLocker browser_lock(&p_impl_->browser_mutex);
         return browser->copy(std_source_path, std_dest_path);
     } catch (...) {
         return false;
@@ -548,6 +559,7 @@ QMap<QString, quint64> StorageService::get_quota_info(const QString& config_name
     }
 
     try {
+        QMutexLocker browser_lock(&p_impl_->browser_mutex);
         std::map<std::string, uint64_t> quota = browser->get_quota_info();
         QMap<QString, quint64> result;
 
@@ -623,8 +635,11 @@ void StorageService::upload_file(const QString& config_name, const QString& loca
             return;
         }
 
-        const bool ok = browser->upload_file(local_path.toStdString(),
-                                             remote_path.toStdString());
+        const bool ok = [&]() {
+            QMutexLocker browser_lock(&p_impl_->browser_mutex);
+            return browser->upload_file(local_path.toStdString(),
+                                        remote_path.toStdString());
+        }();
         if (!ok) {
             const QString message = QObject::tr("Upload failed");
             if (callback) {

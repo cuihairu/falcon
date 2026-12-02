@@ -27,13 +27,17 @@ namespace falcon::desktop {
 
 
 CloudPage::CloudPage(QWidget* parent)
+    : CloudPage(parent, {}) {}
+
+CloudPage::CloudPage(QWidget* parent, QSharedPointer<StorageService> storage_service)
     : QWidget(parent)
     , splitter_(nullptr)
     , empty_state_widget_(nullptr)
     , stacked_widget_(nullptr)
     , left_panel_(nullptr)
     , right_panel_(nullptr)
-    , storage_service_(new StorageService(this)) {
+    , storage_service_(storage_service ? storage_service
+                                       : QSharedPointer<StorageService>(new StorageService(this))) {
     setup_ui();
     load_configs();  // 加载已保存的配置
 
@@ -634,7 +638,16 @@ void CloudPage::upload_file()
         return;
     }
 
-    QFileInfo file_info(file_path);
+    start_upload(file_path);
+}
+
+void CloudPage::start_upload(const QString& local_path)
+{
+    if (!is_connected_ || current_config_name_.isEmpty()) {
+        return;
+    }
+
+    const QFileInfo file_info(local_path);
     QString remote_path = current_path_;
     if (!remote_path.endsWith("/")) {
         remote_path += "/";
@@ -643,8 +656,8 @@ void CloudPage::upload_file()
 
     status_label_->setText(tr("正在上传: %1").arg(file_info.fileName()));
 
-    // 调用 StorageService 上传
-    storage_service_->upload_file(current_config_name_, file_path, remote_path,
+    // 调用 StorageService 上传（完成即刷新目录——远端结果可见）
+    storage_service_->upload_file(current_config_name_, local_path, remote_path,
         [this, file_info](bool success, const QString& message) {
             QMetaObject::invokeMethod(this, [this, success, message, file_info]() {
                 if (success) {
@@ -656,6 +669,34 @@ void CloudPage::upload_file()
                 }
             }, Qt::QueuedConnection);
         });
+}
+
+void CloudPage::begin_external_upload(const QString& file_path)
+{
+    if (file_path.isEmpty() || !QFileInfo::exists(file_path)) {
+        return;
+    }
+    pending_upload_path_ = file_path;
+    maybe_start_pending_upload();
+}
+
+void CloudPage::maybe_start_pending_upload()
+{
+    if (pending_upload_path_.isEmpty()) {
+        return;
+    }
+    if (!is_connected_ || current_config_name_.isEmpty()) {
+        status_label_->setText(tr("待上传: %1（连接存储后自动开始）")
+                                   .arg(QFileInfo(pending_upload_path_).fileName()));
+        return;
+    }
+    if (!storage_service_->upload_supported(current_config_name_)) {
+        status_label_->setText(tr("待上传: %1（当前存储不支持上传，请连接 S3/WebDAV）")
+                                   .arg(QFileInfo(pending_upload_path_).fileName()));
+        return;
+    }
+    start_upload(pending_upload_path_);
+    pending_upload_path_.clear();
 }
 
 void CloudPage::delete_selected()

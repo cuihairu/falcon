@@ -743,8 +743,8 @@ void MainWindow::create_pages()
             });
 
     // 云盘页面
-    auto* cloud_page = new CloudPage(this);
-    content_stack_->addWidget(cloud_page);
+    cloud_page_ = new CloudPage(this);
+    content_stack_->addWidget(cloud_page_);
 
     // 发现页面
     auto* discovery_page = new DiscoveryPage(this);
@@ -904,19 +904,24 @@ void MainWindow::create_pages()
     auto* share_records_page = new proto::ShareRecordsPage(this);
     content_stack_->addWidget(share_records_page);
 
-    // DownloadPage 右键新动作：文件详情弹层 / 添加到云盘切页
+    // DownloadPage 右键新动作：文件详情弹层 / 添加到云盘切页并携带成品
+    // 文件（todo UI-CLOUD-004——云盘页已连接即传，未连接待连接后自动传）
     connect(download_page_, &DownloadPage::file_details_requested, this,
             [this](const falcon::daemon::rpc::TaskSnapshot& snapshot) {
                 proto::TaskDetailDialog dialog(snapshot, this);
                 connect(&dialog, &proto::TaskDetailDialog::add_to_cloud_requested,
-                        this, [this, &dialog]() {
+                        this, [this, &dialog](const QString& file_path) {
                             dialog.accept();
                             content_stack_->setCurrentIndex(PAGE_CLOUD);
+                            cloud_page_->begin_external_upload(file_path);
                         });
                 dialog.exec();
             });
     connect(download_page_, &DownloadPage::add_to_cloud_requested, this,
-            [this]() { content_stack_->setCurrentIndex(PAGE_CLOUD); });
+            [this](const QString& file_path) {
+                content_stack_->setCurrentIndex(PAGE_CLOUD);
+                cloud_page_->begin_external_upload(file_path);
+            });
 }
 
 } // namespace falcon::desktop

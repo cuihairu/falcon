@@ -831,7 +831,13 @@ bool S3Browser::upload_file(const std::string& local_path,
     //（remote_path 语义与 list_directory 返回的 path 一致）。浏览器
     // 面向小文件（配置/文档），整读进内存复用既有 perform_s3_request
     //（SigV4 签名含 body sha256，凭据与匿名路径都与既有请求同源）
-    if (remote_path.empty() || remote_path.back() == '/') {
+    // 云盘页从根目录上传时路径形如 "/x.bin"（current_path_ = "/" 拼
+    // 接）——key 前导 '/' 归一掉，与 key 语义一致（UI-CLOUD-004）
+    std::string key = remote_path;
+    while (!key.empty() && key.front() == '/') {
+        key.erase(key.begin());
+    }
+    if (key.empty() || key.back() == '/') {
         FALCON_LOG_ERROR("S3 upload: invalid object key");
         return false;
     }
@@ -851,11 +857,11 @@ bool S3Browser::upload_file(const std::string& local_path,
                         std::istreambuf_iterator<char>());
 
     const std::string url =
-        p_impl_->build_s3_url(p_impl_->s3_url_.bucket, remote_path);
+        p_impl_->build_s3_url(p_impl_->s3_url_.bucket, key);
     bool ok = false;
     (void)p_impl_->perform_s3_request("PUT", url, {}, content, nullptr, &ok);
     if (!ok) {
-        FALCON_LOG_ERROR("S3 upload failed: {}", remote_path);
+        FALCON_LOG_ERROR("S3 upload failed: {}", key);
     }
     return ok;
 }

@@ -29,6 +29,7 @@ class TopBar;
 class StatusBar;
 class DownloadPage;
 class TrashPage;
+class CloudPage;
 class SettingsPage;
 class ClipboardMonitor;
 class HttpIpcServer;
@@ -178,6 +179,7 @@ private:
     // 页面实例
     DownloadPage* download_page_;
     TrashPage* trash_page_;
+    CloudPage* cloud_page_ = nullptr;
     SettingsPage* settings_page_;
 
     // 剪切板监听

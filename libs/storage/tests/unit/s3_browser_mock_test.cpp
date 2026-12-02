@@ -1024,3 +1024,41 @@ TEST_F(S3BrowserMockTest, UploadFileFailsWhenServerRejects) {
     EXPECT_FALSE(browser.upload_file(local.string(), "docs/falcon-up.bin"));
     std::filesystem::remove(local, ec);
 }
+
+TEST_F(S3BrowserMockTest, UploadFileNormalizesLeadingSlashKey) {
+    // 云盘页从根目录上传时 remote_path 形如 "/x.bin"（current_path_ = "/"
+    // 拼接文件名）——key 前导 '/' 归一，PUT 落 /bucket/x.bin（UI-CLOUD-004）
+    server_ = std::make_unique<MockS3Server>(
+        [](const std::string& method, const std::string&) {
+            if (method == "PUT") {
+                return MockS3Server::Response{201, ""};
+            }
+            return MockS3Server::Response{200, "{}"};
+        });
+    ASSERT_TRUE(server_->start());
+
+    std::error_code ec;
+    const auto dir = std::filesystem::temp_directory_path(ec);
+    ASSERT_EQ(ec, std::error_code{}) << "temp directory unavailable";
+    const auto local = dir / "falcon-s3-up-slash.bin";
+    {
+        std::ofstream out(local, std::ios::binary);
+        ASSERT_TRUE(out.is_open());
+        out.write("x", 1);
+    }
+
+    S3Browser browser;
+    ASSERT_TRUE(connectBrowser(browser));
+    EXPECT_TRUE(browser.upload_file(local.string(), "/docs/root-up.bin"));
+
+    bool saw_put = false;
+    for (const auto& [method, path] : server_->requests()) {
+        if (method == "PUT") {
+            saw_put = true;
+            EXPECT_EQ(path, "/" + std::string(kBucket) + "/docs/root-up.bin")
+                << path;
+        }
+    }
+    EXPECT_TRUE(saw_put);
+    std::filesystem::remove(local, ec);
+}

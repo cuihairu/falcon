@@ -565,9 +565,11 @@ void DownloadPage::show_context_menu(const QPoint& pos)
     });
 
     auto* add_cloud_action = menu.addAction(tr("添加到云盘"));
-    connect(add_cloud_action, &QAction::triggered, this, [this]() {
-        emit add_to_cloud_requested();
-    });
+    // 携带成品文件路径（todo UI-CLOUD-004）——云盘页连接后自动上传
+    connect(add_cloud_action, &QAction::triggered, this,
+            [this, save_path_for_open]() {
+                emit add_to_cloud_requested(save_path_for_open);
+            });
 
     // 移动文件到（todo UI-DL-009）：子菜单列预设目录，真正的移动动作——
     // 磁盘移动（跨卷 copy+删除 回退）+ 任务路径同步更新。同目录移动 =

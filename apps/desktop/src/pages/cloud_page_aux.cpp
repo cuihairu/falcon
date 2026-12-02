@@ -334,6 +334,10 @@ void CloudPage::rename_item(int row)
 void CloudPage::on_storage_connected(const QString& config_name) {
     is_connected_ = true;
     current_path_ = "/";
+    // 当前连接以信号携带的配置为准（注入式连接/换连场景下面板变量
+    // 是旧值——挂起上传的 upload_supported 查询按「本次连接」判定；
+    // 面板路径两者同值，行为不变）
+    current_config_name_ = config_name;
 
     // 更新UI状态
     connect_button_->setEnabled(false);
@@ -353,6 +357,10 @@ void CloudPage::on_storage_connected(const QString& config_name) {
 
     // 加载根目录内容
     storage_service_->list_directory(config_name, "/", nullptr);
+
+    // 「添加到云盘」挂起的文件：连接成功即发车（UI-CLOUD-004——上传
+    // 到初始目录，完成回调刷新目录后远端结果可见）
+    maybe_start_pending_upload();
 }
 
 void CloudPage::on_storage_disconnected(const QString& config_name) {

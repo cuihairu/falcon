@@ -34,7 +34,15 @@ class CloudPage : public QWidget
 
 public:
     explicit CloudPage(QWidget* parent = nullptr);
+    /// 测试/复用注入：外部持有 StorageService（缺省自建，行为不变）
+    CloudPage(QWidget* parent, QSharedPointer<StorageService> storage_service);
     ~CloudPage() override;
+
+    /// 携带外部文件进入云盘上传（todo UI-CLOUD-004）：任务菜单/文件详情
+    /// 「添加到云盘」入口。已连接可上传目标（S3/WebDAV）时立即上传到
+    /// 当前目录；否则挂起，待下一次连接成功自动开始——上传完成刷新目录
+    /// 即见远端结果。
+    void begin_external_upload(const QString& file_path);
 
     // 连接状态变化回调
     void on_storage_connected(const QString& config_name);
@@ -67,6 +75,14 @@ private slots:
 
     // 上传文件
     void upload_file();
+
+    /// 实际上传动作（upload_file 选完文件与 begin_external_upload 携带
+    /// 的文件共用）：远端路径 = 当前目录 + 文件名，完成即刷新目录
+    void start_upload(const QString& local_path);
+
+    /// 挂起文件的上传时机判定：已连接且目标支持上传才发车，否则留
+    /// 待 on_storage_connected 再试（含不支持目标的提示，零网络副作用）
+    void maybe_start_pending_upload();
 
     // 删除选中项
     void delete_selected();
@@ -157,6 +173,8 @@ private:
     QString current_config_name_;  // 当前连接的配置名称
     QString current_path_;
     bool is_connected_ = false;
+    /// 「添加到云盘」携带进来、待上传的本地文件（空 = 无挂起）
+    QString pending_upload_path_;
 
     // 已保存的配置列表
     QList<CloudStorageConfig> saved_configs_;

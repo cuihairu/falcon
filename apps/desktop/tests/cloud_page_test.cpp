@@ -1,0 +1,264 @@
+/**
+ * @file cloud_page_test.cpp
+ * @brief CloudPage 外部携带上传回归测试（todo UI-CLOUD-004）
+ *
+ * 钉住「任务菜单/文件详情 → 添加到云盘」链路（begin_external_upload）：
+ * - 未连接时文件挂起，连接成功（S3/WebDAV）后自动上传到当前目录，
+ *   完成回调刷新目录——远端结果（列表中的对象）在页面上可见
+ * - 目标存储不支持上传（OSS）时保持挂起 + 零 PUT（状态栏提示，无弹窗）
+ *
+ * 服务层上传语义（体逐字节/NUL 安全/鉴权）已由
+ * falcon_desktop_storage_tests 与 falcon_storage_tests 覆盖，本层只钉
+ * 页面接线与时机（连接成功即发车、刷新可见）。成功路径全走回环
+ * MockHttpServer（storage 包共享基建），不出网。注入式构造
+ * CloudPage(parent, service) 隔离 QSettings 配置面。
+ *
+ * 自定义 main（QApplication 级，无 gtest_main）；offscreen 回落，
+ * app name 与生产隔离（load_configs 读不到真实用户配置）。
+ */
+
+#include "pages/cloud_page.hpp"
+#include "services/storage_service.hpp"
+#include "mock_http_server.hpp"
+
+#include <gtest/gtest.h>
+
+#include <QApplication>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QLabel>
+#include <QTableWidget>
+#include <QThread>
+
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <system_error>
+
+namespace falcon::desktop {
+namespace {
+
+// 事件循环自旋等待（storage_service_test 同口径：processEvents 驱动）
+bool spin_until(const std::function<bool()>& pred, int timeout_ms = 5000)
+{
+    QElapsedTimer timer;
+    timer.start();
+    while (!pred()) {
+        if (timer.elapsed() >= timeout_ms) {
+            return false;
+        }
+        QApplication::processEvents(QEventLoop::AllEvents, 50);
+        QThread::msleep(10);
+    }
+    return true;
+}
+
+CloudStorageConfig make_config(const QString& name, const QString& protocol,
+                               const QString& endpoint)
+{
+    CloudStorageConfig config;
+    config.name = name;
+    config.protocol = protocol;
+    config.endpoint = endpoint;
+    config.access_key = QStringLiteral("AKIA_TEST");
+    config.secret_key = QStringLiteral("secret");
+    config.region = QStringLiteral("us-west-2");
+    config.bucket = QStringLiteral("testbucket");
+    return config;
+}
+
+/// 本地待上传文件真实落盘（含 NUL；跨用例同名覆盖写）
+QString write_temp_file(const std::string& payload)
+{
+    std::error_code ec;
+    const auto dir = std::filesystem::temp_directory_path(ec);
+    if (ec) {
+        return {};
+    }
+    const auto path = dir / "falcon-cloud-page-up.bin";
+    {
+        std::ofstream out(path, std::ios::binary);
+        out.write(payload.data(), static_cast<std::streamsize>(payload.size()));
+    }
+    return QString::fromStdString(path.string());
+}
+
+/// 页面上的状态文本（status_label_ 私有，按 QLabel 全文扫描）
+QStringList page_labels(const CloudPage& page)
+{
+    QStringList texts;
+    const auto labels = page.findChildren<QLabel*>();
+    for (const auto* label : labels) {
+        texts << label->text();
+    }
+    return texts;
+}
+
+/// 表格首行名称（空表返回空串）
+QString first_row_name(const CloudPage& page)
+{
+    const auto* table = page.findChild<QTableWidget*>();
+    if (table == nullptr || table->rowCount() < 1) {
+        return {};
+    }
+    const auto* item = table->item(0, 0);
+    return item != nullptr ? item->text() : QString();
+}
+
+class CloudPageExternalUploadTest : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        service_ = QSharedPointer<StorageService>::create();
+        page_ = std::make_unique<CloudPage>(nullptr, service_);
+        page_->resize(960, 640);
+        error_count_ = 0;
+        QObject::connect(service_.get(), &StorageService::error, service_.get(),
+                [this](const QString&, const QString&) { ++error_count_; });
+    }
+
+    QSharedPointer<StorageService> service_;
+    std::unique_ptr<CloudPage> page_;
+    int error_count_ = 0;
+};
+
+TEST_F(CloudPageExternalUploadTest, ExternalUploadUploadsAfterConnectAndShowsRemoteResult)
+{
+    // 挂起 → 连接自动上传 → 刷新后页面列表出现该对象（可看到远端结果）
+    static const std::string payload = std::string("bin\0ary!", 8);
+    // 列表（连接时与上传完成后的刷新）返回刚上传的对象：表内容即远端结果
+    static const std::string kListBody =
+        R"({"Contents":[{"Key":"falcon-cloud-page-up.bin","Size":)" +
+        std::to_string(payload.size()) +
+        R"(,"LastModified":"2026-12-03T00:00:00Z","ETag":"\"c1\""}]})";
+    MockHttpServer server([](const std::string& method, const std::string& path) {
+        if (method == "PUT") {
+            return MockHttpServer::Response{201, ""};
+        }
+        if (path.find("list-type=2") != std::string::npos) {
+            return MockHttpServer::Response{200, kListBody};
+        }
+        return MockHttpServer::Response{200, "{}"};
+    });
+    ASSERT_TRUE(server.start());
+
+    // 未连接先挂起：页面出现「待上传」提示，零网络请求
+    const QString local = write_temp_file(payload);
+    ASSERT_FALSE(local.isEmpty());
+    page_->begin_external_upload(local);
+    EXPECT_TRUE(page_labels(*page_).join(QChar(';')).contains(
+        QStringLiteral("待上传")));
+    EXPECT_TRUE(server.requests().empty());
+
+    // 连接成功（panel 外注入路径）→ 自动发车 → 完成刷新 → 表格出现对象
+    ASSERT_TRUE(service_->connect_storage(
+        make_config("s3up", "s3", QString::fromStdString(server.base_url()))));
+
+    // 上传回调里「上传完成」标签会被 refresh_directory 同帧覆盖为
+    // 「加载中...」（setText 与 refresh 同栈），标签不可观测；钉稳定证据：
+    // PUT 已发车 + 完成回调刷新目录后表格出现远端对象（可看到远端结果）
+    ASSERT_TRUE(spin_until([&] {
+        for (const auto& [method, path] : server.requests()) {
+            if (method == "PUT"
+                && path == "/testbucket/falcon-cloud-page-up.bin") {
+                return first_row_name(*page_) == "falcon-cloud-page-up.bin";
+            }
+        }
+        return false;
+    })) << "连接成功后挂起文件必须自动上传且刷新目录可见";
+
+    // 请求面钉路径与体逐字节（含 NUL）
+    const auto reqs = server.requests();
+    const auto bodies = server.bodies();
+    ASSERT_EQ(reqs.size(), bodies.size());
+    bool saw_put = false;
+    for (size_t i = 0; i < reqs.size(); ++i) {
+        if (reqs[i].first == "PUT") {
+            saw_put = true;
+            EXPECT_EQ(reqs[i].second, "/testbucket/falcon-cloud-page-up.bin")
+                << reqs[i].second;
+            EXPECT_EQ(bodies[i], payload) << "body size " << bodies[i].size();
+        }
+    }
+    EXPECT_TRUE(saw_put);
+    EXPECT_EQ(error_count_, 0);
+
+    QFile::remove(local);
+}
+
+TEST_F(CloudPageExternalUploadTest, ExternalUploadOnUnsupportedStorageStaysPendingWithoutPut)
+{
+    // OSS 无上传能力：挂起保持 + 零 PUT + 提示（无弹窗无 error 信号）
+    MockHttpServer server([](const std::string&, const std::string&) {
+        return MockHttpServer::Response{200, "{}"};
+    });
+    ASSERT_TRUE(server.start());
+    ASSERT_TRUE(service_->connect_storage(
+        make_config("ossbox", "oss", QString::fromStdString(server.base_url()))));
+    ASSERT_TRUE(service_->is_connected(QStringLiteral("ossbox")));
+    QApplication::processEvents(QEventLoop::AllEvents, 50);
+
+    const QString local = write_temp_file("payload");
+    ASSERT_FALSE(local.isEmpty());
+    page_->begin_external_upload(local);
+
+    QApplication::processEvents(QEventLoop::AllEvents, 50);
+    EXPECT_TRUE(page_labels(*page_).join(QChar(';')).contains(
+        QStringLiteral("不支持上传")));
+    for (const auto& [method, path] : server.requests()) {
+        EXPECT_NE(method, "PUT") << path;
+    }
+    EXPECT_EQ(error_count_, 0);
+
+    // 连接到支持上传的目标后，挂起文件接着发车（时机接线钉住）
+    MockHttpServer s3_server([](const std::string& method, const std::string& path) {
+        if (method == "PUT") {
+            return MockHttpServer::Response{201, ""};
+        }
+        if (path.find("list-type=2") != std::string::npos) {
+            return MockHttpServer::Response{200,
+                R"({"Contents":[{"Key":"falcon-cloud-page-up.bin","Size":7,)"
+                R"("LastModified":"2026-12-03T00:00:00Z","ETag":"\"c2\""}]})"};
+        }
+        return MockHttpServer::Response{200, "{}"};
+    });
+    ASSERT_TRUE(s3_server.start());
+    ASSERT_TRUE(service_->connect_storage(
+        make_config("s3up", "s3", QString::fromStdString(s3_server.base_url()))));
+
+    EXPECT_TRUE(spin_until([&] {
+        bool saw_put = false;
+        for (const auto& [method, path] : s3_server.requests()) {
+            if (method == "PUT"
+                && path == "/testbucket/falcon-cloud-page-up.bin") {
+                saw_put = true;
+            }
+        }
+        return saw_put && first_row_name(*page_) == "falcon-cloud-page-up.bin";
+    })) << "挂起文件必须随下一次可上传连接自动发车且刷新可见";
+    bool saw_put = false;
+    for (const auto& [method, path] : s3_server.requests()) {
+        if (method == "PUT") {
+            saw_put = true;
+            EXPECT_EQ(path, "/testbucket/falcon-cloud-page-up.bin") << path;
+        }
+    }
+    EXPECT_TRUE(saw_put);
+
+    QFile::remove(local);
+}
+
+} // namespace
+} // namespace falcon::desktop
+
+int main(int argc, char** argv)
+{
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+    QApplication app(argc, argv);
+    // 与生产 app name 隔离：CloudPage load_configs 读不到真实用户配置
+    QApplication::setOrganizationName(QStringLiteral("falcon"));
+    QApplication::setApplicationName(QStringLiteral("falcon-cloud-page-test"));
+    ::testing::InitGoogleTest(&argc, argv);
+    return RUN_ALL_TESTS();
+}

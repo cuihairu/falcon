@@ -62,6 +62,7 @@ QLabel* group_label(const QString& text, QWidget* parent)
 TaskDetailDialog::TaskDetailDialog(const falcon::daemon::rpc::TaskSnapshot& snapshot,
                                    QWidget* parent)
     : QDialog(parent)
+    , snapshot_(snapshot)
 {
     setWindowTitle(tr("文件详情"));
     resize(560, 420);
@@ -95,7 +96,11 @@ TaskDetailDialog::TaskDetailDialog(const falcon::daemon::rpc::TaskSnapshot& snap
 
     auto* cloud = new QPushButton(tr("添加到云盘"), this);
     cloud->setObjectName("primaryButton");
-    connect(cloud, &QPushButton::clicked, this, &TaskDetailDialog::add_to_cloud_requested);
+    // 携带成品文件（todo UI-CLOUD-004）：信号-信号直连带不了参数，
+    // lambda 从快照取 output_path
+    connect(cloud, &QPushButton::clicked, this, [this]() {
+        emit add_to_cloud_requested(QString::fromStdString(snapshot_.output_path));
+    });
     auto* close = new QPushButton(tr("完成"), this);
     connect(close, &QPushButton::clicked, this, &QDialog::accept);
     layout->addWidget(dialog_footer(this, QList<QPushButton*>() << cloud << close));

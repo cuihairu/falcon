@@ -339,3 +339,43 @@ gtest_discover_tests(falcon_desktop_page_tests
     PROPERTIES ENVIRONMENT
                "FALCON_PLUGIN_DIR=${CMAKE_BINARY_DIR}/falcon/plugins"
 )
+
+# CloudPage 外部携带上传回归测试（QApplication 级，todo UI-CLOUD-004）：
+# 「添加到云盘」链路——挂起 → 连接自动发车 → 完成刷新目录远端结果可见；
+# 不支持上传的存储（OSS）保持挂起零 PUT。注入式 StorageService + 回环
+# MockHttpServer（storage 包共享基建），不出网。自定义 main（QApplication
+# + offscreen 回落，app name 与生产隔离）。
+add_executable(falcon_desktop_cloud_page_tests
+    cloud_page_test.cpp
+    ../src/pages/cloud_page.cpp
+    ../src/pages/cloud_page_aux.cpp
+    ../src/services/storage_service.cpp
+    ../src/utils/icon_utils.cpp
+    ../resources.qrc
+)
+
+target_link_libraries(falcon_desktop_cloud_page_tests
+    PRIVATE
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Widgets
+        Qt6::Concurrent
+        Qt6::Svg
+        Falcon::storage
+        Falcon::core
+        GTest::gtest
+        Threads::Threads
+)
+
+target_include_directories(falcon_desktop_cloud_page_tests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/..
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/storage/tests/unit
+)
+
+target_compile_features(falcon_desktop_cloud_page_tests PRIVATE cxx_std_17)
+
+gtest_discover_tests(falcon_desktop_cloud_page_tests
+    DISCOVERY_TIMEOUT 30
+)

@@ -121,8 +121,9 @@ signals:
     void view_mode_changed(DownloadViewMode mode);
     /// 右键「文件详情」→ MainWindow 弹 TaskDetailDialog（真实快照数据）
     void file_details_requested(const falcon::daemon::rpc::TaskSnapshot& snapshot);
-    /// 右键「添加到云盘」→ MainWindow 切到云盘页
-    void add_to_cloud_requested();
+    /// 右键「添加到云盘」（todo UI-CLOUD-004）→ MainWindow 切云盘页并
+    /// 携带已完成文件进入云盘上传；@param file_path 成品文件绝对路径
+    void add_to_cloud_requested(const QString& file_path);
 
 private slots:
     void on_new_task_clicked();
