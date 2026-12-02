@@ -105,6 +105,10 @@ private slots:
     void on_remove_task_requested(falcon::TaskId id);
     /// 彻底删除（永久删除文件与记录，不进回收站）
     void on_purge_task_requested(falcon::TaskId id);
+    /// 重命名已完成文件（todo UI-DL-006）
+    void on_rename_task_requested(falcon::TaskId id, const QString& new_name);
+    /// 成品重命名结果（失败弹窗；成功随快照刷新自然更新）
+    void on_task_rename_finished(falcon::TaskId id, bool ok, const QString& reason);
     void on_remove_finished_tasks_requested();
     void on_redownload_requested(const QString& url);
     void on_priority_changed(falcon::TaskId id, falcon::TaskPriority priority);

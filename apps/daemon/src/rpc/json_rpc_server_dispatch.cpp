@@ -2,6 +2,7 @@
 #include "json_rpc_server_detail.hpp"
 
 #include <falcon/logger.hpp>
+#include <falcon/protocols/fs_rename.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -11,6 +12,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
@@ -55,6 +57,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
             "aria2.purgeDownloadResult",
             "aria2.removeDownloadResult",
             "falcon.stopSeeding",
+            "falcon.renameTask",
             "falcon.swarm.status",
             "falcon.swarm.setShare",
             "system.listMethods",
@@ -234,6 +237,85 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
                                        {"message", "Task is not seeding"}}}};
         }
         task->request_stop_seeding();
+        return detail::task_id_to_gid(*tid);
+    }
+
+    if (method == "falcon.renameTask") {
+        // Falcon 扩展：params = [gid, newFilename]——重命名已完成任务的
+        // 成品文件（todo UI-DL-006）。磁盘改名（sharing violation 重试）
+        // 与任务记录路径同步更新，重启保持。仅收已完成任务。
+        // 错误码约定：1 = 非法文件名/目标已存在，2 = gid 不存在，
+        // 3 = 任务未完成，4 = 磁盘改名失败
+        if (!params.is_array() || params.size() != 2 ||
+            !params[0].is_string() || !params[1].is_string()) {
+            return json{{"error", json{{"code", -32602}, {"message", "Invalid params"}}}};
+        }
+        const auto tid = detail::gid_to_task_id(params[0].get<std::string>());
+        if (!tid) {
+            return json{{"error", json{{"code", 2}, {"message", "Task not found"}}}};
+        }
+        const std::string new_filename = params[1].get<std::string>();
+        if (new_filename.empty() ||
+            new_filename.find('/') != std::string::npos ||
+            new_filename.find('\\') != std::string::npos) {
+            return json{{"error", json{{"code", 1}, {"message", "Invalid filename"}}}};
+        }
+
+        // 当前成品路径：引擎内存态优先，storage 记录回落（重启后只有记录）
+        std::string current_path;
+        auto task = engine_->get_task(*tid);
+        if (task) {
+            current_path = task->output_path();
+        }
+#ifdef FALCON_HAS_SQLITE3
+        std::optional<TaskRecord> record;
+        if ((!task || current_path.empty()) && storage_) {
+            record = storage_->get_task(*tid);
+            if (record && current_path.empty()) {
+                current_path = record->output_path;
+            }
+        }
+#endif
+        if (current_path.empty()) {
+            return json{{"error", json{{"code", 2}, {"message", "Task not found"}}}};
+        }
+
+        if (task && task->status() != falcon::TaskStatus::Completed) {
+            return json{{"error", json{{"code", 3}, {"message", "Task is not completed"}}}};
+        }
+        if (!task) {
+#ifdef FALCON_HAS_SQLITE3
+            if (!record || record->status != falcon::TaskStatus::Completed) {
+                return json{{"error", json{{"code", 3}, {"message", "Task is not completed"}}}};
+            }
+#endif
+        }
+
+        const std::filesystem::path current(current_path);
+        const std::filesystem::path target = current.parent_path() / new_filename;
+        if (target == current ||
+            std::filesystem::exists(std::filesystem::symlink_status(target))) {
+            return json{{"error", json{{"code", 1},
+                                       {"message", "Invalid filename or target already exists"}}}};
+        }
+        const auto renamed = falcon::protocols::detail::rename_with_retry(current, target);
+        if (!renamed.ok) {
+            return json{{"error", json{{"code", 4}, {"message", renamed.error}}}};
+        }
+
+        // 双源同步：引擎内存路径 + storage 记录（engine_ids 内的任务同样
+        // 有记录——addUri 落库路径写显式 id）
+        if (task) {
+            task->set_output_path(target.string());
+        }
+#ifdef FALCON_HAS_SQLITE3
+        if (storage_) {
+            if (auto stored = storage_->get_task(*tid)) {
+                stored->output_path = target.string();
+                (void)storage_->update_task(*tid, *stored);
+            }
+        }
+#endif
         return detail::task_id_to_gid(*tid);
     }
 

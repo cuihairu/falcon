@@ -80,6 +80,9 @@ signals:
     void remove_task_requested(falcon::TaskId id);
     /// 彻底删除（已完成视图表格/卡片菜单）：永久删除文件与记录，不进回收站
     void purge_task_requested(falcon::TaskId id);
+    /// 重命名已完成文件（todo UI-DL-006，表格/卡片菜单）：仅文件名，
+    /// 磁盘与任务记录路径同步更新（daemon 模式由 daemon 所在机器执行）
+    void rename_task_requested(falcon::TaskId id, const QString& new_name);
     void remove_finished_tasks_requested();
     void priority_changed(falcon::TaskId id, falcon::TaskPriority priority);
     void pause_requested(falcon::TaskId id);

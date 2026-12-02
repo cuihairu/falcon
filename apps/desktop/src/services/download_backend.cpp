@@ -10,9 +10,11 @@
 #include <rpc/websocket_rpc_client.hpp>
 
 #include <falcon/download_engine.hpp>
+#include <falcon/protocols/fs_rename.hpp>
 
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
 #include <functional>
 #include <mutex>
 #include <sstream>
@@ -70,6 +72,27 @@ falcon::DownloadOptions with_seed_defaults(const falcon::DownloadOptions& option
         out.seed_time_minutes = minutes;
     }
     return out;
+}
+
+// ============================================================================
+// 成品重命名（todo UI-DL-006，进程内后端用）
+// ============================================================================
+
+/// 校验新文件名并拼出同目录目标路径：非空、不含路径分隔符、不与目标同名、
+/// 目标不存在（绝不覆盖既有文件）。非法/已存在返回空 path。
+std::filesystem::path rename_target_path(const std::string& current_path,
+                                         const std::string& new_filename) {
+    if (new_filename.empty() ||
+        new_filename.find('/') != std::string::npos ||
+        new_filename.find('\\') != std::string::npos) {
+        return {};
+    }
+    const std::filesystem::path current(current_path);
+    const std::filesystem::path target = current.parent_path() / new_filename;
+    if (target == current || std::filesystem::exists(std::filesystem::symlink_status(target))) {
+        return {};
+    }
+    return target;
 }
 
 // ============================================================================
@@ -139,6 +162,28 @@ public:
         }
         task->request_stop_seeding();
         return true;
+    }
+
+    std::string rename_task(falcon::TaskId id,
+                            const std::string& new_filename) override {
+        const auto task = engine_->get_task(id);
+        if (!task || task->status() != falcon::TaskStatus::Completed) {
+            return "task not found or not completed";
+        }
+        // 进程内后端：磁盘改名 + 引擎内存路径同步（发布改名重试 helper，
+        // Windows sharing violation 是 transient——见 fs_rename.hpp）
+        const auto current = task->output_path();
+        const auto target = rename_target_path(current, new_filename);
+        if (target.empty()) {
+            return "invalid filename or target already exists";
+        }
+        const auto result = falcon::protocols::detail::rename_with_retry(
+            std::filesystem::path(current), target);
+        if (!result.ok) {
+            return result.error;
+        }
+        task->set_output_path(target.string());
+        return {};
     }
 
     std::vector<falcon::daemon::rpc::TaskSnapshot> fetch_tasks() override {
@@ -334,6 +379,20 @@ public:
         return static_cast<bool>(client_.call("falcon.stopSeeding",
                                               nlohmann::json::array({gid_for(id)}),
                                               &err));
+    }
+
+    std::string rename_task(falcon::TaskId id,
+                            const std::string& new_filename) override {
+        // daemon 所在机器执行磁盘改名并更新 storage 记录（todo UI-DL-006）
+        falcon::daemon::rpc::JsonRpcError err;
+        const auto result = client_.call("falcon.renameTask",
+                                         nlohmann::json::array({gid_for(id),
+                                                                new_filename}),
+                                         &err);
+        if (!result) {
+            return err.message.empty() ? "renameTask failed" : err.message;
+        }
+        return {};
     }
 
     std::vector<falcon::daemon::rpc::TaskSnapshot> fetch_tasks() override {

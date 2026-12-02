@@ -80,6 +80,10 @@ public:
     void apply_seed_defaults(double seed_ratio, std::size_t seed_time_minutes);
     /// 请求任务停止做种（BitTorrent；仅在做种中的任务上生效）
     void stop_seeding(falcon::TaskId id);
+    /// 重命名已完成任务的成品文件（todo UI-DL-006）：仅文件名，同目录
+    /// 改名；磁盘与任务记录路径同步更新。结果经 task_rename_finished
+    /// 投递（GUI 线程）。
+    void rename_task(falcon::TaskId id, const QString& new_filename);
 
     // ---- 回收站 ----
     /// 回收站是否可用（进程内后端 + trash_dir 非空）
@@ -119,6 +123,8 @@ signals:
     /// 回收站内容变化（入站/恢复/彻底删除/清空/过期清理）；GUI 收到后
     /// 调 trash_list() 重新拉取并刷新回收站页
     void trash_changed();
+    /// 成品重命名完成（todo UI-DL-006；reason 非空 = 失败原因）
+    void task_rename_finished(falcon::TaskId id, bool ok, const QString& reason);
 
 private:
     void enqueue(std::function<void()>&& job);

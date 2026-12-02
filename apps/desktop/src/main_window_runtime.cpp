@@ -659,6 +659,25 @@ void MainWindow::on_purge_task_requested(falcon::TaskId id)
     download_service_->purge_task(id);
 }
 
+void MainWindow::on_rename_task_requested(falcon::TaskId id, const QString& new_name)
+{
+    if (!download_service_) {
+        return;
+    }
+
+    // 重命名已完成文件（todo UI-DL-006）：结果经 task_rename_finished 弹窗
+    download_service_->rename_task(id, new_name);
+}
+
+void MainWindow::on_task_rename_finished(falcon::TaskId id, bool ok, const QString& reason)
+{
+    (void)id;
+    if (!ok) {
+        QMessageBox::warning(this, tr("重命名"),
+                             tr("重命名失败：%1").arg(reason));
+    }
+}
+
 void MainWindow::on_remove_finished_tasks_requested()
 {
     if (!download_service_) {

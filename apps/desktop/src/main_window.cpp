@@ -317,6 +317,8 @@ void MainWindow::ensure_download_service()
             this, &MainWindow::on_stats_refreshed);
     connect(download_service_, &DownloadService::task_add_failed,
             this, &MainWindow::on_task_add_failed);
+    connect(download_service_, &DownloadService::task_rename_finished,
+            this, &MainWindow::on_task_rename_finished);
     connect(download_service_, &DownloadService::task_completed,
             this, &MainWindow::on_task_completed);
     connect(download_service_, &DownloadService::task_failed,
@@ -661,6 +663,8 @@ void MainWindow::create_pages()
             this, &MainWindow::on_remove_task_requested);
     connect(download_page_, &DownloadPage::purge_task_requested,
             this, &MainWindow::on_purge_task_requested);
+    connect(download_page_, &DownloadPage::rename_task_requested,
+            this, &MainWindow::on_rename_task_requested);
     connect(download_page_, &DownloadPage::remove_finished_tasks_requested,
             this, &MainWindow::on_remove_finished_tasks_requested);
     connect(download_page_, &DownloadPage::redownload_requested,

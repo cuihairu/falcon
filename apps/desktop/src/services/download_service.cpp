@@ -200,6 +200,17 @@ void DownloadService::stop_seeding(falcon::TaskId id)
     enqueue([this, id]() { (void)backend_->stop_seeding(id); });
 }
 
+void DownloadService::rename_task(falcon::TaskId id, const QString& new_filename)
+{
+    const auto name_utf8 = new_filename.toStdString();
+    enqueue([this, id, name_utf8]() {
+        const auto error = backend_->rename_task(id, name_utf8);
+        // worker 线程发信号：QObject 跨线程 connect 自动排队到 GUI 线程
+        emit task_rename_finished(id, error.empty(),
+                                  QString::fromStdString(error));
+    });
+}
+
 void DownloadService::remove_task_to_trash(falcon::TaskId id)
 {
     enqueue([this, id]() {

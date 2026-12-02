@@ -29,6 +29,8 @@
 #include <QStringList>
 #include <QSettings>
 #include <QMessageBox>
+#include <QInputDialog>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QToolButton>
 #include <algorithm>
@@ -218,6 +220,24 @@ void DownloadPage::show_grid_context_menu(const QPoint& pos)
         connect(open_file_action, &QAction::triggered, this,
                 [this, save_path_for_open]() {
                     open_completed_target(save_path_for_open, false);
+                });
+
+        // UI-DL-006: 重命名（与表格菜单同款；磁盘与任务记录同步）
+        const auto rename_task_id = snapshot.id;
+        const QString current_name =
+            QFileInfo(QString::fromStdString(snapshot.output_path)).fileName();
+        auto* rename_action = menu.addAction(tr("重命名"));
+        connect(rename_action, &QAction::triggered, this,
+                [this, rename_task_id, current_name]() {
+                    bool accepted = false;
+                    const QString new_name = QInputDialog::getText(
+                        this, tr("重命名"), tr("新文件名"),
+                        QLineEdit::Normal, current_name, &accepted);
+                    if (!accepted || new_name.isEmpty() ||
+                        new_name == current_name) {
+                        return;
+                    }
+                    emit rename_task_requested(rename_task_id, new_name);
                 });
     }
     auto* open_dir_action = menu.addAction(tr("打开文件夹"));

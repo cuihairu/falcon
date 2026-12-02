@@ -77,6 +77,17 @@ public:
         return false;
     }
 
+    // ---- 成品文件管理 ----
+    /// 重命名已完成任务的成品文件（todo UI-DL-006）：new_filename 仅文件名
+    /// （不含路径分隔符），在同目录内改名；磁盘改名与任务记录路径同步更新，
+    /// 重启保持。返回空串成功，非空为失败原因。
+    virtual std::string rename_task(falcon::TaskId id,
+                                    const std::string& new_filename) {
+        (void)id;
+        (void)new_filename;
+        return "rename is not supported by this backend";
+    }
+
     // ---- 事件驱动（可选能力） ----
     /// 注册"有新事件"唤醒回调：daemon 推送通知（任务状态变更/进度更新）时
     /// 触发，调用方据此立即刷新快照，把轮询降为兜底路径。

@@ -255,7 +255,7 @@ Linux 桌面和截图沙盒已重新编译，桌面测试 122/122 通过，沙�
 - [x] UI-DL-003 [P1] 下载中显示剩余时间。验收：用任务进度和当前速度更新，未知大小、暂停或零速时显示空值。（2026-12-03 速度列单元格改「速度 · 剩余 X」（表头下载中视图切「速度/剩余」，列宽 150）；remaining_time_text=ceil((total-downloaded)/speed)，total=0/speed=0/已超前返回空串（空值优先于误导数字），暂停等非活动态整格 "—" 不含剩余段；进度刷新周期内向上取整不闪 0 秒；网格卡片同槽位复用 speed_display_text 三态；随 UI-DL-002 同批测试绿）
 - [ ] UI-DL-004 [P2] 在任务视图和详情显示实际节点计数。验收：使用协议层统计，数据缺失时显示空值。
 - [ ] UI-DL-005 [P2] 在文件详情显示校验结果。验收：显示实际采用的算法、校验值及通过或失败状态。
-- [ ] UI-DL-006 [P1] 重命名已完成文件。验收：磁盘、任务记录和打开文件入口指向新路径，重启保持。
+- [x] UI-DL-006 [P1] 重命名已完成文件。验收：磁盘、任务记录和打开文件入口指向新路径，重启保持。（2026-12-03 全链：表格/卡片已完成菜单「重命名」（QInputDialog 预填现名）→ DownloadService::rename_task（worker 执行，task_rename_finished 信号回 GUI，失败弹窗）→ IDownloadBackend::rename_task（返回空串=成功）；进程内后端 fs_rename.hpp 重试 helper 磁盘改名 + 引擎 set_output_path；RPC 后端走新 Falcon 扩展方法 falcon.renameTask——daemon 侧引擎态/storage 记录双源取当前路径、仅收已完成、文件名无分隔符+目标不存在（绝不覆盖）、rename_with_retry 改名后同步引擎内存与 storage 记录（update_task 回写），重启保持=记录 output_path 已更新；打开文件入口读快照 output_path 自然随动；RenameTask* 5/5（coverage 3：非法参数/-32602、gid 不存在/非法文件名 code 1、成功改名+磁盘+tellStatus 路径+目标已存在源不动；storage 1：记录分支改名回写+completedAt 保持；service 1：文件名透传），JsonRpcCoverage/Storage/Purge 回归全绿）
 - [ ] UI-DL-007 [P1] 已完成任务支持多选和全选。验收：批量动作只影响选中项，列表刷新后按任务 ID 保持选择。
 - [ ] UI-DL-008 [P1] 完成态右键菜单提供重新下载。验收：沿用原链接和保存目录，避免覆盖同名文件。
 - [ ] UI-DL-009 [P1] 将「复制文件到」补为真正的移动动作。验收：跨卷移动成功后更新任务路径，失败时源文件可继续打开。

@@ -62,9 +62,18 @@ public:
     std::vector<rpc::TaskSnapshot> fetch_tasks() override { return snapshots_; }
     std::optional<rpc::GlobalStats> fetch_stats() override { return std::nullopt; }
 
+    // UI-DL-006：rename_task 透传断言（rename_error_ 非空时回放失败）
+    std::string rename_task(falcon::TaskId id,
+                            const std::string& new_filename) override {
+        rename_calls_.emplace_back(id, new_filename);
+        return rename_error_;
+    }
+
     std::vector<rpc::TaskSnapshot> snapshots_;
     std::vector<falcon::TaskId> cancel_ids_;
     std::vector<falcon::TaskId> remove_ids_;
+    std::string rename_error_;
+    std::vector<std::pair<falcon::TaskId, std::string>> rename_calls_;
 };
 
 rpc::TaskSnapshot make_completed(falcon::TaskId id, const std::string& output_path)
@@ -163,6 +172,25 @@ TEST_F(DownloadServicePurgeTest, RemoveTaskToTrashStillMovesFileToTrash)
     ASSERT_EQ(service.trash_list().size(), 1u);
     EXPECT_EQ(service.trash_list()[0].id, 42u);
     EXPECT_EQ(service.trash_list()[0].status, "completed");
+}
+
+// UI-DL-006：rename_task 命令透传——文件名原样到达后端（worker 线程），
+// 结果映射（ok/reason）由后端返回值决定，信号投递走 Qt 排队连接（本套件
+// 无事件循环，不 asserts 信号本身）。
+TEST_F(DownloadServicePurgeTest, RenameTaskForwardsNameToBackend)
+{
+    auto backend_impl = std::make_unique<FakeBackend>(
+        std::vector<rpc::TaskSnapshot>{make_completed(42, file_)});
+    FakeBackend* backend = backend_impl.get();
+    DownloadService service(std::move(backend_impl), trash_dir_);
+    service.start(60000);
+    service.rename_task(42, "renamed.bin");
+    EXPECT_TRUE(spin_until([&] { return !backend->rename_calls_.empty(); }));
+    service.stop();
+
+    ASSERT_EQ(backend->rename_calls_.size(), size_t{1});
+    EXPECT_EQ(backend->rename_calls_[0].first, falcon::TaskId{42});
+    EXPECT_EQ(backend->rename_calls_[0].second, "renamed.bin");
 }
 
 } // namespace

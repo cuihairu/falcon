@@ -655,3 +655,53 @@ TEST_F(JsonRpcStorageTest, TellWaitingIncludesStorageOnlyRecords) {
 }
 
 } // namespace
+#include <filesystem>
+#include <fstream>
+
+// falcon.renameTask：重启后只有 storage 记录（无引擎任务）——记录路径
+// 分支同样改名成功并回写记录（todo UI-DL-006 重启保持语义）。
+TEST_F(JsonRpcStorageTest, RenameTaskOnStorageOnlyRecordUpdatesRecord) {
+    const std::string dir = ::testing::TempDir();
+    const std::string src = dir + "falcon-rename-store-src.bin";
+    {
+        std::ofstream out(src, std::ios::binary);
+        ASSERT_TRUE(out.is_open());
+        out << "rec";
+    }
+
+    falcon::daemon::TaskRecord record;
+    record.id = 44;
+    record.url = "test://seed-44";
+    record.output_path = src;
+    record.status = falcon::TaskStatus::Completed;
+    record.progress = 1.0;
+    record.total_bytes = 1000;
+    record.downloaded_bytes = 1000;
+    record.created_at = std::chrono::system_clock::now();
+    record.updated_at = std::chrono::system_clock::now();
+    record.completed_at =
+        std::chrono::system_clock::time_point(std::chrono::seconds(1764730000));
+    ASSERT_EQ(storage_->create_task(record), falcon::TaskId{44});
+
+    auto renamed =
+        call("falcon.renameTask", json::array({gid_of(44), "falcon-rename-store-dst.bin"}));
+    ASSERT_TRUE(renamed.contains("result")) << renamed.dump();
+
+    const std::string dst = dir + "falcon-rename-store-dst.bin";
+    EXPECT_FALSE(std::filesystem::exists(src));
+    ASSERT_TRUE(std::filesystem::exists(dst));
+
+    // 记录路径已回写：tellStatus 走 storage 记录分支
+    json resp = call("aria2.tellStatus", json::array({gid_of(44)}));
+    ASSERT_TRUE(resp.contains("result")) << resp.dump();
+    EXPECT_EQ(resp["result"]["files"][0]["path"], dst);
+    // 改路径不动完成时刻（UI-DL-002 的值保持）
+    EXPECT_EQ(resp["result"]["completedAt"].get<std::string>(), "1764730000");
+
+    // storage 直读一致
+    auto stored = storage_->get_task(falcon::TaskId{44});
+    ASSERT_TRUE(stored.has_value());
+    EXPECT_EQ(stored->output_path, dst);
+
+    (void)std::filesystem::remove(dst);
+}
