@@ -53,9 +53,16 @@ const char kLibrarySuffix[] = ".dll";
 using LibraryHandle = HMODULE;
 #else
 #  if defined(__APPLE__)
-const char kLibrarySuffix[] = ".dylib";
+// Apple: CMake MODULE targets default to the .so suffix even on macOS
+// (CI log: "Linking ... libfalcon_drive_config_storage.so"), while dlopen
+// accepts both suffixes — accept both or the discovery filter drops every
+// plugin and the facade runs headless (run 46791122716: all
+// ConfigManagerTest Initialize=false within 1ms).
+const char* kLibrarySuffixes[] = {".dylib", ".so"};
+const std::size_t kLibrarySuffixCount = 2;
 #  else
-const char kLibrarySuffix[] = ".so";
+const char* kLibrarySuffixes[] = {".so"};
+const std::size_t kLibrarySuffixCount = 1;
 #  endif
 using LibraryHandle = void*;
 #endif
@@ -172,7 +179,12 @@ public:
             std::vector<fs::path> candidates;
             for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
                 const fs::path& p = it->path();
-                if (p.extension() == kLibrarySuffix) candidates.push_back(p);
+                for (std::size_t i = 0; i < kLibrarySuffixCount; ++i) {
+                    if (p.extension() == kLibrarySuffixes[i]) {
+                        candidates.push_back(p);
+                        break;
+                    }
+                }
             }
             std::sort(candidates.begin(), candidates.end());
             for (const auto& candidate : candidates) load_one(candidate);
