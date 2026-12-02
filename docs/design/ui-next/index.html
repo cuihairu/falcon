@@ -477,7 +477,7 @@
         <div class="section-card">
           <div class="profile-card">
             <div class="avatar lg">F</div>
-            <div class="p-info"><b>Falcon 用户</b><div class="muted tiny">ID: 8f2c…9a1d · 微信登录</div></div>
+            <div class="p-info"><b>Falcon 用户</b><div class="muted tiny">ID: 8f2c…9a1d · 邮箱登录</div></div>
             <div class="spacer"></div>
             <button class="btn sm" id="editProfileBtn" data-go="edit-profile">编辑资料</button>
           </div>
@@ -490,7 +490,7 @@
         </div>
         <div class="section-card">
           <div class="row"><div><h3 style="margin:0">账号安全</h3><div class="muted tiny">登录方式与可信设备管理</div></div><div class="spacer"></div></div>
-          <div class="setting-row"><div class="s-label">登录方式<div class="s-desc">微信 · 手机号（可添加）</div></div><div class="s-ctrl"><button class="btn sm">管理</button></div></div>
+          <div class="setting-row"><div class="s-label">绑定邮箱<div class="s-desc">a•••@example.com</div></div><div class="s-ctrl"><button class="btn sm">更换邮箱</button></div></div>
           <div class="setting-row"><div class="s-label">登录设备管理<div class="s-desc">3 台设备已登录 · 移除后需重新配对</div></div><div class="s-ctrl"><button class="btn sm">查看</button></div></div>
           <div class="setting-row"><div class="s-label">两步验证<div class="s-desc">为账号增加一层保护</div></div><div class="s-ctrl"><div class="switch" data-sw></div></div></div>
         </div>
@@ -760,11 +760,11 @@
           <div class="modal-backdrop"></div>
           <div class="modal">
             <div class="center" style="padding:8px 0 14px"><div class="logo" style="justify-content:center;font-size:18px"><span class="mark">F</span>Falcon</div></div>
-            <div class="center sub">登录后设备列表云端化，并启用全量同步</div>
-            <div class="m-group"><div class="g-label">手机号</div><input class="input" style="width:100%" placeholder="请输入手机号"></div>
-            <div class="m-group"><div class="g-label">验证码</div><div class="row"><input class="input" style="flex:1" placeholder="请输入验证码"><button class="btn">获取验证码</button></div></div>
+            <div class="center sub">登录后可管理账号资料和绑定设备。</div>
+            <div class="m-group"><label class="g-label" for="loginEmail" style="display:block">邮箱</label><input class="input" id="loginEmail" type="email" autocomplete="email" style="width:100%" placeholder="请输入邮箱"></div>
+            <div class="m-group"><label class="g-label" for="loginCode" style="display:block">验证码</label><div class="row"><input class="input" id="loginCode" inputmode="numeric" autocomplete="one-time-code" style="flex:1" placeholder="请输入邮件验证码"><button class="btn">发送验证码</button></div></div>
             <button class="btn primary" style="width:100%;justify-content:center">登录 / 注册</button>
-            <div class="center muted tiny" style="margin-top:12px">也可使用微信扫码登录</div>
+            <div class="center muted tiny" style="margin-top:12px">没收到邮件？请检查垃圾邮件文件夹。</div>
           </div>
         </div>
       </section>
