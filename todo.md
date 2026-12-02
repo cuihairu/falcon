@@ -264,7 +264,7 @@ Linux 桌面和截图沙盒已重新编译，桌面测试 122/122 通过，沙�
 - [ ] UI-DL-012 [P2] 补齐任务菜单快捷键。验收：表格和卡片的菜单与相应快捷键执行相同动作。
 - [x] UI-CLOUD-001 [P0] 修正云盘上传占位返回值。验收：未实际写入远端时明确报告失败或不支持。（2026-12-03 旧占位读文件后硬编码 success=true 并假刷新；改为读文件前短路回报 Upload is not supported by the current storage interface + error 信号、零远端请求、不发 directory_loaded；测试 UploadWithoutRemoteWriteReportsUnsupported 2/2 绿）
 - [x] UI-CLOUD-002 [P1] 接通 S3 对象上传。验收：上传后重新列目录并读回校验文件内容。（2026-12-03 IResourceBrowser 增 supports_upload/upload_file 虚接口（默认 false 无网络副作用）；S3Browser 真实 PUT object + 修 CURLOPT_POSTFIELDS 无长度 NUL 截断；MockHttpServer 增 bodies() 体捕获；StorageService upload_file 走 browser->upload_file + upload_supported() 查询；测试 UploadFilePutsExactBodyAndObjectAppearsInListing（含 NUL 负载体逐字节断言 + list 回读 size）等 4 新用例，全量 2644/2644 绿）
-- [ ] UI-CLOUD-003 [P1] 接通 WebDAV 文件上传。验收：上传后重新列目录并读回校验文件内容。
+- [x] UI-CLOUD-003 [P1] 接通 WebDAV 文件上传。验收：上传后重新列目录并读回校验文件内容。（2026-12-03 WebDavBrowser 真实 PUT（本地文件二进制整读 + perform_request 补 CURLOPT_POSTFIELDSIZE NUL 截断防）+ supports_upload；裸 authority 端点 base_path "/" 拼接出 //path 双斜杠致上传 404/根列表自条目不剔除——effective_base() 去尾斜杠修 build_url/request_path；测试 UploadFilePutsExactBodyAndObjectAppearsInListing（NUL 负载体逐字节 + PROPFIND 回读）等 4 新浏览器用例 + UploadUploadsFileThroughWebDavAndListsBack 服务层用例，全量 2649/2649 绿）
 - [ ] UI-CLOUD-004 [P1] 任务菜单和文件详情携带所选文件进入云盘上传。验收：选择已支持的目标连接及目录后上传，可看到远端结果。
 - [ ] UI-TRAY-001 [P2] Windows 托盘图标接入空闲、下载、暂停、完成四态。验收：在 Windows 上切换任务状态并观察对应图标。
 - [ ] UI-TRAY-002 [P2] 托盘提供开机自启动开关。验收：Windows 下开启和关闭后，重新登录分别验证启动行为。

@@ -6,9 +6,9 @@
  *
  * 覆盖原生 WebDAV 服务与 ALIST 网盘聚合（ALIST 对外即 WebDAV 端点），
  * 支持矩阵中的坚果云/InfiniCloud 及 Google Drive/OneDrive/Dropbox 等
- * 经 ALIST 挂载的路径均由此浏览器承接。数据面下载上传由 protocols 层
- * webdav 插件负责，本类只做浏览与元数据管理（PROPFIND/MKCOL/DELETE/
- * MOVE/COPY）。
+ * 经 ALIST 挂载的路径均由此浏览器承接。数据面下载由 protocols 层
+ * webdav 插件负责；本类做浏览、元数据管理（PROPFIND/MKCOL/DELETE/
+ * MOVE/COPY）与文件上传（PUT，todo UI-CLOUD-003）。
  */
 
 #pragma once
@@ -79,6 +79,9 @@ public:
     bool copy(const std::string& source_path,
               const std::string& dest_path) override;
     bool exists(const std::string& path) override;
+    bool supports_upload() const override;
+    bool upload_file(const std::string& local_path,
+                     const std::string& remote_path) override;
     std::string get_current_directory() override;
     bool change_directory(const std::string& path) override;
     std::string get_root_path() override;

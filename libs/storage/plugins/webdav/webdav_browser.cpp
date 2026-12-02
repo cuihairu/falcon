@@ -21,9 +21,13 @@
 #include <curl/curl.h>
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
+#include <fstream>
 #include <iomanip>
+#include <iterator>
 #include <map>
 #include <sstream>
+#include <system_error>
 #include <utility>
 
 namespace falcon {
@@ -169,6 +173,16 @@ public:
         return encoded.str();
     }
 
+    /// base_path 去尾 '/'（裸 authority 端点解析出 base_path "/"，直接
+    /// 拼接会把请求路径打成 //path——上传/列举 URL 双斜杠）
+    std::string effective_base() const {
+        std::string base = url_.base_path;
+        while (!base.empty() && base.back() == '/') {
+            base.pop_back();
+        }
+        return base;
+    }
+
     /// 虚拟路径 → 完整请求 URL（endpoint base_path 前缀 + 编码路径）
     std::string build_url(const std::string& virtual_path) const {
         std::string url = url_.scheme + "://" + url_.host;
@@ -179,7 +193,7 @@ public:
         if (path == "/") {
             path = "";
         }
-        url += url_.base_path + encode_path(path);
+        url += effective_base() + encode_path(path);
         return url;
     }
 
@@ -205,7 +219,7 @@ public:
         if (path == "/") {
             path = "";
         }
-        return url_.base_path + path;
+        return effective_base() + path;
     }
 
     bool perform_request(
@@ -224,6 +238,10 @@ public:
         // Alist 等服务端对带体的 MKCOL/DELETE 直接 405/500 拒收
         curl_easy_setopt(curl_, CURLOPT_POSTFIELDS,
                          body.empty() ? "" : body.c_str());
+        // 无长度时 curl 按 strlen 取体长：含 NUL 的上传体在首个 NUL 处
+        // 截断（UI-CLOUD-003 与 S3 侧同款补漏）
+        curl_easy_setopt(curl_, CURLOPT_POSTFIELDSIZE,
+                         static_cast<long>(body.size()));
 
         curl_slist* header_list = nullptr;
         for (const auto& [key, value] : headers) {
@@ -596,6 +614,45 @@ bool WebDavBrowser::copy(const std::string& source_path,
 bool WebDavBrowser::exists(const std::string& path) {
     RemoteResource info = get_resource_info(path);
     return !info.name.empty();
+}
+
+bool WebDavBrowser::supports_upload() const {
+    return true;
+}
+
+bool WebDavBrowser::upload_file(const std::string& local_path,
+                                const std::string& remote_path) {
+    // 目录形路径先拒（normalize 会剥尾 '/'，这里按原始入参判定）
+    if (remote_path.empty() || remote_path.back() == '/') {
+        FALCON_LOG_ERROR("WebDAV upload: invalid remote path");
+        return false;
+    }
+    const std::string normalized = p_impl_->normalize_virtual(remote_path);
+    if (normalized == "/") {
+        FALCON_LOG_ERROR("WebDAV upload: invalid remote path");
+        return false;
+    }
+
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(std::filesystem::path(local_path), ec)) {
+        FALCON_LOG_ERROR("WebDAV upload: local file missing: {}", local_path);
+        return false;
+    }
+    std::ifstream in(local_path, std::ios::binary);
+    if (!in) {
+        FALCON_LOG_ERROR("WebDAV upload: cannot open local file: {}", local_path);
+        return false;
+    }
+    const std::string content((std::istreambuf_iterator<char>(in)),
+                              std::istreambuf_iterator<char>());
+
+    // PUT 请求体即文件内容（Content-Length 由 POSTFIELDSIZE 精确给定）
+    if (!p_impl_->perform_request("PUT", p_impl_->build_url(normalized),
+                                  {}, content)) {
+        FALCON_LOG_ERROR("WebDAV upload failed: {}", normalized);
+        return false;
+    }
+    return true;
 }
 
 std::string WebDavBrowser::get_current_directory() {

@@ -603,6 +603,102 @@ TEST_F(StorageServiceTest, UploadUploadsFileThroughS3AndListsBack)
     EXPECT_EQ(resources[0].size, static_cast<qint64>(payload.size()));
 }
 
+TEST_F(StorageServiceTest, UploadUploadsFileThroughWebDavAndListsBack)
+{
+    // todo UI-CLOUD-003 验收面：WebDAV 服务层真实 PUT（体逐字节含 NUL）
+    // → 重新列目录（PROPFIND）读回该对象。endpoint 改写 dav:// scheme，
+    // 凭据走 access/secret 字段复用（username/password）。
+    static const std::string payload = std::string("bin\0ary!", 8);
+    MockHttpServer server([&](const std::string& method, const std::string& path) {
+        if (method == "PUT") {
+            return MockHttpServer::Response{201, ""};
+        }
+        if (method == "PROPFIND" && path == "/") {
+            const std::string body =
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+                "<d:multistatus xmlns:d=\"DAV:\">"
+                "<d:response><d:href>/</d:href><d:propstat><d:prop>"
+                "<d:resourcetype><d:collection/></d:resourcetype>"
+                "</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>"
+                "</d:response>"
+                "<d:response><d:href>/falcon-dav-up.bin</d:href>"
+                "<d:propstat><d:prop><d:resourcetype/>"
+                "<d:getcontentlength>" + std::to_string(payload.size()) +
+                "</d:getcontentlength></d:prop>"
+                "<d:status>HTTP/1.1 200 OK</d:status></d:propstat>"
+                "</d:response></d:multistatus>";
+            return MockHttpServer::Response{
+                207, body, {{"Content-Type", "application/xml"}}};
+        }
+        return MockHttpServer::Response{204, ""};
+    });
+    ASSERT_TRUE(server.start());
+    ASSERT_TRUE(service->connect_storage(
+        make_config("davup", "webdav", "testbucket",
+                    QString::fromStdString(server.base_url()))));
+    EXPECT_TRUE(service->upload_supported("davup"));
+
+    QTemporaryDir src_dir;
+    const QString src = src_dir.filePath("falcon-dav-up-src.bin");
+    {
+        QFile file(src);
+        ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+        ASSERT_EQ(file.write(payload.data(),
+                             static_cast<qint64>(payload.size())),
+                  static_cast<qint64>(payload.size()));
+    }
+
+    bool invoked = false;
+    bool success = false;
+    service->upload_file("davup", src, "falcon-dav-up.bin",
+                         [&](bool ok, const QString& msg) {
+                             invoked = true;
+                             success = ok;
+                             EXPECT_TRUE(msg.isEmpty());
+                         });
+
+    EXPECT_TRUE(spin_until([&] { return invoked; }));
+    EXPECT_TRUE(success);
+
+    // PUT 体逐字节等于本地文件（POSTFIELDSIZE 钉住 NUL 安全）；路径无
+    // base_path 前缀（endpoint 直连根）
+    bool saw_put = false;
+    const auto reqs = server.requests();
+    const auto bodies = server.bodies();
+    ASSERT_EQ(reqs.size(), bodies.size());
+    for (size_t i = 0; i < reqs.size(); ++i) {
+        if (reqs[i].first == "PUT") {
+            saw_put = true;
+            EXPECT_EQ(reqs[i].second, "/falcon-dav-up.bin") << reqs[i].second;
+            EXPECT_EQ(bodies[i], payload) << "body size " << bodies[i].size();
+        }
+    }
+    EXPECT_TRUE(saw_put) << "服务层上传必须发出真实 PUT";
+    EXPECT_EQ(error_count, 0);
+
+    // 重新列目录读回：上传对象以 name/path/size 出现
+    auto outcome = std::make_shared<ListOutcome>();
+    service->list_directory("davup", "/",
+                            [outcome](const QList<RemoteResourceInfo>& resources) {
+                                QMutexLocker lock(&outcome->mutex);
+                                outcome->invoked = true;
+                                outcome->resources = resources;
+                            });
+    ASSERT_TRUE(spin_until([&] {
+        QMutexLocker lock(&outcome->mutex);
+        return outcome->invoked;
+    })) << "列举回调必须被调用";
+    QList<RemoteResourceInfo> resources;
+    {
+        QMutexLocker lock(&outcome->mutex);
+        resources = outcome->resources;
+    }
+    ASSERT_EQ(resources.size(), 1);
+    EXPECT_EQ(resources[0].name.toStdString(), "falcon-dav-up.bin");
+    EXPECT_EQ(resources[0].path.toStdString(), "falcon-dav-up.bin");
+    EXPECT_EQ(resources[0].size, static_cast<qint64>(payload.size()));
+}
+
 int main(int argc, char** argv)
 {
     // QSettings 隔离：IniFormat UserScope 重定向临时目录（main 存活期），
