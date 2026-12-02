@@ -11,8 +11,11 @@
 #   docker run -d --name falcon-daemon \
 #     -p 6800:6800 \
 #     -v falcon-config:/config -v falcon-downloads:/downloads \
-#     cuihairu/falcon-daemon:nightly \
-#     --enable-rpc --rpc-listen-host 0.0.0.0 --rpc-secret <token>
+#     -e PUID=1000 -e PGID=1000 \
+#     cuihairu/falcon-daemon:nightly
+# (RPC flags are baked into the entrypoint; append --rpc-secret <token> to
+# the command line to gate non-loopback access.)
+
 
 # ---- builder ----
 FROM debian:bookworm-slim AS builder
@@ -52,8 +55,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && chown falcon:falcon /config /downloads
 
 COPY --from=builder /build/bin/falcon-daemon /usr/local/bin/falcon-daemon
+COPY apps/daemon/docker/entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod 0755 /usr/local/bin/entrypoint.sh
 
-USER falcon
+# Runs as root only to align bind-mount ownership with PUID/PGID, then drops
+# privileges via setpriv before exec (see entrypoint.sh). The `falcon` user
+# stays as the non-root fallback for `docker run --user falcon` deployments.
 WORKDIR /config
 
 # aria2-compatible JSON-RPC (the NAS integration surface) + task db live under
@@ -61,9 +68,20 @@ WORKDIR /config
 VOLUME ["/config", "/downloads"]
 EXPOSE 6800
 
-ENTRYPOINT ["/usr/local/bin/falcon-daemon", \
+# Typical NAS host user; override with PUID/PGID envs to match the host dirs.
+ENV PUID=1000 \
+    PGID=1000
+
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh", \
             "--no-conf", \
             "--task-db", "/config/tasks.db", \
+            "--working-dir", "/downloads", \
             "--enable-rpc", \
             "--rpc-listen-host", "0.0.0.0", \
             "--rpc-listen-port", "6800"]
+
+# RPC port liveness for plain `docker run` users (compose overrides with its
+# own healthcheck). /dev/tcp is a bash feature — dash (Debian /bin/sh) lacks
+# it, so the probe must call bash explicitly (todo NAS-002).
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
+    CMD timeout 2 bash -c 'cat < /dev/null > /dev/tcp/127.0.0.1/6800' || exit 1

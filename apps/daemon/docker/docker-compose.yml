@@ -21,7 +21,9 @@ services:
       dockerfile: apps/daemon/docker/Dockerfile
     container_name: falcon-daemon
     restart: unless-stopped
-    user: "falcon"
+    # Entrypoint starts as root, aligns the bind mounts with PUID/PGID and
+    # drops privileges. A fixed non-root `user:` here cannot write host-owned
+    # bind mounts (tasks.db never persisted — todo NAS-003).
     ports:
       # aria2-compatible JSON-RPC. Do not expose this to the internet without
       # setting RPC_SECRET and firewalling; the secret gate is mandatory for
@@ -31,6 +33,10 @@ services:
       # The daemon reads the token from argv; compose writes it into the
       # config file instead so the secret never sits in `docker inspect`.
       FALCON_RPC_SECRET: ${FALCON_RPC_SECRET:?set FALCON_RPC_SECRET in .env}
+      # Align volume ownership with the host account that owns ./config and
+      # ./downloads (id -u / id -g on the NAS shell).
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
     volumes:
       - ./config:/config
       - ./downloads:/downloads
@@ -38,6 +44,9 @@ services:
       - "--no-conf"
       - "--task-db"
       - "/config/tasks.db"
+      # Downloads land in the /downloads volume, not the daemon CWD (/config)
+      - "--working-dir"
+      - "/downloads"
       - "--enable-rpc"
       - "--rpc-listen-host"
       - "0.0.0.0"
@@ -47,7 +56,10 @@ services:
       - "${FALCON_RPC_SECRET}"
     healthcheck:
       # aria2-compatible RPC answers POST; a TCP probe is enough for "alive".
-      test: ["CMD-SHELL", "timeout 2 sh -c 'cat < /dev/null > /dev/tcp/127.0.0.1/6800'"]
+      # /dev/tcp is a bash feature: dash (Debian /bin/sh) does not support it,
+      # so the probe must invoke bash explicitly or it fails on a healthy
+      # daemon too (todo NAS-002).
+      test: ["CMD-SHELL", "timeout 2 bash -c 'cat < /dev/null > /dev/tcp/127.0.0.1/6800'"]
       interval: 30s
       timeout: 5s
       retries: 3

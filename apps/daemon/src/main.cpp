@@ -17,6 +17,7 @@
 #endif
 
 #include <atomic>
+#include <system_error>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -269,6 +270,20 @@ int main(int argc, char* argv[]) {
             // 前台模式：daemonize() 未被调用，需显式安装信号处理器，
             // 否则 SIGTERM 按默认行为直接杀死进程，无法优雅退出（exit 0）。
             daemon_manager.setup_signal_handlers();
+            // --working-dir 此前只在 daemonize 路径生效（daemonize 内部第 5
+            // 步才 chdir），前台运行（容器/compose 部署均为前台）相对输出
+            // 路径全部落在进程 CWD 而非指定目录（NAS-003 实证：下载落
+            // /config 而非 /downloads）。前台同样切换，daemonize 内再切一次幂等。
+            if (!daemon_config.working_dir.empty()) {
+                std::error_code ec;
+                std::filesystem::current_path(daemon_config.working_dir, ec);
+                if (ec) {
+                    std::cerr << "Failed to change working directory to "
+                              << daemon_config.working_dir << ": "
+                              << ec.message() << "\n";
+                    return 1;
+                }
+            }
         }
 
         // Create download engine
