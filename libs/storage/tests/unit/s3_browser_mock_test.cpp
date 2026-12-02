@@ -17,8 +17,11 @@
 
 #include "mock_http_server.hpp"
 
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -896,3 +899,128 @@ TEST_F(S3BrowserMockTest, ListDirectoryJsonFallbackParsesAllFields) {
     }
 }
 
+
+//==============================================================================
+// 对象上传（todo UI-CLOUD-002）
+//==============================================================================
+
+TEST_F(S3BrowserMockTest, UploadFilePutsExactBodyAndObjectAppearsInListing) {
+    // 含 NUL 的负载（"bin\0ary!"）：CURLOPT_POSTFIELDS 无长度时 curl 按
+    // strlen 取体长会把内容截断在第一个 NUL——体逐字节断言钉住二进制安全
+    const std::string payload = std::string("bin\0ary!", 8);
+
+    server_ = std::make_unique<MockS3Server>(
+        [&payload](const std::string& method, const std::string& path) {
+            if (method == "PUT") {
+                return MockS3Server::Response{201, ""};
+            }
+            if (path.find("list-type=2") != std::string::npos) {
+                return MockS3Server::Response{200, listResultXml(
+                    objXml("docs/falcon-up.bin", payload.size()))};
+            }
+            return MockS3Server::Response{200, "{}"};
+        });
+    ASSERT_TRUE(server_->start());
+
+    // 本地文件真实落盘（含 NUL 字节；本 target 无 Qt，走 std::filesystem）
+    std::error_code ec;
+    const auto dir = std::filesystem::temp_directory_path(ec);
+    ASSERT_EQ(ec, std::error_code{}) << "temp directory unavailable";
+    const auto local = dir / "falcon-s3-up-local.bin";
+    {
+        std::ofstream out(local, std::ios::binary);
+        ASSERT_TRUE(out.is_open());
+        out.write(payload.data(), static_cast<std::streamsize>(payload.size()));
+        ASSERT_TRUE(out.good());
+    }
+
+    S3Browser browser;
+    ASSERT_TRUE(connectBrowser(browser));
+    EXPECT_TRUE(browser.supports_upload());
+    EXPECT_TRUE(browser.upload_file(local.string(), "docs/falcon-up.bin"));
+
+    // PUT 请求体逐字节等于本地文件内容；URL path-style /bucket/key
+    const auto reqs = server_->requests();
+    const auto bodies = server_->bodies();
+    ASSERT_EQ(reqs.size(), bodies.size());
+    bool saw_put = false;
+    for (size_t i = 0; i < reqs.size(); ++i) {
+        if (reqs[i].first == "PUT") {
+            saw_put = true;
+            EXPECT_NE(reqs[i].second.find("/" + std::string(kBucket) + "/docs/falcon-up.bin"),
+                      std::string::npos)
+                << reqs[i].second;
+            EXPECT_EQ(bodies[i], payload) << "body size " << bodies[i].size();
+        }
+    }
+    EXPECT_TRUE(saw_put) << "upload must issue a real PUT";
+
+    // 重新列目录：上传的对象以 key/size 出现（读回校验的面一部分）
+    ListOptions options;
+    auto resources = browser.list_directory("docs", options);
+    ASSERT_EQ(resources.size(), size_t{1});
+    EXPECT_EQ(resources[0].name, "falcon-up.bin");
+    EXPECT_EQ(resources[0].path, "docs/falcon-up.bin");
+    EXPECT_EQ(resources[0].size, payload.size());
+
+    std::filesystem::remove(local, ec);
+}
+
+TEST_F(S3BrowserMockTest, UploadFileFailsWithoutHittingServer) {
+    server_ = std::make_unique<MockS3Server>(defaultReply);
+    ASSERT_TRUE(server_->start());
+
+    S3Browser browser;
+    ASSERT_TRUE(connectBrowser(browser));
+
+    // 本地文件缺失：失败且零网络请求
+    std::error_code ec;
+    const auto dir = std::filesystem::temp_directory_path(ec);
+    ASSERT_EQ(ec, std::error_code{}) << "temp directory unavailable";
+    EXPECT_FALSE(browser.upload_file(
+        (dir / "no-such.bin").string(), "docs/x.bin"));
+    for (const auto& [method, path] : server_->requests()) {
+        EXPECT_NE(method, "PUT") << path;
+    }
+
+    // 空目标 key（目录形 key）同样拒绝
+    const auto local = dir / "falcon-s3-up-ok.bin";
+    {
+        std::ofstream out(local, std::ios::binary);
+        ASSERT_TRUE(out.is_open());
+        out.write("x", 1);
+    }
+    EXPECT_FALSE(browser.upload_file(local.string(), "docs/"));
+    EXPECT_FALSE(browser.upload_file(local.string(), ""));
+    for (const auto& [method, path] : server_->requests()) {
+        EXPECT_NE(method, "PUT") << path;
+    }
+    std::filesystem::remove(local, ec);
+}
+
+TEST_F(S3BrowserMockTest, UploadFileFailsWhenServerRejects) {
+    server_ = std::make_unique<MockS3Server>(
+        [](const std::string& method, const std::string&) {
+            if (method == "PUT") {
+                return MockS3Server::Response{403, "<?xml version=\"1.0\"?>"
+                    "<Error><Code>AccessDenied</Code></Error>"};
+            }
+            return MockS3Server::Response{200, "{}"};
+        });
+    ASSERT_TRUE(server_->start());
+
+    std::error_code ec;
+    const auto dir = std::filesystem::temp_directory_path(ec);
+    ASSERT_EQ(ec, std::error_code{}) << "temp directory unavailable";
+    const auto local = dir / "falcon-s3-up-reject.bin";
+    {
+        std::ofstream out(local, std::ios::binary);
+        ASSERT_TRUE(out.is_open());
+        out.write("x", 1);
+    }
+
+    S3Browser browser;
+    ASSERT_TRUE(connectBrowser(browser));
+    EXPECT_FALSE(browser.upload_file(local.string(), "docs/falcon-up.bin"));
+    std::filesystem::remove(local, ec);
+}

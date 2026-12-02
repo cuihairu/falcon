@@ -184,6 +184,27 @@ public:
     virtual bool exists(const std::string& path) = 0;
 
     /**
+     * @brief 是否支持上传（UI 据此启用/置灰上传入口）
+     *
+     * 默认不支持；具备写入能力的浏览器（S3/WebDAV 等）覆盖为 true。
+     */
+    virtual bool supports_upload() const { return false; }
+
+    /**
+     * @brief 上传本地文件到远端路径（远端父目录需已存在）
+     *
+     * remote_path 语义随浏览器而定：对象存储为 bucket 内 key（与
+     * list_directory 返回的 path 一致），文件系统语义为完整远端路径。
+     * 默认不支持（返回 false，无任何网络副作用）。
+     */
+    virtual bool upload_file(const std::string& local_path,
+                             const std::string& remote_path) {
+        (void)local_path;
+        (void)remote_path;
+        return false;
+    }
+
+    /**
      * @brief 获取当前工作目录
      */
     virtual std::string get_current_directory() = 0;

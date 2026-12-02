@@ -467,12 +467,15 @@ TEST_F(StorageServiceTest, ListDirectoryMapsContentsAndFiltersHidden)
 
 TEST_F(StorageServiceTest, UploadWithoutRemoteWriteReportsUnsupported)
 {
+    // 无上传能力的浏览器走 OSS（endpoint 选项回环可达；S3 已在
+    // UI-CLOUD-002 接入写面，不再充当「不支持」样本）
     MockHttpServer server([](const std::string&, const std::string&) {
         return MockHttpServer::Response{200, "{}"};
     });
     ASSERT_TRUE(server.start());
     ASSERT_TRUE(service->connect_storage(
-        make_config("up", "s3", "testbucket", QString::fromStdString(server.base_url()))));
+        make_config("ossbox", "oss", "testbucket", QString::fromStdString(server.base_url()))));
+    EXPECT_FALSE(service->upload_supported("ossbox"));
 
     // todo UI-CLOUD-001：本地文件真实存在 + 已连接浏览器，未写远端必须明确
     // 报告失败/不支持（旧占位硬编码回报成功并刷新目录）。回调经 QueuedConnection。
@@ -487,7 +490,7 @@ TEST_F(StorageServiceTest, UploadWithoutRemoteWriteReportsUnsupported)
     bool invoked = false;
     bool success = true;
     QString message;
-    service->upload_file("up", src, "/remote/x.bin",
+    service->upload_file("ossbox", src, "/remote/x.bin",
                          [&](bool ok, const QString& msg) {
                              invoked = true;
                              success = ok;
@@ -499,7 +502,7 @@ TEST_F(StorageServiceTest, UploadWithoutRemoteWriteReportsUnsupported)
     EXPECT_EQ(message.toStdString(),
               "Upload is not supported by the current storage interface");
     EXPECT_TRUE(spin_until([&] { return error_count > 0; }));
-    EXPECT_EQ(last_error_name.toStdString(), "up");
+    EXPECT_EQ(last_error_name.toStdString(), "ossbox");
     EXPECT_EQ(last_error_message.toStdString(),
               "Upload is not supported by the current storage interface");
     // 未写远端 = 不发假刷新信号（旧占位成功路径会 emit directory_loaded）
@@ -508,6 +511,96 @@ TEST_F(StorageServiceTest, UploadWithoutRemoteWriteReportsUnsupported)
     for (const auto& [method, path] : server.requests()) {
         EXPECT_NE(method, "PUT") << path;
     }
+}
+
+TEST_F(StorageServiceTest, UploadUploadsFileThroughS3AndListsBack)
+{
+    // todo UI-CLOUD-002 验收面：服务层真实上传 → PUT 体逐字节等于本地
+    // 文件（含 NUL）→ 重新列目录读回该对象（size 一致）。回调经
+    // QueuedConnection，零 error 信号。
+    static const std::string payload = std::string("bin\0ary!", 8);
+    static const std::string kListBody =
+        R"({"Contents":[{"Key":"docs/falcon-up.bin","Size":)" +
+        std::to_string(payload.size()) +
+        R"(,"LastModified":"2026-12-03T00:00:00Z","ETag":"\"u1\""}]})";
+    MockHttpServer server([](const std::string& method, const std::string& path) {
+        if (method == "PUT") {
+            return MockHttpServer::Response{201, ""};
+        }
+        if (path.find("list-type=2") != std::string::npos) {
+            return MockHttpServer::Response{200, kListBody};
+        }
+        return MockHttpServer::Response{200, "{}"};
+    });
+    ASSERT_TRUE(server.start());
+    ASSERT_TRUE(service->connect_storage(
+        make_config("s3up", "s3", "testbucket", QString::fromStdString(server.base_url()))));
+    EXPECT_TRUE(service->upload_supported("s3up"));
+
+    QTemporaryDir src_dir;
+    const QString src = src_dir.filePath("falcon-up-src.bin");
+    {
+        QFile file(src);
+        ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+        ASSERT_EQ(file.write(payload.data(),
+                             static_cast<qint64>(payload.size())),
+                  static_cast<qint64>(payload.size()));
+    }
+
+    bool invoked = false;
+    bool success = false;
+    QString message = QStringLiteral("untouched");
+    service->upload_file("s3up", src, "docs/falcon-up.bin",
+                         [&](bool ok, const QString& msg) {
+                             invoked = true;
+                             success = ok;
+                             message = msg;
+                         });
+
+    EXPECT_TRUE(spin_until([&] { return invoked; }));
+    EXPECT_TRUE(success);
+    EXPECT_TRUE(message.isEmpty());
+
+    // PUT 体逐字节等于本地文件（CURLOPT_POSTFIELDSIZE 钉住 NUL 安全）
+    bool saw_put = false;
+    const auto reqs = server.requests();
+    const auto bodies = server.bodies();
+    ASSERT_EQ(reqs.size(), bodies.size());
+    for (size_t i = 0; i < reqs.size(); ++i) {
+        if (reqs[i].first == "PUT") {
+            saw_put = true;
+            EXPECT_NE(reqs[i].second.find("/testbucket/docs/falcon-up.bin"),
+                      std::string::npos)
+                << reqs[i].second;
+            EXPECT_EQ(bodies[i], payload) << "body size " << bodies[i].size();
+        }
+    }
+    EXPECT_TRUE(saw_put) << "服务层上传必须发出真实 PUT";
+
+    // 成功路径零 error 信号
+    EXPECT_EQ(error_count, 0);
+
+    // 重新列目录读回：上传对象以 name/path/size 出现
+    auto outcome = std::make_shared<ListOutcome>();
+    service->list_directory("s3up", "docs",
+                            [outcome](const QList<RemoteResourceInfo>& resources) {
+                                QMutexLocker lock(&outcome->mutex);
+                                outcome->invoked = true;
+                                outcome->resources = resources;
+                            });
+    ASSERT_TRUE(spin_until([&] {
+        QMutexLocker lock(&outcome->mutex);
+        return outcome->invoked;
+    })) << "列举回调必须被调用";
+    QList<RemoteResourceInfo> resources;
+    {
+        QMutexLocker lock(&outcome->mutex);
+        resources = outcome->resources;
+    }
+    ASSERT_EQ(resources.size(), 1);
+    EXPECT_EQ(resources[0].name.toStdString(), "falcon-up.bin");
+    EXPECT_EQ(resources[0].path.toStdString(), "docs/falcon-up.bin");
+    EXPECT_EQ(resources[0].size, static_cast<qint64>(payload.size()));
 }
 
 int main(int argc, char** argv)

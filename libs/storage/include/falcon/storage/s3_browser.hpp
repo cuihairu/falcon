@@ -70,6 +70,9 @@ public:
     bool rename(const std::string& old_path, const std::string& new_path) override;
     bool copy(const std::string& source_path, const std::string& dest_path) override;
     bool exists(const std::string& path) override;
+    bool supports_upload() const override;
+    bool upload_file(const std::string& local_path,
+                     const std::string& remote_path) override;
     std::string get_current_directory() override;
     bool change_directory(const std::string& path) override;
     std::string get_root_path() override;

@@ -588,13 +588,18 @@ void StorageService::request_download(const QString& config_name, const QString&
     emit download_requested(url, local_path);
 }
 
+bool StorageService::upload_supported(const QString& config_name) const
+{
+    const auto browser = p_impl_->get_browser(config_name);
+    return browser && browser->supports_upload();
+}
+
 void StorageService::upload_file(const QString& config_name, const QString& local_path,
                                  const QString& remote_path, UploadCallback callback) {
-    // UI-CLOUD-001：上传未被 IResourceBrowser 支持，远端路径暂不消费；
-    // 签名保留——真实上传落地时 remote_path 就是目标键名
-    (void)remote_path;
-    // 在后台线程执行上传
-    QtConcurrent::run([this, config_name, callback]() {
+    // 在后台线程执行上传（todo UI-CLOUD-002/003：S3/WebDAV 浏览器已接
+    // 写面——browser->upload_file 真实 PUT；未接能力的协议保持
+    // UI-CLOUD-001 的明确「不支持」回报，零网络副作用）
+    QtConcurrent::run([this, config_name, local_path, remote_path, callback]() {
         auto browser = p_impl_->get_browser(config_name);
         if (!browser) {
             if (callback) {
@@ -606,17 +611,35 @@ void StorageService::upload_file(const QString& config_name, const QString& loca
             return;
         }
 
-        // IResourceBrowser 当前没有上传接口（todo UI-CLOUD-001）：旧占位在未写
-        // 远端时硬编码回报成功并刷新目录，误导用户文件已上传。真实能力是
-        // 「不支持」——明确失败回报，读本地文件之前即短路，不发刷新信号。
-        const QString message = QObject::tr(
-            "Upload is not supported by the current storage interface");
+        if (!browser->supports_upload()) {
+            const QString message = QObject::tr(
+                "Upload is not supported by the current storage interface");
+            if (callback) {
+                QMetaObject::invokeMethod(this, [callback, message]() {
+                    callback(false, message);
+                }, Qt::QueuedConnection);
+            }
+            emit error(config_name, message);
+            return;
+        }
+
+        const bool ok = browser->upload_file(local_path.toStdString(),
+                                             remote_path.toStdString());
+        if (!ok) {
+            const QString message = QObject::tr("Upload failed");
+            if (callback) {
+                QMetaObject::invokeMethod(this, [callback, message]() {
+                    callback(false, message);
+                }, Qt::QueuedConnection);
+            }
+            emit error(config_name, message);
+            return;
+        }
         if (callback) {
-            QMetaObject::invokeMethod(this, [callback, message]() {
-                callback(false, message);
+            QMetaObject::invokeMethod(this, [callback]() {
+                callback(true, {});
             }, Qt::QueuedConnection);
         }
-        emit error(config_name, message);
     });
 }
 

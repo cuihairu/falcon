@@ -35,6 +35,7 @@
 #include <csignal>
 #include <atomic>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -148,6 +149,13 @@ public:
         return requests_;
     }
 
+    /// 各请求的请求体（与 requests() 一一对应；无体请求为空串）。
+    /// 上传内容回读断言用（UI-CLOUD-002：PUT body == 本地文件字节）。
+    std::vector<std::string> bodies() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return bodies_;
+    }
+
 private:
     void accept_loop() {
         while (running_.load()) {
@@ -161,7 +169,8 @@ private:
     }
 
     void handle_connection(int client) {
-        // 读到请求头结束（请求体不参与断言，交由收尾排空）
+        // 读到请求头结束（请求体随后按 Content-Length 继续收全——上传
+        // 内容断言需要完整 body；无体请求 Content-Length 0 立即通过）
         std::string request;
         char buf[4096];
         while (request.find("\r\n\r\n") == std::string::npos) {
@@ -176,10 +185,6 @@ private:
         const auto sp1 = line.find(' ');
         const auto sp2 = line.find(' ', sp1 + 1);
         if (sp1 == std::string::npos || sp2 == std::string::npos) return;
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            requests_.emplace_back(line.substr(0, sp1), line.substr(sp1 + 1, sp2 - sp1 - 1));
-        }
 
         // 请求头解析（键小写化、值去首尾空格）
         std::map<std::string, std::string> request_headers;
@@ -201,6 +206,36 @@ private:
                 }
                 line_start = line_end + 2;
             }
+        }
+
+        // 收全请求体（Content-Length 驱动；上限 1 MiB 防御异常大请求）。
+        // chunked 不支持（浏览器请求全部带 Content-Length）
+        std::string body;
+        {
+            const size_t header_end = request.find("\r\n\r\n") + 4;
+            body = request.substr(header_end);
+            long content_length = 0;
+            const auto cl = request_headers.find("content-length");
+            if (cl != request_headers.end()) {
+                content_length = std::strtol(cl->second.c_str(), nullptr, 10);
+            }
+            if (content_length < 0) content_length = 0;
+            if (content_length > 1024 * 1024) content_length = 1024 * 1024;
+            while (static_cast<long>(body.size()) < content_length) {
+                const int n = static_cast<int>(::recv(client, buf, sizeof(buf), 0));
+                if (n <= 0) break;
+                body.append(buf, static_cast<size_t>(n));
+            }
+            if (body.size() > static_cast<size_t>(content_length)) {
+                body.resize(static_cast<size_t>(content_length));
+            }
+        }
+
+        // 应答前登记（method/path/body 三者对齐；登记与读取同锁）
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            requests_.emplace_back(line.substr(0, sp1), line.substr(sp1 + 1, sp2 - sp1 - 1));
+            bodies_.push_back(std::move(body));
         }
 
         const Response resp =
@@ -256,6 +291,7 @@ private:
     std::thread accept_thread_;
     mutable std::mutex mutex_;
     std::vector<std::pair<std::string, std::string>> requests_;
+    std::vector<std::string> bodies_;
 };
 
 #endif  // FALCON_STORAGE_TESTS_MOCK_HTTP_SERVER_HPP

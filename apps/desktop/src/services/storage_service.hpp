@@ -97,6 +97,9 @@ public:
     using UploadCallback = std::function<void(bool success, const QString& message)>;
     void upload_file(const QString& config_name, const QString& local_path,
                      const QString& remote_path, UploadCallback callback);
+    /// 目标连接的浏览器是否具备上传能力（S3/WebDAV 等已接入写面的协议；
+    /// UI 据此预置灰/提示，未连接或能力缺失均 false）
+    bool upload_supported(const QString& config_name) const;
 
     // 配额信息
     QMap<QString, quint64> get_quota_info(const QString& config_name);

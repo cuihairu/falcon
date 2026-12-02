@@ -16,7 +16,11 @@
 #include <nlohmann/json.hpp>
 #include <cctype>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <sstream>
+#include <system_error>
 #include <algorithm>
 #include <chrono>
 #include <ctime>
@@ -275,9 +279,13 @@ public:
         // 设置请求体（handle 复用：空 body 请求传合法空串指针——置
         // nullptr 会让 curl 退回 read-callback 传输，GET 请求也被套上
         // Transfer-Encoding: chunked + Expect: 100-continue（线上抓包
-        // 实证），签名校验型服务端（RustFS/MinIO）直接 403 拒收）
+        // 实证），签名校验型服务端（RustFS/MinIO）直接 403 拒收）。
+        // 显式 POSTFIELDSIZE：无长度时 curl 按 strlen 取体长，含 NUL
+        // 的二进制上传会被截断（UI-CLOUD-002 对象上传）
         curl_easy_setopt(curl_, CURLOPT_POSTFIELDS,
                          body.empty() ? "" : body.c_str());
+        curl_easy_setopt(curl_, CURLOPT_POSTFIELDSIZE,
+                         static_cast<long>(body.size()));
 
         std::string response;
         curl_easy_setopt(curl_, CURLOPT_WRITEFUNCTION, WriteCallback);
@@ -811,6 +819,45 @@ bool S3Browser::copy(const std::string& source_path, const std::string& dest_pat
 bool S3Browser::exists(const std::string& path) {
     RemoteResource info = get_resource_info(path);
     return !info.name.empty();
+}
+
+bool S3Browser::supports_upload() const {
+    return true;
+}
+
+bool S3Browser::upload_file(const std::string& local_path,
+                            const std::string& remote_path) {
+    // 对象上传（todo UI-CLOUD-002）：PUT 整个本地文件到 bucket key
+    //（remote_path 语义与 list_directory 返回的 path 一致）。浏览器
+    // 面向小文件（配置/文档），整读进内存复用既有 perform_s3_request
+    //（SigV4 签名含 body sha256，凭据与匿名路径都与既有请求同源）
+    if (remote_path.empty() || remote_path.back() == '/') {
+        FALCON_LOG_ERROR("S3 upload: invalid object key");
+        return false;
+    }
+
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(std::filesystem::path(local_path), ec)) {
+        FALCON_LOG_ERROR("S3 upload: local file missing: {}", local_path);
+        return false;
+    }
+
+    std::ifstream in(local_path, std::ios::binary);
+    if (!in) {
+        FALCON_LOG_ERROR("S3 upload: cannot open local file: {}", local_path);
+        return false;
+    }
+    std::string content((std::istreambuf_iterator<char>(in)),
+                        std::istreambuf_iterator<char>());
+
+    const std::string url =
+        p_impl_->build_s3_url(p_impl_->s3_url_.bucket, remote_path);
+    bool ok = false;
+    (void)p_impl_->perform_s3_request("PUT", url, {}, content, nullptr, &ok);
+    if (!ok) {
+        FALCON_LOG_ERROR("S3 upload failed: {}", remote_path);
+    }
+    return ok;
 }
 
 std::string S3Browser::get_current_directory() {
