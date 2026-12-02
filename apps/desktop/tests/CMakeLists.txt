@@ -387,6 +387,8 @@ gtest_discover_tests(falcon_desktop_cloud_page_tests
 add_executable(falcon_desktop_device_tests
     device_pages_test.cpp
     ../src/pages/device_pages.cpp
+    ../src/dialogs/flow_dialogs.cpp
+    ../src/utils/qr_code.cpp
     ../src/widgets/proto_widgets.cpp
     ../src/widgets/proto_page.cpp
     ../src/services/local_store.cpp
@@ -405,6 +407,7 @@ target_link_libraries(falcon_desktop_device_tests
         Qt6::Svg
         Falcon::storage
         Falcon::core
+        falcon_daemon_rpc_client
         GTest::gtest
         Threads::Threads
 )

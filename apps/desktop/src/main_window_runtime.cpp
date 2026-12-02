@@ -29,6 +29,8 @@
 #include "services/update_checker.hpp"
 #include "utils/icon_utils.hpp"
 
+#include <rpc/json_rpc_client.hpp>  // Falcon Daemon 节点下发（todo NAS-009）
+
 #include <QHBoxLayout>
 #include <QWidget>
 #include <QApplication>
@@ -47,6 +49,11 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QEventLoop>
+#include <QTimer>
+#include <QFutureWatcher>
+#include <QtConcurrent/QtConcurrentRun>
+#include <optional>
 
 namespace falcon::desktop {
 
@@ -419,6 +426,91 @@ void MainWindow::setup_ipc_server()
         return build_ipc_stats_json(latest_stats_);
     });
     ipc_server_->start(kIpcPort);
+}
+
+// ============================================================
+// Falcon Daemon 节点下发任务（todo NAS-009）
+// ============================================================
+void MainWindow::open_dispatch_task_dialog(const NasNode& node)
+{
+    proto::DispatchTaskDialog dialog(node.name, this);
+    connect(&dialog, &proto::DispatchTaskDialog::dispatch_requested, this,
+            [&dialog, &node, this](const QString& url, const QString& directory) {
+                dialog.accept();
+                run_node_dispatch(node, url, directory);
+            });
+    dialog.exec();
+}
+
+void MainWindow::run_node_dispatch(const NasNode& node, const QString& url,
+                                   const QString& directory)
+{
+    namespace rpc = falcon::daemon::rpc;
+
+    if (node.endpoint.isEmpty()) {
+        QMessageBox::warning(this, tr("下发任务"),
+                             tr("节点 %1 缺少 RPC Endpoint。").arg(node.name));
+        return;
+    }
+
+    rpc::JsonRpcClientConfig config;
+    config.url = node.endpoint.toStdString();
+    // 节点的 Secret Key 字段复用为 RPC token（添加节点对话框约定）
+    config.secret = node.secret_key.toStdString();
+    config.timeout_seconds = 30;
+
+    // 同步 RPC 放 worker 线程（curl 阻塞最长 30s），GUI 线程只等结果
+    using DispatchResult = std::pair<std::optional<std::string>, rpc::JsonRpcError>;
+    auto* watcher = new QFutureWatcher<DispatchResult>(this);
+    auto* loop = new QEventLoop(this);
+    bool timed_out = false;
+    connect(watcher, &QFutureWatcher<DispatchResult>::finished, loop, &QEventLoop::quit);
+    // 局部定时器（非 singleShot(this)）：函数返回即销毁，无悬挂引用；
+    // 超时置位 + 退出循环，worker 侧 curl 仍有自身 30s 超时兜底
+    QTimer wait_timer;
+    wait_timer.setSingleShot(true);
+    connect(&wait_timer, &QTimer::timeout, loop, [&timed_out, loop]() {
+        timed_out = true;
+        loop->quit();
+    });
+
+    const std::string url_utf8 = url.toStdString();
+    const std::string dir_utf8 = directory.toStdString();
+    watcher->setFuture(QtConcurrent::run([config, url_utf8, dir_utf8]() {
+        rpc::JsonRpcClient client(config);
+        rpc::JsonRpcError err;
+        auto gid = client.add_uri(
+            {url_utf8}, nlohmann::json{{"dir", dir_utf8}}, &err);
+        return std::make_pair(gid, err);
+    }));
+    wait_timer.start(30000);
+    loop->exec();
+
+    if (timed_out) {
+        // worker 可能仍在途（等 curl 自身超时收尾）：finished 时自清理，
+        // 不在此处 result()（未 finished 的 result() 会阻塞 GUI）
+        connect(watcher, &QFutureWatcher<DispatchResult>::finished,
+                watcher, &QObject::deleteLater);
+        loop->deleteLater();
+        QMessageBox::warning(this, tr("下发任务"),
+                             tr("节点 %1 无响应（30s 超时），任务未确认下发。")
+                                 .arg(node.name));
+        return;
+    }
+    const DispatchResult result = watcher->result();
+    watcher->deleteLater();
+    loop->deleteLater();
+    if (result.first) {
+        QMessageBox::information(
+            this, tr("下发任务"),
+            tr("已提交到 %1（任务 ID %2）。节点将独立执行，桌面端退出不影响下载。")
+                .arg(node.name, QString::fromStdString(*result.first)));
+    } else {
+        QMessageBox::warning(
+            this, tr("下发任务"),
+            tr("下发到 %1 失败：%2")
+                .arg(node.name, QString::fromStdString(result.second.message)));
+    }
 }
 
 void MainWindow::setup_system_tray()

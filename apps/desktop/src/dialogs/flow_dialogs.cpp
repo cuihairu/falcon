@@ -368,7 +368,7 @@ AddNodeDialog::AddNodeDialog(QWidget* parent)
     auto* presets_layout = qobject_cast<QVBoxLayout*>(presets->layout());
     auto* preset_row = new QHBoxLayout();
     preset_row->setSpacing(6);
-    for (const QString& text : QStringList() << tr("自定义") << tr("飞牛 NAS") << tr("OpenWrt") << tr("S3 兼容")) {
+    for (const QString& text : QStringList() << tr("自定义") << tr("飞牛 NAS") << tr("OpenWrt") << tr("S3 兼容") << tr("Falcon Daemon")) {
         auto* button = new QPushButton(text, presets);
         connect(button, &QPushButton::clicked, this, [this, text]() { apply_preset(text); });
         preset_row->addWidget(button);
@@ -389,7 +389,7 @@ AddNodeDialog::AddNodeDialog(QWidget* parent)
         form->addWidget(edit, row, 1);
     };
     add_field(0, tr("名称"), name_edit_, tr("例：书房 NAS"));
-    add_field(1, tr("协议"), protocol_edit_, tr("WebDAV / SMB / SFTP / S3"));
+    add_field(1, tr("协议"), protocol_edit_, tr("WebDAV / SMB / SFTP / S3 / FalconDaemon"));
     add_field(2, tr("Endpoint"), endpoint_edit_, tr("https://192.168.1.20:5006"));
     add_field(3, tr("Access Key"), access_key_edit_, tr("用户名 / AK"));
     add_field(4, tr("Secret Key"), secret_key_edit_, tr("密码 / SK"));
@@ -421,6 +421,12 @@ void AddNodeDialog::apply_preset(const QString& preset)
         protocol_edit_->setText(QStringLiteral("S3"));
         endpoint_edit_->setText(QStringLiteral("https://s3.example.com"));
         name_edit_->setText(QStringLiteral("S3 节点"));
+    } else if (preset == tr("Falcon Daemon")) {
+        // 协议 FalconDaemon：endpoint 为 RPC 地址（NAS 镜像默认 6800/jsonrpc），
+        // Secret Key 填 RPC token（rpc.secret），其余字段不适用留空
+        protocol_edit_->setText(QStringLiteral("FalconDaemon"));
+        endpoint_edit_->setText(QStringLiteral("http://192.168.1.20:6800/jsonrpc"));
+        name_edit_->setText(QStringLiteral("Falcon Daemon 节点"));
     }
 }
 
@@ -454,6 +460,71 @@ void AddNodeDialog::emit_save()
         return;
     }
     emit save_requested(d);
+    accept();
+}
+
+// ============================================================
+// 向 Falcon Daemon 节点下发任务
+// ============================================================
+DispatchTaskDialog::DispatchTaskDialog(const QString& node_name,
+                                       QWidget* parent)
+    : QDialog(parent)
+{
+    setWindowTitle(tr("向 %1 下发任务").arg(node_name));
+    resize(520, 300);
+
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(22, 20, 22, 20);
+    layout->setSpacing(12);
+
+    auto* title = new QLabel(tr("向 %1 下发任务").arg(node_name), this);
+    title->setObjectName("heroTitle");
+    layout->addWidget(title);
+    auto* sub = new QLabel(tr("任务由节点侧 Falcon Daemon 执行并落盘到该节点的保存目录，"
+                              "桌面端退出不影响下载。"), this);
+    sub->setObjectName("heroDescription");
+    sub->setWordWrap(true);
+    layout->addWidget(sub);
+
+    auto* params = section_card(tr("任务参数"), this);
+    auto* params_layout = qobject_cast<QVBoxLayout*>(params->layout());
+    auto* form = new QGridLayout();
+    form->setSpacing(8);
+    form->addWidget(group_label(tr("下载 URL"), params), 0, 0);
+    url_edit_ = new QLineEdit(params);
+    url_edit_->setPlaceholderText(tr("https://example.com/file.zip"));
+    form->addWidget(url_edit_, 0, 1);
+    form->addWidget(group_label(tr("保存目录"), params), 1, 0);
+    directory_edit_ = new QLineEdit(params);
+    // NAS 镜像默认下载卷（compose 部署约定，todo NAS-003）
+    directory_edit_->setText(QStringLiteral("/downloads"));
+    form->addWidget(directory_edit_, 1, 1);
+    params_layout->addLayout(form);
+    layout->addWidget(params);
+
+    auto* dispatch = new QPushButton(tr("下发"), this);
+    dispatch->setObjectName("primaryButton");
+    connect(dispatch, &QPushButton::clicked, this, &DispatchTaskDialog::emit_dispatch);
+    auto* cancel = new QPushButton(tr("取消"), this);
+    connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+    layout->addWidget(dialog_footer(this, QList<QPushButton*>() << cancel << dispatch));
+
+    url_edit_->setFocus();
+}
+
+void DispatchTaskDialog::emit_dispatch()
+{
+    const QString url = url_edit_->text().trimmed();
+    const QString dir = directory_edit_->text().trimmed();
+    if (url.isEmpty()) {
+        QMessageBox::warning(this, tr("下发任务"), tr("下载 URL 不能为空。"));
+        return;
+    }
+    if (dir.isEmpty()) {
+        QMessageBox::warning(this, tr("下发任务"), tr("保存目录不能为空。"));
+        return;
+    }
+    emit dispatch_requested(url, dir);
     accept();
 }
 

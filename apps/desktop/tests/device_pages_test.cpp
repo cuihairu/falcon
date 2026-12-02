@@ -12,6 +12,7 @@
  */
 
 #include "pages/device_pages.hpp"
+#include "dialogs/flow_dialogs.hpp"
 #include "services/local_store.hpp"
 #include "services/storage_service.hpp"
 
@@ -113,6 +114,87 @@ TEST_F(NasNodesBrowseTest, BrowseButtonDisabledForUnsupportedProtocol)
     ASSERT_NE(browse, nullptr);
     // 工厂尚无 SMB 浏览器：置灰 + tooltip 说明，点击不发信号
     EXPECT_FALSE(browse->isEnabled());
+}
+
+TEST_F(NasNodesBrowseTest, DaemonNodeGetsDispatchButtonButNoBrowse)
+{
+    // todo NAS-009：FalconDaemon 协议节点卡出现「下发任务」；存储浏览/
+    // 连接测试按钮照常置灰（无对应浏览器）
+    ASSERT_TRUE(LocalStore::instance().add_nas_node(
+        make_node("dmon", "FalconDaemon", QString())));
+    page_->refresh();
+
+    auto* dispatch = find_button(*page_, QStringLiteral("下发任务"));
+    ASSERT_NE(dispatch, nullptr);
+    EXPECT_TRUE(dispatch->isEnabled());
+
+    QVector<NasNode> received;
+    QObject::connect(page_.get(),
+                     &falcon::desktop::proto::NasNodesPage::dispatch_task_requested,
+                     page_.get(),
+                     [&received](const NasNode& node) { received.append(node); });
+    dispatch->click();
+
+    ASSERT_EQ(received.size(), 1);
+    EXPECT_EQ(received.first().id, QStringLiteral("dmon"));
+    EXPECT_EQ(received.first().protocol, QStringLiteral("FalconDaemon"));
+
+    // 存储动作按钮在 daemon 节点上不启用（无存储浏览器）
+    auto* browse = find_button(*page_, QStringLiteral("打开目录"));
+    ASSERT_NE(browse, nullptr);
+    EXPECT_FALSE(browse->isEnabled());
+}
+
+TEST_F(NasNodesBrowseTest, StorageNodeHasNoDispatchButton)
+{
+    ASSERT_TRUE(LocalStore::instance().add_nas_node(make_node("dav2", "WebDAV")));
+    page_->refresh();
+    EXPECT_EQ(find_button(*page_, QStringLiteral("下发任务")), nullptr);
+}
+
+TEST(DispatchTaskDialogTest, DispatchEmitsUrlAndDirectory)
+{
+    proto::DispatchTaskDialog dialog(QStringLiteral("书房 NAS"));
+    QString url;
+    QString directory;
+    int emits = 0;
+    QObject::connect(&dialog, &proto::DispatchTaskDialog::dispatch_requested,
+                     &dialog, [&](const QString& u, const QString& d) {
+                         ++emits;
+                         url = u;
+                         directory = d;
+                     });
+
+    // URL 字段按占位文本定位，保存目录字段按默认值（NAS 镜像下载卷约定）
+    QLineEdit* url_edit = nullptr;
+    QLineEdit* dir_edit = nullptr;
+    for (auto* edit : dialog.findChildren<QLineEdit*>()) {
+        if (edit->placeholderText() == QStringLiteral("https://example.com/file.zip")) {
+            url_edit = edit;
+        } else if (edit->text() == QStringLiteral("/downloads")) {
+            dir_edit = edit;
+        }
+    }
+    ASSERT_NE(url_edit, nullptr);
+    ASSERT_NE(dir_edit, nullptr);
+    EXPECT_EQ(dir_edit->text(), QStringLiteral("/downloads"));
+
+    QPushButton* dispatch = nullptr;
+    for (auto* button : dialog.findChildren<QPushButton*>()) {
+        if (button->text() == QStringLiteral("下发")) {
+            dispatch = button;
+        }
+    }
+    ASSERT_NE(dispatch, nullptr);
+
+    url_edit->setText(QStringLiteral("https://example.com/a.zip"));
+    dispatch->click();
+
+    EXPECT_EQ(emits, 1);
+    EXPECT_EQ(url, QStringLiteral("https://example.com/a.zip"));
+    EXPECT_EQ(directory, QStringLiteral("/downloads"));
+    // 确认后对话框收尾（accept）
+    EXPECT_EQ(dialog.result(), static_cast<int>(QDialog::Accepted));
 }
 
 } // namespace falcon::desktop

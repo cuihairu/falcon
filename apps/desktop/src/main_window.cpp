@@ -900,6 +900,11 @@ void MainWindow::create_pages()
                 content_stack_->setCurrentIndex(PAGE_CLOUD);
                 cloud_page_->open_storage_config(config);
             });
+    // 向 Falcon Daemon 节点下发任务（NAS-009）：弹对话框收 URL/目录
+    connect(nas_nodes_page, &proto::NasNodesPage::dispatch_task_requested,
+            this, [this](const NasNode& node) {
+                open_dispatch_task_dialog(node);
+            });
 
     auto* airdrop_page = new proto::AirdropPage(this);
     content_stack_->addWidget(airdrop_page);

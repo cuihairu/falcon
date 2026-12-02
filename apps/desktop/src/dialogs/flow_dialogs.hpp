@@ -126,6 +126,27 @@ private:
     NodeDraft draft() const;
 };
 
+/** 向 Falcon Daemon 节点下发任务（todo NAS-009）：URL + 保存目录，
+ *  确认后由节点侧 daemon 执行（桌面退出不中断） */
+class DispatchTaskDialog : public QDialog
+{
+    Q_OBJECT
+public:
+    /// node_name 仅用于标题展示（例：「向书房 NAS 下发任务」）
+    explicit DispatchTaskDialog(const QString& node_name,
+                                QWidget* parent = nullptr);
+
+signals:
+    void dispatch_requested(const QString& url, const QString& directory);
+
+private slots:
+    void emit_dispatch();
+
+private:
+    QLineEdit* url_edit_ = nullptr;
+    QLineEdit* directory_edit_ = nullptr;
+};
+
 /** 登录（本地会话）：手机号 + 本地验证码闭环 */
 class LoginDialog : public QDialog
 {

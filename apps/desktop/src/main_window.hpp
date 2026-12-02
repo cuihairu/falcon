@@ -23,6 +23,7 @@ namespace falcon::desktop {
 
 // 前向声明
 enum class DownloadViewMode : int;
+struct NasNode;
 
 class SideBar;
 class TopBar;
@@ -148,6 +149,13 @@ private:
     void open_show_code_dialog();
     void open_pair_code_dialog();
     void open_add_node_dialog();
+    /// 向 Falcon Daemon 节点下发任务（todo NAS-009）：弹 DispatchTaskDialog
+    /// 收 URL/保存目录，经 aria2 兼容 JSON-RPC 提交节点执行
+    void open_dispatch_task_dialog(const NasNode& node);
+    /// 执行下发（open_dispatch_task_dialog 确认后调用）：节点 RPC addUri，
+    /// 结果弹窗回显（gid / 错误）
+    void run_node_dispatch(const NasNode& node, const QString& url,
+                           const QString& directory);
     void open_login_dialog();
     void open_edit_profile_dialog();
     bool add_download_task(const QString& url, bool start_immediately);

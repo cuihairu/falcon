@@ -245,8 +245,9 @@ void NasNodesPage::build_content()
     auto* content = content_layout();
     content->addWidget(notice(
         tr("接入优先级：WebDAV ＞ SMB ＞ SFTP/FTPS ＞ 厂商 API。节点配置保存在本机，"
-           "WebDAV/S3 节点可执行真实连接测试（成功、认证失败、超时分别提示），"
-           "并经「打开目录」进入云盘浏览远端内容。"),
+           "WebDAV/S3 节点可执行真实连接测试（成功、认证失败、超时分别提示）"
+           "并经「打开目录」进入云盘浏览远端内容；FalconDaemon 协议节点可"
+           "「下发任务」由节点侧 daemon 执行。"),
         this, true));
 
     auto* nodes_card = section_card(QString(), this);
@@ -305,6 +306,18 @@ void NasNodesPage::build_content()
                                    ? tr("跳转云盘页浏览该节点远端目录")
                                    : tr("该协议暂不支持目录浏览（当前支持 WebDAV/S3）"));
             actions->addWidget(browse);
+            if (node.protocol.compare(QLatin1String("FalconDaemon"),
+                                      Qt::CaseInsensitive) == 0) {
+                // Falcon Daemon 节点：下发任务由节点侧 daemon 执行
+                auto* dispatch = new QPushButton(tr("下发任务"), host);
+                dispatch->setObjectName("toolButton");
+                dispatch->setProperty(kIdProperty, node.id);
+                connect(dispatch, &QPushButton::clicked,
+                        this, &NasNodesPage::on_dispatch_node);
+                dispatch->setToolTip(tr("向该节点下发下载任务（URL + 保存目录），"
+                                        "由节点侧 daemon 执行，桌面退出不中断"));
+                actions->addWidget(dispatch);
+            }
             auto* test = new QPushButton(tr("测试连接"), host);
             test->setObjectName("toolButton");
             test->setProperty(kIdProperty, node.id);
@@ -392,6 +405,22 @@ void NasNodesPage::on_browse_node()
         if (entry.id == id) {
             // 主窗口切云盘页直连并浏览该节点远端目录（NAS-008）
             emit browse_node_requested(nas_node_to_config(entry));
+            return;
+        }
+    }
+}
+
+void NasNodesPage::on_dispatch_node()
+{
+    auto* button = qobject_cast<QPushButton*>(sender());
+    if (button == nullptr) {
+        return;
+    }
+    const QString id = button->property(kIdProperty).toString();
+    for (const NasNode& entry : LocalStore::instance().nas_nodes()) {
+        if (entry.id == id) {
+            // 主窗口弹下发对话框并经 RPC 提交该节点 daemon（NAS-009）
+            emit dispatch_task_requested(entry);
             return;
         }
     }

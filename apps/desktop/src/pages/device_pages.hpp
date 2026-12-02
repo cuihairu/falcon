@@ -13,6 +13,7 @@
 
 #include "widgets/proto_page.hpp"
 #include "services/storage_service.hpp"
+#include "services/local_store.hpp"
 
 #include <QMap>
 #include <QStringList>
@@ -61,11 +62,15 @@ signals:
     /// 打开节点远端目录（todo NAS-008）：携带节点换算的云存储配置，
     /// 主窗口切云盘页直连并浏览
     void browse_node_requested(const falcon::desktop::CloudStorageConfig& config);
+    /// 向 Falcon Daemon 节点下发任务（todo NAS-009）：主窗口弹
+    /// DispatchTaskDialog 收 URL/保存目录后经 RPC 提交节点执行
+    void dispatch_task_requested(const falcon::desktop::NasNode& node);
 
 private slots:
     void on_add_node_clicked();
     void on_remove_node();
     void on_browse_node();
+    void on_dispatch_node();
     void on_test_node_connection();
     void on_connection_tested(const QString& config_name, const QString& status,
                               const QString& message);
