@@ -1,8 +1,15 @@
 #include "rpc/json_rpc_server.hpp"
+#include "rpc/browse_service.hpp"  // Web 端目录浏览（todo NAS-011）
 
 #include <csignal>
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
+
+#include <fcntl.h>
+#include <poll.h>
+
+#include <filesystem>
+#include <fstream>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -376,4 +383,394 @@ TEST(JsonRpcServerWebConsoleTest, TrailingSlashServedAndUnknownGetStill404) {
         // 非 POST 请求在 POST-only 检查处 405（既有行为，先于路径判定）
         EXPECT_NE(resp->find("HTTP/1.1 405"), std::string::npos);
     }
+}
+
+// ==== Web 端目录浏览（todo NAS-011）========================================
+
+namespace {
+
+/// 每个 browse 测试独立临时根（gtest_discover_tests 一用例一进程，目录名
+/// 带 pid 防并发兄弟进程踩踏——KB lessons/parallel-case-tests-need-unique-
+/// fixture-paths 同族纪律）
+struct BrowseTempRoot {
+    std::filesystem::path root;
+
+    explicit BrowseTempRoot(const std::string& tag) {
+        root = std::filesystem::temp_directory_path()
+               / ("falcon-browse-" + tag + "-" + std::to_string(getpid()));
+        std::filesystem::remove_all(root);  // 上轮残留清理
+        std::filesystem::create_directories(root / "reports");
+        {
+            std::ofstream f(root / "hello.txt");
+            f << "falcon-browse-fixture";
+        }
+        {
+            std::ofstream f(root / "reports" / "q4.csv");
+            f << "month,bytes\n";
+        }
+    }
+    ~BrowseTempRoot() { std::filesystem::remove_all(root); }
+};
+
+/// 最小 WebDAV mock：任何 PROPFIND 都回同一 207 multistatus（根自身 +
+/// davdir 目录 + davfile.txt 文件）。WebDavBrowser 的 Depth:0 连接探测
+/// 与 Depth:1 列表同形应答，两阶段都满足。读完 Content-Length 全量请求
+/// 再应答（防响应早于请求收完触发 RST）。
+class DavMockServer {
+public:
+    bool start() {
+        fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (fd_ < 0) return false;
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = 0;
+        if (::bind(fd_, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+            return false;
+        }
+        if (::listen(fd_, 8) != 0) return false;
+        // 非阻塞监听 + poll 轮询：stop() 关 fd 不会唤醒阻塞中的 accept
+        //（Linux 语义），轮询才保证 join 能收尾
+        const int flags = ::fcntl(fd_, F_GETFL, 0);
+        if (flags < 0
+            || ::fcntl(fd_, F_SETFL, flags | O_NONBLOCK) != 0) {
+            return false;
+        }
+        socklen_t len = sizeof(addr);
+        if (::getsockname(fd_, reinterpret_cast<sockaddr*>(&addr), &len) != 0) {
+            return false;
+        }
+        port_ = ntohs(addr.sin_port);
+        thread_ = std::thread([this] { serve_loop(); });
+        return true;
+    }
+
+    uint16_t port() const { return port_; }
+
+    void stop() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stop_ = true;
+        }
+        socket_close(fd_);
+        if (thread_.joinable()) thread_.join();
+    }
+
+    ~DavMockServer() { stop(); }
+
+private:
+    static std::string response_body() {
+        static const std::string xml =
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+            "<d:multistatus xmlns:d=\"DAV:\">"
+            "<d:response><d:href>/</d:href><d:propstat><d:prop>"
+            "<d:resourcetype><d:collection/></d:resourcetype>"
+            "</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>"
+            "</d:response>"
+            "<d:response><d:href>/davdir/</d:href>"
+            "<d:propstat><d:prop>"
+            "<d:resourcetype><d:collection/></d:resourcetype>"
+            "</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>"
+            "</d:response>"
+            "<d:response><d:href>/davfile.txt</d:href>"
+            "<d:propstat><d:prop><d:resourcetype/>"
+            "<d:getcontentlength>2048</d:getcontentlength></d:prop>"
+            "<d:status>HTTP/1.1 200 OK</d:status></d:propstat>"
+            "</d:response></d:multistatus>";
+        return "HTTP/1.1 207 Multi-Status\r\n"
+               "Content-Type: application/xml\r\n"
+               "Content-Length: " + std::to_string(xml.size()) + "\r\n"
+               "Connection: close\r\n\r\n" + xml;
+    }
+
+    void serve_one(int client) {
+        // 读完头部取 Content-Length，再把 body 读完（PROPFIND 带 XML 体）
+        std::string data;
+        char buf[4096];
+        while (data.find("\r\n\r\n") == std::string::npos) {
+            const recv_send_size_t n = ::recv(client, buf, sizeof(buf), 0);
+            if (n <= 0) {
+                socket_close(client);
+                return;
+            }
+            data.append(buf, buf + n);
+        }
+        std::size_t content_length = 0;
+        const auto head_end = data.find("\r\n\r\n");
+        const std::string lower =
+            data.substr(0, head_end + 4);
+        std::size_t pos = 0;
+        while ((pos = lower.find("Content-Length:", pos))
+               != std::string::npos) {
+            content_length = static_cast<std::size_t>(
+                std::atoi(lower.c_str() + pos + 15));
+            break;
+        }
+        while (data.size() < head_end + 4 + content_length) {
+            const recv_send_size_t n = ::recv(client, buf, sizeof(buf), 0);
+            if (n <= 0) break;
+            data.append(buf, buf + n);
+        }
+        const std::string resp = response_body();
+        std::size_t off = 0;
+        while (off < resp.size()) {
+            const recv_send_size_t n =
+                ::send(client, resp.data() + off,
+                       static_cast<recv_send_size_t>(resp.size() - off), 0);
+            if (n <= 0) break;
+            off += static_cast<std::size_t>(n);
+        }
+        socket_close(client);
+    }
+
+    void serve_loop() {
+        while (true) {
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (stop_) return;
+            }
+            pollfd p{};
+            p.fd = fd_;
+            p.events = POLLIN;
+            const int ready = ::poll(&p, 1, 200);
+            if (ready <= 0) continue;
+            const int client = ::accept(fd_, nullptr, nullptr);
+            if (client < 0) {
+                if (stop_) return;
+                continue;
+            }
+            serve_one(client);
+        }
+    }
+
+    int fd_ = -1;
+    uint16_t port_ = 0;
+    std::thread thread_;
+    std::mutex mutex_;
+    bool stop_ = false;
+};
+
+} // namespace
+
+TEST(JsonRpcServerBrowseTest, ListDirListsAndNavigatesWithinRoot) {
+    BrowseTempRoot root("listdir");
+    falcon::DownloadEngine engine;
+    falcon::daemon::rpc::JsonRpcServerConfig cfg;
+    cfg.listen_port = 0;
+    cfg.secret = "t";  // token:t 才会被剥离（空口令下不剥，会落到业务参数）
+    falcon::daemon::rpc::JsonRpcServer server(&engine, cfg);
+    falcon::daemon::rpc::BrowseService service(root.root.generic_string());
+    server.set_browse_service(&service);
+    ASSERT_TRUE(server.start());
+
+    json req = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "falcon.listDir"},
+                {"params", json::array({"token:t", "/"})}};
+    json resp = jsonrpc_call("127.0.0.1", server.port(), req);
+    ASSERT_TRUE(resp.contains("result"));
+    EXPECT_EQ(resp["result"]["path"], "/");
+    const json& entries = resp["result"]["entries"];
+    ASSERT_EQ(entries.size(), 2u);
+    // 目录在前按名排序
+    EXPECT_EQ(entries[0]["name"], "reports");
+    EXPECT_EQ(entries[0]["type"], "dir");
+    EXPECT_EQ(entries[1]["name"], "hello.txt");
+    EXPECT_EQ(entries[1]["type"], "file");
+
+    // 子目录下钻
+    json sub = {{"jsonrpc", "2.0"}, {"id", 2}, {"method", "falcon.listDir"},
+                {"params", json::array({"token:t", "/reports"})}};
+    json sub_resp = jsonrpc_call("127.0.0.1", server.port(), sub);
+    ASSERT_TRUE(sub_resp.contains("result"));
+    EXPECT_EQ(sub_resp["result"]["entries"].size(), 1u);
+    EXPECT_EQ(sub_resp["result"]["entries"][0]["name"], "q4.csv");
+}
+
+TEST(JsonRpcServerBrowseTest, ListDirRejectsEscapesAndMissingDirs) {
+    BrowseTempRoot root("escape");
+    falcon::DownloadEngine engine;
+    falcon::daemon::rpc::JsonRpcServerConfig cfg;
+    cfg.listen_port = 0;
+    cfg.secret = "t";  // token:t 才会被剥离（空口令下不剥，会落到业务参数）
+    falcon::daemon::rpc::JsonRpcServer server(&engine, cfg);
+    falcon::daemon::rpc::BrowseService service(root.root.generic_string());
+    server.set_browse_service(&service);
+    ASSERT_TRUE(server.start());
+
+    // 词法越界（.. 穿透根）
+    json esc = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "falcon.listDir"},
+                {"params", json::array({"token:t", "/../../etc"})}};
+    json esc_resp = jsonrpc_call("127.0.0.1", server.port(), esc);
+    ASSERT_TRUE(esc_resp.contains("error"));
+    EXPECT_EQ(esc_resp["error"]["code"], -32000);
+
+    // 不存在的目录
+    json missing = {{"jsonrpc", "2.0"}, {"id", 2}, {"method", "falcon.listDir"},
+                    {"params", json::array({"token:t", "/no-such-dir"})}};
+    json missing_resp = jsonrpc_call("127.0.0.1", server.port(), missing);
+    ASSERT_TRUE(missing_resp.contains("error"));
+    EXPECT_EQ(missing_resp["error"]["code"], -32000);
+
+    // 形状不对的参数（token 之后的业务参数缺失 → 分发层 -32602；
+    // params 完全为空在 token 闸门就被 -32001 拦下，到不了这里）
+    json bad = {{"jsonrpc", "2.0"}, {"id", 3}, {"method", "falcon.listDir"},
+                {"params", json::array({"token:t"})}};
+    EXPECT_EQ(jsonrpc_call("127.0.0.1", server.port(), bad)["error"]["code"],
+              -32602);
+}
+
+TEST(JsonRpcServerBrowseTest, DisabledRootAndUnsetServiceReportCleanly) {
+    falcon::DownloadEngine engine;
+    falcon::daemon::rpc::JsonRpcServerConfig cfg;
+    cfg.listen_port = 0;
+    falcon::daemon::rpc::JsonRpcServer server(&engine, cfg);
+    ASSERT_TRUE(server.start());
+
+    // 服务未注入（旧构建 / 未接 main）→ -32603，与 trash 族同语义
+    json req = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "falcon.listDir"},
+                {"params", json::array({"token:t", "/"})}};
+    EXPECT_EQ(jsonrpc_call("127.0.0.1", server.port(), req)["error"]["code"],
+              -32603);
+}
+
+TEST(JsonRpcServerBrowseTest, DisabledRootErrorsWhenInjected) {
+    BrowseTempRoot root("disabled");
+    falcon::DownloadEngine engine;
+    falcon::daemon::rpc::JsonRpcServerConfig cfg;
+    cfg.listen_port = 0;
+    cfg.secret = "t";
+    falcon::daemon::rpc::JsonRpcServer server(&engine, cfg);
+    falcon::daemon::rpc::BrowseService service("");  // 空 = 浏览禁用
+    server.set_browse_service(&service);
+    ASSERT_TRUE(server.start());
+
+    json req = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "falcon.listDir"},
+                {"params", json::array({"token:t", "/"})}};
+    json resp = jsonrpc_call("127.0.0.1", server.port(), req);
+    ASSERT_TRUE(resp.contains("error"));
+    EXPECT_EQ(resp["error"]["code"], -32000);
+    EXPECT_NE(resp["error"]["message"].get<std::string>().find("disabled"),
+              std::string::npos);
+}
+
+TEST(JsonRpcServerBrowseTest, ListStoragesOmitsCredentials) {
+    BrowseTempRoot root("storages");
+    falcon::DownloadEngine engine;
+    falcon::daemon::rpc::JsonRpcServerConfig cfg;
+    cfg.listen_port = 0;
+    cfg.secret = "browse-secret";
+    falcon::daemon::rpc::JsonRpcServer server(&engine, cfg);
+
+    falcon::daemon::rpc::BrowseStorageDef dav;
+    dav.name = "nasdav";
+    dav.type = "webdav";
+    dav.endpoint = "http://127.0.0.1:1/dav";
+    dav.username = "dav-user";
+    dav.password = "dav-pass-here";
+    falcon::daemon::rpc::BrowseStorageDef bucket;
+    bucket.name = "coldstore";
+    bucket.type = "s3";
+    bucket.access_key = "AKIDEXAMPLE";
+    bucket.secret_key = "s3-secret-here";
+    bucket.region = "us-east-1";
+    bucket.bucket = "falcon-e2e";
+    falcon::daemon::rpc::BrowseStorageDef bogus;
+    bogus.name = "bogus";
+    bogus.type = "smb";  // 构造期过滤（告警路径在 config 层）
+    falcon::daemon::rpc::BrowseService service(root.root.generic_string(),
+                                               {dav, bucket, bogus});
+    server.set_browse_service(&service);
+    ASSERT_TRUE(server.start());
+
+    json req = {{"jsonrpc", "2.0"}, {"id", 1},
+                {"method", "falcon.listStorages"},
+                {"params", json::array({"token:browse-secret"})}};
+    json resp = jsonrpc_call("127.0.0.1", server.port(), req);
+    ASSERT_TRUE(resp.contains("result"));
+    ASSERT_EQ(resp["result"].size(), 2u);
+    EXPECT_EQ(resp["result"][0]["name"], "nasdav");
+    EXPECT_EQ(resp["result"][0]["type"], "webdav");
+    EXPECT_EQ(resp["result"][1]["name"], "coldstore");
+    EXPECT_EQ(resp["result"][1]["type"], "s3");
+    // 应答整体不得回显任何凭据
+    const std::string dump = resp.dump();
+    EXPECT_EQ(dump.find("dav-pass-here"), std::string::npos);
+    EXPECT_EQ(dump.find("s3-secret-here"), std::string::npos);
+    EXPECT_EQ(dump.find("AKIDEXAMPLE"), std::string::npos);
+}
+
+TEST(JsonRpcServerBrowseTest, ListStorageDirViaWebDavMockAndUnknownName) {
+    BrowseTempRoot root("davmock");
+    DavMockServer dav;
+    ASSERT_TRUE(dav.start());
+
+    falcon::DownloadEngine engine;
+    falcon::daemon::rpc::JsonRpcServerConfig cfg;
+    cfg.listen_port = 0;
+    cfg.secret = "t";
+    falcon::daemon::rpc::JsonRpcServer server(&engine, cfg);
+
+    falcon::daemon::rpc::BrowseStorageDef def;
+    def.name = "nasdav";
+    def.type = "webdav";
+    def.endpoint = "http://127.0.0.1:" + std::to_string(dav.port());
+    def.username = "mock-user";
+    def.password = "mock-pass";
+    falcon::daemon::rpc::BrowseService service(root.root.generic_string(),
+                                               {def});
+    server.set_browse_service(&service);
+    ASSERT_TRUE(server.start());
+
+    // 列根目录：mock 应答自条目 + davdir + davfile.txt（自条目剔除后剩 2）
+    json req = {{"jsonrpc", "2.0"}, {"id", 1},
+                {"method", "falcon.listStorageDir"},
+                {"params", json::array({"token:t", "nasdav", "/"})}};
+    json resp = jsonrpc_call("127.0.0.1", server.port(), req);
+    ASSERT_TRUE(resp.contains("result")) << resp.dump();
+    EXPECT_EQ(resp["result"]["path"], "/");
+    const json& entries = resp["result"]["entries"];
+    ASSERT_EQ(entries.size(), 2u);
+    EXPECT_EQ(entries[0]["name"], "davdir");
+    EXPECT_EQ(entries[0]["type"], "dir");
+    EXPECT_EQ(entries[1]["name"], "davfile.txt");
+    EXPECT_EQ(entries[1]["type"], "file");
+    EXPECT_EQ(entries[1]["size"], 2048u);
+
+    // 第二次走缓存的浏览器实例（同一 curl 句柄复用不踩并发）
+    json again = {{"jsonrpc", "2.0"}, {"id", 2},
+                  {"method", "falcon.listStorageDir"},
+                  {"params", json::array({"token:t", "nasdav", "/"})}};
+    json again_resp = jsonrpc_call("127.0.0.1", server.port(), again);
+    ASSERT_TRUE(again_resp.contains("result"));
+
+    // 未知名 → -32000
+    json unknown = {{"jsonrpc", "2.0"}, {"id", 3},
+                    {"method", "falcon.listStorageDir"},
+                    {"params", json::array({"token:t", "nope", "/"})}};
+    json unknown_resp = jsonrpc_call("127.0.0.1", server.port(), unknown);
+    ASSERT_TRUE(unknown_resp.contains("error"));
+    EXPECT_EQ(unknown_resp["error"]["code"], -32000);
+
+    dav.stop();
+}
+
+TEST(JsonRpcServerWebConsoleTest, ConsoleCarriesBrowseUi) {
+    falcon::DownloadEngine engine;
+    falcon::daemon::rpc::JsonRpcServerConfig cfg;
+    cfg.listen_port = 0;
+    falcon::daemon::rpc::JsonRpcServer server(&engine, cfg);
+    ASSERT_TRUE(server.start());
+
+    ScopedFd fd = connect_loopback(server.port());
+    ASSERT_GE(fd.fd, 0);
+    const std::string http =
+        "GET /web HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+    ASSERT_TRUE(send_all(fd.fd, http));
+    const auto resp = recv_all(fd.fd);
+    ASSERT_TRUE(resp.has_value());
+    auto body = extract_body(*resp);
+    ASSERT_TRUE(body.has_value());
+    // 目录浏览 UI（下载目录 + 已配置存储下拉）与对应 RPC 方法名在页面里
+    EXPECT_NE(body->find("browse-src"), std::string::npos);
+    EXPECT_NE(body->find("falcon.listDir"), std::string::npos);
+    EXPECT_NE(body->find("falcon.listStorageDir"), std::string::npos);
 }

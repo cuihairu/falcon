@@ -29,8 +29,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY . /src
 WORKDIR /src
 
-# Headless daemon only: tests/desktop/examples off; plugins off (the NAS image
-# ships the daemon face; plugin .so packaging into the image is a follow-up).
+# Headless daemon only: tests/desktop/examples off. Resource browser stays ON
+# (todo NAS-011: the Web console browses configured storages + download dir);
+# only the storage faces the daemon needs are compiled (webdav + s3; the
+# crypto-browser providers oss/cos/kodo/upyun stay off to keep the image lean).
 RUN cmake -B /build \
         -DCMAKE_BUILD_TYPE=Release \
         -DFALCON_BUILD_TESTS=OFF \
@@ -40,7 +42,8 @@ RUN cmake -B /build \
         -DFALCON_BUILD_EXAMPLES=OFF \
         -DFALCON_ENABLE_CLOUD_STORAGE=OFF \
         -DFALCON_ENABLE_RESOURCE_SEARCH=OFF \
-        -DFALCON_ENABLE_RESOURCE_BROWSER=OFF \
+        -DFALCON_ENABLE_RESOURCE_BROWSER=ON \
+        -DFALCON_ENABLE_STORAGE_S3=ON \
         -S . \
     && cmake --build /build --target falcon-daemon --parallel "$(nproc)"
 
@@ -69,11 +72,14 @@ VOLUME ["/config", "/downloads"]
 EXPOSE 6800
 
 # Typical NAS host user; override with PUID/PGID envs to match the host dirs.
+# HOME pins the default config lookup (~/.config/falcon/daemon.json) inside
+# the /config volume, so a config file dropped there is honored (aria2
+# semantics: only loaded when present) without an explicit --conf-path.
 ENV PUID=1000 \
-    PGID=1000
+    PGID=1000 \
+    HOME=/config
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh", \
-            "--no-conf", \
             "--task-db", "/config/tasks.db", \
             "--working-dir", "/downloads", \
             "--enable-rpc", \

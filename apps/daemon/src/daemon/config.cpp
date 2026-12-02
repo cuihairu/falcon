@@ -100,7 +100,8 @@ ConfigLoadResult apply_config_file(const std::string& path,
                                    bool& enable_rpc,
                                    bool& run_as_daemon,
                                    DownloadConfig& download_config,
-                                   P2spConfig& p2sp_config) {
+                                   P2spConfig& p2sp_config,
+                                   BrowseConfig& browse_config) {
     ConfigLoadResult result;
 
     std::ifstream in(path);
@@ -123,7 +124,7 @@ ConfigLoadResult apply_config_file(const std::string& path,
 
     // 允许的节与各节键集合（未知键告警不失败——向前兼容）
     const std::string known_sections[] = {"rpc", "daemon", "storage", "download", "mcp",
-                                          "p2sp"};
+                                          "p2sp", "browse"};
 
     for (auto it = root.begin(); it != root.end(); ++it) {
         bool known = false;
@@ -309,6 +310,69 @@ ConfigLoadResult apply_config_file(const std::string& path,
             if (!read_key(rdv, "advertise_direct", p2sp_config.rendezvous.advertise_direct,
                           result.error)) {
                 return result;
+            }
+        }
+    }
+
+    // Web 端目录浏览（todo NAS-011）：下载根 + 可浏览存储条目。
+    // 条目缺 name/type 或 type 非法 → 告警跳过（不炸整份配置）
+    if (root.contains("browse")) {
+        const auto& browse = root.at("browse");
+        if (!browse.is_object()) {
+            result.error = "'browse' section must be an object";
+            return result;
+        }
+        warn_unknown_keys(browse, {"downloads_dir", "storages"},
+                          "browse", result.warnings);
+        if (!read_path_key(browse, "downloads_dir", browse_config.downloads_dir,
+                           result.error)) {
+            return result;
+        }
+        if (browse.contains("storages")) {
+            const auto& storages = browse.at("storages");
+            if (!storages.is_array()) {
+                result.error = "'browse.storages' must be an array";
+                return result;
+            }
+            for (std::size_t i = 0; i < storages.size(); ++i) {
+                const auto& item = storages.at(i);
+                if (!item.is_object()) {
+                    result.error = "'browse.storages' entries must be objects";
+                    return result;
+                }
+                warn_unknown_keys(item,
+                                  {"name", "type", "endpoint", "username",
+                                   "password", "access_key", "secret_key",
+                                   "region", "bucket", "timeout_seconds"},
+                                  "browse.storages[]", result.warnings);
+                BrowseStorageEntry entry;
+                if (!read_key(item, "name", entry.name, result.error)) return result;
+                if (!read_key(item, "type", entry.type, result.error)) return result;
+                if (!read_key(item, "endpoint", entry.endpoint, result.error)) return result;
+                if (!read_key(item, "username", entry.username, result.error)) return result;
+                if (!read_key(item, "password", entry.password, result.error)) return result;
+                if (!read_key(item, "access_key", entry.access_key, result.error)) return result;
+                if (!read_key(item, "secret_key", entry.secret_key, result.error)) return result;
+                if (!read_key(item, "region", entry.region, result.error)) return result;
+                if (!read_key(item, "bucket", entry.bucket, result.error)) return result;
+                if (!read_key(item, "timeout_seconds", entry.timeout_seconds,
+                              result.error)) {
+                    return result;
+                }
+                if (entry.name.empty() || entry.type.empty()) {
+                    result.warnings.push_back(
+                        "browse.storages[" + std::to_string(i)
+                        + "] missing 'name' or 'type', skipped");
+                    continue;
+                }
+                if (entry.type != "webdav" && entry.type != "s3") {
+                    result.warnings.push_back(
+                        "browse.storages[" + std::to_string(i)
+                        + "] unsupported type '" + entry.type + "' (expected "
+                        "\"webdav\" or \"s3\"), skipped");
+                    continue;
+                }
+                browse_config.storages.push_back(std::move(entry));
             }
         }
     }

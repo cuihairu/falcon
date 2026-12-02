@@ -29,6 +29,7 @@ namespace falcon::daemon::rpc {
 class RpcEventBridge;
 class StreamClientState;
 class McpServer;
+class BrowseService;
 
 struct JsonRpcServerConfig {
     uint16_t listen_port = 6800;
@@ -76,6 +77,11 @@ public:
     /// TrashStore 纯 C++ 自持互斥（apps/desktop/src/services/ 共享源），
     /// 目录与条目持久化由 store 自理；到期清理的触发节奏由 main 编排。
     void set_trash_store(falcon::desktop::TrashStore* store);
+
+    /// 注入 Web 端目录浏览服务（todo NAS-011）：下载目录 + 已配置存储
+    /// 的 falcon.listDir / falcon.listStorages / falcon.listStorageDir。
+    /// 未注入时三方法报 -32603；生命周期由调用方管理（main 持有）。
+    void set_browse_service(BrowseService* service);
 
     /// 向所有 WebSocket 订阅者与 MCP SSE 订阅者广播一条 JSON-RPC 通知。
     /// params_json 必须是已序列化的 JSON 数组文本（如 `[{"gid":"..."}]`）；
@@ -135,6 +141,7 @@ private:
     std::function<nlohmann::json()> swarm_status_handler_;
     std::function<nlohmann::json(bool)> swarm_share_handler_;
     falcon::desktop::TrashStore* trash_store_ = nullptr;
+    BrowseService* browse_service_ = nullptr;
     std::string session_id_;
 
     std::atomic<bool> stop_requested_{false};

@@ -54,6 +54,13 @@ std::string web_console_html() {
   .err { color: #e5484d; }
   .ok { color: #46a758; }
   #stats { font-size: 12px; color: #9aa2af; margin-top: 10px; }
+  #browse-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  #browse-row select { background: #14161a; color: #e6e6e6;
+                       border: 1px solid #2a2e36; border-radius: 6px;
+                       padding: 7px 10px; font-size: 14px; }
+  #browse-path { font-size: 13px; color: #9aa2af; word-break: break-all; }
+  .dlink { color: #7aa2ff; text-decoration: none; }
+  .dlink:hover { text-decoration: underline; }
   footer { padding: 10px 20px; font-size: 12px; color: #6b7280; }
 </style>
 </head>
@@ -88,6 +95,20 @@ std::string web_console_html() {
       <tbody id="task-body"></tbody>
     </table>
     <div id="stats"></div>
+    <div class="card" id="browse-card" style="margin-top:14px">
+      <div id="browse-row">
+        <label for="browse-src">位置</label>
+        <select id="browse-src"></select>
+        <span id="browse-path" class="muted"></span>
+        <button id="browse-up" class="ghost">上级</button>
+        <button id="browse-refresh" class="ghost">刷新</button>
+        <span id="browse-msg" class="err" style="font-size:12px"></span>
+      </div>
+      <table id="browse-table" style="margin-top:10px">
+        <thead><tr><th>名称</th><th>类型</th><th>大小</th><th>修改时间</th></tr></thead>
+        <tbody id="browse-body"></tbody>
+      </table>
+    </div>
   </div>
 </main>
 <footer>由节点侧 Falcon Daemon 提供 · 页面不含口令，认证走 RPC token</footer>
@@ -229,6 +250,8 @@ std::string web_console_html() {
       $('stats').textContent = '全局：活跃 ' + s.numActive + ' · 等待 '
           + s.numWaiting + ' · 已停止 ' + s.numStopped;
       startPolling();
+      loadSources();
+      loadBrowse();
     }).catch(function (e) {
       token = '';
       $('login-msg').textContent = '认证失败：' + e.message;
@@ -268,6 +291,87 @@ std::string web_console_html() {
     }
     call.then(refresh).catch(renderError);
   }
+
+  function fmtTime(v) {
+    if (typeof v === 'number' && v > 0) {
+      return new Date(v * 1000).toLocaleString();
+    }
+    return v || '—';
+  }
+
+  // ---- 目录浏览（todo NAS-011）：下载目录 + 已配置存储 ------------
+  var browse = { src: '', path: '/' };  // src '' = 下载目录
+
+  function joinPath(dir, name) {
+    return dir === '/' ? '/' + name : dir + '/' + name;
+  }
+
+  function renderBrowse(data) {
+    $('browse-path').textContent = data.path;
+    var rows = (data.entries || []).map(function (e) {
+      var nameCell = e.type === 'dir'
+          ? '<a href="#" class="dlink" data-d="' + esc(e.name) + '">'
+            + esc(e.name) + '</a>'
+          : esc(e.name);
+      return '<tr><td>' + nameCell + '</td><td>'
+          + (e.type === 'dir' ? '目录' : '文件') + '</td><td>'
+          + (e.type === 'dir' ? '—' : bytes(e.size))
+          + '</td><td class="muted">' + esc(fmtTime(e.mtime)) + '</td></tr>';
+    });
+    $('browse-body').innerHTML = rows.length
+        ? rows.join('') : '<tr><td colspan="4" class="muted">空目录</td></tr>';
+  }
+
+  function loadBrowse() {
+    var call = browse.src === ''
+        ? rpc('falcon.listDir', [browse.path])
+        : rpc('falcon.listStorageDir', [browse.src, browse.path]);
+    call.then(function (data) {
+      renderBrowse(data);
+      $('browse-msg').textContent = '';
+    }).catch(function (e) {
+      $('browse-msg').textContent = '浏览失败：' + e.message;
+    });
+  }
+
+  function loadSources() {
+    rpc('falcon.listStorages', []).then(function (list) {
+      var sel = $('browse-src');
+      sel.innerHTML = '';
+      var opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = '下载目录';
+      sel.appendChild(opt);
+      (list || []).forEach(function (s) {
+        var o = document.createElement('option');
+        o.value = s.name;
+        o.textContent = s.name + '（' + s.type + '）';
+        sel.appendChild(o);
+      });
+    }).catch(function () { /* 浏览服务未注入时下拉留空，不阻断任务面 */ });
+  }
+
+  function onBrowseClick(ev) {
+    var link = ev.target.closest('a.dlink');
+    if (!link) return;
+    ev.preventDefault();
+    browse.path = joinPath(browse.path, link.getAttribute('data-d'));
+    loadBrowse();
+  }
+
+  $('browse-src').addEventListener('change', function () {
+    browse.src = this.value;
+    browse.path = '/';
+    loadBrowse();
+  });
+  $('browse-up').addEventListener('click', function () {
+    if (browse.path === '/') return;
+    var idx = browse.path.lastIndexOf('/');
+    browse.path = idx <= 0 ? '/' : browse.path.slice(0, idx);
+    loadBrowse();
+  });
+  $('browse-refresh').addEventListener('click', loadBrowse);
+  $('browse-body').addEventListener('click', onBrowseClick);
 
   $('connect-btn').addEventListener('click', connect);
   $('token').addEventListener('keydown', function (ev) {

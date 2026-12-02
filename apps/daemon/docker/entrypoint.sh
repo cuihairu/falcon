@@ -13,7 +13,18 @@ set -e
 if [ "$(id -u)" = "0" ]; then
     PUID="${PUID:-1000}"
     PGID="${PGID:-1000}"
-    chown -R "$PUID:$PGID" /config /downloads
+    # Per-item chown (find -exec), not a blanket `chown -R`: a single
+    # read-only bind-mounted entry (secrets/config files are commonly
+    # mounted :ro on NAS setups) must not crash-loop the container —
+    # the daemon only needs read access to those. find keeps walking
+    # after a failed -exec, so every writable item still gets aligned.
+    for base in /config /downloads; do
+        if [ -d "$base" ]; then
+            find "$base" -mindepth 1 -exec chown "$PUID:$PGID" {} \; 2>/dev/null
+            chown "$PUID:$PGID" "$base" 2>/dev/null \
+                || echo "entrypoint: cannot chown '$base' (read-only mount?), continuing" >&2
+        fi
+    done
     # --clear-groups (numeric-safe), not --init-groups: PUID may not resolve
     # to a named user inside the image's /etc/passwd
     exec setpriv --reuid "$PUID" --regid "$PGID" --clear-groups \

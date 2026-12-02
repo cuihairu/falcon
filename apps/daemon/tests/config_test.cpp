@@ -68,6 +68,7 @@ struct AllConfigs {
     falcon::daemon::DaemonConfig daemon;
     falcon::daemon::DownloadConfig download;
     falcon::daemon::P2spConfig p2sp;
+    falcon::daemon::BrowseConfig browse;
     std::string task_db_path;
     bool enable_rpc = false;
     bool run_as_daemon = false;
@@ -77,7 +78,7 @@ falcon::daemon::ConfigLoadResult load(const std::string& path, AllConfigs& c) {
     return falcon::daemon::apply_config_file(path, c.rpc, c.daemon,
                                              c.task_db_path, c.enable_rpc,
                                              c.run_as_daemon, c.download,
-                                             c.p2sp);
+                                             c.p2sp, c.browse);
 }
 
 TEST(ConfigTest, ApplyFullConfig) {
@@ -128,6 +129,82 @@ TEST(ConfigTest, ApplyFullConfig) {
     EXPECT_EQ(*c.download.max_concurrent_tasks, 5u);
     ASSERT_TRUE(c.download.max_overall_speed_limit.has_value());
     EXPECT_EQ(*c.download.max_overall_speed_limit, 1048576u);
+}
+
+TEST(ConfigTest, BrowseSectionParsesStoragesAndSkipsInvalid) {
+    const TempFile file(write_config(R"({
+        "browse": {
+            "downloads_dir": "/srv/downloads",
+            "storages": [
+                {
+                    "name": "nasdav",
+                    "type": "webdav",
+                    "endpoint": "http://192.168.1.20:5005/dav",
+                    "username": "admin",
+                    "password": "dav-pass",
+                    "timeout_seconds": 7
+                },
+                {
+                    "name": "coldstore",
+                    "type": "s3",
+                    "endpoint": "http://127.0.0.1:9000",
+                    "access_key": "AKIDEXAMPLE",
+                    "secret_key": "s3-secret",
+                    "region": "us-east-1",
+                    "bucket": "falcon-e2e"
+                },
+                { "type": "webdav" },
+                { "name": "weird", "type": "smb" }
+            ]
+        }
+    })"));
+
+    AllConfigs c;
+    const auto result = load(file.path, c);
+    ASSERT_TRUE(result.ok) << result.error;
+    // 缺 name/type 与非法 type 的两条各告警一次，其余干净
+    ASSERT_EQ(result.warnings.size(), 2u);
+
+    EXPECT_EQ(c.browse.downloads_dir, "/srv/downloads");
+    ASSERT_EQ(c.browse.storages.size(), 2u);
+
+    EXPECT_EQ(c.browse.storages[0].name, "nasdav");
+    EXPECT_EQ(c.browse.storages[0].type, "webdav");
+    EXPECT_EQ(c.browse.storages[0].endpoint, "http://192.168.1.20:5005/dav");
+    EXPECT_EQ(c.browse.storages[0].username, "admin");
+    EXPECT_EQ(c.browse.storages[0].password, "dav-pass");
+    EXPECT_EQ(c.browse.storages[0].timeout_seconds, 7);
+
+    EXPECT_EQ(c.browse.storages[1].name, "coldstore");
+    EXPECT_EQ(c.browse.storages[1].type, "s3");
+    EXPECT_EQ(c.browse.storages[1].access_key, "AKIDEXAMPLE");
+    EXPECT_EQ(c.browse.storages[1].secret_key, "s3-secret");
+    EXPECT_EQ(c.browse.storages[1].region, "us-east-1");
+    EXPECT_EQ(c.browse.storages[1].bucket, "falcon-e2e");
+    // 未给出的键保持默认
+    EXPECT_EQ(c.browse.storages[1].timeout_seconds, 10);
+}
+
+TEST(ConfigTest, BrowseSectionAbsentKeepsDefaults) {
+    const TempFile file(write_config(R"({ "rpc": { "enabled": true } })"));
+
+    AllConfigs c;
+    const auto result = load(file.path, c);
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_TRUE(c.browse.downloads_dir.empty());
+    EXPECT_TRUE(c.browse.storages.empty());
+}
+
+TEST(ConfigTest, BrowseStoragesNotArrayFails) {
+    const TempFile file(write_config(R"({
+        "browse": { "storages": "nope" }
+    })"));
+
+    AllConfigs c;
+    const auto result = load(file.path, c);
+    ASSERT_FALSE(result.ok);
+    EXPECT_NE(result.error.find("'browse.storages' must be an array"),
+              std::string::npos);
 }
 
 TEST(ConfigTest, DownloadSectionOptionalSemantics) {

@@ -297,6 +297,10 @@ void JsonRpcServer::set_trash_store(falcon::desktop::TrashStore* store) {
     trash_store_ = store;
 }
 
+void JsonRpcServer::set_browse_service(BrowseService* service) {
+    browse_service_ = service;
+}
+
 void JsonRpcServer::update_auth(std::string secret, bool allow_origin_all) {
     std::lock_guard<std::mutex> lock(auth_mutex_);
     auth_secret_ = std::move(secret);

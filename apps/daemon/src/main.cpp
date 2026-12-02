@@ -5,6 +5,7 @@
 #include <falcon/event_listener.hpp>
 
 #include "rpc/json_rpc_server.hpp"
+#include "rpc/browse_service.hpp"
 #include "daemon/daemon.hpp"
 #include "daemon/config.hpp"
 #include "daemon/swarm_announcer.hpp"
@@ -82,6 +83,7 @@ int main(int argc, char* argv[]) {
     falcon::daemon::DaemonConfig daemon_config;
     falcon::daemon::DownloadConfig download_config;
     falcon::daemon::P2spConfig p2sp_config;
+    falcon::daemon::BrowseConfig browse_config;
 
 #ifdef _WIN32
     bool install_service = false;
@@ -113,7 +115,8 @@ int main(int argc, char* argv[]) {
             if (!conf_path.empty() || std::filesystem::exists(path)) {
                 auto result = falcon::daemon::apply_config_file(
                     path, rpc_config, daemon_config, task_db_path,
-                    enable_rpc, run_as_daemon, download_config, p2sp_config);
+                    enable_rpc, run_as_daemon, download_config, p2sp_config,
+                    browse_config);
                 if (!result.ok) {
                     std::cerr << "Error loading config file: " << result.error << "\n";
                     return 1;
@@ -508,6 +511,31 @@ int main(int argc, char* argv[]) {
             std::chrono::duration_cast<std::chrono::seconds>(
                 std::chrono::system_clock::now().time_since_epoch())
                 .count());
+
+        // Web 端目录浏览（todo NAS-011）：下载根缺省 = 进程工作目录
+        //（下载任务相对输出基准——compose 容器里即 --working-dir 指向
+        // 的 /downloads 卷）；显式 browse.downloads_dir 优先（"~/" 展开
+        // 已在配置解析期完成）
+        std::vector<falcon::daemon::rpc::BrowseStorageDef> browse_defs;
+        for (const auto& entry : browse_config.storages) {
+            falcon::daemon::rpc::BrowseStorageDef def;
+            def.name = entry.name;
+            def.type = entry.type;
+            def.endpoint = entry.endpoint;
+            def.username = entry.username;
+            def.password = entry.password;
+            def.access_key = entry.access_key;
+            def.secret_key = entry.secret_key;
+            def.region = entry.region;
+            def.bucket = entry.bucket;
+            def.timeout_seconds = entry.timeout_seconds;
+            browse_defs.push_back(std::move(def));
+        }
+        falcon::daemon::rpc::BrowseService browse_service(
+            browse_config.downloads_dir.empty()
+                ? std::filesystem::current_path().generic_string()
+                : browse_config.downloads_dir,
+            std::move(browse_defs));
         if (enable_rpc) {
 #ifdef FALCON_HAS_SQLITE3
             rpc_server = std::make_unique<falcon::daemon::rpc::JsonRpcServer>(&engine, rpc_config, task_storage.get());
@@ -515,6 +543,8 @@ int main(int argc, char* argv[]) {
             rpc_server = std::make_unique<falcon::daemon::rpc::JsonRpcServer>(&engine, rpc_config, nullptr);
 #endif
             rpc_server->set_trash_store(&trash_store);
+            // falcon.listDir / listStorages / listStorageDir（NAS-011）
+            rpc_server->set_browse_service(&browse_service);
             // aria2.forceShutdown/shutdown → 走正常停机流程（排水 + 落库）
             rpc_server->set_shutdown_handler([&daemon_manager]() { daemon_manager.request_stop(); });
 #ifdef FALCON_HAS_SWARM
@@ -604,12 +634,14 @@ int main(int argc, char* argv[]) {
                 falcon::daemon::DaemonConfig new_daemon = daemon_config;
                 falcon::daemon::DownloadConfig new_download = download_config;
                 falcon::daemon::P2spConfig new_p2sp = p2sp_config;
+                falcon::daemon::BrowseConfig new_browse = browse_config;
                 std::string new_task_db = task_db_path;
                 bool new_enable_rpc = enable_rpc;
                 bool new_run_as_daemon = run_as_daemon;
                 const auto result = falcon::daemon::apply_config_file(
                     active_conf_path, new_rpc, new_daemon, new_task_db,
-                    new_enable_rpc, new_run_as_daemon, new_download, new_p2sp);
+                    new_enable_rpc, new_run_as_daemon, new_download, new_p2sp,
+                    new_browse);
                 if (!result.ok) {
                     FALCON_LOG_WARN_STREAM("Config reload failed, keeping current config: "
                                          << result.error);
@@ -696,6 +728,13 @@ int main(int argc, char* argv[]) {
                     FALCON_LOG_WARN_STREAM("Config reload: task_db_path changed, "
                                          "restart required to apply");
                 }
+                // 需重启：Web 端目录浏览（浏览根与浏览器实例缓存在服务
+                // 构造期定型，SIGHUP 不重建）
+                if (new_browse.downloads_dir != browse_config.downloads_dir
+                    || new_browse.storages.size() != browse_config.storages.size()) {
+                    FALCON_LOG_WARN_STREAM("Config reload: browse settings changed, "
+                                         "restart required to apply");
+                }
                 if (new_run_as_daemon != run_as_daemon ||
                     new_daemon.pid_file != daemon_config.pid_file ||
                     new_daemon.working_dir != daemon_config.working_dir ||
@@ -716,6 +755,7 @@ int main(int argc, char* argv[]) {
                 task_db_path = new_task_db;
                 enable_rpc = new_enable_rpc;
                 run_as_daemon = new_run_as_daemon;
+                browse_config = new_browse;
                 FALCON_LOG_INFO_STREAM("Configuration reloaded from " << active_conf_path);
             }
         );

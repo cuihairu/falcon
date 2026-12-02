@@ -66,6 +66,30 @@ struct P2spConfig {
     Rendezvous rendezvous;
 };
 
+/// Web 端可浏览存储条目（"browse"."storages" 数组元素；字段语义见
+/// rpc/browse_service.hpp 的 BrowseStorageDef——此处持纯数据，避免
+/// config.hpp 拖入 RPC 头）
+struct BrowseStorageEntry {
+    std::string name;              ///< 唯一名（Web 端下拉选择键）
+    std::string type;              ///< "webdav" | "s3"（其他值告警并跳过）
+    std::string endpoint;          ///< webdav: http(s)://host[:port]/base；s3: 自定义端点（可空）
+    std::string username;          ///< webdav 用户名
+    std::string password;          ///< webdav 密码
+    std::string access_key;        ///< s3 access key id
+    std::string secret_key;        ///< s3 secret access key
+    std::string region;            ///< s3 区域
+    std::string bucket;            ///< s3 bucket
+    int timeout_seconds = 10;      ///< 连接/请求超时（秒）
+};
+
+/// Web 端目录浏览配置（daemon.json 的 "browse" 节，todo NAS-011）。
+/// 整节缺省 = 下载目录浏览关闭、无存储条目（行为零变化）；变化需重启
+/// （SIGHUP 只告警——浏览根与浏览器实例缓存在服务构造期定型）
+struct BrowseConfig {
+    std::string downloads_dir;                 ///< 下载目录浏览根（空=禁用；"~/" 展开）
+    std::vector<BrowseStorageEntry> storages;  ///< 已配置存储（缺 name/type 的条目告警跳过）
+};
+
 /**
  * @brief 解析 JSON 配置文件并应用到配置结构上
  *
@@ -81,6 +105,8 @@ struct P2spConfig {
  * - mcp: enabled
  * - p2sp: share{enabled/mode/one_way/ttl_s/hash_delay_s/announce_mirrors} +
  *         rendezvous{host/port/server_token/group_token/advertise_addr/advertise_direct}
+ * - browse: downloads_dir / storages[]{name/type/endpoint/username/password/
+ *           access_key/secret_key/region/bucket/timeout_seconds}
  *
  * @param path 配置文件路径
  * @param rpc_config RPC 服务器配置（就地更新）
@@ -90,6 +116,7 @@ struct P2spConfig {
  * @param run_as_daemon 是否守护化运行（就地更新）
  * @param download_config 下载参数（就地更新，optional 语义）
  * @param p2sp_config P2SP 共享/接入参数（就地更新，默认缺省 = 共享关）
+ * @param browse_config Web 端目录浏览参数（就地更新，todo NAS-011）
  * @return ConfigLoadResult 加载结果；warnings 含未知键提示
  */
 ConfigLoadResult apply_config_file(const std::string& path,
@@ -99,7 +126,8 @@ ConfigLoadResult apply_config_file(const std::string& path,
                                    bool& enable_rpc,
                                    bool& run_as_daemon,
                                    DownloadConfig& download_config,
-                                   P2spConfig& p2sp_config);
+                                   P2spConfig& p2sp_config,
+                                   BrowseConfig& browse_config);
 
 /**
  * @brief 展开 "~/" 前缀为用户主目录（无前缀时原样返回）

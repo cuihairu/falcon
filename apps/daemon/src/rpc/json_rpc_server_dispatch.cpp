@@ -1,5 +1,6 @@
 #include "json_rpc_server.hpp"
 #include "json_rpc_server_detail.hpp"
+#include "browse_service.hpp"  // falcon.listDir 族（NAS-011）
 
 #include <falcon/logger.hpp>
 #include <falcon/protocols/fs_rename.hpp>
@@ -68,6 +69,9 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
             "falcon.trashClear",
             "falcon.swarm.status",
             "falcon.swarm.setShare",
+            "falcon.listDir",
+            "falcon.listStorages",
+            "falcon.listStorageDir",
             "system.listMethods",
             "system.multicall",
         });
@@ -594,6 +598,20 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
                                        {"message", "Invalid params"}}}};
         }
         return swarm_share_handler_(params[0]["enabled"].get<bool>());
+    }
+
+    if (method == "falcon.listDir" || method == "falcon.listStorages"
+        || method == "falcon.listStorageDir") {
+        // Web 端目录浏览（todo NAS-011）：服务由 main 注入——未注入
+        //（未配置 browse 节或旧构建）时报 -32603，与 trash 族同语义
+        if (!browse_service_) {
+            return json{{"error", json{{"code", -32603},
+                                       {"message",
+                                        "Browse service unavailable"}}}};
+        }
+        if (method == "falcon.listDir") return browse_service_->list_downloads_dir(params);
+        if (method == "falcon.listStorages") return browse_service_->list_storages(params);
+        return browse_service_->list_storage_dir(params);
     }
 
     if (method == "aria2.changeGlobalOption") {
