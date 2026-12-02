@@ -195,9 +195,10 @@ jobs:
   coverage:
     name: Coverage (Ubuntu)
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    # 本 job 无 vcpkg 缓存，历来每轮全量源码构建；manifest 新增 libtorrent
-    # （default-features: bittorrent）后构建时长上探——job 帽与 Install 步骤
-    # 预算同步放宽
+    # 本 job 不缓存 vcpkg 构建产物（installed/packages），历来每轮全量源码
+    # 构建；manifest 新增 libtorrent（default-features: bittorrent）后构建
+    # 时长上探——job 帽与 Install 步骤预算同步放宽。源码包（downloads/）
+    # 例外：见 Cache vcpkg downloads 步骤
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v7
@@ -209,6 +210,19 @@ jobs:
           git clone https://github.com/Microsoft/vcpkg.git
           ./vcpkg/bootstrap-vcpkg.sh
 
+      - name: Cache vcpkg downloads
+        # 只缓存不可变源码包（downloads/，vcpkg 解压前逐个校验哈希），不
+        # 碰构建产物，「全量源码构建」口径不变。动机：github.com archive
+        # 端点对 runner IP 段 429 限流曾直接打死整轮（run 46965150890 的
+        # boost-pool），缓存命中后源码零外网下载，整类抖动随之消失；
+        # restore-keys 前缀让 manifest 新增依赖时复用旧包只补下新增
+        uses: actions/cache@v6.1.0
+        with:
+          path: vcpkg/downloads
+          key: vcpkg-coverage-downloads-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json') }}
+          restore-keys: |
+            vcpkg-coverage-downloads-
+
       - name: Install dependencies (Ubuntu)
         # 旧包集全量源码构建 ~8 分钟贴帽通过；libtorrent dbg+rel 加入后
         # 10 分钟必爆（run 36940552198 实证：Building x64-linux-rel 中被杀）
@@ -217,7 +231,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build
           pipx install gcovr==8.6
-          ./vcpkg/vcpkg install --triplet x64-linux
+          # vcpkg 内置的下载重试间隔太短，挡不住 github archive 端点的
+          # 429 限流窗口（冷缓存首轮仍在暴露面内）：整个 install 最多
+          # 3 轮、间隔 60s；3 轮全败照常非零退出让本轮红
+          for attempt in 1 2 3; do
+            if ./vcpkg/vcpkg install --triplet x64-linux; then
+              exit 0
+            fi
+            echo "vcpkg install attempt $attempt failed; retrying in 60s"
+            sleep 60
+          done
+          exit 1
 
       - name: Configure CMake
         timeout-minutes: 5
