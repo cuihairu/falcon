@@ -368,6 +368,23 @@ static int segment_progress_callback(void* clientp,
     return 0;
 }
 
+// 段文件真实长度：打开句柄取尾偏移。std::filesystem::file_size 在
+// Windows 走目录元数据，刚关闭的段文件被杀毒/索引占用时该值可滞后
+// 真实长度数个写块——续传 Range 起点（上游按其探测值算）与 append
+// 落点（真实尾）错位会把尾巴复制一遍，段超长被尺寸闸门拒绝（
+// windows-cl RepeatedPauseResumeCyclesComplete 红面 seg2 +16384 即
+// 此形态）。目录占用的段路径 ifstream 开目录同样成功、tellg 是
+// 目录 st_size——先 is_regular_file 守卫（SegmentDownloader 同款）
+static Bytes segment_on_disk_size(const std::string& path) {
+    std::error_code reg_ec;
+    if (!std::filesystem::is_regular_file(path, reg_ec)) return 0;
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    if (!file.is_open()) return 0;
+    const auto sz = file.tellg();
+    if (sz <= 0) return 0;
+    return static_cast<Bytes>(sz);
+}
+
 // Download a single segment using CURL
 static bool download_segment_curl(
     const std::string& url,
@@ -388,15 +405,22 @@ static bool download_segment_curl(
     std::ios::openmode mode = std::ios::binary;
     std::uintmax_t existing_size = 0;
     {
-        std::error_code ec;
-        if (std::filesystem::exists(output_path, ec) && !ec) {
-            auto sz = std::filesystem::file_size(output_path, ec);
-            if (!ec && sz > 0) {
-                existing_size = sz;
-                mode |= std::ios::app;
-            } else {
-                mode |= std::ios::trunc;
+        const Bytes on_disk = segment_on_disk_size(output_path);
+        if (on_disk > 0) {
+            existing_size = static_cast<std::uintmax_t>(on_disk);
+            // append 落点必须 == Range 起点：真实尾超出 Range 起点时
+            // 先截掉残尾（上游探测与本次探测之间的任何口径漂移都收
+            // 口到同一条不变式上），绝不把尾巴复制一遍
+            if (existing_size > static_cast<std::uintmax_t>(start)) {
+                std::error_code resize_ec;
+                std::filesystem::resize_file(
+                    output_path, static_cast<std::uintmax_t>(start),
+                    resize_ec);
+                if (!resize_ec) {
+                    existing_size = static_cast<std::uintmax_t>(start);
+                }
             }
+            mode |= std::ios::app;
         } else {
             mode |= std::ios::trunc;
         }

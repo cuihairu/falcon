@@ -15,6 +15,27 @@
 
 namespace falcon {
 
+namespace {
+// 段文件真实长度的唯一可信读法：打开句柄取尾偏移。std::filesystem::
+// file_size 在 Windows 走目录元数据，刚关闭的段文件被杀毒/索引占用
+// 时该值可滞后真实长度数个写块——按它算 Range 续传起点、按真实尾
+// append 会把尾巴复制一遍（段超长被尺寸闸门拒绝，windows-cl
+// RepeatedPauseResumeCyclesComplete 红面 seg2 +16384 即此形态）。
+// start() 恢复检测与失败重试的 best-effort 块本来就是这种读法，三处
+// 探测口径统一后 Range 起点 == append 落点在所有平台成立。目录占用
+// 的段路径 ifstream 开目录同样成功、tellg 是目录 st_size——先
+// is_regular_file 守卫（同 start() 恢复检测的既有教训）
+Bytes segment_size_via_open_handle(const std::string& path) {
+    std::error_code reg_ec;
+    if (!std::filesystem::is_regular_file(path, reg_ec)) return 0;
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    if (!file.is_open()) return 0;
+    const auto sz = file.tellg();
+    if (sz <= 0) return 0;
+    return static_cast<Bytes>(sz);
+}
+}  // namespace
+
 SegmentDownloader::SegmentDownloader(DownloadTask::Ptr task,
                                      const std::string& url,
                                      const std::string& output_path,
@@ -437,14 +458,10 @@ void SegmentDownloader::download_segment(
         const std::string segment_path = get_segment_path(segment->index);
         const Bytes segment_size = segment->size();
         // 段文件的真实长度才是续传基线：传输被 abort（如 pause 打断）
-        // 后 curl 可能仍追加最后几个块，磁盘比 downloaded 原子值长——
-        // 按旧基线续传会以 append 模式叠在多出的尾巴上，最终段超长
-        // 报 size mismatch（Windows 计时下高频复现）
-        std::error_code on_disk_ec;
-        const auto on_disk =
-            std::filesystem::file_size(segment_path, on_disk_ec);
-        Bytes existing_downloaded =
-            on_disk_ec ? Bytes{0} : static_cast<Bytes>(on_disk);
+        // 后磁盘比 downloaded 原子值长，且 Windows 目录元数据可能仍滞
+        // 后真实长度——续传起点必须读真实尾（见 segment_size_via_
+        // open_handle），Range 起点才能与 curl 侧 append 落点一致
+        Bytes existing_downloaded = segment_size_via_open_handle(segment_path);
         if (existing_downloaded > segment_size) {
             // 超长段（外部篡改/历史半成品）不可续传，整段重来
             std::error_code rm_ec;
@@ -475,11 +492,11 @@ void SegmentDownloader::download_segment(
                 // 段文件完成时必须恰好等于段长——短传（无 Content-Length
                 // 时提前断连 curl 也可报 OK）与超发（Range 被忽略回传
                 // 整个文件）都在这里拦下，损坏段不进 merge；尺寸不符按
-                // 失败走下方 best-effort 更新与重试
-                std::error_code size_ec;
-                const auto actual_size =
-                    std::filesystem::file_size(download_path, size_ec);
-                if (!size_ec && actual_size == segment_size) {
+                // 失败走下方 best-effort 更新与重试。读真实尾（目录元
+                // 数据在 Windows 可滞后，误报会把完整段再重传一轮）
+                const Bytes actual_size =
+                    segment_size_via_open_handle(download_path);
+                if (actual_size == segment_size) {
                     segment->downloaded.store(segment_size);
                     complete_segment(segment);
                     break;
@@ -487,8 +504,7 @@ void SegmentDownloader::download_segment(
                 last_error = "Segment size mismatch: seg" +
                              std::to_string(segment->index) +
                              " (expected " + std::to_string(segment_size) +
-                             ", got " +
-                             std::to_string(size_ec ? 0 : actual_size) + ")";
+                             ", got " + std::to_string(actual_size) + ")";
             } else if (cancelled_.load()) {
                 break;
             } else if (!success) {
@@ -584,18 +600,17 @@ bool SegmentDownloader::merge_segments() {
         std::string segment_path = get_segment_path(segment->index);
 
         // 最终闸门：merge 前逐段校验尺寸，任何漂移（短传/超发/外部
-        // 篡改）都拒绝出成品——错误的 COMPLETED 比失败的下载更糟
-        std::error_code size_ec;
-        const auto actual_size =
-            std::filesystem::file_size(segment_path, size_ec);
-        if (size_ec || actual_size != segment->size()) {
+        // 篡改）都拒绝出成品——错误的 COMPLETED 比失败的下载更糟。
+        // 读真实尾：刚写完的段在 Windows 上目录元数据可滞后，误报会
+        // 把已完成的全量下载在最后一步炸掉
+        const Bytes actual_size = segment_size_via_open_handle(segment_path);
+        if (actual_size != segment->size()) {
             std::remove(temp_output.c_str());
             throw FileIOException("Segment size mismatch before merge: seg" +
                                   std::to_string(segment->index) +
                                   " (expected " +
                                   std::to_string(segment->size()) + ", got " +
-                                  std::to_string(size_ec ? 0 : actual_size) +
-                                  ")");
+                                  std::to_string(actual_size) + ")");
         }
 
         std::ifstream input_file(segment_path, std::ios::binary);
