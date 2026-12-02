@@ -698,6 +698,30 @@ public:
     ExclusiveLocker& operator=(const ExclusiveLocker&) = delete;
     bool locked() const { return locked_; }
 
+    // CI guard: some runner sqlite builds (observed on the Coverage job's
+    // vcpkg 3.53.0, run 46791122716 job 143153538730) do not honour the
+    // BEGIN EXCLUSIVE lock against a second connection's DDL, so the two
+    // lock-semantics tests below would fail for an environment reason and
+    // not a regression. Probe the property once: while the exclusive lock
+    // is held, a CREATE on a second connection must fail with SQLITE_BUSY.
+    // Returns true when the environment is usable for these tests.
+    static bool exclusive_lock_blocks_writes() {
+        const std::string probe = (unique_temp_dir("falcon_cfg_lockprobe_") / "probe.db").string();
+        sqlite3* holder = nullptr;
+        sqlite3* writer = nullptr;
+        bool usable = false;
+        if (sqlite3_open(probe.c_str(), &holder) == SQLITE_OK &&
+            sqlite3_exec(holder, "BEGIN EXCLUSIVE;", nullptr, nullptr, nullptr) == SQLITE_OK &&
+            sqlite3_open(probe.c_str(), &writer) == SQLITE_OK) {
+            usable = sqlite3_exec(writer, "CREATE TABLE t(x);", nullptr, nullptr, nullptr) == SQLITE_BUSY;
+        }
+        if (writer) sqlite3_close(writer);
+        if (holder) sqlite3_close(holder);
+        std::error_code ec;
+        std::filesystem::remove_all(std::filesystem::path(probe).parent_path(), ec);
+        return usable;
+    }
+
 private:
     sqlite3* db_ = nullptr;
     bool locked_ = false;
@@ -725,6 +749,9 @@ TEST(ConfigManagerTest, InitializeWithoutMasterPasswordFails) {
 // PRAGMA journal_mode（DELETE→WAL 转换需独占，非致命继续）与建表 exec
 //（致命）双双撞 BUSY，最终失败返回
 TEST(ConfigManagerTest, InitializeFailsWhileDbLockedExclusively) {
+    if (!ExclusiveLocker::exclusive_lock_blocks_writes()) {
+        GTEST_SKIP() << "runner sqlite does not honour BEGIN EXCLUSIVE (environment, not regression)";
+    }
     auto dir = unique_temp_dir("falcon_cfg_lockinit_");
     const auto db = (dir / "config.db").string();
 
@@ -782,6 +809,9 @@ TEST(ConfigManagerTest, UpdateFailsOnDuplicateTargetName) {
 
 // WAL 库上第二连接持 EXCLUSIVE 写锁：读旧快照照常成功，写 step 一律 BUSY
 TEST(ConfigManagerTest, WriteMethodsFailWhileDbLockedExclusively) {
+    if (!ExclusiveLocker::exclusive_lock_blocks_writes()) {
+        GTEST_SKIP() << "runner sqlite does not honour BEGIN EXCLUSIVE (environment, not regression)";
+    }
     auto dir = unique_temp_dir("falcon_cfg_lockwrite_");
     const auto db = (dir / "config.db").string();
 
