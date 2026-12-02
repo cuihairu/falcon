@@ -297,3 +297,45 @@ target_compile_features(falcon_desktop_theme_tests PRIVATE cxx_std_17)
 gtest_discover_tests(falcon_desktop_theme_tests
     DISCOVERY_TIMEOUT 30
 )
+
+# DownloadPage 多选批量动作回归测试（QApplication 级，todo UI-DL-007）：
+# 钉住已完成视图多选契约——视图切换联动选择模式、快照刷新按任务 id
+# 保持选择、批量删除只发选中项、全选覆盖全部可见行。自定义 main
+# （QApplication + offscreen 回落，无 gtest_main）。
+add_executable(falcon_desktop_page_tests
+    download_page_test.cpp
+    ../src/pages/download_page.cpp
+    ../src/pages/download_page_actions.cpp
+    ../src/pages/download_page_grid.cpp
+    ../src/widgets/task_table_widget.cpp
+    ../src/utils/icon_utils.cpp
+    ../src/services/task_order.cpp
+    ../resources.qrc
+)
+
+target_link_libraries(falcon_desktop_page_tests
+    PRIVATE
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Widgets
+        Qt6::Svg
+        falcon_daemon_rpc_client
+        Falcon::core
+        Falcon::drives
+        GTest::gtest
+        Threads::Threads
+)
+
+target_include_directories(falcon_desktop_page_tests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/..
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+
+target_compile_features(falcon_desktop_page_tests PRIVATE cxx_std_17)
+
+gtest_discover_tests(falcon_desktop_page_tests
+    DISCOVERY_TIMEOUT 30
+    PROPERTIES ENVIRONMENT
+               "FALCON_PLUGIN_DIR=${CMAKE_BINARY_DIR}/falcon/plugins"
+)

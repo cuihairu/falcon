@@ -119,9 +119,14 @@ void DownloadPage::on_more_options_clicked()
 
         auto* delete_selected_action = menu.addAction(tr("删除选中"));
         delete_selected_action->setEnabled(selected_id != 0);
-        connect(delete_selected_action, &QAction::triggered, this, [this, selected_id]() {
-            emit remove_task_requested(static_cast<falcon::TaskId>(selected_id));
-        });
+        connect(delete_selected_action, &QAction::triggered, this,
+                [this]() { remove_selected_to_trash(); });
+
+        // UI-DL-007：全选（已完成表格视图支持多选；网格卡片无选中模型置灰）
+        auto* select_all_action = menu.addAction(tr("全选"));
+        select_all_action->setEnabled(display_style_ == TaskDisplayStyle::Table);
+        connect(select_all_action, &QAction::triggered, this,
+                [this]() { select_all_completed_tasks(); });
 
         menu.addSeparator();
 
@@ -446,6 +451,30 @@ void DownloadPage::show_context_menu(const QPoint& pos)
     }
 
     QMenu menu(this);
+
+    // UI-DL-007：已完成表格视图多选（右键命中选中行之一）→ 批量菜单。
+    // 单文件类动作（打开/重命名/重新下载/移动到等）在多选下语义有歧义，
+    // 只保留批量删除（进回收站）/彻底删除（一次确认）/全选
+    const auto batch_ids = selected_task_ids();
+    if (view_mode_ == DownloadViewMode::Completed &&
+        display_style_ == TaskDisplayStyle::Table &&
+        batch_ids.size() > 1 &&
+        batch_ids.contains(static_cast<falcon::TaskId>(record->snapshot.id))) {
+        auto* select_all_action = menu.addAction(tr("全选"));
+        connect(select_all_action, &QAction::triggered, this,
+                [this]() { select_all_completed_tasks(); });
+        menu.addSeparator();
+        auto* delete_action = menu.addAction(
+            tr("删除选中（%1 项）").arg(batch_ids.size()));
+        connect(delete_action, &QAction::triggered, this,
+                [this]() { remove_selected_to_trash(); });
+        auto* purge_action = menu.addAction(
+            tr("彻底删除选中（%1 项）").arg(batch_ids.size()));
+        connect(purge_action, &QAction::triggered, this,
+                [this]() { purge_selected_tasks(); });
+        menu.exec(task_table_->mapToGlobal(pos));
+        return;
+    }
 
     // 根据任务状态显示不同菜单项
     const auto status = record->snapshot.status;

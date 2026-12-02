@@ -75,6 +75,20 @@ public:
     /// 空序 = 从未拖拽，保持 id 升序默认行为）
     void set_task_order(const std::vector<falcon::TaskId>& order);
 
+    // ---- 多选批量动作（todo UI-DL-007，菜单与测试共用入口） ----
+    /// 表格当前选中的全部任务 id（行序）；网格视图无选中模型恒空
+    QList<falcon::TaskId> selected_task_ids() const;
+    /// 选中项批量进回收站（toolbar 菜单「删除选中」/ 多选右键菜单）：
+    /// 每个选中 id 一次 remove_task_requested，与单选同链路
+    void remove_selected_to_trash();
+    /// 选中项批量彻底删除：一次确认 + 每个选中 id 一次 purge_task_requested
+    void purge_selected_tasks();
+    /// 上面的无确认版（确认对话框在无头测试环境会模态阻塞；菜单挂确认
+    /// 包装，测试直接调本方法断言信号）
+    void purge_selected_tasks_immediate();
+    /// 全选（已完成表格视图；网格卡片无选中模型，忽略）
+    void select_all_completed_tasks();
+
 signals:
     void new_task_requested();
     void remove_task_requested(falcon::TaskId id);

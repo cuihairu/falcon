@@ -433,6 +433,10 @@ void DownloadPage::update_tasks(const std::vector<falcon::daemon::rpc::TaskSnaps
         return;
     }
 
+    // UI-DL-007：刷新前按 id 记录选中——行重建/移位后选择模型索引失效，
+    // 验收要求「列表刷新后按任务 ID 保持选择」；已消失的任务自然落选
+    const auto keep_selected_ids = selected_task_ids();
+
     // 重建记录表：不再存在的任务随之消失
     QHash<qulonglong, TaskRecord> fresh;
     fresh.reserve(static_cast<int>(tasks.size()) * 2);
@@ -472,6 +476,20 @@ void DownloadPage::update_tasks(const std::vector<falcon::daemon::rpc::TaskSnaps
     }
 
     rerender();
+
+    // 选中按 id 还原（行序变化不破坏选择；消失任务跳过）
+    if (!keep_selected_ids.isEmpty() && task_table_->selectionModel()) {
+        task_table_->selectionModel()->clearSelection();
+        for (const auto id : keep_selected_ids) {
+            const auto it = row_by_task_id_.constFind(static_cast<qulonglong>(id));
+            if (it == row_by_task_id_.constEnd()) {
+                continue;
+            }
+            const auto index = task_table_->model()->index(it.value(), 0);
+            task_table_->selectionModel()->select(
+                index, QItemSelectionModel::Select | QItemSelectionModel::Rows);
+        }
+    }
 }
 
 void DownloadPage::rerender()
@@ -841,6 +859,68 @@ const DownloadPage::TaskRecord* DownloadPage::record_at_row(int row) const
     return record_by_id(item->data(Qt::UserRole).toULongLong());
 }
 
+QList<falcon::TaskId> DownloadPage::selected_task_ids() const
+{
+    QList<falcon::TaskId> ids;
+    if (!task_table_ || !task_table_->selectionModel()) {
+        return ids;
+    }
+    const auto selected_rows = task_table_->selectionModel()->selectedRows();
+    ids.reserve(selected_rows.size());
+    for (const auto& index : selected_rows) {
+        auto* item = task_table_->item(index.row(), 0);
+        if (item) {
+            ids.append(static_cast<falcon::TaskId>(
+                item->data(Qt::UserRole).toULongLong()));
+        }
+    }
+    return ids;
+}
+
+void DownloadPage::remove_selected_to_trash()
+{
+    // 每个选中 id 单独发一次信号：与单选删除同链路（MainWindow 落
+    // 回收站路径），批量动作只影响选中项
+    const auto ids = selected_task_ids();
+    for (const auto id : ids) {
+        emit remove_task_requested(id);
+    }
+}
+
+void DownloadPage::purge_selected_tasks()
+{
+    const auto ids = selected_task_ids();
+    if (ids.isEmpty()) {
+        return;
+    }
+    // 一次确认覆盖全部选中项（逐条弹窗会被 N 连击成灾难）
+    const auto answer = QMessageBox::warning(
+        this, tr("彻底删除"),
+        tr("将对 %1 个选中任务彻底删除，不可恢复，确认继续？").arg(ids.size()),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+    if (answer != QMessageBox::Yes) {
+        return;
+    }
+    purge_selected_tasks_immediate();
+}
+
+void DownloadPage::purge_selected_tasks_immediate()
+{
+    // 无确认版：无头测试环境模态对话框会阻塞，菜单路径挂确认包装
+    const auto ids = selected_task_ids();
+    for (const auto id : ids) {
+        emit purge_task_requested(id);
+    }
+}
+
+void DownloadPage::select_all_completed_tasks()
+{
+    // 网格卡片无选中模型（多选仅表格视图，见 update_column_visibility）
+    if (task_table_ && display_style_ == TaskDisplayStyle::Table) {
+        task_table_->selectAll();
+    }
+}
+
 bool DownloadPage::eventFilter(QObject* watched, QEvent* event)
 {
     // B18: 网格卡片双击——卡片本体是普通 QWidget（taskId 属性在卡上，
@@ -957,6 +1037,10 @@ void DownloadPage::update_column_visibility()
         return;
     }
     const bool completed = (view_mode_ == DownloadViewMode::Completed);
+    // UI-DL-007：已完成视图开放多选/全选（批量删除/彻底删除只作用于选中项），
+    // Ctrl+A 原生生效；下载中视图保持单选（启停/取消按单任务语义）
+    task_table_->setSelectionMode(completed ? QAbstractItemView::ExtendedSelection
+                                            : QAbstractItemView::SingleSelection);
     // 已完成视图：进度（恒 100%）是无信息量噪音 → 隐藏；
     // 下载中视图：做种列恒空（做种任务只出现在已完成视图）→ 隐藏
     task_table_->setColumnHidden(kColProgress, completed);
