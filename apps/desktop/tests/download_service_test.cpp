@@ -76,12 +76,42 @@ public:
         return {};
     }
 
+    // UI-DL-011：回收站路由断言（remote_trash_ 打开即声明 daemon 形态后端）
+    bool trash_available() override { return remote_trash_; }
+    bool trash_task(falcon::TaskId id) override {
+        trash_task_ids_.push_back(id);
+        return true;
+    }
+    std::vector<falcon::desktop::TrashEntry> trash_list() override {
+        return remote_entries_;
+    }
+    std::optional<std::string> trash_restore(falcon::TaskId id) override {
+        trash_restore_ids_.push_back(id);
+        return remote_restore_path_;
+    }
+    bool trash_purge(falcon::TaskId id) override {
+        trash_purge_ids_.push_back(id);
+        return true;
+    }
+    int trash_clear() override {
+        ++trash_clear_calls_;
+        return trash_clear_result_;
+    }
+
     std::vector<rpc::TaskSnapshot> snapshots_;
     std::vector<falcon::TaskId> cancel_ids_;
     std::vector<falcon::TaskId> remove_ids_;
     std::string rename_error_;
     std::vector<std::pair<falcon::TaskId, std::string>> rename_calls_;
     std::vector<std::pair<falcon::TaskId, std::string>> move_calls_;
+    bool remote_trash_ = false;
+    std::vector<falcon::desktop::TrashEntry> remote_entries_;
+    std::optional<std::string> remote_restore_path_;
+    std::vector<falcon::TaskId> trash_task_ids_;
+    std::vector<falcon::TaskId> trash_restore_ids_;
+    std::vector<falcon::TaskId> trash_purge_ids_;
+    int trash_clear_calls_ = 0;
+    int trash_clear_result_ = 0;
 };
 
 rpc::TaskSnapshot make_completed(falcon::TaskId id, const std::string& output_path)
@@ -217,6 +247,62 @@ TEST_F(DownloadServicePurgeTest, MoveTaskForwardsTargetDirToBackend)
     ASSERT_EQ(backend->move_calls_.size(), size_t{1});
     EXPECT_EQ(backend->move_calls_[0].first, falcon::TaskId{42});
     EXPECT_EQ(backend->move_calls_[0].second, (dir_.path() + "/elsewhere").toStdString());
+}
+
+// UI-DL-011：daemon 形态后端（trash_available）——软删除/列表/还原/彻底
+// 删除/清空全部路由到后端（远端条目，暂存区在 daemon 所在机器）；本地
+// trash_store_ 路径不再参与：本地成品文件不动、本地回收站无条目。
+TEST_F(DownloadServicePurgeTest, BackendTrashRoutesRemoteOperations)
+{
+    auto backend_impl = std::make_unique<FakeBackend>(
+        std::vector<rpc::TaskSnapshot>{make_completed(42, file_)});
+    FakeBackend* backend = backend_impl.get();
+    backend->remote_trash_ = true;
+    backend->remote_restore_path_ = file_;
+    falcon::desktop::TrashEntry entry;
+    entry.id = 42;
+    entry.url = "https://example.invalid/a.bin";
+    entry.output_path = file_;
+    entry.file_name = "out.bin";
+    entry.status = "completed";
+    entry.file_in_trash = true;
+    backend->remote_entries_.push_back(entry);
+
+    DownloadService service(std::move(backend_impl), trash_dir_);
+    service.start(60000);
+
+    // 可用性与列表来自远端（trash_list 为 GUI 线程直读）
+    EXPECT_TRUE(service.trash_available());
+    ASSERT_EQ(service.trash_list().size(), 1u);
+    EXPECT_EQ(service.trash_list()[0].id, 42u);
+
+    // 软删除走远端：引擎 remove 不被调用、本地文件保持原位
+    service.remove_task_to_trash(42);
+    EXPECT_TRUE(spin_until([&] { return !backend->trash_task_ids_.empty(); }));
+    service.stop();
+
+    EXPECT_EQ(backend->trash_task_ids_, std::vector<falcon::TaskId>{42});
+    EXPECT_TRUE(backend->remove_ids_.empty());
+    EXPECT_TRUE(std::filesystem::exists(file_));
+
+    // 还原/彻底删除/清空透传（worker 线程逐个消化）
+    auto backend2 = std::make_unique<FakeBackend>(
+        std::vector<rpc::TaskSnapshot>{});
+    FakeBackend* remote = backend2.get();
+    remote->remote_trash_ = true;
+    DownloadService service2(std::move(backend2), trash_dir_);
+    service2.start(60000);
+    service2.trash_restore(42);
+    EXPECT_TRUE(spin_until([&] { return !remote->trash_restore_ids_.empty(); }));
+    service2.trash_purge(42);
+    EXPECT_TRUE(spin_until([&] { return !remote->trash_purge_ids_.empty(); }));
+    service2.trash_clear();
+    EXPECT_TRUE(spin_until([&] { return remote->trash_clear_calls_ > 0; }));
+    service2.stop();
+
+    EXPECT_EQ(remote->trash_restore_ids_, std::vector<falcon::TaskId>{42});
+    EXPECT_EQ(remote->trash_purge_ids_, std::vector<falcon::TaskId>{42});
+    EXPECT_EQ(remote->trash_clear_calls_, 1);
 }
 
 } // namespace

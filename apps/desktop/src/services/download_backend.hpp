@@ -10,6 +10,8 @@
 #include <rpc/aria2_snapshots.hpp>
 #include <rpc/json_rpc_client.hpp>
 
+#include "trash_store.hpp" // 回收站条目类型（UI-DL-011；daemon RPC 面共用）
+
 #include <falcon/download_options.hpp>
 #include <falcon/types.hpp>
 
@@ -98,6 +100,31 @@ public:
         (void)target_dir;
         return "move is not supported by this backend";
     }
+
+    // ---- 回收站（todo UI-DL-011，可选能力）：daemon 后端经 falcon.trash*
+    // 族 RPC 操作 daemon 所在机器的暂存区；进程内后端不支持（false/空
+    // 缺省），DownloadService 相应走本地 trash_store_ 路径
+    /// 远端回收站是否可用（决定 service 的路由分支）
+    virtual bool trash_available() { return false; }
+    /// 软删除：daemon 侧取消（如活动）+ 移除任务 + 成品移入回收站 +
+    /// 记录删除。false = 失败（任务仍在列表，可重试）。
+    virtual bool trash_task(falcon::TaskId id) {
+        (void)id;
+        return false;
+    }
+    virtual std::vector<TrashEntry> trash_list() { return {}; }
+    /// 恢复：返回恢复后的实际路径；条目不存在返回 nullopt
+    virtual std::optional<std::string> trash_restore(falcon::TaskId id) {
+        (void)id;
+        return std::nullopt;
+    }
+    /// 彻底删除：回收站文件 + 条目一并清除；条目不存在返回 false
+    virtual bool trash_purge(falcon::TaskId id) {
+        (void)id;
+        return false;
+    }
+    /// 清空全部条目与文件，返回清除条数
+    virtual int trash_clear() { return 0; }
 
     // ---- 事件驱动（可选能力） ----
     /// 注册"有新事件"唤醒回调：daemon 推送通知（任务状态变更/进度更新）时

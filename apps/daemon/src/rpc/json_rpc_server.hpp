@@ -20,6 +20,10 @@ namespace falcon::daemon {
     class TaskStorage;
 }
 
+namespace falcon::desktop {
+    class TrashStore;
+}
+
 namespace falcon::daemon::rpc {
 
 class RpcEventBridge;
@@ -66,6 +70,12 @@ public:
     /// 注册 falcon.swarm.setShare 处理器（enabled 已校验为布尔）。
     /// 未注册时该方法报 -32603。
     void set_swarm_share_handler(std::function<nlohmann::json(bool)> handler);
+
+    /// 注入回收站（todo UI-DL-011）：daemon 所在机器的软删除暂存区。
+    /// 未注入时 falcon.trash* 族方法报 -32603（无 sqlite/桌面侧未接入）。
+    /// TrashStore 纯 C++ 自持互斥（apps/desktop/src/services/ 共享源），
+    /// 目录与条目持久化由 store 自理；到期清理的触发节奏由 main 编排。
+    void set_trash_store(falcon::desktop::TrashStore* store);
 
     /// 向所有 WebSocket 订阅者与 MCP SSE 订阅者广播一条 JSON-RPC 通知。
     /// params_json 必须是已序列化的 JSON 数组文本（如 `[{"gid":"..."}]`）；
@@ -124,6 +134,7 @@ private:
     std::function<void()> shutdown_handler_;
     std::function<nlohmann::json()> swarm_status_handler_;
     std::function<nlohmann::json(bool)> swarm_share_handler_;
+    falcon::desktop::TrashStore* trash_store_ = nullptr;
     std::string session_id_;
 
     std::atomic<bool> stop_requested_{false};

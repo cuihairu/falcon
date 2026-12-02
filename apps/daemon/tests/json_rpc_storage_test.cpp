@@ -8,6 +8,7 @@
 // - forceShutdown 触发停机回调
 
 #include "rpc/json_rpc_server.hpp"
+#include "services/trash_store.hpp"
 #include "storage/task_storage.hpp"
 
 #include <csignal>
@@ -752,4 +753,110 @@ TEST_F(JsonRpcStorageTest, MoveTaskOnStorageOnlyRecordUpdatesRecord) {
     EXPECT_EQ(stored->output_path, dst);
 
     (void)std::filesystem::remove_all(target_dir);
+}
+
+// falcon.trashTask storage-only 分支（重启后引擎无此任务，只剩记录）：
+// 条目元数据来自记录、记录删除、成品文件移入暂存区；到期清理经独立
+// store 实例重载 trash.json 后由 purge_expired 收走条目与暂存文件
+//（daemon 启动 / trashTask 时触发，保留期常量在 main）。
+TEST_F(JsonRpcStorageTest, TrashTaskOnStorageOnlyRecordAndExpirySweep) {
+    const std::string dir = ::testing::TempDir();
+    const std::string src = dir + "falcon-trash-store-src.bin";
+    {
+        std::ofstream out(src, std::ios::binary);
+        ASSERT_TRUE(out.is_open());
+        out << "rec";
+    }
+
+    falcon::daemon::TaskRecord record;
+    record.id = 45;
+    record.url = "test://seed-45";
+    record.output_path = src;
+    record.status = falcon::TaskStatus::Completed;
+    record.progress = 1.0;
+    record.total_bytes = 1000;
+    record.downloaded_bytes = 1000;
+    record.created_at = std::chrono::system_clock::now();
+    record.updated_at = std::chrono::system_clock::now();
+    record.completed_at =
+        std::chrono::system_clock::time_point(std::chrono::seconds(1764730000));
+    ASSERT_EQ(storage_->create_task(record), falcon::TaskId{45});
+
+    const std::string tdir = dir + "falcon-trash-store";
+    falcon::desktop::TrashStore store(tdir);
+    server_->set_trash_store(&store);
+
+    auto trashed = call("falcon.trashTask", json::array({gid_of(45)}));
+    ASSERT_TRUE(trashed.contains("result")) << trashed.dump();
+    EXPECT_EQ(trashed["result"].get<std::string>(), gid_of(45));
+
+    // 记录已删：tellStatus 的 storage 回落不再命中
+    auto status = call("aria2.tellStatus", json::array({gid_of(45)}));
+    ASSERT_TRUE(status.contains("error")) << status.dump();
+    EXPECT_FALSE(storage_->task_exists(falcon::TaskId{45}));
+
+    // 条目来自记录，成品文件已移入暂存区
+    auto listed = call("falcon.trashList", json::array());
+    ASSERT_TRUE(listed.contains("result")) << listed.dump();
+    ASSERT_EQ(listed["result"].size(), 1u);
+    EXPECT_EQ(listed["result"][0]["status"], "completed");
+    EXPECT_EQ(listed["result"][0]["outputPath"], src);
+    EXPECT_EQ(listed["result"][0]["fileInTrash"], true);
+    EXPECT_EQ(listed["result"][0]["totalBytes"], 1000);
+    const std::string trash_path =
+        listed["result"][0]["trashFilePath"].get<std::string>();
+    EXPECT_FALSE(std::filesystem::exists(src));
+    ASSERT_TRUE(std::filesystem::exists(trash_path));
+
+    // 到期清理：独立实例重载持久化清单（模拟下次 daemon 启动），
+    // 回拨保留期边界 → 条目与暂存文件一并收走
+    const auto now_epoch = std::chrono::duration_cast<std::chrono::seconds>(
+                               std::chrono::system_clock::now().time_since_epoch())
+                               .count();
+    falcon::desktop::TrashStore reloaded(tdir);
+    EXPECT_EQ(reloaded.size(), 1u);
+    EXPECT_EQ(reloaded.purge_expired(30, now_epoch), 0);      // 未到期
+    EXPECT_EQ(reloaded.size(), 1u);
+    EXPECT_EQ(reloaded.purge_expired(30, now_epoch + 31 * 24 * 3600), 1);
+    EXPECT_EQ(reloaded.size(), 0u);
+    EXPECT_FALSE(std::filesystem::exists(trash_path));
+
+    (void)std::filesystem::remove_all(tdir);
+}
+
+// falcon.trashTask 活动任务分支：BlockingHandler 卡在 download()，
+// trashTask 先取消（DownloadTask::cancel 同步调 handler cancel 再置
+// Cancelled）后移除；条目状态 cancelled、半成品不移动、记录删除。
+TEST_F(JsonRpcStorageTest, TrashTaskCancelsActiveTask) {
+    const std::string tdir = ::testing::TempDir() + "falcon-trash-active";
+    falcon::desktop::TrashStore store(tdir);
+    server_->set_trash_store(&store);
+
+    json add = call("aria2.addUri",
+                    json::array({json::array({"test://trash-active"}),
+                                 json{{"dir", "/tmp"}}}));
+    ASSERT_TRUE(add.contains("result")) << add.dump();
+    const auto tid = static_cast<falcon::TaskId>(
+        std::stoull(add["result"].get<std::string>(), nullptr, 16));
+    wait_until_active(tid);
+
+    auto trashed = call("falcon.trashTask",
+                        json::array({add["result"].get<std::string>()}));
+    ASSERT_TRUE(trashed.contains("result")) << trashed.dump();
+
+    // 任务出引擎、记录删除
+    auto gone = call("aria2.tellStatus",
+                     json::array({add["result"].get<std::string>()}));
+    ASSERT_TRUE(gone.contains("error")) << gone.dump();
+    EXPECT_FALSE(storage_->task_exists(tid));
+
+    // 条目状态 cancelled（取消/失败半成品只记录不移动）
+    auto listed = call("falcon.trashList", json::array());
+    ASSERT_TRUE(listed.contains("result")) << listed.dump();
+    ASSERT_EQ(listed["result"].size(), 1u);
+    EXPECT_EQ(listed["result"][0]["status"], "cancelled");
+    EXPECT_EQ(listed["result"][0]["fileInTrash"], false);
+    EXPECT_EQ(listed["result"][0]["url"], "test://trash-active");
+
+    (void)std::filesystem::remove_all(tdir);
 }

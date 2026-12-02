@@ -4,6 +4,8 @@
 #include <falcon/logger.hpp>
 #include <falcon/protocols/fs_rename.hpp>
 
+#include "services/trash_store.hpp" // apps/desktop/src（UI-DL-011 共享纯 C++ 回收站）
+
 #include <nlohmann/json.hpp>
 
 #ifdef FALCON_HAS_SQLITE3
@@ -59,6 +61,11 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
             "falcon.stopSeeding",
             "falcon.renameTask",
             "falcon.moveTask",
+            "falcon.trashTask",
+            "falcon.trashList",
+            "falcon.trashRestore",
+            "falcon.trashPurge",
+            "falcon.trashClear",
             "falcon.swarm.status",
             "falcon.swarm.setShare",
             "system.listMethods",
@@ -405,6 +412,163 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         }
 #endif
         return detail::task_id_to_gid(*tid);
+    }
+
+    // ---- 回收站族（todo UI-DL-011）：软删除/还原/到期清理，路径以
+    // daemon 所在机器为准。store 未注入（无 sqlite 或未接线）报 -32603。
+    // 条目 id = 原任务 id，RPC 侧一律以 gid 十六进制串传递
+    if (method.rfind("falcon.trash", 0) == 0) {
+        if (!trash_store_) {
+            return json{{"error", json{{"code", -32603},
+                                       {"message", "Trash store unavailable"}}}};
+        }
+    }
+
+    if (method == "falcon.trashTask") {
+        // params = [gid]——任务移出列表进回收站：活动任务先取消，仅
+        // Completed 且成品在位才把文件移入回收站目录（取消/失败半成品
+        // 只记录不移动），storage 记录删除。错误码：2 = gid 不存在，
+        // 3 = 引擎移除失败（任务仍在列表可重试）
+        if (!params.is_array() || params.size() != 1 || !params[0].is_string()) {
+            return json{{"error", json{{"code", -32602}, {"message", "Invalid params"}}}};
+        }
+        const auto tid = detail::gid_to_task_id(params[0].get<std::string>());
+        if (!tid) {
+            return json{{"error", json{{"code", 2}, {"message", "Task not found"}}}};
+        }
+        auto task = engine_->get_task(*tid);
+#ifdef FALCON_HAS_SQLITE3
+        std::optional<TaskRecord> record;
+        if ((!task || task->output_path().empty()) && storage_) {
+            record = storage_->get_task(*tid);
+        }
+#else
+        std::optional<TaskRecord> record;
+#endif
+        if (!task && !record) {
+            return json{{"error", json{{"code", 2}, {"message", "Task not found"}}}};
+        }
+
+        // 条目元数据：引擎内存态优先，storage 记录回落
+        falcon::desktop::TrashEntry entry;
+        entry.id = static_cast<std::uint64_t>(*tid);
+        bool was_active = false;
+        falcon::TaskStatus status = falcon::TaskStatus::Cancelled;
+        if (task) {
+            entry.url = task->url();
+            entry.output_path = task->output_path();
+            entry.total_bytes = static_cast<std::uint64_t>(task->total_bytes());
+            status = task->status();
+            was_active = !task->is_finished();
+        }
+#ifdef FALCON_HAS_SQLITE3
+        if (record) {
+            if (entry.url.empty()) entry.url = record->url;
+            if (entry.output_path.empty()) entry.output_path = record->output_path;
+            if (entry.total_bytes == 0) {
+                entry.total_bytes = static_cast<std::uint64_t>(record->total_bytes);
+            }
+            status = record->status;
+        }
+#endif
+        entry.file_name = std::filesystem::path(entry.output_path).filename().string();
+        if (status == falcon::TaskStatus::Completed) {
+            entry.status = "completed";
+        } else if (status == falcon::TaskStatus::Failed) {
+            entry.status = "failed";
+        } else {
+            entry.status = "cancelled";
+        }
+
+        // 活动/暂停任务先取消（引擎 remove_task 只收终态）；移除失败
+        // 不入回收站（任务仍在列表，用户可重试）
+        if (task) {
+            if (was_active) {
+                (void)engine_->cancel_task(*tid);
+            }
+            if (!engine_->remove_task(*tid)) {
+                return json{{"error", json{{"code", 3}, {"message", "Failed to remove task"}}}};
+            }
+        }
+#ifdef FALCON_HAS_SQLITE3
+        if (storage_) {
+            (void)storage_->delete_task(*tid);
+        }
+#endif
+
+        entry.deleted_at = std::chrono::duration_cast<std::chrono::seconds>(
+                               std::chrono::system_clock::now().time_since_epoch())
+                               .count();
+        // 仅 Completed 且成品文件在位才移入；取消/失败的半成品不动
+        std::string move_file;
+        std::error_code file_ec;
+        if (entry.status == "completed" && !entry.output_path.empty()
+            && std::filesystem::is_regular_file(entry.output_path, file_ec)) {
+            move_file = entry.output_path;
+        }
+        if (!trash_store_->add(std::move(entry), move_file)) {
+            // 任务已移除但入账失败（桌面侧同语义：warn 不失败）——文件
+            // 仍在原路径，条目缺失可接受
+            FALCON_LOG_WARN_STREAM("[rpc] trash: failed to add entry for task "
+                                   << *tid);
+        }
+        return detail::task_id_to_gid(*tid);
+    }
+
+    if (method == "falcon.trashList") {
+        // params = []——回收站条目快照（id/gid/元数据/暂存路径/删除时刻）
+        auto entries = trash_store_->list();
+        json out = json::array();
+        for (const auto& e : entries) {
+            out.push_back(json{
+                {"id", e.id},
+                {"gid", detail::task_id_to_gid(falcon::TaskId{e.id})},
+                {"url", e.url},
+                {"outputPath", e.output_path},
+                {"fileName", e.file_name},
+                {"totalBytes", e.total_bytes},
+                {"status", e.status},
+                {"fileInTrash", e.file_in_trash},
+                {"trashFilePath", e.trash_file_path},
+                {"deletedAt", e.deleted_at},
+            });
+        }
+        return out;
+    }
+
+    if (method == "falcon.trashRestore") {
+        // params = [gid]——文件移回原位（父目录自动创建、同名 ".N" 去重），
+        // 条目删除。任务记录不重建（桌面侧同语义）。错误码：2 = 条目不存在
+        if (!params.is_array() || params.size() != 1 || !params[0].is_string()) {
+            return json{{"error", json{{"code", -32602}, {"message", "Invalid params"}}}};
+        }
+        const auto tid = detail::gid_to_task_id(params[0].get<std::string>());
+        if (!tid) {
+            return json{{"error", json{{"code", 2}, {"message", "Trash entry not found"}}}};
+        }
+        auto restored = trash_store_->restore(static_cast<std::uint64_t>(*tid));
+        if (!restored) {
+            return json{{"error", json{{"code", 2}, {"message", "Trash entry not found"}}}};
+        }
+        return *restored;
+    }
+
+    if (method == "falcon.trashPurge") {
+        // params = [gid]——彻底删除：回收站文件 + 条目一并清除。
+        // 错误码：2 = 条目不存在
+        if (!params.is_array() || params.size() != 1 || !params[0].is_string()) {
+            return json{{"error", json{{"code", -32602}, {"message", "Invalid params"}}}};
+        }
+        const auto tid = detail::gid_to_task_id(params[0].get<std::string>());
+        if (!tid || !trash_store_->purge(static_cast<std::uint64_t>(*tid))) {
+            return json{{"error", json{{"code", 2}, {"message", "Trash entry not found"}}}};
+        }
+        return true;
+    }
+
+    if (method == "falcon.trashClear") {
+        // params = []——清空回收站全部条目与文件，返回清除条数
+        return trash_store_->clear();
     }
 
     if (method == "falcon.swarm.status") {

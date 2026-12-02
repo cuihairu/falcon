@@ -1,4 +1,5 @@
 #include "json_rpc_server_coverage_test_common.hpp"
+#include "services/trash_store.hpp"
 
 #include <filesystem>
 #include <fstream>
@@ -400,6 +401,11 @@ TEST_F(JsonRpcCoverageTest, ListMethodsContainsAllAria2Methods) {
                              "falcon.stopSeeding",
                              "falcon.renameTask",
                              "falcon.moveTask",
+                             "falcon.trashTask",
+                             "falcon.trashList",
+                             "falcon.trashRestore",
+                             "falcon.trashPurge",
+                             "falcon.trashClear",
                              "falcon.swarm.status",
                              "falcon.swarm.setShare"}) {
         bool found = false;
@@ -892,4 +898,220 @@ TEST_F(JsonRpcCoverageTest, MoveTaskMovesFileAndUpdatesPaths) {
     EXPECT_TRUE(std::filesystem::exists(src));  // 文件不动
 
     (void)std::filesystem::remove_all(target_dir);
+}
+
+// falcon.trash*：未注入回收站 -32603（五方法全量）；注入后参数形状
+// -32602、未知 gid/条目 code 2、空回收站 List/Clear 的空形状。
+TEST_F(JsonRpcCoverageTest, TrashMethodsUnavailableAndInvalidParams) {
+    start_server();
+    for (const char* m : {"falcon.trashTask", "falcon.trashList",
+                          "falcon.trashRestore", "falcon.trashPurge",
+                          "falcon.trashClear"}) {
+        auto parsed = call(m, json::array());
+        ASSERT_TRUE(parsed.contains("error")) << parsed.dump();
+        EXPECT_EQ(parsed["error"]["code"], -32603) << m;
+    }
+
+    // 注入后：形状与查找类错误
+    const std::string tdir = ::testing::TempDir() + "falcon-trash-shape";
+    falcon::desktop::TrashStore store(tdir);
+    server_->set_trash_store(&store);
+
+    for (const auto& params : {json::object(), json::array(),
+                               json::array({42}),
+                               json::array({"0000000000000abc", "x"})}) {
+        auto parsed = call("falcon.trashTask", params);
+        ASSERT_TRUE(parsed.contains("error")) << parsed.dump();
+        EXPECT_EQ(parsed["error"]["code"], -32602);
+    }
+    auto missing = call("falcon.trashTask", json::array({"0000000000000abc"}));
+    ASSERT_TRUE(missing.contains("error")) << missing.dump();
+    EXPECT_EQ(missing["error"]["code"], 2);
+
+    auto empty = call("falcon.trashList", json::array());
+    ASSERT_TRUE(empty.contains("result")) << empty.dump();
+    EXPECT_TRUE(empty["result"].empty());
+
+    for (const auto& params :
+         {json::object(), json::array(), json::array({42})}) {
+        auto bad_restore = call("falcon.trashRestore", params);
+        ASSERT_TRUE(bad_restore.contains("error")) << bad_restore.dump();
+        EXPECT_EQ(bad_restore["error"]["code"], -32602);
+        auto bad_purge = call("falcon.trashPurge", params);
+        ASSERT_TRUE(bad_purge.contains("error")) << bad_purge.dump();
+        EXPECT_EQ(bad_purge["error"]["code"], -32602);
+    }
+    auto no_entry =
+        call("falcon.trashRestore", json::array({"0000000000000abc"}));
+    ASSERT_TRUE(no_entry.contains("error")) << no_entry.dump();
+    EXPECT_EQ(no_entry["error"]["code"], 2);
+    auto no_purge =
+        call("falcon.trashPurge", json::array({"0000000000000abc"}));
+    ASSERT_TRUE(no_purge.contains("error")) << no_purge.dump();
+    EXPECT_EQ(no_purge["error"]["code"], 2);
+
+    auto cleared = call("falcon.trashClear", json::array());
+    ASSERT_TRUE(cleared.contains("result")) << cleared.dump();
+    EXPECT_EQ(cleared["result"], 0);
+
+    (void)std::filesystem::remove_all(tdir);
+}
+
+// falcon.trash* 生命周期：软删除（任务出引擎、成品文件入暂存区、条目
+// 记录）→ 还原（文件回原位、条目消失）→ 彻底删除（文件一并清除）→
+// 清空（计数返回）。
+TEST_F(JsonRpcCoverageTest, TrashTaskLifecycleSoftDeleteRestorePurgeClear) {
+    start_server();
+    const std::string dir = ::testing::TempDir();
+    const std::string tdir = dir + "falcon-trash-life";
+    falcon::desktop::TrashStore store(tdir);
+    server_->set_trash_store(&store);
+
+    // StubHandler 瞬时完成：addUri + 轮询到终态（消除引擎线程启动竞态）。
+    // lambda 返回非 void：致命断言（ASSERT_*）在此不可用，用 EXPECT + 回退
+    auto add_completed = [&](const std::string& out) -> std::string {
+        auto parsed = call("aria2.addUri",
+                           json::array({json::array({"test://local/" + out}),
+                                        json{{"dir", dir}, {"out", out}}}));
+        EXPECT_TRUE(parsed.contains("result")) << parsed.dump();
+        if (!parsed.contains("result")) return {};
+        const std::string gid = parsed["result"].get<std::string>();
+        const auto deadline =
+            std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        for (;;) {
+            auto status = call("aria2.tellStatus", json::array({gid}));
+            EXPECT_TRUE(status.contains("result")) << status.dump();
+            if (!status.contains("result")) return gid;
+            const std::string s =
+                status["result"]["status"].get<std::string>();
+            if (s != "active" && s != "waiting") break;
+            if (std::chrono::steady_clock::now() >= deadline) {
+                ADD_FAILURE() << "task did not reach a terminal state: "
+                              << status.dump();
+                return gid;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return gid;
+    };
+
+    const std::string src = dir + "falcon-trash-ok.bin";
+    const std::string gid1 = add_completed("falcon-trash-ok.bin");
+    {
+        std::ofstream out(src, std::ios::binary);
+        ASSERT_TRUE(out.is_open());
+        out << "payload";
+    }
+
+    // 软删除：返回 gid、任务出引擎、文件移入暂存区
+    auto trashed = call("falcon.trashTask", json::array({gid1}));
+    ASSERT_TRUE(trashed.contains("result")) << trashed.dump();
+    EXPECT_EQ(trashed["result"].get<std::string>(), gid1);
+    auto gone = call("aria2.tellStatus", json::array({gid1}));
+    ASSERT_TRUE(gone.contains("error")) << gone.dump();
+
+    auto listed = call("falcon.trashList", json::array());
+    ASSERT_TRUE(listed.contains("result")) << listed.dump();
+    ASSERT_EQ(listed["result"].size(), 1u);
+    const auto& entry = listed["result"][0];
+    EXPECT_EQ(entry["fileName"], "falcon-trash-ok.bin");
+    EXPECT_EQ(entry["status"], "completed");
+    EXPECT_EQ(entry["outputPath"], src);
+    EXPECT_EQ(entry["fileInTrash"], true);
+    EXPECT_EQ(entry["totalBytes"], 100);  // StubHandler total_size=100
+    const std::string trash_path = entry["trashFilePath"].get<std::string>();
+    EXPECT_FALSE(std::filesystem::exists(src));
+    ASSERT_TRUE(std::filesystem::exists(trash_path));
+
+    // 还原：文件回原位、内容保持、暂存文件与条目一并消失
+    auto restored = call("falcon.trashRestore", json::array({gid1}));
+    ASSERT_TRUE(restored.contains("result")) << restored.dump();
+    EXPECT_EQ(restored["result"].get<std::string>(), src);
+    ASSERT_TRUE(std::filesystem::exists(src));
+    EXPECT_FALSE(std::filesystem::exists(trash_path));
+    {
+        std::ifstream in(src, std::ios::binary);
+        std::string content((std::istreambuf_iterator<char>(in)),
+                            std::istreambuf_iterator<char>());
+        EXPECT_EQ(content, "payload");
+    }
+    auto empty_after = call("falcon.trashList", json::array());
+    ASSERT_TRUE(empty_after.contains("result")) << empty_after.dump();
+    EXPECT_EQ(empty_after["result"].size(), 0u);
+
+    // 还原后再删同一 gid → 任务已不在引擎，code 2
+    auto re_trash = call("falcon.trashTask", json::array({gid1}));
+    ASSERT_TRUE(re_trash.contains("error")) << re_trash.dump();
+    EXPECT_EQ(re_trash["error"]["code"], 2);
+
+    // 无成品文件的任务软删除：只记录不移动（fileInTrash false）
+    const std::string gid2 = add_completed("falcon-trash-nofile.bin");
+    auto trashed2 = call("falcon.trashTask", json::array({gid2}));
+    ASSERT_TRUE(trashed2.contains("result")) << trashed2.dump();
+    auto listed2 = call("falcon.trashList", json::array());
+    ASSERT_TRUE(listed2.contains("result")) << listed2.dump();
+    ASSERT_EQ(listed2["result"].size(), 1u);
+    EXPECT_EQ(listed2["result"][0]["status"], "completed");
+    EXPECT_EQ(listed2["result"][0]["fileInTrash"], false);
+    EXPECT_TRUE(
+        listed2["result"][0]["trashFilePath"].get<std::string>().empty());
+
+    // 彻底删除（条目存在但无文件）：条目清除，再次 purge code 2
+    auto purged = call("falcon.trashPurge", json::array({gid2}));
+    ASSERT_TRUE(purged.contains("result")) << purged.dump();
+    EXPECT_EQ(purged["result"], true);
+    auto listed3 = call("falcon.trashList", json::array());
+    ASSERT_TRUE(listed3.contains("result")) << listed3.dump();
+    EXPECT_EQ(listed3["result"].size(), 0u);
+    auto re_purge = call("falcon.trashPurge", json::array({gid2}));
+    ASSERT_TRUE(re_purge.contains("error")) << re_purge.dump();
+    EXPECT_EQ(re_purge["error"]["code"], 2);
+
+    // 带文件的彻底删除：磁盘暂存文件一并消失
+    const std::string src3 = dir + "falcon-trash-purge.bin";
+    const std::string gid3 = add_completed("falcon-trash-purge.bin");
+    {
+        std::ofstream out(src3, std::ios::binary);
+        ASSERT_TRUE(out.is_open());
+        out << "gone";
+    }
+    auto trashed3 = call("falcon.trashTask", json::array({gid3}));
+    ASSERT_TRUE(trashed3.contains("result")) << trashed3.dump();
+    auto listed4 = call("falcon.trashList", json::array());
+    ASSERT_TRUE(listed4.contains("result")) << listed4.dump();
+    ASSERT_EQ(listed4["result"].size(), 1u);
+    const std::string trash_path3 =
+        listed4["result"][0]["trashFilePath"].get<std::string>();
+    ASSERT_TRUE(std::filesystem::exists(trash_path3));
+    auto purged3 = call("falcon.trashPurge", json::array({gid3}));
+    ASSERT_TRUE(purged3.contains("result")) << purged3.dump();
+    EXPECT_FALSE(std::filesystem::exists(trash_path3));
+
+    // 清空：两个条目一并清除，计数准确；空仓再清返回 0
+    const std::string src4 = dir + "falcon-trash-clear-a.bin";
+    const std::string src5 = dir + "falcon-trash-clear-b.bin";
+    const std::string gid4 = add_completed("falcon-trash-clear-a.bin");
+    const std::string gid5 = add_completed("falcon-trash-clear-b.bin");
+    for (const auto* p : {src4.c_str(), src5.c_str()}) {
+        std::ofstream out(p, std::ios::binary);
+        ASSERT_TRUE(out.is_open());
+        out << "x";
+    }
+    ASSERT_TRUE(call("falcon.trashTask", json::array({gid4})).contains("result"));
+    ASSERT_TRUE(call("falcon.trashTask", json::array({gid5})).contains("result"));
+    auto cleared = call("falcon.trashClear", json::array());
+    ASSERT_TRUE(cleared.contains("result")) << cleared.dump();
+    EXPECT_EQ(cleared["result"], 2);
+    auto listed5 = call("falcon.trashList", json::array());
+    ASSERT_TRUE(listed5.contains("result")) << listed5.dump();
+    EXPECT_EQ(listed5["result"].size(), 0u);
+    auto empty_clear = call("falcon.trashClear", json::array());
+    ASSERT_TRUE(empty_clear.contains("result")) << empty_clear.dump();
+    EXPECT_EQ(empty_clear["result"], 0);
+
+    (void)std::filesystem::remove_all(tdir);
+    (void)std::filesystem::remove(src);
+    (void)std::filesystem::remove(src3);
+    (void)std::filesystem::remove(src4);
+    (void)std::filesystem::remove(src5);
 }

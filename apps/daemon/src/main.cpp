@@ -13,6 +13,7 @@
 #ifdef FALCON_HAS_SQLITE3
 #include "storage/task_storage.hpp"
 #include "storage/task_storage_listener.hpp"
+#include "services/trash_store.hpp" // apps/desktop/src（UI-DL-011 共享纯 C++ 回收站）
 #endif
 
 #include <atomic>
@@ -481,12 +482,24 @@ int main(int argc, char* argv[]) {
 
         // Start RPC server if enabled
         std::unique_ptr<falcon::daemon::rpc::JsonRpcServer> rpc_server;
+        // 回收站（todo UI-DL-011）：软删除暂存区落在 daemon 所在机器的
+        // 配置目录；启动即清理超过保留期的条目（falcon.trashTask 时还会
+        // 再清一次——保留期常量在此，测试可自定时刻驱动到期路径）
+        constexpr int kTrashRetentionDays = 30;
+        falcon::desktop::TrashStore trash_store(
+            falcon::daemon::get_default_config_dir() + "/falcon-trash");
+        trash_store.purge_expired(
+            kTrashRetentionDays,
+            std::chrono::duration_cast<std::chrono::seconds>(
+                std::chrono::system_clock::now().time_since_epoch())
+                .count());
         if (enable_rpc) {
 #ifdef FALCON_HAS_SQLITE3
             rpc_server = std::make_unique<falcon::daemon::rpc::JsonRpcServer>(&engine, rpc_config, task_storage.get());
 #else
             rpc_server = std::make_unique<falcon::daemon::rpc::JsonRpcServer>(&engine, rpc_config, nullptr);
 #endif
+            rpc_server->set_trash_store(&trash_store);
             // aria2.forceShutdown/shutdown → 走正常停机流程（排水 + 落库）
             rpc_server->set_shutdown_handler([&daemon_manager]() { daemon_manager.request_stop(); });
 #ifdef FALCON_HAS_SWARM

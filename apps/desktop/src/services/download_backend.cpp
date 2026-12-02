@@ -292,6 +292,21 @@ std::string gid_for(falcon::TaskId id) {
     return buf;
 }
 
+/// falcon.trashList 条目 JSON → TrashEntry（键形状由 daemon dispatch 写出）
+TrashEntry trash_entry_from_json(const nlohmann::json& j) {
+    TrashEntry e;
+    e.id = j.value("id", std::uint64_t{0});
+    e.url = j.value("url", std::string{});
+    e.output_path = j.value("outputPath", std::string{});
+    e.file_name = j.value("fileName", std::string{});
+    e.total_bytes = j.value("totalBytes", std::uint64_t{0});
+    e.status = j.value("status", std::string{});
+    e.file_in_trash = j.value("fileInTrash", false);
+    e.trash_file_path = j.value("trashFilePath", std::string{});
+    e.deleted_at = j.value("deletedAt", std::int64_t{0});
+    return e;
+}
+
 /// DownloadOptions → aria2 addUri options。只填非空项，空字符串值会被
 /// aria2 语义拒绝。
 nlohmann::json options_to_aria2(const falcon::DownloadOptions& options) {
@@ -461,6 +476,61 @@ public:
             return err.message.empty() ? "moveTask failed" : err.message;
         }
         return {};
+    }
+
+    // ---- 回收站（todo UI-DL-011）：falcon.trash* 族 Falcon 扩展方法，
+    // 条目与暂存文件都在 daemon 所在机器
+    bool trash_available() override { return true; }
+
+    bool trash_task(falcon::TaskId id) override {
+        falcon::daemon::rpc::JsonRpcError err;
+        return static_cast<bool>(client_.call("falcon.trashTask",
+                                              nlohmann::json::array({gid_for(id)}),
+                                              &err));
+    }
+
+    std::vector<TrashEntry> trash_list() override {
+        std::vector<TrashEntry> out;
+        falcon::daemon::rpc::JsonRpcError err;
+        if (auto result = client_.call("falcon.trashList",
+                                       nlohmann::json::array(), &err)) {
+            if (result->is_array()) {
+                for (const auto& item : *result) {
+                    if (item.is_object()) {
+                        out.push_back(trash_entry_from_json(item));
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    std::optional<std::string> trash_restore(falcon::TaskId id) override {
+        falcon::daemon::rpc::JsonRpcError err;
+        auto result = client_.call("falcon.trashRestore",
+                                   nlohmann::json::array({gid_for(id)}), &err);
+        if (!result || !result->is_string()) {
+            return std::nullopt;
+        }
+        return result->get<std::string>();
+    }
+
+    bool trash_purge(falcon::TaskId id) override {
+        falcon::daemon::rpc::JsonRpcError err;
+        return static_cast<bool>(client_.call("falcon.trashPurge",
+                                              nlohmann::json::array({gid_for(id)}),
+                                              &err));
+    }
+
+    int trash_clear() override {
+        falcon::daemon::rpc::JsonRpcError err;
+        if (auto result = client_.call("falcon.trashClear",
+                                       nlohmann::json::array(), &err)) {
+            if (result->is_number_integer()) {
+                return result->get<int>();
+            }
+        }
+        return 0;
     }
 
     std::vector<falcon::daemon::rpc::TaskSnapshot> fetch_tasks() override {

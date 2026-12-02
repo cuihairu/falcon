@@ -225,6 +225,16 @@ void DownloadService::move_task(falcon::TaskId id, const QString& target_dir)
 void DownloadService::remove_task_to_trash(falcon::TaskId id)
 {
     enqueue([this, id]() {
+        if (backend_->trash_available()) {
+            // daemon 模式（todo UI-DL-011）：软删除在 daemon 侧执行——
+            // 取消（如活动）+ 移除任务 + 成品移入暂存区 + 记录删除，
+            // 条目与文件都在 daemon 所在机器
+            if (backend_->trash_task(id)) {
+                emit trash_changed();
+            }
+            return;
+        }
+
         if (!trash_store_) {
             // 无回收站能力（daemon 后端路径）：保持旧语义直接移除
             (void)backend_->remove_task(id);
@@ -285,13 +295,23 @@ void DownloadService::remove_task_to_trash(falcon::TaskId id)
 
 std::vector<TrashEntry> DownloadService::trash_list() const
 {
+    // daemon 模式条目在远端（todo UI-DL-011）；进程内走本地暂存区
+    if (backend_->trash_available()) {
+        return backend_->trash_list();
+    }
     return trash_store_ ? trash_store_->list() : std::vector<TrashEntry>{};
 }
 
 void DownloadService::trash_restore(std::uint64_t id)
 {
     enqueue([this, id]() {
-        if (trash_store_->restore(id)) {
+        if (backend_->trash_available()) {
+            if (backend_->trash_restore(id)) {
+                emit trash_changed();
+            }
+            return;
+        }
+        if (trash_store_ && trash_store_->restore(id)) {
             emit trash_changed();
         }
     });
@@ -300,7 +320,13 @@ void DownloadService::trash_restore(std::uint64_t id)
 void DownloadService::trash_purge(std::uint64_t id)
 {
     enqueue([this, id]() {
-        if (trash_store_->purge(id)) {
+        if (backend_->trash_available()) {
+            if (backend_->trash_purge(id)) {
+                emit trash_changed();
+            }
+            return;
+        }
+        if (trash_store_ && trash_store_->purge(id)) {
             emit trash_changed();
         }
     });
@@ -309,7 +335,13 @@ void DownloadService::trash_purge(std::uint64_t id)
 void DownloadService::trash_clear()
 {
     enqueue([this]() {
-        if (trash_store_->clear() > 0) {
+        if (backend_->trash_available()) {
+            if (backend_->trash_clear() > 0) {
+                emit trash_changed();
+            }
+            return;
+        }
+        if (trash_store_ && trash_store_->clear() > 0) {
             emit trash_changed();
         }
     });

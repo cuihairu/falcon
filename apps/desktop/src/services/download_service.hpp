@@ -90,8 +90,12 @@ public:
     void move_task(falcon::TaskId id, const QString& target_dir);
 
     // ---- 回收站 ----
-    /// 回收站是否可用（进程内后端 + trash_dir 非空）
-    bool trash_available() const { return trash_store_ != nullptr; }
+    /// 回收站是否可用：进程内后端 + trash_dir 非空（本地暂存区），或
+    /// daemon 后端（falcon.trash* 族 RPC，暂存区在 daemon 所在机器，
+    /// todo UI-DL-011）
+    bool trash_available() const {
+        return trash_store_ != nullptr || backend_->trash_available();
+    }
     /// 删除任务进回收站：活动/暂停任务先取消再移除；Completed 任务的
     /// 成品文件移入回收站目录，其余只记录。
     void remove_task_to_trash(falcon::TaskId id);
