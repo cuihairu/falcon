@@ -21,6 +21,7 @@
 #include <curl/curl.h>
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -137,6 +138,36 @@ public:
         if (curl_) {
             curl_easy_cleanup(curl_);
         }
+    }
+
+    // 连接测试细分结果（NAS 节点页连接测试按此分类展示，NAS-004/005）
+    ConnectionStatus probe_status_ = ConnectionStatus::NotConnected;
+    CURLcode last_curl_code_ = CURLE_OK;
+    long last_http_status_ = 0;
+
+    /// 由最近一次请求的传输结果/HTTP 状态归类连接测试结论
+    ConnectionStatus classify_probe(bool request_ok) const {
+        if (request_ok) {
+            return ConnectionStatus::Connected;
+        }
+        if (last_curl_code_ != CURLE_OK) {
+            switch (last_curl_code_) {
+            case CURLE_OPERATION_TIMEDOUT:
+            case CURLE_COULDNT_RESOLVE_HOST:
+            case CURLE_COULDNT_RESOLVE_PROXY:
+            case CURLE_COULDNT_CONNECT:
+            case CURLE_SSL_CONNECT_ERROR:
+            case CURLE_SSL_CIPHER:
+            case CURLE_PEER_FAILED_VERIFICATION:  // 含旧名 CURLE_SSL_CACERT（同值）
+                return ConnectionStatus::Unreachable;
+            default:
+                return ConnectionStatus::Failed;
+            }
+        }
+        if (last_http_status_ == 401 || last_http_status_ == 403) {
+            return ConnectionStatus::AuthRejected;
+        }
+        return ConnectionStatus::Failed;
     }
 
     /// 虚拟路径规范化：'' 与 '/' 均为根；保证前导 '/'、去尾 '/'（根除外）
@@ -265,6 +296,8 @@ public:
 
         long status = 0;
         curl_easy_getinfo(curl_, CURLINFO_RESPONSE_CODE, &status);
+        last_curl_code_ = res;
+        last_http_status_ = status;
         if (status_out) {
             *status_out = status;
         }
@@ -294,8 +327,11 @@ public:
         std::map<std::string, std::string> headers;
         headers["Depth"] = "0";
         headers["Content-Type"] = "application/xml";
-        return perform_request("PROPFIND", build_url("/"), headers,
-                               kPropfindBody, &status);
+        const bool ok = perform_request("PROPFIND", build_url("/"), headers,
+                                        kPropfindBody, &status);
+        probe_status_ = classify_probe(ok);
+
+        return ok;
     }
 
     /// 隐藏文件与通配符过滤（与 S3Browser 同语义）
@@ -364,6 +400,10 @@ WebDavBrowser::WebDavBrowser() : p_impl_(std::make_unique<Impl>()) {}
 
 WebDavBrowser::~WebDavBrowser() = default;
 
+ConnectionStatus WebDavBrowser::last_connection_status() const {
+    return p_impl_->probe_status_;
+}
+
 std::string WebDavBrowser::get_name() const {
     return "WebDAV";
 }
@@ -407,6 +447,16 @@ bool WebDavBrowser::connect(const std::string& url,
         const std::string userpwd =
             p_impl_->config_.username + ":" + p_impl_->config_.password;
         curl_easy_setopt(p_impl_->curl_, CURLOPT_USERPWD, userpwd.c_str());
+    }
+
+    // 可选超时（秒）：连接测试传入防探活吊死；常规连接不传行为不变
+    auto timeout_it = options.find("timeout_seconds");
+    if (timeout_it != options.end()) {
+        const long seconds = std::atol(timeout_it->second.c_str());
+        if (seconds > 0) {
+            curl_easy_setopt(p_impl_->curl_, CURLOPT_TIMEOUT_MS, seconds * 1000L);
+            curl_easy_setopt(p_impl_->curl_, CURLOPT_CONNECTTIMEOUT_MS, seconds * 1000L);
+        }
     }
 
     // PROPFIND Depth:0 探活：路径不通/凭据错误在此即失败

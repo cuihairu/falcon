@@ -20,11 +20,13 @@
 #include "mock_http_server.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <map>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -209,6 +211,59 @@ protected:
 
     std::unique_ptr<MockDavServer> server_;
 };
+
+//------------------------------------------------------------------------------
+// 连接测试细分（NAS-004：成功/认证失败/超时可区分）
+//------------------------------------------------------------------------------
+
+TEST_F(WebDavBrowserMockTest, LastConnectionStatusReportsConnected) {
+    WebDavBrowser browser;
+    EXPECT_TRUE(connectBrowser(browser));
+    EXPECT_EQ(browser.last_connection_status(), ConnectionStatus::Connected);
+}
+
+TEST_F(WebDavBrowserMockTest, LastConnectionStatusReportsAuthRejectedOn401) {
+    MockDavServer server([](const std::string& method, const std::string&) {
+        if (method == "PROPFIND") {
+            return MockDavServer::Response{401, "", {{"WWW-Authenticate",
+                                                      "Basic realm=\"dav\""}}};
+        }
+        return MockDavServer::Response{204, ""};
+    });
+    ASSERT_TRUE(server.start());
+    WebDavBrowser browser;
+    std::map<std::string, std::string> options;
+    options["username"] = "user";
+    options["password"] = "wrong";
+    EXPECT_FALSE(browser.connect(
+        "webdav" + server.base_url().substr(4) + "/dav", options));
+    EXPECT_EQ(browser.last_connection_status(), ConnectionStatus::AuthRejected);
+}
+
+TEST_F(WebDavBrowserMockTest, LastConnectionStatusReportsUnreachableOnClosedPort) {
+    WebDavBrowser browser;
+    std::map<std::string, std::string> options;
+    options["username"] = "user";
+    options["password"] = "pass";
+    EXPECT_FALSE(browser.connect("dav://127.0.0.1:1/dav", options));
+    EXPECT_EQ(browser.last_connection_status(), ConnectionStatus::Unreachable);
+}
+
+TEST_F(WebDavBrowserMockTest, TimeoutOptionYieldsUnreachableOnSlowServer) {
+    MockDavServer server([](const std::string&, const std::string&) {
+        std::this_thread::sleep_for(std::chrono::seconds(2));
+        return MockDavServer::Response{207, multistatusXml(""), {}};
+    });
+    ASSERT_TRUE(server.start());
+    WebDavBrowser browser;
+    std::map<std::string, std::string> options;
+    options["username"] = "user";
+    options["password"] = "pass";
+    options["timeout_seconds"] = "1";
+    EXPECT_FALSE(browser.connect(
+        "webdav" + server.base_url().substr(4) + "/dav", options));
+    EXPECT_EQ(browser.last_connection_status(), ConnectionStatus::Unreachable);
+}
 
 TEST_F(WebDavBrowserMockTest, ConnectProbesWithPropfindDepth0) {
     std::atomic<bool> saw_depth0{false};

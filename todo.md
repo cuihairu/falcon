@@ -295,8 +295,8 @@ OpenWrt 已有 LuCI 任务面板。裸 daemon 回环复验确认 RPC 口令和
 - [x] NAS-001 [P0] 修正 Compose 构建上下文。验收：解析后的 Dockerfile 路径存在，从仓库按文档运行 Compose 能构建镜像。（2026-12-03 context 少一级解析到 apps/，改 ../../../ 后 compose config 解析到仓库根、compose build 实测通过）
 - [ ] NAS-002 [P1] 修正容器健康检查。验收：运行镜像中检查命令可执行，daemon 停止后容器转为不健康。
 - [ ] NAS-003 [P1] 验收容器下载卷。验收：带口令提交任务，文件写入宿主下载卷，数据库写入配置卷，重启后记录仍在。
-- [ ] NAS-004 [P1] NAS 节点页对 WebDAV 配置执行真实连接测试。验收：可区分连接成功、认证失败和超时。
-- [ ] NAS-005 [P1] NAS 节点页对 S3 配置执行真实连接测试。验收：可用凭据通过，错误凭据和不可达端点可区分。
+- [x] NAS-004 [P1] NAS 节点页对 WebDAV 配置执行真实连接测试。验收：可区分连接成功、认证失败和超时。（2026-12-03：IResourceBrowser 增 ConnectionStatus{Connected/AuthRejected/Unreachable/Failed} + last_connection_status() 虚接口（缺省 NotConnected 不破坏旧插件）；WebDavBrowser 在 perform_request 落 curl 码/HTTP 状态并以 PROPFIND Depth:0 探活归类，connect 支持 timeout_seconds（超时归类不可达）；StorageService::test_connection 纯探活（独立浏览器实例、10s 超时、不注册不入表不触发 error/connected 信号）经 connection_tested 异步回传四态；NAS 节点页逐节点「测试连接」按钮（testing→结论回显卡片状态：连接成功/认证失败/不可达·超时/测试失败）+ 添加节点对话框假校验换真探活（一次性连接防累积）。测试：webdav_browser_mock 增 4 例（207→Connected、401→AuthRejected、闭端口→Unreachable、timeout_seconds=1 慢服务→Unreachable）、storage_service_test 增 4 例（S3/WebDAV 三态、不支持协议与缺 Bucket 零网络 failed、纯探测不留注册表痕迹），全量 ctest 2664/2664 绿）
+- [x] NAS-005 [P1] NAS 节点页对 S3 配置执行真实连接测试。验收：可用凭据通过，错误凭据和不可达端点可区分。（2026-12-03：与 NAS-004 同一批——S3Browser perform_s3_request 落 curl 码/HTTP 状态 + test_connection（GET ?max-keys=1）按 SigV4 签名探活归类（403 AccessDenied→AuthRejected、curl 网络错误族→Unreachable），connect 支持 timeout_seconds；服务层 S3 缺 Bucket 直接 failed 零网络（区域字段「区域, Bucket」约定），节点页/对话框同套四态展示。测试：s3_browser_mock 增 4 例（200→Connected、403→AuthRejected、闭端口→Unreachable、超时→Unreachable）+ 服务层共用 4 例，全量 ctest 2664/2664 绿）
 - [ ] NAS-006 [P2] NAS 节点页接通 SMB 存储。验收：可认证并列目录，状态来自真实连接结果。
 - [ ] NAS-007 [P2] NAS 节点页接通 SFTP 存储。验收：可认证并列目录，状态来自真实连接结果。
 - [ ] NAS-008 [P1] 将已验证的 NAS 存储配置接到云盘浏览。验收：从节点卡打开对应远端目录。

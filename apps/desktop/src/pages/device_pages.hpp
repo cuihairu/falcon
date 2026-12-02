@@ -12,7 +12,9 @@
 #pragma once
 
 #include "widgets/proto_page.hpp"
+#include "services/storage_service.hpp"
 
+#include <QMap>
 #include <QStringList>
 #include <QVector>
 
@@ -49,7 +51,8 @@ class NasNodesPage : public ProtoPage
 {
     Q_OBJECT
 public:
-    explicit NasNodesPage(QWidget* parent = nullptr);
+    explicit NasNodesPage(QWidget* parent = nullptr,
+                          QSharedPointer<StorageService> storage_service = {});
 
     void refresh();
 
@@ -59,9 +62,16 @@ signals:
 private slots:
     void on_add_node_clicked();
     void on_remove_node();
+    void on_test_node_connection();
+    void on_connection_tested(const QString& config_name, const QString& status,
+                              const QString& message);
 
 private:
     void build_content();
+
+    QSharedPointer<StorageService> storage_service_;
+    // 最近一次连接测试结论（节点 id → 状态键），refresh 重建卡片时回显
+    QMap<QString, QString> test_results_;
 };
 
 /** 隔空传送：发送入口 + 接收方 + 最近传送 */

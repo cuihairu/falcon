@@ -62,6 +62,7 @@ public:
 
     // IResourceBrowser 接口实现
     std::string get_name() const override;
+    ConnectionStatus last_connection_status() const override;
     std::vector<std::string> get_supported_protocols() const override;
     bool can_handle(const std::string& url) const override;
     bool connect(const std::string& url,

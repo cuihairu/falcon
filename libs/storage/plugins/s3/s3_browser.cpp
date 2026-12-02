@@ -150,6 +150,36 @@ public:
         }
     }
 
+    // 连接测试细分结果（NAS 节点页连接测试按此分类展示，NAS-004/005）
+    ConnectionStatus probe_status_ = ConnectionStatus::NotConnected;
+    CURLcode last_curl_code_ = CURLE_OK;
+    long last_http_status_ = 0;
+
+    /// 由最近一次请求的传输结果/HTTP 状态归类连接测试结论
+    ConnectionStatus classify_probe(bool request_ok) const {
+        if (request_ok) {
+            return ConnectionStatus::Connected;
+        }
+        if (last_curl_code_ != CURLE_OK) {
+            switch (last_curl_code_) {
+            case CURLE_OPERATION_TIMEDOUT:
+            case CURLE_COULDNT_RESOLVE_HOST:
+            case CURLE_COULDNT_RESOLVE_PROXY:
+            case CURLE_COULDNT_CONNECT:
+            case CURLE_SSL_CONNECT_ERROR:
+            case CURLE_SSL_CIPHER:
+            case CURLE_PEER_FAILED_VERIFICATION:  // 含旧名 CURLE_SSL_CACERT（同值）
+                return ConnectionStatus::Unreachable;
+            default:
+                return ConnectionStatus::Failed;
+            }
+        }
+        if (last_http_status_ == 401 || last_http_status_ == 403) {
+            return ConnectionStatus::AuthRejected;
+        }
+        return ConnectionStatus::Failed;
+    }
+
     std::string build_s3_url(const std::string& bucket, const std::string& key = "") {
         // 自定义 endpoint（S3 兼容服务，如 MinIO）走 path-style：endpoint/bucket/key；
         // 否则用 AWS 官方 virtual-host 风格域名
@@ -310,6 +340,8 @@ public:
         // 传输结果，S3 用状态码表达对象不存在/权限不足等业务错误
         long status = 0;
         curl_easy_getinfo(curl_, CURLINFO_RESPONSE_CODE, &status);
+        last_curl_code_ = res;
+        last_http_status_ = status;
         const bool request_ok = (res == CURLE_OK) && status >= 200 && status < 400;
         if (ok) {
             *ok = request_ok;
@@ -413,6 +445,7 @@ public:
     bool test_connection() {
         std::string url = build_s3_url(s3_url_.bucket);
         std::string response = perform_s3_request("GET", url + "?max-keys=1", {});
+        probe_status_ = classify_probe(!response.empty());
 
         return !response.empty();
     }
@@ -498,6 +531,10 @@ public:
 };
 
 // S3Browser 公共接口实现
+ConnectionStatus S3Browser::last_connection_status() const {
+    return p_impl_->probe_status_;
+}
+
 S3Browser::S3Browser() : p_impl_(std::make_unique<Impl>()) {}
 
 S3Browser::~S3Browser() = default;
@@ -541,6 +578,16 @@ bool S3Browser::connect(const std::string& url,
     it = options.find("endpoint");
     if (it != options.end()) {
         p_impl_->s3_url_.endpoint = it->second;
+    }
+
+    // 可选超时（秒）：连接测试传入防探活吊死；常规连接不传行为不变
+    it = options.find("timeout_seconds");
+    if (it != options.end()) {
+        const long seconds = std::atol(it->second.c_str());
+        if (seconds > 0) {
+            curl_easy_setopt(p_impl_->curl_, CURLOPT_TIMEOUT_MS, seconds * 1000L);
+            curl_easy_setopt(p_impl_->curl_, CURLOPT_CONNECTTIMEOUT_MS, seconds * 1000L);
+        }
     }
 
     // 测试连接

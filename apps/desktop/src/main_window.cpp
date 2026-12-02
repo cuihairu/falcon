@@ -504,18 +504,41 @@ void MainWindow::open_add_node_dialog()
     proto::AddNodeDialog dialog(this);
     connect(&dialog, &proto::AddNodeDialog::test_connection_requested, this,
             [this](const proto::NodeDraft& draft) {
-                // 本地参数校验：协议白名单 + endpoint 形制；真实网络探测需后端
-                const QStringList allowed = {"WebDAV", "SMB", "SMB3", "SFTP", "FTPS", "S3", "Samba", "Aria2"};
-                const bool protocol_ok = allowed.contains(draft.protocol, Qt::CaseInsensitive);
-                const bool endpoint_ok = draft.endpoint.contains(QStringLiteral("://"));
-                if (protocol_ok && endpoint_ok) {
-                    QMessageBox::information(this, tr("测试连接"),
-                                             tr("参数校验通过：%1 / %2。实际连通性探测需后端接入。")
-                                                 .arg(draft.protocol, draft.endpoint));
-                } else {
+                // 真实连接探活（NAS-004/005）：结果经 connection_tested 异步回传
+                const QString status_key = draft.protocol.toLower();
+                if (!storage_service_->test_connection_supported(status_key)) {
                     QMessageBox::warning(this, tr("测试连接"),
-                                         tr("参数不合法：协议需在白名单内，Endpoint 需含协议前缀（如 https://）。"));
+                                         tr("该协议暂不支持真实连接测试（当前支持 WebDAV/S3）。"));
+                    return;
                 }
+                CloudStorageConfig config;
+                config.name = QStringLiteral("node-test");
+                config.protocol = status_key;
+                config.endpoint = draft.endpoint;
+                config.access_key = draft.access_key;
+                config.secret_key = draft.secret_key;
+                const QStringList region_bucket = draft.region.split(QLatin1Char(','));
+                config.region = region_bucket.value(0).trimmed();
+                config.bucket = status_key == QStringLiteral("s3")
+                                    ? (region_bucket.size() > 1
+                                           ? region_bucket.value(1).trimmed()
+                                           : region_bucket.value(0).trimmed())
+                                    : QString();
+                // 一次性回执（对话框可反复打开，避免连接累积）
+                connect(storage_service_.get(), &StorageService::connection_tested,
+                        this,
+                        [this](const QString&, const QString& status, const QString& message) {
+                            if (status == QStringLiteral("connected")) {
+                                QMessageBox::information(this, tr("测试连接"),
+                                                         tr("连接成功。"));
+                            } else {
+                                QMessageBox::warning(this, tr("测试连接"),
+                                                     tr("测试结论：%1").arg(message));
+                            }
+                        },
+                        static_cast<Qt::ConnectionType>(Qt::AutoConnection
+                                                        | Qt::SingleShotConnection));
+                storage_service_->test_connection(config);
             });
     connect(&dialog, &proto::AddNodeDialog::save_requested, this,
             [this](const proto::NodeDraft& draft) {
@@ -742,8 +765,12 @@ void MainWindow::create_pages()
                 }
             });
 
+    // 共享存储服务（浏览器注册表单例：云盘页与 NAS 节点页同源，NAS-008
+    // 后续可把已验证的 NAS 配置直接在云盘页复用）
+    storage_service_ = QSharedPointer<StorageService>::create();
+
     // 云盘页面
-    cloud_page_ = new CloudPage(this);
+    cloud_page_ = new CloudPage(this, storage_service_);
     content_stack_->addWidget(cloud_page_);
 
     // 发现页面
@@ -863,7 +890,7 @@ void MainWindow::create_pages()
     connect(cross_device_page, &proto::CrossDevicePage::airdrop_requested,
             this, [this]() { content_stack_->setCurrentIndex(PAGE_AIRDROP); });
 
-    auto* nas_nodes_page = new proto::NasNodesPage(this);
+    auto* nas_nodes_page = new proto::NasNodesPage(this, storage_service_);
     content_stack_->addWidget(nas_nodes_page);
     connect(nas_nodes_page, &proto::NasNodesPage::add_node_requested,
             this, [this]() { open_add_node_dialog(); });

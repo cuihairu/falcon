@@ -110,11 +110,33 @@ struct ListOptions {
 };
 
 /**
+ * @brief 连接测试细分结果（连接失败时的原因分类）
+ */
+enum class ConnectionStatus {
+    NotConnected,   ///< 尚未发起连接
+    Connected,      ///< 连接成功（探活请求 2xx/3xx）
+    AuthRejected,   ///< 服务端拒绝凭据（HTTP 401/403）
+    Unreachable,    ///< 网络层不可达（解析失败/拒连/超时/TLS 失败）
+    Failed,         ///< 其他失败（HTTP 4xx/5xx 业务错误等）
+};
+
+/**
  * @brief 资源浏览器接口
  */
 class IResourceBrowser {
 public:
     virtual ~IResourceBrowser() = default;
+
+    /**
+     * @brief 上一次 connect() 的细分结果
+     *
+     * connect() 只返回 bool，认证失败/网络不可达/业务错误的区分
+     * 供 NAS 节点页连接测试等场景使用。缺省实现恒返回
+     * NotConnected；有能力探活的浏览器（S3/WebDAV 等）覆盖。
+     */
+    virtual ConnectionStatus last_connection_status() const {
+        return ConnectionStatus::NotConnected;
+    }
 
     /**
      * @brief 获取浏览器名称

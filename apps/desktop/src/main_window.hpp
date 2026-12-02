@@ -30,6 +30,7 @@ class StatusBar;
 class DownloadPage;
 class TrashPage;
 class CloudPage;
+class StorageService;
 class SettingsPage;
 class ClipboardMonitor;
 class HttpIpcServer;
@@ -177,6 +178,7 @@ private:
     QStackedWidget* content_stack_;
 
     // 页面实例
+    QSharedPointer<StorageService> storage_service_;  // 全应用共享（云盘页/NAS 节点页/添加节点）
     DownloadPage* download_page_;
     TrashPage* trash_page_;
     CloudPage* cloud_page_ = nullptr;

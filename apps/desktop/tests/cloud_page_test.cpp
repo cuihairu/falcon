@@ -68,15 +68,17 @@ CloudStorageConfig make_config(const QString& name, const QString& protocol,
     return config;
 }
 
-/// 本地待上传文件真实落盘（含 NUL；跨用例同名覆盖写）
-QString write_temp_file(const std::string& payload)
+/// 本地待上传文件真实落盘（含 NUL）。文件名必须按用例区分：两用例经
+/// gtest_discover_tests 各自一进程并发跑，共享 /tmp 固定名会互相覆盖
+/// 在途上传文件，体逐字节断言偶发假红（2026-12-03 压测 8/12 复现实证）
+QString write_temp_file(const QString& file_name, const std::string& payload)
 {
     std::error_code ec;
     const auto dir = std::filesystem::temp_directory_path(ec);
     if (ec) {
         return {};
     }
-    const auto path = dir / "falcon-cloud-page-up.bin";
+    const auto path = dir / file_name.toStdString();
     {
         std::ofstream out(path, std::ios::binary);
         out.write(payload.data(), static_cast<std::streamsize>(payload.size()));
@@ -129,7 +131,7 @@ TEST_F(CloudPageExternalUploadTest, ExternalUploadUploadsAfterConnectAndShowsRem
     static const std::string payload = std::string("bin\0ary!", 8);
     // 列表（连接时与上传完成后的刷新）返回刚上传的对象：表内容即远端结果
     static const std::string kListBody =
-        R"({"Contents":[{"Key":"falcon-cloud-page-up.bin","Size":)" +
+        R"({"Contents":[{"Key":"falcon-cloud-page-up1.bin","Size":)" +
         std::to_string(payload.size()) +
         R"(,"LastModified":"2026-12-03T00:00:00Z","ETag":"\"c1\""}]})";
     MockHttpServer server([](const std::string& method, const std::string& path) {
@@ -144,7 +146,7 @@ TEST_F(CloudPageExternalUploadTest, ExternalUploadUploadsAfterConnectAndShowsRem
     ASSERT_TRUE(server.start());
 
     // 未连接先挂起：页面出现「待上传」提示，零网络请求
-    const QString local = write_temp_file(payload);
+    const QString local = write_temp_file("falcon-cloud-page-up1.bin", payload);
     ASSERT_FALSE(local.isEmpty());
     page_->begin_external_upload(local);
     EXPECT_TRUE(page_labels(*page_).join(QChar(';')).contains(
@@ -161,8 +163,8 @@ TEST_F(CloudPageExternalUploadTest, ExternalUploadUploadsAfterConnectAndShowsRem
     ASSERT_TRUE(spin_until([&] {
         for (const auto& [method, path] : server.requests()) {
             if (method == "PUT"
-                && path == "/testbucket/falcon-cloud-page-up.bin") {
-                return first_row_name(*page_) == "falcon-cloud-page-up.bin";
+                && path == "/testbucket/falcon-cloud-page-up1.bin") {
+                return first_row_name(*page_) == "falcon-cloud-page-up1.bin";
             }
         }
         return false;
@@ -176,7 +178,7 @@ TEST_F(CloudPageExternalUploadTest, ExternalUploadUploadsAfterConnectAndShowsRem
     for (size_t i = 0; i < reqs.size(); ++i) {
         if (reqs[i].first == "PUT") {
             saw_put = true;
-            EXPECT_EQ(reqs[i].second, "/testbucket/falcon-cloud-page-up.bin")
+            EXPECT_EQ(reqs[i].second, "/testbucket/falcon-cloud-page-up1.bin")
                 << reqs[i].second;
             EXPECT_EQ(bodies[i], payload) << "body size " << bodies[i].size();
         }
@@ -199,7 +201,7 @@ TEST_F(CloudPageExternalUploadTest, ExternalUploadOnUnsupportedStorageStaysPendi
     ASSERT_TRUE(service_->is_connected(QStringLiteral("ossbox")));
     QApplication::processEvents(QEventLoop::AllEvents, 50);
 
-    const QString local = write_temp_file("payload");
+    const QString local = write_temp_file("falcon-cloud-page-up2.bin", "payload");
     ASSERT_FALSE(local.isEmpty());
     page_->begin_external_upload(local);
 
@@ -218,7 +220,7 @@ TEST_F(CloudPageExternalUploadTest, ExternalUploadOnUnsupportedStorageStaysPendi
         }
         if (path.find("list-type=2") != std::string::npos) {
             return MockHttpServer::Response{200,
-                R"({"Contents":[{"Key":"falcon-cloud-page-up.bin","Size":7,)"
+                R"({"Contents":[{"Key":"falcon-cloud-page-up2.bin","Size":7,)"
                 R"("LastModified":"2026-12-03T00:00:00Z","ETag":"\"c2\""}]})"};
         }
         return MockHttpServer::Response{200, "{}"};
@@ -231,17 +233,17 @@ TEST_F(CloudPageExternalUploadTest, ExternalUploadOnUnsupportedStorageStaysPendi
         bool saw_put = false;
         for (const auto& [method, path] : s3_server.requests()) {
             if (method == "PUT"
-                && path == "/testbucket/falcon-cloud-page-up.bin") {
+                && path == "/testbucket/falcon-cloud-page-up2.bin") {
                 saw_put = true;
             }
         }
-        return saw_put && first_row_name(*page_) == "falcon-cloud-page-up.bin";
+        return saw_put && first_row_name(*page_) == "falcon-cloud-page-up2.bin";
     })) << "挂起文件必须随下一次可上传连接自动发车且刷新可见";
     bool saw_put = false;
     for (const auto& [method, path] : s3_server.requests()) {
         if (method == "PUT") {
             saw_put = true;
-            EXPECT_EQ(path, "/testbucket/falcon-cloud-page-up.bin") << path;
+            EXPECT_EQ(path, "/testbucket/falcon-cloud-page-up2.bin") << path;
         }
     }
     EXPECT_TRUE(saw_put);

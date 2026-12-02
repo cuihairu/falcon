@@ -17,8 +17,10 @@
 
 #include "mock_http_server.hpp"
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 #include <map>
 #include <string>
 #include <system_error>
@@ -167,6 +169,62 @@ TEST_F(S3BrowserMockTest, ConnectFailsWhenServerUnreachable) {
     options["access_key_id"] = "k";
     options["secret_access_key"] = "s";
     EXPECT_FALSE(browser.connect("s3://" + std::string(kBucket), options));
+}
+
+//------------------------------------------------------------------------------
+// 连接测试细分（NAS-005：成功/认证失败/不可达可区分）
+//------------------------------------------------------------------------------
+
+TEST_F(S3BrowserMockTest, LastConnectionStatusReportsConnected) {
+    S3Browser browser;
+    EXPECT_TRUE(connectBrowser(browser));
+    EXPECT_EQ(browser.last_connection_status(), ConnectionStatus::Connected);
+}
+
+TEST_F(S3BrowserMockTest, LastConnectionStatusReportsAuthRejectedOn403) {
+    MockHttpServer server([](const std::string&, const std::string&) {
+        return MockHttpServer::Response{
+            403, "<?xml version=\"1.0\"?>"
+                 "<Error><Code>AccessDenied</Code>"
+                 "<Message>Access Denied</Message></Error>"};
+    });
+    ASSERT_TRUE(server.start());
+    S3Browser browser;
+    std::map<std::string, std::string> options;
+    options["endpoint"] = server.base_url();
+    options["access_key_id"] = "bad";
+    options["secret_access_key"] = "creds";
+    options["region"] = "us-west-2";
+    EXPECT_FALSE(browser.connect("s3://" + std::string(kBucket), options));
+    EXPECT_EQ(browser.last_connection_status(), ConnectionStatus::AuthRejected);
+}
+
+TEST_F(S3BrowserMockTest, LastConnectionStatusReportsUnreachableOnClosedPort) {
+    S3Browser browser;
+    std::map<std::string, std::string> options;
+    options["endpoint"] = "http://127.0.0.1:1";  // 保留端口，必然拒绝
+    options["access_key_id"] = "k";
+    options["secret_access_key"] = "s";
+    EXPECT_FALSE(browser.connect("s3://" + std::string(kBucket), options));
+    EXPECT_EQ(browser.last_connection_status(), ConnectionStatus::Unreachable);
+}
+
+TEST_F(S3BrowserMockTest, TimeoutOptionYieldsUnreachableOnSlowServer) {
+    // 探活防吊死：timeout_seconds=1 慢服务端必超时，归类不可达
+    MockHttpServer server([](const std::string&, const std::string&) {
+        std::this_thread::sleep_for(std::chrono::seconds(2));
+        return MockHttpServer::Response{200, "{}"};
+    });
+    ASSERT_TRUE(server.start());
+    S3Browser browser;
+    std::map<std::string, std::string> options;
+    options["endpoint"] = server.base_url();
+    options["access_key_id"] = "k";
+    options["secret_access_key"] = "s";
+    options["region"] = "us-west-2";
+    options["timeout_seconds"] = "1";
+    EXPECT_FALSE(browser.connect("s3://" + std::string(kBucket), options));
+    EXPECT_EQ(browser.last_connection_status(), ConnectionStatus::Unreachable);
 }
 
 TEST_F(S3BrowserMockTest, ListDirectoryParsesXmlContents) {

@@ -118,6 +118,13 @@ protected:
                     last_download_local = local_path;
                     ++download_requested_count;
                 });
+        QObject::connect(service.get(), &StorageService::connection_tested, service.get(),
+                [this](const QString& name, const QString& status, const QString& message) {
+                    last_tested_name = name;
+                    last_tested_status = status;
+                    last_tested_message = message;
+                    ++connection_tested_count;
+                });
     }
 
     std::unique_ptr<StorageService> service;
@@ -136,6 +143,10 @@ protected:
     QList<RemoteResourceInfo> last_loaded_resources;
     QString last_download_url;
     QString last_download_local;
+    QString last_tested_name;
+    QString last_tested_status;
+    QString last_tested_message;
+    int connection_tested_count = 0;
 };
 
 } // namespace
@@ -697,6 +708,98 @@ TEST_F(StorageServiceTest, UploadUploadsFileThroughWebDavAndListsBack)
     EXPECT_EQ(resources[0].name.toStdString(), "falcon-dav-up.bin");
     EXPECT_EQ(resources[0].path.toStdString(), "falcon-dav-up.bin");
     EXPECT_EQ(resources[0].size, static_cast<qint64>(payload.size()));
+}
+
+// ---------- 连接测试细分（NAS-004/005）----------
+
+TEST_F(StorageServiceTest, TestConnectionClassifiesS3Outcomes)
+{
+    // 成功：200 探活；认证失败：403；不可达：闭端口——三态可区分
+    MockHttpServer ok_server([](const std::string&, const std::string&) {
+        return MockHttpServer::Response{200, "{}"};
+    });
+    ASSERT_TRUE(ok_server.start());
+    service->test_connection(make_config(
+        "probe-ok", "s3", "bkt", QString::fromStdString(ok_server.base_url())));
+    EXPECT_TRUE(spin_until([&] { return last_tested_status == "connected"; }));
+    EXPECT_EQ(last_tested_name.toStdString(), "probe-ok");
+
+    MockHttpServer auth_server([](const std::string&, const std::string&) {
+        return MockHttpServer::Response{
+            403, "<Error><Code>AccessDenied</Code></Error>"};
+    });
+    ASSERT_TRUE(auth_server.start());
+    last_tested_status.clear();
+    service->test_connection(make_config(
+        "probe-auth", "s3", "bkt", QString::fromStdString(auth_server.base_url())));
+    EXPECT_TRUE(spin_until([&] { return last_tested_status == "auth_rejected"; }));
+
+    last_tested_status.clear();
+    service->test_connection(
+        make_config("probe-dead", "s3", "bkt", "http://127.0.0.1:1"));
+    EXPECT_TRUE(spin_until([&] { return last_tested_status == "unreachable"; }));
+}
+
+TEST_F(StorageServiceTest, TestConnectionClassifiesWebDavOutcomes)
+{
+    // 成功：207 multistatus；认证失败：401（凭据被拒）
+    MockHttpServer ok_server([](const std::string& method, const std::string&) {
+        if (method == "PROPFIND") {
+            return MockHttpServer::Response{
+                207, "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+                     "<d:multistatus xmlns:d=\"DAV:\"></d:multistatus>",
+                {{"Content-Type", "application/xml"}}};
+        }
+        return MockHttpServer::Response{204, ""};
+    });
+    ASSERT_TRUE(ok_server.start());
+    service->test_connection(make_config(
+        "probe-dav", "webdav", "testbucket",
+        QString::fromStdString(ok_server.base_url())));
+    EXPECT_TRUE(spin_until([&] { return last_tested_status == "connected"; }));
+
+    MockHttpServer auth_server([](const std::string& method, const std::string&) {
+        if (method == "PROPFIND") {
+            return MockHttpServer::Response{
+                401, "", {{"WWW-Authenticate", "Basic realm=\"dav\""}}};
+        }
+        return MockHttpServer::Response{204, ""};
+    });
+    ASSERT_TRUE(auth_server.start());
+    last_tested_status.clear();
+    service->test_connection(make_config(
+        "probe-dav-auth", "webdav", "testbucket",
+        QString::fromStdString(auth_server.base_url())));
+    EXPECT_TRUE(spin_until([&] { return last_tested_status == "auth_rejected"; }));
+}
+
+TEST_F(StorageServiceTest, TestConnectionUnsupportedProtocolAndMissingBucketFail)
+{
+    // 非浏览器工厂协议：failed（零网络）；S3 缺 Bucket：failed（零网络）
+    service->test_connection(make_config("probe-smb", "smb", "share"));
+    EXPECT_TRUE(spin_until([&] { return last_tested_status == "failed"; }));
+
+    last_tested_status.clear();
+    service->test_connection(
+        make_config("probe-nb", "s3", "", "http://127.0.0.1:1"));
+    EXPECT_TRUE(spin_until([&] { return last_tested_status == "failed"; }));
+}
+
+TEST_F(StorageServiceTest, TestConnectionIsPureProbeAndLeavesNoRegistryState)
+{
+    // 纯探测：不注册浏览器、不入配置表、不触发 connected/error 信号
+    MockHttpServer server([](const std::string&, const std::string&) {
+        return MockHttpServer::Response{200, "{}"};
+    });
+    ASSERT_TRUE(server.start());
+    service->test_connection(make_config(
+        "probe-only", "s3", "bkt", QString::fromStdString(server.base_url())));
+    EXPECT_TRUE(spin_until([&] { return last_tested_status == "connected"; }));
+
+    EXPECT_EQ(connected_count, 0);
+    EXPECT_EQ(error_count, 0);
+    EXPECT_TRUE(service->connected_storages().isEmpty());
+    EXPECT_FALSE(service->is_connected("probe-only"));
 }
 
 int main(int argc, char** argv)

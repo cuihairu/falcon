@@ -261,6 +261,88 @@ bool StorageService::connect_storage(const CloudStorageConfig& config) {
     return true;
 }
 
+void StorageService::test_connection(const CloudStorageConfig& config) {
+    // 纯探测：独立浏览器实例（不注册、不入配置表），探活自带超时防吊死
+    auto browser = falcon::BrowserFactory::create_browser(config.protocol.toStdString());
+    if (!browser) {
+        emit connection_tested(config.name, QStringLiteral("failed"),
+            tr("Unsupported protocol: %1").arg(config.protocol));
+        return;
+    }
+    auto shared_browser = std::shared_ptr<falcon::IResourceBrowser>(std::move(browser));
+
+    std::string url = p_impl_->build_connection_url(config);
+    if (url.empty()) {
+        emit connection_tested(config.name, QStringLiteral("failed"),
+            tr("Failed to build connection URL"));
+        return;
+    }
+
+    if (config.protocol.compare(QStringLiteral("s3"), Qt::CaseInsensitive) == 0
+        && config.bucket.trimmed().isEmpty()) {
+        emit connection_tested(config.name, QStringLiteral("failed"),
+            tr("S3 test requires a bucket (fill the Region field as \"Region, Bucket\")"));
+        return;
+    }
+
+    auto options = to_connection_options(config);
+    options["timeout_seconds"] = "10";
+
+    QEventLoop loop;
+    QElapsedTimer timer;
+    timer.start();
+    QString error_message;
+    QFuture<bool> future = QtConcurrent::run([shared_browser, url, options,
+                                              &error_message]() {
+        try {
+            return shared_browser->connect(url, options);
+        } catch (const std::exception& e) {
+            error_message = QString::fromStdString(e.what());
+            return false;
+        }
+    });
+
+    // 探活请求带 10s 超时，此上限仅为兜底
+    while (!future.isFinished() && timer.elapsed() < 30000) {
+        loop.processEvents(QEventLoop::AllEvents, 50);
+    }
+
+    if (!future.isFinished()) {
+        emit connection_tested(config.name, QStringLiteral("unreachable"),
+            tr("Connection timed out"));
+        return;
+    }
+
+    if (future.result()) {
+        emit connection_tested(config.name, QStringLiteral("connected"),
+            tr("Connection succeeded"));
+        return;
+    }
+
+    QString status;
+    QString message;
+    switch (shared_browser->last_connection_status()) {
+    case falcon::ConnectionStatus::AuthRejected:
+        status = QStringLiteral("auth_rejected");
+        message = tr("Authentication rejected (401/403), check credentials");
+        break;
+    case falcon::ConnectionStatus::Unreachable:
+        status = QStringLiteral("unreachable");
+        message = tr("Endpoint unreachable or timed out");
+        break;
+    default:
+        status = QStringLiteral("failed");
+        message = error_message.isEmpty()
+                      ? tr("Connection failed") : error_message;
+        break;
+    }
+    emit connection_tested(config.name, status, message);
+}
+
+bool StorageService::test_connection_supported(const QString& protocol) const {
+    return falcon::BrowserFactory::is_supported(protocol.toLower().toStdString());
+}
+
 void StorageService::disconnect_storage(const QString& config_name) {
     std::shared_ptr<falcon::IResourceBrowser> browser;
     {

@@ -196,13 +196,20 @@ QString CrossDevicePage::sync_key_for(QObject* sender) const
 // ============================================================
 // NAS 与路由
 // ============================================================
-NasNodesPage::NasNodesPage(QWidget* parent)
+NasNodesPage::NasNodesPage(QWidget* parent,
+                           QSharedPointer<StorageService> storage_service)
     : ProtoPage(parent)
+    , storage_service_(storage_service
+                           ? storage_service
+                           : QSharedPointer<StorageService>(new StorageService(this)))
 {
     set_header(tr("NAS 与路由"),
                tr("按协议层接入 NAS / 路由；原生安装 Falcon 的设备可作为常驻节点。"));
     auto* add_button = add_header_button(tr("添加节点"));
     connect(add_button, &QPushButton::clicked, this, &NasNodesPage::on_add_node_clicked);
+    // 真实连接测试回传（NAS-004/005）：结论入 test_results_，卡片状态回显
+    connect(storage_service_.get(), &StorageService::connection_tested,
+            this, &NasNodesPage::on_connection_tested);
     refresh();
 }
 
@@ -217,7 +224,7 @@ void NasNodesPage::build_content()
     auto* content = content_layout();
     content->addWidget(notice(
         tr("接入优先级：WebDAV ＞ SMB ＞ SFTP/FTPS ＞ 厂商 API。节点配置保存在本机，"
-           "连接测试为本地参数校验；实际挂载需后端接入。"),
+           "WebDAV/S3 节点可执行真实连接测试（成功、认证失败、超时分别提示）。"),
         this, true));
 
     auto* nodes_card = section_card(QString(), this);
@@ -228,14 +235,62 @@ void NasNodesPage::build_content()
         empty->setObjectName("summaryCaption");
         nodes_layout->addWidget(empty);
     } else {
+        // 连接测试结论 → 卡片状态文案（NAS-004/005）
+        auto status_display = [this](const NasNode& node) -> QPair<QString, bool> {
+            const QString result = test_results_.value(node.id);
+            if (result == QStringLiteral("connected")) {
+                return {tr("连接成功"), true};
+            }
+            if (result == QStringLiteral("auth_rejected")) {
+                return {tr("认证失败"), false};
+            }
+            if (result == QStringLiteral("unreachable")) {
+                return {tr("不可达/超时"), false};
+            }
+            if (result == QStringLiteral("failed")) {
+                return {tr("测试失败"), false};
+            }
+            if (result == QStringLiteral("testing")) {
+                return {tr("测试中…"), true};
+            }
+            return {node.online ? tr("在线") : tr("未连接"), node.online};
+        };
+
         QVector<QWidget*> cards;
         for (const NasNode& node : nodes) {
-            cards << removable_node_card(
+            const QPair<QString, bool> status = status_display(node);
+            auto* host = new QWidget(nodes_card);
+            auto* layout = new QVBoxLayout(host);
+            layout->setContentsMargins(0, 0, 0, 0);
+            layout->setSpacing(8);
+            layout->addWidget(node_card(
                 QStringLiteral("▤"), node.name,
                 node.protocol.isEmpty() ? tr("存储节点") : node.protocol + (node.endpoint.isEmpty() ? QString() : QStringLiteral(" · ") + node.endpoint),
-                node.online ? tr("在线") : tr("未连接"), node.online,
+                status.first, status.second,
                 node.capabilities, tr("添加于 %1").arg(format_timestamp(node.added_at)),
-                node.id, this, SLOT(on_remove_node()), nodes_card);
+                host));
+            auto* actions = new QHBoxLayout();
+            actions->setSpacing(6);
+            auto* test = new QPushButton(tr("测试连接"), host);
+            test->setObjectName("toolButton");
+            test->setProperty(kIdProperty, node.id);
+            test->setEnabled(storage_service_->test_connection_supported(node.protocol));
+            if (test->isEnabled()) {
+                connect(test, &QPushButton::clicked,
+                        this, &NasNodesPage::on_test_node_connection);
+            }
+            test->setToolTip(test->isEnabled()
+                                 ? tr("对配置执行真实连接探活（成功/认证失败/超时可区分）")
+                                 : tr("该协议暂不支持真实连接测试（当前支持 WebDAV/S3）"));
+            actions->addWidget(test);
+            auto* remove = new QPushButton(tr("移除"), host);
+            remove->setObjectName("toolButton");
+            remove->setProperty(kIdProperty, node.id);
+            connect(remove, &QPushButton::clicked, this, &NasNodesPage::on_remove_node);
+            actions->addWidget(remove);
+            actions->addStretch();
+            layout->addLayout(actions);
+            cards << host;
         }
         nodes_layout->addWidget(card_grid(cards, 2, nodes_card));
     }
@@ -263,7 +318,62 @@ void NasNodesPage::on_remove_node()
         return;
     }
     LocalStore::instance().remove_nas_node(button->property(kIdProperty).toString());
+    test_results_.remove(button->property(kIdProperty).toString());
     refresh();
+}
+
+void NasNodesPage::on_test_node_connection()
+{
+    auto* button = qobject_cast<QPushButton*>(sender());
+    if (!button) {
+        return;
+    }
+    const QString id = button->property(kIdProperty).toString();
+    NasNode node;
+    for (const NasNode& entry : LocalStore::instance().nas_nodes()) {
+        if (entry.id == id) {
+            node = entry;
+            break;
+        }
+    }
+    if (node.id.isEmpty()) {
+        return;
+    }
+
+    // NasNode → 探测配置：协议归一小写（节点存展示名 WebDAV/S3）；
+    // 区域字段容错承载 Bucket（「区域, Bucket」约定，S3 探活必需）
+    CloudStorageConfig config;
+    config.name = node.id;
+    config.protocol = node.protocol.toLower();
+    config.endpoint = node.endpoint;
+    config.access_key = node.access_key;
+    config.secret_key = node.secret_key;
+    const QStringList region_bucket = node.region.split(QLatin1Char(','));
+    config.region = region_bucket.value(0).trimmed();
+    config.bucket = region_bucket.size() > 1 ? region_bucket.value(1).trimmed()
+                                             : region_bucket.value(0).trimmed();
+    if (config.protocol != QStringLiteral("s3")) {
+        config.bucket.clear();
+    }
+
+    test_results_[id] = QStringLiteral("testing");
+    refresh();
+    storage_service_->test_connection(config);
+}
+
+void NasNodesPage::on_connection_tested(const QString& config_name,
+                                        const QString& status,
+                                        const QString& message)
+{
+    if (!test_results_.contains(config_name)) {
+        return;  // 非本页发起的测试（添加节点对话框等）
+    }
+    test_results_[config_name] = status;
+    refresh();
+    if (status != QStringLiteral("connected") && !message.isEmpty()) {
+        QMessageBox::warning(this, tr("测试连接"),
+                             tr("测试结论：%1").arg(message));
+    }
 }
 
 // ============================================================

@@ -108,12 +108,27 @@ public:
     void request_download(const QString& config_name, const QString& remote_path,
                          const QString& local_path);
 
+    // 连接测试（NAS 节点页/添加节点对话框，NAS-004/005）
+    /**
+     * @brief 对配置执行真实连接探活，结果经 connection_tested 异步回传
+     *
+     * 与 connect_storage 不同：不注册浏览器、不入配置表，纯探测。
+     * 协议未被浏览器工厂支持时同步回传 status="failed"。
+     * status 取值："connected" / "auth_rejected" / "unreachable" / "failed"。
+     */
+    void test_connection(const CloudStorageConfig& config);
+
+    /// 协议是否具备真实连接测试能力（BrowserFactory 可创建浏览器）
+    bool test_connection_supported(const QString& protocol) const;
+
 signals:
     void connected(const QString& config_name);
     void disconnected(const QString& config_name);
     void error(const QString& config_name, const QString& message);
     void directory_loaded(const QString& config_name, const QString& path, const QList<RemoteResourceInfo>& resources);
     void download_requested(const QString& url, const QString& local_path);
+    void connection_tested(const QString& config_name, const QString& status,
+                           const QString& message);
 
 private:
     struct Impl;

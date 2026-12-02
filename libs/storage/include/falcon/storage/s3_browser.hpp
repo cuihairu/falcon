@@ -57,6 +57,7 @@ public:
     std::string get_name() const override;
     std::vector<std::string> get_supported_protocols() const override;
     bool can_handle(const std::string& url) const override;
+    ConnectionStatus last_connection_status() const override;
     bool connect(const std::string& url,
                  const std::map<std::string, std::string>& options = {}) override;
     void disconnect() override;
