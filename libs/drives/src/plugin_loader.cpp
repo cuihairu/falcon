@@ -48,24 +48,26 @@ const falcon_host_api*& host_api_slot() {
     return api;
 }
 
+// 平台差异只落在数组取值上；数组与计数必须在所有平台无条件定义——
+// 定义被 #if 门控而使用点在门外，Windows (MSVC) 编译即 C2065
+// （run 46808549761）。
 #if defined(_WIN32)
-const char kLibrarySuffix[] = ".dll";
+const char* const kLibrarySuffixes[] = {".dll"};
 using LibraryHandle = HMODULE;
-#else
-#  if defined(__APPLE__)
+#elif defined(__APPLE__)
 // Apple: CMake MODULE targets default to the .so suffix even on macOS
 // (CI log: "Linking ... libfalcon_drive_config_storage.so"), while dlopen
 // accepts both suffixes — accept both or the discovery filter drops every
 // plugin and the facade runs headless (run 46791122716: all
 // ConfigManagerTest Initialize=false within 1ms).
-const char* kLibrarySuffixes[] = {".dylib", ".so"};
-const std::size_t kLibrarySuffixCount = 2;
-#  else
-const char* kLibrarySuffixes[] = {".so"};
-const std::size_t kLibrarySuffixCount = 1;
-#  endif
+const char* const kLibrarySuffixes[] = {".dylib", ".so"};
+using LibraryHandle = void*;
+#else
+const char* const kLibrarySuffixes[] = {".so"};
 using LibraryHandle = void*;
 #endif
+const std::size_t kLibrarySuffixCount =
+    sizeof(kLibrarySuffixes) / sizeof(kLibrarySuffixes[0]);
 
 LibraryHandle open_library(const fs::path& path) {
 #if defined(_WIN32)
