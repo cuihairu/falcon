@@ -152,9 +152,12 @@ public:
         sqlite3_bind_int64(stmt, bind_index++, static_cast<sqlite3_int64>(record.speed));
         sqlite3_bind_text(stmt, bind_index++, record.error_message.c_str(), -1, SQLITE_TRANSIENT);
         sqlite3_bind_text(stmt, bind_index++, options_json.dump().c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_int64(stmt, 10, created_ts);
-        sqlite3_bind_int64(stmt, 11, updated_ts);
-        sqlite3_bind_int64(stmt, 12, record.completed_at.has_value() ?
+        // 三个时间戳必须走递增的 bind_index——显式 id 变体比自增变体多占一个
+        // 参数位，固定下标会把 created_ts 绑到 options_json 上、completed_at
+        // （第 13 个占位符）完全漏绑成 NULL（重启后 completedAt 字段丢失）。
+        sqlite3_bind_int64(stmt, bind_index++, created_ts);
+        sqlite3_bind_int64(stmt, bind_index++, updated_ts);
+        sqlite3_bind_int64(stmt, bind_index++, record.completed_at.has_value() ?
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 record.completed_at->time_since_epoch()).count() : 0);
 

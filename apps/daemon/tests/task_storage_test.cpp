@@ -488,6 +488,36 @@ TEST_F(TaskStorageTest, CreateTaskWithCompletedAt) {
               std::chrono::seconds(2));
 }
 
+// 显式 id 路径（daemon addUri 把引擎任务 id 写入 record.id）：曾因末尾三个
+// 时间戳用固定下标绑定（10/11/12），比自增变体多占一位导致 options_json
+// 被覆盖、completed_at 漏绑成 NULL。回归：显式 id 下全部字段按位还原。
+TEST_F(TaskStorageTest, CreateTaskWithExplicitIdPreservesAllBoundFields) {
+    auto record = create_test_record();
+    record.id = 4300;
+    record.status = TaskStatus::Completed;
+    auto created = std::chrono::system_clock::now() - std::chrono::hours(2);
+    auto updated = std::chrono::system_clock::now() - std::chrono::hours(1);
+    auto completed = std::chrono::system_clock::now() - std::chrono::minutes(30);
+    record.created_at = created;
+    record.updated_at = updated;
+    record.completed_at = completed;
+
+    ASSERT_EQ(storage_->create_task(record), TaskId{4300});
+
+    auto loaded = storage_->get_task(4300);
+    ASSERT_TRUE(loaded.has_value());
+    EXPECT_LT(std::chrono::abs(*loaded->completed_at - completed),
+              std::chrono::seconds(2));
+    EXPECT_LT(std::chrono::abs(loaded->created_at - created),
+              std::chrono::seconds(2));
+    EXPECT_LT(std::chrono::abs(loaded->updated_at - updated),
+              std::chrono::seconds(2));
+    // options_json 未被时间戳覆盖（同一位曾经被 created_ts 抢占）
+    EXPECT_EQ(loaded->options.max_connections, 4);
+    EXPECT_EQ(loaded->options.timeout_seconds, 30u);
+    EXPECT_EQ(loaded->options.user_agent, "Falcon/0.1.0");
+}
+
 // 显式 id 重复插入：UNIQUE 约束使 step 失败，返回 INVALID_TASK_ID
 TEST_F(TaskStorageTest, CreateTaskDuplicateExplicitIdFails) {
     auto record = create_test_record();
