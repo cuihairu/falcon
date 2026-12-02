@@ -508,7 +508,7 @@ void MainWindow::open_add_node_dialog()
                 const QString status_key = draft.protocol.toLower();
                 if (!storage_service_->test_connection_supported(status_key)) {
                     QMessageBox::warning(this, tr("测试连接"),
-                                         tr("该协议暂不支持真实连接测试（当前支持 WebDAV/S3）。"));
+                                         tr("该协议暂不支持真实连接测试（当前支持 WebDAV/S3/SFTP）。"));
                     return;
                 }
                 CloudStorageConfig config;

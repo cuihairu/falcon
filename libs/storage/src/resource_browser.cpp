@@ -10,6 +10,9 @@
 #include <falcon/storage/s3_browser.hpp>
 #endif
 #include <falcon/storage/webdav_browser.hpp>
+#ifdef FALCON_ENABLE_STORAGE_SFTP
+#include <falcon/storage/sftp_browser.hpp>
+#endif
 #ifdef FALCON_ENABLE_CRYPTO_STORAGE_BROWSERS
 #ifdef FALCON_ENABLE_STORAGE_OSS
 #include <falcon/storage/oss_browser.hpp>
@@ -76,6 +79,11 @@ void register_default_browsers() {
         BrowserFactory::register_browser(
             {"webdavs", "WebDAV (HTTPS)", "Alias for WebDAV (webdavs scheme)"},
             [] { return std::make_unique<WebDavBrowser>(); });
+#ifdef FALCON_ENABLE_STORAGE_SFTP
+        BrowserFactory::register_browser(
+            {"sftp", "SFTP", "SSH File Transfer Protocol endpoints (NAS 场景)"},
+            [] { return std::make_unique<SftpBrowser>(); });
+#endif
 #ifdef FALCON_ENABLE_CRYPTO_STORAGE_BROWSERS
 #ifdef FALCON_ENABLE_STORAGE_OSS
         BrowserFactory::register_browser(

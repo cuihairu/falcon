@@ -185,6 +185,36 @@ TEST(ConfigTest, BrowseSectionParsesStoragesAndSkipsInvalid) {
     EXPECT_EQ(c.browse.storages[1].timeout_seconds, 10);
 }
 
+TEST(ConfigTest, BrowseSectionParsesSftpEntry) {
+    const TempFile file(write_config(R"({
+        "browse": {
+            "storages": [
+                {
+                    "name": "boxesftp",
+                    "type": "sftp",
+                    "endpoint": "sftp://192.168.1.20:2222/volumes/share",
+                    "username": "admin",
+                    "password": "sftp-pass",
+                    "timeout_seconds": 4
+                }
+            ]
+        }
+    })"));
+
+    AllConfigs c;
+    const auto result = load(file.path, c);
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_TRUE(result.warnings.empty());
+    ASSERT_EQ(c.browse.storages.size(), 1u);
+    EXPECT_EQ(c.browse.storages[0].name, "boxesftp");
+    EXPECT_EQ(c.browse.storages[0].type, "sftp");
+    EXPECT_EQ(c.browse.storages[0].endpoint,
+              "sftp://192.168.1.20:2222/volumes/share");
+    EXPECT_EQ(c.browse.storages[0].username, "admin");
+    EXPECT_EQ(c.browse.storages[0].password, "sftp-pass");
+    EXPECT_EQ(c.browse.storages[0].timeout_seconds, 4);
+}
+
 TEST(ConfigTest, BrowseSectionAbsentKeepsDefaults) {
     const TempFile file(write_config(R"({ "rpc": { "enabled": true } })"));
 

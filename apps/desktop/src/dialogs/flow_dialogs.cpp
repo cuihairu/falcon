@@ -368,7 +368,7 @@ AddNodeDialog::AddNodeDialog(QWidget* parent)
     auto* presets_layout = qobject_cast<QVBoxLayout*>(presets->layout());
     auto* preset_row = new QHBoxLayout();
     preset_row->setSpacing(6);
-    for (const QString& text : QStringList() << tr("自定义") << tr("飞牛 NAS") << tr("OpenWrt") << tr("S3 兼容") << tr("Falcon Daemon")) {
+    for (const QString& text : QStringList() << tr("自定义") << tr("飞牛 NAS") << tr("OpenWrt") << tr("S3 兼容") << tr("SFTP 服务器") << tr("Falcon Daemon")) {
         auto* button = new QPushButton(text, presets);
         connect(button, &QPushButton::clicked, this, [this, text]() { apply_preset(text); });
         preset_row->addWidget(button);
@@ -427,6 +427,12 @@ void AddNodeDialog::apply_preset(const QString& preset)
         protocol_edit_->setText(QStringLiteral("FalconDaemon"));
         endpoint_edit_->setText(QStringLiteral("http://192.168.1.20:6800/jsonrpc"));
         name_edit_->setText(QStringLiteral("Falcon Daemon 节点"));
+    } else if (preset == tr("SFTP 服务器")) {
+        // 协议 SFTP：endpoint 为 sftp:// 地址（端口省略 = 22），
+        // Access Key = 用户名，Secret Key = 密码（或留空走本机密钥）
+        protocol_edit_->setText(QStringLiteral("SFTP"));
+        endpoint_edit_->setText(QStringLiteral("sftp://192.168.1.20"));
+        name_edit_->setText(QStringLiteral("SFTP 节点"));
     }
 }
 

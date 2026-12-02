@@ -9,7 +9,7 @@
  * - 下载目录：本地文件系统，严格限制在配置的下载根内（词法归一 +
  *   weakly_canonical 前缀校验，防 `..`/符号链接逃逸）；
  * - 已配置存储：daemon.json "browse"."storages" 条目 → IResourceBrowser
- *   懒连接缓存（webdav / s3；资源浏览器宏关闭时 construct 返回空 →
+ *   懒连接缓存（webdav / s3 / sftp；资源浏览器宏关闭时 construct 返回空 →
  *   报「存储浏览不可用」）。
  *
  * 所有入口线程安全（RPC 工作线程并发调用）：浏览器实例一把互斥串行
@@ -37,11 +37,11 @@ namespace falcon::daemon::rpc {
 /// daemon.json "browse"."storages" 的一条存储定义（字段即 JSON 键）
 struct BrowseStorageDef {
     std::string name;              ///< 唯一名（Web 端下拉选择键）
-    std::string type;              ///< "webdav" | "s3"（其他值告警并跳过）
-    std::string endpoint;          ///< webdav: http(s)://host[:port]/base；s3: 自定义端点（可空=官方）
-    std::string username;          ///< webdav 用户名
-    std::string password;          ///< webdav 密码
-    std::string access_key;        ///< s3 access key id
+    std::string type;              ///< "webdav" | "s3" | "sftp"（其他值告警并跳过）
+    std::string endpoint;          ///< webdav: http(s)://host[:port]/base；s3: 自定义端点（可空=官方）；sftp: sftp://[user[:pass]@]host[:port][/base]
+    std::string username;          ///< webdav/sftp 用户名
+    std::string password;          ///< webdav/sftp 密码
+    std::string access_key;        ///< s3 access key id；sftp 复用为本机私钥路径（可空）
     std::string secret_key;        ///< s3 secret access key
     std::string region;            ///< s3 区域
     std::string bucket;            ///< s3 bucket

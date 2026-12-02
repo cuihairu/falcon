@@ -23,7 +23,7 @@ FROM debian:bookworm-slim AS builder
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential cmake ninja-build git ca-certificates \
         libssl-dev libsqlite3-dev libcurl4-openssl-dev nlohmann-json3-dev \
-        libexpat1-dev \
+        libexpat1-dev libssh2-1-dev \
     && rm -rf /var/lib/apt/lists/*
 
 COPY . /src
@@ -31,8 +31,9 @@ WORKDIR /src
 
 # Headless daemon only: tests/desktop/examples off. Resource browser stays ON
 # (todo NAS-011: the Web console browses configured storages + download dir);
-# only the storage faces the daemon needs are compiled (webdav + s3; the
-# crypto-browser providers oss/cos/kodo/upyun stay off to keep the image lean).
+# only the storage faces the daemon needs are compiled (webdav + s3 + sftp;
+# the crypto-browser providers oss/cos/kodo/upyun stay off to keep the image
+# lean).
 RUN cmake -B /build \
         -DCMAKE_BUILD_TYPE=Release \
         -DFALCON_BUILD_TESTS=OFF \
@@ -51,7 +52,7 @@ RUN cmake -B /build \
 FROM debian:bookworm-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        ca-certificates libssl3 libsqlite3-0 libcurl4 libexpat1 \
+        ca-certificates libssl3 libsqlite3-0 libcurl4 libexpat1 libssh2-1 \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --create-home --home-dir /config falcon \
     && mkdir -p /config /downloads \

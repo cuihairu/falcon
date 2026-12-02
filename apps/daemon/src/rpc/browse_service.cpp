@@ -169,7 +169,8 @@ BrowseService::BrowseService(std::string downloads_root,
                                    [](const BrowseStorageDef& def) {
                                        return def.name.empty()
                                            || (def.type != "webdav"
-                                               && def.type != "s3");
+                                               && def.type != "s3"
+                                               && def.type != "sftp");
                                    }),
                     storages_.end());
 }
@@ -232,6 +233,14 @@ falcon::IResourceBrowser* BrowseService::browser_for(
         url = webdav_url(def.endpoint);
         options["username"] = def.username;
         options["password"] = def.password;
+    } else if (def.type == "sftp") {
+        // endpoint 即 sftp://[user[:pass]@]host[:port][/base] 形态
+        // （可带内嵌凭据；options 显式传入优先）；username/password/
+        // private_key 与桌面端 SFTP 节点同约定
+        url = def.endpoint;
+        options["username"] = def.username;
+        options["password"] = def.password;
+        options["private_key"] = def.access_key;
     } else {  // s3（构造期已过滤非法类型）
         url = "s3://" + def.bucket;
         options["access_key_id"] = def.access_key;

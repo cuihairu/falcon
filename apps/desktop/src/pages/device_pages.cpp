@@ -245,7 +245,7 @@ void NasNodesPage::build_content()
     auto* content = content_layout();
     content->addWidget(notice(
         tr("接入优先级：WebDAV ＞ SMB ＞ SFTP/FTPS ＞ 厂商 API。节点配置保存在本机，"
-           "WebDAV/S3 节点可执行真实连接测试（成功、认证失败、超时分别提示）"
+           "WebDAV/S3/SFTP 节点可执行真实连接测试（成功、认证失败、超时分别提示）"
            "并经「打开目录」进入云盘浏览远端内容；FalconDaemon 协议节点可"
            "「下发任务」由节点侧 daemon 执行。"),
         this, true));
@@ -304,7 +304,7 @@ void NasNodesPage::build_content()
             }
             browse->setToolTip(browse->isEnabled()
                                    ? tr("跳转云盘页浏览该节点远端目录")
-                                   : tr("该协议暂不支持目录浏览（当前支持 WebDAV/S3）"));
+                                   : tr("该协议暂不支持目录浏览（当前支持 WebDAV/S3/SFTP）"));
             actions->addWidget(browse);
             if (node.protocol.compare(QLatin1String("FalconDaemon"),
                                       Qt::CaseInsensitive) == 0) {
@@ -328,7 +328,7 @@ void NasNodesPage::build_content()
             }
             test->setToolTip(test->isEnabled()
                                  ? tr("对配置执行真实连接探活（成功/认证失败/超时可区分）")
-                                 : tr("该协议暂不支持真实连接测试（当前支持 WebDAV/S3）"));
+                                 : tr("该协议暂不支持真实连接测试（当前支持 WebDAV/S3/SFTP）"));
             actions->addWidget(test);
             auto* remove = new QPushButton(tr("移除"), host);
             remove->setObjectName("toolButton");

@@ -255,6 +255,24 @@ TEST_F(StorageServiceTest, ConnectUnreachableEndpointFailsCleanly)
     EXPECT_FALSE(last_error_message.isEmpty());
 }
 
+TEST_F(StorageServiceTest, TestConnectionSftpUnreachableClassified)
+{
+    // SFTP 节点探活（NAS-007）：URL 组装（endpoint 缺 scheme 补
+    // sftp://）→ BrowserFactory 建真实 SftpBrowser → 回环拒绝按
+    // Unreachable 细分回显。回环端口 1 秒级失败，不出网。
+    CloudStorageConfig config;
+    config.name = QStringLiteral("boxesftp");
+    config.protocol = QStringLiteral("sftp");
+    config.endpoint = QStringLiteral("127.0.0.1:1");
+    config.access_key = QStringLiteral("user");
+    config.secret_key = QStringLiteral("pass");
+
+    service->test_connection(config);
+    EXPECT_TRUE(spin_until([this] { return connection_tested_count == 1; }));
+    EXPECT_EQ(last_tested_name.toStdString(), "boxesftp");
+    EXPECT_EQ(last_tested_status.toStdString(), "unreachable");
+}
+
 TEST_F(StorageServiceTest, ConnectSucceedsAgainstLoopbackMock)
 {
     MockHttpServer server([](const std::string&, const std::string&) {

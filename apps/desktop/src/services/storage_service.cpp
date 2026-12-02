@@ -83,6 +83,14 @@ std::map<std::string, std::string> to_connection_options(const CloudStorageConfi
         return options;
     }
 
+    if (config.protocol.compare(QStringLiteral("sftp"), Qt::CaseInsensitive) == 0) {
+        // SFTP：Access Key 字段复用为用户名，Secret Key 为密码（可空走
+        // 本机默认密钥回落）；本机私钥路径暂无节点字段，走浏览器默认探测
+        options["username"] = config.access_key.toStdString();
+        options["password"] = config.secret_key.toStdString();
+        return options;
+    }
+
     options["access_key_id"] = config.access_key.toStdString();
     options["secret_access_key"] = config.secret_key.toStdString();
     options["region"] = config.region.toStdString();
@@ -146,6 +154,19 @@ struct StorageService::Impl {
             return "kodo://" + config.bucket.toStdString();
         } else if (proto == "upyun") {
             return "upyun://" + config.bucket.toStdString();
+        }
+
+        // SFTP：endpoint 即完整 URL（sftp://[user[:pass]@]host[:port]/base；
+        // 裸 host:port 形态补 sftp:// 前缀），供 SftpUrlParser 解析
+        if (proto == "sftp") {
+            std::string ep = config.endpoint.toStdString();
+            if (ep.empty()) {
+                return "";
+            }
+            if (ep.rfind("sftp://", 0) == 0) {
+                return ep;
+            }
+            return "sftp://" + ep;
         }
 
         // WebDAV 族：endpoint 即完整端点（预设模板/http(s):// 均可），

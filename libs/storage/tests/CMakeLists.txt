@@ -67,6 +67,12 @@ if(FALCON_ENABLE_RESOURCE_BROWSER)
     if(NOT WIN32)
         target_sources(falcon_storage_tests PRIVATE unit/ftp_browser_mock_test.cpp)
     endif()
+    # sftp_browser_sshd_test POSIX-only（自托管 sshd 夹具形态同 protocols
+    # sftp_sshd_integration_test：系统无 sshd/sftp-server 时 GTEST_SKIP）
+    if(NOT WIN32 AND FALCON_ENABLE_STORAGE_SFTP)
+        target_sources(falcon_storage_tests
+            PRIVATE unit/sftp_browser_sshd_test.cpp)
+    endif()
 
     target_link_libraries(falcon_storage_tests
         PRIVATE
@@ -78,7 +84,7 @@ if(FALCON_ENABLE_RESOURCE_BROWSER)
     # per-provider 宏与库侧同值（§5.2：provider option 维度透传给测试
     # TU；OpenSSL 维度由下方与库同款的 OPENSSL_FOUND 条件承载，
     # FALCON_ENABLE_CRYPTO_STORAGE_BROWSERS 保持对测试 TU 不可见）
-    foreach(_provider S3 OSS COS KODO UPYUN)
+    foreach(_provider S3 OSS COS KODO UPYUN SFTP)
         if(FALCON_ENABLE_STORAGE_${_provider})
             target_compile_definitions(falcon_storage_tests
                 PRIVATE FALCON_ENABLE_STORAGE_${_provider})

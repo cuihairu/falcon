@@ -698,6 +698,40 @@ TEST(JsonRpcServerBrowseTest, ListStoragesOmitsCredentials) {
     EXPECT_EQ(dump.find("AKIDEXAMPLE"), std::string::npos);
 }
 
+TEST(JsonRpcServerBrowseTest, ListStorageDirSftpUnreachableClassified) {
+    BrowseTempRoot root("sftp-unreach");
+    falcon::DownloadEngine engine;
+    falcon::daemon::rpc::JsonRpcServerConfig cfg;
+    cfg.listen_port = 0;
+    cfg.secret = "t";
+    falcon::daemon::rpc::JsonRpcServer server(&engine, cfg);
+
+    // SFTP 存储定义：endpoint 指向立即拒连的端口（127.0.0.1:1）——
+    // 连接失败按 ConnectionStatus::Unreachable 细分回显
+    falcon::daemon::rpc::BrowseStorageDef def;
+    def.name = "boxesftp";
+    def.type = "sftp";
+    def.endpoint = "sftp://127.0.0.1:1/home";
+    def.username = "u";
+    def.password = "p";
+    def.timeout_seconds = 1;
+    falcon::daemon::rpc::BrowseService service(root.root.generic_string(),
+                                               {def});
+    server.set_browse_service(&service);
+    ASSERT_TRUE(server.start());
+
+    json req = {{"jsonrpc", "2.0"}, {"id", 1},
+                {"method", "falcon.listStorageDir"},
+                {"params", json::array({"token:t", "boxesftp", "/"})}};
+    json resp = jsonrpc_call("127.0.0.1", server.port(), req);
+    ASSERT_TRUE(resp.contains("error"));
+    EXPECT_EQ(resp["error"]["code"], -32000);
+    EXPECT_NE(std::string(resp["error"]["message"])
+                  .find("Storage unreachable"),
+              std::string::npos)
+        << resp["error"]["message"].dump();
+}
+
 TEST(JsonRpcServerBrowseTest, ListStorageDirViaWebDavMockAndUnknownName) {
     BrowseTempRoot root("davmock");
     DavMockServer dav;
