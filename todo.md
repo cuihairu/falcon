@@ -292,7 +292,7 @@ Linux 桌面和截图沙盒已重新编译，桌面测试 122/122 通过，沙�
 OpenWrt 已有 LuCI 任务面板。裸 daemon 回环复验确认 RPC 口令和
 `aria2.addUri` 的 `dir` 生效，容器挂载卷仍待独立验收。
 
-- [ ] NAS-001 [P0] 修正 Compose 构建上下文。验收：解析后的 Dockerfile 路径存在，从仓库按文档运行 Compose 能构建镜像。
+- [x] NAS-001 [P0] 修正 Compose 构建上下文。验收：解析后的 Dockerfile 路径存在，从仓库按文档运行 Compose 能构建镜像。（2026-12-03 context 少一级解析到 apps/，改 ../../../ 后 compose config 解析到仓库根、compose build 实测通过）
 - [ ] NAS-002 [P1] 修正容器健康检查。验收：运行镜像中检查命令可执行，daemon 停止后容器转为不健康。
 - [ ] NAS-003 [P1] 验收容器下载卷。验收：带口令提交任务，文件写入宿主下载卷，数据库写入配置卷，重启后记录仍在。
 - [ ] NAS-004 [P1] NAS 节点页对 WebDAV 配置执行真实连接测试。验收：可区分连接成功、认证失败和超时。

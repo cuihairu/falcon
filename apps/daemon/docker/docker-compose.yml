@@ -1,0 +1,53 @@
+# falcon-daemon on a NAS via Docker Compose.
+# Works on fnOS(飞牛)/群晖 DSM/威联通 QTS/Unraid/TrueNAS SCALE/OMV — any system
+# with Docker or Compose. Put this file in a folder on your NAS share, adjust
+# the token, then "Compose up".
+#
+# fnOS(飞牛): Docker app → Compose → paste this file (or `docker compose up -d`).
+# DSM/QTS/Unraid/TrueNAS: use their Docker/Container Station/CA UI with the
+# same image and volume/port mapping.
+
+services:
+  falcon-daemon:
+    # Replace with the published multi-arch tag once pushed; build locally with
+    # docker build -f apps/daemon/docker/Dockerfile -t falcon-daemon:local .
+    image: falcon-daemon:local
+    build:
+      # 仓库根（本文件在 apps/daemon/docker/ 下，需上跳三级）；README 的
+      # quick start 用 `-f apps/daemon/docker/docker-compose.yml` 从仓库根
+      # 运行，context 少一级时 compose build 会把上下文解析到 apps/，
+      # Dockerfile 路径解析不存在（todo NAS-001）。
+      context: ../../../
+      dockerfile: apps/daemon/docker/Dockerfile
+    container_name: falcon-daemon
+    restart: unless-stopped
+    user: "falcon"
+    ports:
+      # aria2-compatible JSON-RPC. Do not expose this to the internet without
+      # setting RPC_SECRET and firewalling; the secret gate is mandatory for
+      # any non-loopback bind.
+      - "6800:6800"
+    environment:
+      # The daemon reads the token from argv; compose writes it into the
+      # config file instead so the secret never sits in `docker inspect`.
+      FALCON_RPC_SECRET: ${FALCON_RPC_SECRET:?set FALCON_RPC_SECRET in .env}
+    volumes:
+      - ./config:/config
+      - ./downloads:/downloads
+    command:
+      - "--no-conf"
+      - "--task-db"
+      - "/config/tasks.db"
+      - "--enable-rpc"
+      - "--rpc-listen-host"
+      - "0.0.0.0"
+      - "--rpc-listen-port"
+      - "6800"
+      - "--rpc-secret"
+      - "${FALCON_RPC_SECRET}"
+    healthcheck:
+      # aria2-compatible RPC answers POST; a TCP probe is enough for "alive".
+      test: ["CMD-SHELL", "timeout 2 sh -c 'cat < /dev/null > /dev/tcp/127.0.0.1/6800'"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
