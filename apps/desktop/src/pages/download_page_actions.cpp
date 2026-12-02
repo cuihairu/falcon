@@ -468,10 +468,10 @@ void DownloadPage::show_context_menu(const QPoint& pos)
     purge_action->setEnabled(view_mode_ == DownloadViewMode::Completed);
     connect(purge_action, &QAction::triggered, this, [this, menu_task_id_for_detail]() {
         const auto answer = QMessageBox::warning(
-            this, tr("彻底删除"), tr("彻底删除不可恢复，确认移除该任务记录？"),
+            this, tr("彻底删除"), tr("彻底删除不可恢复，将删除任务记录与文件且不进回收站，确认继续？"),
             QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
         if (answer == QMessageBox::Yes) {
-            emit remove_task_requested(static_cast<falcon::TaskId>(menu_task_id_for_detail));
+            emit purge_task_requested(static_cast<falcon::TaskId>(menu_task_id_for_detail));
         }
     });
 

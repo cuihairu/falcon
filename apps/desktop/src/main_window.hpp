@@ -103,6 +103,8 @@ private slots:
     void on_configured_download_requested(const QString& url);
     void on_direct_download_requested(const QString& url, bool start_immediately);
     void on_remove_task_requested(falcon::TaskId id);
+    /// 彻底删除（永久删除文件与记录，不进回收站）
+    void on_purge_task_requested(falcon::TaskId id);
     void on_remove_finished_tasks_requested();
     void on_redownload_requested(const QString& url);
     void on_priority_changed(falcon::TaskId id, falcon::TaskPriority priority);

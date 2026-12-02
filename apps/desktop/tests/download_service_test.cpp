@@ -1,0 +1,168 @@
+/**
+ * @file download_service_test.cpp
+ * @brief DownloadService purge_task / remove_task_to_trash 分支单测
+ *
+ * todo UI-DL-001：彻底删除必须绕过回收站——删成品文件 + 删任务记录，
+ * 回收站无条目；常规删除仍进回收站（回归守卫）。FakeBackend 记录后端
+ * 调用并回放固定快照；TrashStore 为真实实例（临时目录）。
+ *
+ * 同步口径：命令经 worker 线程异步执行——start(大轮询周期) 后自旋等待
+ * FakeBackend 的 remove 标记，再 stop() 收线程（无 Qt 事件依赖，
+ * 信号无接收者即空投递）。
+ * @author Falcon Team
+ * @date 2026-12-03
+ */
+
+#include "services/download_service.hpp"
+#include "services/download_backend.hpp"
+
+#include <gtest/gtest.h>
+
+#include <QTemporaryDir>
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace {
+
+namespace rpc = falcon::daemon::rpc;
+using falcon::desktop::DownloadService;
+
+class FakeBackend final : public falcon::desktop::IDownloadBackend
+{
+public:
+    explicit FakeBackend(std::vector<rpc::TaskSnapshot> snapshots)
+        : snapshots_(std::move(snapshots)) {}
+
+    falcon::desktop::AddTaskResult add_task(const std::string&,
+                                            const falcon::DownloadOptions&,
+                                            bool) override {
+        return {};
+    }
+    bool pause_task(falcon::TaskId) override { return true; }
+    bool resume_task(falcon::TaskId) override { return true; }
+    bool cancel_task(falcon::TaskId id) override {
+        cancel_ids_.push_back(id);
+        return true;
+    }
+    bool remove_task(falcon::TaskId id) override {
+        remove_ids_.push_back(id);
+        return true;
+    }
+    std::size_t remove_finished_tasks() override { return 0; }
+    bool set_priority(falcon::TaskId, falcon::TaskPriority) override { return true; }
+    void apply_global_settings(std::size_t, std::size_t) override {}
+    std::vector<rpc::TaskSnapshot> fetch_tasks() override { return snapshots_; }
+    std::optional<rpc::GlobalStats> fetch_stats() override { return std::nullopt; }
+
+    std::vector<rpc::TaskSnapshot> snapshots_;
+    std::vector<falcon::TaskId> cancel_ids_;
+    std::vector<falcon::TaskId> remove_ids_;
+};
+
+rpc::TaskSnapshot make_completed(falcon::TaskId id, const std::string& output_path)
+{
+    rpc::TaskSnapshot snap;
+    snap.id = id;
+    snap.url = "https://example.invalid/a.bin";
+    snap.output_path = output_path;
+    snap.status = falcon::TaskStatus::Completed;
+    snap.total_bytes = 7;
+    snap.downloaded_bytes = 7;
+    return snap;
+}
+
+bool spin_until(const std::function<bool()>& pred, int timeout_ms = 5000)
+{
+    const auto deadline = std::chrono::steady_clock::now()
+                          + std::chrono::milliseconds(timeout_ms);
+    while (!pred()) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return true;
+}
+
+class DownloadServicePurgeTest : public ::testing::Test
+{
+protected:
+    void SetUp() override
+    {
+        ASSERT_TRUE(dir_.isValid());
+        file_ = (dir_.path() + "/out.bin").toStdString();
+        {
+            std::ofstream out(file_, std::ios::binary);
+            ASSERT_TRUE(out.is_open());
+            out << "payload";
+        }
+        trash_dir_ = (dir_.path() + "/.falcon-trash").toStdString();
+    }
+
+    QTemporaryDir dir_;
+    std::string file_;
+    std::string trash_dir_;
+};
+
+TEST_F(DownloadServicePurgeTest, PurgeDeletesFileAndRecordWithoutTrashEntry)
+{
+    auto backend_impl = std::make_unique<FakeBackend>(
+        std::vector<rpc::TaskSnapshot>{make_completed(42, file_)});
+    FakeBackend* backend = backend_impl.get();
+    DownloadService service(std::move(backend_impl), trash_dir_);
+    service.start(60000); // 大轮询周期：期间仅我们的命令触发 fetch
+    service.purge_task(42);
+    EXPECT_TRUE(spin_until([&] { return !backend->remove_ids_.empty(); }));
+    service.stop();
+
+    // 记录已移除、成品文件已删盘、回收站无条目（todo UI-DL-001 验收）
+    EXPECT_EQ(backend->remove_ids_, std::vector<falcon::TaskId>{42});
+    EXPECT_FALSE(std::filesystem::exists(file_));
+    EXPECT_TRUE(service.trash_list().empty());
+}
+
+TEST_F(DownloadServicePurgeTest, PurgeActiveTaskCancelsBeforeRemove)
+{
+    rpc::TaskSnapshot snap = make_completed(42, file_);
+    snap.status = falcon::TaskStatus::Downloading;
+    auto backend_impl = std::make_unique<FakeBackend>(
+        std::vector<rpc::TaskSnapshot>{snap});
+    FakeBackend* backend = backend_impl.get();
+    DownloadService service(std::move(backend_impl), trash_dir_);
+    service.start(60000);
+    service.purge_task(42);
+    EXPECT_TRUE(spin_until([&] { return !backend->remove_ids_.empty(); }));
+    service.stop();
+
+    EXPECT_EQ(backend->cancel_ids_, std::vector<falcon::TaskId>{42});
+    EXPECT_EQ(backend->remove_ids_, std::vector<falcon::TaskId>{42});
+}
+
+TEST_F(DownloadServicePurgeTest, RemoveTaskToTrashStillMovesFileToTrash)
+{
+    // 回归守卫：常规删除走回收站分支（不因 purge 引入而误伤）
+    auto backend_impl = std::make_unique<FakeBackend>(
+        std::vector<rpc::TaskSnapshot>{make_completed(42, file_)});
+    FakeBackend* backend = backend_impl.get();
+    DownloadService service(std::move(backend_impl), trash_dir_);
+    service.start(60000);
+    service.remove_task_to_trash(42);
+    EXPECT_TRUE(spin_until([&] { return !backend->remove_ids_.empty(); }));
+    service.stop();
+
+    EXPECT_EQ(backend->remove_ids_, std::vector<falcon::TaskId>{42});
+    EXPECT_FALSE(std::filesystem::exists(file_));
+    ASSERT_EQ(service.trash_list().size(), 1u);
+    EXPECT_EQ(service.trash_list()[0].id, 42u);
+    EXPECT_EQ(service.trash_list()[0].status, "completed");
+}
+
+} // namespace

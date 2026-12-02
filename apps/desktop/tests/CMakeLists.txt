@@ -22,18 +22,22 @@ add_executable(falcon_desktop_backend_tests
     download_backend_test.cpp
     trash_store_test.cpp
     search_engine_catalog_test.cpp
+    download_service_test.cpp
     ../src/services/download_backend.cpp
+    ../src/services/download_service.cpp
     ../src/services/trash_store.cpp
     ../src/services/search_engine_catalog.cpp
 )
 
 # 测试 harness 直接使用真实 JsonRpcServer：其符号在 falcon_daemon_rpc 中
 # （含客户端库同源文件，静态库按需拉入成员，无重复定义冲突）
+# download_service.cpp 是 QObject（Q_OBJECT，AUTOMOC 处理）：补 Qt6::Core
 target_link_libraries(falcon_desktop_backend_tests
     PRIVATE
         falcon_daemon_rpc
         falcon_daemon_rpc_client
         Falcon::drives
+        Qt6::Core
         GTest::gtest
         GTest::gtest_main
         Threads::Threads

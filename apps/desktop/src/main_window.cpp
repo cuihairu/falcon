@@ -659,6 +659,8 @@ void MainWindow::create_pages()
             this, &MainWindow::on_new_task_requested);
     connect(download_page_, &DownloadPage::remove_task_requested,
             this, &MainWindow::on_remove_task_requested);
+    connect(download_page_, &DownloadPage::purge_task_requested,
+            this, &MainWindow::on_purge_task_requested);
     connect(download_page_, &DownloadPage::remove_finished_tasks_requested,
             this, &MainWindow::on_remove_finished_tasks_requested);
     connect(download_page_, &DownloadPage::redownload_requested,

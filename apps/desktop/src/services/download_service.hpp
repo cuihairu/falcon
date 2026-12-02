@@ -68,6 +68,10 @@ public:
     void pause_task(falcon::TaskId id);
     void resume_task(falcon::TaskId id);
     void remove_task(falcon::TaskId id);
+    /// 永久删除（todo UI-DL-001）：绕过回收站——活动任务先取消再移除记录，
+    /// 成品文件直接删盘（is_regular_file 守卫），回收站不产生条目。
+    /// daemon 后端同样适用（removeResults 删记录 + 本地文件删除）。
+    void purge_task(falcon::TaskId id);
     void remove_finished_tasks();
     void set_priority(falcon::TaskId id, falcon::TaskPriority priority);
     void apply_global_settings(std::size_t max_concurrent_tasks,

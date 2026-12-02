@@ -649,6 +649,16 @@ void MainWindow::on_remove_task_requested(falcon::TaskId id)
     }
 }
 
+void MainWindow::on_purge_task_requested(falcon::TaskId id)
+{
+    if (!download_service_) {
+        return;
+    }
+
+    // 彻底删除：文件与记录一起永久删除，不进回收站（todo UI-DL-001）
+    download_service_->purge_task(id);
+}
+
 void MainWindow::on_remove_finished_tasks_requested()
 {
     if (!download_service_) {

@@ -135,6 +135,40 @@ void DownloadService::remove_task(falcon::TaskId id)
     enqueue([this, id]() { (void)backend_->remove_task(id); });
 }
 
+void DownloadService::purge_task(falcon::TaskId id)
+{
+    enqueue([this, id]() {
+        // 快照先行（同 remove_task_to_trash 口径）：拿 output_path 与活动态
+        std::string output_path;
+        bool was_active = false;
+        try {
+            for (const auto& snap : backend_->fetch_tasks()) {
+                if (snap.id == id) {
+                    output_path = snap.output_path;
+                    was_active = !snap.is_finished();
+                    break;
+                }
+            }
+        } catch (const std::exception&) {
+            // 快照拉取失败也照常走移除（文件清理按拿不到路径处理）
+        }
+
+        // 永久删除不进回收站：活动任务先取消再移除记录，成品文件直接删盘
+        if (was_active) {
+            (void)backend_->cancel_task(id);
+        }
+        if (!backend_->remove_task(id)) {
+            return; // 移除失败：任务仍在列表，用户可重试
+        }
+        // is_regular_file 守卫：output_path 意外指向目录时不能整目录递归删
+        std::error_code ec;
+        if (!output_path.empty()
+            && std::filesystem::is_regular_file(output_path, ec)) {
+            std::filesystem::remove(output_path, ec);
+        }
+    });
+}
+
 void DownloadService::remove_finished_tasks()
 {
     enqueue([this]() { (void)backend_->remove_finished_tasks(); });
