@@ -249,7 +249,11 @@ int tcp_connect(const std::string& host, std::uint16_t port, int timeout_seconds
                 pollfd pfd{};
                 pfd.fd = fd;
                 pfd.events = POLLOUT;
+#ifdef _WIN32
+                const int pr = ::WSAPoll(&pfd, 1, timeout_ms);
+#else
                 const int pr = ::poll(&pfd, 1, timeout_ms);
+#endif
                 if (pr > 0) {
                     int so_error = 0;
                     socklen_t len = sizeof(so_error);
