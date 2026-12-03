@@ -110,6 +110,34 @@ Share records are the app-level ledger fed by transfer events:
   (digit-normalized compare).
 - The app layer only; the engine stays record-agnostic (signals only).
 
+## 4e. Clipboard sync (UI-SYNC-001)
+
+Clipboard sync rides the same transport seam and frame family:
+
+| type | direction | body |
+|------|-----------|------|
+| CLIPBOARD (0x09) | any peer → any peer | empty JSON; **raw payload = UTF-8 text** |
+
+- `ClipboardSyncService` (apps/desktop/src/services/clipboard_sync.hpp):
+  binds a `TransferTransport`, hooks `QClipboard::dataChanged`, and
+  mirrors plain text to the peer. Fire-and-forget — no ACK, no retry;
+  best effort by design.
+- **Switch is the single source of truth**: `LocalStore` `sync.clipboard`
+  is read live on every outbound event and every inbound frame. Toggling
+  the page switch (persisted immediately) stops propagation in both
+  directions — nothing is sent, nothing is applied.
+- Loop suppression: the text most recently applied from the remote
+  (`last_applied_`) is not re-sent when our own `dataChanged` fires for
+  it. Consequence: re-copying identical text locally is not propagated
+  (the peer already has it) — accepted trade-off.
+- Gates (both directions, whole entry skipped — never truncated):
+  plain text only (`QClipboard::text()`, empty ⇒ non-text content),
+  UTF-8 payload ≤ 512 KiB (`kMaxClipboardBytes`).
+- `text_received(text)` is the UI handoff signal; the service never
+  touches focus or notifications.
+- Real cross-machine transport = the DDC chain, same as file transfer;
+  loopback/in-memory transports carry tests until then.
+
 ## 5. Receiver rules
 
 - Save to `<save_dir>/<name>.part`; incremental `QCryptographicHash::Sha256`

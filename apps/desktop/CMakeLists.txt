@@ -97,6 +97,9 @@ set(SOURCES
     src/services/trash_store.cpp
     src/services/local_store.cpp
     src/services/local_store_social.cpp
+    # 设备通道族（UI-SEND-003 协议 + UI-SYNC-001 剪贴板同步；传输缝待 DDC 链）
+    src/services/file_transfer.cpp
+    src/services/clipboard_sync.cpp
     src/services/update_checker.cpp
     src/ipc/http_server.cpp
 )
