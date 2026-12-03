@@ -210,6 +210,18 @@ target_link_libraries(falcon-desktop PRIVATE
     Falcon::drives
 )
 
+# macOS/Windows 静态 Qt 的 Multimedia FFmpeg 插件被静态链接进 exe（插件
+# 注册机制），它把 ffmpeg 依赖以裸库名（-lavformat / avformat.lib）导出、
+# 不带路径；vcpkg 装的静态 ffmpeg 在 installed <triplet>/lib 里，但该目录
+# 不在裸名搜索路径上 → CI macos 实证 `ld: library 'avformat' not found`
+# （ubuntu 不中招：apt Qt 的插件运行时加载，不进链接行）。把 vcpkg
+# installed lib 目录挂进本 target 的链接搜索路径即可解析裸名。
+if(DEFINED VCPKG_INSTALLED_DIR)
+    target_link_directories(falcon-desktop PRIVATE
+        "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/lib"
+    )
+endif()
+
 # daemon RPC 后端（JSON-RPC 客户端 + aria2 快照转换）。
 # 快照服务层的基础类型（TaskSnapshot 等）定义在该库中，为硬依赖。
 if(NOT TARGET falcon_daemon_rpc_client)
