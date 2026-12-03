@@ -23,6 +23,7 @@
 class QListWidget;
 class QListWidgetItem;
 class QProgressBar;
+class QRubberBand;
 
 namespace falcon {
 namespace desktop {
@@ -93,12 +94,43 @@ private:
     QString purpose_;
 };
 
+/** 屏幕二维码区域拾取（UI-SEND-007）：全屏半透明蒙层 + 拉框选区。
+ *  全屏快照由调用方持有，拾取器只出逻辑坐标几何（跨 DPR 换算调用方做）。
+ *  Esc / 点取消即放弃。 */
+class QrRegionPicker : public QDialog
+{
+    Q_OBJECT
+public:
+    explicit QrRegionPicker(const QPixmap& full_screen,
+                            QWidget* parent = nullptr);
+
+    /** 逻辑坐标选区（空=未选/取消） */
+    QRect selected_region() const { return selected_region_; }
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+    void keyPressEvent(QKeyEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+
+private:
+    QPixmap full_screen_;
+    QRubberBand* rubber_ = nullptr;
+    QPoint origin_;
+    QRect selected_region_;
+};
+
 /** 匹配码配对（屏18）：扫码/手输切换 + 6 位本地校验 */
 class PairCodeDialog : public QDialog
 {
     Q_OBJECT
 public:
     explicit PairCodeDialog(QWidget* parent = nullptr);
+
+    /** UI-SEND-007：把扫描得到的码送进与手输相同的流程——两个输入框同填、
+     *  切到扫码页；后续校验/落库与手输共用 emit_connect（纯逻辑测试缝）。 */
+    void apply_scanned_code(const QString& code);
 
 signals:
     /** code 已通过本地校验（未过期），由 MainWindow 落库为配对设备/好友 */
@@ -109,6 +141,7 @@ private slots:
     void set_manual_mode();
     void emit_connect();
     void paste_from_clipboard();
+    void pick_from_screen();
 
 private:
     QWidget* scan_pane_;

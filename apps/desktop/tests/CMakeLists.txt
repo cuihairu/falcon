@@ -491,6 +491,10 @@ add_executable(falcon_desktop_device_tests
     ../src/dialogs/flow_dialogs.cpp
     ../src/dialogs/file_preview.cpp
     ../src/utils/qr_code.cpp
+    ../src/utils/quirc/quirc.c
+    ../src/utils/quirc/identify.c
+    ../src/utils/quirc/decode.c
+    ../src/utils/quirc/version_db.c
     ../src/widgets/proto_widgets.cpp
     ../src/widgets/proto_page.cpp
     ../src/services/local_store.cpp

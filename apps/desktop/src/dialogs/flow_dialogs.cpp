@@ -14,6 +14,13 @@
 
 #include <QLabel>
 #include <QLineEdit>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QPaintEvent>
+#include <QKeyEvent>
+#include <QPainterPath>
+#include <QRubberBand>
+#include <QScreen>
 #include <QPushButton>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -515,6 +522,78 @@ void ShowCodeDialog::tick_countdown()
 }
 
 // ============================================================
+// 屏幕二维码区域拾取（UI-SEND-007）
+// ============================================================
+QrRegionPicker::QrRegionPicker(const QPixmap& full_screen, QWidget* parent)
+    : QDialog(parent)
+    , full_screen_(full_screen)
+{
+    // 全屏无边框置顶半透明：压暗蒙层 + 拉框，Esc 放弃
+    setWindowFlags(Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint
+                   | Qt::Dialog);
+    setAttribute(Qt::WA_DeleteOnClose, false);
+    setModal(true);
+    const QScreen* screen = parent && parent->screen() ? parent->screen()
+                                                       : nullptr;
+    const QRect area = screen ? screen->geometry()
+                              : QGuiApplication::primaryScreen()->geometry();
+    setGeometry(area);
+    setCursor(Qt::CrossCursor);
+    rubber_ = new QRubberBand(QRubberBand::Rectangle, this);
+}
+
+void QrRegionPicker::paintEvent(QPaintEvent* event)
+{
+    Q_UNUSED(event)
+    QPainter painter(this);
+    painter.fillRect(rect(), QColor(0, 0, 0, 110));  // 蒙层压暗选码区
+}
+
+void QrRegionPicker::keyPressEvent(QKeyEvent* event)
+{
+    if (event->key() == Qt::Key_Escape) {
+        selected_region_ = QRect();
+        reject();
+        return;
+    }
+    QDialog::keyPressEvent(event);
+}
+
+void QrRegionPicker::mousePressEvent(QMouseEvent* event)
+{
+    if (event->button() == Qt::LeftButton) {
+        origin_ = event->position().toPoint();
+        rubber_->setGeometry(QRect(origin_, QSize()));
+        rubber_->show();
+    }
+    QDialog::mousePressEvent(event);
+}
+
+void QrRegionPicker::mouseMoveEvent(QMouseEvent* event)
+{
+    if (rubber_ && rubber_->isVisible()) {
+        rubber_->setGeometry(QRect(origin_, event->position().toPoint())
+                                 .normalized());
+    }
+    QDialog::mouseMoveEvent(event);
+}
+
+void QrRegionPicker::mouseReleaseEvent(QMouseEvent* event)
+{
+    if (event->button() == Qt::LeftButton && rubber_ && rubber_->isVisible()) {
+        selected_region_ = rubber_->geometry();
+        rubber_->hide();
+        // 拉框过小（<24px）视为误触放弃；否则交选区回调用方解码
+        if (selected_region_.width() >= 24 && selected_region_.height() >= 24) {
+            accept();
+            return;
+        }
+        selected_region_ = QRect();
+    }
+    QDialog::mouseReleaseEvent(event);
+}
+
+// ============================================================
 // 匹配码配对
 // ============================================================
 PairCodeDialog::PairCodeDialog(QWidget* parent)
@@ -560,6 +639,7 @@ PairCodeDialog::PairCodeDialog(QWidget* parent)
     scan_layout->addWidget(scan_hint);
 
     scan_code_edit_ = new QLineEdit(scan_pane_);
+    scan_code_edit_->setObjectName(QStringLiteral("scanCodeEdit"));
     scan_code_edit_->setPlaceholderText(tr("粘贴扫码得到的 6 位码"));
     scan_code_edit_->setMaxLength(7);
     scan_layout->addWidget(scan_code_edit_);
@@ -567,12 +647,23 @@ PairCodeDialog::PairCodeDialog(QWidget* parent)
     auto* paste_button = new QPushButton(tr("从剪贴板粘贴"), scan_pane_);
     connect(paste_button, &QPushButton::clicked, this, &PairCodeDialog::paste_from_clipboard);
     scan_layout->addWidget(paste_button);
+
+    // UI-SEND-007：桌面直接读取屏上展示码——拉框截取 → 本地解码 → 与手输同流程
+    auto* screen_button = new QPushButton(tr("截屏识别屏上二维码"), scan_pane_);
+    screen_button->setObjectName(QStringLiteral("screenScanButton"));
+    connect(screen_button, &QPushButton::clicked,
+            this, &PairCodeDialog::pick_from_screen);
+    scan_layout->addWidget(screen_button);
+    scan_layout->addWidget(new QLabel(
+        tr("点击后拖框圈住对方窗口上的二维码，识别后自动填入，后续流程与手输完全相同。"),
+        scan_pane_), 0, Qt::AlignLeft);
     scan_layout->addStretch(1);
     layout->addWidget(scan_pane_);
 
     manual_pane_ = new QWidget(this);
     auto* manual_layout = new QVBoxLayout(manual_pane_);
     code_edit_ = new QLineEdit(manual_pane_);
+    code_edit_->setObjectName(QStringLiteral("codeEdit"));
     code_edit_->setPlaceholderText(tr("输入 6 位码"));
     code_edit_->setMaxLength(7);
     manual_layout->addWidget(code_edit_);
@@ -592,6 +683,59 @@ PairCodeDialog::PairCodeDialog(QWidget* parent)
     connect_button->setObjectName("primaryButton");
     connect(connect_button, &QPushButton::clicked, this, &PairCodeDialog::emit_connect);
     layout->addWidget(dialog_footer(this, QList<QPushButton*>() << cancel << connect_button));
+}
+
+void PairCodeDialog::apply_scanned_code(const QString& code)
+{
+    set_scan_mode();
+    if (scan_code_edit_) {
+        scan_code_edit_->setText(code);
+    }
+    if (code_edit_) {
+        code_edit_->setText(code);  // 两框同填：任一模式下走同一 emit_connect
+    }
+}
+
+void PairCodeDialog::pick_from_screen()
+{
+    QScreen* screen = QWidget::screen() ? QWidget::screen()
+                                        : QGuiApplication::primaryScreen();
+    if (!screen) {
+        QMessageBox::information(this, tr("匹配码"), tr("当前环境没有可截取的屏幕。"));
+        return;
+    }
+    // 先把本体撤出屏幕再截屏，避免框住自己
+    hide();
+    QApplication::processEvents(QEventLoop::AllEvents, 60);
+    const QPixmap full = screen->grabWindow(0);
+    show();
+    if (full.isNull()) {
+        QMessageBox::information(this, tr("匹配码"),
+                                 tr("当前环境无法截屏，请手动输入 6 位码。"));
+        return;
+    }
+    QrRegionPicker picker(full, this);
+    if (picker.exec() != QDialog::Accepted) {
+        return;
+    }
+    const QRect logical = picker.selected_region();
+    if (logical.isEmpty()) {
+        return;
+    }
+    // 快照是设备像素：按 DPR 把逻辑选区换算过去再裁
+    const qreal dpr = full.devicePixelRatio() > 0 ? full.devicePixelRatio() : 1.0;
+    const QImage shot = full.copy(
+        QRect(static_cast<int>(logical.x() * dpr),
+              static_cast<int>(logical.y() * dpr),
+              static_cast<int>(logical.width() * dpr),
+              static_cast<int>(logical.height() * dpr))).toImage();
+    const QString code = decode_qr_image(shot);
+    if (code.isEmpty()) {
+        QMessageBox::warning(this, tr("匹配码"),
+                             tr("选区内没有识别到二维码，请重试或手动输入。"));
+        return;
+    }
+    apply_scanned_code(code);
 }
 
 void PairCodeDialog::set_scan_mode()

@@ -10,9 +10,13 @@
 
 #include "qr_code.hpp"
 
+#include "quirc/quirc.h"
+
 #include <algorithm>
 #include <cstdlib>
 #include <cstdint>
+#include <cstring>
+#include <memory>
 #include <vector>
 
 namespace falcon::desktop {
@@ -443,6 +447,45 @@ QImage make_qr_image(const QString& text, int border, int scale)
         }
     }
     return image;
+}
+
+QString decode_qr_image(const QImage& image)
+{
+    if (image.isNull() || image.width() <= 0 || image.height() <= 0) {
+        return QString();
+    }
+    // quirc 要 w*h 字节亮度缓冲：灰度 8 位逐行拷入
+    const QImage gray = image.convertToFormat(QImage::Format_Grayscale8);
+    std::unique_ptr<struct quirc, void (*)(struct quirc*)> recognizer(
+        quirc_new(), [](struct quirc* q) { quirc_destroy(q); });
+    if (!recognizer) {
+        return QString();
+    }
+    if (quirc_resize(recognizer.get(), gray.width(), gray.height()) < 0) {
+        return QString();
+    }
+    uint8_t* buffer = quirc_begin(recognizer.get(), nullptr, nullptr);
+    if (!buffer) {
+        return QString();
+    }
+    for (int y = 0; y < gray.height(); ++y) {
+        std::memcpy(buffer + static_cast<size_t>(y) * gray.width(),
+                    gray.scanLine(y), static_cast<size_t>(gray.width()));
+    }
+    quirc_end(recognizer.get());
+
+    const int count = quirc_count(recognizer.get());
+    for (int i = 0; i < count; ++i) {
+        struct quirc_code code;
+        struct quirc_data data;
+        quirc_extract(recognizer.get(), i, &code);
+        if (quirc_decode(&code, &data) == QUIRC_SUCCESS) {
+            return QString::fromUtf8(
+                reinterpret_cast<const char*>(data.payload),
+                static_cast<int>(data.payload_len));
+        }
+    }
+    return QString();
 }
 
 } // namespace falcon::desktop

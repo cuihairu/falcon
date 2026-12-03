@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(falcon-desktop VERSION 0.1.0 LANGUAGES CXX)
+project(falcon-desktop VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -81,6 +81,11 @@ set(SOURCES
     src/utils/theme_manager.cpp
     src/utils/icon_utils.cpp
     src/utils/qr_code.cpp
+    # vendored quirc（QR 解码，UI-SEND-007；ISC，见 utils/quirc/README.md）
+    src/utils/quirc/quirc.c
+    src/utils/quirc/identify.c
+    src/utils/quirc/decode.c
+    src/utils/quirc/version_db.c
     src/services/storage_service.cpp
     src/services/search_service.cpp
     src/services/search_engine_catalog.cpp

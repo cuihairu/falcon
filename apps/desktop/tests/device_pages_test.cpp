@@ -15,6 +15,7 @@
 #include "dialogs/flow_dialogs.hpp"
 #include "services/local_store.hpp"
 #include "services/storage_service.hpp"
+#include "utils/qr_code.hpp"
 
 #include <gtest/gtest.h>
 
@@ -476,6 +477,62 @@ TEST_F(AirdropSendTest, ShareRecordNeverStoresOneTimeCode)
     EXPECT_EQ(share_status_label(QStringLiteral("failed")), QObject::tr("失败"));
     EXPECT_EQ(share_status_label(QStringLiteral("本机演示")),
               QStringLiteral("本机演示"));
+}
+
+// ============================================================
+// UI-SEND-007：桌面二维码扫描——屏上展示码直读，与手输同流程
+// ============================================================
+
+TEST(QrScanTest, DecodeRoundTripsDisplayedCode)
+{
+    // 展示端编码什么、扫描端就原样读出什么；两档渲染密度都要读得出
+    for (const int scale : {4, 8}) {
+        const QImage image = make_qr_image(QStringLiteral("314 159"), 2, scale);
+        ASSERT_FALSE(image.isNull());
+        EXPECT_EQ(decode_qr_image(image), QStringLiteral("314 159"));
+    }
+}
+
+TEST(QrScanTest, DecodeReturnsEmptyWithoutQr)
+{
+    QImage plain(200, 200, QImage::Format_Grayscale8);
+    plain.fill(0xFF);
+    EXPECT_TRUE(decode_qr_image(plain).isEmpty());
+    EXPECT_TRUE(decode_qr_image(QImage()).isEmpty());
+}
+
+TEST(QrScanTest, ScannedCodeFollowsManualPairingFlow)
+{
+    const QString code = LocalStore::instance().issue_code(
+        QStringLiteral("airdrop"), 120);
+
+    // 扫描缝把码送进对话框：两框同填（任一模式下都走同一条 emit_connect）
+    proto::PairCodeDialog dialog;
+    dialog.show();
+    dialog.apply_scanned_code(code);
+    auto* scan_edit = dialog.findChild<QLineEdit*>(QStringLiteral("scanCodeEdit"));
+    auto* manual_edit = dialog.findChild<QLineEdit*>(QStringLiteral("codeEdit"));
+    ASSERT_NE(scan_edit, nullptr);
+    ASSERT_NE(manual_edit, nullptr);
+    EXPECT_EQ(scan_edit->text(), code);
+    EXPECT_EQ(manual_edit->text(), code);
+
+    // 与手输完全相同：点同一个「连接」按钮 → 同一校验门 → 同一信号
+    QPushButton* connect_button = nullptr;
+    for (auto* button : dialog.findChildren<QPushButton*>()) {
+        if (button->text() == QStringLiteral("连接")) {
+            connect_button = button;
+        }
+    }
+    ASSERT_NE(connect_button, nullptr);
+    QString requested;
+    QObject::connect(&dialog, &proto::PairCodeDialog::connect_requested,
+                     [&](const QString& got) { requested = got; });
+    connect_button->click();
+    QString digits = code;
+    digits.remove(QLatin1Char(' '));
+    EXPECT_EQ(requested, digits);  // 归一后的 6 位码进配对流程
+    EXPECT_EQ(dialog.result(), QDialog::Accepted);
 }
 
 // ============================================================

@@ -21,4 +21,15 @@ namespace falcon::desktop {
  */
 QImage make_qr_image(const QString& text, int border = 4, int scale = 6);
 
+/**
+ * @brief 解码图中的第一个二维码（UI-SEND-007 桌面扫码）
+ *
+ * 内部走 vendored quirc（utils/quirc/，ISC，见其 README）。灰度化后逐行喂入，
+ * 图内无码 / 全部不可读 / 图为空返回空串；多个码取第一个可读的。
+ *
+ * @param image 任意 Qt 支持格式的截图 / 图像
+ * @return 解码文本（UTF-8）；无码返回空串
+ */
+QString decode_qr_image(const QImage& image);
+
 } // namespace falcon::desktop
