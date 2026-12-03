@@ -80,6 +80,21 @@ public:
     bool armed = true;
 };
 
+/// 可剪断的单向门：cut 后不再转发（模拟断网），对端帧照收
+class GatePipe : public PipeTransport
+{
+public:
+    void send_frame(const QByteArray& frame) override
+    {
+        if (cut) {
+            return;
+        }
+        emit frame_sent(frame);
+    }
+
+    bool cut = false;
+};
+
 /// 直连互相接线：A 发的帧到 B，B 发的帧到 A
 void wire(PipeTransport& a, PipeTransport& b)
 {
@@ -397,6 +412,151 @@ TEST(FileTransferEngineTest, Utf8NameWithSpacesRoundTrips)
     QFile reader(QDir(dir.filePath(QStringLiteral("incoming"))).filePath(name));
     ASSERT_TRUE(reader.open(QIODevice::ReadOnly));
     EXPECT_EQ(reader.readAll(), payload);
+}
+
+// ============================================================
+// UI-SEND-004：断点续传——中途断链后从已确认偏移继续
+// ============================================================
+
+TEST(FileTransferEngineTest, ResumeAfterLinkDropFromConfirmedOffset)
+{
+    QTemporaryDir dir;
+    const QByteArray payload = make_payload(300 * 1024);  // 5 块 @64KiB
+    const QString source =
+        QDir(dir.path()).filePath(QStringLiteral("resume.bin"));
+    QFile writer(source);
+    ASSERT_TRUE(writer.open(QIODevice::WriteOnly));
+    ASSERT_EQ(writer.write(payload), payload.size());
+    writer.close();
+
+    const QString incoming = dir.filePath(QStringLiteral("incoming"));
+    constexpr int kChunk = 64 * 1024;
+
+    // 第一段会话：传 2 块后剪断（发送方向关门）
+    qint64 confirmed_before_cut = 0;
+    {
+        GatePipe tx;
+        PipeTransport rx;
+        wire(tx, rx);
+        FileTransferSender sender;
+        FileTransferReceiver receiver;
+        receiver.listen(&rx, incoming);
+        QObject::connect(&sender, &FileTransferSender::progress,
+                         [&](qint64 confirmed, qint64) {
+                             confirmed_before_cut = confirmed;
+                             // 停等链同步递归：确认满 2 块即剪断，第 3 块
+                             // 出不去——中途断网在此刻发生
+                             if (confirmed_before_cut >= 2 * kChunk) {
+                                 tx.cut = true;
+                             }
+                         });
+        sender.start(&tx, source, QStringLiteral("t9"),
+                     QStringLiteral("airdrop"));
+        // start() 在直连信号下同步跑满全程或到剪断点；泵一拍收残余事件
+        wait_for([&] { return false; }, 30);
+    }  // 旧接收方析构：中断保留续传基准（不回话）
+
+    ASSERT_EQ(confirmed_before_cut, static_cast<qint64>(2 * kChunk));
+    // 续传基准在盘上：.part 128KiB + meta
+    QFileInfo part(QDir(incoming).filePath(QStringLiteral("resume.bin.part")));
+    ASSERT_TRUE(part.isFile());
+    ASSERT_EQ(part.size(), static_cast<qint64>(2 * kChunk));
+
+    // 重连：全新引擎实例，同 id re-OFFER
+    PipeTransport tx2;
+    PipeTransport rx2;
+    wire(tx2, rx2);
+    FileTransferSender sender2;
+    FileTransferReceiver receiver2;
+    receiver2.listen(&rx2, incoming);
+
+    qint64 accept_offset = -1;
+    QObject::connect(&rx2, &PipeTransport::frame_sent, &rx2,
+                     [&accept_offset](const QByteArray& frame) {
+                         // ACCEPT 是接收方出向帧：从出向观察点抓偏移
+                         TransferFrame type = TransferFrame::kOffer;
+                         QJsonObject body;
+                         QByteArray payload_bytes;
+                         if (parse_transfer_frame(frame, type, body,
+                                                  payload_bytes) &&
+                             type == TransferFrame::kAccept) {
+                             accept_offset = static_cast<qint64>(
+                                 body.value(QStringLiteral("offset"))
+                                     .toDouble());
+                         }
+                     });
+    bool finished_ok = false;
+    QString finished_reason = QStringLiteral("pending");
+    QObject::connect(&receiver2, &FileTransferReceiver::finished,
+                     [&](const QString&, bool ok, const QString& reason) {
+                         finished_ok = ok;
+                         finished_reason = reason;
+                     });
+
+    sender2.start(&tx2, source, QStringLiteral("t9"),
+                  QStringLiteral("airdrop"));
+    ASSERT_TRUE(wait_for(
+        [&] { return sender2.state() == FileTransferState::done; }));
+
+    // 从已确认偏移继续：ACCEPT offset=128KiB；块序号自偏移推导不重放
+    ASSERT_EQ(accept_offset, static_cast<qint64>(2 * kChunk));
+    EXPECT_TRUE(finished_ok);
+    EXPECT_TRUE(finished_reason.isEmpty());
+    QFile reader(QDir(incoming).filePath(QStringLiteral("resume.bin")));
+    ASSERT_TRUE(reader.open(QIODevice::ReadOnly));
+    const QByteArray got = reader.readAll();
+    EXPECT_EQ(got, payload);                          // 通过校验
+    EXPECT_EQ(sha256_hex(got), sha256_hex(payload));  // 与源一致
+    EXPECT_FALSE(QFileInfo::exists(QDir(incoming).filePath(
+        QStringLiteral("resume.bin.part"))));
+    EXPECT_FALSE(QFileInfo::exists(QDir(incoming).filePath(
+        QStringLiteral("resume.bin.part.meta"))));
+}
+
+TEST(FileTransferEngineTest, ForeignResumeStateRestartsFresh)
+{
+    QTemporaryDir dir;
+    const QByteArray payload = make_payload(70 * 1024);
+    const QString source =
+        QDir(dir.path()).filePath(QStringLiteral("other.bin"));
+    QFile writer(source);
+    ASSERT_TRUE(writer.open(QIODevice::WriteOnly));
+    ASSERT_EQ(writer.write(payload), payload.size());
+    writer.close();
+
+    const QString incoming = dir.filePath(QStringLiteral("incoming"));
+    QDir().mkpath(incoming);
+    // 陌生续传基准：他文件留下的 .part + meta（id/摘要对不上）
+    {
+        QFile junk(QDir(incoming).filePath(QStringLiteral("other.bin.part")));
+        ASSERT_TRUE(junk.open(QIODevice::WriteOnly));
+        junk.write(QByteArray("junk-junk-junk"));
+    }
+    {
+        QFile meta(QDir(incoming).filePath(
+            QStringLiteral("other.bin.part.meta")));
+        ASSERT_TRUE(meta.open(QIODevice::WriteOnly));
+        meta.write(R"({"id":"old-transfer","sha256":"deadbeef"})");
+    }
+
+    PipeTransport tx;
+    PipeTransport rx;
+    wire(tx, rx);
+    FileTransferSender sender;
+    FileTransferReceiver receiver;
+    receiver.listen(&rx, incoming);
+    sender.start(&tx, source, QStringLiteral("t10"), QStringLiteral("airdrop"));
+    ASSERT_TRUE(wait_for(
+        [&] { return sender.state() == FileTransferState::done; }));
+
+    // 全新起点：陌生基准被作废，结果仍逐字节一致
+    QFile reader(QDir(incoming).filePath(QStringLiteral("other.bin")));
+    ASSERT_TRUE(reader.open(QIODevice::ReadOnly));
+    const QByteArray got = reader.readAll();
+    EXPECT_EQ(got, payload);
+    EXPECT_EQ(sha256_hex(got), sha256_hex(payload));
+    EXPECT_FALSE(QFileInfo::exists(QDir(incoming).filePath(
+        QStringLiteral("other.bin.part.meta"))));
 }
 
 // ============================================================

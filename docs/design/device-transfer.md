@@ -44,7 +44,7 @@ compact `nlohmann`-free Qt JSON (`QJsonDocument`), keys short and stable.
 | type | direction | body |
 |------|-----------|------|
 | OFFER (0x01) | sender → receiver | JSON `{id, name, size, sha256(hex, 64), chunk, purpose}` |
-| ACCEPT (0x02) | receiver → sender | JSON `{id}` |
+| ACCEPT (0x02) | receiver → sender | JSON `{id, offset}` — offset = resume base (0 fresh) |
 | REFUSE (0x03) | receiver → sender | JSON `{id, reason}` reason: `name` / `size` / `exists` / `io` |
 | CHUNK (0x04) | sender → receiver | JSON `{id, seq, offset, size}` + raw payload bytes appended after the JSON |
 | ACK (0x05) | receiver → sender | JSON `{id, seq, offset}` — the confirmed offset (resume base for UI-SEND-004) |
@@ -52,10 +52,26 @@ compact `nlohmann`-free Qt JSON (`QJsonDocument`), keys short and stable.
 | RESULT (0x07) | receiver → sender | JSON `{id, ok, reason?}` ok=true after digest match and atomic rename |
 
 Flow is stop-and-wait: sender sends one CHUNK, waits for its ACK, then the
-next. Sequential ACKs give an unambiguous confirmed-offset log, which
-UI-SEND-004 resumes from after a reconnect (receiver keeps the `.part` file
-and its confirmed offset; re-OFFER with same `id` + matching digest continues
-at that offset).
+next. Sequential ACKs give an unambiguous confirmed-offset log.
+
+## 4b. Resume (UI-SEND-004)
+
+The receiver persists `<name>.part.meta` (JSON: `id`, `name`, `size`,
+`sha256`, `chunk`) next to the `.part` file at ACCEPT time. On a re-OFFER
+after a link drop (sender reconnects with the same transfer id):
+
+- meta `id` + `sha256` match the offer and the `.part` size is within the
+  offer size → resume: re-hash the existing `.part` content, continue at
+  its byte size; chunk sequence numbers derive from the offset
+  (`seq = offset / chunk`), so no sequence state needs persisting.
+- meta missing / mismatched / `.part` oversized → discard both, restart
+  from 0 (never resume across different files).
+- ACCEPT replies the confirmed offset; the sender seeks there and continues.
+
+Interruption cleanup policy: failures caused by bad data (digest mismatch,
+sequence, oversize, io) delete the `.part` and its meta; interruptions
+(timeout, receiver destroyed while active) **keep** them — they are the
+resume base the reconnect continues from. A fresh transfer overwrites them.
 
 ## 5. Receiver rules
 

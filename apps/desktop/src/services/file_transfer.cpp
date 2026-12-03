@@ -240,6 +240,16 @@ void FileTransferSender::on_frame(const QByteArray& frame)
     switch (type) {
     case TransferFrame::kAccept:
         if (state_ == FileTransferState::offering) {
+            // 续传（UI-SEND-004）：接收方 ACCEPT 携带确认偏移，从那里起块
+            const qint64 resume_at = static_cast<qint64>(
+                body.value(QStringLiteral("offset")).toDouble());
+            if (resume_at < 0 || resume_at > total_size_) {
+                finish(FileTransferState::failed, QStringLiteral("offset"));
+                break;
+            }
+            confirmed_ = resume_at;
+            next_seq_ = static_cast<int>(resume_at / chunk_size_);
+            file_->seek(resume_at);
             state_ = FileTransferState::transferring;
             emit state_changed(state_);
             if (total_size_ == 0) {
@@ -351,14 +361,22 @@ FileTransferReceiver::FileTransferReceiver(QObject* parent)
 {
     watchdog_.setSingleShot(true);
     connect(&watchdog_, &QTimer::timeout, this, [this]() {
-        fail_active(QStringLiteral("timeout"));
+        if (active_) {
+            finish(QStringLiteral("timeout"), /*keep_part=*/true);
+        }
     });
 }
 
 FileTransferReceiver::~FileTransferReceiver()
 {
-    // 半成品清理：终名下绝无 .part 残留
-    fail_active(QStringLiteral("destroyed"));
+    // 销毁=链路中断：保留 .part/meta 作续传基准（不回话——对端可能已不在）
+    if (!active_) {
+        return;
+    }
+    active_ = false;
+    active_id_.clear();
+    watchdog_.stop();
+    part_file_.reset();  // 只关柄，盘上保留
 }
 
 void FileTransferReceiver::listen(TransferTransport* transport,
@@ -429,23 +447,50 @@ void FileTransferReceiver::on_offer(const FileTransferOffer& offer)
         refuse("exists");
         return;
     }
-    part_file_ = std::make_unique<QFile>(
-        QDir(save_dir_).filePath(offer.name + QStringLiteral(".part")));
-    if (!part_file_->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-        part_file_.reset();
-        refuse("io");
-        return;
+    // 断点续传（UI-SEND-004）：同 id+同摘要的 re-OFFER 从 .part 实际字节续
+    const QString part_path =
+        QDir(save_dir_).filePath(offer.name + QStringLiteral(".part"));
+    qint64 resume_at = 0;
+    const bool resumable = resume_offset_for(offer, resume_at);
+    part_file_ = std::make_unique<QFile>(part_path);
+    if (resumable) {
+        // 必须 ReadWrite：纯 WriteOnly 隐式 O_TRUNC（|ExistingOnly 也截断），
+        // 会把已收的续传基准清掉；ReadWrite 保内容，指针由 seek 定位。
+        if (!part_file_->open(QIODevice::ReadWrite)) {
+            part_file_.reset();
+            refuse("io");
+            return;
+        }
+        resume_at = part_file_->size();  // 以盘上实际字节为准
+        part_file_->seek(resume_at);
+        digest_.reset();
+        QFile part_reader(part_path);
+        if (!part_reader.open(QIODevice::ReadOnly)) {
+            part_file_.reset();
+            refuse("io");
+            return;
+        }
+        digest_.addData(&part_reader);  // 已收内容重算哈希基线
+    } else {
+        if (!part_file_->open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+            part_file_.reset();
+            refuse("io");
+            return;
+        }
+        discard_resume_state(part_path);  // 清残留 meta（如有）
+        digest_.reset();
     }
     offer_ = offer;
     active_id_ = offer.id;
-    received_ = 0;
-    expected_seq_ = 0;
+    received_ = resume_at;
+    expected_seq_ = static_cast<int>(resume_at / offer.chunk_size);
     active_ = true;
+    write_resume_meta();
+    QJsonObject accept_body;
+    accept_body[QStringLiteral("id")] = offer.id;
+    accept_body[QStringLiteral("offset")] = static_cast<double>(received_);
     transport_->send_frame(make_transfer_frame(TransferFrame::kAccept,
-                                               json_of(TransferFrame::kAccept,
-                                                       QJsonObject{{
-                                                           QStringLiteral("id"),
-                                                           offer.id}})));
+                                               accept_body));
     arm_watchdog();
 }
 
@@ -503,10 +548,11 @@ void FileTransferReceiver::on_done(const QJsonObject& body)
     part_file_.reset();
     if (!QFile::rename(part_path, final_path)) {
         QFile::remove(part_path);
-        finish(QStringLiteral("io"));
+        finish(QStringLiteral("io"), /*keep_part=*/false);
         return;
     }
-    finish(QString());  // 成功
+    QFile::remove(resume_meta_path());  // 改名后无续传基准
+    finish(QString(), /*keep_part=*/false);  // 成功
 }
 
 void FileTransferReceiver::fail_active(const QString& reason)
@@ -514,10 +560,61 @@ void FileTransferReceiver::fail_active(const QString& reason)
     if (!active_) {
         return;
     }
-    finish(reason);
+    finish(reason, /*keep_part=*/false);  // 坏数据：清 .part
 }
 
-void FileTransferReceiver::finish(const QString& reason)
+QString FileTransferReceiver::resume_meta_path() const
+{
+    return QDir(save_dir_).filePath(offer_.name + QStringLiteral(".part.meta"));
+}
+
+void FileTransferReceiver::write_resume_meta() const
+{
+    QJsonObject meta;
+    meta[QStringLiteral("id")] = offer_.id;
+    meta[QStringLiteral("name")] = offer_.name;
+    meta[QStringLiteral("size")] = static_cast<double>(offer_.size);
+    meta[QStringLiteral("sha256")] = offer_.sha256_hex;
+    meta[QStringLiteral("chunk")] = offer_.chunk_size;
+    QFile file(resume_meta_path());
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        file.write(QJsonDocument(meta).toJson(QJsonDocument::Compact));
+    }
+}
+
+bool FileTransferReceiver::resume_offset_for(const FileTransferOffer& offer,
+                                             qint64& offset)
+{
+    QFile meta_file(QDir(save_dir_).filePath(
+        offer.name + QStringLiteral(".part.meta")));
+    if (!meta_file.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    const QByteArray meta_raw = meta_file.readAll();
+    const QJsonObject meta = QJsonDocument::fromJson(meta_raw).object();
+    if (meta.value(QStringLiteral("id")).toString() != offer.id ||
+        meta.value(QStringLiteral("sha256")).toString() != offer.sha256_hex) {
+        return false;  // 换文件/换内容：旧基准作废
+    }
+    QFileInfo part_info(QDir(save_dir_).filePath(
+        offer.name + QStringLiteral(".part")));
+    if (!part_info.isFile()) {
+        return false;
+    }
+    const qint64 have = part_info.size();
+    if (have < 0 || have > offer.size) {
+        return false;  // 越界基准不可信
+    }
+    offset = have;
+    return true;
+}
+
+void FileTransferReceiver::discard_resume_state(const QString& part_path)
+{
+    QFile::remove(part_path + QStringLiteral(".meta"));
+}
+
+void FileTransferReceiver::finish(const QString& reason, bool keep_part)
 {
     const bool ok = reason.isEmpty();
     const QString id = active_id_;
@@ -528,8 +625,10 @@ void FileTransferReceiver::finish(const QString& reason)
         const QString part_path = part_file_->fileName();
         part_file_->close();
         part_file_.reset();
-        if (!ok) {
-            QFile::remove(part_path);  // 失败清半成品
+        if (!ok && !keep_part) {
+            // 坏数据失败清半成品；链路中断保留作续传基准
+            QFile::remove(part_path);
+            QFile::remove(part_path + QStringLiteral(".meta"));
         }
     }
     if (transport_) {

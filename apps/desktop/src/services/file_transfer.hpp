@@ -38,7 +38,7 @@ namespace falcon::desktop {
 /** 帧类型：u32be 总长（传输层加）| u8 type | body（JSON[+裸载荷]） */
 enum class TransferFrame : quint8 {
     kOffer = 0x01,   ///< 发起：{id,name,size,sha256,chunk,purpose}
-    kAccept = 0x02,  ///< 接收方同意：{id}
+    kAccept = 0x02,  ///< 接收方同意：{id, offset}（offset=续传基准，0=全新）
     kRefuse = 0x03,  ///< 接收方拒收：{id,reason} name/size/exists/io/busy
     kChunk = 0x04,   ///< 数据块：{id,seq,offset,size} + 裸载荷
     kAck = 0x05,     ///< 已确认偏移（续传基准）：{id,seq,offset}
@@ -146,9 +146,13 @@ private:
 // 接收方
 // ============================================================
 
-/** 分块接收端：OFFER 门（名字消毒 / 大小 / 重名 / 忙）→ ACCEPT →
- *  逐块写 .part 并增量 SHA-256 → DONE 比对 → 一致才改名落盘；
- *  任何失败清掉自建的 .part，绝不在终名下留半成品。 */
+/** 分块接收端：OFFER 门（名字消毒 / 大小 / 重名 / 忙）→ ACCEPT（携带
+ *  确认偏移）→ 逐块写 .part 并增量 SHA-256 → DONE 比对 → 一致才改名落盘。
+ *  断点续传（UI-SEND-004）：ACCEPT 落 <名>.part.meta（id/name/size/sha256/
+ *  chunk）；重连后同 id+同摘要的 re-OFFER 从 .part 实际字节数续传（对已有
+ *  内容重算哈希，块序号=偏移/chunk 推导）。坏数据失败（digest/sequence/
+ *  size/io）清 .part；链路中断（超时/接收方销毁）**保留** .part 作续传基
+ *  准——绝不在终名下留半成品。 */
 class FileTransferReceiver : public QObject
 {
     Q_OBJECT
@@ -174,10 +178,16 @@ private:
     void on_offer(const FileTransferOffer& offer);
     void on_chunk(const QJsonObject& body, const QByteArray& payload);
     void on_done(const QJsonObject& body);
-    void fail_active(const QString& reason);  ///< 清 .part + RESULT fail
-    /** 终局收口：发 RESULT、失败清 .part、finished 信号 */
-    void finish(const QString& reason);
+    void fail_active(const QString& reason);  ///< 坏数据失败：清 .part
+    /** 终局收口：发 RESULT、按 keep_part 决定 .part 去留、finished 信号 */
+    void finish(const QString& reason, bool keep_part);
     void arm_watchdog();
+    /** 续传基准：<名>.part.meta（id/name/size/sha256/chunk） */
+    QString resume_meta_path() const;
+    void write_resume_meta() const;
+    /** 重连 re-OFFER 的续传偏移；不可续返回 false（调用方按全新处理） */
+    bool resume_offset_for(const FileTransferOffer& offer, qint64& offset);
+    void discard_resume_state(const QString& part_path);
 
     TransferTransport* transport_ = nullptr;
     std::unique_ptr<QFile> part_file_;
