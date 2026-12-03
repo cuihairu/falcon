@@ -7,9 +7,11 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 
 namespace falcon {
@@ -29,6 +31,15 @@ struct SeedInfo {
     /// "limit_reached" = 份额/时长达标自动停止；"manual" = 用户手动停止；
     /// 做种进行中与从未做种的任务恒空串
     std::string stop_reason;
+};
+
+/// 协议层节点计数快照（todo UI-DL-004）：多源协议（BT）按监控周期
+/// 发布真实节点数；单源协议（HTTP/FTP）与未知来源不发布——两个空
+/// optional 表示「数据缺失」，UI/快照层渲染空值而非 0（0 是真实
+/// 计数）。BT 插件每 tick 与做种快照同路径发布。
+struct PeerCounts {
+    std::optional<std::uint64_t> seeders;     ///< 已知源/做种节点数
+    std::optional<std::uint64_t> connections; ///< 当前连接节点数
 };
 
 /// Download task class representing a single download operation
@@ -121,6 +132,13 @@ public:
 
     /// Get seeding snapshot (BitTorrent only; all-zero before seeding starts)
     [[nodiscard]] SeedInfo get_seed_info() const;
+
+    /// Get protocol-layer node counts (todo UI-DL-004; 多源协议有值，
+    /// 单源协议 unset——调用方以 nullopt 区分「缺失」与 0)
+    [[nodiscard]] PeerCounts get_peer_counts() const;
+
+    /// Publish protocol-layer node counts (BT 插件监控线程每 tick 调用)
+    void update_peer_counts(const PeerCounts& counts);
 
     /// Check if task is active (downloading or preparing)
     [[nodiscard]] bool is_active() const noexcept;
@@ -234,6 +252,9 @@ private:
 
     /// 做种快照：BT 插件监控线程发布、UI/RPC 线程读取，mutex_ 守护
     SeedInfo seed_info_;
+
+    /// 节点计数快照：同 seed_info_ 发布/读取路径（todo UI-DL-004）
+    PeerCounts peer_counts_;
 };
 
 }  // namespace falcon

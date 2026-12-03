@@ -41,6 +41,12 @@ struct TaskSnapshot {
     /// （todo UI-DL-002；Falcon 扩展字段 completedAt）
     std::optional<std::uint64_t> completed_at;
 
+    /// 协议层节点计数（todo UI-DL-004；aria2 同名字段 numSeeders/
+    /// connections；单源协议/旧版 daemon 缺省 = unset，UI 显示空值。
+    /// 与 0 区分：0 是真实计数——已连接但无可用种子）
+    std::optional<std::uint64_t> num_seeders;
+    std::optional<std::uint64_t> num_connections;
+
     /// 做种份额比：uploaded / max(downloaded, total_size)；分母 0 返 0
     /// （与 seed_policy 的 ratio 分母同式）
     [[nodiscard]] double seed_ratio() const noexcept {

@@ -198,6 +198,10 @@ private:
     static QString seed_duration_text(const falcon::daemon::rpc::TaskSnapshot& snapshot);
     // 做种列汇总("做种中 · 1.20 · 2时15分";无做种信息为空串)与明细 tooltip
     static QString seed_column_text(const falcon::daemon::rpc::TaskSnapshot& snapshot);
+
+    /// 节点列文本:"种子 3 · 连接 10";协议层未上报(单源协议/旧 daemon)
+    /// 返回空串(空值,与 0 区分——0 是真实计数)(todo UI-DL-004)
+    static QString node_column_text(const falcon::daemon::rpc::TaskSnapshot& snapshot);
     static QString seed_column_tooltip(const falcon::daemon::rpc::TaskSnapshot& snapshot);
     // 速度列三态(todo UI-DL-002/003):已完成=完成时刻(旧记录无值=空串);
     // 活动中="速度 · 剩余 X"(剩余在未知大小/零速时省略=空值);其余="—"

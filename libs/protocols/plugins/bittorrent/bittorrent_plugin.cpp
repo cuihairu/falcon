@@ -405,6 +405,15 @@ void BitTorrentHandler::download(DownloadTask::Ptr task, IEventListener* listene
                 static_cast<Bytes>(st.total_wanted),
                 static_cast<BytesPerSecond>(st.download_payload_rate));
 
+            // 节点计数快照（todo UI-DL-004）：与进度同 tick 发布，与
+            // aria2 numSeeders/connections 同语义（当前已连接的种子数
+            // 与节点总数）；做种阶段 download_payload_rate 归零但连接
+            // 仍真实，照常发布
+            PeerCounts peers;
+            peers.seeders = static_cast<std::uint64_t>(st.num_seeds);
+            peers.connections = static_cast<std::uint64_t>(st.num_peers);
+            task->update_peer_counts(peers);
+
             if (finished) {
                 const auto seeded_seconds = seeding_observed
                     ? std::chrono::duration_cast<std::chrono::duration<double>>(

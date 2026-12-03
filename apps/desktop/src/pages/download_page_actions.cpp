@@ -416,6 +416,21 @@ QString DownloadPage::seed_column_text(
     return text;
 }
 
+// 节点列文本:"种子 3 · 连接 10";协议层未上报(单源协议/旧 daemon)
+// 返回空串(空值)。0 是真实计数照常展示(todo UI-DL-004)
+QString DownloadPage::node_column_text(
+    const falcon::daemon::rpc::TaskSnapshot& snapshot)
+{
+    QStringList parts;
+    if (snapshot.num_seeders.has_value()) {
+        parts << tr("种子 %1").arg(*snapshot.num_seeders);
+    }
+    if (snapshot.num_connections.has_value()) {
+        parts << tr("连接 %1").arg(*snapshot.num_connections);
+    }
+    return parts.join(QLatin1String(" · "));
+}
+
 // 做种 tooltip:上传/下载量明细(表格列宽装不下,收进悬浮提示)
 QString DownloadPage::seed_column_tooltip(
     const falcon::daemon::rpc::TaskSnapshot& snapshot)

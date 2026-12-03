@@ -54,6 +54,23 @@ QLabel* group_label(const QString& text, QWidget* parent)
     return label;
 }
 
+/** 详情格文本:协议层节点计数"种子 3 · 连接 10";未上报(单源协议/旧
+ *  daemon)返回占位符"—"(空值,与 0 区分——0 是真实计数)(todo UI-DL-004) */
+QString peers_cell_text(const falcon::daemon::rpc::TaskSnapshot& snapshot)
+{
+    QString text;
+    if (snapshot.num_seeders.has_value()) {
+        text = QObject::tr("种子 %1").arg(*snapshot.num_seeders);
+    }
+    if (snapshot.num_connections.has_value()) {
+        if (!text.isEmpty()) {
+            text += QLatin1String(" · ");
+        }
+        text += QObject::tr("连接 %1").arg(*snapshot.num_connections);
+    }
+    return text.isEmpty() ? QLatin1String("—") : text;
+}
+
 } // namespace
 
 // ============================================================
@@ -90,7 +107,7 @@ TaskDetailDialog::TaskDetailDialog(const falcon::daemon::rpc::TaskSnapshot& snap
     add_cell(0, 1, tr("已下载"), QString::number(snapshot.downloaded_bytes) + tr(" B"));
     add_cell(1, 0, tr("保存路径"), QString::fromStdString(snapshot.output_path));
     add_cell(1, 1, tr("下载链接"), QString::fromStdString(snapshot.url));
-    add_cell(2, 0, tr("原始节点数"), tr("—（快照无此字段）"));
+    add_cell(2, 0, tr("原始节点数"), peers_cell_text(snapshot));
     add_cell(2, 1, tr("校验"), tr("—（快照无此字段）"));
     layout->addLayout(grid);
 

@@ -215,6 +215,15 @@ inline json task_to_status_json(const falcon::DownloadTask& task) {
     out["seededSeconds"] = seed.seeded_seconds;
     out["seedingActive"] = seed.seeding_active;
     out["seedStopReason"] = seed.stop_reason;
+    // Falcon 扩展字段：协议层节点计数（todo UI-DL-004）；BT 有值，单源
+    // 协议（HTTP/FTP）无发布 → 省略字段，桌面端区分「缺失」与 0
+    const auto peers = task.get_peer_counts();
+    if (peers.seeders.has_value()) {
+        out["numSeeders"] = std::to_string(*peers.seeders);
+    }
+    if (peers.connections.has_value()) {
+        out["connections"] = std::to_string(*peers.connections);
+    }
     // Falcon 扩展字段：完成时刻（todo UI-DL-002；未完成时省略）
     if (const auto epoch = task.completed_at_epoch(); epoch > 0) {
         out["completedAt"] = std::to_string(epoch);

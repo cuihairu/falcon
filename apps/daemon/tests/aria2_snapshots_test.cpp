@@ -247,6 +247,53 @@ TEST(Aria2SnapshotsTest, CompletedAtAbsentOrInvalidMeansUnset) {
     EXPECT_FALSE(garbage_snap->completed_at.has_value());
 }
 
+// Falcon 扩展节点计数字段（todo UI-DL-004）：numSeeders/connections
+// 字符串形式（与 aria2 数字字符串化约定一致）→ 快照可空计数
+TEST(Aria2SnapshotsTest, PeerCountFieldsParseFromExtensionFields) {
+    auto status = make_status();
+    status["numSeeders"] = "3";
+    status["connections"] = "10";
+    auto snap = snapshot_from_status_json(status);
+    ASSERT_TRUE(snap.has_value());
+    ASSERT_TRUE(snap->num_seeders.has_value());
+    EXPECT_EQ(*snap->num_seeders, 3u);
+    ASSERT_TRUE(snap->num_connections.has_value());
+    EXPECT_EQ(*snap->num_connections, 10u);
+}
+
+// 0 是真实计数（已连接但无可用种子）→ 有值，不与缺失混淆
+TEST(Aria2SnapshotsTest, PeerCountZeroIsAPresentCount) {
+    auto status = make_status();
+    status["numSeeders"] = 0;
+    status["connections"] = "0";
+    auto snap = snapshot_from_status_json(status);
+    ASSERT_TRUE(snap.has_value());
+    ASSERT_TRUE(snap->num_seeders.has_value());
+    EXPECT_EQ(*snap->num_seeders, 0u);
+    ASSERT_TRUE(snap->num_connections.has_value());
+    EXPECT_EQ(*snap->num_connections, 0u);
+}
+
+// 缺失（单源协议/旧 daemon）/ 非法字符串 / 负数 → unset（UI 显示空值）
+TEST(Aria2SnapshotsTest, PeerCountFieldsAbsentOrInvalidMeansUnset) {
+    auto snap = snapshot_from_status_json(make_status());
+    ASSERT_TRUE(snap.has_value());
+    EXPECT_FALSE(snap->num_seeders.has_value());
+    EXPECT_FALSE(snap->num_connections.has_value());
+
+    auto garbage = make_status();
+    garbage["numSeeders"] = "not-a-number";
+    auto garbage_snap = snapshot_from_status_json(garbage);
+    ASSERT_TRUE(garbage_snap.has_value());
+    EXPECT_FALSE(garbage_snap->num_seeders.has_value());
+
+    auto negative = make_status();
+    negative["connections"] = -1;
+    auto negative_snap = snapshot_from_status_json(negative);
+    ASSERT_TRUE(negative_snap.has_value());
+    EXPECT_FALSE(negative_snap->num_connections.has_value());
+}
+
 // ---------------------------------------------------------------------------
 // task_to_status_json（引擎侧序列化，json_rpc_server_detail.hpp 内联函数）
 // ---------------------------------------------------------------------------
@@ -281,4 +328,36 @@ TEST(Aria2SnapshotsTest, EngineStatusJsonOmitsCompletedAtWhenUnfinished) {
 
     const json out = falcon::daemon::rpc::detail::task_to_status_json(*task);
     EXPECT_FALSE(out.contains("completedAt"));
+}
+
+// 引擎任务已发布节点计数（todo UI-DL-004）→ tellStatus 写出
+// numSeeders/connections（aria2 同名字段，字符串化形式）
+TEST(Aria2SnapshotsTest, EngineStatusJsonWritesPeerCountsWhenPublished) {
+    falcon::DownloadOptions options;
+    const auto task = std::make_shared<falcon::DownloadTask>(
+        0x2c, "magnet:?xt=urn:btih:abc", options);
+    task->set_status(falcon::TaskStatus::Downloading);
+
+    falcon::PeerCounts peers;
+    peers.seeders = 3;
+    peers.connections = 10;
+    task->update_peer_counts(peers);
+
+    const json out = falcon::daemon::rpc::detail::task_to_status_json(*task);
+    ASSERT_TRUE(out.contains("numSeeders"));
+    EXPECT_EQ(out["numSeeders"].get<std::string>(), "3");
+    ASSERT_TRUE(out.contains("connections"));
+    EXPECT_EQ(out["connections"].get<std::string>(), "10");
+}
+
+// 单源协议（HTTP/FTP）从未发布 → 字段整体省略，桌面端区分「缺失」与 0
+TEST(Aria2SnapshotsTest, EngineStatusJsonOmitsPeerCountsWhenUnpublished) {
+    falcon::DownloadOptions options;
+    const auto task = std::make_shared<falcon::DownloadTask>(
+        0x2d, "http://example.com/single.bin", options);
+    task->set_status(falcon::TaskStatus::Downloading);
+
+    const json out = falcon::daemon::rpc::detail::task_to_status_json(*task);
+    EXPECT_FALSE(out.contains("numSeeders"));
+    EXPECT_FALSE(out.contains("connections"));
 }

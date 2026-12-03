@@ -140,6 +140,30 @@ std::optional<TaskSnapshot> snapshot_from_status_json(const nlohmann::json& stat
             snap.completed_at = v;
         }
     }
+    // Falcon 扩展字段：协议层节点计数（todo UI-DL-004；aria2 同名
+    // numSeeders/connections；字符串/数字双形态，缺省 = unset。
+    // 0 是真实计数照收，只把字段缺席/null 当缺失）
+    auto parse_optional_u64 = [](const nlohmann::json& obj, const char* key)
+        -> std::optional<std::uint64_t> {
+        const auto it = obj.find(key);
+        if (it == obj.end() || it->is_null()) return std::nullopt;
+        if (it->is_number_unsigned()) return it->get<std::uint64_t>();
+        if (it->is_number_integer()) {
+            const auto v = it->get<std::int64_t>();
+            if (v < 0) return std::nullopt;  // 负数=形状非法，当缺失
+            return static_cast<std::uint64_t>(v);
+        }
+        if (it->is_string()) {
+            try {
+                return std::stoull(it->get<std::string>());
+            } catch (const std::exception&) {
+                return std::nullopt;
+            }
+        }
+        return std::nullopt;
+    };
+    snap.num_seeders = parse_optional_u64(status, "numSeeders");
+    snap.num_connections = parse_optional_u64(status, "connections");
     return snap;
 }
 

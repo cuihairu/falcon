@@ -249,4 +249,14 @@ void DownloadTask::update_seed_info(const SeedInfo& info) {
     seed_info_ = info;
 }
 
+PeerCounts DownloadTask::get_peer_counts() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return peer_counts_;
+}
+
+void DownloadTask::update_peer_counts(const PeerCounts& counts) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    peer_counts_ = counts;
+}
+
 }  // namespace falcon

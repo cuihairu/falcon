@@ -56,6 +56,9 @@ constexpr int kColStatus = 4;
 constexpr int kColSeed = 5;
 constexpr int kColAction = 6;
 constexpr int kColExtra = 7;
+// 追加列 kColNodes（todo UI-DL-004）：协议层节点计数（种子/连接），
+// 仅 BT 等多源协议有值——单源协议恒空值；继续追加在末尾保索引稳定
+constexpr int kColNodes = 8;
 
 // 快照状态 → 界面中文文案（引擎状态名不外露）
 QString status_display_text(falcon::TaskStatus status)
@@ -302,7 +305,7 @@ void DownloadPage::create_header_bar()
 void DownloadPage::create_task_table()
 {
     task_table_ = new TaskTableWidget(this);
-    task_table_->setColumnCount(8);
+    task_table_->setColumnCount(9);
     task_table_->setHorizontalHeaderLabels({
         tr("标题"),       // 原型 ui-next 列名（原「文件名」）
         tr("进度"),
@@ -311,7 +314,8 @@ void DownloadPage::create_task_table()
         tr("状态"),
         tr("做种"),
         tr("操作"),
-        tr("来源")        // 追加列，下载中=来源域名，已完成时表头切为「保存位置」
+        tr("来源"),       // 追加列，下载中=来源域名，已完成时表头切为「保存位置」
+        tr("节点")        // 追加列，协议层节点计数（种子/连接；单源协议空值）
     });
 
     task_table_->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -356,6 +360,7 @@ void DownloadPage::create_task_table()
     task_table_->setColumnWidth(kColSeed, 200);      // 做种(状态 · ratio · 时长;单行不折)
     task_table_->setColumnWidth(kColAction, 80);     // 操作
     task_table_->setColumnWidth(kColExtra, 180);     // 来源/保存位置
+    task_table_->setColumnWidth(kColNodes, 120);     // 节点(种子 · 连接;空值窄列)
 
     task_table_->setObjectName("taskTable");
 
@@ -635,6 +640,11 @@ void DownloadPage::sync_task_row(const TaskRecord& record)
     extra_item->setToolTip(extra_item->text());
     task_table_->setItem(row, kColExtra, extra_item);
 
+    // 追加列：协议层节点计数（种子 · 连接；单源协议恒空值）
+    auto* nodes_item = new QTableWidgetItem(node_column_text(record.snapshot));
+    nodes_item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    task_table_->setItem(row, kColNodes, nodes_item);
+
     // 操作按钮(图标化;暂停⇄继续按状态切换,click 统一走状态分发)
     auto* actions_widget = new QWidget(this);
     auto* actions_layout = new QHBoxLayout(actions_widget);
@@ -698,6 +708,9 @@ void DownloadPage::update_row_texts(int row, const TaskRecord& record)
         const QString extra = extra_column_text(snap);
         extra_item->setText(extra);
         extra_item->setToolTip(extra);
+    }
+    if (auto* nodes_item = task_table_->item(row, kColNodes)) {
+        nodes_item->setText(node_column_text(snap));
     }
     if (auto* widget = task_table_->cellWidget(row, 1)) {
         if (auto* bar = widget->findChild<QProgressBar*>()) {
