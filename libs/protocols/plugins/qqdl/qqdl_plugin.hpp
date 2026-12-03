@@ -88,6 +88,13 @@ private:
         std::thread downloadThread;
         std::mutex mutex;
         uint64_t downloadedBytes = 0;
+
+        /// 承接内层 URL 的影子任务与其底层处理器（同 id/同 options，
+        /// 仅 URL 换为解码结果）：pause/cancel 据此转发底层数据流。
+        /// 下载线程与主线程同时读写，由 shadowMutex 守护
+        std::shared_ptr<DownloadTask> shadow;
+        IProtocolHandler* target = nullptr;
+        std::mutex shadowMutex;
     };
 
     /**

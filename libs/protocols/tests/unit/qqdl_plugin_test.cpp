@@ -3,26 +3,34 @@
  * @brief QQ 旋风 (QQDL) 协议插件测试
  *
  * 测试对象是 IProtocolHandler 公开接口面：协议名/协议簇/URL 识别/
- * get_file_info 解析（GID 竖线分隔与 Base64 直链两种形态）/
- * 未知任务的 pause/cancel 安全空操作 / 注册表路由。
- * 解码函数是私有实现，只能经由 get_file_info 的抛错语义观测。
+ * get_file_info 解析（GID 竖线分隔与 Base64 直链两种形态，GID-only
+ * 显式报服务不可用）/ 未知任务的 pause/cancel 安全空操作 / 注册表路由 /
+ * 包装链接经共用任务入口（DownloadEngine + 内建注册表）落到本地源的
+ * 端到端下载。解码函数是私有实现，只能经由 get_file_info 的抛错语义观测。
  * @date 2026-10-10
  */
 
 #include <gtest/gtest.h>
 
 #include "qqdl_plugin.hpp"
+#include "scripted_http_server.hpp"
 
+#include <falcon/download_engine.hpp>
 #include <falcon/download_task.hpp>
 #include <falcon/exceptions.hpp>
 #include <falcon/protocol_registry.hpp>
 
 #include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 
 using falcon::DownloadOptions;
 using falcon::DownloadTask;
 using falcon::InvalidURLException;
 using falcon::ProtocolRegistry;
+using falcon::UnsupportedProtocolException;
 using falcon::protocols::QQDLHandler;
 
 namespace {
@@ -42,6 +50,47 @@ std::shared_ptr<DownloadTask> make_task(uint64_t id, const std::string& url) {
 template <typename F>
 void expect_invalid_url(F&& call) {
     EXPECT_THROW(call(), InvalidURLException);
+}
+
+// 测试侧自持编码器，不依赖 OpenSSL（编码面与插件解码面互为镜像，逐字节
+// 可验）。按 3 字节分组直写，避开位缓冲实现里「尾部不足 3 字节」的移位陷阱。
+constexpr char kBase64Chars[] =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+std::string base64_encode(const std::string& in) {
+    std::string out;
+    out.reserve(((in.size() + 2) / 3) * 4);
+    const auto at = [&](std::size_t i) {
+        return static_cast<unsigned char>(in[i]);
+    };
+    std::size_t i = 0;
+    for (; i + 3 <= in.size(); i += 3) {
+        const unsigned a = at(i), b = at(i + 1), c = at(i + 2);
+        out += kBase64Chars[a >> 2];
+        out += kBase64Chars[((a & 0x03) << 4) | (b >> 4)];
+        out += kBase64Chars[((b & 0x0f) << 2) | (c >> 6)];
+        out += kBase64Chars[c & 0x3f];
+    }
+    const std::size_t rem = in.size() - i;
+    if (rem == 1) {
+        const unsigned a = at(i);
+        out += kBase64Chars[a >> 2];
+        out += kBase64Chars[(a & 0x03) << 4];
+        out += "==";
+    } else if (rem == 2) {
+        const unsigned a = at(i), b = at(i + 1);
+        out += kBase64Chars[a >> 2];
+        out += kBase64Chars[((a & 0x03) << 4) | (b >> 4)];
+        out += kBase64Chars[(b & 0x0f) << 2];
+        out += '=';
+    }
+    return out;
+}
+
+std::string read_file(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in),
+                       std::istreambuf_iterator<char>());
 }
 
 }  // namespace
@@ -125,4 +174,106 @@ TEST_F(QQDLPluginTest, RegistryRoutesQQDLUrlsToHandler) {
         registry.get_handler_for_url(kQQDLBase64Url)->protocol_name(), "qqdl");
     EXPECT_EQ(registry.get_handler_for_url("http://example.com/file.zip"),
               nullptr);
+}
+
+//==============================================================================
+// LINK-005：GID 形态的验收分界——含显式原站 URL 的样例可解析（既有
+// GetFileInfoGidForm 已覆盖），只剩离线 GID 的样例必须显式报服务不可用；
+// 以及真实生成器的内层 QQDL:// 前缀剥除。
+//==============================================================================
+
+TEST_F(QQDLPluginTest, GidOnlyLinkReportsServiceUnavailable) {
+    // 只有 GID/元数据字段、没有原站 URL：离线解析服务已停运，必须显式
+    // 报不可用，而不是静默解出垃圾
+    const std::string gid_only = "qqlink://gid123|movie.rar|1048576|0";
+    try {
+        (void)handler_.get_file_info(gid_only, DownloadOptions{});
+        FAIL() << "expected UnsupportedProtocolException";
+    } catch (const UnsupportedProtocolException& e) {
+        EXPECT_NE(std::string(e.what()).find("unavailable"),
+                  std::string::npos)
+            << "message should state the service is unavailable: " << e.what();
+    }
+
+    // 下载路径同样拒绝，错误信息落到任务上
+    auto task = make_task(4242u, gid_only);
+    EXPECT_THROW(handler_.download(task, nullptr), std::exception);
+    EXPECT_NE(task->error_message().find("unavailable"), std::string::npos)
+        << "task error should state the service is unavailable: "
+        << task->error_message();
+}
+
+TEST_F(QQDLPluginTest, Base64FormAcceptsInnerQqdlPrefix) {
+    // 真实生成器存在内层再包一层 QQDL:// 的变体（大小写不敏感），剥除
+    // 后照常提取原站 URL
+    auto info = handler_.get_file_info(
+        std::string("qqdl://") +
+            base64_encode("QQDL://http://example.com/file.zip"),
+        DownloadOptions{});
+    EXPECT_EQ(info.filename, "download");
+    EXPECT_TRUE(info.supports_resume);
+}
+
+//==============================================================================
+// LINK-005：Base64 包装链接经桌面/CLI/daemon 共用的任务入口
+// （DownloadEngine + 内建注册表）在本地 HTTP 源下载成功，成品与源
+// 内容逐字节一致。三入口均无 scheme 白名单、均把 URL 原样交给引擎，
+// 故引擎级验收即覆盖三条路径。
+//==============================================================================
+
+TEST_F(QQDLPluginTest, WrappedLinkDownloadsThroughSharedEntry) {
+    using falcon::testscripts::FakeResponse;
+    using falcon::testscripts::ScriptedHttpServer;
+    using falcon::testscripts::TempDir;
+
+    ScriptedHttpServer server;
+    server.start();
+
+    // 内建注册表须含 http 处理器承接解码后的内层 URL（libcurl 缺失时
+    // 编译期裁剪）——无 http 则委托链无从走完，跳过而非误报失败
+    {
+        ProtocolRegistry probe;
+        falcon::register_builtin_protocol_handlers(probe);
+        if (probe.get_handler_for_url(server.url("/wrapped.bin")) == nullptr) {
+            server.stop();
+            GTEST_SKIP() << "HTTP plugin not compiled in; cannot exercise "
+                            "wrapped-link delegation";
+        }
+    }
+
+    const std::string body = "qqdl wrapped-link payload\n";
+    server.set_response("/wrapped.bin",
+                        FakeResponse{200, "OK", {}, body, false, {}, false,
+                                     false, false, 0, {}});
+
+    const std::string inner = server.url("/wrapped.bin");
+    const std::string wrapped =
+        std::string("qqdl://") + base64_encode(inner);
+
+    TempDir dir;
+    DownloadOptions options;
+    options.output_directory = dir.string();
+    options.output_filename = "wrapped.bin";
+    options.max_connections = 1;
+    options.resume_enabled = false;
+
+    // 共用任务入口：引擎构造即装载内建处理器（含 qqdl 与 http），
+    // 包装链接交给引擎路由——不预先手工插处理器
+    falcon::DownloadEngine engine;
+    auto task = engine.add_task(wrapped, options);
+    ASSERT_NE(task, nullptr);
+    ASSERT_TRUE(engine.start_task(task->id()));
+
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds(60)));
+    ASSERT_EQ(task->status(), falcon::TaskStatus::Completed);
+
+    // 成品与源内容逐字节一致
+    const std::string out_path = (dir.path() / "wrapped.bin").string();
+    EXPECT_EQ(read_file(out_path), body);
+
+    // 服务器确已收到对内层 HTTP 源的请求——证明包装链接被真正解出并
+    // 走到本地源，而非空完成
+    EXPECT_GE(server.count_requests("/wrapped.bin"), 1u);
+
+    server.stop();
 }
