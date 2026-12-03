@@ -126,7 +126,9 @@ target_sources(falcon_protocols_tests PRIVATE unit/port_mapper_test.cpp unit/por
 target_sources(falcon_protocols_tests PRIVATE unit/device_id_test.cpp)
 # UDP 打洞（DDC-002）：载荷/候选清洗/内存 NAT 布双端打洞/真 UDP 回环
 target_sources(falcon_protocols_tests PRIVATE unit/peer_punch_test.cpp)
-target_link_libraries(falcon_protocols_tests PRIVATE pthread)
+# GCC 老工具链的 std::thread 要 -pthread；裸 pthread 名在 MSVC 是
+# LNK1181 pthread.lib（CI 实证），Threads::Threads 在 Windows 为空
+target_link_libraries(falcon_protocols_tests PRIVATE Threads::Threads)
 if(FALCON_NAT_BACKENDS_ENABLED)
     target_compile_definitions(falcon_protocols_tests PRIVATE
         FALCON_ENABLE_NAT_UPNP FALCON_ENABLE_NAT_NATPMP)
