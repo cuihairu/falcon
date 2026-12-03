@@ -144,6 +144,9 @@ class PeerCountsHandler final : public falcon::IProtocolHandler {
 public:
     static constexpr std::uint64_t kSeeders = 3;
     static constexpr std::uint64_t kConnections = 10;
+    static constexpr std::uint64_t kDht = 6;
+    static constexpr std::uint64_t kTracker = 4;
+    static constexpr std::uint64_t kPex = 1;
 
     std::string protocol_name() const override { return "peers"; }
 
@@ -167,6 +170,9 @@ public:
         falcon::PeerCounts peers;
         peers.seeders = kSeeders;
         peers.connections = kConnections;
+        peers.dht = kDht;
+        peers.tracker = kTracker;
+        peers.pex = kPex;
         task->update_peer_counts(peers);
 
         // 挂起保持 active，让快照轮询有窗口取到计数；TearDown cancel 收口
@@ -487,6 +493,13 @@ TEST_F(DownloadBackendTest, DaemonPeerCountsSnapshotRoundtrip) {
     EXPECT_EQ(*snap->num_seeders, PeerCountsHandler::kSeeders);
     ASSERT_TRUE(snap->num_connections.has_value());
     EXPECT_EQ(*snap->num_connections, PeerCountsHandler::kConnections);
+    // 来源细分计数（todo UI-FIND-002）：经真实 tellStatus JSON 全链
+    ASSERT_TRUE(snap->num_dht.has_value());
+    EXPECT_EQ(*snap->num_dht, PeerCountsHandler::kDht);
+    ASSERT_TRUE(snap->num_tracker.has_value());
+    EXPECT_EQ(*snap->num_tracker, PeerCountsHandler::kTracker);
+    ASSERT_TRUE(snap->num_pex.has_value());
+    EXPECT_EQ(*snap->num_pex, PeerCountsHandler::kPex);
     // TearDown cancel 收口 handler 挂起循环
 }
 

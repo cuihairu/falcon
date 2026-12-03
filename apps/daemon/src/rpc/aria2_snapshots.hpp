@@ -46,6 +46,11 @@ struct TaskSnapshot {
     /// 与 0 区分：0 是真实计数——已连接但无可用种子）
     std::optional<std::uint64_t> num_seeders;
     std::optional<std::uint64_t> num_connections;
+    /// 来源细分节点计数（todo UI-FIND-002；Falcon 扩展字段 dhtNodes/
+    /// trackerNodes/pexNodes）：协议层可枚举来源旗标时发布，缺失=unset
+    std::optional<std::uint64_t> num_dht;
+    std::optional<std::uint64_t> num_tracker;
+    std::optional<std::uint64_t> num_pex;
 
     /// 文件校验结果（todo UI-DL-005；Falcon 扩展字段组
     /// verificationAlgorithm/Expected/Calculated/Status；协议层未发布

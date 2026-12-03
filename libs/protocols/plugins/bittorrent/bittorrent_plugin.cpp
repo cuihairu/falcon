@@ -412,6 +412,24 @@ void BitTorrentHandler::download(DownloadTask::Ptr task, IEventListener* listene
             PeerCounts peers;
             peers.seeders = static_cast<std::uint64_t>(st.num_seeds);
             peers.connections = static_cast<std::uint64_t>(st.num_peers);
+            // 来源细分（todo UI-FIND-002）：枚举已连接 peer 的来源旗标
+            // 逐桶计数（一 peer 命中多旗标各桶都计）；三旗标全无的
+            // peer（incoming/lsd 等）不入桶——来源未知留空，不冒充
+            // 任一已知来源
+            std::vector<libtorrent::peer_info> peers_info;
+            handle.get_peer_info(peers_info);
+            std::uint64_t dht_count = 0;
+            std::uint64_t tracker_count = 0;
+            std::uint64_t pex_count = 0;
+            for (const auto& pi : peers_info) {
+                const auto flags = pi.flags;
+                if (flags & libtorrent::peer_info::dht) ++dht_count;
+                if (flags & libtorrent::peer_info::tracker) ++tracker_count;
+                if (flags & libtorrent::peer_info::pex) ++pex_count;
+            }
+            peers.dht = dht_count;
+            peers.tracker = tracker_count;
+            peers.pex = pex_count;
             task->update_peer_counts(peers);
 
             if (finished) {

@@ -224,6 +224,17 @@ inline json task_to_status_json(const falcon::DownloadTask& task) {
     if (peers.connections.has_value()) {
         out["connections"] = std::to_string(*peers.connections);
     }
+    // 来源细分节点计数（todo UI-FIND-002）：协议层可枚举来源旗标时
+    // 发布；缺失 → 省略字段（空值与 0 区分）
+    if (peers.dht.has_value()) {
+        out["dhtNodes"] = std::to_string(*peers.dht);
+    }
+    if (peers.tracker.has_value()) {
+        out["trackerNodes"] = std::to_string(*peers.tracker);
+    }
+    if (peers.pex.has_value()) {
+        out["pexNodes"] = std::to_string(*peers.pex);
+    }
     // Falcon 扩展字段：完成时刻（todo UI-DL-002；未完成时省略）
     if (const auto epoch = task.completed_at_epoch(); epoch > 0) {
         out["completedAt"] = std::to_string(epoch);

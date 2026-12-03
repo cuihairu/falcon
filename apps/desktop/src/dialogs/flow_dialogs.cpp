@@ -115,8 +115,10 @@ QLabel* group_label(const QString& text, QWidget* parent)
     return label;
 }
 
-/** 详情格文本:协议层节点计数"种子 3 · 连接 10";未上报(单源协议/旧
- *  daemon)返回占位符"—"(空值,与 0 区分——0 是真实计数)(todo UI-DL-004) */
+/** 详情格文本:协议层节点计数"种子 3 · 连接 10 · DHT 6 · Tracker 3 ·
+ *  PEX 1";未上报(单源协议/旧 daemon)返回占位符"—"(空值,与 0 区分——
+ *  0 是真实计数)(todo UI-DL-004);来源细分有值才追加,未知来源留空
+ *  (todo UI-FIND-002) */
 QString peers_cell_text(const falcon::daemon::rpc::TaskSnapshot& snapshot)
 {
     QString text;
@@ -128,6 +130,24 @@ QString peers_cell_text(const falcon::daemon::rpc::TaskSnapshot& snapshot)
             text += QLatin1String(" · ");
         }
         text += QObject::tr("连接 %1").arg(*snapshot.num_connections);
+    }
+    if (snapshot.num_dht.has_value()) {
+        if (!text.isEmpty()) {
+            text += QLatin1String(" · ");
+        }
+        text += QObject::tr("DHT %1").arg(*snapshot.num_dht);
+    }
+    if (snapshot.num_tracker.has_value()) {
+        if (!text.isEmpty()) {
+            text += QLatin1String(" · ");
+        }
+        text += QObject::tr("Tracker %1").arg(*snapshot.num_tracker);
+    }
+    if (snapshot.num_pex.has_value()) {
+        if (!text.isEmpty()) {
+            text += QLatin1String(" · ");
+        }
+        text += QObject::tr("PEX %1").arg(*snapshot.num_pex);
     }
     return text.isEmpty() ? QLatin1String("—") : text;
 }

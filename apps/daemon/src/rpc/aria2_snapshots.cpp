@@ -164,6 +164,9 @@ std::optional<TaskSnapshot> snapshot_from_status_json(const nlohmann::json& stat
     };
     snap.num_seeders = parse_optional_u64(status, "numSeeders");
     snap.num_connections = parse_optional_u64(status, "connections");
+    snap.num_dht = parse_optional_u64(status, "dhtNodes");
+    snap.num_tracker = parse_optional_u64(status, "trackerNodes");
+    snap.num_pex = parse_optional_u64(status, "pexNodes");
 
     // 文件校验结果组（todo UI-DL-005）：verificationStatus ∈
     // {passed, failed} 视为已发布（旧版 daemon/无校验源 → 整组省略 =

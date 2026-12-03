@@ -261,6 +261,37 @@ TEST(Aria2SnapshotsTest, PeerCountFieldsParseFromExtensionFields) {
     EXPECT_EQ(*snap->num_connections, 10u);
 }
 
+// 来源细分节点计数字段（todo UI-FIND-002）：dhtNodes/trackerNodes/
+// pexNodes 字符串/数字双形态 → 快照可空计数；缺失 = unset（未知来源
+// 显示空值）
+TEST(Aria2SnapshotsTest, PeerSourceFieldsParseAndStayUnsetWhenAbsent) {
+    auto status = make_status();
+    status["dhtNodes"] = "6";
+    status["trackerNodes"] = 4;
+    status["pexNodes"] = "1";
+    auto snap = snapshot_from_status_json(status);
+    ASSERT_TRUE(snap.has_value());
+    ASSERT_TRUE(snap->num_dht.has_value());
+    EXPECT_EQ(*snap->num_dht, 6u);
+    ASSERT_TRUE(snap->num_tracker.has_value());
+    EXPECT_EQ(*snap->num_tracker, 4u);
+    ASSERT_TRUE(snap->num_pex.has_value());
+    EXPECT_EQ(*snap->num_pex, 1u);
+
+    auto absent = make_status();
+    auto absent_snap = snapshot_from_status_json(absent);
+    ASSERT_TRUE(absent_snap.has_value());
+    EXPECT_FALSE(absent_snap->num_dht.has_value());
+    EXPECT_FALSE(absent_snap->num_tracker.has_value());
+    EXPECT_FALSE(absent_snap->num_pex.has_value());
+
+    auto garbage = make_status();
+    garbage["pexNodes"] = "not-a-number";
+    auto garbage_snap = snapshot_from_status_json(garbage);
+    ASSERT_TRUE(garbage_snap.has_value());
+    EXPECT_FALSE(garbage_snap->num_pex.has_value());
+}
+
 // 0 是真实计数（已连接但无可用种子）→ 有值，不与缺失混淆
 TEST(Aria2SnapshotsTest, PeerCountZeroIsAPresentCount) {
     auto status = make_status();

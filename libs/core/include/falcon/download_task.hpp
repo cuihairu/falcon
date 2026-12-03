@@ -40,6 +40,12 @@ struct SeedInfo {
 struct PeerCounts {
     std::optional<std::uint64_t> seeders;     ///< 已知源/做种节点数
     std::optional<std::uint64_t> connections; ///< 当前连接节点数
+    /// 来源细分计数（todo UI-FIND-002）：按 peer 来源旗标逐桶计数
+    /// （一 peer 命中多旗标则各桶都计）；来源枚举不可得的路径（纯
+    /// C++ 数据面）整体 unset——UI 渲染空值而非 0（0 是真实计数）
+    std::optional<std::uint64_t> dht;      ///< 经 DHT 发现的已连接节点数
+    std::optional<std::uint64_t> tracker;  ///< 经 Tracker 发现的已连接节点数
+    std::optional<std::uint64_t> pex;      ///< 经 PEX 发现的已连接节点数
 };
 
 /// 文件校验结果（todo UI-DL-005）：整文件哈希校验（Metalink 等元数据

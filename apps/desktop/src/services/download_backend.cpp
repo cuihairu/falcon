@@ -54,6 +54,10 @@ falcon::daemon::rpc::TaskSnapshot snapshot_from_download_task(
     const auto peers = task.get_peer_counts();
     snap.num_seeders = peers.seeders;
     snap.num_connections = peers.connections;
+    // 来源细分计数（todo UI-FIND-002）：协议层可枚举来源时发布
+    snap.num_dht = peers.dht;
+    snap.num_tracker = peers.tracker;
+    snap.num_pex = peers.pex;
     // 文件校验结果（todo UI-DL-005）：元数据协议（Metalink）发布，
     // 无校验源协议 unset
     if (const auto v = task.get_verification()) {
