@@ -191,6 +191,29 @@ Snapshot-with-tombstones sync of the user dictionary:
 - Service (`dictionary_sync.hpp`): `push_snapshot(device)` reads the
   real store and sends; inbound frames merge + save + `merged` signal.
 
+## 4h. Phrase sync (UI-SYNC-004)
+
+Quick-phrase library sync — same snapshot-with-tombstones shape as 4g,
+plus **modify** as a first-class op:
+
+| type | direction | body |
+|------|-----------|------|
+| PHRASESYNC (0x0C) | any peer → any peer | JSON `{device, entries:[{id, text, on, t}]}` |
+
+- Store: `PhraseEntry{id, text, present, updated_at}` — id is stable
+  across modify (modify = same id, new text, newer t); delete keeps the
+  row as a tombstone. `add_phrase` / `modify_phrase` / `remove_phrase`
+  bump `updated_at`; `phrases()` returns present texts in stored order.
+- Merge (`merge_phrase_entries`): key = id, entry-level `t` strictly
+  wins — newest of add/modify/delete applies everywhere, ties keep the
+  local row (no oscillation), re-merge idempotent. Mutual push ⇒ both
+  ends converge to the same id → text mapping.
+- Switch semantics: `sync.phrases` gates propagation only — turning it
+  off stops both directions but **never touches local data** (phrases
+  stay in the store; the switch is a sync gate, not a data switch).
+- Caps/gates identical to 4g (empty text dropped, ≤
+  `kPhraseSyncMaxEntries` 500 per frame, text ≤ 256 chars at store).
+
 ## 5. Receiver rules
 
 - Save to `<save_dir>/<name>.part`; incremental `QCryptographicHash::Sha256`

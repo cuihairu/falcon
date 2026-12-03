@@ -489,6 +489,36 @@ gtest_discover_tests(falcon_desktop_dict_sync_tests
     DISCOVERY_TIMEOUT 30
 )
 
+# PhraseSyncService 测试（UI-SYNC-004，docs/design/device-transfer.md 4h）：
+# 增/改/删生命周期（id 跨修改稳定）/ 帧往返 / 时钟合并三操作 / 传播门
+# 关闭保留本机数据 / 两端收敛
+add_executable(falcon_desktop_phrase_sync_tests
+    phrase_sync_test.cpp
+    ../src/services/phrase_sync.cpp
+    ../src/services/file_transfer.cpp
+    ../src/services/local_store.cpp
+    ../src/services/local_store_social.cpp
+)
+
+target_link_libraries(falcon_desktop_phrase_sync_tests
+    PRIVATE
+        Qt6::Core
+        Qt6::Network
+        GTest::gtest
+        Threads::Threads
+)
+
+target_include_directories(falcon_desktop_phrase_sync_tests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+
+target_compile_features(falcon_desktop_phrase_sync_tests PRIVATE cxx_std_17)
+
+gtest_discover_tests(falcon_desktop_phrase_sync_tests
+    DISCOVERY_TIMEOUT 30
+)
+
 target_compile_features(falcon_desktop_archive_tests PRIVATE cxx_std_17)
 
 gtest_discover_tests(falcon_desktop_archive_tests

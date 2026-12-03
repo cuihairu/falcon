@@ -138,6 +138,16 @@ struct DictionaryEntry
     qint64 updated_at = 0;
 };
 
+/** 常用语条目（UI-SYNC-004）：id 跨修改稳定（修改=同 id 新文本新时钟），
+ *  删除保留墓碑行；合并键 = id，条目级 updated_at 新者胜 */
+struct PhraseEntry
+{
+    QString id;
+    QString text;
+    bool present = true;
+    qint64 updated_at = 0;
+};
+
 /** 一次性码（本地闭环） */
 struct PairingCode {
     QString code;
@@ -246,6 +256,20 @@ public:
     bool remove_dictionary_word(const QString& word);
     /** 合并结果原样落盘（不变式在 merge_dictionary_entries，引擎层） */
     void save_dictionary_entries(const QVector<DictionaryEntry>& entries);
+
+    // ---- 常用语（UI-SYNC-004）----
+    /** 全量条目（含墓碑）——合并面 */
+    QVector<PhraseEntry> phrase_entries() const;
+    /** 在册短语（present=true 的文本，按存储序） */
+    QStringList phrases() const;
+    /** 新增短语：返回生成 id（修剪非空、≤256 字符，否则返回空） */
+    QString add_phrase(const QString& text);
+    /** 修改短语（同 id 新文本；不存在或已删返回 false） */
+    bool modify_phrase(const QString& id, const QString& text);
+    /** 删除短语（墓碑保留行；本就不在册返回 false） */
+    bool remove_phrase(const QString& id);
+    /** 合并结果原样落盘（不变式在 merge_phrase_entries，引擎层） */
+    void save_phrase_entries(const QVector<PhraseEntry>& entries);
 
     QString file_path() const { return file_path_; }
 

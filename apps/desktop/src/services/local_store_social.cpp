@@ -635,4 +635,150 @@ void LocalStore::save_dictionary_entries(
     save();
 }
 
+// ---- 常用语（UI-SYNC-004）：id 跨修改稳定，删除留墓碑 ----
+
+namespace {
+
+bool phrase_text_valid(const QString& raw, QString& trimmed)
+{
+    trimmed = raw.trimmed();
+    return !trimmed.isEmpty() && trimmed.size() <= 256;
+}
+
+QString make_phrase_id()
+{
+    static quint64 counter = 0;
+    return QStringLiteral("ph_%1_%2")
+        .arg(QDateTime::currentMSecsSinceEpoch())
+        .arg(++counter);
+}
+
+QJsonObject phrase_to_json(const PhraseEntry& e)
+{
+    QJsonObject obj;
+    obj.insert(QStringLiteral("id"), e.id);
+    obj.insert(QStringLiteral("text"), e.text);
+    obj.insert(QStringLiteral("on"), e.present);
+    obj.insert(QStringLiteral("t"), static_cast<double>(e.updated_at));
+    return obj;
+}
+
+PhraseEntry phrase_from_json(const QJsonObject& obj)
+{
+    PhraseEntry e;
+    e.id = json_string(obj, "id");
+    e.text = json_string(obj, "text");
+    e.present = obj.value(QStringLiteral("on")).toBool(true);
+    e.updated_at = json_epoch(obj, "t");
+    return e;
+}
+
+} // namespace
+
+QVector<PhraseEntry> LocalStore::phrase_entries() const
+{
+    QMutexLocker locker(&mutex_);
+    QVector<PhraseEntry> out;
+    for (const QJsonValue& value :
+         read_array(QStringLiteral("phrase_entries"))) {
+        out.append(phrase_from_json(value.toObject()));
+    }
+    return out;
+}
+
+QStringList LocalStore::phrases() const
+{
+    QMutexLocker locker(&mutex_);
+    QStringList texts;
+    for (const QJsonValue& value :
+         read_array(QStringLiteral("phrase_entries"))) {
+        const PhraseEntry e = phrase_from_json(value.toObject());
+        if (e.present) {
+            texts << e.text;
+        }
+    }
+    return texts;
+}
+
+QString LocalStore::add_phrase(const QString& text)
+{
+    QString trimmed;
+    if (!phrase_text_valid(text, trimmed)) {
+        return {};
+    }
+    QMutexLocker locker(&mutex_);
+    QJsonArray array = read_array(QStringLiteral("phrase_entries"));
+    PhraseEntry e;
+    e.id = make_phrase_id();
+    e.text = trimmed;
+    e.present = true;
+    e.updated_at = QDateTime::currentMSecsSinceEpoch();
+    array.append(phrase_to_json(e));
+    root_[QStringLiteral("phrase_entries")] = array;
+    save();
+    return e.id;
+}
+
+bool LocalStore::modify_phrase(const QString& id, const QString& text)
+{
+    QString trimmed;
+    if (!phrase_text_valid(text, trimmed) || id.isEmpty()) {
+        return false;
+    }
+    QMutexLocker locker(&mutex_);
+    QJsonArray array = read_array(QStringLiteral("phrase_entries"));
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    for (QJsonValueRef value : array) {
+        QJsonObject obj = value.toObject();
+        if (json_string(obj, "id") == id) {
+            if (!obj.value(QStringLiteral("on")).toBool(true)) {
+                return false;  // 已删不可改（先复活再改）
+            }
+            obj.insert(QStringLiteral("text"), trimmed);
+            obj.insert(QStringLiteral("t"), static_cast<double>(now));
+            value = obj;
+            root_[QStringLiteral("phrase_entries")] = array;
+            save();
+            return true;
+        }
+    }
+    return false;
+}
+
+bool LocalStore::remove_phrase(const QString& id)
+{
+    if (id.isEmpty()) {
+        return false;
+    }
+    QMutexLocker locker(&mutex_);
+    QJsonArray array = read_array(QStringLiteral("phrase_entries"));
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    for (QJsonValueRef value : array) {
+        QJsonObject obj = value.toObject();
+        if (json_string(obj, "id") == id) {
+            if (!obj.value(QStringLiteral("on")).toBool(true)) {
+                return false;  // 本就不在册
+            }
+            obj.insert(QStringLiteral("on"), false);  // 墓碑保留行
+            obj.insert(QStringLiteral("t"), static_cast<double>(now));
+            value = obj;
+            root_[QStringLiteral("phrase_entries")] = array;
+            save();
+            return true;
+        }
+    }
+    return false;
+}
+
+void LocalStore::save_phrase_entries(const QVector<PhraseEntry>& entries)
+{
+    QMutexLocker locker(&mutex_);
+    QJsonArray array;
+    for (const PhraseEntry& e : entries) {
+        array.append(phrase_to_json(e));
+    }
+    root_[QStringLiteral("phrase_entries")] = array;
+    save();
+}
+
 } // namespace falcon::desktop

@@ -48,6 +48,7 @@ enum class TransferFrame : quint8 {
     kClipboard = 0x09, ///< 剪贴板同步（UI-SYNC-001）：body 空，裸载荷=UTF-8 文本
     kTaskSync = 0x0A,  ///< 下载记录同步（UI-SYNC-002）：{device, records:[…]}
     kDictSync = 0x0B,  ///< 词库同步（UI-SYNC-003）：{device, entries:[{w,on,t}]}
+    kPhraseSync = 0x0C, ///< 常用语同步（UI-SYNC-004）：{device, entries:[…]}
 };
 
 /** 传输要约（线面 JSON 与本结构互转） */
