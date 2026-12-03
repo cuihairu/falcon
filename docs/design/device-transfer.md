@@ -138,6 +138,33 @@ Clipboard sync rides the same transport seam and frame family:
 - Real cross-machine transport = the DDC chain, same as file transfer;
   loopback/in-memory transports carry tests until then.
 
+## 4f. Download history sync (UI-SYNC-002)
+
+Periodic/one-shot push of the local download list to paired peers:
+
+| type | direction | body |
+|------|-----------|------|
+| TASKSYNC (0x0A) | any peer → any peer | JSON `{device, records:[{id, name, state, t}]}` |
+
+- `device` = sender's display label (the host supplies it; engine does
+  not guess identity). `state` = opaque machine string passed through
+  from the task snapshot (display mapping stays app-side). `t` =
+  updated-at epoch ms — merge clock.
+- Merge rules (apps/desktop/src/services/task_history_sync.hpp):
+  key = (task_id, source device) — the same task seen from two devices
+  stays two rows; within one key the record with the greater `t` wins;
+  merge is idempotent (re-push ⇒ no duplicates, no state regression).
+- Storage: `LocalStore::synced_downloads()` / `save_synced_downloads()`
+  — records are stored verbatim after merge, so the "no duplicates"
+  invariant lives in `merge_synced_downloads` (tested pure).
+- Gates: `sync.download_history` switch is live-read on both outbound
+  push and inbound merge — off stops propagation both ways.
+- Caps: ≥ 1 record per frame, ≤ `kTaskSyncMaxRecords` (200) per frame;
+  entries with empty task_id are dropped at build time. Records carry
+  no URLs/secrets beyond the display fields listed above.
+- Fire-and-forget like clipboard sync (no ACK). Real transport and the
+  push cadence belong to the DDC chain host.
+
 ## 5. Receiver rules
 
 - Save to `<save_dir>/<name>.part`; incremental `QCryptographicHash::Sha256`

@@ -118,6 +118,17 @@ inline const char* const kFailed = "failed";        ///< 失败
 /** canonical 状态键 → 显示标签；未知串原样返回（兼容旧记录自由文本） */
 QString share_status_label(const QString& status);
 
+/** 跨设备可见的下载记录（UI-SYNC-002）：展示字段，state 机读透传不解释；
+ *  合并键 = (task_id, device)，updated_at 为合并时钟（新者胜） */
+struct SyncedDownloadRecord
+{
+    QString task_id;
+    QString device;
+    QString name;
+    QString state;
+    qint64 updated_at = 0;
+};
+
 /** 一次性码（本地闭环） */
 struct PairingCode {
     QString code;
@@ -209,6 +220,11 @@ public:
     /** 用对方一次性码接通会话：码须为 session 用途且未过期，成功即作废
      *  （一码一次）；绝不写 friends / paired_devices。失败返回 false。 */
     bool connect_one_time_session(const QString& code, const QString& peer_label);
+
+    // ---- 跨设备下载记录（UI-SYNC-002）----
+    /** 存储原样存取——「无重复」不变式在 merge_synced_downloads（引擎层） */
+    QVector<SyncedDownloadRecord> synced_downloads() const;
+    void save_synced_downloads(const QVector<SyncedDownloadRecord>& records);
 
     QString file_path() const { return file_path_; }
 

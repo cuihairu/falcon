@@ -480,4 +480,42 @@ QString share_status_label(const QString& status)
     return status;  // 旧记录自由文本（如「本机演示」）原样透传
 }
 
+// ---- 跨设备下载记录（UI-SYNC-002）：原样存取，合并不变式在引擎层 ----
+
+QVector<SyncedDownloadRecord> LocalStore::synced_downloads() const
+{
+    QMutexLocker locker(&mutex_);
+    QVector<SyncedDownloadRecord> out;
+    for (const QJsonValue& value :
+         read_array(QStringLiteral("synced_downloads"))) {
+        const QJsonObject obj = value.toObject();
+        SyncedDownloadRecord r;
+        r.task_id = json_string(obj, "id");
+        r.device = json_string(obj, "device");
+        r.name = json_string(obj, "name");
+        r.state = json_string(obj, "state");
+        r.updated_at = json_epoch(obj, "t");
+        out.append(r);
+    }
+    return out;
+}
+
+void LocalStore::save_synced_downloads(
+    const QVector<SyncedDownloadRecord>& records)
+{
+    QMutexLocker locker(&mutex_);
+    QJsonArray array;
+    for (const SyncedDownloadRecord& r : records) {
+        QJsonObject obj;
+        obj.insert(QStringLiteral("id"), r.task_id);
+        obj.insert(QStringLiteral("device"), r.device);
+        obj.insert(QStringLiteral("name"), r.name);
+        obj.insert(QStringLiteral("state"), r.state);
+        obj.insert(QStringLiteral("t"), static_cast<double>(r.updated_at));
+        array.append(obj);
+    }
+    root_[QStringLiteral("synced_downloads")] = array;
+    save();
+}
+
 } // namespace falcon::desktop
