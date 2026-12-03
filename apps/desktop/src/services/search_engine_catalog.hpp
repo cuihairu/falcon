@@ -23,6 +23,7 @@ struct CatalogEngine {
     std::string response_format;  ///< html / json（信息性；解析由 drives 选择器完成）
     bool enabled = false;         ///< 是否启用（缺省 false——模板显式写 false）
     int delay_ms = 2000;          ///< 请求间隔（防封禁）
+    double weight = 1.0;          ///< 排序权重（多引擎合并默认排序按 置信度×权重）
     std::map<std::string, std::string> params;     ///< 查询参数（留空 q/search/keyword 自动填关键词）
     std::map<std::string, std::string> selectors;  ///< HTML 结果解析正则（item/title/url/size/seeds…）
     std::map<std::string, std::string> headers;    ///< 可选：额外请求头

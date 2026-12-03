@@ -268,7 +268,7 @@ Linux 桌面和截图沙盒已重新编译，桌面测试 122/122 通过，沙�
 - [x] UI-CLOUD-004 [P1] 任务菜单和文件详情携带所选文件进入云盘上传。验收：选择已支持的目标连接及目录后上传，可看到远端结果。（2026-12-03 落地：下载页表格右键「添加到云盘」/网格视图右键/完成弹窗「打开所在文件夹」旁新增入口 + 文件详情「添加到云盘」，四入口均携成品绝对路径 emit add_to_cloud_requested → MainWindow 切云盘页调 begin_external_upload；未连接挂起（状态栏「待上传」提示，无弹窗），连接 S3/WebDAV 成功即自动上传到当前目录，完成回调刷新目录远端对象入表可见；目标不支持上传（OSS）保持挂起 + 零 PUT。实证真 bug 两个：① StorageService 单浏览器单 curl 句柄被连接回调并发双 worker（list+upload）共用 = UB（CURLE_FAILED_INIT/段错误/挂死），browser_mutex 串行化全部 browser 调用点（锁序 browser_mutex→mutex）；② 注入式/换连场景 on_storage_connected 沿用面板旧配置名致挂起上传误判不支持，改为无条件采用信号携带配置名；S3 key 前导 `/` 归一（根目录上传形如 /x.bin）。测试：cloud_page_test 新族 2 例（MockHttpServer 回环：挂起→连接自动 PUT 体逐字节含 NUL + 刷新后表格见远端对象；OSS 不支持保持挂起零 PUT → 换连 S3 接续发车），s3_browser_mock 增 UploadFileNormalizesLeadingSlashKey；全量 ctest 2652/2652 绿，commit 见 git log）
 - [ ] UI-TRAY-001 [P2] Windows 托盘图标接入空闲、下载、暂停、完成四态。验收：在 Windows 上切换任务状态并观察对应图标。
 - [ ] UI-TRAY-002 [P2] 托盘提供开机自启动开关。验收：Windows 下开启和关闭后，重新登录分别验证启动行为。
-- [ ] UI-FIND-001 [P2，可选] 为资源站配置增加权重。验收：两个引擎返回同一查询时，权重参与排序。
+- [x] UI-FIND-001 [P2，可选] 为资源站配置增加权重。验收：两个引擎返回同一查询时，权重参与排序。（2026-12-03 weight 全链路原本可达但 search_all 默认排序只看 confidence——门面补最后一段：ISearchProvider::weight() 虚方法（缺省 1.0=历史行为）+ 合并按 置信度×权重 stable_sort（同分保持注册序；负值/NaN 清洗为 0、封顶防 NaN 破坏严格弱序；显式 size/seeds/date 排序不受权重干扰）；桌面 CatalogEngine 补字段（load 宽松投影非数值回落 1.0）+ 编辑对话框权重框（0–10 步进 0.1）+ 设置页行内「权重 N.N」标签 + 模板/_usage 文档同步；+6 测试（同置信度高权重排前/显式排序不受扰/0 与负权清洗、目录缺省+upsert 持久化/宽松回落/模板自带），全量 2740/2740）
 - [ ] UI-FIND-002 [P2，可选] 展示可获取的 BT 节点数及来源。验收：区分 DHT、Tracker 和 PEX，未知来源显示空值。
 
 #### 追加单（用户令 2026-12-03，当前长任务收口后按序接：先 F-DL-PREVIEW，后 F-DL-EXTRACT）

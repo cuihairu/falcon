@@ -249,4 +249,66 @@ TEST(SearchEngineCatalogTest, TemplateFeedsRealManager)
     EXPECT_EQ(providers.front(), "example");
 }
 
+// ---------------------------------------------------------------------------
+// 排序权重（todo UI-FIND-001）：目录投影 / upsert 持久化 / 宽松解析
+// ---------------------------------------------------------------------------
+
+TEST(SearchEngineCatalogTest, WeightDefaultsToOneAndUpsertPersistsIt)
+{
+    TempDir dir;
+    const std::string path = dir.engines_path();
+    write_file(path, R"({
+  "search_engines": [
+    {"name": "plain", "base_url": "https://plain.example"},
+    {"name": "weighted", "base_url": "https://weighted.example", "weight": 3.5}
+  ]
+})");
+
+    SearchEngineCatalog catalog(path);
+    ASSERT_TRUE(catalog.load());
+    ASSERT_EQ(catalog.engines().size(), 2u);
+    EXPECT_DOUBLE_EQ(catalog.engines()[0].weight, 1.0);  // 缺省 1.0
+    EXPECT_DOUBLE_EQ(catalog.engines()[1].weight, 3.5);  // 显式权重投影
+
+    // 表单写路径（编辑对话框同路）：plain 设权重 2.5 → 落盘、重开可见，
+    // 兄弟条目的权重不动
+    CatalogEngine edited = catalog.engines()[0];
+    edited.weight = 2.5;
+    EXPECT_TRUE(catalog.upsert_engine(edited));
+
+    SearchEngineCatalog reloaded(path);
+    ASSERT_TRUE(reloaded.load());
+    ASSERT_EQ(reloaded.engines().size(), 2u);
+    EXPECT_DOUBLE_EQ(reloaded.engines()[0].weight, 2.5);
+    EXPECT_DOUBLE_EQ(reloaded.engines()[1].weight, 3.5);
+    EXPECT_NE(read_file(path).find("\"weight\": 2.5"), std::string::npos);
+}
+
+TEST(SearchEngineCatalogTest, WeightNonNumberFallsBackToDefault)
+{
+    TempDir dir;
+    const std::string path = dir.engines_path();
+    // 手改出错（权重写成字符串）：展示层宽松取缺省 1.0，不整份拒绝
+    write_file(path, R"({"search_engines": [
+    {"name": "bad", "base_url": "https://bad.example", "weight": "abc"}
+  ]})");
+
+    SearchEngineCatalog catalog(path);
+    ASSERT_TRUE(catalog.load());
+    ASSERT_EQ(catalog.engines().size(), 1u);
+    EXPECT_DOUBLE_EQ(catalog.engines().front().weight, 1.0);
+}
+
+TEST(SearchEngineCatalogTest, TemplateShipsWeightOne)
+{
+    TempDir dir;
+    const std::string path = dir.engines_path();
+    ASSERT_TRUE(SearchEngineCatalog::ensure_default(path));
+
+    SearchEngineCatalog catalog(path);
+    ASSERT_TRUE(catalog.load());
+    ASSERT_FALSE(catalog.engines().empty());
+    EXPECT_DOUBLE_EQ(catalog.engines().front().weight, 1.0);
+}
+
 } // namespace falcon::desktop

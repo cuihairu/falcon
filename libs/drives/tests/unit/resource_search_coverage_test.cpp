@@ -370,11 +370,13 @@ public:
     CovMockProvider(std::string name,
                     std::vector<SearchResult> results,
                     bool available = true,
-                    bool throw_on_search = false)
+                    bool throw_on_search = false,
+                    double weight = 1.0)
         : name_(std::move(name)),
           results_(std::move(results)),
           available_(available),
-          throw_on_search_(throw_on_search) {}
+          throw_on_search_(throw_on_search),
+          weight_(weight) {}
 
     std::string name() const override { return name_; }
 
@@ -387,12 +389,14 @@ public:
 
     bool is_available() override { return available_; }
     int get_delay() const override { return 0; }
+    double weight() const override { return weight_; }
 
 private:
     std::string name_;
     std::vector<SearchResult> results_;
     bool available_;
     bool throw_on_search_;
+    double weight_;
 };
 
 SearchResult make_result(const std::string& title,
@@ -654,6 +658,82 @@ TEST_F(ResourceSearchCovManagerTest, SearchAllDeduplicatesByHashAndUrl) {
     ASSERT_EQ(results.size(), 2u);
     EXPECT_EQ(results[0].title, "SameHash1");
     EXPECT_EQ(results[1].title, "UniqueUrl");
+}
+
+// ---- 排序权重（todo UI-FIND-001）：默认排序按 置信度×权重 打分 ----
+
+TEST_F(ResourceSearchCovManagerTest, WeightLiftsEngineResultsInDefaultSort) {
+    // 同置信度：高权重引擎的结果排前（验收「两个引擎返回同一查询时，权重参与排序」）
+    ResourceSearchManager manager;
+    manager.register_provider(std::make_unique<CovMockProvider>(
+        "Low", std::vector<SearchResult>{
+            make_result("LowW", "magnet:?xt=low", "hlow", 100, 5, 0.6)},
+        true, false, 1.0));
+    manager.register_provider(std::make_unique<CovMockProvider>(
+        "High", std::vector<SearchResult>{
+            make_result("HighW", "magnet:?xt=high", "hhigh", 100, 5, 0.6)},
+        true, false, 3.0));
+
+    SearchQuery query;
+    query.keyword = "any";
+    auto results = manager.search_all(query);
+    ASSERT_EQ(results.size(), 2u);
+    EXPECT_EQ(results[0].title, "HighW"); // 0.6×3=1.8 > 0.6×1=0.6
+    EXPECT_EQ(results[1].title, "LowW");
+}
+
+TEST_F(ResourceSearchCovManagerTest, WeightLeavesExplicitSortsUntouched) {
+    // 高权重引擎只出小文件/低做种结果：显式 size/seeds 排序仍按真实字段
+    ResourceSearchManager manager;
+    manager.register_provider(std::make_unique<CovMockProvider>(
+        "BigLowWeight", std::vector<SearchResult>{
+            make_result("Big", "magnet:?xt=big", "hbig", 900, 20, 0.4)},
+        true, false, 0.2));
+    manager.register_provider(std::make_unique<CovMockProvider>(
+        "SmallHighWeight", std::vector<SearchResult>{
+            make_result("Small", "magnet:?xt=small", "hsmall", 10, 90, 0.4)},
+        true, false, 5.0));
+
+    SearchQuery by_size;
+    by_size.keyword = "any";
+    by_size.sort_by = "size";
+    by_size.sort_desc = true;
+    auto sized = manager.search_all(by_size);
+    ASSERT_EQ(sized.size(), 2u);
+    EXPECT_EQ(sized[0].title, "Big");
+
+    SearchQuery by_seeds;
+    by_seeds.keyword = "any";
+    by_seeds.sort_by = "seeds";
+    by_seeds.sort_desc = false;
+    auto seeded = manager.search_all(by_seeds);
+    ASSERT_EQ(seeded.size(), 2u);
+    EXPECT_EQ(seeded[0].title, "Big"); // 20 做种 < 90
+}
+
+TEST_F(ResourceSearchCovManagerTest, ZeroOrInvalidWeightRanksBelowDefault) {
+    // 权重 0 = 不加权；负权重清洗为 0（不崩、不反向抬升）；同分保持注册序
+    ResourceSearchManager manager;
+    manager.register_provider(std::make_unique<CovMockProvider>(
+        "Boosted", std::vector<SearchResult>{
+            make_result("Boosted", "magnet:?xt=boost", "hb", 100, 5, 0.5)},
+        true, false, 1.0));
+    manager.register_provider(std::make_unique<CovMockProvider>(
+        "Silenced", std::vector<SearchResult>{
+            make_result("Silenced", "magnet:?xt=sil", "hs", 100, 5, 0.9)},
+        true, false, 0.0));
+    manager.register_provider(std::make_unique<CovMockProvider>(
+        "Negative", std::vector<SearchResult>{
+            make_result("Negative", "magnet:?xt=neg", "hn", 100, 5, 0.95)},
+        true, false, -3.0));
+
+    SearchQuery query;
+    query.keyword = "any";
+    auto results = manager.search_all(query);
+    ASSERT_EQ(results.size(), 3u);
+    EXPECT_EQ(results[0].title, "Boosted");   // 0.5×1=0.5 唯一非零分
+    EXPECT_EQ(results[1].title, "Silenced");  // 0 分并列：stable 保持注册序
+    EXPECT_EQ(results[2].title, "Negative");
 }
 
 TEST_F(ResourceSearchCovManagerTest, SearchAllHandlesThrowingProvider) {

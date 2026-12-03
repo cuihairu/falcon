@@ -32,6 +32,14 @@ std::vector<falcon_kv> kv_from_kv_array(const falcon_kv_array& array) {
     return out;
 }
 
+/// 排序权重清洗（todo UI-FIND-001）：负值/NaN 按 0（不加权），封顶防
+/// inf×0=NaN 破坏排序的严格弱序——手改 engines.json 写出极端值时排序不崩
+double ranking_weight(double weight) {
+    if (!(weight >= 0.0)) return 0.0;  // 覆盖 NaN 与负数
+    constexpr double kMaxWeight = 100.0;
+    return weight < kMaxWeight ? weight : kMaxWeight;
+}
+
 SearchEngineConfig engine_from_abi(const falcon_search_engine_config& raw) {
     SearchEngineConfig config;
     config.name = abi::copy(raw.name);
@@ -144,6 +152,8 @@ public:
 
     int get_delay() const override { return config_.delay_ms; }
 
+    double weight() const override { return config_.weight; }
+
     void set_config(SearchEngineConfig config) {
         config_ = std::move(config);
         raw_.enabled = config_.enabled;
@@ -221,8 +231,10 @@ bool ResourceSearchManager::load_config(const std::string& config_file) {
 }
 
 std::vector<SearchResult> ResourceSearchManager::search_all(const SearchQuery& query) {
-    std::vector<SearchResult> all_results;
+    // 结果与产出引擎的权重成对携带：默认排序（置信度）按「置信度 × 权重」打分，
+    // 权重因此参与多引擎合并排序（todo UI-FIND-001）
     std::vector<std::future<std::vector<SearchResult>>> futures;
+    std::vector<double> weights;
 
     for (auto& provider : p_impl->providers_) {
         if (provider->is_available()) {
@@ -230,45 +242,57 @@ std::vector<SearchResult> ResourceSearchManager::search_all(const SearchQuery& q
                 return provider->search(query);
             });
             futures.push_back(std::move(future));
+            weights.push_back(ranking_weight(provider->weight()));
             std::this_thread::sleep_for(std::chrono::milliseconds(provider->get_delay()));
         }
     }
 
-    for (auto& future : futures) {
+    std::vector<std::pair<SearchResult, double>> collected;
+    for (size_t i = 0; i < futures.size(); ++i) {
         try {
-            auto results = future.get();
-            all_results.insert(all_results.end(),
-                std::make_move_iterator(results.begin()),
-                std::make_move_iterator(results.end()));
+            auto results = futures[i].get();
+            for (auto& result : results) {
+                collected.emplace_back(std::move(result), weights[i]);
+            }
         } catch (const std::exception& e) {
             FALCON_LOG_ERROR_STREAM("Search error: " << e.what());
         }
     }
 
     std::unordered_set<std::string> seen_keys;
-    std::vector<SearchResult> unique_results;
-    for (auto& result : all_results) {
-        const std::string key = result.hash.empty() ? result.url : result.hash;
-        if (seen_keys.insert(key).second) unique_results.push_back(std::move(result));
+    std::vector<std::pair<SearchResult, double>> unique_results;
+    for (auto& item : collected) {
+        const std::string key =
+            item.first.hash.empty() ? item.first.url : item.first.hash;
+        if (seen_keys.insert(key).second) unique_results.push_back(std::move(item));
     }
 
-    std::sort(unique_results.begin(), unique_results.end(),
-        [&](const SearchResult& a, const SearchResult& b) {
+    std::stable_sort(unique_results.begin(), unique_results.end(),
+        [&](const std::pair<SearchResult, double>& a,
+            const std::pair<SearchResult, double>& b) {
+            const SearchResult& ra = a.first;
+            const SearchResult& rb = b.first;
             if (query.sort_by == "size") {
-                return query.sort_desc ? a.size > b.size : a.size < b.size;
+                return query.sort_desc ? ra.size > rb.size : ra.size < rb.size;
             }
             if (query.sort_by == "seeds") {
-                return query.sort_desc ? a.seeds > b.seeds : a.seeds < b.seeds;
+                return query.sort_desc ? ra.seeds > rb.seeds : ra.seeds < rb.seeds;
             }
             if (query.sort_by == "date") {
-                return query.sort_desc ? a.publish_date > b.publish_date
-                                       : a.publish_date < b.publish_date;
+                return query.sort_desc ? ra.publish_date > rb.publish_date
+                                       : ra.publish_date < rb.publish_date;
             }
-            return a.confidence > b.confidence;
+            // 权重 1.0 时分数退回置信度本身（与历史排序行为一致）
+            return ra.confidence * a.second > rb.confidence * b.second;
         });
 
-    if (unique_results.size() > query.limit) unique_results.resize(query.limit);
-    return unique_results;
+    std::vector<SearchResult> results;
+    results.reserve(unique_results.size());
+    for (auto& item : unique_results) {
+        results.push_back(std::move(item.first));
+    }
+    if (results.size() > query.limit) results.resize(query.limit);
+    return results;
 }
 
 std::vector<SearchResult> ResourceSearchManager::search_providers(

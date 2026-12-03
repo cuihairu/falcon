@@ -89,6 +89,16 @@ public:
     virtual std::vector<SearchResult> search(const SearchQuery& query) = 0;
 
     /**
+     * @brief 引擎排序权重（todo UI-FIND-001）
+     *
+     * 多引擎合并的默认排序（置信度）按「置信度 × 权重」打分：权重越大
+     * 该引擎结果越靠前；显式 sort_by（size/seeds/date）不受权重干扰。
+     * 缺省 1.0 = 权重不参与（与历史行为一致）；负值/NaN 按 0 处理。
+     */
+    virtual double weight() const { return 1.0; }
+
+
+    /**
      * @brief 检查搜索引擎是否可用
      */
     virtual bool is_available() = 0;

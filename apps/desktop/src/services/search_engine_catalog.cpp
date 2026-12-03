@@ -62,6 +62,7 @@ std::string default_template_json()
     engine["response_format"] = "html";
     engine["enabled"] = false; // 模板必须显式 false——manager 侧 enabled 缺省为 true
     engine["delay_ms"] = 2000;
+    engine["weight"] = 1.0; // 排序权重：多引擎合并默认排序按 置信度×权重 打分
     engine["selectors"] = nlohmann::json{
         // 自定义定界符 rx——正则内容含 `)"`（href 捕获组），默认 )"( 会被提前终止
         {"item", R"rx(<a class="result-title" href="([^"]+)")rx"},
@@ -80,6 +81,7 @@ std::string default_template_json()
             {"selectors", "结果解析正则：item 匹配每条结果的起始（捕获组1=链接），title 捕获标题"},
             {"enabled", "是否启用（设置页可切换）"},
             {"delay_ms", "与上一引擎请求的最小间隔毫秒数"},
+            {"weight", "排序权重（默认 1.0；发现页合并结果按 置信度×权重 排序，越大越靠前，0 = 不加权）"},
             {"headers", "可选：额外请求头（键值对）"}}}};
 
     root["global_settings"] = nlohmann::json{
@@ -109,6 +111,10 @@ bool engine_from_json(const nlohmann::json& j, CatalogEngine& out)
     out.response_format = j.value("response_format", std::string{});
     out.enabled = j.value("enabled", true); // 与 manager 侧同缺省
     out.delay_ms = j.value("delay_ms", 2000);
+    // 权重宽松投影：非数值（手改出错）按缺省 1.0，不在展示层整份拒绝
+    if (const auto it = j.find("weight"); it != j.end() && it->is_number()) {
+        out.weight = it->get<double>();
+    }
 
     const auto read_string_map = [&j](const char* key,
                                       std::map<std::string, std::string>& out_map) {
@@ -176,6 +182,7 @@ void apply_engine_fields(nlohmann::json& item, const CatalogEngine& engine)
     item["response_format"] = engine.response_format;
     item["enabled"] = engine.enabled;
     item["delay_ms"] = engine.delay_ms;
+    item["weight"] = engine.weight; // 表单可见键（编辑对话框权重框）
 
     const auto write_string_map = [&item](
         const char* key, const std::map<std::string, std::string>& map) {

@@ -128,6 +128,14 @@ void SettingsPage::rebuild_search_engine_rows()
         url_label->setToolTip(base_url);
         row_layout->addWidget(url_label, 1);
 
+        // 排序权重（todo UI-FIND-001）：行内可见，编辑对话框可改
+        auto* weight_label = new QLabel(
+            tr("权重 %1").arg(QString::number(engine.weight, 'f', 1)), row);
+        weight_label->setObjectName("cardInfoLabel");
+        weight_label->setToolTip(
+            tr("排序权重：发现页合并结果按 置信度×权重 排序，越大越靠前（点「编辑」修改）"));
+        row_layout->addWidget(weight_label);
+
         auto* edit_button = new QPushButton(tr("编辑"), row);
         edit_button->setObjectName("rowActionButton");
         connect(edit_button, &QPushButton::clicked, this,

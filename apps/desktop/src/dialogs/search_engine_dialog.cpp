@@ -10,6 +10,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -132,6 +133,17 @@ SearchEngineDialog::SearchEngineDialog(const QString& title,
     delay_spin_->setValue(initial.delay_ms);
     delay_spin_->setToolTip(tr("与上一引擎请求的最小间隔（防站点封禁），0 为不限"));
     form->addRow(tr("请求间隔:"), delay_spin_);
+
+    // 排序权重（todo UI-FIND-001）：多引擎合并默认排序按 置信度×权重 打分
+    weight_spin_ = new QDoubleSpinBox(this);
+    weight_spin_->setRange(0.0, 10.0);
+    weight_spin_->setSingleStep(0.1);
+    weight_spin_->setDecimals(1);
+    weight_spin_->setValue(initial.weight);
+    weight_spin_->setToolTip(
+        tr("排序权重：多个引擎都返回结果时，置信度相仿下权重大的引擎结果排得更靠前；"
+           "0 = 不加权，默认 1.0。只影响默认排序，按大小/做种数/日期排序时无效。"));
+    form->addRow(tr("排序权重:"), weight_spin_);
 
     enabled_check_ = new QCheckBox(tr("添加后立即启用"), this);
     enabled_check_->setChecked(initial.name.empty() ? true : initial.enabled);
@@ -263,6 +275,7 @@ CatalogEngine SearchEngineDialog::engine() const
     out.search_path = search_path_edit_->text().trimmed().toStdString();
     out.response_format = format_combo_->currentText().toStdString();
     out.delay_ms = delay_spin_->value();
+    out.weight = weight_spin_->value();
     out.enabled = enabled_check_->isChecked();
     parse_params_text(params_edit_->toPlainText(), out.params, nullptr);
     const auto put = [&out](const char* key, const QLineEdit* edit) {

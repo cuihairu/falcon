@@ -15,6 +15,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
@@ -54,6 +55,7 @@ private:
     QLineEdit* search_path_edit_ = nullptr;
     QComboBox* format_combo_ = nullptr;
     QSpinBox* delay_spin_ = nullptr;
+    QDoubleSpinBox* weight_spin_ = nullptr;
     QCheckBox* enabled_check_ = nullptr;
     QPlainTextEdit* params_edit_ = nullptr;
     QLineEdit* selector_item_ = nullptr;
