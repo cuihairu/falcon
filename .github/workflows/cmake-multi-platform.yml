@@ -305,7 +305,10 @@ jobs:
   desktop-build:
     name: Desktop Application (Qt6)
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    # 首轮（vcpkg.json 变更后）要从源码构建整棵 Qt（qtbase/qtsvg/
+    # qtmultimedia+ffmpeg，mac/win），120 分钟帽会把它打死在缓存落盘前，
+    # 每轮缓存全失配重来——帽提到 330 让首轮完成落缓存，后续轮快回
+    timeout-minutes: 330
 
     strategy:
       fail-fast: false
@@ -387,7 +390,7 @@ jobs:
 
       - name: Configure CMake (Unix)
         if: runner.os != 'Windows'
-        timeout-minutes: 120
+        timeout-minutes: 240
         run: >
           cmake -B ${{ github.workspace }}/build-desktop
           -G "${{ matrix.cmake-generator }}"
@@ -407,7 +410,7 @@ jobs:
 
       - name: Configure CMake (Windows)
         if: runner.os == 'Windows'
-        timeout-minutes: 120
+        timeout-minutes: 240
         run: >
           cmake -B ${{ github.workspace }}/build-desktop
           -DCMAKE_BUILD_TYPE=Release
