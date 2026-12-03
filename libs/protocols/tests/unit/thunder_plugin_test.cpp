@@ -244,6 +244,118 @@ TEST_F(ThunderPluginTest, WrappedLinkDownloadsThroughSharedEntry) {
     server.stop();
 }
 
+// 经典包装 + 指定输出，交共用入口跑完一个任务（引擎由调用方持有，终态
+// 在引擎析构前读出）
+falcon::DownloadTask::Ptr run_wrapped(falcon::DownloadEngine& engine,
+                                      const std::string& wrapped,
+                                      const std::string& out_dir,
+                                      const std::string& out_name) {
+    DownloadOptions options;
+    options.output_directory = out_dir;
+    options.output_filename = out_name;
+    options.max_connections = 1;
+    options.resume_enabled = false;
+    auto task = engine.add_task(wrapped, options);
+    if (task == nullptr) {
+        return nullptr;
+    }
+    if (!engine.start_task(task->id())) {
+        return task;
+    }
+    task->wait_for(std::chrono::seconds(60));
+    return task;
+}
+
+// 服务器侧看到的（最后一个）以 path 开头的原始请求目标——记录保留
+// 原样含 query，供「转义与参数逐字节保持」断言
+std::string last_request_target(falcon::testscripts::ScriptedHttpServer& server,
+                                const std::string& path_prefix) {
+    std::string target;
+    for (const auto& r : server.requests()) {
+        if (r.path.rfind(path_prefix, 0) == 0) {
+            target = r.path;
+        }
+    }
+    return target;
+}
+
+TEST_F(ThunderPluginTest, WrappedLinkPreservesSignedUrlAuthParams) {
+    // LINK-003：签名 URL 的原始转义与 query 参数必须原样到达受保护源。
+    // query 同时压进「会被重编码器弄坏」的字符：百分号编码序列（%2F/
+    // %E4 中）、+、空格原样、& 与 = 的编码形态。受保护源按 path 记
+    // 裁决表（授权/拒绝/过期），验证重心是签名 query 原样送达 + 三种
+    // 裁决如实回传任务终态。
+    using falcon::testscripts::FakeResponse;
+    using falcon::testscripts::ScriptedHttpServer;
+    using falcon::testscripts::TempDir;
+
+    ScriptedHttpServer server;
+    server.start();
+
+    {
+        ProtocolRegistry probe;
+        falcon::register_builtin_protocol_handlers(probe);
+        if (probe.get_handler_for_url(server.url("/ok.bin")) == nullptr) {
+            server.stop();
+            GTEST_SKIP() << "HTTP plugin not compiled in; cannot exercise "
+                            "signed-URL delegation";
+        }
+    }
+
+    const std::string auth_query =
+        "?sig=%2Fenc%2Bed%20abc&t=1733200000&user=%E4%B8%AD&k=a%26b";
+    const std::string body = "protected payload\n";
+    server.set_response("/ok.bin",
+                        FakeResponse{200, "OK", {}, body, false, {}, false,
+                                     false, false, 0, {}});
+    server.set_response("/denied.bin",
+                        FakeResponse{403, "Forbidden", {}, "{}", false, {},
+                                     false, false, false, 0, {}});
+    server.set_response("/expired.bin",
+                        FakeResponse{410, "Gone", {}, "{}", false, {}, false,
+                                     false, false, 0, {}});
+
+    auto wrapped_of = [&](const std::string& path) {
+        const std::string inner = server.url(path) + auth_query;
+        return std::string("thunder://") + base64_encode("AA" + inner + "ZZ");
+    };
+
+    TempDir dir;
+
+    // 授权成功：200 + 成品逐字节一致 + 服务器看到的请求目标原样
+    falcon::DownloadEngine engine_ok;
+    auto ok = run_wrapped(engine_ok, wrapped_of("/ok.bin"), dir.string(),
+                          "ok.bin");
+    ASSERT_NE(ok, nullptr);
+    EXPECT_EQ(ok->status(), falcon::TaskStatus::Completed);
+    EXPECT_EQ(read_file((dir.path() / "ok.bin").string()), body);
+    EXPECT_EQ(last_request_target(server, "/ok.bin"),
+              "/ok.bin" + auth_query);
+
+    // 拒绝：403 如实映射任务失败，签名 query 原样送达（错的也要按
+    // 原样送出去，源才有资格判「拒绝」）
+    falcon::DownloadEngine engine_denied;
+    auto denied =
+        run_wrapped(engine_denied, wrapped_of("/denied.bin"), dir.string(),
+                    "denied.bin");
+    ASSERT_NE(denied, nullptr);
+    EXPECT_EQ(denied->status(), falcon::TaskStatus::Failed);
+    EXPECT_EQ(last_request_target(server, "/denied.bin"),
+              "/denied.bin" + auth_query);
+
+    // 过期：410 同样如实映射失败
+    falcon::DownloadEngine engine_expired;
+    auto expired =
+        run_wrapped(engine_expired, wrapped_of("/expired.bin"), dir.string(),
+                    "expired.bin");
+    ASSERT_NE(expired, nullptr);
+    EXPECT_EQ(expired->status(), falcon::TaskStatus::Failed);
+    EXPECT_EQ(last_request_target(server, "/expired.bin"),
+              "/expired.bin" + auth_query);
+
+    server.stop();
+}
+
 TEST_F(ThunderPluginTest, SharedEntryRoutesWrappedSchemeWithoutAllowlist) {
     // 编码器自检：与既有经典向量逐字节一致（防自持编码器尾部移位错）
     EXPECT_EQ(base64_encode("AAhttp://example.com/file.zipZZ"),
