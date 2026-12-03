@@ -13,6 +13,7 @@
  */
 
 #include "pages/download_page.hpp"
+#include "dialogs/link_favorites_dialog.hpp"
 
 #include <rpc/aria2_snapshots.hpp>
 
@@ -170,6 +171,108 @@ TEST_F(DownloadPageTest, SelectAllCoversAllVisibleRows)
     EXPECT_TRUE(ids.contains(7));
     EXPECT_TRUE(ids.contains(8));
     EXPECT_TRUE(ids.contains(9));
+}
+
+// ---- 链接收藏库（todo UI-DL-010）：查看/移除/再次打开/重启保持 ----
+
+class LinkFavoritesTest : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        // 测试组织/应用名在 main() 隔离（falcon-page-test.conf），不污染
+        // 用户配置；每个用例先清空收藏，用例间互不可见
+        LinkFavoritesDialog::save_favorites({});
+    }
+};
+
+// 重启保持：存取走 QSettings 同键，新实例（跨实例）读回全量列表
+TEST_F(LinkFavoritesTest, FavoritesPersistAcrossInstances)
+{
+    LinkFavoritesDialog::save_favorites(
+        {QStringLiteral("https://a.example/1.bin"),
+         QStringLiteral("https://b.example/2.bin")});
+
+    // 新实例 = 模拟重启后的第一次「查看」
+    LinkFavoritesDialog dialog;
+    ASSERT_EQ(dialog.load_favorites().size(), 2);
+    auto* list = dialog.findChild<QListWidget*>();
+    ASSERT_NE(list, nullptr);
+    ASSERT_EQ(list->count(), 2);
+    EXPECT_EQ(list->item(0)->text(), QStringLiteral("https://a.example/1.bin"));
+    EXPECT_EQ(list->item(1)->text(), QStringLiteral("https://b.example/2.bin"));
+}
+
+// 移除：选中行移除后立即落盘，再开实例不再出现
+TEST_F(LinkFavoritesTest, RemoveSelectedPersistsImmediately)
+{
+    LinkFavoritesDialog::save_favorites(
+        {QStringLiteral("https://a.example/1.bin"),
+         QStringLiteral("https://b.example/2.bin")});
+
+    LinkFavoritesDialog dialog;
+    auto* list = dialog.findChild<QListWidget*>();
+    ASSERT_NE(list, nullptr);
+    list->setCurrentRow(0);
+    dialog.remove_selected();
+
+    EXPECT_FALSE(LinkFavoritesDialog::load_favorites()
+                     .contains(QStringLiteral("https://a.example/1.bin")));
+    EXPECT_TRUE(LinkFavoritesDialog::load_favorites()
+                    .contains(QStringLiteral("https://b.example/2.bin")));
+
+    // 新实例查看 = 移除已持久化
+    LinkFavoritesDialog reopened;
+    auto* reopened_list = reopened.findChild<QListWidget*>();
+    ASSERT_NE(reopened_list, nullptr);
+    ASSERT_EQ(reopened_list->count(), 1);
+    EXPECT_EQ(reopened_list->item(0)->text(),
+              QStringLiteral("https://b.example/2.bin"));
+}
+
+// 再次打开：选中项发 redownload_requested（空目录=默认下载目录），
+// 与 UI-DL-008 重新下载同链路
+TEST_F(LinkFavoritesTest, RedownloadEmitsRequestForSelection)
+{
+    LinkFavoritesDialog::save_favorites(
+        {QStringLiteral("magnet:?xt=urn:btih:abc")});
+
+    LinkFavoritesDialog dialog;
+    auto* list = dialog.findChild<QListWidget*>();
+    ASSERT_NE(list, nullptr);
+    list->setCurrentRow(0);
+
+    // 手动捕获（测试 target 不链 Qt6::Test，不用 QSignalSpy）
+    QString captured_url, captured_dir;
+    int emissions = 0;
+    QObject::connect(&dialog, &LinkFavoritesDialog::redownload_requested,
+                     [&captured_url, &captured_dir, &emissions](
+                         const QString& url, const QString& dir) {
+                         ++emissions;
+                         captured_url = url;
+                         captured_dir = dir;
+                     });
+    dialog.redownload_selected();
+    ASSERT_EQ(emissions, 1);
+    EXPECT_EQ(captured_url, QStringLiteral("magnet:?xt=urn:btih:abc"));
+    EXPECT_EQ(captured_dir, QString());
+}
+
+// 入口去重：同一链接重复收藏只落一条（add_favorite 返回值如实上报）
+TEST_F(LinkFavoritesTest, AddFavoriteDeduplicates)
+{
+    EXPECT_TRUE(LinkFavoritesDialog::add_favorite(
+        QStringLiteral("https://a.example/1.bin")));
+    EXPECT_FALSE(LinkFavoritesDialog::add_favorite(
+        QStringLiteral("https://a.example/1.bin")));
+    EXPECT_FALSE(LinkFavoritesDialog::add_favorite(QString()));
+    const auto favorites = LinkFavoritesDialog::load_favorites();
+    ASSERT_EQ(favorites.size(), 1);
+    EXPECT_EQ(favorites.front(), QStringLiteral("https://a.example/1.bin"));
+
+    // 页面静态入口与对话框静态方法同路（菜单 lambda 走的就是它）
+    DownloadPage::add_link_favorite(QStringLiteral("https://c.example/3.bin"));
+    EXPECT_TRUE(LinkFavoritesDialog::load_favorites()
+                    .contains(QStringLiteral("https://c.example/3.bin")));
 }
 
 } // namespace

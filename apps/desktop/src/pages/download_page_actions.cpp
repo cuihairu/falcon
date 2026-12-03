@@ -6,6 +6,7 @@
  */
 
 #include "download_page.hpp"
+#include "dialogs/link_favorites_dialog.hpp"
 #include "services/task_order.hpp"
 #include "services/task_visibility.hpp"
 #include "utils/icon_utils.hpp"
@@ -203,7 +204,23 @@ void DownloadPage::on_more_options_clicked()
         });
     }
 
+    // 链接收藏库（todo UI-DL-010）：浏览/移除/再次打开收藏的链接，
+    // 重启保持；再次下载经页面既有 redownload_requested 信号出站
+    menu.addSeparator();
+    auto* favorites_action = menu.addAction(tr("链接收藏库…"));
+    connect(favorites_action, &QAction::triggered, this, [this]() {
+        LinkFavoritesDialog dialog(this);
+        connect(&dialog, &LinkFavoritesDialog::redownload_requested,
+                this, &DownloadPage::redownload_requested);
+        dialog.exec();
+    });
+
     menu.exec(more_button_->mapToGlobal(more_button_->rect().bottomLeft()));
+}
+
+void DownloadPage::add_link_favorite(const QString& url)
+{
+    LinkFavoritesDialog::add_favorite(url);
 }
 
 void DownloadPage::on_pause_selected()
@@ -578,6 +595,15 @@ void DownloadPage::show_context_menu(const QPoint& pos)
     connect(favorite_action, &QAction::triggered, this, [this, snapshot_for_menu]() {
         toggle_favorite(QString::fromStdString(snapshot_for_menu.output_path));
     });
+
+    // 链接收藏库（todo UI-DL-010）：收藏任务来源链接，跨重启保持
+    auto* favorite_link_action = menu.addAction(tr("收藏此链接"));
+    favorite_link_action->setEnabled(!snapshot_for_menu.url.empty());
+    connect(favorite_link_action, &QAction::triggered, this,
+            [snapshot_for_menu]() {
+                LinkFavoritesDialog::add_favorite(
+                    QString::fromStdString(snapshot_for_menu.url));
+            });
 
     auto* add_cloud_action = menu.addAction(tr("添加到云盘"));
     // 携带成品文件路径（todo UI-CLOUD-004）——云盘页连接后自动上传

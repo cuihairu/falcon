@@ -307,6 +307,7 @@ add_executable(falcon_desktop_page_tests
     ../src/pages/download_page.cpp
     ../src/pages/download_page_actions.cpp
     ../src/pages/download_page_grid.cpp
+    ../src/dialogs/link_favorites_dialog.cpp
     ../src/widgets/task_table_widget.cpp
     ../src/utils/icon_utils.cpp
     ../src/services/task_order.cpp

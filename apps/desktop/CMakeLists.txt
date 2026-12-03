@@ -64,6 +64,7 @@ set(SOURCES
     src/dialogs/add_download_dialog.cpp
     src/dialogs/search_engine_dialog.cpp
     src/dialogs/flow_dialogs.cpp
+    src/dialogs/link_favorites_dialog.cpp
     src/utils/url_detector.cpp
     src/utils/clipboard_monitor.cpp
     src/utils/theme_manager.cpp
@@ -102,6 +103,7 @@ set(HEADERS
     src/dialogs/add_download_dialog.hpp
     src/dialogs/search_engine_dialog.hpp
     src/dialogs/flow_dialogs.hpp
+    src/dialogs/link_favorites_dialog.hpp
     src/utils/url_detector.hpp
     src/utils/clipboard_monitor.hpp
     src/utils/theme_manager.hpp

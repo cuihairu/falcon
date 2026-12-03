@@ -89,6 +89,10 @@ public:
     /// 全选（已完成表格视图；网格卡片无选中模型，忽略）
     void select_all_completed_tasks();
 
+    // ---- 链接收藏库（todo UI-DL-010，菜单与测试共用入口） ----
+    /// 收藏一条下载链接（QSettings 持久化，重启保持；已存在去重）
+    static void add_link_favorite(const QString& url);
+
 signals:
     void new_task_requested();
     void remove_task_requested(falcon::TaskId id);

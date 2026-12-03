@@ -6,6 +6,7 @@
  */
 
 #include "download_page.hpp"
+#include "dialogs/link_favorites_dialog.hpp"
 #include "services/task_order.hpp"
 #include "services/task_visibility.hpp"
 #include "utils/icon_utils.hpp"
@@ -273,6 +274,15 @@ void DownloadPage::show_grid_context_menu(const QPoint& pos)
     connect(add_cloud_action, &QAction::triggered, this,
             [this, save_path_for_open]() {
                 emit add_to_cloud_requested(save_path_for_open);
+            });
+
+    // 链接收藏库（todo UI-DL-010）：收藏任务来源链接，跨重启保持
+    auto* favorite_link_action = menu.addAction(tr("收藏此链接"));
+    favorite_link_action->setEnabled(!snapshot_for_menu.url.empty());
+    connect(favorite_link_action, &QAction::triggered, this,
+            [snapshot_for_menu]() {
+                LinkFavoritesDialog::add_favorite(
+                    QString::fromStdString(snapshot_for_menu.url));
             });
 
     // 移动文件到（todo UI-DL-009）：子菜单列预设目录，真正的移动动作——
