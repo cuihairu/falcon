@@ -93,6 +93,17 @@ public:
     /// 收藏一条下载链接（QSettings 持久化，重启保持；已存在去重）
     static void add_link_favorite(const QString& url);
 
+    // ---- 任务菜单快捷键（todo UI-DL-012，菜单项与快捷键共用实现） ----
+    /// 暂停/继续（下载中/准备中→暂停；暂停/失败→继续；其余无动作）——
+    /// 与菜单状态分支同语义
+    void pause_or_resume_task(falcon::TaskId id, falcon::TaskStatus status);
+    /// 复制任务来源链接到剪贴板（空串忽略）
+    void copy_task_url(const QString& url);
+    /// 打开成品所在文件夹（路径缺失明确提示；同菜单 open_completed_target）
+    void open_task_folder(const QString& save_path);
+    /// 打开成品文件（同菜单 open_completed_target）
+    void open_task_file(const QString& save_path);
+
 signals:
     void new_task_requested();
     void remove_task_requested(falcon::TaskId id);
@@ -149,6 +160,14 @@ private:
         QString error_text;
     };
 
+public:
+    /// 快捷键的「当前任务」（todo UI-DL-012）：表格=选中行；卡片=最后
+    /// 聚焦的卡片（无聚焦/任务已移除=nullptr，调用方判空）。签名用到
+    /// 私有嵌套 TaskRecord，故声明放在该 struct 之后
+    const TaskRecord* current_record_for_shortcut() const;
+
+private:
+
     void setup_ui();
     void create_header_bar();
     void create_hero_section();
@@ -156,6 +175,9 @@ private:
     void create_empty_state();
     void create_task_table();
     void create_task_grid();  // 创建网格视图
+    /// 页面级任务快捷键装配（todo UI-DL-012；表格锚表、卡片锚网格容器，
+    /// setup_ui 尾部调用一次）
+    void install_task_shortcuts();
     void update_header_for_mode();
     void update_summary_cards();
     void update_column_visibility();
@@ -273,6 +295,10 @@ private:
 
     // 显示样式
     TaskDisplayStyle display_style_;
+
+    // 卡片视图快捷键的「当前卡片」（todo UI-DL-012；FocusIn 跟踪，
+    // record 移除后 record_by_id 自然落空）
+    falcon::TaskId grid_current_id_ = 0;
 
     // 文件名过滤词（顶栏搜索框，空串 = 不过滤）
     QString text_filter_;

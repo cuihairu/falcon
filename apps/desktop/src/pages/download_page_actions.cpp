@@ -511,19 +511,23 @@ void DownloadPage::show_context_menu(const QPoint& pos)
     // 根据任务状态显示不同菜单项
     const auto status = record->snapshot.status;
 
-    // 暂停/继续
+    // 暂停/继续（菜单项与 Ctrl+P 快捷键共用 pause_or_resume_task，todo UI-DL-012）
     if (status == falcon::TaskStatus::Downloading ||
         status == falcon::TaskStatus::Preparing) {
         auto* pause_action = menu.addAction(tr("暂停"));
         pause_action->setShortcut(QKeySequence(QStringLiteral("Ctrl+P")));
         connect(pause_action, &QAction::triggered, this,
-                [this, id = record->snapshot.id]() { emit pause_requested(id); });
+                [this, id = record->snapshot.id, status]() {
+                    pause_or_resume_task(id, status);
+                });
     } else if (status == falcon::TaskStatus::Paused ||
                status == falcon::TaskStatus::Failed) {
         auto* resume_action = menu.addAction(tr("继续"));
         resume_action->setShortcut(QKeySequence(QStringLiteral("Ctrl+P")));
         connect(resume_action, &QAction::triggered, this,
-                [this, id = record->snapshot.id]() { emit resume_requested(id); });
+                [this, id = record->snapshot.id, status]() {
+                    pause_or_resume_task(id, status);
+                });
     }
 
     // 停止做种(做种中的 BitTorrent 任务;终态停止,任务保持已完成)
@@ -539,12 +543,13 @@ void DownloadPage::show_context_menu(const QPoint& pos)
     // update_tasks 整体重建，不能捕获指向 task_records_ 的指针
     const QString save_path_for_open = record->save_path;
     if (record->snapshot.status == falcon::TaskStatus::Completed) {
-        // B18: 已完成任务右键补「打开文件」（系统默认程序）
+        // B18: 已完成任务右键补「打开文件」（系统默认程序；菜单项与
+        // Return 快捷键共用 open_task_file，todo UI-DL-012）
         auto* open_file_action = menu.addAction(tr("打开文件"));
         open_file_action->setShortcut(QKeySequence(QStringLiteral("Return")));
         connect(open_file_action, &QAction::triggered, this,
                 [this, save_path_for_open]() {
-                    open_completed_target(save_path_for_open, false);
+                    open_task_file(save_path_for_open);
                 });
 
         // UI-DL-006: 重命名（仅文件名，磁盘与任务记录同步；打开入口随
@@ -569,17 +574,18 @@ void DownloadPage::show_context_menu(const QPoint& pos)
     }
     auto* open_dir_action = menu.addAction(tr("打开文件夹"));
     open_dir_action->setShortcut(QKeySequence(QStringLiteral("Ctrl+E")));
+    // 菜单项与 Ctrl+E 快捷键共用 open_task_folder（todo UI-DL-012）
     connect(open_dir_action, &QAction::triggered, this,
             [this, save_path_for_open]() {
-                open_completed_target(save_path_for_open, true);
+                open_task_folder(save_path_for_open);
             });
 
     const QString url_for_copy = QString::fromStdString(record->snapshot.url);
     auto* copy_url_action = menu.addAction(tr("复制下载链接"));
     copy_url_action->setShortcut(QKeySequence(QStringLiteral("Ctrl+C")));
-    connect(copy_url_action, &QAction::triggered, this, [url_for_copy]() {
-        QApplication::clipboard()->setText(url_for_copy);
-    });
+    // 菜单项与 Ctrl+C 快捷键共用 copy_task_url（todo UI-DL-012）
+    connect(copy_url_action, &QAction::triggered, this,
+            [this, url_for_copy]() { copy_task_url(url_for_copy); });
 
     // ui-next 屏3/25：文件详情 / 收藏 / 添加到云盘 / 移动文件到 / 彻底删除。
     // 快照按值捕获——菜单 exec 期间 task_records_ 可能被轮询重建，不能捕获指针。

@@ -615,6 +615,10 @@ QPushButton#viewSegmentButton:checked {
     border-color: {{divider_weak}};
 }
 
+#taskCard:focus {
+    border-color: {{accent}};
+}
+
 #cardFileName {
     background: transparent;
     color: {{text}};

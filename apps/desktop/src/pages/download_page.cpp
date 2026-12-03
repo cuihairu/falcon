@@ -29,8 +29,10 @@
 #include <QSettings>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QShortcut>
 #include <QToolButton>
 #include <algorithm>
+#include <functional>
 #include <limits>
 
 namespace falcon::desktop {
@@ -115,6 +117,7 @@ void DownloadPage::setup_ui()
     create_empty_state();
     create_task_table();
     create_task_grid();
+    install_task_shortcuts();
 
     // 内容区三页栈（空态/表格/网格）：三态恒占同一 stretch=1 区域，
     // 有无任务页面占用体积一致——旧布局空态卡片自然高度直挂、表格
@@ -936,6 +939,18 @@ void DownloadPage::select_all_completed_tasks()
 
 bool DownloadPage::eventFilter(QObject* watched, QEvent* event)
 {
+    // UI-DL-012: 卡片聚焦跟踪——快捷键的「当前卡片」= 最后聚焦的卡
+    // （ClickFocus 聚焦，QSS #taskCard:focus 出环）；不吞事件
+    if (event->type() == QEvent::FocusIn) {
+        if (auto* card = qobject_cast<QWidget*>(watched)) {
+            const QVariant task_id_var = card->property("taskId");
+            if (task_id_var.isValid()) {
+                grid_current_id_ = static_cast<falcon::TaskId>(
+                    task_id_var.toULongLong());
+            }
+        }
+    }
+
     // B18: 网格卡片双击——卡片本体是普通 QWidget（taskId 属性在卡上，
     // 子控件忽略鼠标事件后冒泡回卡片），只在已完成视图响应
     if (event->type() == QEvent::MouseButtonDblClick &&
@@ -1001,6 +1016,105 @@ void DownloadPage::open_completed_target(const QString& save_path, bool open_fol
     if (!QDesktopServices::openUrl(QUrl::fromLocalFile(target))) {
         QMessageBox::warning(this, tr("打开失败"),
                              tr("系统没有找到能打开「%1」的程序。").arg(target));
+    }
+}
+
+// ============================================================
+// 任务菜单快捷键（todo UI-DL-012）：菜单项与页面快捷键共用同一实现
+// ============================================================
+
+void DownloadPage::pause_or_resume_task(falcon::TaskId id,
+                                        falcon::TaskStatus status)
+{
+    // 与表格/卡片菜单的状态分支同语义：下载中/准备中 → 暂停；
+    // 暂停/失败 → 继续；其余状态（排队/终态）无动作
+    if (status == falcon::TaskStatus::Downloading ||
+        status == falcon::TaskStatus::Preparing) {
+        emit pause_requested(id);
+    } else if (status == falcon::TaskStatus::Paused ||
+               status == falcon::TaskStatus::Failed) {
+        emit resume_requested(id);
+    }
+}
+
+void DownloadPage::copy_task_url(const QString& url)
+{
+    if (!url.isEmpty()) {
+        QApplication::clipboard()->setText(url);
+    }
+}
+
+void DownloadPage::open_task_folder(const QString& save_path)
+{
+    open_completed_target(save_path, true);
+}
+
+void DownloadPage::open_task_file(const QString& save_path)
+{
+    open_completed_target(save_path, false);
+}
+
+const DownloadPage::TaskRecord* DownloadPage::current_record_for_shortcut()
+    const
+{
+    // 表格视图 = 选中行；卡片视图 = 最后聚焦的卡片（无聚焦/任务已移除
+    // → nullptr，快捷键静默不动，与「无选中时菜单条目置灰」同口径）
+    if (display_style_ == TaskDisplayStyle::Grid) {
+        return record_by_id(grid_current_id_);
+    }
+    return selected_record();
+}
+
+void DownloadPage::install_task_shortcuts()
+{
+    // 菜单里标注了快捷键的四个动作（暂停/继续 Ctrl+P、复制下载链接
+    // Ctrl+C、打开所在文件夹 Ctrl+E、打开文件 Return）在菜单关闭后同样
+    // 生效，且与菜单项走同一实现（上方四方法）。
+    // 作用域：表格锚在表自身（表格持有键盘焦点时生效——搜索框等页面
+    // 其余控件的 Ctrl+C/Return 自身语义不受影响）；卡片锚在网格容器
+    // （WidgetWithChildrenShortcut，卡片 ClickFocus 聚焦后生效）。
+    auto add_shortcut = [this](QWidget* parent, Qt::ShortcutContext context,
+                               const char* key,
+                               const std::function<void()>& action) {
+        auto* sc = new QShortcut(QKeySequence(QLatin1String(key)), parent);
+        sc->setContext(context);
+        connect(sc, &QShortcut::activated, this, action);
+    };
+
+    auto run_current_pause = [this]() {
+        if (const TaskRecord* record = current_record_for_shortcut()) {
+            pause_or_resume_task(record->snapshot.id, record->snapshot.status);
+        }
+    };
+    auto run_current_copy = [this]() {
+        if (const TaskRecord* record = current_record_for_shortcut()) {
+            copy_task_url(QString::fromStdString(record->snapshot.url));
+        }
+    };
+    auto run_current_open = [this](bool open_file) {
+        const TaskRecord* record = current_record_for_shortcut();
+        if (!record) {
+            return;
+        }
+        // 「打开文件」菜单项仅已完成视图存在 → 快捷键同门槛；
+        // 「打开所在文件夹」两视图常驻 → 无状态门槛
+        if (open_file &&
+            record->snapshot.status != falcon::TaskStatus::Completed) {
+            return;
+        }
+        open_file ? open_task_file(record->save_path)
+                  : open_task_folder(record->save_path);
+    };
+
+    const QList<QPair<const char*, std::function<void()>>> bindings = {
+        {"Ctrl+P", run_current_pause},
+        {"Ctrl+C", run_current_copy},
+        {"Ctrl+E", [run_current_open]() { run_current_open(false); }},
+        {"Return", [run_current_open]() { run_current_open(true); }},
+    };
+    for (const auto& [key, action] : bindings) {
+        add_shortcut(task_table_, Qt::WidgetShortcut, key, action);
+        add_shortcut(grid_widget_, Qt::WidgetWithChildrenShortcut, key, action);
     }
 }
 

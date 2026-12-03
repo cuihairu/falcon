@@ -19,7 +19,10 @@
 
 #include <QAbstractItemView>
 #include <QApplication>
+#include <QClipboard>
+#include <QFocusEvent>
 #include <QItemSelectionModel>
+#include <QShortcut>
 #include <QTableWidget>
 #include <gtest/gtest.h>
 
@@ -273,6 +276,107 @@ TEST_F(LinkFavoritesTest, AddFavoriteDeduplicates)
     DownloadPage::add_link_favorite(QStringLiteral("https://c.example/3.bin"));
     EXPECT_TRUE(LinkFavoritesDialog::load_favorites()
                     .contains(QStringLiteral("https://c.example/3.bin")));
+}
+
+// ---- 任务菜单快捷键（todo UI-DL-012）：菜单项与快捷键共用实现 ----
+
+// 快捷键装配：表格与卡片两视图各 4 键（Ctrl+P/Ctrl+C/Ctrl+E/Return），
+// 菜单里标注的快捷键在菜单关闭后同样生效
+TEST_F(DownloadPageTest, ShortcutsRegisteredForBothViews)
+{
+    const auto shortcuts = page_->findChildren<QShortcut*>();
+    ASSERT_EQ(shortcuts.size(), 8);
+
+    int ctrl_p = 0, ctrl_c = 0, ctrl_e = 0, enter = 0;
+    for (const auto* sc : shortcuts) {
+        const QString key = sc->key().toString();
+        if (key == QLatin1String("Ctrl+P")) ++ctrl_p;
+        else if (key == QLatin1String("Ctrl+C")) ++ctrl_c;
+        else if (key == QLatin1String("Ctrl+E")) ++ctrl_e;
+        else if (key == QLatin1String("Return")) ++enter;
+    }
+    EXPECT_EQ(ctrl_p, 2);
+    EXPECT_EQ(ctrl_c, 2);
+    EXPECT_EQ(ctrl_e, 2);
+    EXPECT_EQ(enter, 2);
+}
+
+// 暂停/继续共用实现与菜单状态分支同语义：下载中/准备中→暂停，
+// 暂停/失败→继续，其余状态无动作
+TEST_F(DownloadPageTest, PauseResumeSharesMenuBranches)
+{
+    std::vector<falcon::TaskId> paused, resumed;
+    QObject::connect(page_.get(), &DownloadPage::pause_requested,
+                     [&](falcon::TaskId id) { paused.push_back(id); });
+    QObject::connect(page_.get(), &DownloadPage::resume_requested,
+                     [&](falcon::TaskId id) { resumed.push_back(id); });
+
+    page_->pause_or_resume_task(1, falcon::TaskStatus::Downloading);
+    page_->pause_or_resume_task(2, falcon::TaskStatus::Preparing);
+    page_->pause_or_resume_task(3, falcon::TaskStatus::Paused);
+    page_->pause_or_resume_task(4, falcon::TaskStatus::Failed);
+    // 排队/终态无动作
+    page_->pause_or_resume_task(5, falcon::TaskStatus::Pending);
+    page_->pause_or_resume_task(6, falcon::TaskStatus::Completed);
+
+    ASSERT_EQ(paused.size(), 2u);
+    EXPECT_EQ(paused[0], falcon::TaskId{1});
+    EXPECT_EQ(paused[1], falcon::TaskId{2});
+    ASSERT_EQ(resumed.size(), 2u);
+    EXPECT_EQ(resumed[0], falcon::TaskId{3});
+    EXPECT_EQ(resumed[1], falcon::TaskId{4});
+}
+
+// 复制链接共用实现：进剪贴板；空串忽略
+TEST_F(DownloadPageTest, CopyUrlViaSharedAction)
+{
+    QApplication::clipboard()->clear();
+    page_->copy_task_url(QStringLiteral("https://example.invalid/copy.bin"));
+    EXPECT_EQ(QApplication::clipboard()->text(),
+              QStringLiteral("https://example.invalid/copy.bin"));
+
+    QApplication::clipboard()->clear();
+    page_->copy_task_url(QString());
+    EXPECT_TRUE(QApplication::clipboard()->text().isEmpty());
+}
+
+// 「当前任务」解析·表格路径：跟随选中行
+TEST_F(DownloadPageTest, CurrentRecordFollowsTableSelection)
+{
+    page_->update_tasks(snapshots({11, 12}));
+    EXPECT_EQ(page_->current_record_for_shortcut(), nullptr);
+
+    select_id(12);
+    const auto* current = page_->current_record_for_shortcut();
+    ASSERT_NE(current, nullptr);
+    EXPECT_EQ(current->snapshot.id, falcon::TaskId{12});
+}
+
+// 「当前任务」解析·卡片路径：卡片聚焦（FocusIn）后跟踪该卡片
+TEST_F(DownloadPageTest, CurrentRecordFollowsFocusedCard)
+{
+    page_->update_tasks(snapshots({13}));
+    page_->set_display_style(TaskDisplayStyle::Grid);
+
+    // 找到 taskId==13 的卡片，直接投递 FocusIn（真实路径 = 点击聚焦）
+    QWidget* card = nullptr;
+    const auto cards = page_->findChildren<QWidget*>();
+    for (auto* w : cards) {
+        if (w->property("taskId").isValid() &&
+            w->property("taskId").toULongLong() == 13ull &&
+            w->objectName() == QLatin1String("taskCard")) {
+            card = w;
+            break;
+        }
+    }
+    ASSERT_NE(card, nullptr);
+
+    QFocusEvent focus_in(QEvent::FocusIn, Qt::MouseFocusReason);
+    QApplication::sendEvent(card, &focus_in);
+
+    const auto* current = page_->current_record_for_shortcut();
+    ASSERT_NE(current, nullptr);
+    EXPECT_EQ(current->snapshot.id, falcon::TaskId{13});
 }
 
 } // namespace

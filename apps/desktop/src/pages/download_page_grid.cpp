@@ -188,19 +188,23 @@ void DownloadPage::show_grid_context_menu(const QPoint& pos)
     // 根据任务状态显示不同菜单项
     const auto status = snapshot.status;
 
-    // 暂停/继续
+    // 暂停/继续（菜单项与 Ctrl+P 快捷键共用 pause_or_resume_task，todo UI-DL-012）
     if (status == falcon::TaskStatus::Downloading ||
         status == falcon::TaskStatus::Preparing) {
         auto* pause_action = menu.addAction(tr("暂停"));
         pause_action->setShortcut(QKeySequence(QStringLiteral("Ctrl+P")));
         connect(pause_action, &QAction::triggered, this,
-                [this, id = snapshot.id]() { emit pause_requested(id); });
+                [this, id = snapshot.id, status]() {
+                    pause_or_resume_task(id, status);
+                });
     } else if (status == falcon::TaskStatus::Paused ||
                status == falcon::TaskStatus::Failed) {
         auto* resume_action = menu.addAction(tr("继续"));
         resume_action->setShortcut(QKeySequence(QStringLiteral("Ctrl+P")));
         connect(resume_action, &QAction::triggered, this,
-                [this, id = snapshot.id]() { emit resume_requested(id); });
+                [this, id = snapshot.id, status]() {
+                    pause_or_resume_task(id, status);
+                });
     }
 
     // 停止做种(同 show_context_menu)
@@ -216,11 +220,12 @@ void DownloadPage::show_grid_context_menu(const QPoint& pos)
     // 统一走 open_completed_target，路径缺失明确提示）
     const QString save_path_for_open = record->save_path;
     if (snapshot.status == falcon::TaskStatus::Completed) {
+        // 菜单项与 Return 快捷键共用 open_task_file（todo UI-DL-012）
         auto* open_file_action = menu.addAction(tr("打开文件"));
         open_file_action->setShortcut(QKeySequence(QStringLiteral("Return")));
         connect(open_file_action, &QAction::triggered, this,
                 [this, save_path_for_open]() {
-                    open_completed_target(save_path_for_open, false);
+                    open_task_file(save_path_for_open);
                 });
 
         // UI-DL-006: 重命名（与表格菜单同款；磁盘与任务记录同步）
@@ -243,17 +248,18 @@ void DownloadPage::show_grid_context_menu(const QPoint& pos)
     }
     auto* open_dir_action = menu.addAction(tr("打开文件夹"));
     open_dir_action->setShortcut(QKeySequence(QStringLiteral("Ctrl+E")));
+    // 菜单项与 Ctrl+E 快捷键共用 open_task_folder（todo UI-DL-012）
     connect(open_dir_action, &QAction::triggered, this,
             [this, save_path_for_open]() {
-                open_completed_target(save_path_for_open, true);
+                open_task_folder(save_path_for_open);
             });
 
     const QString url_for_copy = QString::fromStdString(record->snapshot.url);
     auto* copy_url_action = menu.addAction(tr("复制下载链接"));
     copy_url_action->setShortcut(QKeySequence(QStringLiteral("Ctrl+C")));
-    connect(copy_url_action, &QAction::triggered, this, [url_for_copy]() {
-        QApplication::clipboard()->setText(url_for_copy);
-    });
+    // 菜单项与 Ctrl+C 快捷键共用 copy_task_url（todo UI-DL-012）
+    connect(copy_url_action, &QAction::triggered, this,
+            [this, url_for_copy]() { copy_task_url(url_for_copy); });
 
     // ui-next 屏3/25（网格视图）：文件详情 / 收藏 / 添加到云盘 / 移动文件到 / 彻底删除
     const falcon::daemon::rpc::TaskSnapshot snapshot_for_menu = snapshot;
@@ -487,6 +493,10 @@ QWidget* DownloadPage::create_task_card(const TaskRecord& record)
     // B18: 双击卡片 = 已完成任务的「打开文件」语义（事件过滤器捕获；
     // taskId 属性由 sync_task_grid 在装卡时打上，事件时读取）
     card->installEventFilter(this);
+
+    // UI-DL-012: 卡片可聚焦（点击即聚焦，QSS #taskCard:focus 出环），
+    // 聚焦时事件过滤器跟踪 grid_current_id_，卡片视图快捷键据此定位
+    card->setFocusPolicy(Qt::ClickFocus);
 
     return card;
 }
