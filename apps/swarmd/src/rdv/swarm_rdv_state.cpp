@@ -651,4 +651,14 @@ bool SwarmRendezvousState::has_session(const std::string& session) {
     return sessions_.count(session) != 0;
 }
 
+bool SwarmRendezvousState::is_registered(const std::string& node_id) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    for (const auto& kv : sessions_) {
+        if (kv.second == node_id) {
+            return true;
+        }
+    }
+    return false;
+}
+
 }  // namespace falcon::swarm

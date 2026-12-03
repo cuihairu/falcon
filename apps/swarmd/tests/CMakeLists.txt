@@ -27,6 +27,7 @@ add_executable(falcon_swarm_unit_tests
     swarm_unit_tests.cpp
     swarm_unit_tests_part2.cpp
     swarm_config_test.cpp
+    swarm_relay_unit_tests.cpp
 )
 
 target_link_libraries(falcon_swarm_unit_tests
@@ -48,16 +49,25 @@ gtest_discover_tests(falcon_swarm_unit_tests
     DISCOVERY_TIMEOUT 30
 )
 
+# relay 回环腿链 falcon_swarm_client（SwarmRelayClient 在其中；CURL 缺席
+# 时该 target 不存在，整腿退场——与 client_tests 同守卫形制）
+set(FALCON_SWARM_LOOPBACK_RELAY_SOURCES "")
+if(TARGET falcon_swarm_client)
+    list(APPEND FALCON_SWARM_LOOPBACK_RELAY_SOURCES swarm_relay_loopback_test.cpp)
+endif()
+
 add_executable(falcon_swarm_loopback_tests
     swarm_rdv_loopback_test.cpp
     swarm_rdv_loopback_test_part2.cpp
     swarm_rpc_transport_test.cpp
+    ${FALCON_SWARM_LOOPBACK_RELAY_SOURCES}
     swarm_rdv_harness.hpp
 )
 
 target_link_libraries(falcon_swarm_loopback_tests
     PRIVATE
         falcon_swarm_rdv
+        $<$<BOOL:$<TARGET_EXISTS:falcon_swarm_client>>:falcon_swarm_client>
         GTest::gtest
         GTest::gtest_main
         Threads::Threads
@@ -108,8 +118,30 @@ endif()
 # 真二进制 e2e（fork+execv，POSIX-only；Windows 编译面由其余三目标覆盖）
 # ============================================================================
 if(TARGET falcon_swarm_client AND NOT WIN32)
+    # relay e2e 的 B 端辅助进程（被动节点：注册 + relay 绑定 + 密文回显）
+    add_executable(falcon-swarm-relay-peer
+        swarm_relay_peer.cpp
+    )
+
+    target_link_libraries(falcon-swarm-relay-peer
+        PRIVATE
+            falcon_swarm_client
+            falcon_swarm_rdv
+            GTest::gtest
+            Threads::Threads
+    )
+
+    target_include_directories(falcon-swarm-relay-peer
+        PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/../src
+            ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+
+    target_compile_features(falcon-swarm-relay-peer PRIVATE cxx_std_17)
+
     add_executable(falcon_swarm_e2e_tests
         swarm_e2e_test.cpp
+        swarm_relay_e2e_test.cpp
         swarm_rdv_harness.hpp
     )
 
@@ -125,12 +157,14 @@ if(TARGET falcon_swarm_client AND NOT WIN32)
     target_include_directories(falcon_swarm_e2e_tests
         PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/../src
+            ${CMAKE_CURRENT_SOURCE_DIR}
     )
 
     target_compile_features(falcon_swarm_e2e_tests PRIVATE cxx_std_17)
 
     target_compile_definitions(falcon_swarm_e2e_tests PRIVATE
         FALCON_SWARMD_BIN="$<TARGET_FILE:falcon-swarmd>"
+        FALCON_SWARM_RELAY_PEER_BIN="$<TARGET_FILE:falcon-swarm-relay-peer>"
     )
 
     gtest_discover_tests(falcon_swarm_e2e_tests

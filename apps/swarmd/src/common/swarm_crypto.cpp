@@ -13,9 +13,11 @@
 #include <falcon/detail/injection.hpp>
 
 #include <openssl/evp.h>
+#include <openssl/kdf.h>
 #include <openssl/rand.h>
 #include <openssl/x509.h>
 
+#include <cstring>
 #include <limits>
 
 namespace falcon::swarm {
@@ -233,6 +235,229 @@ std::vector<uint8_t> SwarmCrypto::random_bytes(std::size_t n) {
     std::vector<uint8_t> out(n);
     if (n > 0 && RAND_bytes(out.data(), static_cast<int>(n)) != 1) {
         return {};
+    }
+    return out;
+}
+
+SwarmCrypto::X25519KeyPair SwarmCrypto::generate_x25519_keypair() {
+    X25519KeyPair pair;
+
+    EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_X25519, nullptr);
+    if (!ctx) {
+        return pair;
+    }
+    EVP_PKEY* pkey = nullptr;
+    if (EVP_PKEY_keygen_init(ctx) != 1 || EVP_PKEY_keygen(ctx, &pkey) != 1) {
+        EVP_PKEY_CTX_free(ctx);
+        return pair;
+    }
+    EVP_PKEY_CTX_free(ctx);
+
+    std::size_t len = 0;
+    if (EVP_PKEY_get_raw_private_key(pkey, nullptr, &len) != 1 || len != 32) {
+        EVP_PKEY_free(pkey);
+        return pair;
+    }
+    pair.private_key.resize(len);
+    if (EVP_PKEY_get_raw_private_key(pkey, pair.private_key.data(), &len) != 1) {
+        EVP_PKEY_free(pkey);
+        pair.private_key.clear();
+        return pair;
+    }
+
+    if (EVP_PKEY_get_raw_public_key(pkey, nullptr, &len) != 1 || len != 32) {
+        EVP_PKEY_free(pkey);
+        pair.private_key.clear();
+        return pair;
+    }
+    pair.public_key.resize(len);
+    if (EVP_PKEY_get_raw_public_key(pkey, pair.public_key.data(), &len) != 1) {
+        EVP_PKEY_free(pkey);
+        pair.private_key.clear();
+        pair.public_key.clear();
+        return pair;
+    }
+
+    EVP_PKEY_free(pkey);
+    return pair;
+}
+
+std::vector<uint8_t> SwarmCrypto::x25519_derive(
+    const std::vector<uint8_t>& private_key,
+    const std::vector<uint8_t>& peer_public_key) {
+    if (private_key.size() != 32 || peer_public_key.size() != 32) {
+        return {};
+    }
+
+    EVP_PKEY* priv = EVP_PKEY_new_raw_private_key(
+        EVP_PKEY_X25519, nullptr, private_key.data(), private_key.size());
+    if (!priv) {
+        return {};
+    }
+    EVP_PKEY* pub = EVP_PKEY_new_raw_public_key(
+        EVP_PKEY_X25519, nullptr, peer_public_key.data(),
+        peer_public_key.size());
+    if (!pub) {
+        EVP_PKEY_free(priv);
+        return {};
+    }
+
+    std::vector<uint8_t> shared;
+    EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new(priv, nullptr);
+    if (ctx && EVP_PKEY_derive_init(ctx) == 1 &&
+        EVP_PKEY_derive_set_peer(ctx, pub) == 1) {
+        std::size_t len = 0;
+        if (EVP_PKEY_derive(ctx, nullptr, &len) == 1 && len == 32) {
+            shared.resize(len);
+            if (EVP_PKEY_derive(ctx, shared.data(), &len) != 1) {
+                shared.clear();
+            }
+        }
+    }
+
+    EVP_PKEY_CTX_free(ctx);
+    EVP_PKEY_free(pub);
+    EVP_PKEY_free(priv);
+    return shared;
+}
+
+std::vector<uint8_t> SwarmCrypto::hkdf_sha256(
+    const std::vector<uint8_t>& ikm, const std::vector<uint8_t>& salt,
+    const std::vector<uint8_t>& info, std::size_t out_len) {
+    if (out_len == 0 || ikm.empty()) {
+        return {};
+    }
+
+    std::vector<uint8_t> out(out_len);
+    EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_HKDF, nullptr);
+    if (!ctx) {
+        return {};
+    }
+    bool ok = EVP_PKEY_derive_init(ctx) == 1 &&
+              EVP_PKEY_CTX_set_hkdf_md(ctx, EVP_sha256()) == 1;
+    if (ok && !salt.empty()) {
+        // 空 salt 不调 set1_hkdf_salt（OpenSSL 拒绝 len=0；RFC 5869 §2.2
+        // 缺省 salt 即零填充，语义等价——A.3 向量钉此行为）
+        ok = EVP_PKEY_CTX_set1_hkdf_salt(ctx, salt.data(),
+                                         static_cast<int>(salt.size())) == 1;
+    }
+    if (ok) {
+        ok = EVP_PKEY_CTX_set1_hkdf_key(ctx, ikm.data(),
+                                        static_cast<int>(ikm.size())) == 1;
+    }
+    if (ok && !info.empty()) {
+        ok = EVP_PKEY_CTX_add1_hkdf_info(ctx, info.data(),
+                                         static_cast<int>(info.size())) == 1;
+    }
+    if (ok) {
+        std::size_t len = out_len;
+        ok = EVP_PKEY_derive(ctx, out.data(), &len) == 1 && len == out_len;
+    }
+    EVP_PKEY_CTX_free(ctx);
+    if (!ok) {
+        out.clear();
+    }
+    return out;
+}
+
+std::vector<uint8_t> SwarmCrypto::aes256gcm_seal(
+    const std::vector<uint8_t>& key, const std::vector<uint8_t>& nonce,
+    const std::vector<uint8_t>& plaintext, const std::vector<uint8_t>& aad) {
+    if (key.size() != 32 || nonce.size() != 12) {
+        return {};
+    }
+
+    EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+    if (!ctx) {
+        return {};
+    }
+
+    std::vector<uint8_t> out;
+    bool ok = EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, nullptr,
+                                 nullptr) == 1 &&
+              EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, 12,
+                                  nullptr) == 1 &&
+              EVP_EncryptInit_ex(ctx, nullptr, nullptr, key.data(),
+                                 nonce.data()) == 1;
+    int out_len = 0;
+    if (ok && !aad.empty()) {
+        int len = 0;
+        ok = EVP_EncryptUpdate(ctx, nullptr, &len, aad.data(),
+                               static_cast<int>(aad.size())) == 1;
+    }
+    if (ok && !plaintext.empty()) {
+        out.resize(plaintext.size() + 16);
+        ok = EVP_EncryptUpdate(ctx, out.data(), &out_len, plaintext.data(),
+                               static_cast<int>(plaintext.size())) == 1;
+    } else if (ok) {
+        out.resize(16);
+    }
+    if (ok) {
+        int len = 0;
+        ok = EVP_EncryptFinal_ex(ctx, out.data() + out_len, &len) == 1;
+        out_len += len;
+    }
+    if (ok) {
+        unsigned char tag[16];
+        ok = EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, 16, tag) == 1;
+        if (ok) {
+            out.resize(static_cast<std::size_t>(out_len) + 16);
+            std::memcpy(out.data() + out_len, tag, 16);
+        }
+    }
+    EVP_CIPHER_CTX_free(ctx);
+    if (!ok) {
+        out.clear();
+    }
+    return out;
+}
+
+std::vector<uint8_t> SwarmCrypto::aes256gcm_open(
+    const std::vector<uint8_t>& key, const std::vector<uint8_t>& nonce,
+    const std::vector<uint8_t>& ciphertext_tag,
+    const std::vector<uint8_t>& aad) {
+    if (key.size() != 32 || nonce.size() != 12 ||
+        ciphertext_tag.size() < 16) {
+        return {};
+    }
+    const std::size_t ct_len = ciphertext_tag.size() - 16;
+    const unsigned char* tag =
+        ciphertext_tag.data() + ct_len;
+
+    EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+    if (!ctx) {
+        return {};
+    }
+
+    std::vector<uint8_t> out(ct_len);
+    bool ok = EVP_DecryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, nullptr,
+                                 nullptr) == 1 &&
+              EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_IVLEN, 12,
+                                  nullptr) == 1 &&
+              EVP_DecryptInit_ex(ctx, nullptr, nullptr, key.data(),
+                                 nonce.data()) == 1;
+    int out_len = 0;
+    if (ok && !aad.empty()) {
+        int len = 0;
+        ok = EVP_DecryptUpdate(ctx, nullptr, &len, aad.data(),
+                               static_cast<int>(aad.size())) == 1;
+    }
+    if (ok && ct_len > 0) {
+        ok = EVP_DecryptUpdate(ctx, out.data(), &out_len, ciphertext_tag.data(),
+                               static_cast<int>(ct_len)) == 1;
+    }
+    if (ok) {
+        ok = EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_SET_TAG, 16,
+                                 const_cast<unsigned char*>(tag)) == 1;
+    }
+    if (ok) {
+        int len = 0;
+        // 认证失败在此返回非 1（tag 不匹配）
+        ok = EVP_DecryptFinal_ex(ctx, out.data() + out_len, &len) == 1;
+    }
+    EVP_CIPHER_CTX_free(ctx);
+    if (!ok) {
+        out.clear();
     }
     return out;
 }

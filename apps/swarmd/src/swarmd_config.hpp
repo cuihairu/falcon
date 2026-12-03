@@ -34,6 +34,15 @@ struct SwarmdFileConfig {
     std::size_t rate_announce_per_min = 60;  // per-session 限频；0 = 不限
     std::vector<std::string> blacklist;     // node_id 指纹清单（-32005 拒绝）
 
+    // ---- "relay" 节（DDC-003 转发面；enabled 才装配 /v1/relay 端点）--------
+    bool relay_enabled = false;
+    std::size_t relay_max_sessions = 256;      // 会话并发上限（PENDING+ACTIVE）
+    int relay_idle_timeout_s = 120;            // DATA 空闲回收
+    int relay_offer_ttl_s = 60;                // PENDING 会话过期
+    std::size_t relay_max_frame_bytes = 262144;  // 单帧载荷上限（256 KiB）
+    int relay_send_timeout_s = 10;             // 转发写超时（拥塞拆除阈值）
+    std::size_t relay_rate_frames_per_sec = 0;  // 按会话 DATA 限速；0 = 不限
+
     // ---- "daemon" 节（falcon_daemon_core 的 DaemonManager 消费）------------
     bool run_as_daemon = false;
     std::string pid_file;     // 显式给出即创建（main 装配 create_pid_file）

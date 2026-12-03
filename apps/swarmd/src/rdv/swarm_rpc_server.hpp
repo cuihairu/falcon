@@ -38,6 +38,7 @@
 #include <nlohmann/json.hpp>
 
 #include "swarm_rate_limiter.hpp"
+#include "swarm_relay_endpoint.hpp"
 #include "swarm_rdv_state.hpp"
 
 namespace falcon::swarm {
@@ -54,6 +55,9 @@ struct SwarmRendezvousOptions {
     std::size_t rate_register_per_min = 5;   // 0 = 不限
     std::size_t rate_query_per_min = 120;    // 0 = 不限
     std::size_t rate_announce_per_min = 60;  // 0 = 不限（键 = session）
+    // relay 转发面（DDC-003）：false = 纯信令（/v1/relay 404，状态方法 -32601）
+    bool relay_enabled = false;
+    SwarmRelayConfig relay_config{};
 };
 
 class SwarmRendezvousServer {
@@ -92,6 +96,10 @@ public:
     }
     std::string last_error() const;
 
+    // relay 转发面（relay_enabled 才在位；测试/观测直接读状态）
+    bool relay_enabled() const { return relay_state_ != nullptr; }
+    SwarmRelayState& relay_state() { return *relay_state_; }
+
 private:
     void accept_loop();
     void handle_connection(int client_fd);
@@ -117,6 +125,12 @@ private:
 
     SwarmRendezvousOptions opts_;
     SwarmRendezvousState& state_;
+
+    // relay 转发面（DDC-003；relay_enabled 才装配）。连接表独立于
+    // ws_clients_ 广播集；状态单锁纪律与 state_ 同源，互不嵌锁
+    // （bind_connection 在取 relay 锁前调 is_registered，拿的是 state_ 锁）
+    std::unique_ptr<SwarmRelayState> relay_state_;
+    std::unique_ptr<SwarmRelayEndpoint> relay_endpoint_;
 
     int listen_fd_ = -1;
     std::atomic<std::uint16_t> port_{0};

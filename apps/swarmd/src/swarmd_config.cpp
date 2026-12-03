@@ -113,7 +113,7 @@ ConfigLoadResult apply_config_file(const std::string& path,
     }
 
     // 允许的节与各节键集合（未知键告警不失败——向前兼容）
-    const std::string known_sections[] = {"swarm", "daemon"};
+    const std::string known_sections[] = {"swarm", "daemon", "relay"};
 
     for (auto it = root.begin(); it != root.end(); ++it) {
         bool known = false;
@@ -178,6 +178,46 @@ ConfigLoadResult apply_config_file(const std::string& path,
             return result;
         }
         if (!read_key(swarm, "blacklist", config.blacklist, result.error)) {
+            return result;
+        }
+    }
+
+    if (root.contains("relay")) {
+        const auto& relay = root.at("relay");
+        if (!relay.is_object()) {
+            result.error = "'relay' section must be an object";
+            return result;
+        }
+        warn_unknown_keys(relay,
+                          {"enabled", "max_sessions", "idle_timeout_s",
+                           "offer_ttl_s", "max_frame_bytes",
+                           "send_timeout_s", "rate_frames_per_sec"},
+                          "relay", result.warnings);
+        if (!read_key(relay, "enabled", config.relay_enabled, result.error)) {
+            return result;
+        }
+        if (!read_key(relay, "max_sessions", config.relay_max_sessions,
+                      result.error)) {
+            return result;
+        }
+        if (!read_key(relay, "idle_timeout_s", config.relay_idle_timeout_s,
+                      result.error)) {
+            return result;
+        }
+        if (!read_key(relay, "offer_ttl_s", config.relay_offer_ttl_s,
+                      result.error)) {
+            return result;
+        }
+        if (!read_key(relay, "max_frame_bytes", config.relay_max_frame_bytes,
+                      result.error)) {
+            return result;
+        }
+        if (!read_key(relay, "send_timeout_s", config.relay_send_timeout_s,
+                      result.error)) {
+            return result;
+        }
+        if (!read_key(relay, "rate_frames_per_sec",
+                      config.relay_rate_frames_per_sec, result.error)) {
             return result;
         }
     }

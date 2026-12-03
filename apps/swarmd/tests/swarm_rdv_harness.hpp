@@ -27,7 +27,9 @@
 
 #include "common/swarm_crypto.hpp"
 #include "common/swarm_protocol.hpp"
+#include "common/swarm_relay_proto.hpp"
 #include "rpc/websocket_frame.hpp"
+#include "rdv/swarm_relay_state.hpp"
 #include "rdv/swarm_rpc_server.hpp"
 #include "rdv/swarm_rdv_state.hpp"
 
@@ -296,6 +298,7 @@ public:
     const std::string& node_id() const { return node_id_; }
     const std::string& pubkey_hex() const { return pubkey_hex_; }
     const std::vector<uint8_t>& seed() const { return seed_; }
+    const std::vector<uint8_t>& pubkey_der() const { return pubkey_der_; }
     bool valid() const { return !seed_.empty() && !node_id_.empty(); }
 
     // step1 params（无 challenge_sig）。advertise 非空时附带。
@@ -372,10 +375,11 @@ public:
     SwarmWsClient(const SwarmWsClient&) = delete;
     SwarmWsClient& operator=(const SwarmWsClient&) = delete;
 
-    // GET /jsonrpc 升级握手；upgrade_ok=false 时保留 fd 由用例读原始应答
-    // （负路径断言 401/404 形态）。
+    // GET 升级握手（path 可选：/jsonrpc 默认；relay 面用 /v1/relay）；
+    // upgrade_ok=false 时保留 fd 由用例读原始应答（负路径断言 401/404 形态）。
     bool connect(std::uint16_t port, const std::string& bearer_token = {},
-                 bool* upgrade_ok = nullptr) {
+                 bool* upgrade_ok = nullptr,
+                 const std::string& path = "/jsonrpc") {
         swarm_test_ensure_winsock();
         fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
         if (fd_ < 0) return false;
@@ -394,7 +398,7 @@ public:
         // 定长随机形态的 Sec-WebSocket-Key（16 字节 → base64；测试不追求
         // 随机性，恒定值即可——服务器只回显派生值）
         const char* key = "dGhlIHNhbXBsZSBub25jZQ==";  // RFC 6455 示例 key
-        std::string req = "GET /jsonrpc HTTP/1.1\r\n"
+        std::string req = "GET " + path + " HTTP/1.1\r\n"
                           "Host: 127.0.0.1\r\n"
                           "Upgrade: websocket\r\n"
                           "Connection: Upgrade\r\n"
@@ -551,6 +555,9 @@ struct HarnessConfig {
     std::size_t rate_query_per_min = 0;
     std::size_t rate_announce_per_min = 0;
     std::size_t max_sources_per_node = 0;  // 0 = 状态默认（10000）
+    // relay 转发面（DDC-003）：默认关；relay 用例显式开 + 短超时可观测
+    bool relay_enabled = false;
+    SwarmRelayConfig relay_config{};
 };
 
 class SwarmRendezvousHarness {
@@ -575,6 +582,8 @@ public:
         opts.rate_register_per_min = cfg.rate_register_per_min;
         opts.rate_query_per_min = cfg.rate_query_per_min;
         opts.rate_announce_per_min = cfg.rate_announce_per_min;
+        opts.relay_enabled = cfg.relay_enabled;
+        opts.relay_config = cfg.relay_config;
         server_ = std::make_unique<SwarmRendezvousServer>(opts, *state_);
         started_ = server_->start();
     }

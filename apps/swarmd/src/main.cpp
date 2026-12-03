@@ -51,6 +51,14 @@ void show_help() {
     std::cout << "      --rate-register-per-min <n>  Register rate limit per IP (default: 5, 0 = unlimited)\n";
     std::cout << "      --rate-query-per-min <n>     Query rate limit per IP (default: 120, 0 = unlimited)\n";
     std::cout << "      --rate-announce-per-min <n>  Announce rate limit per session (default: 60, 0 = unlimited)\n\n";
+    std::cout << "Relay (DDC-003 encrypted forwarding, ws://host:port/v1/relay):\n";
+    std::cout << "      --relay                       Enable relay forwarding plane\n";
+    std::cout << "      --relay-max-sessions <n>      Concurrent relay sessions (default: 256)\n";
+    std::cout << "      --relay-idle-timeout-s <s>    Reclaim idle sessions (default: 120)\n";
+    std::cout << "      --relay-offer-ttl-s <s>       Pending session expiry (default: 60)\n";
+    std::cout << "      --relay-max-frame-bytes <n>   Max DATA payload bytes (default: 262144)\n";
+    std::cout << "      --relay-send-timeout-s <s>    Forwarding write timeout (default: 10)\n";
+    std::cout << "      --relay-rate-frames-per-sec <n>  Per-session DATA rate limit (default: 0 = unlimited)\n\n";
     std::cout << "Daemon:\n";
     std::cout << "  -d, --daemon                   Run as background daemon\n";
     std::cout << "      --pid-file <file>          PID file (created only if specified)\n";
@@ -229,6 +237,52 @@ int main(int argc, char* argv[]) {
             }
             continue;
         }
+        if (arg == "--relay") {
+            config.relay_enabled = true;
+            continue;
+        }
+        if (arg == "--relay-max-sessions" && i + 1 < argc) {
+            if (!parse_size("--relay-max-sessions", argv[++i],
+                            config.relay_max_sessions)) {
+                return 1;
+            }
+            continue;
+        }
+        if (arg == "--relay-idle-timeout-s" && i + 1 < argc) {
+            if (!parse_positive_int("--relay-idle-timeout-s", argv[++i],
+                                    config.relay_idle_timeout_s)) {
+                return 1;
+            }
+            continue;
+        }
+        if (arg == "--relay-offer-ttl-s" && i + 1 < argc) {
+            if (!parse_positive_int("--relay-offer-ttl-s", argv[++i],
+                                    config.relay_offer_ttl_s)) {
+                return 1;
+            }
+            continue;
+        }
+        if (arg == "--relay-max-frame-bytes" && i + 1 < argc) {
+            if (!parse_size("--relay-max-frame-bytes", argv[++i],
+                            config.relay_max_frame_bytes)) {
+                return 1;
+            }
+            continue;
+        }
+        if (arg == "--relay-send-timeout-s" && i + 1 < argc) {
+            if (!parse_positive_int("--relay-send-timeout-s", argv[++i],
+                                    config.relay_send_timeout_s)) {
+                return 1;
+            }
+            continue;
+        }
+        if (arg == "--relay-rate-frames-per-sec" && i + 1 < argc) {
+            if (!parse_size("--relay-rate-frames-per-sec", argv[++i],
+                            config.relay_rate_frames_per_sec)) {
+                return 1;
+            }
+            continue;
+        }
         if (arg == "-d" || arg == "--daemon") {
             run_as_daemon = true;
             continue;
@@ -303,6 +357,23 @@ int main(int argc, char* argv[]) {
     service_options.rate_register_per_min = config.rate_register_per_min;
     service_options.rate_query_per_min = config.rate_query_per_min;
     service_options.rate_announce_per_min = config.rate_announce_per_min;
+
+    // relay 转发面（DDC-003）：enabled 才装配 /v1/relay 端点
+    if (config.relay_enabled) {
+        service_options.relay_enabled = true;
+        service_options.relay_config.max_sessions = config.relay_max_sessions;
+        service_options.relay_config.idle_timeout =
+            std::chrono::seconds(config.relay_idle_timeout_s);
+        service_options.relay_config.offer_ttl =
+            std::chrono::seconds(config.relay_offer_ttl_s);
+        service_options.relay_config.max_frame_bytes =
+            config.relay_max_frame_bytes;
+        service_options.relay_config.send_timeout =
+            std::chrono::seconds(config.relay_send_timeout_s);
+        service_options.relay_config.rate_frames_per_sec =
+            config.relay_rate_frames_per_sec;
+        std::cout << "relay forwarding plane enabled (/v1/relay)\n";
+    }
 
     falcon::swarm::SwarmRendezvousServer service(service_options, state);
     if (!service.start()) {

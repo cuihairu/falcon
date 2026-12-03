@@ -45,6 +45,8 @@ add_library(falcon_swarm_common STATIC
     src/common/swarm_crypto.hpp
     src/common/swarm_protocol.cpp
     src/common/swarm_protocol.hpp
+    src/common/swarm_relay_proto.cpp
+    src/common/swarm_relay_proto.hpp
 )
 
 target_link_libraries(falcon_swarm_common
@@ -72,6 +74,10 @@ target_compile_features(falcon_swarm_common PRIVATE cxx_std_17)
 add_library(falcon_swarm_rdv STATIC
     src/rdv/swarm_rate_limiter.cpp
     src/rdv/swarm_rate_limiter.hpp
+    src/rdv/swarm_relay_endpoint.cpp
+    src/rdv/swarm_relay_endpoint.hpp
+    src/rdv/swarm_relay_state.cpp
+    src/rdv/swarm_relay_state.hpp
     src/rdv/swarm_rpc_handlers.cpp
     src/rdv/swarm_rpc_handlers.hpp
     src/rdv/swarm_rpc_server.cpp
@@ -116,6 +122,10 @@ if(TARGET CURL::libcurl)
         src/client/swarm_key_store.hpp
         src/client/swarm_ws_subscriber.cpp
         src/client/swarm_ws_subscriber.hpp
+        src/client/swarm_relay_client.cpp
+        src/client/swarm_relay_client.hpp
+        src/client/swarm_device_channel.cpp
+        src/client/swarm_device_channel.hpp
     )
 
     target_link_libraries(falcon_swarm_client

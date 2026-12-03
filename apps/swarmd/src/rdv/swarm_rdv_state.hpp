@@ -193,6 +193,8 @@ public:
     // ---- 观测（健康面/测试）-----------------------------------------------
     std::size_t peer_count();
     bool has_session(const std::string& session);
+    // 节点（按指纹）当前是否持活跃 rdv 会话（relay IDENT 绑定的注册态门）
+    bool is_registered(const std::string& node_id);
 
 private:
     // 锁内助手（调用方持锁）

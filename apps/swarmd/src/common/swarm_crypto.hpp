@@ -58,6 +58,42 @@ public:
 
     // 密码学随机字节（challenge/session/nonce 生成）；失败返回空
     static std::vector<uint8_t> random_bytes(std::size_t n);
+
+    // ---- Relay 数据面（DDC-003，docs/design/swarm-relay-forwarding.md §3）----
+    // 端到端密钥协商走签名临时 ECDH，会话密钥不出端点。
+
+    struct X25519KeyPair {
+        std::vector<uint8_t> private_key;  // 原始 32 字节
+        std::vector<uint8_t> public_key;   // 原始 32 字节
+    };
+
+    // 生成 X25519 密钥对（原始字节形态）；失败返回空 private_key
+    static X25519KeyPair generate_x25519_keypair();
+
+    // X25519 ECDH：shared = X25519(priv, peer_pub)，恒 32 字节；
+    // 任一输入非 32 字节或推导失败（含对端公钥被拒）返回空
+    static std::vector<uint8_t> x25519_derive(
+        const std::vector<uint8_t>& private_key,
+        const std::vector<uint8_t>& peer_public_key);
+
+    // HKDF-SHA256（RFC 5869 extract+expand 一体）；out_len 为 0 或失败返回空
+    static std::vector<uint8_t> hkdf_sha256(const std::vector<uint8_t>& ikm,
+                                            const std::vector<uint8_t>& salt,
+                                            const std::vector<uint8_t>& info,
+                                            std::size_t out_len);
+
+    // AES-256-GCM 封装：返回 ct||tag(16)。key 恒 32B、nonce 恒 12B，
+    // 形状不符或加密失败返回空
+    static std::vector<uint8_t> aes256gcm_seal(
+        const std::vector<uint8_t>& key, const std::vector<uint8_t>& nonce,
+        const std::vector<uint8_t>& plaintext,
+        const std::vector<uint8_t>& aad = {});
+
+    // AES-256-GCM 开封（入参含尾部 16B tag）；认证失败/形状不符返回空
+    static std::vector<uint8_t> aes256gcm_open(
+        const std::vector<uint8_t>& key, const std::vector<uint8_t>& nonce,
+        const std::vector<uint8_t>& ciphertext_tag,
+        const std::vector<uint8_t>& aad = {});
 };
 
 }  // namespace falcon::swarm
