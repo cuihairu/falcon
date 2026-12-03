@@ -422,10 +422,13 @@ void BitTorrentHandler::download(DownloadTask::Ptr task, IEventListener* listene
             std::uint64_t tracker_count = 0;
             std::uint64_t pex_count = 0;
             for (const auto& pi : peers_info) {
-                const auto flags = pi.flags;
-                if (flags & libtorrent::peer_info::dht) ++dht_count;
-                if (flags & libtorrent::peer_info::tracker) ++tracker_count;
-                if (flags & libtorrent::peer_info::pex) ++pex_count;
+                // source=来源旗标（dht/tracker/pex/…，peer_source_flags_t）；
+                // pi.flags 是连接状态旗标（interesting/choked/…，另一类型，
+                // CI libtorrent 2.x 强类型下跨类型 & 不成立）
+                const auto source = pi.source;
+                if (source & libtorrent::peer_info::dht) ++dht_count;
+                if (source & libtorrent::peer_info::tracker) ++tracker_count;
+                if (source & libtorrent::peer_info::pex) ++pex_count;
             }
             peers.dht = dht_count;
             peers.tracker = tracker_count;
