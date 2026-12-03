@@ -55,7 +55,7 @@ in [docs/design/ui-next/README.zh.md](docs/design/ui-next/README.zh.md).
   |------|-----------|------|
   | **1 · Core transfer** (default on) | HTTP/HTTPS, FTP/FTPS, SFTP, WebDAV | File transfer: resume, segmented downloading, speed limits, proxies |
   | **2 · P2P & multi-source** (default on) | BitTorrent/Magnet, Metalink | Piece-level P2P (libtorrent), mirror lists with whole-file hash verification; multi-source segmented transfers (P2SP) are not enabled today |
-  | **3 · Link compatibility** (Thunder default on; others opt-in) | Thunder (`thunder://`), QQDL, FlashGet, ED2K, HLS/DASH | Thunder: wrapped links decoded and delegated to the shared entry, download acceptance-verified on CLI, daemon, and desktop. QQDL/FlashGet/ED2K/HLS: parsers shipped, download paths pending acceptance |
+  | **3 · Link compatibility** (Thunder, QQDL, FlashGet default on) | Thunder (`thunder://`), QQDL, FlashGet, ED2K, HLS/DASH | Thunder/QQDL/FlashGet: wrapped links decoded and delegated to the shared entry (Thunder download acceptance-verified on CLI, daemon, and desktop; QQDL/FlashGet verified through the shared entry against a local source). ED2K/HLS: parsers shipped, download paths pending acceptance |
   | **Resource access** (default on) | S3, OSS, COS, Kodo, Upyun | Object storage with SigV4, remote browsing, resource search |
 - **Metalink**: RFC 5854 `.meta4` / Metalink3 `.metalink` mirror lists with whole-file
   hash verification before publish; multi-source segmented downloading is not enabled today
@@ -286,8 +286,8 @@ Run `falcon-cli --help` for the full parameter list.
 | WebDAV | Enabled | `dav://` / `davs://` over libcurl with Basic/Digest auth and resume |
 | BitTorrent | Enabled | libtorrent data plane (falls back to the built-in pure-C++ mode when absent) |
 | Thunder | Enabled by default | Classic `thunder://` links (Base64 `AA..ZZ`): parsed and delegated to the shared download entry; download acceptance-verified on CLI, daemon, and desktop (signed-URL params pass through byte-exact). Real-world client-fingerprint suffixes are still rejected by the strict Base64 decode |
-| QQDL | Optional plugin | Link parsing implemented in repo, disabled by default; download path pending acceptance |
-| FlashGet | Optional plugin | Link parsing implemented in repo, disabled by default; download path pending acceptance |
+| QQDL | Enabled by default | Wrapped links wired into the shared entry: GID-form links with an explicit original-site URL download locally; GID-only links report the discontinued resolver service explicitly. Verified through the shared entry against a local source |
+| FlashGet | Enabled by default | `flashget://` / `fg://` wired into the shared entry: paired `[FLASHGET]` markers stripped, query params preserved byte-exact. Verified through the shared entry against a local source |
 | ED2K | Optional plugin | Link parsing implemented in repo, disabled by default; **not** marked as download-capable until the eMule link acceptance passes |
 | HLS/DASH | Optional plugin | Implemented in repo but disabled by default in top-level CMake |
 
@@ -422,10 +422,11 @@ cmake -B build -S . \
 ```
 
 HTTP, FTP, BitTorrent, SFTP, WebDAV, Metalink, cloud storage, resource
-browsing/search, the config manager, and the Thunder plugin are ON by default
-(Thunder: classic `thunder://` parsing is wired into the shared entry and its
-download passed acceptance on CLI/daemon/desktop); the remaining
-private-protocol plugins (QQDL/FlashGet/ED2K/HLS) are OFF by default — their
+browsing/search, the config manager, and the wrapped-link plugins (Thunder,
+QQDL, FlashGet) are ON by default — wrapped links decode and delegate to the
+shared entry (Thunder download passed acceptance on CLI/daemon/desktop;
+QQDL/FlashGet are verified through the shared entry against a local source);
+the remaining private-protocol plugins (ED2K/HLS) are OFF by default — their
 link parsers are in the repo, but download paths are pending acceptance.
 
 ## Contributing
@@ -462,7 +463,8 @@ This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENS
 - [x] P2SP phase 1+2: falcon-swarmd rendezvous service, daemon announce/retract with TTL renewal, RPC falcon.swarm.status/setShare, CLI --swarm-server, inbound /by-sha256 data service, swarm source discovery/announce (NAT-filtered, hash-verified; multi-source mirror pulling not enabled today)
 - [x] Desktop application (Qt6, Fluent design, light/dark themes, cloud drive browsing)
 - [x] Thunder classic links: parsing + delegated download verified through the shared entry on CLI/daemon/desktop
-- [ ] Private protocol downloads (QQDL, FlashGet, ED2K): link parsers shipped, download paths pending acceptance
+- [x] Wrapped-link downloads (QQDL, FlashGet): verified through the shared entry against a local source
+- [ ] ED2K downloads: link parser shipped, download path pending acceptance
 - [x] SFTP, WebDAV protocols (libssh2 / libcurl data planes)
 - [x] Cloud storage browsing (S3, Alibaba Cloud OSS, Tencent COS, Qiniu Kodo, Upyun)
 - [x] Resource search, encrypted configuration management

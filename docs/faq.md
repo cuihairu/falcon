@@ -86,8 +86,8 @@ A: Falcon supports:
 - BitTorrent (Magnet, .torrent)
 - Thunder (classic `thunder://`) — download acceptance-verified on CLI/daemon/desktop, enabled by default
 - ED2K — link parsing shipped; download not marked as supported until the eMule link acceptance passes
-- QQ Whirlwind (qqlink://) — link parsing shipped; download path pending acceptance
-- FlashGet (flashget://) — link parsing shipped; download path pending acceptance
+- QQ Whirlwind (qqlink://) — enabled by default; wrapped links download through the shared entry (GID-only links report the discontinued resolver service)
+- FlashGet (flashget://) — enabled by default; `flashget://` / `fg://` download through the shared entry with query params preserved byte-exact
 - HLS/DASH — plugin shipped, pending acceptance
 
 See [Protocol Support](/protocols/) for details.

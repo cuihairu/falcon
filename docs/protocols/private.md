@@ -1,18 +1,18 @@
 # Private Protocols
 
-The Falcon codebase contains implementations of five optional protocol plugins: Thunder, QQ Xuanfeng, FlashGet, ED2K, and HLS/DASH. Thunder is enabled by default — its classic `thunder://` path is wired into the shared download entry and passed download acceptance on the CLI, daemon, and desktop entries. The other four are disabled by default in the top-level CMake build.
+The Falcon codebase contains implementations of five private-protocol plugins: Thunder, QQ Xuanfeng, FlashGet, ED2K, and HLS/DASH. The wrapped-link plugins Thunder, QQ Xuanfeng, and FlashGet are enabled by default — their links decode and delegate to the shared download entry (Thunder passed download acceptance on the CLI, daemon, and desktop entries; QQ Xuanfeng and FlashGet are verified through the shared entry against a local source). ED2K and HLS/DASH are disabled by default in the top-level CMake build.
 
 ## Support matrix
 
 | Protocol | Common schemes | Default build | Download status |
 |------|------|------|------|
 | Thunder | `thunder://`, `thunderxl://` | On | `thunder://` classic links (Base64 `AA..ZZ`): acceptance-verified on CLI/daemon/desktop, signed-URL params pass through byte-exact; `thunderxl://` complex private payloads are rejected with a clear error |
-| QQ Xuanfeng | `qqlink://`, `qqdl://` | Off | Link parsing shipped; download path pending acceptance |
-| FlashGet | `flashget://`, `fg://` | Off | Link parsing shipped; download path pending acceptance |
+| QQ Xuanfeng | `qqlink://`, `qqdl://` | On | Wrapped links wired into the shared entry: GID-form links with an explicit original-site URL download locally; GID-only links report the discontinued offline resolver service |
+| FlashGet | `flashget://`, `fg://` | On | Paired `[FLASHGET]` markers stripped, query params preserved byte-exact; verified through the shared entry against a local source |
 | ED2K | `ed2k://` | Off | Link parsing shipped; **not marked as download-capable until the eMule link acceptance passes** |
 | HLS/DASH | `.m3u8` / `.mpd` playlist links | Off | Implemented, pending acceptance |
 
-To enable them in the current build, turn on the corresponding switches explicitly at configure time:
+To enable the remaining optional plugins in the current build, turn on the corresponding switches explicitly at configure time:
 
 ```bash
 cmake -B build -S . \

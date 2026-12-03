@@ -13,7 +13,8 @@ Falcon organizes transfer capabilities in layers around one engine: core transfe
 | **2 · P2P and multi-source** | BitTorrent/Magnet | On (requires libtorrent) | Piece-level P2P, seeding, DHT, NAT port mapping |
 | **2 · P2P and multi-source** | Metalink | On | RFC 5854 `.meta4` / Metalink3 `.metalink`, multi-mirror P2SP segmentation with pre-publish hash verification |
 | **3 · Link compatibility** | Thunder (`thunder://`) | On | Wrapped links decode and delegate to the shared entry; download acceptance-verified on CLI/daemon/desktop |
-| **3 · Compatibility plugins** | QQDL / FlashGet / ED2K / HLS-DASH | Optional | Off by default; parsers shipped, download paths pending acceptance; enable through `FALCON_ENABLE_*` as needed |
+| **3 · Link compatibility** | QQDL / FlashGet | On | Wrapped links decode and delegate to the shared entry; verified through the shared entry against a local source (QQDL: GID-only links report the discontinued resolver service) |
+| **3 · Compatibility plugins** | ED2K / HLS-DASH | Optional | Off by default; parsers shipped, download paths pending acceptance; enable through `FALCON_ENABLE_*` as needed |
 | **Resource access** | S3 / OSS / COS / Kodo / Upyun | On | Object storage (SigV4), MinIO / RustFS private gateways, remote browsing, and resource search |
 
 ## Basic protocols
@@ -78,15 +79,17 @@ Private-protocol implementations in the codebase:
 
 Tencent's download protocol:
 
-- Standard `qqlink://` links
-- Links with a GID
+- Standard `qqlink://` links (Base64-wrapped original-site URLs)
+- GID-form links with an explicit original-site URL (GID-only links report the discontinued offline resolver service)
+- Download verified through the shared entry against a local source
 
 ### FlashGet
 
 The legacy downloader protocol:
 
-- Full `flashget://` format
+- Full `flashget://` format (Base64 with paired `[FLASHGET]` markers)
 - Short `fg://` format
+- Query params preserved byte-exact; download verified through the shared entry against a local source
 
 ## Streaming protocols
 
@@ -103,7 +106,7 @@ The codebase retains HLS/DASH-related implementations:
 
 ## Enabling protocols at build time
 
-Control compiled protocols with CMake options (the first six and Thunder default to ON; QQDL, FlashGet, ED2K, and HLS default to OFF):
+Control compiled protocols with CMake options (the first six and the wrapped-link plugins Thunder, QQDL, and FlashGet default to ON; ED2K and HLS default to OFF):
 
 ```bash
 cmake -B build \
