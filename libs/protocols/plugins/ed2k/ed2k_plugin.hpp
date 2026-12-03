@@ -26,6 +26,61 @@ class ProtocolRegistry;
 
 namespace protocols {
 
+//==============================================================================
+// ED2K 文件链接官方格式解析（字段语义对齐 aMule ED2KLink.cpp / eMule
+// CED2KFileLink；见 Wikipedia「ed2k URI scheme」与两实现源码）
+//==============================================================================
+
+/**
+ * @brief 单个显式 peer 源
+ *
+ * 来自 |sources,addr:port[:cryptoptions[:sourcehash]],...|/（eMule/aMule
+ * 正式形态，逗号分隔多项）或 |s=addr:port|（单源扩展形态）。
+ */
+struct ED2KLinkSource {
+    std::string address;        ///< 主机名或 IPv4 点分地址（非空）
+    uint16_t port = 0;          ///< 1..65535
+    std::string crypt_options;  ///< 可选第三段，原样保留（aMule 语义：数字，
+                                ///< 0x80 位 = 该源已具备协议混淆能力）
+    std::string source_hash;    ///< cryptoptions 含 0x80 位时必须非空
+};
+
+/**
+ * @brief ed2k://|file| 链接解析结果
+ */
+struct ED2KFileLink {
+    std::string filename;                 ///< 文件名（percent-decode 后）
+    uint64_t file_size = 0;               ///< 字节数，必须 > 0
+    std::array<uint8_t, 16> hash{};       ///< eD2K 文件 MD4（32 位十六进制）
+    std::vector<ED2KLinkSource> sources;  ///< 显式 peer 源
+    std::vector<std::string> web_sources; ///< 网页源（|s=http(s)://…| 扩展形态，
+                                          ///< 原样 URL）
+    std::vector<std::array<uint8_t, 16>> block_hashes; ///< 分块哈希
+                                           ///<（|p=hex:hex:…|，每段 32 位
+                                           ///< 十六进制 MD4 解码为 16 字节，
+                                           ///< 每 9500KiB 块一个；首段按
+                                           ///< aMule 惯例为文件哈希本身）
+    std::string aich_master_hash;          ///< AICH 主哈希（|h=BASE32|，20 字节
+                                           ///< → 32 字符 base32）
+};
+
+/**
+ * @brief 解析 ed2k 文件链接
+ *
+ * 接受官方竖线起步形态 ed2k://|file|name|size|hash|/（eMule/aMule 唯一
+ * 接受的形态），并兼容本项目历史上的无竖线形态 ed2k://file|name|size|
+ * hash|/。可选字段按官方语义分类：sources,（显式 peer）、s=（单源：peer
+ * 或 http(s) 网页源）、p=（分块哈希）、h=（AICH 主哈希）；末段必须为
+ * `/`；未知字段、空段、非法端口、非法哈希一律抛 InvalidURLException，
+ * 消息含具体原因。
+ *
+ * @param url ed2k:// 链接原文
+ * @return 解析结果
+ * @throws InvalidURLException 格式非法
+ * @throws UnsupportedProtocolException 非文件类链接（server/serverlist）
+ */
+ED2KFileLink parse_ed2k_file_link(const std::string& url);
+
 /**
  * @class ED2KHandler
  * @brief ED2K (eDonkey2000) 协议处理器
@@ -84,9 +139,10 @@ private:
         std::string filename;     // 文件名
         uint64_t filesize = 0;    // 文件大小（字节）
         std::array<uint8_t, 16> hash{};  // MD4哈希
-        std::vector<std::string> sources;  // 源地址列表
-        std::string aich;         // AICH哈希（可选）
-        uint32_t priority = 0;    // 优先级（可选）
+        std::vector<std::string> sources;  // 显式 peer 源（addr:port）
+        std::vector<std::string> web_sources;  // 网页源 URL（s=http(s)://…）
+        std::vector<std::string> block_hashes;  // 分块哈希（p= 各段十六进制）
+        std::string aich;         // AICH 主哈希（h=，32 字符 base32）
     };
 
     /**
@@ -110,9 +166,9 @@ private:
     ED2KFileInfo parseED2KUrl(const std::string& ed2kUrl);
 
     /**
-     * @brief 解析文件链接
+     * @brief 解析文件链接（官方格式解析结果 → 处理器内部信息）
      */
-    ED2KFileInfo parseFileLink(const std::vector<std::string>& params);
+    ED2KFileInfo parseFileLink(const ED2KFileLink& link);
 
     /**
      * @brief 解析服务器链接
@@ -128,21 +184,6 @@ private:
      * @brief URL解码
      */
     std::string urlDecode(const std::string& encoded);
-
-    /**
-     * @brief 解析MD4哈希
-     */
-    std::array<uint8_t, 16> parseMD4Hash(const std::string& hashStr);
-
-    /**
-     * @brief 解析源地址
-     */
-    std::vector<std::string> parseSources(const std::string& sourcesStr);
-
-    /**
-     * @brief URL编码
-     */
-    std::string urlEncode(const std::string& str);
 
     /**
      * @brief 哈希转字符串

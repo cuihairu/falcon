@@ -9,15 +9,280 @@
 #include <falcon/logger.hpp>
 #include <falcon/exceptions.hpp>
 #include <falcon/protocol_registry.hpp>
-#include <regex>
 #include <sstream>
 #include <iomanip>
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <chrono>
 
 namespace falcon {
 namespace protocols {
+
+//==============================================================================
+// ed2k 文件链接官方格式解析（字段语义对齐 aMule ED2KLink.cpp / eMule
+// CED2KFileLink）
+//==============================================================================
+
+namespace {
+
+/// 按单字符分隔切分，保留空段（空段本身是格式错误，由调用方拒绝）
+std::vector<std::string> ed2k_split(const std::string& s, char delim) {
+    std::vector<std::string> out;
+    size_t start = 0;
+    while (true) {
+        const size_t pos = s.find(delim, start);
+        if (pos == std::string::npos) {
+            out.push_back(s.substr(start));
+            break;
+        }
+        out.push_back(s.substr(start, pos - start));
+        start = pos + 1;
+    }
+    return out;
+}
+
+bool ed2k_is_digits(const std::string& s) {
+    return !s.empty() && std::all_of(s.begin(), s.end(), [](unsigned char c) {
+               return std::isdigit(c) != 0;
+           });
+}
+
+bool ed2k_is_hex32(const std::string& s) {
+    return s.size() == 32 && std::all_of(s.begin(), s.end(), [](unsigned char c) {
+               return std::isxdigit(c) != 0;
+           });
+}
+
+/// percent-decode（%XX；非法转义原样保留；'+' 不转空格——文件名中 '+' 是合法字符）
+std::string ed2k_url_decode(const std::string& encoded) {
+    std::string decoded;
+    decoded.reserve(encoded.size());
+    for (size_t i = 0; i < encoded.size(); ++i) {
+        if (encoded[i] == '%' && i + 2 < encoded.size() &&
+            std::isxdigit(static_cast<unsigned char>(encoded[i + 1])) &&
+            std::isxdigit(static_cast<unsigned char>(encoded[i + 2]))) {
+            decoded += static_cast<char>(
+                std::stoul(encoded.substr(i + 1, 2), nullptr, 16));
+            i += 2;
+        } else {
+            decoded += encoded[i];
+        }
+    }
+    return decoded;
+}
+
+/// 32 位十六进制 → 16 字节 MD4
+std::array<uint8_t, 16> ed2k_md4_from_hex(const std::string& hex,
+                                          const char* what = "hash") {
+    if (!ed2k_is_hex32(hex)) {
+        throw InvalidURLException(std::string("Invalid ED2K ") + what +
+                                  " (expected 32 hex digits): " + hex);
+    }
+    std::array<uint8_t, 16> hash{};
+    for (size_t i = 0; i < 16; ++i) {
+        hash[i] = static_cast<uint8_t>(
+            std::stoul(hex.substr(i * 2, 2), nullptr, 16));
+    }
+    return hash;
+}
+
+uint16_t ed2k_parse_port(const std::string& portStr, const char* what) {
+    unsigned long port = 0;
+    if (!ed2k_is_digits(portStr)) {
+        throw InvalidURLException(std::string("Invalid ED2K ") + what +
+                                  " port: " + portStr);
+    }
+    try {
+        port = std::stoul(portStr);
+    } catch (const std::exception&) {
+        throw InvalidURLException(std::string("Invalid ED2K ") + what +
+                                  " port: " + portStr);
+    }
+    if (port < 1 || port > 65535) {
+        throw InvalidURLException(std::string("Invalid ED2K ") + what +
+                                  " port: " + portStr);
+    }
+    return static_cast<uint16_t>(port);
+}
+
+/// 单个 peer 源：addr:port[:cryptoptions[:sourcehash]]
+/// cryptoptions 为数字；0x80 位 = 源支持协议混淆，此时必须携带 sourcehash
+ED2KLinkSource ed2k_parse_peer_source(const std::string& entry) {
+    const std::vector<std::string> parts = ed2k_split(entry, ':');
+    if (parts.size() < 2 || parts.size() > 4) {
+        throw InvalidURLException("Invalid ED2K source entry (expected "
+                                  "addr:port[:crypt[:hash]]): " +
+                                  entry);
+    }
+    if (parts[0].empty()) {
+        throw InvalidURLException("ED2K source entry has empty address: " +
+                                  entry);
+    }
+
+    ED2KLinkSource source;
+    source.address = parts[0];
+    source.port = ed2k_parse_port(parts[1], "source");
+
+    if (parts.size() >= 3) {
+        source.crypt_options = parts[2];
+        if (!ed2k_is_digits(source.crypt_options)) {
+            throw InvalidURLException("Invalid ED2K source crypt options: " +
+                                      entry);
+        }
+        if (parts.size() == 4) {
+            source.source_hash = parts[3];
+        }
+        const bool obfuscated =
+            (std::stoul(source.crypt_options) & 0x80) != 0;
+        if (obfuscated && source.source_hash.empty()) {
+            throw InvalidURLException("ED2K obfuscated source entry requires "
+                                      "a source hash: " +
+                                      entry);
+        }
+    }
+    return source;
+}
+
+/// AICH 主哈希：20 字节 → 32 字符 base32（RFC 4648 字母表，大小写不敏感；
+/// 规范化为大写返回）
+std::string ed2k_parse_aich_hash(const std::string& value) {
+    static const std::string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    if (value.size() != 32) {
+        throw InvalidURLException("Invalid ED2K AICH master hash (expected 32 "
+                                  "base32 chars): " +
+                                  value);
+    }
+    std::string normalized;
+    normalized.reserve(value.size());
+    for (char c : value) {
+        const char upper =
+            static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        if (alphabet.find(upper) == std::string::npos) {
+            throw InvalidURLException("Invalid ED2K AICH master hash "
+                                      "(non-base32 char): " +
+                                      value);
+        }
+        normalized += upper;
+    }
+    return normalized;
+}
+
+} // namespace
+
+ED2KFileLink parse_ed2k_file_link(const std::string& url) {
+    // 形态：官方 ed2k://|file|...|/ 与本项目历史无竖线形态 ed2k://file|...|/
+    const bool official = url.rfind("ed2k://|", 0) == 0;
+    const bool legacy = !official && url.rfind("ed2k://", 0) == 0;
+    if (!official && !legacy) {
+        throw InvalidURLException("Invalid ED2K URL format");
+    }
+
+    const std::vector<std::string> tokens = ed2k_split(url, '|');
+    // 官方形态 tokens[0]=="ed2k://"，tokens[1]==类型；历史形态 tokens[0]=="ed2k://<类型>"
+    size_t first = 2;
+    std::string type;
+    if (official) {
+        if (tokens.size() < 2) {
+            throw InvalidURLException("Invalid ED2K URL: missing link type");
+        }
+        type = tokens[1];
+    } else {
+        first = 1;
+        type = tokens[0].substr(7);
+    }
+
+    if (type.empty() ||
+        !std::all_of(type.begin(), type.end(), [](unsigned char c) {
+            return std::isalnum(c) != 0;
+        })) {
+        throw InvalidURLException("Invalid ED2K URL format");
+    }
+    if (type == "server" || type == "serverlist") {
+        throw UnsupportedProtocolException("ED2K " + type +
+                                           " links not supported in this context");
+    }
+    if (type != "file") {
+        throw InvalidURLException("Unsupported ED2K link type: " + type);
+    }
+
+    // 文件链接必备字段：name|size|hash|/（末段必须为 "/"）
+    if (tokens.size() < first + 4) {
+        throw InvalidURLException("Insufficient ED2K file link parameters");
+    }
+    if (tokens.back() != "/") {
+        throw InvalidURLException("ED2K file link must end with '/'");
+    }
+
+    ED2KFileLink link;
+    if (tokens[first].empty()) {
+        throw InvalidURLException("ED2K file link has empty file name");
+    }
+    link.filename = ed2k_url_decode(tokens[first]);
+
+    const std::string& sizeToken = tokens[first + 1];
+    if (!ed2k_is_digits(sizeToken)) {
+        throw InvalidURLException("Invalid ED2K file size: " + sizeToken);
+    }
+    try {
+        link.file_size = std::stoull(sizeToken);
+    } catch (const std::exception&) {
+        throw InvalidURLException("ED2K file size out of range: " + sizeToken);
+    }
+    if (link.file_size == 0) {
+        throw InvalidURLException("ED2K file size must be positive");
+    }
+
+    link.hash = ed2k_md4_from_hex(tokens[first + 2]);
+
+    // 可选字段段（官方扩展字段跟在首个 "/" 之后，逐段以竖线分隔）
+    for (size_t i = first + 3; i + 1 < tokens.size(); ++i) {
+        const std::string& field = tokens[i];
+        if (field == "/") {
+            continue; // 段间分隔
+        }
+        if (field.empty()) {
+            throw InvalidURLException("ED2K file link has empty field");
+        }
+        if (field.rfind("sources,", 0) == 0) {
+            for (const std::string& entry : ed2k_split(field.substr(8), ',')) {
+                if (entry.empty()) {
+                    throw InvalidURLException(
+                        "ED2K file link has empty source entry");
+                }
+                link.sources.push_back(ed2k_parse_peer_source(entry));
+            }
+        } else if (field.rfind("p=", 0) == 0) {
+            for (const std::string& segment : ed2k_split(field.substr(2), ':')) {
+                link.block_hashes.push_back(
+                    ed2k_md4_from_hex(segment, "block hash"));
+            }
+        } else if (field.rfind("h=", 0) == 0) {
+            if (!link.aich_master_hash.empty()) {
+                throw InvalidURLException(
+                    "ED2K file link has duplicate AICH field");
+            }
+            link.aich_master_hash = ed2k_parse_aich_hash(field.substr(2));
+        } else if (field.rfind("s=", 0) == 0) {
+            const std::string value = field.substr(2);
+            if (value.empty()) {
+                throw InvalidURLException(
+                    "ED2K file link has empty source field");
+            }
+            if (value.rfind("http://", 0) == 0 ||
+                value.rfind("https://", 0) == 0) {
+                link.web_sources.push_back(value);
+            } else {
+                link.sources.push_back(ed2k_parse_peer_source(value));
+            }
+        } else {
+            throw InvalidURLException("Unknown ED2K link field: " +
+                                      field.substr(0, 32));
+        }
+    }
+
+    return link;
+}
 
 //==============================================================================
 // ED2KHandler 实现
@@ -145,75 +410,27 @@ void ED2KHandler::cancel(DownloadTask::Ptr task) {
 //==============================================================================
 
 ED2KHandler::ED2KFileInfo ED2KHandler::parseED2KUrl(const std::string& ed2kUrl) {
-    std::regex ed2kRegex(R"(^ed2k://(\w+)\|(.+))");
-    std::smatch match;
-
-    if (!std::regex_match(ed2kUrl, match, ed2kRegex)) {
-        throw InvalidURLException("Invalid ED2K URL format");
-    }
-
-    std::string type = match[1].str();
-    std::string paramsStr = match[2].str();
-
-    // 分割参数
-    std::vector<std::string> params;
-    std::istringstream iss(paramsStr);
-    std::string param;
-    while (std::getline(iss, param, '|')) {
-        params.push_back(param);
-    }
-
-    if (type == "file") {
-        return parseFileLink(params);
-    } else if (type == "server") {
-        throw UnsupportedProtocolException("ED2K server links not supported in this context");
-    } else {
-        throw InvalidURLException("Unsupported ED2K link type: " + type);
-    }
+    // 类型分发与字段校验集中在 parse_ed2k_file_link：
+    // file → 正常解析；server/serverlist → UnsupportedProtocolException；
+    // 其余类型 / 格式错误 → InvalidURLException（消息含具体原因）
+    return parseFileLink(parse_ed2k_file_link(ed2kUrl));
 }
 
-ED2KHandler::ED2KFileInfo ED2KHandler::parseFileLink(const std::vector<std::string>& params) {
-    if (params.size() < 4) {
-        throw InvalidURLException("Insufficient ED2K file link parameters");
-    }
-
+ED2KHandler::ED2KFileInfo ED2KHandler::parseFileLink(const ED2KFileLink& link) {
     ED2KFileInfo info;
-
-    // 解析文件名
-    info.filename = urlDecode(params[0]);
-
-    // 解析文件大小
-    try {
-        info.filesize = std::stoull(params[1]);
-    } catch (const std::exception& e) {
-        throw InvalidURLException("Invalid file size in ED2K link");
+    info.filename = link.filename;
+    info.filesize = link.file_size;
+    info.hash = link.hash;
+    info.sources.reserve(link.sources.size());
+    for (const ED2KLinkSource& source : link.sources) {
+        info.sources.push_back(source.address + ":" + std::to_string(source.port));
     }
-
-    // 解析MD4哈希
-    info.hash = parseMD4Hash(params[2]);
-
-    // 解析其他可选参数
-    for (size_t i = 3; i < params.size(); ++i) {
-        const std::string& param = params[i];
-
-        if (param.find("s=") == 0) {
-            // 源地址
-            std::string sources = param.substr(2);
-            info.sources = parseSources(sources);
-        } else if (param.find("h=") == 0) {
-            // AICH哈希
-            info.aich = param.substr(2);
-        } else if (param.find("p=") == 0) {
-            // 优先级
-            try {
-                info.priority =
-                    static_cast<uint32_t>(std::stoul(param.substr(2)));
-            } catch (...) {
-                info.priority = 0;  // 默认优先级
-            }
-        }
+    info.web_sources = link.web_sources;
+    info.block_hashes.reserve(link.block_hashes.size());
+    for (const auto& blockHash : link.block_hashes) {
+        info.block_hashes.push_back(hashToString(blockHash));
     }
-
+    info.aich = link.aich_master_hash;
     return info;
 }
 
@@ -265,65 +482,6 @@ std::string ED2KHandler::urlDecode(const std::string& encoded) {
         }
     }
     return decoded;
-}
-
-std::array<uint8_t, 16> ED2KHandler::parseMD4Hash(const std::string& hashStr) {
-    if (hashStr.length() != 32) {
-        throw InvalidURLException("Invalid ED2K hash length");
-    }
-
-    std::array<uint8_t, 16> hash;
-    for (size_t i = 0; i < 16; ++i) {
-        std::string byteStr = hashStr.substr(i * 2, 2);
-        try {
-            hash[i] = static_cast<uint8_t>(std::stoul(byteStr, nullptr, 16));
-        } catch (...) {
-            throw InvalidURLException("Invalid ED2K hash format");
-        }
-    }
-
-    return hash;
-}
-
-std::vector<std::string> ED2KHandler::parseSources(const std::string& sourcesStr) {
-    std::vector<std::string> sources;
-
-    // ED2K源格式：host:port|host:port|...
-    std::istringstream iss(sourcesStr);
-    std::string source;
-    while (std::getline(iss, source, '|')) {
-        // 验证源格式
-        size_t colonPos = source.find(':');
-        if (colonPos != std::string::npos) {
-            // 简单验证端口号
-            std::string portStr = source.substr(colonPos + 1);
-            try {
-                auto port = std::stoul(portStr);
-                if (port > 0 && port <= 65535) {
-                    sources.push_back(source);
-                }
-            } catch (...) {
-                // 忽略无效源
-            }
-        }
-    }
-
-    return sources;
-}
-
-std::string ED2KHandler::urlEncode(const std::string& str) {
-    std::string encoded;
-    for (char c : str) {
-        if (std::isalnum(static_cast<unsigned char>(c)) ||
-            c == '-' || c == '_' || c == '.' || c == '~') {
-            encoded += c;
-        } else {
-            encoded += '%';
-            encoded += "0123456789ABCDEF"[static_cast<unsigned char>(c) >> 4];
-            encoded += "0123456789ABCDEF"[static_cast<unsigned char>(c) & 0x0F];
-        }
-    }
-    return encoded;
 }
 
 std::string ED2KHandler::hashToString(const std::array<uint8_t, 16>& hash) {
