@@ -132,6 +132,7 @@ add_library(falcon_protocols
     src/incremental_download_core.cpp
     src/file_hash.cpp
     src/host_api.cpp
+    src/net/device_id.cpp
 )
 
 add_library(Falcon::protocols ALIAS falcon_protocols)

@@ -122,6 +122,8 @@ endif()
 # NAT 端口映射门面测试：无条件挂载（库缺失时真库用例运行时 skip），
 # 真库宏与库编译定义保持一致（变量来自上级目录 find 结果）
 target_sources(falcon_protocols_tests PRIVATE unit/port_mapper_test.cpp unit/port_mapper_test_part2.cpp)
+# 设备身份（DDC-001）：硬件派生设备码 + 展示码往返
+target_sources(falcon_protocols_tests PRIVATE unit/device_id_test.cpp)
 if(FALCON_NAT_BACKENDS_ENABLED)
     target_compile_definitions(falcon_protocols_tests PRIVATE
         FALCON_ENABLE_NAT_UPNP FALCON_ENABLE_NAT_NATPMP)
