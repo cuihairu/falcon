@@ -16,8 +16,13 @@
 #include <sys/statvfs.h>
 #endif
 
+// libarchive 头与全部 API 引用都在 FALCON_DESKTOP_HAVE_LIBARCHIVE 门内：
+// 构建未接入时本文件要能独立编译（头文件契约「原样编译」，CI ubuntu
+// 无 libarchive 实证 fatal error）——available() 恒 false，各入口早退
+#ifdef FALCON_DESKTOP_HAVE_LIBARCHIVE
 #include <archive.h>
 #include <archive_entry.h>
+#endif
 
 
 namespace falcon::desktop {
@@ -29,6 +34,7 @@ constexpr int kReadChunkBytes = 64 * 1024;
 /// 列举条目硬上限（防恶意头表撑爆内存；与用户上限取小者）
 constexpr int kListHardCap = 20000;
 
+#ifdef FALCON_DESKTOP_HAVE_LIBARCHIVE
 /// 每次 next_header 的可接受返回：OK/WARN 都算拿到条目
 bool header_usable(int r)
 {
@@ -56,6 +62,7 @@ quint64 entry_size(archive_entry* entry)
 {
     return static_cast<quint64>(qMax<qint64>(0, archive_entry_size(entry)));
 }
+#endif // FALCON_DESKTOP_HAVE_LIBARCHIVE
 
 /// 磁盘可用空间（POSIX statvfs；Windows 走 GetDiskFreeSpaceExW）
 #if defined(Q_OS_WIN)
@@ -81,6 +88,7 @@ quint64 disk_available_bytes(const QString& dir)
 #endif
 
 /// 打开归档（format/filter 全支持；失败时 error 填 CannotOpen）
+#ifdef FALCON_DESKTOP_HAVE_LIBARCHIVE
 archive* open_reader(const QString& path, ArchiveError* error)
 {
     archive* a = archive_read_new();
@@ -96,6 +104,7 @@ archive* open_reader(const QString& path, ArchiveError* error)
     }
     return a;
 }
+#endif // FALCON_DESKTOP_HAVE_LIBARCHIVE
 
 /// 目标文件父目录链（不存在则 mkpath；失败返回 false）
 bool ensure_parent_dirs(const QString& dest_path)
@@ -201,6 +210,14 @@ ArchiveSummary ArchiveExtractor::list_entries(const QString& archive_path,
         return summary;
     }
 
+#ifndef FALCON_DESKTOP_HAVE_LIBARCHIVE
+    // 无 libarchive 构建：available() 恒 false，上面的守卫已拦，这里只补
+    // 返回路径让本文件不依赖 libarchive 头也能原样编译（头文件契约）
+    if (error) {
+        *error = ArchiveError::LibarchiveMissing;
+    }
+    return summary;
+#else
     ArchiveError local_error = ArchiveError::None;
     archive* a = open_reader(archive_path, &local_error);
     if (!a) {
@@ -246,6 +263,7 @@ ArchiveSummary ArchiveExtractor::list_entries(const QString& archive_path,
     }
     archive_read_free(a);
     return summary;
+#endif // FALCON_DESKTOP_HAVE_LIBARCHIVE
 }
 
 ArchiveError ArchiveExtractor::run_extract(const QString& archive_path,
@@ -261,6 +279,15 @@ ArchiveError ArchiveExtractor::run_extract(const QString& archive_path,
     if (!info.exists() || !info.isFile()) {
         return ArchiveError::NotRegularFile;
     }
+#ifndef FALCON_DESKTOP_HAVE_LIBARCHIVE
+    // 无 libarchive 构建：available() 恒 false，上面的守卫已拦，这里只补
+    // 返回路径（放在 mkpath 之前，避免未接库构建还动盘）
+    (void)dest_dir;
+    (void)limits;
+    (void)cancel;
+    (void)disk_fn;
+    return ArchiveError::LibarchiveMissing;
+#else
     // 目录是否调用前已存在：取消/失败清理只动本调用新建的目录
     const bool existed_before = QFileInfo::exists(dest_dir);
     if (!QDir().mkpath(dest_dir)) {
@@ -386,6 +413,7 @@ ArchiveError ArchiveExtractor::run_extract(const QString& archive_path,
         QDir(dest_dir).removeRecursively(); // 只清自己新建的半成品
     }
     return result;
+#endif // FALCON_DESKTOP_HAVE_LIBARCHIVE
 }
 
 ArchiveError ArchiveExtractor::run_extract_entry(const QString& archive_path,
@@ -407,6 +435,15 @@ ArchiveError ArchiveExtractor::run_extract_entry(const QString& archive_path,
     if (safe_request.isEmpty() || safe_request != entry_path) {
         return ArchiveError::ZipSlip;
     }
+#ifndef FALCON_DESKTOP_HAVE_LIBARCHIVE
+    // 无 libarchive 构建：available() 恒 false，上面的守卫已拦，这里只补
+    // 返回路径（放在 mkpath 之前，避免未接库构建还动盘）
+    (void)dest_dir;
+    (void)limits;
+    (void)cancel;
+    (void)disk_fn;
+    return ArchiveError::LibarchiveMissing;
+#else
     if (!QDir().mkpath(dest_dir)) {
         return ArchiveError::WriteFailure;
     }
@@ -509,6 +546,7 @@ ArchiveError ArchiveExtractor::run_extract_entry(const QString& archive_path,
         result = ArchiveError::CannotOpen; // 遍历结束都没命中条目
     }
     return bail(result);
+#endif // FALCON_DESKTOP_HAVE_LIBARCHIVE
 }
 
 } // namespace falcon::desktop
