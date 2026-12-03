@@ -40,7 +40,10 @@ smokes the RPC (`aria2.getVersion` over JSON-RPC with the secret), then
 `docker save`s a tarball for air-gapped installs:
 
 ```bash
-apps/daemon/docker/build_multiarch.sh [output-dir]   # default: build-nas-images/
+apps/daemon/docker/build_multiarch.sh [--flavor nas|relay] [output-dir]
+# default: nas flavor, build-nas-images/
+# --flavor relay builds apps/swarmd/docker/Dockerfile (falcon-relay,
+# default output build-relay-images/, smoke probes GET /v1/health)
 ```
 
 The nightly workflow runs the same script (arm64 under qemu, experimental

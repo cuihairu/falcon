@@ -1,23 +1,30 @@
 #!/usr/bin/env bash
-# Build the NAS daemon image for multiple CPU architectures and prove each
-# one boots and answers RPC (todo NAS-013 acceptance: amd64 + arm64 images
-# start and pass an RPC smoke test).
+# Build a falcon server image for multiple CPU architectures and prove each
+# one boots and answers its service probe.
+#
+# Flavors (--flavor nas|relay, default nas):
+#   nas   falcon-daemon NAS image  (apps/daemon/docker/Dockerfile)
+#         smoke: aria2.getVersion over JSON-RPC must answer a version field
+#         (todo NAS-013 acceptance: amd64 + arm64 images start and pass an
+#         RPC smoke test)
+#   relay falcon-relay swarm rendezvous image (apps/swarmd/docker/Dockerfile)
+#         smoke: GET /v1/health must answer "status":"ok"
 #
 # Per platform:
 #   1. docker buildx build --load   (qemu handles the foreign arch)
 #   2. arch probe: uname -m inside the image must match the requested arch
 #      (catches "single-arch manifest silently served" buildx failures)
-#   3. boot + RPC smoke: getGlobalStat over JSON-RPC must answer with a
-#      version field, container must still be running
+#   3. boot + service smoke: probe must answer, container must still be running
 #   4. docker save the image into OUT_DIR for air-gapped installs
 #
 # Usage (from anywhere; paths resolve relative to this script):
-#   apps/daemon/docker/build_multiarch.sh [output-dir]
+#   apps/daemon/docker/build_multiarch.sh [--flavor nas|relay] [output-dir]
 # Env overrides:
-#   FALCON_NAS_IMAGE (default falcon-daemon)
-#   FALCON_NAS_TAG   (default multiarch)
-#   FALCON_NAS_PLATFORMS (default "linux/amd64 linux/arm64")
-#   FALCON_NAS_SMOKE_SECRET (default falconsmoke)
+#   FALCON_IMAGE_FLAVOR (default nas; --flavor wins)
+#   nas:   FALCON_NAS_IMAGE / FALCON_NAS_TAG / FALCON_NAS_PLATFORMS /
+#          FALCON_NAS_SMOKE_SECRET
+#   relay: FALCON_RELAY_IMAGE / FALCON_RELAY_TAG / FALCON_RELAY_PLATFORMS /
+#          FALCON_RELAY_SMOKE_SECRET
 #
 # CI note: arm64 runs under qemu — expect the build (not the smoke) to take
 # tens of minutes. The nightly workflow mirrors the OpenWrt leg pattern:
@@ -27,11 +34,58 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
-OUT_DIR="${1:-$ROOT/build-nas-images}"
-IMAGE="${FALCON_NAS_IMAGE:-falcon-daemon}"
-TAG_BASE="${FALCON_NAS_TAG:-multiarch}"
-SECRET="${FALCON_NAS_SMOKE_SECRET:-falconsmoke}"
-PLATFORMS="${FALCON_NAS_PLATFORMS:-linux/amd64 linux/arm64}"
+
+# ---- flavor selection + per-flavor configuration ----
+FLAVOR="${FALCON_IMAGE_FLAVOR:-nas}"
+OUT_DIR_ARG=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --flavor)
+            [ $# -ge 2 ] || { echo "--flavor needs a value" >&2; exit 2; }
+            FLAVOR="$2"; shift 2 ;;
+        --flavor=*)
+            FLAVOR="${1#--flavor=}"; shift ;;
+        *)
+            OUT_DIR_ARG="$1"; shift ;;
+    esac
+done
+
+case "$FLAVOR" in
+    nas)
+        IMAGE="${FALCON_NAS_IMAGE:-falcon-daemon}"
+        TAG_BASE="${FALCON_NAS_TAG:-multiarch}"
+        SECRET="${FALCON_NAS_SMOKE_SECRET:-falconsmoke}"
+        PLATFORMS="${FALCON_NAS_PLATFORMS:-linux/amd64 linux/arm64}"
+        DOCKERFILE="$SCRIPT_DIR/Dockerfile"
+        DEFAULT_OUT_DIR="$ROOT/build-nas-images"
+        CONTAINER_PORT=6800
+        SMOKE_PORT_BASE=16810
+        TAR_PREFIX="falcon-daemon"
+        SMOKE_NAME_PREFIX="falcon-nas-smoke"
+        RUN_ARGS=(--rpc-secret "$SECRET")
+        # 冒烟用 getVersion（getGlobalStat 响应没有 version 字段）。
+        SMOKE_GREP='"version"'
+        ;;
+    relay)
+        IMAGE="${FALCON_RELAY_IMAGE:-falcon-relay}"
+        TAG_BASE="${FALCON_RELAY_TAG:-multiarch}"
+        SECRET="${FALCON_RELAY_SMOKE_SECRET:-falconsmoke}"
+        PLATFORMS="${FALCON_RELAY_PLATFORMS:-linux/amd64 linux/arm64}"
+        DOCKERFILE="$ROOT/apps/swarmd/docker/Dockerfile"
+        DEFAULT_OUT_DIR="$ROOT/build-relay-images"
+        CONTAINER_PORT=7800
+        SMOKE_PORT_BASE=16820
+        TAR_PREFIX="falcon-relay"
+        SMOKE_NAME_PREFIX="falcon-relay-smoke"
+        # /v1/health 无鉴权，但带上 token 顺带证明 entrypoint 参数透传可用。
+        RUN_ARGS=(--server-token "$SECRET")
+        SMOKE_GREP='"status":"ok"'
+        ;;
+    *)
+        echo "unknown flavor '$FLAVOR' (expected nas|relay)" >&2
+        exit 2 ;;
+esac
+OUT_DIR="${OUT_DIR_ARG:-$DEFAULT_OUT_DIR}"
 
 mkdir -p "$OUT_DIR"
 
@@ -47,12 +101,13 @@ cleanup() {
 trap cleanup EXIT
 
 port_for() {
-    # Fixed per-platform ports keep the script deterministic; base 16810
-    # sits in the same high range the E2E stacks already use.
+    # Fixed per-platform ports keep the script deterministic; the bases sit
+    # in the same high range the E2E stacks already use (nas 1681x,
+    # relay 1682x).
     case "$1" in
-        linux/amd64) echo 16811 ;;
-        linux/arm64) echo 16812 ;;
-        *) echo 16813 ;;
+        linux/amd64) echo $((SMOKE_PORT_BASE + 1)) ;;
+        linux/arm64) echo $((SMOKE_PORT_BASE + 2)) ;;
+        *) echo $((SMOKE_PORT_BASE + 3)) ;;
     esac
 }
 
@@ -64,6 +119,21 @@ expected_arch() {
     esac
 }
 
+smoke_request() {
+    # Prints the service's answer body on success; the caller greps it
+    # against SMOKE_GREP.
+    case "$FLAVOR" in
+        nas)
+            curl -fsS --max-time 5 "http://127.0.0.1:$1/jsonrpc" \
+                -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"aria2.getVersion\",\"params\":[\"token:$SECRET\"]}" \
+                2>/dev/null
+            ;;
+        relay)
+            curl -fsS --max-time 5 "http://127.0.0.1:$1/v1/health" 2>/dev/null
+            ;;
+    esac
+}
+
 smoke_one() {
     local platform="$1"
     local arch="${platform#linux/}"
@@ -72,11 +142,11 @@ smoke_one() {
     port="$(port_for "$platform")"
     local want_mach
     want_mach="$(expected_arch "$platform")"
-    local name="falcon-nas-smoke-$arch"
+    local name="$SMOKE_NAME_PREFIX-$arch"
 
     echo "== [$platform] arch probe =="
-    # 必须覆盖 ENTRYPOINT：镜像入口是 entrypoint.sh（daemon 参数面），
-    # 直接 `run image uname -m` 会把 uname 当 daemon 参数吃掉。
+    # 必须覆盖 ENTRYPOINT：镜像入口是 entrypoint.sh（服务参数面），
+    # 直接 `run image uname -m` 会把 uname 当服务参数吃掉。
     local got_mach
     got_mach="$(docker run --rm --platform "$platform" \
         --entrypoint /bin/uname "$tag" -m)"
@@ -86,42 +156,39 @@ smoke_one() {
     fi
     echo "uname -m = $got_mach (OK)"
 
-    echo "== [$platform] boot + RPC smoke (port $port) =="
+    echo "== [$platform] boot + service smoke (port $port) =="
     docker run -d --platform "$platform" \
-        -p "127.0.0.1:$port:6800" --name "$name" \
-        "$tag" --rpc-secret "$SECRET" >/dev/null
+        -p "127.0.0.1:$port:$CONTAINER_PORT" --name "$name" \
+        "$tag" "${RUN_ARGS[@]}" >/dev/null
     SMOKE_CONTAINERS+=("$name")
 
-    local i answered=0
-    # 冒烟用 getVersion（getGlobalStat 响应没有 version 字段）。
+    local i answered="" resp=""
     for i in $(seq 1 45); do
-        if curl -fsS --max-time 5 "http://127.0.0.1:$port/jsonrpc" \
-            -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"aria2.getVersion\",\"params\":[\"token:$SECRET\"]}" \
-            2>/dev/null | grep -q '"version"'; then
+        resp="$(smoke_request "$port" || true)"
+        if [ -n "$resp" ] && printf '%s' "$resp" | grep -q "$SMOKE_GREP"; then
             answered=1
             break
         fi
         sleep 2
     done
     if [ "$answered" -ne 1 ]; then
-        echo "FAIL: RPC did not answer within 90s" >&2
+        echo "FAIL: service did not answer within 90s" >&2
         docker logs "$name" >&2 || true
         return 1
     fi
-    curl -fsS --max-time 5 "http://127.0.0.1:$port/jsonrpc" \
-        -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"aria2.getVersion\",\"params\":[\"token:$SECRET\"]}"
+    echo "$resp"
 
     local state
     state="$(docker inspect -f '{{.State.Status}}' "$name")"
     if [ "$state" != "running" ]; then
-        echo "FAIL: container state = $state after RPC answered" >&2
+        echo "FAIL: container state = $state after smoke answered" >&2
         return 1
     fi
-    echo "container running, RPC OK"
+    echo "container running, smoke OK"
 
     echo "== [$platform] save tarball =="
-    docker save -o "$OUT_DIR/falcon-daemon-$TAG_BASE-$arch.tar" "$tag"
-    echo "saved $OUT_DIR/falcon-daemon-$TAG_BASE-$arch.tar"
+    docker save -o "$OUT_DIR/$TAR_PREFIX-$TAG_BASE-$arch.tar" "$tag"
+    echo "saved $OUT_DIR/$TAR_PREFIX-$TAG_BASE-$arch.tar"
 }
 
 overall=0
@@ -129,7 +196,7 @@ for platform in $PLATFORMS; do
     arch="${platform#linux/}"
     echo "=== platform $platform ==="
     docker buildx build --platform "$platform" \
-        -f "$SCRIPT_DIR/Dockerfile" \
+        -f "$DOCKERFILE" \
         -t "$IMAGE:$TAG_BASE-$arch" \
         --load "$ROOT"
     if smoke_one "$platform"; then

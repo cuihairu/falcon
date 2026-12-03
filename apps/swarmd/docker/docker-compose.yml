@@ -1,0 +1,59 @@
+# falcon-relay (swarm rendezvous server) via Docker Compose.
+# Same NAS coverage as the daemon image (fnOS/DSM/QTS/Unraid/TrueNAS/OMV —
+# any system with Docker or Compose). Put this file in a folder on your NAS
+# share, set the token in .env, then "Compose up".
+#
+# DDC-003 status: this container currently hosts the rendezvous/signaling
+# face (falcon-swarmd). The encrypted relay-forwarding plane lands with
+# DDC-003; per that design the two share one deployment, and this container
+# intentionally has no plaintext-storage volume.
+
+# Explicit project name: both apps/*/docker compose files would otherwise
+# derive "docker" from their directory, merging into one compose project
+# (one side's `down` would remove the other's containers).
+name: falcon-relay
+
+services:
+  falcon-relay:
+    # Build locally with: docker build -f apps/swarmd/docker/Dockerfile -t falcon-relay:local .
+    image: falcon-relay:local
+    build:
+      # Repo root (this file sits three levels down); same rationale as the
+      # daemon compose (todo NAS-001): a shorter context resolves the
+      # Dockerfile path wrong.
+      context: ../../../
+      dockerfile: apps/swarmd/docker/Dockerfile
+    container_name: falcon-relay
+    restart: unless-stopped
+    # Entrypoint starts as root, aligns the bind mount with PUID/PGID and
+    # drops privileges (same contract as the daemon image).
+    ports:
+      # Swarm rendezvous RPC + /v1/health. Do not expose this to the internet
+      # without a server token — the Bearer gate is mandatory for any
+      # non-loopback bind.
+      - "7800:7800"
+    environment:
+      # Align volume ownership with the host account that owns ./config
+      # (id -u / id -g on the NAS shell).
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+    volumes:
+      - ./config:/config
+    command:
+      # Bearer token for RPC + WS; empty would mean unauthenticated, and the
+      # compose refuses to start without one set in .env.
+      - "--server-token"
+      - "${FALCON_SWARM_SERVER_TOKEN:?set FALCON_SWARM_SERVER_TOKEN in .env}"
+      # Group admission token; empty = open admission. Set one in .env to
+      # restrict which nodes may join the swarm.
+      - "--group-token"
+      - "${FALCON_SWARM_GROUP_TOKEN:-}"
+    healthcheck:
+      # TCP liveness (the strong HTTP probe GET /v1/health runs host-side in
+      # build_multiarch.sh). /dev/tcp is a bash feature: dash (Debian /bin/sh)
+      # does not support it, so the probe must invoke bash explicitly
+      # (todo NAS-002 convention).
+      test: ["CMD-SHELL", "timeout 2 bash -c 'cat < /dev/null > /dev/tcp/127.0.0.1/7800'"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

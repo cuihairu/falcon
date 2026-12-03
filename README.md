@@ -184,6 +184,31 @@ opkg install falcon_*_x86_64.ipk luci-app-falcon_*_all.ipk app-meta-falcon_*_all
 4. `app-meta-falcon` carries the iStore app metadata (icon + manifest) for
    listing in the iStore app store.
 
+### Relay server (Docker)
+
+The `falcon-relay` image runs the headless `falcon-swarmd` swarm rendezvous
+service — the signaling face for P2SP peer discovery, and the deployment base
+for the encrypted relay-forwarding plane (device-to-device transfer through a
+public host; that forwarding path lands with DDC-003, the container is its
+skeleton today). The relay only ever sees signed control traffic, keeps
+session state in memory, and by contract must never hold plaintext payloads —
+so the image has a `/config` volume and deliberately no storage volume.
+
+```bash
+# from a falcon checkout:
+docker build -f apps/swarmd/docker/Dockerfile -t falcon-relay:local .
+echo "FALCON_SWARM_SERVER_TOKEN=change-me" > .env
+docker compose -f apps/swarmd/docker/docker-compose.yml up -d
+
+curl http://127.0.0.1:7800/v1/health   # -> {"peers":0,"status":"ok"}
+```
+
+`docker-compose.with-daemon.yml` in the same directory runs relay + daemon on
+one machine (the intranet validation shape). Multi-arch tarballs
+(`falcon-relay-nightly-amd64.tar` / `falcon-relay-nightly-arm64.tar`) ship
+with the nightly release — `docker load -i`, same as the NAS daemon image.
+Details: `apps/swarmd/docker/README.md`.
+
 ### Build from Source
 
 ```bash

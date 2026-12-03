@@ -1,0 +1,76 @@
+# Same-machine example: falcon-relay (rendezvous) + falcon-daemon (transfer
+# node) on one host — the intranet validation shape for P2SP swarm runs and
+# the future DDC-003 relay-forwarding path ("signaling and encrypted
+# forwarding share a deployment" per the DDC design).
+#
+#   cp both compose env vars into .env, then:
+#   docker compose -f apps/swarmd/docker/docker-compose.with-daemon.yml up -d
+#
+# Both containers join the compose default network; each is also published on
+# the host so LAN peers can reach them.
+
+# Explicit project name: both apps/*/docker compose files would otherwise
+# derive "docker" from their directory, merging into one compose project
+# (one side's `down` would remove the other's containers).
+name: falcon-relay-with-daemon
+
+services:
+  falcon-relay:
+    image: falcon-relay:local
+    build:
+      context: ../../../
+      dockerfile: apps/swarmd/docker/Dockerfile
+    container_name: falcon-relay
+    restart: unless-stopped
+    ports:
+      - "7800:7800"
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+    volumes:
+      - ./relay-config:/config
+    command:
+      - "--server-token"
+      - "${FALCON_SWARM_SERVER_TOKEN:?set FALCON_SWARM_SERVER_TOKEN in .env}"
+      - "--group-token"
+      - "${FALCON_SWARM_GROUP_TOKEN:-}"
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 2 bash -c 'cat < /dev/null > /dev/tcp/127.0.0.1/7800'"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  falcon-daemon:
+    image: falcon-daemon:local
+    build:
+      context: ../../../
+      dockerfile: apps/daemon/docker/Dockerfile
+    container_name: falcon-daemon
+    restart: unless-stopped
+    ports:
+      - "6800:6800"
+    environment:
+      FALCON_RPC_SECRET: ${FALCON_RPC_SECRET:?set FALCON_RPC_SECRET in .env}
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+    volumes:
+      - ./config:/config
+      - ./downloads:/downloads
+    command:
+      - "--no-conf"
+      - "--task-db"
+      - "/config/tasks.db"
+      - "--working-dir"
+      - "/downloads"
+      - "--enable-rpc"
+      - "--rpc-listen-host"
+      - "0.0.0.0"
+      - "--rpc-listen-port"
+      - "6800"
+      - "--rpc-secret"
+      - "${FALCON_RPC_SECRET}"
+    healthcheck:
+      test: ["CMD-SHELL", "timeout 2 bash -c 'cat < /dev/null > /dev/tcp/127.0.0.1/6800'"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

@@ -776,10 +776,59 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  build-relay-image:
+    name: Relay image (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.timeout }}
+    # falcon-relay（swarm rendezvous/信令面，DDC-003 中继转发共用部署的骨架）。
+    # 与 build-nas-image 同口径：amd64 真机 / arm64 qemu 实验腿，冒烟在脚本内
+    # （uname -m 探针 + 容器起得来 + GET /v1/health 应答 "status":"ok"）。
+    continue-on-error: ${{ matrix.experimental || false }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            timeout: 45
+            experimental: false
+          - arch: arm64
+            platform: linux/arm64
+            timeout: 165
+            experimental: true
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up QEMU
+        if: matrix.experimental
+        uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and smoke the relay image
+        run: |
+          FALCON_RELAY_PLATFORMS="${{ matrix.platform }}" \
+          FALCON_RELAY_TAG="nightly" \
+            apps/daemon/docker/build_multiarch.sh --flavor relay build-relay-images
+
+      - name: Upload relay image artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: falcon-relay-image-${{ matrix.arch }}
+          path: build-relay-images/*.tar
+          if-no-files-found: error
+          retention-days: 7
+
   create-nightly-release:
     name: Create Nightly Release
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    needs: [build-nightly, build-openwrt-ipk, build-nas-image]
+    needs: [build-nightly, build-openwrt-ipk, build-nas-image, build-relay-image]
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     timeout-minutes: 15
 
@@ -819,6 +868,15 @@ jobs:
         continue-on-error: true
         with:
           pattern: falcon-nas-image-*
+          path: .
+          merge-multiple: true
+
+      - name: Download relay image artifacts
+        # 同 NAS 约定：arm64 qemu 实验腿失败不红 release，ls 守卫兜底。
+        uses: actions/download-artifact@v8.0.2
+        continue-on-error: true
+        with:
+          pattern: falcon-relay-image-*
           path: .
           merge-multiple: true
 
@@ -885,6 +943,7 @@ jobs:
           sha256sum falcon-desktop-* falcon-nightly-extension*.zip falcon-nightly-extension.crx > SHA256SUMS
           ls ./*.ipk >/dev/null 2>&1 && sha256sum ./*.ipk >> SHA256SUMS || true
           ls ./falcon-daemon-*.tar >/dev/null 2>&1 && sha256sum ./falcon-daemon-*.tar >> SHA256SUMS || true
+          ls ./falcon-relay-*.tar >/dev/null 2>&1 && sha256sum ./falcon-relay-*.tar >> SHA256SUMS || true
 
       - name: Clean old Nightly Release assets
         run: |
@@ -921,6 +980,8 @@ jobs:
             | OpenWrt | `falcon_*_aarch64.ipk` | aarch64 设备（qemu 仿真构建，实验性） |
             | NAS 镜像 | `falcon-daemon-nightly-amd64.tar` | amd64 镜像 tarball（`docker load -i` 安装），已冒烟验证 |
             | NAS 镜像 | `falcon-daemon-nightly-arm64.tar` | arm64 镜像 tarball（qemu 仿真构建，实验性），已冒烟验证 |
+            | Relay 镜像 | `falcon-relay-nightly-amd64.tar` | swarm rendezvous（信令面）amd64 镜像 tarball（`docker load -i` 安装），已冒烟验证 |
+            | Relay 镜像 | `falcon-relay-nightly-arm64.tar` | swarm rendezvous（信令面）arm64 镜像 tarball（qemu 仿真构建，实验性），已冒烟验证 |
             | 校验 | `SHA256SUMS` | 全部资产的 SHA-256 校验和 |
 
             ### ⚠️ 注意事项
@@ -948,6 +1009,7 @@ jobs:
             falcon-nightly-extension-firefox.zip
             *.ipk
             falcon-daemon-*.tar
+            falcon-relay-*.tar
             SHA256SUMS
           draft: false
           prerelease: true
