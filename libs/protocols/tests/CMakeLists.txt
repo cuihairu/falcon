@@ -124,6 +124,9 @@ endif()
 target_sources(falcon_protocols_tests PRIVATE unit/port_mapper_test.cpp unit/port_mapper_test_part2.cpp)
 # 设备身份（DDC-001）：硬件派生设备码 + 展示码往返
 target_sources(falcon_protocols_tests PRIVATE unit/device_id_test.cpp)
+# UDP 打洞（DDC-002）：载荷/候选清洗/内存 NAT 布双端打洞/真 UDP 回环
+target_sources(falcon_protocols_tests PRIVATE unit/peer_punch_test.cpp)
+target_link_libraries(falcon_protocols_tests PRIVATE pthread)
 if(FALCON_NAT_BACKENDS_ENABLED)
     target_compile_definitions(falcon_protocols_tests PRIVATE
         FALCON_ENABLE_NAT_UPNP FALCON_ENABLE_NAT_NATPMP)

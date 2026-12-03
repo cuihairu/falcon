@@ -133,6 +133,7 @@ add_library(falcon_protocols
     src/file_hash.cpp
     src/host_api.cpp
     src/net/device_id.cpp
+    src/net/peer_punch.cpp
 )
 
 add_library(Falcon::protocols ALIAS falcon_protocols)
