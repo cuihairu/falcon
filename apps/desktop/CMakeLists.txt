@@ -77,6 +77,7 @@ set(SOURCES
     src/dialogs/link_favorites_dialog.cpp
     src/dialogs/file_preview.cpp
     src/utils/url_detector.cpp
+    src/utils/deep_link.cpp
     src/utils/clipboard_monitor.cpp
     src/utils/theme_manager.cpp
     src/utils/icon_utils.cpp
@@ -131,6 +132,7 @@ set(HEADERS
     src/dialogs/link_favorites_dialog.hpp
     src/dialogs/file_preview.hpp
     src/utils/url_detector.hpp
+    src/utils/deep_link.hpp
     src/utils/clipboard_monitor.hpp
     src/utils/theme_manager.hpp
     src/utils/theme_tokens.hpp

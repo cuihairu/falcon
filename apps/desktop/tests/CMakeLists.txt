@@ -63,9 +63,12 @@ gtest_discover_tests(falcon_desktop_backend_tests
 
 # UrlDetector 测试：网盘识别规则唯一事实源在 drives 层 CloudLinkDetector，
 # 本 target 钉住迁移后的 UI 侧行为（识别/优先级/文件名格式/展示名目录）。
+# deep_link：falcon:// 深链参数解码（FullyDecoded 回归，LINK-007）。
 add_executable(falcon_desktop_url_tests
     url_detector_test.cpp
+    deep_link_test.cpp
     ../src/utils/url_detector.cpp
+    ../src/utils/deep_link.cpp
 )
 
 target_link_libraries(falcon_desktop_url_tests

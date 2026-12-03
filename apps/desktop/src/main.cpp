@@ -10,8 +10,6 @@
 #include <QTranslator>
 #include <QLibraryInfo>
 #include <QLocale>
-#include <QUrl>
-#include <QUrlQuery>
 #include <cstdio>
 
 #include <falcon/protocol_registry.hpp>
@@ -19,6 +17,7 @@
 #include <falcon/protocols/host_api.hpp>
 
 #include "main_window.hpp"
+#include "utils/deep_link.hpp"
 
 namespace {
 
@@ -80,9 +79,7 @@ int main(int argc, char* argv[])
     // Optional: handle `falcon://add?url=...` deep-link
     const QString falcon_arg = extract_falcon_url_from_argv(app.arguments());
     if (!falcon_arg.isEmpty()) {
-        const QUrl u(falcon_arg);
-        const QUrlQuery q(u);
-        const QString url = q.queryItemValue("url");
+        const QString url = falcon::desktop::falcon_deep_link_url(falcon_arg);
         if (!url.isEmpty()) {
             QMetaObject::invokeMethod(&window, [url, &window]() { window.open_url(url); }, Qt::QueuedConnection);
         }

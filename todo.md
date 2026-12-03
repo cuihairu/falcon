@@ -413,7 +413,7 @@ OpenWrt 已有 LuCI 任务面板。裸 daemon 回环复验确认 RPC 口令和
 - [ ] LINK-004 [P1] 对齐中英文 README、协议文档和入口能力显示。验收：分别标注历史链接解析、已验收下载和默认构建状态，ED2K 传输通过验收后才标为支持下载。
 - [ ] LINK-005 [P2，可选] 将 QQ 旋风历史链接接入同一解析入口。验收：含显式原站 URL 的样例可下载，只有 GID 的样例提示服务不可用。
 - [ ] LINK-006 [P2，可选] 将快车历史链接接入同一解析入口。验收：`flashget://`、`fg://` 可提取受支持的原站 URL，并由本地源完成下载。
-- [ ] LINK-007 [P1] 验收发行包的经典迅雷链接兼容。验收：默认发行包在桌面、CLI 和 daemon 均可提交同一测试链接并下载完整文件。
+- [x] LINK-007 [P1] 验收发行包的经典迅雷链接兼容。验收：默认发行包在桌面、CLI 和 daemon 均可提交同一测试链接并下载完整文件。（2026-12-03：同一测试链接=thunder 包装 `http://127.0.0.1:8899/inner.bin`（源 md5 e5ab97936c9b288fd094fddc7ccdfbe6，48B），三入口全用发行形态二进制逐字节验收：CLI=falcon-cli 提交→成品 md5 一致；daemon=falcon-daemon 起服务后 aria2.addUri 提交（dir/out 指定）→tellStopped complete→成品 md5 一致；桌面=build-desktop 重配 FALCON_ENABLE_THUNDER=ON 全量重建后，`falcon://add?url=<编码链接>` 深链起 falcon-desktop（Xvfb+xdotool 驱动模态对话框 Return）→$HOME/Downloads 成品 md5 一致。桌面入口验收顺带实锤并修复一处发行包缺陷：QUrlQuery::queryItemValue 默认 PrettyDecoded 只解 %3D，深链里编码的 %3A/%2F 原样残留 → open_url 判 Invalid URL（http 深链同样中招，非 thunder 特有）；修法=提取 utils/deep_link.cpp 统一 FullyDecoded 解码，main.cpp 改用之，`falcon_desktop_url_tests` 新增 deep_link_test 5 用例（编码/原样两形态解出同一链接、编码 query 还原、无参/非法输入空串），14/14 绿。已知观测（未修，无编号）：真实世界迅雷链接常带客户端指纹后缀（/xxxx/pa00100 等），严格 base64 解码一律拒收，解析健壮性缺口待后续单。）
 - [ ] ED2K-001 [P1] 对齐 eMule 文件链接解析。验收：基本链接、显式 peer、网页源和分块哈希样例按官方格式分类解析，格式错误明确拒绝。
 - [ ] ED2K-002 [P1] 接通显式 eD2K peer 下载。验收：用可控 eMule 或 aMule 节点完成握手、排队和文件块传输。
 - [ ] ED2K-003 [P1] 接通 eD2K 文件及分块哈希校验。验收：校验通过才完成任务，损坏块可识别并重新获取。
