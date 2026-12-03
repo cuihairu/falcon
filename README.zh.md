@@ -50,7 +50,7 @@
   |------|------|------|
   | **1 · 核心传输**(默认开) | HTTP/HTTPS、FTP/FTPS、SFTP、WebDAV | 文件传输:断点续传、分段下载、限速、代理 |
   | **2 · P2P 与多源**(默认开) | BitTorrent/Magnet、Metalink | 分片级 P2P(libtorrent)、镜像列表整文件哈希校验;多源分段传输(P2SP)当前未启用 |
-  | **3 · 兼容插件**(可选) | 迅雷、QQ 旋风、快车、ED2K、HLS/DASH | 历史/私有链接格式与流媒体清单 |
+  | **3 · 链接兼容**（迅雷默认开，其余可选） | 迅雷（`thunder://`）、QQ 旋风、快车、ED2K、HLS/DASH | 迅雷：包装链接解码后委托共用入口，下载已在 CLI/daemon/桌面三入口验收；QQ 旋风/快车/ED2K/HLS：解析已随仓库交付，下载路径待验收 |
   | **资源访问**(默认开) | S3、OSS、COS、Kodo、又拍云 | 对象存储(SigV4)、远程浏览、资源搜索 |
 - **Metalink**:RFC 5854 `.meta4` / Metalink3 `.metalink` 镜像列表,发布前整文件哈希校验;
   多源分段下载当前未启用
@@ -237,10 +237,10 @@ falcon-cli -d /tmp/downloads -o custom_name.zip https://example.com/file.zip
 | SFTP | 已启用 | libssh2 数据面，known_hosts 校验 + 断点续传 |
 | WebDAV | 已启用 | `dav://` / `davs://`，libcurl 数据面，Basic/Digest 认证 + 断点续传 |
 | BitTorrent | 已启用 | libtorrent 数据面（缺库时回落内置纯 C++ 模式） |
-| 迅雷 | 可选插件 | 仓库内已实现，默认构建关闭 |
-| QQ 旋风 | 可选插件 | 仓库内已实现，默认构建关闭 |
-| 快车 | 可选插件 | 仓库内已实现，默认构建关闭 |
-| 电驴 | 可选插件 | 仓库内已实现，默认构建关闭 |
+| 迅雷 | 默认启用 | 经典 `thunder://` 链接（Base64 `AA..ZZ`）：解析后委托共用下载入口，下载已在 CLI、daemon、桌面三入口验收（签名 URL 参数逐字节穿透）；真实链接的客户端指纹后缀仍会被严格 Base64 解码拒收 |
+| QQ 旋风 | 可选插件 | 链接解析随仓库交付，默认构建关闭；下载路径待验收 |
+| 快车 | 可选插件 | 链接解析随仓库交付，默认构建关闭；下载路径待验收 |
+| 电驴 | 可选插件 | 链接解析随仓库交付，默认构建关闭；**通过 eMule 链接验收前不标注支持下载** |
 | HLS/DASH | 可选插件 | 仓库内已实现，默认构建关闭 |
 
 ## 云存储支持
@@ -361,8 +361,10 @@ cmake -B build -S . \
   -DFALCON_ENABLE_CONFIG_MANAGER=ON
 ```
 
-HTTP、FTP、BitTorrent、SFTP、WebDAV、Metalink、云存储、资源浏览/搜索与
-配置管理器默认开启；私有协议插件（迅雷/旋风/快车/电驴/HLS）默认关闭。
+HTTP、FTP、BitTorrent、SFTP、WebDAV、Metalink、云存储、资源浏览/搜索、
+配置管理器与迅雷插件默认开启（迅雷：经典 `thunder://` 解析已接入共用
+入口，下载在 CLI/daemon/桌面三入口通过验收）；其余私有协议插件
+（QQ 旋风/快车/ED2K/HLS）默认关闭——链接解析在仓库内，下载路径待验收。
 
 ## 贡献指南
 
@@ -397,7 +399,8 @@ HTTP、FTP、BitTorrent、SFTP、WebDAV、Metalink、云存储、资源浏览/�
 - [x] Daemon：aria2 兼容 JSON-RPC（HTTP + WebSocket 事件流）、SQLite 持久化、SIGHUP 热重载、MCP 工具端点（13 工具）
 - [x] P2SP 阶段 1+2：falcon-swarmd 会合服务，daemon 公告/撤销 + TTL 续期，RPC falcon.swarm.status/setShare，CLI --swarm-server，内置 /by-sha256 数据服务，swarm 源的可发现/公告（NAT 过滤 + 哈希校验；多源镜像拉取当前未启用）
 - [x] 桌面应用（Qt6，Fluent 设计、亮暗主题、云盘浏览）
-- [x] 私有协议支持（迅雷、QQDL、FlashGet、ED2K）
+- [x] 迅雷经典链接：解析 + 委托下载经共用入口在 CLI/daemon/桌面三入口验收
+- [ ] 私有协议下载（QQ 旋风、快车、ED2K）：链接解析已交付，下载路径待验收
 - [x] SFTP、WebDAV 协议（libssh2 / libcurl 数据面）
 - [x] 云存储浏览（S3、阿里云OSS、腾讯云COS、七牛云、又拍云）
 - [x] 资源搜索、加密配置管理

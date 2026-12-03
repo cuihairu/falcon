@@ -84,11 +84,11 @@ A: Falcon 支持：
 - HTTP/HTTPS
 - FTP/FTPS
 - BitTorrent (Magnet, .torrent)
-- ED2K
-- 迅雷 (thunder://)
-- QQ旋风 (qqlink://)
-- 快车 (flashget://)
-- HLS/DASH
+- 迅雷（经典 `thunder://`）——下载已在 CLI/daemon/桌面三入口验收，默认开启
+- ED2K——链接解析已交付；通过 eMule 链接验收前不标注支持下载
+- QQ旋风 (qqlink://)——链接解析已交付；下载路径待验收
+- 快车 (flashget://)——链接解析已交付；下载路径待验收
+- HLS/DASH——插件已实现，待验收
 
 详见 [协议支持](/zh/protocols/)。
 

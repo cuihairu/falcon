@@ -84,11 +84,11 @@ A: Falcon supports:
 - HTTP/HTTPS
 - FTP/FTPS
 - BitTorrent (Magnet, .torrent)
-- ED2K
-- Thunder (thunder://)
-- QQ Whirlwind (qqlink://)
-- FlashGet (flashget://)
-- HLS/DASH
+- Thunder (classic `thunder://`) — download acceptance-verified on CLI/daemon/desktop, enabled by default
+- ED2K — link parsing shipped; download not marked as supported until the eMule link acceptance passes
+- QQ Whirlwind (qqlink://) — link parsing shipped; download path pending acceptance
+- FlashGet (flashget://) — link parsing shipped; download path pending acceptance
+- HLS/DASH — plugin shipped, pending acceptance
 
 See [Protocol Support](/protocols/) for details.
 

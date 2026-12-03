@@ -1,16 +1,16 @@
 # Private Protocols
 
-The Falcon codebase contains implementations of five optional protocol plugins: Thunder, QQ Xuanfeng, FlashGet, ED2K, and HLS/DASH. They are disabled by default in the top-level CMake build.
+The Falcon codebase contains implementations of five optional protocol plugins: Thunder, QQ Xuanfeng, FlashGet, ED2K, and HLS/DASH. Thunder is enabled by default — its classic `thunder://` path is wired into the shared download entry and passed download acceptance on the CLI, daemon, and desktop entries. The other four are disabled by default in the top-level CMake build.
 
 ## Support matrix
 
-| Protocol | Common schemes | Default build |
-|------|------|------|
-| Thunder | `thunder://`, `thunderxl://` | Off |
-| QQ Xuanfeng | `qqlink://`, `qqdl://` | Off |
-| FlashGet | `flashget://`, `fg://` | Off |
-| ED2K | `ed2k://` | Off |
-| HLS/DASH | `.m3u8` / `.mpd` playlist links | Off |
+| Protocol | Common schemes | Default build | Download status |
+|------|------|------|------|
+| Thunder | `thunder://`, `thunderxl://` | On | `thunder://` classic links (Base64 `AA..ZZ`): acceptance-verified on CLI/daemon/desktop, signed-URL params pass through byte-exact; `thunderxl://` complex private payloads are rejected with a clear error |
+| QQ Xuanfeng | `qqlink://`, `qqdl://` | Off | Link parsing shipped; download path pending acceptance |
+| FlashGet | `flashget://`, `fg://` | Off | Link parsing shipped; download path pending acceptance |
+| ED2K | `ed2k://` | Off | Link parsing shipped; **not marked as download-capable until the eMule link acceptance passes** |
+| HLS/DASH | `.m3u8` / `.mpd` playlist links | Off | Implemented, pending acceptance |
 
 To enable them in the current build, turn on the corresponding switches explicitly at configure time:
 
@@ -67,8 +67,9 @@ int main() {
 
 ### Thunder
 
-- The common `thunder://` format Base64-encodes the original URL wrapped in `AA` / `ZZ`.
-- The common `thunderxl://` format Base64-encodes the original URL directly.
+- The common `thunder://` format Base64-encodes the original URL wrapped in `AA` / `ZZ`. This classic form is acceptance-verified: wrapped links submitted through the shared entry (CLI argument, daemon `aria2.addUri`, desktop add dialog / `falcon://add` deep link) download the decoded inner URL byte-exact.
+- The common `thunderxl://` format Base64-encodes the original URL directly; complex private payloads are rejected with a clear "unsupported" error rather than guessed at.
+- Real-world pages sometimes append client fingerprints to the link (`thunder://…==/xxxx/pa00100`, `?xxxx`, or a trailing `/`); the strict Base64 decode currently rejects these suffix forms.
 
 ### QQ Xuanfeng
 

@@ -12,7 +12,8 @@ Falcon 的传输能力围绕统一引擎按层级组织：核心传输协议默�
 | **1 · 核心传输** | WebDAV | 开 | `dav`/`davs`；storage 层另有 WebDAV 浏览器 |
 | **2 · P2P 与多源** | BitTorrent/Magnet | 开（需 libtorrent） | 分片级 P2P、做种、DHT、NAT 端口映射 |
 | **2 · P2P 与多源** | Metalink | 开 | RFC 5854 `.meta4` / Metalink3 `.metalink`，多镜像 P2SP 分段 + 发布前哈希校验 |
-| **3 · 兼容插件** | 迅雷 / QQ 旋风 / 快车 / ED2K / HLS-DASH | 可选 | 默认关闭，按需 `FALCON_ENABLE_*` 打开 |
+| **3 · 链接兼容** | 迅雷（`thunder://`） | 开 | 包装链接解码后委托共用入口；下载已在 CLI/daemon/桌面三入口验收 |
+| **3 · 兼容插件** | QQ 旋风 / 快车 / ED2K / HLS-DASH | 可选 | 默认关闭；解析已随仓库交付、下载路径待验收，按需 `FALCON_ENABLE_*` 打开 |
 | **资源访问** | S3 / OSS / COS / Kodo / 又拍云 | 开 | 对象存储（SigV4）、MinIO / RustFS 私有网关、远程浏览与资源搜索 |
 
 ## 基础协议
@@ -66,10 +67,10 @@ BitTorrent 是默认启用的 P2P 能力，数据面由 libtorrent 承担：
 
 ### 迅雷 (Thunder)
 
-代码库中保留私有协议实现：
+代码库中的私有协议实现：
 
-- `thunder://` 经典链接
-- `thunderxl://` 离线链接
+- `thunder://` 经典链接——默认开启；经共用入口在 CLI、daemon、桌面三入口通过下载验收
+- `thunderxl://` 离线链接——复杂私有载荷明确报「不支持」
 
 [查看详细文档 →](./private.md)
 
@@ -102,7 +103,7 @@ BitTorrent 是默认启用的 P2P 能力，数据面由 libtorrent 承担：
 
 ## 编译时启用协议
 
-使用 CMake 选项控制哪些协议被编译（前六个默认 ON，后五个默认 OFF）：
+使用 CMake 选项控制哪些协议被编译（前六个与迅雷默认 ON；QQ 旋风、快车、ED2K、HLS 默认 OFF）：
 
 ```bash
 cmake -B build \

@@ -12,7 +12,8 @@ Falcon organizes transfer capabilities in layers around one engine: core transfe
 | **1 · Core transfer** | WebDAV | On | `dav`/`davs`; the storage layer also provides a WebDAV browser |
 | **2 · P2P and multi-source** | BitTorrent/Magnet | On (requires libtorrent) | Piece-level P2P, seeding, DHT, NAT port mapping |
 | **2 · P2P and multi-source** | Metalink | On | RFC 5854 `.meta4` / Metalink3 `.metalink`, multi-mirror P2SP segmentation with pre-publish hash verification |
-| **3 · Compatibility plugins** | Thunder / QQDL / FlashGet / ED2K / HLS-DASH | Optional | Off by default; enable through `FALCON_ENABLE_*` as needed |
+| **3 · Link compatibility** | Thunder (`thunder://`) | On | Wrapped links decode and delegate to the shared entry; download acceptance-verified on CLI/daemon/desktop |
+| **3 · Compatibility plugins** | QQDL / FlashGet / ED2K / HLS-DASH | Optional | Off by default; parsers shipped, download paths pending acceptance; enable through `FALCON_ENABLE_*` as needed |
 | **Resource access** | S3 / OSS / COS / Kodo / Upyun | On | Object storage (SigV4), MinIO / RustFS private gateways, remote browsing, and resource search |
 
 ## Basic protocols
@@ -66,10 +67,10 @@ The codebase contains ED2K-related implementations, but the default build normal
 
 ### Thunder
 
-The codebase retains private-protocol implementations:
+Private-protocol implementations in the codebase:
 
-- Classic `thunder://` links
-- Offline `thunderxl://` links
+- Classic `thunder://` links — default on; download acceptance-verified through the shared entry on CLI, daemon, and desktop
+- Offline `thunderxl://` links — complex private payloads rejected with a clear error
 
 [Read the full documentation →](./private.md)
 
@@ -102,7 +103,7 @@ The codebase retains HLS/DASH-related implementations:
 
 ## Enabling protocols at build time
 
-Control compiled protocols with CMake options (the first six default to ON and the last five to OFF):
+Control compiled protocols with CMake options (the first six and Thunder default to ON; QQDL, FlashGet, ED2K, and HLS default to OFF):
 
 ```bash
 cmake -B build \

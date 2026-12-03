@@ -18,7 +18,7 @@ hero:
 
 features:
   - title: Multi-Protocol Support
-    details: The transfer core ships with HTTP/HTTPS, FTP, SFTP, WebDAV, Metalink, and BitTorrent enabled by default, plus optional compatibility plugins for Thunder, QQ Whirlwind, FlashGet, ED2K, and HLS/DASH.
+    details: The transfer core ships with HTTP/HTTPS, FTP, SFTP, WebDAV, Metalink, and BitTorrent enabled by default, plus optional compatibility plugins for Thunder, QQ Whirlwind, FlashGet, ED2K, and HLS/DASH. Thunder is enabled by default: its classic `thunder://` links decode and delegate to the shared download entry, with download acceptance verified on the CLI, daemon, and desktop entries.
   - title: Event-Driven Engine
     details: Built on a C++17 event-driven architecture with multi-threaded chunked downloads, resumable transfers, and configurable concurrency control.
   - title: Multiple Entry Points
@@ -122,10 +122,10 @@ falcon/
 | HTTP/HTTPS | Enabled | Resumable and chunked downloads |
 | FTP/FTPS | Enabled | Active/passive modes |
 | BitTorrent | Enabled | libtorrent-based, with seeding, DHT, and NAT port mapping |
-| ED2K | Optional | Implemented in the codebase, usually off in default builds |
-| Thunder | Optional | Implemented in the codebase, usually off in default builds |
-| QQ Whirlwind | Optional | Implemented in the codebase, usually off in default builds |
-| FlashGet | Optional | Implemented in the codebase, usually off in default builds |
+| ED2K | Optional | Link parsing in the codebase, usually off in default builds; **download not marked as supported until the eMule link acceptance passes** |
+| Thunder | Enabled by default | Classic `thunder://` links: parsing wired into the shared entry, download acceptance-verified on the CLI, daemon, and desktop entries |
+| QQ Whirlwind | Optional | Link parsing in the codebase, usually off in default builds; download path pending acceptance |
+| FlashGet | Optional | Link parsing in the codebase, usually off in default builds; download path pending acceptance |
 | HLS/DASH | Optional | Implemented in the codebase, usually off in default builds |
 
 ## Contributing
