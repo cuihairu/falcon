@@ -344,7 +344,8 @@ jobs:
             libsqlite3-dev \
             libgl1-mesa-dev \
             qt6-base-dev \
-            qt6-svg-dev
+            qt6-svg-dev \
+            qt6-multimedia-dev
 
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'

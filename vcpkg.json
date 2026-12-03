@@ -45,6 +45,10 @@
         {
           "name": "qtsvg",
           "platform": "!linux"
+        },
+        {
+          "name": "qtmultimedia",
+          "platform": "!linux"
         }
       ]
     },
