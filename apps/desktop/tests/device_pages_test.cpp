@@ -19,6 +19,7 @@
 #include <gtest/gtest.h>
 
 #include <QApplication>
+#include <QFile>
 #include <QPushButton>
 #include <QTemporaryDir>
 #include <QVector>
@@ -150,6 +151,180 @@ TEST_F(NasNodesBrowseTest, StorageNodeHasNoDispatchButton)
     ASSERT_TRUE(LocalStore::instance().add_nas_node(make_node("dav2", "WebDAV")));
     page_->refresh();
     EXPECT_EQ(find_button(*page_, QStringLiteral("下发任务")), nullptr);
+}
+
+// ============================================================
+// UI-SEND-001：隔空传送可选接收设备——传输请求只发给选中的接收方
+// ============================================================
+
+class AirdropSendTest : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        page_ = std::make_unique<falcon::desktop::proto::AirdropPage>();
+    }
+
+    void TearDown() override
+    {
+        for (const PairedDevice& device : LocalStore::instance().paired_devices()) {
+            LocalStore::instance().remove_paired_device(device.id);
+        }
+        LocalStore::instance().clear_share_records();
+    }
+
+    static PairedDevice make_device(const QString& id, const QString& name,
+                                    const QString& platform)
+    {
+        PairedDevice device;
+        device.id = id;
+        device.name = name;
+        device.platform = platform;
+        device.code = QStringLiteral("123456");
+        device.paired_at = 1;
+        device.online = true;
+        return device;
+    }
+
+    /// clear_content 走 deleteLater（proto_page.cpp）：offscreen 测试无事件
+    /// 循环，DeferredDelete 不会自动执行——refresh 后显式冲掉待删控件，
+    /// findChildren 只见活控件（否则拿到上一轮 refresh 的失效按钮）
+    static void refresh_page(AirdropSendTest& self)
+    {
+        self.page_->refresh();
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+
+    static QPushButton* find_device_row(const QWidget& page, const QString& id)
+    {
+        for (auto* button : page.findChildren<QPushButton*>()) {
+            if (button->objectName() == QStringLiteral("deviceRow") &&
+                button->property("falcon_item_id") == id) {
+                return button;
+            }
+        }
+        return nullptr;
+    }
+
+    static QPushButton* find_button(const QWidget& page, const QString& text)
+    {
+        for (auto* button : page.findChildren<QPushButton*>()) {
+            if (button->text() == text) {
+                return button;
+            }
+        }
+        return nullptr;
+    }
+
+    /// 临时源文件（每用例新建，析构自清理）
+    QString make_source_file()
+    {
+        const QString path = temp_dir_.filePath(QStringLiteral("src.bin"));
+        QFile file(path);
+        if (!file.open(QIODevice::WriteOnly)) {
+            return QString();
+        }
+        file.write("falcon-airdrop-sample");
+        file.close();
+        return path;
+    }
+
+    QTemporaryDir temp_dir_;
+    std::unique_ptr<falcon::desktop::proto::AirdropPage> page_;
+};
+
+TEST_F(AirdropSendTest, TwoDevicesRequestGoesOnlyToSelectedOne)
+{
+    ASSERT_TRUE(LocalStore::instance().add_paired_device(
+        make_device("dev-a", QStringLiteral("书房台式机"), QStringLiteral("Linux"))));
+    ASSERT_TRUE(LocalStore::instance().add_paired_device(
+        make_device("dev-b", QStringLiteral("客厅笔记本"), QStringLiteral("Windows"))));
+    refresh_page(*this);
+
+    // 两台都出现在接收方，初始无选中、发送不可用
+    ASSERT_NE(find_device_row(*page_, "dev-a"), nullptr);
+    ASSERT_NE(find_device_row(*page_, "dev-b"), nullptr);
+    auto* send = find_button(*page_, QStringLiteral("选择文件传给选中设备"));
+    ASSERT_NE(send, nullptr);
+    EXPECT_FALSE(send->isEnabled());
+
+    // 选中 dev-a：仅它勾选，发送可用
+    find_device_row(*page_, "dev-a")->click();
+    EXPECT_TRUE(find_device_row(*page_, "dev-a")->isChecked());
+    EXPECT_FALSE(find_device_row(*page_, "dev-b")->isChecked());
+    EXPECT_TRUE(send->isEnabled());
+
+    const QString path = make_source_file();
+    ASSERT_EQ(page_->send_transfer_request(path),
+              QStringLiteral("书房台式机"));
+
+    const QVector<ShareRecord> records = LocalStore::instance().share_records();
+    ASSERT_EQ(records.size(), 1);  // 恰一条——无广播
+    EXPECT_EQ(records.first().target, QStringLiteral("书房台式机"));
+    EXPECT_EQ(records.first().method, QStringLiteral("隔空传送"));
+    EXPECT_EQ(records.first().content, QStringLiteral("src.bin"));
+    EXPECT_EQ(records.first().target.indexOf(QStringLiteral("客厅笔记本")), -1);
+}
+
+TEST_F(AirdropSendTest, SwitchingSelectionRetargetsRequest)
+{
+    ASSERT_TRUE(LocalStore::instance().add_paired_device(
+        make_device("dev-a", QStringLiteral("书房台式机"), QStringLiteral("Linux"))));
+    ASSERT_TRUE(LocalStore::instance().add_paired_device(
+        make_device("dev-b", QStringLiteral("客厅笔记本"), QStringLiteral("Windows"))));
+    refresh_page(*this);
+
+    // 换选 dev-b 后重发：目标随之只指向 dev-b
+    find_device_row(*page_, "dev-b")->click();
+    const QString path = make_source_file();
+    ASSERT_EQ(page_->send_transfer_request(path),
+              QStringLiteral("客厅笔记本"));
+
+    const QVector<ShareRecord> records = LocalStore::instance().share_records();
+    ASSERT_EQ(records.size(), 1);
+    EXPECT_EQ(records.first().target, QStringLiteral("客厅笔记本"));
+    EXPECT_EQ(records.first().target.indexOf(QStringLiteral("书房台式机")), -1);
+}
+
+TEST_F(AirdropSendTest, NoSelectionMeansNoRequest)
+{
+    ASSERT_TRUE(LocalStore::instance().add_paired_device(
+        make_device("dev-a", QStringLiteral("书房台式机"), QStringLiteral("Linux"))));
+    refresh_page(*this);
+
+    const QString path = make_source_file();
+    EXPECT_TRUE(page_->send_transfer_request(path).isEmpty());
+    EXPECT_TRUE(LocalStore::instance().share_records().isEmpty());
+}
+
+TEST_F(AirdropSendTest, SelectionDiesWithDeviceRemoval)
+{
+    ASSERT_TRUE(LocalStore::instance().add_paired_device(
+        make_device("dev-a", QStringLiteral("书房台式机"), QStringLiteral("Linux"))));
+    refresh_page(*this);
+    find_device_row(*page_, "dev-a")->click();
+
+    // 移除选中设备后刷新：选中清空、发送失能、请求拒绝
+    LocalStore::instance().remove_paired_device("dev-a");
+    refresh_page(*this);
+    auto* send = find_button(*page_, QStringLiteral("选择文件传给选中设备"));
+    ASSERT_NE(send, nullptr);
+    EXPECT_FALSE(send->isEnabled());
+    EXPECT_TRUE(page_->send_transfer_request(make_source_file()).isEmpty());
+}
+
+TEST_F(AirdropSendTest, SelectionSurvivesRefresh)
+{
+    ASSERT_TRUE(LocalStore::instance().add_paired_device(
+        make_device("dev-a", QStringLiteral("书房台式机"), QStringLiteral("Linux"))));
+    ASSERT_TRUE(LocalStore::instance().add_paired_device(
+        make_device("dev-b", QStringLiteral("客厅笔记本"), QStringLiteral("Windows"))));
+    refresh_page(*this);
+    find_device_row(*page_, "dev-a")->click();
+    refresh_page(*this);
+
+    EXPECT_TRUE(find_device_row(*page_, "dev-a")->isChecked());
+    EXPECT_FALSE(find_device_row(*page_, "dev-b")->isChecked());
+    EXPECT_TRUE(find_button(*page_, QStringLiteral("选择文件传给选中设备"))->isEnabled());
 }
 
 TEST(DispatchTaskDialogTest, DispatchEmitsUrlAndDirectory)

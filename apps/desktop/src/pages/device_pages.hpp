@@ -83,7 +83,7 @@ private:
     QMap<QString, QString> test_results_;
 };
 
-/** 隔空传送：发送入口 + 接收方 + 最近传送 */
+/** 隔空传送：发送入口 + 接收方（已配对设备可选中）+ 最近传送 */
 class AirdropPage : public ProtoPage
 {
     Q_OBJECT
@@ -101,9 +101,23 @@ private slots:
     void on_generate_code();
     void on_pair_clicked();
     void on_records_clicked();
+    void on_device_selected();
+    void on_send_file_clicked();
+
+public:
+    /** UI-SEND-001：对当前选中设备发起一条传输请求（ShareRecord 落库，
+     *  target=且仅=选中设备）。成功返回接收方名称；未选中设备 / 设备已移除 /
+     *  文件不存在返回空串。文件对话框与确认弹层在此之外——本方法保持纯逻辑，
+     *  可直接喂路径（测试缝，无模态）。 */
+    QString send_transfer_request(const QString& file_path);
 
 private:
     void build_content();
+    /** 发送按钮随「选中设备仍在配对表」联动（刷新/移除设备后失能） */
+    void update_send_enabled();
+
+    QString selected_device_id_;      // 当前选中接收设备（空=未选）
+    QPushButton* send_button_ = nullptr;
 };
 
 /** NAS / 路由版 Web 管理（屏23）：任务 + 存储 + 配对最小集（本地预览） */

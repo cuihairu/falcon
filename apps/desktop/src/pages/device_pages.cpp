@@ -9,6 +9,8 @@
 #include "../widgets/proto_widgets.hpp"
 
 #include <QCheckBox>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QLabel>
 #include <QPushButton>
 #include <QVBoxLayout>
@@ -480,17 +482,61 @@ void AirdropPage::build_content()
     send_layout->addLayout(grid);
     content->addWidget(send_card);
 
-    auto* receivers_card = section_card(tr("接收方"), this);
+    // 接收方：已配对设备逐台列出、单选；传输请求只发给选中的一台
+    const QVector<PairedDevice> devices = LocalStore::instance().paired_devices();
+    auto* receivers_card = section_card(tr("接收方 · 已配对设备"), this);
     auto* receivers_layout = qobject_cast<QVBoxLayout*>(receivers_card->layout());
-    QVector<QWidget*> cards;
-    cards << node_card(QStringLiteral("▣"), tr("我的设备"), tr("已配对设备 · 物"),
-                       tr("本机"), true, {}, tr("配对记录保存在本地"), receivers_card);
-    cards << node_card(QStringLiteral("◉"), tr("好友"), tr("可信联系人 · 人"),
-                       tr("本机"), true, {}, tr("好友列表保存在本地"), receivers_card);
-    cards << node_card(QStringLiteral("⚡"), tr("一次性会话"), tr("临时码 · 不留存关系"),
-                       tr("本机"), true, {}, tr("码过期即失效"), receivers_card);
-    receivers_layout->addWidget(card_grid(cards, 3, receivers_card));
+    if (devices.isEmpty()) {
+        auto* empty = new QLabel(tr("暂无已配对设备——去「跨设备」页生成传送码，"
+                                    "或在另一台设备上扫码配对。"), receivers_card);
+        empty->setObjectName("summaryCaption");
+        empty->setWordWrap(true);
+        receivers_layout->addWidget(empty);
+    } else {
+        // 刷新后选中仍有效：选中的设备已被移除则清空选中
+        bool selected_alive = false;
+        for (const PairedDevice& device : devices) {
+            if (device.id == selected_device_id_) {
+                selected_alive = true;
+            }
+        }
+        if (!selected_alive) {
+            selected_device_id_.clear();
+        }
+        for (const PairedDevice& device : devices) {
+            auto* row = new QPushButton(receivers_card);
+            row->setCheckable(true);
+            row->setChecked(device.id == selected_device_id_);
+            row->setText(QStringLiteral("▣  %1 · %2").arg(device.name, device.platform)
+                         + (device.online ? tr("　在线") : tr("　离线")));
+            row->setObjectName("deviceRow");
+            row->setProperty(kIdProperty, device.id);
+            connect(row, &QPushButton::clicked, this, &AirdropPage::on_device_selected);
+            receivers_layout->addWidget(row);
+        }
+    }
+    // 其余两个方向保留入口位（好友直传 FriendsPage 已可发起；一次性会话
+    // 属 UI-SEND-002，此处只标边界不冒充可选）
+    QVector<QWidget*> pending_cards;
+    pending_cards << node_card(QStringLiteral("◉"), tr("好友"),
+                               tr("可信联系人 · 人"), tr("后续接入"), false, {},
+                               tr("好友页已可发起好友直传"), receivers_card);
+    pending_cards << node_card(QStringLiteral("⚡"), tr("一次性会话"),
+                               tr("临时码 · 不留存关系"), tr("后续接入"), false, {},
+                               tr("码过期即失效"), receivers_card);
+    receivers_layout->addWidget(card_grid(pending_cards, 2, receivers_card));
     content->addWidget(receivers_card);
+
+    auto* transfer_card = section_card(tr("传送文件"), this);
+    auto* transfer_layout = qobject_cast<QVBoxLayout*>(transfer_card->layout());
+    send_button_ = new QPushButton(tr("选择文件传给选中设备"), transfer_card);
+    connect(send_button_, &QPushButton::clicked, this, &AirdropPage::on_send_file_clicked);
+    transfer_layout->addWidget(send_button_);
+    transfer_layout->addWidget(new QLabel(
+        tr("传输请求只发给选中的接收方；未选中设备时不可发送。"
+           "文件实际传输需后端接入，当前生成传送记录。"), transfer_card), 0, Qt::AlignLeft);
+    content->addWidget(transfer_card);
+    update_send_enabled();
 
     auto* recent_card = section_card(tr("最近传送"), this);
     auto* recent_layout = qobject_cast<QVBoxLayout*>(recent_card->layout());
@@ -517,6 +563,87 @@ void AirdropPage::build_content()
 void AirdropPage::on_generate_code() { emit show_code_requested(); }
 void AirdropPage::on_pair_clicked() { emit pair_code_requested(); }
 void AirdropPage::on_records_clicked() { emit share_records_requested(); }
+
+void AirdropPage::on_device_selected()
+{
+    // 单选语义：点击的设备成为唯一选中（重复点击不取消）
+    auto* row = qobject_cast<QPushButton*>(sender());
+    if (!row) {
+        return;
+    }
+    selected_device_id_ = row->property(kIdProperty).toString();
+    for (auto* sibling : findChildren<QPushButton*>()) {
+        if (sibling->objectName() == QStringLiteral("deviceRow")) {
+            sibling->setChecked(sibling->property(kIdProperty).toString()
+                                == selected_device_id_);
+        }
+    }
+    update_send_enabled();
+}
+
+void AirdropPage::update_send_enabled()
+{
+    if (!send_button_) {
+        return;
+    }
+    // 选中设备必须仍在配对表（刷新/移除后失能——请求绝无悬空目标）
+    bool alive = false;
+    for (const PairedDevice& device : LocalStore::instance().paired_devices()) {
+        if (device.id == selected_device_id_) {
+            alive = true;
+        }
+    }
+    send_button_->setEnabled(alive);
+    send_button_->setToolTip(alive && !selected_device_id_.isEmpty()
+                                 ? QString()
+                                 : tr("先在「接收方」选中一台设备"));
+}
+
+QString AirdropPage::send_transfer_request(const QString& file_path)
+{
+    if (selected_device_id_.isEmpty()) {
+        return QString();
+    }
+    const QFileInfo info(file_path);
+    if (!info.isFile()) {
+        return QString();
+    }
+    PairedDevice target;
+    bool found = false;
+    for (const PairedDevice& device : LocalStore::instance().paired_devices()) {
+        if (device.id == selected_device_id_) {
+            target = device;
+            found = true;
+        }
+    }
+    if (!found) {
+        return QString();
+    }
+    // 传输请求只发给选中的接收方：一条记录、目标=选中设备（无广播）
+    ShareRecord record;
+    record.content = info.fileName();
+    record.size = QLocale::c().formattedDataSize(info.size());
+    record.target = target.name;
+    record.method = tr("隔空传送");
+    record.status = tr("本机演示");
+    LocalStore::instance().add_share_record(record);
+    refresh();
+    return target.name;
+}
+
+void AirdropPage::on_send_file_clicked()
+{
+    const QString path = QFileDialog::getOpenFileName(this, tr("选择要传送的文件"));
+    if (path.isEmpty()) {
+        return;
+    }
+    const QString target = send_transfer_request(path);
+    if (!target.isEmpty()) {
+        QMessageBox::information(this, tr("隔空传送"),
+                                 tr("已向 %1 发送传送请求（仅此一台）。"
+                                    "文件实际传输需后端接入。").arg(target));
+    }
+}
 
 // ============================================================
 // NAS / 路由版 Web 管理
