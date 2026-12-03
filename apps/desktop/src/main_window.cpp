@@ -955,6 +955,12 @@ void MainWindow::create_pages()
             this, [this]() { open_show_code_dialog(QStringLiteral("session")); });
     connect(airdrop_page, &proto::AirdropPage::share_records_requested,
             this, [this]() { content_stack_->setCurrentIndex(PAGE_SHARE_RECORDS); });
+    // 链接传送（UI-SEND-005）：收到的链接可选新建下载——URL 预填进添加
+    // 对话框，用户确认才下发（引擎不自动建任务）
+    connect(airdrop_page, &proto::AirdropPage::create_download_requested,
+            this, [this](const QString& url) {
+                show_add_download_dialog(UrlDetector::parse_url(url), nullptr);
+            });
 
     auto* nas_web_page = new proto::NasWebPage(this);
     content_stack_->addWidget(nas_web_page);

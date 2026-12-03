@@ -12,6 +12,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -558,6 +559,53 @@ void AirdropPage::build_content()
     transfer_layout->addWidget(new QLabel(
         tr("传输请求只发给选中的接收方；未选中设备时不可发送。"
            "文件实际传输需后端接入，当前生成传送记录。"), transfer_card), 0, Qt::AlignLeft);
+
+    // 链接传送（UI-SEND-005）：完整原链接发给选中设备；收到的链接可新建下载
+    auto* link_row = new QHBoxLayout();
+    link_input_ = new QLineEdit(transfer_card);
+    link_input_->setObjectName(QStringLiteral("linkInput"));
+    link_input_->setPlaceholderText(
+        tr("粘贴完整链接（http/https/ftp/magnet 等）"));
+    send_link_button_ = new QPushButton(tr("把链接发给选中设备"), transfer_card);
+    send_link_button_->setObjectName(QStringLiteral("sendLinkButton"));
+    connect(send_link_button_, &QPushButton::clicked,
+            this, &AirdropPage::on_send_link_clicked);
+    link_row->addWidget(link_input_, 1);
+    link_row->addWidget(send_link_button_);
+    transfer_layout->addLayout(link_row);
+
+    // 收到的链接：会话内存（不落盘，记录属 UI-SEND-006）；新建下载交主窗口
+    if (incoming_links_.isEmpty()) {
+        auto* none = new QLabel(
+            tr("收到的链接：暂无（对方发来的链接会出现在这里，可一键新建下载）。"),
+            transfer_card);
+        none->setObjectName("summaryCaption");
+        none->setWordWrap(true);
+        transfer_layout->addWidget(none);
+    } else {
+        for (const QString& url : incoming_links_) {
+            auto* row_widget = new QWidget(transfer_card);
+            auto* row = new QHBoxLayout(row_widget);
+            row->setContentsMargins(0, 0, 0, 0);
+            auto* label = new QLabel(url, row_widget);
+            label->setWordWrap(true);
+            label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            auto* download = new QPushButton(tr("新建下载"), row_widget);
+            download->setObjectName(QStringLiteral("receivedLinkDownload"));
+            download->setProperty(kIdProperty, url);
+            connect(download, &QPushButton::clicked,
+                    this, &AirdropPage::on_new_download_clicked);
+            auto* dismiss = new QPushButton(tr("忽略"), row_widget);
+            dismiss->setObjectName(QStringLiteral("receivedLinkDismiss"));
+            dismiss->setProperty(kIdProperty, url);
+            connect(dismiss, &QPushButton::clicked,
+                    this, &AirdropPage::on_dismiss_link_clicked);
+            row->addWidget(label, 1);
+            row->addWidget(download);
+            row->addWidget(dismiss);
+            transfer_layout->addWidget(row_widget);
+        }
+    }
     content->addWidget(transfer_card);
     update_send_enabled();
 
@@ -610,36 +658,34 @@ void AirdropPage::update_send_enabled()
         return;
     }
     // 选中设备必须仍在配对表（刷新/移除后失能——请求绝无悬空目标）
-    bool alive = false;
-    for (const PairedDevice& device : LocalStore::instance().paired_devices()) {
-        if (device.id == selected_device_id_) {
-            alive = true;
-        }
-    }
+    const bool alive = !selected_device().id.isEmpty();
     send_button_->setEnabled(alive);
     send_button_->setToolTip(alive && !selected_device_id_.isEmpty()
                                  ? QString()
                                  : tr("先在「接收方」选中一台设备"));
+    if (send_link_button_) {
+        send_link_button_->setEnabled(alive);
+    }
+}
+
+PairedDevice AirdropPage::selected_device() const
+{
+    for (const PairedDevice& device : LocalStore::instance().paired_devices()) {
+        if (device.id == selected_device_id_) {
+            return device;
+        }
+    }
+    return {};
 }
 
 QString AirdropPage::send_transfer_request(const QString& file_path)
 {
-    if (selected_device_id_.isEmpty()) {
-        return QString();
-    }
     const QFileInfo info(file_path);
     if (!info.isFile()) {
         return QString();
     }
-    PairedDevice target;
-    bool found = false;
-    for (const PairedDevice& device : LocalStore::instance().paired_devices()) {
-        if (device.id == selected_device_id_) {
-            target = device;
-            found = true;
-        }
-    }
-    if (!found) {
+    const PairedDevice target = selected_device();
+    if (target.id.isEmpty()) {
         return QString();
     }
     // 传输请求只发给选中的接收方：一条记录、目标=选中设备（无广播）
@@ -652,6 +698,71 @@ QString AirdropPage::send_transfer_request(const QString& file_path)
     LocalStore::instance().add_share_record(record);
     refresh();
     return target.name;
+}
+
+QString AirdropPage::send_link_request(const QString& url)
+{
+    const QString link = url.trimmed();
+    if (link.isEmpty()) {
+        return QString();
+    }
+    const PairedDevice target = selected_device();
+    if (target.id.isEmpty()) {
+        return QString();
+    }
+    ShareRecord record;
+    record.content = link;  // 完整原链接入记录（非文件名、无 size）
+    record.target = target.name;
+    record.method = tr("隔空传送");
+    record.status = tr("本机演示");
+    LocalStore::instance().add_share_record(record);
+    refresh();
+    return target.name;
+}
+
+bool AirdropPage::deliver_incoming_link(const QString& url)
+{
+    const QString link = url.trimmed();
+    if (link.isEmpty()) {
+        return false;
+    }
+    incoming_links_ << link;
+    while (incoming_links_.size() > 8) {
+        incoming_links_.removeFirst();  // 只留最近 8 条（会话内存）
+    }
+    refresh();
+    return true;
+}
+
+void AirdropPage::on_send_link_clicked()
+{
+    if (!link_input_) {
+        return;
+    }
+    const QString target = send_link_request(link_input_->text());
+    if (!target.isEmpty()) {
+        QMessageBox::information(this, tr("隔空传送"),
+                                 tr("已把链接发给 %1（仅此一台）。").arg(target));
+    }
+}
+
+void AirdropPage::on_new_download_clicked()
+{
+    auto* button = qobject_cast<QPushButton*>(sender());
+    if (!button) {
+        return;
+    }
+    emit create_download_requested(button->property(kIdProperty).toString());
+}
+
+void AirdropPage::on_dismiss_link_clicked()
+{
+    auto* button = qobject_cast<QPushButton*>(sender());
+    if (!button) {
+        return;
+    }
+    incoming_links_.removeOne(button->property(kIdProperty).toString());
+    refresh();
 }
 
 QString AirdropPage::issue_session_code()

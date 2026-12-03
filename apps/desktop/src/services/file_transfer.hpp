@@ -44,6 +44,7 @@ enum class TransferFrame : quint8 {
     kAck = 0x05,     ///< 已确认偏移（续传基准）：{id,seq,offset}
     kDone = 0x06,    ///< 发送方发完：{id}
     kResult = 0x07,  ///< 接收方终局：{id,ok,reason?}
+    kLink = 0x08,    ///< 链接传送（UI-SEND-005）：{id,url} 完整原链接
 };
 
 /** 传输要约（线面 JSON 与本结构互转） */
@@ -143,6 +144,41 @@ private:
 };
 
 // ============================================================
+// 链接传送发送端（UI-SEND-005）
+// ============================================================
+
+/** LINK → 等 RESULT（同一看门狗），终态 done/refused/failed：refused=
+ *  接收方拒（reason 带回 format/busy）；failed=超时。链接以 {id,url}
+ *  完整原文过线，引擎不做协议白名单——可不可下载由接收端应用判。 */
+class LinkTransferSender : public QObject
+{
+    Q_OBJECT
+public:
+    explicit LinkTransferSender(QObject* parent = nullptr);
+
+    /** 开始发送。同实例只发一次（状态机幂等门）。 */
+    void start(TransferTransport* transport, const QString& url,
+               const QString& transfer_id, int timeout_ms = 30000);
+
+    FileTransferState state() const { return state_; }
+    QString refuse_reason() const { return reason_; }
+
+signals:
+    void state_changed(falcon::desktop::FileTransferState state);
+
+private:
+    void on_frame(const QByteArray& frame);
+    void finish(FileTransferState state, const QString& reason);
+    void arm_watchdog();
+
+    TransferTransport* transport_ = nullptr;
+    QTimer watchdog_;
+    QString transfer_id_;
+    QString reason_;
+    FileTransferState state_ = FileTransferState::idle;
+};
+
+// ============================================================
 // 接收方
 // ============================================================
 
@@ -172,10 +208,14 @@ signals:
     /** 终局（成功或失败都发；reason 为空即成功） */
     void finished(const QString& transfer_id, bool ok, const QString& reason);
     void progress(qint64 received_bytes, qint64 total_bytes);
+    /** UI-SEND-005：收到完整原链接（文件传输忙时以 busy 拒、不发本信号）。
+     *  引擎不自动建下载——接收端应用决定（可选择新建下载）。 */
+    void link_received(const QString& transfer_id, const QString& url);
 
 private:
     void on_frame(const QByteArray& frame);
     void on_offer(const FileTransferOffer& offer);
+    void on_link(const QJsonObject& body);
     void on_chunk(const QJsonObject& body, const QByteArray& payload);
     void on_done(const QJsonObject& body);
     void fail_active(const QString& reason);  ///< 坏数据失败：清 .part

@@ -623,6 +623,108 @@ TEST(FileTransferEngineTest, TwoEnginesOverTcpLoopbackChecksumMatches)
     EXPECT_EQ(sha256_hex(got), sha256_hex(payload));
 }
 
+// ============================================================
+// 链接传送（UI-SEND-005）
+// ============================================================
+
+TEST(FileTransferEngineTest, LinkRoundTripsCompleteUrl)
+{
+    QTemporaryDir dir;
+    PipeTransport tx;
+    PipeTransport rx;
+    wire(tx, rx);
+    FileTransferReceiver receiver;
+    receiver.listen(&rx, dir.filePath(QStringLiteral("incoming")));
+
+    // 完整原链接：query + 编码中文 + 锚点，逐字节过线
+    const QString url = QStringLiteral(
+        "https://example.com/path/pkg.tar.zst?a=1&b=%E4%B8%8B%E8%BD%BD"
+        "&mirror=cn#sha256");
+    QString got_url;
+    QObject::connect(&receiver, &FileTransferReceiver::link_received,
+                     [&](const QString&, const QString& link) {
+                         got_url = link;
+                     });
+
+    LinkTransferSender sender;
+    sender.start(&tx, url, QStringLiteral("L1"));
+    ASSERT_TRUE(wait_for(
+        [&] { return sender.state() == FileTransferState::done; }));
+    EXPECT_EQ(sender.refuse_reason(), QString());
+    EXPECT_EQ(got_url, url);  // 完整原链接逐字节一致
+}
+
+TEST(FileTransferEngineTest, LinkDuringFileTransferBusyRefused)
+{
+    QTemporaryDir dir;
+    PipeTransport tx;
+    PipeTransport rx;
+    wire(tx, rx);
+    FileTransferReceiver receiver;
+    receiver.listen(&rx, dir.filePath(QStringLiteral("incoming")));
+
+    // 只递 OFFER 不发块：接收方接受即 active_（busy 门成立）
+    const QByteArray payload = make_payload(50 * 1024);
+    const QString source =
+        QDir(dir.path()).filePath(QStringLiteral("held.bin"));
+    QFile writer(source);
+    ASSERT_TRUE(writer.open(QIODevice::WriteOnly));
+    ASSERT_EQ(writer.write(payload), payload.size());
+    writer.close();
+
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    hash.addData(payload);
+    FileTransferOffer offer;
+    offer.id = QStringLiteral("hold");
+    offer.name = QStringLiteral("held.bin");
+    offer.size = payload.size();
+    offer.sha256_hex = QString::fromLatin1(hash.result().toHex());
+    rx.deliver(make_transfer_frame(TransferFrame::kOffer, offer_to_json(offer)));
+    ASSERT_TRUE(receiver.active());
+
+    // busy 拒：RESULT 否决带回 busy，链接发送端终态 refused
+    LinkTransferSender sender;
+    sender.start(&tx, QStringLiteral("https://example.com/x"), QStringLiteral("L2"));
+    ASSERT_TRUE(wait_for(
+        [&] { return sender.state() == FileTransferState::refused; }));
+    EXPECT_EQ(sender.refuse_reason(), QStringLiteral("busy"));
+}
+
+TEST(FileTransferEngineTest, MalformedLinkRefusedFormat)
+{
+    QTemporaryDir dir;
+    PipeTransport tx;
+    PipeTransport rx;
+    wire(tx, rx);
+    FileTransferReceiver receiver;
+    receiver.listen(&rx, dir.filePath(QStringLiteral("incoming")));
+
+    LinkTransferSender empty_sender;
+    empty_sender.start(&tx, QStringLiteral("   "), QStringLiteral("L3"));
+    ASSERT_TRUE(wait_for(
+        [&] { return empty_sender.state() == FileTransferState::refused; }));
+    EXPECT_EQ(empty_sender.refuse_reason(), QStringLiteral("format"));
+
+    LinkTransferSender control_sender;
+    control_sender.start(&tx, QStringLiteral("https://a.com/x\nb"),
+                         QStringLiteral("L4"));
+    ASSERT_TRUE(wait_for(
+        [&] { return control_sender.state() == FileTransferState::refused; }));
+    EXPECT_EQ(control_sender.refuse_reason(), QStringLiteral("format"));
+
+    QString got_url = QStringLiteral("sentinel");
+    QObject::connect(&receiver, &FileTransferReceiver::link_received,
+                     [&](const QString&, const QString& link) {
+                         got_url = link;
+                     });
+    LinkTransferSender control2_sender;
+    control2_sender.start(&tx, QStringLiteral("magnet:?xt=urn:btih:abc"),
+                          QStringLiteral("L5"));
+    ASSERT_TRUE(wait_for(
+        [&] { return control2_sender.state() == FileTransferState::done; }));
+    EXPECT_EQ(got_url, QStringLiteral("magnet:?xt=urn:btih:abc"));
+}
+
 } // namespace falcon::desktop
 
 #include "file_transfer_test.moc"

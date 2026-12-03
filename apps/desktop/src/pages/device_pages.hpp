@@ -19,6 +19,8 @@
 #include <QStringList>
 #include <QVector>
 
+class QLineEdit;
+
 namespace falcon::desktop::proto {
 
 /** 跨设备：5 项同步开关 + 我的设备 + 隔空传送入口 */
@@ -98,6 +100,9 @@ signals:
     void share_records_requested();
     /** UI-SEND-002：请求打开一次性会话码展示（purpose=session 的码） */
     void session_code_requested();
+    /** UI-SEND-005：对收到的链接请求新建下载（主窗口接添加下载对话框，
+     *  URL 预填、用户确认后下发——可选，不自动建任务） */
+    void create_download_requested(const QString& url);
 
 private slots:
     void on_generate_code();
@@ -107,6 +112,9 @@ private slots:
     void on_send_file_clicked();
     void on_issue_session_code();
     void on_connect_session_clicked();
+    void on_send_link_clicked();
+    void on_new_download_clicked();
+    void on_dismiss_link_clicked();
 
 public:
     /** UI-SEND-001：对当前选中设备发起一条传输请求（ShareRecord 落库，
@@ -114,6 +122,13 @@ public:
      *  文件不存在返回空串。文件对话框与确认弹层在此之外——本方法保持纯逻辑，
      *  可直接喂路径（测试缝，无模态）。 */
     QString send_transfer_request(const QString& file_path);
+    /** UI-SEND-005：把完整原链接发给选中设备（纯逻辑测试缝）。成功返回
+     *  接收方名称；未选中设备 / 设备已移除 / 链接修剪后为空返回空串。 */
+    QString send_link_request(const QString& url);
+    /** UI-SEND-005：接收一条来自对方的完整链接（纯逻辑缝——DDC 链落地前
+     *  替代引擎 link_received 交联）。链接进「收到的链接」行供新建下载。
+     *  空链接拒收返回 false。仅本会话内存，不落盘（记录属 UI-SEND-006）。 */
+    bool deliver_incoming_link(const QString& url);
 
     /** UI-SEND-002：生成一次性会话码（session 用途，120 秒）。返回码串。 */
     QString issue_session_code();
@@ -126,9 +141,14 @@ private:
     void build_content();
     /** 发送按钮随「选中设备仍在配对表」联动（刷新/移除设备后失能） */
     void update_send_enabled();
+    /** 选中设备仍在配对表则返回该设备，否则返回空 id 的设备 */
+    PairedDevice selected_device() const;
 
     QString selected_device_id_;      // 当前选中接收设备（空=未选）
     QPushButton* send_button_ = nullptr;
+    QPushButton* send_link_button_ = nullptr;
+    QLineEdit* link_input_ = nullptr;
+    QStringList incoming_links_;      // 本会话收到的链接（不落盘）
 };
 
 /** NAS / 路由版 Web 管理（屏23）：任务 + 存储 + 配对最小集（本地预览） */

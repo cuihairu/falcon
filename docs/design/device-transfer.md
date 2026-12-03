@@ -73,6 +73,28 @@ sequence, oversize, io) delete the `.part` and its meta; interruptions
 (timeout, receiver destroyed while active) **keep** them — they are the
 resume base the reconnect continues from. A fresh transfer overwrites them.
 
+## 4c. Link transfer (UI-SEND-005)
+
+A link share rides the same transport seam and RESULT semantics as files:
+
+| type | direction | body |
+|------|-----------|------|
+| LINK (0x08) | sender → receiver | JSON `{id, url}` — the complete original link |
+| RESULT (0x07) | receiver → sender | `{id, ok, reason?}` — ok=true once the link is delivered to the app |
+
+- Sender side is `LinkTransferSender`: send LINK, await RESULT (same
+  watchdog), terminal states done / refused (receiver reason) / failed.
+- Receiver rules: LINK while a file transfer is active → RESULT `busy`
+  (the file slot stays untouched); idle → validate → emit
+  `link_received(id, url)` and RESULT ok=true.
+- Validation at engine level: non-empty after trim, ≤ 4096 chars, no
+  control characters — the **complete original link** must survive the
+  round trip byte-identical; scheme filtering is the app's job (its URL
+  detector decides what is downloadable).
+- The engine never auto-creates downloads: `link_received` is a handoff
+  signal. The desktop page offers 新建下载, which opens the add-download
+  dialog with the URL prefilled (user confirms — optional, not automatic).
+
 ## 5. Receiver rules
 
 - Save to `<save_dir>/<name>.part`; incremental `QCryptographicHash::Sha256`

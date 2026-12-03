@@ -106,6 +106,7 @@ bool parse_transfer_frame(const QByteArray& frame, TransferFrame& type,
     case static_cast<quint8>(TransferFrame::kAck):
     case static_cast<quint8>(TransferFrame::kDone):
     case static_cast<quint8>(TransferFrame::kResult):
+    case static_cast<quint8>(TransferFrame::kLink):
         break;
     default:
         return false;
@@ -353,6 +354,82 @@ void FileTransferSender::arm_watchdog()
 }
 
 // ============================================================
+// 链接传送发送端（UI-SEND-005）
+// ============================================================
+
+LinkTransferSender::LinkTransferSender(QObject* parent)
+    : QObject(parent)
+{
+    watchdog_.setSingleShot(true);
+    connect(&watchdog_, &QTimer::timeout, this, [this]() {
+        finish(FileTransferState::failed, QStringLiteral("timeout"));
+    });
+}
+
+void LinkTransferSender::start(TransferTransport* transport,
+                               const QString& url,
+                               const QString& transfer_id, int timeout_ms)
+{
+    if (state_ != FileTransferState::idle) {
+        return;  // 状态机幂等门：同实例只发一次
+    }
+    transport_ = transport;
+    transfer_id_ = transfer_id;
+    watchdog_.setInterval(timeout_ms);
+    state_ = FileTransferState::offering;
+    emit state_changed(state_);
+    connect(transport_, &TransferTransport::frame_received,
+            this, &LinkTransferSender::on_frame);
+    QJsonObject body;
+    body[QStringLiteral("id")] = transfer_id_;
+    body[QStringLiteral("url")] = url;
+    transport_->send_frame(make_transfer_frame(TransferFrame::kLink, body));
+    arm_watchdog();
+}
+
+void LinkTransferSender::on_frame(const QByteArray& frame)
+{
+    TransferFrame type = TransferFrame::kOffer;
+    QJsonObject body;
+    QByteArray payload;
+    if (!parse_transfer_frame(frame, type, body, payload)) {
+        return;
+    }
+    if (body.value(QStringLiteral("id")).toString() != transfer_id_) {
+        return;  // 不是本传输的帧，忽略
+    }
+    if (type == TransferFrame::kResult) {
+        if (body.value(QStringLiteral("ok")).toBool(false)) {
+            finish(FileTransferState::done, QString());
+        } else {
+            // 链接没有 REFUSE 帧：接收方拒（format/busy）以 RESULT 否决回
+            finish(FileTransferState::refused,
+                   body.value(QStringLiteral("reason")).toString());
+        }
+    }
+}
+
+void LinkTransferSender::finish(FileTransferState state, const QString& reason)
+{
+    watchdog_.stop();
+    if (transport_) {
+        disconnect(transport_, &TransferTransport::frame_received,
+                   this, &LinkTransferSender::on_frame);
+        transport_ = nullptr;
+    }
+    state_ = state;
+    reason_ = reason;
+    emit state_changed(state_);
+}
+
+void LinkTransferSender::arm_watchdog()
+{
+    if (watchdog_.interval() > 0) {
+        watchdog_.start();
+    }
+}
+
+// ============================================================
 // 接收方
 // ============================================================
 
@@ -415,9 +492,48 @@ void FileTransferReceiver::on_frame(const QByteArray& frame)
     case TransferFrame::kDone:
         on_done(body);
         break;
+    case TransferFrame::kLink:
+        on_link(body);
+        break;
     default:
         break;
     }
+}
+
+void FileTransferReceiver::on_link(const QJsonObject& body)
+{
+    const QString id = body.value(QStringLiteral("id")).toString();
+    if (id.isEmpty()) {
+        return;  // 形状坏帧不回话（等发送方超时）
+    }
+    const auto decline = [this, &id](const char* reason) {
+        QJsonObject reply;
+        reply[QStringLiteral("id")] = id;
+        reply[QStringLiteral("ok")] = false;
+        reply[QStringLiteral("reason")] = QString::fromLatin1(reason);
+        transport_->send_frame(make_transfer_frame(TransferFrame::kResult,
+                                                   reply));
+    };
+    if (active_) {
+        decline("busy");  // 文件单槽位传输中：链接拒收、槽位不动
+        return;
+    }
+    const QString url = body.value(QStringLiteral("url")).toString().trimmed();
+    if (url.isEmpty() || url.size() > 4096) {
+        decline("format");
+        return;
+    }
+    for (const QChar c : url) {
+        if (c.category() == QChar::Other_Control) {
+            decline("format");
+            return;
+        }
+    }
+    emit link_received(id, url);  // 完整原链接交应用决断（可新建下载）
+    QJsonObject reply;
+    reply[QStringLiteral("id")] = id;
+    reply[QStringLiteral("ok")] = true;
+    transport_->send_frame(make_transfer_frame(TransferFrame::kResult, reply));
 }
 
 void FileTransferReceiver::on_offer(const FileTransferOffer& offer)
