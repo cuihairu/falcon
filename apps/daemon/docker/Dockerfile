@@ -7,6 +7,9 @@
 # Build (from repo root):
 #   docker build -f apps/daemon/docker/Dockerfile -t cuihairu/falcon-daemon:nightly .
 #
+# Multi-arch (amd64+arm64) with per-arch arch probe + boot + RPC smoke:
+#   apps/daemon/docker/build_multiarch.sh
+#
 # Run (NAS Compose example lives at apps/daemon/docker/docker-compose.yml):
 #   docker run -d --name falcon-daemon \
 #     -p 6800:6800 \

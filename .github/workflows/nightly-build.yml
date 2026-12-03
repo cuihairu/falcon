@@ -727,10 +727,59 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  build-nas-image:
+    name: NAS daemon image (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.timeout }}
+    # arm64 为 qemu 用户态仿真实验腿（同 OpenWrt ipk 约定）：失败不拦截
+    # release 发布，amd64 为真机形态。冒烟在脚本内：uname -m 必须等于
+    # 请求架构（防 buildx 单架构清单静默顶替）+ 容器起得来 + RPC 有应答。
+    continue-on-error: ${{ matrix.experimental || false }}
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            timeout: 45
+            experimental: false
+          - arch: arm64
+            platform: linux/arm64
+            timeout: 165
+            experimental: true
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up QEMU
+        if: matrix.experimental
+        uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and smoke the NAS image
+        run: |
+          FALCON_NAS_PLATFORMS="${{ matrix.platform }}" \
+          FALCON_NAS_TAG="nightly" \
+            apps/daemon/docker/build_multiarch.sh build-nas-images
+
+      - name: Upload NAS image artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: falcon-nas-image-${{ matrix.arch }}
+          path: build-nas-images/*.tar
+          if-no-files-found: error
+          retention-days: 7
+
   create-nightly-release:
     name: Create Nightly Release
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    needs: [build-nightly, build-openwrt-ipk]
+    needs: [build-nightly, build-openwrt-ipk, build-nas-image]
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     timeout-minutes: 15
 
@@ -761,6 +810,15 @@ jobs:
         continue-on-error: true
         with:
           pattern: falcon-openwrt-ipk-*
+          path: .
+          merge-multiple: true
+
+      - name: Download NAS image artifacts
+        # 同 ipk 约定：arm64 qemu 实验腿失败不红 release，ls 守卫兜底。
+        uses: actions/download-artifact@v8.0.2
+        continue-on-error: true
+        with:
+          pattern: falcon-nas-image-*
           path: .
           merge-multiple: true
 
@@ -822,10 +880,11 @@ jobs:
         # falcon-nightly-extension*.zip 同时覆盖 Chromium 单包与 Firefox 包
         # （`-*.zip` 带 '-' 字面量，匹配不到改名后的单 zip）。crx 单独列。
         # ipk 追加行带 ls 守卫：OpenWrt 两腿全灭时 glob 不展开，
-        # 直接把字面量传给 sha256sum 会报错。
+        # 直接把字面量传给 sha256sum 会报错。NAS 镜像 tarball 同款守卫。
         run: |
           sha256sum falcon-desktop-* falcon-nightly-extension*.zip falcon-nightly-extension.crx > SHA256SUMS
           ls ./*.ipk >/dev/null 2>&1 && sha256sum ./*.ipk >> SHA256SUMS || true
+          ls ./falcon-daemon-*.tar >/dev/null 2>&1 && sha256sum ./falcon-daemon-*.tar >> SHA256SUMS || true
 
       - name: Clean old Nightly Release assets
         run: |
@@ -860,6 +919,8 @@ jobs:
             | Firefox | `falcon-nightly-extension-firefox.zip` | 浏览器扩展 Firefox 版（115+）。解压后 about:debugging#/runtime/this-firefox → Load Temporary Add-on… 选解压目录里的 manifest.json（临时加载，重启 Firefox 失效） |
             | OpenWrt | `falcon_*_x86_64.ipk` | x86_64 设备（软路由/虚拟机）。`opkg install` 三包：falcon + luci-app-falcon + app-meta-falcon，静态链接 musl，无额外依赖 |
             | OpenWrt | `falcon_*_aarch64.ipk` | aarch64 设备（qemu 仿真构建，实验性） |
+            | NAS 镜像 | `falcon-daemon-nightly-amd64.tar` | amd64 镜像 tarball（`docker load -i` 安装），已冒烟验证 |
+            | NAS 镜像 | `falcon-daemon-nightly-arm64.tar` | arm64 镜像 tarball（qemu 仿真构建，实验性），已冒烟验证 |
             | 校验 | `SHA256SUMS` | 全部资产的 SHA-256 校验和 |
 
             ### ⚠️ 注意事项
@@ -886,6 +947,7 @@ jobs:
             falcon-nightly-extension.crx
             falcon-nightly-extension-firefox.zip
             *.ipk
+            falcon-daemon-*.tar
             SHA256SUMS
           draft: false
           prerelease: true

@@ -32,6 +32,25 @@ docker compose -f apps/daemon/docker/docker-compose.yml up -d
 Then point any aria2 client (or the falcon desktop app's daemon RPC mode) at
 `http://<nas-ip>:6800` with `token:change-me`.
 
+## Multi-arch images (amd64 + arm64)
+
+`build_multiarch.sh` builds each architecture with buildx, proves the image
+is really the requested arch (`uname -m` inside the image), boots it and
+smokes the RPC (`aria2.getVersion` over JSON-RPC with the secret), then
+`docker save`s a tarball for air-gapped installs:
+
+```bash
+apps/daemon/docker/build_multiarch.sh [output-dir]   # default: build-nas-images/
+```
+
+The nightly workflow runs the same script (arm64 under qemu, experimental
+leg) and attaches the tarballs to the nightly release. The tarball path is
+the install path for NAS boxes without a registry:
+
+```bash
+docker load -i falcon-daemon-nightly-amd64.tar
+```
+
 ## Security notes
 
 - The RPC port must never be exposed raw to the internet; `--rpc-secret` is
@@ -42,8 +61,6 @@ Then point any aria2 client (or the falcon desktop app's daemon RPC mode) at
 
 ## Roadmap
 
-1. Multi-arch nightly publish (`docker buildx` amd64+arm64) alongside the
-   existing desktop artifacts.
-2. fnOS `.fpk` wrapper (fnpack, `--template docker`) → submit to the community
+1. fnOS `.fpk` wrapper (fnpack, `--template docker`) → submit to the community
    store (`conversun/fnos-apps` path) once the image is stable.
-3. DSM `.spk` via SynoCommunity if there is demand.
+2. DSM `.spk` via SynoCommunity if there is demand.
