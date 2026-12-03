@@ -1,6 +1,7 @@
 #include "json_rpc_server.hpp"
 #include "json_rpc_server_detail.hpp"
 #include "browse_service.hpp"  // falcon.listDir 族（NAS-011）
+#include "pairing_service.hpp" // falcon.pair* 族（NAS-012）
 
 #include <falcon/logger.hpp>
 #include <falcon/protocols/fs_rename.hpp>
@@ -72,6 +73,11 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
             "falcon.listDir",
             "falcon.listStorages",
             "falcon.listStorageDir",
+            "falcon.pairStart",
+            "falcon.pairStatus",
+            "falcon.pairConfirm",
+            "falcon.pairCancel",
+            "falcon.pairRemoveDevice",
             "system.listMethods",
             "system.multicall",
         });
@@ -612,6 +618,23 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         if (method == "falcon.listDir") return browse_service_->list_downloads_dir(params);
         if (method == "falcon.listStorages") return browse_service_->list_storages(params);
         return browse_service_->list_storage_dir(params);
+    }
+
+    if (method == "falcon.pairStart" || method == "falcon.pairStatus"
+        || method == "falcon.pairConfirm" || method == "falcon.pairCancel"
+        || method == "falcon.pairRemoveDevice") {
+        // Web 端设备配对（todo NAS-012）：服务由 main 注入——未注入
+        //（旧构建）时报 -32603，与 browse 族同语义
+        if (!pairing_service_) {
+            return json{{"error", json{{"code", -32603},
+                                       {"message",
+                                        "Pairing service unavailable"}}}};
+        }
+        if (method == "falcon.pairStart") return pairing_service_->start_pairing(params);
+        if (method == "falcon.pairStatus") return pairing_service_->pair_status(params);
+        if (method == "falcon.pairConfirm") return pairing_service_->confirm_pairing(params);
+        if (method == "falcon.pairCancel") return pairing_service_->cancel_pairing(params);
+        return pairing_service_->remove_device(params);
     }
 
     if (method == "aria2.changeGlobalOption") {

@@ -116,6 +116,8 @@ if(nlohmann_json_FOUND)
         src/rpc/web_console_assets.hpp
         src/rpc/browse_service.cpp
         src/rpc/browse_service.hpp
+        src/rpc/pairing_service.cpp
+        src/rpc/pairing_service.hpp
         src/rpc/json_rpc_client.cpp
         src/rpc/json_rpc_client.hpp
         src/rpc/aria2_snapshots.cpp

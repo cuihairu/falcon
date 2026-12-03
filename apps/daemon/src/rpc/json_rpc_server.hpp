@@ -30,6 +30,7 @@ class RpcEventBridge;
 class StreamClientState;
 class McpServer;
 class BrowseService;
+class PairingService;
 
 struct JsonRpcServerConfig {
     uint16_t listen_port = 6800;
@@ -82,6 +83,11 @@ public:
     /// 的 falcon.listDir / falcon.listStorages / falcon.listStorageDir。
     /// 未注入时三方法报 -32603；生命周期由调用方管理（main 持有）。
     void set_browse_service(BrowseService* service);
+
+    /// 注入 Web 端设备配对服务（todo NAS-012）：配对码会话 + 已配对
+    /// 设备台账的 falcon.pair* 五方法。未注入时五方法报 -32603；
+    /// 生命周期由调用方管理（main 持有）。
+    void set_pairing_service(PairingService* service);
 
     /// 向所有 WebSocket 订阅者与 MCP SSE 订阅者广播一条 JSON-RPC 通知。
     /// params_json 必须是已序列化的 JSON 数组文本（如 `[{"gid":"..."}]`）；
@@ -142,6 +148,7 @@ private:
     std::function<nlohmann::json(bool)> swarm_share_handler_;
     falcon::desktop::TrashStore* trash_store_ = nullptr;
     BrowseService* browse_service_ = nullptr;
+    PairingService* pairing_service_ = nullptr;
     std::string session_id_;
 
     std::atomic<bool> stop_requested_{false};

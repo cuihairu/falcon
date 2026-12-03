@@ -61,6 +61,9 @@ std::string web_console_html() {
   #browse-path { font-size: 13px; color: #9aa2af; word-break: break-all; }
   .dlink { color: #7aa2ff; text-decoration: none; }
   .dlink:hover { text-decoration: underline; }
+  #pair-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  #pair-code { font-size: 20px; font-weight: 600; letter-spacing: 3px;
+               font-family: ui-monospace, monospace; }
   footer { padding: 10px 20px; font-size: 12px; color: #6b7280; }
 </style>
 </head>
@@ -107,6 +110,20 @@ std::string web_console_html() {
       <table id="browse-table" style="margin-top:10px">
         <thead><tr><th>名称</th><th>类型</th><th>大小</th><th>修改时间</th></tr></thead>
         <tbody id="browse-body"></tbody>
+      </table>
+    </div>
+    <div class="card" id="pair-card" style="margin-top:14px">
+      <div id="pair-row">
+        <label>设备配对</label>
+        <button id="pair-start">发起配对</button>
+        <button id="pair-cancel" class="ghost" hidden>取消配对</button>
+        <span id="pair-code"></span>
+        <span id="pair-state" class="muted"></span>
+        <span id="pair-msg" class="err" style="font-size:12px"></span>
+      </div>
+      <table id="pair-table" style="margin-top:10px">
+        <thead><tr><th>已配对设备</th><th>配对时间</th><th>操作</th></tr></thead>
+        <tbody id="pair-body"></tbody>
       </table>
     </div>
   </div>
@@ -217,6 +234,7 @@ std::string web_console_html() {
           + bytes(r[3].downloadSpeed) + '/s';
       $('conn-state').textContent = '已连接';
       $('conn-state').className = 'ok';
+      loadPairing();  // 配对状态随 2s 轮询刷新（对端确认来自外部 RPC）
     }).catch(renderError);
   }
 
@@ -252,6 +270,7 @@ std::string web_console_html() {
       startPolling();
       loadSources();
       loadBrowse();
+      loadPairing();
     }).catch(function (e) {
       token = '';
       $('login-msg').textContent = '认证失败：' + e.message;
@@ -372,6 +391,68 @@ std::string web_console_html() {
   });
   $('browse-refresh').addEventListener('click', loadBrowse);
   $('browse-body').addEventListener('click', onBrowseClick);
+
+  // ---- 设备配对（todo NAS-012）：发起 → 出示配对码 → 对端确认 → 入册 --
+  function renderPairing(data) {
+    var s = data.session;
+    var has = !!(s && s.code);
+    $('pair-start').hidden = has;
+    $('pair-cancel').hidden = !has;
+    $('pair-code').textContent = has ? s.code : '';
+    if (has) {
+      var left = Number(s.remaining_seconds) || 0;
+      var confirmed = s.state === 'confirmed';
+      $('pair-state').textContent = confirmed
+          ? '对端已确认' : '等待对端确认 · 剩余 ' + left + 's';
+      $('pair-state').className = confirmed ? 'ok' : 'muted';
+    } else {
+      $('pair-state').textContent = '';
+    }
+    var rows = (data.devices || []).map(function (d) {
+      return '<tr><td><b>' + esc(d.name) + '</b><div class="muted">'
+          + esc(d.id) + '</div></td><td class="muted">'
+          + esc(fmtTime(d.paired_at)) + '</td><td><button class="act ghost" '
+          + 'data-p="' + esc(d.id) + '">移除</button></td></tr>';
+    });
+    $('pair-body').innerHTML = rows.length
+        ? rows.join('') : '<tr><td colspan="3" class="muted">暂无已配对设备</td></tr>';
+  }
+
+  function loadPairing() {
+    rpc('falcon.pairStatus', []).then(function (data) {
+      renderPairing(data);
+      $('pair-msg').textContent = '';
+    }).catch(function (e) {
+      $('pair-msg').textContent = '配对状态获取失败：' + e.message;
+    });
+  }
+
+  function startPairing() {
+    $('pair-msg').textContent = '';
+    rpc('falcon.pairStart', []).then(loadPairing).catch(function (e) {
+      $('pair-msg').textContent = '发起失败：' + e.message;
+    });
+  }
+
+  function cancelPairing() {
+    $('pair-msg').textContent = '';
+    rpc('falcon.pairCancel', []).then(loadPairing).catch(function (e) {
+      $('pair-msg').textContent = '取消失败：' + e.message;
+    });
+  }
+
+  function onPairClick(ev) {
+    var btn = ev.target.closest('button[data-p]');
+    if (!btn) return;
+    rpc('falcon.pairRemoveDevice', [btn.getAttribute('data-p')])
+        .then(loadPairing).catch(function (e) {
+          $('pair-msg').textContent = '移除失败：' + e.message;
+        });
+  }
+
+  $('pair-start').addEventListener('click', startPairing);
+  $('pair-cancel').addEventListener('click', cancelPairing);
+  $('pair-body').addEventListener('click', onPairClick);
 
   $('connect-btn').addEventListener('click', connect);
   $('token').addEventListener('keydown', function (ev) {

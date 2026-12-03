@@ -1,9 +1,15 @@
 #include "rpc/json_rpc_server.hpp"
 #include "rpc/browse_service.hpp"  // Web 端目录浏览（todo NAS-011）
+#include "rpc/pairing_service.hpp" // Web 端设备配对（todo NAS-012）
+#include "rpc/web_console_assets.hpp"
 
 #include <csignal>
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
+
+#include <cctype>
+#include <cstring>
+#include <memory>
 
 #include <fcntl.h>
 #include <poll.h>
@@ -842,4 +848,236 @@ TEST(JsonRpcServerWebConsoleTest, ConsoleCarriesBrowseUi) {
     EXPECT_NE(body->find("browse-src"), std::string::npos);
     EXPECT_NE(body->find("falcon.listDir"), std::string::npos);
     EXPECT_NE(body->find("falcon.listStorageDir"), std::string::npos);
+}
+
+// ---- 设备配对（todo NAS-012）：falcon.pair* 五方法 ---------------------
+
+namespace {
+
+/// 配对测试的台账临时路径（一用例一 tag；gtest_discover_tests 一用例一
+/// 进程 pid 天然隔离，单进程全量跑时 tag 兜底防串扰）
+std::filesystem::path pairing_store_path(const char* tag) {
+    return std::filesystem::temp_directory_path()
+           / ("falcon-pair-" + std::string(tag) + "-"
+              + std::to_string(getpid()) + ".json");
+}
+
+/// 配对码形状门：FLCN-XXXXX-XXXXX，正文取自无歧义字符表
+bool pairing_code_shape_ok(const std::string& code) {
+    constexpr const char* kAlphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+    if (code.size() != 16 || code.substr(0, 5) != "FLCN-") return false;
+    if (code[10] != '-') return false;
+    for (int i : {5, 6, 7, 8, 9, 11, 12, 13, 14, 15}) {
+        if (!std::strchr(kAlphabet, code[static_cast<std::size_t>(i)])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+TEST(JsonRpcServerPairingTest, PairingCodeShapeAndNormalization) {
+    const std::string code = falcon::daemon::rpc::make_pairing_code();
+    EXPECT_TRUE(pairing_code_shape_ok(code)) << code;
+    // 归一化容忍小写 / 漏杠 / 空格（手抄输入）
+    const std::string body = code.substr(5, 5) + code.substr(11, 5);
+    std::string sloppy;
+    for (char c : body) {
+        sloppy += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    sloppy.insert(sloppy.size() / 2, 1, ' ');
+    EXPECT_EQ(falcon::daemon::rpc::normalize_pairing_code(sloppy), body);
+    EXPECT_EQ(falcon::daemon::rpc::normalize_pairing_code(""), "");
+}
+
+TEST(JsonRpcServerPairingTest, StartConfirmStatusRoundTrip) {
+    falcon::DownloadEngine engine;
+    falcon::daemon::rpc::JsonRpcServerConfig cfg;
+    cfg.listen_port = 0;
+    cfg.secret = "t";
+    falcon::daemon::rpc::JsonRpcServer server(&engine, cfg);
+    falcon::daemon::rpc::PairingService service(
+        pairing_store_path("roundtrip").generic_string());
+    server.set_pairing_service(&service);
+    ASSERT_TRUE(server.start());
+
+    auto call = [&](const char* method, json params) {
+        params.insert(params.begin(), json("token:t"));
+        return jsonrpc_call("127.0.0.1", server.port(),
+                            {{"jsonrpc", "2.0"}, {"id", 1},
+                             {"method", method}, {"params", params}});
+    };
+
+    // 错码拒绝（会话在场）
+    json started = call("falcon.pairStart", json::array());
+    ASSERT_TRUE(started.contains("result"));
+    const std::string code = started["result"]["code"];
+    EXPECT_TRUE(pairing_code_shape_ok(code));
+    EXPECT_GT(started["result"]["ttl_seconds"].get<int>(), 0);
+
+    json wrong = call("falcon.pairConfirm",
+                      json::array({"FLCN-00000-00000", "书房笔记本"}));
+    ASSERT_TRUE(wrong.contains("error"));
+    EXPECT_NE(std::string(wrong["error"]["message"]).find("配对码不正确"),
+              std::string::npos);
+
+    // 正码入册 → 状态可见（session confirmed + 设备台账）
+    json ok = call("falcon.pairConfirm",
+                   json::array({code, "书房笔记本", "dev-bookroom"}));
+    ASSERT_TRUE(ok.contains("result")) << ok.dump();
+    EXPECT_EQ(ok["result"]["paired"], true);
+    EXPECT_EQ(ok["result"]["device"]["id"], "dev-bookroom");
+
+    json status = call("falcon.pairStatus", json::array());
+    ASSERT_TRUE(status.contains("result"));
+    EXPECT_EQ(status["result"]["session"]["state"], "confirmed");
+    ASSERT_EQ(status["result"]["devices"].size(), 1u);
+    EXPECT_EQ(status["result"]["devices"][0]["name"], "书房笔记本");
+
+    // 会话确认后再确认：码仍有效（同会话重复入册 = 改名更新，不重复占行）
+    json again = call("falcon.pairConfirm",
+                      json::array({code, "书房笔记本（改名）", "dev-bookroom"}));
+    ASSERT_TRUE(again.contains("result"));
+    json status2 = call("falcon.pairStatus", json::array());
+    ASSERT_EQ(status2["result"]["devices"].size(), 1u);
+    EXPECT_EQ(status2["result"]["devices"][0]["name"], "书房笔记本（改名）");
+}
+
+TEST(JsonRpcServerPairingTest, ExpiredSessionRejectedByInjectedClock) {
+    auto now = std::make_shared<std::int64_t>(1000);
+    falcon::daemon::rpc::PairingService service(
+        pairing_store_path("expired").generic_string(), 60,
+        [now] { return *now; });
+
+    json started = service.start_pairing(json::array());
+    ASSERT_TRUE(started.contains("code"));
+    EXPECT_EQ(started["expires_at"].get<std::int64_t>(), 1060);
+
+    // 有效期内可确认
+    const std::string code = started["code"];
+    json ok = service.confirm_pairing(json::array({code, "a", "dev-a"}));
+    ASSERT_TRUE(ok.contains("paired"));
+
+    // 越过有效期：会话即刻作废（惰性清扫）+ 状态里 session 为 null
+    *now = 1061;
+    json status = service.pair_status(json::array());
+    EXPECT_TRUE(status["session"].is_null());
+    json late = service.confirm_pairing(json::array({code, "b", "dev-b"}));
+    ASSERT_TRUE(late.contains("error"));
+    EXPECT_NE(std::string(late["error"]["message"]).find("过期"),
+              std::string::npos);
+    // 迟到确认不得入册
+    EXPECT_EQ(service.pair_status(json::array())["devices"].size(), 1u);
+}
+
+TEST(JsonRpcServerPairingTest, StartSupersedesPreviousCode) {
+    falcon::daemon::rpc::PairingService service(
+        pairing_store_path("supersede").generic_string());
+    json first = service.start_pairing(json::array());
+    json second = service.start_pairing(json::array());
+    ASSERT_TRUE(first.contains("code") && second.contains("code"));
+    const std::string code1 = first["code"];
+    const std::string code2 = second["code"];
+    EXPECT_NE(code1, code2);
+
+    json stale = service.confirm_pairing(json::array({code1, "旧对端"}));
+    ASSERT_TRUE(stale.contains("error"));
+    EXPECT_NE(std::string(stale["error"]["message"]).find("配对码不正确"),
+              std::string::npos);
+    json fresh = service.confirm_pairing(json::array({code2, "新对端"}));
+    EXPECT_TRUE(fresh.contains("paired"));
+    EXPECT_EQ(service.pair_status(json::array())["devices"].size(), 1u);
+}
+
+TEST(JsonRpcServerPairingTest, CancelAndAbsentSessionAndBadParams) {
+    falcon::daemon::rpc::PairingService service(
+        pairing_store_path("cancel").generic_string());
+
+    // 无会话确认 → 清晰报错；坏参数 → -32602
+    json absent = service.confirm_pairing(json::array({"FLCN-AAAAA-BBBBB", "x"}));
+    ASSERT_TRUE(absent.contains("error"));
+    EXPECT_EQ(absent["error"]["code"], -32000);
+    json bad = service.confirm_pairing(json::array({"", "x"}));
+    EXPECT_EQ(bad["error"]["code"], -32602);
+    json no_name = service.confirm_pairing(json::array({"FLCN-AAAAA-BBBBB", ""}));
+    EXPECT_EQ(no_name["error"]["code"], -32602);
+
+    // 发起 → 取消 → 确认失效；再取消幂等成功
+    json started = service.start_pairing(json::array());
+    ASSERT_TRUE(started.contains("code"));
+    const std::string code = started["code"];
+    json cancelled = service.cancel_pairing(json::array());
+    EXPECT_TRUE(cancelled.contains("cancelled"));
+    EXPECT_TRUE(service.pair_status(json::array())["session"].is_null());
+    json dead = service.confirm_pairing(json::array({code, "x"}));
+    EXPECT_TRUE(dead.contains("error"));
+    EXPECT_TRUE(service.cancel_pairing(json::array()).contains("cancelled"));
+}
+
+TEST(JsonRpcServerPairingTest, DevicesPersistAcrossRestartAndRemove) {
+    const auto path = pairing_store_path("persist").generic_string();
+    {
+        falcon::daemon::rpc::PairingService service(path);
+        json started = service.start_pairing(json::array());
+        const std::string code = started["code"];
+        json ok = service.confirm_pairing(json::array({code, "台式机", "dev-desk"}));
+        ASSERT_TRUE(ok.contains("paired"));
+    }
+    // 新实例从台账文件恢复
+    {
+        falcon::daemon::rpc::PairingService service(path);
+        json status = service.pair_status(json::array());
+        ASSERT_EQ(status["devices"].size(), 1u);
+        EXPECT_EQ(status["devices"][0]["id"], "dev-desk");
+        EXPECT_EQ(status["devices"][0]["name"], "台式机");
+        // 新实例无会话（会话不持久化——过期语义由本机时钟驱动）
+        EXPECT_TRUE(status["session"].is_null());
+
+        json removed = service.remove_device(json::array({"dev-desk"}));
+        ASSERT_TRUE(removed.contains("removed"));
+        EXPECT_EQ(removed["devices"].size(), 0u);
+        json unknown = service.remove_device(json::array({"dev-desk"}));
+        EXPECT_EQ(unknown["error"]["code"], -32000);
+    }
+    // 移除同样落盘
+    {
+        falcon::daemon::rpc::PairingService service(path);
+        EXPECT_EQ(service.pair_status(json::array())["devices"].size(), 0u);
+    }
+}
+
+TEST(JsonRpcServerPairingTest, MethodsListedAndServiceUnavailableError) {
+    falcon::DownloadEngine engine;
+    falcon::daemon::rpc::JsonRpcServerConfig cfg;
+    cfg.listen_port = 0;
+    falcon::daemon::rpc::JsonRpcServer server(&engine, cfg);
+    ASSERT_TRUE(server.start());
+
+    // 未注入服务：-32603，与 browse 族同语义
+    json req = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "falcon.pairStart"},
+                {"params", json::array()}};
+    json resp = jsonrpc_call("127.0.0.1", server.port(), req);
+    ASSERT_TRUE(resp.contains("error"));
+    EXPECT_EQ(resp["error"]["code"], -32603);
+
+    // 方法已登记（system.listMethods 含五个 pair 方法）
+    json lm = {{"jsonrpc", "2.0"}, {"id", 2},
+               {"method", "system.listMethods"}, {"params", json::array()}};
+    json listed = jsonrpc_call("127.0.0.1", server.port(), lm);
+    ASSERT_TRUE(listed.contains("result"));
+    int pair_methods = 0;
+    for (const auto& m : listed["result"]) {
+        const std::string name = m.get<std::string>();
+        if (name.rfind("falcon.pair", 0) == 0) ++pair_methods;
+    }
+    EXPECT_EQ(pair_methods, 5);
+}
+
+TEST(JsonRpcServerPairingTest, WebConsoleHtmlContainsPairingCard) {
+    const std::string html = falcon::daemon::rpc::web_console_html();
+    EXPECT_NE(html.find("pair-card"), std::string::npos);
+    EXPECT_NE(html.find("发起配对"), std::string::npos);
+    EXPECT_NE(html.find("falcon.pairStatus"), std::string::npos);
+    EXPECT_NE(html.find("falcon.pairStart"), std::string::npos);
 }

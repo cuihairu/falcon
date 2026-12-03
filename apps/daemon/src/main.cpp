@@ -6,6 +6,7 @@
 
 #include "rpc/json_rpc_server.hpp"
 #include "rpc/browse_service.hpp"
+#include "rpc/pairing_service.hpp"
 #include "daemon/daemon.hpp"
 #include "daemon/config.hpp"
 #include "daemon/swarm_announcer.hpp"
@@ -536,6 +537,11 @@ int main(int argc, char* argv[]) {
                 ? std::filesystem::current_path().generic_string()
                 : browse_config.downloads_dir,
             std::move(browse_defs));
+
+        // Web 端设备配对（todo NAS-012）：配对码会话 + 已配对设备台账
+        // 落在 daemon 所在机器的配置目录（falcon-pairing.json）
+        falcon::daemon::rpc::PairingService pairing_service(
+            falcon::daemon::get_default_config_dir() + "/falcon-pairing.json");
         if (enable_rpc) {
 #ifdef FALCON_HAS_SQLITE3
             rpc_server = std::make_unique<falcon::daemon::rpc::JsonRpcServer>(&engine, rpc_config, task_storage.get());
@@ -545,6 +551,9 @@ int main(int argc, char* argv[]) {
             rpc_server->set_trash_store(&trash_store);
             // falcon.listDir / listStorages / listStorageDir（NAS-011）
             rpc_server->set_browse_service(&browse_service);
+            // falcon.pairStart / pairStatus / pairConfirm / pairCancel /
+            // pairRemoveDevice（NAS-012）
+            rpc_server->set_pairing_service(&pairing_service);
             // aria2.forceShutdown/shutdown → 走正常停机流程（排水 + 落库）
             rpc_server->set_shutdown_handler([&daemon_manager]() { daemon_manager.request_stop(); });
 #ifdef FALCON_HAS_SWARM
