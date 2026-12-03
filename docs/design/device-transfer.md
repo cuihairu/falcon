@@ -95,6 +95,21 @@ A link share rides the same transport seam and RESULT semantics as files:
   signal. The desktop page offers 新建下载, which opens the add-download
   dialog with the URL prefilled (user confirms — optional, not automatic).
 
+## 4d. Transfer-event records (UI-SEND-006)
+
+Share records are the app-level ledger fed by transfer events:
+
+- Every send (file or link) creates a record with a pre-generated id and
+  machine-readable status `sending`; the engine's events drive it:
+  progress → in-session progress line, finished(ok) → `completed`,
+  finished(!ok) → `failed`, user cancel → `canceled`. Four states are
+  distinct in storage (canonical keys; display maps through
+  `share_status_label`, legacy free-text like 本机演示 passes through).
+- Records never store one-time codes: `add_share_record` rejects any
+  record whose content / target / method equals a live 6-digit code
+  (digit-normalized compare).
+- The app layer only; the engine stays record-agnostic (signals only).
+
 ## 5. Receiver rules
 
 - Save to `<save_dir>/<name>.part`; incremental `QCryptographicHash::Sha256`

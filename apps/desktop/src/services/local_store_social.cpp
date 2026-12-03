@@ -14,6 +14,19 @@ namespace falcon::desktop {
 
 namespace {
 
+/** 一次性码规范形（取数字串）；与 local_store.cpp 的 normalized_code 同语义，
+ *  TU 本地各留一份（匿名空间互不可见） */
+QString normalized_code(const QString& code)
+{
+    QString out;
+    for (const QChar& ch : code) {
+        if (ch.isDigit()) {
+            out += ch;
+        }
+    }
+    return out;
+}
+
 QStringList json_to_string_list(const QJsonValue& value)
 {
     QStringList out;
@@ -388,6 +401,25 @@ QVector<ShareRecord> LocalStore::share_records() const
 bool LocalStore::add_share_record(const ShareRecord& record)
 {
     QMutexLocker locker(&mutex_);
+    // 分享记录绝不存一次性码（UI-SEND-006）：content/target/method 任一
+    // 字段规范形等于在效码即拒存，不落盘
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    const QString content_n = normalized_code(record.content);
+    const QString target_n = normalized_code(record.target);
+    const QString method_n = normalized_code(record.method);
+    for (const QJsonValue& value : read_array(QStringLiteral("codes"))) {
+        const QJsonObject item = value.toObject();
+        if (item.value(QStringLiteral("expires_at")).toDouble() <= now) {
+            continue;
+        }
+        const QString code_n = normalized_code(
+            item.value(QStringLiteral("code")).toString());
+        if ((!content_n.isEmpty() && content_n == code_n) ||
+            (!target_n.isEmpty() && target_n == code_n) ||
+            (!method_n.isEmpty() && method_n == code_n)) {
+            return false;
+        }
+    }
     QJsonArray records = read_array(QStringLiteral("records"));
     QJsonObject obj;
     obj[QStringLiteral("id")] = record.id.isEmpty() ? make_id(QStringLiteral("rec_")) : record.id;
@@ -403,11 +435,49 @@ bool LocalStore::add_share_record(const ShareRecord& record)
     return true;
 }
 
+bool LocalStore::update_share_record_status(const QString& record_id,
+                                            const QString& status)
+{
+    QMutexLocker locker(&mutex_);
+    QJsonArray records = read_array(QStringLiteral("records"));
+    bool hit = false;
+    for (QJsonValueRef value : records) {
+        QJsonObject obj = value.toObject();
+        if (obj.value(QStringLiteral("id")).toString() == record_id) {
+            obj[QStringLiteral("status")] = status;
+            value = obj;
+            hit = true;
+            break;
+        }
+    }
+    if (hit) {
+        write_array(QStringLiteral("records"), records);
+    }
+    return hit;
+}
+
 bool LocalStore::clear_share_records()
 {
     QMutexLocker locker(&mutex_);
     write_array(QStringLiteral("records"), QJsonArray());
     return true;
+}
+
+QString share_status_label(const QString& status)
+{
+    if (status == QLatin1String(share_status::kSending)) {
+        return QObject::tr("发送中");
+    }
+    if (status == QLatin1String(share_status::kCompleted)) {
+        return QObject::tr("已完成");
+    }
+    if (status == QLatin1String(share_status::kCanceled)) {
+        return QObject::tr("已取消");
+    }
+    if (status == QLatin1String(share_status::kFailed)) {
+        return QObject::tr("失败");
+    }
+    return status;  // 旧记录自由文本（如「本机演示」）原样透传
 }
 
 } // namespace falcon::desktop

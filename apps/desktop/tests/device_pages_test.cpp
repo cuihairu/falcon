@@ -383,6 +383,101 @@ TEST_F(AirdropSendTest, ReceivedLinkOffersNewDownload)
     EXPECT_EQ(find_button(*page_, QStringLiteral("新建下载")), nullptr);
 }
 
+TEST_F(AirdropSendTest, TransferRecordLifecycleDistinctStates)
+{
+    ASSERT_TRUE(LocalStore::instance().add_paired_device(
+        make_device("dev-a", QStringLiteral("书房台式机"), QStringLiteral("Linux"))));
+    refresh_page(*this);
+    find_device_row(*page_, "dev-a")->click();
+
+    const QString url = QStringLiteral("https://example.com/a.bin");
+    ASSERT_EQ(page_->send_link_request(url), QStringLiteral("书房台式机"));
+
+    // 发送中：记录落 sending，进度行出现，取消钮可见
+    QVector<ShareRecord> records = LocalStore::instance().share_records();
+    ASSERT_EQ(records.size(), 1);
+    EXPECT_EQ(records.last().status, QStringLiteral("sending"));
+    auto* progress = page_->findChild<QLabel*>(
+        QStringLiteral("transferProgress"));
+    ASSERT_NE(progress, nullptr);
+    EXPECT_TRUE(progress->text().contains(QStringLiteral("0%")));
+    EXPECT_NE(find_button(*page_, QStringLiteral("取消传送")), nullptr);
+    EXPECT_FALSE(page_->report_transfer_progress(1, 0));   // 非法 total
+    EXPECT_TRUE(page_->report_transfer_progress(50, 100));
+    EXPECT_TRUE(progress->text().contains(QStringLiteral("50%")));
+
+    // 完成：记录落 completed，取消钮随 sending 态消失
+    EXPECT_TRUE(page_->transfer_finished(true));
+    EXPECT_FALSE(page_->transfer_finished(true));  // 无进行中传送
+    records = LocalStore::instance().share_records();
+    EXPECT_EQ(records.last().status, QStringLiteral("completed"));
+    refresh_page(*this);
+    EXPECT_EQ(find_button(*page_, QStringLiteral("取消传送")), nullptr);
+
+    // 失败：failed 可区分，原因进进度行（refresh 走 deleteLater，先冲再找）
+    ASSERT_EQ(page_->send_link_request(url), QStringLiteral("书房台式机"));
+    EXPECT_TRUE(page_->transfer_finished(false, QStringLiteral("digest")));
+    records = LocalStore::instance().share_records();
+    EXPECT_EQ(records.last().status, QStringLiteral("failed"));
+    refresh_page(*this);
+    EXPECT_TRUE(page_->findChild<QLabel*>(QStringLiteral("transferProgress"))
+                  ->text()
+                  .contains(QStringLiteral("digest")));
+
+    // 取消：canceled 可区分并发出取消信号
+    ASSERT_EQ(page_->send_link_request(url), QStringLiteral("书房台式机"));
+    QString cancel_signal = QStringLiteral("unset");
+    QObject::connect(page_.get(),
+                     &falcon::desktop::proto::AirdropPage::transfer_cancel_requested,
+                     [&] { cancel_signal = QStringLiteral("fired"); });
+    EXPECT_TRUE(page_->transfer_canceled());
+    EXPECT_FALSE(page_->transfer_canceled());  // 幂等：无进行中即 false
+    records = LocalStore::instance().share_records();
+    EXPECT_EQ(cancel_signal, QStringLiteral("fired"));
+    EXPECT_EQ(records.size(), 3);
+    EXPECT_EQ(records[0].status, QStringLiteral("completed"));
+    EXPECT_EQ(records[1].status, QStringLiteral("failed"));
+    EXPECT_EQ(records[2].status, QStringLiteral("canceled"));
+}
+
+TEST_F(AirdropSendTest, ShareRecordNeverStoresOneTimeCode)
+{
+    const QString code = LocalStore::instance().issue_code(
+        QStringLiteral("session"));
+    EXPECT_FALSE(code.isEmpty());
+    const int before = LocalStore::instance().share_records().size();
+
+    ShareRecord leak;
+    leak.content = code;  // 码原文「123 456」形
+    EXPECT_FALSE(LocalStore::instance().add_share_record(leak));
+    ShareRecord leak_compact;
+    leak_compact.content = code;  // 无空格规范形同样命中
+    leak_compact.content.remove(QLatin1Char(' '));
+    EXPECT_FALSE(LocalStore::instance().add_share_record(leak_compact));
+    ShareRecord leak_target;
+    leak_target.target = code;  // target 字段也在守卫面
+    leak_target.content = QStringLiteral("x.bin");
+    EXPECT_FALSE(LocalStore::instance().add_share_record(leak_target));
+    EXPECT_EQ(LocalStore::instance().share_records().size(), before);
+
+    // 良性记录不受误伤（含数字子串但非码本身）
+    ShareRecord benign;
+    benign.content = QStringLiteral("https://example.com/d?n=432198");
+    EXPECT_TRUE(LocalStore::instance().add_share_record(benign));
+    EXPECT_EQ(LocalStore::instance().share_records().size(), before + 1);
+
+    // 显示映射：canonical 键可区分，旧自由文本透传
+    EXPECT_EQ(share_status_label(QStringLiteral("sending")),
+              QObject::tr("发送中"));
+    EXPECT_EQ(share_status_label(QStringLiteral("completed")),
+              QObject::tr("已完成"));
+    EXPECT_EQ(share_status_label(QStringLiteral("canceled")),
+              QObject::tr("已取消"));
+    EXPECT_EQ(share_status_label(QStringLiteral("failed")), QObject::tr("失败"));
+    EXPECT_EQ(share_status_label(QStringLiteral("本机演示")),
+              QStringLiteral("本机演示"));
+}
+
 // ============================================================
 // UI-SEND-002：一次性会话接收方——码连接、到期失效、不生成好友关系
 // ============================================================

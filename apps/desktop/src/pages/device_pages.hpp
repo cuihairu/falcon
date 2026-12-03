@@ -103,6 +103,8 @@ signals:
     /** UI-SEND-005：对收到的链接请求新建下载（主窗口接添加下载对话框，
      *  URL 预填、用户确认后下发——可选，不自动建任务） */
     void create_download_requested(const QString& url);
+    /** UI-SEND-006：用户取消传送（记录已落 canceled，主窗口接到引擎后中止） */
+    void transfer_cancel_requested();
 
 private slots:
     void on_generate_code();
@@ -115,6 +117,7 @@ private slots:
     void on_send_link_clicked();
     void on_new_download_clicked();
     void on_dismiss_link_clicked();
+    void on_transfer_cancel_clicked();
 
 public:
     /** UI-SEND-001：对当前选中设备发起一条传输请求（ShareRecord 落库，
@@ -129,6 +132,15 @@ public:
      *  替代引擎 link_received 交联）。链接进「收到的链接」行供新建下载。
      *  空链接拒收返回 false。仅本会话内存，不落盘（记录属 UI-SEND-006）。 */
     bool deliver_incoming_link(const QString& url);
+    /** UI-SEND-006：传输事件缝（DDC 链落地前由测试/主窗口直喂引擎事件）。
+     *  进度行随发送更新（不落盘）；无进行中传输 / 参数非法返回 false。 */
+    bool report_transfer_progress(qint64 confirmed_bytes, qint64 total_bytes);
+    /** UI-SEND-006：引擎终局回写记录状态（completed / failed，failed 带
+     *  原因进进度行）。无进行中传输返回 false。 */
+    bool transfer_finished(bool ok, const QString& reason = QString());
+    /** UI-SEND-006：用户取消——记录落 canceled、发 transfer_cancel_requested。
+     *  无进行中传输返回 false。 */
+    bool transfer_canceled();
 
     /** UI-SEND-002：生成一次性会话码（session 用途，120 秒）。返回码串。 */
     QString issue_session_code();
@@ -149,6 +161,10 @@ private:
     QPushButton* send_link_button_ = nullptr;
     QLineEdit* link_input_ = nullptr;
     QStringList incoming_links_;      // 本会话收到的链接（不落盘）
+    QString active_record_id_;        // 进行中传送的记录 id（空=无）
+    QString progress_text_;           // 进度/结论行文案（空=不渲染）
+    QPushButton* cancel_button_ = nullptr;
+    QLabel* progress_label_ = nullptr;
 };
 
 /** NAS / 路由版 Web 管理（屏23）：任务 + 存储 + 配对最小集（本地预览） */

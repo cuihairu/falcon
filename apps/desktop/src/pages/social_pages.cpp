@@ -471,7 +471,7 @@ void ShareRecordsPage::build_content()
     for (const ShareRecord& record : records) {
         rows << record.content + QStringLiteral("\t") + record.target + QStringLiteral("\t")
              + record.method + QStringLiteral("\t") + format_timestamp(record.created_at)
-             + QStringLiteral("\t") + record.status;
+             + QStringLiteral("\t") + share_status_label(record.status);
     }
     if (rows.isEmpty()) {
         rows << tr("暂无分享记录\t—\t—\t—\t—");

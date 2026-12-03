@@ -574,6 +574,20 @@ void AirdropPage::build_content()
     link_row->addWidget(send_link_button_);
     transfer_layout->addLayout(link_row);
 
+    // UI-SEND-006：进行中传送的进度行 + 取消（仅 sending 态出现取消钮）
+    if (!progress_text_.isEmpty()) {
+        progress_label_ = new QLabel(progress_text_, transfer_card);
+        progress_label_->setObjectName(QStringLiteral("transferProgress"));
+        transfer_layout->addWidget(progress_label_);
+    }
+    if (!active_record_id_.isEmpty()) {
+        cancel_button_ = new QPushButton(tr("取消传送"), transfer_card);
+        cancel_button_->setObjectName(QStringLiteral("transferCancelButton"));
+        connect(cancel_button_, &QPushButton::clicked,
+                this, &AirdropPage::on_transfer_cancel_clicked);
+        transfer_layout->addWidget(cancel_button_, 0, Qt::AlignLeft);
+    }
+
     // 收到的链接：会话内存（不落盘，记录属 UI-SEND-006）；新建下载交主窗口
     if (incoming_links_.isEmpty()) {
         auto* none = new QLabel(
@@ -616,7 +630,7 @@ void AirdropPage::build_content()
     for (const ShareRecord& record : records) {
         rows << record.content + QStringLiteral("\t") + record.target + QStringLiteral("\t")
              + record.method + QStringLiteral("\t") + format_timestamp(record.created_at)
-             + QStringLiteral("\t") + record.status;
+             + QStringLiteral("\t") + share_status_label(record.status);
     }
     if (rows.isEmpty()) {
         rows << tr("暂无传送记录\t—\t—\t—\t—");
@@ -688,14 +702,18 @@ QString AirdropPage::send_transfer_request(const QString& file_path)
     if (target.id.isEmpty()) {
         return QString();
     }
-    // 传输请求只发给选中的接收方：一条记录、目标=选中设备（无广播）
+    // 传输请求只发给选中的接收方：一条记录、目标=选中设备（无广播）；
+    // 记录 id 预生成——传输事件（UI-SEND-006）按 id 回写状态
     ShareRecord record;
+    record.id = make_id(QStringLiteral("tx_"));
     record.content = info.fileName();
     record.size = QLocale::c().formattedDataSize(info.size());
     record.target = target.name;
     record.method = tr("隔空传送");
-    record.status = tr("本机演示");
+    record.status = QString::fromLatin1(share_status::kSending);
     LocalStore::instance().add_share_record(record);
+    active_record_id_ = record.id;
+    progress_text_ = tr("发送中 · 0%");
     refresh();
     return target.name;
 }
@@ -711,13 +729,61 @@ QString AirdropPage::send_link_request(const QString& url)
         return QString();
     }
     ShareRecord record;
+    record.id = make_id(QStringLiteral("tx_"));
     record.content = link;  // 完整原链接入记录（非文件名、无 size）
     record.target = target.name;
     record.method = tr("隔空传送");
-    record.status = tr("本机演示");
+    record.status = QString::fromLatin1(share_status::kSending);
     LocalStore::instance().add_share_record(record);
+    active_record_id_ = record.id;
+    progress_text_ = tr("发送中 · 0%");
     refresh();
     return target.name;
+}
+
+bool AirdropPage::report_transfer_progress(qint64 confirmed_bytes,
+                                           qint64 total_bytes)
+{
+    if (active_record_id_.isEmpty() || total_bytes <= 0 || confirmed_bytes < 0) {
+        return false;
+    }
+    const int percent = static_cast<int>(
+        qBound<qint64>(qint64(0), confirmed_bytes * 100 / total_bytes,
+                       qint64(100)));
+    progress_text_ = tr("发送中 · %1%").arg(percent);
+    if (progress_label_) {
+        progress_label_->setText(progress_text_);
+    }
+    return true;
+}
+
+bool AirdropPage::transfer_finished(bool ok, const QString& reason)
+{
+    if (active_record_id_.isEmpty()) {
+        return false;
+    }
+    const bool written = LocalStore::instance().update_share_record_status(
+        active_record_id_,
+        QString::fromLatin1(ok ? share_status::kCompleted
+                               : share_status::kFailed));
+    active_record_id_.clear();
+    progress_text_ = ok ? tr("传送完成") : tr("传送失败：%1").arg(reason);
+    refresh();
+    return written;
+}
+
+bool AirdropPage::transfer_canceled()
+{
+    if (active_record_id_.isEmpty()) {
+        return false;
+    }
+    const bool written = LocalStore::instance().update_share_record_status(
+        active_record_id_, QString::fromLatin1(share_status::kCanceled));
+    active_record_id_.clear();
+    progress_text_ = tr("已取消");
+    emit transfer_cancel_requested();
+    refresh();
+    return written;
 }
 
 bool AirdropPage::deliver_incoming_link(const QString& url)
@@ -763,6 +829,11 @@ void AirdropPage::on_dismiss_link_clicked()
     }
     incoming_links_.removeOne(button->property(kIdProperty).toString());
     refresh();
+}
+
+void AirdropPage::on_transfer_cancel_clicked()
+{
+    transfer_canceled();
 }
 
 QString AirdropPage::issue_session_code()

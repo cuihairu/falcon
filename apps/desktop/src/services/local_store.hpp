@@ -106,6 +106,18 @@ struct ShareRecord {
     qint64 created_at = 0;
 };
 
+/** 分享记录状态机读键（UI-SEND-006）：存储/判别用 canonical 键，
+ *  显示经 share_status_label 映射；旧记录自由文本原样透传 */
+namespace share_status {
+inline const char* const kSending = "sending";      ///< 发送中
+inline const char* const kCompleted = "completed";  ///< 已完成
+inline const char* const kCanceled = "canceled";    ///< 已取消
+inline const char* const kFailed = "failed";        ///< 失败
+}  // namespace share_status
+
+/** canonical 状态键 → 显示标签；未知串原样返回（兼容旧记录自由文本） */
+QString share_status_label(const QString& status);
+
 /** 一次性码（本地闭环） */
 struct PairingCode {
     QString code;
@@ -175,7 +187,13 @@ public:
 
     // ---- 分享记录 ----
     QVector<ShareRecord> share_records() const;
+    /** 落一条记录。守卫（UI-SEND-006）：content/target/method 任一字段
+     *  等于在效一次性码（数字规范形）即拒存——分享记录绝不存码。
+     *  record.id 为空则自动生成，非空则保留（引擎事件回写状态用）。 */
     bool add_share_record(const ShareRecord& record);
+    /** 按记录 id 回写状态（传输事件驱动：sending→completed/failed/canceled） */
+    bool update_share_record_status(const QString& record_id,
+                                    const QString& status);
     bool clear_share_records();
 
     // ---- 一次性码 ----
