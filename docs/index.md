@@ -18,7 +18,7 @@ hero:
 
 features:
   - title: Multi-Protocol Support
-    details: The transfer core ships with HTTP/HTTPS, FTP, SFTP, WebDAV, Metalink, and BitTorrent enabled by default, plus optional compatibility plugins for Thunder, QQ Whirlwind, FlashGet, ED2K, and HLS/DASH. Thunder is enabled by default: its classic `thunder://` links decode and delegate to the shared download entry, with download acceptance verified on the CLI, daemon, and desktop entries.
+    details: "The transfer core ships with HTTP/HTTPS, FTP, SFTP, WebDAV, Metalink, and BitTorrent enabled by default, plus optional compatibility plugins for Thunder, QQ Whirlwind, FlashGet, ED2K, and HLS/DASH. Thunder is enabled by default: its classic `thunder://` links decode and delegate to the shared download entry, with download acceptance verified on the CLI, daemon, and desktop entries."
   - title: Event-Driven Engine
     details: Built on a C++17 event-driven architecture with multi-threaded chunked downloads, resumable transfers, and configurable concurrency control.
   - title: Multiple Entry Points
