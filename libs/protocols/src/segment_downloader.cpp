@@ -34,6 +34,23 @@ Bytes segment_size_via_open_handle(const std::string& path) {
     if (sz <= 0) return 0;
     return static_cast<Bytes>(sz);
 }
+
+/// 段文件删除。Windows 扫描器对刚关闭段文件的瞬时句柄占用是
+/// transient（sharing violation，fs_rename 重试 helper 同源教训），
+/// 值得短重试而不是立刻放弃；静默失败会让「整段重来」退化成往
+/// 残存超长文件里追加的谎言（尺寸闸门逐轮拒绝、梯子空转耗尽）
+bool remove_segment_file_with_retry(const std::string& path) {
+    std::error_code rm_ec;
+    for (int tries = 0; tries < 3; ++tries) {
+        if (tries > 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        rm_ec.clear();
+        std::filesystem::remove(path, rm_ec);
+        if (!rm_ec) return true;
+    }
+    return false;
+}
 }  // namespace
 
 SegmentDownloader::SegmentDownloader(DownloadTask::Ptr task,
@@ -262,10 +279,11 @@ bool SegmentDownloader::start(SegmentDownloadFunc download_func) {
             Bytes downloaded = static_cast<Bytes>(sz);
             if (downloaded > segment->size()) {
                 // 超尺寸段不可信（Range 被服务器忽略、旧版缺陷遗留的损坏
-                // 段文件）：删除整段重下，绝不带着可疑数据进 merge
+                // 段文件）：删除整段重下，绝不带着可疑数据进 merge。
+                // 删除失败不在此处卡死：段下载的恢复检测会再次发现超长
+                // 并以诚实错误信息收口（见 download_segment 同款守卫）
                 file.close();
-                std::error_code rm_ec;
-                std::filesystem::remove(segment_path, rm_ec);
+                remove_segment_file_with_retry(segment_path);
                 continue;
             }
             segment->downloaded.store(downloaded);
@@ -447,6 +465,24 @@ void SegmentDownloader::download_segment(
     std::size_t attempt = 0;
     std::string last_error;
 
+    // 段失败记账（重试耗尽与不可恢复失败共用）：failure_.message 只收
+    // 首个原因；failed_/cancelled_ 与 worker 退出路径同一丢失唤醒纪律
+    // （谓词相关状态变更持 workers_mutex_）
+    auto record_failure = [&](const std::string& message) {
+        {
+            std::lock_guard<std::mutex> lock(failure_.mutex);
+            if (!failure_.message.has_value()) {
+                failure_.message = message;
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lock(workers_mutex_);
+            failed_.store(true);
+            cancelled_.store(true);
+        }
+        cv_.notify_all();
+    };
+
     while (!cancelled_.load() && !segment->completed.load() &&
            attempt <= config_.max_retries) {
 
@@ -463,9 +499,18 @@ void SegmentDownloader::download_segment(
         // open_handle），Range 起点才能与 curl 侧 append 落点一致
         Bytes existing_downloaded = segment_size_via_open_handle(segment_path);
         if (existing_downloaded > segment_size) {
-            // 超长段（外部篡改/历史半成品）不可续传，整段重来
-            std::error_code rm_ec;
-            std::filesystem::remove(segment_path, rm_ec);
+            // 超长段（外部篡改/历史半成品）不可续传，整段重来。
+            // 删除失败（Windows 扫描器占用窗口）时「从头重下」是谎言：
+            // Range 0 照发、写侧 app 进残存超长文件，尺寸闸门必然再次
+            // 拒绝并空转耗尽重试梯子——带诚实错误信息立即收口
+            if (!remove_segment_file_with_retry(segment_path)) {
+                record_failure(
+                    "Segment file oversized and cannot be removed: seg" +
+                    std::to_string(segment->index) + " (" +
+                    std::to_string(existing_downloaded) + " > " +
+                    std::to_string(segment_size) + ")");
+                break;
+            }
             existing_downloaded = 0;
         }
         segment->downloaded.store(existing_downloaded);
@@ -534,11 +579,12 @@ void SegmentDownloader::download_segment(
                 Bytes downloaded = static_cast<Bytes>(file.tellg());
                 if (downloaded > segment_size) {
                     // 超尺寸段不可信（本次尝试已确认数据损坏）：删除，
-                    // 下次尝试从段头重来
+                    // 下次尝试从段头重来；删除失败则不动 downloaded，
+                    // 下一轮尝试的恢复检测会发现超长并诚实收口
                     file.close();
-                    std::error_code rm_ec;
-                    std::filesystem::remove(segment_path, rm_ec);
-                    segment->downloaded.store(0);
+                    if (remove_segment_file_with_retry(segment_path)) {
+                        segment->downloaded.store(0);
+                    }
                 } else {
                     segment->downloaded.store(downloaded);
                     if (downloaded >= segment_size) {
@@ -554,23 +600,9 @@ void SegmentDownloader::download_segment(
         }
 
         if (attempt >= config_.max_retries) {
-            {
-                std::lock_guard<std::mutex> lock(failure_.mutex);
-                if (!failure_.message.has_value()) {
-                    if (!last_error.empty()) {
-                        failure_.message = last_error;
-                    } else {
-                        failure_.message = "Segment failed: seg" + std::to_string(segment->index);
-                    }
-                }
-            }
-            // 与 worker 退出路径同一丢失唤醒纪律：谓词相关状态变更持锁
-            {
-                std::lock_guard<std::mutex> lock(workers_mutex_);
-                failed_.store(true);
-                cancelled_.store(true);
-            }
-            cv_.notify_all();
+            record_failure(last_error.empty()
+                               ? "Segment failed: seg" + std::to_string(segment->index)
+                               : last_error);
             break;
         }
 

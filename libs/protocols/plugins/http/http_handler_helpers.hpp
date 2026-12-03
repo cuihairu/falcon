@@ -418,6 +418,20 @@ static bool download_segment_curl(
                     resize_ec);
                 if (!resize_ec) {
                     existing_size = static_cast<std::uintmax_t>(start);
+                } else {
+                    // 截回失败（Windows 扫描器对刚关闭段文件的瞬时占用，
+                    // sharing violation 形态）时若照常 app：服务器仍从
+                    // start 发，写侧却落在更大真实尾——[start, 真实尾)
+                    // 被原样复制，段超长被尺寸闸门拒绝（windows-cl
+                    // RepeatedPauseResumeCyclesComplete 红面 seg2
+                    // +4096 即此形态）。放弃本次尝试，让重试梯子在
+                    // 删除/重开成功后从段头干净重来
+                    FALCON_LOG_WARN(
+                        "HTTP segment resize-to-range failed (ec {}), "
+                        "retry from segment head: {}",
+                        resize_ec.value(), output_path);
+                    curl_easy_cleanup(curl);
+                    return false;
                 }
             }
             mode |= std::ios::app;
