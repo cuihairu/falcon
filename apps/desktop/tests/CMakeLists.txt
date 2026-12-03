@@ -380,6 +380,25 @@ target_include_directories(falcon_desktop_archive_tests
         ${CMAKE_CURRENT_SOURCE_DIR}/../src
 )
 
+# UI-SEND-003：设备间分块传输引擎（docs/design/device-transfer.md）
+add_executable(falcon_desktop_transfer_tests
+    file_transfer_test.cpp
+    ../src/services/file_transfer.cpp
+)
+
+target_link_libraries(falcon_desktop_transfer_tests
+    PRIVATE
+        Qt6::Core
+        Qt6::Network
+        GTest::gtest_main
+        Threads::Threads
+)
+
+target_include_directories(falcon_desktop_transfer_tests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+
 target_compile_features(falcon_desktop_archive_tests PRIVATE cxx_std_17)
 
 gtest_discover_tests(falcon_desktop_archive_tests

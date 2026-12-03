@@ -1,0 +1,93 @@
+# Design: Device-to-Device File Transfer Engine (chunked, checksummed, resume-ready)
+
+> Status: UI-SEND-003 implementation basis. Chunked transfer + receiver disk
+> write + SHA-256 verification. Resume (UI-SEND-004), link payloads
+> (UI-SEND-005) and event-driven records (UI-SEND-006) build on this protocol.
+> Scope: the engine and its wire protocol only; the real peer transport is the
+> device-direct-connection chain (libdatachannel data channels), which this
+> engine reaches through a frame-transport seam.
+
+## 1. Problem
+
+The airdrop UI records transfer requests in `LocalStore` but no bytes move:
+there is no chunked transfer engine behind it. The engine must be testable on
+one machine (two engine instances over one socket or an in-memory duplex),
+and it must not fake a network path that does not exist.
+
+## 2. Placement
+
+```
+apps/desktop/src/services/file_transfer.{hpp,cpp}   engine: framer, sender, receiver, TCP adapter
+apps/desktop/tests/file_transfer_test.cpp           in-memory duplex + TCP loopback suites
+```
+
+QtCore only for the engine; the TCP adapter adds Qt6::Network. The desktop
+library already links both.
+
+## 3. Frame transport seam
+
+`TransferTransport` (abstract QObject): `send_frame(QByteArray)` plus a
+`frame_received(QByteArray)` signal. One instance per endpoint direction
+pair. Concrete forms:
+
+- **In-memory duplex** (tests): signal-to-slot wiring between two endpoints.
+- **TCP loopback adapter** (tests / same-machine demo): `QTcpServer` accept +
+  `QTcpSocket`, 4-byte length prefix reassembly.
+- **libdatachannel data channel** (future, DDC chain): binary messages map
+  1:1 to frames; no engine change expected.
+
+## 4. Wire protocol
+
+Frame = `u32be total_len | u8 type | body`. All JSON bodies are UTF-8
+compact `nlohmann`-free Qt JSON (`QJsonDocument`), keys short and stable.
+
+| type | direction | body |
+|------|-----------|------|
+| OFFER (0x01) | sender → receiver | JSON `{id, name, size, sha256(hex, 64), chunk, purpose}` |
+| ACCEPT (0x02) | receiver → sender | JSON `{id}` |
+| REFUSE (0x03) | receiver → sender | JSON `{id, reason}` reason: `name` / `size` / `exists` / `io` |
+| CHUNK (0x04) | sender → receiver | JSON `{id, seq, offset, size}` + raw payload bytes appended after the JSON |
+| ACK (0x05) | receiver → sender | JSON `{id, seq, offset}` — the confirmed offset (resume base for UI-SEND-004) |
+| DONE (0x06) | sender → receiver | JSON `{id}` after last ACK |
+| RESULT (0x07) | receiver → sender | JSON `{id, ok, reason?}` ok=true after digest match and atomic rename |
+
+Flow is stop-and-wait: sender sends one CHUNK, waits for its ACK, then the
+next. Sequential ACKs give an unambiguous confirmed-offset log, which
+UI-SEND-004 resumes from after a reconnect (receiver keeps the `.part` file
+and its confirmed offset; re-OFFER with same `id` + matching digest continues
+at that offset).
+
+## 5. Receiver rules
+
+- Save to `<save_dir>/<name>.part`; incremental `QCryptographicHash::Sha256`
+  while writing.
+- Name sanitize: reject path separators, `..`, leading dots, empty names.
+- Size gate: refuse offers above `max_file_size` (default 2 GiB) before any
+  payload flows.
+- Final name: refuse if the target already exists (no silent overwrite).
+- DONE: compare computed digest with OFFER digest; match → rename `.part` to
+  final; mismatch / IO error → delete `.part`, RESULT fail. No partial file
+  is ever left under its final name.
+- Every failure answers with REFUSE/RESULT + a machine-readable reason and
+  cleans the `.part` file it created.
+
+## 6. Sender rules
+
+- Compute SHA-256 of the source before OFFER (streams, does not load whole
+  file).
+- Sequential CHUNK/ACK; watchdog timer (default 30 s, configurable) on any
+  awaited reply → state `failed`.
+- Terminal states: `done` / `failed` / `refused`; `refused` carries the
+  receiver's reason.
+
+## 7. Acceptance (UI-SEND-003)
+
+1. Two engines over in-memory duplex: random file byte-identical at the
+   receiver, SHA-256 equal, `.part` cleaned.
+2. Multi-chunk reassembly: file spanning N chunks with ACK-per-chunk.
+3. Corrupted chunk in flight → receiver fails the transfer, no final file,
+   no `.part` residue.
+4. REFUSE paths exercised: existing final file, oversize offer, bad name.
+5. Empty file and UTF-8/space filenames round-trip.
+6. Two engines over real TCP loopback (adapter): checksum equality end to
+   end.
