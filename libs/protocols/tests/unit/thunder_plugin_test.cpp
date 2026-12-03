@@ -12,12 +12,19 @@
 #include <gtest/gtest.h>
 
 #include "thunder_plugin.hpp"
+#include "scripted_http_server.hpp"
 
+#include <falcon/download_engine.hpp>
 #include <falcon/download_task.hpp>
 #include <falcon/exceptions.hpp>
 #include <falcon/protocol_registry.hpp>
 
 #include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
 
 using falcon::DownloadOptions;
 using falcon::DownloadTask;
@@ -45,6 +52,48 @@ std::shared_ptr<DownloadTask> make_task(uint64_t id, const std::string& url) {
 template <typename F>
 void expect_invalid_url(F&& call) {
     EXPECT_THROW(call(), InvalidURLException);
+}
+
+// 经典迅雷包装：base64("AA" + 原站 URL + "ZZ")。测试侧自持编码器，
+// 不依赖 OpenSSL（编码面与插件解码面互为镜像，逐字节可验）。按 3 字节
+// 分组直写，避开位缓冲实现里「尾部不足 3 字节」的移位陷阱。
+constexpr char kBase64Chars[] =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+std::string base64_encode(const std::string& in) {
+    std::string out;
+    out.reserve(((in.size() + 2) / 3) * 4);
+    const auto at = [&](std::size_t i) {
+        return static_cast<unsigned char>(in[i]);
+    };
+    std::size_t i = 0;
+    for (; i + 3 <= in.size(); i += 3) {
+        const unsigned a = at(i), b = at(i + 1), c = at(i + 2);
+        out += kBase64Chars[a >> 2];
+        out += kBase64Chars[((a & 0x03) << 4) | (b >> 4)];
+        out += kBase64Chars[((b & 0x0f) << 2) | (c >> 6)];
+        out += kBase64Chars[c & 0x3f];
+    }
+    const std::size_t rem = in.size() - i;
+    if (rem == 1) {
+        const unsigned a = at(i);
+        out += kBase64Chars[a >> 2];
+        out += kBase64Chars[(a & 0x03) << 4];
+        out += "==";
+    } else if (rem == 2) {
+        const unsigned a = at(i), b = at(i + 1);
+        out += kBase64Chars[a >> 2];
+        out += kBase64Chars[((a & 0x03) << 4) | (b >> 4)];
+        out += kBase64Chars[(b & 0x0f) << 2];
+        out += '=';
+    }
+    return out;
+}
+
+std::string read_file(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in),
+                       std::istreambuf_iterator<char>());
 }
 
 }  // namespace
@@ -128,4 +177,91 @@ TEST_F(ThunderPluginTest, RegistryRoutesThunderUrlsToHandler) {
               "thunder");
     EXPECT_EQ(registry.get_handler_for_url("http://example.com/file.zip"),
               nullptr);
+}
+
+//==============================================================================
+// LINK-001：经典 thunder:// 包装链接经桌面/CLI/daemon 共用的任务入口
+// （DownloadEngine + 内建注册表）在本地 HTTP 源下载成功，成品与源
+// 内容逐字节一致。三入口均无 scheme 白名单、均把 URL 原样交给引擎，
+// 故引擎级验收即覆盖三条路径；此处用内建注册表（register_builtin_
+// protocol_handlers，引擎构造时自动装载）而非手工单插 thunder 处理器。
+//==============================================================================
+
+TEST_F(ThunderPluginTest, WrappedLinkDownloadsThroughSharedEntry) {
+    using falcon::testscripts::FakeResponse;
+    using falcon::testscripts::ScriptedHttpServer;
+    using falcon::testscripts::TempDir;
+
+    ScriptedHttpServer server;
+    server.start();
+
+    // 内建注册表须含 http 处理器承接解码后的内层 URL（libcurl 缺失时
+    // 编译期裁剪）——无 http 则委托链无从走完，跳过而非误报失败
+    {
+        ProtocolRegistry probe;
+        falcon::register_builtin_protocol_handlers(probe);
+        if (probe.get_handler_for_url(server.url("/wrapped.bin")) == nullptr) {
+            server.stop();
+            GTEST_SKIP() << "HTTP plugin not compiled in; cannot exercise "
+                            "wrapped-link delegation";
+        }
+    }
+
+    const std::string body = "falcon wrapped-link payload\n";
+    server.set_response("/wrapped.bin",
+                        FakeResponse{200, "OK", {}, body, false, {}, false,
+                                     false, false, 0, {}});
+
+    const std::string inner = server.url("/wrapped.bin");
+    const std::string wrapped =
+        std::string("thunder://") + base64_encode("AA" + inner + "ZZ");
+
+    TempDir dir;
+    DownloadOptions options;
+    options.output_directory = dir.string();
+    options.output_filename = "wrapped.bin";
+    options.max_connections = 1;
+    options.resume_enabled = false;
+
+    // 共用任务入口：引擎构造即装载内建处理器（含 thunder 与 http），
+    // 包装链接交给引擎路由——不预先手工插处理器
+    falcon::DownloadEngine engine;
+    auto task = engine.add_task(wrapped, options);
+    ASSERT_NE(task, nullptr);
+    ASSERT_TRUE(engine.start_task(task->id()));
+
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds(60)));
+    ASSERT_EQ(task->status(), falcon::TaskStatus::Completed);
+
+    // 成品与源内容逐字节一致
+    const std::string out_path = (dir.path() / "wrapped.bin").string();
+    EXPECT_EQ(read_file(out_path), body);
+
+    // 服务器确已收到对内层 HTTP 源的请求——证明包装链接被真正解出并
+    // 走到本地源，而非空完成
+    EXPECT_GE(server.count_requests("/wrapped.bin"), 1u);
+
+    server.stop();
+}
+
+TEST_F(ThunderPluginTest, SharedEntryRoutesWrappedSchemeWithoutAllowlist) {
+    // 编码器自检：与既有经典向量逐字节一致（防自持编码器尾部移位错）
+    EXPECT_EQ(base64_encode("AAhttp://example.com/file.zipZZ"),
+              "QUFodHRwOi8vZXhhbXBsZS5jb20vZmlsZS56aXBaWg==");
+
+    // 共用入口按 scheme 路由：thunder:// 截给 thunder，http:// 照常
+    // 给 http——不存在 scheme 白名单拒绝包装链接（daemon RPC 与
+    // CLI 把 URL 原样交给引擎，故这一条即三入口的共用事实）
+    ProtocolRegistry registry;
+    falcon::register_builtin_protocol_handlers(registry);
+
+    auto* routed = registry.get_handler_for_url(
+        std::string("thunder://") + base64_encode("AAhttp://x/z.zipZZ"));
+    ASSERT_NE(routed, nullptr);
+    EXPECT_EQ(routed->protocol_name(), "thunder");
+
+    auto* plain = registry.get_handler_for_url("http://example.com/z.zip");
+    if (plain != nullptr) {
+        EXPECT_EQ(plain->protocol_name(), "http");
+    }
 }

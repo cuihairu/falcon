@@ -54,7 +54,9 @@ option(FALCON_ENABLE_METALINK "Enable Metalink plugin" ON)
 option(FALCON_ENABLE_NAT "Enable NAT port mapping (UPnP IGD + NAT-PMP)" ON)
 
 # 私有协议插件
-option(FALCON_ENABLE_THUNDER "Enable Thunder protocol plugin" OFF)
+# Thunder 例外常开（todo LINK-001）：经典 thunder:// 包装链接要经桌面/CLI/
+# daemon 共用的任务入口下载，故进默认构建；其余包装协议仍按可选。
+option(FALCON_ENABLE_THUNDER "Enable Thunder protocol plugin" ON)
 option(FALCON_ENABLE_QQDL "Enable QQDL protocol plugin" OFF)
 option(FALCON_ENABLE_FLASHGET "Enable FlashGet protocol plugin" OFF)
 option(FALCON_ENABLE_ED2K "Enable ED2K protocol plugin" OFF)
