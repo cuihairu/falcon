@@ -283,7 +283,7 @@ Linux 桌面和截图沙盒已重新编译，桌面测试 122/122 通过，沙�
 以 DDC 配对、连接及 daemon 接口为前置。五个同步开关当前已本地持久化。
 
 - [x] UI-SEND-001 [P1] 让隔空传送可选接收设备。验收：两台已配对设备中，传输请求只发给选中的接收方。（2026-12-03：AirdropPage 接收方卡改真实配对设备单选行；send_transfer_request 纯逻辑测试缝（无模态），落库 ShareRecord target=且仅=选中设备，换选即换目标，设备移除后失能拒发；falcon_desktop_device_tests 10/10 绿，证据 /tmp/uisend001/）
-- [ ] UI-SEND-002 [P1] 接通一次性会话传送的接收方。验收：未登录的收发双方通过一次性码连接，码到期失效且不生成好友关系。
+- [x] UI-SEND-002 [P1] 接通一次性会话传送的接收方。验收：未登录的收发双方通过一次性码连接，码到期失效且不生成好友关系。（2026-12-03：LocalStore 新增 OneTimeSession + connect_one_time_session（session 用途门 + 一码一次即作废，绝不写好友/配对表）；AirdropPage 一次性会话卡出码/用码连接入口 + connect_session_by_code 纯逻辑缝；配对路径收紧 purpose=airdrop（配对/会话/登录码互不可冒用）；ShowCodeDialog 参数化用途；device tests 14/14 绿，证据 /tmp/uisend001/session_acceptance.log）
 - [ ] UI-SEND-003 [P1] 接通文件分块传输和接收落盘。验收：两台设备传送文件后，接收端校验值与源文件一致。
 - [ ] UI-SEND-004 [P1] 接通文件断点续传。验收：中途断网后重连，从已确认的偏移继续并通过校验。
 - [ ] UI-SEND-005 [P1] 接通链接传送。验收：接收端得到完整原链接并可选择新建下载。

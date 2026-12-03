@@ -70,7 +70,9 @@ class ShowCodeDialog : public QDialog
 {
     Q_OBJECT
 public:
-    explicit ShowCodeDialog(QWidget* parent = nullptr);
+    /** @param purpose 一次性码用途：airdrop=配对（默认）；session=一次性会话 */
+    explicit ShowCodeDialog(QWidget* parent = nullptr,
+                            const QString& purpose = QStringLiteral("airdrop"));
 
 private slots:
     void refresh_code();
@@ -88,6 +90,7 @@ private:
     QTimer* timer_;
     int remaining_seconds_ = 120;
     QString code_;
+    QString purpose_;
 };
 
 /** 匹配码配对（屏18）：扫码/手输切换 + 6 位本地校验 */

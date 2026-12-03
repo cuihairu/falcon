@@ -405,13 +405,14 @@ void TaskDetailDialog::build_archive_section(const QString& archive_path)
 // ============================================================
 // 展示传送码
 // ============================================================
-ShowCodeDialog::ShowCodeDialog(QWidget* parent)
+ShowCodeDialog::ShowCodeDialog(QWidget* parent, const QString& purpose)
     : QDialog(parent)
     , qr_label_(nullptr)
     , code_label_(nullptr)
     , countdown_label_(nullptr)
     , timer_(nullptr)
     , remaining_seconds_(120)
+    , purpose_(purpose)
 {
     setWindowTitle(tr("展示传送码"));
     resize(520, 470);
@@ -472,7 +473,7 @@ ShowCodeDialog::ShowCodeDialog(QWidget* parent)
 
 void ShowCodeDialog::regenerate()
 {
-    code_ = LocalStore::instance().issue_code(QStringLiteral("airdrop"), 120);
+    code_ = LocalStore::instance().issue_code(purpose_, 120);
     remaining_seconds_ = 120;
 }
 
@@ -632,7 +633,8 @@ void PairCodeDialog::emit_connect()
         QMessageBox::warning(this, tr("匹配码"), tr("请输入 6 位数字码。"));
         return;
     }
-    if (!LocalStore::instance().verify_code(code)) {
+    // 用途门（UI-SEND-002）：只接受配对码；一次性会话码 / 登录码不得由此建立关系
+    if (!LocalStore::instance().verify_code(code, QStringLiteral("airdrop"))) {
         QMessageBox::warning(this, tr("匹配码"), tr("码无效或已过期，请重新生成后再试。"));
         return;
     }

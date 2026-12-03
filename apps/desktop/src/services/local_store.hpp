@@ -113,6 +113,14 @@ struct PairingCode {
     qint64 expires_at = 0;
 };
 
+/** 一次性会话（UI-SEND-002）：码连上即作废，只留「发生过」的连接记录，
+ *  绝不写入好友 / 配对设备表 */
+struct OneTimeSession {
+    QString id;
+    QString peer_label;
+    qint64 created_at = 0;
+};
+
 /** epoch 秒 → 本地化显示串；0 返回「—」 */
 QString format_timestamp(qint64 epoch_seconds);
 
@@ -177,6 +185,12 @@ public:
     bool verify_code(const QString& code, const QString& purpose = QString()) const;
     /** 校验并作废（配对成功后调用） */
     bool consume_code(const QString& code, const QString& purpose = QString());
+
+    // ---- 一次性会话（UI-SEND-002）----
+    QVector<OneTimeSession> one_time_sessions() const;
+    /** 用对方一次性码接通会话：码须为 session 用途且未过期，成功即作废
+     *  （一码一次）；绝不写 friends / paired_devices。失败返回 false。 */
+    bool connect_one_time_session(const QString& code, const QString& peer_label);
 
     QString file_path() const { return file_path_; }
 

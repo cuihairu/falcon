@@ -500,9 +500,9 @@ void MainWindow::refresh_proto_pages()
     if (auto* p = findChild<proto::ShareRecordsPage*>()) p->refresh();
 }
 
-void MainWindow::open_show_code_dialog()
+void MainWindow::open_show_code_dialog(const QString& purpose)
 {
-    proto::ShowCodeDialog dialog(this);
+    proto::ShowCodeDialog dialog(this, purpose);
     dialog.exec();
 }
 
@@ -513,7 +513,7 @@ void MainWindow::open_pair_code_dialog()
             [this](const QString& code) {
                 // 码已由弹层校验通过；此处落库为配对设备，并作废该码
                 LocalStore& store = LocalStore::instance();
-                if (!store.consume_code(code)) {
+                if (!store.consume_code(code, QStringLiteral("airdrop"))) {
                     QMessageBox::warning(this, tr("匹配码配对"), tr("码已过期，请重新生成。"));
                     return;
                 }
@@ -951,6 +951,8 @@ void MainWindow::create_pages()
             this, [this]() { open_show_code_dialog(); });
     connect(airdrop_page, &proto::AirdropPage::pair_code_requested,
             this, [this]() { open_pair_code_dialog(); });
+    connect(airdrop_page, &proto::AirdropPage::session_code_requested,
+            this, [this]() { open_show_code_dialog(QStringLiteral("session")); });
     connect(airdrop_page, &proto::AirdropPage::share_records_requested,
             this, [this]() { content_stack_->setCurrentIndex(PAGE_SHARE_RECORDS); });
 

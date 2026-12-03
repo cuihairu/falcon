@@ -96,6 +96,8 @@ signals:
     void show_code_requested();
     void pair_code_requested();
     void share_records_requested();
+    /** UI-SEND-002：请求打开一次性会话码展示（purpose=session 的码） */
+    void session_code_requested();
 
 private slots:
     void on_generate_code();
@@ -103,6 +105,8 @@ private slots:
     void on_records_clicked();
     void on_device_selected();
     void on_send_file_clicked();
+    void on_issue_session_code();
+    void on_connect_session_clicked();
 
 public:
     /** UI-SEND-001：对当前选中设备发起一条传输请求（ShareRecord 落库，
@@ -110,6 +114,13 @@ public:
      *  文件不存在返回空串。文件对话框与确认弹层在此之外——本方法保持纯逻辑，
      *  可直接喂路径（测试缝，无模态）。 */
     QString send_transfer_request(const QString& file_path);
+
+    /** UI-SEND-002：生成一次性会话码（session 用途，120 秒）。返回码串。 */
+    QString issue_session_code();
+    /** UI-SEND-002：用对方一次性码接通会话（纯逻辑测试缝，无模态）。
+     *  成功返回对方标识；码无效 / 过期 / 已用返回空串。
+     *  不生成好友或配对关系——store 侧保证。 */
+    QString connect_session_by_code(const QString& code);
 
 private:
     void build_content();

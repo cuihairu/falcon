@@ -258,4 +258,46 @@ bool LocalStore::consume_code(const QString& code, const QString& purpose)
     return true;
 }
 
+// ============================================================
+// 一次性会话（UI-SEND-002：一码一次，不生成好友 / 配对关系）
+// ============================================================
+QVector<OneTimeSession> LocalStore::one_time_sessions() const
+{
+    QMutexLocker locker(&mutex_);
+    QVector<OneTimeSession> out;
+    for (const QJsonValue& value : read_array(QStringLiteral("one_time_sessions"))) {
+        const QJsonObject obj = value.toObject();
+        OneTimeSession session;
+        session.id = obj.value(QStringLiteral("id")).toString();
+        session.peer_label = obj.value(QStringLiteral("peer_label")).toString();
+        session.created_at = static_cast<qint64>(
+            obj.value(QStringLiteral("created_at")).toDouble());
+        out.append(session);
+    }
+    return out;
+}
+
+bool LocalStore::connect_one_time_session(const QString& code, const QString& peer_label)
+{
+    // 用途门：配对码（airdrop）/ 登录码（login）接不进会话，
+    // 会话码也进不了配对 / 登录路径（码过期 verify 直接拒）
+    if (!verify_code(code, QStringLiteral("session"))) {
+        return false;
+    }
+    if (!consume_code(code, QStringLiteral("session"))) {
+        return false;  // 一码一次：连上即作废，重放必败
+    }
+    QMutexLocker locker(&mutex_);
+    QJsonArray sessions = read_array(QStringLiteral("one_time_sessions"));
+    QJsonObject obj;
+    obj[QStringLiteral("id")] = make_id(QStringLiteral("ots_"));
+    obj[QStringLiteral("peer_label")] = peer_label;
+    obj[QStringLiteral("created_at")] = static_cast<double>(
+        QDateTime::currentSecsSinceEpoch());
+    sessions.append(obj);
+    write_array(QStringLiteral("one_time_sessions"), sessions);
+    save();
+    return true;
+}
+
 } // namespace falcon::desktop

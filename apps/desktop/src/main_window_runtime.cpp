@@ -559,7 +559,8 @@ void MainWindow::setup_system_tray()
 
     // 原型 ui-next 屏24：展示传送码（复用已本地闭环的 ShowCodeDialog）
     auto* show_code_action = tray_menu_->addAction(tr("展示传送码"));
-    connect(show_code_action, &QAction::triggered, this, &MainWindow::open_show_code_dialog);
+    connect(show_code_action, &QAction::triggered, this,
+            [this]() { open_show_code_dialog(); });  // 菜单入口=配对码（默认 airdrop）
 
     tray_menu_->addSeparator();
 

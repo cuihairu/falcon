@@ -19,6 +19,7 @@
 #include <QTableWidget>
 #include <QFrame>
 #include <QMessageBox>
+#include <QInputDialog>
 #include <QSet>
 
 namespace falcon::desktop::proto {
@@ -515,17 +516,39 @@ void AirdropPage::build_content()
             receivers_layout->addWidget(row);
         }
     }
-    // 其余两个方向保留入口位（好友直传 FriendsPage 已可发起；一次性会话
-    // 属 UI-SEND-002，此处只标边界不冒充可选）
+    // 好友方向保留入口位（好友直传 FriendsPage 已可发起）
     QVector<QWidget*> pending_cards;
     pending_cards << node_card(QStringLiteral("◉"), tr("好友"),
                                tr("可信联系人 · 人"), tr("后续接入"), false, {},
                                tr("好友页已可发起好友直传"), receivers_card);
-    pending_cards << node_card(QStringLiteral("⚡"), tr("一次性会话"),
-                               tr("临时码 · 不留存关系"), tr("后续接入"), false, {},
-                               tr("码过期即失效"), receivers_card);
     receivers_layout->addWidget(card_grid(pending_cards, 2, receivers_card));
     content->addWidget(receivers_card);
+
+    // 一次性会话（UI-SEND-002）：未登录双方经一次性码连接；一码一次、
+    // 120 秒内有效；连上即作废，不生成好友或配对关系
+    auto* session_card = section_card(tr("一次性会话"), this);
+    auto* session_layout = qobject_cast<QVBoxLayout*>(session_card->layout());
+    session_layout->addWidget(new QLabel(
+        tr("未登录也可用：对方出示 6 位一次性码即可连接，120 秒内有效、"
+           "连上即作废；不建立好友或配对关系。"), session_card), 0, Qt::AlignLeft);
+    auto* session_actions = new QHBoxLayout();
+    auto* issue_button = new QPushButton(tr("生成一次性码"), session_card);
+    connect(issue_button, &QPushButton::clicked,
+            this, &AirdropPage::on_issue_session_code);
+    auto* connect_button = new QPushButton(tr("用码连接对方"), session_card);
+    connect(connect_button, &QPushButton::clicked,
+            this, &AirdropPage::on_connect_session_clicked);
+    session_actions->addWidget(issue_button);
+    session_actions->addWidget(connect_button);
+    session_actions->addStretch(1);
+    session_layout->addLayout(session_actions);
+    for (const OneTimeSession& session : LocalStore::instance().one_time_sessions()) {
+        session_layout->addWidget(new QLabel(
+            tr("◉ 已连接 · %1 · %2").arg(session.peer_label,
+                                        format_timestamp(session.created_at)),
+            session_card), 0, Qt::AlignLeft);
+    }
+    content->addWidget(session_card);
 
     auto* transfer_card = section_card(tr("传送文件"), this);
     auto* transfer_layout = qobject_cast<QVBoxLayout*>(transfer_card->layout());
@@ -629,6 +652,46 @@ QString AirdropPage::send_transfer_request(const QString& file_path)
     LocalStore::instance().add_share_record(record);
     refresh();
     return target.name;
+}
+
+QString AirdropPage::issue_session_code()
+{
+    return LocalStore::instance().issue_code(QStringLiteral("session"), 120);
+}
+
+QString AirdropPage::connect_session_by_code(const QString& code)
+{
+    // 一次性码连接（UI-SEND-002，纯逻辑测试缝）：成功=对方标识，
+    // 码无效 / 过期 / 已用返回空；store 侧保证不写好友 / 配对表
+    const QString peer = tr("一次性会话对方");
+    if (!LocalStore::instance().connect_one_time_session(code.trimmed(), peer)) {
+        return QString();
+    }
+    refresh();
+    return peer;
+}
+
+void AirdropPage::on_issue_session_code()
+{
+    emit session_code_requested();
+}
+
+void AirdropPage::on_connect_session_clicked()
+{
+    const QString code = QInputDialog::getText(
+        this, tr("一次性会话"), tr("输入对方展示的 6 位一次性码")).trimmed();
+    if (code.isEmpty()) {
+        return;
+    }
+    const QString peer = connect_session_by_code(code);
+    if (peer.isEmpty()) {
+        QMessageBox::warning(this, tr("一次性会话"),
+                             tr("码无效或已过期（一次性码 120 秒内有效）。"));
+    } else {
+        QMessageBox::information(this, tr("一次性会话"),
+                                 tr("已与 %1 建立一次性会话；未生成好友或配对关系。")
+                                     .arg(peer));
+    }
 }
 
 void AirdropPage::on_send_file_clicked()

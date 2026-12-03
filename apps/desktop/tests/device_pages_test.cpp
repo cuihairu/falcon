@@ -20,6 +20,7 @@
 
 #include <QApplication>
 #include <QFile>
+#include <QLabel>
 #include <QPushButton>
 #include <QTemporaryDir>
 #include <QVector>
@@ -325,6 +326,132 @@ TEST_F(AirdropSendTest, SelectionSurvivesRefresh)
     EXPECT_TRUE(find_device_row(*page_, "dev-a")->isChecked());
     EXPECT_FALSE(find_device_row(*page_, "dev-b")->isChecked());
     EXPECT_TRUE(find_button(*page_, QStringLiteral("选择文件传给选中设备"))->isEnabled());
+}
+
+// ============================================================
+// UI-SEND-002：一次性会话接收方——码连接、到期失效、不生成好友关系
+// ============================================================
+
+class OneTimeSessionTest : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        page_ = std::make_unique<falcon::desktop::proto::AirdropPage>();
+    }
+
+    void TearDown() override
+    {
+        LocalStore& store = LocalStore::instance();
+        for (const PairedDevice& device : store.paired_devices()) {
+            store.remove_paired_device(device.id);
+        }
+        for (const Friend& item : store.friends()) {
+            store.remove_friend(item.id);
+        }
+        for (const FriendRequest& request : store.friend_requests()) {
+            store.resolve_friend_request(request.id, false);
+        }
+    }
+
+    static QPushButton* find_button(const QWidget& page, const QString& text)
+    {
+        for (auto* button : page.findChildren<QPushButton*>()) {
+            if (button->text() == text) {
+                return button;
+            }
+        }
+        return nullptr;
+    }
+
+    static int session_count()
+    {
+        return LocalStore::instance().one_time_sessions().size();
+    }
+
+    /// refresh 后冲 DeferredDelete（clear_content 走 deleteLater，offscreen
+    /// 无事件循环不自动执行——上一版失效控件会污染 findChildren）
+    static void flush_deferred_deletes()
+    {
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+
+    std::unique_ptr<falcon::desktop::proto::AirdropPage> page_;
+};
+
+TEST_F(OneTimeSessionTest, ReceiverConnectsWithoutLoginAndWithoutRelations)
+{
+    LocalStore& store = LocalStore::instance();
+    ASSERT_TRUE(store.friends().isEmpty());
+    ASSERT_TRUE(store.paired_devices().isEmpty());
+    EXPECT_FALSE(store.profile().logged_in);  // 未登录
+
+    const QString code = page_->issue_session_code();
+    ASSERT_EQ(code.size(), 7);  // xxx xxx
+    ASSERT_TRUE(store.verify_code(code, QStringLiteral("session")));
+    const int before = session_count();
+
+    // 接收方经码接通：返回对方标识，只落一次性会话记录
+    ASSERT_EQ(page_->connect_session_by_code(code),
+              QStringLiteral("一次性会话对方"));
+    ASSERT_EQ(session_count(), before + 1);
+
+    // 一码一次：同一码二次连接必败，记录不再增加
+    EXPECT_TRUE(page_->connect_session_by_code(code).isEmpty());
+    EXPECT_EQ(session_count(), before + 1);
+
+    // 不生成好友 / 配对关系
+    EXPECT_TRUE(store.friends().isEmpty());
+    EXPECT_TRUE(store.paired_devices().isEmpty());
+}
+
+TEST_F(OneTimeSessionTest, ExpiredOrWrongPurposeCodeCannotConnect)
+{
+    LocalStore& store = LocalStore::instance();
+    const int before = session_count();
+
+    // 到期失效：ttl=0 出码即过期
+    const QString expired = store.issue_code(QStringLiteral("session"), 0);
+    EXPECT_TRUE(page_->connect_session_by_code(expired).isEmpty());
+
+    // 用途隔离：配对码接不进会话；会话码也进不了配对路径（不生成关系）
+    const QString pair_code = store.issue_code(QStringLiteral("airdrop"), 120);
+    EXPECT_TRUE(page_->connect_session_by_code(pair_code).isEmpty());
+    const QString session_code = page_->issue_session_code();
+    EXPECT_FALSE(store.consume_code(session_code, QStringLiteral("airdrop")));
+
+    EXPECT_EQ(session_count(), before);
+    EXPECT_TRUE(store.friends().isEmpty());
+    EXPECT_TRUE(store.paired_devices().isEmpty());
+}
+
+TEST_F(OneTimeSessionTest, SessionCardListsConnectedPeer)
+{
+    const QString code = page_->issue_session_code();
+    ASSERT_EQ(page_->connect_session_by_code(code),
+              QStringLiteral("一次性会话对方"));
+    flush_deferred_deletes();
+
+    bool peer_shown = false;
+    for (auto* label : page_->findChildren<QLabel*>()) {
+        if (label->text().contains(QStringLiteral("一次性会话对方"))) {
+            peer_shown = true;
+        }
+    }
+    EXPECT_TRUE(peer_shown);
+    EXPECT_NE(find_button(*page_, QStringLiteral("生成一次性码")), nullptr);
+    EXPECT_NE(find_button(*page_, QStringLiteral("用码连接对方")), nullptr);
+}
+
+TEST_F(OneTimeSessionTest, IssueButtonEmitsSessionCodeRequest)
+{
+    int emits = 0;
+    QObject::connect(page_.get(),
+                     &falcon::desktop::proto::AirdropPage::session_code_requested,
+                     page_.get(), [&emits]() { ++emits; });
+    auto* issue = find_button(*page_, QStringLiteral("生成一次性码"));
+    ASSERT_NE(issue, nullptr);
+    issue->click();
+    EXPECT_EQ(emits, 1);
 }
 
 TEST(DispatchTaskDialogTest, DispatchEmitsUrlAndDirectory)
