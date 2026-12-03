@@ -91,6 +91,7 @@ jobs:
             libssl-dev \
             qt6-base-dev \
             qt6-svg-dev \
+            qt6-multimedia-dev \
             patchelf \
             appstream \
             wget
