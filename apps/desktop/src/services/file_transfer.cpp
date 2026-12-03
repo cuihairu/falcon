@@ -109,6 +109,7 @@ bool parse_transfer_frame(const QByteArray& frame, TransferFrame& type,
     case static_cast<quint8>(TransferFrame::kLink):
     case static_cast<quint8>(TransferFrame::kClipboard):
     case static_cast<quint8>(TransferFrame::kTaskSync):
+    case static_cast<quint8>(TransferFrame::kDictSync):
         break;
     default:
         return false;

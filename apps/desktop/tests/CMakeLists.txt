@@ -459,6 +459,36 @@ gtest_discover_tests(falcon_desktop_task_sync_tests
     DISCOVERY_TIMEOUT 30
 )
 
+# DictionarySyncService 测试（UI-SYNC-003，docs/design/device-transfer.md 4g）：
+# 真词库增删（墓碑保留行）/ 帧往返含墓碑 / 条目级时钟合并 / 开关双向门 /
+# 双端收敛（互推一次词面一致，已删词不复活）
+add_executable(falcon_desktop_dict_sync_tests
+    dictionary_sync_test.cpp
+    ../src/services/dictionary_sync.cpp
+    ../src/services/file_transfer.cpp
+    ../src/services/local_store.cpp
+    ../src/services/local_store_social.cpp
+)
+
+target_link_libraries(falcon_desktop_dict_sync_tests
+    PRIVATE
+        Qt6::Core
+        Qt6::Network
+        GTest::gtest
+        Threads::Threads
+)
+
+target_include_directories(falcon_desktop_dict_sync_tests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+
+target_compile_features(falcon_desktop_dict_sync_tests PRIVATE cxx_std_17)
+
+gtest_discover_tests(falcon_desktop_dict_sync_tests
+    DISCOVERY_TIMEOUT 30
+)
+
 target_compile_features(falcon_desktop_archive_tests PRIVATE cxx_std_17)
 
 gtest_discover_tests(falcon_desktop_archive_tests

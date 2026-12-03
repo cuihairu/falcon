@@ -129,6 +129,15 @@ struct SyncedDownloadRecord
     qint64 updated_at = 0;
 };
 
+/** 个人词库条目（UI-SYNC-003）：删除保留行（墓碑 present=false）——
+ *  无墓碑的集合并集会让已删词在下次合并时复活；updated_at 条目级时钟 */
+struct DictionaryEntry
+{
+    QString word;
+    bool present = true;
+    qint64 updated_at = 0;
+};
+
 /** 一次性码（本地闭环） */
 struct PairingCode {
     QString code;
@@ -225,6 +234,18 @@ public:
     /** 存储原样存取——「无重复」不变式在 merge_synced_downloads（引擎层） */
     QVector<SyncedDownloadRecord> synced_downloads() const;
     void save_synced_downloads(const QVector<SyncedDownloadRecord>& records);
+
+    // ---- 个人词库（UI-SYNC-003）----
+    /** 全量条目（含墓碑）——合并面；词面判定修剪非空、≤64 字符 */
+    QVector<DictionaryEntry> dictionary_entries() const;
+    /** 仅在册词条（present=true 的词） */
+    QStringList dictionary_words() const;
+    /** 新增/复活词条（已在册返回 false）；修剪后空或 >64 字符拒绝 */
+    bool add_dictionary_word(const QString& word);
+    /** 删除词条（墓碑；本就不在册返回 false） */
+    bool remove_dictionary_word(const QString& word);
+    /** 合并结果原样落盘（不变式在 merge_dictionary_entries，引擎层） */
+    void save_dictionary_entries(const QVector<DictionaryEntry>& entries);
 
     QString file_path() const { return file_path_; }
 

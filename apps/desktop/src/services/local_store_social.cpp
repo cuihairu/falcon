@@ -518,4 +518,121 @@ void LocalStore::save_synced_downloads(
     save();
 }
 
+// ---- 个人词库（UI-SYNC-003）：墓碑保留行，条目级时钟 ----
+
+namespace {
+
+bool dictionary_word_valid(const QString& raw, QString& trimmed)
+{
+    trimmed = raw.trimmed();
+    return !trimmed.isEmpty() && trimmed.size() <= 64;
+}
+
+} // namespace
+
+QVector<DictionaryEntry> LocalStore::dictionary_entries() const
+{
+    QMutexLocker locker(&mutex_);
+    QVector<DictionaryEntry> out;
+    for (const QJsonValue& value :
+         read_array(QStringLiteral("dictionary_entries"))) {
+        const QJsonObject obj = value.toObject();
+        DictionaryEntry e;
+        e.word = json_string(obj, "w");
+        e.present = obj.value(QStringLiteral("on")).toBool(true);
+        e.updated_at = json_epoch(obj, "t");
+        out.append(e);
+    }
+    return out;
+}
+
+QStringList LocalStore::dictionary_words() const
+{
+    QMutexLocker locker(&mutex_);
+    QStringList words;
+    for (const QJsonValue& value :
+         read_array(QStringLiteral("dictionary_entries"))) {
+        const QJsonObject obj = value.toObject();
+        if (obj.value(QStringLiteral("on")).toBool(true)) {
+            words << json_string(obj, "w");
+        }
+    }
+    return words;
+}
+
+bool LocalStore::add_dictionary_word(const QString& word)
+{
+    QString trimmed;
+    if (!dictionary_word_valid(word, trimmed)) {
+        return false;
+    }
+    QMutexLocker locker(&mutex_);
+    QJsonArray array = read_array(QStringLiteral("dictionary_entries"));
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    for (QJsonValueRef value : array) {
+        QJsonObject obj = value.toObject();
+        if (json_string(obj, "w") == trimmed) {
+            if (obj.value(QStringLiteral("on")).toBool(true)) {
+                return false;  // 已在册
+            }
+            obj.insert(QStringLiteral("on"), true);  // 复活墓碑
+            obj.insert(QStringLiteral("t"), static_cast<double>(now));
+            value = obj;
+            root_[QStringLiteral("dictionary_entries")] = array;
+            save();
+            return true;
+        }
+    }
+    QJsonObject obj;
+    obj.insert(QStringLiteral("w"), trimmed);
+    obj.insert(QStringLiteral("on"), true);
+    obj.insert(QStringLiteral("t"), static_cast<double>(now));
+    array.append(obj);
+    root_[QStringLiteral("dictionary_entries")] = array;
+    save();
+    return true;
+}
+
+bool LocalStore::remove_dictionary_word(const QString& word)
+{
+    QString trimmed;
+    if (!dictionary_word_valid(word, trimmed)) {
+        return false;
+    }
+    QMutexLocker locker(&mutex_);
+    QJsonArray array = read_array(QStringLiteral("dictionary_entries"));
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    for (QJsonValueRef value : array) {
+        QJsonObject obj = value.toObject();
+        if (json_string(obj, "w") == trimmed) {
+            if (!obj.value(QStringLiteral("on")).toBool(true)) {
+                return false;  // 本就不在册
+            }
+            obj.insert(QStringLiteral("on"), false);  // 墓碑保留行
+            obj.insert(QStringLiteral("t"), static_cast<double>(now));
+            value = obj;
+            root_[QStringLiteral("dictionary_entries")] = array;
+            save();
+            return true;
+        }
+    }
+    return false;
+}
+
+void LocalStore::save_dictionary_entries(
+    const QVector<DictionaryEntry>& entries)
+{
+    QMutexLocker locker(&mutex_);
+    QJsonArray array;
+    for (const DictionaryEntry& e : entries) {
+        QJsonObject obj;
+        obj.insert(QStringLiteral("w"), e.word);
+        obj.insert(QStringLiteral("on"), e.present);
+        obj.insert(QStringLiteral("t"), static_cast<double>(e.updated_at));
+        array.append(obj);
+    }
+    root_[QStringLiteral("dictionary_entries")] = array;
+    save();
+}
+
 } // namespace falcon::desktop

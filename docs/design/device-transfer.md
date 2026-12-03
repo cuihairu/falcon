@@ -165,6 +165,32 @@ Periodic/one-shot push of the local download list to paired peers:
 - Fire-and-forget like clipboard sync (no ACK). Real transport and the
   push cadence belong to the DDC chain host.
 
+## 4g. Personal dictionary sync (UI-SYNC-003)
+
+Snapshot-with-tombstones sync of the user dictionary:
+
+| type | direction | body |
+|------|-----------|------|
+| DICTSYNC (0x0B) | any peer → any peer | JSON `{device, entries:[{w, on, t}]}` |
+
+- **Store owns the truth**: `LocalStore::dictionary_entries()` — one
+  row per word `{word, present, updated_at}`; deletions keep the row as
+  a tombstone (`present=false`). `dictionary_words()` returns present
+  words only. `add_dictionary_word` / `remove_dictionary_word` bump
+  `updated_at` (wall clock, ms).
+- **Why tombstones**: a plain union of word sets resurrects deleted
+  words on the next merge. With tombstones + entry-wise `t`-wins merge
+  (`merge_dictionary_entries`), delete beats the older add everywhere
+  and a later re-add beats the older tombstone — both ends converge to
+  the same word set after each side pushes once.
+- Merge is idempotent, keyed by word; strict `>` wins (ties keep the
+  local row — no oscillation).
+- Gates: `sync.dictionary` switch live-read both directions, same as
+  4e/4f. Caps: empty words dropped, ≤ `kDictSyncMaxEntries` (500) per
+  frame, words ≤ 64 chars (validation at store add).
+- Service (`dictionary_sync.hpp`): `push_snapshot(device)` reads the
+  real store and sends; inbound frames merge + save + `merged` signal.
+
 ## 5. Receiver rules
 
 - Save to `<save_dir>/<name>.part`; incremental `QCryptographicHash::Sha256`
