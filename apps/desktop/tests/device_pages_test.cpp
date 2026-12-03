@@ -329,6 +329,61 @@ TEST_F(AirdropSendTest, SelectionSurvivesRefresh)
 }
 
 // ============================================================
+// UI-SEND-005：链接传送——完整原链接发选中设备；收到的链接可新建下载
+// ============================================================
+
+TEST_F(AirdropSendTest, LinkSendGoesToSelectedDeviceWithCompleteUrl)
+{
+    // 未选中设备：链接请求拒绝（与文件请求同门）
+    ASSERT_TRUE(LocalStore::instance().add_paired_device(
+        make_device("dev-a", QStringLiteral("书房台式机"), QStringLiteral("Linux"))));
+    const QString url = QStringLiteral(
+        "https://example.com/pkg.tar.zst?a=1&b=%E4%B8%8B%E8%BD%BD#sha256");
+    EXPECT_EQ(page_->send_link_request(url), QString());
+
+    refresh_page(*this);
+    find_device_row(*page_, "dev-a")->click();
+    auto* send_link = find_button(*page_, QStringLiteral("把链接发给选中设备"));
+    ASSERT_NE(send_link, nullptr);
+    EXPECT_TRUE(send_link->isEnabled());
+
+    ASSERT_EQ(page_->send_link_request(url), QStringLiteral("书房台式机"));
+    const QVector<ShareRecord> records = LocalStore::instance().share_records();
+    ASSERT_EQ(records.size(), 1);
+    EXPECT_EQ(records.first().content, url);  // 完整原链接逐字节入记录
+    EXPECT_EQ(records.first().target, QStringLiteral("书房台式机"));
+
+    // 空链接拒收
+    EXPECT_EQ(page_->send_link_request(QStringLiteral("   ")), QString());
+}
+
+TEST_F(AirdropSendTest, ReceivedLinkOffersNewDownload)
+{
+    const QString url = QStringLiteral(
+        "https://mirror.example.com/falcon-1.0.tar.zst?sig=abc&mirror=cn");
+    EXPECT_FALSE(page_->deliver_incoming_link(QStringLiteral("   ")));  // 空拒收
+    ASSERT_TRUE(page_->deliver_incoming_link(url));
+    refresh_page(*this);
+
+    // 收到的链接完整呈现 + 新建下载按钮发出完整原链接
+    auto* download = find_button(*page_, QStringLiteral("新建下载"));
+    ASSERT_NE(download, nullptr);
+    QString emitted;
+    QObject::connect(page_.get(),
+                     &falcon::desktop::proto::AirdropPage::create_download_requested,
+                     [&](const QString& link) { emitted = link; });
+    download->click();
+    EXPECT_EQ(emitted, url);
+
+    // 忽略移除该行
+    auto* dismiss = find_button(*page_, QStringLiteral("忽略"));
+    ASSERT_NE(dismiss, nullptr);
+    dismiss->click();
+    refresh_page(*this);
+    EXPECT_EQ(find_button(*page_, QStringLiteral("新建下载")), nullptr);
+}
+
+// ============================================================
 // UI-SEND-002：一次性会话接收方——码连接、到期失效、不生成好友关系
 // ============================================================
 
