@@ -322,6 +322,26 @@ public:
 
     bool try_recv(PunchEndpoint& from, std::vector<uint8_t>& payload) override
     {
+        // 非阻塞语义用零超时 select 实现而非 MSG_DONTWAIT：WinSock 没有
+        // per-call 的 MSG_DONTWAIT（MSVC C2065 实证），socket 级 FIONBIO
+        // 又会改变 send_to 的行为；select 两平台语义一致
+#if defined(_WIN32)
+        fd_set rfds;
+        FD_ZERO(&rfds);
+        FD_SET(static_cast<SOCKET>(fd_), &rfds);
+        timeval tv{0, 0};
+        if (::select(0, &rfds, nullptr, nullptr, &tv) <= 0) {
+            return false;
+        }
+#else
+        fd_set rfds;
+        FD_ZERO(&rfds);
+        FD_SET(fd_, &rfds);
+        timeval tv{0, 0};
+        if (::select(fd_ + 1, &rfds, nullptr, nullptr, &tv) <= 0) {
+            return false;
+        }
+#endif
         sockaddr_in sa{};
 #if defined(_WIN32)
         int slen = static_cast<int>(sizeof(sa));
@@ -331,7 +351,7 @@ public:
         std::vector<char> buf(1500);
         const auto n = ::recvfrom(fd_, buf.data(),
                                   static_cast<size_t>(buf.size()),
-                                  MSG_DONTWAIT, reinterpret_cast<sockaddr*>(&sa), &slen);
+                                  0, reinterpret_cast<sockaddr*>(&sa), &slen);
         if (n <= 0) {
             return false;
         }
