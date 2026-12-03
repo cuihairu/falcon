@@ -313,6 +313,8 @@ add_executable(falcon_desktop_page_tests
     ../src/widgets/task_table_widget.cpp
     ../src/utils/icon_utils.cpp
     ../src/services/task_order.cpp
+    ../src/services/archive_extract.cpp
+    ../src/services/extraction_service.cpp
     ../resources.qrc
 )
 
@@ -323,12 +325,20 @@ target_link_libraries(falcon_desktop_page_tests
         Qt6::Widgets
         Qt6::Svg
         Qt6::Multimedia
+        Qt6::Concurrent
         falcon_daemon_rpc_client
         Falcon::core
         Falcon::drives
         GTest::gtest
         Threads::Threads
 )
+
+if(LibArchive_FOUND)
+    target_compile_definitions(falcon_desktop_page_tests
+        PRIVATE FALCON_DESKTOP_HAVE_LIBARCHIVE)
+    target_link_libraries(falcon_desktop_page_tests
+        PRIVATE LibArchive::LibArchive)
+endif()
 
 target_include_directories(falcon_desktop_page_tests
     PRIVATE
@@ -342,6 +352,74 @@ gtest_discover_tests(falcon_desktop_page_tests
     DISCOVERY_TIMEOUT 30
     PROPERTIES ENVIRONMENT
                "FALCON_PLUGIN_DIR=${CMAKE_BINARY_DIR}/falcon/plugins"
+)
+
+# 解压引擎测试（archive_extract）：不依赖页面层；libarchive 未接入时
+# 引擎代码照常编译，用例按 available() 自跳过
+add_executable(falcon_desktop_archive_tests
+    archive_extract_test.cpp
+    ../src/services/archive_extract.cpp
+)
+
+target_link_libraries(falcon_desktop_archive_tests
+    PRIVATE
+        Qt6::Core
+        GTest::gtest_main
+        Threads::Threads
+)
+
+if(LibArchive_FOUND)
+    target_compile_definitions(falcon_desktop_archive_tests
+        PRIVATE FALCON_DESKTOP_HAVE_LIBARCHIVE)
+    target_link_libraries(falcon_desktop_archive_tests
+        PRIVATE LibArchive::LibArchive)
+endif()
+
+target_include_directories(falcon_desktop_archive_tests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+
+target_compile_features(falcon_desktop_archive_tests PRIVATE cxx_std_17)
+
+gtest_discover_tests(falcon_desktop_archive_tests
+    DISCOVERY_TIMEOUT 30
+)
+
+# ExtractionService 语义测试（todo F-DL-EXTRACT）：白名单/默认落点/
+# 自动解压覆盖优先级 + 同包 busy 防并发（真实 zip 现场造，作业收口
+# 走事件循环自旋等待）。自定义 main（QCoreApplication，无 gtest_main）；
+# libarchive 未接入时纯语义用例照跑，作业类用例按 available() 自跳过
+add_executable(falcon_desktop_extraction_tests
+    extraction_service_test.cpp
+    ../src/services/archive_extract.cpp
+    ../src/services/extraction_service.cpp
+)
+
+target_link_libraries(falcon_desktop_extraction_tests
+    PRIVATE
+        Qt6::Core
+        Qt6::Concurrent
+        GTest::gtest
+        Threads::Threads
+)
+
+if(LibArchive_FOUND)
+    target_compile_definitions(falcon_desktop_extraction_tests
+        PRIVATE FALCON_DESKTOP_HAVE_LIBARCHIVE)
+    target_link_libraries(falcon_desktop_extraction_tests
+        PRIVATE LibArchive::LibArchive)
+endif()
+
+target_include_directories(falcon_desktop_extraction_tests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+
+target_compile_features(falcon_desktop_extraction_tests PRIVATE cxx_std_17)
+
+gtest_discover_tests(falcon_desktop_extraction_tests
+    DISCOVERY_TIMEOUT 30
 )
 
 # CloudPage 外部携带上传回归测试（QApplication 级，todo UI-CLOUD-004）：
@@ -392,12 +470,15 @@ add_executable(falcon_desktop_device_tests
     device_pages_test.cpp
     ../src/pages/device_pages.cpp
     ../src/dialogs/flow_dialogs.cpp
+    ../src/dialogs/file_preview.cpp
     ../src/utils/qr_code.cpp
     ../src/widgets/proto_widgets.cpp
     ../src/widgets/proto_page.cpp
     ../src/services/local_store.cpp
     ../src/services/local_store_social.cpp
     ../src/services/storage_service.cpp
+    ../src/services/archive_extract.cpp
+    ../src/services/extraction_service.cpp
     ../src/utils/icon_utils.cpp
     ../resources.qrc
 )
@@ -409,12 +490,20 @@ target_link_libraries(falcon_desktop_device_tests
         Qt6::Widgets
         Qt6::Concurrent
         Qt6::Svg
+        Qt6::Multimedia
         Falcon::storage
         Falcon::core
         falcon_daemon_rpc_client
         GTest::gtest
         Threads::Threads
 )
+
+if(LibArchive_FOUND)
+    target_compile_definitions(falcon_desktop_device_tests
+        PRIVATE FALCON_DESKTOP_HAVE_LIBARCHIVE)
+    target_link_libraries(falcon_desktop_device_tests
+        PRIVATE LibArchive::LibArchive)
+endif()
 
 target_include_directories(falcon_desktop_device_tests
     PRIVATE

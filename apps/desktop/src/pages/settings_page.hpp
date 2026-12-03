@@ -59,6 +59,10 @@ public:
     /// B18: 已完成任务双击行为（0=打开文件默认 / 1=打开所在文件夹）
     void set_completed_double_click_action(int action);
     int get_completed_double_click_action() const;
+    /// 自动解压全局开关回显（todo F-DL-EXTRACT；持久化与读取都在
+    /// ExtractionService 静态面，页面只做显示与写入口）
+    void set_auto_extract_enabled_display(bool enabled);
+    bool is_auto_extract_enabled() const;
     void set_theme_display(bool dark_mode);
     /// 主题模式下拉（0=浅色 / 1=深色 / 2=跟随系统）
     void set_theme_mode_display(int mode);
@@ -286,6 +290,9 @@ private:
     // Completion action settings
     QComboBox* completion_action_combo_;
     QComboBox* completed_double_click_combo_;
+    /// 自动解压全局开关（todo F-DL-EXTRACT；每任务覆盖在下载页右键
+    /// 「自动解压」子菜单，键空间在 ExtractionService）
+    QCheckBox* auto_extract_checkbox_ = nullptr;
 
     // Notification settings
     QCheckBox* notifications_checkbox_;

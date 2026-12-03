@@ -25,6 +25,7 @@
 #include "ipc/http_server.hpp"
 #include "services/download_service.hpp"
 #include "services/download_backend.hpp"
+#include "services/extraction_service.hpp"
 #include "services/task_order.hpp"
 #include "services/update_checker.hpp"
 #include "utils/icon_utils.hpp"
@@ -258,6 +259,10 @@ void MainWindow::load_settings()
         settings.value("action_when_completed", 0).toInt());
     settings_page_->set_completed_double_click_action(
         settings.value("completed_double_click_action", 0).toInt());
+    // 自动解压全局开关（todo F-DL-EXTRACT）：持久化与读取都在
+    // ExtractionService 静态面（键 extraction/），启动只回显
+    settings_page_->set_auto_extract_enabled_display(
+        ExtractionService::auto_extract_enabled());
     settings_page_->set_notifications_enabled(
         settings.value("notifications_enabled", true).toBool());
     settings_page_->set_sound_notifications_enabled(
@@ -1026,7 +1031,8 @@ void MainWindow::on_task_failed(falcon::TaskId id, const QString& error_message)
 
 void MainWindow::on_task_completed(falcon::TaskId id, const QString& output_path)
 {
-    (void)id;
+    // F-DL-EXTRACT: 自动解压判定与「完成时动作」设置无关，先行处理
+    maybe_auto_extract(id, output_path);
 
     if (!settings_page_) {
         return;
@@ -1064,6 +1070,27 @@ void MainWindow::on_task_completed(falcon::TaskId id, const QString& output_path
             break;
         }
     }
+}
+
+void MainWindow::maybe_auto_extract(falcon::TaskId id,
+                                    const QString& output_path)
+{
+    // 仅压缩包成品 + libarchive 已接入 + 自动解压语义命中才起作业；
+    // 缺省（全局关且无每任务覆盖）什么都不做——自动行为默认关是硬要求
+    if (!extraction_service_
+        || !ExtractionService::available()
+        || !ExtractionService::is_archive_path(output_path)) {
+        return;
+    }
+    const QString gid = QString::number(static_cast<qulonglong>(id));
+    if (!ExtractionService::should_auto_extract(gid)) {
+        return;
+    }
+    if (extraction_service_->active_job_for(output_path) > 0) {
+        return; // 同包已有作业在跑（右键手动解压中）
+    }
+    extraction_service_->extract_to(
+        output_path, ExtractionService::default_dest_for(output_path));
 }
 
 } // namespace falcon::desktop

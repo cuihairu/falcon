@@ -33,6 +33,16 @@ endif()
 find_package(Qt6 REQUIRED COMPONENTS Core Widgets Network Concurrent Svg Multimedia)
 find_package(Qt6 OPTIONAL_COMPONENTS LinguistTools)
 
+# libarchive (optional, BSD-2-Clause): archive extraction and in-archive
+# listing for completed downloads (zip/7z/tar/tar.gz/rar5-read).
+# Missing dependency is fine: the app builds and just hides the
+# extraction entries (runtime gate = ArchiveExtractor::available()).
+list(APPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/../../cmake)
+find_package(LibArchive QUIET)
+if(LibArchive_FOUND)
+    message(STATUS "Found LibArchive: archive extraction enabled")
+endif()
+
 # 设置输出目录
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
@@ -74,6 +84,8 @@ set(SOURCES
     src/services/storage_service.cpp
     src/services/search_service.cpp
     src/services/search_engine_catalog.cpp
+    src/services/archive_extract.cpp
+    src/services/extraction_service.cpp
     src/services/download_backend.cpp
     src/services/download_service.cpp
     src/services/task_order.cpp
@@ -114,6 +126,8 @@ set(HEADERS
     src/services/storage_service.hpp
     src/services/search_service.hpp
     src/services/search_engine_catalog.hpp
+    src/services/archive_extract.hpp
+    src/services/extraction_service.hpp
     src/services/download_backend.hpp
     src/services/download_service.hpp
     src/services/task_order.hpp
@@ -190,6 +204,12 @@ if(NOT TARGET falcon_daemon_rpc_client)
         "Keep FALCON_BUILD_DAEMON=ON or install the missing dependencies.")
 endif()
 target_link_libraries(falcon-desktop PRIVATE falcon_daemon_rpc_client)
+
+# libarchive（可选接入；编译定义即功能闸：见 archive_extract.cpp）
+if(LibArchive_FOUND)
+    target_compile_definitions(falcon-desktop PRIVATE FALCON_DESKTOP_HAVE_LIBARCHIVE)
+    target_link_libraries(falcon-desktop PRIVATE LibArchive::LibArchive)
+endif()
 
 # 后端层测试（纯 C++，无需 Qt；见 tests/CMakeLists.txt）
 if(FALCON_BUILD_TESTS)

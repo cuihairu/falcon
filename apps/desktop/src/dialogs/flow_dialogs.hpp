@@ -20,6 +20,16 @@
 #include <QString>
 #include <QStringList>
 
+class QListWidget;
+class QListWidgetItem;
+class QProgressBar;
+
+namespace falcon {
+namespace desktop {
+class ExtractionService;
+}
+}
+
 namespace falcon::desktop::proto {
 
 /** 文件详情（屏21）：读 TaskSnapshot 真实字段；无数据源显示「—」 */
@@ -28,6 +38,7 @@ class TaskDetailDialog : public QDialog
     Q_OBJECT
 public:
     explicit TaskDetailDialog(const falcon::daemon::rpc::TaskSnapshot& snapshot,
+                              falcon::desktop::ExtractionService* extraction = nullptr,
                               QWidget* parent = nullptr);
 
 signals:
@@ -35,7 +46,23 @@ signals:
     void add_to_cloud_requested(const QString& file_path);
 
 private:
+    /// F-DL-EXTRACT: 压缩包成品节（解压入口 + 条目列表；非压缩包/库
+    /// 未接入时不建，详情页零变化）。@param archive_path 成品绝对路径
+    void build_archive_section(const QString& archive_path);
+
     falcon::daemon::rpc::TaskSnapshot snapshot_;
+    // 应用级解压服务（MainWindow 持有；作业生命周期独立于本弹层——
+    // 弹层关闭只断开显示连接，不杀在跑的解压）
+    falcon::desktop::ExtractionService* extraction_ = nullptr;
+
+    // 压缩包节控件（build_archive_section 装配；非压缩包全空）
+    QString archive_path_;
+    QLabel* archive_summary_label_ = nullptr;
+    QListWidget* archive_entries_ = nullptr;
+    QProgressBar* archive_progress_ = nullptr;
+    QPushButton* archive_extract_button_ = nullptr;
+    QPushButton* archive_cancel_button_ = nullptr;
+    int archive_job_id_ = 0;
 };
 
 /** 展示传送码（屏19）：6 位码 + 120s 倒计时 + 复制/刷新（本地码库闭环） */

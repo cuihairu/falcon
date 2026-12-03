@@ -104,6 +104,12 @@ public:
     /// 打开成品文件（同菜单 open_completed_target）
     void open_task_file(const QString& save_path);
 
+    // ---- 解压（todo F-DL-EXTRACT，表格/卡片菜单共用实现） ----
+    /// 成品是否为可解压的压缩包（libarchive 已接入且扩展名在白名单）
+    static bool archive_extractable(const QString& output_path);
+    /// 「解压到…」：选目标目录后发出 extract_archive_requested
+    void extract_completed_archive(const QString& output_path);
+
 signals:
     void new_task_requested();
     void remove_task_requested(falcon::TaskId id);
@@ -139,6 +145,14 @@ signals:
     /// 右键「添加到云盘」（todo UI-CLOUD-004）→ MainWindow 切云盘页并
     /// 携带已完成文件进入云盘上传；@param file_path 成品文件绝对路径
     void add_to_cloud_requested(const QString& file_path);
+    /// 右键「解压到…」（todo F-DL-EXTRACT，表格/卡片菜单）→ MainWindow
+    /// 交 ExtractionService 启动解压作业；@param dest_dir 用户选的目标目录
+    void extract_archive_requested(const QString& archive_path,
+                                   const QString& dest_dir);
+    /// 右键「自动解压」子菜单选择（todo F-DL-EXTRACT）→ MainWindow 落
+    /// QSettings 每任务覆盖；mode: "always"/"never"/""（跟随全局）
+    void auto_extract_override_requested(const QString& task_id,
+                                         const QString& mode);
 
 private slots:
     void on_new_task_clicked();

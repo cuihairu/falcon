@@ -6,6 +6,7 @@
 #include "flow_dialogs.hpp"
 
 #include "file_preview.hpp"
+#include "../services/extraction_service.hpp"
 #include "../services/local_store.hpp"
 #include "../widgets/proto_widgets.hpp"
 #include "../utils/icon_utils.hpp"
@@ -23,10 +24,14 @@
 #include <QFrame>
 #include <QFont>
 #include <QFileInfo>
-#include <QPixmap>
+#include <QFileDialog>
+#include <QFutureWatcher>
 #include <QList>
+#include <QListWidget>
+#include <QProgressBar>
 #include <QRandomGenerator>
 #include <QMessageBox>
+#include <QtConcurrent>
 
 namespace falcon::desktop::proto {
 namespace {
@@ -42,6 +47,54 @@ QWidget* dialog_footer(QDialog* dlg, const QList<QPushButton*>& buttons)
         layout->addWidget(b);
     }
     return row;
+}
+
+/** 解压错误 → 用户文案（todo F-DL-EXTRACT，弹层失败提示共用） */
+QString archive_error_text(falcon::desktop::ArchiveError error)
+{
+    switch (error) {
+    case falcon::desktop::ArchiveError::None:
+        return {};
+    case falcon::desktop::ArchiveError::LibarchiveMissing:
+        return QObject::tr("解压库未接入");
+    case falcon::desktop::ArchiveError::CannotOpen:
+        return QObject::tr("打不开该压缩包（格式不支持或已损坏）");
+    case falcon::desktop::ArchiveError::NotRegularFile:
+        return QObject::tr("目标不是常规文件");
+    case falcon::desktop::ArchiveError::ZipSlip:
+        return QObject::tr("包含不安全路径条目，已拒收");
+    case falcon::desktop::ArchiveError::OverEntryLimit:
+        return QObject::tr("条目数超出上限");
+    case falcon::desktop::ArchiveError::OverSizeLimit:
+        return QObject::tr("解压总量超出上限");
+    case falcon::desktop::ArchiveError::DiskFull:
+        return QObject::tr("磁盘空间不足");
+    case falcon::desktop::ArchiveError::ReadFailure:
+        return QObject::tr("压缩包读取失败（数据损坏或截断）");
+    case falcon::desktop::ArchiveError::WriteFailure:
+        return QObject::tr("写盘失败（权限或空间问题）");
+    case falcon::desktop::ArchiveError::Cancelled:
+        return QObject::tr("已取消");
+    }
+    return {};
+}
+
+/** 人类可读字节数（摘要行「共 X」与条目行共用） */
+QString archive_human_bytes(quint64 bytes)
+{
+    if (bytes >= 1ull << 30) {
+        return QObject::tr("%1 GB").arg(
+            QString::number(bytes / double(1ull << 30), 'f', 1));
+    }
+    if (bytes >= 1ull << 20) {
+        return QObject::tr("%1 MB").arg(
+            QString::number(bytes / double(1ull << 20), 'f', 1));
+    }
+    if (bytes >= 1ull << 10) {
+        return QObject::tr("%1 KB").arg(
+            QString::number(bytes / double(1ull << 10), 'f', 1));
+    }
+    return QObject::tr("%1 B").arg(bytes);
 }
 
 /** 表单分组小标题 */
@@ -104,9 +157,11 @@ QString verification_cell_text(const falcon::daemon::rpc::TaskSnapshot& snapshot
 // 文件详情
 // ============================================================
 TaskDetailDialog::TaskDetailDialog(const falcon::daemon::rpc::TaskSnapshot& snapshot,
+                                   falcon::desktop::ExtractionService* extraction,
                                    QWidget* parent)
     : QDialog(parent)
     , snapshot_(snapshot)
+    , extraction_(extraction)
 {
     setWindowTitle(tr("文件详情"));
     resize(560, 420);
@@ -146,6 +201,10 @@ TaskDetailDialog::TaskDetailDialog(const falcon::daemon::rpc::TaskSnapshot& snap
         layout->addWidget(preview);
     }
 
+    // 压缩包节（todo F-DL-EXTRACT）：解压入口 + 条目列表；非压缩包/库
+    // 未接入时不建，详情页零变化
+    build_archive_section(QString::fromStdString(snapshot.output_path));
+
     auto* cloud = new QPushButton(tr("添加到云盘"), this);
     cloud->setObjectName("primaryButton");
     // 携带成品文件（todo UI-CLOUD-004）：信号-信号直连带不了参数，
@@ -156,6 +215,191 @@ TaskDetailDialog::TaskDetailDialog(const falcon::daemon::rpc::TaskSnapshot& snap
     auto* close = new QPushButton(tr("完成"), this);
     connect(close, &QPushButton::clicked, this, &QDialog::accept);
     layout->addWidget(dialog_footer(this, QList<QPushButton*>() << cloud << close));
+}
+
+void TaskDetailDialog::build_archive_section(const QString& archive_path)
+{
+    if (!extraction_ || !extraction_->available()
+        || !ExtractionService::is_archive_path(archive_path)) {
+        return;
+    }
+    archive_path_ = archive_path;
+
+    auto* section = new QWidget(this);
+    auto* v = new QVBoxLayout(section);
+    v->setContentsMargins(0, 0, 0, 0);
+    v->setSpacing(8);
+
+    // 摘要行（列举完成后填「包含 N 个文件，共 X MB」）
+    archive_summary_label_ = new QLabel(tr("正在读取压缩包内容…"), section);
+    v->addWidget(archive_summary_label_);
+
+    // 条目列表（双击解压单条目；显示上限 2000 行防 UI 卡死）
+    archive_entries_ = new QListWidget(section);
+    archive_entries_->setVisible(false);
+    archive_entries_->setMaximumHeight(180);
+    archive_entries_->setUniformItemSizes(true);
+    archive_entries_->setToolTip(tr("双击条目解压到所选目录"));
+    v->addWidget(archive_entries_);
+
+    // 进度条 + 取消（作业期间出现；总量未知时忙态）
+    archive_progress_ = new QProgressBar(section);
+    archive_progress_->setVisible(false);
+    archive_progress_->setTextVisible(false);
+    v->addWidget(archive_progress_);
+
+    auto* button_row = new QHBoxLayout();
+    button_row->addStretch(1);
+    archive_extract_button_ = new QPushButton(tr("解压到…"), section);
+    archive_extract_button_->setObjectName("primaryButton");
+    archive_cancel_button_ = new QPushButton(tr("取消解压"), section);
+    archive_cancel_button_->setVisible(false);
+    button_row->addWidget(archive_extract_button_);
+    button_row->addWidget(archive_cancel_button_);
+    v->addLayout(button_row);
+
+    auto* dialog_layout = qobject_cast<QVBoxLayout*>(layout());
+    if (dialog_layout) {
+        dialog_layout->addWidget(section);
+    }
+
+    // 「解压到…」→ 选目录起全量作业（服务侧消解同名目录冲突）
+    connect(archive_extract_button_, &QPushButton::clicked, this, [this]() {
+        const QString dest = QFileDialog::getExistingDirectory(
+            this, tr("解压到"),
+            ExtractionService::default_dest_for(archive_path_));
+        if (dest.isEmpty()) {
+            return;
+        }
+        if (extraction_->extract_to(archive_path_, dest) < 0) {
+            QMessageBox::warning(this, tr("解压"),
+                                 tr("该压缩包已有解压作业在进行。"));
+        }
+    });
+
+    connect(archive_cancel_button_, &QPushButton::clicked, this, [this]() {
+        if (archive_job_id_ > 0) {
+            extraction_->cancel_job(archive_job_id_);
+        }
+    });
+
+    // 双击条目 → 选目录解压该条目（目录行与占位行无 UserRole，双击无动作）
+    connect(archive_entries_, &QListWidget::itemDoubleClicked, this,
+            [this](QListWidgetItem* item) {
+                if (!item) {
+                    return;
+                }
+                const QString entry = item->data(Qt::UserRole).toString();
+                if (entry.isEmpty()) {
+                    return;
+                }
+                const QString dest = QFileDialog::getExistingDirectory(
+                    this, tr("解压条目到"),
+                    ExtractionService::default_dest_for(archive_path_));
+                if (dest.isEmpty()) {
+                    return;
+                }
+                if (extraction_->extract_entry(archive_path_, entry, dest)
+                    < 0) {
+                    QMessageBox::warning(this, tr("解压"),
+                                         tr("该压缩包已有解压作业在进行。"));
+                }
+            });
+
+    // 作业跟踪：信号挂在应用级服务上（弹层关闭自动断开，不影响在跑作业）
+    connect(extraction_, &ExtractionService::job_started, this,
+            [this](int job_id, const QString& archive, const QString&) {
+                if (archive != archive_path_) {
+                    return;
+                }
+                archive_job_id_ = job_id;
+                archive_progress_->setVisible(true);
+                archive_progress_->setRange(0, 0); // 总量未知：忙态指示
+                archive_cancel_button_->setVisible(true);
+                archive_extract_button_->setEnabled(false);
+            });
+    connect(extraction_, &ExtractionService::job_progress, this,
+            [this](int job_id, quint64 done, quint64 total) {
+                if (job_id != archive_job_id_ || total == 0) {
+                    return;
+                }
+                archive_progress_->setRange(0, 100);
+                archive_progress_->setValue(
+                    static_cast<int>(done * 100 / total));
+            });
+    connect(extraction_, &ExtractionService::job_finished, this,
+            [this](int job_id, const QString& archive,
+                   falcon::desktop::ArchiveError error, const QString&) {
+                if (archive != archive_path_ || job_id != archive_job_id_) {
+                    return;
+                }
+                archive_job_id_ = 0;
+                archive_progress_->setVisible(false);
+                archive_cancel_button_->setVisible(false);
+                archive_extract_button_->setEnabled(true);
+                if (error != falcon::desktop::ArchiveError::None
+                    && error != falcon::desktop::ArchiveError::Cancelled) {
+                    QMessageBox::warning(this, tr("解压失败"),
+                                         archive_error_text(error));
+                }
+            });
+
+    // 异步列举头表（流式遍历可能慢，不阻塞详情页打开；显示失败/空包文案）
+    const QString path = archive_path;
+    auto* list_watcher = new QFutureWatcher<ArchiveSummary>(this);
+    connect(list_watcher, &QFutureWatcher<ArchiveSummary>::finished, this,
+            [this, list_watcher]() {
+                list_watcher->deleteLater();
+                const ArchiveSummary summary = list_watcher->result();
+                if (!archive_summary_label_) {
+                    return;
+                }
+                if (summary.entries.isEmpty()) {
+                    archive_summary_label_->setText(
+                        tr("未能读取内容（压缩包为空、格式不支持或已损坏）"));
+                    return;
+                }
+                QString text = tr("包含 %1 个文件，共 %2")
+                    .arg(summary.files)
+                    .arg(archive_human_bytes(summary.total_bytes));
+                if (summary.skipped_entries > 0) {
+                    text += tr("，%1 个不安全条目已跳过")
+                        .arg(summary.skipped_entries);
+                }
+                if (summary.truncated) {
+                    text += tr("，列表已截断");
+                }
+                archive_summary_label_->setText(text);
+
+                constexpr int kShowCap = 2000;
+                archive_entries_->setVisible(true);
+                const int shown
+                    = qMin(summary.entries.size(), kShowCap);
+                for (int i = 0; i < shown; ++i) {
+                    const ArchiveEntryInfo& entry = summary.entries.at(i);
+                    auto* item = new QListWidgetItem(archive_entries_);
+                    if (entry.is_dir) {
+                        item->setText(QStringLiteral("[")
+                                      + tr("目录") + QStringLiteral("] ")
+                                      + entry.path);
+                        continue;
+                    }
+                    item->setText(entry.path + QStringLiteral("  (")
+                                  + archive_human_bytes(entry.size)
+                                  + QChar(')'));
+                    item->setData(Qt::UserRole, entry.path);
+                }
+                if (summary.entries.size() > kShowCap) {
+                    new QListWidgetItem(
+                        tr("… 其余 %1 条未显示").arg(
+                            summary.entries.size() - kShowCap),
+                        archive_entries_);
+                }
+            });
+    list_watcher->setFuture(QtConcurrent::run([path]() {
+        ArchiveError error = falcon::desktop::ArchiveError::None;
+        return ArchiveExtractor::list_entries(path, &error);
+    }));
 }
 
 // ============================================================

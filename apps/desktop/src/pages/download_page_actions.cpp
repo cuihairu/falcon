@@ -7,6 +7,7 @@
 
 #include "download_page.hpp"
 #include "dialogs/link_favorites_dialog.hpp"
+#include "services/extraction_service.hpp"
 #include "services/task_order.hpp"
 #include "services/task_visibility.hpp"
 #include "utils/icon_utils.hpp"
@@ -28,6 +29,7 @@
 #include <QFileInfo>
 #include <QFile>
 #include <QDir>
+#include <QFileDialog>
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QUrl>
@@ -571,6 +573,41 @@ void DownloadPage::show_context_menu(const QPoint& pos)
                     }
                     emit rename_task_requested(rename_task_id, new_name);
                 });
+
+        // F-DL-EXTRACT: 「解压到…」仅压缩包成品出项（libarchive 未接入整组隐藏）
+        const QString output_for_extract =
+            QString::fromStdString(record->snapshot.output_path);
+        if (DownloadPage::archive_extractable(output_for_extract)) {
+            auto* extract_action = menu.addAction(tr("解压到…"));
+            connect(extract_action, &QAction::triggered, this,
+                    [this, output_for_extract]() {
+                        extract_completed_archive(output_for_extract);
+                    });
+
+            // 「自动解压」子菜单：每任务覆盖（总是/从不/跟随全局），
+            // 完成时由 MainWindow 按覆盖 + 全局开关决定是否自动解压
+            const auto extract_task_id = record->snapshot.id;
+            const QString gid_for_menu =
+                QString::number(static_cast<qulonglong>(extract_task_id));
+            auto* auto_menu = menu.addMenu(tr("自动解压"));
+            const QString current_override =
+                ExtractionService::task_auto_override(gid_for_menu);
+            auto add_override = [&](const QString& text, const QString& mode) {
+                auto* action = auto_menu->addAction(text);
+                action->setCheckable(true);
+                action->setChecked(current_override == mode);
+                connect(action, &QAction::triggered, this,
+                        [this, extract_task_id, mode]() {
+                            emit auto_extract_override_requested(
+                                QString::number(static_cast<qulonglong>(
+                                    extract_task_id)),
+                                mode);
+                        });
+            };
+            add_override(tr("总是解压"), QStringLiteral("always"));
+            add_override(tr("从不解压"), QStringLiteral("never"));
+            add_override(tr("跟随全局"), QString());
+        }
     }
     auto* open_dir_action = menu.addAction(tr("打开文件夹"));
     open_dir_action->setShortcut(QKeySequence(QStringLiteral("Ctrl+E")));
@@ -695,6 +732,28 @@ void DownloadPage::toggle_favorite(const QString& save_path)
     }
     settings.setValue(QStringLiteral("favorites/paths"), favorites);
     settings.sync();
+}
+
+// ---- 解压（todo F-DL-EXTRACT，表格/卡片菜单共用实现） ----
+
+bool DownloadPage::archive_extractable(const QString& output_path)
+{
+    return ExtractionService::available()
+           && ExtractionService::is_archive_path(output_path);
+}
+
+void DownloadPage::extract_completed_archive(const QString& output_path)
+{
+    if (!archive_extractable(output_path)) {
+        return;
+    }
+    QString dest_dir = QFileDialog::getExistingDirectory(
+        this, tr("解压到"),
+        ExtractionService::default_dest_for(output_path));
+    if (dest_dir.isEmpty()) {
+        return; // 用户取消：不动
+    }
+    emit extract_archive_requested(output_path, dest_dir);
 }
 
 } // namespace falcon::desktop

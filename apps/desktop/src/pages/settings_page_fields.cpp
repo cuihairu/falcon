@@ -304,6 +304,18 @@ int SettingsPage::get_completed_double_click_action() const
     return completed_double_click_combo_ ? completed_double_click_combo_->currentIndex() : 0;
 }
 
+void SettingsPage::set_auto_extract_enabled_display(bool enabled)
+{
+    if (auto_extract_checkbox_) {
+        auto_extract_checkbox_->setChecked(enabled);
+    }
+}
+
+bool SettingsPage::is_auto_extract_enabled() const
+{
+    return auto_extract_checkbox_ ? auto_extract_checkbox_->isChecked() : false;
+}
+
 bool SettingsPage::is_daemon_mode_enabled() const
 {
     return daemon_enabled_checkbox_ ? daemon_enabled_checkbox_->isChecked() : false;

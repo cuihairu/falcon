@@ -7,6 +7,7 @@
 
 #include "download_page.hpp"
 #include "dialogs/link_favorites_dialog.hpp"
+#include "services/extraction_service.hpp"
 #include "services/task_order.hpp"
 #include "services/task_visibility.hpp"
 #include "utils/icon_utils.hpp"
@@ -245,6 +246,40 @@ void DownloadPage::show_grid_context_menu(const QPoint& pos)
                     }
                     emit rename_task_requested(rename_task_id, new_name);
                 });
+
+        // F-DL-EXTRACT: 「解压到…」+「自动解压」子菜单（与表格菜单同款，
+        // libarchive 未接入整组隐藏）
+        const QString output_for_extract =
+            QString::fromStdString(snapshot.output_path);
+        if (DownloadPage::archive_extractable(output_for_extract)) {
+            auto* extract_action = menu.addAction(tr("解压到…"));
+            connect(extract_action, &QAction::triggered, this,
+                    [this, output_for_extract]() {
+                        extract_completed_archive(output_for_extract);
+                    });
+
+            const auto extract_task_id = snapshot.id;
+            const QString gid_for_menu =
+                QString::number(static_cast<qulonglong>(extract_task_id));
+            auto* auto_menu = menu.addMenu(tr("自动解压"));
+            const QString current_override =
+                ExtractionService::task_auto_override(gid_for_menu);
+            auto add_override = [&](const QString& text, const QString& mode) {
+                auto* action = auto_menu->addAction(text);
+                action->setCheckable(true);
+                action->setChecked(current_override == mode);
+                connect(action, &QAction::triggered, this,
+                        [this, extract_task_id, mode]() {
+                            emit auto_extract_override_requested(
+                                QString::number(static_cast<qulonglong>(
+                                    extract_task_id)),
+                                mode);
+                        });
+            };
+            add_override(tr("总是解压"), QStringLiteral("always"));
+            add_override(tr("从不解压"), QStringLiteral("never"));
+            add_override(tr("跟随全局"), QString());
+        }
     }
     auto* open_dir_action = menu.addAction(tr("打开文件夹"));
     open_dir_action->setShortcut(QKeySequence(QStringLiteral("Ctrl+E")));

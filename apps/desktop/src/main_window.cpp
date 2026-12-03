@@ -25,6 +25,7 @@
 #include "ipc/http_server.hpp"
 #include "services/download_service.hpp"
 #include "services/download_backend.hpp"
+#include "services/extraction_service.hpp"
 #include "services/task_order.hpp"
 #include "services/local_store.hpp"
 #include "services/update_checker.hpp"
@@ -309,6 +310,44 @@ void MainWindow::ensure_download_service()
                         + "/.falcon-trash";
         }
     }
+
+    // 解压作业服务（todo F-DL-EXTRACT）：右键「解压到…」与完成时自动解压
+    // 共用；作业结果经托盘通知反馈（StatusBar 无消息位，同 on_task_failed 口径）
+    extraction_service_ = new ExtractionService(this);
+    connect(extraction_service_, &ExtractionService::job_started, this,
+            [this](int job_id, const QString& archive_path, const QString&) {
+                Q_UNUSED(job_id);
+                if (system_tray_ && system_tray_->isVisible()) {
+                    system_tray_->showMessage(
+                        tr("Extracting"),
+                        tr("%1\nExtracting archive...").arg(
+                            QFileInfo(archive_path).fileName()),
+                        QSystemTrayIcon::Information, 2000);
+                }
+            });
+    connect(extraction_service_, &ExtractionService::job_finished, this,
+            [this](int job_id, const QString& archive_path,
+                   falcon::desktop::ArchiveError error, const QString& dest_dir) {
+                if (!system_tray_ || !system_tray_->isVisible()) {
+                    return;
+                }
+                const QString name = QFileInfo(archive_path).fileName();
+                if (error == falcon::desktop::ArchiveError::None) {
+                    system_tray_->showMessage(
+                        tr("Extraction Finished"),
+                        tr("%1\nExtracted to %2").arg(name, dest_dir),
+                        QSystemTrayIcon::Information, 3000);
+                } else if (error
+                           != falcon::desktop::ArchiveError::Cancelled) {
+                    system_tray_->showMessage(
+                        tr("Extraction Failed"),
+                        tr("%1\nError: %2").arg(
+                            name,
+                            QString::number(static_cast<int>(error))),
+                        QSystemTrayIcon::Critical, 5000);
+                }
+                Q_UNUSED(job_id);
+            });
 
     download_service_ = new DownloadService(std::move(backend), std::move(trash_dir), this);
     connect(download_service_, &DownloadService::tasks_refreshed,
@@ -946,7 +985,7 @@ void MainWindow::create_pages()
     // 文件（todo UI-CLOUD-004——云盘页已连接即传，未连接待连接后自动传）
     connect(download_page_, &DownloadPage::file_details_requested, this,
             [this](const falcon::daemon::rpc::TaskSnapshot& snapshot) {
-                proto::TaskDetailDialog dialog(snapshot, this);
+                proto::TaskDetailDialog dialog(snapshot, extraction_service_, this);
                 connect(&dialog, &proto::TaskDetailDialog::add_to_cloud_requested,
                         this, [this, &dialog](const QString& file_path) {
                             dialog.accept();
@@ -959,6 +998,30 @@ void MainWindow::create_pages()
             [this](const QString& file_path) {
                 content_stack_->setCurrentIndex(PAGE_CLOUD);
                 cloud_page_->begin_external_upload(file_path);
+            });
+
+    // F-DL-EXTRACT: 右键「解压到…」→ 同包不忙则起作业；「自动解压」子菜单
+    // 选择 → 落 QSettings 每任务覆盖（always/never/清除）
+    connect(download_page_, &DownloadPage::extract_archive_requested, this,
+            [this](const QString& archive_path, const QString& dest_dir) {
+                if (!extraction_service_) {
+                    return;
+                }
+                if (extraction_service_->active_job_for(archive_path) > 0) {
+                    if (system_tray_ && system_tray_->isVisible()) {
+                        system_tray_->showMessage(
+                            tr("Extracting"),
+                            tr("%1\nAn extraction job is already running.")
+                                .arg(QFileInfo(archive_path).fileName()),
+                            QSystemTrayIcon::Information, 2000);
+                    }
+                    return;
+                }
+                extraction_service_->extract_to(archive_path, dest_dir);
+            });
+    connect(download_page_, &DownloadPage::auto_extract_override_requested,
+            this, [](const QString& task_id, const QString& mode) {
+                ExtractionService::set_task_auto_override(task_id, mode);
             });
 }
 

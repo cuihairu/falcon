@@ -38,6 +38,7 @@ class HttpIpcServer;
 class ThemeManager;
 class SpeedFloatWidget;
 class DownloadService;
+class ExtractionService;
 class UpdateChecker;
 struct UrlInfo;
 struct IncomingDownloadRequest;
@@ -129,6 +130,9 @@ private slots:
     void on_task_add_failed(const QString& url, const QString& reason);
     void on_task_completed(falcon::TaskId id, const QString& output_path);
     void on_task_failed(falcon::TaskId id, const QString& error_message);
+    /// 下载完成时按「每任务覆盖 + 全局开关」决定是否自动解压
+    /// （todo F-DL-EXTRACT；压缩包成品 + 库已接入 + 同包不忙才起作业）
+    void maybe_auto_extract(falcon::TaskId id, const QString& output_path);
 
 private:
     void setup_ui();
@@ -210,6 +214,9 @@ private:
 
     // 下载服务（worker 线程 + 后端抽象）
     DownloadService* download_service_;
+
+    // 解压作业服务（todo F-DL-EXTRACT；右键「解压到…」/ 完成时自动解压）
+    ExtractionService* extraction_service_ = nullptr;
 
     // 启动检查更新（设置页内的检查器归 SettingsPage 自持）
     UpdateChecker* update_checker_;

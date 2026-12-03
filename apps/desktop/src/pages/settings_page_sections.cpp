@@ -7,6 +7,7 @@
 
 #include "settings_page.hpp"
 
+#include "../services/extraction_service.hpp"
 #include "../services/update_checker.hpp"
 #include "../utils/theme_manager.hpp"
 
@@ -314,6 +315,17 @@ QWidget* SettingsPage::create_completion_action_section_widget()
     desc_label->setWordWrap(true);
     desc_label->setObjectName("cardInfoLabel");
     layout->addWidget(desc_label);
+
+    // 自动解压全局开关（todo F-DL-EXTRACT，默认关）：勾选后压缩包成品
+    // 下载完成即自动解压；单任务可在下载页右键「自动解压」覆盖（总是/
+    // 从不）。持久化与语义判定都在 ExtractionService（键 extraction/），
+    // 页面即时写入，无需另存 desktop 组键
+    auto_extract_checkbox_ = new QCheckBox(tr("压缩包下载完成后自动解压（默认关）"), this);
+    auto_extract_checkbox_->setChecked(
+        ExtractionService::auto_extract_enabled());
+    layout->addWidget(auto_extract_checkbox_);
+    connect(auto_extract_checkbox_, &QCheckBox::toggled, this,
+            [](bool on) { ExtractionService::set_auto_extract_enabled(on); });
 
     // B18: 双击行为变更即时上抛（MainWindow 落 QSettings；下载页双击时
     // 即时读取，无需向下载页回写）
