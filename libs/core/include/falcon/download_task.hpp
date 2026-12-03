@@ -42,6 +42,17 @@ struct PeerCounts {
     std::optional<std::uint64_t> connections; ///< 当前连接节点数
 };
 
+/// 文件校验结果（todo UI-DL-005）：整文件哈希校验（Metalink 等元数据
+/// 携带期望哈希的多源协议）由协议层在校验完成后发布一次；无校验源的
+/// 协议（HTTP/FTP 直链、BT 分片校验）不发布——快照/UI 层以「缺失」
+/// 渲染空值。算法/期望值/实际值与通过结论一并记录。
+struct VerificationInfo {
+    std::string algorithm;        ///< 实际采用的算法（canonical 名 "sha-256" 等）
+    std::string expected_hash;    ///< 元数据期望值（hex）
+    std::string calculated_hash;  ///< 下载产物实际计算值（hex）
+    bool passed = false;          ///< 校验结论
+};
+
 /// Download task class representing a single download operation
 class DownloadTask : public std::enable_shared_from_this<DownloadTask> {
 public:
@@ -139,6 +150,13 @@ public:
 
     /// Publish protocol-layer node counts (BT 插件监控线程每 tick 调用)
     void update_peer_counts(const PeerCounts& counts);
+
+    /// Get file verification result (todo UI-DL-005; 协议层发布后非空，
+    /// 无校验源协议 unset——调用方以 nullopt 渲染空值)
+    [[nodiscard]] std::optional<VerificationInfo> get_verification() const;
+
+    /// Publish file verification result (协议层校验完成后调用一次)
+    void update_verification(const VerificationInfo& info);
 
     /// Check if task is active (downloading or preparing)
     [[nodiscard]] bool is_active() const noexcept;
@@ -255,6 +273,9 @@ private:
 
     /// 节点计数快照：同 seed_info_ 发布/读取路径（todo UI-DL-004）
     PeerCounts peer_counts_;
+
+    /// 文件校验结果：同 seed_info_ 发布/读取路径（todo UI-DL-005）
+    std::optional<VerificationInfo> verification_;
 };
 
 }  // namespace falcon

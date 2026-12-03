@@ -259,4 +259,14 @@ void DownloadTask::update_peer_counts(const PeerCounts& counts) {
     peer_counts_ = counts;
 }
 
+std::optional<VerificationInfo> DownloadTask::get_verification() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return verification_;
+}
+
+void DownloadTask::update_verification(const VerificationInfo& info) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    verification_ = info;
+}
+
 }  // namespace falcon

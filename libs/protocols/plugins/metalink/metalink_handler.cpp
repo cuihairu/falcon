@@ -407,8 +407,22 @@ FileInfo MetalinkHandler::get_file_info(const std::string& url,
 
 namespace {
 
-/// 把 part 文件按 mf.hashes 逐一校验;通过返回 true,失败写 errors 并删文件
-bool verify_or_discard(const MetalinkFile& mf, const std::string& part_path,
+/// HashAlgorithm → canonical 算法名（todo UI-DL-005 校验结果快照用）
+const char* algorithm_name(HashAlgorithm algo) {
+    switch (algo) {
+        case HashAlgorithm::MD5: return "md5";
+        case HashAlgorithm::SHA1: return "sha-1";
+        case HashAlgorithm::SHA256: return "sha-256";
+        case HashAlgorithm::SHA512: return "sha-512";
+    }
+    return "unknown";
+}
+
+/// 把 part 文件按 mf.hashes 逐一校验;通过返回 true,失败写 errors 并删
+/// 文件。每次尝试的结果（算法/期望/实际/结论）都发布到任务快照
+/// （todo UI-DL-005），多哈希逐个失败时任务最终携带最后一次尝试。
+bool verify_or_discard(DownloadTask::Ptr task, const MetalinkFile& mf,
+                       const std::string& part_path,
                        std::vector<std::string>& errors) {
     if (mf.hashes.empty()) {
         FALCON_LOG_WARN_STREAM(
@@ -425,13 +439,20 @@ bool verify_or_discard(const MetalinkFile& mf, const std::string& part_path,
     for (const auto& [expected, algo] : mf.hashes) {
         const auto result =
             FileHasher::verify_streaming(part_path, expected, algo);
+        VerificationInfo info;
+        info.algorithm = algorithm_name(algo);
+        info.expected_hash = expected;
+        info.calculated_hash = result.calculated;
+        info.passed = result.valid;
+        task->update_verification(info);
         if (result.valid) return true;
     }
     errors.push_back("哈希校验失败(期望 " + mf.hashes.front().first + ")");
     fs::remove(part_path, ec);
     return false;
 #else
-    // 无 OpenSSL 构建:哈希能力缺失,降级为跳过校验(可用性优先)
+    // 无 OpenSSL 构建:哈希能力缺失,降级为跳过校验(可用性优先);
+    // 无计算结果可发布,任务校验快照保持缺失(UI 显示空值)
     FALCON_LOG_WARN_STREAM(
         "[metalink] OpenSSL 不可用,跳过哈希校验: " << mf.name);
     return true;
@@ -531,7 +552,7 @@ void MetalinkHandler::download(DownloadTask::Ptr task,
             // 暂停语义收口——不存在"非暂停的 false",无需再分支
             (void)mirror_ok;
 
-            if (verify_or_discard(mf, part_path, errors)) {
+            if (verify_or_discard(task, mf, part_path, errors)) {
                 // 发布:rename 先于 Completed(完成=可信)。校验过的产物
                 // 遇到 Windows 杀毒/索引的瞬时句柄占用,重试吞掉窗口而
                 // 不是把这一个镜像直接判失败换下一家重下

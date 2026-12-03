@@ -58,6 +58,8 @@ constexpr const char* kMirror1Sha256 =
     "1c6e0e149c118ed923131eb8bc659d9bb02842d2a73e74b611740244cf7c252c";
 constexpr const char* kMirror1Md5 = "2552751a4c282c5a2f7d7ddb62ab60ac";
 constexpr const char* kMirror2Body = "MIRROR-TWO-CONTENT\n"; // 19 bytes
+constexpr const char* kMirror2Sha256 =
+    "fb3774723eed87973c2aedccb2b5584d46d037182d9357fd2f800585acd0c35f";
 
 /// 状态/错误/进度记录器(挂 parent,断言事件序列与防火墙)
 class RecordingListener : public IEventListener {
@@ -289,6 +291,58 @@ TEST_F(MetalinkHandlerTest, BadHashAllMirrorsFail) {
     EXPECT_EQ(task->status(), TaskStatus::Downloading); // worker 负责置 Failed
     EXPECT_FALSE(fs::exists((dir_.path() / "out.bin").string()));
     EXPECT_FALSE(fs::exists((dir_.path() / "out.bin.metalink-part").string()));
+}
+
+// 校验结果发布·通过（todo UI-DL-005）：Completed 任务携带实际采用的
+// 算法、期望与实际哈希（一致）、通过结论
+TEST_F(MetalinkHandlerTest, VerificationPassedPublishedToTask) {
+    server().set_response("/ok.bin",
+                          FakeResponse{200, "OK", {}, kMirror1Body, true, {}, false, false, false, false, 0, {}});
+    const std::string doc = local_meta4(
+        "<file name=\"out.bin\">"
+        "<hash type=\"sha-256\">" + std::string(kMirror1Sha256) + "</hash>"
+        "<url>" + server().url("/ok.bin") + "</url>"
+        "</file>");
+
+    DownloadOptions options;
+    options.output_directory = dir_.string();
+    auto task = make_task(100, doc, options);
+    task->set_status(TaskStatus::Downloading);
+
+    handler_->download(task, nullptr);
+    ASSERT_EQ(task->status(), TaskStatus::Completed);
+
+    const auto v = task->get_verification();
+    ASSERT_TRUE(v.has_value());
+    EXPECT_EQ(v->algorithm, "sha-256");
+    EXPECT_EQ(v->expected_hash, std::string(kMirror1Sha256));
+    EXPECT_EQ(v->calculated_hash, std::string(kMirror1Sha256));
+    EXPECT_TRUE(v->passed);
+}
+
+// 校验结果发布·失败（todo UI-DL-005）：失败任务同样携带算法、期望值
+// 与实际计算值（不一致）、失败结论——UI 详情据此显示失败状态
+TEST_F(MetalinkHandlerTest, VerificationFailedPublishedToTask) {
+    server().set_response("/liar.bin",
+                          FakeResponse{200, "OK", {}, kMirror2Body, true, {}, false, false, false, false, 0, {}});
+    const std::string doc = local_meta4(
+        "<file name=\"out.bin\">"
+        "<hash type=\"sha-256\">" + std::string(kMirror1Sha256) + "</hash>"
+        "<url>" + server().url("/liar.bin") + "</url>"
+        "</file>");
+
+    DownloadOptions options;
+    options.output_directory = dir_.string();
+    auto task = make_task(101, doc, options);
+    task->set_status(TaskStatus::Downloading);
+
+    EXPECT_THROW(handler_->download(task, nullptr), std::exception);
+    const auto v = task->get_verification();
+    ASSERT_TRUE(v.has_value());
+    EXPECT_EQ(v->algorithm, "sha-256");
+    EXPECT_EQ(v->expected_hash, std::string(kMirror1Sha256));
+    EXPECT_EQ(v->calculated_hash, std::string(kMirror2Sha256));
+    EXPECT_FALSE(v->passed);
 }
 
 TEST_F(MetalinkHandlerTest, AllMirrorsUnreachableFailsWithDetail) {

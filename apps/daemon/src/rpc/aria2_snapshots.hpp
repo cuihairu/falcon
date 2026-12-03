@@ -47,6 +47,17 @@ struct TaskSnapshot {
     std::optional<std::uint64_t> num_seeders;
     std::optional<std::uint64_t> num_connections;
 
+    /// 文件校验结果（todo UI-DL-005；Falcon 扩展字段组
+    /// verificationAlgorithm/Expected/Calculated/Status；协议层未发布
+    /// （无校验源协议/旧版 daemon）= unset，UI 显示空值）
+    struct VerificationSnapshot {
+        std::string algorithm;  ///< 实际采用的算法（"sha-256" 等）
+        std::string expected;   ///< 元数据期望值（hex）
+        std::string calculated; ///< 下载产物实际计算值（hex）
+        bool passed = false;    ///< 校验结论（verificationStatus=passed）
+    };
+    std::optional<VerificationSnapshot> verification;
+
     /// 做种份额比：uploaded / max(downloaded, total_size)；分母 0 返 0
     /// （与 seed_policy 的 ratio 分母同式）
     [[nodiscard]] double seed_ratio() const noexcept {

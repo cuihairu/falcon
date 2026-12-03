@@ -54,6 +54,16 @@ falcon::daemon::rpc::TaskSnapshot snapshot_from_download_task(
     const auto peers = task.get_peer_counts();
     snap.num_seeders = peers.seeders;
     snap.num_connections = peers.connections;
+    // 文件校验结果（todo UI-DL-005）：元数据协议（Metalink）发布，
+    // 无校验源协议 unset
+    if (const auto v = task.get_verification()) {
+        falcon::daemon::rpc::TaskSnapshot::VerificationSnapshot snap_v;
+        snap_v.algorithm = v->algorithm;
+        snap_v.expected = v->expected_hash;
+        snap_v.calculated = v->calculated_hash;
+        snap_v.passed = v->passed;
+        snap.verification = std::move(snap_v);
+    }
     // Falcon 扩展字段：完成时刻（todo UI-DL-002；未完成 = unset）
     if (const auto epoch = task.completed_at_epoch(); epoch > 0) {
         snap.completed_at = static_cast<std::uint64_t>(epoch);

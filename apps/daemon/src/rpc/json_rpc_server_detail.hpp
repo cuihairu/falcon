@@ -228,6 +228,14 @@ inline json task_to_status_json(const falcon::DownloadTask& task) {
     if (const auto epoch = task.completed_at_epoch(); epoch > 0) {
         out["completedAt"] = std::to_string(epoch);
     }
+    // Falcon 扩展字段组：文件校验结果（todo UI-DL-005）；协议层发布后
+    // 整组写出（算法/期望/实际/结论），未发布（无校验源）→ 整组省略
+    if (const auto verification = task.get_verification()) {
+        out["verificationAlgorithm"] = verification->algorithm;
+        out["verificationExpected"] = verification->expected_hash;
+        out["verificationCalculated"] = verification->calculated_hash;
+        out["verificationStatus"] = verification->passed ? "passed" : "failed";
+    }
     return out;
 }
 

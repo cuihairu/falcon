@@ -294,6 +294,42 @@ TEST(Aria2SnapshotsTest, PeerCountFieldsAbsentOrInvalidMeansUnset) {
     EXPECT_FALSE(negative_snap->num_connections.has_value());
 }
 
+// Falcon 扩展校验字段组（todo UI-DL-005）：verificationStatus ∈
+// {passed, failed} 视为已发布，算法/期望/实际/结论一并读入
+TEST(Aria2SnapshotsTest, VerificationFieldsParseFromExtensionFields) {
+    auto status = make_status();
+    status["verificationAlgorithm"] = "sha-256";
+    status["verificationExpected"] = "aa11";
+    status["verificationCalculated"] = "bb22";
+    status["verificationStatus"] = "passed";
+    auto snap = snapshot_from_status_json(status);
+    ASSERT_TRUE(snap.has_value());
+    ASSERT_TRUE(snap->verification.has_value());
+    EXPECT_EQ(snap->verification->algorithm, "sha-256");
+    EXPECT_EQ(snap->verification->expected, "aa11");
+    EXPECT_EQ(snap->verification->calculated, "bb22");
+    EXPECT_TRUE(snap->verification->passed);
+
+    status["verificationStatus"] = "failed";
+    auto failed = snapshot_from_status_json(status);
+    ASSERT_TRUE(failed.has_value());
+    ASSERT_TRUE(failed->verification.has_value());
+    EXPECT_FALSE(failed->verification->passed);
+}
+
+// 缺失（无校验源协议/旧 daemon）或 status 非法 → 整组 unset
+TEST(Aria2SnapshotsTest, VerificationFieldsAbsentOrInvalidMeansUnset) {
+    auto snap = snapshot_from_status_json(make_status());
+    ASSERT_TRUE(snap.has_value());
+    EXPECT_FALSE(snap->verification.has_value());
+
+    auto garbage = make_status();
+    garbage["verificationStatus"] = "maybe";
+    auto garbage_snap = snapshot_from_status_json(garbage);
+    ASSERT_TRUE(garbage_snap.has_value());
+    EXPECT_FALSE(garbage_snap->verification.has_value());
+}
+
 // ---------------------------------------------------------------------------
 // task_to_status_json（引擎侧序列化，json_rpc_server_detail.hpp 内联函数）
 // ---------------------------------------------------------------------------
@@ -360,4 +396,43 @@ TEST(Aria2SnapshotsTest, EngineStatusJsonOmitsPeerCountsWhenUnpublished) {
     const json out = falcon::daemon::rpc::detail::task_to_status_json(*task);
     EXPECT_FALSE(out.contains("numSeeders"));
     EXPECT_FALSE(out.contains("connections"));
+}
+
+// 引擎任务已发布校验结果（todo UI-DL-005）→ tellStatus 写出四字段组
+TEST(Aria2SnapshotsTest, EngineStatusJsonWritesVerificationWhenPublished) {
+    falcon::DownloadOptions options;
+    const auto task = std::make_shared<falcon::DownloadTask>(
+        0x2e, "doc.meta4", options);
+    task->set_status(falcon::TaskStatus::Completed);
+
+    falcon::VerificationInfo info;
+    info.algorithm = "sha-256";
+    info.expected_hash = "aa11";
+    info.calculated_hash = "aa11";
+    info.passed = true;
+    task->update_verification(info);
+
+    const json out = falcon::daemon::rpc::detail::task_to_status_json(*task);
+    ASSERT_TRUE(out.contains("verificationAlgorithm"));
+    EXPECT_EQ(out["verificationAlgorithm"].get<std::string>(), "sha-256");
+    ASSERT_TRUE(out.contains("verificationExpected"));
+    EXPECT_EQ(out["verificationExpected"].get<std::string>(), "aa11");
+    ASSERT_TRUE(out.contains("verificationCalculated"));
+    EXPECT_EQ(out["verificationCalculated"].get<std::string>(), "aa11");
+    ASSERT_TRUE(out.contains("verificationStatus"));
+    EXPECT_EQ(out["verificationStatus"].get<std::string>(), "passed");
+}
+
+// 未发布校验结果 → 字段组整体省略（无校验源协议，UI 显示空值）
+TEST(Aria2SnapshotsTest, EngineStatusJsonOmitsVerificationWhenUnpublished) {
+    falcon::DownloadOptions options;
+    const auto task = std::make_shared<falcon::DownloadTask>(
+        0x2f, "http://example.com/single.bin", options);
+    task->set_status(falcon::TaskStatus::Downloading);
+
+    const json out = falcon::daemon::rpc::detail::task_to_status_json(*task);
+    EXPECT_FALSE(out.contains("verificationAlgorithm"));
+    EXPECT_FALSE(out.contains("verificationExpected"));
+    EXPECT_FALSE(out.contains("verificationCalculated"));
+    EXPECT_FALSE(out.contains("verificationStatus"));
 }

@@ -71,6 +71,32 @@ QString peers_cell_text(const falcon::daemon::rpc::TaskSnapshot& snapshot)
     return text.isEmpty() ? QLatin1String("—") : text;
 }
 
+/** 详情格文本:文件校验"sha-256 · 通过/失败" + 校验值(通过=期望一致
+ *  取其一;失败=期望/实际分行);协议层未发布(无校验源/旧 daemon)返回
+ *  占位符"—"(todo UI-DL-005) */
+QString verification_cell_text(const falcon::daemon::rpc::TaskSnapshot& snapshot)
+{
+    if (!snapshot.verification.has_value()) {
+        return QLatin1String("—");
+    }
+    const auto& v = *snapshot.verification;
+    const QString algo = QString::fromStdString(v.algorithm);
+    const QString verdict = v.passed ? QObject::tr("通过") : QObject::tr("失败");
+    QString text = algo + QLatin1String(" · ") + verdict;
+    const QString expected =
+        QString::fromStdString(v.expected).toLower();
+    const QString calculated =
+        QString::fromStdString(v.calculated).toLower();
+    if (v.passed) {
+        // 通过:期望与实际一致,展示一份校验值
+        text += QLatin1String("\n") + (expected.isEmpty() ? calculated : expected);
+    } else {
+        text += QLatin1String("\n") + QObject::tr("期望 %1\n实际 %2")
+                                       .arg(expected, calculated);
+    }
+    return text;
+}
+
 } // namespace
 
 // ============================================================
@@ -108,7 +134,7 @@ TaskDetailDialog::TaskDetailDialog(const falcon::daemon::rpc::TaskSnapshot& snap
     add_cell(1, 0, tr("保存路径"), QString::fromStdString(snapshot.output_path));
     add_cell(1, 1, tr("下载链接"), QString::fromStdString(snapshot.url));
     add_cell(2, 0, tr("原始节点数"), peers_cell_text(snapshot));
-    add_cell(2, 1, tr("校验"), tr("—（快照无此字段）"));
+    add_cell(2, 1, tr("校验"), verification_cell_text(snapshot));
     layout->addLayout(grid);
 
     auto* cloud = new QPushButton(tr("添加到云盘"), this);

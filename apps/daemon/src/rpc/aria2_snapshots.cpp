@@ -164,6 +164,28 @@ std::optional<TaskSnapshot> snapshot_from_status_json(const nlohmann::json& stat
     };
     snap.num_seeders = parse_optional_u64(status, "numSeeders");
     snap.num_connections = parse_optional_u64(status, "connections");
+
+    // 文件校验结果组（todo UI-DL-005）：verificationStatus ∈
+    // {passed, failed} 视为已发布（旧版 daemon/无校验源 → 整组省略 =
+    // unset），其余三个字符串字段缺省空串
+    const auto vs_it = status.find("verificationStatus");
+    if (vs_it != status.end() && vs_it->is_string()) {
+        const std::string vs = vs_it->get<std::string>();
+        if (vs == "passed" || vs == "failed") {
+            TaskSnapshot::VerificationSnapshot v;
+            v.passed = (vs == "passed");
+            auto string_or_empty = [&status](const char* key) {
+                const auto it = status.find(key);
+                return (it != status.end() && it->is_string())
+                           ? it->get<std::string>()
+                           : std::string();
+            };
+            v.algorithm = string_or_empty("verificationAlgorithm");
+            v.expected = string_or_empty("verificationExpected");
+            v.calculated = string_or_empty("verificationCalculated");
+            snap.verification = std::move(v);
+        }
+    }
     return snap;
 }
 

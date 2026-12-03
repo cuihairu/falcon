@@ -190,12 +190,68 @@ public:
     bool supports_resume() const override { return true; }
 };
 
+/// 整文件校验 mock（todo UI-DL-005）：发布一次校验结果后挂起，模拟
+/// Metalink 校验完成后发布；期望与实际不一致走失败结论路径
+class VerificationHandler final : public falcon::IProtocolHandler {
+public:
+    static constexpr const char* kAlgorithm = "sha-256";
+    static constexpr const char* kExpected = "aa11";
+    static constexpr const char* kCalculated = "bb22";
+
+    std::string protocol_name() const override { return "verify"; }
+
+    std::vector<std::string> supported_schemes() const override { return {"verify"}; }
+
+    bool can_handle(const std::string& url) const override {
+        return url.rfind("verify://", 0) == 0;
+    }
+
+    falcon::FileInfo get_file_info(const std::string& url,
+                                   const falcon::DownloadOptions&) override {
+        falcon::FileInfo info;
+        info.url = url;
+        info.filename = "verify.bin";
+        info.total_size = 1000;
+        info.supports_resume = true;
+        return info;
+    }
+
+    void download(falcon::DownloadTask::Ptr task, falcon::IEventListener*) override {
+        falcon::VerificationInfo info;
+        info.algorithm = kAlgorithm;
+        info.expected_hash = kExpected;
+        info.calculated_hash = kCalculated;
+        info.passed = false;
+        task->update_verification(info);
+
+        // 挂起保持 active，让快照轮询有窗口取到结果；TearDown cancel 收口
+        while (!task->is_finished() && task->status() != falcon::TaskStatus::Paused) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    }
+
+    void pause(falcon::DownloadTask::Ptr task) override {
+        task->set_status(falcon::TaskStatus::Paused);
+    }
+
+    void resume(falcon::DownloadTask::Ptr task, falcon::IEventListener*) override {
+        task->set_status(falcon::TaskStatus::Downloading);
+    }
+
+    void cancel(falcon::DownloadTask::Ptr task) override {
+        task->set_status(falcon::TaskStatus::Cancelled);
+    }
+
+    bool supports_resume() const override { return true; }
+};
+
 class DownloadBackendTest : public ::testing::Test {
 protected:
     void SetUp() override {
         engine_.register_handler(std::make_unique<BlockingHandler>());
         engine_.register_handler(std::make_unique<SeedingHandler>());
         engine_.register_handler(std::make_unique<PeerCountsHandler>());
+        engine_.register_handler(std::make_unique<VerificationHandler>());
 
         cfg_.listen_port = 0;
         cfg_.secret = "test-secret";
@@ -434,8 +490,8 @@ TEST_F(DownloadBackendTest, DaemonPeerCountsSnapshotRoundtrip) {
     // TearDown cancel 收口 handler 挂起循环
 }
 
-// 单源协议（BlockingHandler）从不发布 → 快照计数恒 unset（空值非 0）
-TEST_F(DownloadBackendTest, DaemonSingleSourceTaskKeepsPeerCountsUnset) {
+// 单源协议（BlockingHandler）从不发布 → 快照扩展字段恒 unset（空值非 0）
+TEST_F(DownloadBackendTest, DaemonSingleSourceTaskKeepsExtensionFieldsUnset) {
     const auto id = add_active_task("peer-unset");
 
     std::optional<falcon::daemon::rpc::TaskSnapshot> snap;
@@ -453,6 +509,40 @@ TEST_F(DownloadBackendTest, DaemonSingleSourceTaskKeepsPeerCountsUnset) {
     ASSERT_TRUE(snap);
     EXPECT_FALSE(snap->num_seeders.has_value());
     EXPECT_FALSE(snap->num_connections.has_value());
+    EXPECT_FALSE(snap->verification.has_value());
+}
+
+// 校验结果全链往返（todo UI-DL-005）：handler 发布 update_verification
+// → daemon tellStatus verification* 字段组 → 桌面快照结构体
+TEST_F(DownloadBackendTest, DaemonVerificationSnapshotRoundtrip) {
+    falcon::DownloadOptions options;
+    options.output_directory = "/tmp";
+    auto result = daemon_backend_->add_task("verify://roundtrip", options, true);
+    ASSERT_TRUE(result.ok) << result.error;
+    const auto id = result.id;
+
+    std::optional<falcon::daemon::rpc::TaskSnapshot> snap;
+    for (int i = 0; i < 2500 && !snap; ++i) {
+        for (const auto& t : daemon_backend_->fetch_tasks()) {
+            if (t.id == id && t.verification.has_value()) {
+                snap = t;
+                break;
+            }
+        }
+        if (!snap) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    }
+    ASSERT_TRUE(snap);
+    ASSERT_TRUE(snap->verification.has_value());
+    EXPECT_EQ(snap->verification->algorithm,
+              VerificationHandler::kAlgorithm);
+    EXPECT_EQ(snap->verification->expected,
+              VerificationHandler::kExpected);
+    EXPECT_EQ(snap->verification->calculated,
+              VerificationHandler::kCalculated);
+    EXPECT_FALSE(snap->verification->passed);
+    // TearDown cancel 收口 handler 挂起循环
 }
 
 TEST_F(DownloadBackendTest, DaemonStopSeedingErrorPaths) {
