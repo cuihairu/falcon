@@ -304,10 +304,12 @@ gtest_discover_tests(falcon_desktop_theme_tests
 # （QApplication + offscreen 回落，无 gtest_main）。
 add_executable(falcon_desktop_page_tests
     download_page_test.cpp
+    file_preview_test.cpp
     ../src/pages/download_page.cpp
     ../src/pages/download_page_actions.cpp
     ../src/pages/download_page_grid.cpp
     ../src/dialogs/link_favorites_dialog.cpp
+    ../src/dialogs/file_preview.cpp
     ../src/widgets/task_table_widget.cpp
     ../src/utils/icon_utils.cpp
     ../src/services/task_order.cpp
@@ -320,6 +322,7 @@ target_link_libraries(falcon_desktop_page_tests
         Qt6::Gui
         Qt6::Widgets
         Qt6::Svg
+        Qt6::Multimedia
         falcon_daemon_rpc_client
         Falcon::core
         Falcon::drives

@@ -5,6 +5,7 @@
 
 #include "flow_dialogs.hpp"
 
+#include "file_preview.hpp"
 #include "../services/local_store.hpp"
 #include "../widgets/proto_widgets.hpp"
 #include "../utils/icon_utils.hpp"
@@ -136,6 +137,14 @@ TaskDetailDialog::TaskDetailDialog(const falcon::daemon::rpc::TaskSnapshot& snap
     add_cell(2, 0, tr("原始节点数"), peers_cell_text(snapshot));
     add_cell(2, 1, tr("校验"), verification_cell_text(snapshot));
     layout->addLayout(grid);
+
+    // 文件预览（todo F-DL-PREVIEW，用户令 2026-12-03）：四类只读预览；
+    // 不适用/失败时自隐藏（has_preview=false 不加进布局，详情页零阻塞）
+    auto* preview = new FilePreviewWidget(
+        QString::fromStdString(snapshot.output_path), this);
+    if (preview->has_preview()) {
+        layout->addWidget(preview);
+    }
 
     auto* cloud = new QPushButton(tr("添加到云盘"), this);
     cloud->setObjectName("primaryButton");

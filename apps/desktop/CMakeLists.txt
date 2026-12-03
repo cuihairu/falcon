@@ -30,7 +30,7 @@ endif()
 
 # 查找 Qt6(Svg 为 REQUIRED:内嵌 SVG 图标系统经 QSvgRenderer 渲染,
 # 缺依赖在 configure 期报错好过运行时图标全空)
-find_package(Qt6 REQUIRED COMPONENTS Core Widgets Network Concurrent Svg)
+find_package(Qt6 REQUIRED COMPONENTS Core Widgets Network Concurrent Svg Multimedia)
 find_package(Qt6 OPTIONAL_COMPONENTS LinguistTools)
 
 # 设置输出目录
@@ -65,6 +65,7 @@ set(SOURCES
     src/dialogs/search_engine_dialog.cpp
     src/dialogs/flow_dialogs.cpp
     src/dialogs/link_favorites_dialog.cpp
+    src/dialogs/file_preview.cpp
     src/utils/url_detector.cpp
     src/utils/clipboard_monitor.cpp
     src/utils/theme_manager.cpp
@@ -104,6 +105,7 @@ set(HEADERS
     src/dialogs/search_engine_dialog.hpp
     src/dialogs/flow_dialogs.hpp
     src/dialogs/link_favorites_dialog.hpp
+    src/dialogs/file_preview.hpp
     src/utils/url_detector.hpp
     src/utils/clipboard_monitor.hpp
     src/utils/theme_manager.hpp
@@ -172,6 +174,7 @@ target_link_libraries(falcon-desktop PRIVATE
     Qt6::Network
     Qt6::Concurrent
     Qt6::Svg
+    Qt6::Multimedia
     Falcon::core
     Falcon::protocols
     Falcon::builtin_protocol_handlers
