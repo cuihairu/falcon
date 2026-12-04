@@ -37,10 +37,8 @@ select_asset() {
   case "$os" in
     Linux)
       case "$arch" in
-        # AppImageHub 命名规范：文件名不含平台词（linux 隐含于 .AppImage
-        # 格式本身），架构为显式后缀（x86_64 / aarch64）
-        x86_64|amd64) printf 'falcon-desktop-x86_64-nightly.AppImage' ;;
-        aarch64|arm64) printf 'falcon-desktop-aarch64-nightly.AppImage' ;;
+        x86_64|amd64) printf 'falcon-desktop-nightly-x86_64.AppImage' ;;
+        aarch64|arm64) printf 'falcon-desktop-nightly-aarch64.AppImage' ;;
         *) die "不支持的 CPU 架构：Linux/${arch}（目前支持 x86_64、aarch64）" ;;
       esac ;;
     Darwin)
@@ -62,20 +60,29 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# 下载到 $2；404 与网络失败分别给明确报错（资产不存在 ≠ 网络问题）
+# 下载到 $2；只有新名字返回 404 时才尝试旧 Nightly 资产。
 download_asset() {
-  local url="$1" out="$2"
-  info "下载 ${url##*/}"
-  if ! curl -fL --retry 3 --connect-timeout 15 --progress-bar -o "$out" "$url"; then
-    local code
-    code=$(curl -sIL -o /dev/null -w '%{http_code}' --connect-timeout 15 "$url" 2>/dev/null || printf '000')
-    case "$code" in
-      404) die "资产不存在（HTTP 404）：${url##*/}——该平台的 nightly 产物尚未发布（linux-arm64 需等首次 arm 构建完成），或地址已变更" ;;
-      000) die "网络不可达：无法访问 ${url}（检查网络/代理后重试）" ;;
-      *)   die "下载失败（HTTP ${code}）：${url}" ;;
-    esac
+  local url out="$2" code curl_status
+  local urls=("$1")
+  if [ -n "${3:-}" ]; then
+    urls+=("$3")
   fi
-  [ -s "$out" ] || die "下载文件为空：${out}"
+  for url in "${urls[@]}"; do
+    info "下载 ${url##*/}"
+    if code=$(curl -fL --retry 3 --connect-timeout 15 --progress-bar \
+      -w '%{http_code}' -o "$out" "$url"); then
+      [ -s "$out" ] || die "下载文件为空：${out}"
+      return 0
+    else
+      curl_status=$?
+    fi
+    case "$code" in
+      404) continue ;;
+      000) die "网络不可达：无法访问 ${url}（检查网络/代理后重试）" ;;
+      *)   die "下载失败（curl ${curl_status}，HTTP ${code}）：${url}" ;;
+    esac
+  done
+  die "资产不存在（HTTP 404）：${url##*/}。请查看 GitHub Nightly 的可用资产。"
 }
 
 # PATH 处理：缺则提示（并幂等写入 ~/.profile 标记块）
@@ -169,8 +176,12 @@ EOF
 }
 
 install_linux() {
-  local asset dest_dir dest img
+  local asset legacy_asset dest_dir dest img
   asset=$(select_asset) || exit 1
+  case "$asset" in
+    falcon-desktop-nightly-x86_64.AppImage) legacy_asset=falcon-desktop-linux-nightly.AppImage ;;
+    falcon-desktop-nightly-aarch64.AppImage) legacy_asset=falcon-desktop-linux-arm64-nightly.AppImage ;;
+  esac
   dest_dir="${FALCON_INSTALL_DIR:-$HOME/.local/bin}"
   dest="${dest_dir}/falcon-desktop"
 
@@ -180,15 +191,13 @@ install_linux() {
   TMP_WORK=$(mktemp -d) || die "mktemp 失败"
   img="${TMP_WORK}/${asset}"
 
-  download_asset "${BASE_URL}/${asset}" "$img"
+  download_asset "${BASE_URL}/${asset}" "$img" "${BASE_URL}/${legacy_asset}"
+  chmod +x "$img" || die "chmod +x 失败：${img}"
+  verify_appimage "$img" "$TMP_WORK"
 
-  # 先装后验：mv + chmod（重跑 = 覆盖升级，幂等）
   if ! mv -f "$img" "$dest"; then
     die "写入安装目标失败：${dest}（权限不足？检查 ${dest_dir} 的写权限）"
   fi
-  chmod +x "$dest" || die "chmod +x 失败：${dest}"
-
-  verify_appimage "$dest" "$TMP_WORK"
   ensure_path "$dest_dir"
   install_desktop_entry "$dest" "$TMP_WORK"
 

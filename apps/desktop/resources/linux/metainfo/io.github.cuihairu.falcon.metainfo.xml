@@ -37,7 +37,7 @@
   <update_contact>cuihairu@users.noreply.github.com</update_contact>
   <!-- AppStream 1.0 prefers the structured <developer/> block over the
        deprecated <developer_name/> tag. -->
-  <developer id="cuihairu@users.noreply.github.com">
+  <developer id="io.github.cuihairu">
     <name translate="no">cuihairu</name>
   </developer>
   <releases>

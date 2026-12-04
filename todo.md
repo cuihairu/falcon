@@ -27,8 +27,8 @@
 - **A1 基础下载协议默认内置**：`http/https`、`ftp/ftps`、
   `sftp`、`webdav`、`metalink`、`magnet/bittorrent` 由
   `DownloadEngine` 默认加载，保留按构建选项裁剪与运行时禁用能力。
-  迅雷链接兼容和 ED2K 传输各自验收。QQ 旋风、快车作为历史链接兼容，
-  对应插件继续默认关闭。HLS/DASH 维持独立可选项。
+  迅雷、QQ 旋风和快车的历史链接兼容默认开启。ED2K 和 HLS/DASH 默认关闭，
+  完整下载能力按各自的端到端验收记录发布。
 - **A2 云能力拆分为两类扩展点**：`StorageProvider`（对象存储/远程
   文件系统/可浏览资源：s3/oss/cos/kodo/upyun/webdav/sftp）与
   `DriveResolver`（分享链/提取码/账号态/直链解析：百度/阿里云盘/夸克/
@@ -344,6 +344,8 @@ OpenWrt 已有 LuCI 任务面板。裸 daemon 回环复验确认 RPC 口令和
 
 ### 设备直连（P2P）——设备码 + NAT 打洞（2026-12-02 用户令，设计文档 docs/design/device-direct-connection.md）
 
+建议作为下载器首个稳定版之后的独立里程碑。依赖顺序为设备码与独立签名密钥 → 公网信令与一次性码配对 → 加密通道与桌面传输接入 → 两台不同网络的真机验收直连、阻断直连后中继回退、断线续传。文件传输、同步和 Relay 的模块测试可作为集成基线。设备组权限、撤销与 NAS 授权继续跟踪 DDC-007 至 DDC-013 和 NAS-014，在线账号与好友沿用 UI-ACC / UI-SOC 条目。
+
 - [x] DDC-000 [P0] 设计落盘：直连模型（iroh 式：打洞直连优先 + 密文中继
   兜底 + 按公钥寻址）+ 硬件派生设备码方案 + 技术选型（libdatachannel）+
   模块落位，落 `docs/design/device-direct-connection.md`。
@@ -453,7 +455,18 @@ OpenWrt 已有 LuCI 任务面板。裸 daemon 回环复验确认 RPC 口令和
   语言自动切换为增强项，默认「手动切换 + 显式链接」为受规基线，待用户拍板
   是否上自动识别（同舰队拍板项，勿单仓先行实施）。
 
-## 完成定义
+#### 首个稳定版收口（2026-12-03 文档与代码审阅）
+
+建议首个稳定版覆盖桌面下载、CLI、daemon 和基础 NAS。该范围剩余粗估 **5–10 个工程日**。若公网设备直连、跨端同步、账号与分享组、完整 ED2K 同批交付，整体剩余粗估 **8–16 个工程周**。按一名熟悉仓库的开发者、有跨平台测试环境估算，外部账号、证书和商店审核的等待时间另计。
+
+审阅基线为 `36dab72` 加本地 AppImage 修订。文档站和桌面主程序构建通过，设备身份、UDP 打洞和 daemon RPC 的 37 项重点 CTest 通过，文件传输二进制直跑 14/14。启用截图沙盒的全量构建失败，跨 NAT 与新版发布包仍待验收。
+
+- [ ] CI-UI-SANDBOX-001 [P0] 补截图沙盒的 Qt Multimedia 依赖并覆盖该构建配置。`FALCON_BUILD_UI_SANDBOX=ON` 时 `file_preview.cpp` 编译报找不到 `QVideoFrame`，桌面主程序已链接 `Qt6::Multimedia`。以启用沙盒的全量构建通过、能离屏生成预览截图为验收条件。
+- [ ] CI-TRANSFER-001 [P0] 把 `falcon_desktop_transfer_tests` 注册进 CTest。直接执行 14/14 通过，`ctest -N` 没有枚举出 `FileTransferEngineTest`。验收时由 CI 常规 CTest 执行这 14 项，覆盖 TCP 回环、断线续传和文件校验。
+- [ ] RELEASE-RC-001 [P0] 用同一提交的发布候选产物做跨平台端到端验收。依赖 APPIMG-NIGHTLY-001、APPIMG-PLUGINS-001 和上述 CI 门禁。验收时记录 Linux、Windows、macOS 对应产物及测试结果，覆盖下载、重启续传、浏览器扩展接管和 NAS 下载卷与任务记录的重启持久化。
+- [ ] DOC-STATUS-001 [P1] 更新 `README_CURRENT.md` 的历史进度与中英文功能状态，按「已实现」「已端到端验收」「已随包发布」记录实际证据，并校对 `docs/developer/release.md` 与真实发布流程。以用户能从 README 和发布页确认 ED2K、跨设备、云盘能力及对应平台的可用状态为验收条件。
+
+## 四库拆分完成定义
 
 - [x] 仓库中不再存在承担全部能力的单体 `libfalcon`。
 - [x] `core/protocols/storage/drives` 均有独立 target 和安装规则。
@@ -548,13 +561,11 @@ OpenWrt 已有 LuCI 任务面板。裸 daemon 回环复验确认 RPC 口令和
 
 ## Linux AppImage 发布收录整改（2026-12-02 外部审查：AppImageHub 命名警告 + metainfo 缺失，用户令「集中力量把falcon开发完成」）
 
-- [x] APPIMG-META-001 [P0] AppStream 元数据 + 单一事实源 desktop + 产物改名 + 包内自证（本批全量交付）：
+- [x] APPIMG-META-001 [P0] 初版 AppStream 元数据与统一桌面入口已落地（`72db475`，本地 AppStream 1.1.2 校验通过）。新版包发布验收见 APPIMG-NIGHTLY-001。
   - ① **metainfo 新建** `apps/desktop/resources/linux/metainfo/io.github.cuihairu.falcon.metainfo.xml`（id=io.github.cuihairu.falcon，type=desktop-application，launchable 关联 falcon-desktop.desktop；metadata_license=**CC0-1.0**（元数据自身许可≠程序许可，project_license=Apache-2.0 单列）；功能描述按实际面（HTTP/FTP/SFTP/WebDAV/BT/P2SP/云存储/资源搜索/三主题 UI）；provides 三 binary（desktop/cli/daemon）；screenshots 引仓库内 ui-rd-002 warm 亮暗两张；developer 结构块（AppStream 1.0 形态，弃用 developer_name）。**appstreamcli validate 0 error 0 warning**（本地 1.1.2，exit 0）。
   - ② **desktop 单一事实源**：nightly workflow 删手写第二份 .desktop（Name=Falcon Desktop 无 Keywords 的漂移副本），改 cp 仓库 `falcon-desktop.desktop` 进 AppDir；install.sh 桌面入口优先从 AppImage 包内抽取同款只 sed 替换 Exec，抽取失败才回退内联最小模板——三处（仓库/AppImage/系统安装）同源。
-  - ③ **产物改名**（AppImageHub 规范：文件名不带平台词 linux，架构显式后缀）：`falcon-desktop-linux-nightly.AppImage` → **`falcon-desktop-x86_64-nightly.AppImage`**、`falcon-desktop-linux-arm64-nightly.AppImage` → **`falcon-desktop-aarch64-nightly.AppImage`**。五处同步：nightly-build.yml（matrix 增 appimage-name 变量，mv 改名+去 `|| true` 静默）、release body 下载表、install.sh select_asset()、README.md/README.zh.md 下载表。artifact-name（tar.gz 打包与 CI artifact 名）不动。
-  - ④ **包内自证三件**：linuxdeploy `--executable` 三连（desktop/cli/daemon 全量依赖闭包扫描，不再只扫 desktop）；`cp falcon-cli/daemon` 去 `|| true`（缺席即红，不静默空包）；Package 步末尾解包跑 `falcon-cli --version` + `falcon-daemon --help`（AppImage payload 真能执行）。元数据门禁 `appstreamcli validate` 进打包步（apt 装 appstream），坏 XML 直接红。
-  - ⑤ **GUI smoke 新步**：xvfb-run 起 AppImage 内 falcon-desktop 3 秒存活验证（qt.conf 插件路径重定向生效=依赖闭包完整，缺 qxcb/libxcb-cursor 即死即红）；apt 补 xvfb + libxcb-cursor0。真实 GUI 交互验收仍属人工面，agent 不代清。
-  - ⑥ actionlint 0 error（存量 SC2035 info 与本批无关）；install.sh bash -n 过；metainfo XML well-formed + validate 过。
-  - 残余（下批）：AppImage 内 ldd 全量依赖审计与跨发行版（22.04/24.04）实机启动矩阵、正式 Release 版本化 metainfo releases 段自动化。
+- [ ] APPIMG-NIGHTLY-001 [P0] 发布并验收新命名的双架构 Nightly。本地已修复 AppStream developer ID、产物自检路径、CLI/daemon 解包自检和 Xvfb 启动，并将 README、发布表和安装脚本统一为 `falcon-desktop-nightly-x86_64.AppImage` 与 `falcon-desktop-nightly-aarch64.AppImage`。AppStream 在线校验、现有 x86_64 包的 CLI/daemon/Xvfb 自检、安装脚本的 404 回退和坏包保护均已验证。旧版两个线上资产的 Type 2 结构已实测通过。新 Nightly 双架构发布后，核对 GitHub 资产名、SHA-256、下载说明及对应架构的真实安装。
+- [ ] APPIMG-PLUGINS-001 [P0] 将默认启用的 Falcon 运行时插件及依赖纳入 AppImage。线上两个包均缺 `libfalcon_drive_*.so`，当前 workflow 向 linuxdeploy 提交 desktop/CLI/daemon 三个可执行文件和 Qt 插件。Falcon 的资源搜索、加密配置和网盘插件通过 `PluginLoader` 运行时加载。验收时在干净系统从 AppImage 验证插件发现、资源搜索、凭据保存后重启读回及一个受支持的网盘流程，并记录两种架构和声明支持的 Linux 发行版及包内依赖检查结果。
+- [ ] APPIMG-RELEASE-001 [P1] 正式版构建时从发布版本生成 AppStream `releases` 记录。验收要求包内 metainfo 版本和日期与发布标签一致，并通过 AppStream 校验。
 - [x] CI-CLAIM-REPO-001 [P0] Windows ConfigManagerTest 30+5 全灭修复（run 46752783646 实证）：根因=**多配置生成器 per-config 输出子目录**——MSBuild 族把插件 DLL 落 `build/falcon/plugins/Release/`，而 drives 测试注入的 `FALCON_PLUGIN_DIR` 固定指 `build/falcon/plugins`（无 Release 段）→ loader 目录为空 → 门面 ready()==false → `initialize` 1ms 即 false 全灭（ubuntu 单配置生成器无此子目录故绿）。修=tests CMakeLists 的 ENVIRONMENT 改 `$<TARGET_FILE_DIR:falcon_drive_config_storage>` 生成器表达式（单配置展开 falcon/plugins、多配置展开 falcon/plugins/Release 两族皆准；插件 target 被 OFF 裁掉时回退静态路径）。本地复验：单配置展开不变（ctest -V 环境值逐字节同前）+ 两个此前红在 Coverage 的锁类用例本地 Release 3 连过（其失败另因 Debug+gcov 插桩时序，独立条目跟进）。
 - [x] CI-LOCK-DBG-002 [P1] Coverage(Ubuntu, Debug+gcov) 锁类 2 例（InitializeFailsWhileDbLockedExclusively / WriteMethodsFailWhileDbLockedExclusively）：断言 EXPECT_FALSE 实得 true——WAL 模式（config_manager 224 行 PRAGMA journal_mode=WAL）下 BEGIN EXCLUSIVE 的锁语义与 rollback-journal 不同（WAL 库外部 BEGIN EXCLUSIVE 不阻塞已持写连接的写入，或 BUSY 窗口被 WAL 重试吃掉）；本地 Release 3 连过=时序敏感。待：Debug+gcov 本地复现→定 WAL/锁交互语义→修实现或修测试前提。（2026-12-03：三问全闭合，零代码改动。①复现环境=新建 build-debug（Debug+`FALCON_ENABLE_COVERAGE=ON`，系统共享 sqlite=单引擎实例）：两用例真实 RUN（探针 usable=true，非 skip）且 PASS，10 轮连跑全绿——「Release 3 连过=时序敏感」不成立，行为确定性；「WAL 下 BEGIN EXCLUSIVE 不阻塞同实例写入」假说证伪：单实例布局下第二连接 BEGIN EXCLUSIVE 照样拦住 WAL 库写入（跑通即证），rollback-journal 与 WAL 语义差异不影响用例前提，测试前提健全、无需修实现。②CI 红真因=双引擎实例（vcpkg 静态布局：测试 exe 与插件 .so 各内嵌一份 sqlite，fcntl 锁 per-process，第二实例上锁=替换第一实例的锁、永不 BUSY）——已在树内修（5f3a099 v1 探针 skip + e49f412 探针 v2 跨实例跨引擎校验），绿证据在 tip 祖先链上（576ff1d run 46976661409 全 8 job 绿）。③本地独立探针程序（ConfigManager initialize→第二连接 BEGIN EXCLUSIVE→save 应失败）复现探针判定全链路，skip 分支原因可归因。坑记 KB：新建 Debug+coverage 树只建测试 target 时，运行期加载的插件 MODULE（falcon_drive_config_storage）不在依赖闭包里→全部 ConfigManagerTest initialize=false 假红 + 两锁用例因探针不可用而 skip——skip 像锁语义结论、实为插件没加载。备注：d6d8f44 起 Coverage/windows 红是 BT 插件 operator& 编译错（另一根因，build 都没到测试步），与本单锁用例无关。）

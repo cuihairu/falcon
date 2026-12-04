@@ -119,8 +119,8 @@ irm https://raw.githubusercontent.com/cuihairu/falcon/main/scripts/install.ps1 |
 
 | Platform | Artifact | Notes |
 |----------|----------|-------|
-| Linux x86_64 | `falcon-desktop-x86_64-nightly.AppImage` | Installed to `~/.local/bin/falcon-desktop` |
-| Linux aarch64 | `falcon-desktop-aarch64-nightly.AppImage` | Available after the first arm64 nightly build |
+| Linux x86_64 | `falcon-desktop-nightly-x86_64.AppImage` | Installed to `~/.local/bin/falcon-desktop` |
+| Linux ARM64 | `falcon-desktop-nightly-aarch64.AppImage` | Installed to `~/.local/bin/falcon-desktop` |
 | macOS Apple Silicon | `falcon-desktop-macos-arm64-nightly.dmg` | Installed to `/Applications`; right-click → Open on first launch (ad-hoc signed, not notarized) |
 | Windows x64 | `falcon-desktop-setup-nightly.exe` | Inno Setup installer, run silently to `Program Files`; user PATH (registry) + Start menu shortcut; legacy `%LOCALAPPDATA%\Falcon` zip layouts are cleaned up automatically |
 | macOS Intel | — | Not built yet; use the source build below |
