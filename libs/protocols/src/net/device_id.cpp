@@ -429,6 +429,50 @@ bool derive_device_identity(DeviceIdentity& out, HardwareFingerprint* fp_out)
     return derive_device_identity_from(fp, out);
 }
 
+bool ed25519_sign(const std::array<uint8_t, kDeviceSecretBytes>& secret_key,
+                  const std::vector<uint8_t>& message,
+                  std::array<uint8_t, 64>& signature_out)
+{
+    EVP_PKEY* key = EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, nullptr,
+                                                 secret_key.data(), secret_key.size());
+    if (!key) {
+        return false;
+    }
+    EVP_MD_CTX* ctx = EVP_MD_CTX_new();
+    bool ok = false;
+    if (ctx) {
+        std::size_t sig_len = signature_out.size();
+        ok = EVP_DigestSignInit(ctx, nullptr, nullptr, nullptr, key) > 0
+            && EVP_DigestSign(ctx, signature_out.data(), &sig_len, message.data(),
+                              message.size()) > 0
+            && sig_len == signature_out.size();
+        EVP_MD_CTX_free(ctx);
+    }
+    EVP_PKEY_free(key);
+    return ok;
+}
+
+bool ed25519_verify(const std::array<uint8_t, kDeviceIdBytes>& public_key,
+                    const std::vector<uint8_t>& message,
+                    const std::array<uint8_t, 64>& signature)
+{
+    EVP_PKEY* key = EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, nullptr,
+                                                public_key.data(), public_key.size());
+    if (!key) {
+        return false;
+    }
+    EVP_MD_CTX* ctx = EVP_MD_CTX_new();
+    bool ok = false;
+    if (ctx) {
+        ok = EVP_DigestVerifyInit(ctx, nullptr, nullptr, nullptr, key) > 0
+            && EVP_DigestVerify(ctx, signature.data(), signature.size(), message.data(),
+                                message.size()) == 1;
+        EVP_MD_CTX_free(ctx);
+    }
+    EVP_PKEY_free(key);
+    return ok;
+}
+
 bool derive_device_identity_from(const HardwareFingerprint& fp, DeviceIdentity& out)
 {
     auto seed = derive_seed(fp);

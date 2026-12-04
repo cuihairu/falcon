@@ -134,6 +134,8 @@ add_library(falcon_protocols
     src/host_api.cpp
     src/net/device_id.cpp
     src/net/peer_punch.cpp
+    src/net/spake2.cpp
+    src/net/pairing_protocol.cpp
 )
 
 add_library(Falcon::protocols ALIAS falcon_protocols)

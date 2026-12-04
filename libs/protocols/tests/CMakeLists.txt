@@ -126,6 +126,8 @@ target_sources(falcon_protocols_tests PRIVATE unit/port_mapper_test.cpp unit/por
 target_sources(falcon_protocols_tests PRIVATE unit/device_id_test.cpp)
 # UDP 打洞（DDC-002）：载荷/候选清洗/内存 NAT 布双端打洞/真 UDP 回环
 target_sources(falcon_protocols_tests PRIVATE unit/peer_punch_test.cpp)
+# SPAKE2 配对（DDC-004）：RFC 9382 向量 + 一次性码编排错误/过期/重放
+target_sources(falcon_protocols_tests PRIVATE unit/spake2_test.cpp unit/pairing_protocol_test.cpp)
 # GCC 老工具链的 std::thread 要 -pthread；裸 pthread 名在 MSVC 是
 # LNK1181 pthread.lib（CI 实证），Threads::Threads 在 Windows 为空
 target_link_libraries(falcon_protocols_tests PRIVATE Threads::Threads)

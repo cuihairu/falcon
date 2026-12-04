@@ -102,6 +102,21 @@ bool derive_device_identity(DeviceIdentity& out, HardwareFingerprint* fp_out = n
 bool derive_device_identity_from(const HardwareFingerprint& fp, DeviceIdentity& out);
 
 /**
+ * @brief Ed25519 签名（RFC 8032 一步式 EVP，无摘要语义；消息任意字节
+ *        → 恒 64 字节签名）。OpenSSL 任一步失败返回 false。
+ */
+bool ed25519_sign(const std::array<uint8_t, kDeviceSecretBytes>& secret_key,
+                  const std::vector<uint8_t>& message,
+                  std::array<uint8_t, 64>& signature_out);
+
+/**
+ * @brief Ed25519 验签（公钥/签名/消息不匹配或形状不符一律 false）。
+ */
+bool ed25519_verify(const std::array<uint8_t, kDeviceIdBytes>& public_key,
+                    const std::vector<uint8_t>& message,
+                    const std::array<uint8_t, 64>& signature);
+
+/**
  * @brief 展示码：Crockford Base32(公钥前 16 字节) 前 10 位 + 2 位校验。
  *        形态 FLCN-XXXXX-XXXXX-XX（不含连字符共 12 字符）。
  */
