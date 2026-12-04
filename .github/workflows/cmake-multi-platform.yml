@@ -406,6 +406,9 @@ jobs:
           -DFALCON_BUILD_EXAMPLES=OFF
           -DFALCON_ENABLE_HTTP=ON
           -DFALCON_ENABLE_FTP=ON
+          # keep the offscreen UI sandbox compile-checked in CI (Linux leg);
+          # Windows stays off until an MSVC probe passes
+          -DFALCON_BUILD_UI_SANDBOX=ON
           -S ${{ github.workspace }}
 
       - name: Configure CMake (Windows)

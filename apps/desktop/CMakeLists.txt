@@ -260,6 +260,9 @@ if(FALCON_BUILD_UI_SANDBOX)
       Qt6::Network
       Qt6::Concurrent
       Qt6::Svg
+      # file_preview.cpp uses QVideoFrame/QMediaPlayer unconditionally, so the
+      # sandbox (same SOURCES as the main target) needs Multimedia too
+      Qt6::Multimedia
       Falcon::core
       Falcon::protocols
       Falcon::storage
