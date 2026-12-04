@@ -57,6 +57,7 @@ set(SOURCES
     src/widgets/task_table_widget.cpp
     src/widgets/proto_widgets.cpp
     src/widgets/proto_page.cpp
+    src/widgets/tray_status.cpp
     src/navigation/sidebar.cpp
     src/pages/download_page.cpp
     src/pages/download_page_actions.cpp
@@ -119,6 +120,7 @@ set(HEADERS
     src/widgets/task_table_widget.hpp
     src/widgets/proto_widgets.hpp
     src/widgets/proto_page.hpp
+    src/widgets/tray_status.hpp
     src/navigation/sidebar.hpp
     src/pages/download_page.hpp
     src/pages/cloud_page.hpp

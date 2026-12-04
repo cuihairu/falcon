@@ -528,8 +528,9 @@ void MainWindow::setup_system_tray()
     // 创建托盘图标
     system_tray_ = new QSystemTrayIcon(this);
 
-    // 设置托盘图标：应用 logo（qrc 内联 SVG，主题引擎按需缩放）
-    system_tray_->setIcon(QIcon(":/icons/falcon.svg"));
+    // 设置托盘图标：应用 logo + 状态徽标（todo UI-TRAY-001 四态，初始空闲）
+    tray_activity_ = TrayActivity::Idle;
+    system_tray_->setIcon(tray_icon(TrayActivity::Idle));
 
     // 创建托盘菜单
     tray_menu_ = new QMenu(this);
@@ -604,8 +605,24 @@ void MainWindow::setup_system_tray()
     // 显示托盘图标
     system_tray_->show();
 
-    // 设置托盘提示
-    system_tray_->setToolTip(tr("Falcon 下载器"));
+    // 设置托盘提示（状态 + 活动任务计数，todo UI-TRAY-001）
+    system_tray_->setToolTip(tray_tooltip_text(latest_task_snapshots_));
+}
+
+void MainWindow::update_tray_activity(
+    const std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks)
+{
+    if (!system_tray_) {
+        return;
+    }
+    const TrayActivity activity = tray_activity(tasks);
+    // 提示文本随活动/暂停计数变化，状态不变也刷新；图标仅在状态变化时换
+    system_tray_->setToolTip(tray_tooltip_text(tasks));
+    if (activity == tray_activity_) {
+        return;
+    }
+    tray_activity_ = activity;
+    system_tray_->setIcon(tray_icon(activity));
 }
 
 void MainWindow::on_tray_activated(QSystemTrayIcon::ActivationReason reason)
@@ -919,6 +936,9 @@ void MainWindow::on_tasks_refreshed(const std::vector<falcon::daemon::rpc::TaskS
 {
     // 浏览器扩展 IPC /v1/tasks 的数据源
     latest_task_snapshots_ = tasks;
+
+    // 托盘四态跟随任务状态（todo UI-TRAY-001）
+    update_tray_activity(tasks);
 
     // 维护 id → URL 映射，供错误通知显示文件名
     task_url_by_id_.clear();

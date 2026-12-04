@@ -20,6 +20,8 @@
 #include <rpc/aria2_snapshots.hpp>
 #include <vector>
 
+#include "widgets/tray_status.hpp"
+
 namespace falcon::desktop {
 
 // 前向声明
@@ -144,6 +146,8 @@ private:
     void setup_clipboard_monitor();
     void setup_ipc_server();
     void setup_system_tray();
+    /// 托盘状态面（todo UI-TRAY-001）：由任务快照派生四态并刷新图标/提示
+    void update_tray_activity(const std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks);
     void setup_speed_float();
     void ensure_download_service();
     void show_add_download_dialog(UrlInfo url_info, const IncomingDownloadRequest* request_context);
@@ -216,6 +220,8 @@ private:
     // 系统托盘
     QSystemTrayIcon* system_tray_;
     QMenu* tray_menu_;
+    /// 当前托盘状态（todo UI-TRAY-001；仅在状态变化时换图标/提示）
+    TrayActivity tray_activity_ = TrayActivity::Idle;
 
     // 主题管理
     ThemeManager* theme_manager_;

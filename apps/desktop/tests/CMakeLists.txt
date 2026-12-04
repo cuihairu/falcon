@@ -308,6 +308,7 @@ gtest_discover_tests(falcon_desktop_theme_tests
 add_executable(falcon_desktop_page_tests
     download_page_test.cpp
     file_preview_test.cpp
+    tray_status_test.cpp
     ../src/pages/download_page.cpp
     ../src/pages/download_page_actions.cpp
     ../src/pages/download_page_grid.cpp
@@ -315,6 +316,7 @@ add_executable(falcon_desktop_page_tests
     ../src/dialogs/device_picker_dialog.cpp
     ../src/dialogs/file_preview.cpp
     ../src/widgets/task_table_widget.cpp
+    ../src/widgets/tray_status.cpp
     ../src/utils/icon_utils.cpp
     ../src/services/task_order.cpp
     ../src/services/archive_extract.cpp

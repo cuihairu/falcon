@@ -1,0 +1,221 @@
+/**
+ * @file tray_status.cpp
+ * @brief 托盘状态面实现（todo UI-TRAY-001）
+ *
+ * 徽标绘制以传入边长为准、按比例缩放，保证 16px 托盘下徽标圆点约 5px
+ * 仍清晰可辨；字形（下载箭头 / 暂停双条 / 完成对勾）用白色绘制。
+ * 渲染不依赖平台（offscreen 可出图），Windows 托盘观感另行走查。
+ *
+ * @author Falcon Team
+ * @date 2026-12-05
+ */
+
+#include "widgets/tray_status.hpp"
+
+#include <QApplication>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPixmap>
+#include <QSvgRenderer>
+
+namespace falcon::desktop {
+
+namespace {
+
+/// 徽标配色：状态色 + 白环（在深色任务栏底色上与白字一并保证可读性）
+constexpr auto kBadgeDownload = "#3b82f6";
+constexpr auto kBadgePaused = "#f59e0b";
+constexpr auto kBadgeCompleted = "#22c55e";
+constexpr auto kRingColor = "#ffffff";
+
+/// 底图：应用 logo（qrc 内联 SVG）缩放到指定边长，透明背景
+QPixmap base_logo_pixmap(int size_px)
+{
+    QPixmap pixmap(size_px, size_px);
+    pixmap.fill(Qt::transparent);
+    QSvgRenderer renderer(QStringLiteral(":/icons/falcon.svg"));
+    {
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        renderer.render(&painter, QRectF(pixmap.rect()));
+    }
+    return pixmap;
+}
+
+/// 在底图上叠加状态徽标（Idle 为素 logo，不画徽标）
+void paint_badge(QPainter* painter, TrayActivity activity, int size_px)
+{
+    if (activity == TrayActivity::Idle) {
+        return;
+    }
+    const auto badge_color = tray_badge_color(activity);
+    const auto ring_color = QColor::fromString(kRingColor);
+    const auto glyph_color = ring_color;
+
+    // 徽标几何：右下角，直径约 0.41 边长，中心落在 0.86 边长处
+    const double side = static_cast<double>(size_px);
+    const double radius = 0.205 * side;
+    const double cx = 0.86 * side;
+    const double cy = 0.86 * side;
+    const QRectF badge(QRectF(cx - radius, cy - radius, radius * 2, radius * 2));
+
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+
+    // 白色描边环：徽标底色在深色任务栏上仍与底图分离
+    QPen ring(ring_color);
+    ring.setWidthF(0.02 * side);
+    painter->setPen(ring);
+    painter->setBrush(QBrush(badge_color));
+    painter->drawEllipse(badge);
+    painter->setPen(QPen(Qt::NoPen));
+    painter->setBrush(QBrush(glyph_color));
+
+    // 字形按徽标半径归一化，避免不同边长下字形比例走样
+    const double u = radius;
+    switch (activity) {
+        case TrayActivity::Downloading: {
+            // 下载箭头：竖杆 + 下三角头
+            const QRectF shaft(cx - 0.11 * u, cy - 0.55 * u, 0.22 * u, 0.5 * u);
+            painter->drawRoundedRect(shaft, 0.03 * u, 0.03 * u);
+            QPainterPath head;
+            head.moveTo(cx - 0.37 * u, cy - 0.075 * u);
+            head.lineTo(cx + 0.37 * u, cy - 0.075 * u);
+            head.lineTo(cx, cy + 0.43 * u);
+            head.closeSubpath();
+            painter->fillPath(head, painter->brush());
+            break;
+        }
+        case TrayActivity::Paused: {
+            // 暂停双条
+            const double bar_w = 0.16 * u;
+            const double half = 0.24 * u;
+            const QRectF bars(cx - half - bar_w, cy - 0.4 * u, half * 2, 0.8 * u);
+            painter->drawRoundedRect(QRectF(bars.x(), bars.y(), bar_w, bars.height()),
+                                     0.03 * u, 0.03 * u);
+            painter->drawRoundedRect(QRectF(bars.x() + half, bars.y(), bar_w, bars.height()),
+                                     0.03 * u, 0.03 * u);
+            break;
+        }
+        case TrayActivity::Completed: {
+            // 完成对勾
+            const QPen check(painter->brush(), 0.175 * u, Qt::SolidLine,
+                             Qt::RoundCap, Qt::RoundJoin);
+            painter->setPen(check);
+            painter->drawLine(QPointF(cx - 0.43 * u, cy + 0.05 * u),
+                             QPointF(cx - 0.1 * u, cy + 0.38 * u));
+            painter->drawLine(QPointF(cx - 0.1 * u, cy + 0.38 * u),
+                             QPointF(cx + 0.43 * u, cy - 0.3 * u));
+            break;
+        }
+        case TrayActivity::Idle:
+            break;
+    }
+    painter->restore();
+}
+
+}  // namespace
+
+TrayActivity tray_activity(const std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks)
+{
+    bool has_paused = false;
+    bool has_completed = false;
+    for (const auto& snap : tasks) {
+        switch (snap.status) {
+            case falcon::TaskStatus::Pending:
+            case falcon::TaskStatus::Preparing:
+            case falcon::TaskStatus::Downloading:
+                return TrayActivity::Downloading;  // 活动任务优先于一切
+            case falcon::TaskStatus::Paused:
+                has_paused = true;
+                break;
+            case falcon::TaskStatus::Completed:
+                has_completed = true;
+                break;
+            default:
+                break;
+        }
+    }
+    if (has_paused) {
+        return TrayActivity::Paused;
+    }
+    if (has_completed) {
+        return TrayActivity::Completed;
+    }
+    return TrayActivity::Idle;
+}
+
+QColor tray_badge_color(TrayActivity activity)
+{
+    switch (activity) {
+        case TrayActivity::Downloading:
+            return QColor::fromString(kBadgeDownload);
+        case TrayActivity::Paused:
+            return QColor::fromString(kBadgePaused);
+        case TrayActivity::Completed:
+            return QColor::fromString(kBadgeCompleted);
+        case TrayActivity::Idle:
+            return QColor();
+    }
+    return QColor();
+}
+
+QString tray_activity_label(TrayActivity activity)
+{
+    switch (activity) {
+        case TrayActivity::Idle:
+            return QCoreApplication::translate("TrayStatus", "空闲");
+        case TrayActivity::Downloading:
+            return QCoreApplication::translate("TrayStatus", "下载中");
+        case TrayActivity::Paused:
+            return QCoreApplication::translate("TrayStatus", "已暂停");
+        case TrayActivity::Completed:
+            return QCoreApplication::translate("TrayStatus", "全部完成");
+    }
+    return QString();
+}
+
+QString tray_tooltip_text(const std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks)
+{
+    const TrayActivity activity = tray_activity(tasks);
+    int active = 0;
+    int paused = 0;
+    for (const auto& snap : tasks) {
+        switch (snap.status) {
+            case falcon::TaskStatus::Downloading:
+            case falcon::TaskStatus::Preparing:
+            case falcon::TaskStatus::Pending:
+                ++active;
+                break;
+            case falcon::TaskStatus::Paused:
+                ++paused;
+                break;
+            default:
+                break;
+        }
+    }
+
+    QString count;
+    if (activity == TrayActivity::Downloading) {
+        count = QCoreApplication::translate("TrayStatus", "（%1 个任务）")
+                    .arg(active);
+    } else if (activity == TrayActivity::Paused) {
+        count = QCoreApplication::translate("TrayStatus", "（%1 个暂停）")
+                    .arg(paused);
+    }
+
+    return QCoreApplication::translate("TrayStatus", "Falcon 下载器 · %1%2")
+        .arg(tray_activity_label(activity), count);
+}
+
+QIcon tray_icon(TrayActivity activity, int size_px)
+{
+    QPixmap pixmap = base_logo_pixmap(size_px);
+    {
+        QPainter painter(&pixmap);
+        paint_badge(&painter, activity, size_px);
+    }
+    return QIcon(pixmap);
+}
+
+}  // namespace falcon::desktop
