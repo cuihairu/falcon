@@ -19,6 +19,7 @@
 
 #include <QString>
 #include <QStringList>
+#include <functional>
 
 class QListWidget;
 class QListWidgetItem;
@@ -66,7 +67,9 @@ private:
     int archive_job_id_ = 0;
 };
 
-/** 展示传送码（屏19）：6 位码 + 120s 倒计时 + 复制/刷新（本地码库闭环） */
+/** 展示传送码（屏19）：配对码 + 120s 倒计时 + 复制/刷新。
+ *  码源两档（DDC-004a）：daemon 模式注入 CodeProvider（falcon.pairStart
+ *  真实配对码，与对端手输码走同一条 SPAKE2 链）；未注入回落本地码库。 */
 class ShowCodeDialog : public QDialog
 {
     Q_OBJECT
@@ -75,8 +78,17 @@ public:
     explicit ShowCodeDialog(QWidget* parent = nullptr,
                             const QString& purpose = QStringLiteral("airdrop"));
 
-private slots:
+    /** 码源缝（DDC-004a）：取码失败返回空串并填 @p error（弹层内展示） */
+    using CodeProvider = std::function<QString(QString* error)>;
+    void set_code_provider(CodeProvider provider);
+
+    /** 注入 provider 后重取一次码（覆盖构造时的本地码）；倒计时复位 */
     void refresh_code();
+
+    /** 当前展示码（测试缝；取码失败为空） */
+    QString current_code() const { return code_; }
+
+private slots:
     void copy_code();
     void tick_countdown();
 
@@ -92,6 +104,8 @@ private:
     int remaining_seconds_ = 120;
     QString code_;
     QString purpose_;
+    CodeProvider provider_;   ///< daemon 码源（空 = 本地码库回落）
+    QString fetch_error_;     ///< provider 取码失败原因（倒计时位展示）
 };
 
 /** 屏幕二维码区域拾取（UI-SEND-007）：全屏半透明蒙层 + 拉框选区。
@@ -133,8 +147,10 @@ public:
     void apply_scanned_code(const QString& code);
 
 signals:
-    /** code 已通过本地校验（未过期），由 MainWindow 落库为配对设备/好友 */
-    void connect_requested(const QString& code);
+    /** DDC-004a：手输/扫码得到的配对码 + 对端 daemon RPC 端点
+     *  （host:port 或 http://host:port）。码的真实性由对端 daemon 码窗
+     *  裁决（错误/过期/重放都在对端失败并回可读原因），本地只做非空粗检。 */
+    void connect_requested(const QString& code, const QString& peer_endpoint);
 
 private slots:
     void set_scan_mode();
@@ -148,6 +164,7 @@ private:
     QWidget* manual_pane_;
     QLineEdit* code_edit_;
     QLineEdit* scan_code_edit_;
+    QLineEdit* peer_endpoint_edit_;  ///< 对端 daemon RPC 端点（两模式共用）
     QPushButton* scan_tab_;
     QPushButton* manual_tab_;
 };

@@ -517,7 +517,7 @@ TEST(QrScanTest, ScannedCodeFollowsManualPairingFlow)
     EXPECT_EQ(scan_edit->text(), code);
     EXPECT_EQ(manual_edit->text(), code);
 
-    // 与手输完全相同：点同一个「连接」按钮 → 同一校验门 → 同一信号
+    // 与手输完全相同：点同一个「连接」按钮 → 同一非空粗检 → 同一信号
     QPushButton* connect_button = nullptr;
     for (auto* button : dialog.findChildren<QPushButton*>()) {
         if (button->text() == QStringLiteral("连接")) {
@@ -525,14 +525,47 @@ TEST(QrScanTest, ScannedCodeFollowsManualPairingFlow)
         }
     }
     ASSERT_NE(connect_button, nullptr);
-    QString requested;
+    QString requested_code;
+    QString requested_endpoint;
     QObject::connect(&dialog, &proto::PairCodeDialog::connect_requested,
-                     [&](const QString& got) { requested = got; });
+                     [&](const QString& got_code, const QString& endpoint) {
+                         requested_code = got_code;
+                         requested_endpoint = endpoint;
+                     });
     connect_button->click();
     QString digits = code;
     digits.remove(QLatin1Char(' '));
-    EXPECT_EQ(requested, digits);  // 归一后的 6 位码进配对流程
+    EXPECT_EQ(requested_code, digits);  // 归一后的码进真实配对流程
+    // DDC-004a：对端端点随信号带出（默认 127.0.0.1:6800）
+    auto* endpoint_edit =
+        dialog.findChild<QLineEdit*>(QStringLiteral("peerEndpointEdit"));
+    ASSERT_NE(endpoint_edit, nullptr);
+    EXPECT_EQ(endpoint_edit->text(), QStringLiteral("127.0.0.1:6800"));
+    EXPECT_EQ(requested_endpoint, endpoint_edit->text());
     EXPECT_EQ(dialog.result(), QDialog::Accepted);
+}
+
+/// DDC-004a 展示码码源缝：注入 provider 后走真实取码（pairStart），
+/// 失败置空码 + 错误文案（不落假码）
+TEST(QrScanTest, ShowCodeDialogProviderInjection)
+{
+    proto::ShowCodeDialog dialog;
+    dialog.show();
+    dialog.set_code_provider([](QString* error) -> QString {
+        Q_UNUSED(error);
+        return QStringLiteral("FLCN-23456-789AB");
+    });
+    dialog.refresh_code();
+    EXPECT_EQ(dialog.current_code(), QStringLiteral("FLCN-23456-789AB"));
+
+    proto::ShowCodeDialog failed;
+    failed.show();
+    failed.set_code_provider([](QString* error) -> QString {
+        if (error) *error = QStringLiteral("daemon down");
+        return {};
+    });
+    failed.refresh_code();
+    EXPECT_TRUE(failed.current_code().isEmpty());
 }
 
 // ============================================================

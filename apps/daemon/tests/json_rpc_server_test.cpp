@@ -1,6 +1,7 @@
 #include "rpc/json_rpc_server.hpp"
 #include "rpc/browse_service.hpp"  // Web 端目录浏览（todo NAS-011）
 #include "rpc/pairing_service.hpp" // Web 端设备配对（todo NAS-012）
+#include "rpc/json_rpc_client.hpp" // DDC-004a 发起侧生产同形泵
 #include "rpc/device_connection_service.hpp"  // 设备连接状态（todo DDC-005a）
 #include "rpc/transfer_service.hpp"           // 设备传送（todo DDC-005b）
 #include "rpc/web_console_assets.hpp"
@@ -1081,6 +1082,30 @@ std::string frames_to_hex(const std::vector<uint8_t>& data) {
     return out;
 }
 
+/// 手输码（屏幕上带杠的完整形态）→ 归一化正文（pairEnter 的口令）
+std::string pairing_code_body(const std::string& code) {
+    return code.substr(5, 5) + code.substr(11, 5);
+}
+
+/// hex 帧 → 线上字节（pairExchange 回帧解码；空串/奇数长返回空）
+std::vector<uint8_t> hex_to_frame_bytes(const std::string& hex) {
+    std::vector<uint8_t> out;
+    for (std::size_t i = 0; i + 1 < hex.size(); i += 2) {
+        out.push_back(static_cast<uint8_t>(
+            std::stoul(hex.substr(i, 2), nullptr, 16)));
+    }
+    return out;
+}
+
+/// Ed25519 公钥 hex（64 字符）形状门
+bool device_id_hex_shape_ok(const std::string& id) {
+    if (id.size() != 64) return false;
+    for (char c : id) {
+        if (!std::isxdigit(static_cast<unsigned char>(c))) return false;
+    }
+    return true;
+}
+
 template <std::size_t N>
 std::string frames_to_hex(const std::array<uint8_t, N>& data) {
     return frames_to_hex(std::vector<uint8_t>(data.begin(), data.end()));
@@ -1272,6 +1297,251 @@ TEST(JsonRpcServerPairingTest, PairExchangeBadFrameParams) {
     EXPECT_EQ(missing["error"]["code"], -32602);
 }
 
+/// DDC-004a 发起侧：两台 daemon 的 PairingService 经回环假泵互泵
+///（B 出码，A pairEnter），双向台账各记对方 + 对端码窗被消费
+TEST(JsonRpcServerPairingTest, PairEnterLoopbackRegistersBothLedgers) {
+    falcon::daemon::rpc::PairingService peer(
+        pairing_store_path("enter-peer").generic_string(), 120);
+    json started = peer.start_pairing(json::array());
+    ASSERT_TRUE(started.contains("code"));
+
+    falcon::daemon::rpc::PairingService initiator(
+        pairing_store_path("enter-init").generic_string(), 120);
+    initiator.set_pair_pump([&peer](const std::string&, const std::string& frame_hex) {
+        return peer.pair_exchange(json::array({frame_hex}));
+    });
+    json res = initiator.pair_enter(
+        json::array({pairing_code_body(started["code"].get<std::string>()), "peer://"}));
+    ASSERT_TRUE(res.contains("state")) << res.dump();
+    EXPECT_EQ(res["state"], "completed");
+    // 入册身份 = 验签通过的对端公钥 hex + 设备码显示名
+    EXPECT_TRUE(device_id_hex_shape_ok(res["device"]["id"].get<std::string>()));
+    EXPECT_NE(res["device"]["name"].get<std::string>().find("FLCN-"),
+              std::string::npos);
+
+    // 对端（应答侧）台账：本发起方已入册 + 会话 confirmed
+    json ps = peer.pair_status(json::array());
+    EXPECT_EQ(ps["session"]["state"], "confirmed");
+    ASSERT_EQ(ps["devices"].size(), 1u);
+    EXPECT_TRUE(device_id_hex_shape_ok(ps["devices"][0]["id"].get<std::string>()));
+
+    // 发起侧台账：对端已入册（1 台）
+    json is = initiator.pair_status(json::array());
+    ASSERT_EQ(is["devices"].size(), 1u);
+    EXPECT_EQ(is["devices"][0]["id"], res["device"]["id"]);
+
+    // 单次使用：同码再入被对端准入闸拒（already used），台账不变
+    json again = initiator.pair_enter(
+        json::array({pairing_code_body(started["code"].get<std::string>()), "peer://"}));
+    ASSERT_TRUE(again.contains("error"));
+    EXPECT_EQ(again["error"]["code"], -32000);
+    EXPECT_NE(again["error"]["message"].get<std::string>().find("already used"),
+              std::string::npos);
+    EXPECT_EQ(initiator.devices().size(), 1u);
+    EXPECT_EQ(peer.devices().size(), 1u);
+}
+
+/// DDC-004a 错码：对端确认失败回 -32000 清晰原因，双向均不入册；
+/// 对端码窗计次（后续帧被拒）
+TEST(JsonRpcServerPairingTest, PairEnterWrongCodeFailsBothSides) {
+    falcon::daemon::rpc::PairingService peer(
+        pairing_store_path("enter-wrong-peer").generic_string(), 120);
+    json started = peer.start_pairing(json::array());
+    ASSERT_TRUE(started.contains("code"));
+    // 末字符换成字符表里的另一个符号（同形状、不同码）
+    std::string wrong = started["code"].get<std::string>();
+    wrong.back() = wrong.back() == 'Z' ? 'Y' : 'Z';
+
+    falcon::daemon::rpc::PairingService initiator(
+        pairing_store_path("enter-wrong-init").generic_string(), 120);
+    initiator.set_pair_pump([&peer](const std::string&, const std::string& frame_hex) {
+        return peer.pair_exchange(json::array({frame_hex}));
+    });
+    json res = initiator.pair_enter(
+        json::array({pairing_code_body(wrong), "peer://"}));
+    ASSERT_TRUE(res.contains("error")) << res.dump();
+    EXPECT_EQ(res["error"]["code"], -32000);
+    EXPECT_NE(res["error"]["message"].get<std::string>().find("confirmation"),
+              std::string::npos);
+
+    // 双向台账都空（失败不计入册）
+    EXPECT_EQ(initiator.devices().size(), 0u);
+    EXPECT_EQ(peer.devices().size(), 0u);
+    // 对端会话 failed + 原因；发起侧无码窗（无会话可言）
+    json ps = peer.pair_status(json::array());
+    EXPECT_EQ(ps["session"]["state"], "failed");
+    json is = initiator.pair_status(json::array());
+    EXPECT_TRUE(is["session"].is_null());
+}
+
+/// DDC-004a 参数与泵缝校验：缺参/空码 -32602；未接线 -32000
+TEST(JsonRpcServerPairingTest, PairEnterParamAndPumpValidation) {
+    falcon::daemon::rpc::PairingService service(
+        pairing_store_path("enter-params").generic_string());
+
+    json missing = service.pair_enter(json::array({"FLCN-AAAAA-BBBBB"}));
+    ASSERT_TRUE(missing.contains("error"));
+    EXPECT_EQ(missing["error"]["code"], -32602);
+
+    json no_pump = service.pair_enter(json::array({"FLCN-AAAAA-BBBBB", "peer://"}));
+    ASSERT_TRUE(no_pump.contains("error"));
+    EXPECT_EQ(no_pump["error"]["code"], -32000);
+    EXPECT_NE(no_pump["error"]["message"].get<std::string>().find("pump"),
+              std::string::npos);
+
+    service.set_pair_pump([](const std::string&, const std::string&) {
+        return json{{"error", json{{"code", -32000}, {"message", "down"}}}};
+    });
+    json empty_code = service.pair_enter(json::array({"!!!", "peer://"}));
+    ASSERT_TRUE(empty_code.contains("error"));
+    EXPECT_EQ(empty_code["error"]["code"], -32602);
+}
+
+/// DDC-004a 全链路：两台 daemon（两个真 JsonRpcServer 回环端口）+
+/// 生产同形泵（JsonRpcClient、无 secret），验证 pairExchange 免 token
+/// 通路；其余方法 token 闸不变
+TEST(JsonRpcServerPairingTest, PairEnterHttpEndToEndBetweenTwoServers) {
+    falcon::DownloadEngine ea, eb;
+    falcon::daemon::rpc::JsonRpcServerConfig cga;
+    cga.listen_port = 0;
+    cga.secret = "secret-a";
+    falcon::daemon::rpc::JsonRpcServerConfig cgb;
+    cgb.listen_port = 0;
+    cgb.secret = "secret-b";
+    falcon::daemon::rpc::JsonRpcServer sa(&ea, cga);
+    falcon::daemon::rpc::JsonRpcServer sb(&eb, cgb);
+    falcon::daemon::rpc::PairingService pa(
+        pairing_store_path("e2e-init").generic_string(), 120);
+    falcon::daemon::rpc::PairingService pb(
+        pairing_store_path("e2e-peer").generic_string(), 120);
+    sa.set_pairing_service(&pa);
+    sb.set_pairing_service(&pb);
+    ASSERT_TRUE(sa.start());
+    ASSERT_TRUE(sb.start());
+
+    const std::string b_base =
+        "127.0.0.1:" + std::to_string(sb.port());
+    auto call_b = [&](const char* method, json params) {
+        params.insert(params.begin(), json("token:secret-b"));
+        return jsonrpc_call("127.0.0.1", sb.port(),
+                            {{"jsonrpc", "2.0"}, {"id", 1},
+                             {"method", method}, {"params", params}});
+    };
+    json started = call_b("falcon.pairStart", json::array());
+    ASSERT_TRUE(started.contains("result")) << started.dump();
+    const std::string code = started["result"]["code"];
+
+    // 生产同形泵：每帧一个 JsonRpcClient，无 secret（免 token 通路）
+    pa.set_pair_pump([](const std::string& base_url, const std::string& frame_hex) {
+        falcon::daemon::rpc::JsonRpcClientConfig cfg;
+        cfg.url = "http://" + base_url + "/jsonrpc";
+        cfg.timeout_seconds = 10;
+        falcon::daemon::rpc::JsonRpcClient client(cfg);
+        falcon::daemon::rpc::JsonRpcError err;
+        auto r = client.call("falcon.pairExchange",
+                             json::array({frame_hex}), &err);
+        if (!r) {
+            return json{{"error",
+                         json{{"code", err.code}, {"message", err.message}}}};
+        }
+        return *r;
+    });
+    json res = pa.pair_enter(json::array({code, b_base}));
+    ASSERT_TRUE(res.contains("state")) << res.dump();
+    EXPECT_EQ(res["state"], "completed");
+
+    // 免 token 只对 pairExchange 生效：无 token 直打对端 pairExchange
+    // 可达（错误码是业务层而非 -32001）；tellStatus 无 token 仍 -32001
+    json exempt = jsonrpc_call(
+        "127.0.0.1", sb.port(),
+        {{"jsonrpc", "2.0"}, {"id", 2}, {"method", "falcon.pairExchange"},
+         {"params", json::array({"00"})}});
+    ASSERT_TRUE(exempt.contains("error"));
+    EXPECT_NE(exempt["error"]["code"], -32001);
+    json gated = jsonrpc_call(
+        "127.0.0.1", sb.port(),
+        {{"jsonrpc", "2.0"}, {"id", 3}, {"method", "aria2.tellStatus"},
+         {"params", json::array({"x"})}});
+    ASSERT_TRUE(gated.contains("error"));
+    EXPECT_EQ(gated["error"]["code"], -32001);
+
+    // 发起侧状态面经 HTTP 读（带 token）
+    auto call_a = [&](const char* method, json params) {
+        params.insert(params.begin(), json("token:secret-a"));
+        return jsonrpc_call("127.0.0.1", sa.port(),
+                            {{"jsonrpc", "2.0"}, {"id", 4},
+                             {"method", method}, {"params", params}});
+    };
+    json status_a = call_a("falcon.pairStatus", json::array());
+    ASSERT_TRUE(status_a.contains("result")) << status_a.dump();
+    ASSERT_EQ(status_a["result"]["devices"].size(), 1u);
+    EXPECT_EQ(status_a["result"]["devices"][0]["id"], res["device"]["id"]);
+
+    // 方法清单：pair 族现 7 个（含 pairEnter）
+    json listed = call_a("system.listMethods", json::array());
+    ASSERT_TRUE(listed.contains("result"));
+    int pair_methods = 0;
+    for (const auto& m : listed["result"]) {
+        if (m.get<std::string>().rfind("falcon.pair", 0) == 0) ++pair_methods;
+    }
+    EXPECT_EQ(pair_methods, 7);
+}
+
+/// DDC-004a 两进程 e2e 暴露的信封钉子：pairExchange 失败态的 error 是
+/// 纯字符串（{"state":"failed","error":"..."}），HTTP 信封必须转成
+/// JSON-RPC error（code -32000 + 原文案）而非 value() 抛 306 → -32603
+TEST(JsonRpcServerPairingTest, PairExchangeStringErrorBecomesRpcErrorOverHttp) {
+    falcon::DownloadEngine engine;
+    falcon::daemon::rpc::JsonRpcServerConfig cfg;
+    cfg.listen_port = 0;
+    cfg.secret = "t";
+    falcon::daemon::rpc::JsonRpcServer server(&engine, cfg);
+    falcon::daemon::rpc::PairingService service(
+        pairing_store_path("string-error").generic_string());
+    server.set_pairing_service(&service);
+    ASSERT_TRUE(server.start());
+
+    auto call = [&](const char* method, json params) {
+        params.insert(params.begin(), json("token:t"));
+        return jsonrpc_call("127.0.0.1", server.port(),
+                            {{"jsonrpc", "2.0"}, {"id", 1},
+                             {"method", method}, {"params", params}});
+    };
+    json started = call("falcon.pairStart", json::array());
+    ASSERT_TRUE(started.contains("result"));
+    std::string wrong = started["result"]["code"].get<std::string>();
+    wrong.back() = wrong.back() == 'Z' ? 'Y' : 'Z';
+
+    falcon::net::PairingExchange::Config icfg;
+    icfg.code = wrong;
+    icfg.identity = test_initiator_identity(0x3C);
+    falcon::net::PairingError perr = falcon::net::PairingError::kOk;
+    auto initiator = falcon::net::PairingExchange::initiator(icfg, &perr);
+    ASSERT_TRUE(initiator);
+    const auto start_frames = initiator->start();
+    ASSERT_EQ(start_frames.size(), 1u);
+    json r1 = call("falcon.pairExchange",
+                   json::array({frames_to_hex(start_frames[0])}));
+    ASSERT_TRUE(r1.contains("result")) << r1.dump();
+
+    // 错码确认：服务层 {state:failed, error:"<字符串>"} → 线上必须是
+    // -32000 + "confirmation" 原文案（此前是 -32603 Internal error）
+    const auto ca = initiator->feed(
+        hex_to_frame_bytes(r1["result"]["frames"][0].get<std::string>()));
+    ASSERT_EQ(ca.size(), 1u);
+    json r2 = call("falcon.pairExchange", json::array({frames_to_hex(ca[0])}));
+    ASSERT_TRUE(r2.contains("error")) << r2.dump();
+    EXPECT_EQ(r2["error"]["code"], -32000);
+    EXPECT_NE(r2["error"]["message"].get<std::string>().find("confirmation"),
+              std::string::npos);
+    // 会话 failed + 原因落在状态面（同一数据源）
+    json status = call("falcon.pairStatus", json::array());
+    ASSERT_TRUE(status.contains("result"));
+    EXPECT_EQ(status["result"]["session"]["state"], "failed");
+    EXPECT_EQ(status["result"]["session"]["error"],
+              r2["error"]["message"]);
+}
+
 TEST(JsonRpcServerPairingTest, MethodsListedAndServiceUnavailableError) {
     falcon::DownloadEngine engine;
     falcon::daemon::rpc::JsonRpcServerConfig cfg;
@@ -1286,7 +1556,7 @@ TEST(JsonRpcServerPairingTest, MethodsListedAndServiceUnavailableError) {
     ASSERT_TRUE(resp.contains("error"));
     EXPECT_EQ(resp["error"]["code"], -32603);
 
-    // 方法已登记（system.listMethods 含六个 pair 方法）
+    // 方法已登记（system.listMethods 含七个 pair 方法，DDC-004a 起）
     json lm = {{"jsonrpc", "2.0"}, {"id", 2},
                {"method", "system.listMethods"}, {"params", json::array()}};
     json listed = jsonrpc_call("127.0.0.1", server.port(), lm);
@@ -1296,7 +1566,7 @@ TEST(JsonRpcServerPairingTest, MethodsListedAndServiceUnavailableError) {
         const std::string name = m.get<std::string>();
         if (name.rfind("falcon.pair", 0) == 0) ++pair_methods;
     }
-    EXPECT_EQ(pair_methods, 6);
+    EXPECT_EQ(pair_methods, 7);
 }
 
 TEST(JsonRpcServerPairingTest, WebConsoleHtmlContainsPairingCard) {

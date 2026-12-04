@@ -394,6 +394,129 @@ nlohmann::json PairingService::pair_exchange(const json& params) {
     return result;
 }
 
+void PairingService::set_pair_pump(PairPump pump) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    pump_ = std::move(pump);
+}
+
+nlohmann::json PairingService::pair_enter(const json& params) {
+    const std::string typed = param_string(params, 0);
+    const std::string base_url = param_string(params, 1);
+    if (typed.empty() || base_url.empty()) {
+        return error(-32602,
+                     "Invalid params: need pairing code and peer RPC base URL");
+    }
+
+    // 泵缝必须先接线；身份在本锁内解析（硬件派生/回落种子），拷出后
+    // 交换全程不再碰成员——泵调用绝不持锁（对端应答可能回环到本服务）
+    falcon::net::PairingIdentityKey identity;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!pump_) {
+            return error(-32000, "Peer pump unavailable");
+        }
+        resolve_identity_locked();
+        identity = identity_;
+    }
+
+    // SPAKE2 口令 = 对端签发的完整展示码形态（FLCN-XXXXX-XXXXX，
+    // pairStart 的 s.code 原样）。手输容忍小写/漏杠/带前缀/空格：归一化
+    // 后剥掉 FLCN 前缀（码字符表无 L，正文不可能撞前缀）再重排回展示
+    // 形态——两侧口令逐字节一致才能确认通过
+    std::string body = normalize_pairing_code(typed);
+    if (body.rfind("FLCN", 0) == 0) body.erase(0, 4);
+    if (body.empty()) {
+        return error(-32602, "Invalid params: pairing code is empty");
+    }
+    if (body.size() != 10) {
+        return error(-32602,
+                     "Invalid params: pairing code must have 10 significant "
+                     "characters");
+    }
+    const std::string code = "FLCN-" + body.substr(0, 5) + "-" + body.substr(5, 5);
+
+    falcon::net::PairingExchange::Config config;
+    config.code = code;
+    config.identity = identity;
+    config.ttl_seconds = 120;  // 与码窗同量级；看门狗在泵传输层
+    falcon::net::PairingError err = falcon::net::PairingError::kOk;
+    auto ex = falcon::net::PairingExchange::initiator(config, &err);
+    if (!ex) {
+        return error(-32000, std::string("Pairing handshake failed: ") +
+                                 falcon::net::pairing_error_message(err));
+    }
+
+    // 泵循环：pending 非空即逐帧投对端 falcon.pairExchange，回帧逐枚
+    // feed。正常 3 轮（pA / cA / identityA），上限 16 轮兜协议畸形
+    std::vector<std::vector<uint8_t>> pending = ex->start();
+    std::string pump_error;
+    for (int round = 0; round < 16 && !pending.empty(); ++round) {
+        std::vector<std::vector<uint8_t>> replies;
+        bool peer_failed = false;
+        for (const auto& frame : pending) {
+            const json resp = pump_(base_url, to_hex(frame.data(), frame.size()));
+            if (!resp.is_object()) {
+                pump_error = "Malformed peer pump response";
+                peer_failed = true;
+                break;
+            }
+            if (resp.contains("error")) {
+                // 两种形状：pairExchange 失败态的 error 为字符串；泵自身
+                // 传输/业务失败（main 接线的 JsonRpcClient）为对象
+                const json& e = resp["error"];
+                if (e.is_string()) {
+                    pump_error = e.get<std::string>();
+                } else if (e.is_object() && e.contains("message")
+                           && e["message"].is_string()) {
+                    pump_error = e["message"].get<std::string>();
+                } else {
+                    pump_error = "peer rejected frame";
+                }
+                peer_failed = true;
+                break;
+            }
+            for (const auto& h : resp.value("frames", json::array())) {
+                if (!h.is_string()) continue;
+                std::vector<uint8_t> bytes;
+                if (hex_to_bytes(h.get<std::string>(), bytes) && !bytes.empty()) {
+                    replies.push_back(std::move(bytes));
+                }
+            }
+        }
+        if (peer_failed) {
+            return error(-32000, "Peer pairing failed: " + pump_error);
+        }
+        pending.clear();
+        for (const auto& reply : replies) {
+            auto out = ex->feed(reply);
+            pending.insert(pending.end(), out.begin(), out.end());
+        }
+    }
+
+    if (!ex->is_finished()) {
+        return error(-32000, "Pairing stalled: peer exchange did not finish");
+    }
+    const falcon::net::PairingResult r = ex->poll();
+    if (!r.completed) {
+        return error(-32000, std::string("Pairing failed: ") +
+                                 falcon::net::pairing_error_message(r.error));
+    }
+
+    // 本端入册对端身份（id = 验签通过的对端公钥 hex；对端在应答侧
+    // pairExchange 完成时已注册本端公钥——双向台账各记对方）
+    PairedDevice d;
+    d.id = to_hex(r.peer_public_key.data(), r.peer_public_key.size());
+    d.name = falcon::net::device_display_code(r.peer_public_key);
+    d.paired_at = now_();
+    const PairedDevice* stored = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        stored = &upsert_device_locked(d);
+        save_locked();
+    }
+    return json{{"state", "completed"}, {"device", device_to_json(*stored)}};
+}
+
 nlohmann::json PairingService::cancel_pairing(const json& params) {
     (void)params;
     std::lock_guard<std::mutex> lock(mutex_);

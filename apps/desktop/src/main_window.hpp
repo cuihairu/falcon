@@ -160,6 +160,9 @@ private:
     /// 结果弹窗回显（gid / 错误）
     void run_node_dispatch(const NasNode& node, const QString& url,
                            const QString& directory);
+    /// DDC-004a 真实配对（PairCodeDialog 连接确认后调用）：本端 daemon
+    /// falcon.pairEnter 经对端 RPC 码窗完成 SPAKE2 链，双向入册真实设备
+    void run_real_pairing(const QString& code, const QString& peer_endpoint);
     void open_login_dialog();
     void open_edit_profile_dialog();
     bool add_download_task(const QString& url, bool start_immediately);

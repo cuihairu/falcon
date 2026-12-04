@@ -41,6 +41,10 @@
 #include <QDesktopServices>
 #include <QFileInfo>
 #include <QMessageBox>
+#include <QEventLoop>
+#include <QFutureWatcher>
+#include <QTimer>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QSettings>
 #include <QScreen>
 #include <QAction>
@@ -503,6 +507,32 @@ void MainWindow::refresh_proto_pages()
 void MainWindow::open_show_code_dialog(const QString& purpose)
 {
     proto::ShowCodeDialog dialog(this, purpose);
+    // DDC-004a：daemon 模式展示真实配对码（falcon.pairStart，与对端
+    // 手输码走同一条 SPAKE2 链）；注入后刷新一次，覆盖构造时的本地码
+    if (settings_page_ && settings_page_->is_daemon_mode_enabled()) {
+        const std::string url = settings_page_->get_daemon_rpc_url().toStdString();
+        const std::string secret = settings_page_->get_daemon_rpc_secret().toStdString();
+        dialog.set_code_provider([url, secret](QString* error) -> QString {
+            falcon::daemon::rpc::JsonRpcClientConfig config;
+            config.url = url;
+            config.secret = secret;
+            config.timeout_seconds = 10;
+            falcon::daemon::rpc::JsonRpcClient client(config);
+            falcon::daemon::rpc::JsonRpcError err;
+            auto result = client.call("falcon.pairStart",
+                                      nlohmann::json::array(), &err);
+            if (!result || !result->contains("code")
+                || !(*result)["code"].is_string()) {
+                if (error) {
+                    *error = QString::fromStdString(
+                        err.message.empty() ? "daemon unreachable" : err.message);
+                }
+                return {};
+            }
+            return QString::fromStdString((*result)["code"].get<std::string>());
+        });
+        dialog.refresh_code();
+    }
     dialog.exec();
 }
 
@@ -510,32 +540,86 @@ void MainWindow::open_pair_code_dialog()
 {
     proto::PairCodeDialog dialog(this);
     connect(&dialog, &proto::PairCodeDialog::connect_requested, this,
-            [this](const QString& code) {
-                // 码已由弹层校验通过；此处落库为配对设备，并作废该码
-                LocalStore& store = LocalStore::instance();
-                if (!store.consume_code(code, QStringLiteral("airdrop"))) {
-                    QMessageBox::warning(this, tr("匹配码配对"), tr("码已过期，请重新生成。"));
-                    return;
-                }
-                PairedDevice device;
-                device.name = tr("配对设备 %1").arg(code);
-                device.platform = tr("本机演示 · 待后端识别");
-                device.code = code;
-                store.add_paired_device(device);
-
-                // 同时生成一条好友请求，好友页的「接受 / 忽略」即可真实操作
-                FriendRequest request;
-                request.name = device.name;
-                request.message = tr("通过匹配码请求建立可信关系");
-                store.add_friend_request(request);
-
-                refresh_proto_pages();
-                QMessageBox::information(this, tr("匹配码配对"),
-                                         tr("配对成功：设备已加入「跨设备 → 我的设备」，"
-                                            "并生成一条好友请求待处理。"
-                                            "跨设备的实际数据同步需后端接入。"));
+            [this](const QString& code, const QString& peer_endpoint) {
+                run_real_pairing(code, peer_endpoint);
             });
     dialog.exec();
+}
+
+void MainWindow::run_real_pairing(const QString& code, const QString& peer_endpoint)
+{
+    namespace rpc = falcon::daemon::rpc;
+
+    // 真实配对依赖 daemon（码窗/身份/台账都在 daemon 侧）；本地演示链
+    // 已下线，如实相告而非落一条假设备
+    if (!settings_page_ || !settings_page_->is_daemon_mode_enabled()) {
+        QMessageBox::warning(this, tr("匹配码配对"),
+                             tr("需要 daemon 模式：请在「设置 → Daemon」启用后重启应用再配对。"));
+        return;
+    }
+    rpc::JsonRpcClientConfig config;
+    config.url = settings_page_->get_daemon_rpc_url().toStdString();
+    config.secret = settings_page_->get_daemon_rpc_secret().toStdString();
+    config.timeout_seconds = 15;
+
+    // 泵链同步跑秒级（SPAKE2 scrypt × 多帧 + 对端 HTTP 往返）：
+    // QtConcurrent 放 worker，GUI 线程只等结果（run_node_dispatch 先例）
+    using PairResult = std::pair<std::optional<nlohmann::json>, rpc::JsonRpcError>;
+    auto* watcher = new QFutureWatcher<PairResult>(this);
+    auto* loop = new QEventLoop(this);
+    bool timed_out = false;
+    connect(watcher, &QFutureWatcher<PairResult>::finished, loop, &QEventLoop::quit);
+    QTimer wait_timer;
+    wait_timer.setSingleShot(true);
+    connect(&wait_timer, &QTimer::timeout, loop, [&timed_out, loop]() {
+        timed_out = true;
+        loop->quit();
+    });
+
+    const std::string code_utf8 = code.toStdString();
+    const std::string endpoint_utf8 = peer_endpoint.toStdString();
+    watcher->setFuture(QtConcurrent::run([config, code_utf8, endpoint_utf8]() {
+        rpc::JsonRpcClient client(config);
+        rpc::JsonRpcError err;
+        auto result = client.call("falcon.pairEnter",
+                                  nlohmann::json::array({code_utf8, endpoint_utf8}),
+                                  &err);
+        // 失败（对端拒码/确认失败/不可达）= nullopt + err 机器可读原因
+        return std::make_pair(std::move(result), err);
+    }));
+    wait_timer.start(45000);
+    loop->exec();
+
+    if (timed_out) {
+        connect(watcher, &QFutureWatcher<PairResult>::finished,
+                watcher, &QObject::deleteLater);
+        loop->deleteLater();
+        QMessageBox::warning(this, tr("匹配码配对"),
+                             tr("配对超时（45s），请确认对方端点可达后重试。"));
+        return;
+    }
+    const PairResult result = watcher->result();
+    watcher->deleteLater();
+    loop->deleteLater();
+
+    if (result.first && result.first->value("state", "") == "completed") {
+        refresh_proto_pages();
+        const std::string name = result.first->contains("device")
+                                     ? result.first->at("device").value("name", "")
+                                     : std::string();
+        QMessageBox::information(this, tr("匹配码配对"),
+                                 tr("配对成功：%1 已加入「跨设备 → 我的设备」。")
+                                     .arg(name.empty() ? QStringLiteral("对方设备")
+                                                       : QString::fromStdString(name)));
+        return;
+    }
+    // 失败原因取 daemon 机器可读 message（错码/过期/对端拒码各有明确文案）
+    const QString reason =
+        result.second.message.empty()
+            ? tr("无法连接 daemon")
+            : QString::fromStdString(result.second.message);
+    QMessageBox::warning(this, tr("匹配码配对"),
+                         tr("配对失败：%1").arg(reason));
 }
 
 void MainWindow::open_add_node_dialog()

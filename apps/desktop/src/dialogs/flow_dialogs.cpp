@@ -452,7 +452,7 @@ ShowCodeDialog::ShowCodeDialog(QWidget* parent, const QString& purpose)
     auto* title = new QLabel(tr("展示传送码"), this);
     title->setObjectName("heroTitle");
     layout->addWidget(title);
-    auto* sub = new QLabel(tr("让对方扫二维码，或把 6 位码告诉他手动输入——两种方式连的是同一条加密通道。"), this);
+    auto* sub = new QLabel(tr("让对方扫二维码，或把配对码告诉他手动输入——两种方式连的是同一条加密通道。"), this);
     sub->setObjectName("heroDescription");
     sub->setWordWrap(true);
     layout->addWidget(sub);
@@ -498,10 +498,29 @@ ShowCodeDialog::ShowCodeDialog(QWidget* parent, const QString& purpose)
     tick_countdown();
 }
 
+void ShowCodeDialog::set_code_provider(CodeProvider provider)
+{
+    provider_ = std::move(provider);
+}
+
 void ShowCodeDialog::regenerate()
 {
-    code_ = LocalStore::instance().issue_code(purpose_, 120);
     remaining_seconds_ = 120;
+    fetch_error_.clear();
+    if (provider_) {
+        // DDC-004a：daemon 真实配对码（pairStart，短阻塞可接受——取码
+        // 是用户显式动作）。失败置空码，倒计时位转显错误
+        QString error;
+        const QString code = provider_(&error);
+        if (code.isEmpty()) {
+            fetch_error_ = error.isEmpty() ? tr("获取配对码失败") : error;
+            code_.clear();
+            return;
+        }
+        code_ = code;
+        return;
+    }
+    code_ = LocalStore::instance().issue_code(purpose_, 120);
 }
 
 void ShowCodeDialog::update_qr()
@@ -533,6 +552,13 @@ void ShowCodeDialog::copy_code()
 
 void ShowCodeDialog::tick_countdown()
 {
+    if (code_.isEmpty()) {
+        // 取码失败：停摆倒计时，错误留在原地（刷新码可重试）
+        if (countdown_label_) {
+            countdown_label_->setText(fetch_error_);
+        }
+        return;
+    }
     if (remaining_seconds_ > 0) {
         --remaining_seconds_;
     }
@@ -622,11 +648,12 @@ PairCodeDialog::PairCodeDialog(QWidget* parent)
     , manual_pane_(nullptr)
     , code_edit_(nullptr)
     , scan_code_edit_(nullptr)
+    , peer_endpoint_edit_(nullptr)
     , scan_tab_(nullptr)
     , manual_tab_(nullptr)
 {
     setWindowTitle(tr("匹配码配对"));
-    resize(480, 420);
+    resize(480, 460);
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(22, 20, 22, 20);
@@ -635,7 +662,7 @@ PairCodeDialog::PairCodeDialog(QWidget* parent)
     auto* title = new QLabel(tr("连接对方设备"), this);
     title->setObjectName("heroTitle");
     layout->addWidget(title);
-    auto* sub = new QLabel(tr("扫码更快，或手动输入对方展示的 6 位码。两者等价，任选其一。"), this);
+    auto* sub = new QLabel(tr("扫码更快，或手动输入对方展示的配对码。两者等价，任选其一。"), this);
     sub->setObjectName("heroDescription");
     sub->setWordWrap(true);
     layout->addWidget(sub);
@@ -649,10 +676,21 @@ PairCodeDialog::PairCodeDialog(QWidget* parent)
     tabs->addStretch(1);
     layout->addLayout(tabs);
 
+    // DDC-004a：真实配对走对端 daemon RPC——两种码输入方式共用同一端点
+    auto* endpoint_row = new QHBoxLayout();
+    auto* endpoint_label = new QLabel(tr("对方端点"), this);
+    endpoint_row->addWidget(endpoint_label);
+    peer_endpoint_edit_ = new QLineEdit(this);
+    peer_endpoint_edit_->setObjectName(QStringLiteral("peerEndpointEdit"));
+    peer_endpoint_edit_->setPlaceholderText(tr("对方 daemon 的 RPC 地址，如 127.0.0.1:6800"));
+    peer_endpoint_edit_->setText(QStringLiteral("127.0.0.1:6800"));
+    endpoint_row->addWidget(peer_endpoint_edit_, 1);
+    layout->addLayout(endpoint_row);
+
     scan_pane_ = new QWidget(this);
     auto* scan_layout = new QVBoxLayout(scan_pane_);
     auto* scan_hint = new QLabel(
-        tr("用手机扫描对方展示的二维码后，把得到的 6 位码粘贴到下方；与手动输入完全等价。"),
+        tr("用手机扫描对方展示的二维码后，把得到的配对码粘贴到下方；与手动输入完全等价。"),
         scan_pane_);
     scan_hint->setObjectName("heroDescription");
     scan_hint->setWordWrap(true);
@@ -660,8 +698,8 @@ PairCodeDialog::PairCodeDialog(QWidget* parent)
 
     scan_code_edit_ = new QLineEdit(scan_pane_);
     scan_code_edit_->setObjectName(QStringLiteral("scanCodeEdit"));
-    scan_code_edit_->setPlaceholderText(tr("粘贴扫码得到的 6 位码"));
-    scan_code_edit_->setMaxLength(7);
+    scan_code_edit_->setPlaceholderText(tr("粘贴扫码得到的配对码"));
+    scan_code_edit_->setMaxLength(24);
     scan_layout->addWidget(scan_code_edit_);
 
     auto* paste_button = new QPushButton(tr("从剪贴板粘贴"), scan_pane_);
@@ -684,10 +722,10 @@ PairCodeDialog::PairCodeDialog(QWidget* parent)
     auto* manual_layout = new QVBoxLayout(manual_pane_);
     code_edit_ = new QLineEdit(manual_pane_);
     code_edit_->setObjectName(QStringLiteral("codeEdit"));
-    code_edit_->setPlaceholderText(tr("输入 6 位码"));
-    code_edit_->setMaxLength(7);
+    code_edit_->setPlaceholderText(tr("输入对方展示的配对码"));
+    code_edit_->setMaxLength(24);
     manual_layout->addWidget(code_edit_);
-    auto* hint = new QLabel(tr("码在 120 秒内有效 · 输错 3 次将临时锁定"), manual_pane_);
+    auto* hint = new QLabel(tr("码在 120 秒内有效 · 错码/过期/重放都会被对方拒绝并给出原因"), manual_pane_);
     hint->setObjectName("summaryCaption");
     manual_layout->addWidget(hint);
     manual_layout->addStretch(1);
@@ -793,16 +831,20 @@ void PairCodeDialog::emit_connect()
                        ? scan_code_edit_->text().trimmed()
                        : code_edit_->text().trimmed();
     code.remove(QStringLiteral(" "));
-    if (code.size() != 6) {
-        QMessageBox::warning(this, tr("匹配码"), tr("请输入 6 位数字码。"));
+    if (code.isEmpty()) {
+        QMessageBox::warning(this, tr("匹配码"), tr("请输入对方展示的配对码。"));
         return;
     }
-    // 用途门（UI-SEND-002）：只接受配对码；一次性会话码 / 登录码不得由此建立关系
-    if (!LocalStore::instance().verify_code(code, QStringLiteral("airdrop"))) {
-        QMessageBox::warning(this, tr("匹配码"), tr("码无效或已过期，请重新生成后再试。"));
+    const QString endpoint =
+        peer_endpoint_edit_ ? peer_endpoint_edit_->text().trimmed() : QString();
+    if (endpoint.isEmpty()) {
+        QMessageBox::warning(this, tr("匹配码"),
+                             tr("请填写对方 daemon 的 RPC 端点（如 127.0.0.1:6800）。"));
         return;
     }
-    emit connect_requested(code);
+    // DDC-004a：码的真实性由对端 daemon 码窗裁决（错误/过期/重放均在
+    // 对端失败并回可读原因），本地只做非空粗检
+    emit connect_requested(code, endpoint);
     accept();
 }
 

@@ -7,6 +7,7 @@
 #include "rpc/json_rpc_server.hpp"
 #include "rpc/browse_service.hpp"
 #include "rpc/pairing_service.hpp"
+#include "rpc/json_rpc_client.hpp"
 #include "rpc/device_connection_service.hpp"
 #include "rpc/transfer_service.hpp"
 #include "daemon/daemon.hpp"
@@ -544,6 +545,35 @@ int main(int argc, char* argv[]) {
         // 落在 daemon 所在机器的配置目录（falcon-pairing.json）
         falcon::daemon::rpc::PairingService pairing_service(
             falcon::daemon::get_default_config_dir() + "/falcon-pairing.json");
+        // 发起侧泵缝（DDC-004a）：pairEnter 的协议帧经 JSON-RPC 投到
+        // 对端 daemon 的 falcon.pairExchange（免 token；授权 = 一次性
+        // 码知识）。对端基址容忍 host:port / http://host:port 形态，
+        // 统一拼 /jsonrpc 端点；每帧一个短连接客户端（泵调用频率 =
+        // 协议帧数，个位数）
+        pairing_service.set_pair_pump(
+            [](const std::string& base_url, const std::string& frame_hex) {
+                std::string base = base_url;
+                if (base.rfind("http://", 0) != 0) base = "http://" + base;
+                while (!base.empty() && base.back() == '/') base.pop_back();
+                const std::string endpoint =
+                    base.size() >= 8 && base.compare(base.size() - 8, 8, "/jsonrpc") == 0
+                        ? base
+                        : base + "/jsonrpc";
+                falcon::daemon::rpc::JsonRpcClientConfig config;
+                config.url = endpoint;
+                config.secret.clear();
+                config.timeout_seconds = 10;
+                falcon::daemon::rpc::JsonRpcClient client(config);
+                falcon::daemon::rpc::JsonRpcError err;
+                auto result = client.call("falcon.pairExchange",
+                                          nlohmann::json::array({frame_hex}), &err);
+                if (!result) {
+                    return nlohmann::json{
+                        {"error",
+                         nlohmann::json{{"code", err.code}, {"message", err.message}}}};
+                }
+                return *result;
+            });
         // 设备连接状态（todo DDC-005a）：台账（配对）同源清单 + 真实
         // UDP 回声探活 + 渠道观察缝
         falcon::daemon::rpc::DeviceConnectionService device_connection_service;

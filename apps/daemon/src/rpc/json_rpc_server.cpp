@@ -971,7 +971,15 @@ JsonRpcServer::HttpResponse JsonRpcServer::handle_jsonrpc(const std::string& bod
         }
 
         // aria2-style authentication: first param "token:<secret>"
-        if (!detail::validate_and_strip_token(params, auth_secret)) {
+        // falcon.pairExchange 免 token（DDC-004a）：发起侧泵不持有对端
+        // 凭据，授权 = 一次性码知识 + 应答侧码窗锁定，且 hex 帧不会
+        // 含 ":" 形态冲突；既有 HTTP 测试仍带 token，这里顺手剥掉
+        if (method == "falcon.pairExchange") {
+            const json* p0 = params.is_array() && !params.empty() ? &params[0] : nullptr;
+            if (p0 && p0->is_string() && p0->get<std::string>().rfind("token:", 0) == 0) {
+                params.erase(params.begin());
+            }
+        } else if (!detail::validate_and_strip_token(params, auth_secret)) {
             resp.body = detail::make_error(id, -32001, "Unauthorized").dump();
             return resp;
         }
@@ -979,9 +987,19 @@ JsonRpcServer::HttpResponse JsonRpcServer::handle_jsonrpc(const std::string& bod
 
         json result = dispatch_rpc(method, params);
         if (result.is_object() && result.contains("error")) {
-            resp.body = detail::make_error(id, result["error"].value("code", -32000),
-                                   result["error"].value("message", "Error"))
-                            .dump();
+            // 服务层错误信封两种形状：{code,message} 对象（多数服务）与
+            // 纯字符串（pairExchange/pairEnter 失败态——DDC-004a 实测两进程
+            // e2e 暴露：string 上调 value() 抛 306 → -32603 掩盖真实原因）
+            const json& err = result["error"];
+            if (err.is_object()) {
+                resp.body = detail::make_error(
+                    id, err.value("code", -32000),
+                    err.value("message", "Error")).dump();
+            } else {
+                resp.body = detail::make_error(
+                    id, -32000,
+                    err.is_string() ? err.get<std::string>() : "Error").dump();
+            }
             return resp;
         }
 

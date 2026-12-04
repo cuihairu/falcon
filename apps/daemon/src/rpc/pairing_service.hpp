@@ -77,6 +77,26 @@ public:
     /// 以对端公钥入册（可复制的真实身份，非调用方自报名）。
     nlohmann::json pair_exchange(const nlohmann::json& params);
 
+    /// DDC-004a 发起侧泵缝：把一帧投给对端 daemon 的 falcon.pairExchange。
+    /// 输入 = 对端 RPC 基址 + hex 帧；返回对端 result 形状
+    ///（{frames, state, error?}）或 {"error":{code,message}}（传输/业务
+    /// 失败）。生产实现 = JsonRpcClient（main 接线；pairExchange 免
+    /// token，授权 = 一次性码知识 + 码窗锁定）；测试注入回环假泵。
+    using PairPump = std::function<nlohmann::json(
+        const std::string& base_url, const std::string& frame_hex)>;
+
+    /// 注入泵缝（pairEnter 前必须就位；未注入报 -32000）
+    void set_pair_pump(PairPump pump);
+
+    /// DDC-004a 发起侧：params[0]=对端展示的手输码、params[1]=对端
+    /// daemon RPC 基址。本端跑 PairingExchange::initiator，帧经泵缝投到
+    /// 对端 falcon.pairExchange 直到双方终局。完成 = 双向入册（对端在
+    /// 应答侧已注册本端公钥，本端在此注册对端公钥）+ 对端码窗被消费。
+    /// 返回 {state: "completed", device: {...}}；对端拒码 / 确认失败 /
+    /// 对端断泵各回 -32000 机器可读原因。本端无码窗（码由对端签发），
+    /// 失败不计本端板。
+    nlohmann::json pair_enter(const nlohmann::json& params);
+
     /// 取消当前会话（幂等成功）
     nlohmann::json cancel_pairing(const nlohmann::json& params);
 
@@ -119,6 +139,7 @@ private:
     std::unique_ptr<Session> session_;
     falcon::net::PairingIdentityKey identity_;
     std::string identity_seed_hex_;  ///< 硬件缺失时的回落种子（hex，落盘）
+    PairPump pump_;                  ///< 发起侧泵缝（DDC-004a；空 = 未接线）
 };
 
 /// 生成 FLCN-XXXXX-XXXXX 配对码（字符表剔除 0/O/1/I/L 歧义字符）
