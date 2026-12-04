@@ -461,7 +461,7 @@ OpenWrt 已有 LuCI 任务面板。裸 daemon 回环复验确认 RPC 口令和
 
 审阅基线为 `36dab72` 加本地 AppImage 修订。文档站和桌面主程序构建通过，设备身份、UDP 打洞和 daemon RPC 的 37 项重点 CTest 通过，文件传输二进制直跑 14/14。启用截图沙盒的全量构建失败，跨 NAT 与新版发布包仍待验收。
 
-- [ ] CI-UI-SANDBOX-001 [P0] 补截图沙盒的 Qt Multimedia 依赖并覆盖该构建配置。`FALCON_BUILD_UI_SANDBOX=ON` 时 `file_preview.cpp` 编译报找不到 `QVideoFrame`，桌面主程序已链接 `Qt6::Multimedia`。以启用沙盒的全量构建通过、能离屏生成预览截图为验收条件。
+- [x] CI-UI-SANDBOX-001 [P0] 补截图沙盒的 Qt Multimedia 依赖并覆盖该构建配置。`FALCON_BUILD_UI_SANDBOX=ON` 时 `file_preview.cpp` 编译报找不到 `QVideoFrame`，桌面主程序已链接 `Qt6::Multimedia`。以启用沙盒的全量构建通过、能离屏生成预览截图为验收条件。（2026-12-05 完成：沙盒 target 的 `Qt6::Multimedia` 已随桌面 CI 依赖批补上（`apps/desktop/CMakeLists.txt:266`），CI Linux 桌面腿 `cmake-multi-platform.yml:411` 本就以 `FALCON_BUILD_UI_SANDBOX=ON` 全量构建；本次补验收后半——`ui_sandbox --preview` 新模式当场生成 image/text/pdf/video 样例并按亮暗双主题各截 FilePreviewWidget，`FALCON_BUILD_UI_SANDBOX=ON` 全量构建 RC=0（66/66 target），`--preview` 出 8/8 张全非空白（PIL 唯一色数最小 431=PDF「打开」按钮条），视频 4000ms 抓帧超时内真抓到 h264 首帧（offscreen 走 FFmpeg 后端 CPU 转换）；Windows 腿仍 OFF 待 MSVC 探针；commit 49c946b。）
 - [x] CI-TRANSFER-001 [P0] 把 `falcon_desktop_transfer_tests` 注册进 CTest。直接执行 14/14 通过，`ctest -N` 没有枚举出 `FileTransferEngineTest`。验收时由 CI 常规 CTest 执行这 14 项，覆盖 TCP 回环、断线续传和文件校验。（2026-12-05 核验已修复：commit 2f1e6b3 给该 target 补了 `gtest_discover_tests`，本机 build-desktop `ctest -N` 枚举出 14 项 FileTransferEngineTest 且 `-R FileTransferEngine` 14/14 绿（0.37s），CI 常规 CTest 从此覆盖；本批仅核验勾账）
 - [ ] RELEASE-RC-001 [P0] 用同一提交的发布候选产物做跨平台端到端验收。依赖 APPIMG-NIGHTLY-001、APPIMG-PLUGINS-001 和上述 CI 门禁。验收时记录 Linux、Windows、macOS 对应产物及测试结果，覆盖下载、重启续传、浏览器扩展接管和 NAS 下载卷与任务记录的重启持久化。
 - [ ] DOC-STATUS-001 [P1] 更新 `README_CURRENT.md` 的历史进度与中英文功能状态，按「已实现」「已端到端验收」「已随包发布」记录实际证据，并校对 `docs/developer/release.md` 与真实发布流程。以用户能从 README 和发布页确认 ED2K、跨设备、云盘能力及对应平台的可用状态为验收条件。
