@@ -231,6 +231,21 @@ jobs:
           cp falcon-cli FalconDesktop/AppDir/usr/bin/
           cp falcon-daemon FalconDesktop/AppDir/usr/bin/
 
+          # Drives runtime plugins are dlopen'd from <exe dir>/falcon/plugins
+          # (portable layout, see libs/drives PluginLoader). linuxdeploy only
+          # scans the executable closure and never sees dlopen'd plugins, so
+          # copy them explicitly; a missing/empty build tree must fail the
+          # package, not ship a headless AppImage
+          shopt -s nullglob
+          drive_plugins=(../falcon/plugins/libfalcon_drive_*.so)
+          if [ "${#drive_plugins[@]}" -ne 3 ]; then
+            echo "Expected 3 drives plugins in build tree, found ${#drive_plugins[@]}" >&2
+            ls ../falcon/plugins/ 2>/dev/null || echo "plugins dir missing" >&2
+            exit 1
+          fi
+          mkdir -p FalconDesktop/AppDir/usr/bin/falcon/plugins
+          cp -- "${drive_plugins[@]}" FalconDesktop/AppDir/usr/bin/falcon/plugins/
+
           # 桌面入口单一事实源：直接用仓库维护的 .desktop（含
           # GenericName/Keywords），不再在 workflow 里手写第二份漂移副本
           mkdir -p FalconDesktop/AppDir/usr/share/metainfo
@@ -324,7 +339,12 @@ jobs:
           export LD_LIBRARY_PATH="$PWD/squashfs-root/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           squashfs-root/usr/bin/falcon-cli --version
           squashfs-root/usr/bin/falcon-daemon --help
-          echo "AppImage payload smoke OK (cli + daemon)"
+          # drives plugins must ride inside the payload (APPIMG-PLUGINS-001):
+          # dlopen face, invisible to the linuxdeploy closure scan
+          for p in config_storage cloud_storage resource_search; do
+            test -f "squashfs-root/usr/bin/falcon/plugins/libfalcon_drive_${p}.so"
+          done
+          echo "AppImage payload smoke OK (cli + daemon + 3 drives plugins)"
 
       - name: Smoke (Linux GUI)
         # AppImage 真启动：xvfb 虚显示下跑 3 秒桌面主程序，进程活着且无
