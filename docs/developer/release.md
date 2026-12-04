@@ -1,269 +1,116 @@
 # Release Process
 
-This document explains how to publish a new Falcon release.
+Falcon ships as **rolling nightly builds** driven by GitHub Actions. There is no
+CPack, no tag-triggered release workflow, and no formal release pipeline in the
+repo — this document describes the pipeline that actually exists
+(`.github/workflows/nightly-build.yml`) and the red line that governs when a
+formal release may ever happen.
+
+## The red line (read first)
+
+> **Formal releases are only made when the user explicitly says so and provides
+> a version number.** No agent may decide a release is "ready". Bumping a version
+> number, creating a version tag, or publishing a GitHub Release without the
+> user's explicit order is prohibited. Untested binaries must never appear on
+> the Releases page.
+>
+> Rolling **nightly** builds are the normal delivery surface: the `schedule`
+> trigger and manual `workflow_dispatch` runs are allowed.
+
+This exists because of a past incident (2026-11, servify): a version was published
+with a pile of known bugs, the user deleted the release, and the red line was set.
 
 ## Version numbering
 
-Falcon follows [Semantic Versioning](https://semver.org/):
-
-```
-MAJOR.MINOR.PATCH
-
-1.0.0 - Initial stable release
-1.1.0 - New features (backward compatible)
-1.1.1 - Bug fixes
-2.0.0 - Breaking changes
-```
-
-### Release types
-
-| Type | Description | Example |
-|------|------|------|
-| **Major** | Breaking API changes | 1.0.0 → 2.0.0 |
-| **Minor** | Backward-compatible features | 1.0.0 → 1.1.0 |
-| **Patch** | Backward-compatible bug fixes | 1.0.0 → 1.0.1 |
-
-## Pre-release checklist
-
-### Code quality
-
-- [ ] All tests pass
-- [ ] Code coverage meets the target
-- [ ] No compiler warnings
-- [ ] Code-format checks pass
-- [ ] Static analysis passes
-
-### Documentation
-
-- [ ] CHANGELOG updated
-- [ ] README updated when needed
-- [ ] API documentation updated
-- [ ] Migration guide available (major releases)
-
-### Features
-
-- [ ] All planned features implemented
-- [ ] Known bugs fixed
-- [ ] Performance tests pass
-
-## Release steps
-
-### 1. Update the version number
+Semantic versioning (`MAJOR.MINOR.PATCH`), in principle. The **single source of
+truth** is:
 
 ```cpp
-// include/falcon/version.hpp
-#define FALCON_VERSION_MAJOR 1
+// libs/core/include/falcon/version.hpp
+#define FALCON_VERSION_STRING "0.1.0"   // current value
+#define FALCON_VERSION_MAJOR 0
 #define FALCON_VERSION_MINOR 1
 #define FALCON_VERSION_PATCH 0
-#define FALCON_VERSION "1.1.0"
 ```
 
-### 2. Update CHANGELOG
+The repository contains no CPack configuration and no in-tree packaging
+machinery; all packaging happens inside GitHub Actions (below).
 
-```markdown
-## [1.1.0] - 2025-01-06
+### Nightly version scheme
 
-### Added
-- Added DASH protocol support
-- Added download speed limiting
-- Added configuration file support
+Nightly runs do not touch `version.hpp`. The pipeline derives its own identifiers:
 
-### Changed
-- Improved HTTP connection reuse
-- Raised the minimum C++ standard to C++17
+- `version = nightly`
+- `display_version = <date> (<short sha>)`
 
-### Fixed
-- Fixed file-size calculation for resumed downloads
-- Fixed FTP active-mode connection failures
+Rolling `nightly` tags are deleted then re-published on every run so the asset
+list always reflects the latest build (delete-then-publish, nightly-build.yml).
 
-### Security
-- Fixed a potential SSL certificate validation issue
-```
+## The nightly pipeline
 
-### 3. Create a release branch
+`.github/workflows/nightly-build.yml` — triggers: `schedule` (daily) and
+`workflow_dispatch`. Jobs (line numbers refer to the file as of 2026-12-05):
 
-```bash
-# Create a release branch from main
-git checkout -b release/1.1.0
+| Job | What it builds | Notes |
+|-----|----------------|-------|
+| `build-nightly` | Linux x86_64 + aarch64 AppImage, macOS arm64 dmg, Windows Inno Setup .exe | Windows installer sets `/DAppVersion=<display_version>` |
+| `build-openwrt-ipk` | OpenWrt ipk ×2 (base + NAS node) | |
+| `build-nas-image` | NAS image tarball | |
+| `build-relay-image` | relay image tarball | |
+| `create-nightly-release` | Deletes prior nightly assets, publishes SHA256SUMS + assets | softprops/action-gh-release@v3.0.5 |
 
-# Update the version and CHANGELOG
-git add .
-git commit -m "chore: prepare 1.1.0 release"
-```
+Asset list (nightly-build.yml:1004-1021): Linux AppImages (x86_64 / aarch64),
+macOS dmg, Windows setup .exe + portable .zip, browser extension (Chromium CRX3
++ Chromium zip + Firefox zip), OpenWrt ipk ×2 arches (falcon + luci-app-falcon +
+app-meta-falcon per arch), NAS image tarballs (amd64 / arm64), relay image
+tarballs (amd64 / arm64), `SHA256SUMS`.
 
-### 4. Test the release build
+Platform coverage: Linux x86_64 & aarch64 (AppImage), macOS arm64 (dmg, ad-hoc
+signed), Windows x64 (Inno Setup setup.exe + portable zip), Chromium/Firefox
+browser extension, OpenWrt, NAS (docker load), relay/signaling (docker load).
 
-```bash
-# Build the release configuration
-cmake -B build-release -S . -DCMAKE_BUILD_TYPE=Release
-cmake --build build-release --config Release
+## Nightly verification expectations
 
-# Run tests
-ctest --test-dir build-release --output-on-failure
+Before a nightly is published:
 
-# Smoke-test the CLI
-./build-release/bin/falcon-cli --version
-./build-release/bin/falcon-cli https://example.com/test.zip
-```
+- [ ] CI (`cmake-multi-platform.yml`) green on all legs; green fast enough to
+      verify tests actually ran (a ~40s green job may only have built).
+- [ ] Local acceptance evidence recorded in `todo.md` items (commit hashes +
+      evidence), or the item's acceptance is explicitly deferred to a real
+      device window.
+- [ ] No new warning spam; full rebuilds when coverage is touched.
+- [ ] Windows desktop CI leg stays OFF until an MSVC probe passes (UI sandbox).
 
-### 5. Create the Git tag
+## Formal release procedure (only when the user orders it)
 
-```bash
-# Create an annotated tag
-git tag -a v1.1.0 -m "Release version 1.1.0"
+When — and only when — the user explicitly says "release" and gives a version
+number:
 
-# Push the tag
-git push origin v1.1.0
-```
-
-### 6. Merge into main
-
-```bash
-# Merge the release branch into main
-git checkout main
-git merge release/1.1.0
-
-# Push
-git push origin main
-```
-
-### 7. Create a GitHub Release
-
-1. Open [GitHub Releases](https://github.com/cuihairu/falcon/releases).
-2. Click "Draft a new release".
-3. Select the `v1.1.0` tag.
-4. Enter the release title: `Falcon 1.1.0`.
-5. Paste the release notes from CHANGELOG.
-6. Upload the built release packages.
-7. Click "Publish release".
-
-## Build release packages
-
-### Linux
-
-```bash
-# Use CPack
-cmake --build build-release --target package
-
-# Or package manually
-cd build-release
-make package
-```
-
-### macOS
-
-```bash
-# Create a DMG
-cmake --build build-release --target package
-
-# Or use MacPorts
-sudo port install falcon
-```
-
-### Windows
-
-```bash
-# Use CPack
-cmake --build build-release --config Release --target package
-
-# Or use WiX
-candle falcon.wxs
-light -out falcon.msi falcon.wixobj
-```
-
-## Continuous integration
-
-### GitHub Actions
-
-```yaml
-name: Release
-
-on:
-  push:
-    tags:
-      - 'v*'
-
-jobs:
-  release:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        include:
-          - os: ubuntu-latest
-            artifact_name: falcon-linux-x64.tar.gz
-          - os: macos-latest
-            artifact_name: falcon-macos-x64.tar.gz
-          - os: windows-latest
-            artifact_name: falcon-windows-x64.zip
-
-    steps:
-    - uses: actions/checkout@v3
-
-    - name: Install dependencies
-      run: |
-        ./vcpkg install spdlog nlohmann-json curl openssl
-
-    - name: Configure CMake
-      run: |
-        cmake -B build -S . \
-          -DCMAKE_BUILD_TYPE=Release \
-          -DFALCON_BUILD_TESTS=ON \
-          -DCMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/vcpkg/scripts/buildsystems/vcpkg.cmake
-
-    - name: Build
-      run: cmake --build build --config Release
-
-    - name: Run tests
-      run: ctest --test-dir build --output-on-failure
-
-    - name: Package
-      run: cmake --build build --target package
-
-    - name: Upload artifacts
-      uses: actions/upload-artifact@v3
-      with:
-        name: ${{ matrix.artifact_name }}
-        path: build/falcon-*
-```
-
-## After release
-
-### Notify users
-
-- [ ] Publish the GitHub Release
-- [ ] Update the website home page
-- [ ] Send an email announcement if a mailing list exists
-- [ ] Announce on social media
-
-### Update documentation
-
-- [ ] Update the website documentation
-- [ ] Add a migration guide when needed
-- [ ] Update API documentation
-
-### Monitor
-
-- [ ] Monitor issues and pull requests
-- [ ] Collect user feedback
-- [ ] Track download statistics
+1. Update `libs/core/include/falcon/version.hpp` (single source, above).
+2. Land all changes on `main`; wait for CI green.
+3. Run the full test matrix locally (`ctest --output-on-failure` on every
+   configured build tree you can reach).
+4. Re-run `nightly-build.yml` via `workflow_dispatch` as a dry-run to confirm the
+   asset pipeline still produces artifacts.
+5. **Then** — and only then — create the version tag, the GitHub Release, and
+   publish. The human operator performs the tag/release steps; an agent may
+   prepare the release notes and version bump, but publishing waits for the
+   user's explicit go.
+6. Record the release in `changelog/` and update `README.md` / `README.zh.md`
+   platform tables if availability changed.
 
 ## Rollback plan
 
-If a serious issue is discovered:
+Nightly: delete the bad asset(s) / re-run the pipeline — the next run
+re-publishes everything.
 
-```bash
-# Remove the tag locally and remotely
-git tag -d v1.1.0
-git push origin :refs/tags/v1.1.0
+Formal: if a serious issue is discovered, delete the tag locally and remotely,
+delete the GitHub Release in the web UI, and (with the user's order) publish a
+fixed patch release.
 
-# Delete the GitHub Release in the web UI.
-
-# Publish a fixed release, for example 1.1.1.
-```
-
-::: tip Release guidance
-- Release outside working hours so there is time to handle urgent issues.
-- Tell users in advance about an upcoming release.
-- Have a fast-fix plan ready.
+::: tip Why nightly-only
+Rolling nightlies give a continuous delivery surface without any risk of an
+unvetted binary being mistaken for a stable release. The Releases page stays
+clean, and the red line keeps the decision to ship a version where it belongs:
+with the user.
 :::

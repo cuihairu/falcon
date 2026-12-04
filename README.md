@@ -97,8 +97,15 @@ in [docs/design/ui-next/README.zh.md](docs/design/ui-next/README.zh.md).
 - **Cloud Storage Integration**:
   - Amazon S3, Alibaba Cloud OSS, Tencent COS, Qiniu Kodo, Upyun
   - Custom endpoints for MinIO / RustFS / private-gateway deployments (AWS SigV4 signing)
-- **Remote Resource Browsing**: Browse FTP/S3/OSS/COS/Kodo/Upyun/WebDAV directories
+  - Object upload via the S3 / SFTP / SMB / WebDAV browsers
+- **Remote Resource Browsing**: Browse FTP/S3/OSS/COS/Kodo/Upyun/WebDAV/SMB/SFTP directories
 - **Resource Search**: Built-in search provider framework for torrent and file resources
+- **Device Pairing & Transfer**: Pair desktop/daemon instances with one-time
+  pairing codes, keep a paired-device ledger with online/offline state, and send
+  downloaded files to an online device from the task list (transfer progress rows
+  in the desktop UI). Interim transport rides the daemon RPC link (frame pump,
+  end-to-end verified); direct NAT-punched transfer is in progress (candidate
+  exchange + encrypted channel pending).
 - **Secure Configuration**: AES-256-GCM encrypted credential storage with master password protection
 
 ## Quick Start
