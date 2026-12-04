@@ -338,6 +338,28 @@ inline void maybe_strip_token(json& params, const std::string& secret) {
     }
 }
 
+// 严格 hex 解码（偶数长度、全 hex 位；falcon.transferFrame 的帧参数用），
+// 非法形状返回 false 且不产出半截结果
+inline bool hex_decode_strict(const std::string& hex,
+                              std::vector<std::uint8_t>& out) {
+    out.clear();
+    if (hex.size() % 2 != 0) return false;
+    out.reserve(hex.size() / 2);
+    auto nibble = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    for (std::size_t i = 0; i < hex.size(); i += 2) {
+        const int hi = nibble(hex[i]);
+        const int lo = nibble(hex[i + 1]);
+        if (hi < 0 || lo < 0) return false;
+        out.push_back(static_cast<std::uint8_t>((hi << 4) | lo));
+    }
+    return true;
+}
+
 } // namespace detail
 } // namespace rpc
 } // namespace daemon

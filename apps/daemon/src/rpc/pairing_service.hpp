@@ -41,6 +41,11 @@ struct PairedDevice {
     std::string id;         ///< 对端设备标识（对端携带；缺省现场生成）
     std::string name;       ///< 显示名（如「书房笔记本」）
     std::int64_t paired_at = 0;  ///< 入册时刻（epoch 秒）
+    /// 对端 daemon RPC 基址（host:port 或完整 URL；DDC-003a 信令候选
+    /// 交换落地前的临时寻址：发起侧存 pairEnter 拨过的基址，应答侧存
+    /// pairExchange 帧调用自报的基址）。空 = 未知（旧台账/未带自报），
+    /// 传送/在线探活的 UI 按此如实降级
+    std::string endpoint;
 };
 
 class PairingService {
@@ -70,7 +75,9 @@ public:
     /// -32000 清晰错误；成功入册并持久化，重复 id 视为改名更新。
     nlohmann::json confirm_pairing(const nlohmann::json& params);
 
-    /// DDC-005 协议帧泵：params[0]=对端（发起侧）投来的一个 hex 帧。
+    /// DDC-005 协议帧泵：params[0]=对端（发起侧）投来的一个 hex 帧、
+    /// params[1]=发起侧自报 RPC 基址（可空；完成入册时存入台账，
+    /// UI-D2D-001 临时寻址——身份仍取验签公钥，自报基址只作寻址）。
     /// 码窗准入先行（未签发/已消费/过期/锁定各回 -32000 清晰原因），
     /// 然后喂给应答侧交换，返回 {frames: [hex...], state, error?}——
     /// state ∈ pending | confirmed | failed。完成 = 对端身份验签通过，

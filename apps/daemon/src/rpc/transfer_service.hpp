@@ -99,6 +99,13 @@ public:
     /// 绑定传输缝（必须在 submit 之前；未绑定时 submit 报 -32000）
     void bind_transport(TransferTransport* transport);
 
+    /// UI-D2D-001 路由缝：submit 落账即回调 (id, device_id)。send 缝不
+    /// 携带设备上下文（DDC-005b 设计），RPC 帧泵 transport 借本回调登记
+    /// transfer id → 对端 endpoint 出站路由；空 observer 合法
+    void set_submit_observer(std::function<void(const std::string& id,
+                                                const std::string& device_id)>
+                                 observer);
+
     /// falcon.transferSubmit：params[0]=对端设备 id、params[1]=本地文件
     /// 路径。预生成 id、登记台账（queued）、控制队列交给 worker（哈希 +
     /// OFFER 在 worker 上做，不占 RPC 线程）。路径不是常规文件报 -32000。
@@ -156,6 +163,8 @@ private:
 
     Config config_;
     TransferTransport* transport_ = nullptr;
+    std::function<void(const std::string&, const std::string&)>
+        submit_observer_;  ///< UI-D2D-001 路由登记缝（可空）
 
     mutable std::mutex records_mutex_;
     std::map<std::string, TransferRecord> records_;

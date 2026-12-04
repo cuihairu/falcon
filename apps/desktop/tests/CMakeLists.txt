@@ -312,6 +312,7 @@ add_executable(falcon_desktop_page_tests
     ../src/pages/download_page_actions.cpp
     ../src/pages/download_page_grid.cpp
     ../src/dialogs/link_favorites_dialog.cpp
+    ../src/dialogs/device_picker_dialog.cpp
     ../src/dialogs/file_preview.cpp
     ../src/widgets/task_table_widget.cpp
     ../src/utils/icon_utils.cpp
@@ -355,6 +356,35 @@ gtest_discover_tests(falcon_desktop_page_tests
     DISCOVERY_TIMEOUT 30
     PROPERTIES ENVIRONMENT
                "FALCON_PLUGIN_DIR=${CMAKE_BINARY_DIR}/falcon/plugins"
+)
+
+# 「发送到其他设备」目标设备选择回归测试（QApplication 级，todo UI-D2D-001）：
+# 钉住设计方向——在线可选、离线置灰带原因、空态禁用文案、全量替换后
+# 仍在线者保持选中。自定义 main（QApplication + offscreen 回落）。
+add_executable(falcon_desktop_device_picker_tests
+    device_picker_dialog_test.cpp
+    ../src/dialogs/device_picker_dialog.cpp
+)
+
+target_link_libraries(falcon_desktop_device_picker_tests
+    PRIVATE
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Widgets
+        GTest::gtest
+        Threads::Threads
+)
+
+target_include_directories(falcon_desktop_device_picker_tests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/..
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+
+target_compile_features(falcon_desktop_device_picker_tests PRIVATE cxx_std_17)
+
+gtest_discover_tests(falcon_desktop_device_picker_tests
+    DISCOVERY_TIMEOUT 30
 )
 
 # 解压引擎测试（archive_extract）：不依赖页面层；libarchive 未接入时

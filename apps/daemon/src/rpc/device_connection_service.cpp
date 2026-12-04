@@ -177,6 +177,11 @@ void DeviceConnectionService::set_pairing_service(PairingService* service) {
     pairing_ = service;
 }
 
+void DeviceConnectionService::set_rpc_probe(RpcProbe probe) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    rpc_probe_ = std::move(probe);
+}
+
 void DeviceConnectionService::sync_devices_locked() {
     if (!pairing_) return;
     const std::vector<PairedDevice> devices = pairing_->devices();
@@ -186,11 +191,13 @@ void DeviceConnectionService::sync_devices_locked() {
         auto it = entries_.find(d.id);
         if (it != entries_.end()) {
             it->second.name = d.name;
+            it->second.endpoint = d.endpoint;  // 台账寻址随行刷新
             next[d.id] = it->second;
         } else {
             Entry e;
             e.id = d.id;
             e.name = d.name;
+            e.endpoint = d.endpoint;
             e.last_change_at = now_();
             next[d.id] = e;
         }
@@ -254,7 +261,8 @@ nlohmann::json DeviceConnectionService::entry_to_json(const Entry& e,
              {"seconds_since_seen",
               e.last_seen > 0 ? std::max<std::int64_t>(0, now - e.last_seen)
                               : -1},
-             {"detail", e.detail}};
+             {"detail", e.detail},
+             {"endpoint", e.endpoint}};
     return out;
 }
 
@@ -365,6 +373,55 @@ nlohmann::json DeviceConnectionService::probe_device(const json& params) {
     // 无中继则整设备断开（直连失败不裁掉仅剩的可用路径）
     obs.reachable = ok || relay_in_place;
     obs.using_relay = !ok && relay_in_place;
+    apply_locked(id, obs, name);
+    sweep_locked(now_());
+    return entry_to_json(entries_[id], now_());
+}
+
+nlohmann::json DeviceConnectionService::check_device(const json& params) {
+    const std::string id = param_string(params, 0);
+    if (id.empty()) {
+        return error(-32602, "Invalid params: need device id");
+    }
+
+    std::string name;
+    std::string endpoint;
+    RpcProbe probe;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        sync_devices_locked();
+        const auto it = entries_.find(id);
+        if (it == entries_.end()) {
+            return error(-32000, "Unknown device: " + id);
+        }
+        name = it->second.name;
+        endpoint = it->second.endpoint;
+        probe = rpc_probe_;
+    }
+
+    // 网络 I/O 在锁外（probe_device 同纪律）。台账无 endpoint：直接落
+    // 一条 offline 观察（detail 记原因），UI 置灰文案的数据源
+    ChannelObservation obs;
+    obs.at = now_();
+    if (endpoint.empty()) {
+        obs.detail = "no endpoint known; re-pair with endpoint";
+    } else {
+        if (!probe) {
+            return error(-32000, "Rpc probe not configured");
+        }
+        const bool ok = probe(endpoint);
+        obs.reachable = ok;
+        obs.direct_up = ok;  // RPC 直连可达（无中继参与）；测量方式记 detail
+        obs.detail = ok ? "rpc probe ok" : "rpc probe failed";
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    sync_devices_locked();
+    const auto it = entries_.find(id);
+    if (it == entries_.end()) {
+        // 探活期间台账移除了该设备：观察无处安放，如实回未知
+        return error(-32000, "Unknown device: " + id);
+    }
     apply_locked(id, obs, name);
     sweep_locked(now_());
     return entry_to_json(entries_[id], now_());

@@ -10,6 +10,7 @@
 #include <QMainWindow>
 #include <QHash>
 #include <QString>
+#include <QTimer>
 #include <memory>
 #include <QStackedWidget>
 #include <QSystemTrayIcon>
@@ -163,6 +164,13 @@ private:
     /// DDC-004a 真实配对（PairCodeDialog 连接确认后调用）：本端 daemon
     /// falcon.pairEnter 经对端 RPC 码窗完成 SPAKE2 链，双向入册真实设备
     void run_real_pairing(const QString& code, const QString& peer_endpoint);
+    /// 「发送到其他设备」（todo UI-D2D-001）：daemon 模式拉配对台账 +
+    /// 逐台在线探针（falcon.connectionStatus / connectionCheck）弹
+    /// DevicePickerDialog，确认后 falcon.transferSubmit 下发
+    void start_device_transfer(const QString& file_path);
+    /// 设备间传输轮询（~1s QTimer，daemon 模式）：falcon.transferStatus
+    /// 全量行喂 DownloadPage 的「设备间传输」合成行
+    void poll_device_transfers();
     void open_login_dialog();
     void open_edit_profile_dialog();
     bool add_download_task(const QString& url, bool start_immediately);
@@ -230,6 +238,9 @@ private:
     // 最近一轮快照缓存（浏览器扩展 IPC /v1/tasks、/v1/stats 的数据源）
     std::vector<falcon::daemon::rpc::TaskSnapshot> latest_task_snapshots_;
     falcon::daemon::rpc::GlobalStats latest_stats_{};
+
+    // 设备间传输轮询（todo UI-D2D-001；daemon 模式才创建，~1s）
+    QTimer* device_transfer_timer_ = nullptr;
 
     // 边缘缩放光标当前是否由本类设置(true 才在离开边缘带时恢复箭头)
     bool resize_cursor_active_ = false;

@@ -224,6 +224,11 @@ void TransferService::bind_transport(TransferTransport* transport) {
     transport_ = transport;
 }
 
+void TransferService::set_submit_observer(
+    std::function<void(const std::string&, const std::string&)> observer) {
+    submit_observer_ = std::move(observer);
+}
+
 std::int64_t TransferService::clock_now() const { return config_.now(); }
 
 void TransferService::update_record(
@@ -289,6 +294,12 @@ nlohmann::json TransferService::submit_transfer(const json& params) {
     {
         std::lock_guard<std::mutex> lock(records_mutex_);
         records_[id] = record;
+    }
+
+    // 路由登记（UI-D2D-001）：send 缝不带设备上下文，帧泵靠本回调把
+    // transfer id 绑到对端设备；RPC 线程回调，observer 不得阻塞
+    if (submit_observer_) {
+        submit_observer_(id, device);
     }
 
     Control c;

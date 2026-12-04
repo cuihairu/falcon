@@ -83,6 +83,21 @@ public:
     /// offline）。未知设备 -32000；参数形状 -32602；返回该设备状态行。
     nlohmann::json probe_device(const nlohmann::json& params);
 
+    /// RPC 可达性探针缝（UI-D2D-001）：输入对端 RPC 基址，返回是否可达。
+    /// 生产 = JsonRpcClient system.listMethods 短超时（main 接线）；测试
+    /// 注入假探针。未配置时 connectionCheck 报 -32000
+    using RpcProbe = std::function<bool(const std::string& endpoint)>;
+
+    /// 注入 RPC 探针缝（connectionCheck 前必须就位）
+    void set_rpc_probe(RpcProbe probe);
+
+    /// falcon.connectionCheck：params[0]=设备 id → 按台账 endpoint 发起
+    /// 一次真实 RPC 可达性探活并按结论翻转状态（成功 = online/direct、
+    /// detail 记测量方式；失败 = offline 带原因；台账无 endpoint = offline
+    /// + "no endpoint known"，不报错——UI 置灰带原因的数据源）。未知设备
+    /// -32000；返回该设备状态行（含 endpoint 字段）。
+    nlohmann::json check_device(const nlohmann::json& params);
+
     /// 渠道观察缝：设备通道层（生产）与测试共用同一入口，按状态机应用
     void report_channel(const std::string& device_id,
                         const ChannelObservation& observation);
@@ -100,7 +115,8 @@ private:
         std::int64_t last_seen = 0;     ///< 最近一次可达观察（epoch 秒）
         std::int64_t last_change_at = 0;  ///< 最近一次 state/path 翻转
         std::string detail;
-    };
+        std::string endpoint;  ///< 台账对端 RPC 基址（空 = 未知，随行返回）
+    };;
 
     /// 以配对台账为准增删状态行（新设备 offline 起步、已移除的删除）
     void sync_devices_locked();
@@ -117,6 +133,7 @@ private:
     int stale_seconds_;
     int probe_timeout_ms_;
     PairingService* pairing_ = nullptr;
+    RpcProbe rpc_probe_;  ///< RPC 可达性探针缝（UI-D2D-001；可空）
     mutable std::mutex mutex_;
     std::map<std::string, Entry> entries_;  ///< 设备 id → 状态行
 };

@@ -4,6 +4,7 @@
 #include "pairing_service.hpp" // falcon.pair* 族（NAS-012）
 #include "device_connection_service.hpp"  // falcon.connection* 族（DDC-005a）
 #include "transfer_service.hpp"  // falcon.transfer* 族（DDC-005b）
+#include "rpc_transfer_transport.hpp"  // falcon.transferFrame 入站（UI-D2D-001）
 
 #include <falcon/logger.hpp>
 #include <falcon/protocols/fs_rename.hpp>
@@ -84,9 +85,11 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
             "falcon.pairEnter",
             "falcon.connectionStatus",
             "falcon.connectionProbe",
+            "falcon.connectionCheck",
             "falcon.transferSubmit",
             "falcon.transferStatus",
             "falcon.transferCancel",
+            "falcon.transferFrame",
             "system.listMethods",
             "system.multicall",
         });
@@ -650,7 +653,8 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         return pairing_service_->remove_device(params);
     }
 
-    if (method == "falcon.connectionStatus" || method == "falcon.connectionProbe") {
+    if (method == "falcon.connectionStatus" || method == "falcon.connectionProbe"
+        || method == "falcon.connectionCheck") {
         // 设备连接状态（todo DDC-005a）：服务由 main 注入——未注入
         //（旧构建）时报 -32603，与 browse/pair 族同语义
         if (!device_connection_service_) {
@@ -660,6 +664,10 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         }
         if (method == "falcon.connectionStatus") {
             return device_connection_service_->connection_status(params);
+        }
+        if (method == "falcon.connectionCheck") {
+            // UI-D2D-001：按台账 endpoint 的 RPC 可达性探活（在线探针）
+            return device_connection_service_->check_device(params);
         }
         return device_connection_service_->probe_device(params);
     }
@@ -680,6 +688,38 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
             return transfer_service_->transfer_status(params);
         }
         return transfer_service_->cancel_transfer(params);
+    }
+
+    if (method == "falcon.transferFrame") {
+        // UI-D2D-001 临时传输面：对端 daemon 投来的一个传送协议帧
+        //（hex；params[1] = 发送侧自报 RPC 基址，回帧路由的登记源）。
+        // 走既有 token 闸（鉴权边界见 rpc_transfer_transport.hpp）；未
+        // 注入帧泵报 -32603，形状非法 -32602
+        if (!transfer_transport_) {
+            return json{{"error", json{{"code", -32603},
+                                       {"message",
+                                        "Transfer transport unavailable"}}}};
+        }
+        const std::string frame_hex = params.is_array() && !params.empty()
+                                          && params[0].is_string()
+                                      ? params[0].get<std::string>()
+                                      : std::string{};
+        std::vector<std::uint8_t> frame;
+        if (!detail::hex_decode_strict(frame_hex, frame) || frame.empty()) {
+            return json{{"error", json{{"code", -32602},
+                                       {"message",
+                                        "Invalid params: need hex frame"}}}};
+        }
+        const std::string sender =
+            params.is_array() && params.size() > 1 && params[1].is_string()
+                ? params[1].get<std::string>()
+                : std::string{};
+        if (!transfer_transport_->accept_inbound(sender, frame)) {
+            return json{{"error", json{{"code", -32602},
+                                       {"message",
+                                        "Invalid params: not a transfer frame"}}}};
+        }
+        return json{{"accepted", true}};
     }
 
     if (method == "aria2.changeGlobalOption") {

@@ -72,6 +72,7 @@ set(SOURCES
     src/pages/device_pages.cpp
     src/pages/social_pages.cpp
     src/dialogs/add_download_dialog.cpp
+    src/dialogs/device_picker_dialog.cpp
     src/dialogs/search_engine_dialog.cpp
     src/dialogs/flow_dialogs.cpp
     src/dialogs/link_favorites_dialog.cpp

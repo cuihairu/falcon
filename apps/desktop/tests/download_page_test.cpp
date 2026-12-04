@@ -22,6 +22,8 @@
 #include <QClipboard>
 #include <QFocusEvent>
 #include <QItemSelectionModel>
+#include <QLabel>
+#include <QMenu>
 #include <QShortcut>
 #include <QTableWidget>
 #include <gtest/gtest.h>
@@ -83,6 +85,24 @@ protected:
             }
         }
         FAIL() << "task id " << id << " not in table";
+    }
+
+    /// 设备间传输行定位（todo UI-D2D-001）：合成行标题不带任务 UserRole，
+    /// 故「第一列无 UserRole」即传输行的判定口径（同右键菜单分支）
+    int find_transfer_row(const QString& name) const
+    {
+        auto* table = page_->findChild<QTableWidget*>("taskTable");
+        if (!table) {
+            return -1;
+        }
+        for (int row = 0; row < table->rowCount(); ++row) {
+            auto* item = table->item(row, 0);
+            if (item && !item->data(Qt::UserRole).isValid()
+                && item->text() == name) {
+                return row;
+            }
+        }
+        return -1;
     }
 
     std::unique_ptr<DownloadPage> page_;
@@ -377,6 +397,218 @@ TEST_F(DownloadPageTest, CurrentRecordFollowsFocusedCard)
     const auto* current = page_->current_record_for_shortcut();
     ASSERT_NE(current, nullptr);
     EXPECT_EQ(current->snapshot.id, falcon::TaskId{13});
+}
+
+// ==========================================================================
+// 设备间传输合成行（todo UI-D2D-001）
+// ==========================================================================
+
+namespace {
+
+DeviceTransferSnapshot make_transfer(const QString& id, const QString& direction,
+                                     const QString& status, quint64 size,
+                                     quint64 transferred)
+{
+    DeviceTransferSnapshot row;
+    row.id = id;
+    row.device_id = QStringLiteral("aa11bb22cc33dd44");
+    row.direction = direction;
+    row.name = QStringLiteral("file-") + id + QStringLiteral(".bin");
+    row.status = status;
+    row.size = size;
+    row.transferred = transferred;
+    return row;
+}
+
+} // namespace
+
+// 活动行归「下载中」、终态行归「已完成」：进度出现在下载列表的
+// 「设备间传输」类别下（用户验收点）；方向 × 状态的状态文案与判定面一致
+TEST_F(DownloadPageTest, DeviceTransferRowsFollowViewAndStatus)
+{
+    page_->set_device_transfer_enabled(true);
+    page_->update_tasks(snapshots({40}));
+    page_->update_device_transfers({
+        make_transfer(QStringLiteral("t-queued"), QStringLiteral("send"),
+                      QStringLiteral("queued"), 1000, 0),
+        make_transfer(QStringLiteral("t-sending"), QStringLiteral("send"),
+                      QStringLiteral("sending"), 1000, 550),
+        make_transfer(QStringLiteral("t-recv"), QStringLiteral("receive"),
+                      QStringLiteral("sending"), 2000, 500),
+        make_transfer(QStringLiteral("t-done"), QStringLiteral("send"),
+                      QStringLiteral("done"), 1000, 1000),
+        make_transfer(QStringLiteral("t-failed"), QStringLiteral("receive"),
+                      QStringLiteral("failed"), 1000, 300),
+        make_transfer(QStringLiteral("t-refused"), QStringLiteral("send"),
+                      QStringLiteral("refused"), 1000, 0),
+    });
+
+    // 「已完成」视图：终态传输行 + 任务行
+    auto* table = page_->findChild<QTableWidget*>("taskTable");
+    ASSERT_NE(table, nullptr);
+    EXPECT_EQ(table->rowCount(), 4);  // 1 任务 + 3 终态
+    const int done_row = find_transfer_row(QStringLiteral("file-t-done.bin"));
+    ASSERT_GE(done_row, 0);
+    EXPECT_FALSE(table->item(done_row, 0)->data(Qt::UserRole).isValid());
+    EXPECT_EQ(table->item(done_row, 4)->text(), QStringLiteral("已发送"));
+    EXPECT_EQ(table->item(done_row, 7)->text(), QStringLiteral("设备间传输"));
+    auto* pct_label = table->cellWidget(done_row, 1)
+                          ? table->cellWidget(done_row, 1)
+                                ->findChild<QLabel*>("progressPctLabel")
+                          : nullptr;
+    ASSERT_NE(pct_label, nullptr);
+    EXPECT_EQ(pct_label->text(), QStringLiteral("100%"));
+
+    const int recv_row = find_transfer_row(QStringLiteral("file-t-failed.bin"));
+    ASSERT_GE(recv_row, 0);
+    EXPECT_EQ(table->item(recv_row, 4)->text(), QStringLiteral("接收失败"));
+
+    const int refused_row =
+        find_transfer_row(QStringLiteral("file-t-refused.bin"));
+    ASSERT_GE(refused_row, 0);
+    EXPECT_EQ(table->item(refused_row, 4)->text(), QStringLiteral("对方拒绝"));
+    // 大小列与非拒收的同尺寸行一致（格式化经同一入口），速度列始终为占位
+    const int done_size_text_row = done_row;
+    EXPECT_EQ(table->item(refused_row, 2)->text(),
+              table->item(done_size_text_row, 2)->text());
+    EXPECT_EQ(table->item(refused_row, 3)->text(), QStringLiteral("—"));
+
+    // 「下载中」视图：活动传输行带实时进度
+    page_->set_view_mode(DownloadViewMode::Downloading);
+    // 任务行（Completed）被视图过滤，剩下 3 条活动传输行
+    EXPECT_EQ(table->rowCount(), 3);
+    const int sending_row =
+        find_transfer_row(QStringLiteral("file-t-sending.bin"));
+    ASSERT_GE(sending_row, 0);
+    EXPECT_EQ(table->item(sending_row, 4)->text(), QStringLiteral("发送中"));
+    auto* sending_pct = table->cellWidget(sending_row, 1)
+                            ? table->cellWidget(sending_row, 1)
+                                  ->findChild<QLabel*>("progressPctLabel")
+                            : nullptr;
+    ASSERT_NE(sending_pct, nullptr);
+    // 550/1000 → 55（向下取整）
+    EXPECT_EQ(sending_pct->text(), QStringLiteral("55%"));
+    const int queued_row =
+        find_transfer_row(QStringLiteral("file-t-queued.bin"));
+    ASSERT_GE(queued_row, 0);
+    EXPECT_EQ(table->item(queued_row, 4)->text(), QStringLiteral("排队发送"));
+    const int recv_active =
+        find_transfer_row(QStringLiteral("file-t-recv.bin"));
+    ASSERT_GE(recv_active, 0);
+    EXPECT_EQ(table->item(recv_active, 4)->text(), QStringLiteral("接收中"));
+}
+
+// 传输行在任务快照全量重建 / 视图切换后自动重挂（合成行不丢）
+TEST_F(DownloadPageTest, DeviceTransferRowsReappliedAfterTaskRefresh)
+{
+    page_->update_tasks(snapshots({40}));
+    page_->update_device_transfers({
+        make_transfer(QStringLiteral("t-active"), QStringLiteral("send"),
+                      QStringLiteral("sending"), 1000, 400),
+    });
+    EXPECT_EQ(find_transfer_row(QStringLiteral("file-t-active.bin")), -1);
+
+    page_->set_view_mode(DownloadViewMode::Downloading);
+    EXPECT_GE(find_transfer_row(QStringLiteral("file-t-active.bin")), 0);
+
+    // update_tasks 会整表重建：传输行必须重新挂上
+    page_->update_tasks(snapshots({40, 41, 42}));
+    EXPECT_GE(find_transfer_row(QStringLiteral("file-t-active.bin")), 0);
+
+    // 视图往返（rerender 两条路径）也不丢
+    page_->set_view_mode(DownloadViewMode::Completed);
+    EXPECT_EQ(find_transfer_row(QStringLiteral("file-t-active.bin")), -1);
+    page_->set_view_mode(DownloadViewMode::Downloading);
+    EXPECT_GE(find_transfer_row(QStringLiteral("file-t-active.bin")), 0);
+}
+
+// 传输行右键「取消传输」：发 cancel 信号，携带该行传输 id（无任务 id）
+TEST_F(DownloadPageTest, TransferContextMenuCancelEmitsSignal)
+{
+    page_->set_view_mode(DownloadViewMode::Downloading);
+    page_->update_device_transfers({
+        make_transfer(QStringLiteral("t-cancel-me"), QStringLiteral("send"),
+                      QStringLiteral("sending"), 1000, 200),
+    });
+    const int row = find_transfer_row(QStringLiteral("file-t-cancel-me.bin"));
+    ASSERT_GE(row, 0);
+
+    QStringList cancelled;
+    QStringList sent;
+    QObject::connect(page_.get(), &DownloadPage::cancel_device_transfer_requested,
+                     page_.get(),
+                     [&cancelled](const QString& id) { cancelled << id; });
+    QObject::connect(page_.get(), &DownloadPage::send_to_device_requested,
+                     page_.get(),
+                     [&sent](const QString& path) { sent << path; });
+
+    // 装配与弹出分离：测试直接查装配出的动作，不必真弹菜单
+    // （QMenu::exec 在无头测试里起嵌套循环，offscreen 下拉会挂住）
+    auto* menu = page_->build_transfer_context_menu(row);
+    ASSERT_NE(menu, nullptr);
+    const auto actions = menu->actions();
+    ASSERT_EQ(static_cast<int>(actions.size()), 1);  // 传输行只有取消一项
+    auto* cancel_action = actions.value(0);
+    ASSERT_EQ(cancel_action->text(), QStringLiteral("取消传输"));
+    EXPECT_TRUE(cancel_action->isEnabled());
+    cancel_action->trigger();
+    delete menu;
+
+    ASSERT_EQ(cancelled.size(), 1);
+    EXPECT_EQ(cancelled.first(), QStringLiteral("t-cancel-me"));
+    EXPECT_TRUE(sent.isEmpty());  // 传输行走传输分支，不触达任务动作
+}
+
+// 终态传输行：「取消传输」置灰（daemon 侧同语义——终态无可取消的动作）
+TEST_F(DownloadPageTest, TransferContextMenuCancelDisabledForTerminal)
+{
+    page_->update_device_transfers({
+        make_transfer(QStringLiteral("t-done"), QStringLiteral("send"),
+                      QStringLiteral("done"), 1000, 1000),
+    });
+    const int row = find_transfer_row(QStringLiteral("file-t-done.bin"));
+    ASSERT_GE(row, 0);
+
+    auto* menu = page_->build_transfer_context_menu(row);
+    ASSERT_NE(menu, nullptr);
+    const auto actions = menu->actions();
+    ASSERT_EQ(static_cast<int>(actions.size()), 1);
+    auto* cancel_action = actions.value(0);
+    ASSERT_EQ(cancel_action->text(), QStringLiteral("取消传输"));
+    EXPECT_FALSE(cancel_action->isEnabled());
+    delete menu;
+}
+
+// 「发送到其他设备」由 daemon 模式开关门控，启用后发的是成品路径信号
+TEST_F(DownloadPageTest, SendToDeviceActionGatedByDaemonMode)
+{
+    const QString save_path = QStringLiteral("/tmp/falcon-page-test/file-40.bin");
+
+    // 进程内引擎模式（开关默认关）：菜单里不出现该项
+    {
+        QMenu scratch(page_.get());
+        EXPECT_EQ(page_->append_send_to_device_action(scratch, save_path),
+                  nullptr);
+        EXPECT_EQ(static_cast<int>(scratch.actions().size()), 0);
+    }
+
+    // daemon 模式：动作挂上，触发后发的是成品文件路径
+    page_->set_device_transfer_enabled(true);
+    QStringList sent;
+    QObject::connect(page_.get(), &DownloadPage::send_to_device_requested,
+                     page_.get(),
+                     [&sent](const QString& path) { sent << path; });
+    {
+        QMenu scratch(page_.get());
+        auto* send_action =
+            page_->append_send_to_device_action(scratch, save_path);
+        ASSERT_NE(send_action, nullptr);
+        ASSERT_EQ(static_cast<int>(scratch.actions().size()), 1);
+        ASSERT_EQ(send_action->text(), QStringLiteral("发送到其他设备"));
+        send_action->trigger();
+    }
+    ASSERT_EQ(sent.size(), 1);
+    EXPECT_EQ(sent.first(), save_path);
 }
 
 } // namespace

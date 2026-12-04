@@ -122,6 +122,8 @@ if(nlohmann_json_FOUND)
         src/rpc/device_connection_service.hpp
         src/rpc/transfer_service.cpp
         src/rpc/transfer_service.hpp
+        src/rpc/rpc_transfer_transport.cpp
+        src/rpc/rpc_transfer_transport.hpp
         src/rpc/json_rpc_client.cpp
         src/rpc/json_rpc_client.hpp
         src/rpc/aria2_snapshots.cpp

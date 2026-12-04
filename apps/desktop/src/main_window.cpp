@@ -18,6 +18,7 @@
 #include "pages/device_pages.hpp"
 #include "pages/social_pages.hpp"
 #include "dialogs/add_download_dialog.hpp"
+#include "dialogs/device_picker_dialog.hpp"
 #include "dialogs/flow_dialogs.hpp"
 #include "utils/clipboard_monitor.hpp"
 #include "utils/url_detector.hpp"
@@ -622,6 +623,186 @@ void MainWindow::run_real_pairing(const QString& code, const QString& peer_endpo
                          tr("配对失败：%1").arg(reason));
 }
 
+void MainWindow::start_device_transfer(const QString& file_path)
+{
+    namespace rpc = falcon::daemon::rpc;
+
+    // 传输面依赖 daemon（配对台账 + 帧泵在 daemon 侧）；进程内引擎无对端
+    if (!settings_page_ || !settings_page_->is_daemon_mode_enabled()) {
+        QMessageBox::warning(this, tr("发送到其他设备"),
+                             tr("需要 daemon 模式：请在「设置 → Daemon」启用后重启应用。"));
+        return;
+    }
+    rpc::JsonRpcClientConfig config;
+    config.url = settings_page_->get_daemon_rpc_url().toStdString();
+    config.secret = settings_page_->get_daemon_rpc_secret().toStdString();
+    config.timeout_seconds = 10;
+
+    // 候选 = 已配对设备 + 逐台在线探针（falcon.connectionCheck 打台账
+    // endpoint 的 RPC 面）。离线设备保留在候选里（置灰带原因），在线
+    // 才可选——用户确认的设计方向
+    using PickRows = QVector<falcon::desktop::DevicePickRow>;
+    auto* watcher = new QFutureWatcher<PickRows>(this);
+    auto* loop = new QEventLoop(this);
+    bool timed_out = false;
+    connect(watcher, &QFutureWatcher<PickRows>::finished, loop, &QEventLoop::quit);
+    QTimer wait_timer;
+    wait_timer.setSingleShot(true);
+    connect(&wait_timer, &QTimer::timeout, loop, [&timed_out, loop]() {
+        timed_out = true;
+        loop->quit();
+    });
+
+    watcher->setFuture(QtConcurrent::run([config]() {
+        PickRows rows;
+        rpc::JsonRpcClient client(config);
+        rpc::JsonRpcError err;
+        auto status = client.call("falcon.connectionStatus",
+                                  nlohmann::json::array(), &err);
+        if (!status || !status->contains("devices")) {
+            return rows;  // daemon 不可达/旧版无连接面：空候选（对话框空态）
+        }
+        for (const auto& device : (*status)["devices"]) {
+            falcon::desktop::DevicePickRow row;
+            row.id = QString::fromStdString(device.value("id", ""));
+            row.name = QString::fromStdString(device.value("name", ""));
+            // 在线探针：打台账 endpoint；无 endpoint 也是明确的离线原因
+            auto check = client.call("falcon.connectionCheck",
+                                     nlohmann::json::array({row.id.toStdString()}),
+                                     &err);
+            if (check) {
+                row.online = check->value("state", "") == "online";
+                row.reason = row.online
+                                 ? QString()
+                                 : QString::fromStdString(check->value("detail", ""));
+            } else {
+                row.online = false;
+                row.reason = QString::fromStdString(
+                    err.message.empty() ? "daemon unreachable" : err.message);
+            }
+            rows.push_back(row);
+        }
+        return rows;
+    }));
+    wait_timer.start(20000);
+    loop->exec();
+
+    if (timed_out) {
+        watcher->deleteLater();
+        loop->deleteLater();
+        QMessageBox::warning(this, tr("发送到其他设备"),
+                             tr("获取设备状态超时，请确认 daemon 可达后重试。"));
+        return;
+    }
+    const PickRows rows = watcher->result();
+    watcher->deleteLater();
+    loop->deleteLater();
+
+    falcon::desktop::DevicePickerDialog dialog(this);
+    dialog.populate(rows);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    const QString device_id = dialog.selected_device_id();
+    if (device_id.isEmpty()) {
+        return;
+    }
+
+    // 下发（falcon.transferSubmit：params[0]=对端设备 id、params[1]=本地
+    // 路径；哈希与停等引擎在 daemon worker 上做）。轮询面回填进度
+    const std::string submit_url =
+        settings_page_->get_daemon_rpc_url().toStdString();
+    const std::string submit_secret =
+        settings_page_->get_daemon_rpc_secret().toStdString();
+    const std::string device_utf8 = device_id.toStdString();
+    const std::string path_utf8 = file_path.toStdString();
+    using SubmitResult =
+        std::pair<std::optional<nlohmann::json>, rpc::JsonRpcError>;
+    auto* submit_watcher = new QFutureWatcher<SubmitResult>(this);
+    connect(submit_watcher, &QFutureWatcher<SubmitResult>::finished, this,
+            [this, submit_watcher]() {
+                const auto result = submit_watcher->result();
+                submit_watcher->deleteLater();
+                if (result.first && result.first->contains("id")) {
+                    if (system_tray_ && system_tray_->isVisible()) {
+                        system_tray_->showMessage(
+                            tr("发送到其他设备"),
+                            tr("已开始发送，进度见下载列表「设备间传输」。"),
+                            QSystemTrayIcon::Information, 3000);
+                    }
+                    return;
+                }
+                const QString reason =
+                    result.second.message.empty()
+                        ? tr("无法连接 daemon")
+                        : QString::fromStdString(result.second.message);
+                QMessageBox::warning(this, tr("发送到其他设备"),
+                                     tr("发送失败：%1").arg(reason));
+            });
+    submit_watcher->setFuture(QtConcurrent::run(
+        [submit_url, submit_secret, device_utf8, path_utf8]() {
+            rpc::JsonRpcClientConfig cfg;
+            cfg.url = submit_url;
+            cfg.secret = submit_secret;
+            cfg.timeout_seconds = 15;
+            rpc::JsonRpcClient client(cfg);
+            rpc::JsonRpcError err;
+            auto result = client.call("falcon.transferSubmit",
+                                      nlohmann::json::array({device_utf8, path_utf8}),
+                                      &err);
+            return std::make_pair(std::move(result), err);
+        }));
+}
+
+void MainWindow::poll_device_transfers()
+{
+    namespace rpc = falcon::daemon::rpc;
+    if (!settings_page_ || !settings_page_->is_daemon_mode_enabled()) {
+        return;
+    }
+    rpc::JsonRpcClientConfig config;
+    config.url = settings_page_->get_daemon_rpc_url().toStdString();
+    config.secret = settings_page_->get_daemon_rpc_secret().toStdString();
+    config.timeout_seconds = 5;
+
+    // 1s 轮询走 worker 线程（GUI 不等 RPC）；结果经 finished 回主线程
+    // 喂页面。watcher 挂 this：窗口销毁时 watcher 一并销毁，回调不落
+    auto* watcher =
+        new QFutureWatcher<std::vector<falcon::desktop::DeviceTransferSnapshot>>(
+            this);
+    connect(watcher,
+            &QFutureWatcher<
+                std::vector<falcon::desktop::DeviceTransferSnapshot>>::finished,
+            this, [this, watcher]() {
+                watcher->deleteLater();
+                download_page_->update_device_transfers(watcher->result());
+            });
+    watcher->setFuture(QtConcurrent::run([config]() {
+        std::vector<falcon::desktop::DeviceTransferSnapshot> rows;
+        rpc::JsonRpcClient client(config);
+        rpc::JsonRpcError err;
+        auto status = client.call("falcon.transferStatus",
+                                  nlohmann::json::array(), &err);
+        if (!status || !status->contains("transfers")) {
+            return rows;
+        }
+        for (const auto& t : (*status)["transfers"]) {
+            falcon::desktop::DeviceTransferSnapshot row;
+            row.id = QString::fromStdString(t.value("id", ""));
+            row.device_id = QString::fromStdString(t.value("device_id", ""));
+            row.direction = QString::fromStdString(t.value("direction", ""));
+            row.name = QString::fromStdString(t.value("name", ""));
+            row.status = QString::fromStdString(t.value("status", ""));
+            row.reason = QString::fromStdString(t.value("reason", ""));
+            row.size = static_cast<quint64>(t.value("size", std::uint64_t{0}));
+            row.transferred = static_cast<quint64>(
+                t.value("transferred", std::uint64_t{0}));
+            rows.push_back(std::move(row));
+        }
+        return rows;
+    }));
+}
+
 void MainWindow::open_add_node_dialog()
 {
     proto::AddNodeDialog dialog(this);
@@ -1091,6 +1272,40 @@ void MainWindow::create_pages()
                 content_stack_->setCurrentIndex(PAGE_CLOUD);
                 cloud_page_->begin_external_upload(file_path);
             });
+
+    // 发送到其他设备（todo UI-D2D-001）：daemon 模式才有配对台账与
+    // 传输面；轮询 transferStatus 回填「设备间传输」合成行
+    if (settings_page_ && settings_page_->is_daemon_mode_enabled()) {
+        download_page_->set_device_transfer_enabled(true);
+        connect(download_page_, &DownloadPage::send_to_device_requested, this,
+                [this](const QString& file_path) {
+                    start_device_transfer(file_path);
+                });
+        connect(download_page_,
+                &DownloadPage::cancel_device_transfer_requested, this,
+                [this](const QString& transfer_id) {
+                    const std::string url =
+                        settings_page_->get_daemon_rpc_url().toStdString();
+                    const std::string secret =
+                        settings_page_->get_daemon_rpc_secret().toStdString();
+                    const std::string id_utf8 = transfer_id.toStdString();
+                    QtConcurrent::run([url, secret, id_utf8]() {
+                        falcon::daemon::rpc::JsonRpcClientConfig config;
+                        config.url = url;
+                        config.secret = secret;
+                        config.timeout_seconds = 10;
+                        falcon::daemon::rpc::JsonRpcClient client(config);
+                        falcon::daemon::rpc::JsonRpcError err;
+                        client.call("falcon.transferCancel",
+                                    nlohmann::json::array({id_utf8}), &err);
+                        // 结果由 1s 轮询面收敛（canceled 行自然可见）
+                    });
+                });
+        device_transfer_timer_ = new QTimer(this);
+        connect(device_transfer_timer_, &QTimer::timeout,
+                this, &MainWindow::poll_device_transfers);
+        device_transfer_timer_->start(1000);
+    }
 
     // F-DL-EXTRACT: 右键「解压到…」→ 同包不忙则起作业；「自动解压」子菜单
     // 选择 → 落 QSettings 每任务覆盖（always/never/清除）

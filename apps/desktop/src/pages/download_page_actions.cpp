@@ -479,6 +479,14 @@ void DownloadPage::show_context_menu(const QPoint& pos)
         return;
     }
 
+    // 设备间传输行（todo UI-D2D-001）：合成行无任务 id，走传输分支
+    if (transfer_id_by_row_.contains(item->row())) {
+        auto* transfer_menu = build_transfer_context_menu(item->row());
+        transfer_menu->exec(task_table_->mapToGlobal(pos));
+        delete transfer_menu;  // 建时即挂 this，exec 完毕即收
+        return;
+    }
+
     const auto* record = record_at_row(item->row());
     if (!record) {
         return;
@@ -655,6 +663,10 @@ void DownloadPage::show_context_menu(const QPoint& pos)
                 emit add_to_cloud_requested(save_path_for_open);
             });
 
+    // 发送到其他设备（todo UI-D2D-001）：daemon 模式才有配对台账与
+    // 传输面（set_device_transfer_enabled 由 MainWindow 打开）
+    append_send_to_device_action(menu, save_path_for_open);
+
     // 移动文件到（todo UI-DL-009）：子菜单列预设目录，真正的移动动作——
     // 磁盘移动（跨卷 copy+删除 回退）+ 任务路径同步更新。同目录移动 =
     // 目标已存在，无意义，预设目录不含 current_dir
@@ -754,6 +766,43 @@ void DownloadPage::extract_completed_archive(const QString& output_path)
         return; // 用户取消：不动
     }
     emit extract_archive_requested(output_path, dest_dir);
+}
+
+/// 设备间传输行右键菜单（todo UI-D2D-001）：只一项「取消传输」，
+/// 终态行置灰（daemon 侧同语义——终态无可取消的动作）
+QMenu* DownloadPage::build_transfer_context_menu(int row)
+{
+    auto* menu = new QMenu(this);
+    const QString transfer_id = transfer_id_by_row_.value(row);
+    auto* cancel_action = menu->addAction(tr("取消传输"));
+    for (const auto& row_data : device_transfers_) {
+        if (row_data.id == transfer_id
+            && (row_data.status != QStringLiteral("queued")
+                && row_data.status != QStringLiteral("sending"))) {
+            cancel_action->setEnabled(false);
+        }
+    }
+    connect(cancel_action, &QAction::triggered, this,
+            [this, transfer_id]() {
+                emit cancel_device_transfer_requested(transfer_id);
+            });
+    return menu;
+}
+
+/// 「发送到其他设备」动作装配：daemon 模式开关门控（进程内引擎模式
+/// 无对端，菜单里干脆不出现该项）
+QAction* DownloadPage::append_send_to_device_action(QMenu& menu,
+                                                    const QString& save_path)
+{
+    if (!device_transfer_enabled_) {
+        return nullptr;
+    }
+    auto* send_action = menu.addAction(tr("发送到其他设备"));
+    connect(send_action, &QAction::triggered, this,
+            [this, save_path]() {
+                emit send_to_device_requested(save_path);
+            });
+    return send_action;
 }
 
 } // namespace falcon::desktop

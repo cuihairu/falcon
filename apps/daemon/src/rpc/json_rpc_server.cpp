@@ -314,6 +314,10 @@ void JsonRpcServer::set_transfer_service(TransferService* service) {
     transfer_service_ = service;
 }
 
+void JsonRpcServer::set_transfer_transport(RpcTransferTransport* transport) {
+    transfer_transport_ = transport;
+}
+
 void JsonRpcServer::update_auth(std::string secret, bool allow_origin_all) {
     std::lock_guard<std::mutex> lock(auth_mutex_);
     auth_secret_ = std::move(secret);

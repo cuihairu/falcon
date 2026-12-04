@@ -17,6 +17,8 @@
 #include <QScrollArea>
 #include <QStackedWidget>
 #include <QFrame>
+#include <QMenu>
+#include <QAction>
 
 #include <rpc/aria2_snapshots.hpp>
 
@@ -25,6 +27,20 @@
 namespace falcon::desktop {
 
 class TaskTableWidget;
+
+/// 设备间传输行（todo UI-D2D-001）：daemon falcon.transferStatus 行的
+/// 桌面侧投影（与 daemon TransferRecord 字段一一对应；MainWindow 经
+/// RPC 轮询解析后喂给 update_device_transfers）
+struct DeviceTransferSnapshot {
+    QString id;             ///< 传送 id（两端同 id 对账）
+    QString device_id;      ///< 对端设备 id（公钥 hex）
+    QString direction;      ///< send | receive
+    QString name;           ///< 传输用文件名
+    QString status;         ///< queued|sending|done|failed|refused|canceled
+    QString reason;         ///< refused/failed 机器可读原因
+    quint64 size = 0;
+    quint64 transferred = 0;
+};
 
 /**
  * @brief 当前视图模式
@@ -63,6 +79,21 @@ public:
 
     /// 全量替换任务快照并刷新显示（DownloadService 每个轮询周期调用）
     void update_tasks(const std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks);
+    /// 设备间传输行全量替换（todo UI-D2D-001；MainWindow ~1s 轮询
+    /// falcon.transferStatus 后调用）。行合入任务表：活动（queued/sending）
+    /// 归「下载中」视图、终态归「已完成」视图，状态列带发送/接收方向，
+    /// 追加列固定「设备间传输」。任务快照全量重建后自动重挂
+    void update_device_transfers(const std::vector<DeviceTransferSnapshot>& transfers);
+    /// 「发送到其他设备」菜单项开关（daemon 模式才有配对台账与传输面；
+    /// 进程内引擎模式无对端，置灰）
+    void set_device_transfer_enabled(bool enabled);
+    /// 设备间传输行右键菜单（todo UI-D2D-001）：只一项「取消传输」，
+    /// 终态行置灰。建好即返回、调用方 exec——右键路径与测试共用同一装配
+    /// 代码（右键菜单 exec 在无头测试里会挂事件循环，故不弹菜单直查动作）
+    QMenu* build_transfer_context_menu(int row);
+    /// 「发送到其他设备」动作装配（todo UI-D2D-001）：daemon 模式开关
+    /// 门控——未启用返回空指针，启用则挂进菜单并返回
+    QAction* append_send_to_device_action(QMenu& menu, const QString& save_path);
     void set_view_mode(DownloadViewMode mode);
     void set_display_style(TaskDisplayStyle style);
     /// 顶栏搜索框回车 → 按文件名过滤当前视图（空串清除过滤）
@@ -145,6 +176,12 @@ signals:
     /// 右键「添加到云盘」（todo UI-CLOUD-004）→ MainWindow 切云盘页并
     /// 携带已完成文件进入云盘上传；@param file_path 成品文件绝对路径
     void add_to_cloud_requested(const QString& file_path);
+    /// 右键「发送到其他设备」（todo UI-D2D-001，仅 daemon 模式）→
+    /// MainWindow 弹设备选择（在线探针）后 falcon.transferSubmit
+    /// @param file_path 成品文件绝对路径
+    void send_to_device_requested(const QString& file_path);
+    /// 设备间传输行右键「取消传输」→ MainWindow falcon.transferCancel
+    void cancel_device_transfer_requested(const QString& transfer_id);
     /// 右键「解压到…」（todo F-DL-EXTRACT，表格/卡片菜单）→ MainWindow
     /// 交 ExtractionService 启动解压作业；@param dest_dir 用户选的目标目录
     void extract_archive_requested(const QString& archive_path,
@@ -316,6 +353,20 @@ private:
 
     // 文件名过滤词（顶栏搜索框，空串 = 不过滤）
     QString text_filter_;
+
+    // ---- 设备间传输行（todo UI-D2D-001，任务表尾部的合成行） ----
+    std::vector<DeviceTransferSnapshot> device_transfers_;
+    /// 传输行号 → 传送 id（右键菜单判定与取消的数据源；rerender 重建）
+    QHash<int, QString> transfer_id_by_row_;
+    /// 「发送到其他设备」菜单开关（daemon 模式由 MainWindow 置 true）
+    bool device_transfer_enabled_ = false;
+
+    /// 擦掉合成传输行（rerender 开头调用；任务行号不受影响）
+    void remove_device_transfer_rows();
+    /// 按当前视图把传输行追加到任务表尾部（rerender 尾部调用）
+    void append_device_transfer_rows();
+    /// 传输行状态列文案（方向 × 状态；如「发送中」「接收失败」）
+    QString transfer_status_text(const DeviceTransferSnapshot& row) const;
 
     // 网格视图组件
     QWidget* grid_container_;      // 网格视图容器

@@ -35,9 +35,13 @@ json error(int code, const std::string& message) {
 }
 
 json device_to_json(const PairedDevice& d) {
-    return json{{"id", d.id},
-                {"name", d.name},
-                {"paired_at", d.paired_at}};
+    json out{{"id", d.id},
+             {"name", d.name},
+             {"paired_at", d.paired_at}};
+    if (!d.endpoint.empty()) {
+        out["endpoint"] = d.endpoint;
+    }
+    return out;
 }
 
 std::string to_hex(const uint8_t* data, std::size_t len) {
@@ -153,6 +157,7 @@ void PairingService::load() {
             d.id = item.value("id", "");
             d.name = item.value("name", "");
             d.paired_at = item.value("paired_at", std::int64_t{0});
+            d.endpoint = item.value("endpoint", "");
             if (!d.id.empty()) devices_.push_back(std::move(d));
         }
     } catch (const json::exception&) {
@@ -326,6 +331,8 @@ const PairedDevice& PairingService::upsert_device_locked(const PairedDevice& d) 
     if (it != devices_.end()) {
         it->name = d.name;
         it->paired_at = d.paired_at;
+        // 非空才覆盖：不带自报基址的重配对不清掉已知寻址
+        if (!d.endpoint.empty()) it->endpoint = d.endpoint;
         return *it;
     }
     devices_.push_back(d);
@@ -371,12 +378,15 @@ nlohmann::json PairingService::pair_exchange(const json& params) {
         const falcon::net::PairingResult r = s->exchange->poll();
         if (r.completed) {
             // 完成即消费（单次使用）：身份取验签通过的对端公钥，
-            // 不信任任何调用方自报字段
+            // 不信任任何调用方自报字段。params[1] 自报基址只作寻址
+            // （UI-D2D-001 临时寻址；DDC-002b 设备通道落地后退役），
+            // 不参与身份判定
             board_.consume(normalized);
             PairedDevice d;
             d.id = to_hex(r.peer_public_key.data(), r.peer_public_key.size());
             d.name = falcon::net::device_display_code(r.peer_public_key);
             d.paired_at = now_();
+            d.endpoint = param_string(params, 1);
             const PairedDevice& stored = upsert_device_locked(d);
             s->confirmed = true;
             save_locked();
@@ -503,11 +513,13 @@ nlohmann::json PairingService::pair_enter(const json& params) {
     }
 
     // 本端入册对端身份（id = 验签通过的对端公钥 hex；对端在应答侧
-    // pairExchange 完成时已注册本端公钥——双向台账各记对方）
+    // pairExchange 完成时已注册本端公钥——双向台账各记对方）。
+    // endpoint = 本端拨过的对端基址（params[1]，UI-D2D-001 临时寻址）
     PairedDevice d;
     d.id = to_hex(r.peer_public_key.data(), r.peer_public_key.size());
     d.name = falcon::net::device_display_code(r.peer_public_key);
     d.paired_at = now_();
+    d.endpoint = base_url;
     const PairedDevice* stored = nullptr;
     {
         std::lock_guard<std::mutex> lock(mutex_);

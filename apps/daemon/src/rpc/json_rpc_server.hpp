@@ -33,6 +33,7 @@ class BrowseService;
 class PairingService;
 class DeviceConnectionService;
 class TransferService;
+class RpcTransferTransport;
 
 struct JsonRpcServerConfig {
     uint16_t listen_port = 6800;
@@ -92,14 +93,19 @@ public:
     void set_pairing_service(PairingService* service);
 
     /// 注入设备连接状态服务（todo DDC-005a）：在线/直连/中继/断开的
-    /// falcon.connectionStatus / falcon.connectionProbe。未注入时两方法
-    /// 报 -32603；生命周期由调用方管理（main 持有）。
+    /// falcon.connectionStatus / falcon.connectionProbe / connectionCheck。
+    /// 未注入时报 -32603；生命周期由调用方管理（main 持有）。
     void set_device_connection_service(DeviceConnectionService* service);
 
     /// 注入设备传送服务（todo DDC-005b）：提交/查询/取消的
     /// falcon.transferSubmit / transferStatus / transferCancel（台账单一
     /// 事实源）。未注入时三方法报 -32603；生命周期由调用方管理。
     void set_transfer_service(TransferService* service);
+
+    /// 注入设备传送 RPC 帧泵传输（todo UI-D2D-001）：对端投来的
+    /// falcon.transferFrame（hex 帧 + 发送侧自报基址）经此入站。未注入
+    /// 时该方法报 -32603；生命周期由调用方管理（main 持有）。
+    void set_transfer_transport(RpcTransferTransport* transport);
 
     /// 向所有 WebSocket 订阅者与 MCP SSE 订阅者广播一条 JSON-RPC 通知。
     /// params_json 必须是已序列化的 JSON 数组文本（如 `[{"gid":"..."}]`）；
@@ -163,6 +169,7 @@ private:
     PairingService* pairing_service_ = nullptr;
     DeviceConnectionService* device_connection_service_ = nullptr;
     TransferService* transfer_service_ = nullptr;
+    RpcTransferTransport* transfer_transport_ = nullptr;
     std::string session_id_;
 
     std::atomic<bool> stop_requested_{false};

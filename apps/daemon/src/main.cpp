@@ -10,6 +10,7 @@
 #include "rpc/json_rpc_client.hpp"
 #include "rpc/device_connection_service.hpp"
 #include "rpc/transfer_service.hpp"
+#include "rpc/rpc_transfer_transport.hpp"
 #include "daemon/daemon.hpp"
 #include "daemon/config.hpp"
 #include "daemon/swarm_announcer.hpp"
@@ -545,13 +546,24 @@ int main(int argc, char* argv[]) {
         // 落在 daemon 所在机器的配置目录（falcon-pairing.json）
         falcon::daemon::rpc::PairingService pairing_service(
             falcon::daemon::get_default_config_dir() + "/falcon-pairing.json");
+        // 本端对外基址（UI-D2D-001 临时寻址的「自报」源）：bind 0.0.0.0
+        // 时如实自报 127.0.0.1（跨机寻址待 DDC-003a 信令候选交换）
+        const std::string self_endpoint_base =
+            (rpc_config.bind_address.empty() ||
+                     rpc_config.bind_address == "0.0.0.0"
+                 ? "127.0.0.1"
+                 : rpc_config.bind_address)
+                .append(1, ':')
+                .append(std::to_string(rpc_config.listen_port));
         // 发起侧泵缝（DDC-004a）：pairEnter 的协议帧经 JSON-RPC 投到
         // 对端 daemon 的 falcon.pairExchange（免 token；授权 = 一次性
         // 码知识）。对端基址容忍 host:port / http://host:port 形态，
         // 统一拼 /jsonrpc 端点；每帧一个短连接客户端（泵调用频率 =
-        // 协议帧数，个位数）
+        // 协议帧数，个位数）。params[1] 随帧自报本端基址：应答侧完成
+        // 入册时存台账（UI-D2D-001 回帧寻址）
         pairing_service.set_pair_pump(
-            [](const std::string& base_url, const std::string& frame_hex) {
+            [&self_endpoint_base](const std::string& base_url,
+                                  const std::string& frame_hex) {
                 std::string base = base_url;
                 if (base.rfind("http://", 0) != 0) base = "http://" + base;
                 while (!base.empty() && base.back() == '/') base.pop_back();
@@ -565,8 +577,9 @@ int main(int argc, char* argv[]) {
                 config.timeout_seconds = 10;
                 falcon::daemon::rpc::JsonRpcClient client(config);
                 falcon::daemon::rpc::JsonRpcError err;
-                auto result = client.call("falcon.pairExchange",
-                                          nlohmann::json::array({frame_hex}), &err);
+                auto result = client.call(
+                    "falcon.pairExchange",
+                    nlohmann::json::array({frame_hex, self_endpoint_base}), &err);
                 if (!result) {
                     return nlohmann::json{
                         {"error",
@@ -578,12 +591,80 @@ int main(int argc, char* argv[]) {
         // UDP 回声探活 + 渠道观察缝
         falcon::daemon::rpc::DeviceConnectionService device_connection_service;
         device_connection_service.set_pairing_service(&pairing_service);
-        // 设备传送（todo DDC-005b）：台账单一事实源；传输缝待 DDC 设备
-        // 通道落地后接线（未绑定前 submit 如实报 transport not bound）
+        // UI-D2D-001 在线探针：按台账 endpoint 发一次短超时 RPC ping
+        //（system.listMethods），desktop 设备选择器以此判「在线/离线」
+        device_connection_service.set_rpc_probe(
+            [](const std::string& endpoint) {
+                std::string base = endpoint;
+                if (base.rfind("http://", 0) != 0) base = "http://" + base;
+                while (!base.empty() && base.back() == '/') base.pop_back();
+                const std::string url =
+                    base.size() >= 8 && base.compare(base.size() - 8, 8, "/jsonrpc") == 0
+                        ? base
+                        : base + "/jsonrpc";
+                falcon::daemon::rpc::JsonRpcClientConfig config;
+                config.url = url;
+                config.secret.clear();
+                config.timeout_seconds = 2;
+                falcon::daemon::rpc::JsonRpcClient client(config);
+                falcon::daemon::rpc::JsonRpcError err;
+                return client.call("system.listMethods", nlohmann::json::array(),
+                                   &err)
+                    .has_value();
+            });
+        // 设备传送（todo DDC-005b）：台账单一事实源。传输缝 = RPC 帧泵
+        //（UI-D2D-001 临时传输面；DDC-002b 设备通道落地后换装）
         falcon::daemon::rpc::TransferService transfer_service(
             falcon::daemon::rpc::TransferService::Config{
                 {}, {}, 30,
                 falcon::daemon::get_default_config_dir() + "/received"});
+        falcon::daemon::rpc::RpcTransferTransport rpc_transfer_transport(
+            falcon::daemon::rpc::RpcTransferTransport::Deps{
+                self_endpoint_base,
+                [&pairing_service](const std::string& device_id)
+                    -> std::string {
+                    // 台账寻址（UI-D2D-001 临时；配对期双向学到的基址）
+                    for (const auto& d : pairing_service.devices()) {
+                        if (d.id == device_id) return d.endpoint;
+                    }
+                    return {};
+                },
+                [&transfer_service](const std::vector<std::uint8_t>& frame) {
+                    transfer_service.enqueue_inbound(frame);
+                },
+                [](const std::string& endpoint, const std::string& frame_hex,
+                   const std::string& self_base) {
+                    // 出站帧泵：POST 对端 falcon.transferFrame（token 闸
+                    // 按对端配置如实裁决；失败由引擎看门狗收口）。基址
+                    // 归一化与 pair 泵同形
+                    std::string base = endpoint;
+                    if (base.rfind("http://", 0) != 0) base = "http://" + base;
+                    while (!base.empty() && base.back() == '/') base.pop_back();
+                    const std::string url =
+                        base.size() >= 8
+                                && base.compare(base.size() - 8, 8, "/jsonrpc") == 0
+                            ? base
+                            : base + "/jsonrpc";
+                    falcon::daemon::rpc::JsonRpcClientConfig config;
+                    config.url = url;
+                    config.secret.clear();
+                    config.timeout_seconds = 10;
+                    falcon::daemon::rpc::JsonRpcClient client(config);
+                    falcon::daemon::rpc::JsonRpcError err;
+                    return client.call("falcon.transferFrame",
+                                       nlohmann::json::array({frame_hex, self_base}),
+                                       &err)
+                        .value_or(nlohmann::json{
+                            {"error", nlohmann::json{{"code", err.code},
+                                                     {"message", err.message}}}});
+                }});
+        transfer_service.bind_transport(&rpc_transfer_transport.transport());
+        // 路由登记缝：transfer id → 对端台账 endpoint（出站帧的寻址源）
+        transfer_service.set_submit_observer(
+            [&rpc_transfer_transport](const std::string& id,
+                                      const std::string& device_id) {
+                rpc_transfer_transport.observe_submit(id, device_id);
+            });
         if (enable_rpc) {
 #ifdef FALCON_HAS_SQLITE3
             rpc_server = std::make_unique<falcon::daemon::rpc::JsonRpcServer>(&engine, rpc_config, task_storage.get());
@@ -600,6 +681,8 @@ int main(int argc, char* argv[]) {
             rpc_server->set_device_connection_service(&device_connection_service);
             // falcon.transferSubmit / transferStatus / transferCancel（DDC-005b）
             rpc_server->set_transfer_service(&transfer_service);
+            // falcon.transferFrame（UI-D2D-001 临时传输面入站）
+            rpc_server->set_transfer_transport(&rpc_transfer_transport);
             // aria2.forceShutdown/shutdown → 走正常停机流程（排水 + 落库）
             rpc_server->set_shutdown_handler([&daemon_manager]() { daemon_manager.request_stop(); });
 #ifdef FALCON_HAS_SWARM

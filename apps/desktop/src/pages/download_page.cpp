@@ -502,6 +502,9 @@ void DownloadPage::update_tasks(const std::vector<falcon::daemon::rpc::TaskSnaps
 
 void DownloadPage::rerender()
 {
+    // 合成传输行先擦再挂：任务行的插入点计算只看任务行号表，传输行
+    // 在场会让中间插入落到传输行之后
+    remove_device_transfer_rows();
     rebuild_display_positions();
 
     for (auto it = task_records_.begin(); it != task_records_.end(); ++it) {
@@ -525,10 +528,144 @@ void DownloadPage::rerender()
     update_column_visibility();
     update_empty_state();
 
+    // 设备间传输行挂在任务表尾部（todo UI-D2D-001；任务行就位后再插，
+    // 行号表互不干扰）
+    append_device_transfer_rows();
+
     // 如果是网格视图，刷新网格显示
     if (display_style_ == TaskDisplayStyle::Grid) {
         sync_task_grid();
     }
+}
+
+void DownloadPage::update_device_transfers(
+    const std::vector<DeviceTransferSnapshot>& transfers)
+{
+    device_transfers_ = transfers;
+    // 重挂走 rerender：先擦旧传输行再按当前视图/过滤追加（任务行不动）
+    rerender();
+}
+
+void DownloadPage::set_device_transfer_enabled(bool enabled)
+{
+    device_transfer_enabled_ = enabled;
+}
+
+QString DownloadPage::transfer_status_text(const DeviceTransferSnapshot& row) const
+{
+    const bool send = row.direction == QStringLiteral("send");
+    if (row.status == QStringLiteral("queued")) {
+        return send ? tr("排队发送") : tr("排队接收");
+    }
+    if (row.status == QStringLiteral("sending")) {
+        return send ? tr("发送中") : tr("接收中");
+    }
+    if (row.status == QStringLiteral("done")) {
+        return send ? tr("已发送") : tr("已接收");
+    }
+    if (row.status == QStringLiteral("failed")) {
+        return send ? tr("发送失败") : tr("接收失败");
+    }
+    if (row.status == QStringLiteral("refused")) {
+        return tr("对方拒绝");
+    }
+    if (row.status == QStringLiteral("canceled")) {
+        return tr("已取消");
+    }
+    return row.status;
+}
+
+void DownloadPage::remove_device_transfer_rows()
+{
+    if (transfer_id_by_row_.isEmpty()) {
+        return;
+    }
+    // 从大到小删行，行号不漂移；任务行号表不受影响（传输行恒在尾部）
+    QList<int> rows = transfer_id_by_row_.keys();
+    std::sort(rows.begin(), rows.end(), std::greater<int>());
+    for (const int row : rows) {
+        task_table_->removeRow(row);
+    }
+    transfer_id_by_row_.clear();
+}
+
+void DownloadPage::append_device_transfer_rows()
+{
+    if (device_transfers_.empty()) {
+        return;
+    }
+    for (const auto& row : device_transfers_) {
+        const bool active = row.status == QStringLiteral("queued")
+                            || row.status == QStringLiteral("sending");
+        // 活动行归「下载中」视图、终态行归「已完成」视图（todo 语义：
+        // 进度在下载列表以「设备间传输」类别展示）
+        const bool visible =
+            view_mode_ == DownloadViewMode::Downloading ? active : !active;
+        if (!visible) {
+            continue;
+        }
+        const int r = task_table_->rowCount();
+        task_table_->insertRow(r);
+        task_table_->setRowHeight(r, kRowHeight);
+
+        // 标题（不带任务 UserRole——右键菜单据此走传输分支）
+        const QString device_tag = row.device_id.left(8);
+        auto* name_item = new QTableWidgetItem(row.name);
+        name_item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        name_item->setToolTip(tr("设备间传输 · 对端 %1").arg(device_tag));
+        task_table_->setItem(r, 0, name_item);
+
+        // 进度（活动行 = 已确认字节口径；终态满格）
+        const int pct = row.size > 0
+                            ? static_cast<int>(qMin<quint64>(
+                                  100, row.transferred * 100 / row.size))
+                            : (row.status == QStringLiteral("done") ? 100 : 0);
+        auto* progress_widget = new QWidget(this);
+        auto* progress_layout = new QHBoxLayout(progress_widget);
+        progress_layout->setContentsMargins(0, 0, 8, 0);
+        progress_layout->setSpacing(8);
+        auto* progress_bar = new QProgressBar(progress_widget);
+        progress_bar->setRange(0, 100);
+        progress_bar->setValue(pct);
+        progress_bar->setTextVisible(false);
+        progress_bar->setObjectName("taskProgressBar");
+        progress_layout->addWidget(progress_bar, 1);
+        auto* pct_label = new QLabel(QString::number(pct) + QLatin1Char('%'),
+                                     progress_widget);
+        pct_label->setObjectName("progressPctLabel");
+        pct_label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        progress_layout->addWidget(pct_label);
+        task_table_->setCellWidget(r, 1, progress_widget);
+
+        auto* size_item = new QTableWidgetItem(
+            row.size > 0 ? format_bytes(row.size) : QStringLiteral("-"));
+        size_item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        task_table_->setItem(r, 2, size_item);
+
+        auto* speed_item = new QTableWidgetItem(QStringLiteral("—"));
+        speed_item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        task_table_->setItem(r, 3, speed_item);
+
+        auto* status_item = new QTableWidgetItem(transfer_status_text(row));
+        status_item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        if (!row.reason.isEmpty()) {
+            status_item->setToolTip(row.reason);
+        }
+        task_table_->setItem(r, 4, status_item);
+
+        task_table_->setItem(r, 5, new QTableWidgetItem(QString()));  // 做种
+        auto* extra_item = new QTableWidgetItem(tr("设备间传输"));
+        extra_item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        extra_item->setToolTip(tr("对端设备 %1").arg(row.device_id));
+        task_table_->setItem(r, kColExtra, extra_item);
+        task_table_->setItem(r, kColNodes, new QTableWidgetItem(QString()));
+
+        // 操作列：留空（取消走右键菜单）
+        task_table_->setCellWidget(r, 6, new QWidget(this));
+
+        transfer_id_by_row_.insert(r, row.id);
+    }
+    update_empty_state();
 }
 
 bool DownloadPage::should_show(const falcon::daemon::rpc::TaskSnapshot& snapshot) const

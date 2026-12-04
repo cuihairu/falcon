@@ -1867,7 +1867,7 @@ TEST(JsonRpcServerConnectionTest, MethodsListedAndServiceUnavailableError) {
         const std::string name = m.get<std::string>();
         if (name.rfind("falcon.connection", 0) == 0) ++connection_methods;
     }
-    EXPECT_EQ(connection_methods, 2);
+    EXPECT_EQ(connection_methods, 3);  // status / probe / check（UI-D2D-001）
 }
 
 // ---- 设备传送（todo DDC-005b）：falcon.transfer* 三方法 ----------------
@@ -2232,7 +2232,7 @@ TEST(JsonRpcServerTransferTest, TransferRpcLoopbackSubmitStatusCancel) {
         EXPECT_EQ(err["error"]["code"], -32000);
     }
 
-    // listMethods：falcon.transfer* 恰三个
+    // listMethods：falcon.transfer* 恰四个（transferFrame = 临时帧泵面）
     json lm = call("system.listMethods", json::array());
     ASSERT_TRUE(lm.contains("result"));
     int transfer_methods = 0;
@@ -2240,8 +2240,555 @@ TEST(JsonRpcServerTransferTest, TransferRpcLoopbackSubmitStatusCancel) {
         const std::string name = m.get<std::string>();
         if (name.rfind("falcon.transfer", 0) == 0) ++transfer_methods;
     }
-    EXPECT_EQ(transfer_methods, 3);
+    EXPECT_EQ(transfer_methods, 4);
 
     std::filesystem::remove_all(tmp);
 }
 
+
+// ---- UI-D2D-001：RPC 帧泵传输面（falcon.transferFrame + 路由 + 探针） ----
+
+#include "rpc/rpc_transfer_transport.hpp"
+
+namespace {
+
+/// 测试文件临时根（一用例一 tag；pid 兜底防串扰）
+std::filesystem::path d2d_tmp_dir(const char* tag) {
+    return std::filesystem::temp_directory_path()
+           / ("falcon-d2d-" + std::string(tag) + "-"
+              + std::to_string(getpid()));
+}
+
+/// 帧泵缝类型（可读别名）
+using PostFrameFn = std::function<nlohmann::json(
+    const std::string& endpoint, const std::string& frame_hex,
+    const std::string& self_endpoint)>;
+
+/// 单个 transport 的最小 Deps（各用例按需覆盖字段）
+falcon::daemon::rpc::RpcTransferTransport::Deps base_deps(
+    const std::string& self, PostFrameFn post) {
+    falcon::daemon::rpc::RpcTransferTransport::Deps deps;
+    deps.self_endpoint = self;
+    deps.post_frame = std::move(post);
+    return deps;
+}
+
+} // namespace
+
+/// 路由登记（UI-D2D-001 核心机制）：submit observer 登记 transfer id →
+/// 对端台账 endpoint（出站寻址源）；accept_inbound 登记发送侧自报基址
+///（回帧寻址源）；无路由的出站帧丢弃；形状非法的入站帧拒收。
+TEST(RpcTransferTransportTest, RoutesSubmitInboundAndDropsUnrouted) {
+    std::vector<std::string> posted_to;
+    std::vector<std::string> posted_self;
+
+    falcon::daemon::rpc::RpcTransferTransport::Deps deps =
+        base_deps("a-base", [&](const std::string& endpoint,
+                                const std::string& frame_hex,
+                                const std::string& self) {
+            (void)frame_hex;
+            posted_to.push_back(endpoint);
+            posted_self.push_back(self);
+            return nlohmann::json{{"accepted", true}};
+        });
+    deps.resolve_endpoint = [](const std::string& device_id) {
+        return device_id == "dev-b" ? std::string("10.0.0.9:6800")
+                                    : std::string{};
+    };
+    std::vector<std::vector<uint8_t>> sunk;
+    deps.inbound_sink = [&](const std::vector<uint8_t>& f) {
+        sunk.push_back(f);
+    };
+    falcon::daemon::rpc::RpcTransferTransport rt(deps);
+
+    // submit observer：dev-b 有台账基址 → 路由登记；未知设备 → 空路由
+    rt.observe_submit("t1", "dev-b");
+    rt.observe_submit("t2", "dev-unknown");
+    EXPECT_TRUE(rt.has_route("t1"));
+    EXPECT_TRUE(rt.has_route("t2"));  // 登记了（空串），出站时按空丢弃
+    EXPECT_FALSE(rt.has_route("t9"));
+
+    // 出站：t1 有非空路由 → 帧泵收到对端基址 + 本端自报基址
+    std::vector<uint8_t> offer = falcon::daemon::rpc::make_transfer_frame(
+        0x01, json{{"id", "t1"}, {"name", "a.bin"}, {"size", 1},
+                   {"sha256", std::string(64, 'a')}, {"chunk", 65536}});
+    rt.transport().send(offer);
+    ASSERT_EQ(posted_to.size(), 1u);
+    EXPECT_EQ(posted_to[0], "10.0.0.9:6800");
+    EXPECT_EQ(posted_self[0], "a-base");
+
+    // 出站：t9 无路由 → 丢弃（看门狗按等帧超时收口，不猜地址）
+    std::vector<uint8_t> orphan = falcon::daemon::rpc::make_transfer_frame(
+        0x01, json{{"id", "t9"}, {"name", "x.bin"}, {"size", 1},
+                   {"sha256", std::string(64, 'b')}, {"chunk", 65536}});
+    rt.transport().send(orphan);
+    EXPECT_EQ(posted_to.size(), 1u);
+
+    // 入站：发送侧自报基址登记回帧路由 + 帧投入站汇
+    std::vector<uint8_t> accept = falcon::daemon::rpc::make_transfer_frame(
+        0x02, json{{"id", "t3"}});
+    EXPECT_TRUE(rt.accept_inbound("10.0.0.7:6800", accept));
+    ASSERT_EQ(sunk.size(), 1u);
+    EXPECT_EQ(sunk[0], accept);
+    ASSERT_TRUE(rt.has_route("t3"));
+    // 回帧走入站登记的路由
+    rt.transport().send(accept);
+    ASSERT_EQ(posted_to.size(), 2u);
+    EXPECT_EQ(posted_to[1], "10.0.0.7:6800");
+
+    // 入站形状非法（坏头）→ 拒收不投汇
+    EXPECT_FALSE(rt.accept_inbound("10.0.0.7:6800", {0x00, 0x01}));
+    EXPECT_EQ(sunk.size(), 1u);
+}
+
+/// 帧泵回环全链（协议面复用 DDC-005b 停等引擎）：两 TransferService +
+/// 两 RpcTransferTransport 互为对端（假泵直投对端 accept_inbound），
+/// 多 CHUNK 文件字节级往返。出站路由两条登记路径都真实参与：发送侧
+/// submit observer（台账基址）+ 接收侧入站自报基址（回帧寻址）。
+TEST(RpcTransferTransportTest, FramePumpLoopbackTransfersFile) {
+    const auto tmp = d2d_tmp_dir("pump");
+    std::filesystem::remove_all(tmp);
+    const auto recv_dir = tmp / "received";
+    const auto src = make_random_file(tmp / "src", "pump.bin", 700 * 1024);
+    const std::string expect_sha = file_sha256(src);
+
+    falcon::daemon::rpc::TransferService::Config scfg;
+    scfg.chunk_size = 64 * 1024;
+    falcon::daemon::rpc::TransferService::Config rcfg;
+    rcfg.chunk_size = 64 * 1024;
+    rcfg.save_dir = recv_dir.generic_string();
+    falcon::daemon::rpc::TransferService sender(scfg);
+    falcon::daemon::rpc::TransferService receiver(rcfg);
+
+    // 互相直投的对端指针（两 transport 循环引用；submit 前已就位）
+    falcon::daemon::rpc::RpcTransferTransport* peer_a = nullptr;
+    falcon::daemon::rpc::RpcTransferTransport* peer_b = nullptr;
+    // A（发送侧）：出站路由来自 submit observer；假泵把 hex 帧投到 B
+    // 入站（自报 a-base，B 据此登记回帧路由）。B 的回帧全部走 A 站
+    // 入站登记的路由，本侧出站只会在 submit 时打台账学到的对端基址
+    falcon::daemon::rpc::RpcTransferTransport::Deps da = base_deps(
+        "a-base", [&peer_b](const std::string& endpoint,
+                            const std::string& frame_hex,
+                            const std::string& self) {
+            EXPECT_EQ(endpoint, "b-base");
+            EXPECT_EQ(self, "a-base");
+            EXPECT_NE(peer_b, nullptr);
+            if (peer_b) {
+                EXPECT_TRUE(peer_b->accept_inbound(
+                    self, hex_to_frame_bytes(frame_hex)));
+            }
+            return nlohmann::json{{"accepted", true}};
+        });
+    // 台账基址与对端自报基址是同一地址（生产同形）：两路路由登记
+    // 同源，OFFER 出站打 b-base、回帧后路由仍为 b-base
+    da.resolve_endpoint = [](const std::string& id) {
+        return id == "dev-b" ? std::string("b-base") : std::string{};
+    };
+    da.inbound_sink = [&sender](const std::vector<uint8_t>& f) {
+        // A 入站 = B 的回帧（ACCEPT/ACK/RESULT）→ 发送侧服务
+        sender.enqueue_inbound(f);
+    };
+    falcon::daemon::rpc::RpcTransferTransport ra(std::move(da));
+    // B（接收侧）：台账不可知（接收侧回帧路由 = 入站自报基址）；假泵
+    // 把回帧投到 A 入站（自报 b-base）
+    falcon::daemon::rpc::RpcTransferTransport::Deps db = base_deps(
+        "b-base", [&peer_a](const std::string& endpoint,
+                            const std::string& frame_hex,
+                            const std::string& self) {
+            EXPECT_EQ(endpoint, "a-base");
+            EXPECT_EQ(self, "b-base");
+            EXPECT_NE(peer_a, nullptr);
+            if (peer_a) {
+                EXPECT_TRUE(peer_a->accept_inbound(
+                    self, hex_to_frame_bytes(frame_hex)));
+            }
+            return nlohmann::json{{"accepted", true}};
+        });
+    db.inbound_sink = [&receiver](const std::vector<uint8_t>& f) {
+        // B 入站 = A 的出站帧（OFFER/CHUNK/DONE）→ 接收侧服务
+        receiver.enqueue_inbound(f);
+    };
+    falcon::daemon::rpc::RpcTransferTransport rb(std::move(db));
+    peer_a = &ra;
+    peer_b = &rb;
+
+    sender.bind_transport(&ra.transport());
+    sender.set_submit_observer([&ra](const std::string& id,
+                                     const std::string& device) {
+        ra.observe_submit(id, device);
+    });
+    receiver.bind_transport(&rb.transport());
+
+    json submitted = sender.submit_transfer(
+        json::array({"dev-b", src.generic_string()}));
+    ASSERT_TRUE(submitted.contains("id")) << submitted.dump();
+    std::string status;
+    ASSERT_TRUE(wait_transfer_terminal(sender, submitted["id"], status));
+    EXPECT_EQ(status, "done");
+
+    const auto dest = recv_dir / "pump.bin";
+    ASSERT_TRUE(std::filesystem::exists(dest));
+    EXPECT_EQ(file_sha256(dest), expect_sha);
+    falcon::daemon::rpc::TransferRecord recv_row;
+    ASSERT_TRUE(receiver.record_snapshot(submitted["id"], recv_row));
+    EXPECT_EQ(recv_row.direction, "receive");
+    EXPECT_EQ(recv_row.status, "done");
+
+    std::filesystem::remove_all(tmp);
+}
+
+/// falcon.transferFrame 分派面：未注入帧泵 -32603；坏 hex（奇数长/非
+/// hex 位/空帧/坏头）-32602；合法帧 accepted + 投入站汇 + 自报基址
+/// 登记；secret 配置时走既有 token 闸（-32001）——pairExchange 的豁免
+/// 不覆盖本方法（临时传输面的鉴权边界，header 注记）。
+TEST(JsonRpcServerTransferTest, TransferFrameDispatchAndTokenGate) {
+    falcon::DownloadEngine engine;
+    falcon::daemon::rpc::JsonRpcServerConfig cfg;
+    cfg.listen_port = 0;
+    cfg.secret = "t";
+    falcon::daemon::rpc::JsonRpcServer server(&engine, cfg);
+    ASSERT_TRUE(server.start());
+
+    auto call = [&](const char* method, json params) {
+        params.insert(params.begin(), json("token:t"));
+        return jsonrpc_call("127.0.0.1", server.port(),
+                            {{"jsonrpc", "2.0"}, {"id", 1},
+                             {"method", method}, {"params", params}});
+    };
+
+    // 未注入帧泵：-32603（与 browse/pair/connection 族同语义）
+    json resp = call("falcon.transferFrame", json::array({"00"}));
+    ASSERT_TRUE(resp.contains("error")) << resp.dump();
+    EXPECT_EQ(resp["error"]["code"], -32603);
+
+    std::vector<std::vector<uint8_t>> sunk;
+    falcon::daemon::rpc::RpcTransferTransport::Deps deps = base_deps(
+        "self-base", [](const std::string&, const std::string&,
+                        const std::string&) {
+            return nlohmann::json{{"accepted", true}};
+        });
+    deps.inbound_sink = [&](const std::vector<uint8_t>& f) {
+        sunk.push_back(f);
+    };
+    falcon::daemon::rpc::RpcTransferTransport rt(std::move(deps));
+    server.set_transfer_transport(&rt);
+
+    // 坏 hex：奇数长度 / 非 hex 位 / 空帧 / 缺参
+    resp = call("falcon.transferFrame", json::array({"abc"}));
+    ASSERT_TRUE(resp.contains("error"));
+    EXPECT_EQ(resp["error"]["code"], -32602);
+    resp = call("falcon.transferFrame", json::array({"zz"}));
+    ASSERT_TRUE(resp.contains("error"));
+    EXPECT_EQ(resp["error"]["code"], -32602);
+    resp = call("falcon.transferFrame", json::array({""}));
+    ASSERT_TRUE(resp.contains("error"));
+    EXPECT_EQ(resp["error"]["code"], -32602);
+    resp = call("falcon.transferFrame", json::array());
+    ASSERT_TRUE(resp.contains("error"));
+    EXPECT_EQ(resp["error"]["code"], -32602);
+
+    // 合法帧（类型字节任意——形状门在分派层，协议语义在引擎）：
+    // accepted true + 投入站汇 + 自报基址登记为回帧路由
+    std::vector<uint8_t> frame = falcon::daemon::rpc::make_transfer_frame(
+        0x02, json{{"id", "t-frame"}});
+    const std::string hex = frames_to_hex(frame);
+    resp = call("falcon.transferFrame",
+                json::array({hex, "10.0.0.5:6800"}));
+    ASSERT_TRUE(resp.contains("result")) << resp.dump();
+    EXPECT_EQ(resp["result"]["accepted"], true);
+    ASSERT_EQ(sunk.size(), 1u);
+    EXPECT_EQ(sunk[0], frame);
+    EXPECT_TRUE(rt.has_route("t-frame"));
+
+    // 形状非法的载荷（头部长度超出实际）→ -32602
+    resp = call("falcon.transferFrame", json::array({"0001020304"}));
+    ASSERT_TRUE(resp.contains("error"));
+    EXPECT_EQ(resp["error"]["code"], -32602);
+    EXPECT_EQ(sunk.size(), 1u);
+
+    // token 闸：无 token 直打 → -32001
+    json gated = jsonrpc_call("127.0.0.1", server.port(),
+                              {{"jsonrpc", "2.0"}, {"id", 2},
+                               {"method", "falcon.transferFrame"},
+                               {"params", json::array({hex})}});
+    ASSERT_TRUE(gated.contains("error"));
+    EXPECT_EQ(gated["error"]["code"], -32001);
+    EXPECT_EQ(sunk.size(), 1u);
+}
+
+/// falcon.connectionCheck（UI-D2D-001 在线探针）：台账 endpoint 缺失 →
+/// offline + 重配对文案（非错误，UI 置灰数据源）；探活成功 →
+/// online/direct "rpc probe ok"；失败 → offline "rpc probe failed"；
+/// 未配探针 + 有 endpoint → -32000；未知设备 -32000 / 缺参 -32602；
+/// connectionStatus 行携带 endpoint 字段（置灰判定的另一数据源）。
+TEST(JsonRpcServerConnectionTest, ConnectionCheckRpcProbeSeam) {
+    falcon::daemon::rpc::PairingService pairing(
+        pairing_store_path("check-probe").generic_string());
+    json started = pairing.start_pairing(json::array());
+    ASSERT_TRUE(started.contains("code"));
+    // NAS 本地流入册：无 endpoint（本地确认/旧台账路径）
+    json confirmed = pairing.confirm_pairing(
+        json::array({started["code"], "书房笔记本", "dev3"}));
+    ASSERT_TRUE(confirmed.contains("paired"));
+
+    falcon::daemon::rpc::DeviceConnectionService service;
+    service.set_pairing_service(&pairing);
+
+    // endpoint 缺失：offline + 原因文案（不是错误）
+    json checked = service.check_device(json::array({"dev3"}));
+    EXPECT_EQ(checked["state"], "offline");
+    EXPECT_EQ(checked["endpoint"], "");
+    EXPECT_EQ(checked["detail"], "no endpoint known; re-pair with endpoint");
+    json status = service.connection_status(json::array());
+    EXPECT_EQ(status["summary"]["offline"], 1);
+    ASSERT_EQ(status["devices"].size(), 1u);
+    EXPECT_EQ(status["devices"][0]["endpoint"], "");
+
+    // 未知设备 → -32000；缺参 → -32602
+    json unknown = service.check_device(json::array({"no-such"}));
+    ASSERT_TRUE(unknown.contains("error"));
+    EXPECT_EQ(unknown["error"]["code"], -32000);
+    json bad = service.check_device(json::array());
+    ASSERT_TRUE(bad.contains("error"));
+    EXPECT_EQ(bad["error"]["code"], -32602);
+
+    // pair_enter 回环入册一台带 endpoint 的设备（fake 泵；应答侧经
+    // params[1] 学到发起侧自报基址）
+    falcon::daemon::rpc::PairingService peer(
+        pairing_store_path("check-probe-peer").generic_string(), 120);
+    json started2 = peer.start_pairing(json::array());
+    ASSERT_TRUE(started2.contains("code"));
+    falcon::daemon::rpc::PairingService initiator(
+        pairing_store_path("check-probe-init").generic_string(), 120);
+    initiator.set_pair_pump([&peer](const std::string&,
+                                    const std::string& frame_hex) {
+        return peer.pair_exchange(json::array({frame_hex, "10.0.0.2:6800"}));
+    });
+    json entered = initiator.pair_enter(
+        json::array({pairing_code_body(started2["code"].get<std::string>()),
+                     "10.0.0.9:6800"}));
+    ASSERT_TRUE(entered.contains("state")) << entered.dump();
+    ASSERT_EQ(initiator.devices().size(), 1u);
+    ASSERT_EQ(peer.devices().size(), 1u);
+    // 发起侧学到拨号基址；应答侧学到自报基址；pairStatus 同源暴露
+    EXPECT_EQ(initiator.devices()[0].endpoint, "10.0.0.9:6800");
+    EXPECT_EQ(peer.devices()[0].endpoint, "10.0.0.2:6800");
+    json ps = peer.pair_status(json::array());
+    ASSERT_EQ(ps["devices"].size(), 1u);
+    EXPECT_EQ(ps["devices"][0]["endpoint"], "10.0.0.2:6800");
+
+    // 台账 JSON 往返：endpoint 落盘、重实例恢复
+    const auto init_store =
+        pairing_store_path("check-probe-init").generic_string();
+    {
+        falcon::daemon::rpc::PairingService reloaded(init_store, 120);
+        ASSERT_EQ(reloaded.devices().size(), 1u);
+        EXPECT_EQ(reloaded.devices()[0].endpoint, "10.0.0.9:6800");
+    }
+
+    // 探针缝：注入 fake probe 逐态翻转（服务需挂在 initiator 台账上）
+    falcon::daemon::rpc::DeviceConnectionService probed;
+    probed.set_pairing_service(&initiator);
+    const std::string dev_id = initiator.devices()[0].id;
+
+    // 未配探针 + 有 endpoint → -32000（诚实面，不静默 offline）
+    json noprobe = probed.check_device(json::array({dev_id}));
+    ASSERT_TRUE(noprobe.contains("error")) << noprobe.dump();
+    EXPECT_EQ(noprobe["error"]["code"], -32000);
+    EXPECT_NE(noprobe["error"]["message"].get<std::string>().find("probe"),
+              std::string::npos);
+
+    std::atomic<bool> last_probe_ok{false};
+    probed.set_rpc_probe([&last_probe_ok](const std::string& endpoint) {
+        EXPECT_EQ(endpoint, "10.0.0.9:6800");
+        return last_probe_ok.load();
+    });
+    // 失败 → offline + rpc probe failed
+    json down = probed.check_device(json::array({dev_id}));
+    EXPECT_EQ(down["state"], "offline");
+    EXPECT_EQ(down["detail"], "rpc probe failed");
+    // 成功 → online/direct + rpc probe ok，汇总对应
+    last_probe_ok = true;
+    json up = probed.check_device(json::array({dev_id}));
+    EXPECT_EQ(up["state"], "online");
+    EXPECT_EQ(up["path"], "direct");
+    EXPECT_EQ(up["detail"], "rpc probe ok");
+    json s2 = probed.connection_status(json::array());
+    EXPECT_EQ(s2["summary"]["online"], 1);
+    EXPECT_EQ(s2["summary"]["direct"], 1);
+}
+
+/// UI-D2D-001 全链路（两台真 daemon 回环 HTTP）：真配对（pair 泵随帧
+/// 自报基址 → 双向台账互学 endpoint）→ A 经 RPC 提交已下载文件 → 帧泵
+/// 传输（OFFER/CHUNK/ACK/DONE/RESULT 走 falcon.transferFrame）→ B 落盘
+/// → SHA-256 与源文件一致；离线/无路由路径由单元测试覆盖。
+TEST(JsonRpcServerTransferTest, TransferOverRpcFramesHttpEndToEnd) {
+    const auto tmp = d2d_tmp_dir("e2e");
+    std::filesystem::remove_all(tmp);
+    const auto recv_dir = tmp / "received";
+    const auto src = make_random_file(tmp / "src", "e2e 报告.bin", 300 * 1024);
+    const std::string expect_sha = file_sha256(src);
+
+    falcon::DownloadEngine ea, eb;
+    falcon::daemon::rpc::JsonRpcServerConfig cga;
+    cga.listen_port = 0;  // 未配 secret：临时传输面的默认姿势（header 注记）
+    falcon::daemon::rpc::JsonRpcServerConfig cgb;
+    cgb.listen_port = 0;
+    falcon::daemon::rpc::JsonRpcServer sa(&ea, cga);
+    falcon::daemon::rpc::JsonRpcServer sb(&eb, cgb);
+
+    falcon::daemon::rpc::PairingService pa(
+        pairing_store_path("e2e-t-init").generic_string(), 120);
+    falcon::daemon::rpc::PairingService pb(
+        pairing_store_path("e2e-t-peer").generic_string(), 120);
+
+    falcon::daemon::rpc::TransferService::Config scfg;
+    scfg.chunk_size = 64 * 1024;
+    falcon::daemon::rpc::TransferService::Config rcfg;
+    rcfg.chunk_size = 64 * 1024;
+    rcfg.save_dir = recv_dir.generic_string();
+    falcon::daemon::rpc::TransferService xa(scfg);
+    falcon::daemon::rpc::TransferService xb(rcfg);
+
+    // 生产同形装配（main.cpp 接线同构）：resolve 扫台账、入站投汇、
+    // 出站 JsonRpcClient POST falcon.transferFrame（无 secret、随帧
+    // 自报本端基址）
+    auto make_deps = [&](const std::string& self_base,
+                         falcon::daemon::rpc::PairingService* ledger,
+                         falcon::daemon::rpc::TransferService* sink) {
+        falcon::daemon::rpc::RpcTransferTransport::Deps deps;
+        deps.self_endpoint = self_base;
+        deps.resolve_endpoint = [ledger](const std::string& device_id)
+            -> std::string {
+            for (const auto& d : ledger->devices()) {
+                if (d.id == device_id) return d.endpoint;
+            }
+            return {};
+        };
+        deps.inbound_sink = [sink](const std::vector<uint8_t>& f) {
+            sink->enqueue_inbound(f);
+        };
+        deps.post_frame =
+            [self_base](const std::string& endpoint,
+                        const std::string& frame_hex,
+                        const std::string&) -> nlohmann::json {
+            std::string base = endpoint;
+            if (base.rfind("http://", 0) != 0) base = "http://" + base;
+            while (!base.empty() && base.back() == '/') base.pop_back();
+            const std::string url =
+                base.size() >= 8
+                        && base.compare(base.size() - 8, 8, "/jsonrpc") == 0
+                    ? base
+                    : base + "/jsonrpc";
+            falcon::daemon::rpc::JsonRpcClientConfig cfg;
+            cfg.url = url;
+            cfg.secret.clear();
+            cfg.timeout_seconds = 10;
+            falcon::daemon::rpc::JsonRpcClient client(cfg);
+            falcon::daemon::rpc::JsonRpcError err;
+            auto r = client.call("falcon.transferFrame",
+                                 json::array({frame_hex, self_base}), &err);
+            if (!r) {
+                return json{{"error",
+                             json{{"code", err.code},
+                                  {"message", err.message}}}};
+            }
+            return *r;
+        };
+        return deps;
+    };
+
+    ASSERT_TRUE(sa.start());
+    ASSERT_TRUE(sb.start());
+    const std::string a_base = "127.0.0.1:" + std::to_string(sa.port());
+    const std::string b_base = "127.0.0.1:" + std::to_string(sb.port());
+
+    falcon::daemon::rpc::RpcTransferTransport ra(make_deps(a_base, &pa, &xa));
+    falcon::daemon::rpc::RpcTransferTransport rb(make_deps(b_base, &pb, &xb));
+    xa.bind_transport(&ra.transport());
+    xa.set_submit_observer([&ra](const std::string& id,
+                                 const std::string& device) {
+        ra.observe_submit(id, device);
+    });
+    xb.bind_transport(&rb.transport());
+
+    sa.set_pairing_service(&pa);
+    sb.set_pairing_service(&pb);
+    sa.set_transfer_service(&xa);
+    sb.set_transfer_service(&xb);
+    sa.set_transfer_transport(&ra);
+    sb.set_transfer_transport(&rb);
+
+    // 真配对（发起泵随帧自报 a_base → 应答侧台账学到发起侧基址）
+    json started = jsonrpc_call(
+        "127.0.0.1", sb.port(),
+        {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "falcon.pairStart"},
+         {"params", json::array()}});
+    ASSERT_TRUE(started.contains("result")) << started.dump();
+    const std::string code = started["result"]["code"];
+
+    pa.set_pair_pump([&a_base](const std::string& base_url,
+                               const std::string& frame_hex) {
+        falcon::daemon::rpc::JsonRpcClientConfig cfg;
+        cfg.url = "http://" + base_url + "/jsonrpc";
+        cfg.timeout_seconds = 10;
+        falcon::daemon::rpc::JsonRpcClient client(cfg);
+        falcon::daemon::rpc::JsonRpcError err;
+        // 随帧自报本端基址（main.cpp 生产泵同形）
+        auto r = client.call("falcon.pairExchange",
+                             json::array({frame_hex, a_base}), &err);
+        if (!r) {
+            return json{{"error",
+                         json{{"code", err.code},
+                              {"message", err.message}}}};
+        }
+        return *r;
+    });
+    json entered = pa.pair_enter(json::array({pairing_code_body(code), b_base}));
+    ASSERT_TRUE(entered.contains("state")) << entered.dump();
+    ASSERT_EQ(pa.devices().size(), 1u);
+    EXPECT_EQ(pa.devices()[0].endpoint, b_base);
+    ASSERT_EQ(pb.devices().size(), 1u);
+    EXPECT_EQ(pb.devices()[0].endpoint, a_base);
+    const std::string dev_b = entered["device"]["id"];
+
+    // A 经 RPC 提交（台账 device id + 本地路径）
+    json submitted = jsonrpc_call(
+        "127.0.0.1", sa.port(),
+        {{"jsonrpc", "2.0"}, {"id", 2}, {"method", "falcon.transferSubmit"},
+         {"params", json::array({dev_b, src.generic_string()})}});
+    ASSERT_TRUE(submitted.contains("result")) << submitted.dump();
+    const std::string tid = submitted["result"]["id"];
+    EXPECT_EQ(submitted["result"]["direction"], "send");
+
+    // 轮询 A 状态面到终态；接收侧同 id done + SHA-256 一致
+    std::string final_status;
+    for (int i = 0; i < 500; ++i) {
+        falcon::daemon::rpc::TransferRecord r;
+        if (xa.record_snapshot(tid, r) && r.status != "queued" &&
+            r.status != "sending") {
+            final_status = r.status;
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    EXPECT_EQ(final_status, "done");
+
+    const auto dest = recv_dir / "e2e 报告.bin";
+    ASSERT_TRUE(std::filesystem::exists(dest));
+    EXPECT_EQ(file_sha256(dest), expect_sha);
+    falcon::daemon::rpc::TransferRecord recv_row;
+    ASSERT_TRUE(xb.record_snapshot(tid, recv_row));
+    EXPECT_EQ(recv_row.direction, "receive");
+    EXPECT_EQ(recv_row.status, "done");
+    EXPECT_EQ(recv_row.transferred, recv_row.size);
+
+    int entries = 0;
+    for (const auto& e : std::filesystem::directory_iterator(recv_dir)) {
+        (void)e;
+        ++entries;
+    }
+    EXPECT_EQ(entries, 1);  // 只有成品，无 .part
+
+    std::filesystem::remove_all(tmp);
+}
