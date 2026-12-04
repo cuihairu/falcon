@@ -26,7 +26,11 @@
 #else
 #include <arpa/inet.h>
 #include <netinet/in.h>
+// musl 不经 sys/socket.h 传递暴露 select 族（glibc 会）：OpenWrt ipk
+// 构建在此缺头报 fd_set/FD_ZERO/'::select' 未声明
+#include <sys/select.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 #endif
 

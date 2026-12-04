@@ -26,6 +26,15 @@ namespace falcon::swarm {
 
 namespace {
 
+// recv/send 返回宽度随平台：POSIX 为 ssize_t，WinSock 为 int（MSVC 无
+// ssize_t——swarm_relay_endpoint.cpp 同款别名）
+using recv_send_size_t =
+#ifdef _WIN32
+    int;
+#else
+    ssize_t;
+#endif
+
 constexpr char kProbeByte = 'P';  // 探活数据报（对端回声原样返回）
 
 // 直连数据报线形态：u64be counter || ct||tag（计数随帧携带——UDP 间隙
@@ -307,7 +316,7 @@ void SwarmDeviceChannel::run_loop() {
 
         sockaddr_in from{};
         socklen_t from_len = sizeof(from);
-        const ssize_t n = ::recvfrom(
+        const recv_send_size_t n = ::recvfrom(
             udp_fd_, datagram.data(), datagram.size(), 0,
             reinterpret_cast<sockaddr*>(&from), &from_len);
         if (n <= 0) break;  // stop() shutdown 落此
@@ -408,11 +417,11 @@ bool SwarmDeviceChannel::send_direct_locked(const std::string& plaintext) {
     if (::inet_pton(AF_INET, direct_host_.c_str(), &peer.sin_addr) != 1) {
         return false;
     }
-    const ssize_t n = ::sendto(
+    const recv_send_size_t n = ::sendto(
         udp_fd_, wire.data(), static_cast<std::size_t>(wire.size()), 0,
         reinterpret_cast<const sockaddr*>(&peer),
         static_cast<socklen_t>(sizeof(peer)));
-    return n == static_cast<ssize_t>(wire.size());
+    return n == static_cast<recv_send_size_t>(wire.size());
 }
 
 void SwarmDeviceChannel::handle_probe_reply() {
