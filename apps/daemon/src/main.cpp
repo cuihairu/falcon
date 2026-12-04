@@ -8,6 +8,7 @@
 #include "rpc/browse_service.hpp"
 #include "rpc/pairing_service.hpp"
 #include "rpc/device_connection_service.hpp"
+#include "rpc/transfer_service.hpp"
 #include "daemon/daemon.hpp"
 #include "daemon/config.hpp"
 #include "daemon/swarm_announcer.hpp"
@@ -547,6 +548,12 @@ int main(int argc, char* argv[]) {
         // UDP 回声探活 + 渠道观察缝
         falcon::daemon::rpc::DeviceConnectionService device_connection_service;
         device_connection_service.set_pairing_service(&pairing_service);
+        // 设备传送（todo DDC-005b）：台账单一事实源；传输缝待 DDC 设备
+        // 通道落地后接线（未绑定前 submit 如实报 transport not bound）
+        falcon::daemon::rpc::TransferService transfer_service(
+            falcon::daemon::rpc::TransferService::Config{
+                {}, {}, 30,
+                falcon::daemon::get_default_config_dir() + "/received"});
         if (enable_rpc) {
 #ifdef FALCON_HAS_SQLITE3
             rpc_server = std::make_unique<falcon::daemon::rpc::JsonRpcServer>(&engine, rpc_config, task_storage.get());
@@ -561,6 +568,8 @@ int main(int argc, char* argv[]) {
             rpc_server->set_pairing_service(&pairing_service);
             // falcon.connectionStatus / connectionProbe（DDC-005a）
             rpc_server->set_device_connection_service(&device_connection_service);
+            // falcon.transferSubmit / transferStatus / transferCancel（DDC-005b）
+            rpc_server->set_transfer_service(&transfer_service);
             // aria2.forceShutdown/shutdown → 走正常停机流程（排水 + 落库）
             rpc_server->set_shutdown_handler([&daemon_manager]() { daemon_manager.request_stop(); });
 #ifdef FALCON_HAS_SWARM

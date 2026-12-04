@@ -32,6 +32,7 @@ class McpServer;
 class BrowseService;
 class PairingService;
 class DeviceConnectionService;
+class TransferService;
 
 struct JsonRpcServerConfig {
     uint16_t listen_port = 6800;
@@ -95,6 +96,11 @@ public:
     /// 报 -32603；生命周期由调用方管理（main 持有）。
     void set_device_connection_service(DeviceConnectionService* service);
 
+    /// 注入设备传送服务（todo DDC-005b）：提交/查询/取消的
+    /// falcon.transferSubmit / transferStatus / transferCancel（台账单一
+    /// 事实源）。未注入时三方法报 -32603；生命周期由调用方管理。
+    void set_transfer_service(TransferService* service);
+
     /// 向所有 WebSocket 订阅者与 MCP SSE 订阅者广播一条 JSON-RPC 通知。
     /// params_json 必须是已序列化的 JSON 数组文本（如 `[{"gid":"..."}]`）；
     /// WS 走 TEXT 帧，SSE 走 `data: <信封>\n\n` 行（同一信封两种帧装）。
@@ -156,6 +162,7 @@ private:
     BrowseService* browse_service_ = nullptr;
     PairingService* pairing_service_ = nullptr;
     DeviceConnectionService* device_connection_service_ = nullptr;
+    TransferService* transfer_service_ = nullptr;
     std::string session_id_;
 
     std::atomic<bool> stop_requested_{false};

@@ -3,6 +3,7 @@
 #include "browse_service.hpp"  // falcon.listDir 族（NAS-011）
 #include "pairing_service.hpp" // falcon.pair* 族（NAS-012）
 #include "device_connection_service.hpp"  // falcon.connection* 族（DDC-005a）
+#include "transfer_service.hpp"  // falcon.transfer* 族（DDC-005b）
 
 #include <falcon/logger.hpp>
 #include <falcon/protocols/fs_rename.hpp>
@@ -82,6 +83,9 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
             "falcon.pairExchange",
             "falcon.connectionStatus",
             "falcon.connectionProbe",
+            "falcon.transferSubmit",
+            "falcon.transferStatus",
+            "falcon.transferCancel",
             "system.listMethods",
             "system.multicall",
         });
@@ -655,6 +659,24 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
             return device_connection_service_->connection_status(params);
         }
         return device_connection_service_->probe_device(params);
+    }
+
+    if (method == "falcon.transferSubmit" || method == "falcon.transferStatus"
+        || method == "falcon.transferCancel") {
+        // 设备传送（todo DDC-005b）：台账与进行态的同一数据源。服务由
+        // main 注入——未注入（旧构建）时报 -32603，与 connection 族同语义
+        if (!transfer_service_) {
+            return json{{"error", json{{"code", -32603},
+                                       {"message",
+                                        "Transfer service unavailable"}}}};
+        }
+        if (method == "falcon.transferSubmit") {
+            return transfer_service_->submit_transfer(params);
+        }
+        if (method == "falcon.transferStatus") {
+            return transfer_service_->transfer_status(params);
+        }
+        return transfer_service_->cancel_transfer(params);
     }
 
     if (method == "aria2.changeGlobalOption") {
