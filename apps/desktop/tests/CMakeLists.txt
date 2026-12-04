@@ -402,6 +402,10 @@ target_include_directories(falcon_desktop_transfer_tests
         ${CMAKE_CURRENT_SOURCE_DIR}/../src
 )
 
+gtest_discover_tests(falcon_desktop_transfer_tests
+    DISCOVERY_TIMEOUT 30
+)
+
 # ClipboardSyncService 测试（UI-SYNC-001，docs/design/device-transfer.md 4e）：
 # 各端独立内存剪贴板 + 内存双工管道，开关走真实 LocalStore（XDG_CONFIG_HOME
 # 隔离进临时目录）——文本过线 / 开关即停（出向+入向双门）/ 回环抑制 / 上限门
