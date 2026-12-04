@@ -30,6 +30,7 @@ using falcon::DownloadOptions;
 using falcon::DownloadTask;
 using falcon::InvalidURLException;
 using falcon::ProtocolRegistry;
+using falcon::UnsupportedProtocolException;
 using falcon::protocols::ThunderHandler;
 
 namespace {
@@ -147,15 +148,92 @@ TEST_F(ThunderPluginTest, GetFileInfoRejectsMalformedUrls) {
     expect_invalid_url([&] {
         return handler_.get_file_info(kThunderNulPayload, DownloadOptions{});
     });
-    // thunderxl 解码结果非 http/https/ftp/magnet 直链
-    expect_invalid_url([&] {
-        return handler_.get_file_info("thunderxl://QUFB", DownloadOptions{});
-    });
     // 非 thunder 前缀整体拒绝
     expect_invalid_url([&] {
         return handler_.get_file_info("http://example.com/file.zip",
                                        DownloadOptions{});
     });
+}
+
+// LINK-002：thunderxl:// 两种载荷语义——内嵌 http/https/ftp/magnet 直链
+// 样例交给对应处理器跑完；复杂私有载荷回明确的「未支持」原因（不被
+// 吞成 Invalid URL）
+TEST_F(ThunderPluginTest, XLComplexPayloadReportsExplicitUnsupported) {
+    // 路由：thunderxl 截给 thunder 处理器
+    ProtocolRegistry registry;
+    registry.register_handler(std::make_unique<ThunderHandler>());
+    auto* routed = registry.get_handler_for_url("thunderxl://QUFB");
+    ASSERT_NE(routed, nullptr);
+    EXPECT_EQ(routed->protocol_name(), "thunder");
+
+    // 复杂载荷（base64 解出非直链）：get_file_info 保型上抛
+    std::string reason;
+    try {
+        handler_.get_file_info("thunderxl://QUFB", DownloadOptions{});
+        FAIL() << "expected UnsupportedProtocolException";
+    } catch (const UnsupportedProtocolException& e) {
+        reason = e.what();
+    }
+    EXPECT_NE(reason.find("not fully supported"), std::string::npos)
+        << "unsupported reason must stay in the exception: " << reason;
+
+    // download 路径：同样保型，且原因文本进任务错误
+    auto task = make_task(1, "thunderxl://QUFB");
+    try {
+        handler_.download(task, nullptr);
+        FAIL() << "expected UnsupportedProtocolException";
+    } catch (const UnsupportedProtocolException& e) {
+        EXPECT_EQ(task->error_message(), std::string(e.what()));
+    }
+}
+
+TEST_F(ThunderPluginTest, XLDirectLinkDownloadsThroughSharedEntry) {
+    using falcon::testscripts::FakeResponse;
+    using falcon::testscripts::ScriptedHttpServer;
+    using falcon::testscripts::TempDir;
+
+    ScriptedHttpServer server;
+    server.start();
+
+    {
+        ProtocolRegistry probe;
+        falcon::register_builtin_protocol_handlers(probe);
+        if (probe.get_handler_for_url(server.url("/wrapped.bin")) == nullptr) {
+            server.stop();
+            GTEST_SKIP() << "HTTP plugin not compiled in; cannot exercise "
+                            "wrapped-link delegation";
+        }
+    }
+
+    const std::string body = "falcon thunderxl payload\n";
+    server.set_response("/wrapped.bin",
+                        FakeResponse{200, "OK", {}, body, false, {}, false,
+                                     false, false, 0, {}});
+
+    // thunderxl 内嵌直链（无 AA..ZZ 包装）：base64(inner)
+    const std::string inner = server.url("/wrapped.bin");
+    const std::string wrapped = "thunderxl://" + base64_encode(inner);
+
+    TempDir dir;
+    DownloadOptions options;
+    options.output_directory = dir.string();
+    options.output_filename = "wrapped.bin";
+    options.max_connections = 1;
+    options.resume_enabled = false;
+
+    falcon::DownloadEngine engine;
+    auto task = engine.add_task(wrapped, options);
+    ASSERT_NE(task, nullptr);
+    ASSERT_TRUE(engine.start_task(task->id()));
+
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds(60)));
+    ASSERT_EQ(task->status(), falcon::TaskStatus::Completed);
+
+    const std::string out_path = (dir.path() / "wrapped.bin").string();
+    EXPECT_EQ(read_file(out_path), body);
+    EXPECT_GE(server.count_requests("/wrapped.bin"), 1u);
+
+    server.stop();
 }
 
 TEST_F(ThunderPluginTest, PauseAndCancelUnknownTaskAreSafeNoOps) {

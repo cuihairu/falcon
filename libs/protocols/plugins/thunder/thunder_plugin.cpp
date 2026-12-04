@@ -120,6 +120,10 @@ FileInfo ThunderHandler::get_file_info(const std::string& url,
         std::string originalUrl = parseThunderUrl(url);
         info.filename = "download";  // 无法从迅雷链接直接获取文件名
         info.total_size = 0;  // 需要实际请求才能获取大小
+    } catch (const UnsupportedProtocolException&) {
+        // XL 复杂私有载荷：保型上抛，未支持原因不被吞成 Invalid URL
+        // （todo LINK-002 验收「复杂私有载荷返回明确的未支持原因」）
+        throw;
     } catch (const std::exception& e) {
         FALCON_LOG_ERROR("Failed to parse thunder URL: {}", e.what());
         throw InvalidURLException("Invalid thunder URL: " + url);
@@ -311,6 +315,10 @@ std::string ThunderHandler::decodeThunderXL(const std::string& encoded) {
         // 如果不是直接链接，可能是需要进一步解析的格式
         throw UnsupportedProtocolException("Thunder XL complex format not fully supported");
 
+    } catch (const UnsupportedProtocolException&) {
+        // 保型上抛：复杂的 XL 私有载荷是「明确未支持」，不是解码失败
+        // （todo LINK-002）
+        throw;
     } catch (const std::exception& e) {
         throw InvalidURLException("Failed to decode thunder XL URL: " + std::string(e.what()));
     }
