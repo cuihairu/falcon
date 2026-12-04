@@ -78,6 +78,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
             "falcon.pairConfirm",
             "falcon.pairCancel",
             "falcon.pairRemoveDevice",
+            "falcon.pairExchange",
             "system.listMethods",
             "system.multicall",
         });
@@ -622,7 +623,8 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
 
     if (method == "falcon.pairStart" || method == "falcon.pairStatus"
         || method == "falcon.pairConfirm" || method == "falcon.pairCancel"
-        || method == "falcon.pairRemoveDevice") {
+        || method == "falcon.pairRemoveDevice"
+        || method == "falcon.pairExchange") {
         // Web 端设备配对（todo NAS-012）：服务由 main 注入——未注入
         //（旧构建）时报 -32603，与 browse 族同语义
         if (!pairing_service_) {
@@ -634,6 +636,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         if (method == "falcon.pairStatus") return pairing_service_->pair_status(params);
         if (method == "falcon.pairConfirm") return pairing_service_->confirm_pairing(params);
         if (method == "falcon.pairCancel") return pairing_service_->cancel_pairing(params);
+        if (method == "falcon.pairExchange") return pairing_service_->pair_exchange(params);
         return pairing_service_->remove_device(params);
     }
 

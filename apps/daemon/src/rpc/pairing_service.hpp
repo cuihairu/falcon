@@ -9,10 +9,13 @@
  * 走既有 /jsonrpc token 闸门（falcon.pairStart / falcon.pairStatus /
  * falcon.pairConfirm / falcon.pairCancel / falcon.pairRemoveDevice）。
  *
- * 职责边界（docs/design/device-direct-connection.md §5-§6）：本服务只管
+ * 职责边界（docs/design/device-direct-connection.md §5-§6）：本服务管
  * 会话与台账这两段「真实状态」——配对码生成/校验、有效期、确认入册、
- * 移除、持久化。SPAKE2 密钥协商与端点身份交换属于 DDC 传输链，落地后
- * 由其对本服务的 confirm 入口驱动（现在对端走 RPC 显式携带配对码）。
+ * 移除、持久化。DDC-005 起真实协议面（SPAKE2 密钥确认 + Ed25519 身份
+ * 交换，falcon::net::PairingExchange）在本服务驱动：pairStart 生成码并
+ * 挂起应答侧交换，pairExchange 泵协议帧，完成入册的设备身份取自**验签
+ * 通过的对端公钥**（而非 NAS 本地流的 params 明文）。falcon.pairConfirm
+ * 保留为 NAS Web 本地流（无协议面），两条入册路径并存。
  *
  * 线程安全：RPC 工作线程并发调用，全部入口一把互斥。
  *
@@ -21,6 +24,8 @@
  */
 
 #include <nlohmann/json.hpp>
+
+#include "falcon/protocols/net/pairing_protocol.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -65,6 +70,13 @@ public:
     /// -32000 清晰错误；成功入册并持久化，重复 id 视为改名更新。
     nlohmann::json confirm_pairing(const nlohmann::json& params);
 
+    /// DDC-005 协议帧泵：params[0]=对端（发起侧）投来的一个 hex 帧。
+    /// 码窗准入先行（未签发/已消费/过期/锁定各回 -32000 清晰原因），
+    /// 然后喂给应答侧交换，返回 {frames: [hex...], state, error?}——
+    /// state ∈ pending | confirmed | failed。完成 = 对端身份验签通过，
+    /// 以对端公钥入册（可复制的真实身份，非调用方自报名）。
+    nlohmann::json pair_exchange(const nlohmann::json& params);
+
     /// 取消当前会话（幂等成功）
     nlohmann::json cancel_pairing(const nlohmann::json& params);
 
@@ -77,20 +89,33 @@ private:
         std::int64_t created_at = 0;
         std::int64_t expires_at = 0;
         bool confirmed = false;
+        /// DDC-005：应答侧协议交换（SPAKE2 口令 = 本码）。失败即终局
+        ///（PairingExchange 粘性），原因存 last_error 供 pairStatus 回显。
+        std::unique_ptr<falcon::net::PairingExchange> exchange;
+        std::string last_error;
     };
 
     /// 会话存在且未过期时返回非空（过期即刻作废，惰性清扫）
     Session* live_session_locked();
 
+    /// 台账 upsert（同 id 改名更新）；调用方持锁；返回台账内现值
+    const PairedDevice& upsert_device_locked(const PairedDevice& device);
+
     void load();
     void save_locked();
+    /// 本端 Ed25519 配对身份：优先硬件派生（device_id）；硬件缺失
+    ///（VM/容器）回落台账文件里的随机种子，落盘保证重启稳定
+    void resolve_identity_locked();
 
     std::string store_path_;
     int ttl_seconds_;
     std::function<std::int64_t()> now_;
+    falcon::net::PairingCodeBoard board_;  ///< 码窗策略（准入/消费/计次）
     std::mutex mutex_;
     std::vector<PairedDevice> devices_;
     std::unique_ptr<Session> session_;
+    falcon::net::PairingIdentityKey identity_;
+    std::string identity_seed_hex_;  ///< 硬件缺失时的回落种子（hex，落盘）
 };
 
 /// 生成 FLCN-XXXXX-XXXXX 配对码（字符表剔除 0/O/1/I/L 歧义字符）
