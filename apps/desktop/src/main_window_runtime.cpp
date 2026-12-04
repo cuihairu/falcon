@@ -23,6 +23,7 @@
 #include "utils/url_detector.hpp"
 #include "utils/theme_manager.hpp"
 #include "ipc/http_server.hpp"
+#include "services/autostart.hpp"
 #include "services/download_service.hpp"
 #include "services/download_backend.hpp"
 #include "services/extraction_service.hpp"
@@ -581,6 +582,25 @@ void MainWindow::setup_system_tray()
             speed_float_->setVisible(enabled);
         }
     });
+
+    // 开机自启动开关（todo UI-TRAY-002）：平台注册本体即持久化，
+    // 勾选态按实际注册回填，不另落 QSettings
+    auto* autostart_action = tray_menu_->addAction(tr("开机自启动"));
+    autostart_action->setCheckable(true);
+    autostart_action->setChecked(autostart::enabled());
+    connect(autostart_action, &QAction::toggled, this,
+            [this, autostart_action](bool on) {
+                QString error;
+                if (autostart::set_enabled(on, QString(), &error)) {
+                    return;
+                }
+                // 失败：回翻勾选（阻断重入）并提示原因
+                const QSignalBlocker blocker(autostart_action);
+                autostart_action->setChecked(!on);
+                QMessageBox::warning(
+                    this, tr("开机自启动"),
+                    tr("设置开机自启动失败：%1").arg(error));
+            });
 
     // 偏好设置：切到设置页
     auto* settings_action = tray_menu_->addAction(tr("设置"));

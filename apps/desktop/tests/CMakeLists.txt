@@ -309,6 +309,7 @@ add_executable(falcon_desktop_page_tests
     download_page_test.cpp
     file_preview_test.cpp
     tray_status_test.cpp
+    autostart_test.cpp
     ../src/pages/download_page.cpp
     ../src/pages/download_page_actions.cpp
     ../src/pages/download_page_grid.cpp
@@ -318,6 +319,7 @@ add_executable(falcon_desktop_page_tests
     ../src/widgets/task_table_widget.cpp
     ../src/widgets/tray_status.cpp
     ../src/utils/icon_utils.cpp
+    ../src/services/autostart.cpp
     ../src/services/task_order.cpp
     ../src/services/archive_extract.cpp
     ../src/services/extraction_service.cpp
