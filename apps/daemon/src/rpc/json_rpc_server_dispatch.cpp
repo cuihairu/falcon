@@ -2,6 +2,7 @@
 #include "json_rpc_server_detail.hpp"
 #include "browse_service.hpp"  // falcon.listDir 族（NAS-011）
 #include "pairing_service.hpp" // falcon.pair* 族（NAS-012）
+#include "device_connection_service.hpp"  // falcon.connection* 族（DDC-005a）
 
 #include <falcon/logger.hpp>
 #include <falcon/protocols/fs_rename.hpp>
@@ -79,6 +80,8 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
             "falcon.pairCancel",
             "falcon.pairRemoveDevice",
             "falcon.pairExchange",
+            "falcon.connectionStatus",
+            "falcon.connectionProbe",
             "system.listMethods",
             "system.multicall",
         });
@@ -638,6 +641,20 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         if (method == "falcon.pairCancel") return pairing_service_->cancel_pairing(params);
         if (method == "falcon.pairExchange") return pairing_service_->pair_exchange(params);
         return pairing_service_->remove_device(params);
+    }
+
+    if (method == "falcon.connectionStatus" || method == "falcon.connectionProbe") {
+        // 设备连接状态（todo DDC-005a）：服务由 main 注入——未注入
+        //（旧构建）时报 -32603，与 browse/pair 族同语义
+        if (!device_connection_service_) {
+            return json{{"error", json{{"code", -32603},
+                                       {"message",
+                                        "Device connection service unavailable"}}}};
+        }
+        if (method == "falcon.connectionStatus") {
+            return device_connection_service_->connection_status(params);
+        }
+        return device_connection_service_->probe_device(params);
     }
 
     if (method == "aria2.changeGlobalOption") {

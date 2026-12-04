@@ -83,6 +83,9 @@ public:
     /// 移除已配对设备：params[0]=设备 id；未知 id 报 -32000
     nlohmann::json remove_device(const nlohmann::json& params);
 
+    /// 台账快照（锁内拷贝）：连接状态服务的设备清单数据源（DDC-005a）
+    std::vector<PairedDevice> devices() const;
+
 private:
     struct Session {
         std::string code;            ///< FLCN-XXXXX-XXXXX（无歧义字符表）
@@ -111,7 +114,7 @@ private:
     int ttl_seconds_;
     std::function<std::int64_t()> now_;
     falcon::net::PairingCodeBoard board_;  ///< 码窗策略（准入/消费/计次）
-    std::mutex mutex_;
+    mutable std::mutex mutex_;  ///< mutable：const 快照入口（devices()）同锁
     std::vector<PairedDevice> devices_;
     std::unique_ptr<Session> session_;
     falcon::net::PairingIdentityKey identity_;

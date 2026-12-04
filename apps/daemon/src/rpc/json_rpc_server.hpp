@@ -31,6 +31,7 @@ class StreamClientState;
 class McpServer;
 class BrowseService;
 class PairingService;
+class DeviceConnectionService;
 
 struct JsonRpcServerConfig {
     uint16_t listen_port = 6800;
@@ -88,6 +89,11 @@ public:
     /// 设备台账的 falcon.pair* 五方法。未注入时五方法报 -32603；
     /// 生命周期由调用方管理（main 持有）。
     void set_pairing_service(PairingService* service);
+
+    /// 注入设备连接状态服务（todo DDC-005a）：在线/直连/中继/断开的
+    /// falcon.connectionStatus / falcon.connectionProbe。未注入时两方法
+    /// 报 -32603；生命周期由调用方管理（main 持有）。
+    void set_device_connection_service(DeviceConnectionService* service);
 
     /// 向所有 WebSocket 订阅者与 MCP SSE 订阅者广播一条 JSON-RPC 通知。
     /// params_json 必须是已序列化的 JSON 数组文本（如 `[{"gid":"..."}]`）；
@@ -149,6 +155,7 @@ private:
     falcon::desktop::TrashStore* trash_store_ = nullptr;
     BrowseService* browse_service_ = nullptr;
     PairingService* pairing_service_ = nullptr;
+    DeviceConnectionService* device_connection_service_ = nullptr;
     std::string session_id_;
 
     std::atomic<bool> stop_requested_{false};

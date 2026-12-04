@@ -332,6 +332,11 @@ const PairedDevice& PairingService::upsert_device_locked(const PairedDevice& d) 
     return devices_.back();
 }
 
+std::vector<PairedDevice> PairingService::devices() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return devices_;  // 台账快照：消费方（连接状态服务）自行增删
+}
+
 nlohmann::json PairingService::pair_exchange(const json& params) {
     const std::string frame_hex = param_string(params, 0);
     std::vector<uint8_t> frame;

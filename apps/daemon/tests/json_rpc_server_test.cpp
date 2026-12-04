@@ -1,6 +1,7 @@
 #include "rpc/json_rpc_server.hpp"
 #include "rpc/browse_service.hpp"  // Web 端目录浏览（todo NAS-011）
 #include "rpc/pairing_service.hpp" // Web 端设备配对（todo NAS-012）
+#include "rpc/device_connection_service.hpp"  // 设备连接状态（todo DDC-005a）
 #include "rpc/web_console_assets.hpp"
 
 #include <csignal>
@@ -35,6 +36,7 @@
 #include <unistd.h>
 #endif
 
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <mutex>
@@ -1300,3 +1302,298 @@ TEST(JsonRpcServerPairingTest, WebConsoleHtmlContainsPairingCard) {
     EXPECT_NE(html.find("falcon.pairStatus"), std::string::npos);
     EXPECT_NE(html.find("falcon.pairStart"), std::string::npos);
 }
+
+// ---- 设备连接状态（todo DDC-005a）：falcon.connection* 两方法 ----------
+
+namespace {
+
+/// 真实 UDP 回声服务（探活对端替身）：收到的数据报原样回发。
+/// 析构置 stop + 关 fd（阻塞 recvfrom 立即失败）→ join。
+/// 构造失败（socket/bind 少见路径）以 ok()=false 暴露——gtest 断言宏
+/// 在构造函数里是 return; 非法，不得使用。
+class UdpEchoServer {
+public:
+    UdpEchoServer() {
+        fd_ = ::socket(AF_INET, SOCK_DGRAM, 0);
+        if (fd_ < 0) return;
+        sockaddr_in sa{};
+        std::memset(&sa, 0, sizeof(sa));
+        sa.sin_family = AF_INET;
+        sa.sin_port = 0;  // 临时端口
+        sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (::bind(fd_, reinterpret_cast<const sockaddr*>(&sa), sizeof(sa)) != 0) {
+            close_fd(fd_);
+            return;
+        }
+        sockaddr_in actual{};
+#if defined(_WIN32)
+        int alen = static_cast<int>(sizeof(actual));
+#else
+        socklen_t alen = sizeof(actual);
+#endif
+        if (::getsockname(fd_, reinterpret_cast<sockaddr*>(&actual), &alen) != 0) {
+            close_fd(fd_);
+            return;
+        }
+        port_ = ntohs(actual.sin_port);
+        worker_ = std::thread([this] { run(); });
+    }
+
+    ~UdpEchoServer() {
+        stop_ = true;
+        // 关 fd 不会唤醒另一线程阻塞中的 recvfrom（Linux 实证：析构在
+        // join 上挂死，worker 卡在 __skb_wait_for_more_packets）。先给
+        // 自身端口发一个唤醒数据报，让 worker 醒来看到 stop_ 退出循环。
+        wake_worker();
+        if (worker_.joinable()) worker_.join();
+        close_fd(fd_);
+    }
+
+    UdpEchoServer(const UdpEchoServer&) = delete;
+    UdpEchoServer& operator=(const UdpEchoServer&) = delete;
+
+    bool ok() const { return worker_.joinable(); }
+    std::uint16_t port() const { return port_; }
+
+private:
+    void wake_worker() {
+        if (fd_ < 0 || port_ == 0) return;
+        int wake_fd = ::socket(AF_INET, SOCK_DGRAM, 0);
+        if (wake_fd < 0) return;
+        sockaddr_in sa{};
+        std::memset(&sa, 0, sizeof(sa));
+        sa.sin_family = AF_INET;
+        sa.sin_port = htons(port_);
+        sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        ::sendto(wake_fd, "w", 1, 0,
+                 reinterpret_cast<const sockaddr*>(&sa), sizeof(sa));
+        close_fd(wake_fd);
+    }
+
+    static void close_fd(int& fd) {
+        if (fd >= 0) {
+#if defined(_WIN32)
+            ::closesocket(fd);
+#else
+            ::close(fd);
+#endif
+            fd = -1;
+        }
+    }
+
+private:
+    void run() {
+        while (!stop_) {
+            char buf[2048];
+            sockaddr_in from{};
+#if defined(_WIN32)
+            int flen = static_cast<int>(sizeof(from));
+#else
+            socklen_t flen = sizeof(from);
+#endif
+            const auto n = ::recvfrom(fd_, buf, sizeof(buf), 0,
+                                      reinterpret_cast<sockaddr*>(&from), &flen);
+            if (n <= 0) continue;  // 析构关 fd 后 EBADF → 循环条件退出
+            ::sendto(fd_, buf, static_cast<size_t>(n), 0,
+                     reinterpret_cast<const sockaddr*>(&from), flen);
+        }
+    }
+
+    int fd_ = -1;
+    std::uint16_t port_ = 0;
+    std::atomic<bool> stop_{false};
+    std::thread worker_;
+};
+
+} // namespace
+
+/// 直连腿真实回环：台账播种 offline → 中继观察 → online/relay → 真实
+/// UDP 回声探活翻 online/direct（直连优先）→ 探活失败裁掉仅剩路径 →
+/// offline → 中继恢复 → 超时清扫 offline。
+TEST(JsonRpcServerConnectionTest, ProbeLoopbackDirectRelayFallbackAndSweep) {
+    auto now = std::make_shared<std::int64_t>(1000);
+    falcon::daemon::rpc::PairingService pairing(
+        pairing_store_path("conn-a").generic_string(), 300,
+        [now] { return *now; });
+    // 台账入册一台设备（NAS 本地流：码 + 名 + 显式 id）
+    json started = pairing.start_pairing(json::array());
+    ASSERT_TRUE(started.contains("code"));
+    json confirmed = pairing.confirm_pairing(
+        json::array({started["code"], "书房笔记本", "dev1"}));
+    ASSERT_TRUE(confirmed.contains("paired"));
+
+    falcon::daemon::rpc::DeviceConnectionService service(
+        [now] { return *now; }, /*stale_seconds=*/10);
+    service.set_pairing_service(&pairing);
+
+    // 未观察：台账播种 offline，汇总计数对应
+    json status = service.connection_status(json::array());
+    ASSERT_EQ(status["devices"].size(), 1u);
+    EXPECT_EQ(status["devices"][0]["id"], "dev1");
+    EXPECT_EQ(status["devices"][0]["state"], "offline");
+    EXPECT_EQ(status["devices"][0]["path"], "");
+    EXPECT_EQ(status["summary"]["offline"], 1);
+    EXPECT_EQ(status["summary"]["online"], 0);
+
+    // 中继腿观察：可达 + 仅 relay 会话在位 → online/relay
+    falcon::daemon::rpc::ChannelObservation relay_obs;
+    relay_obs.reachable = true;
+    relay_obs.using_relay = true;
+    relay_obs.at = 1000;
+    relay_obs.detail = "relay session";
+    service.report_channel("dev1", relay_obs);
+    status = service.connection_status(json::array());
+    EXPECT_EQ(status["devices"][0]["state"], "online");
+    EXPECT_EQ(status["devices"][0]["path"], "relay");
+    EXPECT_EQ(status["summary"]["relay"], 1);
+
+    // 直连腿真实探活（回环 UDP 回声）：翻 online/direct（直连优先）
+    UdpEchoServer echo;
+    ASSERT_TRUE(echo.ok());
+    json probed = service.probe_device(
+        json::array({"dev1", "127.0.0.1", std::to_string(echo.port())}));
+    EXPECT_EQ(probed["state"], "online");
+    EXPECT_EQ(probed["path"], "direct");
+    EXPECT_EQ(probed["detail"], "udp echo ok");
+    EXPECT_EQ(status["summary"]["direct"], 0);  // 上一次快照不受影响
+    status = service.connection_status(json::array());
+    EXPECT_EQ(status["summary"]["direct"], 1);
+    EXPECT_EQ(status["summary"]["relay"], 0);
+
+    // 回声服务撤下（echo 已析构）：探一个无监听的回环端口（未连接 UDP
+    // 不吃 ICMP 差错 → select 超时）→ 探活失败且无中继在位 → offline
+    probed = service.probe_device(json::array({"dev1", "127.0.0.1", "1"}));
+    EXPECT_EQ(probed["state"], "offline");
+    EXPECT_EQ(probed["detail"], "echo timeout");
+    status = service.connection_status(json::array());
+    EXPECT_EQ(status["devices"][0]["state"], "offline");
+    EXPECT_EQ(status["summary"]["offline"], 1);
+
+    // 中继恢复：可达 + relay → online/relay；时钟推过 stale 开窗 →
+    // 惰性清扫翻 offline（detail=timeout）
+    falcon::daemon::rpc::ChannelObservation relay2;
+    relay2.reachable = true;
+    relay2.using_relay = true;
+    relay2.at = 1010;
+    service.report_channel("dev1", relay2);
+    status = service.connection_status(json::array());
+    EXPECT_EQ(status["devices"][0]["state"], "online");
+    EXPECT_EQ(status["devices"][0]["path"], "relay");
+    *now = 1030;  // 超过 stale_seconds=10 的无观察窗
+    status = service.connection_status(json::array());
+    EXPECT_EQ(status["devices"][0]["state"], "offline");
+    EXPECT_EQ(status["devices"][0]["path"], "");
+    EXPECT_EQ(status["devices"][0]["detail"], "timeout");
+    EXPECT_EQ(status["summary"]["offline"], 1);
+}
+
+/// HTTP 全链回环：配对入册 → falcon.connectionStatus 离线播种 →
+/// falcon.connectionProbe 真实探活翻 online/direct → 死端口回落 offline；
+/// 过滤未知 id / 探未知设备 / 坏参数各自报错。
+TEST(JsonRpcServerConnectionTest, ConnectionRpcLoopbackStatusAndProbe) {
+    falcon::DownloadEngine engine;
+    falcon::daemon::rpc::JsonRpcServerConfig cfg;
+    cfg.listen_port = 0;
+    cfg.secret = "t";
+    falcon::daemon::rpc::JsonRpcServer server(&engine, cfg);
+    falcon::daemon::rpc::PairingService pairing(
+        pairing_store_path("conn-b").generic_string());
+    falcon::daemon::rpc::DeviceConnectionService service;
+    service.set_pairing_service(&pairing);
+    server.set_pairing_service(&pairing);
+    server.set_device_connection_service(&service);
+    ASSERT_TRUE(server.start());
+
+    auto call = [&](const char* method, json params) {
+        params.insert(params.begin(), json("token:t"));
+        return jsonrpc_call("127.0.0.1", server.port(),
+                            {{"jsonrpc", "2.0"}, {"id", 1},
+                             {"method", method}, {"params", params}});
+    };
+
+    // 配对入册（NAS 本地流）；台账同源播种进连接状态表
+    json started = call("falcon.pairStart", json::array());
+    ASSERT_TRUE(started.contains("result")) << started.dump();
+    json confirmed = call(
+        "falcon.pairConfirm",
+        json::array({started["result"]["code"], "客厅 NAS", "dev2"}));
+    ASSERT_TRUE(confirmed.contains("result"));
+
+    json status = call("falcon.connectionStatus", json::array());
+    ASSERT_TRUE(status.contains("result")) << status.dump();
+    ASSERT_EQ(status["result"]["devices"].size(), 1u);
+    EXPECT_EQ(status["result"]["devices"][0]["id"], "dev2");
+    EXPECT_EQ(status["result"]["devices"][0]["state"], "offline");
+    EXPECT_EQ(status["result"]["summary"]["offline"], 1);
+
+    // 真实 UDP 回声探活经 RPC：翻 online/direct
+    UdpEchoServer echo;
+    ASSERT_TRUE(echo.ok());
+    json probed = call("falcon.connectionProbe",
+                       json::array({"dev2", "127.0.0.1",
+                                    std::to_string(echo.port())}));
+    ASSERT_TRUE(probed.contains("result")) << probed.dump();
+    EXPECT_EQ(probed["result"]["state"], "online");
+    EXPECT_EQ(probed["result"]["path"], "direct");
+    status = call("falcon.connectionStatus", json::array());
+    EXPECT_EQ(status["result"]["summary"]["direct"], 1);
+    EXPECT_EQ(status["result"]["summary"]["online"], 1);
+
+    // 死端口：探活失败且无中继 → offline
+    probed = call("falcon.connectionProbe",
+                  json::array({"dev2", "127.0.0.1", "1"}));
+    ASSERT_TRUE(probed.contains("result"));
+    EXPECT_EQ(probed["result"]["state"], "offline");
+    EXPECT_EQ(probed["result"]["detail"], "echo timeout");
+
+    // 错误面：过滤 id 未知 / 探未知设备 / 参数形状
+    json unknown = call("falcon.connectionStatus",
+                        json::array({"no-such"}));
+    ASSERT_TRUE(unknown.contains("error"));
+    EXPECT_EQ(unknown["error"]["code"], -32000);
+    unknown = call("falcon.connectionProbe",
+                   json::array({"no-such", "127.0.0.1", "1"}));
+    ASSERT_TRUE(unknown.contains("error"));
+    EXPECT_EQ(unknown["error"]["code"], -32000);
+    json bad = call("falcon.connectionProbe", json::array({"dev2"}));
+    ASSERT_TRUE(bad.contains("error"));
+    EXPECT_EQ(bad["error"]["code"], -32602);
+    bad = call("falcon.connectionProbe",
+               json::array({"dev2", "127.0.0.1", "not-a-port"}));
+    ASSERT_TRUE(bad.contains("error"));
+    EXPECT_EQ(bad["error"]["code"], -32602);
+    bad = call("falcon.connectionProbe",
+               json::array({"dev2", "127.0.0.1", "70000"}));
+    ASSERT_TRUE(bad.contains("error"));
+    EXPECT_EQ(bad["error"]["code"], -32602);
+}
+
+/// 方法登记与未注入服务：system.listMethods 含两方法；未注入时
+/// -32603 与 browse/pair 族同语义。
+TEST(JsonRpcServerConnectionTest, MethodsListedAndServiceUnavailableError) {
+    falcon::DownloadEngine engine;
+    falcon::daemon::rpc::JsonRpcServerConfig cfg;
+    cfg.listen_port = 0;
+    falcon::daemon::rpc::JsonRpcServer server(&engine, cfg);
+    ASSERT_TRUE(server.start());
+
+    json req = {{"jsonrpc", "2.0"}, {"id", 1},
+                {"method", "falcon.connectionStatus"},
+                {"params", json::array()}};
+    json resp = jsonrpc_call("127.0.0.1", server.port(), req);
+    ASSERT_TRUE(resp.contains("error"));
+    EXPECT_EQ(resp["error"]["code"], -32603);
+
+    json lm = {{"jsonrpc", "2.0"}, {"id", 2},
+               {"method", "system.listMethods"}, {"params", json::array()}};
+    json listed = jsonrpc_call("127.0.0.1", server.port(), lm);
+    ASSERT_TRUE(listed.contains("result"));
+    int connection_methods = 0;
+    for (const auto& m : listed["result"]) {
+        const std::string name = m.get<std::string>();
+        if (name.rfind("falcon.connection", 0) == 0) ++connection_methods;
+    }
+    EXPECT_EQ(connection_methods, 2);
+}
+
+

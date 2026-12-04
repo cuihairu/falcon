@@ -7,6 +7,7 @@
 #include "rpc/json_rpc_server.hpp"
 #include "rpc/browse_service.hpp"
 #include "rpc/pairing_service.hpp"
+#include "rpc/device_connection_service.hpp"
 #include "daemon/daemon.hpp"
 #include "daemon/config.hpp"
 #include "daemon/swarm_announcer.hpp"
@@ -542,6 +543,10 @@ int main(int argc, char* argv[]) {
         // 落在 daemon 所在机器的配置目录（falcon-pairing.json）
         falcon::daemon::rpc::PairingService pairing_service(
             falcon::daemon::get_default_config_dir() + "/falcon-pairing.json");
+        // 设备连接状态（todo DDC-005a）：台账（配对）同源清单 + 真实
+        // UDP 回声探活 + 渠道观察缝
+        falcon::daemon::rpc::DeviceConnectionService device_connection_service;
+        device_connection_service.set_pairing_service(&pairing_service);
         if (enable_rpc) {
 #ifdef FALCON_HAS_SQLITE3
             rpc_server = std::make_unique<falcon::daemon::rpc::JsonRpcServer>(&engine, rpc_config, task_storage.get());
@@ -554,6 +559,8 @@ int main(int argc, char* argv[]) {
             // falcon.pairStart / pairStatus / pairConfirm / pairCancel /
             // pairRemoveDevice（NAS-012）
             rpc_server->set_pairing_service(&pairing_service);
+            // falcon.connectionStatus / connectionProbe（DDC-005a）
+            rpc_server->set_device_connection_service(&device_connection_service);
             // aria2.forceShutdown/shutdown → 走正常停机流程（排水 + 落库）
             rpc_server->set_shutdown_handler([&daemon_manager]() { daemon_manager.request_stop(); });
 #ifdef FALCON_HAS_SWARM

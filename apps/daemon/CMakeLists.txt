@@ -118,6 +118,8 @@ if(nlohmann_json_FOUND)
         src/rpc/browse_service.hpp
         src/rpc/pairing_service.cpp
         src/rpc/pairing_service.hpp
+        src/rpc/device_connection_service.cpp
+        src/rpc/device_connection_service.hpp
         src/rpc/json_rpc_client.cpp
         src/rpc/json_rpc_client.hpp
         src/rpc/aria2_snapshots.cpp

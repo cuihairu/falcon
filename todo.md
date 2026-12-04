@@ -363,7 +363,7 @@ OpenWrt 已有 LuCI 任务面板。裸 daemon 回环复验确认 RPC 口令和
 - [x] DDC-004 [P1] 实现 SPAKE2 配对和 Ed25519 身份交换。（2026-12-04 `falcon::net::spake2` + `pairing_protocol`：RFC 9382 Appendix B 四向量全过，一次性码 TTL/单次/3 次锁定；回环验证错码 kConfirmationFailed / 过期 kExpired / 重放 kWrongState·kReplay 全失败，38/38 绿）验收：两端输入正确的一次性码后完成双向确认，错误、过期及重放的码均失败。
 - [ ] DDC-004a [P1] 桌面把展示码和手输码接到真实配对。验收：第二台机器能使用第一台生成的码，成功后只生成设备关系，并显示真实在线状态。
 - [x] DDC-005 [P1] daemon 暴露设备配对 RPC。（2026-12-04 `falcon.pairExchange` 泵 SPAKE2/Ed25519 帧：pairStart 挂起应答侧交换，每调用一帧返回 {frames,state,error?}；码窗准入先行（未签发/已消费/过期/锁定各回 -32000 清晰原因），完成入册取验签通过的对端公钥 + FLCN 展示码；electron 回环真发起方五帧配对、错码/过期/重放/坏参全失败，235/235 绿）验收：可生成和提交配对码，错误原因能从 RPC 返回。
-- [ ] DDC-005a [P1] daemon 暴露设备连接状态 RPC。验收：能查询在线、直连、中继和断开状态。
+- [x] DDC-005a [P1] daemon 暴露设备连接状态 RPC。（2026-12-04 `falcon.connectionStatus`/`falcon.connectionProbe`：每设备状态表 online+direct/online+relay/offline+超时清扫；直连腿真实 UDP 回声探活（16 字节令牌+select），中继腿渠道观察缝接 SwarmDeviceChannel 快照纪律；台账同源播种；回环真探活翻 direct、死端口回落 offline、注入时钟扫超时，238/238 绿）验收：能查询在线、直连、中继和断开状态。
 - [ ] DDC-005b [P1] daemon 暴露传送 RPC。验收：能提交传输请求、查询状态并取消，界面使用同一数据源。
 - [ ] DDC-005c [P2] 将配对、状态和发送接到 MCP 工具。验收：工具返回与 JSON-RPC 一致的结果与错误。
 - [ ] DDC-006 [P1] 跨 NAT 真机验收。验收：记录两台设备的直连、阻断直连后的中继结果及实测路径比例。
