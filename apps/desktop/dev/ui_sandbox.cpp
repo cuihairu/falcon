@@ -24,6 +24,10 @@
  *   falcon-ui-sandbox --speed-float [输出目录]   悬浮速度窗走查:
  *     亮暗双主题 × 速度三档(0 / 2MB/s / 15MB/s);mid/fast 档喂任务预览
  *     (标题省略 + 暂停/继续钮 + 进度行),idle 档验证无任务占位
+ *   falcon-ui-sandbox --preview [输出目录]       文件预览区走查(todo
+ *     CI-UI-SANDBOX-001):FilePreviewWidget 四分派类(image/text/video/
+ *     pdf)亮暗双主题各截一张;样例当场生成在输出目录,视频样例需 PATH
+ *     上有 ffmpeg(无则截缺失文件的静默降级形态,不伪造帧)
  *
  * @author Falcon Team
  * @date 2026-09-17
@@ -31,12 +35,17 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QImage>
 #include <QMenu>
 #include <QPalette>
+#include <QProcess>
 #include <QPushButton>
 #include <QStackedWidget>
+#include <QStandardPaths>
 #include <QThread>
 #include <QVBoxLayout>
 #include <QVector>
@@ -44,6 +53,7 @@
 #include <cstring>
 
 #include "dialogs/add_download_dialog.hpp"
+#include "dialogs/file_preview.hpp"
 #include "navigation/sidebar.hpp"
 #include "pages/cloud_page.hpp"
 #include "pages/discovery_page.hpp"
@@ -569,6 +579,7 @@ int main(int argc, char** argv)
     bool prototype_mode = false;
     bool redesign_mode = false;
     bool speed_float_mode = false;
+    bool preview_mode = false;
     QString out_dir = QStringLiteral("ui_shots");
     if (argc > 1 && qstrcmp(argv[1], "--prototype") == 0) {
         prototype_mode = true;
@@ -582,6 +593,10 @@ int main(int argc, char** argv)
         speed_float_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("speed_float_shots");
+    } else if (argc > 1 && qstrcmp(argv[1], "--preview") == 0) {
+        preview_mode = true;
+        out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
+                           : QStringLiteral("ui_preview_shots");
     } else if (argc > 1) {
         out_dir = QString::fromLocal8Bit(argv[1]);
     }
@@ -650,6 +665,107 @@ int main(int argc, char** argv)
                     + "_" + speed_case.tag + ".png";
                 float_widget.grab().save(prefix);
                 std::printf("saved %s\n", qPrintable(prefix));
+            }
+        }
+        return 0;
+    }
+
+    if (preview_mode) {
+        // FilePreviewWidget 离屏走查(todo CI-UI-SANDBOX-001):沙盒与
+        // 桌面主程序共用同一 SOURCES,file_preview.cpp 需要 Qt6::Multimedia
+        // ——本模式跑通即证明沙盒构建面真覆盖该依赖。图片/文本/PDF 同步
+        // 成形即截;视频抓帧异步(offscreen 下 QMediaPlayer 走 FFmpeg
+        // 解码后端,不依赖显示服务),按 isVisible 轮询到首帧或超时自隐;
+        // 样例当场生成在输出目录(工具自有目录,预览只读语义零额外写盘)
+        const QString image_path = out_dir + "/preview_image.png";
+        QImage image(320, 200, QImage::Format_RGB32);
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                image.setPixel(x, y, qRgb(x % 256, y % 256, 0x40));
+            }
+        }
+        image.save(image_path, "PNG");
+
+        const QString text_path = out_dir + "/preview_text.txt";
+        {
+            QFile text_file(text_path);
+            text_file.open(QIODevice::WriteOnly | QIODevice::Text);
+            for (int i = 1; i <= 24; ++i) {
+                text_file.write(
+                    QStringLiteral("line %1: falcon preview sample 双语样例\n")
+                        .arg(i, 2, 10, QLatin1Char('0'))
+                        .toUtf8());
+            }
+        }
+
+        // PDF:不渲染(用户拍板不引 QtPdf)——最小合法头即够分派与出「打开」
+        const QString pdf_path = out_dir + "/preview_doc.pdf";
+        {
+            QFile pdf_file(pdf_path);
+            pdf_file.open(QIODevice::WriteOnly);
+            pdf_file.write("%PDF-1.4\n"
+                            "1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
+                            "trailer<</Root 1 0 R>>\n%%EOF\n");
+        }
+
+        // 视频样例(可选):PATH 上有 ffmpeg 才生成;缺 ffmpeg 用不存在的
+        // 路径构造,截「静默降级 = 整件隐藏」形态(不伪造帧)
+        const QString video_path = out_dir + "/preview_clip.mp4";
+        const QString ffmpeg = QStandardPaths::findExecutable("ffmpeg");
+        if (!ffmpeg.isEmpty()) {
+            QProcess proc;
+            proc.start(ffmpeg,
+                       {"-y", "-hide_banner", "-loglevel", "error", "-f",
+                        "lavfi", "-i",
+                        "testsrc2=duration=1:size=320x240:rate=10",
+                        "-pix_fmt", "yuv420p", "-c:v", "libx264", video_path});
+            if (!proc.waitForFinished(30000)
+                || !QFileInfo::exists(video_path)) {
+                std::printf("ffmpeg failed; video case degrades to "
+                            "missing-file shape\n");
+            }
+        } else {
+            std::printf("no ffmpeg on PATH; video case degrades to "
+                        "missing-file shape\n");
+        }
+
+        const QList<QPair<QString, QString>> preview_cases = {
+            {image_path, "image"},
+            {text_path, "text"},
+            {pdf_path, "pdf"},
+            {video_path, "video"},
+        };
+
+        ThemeManager theme;
+        const ThemeType themes[] = {ThemeType::Light, ThemeType::Dark};
+        for (const ThemeType theme_type : themes) {
+            theme.set_theme(theme_type);
+            const QString theme_tag =
+                theme_type == ThemeType::Light ? "light" : "dark";
+            for (const auto& preview_case : preview_cases) {
+                FilePreviewWidget preview(preview_case.first);
+                for (int i = 0; i < 8; ++i) {
+                    app.processEvents();
+                    app.sendPostedEvents(nullptr, QEvent::LayoutRequest);
+                }
+                if (preview_case.second == "video") {
+                    // 首帧是异步的:轮询到整件可见(或超时后自隐)再截
+                    for (int i = 0; i < 120 && !preview.isVisible(); ++i) {
+                        app.processEvents();
+                        QThread::msleep(30);
+                    }
+                }
+                const QString shot = out_dir + "/" + theme_tag + "_preview_"
+                    + preview_case.second + ".png";
+                if (!preview.grab().save(shot)) {
+                    std::fprintf(stderr, "failed to save %s\n",
+                                 qPrintable(shot));
+                    continue;
+                }
+                std::printf("saved %s (visible=%d kind=%d)\n",
+                            qPrintable(shot),
+                            preview.isVisible() ? 1 : 0,
+                            static_cast<int>(preview.kind()));
             }
         }
         return 0;
