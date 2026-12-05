@@ -39,6 +39,11 @@ signals:
 protected:
     void startDrag(Qt::DropActions actions) override;
     void dropEvent(QDropEvent* event) override;
+    bool event(QEvent* event) override;
+
+private:
+    /// Re-apply semantic status colors after a theme switch (StyleChange).
+    void refresh_status_colors();
 };
 
 } // namespace falcon::desktop

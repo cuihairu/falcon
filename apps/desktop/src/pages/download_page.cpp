@@ -10,6 +10,7 @@
 #include "services/task_visibility.hpp"
 #include "utils/icon_utils.hpp"
 #include "utils/elevation.hpp"
+#include "utils/status_style.hpp"
 #include "widgets/task_table_widget.hpp"
 
 #include <QButtonGroup>
@@ -771,6 +772,13 @@ void DownloadPage::sync_task_row(const TaskRecord& record)
     // 状态
     auto* status_item = new QTableWidgetItem(record.status_text);
     status_item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    // Semantic status color (UI-ELEVATION-001); the raw status rides
+    // under kStatusDataRole so TaskTableWidget re-applies colors on
+    // theme switches (table items bypass QSS).
+    status_item->setData(semantic::kStatusDataRole,
+                         static_cast<int>(record.snapshot.status));
+    status_item->setData(Qt::ForegroundRole,
+                         QBrush(semantic::status_color(record.snapshot.status)));
     task_table_->setItem(row, 4, status_item);
 
     // 做种(状态 · ratio · 时长;上传/下载量收进 tooltip)
@@ -843,6 +851,12 @@ void DownloadPage::update_row_texts(int row, const TaskRecord& record)
     }
     if (auto* status_item = task_table_->item(row, 4)) {
         status_item->setText(record.status_text);
+        // Status may have transitioned between polls; keep the semantic
+        // role data and foreground color in lockstep with the text.
+        status_item->setData(semantic::kStatusDataRole,
+                             static_cast<int>(snap.status));
+        status_item->setData(Qt::ForegroundRole,
+                             QBrush(semantic::status_color(snap.status)));
     }
     if (auto* seed_item = task_table_->item(row, 5)) {
         seed_item->setText(seed_column_text(snap));

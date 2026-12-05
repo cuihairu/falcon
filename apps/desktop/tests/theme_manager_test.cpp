@@ -17,12 +17,14 @@
 #include "utils/theme_manager.hpp"
 #include "utils/theme_tokens.hpp"
 #include "utils/elevation.hpp"
+#include "utils/status_style.hpp"
 #include "widgets/speed_float_widget.hpp"
 
 #include <QApplication>
 #include <QGraphicsDropShadowEffect>
 #include <QPalette>
 #include <QStyle>
+#include <QVariant>
 #include <gtest/gtest.h>
 
 #include <memory>
@@ -410,6 +412,80 @@ TEST_F(ThemeManagerTest, ElevationRecolorsOnThemeSwitch)
     elevation::sync_all(light);
     EXPECT_EQ(pop_effect->color(), light.shadow_pop);
     EXPECT_EQ(raised_effect->color(), light.shadow_raised);
+}
+
+// Semantic tokens (UI-ELEVATION-001): success/warn take the prototype
+// values per mode and stay constant across families; accent_soft derives
+// from the family accent with a mode-dependent alpha (0.08 light / 0.14
+// dark folded to alpha 20/36).
+TEST_F(ThemeManagerTest, SemanticTokensVaryByMode)
+{
+    const ThemeTokens light_warm = tokens_for(ThemeFamily::Warm, ThemeType::Light);
+    const ThemeTokens dark_warm = tokens_for(ThemeFamily::Warm, ThemeType::Dark);
+
+    EXPECT_EQ(light_warm.success, QColor(0x15, 0x80, 0x3d));
+    EXPECT_EQ(light_warm.warn, QColor(0xb4, 0x53, 0x09));
+    EXPECT_EQ(dark_warm.success, QColor(0x4a, 0xde, 0x80));
+    EXPECT_EQ(dark_warm.warn, QColor(0xfb, 0xbf, 0x24));
+
+    // accent_soft: accent rgb, mode-dependent alpha.
+    EXPECT_EQ(light_warm.accent_soft.red(), light_warm.accent.red());
+    EXPECT_EQ(light_warm.accent_soft.green(), light_warm.accent.green());
+    EXPECT_EQ(light_warm.accent_soft.blue(), light_warm.accent.blue());
+    EXPECT_EQ(light_warm.accent_soft.alpha(), 20);
+    EXPECT_EQ(dark_warm.accent_soft.red(), dark_warm.accent.red());
+    EXPECT_EQ(dark_warm.accent_soft.alpha(), 36);
+
+    // Mode separation + success/warn mutual exclusion (both modes).
+    EXPECT_NE(light_warm.success, dark_warm.success);
+    EXPECT_NE(light_warm.warn, dark_warm.warn);
+    EXPECT_NE(light_warm.success, light_warm.warn);
+    EXPECT_NE(dark_warm.success, dark_warm.warn);
+
+    // Constant across families (unlike accent-deriving tokens).
+    for (const ThemeFamily family : kAllFamilies) {
+        EXPECT_EQ(tokens_for(family, ThemeType::Light).success,
+                  light_warm.success);
+        EXPECT_EQ(tokens_for(family, ThemeType::Dark).warn, dark_warm.warn);
+    }
+}
+
+// semantic::status_key / status_color map TaskStatus to QSS attribute
+// keys and the token colors; apply_stylesheet() (via set_theme) re-syncs
+// the snapshot so painted colors follow theme switches.
+TEST_F(ThemeManagerTest, StatusStyleMapsStatusToSemanticTokens)
+{
+    using falcon::TaskStatus;
+    namespace semantic = falcon::desktop::semantic;
+
+    const ThemeTokens light = tokens_for(ThemeFamily::Warm, ThemeType::Light);
+    EXPECT_EQ(semantic::status_key(TaskStatus::Completed), QStringLiteral("done"));
+    EXPECT_EQ(semantic::status_key(TaskStatus::Failed), QStringLiteral("failed"));
+    EXPECT_EQ(semantic::status_key(TaskStatus::Paused), QStringLiteral("warn"));
+    EXPECT_EQ(semantic::status_key(TaskStatus::Cancelled), QStringLiteral("warn"));
+    EXPECT_EQ(semantic::status_key(TaskStatus::Downloading), QStringLiteral("running"));
+    EXPECT_EQ(semantic::status_key(TaskStatus::Pending), QStringLiteral("idle"));
+    EXPECT_EQ(semantic::status_key(TaskStatus::Preparing), QStringLiteral("idle"));
+
+    EXPECT_EQ(semantic::status_color(TaskStatus::Completed), light.success);
+    EXPECT_EQ(semantic::status_color(TaskStatus::Failed), light.danger);
+    EXPECT_EQ(semantic::status_color(TaskStatus::Paused), light.warn);
+    EXPECT_EQ(semantic::status_color(TaskStatus::Downloading), light.accent);
+    EXPECT_EQ(semantic::status_color(TaskStatus::Pending), light.text_secondary);
+
+    // Out-of-range / invalid variants fall back instead of crashing.
+    EXPECT_EQ(semantic::status_from_variant(QVariant()), TaskStatus::Pending);
+    EXPECT_EQ(semantic::status_from_variant(QVariant(999)), TaskStatus::Pending);
+    EXPECT_EQ(semantic::status_from_variant(QVariant(static_cast<int>(TaskStatus::Failed))),
+              TaskStatus::Failed);
+
+    // Theme switch re-syncs the snapshot (apply_stylesheet side effect).
+    manager_->set_theme(ThemeType::Dark);
+    const ThemeTokens dark = tokens_for(ThemeFamily::Warm, ThemeType::Dark);
+    EXPECT_EQ(semantic::status_color(TaskStatus::Completed), dark.success);
+    EXPECT_EQ(semantic::status_color(TaskStatus::Failed), dark.danger);
+    manager_->set_theme(ThemeType::Light);
+    EXPECT_EQ(semantic::status_color(TaskStatus::Completed), light.success);
 }
 
 } // namespace

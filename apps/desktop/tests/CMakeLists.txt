@@ -275,6 +275,7 @@ add_executable(falcon_desktop_theme_tests
     theme_manager_test.cpp
     ../src/utils/theme_manager.cpp
     ../src/utils/elevation.cpp
+    ../src/utils/status_style.cpp
     ../src/utils/icon_utils.cpp
     ../src/widgets/speed_float_widget.cpp
     ../resources.qrc
@@ -294,6 +295,9 @@ target_include_directories(falcon_desktop_theme_tests
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/..
         ${CMAKE_CURRENT_SOURCE_DIR}/../src
+        # status_style.hpp 直接引用 <falcon/event_listener.hpp>(桌面主目标
+        # 经 falcon_daemon_rpc_client 传递获得,本测试目标不链接故显式补)
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/core/include
 )
 
 target_compile_features(falcon_desktop_theme_tests PRIVATE cxx_std_17)

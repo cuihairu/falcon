@@ -12,6 +12,7 @@
 #include "services/task_visibility.hpp"
 #include "utils/icon_utils.hpp"
 #include "utils/elevation.hpp"
+#include "utils/status_style.hpp"
 #include "widgets/task_table_widget.hpp"
 
 #include <QButtonGroup>
@@ -485,6 +486,10 @@ QWidget* DownloadPage::create_task_card(const TaskRecord& record)
 
     auto* status_label = new QLabel(record.status_text, card);
     status_label->setObjectName("cardInfoLabel");
+    // Semantic status via the QSS taskStatus attribute selector
+    // (UI-ELEVATION-001); cards are rebuilt on every grid sync, so the
+    // creation-time property is sufficient.
+    status_label->setProperty("taskStatus", semantic::status_key(snap.status));
     info_layout->addWidget(status_label);
 
     card_layout->addLayout(info_layout);

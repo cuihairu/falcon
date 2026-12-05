@@ -9,6 +9,7 @@
 
 #include "theme_tokens.hpp"
 #include "elevation.hpp"
+#include "status_style.hpp"
 #include "icon_utils.hpp"
 
 #include <QApplication>
@@ -65,6 +66,10 @@ QString render_qss(QString qss, const ThemeTokens& t)
     sub("{{danger_pressed}}", t.danger_pressed);
     sub("{{hover_bg}}", t.hover_bg);
     sub("{{primary_disabled_bg}}", t.primary_disabled_bg);
+    sub("{{success}}", t.success);
+    sub("{{warn}}", t.warn);
+    // rgba token: hex-argb form keeps the alpha channel through QSS.
+    qss.replace(QLatin1String("{{accent_soft}}"), t.accent_soft.name(QColor::HexArgb));
     // 形状参数:数值裸替换。占位符只给数值,px 单位留在 QSS 模板侧——
     // Qt QSS 长度值必须带单位,裸数字可能解析失败,故模板写成
     // `border-radius: {{radius_card}}px`。
@@ -239,6 +244,9 @@ void ThemeManager::apply_stylesheet()
     // Elevation shadows live outside QSS (no box-shadow support); recolor
     // every widget registered via elevation::apply() to the new tokens.
     elevation::sync_all(tokens);
+    // Semantic status colors (table cells / rebuilt grid cards) read the
+    // synced snapshot instead of querying the manager instance.
+    semantic::set_current_tokens(tokens);
 }
 
 QString ThemeManager::theme_name(ThemeType theme)

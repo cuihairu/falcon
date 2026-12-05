@@ -57,6 +57,8 @@ struct ThemeTokens {
     QColor divider;           // 分隔线(palette 融合用,与卡片描边同源)
     QColor hover_overlay;     // 行/项悬停覆盖层(低对比,保持中性)
     QColor danger;            // 危险操作(close hover / 删除)
+    QColor success;           // semantic success (completed states)
+    QColor warn;              // semantic warning (paused / interrupted)
     // ---- Elevation shadows (consumed by utils/elevation.cpp via
     // QGraphicsDropShadowEffect; QSS has no box-shadow so this tier
     // lives outside the stylesheet). Alpha channel carries opacity.
@@ -72,6 +74,7 @@ struct ThemeTokens {
     QColor danger_pressed;    // {{danger_pressed}} 危险钮按压底
     QColor hover_bg;          // {{hover_bg}} 实底悬停(亮色表;dark 走 hover_overlay)
     QColor primary_disabled_bg; // {{primary_disabled_bg}} 主按钮禁用底(亮色表)
+    QColor accent_soft;       // {{accent_soft}} accent 低透明软底(徽标/图标盘)
     QString checkbox_checked;   // {{checkbox_checked}} 勾选态图标 qrc 路径(家族×主题变体)
     QString checkbox_unchecked; // {{checkbox_unchecked}} 未勾选态图标 qrc 路径
     ThemeShape shape;         // 控件圆角三档(卡片 12/控件 8/小件 4)
@@ -101,6 +104,10 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
         t.shadow_card    = QColor(0, 0, 0, 90);
         t.shadow_raised  = QColor(0, 0, 0, 115);
         t.shadow_pop     = QColor(0, 0, 0, 153);
+        // Semantic colors (prototype --ok/--warn dark values, constant
+        // across families like light mode).
+        t.success        = QColor(0x4a, 0xde, 0x80);
+        t.warn           = QColor(0xfb, 0xbf, 0x24);
         switch (family) {
             case ThemeFamily::Warm:
                 t.window          = QColor(0x16, 0x12, 0x0f);
@@ -173,6 +180,10 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
         t.shadow_card    = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 20);
         t.shadow_raised  = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 31);
         t.shadow_pop     = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 46);
+        // Semantic colors (prototype --ok/--warn light values, constant
+        // across families).
+        t.success        = QColor(0x15, 0x80, 0x3d);
+        t.warn           = QColor(0xb4, 0x53, 0x09);
         switch (family) {
             case ThemeFamily::Warm:
                 t.window          = QColor(0xf7, 0xf5, 0xf2);
@@ -233,6 +244,11 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
                 break;
         }
     }
+    // Accent-soft plate: accent rgb at a mode-dependent low alpha
+    // (prototype --accent-soft: 0.08 light / 0.14 dark). Derived here so
+    // family accent retunes flow through automatically.
+    t.accent_soft = QColor(t.accent.red(), t.accent.green(), t.accent.blue(),
+                           theme == ThemeType::Dark ? 36 : 20);
     // checkbox 图标走家族×主题 12 枚 qrc 预生成 SVG 变体
     // (resources/icons/checkbox-*-<family>-<theme>.svg):几何同形,
     // 着色取本家族色板(checked 底=accent/勾=accent_text,unchecked

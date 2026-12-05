@@ -7,7 +7,11 @@
 
 #include "task_table_widget.hpp"
 
+#include "utils/status_style.hpp"
+
+#include <QBrush>
 #include <QDropEvent>
+#include <QEvent>
 
 namespace falcon::desktop {
 
@@ -21,6 +25,36 @@ TaskTableWidget::TaskTableWidget(QWidget* parent)
     setDragDropOverwriteMode(false);
     setDefaultDropAction(Qt::MoveAction);
     setDropIndicatorShown(true);
+}
+
+bool TaskTableWidget::event(QEvent* event)
+{
+    // App-wide stylesheet application (theme/family switch) reaches every
+    // widget as StyleChange; table item foreground colors bypass QSS, so
+    // re-apply them from the synced semantic tokens here.
+    if (event->type() == QEvent::StyleChange) {
+        refresh_status_colors();
+    }
+    return QTableWidget::event(event);
+}
+
+void TaskTableWidget::refresh_status_colors()
+{
+    for (int row = 0; row < rowCount(); ++row) {
+        for (int column = 0; column < columnCount(); ++column) {
+            auto* item = this->item(row, column);
+            if (item == nullptr) {
+                continue;
+            }
+            const QVariant status = item->data(semantic::kStatusDataRole);
+            if (!status.isValid()) {
+                continue;
+            }
+            item->setData(Qt::ForegroundRole,
+                          QBrush(semantic::status_color(
+                              semantic::status_from_variant(status))));
+        }
+    }
 }
 
 void TaskTableWidget::startDrag(Qt::DropActions actions)

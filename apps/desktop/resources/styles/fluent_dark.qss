@@ -638,6 +638,24 @@ QPushButton#viewSegmentButton:checked:hover {
     font-size: 12px;
 }
 
+/* 网格卡状态行语义色:taskStatus 动态属性(utils/status_style 产出),
+   idle 无规则走上面的默认次级文字色 */
+QLabel#cardInfoLabel[taskStatus="done"] {
+    color: {{success}};
+}
+
+QLabel#cardInfoLabel[taskStatus="failed"] {
+    color: {{danger}};
+}
+
+QLabel#cardInfoLabel[taskStatus="warn"] {
+    color: {{warn}};
+}
+
+QLabel#cardInfoLabel[taskStatus="running"] {
+    color: {{accent}};
+}
+
 #gridScrollArea,
 QScrollArea#gridScrollArea > QWidget > QWidget {
     background: transparent;

@@ -84,6 +84,7 @@ set(SOURCES
     src/utils/clipboard_monitor.cpp
     src/utils/theme_manager.cpp
     src/utils/elevation.cpp
+    src/utils/status_style.cpp
     src/utils/icon_utils.cpp
     src/utils/qr_code.cpp
     # vendored quirc（QR 解码，UI-SEND-007；ISC，见 utils/quirc/README.md）
