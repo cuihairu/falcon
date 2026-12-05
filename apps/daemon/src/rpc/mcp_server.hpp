@@ -24,8 +24,9 @@ namespace falcon::daemon::rpc {
 /// 阶段边界：GET（SSE 服务器→客户端通知流）经 validate_sse_request
 /// 准入、流本体由 JsonRpcServer 连接线程承载（通知扇出复用
 /// broadcast_notification，阶段 2 增量 3）；批量请求不支持（回 400）；
-/// 工具面为设计文档 §3 的 13 个只读+控制工具（阶段 1 的 10 个 +
-/// 阶段 2 增量 1 的全局选项 2 个与做种 1 个），无资源/提示词面。
+/// 工具面为 21 个只读+控制工具（阶段 1 的 10 个 + 阶段 2 增量 1 的
+/// 全局选项 2 个与做种 1 个 + DDC-005c 的设备面 8 个：配对/连接状态/
+/// 传送直通 falcon.* 同名方法），无资源/提示词面。
 class McpServer {
 public:
     struct Request {
@@ -74,7 +75,7 @@ private:
     std::deque<std::string> sessions_;  // FIFO，超 kMaxSessions 淘汰最旧
 };
 
-/// tools/list 清单（13 工具，静态数据——描述不拼接运行时数据，
+/// tools/list 清单（21 工具，静态数据——描述不拼接运行时数据，
 /// 防提示注入放大）。独立自由函数便于单测直接断言 schema 形状。
 nlohmann::json mcp_tools_manifest();
 

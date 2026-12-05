@@ -310,7 +310,7 @@ TEST(McpStdioCurlLoopbackTest, EndToEndThroughRealCurlAndDaemon) {
     const json r1 = json::parse(lines[0]);
     EXPECT_EQ(r1.at("result").at("serverInfo").at("name").get<std::string>(), "falcon");
     const json r2 = json::parse(lines[1]);
-    EXPECT_EQ(r2.at("result").at("tools").size(), 13u);
+    EXPECT_EQ(r2.at("result").at("tools").size(), 21u);
     const json r3 = json::parse(lines[2]);
     EXPECT_EQ(r3.at("result"), json::object());
 

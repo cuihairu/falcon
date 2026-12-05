@@ -9,11 +9,16 @@
 
 #include "rpc/json_rpc_server.hpp"
 #include "rpc/mcp_server.hpp"
+#include "rpc/pairing_service.hpp"              // DDC-005c 设备面工具对照
+#include "rpc/device_connection_service.hpp"    // DDC-005c 设备面工具对照
+#include "rpc/transfer_service.hpp"             // DDC-005c 设备面工具对照
 #include "mcp_server_test_common.hpp"
 
 #include <csignal>
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
+
+#include <filesystem>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -316,6 +321,42 @@ static json call_tool(uint16_t port, const std::string& token,
     EXPECT_EQ(resp->status, 200);
     json body = json::parse(resp->body);
     return body.at("result");
+}
+
+/// 直连 /jsonrpc（与 MCP 工具同一 dispatch 面），返回完整响应信封
+static json rpc_direct(uint16_t port, const std::string& token,
+                       const char* method, json params) {
+    params.insert(params.begin(), json("token:" + token));
+    json req = json{{"jsonrpc", "2.0"}, {"id", 1},
+                    {"method", method}, {"params", params}};
+    const std::string body = req.dump();
+    std::string http =
+        "POST /jsonrpc HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+        "Content-Type: application/json\r\nContent-Length: " +
+        std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+    auto resp = http_exchange(port, http);
+    EXPECT_TRUE(resp.has_value());
+    EXPECT_EQ(resp->status, 200);
+    return json::parse(resp->body);
+}
+
+/// 结果一致性：MCP structuredContent 与 JSON-RPC result 逐字段相等
+static void expect_result_parity(const json& rpc_resp, const json& mcp_result) {
+    ASSERT_TRUE(rpc_resp.contains("result")) << rpc_resp.dump();
+    ASSERT_TRUE(mcp_result.contains("structuredContent")) << mcp_result.dump();
+    EXPECT_EQ(mcp_result.at("structuredContent"), rpc_resp.at("result"));
+}
+
+/// 业务错误一致性：MCP isError 文本与 JSON-RPC error 同码同文案
+static void expect_error_parity(const json& rpc_resp, const json& mcp_result) {
+    ASSERT_TRUE(rpc_resp.contains("error")) << rpc_resp.dump();
+    ASSERT_TRUE(mcp_result.contains("isError")) << mcp_result.dump();
+    const json& err = rpc_resp.at("error");
+    const std::string expected =
+        "Error(" + std::to_string(err.at("code").get<int>()) + "): " +
+        err.at("message").get<std::string>();
+    EXPECT_EQ(mcp_result.at("content").at(0).at("text").get<std::string>(),
+              expected);
 }
 
 /// 必须是 32 hex 字符
@@ -750,7 +791,7 @@ TEST(McpServerHttpTest, UnknownMethodReturns32601) {
 TEST(McpToolsManifestTest, ManifestSchemaShape) {
     json tools = falcon::daemon::rpc::mcp_tools_manifest();
     ASSERT_TRUE(tools.is_array());
-    ASSERT_EQ(tools.size(), 13u);
+    ASSERT_EQ(tools.size(), 21u);
 
     std::set<std::string> names;
     for (const auto& t : tools) {
@@ -778,12 +819,18 @@ TEST(McpToolsManifestTest, ManifestSchemaShape) {
         "falcon_pause_all",         "falcon_resume_all",
         "falcon_get_global_stats",  "falcon_get_task_files",
         "falcon_get_global_option", "falcon_set_global_option",
-        "falcon_stop_seeding"};
+        "falcon_stop_seeding",      "falcon_pair_start",
+        "falcon_pair_status",       "falcon_pair_enter",
+        "falcon_connection_status", "falcon_connection_probe",
+        "falcon_transfer_submit",   "falcon_transfer_status",
+        "falcon_transfer_cancel"};
     EXPECT_EQ(names, kExpected);
 
-    // 破坏性标注：remove / pause_all
+    // 破坏性标注：remove / pause_all / transfer_cancel
     for (const auto& t : tools) {
-        if (t.at("name") == "falcon_remove_task" || t.at("name") == "falcon_pause_all") {
+        if (t.at("name") == "falcon_remove_task"
+            || t.at("name") == "falcon_pause_all"
+            || t.at("name") == "falcon_transfer_cancel") {
             EXPECT_EQ(t.at("annotations").at("destructiveHint"), true)
                 << t.at("name");
         } else {
@@ -816,7 +863,7 @@ TEST(McpServerHttpTest, ToolsListReturnsManifestOverHttp) {
     EXPECT_EQ(resp->status, 200);
     json body = json::parse(resp->body);
     ASSERT_TRUE(body.at("result").at("tools").is_array());
-    EXPECT_EQ(body.at("result").at("tools").size(), 13u);
+    EXPECT_EQ(body.at("result").at("tools").size(), 21u);
 }
 
 // ---- tools/call 翻译层 ----
@@ -904,3 +951,123 @@ TEST(McpServerHttpTest, AddOptionWhitelistAndConflictsSurfaceAsIsError) {
     EXPECT_EQ(json::parse(shape->body).at("error").at("code"), -32602);
 }
 
+
+// ---- 设备面工具（DDC-005c）：与 JSON-RPC 同 dispatch 面的一致性 ----
+// 服务接线同 daemon main.cpp（set_*_service 裸指针登记，start 后接线
+// 同样生效——dispatch 在请求期解引用成员）。验收口径：工具返回与
+// JSON-RPC 的结果/错误逐字段一致（structuredContent == result；
+// isError 文本 == "Error(code): message"）。
+//
+// 注意 pairStart 不可做整响应 parity：两次调用各建一次会话（code/
+// expires_at 均为随机/时刻值），故 pairing 面的确定性 parity 对取
+// pairStatus（同一会话的确定读）断言。
+
+TEST(McpDeviceToolsTest, PairingToolsMatchJsonRpcParity) {
+    falcon::DownloadEngine engine;
+    auto server = make_server(engine);
+    const auto store = std::filesystem::temp_directory_path()
+                       / "falcon-mcp-pair-tools.json";
+    std::filesystem::remove(store);  // 防前轮残留台账串扰
+    falcon::daemon::rpc::PairingService pairing(store.generic_string());
+    server->set_pairing_service(&pairing);
+    std::string sid = open_session(server->port(), kSecret);
+
+    // pairStart：结构面 parity（键集合同 JSON-RPC；ttl 为正数）
+    json mcp_start = call_tool(server->port(), kSecret, sid,
+                               "falcon_pair_start", json::object());
+    ASSERT_TRUE(mcp_start.contains("structuredContent")) << mcp_start.dump();
+    const json& started = mcp_start.at("structuredContent");
+    ASSERT_TRUE(started.contains("code") && started.at("code").is_string());
+    ASSERT_TRUE(started.contains("expires_at")
+                && started.at("expires_at").is_number_integer());
+    ASSERT_TRUE(started.contains("ttl_seconds")
+                && started.at("ttl_seconds").is_number_integer());
+    EXPECT_GT(started.at("ttl_seconds").get<int>(), 0);
+
+    // pairStatus：两路读同一会话 → 整响应 parity（pending 态在场）
+    expect_result_parity(
+        rpc_direct(server->port(), kSecret, "falcon.pairStatus", json::array()),
+        call_tool(server->port(), kSecret, sid, "falcon_pair_status",
+                  json::object()));
+
+    // pairEnter 业务错误一致（泵未接线：-32000，两路同码同文案）
+    expect_error_parity(
+        rpc_direct(server->port(), kSecret, "falcon.pairEnter",
+                   json::array({"FLCN-ABC", "http://127.0.0.1:6800"})),
+        call_tool(server->port(), kSecret, sid, "falcon_pair_enter",
+                  json{{"code", "FLCN-ABC"},
+                       {"endpoint", "http://127.0.0.1:6800"}}));
+
+    std::filesystem::remove(store);
+}
+
+TEST(McpDeviceToolsTest, ConnectionToolsMatchJsonRpcParity) {
+    falcon::DownloadEngine engine;
+    auto server = make_server(engine);
+    falcon::daemon::rpc::DeviceConnectionService connections;
+    server->set_device_connection_service(&connections);
+    std::string sid = open_session(server->port(), kSecret);
+
+    // 空状态表：整响应 parity（无台账注入 → devices 空表确定性）
+    expect_result_parity(
+        rpc_direct(server->port(), kSecret, "falcon.connectionStatus",
+                   json::array()),
+        call_tool(server->port(), kSecret, sid, "falcon_connection_status",
+                  json::object()));
+
+    // 未知过滤 id：-32000 业务错误 parity
+    expect_error_parity(
+        rpc_direct(server->port(), kSecret, "falcon.connectionStatus",
+                   json::array({"nope"})),
+        call_tool(server->port(), kSecret, sid, "falcon_connection_status",
+                  json{{"device_id", "nope"}}));
+
+    // probe 端口越界：工具层协议错误 -32602（无 isError，HTTP 200 信封）
+    auto resp = mcp_request(
+        server->port(), "POST", kSecret, sid,
+        rpc_body(20, "tools/call",
+                 json{{"name", "falcon_connection_probe"},
+                      {"arguments", json{{"device_id", "d"},
+                                         {"host", "127.0.0.1"},
+                                         {"port", 70000}}}})
+            .dump());
+    ASSERT_TRUE(resp.has_value());
+    EXPECT_EQ(json::parse(resp->body).at("error").at("code"), -32602);
+}
+
+TEST(McpDeviceToolsTest, TransferToolsMatchJsonRpcParity) {
+    falcon::DownloadEngine engine;
+    auto server = make_server(engine);
+    falcon::daemon::rpc::TransferService transfers;
+    server->set_transfer_service(&transfers);
+    std::string sid = open_session(server->port(), kSecret);
+
+    // 空台账：整响应 parity
+    expect_result_parity(
+        rpc_direct(server->port(), kSecret, "falcon.transferStatus",
+                   json::array()),
+        call_tool(server->port(), kSecret, sid, "falcon_transfer_status",
+                  json::object()));
+
+    // 未知 id：-32000 业务错误 parity
+    expect_error_parity(
+        rpc_direct(server->port(), kSecret, "falcon.transferStatus",
+                   json::array({"xfer-nope"})),
+        call_tool(server->port(), kSecret, sid, "falcon_transfer_status",
+                  json{{"transfer_id", "xfer-nope"}}));
+
+    // 通道未绑定：-32000 业务错误 parity（形状合法才落服务层）
+    expect_error_parity(
+        rpc_direct(server->port(), kSecret, "falcon.transferSubmit",
+                   json::array({"dev-a", "/tmp/f.bin"})),
+        call_tool(server->port(), kSecret, sid, "falcon_transfer_submit",
+                  json{{"device_id", "dev-a"}, {"path", "/tmp/f.bin"}}));
+
+    // 空串穿透工具层：服务层 -32602 parity（require_string 只拦缺失，
+    // 不拦空串——形状语义归服务层，与 JSON-RPC 直调同判）
+    expect_error_parity(
+        rpc_direct(server->port(), kSecret, "falcon.transferCancel",
+                   json::array({""})),
+        call_tool(server->port(), kSecret, sid, "falcon_transfer_cancel",
+                  json{{"transfer_id", ""}}));
+}

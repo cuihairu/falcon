@@ -302,17 +302,74 @@ json translate_tool_call(const std::string& tool, const json& args,
                         json::array({gid}));
     }
 
+    // ---- 设备面工具（DDC-005c）：配对 / 连接状态 / 传送 ----
+    // 薄适配：工具参数 → falcon.* 位置参数的形状翻译；业务形状校验与
+    // 结果/错误全部在服务层原样透传（-32602/-32000 经 wrap_tool_result
+    // 映射 isError），工具返回与 JSON-RPC 逐字段一致。
+    if (tool == "falcon_pair_start")
+        return dispatch("falcon.pairStart", json::array());
+    if (tool == "falcon_pair_status")
+        return dispatch("falcon.pairStatus", json::array());
+    if (tool == "falcon_pair_enter") {
+        return dispatch("falcon.pairEnter",
+                        json::array({require_string("code"),
+                                     require_string("endpoint")}));
+    }
+    if (tool == "falcon_connection_status") {
+        json params = json::array();
+        if (auto it = args.find("device_id"); it != args.end()) {
+            if (!it->is_string())
+                throw_invalid("Invalid params: 'device_id' must be a string");
+            params.push_back(*it);
+        }
+        return dispatch("falcon.connectionStatus", std::move(params));
+    }
+    if (tool == "falcon_connection_probe") {
+        auto port = args.find("port");
+        if (port == args.end() || !port->is_number_integer())
+            throw_invalid("Invalid params: 'port' (integer) is required");
+        const int port_num = port->get<int>();
+        if (port_num <= 0 || port_num > 65535)
+            throw_invalid("Invalid params: 'port' must be 1-65535");
+        return dispatch("falcon.connectionProbe",
+                        json::array({require_string("device_id"),
+                                     require_string("host"),
+                                     std::to_string(port_num)}));
+    }
+    if (tool == "falcon_transfer_submit")
+        return dispatch("falcon.transferSubmit",
+                        json::array({require_string("device_id"),
+                                     require_string("path")}));
+    if (tool == "falcon_transfer_status") {
+        json params = json::array();
+        if (auto it = args.find("transfer_id"); it != args.end()) {
+            if (!it->is_string())
+                throw_invalid("Invalid params: 'transfer_id' must be a string");
+            params.push_back(*it);
+        }
+        return dispatch("falcon.transferStatus", std::move(params));
+    }
+    if (tool == "falcon_transfer_cancel")
+        return dispatch("falcon.transferCancel",
+                        json::array({require_string("transfer_id")}));
+
     // 兜底（handle_request 已先验白名单，正常到不了这里）
     throw_invalid("Unknown tool: " + tool);
 }
 
 bool is_known_tool(const std::string& name) {
     static const std::set<std::string> kTools = {
-        "falcon_add_download",   "falcon_list_tasks",     "falcon_get_task",
-        "falcon_pause_task",     "falcon_resume_task",    "falcon_remove_task",
-        "falcon_pause_all",      "falcon_resume_all",     "falcon_get_global_stats",
-        "falcon_get_task_files", "falcon_get_global_option",
-        "falcon_set_global_option", "falcon_stop_seeding"};
+        "falcon_add_download",      "falcon_list_tasks",
+        "falcon_get_task",          "falcon_pause_task",
+        "falcon_resume_task",       "falcon_remove_task",
+        "falcon_pause_all",         "falcon_resume_all",
+        "falcon_get_global_stats",  "falcon_get_task_files",
+        "falcon_get_global_option", "falcon_set_global_option",
+        "falcon_stop_seeding",      "falcon_pair_start",
+        "falcon_pair_status",       "falcon_pair_enter",
+        "falcon_connection_status", "falcon_connection_probe",
+        "falcon_transfer_submit",   "falcon_transfer_status",
+        "falcon_transfer_cancel"};
     return kTools.count(name) != 0;
 }
 
@@ -702,6 +759,121 @@ nlohmann::json mcp_tools_manifest() {
             json{{"title", "Stop seeding"},
                  {"readOnlyHint", false},
                  {"openWorldHint", false}}),
+
+        // ---- 设备面（DDC-005c）：配对 / 连接状态 / 传送 ----
+        tool("falcon_pair_start",
+             "Generate a one-time pairing code on this device. Another Falcon "
+             "device pairs by entering the code (falcon_pair_enter with this "
+             "daemon's RPC base URL). The session expires after its TTL. "
+             "Returns code, expires_at and ttl_seconds.",
+             json::object(), json::array(),
+             json{{"title", "Start pairing"},
+                  {"readOnlyHint", false},
+                  {"openWorldHint", false}}),
+
+        tool("falcon_pair_status",
+             "List paired devices and the current pairing session "
+             "(pending/confirmed/failed, or null when idle).",
+             json::object(), json::array(),
+             json{{"title", "Pairing status"},
+                  {"readOnlyHint", true},
+                  {"openWorldHint", false}}),
+
+        tool("falcon_pair_enter",
+             "Pair with a peer device by entering the one-time code shown on "
+             "it. endpoint is the peer daemon RPC base URL (e.g. "
+             "http://127.0.0.1:6800). Wrong, expired or replayed codes fail "
+             "with the peer's reason.",
+             [&] {
+                 json p = json::object();
+                 p["code"] = prop("string",
+                                  "Pairing code shown on the peer device "
+                                  "(FLCN-XXXXX-XXXXX).");
+                 p["endpoint"] = prop("string", "Peer daemon RPC base URL.");
+                 return p;
+             }(),
+             json::array({"code", "endpoint"}),
+             json{{"title", "Enter pairing code"},
+                  {"readOnlyHint", false},
+                  {"openWorldHint", false}}),
+
+        tool("falcon_connection_status",
+             "List known devices with connection state (online direct / online "
+             "relay / offline) and activity counters. Pass device_id to "
+             "filter to a single device.",
+             [&] {
+                 json p = json::object();
+                 p["device_id"] = prop("string", "Optional device id filter.");
+                 return p;
+             }(),
+             json::array(),
+             json{{"title", "Connection status"},
+                  {"readOnlyHint", true},
+                  {"openWorldHint", false}}),
+
+        tool("falcon_connection_probe",
+             "Probe one device address: send a UDP echo token to host:port "
+             "and wait for the reply. Reports whether the address is "
+             "reachable and the round-trip outcome.",
+             [&] {
+                 json p = json::object();
+                 p["device_id"] = prop("string", "Device being probed.");
+                 p["host"] = prop("string", "IPv4 host to probe.");
+                 json port = prop("integer", "UDP port to probe (1-65535).");
+                 port["minimum"] = 1;
+                 port["maximum"] = 65535;
+                 p["port"] = std::move(port);
+                 return p;
+             }(),
+             json::array({"device_id", "host", "port"}),
+             json{{"title", "Probe device"},
+                  {"readOnlyHint", true},
+                  {"openWorldHint", false}}),
+
+        tool("falcon_transfer_submit",
+             "Send a local file to another paired device over the device "
+             "transfer channel. Returns a transfer id (xfer-...) for "
+             "falcon_transfer_status / falcon_transfer_cancel. Fails when "
+             "the transfer transport is not bound (device channel required).",
+             [&] {
+                 json p = json::object();
+                 p["device_id"] = prop("string", "Destination device id.");
+                 p["path"] = prop("string", "Local file path to send.");
+                 return p;
+             }(),
+             json::array({"device_id", "path"}),
+             json{{"title", "Send file to device"},
+                  {"readOnlyHint", false},
+                  {"openWorldHint", false}}),
+
+        tool("falcon_transfer_status",
+             "List device-to-device transfers (send and receive) with status "
+             "and byte counts plus an active/done/failed summary. Pass "
+             "transfer_id to fetch one row; an unknown id is an error.",
+             [&] {
+                 json p = json::object();
+                 p["transfer_id"] =
+                     prop("string", "Optional transfer id filter.");
+                 return p;
+             }(),
+             json::array(),
+             json{{"title", "Transfer status"},
+                  {"readOnlyHint", true},
+                  {"openWorldHint", false}}),
+
+        tool("falcon_transfer_cancel",
+             "Cancel an active (queued or sending) transfer by id. Transfers "
+             "already in a terminal state are not cancellable.",
+             [&] {
+                 json p = json::object();
+                 p["transfer_id"] = prop("string", "Transfer id to cancel.");
+                 return p;
+             }(),
+             json::array({"transfer_id"}),
+             json{{"title", "Cancel transfer"},
+                  {"readOnlyHint", false},
+                  {"destructiveHint", true},
+                  {"openWorldHint", false}}),
     });
 }
 
