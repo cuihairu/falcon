@@ -118,6 +118,8 @@ if(nlohmann_json_FOUND)
         src/rpc/browse_service.hpp
         src/rpc/pairing_service.cpp
         src/rpc/pairing_service.hpp
+        src/rpc/device_registry_service.cpp
+        src/rpc/device_registry_service.hpp
         src/rpc/device_connection_service.cpp
         src/rpc/device_connection_service.hpp
         src/rpc/transfer_service.cpp

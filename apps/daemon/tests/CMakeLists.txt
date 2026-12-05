@@ -68,6 +68,23 @@ include(GoogleTest)
 gtest_discover_tests(falcon_daemon_rpc_tests)
 gtest_discover_tests(falcon_daemon_config_tests)
 
+# 设备组注册中心（DDC-011）：成员表副本 + 授权表落盘重启恢复
+add_executable(falcon_daemon_device_registry_tests
+    device_registry_test.cpp
+)
+target_link_libraries(falcon_daemon_device_registry_tests
+    PRIVATE
+        falcon_daemon_rpc
+        GTest::gtest
+        GTest::gtest_main
+)
+target_include_directories(falcon_daemon_device_registry_tests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+target_compile_features(falcon_daemon_device_registry_tests PRIVATE cxx_std_17)
+gtest_discover_tests(falcon_daemon_device_registry_tests)
+
 # P2SP 公告组件（§16.4）：swarm_announcer.cpp 直接编进测试目标（真实
 # 网关经 SwarmAnnouncerGateway 接缝替换为 fake，无需 CURL/swarmd client）
 add_executable(falcon_daemon_swarm_announcer_tests
