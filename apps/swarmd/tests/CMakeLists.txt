@@ -53,7 +53,22 @@ gtest_discover_tests(falcon_swarm_unit_tests
 # 时该 target 不存在，整腿退场——与 client_tests 同守卫形制）
 set(FALCON_SWARM_LOOPBACK_RELAY_SOURCES "")
 if(TARGET falcon_swarm_client)
-    list(APPEND FALCON_SWARM_LOOPBACK_RELAY_SOURCES swarm_relay_loopback_test.cpp)
+    list(APPEND FALCON_SWARM_LOOPBACK_RELAY_SOURCES
+        swarm_relay_loopback_test.cpp
+        relay_signaling_test.cpp
+    )
+endif()
+
+# 受认证信令缝 × 真数据通道集成腿（DDC-003a × DDC-002b）：falcon_protocols
+# 与 LibDataChannel 双双在位才编。LibDataChannel 的 imported target 是
+# 目录作用域的（libs/protocols 里 find_package 的不可见），本目录自取。
+find_package(LibDataChannel CONFIG QUIET)
+set(FALCON_SWARM_LOOPBACK_RELAY_E2E_SOURCES "")
+if(TARGET falcon_swarm_client AND TARGET falcon_protocols
+        AND TARGET LibDataChannel::LibDataChannel)
+    list(APPEND FALCON_SWARM_LOOPBACK_RELAY_E2E_SOURCES
+        relay_signaling_channel_e2e_test.cpp
+    )
 endif()
 
 add_executable(falcon_swarm_loopback_tests
@@ -61,6 +76,7 @@ add_executable(falcon_swarm_loopback_tests
     swarm_rdv_loopback_test_part2.cpp
     swarm_rpc_transport_test.cpp
     ${FALCON_SWARM_LOOPBACK_RELAY_SOURCES}
+    ${FALCON_SWARM_LOOPBACK_RELAY_E2E_SOURCES}
     swarm_rdv_harness.hpp
 )
 
@@ -72,6 +88,17 @@ target_link_libraries(falcon_swarm_loopback_tests
         GTest::gtest_main
         Threads::Threads
 )
+
+# 集成腿的库闭包：DeviceChannelSession/PeerPunch 实现 + rtc 符号
+#（falcon_protocols PRIVATE 链 LibDataChannel，静态库 PRIVATE 依赖仍上
+# 消费方链接线）
+if(FALCON_SWARM_LOOPBACK_RELAY_E2E_SOURCES)
+    target_link_libraries(falcon_swarm_loopback_tests
+        PRIVATE
+            falcon_protocols
+            LibDataChannel::LibDataChannel
+    )
+endif()
 
 target_include_directories(falcon_swarm_loopback_tests
     PRIVATE

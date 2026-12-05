@@ -137,6 +137,17 @@ if(TARGET CURL::libcurl)
     )
 
     target_compile_features(falcon_swarm_client PRIVATE cxx_std_17)
+
+    # 受认证信令缝（DDC-003a）：falcon::net::ISignalingChannel 的 relay
+    # 背书实现——只依赖 protocols 的公共头（device_channel.hpp，无
+    # libdatachannel 符号），protocols 包缺席时整体不进库
+    if(TARGET falcon_protocols)
+        target_sources(falcon_swarm_client PRIVATE
+            src/client/relay_signaling_channel.cpp
+            src/client/relay_signaling_channel.hpp
+        )
+        target_link_libraries(falcon_swarm_client PUBLIC falcon_protocols)
+    endif()
 else()
     message(STATUS "CURL not found: falcon_swarm_client skipped "
                    "(rendezvous + falcon-swarmd binary still built)")
