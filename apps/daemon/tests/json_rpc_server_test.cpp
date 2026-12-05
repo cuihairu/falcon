@@ -7,6 +7,7 @@
 #include "rpc/web_console_assets.hpp"
 
 #include <falcon/protocols/file_hash.hpp>  // FileHasher（终验哈希对账）
+#include <falcon/protocols/net/device_permission.hpp>  // DDC-008a 授权表门
 
 #include <csignal>
 #include <gtest/gtest.h>
@@ -2514,6 +2515,274 @@ TEST(JsonRpcServerTransferTest, TransferFrameDispatchAndTokenGate) {
     ASSERT_TRUE(gated.contains("error"));
     EXPECT_EQ(gated["error"]["code"], -32001);
     EXPECT_EQ(sunk.size(), 1u);
+}
+
+// ---- DDC-008a 入站授权门：接收侧处理 OFFER 前按发送方设备 id 查表 ----
+
+namespace {
+
+/// DDC-008a 用合法 64-hex 设备 id（DevicePermissionStore::grant 要求形状）
+std::string device_id_from_seed(const std::string& seed) {
+    static const char* hexdigits = "0123456789abcdef";
+    std::string id(64, '0');
+    for (std::size_t i = 0; i < id.size(); ++i) {
+        id[i] = hexdigits[(static_cast<unsigned char>(seed[i % seed.size()]) +
+                           i) % 16];
+    }
+    return id;
+}
+
+} // namespace
+
+/// 授权门未放行（default-deny）：OFFER 在落账/落盘之前被拒，发送方收
+/// REFUSE(unauthorized)，接收侧零台账、目录都不创建（撤权后的形状同此）
+TEST(JsonRpcServerTransferTest, InboundAuthorizerDeniesUngrantedSender) {
+    const auto tmp = std::filesystem::temp_directory_path()
+                     / ("falcon-xfer-auth-" + std::to_string(getpid()));
+    std::filesystem::remove_all(tmp);
+    const auto recv_dir = tmp / "received";
+    const auto src = make_random_file(tmp / "src", "denied.bin", 64 * 1024);
+
+    falcon::net::DevicePermissionStore grants;  // 空表 = 全部默认拒绝
+    falcon::daemon::rpc::TransferService::Config scfg;
+    scfg.chunk_size = 16 * 1024;
+    falcon::daemon::rpc::TransferService::Config rcfg;
+    rcfg.chunk_size = 16 * 1024;
+    rcfg.save_dir = recv_dir.generic_string();
+    TransferLoopbackPair pair(scfg, rcfg);
+    pair.receiver.set_inbound_authorizer(
+        [&grants](const std::string& peer) {
+            return grants.check(peer,
+                                falcon::net::DeviceCapability::kFileTransfer);
+        });
+
+    const std::string peer = device_id_from_seed("dev-a");
+    json submitted = pair.sender.submit_transfer(
+        json::array({peer, src.generic_string()}));
+    ASSERT_TRUE(submitted.contains("id")) << submitted.dump();
+    const std::string id = submitted["id"];
+
+    std::string status;
+    ASSERT_TRUE(wait_transfer_terminal(pair.sender, id, status));
+    EXPECT_EQ(status, "refused");
+    falcon::daemon::rpc::TransferRecord send_row;
+    ASSERT_TRUE(pair.sender.record_snapshot(id, send_row));
+    EXPECT_EQ(send_row.reason, "unauthorized");
+
+    // 接收侧：无台账行、无落盘目录（先于校验/落账/落盘的证明）
+    falcon::daemon::rpc::TransferRecord recv_row;
+    EXPECT_FALSE(pair.receiver.record_snapshot(id, recv_row));
+    EXPECT_FALSE(std::filesystem::exists(recv_dir));
+    std::filesystem::remove_all(tmp);
+}
+
+/// 授权门放行：获准设备的传送照常走完（字节级一致 + SHA 终验），
+/// 接收台账 from 记账（发送方自报，DDC-002b 前的过渡形态）
+TEST(JsonRpcServerTransferTest, InboundAuthorizerAllowsGrantedSender) {
+    const auto tmp = std::filesystem::temp_directory_path()
+                     / ("falcon-xfer-auth-ok-" + std::to_string(getpid()));
+    std::filesystem::remove_all(tmp);
+    const auto recv_dir = tmp / "received";
+    const auto src = make_random_file(tmp / "src", "granted.bin", 200 * 1024);
+    const std::string expect_sha = file_sha256(src);
+
+    falcon::net::DevicePermissionStore grants;
+    falcon::daemon::rpc::TransferService::Config scfg;
+    scfg.chunk_size = 32 * 1024;
+    falcon::daemon::rpc::TransferService::Config rcfg;
+    rcfg.chunk_size = 32 * 1024;
+    rcfg.save_dir = recv_dir.generic_string();
+    TransferLoopbackPair pair(scfg, rcfg);
+    pair.receiver.set_inbound_authorizer(
+        [&grants](const std::string& peer) {
+            return grants.check(peer,
+                                falcon::net::DeviceCapability::kFileTransfer);
+        });
+
+    const std::string peer = device_id_from_seed("dev-a");
+    grants.grant(peer, falcon::net::DeviceCapability::kFileTransfer, "tester");
+
+    json submitted = pair.sender.submit_transfer(
+        json::array({peer, src.generic_string()}));
+    ASSERT_TRUE(submitted.contains("id")) << submitted.dump();
+    const std::string id = submitted["id"];
+
+    std::string status;
+    ASSERT_TRUE(wait_transfer_terminal(pair.sender, id, status));
+    EXPECT_EQ(status, "done");
+
+    const auto dest = recv_dir / "granted.bin";
+    ASSERT_TRUE(std::filesystem::exists(dest));
+    EXPECT_EQ(file_sha256(dest), expect_sha);
+    falcon::daemon::rpc::TransferRecord recv_row;
+    ASSERT_TRUE(pair.receiver.record_snapshot(id, recv_row));
+    EXPECT_EQ(recv_row.status, "done");
+    EXPECT_EQ(recv_row.device_id, peer);
+    std::filesystem::remove_all(tmp);
+}
+
+/// 撤权即刻生效：先传成功，revoke 后的新请求被拒（reason=unauthorized，
+/// 非 exists——门先于一切校验），早前成品不受影响
+TEST(JsonRpcServerTransferTest, InboundAuthorizerRevokedSenderRejectedAgain) {
+    const auto tmp = std::filesystem::temp_directory_path()
+                     / ("falcon-xfer-auth-rev-" + std::to_string(getpid()));
+    std::filesystem::remove_all(tmp);
+    const auto recv_dir = tmp / "received";
+    const auto src = make_random_file(tmp / "src", "gated.bin", 96 * 1024);
+
+    falcon::net::DevicePermissionStore grants;
+    falcon::daemon::rpc::TransferService::Config scfg;
+    scfg.chunk_size = 16 * 1024;
+    falcon::daemon::rpc::TransferService::Config rcfg;
+    rcfg.chunk_size = 16 * 1024;
+    rcfg.save_dir = recv_dir.generic_string();
+    TransferLoopbackPair pair(scfg, rcfg);
+    pair.receiver.set_inbound_authorizer(
+        [&grants](const std::string& peer) {
+            return grants.check(peer,
+                                falcon::net::DeviceCapability::kFileTransfer);
+        });
+
+    const std::string peer = device_id_from_seed("dev-a");
+    grants.grant(peer, falcon::net::DeviceCapability::kFileTransfer, "tester");
+    json first = pair.sender.submit_transfer(
+        json::array({peer, src.generic_string()}));
+    ASSERT_TRUE(first.contains("id"));
+    std::string status;
+    ASSERT_TRUE(wait_transfer_terminal(pair.sender, first["id"], status));
+    ASSERT_EQ(status, "done");
+
+    grants.revoke(peer, falcon::net::DeviceCapability::kFileTransfer,
+                  "tester");
+    json second = pair.sender.submit_transfer(
+        json::array({peer, src.generic_string()}));
+    ASSERT_TRUE(second.contains("id"));
+    const std::string id2 = second["id"];
+    ASSERT_TRUE(wait_transfer_terminal(pair.sender, id2, status));
+    EXPECT_EQ(status, "refused");
+    falcon::daemon::rpc::TransferRecord send_row;
+    ASSERT_TRUE(pair.sender.record_snapshot(id2, send_row));
+    EXPECT_EQ(send_row.reason, "unauthorized");
+
+    // 第二次请求零台账零落盘；第一份成品原样在位
+    falcon::daemon::rpc::TransferRecord recv_row;
+    EXPECT_FALSE(pair.receiver.record_snapshot(id2, recv_row));
+    EXPECT_TRUE(std::filesystem::exists(recv_dir / "gated.bin"));
+    EXPECT_FALSE(std::filesystem::exists(recv_dir / "gated.bin.part"));
+    std::filesystem::remove_all(tmp);
+}
+
+/// 未设授权门 = 既有行为不变（回归守卫：授权面默认收起）
+TEST(JsonRpcServerTransferTest, NoInboundAuthorizerKeepsLegacyAccept) {
+    const auto tmp = std::filesystem::temp_directory_path()
+                     / ("falcon-xfer-auth-legacy-" + std::to_string(getpid()));
+    std::filesystem::remove_all(tmp);
+    const auto recv_dir = tmp / "received";
+    const auto src = make_random_file(tmp / "src", "legacy.bin", 64 * 1024);
+    const std::string expect_sha = file_sha256(src);
+
+    falcon::daemon::rpc::TransferService::Config scfg;
+    scfg.chunk_size = 16 * 1024;
+    falcon::daemon::rpc::TransferService::Config rcfg;
+    rcfg.chunk_size = 16 * 1024;
+    rcfg.save_dir = recv_dir.generic_string();
+    TransferLoopbackPair pair(scfg, rcfg);  // 不调 set_inbound_authorizer
+
+    json submitted = pair.sender.submit_transfer(
+        json::array({"peer-b", src.generic_string()}));
+    ASSERT_TRUE(submitted.contains("id")) << submitted.dump();
+    std::string status;
+    ASSERT_TRUE(
+        wait_transfer_terminal(pair.sender, submitted["id"], status));
+    EXPECT_EQ(status, "done");
+    ASSERT_TRUE(std::filesystem::exists(recv_dir / "legacy.bin"));
+    EXPECT_EQ(file_sha256(recv_dir / "legacy.bin"), expect_sha);
+    std::filesystem::remove_all(tmp);
+}
+
+/// 伪造/缺 from 的 OFFER 同形走 default-deny：手工构造帧直投接收侧，
+/// REFUSE(unauthorized) 可在发送侧拦到（门先于 auto_accept/name/size 校验）
+TEST(JsonRpcServerTransferTest, ForgedOfferWithoutGrantRefusedBeforeState) {
+    const auto tmp = std::filesystem::temp_directory_path()
+                     / ("falcon-xfer-auth-forge-" + std::to_string(getpid()));
+    std::filesystem::remove_all(tmp);
+    const auto recv_dir = tmp / "received";
+
+    falcon::net::DevicePermissionStore grants;  // 空表
+    falcon::daemon::rpc::TransferService::Config scfg;
+    falcon::daemon::rpc::TransferService::Config rcfg;
+    rcfg.save_dir = recv_dir.generic_string();
+    falcon::daemon::rpc::TransferTransport ta, tb;
+    falcon::daemon::rpc::TransferService sender(scfg), receiver(rcfg);
+    falcon::daemon::rpc::wire_loopback_transport(ta, tb);
+    std::mutex frames_mu;
+    std::vector<std::vector<uint8_t>> sender_frames;
+    ta.deliver = [&](const std::vector<uint8_t>& f) {
+        {
+            std::lock_guard<std::mutex> lock(frames_mu);
+            sender_frames.push_back(f);
+        }
+        sender.enqueue_inbound(f);
+    };
+    tb.deliver = [&](const std::vector<uint8_t>& f) {
+        receiver.enqueue_inbound(f);
+    };
+    sender.bind_transport(&ta);
+    receiver.bind_transport(&tb);
+    receiver.set_inbound_authorizer([&grants](const std::string& peer) {
+        return grants.check(peer,
+                            falcon::net::DeviceCapability::kFileTransfer);
+    });
+
+    // 形状合法但无 from 字段（缺 from 同空串 → default-deny 拒绝）
+    receiver.enqueue_inbound(falcon::daemon::rpc::make_transfer_frame(
+        0x01, json{{"id", "t-forge"},
+                   {"name", "forge.bin"},
+                   {"size", 4},
+                   {"sha256", std::string(64, 'a')},
+                   {"chunk", 1024}}));
+
+    // 形状合法、from 是合法但未获准的 64-hex
+    receiver.enqueue_inbound(falcon::daemon::rpc::make_transfer_frame(
+        0x01, json{{"id", "t-forge2"},
+                   {"from", device_id_from_seed("dev-b")},
+                   {"name", "forge2.bin"},
+                   {"size", 4},
+                   {"sha256", std::string(64, 'b')},
+                   {"chunk", 1024}}));
+
+    // 同步锚：两帧的 REFUSE 都回到发送侧（不猜 worker 时序）。锁只在
+    // 读取瞬间持有——sleep 必须在锁外，否则 worker 的 deliver 被饿死
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::seconds(5);
+    while (std::chrono::steady_clock::now() < deadline) {
+        {
+            std::lock_guard<std::mutex> lock(frames_mu);
+            if (sender_frames.size() >= 2u) break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    ASSERT_EQ(sender_frames.size(), 2u);
+
+    for (int i = 0; i < 2; ++i) {
+        std::vector<std::vector<uint8_t>> frames;
+        {
+            std::lock_guard<std::mutex> lock(frames_mu);
+            frames = sender_frames;
+        }
+        std::uint8_t type = 0;
+        nlohmann::json body;
+        std::vector<uint8_t> payload;
+        ASSERT_TRUE(falcon::daemon::rpc::parse_transfer_frame(
+            frames[static_cast<std::size_t>(i)], type, body, payload));
+        EXPECT_EQ(type, 0x03);  // REFUSE
+        EXPECT_EQ(body["reason"], "unauthorized");
+        EXPECT_EQ(body["id"], i == 0 ? "t-forge" : "t-forge2");
+    }
+    // 接收侧零状态：无台账行、无落盘目录
+    EXPECT_TRUE(receiver.records_snapshot().empty());
+    EXPECT_FALSE(std::filesystem::exists(recv_dir));
+    std::filesystem::remove_all(tmp);
 }
 
 /// falcon.connectionCheck（UI-D2D-001 在线探针）：台账 endpoint 缺失 →

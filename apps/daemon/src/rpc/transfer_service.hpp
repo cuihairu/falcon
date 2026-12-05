@@ -106,6 +106,15 @@ public:
                                                 const std::string& device_id)>
                                  observer);
 
+    /// 入站授权门（DDC-008a）：接收侧处理 OFFER 前以发送方设备 id 查询
+    /// （帧 `from` 字段，发送方自报；通道级身份绑定随 DDC-002b 接管）。
+    /// false → REFUSE(reason="unauthorized")，落账/落盘之前拒绝；撤权后
+    /// 的新请求同形被拒。不设 = 既有行为不变（授权面默认收起，daemon
+    /// 生产接线随设备组管理面批开启）。回调在 worker 线程调用，须线程
+    /// 安全（DevicePermissionStore::check 满足）
+    void set_inbound_authorizer(
+        std::function<bool(const std::string& peer_id)> auth);
+
     /// falcon.transferSubmit：params[0]=对端设备 id、params[1]=本地文件
     /// 路径。预生成 id、登记台账（queued）、控制队列交给 worker（哈希 +
     /// OFFER 在 worker 上做，不占 RPC 线程）。路径不是常规文件报 -32000。
@@ -165,6 +174,9 @@ private:
     TransferTransport* transport_ = nullptr;
     std::function<void(const std::string&, const std::string&)>
         submit_observer_;  ///< UI-D2D-001 路由登记缝（可空）
+    mutable std::mutex authorizer_mutex_;
+    std::function<bool(const std::string&)>
+        inbound_authorizer_;  ///< DDC-008a 入站授权门（可空 = 不设防）
 
     mutable std::mutex records_mutex_;
     std::map<std::string, TransferRecord> records_;

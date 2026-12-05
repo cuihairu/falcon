@@ -229,6 +229,12 @@ void TransferService::set_submit_observer(
     submit_observer_ = std::move(observer);
 }
 
+void TransferService::set_inbound_authorizer(
+    std::function<bool(const std::string& peer_id)> auth) {
+    std::lock_guard<std::mutex> lock(authorizer_mutex_);
+    inbound_authorizer_ = std::move(auth);
+}
+
 std::int64_t TransferService::clock_now() const { return config_.now(); }
 
 void TransferService::update_record(
@@ -512,6 +518,7 @@ void TransferService::handle_control(const Control& c) {
     }
     transport_->send(make_transfer_frame(
         kFrameOffer, json{{"id", c.id},
+                          {"from", c.device_id},
                           {"name", c.name},
                           {"size", size},
                           {"sha256", sha},
@@ -538,6 +545,20 @@ void TransferService::handle_frame(const std::vector<std::uint8_t>& frame) {
 
 void TransferService::handle_offer(const json& body) {
     const std::string id = body.value("id", "");
+    const std::string from = body.value("from", "");
+    // DDC-008a 入站授权门：先于一切校验/落账/落盘；默认拒绝语义在
+    // DevicePermissionStore::check（未注入/无效 id 一律 false）。锁内只
+    // 取副本再调用，防回调重入本类时死锁
+    std::function<bool(const std::string&)> auth;
+    {
+        std::lock_guard<std::mutex> lock(authorizer_mutex_);
+        auth = inbound_authorizer_;
+    }
+    if (auth && !auth(from)) {
+        transport_->send(make_transfer_frame(
+            kFrameRefuse, json{{"id", id}, {"reason", "unauthorized"}}));
+        return;
+    }
     const std::string name = body.value("name", "");
     const std::uint64_t size = body.value("size", std::uint64_t{0});
     const std::string sha = body.value("sha256", "");
@@ -585,7 +606,9 @@ void TransferService::handle_offer(const json& body) {
     // 台账：接收行与发送行同一形状（界面同一数据源）
     TransferRecord record;
     record.id = id;
-    record.device_id = "";  // 帧不携带身份：对端绑定由通道层保证（DDC 链）
+    // DDC-008a 起 OFFER 携带发送方自报 id（from）；通道级强身份随 DDC-002b
+    // 接管后可改为不可伪造的来源
+    record.device_id = from;
     record.direction = "receive";
     record.name = name;
     record.local_path = r.final_path;
