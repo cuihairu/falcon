@@ -158,6 +158,14 @@ private:
         std::thread downloadThread;
         std::mutex mutex;
         uint64_t downloadedBytes = 0;
+        /// 会话收口面（done 由 tasksMutex_ 保护）：工作线程收口时置位并
+        /// 把自身线程对象 move 出 ctx 后自脱钩，控制面（cancel/析构）等
+        /// done 而不是 join——ctx 的最后一个引用就在工作线程的 lambda
+        /// 里，线程对象随 ctx 在工作线程内析构：join 会在工作线程仍
+        /// joinable 时析构它（terminate）；控制面持锁 join 又与工作线程
+        /// 取锁收口互等（死锁）
+        std::condition_variable done_cv;
+        bool done = false;
     };
 
     /**

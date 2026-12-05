@@ -1,10 +1,14 @@
-//! 显式 eD2K peer 源下载闭环（ED2K-002/003）：in-process 假 peer 逐段
-//! 驱动握手/排队/块传输/分块校验（含损坏块重取与预算耗尽、排队等槽
-//! 超时、对端早断、哈希集错集拒绝）；MD4 向量与本机 openssl dgst -md4
+//! 显式 eD2K peer 源下载闭环（ED2K-002/003）与服务器按哈希查源
+//!（ED2K-004）：in-process 假 peer 逐段驱动握手/排队/块传输/分块校验
+//!（含损坏块重取与预算耗尽、排队等槽超时、对端早断、哈希集错集拒绝）；
+//! 假服务器逐段驱动登录/IdChange/查源/FoundSources 应答（含拒登、早断、
+//! 错哈希应答、低 id 源丢弃、压缩与混淆应答拒绝），并覆盖无源链接经
+//! 服务器发现节点完成下载的插件级闭环；MD4 向量与本机 openssl dgst -md4
 //!（legacy provider）实测值一致（RFC 1320 A.5 同值）；真 amuled 节点
 //! 走查经环境变量门控（CI 无节点时跳过，本机验收时打开）。
 
 #include "ed2k_peer_client.hpp"
+#include "ed2k_server_client.hpp"
 
 #include <gtest/gtest.h>
 
@@ -17,9 +21,11 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -27,13 +33,27 @@
 
 #include "md4.hpp"
 
+#include "ed2k_plugin.hpp"
+
+#include <falcon/download_task.hpp>
+#include <falcon/event_listener.hpp>
+
 namespace {
 
+using falcon::protocols::ED2KHandler;
 using falcon::protocols::Ed2kPeerClientConfig;
 using falcon::protocols::Ed2kPeerDownloadResult;
 using falcon::protocols::ed2k_download_from_peer;
+using falcon::protocols::ed2k::Ed2kServerClientConfig;
+using falcon::protocols::ed2k::Ed2kServerQueryResult;
 using falcon::protocols::ed2k::Md4;
+using falcon::protocols::ed2k::ed2k_find_sources;
+using falcon::protocols::ed2k::ed2k_server_list;
+using falcon::protocols::ed2k::ed2k_set_server_list;
 using falcon::protocols::ed2k::md4;
+using falcon::DownloadOptions;
+using falcon::DownloadTask;
+using falcon::TaskStatus;
 
 /// aMule Constants.h PARTSIZE（实现内 kPartSize 同值）；多分片测试以
 /// 此为分块边界
@@ -422,6 +442,285 @@ std::string to_hex(const std::array<uint8_t, 16>& hash) {
     return out;
 }
 
+/// 测试侧小端读（断言被测端登录/查源帧的线形制）
+uint16_t le_u16(const std::vector<uint8_t>& v, size_t off) {
+    return static_cast<uint16_t>(
+        v[off] | (static_cast<uint16_t>(v[off + 1]) << 8));
+}
+
+uint32_t le_u32(const std::vector<uint8_t>& v, size_t off) {
+    return static_cast<uint32_t>(v[off]) |
+           (static_cast<uint32_t>(v[off + 1]) << 8) |
+           (static_cast<uint32_t>(v[off + 2]) << 16) |
+           (static_cast<uint32_t>(v[off + 3]) << 24);
+}
+
+/// 假 eD2K 服务器（ED2K-004）：单连接会话——收登录（捕获线载荷供测试
+/// 断言形制）→ 按模式回 IdChange（拒登 = id 0）+ ServerStatus → 收
+/// GetSources（捕获）→ FoundSources 应答（kServe 在真源后附加一条低 id
+/// 条目，被测端必须丢弃计数）→ 关连接（kNoSources 挂住连接等客户端
+/// 窗口自己耗尽）。捕获面以互斥量保护：客户端返回可能早于服务器线程
+/// 收尾，裸读会与写侧无同步。
+class FakeServer {
+public:
+    enum class Mode {
+        kServe,              ///< 正常应答源后关连接
+        kRejectLogin,        ///< IdChange id=0（服务器拒登即断）
+        kCloseAfterLogin,    ///< 收到登录即断开（登录回路无 IdChange）
+        kWrongHashThenClose, ///< 以别的文件哈希应答一次后断开
+        kNoSources,          ///< FoundSources count=0 后保持连接
+        kDuplicateAnswer,    ///< 同一应答连发两次（分包/重发语义）
+        kCompressedAnswer,   ///< 0x33 压缩应答（本端未广告 zlib）
+        kObfuscatedAnswer,   ///< 0x44 混淆应答（本端未协商）
+    };
+
+    FakeServer(Mode mode, const std::array<uint8_t, 16>& file_hash,
+               std::vector<std::string> sources,
+               uint32_t assigned_id = 0x40000001u)
+        : mode_(mode),
+          file_hash_(file_hash),
+          sources_(std::move(sources)),
+          assigned_id_(assigned_id) {
+        wrong_hash_ = file_hash_;
+        wrong_hash_[0] = static_cast<uint8_t>(wrong_hash_[0] ^ 0xFF);
+        listen_fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = 0;
+        ready_ = ::bind(listen_fd_, reinterpret_cast<sockaddr*>(&addr),
+                        sizeof(addr)) == 0 &&
+                 ::listen(listen_fd_, 4) == 0;
+        if (ready_) {
+            socklen_t len = sizeof(addr);
+            ::getsockname(listen_fd_, reinterpret_cast<sockaddr*>(&addr),
+                          &len);
+            port_ = ntohs(addr.sin_port);
+            thread_ = std::thread([this] { serve(); });
+        }
+    }
+    ~FakeServer() {
+        stop_ = true;
+        ::close(listen_fd_);
+        if (thread_.joinable()) {
+            thread_.join();
+        }
+    }
+
+    bool ready() const { return ready_; }
+    uint16_t port() const { return port_; }
+    unsigned connections_served() const { return conn_index_.load(); }
+
+    /// 登录帧载荷（OP_LOGINREQUEST 操作码之后的全部字节）
+    std::vector<uint8_t> login_payload() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return login_payload_;
+    }
+
+    /// GetSources 帧载荷
+    std::vector<uint8_t> getsources_payload() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return getsources_payload_;
+    }
+
+private:
+    /// 收一包（0xE3 包封；返回 false = 对端关/错）
+    static bool read_packet(int fd, uint8_t& opcode,
+                            std::vector<uint8_t>& payload) {
+        uint8_t proto = 0;
+        if (!read_full(fd, &proto, 1) || proto != 0xE3) {
+            return false;
+        }
+        uint8_t b[4];
+        if (!read_full(fd, b, 4)) {
+            return false;
+        }
+        const uint32_t len = static_cast<uint32_t>(b[0]) |
+                             (static_cast<uint32_t>(b[1]) << 8) |
+                             (static_cast<uint32_t>(b[2]) << 16) |
+                             (static_cast<uint32_t>(b[3]) << 24);
+        if (!read_full(fd, &opcode, 1) || len == 0) {
+            return false;
+        }
+        payload.assign(len - 1, 0);
+        return len == 1 || read_full(fd, payload.data(), len - 1);
+    }
+
+    static bool read_full(int fd, void* buf, size_t want) {
+        auto* p = static_cast<uint8_t*>(buf);
+        size_t got = 0;
+        while (got < want) {
+            const ssize_t n = ::recv(fd, p + got, want - got, 0);
+            if (n <= 0) {
+                return false;
+            }
+            got += static_cast<size_t>(n);
+        }
+        return true;
+    }
+
+    static bool send_packet(int fd, uint8_t opcode,
+                            const std::vector<uint8_t>& payload) {
+        Enc head;
+        head.u8(0xE3);
+        head.u32(static_cast<uint32_t>(payload.size()) + 1);
+        std::vector<uint8_t> frame = head.data();
+        frame.push_back(opcode);
+        frame.insert(frame.end(), payload.begin(), payload.end());
+        size_t sent = 0;
+        while (sent < frame.size()) {
+            const ssize_t n =
+                ::send(fd, frame.data() + sent, frame.size() - sent, 0);
+            if (n <= 0) {
+                return false;
+            }
+            sent += static_cast<size_t>(n);
+        }
+        return true;
+    }
+
+    void serve() {
+        // 同 FakePeer：poll 控时轮询而非阻塞 accept（fd 关闭不打断
+        // 他线程在途调用，阻塞 accept 会让 join 永久挂死）
+        while (!stop_) {
+            ::pollfd pfd{listen_fd_, POLLIN, 0};
+            if (::poll(&pfd, 1, 100) <= 0) {
+                continue;
+            }
+            const int conn = ::accept(listen_fd_, nullptr, nullptr);
+            if (conn < 0) {
+                return;
+            }
+            conn_index_.fetch_add(1);
+            handle_connection(conn);
+            ::close(conn);
+        }
+    }
+
+    void handle_connection(int conn) {
+        uint8_t opcode = 0;
+        std::vector<uint8_t> payload;
+        if (!read_packet(conn, opcode, payload)) {
+            return;
+        }
+        if (opcode != 0x01) {
+            return;  // 服务器会话首帧必是登录
+        }
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            login_payload_ = payload;
+        }
+        if (mode_ == Mode::kCloseAfterLogin) {
+            return;
+        }
+        if (mode_ == Mode::kRejectLogin) {
+            // aMule：id 0 = 放弃高 id 回调验证，拒登即断
+            Enc id;
+            id.u32(0);
+            send_packet(conn, 0x40, id.data());
+            return;
+        }
+        {
+            Enc id;
+            id.u32(assigned_id_);
+            if (!send_packet(conn, 0x40, id.data())) {
+                return;
+            }
+            // ServerStatus：<users u32><files u32>（登录回路顺路信息帧）
+            Enc status;
+            status.u32(kStatusUsers);
+            status.u32(kStatusFiles);
+            if (!send_packet(conn, 0x34, status.data())) {
+                return;
+            }
+        }
+        if (!read_packet(conn, opcode, payload)) {
+            return;
+        }
+        if (opcode != 0x19) {
+            return;  // GetSources 帧之后才谈应答
+        }
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            getsources_payload_ = payload;
+        }
+        if (mode_ == Mode::kCompressedAnswer) {
+            send_packet(conn, 0x33, sources_payload(wrong_hash_, sources_));
+            return;
+        }
+        if (mode_ == Mode::kObfuscatedAnswer) {
+            send_packet(conn, 0x44, sources_payload(wrong_hash_, sources_));
+            return;
+        }
+        if (mode_ == Mode::kWrongHashThenClose) {
+            // 答非所问后断开：被测端应报「close before answering」，
+            // 不能把别的文件的源当成本文件的收口
+            send_packet(conn, 0x42, sources_payload(wrong_hash_, sources_));
+            return;
+        }
+        send_packet(conn, 0x42, sources_payload(file_hash_, sources_));
+        if (mode_ == Mode::kDuplicateAnswer) {
+            send_packet(conn, 0x42, sources_payload(file_hash_, sources_));
+        }
+        if (mode_ == Mode::kServe || mode_ == Mode::kDuplicateAnswer) {
+            return;  // 答毕关连接：客户端按已答源收口
+        }
+        // kNoSources：count=0 应答后挂住连接，等客户端窗口耗尽自己走
+        while (read_packet(conn, opcode, payload)) {
+        }
+    }
+
+    /// FoundSources 载荷：hash16 + u8 count + {u32 id, u16 port}*；
+    /// 仅 kServe 在末尾附加一条低 id 条目（0x00C00001 < 16777216），
+    /// 被测端必须丢弃计数而不是当可直连源
+    std::vector<uint8_t> sources_payload(
+        const std::array<uint8_t, 16>& hash,
+        const std::vector<std::string>& sources) const {
+        Enc enc;
+        enc.bytes(hash.data(), hash.size());
+        const bool with_low_id = mode_ == Mode::kServe;
+        enc.u8(static_cast<uint8_t>(sources.size() + (with_low_id ? 1 : 0)));
+        for (const auto& source : sources) {
+            const auto sep = source.rfind(':');
+            enc.u32(dotted_to_wire(source.substr(0, sep)));
+            enc.u16(static_cast<uint16_t>(std::stoul(source.substr(sep + 1))));
+        }
+        if (with_low_id) {
+            enc.u32(0x00C00001u);
+            enc.u16(9999);
+        }
+        return enc.data();
+    }
+
+    /// 点分 IP → 线上 u32（LE 编码后字节序 = 点分序：127.0.0.1 =
+    /// 0x0100007F，与被测端 ipv4_to_dotted 互逆）
+    static uint32_t dotted_to_wire(const std::string& host) {
+        unsigned a = 0, b = 0, c = 0, d = 0;
+        std::sscanf(host.c_str(), "%u.%u.%u.%u", &a, &b, &c, &d);
+        return static_cast<uint32_t>(a) | (static_cast<uint32_t>(b) << 8) |
+               (static_cast<uint32_t>(c) << 16) |
+               (static_cast<uint32_t>(d) << 24);
+    }
+
+    static constexpr uint32_t kStatusUsers = 1234;
+    static constexpr uint32_t kStatusFiles = 5678;
+
+    Mode mode_;
+    std::array<uint8_t, 16> file_hash_{};
+    std::array<uint8_t, 16> wrong_hash_{};
+    std::vector<std::string> sources_;
+    uint32_t assigned_id_ = 0;
+    std::atomic<unsigned> conn_index_{0};
+    mutable std::mutex mutex_;
+    std::vector<uint8_t> login_payload_;
+    std::vector<uint8_t> getsources_payload_;
+    bool stop_ = false;
+    int listen_fd_ = -1;
+    uint16_t port_ = 0;
+    bool ready_ = false;
+    std::thread thread_;
+};
+
 /// 全量落盘 sink（内存向量；按 offset 定位写，损坏块重取即重写同段）
 struct VectorSink {
     std::vector<uint8_t> out;
@@ -659,6 +958,262 @@ TEST(Ed2kPeerClientTest, FileSizeBoundsRejectedBeforeConnect)
     EXPECT_NE(std::string::npos, huge.error.find("size out of classic"));
 }
 
+/* ---- 服务器查源会话（ED2K-004）---- */
+
+TEST(Ed2kServerClientTest, LoginShapeAndSourceAnswer)
+{
+    const auto payload = pattern_payload(4096);
+    const auto hash = md4(payload);
+    FakeServer server(FakeServer::Mode::kServe, hash,
+                      {"127.0.0.1:4662", "10.0.0.7:5001"});
+    ASSERT_TRUE(server.ready());
+
+    Ed2kServerClientConfig config;
+    config.client_port = 41234;
+    config.io_timeout = std::chrono::milliseconds(3000);
+    config.sources_wait = std::chrono::milliseconds(800);
+
+    const Ed2kServerQueryResult result = ed2k_find_sources(
+        "127.0.0.1", server.port(), hash, payload.size(), config);
+    ASSERT_TRUE(result.ok) << result.error;
+    // 高 id 源按应答序收全；附加的低 id 条目被丢弃计数
+    ASSERT_EQ(2u, result.sources.size());
+    EXPECT_EQ("127.0.0.1:4662", result.sources[0]);
+    EXPECT_EQ("10.0.0.7:5001", result.sources[1]);
+    EXPECT_EQ(1u, result.low_id_dropped);
+    EXPECT_EQ(0x40000001u, result.assigned_id);
+    EXPECT_EQ(1234u, result.server_users);
+    EXPECT_EQ(5678u, result.server_files);
+    EXPECT_EQ(1u, server.connections_served());
+
+    // 登录帧形制：hash16 + u32 id(0) + u16 端口 + u32 标签数(4) +
+    // name/version/server-flags/emule-version 四标签（数值名标签 =
+    // u8 类型 + u16(1) + u8 名 id + 值；共 16+4+2+4+12+8+8+8 = 62）
+    const std::vector<uint8_t> login = server.login_payload();
+    ASSERT_EQ(62u, login.size());
+    bool hash_has_bits = false;
+    for (size_t i = 0; i < 16; ++i) {
+        hash_has_bits = hash_has_bits || login[i] != 0;
+    }
+    EXPECT_TRUE(hash_has_bits) << "user hash is all zero";
+    EXPECT_EQ(0u, le_u32(login, 16));      // 登录时尚无客户端 id
+    EXPECT_EQ(41234u, le_u16(login, 20));  // 自报本端端口
+    EXPECT_EQ(4u, le_u32(login, 22));      // 标签数
+    size_t off = 26;
+    EXPECT_EQ(0x02, login[off]);  // CT_Name 字符串标签
+    EXPECT_EQ(1u, le_u16(login, off + 1));
+    EXPECT_EQ(0x01, login[off + 3]);
+    EXPECT_EQ(6u, le_u16(login, off + 4));  // "Falcon"
+    EXPECT_EQ(0, std::memcmp(&login[off + 6], "Falcon", 6));
+    off += 12;
+    EXPECT_EQ(0x03, login[off]);  // CT_VERSION = 0x3C
+    EXPECT_EQ(1u, le_u16(login, off + 1));
+    EXPECT_EQ(0x11, login[off + 3]);
+    EXPECT_EQ(0x3Cu, le_u32(login, off + 4));
+    off += 8;
+    EXPECT_EQ(0x03, login[off]);  // CT_SERVER_FLAGS u32 标签
+    EXPECT_EQ(1u, le_u16(login, off + 1));
+    EXPECT_EQ(0x20, login[off + 3]);
+    EXPECT_EQ(0x0118u, le_u32(login, off + 4));
+    off += 8;
+    EXPECT_EQ(0x03, login[off]);  // CT_EMULE_VERSION u32 标签
+    EXPECT_EQ(1u, le_u16(login, off + 1));
+    EXPECT_EQ(0xFB, login[off + 3]);
+    EXPECT_EQ(60u << 10, le_u32(login, off + 4));
+    off += 8;
+    EXPECT_EQ(login.size(), off);
+
+    // 查源帧形制：hash16 + u32 文件大小
+    const std::vector<uint8_t> query = server.getsources_payload();
+    ASSERT_EQ(20u, query.size());
+    EXPECT_EQ(0, std::memcmp(query.data(), hash.data(), 16));
+    EXPECT_EQ(payload.size(), le_u32(query, 16));
+}
+
+TEST(Ed2kServerClientTest, DuplicateAnswerEntriesDeduplicated)
+{
+    std::array<uint8_t, 16> hash{};
+    hash.fill(0x5A);
+    FakeServer server(FakeServer::Mode::kDuplicateAnswer, hash,
+                      {"127.0.0.1:4662", "10.0.0.7:5001"});
+    ASSERT_TRUE(server.ready());
+
+    Ed2kServerClientConfig config;
+    config.io_timeout = std::chrono::milliseconds(3000);
+    config.sources_wait = std::chrono::milliseconds(800);
+
+    const Ed2kServerQueryResult result = ed2k_find_sources(
+        "127.0.0.1", server.port(), hash, 1024, config);
+    ASSERT_TRUE(result.ok) << result.error;
+    // 两次同答去重后仍 2 条（服务器分包重发语义不得翻倍）
+    ASSERT_EQ(2u, result.sources.size());
+    EXPECT_EQ("127.0.0.1:4662", result.sources[0]);
+    EXPECT_EQ("10.0.0.7:5001", result.sources[1]);
+    EXPECT_EQ(0u, result.low_id_dropped);
+}
+
+TEST(Ed2kServerClientTest, ZeroIdChangeIsLoginRejection)
+{
+    std::array<uint8_t, 16> hash{};
+    hash.fill(0x21);
+    FakeServer server(FakeServer::Mode::kRejectLogin, hash, {});
+    ASSERT_TRUE(server.ready());
+
+    Ed2kServerClientConfig config;
+    config.io_timeout = std::chrono::milliseconds(3000);
+    config.sources_wait = std::chrono::milliseconds(800);
+
+    const Ed2kServerQueryResult result = ed2k_find_sources(
+        "127.0.0.1", server.port(), hash, 1024, config);
+    EXPECT_FALSE(result.ok);
+    EXPECT_NE(std::string::npos, result.error.find("rejected login"))
+        << result.error;
+}
+
+TEST(Ed2kServerClientTest, CloseWithoutIdChangeIsLoginFailure)
+{
+    std::array<uint8_t, 16> hash{};
+    hash.fill(0x22);
+    FakeServer server(FakeServer::Mode::kCloseAfterLogin, hash, {});
+    ASSERT_TRUE(server.ready());
+
+    Ed2kServerClientConfig config;
+    config.io_timeout = std::chrono::milliseconds(3000);
+    config.sources_wait = std::chrono::milliseconds(800);
+
+    const Ed2kServerQueryResult result = ed2k_find_sources(
+        "127.0.0.1", server.port(), hash, 1024, config);
+    EXPECT_FALSE(result.ok);
+    EXPECT_NE(std::string::npos,
+              result.error.find("connection closed by server"))
+        << result.error;
+}
+
+TEST(Ed2kServerClientTest, WrongHashAnswerThenCloseIsNoAnswerError)
+{
+    std::array<uint8_t, 16> hash{};
+    hash.fill(0x23);
+    FakeServer server(FakeServer::Mode::kWrongHashThenClose, hash,
+                      {"127.0.0.1:4662"});
+    ASSERT_TRUE(server.ready());
+
+    Ed2kServerClientConfig config;
+    config.io_timeout = std::chrono::milliseconds(3000);
+    config.sources_wait = std::chrono::milliseconds(800);
+
+    const Ed2kServerQueryResult result = ed2k_find_sources(
+        "127.0.0.1", server.port(), hash, 1024, config);
+    EXPECT_FALSE(result.ok);
+    EXPECT_NE(std::string::npos,
+              result.error.find("before answering sources"))
+        << result.error;
+}
+
+TEST(Ed2kServerClientTest, ZeroCountAnswerYieldsOkWithoutSources)
+{
+    std::array<uint8_t, 16> hash{};
+    hash.fill(0x24);
+    FakeServer server(FakeServer::Mode::kNoSources, hash, {});
+    ASSERT_TRUE(server.ready());
+
+    Ed2kServerClientConfig config;
+    config.io_timeout = std::chrono::milliseconds(3000);
+    config.sources_wait = std::chrono::milliseconds(600);
+
+    const Ed2kServerQueryResult result = ed2k_find_sources(
+        "127.0.0.1", server.port(), hash, 1024, config);
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_TRUE(result.sources.empty());
+    EXPECT_EQ(0u, result.low_id_dropped);
+}
+
+TEST(Ed2kServerClientTest, CompressedAnswerRejectedWithoutZlib)
+{
+    std::array<uint8_t, 16> hash{};
+    hash.fill(0x25);
+    FakeServer server(FakeServer::Mode::kCompressedAnswer, hash,
+                      {"127.0.0.1:4662"});
+    ASSERT_TRUE(server.ready());
+
+    Ed2kServerClientConfig config;
+    config.io_timeout = std::chrono::milliseconds(3000);
+    config.sources_wait = std::chrono::milliseconds(800);
+
+    const Ed2kServerQueryResult result = ed2k_find_sources(
+        "127.0.0.1", server.port(), hash, 1024, config);
+    EXPECT_FALSE(result.ok);
+    EXPECT_NE(std::string::npos, result.error.find("compressed"))
+        << result.error;
+}
+
+TEST(Ed2kServerClientTest, ObfuscatedAnswerRejected)
+{
+    std::array<uint8_t, 16> hash{};
+    hash.fill(0x26);
+    FakeServer server(FakeServer::Mode::kObfuscatedAnswer, hash,
+                      {"127.0.0.1:4662"});
+    ASSERT_TRUE(server.ready());
+
+    Ed2kServerClientConfig config;
+    config.io_timeout = std::chrono::milliseconds(3000);
+    config.sources_wait = std::chrono::milliseconds(800);
+
+    const Ed2kServerQueryResult result = ed2k_find_sources(
+        "127.0.0.1", server.port(), hash, 1024, config);
+    EXPECT_FALSE(result.ok);
+    EXPECT_NE(std::string::npos, result.error.find("obfuscated"))
+        << result.error;
+}
+
+TEST(Ed2kServerClientTest, SizeAndPortBoundsRejectedBeforeConnect)
+{
+    std::array<uint8_t, 16> hash{};
+    const Ed2kServerQueryResult zero =
+        ed2k_find_sources("127.0.0.1", 4661, hash, 0);
+    EXPECT_FALSE(zero.ok);
+    EXPECT_NE(std::string::npos, zero.error.find("size out of classic"))
+        << zero.error;
+
+    const Ed2kServerQueryResult huge =
+        ed2k_find_sources("127.0.0.1", 4661, hash, 0x100000000ull);
+    EXPECT_FALSE(huge.ok);
+    EXPECT_NE(std::string::npos, huge.error.find("size out of classic"))
+        << huge.error;
+
+    const Ed2kServerQueryResult bad_port =
+        ed2k_find_sources("127.0.0.1", 0, hash, 1024);
+    EXPECT_FALSE(bad_port.ok);
+    EXPECT_NE(std::string::npos, bad_port.error.find("bad server port"))
+        << bad_port.error;
+}
+
+TEST(Ed2kServerClientTest, UnreachableServerReportsConnectFailure)
+{
+    std::array<uint8_t, 16> hash{};
+    hash.fill(0x27);
+    Ed2kServerClientConfig config;
+    config.connect_timeout = std::chrono::milliseconds(2000);
+    config.sources_wait = std::chrono::milliseconds(500);
+
+    const Ed2kServerQueryResult result =
+        ed2k_find_sources("127.0.0.1", 1, hash, 1024, config);
+    EXPECT_FALSE(result.ok);
+    EXPECT_NE(std::string::npos, result.error.find("connect failed"))
+        << result.error;
+}
+
+TEST(Ed2kServerClientTest, ServerListRoundtrip)
+{
+    EXPECT_TRUE(ed2k_server_list().empty());
+    ed2k_set_server_list({"127.0.0.1:4661", "10.1.2.3:4661"});
+    const auto list = ed2k_server_list();
+    ASSERT_EQ(2u, list.size());
+    EXPECT_EQ("127.0.0.1:4661", list[0]);
+    EXPECT_EQ("10.1.2.3:4661", list[1]);
+    ed2k_set_server_list({});
+    EXPECT_TRUE(ed2k_server_list().empty());
+}
+
 /// 真 amuled 节点走查（环境变量门控；CI 无节点 → SKIP）：
 ///   FALCON_ED2K_LIVE_PEER="host port hash_hex size"
 ///   FALCON_ED2K_LIVE_OUT=<输出路径，可选>
@@ -710,6 +1265,172 @@ TEST(Ed2kPeerClientTest, LiveAmuledPeerDownload)
     file.close();
     ASSERT_TRUE(result.ok) << result.error;
     EXPECT_GT(progress_events, 0);
+
+    const char* src_path = std::getenv("FALCON_ED2K_LIVE_SRC");
+    if (src_path != nullptr) {
+        std::ifstream src(src_path, std::ios::binary);
+        std::vector<char> want(static_cast<size_t>(size));
+        src.read(want.data(), size);
+        std::ifstream got(out, std::ios::binary);
+        std::vector<char> have(static_cast<size_t>(size));
+        got.read(have.data(), size);
+        ASSERT_EQ(0, std::memcmp(want.data(), have.data(),
+                                 static_cast<size_t>(size)))
+            << "downloaded bytes diverge from shared source";
+    }
+}
+
+/* ---- 插件级闭环：无源链接经服务器发现节点完成下载（ED2K-004）---- */
+
+/// 进程级服务器表用后即清（表跨测试存活：残留会把其他用例的
+/// 「无服务器」分支变成连死端口）
+struct ServerListGuard {
+    ~ServerListGuard() { ed2k_set_server_list({}); }
+};
+
+/// 轮询等任务终态（ED2KHandler::download 在自己的线程驱动）
+bool wait_terminal(const DownloadTask& task,
+                   std::chrono::milliseconds limit) {
+    const auto deadline = std::chrono::steady_clock::now() + limit;
+    while (std::chrono::steady_clock::now() < deadline) {
+        const auto status = task.status();
+        if (status == TaskStatus::Completed || status == TaskStatus::Failed) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return false;
+}
+
+TEST(Ed2kServerDiscoveryChainTest, NoSourceLinkCompletesViaServerDiscovery)
+{
+    const auto payload = pattern_payload(300000);
+    const auto hash = md4(payload);
+    FakePeer peer(FakePeer::Mode::kServe, hash, payload);
+    ASSERT_TRUE(peer.ready());
+    // 服务器应答里混一条低 id 条目：发现面必须丢它、只把高 id 真源
+    // 交给下载面
+    FakeServer server(FakeServer::Mode::kServe, hash,
+                      {"127.0.0.1:" + std::to_string(peer.port())});
+    ASSERT_TRUE(server.ready());
+
+    ServerListGuard guard;
+    ed2k_set_server_list({"127.0.0.1:" + std::to_string(server.port())});
+
+    ED2KHandler handler;
+    const std::string link =
+        "ed2k://|file|payload.bin|" + std::to_string(payload.size()) + "|" +
+        to_hex(hash) + "|/";
+    auto task =
+        std::make_shared<DownloadTask>(9100001u, link, DownloadOptions{});
+    const std::string out =
+        "/tmp/falcon-ed2k-chain-" + std::to_string(::getpid()) + ".out";
+    task->set_output_path(out);
+
+    handler.download(task, nullptr);
+    ASSERT_TRUE(wait_terminal(*task, std::chrono::milliseconds(30000)))
+        << "task did not reach terminal state";
+    ASSERT_EQ(TaskStatus::Completed, task->status()) << task->error_message();
+
+    std::ifstream file(out, std::ios::binary);
+    std::vector<char> have(payload.size());
+    file.read(have.data(), static_cast<std::streamsize>(payload.size()));
+    ASSERT_EQ(payload.size(), static_cast<size_t>(file.gcount()))
+        << "output file size mismatch";
+    EXPECT_EQ(0, std::memcmp(have.data(), payload.data(), payload.size()))
+        << "downloaded bytes diverged";
+    std::remove(out.c_str());
+}
+
+TEST(Ed2kServerDiscoveryChainTest, NoSourceLinkWithoutServerFails)
+{
+    ServerListGuard guard;
+    ed2k_set_server_list({});
+
+    ED2KHandler handler;
+    const std::string link =
+        "ed2k://|file|gone.bin|1024|0123456789abcdef0123456789abcdef|/";
+    auto task =
+        std::make_shared<DownloadTask>(9100002u, link, DownloadOptions{});
+    const std::string out =
+        "/tmp/falcon-ed2k-chain-fail-" + std::to_string(::getpid()) + ".out";
+    task->set_output_path(out);
+
+    handler.download(task, nullptr);
+    ASSERT_TRUE(wait_terminal(*task, std::chrono::milliseconds(10000)))
+        << "task did not reach terminal state";
+    ASSERT_EQ(TaskStatus::Failed, task->status());
+    EXPECT_NE(std::string::npos,
+              task->error_message().find("No source addresses available"))
+        << task->error_message();
+    std::remove(out.c_str());
+}
+
+/// 真节点会合走查（环境变量门控）：假服务器以真 amuled 节点地址应答
+/// FoundSources，被测端从登录/查源一路走到真节点整档下载（真 eD2K 服务器
+/// 公网存活面不稳，混合走查：应答面假、数据面真；假服务器由本测试自起
+/// 环回实例，规格只描述节点侧）：
+///   FALCON_ED2K_LIVE_SERVER="<hash_hex> <size> <peer_host> <peer_port>"
+///   FALCON_ED2K_LIVE_OUT=<输出路径，可选>
+///   FALCON_ED2K_LIVE_SRC=<源文件路径，可选取证字节比对>
+TEST(Ed2kServerClientTest, LiveServerDiscoveryThenRealPeerDownload)
+{
+    const char* spec = std::getenv("FALCON_ED2K_LIVE_SERVER");
+    if (spec == nullptr) {
+        GTEST_SKIP() << "no live eD2K server configured";
+    }
+    std::string hash_hex;
+    long long size = 0;
+    std::string peer_host;
+    int peer_port = 0;
+    {
+        std::istringstream is(spec);
+        if (!(is >> hash_hex >> size >> peer_host >> peer_port) ||
+            hash_hex.size() != 32) {
+            GTEST_SKIP() << "bad FALCON_ED2K_LIVE_SERVER spec";
+        }
+    }
+    std::array<uint8_t, 16> hash{};
+    for (size_t i = 0; i < hash.size(); ++i) {
+        hash[i] = static_cast<uint8_t>(
+            std::stoul(hash_hex.substr(i * 2, 2), nullptr, 16));
+    }
+
+    FakeServer server(FakeServer::Mode::kServe, hash,
+                      {peer_host + ":" + std::to_string(peer_port)});
+    ASSERT_TRUE(server.ready());
+
+    Ed2kServerClientConfig config;
+    config.io_timeout = std::chrono::milliseconds(10000);
+    config.sources_wait = std::chrono::milliseconds(5000);
+    const Ed2kServerQueryResult found = ed2k_find_sources(
+        "127.0.0.1", server.port(), hash, static_cast<uint64_t>(size),
+        config);
+    ASSERT_TRUE(found.ok) << found.error;
+    ASSERT_EQ(1u, found.sources.size());
+    EXPECT_EQ(peer_host + ":" + std::to_string(peer_port), found.sources[0]);
+    // kServe 应答附带的低 id 条目被丢弃计数（环回真源高 id 保留）
+    EXPECT_EQ(1u, found.low_id_dropped);
+
+    Ed2kPeerClientConfig peer_config;
+    peer_config.io_timeout = std::chrono::milliseconds(10000);
+    peer_config.slot_wait_timeout = std::chrono::milliseconds(60000);
+
+    const char* out_path = std::getenv("FALCON_ED2K_LIVE_OUT");
+    const std::string out =
+        out_path != nullptr ? out_path : "/tmp/falcon-ed2k-live-srv.out";
+    std::ofstream file(out, std::ios::binary | std::ios::trunc);
+    const Ed2kPeerDownloadResult result = ed2k_download_from_peer(
+        peer_host, static_cast<uint16_t>(peer_port), hash,
+        static_cast<uint64_t>(size),
+        [&](uint64_t offset, const uint8_t* data, size_t len) {
+            file.seekp(static_cast<std::streamoff>(offset));
+            file.write(reinterpret_cast<const char*>(data),
+                       static_cast<std::streamsize>(len));
+            return file.good();
+        }, {}, nullptr, peer_config);
+    file.close();
+    ASSERT_TRUE(result.ok) << result.error;
 
     const char* src_path = std::getenv("FALCON_ED2K_LIVE_SRC");
     if (src_path != nullptr) {

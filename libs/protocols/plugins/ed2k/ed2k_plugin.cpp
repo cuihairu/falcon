@@ -7,6 +7,7 @@
 
 #include "ed2k_plugin.hpp"
 #include "ed2k_peer_client.hpp"
+#include "ed2k_server_client.hpp"
 #include <falcon/logger.hpp>
 #include <falcon/exceptions.hpp>
 #include <falcon/protocol_registry.hpp>
@@ -295,17 +296,28 @@ ED2KHandler::ED2KHandler() {
 }
 
 ED2KHandler::~ED2KHandler() {
-    // 停止所有活动任务
-    std::lock_guard<std::mutex> lock(tasksMutex_);
-    for (auto& pair : activeTasks_) {
-        if (pair.second->running.load()) {
+    // 停止所有活动任务：置取消位后等各会话收口（done_cv）——join 会与
+    // 工作线程的取锁收口互等死锁，线程对象由工作线程收口时自脱钩
+    {
+        std::lock_guard<std::mutex> lock(tasksMutex_);
+        for (auto& pair : activeTasks_) {
             pair.second->cancelled.store(true);
             pair.second->running.store(false);
-            if (pair.second->downloadThread.joinable()) {
-                pair.second->downloadThread.join();
-            }
         }
     }
+    std::vector<std::shared_ptr<TaskContext>> pending;
+    {
+        std::lock_guard<std::mutex> lock(tasksMutex_);
+        pending.reserve(activeTasks_.size());
+        for (auto& pair : activeTasks_) {
+            pending.push_back(pair.second);
+        }
+    }
+    for (auto& ctx : pending) {
+        std::unique_lock<std::mutex> lock(tasksMutex_);
+        ctx->done_cv.wait(lock, [&ctx] { return ctx->done; });
+    }
+    std::lock_guard<std::mutex> lock(tasksMutex_);
     activeTasks_.clear();
 }
 
@@ -367,6 +379,7 @@ void ED2KHandler::download(DownloadTask::Ptr task, IEventListener* listener) {
 
     } catch (const std::exception& e) {
         FALCON_LOG_ERROR("Failed to start ED2K download: {}", e.what());
+        task->set_status(TaskStatus::Failed);
         task->set_error(e.what());
         throw;
     }
@@ -392,19 +405,26 @@ void ED2KHandler::resume(DownloadTask::Ptr task, IEventListener* listener) {
 }
 
 void ED2KHandler::cancel(DownloadTask::Ptr task) {
-    std::lock_guard<std::mutex> lock(tasksMutex_);
-    auto it = activeTasks_.find(task->id());
-    if (it != activeTasks_.end()) {
-        it->second->cancelled.store(true);
-        it->second->running.store(false);
-
-        if (it->second->downloadThread.joinable()) {
-            it->second->downloadThread.join();
+    std::shared_ptr<TaskContext> ctx;
+    {
+        std::lock_guard<std::mutex> lock(tasksMutex_);
+        auto it = activeTasks_.find(task->id());
+        if (it != activeTasks_.end()) {
+            it->second->cancelled.store(true);
+            it->second->running.store(false);
+            ctx = it->second;
         }
-
-        activeTasks_.erase(it);
-        FALCON_LOG_INFO("ED2K download cancelled: {}", task->id());
     }
+    if (ctx == nullptr) {
+        return;
+    }
+    // 等会话收口再返回（表项由工作线程收口时摘除）。不 join：持锁 join
+    // 与工作线程的取锁收口互等死锁，且工作线程是线程对象的最终持有者
+    {
+        std::unique_lock<std::mutex> lock(tasksMutex_);
+        ctx->done_cv.wait(lock, [&ctx] { return ctx->done; });
+    }
+    FALCON_LOG_INFO("ED2K download cancelled: {}", task->id());
 }
 
 //==============================================================================
@@ -517,18 +537,98 @@ void ED2KHandler::downloadThreadMain(std::shared_ptr<TaskContext> ctx) {
     if (!fileInfo.sources.empty()) {
         downloadFromSources(ctx);
     } else {
-        FALCON_LOG_WARN("ED2K link has no source addresses, attempting direct download if URL available");
+        // 链接未嵌源地址（ED2K-004）：经进程级服务器表按文件哈希查源，
+        // 发现节点后接显式源下载路径
+        const std::vector<std::string> servers = ed2k::ed2k_server_list();
+        if (servers.empty()) {
+            FALCON_LOG_ERROR(
+                "ED2K link has no source addresses and no eD2K server is "
+                "configured for source discovery");
+            ctx->task->set_status(TaskStatus::Failed);
+            ctx->task->set_error(
+                "No source addresses available in ED2K link and no eD2K "
+                "server configured");
+        } else {
+            std::vector<std::string> discovered;
+            unsigned low_id_dropped = 0;
+            std::vector<std::string> failures;
+            for (const auto& server : servers) {
+                if (ctx->cancelled.load()) {
+                    break;
+                }
+                const size_t sep = server.rfind(':');
+                if (sep == std::string::npos) {
+                    failures.push_back(server + ": bad server spec");
+                    continue;
+                }
+                uint16_t port = 0;
+                try {
+                    port = static_cast<uint16_t>(
+                        std::stoul(server.substr(sep + 1)));
+                } catch (const std::exception&) {
+                    failures.push_back(server + ": bad server port");
+                    continue;
+                }
+                const std::string host = server.substr(0, sep);
 
-        // 如果 ED2K 链接中包含 HTTP 源，尝试直接下载
-        // 否则提示用户需要源地址
-        FALCON_LOG_ERROR("ED2K download requires source addresses or eDonkey network connection");
-        ctx->task->set_error("No source addresses available in ED2K link");
+                const ed2k::Ed2kServerQueryResult found =
+                    ed2k::ed2k_find_sources(
+                        host, port, fileInfo.hash, fileInfo.filesize,
+                        ed2k::Ed2kServerClientConfig{}, &ctx->cancelled);
+                if (!found.ok) {
+                    failures.push_back(server + ": " + found.error);
+                    continue;
+                }
+                low_id_dropped += found.low_id_dropped;
+                FALCON_LOG_INFO(
+                    "ED2K server {} answered: {} sources ({} low-id "
+                    "dropped, users {}, files {})",
+                    server, found.sources.size(), found.low_id_dropped,
+                    found.server_users, found.server_files);
+                for (const auto& source : found.sources) {
+                    if (std::find(discovered.begin(), discovered.end(),
+                                  source) == discovered.end()) {
+                        discovered.push_back(source);
+                    }
+                }
+                if (discovered.size() >= 4) {
+                    break;  // 够用即停，不再多问服务器
+                }
+            }
+
+            if (discovered.empty()) {
+                std::string message =
+                    "eD2K server source discovery found no sources";
+                for (const auto& failure : failures) {
+                    message += "; " + failure;
+                }
+                FALCON_LOG_ERROR("{}", message);
+                ctx->task->set_status(TaskStatus::Failed);
+                ctx->task->set_error(message);
+            } else {
+                FALCON_LOG_INFO(
+                    "ED2K download proceeding with {} discovered sources "
+                    "({} low-id dropped)",
+                    discovered.size(), low_id_dropped);
+                fileInfo.sources = discovered;
+                downloadFromSources(ctx);
+            }
+        }
     }
 
-    // 清理
+    // 清理：摘表 + 置收口位 + 把自身线程对象 move 出 ctx（ctx 的最后
+    // 一个引用就在本线程的 lambda 里，可 join 的线程对象随 ctx 在本线程
+    // 析构会 terminate），脱钩在锁外做；done 落位后控制面即可放行
+    std::thread self;
     {
         std::lock_guard<std::mutex> lock(tasksMutex_);
         activeTasks_.erase(ctx->task->id());
+        ctx->done = true;
+        self = std::move(ctx->downloadThread);
+    }
+    ctx->done_cv.notify_all();
+    if (self.joinable()) {
+        self.detach();
     }
 
     FALCON_LOG_DEBUG("ED2K download thread ended for: {}", fileInfo.filename);
@@ -545,6 +645,7 @@ void ED2KHandler::downloadFromSources(std::shared_ptr<TaskContext> ctx) {
     std::ofstream out(ctx->task->output_path(),
                       std::ios::binary | std::ios::trunc);
     if (!out) {
+        ctx->task->set_status(TaskStatus::Failed);
         ctx->task->set_error("cannot open output file: " +
                              ctx->task->output_path());
         return;
@@ -597,6 +698,7 @@ void ED2KHandler::downloadFromSources(std::shared_ptr<TaskContext> ctx) {
         if (result.ok && !ctx->cancelled.load()) {
             out.flush();
             if (!out) {
+                ctx->task->set_status(TaskStatus::Failed);
                 ctx->task->set_error("flush failed on output file");
                 return;
             }
@@ -611,7 +713,9 @@ void ED2KHandler::downloadFromSources(std::shared_ptr<TaskContext> ctx) {
         FALCON_LOG_WARN("ED2K peer source failed: {} ({})", source,
                         last_error);
     }
-    if (!last_error.empty()) {
+    // 取消收口：任务状态已由取消路径落 Cancelled，不得翻成 Failed
+    if (!last_error.empty() && !ctx->cancelled.load()) {
+        ctx->task->set_status(TaskStatus::Failed);
         ctx->task->set_error("ED2K peer download failed: " + last_error);
     }
 }
