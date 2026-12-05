@@ -149,7 +149,7 @@ void DownloadPage::create_hero_section()
     hero_container->setObjectName("downloadHero");
     // 紧凑横条：固定高度，禁止被布局纵向拉伸（用户 bug 反馈）
     hero_container->setFixedHeight(kHeroHeight);
-    elevation::apply(hero_container, elevation::Level::Card);
+    elevation::apply(hero_container, elevation::Level::Raised);
 
     auto* hero_layout = new QHBoxLayout(hero_container);
     hero_layout->setContentsMargins(20, 12, 20, 12);
@@ -234,7 +234,7 @@ void DownloadPage::create_empty_state()
     // 成一行（用户 bug 反馈）。宽度由 empty_layout 撑满列表区，卡片在本页
     // 内垂直居中悬浮（两 stretch 包夹）
     empty_state_widget_->setMinimumHeight(kEmptyStateMinHeight);
-    elevation::apply(empty_state_widget_, elevation::Level::Card);
+    elevation::apply(empty_state_widget_, elevation::Level::Popover);
 
     auto* layout = new QVBoxLayout(empty_state_widget_);
     layout->setContentsMargins(24, 36, 24, 36);

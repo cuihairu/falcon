@@ -314,11 +314,14 @@ TEST_F(ThemeManagerTest, ToggleThemeEmitsOnChange)
     EXPECT_EQ(theme_changes, 2);
 }
 
-// Elevation shadow tokens (UI-ELEVATION-001, prototype-exact retune):
-// values mirror the styles.css --shadow/--shadow-pop custom properties —
-// dark card alpha is per family (0.35/0.4/0.45) with pop 0.6 everywhere;
-// light card alpha is 0.07 on the family neutral tint with pop at
-// 0.18/0.18/0.2; alpha always ramps Card < Raised < Popover within a set.
+// Elevation shadow tokens (UI-ELEVATION-001, third-round visibility
+// retune): values mirror the styles.css --shadow/--shadow-pop custom
+// properties — dark card alpha is per family (0.35/0.4/0.45) with pop
+// 0.6 everywhere; light card alpha is the two-layer --shadow composite
+// 1-(1-0.07)(1-0.04)≈0.107 on the family neutral tint (the literal 0.07
+// was invisible under Qt blur in the screenshot review) with pop at
+// 0.18/0.18/0.2; raised is a constant 0.16 (.modal condensed);
+// alpha always ramps Card < Raised < Popover within a set.
 TEST_F(ThemeManagerTest, ShadowTokensVaryByModeAndFamily)
 {
     for (const ThemeFamily family : kAllFamilies) {
@@ -338,7 +341,7 @@ TEST_F(ThemeManagerTest, ShadowTokensVaryByModeAndFamily)
                                                                   : 115;
         EXPECT_EQ(dark.shadow_card.alpha(), dark_card_alpha);
 
-        // Light mode: family-specific tint, card alpha 0.07*255=18.
+        // Light mode: family-specific tint, card alpha 0.107*255=27.
         const QColor warm_tint(41, 37, 36);
         const QColor cold_tint(30, 37, 44);
         const QColor graphite_tint(27, 35, 31);
@@ -348,7 +351,7 @@ TEST_F(ThemeManagerTest, ShadowTokensVaryByModeAndFamily)
         EXPECT_EQ(light.shadow_card.red(), expected_tint.red());
         EXPECT_EQ(light.shadow_card.green(), expected_tint.green());
         EXPECT_EQ(light.shadow_card.blue(), expected_tint.blue());
-        EXPECT_EQ(light.shadow_card.alpha(), 18);
+        EXPECT_EQ(light.shadow_card.alpha(), 27);
 
         // Popover alpha per family: 0.18*255=46 (warm/cold), 0.2*255=51
         // (graphite, rounded).
@@ -488,17 +491,18 @@ TEST_F(ThemeManagerTest, ElevationRecolorsOnThemeSwitch)
     ASSERT_NE(effect, nullptr);
     EXPECT_EQ(carrier.property("falconElevationLevel").toInt(),
               static_cast<int>(elevation::Level::Card));
-    // Prototype --shadow layer 1: "0 1px 3px".
-    EXPECT_EQ(effect->blurRadius(), 3);
-    EXPECT_EQ(effect->yOffset(), 1);
+    // Prototype .q-swatch drag ghost geometry "0 2px 12px" at the
+    // two-layer --shadow composite alpha (every-card tier).
+    EXPECT_EQ(effect->blurRadius(), 12);
+    EXPECT_EQ(effect->yOffset(), 2);
     EXPECT_EQ(effect->xOffset(), 0);
     EXPECT_EQ(effect->color(), light.shadow_card);
 
     elevation::sync_all(dark);
     EXPECT_EQ(effect->color(), dark.shadow_card);
     // Geometry is tier-fixed, recoloring must not drift it.
-    EXPECT_EQ(effect->blurRadius(), 3);
-    EXPECT_EQ(effect->yOffset(), 1);
+    EXPECT_EQ(effect->blurRadius(), 12);
+    EXPECT_EQ(effect->yOffset(), 2);
 
     // Remaining tiers carry their own geometry and token slot.
     QWidget raised_widget;
@@ -506,9 +510,9 @@ TEST_F(ThemeManagerTest, ElevationRecolorsOnThemeSwitch)
     auto* raised_effect =
         qobject_cast<QGraphicsDropShadowEffect*>(raised_widget.graphicsEffect());
     ASSERT_NE(raised_effect, nullptr);
-    // Prototype .modal shadow: "0 24px 60px".
-    EXPECT_EQ(raised_effect->blurRadius(), 60);
-    EXPECT_EQ(raised_effect->yOffset(), 24);
+    // Prototype .modal "0 24px 60px" condensed for in-window heroes.
+    EXPECT_EQ(raised_effect->blurRadius(), 24);
+    EXPECT_EQ(raised_effect->yOffset(), 8);
     EXPECT_EQ(raised_effect->color(), dark.shadow_raised);
 
     QWidget pop_widget;

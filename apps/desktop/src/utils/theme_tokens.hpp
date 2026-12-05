@@ -95,8 +95,8 @@ struct ThemeTokens {
     // lives outside the stylesheet). Alpha channel carries opacity;
     // geometry (blur/dy) lives in elevation.cpp and mirrors the
     // prototype CSS values 1:1.
-    QColor shadow_card;       // tier 1 cards (--shadow, 0/1/3, a=0.07)
-    QColor shadow_raised;     // tier 2 floating surfaces (.modal, 0/24/60)
+    QColor shadow_card;       // tier 1 cards (--shadow two-layer composite, a≈0.107)
+    QColor shadow_raised;     // tier 2 in-window heroes (.modal, condensed)
     QColor shadow_pop;        // tier 3 popovers (--shadow-pop, 0/12/40)
     // ---- 以下字段服务 QSS 模板占位符(见 ThemeManager::stylesheet) ----
     QColor input_bg;          // {{input_bg}} 输入控件底
@@ -233,21 +233,22 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
         t.info           = QColor(0x1d, 0x4e, 0xd8); // prototype --info light
         // Light elevation: shadow tint follows the family neutral rgb from
         // the prototype --shadow custom properties. Card alpha is the
-        // prototype --shadow layer-1 0.07 (the second layer "0 1px 2px
-        // 0.04" is sub-threshold depth folded into the card tier);
-        // popover alpha is per family (warm/cold 0.18, graphite 0.2).
-        // Raised again ramps at the card/pop midpoint.
+        // two-layer --shadow composite 1-(1-0.07)(1-0.04) ≈ 0.107 (the
+        // literal layer-1 0.07 was invisible under Qt's blur distribution
+        // in the third-round screenshot review); popover alpha is per
+        // family (warm/cold 0.18, graphite 0.2). Raised condenses the
+        // .modal shadow for in-window heroes at a constant 0.16.
         const QColor shadow_tint = family == ThemeFamily::Warm   ? QColor(41, 37, 36)
                                    : family == ThemeFamily::Cold ? QColor(30, 37, 44)
                                                                  : QColor(27, 35, 31);
-        t.shadow_card    = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 18);
+        t.shadow_card    = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 27);
         // Semantic colors (prototype --ok/--warn light values, constant
         // across families).
         t.success        = QColor(0x15, 0x80, 0x3d);
         t.warn           = QColor(0xb4, 0x53, 0x09);
         switch (family) {
             case ThemeFamily::Warm:
-                t.shadow_raised  = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 32);
+                t.shadow_raised  = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 41);
                 t.shadow_pop     = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 46);
                 t.card_hover     = QColor(0xfa, 0xf8, 0xf5); // prototype --card-hover
                 t.track          = QColor(0xec, 0xea, 0xe6); // prototype --track
@@ -270,7 +271,7 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
                 t.primary_disabled_bg = QColor(0xe7, 0xe1, 0xd9);
                 break;
             case ThemeFamily::Cold:
-                t.shadow_raised  = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 32);
+                t.shadow_raised  = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 41);
                 t.shadow_pop     = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 46);
                 t.card_hover     = QColor(0xf8, 0xfa, 0xfc); // prototype --card-hover
                 t.track          = QColor(0xe6, 0xeb, 0xf0); // prototype --track
@@ -293,7 +294,7 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
                 t.primary_disabled_bg = QColor(0xe1, 0xe8, 0xf0);
                 break;
             case ThemeFamily::Graphite:
-                t.shadow_raised  = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 35);
+                t.shadow_raised  = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 41);
                 t.shadow_pop     = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 51);
                 t.card_hover     = QColor(0xf8, 0xfa, 0xf9); // prototype --card-hover
                 t.track          = QColor(0xe4, 0xeb, 0xe7); // prototype --track

@@ -42,7 +42,7 @@ QWidget* page_header(const QString& title, const QString& subtitle, QWidget* par
 {
     auto* hero = new QWidget(parent);
     hero->setObjectName("downloadHero");
-    elevation::apply(hero, elevation::Level::Card);
+    elevation::apply(hero, elevation::Level::Raised);
     auto* layout = new QVBoxLayout(hero);
     layout->setContentsMargins(20, 18, 20, 18);
     layout->setSpacing(4);

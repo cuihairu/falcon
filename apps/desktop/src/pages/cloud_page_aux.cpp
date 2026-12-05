@@ -50,7 +50,7 @@ void CloudPage::create_empty_state()
     // 实底引导按钮
     empty_state_widget_ = new QWidget(this);
     empty_state_widget_->setObjectName("summaryCard");
-    elevation::apply(empty_state_widget_, elevation::Level::Card);
+    elevation::apply(empty_state_widget_, elevation::Level::Popover);
     auto* layout = new QVBoxLayout(empty_state_widget_);
     layout->setAlignment(Qt::AlignCenter);
     layout->setSpacing(24);

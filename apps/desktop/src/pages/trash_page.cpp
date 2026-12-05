@@ -83,7 +83,7 @@ void TrashPage::setup_ui()
     // 空态
     empty_state_ = new QWidget(this);
     empty_state_->setObjectName("summaryCard");
-    elevation::apply(empty_state_, elevation::Level::Card);
+    elevation::apply(empty_state_, elevation::Level::Popover);
     auto* empty_layout = new QVBoxLayout(empty_state_);
     empty_layout->setContentsMargins(20, 28, 20, 28);
     empty_layout->setSpacing(8);
@@ -114,7 +114,7 @@ QWidget* TrashPage::create_page_hero()
 {
     auto* hero = new QWidget(this);
     hero->setObjectName("downloadHero");
-    elevation::apply(hero, elevation::Level::Card);
+    elevation::apply(hero, elevation::Level::Raised);
 
     auto* layout = new QVBoxLayout(hero);
     layout->setContentsMargins(20, 18, 20, 18);
