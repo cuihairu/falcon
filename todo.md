@@ -495,6 +495,8 @@ OpenWrt 已有 LuCI 任务面板。裸 daemon 回环复验确认 RPC 口令和
     结论：28 面除 A4 预期功能差异（B4）与已记录 demo 时间戳抖动（B2/B3：时钟文本、光标相位、删除时间）外，唯一真漂移 = B5 半径成对违例，已修——warm 原型对照收口，无其他布局漂移。
   - [ ] C 证据与验收：三 family × 亮暗切换截图入 `docs/acceptance-evidence/ui-rd-002/`；**视觉类条目待用户亲验，agent 不清项**。
 
+- [x] UI-ELEVATION-001 [P2] Qt 界面向 ui-next 原型观感收口（2026-12-05 用户令「原型图和实际界面差距大」；QSS+QGraphics* 特效路线，架构不动）：六项全落地，每项独立 commit（`2ba4716` 海拔 / `51e271d` 分段 / `ed3a1eb` 语义色 / `3c359a8` 空态 / `7a95f3f` hover / `1adbf58` 排版）。**要点**：① 海拔三级（卡 0/2/8、悬浮 0/4/16、弹层 0/8/32）`QGraphicsDropShadowEffect` 经 `utils/elevation.{hpp,cpp}`（apply/sync_all 契约，dynamic property 标记免注册表泄漏），token `shadow_*` 亮色按家族中性色着色、暗色纯黑，`apply_stylesheet` 统一重建；弹层级 API 在位但无挂点（顶层无边框窗半透明属性在 Xvfb 下损坏，不能挂子件式阴影）。② 分段控件真身：`#viewSegmentButton:checked` accent 实底 + accent_text。③ 语义色：`success`/`warn` token（浅 `#15803d`/`#b45309` 深 `#4ade80`/`#fbbf24`）+ `accent_soft`（accent 派生 α20/36）；表格状态列 `ForegroundRole`（`utils/status_style.{hpp,cpp}` 缝隙 + `TaskTableWidget::event(StyleChange)` 重涂），网格卡 `taskStatus` 属性选择器。④ 空态升级：accent-soft 图标盘 + accent 实底引导按钮（下载/云盘；回收站只加盘不加假动作）。⑤ hover：`#taskCard`/`#summaryCard` 微亮底 + `QTableWidget/View::item:hover` 全表。⑥ 排版：`#statValue` 28px/700 display 档（`summaryValue` 留给旧字形标签防 16/24px 标签溢出），hero 700/400 分层，统计卡高 72→84。**证据**：`docs/acceptance-evidence/ui-elevation-001/` 6 张截图（与 ui-rd-002 同角度同尺寸，像素自检 6/6 window token 精确命中）+ `falcon_desktop_theme_tests` 13/13（新增 ShadowTokensVaryByModeAndFamily / ElevationRecolorsOnThemeSwitch / SemanticTokensVaryByMode / StatusStyleMapsStatusToSemanticTokens）。**视觉类条目待用户亲验，agent 不清项**。
+
 ## 源码分层分析 2026-11-07
 
 分析提交 `28143a0b2673e065498137d9558c01e735e8298a`（先通读源码再归纳，层=运行时职责而非目录名；双语正文在 `docs/developer/{glossary,glossary.zh}.md` 与 `docs/{developer,zh/developer}/architecture.md`）。
