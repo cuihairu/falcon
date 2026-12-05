@@ -90,6 +90,11 @@ struct ThemeTokens {
     QColor danger;            // 危险操作(close hover / 删除)
     QColor success;           // semantic success (completed states)
     QColor warn;              // semantic warning (paused / interrupted)
+    // 语义软底(status badge 徽标底色;与 accent_soft 同为 hex-argb 直替,
+    // alpha 折算 0.08 light / 0.14 dark,见下方派生段)
+    QColor success_soft;
+    QColor warn_soft;
+    QColor danger_soft;
     // ---- Elevation shadows (consumed by utils/elevation.cpp via
     // QGraphicsDropShadowEffect; QSS has no box-shadow so this tier
     // lives outside the stylesheet). Alpha channel carries opacity;
@@ -323,6 +328,13 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
     // family accent retunes flow through automatically.
     t.accent_soft = QColor(t.accent.red(), t.accent.green(), t.accent.blue(),
                            theme == ThemeType::Dark ? 36 : 20);
+    // 语义软底:success/warn/danger 同款低 alpha 徽标底(alpha 与
+    // accent_soft 对齐,原型 --*-soft 0.08 light / 0.14 dark),派生自
+    // 各语义色使家族/模式重调自动传导。
+    const int soft_alpha = theme == ThemeType::Dark ? 36 : 20;
+    t.success_soft = QColor(t.success.red(), t.success.green(), t.success.blue(), soft_alpha);
+    t.warn_soft = QColor(t.warn.red(), t.warn.green(), t.warn.blue(), soft_alpha);
+    t.danger_soft = QColor(t.danger.red(), t.danger.green(), t.danger.blue(), soft_alpha);
     // Focus ring: accent rgb at the prototype --accent-ring alpha
     // (0.28 light / 0.34 dark).
     t.accent_ring = QColor(t.accent.red(), t.accent.green(), t.accent.blue(),

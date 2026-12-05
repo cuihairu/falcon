@@ -686,21 +686,35 @@ QPushButton#viewSegmentButton:checked:hover {
     font-size: 12px;
 }
 
-/* 网格卡状态行语义色:taskStatus 动态属性(utils/status_style 产出),
-   idle 无规则走上面的默认次级文字色 */
-QLabel#cardInfoLabel[taskStatus="done"] {
+/* 网格卡状态徽标:taskStatus 动态属性(utils/status_style 产出)决定
+   语义色与同色软底;idle 无属性规则走下面的中性默认。胶囊底 = 语义色
+   低 alpha 软底(hex-argb 直替,亮 0.08 / 暗 0.14)。 */
+QLabel#cardStatusBadge {
+    border-radius: 9px;
+    padding: 2px 10px;
+    font-size: {{font_caption}}px;
+    font-weight: 600;
+    background-color: {{track}};
+    color: {{text_secondary}};
+}
+
+QLabel#cardStatusBadge[taskStatus="done"] {
+    background-color: {{success_soft}};
     color: {{success}};
 }
 
-QLabel#cardInfoLabel[taskStatus="failed"] {
+QLabel#cardStatusBadge[taskStatus="failed"] {
+    background-color: {{danger_soft}};
     color: {{danger}};
 }
 
-QLabel#cardInfoLabel[taskStatus="warn"] {
+QLabel#cardStatusBadge[taskStatus="warn"] {
+    background-color: {{warn_soft}};
     color: {{warn}};
 }
 
-QLabel#cardInfoLabel[taskStatus="running"] {
+QLabel#cardStatusBadge[taskStatus="running"] {
+    background-color: {{accent_soft}};
     color: {{accent}};
 }
 

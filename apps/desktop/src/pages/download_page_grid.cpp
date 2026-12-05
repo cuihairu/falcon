@@ -485,11 +485,14 @@ QWidget* DownloadPage::create_task_card(const TaskRecord& record)
     info_layout->addWidget(speed_label);
 
     auto* status_label = new QLabel(record.status_text, card);
-    status_label->setObjectName("cardInfoLabel");
-    // Semantic status via the QSS taskStatus attribute selector
+    status_label->setObjectName("cardStatusBadge");
+    // Semantic status badge via the QSS taskStatus attribute selector
     // (UI-ELEVATION-001); cards are rebuilt on every grid sync, so the
-    // creation-time property is sufficient.
+    // creation-time property is sufficient. Stretch before the badge
+    // pins it to the card's right edge.
     status_label->setProperty("taskStatus", semantic::status_key(snap.status));
+    status_label->setAlignment(Qt::AlignCenter);
+    info_layout->addStretch();
     info_layout->addWidget(status_label);
 
     card_layout->addLayout(info_layout);
