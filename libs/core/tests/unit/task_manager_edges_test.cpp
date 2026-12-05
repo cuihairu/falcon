@@ -327,6 +327,101 @@ TEST(TaskManagerEdgesTest, StopCancelsActiveDownloads) {
     EXPECT_EQ(task->status(), TaskStatus::Cancelled);
 }
 
+/// 并发槽位门：max_concurrent_tasks=1 时运行中任务必须把后续任务挡在
+/// 队列里——worker 的 cv wait 超时返回（谓词未成立）不得照常出队。
+/// （曾见缺陷：wait_for 超时路径只复查了队列空、没复查槽位门，max=1
+/// 时后续任务每 100ms tick 被照常弹出，四个任务齐跑且全局限速被
+/// N 倍穿透——均摊式 query_speed_limit 假设并发数不超过槽位数。）
+TEST(TaskManagerEdgesTest, SlotGateHoldsQueuedTasksWhileActive) {
+    class LatchedHandler final : public IProtocolHandler {
+    public:
+        std::string protocol_name() const override { return "latched"; }
+        std::vector<std::string> supported_schemes() const override { return {"https"}; }
+        bool can_handle(const std::string& url) const override {
+            return url.rfind("https://", 0) == 0;
+        }
+        void download(DownloadTask::Ptr task, IEventListener*) override {
+            started_.fetch_add(1);
+            // 等一个放行名额（模拟逐个完成的慢速下载体），消耗后收口完成
+            wait_until([&] { return permits_.load() > 0; },
+                       std::chrono::milliseconds(10000));
+            permits_.fetch_sub(1);
+            task->set_status(TaskStatus::Completed);
+        }
+        FileInfo get_file_info(const std::string& url,
+                               const DownloadOptions&) override {
+            FileInfo info;
+            info.url = url;
+            return info;
+        }
+        void pause(DownloadTask::Ptr task) override {
+            task->set_status(TaskStatus::Paused);
+        }
+        void resume(DownloadTask::Ptr task, IEventListener* listener) override {
+            download(std::move(task), listener);
+        }
+        void cancel(DownloadTask::Ptr task) override {
+            task->set_status(TaskStatus::Cancelled);
+        }
+
+        void release(int n) { permits_.fetch_add(n); }
+        int started_count() const { return started_.load(); }
+
+    private:
+        std::atomic<int> started_{0};
+        std::atomic<int> permits_{0};
+    };
+
+    auto handler = std::make_shared<LatchedHandler>();
+    TaskManagerConfig cfg = base_config();
+    cfg.max_concurrent_tasks = 1;
+    TaskManager tm(cfg, nullptr);
+
+    std::vector<DownloadTask::Ptr> tasks;
+    for (TaskId id : {81u, 82u, 83u}) {
+        auto task = make_task(id,
+            "https://example.com/slot" + std::to_string(id) + ".bin");
+        task->set_handler(handler);
+        tasks.push_back(task);
+        ASSERT_EQ(tm.add_task(task, TaskPriority::Normal),
+                  static_cast<size_t>(id));
+        ASSERT_TRUE(tm.start_task(id));
+    }
+
+    tm.start();
+
+    // 第一个任务进入下载；再给足若干个 100ms worker tick，槽位门必须
+    // 把后两个任务留在 Pending——超时路径不允许照常出队
+    ASSERT_TRUE(wait_until([&] { return handler->started_count() >= 1; },
+                           std::chrono::milliseconds(3000)));
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    EXPECT_EQ(handler->started_count(), 1);
+    EXPECT_EQ(tasks[1]->status(), TaskStatus::Pending);
+    EXPECT_EQ(tasks[2]->status(), TaskStatus::Pending);
+    EXPECT_EQ(tm.get_active_task_count(), 1u);
+
+    // 放行一个名额：task1 完成 → 恰好补位一个，剩余仍在队
+    handler->release(1);
+    EXPECT_TRUE(wait_until([&] { return handler->started_count() >= 2; },
+                           std::chrono::milliseconds(3000)));
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    EXPECT_EQ(handler->started_count(), 2);
+    EXPECT_EQ(tasks[2]->status(), TaskStatus::Pending);
+
+    // 放行剩余名额，全部排空后停机
+    handler->release(2);
+    EXPECT_TRUE(wait_until(
+        [&] {
+            return handler->started_count() == 3 &&
+                   tasks[2]->status() == TaskStatus::Completed;
+        },
+        std::chrono::milliseconds(3000)));
+    tm.stop();
+
+    EXPECT_EQ(tasks[0]->status(), TaskStatus::Completed);
+    EXPECT_EQ(tasks[1]->status(), TaskStatus::Completed);
+}
+
 /// handler->download 抛异常：worker 内层 catch 收口 set_error + Failed
 ///（与"无 handler"同一路径，但异常源是 handler 本身）
 TEST(TaskManagerEdgesTest, WorkerCatchesHandlerExceptionAndFails) {

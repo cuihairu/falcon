@@ -691,7 +691,11 @@ private:
             {
                 std::unique_lock<std::mutex> lock(queue_mutex_);
 
-                cv_.wait_for(lock, std::chrono::milliseconds(100), [this] {
+                // 槽位门双检：wait_for 100ms 超时返回不代表谓词成立——
+                // 谓词里的活动数门可能仍关闭，若照常落队弹出即绕过并发
+                // 上限（max=1 时后续任务每 100ms tick 被照常启动，全局限
+                // 速的均摊假设「并发数不超过槽位数」随之被 N 倍穿透）
+                const bool ready = cv_.wait_for(lock, std::chrono::milliseconds(100), [this] {
                     return !running_ ||
                            (!task_queue_.empty() &&
                             active_count_.load() <
@@ -700,8 +704,8 @@ private:
 
                 if (!running_) break;
 
-                // 超时返回时队列可能为空，再次检查
-                if (task_queue_.empty()) {
+                // 谓词未成立（槽位满或队列空）或队列已空：回到等待
+                if (!ready || task_queue_.empty()) {
                     continue;
                 }
 

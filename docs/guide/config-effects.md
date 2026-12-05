@@ -64,6 +64,16 @@ per-task display speed drops accordingly once a limit is set.
 
 ![Global speed limit off/on comparison](/config-effects/global-speed-limit.gif)
 
+## Max Concurrent Downloads
+
+**Where**: Settings → Download → Max concurrent downloads. The slot count
+splits the task cards into running vs waiting: with `1` slot only the
+first task downloads (at the full global limit) and the rest show
+waiting; raising the count fills the slots in order, and the per-task
+speed becomes `global/slots` so the total stays within the global limit.
+
+![Max concurrent downloads 1/3 comparison](/config-effects/max-concurrent-downloads.gif)
+
 ## Switches Without an Animated Effect
 
 These settings change behavior, not a distinct visual state, so they are
@@ -80,7 +90,6 @@ documented here instead:
 | Default connections / timeout / retries | Engine parameters; no distinct visual state |
 | Seed ratio / seed time | BitTorrent seeding policy |
 | Trash retention days | Background cleanup policy |
-| Max concurrent downloads | Observed divergence: with the in-process backend all tasks start regardless of the slot count (only the per-task bandwidth split follows it, `global/slots`). GIF withheld — see the tracker note before relying on the slot gate |
 
 ## Reproduce
 

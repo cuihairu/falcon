@@ -270,14 +270,12 @@ shot_root "$WORK/clip-on.png"; quit_app
 assert_diff "$WORK/clip-off.png" "$WORK/clip-on.png" "clipboard-monitor"
 make_gif "$OUT/clipboard-monitor.gif" 150 "$WORK/clip-off.png" "$WORK/clip-on.png"
 
-# ============ scene 7: max_concurrent_downloads (OBSERVATIONAL ONLY) ===
-# NOT published as a config-effect GIF: with the in-process backend the
-# concurrency slot gate does not hold -- max=1 vs max=3 both show all 4
-# tasks 下载中, only the per-task bandwidth split follows the slots
-# (global/slots: 64/1=64KB/s vs 64/3=21.4KB/s, exact match). Publishing
-# this pair would document concurrency limiting that is not actually
-# enforced. Frames kept + diff printed for the engine-side investigation
-# (worker_loop active_count_ gate vs the desktop in-process path).
+# ============ scene 7: max_concurrent_downloads ========================
+# Slot count is visible as the running/waiting split across the task cards
+# (max=1: 1 下载中 @ global/slots + 3 等待中; max=3: 3 下载中 + 1 等待中,
+# per-task speed = global/slots either way). Requires the worker_loop slot
+# gate fix (ENG-SLOT-GATE): before the fix the cv wait timeout path popped
+# tasks regardless of the gate, so every task ran at once.
 four_tasks() {
   add_task "$SLOW" || true; add_task "$SLOW" || true
   add_task "$SLOW" || true; add_task "$SLOW" || true
@@ -289,8 +287,8 @@ shot_main "$WORK/conc1.png"; quit_app
 RUN_TAG=t7b; launch_app "max_concurrent_downloads=3" || exit 1
 four_tasks
 shot_main "$WORK/conc3.png"; quit_app
-echo "  observe max-concurrent-downloads: frames kept, GIF suppressed (slot gate not enforced -- see todo)"
-assert_diff "$WORK/conc1.png" "$WORK/conc3.png" "max-concurrent-downloads(observational)" 60 1
+assert_diff "$WORK/conc1.png" "$WORK/conc3.png" "max-concurrent-downloads" 60 25
+make_gif "$OUT/max-concurrent-downloads.gif" 150 "$WORK/conc1.png" "$WORK/conc3.png"
 
 # ============ scene 8: global_speed_limit_kb (live capped speed) ======
 RUN_TAG=t8a; CAP=0; launch_app "global_speed_limit_kb=0" || exit 1
