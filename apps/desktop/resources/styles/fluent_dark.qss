@@ -350,6 +350,12 @@ QTableWidget, QTableView {
     background-color: rgba(255, 255, 255, 15);
 }
 
+/* 行悬停补齐(UI-ELEVATION-001):其余数据表/列表行同款微亮底 */
+QTableWidget::item:hover,
+QTableView::item:hover {
+    background-color: rgba(255, 255, 255, 15);
+}
+
 #taskTable::item:selected {
     background-color: rgba(255, 255, 255, 28);
 }
@@ -598,6 +604,11 @@ QPushButton#viewSegmentButton:checked:hover {
     border-radius: {{radius_card}}px;
 }
 
+/* 卡片悬停微亮底(UI-ELEVATION-001):统计/空态/通知卡同款 */
+#summaryCard:hover {
+    background-color: rgba(255, 255, 255, 8);
+}
+
 #summaryValue {
     background: transparent;
     color: {{text}};
@@ -618,6 +629,7 @@ QPushButton#viewSegmentButton:checked:hover {
 }
 
 #taskCard:hover {
+    background-color: rgba(255, 255, 255, 8);
     border-color: {{divider_weak}};
 }
 
