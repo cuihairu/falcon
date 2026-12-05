@@ -6,6 +6,7 @@
  */
 
 #include "ed2k_plugin.hpp"
+#include "ed2k_kad_client.hpp"
 #include "ed2k_peer_client.hpp"
 #include "ed2k_server_client.hpp"
 #include <falcon/logger.hpp>
@@ -537,17 +538,18 @@ void ED2KHandler::downloadThreadMain(std::shared_ptr<TaskContext> ctx) {
     if (!fileInfo.sources.empty()) {
         downloadFromSources(ctx);
     } else {
-        // 链接未嵌源地址（ED2K-004）：经进程级服务器表按文件哈希查源，
-        // 发现节点后接显式源下载路径
+        // 链接未嵌源地址（ED2K-004/005）：经进程级服务器表与 Kad 节点表
+        // 按文件哈希查源，发现节点后接显式源下载路径
         const std::vector<std::string> servers = ed2k::ed2k_server_list();
-        if (servers.empty()) {
+        const std::vector<std::string> kad_nodes = ed2k::ed2k_kad_node_list();
+        if (servers.empty() && kad_nodes.empty()) {
             FALCON_LOG_ERROR(
-                "ED2K link has no source addresses and no eD2K server is "
-                "configured for source discovery");
+                "ED2K link has no source addresses and neither an eD2K "
+                "server nor a Kad node is configured for source discovery");
             ctx->task->set_status(TaskStatus::Failed);
             ctx->task->set_error(
                 "No source addresses available in ED2K link and no eD2K "
-                "server configured");
+                "server or Kad node configured");
         } else {
             std::vector<std::string> discovered;
             unsigned low_id_dropped = 0;
@@ -596,9 +598,53 @@ void ED2KHandler::downloadThreadMain(std::shared_ptr<TaskContext> ctx) {
                 }
             }
 
+            // ED2K-005：Kad 节点按哈希查源（服务器查空或查完仍不足时
+            // 补问；仅 Kad 配置时这里就是唯一发现面——验收走此路径）
+            for (const auto& node : kad_nodes) {
+                if (ctx->cancelled.load() || discovered.size() >= 4) {
+                    break;
+                }
+                const size_t sep = node.rfind(':');
+                if (sep == std::string::npos) {
+                    failures.push_back(node + ": bad kad node spec");
+                    continue;
+                }
+                uint16_t port = 0;
+                try {
+                    port = static_cast<uint16_t>(
+                        std::stoul(node.substr(sep + 1)));
+                } catch (const std::exception&) {
+                    failures.push_back(node + ": bad kad node port");
+                    continue;
+                }
+                const std::string host = node.substr(0, sep);
+
+                const ed2k::Ed2kKadQueryResult found =
+                    ed2k::ed2k_kad_find_sources(
+                        host, port, fileInfo.hash, fileInfo.filesize,
+                        ed2k::Ed2kKadClientConfig{}, &ctx->cancelled);
+                if (!found.ok) {
+                    failures.push_back(node + ": " + found.error);
+                    continue;
+                }
+                FALCON_LOG_INFO(
+                    "Kad node {} answered: {} direct sources ({} raw hits, "
+                    "{} unusable dropped, bootstrap contacts {}, kad "
+                    "version {})",
+                    node, found.sources.size(), found.raw_hits,
+                    found.unusable_dropped, found.bootstrap_contacts,
+                    found.responder_version);
+                for (const auto& source : found.sources) {
+                    if (std::find(discovered.begin(), discovered.end(),
+                                  source) == discovered.end()) {
+                        discovered.push_back(source);
+                    }
+                }
+            }
+
             if (discovered.empty()) {
                 std::string message =
-                    "eD2K server source discovery found no sources";
+                    "eD2K source discovery (server + Kad) found no sources";
                 for (const auto& failure : failures) {
                     message += "; " + failure;
                 }

@@ -76,6 +76,11 @@ public:
             buf_.push_back(static_cast<uint8_t>((v >> (8 * i)) & 0xFF));
         }
     }
+    void u64(uint64_t v) {
+        for (int i = 0; i < 8; ++i) {
+            buf_.push_back(static_cast<uint8_t>((v >> (8 * i)) & 0xFF));
+        }
+    }
     void bytes(const void* data, size_t len) {
         const uint8_t* p = static_cast<const uint8_t*>(data);
         buf_.insert(buf_.end(), p, p + len);
@@ -133,6 +138,26 @@ public:
         }
         pos_ += 4;
         return v;
+    }
+    uint64_t u64() {
+        if (pos_ + 8 > len_) {
+            throw protocol_error("payload truncated (u64)");
+        }
+        uint64_t v = 0;
+        for (int i = 7; i >= 0; --i) {
+            v = (v << 8) | data_[pos_ + static_cast<size_t>(i)];
+        }
+        pos_ += 8;
+        return v;
+    }
+    /// 定长字节段转字符串（Kad 标签名/值用；服务器标签走 tags()）
+    std::string bytes_str(size_t len) {
+        if (pos_ + len > len_) {
+            throw protocol_error("payload truncated (bytes)");
+        }
+        std::string s(reinterpret_cast<const char*>(data_ + pos_), len);
+        pos_ += len;
+        return s;
     }
     void hash(std::array<uint8_t, 16>& out) {
         if (pos_ + out.size() > len_) {
