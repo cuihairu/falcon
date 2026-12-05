@@ -561,7 +561,7 @@ QLabel#sectionLabel {
     background: transparent;
 }
 
-/* 页头分段切换器(下载中|已完成):暖底胶囊 + 高亮选中段 */
+/* 页头分段切换器(下载中|已完成):真分段控件,选中段 accent 实底 */
 #viewSegmented {
     background-color: rgba(255, 255, 255, 20);
     border: 1px solid {{card}};
@@ -581,10 +581,15 @@ QPushButton#viewSegmentButton:hover {
 }
 
 QPushButton#viewSegmentButton:checked {
-    background-color: {{surface_deep}};
-    border: 1px solid {{divider_weak}};
-    color: {{accent}};
+    background-color: {{accent}};
+    border: 1px solid {{accent}};
+    color: {{accent_text}};
     font-weight: 600;
+}
+
+QPushButton#viewSegmentButton:checked:hover {
+    background-color: {{accent_hover}};
+    border: 1px solid {{accent_hover}};
 }
 
 #summaryCard {
