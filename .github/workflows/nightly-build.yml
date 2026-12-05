@@ -5,6 +5,12 @@ on:
     # 每天 UTC 0:00 执行（北京时间 8:00）
     - cron: '0 0 * * *'
   workflow_dispatch:  # 允许手动触发
+    inputs:
+      release_tag:
+        description: 'Non-empty: stamp a stable AppStream release entry with this version into the AppImage metainfo (APPIMG-RELEASE-001). No release is published. Empty: nightly build.'
+        required: false
+        default: ''
+        type: string
 
 # Create Nightly Release 通过 gh/softprops 删除旧资产并发布 release，
 # 默认只读 token 会在该 job 必然 403（此前 Package 层反复失败，
@@ -153,12 +159,22 @@ jobs:
         id: version
         shell: bash
         timeout-minutes: 1
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          # 用于显示的版本号
-          DISPLAY_VERSION="nightly-$(date +%Y%m%d)-$(git rev-parse --short HEAD)"
+          if [ -n "$RELEASE_TAG" ]; then
+            # 正式版构建（用户手动 dispatch 给出版本号）：产物名与展示
+            # 版本直接用该版本号；AppStream release 条目由打包步骤盖戳
+            DISPLAY_VERSION="$RELEASE_TAG"
+            VERSION="$RELEASE_TAG"
+          else
+            # 用于显示的版本号
+            DISPLAY_VERSION="nightly-$(date +%Y%m%d)-$(git rev-parse --short HEAD)"
+            # 固定的文件名版本号（用于覆盖）
+            VERSION="nightly"
+          fi
           echo "display_version=${DISPLAY_VERSION}" >> "$GITHUB_OUTPUT"
-          # 固定的文件名版本号（用于覆盖）
-          echo "version=nightly" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "Display version: ${DISPLAY_VERSION}"
 
       - name: Configure CMake (Unix)
@@ -216,6 +232,7 @@ jobs:
         shell: bash
         env:
           APPIMAGE_NAME: falcon-desktop-${{ steps.version.outputs.version }}-${{ matrix.appimage-arch }}.AppImage
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           cd build-desktop/bin
           # 创建 AppDir 结构
@@ -253,6 +270,18 @@ jobs:
             FalconDesktop/AppDir/usr/share/applications/falcon-desktop.desktop
           cp ../../apps/desktop/resources/linux/metainfo/io.github.cuihairu.falcon.metainfo.xml \
             FalconDesktop/AppDir/usr/share/metainfo/io.github.cuihairu.falcon.metainfo.xml
+          # APPIMG-RELEASE-001：正式版构建（release_tag 非空）时从发布
+          # 版本生成 AppStream releases 记录——stable 条目盖在 <releases>
+          # 头部，版本与日期即本次构建输入；nightly 保持 development 条目
+          # 原样。锚点不唯一即失败（绝不猜 XML 插入点）。本地已对
+          # 真实 metainfo 验证过盖戳输出过 appstreamcli validate。
+          # 盖戳逻辑放 scripts/stamp_appstream_release.py：脚本文件可
+          # 本地 1:1 执行验证，也避开 run 块内嵌 heredoc 的缩进陷阱
+          # （YAML 按 block 基准缩进剥前缀，错位即运行期才炸）。
+          if [ -n "$RELEASE_TAG" ]; then
+            python3 ../../scripts/stamp_appstream_release.py "$RELEASE_TAG" \
+              FalconDesktop/AppDir/usr/share/metainfo/io.github.cuihairu.falcon.metainfo.xml
+          fi
           # AppStream 元数据门禁：不合格直接红，不把坏 XML 发布出去
           appstreamcli validate FalconDesktop/AppDir/usr/share/metainfo/io.github.cuihairu.falcon.metainfo.xml
           ln -sf usr/share/applications/falcon-desktop.desktop FalconDesktop/AppDir/falcon-desktop.desktop
@@ -862,7 +891,9 @@ jobs:
     name: Create Nightly Release
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     needs: [build-nightly, build-openwrt-ipk, build-nas-image, build-relay-image]
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    # release_tag 构建是正式版面（APPIMG-RELEASE-001）：只出带 stable
+    # AppStream 条目的构建产物，绝不滚进 nightly release 覆盖滚动资产
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && inputs.release_tag == ''
     timeout-minutes: 15
 
     steps:
