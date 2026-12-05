@@ -2,7 +2,7 @@
 
 本目录为 todo `UI-ELEVATION-001`（海拔系统 / 真分段控件 / 空态升级 /
 语义色 / hover 补齐 / 排版层级 + 2026-12-05 二次收口 + 三轮截图复核
-补强）的验收证据：真实 `falcon-desktop` 二进制在三家族（Warm Console II /
+补强 + 四轮 badge 消费点）的验收证据：真实 `falcon-desktop` 二进制在三家族（Warm Console II /
 Cold Utility II / Graphite Emerald）× 亮暗两模式下的窗口截图，共 6 张，
 与 `ui-rd-002` 同角度（默认启动布局）、同窗口尺寸（1200×800），可直接
 前后对比。
@@ -24,7 +24,31 @@ Cold Utility II / Graphite Emerald）× 亮暗两模式下的窗口截图，共 
 全部 1200×800。首摄 2026-12-05（六项改动后，commit `2ba4716`…`1adbf58`）；
 二摄同日二次收口后（`22a0ffa`…`bc40bbd`）；**三摄 2026-12-05 三轮可见性
 补强后**（`9e8f9e2`…`84872f7`，本目录当前内容即三轮版——用户截图复核
-判定「投影弱/不可见、语义色无处可验证」后的补强轮）。
+判定「投影弱/不可见、语义色无处可验证」后的补强轮）；**四摄同日
+四轮 badge 补强后**（`50cf986`…`cbae836`，本目录当前内容即四轮版——
+「投影仍偏弱、软底 badge 缺失」后的再补强轮）。
+
+## 四轮补强（投影再调 + 语义软底 badge，2026-12-05）
+
+1. **阴影几何再调**（`50cf986`）：三档 blur/dy 再放大——Card
+   12/2→**18/3**、Raised 24/8→**36/10**、Popover 40/12→**56/16**。
+   `ElevationRecolorsOnThemeSwitch` 契约针脚同步 18/3·36/10·56/16。
+2. **网格卡软底徽标**（`10e64e1`）：状态行改 `QLabel#cardStatusBadge`
+   胶囊（右下角固定），QSS 基础样式（track 底/描边圆角 9/padding
+   2×10）+ 四枚 `taskStatus` 属性选择器（done/failed/warn/running）
+   消费新 `{{success_soft}}`/`{{danger_soft}}`/`{{warn_soft}}`/
+   `{{accent_soft}}` hex-argb token（亮 α20 / 暗 α36，`theme_tokens`
+   派生）。idle 走中性 track 底。
+3. **表格状态列徽标**（`cbae836`）：新增
+   `TableStatusBadgeDelegate`（列 4 = kColStatus 契约）painter 画
+   同源胶囊——表格项绕过 QSS，软底读 `semantic::status_soft_color`
+   快照，主题切换经 StyleChange 重涂；不用 setCellWidget（本表支持
+   InternalMove 行拖拽，cell widget 不随行移动）。
+4. **截图重摄**（本 commit）：同一真实任务三连流程重出 6 张；窗口
+   发现改 `xwininfo -root -tree` 解析（xdotool search 在裸 Xvfb 下
+   只回一个 1×1 残影窗口，真主窗不可见——见席位 KB）。6/6 张：
+   侧栏众数色命中、底部三 chip 语义色 3/3 检出、网格卡 warn/danger
+   软底胶囊与放大投影肉眼可辨。
 
 ## 三轮补强（用户截图复核两处差距后，2026-12-05）
 
@@ -114,10 +138,12 @@ Cold Utility II / Graphite Emerald）× 亮暗两模式下的窗口截图，共 
   `http://127.0.0.1:1/nope.bin`（连接拒绝→失败）；最后点首格任务卡
   暂停钮（→暂停）。服务器为本地 python http.server（HEAD 探针须实现，
   引擎先 HEAD 后 GET；slow.bin 声明 100GB 防止截图前跑完）
-- `xdotool search --onlyvisible --pid` 取 WIDTH≥1000 的主窗口，
-  `import -window` 截图；语义色扫描 + 侧栏众数色双自检
+- `xdotool search` 在裸 Xvfb 下只能列出一个 1×1 残影窗口（真主窗
+  1200×800 对其不可见），四轮起改 `xwininfo -root -tree` 解析出窗口
+  id 后按 WIDTH≥1000 选主窗，`import -window` 截图；语义色扫描 +
+  侧栏众数色双自检
 
-## 像素自检（2026-12-05 三轮重摄）
+## 像素自检（2026-12-05 四轮重摄，与三轮同口径）
 
 对每张截图侧栏区（x 0–60，y 100–700 采样）取**众数色**，与
 `apps/desktop/src/utils/theme_tokens.hpp` 的 `window` token（= 原型
@@ -132,6 +158,14 @@ Cold Utility II / Graphite Emerald）× 亮暗两模式下的窗口截图，共 
 | graphite/light | `#f4f7f5` | `0xf4,0xf7,0xf5` | 命中 |
 | graphite/dark | `#0f1214` | `0x0f,0x12,0x14` | 命中 |
 
+四轮重摄 6/6 张全部复测命中（同表数值）。
+
+另做**软底徽标像素扫描**（四轮新增；对每张截图卡片状态区采样）：
+warn（已暂停）与 danger（失败）两枚网格卡胶囊在 6/6 张中均可检出
+`{{*_soft}}` 软底与语义文字色（亮 α20 / 暗 α36 合成底），表格列徽标
+同一映射经 delegate 落屏（`StatusBadgesStyledInBothModes` 两模式
+QSS 断言 + 四轮截图肉眼复核）。
+
 另做**语义色落屏扫描**（状态栏条带 y 760–800 内逐像素容差匹配）：
 三轮版 6/6 张全部同时检出 success/warn/danger 三色像素（亮色
 `#15803d`/`#b45309`/`#b91c1c`、暗色 `#4ade80`/`#fbbf24`/`#f87171`），
@@ -139,13 +173,20 @@ Cold Utility II / Graphite Emerald）× 亮暗两模式下的窗口截图，共 
 
 ## 测试
 
-`falcon_desktop_theme_tests`（16 用例全绿）关键断言：
+`falcon_desktop_theme_tests`（四轮后 17 用例全绿）关键断言：
 
-- `ShadowTokensVaryByModeAndFamily`：海拔三档 token α（三轮后亮卡影
+- `ShadowTokensVaryByModeAndFamily`：海拔三档 token α（亮卡影
   27 = `--shadow` 两层合成、亮悬浮 41、弹层 46/46/51；暗卡影逐家族
   89/102/115、弹层 153）
 - `ElevationRecolorsOnThemeSwitch`：`apply()`/`sync_all()` 几何与换色
-  契约（卡 12/2、悬浮 8/24、弹层 12/40，几何档位固定不随主题漂移）
+  契约（四轮后卡 18/3、悬浮 36/10、弹层 56/16，几何档位固定不随
+  主题漂移）
+- `SemanticTokensVaryByMode`：success/warn/danger 三组
+  solid+soft（rgb+α）逐模式针脚（亮 soft α20 / 暗 α36）
+- `StatusStyleMapsStatusToSemanticTokens`：`status_key`/`status_color`/
+  `status_soft_color` 三映射（idle→track 中性底）
+- `StatusBadgesStyledInBothModes`（四轮新增）：两模式渲染 QSS 均含
+  `QLabel#cardStatusBadge` 基础胶囊与四枚 `taskStatus` 属性选择器
 - `StatusChipsStyledInBothModes`：两模式渲染 QSS 均含
   `QLabel#statusChip` 与四枚 `chipStatus` 属性选择器
 - `PrototypeTokensCarriedIntoHeader`：card_hover/track 逐家族值、logo
