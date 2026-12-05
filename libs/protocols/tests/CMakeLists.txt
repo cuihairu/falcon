@@ -203,6 +203,7 @@ add_executable(falcon_http_tests
     unit/global_speed_limit_test.cpp
     unit/pause_resume_e2e_test.cpp
     unit/range_integrity_test.cpp
+    unit/ed2k_web_source_live_test.cpp
 )
 
 target_link_libraries(falcon_http_tests
@@ -236,6 +237,7 @@ endif()
 
 target_include_directories(falcon_http_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../plugins/http
+    ${CMAKE_CURRENT_SOURCE_DIR}/../plugins/ed2k
 )
 
 # Metalink handler e2e:复用共享可编程 HTTP 服务器基建与 HttpHandler

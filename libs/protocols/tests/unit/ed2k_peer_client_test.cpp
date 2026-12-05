@@ -38,6 +38,7 @@
 
 #include <falcon/download_task.hpp>
 #include <falcon/event_listener.hpp>
+#include <falcon/protocol_registry.hpp>
 
 namespace {
 
@@ -2078,6 +2079,273 @@ TEST(Ed2kKadClientTest, LiveKadDiscoveryThenRealPeerDownload)
                                  static_cast<size_t>(size)))
             << "downloaded bytes diverge from shared source";
     }
+}
+
+//==============================================================================
+// ED2K-006：链接网页源（|s=http(s)://…|）委托下载 + 内容校验
+//==============================================================================
+
+/// 网页源替身处理器：被注册表路由后把载荷写落到影子任务输出路径并置
+/// Completed（真 HTTP 处理器的最小行为面：download 同步、终态自驱动）
+class FakeWebHandler final : public falcon::IProtocolHandler {
+public:
+    explicit FakeWebHandler(std::vector<uint8_t> content,
+                            bool serve_ok = true)
+        : content_(std::move(content)), serve_ok_(serve_ok) {}
+
+    std::string protocol_name() const override { return "http"; }
+
+    std::vector<std::string> supported_schemes() const override {
+        return {"http"};
+    }
+
+    bool can_handle(const std::string& url) const override {
+        return url.rfind("http://", 0) == 0;
+    }
+
+    falcon::FileInfo get_file_info(const std::string& url,
+                                   const DownloadOptions&) override {
+        falcon::FileInfo info;
+        info.url = url;
+        info.filename = "web.bin";
+        info.total_size = content_.size();
+        info.supports_resume = true;
+        return info;
+    }
+
+    void download(falcon::DownloadTask::Ptr task,
+                  falcon::IEventListener*) override {
+        ++calls;
+        last_url = task->url();
+        if (!serve_ok_) {
+            task->set_status(TaskStatus::Failed);
+            task->set_error("web source unreachable");
+            return;
+        }
+        std::ofstream file(task->output_path(),
+                           std::ios::binary | std::ios::trunc);
+        file.write(reinterpret_cast<const char*>(content_.data()),
+                   static_cast<std::streamsize>(content_.size()));
+        file.close();
+        if (!file) {
+            task->set_status(TaskStatus::Failed);
+            task->set_error("fake web write failed");
+            return;
+        }
+        task->set_status(TaskStatus::Completed);
+    }
+
+    void pause(falcon::DownloadTask::Ptr) override {}
+    void resume(falcon::DownloadTask::Ptr, falcon::IEventListener*) override {}
+    void cancel(falcon::DownloadTask::Ptr) override {}
+
+    bool supports_resume() const override { return true; }
+    int priority() const override { return 10; }
+
+    std::atomic<int> calls{0};
+    std::string last_url;
+
+private:
+    std::vector<uint8_t> content_;
+    bool serve_ok_;
+};
+
+/// 网页源链路公共件：链接带 |s=http://…| 字段 + 注册表挂替身处理器
+struct WebSourceRig {
+    falcon::ProtocolRegistry registry;
+    ED2KHandler handler;
+    FakeWebHandler* web = nullptr;
+
+    WebSourceRig(std::vector<uint8_t> content, bool serve_ok = true) {
+        auto owned = std::make_unique<FakeWebHandler>(std::move(content),
+                                                      serve_ok);
+        web = owned.get();
+        registry.register_handler(std::move(owned));
+        handler.set_protocol_registry(&registry);
+    }
+
+    static std::string link_for(const std::vector<uint8_t>& payload,
+                                const std::string& extra_fields) {
+        return "ed2k://|file|payload.bin|" + std::to_string(payload.size()) +
+               "|" + to_hex(md4(payload)) + "|" + extra_fields + "|/";
+    }
+};
+
+TEST(Ed2kWebSourceChainTest, WebSourceOnlyCompletesViaDelegation)
+{
+    const auto payload = pattern_payload(4096);
+    WebSourceRig rig(payload);
+    auto task = std::make_shared<DownloadTask>(
+        9103001u,
+        WebSourceRig::link_for(payload, "s=http://web.invalid/payload.bin"),
+        DownloadOptions{});
+    const std::string out =
+        "/tmp/falcon-ed2k-web-" + std::to_string(::getpid()) + ".out";
+    task->set_output_path(out);
+
+    rig.handler.download(task, nullptr);
+    ASSERT_TRUE(wait_terminal(*task, std::chrono::milliseconds(15000)))
+        << "task did not reach terminal state";
+    ASSERT_EQ(TaskStatus::Completed, task->status()) << task->error_message();
+    EXPECT_EQ(1, rig.web->calls.load());
+    EXPECT_EQ("http://web.invalid/payload.bin", rig.web->last_url);
+
+    std::ifstream file(out, std::ios::binary);
+    std::vector<char> have(payload.size());
+    file.read(have.data(), static_cast<std::streamsize>(payload.size()));
+    ASSERT_EQ(payload.size(), static_cast<size_t>(file.gcount()))
+        << "output file size mismatch";
+    EXPECT_EQ(0, std::memcmp(have.data(), payload.data(), payload.size()))
+        << "web source bytes diverged from link payload";
+    std::remove(out.c_str());
+}
+
+TEST(Ed2kWebSourceChainTest, WebSourceByteCorruptionRejected)
+{
+    auto corrupt = pattern_payload(4096);
+    const auto hash = md4(corrupt);
+    corrupt[0] ^= 0xFF;  // 同大小、内容坏一个字节 → MD4 校验拦下
+
+    WebSourceRig rig(corrupt);
+    auto task = std::make_shared<DownloadTask>(
+        9103002u,
+        "ed2k://|file|payload.bin|4096|" + to_hex(hash) +
+            "|s=http://web.invalid/payload.bin|/",
+        DownloadOptions{});
+    task->set_output_path("/tmp/falcon-ed2k-web-corrupt.out");
+
+    rig.handler.download(task, nullptr);
+    ASSERT_TRUE(wait_terminal(*task, std::chrono::milliseconds(15000)))
+        << "task did not reach terminal state";
+    ASSERT_EQ(TaskStatus::Failed, task->status());
+    EXPECT_NE(std::string::npos,
+              task->error_message().find("MD4 mismatch"))
+        << task->error_message();
+    std::remove("/tmp/falcon-ed2k-web-corrupt.out");
+}
+
+TEST(Ed2kWebSourceChainTest, WebSourceSizeMismatchRejected)
+{
+    const auto payload = pattern_payload(4096);
+    const auto hash = md4(payload);
+    auto short_payload = payload;
+    short_payload.resize(2048);  // 缺半截 → 字节数校验拦下
+
+    WebSourceRig rig(short_payload);
+    auto task = std::make_shared<DownloadTask>(
+        9103003u,
+        "ed2k://|file|payload.bin|4096|" + to_hex(hash) +
+            "|s=http://web.invalid/payload.bin|/",
+        DownloadOptions{});
+    task->set_output_path("/tmp/falcon-ed2k-web-short.out");
+
+    rig.handler.download(task, nullptr);
+    ASSERT_TRUE(wait_terminal(*task, std::chrono::milliseconds(15000)))
+        << "task did not reach terminal state";
+    ASSERT_EQ(TaskStatus::Failed, task->status());
+    EXPECT_NE(std::string::npos,
+              task->error_message().find("size mismatch"))
+        << task->error_message();
+    std::remove("/tmp/falcon-ed2k-web-short.out");
+}
+
+TEST(Ed2kWebSourceChainTest, WebSourceFallsBackAfterPeerFailure)
+{
+    const auto payload = pattern_payload(4096);
+    WebSourceRig rig(payload);
+    // sources,127.0.0.1:1：端口 1 恒拒连 → peer 源全败 → 网页源兜底完成
+    auto task = std::make_shared<DownloadTask>(
+        9103004u,
+        WebSourceRig::link_for(payload,
+                               "sources,127.0.0.1:1|s=http://web.invalid/"
+                               "payload.bin"),
+        DownloadOptions{});
+    const std::string out =
+        "/tmp/falcon-ed2k-web-fallback-" + std::to_string(::getpid()) + ".out";
+    task->set_output_path(out);
+
+    rig.handler.download(task, nullptr);
+    ASSERT_TRUE(wait_terminal(*task, std::chrono::milliseconds(20000)))
+        << "task did not reach terminal state";
+    ASSERT_EQ(TaskStatus::Completed, task->status()) << task->error_message();
+    EXPECT_EQ(1, rig.web->calls.load());
+    std::remove(out.c_str());
+}
+
+TEST(Ed2kWebSourceChainTest, PeerSourceCompletesWithoutTouchingWebSource)
+{
+    const auto payload = pattern_payload(4096);
+    const auto hash = md4(payload);
+    FakePeer peer(FakePeer::Mode::kServe, hash, payload);
+    ASSERT_TRUE(peer.ready());
+
+    WebSourceRig rig(payload);
+    // peer 源可用：任务由 eD2K peer 传输完成，网页源一次都不被请求
+    //（peer 地址只走 eD2K 传输，委托面不越界）
+    auto task = std::make_shared<DownloadTask>(
+        9103005u,
+        "ed2k://|file|payload.bin|" + std::to_string(payload.size()) + "|" +
+            to_hex(hash) + "|sources,127.0.0.1:" +
+            std::to_string(peer.port()) + "|s=http://web.invalid/"
+            "payload.bin|/",
+        DownloadOptions{});
+    const std::string out =
+        "/tmp/falcon-ed2k-peer-first-" + std::to_string(::getpid()) + ".out";
+    task->set_output_path(out);
+
+    rig.handler.download(task, nullptr);
+    ASSERT_TRUE(wait_terminal(*task, std::chrono::milliseconds(20000)))
+        << "task did not reach terminal state";
+    ASSERT_EQ(TaskStatus::Completed, task->status()) << task->error_message();
+    EXPECT_EQ(0, rig.web->calls.load())
+        << "web source must not be requested when peer source completes";
+    std::remove(out.c_str());
+}
+
+TEST(Ed2kWebSourceChainTest, WebSourceWithoutRegistryFails)
+{
+    const auto payload = pattern_payload(4096);
+    const auto hash = md4(payload);
+    ED2KHandler handler;  // 不注入注册表：委托面无处可去，明确失败
+    auto task = std::make_shared<DownloadTask>(
+        9103006u,
+        "ed2k://|file|payload.bin|" + std::to_string(payload.size()) + "|" +
+            to_hex(hash) + "|s=http://web.invalid/payload.bin|/",
+        DownloadOptions{});
+    task->set_output_path("/tmp/falcon-ed2k-web-noreg.out");
+
+    handler.download(task, nullptr);
+    ASSERT_TRUE(wait_terminal(*task, std::chrono::milliseconds(15000)))
+        << "task did not reach terminal state";
+    ASSERT_EQ(TaskStatus::Failed, task->status());
+    EXPECT_NE(std::string::npos,
+              task->error_message().find("protocol registry not set"))
+        << task->error_message();
+    std::remove("/tmp/falcon-ed2k-web-noreg.out");
+}
+
+TEST(Ed2kWebSourceChainTest, WebSourceWithoutHttpHandlerFails)
+{
+    const auto payload = pattern_payload(4096);
+    const auto hash = md4(payload);
+    falcon::ProtocolRegistry registry;  // 空注册表：路由不到 http 处理器
+    ED2KHandler handler;
+    handler.set_protocol_registry(&registry);
+    auto task = std::make_shared<DownloadTask>(
+        9103007u,
+        "ed2k://|file|payload.bin|" + std::to_string(payload.size()) + "|" +
+            to_hex(hash) + "|s=http://web.invalid/payload.bin|/",
+        DownloadOptions{});
+    task->set_output_path("/tmp/falcon-ed2k-web-nohandler.out");
+
+    handler.download(task, nullptr);
+    ASSERT_TRUE(wait_terminal(*task, std::chrono::milliseconds(15000)))
+        << "task did not reach terminal state";
+    ASSERT_EQ(TaskStatus::Failed, task->status());
+    EXPECT_NE(std::string::npos,
+              task->error_message().find("no handler for"))
+        << task->error_message();
+    std::remove("/tmp/falcon-ed2k-web-nohandler.out");
 }
 
 } // namespace

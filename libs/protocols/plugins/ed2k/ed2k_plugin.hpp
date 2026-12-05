@@ -166,6 +166,12 @@ private:
         /// 取锁收口互等（死锁）
         std::condition_variable done_cv;
         bool done = false;
+        /// 网页源委托的影子任务面（shadowMutex 保护）：同 id 同落盘路径的
+        /// 替身 + 内层处理器指针，pause/resume/cancel 转发到内层数据流
+        /// （加锁序：tasksMutex_ → shadowMutex，与 thunder/metalink 一致）
+        std::mutex shadowMutex;
+        std::shared_ptr<DownloadTask> shadow;
+        IProtocolHandler* target = nullptr;
     };
 
     /**
@@ -209,9 +215,14 @@ private:
     void downloadFromSources(std::shared_ptr<TaskContext> ctx);
 
     /**
-     * @brief 委托给实际协议处理器下载
+     * @brief 网页源下载（|s=http(s)://…| 链接字段，ED2K-006）
+     *
+     * 经 ProtocolRegistry 把 URL 委托给对应处理器（影子任务：同 id 同
+     * 落盘路径，仅 URL 换成网页源），完成后按「字节数 + 文件 MD4」校验
+     * 内容一致性；多源逐个尝试，全败置 Failed。显式 peer 源不受影响，
+     * 仍只走 eD2K peer 传输。
      */
-    void delegateDownload(std::shared_ptr<TaskContext> ctx, const std::string& url);
+    void downloadFromWebSources(std::shared_ptr<TaskContext> ctx);
 
     // 活动任务管理
     std::map<TaskId, std::shared_ptr<TaskContext>> activeTasks_;

@@ -9,6 +9,7 @@
 #include "ed2k_kad_client.hpp"
 #include "ed2k_peer_client.hpp"
 #include "ed2k_server_client.hpp"
+#include "md4.hpp"
 #include <falcon/logger.hpp>
 #include <falcon/exceptions.hpp>
 #include <falcon/protocol_registry.hpp>
@@ -288,6 +289,79 @@ ED2KFileLink parse_ed2k_file_link(const std::string& url) {
     return link;
 }
 
+namespace {
+
+/**
+ * @class ED2KWebDelegateListener
+ * @brief 网页源委托的事件防火墙（同 thunder/metalink 的影子任务机制）
+ *
+ * 影子任务（承载网页源 URL 的同 id 替身）不进 TaskManager，其状态变化
+ * 不得污染真任务状态机——真任务终态由 ED2KHandler 校验后统一驱动；
+ * 进度/错误/文件信息透传给上层监听者（影子 id = 真任务 id）。
+ */
+class ED2KWebDelegateListener final : public IEventListener {
+public:
+    ED2KWebDelegateListener(TaskId task_id, IEventListener* upstream)
+        : task_id_(task_id), upstream_(upstream) {}
+
+    void on_status_changed(TaskId, TaskStatus, TaskStatus) override {
+        // 吞掉：影子状态与真任务无关
+    }
+    void on_progress(const ProgressInfo& info) override {
+        if (upstream_) upstream_->on_progress(info);
+    }
+    void on_error(TaskId, const std::string& message) override {
+        if (upstream_) upstream_->on_error(task_id_, message);
+    }
+    void on_file_info(TaskId, const FileInfo& info) override {
+        if (upstream_) upstream_->on_file_info(task_id_, info);
+    }
+    BytesPerSecond query_speed_limit(TaskId) override {
+        return upstream_ ? upstream_->query_speed_limit(task_id_) : 0;
+    }
+
+private:
+    TaskId task_id_;
+    IEventListener* upstream_;
+};
+
+/// 网页源内容校验（ED2K-006 验收「请求链接提供的真实 URL 并校验」）：
+/// 字节数与 eD2K 文件 MD4 双比对；MD4 流式计算，不整文件进内存
+bool verify_web_source_content(const std::string& path,
+                               uint64_t expected_size,
+                               const std::array<uint8_t, 16>& expected_hash,
+                               std::string& detail) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        detail = "cannot open downloaded content";
+        return false;
+    }
+    ed2k::Md4 digest;
+    char buffer[65536];
+    uint64_t total = 0;
+    while (in.read(buffer, static_cast<std::streamsize>(sizeof(buffer))) ||
+           in.gcount() > 0) {
+        const size_t got = static_cast<size_t>(in.gcount());
+        digest.update(reinterpret_cast<const uint8_t*>(buffer), got);
+        total += got;
+        if (total > expected_size) {
+            break;  // 大小已不符，早停不再读
+        }
+    }
+    if (total != expected_size) {
+        detail = "size mismatch (expected " + std::to_string(expected_size) +
+                 ", got " + std::to_string(total) + ")";
+        return false;
+    }
+    if (digest.finish() != expected_hash) {
+        detail = "MD4 mismatch";
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
 //==============================================================================
 // ED2KHandler 实现
 //==============================================================================
@@ -315,6 +389,14 @@ ED2KHandler::~ED2KHandler() {
         }
     }
     for (auto& ctx : pending) {
+        // 转发取消到网页源委托的内层处理器，否则收口等待拖到网页下载
+        // 自己跑完（影子面锁在 tasksMutex_ 释放后取，加锁序不变）
+        {
+            std::lock_guard<std::mutex> slock(ctx->shadowMutex);
+            if (ctx->target && ctx->shadow) {
+                ctx->target->cancel(ctx->shadow);
+            }
+        }
         std::unique_lock<std::mutex> lock(tasksMutex_);
         ctx->done_cv.wait(lock, [&ctx] { return ctx->done; });
     }
@@ -387,26 +469,52 @@ void ED2KHandler::download(DownloadTask::Ptr task, IEventListener* listener) {
 }
 
 void ED2KHandler::pause(DownloadTask::Ptr task) {
-    std::lock_guard<std::mutex> lock(tasksMutex_);
-    auto it = activeTasks_.find(task->id());
-    if (it != activeTasks_.end()) {
+    std::shared_ptr<DownloadTask> shadow;
+    IProtocolHandler* target = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(tasksMutex_);
+        auto it = activeTasks_.find(task->id());
+        if (it == activeTasks_.end()) {
+            return;
+        }
         it->second->paused.store(true);
-        FALCON_LOG_DEBUG("ED2K download paused: {}", task->id());
+        // 加锁序：tasksMutex_ → shadowMutex（全插件保持一致）
+        std::lock_guard<std::mutex> slock(it->second->shadowMutex);
+        shadow = it->second->shadow;
+        target = it->second->target;
     }
+    // 暂停必须落到底层数据流：否则包装任务「暂停」而内层网页下载仍在跑
+    if (target && shadow) {
+        target->pause(shadow);
+    }
+    FALCON_LOG_DEBUG("ED2K download paused: {}", task->id());
 }
 
 void ED2KHandler::resume(DownloadTask::Ptr task, IEventListener* listener) {
-    std::lock_guard<std::mutex> lock(tasksMutex_);
-    auto it = activeTasks_.find(task->id());
-    if (it != activeTasks_.end()) {
+    std::shared_ptr<DownloadTask> shadow;
+    IProtocolHandler* target = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(tasksMutex_);
+        auto it = activeTasks_.find(task->id());
+        if (it == activeTasks_.end()) {
+            return;
+        }
         it->second->paused.store(false);
         it->second->listener = listener;
-        FALCON_LOG_DEBUG("ED2K download resumed: {}", task->id());
+        std::lock_guard<std::mutex> slock(it->second->shadowMutex);
+        shadow = it->second->shadow;
+        target = it->second->target;
     }
+    if (target && shadow) {
+        target->resume(shadow, listener);
+    }
+    FALCON_LOG_DEBUG("ED2K download resumed: {}", task->id());
 }
 
 void ED2KHandler::cancel(DownloadTask::Ptr task) {
     std::shared_ptr<TaskContext> ctx;
+    std::shared_ptr<DownloadTask> shadow;
+    IProtocolHandler* target = nullptr;
     {
         std::lock_guard<std::mutex> lock(tasksMutex_);
         auto it = activeTasks_.find(task->id());
@@ -414,11 +522,21 @@ void ED2KHandler::cancel(DownloadTask::Ptr task) {
             it->second->cancelled.store(true);
             it->second->running.store(false);
             ctx = it->second;
+            // 加锁序：tasksMutex_ → shadowMutex（全插件保持一致）
+            std::lock_guard<std::mutex> slock(ctx->shadowMutex);
+            shadow = ctx->shadow;
+            target = ctx->target;
         }
     }
     if (ctx == nullptr) {
         return;
     }
+
+    // 转发取消到内层委托：否则收口等待拖到网页下载自己跑完
+    if (target && shadow) {
+        target->cancel(shadow);
+    }
+
     // 等会话收口再返回（表项由工作线程收口时摘除）。不 join：持锁 join
     // 与工作线程的取锁收口互等死锁，且工作线程是线程对象的最终持有者
     {
@@ -534,12 +652,23 @@ void ED2KHandler::downloadThreadMain(std::shared_ptr<TaskContext> ctx) {
         ctx->listener->on_progress(info);
     }
 
-    // 尝试从源地址下载
+    // 显式 peer 源只走 eD2K peer 传输（握手/排队/块传输，ED2K-002/003）
     if (!fileInfo.sources.empty()) {
         downloadFromSources(ctx);
-    } else {
-        // 链接未嵌源地址（ED2K-004/005）：经进程级服务器表与 Kad 节点表
-        // 按文件哈希查源，发现节点后接显式源下载路径
+    }
+
+    // 网页源（|s=http(s)://…|，ED2K-006）：peer 源未完成任务时经注册表
+    // 委托对应处理器下载，并按「字节数 + 文件 MD4」校验内容一致性
+    if (!fileInfo.web_sources.empty() && !ctx->cancelled.load() &&
+        ctx->task->status() != TaskStatus::Completed) {
+        downloadFromWebSources(ctx);
+    }
+
+    // 链接无任何显式源（ED2K-004/005）：经进程级服务器表与 Kad 节点表
+    // 按文件哈希查源，发现节点后接显式源下载路径
+    if (fileInfo.sources.empty() && fileInfo.web_sources.empty() &&
+        !ctx->cancelled.load() &&
+        ctx->task->status() != TaskStatus::Completed) {
         const std::vector<std::string> servers = ed2k::ed2k_server_list();
         const std::vector<std::string> kad_nodes = ed2k::ed2k_kad_node_list();
         if (servers.empty() && kad_nodes.empty()) {
@@ -766,60 +895,102 @@ void ED2KHandler::downloadFromSources(std::shared_ptr<TaskContext> ctx) {
     }
 }
 
-void ED2KHandler::delegateDownload(std::shared_ptr<TaskContext> ctx, const std::string& url) {
-    std::lock_guard<std::mutex> lock(registryMutex_);
+void ED2KHandler::downloadFromWebSources(std::shared_ptr<TaskContext> ctx) {
+    auto& fileInfo = ctx->fileInfo;
 
-    if (!registry_) {
-        FALCON_LOG_ERROR("ProtocolRegistry not set for ED2K handler");
-        return;
-    }
+    FALCON_LOG_INFO("Trying {} ED2K web sources (delegated download + "
+                    "size/MD4 validation)",
+                    fileInfo.web_sources.size());
 
-    auto* targetHandler = registry_->get_handler_for_url(url);
-    if (!targetHandler) {
-        FALCON_LOG_ERROR("No handler found for URL: {}", url);
-        return;
-    }
-
-    FALCON_LOG_INFO("Delegating ED2K download to {} handler for: {}",
-                   targetHandler->protocol_name(), url);
-
-    try {
-        // 使用目标处理器进行下载
-        targetHandler->download(ctx->task, ctx->listener);
-
-        // 等待下载完成
-        int waitCount = 0;
-        while (ctx->running.load() && !ctx->cancelled.load() && waitCount < 30000) {
-            auto status = ctx->task->status();
-            if (status == TaskStatus::Completed || status == TaskStatus::Failed ||
-                status == TaskStatus::Cancelled) {
-                break;
-            }
-
-            if (ctx->paused.load()) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(100));
-                continue;
-            }
-
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-            ++waitCount;
-
-            // 定期通知进度
-            if (waitCount % 10 == 0 && ctx->listener) {
-                ProgressInfo info;
-                info.task_id = ctx->task->id();
-                info.downloaded_bytes = ctx->task->downloaded_bytes();
-                info.total_bytes = ctx->task->total_bytes();
-                info.progress = info.total_bytes > 0
-                                    ? static_cast<float>(info.downloaded_bytes) /
-                                          static_cast<float>(info.total_bytes)
-                                    : 0.0f;
-                ctx->listener->on_progress(info);
-            }
+    std::string failures;
+    for (const auto& url : fileInfo.web_sources) {
+        if (ctx->cancelled.load()) {
+            return;
         }
-    } catch (const std::exception& e) {
-        FALCON_LOG_ERROR("Delegated download failed: {}", e.what());
+
+        IProtocolHandler* targetHandler = nullptr;
+        {
+            std::lock_guard<std::mutex> lock(registryMutex_);
+            if (!registry_) {
+                FALCON_LOG_ERROR(
+                    "ProtocolRegistry not set for ED2K handler");
+                failures += "protocol registry not set; ";
+                break;  // 无注册表时逐 URL 结果相同
+            }
+            targetHandler = registry_->get_handler_for_url(url);
+        }
+        if (targetHandler == nullptr) {
+            failures += "no handler for " + url + "; ";
+            continue;
+        }
+
+        FALCON_LOG_INFO("Delegating ED2K web source to {} handler: {}",
+                        targetHandler->protocol_name(), url);
+
+        // 影子任务：同 id / 同 options / 同落盘路径，仅 URL 换成网页源
+        // URL。底层处理器一律读 task->url()，把 ed2k 链接原样递下去只会
+        // 得到 "Invalid URL: ed2k://..."（与 thunder/metalink 委托同型）
+        auto shadow = std::make_shared<DownloadTask>(
+            ctx->task->id(), url, ctx->task->options());
+        shadow->set_output_path(ctx->task->output_path());
+
+        ED2KWebDelegateListener firewall(ctx->task->id(), ctx->listener);
+        shadow->set_listener(&firewall);
+        {
+            std::lock_guard<std::mutex> lock(ctx->shadowMutex);
+            ctx->shadow = shadow;
+            ctx->target = targetHandler;
+        }
+
+        try {
+            targetHandler->download(shadow, &firewall);
+        } catch (const std::exception& e) {
+            FALCON_LOG_ERROR("ED2K web source download threw: {}", e.what());
+            failures += url + ": " + e.what() + "; ";
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(ctx->shadowMutex);
+            ctx->shadow.reset();
+            ctx->target = nullptr;
+        }
+
+        // pause/cancel 可能在委托期间翻转了父任务状态：不覆盖终态
+        if (ctx->cancelled.load() ||
+            ctx->task->status() == TaskStatus::Paused ||
+            ctx->task->status() == TaskStatus::Cancelled) {
+            return;
+        }
+
+        if (shadow->status() == TaskStatus::Completed) {
+            std::string detail;
+            if (verify_web_source_content(shadow->output_path(),
+                                          fileInfo.filesize, fileInfo.hash,
+                                          detail)) {
+                FALCON_LOG_INFO(
+                    "ED2K web source validated: {} bytes from {}", url,
+                    fileInfo.filesize);
+                ctx->task->set_status(TaskStatus::Completed);
+                return;
+            }
+            failures += url + ": content mismatch (" + detail + "); ";
+            FALCON_LOG_WARN("ED2K web source content mismatch: {} ({})",
+                            url, detail);
+            continue;
+        }
+        failures += url + ": " +
+                    (shadow->error_message().empty()
+                         ? "download failed"
+                         : shadow->error_message()) +
+                    "; ";
     }
+
+    // 取消收口：任务状态已由取消路径落 Cancelled，不得翻成 Failed
+    if (ctx->cancelled.load()) {
+        return;
+    }
+    ctx->task->set_status(TaskStatus::Failed);
+    ctx->task->set_error("ED2K web source(s) failed: " + failures);
 }
 
 //==============================================================================
