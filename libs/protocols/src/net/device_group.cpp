@@ -12,6 +12,7 @@
 #include <cctype>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <random>
 #include <set>
 #include <stdexcept>
@@ -97,7 +98,47 @@ bool change_consistent(const DeviceGroupState& state, const GroupChange& change)
     return change.op == GroupChange::Op::kAdd ? !target_present : target_present;
 }
 
+/// 长度前缀字段（8 位 hex 长度 + 内容）——无歧义拼接基元（指纹序列化用）
+void append_field(std::string& out, const std::string& value)
+{
+    char len[9];
+    std::snprintf(len, sizeof(len), "%08zx", value.size());
+    out.append(len);
+    out.append(value);
+}
+
+/// 定长 16 位 hex i64——无歧义拼接基元（指纹序列化用）
+void append_i64(std::string& out, std::int64_t value)
+{
+    char buf[17];
+    std::snprintf(buf, sizeof(buf), "%016llx",
+                  static_cast<unsigned long long>(value));
+    out.append(buf);
+}
+
 } // namespace
+
+std::string change_identity(const GroupChange& change)
+{
+    // 归一化先行（与 apply 入口同一姿态）：大小写双写不得产生假分叉。
+    // 字段全集入指纹（含 joined_at/added_by/name）——任何一个字被改都
+    // 必须表现为不同的变更，而不是被误当重投吞掉。
+    GroupChange normalized = change;
+    normalized.group_id = norm_id(change.group_id);
+    normalized.actor_id = norm_id(change.actor_id);
+    normalized.member.device_id = norm_id(change.member.device_id);
+
+    std::string out;
+    out.push_back(normalized.op == GroupChange::Op::kAdd ? 'A' : 'R');
+    append_field(out, normalized.group_id);
+    append_i64(out, normalized.version);
+    append_field(out, normalized.member.device_id);
+    append_field(out, normalized.member.name);
+    append_i64(out, normalized.member.joined_at);
+    append_field(out, normalized.member.added_by);
+    append_field(out, normalized.actor_id);
+    return out;
+}
 
 std::vector<uint8_t> make_invite_payload(const GroupInvite& invite)
 {
@@ -205,6 +246,7 @@ GroupChange DeviceGroupStore::add_member(const std::string& group_id,
     change.version = state.version;
     change.member = entry;
     change.actor_id = actor;
+    last_identity_[it->first] = change_identity(change);  // kFork 仲裁锚
     return change;
 }
 
@@ -239,9 +281,11 @@ GroupChange DeviceGroupStore::remove_member(const std::string& group_id,
     change.version = state.version;
     change.member.device_id = target;
     change.actor_id = actor;
+    last_identity_[it->first] = change_identity(change);  // kFork 仲裁锚
 
     // 末位成员被移除 = 组就地解散（本地与远端路径同一确定性规则）
     if (state.members.empty()) {
+        last_identity_.erase(it->first);  // 先清锚再删组（迭代器随即失效）
         groups_.erase(it);
     }
     return change;
@@ -263,9 +307,20 @@ ApplyChangeStatus DeviceGroupStore::apply_remote_change(const GroupChange& chang
         return ApplyChangeStatus::kUnknownGroup;
     }
     DeviceGroupState& state = it->second;
-    // 版本门：不高于本地 = 重投/旧包（幂等）；跳档 = 缺前置变更
-    if (change.version <= state.version) {
+    // 版本门：低于本地 = 旧包（幂等）；跳档 = 缺前置变更；等于本地 =
+    // 重投或并发分叉（DDC-012）：内容指纹一致 → 重投；不一致 → 本地
+    // 版本的产生变更与投递变更冲突，kFork 不入账不推进版本。
+    if (change.version < state.version) {
         return ApplyChangeStatus::kDuplicate;
+    }
+    if (change.version == state.version) {
+        const std::string incoming = change_identity(change);
+        const auto lid = last_identity_.find(it->first);
+        if (lid != last_identity_.end() && !lid->second.empty()
+                && lid->second != incoming) {
+            return ApplyChangeStatus::kFork;
+        }
+        return ApplyChangeStatus::kDuplicate;  // 同指纹重投 / 指纹未知不误报
     }
     if (change.version > state.version + 1) {
         return ApplyChangeStatus::kGap;
@@ -293,8 +348,10 @@ ApplyChangeStatus DeviceGroupStore::apply_remote_change(const GroupChange& chang
             state.members.end());
     }
     state.version = change.version;
+    last_identity_[it->first] = change_identity(normalized);  // kFork 仲裁锚
 
     if (state.members.empty()) {
+        last_identity_.erase(it->first);  // 先清锚再删组（迭代器随即失效）
         groups_.erase(it);
     }
     return ApplyChangeStatus::kApplied;
@@ -312,7 +369,8 @@ bool DeviceGroupStore::snapshot(const std::string& group_id,
     return true;
 }
 
-bool DeviceGroupStore::import_snapshot(const DeviceGroupState& state)
+bool DeviceGroupStore::import_snapshot(const DeviceGroupState& state,
+                                       bool allow_equal_version)
 {
     // 结构校验：活组恒有非空 id/名/版本与至少一名成员，成员身份唯一
     if (state.group_id.empty() || state.name.empty() || state.version <= 0
@@ -333,13 +391,30 @@ bool DeviceGroupStore::import_snapshot(const DeviceGroupState& state)
     const auto it = groups_.find(state.group_id);
     if (it == groups_.end()) {
         groups_[state.group_id] = state;  // 种子：本地首次见到该组
+        last_identity_.erase(norm_id(state.group_id));  // 快照无变更链指纹
         return true;
     }
     if (state.version <= it->second.version) {
+        // DDC-012：同版本 + 显式允许 = 分叉仲裁的胜者整表替换（内容
+        // 不同亦替换——版本门对同版本不判内容，仲裁判定在调用方完成）
+        if (state.version == it->second.version && allow_equal_version) {
+            it->second = state;
+            last_identity_.erase(it->first);  // 整表替换：指纹随之未知
+            return true;
+        }
         return false;  // 旧/同版本快照幂等忽略
     }
     it->second = state;
+    last_identity_.erase(it->first);  // 整表替换：产生变更指纹随之未知
     return true;
+}
+
+std::string DeviceGroupStore::last_change_identity(
+    const std::string& group_id) const
+{
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = last_identity_.find(norm_id(group_id));
+    return it != last_identity_.end() ? it->second : std::string{};
 }
 
 std::vector<DeviceGroupState> DeviceGroupStore::groups() const

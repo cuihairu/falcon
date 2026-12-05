@@ -373,6 +373,170 @@ TEST_F(DeviceGroupTest, LastMemberRemovalDissolvesGroup)
 }
 
 /* ------------------------------------------------------------------ */
+/* 离线并发分叉（DDC-012）：同版本不同内容 → kFork，冲突可检测          */
+/* ------------------------------------------------------------------ */
+
+/// 分叉母题：两副本从共同 v2 出发离线各自 +1，互投对端变更即冲突
+TEST_F(DeviceGroupTest, SameVersionDifferentContentDetectedAsFork)
+{
+    // 共同历史：alice 建组 v1 → 邀入 bob v2 → bob 快照种子同步到 v2
+    //（种子在邀入之后取，已含 v2：bob 无需再入账该变更）
+    DeviceGroupStore alice_store;
+    const DeviceGroupState g = alice_store.create_group("home", alice_id, "Alice");
+    GroupMember bob_m;
+    bob_m.device_id = bob_id;
+    bob_m.name = "Bob";
+    const GroupChange v2 = alice_store.add_member(g.group_id, bob_m, alice_id);
+    DeviceGroupStore bob_store;
+    DeviceGroupState seed;
+    ASSERT_TRUE(alice_store.snapshot(g.group_id, seed));
+    ASSERT_TRUE(bob_store.import_snapshot(seed));
+    ASSERT_EQ(2, bob_store.groups()[0].version);
+
+    // 离线分叉：两侧都在 v3 各自邀入 carol，显示名不同 → 内容指纹必不同
+    GroupMember carol_a;
+    carol_a.device_id = carol_id;
+    carol_a.name = "Carol-A";
+    const GroupChange fork_a = alice_store.add_member(g.group_id, carol_a, alice_id);
+    GroupMember carol_b;
+    carol_b.device_id = carol_id;
+    carol_b.name = "Carol-B";
+    const GroupChange fork_b = bob_store.add_member(g.group_id, carol_b, bob_id);
+    ASSERT_EQ(3, fork_a.version);
+    ASSERT_EQ(3, fork_b.version);
+    EXPECT_NE(falcon::net::change_identity(fork_a),
+              falcon::net::change_identity(fork_b));
+
+    // 互投：两侧都检出分叉，且不入账不推进版本（本地态原样保持）
+    EXPECT_EQ(ApplyChangeStatus::kFork,
+              bob_store.apply_remote_change(fork_a));
+    EXPECT_EQ(ApplyChangeStatus::kFork,
+              alice_store.apply_remote_change(fork_b));
+    DeviceGroupState sa, sb;
+    ASSERT_TRUE(alice_store.snapshot(g.group_id, sa));
+    ASSERT_TRUE(bob_store.snapshot(g.group_id, sb));
+    EXPECT_EQ(3, sa.version);
+    EXPECT_EQ(3, sb.version);
+    EXPECT_EQ("Carol-A", sa.members[2].name);
+    EXPECT_EQ("Carol-B", sb.members[2].name);
+}
+
+/// 指纹一致的同版本重投仍是幂等 kDuplicate（分叉检测不误伤去重语义）
+TEST_F(DeviceGroupTest, SameVersionSameContentIsDuplicate)
+{
+    DeviceGroupStore alice_store;
+    const DeviceGroupState g = alice_store.create_group("home", alice_id, "Alice");
+    DeviceGroupStore bob_store;
+    DeviceGroupState seed;
+    ASSERT_TRUE(alice_store.snapshot(g.group_id, seed));
+    ASSERT_TRUE(bob_store.import_snapshot(seed));
+
+    GroupMember carol;
+    carol.device_id = carol_id;
+    carol.name = "Carol";
+    const GroupChange v2 = alice_store.add_member(g.group_id, carol, alice_id);
+    EXPECT_EQ(ApplyChangeStatus::kApplied, bob_store.apply_remote_change(v2));
+    // 同一变更重投（至少一次投递的重复面）：指纹一致 → 幂等去重
+    EXPECT_EQ(ApplyChangeStatus::kDuplicate, bob_store.apply_remote_change(v2));
+    EXPECT_EQ(ApplyChangeStatus::kDuplicate, bob_store.apply_remote_change(v2));
+
+    // 本地操作的变更对象回投本端（origin 回声）同样按指纹幂等
+    EXPECT_EQ(ApplyChangeStatus::kDuplicate, alice_store.apply_remote_change(v2));
+}
+
+/// 指纹锚的生命周期：本地操作/远端入账记录；快照整表替换后未知；
+/// 未知时同版本投递按保守 kDuplicate 处理（不误报分叉）
+TEST_F(DeviceGroupTest, ChangeIdentityAnchorTracksApplyAndImport)
+{
+    DeviceGroupStore store;
+    const DeviceGroupState g = store.create_group("home", alice_id, "Alice");
+    GroupMember bob;
+    bob.device_id = bob_id;
+    const GroupChange v2 = store.add_member(g.group_id, bob, alice_id);
+    EXPECT_EQ(falcon::net::change_identity(v2),
+              store.last_change_identity(g.group_id));
+
+    // 整表替换后指纹未知
+    DeviceGroupStore mirror;
+    DeviceGroupState snap;
+    ASSERT_TRUE(store.snapshot(g.group_id, snap));
+    ASSERT_TRUE(mirror.import_snapshot(snap));
+    EXPECT_TRUE(mirror.last_change_identity(g.group_id).empty());
+    EXPECT_EQ(falcon::net::change_identity(v2),
+              store.last_change_identity(g.group_id));  // 原副本不受影响
+
+    // 指纹未知的副本收到同版本投递：保守 kDuplicate（可检测面收窄，
+    // 不产生假分叉；后续高版本变更照常入账并重建锚）
+    EXPECT_EQ(ApplyChangeStatus::kDuplicate, mirror.apply_remote_change(v2));
+    EXPECT_EQ(2, mirror.groups()[0].version);
+}
+
+/// 组解散清锚：解散后的组不存在指纹残留（副本两侧同一确定性规则）
+TEST_F(DeviceGroupTest, ForkAnchorDiesWithGroup)
+{
+    DeviceGroupStore alice_store;
+    const DeviceGroupState g = alice_store.create_group("home", alice_id, "Alice");
+    DeviceGroupStore bob_store;
+    DeviceGroupState seed;
+    ASSERT_TRUE(alice_store.snapshot(g.group_id, seed));
+    ASSERT_TRUE(bob_store.import_snapshot(seed));
+
+    // bob 副本上仅 alice 一人：其自退（远端变更入账）即解散
+    const GroupChange v2 =
+        bob_store.remove_member(g.group_id, alice_id, alice_id);
+    EXPECT_TRUE(bob_store.groups().empty());
+    EXPECT_TRUE(bob_store.last_change_identity(g.group_id).empty());
+    EXPECT_EQ(ApplyChangeStatus::kApplied, alice_store.apply_remote_change(v2));
+    EXPECT_TRUE(alice_store.groups().empty());
+    EXPECT_TRUE(alice_store.last_change_identity(g.group_id).empty());
+}
+
+/// 同版本快照导入：默认幂等忽略（持久化恢复的保守面）；显式允许 =
+/// DDC-012 仲裁胜者整表替换（内容不同亦替换并清锚）
+TEST_F(DeviceGroupTest, EqualVersionSnapshotImportIsExplicitOptIn)
+{
+    // 共同 v2 后两分支各推到 v3（同版本不同内容：显示名不同）
+    DeviceGroupStore base;
+    const DeviceGroupState g = base.create_group("home", alice_id, "Alice");
+    GroupMember bob_m;
+    bob_m.device_id = bob_id;
+    const GroupChange v2 = base.add_member(g.group_id, bob_m, alice_id);
+    DeviceGroupState seed;
+    ASSERT_TRUE(base.snapshot(g.group_id, seed));
+
+    DeviceGroupStore branch_a;
+    ASSERT_TRUE(branch_a.import_snapshot(seed));
+    DeviceGroupStore branch_b;
+    ASSERT_TRUE(branch_b.import_snapshot(seed));
+    GroupMember carol_a;
+    carol_a.device_id = carol_id;
+    carol_a.name = "Carol-A";
+    const GroupChange fork_a = branch_a.add_member(g.group_id, carol_a, alice_id);
+    GroupMember carol_b;
+    carol_b.device_id = carol_id;
+    carol_b.name = "Carol-B";
+    const GroupChange fork_b = branch_b.add_member(g.group_id, carol_b, alice_id);
+    ASSERT_EQ(3, fork_a.version);
+    ASSERT_EQ(3, fork_b.version);
+    DeviceGroupState snap_a, snap_b;
+    ASSERT_TRUE(branch_a.snapshot(g.group_id, snap_a));
+    ASSERT_TRUE(branch_b.snapshot(g.group_id, snap_b));
+
+    // 仲裁面：持 branch_a 态的副本收到胜者表 snap_b（同版本）
+    DeviceGroupStore target;
+    ASSERT_TRUE(target.import_snapshot(snap_a));
+    EXPECT_FALSE(target.import_snapshot(snap_b));  // 默认：同版本幂等忽略
+    DeviceGroupState after;
+    ASSERT_TRUE(target.snapshot(g.group_id, after));
+    EXPECT_EQ("Carol-A", after.members[2].name);   // 原表未被动
+    EXPECT_TRUE(target.import_snapshot(snap_b, true));  // 显式允许：整表替换
+    ASSERT_TRUE(target.snapshot(g.group_id, after));
+    EXPECT_EQ(3, after.version);
+    EXPECT_EQ("Carol-B", after.members[2].name);
+    EXPECT_TRUE(target.last_change_identity(g.group_id).empty());  // 锚已清
+}
+
+/* ------------------------------------------------------------------ */
 /* 入组邀请（DDC-007a）                                                */
 /* ------------------------------------------------------------------ */
 

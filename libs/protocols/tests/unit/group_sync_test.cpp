@@ -299,5 +299,179 @@ TEST_F(GroupSyncTest, SendSnapshotRequiresKnownGroup)
     EXPECT_EQ(1, hits);
 }
 
+/* ------------------------------------------------------------------ */
+/* 离线并发分叉（DDC-012）：同版本不同内容指纹 → kFork → 确定性仲裁     */
+/* ------------------------------------------------------------------ */
+
+namespace {
+
+/// 成员表逐字段一致（版本一致）的收敛断言（本文件局部）
+void expect_tables_converged(const DeviceGroupState& a, const DeviceGroupState& b)
+{
+    EXPECT_EQ(a.version, b.version);
+    ASSERT_EQ(a.members.size(), b.members.size());
+    for (std::size_t i = 0; i < a.members.size(); ++i) {
+        EXPECT_EQ(a.members[i].device_id, b.members[i].device_id);
+        EXPECT_EQ(a.members[i].name, b.members[i].name);
+    }
+}
+
+} // namespace
+
+/// 两侧离线各自 +1 后重连：指纹小者胜，持败者态的一方拉胜者快照整表
+/// 替换，两侧收敛同一张表（成员 id 首字段定序：0x11 < 0x99 → alice 胜）
+TEST_F(GroupSyncTest, ForkConvergesToWinnerViaSnapshot)
+{
+    Mesh mesh;
+    Mesh::Node& alice = mesh.add(alice_);
+    Mesh::Node& bob = mesh.add(bob_);
+    mesh.wire_all();
+
+    // 共同历史 v2 = {alice, bob}（bob 快照种子 + 变更入账）
+    const auto home = alice.store.create_group("home", alice_, "Alice");
+    falcon::net::GroupMember bob_member;
+    bob_member.device_id = bob_;
+    bob_member.name = "Bob";
+    alice.broadcaster.peer_online(bob_);
+    alice.broadcaster.broadcast(alice.store.add_member(home.group_id, bob_member, alice_));
+
+    // 离线分叉：两侧都在 v3 各自邀入一名成员
+    alice.broadcaster.peer_offline(bob_);
+    falcon::net::GroupMember x_member;
+    x_member.device_id = device_hex(0x11);  // 指纹首字段定序：X < Y
+    x_member.name = "X";
+    const GroupChange fork_a = alice.store.add_member(home.group_id, x_member, alice_);
+    bob.broadcaster.peer_offline(alice_);
+    falcon::net::GroupMember y_member;
+    y_member.device_id = device_hex(0x99);
+    y_member.name = "Y";
+    const GroupChange fork_b = bob.store.add_member(home.group_id, y_member, bob_);
+    ASSERT_EQ(3, fork_a.version);
+    ASSERT_EQ(3, fork_b.version);
+
+    // 重连互投：败者侧（bob）触发补档请求（缝路由到 alice 快照整发）
+    int bob_requests = 0;
+    bob.applier.set_snapshot_requester(
+        [&](const std::string& source, const std::string& group) {
+            ++bob_requests;
+            mesh.by_id.at(source)->broadcaster.send_snapshot(bob.id, group);
+        });
+    int alice_requests = 0;
+    alice.applier.set_snapshot_requester(
+        [&](const std::string&, const std::string&) { ++alice_requests; });
+
+    EXPECT_EQ(ApplyChangeStatus::kFork, alice.applier.receive(fork_b, bob_));
+    EXPECT_EQ(0, alice_requests);  // alice 持胜者态：静默保持，不拉快照
+    EXPECT_EQ(ApplyChangeStatus::kFork, bob.applier.receive(fork_a, alice_));
+    EXPECT_EQ(1, bob_requests);    // bob 持败者态：向胜者拉快照整表替换
+
+    // 两侧收敛同一张胜者表；败者成员 Y 消失（不并集合并）
+    falcon::net::DeviceGroupState sa, sb;
+    ASSERT_TRUE(alice.store.snapshot(home.group_id, sa));
+    ASSERT_TRUE(bob.store.snapshot(home.group_id, sb));
+    expect_tables_converged(sa, sb);
+    EXPECT_EQ(3, sa.version);
+    ASSERT_EQ(3u, sa.members.size());
+    EXPECT_EQ(device_hex(0x11), sa.members[2].device_id);
+
+    // 收敛后原败者变更重投：整表替换已清锚（指纹未知）→ 保守去重不吞态
+    EXPECT_EQ(ApplyChangeStatus::kDuplicate, bob.applier.receive(fork_b, bob_));
+}
+
+/// 验收核心：分叉仲裁不得复活已撤销成员——共同前缀含移除（v4 删除 R），
+/// 两分支各自 +1 后整表替换收敛，R 在两侧终态均缺席
+TEST_F(GroupSyncTest, ForkResolutionNeverResurrectsRemovedMember)
+{
+    const std::string revoked = device_hex(0x55);
+    Mesh mesh;
+    Mesh::Node& alice = mesh.add(alice_);
+    Mesh::Node& bob = mesh.add(bob_);
+    mesh.wire_all();
+    alice.broadcaster.peer_online(bob_);
+
+    // 共同历史到 v4 = {alice, bob}，其中 v2 邀入 R、v4 移除 R（撤销面）
+    const auto home = alice.store.create_group("home", alice_, "Alice");
+    falcon::net::GroupMember bob_member;
+    bob_member.device_id = bob_;
+    alice.broadcaster.broadcast(alice.store.add_member(home.group_id, bob_member, alice_));
+    falcon::net::GroupMember r_member;
+    r_member.device_id = revoked;
+    r_member.name = "Revoked";
+    alice.broadcaster.broadcast(alice.store.add_member(home.group_id, r_member, alice_));
+    alice.broadcaster.broadcast(alice.store.remove_member(home.group_id, revoked, alice_));
+
+    // 离线分叉：两侧都在 v5 各自邀入（成员 id 定序：X < Y → alice 胜）
+    alice.broadcaster.peer_offline(bob_);
+    falcon::net::GroupMember x_member;
+    x_member.device_id = device_hex(0x11);
+    x_member.name = "X";
+    const GroupChange fork_a = alice.store.add_member(home.group_id, x_member, alice_);
+    bob.broadcaster.peer_offline(alice_);
+    falcon::net::GroupMember y_member;
+    y_member.device_id = device_hex(0x99);
+    y_member.name = "Y";
+    const GroupChange fork_b = bob.store.add_member(home.group_id, y_member, bob_);
+    ASSERT_EQ(5, fork_a.version);
+    ASSERT_EQ(5, fork_b.version);
+
+    // 重连互投（bob 侧补档缝自动应答）
+    EXPECT_EQ(ApplyChangeStatus::kFork, alice.applier.receive(fork_b, bob_));
+    EXPECT_EQ(ApplyChangeStatus::kFork, bob.applier.receive(fork_a, alice_));
+
+    // 终态：两侧收敛同一张胜者表，已撤销成员 R 不因分叉仲裁复活
+    falcon::net::DeviceGroupState sa, sb;
+    ASSERT_TRUE(alice.store.snapshot(home.group_id, sa));
+    ASSERT_TRUE(bob.store.snapshot(home.group_id, sb));
+    expect_tables_converged(sa, sb);
+    EXPECT_EQ(5, sa.version);
+    for (const falcon::net::GroupMember& m : sa.members) {
+        EXPECT_NE(revoked, m.device_id);
+    }
+    for (const falcon::net::GroupMember& m : sb.members) {
+        EXPECT_NE(revoked, m.device_id);
+    }
+}
+
+/// 无来源/无补档缝时的分叉上抛：败者侧状态原样保持（kFork 不烧本地态）
+TEST_F(GroupSyncTest, ForkWithoutSourceOrRequesterKeepsLocalState)
+{
+    Mesh mesh;
+    Mesh::Node& alice = mesh.add(alice_);
+    Mesh::Node& bob = mesh.add(bob_);
+    mesh.wire_all();
+
+    const auto home = alice.store.create_group("home", alice_, "Alice");
+    falcon::net::GroupMember bob_member;
+    bob_member.device_id = bob_;
+    alice.broadcaster.peer_online(bob_);
+    alice.broadcaster.broadcast(alice.store.add_member(home.group_id, bob_member, alice_));
+
+    // 离线分叉 v3
+    alice.broadcaster.peer_offline(bob_);
+    falcon::net::GroupMember x_member;
+    x_member.device_id = device_hex(0x11);
+    const GroupChange fork_a = alice.store.add_member(home.group_id, x_member, alice_);
+    bob.broadcaster.peer_offline(alice_);
+    falcon::net::GroupMember y_member;
+    y_member.device_id = device_hex(0x99);
+    const GroupChange fork_b = bob.store.add_member(home.group_id, y_member, bob_);
+
+    // 来源未知（from_peer 空）：败者侧无从拉快照，kFork 原样上抛不烧态
+    EXPECT_EQ(ApplyChangeStatus::kFork, bob.applier.receive(fork_a, ""));
+    falcon::net::DeviceGroupState sb;
+    ASSERT_TRUE(bob.store.snapshot(home.group_id, sb));
+    EXPECT_EQ(3, sb.version);
+    ASSERT_EQ(3u, sb.members.size());
+    EXPECT_EQ(device_hex(0x99), sb.members[2].device_id);  // 本地分支原样
+
+    // 未注入补档缝：胜者侧同样只上抛（不请求、不崩、状态不动）
+    alice.applier.set_snapshot_requester({});
+    EXPECT_EQ(ApplyChangeStatus::kFork, alice.applier.receive(fork_b, bob_));
+    falcon::net::DeviceGroupState sa;
+    ASSERT_TRUE(alice.store.snapshot(home.group_id, sa));
+    EXPECT_EQ(3, sa.version);
+    EXPECT_EQ(device_hex(0x11), sa.members[2].device_id);
+}
+
 } // namespace
 } // namespace falcon::net

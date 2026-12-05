@@ -15,6 +15,11 @@
  *     入账；kDuplicate 就地吞掉（去重语义的接收端）；kGap / kUnknownGroup
  *     → 经补档缝向来源请求快照，快照到达经 import_snapshot 整表种子/
  *     替换，补档后同变更重投即 kDuplicate（缺口已填平）。
+ *   - 离线并发分叉（DDC-012）：同版本不同内容指纹 = kFork。确定性仲裁
+ *     「指纹字典序小者胜」：两侧对同一对指纹同序比较，持败者态的一方
+ *     拉胜者快照整表替换，持胜者态的一方静默保持——不并集合并（两分
+ *     支共享含全部既有移除的公共前缀，整表替换结构上不可能复活已撤销
+ *     成员），两侧收敛到同一胜者表。
  *
  * 传输缝（ChangeSink/SnapshotSink/SnapshotRequester）为 std::function：
  * 测试注入进程内回环，真传输面（点对点信道）随 DDC-002b 数据通道批接线。
@@ -81,11 +86,13 @@ private:
 };
 
 /**
- * @brief 接收侧：版本门去重入账 + 缺口快照补档。
+ * @brief 接收侧：版本门去重入账 + 缺口/分叉快照补档。
  *
- * receive 的判定即 apply_remote_change；仅 kGap / kUnknownGroup 且注入了
+ * receive 的判定即 apply_remote_change；kGap / kUnknownGroup 且注入了
  * 补档缝时向 from_peer 发快照请求（from_peer 空 = 来源未知，不请求，
- * 状态原样交调用方）。快照响应走 receive_snapshot。
+ * 状态原样交调用方）。kFork（DDC-012）先按「指纹字典序小者胜」自判：
+ * 本端持败者态才请求补档（同 from_peer 规则），持胜者态原样上抛不
+ * 请求。快照响应走 receive_snapshot。
  */
 class GroupChangeApplier {
 public:
@@ -97,7 +104,9 @@ public:
     ApplyChangeStatus receive(const GroupChange& change,
                               const std::string& from_peer = {});
 
-    /// 收到快照（补档响应）：import_snapshot 整表种子/替换
+    /// 收到快照（补档响应 / DDC-012 仲裁胜者表）：整表种子/替换，显式
+    /// 允许同版本替换（败者拉到的胜者表与本地同版本；直连的持久化
+    /// 恢复路径保持默认保守同版本忽略）
     bool receive_snapshot(const DeviceGroupState& snapshot);
 
 private:

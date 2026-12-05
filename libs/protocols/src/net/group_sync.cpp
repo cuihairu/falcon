@@ -137,8 +137,21 @@ ApplyChangeStatus GroupChangeApplier::receive(const GroupChange& change,
 {
     const ApplyChangeStatus status = groups_.apply_remote_change(change);
     if (status != ApplyChangeStatus::kGap
-        && status != ApplyChangeStatus::kUnknownGroup) {
+        && status != ApplyChangeStatus::kUnknownGroup
+        && status != ApplyChangeStatus::kFork) {
         return status;  // kApplied / kDuplicate / kMalformed：无补档需求
+    }
+    if (status == ApplyChangeStatus::kFork) {
+        // DDC-012 确定性仲裁：内容指纹字典序小者胜。两侧对同一对指纹
+        // 同序比较 → 持败者态的一方拉胜者快照整表替换（两分支共享含
+        // 全部既有移除的公共前缀，结构上不可能复活已撤销成员）；持
+        // 胜者态的一方静默保持（对端按同一规则自行来拉）。指纹异常
+        // 缺失时保守拉平。
+        const std::string last =
+            groups_.last_change_identity(norm_id(change.group_id));
+        if (!last.empty() && change_identity(change) >= last) {
+            return status;  // 本端已持胜者：无需补档
+        }
     }
     SnapshotRequester requester;
     {
@@ -153,7 +166,11 @@ ApplyChangeStatus GroupChangeApplier::receive(const GroupChange& change,
 
 bool GroupChangeApplier::receive_snapshot(const DeviceGroupState& snapshot)
 {
-    return groups_.import_snapshot(snapshot);
+    // 补档/仲裁响应路径显式允许同版本整表替换：kGap 竞态下快照与本地
+    // 同版本（内容相同无副作用）；DDC-012 分叉仲裁的败者拉到的是胜者
+    // 同版本表（版本门对同版本不判内容，必须允许替换才收敛）。
+    // 持久化恢复等直连调用保持默认保守（同版本幂等忽略）。
+    return groups_.import_snapshot(snapshot, /*allow_equal_version=*/true);
 }
 
 } // namespace falcon::net
