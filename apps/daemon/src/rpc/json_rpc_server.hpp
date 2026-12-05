@@ -110,7 +110,8 @@ public:
 
     /// 按设备能力门（todo DDC-008b/008c）：设岗后，任务管理面
     ///（aria2 任务增删改查 + falcon.moveTask/renameTask/stopSeeding）
-    /// 在 token 闸门之后再查调用方设备授权。设备身份取 HTTP 头
+    /// 与存储浏览面（falcon.listDir/listStorages/listStorageDir）在
+    /// token 闸门之后再查调用方设备授权。设备身份取 HTTP 头
     /// X-Falcon-Device（调用方自报；通道级强身份随 DDC-002b 接管——
     /// 与 DDC-008a 传送帧 from 同款过渡形态），WebSocket 会话以升级
     /// 握手请求的同一请求头为准。缺头/未获准同形拒绝（-32002）并记

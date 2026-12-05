@@ -324,8 +324,9 @@ void JsonRpcServer::set_capability_gate(
 namespace {
 
 /// 能力门方法家族（DDC-008b/008c）：返回该方法所属的能力面（无门面
-/// 方法返回空）。任务管理面 = 远程任务的增删改查/详情/整理。版本/
-/// 统计/会话/停机与 swarm/pair/transfer/trash/connection 不在门内。
+/// 方法返回空）。任务管理面 = 远程任务的增删改查/详情/整理；存储浏览
+/// 面 = 下载目录与已配置存储的列表浏览。版本/统计/会话/停机与
+/// swarm/pair/transfer/trash/connection 不在门内。
 std::optional<falcon::net::DeviceCapability> capability_for_method(
     const std::string& method) {
     static const std::array<const char*, 21> kNasTaskOps = {
@@ -344,6 +345,10 @@ std::optional<falcon::net::DeviceCapability> capability_for_method(
     if (std::find(std::begin(kNasTaskOps), std::end(kNasTaskOps), method) !=
         std::end(kNasTaskOps)) {
         return falcon::net::DeviceCapability::kNasTaskManage;
+    }
+    if (method == "falcon.listDir" || method == "falcon.listStorages" ||
+        method == "falcon.listStorageDir") {
+        return falcon::net::DeviceCapability::kStorageBrowse;
     }
     return std::nullopt;
 }
@@ -1037,8 +1042,8 @@ JsonRpcServer::HttpResponse JsonRpcServer::handle_jsonrpc(
         }
 
 
-        // 按设备能力门（DDC-008b/008c）：设岗后任务管理家族在 token
-        // 闸门之后查调用方设备授权。缺头与未获准同形拒绝并记
+        // 按设备能力门（DDC-008b/008c）：设岗后任务管理/存储浏览两家族
+        // 在 token 闸门之后查调用方设备授权。缺头与未获准同形拒绝并记
         // 审计日志（-32002；MCP 翻译层不经此路径，见 set_capability_gate）
         {
             std::function<bool(const std::string&, falcon::net::DeviceCapability)>

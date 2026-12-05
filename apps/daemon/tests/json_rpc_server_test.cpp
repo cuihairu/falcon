@@ -3268,3 +3268,58 @@ TEST(JsonRpcServerCapabilityGateTest, RevokeRefusesOpsAndTaskStaysIntact) {
     json tell_resp = jsonrpc_call_as_device("127.0.0.1", rig.port(), tell, dev);
     EXPECT_TRUE(tell_resp.contains("result")) << tell_resp.dump();
 }
+
+/// 家族隔离（任务面 → 浏览面）：kNasTaskManage 授权不覆盖
+/// falcon.listDir/listStorages，未授家族同 -32002（缺头亦然）
+TEST(JsonRpcServerCapabilityGateTest, TaskGrantDoesNotCoverBrowseFamily) {
+    BrowseTempRoot root("gatenobrowse");
+    falcon::daemon::rpc::BrowseService service(root.root.generic_string());
+    CapabilityGateRig rig(/*grant_nas=*/true, /*grant_browse=*/false, &service);
+    ASSERT_TRUE(rig.start());
+    const std::string dev = rig.device();
+
+    json list = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "falcon.listDir"},
+                 {"params", json::array({"token:t", "/"})}};
+    json resp = jsonrpc_call_as_device("127.0.0.1", rig.port(), list, dev);
+    ASSERT_TRUE(resp.contains("error")) << resp.dump();
+    EXPECT_EQ(resp["error"]["code"], -32002);
+
+    json storages = {{"jsonrpc", "2.0"}, {"id", 2}, {"method", "falcon.listStorages"},
+                     {"params", json::array({"token:t"})}};
+    json storages_resp = jsonrpc_call_as_device("127.0.0.1", rig.port(), storages, dev);
+    ASSERT_TRUE(storages_resp.contains("error")) << storages_resp.dump();
+    EXPECT_EQ(storages_resp["error"]["code"], -32002);
+
+    json no_hdr = jsonrpc_call_as_device("127.0.0.1", rig.port(), list, "");
+    ASSERT_TRUE(no_hdr.contains("error"));
+    EXPECT_EQ(no_hdr["error"]["code"], -32002);
+}
+
+/// 浏览面授准（DDC-008c）：listDir 放行；任务面未授反向隔离（addUri
+/// 仍拒）；越界路径落到内容围栏（-32000，非门 -32002——两层互不冒充）
+TEST(JsonRpcServerCapabilityGateTest, BrowseGrantAllowsListDirAndEscapeStillContained) {
+    BrowseTempRoot root("gatebrowse");
+    falcon::daemon::rpc::BrowseService service(root.root.generic_string());
+    CapabilityGateRig rig(/*grant_nas=*/false, /*grant_browse=*/true, &service);
+    ASSERT_TRUE(rig.start());
+    const std::string dev = rig.device();
+
+    json list = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "falcon.listDir"},
+                 {"params", json::array({"token:t", "/"})}};
+    json resp = jsonrpc_call_as_device("127.0.0.1", rig.port(), list, dev);
+    ASSERT_TRUE(resp.contains("result")) << resp.dump();
+    EXPECT_EQ(resp["result"]["path"], "/");
+    ASSERT_EQ(resp["result"]["entries"].size(), 2u);
+
+    json add = {{"jsonrpc", "2.0"}, {"id", 2}, {"method", "aria2.addUri"},
+                {"params", json::array({"token:t", json::array({"test://gate/browse-dev"})})}};
+    json add_resp = jsonrpc_call_as_device("127.0.0.1", rig.port(), add, dev);
+    ASSERT_TRUE(add_resp.contains("error")) << add_resp.dump();
+    EXPECT_EQ(add_resp["error"]["code"], -32002);
+
+    json esc = {{"jsonrpc", "2.0"}, {"id", 3}, {"method", "falcon.listDir"},
+                {"params", json::array({"token:t", "/../../etc"})}};
+    json esc_resp = jsonrpc_call_as_device("127.0.0.1", rig.port(), esc, dev);
+    ASSERT_TRUE(esc_resp.contains("error")) << esc_resp.dump();
+    EXPECT_EQ(esc_resp["error"]["code"], -32000);
+}
