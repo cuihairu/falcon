@@ -13,9 +13,8 @@
    字体:保持系统原生栈(桌面原生渲染 hinting 优于自托管 web 字体;
    与文档站 Geist 不做字面一致,品牌一致性经色彩/形状语言达成)。
    字号刻度(全表仅此五档):
-     12 caption(表头/说明/统计标签) · 14 body(默认)
-     16 title(节标题/卡片文件名) · 20 page/hero 标题
-     28 display(统计数字 statValue)
+     11 caption(元信息/徽标) · 12 secondary(说明) · 13 body(默认,原型 body)
+     14 heading(节标题) · 18 title(页头 h1) · 22 display(统计数字 statValue,原型 .num)
    与 fluent_dark.qss 严格成对:新增/删除规则必须同步两份。
    ============================================================ */
 
@@ -26,7 +25,7 @@ QWidget {
     color: {{text}};
     font-family: "Segoe UI Variable Text", "Segoe UI", -apple-system,
                  "PingFang SC", "Microsoft YaHei", sans-serif;
-    font-size: 14px;
+    font-size: {{font_base}}px;
 }
 
 QMainWindow, QDialog {
@@ -78,7 +77,7 @@ QPushButton#primaryButton {
     color: {{accent_text}};
     border: none;
     border-radius: {{radius_control}}px;
-    padding: 7px 16px;
+    padding: {{pad_control_y}}px {{pad_control_x}}px;
     font-weight: 600;
 }
 
@@ -471,8 +470,8 @@ QProgressBar::chunk {
 #brandTitle {
     background: transparent;
     color: {{text}};
-    font-size: 16px;
-    font-weight: 600;
+    font-size: 15px;
+    font-weight: 700;
 }
 
 /* ---------- 7. 侧栏 ---------- */
@@ -554,13 +553,14 @@ QLabel#sectionLabel {
 #heroTitle {
     background: transparent;
     color: {{text}};
-    font-size: 20px;
+    font-size: {{font_title}}px;
     font-weight: 700;
 }
 
 #heroDescription {
     background: transparent;
     color: {{text_secondary}};
+    font-size: {{font_secondary}}px;
     font-weight: 400;
 }
 
@@ -621,7 +621,7 @@ QPushButton#viewSegmentButton:checked:hover {
 #statValue {
     background: transparent;
     color: {{text}};
-    font-size: 28px;
+    font-size: {{font_display}}px;
     font-weight: 700;
 }
 
@@ -649,7 +649,7 @@ QPushButton#viewSegmentButton:checked:hover {
 #cardFileName {
     background: transparent;
     color: {{text}};
-    font-size: 14px;
+    font-size: {{font_base}}px;
     font-weight: 600;
 }
 
@@ -708,8 +708,8 @@ QScrollArea#gridScrollArea > QWidget > QWidget {
 #sectionTitle {
     background: transparent;
     color: {{text}};
-    font-size: 16px;
-    font-weight: 600;
+    font-size: {{font_heading}}px;
+    font-weight: 700;
 }
 
 /* ---------- 11. 通用杂项 ---------- */

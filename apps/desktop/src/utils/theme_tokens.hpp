@@ -42,6 +42,37 @@ struct ThemeShape {
 };
 
 /**
+ * @brief 排版刻度(字号,单位 px)——2026-12-05 二次收口逐值取自
+ * ui-next 原型 styles.css。经 render_qss 写入 QSS 模板
+ * ({{font_base}}/{{font_secondary}}/{{font_caption}}/{{font_heading}}/
+ * {{font_title}}/{{font_display}}),未挂占位符的零散字号仍为字面值。
+ */
+struct ThemeTypography {
+    int base      = 13; // 原型 body 13px(全 UI 基准,原 14px)
+    int secondary = 12; // 原型 .page-head p / .stat-card .cap 12px
+    int caption   = 11; // 最小刻度:元信息/徽标 11px
+    int heading   = 14; // 原型 .section-card h3 14px/700
+    int title     = 18; // 原型 .page-head h1 18px/700
+    int display   = 22; // 原型 .stat-card .num 22px/750(粗细取 700)
+};
+
+/**
+ * @brief 间距/内边距刻度(单位 px)——原型高频值搬运。QSS 侧已消费
+ * 按钮 padding({{pad_control_y}}/{{pad_control_x}});布局代码可按需
+ * 读取,尚未全量接线(卡片内距等仍为各页字面值)。
+ */
+struct ThemeSpacing {
+    int gap_xs          = 2;
+    int gap_sm          = 6;  // .btn 内图标 gap
+    int gap_md          = 8;  // 原型 flex gap 最高频值
+    int gap_lg          = 14;
+    int control_pad_x   = 14; // 原型 .btn padding: 7px 14px
+    int control_pad_y   = 7;
+    int card_pad_x      = 18; // 原型 .section-card padding: 16px 18px
+    int card_pad_y      = 16;
+};
+
+/**
  * @brief 语义角色色彩集合(角色命名,非外观命名)
  */
 struct ThemeTokens {
@@ -90,6 +121,8 @@ struct ThemeTokens {
     QString checkbox_checked;   // {{checkbox_checked}} 勾选态图标 qrc 路径(家族×主题变体)
     QString checkbox_unchecked; // {{checkbox_unchecked}} 未勾选态图标 qrc 路径
     ThemeShape shape;         // 控件圆角三档(卡片 12/控件 8/小件 4)
+    ThemeTypography type;     // 排版六档(原型 styles.css 逐值搬运)
+    ThemeSpacing spacing;     // 间距/内边距刻度(原型高频值)
 };
 
 namespace detail {

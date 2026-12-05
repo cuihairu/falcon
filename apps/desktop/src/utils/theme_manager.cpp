@@ -81,6 +81,16 @@ QString render_qss(QString qss, const ThemeTokens& t)
     subn("{{radius_card}}", t.shape.radius_card);
     subn("{{radius_control}}", t.shape.radius_control);
     subn("{{radius_small}}", t.shape.radius_small);
+    // 排版/间距刻度:数值来自 ThemeTypography/ThemeSpacing(原型 styles.css
+    // 逐值搬运),px 单位留在 QSS 模板侧。
+    subn("{{font_base}}", t.type.base);
+    subn("{{font_secondary}}", t.type.secondary);
+    subn("{{font_caption}}", t.type.caption);
+    subn("{{font_heading}}", t.type.heading);
+    subn("{{font_title}}", t.type.title);
+    subn("{{font_display}}", t.type.display);
+    subn("{{pad_control_y}}", t.spacing.control_pad_y);
+    subn("{{pad_control_x}}", t.spacing.control_pad_x);
     // 资源路径占位符:checkbox 图标按家族×主题挑选 qrc 里的预生成 SVG
     // 变体(12 枚;几何同形,着色走家族色板)。
     qss.replace(QLatin1String("{{checkbox_checked}}"), t.checkbox_checked);
