@@ -26,17 +26,22 @@ struct ShadowSpec {
     int y_offset;
 };
 
+// Geometry converts the prototype stylesheet box-shadow values 1:1
+// (CSS "x-offset y-offset blur-radius" -> Qt blurRadius/x/y):
+//   Card    <- --shadow      "0 1px 3px"   (layer 1 of the two-layer card shadow)
+//   Raised  <- .modal        "0 24px 60px"
+//   Popover <- --shadow-pop  "0 12px 40px"
 ShadowSpec spec_for(Level level)
 {
     switch (level) {
         case Level::Card:
-            return {8, 2};
+            return {3, 1};
         case Level::Raised:
-            return {16, 4};
+            return {60, 24};
         case Level::Popover:
-            return {32, 8};
+            return {40, 12};
     }
-    return {8, 2};
+    return {3, 1};
 }
 
 QColor color_for(Level level, const ThemeTokens& tokens)

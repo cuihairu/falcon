@@ -61,10 +61,12 @@ struct ThemeTokens {
     QColor warn;              // semantic warning (paused / interrupted)
     // ---- Elevation shadows (consumed by utils/elevation.cpp via
     // QGraphicsDropShadowEffect; QSS has no box-shadow so this tier
-    // lives outside the stylesheet). Alpha channel carries opacity.
-    QColor shadow_card;       // tier 1 cards (blur 8 / dy 2)
-    QColor shadow_raised;     // tier 2 floating surfaces (blur 16 / dy 4)
-    QColor shadow_pop;        // tier 3 popovers (blur 32 / dy 8)
+    // lives outside the stylesheet). Alpha channel carries opacity;
+    // geometry (blur/dy) lives in elevation.cpp and mirrors the
+    // prototype CSS values 1:1.
+    QColor shadow_card;       // tier 1 cards (--shadow, 0/1/3, a=0.07)
+    QColor shadow_raised;     // tier 2 floating surfaces (.modal, 0/24/60)
+    QColor shadow_pop;        // tier 3 popovers (--shadow-pop, 0/12/40)
     // ---- 以下字段服务 QSS 模板占位符(见 ThemeManager::stylesheet) ----
     QColor input_bg;          // {{input_bg}} 输入控件底
     QColor card_border;       // {{card}} 卡片/面板描边(占位符名沿任务书)
@@ -99,10 +101,11 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
         t.hover_overlay  = QColor(255, 255, 255, 15); // rgba(255,255,255,0.06)
         t.danger         = QColor(0xc4, 0x2b, 0x1c);
         t.danger_pressed = QColor(0xa5, 0x26, 0x18);
-        // Dark elevation follows the prototype: pure black tint for all
-        // families, only the alpha ramps up with tier (0.35/0.45/0.6).
-        t.shadow_card    = QColor(0, 0, 0, 90);
-        t.shadow_raised  = QColor(0, 0, 0, 115);
+        // Dark elevation follows the prototype --shadow/--shadow-pop:
+        // pure black tint; the card alpha is per family (warm 0.35 /
+        // cold 0.4 / graphite 0.45) and the popover alpha is 0.6 for
+        // every family. Raised has no prototype counterpart and ramps
+        // at the per-family card/pop midpoint.
         t.shadow_pop     = QColor(0, 0, 0, 153);
         // Semantic colors (prototype --ok/--warn dark values, constant
         // across families like light mode).
@@ -110,6 +113,8 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
         t.warn           = QColor(0xfb, 0xbf, 0x24);
         switch (family) {
             case ThemeFamily::Warm:
+                t.shadow_card   = QColor(0, 0, 0, 89);   // rgba(0,0,0,0.35)
+                t.shadow_raised = QColor(0, 0, 0, 121);  // card/pop midpoint
                 t.window          = QColor(0x16, 0x12, 0x0f);
                 t.card            = QColor(0x22, 0x1c, 0x16);
                 t.text            = QColor(0xf7, 0xf2, 0xec);
@@ -129,6 +134,8 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
                 t.primary_disabled_bg = t.input_bg;
                 break;
             case ThemeFamily::Cold:
+                t.shadow_card   = QColor(0, 0, 0, 102);  // rgba(0,0,0,0.4)
+                t.shadow_raised = QColor(0, 0, 0, 128);  // card/pop midpoint
                 t.window          = QColor(0x13, 0x15, 0x19);
                 t.card            = QColor(0x1b, 0x1e, 0x24);
                 t.text            = QColor(0xf5, 0xf7, 0xfa);
@@ -148,6 +155,8 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
                 t.primary_disabled_bg = t.input_bg;
                 break;
             case ThemeFamily::Graphite:
+                t.shadow_card   = QColor(0, 0, 0, 115);  // rgba(0,0,0,0.45)
+                t.shadow_raised = QColor(0, 0, 0, 134);  // card/pop midpoint
                 t.window          = QColor(0x0f, 0x12, 0x14);
                 t.card            = QColor(0x16, 0x1b, 0x1e);
                 t.text            = QColor(0xee, 0xf2, 0xf0);
@@ -172,20 +181,23 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
         t.danger         = QColor(0xc4, 0x2b, 0x1c);
         t.danger_pressed = QColor(0xb0, 0x2c, 0x1c);
         // Light elevation: shadow tint follows the family neutral rgb from
-        // the prototype --shadow custom properties, alpha ramps per tier
-        // (0.08 / 0.12 / 0.18; graphite's 0.2 pop folded into 0.18).
+        // the prototype --shadow custom properties. Card alpha is the
+        // prototype --shadow layer-1 0.07 (the second layer "0 1px 2px
+        // 0.04" is sub-threshold depth folded into the card tier);
+        // popover alpha is per family (warm/cold 0.18, graphite 0.2).
+        // Raised again ramps at the card/pop midpoint.
         const QColor shadow_tint = family == ThemeFamily::Warm   ? QColor(41, 37, 36)
                                    : family == ThemeFamily::Cold ? QColor(30, 37, 44)
                                                                  : QColor(27, 35, 31);
-        t.shadow_card    = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 20);
-        t.shadow_raised  = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 31);
-        t.shadow_pop     = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 46);
+        t.shadow_card    = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 18);
         // Semantic colors (prototype --ok/--warn light values, constant
         // across families).
         t.success        = QColor(0x15, 0x80, 0x3d);
         t.warn           = QColor(0xb4, 0x53, 0x09);
         switch (family) {
             case ThemeFamily::Warm:
+                t.shadow_raised  = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 32);
+                t.shadow_pop     = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 46);
                 t.window          = QColor(0xf7, 0xf5, 0xf2);
                 t.card            = QColor(0xff, 0xff, 0xff);
                 t.text            = QColor(0x26, 0x22, 0x20);
@@ -205,6 +217,8 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
                 t.primary_disabled_bg = QColor(0xe7, 0xe1, 0xd9);
                 break;
             case ThemeFamily::Cold:
+                t.shadow_raised  = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 32);
+                t.shadow_pop     = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 46);
                 t.window          = QColor(0xf4, 0xf6, 0xf8);
                 t.card            = QColor(0xff, 0xff, 0xff);
                 t.text            = QColor(0x1e, 0x25, 0x2c);
@@ -224,6 +238,8 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
                 t.primary_disabled_bg = QColor(0xe1, 0xe8, 0xf0);
                 break;
             case ThemeFamily::Graphite:
+                t.shadow_raised  = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 35);
+                t.shadow_pop     = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 51);
                 t.window          = QColor(0xf4, 0xf7, 0xf5);
                 t.card            = QColor(0xff, 0xff, 0xff);
                 t.text            = QColor(0x1b, 0x23, 0x1f);
