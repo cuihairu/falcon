@@ -141,6 +141,7 @@ add_library(falcon_protocols
     src/net/device_group.cpp
     src/net/device_permission.cpp
     src/net/group_sync.cpp
+    src/net/group_channel.cpp
     src/net/permission_sync.cpp
 )
 

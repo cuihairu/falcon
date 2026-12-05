@@ -5,17 +5,14 @@
 //! a mismatched attestation aborts the session even though DTLS itself
 //! would succeed (that check is what turns "encrypted" into "authenticated").
 
+#include "device_channel_test_helpers.hpp"
+
 #include <falcon/protocols/net/device_channel.hpp>
-#include <falcon/protocols/net/peer_punch.hpp>
 
 #include <cctype>
 #include <chrono>
-#include <deque>
-#include <map>
-#include <mutex>
 #include <string>
 #include <thread>
-#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -24,115 +21,16 @@ namespace {
 using falcon::net::ChannelFailure;
 using falcon::net::DeviceChannelConfig;
 using falcon::net::DeviceChannelSession;
-using falcon::net::ISignalingChannel;
-using falcon::net::PunchConfig;
-using falcon::net::PunchOutcome;
-using falcon::net::PunchResult;
-using falcon::net::PunchSession;
-
-/// 进程内信令交汇：两枚端点各自 post 对方、wait 取对方（生产=已认证
-/// 信令信道 DDC-003a；此处内存面）。每条描述留档供指纹核对。
-class Rendezvous {
-public:
-    void post(int to, const falcon::net::SignalingMessage& msg)
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        queues_[to].push_back(msg);
-        cv_.notify_all();
-    }
-
-    falcon::net::SignalingMessage wait(int from, int timeout_ms)
-    {
-        std::unique_lock<std::mutex> lock(mutex_);
-        cv_.wait_for(lock, std::chrono::milliseconds(timeout_ms), [&] {
-            return !queues_[from].empty();
-        });
-        if (queues_[from].empty()) {
-            return {};
-        }
-        falcon::net::SignalingMessage msg = std::move(queues_[from].front());
-        queues_[from].pop_front();
-        if (!msg.sdp.empty()) {
-            seen_sdps_[from].push_back(msg.sdp);
-        }
-        return msg;
-    }
-
-    /// 端点 id 实际收到的全部 SDP 描述（信令面留档）
-    std::vector<std::string> seen(int id)
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        return seen_sdps_[id];
-    }
-
-private:
-    std::mutex mutex_;
-    std::condition_variable cv_;
-    std::map<int, std::deque<falcon::net::SignalingMessage>> queues_;
-    std::map<int, std::vector<std::string>> seen_sdps_;
-};
-
-class LinkedSignaling : public ISignalingChannel {
-public:
-    LinkedSignaling(Rendezvous* rz, int self) : rz_(rz), self_(self) {}
-
-    void post_description(const std::string& sdp) override
-    {
-        falcon::net::SignalingMessage msg;
-        msg.sdp = sdp;
-        rz_->post(1 - self_, msg);
-    }
-    void post_candidate(const std::string& candidate) override
-    {
-        falcon::net::SignalingMessage msg;
-        msg.candidate = candidate;
-        rz_->post(1 - self_, msg);
-    }
-    falcon::net::SignalingMessage wait(int timeout_ms) override
-    {
-        return rz_->wait(self_, timeout_ms);
-    }
-
-private:
-    Rendezvous* rz_;
-    int self_;
-};
-
-/// 回环打洞先行（「打洞成功后」的时序前提），成功返回 true
-bool punch_loopback_first()
-{
-    auto hooks_a = falcon::net::make_udp_hooks("127.0.0.1", 0);
-    auto hooks_b = falcon::net::make_udp_hooks("127.0.0.1", 0);
-    if (!hooks_a || !hooks_b) {
-        return false;
-    }
-    PunchConfig config;
-    config.max_rounds = 5;
-    config.probes_per_candidate = 2;
-    config.round_interval_ms = 20;
-    config.total_timeout_ms = 2000;
-
-    PunchSession session_a(config, std::move(hooks_a), "chan-seq");
-    PunchSession session_b(config, std::move(hooks_b), "chan-seq");
-
-    PunchResult result_b;
-    std::thread thread_b(
-        [&] { result_b = session_b.punch({session_a.local_endpoint()}); });
-    const PunchResult result_a = session_a.punch({session_b.local_endpoint()});
-    thread_b.join();
-    return result_a.outcome == PunchOutcome::kDirect
-           && result_b.outcome == PunchOutcome::kDirect;
-}
 
 /// 验收主链：回环打洞成功 → 两端 DTLS 会话建立（指纹互见一致）→
 /// 双向测试消息过通道
 TEST(DeviceChannelTest, PunchThenChannelRoundTrip)
 {
-    ASSERT_TRUE(punch_loopback_first());
+    ASSERT_TRUE(dc_test::punch_loopback_first("chan-seq"));
 
-    Rendezvous rz;
-    LinkedSignaling sig_a(&rz, 0);
-    LinkedSignaling sig_b(&rz, 1);
+    dc_test::Rendezvous rz;
+    dc_test::LinkedSignaling sig_a(&rz, 0);
+    dc_test::LinkedSignaling sig_b(&rz, 1);
 
     DeviceChannelConfig config;  // 模块级场景：无配对登记（不钉指纹）
     DeviceChannelSession alice(true, config);
@@ -175,15 +73,24 @@ TEST(DeviceChannelTest, PunchThenChannelRoundTrip)
 /// 即使 DTLS 本身能握手成功——这一步才把「加密」升级成「已认证」
 TEST(DeviceChannelTest, FingerprintMismatchAbortsEvenWhenDtlsWouldSucceed)
 {
-    Rendezvous rz;
-    LinkedSignaling sig_a(&rz, 0);
-    LinkedSignaling sig_b(&rz, 1);
+    dc_test::Rendezvous rz;
+    dc_test::LinkedSignaling sig_a(&rz, 0);
+    dc_test::LinkedSignaling sig_b(&rz, 1);
 
     DeviceChannelConfig config;
-    // 双端各持与对方真实证书不符的登记值（模拟配对记录被篡/接错登记面）
-    config.expected_peer_fingerprint = "00:11:22:33:44:55:66:77:88:99:aa:bb:"
-                                       "cc:dd:ee:ff:00:11:22:33:44:55:66:77:"
-                                       "88:99:aa:bb:cc:dd:ee:ff";
+    // 双端各持与对方真实证书不符的登记值（模拟配对记录被篡/接错登记面）；
+    // 登记串程序生成（不手抄长串：手抄必错一两位）
+    std::string fake;
+    for (int i = 0; i < 32; ++i) {
+        const char hi = "0123456789abcdef"[i % 16];
+        const char lo = "0123456789abcdef"[(i * 7 + 3) % 16];
+        if (i > 0) {
+            fake.push_back(':');
+        }
+        fake.push_back(hi);
+        fake.push_back(lo);
+    }
+    config.expected_peer_fingerprint = fake;
     DeviceChannelSession alice(true, config);
     DeviceChannelSession bob(false, config);
 
@@ -206,8 +113,8 @@ TEST(DeviceChannelTest, FingerprintMismatchAbortsEvenWhenDtlsWouldSucceed)
 /// 不挂死、总时长被 connect_timeout_ms 硬顶
 TEST(DeviceChannelTest, PeerOfflineFailsBounded)
 {
-    Rendezvous rz;
-    LinkedSignaling sig_a(&rz, 0);  // 端点 1 永不上线：wait 超时回空串
+    dc_test::Rendezvous rz;
+    dc_test::LinkedSignaling sig_a(&rz, 0);  // 端点 1 永不上线：wait 超时回空串
 
     DeviceChannelConfig config;
     config.connect_timeout_ms = 500;

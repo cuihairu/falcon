@@ -143,7 +143,9 @@ target_sources(falcon_protocols_tests PRIVATE unit/permission_sync_test.cpp)
 # 加密数据通道（DDC-002b 模块级）：回环打洞后 DTLS 会话 + 指纹钉死 +
 # 双向测试消息；LibDataChannel 缺席时同款跳过（库体里模块也未编）
 if(TARGET LibDataChannel::LibDataChannel)
-    target_sources(falcon_protocols_tests PRIVATE unit/device_channel_test.cpp)
+    target_sources(falcon_protocols_tests PRIVATE
+        unit/device_channel_test.cpp
+        unit/group_channel_test.cpp)
     target_link_libraries(falcon_protocols_tests PRIVATE LibDataChannel::LibDataChannel)
 endif()
 # GCC 老工具链的 std::thread 要 -pthread；裸 pthread 名在 MSVC 是
