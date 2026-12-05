@@ -318,6 +318,8 @@ add_executable(falcon_desktop_page_tests
     ../src/pages/download_page.cpp
     ../src/pages/download_page_actions.cpp
     ../src/pages/download_page_grid.cpp
+    ../src/utils/elevation.cpp
+    ../src/utils/status_style.cpp
     ../src/dialogs/link_favorites_dialog.cpp
     ../src/dialogs/device_picker_dialog.cpp
     ../src/dialogs/file_preview.cpp
@@ -616,6 +618,7 @@ add_executable(falcon_desktop_cloud_page_tests
     cloud_page_test.cpp
     ../src/pages/cloud_page.cpp
     ../src/pages/cloud_page_aux.cpp
+    ../src/utils/elevation.cpp
     ../src/services/storage_service.cpp
     ../src/utils/icon_utils.cpp
     ../resources.qrc
@@ -662,6 +665,7 @@ add_executable(falcon_desktop_device_tests
     ../src/utils/quirc/decode.c
     ../src/utils/quirc/version_db.c
     ../src/widgets/proto_widgets.cpp
+    ../src/utils/elevation.cpp
     ../src/widgets/proto_page.cpp
     ../src/services/local_store.cpp
     ../src/services/local_store_social.cpp

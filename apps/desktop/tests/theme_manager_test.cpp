@@ -375,6 +375,76 @@ TEST_F(ThemeManagerTest, ShadowTokensVaryByModeAndFamily)
     EXPECT_NE(cold.shadow_card, graphite.shadow_card);
 }
 
+
+// Second-pass prototype carry-over (2026-12-05): --card-hover/--track/
+// --logo/--info/--accent-ring/--err values moved verbatim from
+// styles.css into ThemeTokens, plus the warm-family light retune and
+// the --divider vs --border role split (card border = --border now).
+TEST_F(ThemeManagerTest, PrototypeTokensCarriedIntoHeader)
+{
+    struct Combo {
+        ThemeFamily family;
+        QColor card_hover_light;
+        QColor card_hover_dark;
+        QColor track_light;
+        QColor track_dark;
+    };
+    const QList<Combo> combos = {
+        {ThemeFamily::Warm, QColor(0xfa, 0xf8, 0xf5), QColor(0x2d, 0x26, 0x20),
+         QColor(0xec, 0xea, 0xe6), QColor(0x31, 0x2a, 0x24)},
+        {ThemeFamily::Cold, QColor(0xf8, 0xfa, 0xfc), QColor(0x22, 0x26, 0x2d),
+         QColor(0xe6, 0xeb, 0xf0), QColor(0x26, 0x2b, 0x33)},
+        {ThemeFamily::Graphite, QColor(0xf8, 0xfa, 0xf9), QColor(0x1d, 0x23, 0x26),
+         QColor(0xe4, 0xeb, 0xe7), QColor(0x22, 0x2a, 0x2d)},
+    };
+    for (const Combo& combo : combos) {
+        const ThemeTokens light = tokens_for(combo.family, ThemeType::Light);
+        const ThemeTokens dark = tokens_for(combo.family, ThemeType::Dark);
+        EXPECT_EQ(light.card_hover, combo.card_hover_light);
+        EXPECT_EQ(dark.card_hover, combo.card_hover_dark);
+        EXPECT_EQ(light.track, combo.track_light);
+        EXPECT_EQ(dark.track, combo.track_dark);
+        // Card border carries the prototype --border role in both modes
+        // (distinct from --divider used by separators/control borders).
+        EXPECT_NE(light.card_border, light.control_border);
+        EXPECT_NE(dark.card_border, dark.control_border);
+        // Window colors are prototype-exact (warm light was hand-drifted
+        // before the retune).
+        if (combo.family == ThemeFamily::Warm) {
+            EXPECT_EQ(light.window, QColor(0xf6, 0xf4, 0xf1));
+            EXPECT_EQ(dark.window, QColor(0x16, 0x12, 0x0f));
+            EXPECT_EQ(light.text, QColor(0x29, 0x25, 0x24));
+            EXPECT_EQ(light.input_bg, QColor(0xed, 0xea, 0xe5));
+            EXPECT_EQ(light.card_border, QColor(0xdc, 0xd7, 0xd1));
+        }
+    }
+
+    // --logo is pinned across all six blocks in the prototype.
+    for (const ThemeFamily family : kAllFamilies) {
+        for (const ThemeType mode : {ThemeType::Light, ThemeType::Dark}) {
+            EXPECT_EQ(tokens_for(family, mode).logo, QColor(0xff, 0xa0, 0x7a));
+            EXPECT_EQ(tokens_for(family, mode).info,
+                      mode == ThemeType::Light ? QColor(0x1d, 0x4e, 0xd8)
+                                               : QColor(0x93, 0xc5, 0xfd));
+        }
+    }
+
+    // --err: #b91c1c light / #f87171 dark, constant across families.
+    for (const ThemeFamily family : kAllFamilies) {
+        EXPECT_EQ(tokens_for(family, ThemeType::Light).danger,
+                  QColor(0xb9, 0x1c, 0x1c));
+        EXPECT_EQ(tokens_for(family, ThemeType::Dark).danger,
+                  QColor(0xf8, 0x71, 0x71));
+    }
+
+    // --accent-ring: accent rgb at 0.28 light / 0.34 dark.
+    const ThemeTokens light_warm = tokens_for(ThemeFamily::Warm, ThemeType::Light);
+    const ThemeTokens dark_warm = tokens_for(ThemeFamily::Warm, ThemeType::Dark);
+    EXPECT_EQ(light_warm.accent_ring.red(), light_warm.accent.red());
+    EXPECT_EQ(light_warm.accent_ring.alpha(), 71);
+    EXPECT_EQ(dark_warm.accent_ring.alpha(), 87);
+    EXPECT_NE(light_warm.accent_ring, dark_warm.accent_ring);
+}
 // elevation::apply() attaches a themed QGraphicsDropShadowEffect with the
 // tier geometry; elevation::sync_all() (called from apply_stylesheet)
 // recolors it on theme switches without touching geometry.

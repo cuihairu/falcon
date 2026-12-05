@@ -68,6 +68,8 @@ QString render_qss(QString qss, const ThemeTokens& t)
     sub("{{primary_disabled_bg}}", t.primary_disabled_bg);
     sub("{{success}}", t.success);
     sub("{{warn}}", t.warn);
+    sub("{{card_hover}}", t.card_hover);
+    sub("{{track}}", t.track);
     // rgba token: hex-argb form keeps the alpha channel through QSS.
     qss.replace(QLatin1String("{{accent_soft}}"), t.accent_soft.name(QColor::HexArgb));
     // 形状参数:数值裸替换。占位符只给数值,px 单位留在 QSS 模板侧——

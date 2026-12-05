@@ -425,7 +425,7 @@ QScrollBar::add-page, QScrollBar::sub-page {
 /* ---------- 5. 进度指示 ---------- */
 
 QProgressBar {
-    background-color: rgba(255, 255, 255, 20);
+    background-color: {{track}};
     border: none;
     border-radius: 2px;
     min-height: 4px;
@@ -571,7 +571,7 @@ QLabel#sectionLabel {
 
 /* 页头分段切换器(下载中|已完成):真分段控件,选中段 accent 实底 */
 #viewSegmented {
-    background-color: rgba(255, 255, 255, 20);
+    background-color: {{input_bg}};
     border: 1px solid {{card}};
     border-radius: {{radius_control}}px;
 }
@@ -608,7 +608,7 @@ QPushButton#viewSegmentButton:checked:hover {
 
 /* 卡片悬停微亮底(UI-ELEVATION-001):统计/空态/通知卡同款 */
 #summaryCard:hover {
-    background-color: rgba(255, 255, 255, 8);
+    background-color: {{card_hover}};
 }
 
 #summaryValue {
@@ -639,7 +639,7 @@ QPushButton#viewSegmentButton:checked:hover {
 }
 
 #taskCard:hover {
-    background-color: rgba(255, 255, 255, 8);
+    background-color: {{card_hover}};
     border-color: {{divider_weak}};
 }
 

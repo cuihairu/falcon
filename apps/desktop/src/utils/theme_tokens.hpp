@@ -77,6 +77,16 @@ struct ThemeTokens {
     QColor hover_bg;          // {{hover_bg}} 实底悬停(亮色表;dark 走 hover_overlay)
     QColor primary_disabled_bg; // {{primary_disabled_bg}} 主按钮禁用底(亮色表)
     QColor accent_soft;       // {{accent_soft}} accent 低透明软底(徽标/图标盘)
+    // ---- 以下为 ui-next 原型 --card-hover/--accent-ring/--track/--logo/
+    // --info 逐个搬入的 token(2026-12-05 二次收口)。accent_ring 是
+    // rgba,与 accent_soft 同为 hex-argb 直替;QSS 无 box-shadow,焦点
+    // 环暂时只能以描边色近似,该 token 与阴影三档一样留在结构体内供
+    // 特效/未来消费。logo 在原型六块恒为 #ffa07a(品牌色,不随主题)。
+    QColor card_hover;        // {{card_hover}} 卡片悬停实底(替代 overlay hack)
+    QColor accent_ring;       // {{accent_ring}} 焦点环(accent 低透明)
+    QColor track;             // {{track}} 进度槽/滑轨底
+    QColor logo;              // 品牌 logo 色(原型恒定,不随家族/主题变)
+    QColor info;              // {{info}} 信息语义色(原型 --info)
     QString checkbox_checked;   // {{checkbox_checked}} 勾选态图标 qrc 路径(家族×主题变体)
     QString checkbox_unchecked; // {{checkbox_unchecked}} 未勾选态图标 qrc 路径
     ThemeShape shape;         // 控件圆角三档(卡片 12/控件 8/小件 4)
@@ -99,8 +109,9 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
     ThemeTokens t;
     if (theme == ThemeType::Dark) {
         t.hover_overlay  = QColor(255, 255, 255, 15); // rgba(255,255,255,0.06)
-        t.danger         = QColor(0xc4, 0x2b, 0x1c);
-        t.danger_pressed = QColor(0xa5, 0x26, 0x18);
+        t.danger         = QColor(0xf8, 0x71, 0x71); // prototype --err dark
+        t.danger_pressed = QColor(0xd8, 0x58, 0x58); // derived step-down
+        t.info           = QColor(0x93, 0xc5, 0xfd); // prototype --info dark
         // Dark elevation follows the prototype --shadow/--shadow-pop:
         // pure black tint; the card alpha is per family (warm 0.35 /
         // cold 0.4 / graphite 0.45) and the popover alpha is 0.6 for
@@ -115,6 +126,8 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
             case ThemeFamily::Warm:
                 t.shadow_card   = QColor(0, 0, 0, 89);   // rgba(0,0,0,0.35)
                 t.shadow_raised = QColor(0, 0, 0, 121);  // card/pop midpoint
+                t.card_hover    = QColor(0x2d, 0x26, 0x20); // prototype --card-hover
+                t.track         = QColor(0x31, 0x2a, 0x24); // prototype --track
                 t.window          = QColor(0x16, 0x12, 0x0f);
                 t.card            = QColor(0x22, 0x1c, 0x16);
                 t.text            = QColor(0xf7, 0xf2, 0xec);
@@ -126,8 +139,8 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
                 t.accent_text     = QColor(0x27, 0x14, 0x0a);
                 t.divider         = QColor(0x3a, 0x32, 0x2a);
                 t.input_bg        = QColor(0x2d, 0x26, 0x20);
-                t.card_border     = t.divider;
-                t.control_border  = QColor(0x4e, 0x45, 0x3c);
+                t.card_border     = QColor(0x4e, 0x45, 0x3c); // prototype --border
+                t.control_border  = QColor(0x3a, 0x32, 0x2a); // prototype --divider
                 t.card_border_hover = QColor(0x5a, 0x4f, 0x44);
                 t.surface_deep    = QColor(0x36, 0x2e, 0x26);
                 t.hover_bg        = t.input_bg;
@@ -136,6 +149,8 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
             case ThemeFamily::Cold:
                 t.shadow_card   = QColor(0, 0, 0, 102);  // rgba(0,0,0,0.4)
                 t.shadow_raised = QColor(0, 0, 0, 128);  // card/pop midpoint
+                t.card_hover    = QColor(0x22, 0x26, 0x2d); // prototype --card-hover
+                t.track         = QColor(0x26, 0x2b, 0x33); // prototype --track
                 t.window          = QColor(0x13, 0x15, 0x19);
                 t.card            = QColor(0x1b, 0x1e, 0x24);
                 t.text            = QColor(0xf5, 0xf7, 0xfa);
@@ -147,8 +162,8 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
                 t.accent_text     = QColor(0x0d, 0x1a, 0x2b);
                 t.divider         = QColor(0x2b, 0x30, 0x38);
                 t.input_bg        = QColor(0x22, 0x26, 0x2d);
-                t.card_border     = t.divider;
-                t.control_border  = QColor(0x36, 0x3c, 0x45);
+                t.card_border     = QColor(0x36, 0x3c, 0x45); // prototype --border
+                t.control_border  = QColor(0x2b, 0x30, 0x38); // prototype --divider
                 t.card_border_hover = QColor(0x3d, 0x44, 0x4e);
                 t.surface_deep    = QColor(0x26, 0x2b, 0x33);
                 t.hover_bg        = t.input_bg;
@@ -157,6 +172,8 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
             case ThemeFamily::Graphite:
                 t.shadow_card   = QColor(0, 0, 0, 115);  // rgba(0,0,0,0.45)
                 t.shadow_raised = QColor(0, 0, 0, 134);  // card/pop midpoint
+                t.card_hover    = QColor(0x1d, 0x23, 0x26); // prototype --card-hover
+                t.track         = QColor(0x22, 0x2a, 0x2d); // prototype --track
                 t.window          = QColor(0x0f, 0x12, 0x14);
                 t.card            = QColor(0x16, 0x1b, 0x1e);
                 t.text            = QColor(0xee, 0xf2, 0xf0);
@@ -168,8 +185,8 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
                 t.accent_text     = QColor(0x05, 0x20, 0x17);
                 t.divider         = QColor(0x26, 0x2d, 0x31);
                 t.input_bg        = QColor(0x1d, 0x23, 0x26);
-                t.card_border     = t.divider;
-                t.control_border  = QColor(0x33, 0x3c, 0x40);
+                t.card_border     = QColor(0x33, 0x3c, 0x40); // prototype --border
+                t.control_border  = QColor(0x26, 0x2d, 0x31); // prototype --divider
                 t.card_border_hover = QColor(0x3b, 0x44, 0x49);
                 t.surface_deep    = QColor(0x22, 0x2a, 0x2d);
                 t.hover_bg        = t.input_bg;
@@ -178,8 +195,9 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
         }
     } else {
         t.hover_overlay  = QColor(0, 0, 0, 10); // rgba(0,0,0,0.04)
-        t.danger         = QColor(0xc4, 0x2b, 0x1c);
-        t.danger_pressed = QColor(0xb0, 0x2c, 0x1c);
+        t.danger         = QColor(0xb9, 0x1c, 0x1c); // prototype --err light
+        t.danger_pressed = QColor(0x99, 0x1b, 0x1b); // derived step-down
+        t.info           = QColor(0x1d, 0x4e, 0xd8); // prototype --info light
         // Light elevation: shadow tint follows the family neutral rgb from
         // the prototype --shadow custom properties. Card alpha is the
         // prototype --shadow layer-1 0.07 (the second layer "0 1px 2px
@@ -198,27 +216,31 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
             case ThemeFamily::Warm:
                 t.shadow_raised  = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 32);
                 t.shadow_pop     = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 46);
-                t.window          = QColor(0xf7, 0xf5, 0xf2);
+                t.card_hover     = QColor(0xfa, 0xf8, 0xf5); // prototype --card-hover
+                t.track          = QColor(0xec, 0xea, 0xe6); // prototype --track
+                t.window          = QColor(0xf6, 0xf4, 0xf1);
                 t.card            = QColor(0xff, 0xff, 0xff);
-                t.text            = QColor(0x26, 0x22, 0x20);
-                t.text_secondary  = QColor(0x52, 0x4d, 0x47);
-                t.text_disabled   = QColor(0xaa, 0xa3, 0x9c);
+                t.text            = QColor(0x29, 0x25, 0x24);
+                t.text_secondary  = QColor(0x57, 0x53, 0x4e);
+                t.text_disabled   = QColor(0xa8, 0xa2, 0x9e);
                 t.accent          = QColor(0xc2, 0x41, 0x0c);
                 t.accent_hover    = QColor(0x9a, 0x34, 0x12);
                 t.accent_pressed  = QColor(0x7c, 0x2d, 0x12);
                 t.accent_text     = QColor(0xff, 0xff, 0xff);
-                t.divider         = QColor(0xe4, 0xe1, 0xdc);
-                t.input_bg        = QColor(0xea, 0xe6, 0xdf);
-                t.card_border     = t.divider;
-                t.control_border  = QColor(0xd8, 0xd3, 0xcb);
-                t.card_border_hover = QColor(0xc5, 0xbd, 0xb2);
+                t.divider         = QColor(0xe7, 0xe5, 0xe4);
+                t.input_bg        = QColor(0xed, 0xea, 0xe5);
+                t.card_border     = QColor(0xdc, 0xd7, 0xd1); // prototype --border
+                t.control_border  = QColor(0xe7, 0xe5, 0xe4); // prototype --divider
+                t.card_border_hover = QColor(0xcb, 0xc5, 0xbf);
                 t.surface_deep    = t.input_bg;
-                t.hover_bg        = QColor(0xf4, 0xf1, 0xec);
+                t.hover_bg        = QColor(0xf5, 0xf2, 0xee);
                 t.primary_disabled_bg = QColor(0xe7, 0xe1, 0xd9);
                 break;
             case ThemeFamily::Cold:
                 t.shadow_raised  = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 32);
                 t.shadow_pop     = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 46);
+                t.card_hover     = QColor(0xf8, 0xfa, 0xfc); // prototype --card-hover
+                t.track          = QColor(0xe6, 0xeb, 0xf0); // prototype --track
                 t.window          = QColor(0xf4, 0xf6, 0xf8);
                 t.card            = QColor(0xff, 0xff, 0xff);
                 t.text            = QColor(0x1e, 0x25, 0x2c);
@@ -230,8 +252,8 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
                 t.accent_text     = QColor(0xff, 0xff, 0xff);
                 t.divider         = QColor(0xde, 0xe3, 0xe8);
                 t.input_bg        = QColor(0xe3, 0xe8, 0xed);
-                t.card_border     = t.divider;
-                t.control_border  = QColor(0xd2, 0xd9, 0xe0);
+                t.card_border     = QColor(0xd2, 0xd9, 0xe0); // prototype --border
+                t.control_border  = QColor(0xde, 0xe3, 0xe8); // prototype --divider
                 t.card_border_hover = QColor(0xc5, 0xcc, 0xd4);
                 t.surface_deep    = t.input_bg;
                 t.hover_bg        = QColor(0xee, 0xf1, 0xf4);
@@ -240,6 +262,8 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
             case ThemeFamily::Graphite:
                 t.shadow_raised  = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 35);
                 t.shadow_pop     = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 51);
+                t.card_hover     = QColor(0xf8, 0xfa, 0xf9); // prototype --card-hover
+                t.track          = QColor(0xe4, 0xeb, 0xe7); // prototype --track
                 t.window          = QColor(0xf4, 0xf7, 0xf5);
                 t.card            = QColor(0xff, 0xff, 0xff);
                 t.text            = QColor(0x1b, 0x23, 0x1f);
@@ -251,8 +275,8 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
                 t.accent_text     = QColor(0xff, 0xff, 0xff);
                 t.divider         = QColor(0xe0, 0xe6, 0xe3);
                 t.input_bg        = QColor(0xe2, 0xe9, 0xe5);
-                t.card_border     = t.divider;
-                t.control_border  = QColor(0xd3, 0xdd, 0xd8);
+                t.card_border     = QColor(0xd3, 0xdd, 0xd8); // prototype --border
+                t.control_border  = QColor(0xe0, 0xe6, 0xe3); // prototype --divider
                 t.card_border_hover = QColor(0xc2, 0xcd, 0xc7);
                 t.surface_deep    = t.input_bg;
                 t.hover_bg        = QColor(0xee, 0xf2, 0xf0);
@@ -265,6 +289,13 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
     // family accent retunes flow through automatically.
     t.accent_soft = QColor(t.accent.red(), t.accent.green(), t.accent.blue(),
                            theme == ThemeType::Dark ? 36 : 20);
+    // Focus ring: accent rgb at the prototype --accent-ring alpha
+    // (0.28 light / 0.34 dark).
+    t.accent_ring = QColor(t.accent.red(), t.accent.green(), t.accent.blue(),
+                           theme == ThemeType::Dark ? 87 : 71);
+    // Brand logo color: the prototype pins --logo to #ffa07a in all six
+    // token blocks (it never follows family or mode).
+    t.logo = QColor(0xff, 0xa0, 0x7a);
     // checkbox 图标走家族×主题 12 枚 qrc 预生成 SVG 变体
     // (resources/icons/checkbox-*-<family>-<theme>.svg):几何同形,
     // 着色取本家族色板(checked 底=accent/勾=accent_text,unchecked
