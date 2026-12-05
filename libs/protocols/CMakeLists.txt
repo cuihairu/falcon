@@ -133,6 +133,7 @@ add_library(falcon_protocols
     src/file_hash.cpp
     src/host_api.cpp
     src/net/device_id.cpp
+    src/net/device_signing_key.cpp
     src/net/peer_punch.cpp
     src/net/spake2.cpp
     src/net/pairing_protocol.cpp
