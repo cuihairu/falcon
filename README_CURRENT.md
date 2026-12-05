@@ -81,9 +81,11 @@ falcon_drives      # 网盘、分享链、资源搜索、配置管理
 内建协议注册经弱符号桩解耦（`libs/core/src/builtin_protocol_handlers_stub.cpp`）：
 最终程序链接 `falcon_protocols` 后真实注册函数接管。
 
-版本号单一来源：`libs/core/include/falcon/version.hpp` 的
-`FALCON_VERSION_STRING`（当前 "0.1.0"）。仓库内无 CPack；打包全部在
-GitHub Actions（nightly-build.yml）。
+版本号现状：**来源分裂**——`libs/core/include/falcon/version.hpp`（0.1.0，
+core/desktop「关于」/daemon RPC getVersion 用）vs `apps/cli`、`apps/daemon` 的
+`project(VERSION)`（0.2.0，CLI 横幅/默认 UA/MCP serverInfo/OpenWrt ipk 用），
+nightly 产物两个面各报各的（详表见 `docs/developer/release.md`）；统一属版本号
+决策，待用户拍板。仓库内无 CPack；打包全部在 GitHub Actions（nightly-build.yml）。
 
 ## 当前开放工作（指向 todo.md，不在此复制）
 

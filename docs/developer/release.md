@@ -22,16 +22,21 @@ with a pile of known bugs, the user deleted the release, and the red line was se
 
 ## Version numbering
 
-Semantic versioning (`MAJOR.MINOR.PATCH`), in principle. The **single source of
-truth** is:
+Semantic versioning (`MAJOR.MINOR.PATCH`), in principle. **The version truth is
+currently split across sources** (documented 2026-12-05, APPIMG-NIGHTLY-001
+verification):
 
-```cpp
-// libs/core/include/falcon/version.hpp
-#define FALCON_VERSION_STRING "0.1.0"   // current value
-#define FALCON_VERSION_MAJOR 0
-#define FALCON_VERSION_MINOR 1
-#define FALCON_VERSION_PATCH 0
-```
+| Source | Current value | Used by |
+|--------|--------------|---------|
+| `libs/core/include/falcon/version.hpp` `FALCON_VERSION_STRING` | 0.1.0 | core library, desktop About/update-check (`update_checker.cpp`), daemon RPC `aria2.getVersion` |
+| root `project(Falcon VERSION ...)` | 0.1.0 | root project scope |
+| `apps/cli/CMakeLists.txt` `project(falcon-cli VERSION ...)` → `FALCON_CLI_VERSION` | **0.2.0** | CLI banner (`Falcon CLI v…`), CLI default user-agent, CLI integration tests |
+| `apps/daemon/CMakeLists.txt` `project(falcon-daemon VERSION ...)` | **0.2.0** | MCP `serverInfo.version` (single source per its comment), OpenWrt ipk `0.2.0` |
+
+This 0.1.0 / 0.2.0 drift is real and visible in shipped nightlies (the AppImage
+CLI reports v0.2.0 while the daemon RPC reports 0.1.0). Unifying these sources
+is a version-numbering decision that belongs to the user — do not realign them
+silently as part of other work.
 
 The repository contains no CPack configuration and no in-tree packaging
 machinery; all packaging happens inside GitHub Actions (below).
