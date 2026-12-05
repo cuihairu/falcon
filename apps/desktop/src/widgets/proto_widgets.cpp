@@ -6,6 +6,7 @@
 #include "proto_widgets.hpp"
 
 #include "../utils/icon_utils.hpp"
+#include "../utils/elevation.hpp"
 
 #include <QLabel>
 #include <QPushButton>
@@ -31,6 +32,7 @@ QFrame* card_frame(QWidget* parent)
     frame->setObjectName("summaryCard");
     frame->setFrameShape(QFrame::StyledPanel);
     frame->setAttribute(Qt::WA_StyledBackground, true);
+    elevation::apply(frame, elevation::Level::Card);
     return frame;
 }
 
@@ -40,6 +42,7 @@ QWidget* page_header(const QString& title, const QString& subtitle, QWidget* par
 {
     auto* hero = new QWidget(parent);
     hero->setObjectName("downloadHero");
+    elevation::apply(hero, elevation::Level::Card);
     auto* layout = new QVBoxLayout(hero);
     layout->setContentsMargins(20, 18, 20, 18);
     layout->setSpacing(4);
@@ -60,6 +63,7 @@ QWidget* notice(const QString& text, QWidget* parent, bool accent)
     auto* bar = new QWidget(parent);
     bar->setObjectName("summaryCard");
     bar->setAttribute(Qt::WA_StyledBackground, true);
+    elevation::apply(bar, elevation::Level::Card);
     auto* layout = new QHBoxLayout(bar);
     layout->setContentsMargins(14, 10, 14, 10);
     layout->setSpacing(10);

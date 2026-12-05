@@ -57,6 +57,12 @@ struct ThemeTokens {
     QColor divider;           // 分隔线(palette 融合用,与卡片描边同源)
     QColor hover_overlay;     // 行/项悬停覆盖层(低对比,保持中性)
     QColor danger;            // 危险操作(close hover / 删除)
+    // ---- Elevation shadows (consumed by utils/elevation.cpp via
+    // QGraphicsDropShadowEffect; QSS has no box-shadow so this tier
+    // lives outside the stylesheet). Alpha channel carries opacity.
+    QColor shadow_card;       // tier 1 cards (blur 8 / dy 2)
+    QColor shadow_raised;     // tier 2 floating surfaces (blur 16 / dy 4)
+    QColor shadow_pop;        // tier 3 popovers (blur 32 / dy 8)
     // ---- 以下字段服务 QSS 模板占位符(见 ThemeManager::stylesheet) ----
     QColor input_bg;          // {{input_bg}} 输入控件底
     QColor card_border;       // {{card}} 卡片/面板描边(占位符名沿任务书)
@@ -79,6 +85,9 @@ namespace detail {
  * divider 与 card_border 同源(卡片描边色兼任 palette 分隔线);
  * hover_bg/primary_disabled_bg 仅在亮色模板出现,dark 取邻近控件底
  * 值占位以保证字段恒有效;hover_overlay 各家族共用(rgba 不随家族变化)。
+ * (Elevation tokens: shadow_* tint/alpha varies by mode only -- light
+ * tints per family neutral, dark pure black; geometry blur/dy is fixed
+ * in utils/elevation.cpp.)
  */
 inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
 {
@@ -87,6 +96,11 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
         t.hover_overlay  = QColor(255, 255, 255, 15); // rgba(255,255,255,0.06)
         t.danger         = QColor(0xc4, 0x2b, 0x1c);
         t.danger_pressed = QColor(0xa5, 0x26, 0x18);
+        // Dark elevation follows the prototype: pure black tint for all
+        // families, only the alpha ramps up with tier (0.35/0.45/0.6).
+        t.shadow_card    = QColor(0, 0, 0, 90);
+        t.shadow_raised  = QColor(0, 0, 0, 115);
+        t.shadow_pop     = QColor(0, 0, 0, 153);
         switch (family) {
             case ThemeFamily::Warm:
                 t.window          = QColor(0x16, 0x12, 0x0f);
@@ -150,6 +164,15 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
         t.hover_overlay  = QColor(0, 0, 0, 10); // rgba(0,0,0,0.04)
         t.danger         = QColor(0xc4, 0x2b, 0x1c);
         t.danger_pressed = QColor(0xb0, 0x2c, 0x1c);
+        // Light elevation: shadow tint follows the family neutral rgb from
+        // the prototype --shadow custom properties, alpha ramps per tier
+        // (0.08 / 0.12 / 0.18; graphite's 0.2 pop folded into 0.18).
+        const QColor shadow_tint = family == ThemeFamily::Warm   ? QColor(41, 37, 36)
+                                   : family == ThemeFamily::Cold ? QColor(30, 37, 44)
+                                                                 : QColor(27, 35, 31);
+        t.shadow_card    = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 20);
+        t.shadow_raised  = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 31);
+        t.shadow_pop     = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 46);
         switch (family) {
             case ThemeFamily::Warm:
                 t.window          = QColor(0xf7, 0xf5, 0xf2);

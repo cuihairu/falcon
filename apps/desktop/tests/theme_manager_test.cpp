@@ -16,9 +16,11 @@
 #include "utils/icon_utils.hpp"
 #include "utils/theme_manager.hpp"
 #include "utils/theme_tokens.hpp"
+#include "utils/elevation.hpp"
 #include "widgets/speed_float_widget.hpp"
 
 #include <QApplication>
+#include <QGraphicsDropShadowEffect>
 #include <QPalette>
 #include <QStyle>
 #include <gtest/gtest.h>
@@ -308,6 +310,106 @@ TEST_F(ThemeManagerTest, ToggleThemeEmitsOnChange)
     manager_->toggle_theme();
     EXPECT_EQ(manager_->current_theme(), ThemeType::Light);
     EXPECT_EQ(theme_changes, 2);
+}
+
+// Elevation shadow tokens (UI-ELEVATION-001): light mode tints per family
+// neutral (prototype --shadow rgb), dark mode is pure black for every
+// family, and alpha always ramps Card < Raised < Popover within a set.
+TEST_F(ThemeManagerTest, ShadowTokensVaryByModeAndFamily)
+{
+    for (const ThemeFamily family : kAllFamilies) {
+        const ThemeTokens light = tokens_for(family, ThemeType::Light);
+        const ThemeTokens dark = tokens_for(family, ThemeType::Dark);
+
+        // Dark mode: pure black tint, alpha per tier (0.35/0.45/0.6).
+        for (const QColor* shadow : {&dark.shadow_card, &dark.shadow_raised,
+                                     &dark.shadow_pop}) {
+            EXPECT_EQ(shadow->red(), 0);
+            EXPECT_EQ(shadow->green(), 0);
+            EXPECT_EQ(shadow->blue(), 0);
+        }
+        EXPECT_EQ(dark.shadow_card.alpha(), 90);
+        EXPECT_EQ(dark.shadow_raised.alpha(), 115);
+        EXPECT_EQ(dark.shadow_pop.alpha(), 153);
+
+        // Light mode: family-specific tint, same alpha ramp.
+        const QColor warm_tint(41, 37, 36);
+        const QColor cold_tint(30, 37, 44);
+        const QColor graphite_tint(27, 35, 31);
+        const QColor expected_tint = family == ThemeFamily::Warm   ? warm_tint
+                                     : family == ThemeFamily::Cold ? cold_tint
+                                                                   : graphite_tint;
+        EXPECT_EQ(light.shadow_card.red(), expected_tint.red());
+        EXPECT_EQ(light.shadow_card.green(), expected_tint.green());
+        EXPECT_EQ(light.shadow_card.blue(), expected_tint.blue());
+
+        // Alpha ramps with tier on both modes.
+        EXPECT_LT(light.shadow_card.alpha(), light.shadow_raised.alpha());
+        EXPECT_LT(light.shadow_raised.alpha(), light.shadow_pop.alpha());
+        EXPECT_LT(dark.shadow_card.alpha(), dark.shadow_raised.alpha());
+        EXPECT_LT(dark.shadow_raised.alpha(), dark.shadow_pop.alpha());
+
+        // Mode separation: dark shadows never equal their light twin.
+        EXPECT_NE(light.shadow_card, dark.shadow_card);
+        EXPECT_NE(light.shadow_pop, dark.shadow_pop);
+    }
+
+    // Family tints are mutually exclusive in light mode.
+    const ThemeTokens warm = tokens_for(ThemeFamily::Warm, ThemeType::Light);
+    const ThemeTokens cold = tokens_for(ThemeFamily::Cold, ThemeType::Light);
+    const ThemeTokens graphite = tokens_for(ThemeFamily::Graphite, ThemeType::Light);
+    EXPECT_NE(warm.shadow_card, cold.shadow_card);
+    EXPECT_NE(warm.shadow_card, graphite.shadow_card);
+    EXPECT_NE(cold.shadow_card, graphite.shadow_card);
+}
+
+// elevation::apply() attaches a themed QGraphicsDropShadowEffect with the
+// tier geometry; elevation::sync_all() (called from apply_stylesheet)
+// recolors it on theme switches without touching geometry.
+TEST_F(ThemeManagerTest, ElevationRecolorsOnThemeSwitch)
+{
+    QWidget carrier;
+    const ThemeTokens light = tokens_for(ThemeFamily::Warm, ThemeType::Light);
+    const ThemeTokens dark = tokens_for(ThemeFamily::Warm, ThemeType::Dark);
+
+    elevation::apply(&carrier, elevation::Level::Card);
+    auto* effect = qobject_cast<QGraphicsDropShadowEffect*>(carrier.graphicsEffect());
+    ASSERT_NE(effect, nullptr);
+    EXPECT_EQ(carrier.property("falconElevationLevel").toInt(),
+              static_cast<int>(elevation::Level::Card));
+    EXPECT_EQ(effect->blurRadius(), 8);
+    EXPECT_EQ(effect->yOffset(), 2);
+    EXPECT_EQ(effect->xOffset(), 0);
+    EXPECT_EQ(effect->color(), light.shadow_card);
+
+    elevation::sync_all(dark);
+    EXPECT_EQ(effect->color(), dark.shadow_card);
+    // Geometry is tier-fixed, recoloring must not drift it.
+    EXPECT_EQ(effect->blurRadius(), 8);
+    EXPECT_EQ(effect->yOffset(), 2);
+
+    // Remaining tiers carry their own geometry and token slot.
+    QWidget raised_widget;
+    elevation::apply(&raised_widget, elevation::Level::Raised);
+    auto* raised_effect =
+        qobject_cast<QGraphicsDropShadowEffect*>(raised_widget.graphicsEffect());
+    ASSERT_NE(raised_effect, nullptr);
+    EXPECT_EQ(raised_effect->blurRadius(), 16);
+    EXPECT_EQ(raised_effect->yOffset(), 4);
+    EXPECT_EQ(raised_effect->color(), dark.shadow_raised);
+
+    QWidget pop_widget;
+    elevation::apply(&pop_widget, elevation::Level::Popover);
+    auto* pop_effect =
+        qobject_cast<QGraphicsDropShadowEffect*>(pop_widget.graphicsEffect());
+    ASSERT_NE(pop_effect, nullptr);
+    EXPECT_EQ(pop_effect->blurRadius(), 32);
+    EXPECT_EQ(pop_effect->yOffset(), 8);
+    EXPECT_EQ(pop_effect->color(), dark.shadow_pop);
+
+    elevation::sync_all(light);
+    EXPECT_EQ(pop_effect->color(), light.shadow_pop);
+    EXPECT_EQ(raised_effect->color(), light.shadow_raised);
 }
 
 } // namespace

@@ -9,6 +9,7 @@
 #include "services/task_order.hpp"
 #include "services/task_visibility.hpp"
 #include "utils/icon_utils.hpp"
+#include "utils/elevation.hpp"
 #include "widgets/task_table_widget.hpp"
 
 #include <QButtonGroup>
@@ -146,6 +147,7 @@ void DownloadPage::create_hero_section()
     hero_container->setObjectName("downloadHero");
     // 紧凑横条：固定高度，禁止被布局纵向拉伸（用户 bug 反馈）
     hero_container->setFixedHeight(kHeroHeight);
+    elevation::apply(hero_container, elevation::Level::Card);
 
     auto* hero_layout = new QHBoxLayout(hero_container);
     hero_layout->setContentsMargins(20, 12, 20, 12);
@@ -189,6 +191,7 @@ void DownloadPage::create_summary_cards()
         card->setFixedWidth(kSummaryCardWidth);
         // 紧凑数值卡：固定高度，禁止被布局纵向拉伸（用户 bug 反馈）
         card->setFixedHeight(kSummaryCardHeight);
+        elevation::apply(card, elevation::Level::Card);
 
         auto* card_layout = new QVBoxLayout(card);
         card_layout->setContentsMargins(16, 10, 16, 10);
@@ -228,6 +231,7 @@ void DownloadPage::create_empty_state()
     // 成一行（用户 bug 反馈）。宽度由 empty_layout 撑满列表区，卡片在本页
     // 内垂直居中悬浮（两 stretch 包夹）
     empty_state_widget_->setMinimumHeight(kEmptyStateMinHeight);
+    elevation::apply(empty_state_widget_, elevation::Level::Card);
 
     auto* layout = new QVBoxLayout(empty_state_widget_);
     layout->setContentsMargins(24, 36, 24, 36);

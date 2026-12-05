@@ -11,6 +11,7 @@
 #include "services/task_order.hpp"
 #include "services/task_visibility.hpp"
 #include "utils/icon_utils.hpp"
+#include "utils/elevation.hpp"
 #include "widgets/task_table_widget.hpp"
 
 #include <QButtonGroup>
@@ -439,6 +440,7 @@ QWidget* DownloadPage::create_task_card(const TaskRecord& record)
     auto* card = new QWidget(grid_widget_);
     card->setObjectName("taskCard");
     card->setFixedSize(280, 148);
+    elevation::apply(card, elevation::Level::Card);
 
     auto* card_layout = new QVBoxLayout(card);
     card_layout->setContentsMargins(12, 12, 12, 12);

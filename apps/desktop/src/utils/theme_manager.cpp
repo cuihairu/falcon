@@ -8,6 +8,7 @@
 #include "theme_manager.hpp"
 
 #include "theme_tokens.hpp"
+#include "elevation.hpp"
 #include "icon_utils.hpp"
 
 #include <QApplication>
@@ -235,6 +236,9 @@ void ThemeManager::apply_stylesheet()
     icons::set_current_family(current_family_);
     qApp->setPalette(palette_for(tokens));
     qApp->setStyleSheet(stylesheet(current_theme_));
+    // Elevation shadows live outside QSS (no box-shadow support); recolor
+    // every widget registered via elevation::apply() to the new tokens.
+    elevation::sync_all(tokens);
 }
 
 QString ThemeManager::theme_name(ThemeType theme)

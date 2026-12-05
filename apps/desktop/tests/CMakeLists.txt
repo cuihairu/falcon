@@ -274,6 +274,7 @@ gtest_discover_tests(falcon_desktop_storage_tests
 add_executable(falcon_desktop_theme_tests
     theme_manager_test.cpp
     ../src/utils/theme_manager.cpp
+    ../src/utils/elevation.cpp
     ../src/utils/icon_utils.cpp
     ../src/widgets/speed_float_widget.cpp
     ../resources.qrc
