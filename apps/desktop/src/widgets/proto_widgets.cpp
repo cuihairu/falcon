@@ -111,7 +111,9 @@ QWidget* stat_card(const QString& value, const QString& caption, QWidget* parent
     layout->setAlignment(Qt::AlignCenter);
 
     auto* value_label = new QLabel(value, card);
-    value_label->setObjectName("summaryValue");
+    // display-tier number (UI-ELEVATION-001); summaryValue stays reserved
+    // for legacy glyph labels (notice/action-card icons)
+    value_label->setObjectName("statValue");
     layout->addWidget(value_label, 0, Qt::AlignCenter);
 
     auto* caption_label = new QLabel(caption, card);

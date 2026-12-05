@@ -13,9 +13,10 @@
      高度半圆
    字体:保持系统原生栈(桌面原生渲染 hinting 优于自托管 web 字体;
    与文档站 Geist 不做字面一致,品牌一致性经色彩/形状语言达成)。
-   字号刻度(全表仅此四档,数字展示位可上浮):
+   字号刻度(全表仅此五档):
      12 caption(表头/说明/统计标签) · 14 body(默认)
-     16 title(节标题/卡片文件名) · 20 page/hero 标题与关键数字
+     16 title(节标题/卡片文件名) · 20 page/hero 标题
+     28 display(统计数字 statValue)
    与 fluent_light.qss 严格成对:新增/删除规则必须同步两份。
    ============================================================ */
 
@@ -555,12 +556,13 @@ QLabel#sectionLabel {
     background: transparent;
     color: {{text}};
     font-size: 20px;
-    font-weight: 600;
+    font-weight: 700;
 }
 
 #heroDescription {
     background: transparent;
     color: {{text_secondary}};
+    font-weight: 400;
 }
 
 #downloadToolbar {
@@ -614,6 +616,14 @@ QPushButton#viewSegmentButton:checked:hover {
     color: {{text}};
     font-size: 20px;
     font-weight: 600;
+}
+
+/* 统计数字 display 档(UI-ELEVATION-001):统计卡的数值位,28px 粗体 */
+#statValue {
+    background: transparent;
+    color: {{text}};
+    font-size: 28px;
+    font-weight: 700;
 }
 
 #summaryCaption {

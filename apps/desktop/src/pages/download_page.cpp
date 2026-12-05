@@ -44,7 +44,8 @@ constexpr int kRowHeight = 56;
 constexpr int kSummaryCardWidth = 168;
 // 紧凑横条标准（用户 bug 反馈）：hero 与统计卡固定高度，纵向空白不随窗口拉伸
 constexpr int kHeroHeight = 78;
-constexpr int kSummaryCardHeight = 72;
+// UI-ELEVATION-001：数值升 28px display 档，卡高随之 +12 容纳新行高
+constexpr int kSummaryCardHeight = 84;
 // 空态卡最小展示高度（用户 bug 反馈：自然高度 ~90px 塌缩挤压，给足 ≥200px）
 constexpr int kEmptyStateMinHeight = 232;
 
@@ -199,7 +200,8 @@ void DownloadPage::create_summary_cards()
         card_layout->setSpacing(2);
 
         auto* value = new QLabel("0", card);
-        value->setObjectName("summaryValue");
+        // display 档数值(UI-ELEVATION-001);summaryValue 留给旧字形标签
+        value->setObjectName("statValue");
         card_layout->addWidget(value);
 
         auto* label = new QLabel(caption, card);
