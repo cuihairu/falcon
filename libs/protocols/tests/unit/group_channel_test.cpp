@@ -27,7 +27,7 @@ using falcon::net::GroupChange;
 using falcon::net::GroupChangeApplier;
 using falcon::net::GroupChangeBroadcaster;
 using falcon::net::GroupMember;
-using falcon::net::GroupSyncMux;
+using falcon::net::SyncChannelMux;
 
 /// 确定性假设备 id（64 小写 hex 形态，程序生成不手抄）
 std::string fake_device_id(char seed)
@@ -64,7 +64,7 @@ struct Node {
     DeviceGroupStore store;
     GroupChangeBroadcaster broadcaster;
     GroupChangeApplier applier;
-    GroupSyncMux mux;
+    SyncChannelMux mux;
     std::string id;
 
     explicit Node(const std::string& device_id)
@@ -75,7 +75,7 @@ struct Node {
           applier(store),
           id(device_id)
     {
-        mux.bind(broadcaster, applier);
+        mux.bind_group(broadcaster, applier);
     }
 
     DeviceGroupState state(const std::string& group_id)

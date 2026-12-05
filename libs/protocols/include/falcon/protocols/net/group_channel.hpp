@@ -1,10 +1,11 @@
 /**
  * @file group_channel.hpp
- * @brief 组状态同步的真信道接线（DDC-007c「真信道随 DDC-002b 批接线」
- *        条款）：设备间加密数据通道（DeviceChannelSession）承载
- *        GroupChangeBroadcaster / GroupChangeApplier 的三条传输缝。
+ * @brief 组与授权同步的真信道接线（DDC-007c「真信道随 DDC-002b 批接线」
+ *        条款 + DDC-010 传输面条款）：设备间加密数据通道
+ *        （DeviceChannelSession）承载组同步（DDC-007c）与按设备授权
+ *        同步（DDC-010）各自的广播/补档传输缝。
  * @author Falcon Team
- * @date 2026-12-05
+ * @date 2026-12-06
  *
  * 线格式（帧信封，全帧定长前缀 + 类型字节 + 长度前缀编码载荷）：与
  * change_identity 同款确定性序列化风格，不依赖 JSON 库（nlohmann 在
@@ -12,15 +13,19 @@
  *   "GRP1\n" + kind + 载荷
  *   kind 0x01 = 成员变更（GroupChange）
  *   kind 0x02 = 组状态快照（DeviceGroupState）
- *   kind 0x03 = 补档请求（只带组 id）
+ *   kind 0x03 = 组补档请求（只带组 id）
+ *   kind 0x04 = 授权变更（PermissionChange，DDC-010）
+ *   kind 0x05 = 授权表快照（DevicePermissionStore::Snapshot，DDC-010）
+ *   kind 0x06 = 授权表补档请求（无载荷：单表设备无键，DDC-010）
  * 解码严格：信封/类型不匹配、字段截断、载荷尾随垃圾一律 false——
  * 调用方丢弃不入账（applier 的版本门/形状门再拦一层，双层不互信）。
  *
- * GroupSyncMux（每节点一枚）：bind() 一次性接走 broadcaster/applier 的
- * 三条缝（sink 按 peer_id 寻路到对应通道），attach() 每对端一条已开
- * 通道（各起一个 pump 线程：wait_message 有界收帧→解帧入账；快照请求
- * 反向触发 send_snapshot）。生命周期约定：mux 先于其引用的全部通道
- * 析构（pump 引用通道，通道一死 pump 必须已停）。
+ * SyncChannelMux（每节点一枚）：bind_group() / bind_permissions() 把
+ * 两族同步各自的缝接进来（sink 按 peer_id 寻路到对应通道），attach()
+ * 每对端一条已开通道（各起**一个** pump 线程：wait_message 有界收帧→
+ * 按 kind 分流入账；快照请求反向触发 send_snapshot——一通道一泵，两族
+ * 帧共用，避免多泵并发 wait_message 抢帧）。生命周期约定：mux 先于其
+ * 引用的全部通道析构（pump 引用通道，通道一死 pump 必须已停）。
  *
  * 至少一次语义：send 失败（通道已关）即该对端此帧未达，重试归上层
  * 连接面（与 broadcaster 的「至少一台送达」判定同一姿态）；帧去重归
@@ -31,6 +36,7 @@
 
 #include <falcon/protocols/net/device_channel.hpp>
 #include <falcon/protocols/net/group_sync.hpp>
+#include <falcon/protocols/net/permission_sync.hpp>
 
 #include <condition_variable>
 #include <memory>
@@ -49,33 +55,53 @@ bool decode_group_snapshot(const std::string& frame, DeviceGroupState& out);
 std::string encode_snapshot_request(const std::string& group_id);
 bool decode_snapshot_request(const std::string& frame, std::string& group_id);
 
+/// 授权同步帧编解码（同信封同基元；格式见文件头 kind 0x04..0x06）
+std::string encode_permission_change(const PermissionChange& change);
+bool decode_permission_change(const std::string& frame, PermissionChange& out);
+std::string encode_permission_snapshot(
+    const DevicePermissionStore::Snapshot& state);
+bool decode_permission_snapshot(const std::string& frame,
+                                DevicePermissionStore::Snapshot& out);
+/// 补档请求无载荷（单表无键）；帧必须恰为信封+kind
+std::string encode_permission_snapshot_request();
+bool decode_permission_snapshot_request(const std::string& frame);
+
 /// 单帧类型判定（信封前缀 + kind 字节；解复用与测试用）
 enum class GroupFrameKind {
     kNone = 0,
     kChange,
     kSnapshot,
     kSnapshotRequest,
+    kPermChange,
+    kPermSnapshot,
+    kPermSnapshotRequest,
 };
 GroupFrameKind group_frame_kind(const std::string& frame);
 
 /**
- * @brief 组同步信道复用器：一对多端加密通道上接组状态同步三缝。
+ * @brief 同步信道复用器：一对多端加密通道上接组/授权两族同步三缝。
  *
- * 用法：bind(broadcaster, applier) 一次；每条已 open 的对端通道
- * attach(peer_id, channel)（在线名册仍由持有方经 broadcaster 维护）。
- * 之后 broadcast/send_snapshot 走通道发帧；对端帧经 pump 入本端
- * applier（receive 的 from_peer = attach 时的 peer_id）。
+ * 用法：bind_group(broadcaster, applier)（必接）与 bind_permissions()
+ * （可选，DDC-010）各一次；每条已 open 的对端通道 attach(peer_id,
+ * channel)（在线名册仍由持有方经 broadcaster 维护）。之后 broadcast/
+ * send_snapshot 走通道发帧；对端帧经 pump 按 kind 入对应族 applier
+ * （receive 的 from_peer = attach 时的 peer_id）。
  */
-class GroupSyncMux {
+class SyncChannelMux {
 public:
-    GroupSyncMux() = default;
-    ~GroupSyncMux();
+    SyncChannelMux() = default;
+    ~SyncChannelMux();
 
-    GroupSyncMux(const GroupSyncMux&) = delete;
-    GroupSyncMux& operator=(const GroupSyncMux&) = delete;
+    SyncChannelMux(const SyncChannelMux&) = delete;
+    SyncChannelMux& operator=(const SyncChannelMux&) = delete;
 
-    /// 一次性接缝（重复 bind 置换 sink；测试面便利，生产只调一次）
-    void bind(GroupChangeBroadcaster& broadcaster, GroupChangeApplier& applier);
+    /// 一次性接组同步三缝（重复接置换 sink；测试面便利，生产只调一次）
+    void bind_group(GroupChangeBroadcaster& broadcaster,
+                    GroupChangeApplier& applier);
+
+    /// 一次性接授权同步三缝（可选；未接时授权帧收下即丢）
+    void bind_permissions(PermissionChangeBroadcaster& broadcaster,
+                          PermissionChangeApplier& applier);
 
     /// 挂一条已 open 的对端通道（起 pump）；对端已挂返回 false
     bool attach(const std::string& peer_id, DeviceChannelSession& channel);
@@ -104,6 +130,8 @@ private:
 
     GroupChangeBroadcaster* broadcaster_ = nullptr;
     GroupChangeApplier* applier_ = nullptr;
+    PermissionChangeBroadcaster* perms_broadcaster_ = nullptr;
+    PermissionChangeApplier* perms_applier_ = nullptr;
 };
 
 } // namespace falcon::net

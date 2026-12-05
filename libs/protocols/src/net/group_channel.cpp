@@ -1,9 +1,9 @@
 /**
  * @file group_channel.cpp
- * @brief 组同步真信道接线实现——线格式与生命周期约定见 hpp
+ * @brief 组与授权同步真信道接线实现——线格式与生命周期约定见 hpp
  *
  * @author Falcon Team
- * @date 2026-12-05
+ * @date 2026-12-06
  */
 
 #include "falcon/protocols/net/group_channel.hpp"
@@ -23,6 +23,9 @@ constexpr std::size_t kEnvelopeSize = 5;
 constexpr char kKindChange = '\x01';
 constexpr char kKindSnapshot = '\x02';
 constexpr char kKindRequest = '\x03';
+constexpr char kKindPermChange = '\x04';
+constexpr char kKindPermSnapshot = '\x05';
+constexpr char kKindPermRequest = '\x06';
 
 /* ---- 长度前缀确定性序列化基元（与 change_identity 同风格） ---- */
 
@@ -250,6 +253,141 @@ bool decode_snapshot_request(const std::string& frame, std::string& group_id)
     return true;
 }
 
+/* ---- 授权同步帧（kind 0x04..0x06；同基元同严格解码） ---- */
+
+/// 一条活授权的最小编码字节数（3 个长度前缀 + 能力 1 + 时刻 8）：
+/// 快照 count 与剩余字节数自洽性预检用（挡超大 count 资源耗散帧）
+constexpr std::size_t kMinGrantBytes = 3 * 4 + 1 + 8;
+
+bool capability_in_range(std::uint8_t v)
+{
+    return v <= static_cast<std::uint8_t>(DeviceCapability::kStorageBrowse);
+}
+
+std::string encode_grant(const DeviceGrant& grant)
+{
+    std::string out;
+    put_lp(out, grant.peer_id);
+    put_u8(out, static_cast<std::uint8_t>(grant.capability));
+    put_i64(out, grant.granted_at);
+    put_lp(out, grant.granted_by);
+    return out;
+}
+
+bool decode_grant(const std::string& in, std::size_t& pos, DeviceGrant& g)
+{
+    std::uint8_t capability = 0;
+    if (!get_lp(in, pos, g.peer_id) || !get_u8(in, pos, capability)
+            || capability_in_range(capability) == false
+            || !get_i64(in, pos, g.granted_at)
+            || !get_lp(in, pos, g.granted_by)) {
+        return false;
+    }
+    g.capability = static_cast<DeviceCapability>(capability);
+    return true;
+}
+
+std::string encode_permission_change(const PermissionChange& change)
+{
+    std::string payload;
+    put_u8(payload, change.op == PermissionChange::Op::kRevoke ? 1u : 0u);
+    put_lp(payload, change.peer_id);
+    put_u8(payload, static_cast<std::uint8_t>(change.capability));
+    put_i64(payload, change.version);
+    put_lp(payload, change.actor_id);
+    put_i64(payload, change.at);
+    return make_frame(kKindPermChange, payload);
+}
+
+bool decode_permission_change(const std::string& frame, PermissionChange& out)
+{
+    if (!envelope_matches(frame, kKindPermChange)) {
+        return false;
+    }
+    const std::string payload = frame.substr(kEnvelopeSize + 1);
+    std::size_t pos = 0;
+    std::uint8_t op = 0;
+    std::uint8_t capability = 0;
+    PermissionChange change;
+    if (!get_u8(payload, pos, op) || op > 1u) {
+        return false;
+    }
+    change.op = op == 1u ? PermissionChange::Op::kRevoke
+                         : PermissionChange::Op::kGrant;
+    if (!get_lp(payload, pos, change.peer_id)
+            || !get_u8(payload, pos, capability)
+            || capability_in_range(capability) == false
+            || !get_i64(payload, pos, change.version)
+            || !get_lp(payload, pos, change.actor_id)
+            || !get_i64(payload, pos, change.at)) {
+        return false;
+    }
+    if (pos != payload.size()) {  // 严格：尾随垃圾拒收
+        return false;
+    }
+    change.capability = static_cast<DeviceCapability>(capability);
+    out = std::move(change);
+    return true;
+}
+
+std::string encode_permission_snapshot(
+    const DevicePermissionStore::Snapshot& state)
+{
+    std::string payload;
+    put_i64(payload, state.version);
+    put_u32(payload, static_cast<std::uint32_t>(state.grants.size()));
+    for (const DeviceGrant& grant : state.grants) {
+        payload.append(encode_grant(grant));
+    }
+    return make_frame(kKindPermSnapshot, payload);
+}
+
+bool decode_permission_snapshot(const std::string& frame,
+                                DevicePermissionStore::Snapshot& out)
+{
+    if (!envelope_matches(frame, kKindPermSnapshot)) {
+        return false;
+    }
+    const std::string payload = frame.substr(kEnvelopeSize + 1);
+    std::size_t pos = 0;
+    DevicePermissionStore::Snapshot state;
+    std::uint32_t count = 0;
+    if (!get_i64(payload, pos, state.version)
+            || !get_u32(payload, pos, count)) {
+        return false;
+    }
+    // 数量与剩余字节数自洽性预检（同组快照姿态）
+    if (count > (payload.size() - pos) / kMinGrantBytes) {
+        return false;
+    }
+    state.grants.reserve(count);
+    for (std::uint32_t i = 0; i < count; ++i) {
+        DeviceGrant grant;
+        if (!decode_grant(payload, pos, grant)) {
+            return false;
+        }
+        state.grants.push_back(std::move(grant));
+    }
+    if (pos != payload.size()) {
+        return false;
+    }
+    out = std::move(state);
+    return true;
+}
+
+std::string encode_permission_snapshot_request()
+{
+    return make_frame(kKindPermRequest, {});
+}
+
+bool decode_permission_snapshot_request(const std::string& frame)
+{
+    if (!envelope_matches(frame, kKindPermRequest)) {
+        return false;
+    }
+    return frame.size() == kEnvelopeSize + 1;  // 无载荷，多一字节即拒
+}
+
 GroupFrameKind group_frame_kind(const std::string& frame)
 {
     if (frame.size() < kEnvelopeSize + 1
@@ -263,6 +401,12 @@ GroupFrameKind group_frame_kind(const std::string& frame)
         return GroupFrameKind::kSnapshot;
     case kKindRequest:
         return GroupFrameKind::kSnapshotRequest;
+    case kKindPermChange:
+        return GroupFrameKind::kPermChange;
+    case kKindPermSnapshot:
+        return GroupFrameKind::kPermSnapshot;
+    case kKindPermRequest:
+        return GroupFrameKind::kPermSnapshotRequest;
     default:
         return GroupFrameKind::kNone;
     }
@@ -270,7 +414,7 @@ GroupFrameKind group_frame_kind(const std::string& frame)
 
 /* ---------------- GroupSyncMux ---------------- */
 
-GroupSyncMux::~GroupSyncMux()
+SyncChannelMux::~SyncChannelMux()
 {
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -285,8 +429,8 @@ GroupSyncMux::~GroupSyncMux()
     pumps_.clear();
 }
 
-void GroupSyncMux::bind(GroupChangeBroadcaster& broadcaster,
-                        GroupChangeApplier& applier)
+void SyncChannelMux::bind_group(GroupChangeBroadcaster& broadcaster,
+                                GroupChangeApplier& applier)
 {
     broadcaster_ = &broadcaster;
     applier_ = &applier;
@@ -308,7 +452,29 @@ void GroupSyncMux::bind(GroupChangeBroadcaster& broadcaster,
         });
 }
 
-bool GroupSyncMux::attach(const std::string& peer_id,
+void SyncChannelMux::bind_permissions(PermissionChangeBroadcaster& broadcaster,
+                                      PermissionChangeApplier& applier)
+{
+    perms_broadcaster_ = &broadcaster;
+    perms_applier_ = &applier;
+
+    broadcaster.set_change_sink(
+        [this](const std::string& peer_id, const PermissionChange& change) {
+            send_to_peer(peer_id, encode_permission_change(change));
+        });
+    broadcaster.set_snapshot_sink(
+        [this](const std::string& peer_id,
+               const DevicePermissionStore::Snapshot& snapshot) {
+            send_to_peer(peer_id, encode_permission_snapshot(snapshot));
+        });
+    // 补档请求无载荷（单表无键）：applier 缺口即向来源整表反查
+    applier.set_snapshot_requester(
+        [this](const std::string& from_peer) {
+            send_to_peer(from_peer, encode_permission_snapshot_request());
+        });
+}
+
+bool SyncChannelMux::attach(const std::string& peer_id,
                           DeviceChannelSession& channel)
 {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -328,7 +494,7 @@ bool GroupSyncMux::attach(const std::string& peer_id,
     return true;
 }
 
-void GroupSyncMux::detach(const std::string& peer_id)
+void SyncChannelMux::detach(const std::string& peer_id)
 {
     Pump* victim = nullptr;
     {
@@ -356,7 +522,7 @@ void GroupSyncMux::detach(const std::string& peer_id)
     }
 }
 
-std::vector<std::string> GroupSyncMux::attached_peers() const
+std::vector<std::string> SyncChannelMux::attached_peers() const
 {
     std::lock_guard<std::mutex> lock(mutex_);
     std::vector<std::string> out;
@@ -367,7 +533,7 @@ std::vector<std::string> GroupSyncMux::attached_peers() const
     return out;
 }
 
-void GroupSyncMux::pump_loop(Pump& pump)
+void SyncChannelMux::pump_loop(Pump& pump)
 {
     bool stopping = false;
     while (!stopping) {
@@ -390,40 +556,57 @@ void GroupSyncMux::pump_loop(Pump& pump)
     }
 }
 
-void GroupSyncMux::handle_frame(const Pump& pump, const std::string& frame)
+void SyncChannelMux::handle_frame(const Pump& pump, const std::string& frame)
 {
-    if (!broadcaster_ || !applier_) {
-        return;  // 未 bind 即有帧：装配错误，丢弃
-    }
     switch (group_frame_kind(frame)) {
     case GroupFrameKind::kChange: {
         GroupChange change;
-        if (decode_group_change(frame, change)) {
+        if (broadcaster_ && applier_ && decode_group_change(frame, change)) {
             applier_->receive(change, pump.peer_id);
         }
         break;
     }
     case GroupFrameKind::kSnapshot: {
         DeviceGroupState state;
-        if (decode_group_snapshot(frame, state)) {
+        if (applier_ && decode_group_snapshot(frame, state)) {
             applier_->receive_snapshot(state);
         }
         break;
     }
     case GroupFrameKind::kSnapshotRequest: {
         std::string group_id;
-        if (decode_snapshot_request(frame, group_id)) {
+        if (broadcaster_ && decode_snapshot_request(frame, group_id)) {
             broadcaster_->send_snapshot(pump.peer_id, group_id);
+        }
+        break;
+    }
+    case GroupFrameKind::kPermChange: {
+        PermissionChange change;
+        if (perms_applier_ && decode_permission_change(frame, change)) {
+            perms_applier_->receive(change, pump.peer_id);
+        }
+        break;
+    }
+    case GroupFrameKind::kPermSnapshot: {
+        DevicePermissionStore::Snapshot state;
+        if (perms_applier_ && decode_permission_snapshot(frame, state)) {
+            perms_applier_->receive_snapshot(state);
+        }
+        break;
+    }
+    case GroupFrameKind::kPermSnapshotRequest: {
+        if (perms_broadcaster_ && decode_permission_snapshot_request(frame)) {
+            perms_broadcaster_->send_snapshot(pump.peer_id);
         }
         break;
     }
     case GroupFrameKind::kNone:
     default:
-        break;  // 非组同步帧 / 解不开：丢弃不入账
+        break;  // 非同步帧 / 解不开：丢弃不入账
     }
 }
 
-void GroupSyncMux::send_to_peer(const std::string& peer_id,
+void SyncChannelMux::send_to_peer(const std::string& peer_id,
                                 const std::string& frame)
 {
     DeviceChannelSession* channel = nullptr;

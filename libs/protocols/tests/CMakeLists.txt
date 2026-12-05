@@ -145,7 +145,8 @@ target_sources(falcon_protocols_tests PRIVATE unit/permission_sync_test.cpp)
 if(TARGET LibDataChannel::LibDataChannel)
     target_sources(falcon_protocols_tests PRIVATE
         unit/device_channel_test.cpp
-        unit/group_channel_test.cpp)
+        unit/group_channel_test.cpp
+        unit/permission_channel_test.cpp)
     target_link_libraries(falcon_protocols_tests PRIVATE LibDataChannel::LibDataChannel)
 endif()
 # GCC 老工具链的 std::thread 要 -pthread；裸 pthread 名在 MSVC 是
