@@ -614,6 +614,14 @@ TEST_F(ThemeManagerTest, StatusStyleMapsStatusToSemanticTokens)
     EXPECT_EQ(semantic::status_color(TaskStatus::Downloading), light.accent);
     EXPECT_EQ(semantic::status_color(TaskStatus::Pending), light.text_secondary);
 
+    // Badge soft plates ride the same mapping (table delegate paints them
+    // since table items bypass QSS); idle maps to the neutral track.
+    EXPECT_EQ(semantic::status_soft_color(TaskStatus::Completed), light.success_soft);
+    EXPECT_EQ(semantic::status_soft_color(TaskStatus::Failed), light.danger_soft);
+    EXPECT_EQ(semantic::status_soft_color(TaskStatus::Cancelled), light.warn_soft);
+    EXPECT_EQ(semantic::status_soft_color(TaskStatus::Downloading), light.accent_soft);
+    EXPECT_EQ(semantic::status_soft_color(TaskStatus::Pending), light.track);
+
     // Out-of-range / invalid variants fall back instead of crashing.
     EXPECT_EQ(semantic::status_from_variant(QVariant()), TaskStatus::Pending);
     EXPECT_EQ(semantic::status_from_variant(QVariant(999)), TaskStatus::Pending);
@@ -643,6 +651,24 @@ TEST_F(ThemeManagerTest, StatusChipsStyledInBothModes)
                 QStringLiteral("QLabel#statusChip[chipStatus=\"%1\"]").arg(key)))
                 << "theme " << (theme == ThemeType::Light ? "light" : "dark")
                 << " missing chip selector " << key;
+        }
+    }
+}
+
+// Grid card status badges (2026-12-05, fourth round): the pill style with
+// its four semantic attribute selectors must ship in both rendered
+// stylesheets, alongside the resolved {{*_soft}} hex-argb plates.
+TEST_F(ThemeManagerTest, StatusBadgesStyledInBothModes)
+{
+    for (const ThemeType theme : {ThemeType::Light, ThemeType::Dark}) {
+        const QString qss = manager_->stylesheet(theme);
+        EXPECT_TRUE(qss.contains(QLatin1String("QLabel#cardStatusBadge")))
+                << "theme " << (theme == ThemeType::Light ? "light" : "dark");
+        for (const char* key : {"running", "done", "warn", "failed"}) {
+            EXPECT_TRUE(qss.contains(
+                QStringLiteral("QLabel#cardStatusBadge[taskStatus=\"%1\"]").arg(key)))
+                << "theme " << (theme == ThemeType::Light ? "light" : "dark")
+                << " missing badge selector " << key;
         }
     }
 }

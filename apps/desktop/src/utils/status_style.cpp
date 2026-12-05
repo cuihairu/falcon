@@ -62,6 +62,26 @@ QColor status_color(falcon::TaskStatus status)
     return t.text_secondary;
 }
 
+QColor status_soft_color(falcon::TaskStatus status)
+{
+    const ThemeTokens& t = current_tokens();
+    switch (status) {
+        case falcon::TaskStatus::Completed:
+            return t.success_soft;
+        case falcon::TaskStatus::Failed:
+            return t.danger_soft;
+        case falcon::TaskStatus::Paused:
+        case falcon::TaskStatus::Cancelled:
+            return t.warn_soft;
+        case falcon::TaskStatus::Downloading:
+            return t.accent_soft;
+        case falcon::TaskStatus::Pending:
+        case falcon::TaskStatus::Preparing:
+            break;
+    }
+    return t.track;
+}
+
 falcon::TaskStatus status_from_variant(const QVariant& value)
 {
     bool ok = false;
