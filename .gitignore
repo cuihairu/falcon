@@ -68,3 +68,6 @@ package-lock.json
 ui_shots*/
 ui_redesign/
 --help/
+
+# 内联构建 TMPDIR（会话构建约定 TMPDIR=$PWD/.tmp-build）
+.tmp-build/
