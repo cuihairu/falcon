@@ -277,6 +277,30 @@ PunchResult PunchSession::punch(const std::vector<PunchEndpoint>& peer_candidate
     return result;
 }
 
+std::optional<PunchEndpoint> map_local_port_for_punch(PortMapper& mapper,
+                                                      uint16_t local_port,
+                                                      PortMapping& lease)
+{
+    PortMappingRequest req;
+    req.internal_port = local_port;
+    // 期望外部端口 0 = 退化为本端口（aria2 姿态；头注释同款）。
+    // 显式置 0 防调用方残留值经 lease 透传。
+    req.external_port = 0;
+    req.protocol = PortMappingProtocol::kUdp;
+    req.description = "falcon punch";
+    lease = mapper.add(req);
+    if (!lease.valid()) {
+        return std::nullopt;
+    }
+    if (lease.external_ip().empty() || lease.external_port() == 0) {
+        // 网关没报告外部地址/端口：候选不完整（打洞无从寻址），
+        // 当场释放这条无用映射，不留悬挂租约
+        lease.release();
+        return std::nullopt;
+    }
+    return PunchEndpoint{lease.external_ip(), lease.external_port()};
+}
+
 /* ------------------------------------------------------------------ */
 /* 生产 UDP hooks                                                      */
 /* ------------------------------------------------------------------ */

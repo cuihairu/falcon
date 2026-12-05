@@ -31,6 +31,7 @@ using falcon::net::PunchOutcome;
 using falcon::net::PunchResult;
 using falcon::net::PunchSession;
 using falcon::net::ITransportHooks;
+using falcon::net::PortMappingRequest;
 
 TEST(PeerPunchTest, ProbePayloadRoundTrip)
 {
@@ -270,6 +271,194 @@ TEST(PeerPunchTest, ProductionUdpHooksLoopbackPunch)
     EXPECT_EQ(PunchOutcome::kDirect, result_a.outcome) << result_a.error;
     EXPECT_EQ(PunchOutcome::kDirect, result_b.outcome) << result_b.error;
     EXPECT_EQ(session_b.local_endpoint().port, result_a.remote.port);
+}
+
+/* ------------------------------------------------------------------ */
+/* DDC-002a: UPnP/NAT-PMP mapping as a third candidate source.          */
+/* A fake IGD backend installs/uninstalls the fabric route, so the      */
+/* mapped candidate is the ONLY path to Alice — punch proving the       */
+/* mapping was actually used for connectivity, lease teardown proving   */
+/* the exit-time cleanup.                                               */
+/* ------------------------------------------------------------------ */
+
+struct FakeIgdBackend : public falcon::net::IPortMappingBackend {
+    Fabric* fabric;
+    FabricEndpoint* owner;      // route target (Alice's punch socket)
+    std::string external_ip;    // empty = gateway does not report it
+    uint16_t external_port;
+    bool fail_add = false;
+    PortMappingRequest last_add;
+    PortMappingRequest last_remove;
+    uint16_t last_remove_external = 0;
+    int remove_count = 0;
+
+    FakeIgdBackend(Fabric* fabric_in, FabricEndpoint* owner_in,
+                   std::string ip_in, uint16_t port_in)
+        : fabric(fabric_in), owner(owner_in),
+          external_ip(std::move(ip_in)), external_port(port_in) {}
+
+    std::string name() const override { return "upnp"; }
+
+    bool add(const PortMappingRequest& req, uint16_t& out_external_port,
+             std::string& out_external_ip, std::string& /*error*/) override
+    {
+        if (fail_add) {
+            return false;
+        }
+        last_add = req;
+        out_external_port = external_port;
+        out_external_ip = external_ip;
+        // IGD installs the external->internal route; the punch socket is
+        // reachable from the internet ONLY while this route exists.
+        fabric->public_routes[external_ip + ":" + std::to_string(external_port)] = owner;
+        owner->mapped = {external_ip, external_port};
+        return true;
+    }
+
+    bool remove(const PortMappingRequest& req, uint16_t external_port_in,
+                std::string& /*error*/) override
+    {
+        last_remove = req;
+        last_remove_external = external_port_in;
+        remove_count += 1;
+        fabric->public_routes.erase(external_ip + ":" + std::to_string(external_port_in));
+        return true;
+    }
+};
+
+TEST(PeerPunchTest, MappedCandidateCarriesDirectPathAndCleansUpOnExit)
+{
+    Fabric fabric;
+    auto alice_hooks = std::make_unique<FabricEndpoint>(&fabric, "alice");
+    auto bob_hooks = std::make_unique<FabricEndpoint>(&fabric, "bob");
+    FabricEndpoint* alice_ptr = alice_hooks.get();
+    FabricEndpoint* bob_ptr = bob_hooks.get();
+    fabric.assign_public(bob_ptr); // Bob's side is open; Alice gets NO
+                                   // reflection route — only the mapping.
+
+    auto* igd = new FakeIgdBackend(&fabric, alice_ptr, "203.0.113.9", 55999);
+    std::vector<std::unique_ptr<falcon::net::IPortMappingBackend>> backends;
+    backends.emplace_back(igd);
+    falcon::net::PortMapper mapper(std::move(backends));
+
+    falcon::net::PortMapping lease;
+    const auto mapped =
+        falcon::net::map_local_port_for_punch(mapper, alice_ptr->local.port, lease);
+    ASSERT_TRUE(mapped.has_value());
+    ASSERT_TRUE(lease.valid());
+    EXPECT_EQ(std::string("203.0.113.9"), mapped->ip);
+    EXPECT_EQ(55999, mapped->port);
+    EXPECT_EQ(std::string("upnp"), lease.backend());
+    // aria2 posture: expected external port 0 (= local port), UDP, punch desc
+    EXPECT_EQ(alice_ptr->local.port, igd->last_add.internal_port);
+    EXPECT_EQ(0, igd->last_add.external_port);
+    EXPECT_EQ(falcon::net::PortMappingProtocol::kUdp, igd->last_add.protocol);
+    EXPECT_EQ(std::string("falcon punch"), igd->last_add.description);
+    // Route installed and bound to Alice's punch socket.
+    ASSERT_EQ(alice_ptr, fabric.public_routes.at("203.0.113.9:55999"));
+
+    PunchConfig config;
+    config.max_rounds = 6;
+    config.probes_per_candidate = 2;
+    config.round_interval_ms = 20;
+    config.total_timeout_ms = 3000;
+
+    std::vector<PunchEndpoint> alice_peer = {bob_ptr->mapped};
+    std::vector<PunchEndpoint> bob_peer = {*mapped};
+
+    PunchSession alice(config, std::move(alice_hooks), "pair-ddc2a");
+    PunchSession bob(config, std::move(bob_hooks), "pair-ddc2a");
+
+    PunchResult bob_result;
+    std::thread thread_b([&] { bob_result = bob.punch(bob_peer); });
+    const PunchResult alice_result = alice.punch(alice_peer);
+    thread_b.join();
+
+    // Alice was reachable ONLY via the mapped external endpoint — both
+    // sides converging on kDirect proves the mapping carried the path.
+    EXPECT_EQ(PunchOutcome::kDirect, alice_result.outcome) << alice_result.error;
+    EXPECT_EQ(PunchOutcome::kDirect, bob_result.outcome) << bob_result.error;
+    EXPECT_EQ(*mapped, bob_result.remote);
+
+    // Exit-time cleanup: releasing the lease removes the route.
+    lease.release();
+    EXPECT_EQ(1, igd->remove_count);
+    EXPECT_EQ(alice_ptr->local.port, igd->last_remove.internal_port);
+    EXPECT_EQ(55999, igd->last_remove_external);
+    EXPECT_FALSE(lease.valid());
+    // Route gone: a probe to the mapped endpoint is now dropped...
+    EXPECT_FALSE(bob_ptr->send_to(*mapped, make_probe_payload("pair-ddc2a", 0)));
+    // ...and release is idempotent (no second remove).
+    lease.release();
+    EXPECT_EQ(1, igd->remove_count);
+}
+
+TEST(PeerPunchTest, GatewayDownYieldsNoCandidateAndPunchStillWorks)
+{
+    Fabric fabric;
+    auto alice_hooks = std::make_unique<FabricEndpoint>(&fabric, "alice");
+    auto bob_hooks = std::make_unique<FabricEndpoint>(&fabric, "bob");
+    FabricEndpoint* alice_ptr = alice_hooks.get();
+    FabricEndpoint* bob_ptr = bob_hooks.get();
+    fabric.assign_public(alice_ptr);
+    fabric.assign_public(bob_ptr);
+
+    auto* igd = new FakeIgdBackend(&fabric, alice_ptr, "203.0.113.9", 55999);
+    igd->fail_add = true;
+    std::vector<std::unique_ptr<falcon::net::IPortMappingBackend>> backends;
+    backends.emplace_back(igd);
+    falcon::net::PortMapper mapper(std::move(backends));
+
+    falcon::net::PortMapping lease;
+    const auto mapped =
+        falcon::net::map_local_port_for_punch(mapper, alice_ptr->local.port, lease);
+    EXPECT_FALSE(mapped.has_value());
+    EXPECT_FALSE(lease.valid());
+
+    // Mapping absence must not break the ordinary punch path.
+    PunchConfig config;
+    config.max_rounds = 4;
+    config.probes_per_candidate = 2;
+    config.round_interval_ms = 20;
+    config.total_timeout_ms = 2000;
+
+    std::vector<PunchEndpoint> alice_peer = {bob_ptr->mapped};
+    std::vector<PunchEndpoint> bob_peer = {alice_ptr->mapped};
+
+    PunchSession alice(config, std::move(alice_hooks), "pair-ddc2a-b");
+    PunchSession bob(config, std::move(bob_hooks), "pair-ddc2a-b");
+
+    PunchResult bob_result;
+    std::thread thread_b([&] { bob_result = bob.punch(bob_peer); });
+    const PunchResult alice_result = alice.punch(alice_peer);
+    thread_b.join();
+
+    EXPECT_EQ(PunchOutcome::kDirect, alice_result.outcome) << alice_result.error;
+    EXPECT_EQ(PunchOutcome::kDirect, bob_result.outcome) << bob_result.error;
+    EXPECT_EQ(0, igd->remove_count); // nothing was ever mapped
+}
+
+TEST(PeerPunchTest, MappingWithoutExternalIpIsReleasedInPlace)
+{
+    Fabric fabric;
+    auto alice_hooks = std::make_unique<FabricEndpoint>(&fabric, "alice");
+    FabricEndpoint* alice_ptr = alice_hooks.get();
+
+    // Gateway accepts the mapping but does not report the external address:
+    // the candidate would be unusable, so the helper must not leave the
+    // useless mapping dangling behind an invalid handle.
+    auto* igd = new FakeIgdBackend(&fabric, alice_ptr, "", 55999);
+    std::vector<std::unique_ptr<falcon::net::IPortMappingBackend>> backends;
+    backends.emplace_back(igd);
+    falcon::net::PortMapper mapper(std::move(backends));
+
+    falcon::net::PortMapping lease;
+    const auto mapped =
+        falcon::net::map_local_port_for_punch(mapper, alice_ptr->local.port, lease);
+    EXPECT_FALSE(mapped.has_value());
+    EXPECT_FALSE(lease.valid());
+    EXPECT_EQ(1, igd->remove_count);
+    EXPECT_TRUE(fabric.public_routes.empty());
 }
 
 } // namespace

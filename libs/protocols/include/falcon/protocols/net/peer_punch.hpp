@@ -25,8 +25,11 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
+
+#include <falcon/protocols/net/port_mapper.hpp>
 
 namespace falcon::net {
 
@@ -150,5 +153,22 @@ std::vector<PunchEndpoint> normalize_candidates(const std::vector<PunchEndpoint>
 /// 生产 UDP hooks 工厂（绑定 ip:port；port=0 系统分配）。
 /// 返回 nullptr = 本平台 socket 初始化失败（调用方走中继）。
 std::unique_ptr<ITransportHooks> make_udp_hooks(const std::string& bind_ip, uint16_t bind_port);
+
+/**
+ * @brief 打洞前的端口映射步（todo DDC-002a）。
+ *
+ * 尝试把打洞 socket 的本地端口经网关（UPnP IGD / NAT-PMP）映射到
+ * 外侧，成功时返回可交换的公网候选——上层把它并入本端候选集再互换；
+ * 网关不可达 / 映射失败 / 网关未报告外部地址（候选不完整，拿着也是
+ * 空指针）返回 std::nullopt，此时无用映射已当场释放，不会留悬挂租约。
+ *
+ * lease 无论成败都带回：成功时析构或显式 release() 即删除映射
+ * （「退出后清理映射」的语义收口）；失败时为 invalid 句柄。
+ * 期望外部端口按 aria2 姿态传 0（=退化为本端口，IGD 普遍拒绝任意
+ * 端口分配）；协议固定 UDP（打洞面）。
+ */
+std::optional<PunchEndpoint> map_local_port_for_punch(PortMapper& mapper,
+                                                      uint16_t local_port,
+                                                      PortMapping& lease);
 
 } // namespace falcon::net
