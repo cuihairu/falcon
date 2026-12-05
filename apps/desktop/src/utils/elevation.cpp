@@ -27,25 +27,26 @@ struct ShadowSpec {
 };
 
 // Tier geometry from the prototype stylesheet box-shadow pool, tuned up
-// to a visible float after the real-screenshot review (2026-12-05 third
+// to a visible float after the real-screenshot reviews (2026-12-05 third
 // round: the literal --shadow "0 1px 3px" at alpha 0.07 reads as nothing
-// under Qt's blur distribution):
-//   Card    <- .q-swatch drag ghost "0 2px 12px" (every-card strength
-//              reduced to the --shadow two-layer composite alpha)
+// under Qt's blur distribution; fourth round pushed blur/dy further after
+// the enlarged tiers still read as flat in the six-shot capture):
+//   Card    <- .q-swatch drag ghost "0 2px 12px" scaled up ~1.5x (blur 18
+//              dy 3) so a single card floats off the page background
 //   Raised  <- .modal "0 24px 60px" condensed for in-window heroes
 //              (blur 60 dy 24 would clip at layout edges)
-//   Popover <- --shadow-pop "0 12px 40px" (unchanged, literal)
+//   Popover <- --shadow-pop "0 12px 40px" scaled up (blur 56 dy 16)
 ShadowSpec spec_for(Level level)
 {
     switch (level) {
         case Level::Card:
-            return {12, 2};
+            return {18, 3};
         case Level::Raised:
-            return {24, 8};
+            return {36, 10};
         case Level::Popover:
-            return {40, 12};
+            return {56, 16};
     }
-    return {12, 2};
+    return {18, 3};
 }
 
 QColor color_for(Level level, const ThemeTokens& tokens)

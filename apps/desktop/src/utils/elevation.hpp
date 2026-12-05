@@ -9,15 +9,15 @@
  * every theme change by ThemeManager::apply_stylesheet() calling
  * elevation::sync_all() -- callers never need to restyle anything.
  *
- * Tier geometry (matches UI-ELEVATION-001 spec):
- *   - Card:    blur 8,  dy 2 -- cards / banners / empty states
- *   - Raised:  blur 16, dy 4 -- floating interactive surfaces
- *   - Popover: blur 32, dy 8 -- popovers
+ * Tier geometry (UI-ELEVATION-001 fourth-round visibility retune):
+ *   - Card:    blur 18, dy 3  -- cards / banners / empty states
+ *   - Raised:  blur 36, dy 10 -- floating interactive surfaces
+ *   - Popover: blur 56, dy 16 -- popovers
  *
  * Note: only child widgets can carry the effect. Top-level frameless
- * windows (speed float, menus) render shadows inside their own opaque
- * rect -- attaching the effect there would clip the window content,
- * so no call site applies Popover yet.
+ * windows (speed float) render shadows inside their own opaque rect, so
+ * their Popover-tier card paints the shadow against the window's own
+ * background rather than the desktop.
  *
  * @author Falcon Team
  * @date 2026-12-05

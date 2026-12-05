@@ -491,18 +491,19 @@ TEST_F(ThemeManagerTest, ElevationRecolorsOnThemeSwitch)
     ASSERT_NE(effect, nullptr);
     EXPECT_EQ(carrier.property("falconElevationLevel").toInt(),
               static_cast<int>(elevation::Level::Card));
-    // Prototype .q-swatch drag ghost geometry "0 2px 12px" at the
-    // two-layer --shadow composite alpha (every-card tier).
-    EXPECT_EQ(effect->blurRadius(), 12);
-    EXPECT_EQ(effect->yOffset(), 2);
+    // Prototype .q-swatch drag ghost geometry "0 2px 12px" scaled ~1.5x
+    // at the two-layer --shadow composite alpha (fourth-round visibility
+    // retune: the literal tier read as flat in real screenshots).
+    EXPECT_EQ(effect->blurRadius(), 18);
+    EXPECT_EQ(effect->yOffset(), 3);
     EXPECT_EQ(effect->xOffset(), 0);
     EXPECT_EQ(effect->color(), light.shadow_card);
 
     elevation::sync_all(dark);
     EXPECT_EQ(effect->color(), dark.shadow_card);
     // Geometry is tier-fixed, recoloring must not drift it.
-    EXPECT_EQ(effect->blurRadius(), 12);
-    EXPECT_EQ(effect->yOffset(), 2);
+    EXPECT_EQ(effect->blurRadius(), 18);
+    EXPECT_EQ(effect->yOffset(), 3);
 
     // Remaining tiers carry their own geometry and token slot.
     QWidget raised_widget;
@@ -511,8 +512,8 @@ TEST_F(ThemeManagerTest, ElevationRecolorsOnThemeSwitch)
         qobject_cast<QGraphicsDropShadowEffect*>(raised_widget.graphicsEffect());
     ASSERT_NE(raised_effect, nullptr);
     // Prototype .modal "0 24px 60px" condensed for in-window heroes.
-    EXPECT_EQ(raised_effect->blurRadius(), 24);
-    EXPECT_EQ(raised_effect->yOffset(), 8);
+    EXPECT_EQ(raised_effect->blurRadius(), 36);
+    EXPECT_EQ(raised_effect->yOffset(), 10);
     EXPECT_EQ(raised_effect->color(), dark.shadow_raised);
 
     QWidget pop_widget;
@@ -520,9 +521,9 @@ TEST_F(ThemeManagerTest, ElevationRecolorsOnThemeSwitch)
     auto* pop_effect =
         qobject_cast<QGraphicsDropShadowEffect*>(pop_widget.graphicsEffect());
     ASSERT_NE(pop_effect, nullptr);
-    // Prototype --shadow-pop: "0 12px 40px".
-    EXPECT_EQ(pop_effect->blurRadius(), 40);
-    EXPECT_EQ(pop_effect->yOffset(), 12);
+    // Prototype --shadow-pop "0 12px 40px" scaled up.
+    EXPECT_EQ(pop_effect->blurRadius(), 56);
+    EXPECT_EQ(pop_effect->yOffset(), 16);
     EXPECT_EQ(pop_effect->color(), dark.shadow_pop);
 
     elevation::sync_all(light);
