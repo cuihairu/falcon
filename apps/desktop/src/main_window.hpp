@@ -250,6 +250,7 @@ private:
 
     // 边缘缩放光标当前是否由本类设置(true 才在离开边缘带时恢复箭头)
     bool resize_cursor_active_ = false;
+    QWidget* modal_scrim_ = nullptr;
 
     // 页面索引（须与 create_pages 中 addWidget 顺序一致）
     enum PageIndex {

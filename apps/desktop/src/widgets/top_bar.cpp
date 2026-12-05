@@ -42,18 +42,18 @@ void TopBar::setup_ui()
     setObjectName("topBar");
 
     auto* main_layout = new QHBoxLayout(this);
-    main_layout->setContentsMargins(20, 10, 12, 10);
+    main_layout->setContentsMargins(18, 10, 12, 10);
     main_layout->setSpacing(14);
 
     auto* brand_layout = new QHBoxLayout();
-    brand_layout->setSpacing(10);
+    brand_layout->setSpacing(8);
 
     // 品牌 logo：仓库 falcon 标（qrc 内联 SVG，鲑橙 #ffa07a，头朝左）
     brand_mark_ = new QLabel(this);
     brand_mark_->setObjectName("brandMark");
     brand_mark_->setAlignment(Qt::AlignCenter);
-    brand_mark_->setFixedSize(26, 26);
-    brand_mark_->setPixmap(QIcon(":/icons/falcon.svg").pixmap(24, 24));
+    brand_mark_->setFixedSize(22, 22);
+    brand_mark_->setPixmap(QIcon(":/icons/falcon.svg").pixmap(22, 22));
     brand_layout->addWidget(brand_mark_);
 
     brand_title_ = new QLabel(tr("Falcon"), this);
@@ -67,13 +67,22 @@ void TopBar::setup_ui()
     search_edit_->setPlaceholderText(tr("过滤下载任务"));
     search_edit_->setObjectName("searchEdit");
     search_edit_->setClearButtonEnabled(true);
+    search_edit_->addAction(icons::themed(Id::Search, ColorRole::TextSecondary),
+                            QLineEdit::LeadingPosition);
     search_edit_->setFixedHeight(34);
-    search_edit_->setMaximumWidth(420);
+    search_edit_->setMaximumWidth(380);
     connect(search_edit_, &QLineEdit::returnPressed, this, [this]() {
         emit searchRequested(search_edit_->text());
     });
     main_layout->addWidget(search_edit_, 5);
 
+    auto* new_task = new QPushButton(tr("新建"), this);
+    new_task->setObjectName("primaryButton");
+    new_task->setIcon(icons::themed(Id::Plus, ColorRole::AccentText));
+    new_task->setIconSize(QSize(14, 14));
+    new_task->setToolTip(tr("新建下载"));
+    connect(new_task, &QPushButton::clicked, this, &TopBar::newTaskClicked);
+    main_layout->addWidget(new_task);
     main_layout->addStretch(1);
 
     // 功能按钮(纯图标,Fluent 工具钮)

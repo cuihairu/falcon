@@ -21,10 +21,12 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QFocusEvent>
+#include <QHeaderView>
 #include <QItemSelectionModel>
 #include <QLabel>
 #include <QMenu>
 #include <QShortcut>
+#include <QScrollBar>
 #include <QTableWidget>
 #include <gtest/gtest.h>
 
@@ -107,6 +109,46 @@ protected:
 
     std::unique_ptr<DownloadPage> page_;
 };
+
+TEST_F(DownloadPageTest, GridReflowsOnResizeWithoutReplacingCards)
+{
+    page_->set_display_style(TaskDisplayStyle::Grid);
+    page_->resize(1020, 600);
+    page_->show();
+    page_->update_tasks(snapshots({1, 2, 3, 4}));
+    QApplication::processEvents();
+
+    const auto cards = page_->findChildren<QWidget*>(QStringLiteral("taskCard"));
+    ASSERT_EQ(cards.size(), 4);
+    EXPECT_EQ(cards[0]->y(), cards[3]->y());
+    EXPECT_GE(cards[0]->width(), 230);
+
+    page_->resize(750, 600);
+    QApplication::processEvents();
+    EXPECT_EQ(page_->findChildren<QWidget*>(QStringLiteral("taskCard")), cards);
+    EXPECT_EQ(cards[0]->y(), cards[1]->y());
+    EXPECT_LT(cards[0]->y(), cards[2]->y());
+}
+
+TEST_F(DownloadPageTest, TableKeepsTitleReadableAndReordersVisualColumnsOnly)
+{
+    page_->set_view_mode(DownloadViewMode::Downloading);
+    auto task = make_completed(1);
+    task.status = falcon::TaskStatus::Downloading;
+    page_->update_tasks({task});
+    page_->show();
+    QApplication::processEvents();
+
+    auto* table = page_->findChild<QTableWidget*>(QStringLiteral("taskTable"));
+    ASSERT_NE(table, nullptr);
+    EXPECT_GE(table->columnWidth(0), 160);
+    EXPECT_FALSE(table->horizontalScrollBar()->isVisible());
+    EXPECT_EQ(table->horizontalHeader()->logicalIndex(0), 0);
+    EXPECT_EQ(table->horizontalHeader()->logicalIndex(1), 2);
+    EXPECT_EQ(table->horizontalHeader()->logicalIndex(3), 1);
+    ASSERT_NE(table->item(0, 0), nullptr);
+    EXPECT_EQ(table->item(0, 0)->text(), QStringLiteral("file-1.bin"));
+}
 
 // 视图切换联动选择模式：已完成 = 多选（Ctrl+A 原生生效），下载中 = 单选
 TEST_F(DownloadPageTest, SelectionModeFollowsView)

@@ -193,8 +193,6 @@ signals:
 
 private slots:
     void on_new_task_clicked();
-    void on_refresh_clicked();
-    void on_style_toggle_clicked();  // 切换表格/网格视图
     void on_more_options_clicked();
     void on_pause_selected();
     void on_resume_selected();
@@ -232,10 +230,12 @@ private:
     void update_header_for_mode();
     void update_summary_cards();
     void update_column_visibility();
+    void fit_task_table();
     void update_empty_state();
     void show_context_menu(const QPoint& pos);
     void show_grid_context_menu(const QPoint& pos);  // 网格视图右键菜单
     void rerender();             // 从当前 task_records_ 全量刷新显示
+    void reflow_task_grid();
     void sync_task_grid();       // 同步网格内容
     void sync_task_row(const TaskRecord& record);   // 按视图过滤增/删行
     void update_row_texts(int row, const TaskRecord& record);
@@ -304,13 +304,10 @@ private:
     QLabel* hero_title_label_ = nullptr;
     QLabel* hero_description_label_ = nullptr;
     QPushButton* new_task_button_;
-    QPushButton* refresh_button_;
-    QPushButton* style_toggle_button_;  // 切换表格/网格视图
+    QPushButton* grid_view_button_ = nullptr;
+    QPushButton* table_view_button_ = nullptr;
     QPushButton* more_button_;
     // 页头分段切换器(下载中|已完成),与侧栏 tab 双向同步
-    QWidget* view_segmented_ = nullptr;
-    QPushButton* view_segment_downloading_ = nullptr;
-    QPushButton* view_segment_completed_ = nullptr;
     // 两张汇总卡随视图切换 caption+value(下载中:活跃任务/当前速度; 已完成:已完成/总大小)
     QLabel* summary_value_first_ = nullptr;
     QLabel* summary_caption_first_ = nullptr;
@@ -326,6 +323,8 @@ private:
     // 有无任务页面占用体积一致——空态直挂布局时自然高度 vs 表格
     // stretch=1 会随任务出现/清空跳动
     QStackedWidget* content_stack_ = nullptr;
+    QWidget* table_page_ = nullptr;
+    bool compact_task_table_ = false;
     QWidget* empty_page_ = nullptr;  // 空态页（卡片垂直居中）
 
     // 任务表格（支持行拖拽排序）
@@ -374,6 +373,7 @@ private:
     QWidget* grid_container_;      // 网格视图容器
     QScrollArea* grid_scroll_area_;  // 网格滚动区域
     QWidget* grid_widget_;         // 网格内容 widget
+    int grid_columns_ = 0;
     QGridLayout* grid_layout_;     // 网格布局
 };
 

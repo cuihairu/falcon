@@ -23,6 +23,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QFrame>
 #include <QFileInfo>
 #include <QUrl>
@@ -40,12 +41,11 @@
 namespace falcon::desktop {
 
 namespace {
-constexpr int kRowHeight = 56;
-constexpr int kSummaryCardWidth = 168;
+constexpr int kRowHeight = 46;
+constexpr int kSummaryCardWidth = 140;
 // 紧凑横条标准（用户 bug 反馈）：hero 与统计卡固定高度，纵向空白不随窗口拉伸
-constexpr int kHeroHeight = 78;
-// UI-ELEVATION-001：数值升 28px display 档，卡高随之 +12 容纳新行高
-constexpr int kSummaryCardHeight = 84;
+constexpr int kHeroHeight = 80;
+constexpr int kSummaryCardHeight = 78;
 // 空态卡最小展示高度（用户 bug 反馈：自然高度 ~90px 塌缩挤压，给足 ≥200px）
 constexpr int kEmptyStateMinHeight = 232;
 
@@ -87,8 +87,6 @@ DownloadPage::DownloadPage(QWidget* parent)
     , view_mode_(DownloadViewMode::Downloading)
     , header_layout_(nullptr)
     , new_task_button_(nullptr)
-    , refresh_button_(nullptr)
-    , style_toggle_button_(nullptr)
     , more_button_(nullptr)
     , task_table_(nullptr)
     // 默认卡片视图（B15：首次/无记录进卡片；手动切换经 QSettings 记忆）
@@ -106,13 +104,12 @@ DownloadPage::~DownloadPage() = default;
 void DownloadPage::setup_ui()
 {
     auto* main_layout = new QVBoxLayout(this);
-    main_layout->setContentsMargins(18, 18, 18, 18);
+    main_layout->setContentsMargins(24, 22, 24, 24);
     main_layout->setSpacing(14);
 
     create_hero_section();
 
     create_summary_cards();
-    main_layout->addSpacing(4);
 
     create_header_bar();
     main_layout->addLayout(header_layout_);
@@ -136,7 +133,13 @@ void DownloadPage::setup_ui()
     empty_layout->addWidget(empty_state_widget_);
     empty_layout->addStretch(1);
     content_stack_->addWidget(empty_page_);
-    content_stack_->addWidget(task_table_);
+    table_page_ = new QWidget(content_stack_);
+    auto* table_layout = new QVBoxLayout(table_page_);
+    table_layout->setContentsMargins(0, 0, 0, 0);
+    table_layout->setSpacing(0);
+    table_layout->addWidget(task_table_, 1);
+    table_layout->addStretch(0);
+    content_stack_->addWidget(table_page_);
     content_stack_->addWidget(grid_container_);
     main_layout->addWidget(content_stack_, 1);
 
@@ -149,14 +152,14 @@ void DownloadPage::create_hero_section()
     hero_container->setObjectName("downloadHero");
     // 紧凑横条：固定高度，禁止被布局纵向拉伸（用户 bug 反馈）
     hero_container->setFixedHeight(kHeroHeight);
-    elevation::apply(hero_container, elevation::Level::Raised);
+    elevation::apply(hero_container, elevation::Level::Card);
 
     auto* hero_layout = new QHBoxLayout(hero_container);
-    hero_layout->setContentsMargins(20, 12, 20, 12);
-    hero_layout->setSpacing(16);
+    hero_layout->setContentsMargins(18, 16, 18, 16);
+    hero_layout->setSpacing(14);
 
     auto* text_layout = new QVBoxLayout();
-    text_layout->setSpacing(4);
+    text_layout->setSpacing(2);
 
     hero_title_label_ = new QLabel(tr("下载中"), hero_container);
     hero_title_label_->setObjectName("heroTitle");
@@ -170,7 +173,8 @@ void DownloadPage::create_hero_section()
 
     new_task_button_ = new QPushButton(tr("新建下载"), hero_container);
     new_task_button_->setObjectName("primaryButton");
-    new_task_button_->setMinimumHeight(40);
+    new_task_button_->setIcon(icons::themed(icons::Id::Plus, icons::ColorRole::AccentText));
+    new_task_button_->setIconSize(QSize(15, 15));
     connect(new_task_button_, &QPushButton::clicked, this, &DownloadPage::on_new_task_clicked);
     hero_layout->addWidget(new_task_button_);
 
@@ -190,13 +194,13 @@ void DownloadPage::create_summary_cards()
                                                QLabel** caption_label) {
         auto* card = new QWidget(this);
         card->setObjectName("summaryCard");
-        card->setFixedWidth(kSummaryCardWidth);
+        card->setMinimumWidth(kSummaryCardWidth);
         // 紧凑数值卡：固定高度，禁止被布局纵向拉伸（用户 bug 反馈）
         card->setFixedHeight(kSummaryCardHeight);
         elevation::apply(card, elevation::Level::Card);
 
         auto* card_layout = new QVBoxLayout(card);
-        card_layout->setContentsMargins(16, 10, 16, 10);
+        card_layout->setContentsMargins(16, 12, 16, 12);
         card_layout->setSpacing(2);
 
         auto* value = new QLabel("0", card);
@@ -277,56 +281,37 @@ void DownloadPage::create_empty_state()
 void DownloadPage::create_header_bar()
 {
     header_layout_ = new QHBoxLayout();
-    header_layout_->setSpacing(10);
-    header_layout_->setContentsMargins(2, 0, 2, 0);
+    header_layout_->setSpacing(8);
+    header_layout_->setContentsMargins(0, 0, 0, 0);
     header_layout_->setObjectName("downloadToolbar");
 
-    // 分段切换器(下载中|已完成):与侧栏 tab 双向同步的唯一页内入口
-    view_segmented_ = new QWidget(this);
-    view_segmented_->setObjectName("viewSegmented");
-    auto* seg_layout = new QHBoxLayout(view_segmented_);
-    seg_layout->setContentsMargins(3, 3, 3, 3);
-    seg_layout->setSpacing(2);
-
-    auto* seg_group = new QButtonGroup(view_segmented_);
-    seg_group->setExclusive(true);
-
-    view_segment_downloading_ = new QPushButton(tr("下载中"), view_segmented_);
-    view_segment_downloading_->setObjectName("viewSegmentButton");
-    view_segment_downloading_->setCheckable(true);
-    view_segment_downloading_->setChecked(true);
-    seg_group->addButton(view_segment_downloading_);
-    connect(view_segment_downloading_, &QPushButton::clicked, this, [this]() {
-        set_view_mode(DownloadViewMode::Downloading);
-    });
-    seg_layout->addWidget(view_segment_downloading_);
-
-    view_segment_completed_ = new QPushButton(tr("已完成"), view_segmented_);
-    view_segment_completed_->setObjectName("viewSegmentButton");
-    view_segment_completed_->setCheckable(true);
-    seg_group->addButton(view_segment_completed_);
-    connect(view_segment_completed_, &QPushButton::clicked, this, [this]() {
-        set_view_mode(DownloadViewMode::Completed);
-    });
-    seg_layout->addWidget(view_segment_completed_);
-
-    header_layout_->addWidget(view_segmented_);
     header_layout_->addStretch();
 
-    refresh_button_ = new QPushButton(tr("刷新"), this);
-    refresh_button_->setObjectName("toolButton");
-    connect(refresh_button_, &QPushButton::clicked, this, &DownloadPage::on_refresh_clicked);
-    header_layout_->addWidget(refresh_button_);
+    auto* segmented = new QWidget(this);
+    segmented->setObjectName("viewSegmented");
+    auto* seg_layout = new QHBoxLayout(segmented);
+    seg_layout->setContentsMargins(3, 3, 3, 3);
+    seg_layout->setSpacing(0);
+    auto* group = new QButtonGroup(segmented);
 
-    // 按钮文字 = 点击后切换到的目标视图（默认卡片视图 → 提示「列表视图」）
-    style_toggle_button_ = new QPushButton(
-        display_style_ == TaskDisplayStyle::Table ? tr("卡片视图") : tr("列表视图"), this);
-    style_toggle_button_->setObjectName("toolButton");
-    connect(style_toggle_button_, &QPushButton::clicked, this, &DownloadPage::on_style_toggle_clicked);
-    header_layout_->addWidget(style_toggle_button_);
+    grid_view_button_ = new QPushButton(tr("卡片视图"), segmented);
+    table_view_button_ = new QPushButton(tr("列表视图"), segmented);
+    for (auto* button : {grid_view_button_, table_view_button_}) {
+        button->setObjectName("viewSegmentButton");
+        button->setCheckable(true);
+        group->addButton(button);
+        seg_layout->addWidget(button);
+    }
+    grid_view_button_->setChecked(display_style_ == TaskDisplayStyle::Grid);
+    table_view_button_->setChecked(display_style_ == TaskDisplayStyle::Table);
+    connect(grid_view_button_, &QPushButton::clicked, this,
+            [this]() { set_display_style(TaskDisplayStyle::Grid); });
+    connect(table_view_button_, &QPushButton::clicked, this,
+            [this]() { set_display_style(TaskDisplayStyle::Table); });
+    header_layout_->addWidget(segmented);
 
     more_button_ = new QPushButton(tr("批量操作"), this);
-    more_button_->setObjectName("toolButton");
+    more_button_->setObjectName("downloadBatchButton");
     connect(more_button_, &QPushButton::clicked, this, &DownloadPage::on_more_options_clicked);
     header_layout_->addWidget(more_button_);
 }
@@ -351,7 +336,9 @@ void DownloadPage::create_task_table()
     task_table_->setSelectionMode(QAbstractItemView::SingleSelection);
     task_table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     task_table_->setShowGrid(false);
-    task_table_->setAlternatingRowColors(true);
+    task_table_->setAlternatingRowColors(false);
+    task_table_->setWordWrap(false);
+    task_table_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     task_table_->verticalHeader()->setVisible(false);
     task_table_->horizontalHeader()->setStretchLastSection(false);
     task_table_->horizontalHeader()->setHighlightSections(false);
@@ -380,16 +367,23 @@ void DownloadPage::create_task_table()
     connect(task_table_, &TaskTableWidget::dragSessionChanged,
             this, &DownloadPage::on_drag_session);
 
-    // 列宽:文件名列弹性伸缩跟随窗口,其余列固定内容宽
-    task_table_->horizontalHeader()->setSectionResizeMode(kColFilename, QHeaderView::Stretch);
-    task_table_->setColumnWidth(kColProgress, 200);  // 进度(条 + 百分比)
-    task_table_->setColumnWidth(kColSize, 100);      // 大小
-    task_table_->setColumnWidth(kColSpeed, 150);     // 速度/剩余(已完成视图切「完成时间」)
-    task_table_->setColumnWidth(kColStatus, 88);     // 状态
-    task_table_->setColumnWidth(kColSeed, 200);      // 做种(状态 · ratio · 时长;单行不折)
-    task_table_->setColumnWidth(kColAction, 80);     // 操作
-    task_table_->setColumnWidth(kColExtra, 180);     // 来源/保存位置
-    task_table_->setColumnWidth(kColNodes, 120);     // 节点(种子 · 连接;空值窄列)
+    // 调整视觉顺序，保留拖拽和任务更新使用的逻辑列索引。
+    auto* header = task_table_->horizontalHeader();
+    const int column_order[] = {kColFilename, kColSize, kColSpeed, kColProgress,
+                                kColStatus, kColSeed, kColExtra, kColNodes, kColAction};
+    for (int visual = 0; visual < task_table_->columnCount(); ++visual) {
+        header->moveSection(header->visualIndex(column_order[visual]), visual);
+    }
+    header->setMinimumSectionSize(48);
+    header->setSectionResizeMode(kColFilename, QHeaderView::Fixed);
+    task_table_->viewport()->installEventFilter(this);
+    task_table_->setColumnWidth(kColProgress, 128);
+    task_table_->setColumnWidth(kColSize, 88);
+    task_table_->setColumnWidth(kColStatus, 76);
+    task_table_->setColumnWidth(kColSeed, 150);
+    task_table_->setColumnWidth(kColAction, 76);
+    task_table_->setColumnWidth(kColExtra, 128);
+    task_table_->setColumnWidth(kColNodes, 92);
 
     task_table_->setObjectName("taskTable");
 
@@ -405,19 +399,12 @@ void DownloadPage::set_view_mode(DownloadViewMode mode)
     // 列显隐随视图切换（重插行之前生效，避免错误列闪现）
     update_column_visibility();
 
-    // 同步页头分段切换器选中态(setChecked 不触发 clicked,无递归)
-    if (view_segment_downloading_ && view_segment_completed_) {
-        view_segment_downloading_->setChecked(mode == DownloadViewMode::Downloading);
-        view_segment_completed_->setChecked(mode == DownloadViewMode::Completed);
-    }
-
     // 清空并按新过滤条件重新加载任务
     task_table_->setRowCount(0);
     row_by_task_id_.clear();
     rerender();
 
-    // B20 双向联动（页签 → 侧栏方向）：视图模式实际变化才发信号，
-    // 侧栏高亮由 MainWindow 接线跟随
+    // 视图模式实际变化时同步侧栏高亮。
     if (changed) {
         emit view_mode_changed(mode);
     }
@@ -552,7 +539,6 @@ void DownloadPage::rerender()
 
     update_summary_cards();
     update_column_visibility();
-    update_empty_state();
 
     // 设备间传输行挂在任务表尾部（todo UI-D2D-001；任务行就位后再插，
     // 行号表互不干扰）
@@ -562,6 +548,7 @@ void DownloadPage::rerender()
     if (display_style_ == TaskDisplayStyle::Grid) {
         sync_task_grid();
     }
+    update_empty_state();
 }
 
 void DownloadPage::update_device_transfers(
@@ -648,13 +635,14 @@ void DownloadPage::append_device_transfer_rows()
                             : (row.status == QStringLiteral("done") ? 100 : 0);
         auto* progress_widget = new QWidget(this);
         auto* progress_layout = new QHBoxLayout(progress_widget);
-        progress_layout->setContentsMargins(0, 0, 8, 0);
+        progress_layout->setContentsMargins(12, 0, 10, 0);
         progress_layout->setSpacing(8);
         auto* progress_bar = new QProgressBar(progress_widget);
         progress_bar->setRange(0, 100);
         progress_bar->setValue(pct);
         progress_bar->setTextVisible(false);
         progress_bar->setObjectName("taskProgressBar");
+        progress_bar->setFixedHeight(5);
         progress_layout->addWidget(progress_bar, 1);
         auto* pct_label = new QLabel(QString::number(pct) + QLatin1Char('%'),
                                      progress_widget);
@@ -691,7 +679,6 @@ void DownloadPage::append_device_transfer_rows()
 
         transfer_id_by_row_.insert(r, row.id);
     }
-    update_empty_state();
 }
 
 bool DownloadPage::should_show(const falcon::daemon::rpc::TaskSnapshot& snapshot) const
@@ -719,7 +706,6 @@ void DownloadPage::sync_task_row(const TaskRecord& record)
 
     if (!should_show(record.snapshot)) {
         remove_task_row(key);
-        update_empty_state();
         return;
     }
 
@@ -756,13 +742,16 @@ void DownloadPage::sync_task_row(const TaskRecord& record)
     // 文件名
     auto* name_item = new QTableWidgetItem(record.filename);
     name_item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    auto name_font = name_item->font();
+    name_font.setWeight(QFont::DemiBold);
+    name_item->setFont(name_font);
     name_item->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(key));
     task_table_->setItem(row, 0, name_item);
 
     // 进度 = 进度条 + 右侧百分比标签(条内不放文字——6px 条高压不下 11px 文字)
     auto* progress_widget = new QWidget(this);
     auto* progress_layout = new QHBoxLayout(progress_widget);
-    progress_layout->setContentsMargins(0, 0, 8, 0);
+    progress_layout->setContentsMargins(12, 0, 10, 0);
     progress_layout->setSpacing(8);
 
     auto* progress_bar = new QProgressBar(progress_widget);
@@ -770,6 +759,7 @@ void DownloadPage::sync_task_row(const TaskRecord& record)
     progress_bar->setValue(0);
     progress_bar->setTextVisible(false);
     progress_bar->setObjectName("taskProgressBar");
+    progress_bar->setFixedHeight(5);
     progress_layout->addWidget(progress_bar, 1);
 
     auto* pct_label = new QLabel("0%", progress_widget);
@@ -851,8 +841,6 @@ void DownloadPage::sync_task_row(const TaskRecord& record)
     actions_layout->addWidget(delete_btn);
 
     task_table_->setCellWidget(row, 6, actions_widget);
-    update_row_texts(row, record);
-    update_empty_state();
 }
 
 void DownloadPage::update_row_texts(int row, const TaskRecord& record)
@@ -862,13 +850,16 @@ void DownloadPage::update_row_texts(int row, const TaskRecord& record)
 
     if (auto* name_item = task_table_->item(row, 0)) {
         name_item->setText(record.filename);
+        name_item->setToolTip(record.filename);
     }
     if (auto* size_item = task_table_->item(row, 2)) {
         size_item->setText(record.size_text);
     }
-    if (auto* speed_item = task_table_->item(row, 3)) {
-        speed_item->setText(speed_display_text(snap));
-        speed_item->setToolTip(speed_display_tooltip(snap));
+    if (auto* speed_item = task_table_->item(row, kColSpeed)) {
+        const bool active = snap.status == falcon::TaskStatus::Downloading ||
+                            snap.status == falcon::TaskStatus::Preparing;
+        speed_item->setText(active ? format_speed(snap.speed) : speed_display_text(snap));
+        speed_item->setToolTip(active ? speed_display_text(snap) : speed_display_tooltip(snap));
     }
     if (auto* status_item = task_table_->item(row, 4)) {
         status_item->setText(record.status_text);
@@ -894,6 +885,12 @@ void DownloadPage::update_row_texts(int row, const TaskRecord& record)
     if (auto* widget = task_table_->cellWidget(row, 1)) {
         if (auto* bar = widget->findChild<QProgressBar*>()) {
             bar->setValue(std::max(0, std::min(100, pct)));
+            const bool failed = snap.status == falcon::TaskStatus::Failed;
+            if (bar->property("failed").toBool() != failed) {
+                bar->setProperty("failed", failed);
+                bar->style()->unpolish(bar);
+                bar->style()->polish(bar);
+            }
         }
         if (auto* pct_label = widget->findChild<QLabel*>()) {
             pct_label->setText(QString::number(pct) + QLatin1Char('%'));
@@ -1115,6 +1112,14 @@ void DownloadPage::select_all_completed_tasks()
 
 bool DownloadPage::eventFilter(QObject* watched, QEvent* event)
 {
+    if (event->type() == QEvent::Resize) {
+        if (grid_scroll_area_ && watched == grid_scroll_area_->viewport()) {
+            reflow_task_grid();
+        } else if (task_table_ && watched == task_table_->viewport()) {
+            fit_task_table();
+        }
+    }
+
     // UI-DL-012: 卡片聚焦跟踪——快捷键的「当前卡片」= 最后聚焦的卡
     // （ClickFocus 聚焦，QSS #taskCard:focus 出环）；不吞事件
     if (event->type() == QEvent::FocusIn) {
@@ -1351,12 +1356,40 @@ void DownloadPage::update_column_visibility()
     // 速度列两视图都显示，但语义不同：下载中=速度·剩余时间，已完成=完成时刻
     // （todo UI-DL-002/003；旧记录无完成时刻=空单元格）。表头与列宽随视图切换。
     task_table_->setHorizontalHeaderItem(
-        kColSpeed, new QTableWidgetItem(completed ? tr("完成时间") : tr("速度/剩余")));
-    task_table_->setColumnWidth(kColSpeed, completed ? 110 : 150);
+        kColSpeed, new QTableWidgetItem(completed ? tr("完成时间") : tr("速度")));
+    task_table_->setColumnWidth(kColSpeed,
+        completed ? (compact_task_table_ ? 90 : 104) : (compact_task_table_ ? 92 : 112));
     // 追加列两视图都显示，但语义不同：下载中=来源，已完成=保存位置。
     // 表头切换；内容由 rerender 重插行时按视图生成（set_view_mode 已清行重渲染）。
     task_table_->setHorizontalHeaderItem(
         kColExtra, new QTableWidgetItem(completed ? tr("保存位置") : tr("来源")));
+}
+
+void DownloadPage::fit_task_table()
+{
+    const int width = task_table_->viewport()->width();
+    auto* header = task_table_->horizontalHeader();
+    const bool compact = width < 820;
+    if (compact != compact_task_table_) {
+        compact_task_table_ = compact;
+        const bool completed = view_mode_ == DownloadViewMode::Completed;
+        task_table_->setColumnWidth(kColProgress, compact ? 106 : 128);
+        task_table_->setColumnWidth(kColSize, compact ? 72 : 88);
+        task_table_->setColumnWidth(kColSpeed,
+            completed ? (compact ? 90 : 104) : (compact ? 92 : 112));
+        task_table_->setColumnWidth(kColStatus, compact ? 64 : 76);
+        task_table_->setColumnWidth(kColSeed, compact ? 114 : 150);
+        task_table_->setColumnWidth(kColAction, compact ? 68 : 76);
+        task_table_->setColumnWidth(kColExtra, compact ? 108 : 128);
+        task_table_->setColumnWidth(kColNodes, compact ? 76 : 92);
+    }
+    const int other_width = header->length() - header->sectionSize(kColFilename);
+    constexpr int min_title_width = 160;
+    task_table_->setColumnWidth(kColFilename, std::max(min_title_width, width - other_width));
+    const int scrollbar_height = header->length() > width
+        ? task_table_->horizontalScrollBar()->sizeHint().height() : 0;
+    task_table_->setMaximumHeight(header->sizeHint().height() +
+        task_table_->verticalHeader()->length() + 2 * task_table_->frameWidth() + scrollbar_height);
 }
 
 void DownloadPage::update_empty_state()
@@ -1381,13 +1414,23 @@ void DownloadPage::update_empty_state()
     if (!content_stack_) {
         return;
     }
-    const bool has_rows = task_table_ && task_table_->rowCount() > 0;
+    const bool has_rows = task_table_->rowCount() > 0;
+    bool has_nodes = false;
+    for (int row = 0; row < task_table_->rowCount(); ++row) {
+        const auto* nodes = task_table_->item(row, kColNodes);
+        if (nodes && !nodes->text().isEmpty()) {
+            has_nodes = true;
+            break;
+        }
+    }
+    task_table_->setColumnHidden(kColNodes, !has_nodes);
+    fit_task_table();
     if (!has_rows) {
         content_stack_->setCurrentWidget(empty_page_);
     } else if (display_style_ == TaskDisplayStyle::Grid) {
         content_stack_->setCurrentWidget(grid_container_);
     } else {
-        content_stack_->setCurrentWidget(task_table_);
+        content_stack_->setCurrentWidget(table_page_);
     }
 }
 

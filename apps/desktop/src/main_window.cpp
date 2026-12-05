@@ -34,6 +34,7 @@
 
 #include <QHBoxLayout>
 #include <QWidget>
+#include <QDialog>
 #include <QApplication>
 #include <QEvent>
 #include <QMouseEvent>
@@ -250,6 +251,7 @@ void MainWindow::setup_ui()
 void MainWindow::create_top_bar()
 {
     top_bar_ = new TopBar(this);
+    connect(top_bar_, &TopBar::newTaskClicked, this, &MainWindow::on_new_task_requested);
 
     connect(top_bar_, &TopBar::minimizeClicked, this, &MainWindow::on_minimize_requested);
     connect(top_bar_, &TopBar::maximizeClicked, this, &MainWindow::on_maximize_requested);

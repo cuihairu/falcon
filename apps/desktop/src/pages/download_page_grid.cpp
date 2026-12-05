@@ -44,7 +44,7 @@ namespace falcon::desktop {
 
 namespace {
 constexpr int kRowHeight = 56;
-constexpr int kSummaryCardWidth = 168;
+constexpr int kTaskCardMinWidth = 230;
 // 紧凑横条标准（用户 bug 反馈）：hero 与统计卡固定高度，纵向空白不随窗口拉伸
 constexpr int kHeroHeight = 78;
 constexpr int kSummaryCardHeight = 72;
@@ -101,9 +101,10 @@ void DownloadPage::create_task_grid()
     grid_layout_ = new QGridLayout(grid_widget_);
     grid_layout_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     grid_layout_->setSpacing(12);
-    grid_layout_->setContentsMargins(8, 8, 8, 8);
+    grid_layout_->setContentsMargins(0, 0, 0, 4);
 
     grid_scroll_area_->setWidget(grid_widget_);
+    grid_scroll_area_->viewport()->installEventFilter(this);
     container_layout->addWidget(grid_scroll_area_);
 
     // 启用右键菜单
@@ -121,14 +122,9 @@ void DownloadPage::set_display_style(TaskDisplayStyle style)
     display_style_ = style;
 
     rerender();
-    update_empty_state();
 
-    // 按钮文字恒为「点击后切换到的目标视图」——外部（设置页）切换同样要跟上
-    if (style_toggle_button_) {
-        style_toggle_button_->setText(display_style_ == TaskDisplayStyle::Table
-                                          ? tr("卡片视图")
-                                          : tr("列表视图"));
-    }
+    grid_view_button_->setChecked(display_style_ == TaskDisplayStyle::Grid);
+    table_view_button_->setChecked(display_style_ == TaskDisplayStyle::Table);
 
     // 手动切换记忆：MainWindow 落 QSettings 并同步设置页（首次/无记录默认卡片）
     emit display_style_changed(display_style_ == TaskDisplayStyle::Grid);
@@ -151,11 +147,6 @@ void DownloadPage::toggle_display_style()
     set_display_style(display_style_ == TaskDisplayStyle::Table
                           ? TaskDisplayStyle::Grid
                           : TaskDisplayStyle::Table);
-}
-
-void DownloadPage::on_style_toggle_clicked()
-{
-    toggle_display_style();
 }
 
 void DownloadPage::show_grid_context_menu(const QPoint& pos)
@@ -393,16 +384,14 @@ void DownloadPage::sync_task_grid()
     // 清空现有网格内容
     while (grid_layout_->count() > 0) {
         auto* item = grid_layout_->takeAt(0);
-        if (item->widget()) {
-            item->widget()->deleteLater();
+        if (auto* card = item->widget()) {
+            card->hide();
+            card->deleteLater();
         }
         delete item;
     }
 
-    // 根据视图模式过滤任务
-    int column = 0;
-    int row = 0;
-    constexpr int kColumns = 3;  // 每行显示3个卡片
+    grid_columns_ = 0;
 
     // QHash 迭代无序——按手动排序（order 位置, id）保证卡片顺序稳定，
     // 与表格视图共用同一 task_order_（空序退化为 id 升序）
@@ -419,18 +408,37 @@ void DownloadPage::sync_task_grid()
             continue;
         }
 
-        // 创建任务卡片
         auto* card = create_task_card(record);
-        if (card) {
-            card->setProperty("taskId", QVariant::fromValue<qulonglong>(id));
-            grid_layout_->addWidget(card, row, column);
+        card->setProperty("taskId", QVariant::fromValue<qulonglong>(id));
+        grid_layout_->addWidget(card, grid_layout_->count(), 0);
+    }
+    reflow_task_grid();
+}
 
-            ++column;
-            if (column >= kColumns) {
-                column = 0;
-                ++row;
-            }
+void DownloadPage::reflow_task_grid()
+{
+    const int width = grid_scroll_area_->viewport()->width();
+    const int gap = grid_layout_->horizontalSpacing();
+    const int columns = std::max(1, (width + gap) / (kTaskCardMinWidth + gap));
+
+    if (columns != grid_columns_) {
+        QList<QWidget*> cards;
+        cards.reserve(grid_layout_->count());
+        while (auto* item = grid_layout_->takeAt(0)) {
+            cards.append(item->widget());
+            delete item;
         }
+        grid_columns_ = columns;
+        for (int i = 0; i < cards.size(); ++i) {
+            grid_layout_->addWidget(cards.at(i), i / columns, i % columns);
+        }
+    }
+
+    const int available = width - (columns - 1) * gap;
+    for (int i = 0; i < grid_layout_->count(); ++i) {
+        auto* card = grid_layout_->itemAt(i)->widget();
+        const int extra = (i % columns) < (available % columns) ? 1 : 0;
+        card->setFixedWidth(std::max(1, available / columns + extra));
     }
 }
 
@@ -440,49 +448,52 @@ QWidget* DownloadPage::create_task_card(const TaskRecord& record)
 
     auto* card = new QWidget(grid_widget_);
     card->setObjectName("taskCard");
-    card->setFixedSize(280, 148);
+    card->setFixedHeight(140);
     elevation::apply(card, elevation::Level::Card);
 
     auto* card_layout = new QVBoxLayout(card);
-    card_layout->setContentsMargins(12, 12, 12, 12);
+    card_layout->setContentsMargins(14, 13, 14, 13);
     card_layout->setSpacing(8);
 
     // 文件名(字号/字重由 QSS #cardFileName 统一管控)
     auto* name_label = new QLabel(record.filename, card);
     name_label->setObjectName("cardFileName");
     name_label->setWordWrap(true);
-    name_label->setMaximumHeight(40);
+    name_label->setFixedHeight(34);
+    name_label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    name_label->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    name_label->setToolTip(record.filename);
     card_layout->addWidget(name_label);
 
     // 进度条
     auto* progress_bar = new QProgressBar(card);
     progress_bar->setObjectName("cardProgressBar");
     progress_bar->setRange(0, 100);
-    progress_bar->setTextVisible(true);
-    progress_bar->setMaximumHeight(20);
+    progress_bar->setTextVisible(false);
+    progress_bar->setFixedHeight(6);
+    progress_bar->setProperty("failed", snap.status == falcon::TaskStatus::Failed);
     progress_bar->setValue(std::max(0, std::min(100, static_cast<int>(snap.progress * 100.0))));
     card_layout->addWidget(progress_bar);
 
     // 信息行
     auto* info_layout = new QHBoxLayout();
-    info_layout->setSpacing(12);
+    info_layout->setSpacing(6);
 
     auto* size_label = new QLabel(record.size_text, card);
     size_label->setObjectName("cardInfoLabel");
     info_layout->addWidget(size_label);
 
-    // 做种任务:速度槽位改显做种摘要,明细收进 tooltip;非做种任务该槽位
-    // 走 speed_display_text 三态(下载中=速度·剩余,已完成=完成时刻,其余="—")
     const QString seed_summary = seed_column_text(snap);
-    auto* speed_label = new QLabel(
-        seed_summary.isEmpty() ? speed_display_text(snap) : seed_summary, card);
+    const bool active = snap.status == falcon::TaskStatus::Downloading ||
+                        snap.status == falcon::TaskStatus::Preparing;
+    auto* speed_label = new QLabel(seed_summary.isEmpty()
+        ? (active ? format_speed(snap.speed) : speed_display_text(snap))
+        : seed_summary, card);
     speed_label->setObjectName("cardInfoLabel");
-    if (!seed_summary.isEmpty()) {
-        speed_label->setToolTip(seed_column_tooltip(snap));
-    } else {
-        speed_label->setToolTip(speed_display_tooltip(snap));
-    }
-    info_layout->addWidget(speed_label);
+    speed_label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    speed_label->setToolTip(!seed_summary.isEmpty() ? seed_column_tooltip(snap)
+        : (active ? speed_display_text(snap) : speed_display_tooltip(snap)));
+    info_layout->addWidget(speed_label, 1);
 
     auto* status_label = new QLabel(record.status_text, card);
     status_label->setObjectName("cardStatusBadge");
@@ -492,7 +503,6 @@ QWidget* DownloadPage::create_task_card(const TaskRecord& record)
     // pins it to the card's right edge.
     status_label->setProperty("taskStatus", semantic::status_key(snap.status));
     status_label->setAlignment(Qt::AlignCenter);
-    info_layout->addStretch();
     info_layout->addWidget(status_label);
 
     card_layout->addLayout(info_layout);
@@ -504,6 +514,8 @@ QWidget* DownloadPage::create_task_card(const TaskRecord& record)
     auto* pause_btn = new QToolButton(card);
     pause_btn->setObjectName("cardActionButton");
     pause_btn->setAutoRaise(true);
+    pause_btn->setFixedSize(26, 26);
+    pause_btn->setIconSize(QSize(14, 14));
     if (snap.status == falcon::TaskStatus::Downloading ||
         snap.status == falcon::TaskStatus::Preparing) {
         pause_btn->setIcon(icons::themed(icons::Id::Pause, icons::ColorRole::TextSecondary));
@@ -525,6 +537,8 @@ QWidget* DownloadPage::create_task_card(const TaskRecord& record)
     auto* delete_btn = new QToolButton(card);
     delete_btn->setObjectName("cardActionButton");
     delete_btn->setAutoRaise(true);
+    delete_btn->setFixedSize(26, 26);
+    delete_btn->setIconSize(QSize(14, 14));
     delete_btn->setIcon(icons::themed(icons::Id::Trash, icons::ColorRole::TextSecondary));
     delete_btn->setToolTip(tr("删除"));
     connect(delete_btn, &QToolButton::clicked, this, [this, id = snap.id]() {

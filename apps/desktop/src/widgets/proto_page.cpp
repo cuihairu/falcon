@@ -6,6 +6,7 @@
 #include "proto_page.hpp"
 
 #include "proto_widgets.hpp"
+#include "../utils/elevation.hpp"
 
 #include <QLabel>
 #include <QPushButton>
@@ -30,8 +31,11 @@ void ProtoPage::setup_ui()
     root->setSpacing(0);
 
     header_host_ = new QWidget(this);
+    header_host_->setObjectName("downloadHero");
+    header_host_->setAttribute(Qt::WA_StyledBackground, true);
+    elevation::apply(header_host_, elevation::Level::Card);
     header_top_ = new QHBoxLayout(header_host_);
-    header_top_->setContentsMargins(20, 18, 20, 18);
+    header_top_->setContentsMargins(18, 14, 18, 14);
     header_top_->setSpacing(12);
 
     header_layout_ = new QVBoxLayout();
@@ -47,8 +51,8 @@ void ProtoPage::setup_ui()
 
     auto* scroll_body = new QWidget(scroll);
     content_layout_ = new QVBoxLayout(scroll_body);
-    content_layout_->setContentsMargins(18, 4, 18, 18);
-    content_layout_->setSpacing(14);
+    content_layout_->setContentsMargins(24, 8, 24, 24);
+    content_layout_->setSpacing(12);
     content_layout_->addStretch(1);
     scroll->setWidget(scroll_body);
 

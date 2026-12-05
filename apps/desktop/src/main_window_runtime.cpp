@@ -875,6 +875,26 @@ void MainWindow::changeEvent(QEvent* event)
 bool MainWindow::eventFilter(QObject* obj, QEvent* event)
 {
     const QEvent::Type type = event->type();
+    if (auto* dialog = qobject_cast<QDialog*>(obj);
+        dialog && dialog->isModal() && dialog->parentWidget() == this) {
+        if (type == QEvent::Show) {
+            if (!modal_scrim_) {
+                modal_scrim_ = new QWidget(centralWidget());
+                modal_scrim_->setObjectName(QStringLiteral("modalScrim"));
+                modal_scrim_->setAttribute(Qt::WA_StyledBackground, true);
+                modal_scrim_->setStyleSheet(
+                    QStringLiteral("background-color: rgba(18, 16, 14, 112);"));
+            }
+            modal_scrim_->setGeometry(centralWidget()->rect());
+            modal_scrim_->show();
+            modal_scrim_->raise();
+            dialog->raise();
+        } else if (type == QEvent::Hide || type == QEvent::Close) {
+            if (modal_scrim_) {
+                modal_scrim_->hide();
+            }
+        }
+    }
     if (type == QEvent::MouseMove || type == QEvent::MouseButtonPress) {
         auto* widget = qobject_cast<QWidget*>(obj);
         // 只关心本窗口内的控件;菜单/tooltip/combo 弹窗是独立顶层窗口,

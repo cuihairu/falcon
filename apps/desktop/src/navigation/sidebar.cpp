@@ -12,15 +12,16 @@
 #include <QShowEvent>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QScrollArea>
 #include <QButtonGroup>
 #include <QFrame>
 
 namespace falcon::desktop {
 
 namespace {
-constexpr int kSideBarWidth = 232;
-constexpr int kSectionSpacing = 18;
-constexpr int kItemSpacing = 6;
+constexpr int kSideBarWidth = 196;
+constexpr int kSectionSpacing = 6;
+constexpr int kItemSpacing = 0;
 } // namespace
 
 SideBar::SideBar(QWidget* parent)
@@ -70,12 +71,24 @@ void SideBar::setup_ui()
     setFixedWidth(kSideBarWidth);
     setObjectName("sideBar");
 
-    main_layout_ = new QVBoxLayout(this);
-    main_layout_->setContentsMargins(16, 18, 16, 18);
+    auto* sidebar_layout = new QVBoxLayout(this);
+    sidebar_layout->setContentsMargins(0, 0, 1, 0);
+    sidebar_layout->setSpacing(0);
+    auto* scroll = new QScrollArea(this);
+    scroll->setObjectName("sideBarScroll");
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setWidgetResizable(true);
+    auto* navigation = new QWidget(scroll);
+    navigation->setObjectName("sideBarNavigation");
+    main_layout_ = new QVBoxLayout(navigation);
+    main_layout_->setContentsMargins(12, 14, 12, 8);
+    scroll->setWidget(navigation);
+    sidebar_layout->addWidget(scroll, 1);
     main_layout_->setSpacing(kSectionSpacing);
 
     create_download_section();
-    main_layout_->addWidget(create_separator());
+    main_layout_->addSpacing(8);
 
     transfer_label_ = new QLabel(tr("发现与空间"), this);
     transfer_label_->setObjectName("sectionLabel");
@@ -83,13 +96,13 @@ void SideBar::setup_ui()
 
     create_space_section();
 
-    main_layout_->addWidget(create_separator());
+    main_layout_->addSpacing(8);
     auto* device_label = new QLabel(tr("跨设备与节点"), this);
     device_label->setObjectName("sectionLabel");
     main_layout_->addWidget(device_label);
     create_device_section();
 
-    main_layout_->addWidget(create_separator());
+    main_layout_->addSpacing(8);
     auto* social_label = new QLabel(tr("账号与分享"), this);
     social_label->setObjectName("sectionLabel");
     main_layout_->addWidget(social_label);
@@ -102,7 +115,7 @@ void SideBar::setup_ui()
     // 裸 QWidget 默认不绘制 QSS 边框/背景，必须显式开启
     footer_card_->setAttribute(Qt::WA_StyledBackground, true);
     auto* footer_layout = new QVBoxLayout(footer_card_);
-    footer_layout->setContentsMargins(14, 14, 14, 14);
+    footer_layout->setContentsMargins(10, 9, 10, 8);
     footer_layout->setSpacing(4);
 
     footer_value_ = new QLabel(tr("0"), footer_card_);
@@ -113,7 +126,7 @@ void SideBar::setup_ui()
     footer_label_->setObjectName("sidebarStatLabel");
     footer_layout->addWidget(footer_label_);
 
-    main_layout_->addWidget(footer_card_);
+    sidebar_layout->addWidget(footer_card_);
 }
 
 void SideBar::set_queue_count(int count)
@@ -142,18 +155,11 @@ QPushButton* SideBar::create_nav_button(const QString& text, icons::Id icon)
     auto* button = new QPushButton(text, this);
     button->setObjectName("navTab");
     button->setCheckable(true);
+    button->setIconSize(QSize(17, 17));
     // 主题感知图标（TokenIconEngine 绘制时取当前主题 token，换肤自动换色）
     button->setIcon(icons::themed(icon, icons::ColorRole::Text));
     nav_group_->addButton(button);
     return button;
-}
-
-QWidget* SideBar::create_separator()
-{
-    auto* separator = new QWidget(this);
-    separator->setObjectName("separatorLine");
-    separator->setFixedHeight(1);
-    return separator;
 }
 
 void SideBar::create_download_section()

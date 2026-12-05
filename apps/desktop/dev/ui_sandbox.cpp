@@ -525,6 +525,8 @@ Shell build_shell()
     body->addWidget(side_bar);
 
     auto* stack = new QStackedWidget;
+    // Hidden pages must not resize the requested screenshot viewport.
+    stack->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     auto* download = new DownloadPage;
     auto* cloud = new CloudPage;
     auto* discovery = new DiscoveryPage;
@@ -866,10 +868,11 @@ int main(int argc, char** argv)
 
     const auto shoot_all = [&](const QString& suffix) {
         go(0); // 下载中·表格
+        shell.download->set_display_style(TaskDisplayStyle::Table);
         snap("download_table_" + suffix);
-        shell.download->toggle_display_style();
+        shell.download->set_display_style(TaskDisplayStyle::Grid);
         snap("download_grid_" + suffix);
-        shell.download->toggle_display_style();
+        shell.download->set_display_style(TaskDisplayStyle::Table);
         go(1); // 已完成(做种任务在此视图,做种列/卡片做种摘要在位)
         snap("download_completed_" + suffix);
         shell.download->toggle_display_style();

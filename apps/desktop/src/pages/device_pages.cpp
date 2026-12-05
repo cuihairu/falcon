@@ -22,6 +22,7 @@
 #include <QMessageBox>
 #include <QInputDialog>
 #include <QSet>
+#include <QSysInfo>
 
 namespace falcon::desktop::proto {
 namespace {
@@ -148,7 +149,11 @@ void CrossDevicePage::build_content()
     QVector<QWidget*> device_cards;
 
     // 本机卡（用真实平台信息，非假数据）
-    device_cards << node_card(QStringLiteral("▣"), tr("本机 · Windows"),
+    const QString platform = QSysInfo::productType() == QStringLiteral("windows")
+        ? tr("Windows")
+        : QSysInfo::productType() == QStringLiteral("osx")
+            ? tr("macOS") : tr("Linux");
+    device_cards << node_card(QStringLiteral("▣"), tr("本机 · %1").arg(platform),
                               tr("当前设备 · Falcon 0.1.0"), tr("在线"), true, {},
                               tr("匹配码在「展示传送码」中生成"), devices_card);
 

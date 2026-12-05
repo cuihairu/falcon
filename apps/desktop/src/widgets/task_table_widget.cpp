@@ -9,13 +9,17 @@
 
 #include "utils/status_style.hpp"
 
+#include <QApplication>
 #include <QBrush>
 #include <QDropEvent>
 #include <QEvent>
 #include <QFontMetrics>
 #include <QPainter>
+#include <QStyle>
 #include <QStyledItemDelegate>
 #include <QVariant>
+
+#include <algorithm>
 
 namespace falcon::desktop {
 
@@ -44,20 +48,29 @@ public:
         const QColor bg = semantic::status_soft_color(st);
         const QString text = index.data(Qt::DisplayRole).toString();
 
+        QStyleOptionViewItem item(option);
+        initStyleOption(&item, index);
+        item.text.clear();
+        const QStyle* style = option.widget ? option.widget->style() : QApplication::style();
+        style->drawControl(QStyle::CE_ItemViewItem, &item, painter, option.widget);
+
         painter->save();
+        painter->setClipRect(option.rect);
         painter->setRenderHint(QPainter::Antialiasing);
-        const QFontMetrics fm(option.font);
-        // 胶囊内边距 10x4 与网格卡徽标 QSS padding 对齐；垂直在行内居中
-        const int pill_height = fm.height() + 8;
-        const int pill_width = fm.horizontalAdvance(text) + 20;
-        QRect pill = option.rect.adjusted(0, (option.rect.height() - pill_height) / 2, 0, 0);
-        pill.setSize(QSize(pill_width, pill_height));
+        QFont font = option.font;
+        font.setPixelSize(11);
+        font.setWeight(QFont::DemiBold);
+        const QFontMetrics fm(font);
+        const int pill_height = fm.height() + 4;
+        const int pill_width = std::min(option.rect.width() - 12, fm.horizontalAdvance(text) + 14);
+        const QRect pill(option.rect.x() + 12, option.rect.center().y() - pill_height / 2,
+                         pill_width, pill_height);
         painter->setPen(Qt::NoPen);
         painter->setBrush(bg);
         painter->drawRoundedRect(pill, 9, 9);
         painter->setPen(fg);
-        painter->setFont(option.font);
-        painter->drawText(pill, Qt::AlignCenter, text);
+        painter->setFont(font);
+        painter->drawText(pill, Qt::AlignCenter, fm.elidedText(text, Qt::ElideRight, pill_width - 8));
         painter->restore();
     }
 };

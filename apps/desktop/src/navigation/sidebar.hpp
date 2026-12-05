@@ -82,7 +82,6 @@ private:
     void create_device_section();
     void create_social_section();
     QPushButton* create_nav_button(const QString& text, icons::Id icon);
-    QWidget* create_separator();
 
     // 主布局
     QVBoxLayout* main_layout_;

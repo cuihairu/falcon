@@ -39,6 +39,7 @@ public:
     void set_view_toggle_enabled(bool enabled);
 
 signals:
+    void newTaskClicked();
     void searchRequested(const QString& text);
     void refreshClicked();
     void viewToggleClicked();

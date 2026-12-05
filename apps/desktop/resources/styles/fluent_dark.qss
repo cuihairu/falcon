@@ -115,7 +115,7 @@ QPushButton#toolButton:pressed {
 
 /* 表格行内图标钮 / 卡片操作钮 */
 QPushButton#rowActionButton,
-QPushButton#cardActionButton {
+QToolButton#cardActionButton {
     background: transparent;
     border: none;
     border-radius: {{radius_small}}px;
@@ -124,17 +124,17 @@ QPushButton#cardActionButton {
 }
 
 QPushButton#rowActionButton:hover,
-QPushButton#cardActionButton:hover {
+QToolButton#cardActionButton:hover {
     background-color: rgba(255, 255, 255, 15);
 }
 
 QPushButton#rowActionButton:pressed,
-QPushButton#cardActionButton:pressed {
+QToolButton#cardActionButton:pressed {
     background-color: rgba(255, 255, 255, 28);
 }
 
 QPushButton#rowActionButton:disabled,
-QPushButton#cardActionButton:disabled {
+QToolButton#cardActionButton:disabled {
     background: transparent;
 }
 
@@ -339,25 +339,34 @@ QTableWidget, QTableView {
     selection-color: {{text}};
 }
 
+#taskTable {
+    background-color: {{surface}};
+    border: 1px solid {{card}};
+    border-radius: 11px;
+    font-size: {{font_base}}px;
+}
+
 #taskTable::item {
-    height: 56px;
     border: none;
-    border-bottom: 1px solid rgba(255, 255, 255, 10);
-    padding: 4px 8px;
+    border-bottom: 1px solid {{card}};
+    padding: 0 12px;
 }
 
-#taskTable::item:hover {
-    background-color: rgba(255, 255, 255, 15);
-}
-
-/* 行悬停补齐(UI-ELEVATION-001):其余数据表/列表行同款微亮底 */
+#taskTable::item:hover,
 QTableWidget::item:hover,
 QTableView::item:hover {
-    background-color: rgba(255, 255, 255, 15);
+    background-color: {{card_hover}};
 }
 
 #taskTable::item:selected {
-    background-color: rgba(255, 255, 255, 28);
+    background-color: {{accent_soft}};
+}
+
+#taskTable QHeaderView::section {
+    background-color: {{card_hover}};
+    border-bottom: 1px solid {{card}};
+    padding: 8px 12px;
+    font-size: {{font_caption}}px;
 }
 
 QHeaderView {
@@ -448,7 +457,16 @@ QProgressBar::chunk {
 }
 
 #cardProgressBar {
-    min-height: 4px;
+    border-radius: 3px;
+}
+
+#cardProgressBar::chunk {
+    border-radius: 3px;
+}
+
+#cardProgressBar[failed="true"]::chunk,
+#taskProgressBar[failed="true"]::chunk {
+    background-color: {{danger}};
 }
 
 #progressPctLabel {
@@ -482,25 +500,30 @@ QProgressBar::chunk {
     border-right: 1px solid {{card}};
 }
 
-/* 导航项:透明底 + 3px 左缘占位(选中态换 accent 条,文字不跳) */
+#sideBarScroll,
+#sideBarNavigation {
+    background-color: {{window}};
+    border: none;
+}
+
 QPushButton#navTab {
     background: transparent;
-    border: none;
-    border-left: 3px solid transparent;
-    border-radius: {{radius_small}}px;
-    padding: 9px 12px 9px 9px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    min-height: 34px;
+    max-height: 34px;
+    padding: 0 9px;
     text-align: left;
     color: {{text_secondary}};
 }
 
 QPushButton#navTab:hover {
-    background-color: rgba(255, 255, 255, 15);
+    background-color: {{card_hover}};
     color: {{text}};
 }
 
 QPushButton#navTab:checked {
-    background-color: {{surface_deep}};
-    border-left: 3px solid {{accent}};
+    background-color: {{accent_soft}};
     color: {{accent}};
     font-weight: 600;
 }
@@ -508,8 +531,9 @@ QPushButton#navTab:checked {
 QLabel#sectionLabel {
     background: transparent;
     color: {{text_secondary}};
-    font-size: 12px;
+    font-size: {{font_caption}}px;
     font-weight: 600;
+    padding-left: 10px;
 }
 
 #sideBarFooter {
@@ -595,19 +619,18 @@ QLabel#statusChip[chipStatus="failed"] {
     background: transparent;
 }
 
-/* 页头分段切换器(下载中|已完成):真分段控件,选中段 accent 实底 */
 #viewSegmented {
     background-color: {{input_bg}};
-    border: 1px solid {{card}};
-    border-radius: {{radius_control}}px;
+    border-radius: 8px;
 }
 
 QPushButton#viewSegmentButton {
     background: transparent;
     border: 1px solid transparent;
-    border-radius: {{radius_small}}px;
-    padding: 4px 16px;
+    border-radius: 6px;
+    padding: 3px 11px;
     color: {{text_secondary}};
+    font-size: 12px;
 }
 
 QPushButton#viewSegmentButton:hover {
@@ -615,15 +638,27 @@ QPushButton#viewSegmentButton:hover {
 }
 
 QPushButton#viewSegmentButton:checked {
-    background-color: {{accent}};
-    border: 1px solid {{accent}};
-    color: {{accent_text}};
+    background-color: {{surface}};
+    color: {{text}};
     font-weight: 600;
 }
 
-QPushButton#viewSegmentButton:checked:hover {
-    background-color: {{accent_hover}};
-    border: 1px solid {{accent_hover}};
+QPushButton#downloadBatchButton {
+    background-color: {{surface}};
+    border: 1px solid {{card}};
+    border-radius: 7px;
+    padding: 5px 10px;
+    font-size: 12px;
+}
+
+QPushButton#downloadBatchButton:hover {
+    background-color: {{card_hover}};
+}
+
+QPushButton#viewSegmentButton:focus,
+QPushButton#downloadBatchButton:focus,
+QPushButton#navTab:focus {
+    border: 1px solid {{accent}};
 }
 
 #summaryCard {
@@ -691,7 +726,7 @@ QPushButton#viewSegmentButton:checked:hover {
    低 alpha 软底(hex-argb 直替,亮 0.08 / 暗 0.14)。 */
 QLabel#cardStatusBadge {
     border-radius: 9px;
-    padding: 2px 10px;
+    padding: 2px 7px;
     font-size: {{font_caption}}px;
     font-weight: 600;
     background-color: {{track}};
@@ -714,8 +749,8 @@ QLabel#cardStatusBadge[taskStatus="warn"] {
 }
 
 QLabel#cardStatusBadge[taskStatus="running"] {
-    background-color: {{accent_soft}};
-    color: {{accent}};
+    background-color: transparent;
+    color: {{text_secondary}};
 }
 
 #gridScrollArea,

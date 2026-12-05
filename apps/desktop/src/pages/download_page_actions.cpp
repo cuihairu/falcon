@@ -87,12 +87,6 @@ void DownloadPage::on_new_task_clicked()
     emit new_task_requested();
 }
 
-void DownloadPage::on_refresh_clicked()
-{
-    // 数据由 DownloadService 周期推送；此处重渲染当前快照
-    rerender();
-}
-
 void DownloadPage::on_more_options_clicked()
 {
     // B16：批量菜单按当前 tab 区分——「下载中」= 启停/取消类，
