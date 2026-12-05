@@ -343,6 +343,27 @@ if(FALCON_ENABLE_NAT)
     endif()
 endif()
 
+# 设备间加密数据通道（DDC-002b，libdatachannel）。模块可选：库缺失时
+# 整块不出库（消费方降级走中继/轮询面），与 NAT 门面同款「优雅缺席」；
+# 依赖 vcpkg port（Windows/macOS）或源码/发行版自装（Linux CI 以
+# checkout+cmake install 前缀提供）。
+if(NOT DEFINED FALCON_ENABLE_DATACHANNEL)
+    set(FALCON_ENABLE_DATACHANNEL ON)
+endif()
+find_package(LibDataChannel CONFIG QUIET)
+if(FALCON_ENABLE_DATACHANNEL AND TARGET LibDataChannel::LibDataChannel)
+    target_sources(falcon_protocols PRIVATE src/net/device_channel.cpp)
+    target_link_libraries(falcon_protocols PRIVATE LibDataChannel::LibDataChannel)
+    target_compile_definitions(falcon_protocols PRIVATE FALCON_ENABLE_DATACHANNEL_PLUGIN)
+    set(FALCON_DATACHANNEL_ENABLED ON)
+    # 导出闭包引用 LibDataChannel 的 imported target（vcpkg 形态为
+    # LibDataChannel::LibDataChannel），消费方由 FalconConfig 重建
+    set(FALCON_PACKAGE_NEEDS_DATACHANNEL ON CACHE INTERNAL "consumer needs libdatachannel" FORCE)
+elseif(FALCON_ENABLE_DATACHANNEL)
+    message(WARNING
+        "LibDataChannel not found; device channel (DDC-002b) disabled")
+endif()
+
 # Thunder protocol
 if(FALCON_ENABLE_THUNDER)
     target_sources(falcon_protocols PRIVATE plugins/thunder/thunder_plugin.cpp)

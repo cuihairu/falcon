@@ -59,6 +59,12 @@ if(@FALCON_PACKAGE_NEEDS_LIBSSH2@)
     find_dependency(libssh2 CONFIG)
 endif()
 
+# 设备间加密数据通道（DDC-002b）的 PRIVATE 依赖（导出闭包引用
+# LibDataChannel::LibDataChannel；vcpkg/源码自装均提供同名 config 包）
+if(@FALCON_PACKAGE_NEEDS_DATACHANNEL@)
+    find_dependency(LibDataChannel CONFIG)
+endif()
+
 # SMB 插件的 PRIVATE 静态依赖（导出闭包引用 FalconSmb2::libsmb2；
 # libsmb2 无 config 包——上游只装 libsmb2.pc / FindSMB2 模块——与
 # 构建侧同款手工派生 imported target，同名 FalconSmb2::libsmb2）

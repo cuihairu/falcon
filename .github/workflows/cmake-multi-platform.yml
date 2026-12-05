@@ -104,6 +104,21 @@ jobs:
           # 硬依赖（run 46507564698 实证缺失即 Configure 秒挂）
           sudo apt-get install -y cmake ninja-build libcurl4-openssl-dev libsqlite3-dev libgtest-dev nlohmann-json3-dev
 
+      # libdatachannel（DDC-002b 设备加密通道）：ubuntu-latest 无发行版
+      # 包，源码前缀安装（Windows/macOS 走 vcpkg manifest）。与本地同参
+      # 静态、去媒体/WebSocket 面，pinned v0.25.0 与本仓模块联测通过
+      - name: Install libdatachannel (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        timeout-minutes: 15
+        run: |
+          git clone --depth 1 --recurse-submodules --shallow-submodules -b v0.25.0 \
+            https://github.com/paullouisageneau/libdatachannel.git /tmp/libdatachannel
+          cmake -B /tmp/libdatachannel/build -S /tmp/libdatachannel \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DNO_WEBSOCKET=ON \
+            -DNO_MEDIA=ON -DNO_TESTS=ON -DNO_EXAMPLES=ON -DCMAKE_INSTALL_PREFIX=/usr/local
+          cmake --build /tmp/libdatachannel/build -j"$(nproc)"
+          sudo cmake --install /tmp/libdatachannel/build
+
       - name: Install dependencies (macOS)
         if: matrix.os == 'macos-latest'
         timeout-minutes: 5
