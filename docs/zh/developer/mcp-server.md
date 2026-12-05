@@ -101,7 +101,7 @@ FlowDown 的方向：**让 AI 调用外部工具**。falcon 的方向相反：**
 
 ---
 
-## 3. 工具清单（阶段 1 十个 + 阶段 2 增量 1 三个 = 13 个，映射既有 daemon RPC）
+## 3. 工具清单（阶段 1 十个 + 阶段 2 增量 1 三个 + DDC-005c 设备面八个 = 21 个，映射既有 daemon RPC）
 
 命名 `falcon_` 前缀，参数/返回 JSON Schema 全部显式（`additionalProperties: false`）。
 映射列是既有 aria2 兼容 RPC 方法——MCP 层是**薄适配**，不新写业务逻辑。
@@ -124,6 +124,9 @@ FlowDown 的方向：**让 AI 调用外部工具**。falcon 的方向相反：**
 |---|---|---|
 | `falcon_set_global_option` / `falcon_get_global_option` | 全局限速/并发等 | `changeGlobalOption`/`getGlobalOption`（**已实现，2026-10-08 增量 1**——键位白名单不在 MCP 层重复，daemon 侧业务错误经 isError 映射） |
 | `falcon_stop_seeding` | BT 手动停止做种 | `falcon.stopSeeding`（**已实现，2026-10-08 增量 1**——code 1/2 → isError） |
+| `falcon_pair_start` / `falcon_pair_status` / `falcon_pair_enter` | 配对：签发一次性码 / 读会话与设备台账 / 手输对端码（+ 对端 RPC 基址） | `falcon.pairStart` / `falcon.pairStatus` / `falcon.pairEnter`（**已实现，2026-12-05 DDC-005c**——薄直通；业务错误 -32000/-32602 与 JSON-RPC 直调同码同文案映射 isError） |
+| `falcon_connection_status` / `falcon_connection_probe` | 设备连接状态（online direct/relay/offline，可带 `device_id` 过滤）/ UDP 回声探活 `host:port` | `falcon.connectionStatus` / `falcon.connectionProbe`（**已实现，2026-12-05 DDC-005c**） |
+| `falcon_transfer_submit` / `falcon_transfer_status` / `falcon_transfer_cancel` | 设备间文件传送：发本地文件给已配对设备 / 传送台账+汇总（可带 `transfer_id` 过滤）/ 取消活动传送 | `falcon.transferSubmit` / `falcon.transferStatus` / `falcon.transferCancel`（**已实现，2026-12-05 DDC-005c**——`falcon_transfer_cancel` 带 `destructiveHint: true`；通道未绑定/未知 id 映射 isError） |
 | 进度订阅 | 进度/状态通知经 `GET /mcp` SSE 通知流推送（每条通知一行 `data: <JSON-RPC 信封>\n\n`，与 WS 广播同一信封体），替代模型轮询（**已实现，2026-10-08 增量 3**——鉴权/会话准入与 POST/DELETE 同语义；对账见 §8 阶段 2 节） | 复用既有 RpcEventBridge |
 
 **轮询指引写进工具描述**：`falcon_add_download` 的返回描述明确

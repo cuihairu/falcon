@@ -26,7 +26,7 @@
 4. **任务持久化**：SQLite 状态/进度实时落库，停机保存、重启恢复
 5. **多客户端支持**：无状态 HTTP 请求，天然支持多客户端并发
 6. **MCP 工具面**：同端口 `/mcp` 端点（Model Context Protocol，Streamable
-   HTTP，默认关），13 个下载工具暴露给 AI host（Claude Desktop/Code、Cursor
+   HTTP，默认关），21 个下载/设备工具暴露给 AI host（Claude Desktop/Code、Cursor
    等），Bearer 鉴权 + 会话管理，`tools/call` 翻译到既有 aria2 RPC；
    另附 stdio 薄壳 `falcon-mcp`（stdin/stdout 行协议转发 `/mcp`，供假设
    stdio 传输的 AI 编码工具接入）；`GET /mcp` SSE 通知流推送任务状态/进度
@@ -314,7 +314,7 @@ falcon-mcp [OPTIONS]
   不存在等）→ `isError: true` + `content[0].text = "Error(<code>):
   <message>"`；翻译层/分发抛异常 → -32603（异常边界防 terminate）
 - 工具清单（`tools/list` 静态 schema，全部 `additionalProperties:false` +
-  `title` + annotations；`tools/call` 翻译到既有 aria2 RPC，零新增业务
+  `title` + annotations；`tools/call` 翻译到既有 aria2/falcon RPC，零新增业务
   逻辑；成功结果 `structuredContent` 携带与 text 一致的结构体）：
 
 | 工具 | 映射 | annotations 要点 |
@@ -330,6 +330,9 @@ falcon-mcp [OPTIONS]
 | `falcon_get_global_option` | `aria2.getGlobalOption`（全量选项表，aria2 字符串值） | `readOnlyHint:true` |
 | `falcon_set_global_option` | `aria2.changeGlobalOption`（`options` 对象透传；未知键/非法值由 daemon 侧业务错误 code 1 → isError） | — |
 | `falcon_stop_seeding` | `falcon.stopSeeding`（code 1 非做种/code 2 不存在 → isError） | — |
+| `falcon_pair_start` / `falcon_pair_status` / `falcon_pair_enter` | `falcon.pairStart` / `falcon.pairStatus` / `falcon.pairEnter`（DDC-005c：薄直通，业务错误与 JSON-RPC 同码同文案 → isError） | — |
+| `falcon_connection_status` / `falcon_connection_probe` | `falcon.connectionStatus`（可选 `device_id` 过滤）/ `falcon.connectionProbe`（`host`+整数 `port` 1-65535，越界报协议 -32602） | `readOnlyHint:true` |
+| `falcon_transfer_submit` / `falcon_transfer_status` / `falcon_transfer_cancel` | `falcon.transferSubmit`（`device_id`+`path`）/ `falcon.transferStatus`（可选 `transfer_id` 过滤）/ `falcon.transferCancel`（DDC-005c；未知 id/通道未绑定 → isError） | `transfer_cancel` 带 `destructiveHint:true` |
 
 - **stdio 薄壳 `falcon-mcp`**（阶段 2 增量 2，2026-10-08 落地）：独立小
   二进制，stdin 逐行 MCP JSON-RPC → POST `/mcp` → stdout 逐行响应；

@@ -3,9 +3,11 @@
 # Falcon MCP Server Design (AI-Assistant-Driven Downloads)
 
 Status: **Phase 2 implemented** (closed out 2026-10-08: increment 1 global-option and
-seeding tools (13 tools), increment 2 stdio thin shell (`falcon-mcp`), increment 3
+seeding tools, increment 2 stdio thin shell (`falcon-mcp`), increment 3
 progress subscription (`GET /mcp` SSE notification stream); unit tests + real-binary
-smoke tests closed out; for the Phase 2 reconciliation see §8, the Phase 1
+smoke tests closed out; **2026-12-05 DDC-005c**: device-face tools added — pairing,
+connection status and transfer, 8 tools (manifest now 21 total), JSON-RPC parity
+pinned by tests. For the Phase 2 reconciliation see §8, the Phase 1
 reconciliation is kept as an archive).
 Research reference: [Lakr233/FlowDown](https://github.com/Lakr233/FlowDown)
 (AGPL-3.0, ★1.2k). Only the interface design and interaction patterns were used as
@@ -130,7 +132,7 @@ host, and falcon stays a pure tool surface.
 
 ---
 
-## 3. Tool List (Phase 1: Ten + Phase 2 Increment 1: Three = 13, Mapped to the Existing daemon RPC)
+## 3. Tool List (Phase 1: Ten + Phase 2 Increment 1: Three + DDC-005c Device Face: Eight = 21, Mapped to the Existing daemon RPC)
 
 Named with the `falcon_` prefix; parameter/return JSON Schemas are all explicit
 (`additionalProperties: false`). The mapping column lists the existing aria2-compatible
@@ -154,6 +156,9 @@ Phase 2 additions (dependent on Phase 1 stabilizing; not in the first batch):
 |---|---|---|
 | `falcon_set_global_option` / `falcon_get_global_option` | Global speed limit/concurrency etc. | `changeGlobalOption`/`getGlobalOption` (**implemented, 2026-10-08 increment 1**: the key whitelist is not duplicated at the MCP layer; daemon-side business errors are mapped through isError) |
 | `falcon_stop_seeding` | Manually stop BT seeding | `falcon.stopSeeding` (**implemented, 2026-10-08 increment 1**: code 1/2 → isError) |
+| `falcon_pair_start` / `falcon_pair_status` / `falcon_pair_enter` | Pairing: issue a one-time code / read session + device ledger / enter the peer's code (+ peer RPC base URL) | `falcon.pairStart` / `falcon.pairStatus` / `falcon.pairEnter` (**implemented, 2026-12-05 DDC-005c**: thin pass-through; business errors `-32000`/`-32602` surface as isError with the identical code and message as direct JSON-RPC) |
+| `falcon_connection_status` / `falcon_connection_probe` | Device connection: per-device state (online direct/relay/offline) with optional `device_id` filter / UDP echo probe of `host:port` | `falcon.connectionStatus` / `falcon.connectionProbe` (**implemented, 2026-12-05 DDC-005c**) |
+| `falcon_transfer_submit` / `falcon_transfer_status` / `falcon_transfer_cancel` | Device-to-device file transfer: send a local file to a paired device / list transfers with summary (optional `transfer_id` filter) / cancel an active transfer | `falcon.transferSubmit` / `falcon.transferStatus` / `falcon.transferCancel` (**implemented, 2026-12-05 DDC-005c**: `falcon_transfer_cancel` carries `destructiveHint: true`; unbound transport / unknown id surface as isError) |
 | Progress subscription | Progress/status notifications pushed via the `GET /mcp` SSE notification stream (one `data: <JSON-RPC envelope>\n\n` line per notification, the same envelope body as the WS broadcast), replacing model polling (**implemented, 2026-10-08 increment 3**: auth/session admission has the same semantics as POST/DELETE; for reconciliation see §8's Phase 2 section) | Reuses the existing RpcEventBridge |
 
 **Polling guidance written into the tool description**: `falcon_add_download`'s
