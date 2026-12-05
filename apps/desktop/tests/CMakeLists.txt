@@ -369,6 +369,35 @@ gtest_discover_tests(falcon_desktop_page_tests
                "FALCON_PLUGIN_DIR=${CMAKE_BINARY_DIR}/falcon/plugins"
 )
 
+# StatusBar 语义状态徽标回归测试（UI-ELEVATION-001 三轮）：零计数隐藏、
+# 非零显示带 ●/计数、chipStatus 四键与 QSS 属性选择器一一对应。
+# 自定义 main（QApplication + offscreen 回落）。
+add_executable(falcon_desktop_status_bar_tests
+    status_bar_test.cpp
+    ../src/widgets/status_bar.cpp
+)
+
+target_link_libraries(falcon_desktop_status_bar_tests
+    PRIVATE
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Widgets
+        GTest::gtest
+        Threads::Threads
+)
+
+target_include_directories(falcon_desktop_status_bar_tests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/..
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+
+target_compile_features(falcon_desktop_status_bar_tests PRIVATE cxx_std_17)
+
+gtest_discover_tests(falcon_desktop_status_bar_tests
+    DISCOVERY_TIMEOUT 30
+)
+
 # 「发送到其他设备」目标设备选择回归测试（QApplication 级，todo UI-D2D-001）：
 # 钉住设计方向——在线可选、离线置灰带原因、空态禁用文案、全量替换后
 # 仍在线者保持选中。自定义 main（QApplication + offscreen 回落）。

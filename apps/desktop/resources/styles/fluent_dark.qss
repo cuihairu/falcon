@@ -543,6 +543,32 @@ QLabel#sectionLabel {
     font-size: 12px;
 }
 
+/* 语义状态徽标(UI-ELEVATION-001):主界面常驻语义色消费点,● 前缀
+   与计数随 chipStatus 属性着色(accent/success/warn/danger token)。 */
+QLabel#statusChip {
+    background: {{surface_deep}};
+    border-radius: 9px;
+    padding: 2px 10px;
+    color: {{text_secondary}};
+    font-size: {{font_caption}}px;
+}
+
+QLabel#statusChip[chipStatus="running"] {
+    color: {{accent}};
+}
+
+QLabel#statusChip[chipStatus="done"] {
+    color: {{success}};
+}
+
+QLabel#statusChip[chipStatus="warn"] {
+    color: {{warn}};
+}
+
+QLabel#statusChip[chipStatus="failed"] {
+    color: {{danger}};
+}
+
 /* ---------- 9. 下载页 ---------- */
 
 #downloadHero {

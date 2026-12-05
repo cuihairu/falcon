@@ -31,6 +31,10 @@ public:
     void set_download_speed(uint64_t bytes_per_second);
     void set_task_counts(int downloading, int completed);
 
+    // 语义状态徽标(下载中/已完成/暂停/失败,与 QSS chipStatus 属性
+    // 选择器的四键一一对应);计数为 0 的徽标隐藏,空会话状态栏保持干净。
+    void set_status_chips(int running, int done, int warn, int failed);
+
 private:
     void setup_ui();
     static QString format_speed(uint64_t bytes_per_second);
@@ -40,6 +44,9 @@ private:
     // 统计信息标签
     QLabel* speed_label_;
     QLabel* task_count_label_;
+
+    // 语义状态徽标(顺序 = set_status_chips 参数序 = fluent_*.qss 键序)
+    QLabel* status_chips_[4];
 };
 
 } // namespace falcon::desktop

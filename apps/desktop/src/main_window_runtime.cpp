@@ -22,6 +22,7 @@
 #include "utils/clipboard_monitor.hpp"
 #include "utils/url_detector.hpp"
 #include "utils/theme_manager.hpp"
+#include "utils/status_style.hpp"
 #include "ipc/http_server.hpp"
 #include "services/autostart.hpp"
 #include "services/download_service.hpp"
@@ -959,6 +960,29 @@ void MainWindow::on_tasks_refreshed(const std::vector<falcon::daemon::rpc::TaskS
 
     // 托盘四态跟随任务状态（todo UI-TRAY-001）
     update_tray_activity(tasks);
+
+    // 状态栏语义徽标:按 semantic::status_key 同一映射分组计数(下载中/
+    // 已完成/暂停+取消/失败),与表格状态列着色一一对应(UI-ELEVATION-001
+    // 三轮:success/warn/danger 语义色在主界面的常驻消费点)。
+    if (status_bar_) {
+        int running = 0;
+        int done = 0;
+        int warn = 0;
+        int failed = 0;
+        for (const auto& snap : tasks) {
+            const QString key = semantic::status_key(snap.status);
+            if (key == QLatin1String("running")) {
+                ++running;
+            } else if (key == QLatin1String("done")) {
+                ++done;
+            } else if (key == QLatin1String("warn")) {
+                ++warn;
+            } else if (key == QLatin1String("failed")) {
+                ++failed;
+            }
+        }
+        status_bar_->set_status_chips(running, done, warn, failed);
+    }
 
     // 维护 id → URL 映射，供错误通知显示文件名
     task_url_by_id_.clear();

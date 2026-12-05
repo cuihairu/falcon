@@ -604,6 +604,24 @@ TEST_F(ThemeManagerTest, StatusStyleMapsStatusToSemanticTokens)
     EXPECT_EQ(semantic::status_color(TaskStatus::Completed), light.success);
 }
 
+// Status-bar chips (third round, 2026-12-05): the constant consumption
+// point for the semantic colors must ship in both rendered stylesheets,
+// matched by the chipStatus attribute selectors the widgets set at
+// creation.
+TEST_F(ThemeManagerTest, StatusChipsStyledInBothModes)
+{
+    for (const ThemeType theme : {ThemeType::Light, ThemeType::Dark}) {
+        const QString qss = manager_->stylesheet(theme);
+        EXPECT_TRUE(qss.contains(QLatin1String("QLabel#statusChip")));
+        for (const char* key : {"running", "done", "warn", "failed"}) {
+            EXPECT_TRUE(qss.contains(
+                QStringLiteral("QLabel#statusChip[chipStatus=\"%1\"]").arg(key)))
+                << "theme " << (theme == ThemeType::Light ? "light" : "dark")
+                << " missing chip selector " << key;
+        }
+    }
+}
+
 } // namespace
 } // namespace falcon::desktop
 
