@@ -126,6 +126,8 @@ target_sources(falcon_protocols_tests PRIVATE unit/port_mapper_test.cpp unit/por
 target_sources(falcon_protocols_tests PRIVATE unit/device_id_test.cpp)
 # 独立签名密钥（DDC-001a）：持久化/幂等载入/损坏轮换/克隆不可冒充
 target_sources(falcon_protocols_tests PRIVATE unit/device_signing_key_test.cpp)
+# 无可信设备恢复（DDC-013）：邮箱码/自托管口令两路径重建新组 + 恢复零授权
+target_sources(falcon_protocols_tests PRIVATE unit/device_group_recovery_test.cpp)
 # UDP 打洞（DDC-002）：载荷/候选清洗/内存 NAT 布双端打洞/真 UDP 回环
 target_sources(falcon_protocols_tests PRIVATE unit/peer_punch_test.cpp)
 # SPAKE2 配对（DDC-004）：RFC 9382 向量 + 一次性码编排错误/过期/重放
