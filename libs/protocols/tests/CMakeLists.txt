@@ -134,6 +134,8 @@ target_sources(falcon_protocols_tests PRIVATE unit/device_group_test.cpp)
 target_sources(falcon_protocols_tests PRIVATE unit/device_permission_test.cpp)
 # 成员变更同步（DDC-007c）：在线广播 + 版本门去重 + 缺口快照补档
 target_sources(falcon_protocols_tests PRIVATE unit/group_sync_test.cpp)
+# 授权变更同步（DDC-010 模块级）：撤销传播 + 版本门去重 + 缺口快照补档
+target_sources(falcon_protocols_tests PRIVATE unit/permission_sync_test.cpp)
 # GCC 老工具链的 std::thread 要 -pthread；裸 pthread 名在 MSVC 是
 # LNK1181 pthread.lib（CI 实证），Threads::Threads 在 Windows 为空
 target_link_libraries(falcon_protocols_tests PRIVATE Threads::Threads)
