@@ -132,6 +132,8 @@ target_sources(falcon_protocols_tests PRIVATE unit/spake2_test.cpp unit/pairing_
 target_sources(falcon_protocols_tests PRIVATE unit/device_group_test.cpp)
 # 按设备授权（DDC-008）：default-deny 门控 + 版本门复制态
 target_sources(falcon_protocols_tests PRIVATE unit/device_permission_test.cpp)
+# 成员变更同步（DDC-007c）：在线广播 + 版本门去重 + 缺口快照补档
+target_sources(falcon_protocols_tests PRIVATE unit/group_sync_test.cpp)
 # GCC 老工具链的 std::thread 要 -pthread；裸 pthread 名在 MSVC 是
 # LNK1181 pthread.lib（CI 实证），Threads::Threads 在 Windows 为空
 target_link_libraries(falcon_protocols_tests PRIVATE Threads::Threads)

@@ -138,6 +138,7 @@ add_library(falcon_protocols
     src/net/pairing_protocol.cpp
     src/net/device_group.cpp
     src/net/device_permission.cpp
+    src/net/group_sync.cpp
 )
 
 add_library(Falcon::protocols ALIAS falcon_protocols)
