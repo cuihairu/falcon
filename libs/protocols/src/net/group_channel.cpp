@@ -26,6 +26,8 @@ constexpr char kKindRequest = '\x03';
 constexpr char kKindPermChange = '\x04';
 constexpr char kKindPermSnapshot = '\x05';
 constexpr char kKindPermRequest = '\x06';
+constexpr char kKindInviteJoinRequest = '\x07';
+constexpr char kKindInviteJoinAck = '\x08';
 
 /* ---- 长度前缀确定性序列化基元（与 change_identity 同风格） ---- */
 
@@ -388,6 +390,91 @@ bool decode_permission_snapshot_request(const std::string& frame)
     return frame.size() == kEnvelopeSize + 1;  // 无载荷，多一字节即拒
 }
 
+/* ---- 邀请入组握手帧（kind 0x07/0x08；同基元同严格解码） ---- */
+
+std::string encode_invite_join_request(const InviteJoinRequest& request)
+{
+    std::string payload;
+    put_lp(payload, request.invite.invite.group_id);
+    put_lp(payload, request.invite.invite.code);
+    put_lp(payload, request.invite.invite.issued_by);
+    put_i64(payload, request.invite.invite.created_at);
+    put_i64(payload, request.invite.invite.expires_at);
+    put_lp(payload, request.invite.issuer_public_key);
+    put_lp(payload, request.invite.signature);
+    put_lp(payload, request.joining_device_id);
+    put_lp(payload, request.joining_name);
+    put_lp(payload,
+          std::string(reinterpret_cast<const char*>(request.proof.data()),
+                      request.proof.size()));
+    return make_frame(kKindInviteJoinRequest, payload);
+}
+
+bool decode_invite_join_request(const std::string& frame,
+                                InviteJoinRequest& out)
+{
+    if (!envelope_matches(frame, kKindInviteJoinRequest)) {
+        return false;
+    }
+    const std::string payload = frame.substr(kEnvelopeSize + 1);
+    std::size_t pos = 0;
+    InviteJoinRequest request;
+    std::string proof;
+    if (!get_lp(payload, pos, request.invite.invite.group_id)
+            || !get_lp(payload, pos, request.invite.invite.code)
+            || !get_lp(payload, pos, request.invite.invite.issued_by)
+            || !get_i64(payload, pos, request.invite.invite.created_at)
+            || !get_i64(payload, pos, request.invite.invite.expires_at)
+            || !get_lp(payload, pos, request.invite.issuer_public_key)
+            || !get_lp(payload, pos, request.invite.signature)
+            || !get_lp(payload, pos, request.joining_device_id)
+            || !get_lp(payload, pos, request.joining_name)
+            || !get_lp(payload, pos, proof)
+            || proof.size() != request.proof.size()) {
+        return false;
+    }
+    std::memcpy(request.proof.data(), proof.data(), proof.size());
+    if (pos != payload.size()) {  // 严格：尾随垃圾拒收
+        return false;
+    }
+    out = std::move(request);
+    return true;
+}
+
+std::string encode_invite_join_ack(const InviteJoinAck& ack)
+{
+    std::string payload;
+    put_u8(payload,
+           static_cast<std::uint8_t>(static_cast<unsigned>(ack.error)));
+    put_lp(payload, ack.group_id);
+    put_i64(payload, ack.version);
+    return make_frame(kKindInviteJoinAck, payload);
+}
+
+bool decode_invite_join_ack(const std::string& frame, InviteJoinAck& out)
+{
+    if (!envelope_matches(frame, kKindInviteJoinAck)) {
+        return false;
+    }
+    const std::string payload = frame.substr(kEnvelopeSize + 1);
+    std::size_t pos = 0;
+    std::uint8_t error = 0;
+    InviteJoinAck ack;
+    // 错误码合法域钉在枚举末端（越界编码一律拒收）
+    if (!get_u8(payload, pos, error)
+            || error > static_cast<std::uint8_t>(InviteJoinError::kUsed)
+            || !get_lp(payload, pos, ack.group_id)
+            || !get_i64(payload, pos, ack.version)) {
+        return false;
+    }
+    if (pos != payload.size()) {
+        return false;
+    }
+    ack.error = static_cast<InviteJoinError>(error);
+    out = std::move(ack);
+    return true;
+}
+
 GroupFrameKind group_frame_kind(const std::string& frame)
 {
     if (frame.size() < kEnvelopeSize + 1
@@ -407,6 +494,10 @@ GroupFrameKind group_frame_kind(const std::string& frame)
         return GroupFrameKind::kPermSnapshot;
     case kKindPermRequest:
         return GroupFrameKind::kPermSnapshotRequest;
+    case kKindInviteJoinRequest:
+        return GroupFrameKind::kInviteJoinRequest;
+    case kKindInviteJoinAck:
+        return GroupFrameKind::kInviteJoinAck;
     default:
         return GroupFrameKind::kNone;
     }
@@ -472,6 +563,23 @@ void SyncChannelMux::bind_permissions(PermissionChangeBroadcaster& broadcaster,
         [this](const std::string& from_peer) {
             send_to_peer(from_peer, encode_permission_snapshot_request());
         });
+}
+
+void SyncChannelMux::bind_invites(InviteJoinHandler handler)
+{
+    invite_handler_ = std::move(handler);
+}
+
+void SyncChannelMux::bind_invite_acks(InviteJoinAckSink sink)
+{
+    ack_sink_ = std::move(sink);
+}
+
+bool SyncChannelMux::send_invite_join(const std::string& peer_id,
+                                      const InviteJoinRequest& request)
+{
+    // 通道在位即发出；实际送达由 ack 面确认
+    return send_to_peer(peer_id, encode_invite_join_request(request));
 }
 
 bool SyncChannelMux::attach(const std::string& peer_id,
@@ -600,13 +708,28 @@ void SyncChannelMux::handle_frame(const Pump& pump, const std::string& frame)
         }
         break;
     }
+    case GroupFrameKind::kInviteJoinRequest: {
+        InviteJoinRequest request;
+        if (invite_handler_ && decode_invite_join_request(frame, request)) {
+            const InviteJoinAck ack = invite_handler_(request, pump.peer_id);
+            send_to_peer(pump.peer_id, encode_invite_join_ack(ack));
+        }
+        break;
+    }
+    case GroupFrameKind::kInviteJoinAck: {
+        InviteJoinAck ack;
+        if (ack_sink_ && decode_invite_join_ack(frame, ack)) {
+            ack_sink_(ack, pump.peer_id);
+        }
+        break;
+    }
     case GroupFrameKind::kNone:
     default:
         break;  // 非同步帧 / 解不开：丢弃不入账
     }
 }
 
-void SyncChannelMux::send_to_peer(const std::string& peer_id,
+bool SyncChannelMux::send_to_peer(const std::string& peer_id,
                                 const std::string& frame)
 {
     DeviceChannelSession* channel = nullptr;
@@ -621,7 +744,9 @@ void SyncChannelMux::send_to_peer(const std::string& peer_id,
     }
     if (channel) {
         channel->send(frame);  // 锁外发送；失败=未达（上层连接面重试）
+        return true;
     }
+    return false;
 }
 
 } // namespace falcon::net

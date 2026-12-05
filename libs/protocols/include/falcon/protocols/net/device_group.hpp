@@ -305,4 +305,32 @@ InviteJoinResult join_with_invite(GroupInviteLedger& ledger,
                                   const std::array<uint8_t, kDeviceSecretBytes>& joining_secret,
                                   const std::string& joining_name = {});
 
+/**
+ * @brief 入组握手证明文的规范形（DDC-007b 真信道握手两端共用）。
+ *
+ * 加入设备对本函数输出 Ed25519 签名（私钥不出设备），主持成员以加入
+ * 设备**声称的 device_id**（即其 Ed25519 公钥 hex）验签——占有性证明
+ * 与本次邀请绑定一步完成（签名文含邀请码，换邀请签名即失效）。
+ * 设备 id 64 hex + 邀请码 32 hex 定长在前，名字收尾无歧义。
+ */
+std::string invite_join_proof_message(const SignedGroupInvite& invite,
+                                      const std::string& joining_device_id,
+                                      const std::string& joining_name);
+
+/**
+ * @brief 远端入组接受（真信道握手的主持成员侧）。
+ *
+ * 与 join_with_invite 完全相同的预检/消费/入账序列，只把占有性证明
+ * 从「secret 推出 id」换成「证明文签名验签」（验签公钥 = 加入设备
+ * 声称的 device_id）。验签失败 = kBadKey 不烧码；其后组在册/主持在册/
+ * 重入预检与 redeem 次序、错误映射逐一相同。
+ */
+InviteJoinResult accept_remote_join(GroupInviteLedger& ledger,
+                                    DeviceGroupStore& groups,
+                                    const SignedGroupInvite& invite,
+                                    const std::string& host_member_id,
+                                    const std::string& joining_device_id,
+                                    const std::array<uint8_t, 64>& proof_signature,
+                                    const std::string& joining_name = {});
+
 } // namespace falcon::net

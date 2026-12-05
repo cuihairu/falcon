@@ -585,31 +585,18 @@ InviteRedeemStatus GroupInviteLedger::redeem_invite(const SignedGroupInvite& inv
     return InviteRedeemStatus::kAccepted;
 }
 
-InviteJoinResult join_with_invite(GroupInviteLedger& ledger,
-                                  DeviceGroupStore& groups,
-                                  const SignedGroupInvite& invite,
-                                  const std::string& host_member_id,
-                                  const std::string& joining_device_id,
-                                  const std::array<uint8_t, kDeviceSecretBytes>& joining_secret,
-                                  const std::string& joining_name)
+/// join_with_invite / accept_remote_join 共同的消费与入账序列
+///（占有性证明由各自入口先行完成；次序与错误映射必须逐一一致）
+InviteJoinResult join_core(GroupInviteLedger& ledger,
+                           DeviceGroupStore& groups,
+                           const SignedGroupInvite& invite,
+                           const std::string& host_member_id,
+                           const std::string& joining,
+                           const std::string& joining_name)
 {
     InviteJoinResult result;
 
-    // 1. 加入设备身份占有性证明（先于一切，不烧码）
-    const std::string joining = norm_id(joining_device_id);
-    DeviceIdentity identity;
-    std::string derived_hex;
-    if (joining.empty() || !ed25519_keypair_from_seed(joining_secret, identity)) {
-        result.error = InviteJoinError::kBadKey;
-        return result;
-    }
-    append_hex(derived_hex, identity.public_key.data(), identity.public_key.size());
-    if (derived_hex != joining) {
-        result.error = InviteJoinError::kBadKey;
-        return result;
-    }
-
-    // 2. 目标组/主持成员/重入预检（同样不烧码）
+    // 2. 目标组/主持成员/重入预检（不烧码）
     DeviceGroupState state;
     if (!groups.snapshot(invite.invite.group_id, state)) {
         result.error = InviteJoinError::kUnknownGroup;
@@ -648,6 +635,75 @@ InviteJoinResult join_with_invite(GroupInviteLedger& ledger,
     member.added_by = host;  // joined_at 留 0：add_member 以时钟源回填
     result.change = groups.add_member(invite.invite.group_id, member, host);
     return result;
+}
+
+InviteJoinResult join_with_invite(GroupInviteLedger& ledger,
+                                  DeviceGroupStore& groups,
+                                  const SignedGroupInvite& invite,
+                                  const std::string& host_member_id,
+                                  const std::string& joining_device_id,
+                                  const std::array<uint8_t, kDeviceSecretBytes>& joining_secret,
+                                  const std::string& joining_name)
+{
+    InviteJoinResult result;
+
+    // 1. 加入设备身份占有性证明（先于一切，不烧码）
+    const std::string joining = norm_id(joining_device_id);
+    DeviceIdentity identity;
+    std::string derived_hex;
+    if (joining.empty() || !ed25519_keypair_from_seed(joining_secret, identity)) {
+        result.error = InviteJoinError::kBadKey;
+        return result;
+    }
+    append_hex(derived_hex, identity.public_key.data(), identity.public_key.size());
+    if (derived_hex != joining) {
+        result.error = InviteJoinError::kBadKey;
+        return result;
+    }
+    return join_core(ledger, groups, invite, host_member_id, joining,
+                     joining_name);
+}
+
+std::string invite_join_proof_message(const SignedGroupInvite& invite,
+                                      const std::string& joining_device_id,
+                                      const std::string& joining_name)
+{
+    // 上下文标签 + 定长字段在前（码 32 hex / id 64 hex）+ 名字收尾
+    return "FLCN-INVITE-JOIN\n" + invite.invite.code + "\n"
+           + norm_id(joining_device_id) + "\n" + joining_name;
+}
+
+InviteJoinResult accept_remote_join(GroupInviteLedger& ledger,
+                                    DeviceGroupStore& groups,
+                                    const SignedGroupInvite& invite,
+                                    const std::string& host_member_id,
+                                    const std::string& joining_device_id,
+                                    const std::array<uint8_t, 64>& proof_signature,
+                                    const std::string& joining_name)
+{
+    InviteJoinResult result;
+
+    // 1. 加入设备身份占有性证明（证明文签名；公钥即声称的 device_id，
+    //    先于一切，不烧码）
+    const std::string joining = norm_id(joining_device_id);
+    std::vector<uint8_t> claimed_key;
+    std::array<uint8_t, kDeviceIdBytes> public_key{};
+    if (joining.empty()
+            || !hex_to_bytes(joining, claimed_key)
+            || claimed_key.size() != kDeviceIdBytes) {
+        result.error = InviteJoinError::kBadKey;
+        return result;
+    }
+    std::copy(claimed_key.begin(), claimed_key.end(), public_key.begin());
+    const std::string message =
+        invite_join_proof_message(invite, joining, joining_name);
+    const std::vector<uint8_t> message_bytes(message.begin(), message.end());
+    if (!ed25519_verify(public_key, message_bytes, proof_signature)) {
+        result.error = InviteJoinError::kBadKey;
+        return result;
+    }
+    return join_core(ledger, groups, invite, host_member_id, joining,
+                     joining_name);
 }
 
 } // namespace falcon::net
