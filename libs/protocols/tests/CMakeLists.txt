@@ -81,7 +81,10 @@ if(FALCON_ENABLE_BITTORRENT)
 endif()
 
 if(FALCON_ENABLE_ED2K)
-    target_sources(falcon_protocols_tests PRIVATE unit/ed2k_plugin_test.cpp)
+    target_sources(falcon_protocols_tests PRIVATE
+        unit/ed2k_plugin_test.cpp
+        unit/ed2k_peer_client_test.cpp
+    )
     # 插件头是私有的（不在公共 include 目录），直接引用插件源目录
     target_include_directories(falcon_protocols_tests
                                PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../plugins/ed2k)

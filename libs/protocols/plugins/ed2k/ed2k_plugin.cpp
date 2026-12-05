@@ -6,9 +6,11 @@
  */
 
 #include "ed2k_plugin.hpp"
+#include "ed2k_peer_client.hpp"
 #include <falcon/logger.hpp>
 #include <falcon/exceptions.hpp>
 #include <falcon/protocol_registry.hpp>
+#include <fstream>
 #include <sstream>
 #include <iomanip>
 #include <algorithm>
@@ -535,28 +537,82 @@ void ED2KHandler::downloadThreadMain(std::shared_ptr<TaskContext> ctx) {
 void ED2KHandler::downloadFromSources(std::shared_ptr<TaskContext> ctx) {
     auto& fileInfo = ctx->fileInfo;
 
-    FALCON_LOG_INFO("Attempting to download from {} ED2K sources", fileInfo.sources.size());
+    FALCON_LOG_INFO("Downloading from {} ED2K peer sources (eD2K session)",
+                    fileInfo.sources.size());
 
-    // 尝试从每个源下载
+    // 显式 peer 源走 eD2K peer 会话（握手/排队/块传输，ED2K-002）；
+    // 输出文件由 sink 在本线程独占定位写，HTTP 委托面不再介入 peer 源
+    std::ofstream out(ctx->task->output_path(),
+                      std::ios::binary | std::ios::trunc);
+    if (!out) {
+        ctx->task->set_error("cannot open output file: " +
+                             ctx->task->output_path());
+        return;
+    }
+
+    std::string last_error;
     for (const auto& source : fileInfo.sources) {
         if (ctx->cancelled.load()) {
             break;
         }
-
-        // ED2K 源格式通常是 host:port
-        // 需要构造 HTTP URL（这需要知道服务器的 HTTP 端口配置）
-        // 简化实现：假设源服务器提供 HTTP 访问
-        std::string httpUrl = "http://" + source + "/get/" + hashToString(fileInfo.hash);
-
-        FALCON_LOG_DEBUG("Trying source: {}", httpUrl);
-
-        delegateDownload(ctx, httpUrl);
-
-        // 检查是否成功
-        if (ctx->task->status() == TaskStatus::Completed) {
-            FALCON_LOG_INFO("Successfully downloaded from source: {}", source);
-            break;
+        // 源形如 addr:port（parseFileLink 产物）；拆回 host + port
+        const size_t sep = source.rfind(':');
+        if (sep == std::string::npos) {
+            last_error = "bad peer source: " + source;
+            continue;
         }
+        uint16_t port = 0;
+        try {
+            port = static_cast<uint16_t>(
+                std::stoul(source.substr(sep + 1)));
+        } catch (const std::exception&) {
+            last_error = "bad peer port: " + source;
+            continue;
+        }
+        const std::string host = source.substr(0, sep);
+
+        const Ed2kPeerDownloadResult result = ed2k_download_from_peer(
+            host, port, fileInfo.hash, fileInfo.filesize,
+            [&](uint64_t offset, const uint8_t* data, size_t len) {
+                out.seekp(static_cast<std::streamoff>(offset));
+                out.write(reinterpret_cast<const char*>(data),
+                          static_cast<std::streamsize>(len));
+                return out.good();
+            },
+            [&](uint64_t received, uint64_t total) {
+                if (ctx->listener != nullptr) {
+                    ProgressInfo info;
+                    info.task_id = ctx->task->id();
+                    info.downloaded_bytes = received;
+                    info.total_bytes = total;
+                    info.progress =
+                        total > 0
+                            ? static_cast<float>(received) /
+                                  static_cast<float>(total)
+                            : 0.0f;
+                    ctx->listener->on_progress(info);
+                }
+            },
+            &ctx->cancelled);
+        if (result.ok && !ctx->cancelled.load()) {
+            out.flush();
+            if (!out) {
+                ctx->task->set_error("flush failed on output file");
+                return;
+            }
+            FALCON_LOG_INFO("ED2K peer download complete: {} bytes from {} "
+                            "(peer: {})",
+                            result.bytes_received, source, result.peer_name);
+            ctx->task->set_status(TaskStatus::Completed);
+            return;
+        }
+        last_error =
+            result.error.empty() ? "peer session failed" : result.error;
+        FALCON_LOG_WARN("ED2K peer source failed: {} ({})", source,
+                        last_error);
+    }
+    if (!last_error.empty()) {
+        ctx->task->set_error("ED2K peer download failed: " + last_error);
     }
 }
 

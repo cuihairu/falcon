@@ -385,7 +385,10 @@ endif()
 
 # ED2K protocol
 if(FALCON_ENABLE_ED2K)
-    target_sources(falcon_protocols PRIVATE plugins/ed2k/ed2k_plugin.cpp)
+    target_sources(falcon_protocols PRIVATE
+        plugins/ed2k/ed2k_plugin.cpp
+        plugins/ed2k/ed2k_peer_client.cpp
+    )
     target_compile_definitions(falcon_protocols PRIVATE FALCON_ENABLE_ED2K_PLUGIN)
 endif()
 
