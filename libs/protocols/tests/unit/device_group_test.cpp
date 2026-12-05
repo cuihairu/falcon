@@ -9,10 +9,9 @@
 
 #include <falcon/protocols/net/device_group.hpp>
 
-#include <falcon/protocols/net/device_id.hpp>
-
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -25,7 +24,12 @@ using falcon::net::ApplyChangeStatus;
 using falcon::net::DeviceGroupState;
 using falcon::net::DeviceGroupStore;
 using falcon::net::GroupChange;
+using falcon::net::GroupInvite;
+using falcon::net::GroupInviteLedger;
 using falcon::net::GroupMember;
+using falcon::net::InviteIssueError;
+using falcon::net::InviteRedeemStatus;
+using falcon::net::SignedGroupInvite;
 
 /// 固定种子 → Ed25519 密钥对（确定性；测试只依赖形状不依赖具体值）
 bool make_identity(uint8_t tag,
@@ -366,6 +370,205 @@ TEST_F(DeviceGroupTest, LastMemberRemovalDissolvesGroup)
     // 远端路径：同一确定性规则在副本上生效
     EXPECT_EQ(ApplyChangeStatus::kApplied, bob_store.apply_remote_change(v2));
     EXPECT_TRUE(bob_store.groups().empty());
+}
+
+/* ------------------------------------------------------------------ */
+/* 入组邀请（DDC-007a）                                                */
+/* ------------------------------------------------------------------ */
+
+class DeviceGroupInviteTest : public DeviceGroupTest {
+protected:
+    /// 每例现搭：Alice 建组并邀入 Bob（ledger 挂在 Alice 的副本上）
+    void SetUp() override
+    {
+        DeviceGroupTest::SetUp();
+        store = std::make_unique<DeviceGroupStore>([&] { return now; });
+        const DeviceGroupState g = store->create_group("home", alice_id, "Alice");
+        GroupMember bob;
+        bob.device_id = bob_id;
+        bob.name = "Bob";
+        store->add_member(g.group_id, bob, alice_id);
+        ledger = std::make_unique<GroupInviteLedger>(*store, [&] { return now; });
+    }
+
+    std::int64_t now = 1000;
+    std::unique_ptr<DeviceGroupStore> store;
+    std::unique_ptr<GroupInviteLedger> ledger;
+};
+
+TEST_F(DeviceGroupInviteTest, PayloadIsDeterministic)
+{
+    GroupInvite inv;
+    inv.group_id = "dg0123456789abcdef";
+    inv.code = "00112233445566778899aabbccddeeff";
+    inv.issued_by = alice_id;
+    inv.created_at = 1000;
+    inv.expires_at = 4600;
+    const auto p1 = falcon::net::make_invite_payload(inv);
+    const auto p2 = falcon::net::make_invite_payload(inv);
+    EXPECT_EQ(p1, p2);
+    EXPECT_EQ(std::string("FGI1"),
+              std::string(p1.begin(), p1.begin() + 4));
+    // 任一字段变化都改变载荷（签名覆盖全部内容）
+    GroupInvite other = inv;
+    other.code[0] = other.code[0] == '0' ? '1' : '0';
+    EXPECT_NE(p1, falcon::net::make_invite_payload(other));
+    other = inv;
+    other.expires_at += 1;
+    EXPECT_NE(p1, falcon::net::make_invite_payload(other));
+    other = inv;
+    other.issued_by = bob_id;
+    EXPECT_NE(p1, falcon::net::make_invite_payload(other));
+}
+
+TEST_F(DeviceGroupInviteTest, IssueRequiresMembershipAndKeyMatch)
+{
+    // 找回组 id
+    ASSERT_EQ(std::size_t(1), store->groups().size());
+    const std::string gid = store->groups()[0].group_id;
+
+    EXPECT_EQ(InviteIssueError::kUnknownGroup,
+              ledger->issue_invite("no-such-group", alice_id, alice_secret, 60).error);
+    // Carol 不在册：不可信成员不得签发
+    EXPECT_EQ(InviteIssueError::kNotMember,
+              ledger->issue_invite(gid, carol_id, carol_secret, 60).error);
+    // 密钥与所声称身份不匹配（占有性证明失败）：冒 Bob 之名用 Alice 的钥匙
+    EXPECT_EQ(InviteIssueError::kBadKey,
+              ledger->issue_invite(gid, bob_id, alice_secret, 60).error);
+    EXPECT_EQ(InviteIssueError::kBadKey,
+              ledger->issue_invite(gid, alice_id, bob_secret, 60).error);
+    EXPECT_THROW(ledger->issue_invite(gid, alice_id, alice_secret, 0),
+                 std::invalid_argument);
+    EXPECT_THROW(ledger->issue_invite(gid, alice_id, alice_secret, -5),
+                 std::invalid_argument);
+
+    // 在册成员 + 匹配私钥：签发成功，签发者字段自洽
+    const auto ok = ledger->issue_invite(gid, alice_id, alice_secret, 3600);
+    ASSERT_TRUE(ok.ok());
+    EXPECT_EQ(gid, ok.invite.invite.group_id);
+    EXPECT_EQ(alice_id, ok.invite.invite.issued_by);
+    EXPECT_EQ(alice_id, ok.invite.issuer_public_key);
+    EXPECT_EQ(1000, ok.invite.invite.created_at);
+    EXPECT_EQ(4600, ok.invite.invite.expires_at);
+    EXPECT_EQ(std::size_t(32), ok.invite.invite.code.size());
+    EXPECT_EQ(std::size_t(128), ok.invite.signature.size());
+}
+
+TEST_F(DeviceGroupInviteTest, RedeemAcceptsOnceThenRejectsReuse)
+{
+    ASSERT_EQ(std::size_t(1), store->groups().size());
+    const std::string gid = store->groups()[0].group_id;
+    const auto issued = ledger->issue_invite(gid, bob_id, bob_secret, 3600);
+    ASSERT_TRUE(issued.ok());
+
+    EXPECT_EQ(InviteRedeemStatus::kAccepted, ledger->redeem_invite(issued.invite));
+    // 一次性：同码第二次消费即拒（重放）
+    EXPECT_EQ(InviteRedeemStatus::kUsed, ledger->redeem_invite(issued.invite));
+}
+
+TEST_F(DeviceGroupInviteTest, TamperedInviteFailsVerification)
+{
+    ASSERT_EQ(std::size_t(1), store->groups().size());
+    const std::string gid = store->groups()[0].group_id;
+    const auto issued = ledger->issue_invite(gid, alice_id, alice_secret, 3600);
+    ASSERT_TRUE(issued.ok());
+
+    // 码被改一字（保持 hex 形状）：载荷失配 → 验签失败
+    SignedGroupInvite tampered = issued.invite;
+    tampered.invite.code[0] = tampered.invite.code[0] == '0' ? '1' : '0';
+    EXPECT_EQ(InviteRedeemStatus::kBadSignature, ledger->redeem_invite(tampered));
+
+    // 签名被改一字
+    tampered = issued.invite;
+    tampered.signature[0] = tampered.signature[0] == '0' ? '1' : '0';
+    EXPECT_EQ(InviteRedeemStatus::kBadSignature, ledger->redeem_invite(tampered));
+
+    // 公钥与签发者字段不一致：结构即拒
+    tampered = issued.invite;
+    tampered.issuer_public_key = bob_id;
+    EXPECT_EQ(InviteRedeemStatus::kMalformed, ledger->redeem_invite(tampered));
+
+    // 形状残缺 / hex 非法
+    tampered = issued.invite;
+    tampered.signature = "zz" + tampered.signature.substr(2);
+    EXPECT_EQ(InviteRedeemStatus::kMalformed, ledger->redeem_invite(tampered));
+    tampered = issued.invite;
+    tampered.invite.code.clear();
+    EXPECT_EQ(InviteRedeemStatus::kMalformed, ledger->redeem_invite(tampered));
+
+    // 结构合法 + 签名有效，但码不是本台账签发的：同样拒收（一次性记账
+    // 只认自己签发的码）
+    SignedGroupInvite foreign;
+    foreign.invite.group_id = gid;
+    foreign.invite.code = "deadbeefdeadbeefdeadbeefdeadbeef";
+    foreign.invite.issued_by = alice_id;
+    foreign.invite.created_at = 1000;
+    foreign.invite.expires_at = 4600;
+    foreign.issuer_public_key = alice_id;
+    std::array<uint8_t, 64> sig{};
+    const auto payload = falcon::net::make_invite_payload(foreign.invite);
+    ASSERT_TRUE(falcon::net::ed25519_sign(alice_secret, payload, sig));
+    static const char* kDigits = "0123456789abcdef";
+    for (uint8_t b : sig) {
+        foreign.signature.push_back(kDigits[b >> 4]);
+        foreign.signature.push_back(kDigits[b & 0x0f]);
+    }
+    EXPECT_EQ(InviteRedeemStatus::kMalformed, ledger->redeem_invite(foreign));
+}
+
+TEST_F(DeviceGroupInviteTest, ExpiredInviteCannotBeUsed)
+{
+    ASSERT_EQ(std::size_t(1), store->groups().size());
+    const std::string gid = store->groups()[0].group_id;
+    const auto issued = ledger->issue_invite(gid, alice_id, alice_secret, 3600);
+    ASSERT_TRUE(issued.ok());
+
+    now = 4599;  // 有效期最后一瞬：仍可用
+    EXPECT_EQ(InviteRedeemStatus::kAccepted, ledger->redeem_invite(issued.invite));
+
+    const auto second = ledger->issue_invite(gid, alice_id, alice_secret, 3600);
+    ASSERT_TRUE(second.ok());
+    EXPECT_EQ(4599 + 3600, second.invite.invite.expires_at);
+    now = 4599 + 3600;  // now >= expires_at 即过期（边界当拍拒收）
+    EXPECT_EQ(InviteRedeemStatus::kExpired, ledger->redeem_invite(second.invite));
+    now = 9000;
+    EXPECT_EQ(InviteRedeemStatus::kExpired, ledger->redeem_invite(second.invite));
+}
+
+TEST_F(DeviceGroupInviteTest, RevokedInviteCannotBeUsed)
+{
+    ASSERT_EQ(std::size_t(1), store->groups().size());
+    const std::string gid = store->groups()[0].group_id;
+    const auto issued = ledger->issue_invite(gid, alice_id, alice_secret, 3600);
+    ASSERT_TRUE(issued.ok());
+
+    // 撤销者必须在册（DDC-009：任意可信成员可撤）；非成员撤不动
+    EXPECT_FALSE(ledger->revoke_invite(issued.invite.invite.code, carol_id));
+    EXPECT_FALSE(ledger->revoke_invite("no-such-code", alice_id));
+    EXPECT_TRUE(ledger->revoke_invite(issued.invite.invite.code, bob_id));
+    EXPECT_TRUE(ledger->revoke_invite(issued.invite.invite.code, alice_id));  // 幂等
+    EXPECT_EQ(InviteRedeemStatus::kRevoked, ledger->redeem_invite(issued.invite));
+}
+
+TEST_F(DeviceGroupInviteTest, InviteDiesWhenIssuerRemoved)
+{
+    ASSERT_EQ(std::size_t(1), store->groups().size());
+    const std::string gid = store->groups()[0].group_id;
+    // Bob 签发的邀请；随后 Bob 被移出组
+    const auto issued = ledger->issue_invite(gid, bob_id, bob_secret, 3600);
+    ASSERT_TRUE(issued.ok());
+
+    store->remove_member(gid, bob_id, alice_id);
+    EXPECT_EQ(InviteRedeemStatus::kIssuerNotMember,
+              ledger->redeem_invite(issued.invite));
+
+    // 组整个解散（本地无此组）时同样拒收
+    const auto another = ledger->issue_invite(gid, alice_id, alice_secret, 3600);
+    ASSERT_TRUE(another.ok());
+    store->remove_member(gid, alice_id, alice_id);
+    EXPECT_TRUE(store->groups().empty());
+    EXPECT_EQ(InviteRedeemStatus::kUnknownGroup,
+              ledger->redeem_invite(another.invite));
 }
 
 } // namespace

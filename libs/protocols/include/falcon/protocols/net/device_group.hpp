@@ -1,6 +1,6 @@
 /**
  * @file device_group.hpp
- * @brief 无主设备组：成员表复制态（todo DDC-007）
+ * @brief 无主设备组：成员表复制态 + 一次性签名邀请（todo DDC-007/007a）
  * @author Falcon Team
  * @date 2026-12-05
  *
@@ -15,7 +15,13 @@
  * 任一成员离线不阻塞其余成员的成员表操作——「不依赖某一台常在线的主
  * 设备」的验收即由副本收敛用例钉死。
  *
- * 成员表副本为纯内存态；持久化（DDC-011）在 snapshot()/
+ * 邀请（DDC-007a）：任一在册成员可用其设备身份私钥（Ed25519，
+ * device_id 模块）签发**一次性、可撤销、有时效**的入组邀请。消费前
+ * 双重校验：验签（邀请未被篡改且确由所声称成员签发）+ 签发者**仍是**
+ * 目标组在册成员（成员被移除后其未消费邀请即刻失效）。撤销状态落在
+ * 本地台账，跨设备撤销传播属 DDC-010 链路。
+ *
+ * 成员表副本与台账均为纯内存态；持久化（DDC-011）在 snapshot()/
  * import_snapshot() 之上落盘。同一版本的并发分叉（两副本各自 +1）的
  * 仲裁属 DDC-007c 同步协议的职责，本模块按单写者假设实现并在 apply
  * 入口以版本门暴露冲突面。
@@ -26,6 +32,9 @@
 
 #pragma once
 
+#include <falcon/protocols/net/device_id.hpp>
+
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -126,5 +135,99 @@ private:
     mutable std::mutex mutex_;  ///< mutable：const 快照入口（groups()）同锁
     std::map<std::string, DeviceGroupState> groups_;
 };
+
+/* ------------------------------------------------------------------ */
+/* 入组邀请（DDC-007a）                                                */
+/* ------------------------------------------------------------------ */
+
+/// 一份入组邀请（载荷字段；签名见 SignedGroupInvite）
+struct GroupInvite {
+    std::string group_id;
+    /// 一次性邀请码（32 hex 随机；消费一次即作废）
+    std::string code;
+    /// 签发成员 device_id（64 hex 小写）
+    std::string issued_by;
+    std::int64_t created_at = 0;
+    /// 失效时刻（epoch 秒；now >= expires_at 即拒——「过期邀请无法使用」）
+    std::int64_t expires_at = 0;
+};
+
+/// 签名邀请 = 载荷 + Ed25519 签名（签发者设备身份私钥）+ 验签锚点
+struct SignedGroupInvite {
+    GroupInvite invite;
+    /// 签发者公钥（64 hex；必须与 invite.issued_by 一致，双重校验）
+    std::string issuer_public_key;
+    /// Ed25519 签名（128 hex）
+    std::string signature;
+};
+
+enum class InviteIssueError {
+    kNone = 0,
+    kUnknownGroup,  ///< 本地无此组
+    kNotMember,     ///< 签发者不在册（不可信成员不得签发）
+    kBadKey,        ///< 私钥与所声称 device_id 不匹配（占有性证明失败）
+};
+
+struct InviteIssueResult {
+    SignedGroupInvite invite;
+    InviteIssueError error = InviteIssueError::kNone;
+    bool ok() const { return error == InviteIssueError::kNone; }
+};
+
+enum class InviteRedeemStatus {
+    kAccepted = 0,     ///< 校验全过且一次性消费落账（调用方随后执行入组）
+    kMalformed,        ///< 字段缺失 / hex 非法 / 公钥与签发者不一致
+    kBadSignature,     ///< 验签失败（内容被改 / 伪签）
+    kUnknownGroup,     ///< 本地无此组
+    kIssuerNotMember,  ///< 签发者已不在成员表（其未消费邀请即刻失效）
+    kExpired,          ///< 超过 expires_at
+    kRevoked,          ///< 已被显式撤销
+    kUsed,             ///< 一次性已消费（重放拒绝）
+};
+
+/**
+ * @brief 邀请台账：签发（成员资格 + 密钥占有性证明）、撤销（任意在册
+ * 成员，幂等）、消费（验签 → 在册 → 时效 → 一次性，全过才放行）。
+ *
+ * 消费校验次序（确定序，测试钉死）：结构 → 验签 → 组在册 → 签发者在
+ * 册 → 已用/已撤/过期。成员表数据源即注入的 DeviceGroupStore 副本。
+ */
+class GroupInviteLedger {
+public:
+    /// @param groups 成员表复制态（签发资格与消费校验的成员数据源）
+    /// @param now epoch 秒时钟源（TTL 判定；测试注入）
+    explicit GroupInviteLedger(DeviceGroupStore& groups,
+                               std::function<std::int64_t()> now = {});
+
+    /// 签发：issuer 必须在册且 issuer_secret 能推出其声称的公钥
+    /// （占有性证明）。ttl_seconds <= 0 → std::invalid_argument。
+    InviteIssueResult issue_invite(const std::string& group_id,
+                                   const std::string& issuer_id,
+                                   const std::array<uint8_t, kDeviceSecretBytes>& issuer_secret,
+                                   int ttl_seconds);
+
+    /// 撤销：actor 必须是目标组在册成员（DDC-009 暂行治理：任意可信
+    /// 成员可撤）。未知码 / 非在册 actor → false；重复撤销幂等 true。
+    bool revoke_invite(const std::string& code, const std::string& actor_id);
+
+    /// 消费校验（次序见类注释）；kAccepted 时一次性消费已落账。
+    InviteRedeemStatus redeem_invite(const SignedGroupInvite& invite);
+
+private:
+    struct Record {
+        SignedGroupInvite invite;
+        bool revoked = false;
+        bool used = false;
+    };
+
+    DeviceGroupStore& groups_;
+    std::function<std::int64_t()> now_;
+    std::mutex mutex_;
+    std::map<std::string, Record> by_code_;
+};
+
+/// 签名载荷（本模块自定义，非线协议承诺）：版本标 + 载荷字段 + 定界
+/// 字节 + 大端时间戳。签发/验签共用同一构造（canonical bytes）。
+std::vector<uint8_t> make_invite_payload(const GroupInvite& invite);
 
 } // namespace falcon::net

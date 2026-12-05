@@ -30,6 +30,39 @@ std::string norm_id(const std::string& id)
     return out;
 }
 
+/// 严格 hex → 字节（偶数长、字符须为 hex 位）；失败返回 false
+bool hex_to_bytes(const std::string& hex, std::vector<uint8_t>& out)
+{
+    if (hex.size() % 2 != 0) {
+        return false;
+    }
+    out.clear();
+    out.reserve(hex.size() / 2);
+    for (std::size_t i = 0; i < hex.size(); i += 2) {
+        int hi = std::isdigit(static_cast<unsigned char>(hex[i]))
+                     ? hex[i] - '0'
+                     : (std::tolower(static_cast<unsigned char>(hex[i])) - 'a' + 10);
+        int lo = std::isdigit(static_cast<unsigned char>(hex[i + 1]))
+                     ? hex[i + 1] - '0'
+                     : (std::tolower(static_cast<unsigned char>(hex[i + 1])) - 'a' + 10);
+        if (hi < 0 || hi > 15 || lo < 0 || lo > 15) {
+            return false;
+        }
+        out.push_back(static_cast<uint8_t>((hi << 4) | lo));
+    }
+    return true;
+}
+
+void append_hex(std::string& out, const uint8_t* data, std::size_t len)
+{
+    static const char* kDigits = "0123456789abcdef";
+    out.reserve(out.size() + len * 2);
+    for (std::size_t i = 0; i < len; ++i) {
+        out.push_back(kDigits[data[i] >> 4]);
+        out.push_back(kDigits[data[i] & 0x0f]);
+    }
+}
+
 /// 随机 hex 串（random_device 每次 entropy 抽样直接选字符，与配对码
 /// 同姿态：短生命周期不值得常驻引擎）
 std::string random_hex(std::size_t nbytes)
@@ -65,6 +98,31 @@ bool change_consistent(const DeviceGroupState& state, const GroupChange& change)
 }
 
 } // namespace
+
+std::vector<uint8_t> make_invite_payload(const GroupInvite& invite)
+{
+    // 定界字节分隔字符串字段（device id/码均为 hex，不含 0x00），时间戳
+    // 大端 8 字节定长——签发与验签共用同一构造
+    std::vector<uint8_t> out;
+    const std::string magic = "FGI1";
+    out.insert(out.end(), magic.begin(), magic.end());
+    out.push_back(0x00);
+    out.insert(out.end(), invite.group_id.begin(), invite.group_id.end());
+    out.push_back(0x00);
+    out.insert(out.end(), invite.code.begin(), invite.code.end());
+    out.push_back(0x00);
+    out.insert(out.end(), invite.issued_by.begin(), invite.issued_by.end());
+    out.push_back(0x00);
+    for (int shift = 56; shift >= 0; shift -= 8) {
+        out.push_back(static_cast<uint8_t>(
+            (static_cast<uint64_t>(invite.created_at) >> shift) & 0xFF));
+    }
+    for (int shift = 56; shift >= 0; shift -= 8) {
+        out.push_back(static_cast<uint8_t>(
+            (static_cast<uint64_t>(invite.expires_at) >> shift) & 0xFF));
+    }
+    return out;
+}
 
 /* ------------------------------------------------------------------ */
 /* DeviceGroupStore                                                    */
@@ -293,6 +351,163 @@ std::vector<DeviceGroupState> DeviceGroupStore::groups() const
         out.push_back(entry.second);
     }
     return out;
+}
+
+/* ------------------------------------------------------------------ */
+/* GroupInviteLedger                                                   */
+/* ------------------------------------------------------------------ */
+
+GroupInviteLedger::GroupInviteLedger(DeviceGroupStore& groups,
+                                     std::function<std::int64_t()> now)
+    : groups_(groups),
+      now_(now ? std::move(now)
+               : [] {
+                     return std::chrono::duration_cast<std::chrono::seconds>(
+                         std::chrono::system_clock::now().time_since_epoch())
+                         .count();
+                 })
+{
+}
+
+InviteIssueResult GroupInviteLedger::issue_invite(
+    const std::string& group_id,
+    const std::string& issuer_id,
+    const std::array<uint8_t, kDeviceSecretBytes>& issuer_secret,
+    int ttl_seconds)
+{
+    if (ttl_seconds <= 0) {
+        throw std::invalid_argument("invite ttl must be positive");
+    }
+    InviteIssueResult result;
+
+    DeviceGroupState state;
+    if (!groups_.snapshot(group_id, state)) {
+        result.error = InviteIssueError::kUnknownGroup;
+        return result;
+    }
+    const std::string issuer = norm_id(issuer_id);
+    if (!member_present(state, issuer)) {
+        result.error = InviteIssueError::kNotMember;
+        return result;
+    }
+    // 占有性证明：私钥必须推出签发者所声称的公钥（防冒名签发）
+    DeviceIdentity identity;
+    if (!ed25519_keypair_from_seed(issuer_secret, identity)) {
+        result.error = InviteIssueError::kBadKey;
+        return result;
+    }
+    std::string public_hex;
+    append_hex(public_hex, identity.public_key.data(), identity.public_key.size());
+    if (public_hex != issuer) {
+        result.error = InviteIssueError::kBadKey;
+        return result;
+    }
+
+    // 撞库重抽必须整份重来：签名覆盖码本身，换码不重签会自相矛盾
+    // （验签侧用新码重建载荷即失配）。实际不可能命中，循环只为正确性。
+    for (;;) {
+        SignedGroupInvite signed_invite;
+        signed_invite.invite.group_id = state.group_id;
+        signed_invite.invite.code = random_hex(16);
+        signed_invite.invite.issued_by = issuer;
+        signed_invite.invite.created_at = now_();
+        signed_invite.invite.expires_at = signed_invite.invite.created_at + ttl_seconds;
+        signed_invite.issuer_public_key = public_hex;
+
+        const std::vector<uint8_t> payload =
+            make_invite_payload(signed_invite.invite);
+        std::array<uint8_t, 64> signature{};
+        if (!ed25519_sign(issuer_secret, payload, signature)) {
+            result.error = InviteIssueError::kBadKey;
+            return result;
+        }
+        append_hex(signed_invite.signature, signature.data(), signature.size());
+
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (by_code_.count(signed_invite.invite.code) > 0) {
+            continue;  // 重抽码 → 下一轮重签
+        }
+        Record record;
+        record.invite = signed_invite;
+        by_code_[signed_invite.invite.code] = record;
+        result.invite = signed_invite;
+        return result;
+    }
+}
+
+bool GroupInviteLedger::revoke_invite(const std::string& code,
+                                      const std::string& actor_id)
+{
+    const std::string actor = norm_id(actor_id);
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = by_code_.find(code);
+    if (it == by_code_.end() || actor.empty()) {
+        return false;
+    }
+    // actor 必须是目标组在册成员（DDC-009：任意可信成员可撤）
+    DeviceGroupState state;
+    if (!groups_.snapshot(it->second.invite.invite.group_id, state)
+            || !member_present(state, actor)) {
+        return false;
+    }
+    it->second.revoked = true;
+    return true;
+}
+
+InviteRedeemStatus GroupInviteLedger::redeem_invite(const SignedGroupInvite& invite)
+{
+    // 结构：字段齐 + hex 合法 + 公钥与签发者一致（身份字段互证）
+    std::vector<uint8_t> public_bytes;
+    std::vector<uint8_t> signature_bytes;
+    const GroupInvite& payload_in = invite.invite;
+    if (payload_in.group_id.empty() || payload_in.code.empty()
+            || payload_in.issued_by.empty() || invite.issuer_public_key.empty()
+            || invite.signature.empty()
+            || !hex_to_bytes(norm_id(invite.issuer_public_key), public_bytes)
+            || !hex_to_bytes(norm_id(invite.signature), signature_bytes)
+            || public_bytes.size() != kDeviceIdBytes
+            || signature_bytes.size() != 64
+            || norm_id(invite.issuer_public_key) != norm_id(payload_in.issued_by)) {
+        return InviteRedeemStatus::kMalformed;
+    }
+    // 验签：载荷任何一字被改即出局
+    std::array<uint8_t, kDeviceIdBytes> public_key{};
+    std::copy(public_bytes.begin(), public_bytes.end(), public_key.begin());
+    const std::vector<uint8_t> payload = make_invite_payload(payload_in);
+    std::array<uint8_t, 64> signature{};
+    std::copy(signature_bytes.begin(), signature_bytes.end(), signature.begin());
+    if (!ed25519_verify(public_key, payload, signature)) {
+        return InviteRedeemStatus::kBadSignature;
+    }
+
+    // 台账只消费自己签发的码：一次性记账在本端（跨副本消费记账属
+    // DDC-007b/c 同步协议），来历不明的「合法签名」邀请同样拒收
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = by_code_.find(payload_in.code);
+    if (it == by_code_.end()) {
+        return InviteRedeemStatus::kMalformed;
+    }
+    Record& record = it->second;
+
+    // 签发者必须仍是目标组在册成员（成员被移除 → 其未消费邀请即刻失效）
+    DeviceGroupState state;
+    if (!groups_.snapshot(payload_in.group_id, state)) {
+        return InviteRedeemStatus::kUnknownGroup;
+    }
+    if (!member_present(state, record.invite.invite.issued_by)) {
+        return InviteRedeemStatus::kIssuerNotMember;
+    }
+    if (record.used) {
+        return InviteRedeemStatus::kUsed;
+    }
+    if (record.revoked) {
+        return InviteRedeemStatus::kRevoked;
+    }
+    if (now_() >= payload_in.expires_at) {
+        return InviteRedeemStatus::kExpired;
+    }
+    record.used = true;
+    return InviteRedeemStatus::kAccepted;
 }
 
 } // namespace falcon::net
