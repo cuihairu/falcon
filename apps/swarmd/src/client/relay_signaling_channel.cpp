@@ -128,6 +128,25 @@ void RelaySignalingChannel::linker_loop()
                 });
             if (client->start()) {
                 sid = client->open_session(config_.peer_node);
+                // OPEN 被拒（对端未绑定）时保持 IDENT 绑定原位重试 open，
+                // 不整链重建：两端各自「链断重建」的轮周期相同，会在恒定
+                // RTT 下确定性反相（open 到达时对端恰在重建轮，绑定窗永
+                // 不重叠）；链上重试让双方同时处于绑定态成为可达
+                for (int tries = 0; sid.empty() && tries < 20; ++tries) {
+                    {
+                        std::lock_guard<std::mutex> lock(mutex_);
+                        if (stop_) {
+                            break;
+                        }
+                    }
+                    std::this_thread::sleep_for(
+                        std::chrono::milliseconds(150));
+                    if (client->connected()) {
+                        sid = client->open_session(config_.peer_node);
+                    } else {
+                        break;  // 传输已断：走既有整链重建轮
+                    }
+                }
             }
             ok = !sid.empty();
         }

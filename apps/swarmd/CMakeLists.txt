@@ -154,6 +154,17 @@ else()
 endif()
 
 # ============================================================================
+# 跨机打洞验收对端（DDC-002）：持久身份 + rdv 注册/心跳 + relay 受认证
+# 信令互换候选 + PunchSession 真 UDP 打洞。依赖 client（含信令缝）与
+# protocols（peer_punch）——两者缺席即不编（与 client 同守卫链）。
+# ============================================================================
+if(TARGET falcon_swarm_client AND TARGET falcon_protocols)
+    add_executable(falcon-punch-peer tools/punch_peer_main.cpp)
+    target_link_libraries(falcon-punch-peer PRIVATE falcon_swarm_client)
+    target_compile_features(falcon-punch-peer PRIVATE cxx_std_17)
+endif()
+
+# ============================================================================
 # 可执行：falcon-swarmd（配置 + main；链 rendezvous 与 daemon 包拆出的 core）
 # ============================================================================
 add_executable(falcon-swarmd
