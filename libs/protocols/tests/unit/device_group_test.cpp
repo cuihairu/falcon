@@ -571,4 +571,157 @@ TEST_F(DeviceGroupInviteTest, InviteDiesWhenIssuerRemoved)
               ledger->redeem_invite(another.invite));
 }
 
+/* ------------------------------------------------------------------ */
+/* 凭邀请入组（DDC-007b 模块级）                                        */
+/* ------------------------------------------------------------------ */
+
+TEST_F(DeviceGroupInviteTest, JoinWithValidInviteLandsInInvitedGroupOnly)
+{
+    ASSERT_EQ(std::size_t(1), store->groups().size());
+    const std::string gid = store->groups()[0].group_id;
+    const auto issued = ledger->issue_invite(gid, alice_id, alice_secret, 3600);
+    ASSERT_TRUE(issued.ok());
+
+    // Bob 主持 Carol 凭邀请入组：入的是邀请所绑的组，actor=主持成员
+    const falcon::net::InviteJoinResult joined = falcon::net::join_with_invite(
+        *ledger, *store, issued.invite, bob_id, carol_id, carol_secret, "Carol");
+    ASSERT_TRUE(joined.ok());
+    EXPECT_EQ(GroupChange::Op::kAdd, joined.change.op);
+    EXPECT_EQ(gid, joined.change.group_id);
+    EXPECT_EQ(bob_id, joined.change.actor_id);
+    EXPECT_EQ(carol_id, joined.change.member.device_id);
+    EXPECT_EQ(bob_id, joined.change.member.added_by);
+
+    DeviceGroupState g;
+    ASSERT_TRUE(store->snapshot(gid, g));
+    EXPECT_EQ(3, g.version);
+    ASSERT_EQ(std::size_t(3), g.members.size());
+    EXPECT_EQ(carol_id, g.members[2].device_id);
+
+    // 别的组不受牵连：Alice 另建一组，Carol 不在其中
+    const DeviceGroupState other = store->create_group("work", alice_id, "Alice");
+    DeviceGroupState o;
+    ASSERT_TRUE(store->snapshot(other.group_id, o));
+    EXPECT_EQ(std::size_t(1), o.members.size());
+    EXPECT_EQ(std::size_t(2), store->groups().size());
+}
+
+TEST_F(DeviceGroupInviteTest, JoinRejectsReplayAndInvalidInvites)
+{
+    ASSERT_EQ(std::size_t(1), store->groups().size());
+    const std::string gid = store->groups()[0].group_id;
+    const auto issued = ledger->issue_invite(gid, alice_id, alice_secret, 3600);
+    ASSERT_TRUE(issued.ok());
+
+    ASSERT_TRUE(falcon::net::join_with_invite(*ledger, *store, issued.invite,
+                                              bob_id, carol_id, carol_secret)
+                    .ok());
+    // 重放两态：同设备再来 → 重入预检（kAlreadyMember，不触邀请层）；
+    // 新设备持已烧之码 → 一次性层拒收（kUsed）。成员表都原地不动
+    std::array<uint8_t, 32> dave_secret{};
+    std::string dave_id;
+    ASSERT_TRUE(make_identity(0xD4, dave_secret, dave_id));
+    EXPECT_EQ(falcon::net::InviteJoinError::kAlreadyMember,
+              falcon::net::join_with_invite(*ledger, *store, issued.invite,
+                                            bob_id, carol_id, carol_secret)
+                  .error);
+    EXPECT_EQ(falcon::net::InviteJoinError::kUsed,
+              falcon::net::join_with_invite(*ledger, *store, issued.invite,
+                                            bob_id, dave_id, dave_secret)
+                  .error);
+    DeviceGroupState g;
+    ASSERT_TRUE(store->snapshot(gid, g));
+    EXPECT_EQ(3, g.version);
+    ASSERT_EQ(std::size_t(3), g.members.size());
+
+    // 篡改码：验签失败，无成员表变化，且真码未被烧掉
+    const auto fresh = ledger->issue_invite(gid, alice_id, alice_secret, 3600);
+    ASSERT_TRUE(fresh.ok());
+    SignedGroupInvite tampered = fresh.invite;
+    tampered.invite.code[0] = tampered.invite.code[0] == '0' ? '1' : '0';
+    EXPECT_EQ(falcon::net::InviteJoinError::kBadSignature,
+              falcon::net::join_with_invite(*ledger, *store, tampered,
+                                            bob_id, dave_id, dave_secret)
+                  .error);
+    DeviceGroupState g2;
+    ASSERT_TRUE(store->snapshot(gid, g2));
+    EXPECT_EQ(3, g2.version);
+    // 同一真码随后仍可用（篡改尝试不消费）：dave 走完入组
+    EXPECT_TRUE(falcon::net::join_with_invite(*ledger, *store, fresh.invite,
+                                              bob_id, dave_id, dave_secret)
+                    .ok());
+    DeviceGroupState g3;
+    ASSERT_TRUE(store->snapshot(gid, g3));
+    EXPECT_EQ(4, g3.version);
+    ASSERT_EQ(std::size_t(4), g3.members.size());
+    EXPECT_EQ(dave_id, g3.members[3].device_id);
+}
+
+TEST_F(DeviceGroupInviteTest, JoinRejectsBadIdentityAndKeepsCodeUsable)
+{
+    ASSERT_EQ(std::size_t(1), store->groups().size());
+    const std::string gid = store->groups()[0].group_id;
+    const auto issued = ledger->issue_invite(gid, alice_id, alice_secret, 3600);
+    ASSERT_TRUE(issued.ok());
+
+    // 冒 Carol 之名用 Alice 的钥匙：占有性证明失败，且不烧码
+    EXPECT_EQ(falcon::net::InviteJoinError::kBadKey,
+              falcon::net::join_with_invite(*ledger, *store, issued.invite,
+                                            bob_id, carol_id, alice_secret)
+                  .error);
+    // 同一码随后由真 Carol 用对：仍然可用
+    EXPECT_TRUE(falcon::net::join_with_invite(*ledger, *store, issued.invite,
+                                              bob_id, carol_id, carol_secret)
+                    .ok());
+}
+
+TEST_F(DeviceGroupInviteTest, JoinRejectsAlreadyMemberAndHostNotMember)
+{
+    ASSERT_EQ(std::size_t(1), store->groups().size());
+    const std::string gid = store->groups()[0].group_id;
+    const auto issued = ledger->issue_invite(gid, alice_id, alice_secret, 3600);
+    ASSERT_TRUE(issued.ok());
+
+    // 重入拒绝（Bob 已在组），且不烧码
+    EXPECT_EQ(falcon::net::InviteJoinError::kAlreadyMember,
+              falcon::net::join_with_invite(*ledger, *store, issued.invite,
+                                            alice_id, bob_id, bob_secret)
+                  .error);
+    // 主持成员不在册（Carol 尚未入组不得主持）
+    EXPECT_EQ(falcon::net::InviteJoinError::kHostNotMember,
+              falcon::net::join_with_invite(*ledger, *store, issued.invite,
+                                            carol_id, carol_id, carol_secret)
+                  .error);
+    // 预检失败都没烧码：随后正常入组仍一次成功
+    EXPECT_TRUE(falcon::net::join_with_invite(*ledger, *store, issued.invite,
+                                              bob_id, carol_id, carol_secret)
+                    .ok());
+}
+
+TEST_F(DeviceGroupInviteTest, JoinHonoursExpiryAndIssuerRemoval)
+{
+    ASSERT_EQ(std::size_t(1), store->groups().size());
+    const std::string gid = store->groups()[0].group_id;
+    const auto issued = ledger->issue_invite(gid, alice_id, alice_secret, 3600);
+    ASSERT_TRUE(issued.ok());
+
+    now = 100000;  // 远超 expires_at（1000 + 3600）
+    EXPECT_EQ(falcon::net::InviteJoinError::kExpired,
+              falcon::net::join_with_invite(*ledger, *store, issued.invite,
+                                            bob_id, carol_id, carol_secret)
+                  .error);
+    DeviceGroupState g;
+    ASSERT_TRUE(store->snapshot(gid, g));
+    EXPECT_EQ(2, g.version);  // 拒收未入账
+
+    // 签发者被移除：其未消费邀请即死
+    const auto fresh = ledger->issue_invite(gid, bob_id, bob_secret, 3600);
+    ASSERT_TRUE(fresh.ok());
+    store->remove_member(gid, bob_id, alice_id);
+    EXPECT_EQ(falcon::net::InviteJoinError::kIssuerNotMember,
+              falcon::net::join_with_invite(*ledger, *store, fresh.invite,
+                                            alice_id, carol_id, carol_secret)
+                  .error);
+}
+
 } // namespace

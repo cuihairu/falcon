@@ -510,4 +510,69 @@ InviteRedeemStatus GroupInviteLedger::redeem_invite(const SignedGroupInvite& inv
     return InviteRedeemStatus::kAccepted;
 }
 
+InviteJoinResult join_with_invite(GroupInviteLedger& ledger,
+                                  DeviceGroupStore& groups,
+                                  const SignedGroupInvite& invite,
+                                  const std::string& host_member_id,
+                                  const std::string& joining_device_id,
+                                  const std::array<uint8_t, kDeviceSecretBytes>& joining_secret,
+                                  const std::string& joining_name)
+{
+    InviteJoinResult result;
+
+    // 1. 加入设备身份占有性证明（先于一切，不烧码）
+    const std::string joining = norm_id(joining_device_id);
+    DeviceIdentity identity;
+    std::string derived_hex;
+    if (joining.empty() || !ed25519_keypair_from_seed(joining_secret, identity)) {
+        result.error = InviteJoinError::kBadKey;
+        return result;
+    }
+    append_hex(derived_hex, identity.public_key.data(), identity.public_key.size());
+    if (derived_hex != joining) {
+        result.error = InviteJoinError::kBadKey;
+        return result;
+    }
+
+    // 2. 目标组/主持成员/重入预检（同样不烧码）
+    DeviceGroupState state;
+    if (!groups.snapshot(invite.invite.group_id, state)) {
+        result.error = InviteJoinError::kUnknownGroup;
+        return result;
+    }
+    const std::string host = norm_id(host_member_id);
+    if (!member_present(state, host)) {
+        result.error = InviteJoinError::kHostNotMember;
+        return result;
+    }
+    if (member_present(state, joining)) {
+        result.error = InviteJoinError::kAlreadyMember;
+        return result;
+    }
+
+    // 3. 邀请消费校验（验签/签发者在册/时效/一次性）
+    InviteRedeemStatus redeem = ledger.redeem_invite(invite);
+    if (redeem != InviteRedeemStatus::kAccepted) {
+        switch (redeem) {
+            case InviteRedeemStatus::kMalformed:       result.error = InviteJoinError::kMalformed; break;
+            case InviteRedeemStatus::kBadSignature:    result.error = InviteJoinError::kBadSignature; break;
+            case InviteRedeemStatus::kUnknownGroup:    result.error = InviteJoinError::kUnknownGroup; break;
+            case InviteRedeemStatus::kIssuerNotMember: result.error = InviteJoinError::kIssuerNotMember; break;
+            case InviteRedeemStatus::kExpired:         result.error = InviteJoinError::kExpired; break;
+            case InviteRedeemStatus::kRevoked:         result.error = InviteJoinError::kRevoked; break;
+            case InviteRedeemStatus::kUsed:            result.error = InviteJoinError::kUsed; break;
+            case InviteRedeemStatus::kAccepted:        break;  // 不可达
+        }
+        return result;
+    }
+
+    // 4. 入账：成员只落在 invite.group_id，actor = 主持成员
+    GroupMember member;
+    member.device_id = joining;
+    member.name = joining_name;
+    member.added_by = host;  // joined_at 留 0：add_member 以时钟源回填
+    result.change = groups.add_member(invite.invite.group_id, member, host);
+    return result;
+}
+
 } // namespace falcon::net

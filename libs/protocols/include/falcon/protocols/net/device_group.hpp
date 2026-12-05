@@ -230,4 +230,54 @@ private:
 /// 字节 + 大端时间戳。签发/验签共用同一构造（canonical bytes）。
 std::vector<uint8_t> make_invite_payload(const GroupInvite& invite);
 
+/* ------------------------------------------------------------------ */
+/* 凭邀请入组（todo DDC-007b 模块级）                                   */
+/* ------------------------------------------------------------------ */
+
+/// 加入设备身份占有性证明失败（私钥推不出所声称 device_id）
+enum class InviteJoinError {
+    kNone = 0,
+    kBadKey,
+    /// 主持成员不在册（新设备自身尚未在册，入组须由在册成员代为入账）
+    kHostNotMember,
+    /// 加入设备已在目标组（重入拒绝）
+    kAlreadyMember,
+    kMalformed,
+    kBadSignature,
+    kUnknownGroup,
+    kIssuerNotMember,
+    kExpired,
+    kRevoked,
+    kUsed,
+};
+
+struct InviteJoinResult {
+    /// kNone 时有定义：入组变更（带新版本，供版本门广播，DDC-007c）
+    GroupChange change;
+    InviteJoinError error = InviteJoinError::kNone;
+    bool ok() const { return error == InviteJoinError::kNone; }
+};
+
+/**
+ * @brief 新设备凭邀请加入设备组（成员侧主持）。
+ *
+ * 流程次序（错误不烧码——一次性消费只发生在全部预检通过后）：
+ *   1. 加入设备身份占有性证明（joining_secret 须推出 joining_device_id）
+ *   2. 目标组在册 + host_member 在册 + 加入设备未在组（重入拒绝）
+ *   3. redeem（验签/签发者在册/时效/一次性，全过才消费）
+ *   4. add_member 入账——成员落在 invite.group_id（只加入对应组，别组
+ *      不受影响），added_by/actor = 主持成员
+ *
+ * 跨机交换（邀请如何送达、身份如何互换）属 DDC-007b/c 的传输面，本
+ * 函数只钉「有效邀请 + 身份验证 → 只入对应组；重放/无效邀请拒收且
+ * 不烧码」的成员侧语义。
+ */
+InviteJoinResult join_with_invite(GroupInviteLedger& ledger,
+                                  DeviceGroupStore& groups,
+                                  const SignedGroupInvite& invite,
+                                  const std::string& host_member_id,
+                                  const std::string& joining_device_id,
+                                  const std::array<uint8_t, kDeviceSecretBytes>& joining_secret,
+                                  const std::string& joining_name = {});
+
 } // namespace falcon::net
