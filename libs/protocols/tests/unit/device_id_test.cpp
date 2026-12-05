@@ -8,8 +8,13 @@
 
 #include <falcon/protocols/net/device_id.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cstring>
+#include <filesystem>
+#include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -201,6 +206,125 @@ TEST(DeviceIdTest, IdentitiesAcrossManySerialsAreDistinct)
         seen.insert(std::string(reinterpret_cast<const char*>(id.public_key.data()), 8));
     }
     EXPECT_EQ(std::set<std::string>::size_type(17), seen.size());
+}
+
+// ---- DDC-001 L1：TPM 2.0 EK 层（注入式 provider；默认探测按环境对账） ----
+
+namespace {
+
+using falcon::net::collect_hardware_fingerprint_with;
+using falcon::net::probe_tpm_ek_default;
+using falcon::net::TpmEk;
+using falcon::net::TpmEkProvider;
+
+/// 确定性伪 EK 公钥（形状对齐 TPMT_PUBLIC ~300 字节级；二进制含 NUL）
+std::vector<uint8_t> fake_ek(const std::string& seed)
+{
+    std::vector<uint8_t> ek(300);
+    for (std::size_t i = 0; i < ek.size(); ++i) {
+        ek[i] = static_cast<uint8_t>((seed[i % seed.size()] + i * 7) & 0xFF);
+    }
+    return ek;
+}
+
+falcon::net::HardwareFingerprint fingerprint_with_ek(
+    const std::vector<uint8_t>& ek)
+{
+    return collect_hardware_fingerprint_with([&] {
+        return std::optional<TpmEk>(TpmEk{ek, "fake EK (test)"});
+    });
+}
+
+} // namespace
+
+/// EK provider 命中：source=kTpmEk，元组 = 无 EK 元组 + 纯追加 blob
+///（采集路径只做字段并入，不改既有字节），可派生身份
+TEST(DeviceIdTest, TpmEkProviderAnchorsIdentityAboveDmi)
+{
+    const auto ek = fake_ek("ek-alpha");
+    const HardwareFingerprint dmi_only = collect_hardware_fingerprint_with([] {
+        return std::optional<TpmEk>{};
+    });
+    const HardwareFingerprint fp = fingerprint_with_ek(ek);
+    EXPECT_EQ(fp.source, HardwareSource::kTpmEk);
+
+    std::vector<uint8_t> expect = dmi_only.normalized;
+    expect[0] = static_cast<uint8_t>(expect[0] | (0x04 << 4));  // EK 存在位
+    expect.push_back(0x06);
+    expect.push_back(static_cast<uint8_t>((ek.size() >> 8) & 0xFF));
+    expect.push_back(static_cast<uint8_t>(ek.size() & 0xFF));
+    expect.insert(expect.end(), ek.begin(), ek.end());
+    EXPECT_EQ(fp.normalized, expect);
+
+    DeviceIdentity id;
+    EXPECT_TRUE(falcon::net::derive_device_identity_from(fp, id));
+}
+
+/// 同一 EK 派生同一身份；EK 变化身份即变（锚定面确系 EK 本身）
+TEST(DeviceIdTest, TpmEkIdentityIsStableAndDistinct)
+{
+    DeviceIdentity a1, a2, b;
+    ASSERT_TRUE(falcon::net::derive_device_identity_from(
+        fingerprint_with_ek(fake_ek("ek-alpha")), a1));
+    ASSERT_TRUE(falcon::net::derive_device_identity_from(
+        fingerprint_with_ek(fake_ek("ek-alpha")), a2));
+    ASSERT_TRUE(falcon::net::derive_device_identity_from(
+        fingerprint_with_ek(fake_ek("ek-beta")), b));
+    EXPECT_EQ(a1.public_key, a2.public_key);
+    EXPECT_NE(a1.public_key, b.public_key);
+}
+
+/// EK 缺失 / 空公钥 / provider 抛异常：一律降级（不出现 kTpmEk）
+TEST(DeviceIdTest, MissingOrEmptyOrThrowingEkFallsBackToDmi)
+{
+    EXPECT_NE(collect_hardware_fingerprint_with([] {
+                  return std::optional<TpmEk>{};
+              }).source,
+              HardwareSource::kTpmEk);
+    EXPECT_NE(collect_hardware_fingerprint_with([] {
+                  return std::optional<TpmEk>(TpmEk{{}, "empty"});
+              }).source,
+              HardwareSource::kTpmEk);
+    EXPECT_NE(collect_hardware_fingerprint_with(
+                  []() -> std::optional<TpmEk> { throw std::runtime_error("x"); })
+                  .source,
+              HardwareSource::kTpmEk);
+}
+
+/// 仅 EK 无 DMI 序列号（VM 常见形状）：L1 独立足以派生身份
+TEST(DeviceIdTest, EkAloneFingerprintDerivesIdentity)
+{
+    const auto ek = fake_ek("ek-solo");
+    HardwareFingerprint fp;
+    // 手工构造仅含 EK 字段的元组（无任何 DMI 字段）
+    fp.normalized.push_back(0x01);
+    fp.normalized.push_back(0x06);
+    fp.normalized.push_back(static_cast<uint8_t>((ek.size() >> 8) & 0xFF));
+    fp.normalized.push_back(static_cast<uint8_t>(ek.size() & 0xFF));
+    fp.normalized.insert(fp.normalized.end(), ek.begin(), ek.end());
+    fp.normalized[0] = static_cast<uint8_t>(0x01 | (0x04 << 4));
+    fp.source = HardwareSource::kTpmEk;
+
+    DeviceIdentity id;
+    ASSERT_TRUE(falcon::net::derive_device_identity_from(fp, id));
+    // 派生密钥可用：签名/验签闭环（L1 独立足以承载身份）
+    std::array<uint8_t, 64> sig{};
+    const std::vector<uint8_t> msg{'p', 'r', 'o', 'o', 'f'};
+    ASSERT_TRUE(falcon::net::ed25519_sign(id.secret_key, msg, sig));
+    EXPECT_TRUE(falcon::net::ed25519_verify(id.public_key, msg, sig));
+}
+
+/// 默认探测与本机环境对账：无 TPM 节点 ⇒ 恒 nullopt（有 TPM 的真机
+/// 走真硬件验证，本用例 skip 不冒充覆盖）
+TEST(DeviceIdTest, DefaultProbeAgreesWithHostTpmPresence)
+{
+    const bool tpm_node =
+        std::filesystem::exists("/sys/class/tpm/tpmrm0") ||
+        std::filesystem::exists("/sys/class/tpm/tpm0");
+    if (tpm_node) {
+        GTEST_SKIP() << "TPM node present on host; EK path verified on real hardware";
+    }
+    EXPECT_FALSE(probe_tpm_ek_default().has_value());
 }
 
 } // namespace

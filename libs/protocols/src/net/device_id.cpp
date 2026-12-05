@@ -18,7 +18,11 @@
 #include "falcon/protocols/net/device_id.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <iterator>
 
@@ -154,6 +158,17 @@ void append_field(std::vector<uint8_t>& out, uint8_t tag,
     out.insert(out.end(), value.begin(), value.end());
 }
 
+/// 二进制字段（DDC-001 EK 公钥 ~300 字节超 uint8 长度）：tag + 16 位
+/// 大端长度 + 原始字节。仅新 tag（0x06）使用该编码，既有字段不动。
+void append_blob(std::vector<uint8_t>& out, uint8_t tag,
+                 const std::vector<uint8_t>& blob)
+{
+    out.push_back(tag);
+    out.push_back(static_cast<uint8_t>((blob.size() >> 8) & 0xFF));
+    out.push_back(static_cast<uint8_t>(blob.size() & 0xFF));
+    out.insert(out.end(), blob.begin(), blob.end());
+}
+
 #if defined(__linux__)
 
 bool read_file_trimmed(const char* path, std::string& out)
@@ -203,6 +218,58 @@ bool read_dmi(const char* name, std::string& out)
     }
 #endif
     return false;
+}
+
+/// DDC-001 L1：TPM 2.0 EK 公钥采集（Linux）。
+/// 存在性：/sys/class/tpm/{tpmrm0,tpm0}（内核字符设备已驱动）；
+/// EK 公钥：tpm2-tools 的 tpm2_readpublic 只读 EK 持久句柄 0x81010001，
+/// 落临时文件读回（输出路径跨工具版本最稳），带 timeout 防真实 TPM
+/// 设备读挂死。工具缺席 / EK 未 provisioned / 任何失败 → nullopt，
+/// 上层降级 DMI。非交互有界，绝不等待用户（与 read_dmi 的 sudo -n
+/// 同纪律）；只读，不创建/改写任何 TPM 对象。
+std::optional<TpmEk> probe_tpm_ek_linux()
+{
+    std::error_code ec;
+    const bool tpm_node =
+        std::filesystem::exists("/sys/class/tpm/tpmrm0", ec) ||
+        std::filesystem::exists("/sys/class/tpm/tpm0", ec);
+    if (!tpm_node) {
+        return std::nullopt;
+    }
+    static std::atomic<uint32_t> probe_seq{0};
+    const std::filesystem::path out = std::filesystem::temp_directory_path(ec)
+        / ("falcon-ek-" + std::to_string(::getpid()) + "-"
+           + std::to_string(probe_seq.fetch_add(1)) + ".pub");
+    if (ec) {
+        return std::nullopt;
+    }
+    const std::string cmd = "timeout 5 tpm2_readpublic -c 0x81010001 -o "
+                            + out.generic_string() + " 2>/dev/null";
+    FILE* pipe = popen(cmd.c_str(), "r");
+    bool ok = false;
+    if (pipe) {
+        char drain[256];
+        while (fgets(drain, sizeof(drain), pipe) != nullptr) {
+            // 排干 stdout，防对端管道写满阻塞
+        }
+        ok = pclose(pipe) == 0;
+    }
+    if (ok) {
+        std::ifstream f(out, std::ios::binary);
+        if (f) {
+            std::vector<uint8_t> pub((std::istreambuf_iterator<char>(f)),
+                                     std::istreambuf_iterator<char>());
+            if (!pub.empty()) {
+                TpmEk ek;
+                ek.ek_public = std::move(pub);
+                ek.description = "TPM 2.0 EK (tpm2-tools, handle 0x81010001)";
+                std::filesystem::remove(out, ec);
+                return ek;
+            }
+        }
+    }
+    std::filesystem::remove(out, ec);
+    return std::nullopt;
 }
 
 #endif
@@ -308,7 +375,8 @@ bool hkdf_sha256(const std::vector<uint8_t>& ikm,
 
 } // namespace
 
-HardwareFingerprint collect_hardware_fingerprint()
+/// L2：DMI/SMBIOS 元组采集（平台分支 + 规范化，DDC-002 批既有逻辑）
+HardwareFingerprint collect_dmi_tuple()
 {
     HardwareFingerprint fp;
     std::string board_vendor;
@@ -382,6 +450,55 @@ HardwareFingerprint collect_hardware_fingerprint()
     }
     fp.normalized = std::move(normalized);
     return fp;
+}
+
+std::optional<TpmEk> probe_tpm_ek_default()
+{
+#if defined(__linux__)
+    return probe_tpm_ek_linux();
+#else
+    // Windows（NCrypt/PCP）与 macOS（无独立 TPM）EK 采集未接：
+    // 如实 nullopt，上层走 DMI——不写无法本证伪的盲代码
+    return std::nullopt;
+#endif
+}
+
+HardwareFingerprint collect_hardware_fingerprint_with(
+    const TpmEkProvider& tpm_ek)
+{
+    HardwareFingerprint fp = collect_dmi_tuple();
+    if (!tpm_ek) {
+        return fp;
+    }
+    // provider 抛异常按「EK 不可用」收口：采集永不向上抛
+    std::optional<TpmEk> ek;
+    try {
+        ek = tpm_ek();
+    } catch (...) {
+        ek = std::nullopt;
+    }
+    if (!ek || ek->ek_public.empty()) {
+        return fp;
+    }
+    // L1 命中：EK 公钥并入元组（tag 0x06 + 存在位 0x04），DMI 字段
+    // 照常保留（同板同 TPM，锚定面更全）。source 翻 kTpmEk——含 EK
+    // 字段的元组派生身份随 EK 走。
+    append_blob(fp.normalized, 0x06, ek->ek_public);
+    fp.normalized[0] = static_cast<uint8_t>(fp.normalized[0] | (0x04 << 4));
+    const bool had_dmi = fp.source == HardwareSource::kDmiTuple;
+    fp.source = HardwareSource::kTpmEk;
+    fp.description = had_dmi ? std::string("TPM 2.0 EK + DMI fields")
+                             : std::string("TPM 2.0 EK (no DMI serials)");
+    if (!ek->description.empty()) {
+        fp.description += ": ";
+        fp.description += ek->description;
+    }
+    return fp;
+}
+
+HardwareFingerprint collect_hardware_fingerprint()
+{
+    return collect_hardware_fingerprint_with(probe_tpm_ek_default);
 }
 
 std::unique_ptr<DerivedKey> derive_seed(const HardwareFingerprint& fp)

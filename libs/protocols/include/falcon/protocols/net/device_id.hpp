@@ -28,7 +28,9 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -43,7 +45,9 @@ inline constexpr std::size_t kDeviceSecretBytes = 32;
 enum class HardwareSource {
     kNone = 0,
     kDmiTuple = 1,   ///< L2: DMI/SMBIOS 元组
-    kTpmEk = 2,      ///< L1: TPM 2.0 EK 公钥（未来接入；当前不采集）
+    kTpmEk = 2,      ///< L1: TPM 2.0 EK 公钥（DDC-001；Linux 默认探测见
+                     ///<  probe_tpm_ek_default——TPM 存在且 EK 已
+                     ///<  provisioned 时命中，否则逐层降级）
     kDiskFallback = 3, ///< 兜底：随机密钥落盘（重装即失）
 };
 
@@ -57,6 +61,19 @@ struct HardwareFingerprint {
     std::string description;
 };
 
+/// TPM 2.0 EK 采集结果（DDC-001 L1）
+struct TpmEk {
+    /// EK 公钥（TPMT_PUBLIC 规范序列化原样；二进制安全，规范元组里
+    /// 以 tag 0x06 + 16 位长度编码）
+    std::vector<uint8_t> ek_public;
+    /// 人类可读说明（来源工具/路径，日志用）
+    std::string description;
+};
+
+/// EK 采集器接缝：默认实现 probe_tpm_ek_default；测试注入替身用。
+/// 返回 nullopt 或空 ek_public 一律视为不可用（调用方降级 DMI 层）。
+using TpmEkProvider = std::function<std::optional<TpmEk>()>;
+
 /// 派生出的设备身份
 struct DeviceIdentity {
     std::array<uint8_t, kDeviceIdBytes> public_key{};
@@ -65,10 +82,31 @@ struct DeviceIdentity {
 };
 
 /**
+ * @brief 平台默认 TPM 2.0 EK 探测（同步，有界耗时，绝不阻塞、非交互）。
+ *
+ * Linux：/sys/class/tpm/tpmrm0|tpm0 判 TPM 存在；EK 公钥经 tpm2-tools
+ * 的 tpm2_readpublic 只读 EK 持久句柄 0x81010001（工具缺席 / EK 未
+ * provisioned / 超时 / 任何失败一律 nullopt）。Windows/macOS：EK 采集
+ * 未接（Windows NCrypt/PCP 与 macOS 无独立 TPM，随平台验证批补），
+ * 恒 nullopt。本函数只读系统接口，不创建/改写任何 TPM 对象。
+ */
+std::optional<TpmEk> probe_tpm_ek_default();
+
+/**
+ * @brief 注入式指纹采集（DDC-001 测试接缝）：TPM EK（provider 返回非空
+ *        ek_public 时命中 L1，normalized 追加 tag 0x06 字段并置存在位）
+ *        + DMI/SMBIOS 字段照常并入；EK 缺失/空公钥/provider 抛异常 →
+ *        既有 DMI 层行为不变。
+ */
+HardwareFingerprint collect_hardware_fingerprint_with(
+    const TpmEkProvider& tpm_ek);
+
+/**
  * @brief 采集本机硬件指纹（同步，有界耗时；失败逐层降级）。
  *
- * 返回值恒非空 normalized（全空平台返回仅含平台标志的占位元组），
- * source 标明实际命中层级。只读系统接口，不联网。
+ * L1 TPM EK（probe_tpm_ek_default 命中时）→ L2 DMI/SMBIOS。返回值恒
+ * 非空 normalized（全空平台返回仅含平台标志的占位元组），source 标明
+ * 实际命中层级。只读系统接口，不联网。
  */
 HardwareFingerprint collect_hardware_fingerprint();
 
