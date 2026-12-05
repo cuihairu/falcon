@@ -18,6 +18,8 @@
 #include <QClipboard>
 #include <QContextMenuEvent>
 #include <QDesktopServices>
+#include <QFrame>
+#include <QGraphicsDropShadowEffect>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -30,6 +32,7 @@
 #include <QVBoxLayout>
 #include <QWindow>
 
+#include "utils/elevation.hpp"
 #include "utils/theme_tokens.hpp"
 
 namespace falcon::desktop {
@@ -39,6 +42,11 @@ namespace {
 // 三档宽度(高度由布局按内容决定,紧凑横条)
 constexpr int kPresetWidths[] = {260, 320, 380};
 constexpr int kLabelSpacing = 12;
+
+// 弹层阴影(原型 --shadow-pop "0 12px 40px")的窗内余量:QGraphics 阴影
+// 以模糊半径+位移向四周出血,窗体必须比卡片大出整段尾影,否则阴影在
+// 窗缘被硬切。上下左右各留 blur(40),下边再加位移(12)。
+constexpr QMargins kShadowMargins{40, 28, 40, 52};
 
 QString elide_for_width(const QString& text, const QFontMetrics& fm, int width)
 {
@@ -54,11 +62,14 @@ SpeedFloatWidget::SpeedFloatWidget(QWidget* parent)
     : QWidget(parent, Qt::Tool | Qt::FramelessWindowHint
                           | Qt::WindowStaysOnTopHint)
 {
-    // 不设 WA_TranslucentBackground:实测(Xvfb + 直取窗口像素)局部 QSS
-    // 背景在该属性下不绘制——窗口除子控件外全透明,悬浮窗变成无卡片
-    // 底板的浮字;本窗卡片底色本就不透明(theme_tokens card),取消该
-    // 属性后背景恒绘制、圆角由 QSS border 描出,任何合成器有无的桌面
-    // 都可读。窗内容深浅随主题用 restyle() 局部样式表,不进全局 QSS
+    // WA_TranslucentBackground + 不透明卡片子件(2026-12-05 探针实证:
+    // 透明窗体自身绘 QSS 底确实不落盘,但把底色挪到子件 QFrame 上后
+    // QWidget::grab 渲染路径完整落盘——角部 alpha=0、卡片实底、弹层
+    // 阴影正常合成;无合成器的 Xvfb 屏上透明区显示为黑,真桌面由窗口
+    // 管理器透出下层内容)。窗体只当透明影子画布,卡片本体是子件
+    // card_,弹层阴影(原型 --shadow-pop)挂在 card_ 上随全局
+    // apply_stylesheet → elevation::sync_all 换色。
+    setAttribute(Qt::WA_TranslucentBackground);
     setObjectName("speedFloat");
 
     setWindowOpacity(opacity_percent_ / 100.0);
@@ -86,19 +97,32 @@ QString SpeedFloatWidget::format_speed(std::uint64_t bytes_per_second)
 
 void SpeedFloatWidget::setup_ui()
 {
-    auto* root = new QVBoxLayout(this);
+    // 窗体布局只承载透明出血(弹层阴影画布);卡片本体是子件 card_,
+    // 既有三行内容全部挂进卡片布局(单元格互斥的 B22 结构不变)。
+    auto* canvas = new QVBoxLayout(this);
+    canvas->setContentsMargins(kShadowMargins);
+    canvas->setSpacing(0);
+
+    card_ = new QFrame(this);
+    card_->setObjectName("speedFloatCard");
+    canvas->addWidget(card_);
+    // 弹层级阴影(原型 --shadow-pop 0/12/40);颜色取 apply 时刻的
+    // 全局 token,主题切换由 apply_stylesheet → sync_all 统一重涂。
+    elevation::apply(card_, elevation::Level::Popover);
+
+    auto* root = new QVBoxLayout(card_);
     root->setContentsMargins(12, 8, 12, 9);
     root->setSpacing(5);
 
     // 行 1:文件名(省略) + 暂停/继续钮
     auto* top_row = new QHBoxLayout();
     top_row->setSpacing(8);
-    name_label_ = new QLabel(this);
+    name_label_ = new QLabel(card_);
     name_label_->setObjectName("floatFileName");
     name_label_->setTextInteractionFlags(Qt::NoTextInteraction);
     top_row->addWidget(name_label_, /*stretch=*/1);
 
-    pause_button_ = new QToolButton(this);
+    pause_button_ = new QToolButton(card_);
     pause_button_->setObjectName("floatPauseButton");
     pause_button_->setAutoRaise(true);
     pause_button_->setEnabled(false);
@@ -113,13 +137,13 @@ void SpeedFloatWidget::setup_ui()
     // 行 2:进度条 + 百分比
     auto* progress_row = new QHBoxLayout();
     progress_row->setSpacing(8);
-    progress_bar_ = new QProgressBar(this);
+    progress_bar_ = new QProgressBar(card_);
     progress_bar_->setObjectName("floatProgressBar");
     progress_bar_->setRange(0, 100);
     progress_bar_->setTextVisible(false);
     progress_row->addWidget(progress_bar_, /*stretch=*/1);
 
-    percent_label_ = new QLabel(this);
+    percent_label_ = new QLabel(card_);
     percent_label_->setObjectName("floatPercentLabel");
     percent_label_->setFixedWidth(36);
     percent_label_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
@@ -129,13 +153,13 @@ void SpeedFloatWidget::setup_ui()
     // 行 3:速度 | 任务数 —— 两个独立单元格(B22 分格,永不叠字)
     auto* meta_row = new QHBoxLayout();
     meta_row->setSpacing(kLabelSpacing);
-    speed_label_ = new QLabel(this);
+    speed_label_ = new QLabel(card_);
     speed_label_->setObjectName("floatMetaLabel");
     meta_row->addWidget(speed_label_);
 
     meta_row->addStretch();
 
-    task_count_label_ = new QLabel(this);
+    task_count_label_ = new QLabel(card_);
     task_count_label_->setObjectName("floatMetaLabel");
     meta_row->addWidget(task_count_label_);
     root->addLayout(meta_row);
@@ -188,7 +212,8 @@ void SpeedFloatWidget::set_size_preset(SizePreset preset)
 {
     size_preset_ = preset;
     const QSize size = size_for_preset(preset);
-    setFixedWidth(size.width());
+    // 档位宽度指卡片本体;窗体加出弹层阴影出血,否则尾影在窗缘被硬切
+    setFixedWidth(size.width() + kShadowMargins.left() + kShadowMargins.right());
     adjustSize(); // 高度交还布局(内容驱动,改档位只变宽度)
     refresh_name_elide();
 }
@@ -281,9 +306,11 @@ void SpeedFloatWidget::restyle()
 {
     // 家族×主题双参取色(家族切换经 apply_family 重进此处,与 apply_theme 对称)
     const ThemeTokens t = tokens_for(family_, theme_);
-    // 局部样式表(悬浮窗不进全局 QSS);色值全部取自家族×主题 token 表
+    // 局部样式表(悬浮窗不进全局 QSS);色值全部取自家族×主题 token 表。
+    // 窗体自身透明(影子画布),卡片底/描边/圆角画在子件 speedFloatCard 上
     setStyleSheet(QStringLiteral(
-        "#speedFloat { background: %1; border: 1px solid %2;"
+        "#speedFloat { background: transparent; border: none; }"
+        "#speedFloatCard { background: %1; border: 1px solid %2;"
         "  border-radius: 10px; }"
         "#floatFileName { color: %3; font-size: 12px; font-weight: 600;"
         "  background: transparent; border: none; }"

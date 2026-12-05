@@ -24,6 +24,7 @@
 
 #include "utils/theme_manager.hpp"
 
+class QFrame;
 class QLabel;
 class QProgressBar;
 class QToolButton;
@@ -128,6 +129,7 @@ private:
     QLabel* percent_label_ = nullptr;
     QLabel* speed_label_ = nullptr;
     QLabel* task_count_label_ = nullptr;
+    QFrame* card_ = nullptr;  // 不透明卡片本体(窗体只当透明影子画布)
 
     bool show_active_tasks_ = true;
     bool show_total_progress_ = true;
