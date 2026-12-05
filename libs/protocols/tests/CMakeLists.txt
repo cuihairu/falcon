@@ -130,6 +130,8 @@ target_sources(falcon_protocols_tests PRIVATE unit/peer_punch_test.cpp)
 target_sources(falcon_protocols_tests PRIVATE unit/spake2_test.cpp unit/pairing_protocol_test.cpp)
 # 无主设备组（DDC-007/007a）：成员表复制态收敛 + Ed25519 一次性签名邀请
 target_sources(falcon_protocols_tests PRIVATE unit/device_group_test.cpp)
+# 按设备授权（DDC-008）：default-deny 门控 + 版本门复制态
+target_sources(falcon_protocols_tests PRIVATE unit/device_permission_test.cpp)
 # GCC 老工具链的 std::thread 要 -pthread；裸 pthread 名在 MSVC 是
 # LNK1181 pthread.lib（CI 实证），Threads::Threads 在 Windows 为空
 target_link_libraries(falcon_protocols_tests PRIVATE Threads::Threads)
