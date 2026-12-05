@@ -128,6 +128,8 @@ target_sources(falcon_protocols_tests PRIVATE unit/device_id_test.cpp)
 target_sources(falcon_protocols_tests PRIVATE unit/peer_punch_test.cpp)
 # SPAKE2 配对（DDC-004）：RFC 9382 向量 + 一次性码编排错误/过期/重放
 target_sources(falcon_protocols_tests PRIVATE unit/spake2_test.cpp unit/pairing_protocol_test.cpp)
+# 无主设备组（DDC-007/007a）：成员表复制态收敛 + Ed25519 一次性签名邀请
+target_sources(falcon_protocols_tests PRIVATE unit/device_group_test.cpp)
 # GCC 老工具链的 std::thread 要 -pthread；裸 pthread 名在 MSVC 是
 # LNK1181 pthread.lib（CI 实证），Threads::Threads 在 Windows 为空
 target_link_libraries(falcon_protocols_tests PRIVATE Threads::Threads)

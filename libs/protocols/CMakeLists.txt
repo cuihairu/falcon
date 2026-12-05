@@ -136,6 +136,7 @@ add_library(falcon_protocols
     src/net/peer_punch.cpp
     src/net/spake2.cpp
     src/net/pairing_protocol.cpp
+    src/net/device_group.cpp
 )
 
 add_library(Falcon::protocols ALIAS falcon_protocols)
