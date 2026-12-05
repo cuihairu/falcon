@@ -226,11 +226,6 @@ TEST(InviteChannelTest, JoinerConvergesOverEncryptedChannel)
         EXPECT_EQ(group_id, seen_ack.group_id);
         EXPECT_EQ(2, seen_ack.version);
     }
-    {
-        std::lock_guard<std::mutex> lock(ack_mutex);
-        EXPECT_EQ(group_id, seen_ack.group_id);
-        EXPECT_EQ(2, seen_ack.version);
-    }
 
     // 加入侧收敛：经组同步链（v2 变更 → kUnknownGroup → 补档 → 快照）
     EXPECT_TRUE(wait_until([&] {
