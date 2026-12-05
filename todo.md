@@ -445,9 +445,12 @@ OpenWrt 已有 LuCI 任务面板。裸 daemon 回环复验确认 RPC 口令和
   项（悬浮速度窗忽略主题家族，setup_speed_float 补 apply_family，三族浮窗
   截图由字节相同→互异；回归测试 LateWidgetReadsCurrentFamily 9/9 绿，全量
   ctest 2591/2591）。视觉类条目 UI-RD-002-C 仍待用户亲验。
-- [ ] DOC-GIF（P2）：配置开关效果动态图——枚举全部「开启后有效果」的
+- [x] DOC-GIF（P2）：配置开关效果动态图——枚举全部「开启后有效果」的
   开关/配置项，自动流水线生成 off/on 对比 + GIF，落 `docs`「配置效果」
   页（双语）逐开关嵌入，兼作配置效果回归测试。
+  - 交付（2026-12-06）：`scripts/gen_config_effects.sh`（提交入库，可复跑）+ `docs/public/config-effects/` 7 张动图 + `docs/guide/config-effects.md` 与 `docs/zh/guide/config-effects.md`（双语页 + 无动图开关联说明表 + 复现步骤）+ config.mts 双语侧栏项。流水线=隔离 HOME 预置 QSettings（off/on 两态）→ 裸 Xvfb 真二进制起场景（限速夹具服务器 ~250KB/s + 应用 64KB/s 帽，磁盘有界）→ 截帧 → **逐开关像素差异断言**（回归门：开关不再改变界面即 fail；排除顶栏 demo 时钟区 y<60 防噪声虚过）→ ImageMagick 组 GIF。七开关收口：任务列表视图（卡片/列表）、悬浮速度窗、悬浮窗内容双开关、主题亮暗、主题家族（三帧循环）、剪切板监听（监听期新复制才弹窗——start() 快照基线，预置占位串再复制 URL 才触发）、全局限速（单任务实测 21KB/s vs 不限 ~250KB/s，`全局/槽位` 均摊语义）。
+  - **批内观测（另立跟踪项，见下 ENG-SLOT-GATE）**：`max_concurrent_downloads` 槽位门对进程内后端未生效——max=1 与 max=3 都四任务齐跑 下载中，只有每任务带宽按 `全局/槽位` 均摊精确跟随（64/1=64KB/s、64/3=21.4KB/s 实测吻合 `task_manager_impl.hpp query_speed_limit`），但 `worker_loop` 的 `active_count_ < max_concurrent_tasks_` 门未拦住任务；该开关 GIF **不予发布**（会文档化实际不存在的并发限制），流水线保留观察帧 + docs 表格注明，待引擎侧核实（V2 路径是否绕过 TaskManager 槽位）。
+- [ ] ENG-SLOT-GATE [P2]（2026-12-06 DOC-GIF 批观测发现）：核实进程内后端下载任务的并发槽位门。验收：`max_concurrent_downloads=1` 时第二个任务呈等待态（不并发起跑），调大后按序补位；或确认 V2 引擎宿主路径绕过 `TaskManager::worker_loop` 槽位门的设计归属并文档化语义。证据：DOC-GIF 批 conc1/conc3 帧（.tmp-build/falcon-config-effects/）——max=1 四任务齐 64KB/s（=全局/1）、max=3 四任务齐 21.4KB/s（=全局/3），带宽均摊生效、并发门未生效。
 - [ ] LANG-AUTO-001 [P2] 文档站浏览器语言自动识别（fleet-docs-audit-G2
   2026-11-14 调查项）：现况 = vitepress locales 双 locale（root=en-US /
   zh=zh-CN，`docs/.vitepress/config.mts:148`）+ 导航语言下拉手动切换 +
