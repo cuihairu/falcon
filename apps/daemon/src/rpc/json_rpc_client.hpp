@@ -14,6 +14,11 @@ struct JsonRpcClientConfig {
     /// aria2 风格 token；为空则调用不带鉴权参数
     std::string secret;
     long timeout_seconds = 30;
+    /// 本机设备 id（DDC-008b/008c 能力门的自报身份）：非空时每次调用
+    /// 附 X-Falcon-Device 请求头，供对端 daemon 按设备授权检查。为空
+    /// （默认）不发头 = 既有行为不变；daemon 侧未设岗能力门时该头
+    /// 无消费方、无副作用
+    std::string device_id;
 };
 
 /// JSON-RPC 调用错误。code 语义与 daemon 服务端一致：

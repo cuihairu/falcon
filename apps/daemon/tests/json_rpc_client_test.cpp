@@ -15,6 +15,7 @@
 #include <falcon/download_engine.hpp>
 #include <falcon/download_task.hpp>
 
+#include <falcon/protocols/net/device_permission.hpp>  // DDC-008b/008c 能力门
 #include <falcon/detail/injection.hpp>
 
 #include <algorithm>
@@ -707,6 +708,68 @@ TEST_F(JsonRpcClientTest, CallRejectsNonJsonResponseBody) {
     EXPECT_TRUE(err.is_error());
     EXPECT_EQ(err.code, -32700);
     EXPECT_NE(err.message.find("Invalid JSON response"), std::string::npos);
+}
+
+/// DDC-008b/008c：device_id 配置 → X-Falcon-Device 头上线，服务器能力门
+/// 按它放行（授准设备 add_uri 成功）；缺头 / 未授设备 -32002 透传回客户端
+TEST_F(JsonRpcClientTest, DeviceHeaderConfigDrivesCapabilityGate) {
+    // 64-hex 设备 id（DevicePermissionStore::grant 要求形状）
+    const auto hex_device = [](const std::string& seed) {
+        static const char* hexdigits = "0123456789abcdef";
+        std::string id(64, '0');
+        for (std::size_t i = 0; i < id.size(); ++i) {
+            id[i] = hexdigits[(static_cast<unsigned char>(seed[i % seed.size()]) +
+                               i) % 16];
+        }
+        return id;
+    };
+
+    falcon::net::DevicePermissionStore store;
+    store.grant(hex_device("client-dev"),
+                falcon::net::DeviceCapability::kNasTaskManage, "test-admin");
+
+    // 第二台服务器：同一引擎，能力门 → 本测试私有授权表
+    falcon::daemon::rpc::JsonRpcServerConfig gate_cfg;
+    gate_cfg.listen_port = 0;
+    gate_cfg.secret = "gate-secret";
+    gate_cfg.bind_address = "127.0.0.1";
+    falcon::daemon::rpc::JsonRpcServer gate_server(&engine_, gate_cfg);
+    gate_server.set_capability_gate(
+        [&store](const std::string& peer, falcon::net::DeviceCapability cap) {
+            return store.check(peer, cap);
+        });
+    ASSERT_TRUE(gate_server.start());
+
+    const auto gate_client = [&](const std::string& device_id) {
+        falcon::daemon::rpc::JsonRpcClientConfig cfg;
+        cfg.url = "http://127.0.0.1:" + std::to_string(gate_server.port()) + "/jsonrpc";
+        cfg.secret = "gate-secret";
+        cfg.timeout_seconds = 5;
+        cfg.device_id = device_id;
+        return std::make_unique<falcon::daemon::rpc::JsonRpcClient>(cfg);
+    };
+
+    // 授准设备：add_uri 成功（头真实上线并被门消费）
+    auto granted = gate_client(hex_device("client-dev"));
+    auto gid = granted->add_uri({"test://gate/client"}, json{{"dir", "/tmp"}});
+    ASSERT_TRUE(gid.has_value());
+
+    // 缺头（device_id 空）：-32002 透传
+    auto anon = gate_client("");
+    falcon::daemon::rpc::JsonRpcError err;
+    auto denied = anon->add_uri({"test://gate/client"}, json{{"dir", "/tmp"}}, &err);
+    EXPECT_FALSE(denied.has_value());
+    EXPECT_EQ(err.code, -32002);
+
+    // 未授设备：同 -32002
+    auto stranger = gate_client(hex_device("stranger"));
+    falcon::daemon::rpc::JsonRpcError err2;
+    auto denied2 =
+        stranger->add_uri({"test://gate/client"}, json{{"dir", "/tmp"}}, &err2);
+    EXPECT_FALSE(denied2.has_value());
+    EXPECT_EQ(err2.code, -32002);
+
+    gate_server.stop();
 }
 
 #if defined(FALCON_FAILURE_INJECTION)

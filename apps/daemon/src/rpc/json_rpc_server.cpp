@@ -18,6 +18,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
@@ -313,6 +314,47 @@ void JsonRpcServer::set_device_connection_service(
 void JsonRpcServer::set_transfer_service(TransferService* service) {
     transfer_service_ = service;
 }
+
+void JsonRpcServer::set_capability_gate(
+    std::function<bool(const std::string&, falcon::net::DeviceCapability)> gate) {
+    std::lock_guard<std::mutex> lock(capability_gate_mutex_);
+    capability_gate_ = std::move(gate);
+}
+
+namespace {
+
+/// 能力门方法家族（DDC-008b/008c）：返回该方法所属的能力面（无门面
+/// 方法返回空）。任务管理面 = 远程任务的增删改查/详情/整理。版本/
+/// 统计/会话/停机与 swarm/pair/transfer/trash/connection 不在门内。
+std::optional<falcon::net::DeviceCapability> capability_for_method(
+    const std::string& method) {
+    static const std::array<const char*, 21> kNasTaskOps = {
+        "aria2.addUri",           "aria2.changePriority",
+        "aria2.forcePause",       "aria2.forceRemove",
+        "aria2.getFiles",         "aria2.getOption",
+        "aria2.getUris",          "aria2.pause",
+        "aria2.pauseAll",         "aria2.purgeDownloadResult",
+        "aria2.remove",           "aria2.removeDownloadResult",
+        "aria2.tellActive",       "aria2.tellStatus",
+        "aria2.tellStopped",      "aria2.tellWaiting",
+        "aria2.unpause",          "aria2.unpauseAll",
+        "falcon.moveTask",        "falcon.renameTask",
+        "falcon.stopSeeding",
+    };
+    if (std::find(std::begin(kNasTaskOps), std::end(kNasTaskOps), method) !=
+        std::end(kNasTaskOps)) {
+        return falcon::net::DeviceCapability::kNasTaskManage;
+    }
+    return std::nullopt;
+}
+
+/// 调用方自报设备 id（HTTP 头键已由请求解析归一小写）；缺头 = 空
+std::string caller_device_header(const JsonRpcServer::HttpRequest& req) {
+    const auto it = req.headers.find("x-falcon-device");
+    return it == req.headers.end() ? std::string{} : it->second;
+}
+
+} // namespace
 
 void JsonRpcServer::set_transfer_transport(RpcTransferTransport* transport) {
     transfer_transport_ = transport;
@@ -661,6 +703,8 @@ void JsonRpcServer::handle_websocket(int client_fd, const HttpRequest& req) {
     }
 
     const std::string key = req.headers.at("sec-websocket-key");
+    // 会话期设备身份（DDC-008b/008c 能力门）：升级握手请求头一次定格
+    const std::string ws_peer = caller_device_header(req);
     std::ostringstream oss;
     oss << "HTTP/1.1 101 Switching Protocols\r\n"
         << "Upgrade: websocket\r\n"
@@ -701,9 +745,12 @@ void JsonRpcServer::handle_websocket(int client_fd, const HttpRequest& req) {
             switch (msg.opcode) {
                 case WS_OP_TEXT:
                 case WS_OP_BINARY:
-                    // WS 上的 JSON-RPC 与 HTTP 走同一分发路径（含 token 校验）
+                    // WS 上的 JSON-RPC 与 HTTP 走同一分发路径（含 token
+                    // 校验与 DDC-008b/008c 能力门）；设备身份以升级握手
+                    // 请求头为准
                     if (!ws_send_frame(fd.fd, WS_OP_TEXT,
-                                       handle_jsonrpc(msg.payload).body)) {
+                                       handle_jsonrpc(msg.payload, ws_peer)
+                                           .body)) {
                         disconnect = true;
                     }
                     break;
@@ -935,7 +982,7 @@ JsonRpcServer::HttpResponse JsonRpcServer::handle_http_request(const HttpRequest
         return resp;
     }
 
-    resp = handle_jsonrpc(req.body);
+    resp = handle_jsonrpc(req.body, caller_device_header(req));
     if (allow_all) {
         resp.headers["Access-Control-Allow-Origin"] = "*";
         resp.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS";
@@ -949,7 +996,8 @@ JsonRpcServer::HttpResponse JsonRpcServer::handle_http_request(const HttpRequest
 
 
 
-JsonRpcServer::HttpResponse JsonRpcServer::handle_jsonrpc(const std::string& body) {
+JsonRpcServer::HttpResponse JsonRpcServer::handle_jsonrpc(
+    const std::string& body, const std::string& peer_device) {
     HttpResponse resp;
     resp.status_code = 200;
     resp.status_text = "OK";
@@ -988,6 +1036,30 @@ JsonRpcServer::HttpResponse JsonRpcServer::handle_jsonrpc(const std::string& bod
             return resp;
         }
 
+
+        // 按设备能力门（DDC-008b/008c）：设岗后任务管理家族在 token
+        // 闸门之后查调用方设备授权。缺头与未获准同形拒绝并记
+        // 审计日志（-32002；MCP 翻译层不经此路径，见 set_capability_gate）
+        {
+            std::function<bool(const std::string&, falcon::net::DeviceCapability)>
+                gate;
+            {
+                std::lock_guard<std::mutex> lock(capability_gate_mutex_);
+                gate = capability_gate_;
+            }
+            const auto needed = capability_for_method(method);
+            if (gate && needed &&
+                (peer_device.empty() || !gate(peer_device, *needed))) {
+                FALCON_LOG_WARN_STREAM(
+                    "JSON-RPC refused (unauthorized): method=" << method
+                    << " device=" << (peer_device.empty() ? "<absent>"
+                                                          : peer_device));
+                resp.body = detail::make_error(
+                    id, -32002,
+                    "Device unauthorized for this operation").dump();
+                return resp;
+            }
+        }
 
         json result = dispatch_rpc(method, params);
         if (result.is_object() && result.contains("error")) {

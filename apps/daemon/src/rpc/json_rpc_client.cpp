@@ -85,6 +85,11 @@ std::optional<nlohmann::json> JsonRpcClient::call(const std::string& method,
 
     struct curl_slist* headers = nullptr;
     headers = curl_slist_append(headers, "Content-Type: application/json");
+    // DDC-008b/008c 能力门的自报身份（配置了才发；见 JsonRpcClientConfig）
+    if (!config_.device_id.empty()) {
+        headers = curl_slist_append(
+            headers, ("x-falcon-device: " + config_.device_id).c_str());
+    }
 
     curl_easy_setopt(curl, CURLOPT_URL, config_.url.c_str());
     curl_easy_setopt(curl, CURLOPT_POST, 1L);

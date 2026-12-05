@@ -176,6 +176,35 @@ static json jsonrpc_call(const std::string& host, uint16_t port, const json& req
     return json::parse(*body_out);
 }
 
+/// DDC-008b/008c 能力门测试用：同 jsonrpc_call，可附 X-Falcon-Device
+/// 自报身份头（device_id 空 = 不带头）
+static json jsonrpc_call_as_device(const std::string& host, uint16_t port,
+                                   const json& req,
+                                   const std::string& device_id) {
+    (void)host;
+    ScopedFd fd = connect_loopback(port);
+    EXPECT_GE(fd.fd, 0);
+
+    const std::string body = req.dump();
+    std::string http;
+    http += "POST /jsonrpc HTTP/1.1\r\n";
+    http += "Host: 127.0.0.1\r\n";
+    http += "Content-Type: application/json\r\n";
+    if (!device_id.empty()) {
+        http += "X-Falcon-Device: " + device_id + "\r\n";
+    }
+    http += "Connection: close\r\n";
+    http += "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n";
+    http += body;
+
+    EXPECT_TRUE(send_all(fd.fd, http));
+    auto resp = recv_all(fd.fd);
+    EXPECT_TRUE(resp.has_value());
+    auto body_out = extract_body(*resp);
+    EXPECT_TRUE(body_out.has_value());
+    return json::parse(*body_out);
+}
+
 } // namespace
 
 TEST(JsonRpcServerTest, ListMethods) {
@@ -3060,4 +3089,182 @@ TEST(JsonRpcServerTransferTest, TransferOverRpcFramesHttpEndToEnd) {
     EXPECT_EQ(entries, 1);  // 只有成品，无 .part
 
     std::filesystem::remove_all(tmp);
+}
+
+// ---- DDC-008b/008c 能力门：X-Falcon-Device 自报身份按设备授权 ----
+
+namespace {
+
+/// 门测试专用协议处理器（与覆盖测试 StubHandler 同形）：test:// 即刻
+/// 完成，addUri 成功路径离线可复现
+class GateProbeHandler final : public falcon::IProtocolHandler {
+public:
+    std::string protocol_name() const override { return "test"; }
+
+    std::vector<std::string> supported_schemes() const override { return {"test"}; }
+
+    bool can_handle(const std::string& url) const override {
+        return url.rfind("test://", 0) == 0;
+    }
+
+    falcon::FileInfo get_file_info(const std::string& url,
+                                   const falcon::DownloadOptions&) override {
+        falcon::FileInfo info;
+        info.url = url;
+        info.filename = "stub.bin";
+        info.total_size = 100;
+        info.supports_resume = true;
+        return info;
+    }
+
+    void download(falcon::DownloadTask::Ptr task, falcon::IEventListener*) override {
+        task->update_progress(100, 100, 0);
+        task->set_status(falcon::TaskStatus::Completed);
+    }
+
+    void pause(falcon::DownloadTask::Ptr task) override {
+        task->set_status(falcon::TaskStatus::Paused);
+    }
+
+    void resume(falcon::DownloadTask::Ptr task, falcon::IEventListener*) override {
+        task->set_status(falcon::TaskStatus::Downloading);
+    }
+
+    void cancel(falcon::DownloadTask::Ptr task) override {
+        task->set_status(falcon::TaskStatus::Cancelled);
+    }
+
+    bool supports_resume() const override { return true; }
+};
+
+/// 门测试机架：引擎（GateProbeHandler）+ 授权表 + 服务器（能力门 →
+/// store.check）已组装。grant_nas/grant_browse 决定测试设备（固定
+/// device()）预授哪个家族；browse_service 可空（浏览面用例注入）
+struct CapabilityGateRig {
+    falcon::DownloadEngine engine;
+    falcon::net::DevicePermissionStore store;
+    std::unique_ptr<falcon::daemon::rpc::JsonRpcServer> server;
+
+    CapabilityGateRig(bool grant_nas, bool grant_browse,
+                      falcon::daemon::rpc::BrowseService* browse_service = nullptr) {
+        engine.register_handler(std::make_unique<GateProbeHandler>());
+        falcon::daemon::rpc::JsonRpcServerConfig cfg;
+        cfg.listen_port = 0;
+        cfg.secret = "t";  // token:t 才会被剥离（同 ListDir 测试约定）
+        cfg.bind_address = "127.0.0.1";
+        server = std::make_unique<falcon::daemon::rpc::JsonRpcServer>(&engine, cfg);
+        server->set_capability_gate(
+            [this](const std::string& peer, falcon::net::DeviceCapability cap) {
+                return store.check(peer, cap);
+            });
+        if (browse_service) server->set_browse_service(browse_service);
+        if (grant_nas) {
+            store.grant(device(), falcon::net::DeviceCapability::kNasTaskManage,
+                        "test-admin");
+        }
+        if (grant_browse) {
+            store.grant(device(), falcon::net::DeviceCapability::kStorageBrowse,
+                        "test-admin");
+        }
+    }
+
+    bool start() { return server->start(); }
+    uint16_t port() const { return server->port(); }
+    std::string device() const { return device_id_from_seed("gate-dev"); }
+};
+
+} // namespace
+
+/// 门未设 = 既有行为不变：带 X-Falcon-Device 头照常放行（头无消费方）
+TEST(JsonRpcServerCapabilityGateTest, UnsetGateKeepsLegacyAcceptWithDeviceHeader) {
+    falcon::DownloadEngine engine;
+    engine.register_handler(std::make_unique<GateProbeHandler>());
+    falcon::daemon::rpc::JsonRpcServerConfig cfg;
+    cfg.listen_port = 0;
+    cfg.secret = "t";
+    falcon::daemon::rpc::JsonRpcServer server(&engine, cfg);
+    ASSERT_TRUE(server.start());
+
+    json add = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "aria2.addUri"},
+                {"params", json::array({"token:t", json::array({"test://gate/legacy"})})}};
+    json resp = jsonrpc_call_as_device("127.0.0.1", server.port(), add,
+                                       device_id_from_seed("some-dev"));
+    ASSERT_TRUE(resp.contains("result")) << resp.dump();
+    EXPECT_FALSE(resp["result"].get<std::string>().empty());
+}
+
+/// 门已设：缺头 / 未授设备同形 -32002，引擎零任务（拒绝先于分发触达）；
+/// 未列入家族的方法（getGlobalStat）不受门约束，缺头照样可达
+TEST(JsonRpcServerCapabilityGateTest, GateRefusesMissingHeaderAndForeignDevice) {
+    CapabilityGateRig rig(/*grant_nas=*/true, /*grant_browse=*/false);
+    ASSERT_TRUE(rig.start());
+
+    json add = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "aria2.addUri"},
+                {"params", json::array({"token:t", json::array({"test://gate/deny"})})}};
+
+    json no_hdr = jsonrpc_call_as_device("127.0.0.1", rig.port(), add, "");
+    ASSERT_TRUE(no_hdr.contains("error")) << no_hdr.dump();
+    EXPECT_EQ(no_hdr["error"]["code"], -32002);
+
+    json foreign = jsonrpc_call_as_device("127.0.0.1", rig.port(), add,
+                                          device_id_from_seed("stranger"));
+    ASSERT_TRUE(foreign.contains("error")) << foreign.dump();
+    EXPECT_EQ(foreign["error"]["code"], -32002);
+
+    EXPECT_TRUE(rig.engine.get_all_tasks().empty());
+
+    json stat = {{"jsonrpc", "2.0"}, {"id", 3}, {"method", "aria2.getGlobalStat"},
+                 {"params", json::array({"token:t"})}};
+    json stat_resp = jsonrpc_call_as_device("127.0.0.1", rig.port(), stat, "");
+    EXPECT_TRUE(stat_resp.contains("result")) << stat_resp.dump();
+}
+
+/// 授准设备：addUri → gid → tellStatus 全链放行（任务管理面）
+TEST(JsonRpcServerCapabilityGateTest, GrantedDeviceAddsAndInspects) {
+    CapabilityGateRig rig(/*grant_nas=*/true, /*grant_browse=*/false);
+    ASSERT_TRUE(rig.start());
+    const std::string dev = rig.device();
+
+    json add = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "aria2.addUri"},
+                {"params", json::array({"token:t", json::array({"test://gate/ok"})})}};
+    json resp = jsonrpc_call_as_device("127.0.0.1", rig.port(), add, dev);
+    ASSERT_TRUE(resp.contains("result")) << resp.dump();
+    const std::string gid = resp["result"].get<std::string>();
+
+    json tell = {{"jsonrpc", "2.0"}, {"id", 2}, {"method", "aria2.tellStatus"},
+                 {"params", json::array({"token:t", gid})}};
+    json tell_resp = jsonrpc_call_as_device("127.0.0.1", rig.port(), tell, dev);
+    ASSERT_TRUE(tell_resp.contains("result")) << tell_resp.dump();
+    EXPECT_TRUE(tell_resp["result"].is_object());
+}
+
+/// 撤权即刻生效：后续任务操作 -32002（default-deny）；拒绝路径不动
+/// 任务本体——重授后同一 gid 仍可查
+TEST(JsonRpcServerCapabilityGateTest, RevokeRefusesOpsAndTaskStaysIntact) {
+    CapabilityGateRig rig(/*grant_nas=*/true, /*grant_browse=*/false);
+    ASSERT_TRUE(rig.start());
+    const std::string dev = rig.device();
+
+    json add = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "aria2.addUri"},
+                {"params", json::array({"token:t", json::array({"test://gate/revoke"})})}};
+    json resp = jsonrpc_call_as_device("127.0.0.1", rig.port(), add, dev);
+    ASSERT_TRUE(resp.contains("result")) << resp.dump();
+    const std::string gid = resp["result"].get<std::string>();
+
+    rig.store.revoke(dev, falcon::net::DeviceCapability::kNasTaskManage,
+                     "test-admin");
+
+    json pause = {{"jsonrpc", "2.0"}, {"id", 2}, {"method", "aria2.pause"},
+                  {"params", json::array({"token:t", gid})}};
+    json denied = jsonrpc_call_as_device("127.0.0.1", rig.port(), pause, dev);
+    ASSERT_TRUE(denied.contains("error")) << denied.dump();
+    EXPECT_EQ(denied["error"]["code"], -32002);
+
+    // 重授（新版本）：任务未被拒绝路径破坏
+    rig.store.grant(dev, falcon::net::DeviceCapability::kNasTaskManage,
+                    "test-admin");
+    json tell = {{"jsonrpc", "2.0"}, {"id", 3}, {"method", "aria2.tellStatus"},
+                 {"params", json::array({"token:t", gid})}};
+    json tell_resp = jsonrpc_call_as_device("127.0.0.1", rig.port(), tell, dev);
+    EXPECT_TRUE(tell_resp.contains("result")) << tell_resp.dump();
 }

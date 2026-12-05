@@ -1,6 +1,7 @@
 #pragma once
 
 #include <falcon/download_engine.hpp>
+#include <falcon/protocols/net/device_permission.hpp>  // DeviceCapability（DDC-008b/008c 门）
 
 #include <nlohmann/json.hpp>
 
@@ -107,6 +108,21 @@ public:
     /// 时该方法报 -32603；生命周期由调用方管理（main 持有）。
     void set_transfer_transport(RpcTransferTransport* transport);
 
+    /// 按设备能力门（todo DDC-008b/008c）：设岗后，任务管理面
+    ///（aria2 任务增删改查 + falcon.moveTask/renameTask/stopSeeding）
+    /// 在 token 闸门之后再查调用方设备授权。设备身份取 HTTP 头
+    /// X-Falcon-Device（调用方自报；通道级强身份随 DDC-002b 接管——
+    /// 与 DDC-008a 传送帧 from 同款过渡形态），WebSocket 会话以升级
+    /// 握手请求的同一请求头为准。缺头/未获准同形拒绝（-32002）并记
+    /// daemon 审计日志（方法 + 设备 id）。未列入家族的方法（版本/
+    /// 统计/会话/停机、swarm/pair/transfer/trash/connection 与 MCP
+    /// 翻译层）不受此门约束。不设 = 既有行为不变（授权面默认收起，
+    /// daemon 生产接线随设备组管理面批开启）。回调在 RPC 线程调用，
+    /// 须线程安全（DevicePermissionStore::check 满足）。
+    void set_capability_gate(
+        std::function<bool(const std::string& peer_id,
+                           falcon::net::DeviceCapability capability)> gate);
+
     /// 向所有 WebSocket 订阅者与 MCP SSE 订阅者广播一条 JSON-RPC 通知。
     /// params_json 必须是已序列化的 JSON 数组文本（如 `[{"gid":"..."}]`）；
     /// WS 走 TEXT 帧，SSE 走 `data: <信封>\n\n` 行（同一信封两种帧装）。
@@ -138,7 +154,10 @@ private:
     void handle_connection(int client_fd);
 
     HttpResponse handle_http_request(const HttpRequest& req);
-    HttpResponse handle_jsonrpc(const std::string& body);
+    /// peer_device = 调用方设备 id（HTTP 取 X-Falcon-Device 头、WS 取
+    /// 升级握手请求头；空 = 调用方未自报身份）。能力门设岗时用。
+    HttpResponse handle_jsonrpc(const std::string& body,
+                                const std::string& peer_device = {});
 
     /// GET 请求是否为 WebSocket 升级（Upgrade: websocket + Sec-WebSocket-Key）
     bool is_websocket_upgrade(const HttpRequest& req) const;
@@ -164,6 +183,10 @@ private:
     std::function<void()> shutdown_handler_;
     std::function<nlohmann::json()> swarm_status_handler_;
     std::function<nlohmann::json(bool)> swarm_share_handler_;
+    // 按设备能力门（DDC-008b/008c；set_capability_gate 注入目标）
+    mutable std::mutex capability_gate_mutex_;
+    std::function<bool(const std::string&, falcon::net::DeviceCapability)>
+        capability_gate_;
     falcon::desktop::TrashStore* trash_store_ = nullptr;
     BrowseService* browse_service_ = nullptr;
     PairingService* pairing_service_ = nullptr;
