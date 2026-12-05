@@ -40,7 +40,7 @@ constexpr uint8_t kOpMiscInfo = 0x4C;
 
 /// eD2K 分片大小（aMule Constants.h PARTSIZE）；≤ 此值为单分片文件，
 /// 哈希集即文件哈希本体，无需 0x51/0x52 交换
-constexpr uint64_t kPartSize = 9728000;
+constexpr uint64_t kPartSize = kEd2kPartSize;  // 公开常量别名（ED2K-007 边车共用）
 constexpr uint8_t kOpFileRequest = 0x58;
 constexpr uint8_t kOpHashSetRequest = 0x51;
 constexpr uint8_t kOpHashSetAnswer = 0x52;
@@ -454,6 +454,11 @@ SessionOutcome run_peer_session(
                 continue;
             }
             verified[block] = true;
+            if (config.on_block_verified) {
+                // 分块校验通过即回调（ED2K-007）：调用方在此持久化续传
+                // 状态并确保块数据已落盘（先 flush 后记账）
+                config.on_block_verified(static_cast<uint32_t>(block));
+            }
         }
         send_ed2k_packet(sock, kOpEndOfDownload,
                          hash_request_payload(file_hash).data(),
@@ -492,6 +497,17 @@ Ed2kPeerDownloadResult ed2k_download_from_peer(
     const size_t block_count =
         static_cast<size_t>((file_size + kPartSize - 1) / kPartSize);
     std::vector<bool> verified(block_count, false);
+    // 跨进程续传（ED2K-007）：种子已验块位图（越界/重复条目忽略——
+    // 续传状态可能被外部截断或损坏，此处只做宽松防御）
+    uint64_t preverified_bytes = 0;
+    for (const uint32_t block : config.preverified_blocks) {
+        if (block >= block_count || verified[block]) {
+            continue;
+        }
+        verified[block] = true;
+        const uint64_t start = static_cast<uint64_t>(block) * kPartSize;
+        preverified_bytes += std::min(start + kPartSize, file_size) - start;
+    }
     unsigned retry_budget = config.max_verify_retries;
     uint64_t total_bytes = 0;
 
@@ -509,7 +525,7 @@ Ed2kPeerDownloadResult ed2k_download_from_peer(
 
         SessionOutcome session = run_peer_session(
             host, port, file_hash, file_size, need, sink, progress,
-            total_bytes, cancel_flag, config, verified);
+            preverified_bytes + total_bytes, cancel_flag, config, verified);
         total_bytes += session.bytes_received;
         result.bytes_received = total_bytes;
         if (session.queue_rank_seen != 0) {

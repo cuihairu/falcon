@@ -31,9 +31,14 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace falcon {
 namespace protocols {
+
+/// aMule Constants.h PARTSIZE：eD2K 分块边界（线形制常量；分块哈希集
+/// 与跨进程续传边车 ED2K-007 共用同一分块法）
+inline constexpr uint64_t kEd2kPartSize = 9728000;
 
 /// 单次 peer 下载会话结果（ok=false 时 error 给出阶段化原因）
 struct Ed2kPeerDownloadResult {
@@ -63,6 +68,13 @@ struct Ed2kPeerClientConfig {
     std::array<uint8_t, 16> user_hash{};
     /// 分块校验失败后的重取总预算（跨块共享；0 = 只查不重取，损坏即败）
     unsigned max_verify_retries{2};
+    /// 跨进程续传（ED2K-007）：会话开始前已校验分块位图（块序号；越界
+    /// 条目忽略）。这些块不再请求，直接视为已验——调用方负责保证其数据
+    /// 在盘（此前经本回调逐块验过并落盘）
+    std::vector<uint32_t> preverified_blocks;
+    /// 分块校验通过即回调（块序号；供调用方持久化续传状态，ED2K-007）。
+    /// 在会话线程同步调用
+    std::function<void(uint32_t)> on_block_verified;
 };
 
 /**

@@ -30,6 +30,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "md4.hpp"
@@ -101,7 +102,8 @@ private:
 /// 块哈希序列），否则回遗留单条目形制（单分片客户端不发 0x51）
 class FakePeer {
 public:
-    enum class Mode { kServe, kStallQueue, kCloseAfterHello };
+    enum class Mode { kServe, kStallQueue, kCloseAfterHello,
+                      kCloseAfterBlock0 };
 
     FakePeer(Mode mode, const std::array<uint8_t, 16>& file_hash,
              std::vector<uint8_t> file,
@@ -141,6 +143,13 @@ public:
     bool ready() const { return ready_; }
     uint16_t port() const { return port_; }
     unsigned connections_served() const { return conn_index_; }
+
+    /// 已交付区间（线程在析构 join 后读取；续传测试据此断言「块 0 从未
+    /// 被重新请求」）
+    const std::vector<std::pair<uint32_t, uint32_t>>& ranges_served()
+        const {
+        return ranges_served_;
+    }
 
 private:
     /// 收一包（0xE3/0xC5 包封；返回 false = 对端关/错）
@@ -372,6 +381,14 @@ private:
                     if (!send_sending_part(conn, mid, ends[i], corrupt)) {
                         return;
                     }
+                    ranges_served_.push_back({starts[i], ends[i]});
+                }
+                // 续传走查（ED2K-007）：块 0 完整交付（请求区间触到块 0
+                // 末尾边界）即断连，制造「已验块 0 + 块 1 中断」的残局
+                if (mode_ == Mode::kCloseAfterBlock0 &&
+                    (ends[0] >= kTestPartSize || ends[1] >= kTestPartSize ||
+                     ends[2] >= kTestPartSize)) {
+                    return;
                 }
             }
         }
@@ -397,6 +414,7 @@ private:
     }
 
     Mode mode_;
+    std::vector<std::pair<uint32_t, uint32_t>> ranges_served_;
     std::array<uint8_t, 16> file_hash_{};
     std::vector<uint8_t> file_;
     std::vector<std::array<uint8_t, 16>> block_hashes_;
@@ -2346,6 +2364,213 @@ TEST(Ed2kWebSourceChainTest, WebSourceWithoutHttpHandlerFails)
               task->error_message().find("no handler for"))
         << task->error_message();
     std::remove("/tmp/falcon-ed2k-web-nohandler.out");
+}
+
+//==============================================================================
+// ED2K-007：下载进度持久化——重启后从已校验块续传
+//==============================================================================
+
+/// 两块测试文件：块 0 = kTestPartSize，块 1 = tail 字节；返回载荷与分
+/// 块哈希集（与被测客户端的分块法同源）
+static std::pair<std::vector<uint8_t>, std::vector<std::array<uint8_t, 16>>>
+make_two_block_fixture(size_t tail) {
+    auto payload =
+        pattern_payload(static_cast<size_t>(kTestPartSize) + tail);
+    std::vector<std::array<uint8_t, 16>> blocks;
+    blocks.push_back(md4(std::vector<uint8_t>(
+        payload.begin(),
+        payload.begin() + static_cast<std::ptrdiff_t>(kTestPartSize))));
+    blocks.push_back(md4(std::vector<uint8_t>(
+        payload.begin() + static_cast<std::ptrdiff_t>(kTestPartSize),
+        payload.end())));
+    return {std::move(payload), std::move(blocks)};
+}
+
+TEST(Ed2kPeerResumeTest, PreverifiedBlocksAreNotRequested)
+{
+    auto [payload, blocks] = make_two_block_fixture(1000);
+    const auto hash = hash_of_hashes(blocks);  // 多分片文件哈希 = 哈希之哈希
+    FakePeer peer(FakePeer::Mode::kServe, hash, payload, blocks);
+    ASSERT_TRUE(peer.ready());
+
+    Ed2kPeerClientConfig config;
+    config.preverified_blocks = {0};
+    std::vector<uint32_t> verified_cb;
+    config.on_block_verified = [&](uint32_t block) {
+        verified_cb.push_back(block);
+    };
+    uint64_t sink_min = ~0ull;
+    uint64_t sink_end = 0;
+    const Ed2kPeerDownloadResult result = ed2k_download_from_peer(
+        "127.0.0.1", peer.port(), hash, payload.size(),
+        [&](uint64_t offset, const uint8_t*, size_t len) {
+            sink_min = std::min(sink_min, offset);
+            sink_end = std::max(sink_end, offset + len);
+            return true;
+        },
+        {}, nullptr, config);
+    ASSERT_TRUE(result.ok) << result.error;
+    // 块 0 从未上电视角：请求区间全部落在块 0 末尾之后
+    ASSERT_FALSE(peer.ranges_served().empty());
+    for (const auto& [start, end] : peer.ranges_served()) {
+        EXPECT_GE(start, kTestPartSize) << "preverified block was requested";
+    }
+    // 落盘面只覆盖块 1：起点在块 0 末尾，终点到文件尾
+    EXPECT_EQ(kTestPartSize, sink_min);
+    EXPECT_EQ(payload.size(), sink_end);
+    // 只有块 1 走了「收齐即验」；块 0 的已验信任来自调用方
+    ASSERT_EQ(1u, verified_cb.size());
+    EXPECT_EQ(1u, verified_cb[0]);
+}
+
+TEST(Ed2kPeerResumeTest, FullyPreverifiedCompletesWithoutPeerContact)
+{
+    const auto payload = pattern_payload(4096);
+    const auto hash = md4(payload);
+    // 单块文件整块预验：驱动循环无未验块 → 不发起任何连接（对端端口
+    // 恒拒连也能成功）
+    Ed2kPeerClientConfig config;
+    config.preverified_blocks = {0, 7, 99};  // 越界条目宽松忽略
+    const Ed2kPeerDownloadResult result = ed2k_download_from_peer(
+        "127.0.0.1", 1, hash, payload.size(),
+        [](uint64_t, const uint8_t*, size_t) { return true; }, {}, nullptr,
+        config);
+    ASSERT_TRUE(result.ok) << result.error;
+}
+
+TEST(Ed2kResumeChainTest, InterruptedDownloadResumesFromVerifiedBlocks)
+{
+    auto [payload, blocks] = make_two_block_fixture(400000);
+    const auto hash = hash_of_hashes(blocks);  // 多分片文件哈希 = 哈希之哈希
+
+    const std::string out =
+        "/tmp/falcon-ed2k-resume-" + std::to_string(::getpid()) + ".out";
+    const std::string sidecar = out + ".falcon.ed2k";
+    std::remove(out.c_str());
+    std::remove(sidecar.c_str());
+
+    // 会话 1（「重启」前）：块 0 完整交付即断连 → 任务失败，但块 0 已
+    // 验且落盘、边车在
+    {
+        FakePeer peer1(FakePeer::Mode::kCloseAfterBlock0, hash, payload,
+                       blocks);
+        ASSERT_TRUE(peer1.ready());
+        ED2KHandler handler;
+        const std::string link =
+            "ed2k://|file|payload.bin|" + std::to_string(payload.size()) +
+            "|" + to_hex(hash) + "|sources,127.0.0.1:" +
+            std::to_string(peer1.port()) + "|/";
+        auto task = std::make_shared<DownloadTask>(9104001u, link,
+                                                   DownloadOptions{});
+        task->set_output_path(out);
+        handler.download(task, nullptr);
+        ASSERT_TRUE(wait_terminal(*task, std::chrono::milliseconds(60000)))
+            << "task did not reach terminal state";
+        ASSERT_EQ(TaskStatus::Failed, task->status())
+            << "interrupted session must fail: " << task->error_message();
+
+        std::ifstream side(sidecar, std::ios::binary);
+        ASSERT_TRUE(side) << "resume sidecar missing after interrupted "
+                             "session";
+        const std::string content{std::istreambuf_iterator<char>(side),
+                                  std::istreambuf_iterator<char>()};
+        EXPECT_NE(std::string::npos, content.find("verified 0"))
+            << "sidecar: " << content;
+        EXPECT_EQ(std::string::npos, content.find("verified 0,1"))
+            << "block 1 must not be claimed verified: " << content;
+    }
+
+    // 会话 2（「重启」后）：全新 handler 实例 + 全新 peer——进程重启的
+    // 进程内等价物（续传状态全部在盘）。从已验块 0 续传收尾块 1
+    {
+        FakePeer peer2(FakePeer::Mode::kServe, hash, payload, blocks);
+        ASSERT_TRUE(peer2.ready());
+        ED2KHandler handler;
+        const std::string link =
+            "ed2k://|file|payload.bin|" + std::to_string(payload.size()) +
+            "|" + to_hex(hash) + "|sources,127.0.0.1:" +
+            std::to_string(peer2.port()) + "|/";
+        auto task = std::make_shared<DownloadTask>(9104002u, link,
+                                                   DownloadOptions{});
+        task->set_output_path(out);
+        handler.download(task, nullptr);
+        ASSERT_TRUE(wait_terminal(*task, std::chrono::milliseconds(60000)))
+            << "task did not reach terminal state";
+        ASSERT_EQ(TaskStatus::Completed, task->status())
+            << task->error_message();
+        // 续传证明：块 0 区间从未被重新请求
+        ASSERT_FALSE(peer2.ranges_served().empty());
+        for (const auto& [start, end] : peer2.ranges_served()) {
+            EXPECT_GE(start, kTestPartSize)
+                << "preverified block was re-requested after restart";
+        }
+        // 全文件字节一致
+        std::ifstream file(out, std::ios::binary);
+        std::vector<char> have(payload.size());
+        file.read(have.data(), static_cast<std::streamsize>(payload.size()));
+        ASSERT_EQ(payload.size(), static_cast<size_t>(file.gcount()))
+            << "output file size mismatch";
+        EXPECT_EQ(0, std::memcmp(have.data(), payload.data(), payload.size()))
+            << "resumed bytes diverged from fixture";
+        // 完成即清边车
+        std::ifstream side(sidecar, std::ios::binary);
+        EXPECT_FALSE(side.good()) << "sidecar must be removed on completion";
+    }
+
+    std::remove(out.c_str());
+    std::remove(sidecar.c_str());
+}
+
+TEST(Ed2kResumeChainTest, ResumeStateMismatchStartsFresh)
+{
+    const auto payload = pattern_payload(4096);
+    const auto hash = md4(payload);
+    FakePeer peer(FakePeer::Mode::kServe, hash, payload);
+    ASSERT_TRUE(peer.ready());
+
+    const std::string out =
+        "/tmp/falcon-ed2k-resume-stale-" + std::to_string(::getpid()) +
+        ".out";
+    const std::string sidecar = out + ".falcon.ed2k";
+    std::remove(out.c_str());
+    std::remove(sidecar.c_str());
+    // 异己边车（哈希对不上 = 旧任务残留）：整份作废，全新下载
+    {
+        std::ofstream side(sidecar, std::ios::binary | std::ios::trunc);
+        side << "falcon-ed2k-resume v1\nhash "
+             << "00000000000000000000000000000000"
+             << "\nsize " << payload.size() << "\npart " << kTestPartSize
+             << "\nverified 0\n";
+        ASSERT_TRUE(side.good());
+    }
+
+    ED2KHandler handler;
+    const std::string link =
+        "ed2k://|file|payload.bin|" + std::to_string(payload.size()) + "|" +
+        to_hex(hash) + "|sources,127.0.0.1:" + std::to_string(peer.port()) +
+        "|/";
+    auto task = std::make_shared<DownloadTask>(9104003u, link,
+                                               DownloadOptions{});
+    task->set_output_path(out);
+    handler.download(task, nullptr);
+    ASSERT_TRUE(wait_terminal(*task, std::chrono::milliseconds(30000)))
+        << "task did not reach terminal state";
+    ASSERT_EQ(TaskStatus::Completed, task->status())
+        << task->error_message();
+    // 全新下载证明：块 0 区间被重新请求过
+    bool block0_requested = false;
+    for (const auto& [start, end] : peer.ranges_served()) {
+        if (start < kTestPartSize) {
+            block0_requested = true;
+        }
+    }
+    EXPECT_TRUE(block0_requested) << "stale state must not suppress "
+                                     "block 0 requests";
+    std::ifstream side(sidecar, std::ios::binary);
+    EXPECT_FALSE(side.good()) << "sidecar must be removed on completion";
+
+    std::remove(out.c_str());
+    std::remove(sidecar.c_str());
 }
 
 } // namespace

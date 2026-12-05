@@ -13,6 +13,8 @@
 #include <falcon/logger.hpp>
 #include <falcon/exceptions.hpp>
 #include <falcon/protocol_registry.hpp>
+#include <falcon/protocols/fs_rename.hpp>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <iomanip>
@@ -358,6 +360,123 @@ bool verify_web_source_content(const std::string& path,
         return false;
     }
     return true;
+}
+
+//==============================================================================
+// 续传状态边车（ED2K-007）：<output>.falcon.ed2k
+//
+// 纯文本自描述，逐块验过后原子重写（tmp + rename）：
+//   falcon-ed2k-resume v1
+//   hash <32 hex>        文件 eD2K MD4（与本任务不一致即整份作废）
+//   size <bytes>         文件字节数
+//   part <bytes>         分块边界（与 kEd2kPartSize 不一致即作废）
+//   verified <i,j,...>   已验块序号（逗号分隔；可为空行值）
+// 下载完成移除；进程重启后由 load_resume_state 采用，已验块不再请求。
+//==============================================================================
+
+struct Ed2kResumeState {
+    std::array<uint8_t, 16> hash{};
+    uint64_t file_size = 0;
+    uint64_t part_size = 0;
+    std::vector<uint32_t> verified;
+};
+
+/// 解析边车；任何形制不符返回 false（边车可能是旧任务残留或被截断，
+/// 调用方回退全新下载，不视为错误）
+bool load_resume_state(const std::string& path, Ed2kResumeState& out) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        return false;
+    }
+    std::string line;
+    if (!std::getline(in, line) || line != "falcon-ed2k-resume v1") {
+        return false;
+    }
+    if (!std::getline(in, line) || line.rfind("hash ", 0) != 0) {
+        return false;
+    }
+    try {
+        out.hash = ed2k_md4_from_hex(line.substr(5), "resume hash");
+    } catch (const std::exception&) {
+        return false;
+    }
+    if (!std::getline(in, line) || line.rfind("size ", 0) != 0) {
+        return false;
+    }
+    try {
+        out.file_size = std::stoull(line.substr(5));
+    } catch (const std::exception&) {
+        return false;
+    }
+    if (!std::getline(in, line) || line.rfind("part ", 0) != 0) {
+        return false;
+    }
+    try {
+        out.part_size = std::stoull(line.substr(5));
+    } catch (const std::exception&) {
+        return false;
+    }
+    out.verified.clear();
+    if (!std::getline(in, line) || line.rfind("verified ", 0) != 0) {
+        return false;
+    }
+    std::istringstream list(line.substr(9));
+    std::string item;
+    while (std::getline(list, item, ',')) {
+        if (item.empty()) {
+            continue;
+        }
+        if (!ed2k_is_digits(item)) {
+            return false;
+        }
+        try {
+            out.verified.push_back(
+                static_cast<uint32_t>(std::stoul(item)));
+        } catch (const std::exception&) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string resume_hash_hex(const std::array<uint8_t, 16>& hash) {
+    static const char* digits = "0123456789abcdef";
+    std::string hex;
+    hex.reserve(32);
+    for (const uint8_t byte : hash) {
+        hex += digits[byte >> 4];
+        hex += digits[byte & 0x0F];
+    }
+    return hex;
+}
+
+/// 原子重写边车：tmp 落盘 + rename（Windows 上 sharing violation 是
+/// transient，统一走 rename_with_retry）
+bool save_resume_state(const std::string& path,
+                       const Ed2kResumeState& state) {
+    std::string blob = "falcon-ed2k-resume v1\nhash " +
+                       resume_hash_hex(state.hash) +
+                       "\nsize " + std::to_string(state.file_size) +
+                       "\npart " + std::to_string(state.part_size) +
+                       "\nverified ";
+    for (size_t i = 0; i < state.verified.size(); ++i) {
+        if (i != 0) {
+            blob += ',';
+        }
+        blob += std::to_string(state.verified[i]);
+    }
+    blob += '\n';
+    const std::string tmp = path + ".tmp";
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        f << blob;
+        f.flush();
+        if (!f) {
+            return false;
+        }
+    }
+    const auto rr = detail::rename_with_retry(tmp, path);
+    return rr.ok;
 }
 
 } // namespace
@@ -815,16 +934,73 @@ void ED2KHandler::downloadFromSources(std::shared_ptr<TaskContext> ctx) {
     FALCON_LOG_INFO("Downloading from {} ED2K peer sources (eD2K session)",
                     fileInfo.sources.size());
 
+    // 续传状态边车（ED2K-007）：与任务哈希/大小/分块边界一致、且盘上
+    // 部分文件覆盖到最高已验块末尾才采用——否则回退全新下载
+    const std::string resume_path =
+        ctx->task->output_path() + ".falcon.ed2k";
+    Ed2kResumeState resume_state;
+    std::vector<uint32_t> preverified;
+    if (load_resume_state(resume_path, resume_state) &&
+        resume_state.hash == fileInfo.hash &&
+        resume_state.file_size == fileInfo.filesize &&
+        resume_state.part_size == kEd2kPartSize) {
+        uint64_t needed_end = 0;
+        for (const uint32_t block : resume_state.verified) {
+            const uint64_t start =
+                static_cast<uint64_t>(block) * kEd2kPartSize;
+            needed_end = std::max(needed_end,
+                                  std::min(start + kEd2kPartSize,
+                                           fileInfo.filesize));
+        }
+        std::error_code size_ec;
+        const auto have =
+            std::filesystem::file_size(ctx->task->output_path(), size_ec);
+        if (!size_ec && have >= needed_end) {
+            preverified = resume_state.verified;
+            FALCON_LOG_INFO(
+                "ED2K resume state adopted: {} verified block(s), partial "
+                "file {} bytes",
+                preverified.size(), static_cast<uint64_t>(have));
+        } else {
+            FALCON_LOG_WARN(
+                "ED2K resume state discarded: partial file missing or "
+                "shorter than verified range");
+        }
+    }
+
     // 显式 peer 源走 eD2K peer 会话（握手/排队/块传输，ED2K-002）；
-    // 输出文件由 sink 在本线程独占定位写，HTTP 委托面不再介入 peer 源
-    std::ofstream out(ctx->task->output_path(),
-                      std::ios::binary | std::ios::trunc);
+    // 输出文件由 sink 在本线程独占定位写，HTTP 委托面不再介入 peer 源。
+    // 续传保留既有部分数据（块按绝对 offset 定位写），全新下载截断重建
+    std::fstream out(
+        ctx->task->output_path(),
+        std::ios::binary | std::ios::out |
+            (preverified.empty() ? std::ios::trunc : std::ios::in));
     if (!out) {
         ctx->task->set_status(TaskStatus::Failed);
         ctx->task->set_error("cannot open output file: " +
                              ctx->task->output_path());
         return;
     }
+
+    Ed2kPeerClientConfig peer_config;
+    peer_config.preverified_blocks = preverified;
+    // 分块验过即：先 flush 落盘再重写边车（数据先于状态——重启后边车
+    // 声称的块必须真在盘上）
+    peer_config.on_block_verified = [&out, &resume_state, &resume_path,
+                                     &fileInfo](uint32_t block) {
+        out.flush();
+        resume_state.hash = fileInfo.hash;
+        resume_state.file_size = fileInfo.filesize;
+        resume_state.part_size = kEd2kPartSize;
+        if (std::find(resume_state.verified.begin(),
+                      resume_state.verified.end(),
+                      block) == resume_state.verified.end()) {
+            resume_state.verified.push_back(block);
+        }
+        if (!save_resume_state(resume_path, resume_state)) {
+            FALCON_LOG_WARN("ED2K resume state save failed: {}", resume_path);
+        }
+    };
 
     std::string last_error;
     for (const auto& source : fileInfo.sources) {
@@ -869,7 +1045,7 @@ void ED2KHandler::downloadFromSources(std::shared_ptr<TaskContext> ctx) {
                     ctx->listener->on_progress(info);
                 }
             },
-            &ctx->cancelled);
+            &ctx->cancelled, peer_config);
         if (result.ok && !ctx->cancelled.load()) {
             out.flush();
             if (!out) {
@@ -877,6 +1053,8 @@ void ED2KHandler::downloadFromSources(std::shared_ptr<TaskContext> ctx) {
                 ctx->task->set_error("flush failed on output file");
                 return;
             }
+            std::error_code rm_ec;
+            std::filesystem::remove(resume_path, rm_ec);  // 完成即清边车
             FALCON_LOG_INFO("ED2K peer download complete: {} bytes from {} "
                             "(peer: {})",
                             result.bytes_received, source, result.peer_name);
