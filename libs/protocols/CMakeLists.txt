@@ -360,9 +360,15 @@ if(FALCON_ENABLE_DATACHANNEL AND TARGET LibDataChannel::LibDataChannel)
     # 导出闭包引用 LibDataChannel 的 imported target（vcpkg 形态为
     # LibDataChannel::LibDataChannel），消费方由 FalconConfig 重建
     set(FALCON_PACKAGE_NEEDS_DATACHANNEL ON CACHE INTERNAL "consumer needs libdatachannel" FORCE)
-elseif(FALCON_ENABLE_DATACHANNEL)
-    message(WARNING
-        "LibDataChannel not found; device channel (DDC-002b) disabled")
+else()
+    # 缺库（或显式关闭）时出无依赖垫层：group_channel 等模块无条件
+    # 引用 DeviceChannelSession 符号，无垫层则 .so 带未定义引用、
+    # 消费方（falcon-cli 等）链接失败（BUILD-DC-GATE）
+    target_sources(falcon_protocols PRIVATE src/net/device_channel_stub.cpp)
+    if(FALCON_ENABLE_DATACHANNEL)
+        message(WARNING
+            "LibDataChannel not found; device channel (DDC-002b) disabled")
+    endif()
 endif()
 
 # Thunder protocol
