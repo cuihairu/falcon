@@ -317,6 +317,8 @@ private:
     QLabel* summary_value_second_ = nullptr;
     QLabel* summary_caption_second_ = nullptr;
     QWidget* empty_state_widget_ = nullptr;
+    QLabel* empty_state_icon_ = nullptr;
+    QPushButton* empty_state_button_ = nullptr;
     QLabel* empty_state_title_ = nullptr;
     QLabel* empty_state_body_ = nullptr;
 

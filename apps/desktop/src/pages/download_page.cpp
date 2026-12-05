@@ -241,6 +241,16 @@ void DownloadPage::create_empty_state()
     // 开了 wordWrap 的正文立即缩成窄列三行折行。标签各自内部居中 +
     // layout 默认横向撑满，正文按卡片全宽折行（正常单行）
 
+    // 空态升级(UI-ELEVATION-001)：accent-soft 圆角图标盘，不再裸文字。
+    // themed 图标每次取色走当前 token（盘底色走 QSS {{accent_soft}}）
+    empty_state_icon_ = new QLabel(empty_state_widget_);
+    empty_state_icon_->setObjectName("emptyStateGlyph");
+    empty_state_icon_->setFixedSize(54, 54);
+    empty_state_icon_->setAlignment(Qt::AlignCenter);
+    empty_state_icon_->setPixmap(
+        icons::themed(icons::Id::Download, icons::ColorRole::Accent).pixmap(26, 26));
+    layout->addWidget(empty_state_icon_, 0, Qt::AlignHCenter);
+
     empty_state_title_ = new QLabel(tr("还没有任务"), empty_state_widget_);
     empty_state_title_->setObjectName("emptyStateTitle");
     empty_state_title_->setAlignment(Qt::AlignCenter);
@@ -251,6 +261,15 @@ void DownloadPage::create_empty_state()
     empty_state_body_->setAlignment(Qt::AlignCenter);
     empty_state_body_->setWordWrap(true);
     layout->addWidget(empty_state_body_);
+
+    // 引导主按钮（accent 实底，与页头新建下载同槽）
+    empty_state_button_ = new QPushButton(tr("新建下载"), empty_state_widget_);
+    empty_state_button_->setObjectName("primaryButton");
+    empty_state_button_->setCursor(Qt::PointingHandCursor);
+    empty_state_button_->setMinimumWidth(160);
+    connect(empty_state_button_, &QPushButton::clicked,
+            this, &DownloadPage::on_new_task_clicked);
+    layout->addWidget(empty_state_button_, 0, Qt::AlignHCenter);
 }
 
 void DownloadPage::create_header_bar()
@@ -1343,6 +1362,10 @@ void DownloadPage::update_empty_state()
     // 空态文案按视图区分（用户 bug 反馈：两个 tab 共用「还没有任务」）。
     // 构造早期 empty_state_title_ 尚未建立，title/body 指针判空兜底。
     if (empty_state_title_) {
+        // 图标盘重取 pixmap（QLabel 存的是渲染快照；主题切换后经本函数
+        // 随下一轮刷新换色）
+        empty_state_icon_->setPixmap(
+            icons::themed(icons::Id::Download, icons::ColorRole::Accent).pixmap(26, 26));
         if (view_mode_ == DownloadViewMode::Completed) {
             empty_state_title_->setText(tr("还没有已完成的任务"));
             empty_state_body_->setText(tr("完成的下载会出现在这里，可重新下载或打开文件目录。"));

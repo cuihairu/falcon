@@ -8,6 +8,7 @@
 #include "cloud_page.hpp"
 #include "../services/storage_service.hpp"
 #include "../utils/icon_utils.hpp"
+#include "../utils/elevation.hpp"
 #include <falcon/storage/resource_browser.hpp>
 #include <falcon/storage/storage_presets.hpp>
 
@@ -45,40 +46,50 @@ QString CloudPage::format_size(uint64_t bytes) const
 
 void CloudPage::create_empty_state()
 {
+    // 空态升级(UI-ELEVATION-001)：大空卡 + accent-soft 图标盘 + accent
+    // 实底引导按钮
     empty_state_widget_ = new QWidget(this);
+    empty_state_widget_->setObjectName("summaryCard");
+    elevation::apply(empty_state_widget_, elevation::Level::Card);
     auto* layout = new QVBoxLayout(empty_state_widget_);
     layout->setAlignment(Qt::AlignCenter);
     layout->setSpacing(24);
 
-    // 云盘图标(主题感知 SVG,64px)
+    // 云盘图标(主题感知 SVG,40px 停在 72px 图标盘上;盘底走 QSS
+    // {{accent_soft}} 自动换色;icon pixmap 为渲染快照,与页内既有图标
+    // 同口径,主题切换经下一轮刷新重建)
     auto* icon_label = new QLabel(empty_state_widget_);
-    icon_label->setPixmap(icons::themed(icons::Id::Cloud, icons::ColorRole::TextSecondary)
-                              .pixmap(64, 64));
+    icon_label->setObjectName("emptyStateGlyph");
+    icon_label->setFixedSize(72, 72);
+    icon_label->setPixmap(icons::themed(icons::Id::Cloud, icons::ColorRole::Accent)
+                              .pixmap(40, 40));
     icon_label->setAlignment(Qt::AlignCenter);
-    layout->addWidget(icon_label);
+    layout->addWidget(icon_label, 0, Qt::AlignHCenter);
 
     // 提示文本(字号/字重由 QSS #emptyStateTitle 统一管控)
     auto* title_label = new QLabel(tr("尚未配置云存储"), empty_state_widget_);
     title_label->setObjectName("emptyStateTitle");
     title_label->setAlignment(Qt::AlignCenter);
-    layout->addWidget(title_label);
+    layout->addWidget(title_label, 0, Qt::AlignHCenter);
 
     auto* desc_label = new QLabel(tr("添加云存储配置后即可浏览与管理远端文件。"), empty_state_widget_);
+    desc_label->setObjectName("emptyStateBody");
     desc_label->setAlignment(Qt::AlignCenter);
     desc_label->setWordWrap(true);
-    layout->addWidget(desc_label);
+    layout->addWidget(desc_label, 0, Qt::AlignHCenter);
 
     layout->addSpacing(16);
 
-    // 添加配置按钮
+    // 添加配置按钮(accent 实底主按钮;图标随 AccentText 保证实底上可读)
     auto* add_button = new QPushButton(tr("添加云存储"), empty_state_widget_);
-    add_button->setIcon(icons::themed(icons::Id::FolderPlus, icons::ColorRole::TextSecondary));
+    add_button->setObjectName("primaryButton");
+    add_button->setIcon(icons::themed(icons::Id::FolderPlus, icons::ColorRole::AccentText));
     add_button->setCursor(Qt::PointingHandCursor);
     add_button->setMinimumWidth(200);
     connect(add_button, &QPushButton::clicked, this, [this]() {
         show_config_panel();
     });
-    layout->addWidget(add_button, 0, Qt::AlignCenter);
+    layout->addWidget(add_button, 0, Qt::AlignHCenter);
 
     layout->addStretch();
 }

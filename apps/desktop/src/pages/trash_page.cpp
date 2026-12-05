@@ -8,8 +8,10 @@
 #include "trash_page.hpp"
 
 #include "../utils/icon_utils.hpp"
+#include "../utils/elevation.hpp"
 
 #include <QDateTime>
+#include <QEvent>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QSettings>
@@ -81,10 +83,19 @@ void TrashPage::setup_ui()
     // 空态
     empty_state_ = new QWidget(this);
     empty_state_->setObjectName("summaryCard");
+    elevation::apply(empty_state_, elevation::Level::Card);
     auto* empty_layout = new QVBoxLayout(empty_state_);
     empty_layout->setContentsMargins(20, 28, 20, 28);
     empty_layout->setSpacing(8);
     empty_layout->setAlignment(Qt::AlignCenter);
+    // 空态升级(UI-ELEVATION-001)：accent-soft 圆角图标盘（回收站无引导
+    // 动作，不加按钮）
+    empty_icon_ = new QLabel(empty_state_);
+    empty_icon_->setObjectName("emptyStateGlyph");
+    empty_icon_->setFixedSize(54, 54);
+    empty_icon_->setAlignment(Qt::AlignCenter);
+    refresh_empty_icon();
+    empty_layout->addWidget(empty_icon_);
     auto* empty_title = new QLabel(tr("回收站是空的"), empty_state_);
     empty_title->setObjectName("emptyStateTitle");
     empty_title->setAlignment(Qt::AlignCenter);
@@ -103,6 +114,7 @@ QWidget* TrashPage::create_page_hero()
 {
     auto* hero = new QWidget(this);
     hero->setObjectName("downloadHero");
+    elevation::apply(hero, elevation::Level::Card);
 
     auto* layout = new QVBoxLayout(hero);
     layout->setContentsMargins(20, 18, 20, 18);
@@ -179,6 +191,26 @@ void TrashPage::rebuild_table()
     clear_button_->setEnabled(!empty);
     count_label_->setText(empty ? QString()
                                 : tr("共 %1 项").arg(entries_.size()));
+}
+
+void TrashPage::refresh_empty_icon()
+{
+    // QLabel 只存渲染快照；主题/家族切换后经 event(StyleChange) 或下一轮
+    // rebuild_table 重取当前 token 着色
+    if (empty_icon_ != nullptr) {
+        empty_icon_->setPixmap(
+            icons::themed(icons::Id::Trash, icons::ColorRole::Accent).pixmap(26, 26));
+    }
+}
+
+bool TrashPage::event(QEvent* event)
+{
+    // App 级样式表应用(主题/家族切换)以 StyleChange 到达每个 widget；
+    // pixmap 快照不随 QSS 换色，在此重取
+    if (event->type() == QEvent::StyleChange) {
+        refresh_empty_icon();
+    }
+    return QWidget::event(event);
 }
 
 QString TrashPage::format_bytes(std::uint64_t bytes)

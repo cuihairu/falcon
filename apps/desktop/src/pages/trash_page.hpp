@@ -45,14 +45,20 @@ private:
     void setup_ui();
     QWidget* create_page_hero();
     void rebuild_table();
+    void refresh_empty_icon();
     static QString format_bytes(std::uint64_t bytes);
     static QString format_deleted_at(std::int64_t epoch_seconds);
     static QString remaining_text(std::int64_t epoch_seconds);
     static QString status_text(const TrashEntry& entry);
 
+protected:
+    bool event(QEvent* event) override;
+
+private:
     QTableWidget* table_ = nullptr;
     QLabel* count_label_ = nullptr;
     QWidget* empty_state_ = nullptr;
+    QLabel* empty_icon_ = nullptr;
     QPushButton* clear_button_ = nullptr;
 
     std::vector<TrashEntry> entries_;

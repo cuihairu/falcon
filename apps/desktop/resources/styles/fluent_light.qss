@@ -674,6 +674,13 @@ QScrollArea#gridScrollArea > QWidget > QWidget {
     font-size: 13px;
 }
 
+/* 空态图标盘(UI-ELEVATION-001):accent-soft 软底圆角盘 */
+#emptyStateGlyph {
+    background-color: {{accent_soft}};
+    border: none;
+    border-radius: 14px;
+}
+
 /* ---------- 10. 节标题(卡片内小节) ---------- */
 
 #sectionTitle {
