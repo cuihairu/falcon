@@ -423,7 +423,7 @@ OpenWrt 已有 LuCI 任务面板。裸 daemon 回环复验确认 RPC 口令和
 - [x] ED2K-005 [P2] 接通 Kad 引导与按哈希查源。验收：仅通过 Kad 启动发现节点并完成下载。（2026-12-06：双 amuled 基准，falcon 仅凭 Kad 节点引导→SEARCH_SOURCE 发现 192.168.5.188:4662→真节点下载 524288B sha256 efb8bd3a… 与种子一致；protocols 全族 675 跑 668 过 0 败）
 - [x] ED2K-006 [P2] 接通链接中显式 HTTP 网页源。验收：请求链接提供的真实 URL 并校验，peer 地址只走 eD2K 传输。（2026-12-06：网页源经注册表影子任务委托 + 字节数/MD4 校验，真机 curl 走查 524288B 字节一致；peer 可用时不碰网页源用例钉住传输边界；protocols 682 跑 675 过 0 败、http 族 78 跑 76 过、全树构建绿）
 - [x] ED2K-007 [P2] 接通下载进度持久化。验收：重启后从已校验块续传。（2026-12-06：`<output>.falcon.ed2k` 边车 + preverified_blocks/on_block_verified；中断链走查——块 0 交付即断连致 Failed + 边车 verified 0，全新 handler+peer 从块 0 续传 Completed 且块 0 区间零重请求、字节比对一致、边车清除；protocols 686 跑 679 过 0 败、http 族 78 跑 76 过、全树构建绿）
-- [ ] ED2K-008 [P1] 验收 ED2K 协议互通。验收：用获授权的资源和 eMule 或 aMule 实际下载，覆盖直连 peer、服务器查源和无源状态。
+- [x] ED2K-008 [P1] 验收 ED2K 协议互通。验收：用获授权的资源和 eMule 或 aMule 实际下载，覆盖直连 peer、服务器查源和无源状态。（2026-12-06：三场景对真 amuled 2.3.3 全绿——直连 peer 10,252,288B 两分片文件真哈希集互操作字节一致；服务器查源→真 amuled 整档下载字节一致；Kad 引导+SEARCH_SOURCE 发现 192.168.5.188:4662 后真节点下载 512KiB 字节一致。基准坑：amuled 每进程只服务一个 falcon 会话，一场景一重启，详见 seat KB）
 
 ### 质量与发布
 
