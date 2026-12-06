@@ -178,5 +178,8 @@
   },
   "interceptMinBytesHint": {
     "message": "小于该大小的下载留在浏览器里，页面小图/脚本/字体不会被接管。"
+  },
+  "downloadInterceptionUnavailable": {
+    "message": "此浏览器不支持自动接管下载。请使用“发送到 Falcon”手动提交链接。"
   }
 }

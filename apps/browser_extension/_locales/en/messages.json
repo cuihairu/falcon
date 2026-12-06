@@ -178,5 +178,8 @@
   },
   "interceptMinBytesHint": {
     "message": "Smaller downloads stay in the browser, so page icons, scripts and fonts are not taken over."
+  },
+  "downloadInterceptionUnavailable": {
+    "message": "This browser does not support automatic download interception. Use “Send to Falcon” to submit links manually."
   }
 }

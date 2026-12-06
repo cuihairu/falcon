@@ -78,9 +78,15 @@ async function main() {
 
   const statusEl = document.getElementById("status");
   const enabledEl = document.getElementById("enabled");
+  const compatNoticeEl = document.getElementById("compatNotice");
   const toggleSiteEl = document.getElementById("toggleSite");
   const snifferEmptyEl = document.getElementById("snifferEmpty");
   const mediaListEl = document.getElementById("mediaList");
+
+  if (!api.downloads?.onCreated?.addListener) {
+    compatNoticeEl.hidden = false;
+    compatNoticeEl.textContent = i18n("downloadInterceptionUnavailable");
+  }
 
   const tab = await getActiveTab();
   const host = getHostname(tab?.url || "");

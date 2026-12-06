@@ -80,6 +80,16 @@ button.link:hover {
   color: #666;
 }
 
+.compatNotice {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border: 1px solid #e8c98a;
+  border-radius: 8px;
+  background: #fff8e8;
+  color: #684800;
+  font-size: 12px;
+}
+
 .divider {
   height: 1px;
   background: #e5e5e5;
