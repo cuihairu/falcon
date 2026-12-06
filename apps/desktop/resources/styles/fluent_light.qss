@@ -328,17 +328,16 @@ QGroupBox {
     font-size: 14px;
 }
 
-/* 标题绘制在卡片内部(padding 区)——margin origin 会把标题画到
-   widget 矩形之外被裁剪(上半截消失),padding origin 绝不裁剪 */
+/* Keep the title inside the card padding area to prevent clipping. */
 QGroupBox::title {
     subcontrol-origin: padding;
     subcontrol-position: top left;
     left: 24px;
     top: 8px;
     background-color: transparent;
-    color: {{text_secondary}};
-    font-size: 12px;
-    font-weight: 600;
+    color: {{text}};
+    font-size: 14px;
+    font-weight: 700;
 }
 
 /* ---------- 3. 菜单与提示 ---------- */
