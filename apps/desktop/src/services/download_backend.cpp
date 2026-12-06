@@ -501,6 +501,14 @@ public:
     // 条目与暂存文件都在 daemon 所在机器
     bool trash_available() override { return true; }
 
+    std::string purge_remote_task(falcon::TaskId id) override {
+        falcon::daemon::rpc::JsonRpcError err;
+        if (!client_.call("falcon.purgeTask", nlohmann::json::array({gid_for(id)}), &err)) {
+            return err.message.empty() ? "Permanent deletion failed" : err.message;
+        }
+        return {};
+    }
+
     bool trash_task(falcon::TaskId id) override {
         falcon::daemon::rpc::JsonRpcError err;
         return static_cast<bool>(client_.call("falcon.trashTask",

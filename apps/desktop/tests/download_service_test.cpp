@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <memory>
 #include <optional>
 #include <thread>
@@ -78,11 +79,15 @@ public:
 
     // UI-DL-011：回收站路由断言（remote_trash_ 打开即声明 daemon 形态后端）
     bool trash_available() override { return remote_trash_; }
+    std::string purge_remote_task(falcon::TaskId id) override {
+        remote_purge_.set_value(id);
+        return "Remote deletion failed";
+    }
     bool trash_task(falcon::TaskId id) override {
         trash_task_ids_.push_back(id);
         return true;
     }
-    std::vector<falcon::desktop::TrashEntry> trash_list() override {
+    std::vector<falcon::TrashEntry> trash_list() override {
         return remote_entries_;
     }
     std::optional<std::string> trash_restore(falcon::TaskId id) override {
@@ -105,7 +110,8 @@ public:
     std::vector<std::pair<falcon::TaskId, std::string>> rename_calls_;
     std::vector<std::pair<falcon::TaskId, std::string>> move_calls_;
     bool remote_trash_ = false;
-    std::vector<falcon::desktop::TrashEntry> remote_entries_;
+    std::promise<falcon::TaskId> remote_purge_;
+    std::vector<falcon::TrashEntry> remote_entries_;
     std::optional<std::string> remote_restore_path_;
     std::vector<falcon::TaskId> trash_task_ids_;
     std::vector<falcon::TaskId> trash_restore_ids_;
@@ -193,6 +199,24 @@ TEST_F(DownloadServicePurgeTest, PurgeActiveTaskCancelsBeforeRemove)
     EXPECT_EQ(backend->remove_ids_, std::vector<falcon::TaskId>{42});
 }
 
+TEST_F(DownloadServicePurgeTest, RemotePurgeLeavesLocalFileWithSamePathUntouched)
+{
+    auto backend = std::make_unique<FakeBackend>(
+        std::vector<rpc::TaskSnapshot>{make_completed(42, file_)});
+    auto& fake = *backend;
+    fake.remote_trash_ = true;
+    auto request = fake.remote_purge_.get_future();
+    DownloadService service(std::move(backend), trash_dir_);
+    service.start(60000);
+    service.purge_task(42);
+    ASSERT_EQ(request.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+    service.stop();
+
+    EXPECT_EQ(request.get(), falcon::TaskId{42});
+    EXPECT_TRUE(fake.remove_ids_.empty());
+    EXPECT_TRUE(std::filesystem::exists(file_));
+}
+
 TEST_F(DownloadServicePurgeTest, RemoveTaskToTrashStillMovesFileToTrash)
 {
     // 回归守卫：常规删除走回收站分支（不因 purge 引入而误伤）
@@ -259,7 +283,7 @@ TEST_F(DownloadServicePurgeTest, BackendTrashRoutesRemoteOperations)
     FakeBackend* backend = backend_impl.get();
     backend->remote_trash_ = true;
     backend->remote_restore_path_ = file_;
-    falcon::desktop::TrashEntry entry;
+    falcon::TrashEntry entry;
     entry.id = 42;
     entry.url = "https://example.invalid/a.bin";
     entry.output_path = file_;

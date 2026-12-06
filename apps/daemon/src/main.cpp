@@ -19,7 +19,7 @@
 #ifdef FALCON_HAS_SQLITE3
 #include "storage/task_storage.hpp"
 #include "storage/task_storage_listener.hpp"
-#include "services/trash_store.hpp" // apps/desktop/src（UI-DL-011 共享纯 C++ 回收站）
+#include <falcon/task_files/trash_store.hpp>
 #endif
 
 #include <atomic>
@@ -509,7 +509,7 @@ int main(int argc, char* argv[]) {
         // 配置目录；启动即清理超过保留期的条目（falcon.trashTask 时还会
         // 再清一次——保留期常量在此，测试可自定时刻驱动到期路径）
         constexpr int kTrashRetentionDays = 30;
-        falcon::desktop::TrashStore trash_store(
+        falcon::TrashStore trash_store(
             falcon::daemon::get_default_config_dir() + "/falcon-trash");
         trash_store.purge_expired(
             kTrashRetentionDays,

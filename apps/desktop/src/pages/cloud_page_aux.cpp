@@ -356,7 +356,7 @@ void CloudPage::on_storage_connected(const QString& config_name) {
     up_button_->setEnabled(true);
     home_button_->setEnabled(true);
     refresh_button_->setEnabled(true);
-    upload_button_->setEnabled(true);
+    upload_button_->setEnabled(storage_service_->upload_supported(config_name));
     download_button_->setEnabled(true);
     new_folder_button_->setEnabled(true);
     delete_button_->setEnabled(true);
@@ -369,9 +369,7 @@ void CloudPage::on_storage_connected(const QString& config_name) {
     // 加载根目录内容
     storage_service_->list_directory(config_name, "/", nullptr);
 
-    // 「添加到云盘」挂起的文件：连接成功即发车（UI-CLOUD-004——上传
-    // 到初始目录，完成回调刷新目录后远端结果可见）
-    maybe_start_pending_upload();
+    show_pending_upload();
 }
 
 void CloudPage::on_storage_disconnected(const QString& config_name) {
@@ -406,44 +404,11 @@ void CloudPage::on_storage_error(const QString& config_name, const QString& mess
 
 void CloudPage::on_directory_loaded(const QString& config_name, const QString& path,
                                      const QList<RemoteResourceInfo>& resources) {
-    if (!config_name.isEmpty()) {
-        current_config_name_ = config_name;
+    if (!is_connected_ || config_name != current_config_name_ || path != current_path_) {
+        return;
     }
-    current_path_ = path;
-    current_path_edit_->setText(path);
-
-    file_table_->setRowCount(0);
-
-    for (const auto& resource : resources) {
-        int row = file_table_->rowCount();
-        file_table_->insertRow(row);
-
-        // 名称
-        auto* name_item = new QTableWidgetItem(resource.name);
-        if (resource.type == "directory") {
-            name_item->setIcon(icons::themed(icons::Id::Folder, icons::ColorRole::TextSecondary));
-        } else {
-            name_item->setIcon(icons::themed(icons::Id::File, icons::ColorRole::TextSecondary));
-        }
-        file_table_->setItem(row, 0, name_item);
-
-        // 大小
-        QString size_str = resource.type == "directory" ? "-" : QString::number(resource.size);
-        file_table_->setItem(row, 1, new QTableWidgetItem(size_str));
-
-        // 上传时间（远端文件时间戳）
-        file_table_->setItem(row, 2, new QTableWidgetItem(resource.modified_time));
-
-        // 存储位置：当前连接的配置名（真实数据）；类型移入 tooltip 不丢失
-        QString type_str = resource.type == "directory" ? tr("文件夹") : resource.type;
-        const QString location = current_config_name_.isEmpty()
-                                     ? QStringLiteral("—") : current_config_name_;
-        auto* location_item = new QTableWidgetItem(location);
-        location_item->setToolTip(tr("类型：%1").arg(type_str));
-        file_table_->setItem(row, 3, location_item);
-    }
-
-    status_label_->setText(tr("共 %1 项。").arg(resources.size()));
+    update_file_list_with_data(resources);
+    show_pending_upload();
 }
 
 } // namespace falcon::desktop

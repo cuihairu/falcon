@@ -9,7 +9,7 @@
 #include "../widgets/proto_widgets.hpp"
 
 #include <QCheckBox>
-#include <QFileDialog>
+#include <QDesktopServices>
 #include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
@@ -23,6 +23,7 @@
 #include <QInputDialog>
 #include <QSet>
 #include <QSysInfo>
+#include <QUrl>
 
 namespace falcon::desktop::proto {
 namespace {
@@ -472,8 +473,8 @@ void AirdropPage::build_content()
 {
     auto* content = content_layout();
     content->addWidget(notice(
-        tr("这里与「跨设备」共用同一套匹配码；扫码是密码的图形形态，两者完全等价。"
-           "传送记录保存在本机，真正的网络传输需后端接入。"),
+        tr("配对后可通过本机 daemon 发送文件，进度见下载列表中的「设备间传输」。"
+           "一次性会话和链接发送仍是本机演示。"),
         this, true));
 
     auto* send_card = section_card(tr("发送 · 两种方向，同一套机制"), this);
@@ -558,12 +559,11 @@ void AirdropPage::build_content()
 
     auto* transfer_card = section_card(tr("传送文件"), this);
     auto* transfer_layout = qobject_cast<QVBoxLayout*>(transfer_card->layout());
-    send_button_ = new QPushButton(tr("选择文件传给选中设备"), transfer_card);
+    send_button_ = new QPushButton(tr("选择文件和接收设备"), transfer_card);
     connect(send_button_, &QPushButton::clicked, this, &AirdropPage::on_send_file_clicked);
     transfer_layout->addWidget(send_button_);
     transfer_layout->addWidget(new QLabel(
-        tr("传输请求只发给选中的接收方；未选中设备时不可发送。"
-           "文件实际传输需后端接入，当前生成传送记录。"), transfer_card), 0, Qt::AlignLeft);
+        tr("发送前从 daemon 的配对列表中选择一台在线设备。"), transfer_card), 0, Qt::AlignLeft);
 
     // 链接传送（UI-SEND-005）：完整原链接发给选中设备；收到的链接可新建下载
     auto* link_row = new QHBoxLayout();
@@ -676,15 +676,17 @@ void AirdropPage::update_send_enabled()
     if (!send_button_) {
         return;
     }
-    // 选中设备必须仍在配对表（刷新/移除后失能——请求绝无悬空目标）
-    const bool alive = !selected_device().id.isEmpty();
-    send_button_->setEnabled(alive);
-    send_button_->setToolTip(alive && !selected_device_id_.isEmpty()
-                                 ? QString()
-                                 : tr("先在「接收方」选中一台设备"));
+    send_button_->setEnabled(file_sending_available_);
+    send_button_->setToolTip(file_sending_available_ ? QString() : tr("发送本机文件需要本机 daemon"));
     if (send_link_button_) {
-        send_link_button_->setEnabled(alive);
+        send_link_button_->setEnabled(!selected_device().id.isEmpty());
     }
+}
+
+void AirdropPage::set_file_sending_available(bool available)
+{
+    file_sending_available_ = available;
+    update_send_enabled();
 }
 
 PairedDevice AirdropPage::selected_device() const
@@ -813,7 +815,7 @@ void AirdropPage::on_send_link_clicked()
     const QString target = send_link_request(link_input_->text());
     if (!target.isEmpty()) {
         QMessageBox::information(this, tr("隔空传送"),
-                                 tr("已把链接发给 %1（仅此一台）。").arg(target));
+                                 tr("已在本机记录发给 %1 的链接。跨设备链接发送尚未接通。").arg(target));
     }
 }
 
@@ -883,15 +885,8 @@ void AirdropPage::on_connect_session_clicked()
 
 void AirdropPage::on_send_file_clicked()
 {
-    const QString path = QFileDialog::getOpenFileName(this, tr("选择要传送的文件"));
-    if (path.isEmpty()) {
-        return;
-    }
-    const QString target = send_transfer_request(path);
-    if (!target.isEmpty()) {
-        QMessageBox::information(this, tr("隔空传送"),
-                                 tr("已向 %1 发送传送请求（仅此一台）。"
-                                    "文件实际传输需后端接入。").arg(target));
+    if (file_sending_available_) {
+        emit choose_local_file_requested();
     }
 }
 
@@ -917,8 +912,7 @@ void NasWebPage::build_content()
 {
     auto* content = content_layout();
     content->addWidget(notice(
-        tr("原生安装 Falcon 的设备提供局域网 Web 管理，仅含任务、存储、配对最小集；"
-           "此处展示本机节点与任务概览，Web 服务需后端接入。"),
+        tr("在浏览器中打开 Falcon daemon 控制台，管理该节点的任务、存储和配对。"),
         this, true));
 
     const QVector<NasNode> nodes = LocalStore::instance().nas_nodes();
@@ -945,10 +939,32 @@ void NasWebPage::build_content()
         QStringList() << tr("名称") << tr("协议") << tr("端点") << tr("状态"), rows, tasks));
     content->addWidget(tasks);
 
-    auto* tabs = section_card(tr("功能最小集"), this);
-    qobject_cast<QVBoxLayout*>(tabs->layout())->addWidget(flow_steps(
-        QStringList() << tr("任务") << tr("存储") << tr("配对"), tabs));
-    content->addWidget(tabs);
+    for (const NasNode& node : nodes) {
+        if (node.protocol.compare(QStringLiteral("FalconDaemon"), Qt::CaseInsensitive) != 0) {
+            continue;
+        }
+        QUrl url = QUrl::fromUserInput(node.endpoint.trimmed());
+        if (url.host().isEmpty() || (url.scheme() != QStringLiteral("http") &&
+                                    url.scheme() != QStringLiteral("https"))) {
+            continue;
+        }
+        auto path = url.path();
+        if (path.endsWith(QStringLiteral("/jsonrpc/"))) {
+            path.chop(1);
+        }
+        if (path.endsWith(QStringLiteral("/jsonrpc"))) {
+            path.chop(8);
+        } else if (path.endsWith('/')) {
+            path.chop(1);
+        }
+        url.setPath(path + QStringLiteral("/web"));
+        url.setUserInfo(QString());
+        url.setQuery(QString());
+        url.setFragment(QString());
+        auto* open = new QPushButton(tr("打开 %1 的 Web 控制台").arg(node.name), tasks);
+        connect(open, &QPushButton::clicked, this, [url]() { QDesktopServices::openUrl(url); });
+        tasks->layout()->addWidget(open);
+    }
 }
 
 } // namespace falcon::desktop::proto

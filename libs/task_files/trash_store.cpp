@@ -5,8 +5,9 @@
  * @date 2026-09-28
  */
 
-#include "trash_store.hpp"
+#include <falcon/task_files/trash_store.hpp>
 
+#include <falcon/detail/remove_output_file.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -15,7 +16,7 @@
 #include <fstream>
 #include <system_error>
 
-namespace falcon::desktop {
+namespace falcon {
 
 namespace {
 
@@ -37,38 +38,46 @@ std::string trash_file_name(std::uint64_t id, const std::string& file_name)
     return std::to_string(id) + "_" + file_name;
 }
 
-/// 跨设备移动回退：rename 失败（EXDEV 等）时 copy + remove
+/// Publish without replacing an existing file, on the same volume or across volumes.
 bool move_file(const fs::path& from, const fs::path& to)
 {
     std::error_code ec;
-    fs::rename(from, to, ec);
+    if (!fs::is_regular_file(fs::symlink_status(from, ec)) || ec) {
+        return false;
+    }
+    fs::create_hard_link(from, to, ec);
+    if (ec) {
+        ec.clear();
+        if (!fs::copy_file(from, to, fs::copy_options::none, ec)) {
+            return false;
+        }
+    }
+    fs::remove(from, ec);
     if (!ec) {
         return true;
     }
-    ec.clear();
-    fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
-    if (ec) {
-        return false;
-    }
-    ec.clear();
-    fs::remove(from, ec);
-    return true;
+    fs::remove(to, ec);
+    return false;
 }
 
 /// 恢复目标重名去重：path 已占用时依次尝试 path.1 / path.2 ...（上限 99）
-fs::path dedupe_target(const fs::path& target)
+std::optional<fs::path> dedupe_target(const fs::path& target)
 {
-    if (!fs::exists(target)) {
-        return target;
-    }
-    for (int i = 1; i < 100; ++i) {
+    for (int i = 0; i < 100; ++i) {
         fs::path candidate = target;
-        candidate += "." + std::to_string(i);
-        if (!fs::exists(candidate)) {
+        if (i > 0) {
+            candidate += "." + std::to_string(i);
+        }
+        std::error_code ec;
+        const auto status = fs::symlink_status(candidate, ec);
+        if (status.type() == fs::file_type::not_found) {
             return candidate;
         }
+        if (ec) {
+            return std::nullopt;
+        }
     }
-    return target; // 全占用：交由上层 rename 失败收口
+    return std::nullopt;
 }
 
 nlohmann::json entry_to_json(const TrashEntry& e)
@@ -234,20 +243,19 @@ std::optional<std::string> TrashStore::restore(std::uint64_t id)
         return std::nullopt;
     }
 
-    std::optional<std::string> restored = entry->output_path;
+    std::string restored = entry->output_path;
     if (entry->file_in_trash && !entry->trash_file_path.empty()) {
         const fs::path source(entry->trash_file_path);
+        const fs::path target(entry->output_path);
         std::error_code ec;
-        if (fs::exists(source, ec)) {
-            const fs::path target_path(entry->output_path);
-            ec.clear();
-            fs::create_directories(target_path.parent_path(), ec);
-            const fs::path final_target = dedupe_target(target_path);
-            if (move_file(source, final_target)) {
-                restored = final_target.string();
-            }
+        if (!target.parent_path().empty()) {
+            fs::create_directories(target.parent_path(), ec);
         }
-        // 文件已不存在的记录级恢复：仅移除条目，返回原目标路径
+        const auto final_target = ec ? std::nullopt : dedupe_target(target);
+        if (!final_target || !move_file(source, *final_target)) {
+            return std::nullopt;
+        }
+        restored = final_target->string();
     }
 
     entries_.erase(entries_.begin() + (entry - entries_.data()));
@@ -262,9 +270,8 @@ bool TrashStore::purge(std::uint64_t id)
     if (!entry) {
         return false;
     }
-    if (entry->file_in_trash && !entry->trash_file_path.empty()) {
-        std::error_code ec;
-        fs::remove(fs::path(entry->trash_file_path), ec); // 尽力而为
+    if (entry->file_in_trash && !falcon::detail::remove_output_file(entry->trash_file_path).empty()) {
+        return false;
     }
     entries_.erase(entries_.begin() + (entry - entries_.data()));
     save_locked();
@@ -274,16 +281,14 @@ bool TrashStore::purge(std::uint64_t id)
 int TrashStore::clear()
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    int removed = 0;
-    for (const auto& entry : entries_) {
-        if (entry.file_in_trash && !entry.trash_file_path.empty()) {
-            std::error_code ec;
-            fs::remove(fs::path(entry.trash_file_path), ec);
-        }
-        ++removed;
+    const auto first_kept = std::remove_if(entries_.begin(), entries_.end(), [](const TrashEntry& entry) {
+        return !entry.file_in_trash || falcon::detail::remove_output_file(entry.trash_file_path).empty();
+    });
+    const auto removed = static_cast<int>(entries_.end() - first_kept);
+    if (removed > 0) {
+        entries_.erase(first_kept, entries_.end());
+        save_locked();
     }
-    entries_.clear();
-    save_locked();
     return removed;
 }
 
@@ -295,26 +300,16 @@ int TrashStore::purge_expired(int days, std::int64_t now_epoch_seconds)
     const std::int64_t cutoff = now_epoch_seconds
         - static_cast<std::int64_t>(days) * 24 * 3600;
     std::lock_guard<std::mutex> lock(mutex_);
-    std::vector<std::uint64_t> expired;
-    for (const auto& entry : entries_) {
-        // <=：保留 N 天的语义是「满 N 天即清」（deleted + days <= now）
-        if (entry.deleted_at <= cutoff) {
-            expired.push_back(entry.id);
-        }
-    }
-    for (const auto id : expired) {
-        if (TrashEntry* entry = find_locked(id)) {
-            if (entry->file_in_trash && !entry->trash_file_path.empty()) {
-                std::error_code ec;
-                fs::remove(fs::path(entry->trash_file_path), ec);
-            }
-            entries_.erase(entries_.begin() + (entry - entries_.data()));
-        }
-    }
-    if (!expired.empty()) {
+    const auto first_kept = std::remove_if(entries_.begin(), entries_.end(), [cutoff](const TrashEntry& entry) {
+        return entry.deleted_at <= cutoff &&
+               (!entry.file_in_trash || falcon::detail::remove_output_file(entry.trash_file_path).empty());
+    });
+    const auto removed = static_cast<int>(entries_.end() - first_kept);
+    if (removed > 0) {
+        entries_.erase(first_kept, entries_.end());
         save_locked();
     }
-    return static_cast<int>(expired.size());
+    return removed;
 }
 
-} // namespace falcon::desktop
+} // namespace falcon

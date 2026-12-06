@@ -63,43 +63,6 @@ if(FALCON_ENABLE_BITTORRENT)
 endif()
 
 # ============================================================================
-# libssh - SFTP support (Optional)
-# ============================================================================
-if(FALCON_ENABLE_SFTP)
-    find_package(PkgConfig QUIET)
-    if(PKG_CONFIG_FOUND)
-        pkg_check_modules(LIBSSH libssh QUIET)
-    endif()
-
-    if(NOT LIBSSH_FOUND)
-        find_package(Libssh 0.9 QUIET)
-        if(Libssh_FOUND)
-            set(LIBSSH_FOUND TRUE)
-            set(LIBSSH_LIBRARIES Libssh::Libssh)
-        endif()
-    endif()
-
-    if(LIBSSH_FOUND)
-        message(STATUS "Found libssh: SFTP plugin enabled")
-        add_compile_definitions(FALCON_USE_LIBSSH)
-    else()
-        message(WARNING "libssh not found: SFTP plugin will have limited functionality")
-    endif()
-endif()
-
-# ============================================================================
-# gRPC - RPC framework (Optional, for daemon)
-# ============================================================================
-if(FALCON_BUILD_DAEMON)
-    find_package(gRPC CONFIG QUIET)
-    if(gRPC_FOUND)
-        message(STATUS "Found gRPC: RPC interface enabled")
-    else()
-        message(STATUS "gRPC not found: Daemon will use REST API")
-    endif()
-endif()
-
-# ============================================================================
 # Google Test - Testing framework (Optional)
 # ============================================================================
 if(FALCON_BUILD_TESTS)

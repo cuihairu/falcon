@@ -139,7 +139,7 @@
   var navItems = Array.prototype.slice.call(document.querySelectorAll(".nav-item"));
 
   // 卡片视图与列表视图同属「下载中」，共用同一侧栏锚点
-  var NAV_ALIAS = { "download-card": "download-table" };
+  var NAV_ALIAS = { "download-table": "download-card" };
   function navKeyFor(name) { return NAV_ALIAS[name] || name; }
 
   function showScreen(name, fromNav) {

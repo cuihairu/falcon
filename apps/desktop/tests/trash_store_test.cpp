@@ -5,7 +5,7 @@
  * @date 2026-09-28
  */
 
-#include "services/trash_store.hpp"
+#include <falcon/task_files/trash_store.hpp>
 
 #include <gtest/gtest.h>
 
@@ -58,10 +58,10 @@ std::string read_file(const fs::path& p)
 }
 
 /// 构造一条 completed 记录（output_path 落在独立临时目录，防跨用例污染）
-falcon::desktop::TrashEntry make_entry(const std::string& base_dir,
+falcon::TrashEntry make_entry(const std::string& base_dir,
                                        std::uint64_t id, const std::string& name)
 {
-    falcon::desktop::TrashEntry e;
+    falcon::TrashEntry e;
     e.id = id;
     e.url = "http://127.0.0.1/" + name;
     e.output_path = base_dir + "/" + name;
@@ -76,7 +76,7 @@ falcon::desktop::TrashEntry make_entry(const std::string& base_dir,
 TEST(TrashStoreTest, AddWithFileMovesIntoTrashDirAndJsonPersists)
 {
     TempDir tmp;
-    falcon::desktop::TrashStore store(tmp.store_dir());
+    falcon::TrashStore store(tmp.store_dir());
 
     auto src = tmp.path() / "done.bin";
     write_file(src, "hello-trash");
@@ -101,7 +101,7 @@ TEST(TrashStoreTest, AddWithFileMovesIntoTrashDirAndJsonPersists)
     EXPECT_EQ(in_trash.filename().string(), "42_done.bin");
 
     // 新实例（模拟重启）从 trash.json 恢复清单
-    falcon::desktop::TrashStore reopened(tmp.store_dir());
+    falcon::TrashStore reopened(tmp.store_dir());
     EXPECT_EQ(reopened.size(), 1u);
     auto again = reopened.list();
     ASSERT_EQ(again.size(), 1u);
@@ -112,7 +112,7 @@ TEST(TrashStoreTest, AddWithFileMovesIntoTrashDirAndJsonPersists)
 TEST(TrashStoreTest, RecordOnlyEntryKeepsFileAndPersists)
 {
     TempDir tmp;
-    falcon::desktop::TrashStore store(tmp.store_dir());
+    falcon::TrashStore store(tmp.store_dir());
 
     // cancelled/failed：只记录不移动（move_file 为空）
     auto entry = make_entry(tmp.path().string(), 7, "half.bin");
@@ -135,7 +135,7 @@ TEST(TrashStoreTest, RecordOnlyEntryKeepsFileAndPersists)
 TEST(TrashStoreTest, RestoreMovesFileBackAndDedupesExistingTarget)
 {
     TempDir tmp;
-    falcon::desktop::TrashStore store(tmp.store_dir());
+    falcon::TrashStore store(tmp.store_dir());
 
     auto src = tmp.path() / "doc.pdf";
     write_file(src, "v1");
@@ -166,14 +166,36 @@ TEST(TrashStoreTest, RestoreMovesFileBackAndDedupesExistingTarget)
 TEST(TrashStoreTest, RestoreUnknownIdReturnsNullopt)
 {
     TempDir tmp;
-    falcon::desktop::TrashStore store(tmp.store_dir());
+    falcon::TrashStore store(tmp.store_dir());
     EXPECT_FALSE(store.restore(123).has_value());
+}
+
+TEST(TrashStoreTest, FailedRestoreKeepsFileAndEntryForRetry)
+{
+    TempDir tmp;
+    falcon::TrashStore store(tmp.store_dir());
+    const auto parent = tmp.path() / "output";
+    fs::create_directory(parent);
+    const auto file = parent / "doc.pdf";
+    write_file(file, "payload");
+    ASSERT_TRUE(store.add(make_entry(parent.string(), 9, "doc.pdf"), file.string()));
+    ASSERT_TRUE(fs::remove(parent));
+    write_file(parent, "parent path is now a file");
+
+    EXPECT_FALSE(store.restore(9));
+    ASSERT_EQ(store.size(), 1u);
+    EXPECT_EQ(read_file(store.list().front().trash_file_path), "payload");
+
+    ASSERT_TRUE(fs::remove(parent));
+    ASSERT_TRUE(store.restore(9));
+    EXPECT_EQ(read_file(file), "payload");
+    EXPECT_EQ(store.size(), 0u);
 }
 
 TEST(TrashStoreTest, PurgeRemovesFileAndEntryUnknownIdFails)
 {
     TempDir tmp;
-    falcon::desktop::TrashStore store(tmp.store_dir());
+    falcon::TrashStore store(tmp.store_dir());
 
     auto src = tmp.path() / "purge.bin";
     write_file(src, "bye");
@@ -196,7 +218,7 @@ TEST(TrashStoreTest, PurgeRemovesFileAndEntryUnknownIdFails)
 TEST(TrashStoreTest, ClearRemovesAllEntriesAndFiles)
 {
     TempDir tmp;
-    falcon::desktop::TrashStore store(tmp.store_dir());
+    falcon::TrashStore store(tmp.store_dir());
 
     for (std::uint64_t id : {1u, 2u, 3u}) {
         auto src = tmp.path() / ("f" + std::to_string(id) + ".bin");
@@ -219,7 +241,7 @@ TEST(TrashStoreTest, ClearRemovesAllEntriesAndFiles)
 TEST(TrashStoreTest, PurgeExpiredKeepsFreshRemovesOld)
 {
     TempDir tmp;
-    falcon::desktop::TrashStore store(tmp.store_dir());
+    falcon::TrashStore store(tmp.store_dir());
 
     const std::int64_t now = 1'800'000'000; // 固定时钟，确定性断言
     const std::int64_t day = 24 * 3600;
@@ -254,7 +276,7 @@ TEST(TrashStoreTest, CorruptManifestTreatedAsEmptyStore)
     write_file(fs::path(dir) / "trash.json", "{ not-json ]");
 
     // 损坏清单按空回收站处理，写入后可正常恢复使用
-    falcon::desktop::TrashStore store(dir);
+    falcon::TrashStore store(dir);
     EXPECT_TRUE(store.list().empty());
 
     auto src = tmp.path() / "after.bin";
@@ -263,6 +285,6 @@ TEST(TrashStoreTest, CorruptManifestTreatedAsEmptyStore)
                           src.string()));
     EXPECT_EQ(store.size(), 1u);
 
-    falcon::desktop::TrashStore reopened(dir);
+    falcon::TrashStore reopened(dir);
     EXPECT_EQ(reopened.size(), 1u);
 }

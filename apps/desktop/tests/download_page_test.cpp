@@ -30,6 +30,7 @@
 #include <QTableWidget>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <memory>
 #include <vector>
 
@@ -347,7 +348,7 @@ TEST_F(LinkFavoritesTest, AddFavoriteDeduplicates)
 TEST_F(DownloadPageTest, ShortcutsRegisteredForBothViews)
 {
     const auto shortcuts = page_->findChildren<QShortcut*>();
-    ASSERT_EQ(shortcuts.size(), 8);
+    ASSERT_EQ(shortcuts.size(), 18);
 
     int ctrl_p = 0, ctrl_c = 0, ctrl_e = 0, enter = 0;
     for (const auto* sc : shortcuts) {
@@ -361,6 +362,12 @@ TEST_F(DownloadPageTest, ShortcutsRegisteredForBothViews)
     EXPECT_EQ(ctrl_c, 2);
     EXPECT_EQ(ctrl_e, 2);
     EXPECT_EQ(enter, 2);
+    for (const auto* key : {"Ctrl+I", "Ctrl+Y", "Del", "Shift+Del", "F2"}) {
+        const auto matches = std::count_if(shortcuts.begin(), shortcuts.end(), [key](const QShortcut* shortcut) {
+            return shortcut->key() == QKeySequence(QString::fromLatin1(key));
+        });
+        EXPECT_EQ(matches, 2) << key;
+    }
 }
 
 // 暂停/继续共用实现与菜单状态分支同语义：下载中/准备中→暂停，

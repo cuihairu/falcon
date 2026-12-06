@@ -18,6 +18,7 @@
 #include <QFileDialog>
 #include <QMessageBox>
 #include <QMenu>
+#include <QPointer>
 #include <QStyle>
 #include <QFileInfo>
 #include <QDir>
@@ -469,14 +470,7 @@ void CloudPage::refresh_directory()
 
     status_label_->setText(tr("加载中..."));
 
-    // 调用 StorageService 的 list_directory
-    storage_service_->list_directory(current_config_name_, current_path_,
-        [this](const QList<RemoteResourceInfo>& resources) {
-            // 更新 UI 需要在主线程执行
-            QMetaObject::invokeMethod(this, [this, resources]() {
-                update_file_list_with_data(resources);
-            }, Qt::QueuedConnection);
-        });
+    storage_service_->list_directory(current_config_name_, current_path_, nullptr);
 }
 
 void CloudPage::update_file_list(const QString& path)
@@ -628,6 +622,31 @@ void CloudPage::upload_file()
         return;
     }
 
+    if (!pending_upload_path_.isEmpty()) {
+        const auto source = pending_upload_path_;
+        const auto destination = current_config_name_;
+        const auto directory = current_path_;
+        const auto answer = QMessageBox::question(
+            this, tr("确认上传"),
+            tr("将 %1 上传到 %2 的 %3？同名文件可能被覆盖。\n"
+               "选择「否」可清除待上传文件，选择「取消」可返回更改目标。")
+                .arg(QFileInfo(source).fileName(), destination, directory),
+            QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel, QMessageBox::Cancel);
+        if (source != pending_upload_path_ || destination != current_config_name_ ||
+            directory != current_path_ || !is_connected_) {
+            show_pending_upload();
+            return;
+        }
+        if (answer == QMessageBox::Yes) {
+            pending_upload_path_.clear();
+            start_upload(source);
+        } else if (answer == QMessageBox::No) {
+            pending_upload_path_.clear();
+            status_label_->clear();
+        }
+        return;
+    }
+
     QString file_path = QFileDialog::getOpenFileName(
         this, tr("选择要上传的文件"),
         QDir::homePath(),
@@ -656,28 +675,31 @@ void CloudPage::start_upload(const QString& local_path)
 
     status_label_->setText(tr("正在上传: %1").arg(file_info.fileName()));
 
-    // 调用 StorageService 上传（完成即刷新目录——远端结果可见）
-    storage_service_->upload_file(current_config_name_, local_path, remote_path,
-        [this, file_info](bool success, const QString& message) {
-            QMetaObject::invokeMethod(this, [this, success, message, file_info]() {
-                if (success) {
-                    status_label_->setText(tr("上传完成: %1").arg(file_info.fileName()));
-                    refresh_directory();
-                } else {
-                    status_label_->setText(tr("上传失败: %1").arg(message));
-                    QMessageBox::warning(this, tr("上传失败"), message);
-                }
-            }, Qt::QueuedConnection);
+    const auto config = current_config_name_;
+    const auto directory = current_path_;
+    storage_service_->upload_file(config, local_path, remote_path,
+        [page = QPointer<CloudPage>(this), config, directory, file_info](bool success, const QString& message) {
+            if (!page || !page->is_connected_ || config != page->current_config_name_ ||
+                directory != page->current_path_) {
+                return;
+            }
+            if (success) {
+                page->status_label_->setText(tr("上传完成: %1").arg(file_info.fileName()));
+                page->refresh_directory();
+            } else {
+                page->status_label_->setText(tr("上传失败: %1").arg(message));
+            }
         });
 }
 
 void CloudPage::begin_external_upload(const QString& file_path)
 {
-    if (file_path.isEmpty() || !QFileInfo::exists(file_path)) {
+    if (!QFileInfo(file_path).isFile()) {
+        status_label_->setText(tr("找不到可上传的本地文件。"));
         return;
     }
     pending_upload_path_ = file_path;
-    maybe_start_pending_upload();
+    show_pending_upload();
 }
 
 void CloudPage::open_storage_config(const CloudStorageConfig& config)
@@ -703,13 +725,13 @@ void CloudPage::open_storage_config(const CloudStorageConfig& config)
     }
 }
 
-void CloudPage::maybe_start_pending_upload()
+void CloudPage::show_pending_upload()
 {
     if (pending_upload_path_.isEmpty()) {
         return;
     }
     if (!is_connected_ || current_config_name_.isEmpty()) {
-        status_label_->setText(tr("待上传: %1（连接存储后自动开始）")
+        status_label_->setText(tr("待上传: %1（连接存储并选择目标目录）")
                                    .arg(QFileInfo(pending_upload_path_).fileName()));
         return;
     }
@@ -718,8 +740,8 @@ void CloudPage::maybe_start_pending_upload()
                                    .arg(QFileInfo(pending_upload_path_).fileName()));
         return;
     }
-    start_upload(pending_upload_path_);
-    pending_upload_path_.clear();
+    status_label_->setText(tr("待上传: %1（进入目标目录后点击「上传」）")
+                               .arg(QFileInfo(pending_upload_path_).fileName()));
 }
 
 void CloudPage::delete_selected()

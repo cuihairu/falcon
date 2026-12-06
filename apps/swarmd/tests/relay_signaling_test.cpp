@@ -241,13 +241,16 @@ TEST(RelaySignaling, ServiceOutageRetriesWithBackoffUntilRecovery) {
     });
 
     // 阶段一：服务不在——退避重试，尝试次数单调增长，wait 有界静默
-    ASSERT_TRUE(wait_until([&] { return sa.connect_attempts() >= 3; }, 3000));
-    const int attempts_then = sa.connect_attempts();
+    ASSERT_TRUE(wait_until([&] {
+        return sa.connect_attempts() >= 3 && sb.connect_attempts() >= 3;
+    }, 3000));
+    const int attempts_a = sa.connect_attempts();
+    const int attempts_b = sb.connect_attempts();
     EXPECT_FALSE(sa.signaling_ready());
     EXPECT_TRUE(sa.wait(100).empty());
-    ASSERT_TRUE(wait_until(
-        [&] { return sb.connect_attempts() > attempts_then; }, 3000));
-    EXPECT_GT(sa.connect_attempts(), attempts_then);  // 单调增长
+    ASSERT_TRUE(wait_until([&] {
+        return sa.connect_attempts() > attempts_a && sb.connect_attempts() > attempts_b;
+    }, 3000));
 
     // 阶段二：服务复活（工厂端点切到活服务）——退避重连成功，信令通行
     endpoint = h.port();

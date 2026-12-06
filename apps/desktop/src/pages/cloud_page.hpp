@@ -85,9 +85,8 @@ private slots:
     /// 的文件共用）：远端路径 = 当前目录 + 文件名，完成即刷新目录
     void start_upload(const QString& local_path);
 
-    /// 挂起文件的上传时机判定：已连接且目标支持上传才发车，否则留
-    /// 待 on_storage_connected 再试（含不支持目标的提示，零网络副作用）
-    void maybe_start_pending_upload();
+    /// Show the pending file until the user chooses a directory and confirms.
+    void show_pending_upload();
 
     // 删除选中项
     void delete_selected();

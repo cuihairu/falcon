@@ -100,7 +100,6 @@ set(SOURCES
     src/services/download_backend.cpp
     src/services/download_service.cpp
     src/services/task_order.cpp
-    src/services/trash_store.cpp
     src/services/local_store.cpp
     src/services/local_store_social.cpp
     # 设备通道族（UI-SEND-003 协议 + UI-SYNC-001 剪贴板 + UI-SYNC-002
@@ -151,7 +150,6 @@ set(HEADERS
     src/services/download_backend.hpp
     src/services/download_service.hpp
     src/services/task_order.hpp
-    src/services/trash_store.hpp
     src/services/local_store.hpp
     src/services/update_checker.hpp
     src/ipc/http_server.hpp
@@ -214,6 +212,7 @@ target_link_libraries(falcon-desktop PRIVATE
     Falcon::builtin_protocol_handlers
     Falcon::storage
     Falcon::drives
+    falcon_task_files
 )
 
 # macOS/Windows 静态 Qt 的 Multimedia FFmpeg 插件被静态链接进 exe（插件
@@ -273,6 +272,7 @@ if(FALCON_BUILD_UI_SANDBOX)
       Falcon::protocols
       Falcon::storage
       Falcon::drives
+      falcon_task_files
       falcon_daemon_rpc_client
   )
 endif()

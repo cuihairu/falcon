@@ -106,10 +106,6 @@ if(nlohmann_json_FOUND)
         src/rpc/json_rpc_server.hpp
         src/rpc/json_rpc_server_detail.hpp
         src/rpc/json_rpc_server_dispatch.cpp
-        # 回收站（todo UI-DL-011）：纯 C++ 暂存区与桌面侧共享同一份源
-        # （include 路径共享，沿 desktop→daemon <rpc/...> 既有先例）
-        ../desktop/src/services/trash_store.cpp
-        ../desktop/src/services/trash_store.hpp
         src/rpc/mcp_server.cpp
         src/rpc/mcp_server.hpp
         src/rpc/web_console_assets.cpp
@@ -185,7 +181,7 @@ if(nlohmann_json_FOUND)
             nlohmann_json::nlohmann_json
             falcon_ws_protocol
             falcon_daemon_core
-            # gRPC::grpc++  # 待添加
+            falcon_task_files
     )
 
     # Link storage to RPC if available
@@ -196,8 +192,6 @@ if(nlohmann_json_FOUND)
     target_include_directories(falcon_daemon_rpc
         PUBLIC
             ${CMAKE_CURRENT_SOURCE_DIR}/src
-            # 共享桌面侧纯 C++ 服务源（services/trash_store.hpp，UI-DL-011）
-            ${CMAKE_CURRENT_SOURCE_DIR}/../desktop/src
     )
 
     target_compile_features(falcon_daemon_rpc PRIVATE cxx_std_17)

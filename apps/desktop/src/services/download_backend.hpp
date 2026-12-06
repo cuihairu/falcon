@@ -10,7 +10,7 @@
 #include <rpc/aria2_snapshots.hpp>
 #include <rpc/json_rpc_client.hpp>
 
-#include "trash_store.hpp" // 回收站条目类型（UI-DL-011；daemon RPC 面共用）
+#include <falcon/task_files/trash_store.hpp>
 
 #include <falcon/download_options.hpp>
 #include <falcon/types.hpp>
@@ -80,6 +80,11 @@ public:
     }
 
     // ---- 成品文件管理 ----
+    /// On remote backends, remove the file and task at the execution node.
+    virtual std::string purge_remote_task(falcon::TaskId) {
+        return "Permanent deletion is not supported by this backend";
+    }
+
     /// 重命名已完成任务的成品文件（todo UI-DL-006）：new_filename 仅文件名
     /// （不含路径分隔符），在同目录内改名；磁盘改名与任务记录路径同步更新，
     /// 重启保持。返回空串成功，非空为失败原因。

@@ -41,7 +41,9 @@
 #include <QWindow>
 #include <QDir>
 #include <QDesktopServices>
+#include <QFileDialog>
 #include <QFileInfo>
+#include <QHostAddress>
 #include <QMessageBox>
 #include <QEventLoop>
 #include <QFutureWatcher>
@@ -300,8 +302,7 @@ void MainWindow::ensure_download_service()
     }
 
     // 按设置选择后端：daemon 模式经 JSON-RPC 访问 falcon-daemon，
-    // 否则维持进程内引擎直连。回收站仅进程内后端启用（目录为
-    // <下载目录>/.falcon-trash）；daemon 路径保持旧行为（remove 即删）。
+    // 否则维持进程内引擎直连。回收站由下载任务的执行节点管理。
     std::unique_ptr<IDownloadBackend> backend;
     std::string trash_dir;
     if (settings_page_ && settings_page_->is_daemon_mode_enabled()) {
@@ -309,6 +310,7 @@ void MainWindow::ensure_download_service()
         config.url = settings_page_->get_daemon_rpc_url().toStdString();
         config.secret = settings_page_->get_daemon_rpc_secret().toStdString();
         config.timeout_seconds = 5;
+        active_daemon_config_ = config;
         backend = make_daemon_rpc_backend(std::move(config));
     } else {
         backend = make_inprocess_backend();
@@ -363,6 +365,14 @@ void MainWindow::ensure_download_service()
             this, &MainWindow::on_stats_refreshed);
     connect(download_service_, &DownloadService::task_add_failed,
             this, &MainWindow::on_task_add_failed);
+    connect(download_service_, &DownloadService::task_purge_failed, this,
+            [this](const QString& reason) {
+                QMessageBox::warning(this, tr("彻底删除"), reason);
+            });
+    connect(download_service_, &DownloadService::trash_operation_failed, this,
+            [this](const QString& reason) {
+                QMessageBox::warning(this, tr("回收站"), reason);
+            });
     connect(download_service_, &DownloadService::task_rename_finished,
             this, &MainWindow::on_task_rename_finished);
     connect(download_service_, &DownloadService::task_move_finished,
@@ -421,6 +431,7 @@ void MainWindow::ensure_download_service()
     // 500ms 仅作兜底轮询：daemon RPC 后端经 WebSocket 事件流收到通知
     // （任务状态变更/进度推送）会即时触发刷新，进程内后端保持周期驱动
     download_service_->start(500);
+    setup_device_transfers();
 }
 
 void MainWindow::show_add_download_dialog(UrlInfo url_info, const IncomingDownloadRequest* request_context)
@@ -625,19 +636,28 @@ void MainWindow::run_real_pairing(const QString& code, const QString& peer_endpo
                          tr("配对失败：%1").arg(reason));
 }
 
+bool MainWindow::daemon_is_loopback() const
+{
+    if (!active_daemon_config_) {
+        return false;
+    }
+    const QUrl url(QString::fromStdString(active_daemon_config_->url));
+    const auto host = url.host();
+    return url.isValid() && (host.compare(QStringLiteral("localhost"), Qt::CaseInsensitive) == 0 ||
+                             QHostAddress(host).isLoopback());
+}
+
 void MainWindow::start_device_transfer(const QString& file_path)
 {
     namespace rpc = falcon::daemon::rpc;
 
     // 传输面依赖 daemon（配对台账 + 帧泵在 daemon 侧）；进程内引擎无对端
-    if (!settings_page_ || !settings_page_->is_daemon_mode_enabled()) {
+    if (!active_daemon_config_) {
         QMessageBox::warning(this, tr("发送到其他设备"),
                              tr("需要 daemon 模式：请在「设置 → Daemon」启用后重启应用。"));
         return;
     }
-    rpc::JsonRpcClientConfig config;
-    config.url = settings_page_->get_daemon_rpc_url().toStdString();
-    config.secret = settings_page_->get_daemon_rpc_secret().toStdString();
+    auto config = *active_daemon_config_;
     config.timeout_seconds = 10;
 
     // 候选 = 已配对设备 + 逐台在线探针（falcon.connectionCheck 打台账
@@ -712,10 +732,6 @@ void MainWindow::start_device_transfer(const QString& file_path)
 
     // 下发（falcon.transferSubmit：params[0]=对端设备 id、params[1]=本地
     // 路径；哈希与停等引擎在 daemon worker 上做）。轮询面回填进度
-    const std::string submit_url =
-        settings_page_->get_daemon_rpc_url().toStdString();
-    const std::string submit_secret =
-        settings_page_->get_daemon_rpc_secret().toStdString();
     const std::string device_utf8 = device_id.toStdString();
     const std::string path_utf8 = file_path.toStdString();
     using SubmitResult =
@@ -742,12 +758,9 @@ void MainWindow::start_device_transfer(const QString& file_path)
                                      tr("发送失败：%1").arg(reason));
             });
     submit_watcher->setFuture(QtConcurrent::run(
-        [submit_url, submit_secret, device_utf8, path_utf8]() {
-            rpc::JsonRpcClientConfig cfg;
-            cfg.url = submit_url;
-            cfg.secret = submit_secret;
-            cfg.timeout_seconds = 15;
-            rpc::JsonRpcClient client(cfg);
+        [config, device_utf8, path_utf8]() mutable {
+            config.timeout_seconds = 15;
+            rpc::JsonRpcClient client(config);
             rpc::JsonRpcError err;
             auto result = client.call("falcon.transferSubmit",
                                       nlohmann::json::array({device_utf8, path_utf8}),
@@ -756,16 +769,40 @@ void MainWindow::start_device_transfer(const QString& file_path)
         }));
 }
 
+void MainWindow::setup_device_transfers()
+{
+    if (!active_daemon_config_) {
+        return;
+    }
+
+    if (auto* airdrop = findChild<proto::AirdropPage*>()) {
+        airdrop->set_file_sending_available(daemon_is_loopback());
+    }
+    download_page_->set_device_transfer_enabled(true);
+    connect(download_page_, &DownloadPage::send_to_device_requested,
+            this, &MainWindow::start_device_transfer);
+    connect(download_page_, &DownloadPage::cancel_device_transfer_requested, this,
+            [config = *active_daemon_config_](const QString& transfer_id) {
+                const auto id = transfer_id.toStdString();
+                (void)QtConcurrent::run([config, id]() {
+                    falcon::daemon::rpc::JsonRpcClient client(config);
+                    falcon::daemon::rpc::JsonRpcError error;
+                    client.call("falcon.transferCancel", nlohmann::json::array({id}), &error);
+                });
+            });
+    device_transfer_timer_ = new QTimer(this);
+    connect(device_transfer_timer_, &QTimer::timeout, this, &MainWindow::poll_device_transfers);
+    device_transfer_timer_->start(1000);
+}
+
 void MainWindow::poll_device_transfers()
 {
     namespace rpc = falcon::daemon::rpc;
-    if (!settings_page_ || !settings_page_->is_daemon_mode_enabled()) {
+    if (!active_daemon_config_ || device_transfer_poll_in_flight_) {
         return;
     }
-    rpc::JsonRpcClientConfig config;
-    config.url = settings_page_->get_daemon_rpc_url().toStdString();
-    config.secret = settings_page_->get_daemon_rpc_secret().toStdString();
-    config.timeout_seconds = 5;
+    const auto config = *active_daemon_config_;
+    device_transfer_poll_in_flight_ = true;
 
     // 1s 轮询走 worker 线程（GUI 不等 RPC）；结果经 finished 回主线程
     // 喂页面。watcher 挂 this：窗口销毁时 watcher 一并销毁，回调不落
@@ -776,6 +813,7 @@ void MainWindow::poll_device_transfers()
             &QFutureWatcher<
                 std::vector<falcon::desktop::DeviceTransferSnapshot>>::finished,
             this, [this, watcher]() {
+                device_transfer_poll_in_flight_ = false;
                 watcher->deleteLater();
                 download_page_->update_device_transfers(watcher->result());
             });
@@ -1214,6 +1252,16 @@ void MainWindow::create_pages()
 
     auto* airdrop_page = new proto::AirdropPage(this);
     content_stack_->addWidget(airdrop_page);
+    connect(airdrop_page, &proto::AirdropPage::choose_local_file_requested, this, [this]() {
+        if (!daemon_is_loopback()) {
+            QMessageBox::warning(this, tr("隔空传送"), tr("发送本机文件需要在本机运行 daemon。"));
+            return;
+        }
+        const QString path = QFileDialog::getOpenFileName(this, tr("选择要传送的文件"));
+        if (!path.isEmpty()) {
+            start_device_transfer(path);
+        }
+    });
     connect(airdrop_page, &proto::AirdropPage::show_code_requested,
             this, [this]() { open_show_code_dialog(); });
     connect(airdrop_page, &proto::AirdropPage::pair_code_requested,
@@ -1256,58 +1304,26 @@ void MainWindow::create_pages()
     auto* share_records_page = new proto::ShareRecordsPage(this);
     content_stack_->addWidget(share_records_page);
 
-    // DownloadPage 右键新动作：文件详情弹层 / 添加到云盘切页并携带成品
-    // 文件（todo UI-CLOUD-004——云盘页已连接即传，未连接待连接后自动传）
+    const auto stage_cloud_upload = [this](const QString& path) {
+        if (active_daemon_config_ && !daemon_is_loopback()) {
+            QMessageBox::warning(this, tr("添加到云盘"),
+                tr("文件位于远程下载节点。请先取回本机，再从云盘页上传。"));
+            return;
+        }
+        content_stack_->setCurrentIndex(PAGE_CLOUD);
+        cloud_page_->begin_external_upload(path);
+    };
     connect(download_page_, &DownloadPage::file_details_requested, this,
-            [this](const falcon::daemon::rpc::TaskSnapshot& snapshot) {
+            [this, stage_cloud_upload](const falcon::daemon::rpc::TaskSnapshot& snapshot) {
                 proto::TaskDetailDialog dialog(snapshot, extraction_service_, this);
                 connect(&dialog, &proto::TaskDetailDialog::add_to_cloud_requested,
-                        this, [this, &dialog](const QString& file_path) {
+                        this, [&dialog, stage_cloud_upload](const QString& file_path) {
                             dialog.accept();
-                            content_stack_->setCurrentIndex(PAGE_CLOUD);
-                            cloud_page_->begin_external_upload(file_path);
+                            stage_cloud_upload(file_path);
                         });
                 dialog.exec();
             });
-    connect(download_page_, &DownloadPage::add_to_cloud_requested, this,
-            [this](const QString& file_path) {
-                content_stack_->setCurrentIndex(PAGE_CLOUD);
-                cloud_page_->begin_external_upload(file_path);
-            });
-
-    // 发送到其他设备（todo UI-D2D-001）：daemon 模式才有配对台账与
-    // 传输面；轮询 transferStatus 回填「设备间传输」合成行
-    if (settings_page_ && settings_page_->is_daemon_mode_enabled()) {
-        download_page_->set_device_transfer_enabled(true);
-        connect(download_page_, &DownloadPage::send_to_device_requested, this,
-                [this](const QString& file_path) {
-                    start_device_transfer(file_path);
-                });
-        connect(download_page_,
-                &DownloadPage::cancel_device_transfer_requested, this,
-                [this](const QString& transfer_id) {
-                    const std::string url =
-                        settings_page_->get_daemon_rpc_url().toStdString();
-                    const std::string secret =
-                        settings_page_->get_daemon_rpc_secret().toStdString();
-                    const std::string id_utf8 = transfer_id.toStdString();
-                    QtConcurrent::run([url, secret, id_utf8]() {
-                        falcon::daemon::rpc::JsonRpcClientConfig config;
-                        config.url = url;
-                        config.secret = secret;
-                        config.timeout_seconds = 10;
-                        falcon::daemon::rpc::JsonRpcClient client(config);
-                        falcon::daemon::rpc::JsonRpcError err;
-                        client.call("falcon.transferCancel",
-                                    nlohmann::json::array({id_utf8}), &err);
-                        // 结果由 1s 轮询面收敛（canceled 行自然可见）
-                    });
-                });
-        device_transfer_timer_ = new QTimer(this);
-        connect(device_transfer_timer_, &QTimer::timeout,
-                this, &MainWindow::poll_device_transfers);
-        device_transfer_timer_->start(1000);
-    }
+    connect(download_page_, &DownloadPage::add_to_cloud_requested, this, stage_cloud_upload);
 
     // F-DL-EXTRACT: 右键「解压到…」→ 同包不忙则起作业；「自动解压」子菜单
     // 选择 → 落 QSettings 每任务覆盖（always/never/清除）

@@ -21,7 +21,7 @@ namespace falcon::daemon {
     class TaskStorage;
 }
 
-namespace falcon::desktop {
+namespace falcon {
     class TrashStore;
 }
 
@@ -79,9 +79,9 @@ public:
 
     /// 注入回收站（todo UI-DL-011）：daemon 所在机器的软删除暂存区。
     /// 未注入时 falcon.trash* 族方法报 -32603（无 sqlite/桌面侧未接入）。
-    /// TrashStore 纯 C++ 自持互斥（apps/desktop/src/services/ 共享源），
+    /// TrashStore 在 falcon_task_files 中持有自己的互斥，
     /// 目录与条目持久化由 store 自理；到期清理的触发节奏由 main 编排。
-    void set_trash_store(falcon::desktop::TrashStore* store);
+    void set_trash_store(falcon::TrashStore* store);
 
     /// 注入 Web 端目录浏览服务（todo NAS-011）：下载目录 + 已配置存储
     /// 的 falcon.listDir / falcon.listStorages / falcon.listStorageDir。
@@ -188,7 +188,8 @@ private:
     mutable std::mutex capability_gate_mutex_;
     std::function<bool(const std::string&, falcon::net::DeviceCapability)>
         capability_gate_;
-    falcon::desktop::TrashStore* trash_store_ = nullptr;
+    falcon::TrashStore* trash_store_ = nullptr;
+    std::mutex task_file_mutex_;
     BrowseService* browse_service_ = nullptr;
     PairingService* pairing_service_ = nullptr;
     DeviceConnectionService* device_connection_service_ = nullptr;

@@ -294,7 +294,7 @@ void JsonRpcServer::set_swarm_share_handler(
     swarm_share_handler_ = std::move(handler);
 }
 
-void JsonRpcServer::set_trash_store(falcon::desktop::TrashStore* store) {
+void JsonRpcServer::set_trash_store(falcon::TrashStore* store) {
     trash_store_ = store;
 }
 
@@ -329,7 +329,7 @@ namespace {
 /// swarm/pair/transfer/trash/connection 不在门内。
 std::optional<falcon::net::DeviceCapability> capability_for_method(
     const std::string& method) {
-    static const std::array<const char*, 21> kNasTaskOps = {
+    static const std::array<const char*, 22> kNasTaskOps = {
         "aria2.addUri",           "aria2.changePriority",
         "aria2.forcePause",       "aria2.forceRemove",
         "aria2.getFiles",         "aria2.getOption",
@@ -340,7 +340,7 @@ std::optional<falcon::net::DeviceCapability> capability_for_method(
         "aria2.tellStopped",      "aria2.tellWaiting",
         "aria2.unpause",          "aria2.unpauseAll",
         "falcon.moveTask",        "falcon.renameTask",
-        "falcon.stopSeeding",
+        "falcon.stopSeeding",    "falcon.purgeTask",
     };
     if (std::find(std::begin(kNasTaskOps), std::end(kNasTaskOps), method) !=
         std::end(kNasTaskOps)) {

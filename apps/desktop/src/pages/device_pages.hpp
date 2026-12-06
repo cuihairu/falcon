@@ -93,11 +93,13 @@ public:
     explicit AirdropPage(QWidget* parent = nullptr);
 
     void refresh();
+    void set_file_sending_available(bool available);
 
 signals:
     void show_code_requested();
     void pair_code_requested();
     void share_records_requested();
+    void choose_local_file_requested();
     /** UI-SEND-002：请求打开一次性会话码展示（purpose=session 的码） */
     void session_code_requested();
     /** UI-SEND-005：对收到的链接请求新建下载（主窗口接添加下载对话框，
@@ -157,6 +159,7 @@ private:
     PairedDevice selected_device() const;
 
     QString selected_device_id_;      // 当前选中接收设备（空=未选）
+    bool file_sending_available_ = false;
     QPushButton* send_button_ = nullptr;
     QPushButton* send_link_button_ = nullptr;
     QLineEdit* link_input_ = nullptr;

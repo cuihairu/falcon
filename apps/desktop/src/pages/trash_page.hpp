@@ -7,7 +7,7 @@
 
 #pragma once
 
-#include <services/trash_store.hpp>
+#include <falcon/task_files/trash_store.hpp>
 
 #include <QLabel>
 #include <QPushButton>

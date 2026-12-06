@@ -7,6 +7,8 @@
 
 #include "download_service.hpp"
 
+#include <falcon/detail/remove_output_file.hpp>
+
 #include <QDebug>
 #include <chrono>
 #include <filesystem>
@@ -138,33 +140,45 @@ void DownloadService::remove_task(falcon::TaskId id)
 void DownloadService::purge_task(falcon::TaskId id)
 {
     enqueue([this, id]() {
-        // 快照先行（同 remove_task_to_trash 口径）：拿 output_path 与活动态
-        std::string output_path;
-        bool was_active = false;
+        if (backend_->trash_available()) {
+            const auto error = backend_->purge_remote_task(id);
+            if (!error.empty()) {
+                emit task_purge_failed(QString::fromStdString(error));
+            }
+            return;
+        }
+
+        std::optional<falcon::daemon::rpc::TaskSnapshot> task;
         try {
             for (const auto& snap : backend_->fetch_tasks()) {
                 if (snap.id == id) {
-                    output_path = snap.output_path;
-                    was_active = !snap.is_finished();
+                    task = snap;
                     break;
                 }
             }
-        } catch (const std::exception&) {
-            // 快照拉取失败也照常走移除（文件清理按拿不到路径处理）
+        } catch (const std::exception& error) {
+            emit task_purge_failed(QString::fromUtf8(error.what()));
+            return;
         }
-
-        // 永久删除不进回收站：活动任务先取消再移除记录，成品文件直接删盘
-        if (was_active) {
-            (void)backend_->cancel_task(id);
+        if (!task) {
+            emit task_purge_failed(tr("Task not found."));
+            return;
+        }
+        if (task->seeding_active || (!task->is_finished() && !backend_->cancel_task(id))) {
+            emit task_purge_failed(tr("Stop the task or seeding before deleting it."));
+            return;
+        }
+        // Only a completed task owns a published output file. A queued or failed
+        // task can still point to an existing file it never created.
+        if (task->status == falcon::TaskStatus::Completed) {
+            const auto error = falcon::detail::remove_output_file(task->output_path);
+            if (!error.empty()) {
+                emit task_purge_failed(QString::fromStdString(error));
+                return;
+            }
         }
         if (!backend_->remove_task(id)) {
-            return; // 移除失败：任务仍在列表，用户可重试
-        }
-        // is_regular_file 守卫：output_path 意外指向目录时不能整目录递归删
-        std::error_code ec;
-        if (!output_path.empty()
-            && std::filesystem::is_regular_file(output_path, ec)) {
-            std::filesystem::remove(output_path, ec);
+            emit task_purge_failed(tr("Could not remove the task record."));
         }
     });
 }
@@ -305,14 +319,12 @@ std::vector<TrashEntry> DownloadService::trash_list() const
 void DownloadService::trash_restore(std::uint64_t id)
 {
     enqueue([this, id]() {
-        if (backend_->trash_available()) {
-            if (backend_->trash_restore(id)) {
-                emit trash_changed();
-            }
-            return;
-        }
-        if (trash_store_ && trash_store_->restore(id)) {
+        const auto restored = backend_->trash_available() ? backend_->trash_restore(id)
+            : trash_store_ ? trash_store_->restore(id) : std::nullopt;
+        if (restored) {
             emit trash_changed();
+        } else {
+            emit trash_operation_failed(tr("Could not restore the item. Check the original location and try again."));
         }
     });
 }
@@ -320,14 +332,12 @@ void DownloadService::trash_restore(std::uint64_t id)
 void DownloadService::trash_purge(std::uint64_t id)
 {
     enqueue([this, id]() {
-        if (backend_->trash_available()) {
-            if (backend_->trash_purge(id)) {
-                emit trash_changed();
-            }
-            return;
-        }
-        if (trash_store_ && trash_store_->purge(id)) {
+        const bool purged = backend_->trash_available() ? backend_->trash_purge(id)
+                                                       : trash_store_ && trash_store_->purge(id);
+        if (purged) {
             emit trash_changed();
+        } else {
+            emit trash_operation_failed(tr("Could not permanently delete the trash item."));
         }
     });
 }

@@ -25,7 +25,6 @@ add_executable(falcon_desktop_backend_tests
     download_service_test.cpp
     ../src/services/download_backend.cpp
     ../src/services/download_service.cpp
-    ../src/services/trash_store.cpp
     ../src/services/search_engine_catalog.cpp
 )
 

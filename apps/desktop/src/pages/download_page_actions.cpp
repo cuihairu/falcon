@@ -563,17 +563,10 @@ void DownloadPage::show_context_menu(const QPoint& pos)
             QFileInfo(QString::fromStdString(record->snapshot.output_path))
                 .fileName();
         auto* rename_action = menu.addAction(tr("重命名"));
+        rename_action->setShortcut(QKeySequence(QStringLiteral("F2")));
         connect(rename_action, &QAction::triggered, this,
                 [this, rename_task_id, current_name]() {
-                    bool accepted = false;
-                    const QString new_name = QInputDialog::getText(
-                        this, tr("重命名"), tr("新文件名"),
-                        QLineEdit::Normal, current_name, &accepted);
-                    if (!accepted || new_name.isEmpty() ||
-                        new_name == current_name) {
-                        return;
-                    }
-                    emit rename_task_requested(rename_task_id, new_name);
+                    request_task_rename(rename_task_id, current_name);
                 });
 
         // F-DL-EXTRACT: 「解压到…」仅压缩包成品出项（libarchive 未接入整组隐藏）
@@ -632,6 +625,7 @@ void DownloadPage::show_context_menu(const QPoint& pos)
     const auto menu_task_id_for_detail = record->snapshot.id;
 
     auto* detail_action = menu.addAction(tr("文件详情"));
+    detail_action->setShortcut(QKeySequence(QStringLiteral("Ctrl+I")));
     connect(detail_action, &QAction::triggered, this, [this, snapshot_for_menu]() {
         emit file_details_requested(snapshot_for_menu);
     });
@@ -651,7 +645,8 @@ void DownloadPage::show_context_menu(const QPoint& pos)
             });
 
     auto* add_cloud_action = menu.addAction(tr("添加到云盘"));
-    // 携带成品文件路径（todo UI-CLOUD-004）——云盘页连接后自动上传
+    add_cloud_action->setEnabled(status == falcon::TaskStatus::Completed);
+    add_cloud_action->setShortcut(QKeySequence(QStringLiteral("Ctrl+Y")));
     connect(add_cloud_action, &QAction::triggered, this,
             [this, save_path_for_open]() {
                 emit add_to_cloud_requested(save_path_for_open);
@@ -680,13 +675,9 @@ void DownloadPage::show_context_menu(const QPoint& pos)
     auto* purge_action = menu.addAction(tr("彻底删除"));
     // 非回收站任务：原型中「彻底删除」置灰（下载中视图）
     purge_action->setEnabled(view_mode_ == DownloadViewMode::Completed);
+    purge_action->setShortcut(QKeySequence(QStringLiteral("Shift+Del")));
     connect(purge_action, &QAction::triggered, this, [this, menu_task_id_for_detail]() {
-        const auto answer = QMessageBox::warning(
-            this, tr("彻底删除"), tr("彻底删除不可恢复，将删除任务记录与文件且不进回收站，确认继续？"),
-            QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
-        if (answer == QMessageBox::Yes) {
-            emit purge_task_requested(static_cast<falcon::TaskId>(menu_task_id_for_detail));
-        }
+        confirm_task_purge({menu_task_id_for_detail});
     });
 
     menu.addSeparator();
@@ -715,10 +706,21 @@ void DownloadPage::show_context_menu(const QPoint& pos)
     // 删除任务（按值捕获：菜单 exec 期间行号可能被 update_tasks 重排）
     const auto menu_task_id = record->snapshot.id;
     auto* delete_action = menu.addAction(tr("删除任务"));
+    delete_action->setShortcut(QKeySequence(QStringLiteral("Del")));
     connect(delete_action, &QAction::triggered, this,
             [this, menu_task_id]() { emit remove_task_requested(menu_task_id); });
 
     menu.exec(task_table_->mapToGlobal(pos));
+}
+
+void DownloadPage::request_task_rename(falcon::TaskId id, const QString& current_name)
+{
+    bool accepted = false;
+    const QString new_name = QInputDialog::getText(
+        this, tr("重命名"), tr("新文件名"), QLineEdit::Normal, current_name, &accepted);
+    if (accepted && !new_name.isEmpty() && new_name != current_name) {
+        emit rename_task_requested(id, new_name);
+    }
 }
 
 void DownloadPage::toggle_favorite(const QString& save_path)

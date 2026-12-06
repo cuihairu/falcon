@@ -111,7 +111,7 @@
     <aside class="sidebar">
       <div class="nav-group">
         <div class="g-title">我的下载</div>
-        <div class="nav-item active" data-screen="download-table"><svg class="ico"><use href="#i-download"/></svg>下载中<span class="badge">4</span></div>
+        <div class="nav-item active" data-screen="download-card"><svg class="ico"><use href="#i-download"/></svg>下载中<span class="badge">4</span></div>
         <div class="nav-item" data-screen="task-context-menu"><svg class="ico"><use href="#i-list"/></svg>任务右键菜单</div>
         <div class="nav-item" data-screen="completed"><svg class="ico"><use href="#i-check"/></svg>已完成</div>
         <div class="nav-item" data-screen="completed-context-menu"><svg class="ico"><use href="#i-list"/></svg>已完成右键菜单</div>
@@ -165,7 +165,7 @@
     <main class="content" id="content">
 
       <!-- ===== 下载中（卡片） ===== -->
-      <section class="screen" data-screen="download-card">
+      <section class="screen active" data-screen="download-card">
         <div class="page-head">
           <div><h1>下载中</h1><p>优先关注活跃任务、速度与剩余进度。</p></div>
           <div class="spacer"></div>
@@ -189,7 +189,7 @@
       </section>
 
       <!-- ===== 下载中（表格） ===== -->
-      <section class="screen active" data-screen="download-table">
+      <section class="screen" data-screen="download-table">
         <div class="page-head">
           <div><h1>下载中</h1><p>优先关注活跃任务、速度与剩余进度。</p></div>
           <div class="spacer"></div>
@@ -636,7 +636,7 @@
             <button data-mode="dark">深色</button>
             <button data-mode="system">跟随系统</button>
           </span></div></div>
-          <div class="setting-row"><div class="s-label">任务列表视图</div><div class="s-ctrl"><div class="segmented"><button>卡片视图</button><button class="active">列表视图（默认）</button></div></div></div>
+          <div class="setting-row"><div class="s-label">任务列表视图</div><div class="s-ctrl"><div class="segmented"><button class="active">卡片视图（默认）</button><button>列表视图</button></div></div></div>
         </div>
         <div class="section-card">
           <h3>剪切板监听</h3>

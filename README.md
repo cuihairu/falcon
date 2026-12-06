@@ -55,7 +55,7 @@ in [docs/design/ui-next/README.zh.md](docs/design/ui-next/README.zh.md).
   |------|-----------|------|
   | **1 · Core transfer** (default on) | HTTP/HTTPS, FTP/FTPS, SFTP, WebDAV | File transfer: resume, segmented downloading, speed limits, proxies |
   | **2 · P2P & multi-source** (default on) | BitTorrent/Magnet, Metalink | Piece-level P2P (libtorrent), mirror lists with whole-file hash verification; multi-source segmented transfers (P2SP) are not enabled today |
-  | **3 · Link compatibility** (Thunder, QQDL, FlashGet default on) | Thunder (`thunder://`), QQDL, FlashGet, ED2K, HLS/DASH | Thunder/QQDL/FlashGet: wrapped links decoded and delegated to the shared entry (Thunder download acceptance-verified on CLI, daemon, and desktop; QQDL/FlashGet verified through the shared entry against a local source). ED2K/HLS: parsers shipped, download paths pending acceptance |
+  | **3 · Link compatibility** (Thunder, QQDL, FlashGet default on) | Thunder (`thunder://`), QQDL, FlashGet, ED2K, HLS/DASH | Thunder/QQDL/FlashGet: wrapped links decoded and delegated to the shared entry (Thunder download acceptance-verified on CLI, daemon, and desktop; QQDL/FlashGet verified through the shared entry against a local source). ED2K passed aMule interoperability tests and is disabled by default. HLS/DASH download is pending |
   | **Resource access** (default on) | S3, OSS, COS, Kodo, Upyun | Object storage with SigV4, remote browsing, resource search |
 - **Metalink**: RFC 5854 `.meta4` / Metalink3 `.metalink` mirror lists with whole-file
   hash verification before publish; multi-source segmented downloading is not enabled today
@@ -295,8 +295,8 @@ Run `falcon-cli --help` for the full parameter list.
 | Thunder | Enabled by default | Classic `thunder://` links (Base64 `AA..ZZ`): parsed and delegated to the shared download entry; download acceptance-verified on CLI, daemon, and desktop (signed-URL params pass through byte-exact). Real-world client-fingerprint suffixes are still rejected by the strict Base64 decode |
 | QQDL | Enabled by default | Wrapped links wired into the shared entry: GID-form links with an explicit original-site URL download locally; GID-only links report the discontinued resolver service explicitly. Verified through the shared entry against a local source |
 | FlashGet | Enabled by default | `flashget://` / `fg://` wired into the shared entry: paired `[FLASHGET]` markers stripped, query params preserved byte-exact. Verified through the shared entry against a local source |
-| ED2K | Optional plugin | Link parsing implemented in repo, disabled by default; **not** marked as download-capable until the eMule link acceptance passes |
-| HLS/DASH | Optional plugin | Implemented in repo but disabled by default in top-level CMake |
+| ED2K | Optional plugin | Peer and source discovery downloads, verification, and resume passed aMule interoperability tests. Disabled by default |
+| HLS/DASH | Optional plugin | M3U8 parsing and URL detection are present. Media download is unimplemented and the plugin is off by default |
 
 ## Cloud Storage Support
 
@@ -433,8 +433,7 @@ browsing/search, the config manager, and the wrapped-link plugins (Thunder,
 QQDL, FlashGet) are ON by default — wrapped links decode and delegate to the
 shared entry (Thunder download passed acceptance on CLI/daemon/desktop;
 QQDL/FlashGet are verified through the shared entry against a local source);
-the remaining private-protocol plugins (ED2K/HLS) are OFF by default — their
-link parsers are in the repo, but download paths are pending acceptance.
+ED2K is opt-in and has passed aMule interoperability. The experimental HLS/DASH plugin is off by default.
 
 ## Contributing
 
@@ -471,7 +470,7 @@ This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENS
 - [x] Desktop application (Qt6, Fluent design, light/dark themes, cloud drive browsing)
 - [x] Thunder classic links: parsing + delegated download verified through the shared entry on CLI/daemon/desktop
 - [x] Wrapped-link downloads (QQDL, FlashGet): verified through the shared entry against a local source
-- [ ] ED2K downloads: link parser shipped, download path pending acceptance
+- [x] ED2K interoperability with aMule in an ED2K-enabled build
 - [x] SFTP, WebDAV protocols (libssh2 / libcurl data planes)
 - [x] Cloud storage browsing (S3, Alibaba Cloud OSS, Tencent COS, Qiniu Kodo, Upyun)
 - [x] Resource search, encrypted configuration management

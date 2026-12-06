@@ -4,13 +4,13 @@
 > 记录每项能力的实际证据。面向用户的介绍请看 `README.md`（英）与 `README.zh.md`（中）；
 > 进度明细与逐项验收记录看 `todo.md`（每行带 commit hash + 证据）。
 >
-> 最后核对：2026-12-05。测试数与 CI 描述以当日实测为准。
+> 最后核对：2026-12-06。下方构建与测试基线保留对应实测日期。
 
 ## 一句话现状
 
-四大形态（CLI / Daemon / 桌面端 / swarmd）全部在开发中且每日构建出包；
-HTTP/FTP/BT/迅雷系包装链接的下载闭环已端到端验收，ED2K/HLS 已过解析关
-但下载路径未验收；云存储浏览与跨设备传输已落地可演示，跨 NAT 真机链路待验收。
+CLI、daemon 和桌面端有常规下载闭环，NAS 与 Relay 有独立镜像构建。
+ED2K 完成了与 aMule 的互通验收，作为可选功能默认关闭。HLS/DASH 仍缺实际下载。
+设备直连和中继已通过专项工具的跨机验收，桌面与 daemon 的完整会话仍待接入。
 
 ## 能力状态表（三档口径）
 
@@ -28,16 +28,15 @@ HTTP/FTP/BT/迅雷系包装链接的下载闭环已端到端验收，ED2K/HLS �
 | 迅雷系包装链接（thunder/thunderxl/flashget/qdl） | ✅ | ✅ LINK-001/002/003 | ✅ |
 | SFTP（libssh2，known_hosts 验证） | ✅ | ✅ 真实 sshd 走查 2026-10-01 | ✅ |
 | WebDAV（浏览 + 经 URL 走 HTTP 数据面） | ✅ | ✅ | ✅ |
-| ED2K（电驴） | ✅ 解析对齐 ED2K-001 | ❌ 下载路径未验收（ED2K-002..008 未做） | ✅ 插件随包 |
-| HLS/DASH | ✅ 解析 | ❌ 下载路径未验收 | ✅ 插件随包 |
+| ED2K（电驴） | ✅ peer、服务器/Kad 查源、网页源、校验续传 | ✅ ED2K-008，aMule 互通 | 默认关闭，Nightly 配置未显式启用 |
+| HLS/DASH | M3U8 解析与 URL 识别，下载为占位实现 | — | 默认关闭 |
 | 网盘直链解析（百度/夸克等） | ❌ | ❌ | ❌ 待用户点名目标网盘 |
-| 云存储浏览（S3/OSS/COS/Kodo/Upyun + WebDAV/SMB/SFTP） | ✅ | ✅ 含上传 | ✅ |
+| 云存储浏览（S3/OSS/COS/Kodo/Upyun + WebDAV/SMB/SFTP） | ✅ 浏览，S3/WebDAV 支持上传 | ✅ 基础浏览与 S3/WebDAV 上传 | AppImage 运行时插件验收见 APPIMG-PLUGINS-001 |
 | 桌面端（Qt6，任务列表/托盘/主题/云盘页/资源搜索） | ✅ | ✅ 离屏截图沙盒走查 | ✅ |
-| Daemon（aria2 兼容 JSON-RPC，26 方法 + WebSocket 事件流） | ✅ | ✅ SQLite 持久化 + 重启恢复 | ✅ |
+| Daemon（aria2 兼容 JSON-RPC、Falcon 扩展与 WebSocket 事件流） | ✅ | ✅ SQLite 持久化 + 重启恢复 | ✅ |
 | CLI（aria2 风格参数） | ✅ | ✅ | ✅ |
 | 跨设备：配对码 + 设备台账 + RPC 帧泵传输 | ✅ | ✅ DDC-004/005/UI-D2D-001（f7cccd6） | ✅ |
-| 跨设备：NAT 打洞直连 | ✅ 模块级 DDC-002（9c83107） | ❌ 候选交换 + DTLS（DDC-002b/003）未接通 | ❌ |
-| 跨设备：跨 NAT 真机验收 | — | ❌ DDC-006 待真机窗口 | ❌ |
+| 跨设备：打洞直连、DTLS 与中继 | ✅ 连接模块与专项工具 | ✅ DDC-006 已验证记载的真机拓扑，公网候选拓扑见 DDC-006b | 桌面及 daemon 的会话切换待接入 |
 | swarmd（P2SP 会合服务，阶段 0） | ✅ loopback e2e | ✅ 四测试 target | ❌ 未进包 |
 
 ## 包产物（nightly 滚动构建，见 `.github/workflows/nightly-build.yml`）
@@ -56,7 +55,7 @@ HTTP/FTP/BT/迅雷系包装链接的下载闭环已端到端验收，ED2K/HLS �
 
 - 全部滚动 `nightly` tag，版本标识 = nightly（display = 日期 + sha）；
 - **没有正式版本**：按项目红线，正式 Release 只在用户明确给出版本号后手动触发；
-- drives 云盘插件随 AppImage 载荷打包（todo APPIMG-PLUGINS-001）。
+- AppImage 工作流已加入 drives 插件复制和包内检查，发布产物及干净系统功能验收见 APPIMG-PLUGINS-001。
 
 ## 构建与测试基线
 
@@ -68,13 +67,14 @@ HTTP/FTP/BT/迅雷系包装链接的下载闭环已端到端验收，ED2K/HLS �
   （Windows 腿暂 OFF，待 MSVC 探针）。
 - 警戒线惯例：全绿先核对测试数，防「只验了编译」。
 
-## 架构分层（未变）
+## 架构分层
 
 ```text
 falcon_core        # 核心领域模型、任务调度、事件、协议抽象、引擎门面
 falcon_protocols   # 具体协议插件、分段下载、网络 I/O
 falcon_storage     # 资源浏览、对象存储浏览器
 falcon_drives      # 网盘、分享链、资源搜索、配置管理
+falcon_task_files  # 桌面和 daemon 共用的回收站文件操作
 ```
 
 依赖方向单向：`protocols/storage/drives → core`，core 不反向依赖。
@@ -91,11 +91,10 @@ nightly 产物两个面各报各的（详表见 `docs/developer/release.md`）�
 
 按 todo.md 的 P0/P1 排序执行，逐项一条 commit + 勾行带证据。当前主要缺口：
 
-1. ED2K / HLS 下载路径验收（解析已过，数据面未过）；
-2. 跨设备直连链路：候选交换通道 + DTLS 加密直连（DDC-002b/003），
-   然后跨 NAT 真机验收（DDC-006，需远端真机窗口）;
-3. Windows 桌面 CI 腿的 MSVC UI 沙盒探针；
-4. 网盘直链解析：等用户点名目标网盘与接入方式。
+1. ED2K 发布配置与产物验证，HLS/DASH 实际下载实现。
+2. 跨设备会话接入桌面与 daemon，补全一次性传送、链接发送和同步。
+3. AppImage 插件、稳定版 RC 与 Windows 界面验收。
+4. 网盘直链解析仍需确定首批网盘与授权方式。
 
 ---
 

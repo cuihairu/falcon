@@ -60,7 +60,7 @@
 #include "pages/download_page.hpp"
 #include "pages/settings_page.hpp"
 #include "pages/trash_page.hpp"
-#include "services/trash_store.hpp"
+#include <falcon/task_files/trash_store.hpp>
 #include "utils/theme_manager.hpp"
 #include "widgets/speed_float_widget.hpp"
 #include "widgets/status_bar.hpp"
@@ -143,13 +143,13 @@ struct Shell {
 };
 
 /// 回收站演示条目（与 MainWindow 实际删除路径写入的记录同构）
-std::vector<falcon::desktop::TrashEntry> demo_trash_entries()
+std::vector<falcon::TrashEntry> demo_trash_entries()
 {
     const std::int64_t now = std::time(nullptr);
     auto entry = [&now](std::uint64_t id, const char* name, std::uint64_t bytes,
                         const char* status, bool in_trash,
                         std::int64_t age_seconds) {
-        falcon::desktop::TrashEntry e;
+        falcon::TrashEntry e;
         e.id = id;
         e.url = std::string("https://cdn.example.com/media/") + name;
         e.output_path = std::string("/home/user/Downloads/") + name;

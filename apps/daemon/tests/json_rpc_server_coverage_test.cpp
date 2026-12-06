@@ -1,5 +1,5 @@
 #include "json_rpc_server_coverage_test_common.hpp"
-#include "services/trash_store.hpp"
+#include <falcon/task_files/trash_store.hpp>
 
 #include <filesystem>
 #include <fstream>
@@ -914,7 +914,7 @@ TEST_F(JsonRpcCoverageTest, TrashMethodsUnavailableAndInvalidParams) {
 
     // 注入后：形状与查找类错误
     const std::string tdir = ::testing::TempDir() + "falcon-trash-shape";
-    falcon::desktop::TrashStore store(tdir);
+    falcon::TrashStore store(tdir);
     server_->set_trash_store(&store);
 
     for (const auto& params : {json::object(), json::array(),
@@ -964,7 +964,7 @@ TEST_F(JsonRpcCoverageTest, TrashTaskLifecycleSoftDeleteRestorePurgeClear) {
     start_server();
     const std::string dir = ::testing::TempDir();
     const std::string tdir = dir + "falcon-trash-life";
-    falcon::desktop::TrashStore store(tdir);
+    falcon::TrashStore store(tdir);
     server_->set_trash_store(&store);
 
     // StubHandler 瞬时完成：addUri + 轮询到终态（消除引擎线程启动竞态）。

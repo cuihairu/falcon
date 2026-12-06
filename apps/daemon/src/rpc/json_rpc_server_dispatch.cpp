@@ -7,9 +7,10 @@
 #include "rpc_transfer_transport.hpp"  // falcon.transferFrame 入站（UI-D2D-001）
 
 #include <falcon/logger.hpp>
+#include <falcon/detail/remove_output_file.hpp>
 #include <falcon/protocols/fs_rename.hpp>
 
-#include "services/trash_store.hpp" // apps/desktop/src（UI-DL-011 共享纯 C++ 回收站）
+#include <falcon/task_files/trash_store.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -66,6 +67,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
             "falcon.stopSeeding",
             "falcon.renameTask",
             "falcon.moveTask",
+            "falcon.purgeTask",
             "falcon.trashTask",
             "falcon.trashList",
             "falcon.trashRestore",
@@ -271,6 +273,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
     }
 
     if (method == "falcon.renameTask") {
+        std::lock_guard<std::mutex> lock(task_file_mutex_);
         // Falcon 扩展：params = [gid, newFilename]——重命名已完成任务的
         // 成品文件（todo UI-DL-006）。磁盘改名（sharing violation 重试）
         // 与任务记录路径同步更新，重启保持。仅收已完成任务。
@@ -350,6 +353,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
     }
 
     if (method == "falcon.moveTask") {
+        std::lock_guard<std::mutex> lock(task_file_mutex_);
         // Falcon 扩展：params = [gid, targetDir]——移动已完成任务的成品
         // 文件到目标目录（todo UI-DL-009）。rename 优先，跨卷（EXDEV/
         // ERROR_NOT_SAME_DEVICE）走 copy+删除 回退（move_with_fallback）；
@@ -446,7 +450,9 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         }
     }
 
-    if (method == "falcon.trashTask") {
+    if (method == "falcon.trashTask" || method == "falcon.purgeTask") {
+        std::lock_guard<std::mutex> lock(task_file_mutex_);
+        const bool permanent = method == "falcon.purgeTask";
         // params = [gid]——任务移出列表进回收站：活动任务先取消，仅
         // Completed 且成品在位才把文件移入回收站目录（取消/失败半成品
         // 只记录不移动），storage 记录删除。错误码：2 = gid 不存在，
@@ -461,7 +467,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         auto task = engine_->get_task(*tid);
 #ifdef FALCON_HAS_SQLITE3
         std::optional<TaskRecord> record;
-        if ((!task || task->output_path().empty()) && storage_) {
+        if ((permanent || !task || task->output_path().empty()) && storage_) {
             record = storage_->get_task(*tid);
         }
 #else
@@ -472,7 +478,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         }
 
         // 条目元数据：引擎内存态优先，storage 记录回落
-        falcon::desktop::TrashEntry entry;
+        falcon::TrashEntry entry;
         entry.id = static_cast<std::uint64_t>(*tid);
         bool was_active = false;
         falcon::TaskStatus status = falcon::TaskStatus::Cancelled;
@@ -490,9 +496,31 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
             if (entry.total_bytes == 0) {
                 entry.total_bytes = static_cast<std::uint64_t>(record->total_bytes);
             }
-            status = record->status;
+            if (!task) status = record->status;
         }
 #endif
+        if (permanent) {
+            if (task && (task->get_seed_info().seeding_active ||
+                         (was_active && !engine_->cancel_task(*tid) && !task->is_finished()))) {
+                return json{{"error", json{{"code", 3},
+                    {"message", "Stop the task or seeding before deleting it"}}}};
+            }
+            if (status == falcon::TaskStatus::Completed) {
+                const auto error = falcon::detail::remove_output_file(entry.output_path);
+                if (!error.empty()) {
+                    return json{{"error", json{{"code", 4}, {"message", error}}}};
+                }
+            }
+#ifdef FALCON_HAS_SQLITE3
+            if (record && !storage_->delete_task(*tid)) {
+                return json{{"error", json{{"code", 3}, {"message", "Failed to remove stored task"}}}};
+            }
+#endif
+            if (task && !engine_->remove_task(*tid)) {
+                return json{{"error", json{{"code", 3}, {"message", "Failed to remove task"}}}};
+            }
+            return detail::task_id_to_gid(*tid);
+        }
         entry.file_name = std::filesystem::path(entry.output_path).filename().string();
         if (status == falcon::TaskStatus::Completed) {
             entry.status = "completed";
@@ -570,7 +598,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         }
         auto restored = trash_store_->restore(static_cast<std::uint64_t>(*tid));
         if (!restored) {
-            return json{{"error", json{{"code", 2}, {"message", "Trash entry not found"}}}};
+            return json{{"error", json{{"code", 2}, {"message", "Could not restore trash entry"}}}};
         }
         return *restored;
     }

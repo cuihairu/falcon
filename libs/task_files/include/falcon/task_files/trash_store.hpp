@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-namespace falcon::desktop {
+namespace falcon {
 
 /// 回收站条目：一次删除任务留下的记录
 struct TrashEntry {
@@ -53,10 +53,10 @@ public:
     bool add(TrashEntry entry, const std::string& move_source = {});
 
     /// 恢复：文件移回 output_path（父目录自动创建、同名占用时 ".N" 去重），
-    /// 删除记录。返回恢复后的实际路径；记录不存在返回 nullopt。
+    /// 返回恢复后的实际路径；找不到条目或恢复失败时返回 nullopt。
     std::optional<std::string> restore(std::uint64_t id);
 
-    /// 彻底删除：删除回收站文件 + 记录。记录不存在返回 false。
+    /// 彻底删除：找不到条目或文件删除失败时返回 false。
     bool purge(std::uint64_t id);
 
     /// 清空全部条目与回收站文件，返回清除的条数。
@@ -77,4 +77,4 @@ private:
     std::vector<TrashEntry> entries_;
 };
 
-} // namespace falcon::desktop
+} // namespace falcon

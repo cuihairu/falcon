@@ -3,13 +3,13 @@
  * @brief CloudPage 外部携带上传回归测试（todo UI-CLOUD-004）
  *
  * 钉住「任务菜单/文件详情 → 添加到云盘」链路（begin_external_upload）：
- * - 未连接时文件挂起，连接成功（S3/WebDAV）后自动上传到当前目录，
+ * - 未连接时文件挂起，连接后确认目标再上传，
  *   完成回调刷新目录——远端结果（列表中的对象）在页面上可见
  * - 目标存储不支持上传（OSS）时保持挂起 + 零 PUT（状态栏提示，无弹窗）
  *
  * 服务层上传语义（体逐字节/NUL 安全/鉴权）已由
  * falcon_desktop_storage_tests 与 falcon_storage_tests 覆盖，本层只钉
- * 页面接线与时机（连接成功即发车、刷新可见）。成功路径全走回环
+ * 页面接线与时机（确认后才开始、刷新可见）。成功路径全走回环
  * MockHttpServer（storage 包共享基建），不出网。注入式构造
  * CloudPage(parent, service) 隔离 QSettings 配置面。
  *
@@ -27,9 +27,13 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QLabel>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QTimer>
 #include <QTableWidget>
 #include <QThread>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -120,14 +124,29 @@ protected:
                 [this](const QString&, const QString&) { ++error_count_; });
     }
 
+    void confirm_upload()
+    {
+        const auto buttons = page_->findChildren<QPushButton*>();
+        const auto upload = std::find_if(buttons.begin(), buttons.end(), [](QPushButton* button) {
+            return button->text() == QStringLiteral("上传");
+        });
+        ASSERT_NE(upload, buttons.end());
+        ASSERT_TRUE((*upload)->isEnabled());
+        QTimer::singleShot(0, page_.get(), [] {
+            if (auto* dialog = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                dialog->button(QMessageBox::Yes)->click();
+            }
+        });
+        (*upload)->click();
+    }
+
     QSharedPointer<StorageService> service_;
     std::unique_ptr<CloudPage> page_;
     int error_count_ = 0;
 };
 
-TEST_F(CloudPageExternalUploadTest, ExternalUploadUploadsAfterConnectAndShowsRemoteResult)
+TEST_F(CloudPageExternalUploadTest, ExternalUploadWaitsForConfirmationAndShowsRemoteResult)
 {
-    // 挂起 → 连接自动上传 → 刷新后页面列表出现该对象（可看到远端结果）
     static const std::string payload = std::string("bin\0ary!", 8);
     // 列表（连接时与上传完成后的刷新）返回刚上传的对象：表内容即远端结果
     static const std::string kListBody =
@@ -153,9 +172,13 @@ TEST_F(CloudPageExternalUploadTest, ExternalUploadUploadsAfterConnectAndShowsRem
         QStringLiteral("待上传")));
     EXPECT_TRUE(server.requests().empty());
 
-    // 连接成功（panel 外注入路径）→ 自动发车 → 完成刷新 → 表格出现对象
     ASSERT_TRUE(service_->connect_storage(
         make_config("s3up", "s3", QString::fromStdString(server.base_url()))));
+    ASSERT_TRUE(spin_until([&] { return !first_row_name(*page_).isEmpty(); }));
+    for (const auto& [method, path] : server.requests()) {
+        EXPECT_NE(method, "PUT") << path;
+    }
+    confirm_upload();
 
     // 上传回调里「上传完成」标签会被 refresh_directory 同帧覆盖为
     // 「加载中...」（setText 与 refresh 同栈），标签不可观测；钉稳定证据：
@@ -168,7 +191,7 @@ TEST_F(CloudPageExternalUploadTest, ExternalUploadUploadsAfterConnectAndShowsRem
             }
         }
         return false;
-    })) << "连接成功后挂起文件必须自动上传且刷新目录可见";
+    })) << "确认目标后上传并刷新目录";
 
     // 请求面钉路径与体逐字节（含 NUL）
     const auto reqs = server.requests();
@@ -213,7 +236,7 @@ TEST_F(CloudPageExternalUploadTest, ExternalUploadOnUnsupportedStorageStaysPendi
     }
     EXPECT_EQ(error_count_, 0);
 
-    // 连接到支持上传的目标后，挂起文件接着发车（时机接线钉住）
+    // Keep the pending source when switching from read-only storage to S3.
     MockHttpServer s3_server([](const std::string& method, const std::string& path) {
         if (method == "PUT") {
             return MockHttpServer::Response{201, ""};
@@ -228,6 +251,8 @@ TEST_F(CloudPageExternalUploadTest, ExternalUploadOnUnsupportedStorageStaysPendi
     ASSERT_TRUE(s3_server.start());
     ASSERT_TRUE(service_->connect_storage(
         make_config("s3up", "s3", QString::fromStdString(s3_server.base_url()))));
+    ASSERT_TRUE(spin_until([&] { return first_row_name(*page_) == "falcon-cloud-page-up2.bin"; }));
+    confirm_upload();
 
     EXPECT_TRUE(spin_until([&] {
         bool saw_put = false;
@@ -238,7 +263,7 @@ TEST_F(CloudPageExternalUploadTest, ExternalUploadOnUnsupportedStorageStaysPendi
             }
         }
         return saw_put && first_row_name(*page_) == "falcon-cloud-page-up2.bin";
-    })) << "挂起文件必须随下一次可上传连接自动发车且刷新可见";
+    })) << "切换到可写连接并确认后，才上传待选文件";
     bool saw_put = false;
     for (const auto& [method, path] : s3_server.requests()) {
         if (method == "PUT") {

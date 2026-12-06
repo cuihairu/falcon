@@ -12,12 +12,14 @@
 #include <QString>
 #include <QTimer>
 #include <memory>
+#include <optional>
 #include <QStackedWidget>
 #include <QSystemTrayIcon>
 
 #include <falcon/types.hpp>
 
 #include <rpc/aria2_snapshots.hpp>
+#include <rpc/json_rpc_client.hpp>
 #include <vector>
 
 #include "widgets/tray_status.hpp"
@@ -172,6 +174,8 @@ private:
     /// 逐台在线探针（falcon.connectionStatus / connectionCheck）弹
     /// DevicePickerDialog，确认后 falcon.transferSubmit 下发
     void start_device_transfer(const QString& file_path);
+    void setup_device_transfers();
+    bool daemon_is_loopback() const;
     /// 设备间传输轮询（~1s QTimer，daemon 模式）：falcon.transferStatus
     /// 全量行喂 DownloadPage 的「设备间传输」合成行
     void poll_device_transfers();
@@ -247,6 +251,8 @@ private:
 
     // 设备间传输轮询（todo UI-D2D-001；daemon 模式才创建，~1s）
     QTimer* device_transfer_timer_ = nullptr;
+    bool device_transfer_poll_in_flight_ = false;
+    std::optional<falcon::daemon::rpc::JsonRpcClientConfig> active_daemon_config_;
 
     // 边缘缩放光标当前是否由本类设置(true 才在离开边缘带时恢复箭头)
     bool resize_cursor_active_ = false;

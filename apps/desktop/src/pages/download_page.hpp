@@ -259,6 +259,8 @@ private:
 
     // ui-next 右键能力：收藏夹（QSettings 本地持久化）
     void toggle_favorite(const QString& save_path);
+    void request_task_rename(falcon::TaskId id, const QString& current_name);
+    void confirm_task_purge(const QList<falcon::TaskId>& ids);
 
     const TaskRecord* record_by_id(qulonglong key) const;
     const TaskRecord* record_from_sender() const;

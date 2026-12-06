@@ -174,6 +174,9 @@ add_subdirectory(libs/core)
 add_subdirectory(libs/protocols)
 add_subdirectory(libs/storage)
 add_subdirectory(libs/drives)
+if(TARGET nlohmann_json::nlohmann_json AND (FALCON_BUILD_DAEMON OR FALCON_BUILD_DESKTOP))
+    add_subdirectory(libs/task_files)
+endif()
 
 # Drives SPI 插件：第三方依赖（curl/SQLite3/OpenSSL/json）只在这些独立
 # MODULE 目标内链接；门面 libs/drives 保持零第三方依赖。

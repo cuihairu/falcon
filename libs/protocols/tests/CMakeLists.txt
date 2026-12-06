@@ -203,7 +203,6 @@ add_executable(falcon_http_tests
     unit/global_speed_limit_test.cpp
     unit/pause_resume_e2e_test.cpp
     unit/range_integrity_test.cpp
-    unit/ed2k_web_source_live_test.cpp
 )
 
 target_link_libraries(falcon_http_tests
@@ -214,6 +213,10 @@ target_link_libraries(falcon_http_tests
 )
 
 find_package(CURL QUIET)
+if(FALCON_ENABLE_ED2K AND FALCON_ENABLE_HTTP AND CURL_FOUND)
+    target_sources(falcon_http_tests PRIVATE unit/ed2k_web_source_live_test.cpp)
+    target_include_directories(falcon_http_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../plugins/ed2k)
+endif()
 if(CURL_FOUND)
     target_link_libraries(falcon_http_tests PRIVATE CURL::libcurl)
     target_compile_definitions(falcon_http_tests PRIVATE FALCON_TEST_CURL_AVAILABLE)
@@ -237,7 +240,6 @@ endif()
 
 target_include_directories(falcon_http_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../plugins/http
-    ${CMAKE_CURRENT_SOURCE_DIR}/../plugins/ed2k
 )
 
 # Metalink handler e2e:复用共享可编程 HTTP 服务器基建与 HttpHandler

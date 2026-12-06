@@ -245,15 +245,15 @@ TEST_F(AirdropSendTest, TwoDevicesRequestGoesOnlyToSelectedOne)
     // 两台都出现在接收方，初始无选中、发送不可用
     ASSERT_NE(find_device_row(*page_, "dev-a"), nullptr);
     ASSERT_NE(find_device_row(*page_, "dev-b"), nullptr);
-    auto* send = find_button(*page_, QStringLiteral("选择文件传给选中设备"));
+    auto* send = find_button(*page_, QStringLiteral("选择文件和接收设备"));
     ASSERT_NE(send, nullptr);
     EXPECT_FALSE(send->isEnabled());
 
-    // 选中 dev-a：仅它勾选，发送可用
+    // The local selection remains single-select and does not enable live sending.
     find_device_row(*page_, "dev-a")->click();
     EXPECT_TRUE(find_device_row(*page_, "dev-a")->isChecked());
     EXPECT_FALSE(find_device_row(*page_, "dev-b")->isChecked());
-    EXPECT_TRUE(send->isEnabled());
+    EXPECT_FALSE(send->isEnabled());
 
     const QString path = make_source_file();
     ASSERT_EQ(page_->send_transfer_request(path),
@@ -265,6 +265,21 @@ TEST_F(AirdropSendTest, TwoDevicesRequestGoesOnlyToSelectedOne)
     EXPECT_EQ(records.first().method, QStringLiteral("隔空传送"));
     EXPECT_EQ(records.first().content, QStringLiteral("src.bin"));
     EXPECT_EQ(records.first().target.indexOf(QStringLiteral("客厅笔记本")), -1);
+}
+
+TEST_F(AirdropSendTest, FileSendOpensTheLivePickerOnlyWhenAvailable)
+{
+    auto* send = find_button(*page_, QStringLiteral("选择文件和接收设备"));
+    ASSERT_NE(send, nullptr);
+    int requests = 0;
+    QObject::connect(page_.get(), &proto::AirdropPage::choose_local_file_requested,
+                     page_.get(), [&requests]() { ++requests; });
+    send->click();
+    EXPECT_EQ(requests, 0);
+    page_->set_file_sending_available(true);
+    send->click();
+    EXPECT_EQ(requests, 1);
+    EXPECT_TRUE(LocalStore::instance().share_records().isEmpty());
 }
 
 TEST_F(AirdropSendTest, SwitchingSelectionRetargetsRequest)
@@ -305,10 +320,10 @@ TEST_F(AirdropSendTest, SelectionDiesWithDeviceRemoval)
     refresh_page(*this);
     find_device_row(*page_, "dev-a")->click();
 
-    // 移除选中设备后刷新：选中清空、发送失能、请求拒绝
+    // Removing a locally recorded receiver invalidates the local request.
     LocalStore::instance().remove_paired_device("dev-a");
     refresh_page(*this);
-    auto* send = find_button(*page_, QStringLiteral("选择文件传给选中设备"));
+    auto* send = find_button(*page_, QStringLiteral("选择文件和接收设备"));
     ASSERT_NE(send, nullptr);
     EXPECT_FALSE(send->isEnabled());
     EXPECT_TRUE(page_->send_transfer_request(make_source_file()).isEmpty());
@@ -316,6 +331,7 @@ TEST_F(AirdropSendTest, SelectionDiesWithDeviceRemoval)
 
 TEST_F(AirdropSendTest, SelectionSurvivesRefresh)
 {
+    page_->set_file_sending_available(true);
     ASSERT_TRUE(LocalStore::instance().add_paired_device(
         make_device("dev-a", QStringLiteral("书房台式机"), QStringLiteral("Linux"))));
     ASSERT_TRUE(LocalStore::instance().add_paired_device(
@@ -326,7 +342,7 @@ TEST_F(AirdropSendTest, SelectionSurvivesRefresh)
 
     EXPECT_TRUE(find_device_row(*page_, "dev-a")->isChecked());
     EXPECT_FALSE(find_device_row(*page_, "dev-b")->isChecked());
-    EXPECT_TRUE(find_button(*page_, QStringLiteral("选择文件传给选中设备"))->isEnabled());
+    EXPECT_TRUE(find_button(*page_, QStringLiteral("选择文件和接收设备"))->isEnabled());
 }
 
 // ============================================================

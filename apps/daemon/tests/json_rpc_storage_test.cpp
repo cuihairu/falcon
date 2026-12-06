@@ -8,7 +8,7 @@
 // - forceShutdown 触发停机回调
 
 #include "rpc/json_rpc_server.hpp"
-#include "services/trash_store.hpp"
+#include <falcon/task_files/trash_store.hpp>
 #include "storage/task_storage.hpp"
 
 #include <csignal>
@@ -755,6 +755,34 @@ TEST_F(JsonRpcStorageTest, MoveTaskOnStorageOnlyRecordUpdatesRecord) {
     (void)std::filesystem::remove_all(target_dir);
 }
 
+TEST_F(JsonRpcStorageTest, PurgeTaskOnStorageOnlyRecordRetainsRecordOnFileError) {
+    const auto output = std::filesystem::path(::testing::TempDir()) /
+                        "falcon-rpc-purge-test-output";
+    ASSERT_TRUE(std::filesystem::create_directory(output));
+
+    falcon::daemon::TaskRecord record;
+    record.id = 45;
+    record.url = "test://seed-45";
+    record.output_path = output.string();
+    record.status = falcon::TaskStatus::Completed;
+    ASSERT_EQ(storage_->create_task(record), falcon::TaskId{45});
+
+    const auto rejected = call("falcon.purgeTask", json::array({gid_of(45)}));
+    EXPECT_TRUE(rejected.contains("error")) << rejected.dump();
+    EXPECT_TRUE(storage_->task_exists(falcon::TaskId{45}));
+    ASSERT_TRUE(std::filesystem::remove(output));
+    {
+        std::ofstream file(output);
+        ASSERT_TRUE(file.is_open());
+        file << "completed file";
+    }
+
+    const auto purged = call("falcon.purgeTask", json::array({gid_of(45)}));
+    ASSERT_TRUE(purged.contains("result")) << purged.dump();
+    EXPECT_FALSE(std::filesystem::exists(output));
+    EXPECT_FALSE(storage_->task_exists(falcon::TaskId{45}));
+}
+
 // falcon.trashTask storage-only 分支（重启后引擎无此任务，只剩记录）：
 // 条目元数据来自记录、记录删除、成品文件移入暂存区；到期清理经独立
 // store 实例重载 trash.json 后由 purge_expired 收走条目与暂存文件
@@ -783,7 +811,7 @@ TEST_F(JsonRpcStorageTest, TrashTaskOnStorageOnlyRecordAndExpirySweep) {
     ASSERT_EQ(storage_->create_task(record), falcon::TaskId{45});
 
     const std::string tdir = dir + "falcon-trash-store";
-    falcon::desktop::TrashStore store(tdir);
+    falcon::TrashStore store(tdir);
     server_->set_trash_store(&store);
 
     auto trashed = call("falcon.trashTask", json::array({gid_of(45)}));
@@ -813,7 +841,7 @@ TEST_F(JsonRpcStorageTest, TrashTaskOnStorageOnlyRecordAndExpirySweep) {
     const auto now_epoch = std::chrono::duration_cast<std::chrono::seconds>(
                                std::chrono::system_clock::now().time_since_epoch())
                                .count();
-    falcon::desktop::TrashStore reloaded(tdir);
+    falcon::TrashStore reloaded(tdir);
     EXPECT_EQ(reloaded.size(), 1u);
     EXPECT_EQ(reloaded.purge_expired(30, now_epoch), 0);      // 未到期
     EXPECT_EQ(reloaded.size(), 1u);
@@ -829,7 +857,7 @@ TEST_F(JsonRpcStorageTest, TrashTaskOnStorageOnlyRecordAndExpirySweep) {
 // Cancelled）后移除；条目状态 cancelled、半成品不移动、记录删除。
 TEST_F(JsonRpcStorageTest, TrashTaskCancelsActiveTask) {
     const std::string tdir = ::testing::TempDir() + "falcon-trash-active";
-    falcon::desktop::TrashStore store(tdir);
+    falcon::TrashStore store(tdir);
     server_->set_trash_store(&store);
 
     json add = call("aria2.addUri",

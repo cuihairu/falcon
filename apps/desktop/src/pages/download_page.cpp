@@ -1078,7 +1078,11 @@ void DownloadPage::remove_selected_to_trash()
 
 void DownloadPage::purge_selected_tasks()
 {
-    const auto ids = selected_task_ids();
+    confirm_task_purge(selected_task_ids());
+}
+
+void DownloadPage::confirm_task_purge(const QList<falcon::TaskId>& ids)
+{
     if (ids.isEmpty()) {
         return;
     }
@@ -1090,7 +1094,9 @@ void DownloadPage::purge_selected_tasks()
     if (answer != QMessageBox::Yes) {
         return;
     }
-    purge_selected_tasks_immediate();
+    for (const auto id : ids) {
+        emit purge_task_requested(id);
+    }
 }
 
 void DownloadPage::purge_selected_tasks_immediate()
@@ -1248,9 +1254,8 @@ const DownloadPage::TaskRecord* DownloadPage::current_record_for_shortcut()
 
 void DownloadPage::install_task_shortcuts()
 {
-    // 菜单里标注了快捷键的四个动作（暂停/继续 Ctrl+P、复制下载链接
-    // Ctrl+C、打开所在文件夹 Ctrl+E、打开文件 Return）在菜单关闭后同样
-    // 生效，且与菜单项走同一实现（上方四方法）。
+    // Keep task shortcuts available with the context menu closed. The same
+    // task actions and confirmation dialogs are used by both views.
     // 作用域：表格锚在表自身（表格持有键盘焦点时生效——搜索框等页面
     // 其余控件的 Ctrl+C/Return 自身语义不受影响）；卡片锚在网格容器
     // （WidgetWithChildrenShortcut，卡片 ClickFocus 聚焦后生效）。
@@ -1292,6 +1297,44 @@ void DownloadPage::install_task_shortcuts()
         {"Ctrl+C", run_current_copy},
         {"Ctrl+E", [run_current_open]() { run_current_open(false); }},
         {"Return", [run_current_open]() { run_current_open(true); }},
+        {"Ctrl+I", [this]() {
+            if (const auto* record = current_record_for_shortcut()) {
+                const auto snapshot = record->snapshot;
+                emit file_details_requested(snapshot);
+            }
+        }},
+        {"Ctrl+Y", [this]() {
+            if (const auto* record = current_record_for_shortcut();
+                record && record->snapshot.status == falcon::TaskStatus::Completed) {
+                const auto path = record->save_path;
+                emit add_to_cloud_requested(path);
+            }
+        }},
+        {"Del", [this]() {
+            if (display_style_ == TaskDisplayStyle::Table && !selected_task_ids().isEmpty()) {
+                remove_selected_to_trash();
+            } else if (const auto* record = current_record_for_shortcut()) {
+                emit remove_task_requested(record->snapshot.id);
+            }
+        }},
+        {"Shift+Del", [this]() {
+            if (view_mode_ != DownloadViewMode::Completed) {
+                return;
+            }
+            if (display_style_ == TaskDisplayStyle::Table && !selected_task_ids().isEmpty()) {
+                purge_selected_tasks();
+            } else if (const auto* record = current_record_for_shortcut()) {
+                confirm_task_purge({record->snapshot.id});
+            }
+        }},
+        {"F2", [this]() {
+            if (const auto* record = current_record_for_shortcut();
+                record && record->snapshot.status == falcon::TaskStatus::Completed &&
+                (display_style_ != TaskDisplayStyle::Table || selected_task_ids().size() <= 1)) {
+                request_task_rename(record->snapshot.id,
+                    QFileInfo(QString::fromStdString(record->snapshot.output_path)).fileName());
+            }
+        }},
     };
     for (const auto& [key, action] : bindings) {
         add_shortcut(task_table_, Qt::WidgetShortcut, key, action);

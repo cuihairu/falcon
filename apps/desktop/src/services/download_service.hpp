@@ -8,7 +8,7 @@
 #pragma once
 
 #include <services/download_backend.hpp>
-#include <services/trash_store.hpp>
+#include <falcon/task_files/trash_store.hpp>
 
 #include <QObject>
 #include <QString>
@@ -68,9 +68,7 @@ public:
     void pause_task(falcon::TaskId id);
     void resume_task(falcon::TaskId id);
     void remove_task(falcon::TaskId id);
-    /// 永久删除（todo UI-DL-001）：绕过回收站——活动任务先取消再移除记录，
-    /// 成品文件直接删盘（is_regular_file 守卫），回收站不产生条目。
-    /// daemon 后端同样适用（removeResults 删记录 + 本地文件删除）。
+    /// Permanently remove the task and its completed file at the execution node.
     void purge_task(falcon::TaskId id);
     void remove_finished_tasks();
     void set_priority(falcon::TaskId id, falcon::TaskPriority priority);
@@ -119,6 +117,8 @@ signals:
     void stats_refreshed(falcon::daemon::rpc::GlobalStats stats);
     /// 新建任务被后端拒绝
     void task_add_failed(const QString& url, const QString& reason);
+    void task_purge_failed(const QString& reason);
+    void trash_operation_failed(const QString& reason);
     /// 任务完成（从快照变化推断，进程内与 RPC 后端统一）
     void task_completed(falcon::TaskId id, const QString& output_path);
     /// 任务失败（从快照变化推断）
