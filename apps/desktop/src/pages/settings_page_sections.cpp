@@ -14,6 +14,7 @@
 #include <QButtonGroup>
 #include <QDir>
 #include <QFormLayout>
+#include <QFrame>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -533,7 +534,7 @@ QWidget* SettingsPage::create_appearance_section_widget()
     auto* group = new QGroupBox(tr("外观"), this);
 
     auto* layout = new QVBoxLayout(group);
-    layout->setSpacing(16);
+    layout->setSpacing(0);
     layout->setContentsMargins(16, 8, 16, 16);
 
     // Keep the existing index-based settings contract while presenting the
@@ -552,6 +553,14 @@ QWidget* SettingsPage::create_appearance_section_widget()
     task_view_combo_->hide();
 
     auto make_row = [this, layout](const QString& title, const QString& description) {
+        if (layout->count() > 0) {
+            layout->addSpacing(9);
+            auto* separator = new QFrame(this);
+            separator->setObjectName("settingsRowSeparator");
+            separator->setFixedHeight(1);
+            layout->addWidget(separator);
+            layout->addSpacing(9);
+        }
         auto* row = new QHBoxLayout();
         auto* labels = new QVBoxLayout();
         labels->setSpacing(3);

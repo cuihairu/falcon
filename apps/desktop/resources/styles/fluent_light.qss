@@ -340,6 +340,11 @@ QGroupBox::title {
     font-weight: 700;
 }
 
+QFrame#settingsRowSeparator {
+    background-color: {{divider}};
+    border: none;
+}
+
 /* ---------- 3. 菜单与提示 ---------- */
 
 QMenu {
