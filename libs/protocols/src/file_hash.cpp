@@ -19,9 +19,6 @@
 // OpenSSL 3.0 使用 EVP API 替代弃用的低级函数
 #if defined(FALCON_USE_OPENSSL) || defined(FALCON_HAS_OPENSSL)
 #include <openssl/evp.h>
-#else
-// Fallback: use simple std::hash based implementation when OpenSSL is not available
-#include <random>
 #endif
 
 namespace falcon {
@@ -32,6 +29,12 @@ namespace falcon {
 
 std::string FileHasher::calculate(const std::string& file_path,
                                    HashAlgorithm algorithm) {
+#if !defined(FALCON_USE_OPENSSL) && !defined(FALCON_HAS_OPENSSL)
+    (void)file_path;
+    (void)algorithm;
+    FALCON_LOG_ERROR_STREAM("File hashing requires OpenSSL; no digest was produced");
+    return {};
+#else
     std::ifstream file(file_path, std::ios::binary);
     if (!file) {
         FALCON_LOG_ERROR_STREAM("无法打开文件: " << file_path);
@@ -60,6 +63,7 @@ std::string FileHasher::calculate(const std::string& file_path,
     }
 
     return calculate(reinterpret_cast<const char*>(data.data()), data.size(), algorithm);
+#endif
 }
 
 std::string FileHasher::calculate_streaming(const std::string& file_path,
@@ -135,14 +139,9 @@ std::string FileHasher::calculate_streaming(const std::string& file_path,
     }
     return oss.str();
 #else
-    // 无 OpenSSL 的退化路径:与 calculate(file_path, ...) 的 fallback
-    // 保持同一结果(Metalink 侧此时本就跳过校验,一致性优先)
-    file.seekg(0, std::ios::end);
-    const auto file_size = file.tellg();
-    file.seekg(0, std::ios::beg);
-    std::vector<char> data(static_cast<std::size_t>(file_size));
-    file.read(data.data(), file_size);
-    return calculate(data.data(), data.size(), algorithm);
+    (void)algorithm;
+    FALCON_LOG_ERROR_STREAM("File hashing requires OpenSSL; no digest was produced");
+    return {};
 #endif
 }
 
@@ -213,44 +212,11 @@ std::string FileHasher::calculate(const char* data, std::size_t size,
 
     return oss.str();
 #else
-    // Fallback: Simple hash implementation when OpenSSL is not available
-    // This is a basic implementation for testing purposes only
-    // Use a simple combination of std::hash and size-based data sampling
-    std::size_t hash_length = get_hash_length(algorithm);
-    std::ostringstream oss;
-
-    // Simple deterministic hash based on data content
-    std::size_t sample_size = std::min(size, hash_length / 2);
-    std::vector<unsigned char> hash_data;
-
-    // Sample data at regular intervals
-    std::size_t step = (size > 0) ? (size / sample_size + 1) : 1;
-    for (std::size_t i = 0; i < size; i += step) {
-        hash_data.push_back(static_cast<unsigned char>(data[i]));
-        if (hash_data.size() >= sample_size) break;
-    }
-
-    // Pad to required length
-    while (hash_data.size() < hash_length / 2) {
-        hash_data.push_back(0);
-    }
-
-    // Convert to hex and expand to full length
-    for (std::size_t i = 0; i < hash_data.size(); ++i) {
-        oss << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(hash_data[i]);
-    }
-
-    std::string result = oss.str();
-
-    // Pad or truncate to required length
-    while (result.length() < hash_length) {
-        result += "00";
-    }
-    if (result.length() > hash_length) {
-        result = result.substr(0, hash_length);
-    }
-
-    return result;
+    (void)data;
+    (void)size;
+    (void)algorithm;
+    FALCON_LOG_ERROR_STREAM("File hashing requires OpenSSL; no digest was produced");
+    return {};
 #endif
 }
 
