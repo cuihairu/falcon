@@ -777,7 +777,13 @@ def main():
         report["errors"].append(f"plugin dir not found: {plugin_dir!r}")
         print(json.dumps(report, indent=2) if args.json else
               f"FAIL: plugin dir not found: {plugin_dir!r}")
-        return 2
+        # Hard-exit, not `return 2`: __main__ calls main() bare, so a returned
+        # code is discarded and Python exits 0 — a headless AppImage (no
+        # plugin dir at all) would silently pass the nightly gate. Mirror the
+        # os._exit pattern below, which already dodges interpreter-shutdown
+        # segfaults from dlopen'd plugin teardown.
+        sys.stdout.flush()
+        os._exit(2)
 
     host = Host()
     loaded, errors = discover_plugins(plugin_dir, host)
