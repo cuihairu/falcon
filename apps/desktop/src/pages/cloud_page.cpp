@@ -32,7 +32,6 @@ CloudPage::CloudPage(QWidget* parent)
 
 CloudPage::CloudPage(QWidget* parent, QSharedPointer<StorageService> storage_service)
     : QWidget(parent)
-    , splitter_(nullptr)
     , empty_state_widget_(nullptr)
     , stacked_widget_(nullptr)
     , left_panel_(nullptr)
@@ -194,25 +193,48 @@ void CloudPage::setup_ui()
     create_empty_state();
     stacked_widget_->addWidget(empty_state_widget_);
 
-    // 创建分割器（配置面板 + 文件浏览器）
-    splitter_ = new QSplitter(Qt::Horizontal, this);
-
     // 创建左侧面板（存储配置）
     create_storage_selector();
-    splitter_->addWidget(left_panel_);
+    stacked_widget_->addWidget(left_panel_);
 
     // 创建右侧面板（文件浏览器）
     create_file_browser();
-    splitter_->addWidget(right_panel_);
+    right_panel_->hide();
 
-    // 设置分割比例（30% : 70%）
-    splitter_->setStretchFactor(0, 3);
-    splitter_->setStretchFactor(1, 7);
+    saved_configs_page_ = new QWidget(stacked_widget_);
+    saved_configs_page_layout_ = new QVBoxLayout(saved_configs_page_);
+    saved_configs_page_layout_->setContentsMargins(0, 0, 0, 0);
+    saved_configs_page_layout_->setSpacing(12);
+    saved_configs_title_ = new QLabel(tr("云存储节点"), saved_configs_page_);
+    saved_configs_title_->setObjectName("sectionTitle");
+    saved_configs_title_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    saved_configs_page_layout_->addWidget(saved_configs_title_);
+    saved_configs_desc_ = new QLabel(
+        tr("连接已保存的存储，浏览、上传与管理远端文件。"), saved_configs_page_);
+    saved_configs_desc_->setObjectName("cardInfoLabel");
+    saved_configs_desc_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    saved_configs_page_layout_->addWidget(saved_configs_desc_);
+    saved_configs_scroll_ = new QScrollArea(saved_configs_page_);
+    saved_configs_scroll_->setObjectName("gridScrollArea");
+    saved_configs_scroll_->setFrameShape(QFrame::NoFrame);
+    saved_configs_scroll_->setWidgetResizable(true);
+    saved_configs_scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    saved_configs_scroll_->setMaximumHeight(220);
+    saved_configs_scroll_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    saved_configs_container_ = new QWidget(saved_configs_scroll_);
+    saved_configs_layout_ = new QGridLayout(saved_configs_container_);
+    saved_configs_layout_->setContentsMargins(4, 4, 4, 4);
+    saved_configs_layout_->setHorizontalSpacing(12);
+    saved_configs_layout_->setVerticalSpacing(12);
+    saved_configs_layout_->setColumnStretch(0, 1);
+    saved_configs_layout_->setColumnStretch(1, 1);
+    saved_configs_scroll_->setWidget(saved_configs_container_);
+    saved_configs_page_layout_->addWidget(saved_configs_scroll_);
+    right_panel_->setParent(saved_configs_page_);
+    saved_configs_page_layout_->addWidget(right_panel_, 1);
+    stacked_widget_->addWidget(saved_configs_page_);
 
-    // 将分割器添加到堆叠窗口
-    stacked_widget_->addWidget(splitter_);
-
-    main_layout->addWidget(stacked_widget_);
+    main_layout->addWidget(stacked_widget_, 1);
 
     // 初始显示空状态
     show_empty_state();
@@ -225,10 +247,18 @@ void CloudPage::create_storage_selector()
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(12);
 
-    // 标题(字号/字重由 QSS #sectionTitle 统一管控)
+    // Title and node-list return action.
+    auto* title_row = new QHBoxLayout();
     auto* title_label = new QLabel(tr("存储配置"), left_panel_);
     title_label->setObjectName("sectionTitle");
-    layout->addWidget(title_label);
+    title_row->addWidget(title_label, 1);
+    back_to_nodes_button_ = new QPushButton(tr("返回节点"), left_panel_);
+    back_to_nodes_button_->setObjectName("secondaryButton");
+    back_to_nodes_button_->hide();
+    connect(back_to_nodes_button_, &QPushButton::clicked,
+            this, &CloudPage::show_empty_state);
+    title_row->addWidget(back_to_nodes_button_);
+    layout->addLayout(title_row);
 
     // 连接预设（厂商模板一键回填；首项为自定义）
     auto* preset_layout = new QHBoxLayout();

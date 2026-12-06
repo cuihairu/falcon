@@ -14,7 +14,6 @@
 #include <QPushButton>
 #include <QLabel>
 #include <QGridLayout>
-#include <QSplitter>
 #include <QScrollArea>
 #include <QStackedWidget>
 #include <QSharedPointer>
@@ -147,13 +146,13 @@ private:
     void apply_preset(int index);
 
     // 控件
-    QSplitter* splitter_;
     QWidget* empty_state_widget_;  // 空状态视图
     QStackedWidget* stacked_widget_;  // 视图切换容器
-    QLabel* empty_state_title_ = nullptr;
-    QLabel* empty_state_desc_ = nullptr;
-    QLabel* empty_state_icon_ = nullptr;
-    QPushButton* empty_state_add_button_ = nullptr;
+    QPushButton* back_to_nodes_button_ = nullptr;
+    QWidget* saved_configs_page_ = nullptr;
+    QLabel* saved_configs_title_ = nullptr;
+    QLabel* saved_configs_desc_ = nullptr;
+    QVBoxLayout* saved_configs_page_layout_ = nullptr;
     QScrollArea* saved_configs_scroll_ = nullptr;
     QWidget* saved_configs_container_ = nullptr;
     QGridLayout* saved_configs_layout_ = nullptr;
