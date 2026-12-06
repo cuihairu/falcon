@@ -9,6 +9,7 @@
 #include "../widgets/proto_widgets.hpp"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QInputDialog>
@@ -463,10 +464,28 @@ void ShareRecordsPage::build_content()
 {
     LocalStore& store = LocalStore::instance();
     auto* content = content_layout();
-    const QVector<ShareRecord> records = store.share_records();
+    QVector<ShareRecord> records;
+    for (const ShareRecord& record : store.share_records()) {
+        const bool group_share = record.method.contains(QStringLiteral("group"),
+                                                         Qt::CaseInsensitive) ||
+                                 record.method.contains(QStringLiteral("分组"));
+        if (filter_index_ == 1 && group_share) continue;
+        if (filter_index_ == 2 && !group_share) continue;
+        records.append(record);
+    }
 
-    auto* records_card = section_card(tr("全部记录 · %1 条").arg(records.size()), this);
+    const QString filter_label = filter_index_ == 1 ? tr("单次传送")
+                               : filter_index_ == 2 ? tr("分组分享") : tr("全部记录");
+    auto* records_card = section_card(tr("%1 · %2 条").arg(filter_label).arg(records.size()), this);
     auto* records_layout = qobject_cast<QVBoxLayout*>(records_card->layout());
+    auto* filter = new QComboBox(records_card);
+    filter->addItem(tr("全部记录"));
+    filter->addItem(tr("单次传送"));
+    filter->addItem(tr("分组分享"));
+    filter->setCurrentIndex(filter_index_);
+    connect(filter, qOverload<int>(&QComboBox::currentIndexChanged),
+            this, &ShareRecordsPage::on_filter_changed);
+    records_layout->addWidget(filter, 0, Qt::AlignLeft);
     QStringList rows;
     for (const ShareRecord& record : records) {
         rows << record.content + QStringLiteral("\t") + record.target + QStringLiteral("\t")
@@ -474,7 +493,9 @@ void ShareRecordsPage::build_content()
              + QStringLiteral("\t") + share_status_label(record.status);
     }
     if (rows.isEmpty()) {
-        rows << tr("暂无分享记录\t—\t—\t—\t—");
+        rows << (filter_index_ == 2
+                     ? tr("暂无分组分享记录\t—\t—\t—\t—")
+                     : tr("暂无分享记录\t—\t—\t—\t—"));
     }
     records_layout->addWidget(data_table(
         QStringList() << tr("内容") << tr("对象") << tr("方式") << tr("时间") << tr("状态"),
@@ -488,6 +509,12 @@ void ShareRecordsPage::build_content()
     content->addWidget(notice(
         tr("一次性码传送的记录只保留「发生过」与文件信息，不保留码本身；记录保存在本机。"),
         this));
+}
+
+void ShareRecordsPage::on_filter_changed(int index)
+{
+    filter_index_ = qBound(0, index, 2);
+    refresh();
 }
 
 void ShareRecordsPage::on_clear_records()

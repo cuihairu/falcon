@@ -93,9 +93,11 @@ public:
 
 private slots:
     void on_clear_records();
+    void on_filter_changed(int index);
 
 private:
     void build_content();
+    int filter_index_ = 0;
 };
 
 } // namespace falcon::desktop::proto
