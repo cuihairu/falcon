@@ -11,6 +11,7 @@
 
 #include <QShowEvent>
 #include <QTimer>
+#include <QHBoxLayout>
 #include <QVBoxLayout>
 #include <QScrollArea>
 #include <QButtonGroup>
@@ -22,6 +23,26 @@ namespace {
 constexpr int kSideBarWidth = 196;
 constexpr int kSectionSpacing = 6;
 constexpr int kItemSpacing = 0;
+
+QWidget* create_tagged_section_label(const QString& title, const QString& tag,
+                                     QWidget* parent)
+{
+    auto* header = new QWidget(parent);
+    auto* layout = new QHBoxLayout(header);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(6);
+
+    auto* title_label = new QLabel(title, header);
+    title_label->setObjectName("sectionLabel");
+    layout->addWidget(title_label);
+
+    auto* tag_label = new QLabel(tag, header);
+    tag_label->setObjectName("sectionTag");
+    tag_label->setAlignment(Qt::AlignCenter);
+    layout->addWidget(tag_label);
+    layout->addStretch(1);
+    return header;
+}
 } // namespace
 
 SideBar::SideBar(QWidget* parent)
@@ -98,15 +119,13 @@ void SideBar::setup_ui()
     create_space_section();
 
     main_layout_->addSpacing(8);
-    auto* device_label = new QLabel(tr("跨设备与节点"), this);
-    device_label->setObjectName("sectionLabel");
-    main_layout_->addWidget(device_label);
+    main_layout_->addWidget(
+        create_tagged_section_label(tr("跨设备与节点"), tr("物"), this));
     create_device_section();
 
     main_layout_->addSpacing(8);
-    auto* social_label = new QLabel(tr("账号与分享"), this);
-    social_label->setObjectName("sectionLabel");
-    main_layout_->addWidget(social_label);
+    main_layout_->addWidget(
+        create_tagged_section_label(tr("账号与分享"), tr("人"), this));
     create_social_section();
 
     main_layout_->addSpacing(8);

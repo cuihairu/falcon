@@ -594,6 +594,18 @@ QLabel#sectionLabel {
     padding-left: 10px;
 }
 
+QLabel#sectionTag {
+    background-color: {{accent_soft}};
+    border-radius: 6px;
+    color: {{accent}};
+    font-size: 9px;
+    font-weight: 600;
+    min-width: 16px;
+    max-width: 16px;
+    min-height: 14px;
+    max-height: 14px;
+}
+
 #sideBarFooter {
     background: transparent;
     border-top: 1px solid {{card}};
@@ -802,8 +814,8 @@ QLabel#cardStatusBadge[taskStatus="failed"] {
 }
 
 QLabel#cardStatusBadge[taskStatus="warn"] {
-    background-color: {{warn_soft}};
-    color: {{warn}};
+    background-color: {{track}};
+    color: {{text_secondary}};
 }
 
 QLabel#cardStatusBadge[taskStatus="running"] {

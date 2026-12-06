@@ -466,10 +466,11 @@ QWidget* DownloadPage::create_task_card(const TaskRecord& record)
 
     // 信息行
     auto* info_layout = new QHBoxLayout();
-    info_layout->setSpacing(6);
+    info_layout->setSpacing(8);
 
     auto* size_label = new QLabel(record.size_text, card);
     size_label->setObjectName("cardInfoLabel");
+    size_label->setMinimumWidth(72);
     info_layout->addWidget(size_label);
 
     const QString seed_summary = seed_column_text(snap);
@@ -479,10 +480,11 @@ QWidget* DownloadPage::create_task_card(const TaskRecord& record)
         ? (active ? format_speed(snap.speed) : speed_display_text(snap))
         : seed_summary, card);
     speed_label->setObjectName("cardInfoLabel");
-    speed_label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    speed_label->setMinimumWidth(64);
+    speed_label->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     speed_label->setToolTip(!seed_summary.isEmpty() ? seed_column_tooltip(snap)
         : (active ? speed_display_text(snap) : speed_display_tooltip(snap)));
-    info_layout->addWidget(speed_label, 1);
+    info_layout->addWidget(speed_label);
 
     auto* status_label = new QLabel(record.status_text, card);
     status_label->setObjectName("cardStatusBadge");
@@ -492,7 +494,8 @@ QWidget* DownloadPage::create_task_card(const TaskRecord& record)
     // pins it to the card's right edge.
     status_label->setProperty("taskStatus", semantic::status_key(snap.status));
     status_label->setAlignment(Qt::AlignCenter);
-    info_layout->addWidget(status_label);
+    info_layout->addStretch(1);
+    info_layout->addWidget(status_label, 0, Qt::AlignRight);
 
     card_layout->addLayout(info_layout);
 
