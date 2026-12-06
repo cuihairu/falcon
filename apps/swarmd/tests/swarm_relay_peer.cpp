@@ -65,12 +65,13 @@ int main(int argc, char** argv) {
     ::signal(SIGTERM, on_signal);
     ::signal(SIGINT, on_signal);
 
-    // 身份 + rdv 注册（注册 nonce 恒 16 lowercase hex——注册面形状门）
+    // 身份 + rdv 注册（注册 nonce 恒 16 lowercase hex——注册面形状门；
+    // --host 即注册目标机——跨机验收时 relay 宿主的可达地址）
     SwarmTestNode node;
     const auto reg = test::register_node_two_steps(
         port, node, SwarmCrypto::bytes_to_hex(
                         SwarmCrypto::random_bytes(8).data(), 8),
-        token);
+        token, {}, nullptr, host);
     if (!reg.ok) {
         std::cerr << "relay peer: register failed: " << reg.error_message
                   << "\n";

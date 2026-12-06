@@ -155,7 +155,8 @@ struct HttpReply {
 
 // 发一次请求并收完整应答；连接级失败返回 nullopt。
 inline std::optional<HttpReply> http_request(
-    std::uint16_t port, const std::string& raw_request, int timeout_ms = 5000) {
+    std::uint16_t port, const std::string& raw_request, int timeout_ms = 5000,
+    const std::string& host = "127.0.0.1") {
     swarm_test_ensure_winsock();
 
     int fd = ::socket(AF_INET, SOCK_STREAM, 0);
@@ -163,7 +164,11 @@ inline std::optional<HttpReply> http_request(
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(port);
-    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    // 跨机验收面（DDC-006）：host 可显式指定（默认回环不变——既有
+    // 用例全部单机）；解析失败回落回环，行为与旧签名一致
+    if (::inet_pton(AF_INET, host.c_str(), &addr.sin_addr) != 1) {
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    }
     if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
         swarm_test_socket_close(fd);
         return std::nullopt;
@@ -205,9 +210,10 @@ inline std::optional<HttpReply> http_request(
 inline std::optional<HttpReply> http_post_json(
     std::uint16_t port, const nlohmann::json& body,
     const std::string& bearer_token = {},
-    const std::vector<std::string>& extra_headers = {}) {
+    const std::vector<std::string>& extra_headers = {},
+    const std::string& host = "127.0.0.1") {
     std::string req = "POST /jsonrpc HTTP/1.1\r\n"
-                      "Host: 127.0.0.1\r\n"
+                      "Host: " + host + "\r\n"
                       "Content-Type: application/json\r\n";
     if (!bearer_token.empty()) {
         req += "Authorization: Bearer " + bearer_token + "\r\n";
@@ -216,7 +222,7 @@ inline std::optional<HttpReply> http_post_json(
     req += "Content-Length: " + std::to_string(body.dump().size()) + "\r\n";
     req += "Connection: close\r\n\r\n";
     req += body.dump();
-    return http_request(port, req);
+    return http_request(port, req, 5000, host);
 }
 
 // 解析 JSON-RPC 信封：error → {code,message}；result → ok。
@@ -260,10 +266,11 @@ inline HttpRpcOutcome http_rpc_call(std::uint16_t port,
                                     const std::string& method,
                                     const nlohmann::json& params, int id = 1,
                                     const std::string& bearer_token = {},
-                                    const std::vector<std::string>& extra_headers = {}) {
+                                    const std::vector<std::string>& extra_headers = {},
+                                    const std::string& host = "127.0.0.1") {
     const nlohmann::json body = {
         {"jsonrpc", "2.0"}, {"id", id}, {"method", method}, {"params", params}};
-    auto reply = http_post_json(port, body, bearer_token, extra_headers);
+    auto reply = http_post_json(port, body, bearer_token, extra_headers, host);
     HttpRpcOutcome out;
     if (!reply) {
         out.error_code = -1;
@@ -621,11 +628,12 @@ inline RegisterFlowResult register_node_two_steps(std::uint16_t port,
                                                   const std::string& nonce,
                                                   const std::string& bearer = {},
                                                   const std::string& group_token = {},
-                                                  const nlohmann::json* advertise = nullptr) {
+                                                  const nlohmann::json* advertise = nullptr,
+                                                  const std::string& host = "127.0.0.1") {
     RegisterFlowResult out;
     const nlohmann::json step1 = node.step1_params(nonce, "falcon-test",
                                                    advertise, group_token);
-    const auto r1 = http_rpc_call(port, kMethodRegister, step1, 1, bearer);
+    const auto r1 = http_rpc_call(port, kMethodRegister, step1, 1, bearer, {}, host);
     if (!r1.ok) {
         out.error_code = r1.error_code;
         out.error_message = r1.error_message;
@@ -643,7 +651,7 @@ inline RegisterFlowResult register_node_two_steps(std::uint16_t port,
     const std::string sig = node.sign_register(nonce, canonical_json(step1));
     const auto r2 = http_rpc_call(
         port, kMethodRegister, SwarmTestNode::step2_params(step1, sig), 2,
-        bearer);
+        bearer, {}, host);
     if (r2.ok) {
         out.ok = true;
         out.session = r2.result.value(kFieldSession, std::string());
