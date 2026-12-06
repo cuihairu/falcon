@@ -856,34 +856,37 @@ int main(int argc, char** argv)
         std::printf("saved %s\n", qPrintable(path));
     };
 
-    // 经侧栏按钮真实点击切页(信号 + QButtonGroup 选中态同步),
-    // navTab 创建序:0 下载中 / 1 已完成 / 2 资源发现 / 3 云盘空间 / 4 回收站 / 5 偏好设置
+    // Navigate through the real sidebar buttons so page signals and checked state stay in sync.
     const auto nav_tabs = shell.root->findChildren<QPushButton*>("navTab");
-    const auto go = [&nav_tabs](int idx) {
-        if (idx < nav_tabs.size()) {
-            nav_tabs[idx]->click();
+    const auto go = [&nav_tabs](const QString& label) {
+        for (auto* button : nav_tabs) {
+            if (button->text() == label) {
+                button->click();
+                return;
+            }
         }
+        std::fprintf(stderr, "navigation tab not found: %s\n", qPrintable(label));
     };
 
     const auto shoot_all = [&](const QString& suffix) {
-        go(0); // 下载中·表格
+        go(QStringLiteral("下载中"));
         shell.download->set_display_style(TaskDisplayStyle::Table);
         snap("download_table_" + suffix);
         shell.download->set_display_style(TaskDisplayStyle::Grid);
         snap("download_grid_" + suffix);
         shell.download->set_display_style(TaskDisplayStyle::Table);
-        go(1); // 已完成(做种任务在此视图,做种列/卡片做种摘要在位)
+        go(QStringLiteral("已完成"));
         snap("download_completed_" + suffix);
         shell.download->toggle_display_style();
         snap("download_completed_grid_" + suffix);
         shell.download->toggle_display_style();
-        go(3); // 云盘空间
+        go(QStringLiteral("云盘空间"));
         snap("cloud_" + suffix);
-        go(2); // 资源发现
+        go(QStringLiteral("资源发现"));
         snap("discovery_" + suffix);
-        go(4); // 回收站
+        go(QStringLiteral("回收站"));
         snap("trash_" + suffix);
-        go(5); // 偏好设置
+        go(QStringLiteral("偏好设置"));
         snap("settings_" + suffix);
         // 设置组特写(做种/回收站/关于与更新组在滚动区折叠线以下,整窗截图看不到)
         for (auto* box : shell.root->findChildren<QGroupBox*>()) {
@@ -939,7 +942,7 @@ int main(int argc, char** argv)
         // Match the prototype viewport and its first-screen downloading table.
         shell.root->resize(1120, 720);
         theme.set_theme(ThemeType::Dark);
-        go(0);
+        go(QStringLiteral("下载中"));
         snap(QStringLiteral("warm-console-dark"));
         // 变体 B:会话内 token 替换,生产主题文件零触碰
         apply_cold_dark_theme(theme.stylesheet(ThemeType::Dark));
