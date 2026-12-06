@@ -370,23 +370,16 @@ jobs:
           squashfs-root/usr/bin/falcon-cli --version
           squashfs-root/usr/bin/falcon-daemon --help
           # drives plugins must ride inside the payload (APPIMG-PLUGINS-001):
-          # dlopen face, invisible to the linuxdeploy closure scan
-          python3 - <<'PY'
-          import ctypes
-          from pathlib import Path
-
-          plugin_dir = Path('squashfs-root/usr/bin/falcon/plugins').resolve()
-          for name in ('config_storage', 'cloud_storage', 'resource_search'):
-              path = plugin_dir / f'libfalcon_drive_{name}.so'
-              plugin = ctypes.CDLL(str(path))
-              entry = plugin.falcon_plugin_entry
-              entry.argtypes = [ctypes.c_uint32]
-              entry.restype = ctypes.c_void_p
-              if not entry(1 << 16):
-                  raise SystemExit(f'{path.name} rejected drive ABI 1.0')
-              print(f'Loaded {path.name} and validated its entry point')
-          PY
-          echo "AppImage payload smoke OK (cli + daemon + 3 drives plugins)"
+          # dlopen face, invisible to the linuxdeploy closure scan. The
+          # acceptance harness mirrors the production PluginLoader discovery
+          # contract and exercises all four criteria offline (plugin discovery,
+          # resource search, config restart readback, one cloud-drive flow)
+          # through the stable C ABI with a stubbed host, so the green nightly
+          # artifact proves the runtime behaviour, not just that the .so files
+          # are present.
+          python3 scripts/accept_appimage_plugins.py \
+            --plugins squashfs-root/usr/bin/falcon/plugins --json
+          echo "AppImage payload acceptance OK (discovery + search + config + cloud flow)"
 
       - name: Smoke (Linux GUI)
         # AppImage 真启动：xvfb 虚显示下跑 3 秒桌面主程序，进程活着且无
