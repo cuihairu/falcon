@@ -76,11 +76,17 @@ jobs:
           echo "Safari-only manifest prepared with optional unsupported permissions removed." | tee -a probe-report.txt
           echo
           echo "## Conversion attempt" | tee -a probe-report.txt
+          # The converter derives the app's own id by casing the bundle-id's last
+          # component to match --app-name, but appends ".Extension" to the raw
+          # bundle-id for the embedded appex. A case mismatch (app `io.github.cuihairu.Falcon`
+          # vs appex `io.github.cuihairu.falcon.Extension`) makes embeddedBinaryValidationUtility
+          # reject the build (exit 65: "bundle identifier is not prefixed with the parent").
+          # Keep the last component cased to match --app-name so ext is a strict prefix.
           xcrun safari-web-extension-converter \
             "$SAFARI_EXT" \
             --project-location "$PROJ" \
             --app-name "Falcon" \
-            --bundle-identifier "io.github.cuihairu.falcon" \
+            --bundle-identifier "io.github.cuihairu.Falcon" \
             --macos-only \
             --no-open 2>&1 | tee -a probe-report.txt
           RC=${PIPESTATUS[0]}
