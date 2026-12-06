@@ -64,11 +64,13 @@
 
 namespace {
 
+using falcon::net::DeviceCapability;
 using falcon::net::DeviceChannelConfig;
 using falcon::net::DeviceChannelSession;
 using falcon::net::DeviceGroupState;
 using falcon::net::DeviceGroupStore;
 using falcon::net::DeviceIdentity;
+using falcon::net::DevicePermissionStore;
 using falcon::net::GroupChange;
 using falcon::net::GroupChangeApplier;
 using falcon::net::GroupChangeBroadcaster;
@@ -77,6 +79,9 @@ using falcon::net::InviteJoinAck;
 using falcon::net::InviteJoinError;
 using falcon::net::InviteJoinRequest;
 using falcon::net::InviteJoinResult;
+using falcon::net::PermissionChange;
+using falcon::net::PermissionChangeApplier;
+using falcon::net::PermissionChangeBroadcaster;
 using falcon::net::SignedGroupInvite;
 using falcon::net::SyncChannelMux;
 using falcon::swarm::RelaySignalingChannel;
@@ -313,7 +318,7 @@ int run_joiner(const std::string& key_path, const std::string& relay_host,
                int relay_port, const std::string& token,
                const std::string& peer_swarm, const std::string& script,
                const std::string& invite_path, const std::string& joiner_name,
-               int watch_ms)
+               int watch_ms, const std::vector<std::string>& watch_devices)
 {
     std::string key_error;
     SwarmKeyMaterial key = load_or_create_swarm_key(key_path, &key_error);
@@ -359,6 +364,9 @@ int run_joiner(const std::string& key_path, const std::string& relay_host,
     DeviceGroupStore groups;
     GroupChangeBroadcaster broadcaster(groups);
     GroupChangeApplier applier(groups);
+    DevicePermissionStore perms;
+    PermissionChangeBroadcaster perm_broadcaster(perms);
+    PermissionChangeApplier perm_applier(perms);
 
     AckBox acks;
     DeviceChannelConfig config;
@@ -383,6 +391,7 @@ int run_joiner(const std::string& key_path, const std::string& relay_host,
 
     SyncChannelMux mux;  // 声明于通道之后：析构序 mux → channel → signaling
     mux.bind_group(broadcaster, applier);
+    mux.bind_permissions(perm_broadcaster, perm_applier);
     mux.bind_invite_acks([&](const InviteJoinAck& ack, const std::string&) {
         record_ack(acks, ack);
         std::cout << "ACK error=" << error_name(ack.error)
@@ -462,17 +471,39 @@ int run_joiner(const std::string& key_path, const std::string& relay_host,
 
     if (script == "join-watch" || script == "watch") {
         // 在线观测窗：轮询快照版本跃迁（push 到达与去重后的稳定面——
-        // 版本单调且每版本恰记一行；重复投递不产生新行/回退）
+        // 版本单调且每版本恰记一行；重复投递不产生新行/回退）。
+        // 授权面同窗轮询：PERM-CHANGE-SEEN 记版本跃迁 + watch_devices
+        // 的 check 门态（允许→拒绝翻转 = 撤销在能力门的执行面）
         const std::string group_id = file.invite.invite.group_id;
         const auto deadline = std::chrono::steady_clock::now() +
                               std::chrono::milliseconds(watch_ms);
         std::int64_t last = -1;
+        std::int64_t last_perm = -1;
         DeviceGroupState state;
+        const auto gate_line = [&perms,
+                                &watch_devices](const char* tag,
+                                                std::int64_t version,
+                                                std::size_t grants) {
+            std::cout << tag << " version=" << version
+                      << " grants=" << grants;
+            for (const std::string& d : watch_devices) {
+                std::cout << " check_" << d << "="
+                          << (perms.check(d, DeviceCapability::kSync)
+                                  ? "allow"
+                                  : "deny");
+            }
+            std::cout << std::endl;
+        };
         while (std::chrono::steady_clock::now() < deadline) {
             if (groups.snapshot(group_id, state) && state.version != last) {
                 last = state.version;
                 std::cout << "CHANGE-SEEN version=" << state.version
                           << " members=" << state.members.size() << std::endl;
+            }
+            const DevicePermissionStore::Snapshot ps = perms.snapshot();
+            if (ps.version != last_perm) {
+                last_perm = ps.version;
+                gate_line("PERM-CHANGE-SEEN", ps.version, ps.grants.size());
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
@@ -482,6 +513,8 @@ int run_joiner(const std::string& key_path, const std::string& relay_host,
         } else {
             std::cout << "FINAL-SNAPSHOT version=0 members=0" << std::endl;
         }
+        const DevicePermissionStore::Snapshot pf = perms.snapshot();
+        gate_line("FINAL-PERM", pf.version, pf.grants.size());
     }
 
     if (script == "reuse") {
@@ -529,6 +562,8 @@ struct ActEntry {
     std::string peer_swarm;
     std::string peer_device;
     std::string remove_target;  // 空 = 无动作
+    std::string perm_peer;      // 授权动作目标设备（空 = 无授权动作）
+    bool perm_grant = false;    // true=grant / false=revoke
 };
 
 int run_host(const std::string& key_path, const std::string& relay_host,
@@ -572,6 +607,9 @@ int run_host(const std::string& key_path, const std::string& relay_host,
     GroupInviteLedger ledger(groups);
     GroupChangeBroadcaster broadcaster(groups);
     GroupChangeApplier applier(groups);
+    DevicePermissionStore perms;
+    PermissionChangeBroadcaster perm_broadcaster(perms);
+    PermissionChangeApplier perm_applier(perms);
 
     const DeviceGroupState created = groups.create_group(group_name, host_device, "host");
     const DeviceGroupState other =
@@ -622,6 +660,7 @@ int run_host(const std::string& key_path, const std::string& relay_host,
         if (opened) {
             std::cout << "OPEN-OK act=" << (i + 1) << std::endl;
             mux.bind_group(broadcaster, applier);
+            mux.bind_permissions(perm_broadcaster, perm_applier);
             mux.bind_invites([&](const InviteJoinRequest& request,
                                  const std::string& from) {
                 InviteJoinAck ack;
@@ -651,6 +690,7 @@ int run_host(const std::string& key_path, const std::string& relay_host,
                 ++face_fail;
             } else {
                 broadcaster.peer_online(peer_device);
+                perm_broadcaster.peer_online(peer_device);
                 if (!acts[i].remove_target.empty()) {
                     // 宿主动作（挂链稳定后）：成员移除 + 变更广播两遍
                     //（第二遍 = 重复投递，供在线对端版本门去重面）
@@ -670,6 +710,39 @@ int run_host(const std::string& key_path, const std::string& relay_host,
                         ++face_fail;
                     }
                 }
+                if (!acts[i].perm_peer.empty()) {
+                    // 宿主授权动作（挂链稳定后）：授权表本地变更 + 广播
+                    // 两遍（第二遍 = 重复投递去重面）；gate 即撤销后该
+                    // 设备操作被拒的执行点（能力门 check）
+                    hold_window(pre_action_ms);
+                    try {
+                        const PermissionChange pc =
+                            acts[i].perm_grant
+                                ? perms.grant(acts[i].perm_peer,
+                                              DeviceCapability::kSync,
+                                              host_device)
+                                : perms.revoke(acts[i].perm_peer,
+                                               DeviceCapability::kSync,
+                                               host_device);
+                        perm_broadcaster.broadcast(pc);
+                        perm_broadcaster.broadcast(pc);
+                        std::cout << "PERM-ACTION act=" << (i + 1)
+                                  << " op="
+                                  << (acts[i].perm_grant ? "grant" : "revoke")
+                                  << " peer=" << acts[i].perm_peer
+                                  << " version=" << pc.version
+                                  << " broadcast=x2 gate="
+                                  << (perms.check(acts[i].perm_peer,
+                                                  DeviceCapability::kSync)
+                                          ? "allow"
+                                          : "deny")
+                                  << std::endl;
+                    } catch (const std::exception& e) {
+                        std::cout << "PERM-ACTION-FAIL act=" << (i + 1)
+                                  << " err=" << e.what() << std::endl;
+                        ++face_fail;
+                    }
+                }
                 hold_window(act_hold_ms);
             }
         } else {
@@ -686,6 +759,18 @@ int run_host(const std::string& key_path, const std::string& relay_host,
         std::cout << "FINAL members=" << final_state.members.size()
                   << " version=" << final_state.version << std::endl;
     }
+    const DevicePermissionStore::Snapshot hp = perms.snapshot();
+    std::cout << "FINAL-PERM version=" << hp.version
+              << " grants=" << hp.grants.size();
+    for (const auto& act : acts) {
+        if (!act.perm_peer.empty()) {
+            std::cout << " check_" << act.perm_peer << "="
+                      << (perms.check(act.perm_peer, DeviceCapability::kSync)
+                              ? "allow"
+                              : "deny");
+        }
+    }
+    std::cout << std::endl;
     std::cout << "HOST-DONE" << std::endl;
     return face_fail == 0 ? 0 : 4;
 }
@@ -697,7 +782,8 @@ int main(int argc, char** argv)
     std::string role, key_path, relay_host, token, group_name = "ddc007b-team",
                                      other_name = "ddc007b-other", acts_spec,
                                      invite1_path, invite2_path, peer_swarm,
-                                     script, invite_path, joiner_name = "joiner";
+                                     script, invite_path, joiner_name = "joiner",
+                                     watch_device_spec;
     int relay_port = 17800, act_hold_ms = 25000, start_delay_ms = 8000,
         pre_action_ms = 3000, watch_ms = 8000;
     bool show_id = false;
@@ -725,18 +811,21 @@ int main(int argc, char** argv)
         else if (arg == "--peer-swarm") peer_swarm = next();
         else if (arg == "--script") script = next();
         else if (arg == "--invite-file") invite_path = next();
+        else if (arg == "--watch-device") watch_device_spec = next();
         else if (arg == "--name") joiner_name = next();
         else if (arg == "--help" || arg == "-h") {
             std::cout
                 << "usage: falcon-invite-driver --role host|joiner [options]\n"
                 << "  host:   --key --relay-host --relay-port --token --group\n"
-                << "          --other-group --acts swarm:device[:remove=DEV][,...]\n"
+                << "          --other-group\n"
+                << "          --acts swarm:device[:remove=DEV|grant=DEV|revoke=DEV][,...]\n"
                 << "          --invite-out p1 --invite-out2 p2 [--act-hold-ms]\n"
                 << "          [--start-delay-ms]\n"
                 << "  joiner: --key --relay-host --relay-port --token\n"
                 << "          --peer-swarm <host-swarm-id>\n"
                 << "          --script join|reuse|honest|join-watch|watch\n"
-                << "          --invite-file <path> [--name <display>] [--watch-ms]\n";
+                << "          --invite-file <path> [--name <display>] [--watch-ms]\n"
+                << "          [--watch-device DEV[,DEV...]]\n";
             return 0;
         }
     }
@@ -793,12 +882,20 @@ int main(int argc, char** argv)
             } else {
                 entry.peer_device = rest.substr(0, c2);
                 const std::string action = rest.substr(c2 + 1);
-                const auto eq = action.find("remove=");
-                if (eq != 0) {
+                // 动作段：remove=DEV（成员移除）/ grant=DEV（授权）/
+                // revoke=DEV（撤权）
+                if (action.rfind("remove=", 0) == 0) {
+                    entry.remove_target = action.substr(7);
+                } else if (action.rfind("grant=", 0) == 0) {
+                    entry.perm_peer = action.substr(6);
+                    entry.perm_grant = true;
+                } else if (action.rfind("revoke=", 0) == 0) {
+                    entry.perm_peer = action.substr(7);
+                    entry.perm_grant = false;
+                } else {
                     std::cout << "bad act action: " << action << std::endl;
                     return 2;
                 }
-                entry.remove_target = action.substr(7);
             }
             acts.push_back(entry);
         }
@@ -818,8 +915,17 @@ int main(int argc, char** argv)
                       << std::endl;
             return 2;
         }
+        std::vector<std::string> watch_devices;
+        if (!watch_device_spec.empty()) {
+            std::stringstream wss(watch_device_spec);
+            std::string dev;
+            while (std::getline(wss, dev, ',')) {
+                if (!dev.empty()) watch_devices.push_back(dev);
+            }
+        }
         return run_joiner(key_path, relay_host, relay_port, token, peer_swarm,
-                          script, invite_path, joiner_name, watch_ms);
+                          script, invite_path, joiner_name, watch_ms,
+                          watch_devices);
     }
     std::cout << "unknown role: " << role << std::endl;
     return 2;
