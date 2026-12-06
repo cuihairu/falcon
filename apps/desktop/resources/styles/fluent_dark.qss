@@ -586,6 +586,14 @@ QPushButton#navTab:checked {
     font-weight: 600;
 }
 
+QLabel#navBadge {
+    background-color: {{accent_soft}};
+    border-radius: 9px;
+    color: {{accent}};
+    font-size: 10px;
+    font-weight: 600;
+}
+
 QLabel#sectionLabel {
     background: transparent;
     color: {{text_secondary}};

@@ -39,6 +39,7 @@ public:
 
     /** 底部统计卡显示当前活跃任务数(DownloadService stats 推送) */
     void set_queue_count(int count);
+    void set_download_count(int count);
 
     /**
      * 下载页签高亮跟随（B20 双向联动：页签 → 侧栏方向）
@@ -81,10 +82,12 @@ protected:
      * 默认零开销
      */
     void showEvent(QShowEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     void setup_ui();
     void dump_nav_geometry();
+    void update_download_badge_geometry();
     bool nav_dumped_ = false;
     void create_download_section();
     void create_space_section();
@@ -102,6 +105,7 @@ private:
     QLabel* transfer_label_ = nullptr;
     QLabel* my_download_label_;
     QPushButton* downloading_tab_;
+    QLabel* download_count_badge_ = nullptr;
     QPushButton* completed_tab_;
 
     // 发现与空间区域

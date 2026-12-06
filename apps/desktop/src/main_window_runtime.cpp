@@ -29,6 +29,7 @@
 #include "services/download_backend.hpp"
 #include "services/extraction_service.hpp"
 #include "services/task_order.hpp"
+#include "services/task_visibility.hpp"
 #include "services/update_checker.hpp"
 #include "utils/icon_utils.hpp"
 
@@ -56,6 +57,7 @@
 #include <QTimer>
 #include <QFutureWatcher>
 #include <QtConcurrent/QtConcurrentRun>
+#include <algorithm>
 #include <optional>
 
 namespace falcon::desktop {
@@ -977,6 +979,14 @@ void MainWindow::on_tasks_refreshed(const std::vector<falcon::daemon::rpc::TaskS
 {
     // 浏览器扩展 IPC /v1/tasks 的数据源
     latest_task_snapshots_ = tasks;
+
+    if (side_bar_) {
+        const int download_count = static_cast<int>(std::count_if(
+            tasks.begin(), tasks.end(), [](const auto& snapshot) {
+                return task_visibility::visible_in_downloading(snapshot.status);
+            }));
+        side_bar_->set_download_count(download_count);
+    }
 
     // 托盘四态跟随任务状态（todo UI-TRAY-001）
     update_tray_activity(tasks);

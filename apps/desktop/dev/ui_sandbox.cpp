@@ -876,6 +876,7 @@ int main(int argc, char** argv)
     }
     if (auto* side = shell.root->findChild<SideBar*>()) {
         side->set_queue_count(2);
+        side->set_download_count(4);
     }
 
     const auto snap = [&](const QString& name) {

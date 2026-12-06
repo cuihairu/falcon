@@ -171,6 +171,34 @@ void SideBar::set_queue_count(int count)
     }
 }
 
+void SideBar::set_download_count(int count)
+{
+    if (!download_count_badge_) {
+        return;
+    }
+    download_count_badge_->setText(QString::number(std::max(0, count)));
+    download_count_badge_->setVisible(count > 0);
+    update_download_badge_geometry();
+}
+
+void SideBar::update_download_badge_geometry()
+{
+    if (!downloading_tab_ || !download_count_badge_) {
+        return;
+    }
+    download_count_badge_->move(
+        downloading_tab_->width() - download_count_badge_->width() - 8,
+        (downloading_tab_->height() - download_count_badge_->height()) / 2);
+}
+
+bool SideBar::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == downloading_tab_ && event->type() == QEvent::Resize) {
+        update_download_badge_geometry();
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
 void SideBar::set_active_download_tab(bool completed)
 {
     if (!downloading_tab_ || !completed_tab_) {
@@ -250,6 +278,12 @@ void SideBar::create_download_section()
     main_layout_->addLayout(tabs_layout);
 
     downloading_tab_ = create_nav_button(tr("下载中"), icons::Id::Download);
+    download_count_badge_ = new QLabel(QStringLiteral("0"), downloading_tab_);
+    download_count_badge_->setObjectName("navBadge");
+    download_count_badge_->setAlignment(Qt::AlignCenter);
+    download_count_badge_->setFixedSize(20, 18);
+    download_count_badge_->setAttribute(Qt::WA_TransparentForMouseEvents);
+    downloading_tab_->installEventFilter(this);
     downloading_tab_->setChecked(true);
     tabs_layout->addWidget(downloading_tab_);
     connect(downloading_tab_, &QPushButton::clicked, this, &SideBar::downloadingTabClicked);
