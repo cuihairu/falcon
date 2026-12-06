@@ -138,6 +138,30 @@ QToolButton#cardActionButton:disabled {
     background: transparent;
 }
 
+QPushButton#trashRestoreButton {
+    background: {{surface}};
+    border: 1px solid {{card}};
+    border-radius: {{radius_small}}px;
+    padding: 4px 10px;
+}
+
+QPushButton#trashRestoreButton:hover {
+    background: {{card_hover}};
+    border-color: {{accent}};
+}
+
+QPushButton#trashPurgeButton {
+    background: transparent;
+    border: none;
+    border-radius: {{radius_small}}px;
+    color: {{danger}};
+    padding: 4px 8px;
+}
+
+QPushButton#trashPurgeButton:hover {
+    background: {{danger_soft}};
+}
+
 /* 窗口控制钮:圆角胶囊按钮(与全局 8px 圆角语言统一,不再贴边直角) */
 QPushButton#windowButton,
 QPushButton#closeButton {

@@ -1,6 +1,6 @@
 /**
  * @file trash_page.cpp
- * @brief 回收站页面实现
+ * @brief Trash page implementation
  * @author Falcon Team
  * @date 2026-09-28
  */
@@ -33,36 +33,16 @@ void TrashPage::setup_ui()
 
     main_layout->addWidget(create_page_hero());
 
-    // 工具行：左侧计数，右侧清空钮
-    auto* toolbar = new QWidget(this);
-    auto* toolbar_layout = new QHBoxLayout(toolbar);
-    toolbar_layout->setContentsMargins(2, 0, 2, 0);
-    toolbar_layout->setSpacing(8);
-
-    count_label_ = new QLabel(toolbar);
-    toolbar_layout->addWidget(count_label_);
-    toolbar_layout->addStretch();
-
-    clear_button_ = new QPushButton(tr("清空回收站"), toolbar);
-    clear_button_->setObjectName("toolButton");
-    clear_button_->setCursor(Qt::PointingHandCursor);
-    clear_button_->setEnabled(false);
-    toolbar_layout->addWidget(clear_button_);
-    connect(clear_button_, &QPushButton::clicked, this, &TrashPage::clear_requested);
-    main_layout->addWidget(toolbar);
-
-    // 条目表格
+    // Trash entries table.
     table_ = new QTableWidget(this);
     table_->setObjectName("taskTable");
-    table_->setColumnCount(7);
+    table_->setColumnCount(5);
     table_->setHorizontalHeaderLabels({
         tr("文件名"),
         tr("大小"),
-        tr("状态"),
-        tr("原始位置"),
         tr("删除时间"),
-        tr("操作"),
-        tr("剩余")   // 追加列：由 deleted_at + 保留天数算出，原型 ui-next 要求
+        tr("剩余"),
+        tr("操作")
     });
     table_->setSelectionBehavior(QAbstractItemView::SelectRows);
     table_->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -72,15 +52,13 @@ void TrashPage::setup_ui()
     table_->horizontalHeader()->setStretchLastSection(false);
     table_->verticalHeader()->setVisible(false);
     table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    table_->setColumnWidth(1, 100);
-    table_->setColumnWidth(2, 100);
-    table_->setColumnWidth(3, 260);
+    table_->setColumnWidth(1, 90);
+    table_->setColumnWidth(2, 145);
+    table_->setColumnWidth(3, 90);
     table_->setColumnWidth(4, 150);
-    table_->setColumnWidth(5, 150);
-    table_->setColumnWidth(6, 90);
     main_layout->addWidget(table_, 1);
 
-    // 空态
+    // Empty state.
     empty_state_ = new QWidget(this);
     empty_state_->setObjectName("summaryCard");
     elevation::apply(empty_state_, elevation::Level::Popover);
@@ -88,8 +66,7 @@ void TrashPage::setup_ui()
     empty_layout->setContentsMargins(20, 28, 20, 28);
     empty_layout->setSpacing(8);
     empty_layout->setAlignment(Qt::AlignCenter);
-    // 空态升级(UI-ELEVATION-001)：accent-soft 圆角图标盘（回收站无引导
-    // 动作，不加按钮）
+    // Use an accent-soft icon tile without an action button.
     empty_icon_ = new QLabel(empty_state_);
     empty_icon_->setObjectName("emptyStateGlyph");
     empty_icon_->setFixedSize(54, 54);
@@ -116,18 +93,33 @@ QWidget* TrashPage::create_page_hero()
     hero->setObjectName("downloadHero");
     elevation::apply(hero, elevation::Level::Raised);
 
-    auto* layout = new QVBoxLayout(hero);
+    auto* layout = new QHBoxLayout(hero);
     layout->setContentsMargins(20, 18, 20, 18);
-    layout->setSpacing(4);
+    layout->setSpacing(12);
+
+    auto* text_layout = new QVBoxLayout();
+    text_layout->setSpacing(4);
 
     auto* title = new QLabel(tr("回收站"), hero);
     title->setObjectName("heroTitle");
-    layout->addWidget(title);
+    text_layout->addWidget(title);
 
     auto* desc = new QLabel(tr("已删除的任务与文件暂时保存在这里，可以恢复或彻底删除。"), hero);
     desc->setObjectName("heroDescription");
     desc->setWordWrap(true);
-    layout->addWidget(desc);
+    text_layout->addWidget(desc);
+    layout->addLayout(text_layout, 1);
+
+    count_label_ = new QLabel(hero);
+    count_label_->setObjectName("cardInfoLabel");
+    layout->addWidget(count_label_);
+
+    clear_button_ = new QPushButton(tr("清空回收站"), hero);
+    clear_button_->setObjectName("toolButton");
+    clear_button_->setCursor(Qt::PointingHandCursor);
+    clear_button_->setEnabled(false);
+    connect(clear_button_, &QPushButton::clicked, this, &TrashPage::clear_requested);
+    layout->addWidget(clear_button_);
 
     return hero;
 }
@@ -144,39 +136,38 @@ void TrashPage::rebuild_table()
     for (const auto& entry : entries_) {
         const int row = table_->rowCount();
         table_->insertRow(row);
-        table_->setItem(row, 0, new QTableWidgetItem(
-            QString::fromStdString(entry.file_name)));
+        auto* filename_item = new QTableWidgetItem(
+            QString::fromStdString(entry.file_name));
+        filename_item->setToolTip(
+            tr("状态：%1\n原始位置：%2")
+                .arg(status_text(entry), QString::fromStdString(entry.output_path)));
+        table_->setItem(row, 0, filename_item);
         table_->setItem(row, 1, new QTableWidgetItem(
             entry.total_bytes > 0 ? format_bytes(entry.total_bytes) : QStringLiteral("-")));
-        table_->setItem(row, 2, new QTableWidgetItem(status_text(entry)));
-        table_->setItem(row, 3, new QTableWidgetItem(
-            QString::fromStdString(entry.output_path)));
-        table_->setItem(row, 4, new QTableWidgetItem(
+        table_->setItem(row, 2, new QTableWidgetItem(
             format_deleted_at(entry.deleted_at)));
+        table_->setItem(row, 3, new QTableWidgetItem(remaining_text(entry.deleted_at)));
 
         auto* op_widget = new QWidget(table_);
         auto* op_layout = new QHBoxLayout(op_widget);
         op_layout->setContentsMargins(5, 2, 5, 2);
         op_layout->setSpacing(5);
 
-        auto* restore_btn = new QPushButton(tr("恢复"), op_widget);
-        restore_btn->setObjectName("rowActionButton");
+        auto* restore_btn = new QPushButton(tr("还原"), op_widget);
+        restore_btn->setObjectName("trashRestoreButton");
         restore_btn->setCursor(Qt::PointingHandCursor);
         restore_btn->setProperty("entryId", qulonglong{entry.id});
         op_layout->addWidget(restore_btn);
 
-        auto* purge_btn = new QPushButton(tr("删除"), op_widget);
-        purge_btn->setObjectName("rowActionButton");
+        auto* purge_btn = new QPushButton(tr("彻底删除"), op_widget);
+        purge_btn->setObjectName("trashPurgeButton");
         purge_btn->setCursor(Qt::PointingHandCursor);
         purge_btn->setProperty("entryId", qulonglong{entry.id});
         op_layout->addWidget(purge_btn);
         op_layout->addStretch();
-        table_->setCellWidget(row, 5, op_widget);
+        table_->setCellWidget(row, 4, op_widget);
 
-        // 追加列：剩余天数，从真实 deleted_at + 保留天数算出
-        table_->setItem(row, 6, new QTableWidgetItem(remaining_text(entry.deleted_at)));
-
-        // 行号会随重建漂移，回调里按 id 从 entries_ 现查
+        // Row indices can change after rebuilding, so resolve entries by ID.
         connect(restore_btn, &QPushButton::clicked, this, [this, restore_btn] {
             emit restore_requested(restore_btn->property("entryId").toULongLong());
         });
@@ -195,8 +186,7 @@ void TrashPage::rebuild_table()
 
 void TrashPage::refresh_empty_icon()
 {
-    // QLabel 只存渲染快照；主题/家族切换后经 event(StyleChange) 或下一轮
-    // rebuild_table 重取当前 token 着色
+    // QLabel stores a rendered snapshot; refresh it after a theme change.
     if (empty_icon_ != nullptr) {
         empty_icon_->setPixmap(
             icons::themed(icons::Id::Trash, icons::ColorRole::Accent).pixmap(26, 26));
@@ -205,8 +195,7 @@ void TrashPage::refresh_empty_icon()
 
 bool TrashPage::event(QEvent* event)
 {
-    // App 级样式表应用(主题/家族切换)以 StyleChange 到达每个 widget；
-    // pixmap 快照不随 QSS 换色，在此重取
+    // Application stylesheet changes emit StyleChange; refresh the pixmap here.
     if (event->type() == QEvent::StyleChange) {
         refresh_empty_icon();
     }
@@ -239,10 +228,9 @@ QString TrashPage::format_deleted_at(std::int64_t epoch_seconds)
 
 QString TrashPage::remaining_text(std::int64_t epoch_seconds)
 {
-    // 保留天数与设置页一致（QSettings "trash_retention_days"，默认 7）。
-    // 0 = 不自动清理（设置页 specialValueText），显示"不清理"。
-    // 与 MainWindow::save_settings 的键一致：beginGroup("desktop") 下的
-    // trash_retention_days（漏了 group 会永远读到默认值 7）。
+    // Use the same retention setting as the settings page; the default is 7 days.
+    // A value of 0 disables automatic cleanup and is displayed as "Never".
+    // Keep the desktop settings group prefix consistent with MainWindow::save_settings.
     QSettings settings(QStringLiteral("FalconTeam"), QStringLiteral("Falcon"));
     const int days = settings.value(
                          QStringLiteral("desktop/trash_retention_days"), 7).toInt();
