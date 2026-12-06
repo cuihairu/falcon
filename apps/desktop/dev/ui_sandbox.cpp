@@ -116,15 +116,15 @@ std::vector<TaskSnapshot> demo_tasks()
 
     return {
         make(1, "https://cdn.example.com/media/ubuntu-24.04.3-desktop-amd64.iso",
-             falcon::TaskStatus::Downloading, 0.683, 6120000000ULL, 11250000),
+             falcon::TaskStatus::Downloading, 0.57, 6120000000ULL, 11250000),
         make(2, "https://mirror.example.org/pub/fedora-workstation-live.x86_64.iso",
-             falcon::TaskStatus::Downloading, 0.241, 2940000000ULL, 4120000),
+             falcon::TaskStatus::Downloading, 0.35, 2940000000ULL, 4120000),
         make(3, "https://files.example.net/archives/source-code.tar.gz",
-             falcon::TaskStatus::Paused, 0.512, 486000000ULL, 0),
+             falcon::TaskStatus::Paused, 0.68, 486000000ULL, 0),
         make(4, "https://dl.example.com/tools/asset-pack-final.zip",
              falcon::TaskStatus::Completed, 1.0, 1240000000ULL, 0),
         make(5, "https://cdn.example.com/videos/season-01.m3u8",
-             falcon::TaskStatus::Failed, 0.08, 780000000ULL, 0,
+             falcon::TaskStatus::Failed, 0.12, 780000000ULL, 0,
              "HTTP 404 Not Found"),
         // 做种中:ratio 1.20 / 已做种 2时15分
         make_seeding(6, "https://tracker.example.org/torrents/falcon-live-dvd.iso",
