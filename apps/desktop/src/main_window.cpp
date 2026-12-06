@@ -213,7 +213,7 @@ void MainWindow::setup_ui()
     // 启用自定义标题栏（无边框窗口）
     setWindowFlags(Qt::WindowType::FramelessWindowHint);
 
-    resize(1200, 800);
+    resize(1120, 720);
     setMinimumSize(960, 640);
 
     // 创建中心部件（设置不透明背景，否则窗口会透明）

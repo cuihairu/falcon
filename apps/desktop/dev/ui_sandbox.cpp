@@ -12,8 +12,8 @@
  *
  * 用法:
  *   falcon-ui-sandbox [输出目录]                 全矩阵截图(默认 ./ui_shots)
- *   falcon-ui-sandbox --prototype [输出目录]     主视图设计原型两版(暗色 1200):
- *     warm-console-dark.png  = 生产 warm console 暗色主题现状
+ *   falcon-ui-sandbox --prototype [output_dir]  Main view screenshots (dark, 1120x720):
+ *     warm-console-dark.png  = Current production warm-console dark theme
  *     cold-utility-dark.png  = 冷峻工具感变体(对标 Motrix:更深中性底/
  *                              高对比文字/克制 accent)——token 值仅在本次
  *                              沙盒会话内替换(QSS hex 替换 + QPalette 重建),
@@ -776,10 +776,9 @@ int main(int argc, char** argv)
     ThemeManager theme;
 
     Shell shell = build_shell();
-    // 尺寸矩阵:生产默认 1200×800(main_window resize)+ 最小窗口
-    // 960×640(挤压场景)——重叠类布局缺陷只在窄窗下暴露
+    // Size matrix: the 1120x720 prototype viewport and the 960x640 minimum.
     struct SizeCase { int w; int h; const char* tag; };
-    const SizeCase size_cases[] = {{1200, 800, "1200"}, {960, 640, "960"}};
+    const SizeCase size_cases[] = {{1120, 720, "1120"}, {960, 640, "960"}};
 
     // 添加下载对话框:主窗之外的最高频交互面,此前从未进截图验收
     const auto snap_add_dialog = [&](const QString& name) {
@@ -937,9 +936,8 @@ int main(int argc, char** argv)
         delete shell.root;
         return 0;
     } else if (prototype_mode) {
-        // 主视图原型:暗色 1200×800,「下载中·表格」视图(应用落地第一屏,
-        // hero 摘要卡 + 七列任务表 + 侧栏/顶栏/状态栏全要素)
-        shell.root->resize(1200, 800);
+        // Match the prototype viewport and its first-screen downloading table.
+        shell.root->resize(1120, 720);
         theme.set_theme(ThemeType::Dark);
         go(0);
         snap(QStringLiteral("warm-console-dark"));

@@ -73,7 +73,6 @@ int main(int argc, char* argv[])
     app.installTranslator(&app_translator);
 
     falcon::desktop::MainWindow window;
-    window.resize(1200, 800);
     window.show();
 
     // Optional: handle `falcon://add?url=...` deep-link

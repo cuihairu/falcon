@@ -78,6 +78,7 @@ void SideBar::setup_ui()
     scroll->setObjectName("sideBarScroll");
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll->setWidgetResizable(true);
     auto* navigation = new QWidget(scroll);
     navigation->setObjectName("sideBarNavigation");
@@ -108,6 +109,21 @@ void SideBar::setup_ui()
     main_layout_->addWidget(social_label);
     create_social_section();
 
+    main_layout_->addSpacing(8);
+    auto* system_label = new QLabel(tr("系统"), this);
+    system_label->setObjectName("sectionLabel");
+    main_layout_->addWidget(system_label);
+    settings_button_ = create_nav_button(tr("偏好设置"), icons::Id::Settings);
+    main_layout_->addWidget(settings_button_);
+    connect(settings_button_, &QPushButton::clicked, this,
+            &SideBar::settingsClicked);
+
+    main_layout_->addSpacing(8);
+    auto* web_label = new QLabel(tr("Web 端"), this);
+    web_label->setObjectName("sectionLabel");
+    main_layout_->addWidget(web_label);
+    create_web_section();
+
     main_layout_->addStretch();
 
     footer_card_ = new QWidget(this);
@@ -126,7 +142,7 @@ void SideBar::setup_ui()
     footer_label_->setObjectName("sidebarStatLabel");
     footer_layout->addWidget(footer_label_);
 
-    sidebar_layout->addWidget(footer_card_);
+    main_layout_->addWidget(footer_card_);
 }
 
 void SideBar::set_queue_count(int count)
@@ -187,8 +203,8 @@ void SideBar::activate_nas_nodes_page()
 
 void SideBar::activate_share_records_page()
 {
-    if (extra_nav_buttons_.size() > 7) {
-        extra_nav_buttons_.at(7)->click();
+    if (share_records_button_) {
+        share_records_button_->click();
     }
 }
 
@@ -241,10 +257,6 @@ void SideBar::create_space_section()
     trash_button_ = create_nav_button(tr("回收站"), icons::Id::Trash);
     tools_layout->addWidget(trash_button_);
     connect(trash_button_, &QPushButton::clicked, this, &SideBar::trashClicked);
-
-    settings_button_ = create_nav_button(tr("偏好设置"), icons::Id::Settings);
-    tools_layout->addWidget(settings_button_);
-    connect(settings_button_, &QPushButton::clicked, this, &SideBar::settingsClicked);
 }
 
 void SideBar::create_device_section()
@@ -262,16 +274,6 @@ void SideBar::create_device_section()
     layout->addWidget(nas);
     extra_nav_buttons_ << nas;
     connect(nas, &QPushButton::clicked, this, &SideBar::nasNodesClicked);
-
-    auto* airdrop = create_nav_button(tr("隔空传送"), icons::Id::Link);
-    layout->addWidget(airdrop);
-    extra_nav_buttons_ << airdrop;
-    connect(airdrop, &QPushButton::clicked, this, &SideBar::airdropClicked);
-
-    auto* nas_web = create_nav_button(tr("NAS Web 管理"), icons::Id::Folder);
-    layout->addWidget(nas_web);
-    extra_nav_buttons_ << nas_web;
-    connect(nas_web, &QPushButton::clicked, this, &SideBar::nasWebClicked);
 }
 
 void SideBar::create_social_section()
@@ -290,15 +292,29 @@ void SideBar::create_social_section()
     extra_nav_buttons_ << friends;
     connect(friends, &QPushButton::clicked, this, &SideBar::friendsClicked);
 
+    auto* airdrop = create_nav_button(tr("隔空传送"), icons::Id::Link);
+    layout->addWidget(airdrop);
+    extra_nav_buttons_ << airdrop;
+    connect(airdrop, &QPushButton::clicked, this, &SideBar::airdropClicked);
+
     auto* groups = create_nav_button(tr("分享组"), icons::Id::Folder);
     layout->addWidget(groups);
     extra_nav_buttons_ << groups;
     connect(groups, &QPushButton::clicked, this, &SideBar::shareGroupsClicked);
 
-    auto* records = create_nav_button(tr("分享记录"), icons::Id::List);
-    layout->addWidget(records);
-    extra_nav_buttons_ << records;
-    connect(records, &QPushButton::clicked, this, &SideBar::shareRecordsClicked);
+    share_records_button_ = create_nav_button(tr("分享记录"), icons::Id::List);
+    layout->addWidget(share_records_button_);
+    extra_nav_buttons_ << share_records_button_;
+    connect(share_records_button_, &QPushButton::clicked, this,
+            &SideBar::shareRecordsClicked);
+}
+
+void SideBar::create_web_section()
+{
+    auto* nas_web = create_nav_button(tr("NAS Web 管理"), icons::Id::Folder);
+    main_layout_->addWidget(nas_web);
+    extra_nav_buttons_ << nas_web;
+    connect(nas_web, &QPushButton::clicked, this, &SideBar::nasWebClicked);
 }
 
 } // namespace falcon::desktop

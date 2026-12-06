@@ -90,6 +90,7 @@ private:
     void create_space_section();
     void create_device_section();
     void create_social_section();
+    void create_web_section();
     QPushButton* create_nav_button(const QString& text, icons::Id icon);
 
     // 主布局
@@ -108,6 +109,7 @@ private:
     QPushButton* third_party_button_;
     QPushButton* trash_button_;
     QPushButton* settings_button_;
+    QPushButton* share_records_button_ = nullptr;
 
     // ui-next 新增两组导航按钮（按声明顺序对应 crossDeviceClicked..nasWebClicked）
     QVector<QPushButton*> extra_nav_buttons_;
