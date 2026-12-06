@@ -226,9 +226,21 @@ apps/
     全绿，daemon 门禁全套件绿。
 - [ ] P2SP 阶段 3（可选，按需求触发）：动态加入源/mDNS/R3/多群组，
   触发条件见设计文档 §12/§13 延后表。
-- [ ] NAT/防火墙穿透评估：路线 A（公共 BT DHT 桥接）/路线 B（Falcon
+- [x] NAT/防火墙穿透评估：路线 A（公共 BT DHT 桥接）/路线 B（Falcon
   私有 DHT）落地前补一轮评估（STUN/打洞或 UPnP 映射；纯 DHT 公告对
-  NAT 后节点不可达）。
+  NAT 后节点不可达）。（2026-12-06：docs/design/nat-traversal-assessment.md——
+  路线 A/B 维持拒绝（§4 四理由逐条复核：打洞栈缓解的是可达性而非 DHT 的
+  成本/暴露/治理三条，公网 DHT 至今不能提供打洞信令、候选互换仍靠
+  Rendezvous/relay；路线 B 拒绝理由全与 NAT 无关）；STUN 不独立引入
+  （rdv TCP 观测面补 observed_addr 可零成本得出射 IP 发现与精确 TCP 候选；
+  UDP 端口预测需真 STUN、但只在阶段 3 打洞接线时从 punch socket 发
+  Binding 即可；NAT 类型预判由 punch 失败统计粗判 + relay 兜底替代）；
+  现状盘点：PunchSession 跨机实证（DDC-002）/PortMapper 映射（DDC-002a
+  单元级）/DDC-003a 认证信令在位；getifaddrs 与 STUN 仍零命中；
+  SwarmPeer 只存自报 advertise_addr、观测源地址未落列=最小增量地基；
+  阶段 3 顺序：观测列→UDP 映射→PunchSession 接线→relay 兜底；三件待
+  窗口（DDC-002a 真网关/DDC-006 跨 NAT/DDC-003 密文转发）未清前不升级
+  为实施计划）
 
 ### 桌面端
 
