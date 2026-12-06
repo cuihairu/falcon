@@ -18,6 +18,7 @@
 #include <QPushButton>
 #include <QLabel>
 #include <QScrollArea>
+#include <QButtonGroup>
 
 namespace falcon::desktop {
 
@@ -311,6 +312,9 @@ private:
     QComboBox* theme_mode_combo_;
     QComboBox* theme_family_combo_;
     QComboBox* task_view_combo_;
+    QButtonGroup* theme_family_buttons_ = nullptr;
+    QButtonGroup* theme_mode_buttons_ = nullptr;
+    QButtonGroup* task_view_buttons_ = nullptr;
 
     // About & update settings
     QPushButton* check_updates_button_;

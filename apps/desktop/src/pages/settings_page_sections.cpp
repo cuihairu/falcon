@@ -11,6 +11,7 @@
 #include "../services/update_checker.hpp"
 #include "../utils/theme_manager.hpp"
 
+#include <QButtonGroup>
 #include <QDir>
 #include <QFormLayout>
 #include <QGroupBox>
@@ -28,40 +29,33 @@ QWidget* SettingsPage::create_clipboard_section_widget()
     layout->setSpacing(16);
     layout->setContentsMargins(16, 8, 16, 16);
 
-    // Enable monitoring checkbox
-    clipboard_monitoring_checkbox_ = new QCheckBox(tr("自动检测剪切板链接"), this);
-    // 勾选即时生效（沿搜索引擎复选框范式）：不经「应用」按钮立即启停监听；
-    // 持久化由 MainWindow 的 toggled 处理器即时落盘（悬浮窗位置同款范式）
-    connect(clipboard_monitoring_checkbox_, &QCheckBox::toggled, this,
-            [this](bool checked) { emit clipboard_monitoring_toggled(checked); });
-
-    auto* desc_label = new QLabel(
-        tr("自动从剪切板检测下载链接（HTTP、FTP、磁力链等）。"),
-        this
-    );
+    auto* monitoring_row = new QHBoxLayout();
+    auto* monitoring_text = new QVBoxLayout();
+    monitoring_text->setSpacing(3);
+    monitoring_text->addWidget(new QLabel(tr("自动检测剪切板链接"), this));
+    auto* desc_label = new QLabel(tr("自动从剪切板检测下载链接（HTTP、FTP、磁力链等）。"), this);
     desc_label->setWordWrap(true);
     desc_label->setObjectName("cardInfoLabel");
+    monitoring_text->addWidget(desc_label);
+    monitoring_row->addLayout(monitoring_text, 1);
+    clipboard_monitoring_checkbox_ = new QCheckBox(this);
+    clipboard_monitoring_checkbox_->setAccessibleName(tr("自动检测剪切板链接"));
+    connect(clipboard_monitoring_checkbox_, &QCheckBox::toggled, this,
+            [this](bool checked) { emit clipboard_monitoring_toggled(checked); });
+    monitoring_row->addWidget(clipboard_monitoring_checkbox_);
+    layout->addLayout(monitoring_row);
 
-    layout->addWidget(clipboard_monitoring_checkbox_);
-    layout->addWidget(desc_label);
-
-    // Detection delay
     auto* delay_layout = new QHBoxLayout();
-    auto* delay_label = new QLabel(tr("检测间隔:"), this);
-
+    delay_layout->addWidget(new QLabel(tr("检测间隔"), this));
+    delay_layout->addStretch(1);
     clipboard_delay_spin_ = new QSpinBox(this);
     clipboard_delay_spin_->setRange(500, 10000);
     clipboard_delay_spin_->setValue(1000);
     clipboard_delay_spin_->setSuffix(" ms");
-
+    delay_layout->addWidget(clipboard_delay_spin_);
     auto* delay_hint = new QLabel(tr("（避免重复触发）"), this);
     delay_hint->setObjectName("cardInfoLabel");
-
-    delay_layout->addWidget(delay_label);
-    delay_layout->addWidget(clipboard_delay_spin_);
     delay_layout->addWidget(delay_hint);
-    delay_layout->addStretch();
-
     layout->addLayout(delay_layout);
 
     return group;
@@ -542,71 +536,93 @@ QWidget* SettingsPage::create_appearance_section_widget()
     layout->setSpacing(16);
     layout->setContentsMargins(16, 8, 16, 16);
 
-    // 主题设置行（三级切换：主题家族 / 亮暗模式 / 跟随系统，选择即生效并记住）
-    auto* theme_layout = new QHBoxLayout();
-    theme_layout->setSpacing(12);
-
-    auto* theme_label = new QLabel(tr("主题:"), this);
-    theme_layout->addWidget(theme_label);
-
-    // 主题家族：整体色相方向（强调色与中性底色随家族切换，设计语言不变）
+    // Keep the existing index-based settings contract while presenting the
+    // visual controls specified by the ui-next prototype.
     theme_family_combo_ = new QComboBox(this);
-    theme_family_combo_->addItem(ThemeManager::family_name(ThemeFamily::Warm));
-    theme_family_combo_->addItem(ThemeManager::family_name(ThemeFamily::Cold));
-    theme_family_combo_->addItem(ThemeManager::family_name(ThemeFamily::Graphite));
-    theme_family_combo_->setCursor(Qt::PointingHandCursor);
-    connect(theme_family_combo_, &QComboBox::currentIndexChanged, this,
-            [this](int) { emit theme_family_changed(theme_family_combo_->currentIndex()); });
-    theme_layout->addWidget(theme_family_combo_);
-
-    // 亮暗模式：浅色 / 深色 / 跟随系统
     theme_mode_combo_ = new QComboBox(this);
-    theme_mode_combo_->addItem(ThemeManager::mode_name(ThemeMode::Light));
-    theme_mode_combo_->addItem(ThemeManager::mode_name(ThemeMode::Dark));
-    theme_mode_combo_->addItem(ThemeManager::mode_name(ThemeMode::System));
-    theme_mode_combo_->setCursor(Qt::PointingHandCursor);
-    connect(theme_mode_combo_, &QComboBox::currentIndexChanged, this,
-            [this](int) { emit theme_mode_changed(theme_mode_combo_->currentIndex()); });
-    theme_layout->addWidget(theme_mode_combo_);
-
-    theme_layout->addStretch();
-
-    // 当前实际生效的亮暗（跟随系统时按系统亮暗解析后显示）
-    current_theme_label_ = new QLabel(tr("浅色"), this);
-    theme_layout->addWidget(current_theme_label_);
-
-    layout->addLayout(theme_layout);
-
-    // 说明文字
-    auto* desc_label = new QLabel(tr("选择主题家族与亮暗模式；跟随系统时按系统亮暗自动切换。切换后立即生效并记住。"),
-                                 this);
-    desc_label->setObjectName("cardInfoLabel");
-    desc_label->setWordWrap(true);
-    layout->addWidget(desc_label);
-
-    // 任务列表视图（默认卡片；与顶栏/下载页内的切换按钮共用同一份记忆，
-    // 手动切换后此处同步显示，首次/无记录即「卡片视图（默认）」）
-    auto* view_layout = new QHBoxLayout();
-    view_layout->setSpacing(12);
-
-    auto* view_label = new QLabel(tr("任务列表视图:"), this);
-    view_layout->addWidget(view_label);
-
     task_view_combo_ = new QComboBox(this);
+    for (auto family : {ThemeFamily::Warm, ThemeFamily::Cold, ThemeFamily::Graphite})
+        theme_family_combo_->addItem(ThemeManager::family_name(family));
+    for (auto mode : {ThemeMode::Light, ThemeMode::Dark, ThemeMode::System})
+        theme_mode_combo_->addItem(ThemeManager::mode_name(mode));
     task_view_combo_->addItem(tr("卡片视图（默认）"), true);
     task_view_combo_->addItem(tr("列表视图"), false);
-    task_view_combo_->setCursor(Qt::PointingHandCursor);
+    theme_family_combo_->hide();
+    theme_mode_combo_->hide();
+    task_view_combo_->hide();
+
+    auto make_row = [this, layout](const QString& title, const QString& description) {
+        auto* row = new QHBoxLayout();
+        auto* labels = new QVBoxLayout();
+        labels->setSpacing(3);
+        labels->addWidget(new QLabel(title, this));
+        if (!description.isEmpty()) {
+            auto* hint = new QLabel(description, this);
+            hint->setObjectName("cardInfoLabel");
+            hint->setWordWrap(true);
+            labels->addWidget(hint);
+        }
+        row->addLayout(labels, 1);
+        layout->addLayout(row);
+        return row;
+    };
+    auto make_segments = [this](QButtonGroup*& buttons, QComboBox* model,
+                                const QStringList& labels) {
+        auto* container = new QWidget(this);
+        container->setObjectName("viewSegmented");
+        auto* box = new QHBoxLayout(container);
+        box->setContentsMargins(3, 3, 3, 3);
+        box->setSpacing(0);
+        buttons = new QButtonGroup(container);
+        for (int i = 0; i < labels.size(); ++i) {
+            auto* button = new QPushButton(labels.at(i), container);
+            button->setObjectName("viewSegmentButton");
+            button->setCheckable(true);
+            button->setCursor(Qt::PointingHandCursor);
+            buttons->addButton(button, i);
+            box->addWidget(button);
+            connect(button, &QPushButton::clicked, this, [model, i]() { model->setCurrentIndex(i); });
+        }
+        buttons->button(0)->setChecked(true);
+        return container;
+    };
+
+    auto* family_row = make_row(tr("主题色"), tr("默认暖橙，可切换冷蓝或石墨绿"));
+    auto* swatches = new QWidget(this);
+    auto* swatch_layout = new QHBoxLayout(swatches);
+    swatch_layout->setContentsMargins(0, 0, 0, 0);
+    swatch_layout->setSpacing(8);
+    theme_family_buttons_ = new QButtonGroup(swatches);
+    const QStringList colors = {"#c2410c", "#2f6fd0", "#0b7d59"};
+    const QStringList names = {tr("暖橙"), tr("冷蓝"), tr("石墨绿")};
+    for (int i = 0; i < colors.size(); ++i) {
+        auto* button = new QPushButton(swatches);
+        button->setAccessibleName(names.at(i));
+        button->setToolTip(names.at(i));
+        button->setCheckable(true);
+        button->setCursor(Qt::PointingHandCursor);
+        button->setFixedSize(26, 26);
+        button->setStyleSheet(QStringLiteral("QPushButton { background: %1; border: 3px solid transparent; border-radius: 13px; } QPushButton:checked { border: 3px solid palette(text); }").arg(colors.at(i)));
+        theme_family_buttons_->addButton(button, i);
+        swatch_layout->addWidget(button);
+        connect(button, &QPushButton::clicked, this, [this, i]() { theme_family_combo_->setCurrentIndex(i); });
+    }
+    theme_family_buttons_->button(0)->setChecked(true);
+    family_row->addWidget(swatches);
+    auto* mode_row = make_row(tr("主题模式"), tr("跟随系统时自动切换浅色或深色"));
+    mode_row->addWidget(make_segments(theme_mode_buttons_, theme_mode_combo_,
+                                      {tr("浅色"), tr("深色"), tr("跟随系统")}));
+    current_theme_label_ = new QLabel(this);
+    current_theme_label_->hide();
+    auto* view_row = make_row(tr("任务列表视图"), QString());
+    view_row->addWidget(make_segments(task_view_buttons_, task_view_combo_,
+                                      {tr("卡片视图"), tr("列表视图")}));
+    connect(theme_family_combo_, &QComboBox::currentIndexChanged, this,
+            [this](int index) { emit theme_family_changed(index); });
+    connect(theme_mode_combo_, &QComboBox::currentIndexChanged, this,
+            [this](int index) { emit theme_mode_changed(index); });
     connect(task_view_combo_, &QComboBox::currentIndexChanged, this,
             [this](int) { emit task_view_grid_changed(is_task_view_grid()); });
-    view_layout->addWidget(task_view_combo_);
-
-    view_layout->addStretch();
-    layout->addLayout(view_layout);
-
-    auto* view_desc = new QLabel(tr("下载页任务的显示方式；切换后立即生效并记住你的选择。"), this);
-    view_desc->setObjectName("cardInfoLabel");
-    view_desc->setWordWrap(true);
-    layout->addWidget(view_desc);
 
     return group;
 }

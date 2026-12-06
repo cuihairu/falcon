@@ -6,6 +6,7 @@
  */
 
 #include "settings_page.hpp"
+#include <QAbstractButton>
 
 namespace falcon::desktop {
 
@@ -132,6 +133,8 @@ void SettingsPage::set_theme_display(bool dark_mode)
 
 void SettingsPage::set_theme_mode_display(int mode)
 {
+    if (theme_mode_buttons_ && theme_mode_buttons_->button(mode))
+        theme_mode_buttons_->button(mode)->setChecked(true);
     if (theme_mode_combo_ && mode >= 0 &&
         mode < theme_mode_combo_->count() &&
         theme_mode_combo_->currentIndex() != mode) {
@@ -143,6 +146,8 @@ void SettingsPage::set_theme_mode_display(int mode)
 
 void SettingsPage::set_theme_family_display(int family)
 {
+    if (theme_family_buttons_ && theme_family_buttons_->button(family))
+        theme_family_buttons_->button(family)->setChecked(true);
     if (theme_family_combo_ && family >= 0 &&
         family < theme_family_combo_->count() &&
         theme_family_combo_->currentIndex() != family) {
@@ -341,6 +346,8 @@ bool SettingsPage::is_check_updates_on_startup_enabled() const
 
 void SettingsPage::set_task_view_grid(bool grid_view)
 {
+    if (task_view_buttons_ && task_view_buttons_->button(grid_view ? 0 : 1))
+        task_view_buttons_->button(grid_view ? 0 : 1)->setChecked(true);
     if (!task_view_combo_) {
         return;
     }

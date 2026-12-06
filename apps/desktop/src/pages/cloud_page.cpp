@@ -70,17 +70,25 @@ void CloudPage::setup_ui()
     // 页面 hero(标题 + 描述,与其余页面同一套 #downloadHero 结构)
     auto* hero = new QWidget(this);
     hero->setObjectName("downloadHero");
-    auto* hero_layout = new QVBoxLayout(hero);
+    auto* hero_layout = new QHBoxLayout(hero);
     hero_layout->setContentsMargins(20, 18, 20, 18);
-    hero_layout->setSpacing(4);
+    hero_layout->setSpacing(14);
+    auto* hero_text = new QVBoxLayout();
+    hero_text->setSpacing(4);
 
     auto* hero_title = new QLabel(tr("云盘空间"), hero);
     hero_title->setObjectName("heroTitle");
-    hero_layout->addWidget(hero_title);
+    hero_text->addWidget(hero_title);
 
     auto* hero_desc = new QLabel(tr("连接对象存储，浏览、上传与管理远端文件。"), hero);
     hero_desc->setObjectName("heroDescription");
-    hero_layout->addWidget(hero_desc);
+    hero_text->addWidget(hero_desc);
+    hero_layout->addLayout(hero_text, 1);
+    auto* add_storage = new QPushButton(tr("添加云存储"), hero);
+    add_storage->setObjectName("primaryButton");
+    add_storage->setIcon(icons::themed(icons::Id::Plus, icons::ColorRole::AccentText));
+    connect(add_storage, &QPushButton::clicked, this, &CloudPage::show_config_panel);
+    hero_layout->addWidget(add_storage);
 
     main_layout->addWidget(hero);
 

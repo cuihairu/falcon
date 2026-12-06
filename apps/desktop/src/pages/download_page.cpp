@@ -165,7 +165,9 @@ void DownloadPage::create_hero_section()
     hero_title_label_->setObjectName("heroTitle");
     text_layout->addWidget(hero_title_label_);
 
-    hero_description_label_ = new QLabel(tr("集中管理任务、速度与完成状态。"), hero_container);
+    // Keep the initial hero copy aligned with the ui-next downloading screen;
+    // update_header_for_mode() is only called after the selected view changes.
+    hero_description_label_ = new QLabel(tr("优先关注活跃任务、速度与剩余进度。"), hero_container);
     hero_description_label_->setObjectName("heroDescription");
     text_layout->addWidget(hero_description_label_);
 
@@ -419,7 +421,7 @@ void DownloadPage::update_header_for_mode()
             break;
         case DownloadViewMode::Completed:
             hero_title_label_->setText(tr("已完成"));
-            hero_description_label_->setText(tr("快速回看已完成内容，清理或打开文件目录。"));
+            hero_description_label_->setText(tr("已下载完成的任务，可继续做种或移到回收站。"));
             break;
     }
 }
