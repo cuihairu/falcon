@@ -28,6 +28,8 @@
  *     CI-UI-SANDBOX-001):FilePreviewWidget 四分派类(image/text/video/
  *     pdf)亮暗双主题各截一张;样例当场生成在输出目录,视频样例需 PATH
  *     上有 ffmpeg(无则截缺失文件的静默降级形态,不伪造帧)
+ *   falcon-ui-sandbox --cloud-config [输出目录]  Capture the cloud storage
+ *     configuration form at the prototype viewport.
  *
  * @author Falcon Team
  * @date 2026-09-17
@@ -139,6 +141,7 @@ struct Shell {
     QWidget* root = nullptr;
     QStackedWidget* stack = nullptr;
     DownloadPage* download = nullptr;
+    CloudPage* cloud = nullptr;
     TrashPage* trash = nullptr;
 };
 
@@ -565,6 +568,7 @@ Shell build_shell()
     shell.root = central;
     shell.stack = stack;
     shell.download = download;
+    shell.cloud = cloud;
     shell.trash = trash;
     return shell;
 }
@@ -582,6 +586,7 @@ int main(int argc, char** argv)
     bool redesign_mode = false;
     bool speed_float_mode = false;
     bool preview_mode = false;
+    bool cloud_config_mode = false;
     QString out_dir = QStringLiteral("ui_shots");
     if (argc > 1 && qstrcmp(argv[1], "--prototype") == 0) {
         prototype_mode = true;
@@ -599,6 +604,10 @@ int main(int argc, char** argv)
         preview_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_preview_shots");
+    } else if (argc > 1 && qstrcmp(argv[1], "--cloud-config") == 0) {
+        cloud_config_mode = true;
+        out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
+                           : QStringLiteral("ui_cloud_config_shots");
     } else if (argc > 1) {
         out_dir = QString::fromLocal8Bit(argv[1]);
     }
@@ -867,6 +876,28 @@ int main(int argc, char** argv)
         }
         std::fprintf(stderr, "navigation tab not found: %s\n", qPrintable(label));
     };
+
+    if (cloud_config_mode) {
+        shell.root->resize(1120, 720);
+        theme.set_theme(ThemeType::Light);
+        go(QStringLiteral("云盘空间"));
+        bool opened = false;
+        for (auto* button : shell.cloud->findChildren<QPushButton*>()) {
+            if (button->text() == QStringLiteral("添加云存储")) {
+                button->click();
+                opened = true;
+                break;
+            }
+        }
+        if (!opened) {
+            std::fprintf(stderr, "cloud storage action was not found\n");
+            delete shell.root;
+            return 1;
+        }
+        snap(QStringLiteral("cloud_config_light_1120"));
+        delete shell.root;
+        return 0;
+    }
 
     const auto shoot_all = [&](const QString& suffix) {
         go(QStringLiteral("下载中"));

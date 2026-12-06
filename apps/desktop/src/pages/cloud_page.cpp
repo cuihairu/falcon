@@ -7,6 +7,7 @@
 
 #include "cloud_page.hpp"
 #include "../services/storage_service.hpp"
+#include "../utils/elevation.hpp"
 #include "../utils/icon_utils.hpp"
 #include <falcon/storage/resource_browser.hpp>
 #include <falcon/storage/storage_presets.hpp>
@@ -244,8 +245,17 @@ void CloudPage::setup_ui()
 void CloudPage::create_storage_selector()
 {
     left_panel_ = new QWidget(this);
-    auto* layout = new QVBoxLayout(left_panel_);
-    layout->setContentsMargins(0, 0, 0, 0);
+    auto* page_layout = new QVBoxLayout(left_panel_);
+    page_layout->setContentsMargins(0, 0, 0, 0);
+    auto* form_card = new QFrame(left_panel_);
+    form_card->setObjectName("summaryCard");
+    form_card->setFixedWidth(700);
+    elevation::apply(form_card, elevation::Level::Card);
+    page_layout->addWidget(form_card, 0, Qt::AlignHCenter | Qt::AlignTop);
+    page_layout->addStretch(1);
+
+    auto* layout = new QVBoxLayout(form_card);
+    layout->setContentsMargins(20, 18, 20, 18);
     layout->setSpacing(12);
 
     // Title and node-list return action.
@@ -264,6 +274,7 @@ void CloudPage::create_storage_selector()
     // 连接预设（厂商模板一键回填；首项为自定义）
     auto* preset_layout = new QHBoxLayout();
     auto* preset_label = new QLabel(tr("预设:"), left_panel_);
+    preset_label->setFixedWidth(120);
     preset_combo_ = new QComboBox(left_panel_);
     preset_combo_->addItem(tr("自定义（手填全部字段）"), QString());
     QString last_category;
@@ -287,6 +298,7 @@ void CloudPage::create_storage_selector()
     // 存储类型选择
     auto* type_layout = new QHBoxLayout();
     auto* type_label = new QLabel(tr("类型:"), left_panel_);
+    type_label->setFixedWidth(120);
     storage_type_combo_ = new QComboBox(left_panel_);
     for (const auto& browser : falcon::BrowserFactory::available_browsers()) {
         storage_type_combo_->addItem(
@@ -300,6 +312,7 @@ void CloudPage::create_storage_selector()
     // 端点
     auto* endpoint_layout = new QHBoxLayout();
     auto* endpoint_label = new QLabel(tr("Endpoint:"), left_panel_);
+    endpoint_label->setFixedWidth(120);
     endpoint_edit_ = new QLineEdit(left_panel_);
     endpoint_edit_->setPlaceholderText("s3.amazonaws.com");
     endpoint_layout->addWidget(endpoint_label);
@@ -315,6 +328,7 @@ void CloudPage::create_storage_selector()
     // 访问密钥
     auto* access_key_layout = new QHBoxLayout();
     auto* access_key_label = new QLabel("Access Key:", left_panel_);
+    access_key_label->setFixedWidth(120);
     access_key_edit_ = new QLineEdit(left_panel_);
     access_key_edit_->setEchoMode(QLineEdit::Password);
     access_key_layout->addWidget(access_key_label);
@@ -324,6 +338,7 @@ void CloudPage::create_storage_selector()
     // 密钥
     auto* secret_key_layout = new QHBoxLayout();
     auto* secret_key_label = new QLabel("Secret Key:", left_panel_);
+    secret_key_label->setFixedWidth(120);
     secret_key_edit_ = new QLineEdit(left_panel_);
     secret_key_edit_->setEchoMode(QLineEdit::Password);
     secret_key_layout->addWidget(secret_key_label);
@@ -333,6 +348,7 @@ void CloudPage::create_storage_selector()
     // 区域
     auto* region_layout = new QHBoxLayout();
     auto* region_label = new QLabel(tr("区域:"), left_panel_);
+    region_label->setFixedWidth(120);
     region_edit_ = new QLineEdit(left_panel_);
     region_edit_->setPlaceholderText("us-east-1");
     region_layout->addWidget(region_label);
@@ -342,29 +358,29 @@ void CloudPage::create_storage_selector()
     // 存储桶
     auto* bucket_layout = new QHBoxLayout();
     auto* bucket_label = new QLabel(tr("Bucket:"), left_panel_);
+    bucket_label->setFixedWidth(120);
     bucket_edit_ = new QLineEdit(left_panel_);
     bucket_layout->addWidget(bucket_label);
     bucket_layout->addWidget(bucket_edit_);
     layout->addLayout(bucket_layout);
 
-    layout->addStretch();
-
-    // 连接按钮
     connect_button_ = new QPushButton(tr("连接"), left_panel_);
     connect_button_->setIcon(icons::themed(icons::Id::CheckCircle, icons::ColorRole::Accent));
     connect_button_->setCursor(Qt::PointingHandCursor);
-    layout->addWidget(connect_button_);
-
     disconnect_button_ = new QPushButton(tr("断开"), left_panel_);
     disconnect_button_->setEnabled(false);
     disconnect_button_->setIcon(icons::themed(icons::Id::X, icons::ColorRole::TextSecondary));
     disconnect_button_->setCursor(Qt::PointingHandCursor);
-    layout->addWidget(disconnect_button_);
-
     save_config_button_ = new QPushButton(tr("保存配置"), left_panel_);
+    save_config_button_->setObjectName("primaryButton");
     save_config_button_->setIcon(icons::themed(icons::Id::File, icons::ColorRole::TextSecondary));
     save_config_button_->setCursor(Qt::PointingHandCursor);
-    layout->addWidget(save_config_button_);
+    auto* actions_layout = new QHBoxLayout();
+    actions_layout->addStretch(1);
+    actions_layout->addWidget(connect_button_);
+    actions_layout->addWidget(disconnect_button_);
+    actions_layout->addWidget(save_config_button_);
+    layout->addLayout(actions_layout);
 
     // 连接信号
     connect(connect_button_, &QPushButton::clicked, this, &CloudPage::connect_to_storage);
@@ -373,14 +389,20 @@ void CloudPage::create_storage_selector()
 
     // 连接状态
     connection_status_label_ = new QLabel(tr("未连接"), left_panel_);
+    connection_status_label_->setObjectName("cardInfoLabel");
     layout->addWidget(connection_status_label_);
+    apply_preset(preset_combo_->currentIndex());
 }
 
 void CloudPage::apply_preset(int index)
 {
     const QString preset_id = preset_combo_->itemData(index).toString();
     if (preset_id.isEmpty()) {
-        // 自定义：恢复 S3 默认占位与通用提示
+        const int s3_index = storage_type_combo_->findData(QStringLiteral("s3"));
+        if (s3_index >= 0) {
+            storage_type_combo_->setCurrentIndex(s3_index);
+        }
+        // Restore the default S3 placeholders and generic hint.
         endpoint_edit_->setPlaceholderText("s3.amazonaws.com");
         region_edit_->setPlaceholderText("us-east-1");
         access_key_edit_->setPlaceholderText(QString());
