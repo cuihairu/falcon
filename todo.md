@@ -6,7 +6,7 @@
 
 ## 发布阻塞
 
-- [ ] APPIMG-PLUGINS-001 [P0] 完成 AppImage 运行时插件发布验收。nightly 已打包 drives 插件与依赖，验收脚本覆盖插件发现、资源搜索、凭据重启读回和蓝奏云解析；需取得同一提交的 x86_64/aarch64 产物，在干净系统运行脚本并记录支持发行版。Ubuntu 22.04 因 GLIBC/GLIBCXX 基线不支持。当前验收构建 `47709817368`（提交 `a1616c4`）已触发，待产物可用后执行验收。
+- [ ] APPIMG-PLUGINS-001 [P0] 完成 AppImage 运行时插件发布验收。nightly 已打包 drives 插件与依赖，验收脚本覆盖插件发现、资源搜索、凭据重启读回和蓝奏云解析；需取得同一提交的 x86_64/aarch64 产物，在干净系统运行脚本并记录支持发行版。Ubuntu 22.04 因 GLIBC/GLIBCXX 基线不支持。当前验收构建 `47716978797`（提交 `780fbbe`；此前 `a1616c4` 的 `47709817368` 两 Linux 腿因验收步骤在 `cd build-desktop/bin` 下用了相对 `scripts/` 路径而失败，已改锚 `$GITHUB_WORKSPACE/scripts/accept_appimage_plugins.py`）。本机已用同源构建插件离线跑通脚本（发现/搜索/凭据读回/蓝奏云解析全绿），待绿产物出包后按 arch 验收。
 - [ ] RELEASE-RC-001 [P0]【blocked：等待相关 CI 通过并产出同一提交的候选包】完成 Linux、Windows、macOS 发布候选验收。覆盖下载与重启续传、浏览器扩展接管、NAS 下载卷及任务记录重启持久化；记录各平台结果。已有单机 Linux、旧 ARM 候选和 NAS 重启验证不替代同提交三平台验收。
 
 ## 桌面界面
