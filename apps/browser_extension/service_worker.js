@@ -57,18 +57,22 @@ function sessionRemove(keys) {
 }
 
 function downloadsCancel(id) {
+  if (typeof api.downloads?.cancel !== "function") return Promise.resolve(false);
   return new Promise((resolve) => api.downloads.cancel(id, () => resolve()));
 }
 
 function downloadsErase(id) {
+  if (typeof api.downloads?.erase !== "function") return Promise.resolve(false);
   return new Promise((resolve) => api.downloads.erase({ id }, () => resolve()));
 }
 
 function downloadsDownload(options) {
+  if (typeof api.downloads?.download !== "function") return Promise.resolve(null);
   return new Promise((resolve) => api.downloads.download(options, resolve));
 }
 
 function notificationsCreate(options) {
+  if (typeof api.notifications?.create !== "function") return Promise.resolve("");
   return new Promise((resolve) => api.notifications.create(options, resolve));
 }
 
@@ -427,7 +431,7 @@ api.tabs.onRemoved.addListener(async (tabId) => {
   await clearMediaForTab(tabId);
 });
 
-api.downloads.onCreated.addListener(async (item) => {
+if (api.downloads?.onCreated?.addListener) api.downloads.onCreated.addListener(async (item) => {
   if (!item || !item.url || typeof item.id !== "number") return;
   if (item.state === "complete") return;
 
@@ -659,7 +663,12 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
     if (msg?.type === "downloadInBrowser" && typeof msg.url === "string") {
       const id = await downloadsDownload({ url: msg.url, conflictAction: "uniquify" });
-      sendResponse({ ok: typeof id === "number" });
+      if (typeof id === "number") {
+        sendResponse({ ok: true });
+      } else {
+        await tabsCreate({ url: msg.url });
+        sendResponse({ ok: true, fallback: true });
+      }
       return;
     }
     if (msg?.type === "skipOnce" && typeof msg.tabId === "number") {
