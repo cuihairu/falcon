@@ -49,6 +49,7 @@ jobs:
             --project-location "$PROJ" \
             --app-name "Falcon" \
             --bundle-identifier "io.github.cuihairu.falcon" \
+            --macos-only \
             --no-open 2>&1 | tee -a probe-report.txt
           RC=${PIPESTATUS[0]}
           echo "convert exit code: $RC" | tee -a probe-report.txt
@@ -70,7 +71,7 @@ jobs:
             exit 0
           fi
           xcodebuild -project "$PROJFILE" -list 2>&1 | tee -a probe-report.txt
-          SCHEME="$(xcodebuild -project "$PROJFILE" -list 2>/dev/null | awk '/Schemes:/{f=1;next} f&&NF{print $1; exit}')"
+          SCHEME="$(xcodebuild -project "$PROJFILE" -list 2>/dev/null | awk '/Schemes:/{f=1;next} f&&/\(macOS\)/{print; exit}')"
           echo "scheme: $SCHEME" | tee -a probe-report.txt
           xcodebuild \
             -project "$PROJFILE" \
