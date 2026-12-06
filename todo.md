@@ -40,6 +40,5 @@
 - [ ] vcpkg 阶段 3 [P3] 评估 overlay 端口上游化；默认不排期，按对应设计文档 §6 的触发条件启动。
 - [ ] P2SP 阶段 3 [P3] 按需求评估动态加入源、mDNS、R3 和多群组；触发条件见对应设计文档 §12/§13。
 - [ ] 网盘分享链解析增强 [P2] 按明确的目标网盘与授权方式分别立项（例如百度网盘、阿里云盘、夸克）。
-- [ ] 移动端支持 [P3] 另立平台设计与实现计划。
 - [ ] EXT-AMO-001 [P2] 将 Firefox 扩展提交至 addons.mozilla.org。需要 Mozilla 账号和 AMO 审核；验收为审核通过并获得可永久安装的签名 XPI。
 - [ ] SAFARI-001 [P3] 评估并实现 Safari Web Extension 转换、构建与签名分发。先确认 GitHub macOS runner 的 Xcode/converter 能力和无证书产物形态；正式签名分发需要 Apple 开发者证书。
