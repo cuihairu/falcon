@@ -13,7 +13,9 @@
 #include <QComboBox>
 #include <QPushButton>
 #include <QLabel>
+#include <QGridLayout>
 #include <QSplitter>
+#include <QScrollArea>
 #include <QStackedWidget>
 #include <QSharedPointer>
 #include <QStringList>
@@ -150,8 +152,11 @@ private:
     QStackedWidget* stacked_widget_;  // 视图切换容器
     QLabel* empty_state_title_ = nullptr;
     QLabel* empty_state_desc_ = nullptr;
-    QComboBox* saved_config_combo_ = nullptr;
-    QPushButton* saved_config_connect_button_ = nullptr;
+    QLabel* empty_state_icon_ = nullptr;
+    QPushButton* empty_state_add_button_ = nullptr;
+    QScrollArea* saved_configs_scroll_ = nullptr;
+    QWidget* saved_configs_container_ = nullptr;
+    QGridLayout* saved_configs_layout_ = nullptr;
 
     // 左侧面板 - 存储选择器
     QWidget* left_panel_;

@@ -23,7 +23,6 @@
 #include <QFileInfo>
 #include <QDir>
 #include <QSettings>
-#include <QSignalBlocker>
 
 namespace falcon::desktop {
 
@@ -59,13 +58,13 @@ void CloudPage::create_empty_state()
     // 云盘图标(主题感知 SVG,40px 停在 72px 图标盘上;盘底走 QSS
     // {{accent_soft}} 自动换色;icon pixmap 为渲染快照,与页内既有图标
     // 同口径,主题切换经下一轮刷新重建)
-    auto* icon_label = new QLabel(empty_state_widget_);
-    icon_label->setObjectName("emptyStateGlyph");
-    icon_label->setFixedSize(72, 72);
-    icon_label->setPixmap(icons::themed(icons::Id::Cloud, icons::ColorRole::Accent)
-                              .pixmap(40, 40));
-    icon_label->setAlignment(Qt::AlignCenter);
-    layout->addWidget(icon_label, 0, Qt::AlignHCenter);
+    empty_state_icon_ = new QLabel(empty_state_widget_);
+    empty_state_icon_->setObjectName("emptyStateGlyph");
+    empty_state_icon_->setFixedSize(72, 72);
+    empty_state_icon_->setPixmap(
+        icons::themed(icons::Id::Cloud, icons::ColorRole::Accent).pixmap(40, 40));
+    empty_state_icon_->setAlignment(Qt::AlignCenter);
+    layout->addWidget(empty_state_icon_, 0, Qt::AlignHCenter);
 
     // 提示文本(字号/字重由 QSS #emptyStateTitle 统一管控)
     auto* title_label = new QLabel(tr("尚未配置云存储"), empty_state_widget_);
@@ -82,38 +81,36 @@ void CloudPage::create_empty_state()
     desc_label->setMinimumSize(320, 40);
     layout->addWidget(desc_label, 0, Qt::AlignHCenter);
 
-    auto* saved_config_row = new QHBoxLayout();
-    saved_config_combo_ = new QComboBox(empty_state_widget_);
-    saved_config_combo_->setMinimumWidth(240);
-    saved_config_connect_button_ = new QPushButton(tr("连接"), empty_state_widget_);
-    saved_config_connect_button_->setObjectName("primaryButton");
-    saved_config_row->addWidget(saved_config_combo_);
-    saved_config_row->addWidget(saved_config_connect_button_);
-    layout->addLayout(saved_config_row);
-    saved_config_combo_->hide();
-    saved_config_connect_button_->hide();
-    connect(saved_config_connect_button_, &QPushButton::clicked, this, [this]() {
-        const QString selected_name = saved_config_combo_->currentData().toString();
-        for (const auto& config : saved_configs_) {
-            if (config.name == selected_name) {
-                open_storage_config(config);
-                return;
-            }
-        }
-    });
+    saved_configs_scroll_ = new QScrollArea(empty_state_widget_);
+    saved_configs_scroll_->setObjectName("gridScrollArea");
+    saved_configs_scroll_->setFrameShape(QFrame::NoFrame);
+    saved_configs_scroll_->setWidgetResizable(true);
+    saved_configs_scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    saved_configs_scroll_->setMaximumHeight(240);
+    saved_configs_container_ = new QWidget(saved_configs_scroll_);
+    saved_configs_layout_ = new QGridLayout(saved_configs_container_);
+    saved_configs_layout_->setContentsMargins(4, 4, 4, 4);
+    saved_configs_layout_->setHorizontalSpacing(12);
+    saved_configs_layout_->setVerticalSpacing(12);
+    saved_configs_layout_->setColumnStretch(0, 1);
+    saved_configs_layout_->setColumnStretch(1, 1);
+    saved_configs_scroll_->setWidget(saved_configs_container_);
+    saved_configs_scroll_->hide();
+    layout->addWidget(saved_configs_scroll_);
 
     layout->addSpacing(16);
 
     // 添加配置按钮(accent 实底主按钮;图标随 AccentText 保证实底上可读)
-    auto* add_button = new QPushButton(tr("添加云存储"), empty_state_widget_);
-    add_button->setObjectName("primaryButton");
-    add_button->setIcon(icons::themed(icons::Id::FolderPlus, icons::ColorRole::AccentText));
-    add_button->setCursor(Qt::PointingHandCursor);
-    add_button->setMinimumWidth(200);
-    connect(add_button, &QPushButton::clicked, this, [this]() {
+    empty_state_add_button_ = new QPushButton(tr("添加云存储"), empty_state_widget_);
+    empty_state_add_button_->setObjectName("primaryButton");
+    empty_state_add_button_->setIcon(
+        icons::themed(icons::Id::FolderPlus, icons::ColorRole::AccentText));
+    empty_state_add_button_->setCursor(Qt::PointingHandCursor);
+    empty_state_add_button_->setMinimumWidth(200);
+    connect(empty_state_add_button_, &QPushButton::clicked, this, [this]() {
         show_config_panel();
     });
-    layout->addWidget(add_button, 0, Qt::AlignHCenter);
+    layout->addWidget(empty_state_add_button_, 0, Qt::AlignHCenter);
 
     layout->addStretch();
 }
@@ -215,31 +212,72 @@ void CloudPage::load_configs()
 
 void CloudPage::refresh_saved_configs()
 {
-    if (!saved_config_combo_) {
+    if (!saved_configs_layout_) {
         return;
     }
 
-    const QString selected_name = saved_config_combo_->currentData().toString();
-    const QSignalBlocker blocker(saved_config_combo_);
-    saved_config_combo_->clear();
-    for (const auto& config : saved_configs_) {
-        saved_config_combo_->addItem(config.name, config.name);
+    while (auto* item = saved_configs_layout_->takeAt(0)) {
+        if (auto* widget = item->widget()) {
+            delete widget;
+        }
+        delete item;
     }
 
-    const int selected_index = saved_config_combo_->findData(selected_name);
-    if (selected_index >= 0) {
-        saved_config_combo_->setCurrentIndex(selected_index);
+    for (int i = 0; i < saved_configs_.size(); ++i) {
+        const CloudStorageConfig config = saved_configs_.at(i);
+        auto* card = new QFrame(saved_configs_container_);
+        card->setObjectName("summaryCard");
+        card->setMinimumHeight(112);
+        elevation::apply(card, elevation::Level::Card);
+
+        auto* card_layout = new QVBoxLayout(card);
+        card_layout->setContentsMargins(14, 12, 14, 12);
+        card_layout->setSpacing(6);
+
+        auto* header = new QHBoxLayout();
+        auto* icon = new QLabel(card);
+        icon->setPixmap(icons::themed(icons::Id::Cloud, icons::ColorRole::Accent)
+                            .pixmap(18, 18));
+        auto* name = new QLabel(config.name, card);
+        name->setObjectName("sectionTitle");
+        header->addWidget(icon);
+        header->addWidget(name, 1);
+        auto* saved_label = new QLabel(tr("已保存"), card);
+        saved_label->setObjectName("cardInfoLabel");
+        header->addWidget(saved_label);
+        card_layout->addLayout(header);
+
+        auto* endpoint = new QLabel(
+            QStringLiteral("%1 · %2")
+                .arg(config.protocol.toUpper(), config.endpoint),
+            card);
+        endpoint->setObjectName("cardInfoLabel");
+        endpoint->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        card_layout->addWidget(endpoint);
+
+        auto* actions = new QHBoxLayout();
+        actions->addStretch();
+        auto* connect_button = new QPushButton(tr("连接"), card);
+        connect_button->setObjectName("primaryButton");
+        connect_button->setCursor(Qt::PointingHandCursor);
+        actions->addWidget(connect_button);
+        card_layout->addLayout(actions);
+        connect(connect_button, &QPushButton::clicked, this,
+                [this, config]() { open_storage_config(config); });
+
+        saved_configs_layout_->addWidget(card, i / 2, i % 2);
     }
 
     const bool has_saved_configs = !saved_configs_.isEmpty();
+    empty_state_icon_->setVisible(!has_saved_configs);
     empty_state_title_->setText(has_saved_configs ? tr("已保存的云存储")
                                                   : tr("尚未配置云存储"));
     empty_state_desc_->setText(
         has_saved_configs
-            ? tr("选择已保存的配置即可连接并浏览远端文件。")
+            ? tr("选择一个存储节点连接并浏览远端文件。")
             : tr("添加云存储配置后即可浏览与管理远端文件。"));
-    saved_config_combo_->setVisible(has_saved_configs);
-    saved_config_connect_button_->setVisible(has_saved_configs);
+    saved_configs_scroll_->setVisible(has_saved_configs);
+    empty_state_add_button_->setVisible(!has_saved_configs);
 }
 
 void CloudPage::persist_configs()
