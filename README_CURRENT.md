@@ -1,8 +1,8 @@
 # Falcon 项目当前状态（README_CURRENT）
 
-> 本文件是**给协作者看的现状快照**：按「已实现 / 已端到端验收 / 已随包发布」三档
-> 记录每项能力的实际证据。面向用户的介绍请看 `README.md`（英）与 `README.zh.md`（中）；
-> 进度明细与逐项验收记录看 `todo.md`（每行带 commit hash + 证据）。
+> 本文件是给协作者看的产品状态与能力边界摘要。面向用户的介绍请看
+> `README.md`（英）与 `README.zh.md`（中）；当前未完成工作只列在 `todo.md`，
+> 已完成实现经过保留在 `changelog/`。
 >
 > 最后核对：2026-12-06。下方构建与测试基线保留对应实测日期。
 
@@ -10,13 +10,13 @@
 
 CLI、daemon 和桌面端有常规下载闭环，NAS 与 Relay 有独立镜像构建。
 ED2K 完成了与 aMule 的互通验收，作为可选功能默认关闭。HLS/DASH 仍缺实际下载。
-设备直连和中继已通过专项工具的跨机验收，桌面与 daemon 的完整会话仍待接入。
+设备配对、文件传输和组同步已有实现；公网跨 NAT 验收、账号云端和好友/分享组远端服务仍有明确缺口。
 
 ## 能力状态表（三档口径）
 
 三档含义：
-- **已实现**：代码在主干，有单测覆盖；
-- **已端到端验收**：todo.md 有对应条目勾选，证据是本地回环测试或真实服务走查；
+- **已实现**：代码在主干，有对应测试或接口覆盖；
+- **已端到端验收**：通过本地回环、真实服务或跨设备实测；
 - **已随包发布**：出现在 nightly 滚动构建的产物里（见下「包产物」）。
 
 | 能力 | 已实现 | 已端到端验收 | 已随包发布 |
@@ -32,12 +32,12 @@ ED2K 完成了与 aMule 的互通验收，作为可选功能默认关闭。HLS/D
 | HLS/DASH | M3U8 解析与 URL 识别，下载为占位实现 | — | 默认关闭 |
 | 网盘直链解析（百度/夸克等） | ❌ | ❌ | ❌ 待用户点名目标网盘 |
 | 云存储浏览（S3/OSS/COS/Kodo/Upyun + WebDAV/SMB/SFTP） | ✅ 浏览，S3/WebDAV 支持上传 | ✅ 基础浏览与 S3/WebDAV 上传 | AppImage 运行时插件验收见 APPIMG-PLUGINS-001 |
-| 桌面端（Qt6，任务列表/托盘/主题/云盘页/资源搜索） | ✅ | ✅ 离屏截图沙盒走查 | ✅ |
+| 桌面端（Qt6，任务列表/托盘/主题/云盘页/资源搜索） | ✅ | ✅ 离屏构建和页面走查 | ✅ |
 | Daemon（aria2 兼容 JSON-RPC、Falcon 扩展与 WebSocket 事件流） | ✅ | ✅ SQLite 持久化 + 重启恢复 | ✅ |
 | CLI（aria2 风格参数） | ✅ | ✅ | ✅ |
 | 跨设备：配对码 + 设备台账 + RPC 帧泵传输 | ✅ | ✅ DDC-004/005/UI-D2D-001（f7cccd6） | ✅ |
-| 跨设备：打洞直连、DTLS 与中继 | ✅ 连接模块与专项工具 | ✅ DDC-006 已验证记载的真机拓扑，公网候选拓扑见 DDC-006b | 桌面及 daemon 的会话切换待接入 |
-| swarmd（P2SP 会合服务，阶段 0） | ✅ loopback e2e | ✅ 四测试 target | ❌ 未进包 |
+| 跨设备：打洞直连、DTLS 与中继 | ✅ 连接模块与专项工具 | ✅ 局域网跨设备路径；公网跨 NAT 仍待 DDC-006b | 相关会话和组同步按下方边界分项说明 |
+| swarmd（P2SP 会合与 Relay） | ✅ | ✅ loopback 与跨设备专项验收 | ❌ 未进包 |
 
 ## 包产物（nightly 滚动构建，见 `.github/workflows/nightly-build.yml`）
 
@@ -55,7 +55,7 @@ ED2K 完成了与 aMule 的互通验收，作为可选功能默认关闭。HLS/D
 
 - 全部滚动 `nightly` tag，版本标识 = nightly（display = 日期 + sha）；
 - **没有正式版本**：按项目红线，正式 Release 只在用户明确给出版本号后手动触发；
-- AppImage 工作流已加入 drives 插件复制和包内检查，发布产物及干净系统功能验收见 APPIMG-PLUGINS-001。
+- AppImage 工作流已加入 drives 插件复制和包内 ABI 检查；新双架构 Nightly 产物尚待 CI 生成后验收。
 
 ## 构建与测试基线
 
@@ -87,16 +87,18 @@ core/desktop「关于」/daemon RPC getVersion 用）vs `apps/cli`、`apps/daemo
 nightly 产物两个面各报各的（详表见 `docs/developer/release.md`）；统一属版本号
 决策，待用户拍板。仓库内无 CPack；打包全部在 GitHub Actions（nightly-build.yml）。
 
-## 当前开放工作（指向 todo.md，不在此复制）
+## 当前产品缺口
 
-按 todo.md 的 P0/P1 排序执行，逐项一条 commit + 勾行带证据。当前主要缺口：
+- **桌面 UI**：`docs/design/ui-next/index.html` 是当前视觉基准。真实界面仍待用户按相同窗口和数据状态验收；顶栏搜索目前只过滤下载任务，原型要求文件搜索与链接入口，这项差距仍开放。
+- **账号与分享**：账号会话、资料同步、好友请求和分享组同步尚未接入远端服务；相关页面的本地数据操作不等于云端能力。
+- **设备直连**：设备配对、传输和组同步已有实现与专项跨设备验证；公网跨 NAT 验收依赖外部安全组端口，具体条件见 `todo.md` 的 DDC-006b。
+- **发布包**：AppImage 插件部署代码已落地，新双架构产物尚待 CI 生成后在干净系统验证；正式 RC 仍须同一提交通过完整跨平台验收。
+- **下载协议**：HLS/DASH 还没有真实下载数据面；网盘分享链解析需按目标平台和授权方式另行立项。
 
-1. ED2K 发布配置与产物验证，HLS/DASH 实际下载实现。
-2. 跨设备会话接入桌面与 daemon，补全一次性传送、链接发送和同步。
-3. AppImage 插件、稳定版 RC 与 Windows 界面验收。
-4. 网盘直链解析仍需确定首批网盘与授权方式。
+具体任务和外部前置条件见 [`todo.md`](todo.md)。长期设计依据见
+[`docs/design/device-direct-connection.md`](docs/design/device-direct-connection.md)
+与 [`docs/design/ui-next/README.zh.md`](docs/design/ui-next/README.zh.md)。
 
 ---
 
-*核对记录：2026-12-05 DOC-STATUS-001 全面刷新（此前版本停在 2026-07-16，
-完成度百分比表述已废弃，改用上面的三档口径）。*
+*状态快照核对：2026-12-06。完成度百分比不作为项目进度口径。*

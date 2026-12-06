@@ -9,9 +9,8 @@
 > D3/D4）、§4（路线 A/B 拒绝记录）、§5（NAT 现状 2026-09 快照）；
 > [device-direct-connection.md](device-direct-connection.md)（DDC 打洞/信
 > 令/通道栈）。
-> 触发：todo「NAT/防火墙穿透评估」——路线 A（公共 BT DHT 桥接）/路线 B
-> （Falcon 私有 DHT）落地前补一轮评估（STUN/打洞或 UPnP 映射；纯 DHT
-> 公告对 NAT 后节点不可达）。
+> 本文是 P2SP/NAT 路线决策记录：对照 2026-09 的旧基线，核对 2026-12
+> 已完成的打洞、网关映射和认证信令实现，并据此明确后续阶段的最小接入路径。
 
 ## 1. 结论速览
 

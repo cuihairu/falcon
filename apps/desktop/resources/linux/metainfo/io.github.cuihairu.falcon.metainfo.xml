@@ -57,15 +57,13 @@
     <binary>falcon-daemon</binary>
   </provides>
   <screenshots>
-    <!-- Bundled desktop faces (warm theme, from the acceptance-evidence set
-         shipped in-repo so the XML validates and the links resolve on the
-         GitHub release page). -->
+    <!-- Product screenshots, kept separately from temporary review records. -->
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/cuihairu/falcon/main/docs/acceptance-evidence/ui-rd-002/theme_warm_light.png</image>
+      <image>https://raw.githubusercontent.com/cuihairu/falcon/main/docs/public/screenshots/falcon-desktop-warm-light.png</image>
       <caption>Main window — warm theme, light mode</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/cuihairu/falcon/main/docs/acceptance-evidence/ui-rd-002/theme_warm_dark.png</image>
+      <image>https://raw.githubusercontent.com/cuihairu/falcon/main/docs/public/screenshots/falcon-desktop-warm-dark.png</image>
       <caption>Main window — warm theme, dark mode</caption>
     </screenshot>
   </screenshots>

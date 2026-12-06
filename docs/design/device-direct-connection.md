@@ -1,31 +1,42 @@
 # Design: Device Direct Connection (P2P) — Device Code & NAT Traversal
 
-> Status: hardware fingerprint and public Relay confirmed. An interim
-> leaderless group model is accepted; membership and recovery details will be
-> reviewed during implementation.
-> Scope: give Falcon real device-to-device direct connections, replacing the
-> current local-only pairing UI.
+> Status (2026-12-06): device identity, independent signing keys, daemon-backed
+> SPAKE2 pairing, transfer RPC, authenticated relay signaling, UDP punch, and
+> device-group synchronization have implementations and focused tests. Public
+> cross-NAT acceptance remains open (DDC-006b). Relay encrypted-payload
+> forwarding and a unified desktop direct/relay session are not complete.
+> This document records the target architecture and current boundaries; it is
+> not evidence that every target path is production-ready.
 
 ## 1. Problem
 
-The current desktop pairing flow (`apps/desktop/src/dialogs/flow_dialogs.cpp`,
-`ShowCodeDialog` / `PairCodeDialog`) is **local-only**: `LocalStore::issue_code()`
-generates a random 6-digit code into a local JSON file with a 120 s TTL, and
-`verify_code()`/`consume_code()` check that same local file. No network exists
-behind the UI — the peer device is never contacted. Device IDs are
-`make_id("dev_")` = timestamp + random, so identity does not survive a
-reinstall.
+The first UI prototype used a local-only code store and did not contact another
+device. That path has since been replaced for real device pairing: the desktop
+requires daemon mode and calls `falcon.pairEnter`; the daemon performs the
+SPAKE2 exchange with the peer, consumes the one-time credential, and records
+the paired device. The local `LocalStore` still backs account/social preview
+flows and one-time local sessions; those are not the daemon pairing path.
+
+The current boundary is transport integration. Pairing, authenticated
+signaling, transfer RPC and group synchronization exist, but public cross-NAT
+connectivity and a unified direct/relay desktop session still need acceptance
+and implementation. See the repository root's `README_CURRENT.md` and its
+open items in `todo.md`.
 
 ## 2. Direct Paths and Public Relay
 
-Falcon addresses a selected device by its authenticated endpoint public key.
-It prefers a reachable direct candidate, including a candidate on the LAN.
-Off the LAN, the devices connect outbound to a configured public Relay and
-exchange authenticated connection candidates through a signaling service.
-They attempt a direct path while the Relay provides a way to reach the peer.
-When the transport can move to a verified direct path, it prefers it.
-If a path change requires reconnecting, an in-progress transfer resumes from
-its verified offset. [iroh connection model](https://www.iroh.computer/blog/iroh-on-QUIC-multipath)
+Target behavior: Falcon addresses a selected device by its authenticated
+endpoint key and prefers a reachable direct candidate, including a LAN
+candidate. Off the LAN, devices connect to a public Relay and exchange
+authenticated candidates through the signaling service. A verified direct
+path is preferred; otherwise the Relay carries encrypted payloads. Transfers
+resume from their verified offset after a path change.
+
+Current implementation boundary: authenticated candidate signaling and
+module-level direct UDP punch have cross-device evidence. DTLS/SCTP data
+channels and daemon transfer RPC are implemented separately. Public cross-NAT
+acceptance remains open, and the Relay's encrypted payload data plane is not
+yet wired into the desktop transfer flow.
 
 The Relay is publicly reachable. Access is scoped to authorized endpoints.
 Signaling and encrypted forwarding can share a deployment, with separate

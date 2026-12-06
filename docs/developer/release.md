@@ -80,9 +80,10 @@ Before a nightly is published:
 
 - [ ] CI (`cmake-multi-platform.yml`) green on all legs; green fast enough to
       verify tests actually ran (a ~40s green job may only have built).
-- [ ] Local acceptance evidence recorded in `todo.md` items (commit hashes +
-      evidence), or the item's acceptance is explicitly deferred to a real
-      device window.
+- [ ] Acceptance for any still-open release item in `todo.md` is satisfied or
+      explicitly deferred to a real-device window. Completed implementation
+      history belongs in `changelog/`; current capability boundaries belong in
+      `README_CURRENT.md`.
 - [ ] No new warning spam; full rebuilds when coverage is touched.
 - [ ] Windows desktop CI leg stays OFF until an MSVC probe passes (UI sandbox).
 
