@@ -214,6 +214,8 @@ void CloudPage::refresh_saved_configs()
         auto* card = new QFrame(saved_configs_container_);
         card->setObjectName("summaryCard");
         card->setMinimumHeight(112);
+        card->setMaximumHeight(148);
+        card->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
         elevation::apply(card, elevation::Level::Card);
 
         auto* card_layout = new QVBoxLayout(card);
@@ -258,7 +260,7 @@ void CloudPage::refresh_saved_configs()
             }
         });
 
-        saved_configs_layout_->addWidget(card, i / 2, i % 2);
+        saved_configs_layout_->addWidget(card, i / 2, i % 2, Qt::AlignTop);
     }
 
     const bool has_saved_configs = !saved_configs_.isEmpty();

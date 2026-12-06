@@ -205,6 +205,7 @@ void CloudPage::setup_ui()
     saved_configs_page_layout_ = new QVBoxLayout(saved_configs_page_);
     saved_configs_page_layout_->setContentsMargins(0, 0, 0, 0);
     saved_configs_page_layout_->setSpacing(12);
+    saved_configs_page_layout_->setAlignment(Qt::AlignTop);
     saved_configs_title_ = new QLabel(tr("云存储节点"), saved_configs_page_);
     saved_configs_title_->setObjectName("sectionTitle");
     saved_configs_title_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
@@ -219,7 +220,7 @@ void CloudPage::setup_ui()
     saved_configs_scroll_->setFrameShape(QFrame::NoFrame);
     saved_configs_scroll_->setWidgetResizable(true);
     saved_configs_scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    saved_configs_scroll_->setMaximumHeight(220);
+    saved_configs_scroll_->setMaximumHeight(176);
     saved_configs_scroll_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     saved_configs_container_ = new QWidget(saved_configs_scroll_);
     saved_configs_layout_ = new QGridLayout(saved_configs_container_);
