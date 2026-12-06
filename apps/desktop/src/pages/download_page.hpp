@@ -309,12 +309,14 @@ private:
     QPushButton* grid_view_button_ = nullptr;
     QPushButton* table_view_button_ = nullptr;
     QPushButton* more_button_;
+    QWidget* summary_container_ = nullptr;
     // 页头分段切换器(下载中|已完成),与侧栏 tab 双向同步
     // 两张汇总卡随视图切换 caption+value(下载中:活跃任务/当前速度; 已完成:已完成/总大小)
     QLabel* summary_value_first_ = nullptr;
     QLabel* summary_caption_first_ = nullptr;
     QLabel* summary_value_second_ = nullptr;
     QLabel* summary_caption_second_ = nullptr;
+    TaskDisplayStyle downloading_display_style_ = TaskDisplayStyle::Grid;
     QWidget* empty_state_widget_ = nullptr;
     QLabel* empty_state_icon_ = nullptr;
     QPushButton* empty_state_button_ = nullptr;

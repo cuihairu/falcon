@@ -112,6 +112,13 @@ void DownloadPage::create_task_grid()
 
 void DownloadPage::set_display_style(TaskDisplayStyle style)
 {
+    downloading_display_style_ = style;
+    if (view_mode_ == DownloadViewMode::Completed) {
+        grid_view_button_->setChecked(style == TaskDisplayStyle::Grid);
+        table_view_button_->setChecked(style == TaskDisplayStyle::Table);
+        emit display_style_changed(style == TaskDisplayStyle::Grid);
+        return;
+    }
     if (display_style_ == style) {
         return;
     }

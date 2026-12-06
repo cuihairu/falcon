@@ -188,13 +188,15 @@ void DownloadPage::create_hero_section()
 
 void DownloadPage::create_summary_cards()
 {
+    summary_container_ = new QWidget(this);
+    summary_container_->setObjectName("downloadSummary");
     auto* summary_layout = new QHBoxLayout();
     summary_layout->setSpacing(12);
 
     auto create_card = [this, summary_layout](const QString& caption,
                                                QLabel** value_label,
                                                QLabel** caption_label) {
-        auto* card = new QWidget(this);
+        auto* card = new QWidget(summary_container_);
         card->setObjectName("summaryCard");
         card->setMinimumWidth(kSummaryCardWidth);
         // 紧凑数值卡：固定高度，禁止被布局纵向拉伸（用户 bug 反馈）
@@ -228,7 +230,8 @@ void DownloadPage::create_summary_cards()
 
     auto* root_layout = qobject_cast<QVBoxLayout*>(layout());
     if (root_layout) {
-        root_layout->addLayout(summary_layout);
+        summary_container_->setLayout(summary_layout);
+        root_layout->addWidget(summary_container_);
     }
 }
 
@@ -396,7 +399,17 @@ void DownloadPage::create_task_table()
 void DownloadPage::set_view_mode(DownloadViewMode mode)
 {
     const bool changed = (view_mode_ != mode);
+    if (mode == DownloadViewMode::Completed) {
+        if (view_mode_ != DownloadViewMode::Completed) {
+            downloading_display_style_ = display_style_;
+        }
+        display_style_ = TaskDisplayStyle::Table;
+    } else if (view_mode_ == DownloadViewMode::Completed) {
+        display_style_ = downloading_display_style_;
+    }
     view_mode_ = mode;
+    grid_view_button_->setChecked(display_style_ == TaskDisplayStyle::Grid);
+    table_view_button_->setChecked(display_style_ == TaskDisplayStyle::Table);
     update_header_for_mode();
     // 列显隐随视图切换（重插行之前生效，避免错误列闪现）
     update_column_visibility();
@@ -414,6 +427,18 @@ void DownloadPage::set_view_mode(DownloadViewMode mode)
 
 void DownloadPage::update_header_for_mode()
 {
+    const bool completed = view_mode_ == DownloadViewMode::Completed;
+    summary_container_->setVisible(!completed);
+    grid_view_button_->parentWidget()->setVisible(!completed);
+    new_task_button_->setText(completed ? tr("批量操作") : tr("新建下载"));
+    new_task_button_->setObjectName(completed ? "downloadBatchButton" : "primaryButton");
+    new_task_button_->setIcon(completed
+        ? QIcon{}
+        : icons::themed(icons::Id::Plus, icons::ColorRole::AccentText));
+    new_task_button_->style()->unpolish(new_task_button_);
+    new_task_button_->style()->polish(new_task_button_);
+    more_button_->setVisible(!completed);
+
     switch (view_mode_) {
         case DownloadViewMode::Downloading:
             hero_title_label_->setText(tr("下载中"));

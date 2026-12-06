@@ -84,6 +84,10 @@ QString status_display_text(falcon::TaskStatus status)
 
 void DownloadPage::on_new_task_clicked()
 {
+    if (view_mode_ == DownloadViewMode::Completed) {
+        on_more_options_clicked();
+        return;
+    }
     emit new_task_requested();
 }
 
