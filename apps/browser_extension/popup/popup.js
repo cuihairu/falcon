@@ -210,7 +210,11 @@ async function main() {
   });
 
   document.getElementById("openOptions").addEventListener("click", async () => {
-    await api.runtime.openOptionsPage();
+    if (typeof api.runtime.openOptionsPage === "function") {
+      await api.runtime.openOptionsPage();
+    } else {
+      await api.tabs.create({ url: api.runtime.getURL("options/options.html") });
+    }
   });
 
   //--------------------------------------------------------------------------
