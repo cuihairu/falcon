@@ -35,22 +35,21 @@ inline LogLevel get_log_level() {
 
 #ifdef FALCON_USE_SPDLOG
 //==============================================================================
-// spdlog 后端（vcpkg 构建默认启用：见 libfalcon-core/CMakeLists.txt）
+// spdlog backend (enabled by default for vcpkg builds; see libfalcon-core).
 //
-// 设计要点：
-// - 公共接口（LogLevel / set_log_level / FALCON_LOG_* 宏）保持不变
-// - FMT 风格宏沿用 detail::format_log_message 预格式化（ostream 渲染任意
-//   类型参数），消息以纯文本 payload 进入 spdlog，避免 fmt 对非常规类型
-//   的编译期格式化要求，保持全部既有调用点的语义
-// - 自定义分流 sink 精确复刻旧输出格式："[LEVEL] message\n"，
-//   WARN 及以上 → stderr，其余 → stdout（每条消息立即 flush，同旧 endl）
+// Design notes:
+// - Keep the public LogLevel, set_log_level, and FALCON_LOG_* interfaces stable.
+// - Multi-argument format calls use spdlog's native compile-time checked API.
+//   Single-argument stream calls retain support for arbitrary streamable types.
+// - The custom routing sink preserves the legacy output format: "[LEVEL] message\n".
+//   Warnings and errors go to stderr; lower levels go to stdout, with immediate flush.
 //==============================================================================
 
-// 以下函数的实现集中在 src/logger.cpp：历史上全部 inline 于本头文件，
-// 每个包含它的 TU 都生成弱符号实例而链接器只保留一份机器码，覆盖
-// 计数只落在被选中的 TU，其余 TU 的实例永远显示未覆盖（测量水分）
+// These implementations live in src/logger.cpp. They were previously inline here,
+// producing weak instances in every translation unit while coverage only counted
+// the instance retained by the linker.
 
-/// falcon LogLevel → spdlog 级别映射
+/// Map Falcon log levels to spdlog levels.
 spdlog::level::level_enum to_spdlog_level(LogLevel level);
 
 class FalconConsoleSink final : public spdlog::sinks::base_sink<std::mutex> {
@@ -62,13 +61,13 @@ private:
     static const char* level_tag(spdlog::level::level_enum level);
 };
 
-/// 全局共享 logger（FALCON_LOG_* 的后端；惰性创建，级别取自全局存储）
+/// Return the shared logger used by FALCON_LOG_*; create it lazily with the global level.
 std::shared_ptr<spdlog::logger>& falcon_logger_storage();
 
 /**
- * @brief 获取全局 spdlog logger
+ * @brief Get the global spdlog logger.
  *
- * 供高级用法：附加自定义 sink、flush、注册错误处理等。
+ * Advanced use: attach sinks, flush, or register an error handler.
  */
 const std::shared_ptr<spdlog::logger>& falcon_logger();
 
@@ -76,8 +75,8 @@ void set_log_level(LogLevel level);
 
 void set_log_level(int level);
 
-// 日志输出函数（经 spdlog 分流 sink；消息作为纯文本数据传入，
-// 内含 '{' '}' 等字符不会被当作格式占位符）
+// These functions route plain-text messages through the spdlog sink. Braces in
+// the message are treated as data rather than format placeholders.
 void log_info(const std::string& msg);
 
 void log_debug(const std::string& msg);
@@ -88,7 +87,7 @@ void log_error(const std::string& msg);
 
 #else
 //==============================================================================
-// 内置回退后端（无 spdlog 的最小构建使用；行为与 spdlog 后端一致）
+// Built-in fallback backend for minimal builds without spdlog.
 //==============================================================================
 
 void set_log_level(LogLevel level);
@@ -121,9 +120,9 @@ std::string to_log_string(const char* value);
 
 std::string to_log_string(char* value);
 
-/// 格式串解析 + 占位符替换的核心循环（实现集中在 src/logger.cpp）。
-/// 纯算法不依赖模板参数；若留在头文件，每个 TU 会生成一份实例，
-/// 行级覆盖按实例分账产生不可消除的测量水分
+/// Parse the format string and substitute arguments in src/logger.cpp.
+/// This algorithm does not depend on template parameters, so keeping it out of
+/// the header avoids duplicate per-translation-unit coverage counts.
 std::string format_log_message_core(const std::string& format,
                                     const std::string* replacements,
                                     std::size_t replacement_count);
@@ -162,8 +161,8 @@ void log_errorf(const std::string& format, Args&&... args) {
 
 } // namespace falcon
 
-// STREAM 风格宏：先做级别快速判断（避免 ostringstream 开销），再经
-// log_* 输出（后端无关：spdlog 模式走 spdlog，回退模式走内置实现）
+// Stream-style macros check the log level before constructing an ostringstream.
+// They work with either the spdlog backend or the built-in fallback.
 #define FALCON_LOG_INFO_STREAM(msg)                                                  \
     do {                                                                             \
         if (static_cast<int>(::falcon::get_log_level()) >=                           \
@@ -174,7 +173,11 @@ void log_errorf(const std::string& format, Args&&... args) {
         }                                                                            \
     } while (0)
 
+#ifdef FALCON_USE_SPDLOG
+#define FALCON_LOG_INFO_FMT(...) ::falcon::falcon_logger()->info(__VA_ARGS__)
+#else
 #define FALCON_LOG_INFO_FMT(...) ::falcon::detail::log_infof(__VA_ARGS__)
+#endif
 
 #define FALCON_LOG_DEBUG_STREAM(msg)                                                 \
     do {                                                                             \
@@ -186,7 +189,11 @@ void log_errorf(const std::string& format, Args&&... args) {
         }                                                                            \
     } while (0)
 
+#ifdef FALCON_USE_SPDLOG
+#define FALCON_LOG_DEBUG_FMT(...) ::falcon::falcon_logger()->debug(__VA_ARGS__)
+#else
 #define FALCON_LOG_DEBUG_FMT(...) ::falcon::detail::log_debugf(__VA_ARGS__)
+#endif
 
 #define FALCON_LOG_WARN_STREAM(msg)                                                  \
     do {                                                                             \
@@ -198,7 +205,11 @@ void log_errorf(const std::string& format, Args&&... args) {
         }                                                                            \
     } while (0)
 
+#ifdef FALCON_USE_SPDLOG
+#define FALCON_LOG_WARN_FMT(...) ::falcon::falcon_logger()->warn(__VA_ARGS__)
+#else
 #define FALCON_LOG_WARN_FMT(...) ::falcon::detail::log_warnf(__VA_ARGS__)
+#endif
 
 #define FALCON_LOG_ERROR_STREAM(msg)                                                 \
     do {                                                                             \
@@ -210,7 +221,11 @@ void log_errorf(const std::string& format, Args&&... args) {
         }                                                                            \
     } while (0)
 
+#ifdef FALCON_USE_SPDLOG
+#define FALCON_LOG_ERROR_FMT(...) ::falcon::falcon_logger()->error(__VA_ARGS__)
+#else
 #define FALCON_LOG_ERROR_FMT(...) ::falcon::detail::log_errorf(__VA_ARGS__)
+#endif
 
 #define FALCON_DETAIL_ARG_N(                                                          \
     _1, _2, _3, _4, _5, _6, _7, _8, _9, _10, N, ...) N

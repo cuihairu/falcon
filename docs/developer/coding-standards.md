@@ -293,6 +293,13 @@ int result = calculate();  // Single-line comments go after the statement
 // 3. Finally process the response
 ```
 
+## Logging
+
+- Use multi-argument `FALCON_LOG_*` calls for formatted messages. With spdlog enabled, these calls use spdlog's native compile-time checked formatting API.
+- Use the stream-style macros when logging arbitrary streamable values or a single prebuilt message.
+- The current backend writes synchronously to the console and flushes each message. Do not enable asynchronous logging without measured throughput need and an explicit shutdown/flush policy.
+- Do not add file sinks until the application defines a stable log directory, retention limits, and handling for potentially sensitive log content. Reassess these choices when product requirements change.
+
 ## Formatting
 
 Use **clang-format** for automatic formatting, configured via `.clang-format`:
