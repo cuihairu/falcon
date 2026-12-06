@@ -174,6 +174,11 @@ if(TARGET falcon_swarm_client AND TARGET falcon_protocols)
     add_executable(falcon-invite-driver tools/invite_driver_main.cpp)
     target_link_libraries(falcon-invite-driver PRIVATE falcon_swarm_client)
     target_compile_features(falcon-invite-driver PRIVATE cxx_std_17)
+
+    # 硬件设备码验收工具（DDC-006a）：指纹采集 → 派生身份 → 展示码
+    add_executable(falcon-device-id tools/device_id_main.cpp)
+    target_link_libraries(falcon-device-id PRIVATE falcon_protocols)
+    target_compile_features(falcon-device-id PRIVATE cxx_std_17)
 endif()
 
 # ============================================================================
