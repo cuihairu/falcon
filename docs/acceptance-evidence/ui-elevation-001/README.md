@@ -36,8 +36,8 @@ Cold Utility II / Graphite Emerald）× 亮暗两模式下的窗口截图，共 
 2. **网格卡软底徽标**（`10e64e1`）：状态行改 `QLabel#cardStatusBadge`
    胶囊（右下角固定），QSS 基础样式（track 底/描边圆角 9/padding
    2×10）+ 四枚 `taskStatus` 属性选择器（done/failed/warn/running）
-   消费新 `{{success_soft}}`/`{{danger_soft}}`/`{{warn_soft}}`/
-   `{{accent_soft}}` hex-argb token（亮 α20 / 暗 α36，`theme_tokens`
+   消费新 `success_soft`/`danger_soft`/`warn_soft`/
+   `accent_soft` hex-argb token（亮 α20 / 暗 α36，`theme_tokens`
    派生）。idle 走中性 track 底。
 3. **表格状态列徽标**（`cbae836`）：新增
    `TableStatusBadgeDelegate`（列 4 = kColStatus 契约）painter 画
@@ -95,8 +95,8 @@ Cold Utility II / Graphite Emerald）× 亮暗两模式下的窗口截图，共 
    `card_hover`（卡片悬停实底，替代 overlay hack）与 `track`（进度槽）。
 4. **排版/间距 token**（`bc40bbd`）：`ThemeTypography`
    （11/12/13/14/18/22px）+ `ThemeSpacing`（gap 2/6/8/14、按钮 padding
-   7×14、卡片 16×18）逐值取自原型；QSS 经 `{{font_*}}`/
-   `{{pad_control_*}}` 消费——基准 14→13px（原型 body）、页头标题
+   7×14、卡片 16×18）逐值取自原型；QSS 经 `font_*`/
+   `pad_control_*` 消费——基准 14→13px（原型 body）、页头标题
    20→18px/700（`.page-head h1`）、统计数字 28→22px/700（`.num`，
    一稿 28px display 档按原型退役）、节标题 16→14px/700、品牌 15px/700、
    任务文件名 13px/600、主按钮 padding 7px 14px（`.btn`）。
@@ -118,7 +118,7 @@ Cold Utility II / Graphite Emerald）× 亮暗两模式下的窗口截图，共 
    状态行走 QSS `taskStatus` 属性选择器。空态截图无任务行，状态色请在
    有任务时观察（`theme_manager_test` 有映射断言）。
 5. **hover 补齐**：`#taskCard`/`#summaryCard` hover 实底
-   （`{{card_hover}}` = 原型 `--card-hover`，不再依赖 overlay 近似），
+   （`card_hover` = 原型 `--card-hover`，不再依赖 overlay 近似），
    数据表行 hover 全表通用（`QTableWidget/View::item:hover`）。
 6. **排版层级**：基准 13px 密度（原型 body）、页头 18px/700、统计
    22px/700 display 档、节标题 14px/700——整体字级与原型逐档对齐。
@@ -130,8 +130,8 @@ Cold Utility II / Graphite Emerald）× 亮暗两模式下的窗口截图，共 
 - Xvfb `:95`，屏幕 1400×900×24（无窗口管理器）
 - 真实二进制 `build-desktop/bin/falcon-desktop`
 - 每次启动前用隔离的临时 `HOME`/`XDG_CONFIG_HOME` 预置
-  `FalconTeam/Falcon.conf`：`[desktop] theme_family=<warm|cold|graphite>` +
-  `theme_mode=<light|dark>`（任务 DB 随之隔离，六张互不污染）
+  `FalconTeam/Falcon.conf`：`[desktop] theme_family={warm|cold|graphite}` +
+  `theme_mode={light|dark}`（任务 DB 随之隔离，六张互不污染）
 - **真实任务三连**：启动带 `falcon://add?url=http://127.0.0.1:9801/slow.bin`
   深链（对话框预填）→ 点「开始下载」；点「新建下载」→ 点 URL 输入框 →
   输入本地 `ok.bin` → 点「开始下载」（秒完成）；再建
@@ -162,7 +162,7 @@ Cold Utility II / Graphite Emerald）× 亮暗两模式下的窗口截图，共 
 
 另做**软底徽标像素扫描**（四轮新增；对每张截图卡片状态区采样）：
 warn（已暂停）与 danger（失败）两枚网格卡胶囊在 6/6 张中均可检出
-`{{*_soft}}` 软底与语义文字色（亮 α20 / 暗 α36 合成底），表格列徽标
+`*_soft` 软底与语义文字色（亮 α20 / 暗 α36 合成底），表格列徽标
 同一映射经 delegate 落屏（`StatusBadgesStyledInBothModes` 两模式
 QSS 断言 + 四轮截图肉眼复核）。
 
