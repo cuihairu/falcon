@@ -159,19 +159,18 @@ endif()
 # protocols（peer_punch）——两者缺席即不编（与 client 同守卫链）。
 # ============================================================================
 if(TARGET falcon_swarm_client AND TARGET falcon_protocols)
-    # This acceptance peer uses POSIX signal/poll primitives and is exercised
-    # by the Linux two-machine acceptance workflow. Keep it out of MSVC builds.
+    # The acceptance peers/drivers below use POSIX signal/poll primitives and
+    # are exercised by the Linux two-machine acceptance workflow. Keep them
+    # out of MSVC builds.
     if(NOT WIN32)
         add_executable(falcon-punch-peer tools/punch_peer_main.cpp)
         target_link_libraries(falcon-punch-peer PRIVATE falcon_swarm_client)
         target_compile_features(falcon-punch-peer PRIVATE cxx_std_17)
-    endif()
 
-    # 通道腿验收驱动（DDC-006）：打洞结果注入 SwarmDeviceChannel 的
-    # 三幕剧本（直连/阻断→relay/恢复切回）；B 端用 falcon-swarm-relay-peer
-    add_executable(falcon-channel-driver tools/channel_driver_main.cpp)
-    target_link_libraries(falcon-channel-driver PRIVATE falcon_swarm_client)
-    target_compile_features(falcon-channel-driver PRIVATE cxx_std_17)
+        add_executable(falcon-channel-driver tools/channel_driver_main.cpp)
+        target_link_libraries(falcon-channel-driver PRIVATE falcon_swarm_client)
+        target_compile_features(falcon-channel-driver PRIVATE cxx_std_17)
+    endif()
 
     # 邀请入组验收驱动（DDC-007b）：跨机真加密信道（relay 信令 + DTLS）
     # 走邀请握手三幕剧本（有效入组/烧码复用与新邀请诚实证明）
