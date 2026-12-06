@@ -69,6 +69,7 @@ using falcon::net::DeviceChannelSession;
 using falcon::net::DeviceGroupState;
 using falcon::net::DeviceGroupStore;
 using falcon::net::DeviceIdentity;
+using falcon::net::GroupChange;
 using falcon::net::GroupChangeApplier;
 using falcon::net::GroupChangeBroadcaster;
 using falcon::net::GroupInviteLedger;
@@ -311,7 +312,8 @@ struct FaceTally {
 int run_joiner(const std::string& key_path, const std::string& relay_host,
                int relay_port, const std::string& token,
                const std::string& peer_swarm, const std::string& script,
-               const std::string& invite_path, const std::string& joiner_name)
+               const std::string& invite_path, const std::string& joiner_name,
+               int watch_ms)
 {
     std::string key_error;
     SwarmKeyMaterial key = load_or_create_swarm_key(key_path, &key_error);
@@ -400,7 +402,7 @@ int run_joiner(const std::string& key_path, const std::string& relay_host,
         return 3;
     }
 
-    if (script == "join" || script == "honest") {
+    if (script == "join" || script == "honest" || script == "join-watch") {
         const std::string group_id = file.invite.invite.group_id;
         const bool sent = mux.send_invite_join(host_device, request);
         tally.record("send", sent, "");
@@ -458,6 +460,30 @@ int run_joiner(const std::string& key_path, const std::string& relay_host,
         }
     }
 
+    if (script == "join-watch" || script == "watch") {
+        // 在线观测窗：轮询快照版本跃迁（push 到达与去重后的稳定面——
+        // 版本单调且每版本恰记一行；重复投递不产生新行/回退）
+        const std::string group_id = file.invite.invite.group_id;
+        const auto deadline = std::chrono::steady_clock::now() +
+                              std::chrono::milliseconds(watch_ms);
+        std::int64_t last = -1;
+        DeviceGroupState state;
+        while (std::chrono::steady_clock::now() < deadline) {
+            if (groups.snapshot(group_id, state) && state.version != last) {
+                last = state.version;
+                std::cout << "CHANGE-SEEN version=" << state.version
+                          << " members=" << state.members.size() << std::endl;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        if (groups.snapshot(group_id, state)) {
+            std::cout << "FINAL-SNAPSHOT version=" << state.version
+                      << " members=" << state.members.size() << std::endl;
+        } else {
+            std::cout << "FINAL-SNAPSHOT version=0 members=0" << std::endl;
+        }
+    }
+
     if (script == "reuse") {
         // 已烧码复用（bob 消费过同一份邀请）→ kUsed
         if (mux.send_invite_join(host_device, request)) {
@@ -497,12 +523,20 @@ int run_joiner(const std::string& key_path, const std::string& relay_host,
 
 /* ---- 主持成员侧 ---- */
 
+/// 一幕：对端两层身份 + 可选宿主动作（挂链后执行；remove= 目标设备，
+/// 变更广播两遍——第二遍供在线对端版本门去重面）
+struct ActEntry {
+    std::string peer_swarm;
+    std::string peer_device;
+    std::string remove_target;  // 空 = 无动作
+};
+
 int run_host(const std::string& key_path, const std::string& relay_host,
              int relay_port, const std::string& token,
              const std::string& group_name, const std::string& other_name,
-             const std::vector<std::pair<std::string, std::string>>& acts,
+             const std::vector<ActEntry>& acts,
              const std::string& invite1_path, const std::string& invite2_path,
-             int act_hold_ms, int start_delay_ms)
+             int act_hold_ms, int pre_action_ms, int start_delay_ms)
 {
     std::string key_error;
     SwarmKeyMaterial key = load_or_create_swarm_key(key_path, &key_error);
@@ -569,8 +603,8 @@ int run_host(const std::string& key_path, const std::string& relay_host,
 
     int face_fail = 0;
     for (std::size_t i = 0; i < acts.size(); ++i) {
-        const std::string& peer_swarm = acts[i].first;
-        const std::string& peer_device = acts[i].second;
+        const std::string& peer_swarm = acts[i].peer_swarm;
+        const std::string& peer_device = acts[i].peer_device;
         std::cout << "ACT " << (i + 1) << " peer-swarm=" << peer_swarm
                   << " peer-device=" << peer_device << std::endl;
 
@@ -617,6 +651,25 @@ int run_host(const std::string& key_path, const std::string& relay_host,
                 ++face_fail;
             } else {
                 broadcaster.peer_online(peer_device);
+                if (!acts[i].remove_target.empty()) {
+                    // 宿主动作（挂链稳定后）：成员移除 + 变更广播两遍
+                    //（第二遍 = 重复投递，供在线对端版本门去重面）
+                    hold_window(pre_action_ms);
+                    try {
+                        const GroupChange change = groups.remove_member(
+                            group_id, acts[i].remove_target, host_device);
+                        broadcaster.broadcast(change);
+                        broadcaster.broadcast(change);
+                        std::cout << "ACTION act=" << (i + 1)
+                                  << " remove=" << acts[i].remove_target
+                                  << " version=" << change.version
+                                  << " broadcast=x2" << std::endl;
+                    } catch (const std::exception& e) {
+                        std::cout << "ACTION-FAIL act=" << (i + 1) << " err="
+                                  << e.what() << std::endl;
+                        ++face_fail;
+                    }
+                }
                 hold_window(act_hold_ms);
             }
         } else {
@@ -645,7 +698,8 @@ int main(int argc, char** argv)
                                      other_name = "ddc007b-other", acts_spec,
                                      invite1_path, invite2_path, peer_swarm,
                                      script, invite_path, joiner_name = "joiner";
-    int relay_port = 17800, act_hold_ms = 25000, start_delay_ms = 8000;
+    int relay_port = 17800, act_hold_ms = 25000, start_delay_ms = 8000,
+        pre_action_ms = 3000, watch_ms = 8000;
     bool show_id = false;
 
     for (int i = 1; i < argc; ++i) {
@@ -666,6 +720,8 @@ int main(int argc, char** argv)
         else if (arg == "--invite-out2") invite2_path = next();
         else if (arg == "--act-hold-ms") act_hold_ms = std::atoi(next().c_str());
         else if (arg == "--start-delay-ms") start_delay_ms = std::atoi(next().c_str());
+        else if (arg == "--pre-action-ms") pre_action_ms = std::atoi(next().c_str());
+        else if (arg == "--watch-ms") watch_ms = std::atoi(next().c_str());
         else if (arg == "--peer-swarm") peer_swarm = next();
         else if (arg == "--script") script = next();
         else if (arg == "--invite-file") invite_path = next();
@@ -674,12 +730,13 @@ int main(int argc, char** argv)
             std::cout
                 << "usage: falcon-invite-driver --role host|joiner [options]\n"
                 << "  host:   --key --relay-host --relay-port --token --group\n"
-                << "          --other-group --acts swarm:device[,swarm:device...]\n"
+                << "          --other-group --acts swarm:device[:remove=DEV][,...]\n"
                 << "          --invite-out p1 --invite-out2 p2 [--act-hold-ms]\n"
                 << "          [--start-delay-ms]\n"
                 << "  joiner: --key --relay-host --relay-port --token\n"
-                << "          --peer-swarm <host-swarm-id> --script join|reuse|honest\n"
-                << "          --invite-file <path> [--name <display>]\n";
+                << "          --peer-swarm <host-swarm-id>\n"
+                << "          --script join|reuse|honest|join-watch|watch\n"
+                << "          --invite-file <path> [--name <display>] [--watch-ms]\n";
             return 0;
         }
     }
@@ -717,20 +774,37 @@ int main(int argc, char** argv)
                       << std::endl;
             return 2;
         }
-        std::vector<std::pair<std::string, std::string>> acts;
+        std::vector<ActEntry> acts;
         std::stringstream ss(acts_spec);
         std::string item;
         while (std::getline(ss, item, ',')) {
-            const auto colon = item.find(':');
-            if (colon == std::string::npos) {
+            // 幕条目：swarm:device[:remove=TARGET_DEVICE]（动作可省）
+            const auto c1 = item.find(':');
+            if (c1 == std::string::npos) {
                 std::cout << "bad act entry: " << item << std::endl;
                 return 2;
             }
-            acts.emplace_back(item.substr(0, colon), item.substr(colon + 1));
+            ActEntry entry;
+            entry.peer_swarm = item.substr(0, c1);
+            const std::string rest = item.substr(c1 + 1);
+            const auto c2 = rest.find(':');
+            if (c2 == std::string::npos) {
+                entry.peer_device = rest;
+            } else {
+                entry.peer_device = rest.substr(0, c2);
+                const std::string action = rest.substr(c2 + 1);
+                const auto eq = action.find("remove=");
+                if (eq != 0) {
+                    std::cout << "bad act action: " << action << std::endl;
+                    return 2;
+                }
+                entry.remove_target = action.substr(7);
+            }
+            acts.push_back(entry);
         }
         return run_host(key_path, relay_host, relay_port, token, group_name,
                         other_name, acts, invite1_path, invite2_path,
-                        act_hold_ms, start_delay_ms);
+                        act_hold_ms, pre_action_ms, start_delay_ms);
     }
     if (role == "joiner") {
         if (peer_swarm.empty() || script.empty() || invite_path.empty()) {
@@ -738,12 +812,14 @@ int main(int argc, char** argv)
                       << std::endl;
             return 2;
         }
-        if (script != "join" && script != "reuse" && script != "honest") {
-            std::cout << "script must be join|reuse|honest" << std::endl;
+        if (script != "join" && script != "reuse" && script != "honest" &&
+            script != "join-watch" && script != "watch") {
+            std::cout << "script must be join|reuse|honest|join-watch|watch"
+                      << std::endl;
             return 2;
         }
         return run_joiner(key_path, relay_host, relay_port, token, peer_swarm,
-                          script, invite_path, joiner_name);
+                          script, invite_path, joiner_name, watch_ms);
     }
     std::cout << "unknown role: " << role << std::endl;
     return 2;
