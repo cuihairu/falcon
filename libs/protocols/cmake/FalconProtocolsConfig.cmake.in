@@ -45,7 +45,20 @@ if(@FALCON_PROTOCOLS_PACKAGE_NEEDS_EXPAT@)
 endif()
 
 if(@FALCON_PACKAGE_NEEDS_MINIUPNPC@)
-    find_dependency(miniupnpc CONFIG)
+    find_package(miniupnpc CONFIG QUIET)
+    if(NOT miniupnpc_FOUND)
+        # 无 config 包系统（Debian 家族）按构建侧同款逻辑手工派生
+        find_path(MINIUPNPC_INCLUDE_DIR miniupnpc/miniupnpc.h)
+        find_library(MINIUPNPC_LIBRARY NAMES miniupnpc)
+        if(NOT MINIUPNPC_INCLUDE_DIR OR NOT MINIUPNPC_LIBRARY)
+            set(FalconProtocols_FOUND OFF)
+        elseif(NOT TARGET miniupnpc::miniupnpc)
+            add_library(miniupnpc::miniupnpc UNKNOWN IMPORTED)
+            set_target_properties(miniupnpc::miniupnpc PROPERTIES
+                IMPORTED_LOCATION "${MINIUPNPC_LIBRARY}"
+                INTERFACE_INCLUDE_DIRECTORIES "${MINIUPNPC_INCLUDE_DIR}")
+        endif()
+    endif()
 endif()
 
 # SFTP 插件的 PRIVATE 静态依赖（导出闭包引用 libssh2 的 imported target；

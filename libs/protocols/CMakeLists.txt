@@ -306,6 +306,20 @@ endif()
 # （消费方按 nullptr 优雅降级），真库用例运行时 skip。
 if(FALCON_ENABLE_NAT)
     find_package(miniupnpc CONFIG QUIET)
+    # miniupnpc 兜底（与下方 libnatpmp 同款）：Debian 家族 libminiupnpc-dev
+    # 只有头+库+pkg-config、无 CMake config 包——缺这步 miniupnpc_DIR 恒
+    # NOTFOUND，本地树永远编 nullptr 工厂桩，UPnP 后端只剩 vcpkg/CI 树
+    # 能编译（本地验证盲区，真网关验收无从跑起）
+    if(NOT TARGET miniupnpc::miniupnpc)
+        find_path(MINIUPNPC_INCLUDE_DIR miniupnpc/miniupnpc.h)
+        find_library(MINIUPNPC_LIBRARY NAMES miniupnpc)
+        if(MINIUPNPC_INCLUDE_DIR AND MINIUPNPC_LIBRARY)
+            add_library(miniupnpc::miniupnpc UNKNOWN IMPORTED)
+            set_target_properties(miniupnpc::miniupnpc PROPERTIES
+                IMPORTED_LOCATION "${MINIUPNPC_LIBRARY}"
+                INTERFACE_INCLUDE_DIRECTORIES "${MINIUPNPC_INCLUDE_DIR}")
+        endif()
+    endif()
     find_path(NATPMP_INCLUDE_DIR natpmp.h)
     find_library(NATPMP_LIBRARY NAMES natpmp)
     # libnatpmp 无 config 包（纯 C 库），手工派生 imported target：

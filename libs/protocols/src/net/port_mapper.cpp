@@ -8,6 +8,9 @@
 #include <falcon/protocols/net/port_mapper.hpp>
 
 #include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <set>
 #include <thread>
 
 #ifdef _WIN32
@@ -24,6 +27,7 @@
 // ODR 冲突；前向声明侧同理，见 port_mapper.hpp 注释）
 #include <miniupnpc/igd_desc_parse.h>
 #include <miniupnpc/miniupnpc.h>
+#include <miniupnpc/miniwget.h>
 #include <miniupnpc/upnpcommands.h>
 #include <miniupnpc/upnpdev.h>
 #include <miniupnpc/upnperrors.h>
@@ -227,6 +231,77 @@ bool upnp_remove_mapping(const UPNPUrls& urls, const IGDdatas& data,
 
 namespace {
 
+// SSDP 响应里值得作为 IGD 候选尝试的 ST 形态（同一 IGD 常以多条 ST
+// 重复应答：rootdevice / InternetGatewayDevice / WANIPConnection）；
+// 同一设备的重复条目按 descURL 去重
+bool igd_like_st(const char* st) {
+    return st != nullptr &&
+           (std::strstr(st, "WANIPConnection") != nullptr ||
+            std::strstr(st, "WANPPPConnection") != nullptr ||
+            std::strstr(st, "InternetGatewayDevice") != nullptr ||
+            std::strstr(st, "rootdevice") != nullptr);
+}
+
+// 单候选动作：抓 desc（miniwget_getaddr 顺路带回到达该 IGD 的本端源
+// 地址，作 NewInternalClient）→ parserootdesc（IGDdatas 是定长数组拷贝，
+// xml 缓冲可即弃）→ GetUPNPUrls → 执行 action → FreeUPNPUrls。
+// tried_control_url 带回候选 ControlURL（去重/诊断用）。
+template <typename Action>
+bool try_igd_candidate(const UPNPDev& dev, Action&& action,
+                       std::string& tried_control_url) {
+    tried_control_url.clear();
+    char localip[64] = {0};
+    int status_code = -1;
+    int xmlsize = 0;
+    char* xml = static_cast<char*>(
+        miniwget_getaddr(dev.descURL, &xmlsize, localip,
+                         static_cast<int>(sizeof(localip)),
+                         /*scope=*/0, &status_code));
+    if (xml == nullptr) {
+        return false;
+    }
+    IGDdatas data{};
+    parserootdesc(static_cast<char*>(xml), xmlsize, &data);
+    std::free(xml);
+    UPNPUrls urls{};
+    GetUPNPUrls(&urls, &data, dev.descURL, /*scope=*/0);
+    if (urls.controlURL != nullptr) tried_control_url = urls.controlURL;
+    const bool ok = action(urls, data, localip);
+    FreeUPNPUrls(&urls);
+    return ok;
+}
+
+// 多候选迭代器：同网常有多台 IGD（主路由 + 二级路由/AP），且其中一台
+// 可能 IGD 控制面失效（答发现、答 GetExternalIPAddress、拒一切
+// AddPortMapping）——UPNP_GetValidIGD 只取一台、其 add 失败即全败。
+// 按 devlist 序逐台尝试直到一台接受；同一 descURL 的重复 ST 条目只
+// 尝试一次。真网关实证（DDC-002a，双 IGD 局域网）：首跳 MiniUPnPd
+// 控制面 501、上游真 WAN IGD 正常，无回退则打洞映射永远落败。
+class IgdCandidates {
+public:
+    explicit IgdCandidates(UPNPDev* devlist) : dev_(devlist) {}
+
+    bool next(const UPNPDev*& out_dev) {
+        while (dev_ != nullptr) {
+            const UPNPDev& cur = *dev_;
+            dev_ = dev_->pNext;
+            if (!igd_like_st(cur.st)) continue;
+            if (!seen_desc_.insert(cur.descURL != nullptr
+                                       ? cur.descURL
+                                       : "").second) {
+                continue;
+            }
+            out_dev = &cur;
+            return true;
+        }
+        return false;
+    }
+
+private:
+    UPNPDev* dev_;
+    std::set<std::string> seen_desc_;
+};
+
 class UpnpBackend : public IPortMappingBackend {
 public:
     explicit UpnpBackend(int discover_timeout_ms)
@@ -259,35 +334,46 @@ public:
             ~DevListGuard() { freeUPNPDevlist(dev); }
         } dev_guard{devlist};
 
-        UPNPUrls urls{};
-        IGDdatas data{};
-        char lanaddr[64] = {0};
-        char wanaddr[64] = {0};
-        // 1 = IGD 已连接、2 = IGD 未连接（仍可尝试）、3 = 非 IGD 设备
-        const int igd =
-            UPNP_GetValidIGD(devlist, &urls, &data, lanaddr,
-                             static_cast<int>(sizeof(lanaddr)), wanaddr,
-                             static_cast<int>(sizeof(wanaddr)));
-        if (igd != 1 && igd != 2) {
-            error = "no Internet Gateway Device found";
-            return false;
+        std::string tried;
+        IgdCandidates candidates(devlist);
+        const UPNPDev* dev = nullptr;
+        while (candidates.next(dev)) {
+            char wanaddr[64] = {0};
+            const bool ok = try_igd_candidate(
+                *dev,
+                [&](const UPNPUrls& urls, const IGDdatas& data,
+                    const char* lanaddr) {
+                    // 外部地址逐候选现查：多 IGD 网里「哪台在外侧」只有
+                    // 它自己知道；未报告时置空（上游按候选不完整收口）
+                    if (UPNP_GetExternalIPAddress(urls.controlURL,
+                                                  data.first.servicetype,
+                                                  wanaddr) !=
+                        UPNPCOMMAND_SUCCESS) {
+                        wanaddr[0] = '\0';
+                    }
+                    return detail::upnp_add_mapping(
+                        urls, data, lanaddr, wanaddr, req, want_port,
+                        out_external_port, out_external_ip, error);
+                },
+                tried);
+            if (ok) {
+                return true;
+            }
         }
-        // RAII：controlURL 等堆资源
-        struct UrlsGuard {
-            UPNPUrls* urls;
-            ~UrlsGuard() { FreeUPNPUrls(urls); }
-        } urls_guard{&urls};
-
-        return detail::upnp_add_mapping(urls, data, lanaddr, wanaddr, req,
-                                        want_port, out_external_port,
-                                        out_external_ip, error);
+        if (tried.empty()) {
+            error = "no Internet Gateway Device found";
+        }
+        return false;
     }
 
     bool remove(const PortMappingRequest& req,
                 uint16_t external_port,
                 std::string& error) override {
         // 重新发现 IGD（add 的 IGD 会话不保留——映射生命周期内网关
-        // 可能变化，删除时按当前网络状态找）
+        // 可能变化，删除时按当前网络状态找）。多 IGD 网里映射可能落在
+        // 任一台候选上（add 是「逐台试到接受为止」），清理必须全数
+        // 尝试：只删 GetValidIGD 选中的一台，其余台上的 714 会把真租
+        // 资报成已清（悬挂租约）。
         int discover_error = 0;
         UPNPDev* devlist =
             upnpDiscover(discover_timeout_ms_, nullptr, nullptr, 0, 0, 2,
@@ -301,25 +387,35 @@ public:
             ~DevListGuard() { freeUPNPDevlist(dev); }
         } dev_guard{devlist};
 
-        UPNPUrls urls{};
-        IGDdatas data{};
-        char lanaddr[64] = {0};
-        char wanaddr[64] = {0};
-        const int igd =
-            UPNP_GetValidIGD(devlist, &urls, &data, lanaddr,
-                             static_cast<int>(sizeof(lanaddr)), wanaddr,
-                             static_cast<int>(sizeof(wanaddr)));
-        if (igd != 1 && igd != 2) {
+        std::string tried;
+        std::string last_error;
+        bool any_cleaned = false;
+        IgdCandidates candidates(devlist);
+        const UPNPDev* dev = nullptr;
+        while (candidates.next(dev)) {
+            const bool ok = try_igd_candidate(
+                *dev,
+                [&](const UPNPUrls& urls, const IGDdatas& data,
+                    const char* /*lanaddr*/) {
+                    std::string err;
+                    // 714（该台无此条目）也按已清理计
+                    const bool removed = detail::upnp_remove_mapping(
+                        urls, data, req, external_port, err);
+                    if (!removed) last_error = err;
+                    return removed;
+                },
+                tried);
+            any_cleaned = any_cleaned || ok;
+        }
+        if (tried.empty() && !any_cleaned) {
             error = "no Internet Gateway Device found";
             return false;
         }
-        struct UrlsGuard {
-            UPNPUrls* urls;
-            ~UrlsGuard() { FreeUPNPUrls(urls); }
-        } urls_guard{&urls};
-
-        return detail::upnp_remove_mapping(urls, data, req, external_port,
-                                           error);
+        if (!any_cleaned) {
+            error = last_error;
+            return false;
+        }
+        return true;
     }
 
 private:
