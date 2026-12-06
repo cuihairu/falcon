@@ -11,10 +11,13 @@
 #include <fstream>
 #include <sstream>
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <iomanip>
 #include <cctype>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <system_error>
 #include <unordered_map>
 
@@ -70,6 +73,15 @@ std::string to_lower_copy(std::string s) {
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     }
     return s;
+}
+
+std::string temporary_suffix() {
+    static std::atomic<uint64_t> sequence{0};
+    const auto timestamp = std::chrono::steady_clock::now()
+                               .time_since_epoch()
+                               .count();
+    return ".falcon-" + std::to_string(timestamp) + "-" +
+           std::to_string(sequence.fetch_add(1, std::memory_order_relaxed));
 }
 
 /// 解析元数据行 "# key: value"（key 小写化；'#' 前缀与空白被剥离）
@@ -580,6 +592,14 @@ bool IncrementalDownloader::downloadChanged(const FileDiff& diff,
     FALCON_LOG_INFO("Downloading changed parts: {} bytes of {} total",
                    diff.totalChanged, diff.remoteSize);
 
+    if (diff.remoteSize > static_cast<uint64_t>(
+                              std::numeric_limits<std::size_t>::max()) ||
+        diff.remoteSize > static_cast<uint64_t>(
+                              std::numeric_limits<std::streamsize>::max())) {
+        FALCON_LOG_ERROR("Incremental output is too large: {} bytes", diff.remoteSize);
+        return false;
+    }
+
     // 成品写入独立缓冲，绝不就地改写本地读入的缓冲：rsync 计划中未变化段的
     // 本地源偏移可能与输出位置不同（远端插入/删除造成错位），交换顺序的匹配
     // 会让「段 A 的搬运目标 == 段 B 的搬运源」，就地写会先毁掉尚未读取的数据
@@ -608,6 +628,13 @@ bool IncrementalDownloader::downloadChanged(const FileDiff& diff,
         inFile.seekg(0, std::ios::beg);
         const uint64_t readLimit =
             divergent_copy ? localSize : std::min(localSize, diff.remoteSize);
+        if (readLimit > static_cast<uint64_t>(
+                            std::numeric_limits<std::size_t>::max()) ||
+            readLimit > static_cast<uint64_t>(
+                            std::numeric_limits<std::streamsize>::max())) {
+            FALCON_LOG_ERROR("Incremental source is too large: {} bytes", readLimit);
+            return false;
+        }
         if (readLimit > 0) {
             localData.resize(static_cast<size_t>(readLimit));
             inFile.read(reinterpret_cast<char*>(localData.data()),
@@ -620,27 +647,48 @@ bool IncrementalDownloader::downloadChanged(const FileDiff& diff,
     }
     inFile.close();
 
-    if (divergent_copy) {
-        // 逐段显式搬运：源与目标位置无关，天然别名安全
-        for (const auto& chunk : diff.chunks) {
-            if (chunk.changed || chunk.size == 0) {
-                continue;
-            }
-            const uint64_t src = (chunk.localOffset == ChunkInfo::kLocalOffsetAuto)
-                                     ? chunk.offset
-                                     : chunk.localOffset;
-            if (src + chunk.size > localData.size()) {
-                FALCON_LOG_ERROR("Local copy range out of bounds: "
-                                 "offset {} + size {} > local {} bytes",
-                                 src, chunk.size, localData.size());
+    uint64_t coveredBytes = 0;
+    for (const auto& chunk : diff.chunks) {
+        if (chunk.size == 0 || chunk.offset != coveredBytes ||
+            chunk.offset > diff.remoteSize ||
+            chunk.size > diff.remoteSize - chunk.offset) {
+            FALCON_LOG_ERROR("Invalid incremental chunk layout at offset {}",
+                             chunk.offset);
+            return false;
+        }
+        coveredBytes += chunk.size;
+        if (chunk.changed) {
+            continue;
+        }
+
+        const uint64_t sourceOffset =
+            chunk.localOffset == ChunkInfo::kLocalOffsetAuto
+                ? chunk.offset
+                : chunk.localOffset;
+        if (sourceOffset > localData.size() ||
+            chunk.size > localData.size() - sourceOffset) {
+            FALCON_LOG_ERROR("Local copy range out of bounds at offset {}",
+                             sourceOffset);
+            return false;
+        }
+
+        const auto* source = localData.data() + sourceOffset;
+        if (!diff.hashAlgorithm.empty() && !chunk.hash.empty()) {
+            const std::string data(reinterpret_cast<const char*>(source),
+                                   static_cast<std::size_t>(chunk.size));
+            if (calculateHash(data, diff.hashAlgorithm) != chunk.hash) {
+                FALCON_LOG_ERROR("Local chunk changed since comparison at offset {}",
+                                 chunk.offset);
                 return false;
             }
-            std::memcpy(output.data() + chunk.offset, localData.data() + src,
-                        static_cast<size_t>(chunk.size));
         }
-    } else if (!localData.empty()) {
-        // v1：本地区域与输出区域逐字节对齐，前缀直填
-        std::memcpy(output.data(), localData.data(), localData.size());
+
+        std::memcpy(output.data() + chunk.offset, source,
+                    static_cast<std::size_t>(chunk.size));
+    }
+    if (coveredBytes != diff.remoteSize) {
+        FALCON_LOG_ERROR("Incremental chunks do not cover the target file");
+        return false;
     }
 
     // 下载变化的部分
@@ -678,28 +726,80 @@ bool IncrementalDownloader::downloadChanged(const FileDiff& diff,
         }
     }
 
-    // 写入输出文件
-    std::ofstream outFile(outputPath, std::ios::binary);
+    const std::filesystem::path target(outputPath);
+    const std::string suffix = temporary_suffix();
+    const std::filesystem::path temporary = target.string() + suffix + ".tmp";
+    const std::filesystem::path backup = target.string() + suffix + ".bak";
+    std::ofstream outFile(temporary, std::ios::binary | std::ios::trunc);
     if (!outFile.is_open()) {
-        FALCON_LOG_ERROR("Failed to create output file: {}", outputPath);
+        FALCON_LOG_ERROR("Failed to create temporary output file: {}",
+                         temporary.string());
         return false;
     }
 
-    outFile.write(reinterpret_cast<const char*>(output.data()),
-                  static_cast<std::streamsize>(diff.remoteSize));
+    if (!output.empty()) {
+        outFile.write(reinterpret_cast<const char*>(output.data()),
+                      static_cast<std::streamsize>(diff.remoteSize));
+    }
+    outFile.flush();
+    if (!outFile) {
+        outFile.close();
+        std::error_code cleanupError;
+        std::filesystem::remove(temporary, cleanupError);
+        FALCON_LOG_ERROR("Failed to write temporary output file: {}",
+                         temporary.string());
+        return false;
+    }
     outFile.close();
 
     // 端到端整文件校验：分块校验只覆盖变化部分，未变化的本地区域
     // 在比较与下载之间可能被修改（成品 = 本地区域 + 下载块，任何一侧
     // 损坏都应拦在发布前）；不匹配绝不把损坏成品当成功留下
     if (diff.verifyDownload && !diff.fileHash.empty()) {
-        if (!verifyFile(outputPath, diff.fileHash)) {
-            FALCON_LOG_ERROR("Incremental output failed verification, removing: {}",
-                             outputPath);
-            std::error_code ec;
-            std::filesystem::remove(outputPath, ec);
+        if (!verifyFile(temporary.string(), diff.fileHash)) {
+            FALCON_LOG_ERROR("Incremental output failed verification: {}",
+                             temporary.string());
+            std::error_code cleanupError;
+            std::filesystem::remove(temporary, cleanupError);
             return false;
         }
+    }
+
+    std::error_code ec;
+    const bool targetExists = std::filesystem::exists(target, ec) && !ec;
+    if (ec) {
+        std::filesystem::remove(temporary, ec);
+        FALCON_LOG_ERROR("Failed to inspect output path: {}", outputPath);
+        return false;
+    }
+    if (targetExists) {
+        const bool regularFile = std::filesystem::is_regular_file(target, ec);
+        if (ec || !regularFile) {
+            std::error_code cleanupError;
+            std::filesystem::remove(temporary, cleanupError);
+            FALCON_LOG_ERROR("Output path is not a regular file: {}", outputPath);
+            return false;
+        }
+        std::filesystem::rename(target, backup, ec);
+        if (ec) {
+            std::filesystem::remove(temporary, ec);
+            FALCON_LOG_ERROR("Failed to preserve existing output: {}", outputPath);
+            return false;
+        }
+    }
+    std::filesystem::rename(temporary, target, ec);
+    if (ec) {
+        if (targetExists) {
+            std::error_code restoreError;
+            std::filesystem::rename(backup, target, restoreError);
+        }
+        std::error_code cleanupError;
+        std::filesystem::remove(temporary, cleanupError);
+        FALCON_LOG_ERROR("Failed to publish incremental output: {}", outputPath);
+        return false;
+    }
+    if (targetExists) {
+        std::filesystem::remove(backup, ec);
     }
 
     FALCON_LOG_INFO("Incremental download completed: {}", outputPath);
