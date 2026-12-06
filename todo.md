@@ -6,7 +6,7 @@
 
 ## 发布阻塞
 
-- [ ] APPIMG-PLUGINS-001 [P0] 完成 AppImage 运行时插件的发布验收。打包流程已加入 drives 插件及依赖部署、ABI 加载检查；待 Nightly 生成新双架构产物后，在干净系统验证插件发现、资源搜索、凭据重启读回和一个受支持的网盘流程，并记录实际支持的发行版。Ubuntu 22.04 当前受 GLIBC/GLIBCXX 基线限制，未列入支持范围。
+- [ ] APPIMG-PLUGINS-001 [P0] 完成 AppImage 运行时插件的发布验收。打包流程已加入 drives 插件及依赖部署、ABI 加载检查；待 Nightly 生成新双架构产物后，在干净系统验证插件发现、资源搜索、凭据重启读回和一个受支持的网盘流程，并记录实际支持的发行版。Ubuntu 22.04 当前受 GLIBC/GLIBCXX 基线限制，未列入支持范围。（2026-12-07 进度：nightly Windows 腿 `C1189` 已修 a4047d4——b8b749d 只守卫了 punch-peer，漏掉同带 POSIX-first `#error` 的 channel-driver，现已并入同一 `if(NOT WIN32)` 块；同夜 linux-arm64 的 AppStream `screenshot-image-not-found` 警告已随 18ce341 把截图迁到 `docs/public/screenshots/` 而过时，linux 腿为 runner shutdown infra。已重派夜构建 47697018780（a4047d4），watcher appimg-plugins-watch 每 20m 轮询；绿后取双架构 AppImage 走包内插件在位核验 + 干净系统验收。）
 - [ ] RELEASE-RC-001 [P0]【blocked：等待相关 CI 通过并产出同一提交的候选包】完成 Linux、Windows、macOS 发布候选验收。覆盖下载与重启续传、浏览器扩展接管、NAS 下载卷及任务记录重启持久化；记录各平台结果。已有单机 Linux、旧 ARM 候选和 NAS 重启验证不替代同提交三平台验收。
 
 ## 桌面界面
