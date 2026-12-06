@@ -15,6 +15,7 @@
 #include <cctype>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <system_error>
 #include <unordered_map>
 
@@ -96,35 +97,154 @@ bool parse_metadata_line(const std::string& line, std::string& key, std::string&
 bool IncrementalDownloader::applyPatch(const std::string& localPath,
                                       const std::string& patchData,
                                       const FileDiff& diff) {
-    // 应用补丁数据
     FALCON_LOG_INFO("Applying patch to {}", localPath);
 
-    // 补丁格式解析待实现；当前仅回写本地内容
-    (void)patchData;
-
-    // 读取本地文件
-    std::vector<uint8_t> fileData(diff.remoteSize);
-
-    std::ifstream inFile(localPath, std::ios::binary);
-    if (inFile.is_open()) {
-        inFile.read(reinterpret_cast<char*>(fileData.data()),
-                    static_cast<std::streamsize>(diff.localSize));
-        inFile.close();
-    }
-
-    // 解析补丁数据并应用
-    // 这里需要根据补丁格式进行解析
-
-    // 写回文件
-    std::ofstream outFile(localPath, std::ios::binary);
-    if (!outFile.is_open()) {
-        FALCON_LOG_ERROR("Failed to open file for writing: {}", localPath);
+    if (diff.remoteSize > static_cast<uint64_t>(
+                              std::numeric_limits<std::size_t>::max()) ||
+        diff.remoteSize > static_cast<uint64_t>(
+                              std::numeric_limits<std::streamsize>::max())) {
+        FALCON_LOG_ERROR("Patch output is too large: {} bytes", diff.remoteSize);
         return false;
     }
 
-    outFile.write(reinterpret_cast<const char*>(fileData.data()),
-                  static_cast<std::streamsize>(fileData.size()));
-    outFile.close();
+    std::vector<uint8_t> localData;
+    {
+        std::ifstream input(localPath, std::ios::binary | std::ios::ate);
+        if (!input.is_open()) {
+            FALCON_LOG_ERROR("Failed to open patch source: {}", localPath);
+            return false;
+        }
+        const auto end = input.tellg();
+        if (end < 0) {
+            FALCON_LOG_ERROR("Failed to determine patch source size: {}", localPath);
+            return false;
+        }
+        const auto sourceSize = static_cast<uint64_t>(end);
+        if (sourceSize != diff.localSize ||
+            sourceSize > static_cast<uint64_t>(
+                             std::numeric_limits<std::size_t>::max())) {
+            FALCON_LOG_ERROR("Patch source size mismatch: expected {}, got {}",
+                             diff.localSize, sourceSize);
+            return false;
+        }
+        localData.resize(static_cast<std::size_t>(sourceSize));
+        input.seekg(0, std::ios::beg);
+        if (!localData.empty()) {
+            input.read(reinterpret_cast<char*>(localData.data()),
+                       static_cast<std::streamsize>(localData.size()));
+            if (input.gcount() != static_cast<std::streamsize>(localData.size())) {
+                FALCON_LOG_ERROR("Failed to read patch source: {}", localPath);
+                return false;
+            }
+        }
+    }
+
+    std::vector<uint8_t> output(static_cast<std::size_t>(diff.remoteSize));
+    uint64_t outputOffset = 0;
+    std::size_t patchOffset = 0;
+    for (const auto& chunk : diff.chunks) {
+        if (chunk.size == 0 || chunk.offset != outputOffset ||
+            chunk.offset > diff.remoteSize ||
+            chunk.size > diff.remoteSize - chunk.offset) {
+            FALCON_LOG_ERROR("Invalid patch chunk layout at offset {}", chunk.offset);
+            return false;
+        }
+
+        const uint64_t sourceOffset =
+            chunk.localOffset == ChunkInfo::kLocalOffsetAuto
+                ? chunk.offset
+                : chunk.localOffset;
+        const uint8_t* chunkData = nullptr;
+        if (chunk.changed) {
+            if (patchOffset > patchData.size() ||
+                chunk.size > patchData.size() - patchOffset) {
+                FALCON_LOG_ERROR("Patch data is shorter than its changed chunks");
+                return false;
+            }
+            chunkData = reinterpret_cast<const uint8_t*>(patchData.data()) + patchOffset;
+            patchOffset += static_cast<std::size_t>(chunk.size);
+        } else {
+            if (sourceOffset > localData.size() ||
+                chunk.size > localData.size() - sourceOffset) {
+                FALCON_LOG_ERROR("Patch source range is out of bounds at offset {}",
+                                 sourceOffset);
+                return false;
+            }
+            chunkData = localData.data() + sourceOffset;
+        }
+
+        if (!diff.hashAlgorithm.empty() && !chunk.hash.empty()) {
+            const std::string data(reinterpret_cast<const char*>(chunkData),
+                                   static_cast<std::size_t>(chunk.size));
+            if (calculateHash(data, diff.hashAlgorithm) != chunk.hash) {
+                FALCON_LOG_ERROR("Patch chunk hash mismatch at offset {}", chunk.offset);
+                return false;
+            }
+        }
+
+        std::memcpy(output.data() + chunk.offset, chunkData,
+                    static_cast<std::size_t>(chunk.size));
+        outputOffset += chunk.size;
+    }
+
+    if (outputOffset != diff.remoteSize || patchOffset != patchData.size()) {
+        FALCON_LOG_ERROR("Patch data or chunk layout does not match the target size");
+        return false;
+    }
+
+    if (diff.verifyDownload && !diff.fileHash.empty()) {
+        const std::string data(output.begin(), output.end());
+        if (calculateHash(data, diff.hashAlgorithm.empty()
+                                    ? "sha256"
+                                    : diff.hashAlgorithm) != diff.fileHash) {
+            FALCON_LOG_ERROR("Patched file failed whole-file verification");
+            return false;
+        }
+    }
+
+    const std::filesystem::path target(localPath);
+    const std::filesystem::path temporary = target.string() + ".falcon-patch.tmp";
+    const std::filesystem::path backup = target.string() + ".falcon-patch.bak";
+    std::error_code ec;
+    std::filesystem::remove(temporary, ec);
+    ec.clear();
+    {
+        std::ofstream outputFile(temporary, std::ios::binary | std::ios::trunc);
+        if (!outputFile.is_open()) {
+            FALCON_LOG_ERROR("Failed to create patched output: {}", temporary.string());
+            return false;
+        }
+        if (!output.empty()) {
+            outputFile.write(reinterpret_cast<const char*>(output.data()),
+                             static_cast<std::streamsize>(output.size()));
+        }
+        outputFile.flush();
+        if (!outputFile) {
+            outputFile.close();
+            std::filesystem::remove(temporary, ec);
+            FALCON_LOG_ERROR("Failed to write patched output: {}", temporary.string());
+            return false;
+        }
+    }
+
+    std::filesystem::remove(backup, ec);
+    ec.clear();
+    std::filesystem::rename(target, backup, ec);
+    if (ec) {
+        std::filesystem::remove(temporary, ec);
+        FALCON_LOG_ERROR("Failed to preserve original file before patching: {}",
+                         localPath);
+        return false;
+    }
+    std::filesystem::rename(temporary, target, ec);
+    if (ec) {
+        std::error_code restoreError;
+        std::filesystem::rename(backup, target, restoreError);
+        std::filesystem::remove(temporary, restoreError);
+        FALCON_LOG_ERROR("Failed to publish patched file: {}", localPath);
+        return false;
+    }
+    std::filesystem::remove(backup, ec);
 
     FALCON_LOG_INFO("Patch applied successfully");
     return true;

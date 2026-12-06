@@ -266,7 +266,7 @@ TEST(IncrementalDownloadSupplement, DownloadChangedZeroSizeOutput) {
     EXPECT_TRUE(read_file(output).empty());
 }
 
-TEST(IncrementalDownloadSupplement, ApplyPatchRewritesFileToRemoteSize) {
+TEST(IncrementalDownloadSupplement, ApplyPatchRebuildsChangedChunks) {
     const std::string dir = make_temp_dir();
     const std::string local = write_temp_file(dir, "patch.bin", "ABCDEF");
 
@@ -275,11 +275,14 @@ TEST(IncrementalDownloadSupplement, ApplyPatchRewritesFileToRemoteSize) {
     diff.remotePath = "http://127.0.0.1/remote.bin";
     diff.localSize = 6;
     diff.remoteSize = 8;
+    diff.chunks = {
+        {0, 3, "", false},
+        {3, 5, "", true},
+    };
 
     IncrementalDownloader downloader;
-    EXPECT_TRUE(downloader.applyPatch(local, "patch-data", diff));
-    EXPECT_EQ(read_file(local).size(), 8U);
-    EXPECT_EQ(read_file(local).substr(0, 6), "ABCDEF");
+    EXPECT_TRUE(downloader.applyPatch(local, "12345", diff));
+    EXPECT_EQ(read_file(local), "ABC12345");
 }
 
 TEST(IncrementalDownloadSupplement, ApplyPatchWriteFailureReturnsFalse) {

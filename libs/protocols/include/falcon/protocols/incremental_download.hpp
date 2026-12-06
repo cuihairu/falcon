@@ -229,7 +229,10 @@ public:
                         ProgressCallback callback = nullptr);
 
     /**
-     * @brief 应用增量更新
+     * @brief Apply an incremental update
+     * @details patchData contains the changed chunk bytes concatenated in diff.chunks
+     * order. Unchanged chunks are copied from localPath using localOffset (or offset
+     * when localOffset is automatic). The chunks must cover the output contiguously.
      */
     bool applyPatch(const std::string& localPath,
                    const std::string& patchData,
