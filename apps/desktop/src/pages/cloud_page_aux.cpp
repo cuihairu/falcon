@@ -23,6 +23,7 @@
 #include <QFileInfo>
 #include <QDir>
 #include <QSettings>
+#include <QSignalBlocker>
 
 namespace falcon::desktop {
 
@@ -70,13 +71,36 @@ void CloudPage::create_empty_state()
     auto* title_label = new QLabel(tr("尚未配置云存储"), empty_state_widget_);
     title_label->setObjectName("emptyStateTitle");
     title_label->setAlignment(Qt::AlignCenter);
+    empty_state_title_ = title_label;
     layout->addWidget(title_label, 0, Qt::AlignHCenter);
 
     auto* desc_label = new QLabel(tr("添加云存储配置后即可浏览与管理远端文件。"), empty_state_widget_);
     desc_label->setObjectName("emptyStateBody");
     desc_label->setAlignment(Qt::AlignCenter);
     desc_label->setWordWrap(true);
+    empty_state_desc_ = desc_label;
+    desc_label->setMinimumSize(320, 40);
     layout->addWidget(desc_label, 0, Qt::AlignHCenter);
+
+    auto* saved_config_row = new QHBoxLayout();
+    saved_config_combo_ = new QComboBox(empty_state_widget_);
+    saved_config_combo_->setMinimumWidth(240);
+    saved_config_connect_button_ = new QPushButton(tr("连接"), empty_state_widget_);
+    saved_config_connect_button_->setObjectName("primaryButton");
+    saved_config_row->addWidget(saved_config_combo_);
+    saved_config_row->addWidget(saved_config_connect_button_);
+    layout->addLayout(saved_config_row);
+    saved_config_combo_->hide();
+    saved_config_connect_button_->hide();
+    connect(saved_config_connect_button_, &QPushButton::clicked, this, [this]() {
+        const QString selected_name = saved_config_combo_->currentData().toString();
+        for (const auto& config : saved_configs_) {
+            if (config.name == selected_name) {
+                open_storage_config(config);
+                return;
+            }
+        }
+    });
 
     layout->addSpacing(16);
 
@@ -158,6 +182,7 @@ void CloudPage::save_config()
 
     // 持久化配置
     persist_configs();
+    refresh_saved_configs();
 
     QMessageBox::information(this, tr("成功"),
         tr("配置「%1」已保存。").arg(config.name));
@@ -185,6 +210,36 @@ void CloudPage::load_configs()
 
     settings.endArray();
     settings.endGroup();
+    refresh_saved_configs();
+}
+
+void CloudPage::refresh_saved_configs()
+{
+    if (!saved_config_combo_) {
+        return;
+    }
+
+    const QString selected_name = saved_config_combo_->currentData().toString();
+    const QSignalBlocker blocker(saved_config_combo_);
+    saved_config_combo_->clear();
+    for (const auto& config : saved_configs_) {
+        saved_config_combo_->addItem(config.name, config.name);
+    }
+
+    const int selected_index = saved_config_combo_->findData(selected_name);
+    if (selected_index >= 0) {
+        saved_config_combo_->setCurrentIndex(selected_index);
+    }
+
+    const bool has_saved_configs = !saved_configs_.isEmpty();
+    empty_state_title_->setText(has_saved_configs ? tr("已保存的云存储")
+                                                  : tr("尚未配置云存储"));
+    empty_state_desc_->setText(
+        has_saved_configs
+            ? tr("选择已保存的配置即可连接并浏览远端文件。")
+            : tr("添加云存储配置后即可浏览与管理远端文件。"));
+    saved_config_combo_->setVisible(has_saved_configs);
+    saved_config_connect_button_->setVisible(has_saved_configs);
 }
 
 void CloudPage::persist_configs()

@@ -127,6 +127,7 @@ private:
     void save_config();
     void load_configs();
     void persist_configs();
+    void refresh_saved_configs();
 
     // 视图切换
     void show_empty_state();
@@ -147,6 +148,10 @@ private:
     QSplitter* splitter_;
     QWidget* empty_state_widget_;  // 空状态视图
     QStackedWidget* stacked_widget_;  // 视图切换容器
+    QLabel* empty_state_title_ = nullptr;
+    QLabel* empty_state_desc_ = nullptr;
+    QComboBox* saved_config_combo_ = nullptr;
+    QPushButton* saved_config_connect_button_ = nullptr;
 
     // 左侧面板 - 存储选择器
     QWidget* left_panel_;
