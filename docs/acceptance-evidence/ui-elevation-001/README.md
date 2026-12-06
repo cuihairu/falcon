@@ -130,8 +130,8 @@ Cold Utility II / Graphite Emerald）× 亮暗两模式下的窗口截图，共 
 - Xvfb `:95`，屏幕 1400×900×24（无窗口管理器）
 - 真实二进制 `build-desktop/bin/falcon-desktop`
 - 每次启动前用隔离的临时 `HOME`/`XDG_CONFIG_HOME` 预置
-  `FalconTeam/Falcon.conf`：`[desktop] theme_family={warm|cold|graphite}` +
-  `theme_mode={light|dark}`（任务 DB 随之隔离，六张互不污染）
+  `FalconTeam/Falcon.conf`：`[desktop]` 下 `theme_family` 取 `warm`、`cold` 或
+  `graphite`，`theme_mode` 取 `light` 或 `dark`（任务 DB 随之隔离，六张互不污染）
 - **真实任务三连**：启动带 `falcon://add?url=http://127.0.0.1:9801/slow.bin`
   深链（对话框预填）→ 点「开始下载」；点「新建下载」→ 点 URL 输入框 →
   输入本地 `ok.bin` → 点「开始下载」（秒完成）；再建

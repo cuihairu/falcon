@@ -85,8 +85,10 @@ TEST(DeviceSigningKeyTest, CloneFingerprintCannotImpersonate)
     EXPECT_EQ(id_a.public_key, id_b.public_key);  // 指纹同 → 设备码同（克隆成立）
 
     SigningKeyLoadResult ka, kb;
-    ASSERT_TRUE(load_or_create_signing_key(dir.root / "a" / "key.json", ka));
-    ASSERT_TRUE(load_or_create_signing_key(dir.root / "b" / "key.json", kb));
+    ASSERT_TRUE(load_or_create_signing_key(
+        (dir.root / "a" / "key.json").string(), ka));
+    ASSERT_TRUE(load_or_create_signing_key(
+        (dir.root / "b" / "key.json").string(), kb));
     EXPECT_NE(ka.record.public_key, kb.record.public_key);  // 签名钥各自独立
 
     const std::vector<uint8_t> msg{'a', 'u', 't', 'h'};

@@ -159,9 +159,13 @@ endif()
 # protocols（peer_punch）——两者缺席即不编（与 client 同守卫链）。
 # ============================================================================
 if(TARGET falcon_swarm_client AND TARGET falcon_protocols)
-    add_executable(falcon-punch-peer tools/punch_peer_main.cpp)
-    target_link_libraries(falcon-punch-peer PRIVATE falcon_swarm_client)
-    target_compile_features(falcon-punch-peer PRIVATE cxx_std_17)
+    # This acceptance peer uses POSIX signal/poll primitives and is exercised
+    # by the Linux two-machine acceptance workflow. Keep it out of MSVC builds.
+    if(NOT WIN32)
+        add_executable(falcon-punch-peer tools/punch_peer_main.cpp)
+        target_link_libraries(falcon-punch-peer PRIVATE falcon_swarm_client)
+        target_compile_features(falcon-punch-peer PRIVATE cxx_std_17)
+    endif()
 
     # 通道腿验收驱动（DDC-006）：打洞结果注入 SwarmDeviceChannel 的
     # 三幕剧本（直连/阻断→relay/恢复切回）；B 端用 falcon-swarm-relay-peer
