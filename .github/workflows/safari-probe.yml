@@ -103,8 +103,12 @@ jobs:
             exit 0
           fi
           xcodebuild -project "$PROJFILE" -list 2>&1 | tee -a probe-report.txt
-          SCHEME="$(xcodebuild -project "$PROJFILE" -list 2>/dev/null | awk '/Schemes:/{f=1;next} f&&/\(macOS\)/{print; exit}')"
+          SCHEME="$(xcodebuild -project "$PROJFILE" -list 2>/dev/null | awk '/Schemes:/{in_schemes=1;next} in_schemes&&NF{gsub(/^[[:space:]]+/, ""); print; exit}')"
           echo "scheme: $SCHEME" | tee -a probe-report.txt
+          if [ -z "$SCHEME" ]; then
+            echo "SKIP: no Xcode scheme was discovered" | tee -a probe-report.txt
+            exit 0
+          fi
           xcodebuild \
             -project "$PROJFILE" \
             -scheme "$SCHEME" \

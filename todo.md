@@ -41,4 +41,4 @@
 - [ ] P2SP 阶段 3 [P3] 按需求评估动态加入源、mDNS、R3 和多群组；触发条件见对应设计文档 §12/§13。
 - [ ] 网盘分享链解析增强 [P2] 按明确的目标网盘与授权方式分别立项（例如百度网盘、阿里云盘、夸克）。
 - [ ] EXT-AMO-001 [P2] 将 Firefox 扩展提交至 addons.mozilla.org。需要 Mozilla 账号和 AMO 审核；验收为审核通过并获得可永久安装的签名 XPI。
-- [ ] SAFARI-001 [P3] 评估并实现 Safari Web Extension 转换、构建与签名分发。先确认 GitHub macOS runner 的 Xcode/converter 能力和无证书产物形态；正式签名分发需要 Apple 开发者证书。
+- [ ] SAFARI-001 [P3] 完成 Safari Web Extension 转换、构建与签名分发。已确认 GitHub macOS runner 有 Xcode 26.6 和 converter，扩展项目转换成功；修正无签名构建的 scheme 解析后，仍需验证 unsigned app 产物及 Safari 实机接管。正式签名分发需要 Apple 开发者证书。
