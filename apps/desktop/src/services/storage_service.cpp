@@ -16,6 +16,7 @@
 #include <QFuture>
 #include <QElapsedTimer>
 #include <QDir>
+#include <QDateTime>
 #include <QSet>
 #include <QtConcurrent>
 #include <deque>
@@ -122,6 +123,16 @@ std::map<std::string, std::string> to_connection_options(const CloudStorageConfi
 // ============================================================================
 
 struct StorageService::Impl {
+    struct SearchIndexSnapshot {
+        QList<RemoteResourceInfo> entries;
+        QString root_path;
+        int max_directories = 0;
+        int max_depth = 0;
+        bool truncated = false;
+        QString error;
+        qint64 created_at_ms = 0;
+    };
+
     // 配置和连接状态
     QMap<QString, CloudStorageConfig> configs;
     std::map<QString, std::shared_ptr<falcon::IResourceBrowser>> browsers;
@@ -135,6 +146,8 @@ struct StorageService::Impl {
 
     // 当前路径缓存
     QMap<QString, QString> current_paths;
+    QMap<QString, SearchIndexSnapshot> search_indices;
+    QMap<QString, quint64> search_index_generations;
 
     /**
      * @brief 获取或创建指定配置的浏览器
@@ -302,6 +315,8 @@ bool StorageService::connect_storage(const CloudStorageConfig& config) {
         p_impl_->browsers[config.name] = std::move(shared_browser);
         p_impl_->connected[config.name] = true;
         p_impl_->current_paths[config.name] = "/";
+        p_impl_->search_indices.remove(config.name);
+        ++p_impl_->search_index_generations[config.name];
     }
 
     emit connected(config.name);
@@ -403,6 +418,8 @@ void StorageService::disconnect_storage(const QString& config_name) {
 
         p_impl_->connected[config_name] = false;
         p_impl_->current_paths.remove(config_name);
+        p_impl_->search_indices.remove(config_name);
+        ++p_impl_->search_index_generations[config_name];
     }
 
     if (browser) {
@@ -420,6 +437,13 @@ void StorageService::disconnect_storage(const QString& config_name) {
 
 bool StorageService::is_connected(const QString& config_name) const {
     return p_impl_->connected.value(config_name, false);
+}
+
+void StorageService::invalidate_search_index(const QString& config_name)
+{
+    QMutexLocker locker(&p_impl_->mutex);
+    p_impl_->search_indices.remove(config_name);
+    ++p_impl_->search_index_generations[config_name];
 }
 
 QStringList StorageService::connected_storages() const {
@@ -608,14 +632,69 @@ std::shared_ptr<std::atomic_bool> StorageService::search_directory_tree(
     const QString& keyword, TreeSearchCallback callback,
     int max_directories, int max_depth) {
     const QString needle = keyword.trimmed();
+    const QString normalized_root = QDir::cleanPath(
+        root_path.isEmpty() ? QStringLiteral("/") : root_path);
     const int directory_limit = qMax(1, max_directories);
     const int depth_limit = qMax(0, max_depth);
     const auto canceled = std::make_shared<std::atomic_bool>(false);
     const auto implementation = p_impl_;
     [[maybe_unused]] const auto search_future = QtConcurrent::run(
-        [implementation, config_name, root_path, needle, callback,
+        [implementation, config_name, normalized_root, needle, callback,
          directory_limit, depth_limit, canceled]() {
         QList<RemoteResourceInfo> matches;
+        if (needle.isEmpty()) {
+            if (callback) callback(matches, false, QString());
+            return;
+        }
+
+        constexpr qint64 kIndexTtlMs = 5 * 60 * 1000;
+        constexpr int kMaxIndexedEntries = 50000;
+        auto matching_entries = [&needle](const QList<RemoteResourceInfo>& entries,
+                                          bool* result_limit_reached) {
+            QList<RemoteResourceInfo> results;
+            results.reserve(qMin(entries.size(), 1000));
+            for (const RemoteResourceInfo& entry : entries) {
+                if (entry.name.contains(needle, Qt::CaseInsensitive) ||
+                    entry.path.contains(needle, Qt::CaseInsensitive)) {
+                    results.append(entry);
+                    if (results.size() >= 1000) {
+                        if (result_limit_reached) *result_limit_reached = true;
+                        break;
+                    }
+                }
+            }
+            return results;
+        };
+
+        Impl::SearchIndexSnapshot cached_index;
+        bool has_cached_index = false;
+        quint64 index_generation = 0;
+        {
+            QMutexLocker locker(&implementation->mutex);
+            index_generation = implementation->search_index_generations.value(config_name, 0);
+            const auto it = implementation->search_indices.constFind(config_name);
+            if (it != implementation->search_indices.cend() &&
+                it->root_path == normalized_root &&
+                it->max_directories >= directory_limit &&
+                it->max_depth >= depth_limit &&
+                QDateTime::currentMSecsSinceEpoch() - it->created_at_ms < kIndexTtlMs) {
+                cached_index = it.value();
+                has_cached_index = true;
+            } else if (it != implementation->search_indices.cend()) {
+                implementation->search_indices.remove(config_name);
+            }
+        }
+        if (has_cached_index) {
+            if (canceled->load()) return;
+            bool result_limit_reached = false;
+            matches = matching_entries(cached_index.entries, &result_limit_reached);
+            if (!canceled->load() && callback) {
+                callback(matches, cached_index.truncated || result_limit_reached,
+                         cached_index.error);
+            }
+            return;
+        }
+
         const auto browser = implementation->get_browser(config_name);
         if (!browser) {
             const QString message = QCoreApplication::translate(
@@ -630,18 +709,19 @@ std::shared_ptr<std::atomic_bool> StorageService::search_directory_tree(
         };
         std::deque<DirectoryEntry> pending;
         QSet<QString> visited;
-        const QString root = QDir::cleanPath(root_path.isEmpty()
-                                                 ? QStringLiteral("/") : root_path);
-        pending.push_back({root, 0});
-        visited.insert(root);
+        QList<RemoteResourceInfo> indexed_entries;
+        indexed_entries.reserve(4096);
+        pending.push_back({normalized_root, 0});
+        visited.insert(normalized_root);
         QStringList errors;
         int scanned_directories = 0;
+        int indexed_entry_count = 0;
         bool truncated = false;
-        constexpr int kMaxResults = 1000;
 
         while (!pending.empty()) {
             if (canceled->load()) return;
-            if (scanned_directories >= directory_limit || matches.size() >= kMaxResults) {
+            if (scanned_directories >= directory_limit ||
+                indexed_entry_count >= kMaxIndexedEntries) {
                 truncated = true;
                 break;
             }
@@ -667,13 +747,11 @@ std::shared_ptr<std::atomic_bool> StorageService::search_directory_tree(
                 if (info.path.isEmpty()) {
                     info.path = QDir::cleanPath(directory.path + QLatin1Char('/') + info.name);
                 }
-                if (info.name.contains(needle, Qt::CaseInsensitive) ||
-                    info.path.contains(needle, Qt::CaseInsensitive)) {
-                    matches.append(info);
-                    if (matches.size() >= kMaxResults) {
-                        truncated = true;
-                        break;
-                    }
+                indexed_entries.append(info);
+                ++indexed_entry_count;
+                if (indexed_entry_count >= kMaxIndexedEntries) {
+                    truncated = true;
+                    break;
                 }
 
                 if (resource.type != falcon::ResourceType::Directory) {
@@ -697,7 +775,35 @@ std::shared_ptr<std::atomic_bool> StorageService::search_directory_tree(
             ? QString()
             : QCoreApplication::translate("StorageService",
                                           "Some cloud directories could not be searched.");
-        if (callback) callback(matches, truncated, error_message);
+        Impl::SearchIndexSnapshot new_index;
+        new_index.entries = std::move(indexed_entries);
+        new_index.root_path = normalized_root;
+        new_index.max_directories = directory_limit;
+        new_index.max_depth = depth_limit;
+        new_index.truncated = truncated;
+        new_index.error = error_message;
+        new_index.created_at_ms = QDateTime::currentMSecsSinceEpoch();
+        bool index_stale = false;
+        {
+            QMutexLocker locker(&implementation->mutex);
+            if (implementation->connected.value(config_name, false) &&
+                implementation->search_index_generations.value(config_name, 0) ==
+                    index_generation) {
+                implementation->search_indices.insert(config_name, new_index);
+            } else {
+                index_stale = true;
+            }
+        }
+        bool result_limit_reached = false;
+        matches = matching_entries(new_index.entries, &result_limit_reached);
+        if (callback) {
+            const QString result_error = index_stale && new_index.error.isEmpty()
+                ? QCoreApplication::translate(
+                      "StorageService", "Cloud contents changed during indexing; search again.")
+                : new_index.error;
+            callback(matches, new_index.truncated || result_limit_reached || index_stale,
+                     result_error);
+        }
         });
     return canceled;
 }
@@ -726,8 +832,13 @@ bool StorageService::create_directory(const QString& config_name, const QString&
 
     try {
         std::string std_path = path.toStdString();
-        QMutexLocker browser_lock(&p_impl_->browser_mutex);
-        return browser->create_directory(std_path, false);
+        bool success = false;
+        {
+            QMutexLocker browser_lock(&p_impl_->browser_mutex);
+            success = browser->create_directory(std_path, false);
+        }
+        if (success) invalidate_search_index(config_name);
+        return success;
     } catch (...) {
         return false;
     }
@@ -741,8 +852,13 @@ bool StorageService::remove_resource(const QString& config_name, const QString& 
 
     try {
         std::string std_path = path.toStdString();
-        QMutexLocker browser_lock(&p_impl_->browser_mutex);
-        return browser->remove(std_path, recursive);
+        bool success = false;
+        {
+            QMutexLocker browser_lock(&p_impl_->browser_mutex);
+            success = browser->remove(std_path, recursive);
+        }
+        if (success) invalidate_search_index(config_name);
+        return success;
     } catch (...) {
         return false;
     }
@@ -757,8 +873,13 @@ bool StorageService::rename_resource(const QString& config_name, const QString& 
     try {
         std::string std_old_path = old_path.toStdString();
         std::string std_new_path = new_path.toStdString();
-        QMutexLocker browser_lock(&p_impl_->browser_mutex);
-        return browser->rename(std_old_path, std_new_path);
+        bool success = false;
+        {
+            QMutexLocker browser_lock(&p_impl_->browser_mutex);
+            success = browser->rename(std_old_path, std_new_path);
+        }
+        if (success) invalidate_search_index(config_name);
+        return success;
     } catch (...) {
         return false;
     }
@@ -773,8 +894,13 @@ bool StorageService::copy_resource(const QString& config_name, const QString& so
     try {
         std::string std_source_path = source_path.toStdString();
         std::string std_dest_path = dest_path.toStdString();
-        QMutexLocker browser_lock(&p_impl_->browser_mutex);
-        return browser->copy(std_source_path, std_dest_path);
+        bool success = false;
+        {
+            QMutexLocker browser_lock(&p_impl_->browser_mutex);
+            success = browser->copy(std_source_path, std_dest_path);
+        }
+        if (success) invalidate_search_index(config_name);
+        return success;
     } catch (...) {
         return false;
     }
@@ -878,6 +1004,7 @@ void StorageService::upload_file(const QString& config_name, const QString& loca
             emit error(config_name, message);
             return;
         }
+        invalidate_search_index(config_name);
         if (callback) {
             QMetaObject::invokeMethod(this, [callback]() {
                 callback(true, {});

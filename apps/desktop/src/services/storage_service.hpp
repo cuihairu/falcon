@@ -93,7 +93,7 @@ public:
     std::shared_ptr<std::atomic_bool> search_directory_tree(
         const QString& config_name, const QString& root_path,
         const QString& keyword, TreeSearchCallback callback,
-        int max_directories = 256, int max_depth = 8);
+        int max_directories = 4096, int max_depth = 32);
 
     RemoteResourceInfo get_resource_info(const QString& config_name, const QString& path);
 
@@ -141,6 +141,7 @@ signals:
                            const QString& message);
 
 private:
+    void invalidate_search_index(const QString& config_name);
     struct Impl;
     QSharedPointer<Impl> p_impl_;
 };

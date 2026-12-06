@@ -131,7 +131,7 @@ void CloudPage::search_remote_tree(const QString& keyword)
                         error.isEmpty()
                             ? QObject::tr("云盘搜索完成：找到 %1 项%2")
                                   .arg(results.size())
-                                  .arg(truncated ? QObject::tr("（已达到搜索范围上限）")
+                                  .arg(truncated ? QObject::tr("（搜索范围或结果显示已达上限）")
                                                  : QString())
                             : QObject::tr("云盘搜索完成，但部分目录不可访问。"));
                     emit page_guard->remote_search_finished(needle, truncated, error);

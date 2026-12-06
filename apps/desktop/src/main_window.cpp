@@ -1239,10 +1239,10 @@ void MainWindow::create_pages()
                     query, static_cast<int>(GlobalSearchCategory::Cloud));
                 top_bar_->set_search_status(
                     !error.isEmpty()
-                        ? error
+                        ? tr("部分云盘目录无法列出，结果可能不完整。请检查连接和目录读取权限。")
                         : (truncated
-                               ? tr("搜索范围已达上限（256 个目录、8 层或 1000 项），结果可能不完整。")
-                               : tr("已搜索当前连接的云盘，最多递归 8 层目录。")));
+                               ? tr("索引范围或结果显示已达上限（索引最多 4096 个目录、32 层或 50000 项，结果最多显示 1000 项）。")
+                               : tr("已搜索当前连接云盘；索引缓存 5 分钟，应用内文件变更后会重建。")));
                 top_bar_->reopen_search_popup();
             });
 
