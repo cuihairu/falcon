@@ -895,6 +895,8 @@ int main(int argc, char** argv)
             return 1;
         }
         snap(QStringLiteral("cloud_config_light_1120"));
+        shell.root->resize(960, 640);
+        snap(QStringLiteral("cloud_config_light_960"));
         delete shell.root;
         return 0;
     }
