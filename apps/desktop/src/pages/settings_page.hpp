@@ -309,6 +309,7 @@ private:
 
     // Appearance settings
     QLabel* current_theme_label_;
+    QLabel* current_theme_family_label_ = nullptr;
     QComboBox* theme_mode_combo_;
     QComboBox* theme_family_combo_;
     QComboBox* task_view_combo_;

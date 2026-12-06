@@ -148,6 +148,21 @@ void SettingsPage::set_theme_family_display(int family)
 {
     if (theme_family_buttons_ && theme_family_buttons_->button(family))
         theme_family_buttons_->button(family)->setChecked(true);
+    if (current_theme_family_label_) {
+        switch (family) {
+            case 0:
+                current_theme_family_label_->setText(tr("暖橙（默认）"));
+                break;
+            case 1:
+                current_theme_family_label_->setText(tr("冷蓝"));
+                break;
+            case 2:
+                current_theme_family_label_->setText(tr("石墨绿"));
+                break;
+            default:
+                break;
+        }
+    }
     if (theme_family_combo_ && family >= 0 &&
         family < theme_family_combo_->count() &&
         theme_family_combo_->currentIndex() != family) {

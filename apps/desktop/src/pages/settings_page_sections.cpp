@@ -617,6 +617,10 @@ QWidget* SettingsPage::create_appearance_section_widget()
         connect(button, &QPushButton::clicked, this, [this, i]() { theme_family_combo_->setCurrentIndex(i); });
     }
     theme_family_buttons_->button(0)->setChecked(true);
+    current_theme_family_label_ = new QLabel(tr("暖橙（默认）"), swatches);
+    current_theme_family_label_->setObjectName("cardInfoLabel");
+    swatch_layout->addSpacing(4);
+    swatch_layout->addWidget(current_theme_family_label_);
     family_row->addWidget(swatches);
     auto* mode_row = make_row(tr("主题模式"), tr("跟随系统时自动切换浅色或深色"));
     mode_row->addWidget(make_segments(theme_mode_buttons_, theme_mode_combo_,
