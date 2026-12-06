@@ -377,7 +377,9 @@ jobs:
           # through the stable C ABI with a stubbed host, so the green nightly
           # artifact proves the runtime behaviour, not just that the .so files
           # are present.
-          python3 scripts/accept_appimage_plugins.py \
+          # 本步开头 cd build-desktop/bin，脚本路径必须锚定 GITHUB_WORKSPACE
+          # （相对 scripts/ 会落到 build-desktop/bin/scripts 而不存在）
+          python3 "$GITHUB_WORKSPACE/scripts/accept_appimage_plugins.py" \
             --plugins squashfs-root/usr/bin/falcon/plugins --json
           echo "AppImage payload acceptance OK (discovery + search + config + cloud flow)"
 
