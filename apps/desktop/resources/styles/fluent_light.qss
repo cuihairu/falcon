@@ -744,6 +744,11 @@ QPushButton#viewSegmentButton:checked {
     font-weight: 600;
 }
 
+QWidget#themeModeSegmented QPushButton#viewSegmentButton:checked {
+    background-color: {{accent}};
+    color: {{accent_text}};
+}
+
 QPushButton#downloadBatchButton {
     background-color: {{surface}};
     border: 1px solid {{card}};

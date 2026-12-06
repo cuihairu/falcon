@@ -623,8 +623,11 @@ QWidget* SettingsPage::create_appearance_section_widget()
     swatch_layout->addWidget(current_theme_family_label_);
     family_row->addWidget(swatches);
     auto* mode_row = make_row(tr("主题模式"), tr("跟随系统时自动切换浅色或深色"));
-    mode_row->addWidget(make_segments(theme_mode_buttons_, theme_mode_combo_,
-                                      {tr("浅色"), tr("深色"), tr("跟随系统")}));
+    auto* theme_mode_segments = make_segments(
+        theme_mode_buttons_, theme_mode_combo_,
+        {tr("浅色"), tr("深色"), tr("跟随系统")});
+    theme_mode_segments->setObjectName("themeModeSegmented");
+    mode_row->addWidget(theme_mode_segments);
     current_theme_label_ = new QLabel(this);
     current_theme_label_->hide();
     auto* view_row = make_row(tr("任务列表视图"), QString());
