@@ -302,18 +302,10 @@ std::string IncrementalDownloader::calculateHash(const std::string& data,
 
     return ss.str();
 #else
-    // Fallback: simple hash implementation when OpenSSL is not available
-    // This is a simple XOR-based hash for placeholder purposes
     (void)algorithm;
-    FALCON_LOG_WARN("OpenSSL not available, using fallback hash implementation");
-    uint32_t hash = 0;
-    for (char c : data) {
-        hash = hash * 31 + static_cast<uint8_t>(c);
-    }
-
-    std::ostringstream ss;
-    ss << std::hex << std::setfill('0') << std::setw(8) << hash;
-    return ss.str();
+    (void)data;
+    FALCON_LOG_ERROR("Incremental hashing requires OpenSSL; refusing to emit an invalid digest");
+    return {};
 #endif
 }
 
@@ -350,6 +342,10 @@ std::vector<ChunkInfo> IncrementalDownloader::calculateChunkHashes(
 
         std::string chunkData(buffer.data(), currentChunkSize);
         std::string hash = calculateHash(chunkData, algorithm);
+        if (hash.empty()) {
+            FALCON_LOG_ERROR("Failed to hash file chunk at offset {}", offset);
+            return {};
+        }
 
         ChunkInfo info;
         info.offset = offset;
