@@ -168,6 +168,12 @@ if(TARGET falcon_swarm_client AND TARGET falcon_protocols)
     add_executable(falcon-channel-driver tools/channel_driver_main.cpp)
     target_link_libraries(falcon-channel-driver PRIVATE falcon_swarm_client)
     target_compile_features(falcon-channel-driver PRIVATE cxx_std_17)
+
+    # 邀请入组验收驱动（DDC-007b）：跨机真加密信道（relay 信令 + DTLS）
+    # 走邀请握手三幕剧本（有效入组/烧码复用与新邀请诚实证明）
+    add_executable(falcon-invite-driver tools/invite_driver_main.cpp)
+    target_link_libraries(falcon-invite-driver PRIVATE falcon_swarm_client)
+    target_compile_features(falcon-invite-driver PRIVATE cxx_std_17)
 endif()
 
 # ============================================================================
