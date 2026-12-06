@@ -1,0 +1,98 @@
+# SAFARI-001 feasibility probe (dispatch-only): can the GitHub macos runner
+# convert the Firefox extension into a Safari app extension project, and can
+# that project build without signing credentials? Exploratory: every stage
+# records its outcome and the run stays green as long as evidence is gathered.
+name: Safari Probe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain census
+        run: |
+          {
+            echo "## Toolchain"
+            xcode-select -p
+            xcodebuild -version
+            xcrun --version
+            sw_vers
+          } 2>&1 | tee probe-report.txt
+
+      - name: Converter presence and options
+        run: |
+          {
+            echo
+            echo "## safari-web-extension-converter"
+            if xcrun -f safari-web-extension-converter 2>&1; then
+              echo "converter: PRESENT"
+            else
+              echo "converter: MISSING"
+            fi
+            xcrun safari-web-extension-converter --help 2>&1 | head -60 || true
+          } 2>&1 | tee -a probe-report.txt
+
+      - name: Conversion attempt
+        run: |
+          set +e
+          PROJ="$RUNNER_TEMP/safari-proj"
+          mkdir -p "$PROJ"
+          echo
+          echo "## Conversion attempt" | tee -a probe-report.txt
+          xcrun safari-web-extension-converter \
+            apps/browser_extension \
+            --project-location "$PROJ" \
+            --app-name "Falcon" \
+            --bundle-identifier "io.github.cuihairu.falcon" \
+            --no-open 2>&1 | tee -a probe-report.txt
+          RC=${PIPESTATUS[0]}
+          echo "convert exit code: $RC" | tee -a probe-report.txt
+          echo
+          echo "## Generated project tree" | tee -a probe-report.txt
+          find "$PROJ" -maxdepth 4 | sed "s|$PROJ|<proj>|" | sort | tee -a probe-report.txt
+          echo "$PROJ" > "$RUNNER_TEMP/proj-path.txt"
+
+      - name: Build attempt without signing
+        run: |
+          set +e
+          PROJ="$(cat "$RUNNER_TEMP/proj-path.txt")"
+          PROJFILE="$(find "$PROJ" -maxdepth 2 -name '*.xcodeproj' | head -1)"
+          echo
+          echo "## Build attempt (unsigned)" | tee -a probe-report.txt
+          echo "project: $PROJFILE" | tee -a probe-report.txt
+          if [ -z "$PROJFILE" ]; then
+            echo "SKIP: no xcodeproj generated" | tee -a probe-report.txt
+            exit 0
+          fi
+          xcodebuild -project "$PROJFILE" -list 2>&1 | tee -a probe-report.txt
+          SCHEME="$(xcodebuild -project "$PROJFILE" -list 2>/dev/null | awk '/Schemes:/{f=1;next} f&&NF{print $1; exit}')"
+          echo "scheme: $SCHEME" | tee -a probe-report.txt
+          xcodebuild \
+            -project "$PROJFILE" \
+            -scheme "$SCHEME" \
+            -destination 'generic/platform=macOS' \
+            -configuration Release \
+            build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            2>&1 | tail -40 | tee -a probe-report.txt
+          RC=${PIPESTATUS[0]}
+          echo "build exit code: $RC" | tee -a probe-report.txt
+          echo
+          echo "## Conclusion inputs" | tee -a probe-report.txt
+          CONV="$(xcrun -f safari-web-extension-converter 2>/dev/null)"
+          echo "converter=$([ -n "$CONV" ] && echo present || echo missing)" | tee -a probe-report.txt
+          grep -E "convert exit code|build exit code" probe-report.txt | tee -a probe-report.txt
+
+      - name: Upload probe evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: safari-probe-report
+          path: probe-report.txt
+          if-no-files-found: error
