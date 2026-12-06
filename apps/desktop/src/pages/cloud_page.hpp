@@ -16,6 +16,7 @@
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QSharedPointer>
+#include <QStringList>
 #include "../services/storage_service.hpp"
 
 namespace falcon::desktop {
@@ -37,6 +38,11 @@ public:
     /// 测试/复用注入：外部持有 StorageService（缺省自建，行为不变）
     CloudPage(QWidget* parent, QSharedPointer<StorageService> storage_service);
     ~CloudPage() override;
+
+    QList<RemoteResourceInfo> search_loaded_entries(const QString& keyword) const;
+    void search_remote_tree(const QString& keyword);
+    void cancel_remote_search();
+    void focus_search_result(const QString& path);
 
     /// 携带外部文件进入云盘上传（todo UI-CLOUD-004）：任务菜单/文件详情
     /// 「添加到云盘」入口。已连接可上传目标（S3/WebDAV）时立即上传到
@@ -106,6 +112,8 @@ private slots:
 signals:
     // 下载请求信号
     void download_requested(const QString& url, const QString& local_path);
+    void remote_search_finished(const QString& keyword, bool truncated,
+                                const QString& error);
 
 private:
     void setup_ui();
@@ -176,6 +184,12 @@ private:
     CloudStorageConfig current_config_;
     QString current_config_name_;  // 当前连接的配置名称
     QString current_path_;
+    QString pending_search_focus_path_;
+    QString remote_search_keyword_;
+    QList<RemoteResourceInfo> remote_search_results_;
+    std::shared_ptr<std::atomic_bool> remote_search_cancel_;
+    quint64 remote_search_generation_ = 0;
+    bool remote_search_complete_ = false;
     bool is_connected_ = false;
     /// 「添加到云盘」携带进来、待上传的本地文件（空 = 无挂起）
     QString pending_upload_path_;

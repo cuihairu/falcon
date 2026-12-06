@@ -20,6 +20,7 @@
 #include "dialogs/add_download_dialog.hpp"
 #include "dialogs/device_picker_dialog.hpp"
 #include "dialogs/flow_dialogs.hpp"
+#include "dialogs/link_favorites_dialog.hpp"
 #include "utils/clipboard_monitor.hpp"
 #include "utils/url_detector.hpp"
 #include "utils/theme_manager.hpp"
@@ -54,6 +55,7 @@
 #include <QAction>
 #include <QMenu>
 #include <QUrl>
+#include <QUrlQuery>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -259,9 +261,76 @@ void MainWindow::create_top_bar()
     connect(top_bar_, &TopBar::maximizeClicked, this, &MainWindow::on_maximize_requested);
     connect(top_bar_, &TopBar::closeClicked, this, &MainWindow::on_close_requested);
 
-    // 搜索框回车 → 按文件名过滤下载页(表格/网格双视图共用)
-    connect(top_bar_, &TopBar::searchRequested, this, [this](const QString& text) {
+    // Preview local results while typing; Enter searches configured resource engines or applies the active scope.
+    connect(top_bar_, &TopBar::searchPreviewRequested, this,
+            [this](const QString& query, int category) {
+                if (cloud_page_) cloud_page_->cancel_remote_search();
+                update_global_search_results(query, category);
+            });
+    connect(top_bar_, &TopBar::searchRequested, this,
+            [this](const QString& text, int raw_category) {
+        const QString query = text.trimmed();
+        if (query.isEmpty()) {
+            return;
+        }
+        const UrlInfo url_info = UrlDetector::parse_url(query);
+        if (url_info.is_valid) {
+            top_bar_->hide_search_popup();
+            show_add_download_dialog(url_info, nullptr);
+            return;
+        }
+
+        const auto category = static_cast<GlobalSearchCategory>(raw_category);
+        switch (category) {
+        case GlobalSearchCategory::Downloads:
+            top_bar_->hide_search_popup();
+            side_bar_->activate_downloading_tab();
+            download_page_->set_text_filter(query);
+            break;
+        case GlobalSearchCategory::Cloud: {
+            side_bar_->activate_cloud_page();
+            top_bar_->set_search_results({}, tr("正在搜索已连接云盘…"));
+            top_bar_->set_search_status(QString());
+            cloud_page_->search_remote_tree(query);
+            break;
+        }
+        case GlobalSearchCategory::Devices:
+            top_bar_->hide_search_popup();
+            side_bar_->activate_devices_page();
+            break;
+        case GlobalSearchCategory::All:
+            if (!top_bar_->activate_first_search_result() && discovery_page_) {
+                top_bar_->hide_search_popup();
+                side_bar_->activate_discovery();
+                discovery_page_->search_keyword(query);
+            }
+            break;
+        case GlobalSearchCategory::Links:
+            update_global_search_results(query, raw_category);
+            break;
+        case GlobalSearchCategory::Favorites:
+        case GlobalSearchCategory::History:
+            top_bar_->activate_first_search_result();
+            break;
+        }
+    });
+
+    connect(top_bar_, &TopBar::searchResultActivated,
+            this, &MainWindow::activate_global_search_result);
+    connect(top_bar_, &TopBar::webSearchRequested, this, [this](const QString& text) {
+        const QString query = text.trimmed();
+        if (query.isEmpty()) return;
+        QUrl url(QStringLiteral("https://www.google.com/search"));
+        QUrlQuery parameters;
+        parameters.addQueryItem(QStringLiteral("q"), query);
+        url.setQuery(parameters);
+        QDesktopServices::openUrl(url);
+    });
+
+    // Keep download-list filtering separate; table and grid views share this filter.
+    connect(top_bar_, &TopBar::downloadFilterRequested, this, [this](const QString& text) {
         if (download_page_) {
+            side_bar_->activate_downloading_tab();
             download_page_->set_text_filter(text);
         }
     });
@@ -283,6 +352,49 @@ void MainWindow::create_top_bar()
     // 视图切换钮仅对下载页有意义,其他页禁用(避免无效点击)
     // connect 移至 create_content_area:content_stack_ 在彼处才创建,
     // 此处传 nullptr 连接从未生效(Qt 报 invalid nullptr parameter)
+}
+
+void MainWindow::update_global_search_results(const QString& query, int raw_category)
+{
+    if (!top_bar_) return;
+
+    const int last_category = static_cast<int>(GlobalSearchCategory::History);
+    const auto category = raw_category >= 0 && raw_category <= last_category
+        ? static_cast<GlobalSearchCategory>(raw_category)
+        : GlobalSearchCategory::All;
+    auto& store = LocalStore::instance();
+    const QList<RemoteResourceInfo> cloud_entries = cloud_page_
+        ? cloud_page_->search_loaded_entries(query) : QList<RemoteResourceInfo>{};
+    const auto paired_devices = store.paired_devices();
+    const auto nas_nodes = store.nas_nodes();
+    const auto favorites = LinkFavoritesDialog::load_favorites();
+    const auto share_records = store.share_records();
+    const auto synced_downloads = store.synced_downloads();
+
+    const auto response = GlobalSearchService::search(
+        query, category, latest_task_snapshots_, cloud_entries, paired_devices,
+        nas_nodes, favorites, share_records, synced_downloads);
+    top_bar_->set_search_results(response.results, response.empty_message);
+}
+
+void MainWindow::activate_global_search_result(const QString& action, const QString& value)
+{
+    if (action == QLatin1String("link")) {
+        const UrlInfo url_info = UrlDetector::parse_url(value);
+        if (url_info.is_valid) show_add_download_dialog(url_info, nullptr);
+    } else if (action == QLatin1String("download")) {
+        side_bar_->activate_downloading_tab();
+        download_page_->set_text_filter(value);
+    } else if (action == QLatin1String("cloud")) {
+        side_bar_->activate_cloud_page();
+        cloud_page_->focus_search_result(value);
+    } else if (action == QLatin1String("device")) {
+        side_bar_->activate_devices_page();
+    } else if (action == QLatin1String("nas")) {
+        side_bar_->activate_nas_nodes_page();
+    } else if (action == QLatin1String("share")) {
+        side_bar_->activate_share_records_page();
+    }
 }
 
 void MainWindow::open_url(const QString& url)
@@ -1116,15 +1228,32 @@ void MainWindow::create_pages()
     // 云盘页面
     cloud_page_ = new CloudPage(this, storage_service_);
     content_stack_->addWidget(cloud_page_);
+    connect(cloud_page_, &CloudPage::remote_search_finished, this,
+            [this](const QString& query, bool truncated, const QString& error) {
+                if (!top_bar_ || !top_bar_->search_popup_visible() ||
+                    top_bar_->search_text().trimmed() != query ||
+                    top_bar_->search_category() != GlobalSearchCategory::Cloud) {
+                    return;
+                }
+                update_global_search_results(
+                    query, static_cast<int>(GlobalSearchCategory::Cloud));
+                top_bar_->set_search_status(
+                    !error.isEmpty()
+                        ? error
+                        : (truncated
+                               ? tr("搜索范围已达上限（256 个目录、8 层或 1000 项），结果可能不完整。")
+                               : tr("已搜索当前连接的云盘，最多递归 8 层目录。")));
+                top_bar_->reopen_search_popup();
+            });
 
     // 发现页面
-    auto* discovery_page = new DiscoveryPage(this);
-    content_stack_->addWidget(discovery_page);
-    connect(discovery_page, &DiscoveryPage::configured_download_requested,
+    discovery_page_ = new DiscoveryPage(this);
+    content_stack_->addWidget(discovery_page_);
+    connect(discovery_page_, &DiscoveryPage::configured_download_requested,
             this, &MainWindow::on_configured_download_requested);
-    connect(discovery_page, &DiscoveryPage::direct_download_requested,
+    connect(discovery_page_, &DiscoveryPage::direct_download_requested,
             this, &MainWindow::on_direct_download_requested);
-    connect(discovery_page, &DiscoveryPage::manage_engines_requested,
+    connect(discovery_page_, &DiscoveryPage::manage_engines_requested,
             this, [this]() { content_stack_->setCurrentIndex(PAGE_SETTINGS); });
 
     // 回收站页面（操作转发 DownloadService，trash_changed 回来后刷新）

@@ -40,6 +40,7 @@ enum class Id {
     Cloud,
     Settings,
     Search,
+    Globe,
     LayoutGrid,
     List,
     Plus,

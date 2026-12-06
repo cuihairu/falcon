@@ -192,6 +192,60 @@ QLineEdit#searchEdit {
     border-radius: {{radius_control}}px;
 }
 
+/* ---------- Global search popup ---------- */
+
+QFrame#globalSearchPopup {
+    background-color: {{surface}};
+    border: 1px solid {{card}};
+    border-radius: {{radius_card}}px;
+}
+
+QPushButton#searchCategoryButton {
+    background-color: transparent;
+    color: {{text_secondary}};
+    border: 1px solid transparent;
+    border-radius: {{radius_small}}px;
+    padding: 6px 4px;
+    font-size: 12px;
+}
+
+QPushButton#searchCategoryButton:hover {
+    background-color: {{hover_bg}};
+}
+
+QPushButton#searchCategoryButton:checked {
+    background-color: {{accent}};
+    color: {{accent_text}};
+}
+
+QListWidget#globalSearchResults {
+    background-color: transparent;
+    border: 0;
+    outline: 0;
+}
+
+QListWidget#globalSearchResults::item {
+    padding: 7px 9px;
+    border-radius: {{radius_small}}px;
+}
+
+QListWidget#globalSearchResults::item:selected {
+    background-color: {{hover_bg}};
+    color: {{text}};
+}
+
+QLabel#searchEmptyState {
+    color: {{text_secondary}};
+    padding: 16px;
+}
+
+QLabel#searchStatusMessage {
+    color: {{text_secondary}};
+    border-top: 1px solid {{card}};
+    padding: 7px 4px 2px;
+    font-size: 11px;
+}
+
 QComboBox {
     background-color: {{surface}};
     color: {{text}};

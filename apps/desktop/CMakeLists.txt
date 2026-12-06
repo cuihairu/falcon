@@ -94,6 +94,7 @@ set(SOURCES
     src/utils/quirc/version_db.c
     src/services/storage_service.cpp
     src/services/search_service.cpp
+    src/services/global_search_service.cpp
     src/services/search_engine_catalog.cpp
     src/services/archive_extract.cpp
     src/services/extraction_service.cpp
@@ -144,6 +145,7 @@ set(HEADERS
     src/utils/icon_utils.hpp
     src/services/storage_service.hpp
     src/services/search_service.hpp
+    src/services/global_search_service.hpp
     src/services/search_engine_catalog.hpp
     src/services/archive_extract.hpp
     src/services/extraction_service.hpp

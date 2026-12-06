@@ -11,6 +11,12 @@
 #include <QPushButton>
 #include <QLineEdit>
 #include <QLabel>
+#include <QList>
+
+#include "../services/global_search_service.hpp"
+
+class QListWidget;
+class QLabel;
 
 namespace falcon::desktop {
 
@@ -37,10 +43,25 @@ public:
 
     /** 内容页切换时由 MainWindow 同步(视图切换仅对下载页有意义) */
     void set_view_toggle_enabled(bool enabled);
+    void set_search_results(const QList<GlobalSearchResult>& results,
+                            const QString& empty_message = QString());
+    void hide_search_popup();
+    void reopen_search_popup();
+    bool activate_first_search_result();
+    QString search_text() const;
+    GlobalSearchCategory search_category() const { return search_category_; }
+    bool search_popup_visible() const;
+    void set_search_status(const QString& message);
 
 signals:
     void newTaskClicked();
-    void searchRequested(const QString& text);
+    /// Submit a global keyword search or a supported download link.
+    void searchRequested(const QString& text, int category);
+    void searchPreviewRequested(const QString& text, int category);
+    void searchResultActivated(const QString& action, const QString& value);
+    void webSearchRequested(const QString& text);
+    /// Filter the download list without starting resource search.
+    void downloadFilterRequested(const QString& text);
     void refreshClicked();
     void viewToggleClicked();
     void minimizeClicked();
@@ -50,15 +71,26 @@ signals:
 protected:
     void mousePressEvent(QMouseEvent* event) override;
     void mouseDoubleClickEvent(QMouseEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     void setup_ui();
     void update_window_button_icons();
+    void show_search_popup();
+    void update_search_popup_position();
 
     QLabel* brand_mark_ = nullptr;
     QLabel* brand_title_ = nullptr;
     // 搜索相关
     QLineEdit* search_edit_ = nullptr;
+    QPushButton* download_filter_button_ = nullptr;
+    QPushButton* web_search_button_ = nullptr;
+    QWidget* search_popup_ = nullptr;
+    QListWidget* search_results_ = nullptr;
+    QLabel* search_empty_ = nullptr;
+    QLabel* search_status_ = nullptr;
+    QList<QPushButton*> search_category_buttons_;
+    GlobalSearchCategory search_category_ = GlobalSearchCategory::All;
 
     // 功能按钮
     QPushButton* refresh_button_ = nullptr;

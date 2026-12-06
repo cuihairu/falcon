@@ -48,6 +48,12 @@ DiscoveryPage::DiscoveryPage(QWidget* parent)
 
 DiscoveryPage::~DiscoveryPage() = default;
 
+void DiscoveryPage::search_keyword(const QString& keyword)
+{
+    search_input_->setText(keyword.trimmed());
+    perform_search();
+}
+
 void DiscoveryPage::setup_ui()
 {
     auto* main_layout = new QVBoxLayout(this);

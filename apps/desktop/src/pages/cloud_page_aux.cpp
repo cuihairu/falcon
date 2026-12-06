@@ -408,6 +408,18 @@ void CloudPage::on_directory_loaded(const QString& config_name, const QString& p
         return;
     }
     update_file_list_with_data(resources);
+    if (!pending_search_focus_path_.isEmpty()) {
+        for (int row = 0; row < file_table_->rowCount(); ++row) {
+            auto* item = file_table_->item(row, 0);
+            if (item && item->data(Qt::UserRole).toString() == pending_search_focus_path_) {
+                file_table_->setCurrentCell(row, 0);
+                file_table_->selectRow(row);
+                file_table_->scrollToItem(item);
+                break;
+            }
+        }
+        pending_search_focus_path_.clear();
+    }
     show_pending_upload();
 }
 

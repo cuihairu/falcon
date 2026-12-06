@@ -15,7 +15,10 @@
 #include <QMutex>
 #include <QFuture>
 #include <QElapsedTimer>
+#include <QDir>
+#include <QSet>
 #include <QtConcurrent>
+#include <deque>
 #include <functional>
 
 #include <falcon/storage/resource_browser.hpp>
@@ -598,6 +601,105 @@ void StorageService::list_directory(const QString& config_name, const QString& p
             emit error(config_name, error_msg);
         }
     });
+}
+
+std::shared_ptr<std::atomic_bool> StorageService::search_directory_tree(
+    const QString& config_name, const QString& root_path,
+    const QString& keyword, TreeSearchCallback callback,
+    int max_directories, int max_depth) {
+    const QString needle = keyword.trimmed();
+    const int directory_limit = qMax(1, max_directories);
+    const int depth_limit = qMax(0, max_depth);
+    const auto canceled = std::make_shared<std::atomic_bool>(false);
+    const auto implementation = p_impl_;
+    [[maybe_unused]] const auto search_future = QtConcurrent::run(
+        [implementation, config_name, root_path, needle, callback,
+         directory_limit, depth_limit, canceled]() {
+        QList<RemoteResourceInfo> matches;
+        const auto browser = implementation->get_browser(config_name);
+        if (!browser) {
+            const QString message = QCoreApplication::translate(
+                "StorageService", "Browser not connected");
+            if (callback) callback(matches, false, message);
+            return;
+        }
+
+        struct DirectoryEntry {
+            QString path;
+            int depth = 0;
+        };
+        std::deque<DirectoryEntry> pending;
+        QSet<QString> visited;
+        const QString root = QDir::cleanPath(root_path.isEmpty()
+                                                 ? QStringLiteral("/") : root_path);
+        pending.push_back({root, 0});
+        visited.insert(root);
+        QStringList errors;
+        int scanned_directories = 0;
+        bool truncated = false;
+        constexpr int kMaxResults = 1000;
+
+        while (!pending.empty()) {
+            if (canceled->load()) return;
+            if (scanned_directories >= directory_limit || matches.size() >= kMaxResults) {
+                truncated = true;
+                break;
+            }
+
+            const DirectoryEntry directory = pending.front();
+            pending.pop_front();
+            std::vector<falcon::RemoteResource> resources;
+            try {
+                QMutexLocker browser_lock(&implementation->browser_mutex);
+                falcon::ListOptions options;
+                options.show_hidden = false;
+                options.sort_by = "name";
+                resources = browser->list_directory(directory.path.toStdString(), options);
+            } catch (const std::exception& exception) {
+                errors.append(QString::fromStdString(exception.what()));
+                ++scanned_directories;
+                continue;
+            }
+            ++scanned_directories;
+
+            for (const auto& resource : resources) {
+                RemoteResourceInfo info = to_qt_resource_info(resource);
+                if (info.path.isEmpty()) {
+                    info.path = QDir::cleanPath(directory.path + QLatin1Char('/') + info.name);
+                }
+                if (info.name.contains(needle, Qt::CaseInsensitive) ||
+                    info.path.contains(needle, Qt::CaseInsensitive)) {
+                    matches.append(info);
+                    if (matches.size() >= kMaxResults) {
+                        truncated = true;
+                        break;
+                    }
+                }
+
+                if (resource.type != falcon::ResourceType::Directory) {
+                    continue;
+                }
+                if (directory.depth >= depth_limit) {
+                    truncated = true;
+                    continue;
+                }
+                const QString child_path = info.path;
+                if (!child_path.isEmpty() && !visited.contains(child_path)) {
+                    visited.insert(child_path);
+                    pending.push_back({child_path, directory.depth + 1});
+                }
+            }
+        }
+
+        if (!pending.empty()) truncated = true;
+        if (canceled->load()) return;
+        const QString error_message = errors.isEmpty()
+            ? QString()
+            : QCoreApplication::translate("StorageService",
+                                          "Some cloud directories could not be searched.");
+        if (callback) callback(matches, truncated, error_message);
+        });
+    return canceled;
 }
 
 RemoteResourceInfo StorageService::get_resource_info(const QString& config_name, const QString& path) {

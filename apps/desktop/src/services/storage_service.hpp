@@ -18,6 +18,9 @@
 #include <QEventLoop>
 #include <QTimer>
 
+#include <atomic>
+#include <memory>
+
 namespace falcon::desktop {
 
 /**
@@ -84,6 +87,13 @@ public:
     using ResourceListCallback = std::function<void(const QList<RemoteResourceInfo>&)>;
     void list_directory(const QString& config_name, const QString& path,
                        ResourceListCallback callback);
+
+    using TreeSearchCallback = std::function<void(
+        const QList<RemoteResourceInfo>& results, bool truncated, const QString& error)>;
+    std::shared_ptr<std::atomic_bool> search_directory_tree(
+        const QString& config_name, const QString& root_path,
+        const QString& keyword, TreeSearchCallback callback,
+        int max_directories = 256, int max_depth = 8);
 
     RemoteResourceInfo get_resource_info(const QString& config_name, const QString& path);
 

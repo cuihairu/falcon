@@ -21,6 +21,7 @@
         <file alias="cloud.svg">resources/icons/cloud.svg</file>
         <file alias="settings.svg">resources/icons/settings.svg</file>
         <file alias="search.svg">resources/icons/search.svg</file>
+        <file alias="globe.svg">resources/icons/globe.svg</file>
         <file alias="layout-grid.svg">resources/icons/layout-grid.svg</file>
         <file alias="list.svg">resources/icons/list.svg</file>
         <file alias="plus.svg">resources/icons/plus.svg</file>

@@ -10,9 +10,18 @@
 #include "../utils/icon_utils.hpp"
 
 #include <QHBoxLayout>
+#include <QVBoxLayout>
+#include <QFrame>
 #include <QIcon>
+#include <QApplication>
+#include <QLabel>
+#include <QListWidget>
+#include <QListWidgetItem>
 #include <QMouseEvent>
+#include <QKeyEvent>
 #include <QWindow>
+#include <QGuiApplication>
+#include <QScreen>
 
 namespace falcon::desktop {
 
@@ -26,6 +35,18 @@ constexpr int kWindowButtonWidth = 40;
 constexpr int kWindowButtonHeight = 30;
 constexpr int kWindowIconSize = 12;
 constexpr int kWindowButtonSpacing = 4;
+constexpr int kSearchPopupWidth = 560;
+constexpr int kSearchPopupMaxHeight = 420;
+
+const QList<QString>& search_category_labels()
+{
+    static const QList<QString> labels = {
+        QObject::tr("综合"), QObject::tr("链接"), QObject::tr("云盘"),
+        QObject::tr("下载"), QObject::tr("其他设备"), QObject::tr("网址收藏"),
+        QObject::tr("历史记录")
+    };
+    return labels;
+}
 } // namespace
 
 TopBar::TopBar(QWidget* parent)
@@ -34,7 +55,10 @@ TopBar::TopBar(QWidget* parent)
     setup_ui();
 }
 
-TopBar::~TopBar() = default;
+TopBar::~TopBar()
+{
+    if (qApp) qApp->removeEventFilter(this);
+}
 
 void TopBar::setup_ui()
 {
@@ -62,9 +86,9 @@ void TopBar::setup_ui()
 
     main_layout->addLayout(brand_layout);
 
-    // 搜索框(回车 → 过滤下载任务);限宽,不随窗口无限拉伸
+    // Global search routes keywords to resource search and supported links to download confirmation.
     search_edit_ = new QLineEdit(this);
-    search_edit_->setPlaceholderText(tr("过滤下载任务"));
+    search_edit_->setPlaceholderText(tr("搜索文件或粘贴下载链接"));
     search_edit_->setObjectName("searchEdit");
     search_edit_->setClearButtonEnabled(true);
     search_edit_->addAction(icons::themed(Id::Search, ColorRole::TextSecondary),
@@ -72,9 +96,118 @@ void TopBar::setup_ui()
     search_edit_->setFixedHeight(34);
     search_edit_->setMaximumWidth(380);
     connect(search_edit_, &QLineEdit::returnPressed, this, [this]() {
-        emit searchRequested(search_edit_->text());
+        emit searchRequested(search_edit_->text(), static_cast<int>(search_category_));
+    });
+    connect(search_edit_, &QLineEdit::textEdited, this, [this](const QString& text) {
+        set_search_status(QString());
+        show_search_popup();
+        emit searchPreviewRequested(text, static_cast<int>(search_category_));
     });
     main_layout->addWidget(search_edit_, 5);
+
+    auto* popup = new QFrame(this, Qt::Tool | Qt::FramelessWindowHint |
+                                   Qt::WindowDoesNotAcceptFocus);
+    popup->setObjectName("globalSearchPopup");
+    popup->setFrameShape(QFrame::StyledPanel);
+    popup->setLineWidth(1);
+    popup->setMinimumWidth(420);
+    popup->setMaximumWidth(kSearchPopupWidth);
+    popup->setAttribute(Qt::WA_StyledBackground, true);
+    popup->setAttribute(Qt::WA_ShowWithoutActivating, true);
+    auto* popup_layout = new QVBoxLayout(popup);
+    popup_layout->setContentsMargins(10, 10, 10, 8);
+    popup_layout->setSpacing(8);
+
+    auto* category_bar = new QWidget(popup);
+    auto* category_layout = new QHBoxLayout(category_bar);
+    category_layout->setContentsMargins(0, 0, 0, 0);
+    category_layout->setSpacing(4);
+    const auto& labels = search_category_labels();
+    for (int i = 0; i < labels.size(); ++i) {
+        auto* button = new QPushButton(labels.at(i), category_bar);
+        button->setCheckable(true);
+        button->setObjectName("searchCategoryButton");
+        button->setMinimumHeight(30);
+        button->setFocusPolicy(Qt::NoFocus);
+        button->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        category_layout->addWidget(button, 1);
+        search_category_buttons_.append(button);
+        connect(button, &QPushButton::clicked, this, [this, i]() {
+            search_category_ = static_cast<GlobalSearchCategory>(i);
+            set_search_status(QString());
+            for (int j = 0; j < search_category_buttons_.size(); ++j) {
+                search_category_buttons_.at(j)->setChecked(j == i);
+            }
+            emit searchPreviewRequested(search_edit_->text(), i);
+        });
+    }
+    search_category_buttons_.first()->setChecked(true);
+    popup_layout->addWidget(category_bar);
+
+    search_results_ = new QListWidget(popup);
+    search_results_->setObjectName("globalSearchResults");
+    search_results_->setSelectionMode(QAbstractItemView::SingleSelection);
+    search_results_->setFocusPolicy(Qt::NoFocus);
+    search_results_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    search_results_->setMinimumHeight(210);
+    search_results_->setMaximumHeight(330);
+    connect(search_results_, &QListWidget::itemClicked, this,
+            [this](QListWidgetItem* item) {
+                if (!item) return;
+                emit searchResultActivated(item->data(Qt::UserRole).toString(),
+                                           item->data(Qt::UserRole + 1).toString());
+                search_popup_->hide();
+            });
+    popup_layout->addWidget(search_results_);
+
+    search_empty_ = new QLabel(tr("输入关键词搜索下载、云盘和设备，或粘贴下载链接"), popup);
+    search_empty_->setObjectName("searchEmptyState");
+    search_empty_->setAlignment(Qt::AlignCenter);
+    search_empty_->setMinimumHeight(180);
+    search_empty_->setWordWrap(true);
+    popup_layout->addWidget(search_empty_);
+
+    search_status_ = new QLabel(popup);
+    search_status_->setObjectName("searchStatusMessage");
+    search_status_->setWordWrap(true);
+    popup_layout->addWidget(search_status_);
+    search_status_->hide();
+    search_popup_ = popup;
+    search_results_->hide();
+    connect(qApp, &QApplication::focusChanged, this,
+            [this](QWidget*, QWidget* now_focused) {
+                if (!now_focused || now_focused == search_edit_ ||
+                    (search_popup_ && search_popup_->isAncestorOf(now_focused))) {
+                    return;
+                }
+                hide_search_popup();
+            });
+    qApp->installEventFilter(this);
+
+    // Keep download-list filtering separate from global keyword search.
+    download_filter_button_ = new QPushButton(this);
+    download_filter_button_->setObjectName("toolButton");
+    download_filter_button_->setIcon(icons::themed(Id::List, ColorRole::TextSecondary));
+    download_filter_button_->setIconSize(QSize(16, 16));
+    download_filter_button_->setFixedSize(34, 34);
+    download_filter_button_->setToolTip(tr("过滤下载列表（仅按文件名筛选）"));
+    download_filter_button_->setAccessibleName(tr("过滤下载列表"));
+    connect(download_filter_button_, &QPushButton::clicked, this, [this]() {
+        emit downloadFilterRequested(search_edit_->text());
+    });
+    main_layout->addWidget(download_filter_button_);
+
+    web_search_button_ = new QPushButton(this);
+    web_search_button_->setObjectName("toolButton");
+    web_search_button_->setIcon(icons::themed(Id::Globe, ColorRole::TextSecondary));
+    web_search_button_->setIconSize(QSize(16, 16));
+    web_search_button_->setFixedSize(34, 34);
+    web_search_button_->setToolTip(tr("在浏览器中全网搜索"));
+    web_search_button_->setAccessibleName(tr("全网搜索"));
+    connect(web_search_button_, &QPushButton::clicked, this, [this]() {
+        emit webSearchRequested(search_edit_->text().trimmed());
+    });
+    main_layout->addWidget(web_search_button_);
 
     auto* new_task = new QPushButton(tr("新建"), this);
     new_task->setObjectName("primaryButton");
@@ -150,6 +283,147 @@ void TopBar::set_maximized(bool maximized)
 void TopBar::set_view_toggle_enabled(bool enabled)
 {
     view_toggle_button_->setEnabled(enabled);
+}
+
+void TopBar::set_search_results(const QList<GlobalSearchResult>& results,
+                                const QString& empty_message)
+{
+    if (!search_results_ || !search_empty_ || !search_popup_) {
+        return;
+    }
+
+    search_results_->clear();
+    if (results.isEmpty()) {
+        search_results_->hide();
+        search_empty_->setText(empty_message.isEmpty()
+                                   ? tr("没有找到匹配内容")
+                                   : empty_message);
+        search_empty_->show();
+    } else {
+        search_empty_->hide();
+        search_results_->show();
+        for (const auto& result : results) {
+            auto* item = new QListWidgetItem(
+                result.detail.isEmpty()
+                    ? result.title
+                    : QStringLiteral("%1\n%2").arg(result.title, result.detail),
+                search_results_);
+            item->setData(Qt::UserRole, result.action);
+            item->setData(Qt::UserRole + 1, result.value);
+            item->setSizeHint(QSize(0, 52));
+            item->setToolTip(result.detail.isEmpty() ? result.title : result.detail);
+        }
+    }
+    search_popup_->adjustSize();
+    update_search_popup_position();
+}
+
+void TopBar::hide_search_popup()
+{
+    if (search_popup_) {
+        search_popup_->hide();
+    }
+}
+
+void TopBar::reopen_search_popup()
+{
+    show_search_popup();
+}
+
+QString TopBar::search_text() const
+{
+    return search_edit_ ? search_edit_->text() : QString();
+}
+
+bool TopBar::search_popup_visible() const
+{
+    return search_popup_ && search_popup_->isVisible();
+}
+
+void TopBar::set_search_status(const QString& message)
+{
+    if (!search_status_ || !search_popup_) return;
+    search_status_->setText(message);
+    search_status_->setVisible(!message.isEmpty());
+    search_popup_->adjustSize();
+    update_search_popup_position();
+}
+
+bool TopBar::eventFilter(QObject* watched, QEvent* event)
+{
+    Q_UNUSED(watched);
+    if (search_popup_ && search_popup_->isVisible() &&
+        event->type() == QEvent::MouseButtonPress) {
+        auto* mouse = static_cast<QMouseEvent*>(event);
+        QWidget* target = QApplication::widgetAt(mouse->globalPosition().toPoint());
+        const bool in_search = target &&
+            (target == search_edit_ || search_edit_->isAncestorOf(target));
+        const bool in_popup = target &&
+            (target == search_popup_ || search_popup_->isAncestorOf(target));
+        if (!in_search && !in_popup) {
+            hide_search_popup();
+        }
+    } else if (search_popup_ && search_popup_->isVisible() &&
+               event->type() == QEvent::KeyPress) {
+        const auto* key = static_cast<QKeyEvent*>(event);
+        if (key->key() == Qt::Key_Escape) {
+            hide_search_popup();
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+bool TopBar::activate_first_search_result()
+{
+    if (!search_results_ || search_results_->count() == 0) {
+        return false;
+    }
+    auto* item = search_results_->item(0);
+    if (!item) return false;
+    emit searchResultActivated(item->data(Qt::UserRole).toString(),
+                               item->data(Qt::UserRole + 1).toString());
+    hide_search_popup();
+    return true;
+}
+
+void TopBar::show_search_popup()
+{
+    if (!search_popup_) {
+        return;
+    }
+    search_popup_->adjustSize();
+    update_search_popup_position();
+    search_popup_->show();
+    search_popup_->raise();
+}
+
+void TopBar::update_search_popup_position()
+{
+    if (!search_popup_ || !search_edit_) {
+        return;
+    }
+
+    search_popup_->adjustSize();
+    const QPoint anchor = search_edit_->mapToGlobal(QPoint(0, search_edit_->height()));
+    QScreen* screen = QGuiApplication::screenAt(anchor);
+    if (!screen) {
+        screen = QGuiApplication::primaryScreen();
+    }
+    if (!screen) {
+        search_popup_->move(anchor);
+        return;
+    }
+
+    const QRect bounds = screen->availableGeometry();
+    const int width = qMin(kSearchPopupWidth, bounds.width() - 16);
+    const int height = qMin(kSearchPopupMaxHeight, search_popup_->sizeHint().height());
+    int x = qBound(bounds.left() + 8, anchor.x(), bounds.right() - width - 8);
+    int y = anchor.y() + 4;
+    if (y + height > bounds.bottom() - 8) {
+        y = qMax(bounds.top() + 8, anchor.y() - height - search_edit_->height() - 8);
+    }
+    search_popup_->resize(width, height);
+    search_popup_->move(x, y);
 }
 
 void TopBar::mousePressEvent(QMouseEvent* event)

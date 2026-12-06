@@ -43,6 +43,7 @@ QString icon_path(Id id)
         case Id::Cloud:         return QStringLiteral(":/icons/cloud.svg");
         case Id::Settings:      return QStringLiteral(":/icons/settings.svg");
         case Id::Search:        return QStringLiteral(":/icons/search.svg");
+        case Id::Globe:         return QStringLiteral(":/icons/globe.svg");
         case Id::LayoutGrid:    return QStringLiteral(":/icons/layout-grid.svg");
         case Id::List:          return QStringLiteral(":/icons/list.svg");
         case Id::Plus:          return QStringLiteral(":/icons/plus.svg");

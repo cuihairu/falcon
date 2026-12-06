@@ -59,7 +59,102 @@ CloudPage::CloudPage(QWidget* parent, QSharedPointer<StorageService> storage_ser
             });
 }
 
-CloudPage::~CloudPage() = default;
+CloudPage::~CloudPage()
+{
+    if (remote_search_cancel_) remote_search_cancel_->store(true);
+}
+
+QList<RemoteResourceInfo> CloudPage::search_loaded_entries(const QString& keyword) const
+{
+    QList<RemoteResourceInfo> matches;
+    const QString needle = keyword.trimmed();
+    if (!is_connected_ || needle.isEmpty() || !file_table_) {
+        return matches;
+    }
+    if (remote_search_complete_ && remote_search_keyword_ == needle) {
+        return remote_search_results_;
+    }
+    for (int row = 0; row < file_table_->rowCount(); ++row) {
+        const auto* item = file_table_->item(row, 0);
+        if (item && (item->text().contains(needle, Qt::CaseInsensitive) ||
+                     item->data(Qt::UserRole).toString().contains(needle,
+                                                                  Qt::CaseInsensitive))) {
+            RemoteResourceInfo entry;
+            entry.name = item->text();
+            entry.path = item->data(Qt::UserRole).toString();
+            if (entry.path.isEmpty()) {
+                entry.path = QDir::cleanPath(current_path_ + QLatin1Char('/') + entry.name);
+            }
+            entry.type = item->data(Qt::UserRole + 1).toString();
+            entry.size = item->data(Qt::UserRole + 2).toLongLong();
+            matches.append(entry);
+        }
+    }
+    return matches;
+}
+
+void CloudPage::search_remote_tree(const QString& keyword)
+{
+    const QString needle = keyword.trimmed();
+    if (needle.isEmpty()) {
+        return;
+    }
+    cancel_remote_search();
+    const quint64 generation = remote_search_generation_;
+    remote_search_keyword_ = needle;
+    remote_search_results_.clear();
+    remote_search_complete_ = false;
+
+    if (!is_connected_ || current_config_name_.isEmpty()) {
+        emit remote_search_finished(needle, false,
+                                   tr("请先连接云盘，再搜索远端目录。"));
+        return;
+    }
+
+    status_label_->setText(tr("正在搜索已连接云盘，目录较多时需要一些时间…"));
+    const QPointer<CloudPage> page_guard(this);
+    remote_search_cancel_ = storage_service_->search_directory_tree(
+        current_config_name_, QStringLiteral("/"), needle,
+        [page_guard, generation, needle](const QList<RemoteResourceInfo>& results,
+                                         bool truncated, const QString& error) {
+            if (!page_guard) return;
+            QMetaObject::invokeMethod(
+                page_guard.data(),
+                [page_guard, generation, needle, results, truncated, error]() {
+                    if (!page_guard ||
+                        page_guard->remote_search_generation_ != generation) {
+                        return;
+                    }
+                    page_guard->remote_search_results_ = results;
+                    page_guard->remote_search_complete_ = true;
+                    page_guard->status_label_->setText(
+                        error.isEmpty()
+                            ? QObject::tr("云盘搜索完成：找到 %1 项%2")
+                                  .arg(results.size())
+                                  .arg(truncated ? QObject::tr("（已达到搜索范围上限）")
+                                                 : QString())
+                            : QObject::tr("云盘搜索完成，但部分目录不可访问。"));
+                    emit page_guard->remote_search_finished(needle, truncated, error);
+                },
+                Qt::QueuedConnection);
+        });
+}
+
+void CloudPage::cancel_remote_search()
+{
+    ++remote_search_generation_;
+    if (remote_search_cancel_) remote_search_cancel_->store(true);
+    remote_search_complete_ = false;
+}
+
+void CloudPage::focus_search_result(const QString& path)
+{
+    if (!is_connected_ || path.isEmpty()) return;
+    pending_search_focus_path_ = path;
+    QString parent_path = QFileInfo(path).path();
+    if (parent_path.isEmpty()) parent_path = QStringLiteral("/");
+    update_file_list(QDir::cleanPath(parent_path));
+}
 
 void CloudPage::setup_ui()
 {
@@ -448,6 +543,9 @@ void CloudPage::connect_to_storage()
 
 void CloudPage::disconnect_storage()
 {
+    ++remote_search_generation_;
+    if (remote_search_cancel_) remote_search_cancel_->store(true);
+    remote_search_complete_ = false;
     is_connected_ = false;
 
     // 更新UI状态
@@ -499,6 +597,12 @@ void CloudPage::update_file_list_with_data(const QList<RemoteResourceInfo>& reso
 
         // 名称
         auto* name_item = new QTableWidgetItem(resource.name);
+        const QString resource_path = resource.path.isEmpty()
+            ? QDir::cleanPath(current_path_ + QLatin1Char('/') + resource.name)
+            : resource.path;
+        name_item->setData(Qt::UserRole, resource_path);
+        name_item->setData(Qt::UserRole + 1, resource.type);
+        name_item->setData(Qt::UserRole + 2, resource.size);
         if (resource.type == "directory") {
             name_item->setIcon(icons::themed(icons::Id::Folder, icons::ColorRole::TextSecondary));
         } else {

@@ -150,6 +150,48 @@ void SideBar::set_active_download_tab(bool completed)
     completed_tab_->setChecked(completed);
 }
 
+void SideBar::activate_downloading_tab()
+{
+    if (downloading_tab_) {
+        downloading_tab_->click();
+    }
+}
+
+void SideBar::activate_discovery()
+{
+    if (library_button_) {
+        library_button_->click();
+    }
+}
+
+void SideBar::activate_cloud_page()
+{
+    if (third_party_button_) {
+        third_party_button_->click();
+    }
+}
+
+void SideBar::activate_devices_page()
+{
+    if (extra_nav_buttons_.size() > 0) {
+        extra_nav_buttons_.at(0)->click();
+    }
+}
+
+void SideBar::activate_nas_nodes_page()
+{
+    if (extra_nav_buttons_.size() > 1) {
+        extra_nav_buttons_.at(1)->click();
+    }
+}
+
+void SideBar::activate_share_records_page()
+{
+    if (extra_nav_buttons_.size() > 7) {
+        extra_nav_buttons_.at(7)->click();
+    }
+}
+
 QPushButton* SideBar::create_nav_button(const QString& text, icons::Id icon)
 {
     auto* button = new QPushButton(text, this);

@@ -46,6 +46,15 @@ public:
      * @param completed true=高亮「已完成」，false=高亮「下载中」
      */
     void set_active_download_tab(bool completed);
+    /// Activate the downloading navigation item through its existing page-change signal.
+    void activate_downloading_tab();
+
+    /// Activate the resource discovery navigation item through its existing signal.
+    void activate_discovery();
+    void activate_cloud_page();
+    void activate_devices_page();
+    void activate_nas_nodes_page();
+    void activate_share_records_page();
 
 signals:
     void cloudClicked();

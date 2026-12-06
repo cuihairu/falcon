@@ -36,6 +36,9 @@ public:
     explicit DiscoveryPage(QWidget* parent = nullptr);
     ~DiscoveryPage() override;
 
+    /// Run a keyword search through this page's configured engines and result flow.
+    void search_keyword(const QString& keyword);
+
 signals:
     void configured_download_requested(const QString& url);
     void direct_download_requested(const QString& url, bool start_immediately);

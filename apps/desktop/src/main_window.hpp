@@ -34,6 +34,7 @@ class SideBar;
 class TopBar;
 class StatusBar;
 class DownloadPage;
+class DiscoveryPage;
 class TrashPage;
 class CloudPage;
 class StorageService;
@@ -152,6 +153,8 @@ private:
     void update_tray_activity(const std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks);
     void setup_speed_float();
     void ensure_download_service();
+    void update_global_search_results(const QString& query, int category);
+    void activate_global_search_result(const QString& action, const QString& value);
     void show_add_download_dialog(UrlInfo url_info, const IncomingDownloadRequest* request_context);
     /** 数据变化后刷新全部本地数据页（设备域 + 社交域） */
     void refresh_proto_pages();
@@ -211,6 +214,7 @@ private:
     // 页面实例
     QSharedPointer<StorageService> storage_service_;  // 全应用共享（云盘页/NAS 节点页/添加节点）
     DownloadPage* download_page_;
+    DiscoveryPage* discovery_page_ = nullptr;
     TrashPage* trash_page_;
     CloudPage* cloud_page_ = nullptr;
     SettingsPage* settings_page_;
