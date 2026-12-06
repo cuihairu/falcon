@@ -41,11 +41,43 @@ jobs:
         run: |
           set +e
           PROJ="$RUNNER_TEMP/safari-proj"
+          SAFARI_EXT="$RUNNER_TEMP/safari-extension"
           mkdir -p "$PROJ"
+          cp -R apps/browser_extension "$SAFARI_EXT"
+          mkdir -p "$SAFARI_EXT/icons"
+          for SIZE in 16 32 48 128 512; do
+            sips -z "$SIZE" "$SIZE" assets/falcon.png --out "$SAFARI_EXT/icons/icon${SIZE}.png" >/dev/null
+          done
+          python3 - "$SAFARI_EXT/manifest.json" <<'PY'
+          import json
+          import sys
+
+          manifest_path = sys.argv[1]
+          with open(manifest_path, encoding="utf-8") as source:
+              manifest = json.load(source)
+          manifest["permissions"] = [
+              permission
+              for permission in manifest.get("permissions", [])
+              if permission not in {"downloads", "notifications"}
+          ]
+          manifest.get("options_ui", {}).pop("open_in_tab", None)
+          manifest["icons"] = {
+              str(size): f"icons/icon{size}.png"
+              for size in (16, 32, 48, 128, 512)
+          }
+          manifest.setdefault("action", {})["default_icon"] = {
+              str(size): f"icons/icon{size}.png"
+              for size in (16, 32, 48, 128)
+          }
+          with open(manifest_path, "w", encoding="utf-8") as target:
+              json.dump(manifest, target, indent=2)
+              target.write("\n")
+          PY
+          echo "Safari-only manifest prepared with optional unsupported permissions removed." | tee -a probe-report.txt
           echo
           echo "## Conversion attempt" | tee -a probe-report.txt
           xcrun safari-web-extension-converter \
-            apps/browser_extension \
+            "$SAFARI_EXT" \
             --project-location "$PROJ" \
             --app-name "Falcon" \
             --bundle-identifier "io.github.cuihairu.falcon" \
@@ -78,6 +110,7 @@ jobs:
             -scheme "$SCHEME" \
             -destination 'generic/platform=macOS' \
             -configuration Release \
+            -derivedDataPath "$RUNNER_TEMP/derived-data" \
             build \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -85,6 +118,13 @@ jobs:
             2>&1 | tail -40 | tee -a probe-report.txt
           RC=${PIPESTATUS[0]}
           echo "build exit code: $RC" | tee -a probe-report.txt
+          APP_PATH="$RUNNER_TEMP/derived-data/Build/Products/Release/Falcon.app"
+          if [ -d "$APP_PATH" ]; then
+            ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$RUNNER_TEMP/Falcon-macos-unsigned.zip"
+            echo "unsigned app archive: $RUNNER_TEMP/Falcon-macos-unsigned.zip" | tee -a probe-report.txt
+          else
+            echo "unsigned app archive: unavailable" | tee -a probe-report.txt
+          fi
           echo
           echo "## Conclusion inputs" | tee -a probe-report.txt
           CONV="$(xcrun -f safari-web-extension-converter 2>/dev/null)"
@@ -94,6 +134,8 @@ jobs:
       - name: Upload probe evidence
         uses: actions/upload-artifact@v4
         with:
-          name: safari-probe-report
-          path: probe-report.txt
-          if-no-files-found: error
+          name: safari-macos-probe
+          path: |
+            probe-report.txt
+            ${{ runner.temp }}/Falcon-macos-unsigned.zip
+          if-no-files-found: warn
