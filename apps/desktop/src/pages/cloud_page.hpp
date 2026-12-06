@@ -117,6 +117,7 @@ signals:
                                 const QString& error);
 
 private:
+    bool eventFilter(QObject* watched, QEvent* event) override;
     void setup_ui();
     QWidget* create_toolbar();
     void create_storage_selector();
@@ -129,6 +130,7 @@ private:
     void load_configs();
     void persist_configs();
     void refresh_saved_configs();
+    void reflow_saved_configs();
 
     // 视图切换
     void show_empty_state();
@@ -150,8 +152,6 @@ private:
     QStackedWidget* stacked_widget_;  // 视图切换容器
     QPushButton* back_to_nodes_button_ = nullptr;
     QWidget* saved_configs_page_ = nullptr;
-    QLabel* saved_configs_title_ = nullptr;
-    QLabel* saved_configs_desc_ = nullptr;
     QVBoxLayout* saved_configs_page_layout_ = nullptr;
     QScrollArea* saved_configs_scroll_ = nullptr;
     QWidget* saved_configs_container_ = nullptr;

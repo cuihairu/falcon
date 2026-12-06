@@ -23,6 +23,10 @@
 #include <QFileInfo>
 #include <QDir>
 #include <QSettings>
+#include <QEvent>
+#include <QTimer>
+#include <QUrl>
+#include <algorithm>
 
 namespace falcon::desktop {
 
@@ -213,8 +217,7 @@ void CloudPage::refresh_saved_configs()
         const CloudStorageConfig config = saved_configs_.at(i);
         auto* card = new QFrame(saved_configs_container_);
         card->setObjectName("summaryCard");
-        card->setMinimumHeight(112);
-        card->setMaximumHeight(148);
+        card->setFixedHeight(136);
         card->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
         elevation::apply(card, elevation::Level::Card);
 
@@ -223,32 +226,83 @@ void CloudPage::refresh_saved_configs()
         card_layout->setSpacing(6);
 
         auto* header = new QHBoxLayout();
-        auto* icon = new QLabel(card);
-        icon->setPixmap(icons::themed(icons::Id::Cloud, icons::ColorRole::Accent)
-                            .pixmap(18, 18));
+        auto* icon_plate = new QFrame(card);
+        icon_plate->setObjectName("cloudNodeIcon");
+        icon_plate->setFixedSize(36, 36);
+        auto* icon_layout = new QHBoxLayout(icon_plate);
+        icon_layout->setContentsMargins(0, 0, 0, 0);
+        icon_layout->setAlignment(Qt::AlignCenter);
+        auto* icon = new QLabel(icon_plate);
+        const bool network_storage =
+            config.protocol == QLatin1String("webdav") ||
+            config.protocol == QLatin1String("smb") ||
+            config.protocol == QLatin1String("sftp");
+        icon->setPixmap(icons::themed(
+            network_storage ? icons::Id::FolderOpen : icons::Id::Cloud,
+            icons::ColorRole::Accent).pixmap(18, 18));
+        icon_layout->addWidget(icon);
+        header->addWidget(icon_plate);
+
+        auto* identity = new QVBoxLayout();
+        identity->setSpacing(2);
         auto* name = new QLabel(config.name, card);
         name->setObjectName("sectionTitle");
-        header->addWidget(icon);
-        header->addWidget(name, 1);
-        auto* saved_label = new QLabel(tr("已保存"), card);
-        saved_label->setObjectName("cardInfoLabel");
-        header->addWidget(saved_label);
-        card_layout->addLayout(header);
-
+        identity->addWidget(name);
+        const QUrl endpoint_url = QUrl::fromUserInput(config.endpoint);
+        const QString endpoint_summary = config.region.isEmpty()
+            ? endpoint_url.host()
+            : config.region;
         auto* endpoint = new QLabel(
             QStringLiteral("%1 · %2")
-                .arg(config.protocol.toUpper(), config.endpoint),
+                .arg(config.protocol.toUpper(),
+                     endpoint_summary.isEmpty() ? config.endpoint : endpoint_summary),
             card);
         endpoint->setObjectName("cardInfoLabel");
+        endpoint->setToolTip(config.endpoint);
         endpoint->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        card_layout->addWidget(endpoint);
+        identity->addWidget(endpoint);
+        header->addLayout(identity, 1);
+        const bool connected = storage_service_->is_connected(config.name);
+        auto* connection_label = new QLabel(
+            connected ? tr("已连接") : tr("已保存"), card);
+        connection_label->setObjectName("cloudConnectionStatus");
+        connection_label->setProperty("connected", connected);
+        connection_label->setAlignment(Qt::AlignCenter);
+        header->addWidget(connection_label);
+        card_layout->addLayout(header);
+
+        auto* capabilities = new QHBoxLayout();
+        capabilities->setSpacing(6);
+        auto* protocol_tag = new QLabel(config.protocol.toUpper(), card);
+        protocol_tag->setObjectName("cloudCapabilityTag");
+        capabilities->addWidget(protocol_tag);
+        if (connected && storage_service_->upload_supported(config.name)) {
+            auto* access_tag = new QLabel(tr("读写"), card);
+            access_tag->setObjectName("cloudCapabilityTag");
+            capabilities->addWidget(access_tag);
+        }
+        capabilities->addStretch(1);
+        card_layout->addLayout(capabilities);
 
         auto* actions = new QHBoxLayout();
-        actions->addStretch();
-        auto* open_button = new QPushButton(tr("打开"), card);
+        auto* open_button = new QPushButton(
+            connected ? tr("浏览文件") : tr("连接"), card);
         open_button->setObjectName("primaryButton");
         open_button->setCursor(Qt::PointingHandCursor);
         actions->addWidget(open_button);
+        if (connected) {
+            actions->addStretch(1);
+            auto* disconnect_button = new QPushButton(tr("断开"), card);
+            disconnect_button->setObjectName("secondaryButton");
+            disconnect_button->setCursor(Qt::PointingHandCursor);
+            actions->addWidget(disconnect_button);
+            connect(disconnect_button, &QPushButton::clicked, this,
+                    [this, config]() {
+                        storage_service_->disconnect_storage(config.name);
+                    });
+        } else {
+            actions->addStretch(1);
+        }
         card_layout->addLayout(actions);
         connect(open_button, &QPushButton::clicked, this, [this, config]() {
             if (storage_service_->is_connected(config.name)) {
@@ -260,20 +314,58 @@ void CloudPage::refresh_saved_configs()
             }
         });
 
-        saved_configs_layout_->addWidget(card, i / 2, i % 2, Qt::AlignTop);
+        saved_configs_layout_->addWidget(card, i / 3, i % 3, Qt::AlignTop);
     }
 
-    const bool has_saved_configs = !saved_configs_.isEmpty();
-    saved_configs_title_->setText(has_saved_configs ? tr("云存储节点")
-                                                    : tr("暂无已保存的云存储"));
-    saved_configs_desc_->setText(
-        has_saved_configs
-            ? tr("连接已保存的存储，浏览、上传与管理远端文件。")
-            : tr("添加云存储配置后即可浏览与管理远端文件。"));
-    saved_configs_scroll_->setVisible(has_saved_configs);
+    reflow_saved_configs();
+    saved_configs_scroll_->setVisible(!saved_configs_.isEmpty());
     if (back_to_nodes_button_) {
-        back_to_nodes_button_->setVisible(has_saved_configs);
+        back_to_nodes_button_->setVisible(!saved_configs_.isEmpty());
     }
+}
+
+void CloudPage::reflow_saved_configs()
+{
+    const int width = saved_configs_scroll_->viewport()->width();
+    if (width <= 0) {
+        return;
+    }
+
+    constexpr int card_min_width = 250;
+    constexpr int gap = 12;
+    constexpr int horizontal_padding = 8;
+    const int columns = std::clamp(
+        (width - horizontal_padding + gap) / (card_min_width + gap), 1, 3);
+    const int available = width - horizontal_padding - (columns - 1) * gap;
+
+    QList<QWidget*> cards;
+    cards.reserve(saved_configs_layout_->count());
+    while (auto* item = saved_configs_layout_->takeAt(0)) {
+        if (auto* card = item->widget()) {
+            cards.append(card);
+        }
+        delete item;
+    }
+
+    for (int column = 0; column < 3; ++column) {
+        saved_configs_layout_->setColumnStretch(column, column < columns ? 1 : 0);
+    }
+    for (int index = 0; index < cards.size(); ++index) {
+        const int column = index % columns;
+        const int row = index / columns;
+        const int card_width = available / columns + (column < available % columns ? 1 : 0);
+        cards.at(index)->setFixedWidth(card_width);
+        saved_configs_layout_->addWidget(cards.at(index), row, column, Qt::AlignTop);
+    }
+}
+
+bool CloudPage::eventFilter(QObject* watched, QEvent* event)
+{
+    if (saved_configs_scroll_ && watched == saved_configs_scroll_->viewport() &&
+        event->type() == QEvent::Resize) {
+        reflow_saved_configs();
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 void CloudPage::persist_configs()
@@ -438,6 +530,7 @@ void CloudPage::on_storage_connected(const QString& config_name) {
     // 是旧值——挂起上传的 upload_supported 查询按「本次连接」判定；
     // 面板路径两者同值，行为不变）
     current_config_name_ = config_name;
+    QTimer::singleShot(0, this, [this]() { refresh_saved_configs(); });
 
     // 更新UI状态
     connect_button_->setEnabled(false);
@@ -464,6 +557,7 @@ void CloudPage::on_storage_connected(const QString& config_name) {
 void CloudPage::on_storage_disconnected(const QString& config_name) {
     (void)config_name;
     is_connected_ = false;
+    QTimer::singleShot(0, this, [this]() { refresh_saved_configs(); });
 
     // 更新UI状态
     connect_button_->setEnabled(true);

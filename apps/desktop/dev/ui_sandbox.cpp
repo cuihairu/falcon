@@ -30,6 +30,8 @@
  *     上有 ffmpeg(无则截缺失文件的静默降级形态,不伪造帧)
  *   falcon-ui-sandbox --cloud-config [输出目录]  Capture the cloud storage
  *     configuration form at the prototype viewport.
+ *   falcon-ui-sandbox --cloud-saved-preview [output_dir] Capture saved cloud
+ *     connection cards at the prototype viewport using isolated settings.
  *
  * @author Falcon Team
  * @date 2026-09-17
@@ -48,6 +50,7 @@
 #include <QPushButton>
 #include <QStackedWidget>
 #include <QStandardPaths>
+#include <QSettings>
 #include <QThread>
 #include <QVBoxLayout>
 #include <QVector>
@@ -587,6 +590,7 @@ int main(int argc, char** argv)
     bool speed_float_mode = false;
     bool preview_mode = false;
     bool cloud_config_mode = false;
+    bool cloud_saved_preview_mode = false;
     QString out_dir = QStringLiteral("ui_shots");
     if (argc > 1 && qstrcmp(argv[1], "--prototype") == 0) {
         prototype_mode = true;
@@ -608,6 +612,10 @@ int main(int argc, char** argv)
         cloud_config_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_cloud_config_shots");
+    } else if (argc > 1 && qstrcmp(argv[1], "--cloud-saved-preview") == 0) {
+        cloud_saved_preview_mode = true;
+        out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
+                           : QStringLiteral("ui_cloud_saved_shots");
     } else if (argc > 1) {
         out_dir = QString::fromLocal8Bit(argv[1]);
     }
@@ -616,6 +624,12 @@ int main(int argc, char** argv)
                      qPrintable(out_dir));
         return 1;
     }
+
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
+                       out_dir + QStringLiteral("/settings"));
+    app.setOrganizationName(QStringLiteral("FalconTeam"));
+    app.setApplicationName(QStringLiteral("Falcon"));
 
     if (speed_float_mode) {
         // 悬浮速度窗走查:B21/B22 重构后的紧凑横条。布局无动画,帧推进
@@ -782,6 +796,25 @@ int main(int argc, char** argv)
         return 0;
     }
 
+    if (cloud_saved_preview_mode) {
+        QSettings settings;
+        settings.beginGroup(QStringLiteral("CloudStorage"));
+        settings.beginWriteArray(QStringLiteral("configs"), 2);
+        settings.setArrayIndex(0);
+        settings.setValue(QStringLiteral("name"), QStringLiteral("Tencent COS"));
+        settings.setValue(QStringLiteral("protocol"), QStringLiteral("s3"));
+        settings.setValue(QStringLiteral("endpoint"),
+                          QStringLiteral("cos.ap-guangzhou.myqcloud.com"));
+        settings.setValue(QStringLiteral("region"), QStringLiteral("ap-guangzhou"));
+        settings.setArrayIndex(1);
+        settings.setValue(QStringLiteral("name"), QStringLiteral("飞牛 NAS · 书房"));
+        settings.setValue(QStringLiteral("protocol"), QStringLiteral("webdav"));
+        settings.setValue(QStringLiteral("endpoint"),
+                          QStringLiteral("192.168.1.20:5005"));
+        settings.endArray();
+        settings.endGroup();
+    }
+
     ThemeManager theme;
 
     Shell shell = build_shell();
@@ -897,6 +930,17 @@ int main(int argc, char** argv)
         snap(QStringLiteral("cloud_config_light_1120"));
         shell.root->resize(960, 640);
         snap(QStringLiteral("cloud_config_light_960"));
+        delete shell.root;
+        return 0;
+    }
+
+    if (cloud_saved_preview_mode) {
+        shell.root->resize(1120, 720);
+        theme.set_theme(ThemeType::Light);
+        go(QStringLiteral("云盘空间"));
+        snap(QStringLiteral("cloud_saved_light_1120"));
+        shell.root->resize(960, 640);
+        snap(QStringLiteral("cloud_saved_light_960"));
         delete shell.root;
         return 0;
     }

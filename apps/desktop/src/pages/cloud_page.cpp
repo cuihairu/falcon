@@ -207,15 +207,6 @@ void CloudPage::setup_ui()
     saved_configs_page_layout_->setContentsMargins(0, 0, 0, 0);
     saved_configs_page_layout_->setSpacing(12);
     saved_configs_page_layout_->setAlignment(Qt::AlignTop);
-    saved_configs_title_ = new QLabel(tr("云存储节点"), saved_configs_page_);
-    saved_configs_title_->setObjectName("sectionTitle");
-    saved_configs_title_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-    saved_configs_page_layout_->addWidget(saved_configs_title_);
-    saved_configs_desc_ = new QLabel(
-        tr("连接已保存的存储，浏览、上传与管理远端文件。"), saved_configs_page_);
-    saved_configs_desc_->setObjectName("cardInfoLabel");
-    saved_configs_desc_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-    saved_configs_page_layout_->addWidget(saved_configs_desc_);
     saved_configs_scroll_ = new QScrollArea(saved_configs_page_);
     saved_configs_scroll_->setObjectName("gridScrollArea");
     saved_configs_scroll_->setFrameShape(QFrame::NoFrame);
@@ -223,13 +214,12 @@ void CloudPage::setup_ui()
     saved_configs_scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     saved_configs_scroll_->setMaximumHeight(176);
     saved_configs_scroll_->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    saved_configs_scroll_->viewport()->installEventFilter(this);
     saved_configs_container_ = new QWidget(saved_configs_scroll_);
     saved_configs_layout_ = new QGridLayout(saved_configs_container_);
     saved_configs_layout_->setContentsMargins(4, 4, 4, 4);
     saved_configs_layout_->setHorizontalSpacing(12);
     saved_configs_layout_->setVerticalSpacing(12);
-    saved_configs_layout_->setColumnStretch(0, 1);
-    saved_configs_layout_->setColumnStretch(1, 1);
     saved_configs_scroll_->setWidget(saved_configs_container_);
     saved_configs_page_layout_->addWidget(saved_configs_scroll_);
     right_panel_->setParent(saved_configs_page_);

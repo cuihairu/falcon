@@ -822,6 +822,34 @@ QLabel#cardStatusBadge[taskStatus="running"] {
     color: {{text_secondary}};
 }
 
+QLabel#cloudConnectionStatus {
+    background-color: {{track}};
+    border-radius: 9px;
+    color: {{text_secondary}};
+    font-size: {{font_caption}}px;
+    font-weight: 600;
+    padding: 2px 8px;
+}
+
+QLabel#cloudConnectionStatus[connected="true"] {
+    background-color: {{success_soft}};
+    color: {{success}};
+}
+
+QFrame#cloudNodeIcon {
+    background-color: {{accent_soft}};
+    border: none;
+    border-radius: 8px;
+}
+
+QLabel#cloudCapabilityTag {
+    background-color: {{track}};
+    border-radius: 8px;
+    color: {{text_secondary}};
+    font-size: {{font_caption}}px;
+    padding: 2px 7px;
+}
+
 #gridScrollArea,
 QScrollArea#gridScrollArea > QWidget > QWidget {
     background: transparent;
