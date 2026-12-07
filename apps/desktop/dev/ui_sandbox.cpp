@@ -591,6 +591,20 @@ Shell build_shell()
 
 } // namespace
 
+/// 隔离配置根（UI-RD-002 走查夹具）：LocalStore 经 QStandardPaths 解析
+/// AppConfigLocation，而 XDG 规范要求 XDG_CONFIG_HOME 是绝对路径——
+/// 相对值被 QStandardPaths 静默忽略并回落到真实用户配置（d23 回归排查
+/// 实证：相对路径下夹具全部写进了 ~/.config/FalconTeam/Falcon/，截图
+/// 随运行历史漂移）。同时清掉残留 config/ 目录：分享组/记录夹具是纯
+/// 追加（add_share_group/add_share_record 无按 id 去重），复用输出
+/// 目录会跨轮累积。须在首个 LocalStore::instance() 前调用
+static void isolate_config(const QString& out_dir)
+{
+    QDir(out_dir + QStringLiteral("/config")).removeRecursively();
+    qputenv("XDG_CONFIG_HOME",
+            QDir(out_dir).absoluteFilePath(QStringLiteral("config")).toLocal8Bit());
+}
+
 int main(int argc, char** argv)
 {
     // 必须先于 QApplication;无显示环境下纯软件渲染
@@ -607,6 +621,7 @@ int main(int argc, char** argv)
     bool discovery_engines_mode = false;
     bool nas_nodes_mode = false;
     bool task_detail_mode = false;
+    bool ctx_menus_mode = false;
     bool airdrop_mode = false;
     bool friends_mode = false;
     bool account_mode = false;
@@ -645,35 +660,44 @@ int main(int argc, char** argv)
         task_detail_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_task_detail_shots");
+    } else if (argc > 1 && qstrcmp(argv[1], "--ctx-menus") == 0) {
+        ctx_menus_mode = true;
+        out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
+                           : QStringLiteral("ui_ctx_menus_shots");
     } else if (argc > 1 && qstrcmp(argv[1], "--airdrop") == 0) {
         airdrop_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_airdrop_shots");
+        // 隔空传送页设计为零夹具依赖（设备/记录空态）：隔离配置根，
+        // 空态渲染不随本机 LocalStore 残留数据漂移
+        isolate_config(out_dir);
     } else if (argc > 1 && qstrcmp(argv[1], "--friends") == 0) {
         friends_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_friends_shots");
+        // 好友夹具按名去重但好友请求仍会跨轮累积：统一隔离（同 account）
+        isolate_config(out_dir);
     } else if (argc > 1 && qstrcmp(argv[1], "--account") == 0) {
         account_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_account_shots");
         // 资料/设备/好友/组/记录都存 LocalStore.json：配置根指到输出目录，
         // 夹具不落真实用户配置（须在首个 LocalStore::instance() 前设置）
-        qputenv("XDG_CONFIG_HOME", out_dir.toLocal8Bit() + "/config");
+        isolate_config(out_dir);
     } else if (argc > 1 && qstrcmp(argv[1], "--share-groups") == 0) {
         share_groups_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_share_groups_shots");
         // 分享组存 LocalStore.json：配置根指到输出目录（同 account 模式，
         // 须在首个 LocalStore::instance() 前设置）
-        qputenv("XDG_CONFIG_HOME", out_dir.toLocal8Bit() + "/config");
+        isolate_config(out_dir);
     } else if (argc > 1 && qstrcmp(argv[1], "--share-records") == 0) {
         share_records_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_share_records_shots");
         // 分享记录存 LocalStore.json：配置根指到输出目录（同 share-groups
         // 模式，须在首个 LocalStore::instance() 前设置）
-        qputenv("XDG_CONFIG_HOME", out_dir.toLocal8Bit() + "/config");
+        isolate_config(out_dir);
     } else if (argc > 1 && qstrcmp(argv[1], "--nas-nodes") == 0) {
         nas_nodes_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
@@ -681,7 +705,7 @@ int main(int argc, char** argv)
         // NAS 节点存 LocalStore.json（AppConfigLocation）：把配置根指到
         // 输出目录，夹具节点不落真实用户配置。须在首个 LocalStore::
         // instance() 调用前设置，本分支在 build_shell 之前完成
-        qputenv("XDG_CONFIG_HOME", out_dir.toLocal8Bit() + "/config");
+        isolate_config(out_dir);
     } else if (argc > 1) {
         out_dir = QString::fromLocal8Bit(argv[1]);
     }
@@ -1137,6 +1161,85 @@ int main(int argc, char** argv)
         pump(8);
         dialog.grab().save(out_dir + "/task_detail_dark_560.png");
         std::printf("saved %s\n", qPrintable(out_dir + "/task_detail_dark_560.png"));
+        return 0;
+    }
+
+    if (ctx_menus_mode) {
+        // 右键菜单两屏走查(ui-next task-context-menu / completed-context-menu,
+        // UI-RD-002):装配/exec 分离的 build_task_context_menu 直接返回 QMenu,
+        // show + 泵事件后抓帧——下载中单选菜单(暂停下载/彻底删除置灰)、
+        // 已完成单选菜单(打开文件/重命名/全选)、已完成多选批量菜单
+        // (全选/取消全选/删除选中),亮暗各三张。QMenu 继承 qApp 样式表
+        // (同托盘菜单抓帧惯例),主题切换后重建菜单。
+        auto* page = new DownloadPage(nullptr);
+        page->set_display_style(TaskDisplayStyle::Table);
+        page->resize(1120, 720);
+        page->show();
+        const auto pump = [&app](int rounds) {
+            for (int k = 0; k < rounds; ++k) {
+                app.processEvents();
+                app.sendPostedEvents(nullptr, QEvent::LayoutRequest);
+                app.sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            }
+        };
+        pump(8);
+        auto* table = page->findChild<QTableWidget*>("taskTable");
+        const auto row_of = [table](std::uint64_t id) -> int {
+            for (int row = 0; row < table->rowCount(); ++row) {
+                auto* item = table->item(row, 0);
+                if (item && item->data(Qt::UserRole).toULongLong() == id) {
+                    return row;
+                }
+            }
+            return -1;
+        };
+        const auto snap_menu = [&](QMenu* menu, const QString& name) {
+            if (!menu) {
+                std::fprintf(stderr, "no menu for %s\n", qPrintable(name));
+                return;
+            }
+            menu->ensurePolished();
+            menu->show();
+            pump(8);
+            const QString path = out_dir + "/" + name + ".png";
+            if (!menu->grab().save(path)) {
+                std::fprintf(stderr, "failed to save %s\n", qPrintable(path));
+            } else {
+                std::printf("saved %s\n", qPrintable(path));
+            }
+            menu->hide();
+            delete menu;
+        };
+        const auto snap_trio = [&](const QString& tag) {
+            // 下载中单选:任务 1(Downloading;视图过滤掉 Completed 行)
+            page->set_view_mode(DownloadViewMode::Downloading);
+            page->update_tasks(demo_tasks());
+            pump(8);
+            snap_menu(page->build_task_context_menu(row_of(1)),
+                      "task_ctx_menu_" + tag);
+            // 已完成单选:任务 4(视图过滤后仅 4/6/7 三行)
+            page->set_view_mode(DownloadViewMode::Completed);
+            pump(8);
+            snap_menu(page->build_task_context_menu(row_of(4)),
+                      "completed_ctx_menu_" + tag);
+            // 已完成多选:选中 4/6 两行命中批量菜单
+            table->selectionModel()->select(
+                table->model()->index(row_of(4), 0),
+                QItemSelectionModel::Select | QItemSelectionModel::Rows);
+            table->selectionModel()->select(
+                table->model()->index(row_of(6), 0),
+                QItemSelectionModel::Select | QItemSelectionModel::Rows);
+            snap_menu(page->build_task_context_menu(row_of(4)),
+                      "completed_ctx_batch_" + tag);
+            table->selectionModel()->clearSelection();
+        };
+        page->update_tasks(demo_tasks());
+        pump(8);
+        theme.set_theme(ThemeType::Light);
+        snap_trio("light_1120");
+        theme.set_theme(ThemeType::Dark);
+        snap_trio("dark_1120");
+        delete page;
         return 0;
     }
 
