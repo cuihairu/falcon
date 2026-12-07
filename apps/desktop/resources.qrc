@@ -5,6 +5,7 @@
     </qresource>
     <qresource prefix="/icons">
         <file alias="falcon.svg">resources/icons/falcon.svg</file>
+        <file alias="falcon-mark.svg">resources/icons/falcon-mark.svg</file>
         <file alias="minus.svg">resources/icons/minus.svg</file>
         <file alias="square.svg">resources/icons/square.svg</file>
         <file alias="restore.svg">resources/icons/restore.svg</file>

@@ -28,12 +28,12 @@ constexpr auto kBadgePaused = "#f59e0b";
 constexpr auto kBadgeCompleted = "#22c55e";
 constexpr auto kRingColor = "#ffffff";
 
-/// 底图：应用 logo（qrc 内联 SVG）缩放到指定边长，透明背景
+/// Base artwork: the prototype F mark, rendered with a transparent background.
 QPixmap base_logo_pixmap(int size_px)
 {
     QPixmap pixmap(size_px, size_px);
     pixmap.fill(Qt::transparent);
-    QSvgRenderer renderer(QStringLiteral(":/icons/falcon.svg"));
+    QSvgRenderer renderer(QStringLiteral(":/icons/falcon-mark.svg"));
     {
         QPainter painter(&pixmap);
         painter.setRenderHint(QPainter::Antialiasing, true);

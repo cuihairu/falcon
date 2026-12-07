@@ -72,12 +72,12 @@ void TopBar::setup_ui()
     auto* brand_layout = new QHBoxLayout();
     brand_layout->setSpacing(8);
 
-    // 品牌 logo：仓库 falcon 标（qrc 内联 SVG，鲑橙 #ffa07a，头朝左）
+    // Match the rounded Falcon F mark used by the UI prototype.
     brand_mark_ = new QLabel(this);
     brand_mark_->setObjectName("brandMark");
     brand_mark_->setAlignment(Qt::AlignCenter);
     brand_mark_->setFixedSize(22, 22);
-    brand_mark_->setPixmap(QIcon(":/icons/falcon.svg").pixmap(22, 22));
+    brand_mark_->setPixmap(QIcon(":/icons/falcon-mark.svg").pixmap(22, 22));
     brand_layout->addWidget(brand_mark_);
 
     brand_title_ = new QLabel(tr("Falcon"), this);

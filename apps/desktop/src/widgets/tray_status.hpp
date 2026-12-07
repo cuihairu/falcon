@@ -48,7 +48,8 @@ QString tray_activity_label(TrayActivity activity);
 /// 托盘 tooltip：状态标签 + 活动任务计数（如「Falcon 下载器 · 下载中（2 个任务）」）
 QString tray_tooltip_text(const std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks);
 
-/// 状态托盘图标：logo（:/icons/falcon.svg）+ 状态徽标；size_px 为渲染边长
+/// Tray icon built from the prototype F mark and a status badge.
+/// size_px controls the rendered edge length.
 QIcon tray_icon(TrayActivity activity, int size_px = 128);
 
 }  // namespace falcon::desktop

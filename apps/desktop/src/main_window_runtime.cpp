@@ -540,7 +540,7 @@ void MainWindow::setup_system_tray()
     tray_menu_ = new QMenu(this);
 
     auto* show_action = tray_menu_->addAction(tr("显示 / 隐藏主界面"));
-    show_action->setIcon(QIcon(":/icons/falcon.svg"));
+    show_action->setIcon(QIcon(":/icons/falcon-mark.svg"));
     connect(show_action, &QAction::triggered, this, &MainWindow::on_tray_show_clicked);
 
     // 原型 ui-next 屏24 托盘菜单：新建任务（接现有新建对话框）
