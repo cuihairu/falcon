@@ -663,19 +663,16 @@ void DownloadPage::append_device_transfer_rows()
         auto* progress_widget = new QWidget(this);
         auto* progress_layout = new QHBoxLayout(progress_widget);
         progress_layout->setContentsMargins(12, 0, 10, 0);
-        progress_layout->setSpacing(8);
+        progress_layout->setSpacing(0);
         auto* progress_bar = new QProgressBar(progress_widget);
         progress_bar->setRange(0, 100);
         progress_bar->setValue(pct);
         progress_bar->setTextVisible(false);
         progress_bar->setObjectName("taskProgressBar");
         progress_bar->setFixedHeight(5);
+        // 与任务行同列同形态:仅进度条,百分比进 tooltip
+        progress_bar->setToolTip(QString::number(pct) + QLatin1Char('%'));
         progress_layout->addWidget(progress_bar, 1);
-        auto* pct_label = new QLabel(QString::number(pct) + QLatin1Char('%'),
-                                     progress_widget);
-        pct_label->setObjectName("progressPctLabel");
-        pct_label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        progress_layout->addWidget(pct_label);
         task_table_->setCellWidget(r, 1, progress_widget);
 
         auto* size_item = new QTableWidgetItem(
@@ -775,11 +772,11 @@ void DownloadPage::sync_task_row(const TaskRecord& record)
     name_item->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(key));
     task_table_->setItem(row, 0, name_item);
 
-    // 进度 = 进度条 + 右侧百分比标签(条内不放文字——6px 条高压不下 11px 文字)
+    // 进度列 = 仅进度条(原型 mini-progress 无百分比文字;数值改挂 tooltip)
     auto* progress_widget = new QWidget(this);
     auto* progress_layout = new QHBoxLayout(progress_widget);
     progress_layout->setContentsMargins(12, 0, 10, 0);
-    progress_layout->setSpacing(8);
+    progress_layout->setSpacing(0);
 
     auto* progress_bar = new QProgressBar(progress_widget);
     progress_bar->setRange(0, 100);
@@ -787,12 +784,8 @@ void DownloadPage::sync_task_row(const TaskRecord& record)
     progress_bar->setTextVisible(false);
     progress_bar->setObjectName("taskProgressBar");
     progress_bar->setFixedHeight(5);
+    progress_bar->setToolTip(QStringLiteral("0%"));
     progress_layout->addWidget(progress_bar, 1);
-
-    auto* pct_label = new QLabel("0%", progress_widget);
-    pct_label->setObjectName("progressPctLabel");
-    pct_label->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    progress_layout->addWidget(pct_label);
 
     task_table_->setCellWidget(row, 1, progress_widget);
 
@@ -918,9 +911,8 @@ void DownloadPage::update_row_texts(int row, const TaskRecord& record)
                 bar->style()->unpolish(bar);
                 bar->style()->polish(bar);
             }
-        }
-        if (auto* pct_label = widget->findChild<QLabel*>()) {
-            pct_label->setText(QString::number(pct) + QLatin1Char('%'));
+            // 进度条 tooltip 承载百分比(列内不再铺数字文字,对齐原型)
+            bar->setToolTip(QString::number(pct) + QLatin1Char('%'));
         }
     }
 }

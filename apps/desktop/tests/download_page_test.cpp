@@ -25,6 +25,7 @@
 #include <QItemSelectionModel>
 #include <QLabel>
 #include <QMenu>
+#include <QProgressBar>
 #include <QShortcut>
 #include <QScrollBar>
 #include <QTableWidget>
@@ -501,12 +502,16 @@ TEST_F(DownloadPageTest, DeviceTransferRowsFollowViewAndStatus)
     EXPECT_FALSE(table->item(done_row, 0)->data(Qt::UserRole).isValid());
     EXPECT_EQ(table->item(done_row, 4)->text(), QStringLiteral("已发送"));
     EXPECT_EQ(table->item(done_row, 7)->text(), QStringLiteral("设备间传输"));
-    auto* pct_label = table->cellWidget(done_row, 1)
-                          ? table->cellWidget(done_row, 1)
-                                ->findChild<QLabel*>("progressPctLabel")
-                          : nullptr;
-    ASSERT_NE(pct_label, nullptr);
-    EXPECT_EQ(pct_label->text(), QStringLiteral("100%"));
+    // 进度列仅进度条（原型 mini-progress）：数值挂 tooltip，无百分比文字
+    auto* done_bar = table->cellWidget(done_row, 1)
+                         ? table->cellWidget(done_row, 1)
+                               ->findChild<QProgressBar*>("taskProgressBar")
+                         : nullptr;
+    ASSERT_NE(done_bar, nullptr);
+    EXPECT_EQ(done_bar->value(), 100);
+    EXPECT_EQ(done_bar->toolTip(), QStringLiteral("100%"));
+    EXPECT_EQ(table->cellWidget(done_row, 1)->findChild<QLabel*>("progressPctLabel"),
+              nullptr);
 
     const int recv_row = find_transfer_row(QStringLiteral("file-t-failed.bin"));
     ASSERT_GE(recv_row, 0);
@@ -530,13 +535,14 @@ TEST_F(DownloadPageTest, DeviceTransferRowsFollowViewAndStatus)
         find_transfer_row(QStringLiteral("file-t-sending.bin"));
     ASSERT_GE(sending_row, 0);
     EXPECT_EQ(table->item(sending_row, 4)->text(), QStringLiteral("发送中"));
-    auto* sending_pct = table->cellWidget(sending_row, 1)
+    auto* sending_bar = table->cellWidget(sending_row, 1)
                             ? table->cellWidget(sending_row, 1)
-                                  ->findChild<QLabel*>("progressPctLabel")
+                                  ->findChild<QProgressBar*>("taskProgressBar")
                             : nullptr;
-    ASSERT_NE(sending_pct, nullptr);
-    // 550/1000 → 55（向下取整）
-    EXPECT_EQ(sending_pct->text(), QStringLiteral("55%"));
+    ASSERT_NE(sending_bar, nullptr);
+    // 550/1000 → 55（向下取整），数值挂 tooltip
+    EXPECT_EQ(sending_bar->value(), 55);
+    EXPECT_EQ(sending_bar->toolTip(), QStringLiteral("55%"));
     const int queued_row =
         find_transfer_row(QStringLiteral("file-t-queued.bin"));
     ASSERT_GE(queued_row, 0);

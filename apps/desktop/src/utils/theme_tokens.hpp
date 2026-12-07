@@ -123,6 +123,7 @@ struct ThemeTokens {
     QColor track;             // {{track}} 进度槽/滑轨底
     QColor logo;              // 品牌 logo 色(原型恒定,不随家族/主题变)
     QColor info;              // {{info}} 信息语义色(原型 --info)
+    QColor info_soft;         // 徽标软底(info 低 alpha,表格状态徽标用)
     QString checkbox_checked;   // {{checkbox_checked}} 勾选态图标 qrc 路径(家族×主题变体)
     QString checkbox_unchecked; // {{checkbox_unchecked}} 未勾选态图标 qrc 路径
     ThemeShape shape;         // 控件圆角三档(卡片 12/控件 8/小件 4)
@@ -335,6 +336,9 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
     t.success_soft = QColor(t.success.red(), t.success.green(), t.success.blue(), soft_alpha);
     t.warn_soft = QColor(t.warn.red(), t.warn.green(), t.warn.blue(), soft_alpha);
     t.danger_soft = QColor(t.danger.red(), t.danger.green(), t.danger.blue(), soft_alpha);
+    // info 徽标软底:与 success/warn/danger_soft 同款派生,使表格「下载中」
+    // 蓝徽标与其它状态徽标同一低 alpha 体系。
+    t.info_soft = QColor(t.info.red(), t.info.green(), t.info.blue(), soft_alpha);
     // Focus ring: accent rgb at the prototype --accent-ring alpha
     // (0.28 light / 0.34 dark).
     t.accent_ring = QColor(t.accent.red(), t.accent.green(), t.accent.blue(),

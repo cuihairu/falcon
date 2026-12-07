@@ -43,16 +43,22 @@ constexpr int kStatusDataRole = Qt::UserRole + 1;
 QString status_key(falcon::TaskStatus status);
 
 /**
- * @brief Semantic text color for a task status from the current tokens.
+ * @brief Badge text color for a task status, per the prototype `.tag.*` roles.
+ *
+ * Downloading maps to the info blue (.tag.info), paused/cancelled to the
+ * neutral secondary text (.tag.gray), completed to success and failed to
+ * danger. Used by the download table only; grid cards deliberately keep
+ * plain text for the downloading state and style via QSS instead.
  */
 QColor status_color(falcon::TaskStatus status);
 
 /**
- * @brief Soft plate color for a task status badge from the current tokens.
+ * @brief Soft plate color for a table status badge from the current tokens.
  *
  * The low-alpha plate behind the badge pill (grid cards use the QSS
  * {{*_soft}} tokens; table badges read this accessor since table items
- * bypass QSS). Idle statuses return the neutral track plate.
+ * bypass QSS). Paused/cancelled and idle statuses return the neutral
+ * track plate; downloading returns the info soft plate.
  */
 QColor status_soft_color(falcon::TaskStatus status);
 

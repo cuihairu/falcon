@@ -528,7 +528,7 @@ QProgressBar::chunk {
     border-radius: 2px;
 }
 
-/* 进度条不承载文字,百分比由旁边的 #progressPctLabel 展示 */
+/* 进度条不承载文字(对齐原型 .mini-progress 5px 圆角槽),数值走 tooltip */
 #taskProgressBar {
     min-height: 6px;
     border-radius: 3px;
@@ -549,12 +549,6 @@ QProgressBar::chunk {
 #cardProgressBar[failed="true"]::chunk,
 #taskProgressBar[failed="true"]::chunk {
     background-color: {{danger}};
-}
-
-#progressPctLabel {
-    background: transparent;
-    color: {{text_secondary}};
-    font-size: 12px;
 }
 
 /* ---------- 6. 顶栏 ---------- */

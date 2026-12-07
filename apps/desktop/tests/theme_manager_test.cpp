@@ -610,16 +610,21 @@ TEST_F(ThemeManagerTest, StatusStyleMapsStatusToSemanticTokens)
 
     EXPECT_EQ(semantic::status_color(TaskStatus::Completed), light.success);
     EXPECT_EQ(semantic::status_color(TaskStatus::Failed), light.danger);
-    EXPECT_EQ(semantic::status_color(TaskStatus::Paused), light.warn);
-    EXPECT_EQ(semantic::status_color(TaskStatus::Downloading), light.accent);
+    // Prototype `.tag.*` roles: downloading is the info blue, paused /
+    // cancelled are the neutral gray (never the accent or warn colors).
+    EXPECT_EQ(semantic::status_color(TaskStatus::Paused), light.text_secondary);
+    EXPECT_EQ(semantic::status_color(TaskStatus::Cancelled), light.text_secondary);
+    EXPECT_EQ(semantic::status_color(TaskStatus::Downloading), light.info);
     EXPECT_EQ(semantic::status_color(TaskStatus::Pending), light.text_secondary);
 
     // Badge soft plates ride the same mapping (table delegate paints them
-    // since table items bypass QSS); idle maps to the neutral track.
+    // since table items bypass QSS); paused/cancelled and idle both fall
+    // back to the neutral track plate.
     EXPECT_EQ(semantic::status_soft_color(TaskStatus::Completed), light.success_soft);
     EXPECT_EQ(semantic::status_soft_color(TaskStatus::Failed), light.danger_soft);
-    EXPECT_EQ(semantic::status_soft_color(TaskStatus::Cancelled), light.warn_soft);
-    EXPECT_EQ(semantic::status_soft_color(TaskStatus::Downloading), light.accent_soft);
+    EXPECT_EQ(semantic::status_soft_color(TaskStatus::Cancelled), light.track);
+    EXPECT_EQ(semantic::status_soft_color(TaskStatus::Paused), light.track);
+    EXPECT_EQ(semantic::status_soft_color(TaskStatus::Downloading), light.info_soft);
     EXPECT_EQ(semantic::status_soft_color(TaskStatus::Pending), light.track);
 
     // Out-of-range / invalid variants fall back instead of crashing.

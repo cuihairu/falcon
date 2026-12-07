@@ -44,6 +44,10 @@ QString status_key(falcon::TaskStatus status)
 
 QColor status_color(falcon::TaskStatus status)
 {
+    // 原型 .tag.* 角色色(ui-next 下载表):下载中=info 蓝 / 已暂停=中性灰 /
+    // 失败=danger 红 / 已完成=success 绿。此函数只服务表格状态徽标(网格卡
+    // 走 status_key + QSS 的 taskStatus 角色,两视图在原型里刻意不同:
+    // 卡片「下载中」是纯文字、表格「下载中」是蓝徽标)。
     const ThemeTokens& t = current_tokens();
     switch (status) {
         case falcon::TaskStatus::Completed:
@@ -52,9 +56,9 @@ QColor status_color(falcon::TaskStatus status)
             return t.danger;
         case falcon::TaskStatus::Paused:
         case falcon::TaskStatus::Cancelled:
-            return t.warn;
+            return t.text_secondary;
         case falcon::TaskStatus::Downloading:
-            return t.accent;
+            return t.info;
         case falcon::TaskStatus::Pending:
         case falcon::TaskStatus::Preparing:
             break;
@@ -72,9 +76,9 @@ QColor status_soft_color(falcon::TaskStatus status)
             return t.danger_soft;
         case falcon::TaskStatus::Paused:
         case falcon::TaskStatus::Cancelled:
-            return t.warn_soft;
+            return t.track;
         case falcon::TaskStatus::Downloading:
-            return t.accent_soft;
+            return t.info_soft;
         case falcon::TaskStatus::Pending:
         case falcon::TaskStatus::Preparing:
             break;
