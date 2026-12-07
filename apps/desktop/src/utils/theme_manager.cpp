@@ -73,7 +73,6 @@ QString render_qss(QString qss, const ThemeTokens& t)
     // rgba token: hex-argb form keeps the alpha channel through QSS.
     qss.replace(QLatin1String("{{accent_soft}}"), t.accent_soft.name(QColor::HexArgb));
     qss.replace(QLatin1String("{{success_soft}}"), t.success_soft.name(QColor::HexArgb));
-    qss.replace(QLatin1String("{{warn_soft}}"), t.warn_soft.name(QColor::HexArgb));
     qss.replace(QLatin1String("{{danger_soft}}"), t.danger_soft.name(QColor::HexArgb));
     // 形状参数:数值裸替换。占位符只给数值,px 单位留在 QSS 模板侧——
     // Qt QSS 长度值必须带单位,裸数字可能解析失败,故模板写成

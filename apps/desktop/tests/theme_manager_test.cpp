@@ -555,18 +555,21 @@ TEST_F(ThemeManagerTest, SemanticTokensVaryByMode)
 
     // Status badge soft plates: each semantic color's rgb at the prototype
     // .tag.* alpha (0.12 ≈ 31/255, mode-independent — distinct from the
-    // --accent-soft plate at 0.08/0.14).
+    // --accent-soft plate at 0.08/0.14). The family is exactly the consumed
+    // members (success/danger/info); a warn_soft plate was removed because
+    // no QSS rule or delegate consumed it.
     const QColor* const light_softs[] = {&light_warm.success_soft,
-                                         &light_warm.warn_soft,
                                          &light_warm.danger_soft};
-    const QColor* const light_bases[] = {&light_warm.success, &light_warm.warn,
-                                         &light_warm.danger};
+    const QColor* const light_bases[] = {&light_warm.success, &light_warm.danger};
     const QColor* const dark_softs[] = {&dark_warm.success_soft,
-                                        &dark_warm.warn_soft,
                                         &dark_warm.danger_soft};
-    const QColor* const dark_bases[] = {&dark_warm.success, &dark_warm.warn,
-                                        &dark_warm.danger};
-    for (int i = 0; i < 3; ++i) {
+    const QColor* const dark_bases[] = {&dark_warm.success, &dark_warm.danger};
+    // Bound derived from the array sizes: a literal count here read past the
+    // end once the family shrank (warn_soft removed), and an off-by-one loop
+    // count is exactly how an unconsumed member would resurface silently.
+    static_assert(sizeof(light_softs) / sizeof(light_softs[0]) == 2);
+    const int n_softs = static_cast<int>(sizeof(light_softs) / sizeof(light_softs[0]));
+    for (int i = 0; i < n_softs; ++i) {
         EXPECT_EQ(light_softs[i]->red(), light_bases[i]->red());
         EXPECT_EQ(light_softs[i]->green(), light_bases[i]->green());
         EXPECT_EQ(light_softs[i]->blue(), light_bases[i]->blue());
