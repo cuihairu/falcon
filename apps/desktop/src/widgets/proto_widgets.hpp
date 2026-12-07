@@ -26,6 +26,8 @@
 #include <QTableWidget>
 #include <QVBoxLayout>
 
+class QComboBox;
+
 namespace falcon::desktop::proto {
 
 /** 页面标题区：大标题 + 副标题（复用 heroTitle / heroDescription） */
@@ -105,5 +107,14 @@ QWidget* node_card(icons::Id icon, const QString& name,
  */
 QTableWidget* data_table(const QStringList& headers, const QStringList& rows,
                          QWidget* parent);
+
+/**
+ * 分段选择器（对应原型 .segmented，并列分段非下拉）：checkable 按钮组 +
+ * 隐藏 QComboBox model 持有数据与当前项；model 程序化改选中（如恢复上次
+ * 配置）时按钮高亮跟随。同 DiscoveryPage::make_segmented 形态，供 proto 页
+ * 复用（对应共享形态，两边不一致属临时态）。
+ */
+QWidget* segmented_control(QComboBox* model, const QStringList& labels,
+                           QWidget* parent);
 
 } // namespace falcon::desktop::proto

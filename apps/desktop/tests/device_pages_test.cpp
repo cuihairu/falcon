@@ -17,14 +17,17 @@
 #include "services/local_store.hpp"
 #include "services/storage_service.hpp"
 #include "utils/qr_code.hpp"
+#include "widgets/proto_widgets.hpp"
 
 #include <gtest/gtest.h>
 
 #include <QApplication>
+#include <QComboBox>
 #include <QFile>
 #include <QLabel>
 #include <QPushButton>
 #include <QSet>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QVector>
 
@@ -1163,6 +1166,135 @@ TEST_F(ShareGroupsPageTest, NoMergedStatCardRowsRemain)
             EXPECT_EQ(label->text().indexOf(QStringLiteral("名成员")), -1);
             EXPECT_EQ(label->text().indexOf(QStringLiteral("创建于")), -1);
         }
+    }
+}
+
+// ============================================================
+// 分享记录页：节头两行 + .segmented 分段选择（并列分段非下拉）
+// ============================================================
+
+class ShareRecordsPageTest : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        LocalStore& store = LocalStore::instance();
+        store.clear_share_records();
+        const auto make_record = [](const char* id, const char* content,
+                                    const char* target, const char* method,
+                                    const char* status) {
+            ShareRecord record;
+            record.id = QString::fromUtf8(id);
+            record.content = QString::fromUtf8(content);
+            record.target = QString::fromUtf8(target);
+            record.method = QString::fromUtf8(method);
+            record.status = QString::fromUtf8(status);
+            record.size = QStringLiteral("156 MB");
+            record.created_at = 1760000000;
+            return record;
+        };
+        // 2 条单次（好友直传/一次性码）+ 1 条分组（分组同步：命中分组轴过滤）
+        store.add_share_record(make_record("sr-1", "安装包.zip", "zhang",
+                                           "好友直传", "completed"));
+        store.add_share_record(make_record("sr-2", "sample.bin", "一次性码",
+                                           "一次性码", "canceled"));
+        store.add_share_record(make_record("sr-3", "归档.zip", "项目组",
+                                           "分组同步", "completed"));
+        page_ = std::make_unique<falcon::desktop::proto::ShareRecordsPage>();
+    }
+
+    void TearDown() override
+    {
+        LocalStore::instance().clear_share_records();
+    }
+
+    std::unique_ptr<falcon::desktop::proto::ShareRecordsPage> page_;
+};
+
+TEST_F(ShareRecordsPageTest, SectionHeaderConstantTitleCountCaptionAndSegmented)
+{
+    // 原型节头：h3 恒为「全部记录」（不随筛选改名）+ 副行真实条数 + 右端
+    // .segmented 分段（#viewSegmented，3 枚 checkable #viewSegmentButton）
+    bool has_title = false;
+    bool has_caption = false;
+    for (auto* label : page_->findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("全部记录")) {
+            has_title = true;
+        }
+        if (label->text() == QStringLiteral("共 3 条")) {
+            has_caption = true;
+        }
+    }
+    EXPECT_TRUE(has_title);
+    EXPECT_TRUE(has_caption);
+    auto* segmented = page_->findChild<QWidget*>(QStringLiteral("viewSegmented"));
+    ASSERT_NE(segmented, nullptr);
+    const auto buttons = segmented->findChildren<QPushButton*>(
+        QStringLiteral("viewSegmentButton"));
+    ASSERT_EQ(buttons.size(), 3);
+    EXPECT_TRUE(buttons.at(0)->isCheckable());
+    EXPECT_TRUE(buttons.at(0)->isChecked());
+}
+
+TEST_F(ShareRecordsPageTest, SegmentedClickRefiltersTableRows)
+{
+    // 点第 2 段（单次传送）→ 表只剩非分组记录 2 行；再点第 3 段 → 只剩分组 1 行。
+    // clear_content 走 deleteLater（proto_page.cpp）：offscreen 无事件循环，
+    // refresh 后显式冲掉待删控件，findChildren 只见活控件
+    auto* segmented = page_->findChild<QWidget*>(QStringLiteral("viewSegmented"));
+    ASSERT_NE(segmented, nullptr);
+    auto buttons = segmented->findChildren<QPushButton*>(
+        QStringLiteral("viewSegmentButton"));
+    ASSERT_EQ(buttons.size(), 3);
+    buttons.at(1)->click();
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    auto table = page_->findChild<QTableWidget*>(QStringLiteral("taskTable"));
+    ASSERT_NE(table, nullptr);
+    EXPECT_EQ(table->rowCount(), 2);
+    segmented = page_->findChild<QWidget*>(QStringLiteral("viewSegmented"));
+    ASSERT_NE(segmented, nullptr);
+    buttons = segmented->findChildren<QPushButton*>(
+        QStringLiteral("viewSegmentButton"));
+    ASSERT_EQ(buttons.size(), 3);
+    EXPECT_TRUE(buttons.at(1)->isChecked());
+    EXPECT_FALSE(buttons.at(0)->isChecked());
+    buttons.at(2)->click();
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    table = page_->findChild<QTableWidget*>(QStringLiteral("taskTable"));
+    ASSERT_NE(table, nullptr);
+    EXPECT_EQ(table->rowCount(), 1);
+}
+
+TEST_F(ShareRecordsPageTest, SegmentedHelperAlignsToCurrentModelIndex)
+{
+    // 共享 helper 初建即对齐 model 当前档（model 可能已在非 0 档，
+    // 如 refresh 恢复筛选）：高亮不残留第 0 段；点击回写 model
+    QComboBox model;
+    model.addItem(QStringLiteral("a"));
+    model.addItem(QStringLiteral("b"));
+    model.addItem(QStringLiteral("c"));
+    model.setCurrentIndex(2);
+    QWidget owner;
+    QWidget* segmented = falcon::desktop::proto::segmented_control(
+        &model, {QStringLiteral("a"), QStringLiteral("b"), QStringLiteral("c")},
+        &owner);
+    ASSERT_NE(segmented, nullptr);
+    const auto buttons = segmented->findChildren<QPushButton*>(
+        QStringLiteral("viewSegmentButton"));
+    ASSERT_EQ(buttons.size(), 3);
+    EXPECT_TRUE(buttons.at(2)->isChecked());
+    EXPECT_FALSE(buttons.at(0)->isChecked());
+    buttons.at(0)->click();
+    EXPECT_EQ(model.currentIndex(), 0);
+}
+
+TEST_F(ShareRecordsPageTest, NoMergedCountTitleRemains)
+{
+    // 旧形态节标题「%1 · %2 条」应消失：标题不再同时含「·」与「条」
+    for (auto* label : page_->findChildren<QLabel*>()) {
+        const QString text = label->text();
+        EXPECT_TRUE(text.indexOf(QStringLiteral("·")) == -1
+                    || text.indexOf(QStringLiteral("条")) == -1)
+            << qPrintable(text);
     }
 }
 

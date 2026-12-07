@@ -638,18 +638,41 @@ void ShareRecordsPage::build_content()
         records.append(record);
     }
 
-    const QString filter_label = filter_index_ == 1 ? tr("单次传送")
-                               : filter_index_ == 2 ? tr("分组分享") : tr("全部记录");
-    auto* records_card = section_card(tr("%1 · %2 条").arg(filter_label).arg(records.size()), this);
+    // 原型节头一行三段：h3 全部记录 + tiny 副行 + 右端 .segmented 分段选择
+    // （并列分段非下拉）。原型副行「最近 30 天」是保留窗口口径，生产记录
+    // 本机持续保留无窗口（18 逻辑），副行取真实条数；原型分段标签是方向轴
+    // （我分享的/分享给我的），生产 ShareRecord 无方向字段（差异 38），
+    // 保留生产方式轴标签。
+    auto* records_card = section_card(QString(), this);
     auto* records_layout = qobject_cast<QVBoxLayout*>(records_card->layout());
-    auto* filter = new QComboBox(records_card);
+    auto* head = new QWidget(records_card);
+    auto* head_layout = new QHBoxLayout(head);
+    head_layout->setContentsMargins(0, 0, 0, 0);
+    head_layout->setSpacing(10);
+    auto* head_text = new QVBoxLayout();
+    head_text->setSpacing(2);
+    auto* title_label = new QLabel(tr("全部记录"), head);
+    title_label->setObjectName("sectionLabel");
+    QFont title_font = title_label->font();
+    title_font.setPointSizeF(title_font.pointSizeF() + 1.5);
+    title_font.setBold(true);
+    title_label->setFont(title_font);
+    head_text->addWidget(title_label);
+    auto* caption = new QLabel(tr("共 %1 条").arg(records.size()), head);
+    caption->setObjectName("summaryCaption");
+    head_text->addWidget(caption);
+    head_layout->addLayout(head_text, 1);
+    auto* filter = new QComboBox(head);
     filter->addItem(tr("全部记录"));
     filter->addItem(tr("单次传送"));
     filter->addItem(tr("分组分享"));
     filter->setCurrentIndex(filter_index_);
+    filter->hide();  // 隐藏 model（同 discovery sort_combo_ 惯例），分段器代为呈现
     connect(filter, qOverload<int>(&QComboBox::currentIndexChanged),
             this, &ShareRecordsPage::on_filter_changed);
-    records_layout->addWidget(filter, 0, Qt::AlignLeft);
+    head_layout->addWidget(segmented_control(
+        filter, {tr("全部"), tr("单次传送"), tr("分组分享")}, head));
+    records_layout->addWidget(head);
     QStringList rows;
     for (const ShareRecord& record : records) {
         rows << record.content + QStringLiteral("\t") + record.target + QStringLiteral("\t")

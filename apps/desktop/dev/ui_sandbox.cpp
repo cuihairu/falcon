@@ -605,6 +605,7 @@ int main(int argc, char** argv)
     bool friends_mode = false;
     bool account_mode = false;
     bool share_groups_mode = false;
+    bool share_records_mode = false;
     QString out_dir = QStringLiteral("ui_shots");
     if (argc > 1 && qstrcmp(argv[1], "--prototype") == 0) {
         prototype_mode = true;
@@ -659,6 +660,13 @@ int main(int argc, char** argv)
                            : QStringLiteral("ui_share_groups_shots");
         // 分享组存 LocalStore.json：配置根指到输出目录（同 account 模式，
         // 须在首个 LocalStore::instance() 前设置）
+        qputenv("XDG_CONFIG_HOME", out_dir.toLocal8Bit() + "/config");
+    } else if (argc > 1 && qstrcmp(argv[1], "--share-records") == 0) {
+        share_records_mode = true;
+        out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
+                           : QStringLiteral("ui_share_records_shots");
+        // 分享记录存 LocalStore.json：配置根指到输出目录（同 share-groups
+        // 模式，须在首个 LocalStore::instance() 前设置）
         qputenv("XDG_CONFIG_HOME", out_dir.toLocal8Bit() + "/config");
     } else if (argc > 1 && qstrcmp(argv[1], "--nas-nodes") == 0) {
         nas_nodes_mode = true;
@@ -1365,6 +1373,60 @@ int main(int argc, char** argv)
         groups->grab().save(out_dir + "/share_groups_dark_1120.png");
         std::printf("saved %s\n", qPrintable(out_dir + "/share_groups_dark_1120.png"));
         delete groups;
+        return 0;
+    }
+
+    if (share_records_mode) {
+        // 分享记录页走查(UI-RD-002 share-records 屏):节头两行 + .segmented
+        // 分段选择、五列表格(内容/对象/方式/时间/状态)、notice,亮暗各一张。
+        // 夹具对齐原型演示数据量级(3 条:直传/分组/一次性码)。
+        LocalStore& store = LocalStore::instance();
+        store.clear_share_records();
+        const struct {
+            const char* content;
+            const char* target;
+            const char* method;
+            const char* status;
+            const char* size;
+            qint64 age_days;
+        } demo_records[] = {
+            {"项目资料归档.zip", "zhang", "好友直传", "completed", "156 MB", 1},
+            {"Ubuntu 24.04.iso", "家庭共享", "分组同步", "completed", "2.8 GB", 3},
+            {"设计稿-v2.fig", "一次性码", "一次性码", "canceled", "84 MB", 5},
+        };
+        for (const auto& demo : demo_records) {
+            ShareRecord record;
+            record.id = QStringLiteral("sr-%1").arg(demo.age_days);
+            record.content = QString::fromUtf8(demo.content);
+            record.target = QString::fromUtf8(demo.target);
+            record.method = QString::fromUtf8(demo.method);
+            record.status = QString::fromUtf8(demo.status);
+            record.size = QString::fromUtf8(demo.size);
+            record.created_at = 1760000000 - demo.age_days * 86400;
+            store.add_share_record(record);
+        }
+        auto* records = new proto::ShareRecordsPage();
+        records->resize(1120, 720);
+        records->show();
+        const auto pump_records = [&app](int rounds) {
+            for (int k = 0; k < rounds; ++k) {
+                app.processEvents();
+                app.sendPostedEvents(nullptr, QEvent::LayoutRequest);
+                app.sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            }
+        };
+        pump_records(8);
+        theme.set_theme(ThemeType::Light);
+        records->refresh();
+        pump_records(8);
+        records->grab().save(out_dir + "/share_records_light_1120.png");
+        std::printf("saved %s\n", qPrintable(out_dir + "/share_records_light_1120.png"));
+        theme.set_theme(ThemeType::Dark);
+        records->refresh();
+        pump_records(8);
+        records->grab().save(out_dir + "/share_records_dark_1120.png");
+        std::printf("saved %s\n", qPrintable(out_dir + "/share_records_dark_1120.png"));
+        delete records;
         return 0;
     }
 

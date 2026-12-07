@@ -14,6 +14,8 @@
 #include <QTableWidgetItem>
 #include <QHeaderView>
 #include <QAbstractItemView>
+#include <QButtonGroup>
+#include <QComboBox>
 #include <QFrame>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -514,6 +516,40 @@ QWidget* setting_row(const QString& label, const QString& description,
         layout->addWidget(control, 0, Qt::AlignRight);
     }
     return row;
+}
+
+QWidget* segmented_control(QComboBox* model, const QStringList& labels,
+                           QWidget* parent)
+{
+    auto* container = new QWidget(parent);
+    container->setObjectName("viewSegmented");
+    auto* box = new QHBoxLayout(container);
+    box->setContentsMargins(3, 3, 3, 3);
+    box->setSpacing(0);
+    auto* group = new QButtonGroup(container);
+    for (int i = 0; i < labels.size(); ++i) {
+        auto* button = new QPushButton(labels.at(i), container);
+        button->setObjectName("viewSegmentButton");
+        button->setCheckable(true);
+        button->setCursor(Qt::PointingHandCursor);
+        group->addButton(button, i);
+        box->addWidget(button);
+        // 外观归按钮组；model 仍持有数据与 currentData()。
+        QObject::connect(button, &QPushButton::clicked, model,
+                         [model, i]() { model->setCurrentIndex(i); });
+    }
+    // 反向同步：model 被程序化重置时高亮跟随，按钮不残留旧选中。
+    QObject::connect(model, &QComboBox::currentIndexChanged, group,
+                     [group](int index) {
+                         if (auto* button = group->button(index)) {
+                             button->setChecked(true);
+                         }
+                     });
+    // 初建即对齐 model 当前项（model 可能已在非 0 档，如 refresh 恢复筛选）
+    if (auto* button = group->button(model->currentIndex())) {
+        button->setChecked(true);
+    }
+    return container;
 }
 
 } // namespace falcon::desktop::proto
