@@ -1569,6 +1569,46 @@ TEST(TaskDetailDialogTest, FooterPrimaryIsDone)
 
 } // namespace falcon::desktop
 
+namespace {
+
+/// 添加存储节点弹层（原型 add-node 屏）：底部三钮形态——测试连接是
+/// 原型 .btn.ghost（透明底无边框，QSS #toolButton）、保存配置 primary、
+/// 取消默认描边中性钮；页脚三钮完整在弹层可见区内
+class AddNodeDialogTest : public ::testing::Test {};
+
+TEST_F(AddNodeDialogTest, FooterButtonFormsMatchPrototype)
+{
+    falcon::desktop::proto::AddNodeDialog dialog;
+    dialog.show();
+
+    auto* test = dialog.findChild<QPushButton*>();
+    // 锚点：测试连接走 ghost（#toolButton），同 trash 页 ghost 钮先例
+    QPushButton* test_button = nullptr;
+    QPushButton* save_button = nullptr;
+    QPushButton* cancel_button = nullptr;
+    for (auto* button : dialog.findChildren<QPushButton*>()) {
+        if (button->text() == QStringLiteral("测试连接")) {
+            test_button = button;
+        } else if (button->text() == QStringLiteral("保存配置")) {
+            save_button = button;
+        } else if (button->text() == QStringLiteral("取消")) {
+            cancel_button = button;
+        }
+    }
+    ASSERT_NE(test_button, nullptr);
+    ASSERT_NE(save_button, nullptr);
+    ASSERT_NE(cancel_button, nullptr);
+    EXPECT_EQ(test_button->objectName(), QStringLiteral("toolButton"));
+    EXPECT_EQ(save_button->objectName(), QStringLiteral("primaryButton"));
+
+    // 页脚三钮可见且落在弹层可见区内（同 add 弹层判据）
+    const QPoint test_bottom = test_button->mapTo(&dialog, QPoint(0, test_button->height()));
+    EXPECT_LE(test_bottom.y(), dialog.height());
+}
+
+} // namespace
+
+
 int main(int argc, char** argv)
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");

@@ -622,6 +622,7 @@ int main(int argc, char** argv)
     bool nas_nodes_mode = false;
     bool task_detail_mode = false;
     bool add_task_mode = false;
+    bool add_node_mode = false;
     bool ctx_menus_mode = false;
     bool airdrop_mode = false;
     bool friends_mode = false;
@@ -665,6 +666,10 @@ int main(int argc, char** argv)
         add_task_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_add_task_shots");
+    } else if (argc > 1 && qstrcmp(argv[1], "--add-node") == 0) {
+        add_node_mode = true;
+        out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
+                           : QStringLiteral("ui_add_node_shots");
     } else if (argc > 1 && qstrcmp(argv[1], "--ctx-menus") == 0) {
         ctx_menus_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
@@ -1230,6 +1235,56 @@ int main(int argc, char** argv)
         }
         dialog.grab().save(out_dir + "/add_task_dark.png");
         std::printf("saved %s\n", qPrintable(out_dir + "/add_task_dark.png"));
+        return 0;
+    }
+
+    if (add_node_mode) {
+        // 添加存储节点弹层走查(ui-next add-node, UI-RD-002):hero 标题+
+        // 副行、预设组(预设钮行 + 连接参数组(名称/协议/Endpoint/AK/
+        // SK/区域 Bucket 网格),底部 取消/测试连接(ghost)/保存配置
+        // (primary)。夹具=自定义空态(原型演示同态,预设行 7 枚生产预设),
+        // 主题先于弹层构造套用(QSS 度量 polish 依赖,同 add-task 教训),
+        // 全内容入镜故解除构造期 560x480 钳制后按内容高重撑。亮暗各一张。
+        theme.set_theme(ThemeType::Light);
+        proto::AddNodeDialog dialog(nullptr);
+        dialog.show();
+        const auto pump = [&app](int rounds) {
+            for (int k = 0; k < rounds; ++k) {
+                app.processEvents();
+                app.sendPostedEvents(nullptr, QEvent::LayoutRequest);
+                app.sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            }
+        };
+        pump(8);
+        dialog.setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+        auto* dialog_scroll = dialog.findChild<QScrollArea*>();
+        auto* dialog_save = dialog.findChild<QPushButton*>("primaryButton");
+        if (dialog_scroll && dialog_scroll->widget() && dialog_save) {
+            const int content_hint = qMax(
+                dialog_scroll->widget()->sizeHint().height(),
+                dialog_scroll->widget()->minimumSizeHint().height());
+            const int full_height = content_hint + 20 * 2 + 12
+                                    + dialog_save->sizeHint().height();
+            dialog.resize(560, full_height);
+            pump(8);
+        }
+        dialog.grab().save(out_dir + "/add_node_light.png");
+        std::printf("saved %s\n", qPrintable(out_dir + "/add_node_light.png"));
+        theme.set_theme(ThemeType::Dark);
+        pump(8);
+        if (dialog_scroll && dialog_scroll->widget() && dialog_save) {
+            const int content_hint = qMax(
+                dialog_scroll->widget()->sizeHint().height(),
+                dialog_scroll->widget()->minimumSizeHint().height());
+            const int full_height = content_hint + 20 * 2 + 12
+                                    + dialog_save->sizeHint().height();
+            if (dialog.height() < full_height) {
+                dialog.resize(560, full_height);
+                pump(8);
+            }
+        }
+        dialog.grab().save(out_dir + "/add_node_dark.png");
+        std::printf("saved %s\n", qPrintable(out_dir + "/add_node_dark.png"));
         return 0;
     }
 

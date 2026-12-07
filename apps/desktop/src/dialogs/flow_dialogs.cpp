@@ -933,7 +933,9 @@ AddNodeDialog::AddNodeDialog(QWidget* parent)
     params_layout->addLayout(form);
     layout->addWidget(params);
 
+    // 原型 .btn.ghost:透明底无边框 text-2 字(同 trash 页 ghost danger 钮)
     auto* test = new QPushButton(tr("测试连接"), this);
+    test->setObjectName("toolButton");
     connect(test, &QPushButton::clicked, this, &AddNodeDialog::emit_test);
     auto* save = new QPushButton(tr("保存配置"), this);
     save->setObjectName("primaryButton");
