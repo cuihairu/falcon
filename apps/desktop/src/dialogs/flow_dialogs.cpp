@@ -1102,10 +1102,27 @@ LoginDialog::LoginDialog(QWidget* parent)
     layout->setContentsMargins(22, 20, 22, 20);
     layout->setSpacing(12);
 
-    auto* title = new QLabel(tr("Falcon"), this);
+    // 原型 .logo 居中：mark 盒（22×22 圆角 6，#ffa07a 品牌底恒定不随主题
+    // ——同 tokens.logo）+ Falcon 标题行
+    auto* logo_row = new QWidget(this);
+    auto* logo_layout = new QHBoxLayout(logo_row);
+    logo_layout->setContentsMargins(0, 8, 0, 0);
+    logo_layout->addStretch(1);
+    auto* mark = new QLabel(QStringLiteral("F"), logo_row);
+    mark->setObjectName("loginMark");
+    mark->setAttribute(Qt::WA_StyledBackground, true);
+    mark->setFixedSize(22, 22);
+    mark->setAlignment(Qt::AlignCenter);
+    mark->setStyleSheet(QStringLiteral(
+        "background:#ffa07a;border-radius:6px;color:#27140a;"
+        "font-size:13px;font-weight:900;"));
+    logo_layout->addWidget(mark);
+    logo_layout->addSpacing(8);
+    auto* title = new QLabel(tr("Falcon"), logo_row);
     title->setObjectName("heroTitle");
-    title->setAlignment(Qt::AlignCenter);
-    layout->addWidget(title);
+    logo_layout->addWidget(title);
+    logo_layout->addStretch(1);
+    layout->addWidget(logo_row);
     auto* sub = new QLabel(tr("本地会话演示：验证码在本机生成，登录后资料保存在本机。"), this);
     sub->setObjectName("heroDescription");
     sub->setAlignment(Qt::AlignCenter);
@@ -1183,10 +1200,19 @@ EditProfileDialog::EditProfileDialog(QWidget* parent)
     sub->setWordWrap(true);
     layout->addWidget(sub);
 
-    auto* avatar = new QLabel(QStringLiteral("F"), this);
-    avatar->setFixedSize(48, 48);
+    // 原型 .avatar.lg：60×60 圆 accent-soft 盘 + accent 首字母（同
+    // social_pages person_row 大盘与账号页资料行；旧 #summaryValue 48×48
+    // 方形字符无盘底）。原型同位还有「更换头像」.btn sm——生产 LocalProfile
+    // 无 avatar 字段，登记差异不挂死按钮
+    const QString nickname = LocalStore::instance().profile().nickname;
+    auto* avatar = new QLabel(nickname.isEmpty() ? QStringLiteral("?")
+                                                 : nickname.left(1).toUpper(),
+                              this);
+    avatar->setFixedSize(60, 60);
     avatar->setAlignment(Qt::AlignCenter);
-    avatar->setObjectName("summaryValue");
+    avatar->setObjectName("avatarPlate");
+    avatar->setProperty("avatarLg", true);
+    avatar->setAttribute(Qt::WA_StyledBackground, true);
     auto* avatar_row = new QHBoxLayout();
     avatar_row->addStretch(1);
     avatar_row->addWidget(avatar);
@@ -1195,14 +1221,16 @@ EditProfileDialog::EditProfileDialog(QWidget* parent)
 
     layout->addWidget(group_label(tr("昵称"), this));
     nickname_edit_ = new QLineEdit(this);
-    nickname_edit_->setText(LocalStore::instance().profile().nickname);
+    nickname_edit_->setText(nickname);
     layout->addWidget(nickname_edit_);
 
     layout->addWidget(group_label(tr("Falcon ID"), this));
     auto* id = new QLineEdit(LocalStore::instance().profile().id, this);
     id->setReadOnly(true);
     layout->addWidget(id);
-    layout->addWidget(new QLabel(tr("ID 由系统生成，不可修改"), this));
+    auto* id_note = new QLabel(tr("ID 由系统生成，不可修改"), this);
+    id_note->setObjectName("summaryCaption");
+    layout->addWidget(id_note);
 
     auto* cancel = new QPushButton(tr("取消"), this);
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);

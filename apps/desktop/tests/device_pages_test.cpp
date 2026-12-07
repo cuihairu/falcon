@@ -800,6 +800,83 @@ TEST(QrScanTest, PairTabsUseSegmentedControl)
     EXPECT_FALSE(buttons.at(1)->isChecked());
 }
 
+/// 登录弹层结构：原型 .logo 居中（22×22 mark 盒 + Falcon 标题）、手机号/
+/// 验证码两行（码行 = 输入 + 获取验证码钮）、登录 / 注册 primary 全宽
+TEST(QrScanTest, LoginDialogMatchesPrototypeForm)
+{
+    proto::LoginDialog dialog;
+    dialog.show();
+
+    auto* mark = dialog.findChild<QLabel*>(QStringLiteral("loginMark"));
+    ASSERT_NE(mark, nullptr);
+    EXPECT_EQ(mark->text(), QStringLiteral("F"));
+    EXPECT_EQ(mark->width(), 22);
+    EXPECT_EQ(mark->height(), 22);
+
+    auto* title = dialog.findChild<QLabel*>(QStringLiteral("heroTitle"));
+    ASSERT_NE(title, nullptr);
+    EXPECT_EQ(title->text(), QStringLiteral("Falcon"));
+
+    auto edits = dialog.findChildren<QLineEdit*>();
+    ASSERT_EQ(edits.size(), 2);
+    EXPECT_EQ(edits.at(0)->placeholderText(), QStringLiteral("请输入手机号"));
+    EXPECT_EQ(edits.at(1)->placeholderText(), QStringLiteral("请输入 6 位验证码"));
+    EXPECT_EQ(edits.at(1)->maxLength(), 7);
+
+    QPushButton* request = nullptr;
+    QPushButton* login = nullptr;
+    for (auto* button : dialog.findChildren<QPushButton*>()) {
+        if (button->text() == QStringLiteral("获取验证码")) {
+            request = button;
+        }
+        if (button->text() == QStringLiteral("登录 / 注册")) {
+            login = button;
+        }
+    }
+    ASSERT_NE(request, nullptr);
+    ASSERT_NE(login, nullptr);
+    EXPECT_EQ(login->objectName(), QStringLiteral("primaryButton"));
+    // 登录钮全宽（原型 width:100%）：与弹层同宽减边距
+    EXPECT_GE(login->width(), 360);
+}
+
+/// 编辑资料弹层：头像换 .avatar.lg 大盘（60×60 accent-soft 盘 + 首字母，
+/// 同账号页资料行）、ID 说明挂 muted caption、ID 只读
+TEST(QrScanTest, EditProfileAvatarUsesLargePlate)
+{
+    proto::EditProfileDialog dialog;
+    dialog.show();
+
+    const QString nickname = LocalStore::instance().profile().nickname;
+    auto* avatar = dialog.findChild<QLabel*>(QStringLiteral("avatarPlate"));
+    ASSERT_NE(avatar, nullptr);
+    EXPECT_TRUE(avatar->property("avatarLg").toBool());
+    EXPECT_EQ(avatar->width(), 60);
+    EXPECT_EQ(avatar->height(), 60);
+    EXPECT_EQ(avatar->text(),
+              nickname.isEmpty() ? QStringLiteral("?")
+                                 : nickname.left(1).toUpper());
+
+    auto edits = dialog.findChildren<QLineEdit*>();
+    ASSERT_EQ(edits.size(), 2);
+    EXPECT_EQ(edits.at(0)->text(), nickname);
+    EXPECT_TRUE(edits.at(1)->isReadOnly());
+    EXPECT_EQ(edits.at(1)->text(), LocalStore::instance().profile().id);
+
+    auto* id_note = dialog.findChild<QLabel*>(QStringLiteral("summaryCaption"));
+    ASSERT_NE(id_note, nullptr);
+    EXPECT_EQ(id_note->text(), QStringLiteral("ID 由系统生成，不可修改"));
+
+    QPushButton* save = nullptr;
+    for (auto* button : dialog.findChildren<QPushButton*>()) {
+        if (button->text() == QStringLiteral("保存")) {
+            save = button;
+        }
+    }
+    ASSERT_NE(save, nullptr);
+    EXPECT_EQ(save->objectName(), QStringLiteral("primaryButton"));
+}
+
 // ============================================================
 // UI-RD-002 好友屏对照：.avatar 首字母头像盘、.friend-row 行形态
 // （.btn.sm 行内钮、行分隔线末行免除）、节头两行（h3 + tiny 副行）

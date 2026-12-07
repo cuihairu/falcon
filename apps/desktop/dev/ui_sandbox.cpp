@@ -627,6 +627,7 @@ int main(int argc, char** argv)
     bool add_node_mode = false;
     bool tray_windows_mode = false;
     bool pair_flow_mode = false;
+    bool login_flow_mode = false;
     bool ctx_menus_mode = false;
     bool airdrop_mode = false;
     bool friends_mode = false;
@@ -682,6 +683,10 @@ int main(int argc, char** argv)
         pair_flow_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_pair_flow_shots");
+    } else if (argc > 1 && qstrcmp(argv[1], "--login-flow") == 0) {
+        login_flow_mode = true;
+        out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
+                           : QStringLiteral("ui_login_flow_shots");
     } else if (argc > 1 && qstrcmp(argv[1], "--ctx-menus") == 0) {
         ctx_menus_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
@@ -1296,6 +1301,39 @@ int main(int argc, char** argv)
         }
         dialog.grab().save(out_dir + "/add_node_dark.png");
         std::printf("saved %s\n", qPrintable(out_dir + "/add_node_dark.png"));
+        return 0;
+    }
+
+    if (login_flow_mode) {
+        // 登录/编辑资料两弹层走查(ui-next login / edit-profile,
+        // UI-RD-002):初始态弹层各一张(登录=空输入;编辑资料=隔离配置
+        // 默认资料,夹具确定性),亮暗各两。
+        isolate_config(out_dir);
+        const ThemeType themes[] = {ThemeType::Light, ThemeType::Dark};
+        const char* tags[] = {"light", "dark"};
+        const auto pump = [&app](int rounds) {
+            for (int i = 0; i < rounds; ++i) {
+                app.processEvents();
+                app.sendPostedEvents(nullptr, QEvent::LayoutRequest);
+                app.sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            }
+        };
+        for (int t = 0; t < 2; ++t) {
+            theme.set_theme(themes[t]);
+            const QString tag = QString::fromLatin1(tags[t]);
+
+            proto::LoginDialog login;
+            login.show();
+            pump(8);
+            login.grab().save(out_dir + "/login_" + tag + ".png");
+            std::printf("saved login_%s\n", tags[t]);
+
+            proto::EditProfileDialog profile;
+            profile.show();
+            pump(8);
+            profile.grab().save(out_dir + "/edit_profile_" + tag + ".png");
+            std::printf("saved edit_profile_%s\n", tags[t]);
+        }
         return 0;
     }
 
