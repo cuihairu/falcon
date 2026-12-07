@@ -58,10 +58,13 @@ QWidget* person_row(const QString& glyph, const QString& name, const QString& de
     layout->setContentsMargins(0, 8, 0, 8);
     layout->setSpacing(12);
 
+    // 原型 .avatar：36×36 圆形 accent-soft 底 + accent 首字母（此前是
+    // #summaryValue 角色的 34×34 方形字符徽标）
     auto* avatar = new QLabel(glyph, row);
-    avatar->setFixedSize(34, 34);
+    avatar->setFixedSize(36, 36);
     avatar->setAlignment(Qt::AlignCenter);
-    avatar->setObjectName("summaryValue");
+    avatar->setObjectName("avatarPlate");
+    avatar->setAttribute(Qt::WA_StyledBackground, true);
     layout->addWidget(avatar);
 
     auto* text = new QVBoxLayout();
@@ -91,16 +94,10 @@ QWidget* link_row(const QString& title, const QString& desc,
     return setting_row(title, desc, button, parent);
 }
 
-/** 带操作按钮的资料行 */
-QWidget* action_person_row(const QString& glyph, const QString& name, const QString& desc,
-                           const QString& action_text, const QString& id,
-                           QObject* receiver, const char* member, QWidget* parent)
+/** 原型 .avatar 首字母：取名字首字符大写，空名回落「?」 */
+QString avatar_letter(const QString& name)
 {
-    auto* button = new QPushButton(action_text, parent);
-    button->setObjectName("toolButton");
-    button->setProperty(kIdProperty, id);
-    QObject::connect(button, SIGNAL(clicked()), receiver, member);
-    return person_row(glyph, name, desc, button, parent);
+    return name.isEmpty() ? QStringLiteral("?") : name.left(1).toUpper();
 }
 
 } // namespace
@@ -141,7 +138,7 @@ void AccountPage::build_content()
     auto* edit = new QPushButton(tr("编辑资料"), profile_card);
     edit->setObjectName("toolButton");
     connect(edit, &QPushButton::clicked, this, &AccountPage::on_edit_profile);
-    profile_layout->addWidget(person_row(QStringLiteral("F"), profile.nickname,
+    profile_layout->addWidget(person_row(avatar_letter(profile.nickname), profile.nickname,
                                          tr("ID: %1").arg(profile.id), edit, profile_card));
     profile_layout->addWidget(profile_stats(profile_card));
     content->addWidget(profile_card);
@@ -230,49 +227,89 @@ void FriendsPage::build_content()
         this));
 
     const QVector<FriendRequest> requests = store.friend_requests();
-    auto* requests_card = section_card(tr("好友请求 · %1 条待处理").arg(requests.size()), this);
+    // 原型节头两行：h3 好友请求 + tiny「1 条待处理」
+    auto* requests_card = section_card(tr("好友请求"), this);
     auto* requests_layout = qobject_cast<QVBoxLayout*>(requests_card->layout());
+    auto* requests_caption = new QLabel(tr("%1 条待处理").arg(requests.size()), requests_card);
+    requests_caption->setObjectName("summaryCaption");
+    requests_layout->addWidget(requests_caption);
     if (requests.isEmpty()) {
         auto* empty = new QLabel(tr("暂无待处理请求。"), requests_card);
         empty->setObjectName("summaryCaption");
         requests_layout->addWidget(empty);
     }
-    for (const FriendRequest& request : requests) {
+    for (int i = 0; i < requests.size(); ++i) {
+        const FriendRequest& request = requests.at(i);
+        // 原型 .friend-row 右端：忽略 = .btn.sm、接受 = .btn.sm.primary（小号主钮）
         auto* actions = new QWidget(requests_card);
         auto* actions_layout = new QHBoxLayout(actions);
         actions_layout->setContentsMargins(0, 0, 0, 0);
+        actions_layout->setSpacing(8);
         auto* reject = new QPushButton(tr("忽略"), actions);
+        reject->setObjectName("smButton");
         reject->setProperty(kIdProperty, request.id);
         connect(reject, &QPushButton::clicked, this, &FriendsPage::on_reject_request);
         actions_layout->addWidget(reject);
         auto* accept = new QPushButton(tr("接受"), actions);
         accept->setObjectName("primaryButton");
+        accept->setProperty("btnSm", true);
         accept->setProperty(kIdProperty, request.id);
         connect(accept, &QPushButton::clicked, this, &FriendsPage::on_accept_request);
         actions_layout->addWidget(accept);
-        requests_layout->addWidget(person_row(QStringLiteral("◉"), request.name,
-                                              request.message, actions, requests_card));
+        auto* row = person_row(avatar_letter(request.name), request.name,
+                               request.message, actions, requests_card);
+        // 原型 .friend-row 行间分隔线（.friend-row:last-child 无）
+        if (i < requests.size() - 1) {
+            row->setObjectName("friendRow");
+            row->setAttribute(Qt::WA_StyledBackground, true);
+        }
+        requests_layout->addWidget(row);
     }
     content->addWidget(requests_card);
 
     const QVector<Friend> friends = store.friends();
-    auto* friends_card = section_card(tr("我的好友 · %1 人").arg(friends.size()), this);
+    auto* friends_card = section_card(tr("我的好友"), this);
     auto* friends_layout = qobject_cast<QVBoxLayout*>(friends_card->layout());
+    // 原型节头副行「3 人 · 好友之间可直接隔空传送，无需每次输码」
+    auto* friends_caption = new QLabel(
+        tr("%1 人 · 好友之间可直接隔空传送，无需每次输码").arg(friends.size()), friends_card);
+    friends_caption->setObjectName("summaryCaption");
+    friends_caption->setWordWrap(true);
+    friends_layout->addWidget(friends_caption);
     if (friends.isEmpty()) {
         auto* empty = new QLabel(tr("暂无好友，点击右上角「添加好友」。"), friends_card);
         empty->setObjectName("summaryCaption");
         friends_layout->addWidget(empty);
     }
-    for (const Friend& friend_item : friends) {
-        friends_layout->addWidget(action_person_row(
-            QStringLiteral("F"), friend_item.name,
-            tr("%1 台设备 · %2").arg(friend_item.device_count).arg(friend_item.note),
-            tr("传送文件"), friend_item.id, this, SLOT(on_transfer()), friends_card));
-        auto* remove = new QPushButton(tr("删除"), friends_card);
-        remove->setObjectName("toolButton");
+    for (int i = 0; i < friends.size(); ++i) {
+        const Friend& friend_item = friends.at(i);
+        // 原型 .friend-row 右端是 .btn.sm「传送文件」；「删除」是生产自有本地
+        // CRUD（原型无此动作），并入同一行右端——原先独占一行右对齐，与原型
+        // 行结构冲突。dangerRole 走 .btn.ghost.danger 形态（与 NAS 移除钮同例）
+        auto* actions = new QWidget(friends_card);
+        auto* actions_layout = new QHBoxLayout(actions);
+        actions_layout->setContentsMargins(0, 0, 0, 0);
+        actions_layout->setSpacing(8);
+        auto* transfer = new QPushButton(tr("传送文件"), actions);
+        transfer->setObjectName("smButton");
+        transfer->setProperty(kIdProperty, friend_item.id);
+        connect(transfer, &QPushButton::clicked, this, &FriendsPage::on_transfer);
+        actions_layout->addWidget(transfer);
+        auto* remove = new QPushButton(tr("删除"), actions);
+        remove->setObjectName("smButton");
+        remove->setProperty("dangerRole", true);
         remove->setProperty(kIdProperty, friend_item.id);
         connect(remove, &QPushButton::clicked, this, &FriendsPage::on_remove_friend);
-        friends_layout->addWidget(remove, 0, Qt::AlignRight);
+        actions_layout->addWidget(remove);
+        // 原型 .avatar 首字母头像；在线/离线徽标无生产数据源（差异 31）不复刻
+        auto* row = person_row(avatar_letter(friend_item.name), friend_item.name,
+                               tr("%1 台设备 · %2").arg(friend_item.device_count).arg(friend_item.note),
+                               actions, friends_card);
+        if (i < friends.size() - 1) {
+            row->setObjectName("friendRow");
+            row->setAttribute(Qt::WA_StyledBackground, true);
+        }
+        friends_layout->addWidget(row);
     }
     content->addWidget(friends_card);
 }

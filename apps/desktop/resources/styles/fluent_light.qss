@@ -94,6 +94,13 @@ QPushButton#primaryButton:disabled {
     color: {{text_disabled}};
 }
 
+/* 行内小号主钮：原型 .btn.sm.primary（接受请求等行内动作） */
+QPushButton#primaryButton[btnSm="true"] {
+    border-radius: {{radius_small}}px;
+    padding: 4px 10px;
+    font-size: {{font_secondary}}px;
+}
+
 /* ghost 工具钮:透明底,悬停浅灰 */
 QPushButton#toolButton {
     background: transparent;
@@ -213,11 +220,25 @@ QLabel#nodeIconBox {
     border-radius: 9px;
 }
 
+/* 头像盘：原型 .avatar（36×36 圆形 accent-soft 底 + accent 字） */
+QLabel#avatarPlate {
+    background-color: {{accent_soft}};
+    border-radius: 18px;
+    color: {{accent}};
+    font-size: {{font_heading}}px;
+    font-weight: 600;
+}
+
+/* 好友/请求行分隔线：原型 .friend-row（border-bottom，末行除外由调用方控制） */
+#friendRow {
+    border-bottom: 1px solid {{divider}};
+}
+
 /* 节点卡底部操作钮：原型 .btn.sm（卡面底 + 描边小钮）。
    dangerRole=true 的移除钮走 .btn.ghost.danger（透明底无边框 danger 字），
    hover 落 danger 软底（.btn.ghost 在级联中压过 .btn:hover，原型 hover
    无底色；这里给软底是生产侧可发现性兜底，见回收站 trashPurgeButton 同例）。 */
-QPushButton#nodeFootButton {
+QPushButton#nodeFootButton, QPushButton#smButton {
     background-color: {{surface}};
     border: 1px solid {{divider}};
     border-radius: {{radius_small}}px;
@@ -226,23 +247,23 @@ QPushButton#nodeFootButton {
     font-size: {{font_caption}}px;
 }
 
-QPushButton#nodeFootButton:hover {
+QPushButton#nodeFootButton:hover, QPushButton#smButton:hover {
     background-color: {{hover_bg}};
 }
 
-QPushButton#nodeFootButton:disabled {
+QPushButton#nodeFootButton:disabled, QPushButton#smButton:disabled {
     color: {{text_disabled}};
     background-color: {{surface}};
     border-color: {{divider}};
 }
 
-QPushButton#nodeFootButton[dangerRole="true"] {
+QPushButton#nodeFootButton[dangerRole="true"], QPushButton#smButton[dangerRole="true"] {
     background-color: transparent;
     border-color: transparent;
     color: {{danger}};
 }
 
-QPushButton#nodeFootButton[dangerRole="true"]:hover {
+QPushButton#nodeFootButton[dangerRole="true"]:hover, QPushButton#smButton[dangerRole="true"]:hover {
     background-color: {{danger_soft}};
 }
 

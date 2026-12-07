@@ -53,7 +53,11 @@ void ProtoPage::setup_ui()
     content_layout_ = new QVBoxLayout(scroll_body);
     content_layout_->setContentsMargins(24, 8, 24, 24);
     content_layout_->setSpacing(12);
-    content_layout_->addStretch(1);
+    // 内容顶对齐：clear_content 全清会把构造期补的 addStretch 一并带走
+    // （refresh 每轮都过 clear），此后布局无弹簧——内容不足一屏的页面
+    // （好友/账号等）每张卡被 VBox 拉伸占满视口；对齐式布局让控件保持
+    // 自然高、余白留在页尾，与原型堆叠一致，且不依赖 refresh 时序。
+    content_layout_->setAlignment(Qt::AlignTop);
     scroll->setWidget(scroll_body);
 
     root->addWidget(scroll, 1);

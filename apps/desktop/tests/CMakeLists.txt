@@ -815,6 +815,7 @@ gtest_discover_tests(falcon_desktop_cloud_page_tests
 add_executable(falcon_desktop_device_tests
     device_pages_test.cpp
     ../src/pages/device_pages.cpp
+    ../src/pages/social_pages.cpp
     ../src/dialogs/flow_dialogs.cpp
     ../src/dialogs/file_preview.cpp
     ../src/utils/qr_code.cpp

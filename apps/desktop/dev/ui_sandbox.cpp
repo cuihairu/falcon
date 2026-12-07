@@ -65,6 +65,7 @@
 #include "navigation/sidebar.hpp"
 #include "pages/cloud_page.hpp"
 #include "pages/device_pages.hpp"
+#include "pages/social_pages.hpp"
 #include "pages/discovery_page.hpp"
 #include "pages/download_page.hpp"
 #include "pages/settings_page.hpp"
@@ -601,6 +602,7 @@ int main(int argc, char** argv)
     bool nas_nodes_mode = false;
     bool task_detail_mode = false;
     bool airdrop_mode = false;
+    bool friends_mode = false;
     QString out_dir = QStringLiteral("ui_shots");
     if (argc > 1 && qstrcmp(argv[1], "--prototype") == 0) {
         prototype_mode = true;
@@ -638,6 +640,10 @@ int main(int argc, char** argv)
         airdrop_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_airdrop_shots");
+    } else if (argc > 1 && qstrcmp(argv[1], "--friends") == 0) {
+        friends_mode = true;
+        out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
+                           : QStringLiteral("ui_friends_shots");
     } else if (argc > 1 && qstrcmp(argv[1], "--nas-nodes") == 0) {
         nas_nodes_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
@@ -1131,6 +1137,65 @@ int main(int argc, char** argv)
         airdrop->grab().save(out_dir + "/airdrop_dark_1120.png");
         std::printf("saved %s\n", qPrintable(out_dir + "/airdrop_dark_1120.png"));
         delete airdrop;
+        return 0;
+    }
+
+    if (friends_mode) {
+        // 好友页走查(UI-RD-002 friends 屏):.avatar 首字母头像盘、
+        // .friend-row(.btn.sm 行内钮 + 行分隔线末行免除)、节头两行
+        // (h3 + tiny 副行),亮暗各一张。夹具对齐原型演示数据
+        // (lin 请求 + zhang/wang/chen 三好友)。
+        LocalStore& store = LocalStore::instance();
+        for (const Friend& item : store.friends()) {
+            store.remove_friend(item.id);
+        }
+        for (const FriendRequest& request : store.friend_requests()) {
+            store.resolve_friend_request(request.id, false);
+        }
+        FriendRequest req;
+        req.id = QStringLiteral("req-lin");
+        req.name = QStringLiteral("lin");
+        req.message = QStringLiteral("通过匹配码请求添加");
+        req.created_at = 1760000000;
+        store.add_friend_request(req);
+        const auto demo_friend = [](const char* id, const char* name,
+                                    int devices, const char* note) {
+            Friend item;
+            item.id = QString::fromLatin1(id);
+            item.name = QString::fromUtf8(name);
+            item.device_count = devices;
+            item.note = QString::fromUtf8(note);
+            item.added_at = 1760000000;
+            return item;
+        };
+        store.add_friend(demo_friend("fr-zhang", "zhang", 2,
+                                     "最近传送 3 天前"));
+        store.add_friend(demo_friend("fr-wang", "wang", 1,
+                                     "最近传送 昨天"));
+        store.add_friend(demo_friend("fr-chen", "chen", 3,
+                                     "在 1 个分享组中"));
+        auto* friends = new proto::FriendsPage();
+        friends->resize(1120, 720);
+        friends->show();
+        const auto pump = [&app](int rounds) {
+            for (int k = 0; k < rounds; ++k) {
+                app.processEvents();
+                app.sendPostedEvents(nullptr, QEvent::LayoutRequest);
+                app.sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            }
+        };
+        pump(8);
+        theme.set_theme(ThemeType::Light);
+        friends->refresh();
+        pump(8);
+        friends->grab().save(out_dir + "/friends_light_1120.png");
+        std::printf("saved %s\n", qPrintable(out_dir + "/friends_light_1120.png"));
+        theme.set_theme(ThemeType::Dark);
+        friends->refresh();
+        pump(8);
+        friends->grab().save(out_dir + "/friends_dark_1120.png");
+        std::printf("saved %s\n", qPrintable(out_dir + "/friends_dark_1120.png"));
+        delete friends;
         return 0;
     }
 

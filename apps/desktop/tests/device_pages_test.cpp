@@ -12,6 +12,7 @@
  */
 
 #include "pages/device_pages.hpp"
+#include "pages/social_pages.hpp"
 #include "dialogs/flow_dialogs.hpp"
 #include "services/local_store.hpp"
 #include "services/storage_service.hpp"
@@ -23,6 +24,7 @@
 #include <QFile>
 #include <QLabel>
 #include <QPushButton>
+#include <QSet>
 #include <QTemporaryDir>
 #include <QVector>
 
@@ -747,6 +749,161 @@ TEST(QrScanTest, ShowCodeDialogProviderInjection)
     });
     failed.refresh_code();
     EXPECT_TRUE(failed.current_code().isEmpty());
+}
+
+// ============================================================
+// UI-RD-002 好友屏对照：.avatar 首字母头像盘、.friend-row 行形态
+// （.btn.sm 行内钮、行分隔线末行免除）、节头两行（h3 + tiny 副行）
+// ============================================================
+
+class FriendsPageTest : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        LocalStore& store = LocalStore::instance();
+        FriendRequest request;
+        request.id = QStringLiteral("req-lin");
+        request.name = QStringLiteral("lin");
+        request.message = QStringLiteral("通过匹配码请求添加");
+        request.created_at = 1760000000;
+        ASSERT_TRUE(store.add_friend_request(request));
+        ASSERT_TRUE(store.add_friend(
+            make_friend(QStringLiteral("fr-zhang"), QStringLiteral("zhang"), 2,
+                        QStringLiteral("最近传送 3 天前"))));
+        ASSERT_TRUE(store.add_friend(
+            make_friend(QStringLiteral("fr-wang"), QStringLiteral("wang"), 1,
+                        QStringLiteral("最近传送 昨天"))));
+        ASSERT_TRUE(store.add_friend(
+            make_friend(QStringLiteral("fr-chen"), QStringLiteral("chen"), 3,
+                        QStringLiteral("在 1 个分享组中"))));
+        page_ = std::make_unique<falcon::desktop::proto::FriendsPage>();
+    }
+
+    void TearDown() override
+    {
+        LocalStore& store = LocalStore::instance();
+        for (const Friend& item : store.friends()) {
+            store.remove_friend(item.id);
+        }
+        for (const FriendRequest& request : store.friend_requests()) {
+            store.resolve_friend_request(request.id, false);
+        }
+    }
+
+    static Friend make_friend(const QString& id, const QString& name,
+                              int device_count, const QString& note)
+    {
+        Friend item;
+        item.id = id;
+        item.name = name;
+        item.device_count = device_count;
+        item.note = note;
+        item.added_at = 1760000000;
+        return item;
+    }
+
+    static QWidget* find_row_by_button(const QWidget& page, const QString& text)
+    {
+        for (auto* button : page.findChildren<QPushButton*>()) {
+            if (button->text() == text) {
+                return button->parentWidget();
+            }
+        }
+        return nullptr;
+    }
+
+    std::unique_ptr<falcon::desktop::proto::FriendsPage> page_;
+};
+
+TEST_F(FriendsPageTest, AvatarPlatesUseFirstLetterRoundForm)
+{
+    const auto plates = page_->findChildren<QLabel*>(QStringLiteral("avatarPlate"));
+    ASSERT_EQ(plates.size(), 4); // 1 请求 + 3 好友
+    QSet<QString> letters;
+    for (const QLabel* plate : plates) {
+        ASSERT_EQ(plate->size(), QSize(36, 36));
+        letters.insert(plate->text());
+    }
+    // 原型 .avatar 首字母：lin/zhang/wang/chen → L/Z/W/C（此前 ◉/F 固定字符）
+    EXPECT_TRUE(letters.contains(QStringLiteral("L")));
+    EXPECT_TRUE(letters.contains(QStringLiteral("Z")));
+    EXPECT_TRUE(letters.contains(QStringLiteral("W")));
+    EXPECT_TRUE(letters.contains(QStringLiteral("C")));
+}
+
+TEST_F(FriendsPageTest, RequestRowButtonsUseSmallForms)
+{
+    QPushButton* reject = nullptr;
+    QPushButton* accept = nullptr;
+    for (auto* button : page_->findChildren<QPushButton*>()) {
+        if (button->text() == QStringLiteral("忽略")) {
+            reject = button;
+        }
+        if (button->text() == QStringLiteral("接受")) {
+            accept = button;
+        }
+    }
+    ASSERT_NE(reject, nullptr);
+    ASSERT_NE(accept, nullptr);
+    // 原型 .friend-row：忽略 = .btn.sm、接受 = .btn.sm.primary（小号主钮）
+    EXPECT_EQ(reject->objectName(), QStringLiteral("smButton"));
+    EXPECT_EQ(accept->objectName(), QStringLiteral("primaryButton"));
+    EXPECT_TRUE(accept->property("btnSm").toBool());
+}
+
+TEST_F(FriendsPageTest, FriendRowsCarryInlineTransferAndDelete)
+{
+    int transfer = 0;
+    int remove = 0;
+    for (auto* button : page_->findChildren<QPushButton*>()) {
+        if (button->text() == QStringLiteral("传送文件")) {
+            EXPECT_EQ(button->objectName(), QStringLiteral("smButton"));
+            ++transfer;
+        }
+        if (button->text() == QStringLiteral("删除")) {
+            // 生产自有本地 CRUD（原型无此动作）：并入行内，ghost danger 形态
+            EXPECT_EQ(button->objectName(), QStringLiteral("smButton"));
+            EXPECT_TRUE(button->property("dangerRole").toBool());
+            ++remove;
+        }
+    }
+    EXPECT_EQ(transfer, 3);
+    EXPECT_EQ(remove, 3);
+    // 删除钮在行内（与传送文件同一父容器），不再独占一行
+    QWidget* row = find_row_by_button(*page_, QStringLiteral("传送文件"));
+    ASSERT_NE(row, nullptr);
+    bool same_row = false;
+    for (auto* button : row->findChildren<QPushButton*>()) {
+        if (button->text() == QStringLiteral("删除")) {
+            same_row = true;
+        }
+    }
+    EXPECT_TRUE(same_row);
+}
+
+TEST_F(FriendsPageTest, CardHeadersUseTwoLinePrototypeForm)
+{
+    const QStringList texts = {
+        QStringLiteral("好友请求"),
+        QStringLiteral("1 条待处理"),
+        QStringLiteral("我的好友"),
+        QStringLiteral("3 人 · 好友之间可直接隔空传送，无需每次输码"),
+    };
+    for (const QString& text : texts) {
+        bool found = false;
+        for (auto* label : page_->findChildren<QLabel*>()) {
+            if (label->text() == text) {
+                found = true;
+            }
+        }
+        EXPECT_TRUE(found) << "missing label: " << qPrintable(text);
+    }
+}
+
+TEST_F(FriendsPageTest, RowSeparatorsSkipLastRow)
+{
+    // 原型 .friend-row 行间分隔线：末行免除——3 好友行出 2 条；单请求行 0 条
+    EXPECT_EQ(page_->findChildren<QWidget*>(QStringLiteral("friendRow")).size(), 2);
 }
 
 // ============================================================
