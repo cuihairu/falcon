@@ -24,7 +24,6 @@
 #include <QProgressBar>
 #include <QApplication>
 #include <QStringList>
-#include <QDebug>
 #include <QStyle>
 
 #include <algorithm>
@@ -251,29 +250,6 @@ QWidget* DiscoveryPage::make_segmented(QComboBox* model, const QStringList& labe
 
 void DiscoveryPage::resizeEvent(QResizeEvent* event)
 {
-    // TEMP: geometry probe for the engine summary row, remove after use.
-    static bool dumped = false;
-    if (!dumped && qEnvironmentVariableIsSet("FALCON_ENG_DUMP")) {
-        dumped = true;
-        QTimer::singleShot(800, this, [this]() {
-            const char* names[] = {"engineSection", "engineSummary",
-                                   "engineSummaryTitle",
-                                   "engineSummarySubtitle"};
-            for (const char* name : names) {
-                for (QWidget* w : findChildren<QWidget*>(name)) {
-                    qInfo("ENGDUMP %s geom=%dx%d+%d hint=%dx%d minhint=%dx%d sp=%d/%d",
-                          name, w->geometry().width(), w->geometry().height(),
-                          w->geometry().y(), w->sizeHint().width(),
-                          w->sizeHint().height(),
-                          w->minimumSizeHint().width(),
-                          w->minimumSizeHint().height(),
-                          int(w->sizePolicy().horizontalPolicy()),
-                          int(w->sizePolicy().verticalPolicy()));
-                }
-            }
-        });
-    }
-    // 页宽变化（窗口缩放 / 侧栏折叠）时引擎卡网格按新列数重排
     QWidget::resizeEvent(event);
     if (engines_expanded_) {
         reflow_engines_grid();
@@ -289,9 +265,10 @@ QWidget* DiscoveryPage::create_engines_section()
     auto* section = new QWidget(this);
     section->setObjectName("engineSection");
     section->setAttribute(Qt::WA_StyledBackground, true);
-    // 折叠区按内容自适应高度，不随行内多余空间拉伸——否则展开后网格容器
-    // 被塞满剩余纵向空间（实测 624px 空区），下方结果表被挤没
-    section->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
+    // The section hugs its content vertically: it stays one summary row tall
+    // while collapsed and grows with the engine grid when expanded, without
+    // absorbing the leftover vertical space of the page layout.
+    section->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
     // 原型 .section-card 带 var(--shadow)，与搜索区那张卡同一条规则
     elevation::apply(section, elevation::Level::Card);
 
@@ -309,7 +286,10 @@ QWidget* DiscoveryPage::create_engines_section()
     engines_summary_->setCheckable(true);
     engines_summary_->setChecked(false);
 
+
     auto* summary_layout = new QHBoxLayout(engines_summary_);
+    // Layout margins are the row's padding (the matching QSS rule sets
+    // padding: 0, since Qt ignores QSS padding in a QPushButton sizeHint).
     summary_layout->setContentsMargins(14, 12, 14, 12);
     summary_layout->setSpacing(11);
 

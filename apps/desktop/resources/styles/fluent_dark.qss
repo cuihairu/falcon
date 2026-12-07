@@ -793,7 +793,11 @@ QPushButton#navTab:focus {
 #engineSummary {
     background-color: transparent;
     border: none;
-    padding: 12px 14px;
+    padding: 0;
+    /* Row height: the internal layout owns the 12/14 padding, so this
+       rule only pins the height (Qt ignores QSS padding in a QPushButton
+       sizeHint but honours min-height). */
+    min-height: 58px;
     text-align: left;
 }
 
