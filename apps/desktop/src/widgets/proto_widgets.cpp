@@ -284,10 +284,72 @@ QWidget* flow_steps(const QStringList& steps, QWidget* parent)
             arrow->setObjectName("summaryCaption");
             layout->addWidget(arrow, 0, Qt::AlignCenter);
         }
-        auto* step = new QLabel(steps.at(i), bar);
-        step->setObjectName("sectionLabel");
-        step->setWordWrap(true);
-        layout->addWidget(step, 1);
+        // 原型 .flow .step 是描边小芯片；「1 在 A 设备…」这类前导序号
+        // 步（NAS 页）序号走 accent 粗体（原型 <b>1</b>）
+        auto* chip = new QWidget(bar);
+        chip->setObjectName("flowStep");
+        chip->setAttribute(Qt::WA_StyledBackground, true);
+        auto* chip_layout = new QHBoxLayout(chip);
+        chip_layout->setContentsMargins(11, 8, 11, 8);
+        chip_layout->setSpacing(4);
+        const QString text = steps.at(i);
+        const int split = text.indexOf(QLatin1Char(' '));
+        if (split > 0 && text.left(split).toInt() > 0) {
+            auto* num = new QLabel(text.left(split), chip);
+            num->setObjectName("flowStepNum");
+            chip_layout->addWidget(num);
+            auto* rest = new QLabel(text.mid(split + 1), chip);
+            rest->setObjectName("flowStepText");
+            rest->setWordWrap(true);
+            chip_layout->addWidget(rest, 1);
+        } else {
+            auto* label = new QLabel(text, chip);
+            label->setObjectName("flowStepText");
+            label->setWordWrap(true);
+            chip_layout->addWidget(label, 1);
+        }
+        layout->addWidget(chip, 1);
+    }
+    return bar;
+}
+
+QWidget* flow_steps_titled(const QStringList& titles, const QStringList& bodies,
+                           const QStringList& subs, QWidget* parent)
+{
+    auto* bar = new QWidget(parent);
+    auto* layout = new QHBoxLayout(bar);
+    layout->setContentsMargins(0, 4, 0, 4);
+    layout->setSpacing(8);
+
+    for (int i = 0; i < titles.size(); ++i) {
+        if (i > 0) {
+            auto* arrow = new QLabel(QStringLiteral("→"), bar);
+            arrow->setObjectName("summaryCaption");
+            layout->addWidget(arrow, 0, Qt::AlignCenter);
+        }
+        // 原型三段内容步：<b>阶段 N</b> + <div>正文<br><span class="muted tiny">副行</span></div>
+        auto* chip = new QWidget(bar);
+        chip->setObjectName("flowStep");
+        chip->setAttribute(Qt::WA_StyledBackground, true);
+        auto* chip_layout = new QVBoxLayout(chip);
+        chip_layout->setContentsMargins(11, 8, 11, 8);
+        chip_layout->setSpacing(2);
+        auto* title = new QLabel(titles.at(i), chip);
+        title->setObjectName("flowStepNum");
+        chip_layout->addWidget(title);
+        if (i < bodies.size() && !bodies.at(i).isEmpty()) {
+            auto* body = new QLabel(bodies.at(i), chip);
+            body->setObjectName("flowStepText");
+            body->setWordWrap(true);
+            chip_layout->addWidget(body);
+        }
+        if (i < subs.size() && !subs.at(i).isEmpty()) {
+            auto* sub = new QLabel(subs.at(i), chip);
+            sub->setObjectName("summaryCaption");
+            sub->setWordWrap(true);
+            chip_layout->addWidget(sub);
+        }
+        layout->addWidget(chip, 1);
     }
     return bar;
 }

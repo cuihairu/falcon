@@ -66,6 +66,14 @@ QWidget* action_card(icons::Id icon, const QString& title,
 /** 步骤流程条：1 → 2 → 3（对应原型 .flow） */
 QWidget* flow_steps(const QStringList& steps, QWidget* parent);
 
+/**
+ * 带标题/正文/副行的步骤流程条（对应原型 .flow 的三段内容步，如账号页
+ * 「阶段 1 / 设备配对 / 匹配码 · 无账号」）：标题 accent 粗体，正文正文色，
+ * 副行灰小字。三列表长度须一致；bodies/subs 中的空串跳过对应行。
+ */
+QWidget* flow_steps_titled(const QStringList& titles, const QStringList& bodies,
+                           const QStringList& subs, QWidget* parent);
+
 /** 只读信息行：字段名 + 值（对应原型 .detail-grid 的单格） */
 QWidget* info_cell(const QString& label, const QString& value, QWidget* parent);
 

@@ -907,6 +907,154 @@ TEST_F(FriendsPageTest, RowSeparatorsSkipLastRow)
 }
 
 // ============================================================
+// UI-RD-002 account 屏：资料行大头像、纯文本统计列、芯片步骤条、
+// 节头两行化（原型 .avatar.lg / .profile-stats / .flow .step）
+// ============================================================
+
+class AccountPageTest : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        LocalStore& store = LocalStore::instance();
+        LocalProfile profile;
+        profile.id = QStringLiteral("8f2c9a1d");
+        profile.nickname = QStringLiteral("Falcon 用户");
+        profile.phone = QStringLiteral("138****0000");
+        profile.logged_in = false;
+        profile.updated_at = 1760000000;
+        store.save_profile(profile);
+        ASSERT_TRUE(store.add_friend(
+            make_friend(QStringLiteral("fr-zhang"), QStringLiteral("zhang"))));
+        page_ = std::make_unique<falcon::desktop::proto::AccountPage>();
+    }
+
+    void TearDown() override
+    {
+        LocalStore& store = LocalStore::instance();
+        LocalProfile profile;
+        store.save_profile(profile);
+        for (const Friend& item : store.friends()) {
+            store.remove_friend(item.id);
+        }
+    }
+
+    static Friend make_friend(const QString& id, const QString& name)
+    {
+        Friend item;
+        item.id = id;
+        item.name = name;
+        item.device_count = 1;
+        item.note = QStringLiteral("最近传送 昨天");
+        item.added_at = 1760000000;
+        return item;
+    }
+
+    std::unique_ptr<falcon::desktop::proto::AccountPage> page_;
+};
+
+TEST_F(AccountPageTest, ProfileAvatarUsesLargeRoundPlate)
+{
+    // 原型 .avatar.lg：60×60 圆盘（半径 30）+ avatarLg 属性挂 QSS 变体
+    const auto plates = page_->findChildren<QLabel*>(QStringLiteral("avatarPlate"));
+    ASSERT_EQ(plates.size(), 1);
+    auto* avatar = plates.front();
+    EXPECT_EQ(avatar->property("avatarLg").toBool(), true);
+    EXPECT_EQ(avatar->width(), 60);
+    EXPECT_EQ(avatar->height(), 60);
+    EXPECT_EQ(avatar->text(), QStringLiteral("F"));
+}
+
+TEST_F(AccountPageTest, ProfileStatsUsePlainAccentColumns)
+{
+    // 原型 .profile-stats 是纯文本数字列（accent 18px），不是 stat_card 卡片：
+    // 4 个 #profileStatValue，且统计条内不含嵌套 summaryCard 卡
+    const auto values = page_->findChildren<QLabel*>(QStringLiteral("profileStatValue"));
+    ASSERT_EQ(values.size(), 4);
+    auto* stats = page_->findChild<QWidget*>(QStringLiteral("profileStats"));
+    ASSERT_NE(stats, nullptr);
+    EXPECT_EQ(stats->findChildren<QWidget*>(QStringLiteral("summaryCard")).size(), 0);
+}
+
+TEST_F(AccountPageTest, ProfileRowCarriesIdAndLoginMethod)
+{
+    // 原型资料行副行「ID: … · 登录方式」：本地模式落「本地模式」
+    bool found = false;
+    for (auto* label : page_->findChildren<QLabel*>()) {
+        if (label->text().contains(QStringLiteral("8f2c9a1d"))) {
+            EXPECT_NE(label->text().indexOf(QStringLiteral("本地模式")), -1);
+            found = true;
+        }
+    }
+    EXPECT_TRUE(found);
+}
+
+TEST_F(AccountPageTest, SecurityHeaderTwoLineAndDeviceRowSuffix)
+{
+    // 节头两行化：「账号安全」标题 +「登录方式与可信设备管理」副行；
+    // 设备管理副行带「移除后需重新配对」后缀（原型语义）
+    bool has_title = false;
+    bool has_caption = false;
+    for (auto* label : page_->findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("账号安全")) {
+            has_title = true;
+        }
+        if (label->text() == QStringLiteral("登录方式与可信设备管理")) {
+            has_caption = true;
+        }
+        if (label->text().contains(QStringLiteral("移除后需重新配对"))) {
+            EXPECT_NE(label->text().indexOf(QStringLiteral("台设备已配对")), -1);
+        }
+    }
+    EXPECT_TRUE(has_title);
+    EXPECT_TRUE(has_caption);
+}
+
+TEST_F(AccountPageTest, EvolutionStepsAreChipsWithTitleBodySub)
+{
+    // 原型 .flow .step 描边芯片：3 枚 #flowStep，各含 accent 标题 + 正文 +
+    // 副行；页尾带 syncbond 尾注
+    const auto chips = page_->findChildren<QWidget*>(QStringLiteral("flowStep"));
+    ASSERT_EQ(chips.size(), 3);
+    const auto nums = page_->findChildren<QLabel*>(QStringLiteral("flowStepNum"));
+    ASSERT_EQ(nums.size(), 3);
+    EXPECT_EQ(nums[0]->text(), QStringLiteral("阶段 1"));
+    const auto texts = page_->findChildren<QLabel*>(QStringLiteral("flowStepText"));
+    ASSERT_GE(texts.size(), 3);
+    bool has_sub = false;
+    bool has_footer = false;
+    for (auto* label : page_->findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("匹配码 · 无账号")) {
+            has_sub = true;
+        }
+        if (label->text().contains(QStringLiteral("syncbond"))) {
+            has_footer = true;
+        }
+    }
+    EXPECT_TRUE(has_sub);
+    EXPECT_TRUE(has_footer);
+}
+
+TEST_F(AccountPageTest, RelationsHeaderTwoLineAndEditButtonSmallForm)
+{
+    // 关系能力节头两行化 + 编辑资料走 .btn.sm（#smButton）
+    bool has_relations_caption = false;
+    for (auto* label : page_->findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("本机数据可用")) {
+            has_relations_caption = true;
+        }
+    }
+    EXPECT_TRUE(has_relations_caption);
+    bool has_sm_edit = false;
+    for (auto* button : page_->findChildren<QPushButton*>()) {
+        if (button->text() == QStringLiteral("编辑资料")) {
+            EXPECT_EQ(button->objectName(), QStringLiteral("smButton"));
+            has_sm_edit = true;
+        }
+    }
+    EXPECT_TRUE(has_sm_edit);
+}
+
+// ============================================================
 // UI-SEND-002：一次性会话接收方——码连接、到期失效、不生成好友关系
 // ============================================================
 

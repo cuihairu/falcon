@@ -28,12 +28,16 @@ namespace {
 
 const char* kIdProperty = "falcon_item_id";
 
-/** 统计条：从 LocalStore 取真实数量 */
+/** 资料统计条：原型 .profile-stats（border-top 分隔 + 4 列 accent 数字），
+ *  从 LocalStore 取真实数量。NAS 页的 stat_card 卡片形态是另一原型区，
+ *  此处不复用。 */
 QWidget* profile_stats(QWidget* parent)
 {
     auto* bar = new QWidget(parent);
+    bar->setObjectName("profileStats");
+    bar->setAttribute(Qt::WA_StyledBackground, true);
     auto* layout = new QHBoxLayout(bar);
-    layout->setContentsMargins(0, 4, 0, 4);
+    layout->setContentsMargins(0, 14, 0, 0);
     layout->setSpacing(10);
     const LocalStore& store = LocalStore::instance();
     struct Item { QString value; QString caption; };
@@ -44,14 +48,25 @@ QWidget* profile_stats(QWidget* parent)
         { QString::number(store.share_records().size()), QObject::tr("分享记录") },
     };
     for (const Item& item : items) {
-        layout->addWidget(stat_card(item.value, item.caption, bar), 1);
+        auto* cell = new QWidget(bar);
+        auto* cell_layout = new QVBoxLayout(cell);
+        cell_layout->setContentsMargins(0, 0, 0, 0);
+        cell_layout->setSpacing(3);
+        cell_layout->setAlignment(Qt::AlignCenter);
+        auto* value = new QLabel(item.value, cell);
+        value->setObjectName("profileStatValue");
+        cell_layout->addWidget(value);
+        auto* caption = new QLabel(item.caption, cell);
+        caption->setObjectName("summaryCaption");
+        cell_layout->addWidget(caption);
+        layout->addWidget(cell, 1);
     }
     return bar;
 }
 
 /** 资料行：头像字母 + 名字 + 说明 + 右侧控件 */
 QWidget* person_row(const QString& glyph, const QString& name, const QString& desc,
-                    QWidget* right, QWidget* parent)
+                    QWidget* right, QWidget* parent, bool large = false)
 {
     auto* row = new QWidget(parent);
     auto* layout = new QHBoxLayout(row);
@@ -59,11 +74,14 @@ QWidget* person_row(const QString& glyph, const QString& name, const QString& de
     layout->setSpacing(12);
 
     // 原型 .avatar：36×36 圆形 accent-soft 底 + accent 首字母（此前是
-    // #summaryValue 角色的 34×34 方形字符徽标）
+    // #summaryValue 角色的 34×34 方形字符徽标）；资料行走 .avatar.lg 60×60
     auto* avatar = new QLabel(glyph, row);
-    avatar->setFixedSize(36, 36);
+    avatar->setFixedSize(large ? 60 : 36, large ? 60 : 36);
     avatar->setAlignment(Qt::AlignCenter);
     avatar->setObjectName("avatarPlate");
+    if (large) {
+        avatar->setProperty("avatarLg", true);
+    }
     avatar->setAttribute(Qt::WA_StyledBackground, true);
     layout->addWidget(avatar);
 
@@ -135,16 +153,25 @@ void AccountPage::build_content()
 
     auto* profile_card = section_card(QString(), this);
     auto* profile_layout = qobject_cast<QVBoxLayout*>(profile_card->layout());
+    // 原型 .btn.sm 编辑资料
     auto* edit = new QPushButton(tr("编辑资料"), profile_card);
-    edit->setObjectName("toolButton");
+    edit->setObjectName("smButton");
     connect(edit, &QPushButton::clicked, this, &AccountPage::on_edit_profile);
     profile_layout->addWidget(person_row(avatar_letter(profile.nickname), profile.nickname,
-                                         tr("ID: %1").arg(profile.id), edit, profile_card));
+                                         profile.logged_in
+                                             ? tr("ID: %1 · 手机号登录").arg(profile.id)
+                                             : tr("ID: %1 · 本地模式").arg(profile.id),
+                                         edit, profile_card, /*large=*/true));
     profile_layout->addWidget(profile_stats(profile_card));
     content->addWidget(profile_card);
 
-    auto* security = section_card(tr("账号安全 · 登录方式与可信设备管理"), this);
+    // 原型节头两行：h3「账号安全」+ tiny 副行「登录方式与可信设备管理」
+    auto* security = section_card(tr("账号安全"), this);
     auto* security_layout = qobject_cast<QVBoxLayout*>(security->layout());
+    auto* security_caption = new QLabel(tr("登录方式与可信设备管理"), security);
+    security_caption->setObjectName("summaryCaption");
+    security_caption->setWordWrap(true);
+    security_layout->addWidget(security_caption);
     auto* manage = new QPushButton(profile.logged_in ? tr("退出") : tr("登录"), security);
     manage->setObjectName("toolButton");
     connect(manage, &QPushButton::clicked, this,
@@ -156,22 +183,38 @@ void AccountPage::build_content()
     view->setObjectName("toolButton");
     connect(view, &QPushButton::clicked, this, &AccountPage::on_friends);
     security_layout->addWidget(setting_row(tr("设备管理"),
-                                           tr("%1 台设备已配对").arg(LocalStore::instance().paired_devices().size()),
+                                           tr("%1 台设备已配对 · 移除后需重新配对")
+                                               .arg(LocalStore::instance().paired_devices().size()),
                                            view, security));
     auto* two_factor = new QCheckBox(security);
     two_factor->setEnabled(false);
     security_layout->addWidget(setting_row(tr("两步验证"), tr("需账号后端接入后启用"), two_factor, security));
     content->addWidget(security);
 
+    // 原型 .flow 两段内容步（阶段 N accent 粗体 + 副行灰小字）+ 尾注
     auto* path = section_card(tr("演进路径"), this);
-    qobject_cast<QVBoxLayout*>(path->layout())->addWidget(flow_steps(
-        QStringList() << tr("阶段 1 设备配对 · 无账号")
-                      << tr("阶段 2 账号 + 好友")
-                      << tr("阶段 3 分享组 + 云同步"), path));
+    auto* path_layout = qobject_cast<QVBoxLayout*>(path->layout());
+    path_layout->addWidget(flow_steps_titled(
+        QStringList() << tr("阶段 1") << tr("阶段 2") << tr("阶段 3"),
+        QStringList() << tr("设备配对") << tr("账号 + 好友") << tr("分享组 + 云同步"),
+        QStringList() << tr("匹配码 · 无账号") << tr("身份与可信联系人") << tr("人与设备组成共享域"),
+        path));
+    auto* path_footer = new QLabel(
+        tr("跨设备与节点（物）和账号与分享（人）是正交的两域；分享组是连接点，"
+           "同一套匹配码底层（syncbond）服务于两种关系。"), path);
+    path_footer->setObjectName("summaryCaption");
+    path_footer->setWordWrap(true);
+    path_layout->addWidget(path_footer);
     content->addWidget(path);
 
-    auto* relations = section_card(tr("关系能力 · 本机数据可用"), this);
+    // 原型节头「关系能力（后续阶段）」是 roadmap 口径；生产好友/分享组/
+    // 分享记录已是本机真实页面，标题取生产真值，形态仍是两行
+    auto* relations = section_card(tr("关系能力"), this);
     auto* relations_layout = qobject_cast<QVBoxLayout*>(relations->layout());
+    auto* relations_caption = new QLabel(tr("本机数据可用"), relations);
+    relations_caption->setObjectName("summaryCaption");
+    relations_caption->setWordWrap(true);
+    relations_layout->addWidget(relations_caption);
     relations_layout->addWidget(link_row(tr("好友"), tr("用匹配码添加可信联系人，管理好友请求"),
                                          tr("查看"), this, SLOT(on_friends()), relations));
     relations_layout->addWidget(link_row(tr("分享组"), tr("把我的设备与好友的设备编入同一共享域"),

@@ -603,6 +603,7 @@ int main(int argc, char** argv)
     bool task_detail_mode = false;
     bool airdrop_mode = false;
     bool friends_mode = false;
+    bool account_mode = false;
     QString out_dir = QStringLiteral("ui_shots");
     if (argc > 1 && qstrcmp(argv[1], "--prototype") == 0) {
         prototype_mode = true;
@@ -644,6 +645,13 @@ int main(int argc, char** argv)
         friends_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_friends_shots");
+    } else if (argc > 1 && qstrcmp(argv[1], "--account") == 0) {
+        account_mode = true;
+        out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
+                           : QStringLiteral("ui_account_shots");
+        // 资料/设备/好友/组/记录都存 LocalStore.json：配置根指到输出目录，
+        // 夹具不落真实用户配置（须在首个 LocalStore::instance() 前设置）
+        qputenv("XDG_CONFIG_HOME", out_dir.toLocal8Bit() + "/config");
     } else if (argc > 1 && qstrcmp(argv[1], "--nas-nodes") == 0) {
         nas_nodes_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
@@ -1196,6 +1204,85 @@ int main(int argc, char** argv)
         friends->grab().save(out_dir + "/friends_dark_1120.png");
         std::printf("saved %s\n", qPrintable(out_dir + "/friends_dark_1120.png"));
         delete friends;
+        return 0;
+    }
+
+    if (account_mode) {
+        // 账号页走查(UI-RD-002 account 屏):.avatar.lg 资料头像、
+        // .profile-stats 纯文本统计列、.flow .step 三段芯片步,亮暗各一张。
+        // 夹具对齐原型演示数据量级(3 设备/3 好友/2 组/12 记录)。
+        LocalStore& store = LocalStore::instance();
+        LocalProfile profile;
+        profile.id = QStringLiteral("8f2c9a1d");
+        profile.nickname = QStringLiteral("Falcon 用户");
+        profile.phone = QStringLiteral("138****0000");
+        profile.logged_in = false;
+        profile.updated_at = 1760000000;
+        store.save_profile(profile);
+        for (int i = 0; i < 3; ++i) {
+            PairedDevice device;
+            device.id = QStringLiteral("dev-%1").arg(i);
+            device.name = QStringLiteral("我的设备 %1").arg(i + 1);
+            device.platform = QStringLiteral("linux");
+            device.code = QStringLiteral("60%1 42%1").arg(i);
+            device.paired_at = 1760000000;
+            device.online = i == 0;
+            store.add_paired_device(device);
+        }
+        const char* friend_names[] = {"zhang", "wang", "chen"};
+        for (int i = 0; i < 3; ++i) {
+            Friend item;
+            item.id = QStringLiteral("fr-%1").arg(i);
+            item.name = QString::fromUtf8(friend_names[i]);
+            item.device_count = i + 1;
+            item.note = QStringLiteral("最近传送 %1 天前").arg(i + 1);
+            item.added_at = 1760000000;
+            store.add_friend(item);
+        }
+        const char* group_names[] = {"项目组", "家人"};
+        for (int i = 0; i < 2; ++i) {
+            ShareGroup group;
+            group.id = QStringLiteral("sg-%1").arg(i);
+            group.name = QString::fromUtf8(group_names[i]);
+            group.device_count = 2 + i;
+            group.active = true;
+            group.created_at = 1760000000;
+            store.add_share_group(group);
+        }
+        const char* record_targets[] = {"我的笔记本", "zhang"};
+        for (int i = 0; i < 12; ++i) {
+            ShareRecord record;
+            record.id = QStringLiteral("sr-%1").arg(i);
+            record.content = QStringLiteral("安装包-%1.zip").arg(i);
+            record.target = QString::fromUtf8(record_targets[i % 2]);
+            record.method = QStringLiteral("我的设备");
+            record.status = QStringLiteral("completed");
+            record.size = QStringLiteral("156 MB");
+            record.created_at = 1760000000 + i;
+            store.add_share_record(record);
+        }
+        auto* account = new proto::AccountPage();
+        account->resize(1120, 720);
+        account->show();
+        const auto pump_account = [&app](int rounds) {
+            for (int k = 0; k < rounds; ++k) {
+                app.processEvents();
+                app.sendPostedEvents(nullptr, QEvent::LayoutRequest);
+                app.sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            }
+        };
+        pump_account(8);
+        theme.set_theme(ThemeType::Light);
+        account->refresh();
+        pump_account(8);
+        account->grab().save(out_dir + "/account_light_1120.png");
+        std::printf("saved %s\n", qPrintable(out_dir + "/account_light_1120.png"));
+        theme.set_theme(ThemeType::Dark);
+        account->refresh();
+        pump_account(8);
+        account->grab().save(out_dir + "/account_dark_1120.png");
+        std::printf("saved %s\n", qPrintable(out_dir + "/account_dark_1120.png"));
+        delete account;
         return 0;
     }
 
