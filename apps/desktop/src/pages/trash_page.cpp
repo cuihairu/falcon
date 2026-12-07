@@ -12,6 +12,7 @@
 
 #include <QDateTime>
 #include <QEvent>
+#include <QFont>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QSettings>
@@ -38,7 +39,7 @@ void TrashPage::setup_ui()
     table_->setObjectName("taskTable");
     table_->setColumnCount(5);
     table_->setHorizontalHeaderLabels({
-        tr("文件名"),
+        tr("标题"),  // 原型 ui-next 列名（原「文件名」）
         tr("大小"),
         tr("删除时间"),
         tr("剩余"),
@@ -104,10 +105,11 @@ QWidget* TrashPage::create_page_hero()
     title->setObjectName("heroTitle");
     text_layout->addWidget(title);
 
-    auto* desc = new QLabel(tr("已删除的任务与文件暂时保存在这里，可以恢复或彻底删除。"), hero);
-    desc->setObjectName("heroDescription");
-    desc->setWordWrap(true);
-    text_layout->addWidget(desc);
+    hero_description_ = new QLabel(hero);
+    hero_description_->setObjectName("heroDescription");
+    hero_description_->setWordWrap(true);
+    text_layout->addWidget(hero_description_);
+    update_hero_description();
     layout->addLayout(text_layout, 1);
 
     count_label_ = new QLabel(hero);
@@ -115,7 +117,8 @@ QWidget* TrashPage::create_page_hero()
     layout->addWidget(count_label_);
 
     clear_button_ = new QPushButton(tr("清空回收站"), hero);
-    clear_button_->setObjectName("toolButton");
+    // 原型页头按钮是 .btn.sm.danger（卡面底+描边+危险字色），不是中性工具钮。
+    clear_button_->setObjectName("trashClearButton");
     clear_button_->setCursor(Qt::PointingHandCursor);
     clear_button_->setEnabled(false);
     connect(clear_button_, &QPushButton::clicked, this, &TrashPage::clear_requested);
@@ -128,6 +131,22 @@ void TrashPage::set_entries(const std::vector<TrashEntry>& entries)
 {
     entries_ = entries;
     rebuild_table();
+    update_hero_description();
+}
+
+void TrashPage::update_hero_description()
+{
+    // 原型页头文案「删除的任务保留 7 天，到期后自动清理。」；保留天数是
+    // 可配置项（与 remaining_text 同一设置），按实际值动态生成而不是硬编码 7。
+    QSettings settings(QStringLiteral("FalconTeam"), QStringLiteral("Falcon"));
+    const int days = settings.value(
+                         QStringLiteral("desktop/trash_retention_days"), 7).toInt();
+    if (days <= 0) {
+        hero_description_->setText(tr("删除的任务持续保留，直至手动清空。"));
+    } else {
+        hero_description_->setText(
+            tr("删除的任务保留 %1 天，到期后自动清理。").arg(days));
+    }
 }
 
 void TrashPage::rebuild_table()
@@ -138,6 +157,10 @@ void TrashPage::rebuild_table()
         table_->insertRow(row);
         auto* filename_item = new QTableWidgetItem(
             QString::fromStdString(entry.file_name));
+        // 原型 .tbl .fname 首列字重 600，与下载页表格文件名一致。
+        auto name_font = filename_item->font();
+        name_font.setWeight(QFont::DemiBold);
+        filename_item->setFont(name_font);
         filename_item->setToolTip(
             tr("状态：%1\n原始位置：%2")
                 .arg(status_text(entry), QString::fromStdString(entry.output_path)));

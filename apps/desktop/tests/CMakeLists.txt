@@ -411,6 +411,41 @@ gtest_discover_tests(falcon_desktop_discovery_tests
     DISCOVERY_TIMEOUT 30
 )
 
+# 回收站页控件形态回归（UI-RD-002 006-recycle 屏机器对照）：首列列名
+# 「标题」、文件名 DemiBold、页头清空钮 .btn.sm.danger 形态（#trashClearButton）、
+# 页头描述随保留天数设置动态生成、行内钮 entryId 契约。自定义 main
+# （QApplication + offscreen，XDG_CONFIG_HOME 指向临时目录隔离 QSettings 落盘）。
+add_executable(falcon_desktop_trash_page_tests
+    trash_page_test.cpp
+    ../src/pages/trash_page.cpp
+    ../src/utils/icon_utils.cpp
+    ../src/utils/elevation.cpp
+    ../resources.qrc
+)
+
+target_link_libraries(falcon_desktop_trash_page_tests
+    PRIVATE
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Svg
+        Qt6::Widgets
+        falcon_task_files
+        GTest::gtest
+        Threads::Threads
+)
+
+target_include_directories(falcon_desktop_trash_page_tests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/..
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+
+target_compile_features(falcon_desktop_trash_page_tests PRIVATE cxx_std_17)
+
+gtest_discover_tests(falcon_desktop_trash_page_tests
+    DISCOVERY_TIMEOUT 30
+)
+
 # StatusBar 语义状态徽标回归测试（UI-ELEVATION-001 三轮）：零计数隐藏、
 # 非零显示带 ●/计数、chipStatus 四键与 QSS 属性选择器一一对应。
 # 自定义 main（QApplication + offscreen 回落）。

@@ -158,7 +158,27 @@ QPushButton#trashPurgeButton {
 }
 
 QPushButton#trashPurgeButton:hover {
-    background: {{danger_soft}};
+    /* Prototype cascade: .btn.ghost's "background: transparent" (styles.css
+       line after .btn:hover, same specificity) beats the hover rule, so the
+       literal prototype draws NO hover plate on the ghost danger button.
+       hover_bg is the closest prototype form instead -- it is the fallback
+       its non-ghost sibling .btn.sm.danger uses on hover -- keeping a
+       visible hover without inventing a danger plate. */
+    background: {{hover_bg}};
+}
+
+/* 页头「清空回收站」：原型 .btn.sm.danger（卡面底+描边+危险字色，
+   hover 落 .btn:hover 的 --hover-bg）。 */
+QPushButton#trashClearButton {
+    background: {{surface}};
+    border: 1px solid {{card}};
+    border-radius: {{radius_small}}px;
+    padding: 4px 10px;
+    color: {{danger}};
+}
+
+QPushButton#trashClearButton:hover {
+    background: {{hover_bg}};
 }
 
 /* 窗口控制钮:圆角胶囊按钮(与全局 8px 圆角语言统一,不再贴边直角) */

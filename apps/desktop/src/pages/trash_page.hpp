@@ -44,6 +44,7 @@ signals:
 private:
     void setup_ui();
     QWidget* create_page_hero();
+    void update_hero_description();
     void rebuild_table();
     void refresh_empty_icon();
     static QString format_bytes(std::uint64_t bytes);
@@ -57,6 +58,7 @@ protected:
 private:
     QTableWidget* table_ = nullptr;
     QLabel* count_label_ = nullptr;
+    QLabel* hero_description_ = nullptr;
     QWidget* empty_state_ = nullptr;
     QLabel* empty_icon_ = nullptr;
     QPushButton* clear_button_ = nullptr;
