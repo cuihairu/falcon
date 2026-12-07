@@ -15,6 +15,10 @@
 #include <QDialogButtonBox>
 #include <QStyle>
 #include <QDir>
+#include <QFrame>
+#include <QGuiApplication>
+#include <QScreen>
+#include <QScrollArea>
 
 namespace falcon::desktop {
 
@@ -43,7 +47,17 @@ AddDownloadDialog::AddDownloadDialog(const UrlInfo& url_info, QWidget* parent)
     setup_ui();
     setWindowTitle(tr("添加下载任务"));
     setModal(true);
-    resize(600, 450);
+
+    const QScreen* screen = parentWidget() ? parentWidget()->screen()
+                                           : QGuiApplication::primaryScreen();
+    if (screen) {
+        const int max_height = qMax(0, screen->availableGeometry().height() - 32);
+        setMaximumHeight(max_height);
+        resize(600, qMin(preferred_height_ > 0 ? preferred_height_ : 450,
+                         max_height));
+    } else {
+        resize(600, 450);
+    }
 }
 
 void AddDownloadDialog::set_default_save_path(const QString& path)
@@ -206,14 +220,32 @@ void AddDownloadDialog::setup_ui()
     main_layout->setContentsMargins(18, 18, 18, 18);
     main_layout->setSpacing(14);
 
-    main_layout->addWidget(create_page_hero());
+    auto* scroll_area = new QScrollArea(this);
+    scroll_area->setWidgetResizable(true);
+    scroll_area->setFrameShape(QFrame::NoFrame);
+    scroll_area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 
-    main_layout->addWidget(create_url_section_widget());
-    main_layout->addWidget(create_file_section_widget());
-    main_layout->addWidget(create_options_section_widget());
+    auto* content = new QWidget(scroll_area);
+    auto* content_layout = new QVBoxLayout(content);
+    content_layout->setContentsMargins(0, 0, 0, 0);
+    content_layout->setSpacing(14);
+    content_layout->addWidget(create_page_hero());
+    content_layout->addWidget(create_url_section_widget());
+    content_layout->addWidget(create_file_section_widget());
+    content_layout->addWidget(create_options_section_widget());
+    content_layout->addStretch();
+    scroll_area->setWidget(content);
 
-    main_layout->addStretch();
-    main_layout->addLayout(create_button_layout());
+    main_layout->addWidget(scroll_area, 1);
+    QLayout* button_layout = create_button_layout();
+    main_layout->addLayout(button_layout);
+
+    // 完整高度 = 内容布局 + 主布局边距/间距 + 页脚按钮；屏幕装不下时
+    // 只压缩滚动区，页脚仍保持固定高度可见
+    const QMargins margins = main_layout->contentsMargins();
+    preferred_height_ = content->sizeHint().height() + margins.top() +
+                        margins.bottom() + main_layout->spacing() +
+                        button_layout->sizeHint().height();
 }
 
 QWidget* AddDownloadDialog::create_page_hero()

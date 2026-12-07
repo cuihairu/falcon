@@ -113,6 +113,10 @@ private:
     // 手改——未手改时随 URL 变化自动推断,手改后不再覆盖
     bool file_name_edited_ = false;
 
+    // 内容完整展示所需高度（含页脚按钮）；构造期按屏幕可用高度取小，
+    // 屏幕装不下时由内容区滚动兜底，页脚按钮始终可见
+    int preferred_height_ = 0;
+
     // UI Components
     QLabel* url_label_;
     QLineEdit* url_edit_;
