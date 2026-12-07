@@ -173,6 +173,22 @@ TEST_F(DownloadPageTest, SelectionModeFollowsView)
     EXPECT_EQ(table->selectionMode(), QAbstractItemView::ExtendedSelection);
 }
 
+// 已完成视图隐藏「状态」列（列 4 = DownloadPage::kColStatus 布局契约）：
+// visible_in_completed 只收 Completed，状态恒「已完成」= 无信息量噪音，
+// 与恒 100% 的进度列同一判据；下载中视图保持可见
+TEST_F(DownloadPageTest, StatusColumnHiddenOnlyInCompletedView)
+{
+    auto* table = page_->findChild<QTableWidget*>("taskTable");
+    ASSERT_NE(table, nullptr);
+    EXPECT_TRUE(table->isColumnHidden(4));  // SetUp 已切到已完成视图
+
+    page_->set_view_mode(DownloadViewMode::Downloading);
+    EXPECT_FALSE(table->isColumnHidden(4));
+
+    page_->set_view_mode(DownloadViewMode::Completed);
+    EXPECT_TRUE(table->isColumnHidden(4));
+}
+
 // 快照刷新后按任务 id 保持选择：行序变化（新任务插入 + 重排）不破坏
 // 选中集合；已消失任务自然落选（验收「列表刷新后按任务 ID 保持选择」）
 TEST_F(DownloadPageTest, SelectionPreservedByTaskIdAcrossRefresh)

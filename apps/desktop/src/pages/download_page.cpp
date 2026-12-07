@@ -50,7 +50,8 @@ constexpr int kSummaryCardHeight = 78;
 constexpr int kEmptyStateMinHeight = 232;
 
 // 表格列索引（与 create_task_table 的表头顺序对齐）：
-// 下载中视图隐藏「做种」（本视图恒空），已完成视图隐藏「进度」「速度」（恒 100%/—）
+// 下载中视图隐藏「做种」（本视图恒空），已完成视图隐藏「进度」「速度」「状态」
+// （恒 100%/—/已完成，见 update_column_visibility）
 // 追加列 kColExtra：下载中显示「来源」（URL 派生域名），已完成显示「保存位置」，
 // 列名与内容随视图切换；追加在末尾保证原 0-6 列索引不变，拖拽/右键/持久化不受影响。
 constexpr int kColFilename = 0;
@@ -1397,16 +1398,21 @@ void DownloadPage::update_column_visibility()
     // Ctrl+A 原生生效；下载中视图保持单选（启停/取消按单任务语义）
     task_table_->setSelectionMode(completed ? QAbstractItemView::ExtendedSelection
                                             : QAbstractItemView::SingleSelection);
-    // 已完成视图：进度（恒 100%）是无信息量噪音 → 隐藏；
+    // 已完成视图：进度（恒 100%）与状态（visible_in_completed 只收
+    // Completed，状态恒「已完成」）都是无信息量噪音 → 隐藏；
     // 下载中视图：做种列恒空（做种任务只出现在已完成视图）→ 隐藏
     task_table_->setColumnHidden(kColProgress, completed);
+    task_table_->setColumnHidden(kColStatus, completed);
     task_table_->setColumnHidden(kColSeed, !completed);
     // 速度列两视图都显示，但语义不同：下载中=速度·剩余时间，已完成=完成时刻
     // （todo UI-DL-002/003；旧记录无完成时刻=空单元格）。表头与列宽随视图切换。
     task_table_->setHorizontalHeaderItem(
         kColSpeed, new QTableWidgetItem(completed ? tr("完成时间") : tr("速度")));
+    // 完成时刻 12-05 07:30（11 字形 ≈92px + item 左右 padding 24px）在旧
+    // 104/90px 下被省略（实测截帧），放宽到 128/120 保证短格式完整可见；
+    // 完整时刻(含秒)在 tooltip
     task_table_->setColumnWidth(kColSpeed,
-        completed ? (compact_task_table_ ? 90 : 104) : (compact_task_table_ ? 92 : 112));
+        completed ? (compact_task_table_ ? 120 : 128) : (compact_task_table_ ? 92 : 112));
     // 追加列两视图都显示，但语义不同：下载中=来源，已完成=保存位置。
     // 表头切换；内容由 rerender 重插行时按视图生成（set_view_mode 已清行重渲染）。
     task_table_->setHorizontalHeaderItem(
@@ -1424,7 +1430,7 @@ void DownloadPage::fit_task_table()
         task_table_->setColumnWidth(kColProgress, compact ? 106 : 128);
         task_table_->setColumnWidth(kColSize, compact ? 72 : 88);
         task_table_->setColumnWidth(kColSpeed,
-            completed ? (compact ? 90 : 104) : (compact ? 92 : 112));
+            completed ? (compact ? 120 : 128) : (compact ? 92 : 112));
         task_table_->setColumnWidth(kColStatus, compact ? 64 : 76);
         task_table_->setColumnWidth(kColSeed, compact ? 114 : 150);
         task_table_->setColumnWidth(kColAction, compact ? 68 : 76);

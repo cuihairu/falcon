@@ -108,6 +108,12 @@ std::vector<TaskSnapshot> demo_tasks()
         snapshot.downloaded_bytes = static_cast<std::uint64_t>(total * progress);
         snapshot.speed = speed;
         snapshot.error_message = error;
+        if (status == falcon::TaskStatus::Completed) {
+            // 完成时刻演示值（固定 epoch，截图可复现）：驱动「完成时间」列
+            // 展示 MM-dd HH:mm 短格式（旧记录无 completedAt=空单元格）
+            snapshot.completed_at =
+                1796600000ULL - static_cast<std::uint64_t>(id) * 43200ULL;
+        }
         return snapshot;
     };
 
