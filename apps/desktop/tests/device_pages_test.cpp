@@ -756,6 +756,50 @@ TEST(QrScanTest, ShowCodeDialogProviderInjection)
     EXPECT_TRUE(failed.current_code().isEmpty());
 }
 
+/// 屏18 pair-tabs 分段形态：扫码/手输走 segmented_control（checkable
+/// 按钮组 + 隐藏 model），高亮跟随程序化切换（apply_scanned_code 路径）
+TEST(QrScanTest, PairTabsUseSegmentedControl)
+{
+    proto::PairCodeDialog dialog;
+    dialog.show();
+
+    auto* segmented = dialog.findChild<QWidget*>(QStringLiteral("viewSegmented"));
+    ASSERT_NE(segmented, nullptr);
+    auto buttons = dialog.findChildren<QPushButton*>(QStringLiteral("viewSegmentButton"));
+    ASSERT_EQ(buttons.size(), 2);
+    EXPECT_EQ(buttons.at(0)->text(), QStringLiteral("扫码"));
+    EXPECT_EQ(buttons.at(1)->text(), QStringLiteral("手动输入"));
+    // 初建即对齐 model 当前档：扫码在先
+    EXPECT_TRUE(buttons.at(0)->isChecked());
+    EXPECT_FALSE(buttons.at(1)->isChecked());
+    // model combo 只是同步缝，不落可见
+    auto combos = dialog.findChildren<QComboBox*>();
+    ASSERT_EQ(combos.size(), 1);
+    EXPECT_FALSE(combos.front()->isVisible());
+
+    auto* scan_edit = dialog.findChild<QLineEdit*>(QStringLiteral("scanCodeEdit"));
+    auto* manual_edit = dialog.findChild<QLineEdit*>(QStringLiteral("codeEdit"));
+    ASSERT_NE(scan_edit, nullptr);
+    ASSERT_NE(manual_edit, nullptr);
+    EXPECT_TRUE(scan_edit->parentWidget()->isVisible());
+    EXPECT_FALSE(manual_edit->parentWidget()->isVisible());
+
+    // 点手输段：双 pane 翻转 + 高亮跟随
+    buttons.at(1)->click();
+    EXPECT_FALSE(scan_edit->parentWidget()->isVisible());
+    EXPECT_TRUE(manual_edit->parentWidget()->isVisible());
+    EXPECT_TRUE(buttons.at(1)->isChecked());
+    EXPECT_FALSE(buttons.at(0)->isChecked());
+
+    // 程序化切回（apply_scanned_code → set_scan_mode → model）：高亮跟随，
+    // 不是只翻 pane——旧裸按钮实现没有这一档
+    dialog.apply_scanned_code(QStringLiteral("482 913"));
+    EXPECT_TRUE(scan_edit->parentWidget()->isVisible());
+    EXPECT_FALSE(manual_edit->parentWidget()->isVisible());
+    EXPECT_TRUE(buttons.at(0)->isChecked());
+    EXPECT_FALSE(buttons.at(1)->isChecked());
+}
+
 // ============================================================
 // UI-RD-002 好友屏对照：.avatar 首字母头像盘、.friend-row 行形态
 // （.btn.sm 行内钮、行分隔线末行免除）、节头两行（h3 + tiny 副行）

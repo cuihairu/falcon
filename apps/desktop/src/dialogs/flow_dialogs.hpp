@@ -23,6 +23,7 @@
 
 class QListWidget;
 class QListWidgetItem;
+class QComboBox;
 class QProgressBar;
 class QRubberBand;
 
@@ -165,8 +166,7 @@ private:
     QLineEdit* code_edit_;
     QLineEdit* scan_code_edit_;
     QLineEdit* peer_endpoint_edit_;  ///< 对端 daemon RPC 端点（两模式共用）
-    QPushButton* scan_tab_;
-    QPushButton* manual_tab_;
+    QComboBox* mode_model_;  ///< 扫码/手输分段 model（segmented_control 惯例）
 };
 
 /** 添加 NAS 节点表单数据 */

@@ -29,6 +29,7 @@
 #include <QGridLayout>
 #include <QTimer>
 #include <QClipboard>
+#include <QComboBox>
 #include <QApplication>
 #include <QFrame>
 #include <QFont>
@@ -681,8 +682,7 @@ PairCodeDialog::PairCodeDialog(QWidget* parent)
     , code_edit_(nullptr)
     , scan_code_edit_(nullptr)
     , peer_endpoint_edit_(nullptr)
-    , scan_tab_(nullptr)
-    , manual_tab_(nullptr)
+    , mode_model_(nullptr)
 {
     setWindowTitle(tr("匹配码配对"));
     resize(480, 460);
@@ -699,14 +699,16 @@ PairCodeDialog::PairCodeDialog(QWidget* parent)
     sub->setWordWrap(true);
     layout->addWidget(sub);
 
-    auto* tabs = new QHBoxLayout();
-    tabs->setSpacing(6);
-    scan_tab_ = new QPushButton(tr("扫码"), this);
-    manual_tab_ = new QPushButton(tr("手动输入"), this);
-    tabs->addWidget(scan_tab_);
-    tabs->addWidget(manual_tab_);
-    tabs->addStretch(1);
-    layout->addLayout(tabs);
+    // 原型 .pair-tabs：扫码/手输分段（同 share-records segmented_control
+    // 惯例——checkable 按钮组 + 隐藏 QComboBox model 双向同步，model 显式
+    // hide() 防以 (0,0) 悬在页头）。model 先填项再建分段器（初建即对齐
+    // 当前档需要 currentIndex() 有效）；pane 翻转在 pane 建好后接线
+    mode_model_ = new QComboBox(this);
+    mode_model_->hide();
+    mode_model_->addItem(tr("扫码"));
+    mode_model_->addItem(tr("手动输入"));
+    layout->addWidget(segmented_control(
+        mode_model_, QStringList() << tr("扫码") << tr("手动输入"), this));
 
     // DDC-004a：真实配对走对端 daemon RPC——两种码输入方式共用同一端点
     auto* endpoint_row = new QHBoxLayout();
@@ -764,8 +766,18 @@ PairCodeDialog::PairCodeDialog(QWidget* parent)
     layout->addWidget(manual_pane_);
     manual_pane_->hide();
 
-    connect(scan_tab_, &QPushButton::clicked, this, &PairCodeDialog::set_scan_mode);
-    connect(manual_tab_, &QPushButton::clicked, this, &PairCodeDialog::set_manual_mode);
+    // pane 翻转挂 model（分段器点击与 set_scan/manual_mode 同走一条路）
+    connect(mode_model_, &QComboBox::currentIndexChanged, this,
+            [this](int index) {
+                if (index == 1) {
+                    scan_pane_->hide();
+                    manual_pane_->show();
+                    code_edit_->setFocus();
+                } else {
+                    scan_pane_->show();
+                    manual_pane_->hide();
+                }
+            });
 
     auto* cancel = new QPushButton(tr("取消"), this);
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
@@ -830,15 +842,13 @@ void PairCodeDialog::pick_from_screen()
 
 void PairCodeDialog::set_scan_mode()
 {
-    scan_pane_->show();
-    manual_pane_->hide();
+    // 经 model 切：分段高亮跟随程序化切换（apply_scanned_code 路径）
+    mode_model_->setCurrentIndex(0);
 }
 
 void PairCodeDialog::set_manual_mode()
 {
-    scan_pane_->hide();
-    manual_pane_->show();
-    code_edit_->setFocus();
+    mode_model_->setCurrentIndex(1);
 }
 
 void PairCodeDialog::paste_from_clipboard()

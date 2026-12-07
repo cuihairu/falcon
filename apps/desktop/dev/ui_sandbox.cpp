@@ -626,6 +626,7 @@ int main(int argc, char** argv)
     bool add_task_mode = false;
     bool add_node_mode = false;
     bool tray_windows_mode = false;
+    bool pair_flow_mode = false;
     bool ctx_menus_mode = false;
     bool airdrop_mode = false;
     bool friends_mode = false;
@@ -677,6 +678,10 @@ int main(int argc, char** argv)
         tray_windows_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_tray_windows_shots");
+    } else if (argc > 1 && qstrcmp(argv[1], "--pair-flow") == 0) {
+        pair_flow_mode = true;
+        out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
+                           : QStringLiteral("ui_pair_flow_shots");
     } else if (argc > 1 && qstrcmp(argv[1], "--ctx-menus") == 0) {
         ctx_menus_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
@@ -1291,6 +1296,55 @@ int main(int argc, char** argv)
         }
         dialog.grab().save(out_dir + "/add_node_dark.png");
         std::printf("saved %s\n", qPrintable(out_dir + "/add_node_dark.png"));
+        return 0;
+    }
+
+    if (pair_flow_mode) {
+        // 传送码两弹层走查(ui-next show-code / pair-code, UI-RD-002):
+        // ① ShowCodeDialog(注入 provider 固定码,免本地码库随机)②
+        // PairCodeDialog 扫码档 ③ PairCodeDialog 手输档(点分段第二钮,
+        // 同生产 set_manual_mode 路径)。亮暗各三张。
+        isolate_config(out_dir);
+        const ThemeType themes[] = {ThemeType::Light, ThemeType::Dark};
+        const char* tags[] = {"light", "dark"};
+        const auto pump = [&app](int rounds) {
+            for (int i = 0; i < rounds; ++i) {
+                app.processEvents();
+                app.sendPostedEvents(nullptr, QEvent::LayoutRequest);
+                app.sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            }
+        };
+        for (int t = 0; t < 2; ++t) {
+            theme.set_theme(themes[t]);
+            const QString tag = QString::fromLatin1(tags[t]);
+
+            // ① 展示传送码:provider 注入固定码 + 刷新,倒计时定格满值
+            {
+                proto::ShowCodeDialog show_code;
+                show_code.set_code_provider(
+                    [](QString*) { return QStringLiteral("482 913"); });
+                show_code.refresh_code();
+                show_code.show();
+                pump(8);
+                show_code.grab().save(out_dir + "/show_code_" + tag + ".png");
+                std::printf("saved show_code_%s\n", tags[t]);
+            }
+
+            // ②③ 配对弹层两档
+            proto::PairCodeDialog pair_code;
+            pair_code.show();
+            pump(8);
+            pair_code.grab().save(out_dir + "/pair_code_scan_" + tag + ".png");
+            std::printf("saved pair_code_scan_%s\n", tags[t]);
+            auto buttons =
+                pair_code.findChildren<QPushButton*>(QStringLiteral("viewSegmentButton"));
+            if (buttons.size() == 2) {
+                buttons.at(1)->click();
+                pump(6);
+            }
+            pair_code.grab().save(out_dir + "/pair_code_manual_" + tag + ".png");
+            std::printf("saved pair_code_manual_%s\n", tags[t]);
+        }
         return 0;
     }
 
