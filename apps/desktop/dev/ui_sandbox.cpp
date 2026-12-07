@@ -77,6 +77,8 @@
 #include "widgets/speed_float_widget.hpp"
 #include "widgets/status_bar.hpp"
 #include "widgets/top_bar.hpp"
+#include "widgets/tray_menu.hpp"
+#include "widgets/tray_status.hpp"
 
 #include <rpc/aria2_snapshots.hpp>
 
@@ -623,6 +625,7 @@ int main(int argc, char** argv)
     bool task_detail_mode = false;
     bool add_task_mode = false;
     bool add_node_mode = false;
+    bool tray_windows_mode = false;
     bool ctx_menus_mode = false;
     bool airdrop_mode = false;
     bool friends_mode = false;
@@ -670,6 +673,10 @@ int main(int argc, char** argv)
         add_node_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_add_node_shots");
+    } else if (argc > 1 && qstrcmp(argv[1], "--tray-windows") == 0) {
+        tray_windows_mode = true;
+        out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
+                           : QStringLiteral("ui_tray_windows_shots");
     } else if (argc > 1 && qstrcmp(argv[1], "--ctx-menus") == 0) {
         ctx_menus_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
@@ -946,26 +953,25 @@ int main(int argc, char** argv)
         std::printf("saved %s\n", qPrintable(path));
     };
 
-    // 托盘菜单:生产 tray_menu_ 同构(显示主窗口 / 分隔线 / 退出),QMenu 自动
-    // 继承 qApp 样式表——第 14 个功能面,此前从未进截图验收
+    // 托盘菜单:走 widgets/tray_menu 生产装配代码(与 MainWindow 同一份
+    // 项集/文案/图标),空钩子不触发副作用;QMenu 自动继承 qApp 样式表。
+    // 旧实现手搓三项(显示主窗口/分隔线/退出)与生产 9 项不符,已弃
     const auto snap_tray_menu = [&](const QString& name) {
-        QMenu menu;
-        menu.addAction(QString::fromUtf8("显示主窗口"));
-        menu.addSeparator();
-        menu.addAction(QString::fromUtf8("退出"));
-        menu.ensurePolished();
-        menu.show();
+        QMenu* menu = build_tray_menu(nullptr, TrayMenuHooks{}, true, true);
+        menu->ensurePolished();
+        menu->show();
         for (int i = 0; i < 8; ++i) {
             app.processEvents();
             app.sendPostedEvents(nullptr, QEvent::LayoutRequest);
         }
         const QString path = out_dir + "/" + name + ".png";
-        if (!menu.grab().save(path)) {
+        if (!menu->grab().save(path)) {
             std::fprintf(stderr, "failed to save %s\n", qPrintable(path));
-            return;
+        } else {
+            std::printf("saved %s\n", qPrintable(path));
         }
-        std::printf("saved %s\n", qPrintable(path));
-        menu.hide();
+        menu->hide();
+        delete menu;
     };
 
     shell.download->update_tasks(demo_tasks());
@@ -1285,6 +1291,116 @@ int main(int argc, char** argv)
         }
         dialog.grab().save(out_dir + "/add_node_dark.png");
         std::printf("saved %s\n", qPrintable(out_dir + "/add_node_dark.png"));
+        return 0;
+    }
+
+    if (tray_windows_mode) {
+        // Windows 系统托盘走查(ui-next tray-windows, UI-RD-002):三块——
+        // ① 托盘右键菜单(走 widgets/tray_menu 生产装配,两勾选项均勾选
+        // 以显勾形态)② 图标状态四态(widgets/tray_status:空闲/下载中/
+        // 暂停/有完成,徽标蓝/琥珀/绿,空闲无徽标)③ 悬浮速度窗两态
+        // (setCompact 胶囊 ↔ 详情卡,同 --speed-float 喂数惯例)。亮暗各一套。
+        isolate_config(out_dir);
+        const ThemeType themes[] = {ThemeType::Light, ThemeType::Dark};
+        const char* tags[] = {"light", "dark"};
+        const auto pump = [&app](int rounds) {
+            for (int i = 0; i < rounds; ++i) {
+                app.processEvents();
+                app.sendPostedEvents(nullptr, QEvent::LayoutRequest);
+                app.sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            }
+        };
+        for (int t = 0; t < 2; ++t) {
+            theme.set_theme(themes[t]);
+            const QString tag = QString::fromLatin1(tags[t]);
+
+            // ① 托盘右键菜单:生产装配同一份代码,空钩子不触发副作用
+            QMenu* tray_menu = build_tray_menu(nullptr, TrayMenuHooks{},
+                                               true, true);
+            tray_menu->ensurePolished();
+            tray_menu->show();
+            pump(8);
+            tray_menu->grab().save(out_dir + "/tray_menu_" + tag + ".png");
+            std::printf("saved tray_menu_%s\n", tags[t]);
+            tray_menu->hide();
+            delete tray_menu;
+
+            // ② 图标状态四态
+            {
+                QFrame panel;
+                panel.setObjectName("trayIconPanel");
+                panel.setStyleSheet(
+                    QStringLiteral(
+                        "QFrame#trayIconPanel{background:%1;border:1px solid %2;}"
+                        "QLabel{background:transparent;border:none;}")
+                        .arg(t == 0 ? QStringLiteral("#f6f4f1")
+                                    : QStringLiteral("#16120f"),
+                             t == 0 ? QStringLiteral("#dcd7d1")
+                                    : QStringLiteral("#3a3129")));
+                auto* row = new QHBoxLayout(&panel);
+                row->setContentsMargins(16, 14, 16, 14);
+                row->setSpacing(20);
+                const struct {
+                    TrayActivity activity;
+                    const char* label;
+                } states[] = {
+                    {TrayActivity::Idle, "空闲"},
+                    {TrayActivity::Downloading, "下载中"},
+                    {TrayActivity::Paused, "暂停"},
+                    {TrayActivity::Completed, "有完成"},
+                };
+                for (const auto& st : states) {
+                    auto* cell = new QVBoxLayout();
+                    auto* icon = new QLabel();
+                    icon->setPixmap(tray_icon(st.activity, 40).pixmap(40, 40));
+                    auto* label = new QLabel(QString::fromUtf8(st.label));
+                    label->setAlignment(Qt::AlignHCenter);
+                    label->setStyleSheet(QStringLiteral(
+                        "color:%1;font-size:11px;background:transparent;")
+                        .arg(t == 0 ? QStringLiteral("#57534e")
+                                    : QStringLiteral("#a8a29e")));
+                    cell->addWidget(icon);
+                    cell->addWidget(label);
+                    cell->addStretch(1);
+                    row->addLayout(cell);
+                }
+                panel.resize(360, 96);
+                panel.show();
+                pump(6);
+                panel.grab().save(out_dir + "/tray_icons_" + tag + ".png");
+                std::printf("saved tray_icons_%s\n", tags[t]);
+            }
+
+            // ③ 悬浮速度窗两态
+            for (const bool compact : {true, false}) {
+                SpeedFloatWidget float_widget;
+                float_widget.apply_theme(themes[t]);
+                float_widget.setCompact(compact);
+                float_widget.set_show_active_tasks(true);
+                float_widget.set_show_total_progress(true);
+                SpeedFloatWidget::Stats st;
+                st.download_speed = 14ULL * 1024 * 1024 + 512 * 1024;
+                st.active_tasks = 4;
+                st.overall_progress = 0.57;
+                float_widget.update_stats(st);
+                SpeedFloatWidget::TaskPreview tp;
+                tp.has_task = true;
+                tp.task_id = 1;
+                tp.running = true;
+                tp.url = QStringLiteral("https://cdn.example.com/media/ubuntu-24.04.3-desktop-amd64.iso");
+                tp.file_name = QStringLiteral("ubuntu-24.04.3-desktop-amd64.iso");
+                tp.directory = QStringLiteral("/home/user/Downloads");
+                tp.progress = 0.57;
+                float_widget.update_task_preview(tp);
+                float_widget.show();
+                pump(8);
+                const QString name =
+                    out_dir + "/speed_float_" + (compact ? "compact" : "card")
+                    + "_" + tag + ".png";
+                float_widget.grab().save(name);
+                std::printf("saved %s\n", qPrintable(name));
+            }
+        }
         return 0;
     }
 

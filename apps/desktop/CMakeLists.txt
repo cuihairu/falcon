@@ -59,6 +59,7 @@ set(SOURCES
     src/widgets/proto_widgets.cpp
     src/widgets/proto_page.cpp
     src/widgets/tray_status.cpp
+    src/widgets/tray_menu.cpp
     src/navigation/sidebar.cpp
     src/pages/download_page.cpp
     src/pages/download_page_actions.cpp
@@ -124,6 +125,7 @@ set(HEADERS
     src/widgets/proto_widgets.hpp
     src/widgets/proto_page.hpp
     src/widgets/tray_status.hpp
+    src/widgets/tray_menu.hpp
     src/navigation/sidebar.hpp
     src/pages/download_page.hpp
     src/pages/cloud_page.hpp

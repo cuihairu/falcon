@@ -1,0 +1,102 @@
+/**
+ * @file tray_menu.cpp
+ * @brief 托盘右键菜单装配实现（原型 ui-next 屏「tray-windows」）
+ *
+ * 项集/文案/图标/分隔线/勾选项与原型对齐；行为经 TrayMenuHooks 注入，
+ * 装配本身不持有产品状态（sandbox/测试传空实现）。
+ *
+ * @author Falcon Team
+ * @date 2026-12-08
+ */
+
+#include "widgets/tray_menu.hpp"
+
+#include <QAction>
+#include <QMenu>
+#include <QMessageBox>
+#include <QObject>
+#include <QSignalBlocker>
+#include <QWidget>
+
+#include "utils/icon_utils.hpp"
+
+namespace falcon::desktop {
+
+QMenu* build_tray_menu(QWidget* parent, const TrayMenuHooks& hooks,
+                       bool float_enabled, bool autostart_enabled)
+{
+    QMenu* menu = new QMenu(parent);
+
+    auto* show_action = menu->addAction(QObject::tr("显示 / 隐藏主界面"));
+    show_action->setIcon(QIcon(":/icons/falcon-mark.svg"));
+    if (hooks.toggle_main) {
+        QObject::connect(show_action, &QAction::triggered, hooks.toggle_main);
+    }
+
+    auto* new_task_action = menu->addAction(QObject::tr("新建任务"));
+    new_task_action->setIcon(icons::themed(icons::Id::Plus));
+    if (hooks.new_task) {
+        QObject::connect(new_task_action, &QAction::triggered, hooks.new_task);
+    }
+
+    auto* pause_all_action = menu->addAction(QObject::tr("全部暂停"));
+    pause_all_action->setIcon(icons::themed(icons::Id::Pause));
+    if (hooks.pause_all) {
+        QObject::connect(pause_all_action, &QAction::triggered, hooks.pause_all);
+    }
+
+    auto* show_code_action = menu->addAction(QObject::tr("展示传送码"));
+    show_code_action->setIcon(icons::themed(icons::Id::QrCode));
+    if (hooks.show_code) {
+        QObject::connect(show_code_action, &QAction::triggered, hooks.show_code);
+    }
+
+    menu->addSeparator();
+
+    // 悬浮速度窗开关（checkable）：走设置页 setter → 既有显隐/落盘接线
+    auto* float_action = menu->addAction(QObject::tr("悬浮速度窗"));
+    float_action->setCheckable(true);
+    float_action->setChecked(float_enabled);
+    if (hooks.set_float_enabled) {
+        QObject::connect(float_action, &QAction::toggled, hooks.set_float_enabled);
+    }
+
+    // 开机自动启动开关（todo UI-TRAY-002）：平台注册本体即持久化，
+    // 勾选态按实际注册回填，不另落 QSettings
+    auto* autostart_action = menu->addAction(QObject::tr("开机自动启动"));
+    autostart_action->setCheckable(true);
+    autostart_action->setChecked(autostart_enabled);
+    if (hooks.set_autostart) {
+        QObject::connect(autostart_action, &QAction::toggled, parent,
+                [autostart_action, hooks, parent](bool on) {
+                    QString error;
+                    if (hooks.set_autostart(on, &error)) {
+                        return;
+                    }
+                    // 失败：回翻勾选（阻断重入）并提示原因
+                    const QSignalBlocker blocker(autostart_action);
+                    autostart_action->setChecked(!on);
+                    QMessageBox::warning(
+                        parent, QObject::tr("开机自动启动"),
+                        QObject::tr("设置开机自动启动失败：%1").arg(error));
+                });
+    }
+
+    auto* settings_action = menu->addAction(QObject::tr("设置"));
+    settings_action->setIcon(icons::themed(icons::Id::Settings));
+    if (hooks.open_settings) {
+        QObject::connect(settings_action, &QAction::triggered, hooks.open_settings);
+    }
+
+    menu->addSeparator();
+
+    auto* quit_action = menu->addAction(QObject::tr("退出 Falcon"));
+    quit_action->setIcon(icons::themed(icons::Id::X));
+    if (hooks.quit) {
+        QObject::connect(quit_action, &QAction::triggered, hooks.quit);
+    }
+
+    return menu;
+}
+
+}  // namespace falcon::desktop

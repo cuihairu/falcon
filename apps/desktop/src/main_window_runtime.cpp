@@ -9,6 +9,7 @@
 #include "widgets/top_bar.hpp"
 #include "widgets/status_bar.hpp"
 #include "widgets/speed_float_widget.hpp"
+#include "widgets/tray_menu.hpp"
 #include "navigation/sidebar.hpp"
 #include "pages/download_page.hpp"
 #include "pages/cloud_page.hpp"
@@ -564,21 +565,13 @@ void MainWindow::setup_system_tray()
     tray_activity_ = TrayActivity::Idle;
     system_tray_->setIcon(tray_icon(TrayActivity::Idle));
 
-    // 创建托盘菜单
-    tray_menu_ = new QMenu(this);
-
-    auto* show_action = tray_menu_->addAction(tr("显示 / 隐藏主界面"));
-    show_action->setIcon(QIcon(":/icons/falcon-mark.svg"));
-    connect(show_action, &QAction::triggered, this, &MainWindow::on_tray_show_clicked);
-
-    // 原型 ui-next 屏24 托盘菜单：新建任务（接现有新建对话框）
-    auto* new_task_action = tray_menu_->addAction(tr("新建任务"));
-    new_task_action->setIcon(icons::themed(icons::Id::Plus));
-    connect(new_task_action, &QAction::triggered, this, &MainWindow::on_new_task_requested);
+    // 创建托盘菜单（装配在 widgets/tray_menu：sandbox 走查与测试共用同一装配）
+    TrayMenuHooks hooks;
+    hooks.toggle_main = [this]() { on_tray_show_clicked(); };
+    hooks.new_task = [this]() { on_new_task_requested(); };
 
     // 原型 ui-next 屏24：全部暂停（遍历最近一轮快照中的活动任务，逐任务走既有暂停链路）
-    auto* pause_all_action = tray_menu_->addAction(tr("全部暂停"));
-    connect(pause_all_action, &QAction::triggered, this, [this]() {
+    hooks.pause_all = [this]() {
         if (!download_service_) {
             return;
         }
@@ -588,65 +581,38 @@ void MainWindow::setup_system_tray()
                 download_service_->pause_task(snap.id);
             }
         }
-    });
-
+    };
     // 原型 ui-next 屏24：展示传送码（复用已本地闭环的 ShowCodeDialog）
-    auto* show_code_action = tray_menu_->addAction(tr("展示传送码"));
-    connect(show_code_action, &QAction::triggered, this,
-            [this]() { open_show_code_dialog(); });  // 菜单入口=配对码（默认 airdrop）
-
-    tray_menu_->addSeparator();
-
+    hooks.show_code = [this]() { open_show_code_dialog(); };  // 菜单入口=配对码（默认 airdrop）
     // 悬浮速度窗开关（checkable）：走设置页 setter → 既有显隐/落盘接线
-    auto* float_action = tray_menu_->addAction(tr("悬浮速度窗"));
-    float_action->setCheckable(true);
-    {
-        QSettings settings;
-        float_action->setChecked(
-            settings.value(QStringLiteral("desktop/float_widget_enabled"), true).toBool());
-    }
-    connect(float_action, &QAction::toggled, this, [this](bool enabled) {
+    hooks.set_float_enabled = [this](bool enabled) {
         if (settings_page_) {
             settings_page_->set_float_widget_enabled(enabled);
         }
         if (speed_float_) {
             speed_float_->setVisible(enabled);
         }
-    });
-
-    // 开机自启动开关（todo UI-TRAY-002）：平台注册本体即持久化，
+    };
+    // 开机自动启动开关（todo UI-TRAY-002）：平台注册本体即持久化，
     // 勾选态按实际注册回填，不另落 QSettings
-    auto* autostart_action = tray_menu_->addAction(tr("开机自启动"));
-    autostart_action->setCheckable(true);
-    autostart_action->setChecked(autostart::enabled());
-    connect(autostart_action, &QAction::toggled, this,
-            [this, autostart_action](bool on) {
-                QString error;
-                if (autostart::set_enabled(on, QString(), &error)) {
-                    return;
-                }
-                // 失败：回翻勾选（阻断重入）并提示原因
-                const QSignalBlocker blocker(autostart_action);
-                autostart_action->setChecked(!on);
-                QMessageBox::warning(
-                    this, tr("开机自启动"),
-                    tr("设置开机自启动失败：%1").arg(error));
-            });
-
+    hooks.set_autostart = [](bool on, QString* error) -> bool {
+        return autostart::set_enabled(on, QString(), error);
+    };
     // 偏好设置：切到设置页
-    auto* settings_action = tray_menu_->addAction(tr("设置"));
-    settings_action->setIcon(icons::themed(icons::Id::Settings));
-    connect(settings_action, &QAction::triggered, this, [this]() {
+    hooks.open_settings = [this]() {
         show();
         raise();
         content_stack_->setCurrentIndex(PAGE_SETTINGS);
-    });
+    };
+    hooks.quit = [this]() { on_tray_quit_clicked(); };
 
-    tray_menu_->addSeparator();
-
-    auto* quit_action = tray_menu_->addAction(tr("退出 Falcon"));
-    quit_action->setIcon(icons::themed(icons::Id::X));
-    connect(quit_action, &QAction::triggered, this, &MainWindow::on_tray_quit_clicked);
+    bool float_enabled = true;
+    {
+        QSettings settings;
+        float_enabled =
+            settings.value(QStringLiteral("desktop/float_widget_enabled"), true).toBool();
+    }
+    tray_menu_ = build_tray_menu(this, hooks, float_enabled, autostart::enabled());
 
     system_tray_->setContextMenu(tray_menu_);
 

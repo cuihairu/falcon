@@ -824,6 +824,7 @@ add_executable(falcon_desktop_device_tests
     ../src/utils/quirc/decode.c
     ../src/utils/quirc/version_db.c
     ../src/widgets/proto_widgets.cpp
+    ../src/widgets/tray_menu.cpp
     ../src/utils/elevation.cpp
     ../src/widgets/proto_page.cpp
     ../src/services/local_store.cpp

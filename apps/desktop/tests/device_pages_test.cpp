@@ -18,6 +18,7 @@
 #include "services/storage_service.hpp"
 #include "utils/qr_code.hpp"
 #include "widgets/proto_widgets.hpp"
+#include "widgets/tray_menu.hpp"
 
 #include <gtest/gtest.h>
 
@@ -25,6 +26,7 @@
 #include <QComboBox>
 #include <QFile>
 #include <QLabel>
+#include <QMenu>
 #include <QPushButton>
 #include <QSet>
 #include <QTableWidget>
@@ -1604,6 +1606,59 @@ TEST_F(AddNodeDialogTest, FooterButtonFormsMatchPrototype)
     // 页脚三钮可见且落在弹层可见区内（同 add 弹层判据）
     const QPoint test_bottom = test_button->mapTo(&dialog, QPoint(0, test_button->height()));
     EXPECT_LE(test_bottom.y(), dialog.height());
+}
+
+// 托盘右键菜单装配（原型 ui-next tray-windows 屏）：项集/顺序/文案逐项
+// 钉住，两个勾选项（悬浮速度窗/开机自动启动）默认态与 checkable 语义在位
+TEST(TrayMenuTest, ItemListMatchesPrototype)
+{
+    QMenu* menu = falcon::desktop::build_tray_menu(nullptr, {}, true, true);
+    ASSERT_NE(menu, nullptr);
+
+    const QStringList expected = QStringList()
+        << QStringLiteral("显示 / 隐藏主界面")
+        << QStringLiteral("新建任务")
+        << QStringLiteral("全部暂停")
+        << QStringLiteral("展示传送码")
+        << QStringLiteral("悬浮速度窗")
+        << QStringLiteral("开机自动启动")
+        << QStringLiteral("设置")
+        << QStringLiteral("退出 Falcon");
+    QStringList actual;
+    int separators = 0;
+    const QList<QAction*> actions = menu->actions();
+    ASSERT_EQ(actions.size(), 10);  // 8 项 + 2 分隔线
+    for (const QAction* action : actions) {
+        if (action->isSeparator()) {
+            ++separators;
+            continue;
+        }
+        actual << action->text();
+    }
+    EXPECT_EQ(actual, expected);
+    EXPECT_EQ(separators, 2);  // 展示传送码之后 / 设置之前
+
+    // 勾选项（actions() 含分隔线：索引 4/8 是分隔线）：悬浮速度窗(5)、
+    // 开机自动启动(6) checkable 且按传入初值勾选；其余动作不可勾选
+    const QList<QAction*> items = menu->actions();
+    EXPECT_TRUE(items.at(4)->isSeparator());
+    EXPECT_TRUE(items.at(8)->isSeparator());
+    EXPECT_TRUE(items.at(5)->isCheckable());
+    EXPECT_TRUE(items.at(5)->isChecked());
+    EXPECT_TRUE(items.at(6)->isCheckable());
+    EXPECT_TRUE(items.at(6)->isChecked());
+    for (int i : {0, 1, 2, 3, 7, 9}) {
+        EXPECT_FALSE(items.at(i)->isCheckable()) << i;
+    }
+
+    // 图标:主界面 mark + 新建任务/全部暂停/展示传送码/设置/退出在位
+    EXPECT_FALSE(items.at(0)->icon().isNull());
+    EXPECT_FALSE(items.at(1)->icon().isNull());
+    EXPECT_FALSE(items.at(2)->icon().isNull());
+    EXPECT_FALSE(items.at(3)->icon().isNull());
+    EXPECT_FALSE(items.at(7)->icon().isNull());
+    EXPECT_FALSE(items.at(9)->icon().isNull());
+    delete menu;
 }
 
 } // namespace
