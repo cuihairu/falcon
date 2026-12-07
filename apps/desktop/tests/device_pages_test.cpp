@@ -27,6 +27,7 @@
 #include <QFile>
 #include <QLabel>
 #include <QMenu>
+#include <QProgressBar>
 #include <QPushButton>
 #include <QSet>
 #include <QTableWidget>
@@ -276,6 +277,121 @@ TEST_F(NasNodesBrowseTest, NodeCardUsesThemedPixmap)
     const auto glyphs = boxes.first()->findChildren<QLabel*>();
     ASSERT_EQ(glyphs.size(), 1);
     EXPECT_FALSE(glyphs.first()->pixmap().isNull());
+}
+
+// ============================================================
+// UI-RD-002：NAS Web 管理页（屏 23）本地预览形态钉住
+// ============================================================
+
+class NasWebPageTest : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        for (const NasNode& node : LocalStore::instance().nas_nodes()) {
+            LocalStore::instance().remove_nas_node(node.id);
+        }
+        page_ = std::make_unique<falcon::desktop::proto::NasWebPage>();
+    }
+
+    void TearDown() override
+    {
+        for (const NasNode& node : LocalStore::instance().nas_nodes()) {
+            LocalStore::instance().remove_nas_node(node.id);
+        }
+    }
+
+    static QLabel* find_label(const QWidget& page, const QString& text)
+    {
+        for (auto* label : page.findChildren<QLabel*>()) {
+            if (label->text() == text) {
+                return label;
+            }
+        }
+        return nullptr;
+    }
+
+    static bool has_label_containing(const QWidget& page, const QString& part)
+    {
+        for (auto* label : page.findChildren<QLabel*>()) {
+            if (label->text().contains(part)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static QPushButton* find_button(const QWidget& page, const QString& text)
+    {
+        for (auto* button : page.findChildren<QPushButton*>()) {
+            if (button->text() == text) {
+                return button;
+            }
+        }
+        return nullptr;
+    }
+
+    /// 同 AirdropSendTest::refresh_page：clear_content 走 deleteLater，
+    /// offscreen 无事件循环，须显式冲掉待删控件再 findChildren
+    void refresh_page()
+    {
+        page_->refresh();
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+
+    std::unique_ptr<falcon::desktop::proto::NasWebPage> page_;
+};
+
+TEST_F(NasWebPageTest, LocalPreviewFormAndConsoleLauncher)
+{
+    // 生产形态=本地预览：页头逐字 + 通知条 + 节点/配对统计 + 节点表 +
+    // FalconDaemon 节点的「打开 Web 控制台」启动钮；原型浏览器框控制台
+    // mock（任务统计/任务表 demo 数据）按 18 逻辑不本地伪造（差异 57/58）
+    NasNode rt1 = make_node("rt1", "FalconDaemon");
+    rt1.online = true;
+    ASSERT_TRUE(LocalStore::instance().add_nas_node(rt1));
+    ASSERT_TRUE(LocalStore::instance().add_nas_node(make_node("dav1", "WebDAV")));
+    refresh_page();
+
+    // 页头（title / sub / badge）与通知条
+    EXPECT_NE(find_label(*page_, QStringLiteral("NAS / 路由版 Web 管理")), nullptr);
+    EXPECT_TRUE(has_label_containing(*page_, QStringLiteral("最小集：任务 + 存储 + 配对")));
+    EXPECT_TRUE(has_label_containing(*page_, QStringLiteral("本地预览")));
+    EXPECT_NE(find_label(*page_, QStringLiteral("Web 端")), nullptr);
+    EXPECT_TRUE(has_label_containing(
+        *page_, QStringLiteral("在浏览器中打开 Falcon daemon 控制台")));
+
+    // 统计卡：节点数 / 配对数 / 监听范围（隔离存储：2 节点 0 配对）
+    EXPECT_NE(find_label(*page_, QStringLiteral("存储节点")), nullptr);
+    EXPECT_NE(find_label(*page_, QStringLiteral("已配对设备")), nullptr);
+    EXPECT_NE(find_label(*page_, QStringLiteral("监听范围")), nullptr);
+    EXPECT_NE(find_label(*page_, QStringLiteral("2")), nullptr);
+    EXPECT_NE(find_label(*page_, QStringLiteral("0")), nullptr);
+
+    // 节点表：列头逐字 + 行状态文本
+    const auto tables = page_->findChildren<QTableWidget*>();
+    ASSERT_EQ(tables.size(), 1);
+    QTableWidget* table = tables.first();
+    ASSERT_EQ(table->columnCount(), 4);
+    ASSERT_EQ(table->rowCount(), 2);
+    EXPECT_EQ(table->horizontalHeaderItem(0)->text(), QStringLiteral("名称"));
+    EXPECT_EQ(table->horizontalHeaderItem(1)->text(), QStringLiteral("协议"));
+    EXPECT_EQ(table->horizontalHeaderItem(2)->text(), QStringLiteral("端点"));
+    EXPECT_EQ(table->horizontalHeaderItem(3)->text(), QStringLiteral("状态"));
+    EXPECT_EQ(table->item(0, 0)->text(), QStringLiteral("rt1"));
+    EXPECT_EQ(table->item(0, 3)->text(), QStringLiteral("在线"));
+    EXPECT_EQ(table->item(1, 0)->text(), QStringLiteral("dav1"));
+    EXPECT_EQ(table->item(1, 3)->text(), QStringLiteral("未连接"));
+
+    // 启动钮：仅 FalconDaemon + http(s) 端点节点（rt1）；WebDAV 无
+    EXPECT_NE(find_button(*page_, QStringLiteral("打开 rt1 的 Web 控制台")), nullptr);
+    EXPECT_EQ(find_button(*page_, QStringLiteral("打开 dav1 的 Web 控制台")), nullptr);
+
+    // 18 逻辑钉住：不本地伪造原型控制台内容（任务统计/任务表/品牌头）
+    EXPECT_EQ(find_label(*page_, QStringLiteral("下载任务")), nullptr);
+    EXPECT_EQ(find_label(*page_, QStringLiteral("当前速度")), nullptr);
+    EXPECT_EQ(find_label(*page_, QStringLiteral("落盘目录")), nullptr);
+    EXPECT_EQ(find_label(*page_, QStringLiteral("Falcon NAS")), nullptr);
+    EXPECT_TRUE(page_->findChildren<QProgressBar*>().isEmpty());
 }
 
 // ============================================================

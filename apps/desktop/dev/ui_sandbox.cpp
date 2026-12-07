@@ -622,6 +622,7 @@ int main(int argc, char** argv)
     bool cloud_saved_preview_mode = false;
     bool discovery_engines_mode = false;
     bool nas_nodes_mode = false;
+    bool nas_web_mode = false;
     bool task_detail_mode = false;
     bool add_task_mode = false;
     bool add_node_mode = false;
@@ -732,6 +733,14 @@ int main(int argc, char** argv)
         // NAS 节点存 LocalStore.json（AppConfigLocation）：把配置根指到
         // 输出目录，夹具节点不落真实用户配置。须在首个 LocalStore::
         // instance() 调用前设置，本分支在 build_shell 之前完成
+        isolate_config(out_dir);
+    } else if (argc > 1 && qstrcmp(argv[1], "--nas-web") == 0) {
+        nas_web_mode = true;
+        out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
+                           : QStringLiteral("ui_nas_web_shots");
+        // NAS 节点存 LocalStore.json：配置根指到输出目录，夹具节点不落
+        // 真实用户配置。须在首个 LocalStore::instance() 调用前设置，本
+        // 分支在 build_shell 之前完成
         isolate_config(out_dir);
     } else if (argc > 1) {
         out_dir = QString::fromLocal8Bit(argv[1]);
@@ -1152,6 +1161,61 @@ int main(int argc, char** argv)
         nas->grab().save(out_dir + "/nas_nodes_dark_1120.png");
         std::printf("saved %s\n", qPrintable(out_dir + "/nas_nodes_dark_1120.png"));
         delete nas;
+        return 0;
+    }
+
+    if (nas_web_mode) {
+        // NAS Web 管理页走查(ui-next nas-web, UI-RD-002):生产形态=
+        // 本地预览(节点/配对统计 + 节点表 + 打开真实控制台钮),亮暗各
+        // 一张。夹具节点与 --nas-nodes 同套,配对设备留空(隔离配置
+        // 确定性),不点击打开控制台钮(QDesktopServices 无副作用)。
+        LocalStore& store = LocalStore::instance();
+        for (const NasNode& node : store.nas_nodes()) {
+            store.remove_nas_node(node.id);
+        }
+        auto demo_node = [](const char* id, const char* name,
+                            const char* protocol, const char* endpoint,
+                            const QStringList& caps, bool online) {
+            NasNode n;
+            n.id = QString::fromLatin1(id);
+            n.name = QString::fromUtf8(name);
+            n.protocol = QString::fromLatin1(protocol);
+            n.endpoint = QString::fromLatin1(endpoint);
+            n.added_at = 1760000000;
+            n.capabilities = caps;
+            n.online = online;
+            return n;
+        };
+        store.add_nas_node(demo_node("fnos", "飞牛 NAS · 书房", "WebDAV",
+                                     "http://192.168.1.20:5005",
+                                     QStringList() << "SMB3" << "原生包", true));
+        store.add_nas_node(demo_node("openwrt", "OpenWrt 路由", "FalconDaemon",
+                                     "http://192.168.1.1:6800",
+                                     QStringList() << "Samba" << "原生包", true));
+        store.add_nas_node(demo_node("syno", "群晖 DS220+", "SFTP",
+                                     "http://192.168.1.30:22",
+                                     QStringList() << "WebDAV" << "SFTP", false));
+        const ThemeType themes[] = {ThemeType::Light, ThemeType::Dark};
+        const char* tags[] = {"light", "dark"};
+        const auto pump = [&app](int rounds) {
+            for (int i = 0; i < rounds; ++i) {
+                app.processEvents();
+                app.sendPostedEvents(nullptr, QEvent::LayoutRequest);
+                app.sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            }
+        };
+        auto* nas_web = new proto::NasWebPage(nullptr);
+        nas_web->resize(1120, 720);
+        nas_web->show();
+        for (int t = 0; t < 2; ++t) {
+            theme.set_theme(themes[t]);
+            nas_web->refresh();
+            pump(8);
+            nas_web->grab().save(out_dir + "/nas_web_" + QString::fromLatin1(tags[t])
+                                              + "_1120.png");
+            std::printf("saved nas_web_%s_1120\n", tags[t]);
+        }
+        delete nas_web;
         return 0;
     }
 
