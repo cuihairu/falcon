@@ -125,15 +125,47 @@ void SideBar::setup_ui()
 
     create_space_section();
 
-    main_layout_->addSpacing(8);
-    main_layout_->addWidget(
+    device_group_ = new QWidget(this);
+    device_group_->setObjectName(QStringLiteral("sideBarDeviceGroup"));
+    auto* device_group_layout = new QVBoxLayout(device_group_);
+    device_group_layout->setContentsMargins(0, 0, 0, 0);
+    device_group_layout->setSpacing(0);
+    // Leading spacing lives INSIDE the group so hiding the group collapses
+    // its gap too — no doubled spacing or orphan gaps stay behind.
+    device_group_layout->addSpacing(8);
+    device_group_layout->addWidget(
         create_tagged_section_label(tr("跨设备与节点"), tr("物"), this));
     create_device_section();
+    // create_device_section() 挂在 main_layout_ 上，把刚加的布局项挪进
+    // 分组容器，保证隐藏时整组（含组头）一起收起、不留孤儿标题
+    if (QLayoutItem* item = main_layout_->takeAt(main_layout_->count() - 1)) {
+        if (auto* nested = item->layout()) {
+            device_group_layout->addLayout(nested);
+        } else if (auto* widget = item->widget()) {
+            device_group_layout->addWidget(widget);
+        }
+        delete item;
+    }
+    main_layout_->addWidget(device_group_);
 
-    main_layout_->addSpacing(8);
-    main_layout_->addWidget(
+    social_group_ = new QWidget(this);
+    social_group_->setObjectName(QStringLiteral("sideBarSocialGroup"));
+    auto* social_group_layout = new QVBoxLayout(social_group_);
+    social_group_layout->setContentsMargins(0, 0, 0, 0);
+    social_group_layout->setSpacing(0);
+    social_group_layout->addSpacing(8);
+    social_group_layout->addWidget(
         create_tagged_section_label(tr("账号与分享"), tr("人"), this));
     create_social_section();
+    if (QLayoutItem* item = main_layout_->takeAt(main_layout_->count() - 1)) {
+        if (auto* nested = item->layout()) {
+            social_group_layout->addLayout(nested);
+        } else if (auto* widget = item->widget()) {
+            social_group_layout->addWidget(widget);
+        }
+        delete item;
+    }
+    main_layout_->addWidget(social_group_);
 
     main_layout_->addSpacing(8);
     auto* system_label = new QLabel(tr("系统"), this);
@@ -376,9 +408,36 @@ void SideBar::create_social_section()
 void SideBar::create_web_section()
 {
     auto* nas_web = create_nav_button(tr("NAS Web 管理"), icons::Id::Server);
-    main_layout_->addWidget(nas_web);
+    // NAS Web 管理 belongs to the 跨设备与节点 feature group (it opens the
+    // NAS admin surface), so hiding the group hides it too. Reparent the
+    // button into the group container the same way as the sections above.
+    if (device_group_ != nullptr) {
+        if (auto* group_layout = device_group_->layout()) {
+            // QLayout has no addSpacing(); use a concrete QWidget spacer.
+            auto* gap = new QWidget(device_group_);
+            gap->setFixedHeight(8);
+            group_layout->addWidget(gap);
+            group_layout->addWidget(nas_web);
+        }
+    } else {
+        main_layout_->addWidget(nas_web);
+    }
     extra_nav_buttons_ << nas_web;
     connect(nas_web, &QPushButton::clicked, this, &SideBar::nasWebClicked);
+}
+
+void SideBar::set_cross_device_visible(bool visible)
+{
+    if (device_group_ != nullptr) {
+        device_group_->setVisible(visible);
+    }
+}
+
+void SideBar::set_account_features_visible(bool visible)
+{
+    if (social_group_ != nullptr) {
+        social_group_->setVisible(visible);
+    }
 }
 
 } // namespace falcon::desktop

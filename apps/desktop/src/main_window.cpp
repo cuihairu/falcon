@@ -1294,6 +1294,40 @@ void MainWindow::create_pages()
         settings.setValue("clipboard_monitoring_enabled", enabled);
         settings.endGroup();
     });
+    // Feature flags（todo F-FLAG-001）：「跨设备与节点」/「账号与分享」开关
+    // 即时生效 + 即时落盘（沿 clipboard 范式）。关闭即隐藏整组侧栏入口；
+    // 若当前正停在组内页面，跳回下载页，避免停在不可再进入的孤儿页。
+    connect(settings_page_, &SettingsPage::cross_device_feature_toggled, this,
+            [this](bool enabled) {
+                side_bar_->set_cross_device_visible(enabled);
+                QSettings settings;
+                settings.beginGroup("desktop");
+                settings.setValue("cross_device_feature_enabled", enabled);
+                settings.endGroup();
+                if (!enabled) {
+                    const int current = content_stack_->currentIndex();
+                    if (current == PAGE_CROSS_DEVICE || current == PAGE_NAS_NODES
+                        || current == PAGE_NAS_WEB) {
+                        content_stack_->setCurrentIndex(PAGE_DOWNLOAD);
+                    }
+                }
+            });
+    connect(settings_page_, &SettingsPage::account_feature_toggled, this,
+            [this](bool enabled) {
+                side_bar_->set_account_features_visible(enabled);
+                QSettings settings;
+                settings.beginGroup("desktop");
+                settings.setValue("account_feature_enabled", enabled);
+                settings.endGroup();
+                if (!enabled) {
+                    const int current = content_stack_->currentIndex();
+                    if (current == PAGE_ACCOUNT || current == PAGE_FRIENDS
+                        || current == PAGE_AIRDROP || current == PAGE_SHARE_GROUPS
+                        || current == PAGE_SHARE_RECORDS) {
+                        content_stack_->setCurrentIndex(PAGE_DOWNLOAD);
+                    }
+                }
+            });
     // B21③: 设置页「显示悬浮速度窗」开关即时生效 + 即时落盘（沿
     // clipboard 范式——勾选后直接关机也不丢，右键「关闭浮窗」也走此
     // 处理器统一收口：回写复选框 → toggled → 显隐 + 落盘）

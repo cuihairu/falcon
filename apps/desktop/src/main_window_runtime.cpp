@@ -239,6 +239,34 @@ void MainWindow::load_settings()
     // 即生效；用户显式关闭后按持久化值保持关闭
     settings_page_->set_clipboard_monitoring_enabled(
         settings.value("clipboard_monitoring_enabled", true).toBool());
+    // Feature flags（todo F-FLAG-001）：默认全开（首次启动见完整侧栏），
+    // 用户关闭的组按持久化值保持隐藏；同时把可见性直接刷到侧栏——
+    // load_settings 在 setup_ui 之后跑，此时侧栏已构建完成
+    const bool cross_device_feature =
+        settings.value("cross_device_feature_enabled", true).toBool();
+    const bool account_feature =
+        settings.value("account_feature_enabled", true).toBool();
+    settings_page_->set_cross_device_feature_enabled(cross_device_feature);
+    settings_page_->set_account_feature_enabled(account_feature);
+    side_bar_->set_cross_device_visible(cross_device_feature);
+    side_bar_->set_account_features_visible(account_feature);
+    // 当前停在被关掉的组内页面时兜底跳回下载页（启动态即隐藏时
+    // content_stack 默认在下载页，此分支只在用户改开关后重进时命中）
+    const int current = content_stack_->currentIndex();
+    if (!cross_device_feature
+        && (current == MainWindow::PAGE_CROSS_DEVICE
+            || current == MainWindow::PAGE_NAS_NODES
+            || current == MainWindow::PAGE_NAS_WEB)) {
+        content_stack_->setCurrentIndex(MainWindow::PAGE_DOWNLOAD);
+    }
+    if (!account_feature
+        && (current == MainWindow::PAGE_ACCOUNT
+            || current == MainWindow::PAGE_FRIENDS
+            || current == MainWindow::PAGE_AIRDROP
+            || current == MainWindow::PAGE_SHARE_GROUPS
+            || current == MainWindow::PAGE_SHARE_RECORDS)) {
+        content_stack_->setCurrentIndex(MainWindow::PAGE_DOWNLOAD);
+    }
     settings_page_->set_clipboard_detection_delay(
         settings.value("clipboard_detection_delay_ms", 1000).toInt());
     settings_page_->set_default_download_dir(

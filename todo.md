@@ -45,6 +45,7 @@
 
 ## 账号、分享与 NAS 联网能力
 
+- [ ] F-FLAG-001 [P1] 设置「功能开关」关闭账号/跨设备组 → 主界面整组隐藏（用户令 2026-12-07：两开关默认开，关闭后侧栏不再显示对应入口；验收见勾选证据）。状态：代码与测试已落地待勾——设置页两开关（settings_page_sections/fields，QSignalBlocker 静默恢复）、侧栏分组容器与 set_*_visible（sidebar.cpp，组头+页面+NAS Web 管理同组收起）、主窗口接线与落盘（main_window.cpp/main_window_runtime.cpp，即时生效+QSettings desktop/cross_device_feature_enabled|account_feature_enabled+组内页兜底跳回下载页）、回归测试 falcon_desktop_feature_flags_tests 5/5 绿 + 全量 ctest 316/316 绿（0 回归）。待：commit+push+用户装机视觉验收。
 > 这些界面目前有本地数据操作，但云端身份、跨设备同步和设备级授权仍依赖服务端接口；本地 CRUD 不视为联网完成。
 
 - [ ] NAS-014 [P1]【blocked：设备组/权限远端链路与强设备身份认证完成后】从设备组打开 NAS 任务面板。获准设备可查看、暂停、继续和移除该 NAS 任务；未获同步权限的设备请求必须被拒绝。daemon 已有能力门，但当前设备 ID 由 `X-Falcon-Device` 请求头自报，客户端从配置直接填写，未与设备签名或认证通道绑定；完成可信设备身份校验前不得据此授予任务权限，也不能依赖共享 RPC token。

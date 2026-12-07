@@ -475,6 +475,58 @@ gtest_discover_tests(falcon_desktop_status_bar_tests
     DISCOVERY_TIMEOUT 30
 )
 
+# Feature-flag sidebar visibility regression tests (todo F-FLAG-001):
+# "a feature group turned off in Settings disappears from the sidebar".
+# Links the real SideBar and SettingsPage. Custom main (QApplication +
+# offscreen fallback, isolated XDG_CONFIG_HOME).
+add_executable(falcon_desktop_feature_flags_tests
+    feature_flags_test.cpp
+    ../src/navigation/sidebar.cpp
+    ../src/pages/settings_page.cpp
+    ../src/pages/settings_page_fields.cpp
+    ../src/pages/settings_page_sections.cpp
+    ../src/services/update_checker.cpp
+    ../src/services/archive_extract.cpp
+    ../src/services/extraction_service.cpp
+    ../src/utils/icon_utils.cpp
+    ../src/utils/theme_manager.cpp
+    ../src/utils/elevation.cpp
+    ../src/utils/status_style.cpp
+    ../src/widgets/speed_float_widget.cpp
+    ../src/services/search_engine_catalog.cpp
+    ../src/dialogs/search_engine_dialog.cpp
+    ../src/pages/settings_page_search_engines.cpp
+    ../resources.qrc
+)
+
+target_link_libraries(falcon_desktop_feature_flags_tests
+    PRIVATE
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Widgets
+        Qt6::Network
+        Qt6::Concurrent
+        Qt6::Svg
+        falcon_core
+        GTest::gtest
+        Threads::Threads
+)
+
+target_include_directories(falcon_desktop_feature_flags_tests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/..
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+        # update_checker.cpp 引用 <falcon/version.hpp>（主目标经传递依赖
+        # 获得，本测试目标不链接核心库故显式补头文件路径）
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/core/include
+)
+
+target_compile_features(falcon_desktop_feature_flags_tests PRIVATE cxx_std_17)
+
+gtest_discover_tests(falcon_desktop_feature_flags_tests
+    DISCOVERY_TIMEOUT 30
+)
+
 # 「发送到其他设备」目标设备选择回归测试（QApplication 级，todo UI-D2D-001）：
 # 钉住设计方向——在线可选、离线置灰带原因、空态禁用文案、全量替换后
 # 仍在线者保持选中。自定义 main（QApplication + offscreen 回落）。

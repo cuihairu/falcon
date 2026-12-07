@@ -24,6 +24,27 @@ void SettingsPage::set_clipboard_detection_delay(int delay_ms)
     clipboard_delay_spin_->setValue(delay_ms);
 }
 
+void SettingsPage::set_cross_device_feature_enabled(bool enabled)
+{
+    if (cross_device_feature_checkbox_) {
+        // Programmatic restore (ctor default / load_settings / reset) must
+        // stay silent: QCheckBox::setChecked emits toggled on value change,
+        // which would re-enter the MainWindow feature handler and rewrite
+        // the persisted value during startup. Same convention as SideBar's
+        // programmatic highlight (QSignalBlocker + explicit setChecked).
+        const QSignalBlocker block(*cross_device_feature_checkbox_);
+        cross_device_feature_checkbox_->setChecked(enabled);
+    }
+}
+
+void SettingsPage::set_account_feature_enabled(bool enabled)
+{
+    if (account_feature_checkbox_) {
+        const QSignalBlocker block(*account_feature_checkbox_);
+        account_feature_checkbox_->setChecked(enabled);
+    }
+}
+
 void SettingsPage::set_default_download_dir(const QString& path)
 {
     download_dir_edit_->setText(path);
@@ -202,6 +223,17 @@ void SettingsPage::set_check_updates_on_startup_enabled(bool enabled)
 bool SettingsPage::is_clipboard_monitoring_enabled() const
 {
     return clipboard_monitoring_checkbox_->isChecked();
+}
+
+bool SettingsPage::is_cross_device_feature_enabled() const
+{
+    return cross_device_feature_checkbox_ &&
+           cross_device_feature_checkbox_->isChecked();
+}
+
+bool SettingsPage::is_account_feature_enabled() const
+{
+    return account_feature_checkbox_ && account_feature_checkbox_->isChecked();
 }
 
 int SettingsPage::get_clipboard_detection_delay() const
