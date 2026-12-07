@@ -621,6 +621,7 @@ int main(int argc, char** argv)
     bool discovery_engines_mode = false;
     bool nas_nodes_mode = false;
     bool task_detail_mode = false;
+    bool add_task_mode = false;
     bool ctx_menus_mode = false;
     bool airdrop_mode = false;
     bool friends_mode = false;
@@ -660,6 +661,10 @@ int main(int argc, char** argv)
         task_detail_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_task_detail_shots");
+    } else if (argc > 1 && qstrcmp(argv[1], "--add-task") == 0) {
+        add_task_mode = true;
+        out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
+                           : QStringLiteral("ui_add_task_shots");
     } else if (argc > 1 && qstrcmp(argv[1], "--ctx-menus") == 0) {
         ctx_menus_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
@@ -1161,6 +1166,70 @@ int main(int argc, char** argv)
         pump(8);
         dialog.grab().save(out_dir + "/task_detail_dark_560.png");
         std::printf("saved %s\n", qPrintable(out_dir + "/task_detail_dark_560.png"));
+        return 0;
+    }
+
+    if (add_task_mode) {
+        // 添加下载任务弹层走查(ui-next add-task, UI-RD-002):hero 标题+
+        // 副行、URL 组(协议小字+输入)、保存组(文件名/路径+浏览)、高级组
+        // (连接数/做种份额比/做种时长 不限时/User Agent/Referer/Cookies),
+        // 底部 取消/开始下载。夹具=原型演示 URL 的解析态(剪贴板/IPC 直达
+        // 路径,URL 只读展示、文件名/路径/参数全默认值),亮暗各一张。
+        // 主题必须先于弹层构造套用:QSS 度量(sizeHint 的 QSS 盒)只在
+        // 部件按带样式的 style polish 后生效,构造期测量才真实——生产
+        // 程序启动即套主题,沙盒此处先行对齐(曾因无样式构造测得 586,
+        // 首拍后套样式内容胀到 670,Referer/Cookies 被裁)。
+        theme.set_theme(ThemeType::Light);
+        const UrlInfo info = UrlDetector::parse_url(QStringLiteral(
+            "https://cdn.example.com/media/ubuntu-24.04.3-desktop-amd64.iso"));
+        AddDownloadDialog dialog(info, nullptr);
+        dialog.show();
+        const auto pump = [&app](int rounds) {
+            for (int k = 0; k < rounds; ++k) {
+                app.processEvents();
+                app.sendPostedEvents(nullptr, QEvent::LayoutRequest);
+                app.sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            }
+        };
+        pump(8);
+        // 走查需全内容入镜(对齐原型整弹层形态):offscreen 虚拟屏只有
+        // 720 高,构造期按屏幕钳高(setMaximumHeight+resize)弹层进滚动
+        // 态、Referer/Cookies 行被裁。此处解除钳制后按 内容高+主边距+
+        // 间距+页脚 重新撑高(公式镜像 add_download_dialog.cpp 构造期;
+        // 高度取 sizeHint/minimumSizeHint 较大者,QSS 盒只在
+        // minimumSizeHint 里,与构造期同口径)。resize 后必须再泵:
+        // widgetResizable 的内容几何是异步 LayoutRequest,不泵就 grab
+        // 会拿到旧布局(首拍即中)。
+        dialog.setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+        auto* dialog_scroll = dialog.findChild<QScrollArea*>();
+        auto* dialog_start = dialog.findChild<QPushButton*>("primaryButton");
+        if (dialog_scroll && dialog_scroll->widget() && dialog_start) {
+            const int content_hint = qMax(
+                dialog_scroll->widget()->sizeHint().height(),
+                dialog_scroll->widget()->minimumSizeHint().height());
+            const int full_height = content_hint + 18 * 2 + 14
+                                    + dialog_start->sizeHint().height();
+            dialog.resize(560, full_height);
+            pump(8);
+        }
+        dialog.grab().save(out_dir + "/add_task_light.png");
+        std::printf("saved %s\n", qPrintable(out_dir + "/add_task_light.png"));
+        theme.set_theme(ThemeType::Dark);
+        pump(8);
+        // 暗色重套样式后度量可能随 repolish 再变:同口径再撑一次
+        if (dialog_scroll && dialog_scroll->widget() && dialog_start) {
+            const int content_hint = qMax(
+                dialog_scroll->widget()->sizeHint().height(),
+                dialog_scroll->widget()->minimumSizeHint().height());
+            const int full_height = content_hint + 18 * 2 + 14
+                                    + dialog_start->sizeHint().height();
+            if (dialog.height() < full_height) {
+                dialog.resize(560, full_height);
+                pump(8);
+            }
+        }
+        dialog.grab().save(out_dir + "/add_task_dark.png");
+        std::printf("saved %s\n", qPrintable(out_dir + "/add_task_dark.png"));
         return 0;
     }
 

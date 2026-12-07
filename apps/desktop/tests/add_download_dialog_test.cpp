@@ -39,7 +39,9 @@ TEST(AddDownloadDialogTest, FitsAvailableScreenAndKeepsFooterReachable)
     EXPECT_LE(dialog.height(), max_height);
 
     auto* start = dialog.findChild<QPushButton*>("primaryButton");
-    auto* cancel = dialog.findChild<QPushButton*>("toolButton");
+    // 取消钮原型 .btn 描边中性形态(无专用 QSS 规则,落默认 QPushButton);
+    // objectName 仅作测试锚点
+    auto* cancel = dialog.findChild<QPushButton*>("cancelButton");
     ASSERT_NE(start, nullptr);
     ASSERT_NE(cancel, nullptr);
     EXPECT_TRUE(start->isVisible());

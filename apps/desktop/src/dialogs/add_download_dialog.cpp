@@ -53,10 +53,10 @@ AddDownloadDialog::AddDownloadDialog(const UrlInfo& url_info, QWidget* parent)
     if (screen) {
         const int max_height = qMax(0, screen->availableGeometry().height() - 32);
         setMaximumHeight(max_height);
-        resize(600, qMin(preferred_height_ > 0 ? preferred_height_ : 450,
+        resize(560, qMin(preferred_height_ > 0 ? preferred_height_ : 450,
                          max_height));
     } else {
-        resize(600, 450);
+        resize(560, 450);
     }
 }
 
@@ -242,10 +242,21 @@ void AddDownloadDialog::setup_ui()
 
     // 完整高度 = 内容布局 + 主布局边距/间距 + 页脚按钮；屏幕装不下时
     // 只压缩滚动区，页脚仍保持固定高度可见
+    // QSS 只在部件 polish 后计入度量（实测 QGroupBox 未润色 hint 91、
+    // 润色后渲染盒 115）：先对整棵子树 ensurePolished 再测量，否则
+    // preferred_height_ 偏小，弹层一打开就进滚动态、尾部字段被裁。
+    // 高度取 sizeHint 与 minimumSizeHint 的较大者——QGroupBox 的
+    // sizeHint 不含 QSS 内边距，minimumSizeHint（布局逐级汇总）才含；
+    // QScrollArea 也按后者决定是否出滚动条，用它才是无裁切真实高度
+    for (QWidget* child : findChildren<QWidget*>()) {
+        child->ensurePolished();
+    }
     const QMargins margins = main_layout->contentsMargins();
-    preferred_height_ = content->sizeHint().height() + margins.top() +
-                        margins.bottom() + main_layout->spacing() +
-                        button_layout->sizeHint().height();
+    preferred_height_ =
+        qMax(content->sizeHint().height(),
+             content->minimumSizeHint().height()) +
+        margins.top() + margins.bottom() + main_layout->spacing() +
+        button_layout->sizeHint().height();
 }
 
 QWidget* AddDownloadDialog::create_page_hero()
@@ -278,7 +289,7 @@ QWidget* AddDownloadDialog::create_url_section_widget()
 
     // Protocol label
     protocol_label_ = new QLabel(
-        tr("协议: %1").arg(UrlDetector::get_protocol_name(url_info_.protocol)),
+        tr("协议：%1").arg(UrlDetector::get_protocol_name(url_info_.protocol)),
         this
     );
     layout->addWidget(protocol_label_);
@@ -300,7 +311,7 @@ QWidget* AddDownloadDialog::create_url_section_widget()
 void AddDownloadDialog::on_url_edited(const QString& text)
 {
     const UrlInfo parsed = UrlDetector::parse_url(text);
-    protocol_label_->setText(tr("协议: %1")
+    protocol_label_->setText(tr("协议：%1")
         .arg(UrlDetector::get_protocol_name(parsed.protocol)));
 
     // 文件名未被手改时随 URL 自动推断(末段路径;magnet 等无文件名
@@ -320,7 +331,7 @@ QWidget* AddDownloadDialog::create_file_section_widget()
     layout->setFormAlignment(Qt::AlignLeft | Qt::AlignTop);
 
     // File name
-    auto* file_label = new QLabel(tr("文件名:"), this);
+    auto* file_label = new QLabel(tr("文件名："), this);
     file_name_edit_ = new QLineEdit(url_info_.file_name, this);
     connect(file_name_edit_, &QLineEdit::textEdited, this, [this] {
         file_name_edited_ = true;
@@ -328,15 +339,15 @@ QWidget* AddDownloadDialog::create_file_section_widget()
     layout->addRow(file_label, file_name_edit_);
 
     // Save path
-    auto* path_label = new QLabel(tr("保存路径:"), this);
+    auto* path_label = new QLabel(tr("保存路径："), this);
 
     auto* path_layout = new QHBoxLayout();
     path_layout->setSpacing(8);
     save_path_edit_ = new QLineEdit(QDir::homePath() + "/Downloads", this);
     path_layout->addWidget(save_path_edit_, 1);
 
-    browse_button_ = new QPushButton(tr("浏览..."), this);
-    browse_button_->setObjectName("toolButton");
+    browse_button_ = new QPushButton(tr("浏览…"), this);
+    browse_button_->setObjectName("smButton");
     browse_button_->setCursor(Qt::PointingHandCursor);
     connect(browse_button_, &QPushButton::clicked, this, &AddDownloadDialog::browse_directory);
     path_layout->addWidget(browse_button_);
@@ -355,14 +366,14 @@ QWidget* AddDownloadDialog::create_options_section_widget()
     layout->setLabelAlignment(Qt::AlignRight);
 
     // Connections
-    auto* conn_label = new QLabel(tr("连接数:"), this);
+    auto* conn_label = new QLabel(tr("连接数："), this);
     connections_spin_ = new QSpinBox(this);
     connections_spin_->setRange(1, 16);
     connections_spin_->setValue(4);
     layout->addRow(conn_label, connections_spin_);
 
     // 做种策略（BitTorrent；aria2 seed-ratio / seed-time 同语义）
-    auto* seed_ratio_label = new QLabel(tr("做种份额比:"), this);
+    auto* seed_ratio_label = new QLabel(tr("做种份额比："), this);
     seed_ratio_spin_ = new QDoubleSpinBox(this);
     seed_ratio_spin_->setRange(0.0, 999.0);
     seed_ratio_spin_->setSingleStep(0.05);
@@ -372,7 +383,7 @@ QWidget* AddDownloadDialog::create_options_section_widget()
         tr("上传量达到下载量的该倍数后停止做种；0 = 不按份额停止"));
     layout->addRow(seed_ratio_label, seed_ratio_spin_);
 
-    auto* seed_time_label = new QLabel(tr("做种时长:"), this);
+    auto* seed_time_label = new QLabel(tr("做种时长："), this);
     seed_time_spin_ = new QSpinBox(this);
     seed_time_spin_->setRange(0, 525600);
     seed_time_spin_->setValue(0);
@@ -383,7 +394,7 @@ QWidget* AddDownloadDialog::create_options_section_widget()
     layout->addRow(seed_time_label, seed_time_spin_);
 
     // User agent
-    auto* ua_label = new QLabel(tr("User Agent:"), this);
+    auto* ua_label = new QLabel(tr("User Agent："), this);
     user_agent_combo_ = new QComboBox(this);
     user_agent_combo_->setEditable(true);
     user_agent_combo_->addItem("Falcon/1.0");
@@ -392,13 +403,13 @@ QWidget* AddDownloadDialog::create_options_section_widget()
     layout->addRow(ua_label, user_agent_combo_);
 
     // Referrer
-    auto* ref_label = new QLabel(tr("Referer:"), this);
+    auto* ref_label = new QLabel(tr("Referer："), this);
     referrer_edit_ = new QLineEdit(this);
     referrer_edit_->setPlaceholderText("https://example.com/");
     layout->addRow(ref_label, referrer_edit_);
 
     // Cookies
-    auto* cookie_label = new QLabel(tr("Cookies:"), this);
+    auto* cookie_label = new QLabel(tr("Cookies："), this);
     cookies_edit_ = new QPlainTextEdit(this);
     cookies_edit_->setPlaceholderText("name=value; ...");
     cookies_edit_->setMaximumBlockCount(50);
@@ -416,7 +427,9 @@ QLayout* AddDownloadDialog::create_button_layout()
     layout->addStretch();
 
     cancel_button_ = new QPushButton(tr("取消"), this);
-    cancel_button_->setObjectName("toolButton");
+    // 原型 .btn 是描边中性钮:不带 objectName 落默认 QPushButton 规则
+    // (surface 底 + divider 描边);toolButton 是无边框文本钮形态,不匹配
+    cancel_button_->setObjectName("cancelButton");
     cancel_button_->setCursor(Qt::PointingHandCursor);
     cancel_button_->setMinimumWidth(100);
     connect(cancel_button_, &QPushButton::clicked, this, &AddDownloadDialog::cancel_dialog);
