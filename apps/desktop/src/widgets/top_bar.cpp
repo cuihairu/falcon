@@ -72,12 +72,12 @@ void TopBar::setup_ui()
     auto* brand_layout = new QHBoxLayout();
     brand_layout->setSpacing(8);
 
-    // Match the rounded Falcon F mark used by the UI prototype.
+    // Use the Falcon bird mark in the application title bar.
     brand_mark_ = new QLabel(this);
     brand_mark_->setObjectName("brandMark");
     brand_mark_->setAlignment(Qt::AlignCenter);
     brand_mark_->setFixedSize(22, 22);
-    brand_mark_->setPixmap(QIcon(":/icons/falcon-mark.svg").pixmap(22, 22));
+    brand_mark_->setPixmap(QIcon(":/icons/falcon.svg").pixmap(22, 22));
     brand_layout->addWidget(brand_mark_);
 
     brand_title_ = new QLabel(tr("Falcon"), this);
