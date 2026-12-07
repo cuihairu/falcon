@@ -114,10 +114,17 @@ protected:
 
 TEST_F(DownloadPageTest, GridReflowsOnResizeWithoutReplacingCards)
 {
+    // 网格只在「下载中」视图可用（已完成视图固定表格，与原型一致），
+    // 故先切视图再切显示样式，并用活跃任务填卡。
+    page_->set_view_mode(DownloadViewMode::Downloading);
     page_->set_display_style(TaskDisplayStyle::Grid);
     page_->resize(1020, 600);
     page_->show();
-    page_->update_tasks(snapshots({1, 2, 3, 4}));
+    auto active = snapshots({1, 2, 3, 4});
+    for (auto& task : active) {
+        task.status = falcon::TaskStatus::Downloading;
+    }
+    page_->update_tasks(active);
     QApplication::processEvents();
 
     const auto cards = page_->findChildren<QWidget*>(QStringLiteral("taskCard"));
@@ -425,7 +432,11 @@ TEST_F(DownloadPageTest, CurrentRecordFollowsTableSelection)
 // 「当前任务」解析·卡片路径：卡片聚焦（FocusIn）后跟踪该卡片
 TEST_F(DownloadPageTest, CurrentRecordFollowsFocusedCard)
 {
-    page_->update_tasks(snapshots({13}));
+    // 卡片路径只在「下载中」视图存在；已完成视图固定表格。
+    page_->set_view_mode(DownloadViewMode::Downloading);
+    auto active = snapshots({13});
+    active.front().status = falcon::TaskStatus::Downloading;
+    page_->update_tasks(active);
     page_->set_display_style(TaskDisplayStyle::Grid);
 
     // 找到 taskId==13 的卡片，直接投递 FocusIn（真实路径 = 点击聚焦）

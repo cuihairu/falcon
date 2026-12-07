@@ -329,10 +329,12 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
     // family accent retunes flow through automatically.
     t.accent_soft = QColor(t.accent.red(), t.accent.green(), t.accent.blue(),
                            theme == ThemeType::Dark ? 36 : 20);
-    // 语义软底:success/warn/danger 同款低 alpha 徽标底(alpha 与
-    // accent_soft 对齐,原型 --*-soft 0.08 light / 0.14 dark),派生自
-    // 各语义色使家族/模式重调自动传导。
-    const int soft_alpha = theme == ThemeType::Dark ? 36 : 20;
+    // 语义软底:原型 .tag.ok/.warn/.err/.info 的底色是全局规则
+    // rgba(...,.12) 且不分亮暗(styles.css 无 @media 覆盖),与
+    // --accent-soft 的 0.08/0.14 是两套不同口径。故此处用固定
+    // 0.12(255*0.12≈31)两模式同值,派生自各语义色使家族/模式
+    // 重调自动传导。
+    const int soft_alpha = 31;
     t.success_soft = QColor(t.success.red(), t.success.green(), t.success.blue(), soft_alpha);
     t.warn_soft = QColor(t.warn.red(), t.warn.green(), t.warn.blue(), soft_alpha);
     t.danger_soft = QColor(t.danger.red(), t.danger.green(), t.danger.blue(), soft_alpha);

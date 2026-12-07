@@ -553,9 +553,9 @@ TEST_F(ThemeManagerTest, SemanticTokensVaryByMode)
     EXPECT_EQ(dark_warm.accent_soft.red(), dark_warm.accent.red());
     EXPECT_EQ(dark_warm.accent_soft.alpha(), 36);
 
-    // Status badge soft plates: each semantic color's rgb at the same
-    // mode-dependent alpha as accent_soft (status_badge 软底, hex-argb
-    // 直替进 QSS).
+    // Status badge soft plates: each semantic color's rgb at the prototype
+    // .tag.* alpha (0.12 ≈ 31/255, mode-independent — distinct from the
+    // --accent-soft plate at 0.08/0.14).
     const QColor* const light_softs[] = {&light_warm.success_soft,
                                          &light_warm.warn_soft,
                                          &light_warm.danger_soft};
@@ -570,11 +570,11 @@ TEST_F(ThemeManagerTest, SemanticTokensVaryByMode)
         EXPECT_EQ(light_softs[i]->red(), light_bases[i]->red());
         EXPECT_EQ(light_softs[i]->green(), light_bases[i]->green());
         EXPECT_EQ(light_softs[i]->blue(), light_bases[i]->blue());
-        EXPECT_EQ(light_softs[i]->alpha(), 20);
+        EXPECT_EQ(light_softs[i]->alpha(), 31);
         EXPECT_EQ(dark_softs[i]->red(), dark_bases[i]->red());
         EXPECT_EQ(dark_softs[i]->green(), dark_bases[i]->green());
         EXPECT_EQ(dark_softs[i]->blue(), dark_bases[i]->blue());
-        EXPECT_EQ(dark_softs[i]->alpha(), 36);
+        EXPECT_EQ(dark_softs[i]->alpha(), 31);
     }
 
     // Mode separation + success/warn mutual exclusion (both modes).
