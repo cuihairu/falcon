@@ -269,6 +269,16 @@ QLabel#avatarPlate[avatarLg="true"] {
     border-bottom: 1px solid {{divider}};
 }
 
+/* 成员 chip：原型 .chip（hover-bg 底 + divider 描边 + 胶囊圆角） */
+QLabel#memberChip {
+    background-color: {{hover_bg}};
+    border: 1px solid {{divider}};
+    border-radius: 20px;
+    color: {{text_secondary}};
+    font-size: {{font_caption}}px;
+    padding: 3px 9px;
+}
+
 /* 节点卡底部操作钮：原型 .btn.sm（卡面底 + 描边小钮）。
    dangerRole=true 的移除钮走 .btn.ghost.danger（透明底无边框 danger 字），
    hover 落 danger 软底（.btn.ghost 在级联中压过 .btn:hover，原型 hover

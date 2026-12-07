@@ -1055,6 +1055,118 @@ TEST_F(AccountPageTest, RelationsHeaderTwoLineAndEditButtonSmallForm)
 }
 
 // ============================================================
+// 分享组页：.group-card 卡片形态（图标盘 + 活跃徽标 + 成员 chips）
+// ============================================================
+
+class ShareGroupsPageTest : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        LocalStore& store = LocalStore::instance();
+        LocalProfile profile;
+        profile.id = QStringLiteral("8f2c9a1d");
+        profile.nickname = QStringLiteral("我");
+        profile.phone = QStringLiteral("138****0000");
+        profile.logged_in = false;
+        profile.updated_at = 1760000000;
+        store.save_profile(profile);
+        ShareGroup home;
+        home.id = QStringLiteral("sg-home");
+        home.name = QStringLiteral("家庭共享");
+        home.members = {QStringLiteral("我"), QStringLiteral("zhang"),
+                        QStringLiteral("wang"), QStringLiteral("chen")};
+        home.device_count = 6;
+        home.active = true;
+        home.created_at = 1760000000;
+        ASSERT_TRUE(store.add_share_group(home));
+        ShareGroup work;
+        work.id = QStringLiteral("sg-work");
+        work.name = QStringLiteral("项目组");
+        work.members = {QStringLiteral("我"), QStringLiteral("chen")};
+        work.device_count = 4;
+        work.active = true;
+        work.created_at = 1760000000;
+        ASSERT_TRUE(store.add_share_group(work));
+        page_ = std::make_unique<falcon::desktop::proto::ShareGroupsPage>();
+    }
+
+    void TearDown() override
+    {
+        LocalStore& store = LocalStore::instance();
+        LocalProfile profile;
+        store.save_profile(profile);
+        for (const ShareGroup& group : store.share_groups()) {
+            store.remove_share_group(group.id);
+        }
+    }
+
+    std::unique_ptr<falcon::desktop::proto::ShareGroupsPage> page_;
+};
+
+TEST_F(ShareGroupsPageTest, GroupCardsCarryIconPlateBadgeAndMemberChips)
+{
+    // 原型 .group-card：.g-ico 图标盘（#nodeIconBox）+「活跃」tag.ok 徽标 +
+    // 成员 chips（.chip → #memberChip）；两卡共 6 枚 chip
+    const auto plates = page_->findChildren<QLabel*>(QStringLiteral("nodeIconBox"));
+    ASSERT_EQ(plates.size(), 2);
+    bool has_active_badge = false;
+    for (auto* label : page_->findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("活跃")
+            && label->property("tagRole").toString() == QStringLiteral("ok")) {
+            has_active_badge = true;
+        }
+    }
+    EXPECT_TRUE(has_active_badge);
+    const auto chips = page_->findChildren<QLabel*>(QStringLiteral("memberChip"));
+    ASSERT_EQ(chips.size(), 6);
+}
+
+TEST_F(ShareGroupsPageTest, RemoveButtonIsSmallDangerFormPerCard)
+{
+    // 删除钮走 .btn.sm 形态（#smButton）+ dangerRole（同好友页删除例），
+    // 每卡一枚且携带组 id
+    int found = 0;
+    for (auto* button : page_->findChildren<QPushButton*>()) {
+        if (button->text() == QStringLiteral("删除组")) {
+            EXPECT_EQ(button->objectName(), QStringLiteral("smButton"));
+            EXPECT_EQ(button->property("dangerRole").toBool(), true);
+            EXPECT_FALSE(button->property("falcon_item_id").toString().isEmpty());
+            ++found;
+        }
+    }
+    EXPECT_EQ(found, 2);
+}
+
+TEST_F(ShareGroupsPageTest, SectionTitlePlainAndDeviceTitleCarriesGroupName)
+{
+    // 原型组节 h3 只有「我的分享组」（无计数后缀）；设备节标题带首个组名
+    bool has_plain_groups_title = false;
+    bool has_device_title = false;
+    for (auto* label : page_->findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("我的分享组")) {
+            has_plain_groups_title = true;
+        }
+        if (label->text() == QStringLiteral("组内设备（家庭共享）")) {
+            has_device_title = true;
+        }
+    }
+    EXPECT_TRUE(has_plain_groups_title);
+    EXPECT_TRUE(has_device_title);
+}
+
+TEST_F(ShareGroupsPageTest, NoMergedStatCardRowsRemain)
+{
+    // 旧形态（stat_card 合并行「%1 · %2 名成员 · %3 台设备」+ 创建于 …）
+    // 应整体消失：组名不再与成员数同串出现
+    for (auto* label : page_->findChildren<QLabel*>()) {
+        if (label->text().contains(QStringLiteral("家庭共享"))) {
+            EXPECT_EQ(label->text().indexOf(QStringLiteral("名成员")), -1);
+            EXPECT_EQ(label->text().indexOf(QStringLiteral("创建于")), -1);
+        }
+    }
+}
+
+// ============================================================
 // UI-SEND-002：一次性会话接收方——码连接、到期失效、不生成好友关系
 // ============================================================
 

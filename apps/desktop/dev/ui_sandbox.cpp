@@ -604,6 +604,7 @@ int main(int argc, char** argv)
     bool airdrop_mode = false;
     bool friends_mode = false;
     bool account_mode = false;
+    bool share_groups_mode = false;
     QString out_dir = QStringLiteral("ui_shots");
     if (argc > 1 && qstrcmp(argv[1], "--prototype") == 0) {
         prototype_mode = true;
@@ -651,6 +652,13 @@ int main(int argc, char** argv)
                            : QStringLiteral("ui_account_shots");
         // 资料/设备/好友/组/记录都存 LocalStore.json：配置根指到输出目录，
         // 夹具不落真实用户配置（须在首个 LocalStore::instance() 前设置）
+        qputenv("XDG_CONFIG_HOME", out_dir.toLocal8Bit() + "/config");
+    } else if (argc > 1 && qstrcmp(argv[1], "--share-groups") == 0) {
+        share_groups_mode = true;
+        out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
+                           : QStringLiteral("ui_share_groups_shots");
+        // 分享组存 LocalStore.json：配置根指到输出目录（同 account 模式，
+        // 须在首个 LocalStore::instance() 前设置）
         qputenv("XDG_CONFIG_HOME", out_dir.toLocal8Bit() + "/config");
     } else if (argc > 1 && qstrcmp(argv[1], "--nas-nodes") == 0) {
         nas_nodes_mode = true;
@@ -1283,6 +1291,80 @@ int main(int argc, char** argv)
         account->grab().save(out_dir + "/account_dark_1120.png");
         std::printf("saved %s\n", qPrintable(out_dir + "/account_dark_1120.png"));
         delete account;
+        return 0;
+    }
+
+    if (share_groups_mode) {
+        // 分享组页走查(UI-RD-002 share-groups 屏):.group-card(图标盘 +
+        // 活跃 tag.ok + 成员 chips + 删除钮)、两列网格、组内设备区,
+        // 亮暗各一张。夹具对齐原型演示数据量级(2 组 / 3 设备)。
+        LocalStore& store = LocalStore::instance();
+        for (const ShareGroup& group : store.share_groups()) {
+            store.remove_share_group(group.id);
+        }
+        for (const PairedDevice& device : store.paired_devices()) {
+            store.remove_paired_device(device.id);
+        }
+        LocalProfile profile;
+        profile.id = QStringLiteral("8f2c9a1d");
+        profile.nickname = QStringLiteral("我");
+        profile.phone = QStringLiteral("138****0000");
+        profile.logged_in = false;
+        profile.updated_at = 1760000000;
+        store.save_profile(profile);
+        for (int i = 0; i < 3; ++i) {
+            PairedDevice device;
+            device.id = QStringLiteral("dev-%1").arg(i);
+            device.name = QStringLiteral("我的设备 %1").arg(i + 1);
+            device.platform = QStringLiteral("linux");
+            device.code = QStringLiteral("60%1 42%1").arg(i);
+            device.paired_at = 1760000000;
+            device.online = i == 0;
+            store.add_paired_device(device);
+        }
+        const struct {
+            const char* name;
+            const char* members[4];
+            int member_count;
+            int devices;
+        } demo_groups[] = {
+            {"家庭共享", {"我", "zhang", "wang", "chen"}, 4, 6},
+            {"项目组", {"我", "chen"}, 2, 4},
+        };
+        for (int i = 0; i < 2; ++i) {
+            ShareGroup group;
+            group.id = QStringLiteral("sg-%1").arg(i);
+            group.name = QString::fromUtf8(demo_groups[i].name);
+            for (int m = 0; m < demo_groups[i].member_count; ++m) {
+                group.members << QString::fromUtf8(demo_groups[i].members[m]);
+            }
+            group.device_count = demo_groups[i].devices;
+            group.active = true;
+            group.created_at = 1760000000;
+            store.add_share_group(group);
+        }
+        auto* groups = new proto::ShareGroupsPage();
+        groups->resize(1120, 720);
+        groups->show();
+        const auto pump_groups = [&app](int rounds) {
+            for (int k = 0; k < rounds; ++k) {
+                app.processEvents();
+                app.sendPostedEvents(nullptr, QEvent::LayoutRequest);
+                app.sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            }
+        };
+        pump_groups(8);
+        theme.set_theme(ThemeType::Light);
+        groups->refresh();
+        pump_groups(8);
+        groups->grab().save(out_dir + "/share_groups_light_1120.png");
+        std::printf("saved %s\n", qPrintable(out_dir + "/share_groups_light_1120.png"));
+        theme.set_theme(ThemeType::Dark);
+        groups->refresh();
+        pump_groups(8);
+        groups->grab().save(out_dir + "/share_groups_dark_1120.png");
+        std::printf("saved %s\n", qPrintable(out_dir + "/share_groups_dark_1120.png"));
+        delete groups;
         return 0;
     }
 

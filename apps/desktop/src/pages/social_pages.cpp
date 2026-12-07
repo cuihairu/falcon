@@ -118,6 +118,89 @@ QString avatar_letter(const QString& name)
     return name.isEmpty() ? QStringLiteral("?") : name.left(1).toUpper();
 }
 
+/** 分享组卡：原型 .group-card（g-ico 图标盘 + g-head + 成员 chips + g-foot）。
+ *  原型每卡的「共享：…」范围文本无生产字段（差异 36），g-foot 只挂生产自有
+ *  本地 CRUD「删除组」（danger 小钮，同好友页删除例）。 */
+QWidget* group_card(const ShareGroup& group, QObject* receiver, const char* remove_slot,
+                    QWidget* parent)
+{
+    auto* card = section_card(QString(), parent, 14);
+    auto* layout = qobject_cast<QVBoxLayout*>(card->layout());
+    layout->setSpacing(0);
+
+    // g-head：36×36 accent-soft 图标盘（.g-ico，users 图标）+ 名字/副行
+    // + 「活跃」tag.ok 徽标
+    auto* head = new QWidget(card);
+    auto* head_layout = new QHBoxLayout(head);
+    head_layout->setContentsMargins(0, 0, 0, 0);
+    head_layout->setSpacing(10);
+    auto* icon_box = new QLabel(head);
+    icon_box->setObjectName("nodeIconBox");
+    icon_box->setAttribute(Qt::WA_StyledBackground, true);
+    icon_box->setFixedSize(36, 36);
+    icon_box->setAlignment(Qt::AlignCenter);
+    auto* icon_glyph = new QLabel(icon_box);
+    icon_glyph->setPixmap(icons::themed(icons::Id::Users, icons::ColorRole::Accent)
+                              .pixmap(QSize(18, 18)));
+    icon_glyph->setFixedSize(18, 18);
+    icon_glyph->setAlignment(Qt::AlignCenter);
+    {
+        auto* icon_layout = new QHBoxLayout(icon_box);
+        icon_layout->setContentsMargins(0, 0, 0, 0);
+        icon_layout->addWidget(icon_glyph);
+    }
+    head_layout->addWidget(icon_box);
+    auto* text = new QVBoxLayout();
+    text->setSpacing(2);
+    auto* name_label = new QLabel(group.name, head);
+    name_label->setObjectName("sectionLabel");
+    QFont bold = name_label->font();
+    bold.setBold(true);
+    name_label->setFont(bold);
+    text->addWidget(name_label);
+    auto* sub_label = new QLabel(
+        QObject::tr("%1 名成员 · %2 台设备").arg(group.members.size()).arg(group.device_count),
+        head);
+    sub_label->setObjectName("summaryCaption");
+    text->addWidget(sub_label);
+    head_layout->addLayout(text, 1);
+    auto* active = new QLabel(QObject::tr("活跃"), head);
+    active->setObjectName("nodeTag");
+    active->setProperty("tagRole", QStringLiteral("ok"));
+    head_layout->addWidget(active, 0, Qt::AlignTop);
+    layout->addWidget(head);
+
+    // g-members：成员 chips（.chip 胶囊：hover-bg 底 + divider 描边）
+    if (!group.members.isEmpty()) {
+        auto* members_row = new QWidget(card);
+        auto* members_layout = new QHBoxLayout(members_row);
+        members_layout->setContentsMargins(0, 12, 0, 12);
+        members_layout->setSpacing(6);
+        for (const QString& member : group.members) {
+            auto* chip = new QLabel(member, members_row);
+            chip->setObjectName("memberChip");
+            members_layout->addWidget(chip);
+        }
+        members_layout->addStretch(1);
+        layout->addWidget(members_row);
+    }
+
+    // g-foot：右端「删除组」.btn.ghost.danger 形态（.btn.sm 描边小钮同位）
+    auto* foot = new QWidget(card);
+    auto* foot_layout = new QHBoxLayout(foot);
+    foot_layout->setContentsMargins(0, 0, 0, 0);
+    foot_layout->setSpacing(8);
+    foot_layout->addStretch(1);
+    auto* remove = new QPushButton(QObject::tr("删除组"), foot);
+    remove->setObjectName("smButton");
+    remove->setProperty("dangerRole", true);
+    remove->setProperty(kIdProperty, group.id);
+    QObject::connect(remove, SIGNAL(clicked()), receiver, remove_slot);
+    foot_layout->addWidget(remove);
+    layout->addWidget(foot);
+    return card;
+}
+
 } // namespace
 
 // ============================================================
@@ -454,26 +537,27 @@ void ShareGroupsPage::build_content()
            "成员移除即轮换密钥。组信息保存在本机。"), this));
 
     const QVector<ShareGroup> groups = store.share_groups();
-    auto* groups_card = section_card(tr("我的分享组 · %1").arg(groups.size()), this);
+    auto* groups_card = section_card(tr("我的分享组"), this);
     auto* groups_layout = qobject_cast<QVBoxLayout*>(groups_card->layout());
     if (groups.isEmpty()) {
         auto* empty = new QLabel(tr("暂无分享组，点击右上角「新建分享组」。"), groups_card);
         empty->setObjectName("summaryCaption");
         groups_layout->addWidget(empty);
     }
-    for (const ShareGroup& group : groups) {
-        groups_layout->addWidget(stat_card(
-            tr("%1 · %2 名成员 · %3 台设备").arg(group.name).arg(group.members.size()).arg(group.device_count),
-            tr("创建于 %1").arg(format_timestamp(group.created_at)), groups_card));
-        auto* remove = new QPushButton(tr("删除组"), groups_card);
-        remove->setObjectName("toolButton");
-        remove->setProperty(kIdProperty, group.id);
-        connect(remove, &QPushButton::clicked, this, &ShareGroupsPage::on_remove_group);
-        groups_layout->addWidget(remove, 0, Qt::AlignRight);
+    // 原型 .group-grid：两列卡片网格
+    auto* grid = new QGridLayout();
+    grid->setSpacing(12);
+    for (int i = 0; i < groups.size(); ++i) {
+        grid->addWidget(group_card(groups.at(i), this, SLOT(on_remove_group()), groups_card),
+                        i / 2, i % 2);
     }
+    groups_layout->addLayout(grid);
     content->addWidget(groups_card);
 
-    auto* devices = section_card(tr("组内设备"), this);
+    // 原型设备区挂在首个分享组下：标题带组名（差异 37：跨源成员设备无生产字段）
+    const QString devices_title =
+        groups.isEmpty() ? tr("组内设备") : tr("组内设备（%1）").arg(groups.first().name);
+    auto* devices = section_card(devices_title, this);
     auto* devices_layout = qobject_cast<QVBoxLayout*>(devices->layout());
     QVector<QWidget*> cards;
     for (const PairedDevice& device : store.paired_devices()) {
