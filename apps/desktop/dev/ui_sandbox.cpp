@@ -32,6 +32,8 @@
  *     configuration form at the prototype viewport.
  *   falcon-ui-sandbox --cloud-saved-preview [output_dir] Capture saved cloud
  *     connection cards at the prototype viewport using isolated settings.
+ *   falcon-ui-sandbox --discovery-engines [output_dir] Capture the expanded
+ *     engine section (resource discovery) in both themes at 1120 wide.
  *
  * @author Falcon Team
  * @date 2026-09-17
@@ -591,6 +593,7 @@ int main(int argc, char** argv)
     bool preview_mode = false;
     bool cloud_config_mode = false;
     bool cloud_saved_preview_mode = false;
+    bool discovery_engines_mode = false;
     QString out_dir = QStringLiteral("ui_shots");
     if (argc > 1 && qstrcmp(argv[1], "--prototype") == 0) {
         prototype_mode = true;
@@ -616,6 +619,10 @@ int main(int argc, char** argv)
         cloud_saved_preview_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_cloud_saved_shots");
+    } else if (argc > 1 && qstrcmp(argv[1], "--discovery-engines") == 0) {
+        discovery_engines_mode = true;
+        out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
+                           : QStringLiteral("ui_discovery_engines_shots");
     } else if (argc > 1) {
         out_dir = QString::fromLocal8Bit(argv[1]);
     }
@@ -942,6 +949,43 @@ int main(int argc, char** argv)
         snap(QStringLiteral("cloud_saved_light_1120"));
         shell.root->resize(960, 640);
         snap(QStringLiteral("cloud_saved_light_960"));
+        delete shell.root;
+        return 0;
+    }
+
+    if (discovery_engines_mode) {
+        // 引擎折叠区展开态走查(UI-RD-002 差异 13):点摘要行展开,亮暗各一张。
+        // 主题切换后「折叠再展开」一次,让箭头 pixmap 按当前主题色重绘
+        // (icons::themed 取调用时刻的主题 token)。
+        shell.root->resize(1120, 720);
+        go(QStringLiteral("资源发现"));
+        auto* engines_summary =
+            shell.root->findChild<QPushButton*>(QStringLiteral("engineSummary"));
+        if (engines_summary == nullptr) {
+            std::fprintf(stderr, "engine summary row was not found\n");
+            delete shell.root;
+            return 1;
+        }
+        const ThemeType themes[] = {ThemeType::Light, ThemeType::Dark};
+        const char* tags[] = {"light", "dark"};
+        for (int i = 0; i < 2; ++i) {
+            theme.set_theme(themes[i]);
+            // 第一轮从折叠态单击展开；第二轮先收起再展开，使箭头按暗色重绘
+            const int clicks = i == 0 ? 1 : 2;
+            for (int c = 0; c < clicks; ++c) {
+                engines_summary->click();
+                app.processEvents();
+            }
+            // 展开在 toggled 处理器里同步 activate+重排，抓帧前仍要把布局
+            // 事件跑完，否则截图停在过渡帧
+            for (int k = 0; k < 8; ++k) {
+                app.processEvents();
+                app.sendPostedEvents(nullptr, QEvent::LayoutRequest);
+                app.sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            }
+            snap(QStringLiteral("discovery_engines_") + QString::fromLatin1(tags[i])
+                 + QStringLiteral("_1120"));
+        }
         delete shell.root;
         return 0;
     }

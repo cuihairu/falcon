@@ -1,20 +1,24 @@
 /**
  * @file discovery_page_test.cpp
- * @brief 资源发现页搜索区控件形态回归（UI-RD-002 差异 9/10/11）
+ * @brief 资源发现页搜索区与引擎折叠区控件形态回归（UI-RD-002 差异 9/10/11/13）
  *
- * 钉住原型 ui-next discovery 屏的搜索区契约：
- *  - 搜索行与大小过滤行同包在一张 #searchFilterCard 静态卡里；
+ * 钉住原型 ui-next 发现屏的搜索区契约：
+ *  - 搜索行与大小过滤行同包在一张卡里；
  *  - 排序与大小单位是 .segmented 分段控件（#viewSegmented /
  *    #viewSegmentButton），不是可见的 QComboBox 下拉；
  *  - 数据仍由隐藏的 QComboBox 承载：排序保留 4 项（相关度/大小/时间/做种，
- *    做种是生产多出的维度，不为对齐原型而丢），单位 2 项（MB/GB）；
- *  - 点分段与程序化改模型双向同步。
+ *    做种是生产多出的排序维度，不为对齐原型而丢），单位 2 项（MB/GB）；
+ *  - 点分段与程序化改模型双向同步；
+ *  - 已启用资源站默认折叠（摘要行 + 展开区真隐藏），展开后每个启用引擎一张卡。
  */
 
 #include <gtest/gtest.h>
 
 #include <QApplication>
 #include <QComboBox>
+#include <QDir>
+#include <QFile>
+#include <QLabel>
 #include <QPushButton>
 #include <QTemporaryDir>
 #include <QWidget>
@@ -39,6 +43,34 @@ QComboBox* find_model(QWidget& page, int item_count)
 QList<QPushButton*> segment_buttons(QWidget* container)
 {
     return container->findChildren<QPushButton*>(QStringLiteral("viewSegmentButton"));
+}
+
+/// 在临时 XDG_CONFIG_HOME 下写一份 engines.json：2 启用 + 1 停用。
+void write_engines_json(const QTemporaryDir& config_home)
+{
+    const QString dir = config_home.path() + QStringLiteral("/falcon");
+    QDir().mkpath(dir);
+    QFile file(dir + QStringLiteral("/engines.json"));
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        qFatal("cannot write engines.json fixture");
+    }
+    file.write(R"json({
+      "search_engines": [
+        {"name": "Alpha", "base_url": "https://alpha.example",
+         "search_path": "/s", "response_format": "json", "enabled": true,
+         "delay_ms": 1200, "weight": 1.0,
+         "params": {}, "selectors": {}, "headers": {}},
+        {"name": "BetaSite", "base_url": "https://beta.example",
+         "search_path": "/s", "response_format": "json", "enabled": true,
+         "delay_ms": 2500, "weight": 0.8,
+         "params": {}, "selectors": {}, "headers": {}},
+        {"name": "Gamma", "base_url": "https://gamma.example",
+         "search_path": "/s", "response_format": "html", "enabled": false,
+         "delay_ms": 2000, "weight": 1.0,
+         "params": {}, "selectors": {}, "headers": {}}
+      ]
+    })json");
+    file.close();
 }
 
 } // namespace
@@ -146,15 +178,121 @@ TEST_F(DiscoveryPageTest, SegmentAndModelStayInSync)
     EXPECT_FALSE(buttons.at(2)->isChecked());
 }
 
+// 差异 13：摘要行是按钮（不是勾选框），默认折叠时展开区真隐藏——
+// 旧实现 checkable QGroupBox 的 unchecked 只禁用子控件不隐藏内容。
+TEST_F(DiscoveryPageTest, EnginesSectionCollapsedByDefault)
+{
+    auto* summary = page_->findChild<QPushButton*>(QStringLiteral("engineSummary"));
+    ASSERT_NE(summary, nullptr) << "摘要行应为 QPushButton";
+    EXPECT_TRUE(summary->isCheckable()) << "摘要行应可点切换折叠";
+
+    auto* section = page_->findChild<QWidget*>(QStringLiteral("engineSection"));
+    ASSERT_NE(section, nullptr);
+    auto* detail = section->findChild<QWidget*>(QStringLiteral("engineDetail"));
+    ASSERT_NE(detail, nullptr);
+    EXPECT_FALSE(detail->isVisible()) << "展开区在默认折叠下应隐藏";
+}
+
+// 差异 13：点摘要行展开后展开区可见，且每个启用引擎渲染一张卡。
+TEST_F(DiscoveryPageTest, EnginesExpandShowsOneCardPerEnabledEngine)
+{
+    auto* summary = page_->findChild<QPushButton*>(QStringLiteral("engineSummary"));
+    ASSERT_NE(summary, nullptr);
+    summary->click();
+    QApplication::processEvents();
+
+    auto* section = page_->findChild<QWidget*>(QStringLiteral("engineSection"));
+    auto* detail = section->findChild<QWidget*>(QStringLiteral("engineDetail"));
+    ASSERT_NE(detail, nullptr);
+    EXPECT_TRUE(detail->isVisible()) << "展开后展开区应可见";
+
+    const auto cards = section->findChildren<QWidget*>(QStringLiteral("engineCard"));
+    ASSERT_EQ(cards.size(), 2) << "只渲染启用引擎（2 个），停用的 Gamma 不出现在卡上";
+
+    // 摘要行副标题显示启用数
+    auto* subtitle = section->findChild<QLabel*>(QStringLiteral("engineSummarySubtitle"));
+    ASSERT_NE(subtitle, nullptr);
+    EXPECT_EQ(subtitle->text(), QStringLiteral("2 个站点 · 搜索时并发请求"));
+
+    // 卡片内容：名称与域名落位
+    const QString joined = [&]() {
+        QString all;
+        for (QWidget* card : cards) {
+            if (const auto* name = card->findChild<QLabel*>(QStringLiteral("engineCardName"))) {
+                all += name->text();
+            }
+            if (const auto* url = card->findChild<QLabel*>(QStringLiteral("engineCardUrl"))) {
+                all += url->text();
+            }
+            if (const auto* tag = card->findChild<QLabel*>(QStringLiteral("engineCardTag"))) {
+                all += tag->text();
+            }
+            if (const auto* delay = card->findChild<QLabel*>(QStringLiteral("engineCardDelay"))) {
+                all += delay->text();
+            }
+        }
+        return all;
+    }();
+    EXPECT_TRUE(joined.contains(QStringLiteral("Alpha")));
+    EXPECT_TRUE(joined.contains(QStringLiteral("https://alpha.example")));
+    EXPECT_TRUE(joined.contains(QStringLiteral("BetaSite")));
+    EXPECT_TRUE(joined.contains(QStringLiteral("https://beta.example")));
+    EXPECT_FALSE(joined.contains(QStringLiteral("Gamma"))) << "停用的引擎不应出现在卡上";
+    EXPECT_TRUE(joined.contains(QStringLiteral("已启用")));
+    EXPECT_TRUE(joined.contains(QStringLiteral("延迟 1200ms")));
+    EXPECT_TRUE(joined.contains(QStringLiteral("延迟 2500ms")));
+}
+
+// 差异 13：展开后引擎卡不得被下方结果表挤扁——卡片内容三行（名称/元信息/
+// 底部操作），高度至少有可读阈值。结果表是 Expanding，此前会把展开区压到
+// 最小高度，卡片互相重叠。
+TEST_F(DiscoveryPageTest, ExpandedEngineCardsAreNotSqueezed)
+{
+    page_->resize(1120, 720);
+    QApplication::processEvents();
+
+    auto* summary = page_->findChild<QPushButton*>(QStringLiteral("engineSummary"));
+    ASSERT_NE(summary, nullptr);
+    summary->click();
+    QApplication::processEvents();
+    QApplication::processEvents();
+
+    auto* section = page_->findChild<QWidget*>(QStringLiteral("engineSection"));
+    ASSERT_NE(section, nullptr);
+    const auto cards = section->findChildren<QWidget*>(QStringLiteral("engineCard"));
+    ASSERT_EQ(cards.size(), 2);
+    for (QWidget* card : cards) {
+        EXPECT_GE(card->height(), 90) << "引擎卡被挤扁(卡片内容重叠)";
+        EXPECT_LE(card->height(), 160);
+    }
+}
+
+// 差异 13：再点一次摘要行收起——展开区隐藏，回到默认折叠态。
+TEST_F(DiscoveryPageTest, EnginesSectionRecollapses)
+{
+    auto* summary = page_->findChild<QPushButton*>(QStringLiteral("engineSummary"));
+    ASSERT_NE(summary, nullptr);
+    summary->click();
+    QApplication::processEvents();
+    summary->click();
+    QApplication::processEvents();
+
+    auto* section = page_->findChild<QWidget*>(QStringLiteral("engineSection"));
+    auto* detail = section->findChild<QWidget*>(QStringLiteral("engineDetail"));
+    ASSERT_NE(detail, nullptr);
+    EXPECT_FALSE(detail->isVisible()) << "再次点击应收起展开区";
+}
+
 } // namespace falcon::desktop
 
 int main(int argc, char** argv)
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");
-    // 隔离 engines.json 落盘,避免污染真实 ~/.config。
+    // 隔离 engines.json 落盘,避免污染真实 ~/.config
     QTemporaryDir config_home;
     if (config_home.isValid()) {
         qputenv("XDG_CONFIG_HOME", config_home.path().toUtf8());
+        write_engines_json(config_home);
     }
     QApplication app(argc, argv);
     QApplication::setOrganizationName(QStringLiteral("falcon"));

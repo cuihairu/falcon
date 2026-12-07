@@ -60,6 +60,8 @@ enum class Id {
     Users,
     QrCode,
     History,
+    ChevronRight,
+    ChevronDown,
 };
 
 /** 语义着色角色:取值来自当前主题 ThemeTokens */

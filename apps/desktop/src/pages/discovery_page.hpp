@@ -12,11 +12,13 @@
 #include <QPushButton>
 #include <QTableWidget>
 #include <QComboBox>
-#include <QGroupBox>
+#include <QFrame>
 #include <QLabel>
 #include <QTabWidget>
+#include <QGridLayout>
 #include <QSharedPointer>
 
+#include "../services/search_engine_catalog.hpp"
 #include "../services/search_service.hpp"
 
 namespace falcon::desktop {
@@ -38,6 +40,10 @@ public:
 
     /// Run a keyword search through this page's configured engines and result flow.
     void search_keyword(const QString& keyword);
+
+protected:
+    // 引擎卡网格按页宽自适应（原型 auto-fill），宽度变化时重排
+    void resizeEvent(QResizeEvent* event) override;
 
 signals:
     void configured_download_requested(const QString& url);
@@ -83,8 +89,12 @@ private:
     // 原型 .segmented 分段控件：外观走 QSS（#viewSegmented / #viewSegmentButton，
     // 与设置页同款），底层仍由隐藏的 QComboBox 承载数据，下游 currentData() 不变。
     QWidget* make_segmented(QComboBox* model, const QStringList& labels);
-    QGroupBox* create_engines_box();   // 已启用资源站（可折叠）
-    void refresh_engines_box();        // 从 engines.json 刷新站点清单
+    // 已启用资源站折叠区（原型 .engine-section）：摘要行切换展开，展开区真隐藏
+    QWidget* create_engines_section();
+    void refresh_engines_section();            // 从 engines.json 刷新站点清单
+    void set_engines_expanded(bool expanded);  // 折叠/展开（箭头随之换向）
+    void reflow_engines_grid();                // 卡宽自适应（原型 minmax(170px,1fr)）
+    QWidget* create_engine_card(const CatalogEngine& engine);
     void create_results_table();
     QWidget* create_status_bar();
 
@@ -99,8 +109,21 @@ private:
     // 控件
     QWidget* search_bar_;
     QWidget* filter_bar_;
-    QGroupBox* engines_box_ = nullptr;   // 已启用资源站折叠区
-    QLabel* engines_detail_ = nullptr;
+
+    // 已启用资源站折叠区（原型 .engine-section）。原型是「摘要行 + 展开区」
+    // 两段式，不是 QGroupBox：checkable 组的 unchecked 只禁用子控件、不隐藏
+    // 内容，照搬会把「默认折叠」做成「默认展开」。
+    QWidget* engines_section_ = nullptr;
+    QPushButton* engines_summary_ = nullptr;  // 摘要行（可点切换折叠）
+    QLabel* engines_subtitle_ = nullptr;      // 摘要行副标题（站点数）
+    QFrame* engines_ico_ = nullptr;           // 摘要行地球图标盘
+    QLabel* engines_arrow_ = nullptr;         // 摘要行 chevron（随展开换向）
+    QWidget* engines_detail_ = nullptr;       // 展开区（默认隐藏）
+    QLabel* engines_empty_ = nullptr;         // 无启用引擎时的提示（原型无空态）
+    QWidget* engines_grid_ = nullptr;         // 引擎卡容器（原型 .engine-grid）
+    QGridLayout* engines_grid_layout_ = nullptr;
+    int engines_grid_columns_ = 0;
+    bool engines_expanded_ = false;
 
     // 搜索栏
     QLineEdit* search_input_;

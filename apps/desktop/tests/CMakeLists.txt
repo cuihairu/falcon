@@ -381,6 +381,8 @@ add_executable(falcon_desktop_discovery_tests
     ../src/services/search_service.cpp
     ../src/services/search_engine_catalog.cpp
     ../src/utils/icon_utils.cpp
+    ../src/utils/elevation.cpp
+    ../resources.qrc
 )
 
 target_link_libraries(falcon_desktop_discovery_tests

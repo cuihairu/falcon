@@ -780,6 +780,119 @@ QPushButton#navTab:focus {
     border-radius: {{radius_card}}px;
 }
 
+/* 已启用资源站折叠区(原型 .engine-section):摘要行是整行可点的按钮,展开区
+   默认隐藏——不能用 checkable QGroupBox 顶替,它 unchecked 只禁用子控件、
+   不隐藏内容,会把「默认折叠」做成「默认展开」。 */
+#engineSection {
+    background-color: {{surface}};
+    border: 1px solid {{card}};
+    border-radius: {{radius_card}}px;
+}
+
+/* 摘要行(原型 .engine-summary):透明底、整行可点、悬停提亮 */
+#engineSummary {
+    background-color: transparent;
+    border: none;
+    padding: 12px 14px;
+    text-align: left;
+}
+
+#engineSummary:hover {
+    background-color: {{hover_bg}};
+    border-radius: 10px;
+}
+
+/* 地球图标盘(原型 .es-ico 34×34 r9 accent-soft)与行内小件:均透明继承 */
+#engineSummaryIco {
+    background-color: {{accent_soft}};
+    border: none;
+    border-radius: 9px;
+}
+
+#engineSummaryGlyph,
+#engineSummaryArrow {
+    background: transparent;
+}
+
+#engineSummaryTitle {
+    background: transparent;
+    color: {{text}};
+    font-size: {{font_base}}px;
+    font-weight: 600;
+}
+
+#engineSummarySubtitle,
+#engineDetailSubtitle,
+#engineCardWeight,
+#engineCardDelay {
+    background: transparent;
+    color: {{text_secondary}};
+    font-size: {{font_secondary}}px;
+}
+
+/* 展开区(原型 .engine-detail):与摘要行之间一条分隔线 */
+#engineDetail {
+    background: transparent;
+    border-top: 1px solid {{card}};
+}
+
+#engineDetailTitle {
+    background: transparent;
+    color: {{text}};
+    font-size: {{font_heading}}px;
+    font-weight: 700;
+}
+
+#engineEmptyState {
+    background: transparent;
+    color: {{text_secondary}};
+    font-size: {{font_secondary}}px;
+}
+
+/* 引擎卡(原型 .engine-card)。原型 hover 还带 translateY(-1px) 抬升,Qt 无
+   等价 transform,只保留 accent 描边提亮。 */
+#engineCard {
+    background-color: {{surface}};
+    border: 1px solid {{card}};
+    border-radius: 10px;
+}
+
+#engineCard:hover {
+    border-color: {{accent}};
+}
+
+#engineCardBadge {
+    background-color: {{accent_soft}};
+    border-radius: {{radius_small}}px;
+    color: {{accent}};
+    font-size: {{font_base}}px;
+    font-weight: 800;
+    padding: 2px 0;
+}
+
+#engineCardName {
+    background: transparent;
+    color: {{text}};
+    font-size: {{font_base}}px;
+    font-weight: 600;
+}
+
+#engineCardUrl {
+    background: transparent;
+    color: {{text_secondary}};
+    font-size: {{font_secondary}}px;
+}
+
+/* 已启用 tag:与语义徽标同款 success 软底(alpha 31 = .tag.ok 的 .12) */
+#engineCardTag {
+    background-color: {{success_soft}};
+    border-radius: 9px;
+    color: {{success}};
+    font-size: {{font_caption}}px;
+    font-weight: 600;
+    padding: 2px 7px;
+}
+
 #summaryValue {
     background: transparent;
     color: {{text}};
