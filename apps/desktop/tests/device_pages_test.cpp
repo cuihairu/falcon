@@ -465,6 +465,55 @@ TEST_F(AirdropSendTest, SelectionSurvivesRefresh)
 // UI-SEND-005：链接传送——完整原链接发选中设备；收到的链接可新建下载
 // ============================================================
 
+// 发送双卡走原型 .airdrop-card 完整形态：40×40 accent-soft 图标盘内嵌
+// 主题位图 + 尾端 chevron 箭头（字符 glyph ▦/⌗ 已退役）
+TEST_F(AirdropSendTest, SendCardsUseThemedIconPlatesAndArrow)
+{
+    QList<const QLabel*> boxes;
+    for (const QLabel* box : page_->findChildren<QLabel*>(
+             QStringLiteral("aIconBox"))) {
+        boxes << box;
+    }
+    ASSERT_EQ(boxes.size(), 2);
+    for (const QLabel* box : boxes) {
+        // 位图挂内层 glyph 标签（与 nodeIconBox 同构），外盒只有 QSS 底
+        const QList<QLabel*> glyphs = box->findChildren<QLabel*>();
+        ASSERT_EQ(glyphs.size(), 1);
+        EXPECT_FALSE(glyphs.first()->pixmap().isNull());
+        EXPECT_EQ(glyphs.first()->pixmap().size(), QSize(20, 20));
+    }
+    // 尾端箭头：每卡一枚 16px 位图
+    const QList<QLabel*> arrows =
+        page_->findChildren<QLabel*>(QStringLiteral("aArrow"));
+    ASSERT_EQ(arrows.size(), 2);
+    for (const QLabel* arrow : arrows) {
+        EXPECT_FALSE(arrow->pixmap().isNull());
+        EXPECT_EQ(arrow->pixmap().size(), QSize(16, 16));
+    }
+}
+
+// 好友信息卡文案对齐原型（tag.warn 后续阶段 · foot 好友之间可直接传送）
+TEST_F(AirdropSendTest, FriendsInfoCardMatchesPrototypeText)
+{
+    bool saw_subtitle = false;
+    bool saw_phase = false;
+    bool saw_foot = false;
+    for (const QLabel* label : page_->findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("可信联系人 · 人")) {
+            saw_subtitle = true;
+        }
+        if (label->text() == QStringLiteral("后续阶段")) {
+            saw_phase = true;
+        }
+        if (label->text() == QStringLiteral("好友之间可直接传送")) {
+            saw_foot = true;
+        }
+    }
+    EXPECT_TRUE(saw_subtitle);
+    EXPECT_TRUE(saw_phase);
+    EXPECT_TRUE(saw_foot);
+}
+
 TEST_F(AirdropSendTest, LinkSendGoesToSelectedDeviceWithCompleteUrl)
 {
     // 未选中设备：链接请求拒绝（与文件请求同门）

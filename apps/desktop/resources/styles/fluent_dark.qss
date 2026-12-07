@@ -204,6 +204,11 @@ QLabel#nodeTag[tagRole="warn"] {
 }
 
 /* 图标板：原型 .n-ico（34×34，accent-soft 底，accent 图标） */
+QLabel#aIconBox {
+    background-color: {{accent_soft}};
+    border-radius: 10px;
+}
+
 QLabel#nodeIconBox {
     background-color: {{accent_soft}};
     border-radius: 9px;

@@ -600,6 +600,7 @@ int main(int argc, char** argv)
     bool discovery_engines_mode = false;
     bool nas_nodes_mode = false;
     bool task_detail_mode = false;
+    bool airdrop_mode = false;
     QString out_dir = QStringLiteral("ui_shots");
     if (argc > 1 && qstrcmp(argv[1], "--prototype") == 0) {
         prototype_mode = true;
@@ -633,6 +634,10 @@ int main(int argc, char** argv)
         task_detail_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_task_detail_shots");
+    } else if (argc > 1 && qstrcmp(argv[1], "--airdrop") == 0) {
+        airdrop_mode = true;
+        out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
+                           : QStringLiteral("ui_airdrop_shots");
     } else if (argc > 1 && qstrcmp(argv[1], "--nas-nodes") == 0) {
         nas_nodes_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
@@ -1096,6 +1101,36 @@ int main(int argc, char** argv)
         pump(8);
         dialog.grab().save(out_dir + "/task_detail_dark_560.png");
         std::printf("saved %s\n", qPrintable(out_dir + "/task_detail_dark_560.png"));
+        return 0;
+    }
+
+    if (airdrop_mode) {
+        // 隔空传送页走查(UI-RD-002 airdrop 屏):发送双卡 .a-ico 图标盘 +
+        // 尾端 chevron、好友信息卡文案、接收方/传送/最近传送三节,亮暗各一张。
+        // airdrop 页无边夹具依赖(设备/记录为空态),theme 切换后 refresh()
+        // 重建位图图标(action_card/node_card 均为调用时刻主题位图)。
+        auto* airdrop = new proto::AirdropPage();
+        airdrop->resize(1120, 720);
+        airdrop->show();
+        const auto pump = [&app](int rounds) {
+            for (int k = 0; k < rounds; ++k) {
+                app.processEvents();
+                app.sendPostedEvents(nullptr, QEvent::LayoutRequest);
+                app.sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            }
+        };
+        pump(8);
+        theme.set_theme(ThemeType::Light);
+        airdrop->refresh();
+        pump(8);
+        airdrop->grab().save(out_dir + "/airdrop_light_1120.png");
+        std::printf("saved %s\n", qPrintable(out_dir + "/airdrop_light_1120.png"));
+        theme.set_theme(ThemeType::Dark);
+        airdrop->refresh();
+        pump(8);
+        airdrop->grab().save(out_dir + "/airdrop_dark_1120.png");
+        std::printf("saved %s\n", qPrintable(out_dir + "/airdrop_dark_1120.png"));
+        delete airdrop;
         return 0;
     }
 

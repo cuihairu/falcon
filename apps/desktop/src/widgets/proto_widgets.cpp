@@ -207,6 +207,70 @@ QWidget* action_card(const QString& glyph, const QString& title,
     return button;
 }
 
+QWidget* action_card(icons::Id icon, const QString& title,
+                     const QString& subtitle, QWidget* parent,
+                     QObject* receiver, const char* member)
+{
+    auto* button = new QPushButton(parent);
+    button->setObjectName("navTab");
+    button->setCursor(Qt::PointingHandCursor);
+    button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
+
+    auto* layout = new QHBoxLayout(button);
+    layout->setContentsMargins(14, 12, 14, 12);
+    layout->setSpacing(12);
+
+    // 原型 .a-ico：40×40 accent-soft 圆角盘 + accent 色图标（位图在
+    // 内层标签，主题切换随页面 refresh() 重建，与 node_card 同法）
+    auto* icon_box = new QLabel(button);
+    icon_box->setObjectName("aIconBox");
+    icon_box->setAttribute(Qt::WA_StyledBackground, true);
+    icon_box->setFixedSize(40, 40);
+    icon_box->setAlignment(Qt::AlignCenter);
+    auto* icon_glyph = new QLabel(icon_box);
+    icon_glyph->setPixmap(icons::themed(icon, icons::ColorRole::Accent)
+                              .pixmap(QSize(20, 20)));
+    icon_glyph->setFixedSize(20, 20);
+    icon_glyph->setAlignment(Qt::AlignCenter);
+    {
+        auto* icon_layout = new QHBoxLayout(icon_box);
+        icon_layout->setContentsMargins(0, 0, 0, 0);
+        icon_layout->addWidget(icon_glyph);
+    }
+    layout->addWidget(icon_box);
+
+    auto* text = new QVBoxLayout();
+    text->setSpacing(2);
+    auto* title_label = new QLabel(title, button);
+    title_label->setObjectName("sectionLabel");
+    QFont f = title_label->font();
+    f.setBold(true);
+    title_label->setFont(f);
+    text->addWidget(title_label);
+    auto* sub_label = new QLabel(subtitle, button);
+    sub_label->setObjectName("summaryCaption");
+    sub_label->setWordWrap(true);
+    text->addWidget(sub_label);
+    layout->addLayout(text, 1);
+
+    // 原型 .a-arrow：16px 尾端箭头，--text-disabled 灰
+    auto* arrow = new QLabel(button);
+    arrow->setObjectName("aArrow");
+    arrow->setPixmap(icons::themed(icons::Id::ChevronRight,
+                                   icons::ColorRole::TextDisabled)
+                         .pixmap(QSize(16, 16)));
+    arrow->setFixedSize(16, 16);
+    arrow->setAlignment(Qt::AlignCenter);
+    layout->addWidget(arrow);
+
+    new CardButtonContentSizer(button);
+
+    if (receiver && member) {
+        QObject::connect(button, SIGNAL(clicked()), receiver, member);
+    }
+    return button;
+}
+
 QWidget* flow_steps(const QStringList& steps, QWidget* parent)
 {
     auto* bar = new QWidget(parent);

@@ -492,10 +492,10 @@ void AirdropPage::build_content()
     auto* send_layout = qobject_cast<QVBoxLayout*>(send_card->layout());
     auto* grid = new QGridLayout();
     grid->setSpacing(12);
-    grid->addWidget(action_card(QStringLiteral("▦"), tr("生成传送码"),
+    grid->addWidget(action_card(icons::Id::QrCode, tr("生成传送码"),
                                 tr("展示二维码 + 6 位码，对方扫一下即可收文件"),
                                 send_card, this, SLOT(on_generate_code())), 0, 0);
-    grid->addWidget(action_card(QStringLiteral("⌗"), tr("扫码 / 输入对方的码"),
+    grid->addWidget(action_card(icons::Id::Scan, tr("扫码 / 输入对方的码"),
                                 tr("扫二维码更快，或手动输入对方给的 6 位码"),
                                 send_card, this, SLOT(on_pair_clicked())), 0, 1);
     send_layout->addLayout(grid);
@@ -536,9 +536,11 @@ void AirdropPage::build_content()
     }
     // 好友方向保留入口位（好友直传 FriendsPage 已可发起）
     QVector<QWidget*> pending_cards;
+    // 原型好友卡（tag.warn 后续阶段 · foot 好友之间可直接传送）逐字对齐；
+    // 我的设备/一次性会话卡生产以功能面承载（设备单选行/会话节），不重复建
     pending_cards << node_card(icons::Id::Users, tr("好友"),
-                               tr("可信联系人 · 人"), tr("后续接入"), false, {},
-                               tr("好友页已可发起好友直传"), receivers_card);
+                               tr("可信联系人 · 人"), tr("后续阶段"), false, {},
+                               tr("好友之间可直接传送"), receivers_card);
     receivers_layout->addWidget(card_grid(pending_cards, 2, receivers_card));
     content->addWidget(receivers_card);
 

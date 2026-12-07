@@ -59,6 +59,7 @@ enum class Id {
     User,
     Users,
     QrCode,
+    Scan,
     History,
     ChevronRight,
     ChevronDown,
@@ -71,6 +72,7 @@ enum class ColorRole {
     Accent,        // 品牌强调色
     AccentText,    // accent 底上的文字色
     Danger,        // 危险操作色
+    TextDisabled,  // 禁用/装饰性灰（原型 --text-disabled，如 airdrop 卡箭头）
 };
 
 /**
