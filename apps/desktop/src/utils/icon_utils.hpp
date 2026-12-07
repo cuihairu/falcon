@@ -53,6 +53,13 @@ enum class Id {
     AlertCircle,
     Clock,
     File,
+    Compass,
+    Devices,
+    Server,
+    User,
+    Users,
+    QrCode,
+    History,
 };
 
 /** 语义着色角色:取值来自当前主题 ThemeTokens */

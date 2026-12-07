@@ -43,6 +43,13 @@ QWidget* create_tagged_section_label(const QString& title, const QString& tag,
     layout->addStretch(1);
     return header;
 }
+
+void set_nav_icon(QPushButton* button, icons::Id icon, bool selected)
+{
+    const icons::ColorRole role = selected ? icons::ColorRole::Accent
+                                           : icons::ColorRole::TextSecondary;
+    button->setIcon(icons::themed(icon, role));
+}
 } // namespace
 
 SideBar::SideBar(QWidget* parent)
@@ -211,6 +218,8 @@ void SideBar::set_active_download_tab(bool completed)
     const QSignalBlocker block_completed(completed_tab_);
     downloading_tab_->setChecked(!completed);
     completed_tab_->setChecked(completed);
+    set_nav_icon(downloading_tab_, icons::Id::Download, !completed);
+    set_nav_icon(completed_tab_, icons::Id::CheckCircle, completed);
 }
 
 void SideBar::activate_downloading_tab()
@@ -261,8 +270,10 @@ QPushButton* SideBar::create_nav_button(const QString& text, icons::Id icon)
     button->setObjectName("navTab");
     button->setCheckable(true);
     button->setIconSize(QSize(17, 17));
-    // 主题感知图标（TokenIconEngine 绘制时取当前主题 token，换肤自动换色）
-    button->setIcon(icons::themed(icon, icons::ColorRole::Text));
+    set_nav_icon(button, icon, false);
+    connect(button, &QPushButton::toggled, button, [button, icon](bool selected) {
+        set_nav_icon(button, icon, selected);
+    });
     nav_group_->addButton(button);
     return button;
 }
@@ -299,7 +310,7 @@ void SideBar::create_space_section()
     tools_layout->setSpacing(kItemSpacing);
     main_layout_->addLayout(tools_layout);
 
-    library_button_ = create_nav_button(tr("资源发现"), icons::Id::Search);
+    library_button_ = create_nav_button(tr("资源发现"), icons::Id::Compass);
     tools_layout->addWidget(library_button_);
     connect(library_button_, &QPushButton::clicked, this, &SideBar::discoveryClicked);
 
@@ -318,12 +329,12 @@ void SideBar::create_device_section()
     layout->setSpacing(kItemSpacing);
     main_layout_->addLayout(layout);
 
-    auto* cross = create_nav_button(tr("跨设备"), icons::Id::Upload);
+    auto* cross = create_nav_button(tr("跨设备"), icons::Id::Devices);
     layout->addWidget(cross);
     extra_nav_buttons_ << cross;
     connect(cross, &QPushButton::clicked, this, &SideBar::crossDeviceClicked);
 
-    auto* nas = create_nav_button(tr("NAS 与路由"), icons::Id::Cloud);
+    auto* nas = create_nav_button(tr("NAS 与路由"), icons::Id::Server);
     layout->addWidget(nas);
     extra_nav_buttons_ << nas;
     connect(nas, &QPushButton::clicked, this, &SideBar::nasNodesClicked);
@@ -335,27 +346,27 @@ void SideBar::create_social_section()
     layout->setSpacing(kItemSpacing);
     main_layout_->addLayout(layout);
 
-    auto* account = create_nav_button(tr("账号"), icons::Id::File);
+    auto* account = create_nav_button(tr("账号"), icons::Id::User);
     layout->addWidget(account);
     extra_nav_buttons_ << account;
     connect(account, &QPushButton::clicked, this, &SideBar::accountClicked);
 
-    auto* friends = create_nav_button(tr("好友"), icons::Id::File);
+    auto* friends = create_nav_button(tr("好友"), icons::Id::Users);
     layout->addWidget(friends);
     extra_nav_buttons_ << friends;
     connect(friends, &QPushButton::clicked, this, &SideBar::friendsClicked);
 
-    auto* airdrop = create_nav_button(tr("隔空传送"), icons::Id::Link);
+    auto* airdrop = create_nav_button(tr("隔空传送"), icons::Id::QrCode);
     layout->addWidget(airdrop);
     extra_nav_buttons_ << airdrop;
     connect(airdrop, &QPushButton::clicked, this, &SideBar::airdropClicked);
 
-    auto* groups = create_nav_button(tr("分享组"), icons::Id::Folder);
+    auto* groups = create_nav_button(tr("分享组"), icons::Id::Users);
     layout->addWidget(groups);
     extra_nav_buttons_ << groups;
     connect(groups, &QPushButton::clicked, this, &SideBar::shareGroupsClicked);
 
-    share_records_button_ = create_nav_button(tr("分享记录"), icons::Id::List);
+    share_records_button_ = create_nav_button(tr("分享记录"), icons::Id::History);
     layout->addWidget(share_records_button_);
     extra_nav_buttons_ << share_records_button_;
     connect(share_records_button_, &QPushButton::clicked, this,
@@ -364,7 +375,7 @@ void SideBar::create_social_section()
 
 void SideBar::create_web_section()
 {
-    auto* nas_web = create_nav_button(tr("NAS Web 管理"), icons::Id::Folder);
+    auto* nas_web = create_nav_button(tr("NAS Web 管理"), icons::Id::Server);
     main_layout_->addWidget(nas_web);
     extra_nav_buttons_ << nas_web;
     connect(nas_web, &QPushButton::clicked, this, &SideBar::nasWebClicked);
