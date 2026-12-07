@@ -921,19 +921,21 @@ TEST_F(IncrementalDownloadTest, DownloadChangedDivergentCopySurvivesSwappedOrder
     diff.remoteSize = local_content.size();
     diff.verifyDownload = false;  // 手工构造，无整文件哈希可校验
 
-    // 段 A：读 local[0,2048) 写 out[2048,4096)（覆盖段 B 的源）
+    // 段 0：读 local[2048,4096) 写 out[0,2048)（就地写会覆盖段 1 的源）
     ChunkInfo first;
-    first.offset = 2048;
+    first.offset = 0;
     first.size = 2048;
     first.changed = false;
-    first.localOffset = 0;
-    // 段 B：读 local[2048,4096) 写 out[0,2048)
+    first.localOffset = 2048;
+    // 段 1：读 local[0,2048) 写 out[2048,4096)
     ChunkInfo second;
-    second.offset = 0;
+    second.offset = 2048;
     second.size = 2048;
     second.changed = false;
-    second.localOffset = 2048;
-    diff.chunks.push_back(first);   // 先执行段 A（clobber 段 B 的源）
+    second.localOffset = 0;
+    // chunks 按输出偏移升序排列（downloadChanged 的连续覆盖校验要求），
+    // 执行顺序即段 0 → 段 1：段 0 的目标 out[0,2048) 正是段 1 的源区间。
+    diff.chunks.push_back(first);
     diff.chunks.push_back(second);
 
     const std::string out_path = testDir_ + "/rsync_swap_out.bin";
