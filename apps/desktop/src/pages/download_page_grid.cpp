@@ -61,20 +61,6 @@ constexpr int kColSeed = 5;
 constexpr int kColAction = 6;
 constexpr int kColExtra = 7;
 
-// 快照状态 → 界面中文文案（引擎状态名不外露）
-QString status_display_text(falcon::TaskStatus status)
-{
-    switch (status) {
-        case falcon::TaskStatus::Pending:    return QObject::tr("等待中");
-        case falcon::TaskStatus::Preparing:  return QObject::tr("准备中");
-        case falcon::TaskStatus::Downloading: return QObject::tr("下载中");
-        case falcon::TaskStatus::Paused:     return QObject::tr("已暂停");
-        case falcon::TaskStatus::Completed:  return QObject::tr("已完成");
-        case falcon::TaskStatus::Failed:     return QObject::tr("失败");
-        case falcon::TaskStatus::Cancelled:  return QObject::tr("已取消");
-    }
-    return QObject::tr("未知");
-}
 } // namespace
 
 void DownloadPage::create_task_grid()

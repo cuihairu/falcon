@@ -23,6 +23,7 @@
 #include "theme_tokens.hpp"
 
 #include <QColor>
+#include <QObject>
 #include <QString>
 
 #include <falcon/event_listener.hpp>
@@ -41,6 +42,31 @@ constexpr int kStatusDataRole = Qt::UserRole + 1;
  * QSS rule -- labels keep their default color).
  */
 QString status_key(falcon::TaskStatus status);
+
+/**
+ * @brief 中文展示文案（等待中/准备中/下载中/已暂停/已完成/失败/已取消）。
+ *
+ * 引擎状态名不外露。此前 download_page / download_page_grid /
+ * download_page_actions 三处匿名空间各持一份同体拷贝（两份纯死代码），
+ * 收口至此；新消费方（task-detail 弹层副标题）直接走这里。
+ *
+ * 头文件内联是有意的：device 测试 target 直编 flow_dialogs.cpp 而不
+ * 链 status_style.cpp（tests CMakeLists 在他方在途改动中，本席不动），
+ * 内联让弹层消费方在该链接面下可达；其余 status_* 仍走本 .cpp。
+ */
+inline QString status_display_text(falcon::TaskStatus status)
+{
+    switch (status) {
+        case falcon::TaskStatus::Pending:    return QObject::tr("等待中");
+        case falcon::TaskStatus::Preparing:  return QObject::tr("准备中");
+        case falcon::TaskStatus::Downloading: return QObject::tr("下载中");
+        case falcon::TaskStatus::Paused:     return QObject::tr("已暂停");
+        case falcon::TaskStatus::Completed:  return QObject::tr("已完成");
+        case falcon::TaskStatus::Failed:     return QObject::tr("失败");
+        case falcon::TaskStatus::Cancelled:  return QObject::tr("已取消");
+    }
+    return QObject::tr("未知");
+}
 
 /**
  * @brief Badge text color for a task status, per the prototype `.tag.*` roles.

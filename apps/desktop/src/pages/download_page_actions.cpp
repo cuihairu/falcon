@@ -10,6 +10,7 @@
 #include "services/extraction_service.hpp"
 #include "services/task_order.hpp"
 #include "services/task_visibility.hpp"
+#include "utils/format_utils.hpp"
 #include "utils/icon_utils.hpp"
 #include "widgets/task_table_widget.hpp"
 
@@ -66,20 +67,6 @@ constexpr int kColSeed = 5;
 constexpr int kColAction = 6;
 constexpr int kColExtra = 7;
 
-// 快照状态 → 界面中文文案（引擎状态名不外露）
-QString status_display_text(falcon::TaskStatus status)
-{
-    switch (status) {
-        case falcon::TaskStatus::Pending:    return QObject::tr("等待中");
-        case falcon::TaskStatus::Preparing:  return QObject::tr("准备中");
-        case falcon::TaskStatus::Downloading: return QObject::tr("下载中");
-        case falcon::TaskStatus::Paused:     return QObject::tr("已暂停");
-        case falcon::TaskStatus::Completed:  return QObject::tr("已完成");
-        case falcon::TaskStatus::Failed:     return QObject::tr("失败");
-        case falcon::TaskStatus::Cancelled:  return QObject::tr("已取消");
-    }
-    return QObject::tr("未知");
-}
 } // namespace
 
 void DownloadPage::on_new_task_clicked()
@@ -261,19 +248,11 @@ void DownloadPage::on_delete_selected()
     }
 }
 
+// 数量文案的唯一实现在 utils/format_utils.hpp（fmt::），表格列与
+// 详情弹层共用一份；此壳只保住既有调用点签名
 QString DownloadPage::format_bytes(uint64_t bytes)
 {
-    static const char* units[] = {"B", "KB", "MB", "GB", "TB"};
-    int unit = 0;
-    double size = static_cast<double>(bytes);
-    while (size >= 1024.0 && unit < 4) {
-        size /= 1024.0;
-        ++unit;
-    }
-    if (unit == 0) {
-        return QString::number(bytes) + " B";
-    }
-    return QString("%1 %2").arg(size, 0, 'f', 1).arg(units[unit]);
+    return fmt::bytes(bytes);
 }
 
 // 追加列内容：下载中=来源域名（从 URL host 派生，无 host 时显示协议），
@@ -299,39 +278,18 @@ QString DownloadPage::extra_column_text(const falcon::daemon::rpc::TaskSnapshot&
 
 QString DownloadPage::format_speed(uint64_t bytes_per_second)
 {
-    if (bytes_per_second == 0) {
-        return "0 B/s";
-    }
-    return format_bytes(bytes_per_second) + "/s";
+    return fmt::speed(bytes_per_second);
 }
 
 QString DownloadPage::format_duration(uint64_t seconds)
 {
-    if (seconds >= 86400) {
-        return QObject::tr("%1天%2时").arg(seconds / 86400).arg((seconds % 86400) / 3600);
-    }
-    if (seconds >= 3600) {
-        return QObject::tr("%1时%2分").arg(seconds / 3600).arg((seconds % 3600) / 60);
-    }
-    if (seconds >= 60) {
-        return QObject::tr("%1分%2秒").arg(seconds / 60).arg(seconds % 60);
-    }
-    return QObject::tr("%1秒").arg(seconds);
+    return fmt::duration(seconds);
 }
 
-// 剩余时间 = (total-downloaded)/speed。未知大小(total=0)、零速或已下载完
-// 返回空串——空值优先于误导数字(除零/无穷大)。向上取整:1 秒内完成也显示
-// "1秒",进度刷新周期内不闪 "0秒"。
 QString DownloadPage::remaining_time_text(
     const falcon::daemon::rpc::TaskSnapshot& snapshot)
 {
-    if (snapshot.total_bytes == 0 || snapshot.speed == 0 ||
-        snapshot.downloaded_bytes >= snapshot.total_bytes) {
-        return QString();
-    }
-    const uint64_t remaining_bytes = snapshot.total_bytes - snapshot.downloaded_bytes;
-    const uint64_t seconds = (remaining_bytes + snapshot.speed - 1) / snapshot.speed;
-    return QObject::tr("剩余 %1").arg(format_duration(seconds));
+    return fmt::remaining_time(snapshot);
 }
 
 // 完成时刻列文本(epoch 秒 → 本地时间短格式)。旧记录无 completedAt 字段

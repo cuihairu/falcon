@@ -61,6 +61,7 @@
 
 #include "dialogs/add_download_dialog.hpp"
 #include "dialogs/file_preview.hpp"
+#include "dialogs/flow_dialogs.hpp"
 #include "navigation/sidebar.hpp"
 #include "pages/cloud_page.hpp"
 #include "pages/device_pages.hpp"
@@ -598,6 +599,7 @@ int main(int argc, char** argv)
     bool cloud_saved_preview_mode = false;
     bool discovery_engines_mode = false;
     bool nas_nodes_mode = false;
+    bool task_detail_mode = false;
     QString out_dir = QStringLiteral("ui_shots");
     if (argc > 1 && qstrcmp(argv[1], "--prototype") == 0) {
         prototype_mode = true;
@@ -627,6 +629,10 @@ int main(int argc, char** argv)
         discovery_engines_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_discovery_engines_shots");
+    } else if (argc > 1 && qstrcmp(argv[1], "--task-detail") == 0) {
+        task_detail_mode = true;
+        out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
+                           : QStringLiteral("ui_task_detail_shots");
     } else if (argc > 1 && qstrcmp(argv[1], "--nas-nodes") == 0) {
         nas_nodes_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
@@ -1055,6 +1061,41 @@ int main(int argc, char** argv)
         nas->grab().save(out_dir + "/nas_nodes_dark_1120.png");
         std::printf("saved %s\n", qPrintable(out_dir + "/nas_nodes_dark_1120.png"));
         delete nas;
+        return 0;
+    }
+
+    if (task_detail_mode) {
+        // 任务详情弹层走查(024-task-detail):副标题 名字·状态·速度·剩余,
+        // 数量格人类可读 + 百分比,底部「完成」主色。夹具对齐原型屏21
+        // 量级(400 MB / 47.3 MB 已下载 / 2.7 MB/s → 12% / 剩余 2分11秒)。
+        // 校验格展示的是结果快照(通过/失败),下载中无结果 → 「—」,
+        // 原型「校验中」是进行时形态,快照模型暂无此状态。
+        falcon::daemon::rpc::TaskSnapshot snapshot;
+        snapshot.url = "https://example.com/UGitSetup(1).exe";
+        snapshot.output_path = "/home/user/Downloads/UGitSetup(1).exe";
+        snapshot.status = falcon::TaskStatus::Downloading;
+        snapshot.total_bytes = 419430400;      // 400 MB
+        snapshot.downloaded_bytes = 49593139;  // ≈47.3 MB
+        snapshot.speed = 2831155;              // ≈2.7 MB/s
+        proto::TaskDetailDialog dialog(snapshot, nullptr);
+        dialog.resize(560, 420);
+        dialog.show();
+        const auto pump = [&app](int rounds) {
+            for (int k = 0; k < rounds; ++k) {
+                app.processEvents();
+                app.sendPostedEvents(nullptr, QEvent::LayoutRequest);
+                app.sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            }
+        };
+        pump(8);
+        theme.set_theme(ThemeType::Light);
+        pump(8);
+        dialog.grab().save(out_dir + "/task_detail_light_560.png");
+        std::printf("saved %s\n", qPrintable(out_dir + "/task_detail_light_560.png"));
+        theme.set_theme(ThemeType::Dark);
+        pump(8);
+        dialog.grab().save(out_dir + "/task_detail_dark_560.png");
+        std::printf("saved %s\n", qPrintable(out_dir + "/task_detail_dark_560.png"));
         return 0;
     }
 

@@ -240,7 +240,9 @@ QWidget* info_cell(const QString& label, const QString& value, QWidget* parent)
     layout->addWidget(label_widget);
 
     auto* value_widget = new QLabel(value, cell);
-    value_widget->setObjectName("sectionLabel");
+    // 值行 = {{text}} 正文色（原型 .detail-grid b 默认继承 --text，
+    // 12.5px/600）；此前误挂 #sectionLabel（组标题灰），与原型不符
+    value_widget->setObjectName("infoValue");
     value_widget->setWordWrap(true);
     value_widget->setTextInteractionFlags(Qt::TextSelectableByMouse);
     layout->addWidget(value_widget);

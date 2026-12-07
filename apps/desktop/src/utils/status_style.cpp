@@ -7,6 +7,7 @@
 
 #include "status_style.hpp"
 
+#include <QObject>
 #include <QVariant>
 
 namespace falcon::desktop::semantic {

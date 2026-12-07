@@ -9,8 +9,10 @@
 #include "../services/extraction_service.hpp"
 #include "../services/local_store.hpp"
 #include "../widgets/proto_widgets.hpp"
+#include "../utils/format_utils.hpp"
 #include "../utils/icon_utils.hpp"
 #include "../utils/qr_code.hpp"
+#include "../utils/status_style.hpp"
 
 #include <QLabel>
 #include <QLineEdit>
@@ -127,29 +129,29 @@ QString peers_cell_text(const falcon::daemon::rpc::TaskSnapshot& snapshot)
     }
     if (snapshot.num_connections.has_value()) {
         if (!text.isEmpty()) {
-            text += QLatin1String(" · ");
+            text += QStringLiteral(" · ");
         }
         text += QObject::tr("连接 %1").arg(*snapshot.num_connections);
     }
     if (snapshot.num_dht.has_value()) {
         if (!text.isEmpty()) {
-            text += QLatin1String(" · ");
+            text += QStringLiteral(" · ");
         }
         text += QObject::tr("DHT %1").arg(*snapshot.num_dht);
     }
     if (snapshot.num_tracker.has_value()) {
         if (!text.isEmpty()) {
-            text += QLatin1String(" · ");
+            text += QStringLiteral(" · ");
         }
         text += QObject::tr("Tracker %1").arg(*snapshot.num_tracker);
     }
     if (snapshot.num_pex.has_value()) {
         if (!text.isEmpty()) {
-            text += QLatin1String(" · ");
+            text += QStringLiteral(" · ");
         }
         text += QObject::tr("PEX %1").arg(*snapshot.num_pex);
     }
-    return text.isEmpty() ? QLatin1String("—") : text;
+    return text.isEmpty() ? QStringLiteral("—") : text;
 }
 
 /** 详情格文本:文件校验"sha-256 · 通过/失败" + 校验值(通过=期望一致
@@ -158,12 +160,12 @@ QString peers_cell_text(const falcon::daemon::rpc::TaskSnapshot& snapshot)
 QString verification_cell_text(const falcon::daemon::rpc::TaskSnapshot& snapshot)
 {
     if (!snapshot.verification.has_value()) {
-        return QLatin1String("—");
+        return QStringLiteral("—");
     }
     const auto& v = *snapshot.verification;
     const QString algo = QString::fromStdString(v.algorithm);
     const QString verdict = v.passed ? QObject::tr("通过") : QObject::tr("失败");
-    QString text = algo + QLatin1String(" · ") + verdict;
+    QString text = algo + QStringLiteral(" · ") + verdict;
     const QString expected =
         QString::fromStdString(v.expected).toLower();
     const QString calculated =
@@ -201,8 +203,21 @@ TaskDetailDialog::TaskDetailDialog(const falcon::daemon::rpc::TaskSnapshot& snap
     title->setObjectName("heroTitle");
     layout->addWidget(title);
 
+    // 副标题带任务语境（原型屏21「name · 下载中 · 2.7 MB/s · 剩余 00:02:02」）：
+    // 状态恒显；速度/剩余只在下载中且有读数时追加（暂停/完成的秒速与
+    // 估算都是噪音，与表格速度列三态同口径）。时长沿用全局 fmt:: 中文
+    // 紧凑格式（表格列一致），不复刻原型 HH:MM:SS。
     const QString name = QFileInfo(QString::fromStdString(snapshot.output_path)).fileName();
-    auto* sub = new QLabel(name, this);
+    QString sub_text = name + QStringLiteral(" · ")
+        + semantic::status_display_text(snapshot.status);
+    if (snapshot.status == falcon::TaskStatus::Downloading && snapshot.speed > 0) {
+        sub_text += QStringLiteral(" · ") + fmt::speed(snapshot.speed);
+        if (const QString remaining = fmt::remaining_time(snapshot);
+            !remaining.isEmpty()) {
+            sub_text += QStringLiteral(" · ") + remaining;
+        }
+    }
+    auto* sub = new QLabel(sub_text, this);
     sub->setObjectName("heroDescription");
     sub->setWordWrap(true);
     layout->addWidget(sub);
@@ -212,8 +227,22 @@ TaskDetailDialog::TaskDetailDialog(const falcon::daemon::rpc::TaskSnapshot& snap
     auto add_cell = [this, grid](int row, int col, const QString& label, const QString& value) {
         grid->addWidget(info_cell(label, value, this), row, col);
     };
-    add_cell(0, 0, tr("文件大小"), QString::number(snapshot.total_bytes) + tr(" B"));
-    add_cell(0, 1, tr("已下载"), QString::number(snapshot.downloaded_bytes) + tr(" B"));
+    // 数量格人类可读（原型「380.9 MB」「47.3 MB（12%）」）；未知大小
+    // 显示「—」（弹层头注释约定：无数据源显示「—」），已知大小时
+    // 已下载格追加整数百分比（与展示的字节数同源自洽，不读 progress 字段）
+    add_cell(0, 0, tr("文件大小"), snapshot.total_bytes > 0
+                                       ? fmt::bytes(snapshot.total_bytes)
+                                       : QStringLiteral("—"));
+    QString downloaded_text = snapshot.downloaded_bytes > 0
+                                  ? fmt::bytes(snapshot.downloaded_bytes)
+                                  : QStringLiteral("—");
+    if (snapshot.total_bytes > 0) {
+        const int percent = static_cast<int>(
+            (snapshot.downloaded_bytes * 100 + snapshot.total_bytes / 2)
+            / snapshot.total_bytes);
+        downloaded_text += tr("（%1%）").arg(percent);
+    }
+    add_cell(0, 1, tr("已下载"), downloaded_text);
     add_cell(1, 0, tr("保存路径"), QString::fromStdString(snapshot.output_path));
     add_cell(1, 1, tr("下载链接"), QString::fromStdString(snapshot.url));
     add_cell(2, 0, tr("原始节点数"), peers_cell_text(snapshot));
@@ -232,14 +261,17 @@ TaskDetailDialog::TaskDetailDialog(const falcon::daemon::rpc::TaskSnapshot& snap
     // 未接入时不建，详情页零变化
     build_archive_section(QString::fromStdString(snapshot.output_path));
 
+    // 底部主次（原型屏21）：「完成」是主按钮；「添加到云盘」次动作取
+    // 朴素样式。原型里更左的「返回」是 demo 页面导航，产品语义由窗口
+    // 关闭承担，不复刻。
     auto* cloud = new QPushButton(tr("添加到云盘"), this);
-    cloud->setObjectName("primaryButton");
     // 携带成品文件（todo UI-CLOUD-004）：信号-信号直连带不了参数，
     // lambda 从快照取 output_path
     connect(cloud, &QPushButton::clicked, this, [this]() {
         emit add_to_cloud_requested(QString::fromStdString(snapshot_.output_path));
     });
     auto* close = new QPushButton(tr("完成"), this);
+    close->setObjectName("primaryButton");
     connect(close, &QPushButton::clicked, this, &QDialog::accept);
     layout->addWidget(dialog_footer(this, QList<QPushButton*>() << cloud << close));
 }

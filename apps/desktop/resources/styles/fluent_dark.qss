@@ -992,6 +992,15 @@ QPushButton#navTab:focus {
     font-weight: 700;
 }
 
+/* 详情弹层值行(UI-RD-002 024):原型 .detail-grid b 继承 --text 正文色,
+   12.5px/600;标签行走 #summaryCaption(灰小字) */
+#infoValue {
+    background: transparent;
+    color: {{text}};
+    font-size: {{font_secondary}}px;
+    font-weight: 600;
+}
+
 #summaryCaption {
     background: transparent;
     color: {{text_secondary}};

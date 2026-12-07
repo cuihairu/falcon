@@ -871,6 +871,104 @@ TEST(DispatchTaskDialogTest, DispatchEmitsUrlAndDirectory)
     EXPECT_EQ(dialog.result(), static_cast<int>(QDialog::Accepted));
 }
 
+namespace {
+
+// 详情弹层夹具：下载中、有真实读数（速度/大小/已下载均为整 MB，期望
+// 文案可手算）；extraction 传 nullptr（非压缩包路径本就不建解压节，
+// 同时覆盖空服务容忍）
+falcon::daemon::rpc::TaskSnapshot detail_snapshot()
+{
+    falcon::daemon::rpc::TaskSnapshot snapshot;
+    snapshot.url = "https://example.com/UGitSetup.exe";
+    snapshot.output_path = "/home/user/Downloads/UGitSetup(1).exe";
+    snapshot.status = falcon::TaskStatus::Downloading;
+    snapshot.total_bytes = 10ull * 1024 * 1024;
+    snapshot.downloaded_bytes = 1024 * 1024;
+    snapshot.speed = 1024 * 1024;
+    return snapshot;
+}
+
+} // namespace
+
+// 副标题带任务语境（原型屏21）：文件名 · 状态 · 速度 · 剩余
+TEST(TaskDetailDialogTest, SubLineCarriesStatusSpeedAndEta)
+{
+    const falcon::daemon::rpc::TaskSnapshot snapshot = detail_snapshot();
+    proto::TaskDetailDialog dialog(snapshot, nullptr);
+    auto* sub = dialog.findChild<QLabel*>(QStringLiteral("heroDescription"));
+    ASSERT_NE(sub, nullptr);
+    EXPECT_TRUE(sub->text().contains(QStringLiteral("UGitSetup(1).exe")));
+    EXPECT_TRUE(sub->text().contains(QStringLiteral("下载中")));
+    EXPECT_TRUE(sub->text().contains(QStringLiteral("1.0 MB/s")));
+    // 9 MB 余量 @ 1 MB/s = 9 秒（fmt:: 中文紧凑格式，与表格速度列一致）
+    EXPECT_TRUE(sub->text().contains(QStringLiteral("剩余 9秒")));
+}
+
+// 完成/暂停没有瞬时速度可报：动态段整体省略，只留 名字 · 状态
+TEST(TaskDetailDialogTest, SubLineOmitsDynamicPartsWhenCompleted)
+{
+    falcon::daemon::rpc::TaskSnapshot snapshot = detail_snapshot();
+    snapshot.status = falcon::TaskStatus::Completed;
+    snapshot.speed = 0;
+    proto::TaskDetailDialog dialog(snapshot, nullptr);
+    auto* sub = dialog.findChild<QLabel*>(QStringLiteral("heroDescription"));
+    ASSERT_NE(sub, nullptr);
+    EXPECT_TRUE(sub->text().contains(QStringLiteral("已完成")));
+    EXPECT_FALSE(sub->text().contains(QStringLiteral("/s")));
+    EXPECT_FALSE(sub->text().contains(QStringLiteral("剩余")));
+}
+
+// 数量格人类可读（原型「380.9 MB」「47.3 MB（12%）」），不再是裸字节数；
+// 未知大小显示「—」占位
+TEST(TaskDetailDialogTest, DetailCellsUseHumanReadableSizes)
+{
+    const falcon::daemon::rpc::TaskSnapshot snapshot = detail_snapshot();
+    proto::TaskDetailDialog dialog(snapshot, nullptr);
+    bool saw_total = false;
+    bool saw_downloaded = false;
+    for (const QLabel* label : dialog.findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("10.0 MB")) {
+            saw_total = true;
+        }
+        if (label->text() == QStringLiteral("1.0 MB（10%）")) {
+            saw_downloaded = true;
+        }
+    }
+    EXPECT_TRUE(saw_total);
+    EXPECT_TRUE(saw_downloaded);
+
+    // 大小未知（total=0）：两格都是「—」，且不出现误导性的 0%
+    falcon::daemon::rpc::TaskSnapshot unknown = detail_snapshot();
+    unknown.total_bytes = 0;
+    unknown.downloaded_bytes = 0;
+    proto::TaskDetailDialog unknown_dialog(unknown, nullptr);
+    int dashes = 0;
+    for (const QLabel* label : unknown_dialog.findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("—")) {
+            ++dashes;
+        }
+    }
+    EXPECT_GE(dashes, 2);
+}
+
+// 底部主次（原型屏21）：「完成」持主色，「添加到云盘」退为朴素样式
+TEST(TaskDetailDialogTest, FooterPrimaryIsDone)
+{
+    const falcon::daemon::rpc::TaskSnapshot snapshot = detail_snapshot();
+    proto::TaskDetailDialog dialog(snapshot, nullptr);
+    auto* done = dialog.findChild<QPushButton*>(QStringLiteral("primaryButton"));
+    ASSERT_NE(done, nullptr);
+    EXPECT_EQ(done->text(), QStringLiteral("完成"));
+
+    bool cloud_is_plain = false;
+    for (const QPushButton* button : dialog.findChildren<QPushButton*>()) {
+        if (button->text() == QStringLiteral("添加到云盘")) {
+            cloud_is_plain = button->objectName() != QStringLiteral("primaryButton");
+        }
+    }
+    EXPECT_TRUE(cloud_is_plain);
+}
+
 } // namespace falcon::desktop
 
 int main(int argc, char** argv)

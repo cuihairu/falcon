@@ -65,20 +65,6 @@ constexpr int kColExtra = 7;
 // 仅 BT 等多源协议有值——单源协议恒空值；继续追加在末尾保索引稳定
 constexpr int kColNodes = 8;
 
-// 快照状态 → 界面中文文案（引擎状态名不外露）
-QString status_display_text(falcon::TaskStatus status)
-{
-    switch (status) {
-        case falcon::TaskStatus::Pending:    return QObject::tr("等待中");
-        case falcon::TaskStatus::Preparing:  return QObject::tr("准备中");
-        case falcon::TaskStatus::Downloading: return QObject::tr("下载中");
-        case falcon::TaskStatus::Paused:     return QObject::tr("已暂停");
-        case falcon::TaskStatus::Completed:  return QObject::tr("已完成");
-        case falcon::TaskStatus::Failed:     return QObject::tr("失败");
-        case falcon::TaskStatus::Cancelled:  return QObject::tr("已取消");
-    }
-    return QObject::tr("未知");
-}
 } // namespace
 
 
@@ -497,7 +483,7 @@ void DownloadPage::update_tasks(const std::vector<falcon::daemon::rpc::TaskSnaps
         }
         record.save_path = QString::fromStdString(snap.output_path);
         record.size_text = snap.total_bytes > 0 ? format_bytes(snap.total_bytes) : "-";
-        record.status_text = status_display_text(snap.status);
+        record.status_text = semantic::status_display_text(snap.status);
         record.error_text = QString::fromStdString(snap.error_message);
         fresh.insert(static_cast<qulonglong>(snap.id), record);
     }
@@ -551,7 +537,7 @@ void DownloadPage::rerender()
         TaskRecord& record = it.value();
         const auto& snap = record.snapshot;
         record.size_text = snap.total_bytes > 0 ? format_bytes(snap.total_bytes) : "-";
-        record.status_text = status_display_text(snap.status);
+        record.status_text = semantic::status_display_text(snap.status);
         record.error_text = QString::fromStdString(snap.error_message);
         sync_task_row(record);
     }
