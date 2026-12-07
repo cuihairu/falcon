@@ -618,12 +618,15 @@ TEST_F(ThemeManagerTest, StatusStyleMapsStatusToSemanticTokens)
     EXPECT_EQ(semantic::status_color(TaskStatus::Pending), light.text_secondary);
 
     // Badge soft plates ride the same mapping (table delegate paints them
-    // since table items bypass QSS); paused/cancelled and idle both fall
-    // back to the neutral track plate.
+    // since table items bypass QSS). Paused/cancelled use the prototype
+    // .tag.gray plate (--hover-bg, not --track); idle falls back to
+    // --track. hover_bg and track are pinned distinct so the mapping
+    // cannot silently collapse back onto the track plate.
+    EXPECT_NE(light.hover_bg, light.track);
     EXPECT_EQ(semantic::status_soft_color(TaskStatus::Completed), light.success_soft);
     EXPECT_EQ(semantic::status_soft_color(TaskStatus::Failed), light.danger_soft);
-    EXPECT_EQ(semantic::status_soft_color(TaskStatus::Cancelled), light.track);
-    EXPECT_EQ(semantic::status_soft_color(TaskStatus::Paused), light.track);
+    EXPECT_EQ(semantic::status_soft_color(TaskStatus::Cancelled), light.hover_bg);
+    EXPECT_EQ(semantic::status_soft_color(TaskStatus::Paused), light.hover_bg);
     EXPECT_EQ(semantic::status_soft_color(TaskStatus::Downloading), light.info_soft);
     EXPECT_EQ(semantic::status_soft_color(TaskStatus::Pending), light.track);
 

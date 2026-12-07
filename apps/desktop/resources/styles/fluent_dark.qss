@@ -845,7 +845,7 @@ QLabel#cardStatusBadge[taskStatus="failed"] {
 }
 
 QLabel#cardStatusBadge[taskStatus="warn"] {
-    background-color: {{track}};
+    background-color: {{hover_bg}};
     color: {{text_secondary}};
 }
 

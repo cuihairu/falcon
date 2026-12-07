@@ -76,7 +76,10 @@ QColor status_soft_color(falcon::TaskStatus status)
             return t.danger_soft;
         case falcon::TaskStatus::Paused:
         case falcon::TaskStatus::Cancelled:
-            return t.track;
+            // 原型 .tag.gray 底 = --hover-bg(不是 --track):原型里
+            // 表格行悬停也用 --hover-bg,故暂停徽标在悬停行上与行底
+            // 同色,是原型自身形态。
+            return t.hover_bg;
         case falcon::TaskStatus::Downloading:
             return t.info_soft;
         case falcon::TaskStatus::Pending:
