@@ -772,6 +772,14 @@ QPushButton#navTab:focus {
     background-color: {{card_hover}};
 }
 
+/* 搜索区的静态容器卡(原型 .section-card):与 summaryCard 同款白底/描边/
+   卡圆角,但没有 :hover 提亮——原型该卡无悬停态,整片搜索区不该跟着亮。 */
+#searchFilterCard {
+    background-color: {{surface}};
+    border: 1px solid {{card}};
+    border-radius: {{radius_card}}px;
+}
+
 #summaryValue {
     background: transparent;
     color: {{text}};

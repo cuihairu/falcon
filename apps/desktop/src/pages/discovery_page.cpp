@@ -12,6 +12,7 @@
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
+#include <QButtonGroup>
 #include <QGroupBox>
 #include <QHeaderView>
 #include <QMessageBox>
@@ -62,11 +63,24 @@ void DiscoveryPage::setup_ui()
 
     main_layout->addWidget(create_page_hero());
 
+    // 搜索输入/排序与大小过滤两行同包在一张卡里（原型 ui-next .section-card：
+    // 白底 + 描边 + 卡圆角，两行间距 12px）；控件本身仍分两行构建。
+    // 独立 objectName 而非复用 summaryCard：后者带 :hover 提亮，原型
+    // section-card 无悬停态，照搬会给整片搜索区制造原型没有的反馈。
+    auto* search_card = new QWidget(this);
+    search_card->setObjectName("searchFilterCard");
+    search_card->setAttribute(Qt::WA_StyledBackground, true);
+    auto* search_card_layout = new QVBoxLayout(search_card);
+    search_card_layout->setContentsMargins(16, 14, 16, 14);
+    search_card_layout->setSpacing(12);
+
     search_bar_ = create_search_bar();
-    main_layout->addWidget(search_bar_);
+    search_card_layout->addWidget(search_bar_);
 
     filter_bar_ = create_filter_bar();
-    main_layout->addWidget(filter_bar_);
+    search_card_layout->addWidget(filter_bar_);
+
+    main_layout->addWidget(search_card);
 
     // 已启用资源站（默认折叠）：原型 ui-next 要求展示引擎与其延迟
     engines_box_ = create_engines_box();
@@ -125,13 +139,18 @@ QWidget* DiscoveryPage::create_search_bar()
     clear_button_->setObjectName("toolButton");
     layout->addWidget(clear_button_);
 
-    // 排序方式
+    // 排序方式：原型 .segmented 为并列分段（非下拉）。model 保留全部 4 项——
+    // 原型分段只画了相关度/大小/时间三项，做种是生产多出的排序维度，
+    // 不为对齐原型而丢功能，项数差异另行登记。
     sort_combo_ = new QComboBox(search_bar);
     sort_combo_->addItem(tr("相关度"), "relevance");
     sort_combo_->addItem(tr("大小"), "size");
     sort_combo_->addItem(tr("时间"), "date");
     sort_combo_->addItem(tr("做种"), "seeders");
-    layout->addWidget(sort_combo_);
+    // 不在布局里的子控件父窗显示时仍会浮在 (0,0)，必须显式隐藏。
+    sort_combo_->hide();
+    layout->addWidget(make_segmented(sort_combo_,
+                                    {tr("相关度"), tr("大小"), tr("时间"), tr("做种")}));
 
     // 连接信号
     connect(search_button_, &QPushButton::clicked, this, &DiscoveryPage::perform_search);
@@ -149,7 +168,7 @@ QWidget* DiscoveryPage::create_filter_bar()
     layout->setSpacing(8);
 
     // 大小过滤
-    auto* size_label = new QLabel(tr("大小:"), filter_bar);
+    auto* size_label = new QLabel(tr("大小："), filter_bar);
     layout->addWidget(size_label);
 
     min_size_edit_ = new QLineEdit(filter_bar);
@@ -157,7 +176,8 @@ QWidget* DiscoveryPage::create_filter_bar()
     min_size_edit_->setMaximumWidth(80);
     layout->addWidget(min_size_edit_);
 
-    auto* to_label = new QLabel("-", filter_bar);
+    // 原型连接符是长破折号，不是 ASCII 连字符。
+    auto* to_label = new QLabel(tr("—"), filter_bar);
     layout->addWidget(to_label);
 
     max_size_edit_ = new QLineEdit(filter_bar);
@@ -168,11 +188,42 @@ QWidget* DiscoveryPage::create_filter_bar()
     size_filter_ = new QComboBox(filter_bar);
     size_filter_->addItem(tr("MB"), "mb");
     size_filter_->addItem(tr("GB"), "gb");
-    layout->addWidget(size_filter_);
+    size_filter_->hide();
+    layout->addWidget(make_segmented(size_filter_, {tr("MB"), tr("GB")}));
 
     layout->addStretch();
 
     return filter_bar;
+}
+
+QWidget* DiscoveryPage::make_segmented(QComboBox* model, const QStringList& labels)
+{
+    auto* container = new QWidget(this);
+    container->setObjectName("viewSegmented");
+    auto* box = new QHBoxLayout(container);
+    box->setContentsMargins(3, 3, 3, 3);
+    box->setSpacing(0);
+    auto* group = new QButtonGroup(container);
+    for (int i = 0; i < labels.size(); ++i) {
+        auto* button = new QPushButton(labels.at(i), container);
+        button->setObjectName("viewSegmentButton");
+        button->setCheckable(true);
+        button->setCursor(Qt::PointingHandCursor);
+        group->addButton(button, i);
+        box->addWidget(button);
+        // 外观与设置页分段一致；model 仍持有数据与 currentData()。
+        connect(button, &QPushButton::clicked, this,
+                [model, i]() { model->setCurrentIndex(i); });
+    }
+    group->button(0)->setChecked(true);
+    // 反向同步：model 被程序化重置（如恢复上次搜索配置）时高亮跟随，按钮不残留旧选中。
+    connect(model, &QComboBox::currentIndexChanged, this,
+            [group](int index) {
+                if (auto* button = group->button(index)) {
+                    button->setChecked(true);
+                }
+            });
+    return container;
 }
 
 QGroupBox* DiscoveryPage::create_engines_box()

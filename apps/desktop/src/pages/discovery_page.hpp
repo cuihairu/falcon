@@ -80,6 +80,9 @@ private:
     QWidget* create_page_hero();
     QWidget* create_search_bar();
     QWidget* create_filter_bar();
+    // 原型 .segmented 分段控件：外观走 QSS（#viewSegmented / #viewSegmentButton，
+    // 与设置页同款），底层仍由隐藏的 QComboBox 承载数据，下游 currentData() 不变。
+    QWidget* make_segmented(QComboBox* model, const QStringList& labels);
     QGroupBox* create_engines_box();   // 已启用资源站（可折叠）
     void refresh_engines_box();        // 从 engines.json 刷新站点清单
     void create_results_table();

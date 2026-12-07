@@ -371,6 +371,44 @@ gtest_discover_tests(falcon_desktop_page_tests
                "FALCON_PLUGIN_DIR=${CMAKE_BINARY_DIR}/falcon/plugins"
 )
 
+# 发现页搜索区控件形态回归（UI-RD-002 差异 9/10/11）：搜索行与大小
+# 过滤行同包一张静态卡；排序/单位是 #viewSegmented 分段控件，数据仍由
+# 隐藏 QComboBox 承载且双向同步。自定义 main（QApplication + offscreen，
+# XDG_CONFIG_HOME 指向临时目录隔离 engines.json 落盘）。
+add_executable(falcon_desktop_discovery_tests
+    discovery_page_test.cpp
+    ../src/pages/discovery_page.cpp
+    ../src/services/search_service.cpp
+    ../src/services/search_engine_catalog.cpp
+    ../src/utils/icon_utils.cpp
+)
+
+target_link_libraries(falcon_desktop_discovery_tests
+    PRIVATE
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Widgets
+        Qt6::Svg
+        Qt6::Concurrent
+        falcon_daemon_rpc_client
+        Falcon::core
+        Falcon::drives
+        GTest::gtest
+        Threads::Threads
+)
+
+target_include_directories(falcon_desktop_discovery_tests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/..
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+
+target_compile_features(falcon_desktop_discovery_tests PRIVATE cxx_std_17)
+
+gtest_discover_tests(falcon_desktop_discovery_tests
+    DISCOVERY_TIMEOUT 30
+)
+
 # StatusBar 语义状态徽标回归测试（UI-ELEVATION-001 三轮）：零计数隐藏、
 # 非零显示带 ●/计数、chipStatus 四键与 QSS 属性选择器一一对应。
 # 自定义 main（QApplication + offscreen 回落）。
