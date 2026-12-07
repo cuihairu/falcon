@@ -14,6 +14,8 @@
 
 #pragma once
 
+#include "../utils/icon_utils.hpp"
+
 #include <QWidget>
 
 #include <QString>
@@ -65,15 +67,20 @@ QWidget* setting_row(const QString& label, const QString& description,
 /**
  * 节点卡：图标 + 名称 + 副标题 + 状态标签 + 能力标签 + 底部操作。
  * 用于「我的设备」「NAS 节点」「接收方」等卡片。
+ * 形态对齐原型 .node-card：.n-ico 为 34×34 accent-soft 底 accent 色图标；
+ * 状态/能力是 .tag 软底徽标（ok=绿软底、warn=琥珀软底、能力=灰底）。
+ * @param icon 顶部图标（取调用时刻主题 token 的位图，主题切换后需页面
+ *             refresh() 重建卡片才会按新主题重绘）
  * @param status 状态文字（在线/离线/第一期…）
- * @param status_ok true=绿色强调，false=灰色
- * @param capabilities 能力标签列表（如 WebDAV/SMB3）
- * @param footer 底部说明文字
+ * @param status_ok true=ok 徽标（绿软底），false=warn 徽标（琥珀软底）
+ * @param capabilities 能力标签列表（如 SMB3/原生包；灰底）
+ * @param footer 底部说明文字；与 actions_row 同给时并入底部一行右端
+ * @param actions_row 底部操作控件（按钮组），置于卡内底部行左端
  */
-QWidget* node_card(const QString& glyph, const QString& name,
+QWidget* node_card(icons::Id icon, const QString& name,
                    const QString& subtitle, const QString& status, bool status_ok,
                    const QStringList& capabilities, const QString& footer,
-                   QWidget* parent);
+                   QWidget* parent, QWidget* actions_row = nullptr);
 
 /**
  * 数据表格：表头 + 行数据（对应原型 .tbl）。

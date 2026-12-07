@@ -92,11 +92,12 @@ struct ThemeTokens {
     QColor warn;              // semantic warning (paused / interrupted)
     // 语义软底(status badge 徽标底色;与 accent_soft 同为 hex-argb 直替,
     // alpha 折算 0.08 light / 0.14 dark,见下方派生段)
-    // 家族只保留有消费者的成员:success_soft/danger_soft 服务完成/失败徽标。
-    // warn_soft 曾在此——原型 .tag.warn 有 9 处实态(离线/后续阶段/码已失效),
-    // 但那些页面的徽标是文本角色不是软底板,生产侧无任何 QSS 或 delegate
-    // 消费它,故已删除(2026-12-07);需要时按下方同款 soft_alpha 派生补回。
+    // 家族成员 = 有消费者的成员:success_soft/danger_soft 服务完成/失败徽标,
+    // warn_soft 于 2026-12-07 回归——UI-RD-002 差异 19 把节点卡状态从纯文本
+    // 角色改为原型 .tag.warn 软底徽标(离线/未连接),出现真实 QSS 消费方
+    // (#nodeTag[tagRole="warn"]),差异 7 的「无消费者」删除依据不再成立。
     QColor success_soft;
+    QColor warn_soft;
     QColor danger_soft;
     // ---- Elevation shadows (consumed by utils/elevation.cpp via
     // QGraphicsDropShadowEffect; QSS has no box-shadow so this tier
@@ -339,6 +340,7 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
     // 重调自动传导。
     const int soft_alpha = 31;
     t.success_soft = QColor(t.success.red(), t.success.green(), t.success.blue(), soft_alpha);
+    t.warn_soft = QColor(t.warn.red(), t.warn.green(), t.warn.blue(), soft_alpha);
     t.danger_soft = QColor(t.danger.red(), t.danger.green(), t.danger.blue(), soft_alpha);
     // info 徽标软底:与 success/danger_soft 同款派生,使表格「下载中」
     // 蓝徽标与其它状态徽标同一低 alpha 体系。

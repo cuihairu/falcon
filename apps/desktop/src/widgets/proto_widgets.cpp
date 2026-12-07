@@ -247,10 +247,10 @@ QWidget* info_cell(const QString& label, const QString& value, QWidget* parent)
     return cell;
 }
 
-QWidget* node_card(const QString& glyph, const QString& name,
+QWidget* node_card(icons::Id icon, const QString& name,
                    const QString& subtitle, const QString& status, bool status_ok,
                    const QStringList& capabilities, const QString& footer,
-                   QWidget* parent)
+                   QWidget* parent, QWidget* actions_row)
 {
     auto* card = card_frame(parent);
     auto* layout = new QVBoxLayout(card);
@@ -259,11 +259,23 @@ QWidget* node_card(const QString& glyph, const QString& name,
 
     auto* top = new QHBoxLayout();
     top->setSpacing(10);
-    auto* icon = new QLabel(glyph, card);
-    icon->setFixedSize(30, 30);
-    icon->setAlignment(Qt::AlignCenter);
-    icon->setObjectName("summaryValue");
-    top->addWidget(icon);
+    // 原型 .n-ico：34×34 accent-soft 圆角底 + accent 色图标
+    auto* icon_box = new QLabel(card);
+    icon_box->setObjectName("nodeIconBox");
+    icon_box->setAttribute(Qt::WA_StyledBackground, true);
+    icon_box->setFixedSize(34, 34);
+    icon_box->setAlignment(Qt::AlignCenter);
+    auto* icon_glyph = new QLabel(icon_box);
+    icon_glyph->setPixmap(icons::themed(icon, icons::ColorRole::Accent)
+                              .pixmap(QSize(18, 18)));
+    icon_glyph->setFixedSize(18, 18);
+    icon_glyph->setAlignment(Qt::AlignCenter);
+    {
+        auto* icon_layout = new QHBoxLayout(icon_box);
+        icon_layout->setContentsMargins(0, 0, 0, 0);
+        icon_layout->addWidget(icon_glyph);
+    }
+    top->addWidget(icon_box);
 
     auto* text = new QVBoxLayout();
     text->setSpacing(2);
@@ -279,29 +291,47 @@ QWidget* node_card(const QString& glyph, const QString& name,
     top->addLayout(text, 1);
 
     if (!status.isEmpty()) {
+        // 原型 .tag.ok / .tag.warn 软底徽标（差异 19：原为纯文本角色）
         auto* status_label = new QLabel(status, card);
-        status_label->setObjectName(status_ok ? "summaryValue" : "sectionLabel");
+        status_label->setObjectName("nodeTag");
+        status_label->setProperty("tagRole", status_ok ? QStringLiteral("ok")
+                                                       : QStringLiteral("warn"));
         top->addWidget(status_label, 0, Qt::AlignTop);
     }
     layout->addLayout(top);
 
     if (!capabilities.isEmpty()) {
+        // 原型 .caps 的 .tag.gray 灰底徽标
         auto* caps = new QHBoxLayout();
         caps->setSpacing(6);
         for (const QString& cap : capabilities) {
             auto* cap_label = new QLabel(cap, card);
-            cap_label->setObjectName("summaryCaption");
+            cap_label->setObjectName("nodeTag");
+            cap_label->setProperty("tagRole", QStringLiteral("cap-muted"));
             caps->addWidget(cap_label);
         }
         caps->addStretch(1);
         layout->addLayout(caps);
     }
 
-    if (!footer.isEmpty()) {
+    if (!footer.isEmpty() && actions_row == nullptr) {
         auto* footer_label = new QLabel(footer, card);
         footer_label->setObjectName("summaryCaption");
         footer_label->setWordWrap(true);
         layout->addWidget(footer_label);
+    }
+    if (actions_row != nullptr) {
+        // 原型 .n-foot：操作钮在卡内底部行左端，说明文字右端
+        auto* foot = new QHBoxLayout();
+        foot->setSpacing(8);
+        foot->addWidget(actions_row, 0, Qt::AlignVCenter);
+        foot->addStretch(1);
+        if (!footer.isEmpty()) {
+            auto* footer_label = new QLabel(footer, card);
+            footer_label->setObjectName("summaryCaption");
+            foot->addWidget(footer_label, 0, Qt::AlignVCenter);
+        }
+        layout->addLayout(foot);
     }
     return card;
 }

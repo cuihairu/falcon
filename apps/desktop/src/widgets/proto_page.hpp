@@ -12,6 +12,8 @@
 
 #pragma once
 
+#include "../utils/icon_utils.hpp"
+
 #include <QWidget>
 #include <QHBoxLayout>
 
@@ -43,6 +45,12 @@ public:
 
     /** 页头右侧追加一个主按钮（如「添加节点」「添加好友」），返回按钮供连接 */
     QPushButton* add_header_button(const QString& text);
+
+    /**
+     * 同上，带主题图标（原型 6 个屏幕的主按钮带 #i-plus：下载/云盘/
+     * 好友/NAS 节点/分享组）。图标按 AccentText 角色着色，随主题自动换色。
+     */
+    QPushButton* add_header_button(const QString& text, icons::Id icon);
 
     /** 内容区布局：子类往其中 addWidget / addStretch */
     QVBoxLayout* content_layout() const { return content_layout_; }

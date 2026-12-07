@@ -219,7 +219,7 @@ void FriendsPage::build_content()
     LocalStore& store = LocalStore::instance();
     auto* content = content_layout();
     if (!header_button_created_) {
-        auto* add = add_header_button(tr("添加好友"));
+        auto* add = add_header_button(tr("添加好友"), icons::Id::Plus);
         connect(add, &QPushButton::clicked, this, &FriendsPage::on_add_friend);
         header_button_created_ = true;
     }
@@ -364,7 +364,7 @@ void ShareGroupsPage::build_content()
 {
     LocalStore& store = LocalStore::instance();
     if (!header_button_created_) {
-        auto* add = add_header_button(tr("新建分享组"));
+        auto* add = add_header_button(tr("新建分享组"), icons::Id::Plus);
         connect(add, &QPushButton::clicked, this, &ShareGroupsPage::on_create_group);
         header_button_created_ = true;
     }
@@ -397,7 +397,7 @@ void ShareGroupsPage::build_content()
     auto* devices_layout = qobject_cast<QVBoxLayout*>(devices->layout());
     QVector<QWidget*> cards;
     for (const PairedDevice& device : store.paired_devices()) {
-        cards << node_card(QStringLiteral("▣"), device.name, device.platform,
+        cards << node_card(icons::Id::Devices, device.name, device.platform,
                            device.online ? tr("在线") : tr("离线"), device.online,
                            {}, tr("配对设备"), devices);
     }

@@ -76,8 +76,8 @@ QWidget* card_grid(const QVector<QWidget*>& cards, int columns, QWidget* parent)
     return grid;
 }
 
-/** 带删除按钮的节点卡（底部操作区加「移除」） */
-QWidget* removable_node_card(const QString& glyph, const QString& name,
+/** 带删除按钮的节点卡（「移除」入卡内底部行，对齐原型 .n-foot） */
+QWidget* removable_node_card(icons::Id icon, const QString& name,
                              const QString& subtitle, const QString& status, bool status_ok,
                              const QStringList& capabilities, const QString& footer,
                              const QString& id, QObject* receiver, const char* member,
@@ -86,14 +86,18 @@ QWidget* removable_node_card(const QString& glyph, const QString& name,
     auto* host = new QWidget(parent);
     auto* layout = new QVBoxLayout(host);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(8);
-    layout->addWidget(node_card(glyph, name, subtitle, status, status_ok,
-                                capabilities, footer, host));
+    layout->setSpacing(0);
     auto* remove = new QPushButton(QObject::tr("移除"), host);
-    remove->setObjectName("toolButton");
+    remove->setObjectName("nodeFootButton");
+    remove->setProperty("dangerRole", true);
     remove->setProperty(kIdProperty, id);
     QObject::connect(remove, SIGNAL(clicked()), receiver, member);
-    layout->addWidget(remove, 0, Qt::AlignRight);
+    auto* actions = new QWidget(host);
+    auto* actions_layout = new QHBoxLayout(actions);
+    actions_layout->setContentsMargins(0, 0, 0, 0);
+    actions_layout->addWidget(remove);
+    layout->addWidget(node_card(icon, name, subtitle, status, status_ok,
+                                capabilities, footer, host, actions));
     return host;
 }
 
@@ -154,7 +158,7 @@ void CrossDevicePage::build_content()
         ? tr("Windows")
         : QSysInfo::productType() == QStringLiteral("osx")
             ? tr("macOS") : tr("Linux");
-    device_cards << node_card(QStringLiteral("▣"), tr("本机 · %1").arg(platform),
+    device_cards << node_card(icons::Id::Devices, tr("本机 · %1").arg(platform),
                               tr("当前设备 · Falcon 0.1.0"), tr("在线"), true, {},
                               tr("匹配码在「展示传送码」中生成"), devices_card);
 
@@ -166,7 +170,7 @@ void CrossDevicePage::build_content()
     } else {
         for (const PairedDevice& device : devices) {
             device_cards << removable_node_card(
-                QStringLiteral("◉"), device.name,
+                icons::Id::User, device.name,
                 device.platform.isEmpty() ? tr("配对设备") : device.platform,
                 device.online ? tr("在线") : tr("离线"), device.online,
                 {}, format_timestamp(device.paired_at), device.id,
@@ -236,7 +240,7 @@ NasNodesPage::NasNodesPage(QWidget* parent,
 {
     set_header(tr("NAS 与路由"),
                tr("按协议层接入 NAS / 路由；原生安装 Falcon 的设备可作为常驻节点。"));
-    auto* add_button = add_header_button(tr("添加节点"));
+    auto* add_button = add_header_button(tr("添加节点"), icons::Id::Plus);
     connect(add_button, &QPushButton::clicked, this, &NasNodesPage::on_add_node_clicked);
     // 真实连接测试回传（NAS-004/005）：结论入 test_results_，卡片状态回显
     connect(storage_service_.get(), &StorageService::connection_tested,
@@ -296,16 +300,13 @@ void NasNodesPage::build_content()
             auto* layout = new QVBoxLayout(host);
             layout->setContentsMargins(0, 0, 0, 0);
             layout->setSpacing(8);
-            layout->addWidget(node_card(
-                QStringLiteral("▤"), node.name,
-                node.protocol.isEmpty() ? tr("存储节点") : node.protocol + (node.endpoint.isEmpty() ? QString() : QStringLiteral(" · ") + node.endpoint),
-                status.first, status.second,
-                node.capabilities, tr("添加于 %1").arg(format_timestamp(node.added_at)),
-                host));
-            auto* actions = new QHBoxLayout();
+            // 原型 .n-foot：操作钮并入卡内底部行左端，「添加于」落右端
+            auto* actions_row = new QWidget;
+            auto* actions = new QHBoxLayout(actions_row);
+            actions->setContentsMargins(0, 0, 0, 0);
             actions->setSpacing(6);
-            auto* browse = new QPushButton(tr("打开目录"), host);
-            browse->setObjectName("toolButton");
+            auto* browse = new QPushButton(tr("打开目录"), actions_row);
+            browse->setObjectName("nodeFootButton");
             browse->setProperty(kIdProperty, node.id);
             browse->setEnabled(storage_service_->test_connection_supported(node.protocol));
             if (browse->isEnabled()) {
@@ -319,8 +320,8 @@ void NasNodesPage::build_content()
             if (node.protocol.compare(QLatin1String("FalconDaemon"),
                                       Qt::CaseInsensitive) == 0) {
                 // Falcon Daemon 节点：下发任务由节点侧 daemon 执行
-                auto* dispatch = new QPushButton(tr("下发任务"), host);
-                dispatch->setObjectName("toolButton");
+                auto* dispatch = new QPushButton(tr("下发任务"), actions_row);
+                dispatch->setObjectName("nodeFootButton");
                 dispatch->setProperty(kIdProperty, node.id);
                 connect(dispatch, &QPushButton::clicked,
                         this, &NasNodesPage::on_dispatch_node);
@@ -328,8 +329,8 @@ void NasNodesPage::build_content()
                                         "由节点侧 daemon 执行，桌面退出不中断"));
                 actions->addWidget(dispatch);
             }
-            auto* test = new QPushButton(tr("测试连接"), host);
-            test->setObjectName("toolButton");
+            auto* test = new QPushButton(tr("测试连接"), actions_row);
+            test->setObjectName("nodeFootButton");
             test->setProperty(kIdProperty, node.id);
             test->setEnabled(storage_service_->test_connection_supported(node.protocol));
             if (test->isEnabled()) {
@@ -340,28 +341,38 @@ void NasNodesPage::build_content()
                                  ? tr("对配置执行真实连接探活（成功/认证失败/超时可区分）")
                                  : tr("该协议暂不支持真实连接测试（当前支持 WebDAV/S3/SFTP/SMB）"));
             actions->addWidget(test);
-            auto* remove = new QPushButton(tr("移除"), host);
-            remove->setObjectName("toolButton");
+            auto* remove = new QPushButton(tr("移除"), actions_row);
+            remove->setObjectName("nodeFootButton");
+            remove->setProperty("dangerRole", true);
             remove->setProperty(kIdProperty, node.id);
             connect(remove, &QPushButton::clicked, this, &NasNodesPage::on_remove_node);
             actions->addWidget(remove);
             actions->addStretch();
-            layout->addLayout(actions);
+            layout->addWidget(node_card(
+                icons::Id::Server, node.name,
+                node.protocol.isEmpty() ? tr("存储节点") : node.protocol + (node.endpoint.isEmpty() ? QString() : QStringLiteral(" · ") + node.endpoint),
+                status.first, status.second,
+                node.capabilities, tr("添加于 %1").arg(format_timestamp(node.added_at)),
+                host, actions_row));
             cards << host;
         }
+        // 原型 .node-grid = auto-fill minmax(240px,1fr)，桌面宽 3 列；但实卡
+        // 底行是 4 个操作钮 + 「添加于」说明（最小宽 ~400px），3 列会横向
+        // 溢出（原型卡只带 1-2 个钮），故生产固定 2 列——todo 差异 22 已记
         nodes_layout->addWidget(card_grid(cards, 2, nodes_card));
     }
     content->addWidget(nodes_card);
 
     auto* native_card = section_card(tr("原生安装（后续阶段）"), this);
     auto* native_layout = qobject_cast<QVBoxLayout*>(native_card->layout());
-    auto* desc = new QLabel(tr("飞牛 / 群晖用 Docker Compose，OpenWrt 用 opkg + LuCI 入口。"
+    auto* desc = new QLabel(tr("Falcon 可直接装到 NAS / 路由，作为常驻节点："
+                               "飞牛 / 群晖用 Docker Compose，OpenWrt 用 opkg + LuCI 入口。"
                                "Web 管理界面先做「任务 + 存储 + 配对」最小集，默认只监听局域网。"), native_card);
     desc->setObjectName("summaryCaption");
     desc->setWordWrap(true);
     native_layout->addWidget(desc);
     native_layout->addWidget(flow_steps(
-        QStringList() << tr("桌面端下发任务") << tr("NAS 版落盘到本地硬盘") << tr("桌面关机仍持续下载"),
+        QStringList() << tr("桌面端下发任务") << tr("NAS 版 Falcon 落盘到本地硬盘") << tr("桌面端关机仍持续下载"),
         native_card));
     content->addWidget(native_card);
 }
@@ -525,7 +536,7 @@ void AirdropPage::build_content()
     }
     // 好友方向保留入口位（好友直传 FriendsPage 已可发起）
     QVector<QWidget*> pending_cards;
-    pending_cards << node_card(QStringLiteral("◉"), tr("好友"),
+    pending_cards << node_card(icons::Id::Users, tr("好友"),
                                tr("可信联系人 · 人"), tr("后续接入"), false, {},
                                tr("好友页已可发起好友直传"), receivers_card);
     receivers_layout->addWidget(card_grid(pending_cards, 2, receivers_card));

@@ -182,6 +182,66 @@ QPushButton#trashClearButton:hover {
     background: {{hover_bg}};
 }
 
+/* 节点卡徽标：原型 .node-card 内的 .tag 徽标（状态 ok/warn + 能力 gray）。
+   底色走语义软底 alpha 31（= .tag.* 的 .12，两模式同值，见 theme_tokens）。 */
+QLabel#nodeTag {
+    background-color: {{hover_bg}};
+    border-radius: 9px;
+    color: {{text_secondary}};
+    font-size: {{font_caption}}px;
+    font-weight: 600;
+    padding: 2px 8px;
+}
+
+QLabel#nodeTag[tagRole="ok"] {
+    background-color: {{success_soft}};
+    color: {{success}};
+}
+
+QLabel#nodeTag[tagRole="warn"] {
+    background-color: {{warn_soft}};
+    color: {{warn}};
+}
+
+/* 图标板：原型 .n-ico（34×34，accent-soft 底，accent 图标） */
+QLabel#nodeIconBox {
+    background-color: {{accent_soft}};
+    border-radius: 9px;
+}
+
+/* 节点卡底部操作钮：原型 .btn.sm（卡面底 + 描边小钮）。
+   dangerRole=true 的移除钮走 .btn.ghost.danger（透明底无边框 danger 字），
+   hover 落 danger 软底（.btn.ghost 在级联中压过 .btn:hover，原型 hover
+   无底色；这里给软底是生产侧可发现性兜底，见回收站 trashPurgeButton 同例）。 */
+QPushButton#nodeFootButton {
+    background-color: {{surface}};
+    border: 1px solid {{divider}};
+    border-radius: {{radius_small}}px;
+    padding: 4px 10px;
+    color: {{text}};
+    font-size: {{font_caption}}px;
+}
+
+QPushButton#nodeFootButton:hover {
+    background-color: {{hover_bg}};
+}
+
+QPushButton#nodeFootButton:disabled {
+    color: {{text_disabled}};
+    background-color: {{surface}};
+    border-color: {{divider}};
+}
+
+QPushButton#nodeFootButton[dangerRole="true"] {
+    background-color: transparent;
+    border-color: transparent;
+    color: {{danger}};
+}
+
+QPushButton#nodeFootButton[dangerRole="true"]:hover {
+    background-color: {{danger_soft}};
+}
+
 /* 窗口控制钮:圆角胶囊按钮(与全局 8px 圆角语言统一,不再贴边直角) */
 QPushButton#windowButton,
 QPushButton#closeButton {

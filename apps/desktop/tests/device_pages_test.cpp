@@ -156,6 +156,122 @@ TEST_F(NasNodesBrowseTest, StorageNodeHasNoDispatchButton)
 }
 
 // ============================================================
+// UI-RD-002 差异 19/20/21：节点卡对齐原型 .node-card——
+// 状态/能力 = .tag 软底徽标；操作钮并入卡内底部行；图标位图主题着色
+// ============================================================
+
+namespace {
+
+/// 控件向上找到最近的 #summaryCard 祖先（原型 .node-card 卡体）
+const QWidget* ancestor_card(const QWidget& widget)
+{
+    const QWidget* it = widget.parentWidget();
+    while (it != nullptr && it->objectName() != QStringLiteral("summaryCard")) {
+        it = it->parentWidget();
+    }
+    return it;
+}
+
+} // namespace
+
+TEST_F(NasNodesBrowseTest, StatusRendersTagChips)
+{
+    // 差异 19：状态原为纯文本角色，现为 .tag.ok / .tag.warn 软底徽标
+    NasNode on = make_node("online1", "WebDAV");
+    on.online = true;
+    ASSERT_TRUE(LocalStore::instance().add_nas_node(on));
+    ASSERT_TRUE(LocalStore::instance().add_nas_node(make_node("offline1", "WebDAV")));
+    page_->refresh();
+
+    int ok_count = 0;
+    int warn_count = 0;
+    const auto tags = page_->findChildren<QLabel*>();
+    for (auto* tag : tags) {
+        if (tag->objectName() != QStringLiteral("nodeTag")) {
+            continue;
+        }
+        const QString role = tag->property("tagRole").toString();
+        if (role == QStringLiteral("ok")) {
+            EXPECT_EQ(tag->text(), QStringLiteral("在线"));
+            ++ok_count;
+        } else if (role == QStringLiteral("warn")) {
+            EXPECT_EQ(tag->text(), QStringLiteral("未连接"));
+            ++warn_count;
+        }
+    }
+    EXPECT_EQ(ok_count, 1);
+    EXPECT_EQ(warn_count, 1);
+}
+
+TEST_F(NasNodesBrowseTest, CapabilitiesRenderMutedChips)
+{
+    // 差异 20：能力从纯文本改为 .tag.gray 灰底徽标
+    NasNode node = make_node("caps1", "WebDAV");
+    node.capabilities = QStringList() << QStringLiteral("SMB3")
+                                      << QStringLiteral("原生包");
+    ASSERT_TRUE(LocalStore::instance().add_nas_node(node));
+    page_->refresh();
+
+    QStringList chip_texts;
+    const auto tags = page_->findChildren<QLabel*>();
+    for (auto* tag : tags) {
+        if (tag->objectName() == QStringLiteral("nodeTag")
+            && tag->property("tagRole").toString() == QStringLiteral("cap-muted")) {
+            chip_texts << tag->text();
+        }
+    }
+    EXPECT_EQ(chip_texts.size(), 2);
+    EXPECT_TRUE(chip_texts.contains(QStringLiteral("SMB3")));
+    EXPECT_TRUE(chip_texts.contains(QStringLiteral("原生包")));
+}
+
+TEST_F(NasNodesBrowseTest, NodeActionsLiveInsideCard)
+{
+    // 差异 21：操作钮原在卡外追加行，原型 .n-foot 要求并入卡内底部行，
+    // 「添加于」说明落同一行右端
+    ASSERT_TRUE(LocalStore::instance().add_nas_node(make_node("foot1", "WebDAV")));
+    page_->refresh();
+
+    auto* browse = find_button(*page_, QStringLiteral("打开目录"));
+    ASSERT_NE(browse, nullptr);
+    const QWidget* card = ancestor_card(*browse);
+    ASSERT_NE(card, nullptr);
+
+    // 四个操作钮 + 底部说明都在同一张卡里
+    const auto card_buttons = card->findChildren<QPushButton*>();
+    QStringList texts;
+    for (auto* button : card_buttons) {
+        texts << button->text();
+    }
+    EXPECT_TRUE(texts.contains(QStringLiteral("打开目录")));
+    EXPECT_TRUE(texts.contains(QStringLiteral("测试连接")));
+    EXPECT_TRUE(texts.contains(QStringLiteral("移除")));
+
+    bool footer_in_card = false;
+    const auto card_labels = card->findChildren<QLabel*>();
+    for (auto* label : card_labels) {
+        if (label->text().startsWith(QStringLiteral("添加于"))) {
+            footer_in_card = true;
+        }
+    }
+    EXPECT_TRUE(footer_in_card);
+}
+
+TEST_F(NasNodesBrowseTest, NodeCardUsesThemedPixmap)
+{
+    // 差异 19 前置：.n-ico 34×34 accent-soft 底内为 Lucide 主题图标位图
+    ASSERT_TRUE(LocalStore::instance().add_nas_node(make_node("ico1", "WebDAV")));
+    page_->refresh();
+
+    const auto boxes = page_->findChildren<QLabel*>(QStringLiteral("nodeIconBox"));
+    ASSERT_EQ(boxes.size(), 1);
+    // 位图挂在盒内 glyph 标签上（盒本体只有 QSS 底色）
+    const auto glyphs = boxes.first()->findChildren<QLabel*>();
+    ASSERT_EQ(glyphs.size(), 1);
+    EXPECT_FALSE(glyphs.first()->pixmap().isNull());
+}
+
+// ============================================================
 // UI-SEND-001：隔空传送可选接收设备——传输请求只发给选中的接收方
 // ============================================================
 

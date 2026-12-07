@@ -128,4 +128,11 @@ QPushButton* ProtoPage::add_header_button(const QString& text)
     return button;
 }
 
+QPushButton* ProtoPage::add_header_button(const QString& text, icons::Id icon)
+{
+    auto* button = add_header_button(text);
+    button->setIcon(icons::themed(icon, icons::ColorRole::AccentText));
+    return button;
+}
+
 } // namespace falcon::desktop::proto

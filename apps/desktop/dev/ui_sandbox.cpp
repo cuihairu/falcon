@@ -63,10 +63,13 @@
 #include "dialogs/file_preview.hpp"
 #include "navigation/sidebar.hpp"
 #include "pages/cloud_page.hpp"
+#include "pages/device_pages.hpp"
 #include "pages/discovery_page.hpp"
 #include "pages/download_page.hpp"
 #include "pages/settings_page.hpp"
 #include "pages/trash_page.hpp"
+#include "services/local_store.hpp"
+#include "services/storage_service.hpp"
 #include <falcon/task_files/trash_store.hpp>
 #include "utils/theme_manager.hpp"
 #include "widgets/speed_float_widget.hpp"
@@ -594,6 +597,7 @@ int main(int argc, char** argv)
     bool cloud_config_mode = false;
     bool cloud_saved_preview_mode = false;
     bool discovery_engines_mode = false;
+    bool nas_nodes_mode = false;
     QString out_dir = QStringLiteral("ui_shots");
     if (argc > 1 && qstrcmp(argv[1], "--prototype") == 0) {
         prototype_mode = true;
@@ -623,6 +627,14 @@ int main(int argc, char** argv)
         discovery_engines_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_discovery_engines_shots");
+    } else if (argc > 1 && qstrcmp(argv[1], "--nas-nodes") == 0) {
+        nas_nodes_mode = true;
+        out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
+                           : QStringLiteral("ui_nas_nodes_shots");
+        // NAS 节点存 LocalStore.json（AppConfigLocation）：把配置根指到
+        // 输出目录，夹具节点不落真实用户配置。须在首个 LocalStore::
+        // instance() 调用前设置，本分支在 build_shell 之前完成
+        qputenv("XDG_CONFIG_HOME", out_dir.toLocal8Bit() + "/config");
     } else if (argc > 1) {
         out_dir = QString::fromLocal8Bit(argv[1]);
     }
@@ -987,6 +999,62 @@ int main(int argc, char** argv)
                  + QStringLiteral("_1120"));
         }
         delete shell.root;
+        return 0;
+    }
+
+    if (nas_nodes_mode) {
+        // NAS 与路由页走查(UI-RD-002 差异 19/20/21):节点卡 .tag 软底徽标
+        // + .n-ico 主题图标 + .n-foot 卡内操作行,亮暗各一张。节点卡图标
+        // 位图取调用时刻主题 token,切主题后 refresh() 重建再抓帧。
+        LocalStore& store = LocalStore::instance();
+        for (const NasNode& node : store.nas_nodes()) {
+            store.remove_nas_node(node.id);
+        }
+        auto demo_node = [](const char* id, const char* name,
+                            const char* protocol, const char* endpoint,
+                            const QStringList& caps, bool online) {
+            NasNode n;
+            n.id = QString::fromLatin1(id);
+            n.name = QString::fromUtf8(name);
+            n.protocol = QString::fromLatin1(protocol);
+            n.endpoint = QString::fromLatin1(endpoint);
+            n.added_at = 1760000000;
+            n.capabilities = caps;
+            n.online = online;
+            return n;
+        };
+        store.add_nas_node(demo_node("fnos", "飞牛 NAS · 书房", "WebDAV",
+                                     "http://192.168.1.20:5005",
+                                     QStringList() << "SMB3" << "原生包", true));
+        store.add_nas_node(demo_node("openwrt", "OpenWrt 路由", "FalconDaemon",
+                                     "http://192.168.1.1:6800",
+                                     QStringList() << "Samba" << "原生包", true));
+        store.add_nas_node(demo_node("syno", "群晖 DS220+", "SFTP",
+                                     "http://192.168.1.30:22",
+                                     QStringList() << "WebDAV" << "SFTP", false));
+        auto* nas = new proto::NasNodesPage(
+            nullptr, QSharedPointer<StorageService>::create());
+        nas->resize(1120, 720);
+        nas->show();
+        const auto pump = [&app](int rounds) {
+            for (int k = 0; k < rounds; ++k) {
+                app.processEvents();
+                app.sendPostedEvents(nullptr, QEvent::LayoutRequest);
+                app.sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            }
+        };
+        pump(8);
+        theme.set_theme(ThemeType::Light);
+        nas->refresh();
+        pump(8);
+        nas->grab().save(out_dir + "/nas_nodes_light_1120.png");
+        std::printf("saved %s\n", qPrintable(out_dir + "/nas_nodes_light_1120.png"));
+        theme.set_theme(ThemeType::Dark);
+        nas->refresh();
+        pump(8);
+        nas->grab().save(out_dir + "/nas_nodes_dark_1120.png");
+        std::printf("saved %s\n", qPrintable(out_dir + "/nas_nodes_dark_1120.png"));
+        delete nas;
         return 0;
     }
 
