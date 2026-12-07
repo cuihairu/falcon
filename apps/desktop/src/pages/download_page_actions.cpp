@@ -443,12 +443,22 @@ void DownloadPage::show_context_menu(const QPoint& pos)
         return;
     }
 
-    const auto* record = record_at_row(item->row());
-    if (!record) {
+    auto* menu = build_task_context_menu(item->row());
+    if (!menu) {
         return;
     }
+    menu->exec(task_table_->mapToGlobal(pos));
+    delete menu;  // 建时即挂 this，exec 完毕即收（同传输菜单惯例）
+}
 
-    QMenu menu(this);
+QMenu* DownloadPage::build_task_context_menu(int row)
+{
+    const auto* record = record_at_row(row);
+    if (!record) {
+        return nullptr;
+    }
+
+    auto* menu = new QMenu(this);
 
     // UI-DL-007：已完成表格视图多选（右键命中选中行之一）→ 批量菜单。
     // 单文件类动作（打开/重命名/重新下载/移动到等）在多选下语义有歧义，
@@ -458,29 +468,34 @@ void DownloadPage::show_context_menu(const QPoint& pos)
         display_style_ == TaskDisplayStyle::Table &&
         batch_ids.size() > 1 &&
         batch_ids.contains(static_cast<falcon::TaskId>(record->snapshot.id))) {
-        auto* select_all_action = menu.addAction(tr("全选"));
+        auto* select_all_action = menu->addAction(tr("全选"));
         connect(select_all_action, &QAction::triggered, this,
                 [this]() { select_all_completed_tasks(); });
-        menu.addSeparator();
-        auto* delete_action = menu.addAction(
+        // ui-next completed-context-menu 多选态契约：菜单带「取消全选」
+        auto* clear_select_action = menu->addAction(tr("取消全选"));
+        connect(clear_select_action, &QAction::triggered, this, [this]() {
+            task_table_->selectionModel()->clearSelection();
+        });
+        menu->addSeparator();
+        auto* delete_action = menu->addAction(
             tr("删除选中（%1 项）").arg(batch_ids.size()));
         connect(delete_action, &QAction::triggered, this,
                 [this]() { remove_selected_to_trash(); });
-        auto* purge_action = menu.addAction(
+        auto* purge_action = menu->addAction(
             tr("彻底删除选中（%1 项）").arg(batch_ids.size()));
         connect(purge_action, &QAction::triggered, this,
                 [this]() { purge_selected_tasks(); });
-        menu.exec(task_table_->mapToGlobal(pos));
-        return;
+        return menu;
     }
 
     // 根据任务状态显示不同菜单项
     const auto status = record->snapshot.status;
 
-    // 暂停/继续（菜单项与 Ctrl+P 快捷键共用 pause_or_resume_task，todo UI-DL-012）
+    // 暂停/继续（菜单项与 Ctrl+P 快捷键共用 pause_or_resume_task，todo UI-DL-012；
+    // 「暂停下载」逐字对齐 ui-next task-context-menu）
     if (status == falcon::TaskStatus::Downloading ||
         status == falcon::TaskStatus::Preparing) {
-        auto* pause_action = menu.addAction(tr("暂停"));
+        auto* pause_action = menu->addAction(tr("暂停下载"));
         pause_action->setShortcut(QKeySequence(QStringLiteral("Ctrl+P")));
         connect(pause_action, &QAction::triggered, this,
                 [this, id = record->snapshot.id, status]() {
@@ -488,7 +503,7 @@ void DownloadPage::show_context_menu(const QPoint& pos)
                 });
     } else if (status == falcon::TaskStatus::Paused ||
                status == falcon::TaskStatus::Failed) {
-        auto* resume_action = menu.addAction(tr("继续"));
+        auto* resume_action = menu->addAction(tr("继续"));
         resume_action->setShortcut(QKeySequence(QStringLiteral("Ctrl+P")));
         connect(resume_action, &QAction::triggered, this,
                 [this, id = record->snapshot.id, status]() {
@@ -498,12 +513,12 @@ void DownloadPage::show_context_menu(const QPoint& pos)
 
     // 停止做种(做种中的 BitTorrent 任务;终态停止,任务保持已完成)
     if (record->snapshot.seeding_active) {
-        auto* stop_seed_action = menu.addAction(tr("停止做种"));
+        auto* stop_seed_action = menu->addAction(tr("停止做种"));
         connect(stop_seed_action, &QAction::triggered, this,
                 [this, id = record->snapshot.id]() { emit stop_seeding_requested(id); });
     }
 
-    menu.addSeparator();
+    menu->addSeparator();
 
     // 打开文件/文件夹与复制链接按值捕获快照内容：菜单 exec 期间任务表可能被
     // update_tasks 整体重建，不能捕获指向 task_records_ 的指针
@@ -511,7 +526,7 @@ void DownloadPage::show_context_menu(const QPoint& pos)
     if (record->snapshot.status == falcon::TaskStatus::Completed) {
         // B18: 已完成任务右键补「打开文件」（系统默认程序；菜单项与
         // Return 快捷键共用 open_task_file，todo UI-DL-012）
-        auto* open_file_action = menu.addAction(tr("打开文件"));
+        auto* open_file_action = menu->addAction(tr("打开文件"));
         open_file_action->setShortcut(QKeySequence(QStringLiteral("Return")));
         connect(open_file_action, &QAction::triggered, this,
                 [this, save_path_for_open]() {
@@ -524,7 +539,7 @@ void DownloadPage::show_context_menu(const QPoint& pos)
         const QString current_name =
             QFileInfo(QString::fromStdString(record->snapshot.output_path))
                 .fileName();
-        auto* rename_action = menu.addAction(tr("重命名"));
+        auto* rename_action = menu->addAction(tr("重命名"));
         rename_action->setShortcut(QKeySequence(QStringLiteral("F2")));
         connect(rename_action, &QAction::triggered, this,
                 [this, rename_task_id, current_name]() {
@@ -535,7 +550,7 @@ void DownloadPage::show_context_menu(const QPoint& pos)
         const QString output_for_extract =
             QString::fromStdString(record->snapshot.output_path);
         if (DownloadPage::archive_extractable(output_for_extract)) {
-            auto* extract_action = menu.addAction(tr("解压到…"));
+            auto* extract_action = menu->addAction(tr("解压到…"));
             connect(extract_action, &QAction::triggered, this,
                     [this, output_for_extract]() {
                         extract_completed_archive(output_for_extract);
@@ -546,7 +561,7 @@ void DownloadPage::show_context_menu(const QPoint& pos)
             const auto extract_task_id = record->snapshot.id;
             const QString gid_for_menu =
                 QString::number(static_cast<qulonglong>(extract_task_id));
-            auto* auto_menu = menu.addMenu(tr("自动解压"));
+            auto* auto_menu = menu->addMenu(tr("自动解压"));
             const QString current_override =
                 ExtractionService::task_auto_override(gid_for_menu);
             auto add_override = [&](const QString& text, const QString& mode) {
@@ -566,7 +581,7 @@ void DownloadPage::show_context_menu(const QPoint& pos)
             add_override(tr("跟随全局"), QString());
         }
     }
-    auto* open_dir_action = menu.addAction(tr("打开文件夹"));
+    auto* open_dir_action = menu->addAction(tr("打开文件夹"));
     open_dir_action->setShortcut(QKeySequence(QStringLiteral("Ctrl+E")));
     // 菜单项与 Ctrl+E 快捷键共用 open_task_folder（todo UI-DL-012）
     connect(open_dir_action, &QAction::triggered, this,
@@ -575,7 +590,7 @@ void DownloadPage::show_context_menu(const QPoint& pos)
             });
 
     const QString url_for_copy = QString::fromStdString(record->snapshot.url);
-    auto* copy_url_action = menu.addAction(tr("复制下载链接"));
+    auto* copy_url_action = menu->addAction(tr("复制下载链接"));
     copy_url_action->setShortcut(QKeySequence(QStringLiteral("Ctrl+C")));
     // 菜单项与 Ctrl+C 快捷键共用 copy_task_url（todo UI-DL-012）
     connect(copy_url_action, &QAction::triggered, this,
@@ -586,19 +601,19 @@ void DownloadPage::show_context_menu(const QPoint& pos)
     const falcon::daemon::rpc::TaskSnapshot snapshot_for_menu = record->snapshot;
     const auto menu_task_id_for_detail = record->snapshot.id;
 
-    auto* detail_action = menu.addAction(tr("文件详情"));
+    auto* detail_action = menu->addAction(tr("文件详情"));
     detail_action->setShortcut(QKeySequence(QStringLiteral("Ctrl+I")));
     connect(detail_action, &QAction::triggered, this, [this, snapshot_for_menu]() {
         emit file_details_requested(snapshot_for_menu);
     });
 
-    auto* favorite_action = menu.addAction(tr("收藏至收藏夹"));
+    auto* favorite_action = menu->addAction(tr("收藏至收藏夹"));
     connect(favorite_action, &QAction::triggered, this, [this, snapshot_for_menu]() {
         toggle_favorite(QString::fromStdString(snapshot_for_menu.output_path));
     });
 
     // 链接收藏库（todo UI-DL-010）：收藏任务来源链接，跨重启保持
-    auto* favorite_link_action = menu.addAction(tr("收藏此链接"));
+    auto* favorite_link_action = menu->addAction(tr("收藏此链接"));
     favorite_link_action->setEnabled(!snapshot_for_menu.url.empty());
     connect(favorite_link_action, &QAction::triggered, this,
             [snapshot_for_menu]() {
@@ -606,7 +621,7 @@ void DownloadPage::show_context_menu(const QPoint& pos)
                     QString::fromStdString(snapshot_for_menu.url));
             });
 
-    auto* add_cloud_action = menu.addAction(tr("添加到云盘"));
+    auto* add_cloud_action = menu->addAction(tr("添加到云盘"));
     add_cloud_action->setEnabled(status == falcon::TaskStatus::Completed);
     add_cloud_action->setShortcut(QKeySequence(QStringLiteral("Ctrl+Y")));
     connect(add_cloud_action, &QAction::triggered, this,
@@ -616,12 +631,12 @@ void DownloadPage::show_context_menu(const QPoint& pos)
 
     // 发送到其他设备（todo UI-D2D-001）：daemon 模式才有配对台账与
     // 传输面（set_device_transfer_enabled 由 MainWindow 打开）
-    append_send_to_device_action(menu, save_path_for_open);
+    append_send_to_device_action(*menu, save_path_for_open);
 
     // 移动文件到（todo UI-DL-009）：子菜单列预设目录，真正的移动动作——
     // 磁盘移动（跨卷 copy+删除 回退）+ 任务路径同步更新。同目录移动 =
     // 目标已存在，无意义，预设目录不含 current_dir
-    auto* move_menu = menu.addMenu(tr("移动文件到"));
+    auto* move_menu = menu->addMenu(tr("移动文件到"));
     const QString current_dir = QFileInfo(record->save_path).absolutePath();
     const QStringList dirs = { current_dir + QStringLiteral("/Software"),
                                current_dir + QStringLiteral("/ISO") };
@@ -634,7 +649,7 @@ void DownloadPage::show_context_menu(const QPoint& pos)
                 });
     }
 
-    auto* purge_action = menu.addAction(tr("彻底删除"));
+    auto* purge_action = menu->addAction(tr("彻底删除"));
     // 非回收站任务：原型中「彻底删除」置灰（下载中视图）
     purge_action->setEnabled(view_mode_ == DownloadViewMode::Completed);
     purge_action->setShortcut(QKeySequence(QStringLiteral("Shift+Del")));
@@ -642,10 +657,10 @@ void DownloadPage::show_context_menu(const QPoint& pos)
         confirm_task_purge({menu_task_id_for_detail});
     });
 
-    menu.addSeparator();
+    menu->addSeparator();
 
     // 优先级子菜单
-    auto* priority_menu = menu.addMenu(tr("优先级"));
+    auto* priority_menu = menu->addMenu(tr("优先级"));
     const auto current_priority = record->snapshot.priority;
     const auto task_id = record->snapshot.id;
 
@@ -663,16 +678,27 @@ void DownloadPage::show_context_menu(const QPoint& pos)
     add_priority_action("高", falcon::TaskPriority::High);
     add_priority_action("紧急", falcon::TaskPriority::Critical);
 
-    menu.addSeparator();
+    // 已完成单选菜单补「全选」（ui-next completed-context-menu 13 项含
+    // 全选 Ctrl A；下载中视图单选语义，不提供）
+    if (view_mode_ == DownloadViewMode::Completed) {
+        menu->addSeparator();
+        auto* select_all_action = menu->addAction(tr("全选"));
+        select_all_action->setShortcut(QKeySequence(QStringLiteral("Ctrl+A")));
+        connect(select_all_action, &QAction::triggered, this,
+                [this]() { select_all_completed_tasks(); });
+    }
 
-    // 删除任务（按值捕获：菜单 exec 期间行号可能被 update_tasks 重排）
+    menu->addSeparator();
+
+    // 删除（按值捕获：菜单 exec 期间行号可能被 update_tasks 重排；
+    // 「删除」逐字对齐 ui-next 两屏菜单，与「彻底删除」相邻成对）
     const auto menu_task_id = record->snapshot.id;
-    auto* delete_action = menu.addAction(tr("删除任务"));
+    auto* delete_action = menu->addAction(tr("删除"));
     delete_action->setShortcut(QKeySequence(QStringLiteral("Del")));
     connect(delete_action, &QAction::triggered, this,
             [this, menu_task_id]() { emit remove_task_requested(menu_task_id); });
 
-    menu.exec(task_table_->mapToGlobal(pos));
+    return menu;
 }
 
 void DownloadPage::request_task_rename(falcon::TaskId id, const QString& current_name)

@@ -693,6 +693,108 @@ TEST_F(DownloadPageTest, SendToDeviceActionGatedByDaemonMode)
     EXPECT_EQ(sent.first(), save_path);
 }
 
+// ---- 任务右键菜单（ui-next task-context-menu / completed-context-menu 对照轮）----
+// 装配/exec 分离（同 build_transfer_context_menu 惯例）：测试直查动作，
+// 不 exec（无头环境 exec 起嵌套循环会挂住）
+
+/// 按任务 id 求行号（select_id 同口径：第一列 UserRole）
+int row_of_id(DownloadPage& page, falcon::TaskId id)
+{
+    auto* table = page.findChild<QTableWidget*>("taskTable");
+    EXPECT_NE(table, nullptr);
+    for (int row = 0; row < table->rowCount(); ++row) {
+        auto* item = table->item(row, 0);
+        if (item && item->data(Qt::UserRole).toULongLong() == id) {
+            return row;
+        }
+    }
+    return -1;
+}
+
+/// 菜单内按文本找动作（子菜单不展开，只查顶层）
+QAction* action_with_text(const QMenu& menu, const QString& text)
+{
+    for (auto* action : menu.actions()) {
+        if (action->text() == text) {
+            return action;
+        }
+    }
+    return nullptr;
+}
+
+// 下载中菜单：「暂停下载」逐字对齐原型；无完成态项；「彻底删除」置灰
+// （原型下载中菜单同款禁用）；「删除」不带「任务」后缀
+TEST_F(DownloadPageTest, DownloadingMenuPauseDownloadLabelAndPurgeDisabled)
+{
+    page_->set_view_mode(DownloadViewMode::Downloading);
+    page_->set_display_style(TaskDisplayStyle::Table);
+    auto active = snapshots({1, 2});
+    for (auto& task : active) {
+        task.status = falcon::TaskStatus::Downloading;
+    }
+    page_->update_tasks(active);
+
+    auto* menu = page_->build_task_context_menu(row_of_id(*page_, 1));
+    ASSERT_NE(menu, nullptr);
+    const auto* pause = action_with_text(*menu, QStringLiteral("暂停下载"));
+    ASSERT_NE(pause, nullptr);
+    EXPECT_TRUE(pause->isEnabled());
+    EXPECT_EQ(action_with_text(*menu, QStringLiteral("暂停")), nullptr);  // 旧短标签不再并存
+    EXPECT_EQ(action_with_text(*menu, QStringLiteral("打开文件")), nullptr);
+    const auto* del = action_with_text(*menu, QStringLiteral("删除"));
+    ASSERT_NE(del, nullptr);
+    EXPECT_EQ(action_with_text(*menu, QStringLiteral("删除任务")), nullptr);
+    const auto* purge = action_with_text(*menu, QStringLiteral("彻底删除"));
+    ASSERT_NE(purge, nullptr);
+    EXPECT_FALSE(purge->isEnabled());
+    delete menu;
+}
+
+// 已完成单选菜单：完成态项齐（打开文件/重命名/全选 Ctrl A），「删除」
+// 与「彻底删除」均可用（原型完成态可直接彻底删除）
+TEST_F(DownloadPageTest, CompletedSingleMenuCarriesSelectAllAndEnabledPurge)
+{
+    page_->update_tasks(snapshots({1}));
+
+    auto* menu = page_->build_task_context_menu(row_of_id(*page_, 1));
+    ASSERT_NE(menu, nullptr);
+    EXPECT_NE(action_with_text(*menu, QStringLiteral("打开文件")), nullptr);
+    EXPECT_NE(action_with_text(*menu, QStringLiteral("重命名")), nullptr);
+    EXPECT_EQ(action_with_text(*menu, QStringLiteral("暂停下载")), nullptr);
+    const auto* select_all = action_with_text(*menu, QStringLiteral("全选"));
+    ASSERT_NE(select_all, nullptr);
+    const auto* del = action_with_text(*menu, QStringLiteral("删除"));
+    ASSERT_NE(del, nullptr);
+    const auto* purge = action_with_text(*menu, QStringLiteral("彻底删除"));
+    ASSERT_NE(purge, nullptr);
+    EXPECT_TRUE(purge->isEnabled());
+    delete menu;
+}
+
+// 已完成多选批量菜单：全选 / 取消全选（原型多选态契约）/ 删除选中 / 彻底
+// 删除选中；触发「取消全选」清空选择，「全选」恢复全量
+TEST_F(DownloadPageTest, CompletedBatchMenuOffersClearSelection)
+{
+    page_->update_tasks(snapshots({1, 2, 3}));
+    select_id(1);
+    select_id(2);
+    ASSERT_EQ(page_->selected_task_ids().size(), 2);
+
+    auto* menu = page_->build_task_context_menu(row_of_id(*page_, 1));
+    ASSERT_NE(menu, nullptr);
+    ASSERT_NE(action_with_text(*menu, QStringLiteral("删除选中（2 项）")), nullptr);
+    auto* clear_sel = action_with_text(*menu, QStringLiteral("取消全选"));
+    ASSERT_NE(clear_sel, nullptr);
+    clear_sel->trigger();
+    EXPECT_TRUE(page_->selected_task_ids().isEmpty());
+
+    auto* select_all = action_with_text(*menu, QStringLiteral("全选"));
+    ASSERT_NE(select_all, nullptr);
+    select_all->trigger();
+    EXPECT_EQ(page_->selected_task_ids().size(), 3);
+    delete menu;
+}
+
 } // namespace
 } // namespace falcon::desktop
 

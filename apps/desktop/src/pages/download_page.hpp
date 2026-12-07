@@ -91,6 +91,10 @@ public:
     /// 终态行置灰。建好即返回、调用方 exec——右键路径与测试共用同一装配
     /// 代码（右键菜单 exec 在无头测试里会挂事件循环，故不弹菜单直查动作）
     QMenu* build_transfer_context_menu(int row);
+    /// 任务行右键菜单（下载中/已完成通用）：装配即返回、调用方 exec——
+    /// 同传输菜单惯例（右键菜单 exec 在无头测试里会挂事件循环，故
+    /// 不弹菜单直查动作）；已完成多选命中返回批量菜单（含取消全选）
+    QMenu* build_task_context_menu(int row);
     /// 「发送到其他设备」动作装配（todo UI-D2D-001）：daemon 模式开关
     /// 门控——未启用返回空指针，启用则挂进菜单并返回
     QAction* append_send_to_device_action(QMenu& menu, const QString& save_path);

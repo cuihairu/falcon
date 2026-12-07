@@ -172,10 +172,11 @@ void DownloadPage::show_grid_context_menu(const QPoint& pos)
     // 根据任务状态显示不同菜单项
     const auto status = snapshot.status;
 
-    // 暂停/继续（菜单项与 Ctrl+P 快捷键共用 pause_or_resume_task，todo UI-DL-012）
+    // 暂停/继续（菜单项与 Ctrl+P 快捷键共用 pause_or_resume_task，todo UI-DL-012；
+    // 「暂停下载」与表格菜单同款逐字对齐 ui-next task-context-menu）
     if (status == falcon::TaskStatus::Downloading ||
         status == falcon::TaskStatus::Preparing) {
-        auto* pause_action = menu.addAction(tr("暂停"));
+        auto* pause_action = menu.addAction(tr("暂停下载"));
         pause_action->setShortcut(QKeySequence(QStringLiteral("Ctrl+P")));
         connect(pause_action, &QAction::triggered, this,
                 [this, id = snapshot.id, status]() {
@@ -351,8 +352,8 @@ void DownloadPage::show_grid_context_menu(const QPoint& pos)
 
     menu.addSeparator();
 
-    // 删除任务
-    auto* delete_action = menu.addAction(tr("删除任务"));
+    // 删除（与表格菜单同款，逐字对齐 ui-next 两屏菜单）
+    auto* delete_action = menu.addAction(tr("删除"));
     delete_action->setShortcut(QKeySequence(QStringLiteral("Del")));
     connect(delete_action, &QAction::triggered, this, [this, id = snapshot.id]() {
         emit remove_task_requested(id);
