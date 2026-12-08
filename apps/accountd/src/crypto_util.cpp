@@ -121,4 +121,70 @@ std::uint64_t random_u64()
     return v;
 }
 
+std::string hex_of_binary(const std::string& raw)
+{
+    return to_hex(reinterpret_cast<const unsigned char*>(raw.data()), raw.size());
+}
+
+bool binary_of_hex(const std::string& hex, std::string& raw)
+{
+    if (hex.size() % 2 != 0) {
+        return false;
+    }
+    const auto digit = [](char c, unsigned int& v) -> bool {
+        if (c >= '0' && c <= '9') {
+            v = static_cast<unsigned int>(c - '0');
+            return true;
+        }
+        if (c >= 'a' && c <= 'f') {
+            v = static_cast<unsigned int>(c - 'a') + 10;
+            return true;
+        }
+        if (c >= 'A' && c <= 'F') {
+            v = static_cast<unsigned int>(c - 'A') + 10;
+            return true;
+        }
+        return false;
+    };
+    std::string out;
+    out.reserve(hex.size() / 2);
+    for (size_t i = 0; i < hex.size(); i += 2) {
+        unsigned int hi = 0;
+        unsigned int lo = 0;
+        if (!digit(hex[i], hi) || !digit(hex[i + 1], lo)) {
+            return false;
+        }
+        out.push_back(static_cast<char>((hi << 4) | lo));
+    }
+    raw = out;
+    return true;
+}
+
+bool ed25519_verify_raw(const std::string& pub32, const std::string& sig,
+                        const std::string& msg)
+{
+    // Ed25519 单段签名：消息固定为 sha256(nonce)（§3.3）；公钥原始 32B。
+    // EVP_PKEY_new_raw_public_key 是 1.1.1+ 的原始格式入口，绕开 PEM 面
+    EVP_PKEY* pkey = EVP_PKEY_new_raw_public_key(
+        EVP_PKEY_ED25519, nullptr,
+        reinterpret_cast<const unsigned char*>(pub32.data()), pub32.size());
+    if (!pkey) {
+        return false;
+    }
+    EVP_MD_CTX* ctx = EVP_MD_CTX_new();
+    bool ok = false;
+    if (ctx) {
+        if (EVP_DigestVerifyInit(ctx, nullptr, nullptr, nullptr, pkey) == 1) {
+            ok = (EVP_DigestVerify(
+                      ctx, reinterpret_cast<const unsigned char*>(sig.data()),
+                      sig.size(), reinterpret_cast<const unsigned char*>(msg.data()),
+                      msg.size())
+                 == 1);
+        }
+        EVP_MD_CTX_free(ctx);
+    }
+    EVP_PKEY_free(pkey);
+    return ok;
+}
+
 } // namespace falcon::accountd

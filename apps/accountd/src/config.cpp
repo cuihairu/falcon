@@ -102,6 +102,21 @@ AccountdConfig config_from_json(const std::string& text)
         read_int(j["rate_limit"], "code_per_email_per_hour", cfg.code_per_email_24h);
         read_int(j["rate_limit"], "code_per_ip_per_hour", cfg.code_per_ip_1h);
     }
+    if (j.contains("device") && j["device"].is_object()) {
+        read_int(j["device"], "bind_per_ip_per_hour", cfg.device_bind_per_ip_1h);
+        read_int(j["device"], "bind_per_user_per_hour", cfg.device_bind_per_user_1h);
+        read_int(j["device"], "challenge_per_ip_per_hour",
+                 cfg.device_challenge_per_ip_1h);
+        read_int(j["device"], "attest_per_ip_per_hour",
+                 cfg.device_attest_per_ip_1h);
+        read_int(j["device"], "challenge_ttl_s", cfg.challenge_ttl_s);
+    }
+    if (j.contains("profile") && j["profile"].is_object()) {
+        read_int(j["profile"], "avatar_max_bytes", cfg.avatar_max_bytes);
+        std::int64_t nickname_max = cfg.nickname_max;
+        read_int(j["profile"], "nickname_max", nickname_max);
+        cfg.nickname_max = static_cast<int>(nickname_max);
+    }
     return cfg;
 }
 

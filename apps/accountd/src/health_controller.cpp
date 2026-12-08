@@ -10,6 +10,9 @@
 #include "health_controller.hpp"
 
 #include "auth_controller.hpp"
+#include "email_change_controller.hpp"
+#include "device_controller.hpp"
+#include "profile_controller.hpp"
 #include "session_controller.hpp"
 
 #include <nlohmann/json.hpp>
@@ -41,6 +44,18 @@ void force_link_controllers()
     (void)&SessionController::refresh;
     (void)&SessionController::list_sessions;
     (void)&SessionController::kick_session;
+    (void)&ProfileController::get_profile;
+    (void)&ProfileController::put_profile;
+    (void)&ProfileController::put_avatar;
+    (void)&ProfileController::get_avatar;
+    (void)&DeviceController::bind_request;
+    (void)&DeviceController::list_devices;
+    (void)&DeviceController::confirm_device;
+    (void)&DeviceController::unbind_device;
+    (void)&DeviceController::challenge;
+    (void)&DeviceController::attest;
+    (void)&EmailChangeController::request_change;
+    (void)&EmailChangeController::confirm_change;
 }
 
 } // namespace falcon::accountd

@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include "challenge_store.hpp"
 #include "clock.hpp"
 #include "config.hpp"
 #include "jwt.hpp"
@@ -29,6 +30,7 @@ struct ServiceContext
     std::shared_ptr<drogon::orm::DbClient> db;
     std::shared_ptr<Clock> clock;
     std::unique_ptr<RateLimiter> rate_limiter;
+    std::unique_ptr<ChallengeStore> challenges;
     std::shared_ptr<MailSender> mail;
     std::unique_ptr<JwtIssuer> jwt;
 };

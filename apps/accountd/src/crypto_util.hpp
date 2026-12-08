@@ -37,4 +37,15 @@ bool constant_time_equals(const std::string& a, const std::string& b);
 /// 256 bit 随机整数（falcon_id 抽样用；big-endian 8 字节组帧）
 std::uint64_t random_u64();
 
+/// 原始字节 → 小写 hex（二进制列落库的方言对等形；hex 载荷 = 2n 字符）
+std::string hex_of_binary(const std::string& raw);
+
+/// 小写 hex → 原始字节（非法字符返回 false；长度为奇数同样 false）
+bool binary_of_hex(const std::string& hex, std::string& raw);
+
+/// Ed25519 验证（设备 challenge/attest §3.3：证明持有私钥，公钥
+/// 32B 原始字节；签名对 sha256(nonce) 的单段消息）。返回 true=有效
+bool ed25519_verify_raw(const std::string& pub32, const std::string& sig,
+                        const std::string& msg);
+
 } // namespace falcon::accountd

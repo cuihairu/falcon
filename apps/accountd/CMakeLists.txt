@@ -59,8 +59,12 @@ add_library(falcon_account_core STATIC
     src/http_util.cpp
     src/auth_guard.cpp
     src/service_context.cpp
+    src/challenge_store.cpp
     src/auth_controller.cpp
     src/session_controller.cpp
+    src/profile_controller.cpp
+    src/device_controller.cpp
+    src/email_change_controller.cpp
 )
 target_compile_features(falcon_account_core PUBLIC cxx_std_17)
 target_include_directories(falcon_account_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)

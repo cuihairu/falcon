@@ -30,6 +30,7 @@ std::unique_ptr<ServiceContext> make_service_context(
     ctx->db = std::move(db);
     ctx->clock = std::move(clock);
     ctx->rate_limiter = std::make_unique<RateLimiter>(*ctx->clock);
+    ctx->challenges = std::make_unique<ChallengeStore>(*ctx->clock);
     ctx->mail = std::move(mail);
     ctx->jwt = std::move(jwt);
     return ctx;

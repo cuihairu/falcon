@@ -51,6 +51,17 @@ struct AccountdConfig
     std::int64_t code_per_ip_1h = 10;             // 每 IP 10 次/h
     std::int64_t verify_per_ip_1h = 30;           // verify 每 IP 30 次/h
 
+    // 设备面（§3.3：bind-requests 每 IP 与每账号各 5 次/h）
+    std::int64_t device_bind_per_ip_1h = 5;
+    std::int64_t device_bind_per_user_1h = 5;
+    // 挑战/认证是签名爆破面（错签零成本试探），按 IP 独立限频——
+    // §4 未给这两条数值，取与 verify 同量级的 30/h 并写入配置面
+    std::int64_t device_challenge_per_ip_1h = 30;
+    std::int64_t device_attest_per_ip_1h = 30;
+    std::int64_t challenge_ttl_s = 60;            // 挑战有效期
+    std::int64_t avatar_max_bytes = 262144;      // 头像 256KB（§3.4）
+    int nickname_max = 64;                       // 昵称 64 字符（§3.4）
+
     /// 从 JSON 文件加载（缺失文件按全默认值——首启即就绪）
     static AccountdConfig load_file(const std::string& path);
 
