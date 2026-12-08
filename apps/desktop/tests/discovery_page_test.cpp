@@ -18,8 +18,10 @@
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
+#include <QHeaderView>
 #include <QLabel>
 #include <QPushButton>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QWidget>
 
@@ -265,6 +267,33 @@ TEST_F(DiscoveryPageTest, ExpandedEngineCardsAreNotSqueezed)
         EXPECT_GE(card->height(), 90) << "引擎卡被挤扁(卡片内容重叠)";
         EXPECT_LE(card->height(), 160);
     }
+}
+
+// 差异 62：结果表与下载/回收站同款 #taskTable 卡面。原型每张表都包在
+// .table-wrap（白卡 + 描边 + 11px 圆角）里，无 objectName 时 QTableWidget
+// 走通用规则=透明无描边，结果表裸贴在页面底色上。
+TEST_F(DiscoveryPageTest, ResultsTableUsesTaskTableCardSurface)
+{
+    const auto tables = page_->findChildren<QTableWidget*>(QStringLiteral("taskTable"));
+    ASSERT_EQ(tables.size(), 1) << "结果表应挂 #taskTable 卡面,与下载/回收站同款";
+
+    auto* table = tables.first();
+    EXPECT_EQ(table->columnCount(), 7) << "原型 7 列:标题/大小/来源/类型/做种/下载/操作";
+
+    QAbstractItemModel* header_model = table->horizontalHeader()->model();
+    ASSERT_NE(header_model, nullptr);
+    const auto header_text = [&](int col) {
+        return header_model->headerData(col, Qt::Horizontal, Qt::DisplayRole).toString();
+    };
+    EXPECT_EQ(header_text(0), QStringLiteral("标题"));
+    EXPECT_EQ(header_text(1), QStringLiteral("大小"));
+    EXPECT_EQ(header_text(2), QStringLiteral("来源"));
+    EXPECT_EQ(header_text(3), QStringLiteral("类型"));
+    EXPECT_EQ(header_text(4), QStringLiteral("做种"));
+    EXPECT_EQ(header_text(5), QStringLiteral("下载"));
+    EXPECT_EQ(header_text(6), QStringLiteral("操作"));
+    EXPECT_TRUE(table->horizontalHeader()->isVisible())
+        << "原型 .tbl th 有 card_hover 表头带,不能隐藏表头";
 }
 
 // 差异 13：再点一次摘要行收起——展开区隐藏，回到默认折叠态。

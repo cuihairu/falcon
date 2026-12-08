@@ -607,6 +607,10 @@ void DiscoveryPage::create_results_table()
 {
     results_table_ = new QTableWidget(this);
     results_table_->setColumnCount(7);
+    // 与下载/回收站同款 #taskTable 卡面：原型每张表都包在 .table-wrap
+    // （白卡 + 描边 + 11px 圆角）里；无 objectName 时走通用 QTableWidget
+    // 规则=透明无描边，结果表裸贴在页面底色上，与原型及兄弟页都不一致。
+    results_table_->setObjectName("taskTable");
     results_table_->setHorizontalHeaderLabels({
         tr("标题"),
         tr("大小"),
