@@ -130,6 +130,34 @@ struct HttpResponse
     std::string body;
 };
 
+/// 已收数据是否构成完整应答（EOF 之外的提前收口判定）
+inline bool response_complete(const std::string& raw)
+{
+    const auto head_end = raw.find("\r\n\r\n");
+    if (head_end == std::string::npos) {
+        return false;
+    }
+    const std::string head = raw.substr(0, head_end);
+    const auto sp1 = head.find(' ');
+    const int status = sp1 == std::string::npos
+                           ? 0
+                           : std::atoi(head.c_str() + sp1 + 1);
+    if (status == 204 || status == 304 || (status >= 100 && status < 200)) {
+        return true;  // 无体响应
+    }
+    const auto cl = head.find("Content-Length:");
+    if (cl == std::string::npos) {
+        return false;
+    }
+    const auto eol = head.find("\r\n", cl);
+    const std::string value = head.substr(
+        cl + sizeof("Content-Length:") - 1,
+        eol == std::string::npos ? std::string::npos : eol - cl -
+                                                          sizeof("Content-Length:") + 1);
+    const long len = std::atol(value.c_str());
+    return raw.size() - (head_end + 4) >= static_cast<size_t>(len);
+}
+
 inline HttpResponse http_request(
     uint16_t port, const char* method, const char* path,
     const std::string& body = std::string(),
@@ -167,7 +195,21 @@ inline HttpResponse http_request(
     HttpResponse out;
     std::string raw;
     char buf[4096];
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     for (;;) {
+        // 响应完整性判定：EOF 收口，或头齐后可判无体/已足量（204/304
+        // 无 Content-Length，服务器也不 FIN——不能干等 EOF）
+        if (response_complete(raw)) break;
+        fd_set rf;
+        FD_ZERO(&rf);
+        FD_SET(fd, &rf);
+        timeval tv{0, 50 * 1000};
+        const int r = ::select(
+            static_cast<int>(fd) + 1, &rf, nullptr, nullptr, &tv);
+        if (r <= 0) {
+            if (std::chrono::steady_clock::now() > deadline) break;
+            continue;
+        }
         const ssize_t n = ::recv(fd, buf, sizeof(buf), 0);
         if (n <= 0) break;
         raw.append(buf, static_cast<size_t>(n));

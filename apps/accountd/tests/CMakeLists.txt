@@ -20,6 +20,7 @@ enable_testing()
 
 add_executable(falcon_accountd_tests
     account_health_test.cpp
+    account_auth_test.cpp
 )
 target_compile_features(falcon_accountd_tests PRIVATE cxx_std_17)
 target_link_libraries(falcon_accountd_tests
