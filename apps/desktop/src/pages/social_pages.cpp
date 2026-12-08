@@ -24,6 +24,8 @@
 #include <QHBoxLayout>
 #include <QGridLayout>
 
+#include <utility>
+
 namespace falcon::desktop::proto {
 namespace {
 
@@ -442,7 +444,7 @@ void FriendsPage::refresh()
 {
     set_header(tr("好友"),
                tr("用匹配码添加可信联系人。好友是「人」，与「我的设备」分开管理。"),
-               tr("本机"));
+               cloud_active() ? tr("云端") : tr("本机"));
     clear_content();
     build_content();
 }
@@ -548,6 +550,128 @@ void FriendsPage::build_content()
         friends_layout->addWidget(row);
     }
     content->addWidget(friends_card);
+
+    if (QWidget* cloud = build_cloud_section()) {
+        content->addWidget(cloud);
+    }
+}
+
+QWidget* FriendsPage::build_cloud_section()
+{
+    if (!cloud_active()) {
+        return nullptr;
+    }
+
+    auto* card = section_card(tr("云端好友（账号服务端）"), this);
+    auto* layout = qobject_cast<QVBoxLayout*>(card->layout());
+
+    auto* caption = new QLabel(
+        tr("好友关系以账号服务端为事实源：接受/忽略会同步对方端，"
+           "删除在两端同步生效。"), card);
+    caption->setObjectName("summaryCaption");
+    caption->setWordWrap(true);
+    layout->addWidget(caption);
+
+    // 收到的请求：忽略 / 接受（UI-SOC-001 多端同步接受与忽略）
+    if (!incoming_requests_.isEmpty()) {
+        auto* head = new QLabel(tr("收到的请求"), card);
+        head->setObjectName("sectionLabel");
+        layout->addWidget(head);
+        for (int i = 0; i < incoming_requests_.size(); ++i) {
+            const falcon::desktop::CloudFriendRequest& req = incoming_requests_.at(i);
+            auto* actions = new QWidget(card);
+            auto* actions_layout = new QHBoxLayout(actions);
+            actions_layout->setContentsMargins(0, 0, 0, 0);
+            actions_layout->setSpacing(8);
+            auto* ignore = new QPushButton(tr("忽略"), actions);
+            ignore->setObjectName("smButton");
+            ignore->setProperty(kIdProperty, req.id);
+            connect(ignore, &QPushButton::clicked, this, &FriendsPage::on_cloud_ignore_request);
+            actions_layout->addWidget(ignore);
+            auto* accept = new QPushButton(tr("接受"), actions);
+            accept->setObjectName("primaryButton");
+            accept->setProperty("btnSm", true);
+            accept->setProperty(kIdProperty, req.id);
+            connect(accept, &QPushButton::clicked, this, &FriendsPage::on_cloud_accept_request);
+            actions_layout->addWidget(accept);
+            const QString name =
+                req.nickname.isEmpty() ? req.falcon_id : req.nickname;
+            auto* row = person_row(avatar_letter(name), name,
+                                   tr("来自 %1").arg(req.falcon_id), actions, card);
+            if (i < incoming_requests_.size() - 1) {
+                row->setObjectName("friendRow");
+                row->setAttribute(Qt::WA_StyledBackground, true);
+            }
+            layout->addWidget(row);
+        }
+    }
+
+    // 我发出的请求：可撤回（服务端 DELETE /friends/requests/{id}）
+    if (!outgoing_requests_.isEmpty()) {
+        auto* head = new QLabel(tr("我发出的请求"), card);
+        head->setObjectName("sectionLabel");
+        layout->addWidget(head);
+        for (int i = 0; i < outgoing_requests_.size(); ++i) {
+            const falcon::desktop::CloudFriendRequest& req = outgoing_requests_.at(i);
+            auto* actions = new QWidget(card);
+            auto* actions_layout = new QHBoxLayout(actions);
+            actions_layout->setContentsMargins(0, 0, 0, 0);
+            actions_layout->setSpacing(8);
+            auto* withdraw = new QPushButton(tr("撤回"), actions);
+            withdraw->setObjectName("smButton");
+            withdraw->setProperty("dangerRole", true);
+            withdraw->setProperty(kIdProperty, req.id);
+            connect(withdraw, &QPushButton::clicked, this, &FriendsPage::on_cloud_withdraw_request);
+            actions_layout->addWidget(withdraw);
+            const QString name =
+                req.nickname.isEmpty() ? req.falcon_id : req.nickname;
+            auto* row = person_row(avatar_letter(name), name,
+                                   tr("发送给 %1").arg(req.falcon_id), actions, card);
+            if (i < outgoing_requests_.size() - 1) {
+                row->setObjectName("friendRow");
+                row->setAttribute(Qt::WA_StyledBackground, true);
+            }
+            layout->addWidget(row);
+        }
+    }
+
+    // 云端好友：删除（服务端 DELETE /friends/{falcon_id}，双方 version +1）
+    auto* head2 = new QLabel(tr("云端好友"), card);
+    head2->setObjectName("sectionLabel");
+    layout->addWidget(head2);
+    if (cloud_friends_.isEmpty()) {
+        auto* empty = new QLabel(tr("暂无云端好友。"), card);
+        empty->setObjectName("summaryCaption");
+        layout->addWidget(empty);
+    }
+    for (int i = 0; i < cloud_friends_.size(); ++i) {
+        const falcon::desktop::FriendUser& item = cloud_friends_.at(i);
+        auto* actions = new QWidget(card);
+        auto* actions_layout = new QHBoxLayout(actions);
+        actions_layout->setContentsMargins(0, 0, 0, 0);
+        actions_layout->setSpacing(8);
+        // 直传入口（UI-SOC-002）：文件实际传输属设备数据通道，本类只做入口
+        auto* transfer = new QPushButton(tr("传送文件"), actions);
+        transfer->setObjectName("smButton");
+        transfer->setProperty(kIdProperty, item.falcon_id);
+        connect(transfer, &QPushButton::clicked, this, &FriendsPage::on_transfer);
+        actions_layout->addWidget(transfer);
+        auto* remove = new QPushButton(tr("删除"), actions);
+        remove->setObjectName("smButton");
+        remove->setProperty("dangerRole", true);
+        remove->setProperty(kIdProperty, item.falcon_id);
+        connect(remove, &QPushButton::clicked, this, &FriendsPage::on_cloud_remove_friend);
+        actions_layout->addWidget(remove);
+        const QString name =
+            item.nickname.isEmpty() ? item.falcon_id : item.nickname;
+        auto* row = person_row(avatar_letter(name), name, item.falcon_id, actions, card);
+        if (i < cloud_friends_.size() - 1) {
+            row->setObjectName("friendRow");
+            row->setAttribute(Qt::WA_StyledBackground, true);
+        }
+        layout->addWidget(row);
+    }
+    return card;
 }
 
 void FriendsPage::on_add_friend() { emit pair_code_requested(); }
@@ -598,6 +722,15 @@ void FriendsPage::on_transfer()
             break;
         }
     }
+    // 云端好友行的 property 是 falcon_id（非本地 id）：按云端快照取名
+    if (friend_name.isEmpty()) {
+        for (const auto& f : cloud_friends_) {
+            if (f.falcon_id == friend_id) {
+                friend_name = f.nickname.isEmpty() ? f.falcon_id : f.nickname;
+                break;
+            }
+        }
+    }
     const QString path = QFileDialog::getOpenFileName(this, tr("选择要传送的文件"));
     if (path.isEmpty()) {
         return;
@@ -615,6 +748,83 @@ void FriendsPage::on_transfer()
                                  .arg(friend_name, record.content));
 }
 
+bool FriendsPage::cloud_active() const
+{
+    return account_client_ != nullptr && account_client_->is_signed_in();
+}
+
+void FriendsPage::set_account_client(falcon::desktop::AccountClient* client)
+{
+    if (account_client_ == client || client == nullptr) {
+        return;
+    }
+    account_client_ = client;
+    QObject::connect(account_client_, &falcon::desktop::AccountClient::friend_requests_loaded,
+                     this, [this](const QList<falcon::desktop::CloudFriendRequest>& incoming,
+                                  const QList<falcon::desktop::CloudFriendRequest>& outgoing) {
+                         incoming_requests_ = incoming;
+                         outgoing_requests_ = outgoing;
+                         refresh();
+                     });
+    QObject::connect(account_client_, &falcon::desktop::AccountClient::friends_loaded,
+                     this, [this](qint64 version, const QList<falcon::desktop::FriendUser>& friends) {
+                         friends_version_ = version;
+                         cloud_friends_ = friends;
+                         refresh();
+                     });
+    // 会话被撤销：回到本地口径
+    QObject::connect(account_client_, &falcon::desktop::AccountClient::signed_out,
+                     this, [this]() { refresh(); });
+    // 登录成功：拉取关系面（好友请求 + 好友列表）。set_account_client 通常
+    // 先于登录发生，故在 signed_in 时再拉一次。
+    QObject::connect(account_client_, &falcon::desktop::AccountClient::signed_in,
+                     this, [this](const falcon::desktop::AccountIdentity&) {
+                         account_client_->fetch_friend_requests();
+                         account_client_->fetch_friends();
+                     });
+    refresh();
+    if (account_client_->is_signed_in()) {
+        account_client_->fetch_friend_requests();
+        account_client_->fetch_friends();
+    }
+}
+
+void FriendsPage::on_cloud_accept_request()
+{
+    auto* button = qobject_cast<QPushButton*>(sender());
+    if (!button || account_client_ == nullptr) {
+        return;
+    }
+    account_client_->accept_friend_request(button->property(kIdProperty).toString());
+}
+
+void FriendsPage::on_cloud_ignore_request()
+{
+    auto* button = qobject_cast<QPushButton*>(sender());
+    if (!button || account_client_ == nullptr) {
+        return;
+    }
+    account_client_->ignore_friend_request(button->property(kIdProperty).toString());
+}
+
+void FriendsPage::on_cloud_withdraw_request()
+{
+    auto* button = qobject_cast<QPushButton*>(sender());
+    if (!button || account_client_ == nullptr) {
+        return;
+    }
+    account_client_->withdraw_friend_request(button->property(kIdProperty).toString());
+}
+
+void FriendsPage::on_cloud_remove_friend()
+{
+    auto* button = qobject_cast<QPushButton*>(sender());
+    if (!button || account_client_ == nullptr) {
+        return;
+    }
+    account_client_->remove_friend(button->property(kIdProperty).toString());
+}
+
 // ============================================================
 // 分享组
 // ============================================================
@@ -628,7 +838,7 @@ void ShareGroupsPage::refresh()
 {
     set_header(tr("分享组"),
                tr("把「我的设备」与「好友的设备」编入同一共享域——这是人与物的连接点。"),
-               tr("本机"));
+               cloud_active() ? tr("云端") : tr("本机"));
     clear_content();
     build_content();
 }
@@ -663,6 +873,10 @@ void ShareGroupsPage::build_content()
     }
     groups_layout->addLayout(grid);
     content->addWidget(groups_card);
+
+    if (QWidget* cloud = build_cloud_section()) {
+        content->addWidget(cloud);
+    }
 
     // 原型设备区挂在首个分享组下：标题带组名（差异 37：跨源成员设备无生产字段）
     const QString devices_title =
@@ -714,6 +928,225 @@ void ShareGroupsPage::on_remove_group()
     }
     LocalStore::instance().remove_share_group(button->property(kIdProperty).toString());
     refresh();
+}
+
+bool ShareGroupsPage::cloud_active() const
+{
+    return account_client_ != nullptr && account_client_->is_signed_in();
+}
+
+void ShareGroupsPage::set_account_client(falcon::desktop::AccountClient* client)
+{
+    if (account_client_ == client || client == nullptr) {
+        return;
+    }
+    account_client_ = client;
+    QObject::connect(account_client_, &falcon::desktop::AccountClient::groups_loaded,
+                     this, [this](const QList<falcon::desktop::CloudShareGroup>& groups) {
+                         cloud_groups_ = groups;
+                         refresh();
+                     });
+    QObject::connect(account_client_, &falcon::desktop::AccountClient::group_created,
+                     this, [this](const falcon::desktop::CloudShareGroup&) { refresh(); });
+    QObject::connect(account_client_, &falcon::desktop::AccountClient::group_member_invited,
+                     this, [this](const QString&, const QString&) { refresh(); });
+    QObject::connect(account_client_, &falcon::desktop::AccountClient::group_permissions_updated,
+                     this, [this](qint64) { refresh(); });
+    // 密钥轮换应答：记录「有几台设备待回填密文」用于提示（设备身份层未接入，
+    // 不伪造完成）。version=0 表示本端尚未发起过轮换。
+    QObject::connect(account_client_, &falcon::desktop::AccountClient::group_key_rotation_started,
+                     this, [this](qint64 version, const QList<falcon::desktop::KeyWrapRecipient>& r) {
+                         rotation_key_version_ = version;
+                         rotation_recipients_ = r.size();
+                         refresh();
+                     });
+    QObject::connect(account_client_, &falcon::desktop::AccountClient::group_key_wraps_distributed,
+                     this, [this](qint64) { refresh(); });
+    QObject::connect(account_client_, &falcon::desktop::AccountClient::current_group_key_loaded,
+                     this, [this](qint64, const QString&) { refresh(); });
+    // 会话被撤销：回到本地口径
+    QObject::connect(account_client_, &falcon::desktop::AccountClient::signed_out,
+                     this, [this]() { refresh(); });
+    // 登录成功：拉取分享组列表（同好友页，set_account_client 可能先于登录）
+    QObject::connect(account_client_, &falcon::desktop::AccountClient::signed_in,
+                     this, [this](const falcon::desktop::AccountIdentity&) {
+                         account_client_->fetch_groups();
+                     });
+    refresh();
+    if (account_client_->is_signed_in()) {
+        account_client_->fetch_groups();
+    }
+}
+
+QWidget* ShareGroupsPage::build_cloud_section()
+{
+    if (!cloud_active()) {
+        return nullptr;
+    }
+
+    auto* card = section_card(tr("云端分享组（账号服务端）"), this);
+    auto* layout = qobject_cast<QVBoxLayout*>(card->layout());
+
+    auto* caption = new QLabel(
+        tr("以账号服务端为事实源：邀请成员、三类权限（文件/下载记录/词库）、"
+           "密钥轮换与删除组均作用于服务端，成员端可见。"), card);
+    caption->setObjectName("summaryCaption");
+    caption->setWordWrap(true);
+    layout->addWidget(caption);
+
+    // 密钥轮换进行中提示（设备身份层未接入，回填需设备侧生成 x25519 包装）
+    if (rotation_recipients_ > 0) {
+        auto* notice = new QLabel(
+            tr("密钥已轮换到版本 %1：%2 台设备待回填密文（需设备身份层生成包装后回填）")
+                .arg(rotation_key_version_).arg(rotation_recipients_), card);
+        notice->setObjectName("summaryCaption");
+        notice->setWordWrap(true);
+        layout->addWidget(notice);
+    }
+
+    if (cloud_groups_.isEmpty()) {
+        auto* empty = new QLabel(tr("暂无云端分享组。"), card);
+        empty->setObjectName("summaryCaption");
+        layout->addWidget(empty);
+        return card;
+    }
+
+    for (const falcon::desktop::CloudShareGroup& group : cloud_groups_) {
+        // 组行：名字 + 角色/版本 + 操作钮
+        const bool is_owner = group.role == QLatin1String("owner");
+        const QString meta = tr("%1 · 权限 v%2 · 密钥 v%3")
+                                 .arg(is_owner ? tr("所有者") : tr("成员"))
+                                 .arg(group.permission_version)
+                                 .arg(group.key_version);
+        auto* actions = new QWidget(card);
+        auto* actions_layout = new QHBoxLayout(actions);
+        actions_layout->setContentsMargins(0, 0, 0, 0);
+        actions_layout->setSpacing(8);
+        // owner：内联 Falcon ID 输入 + 邀请（同行取文本，避免模态弹层）
+        auto* invite_edit = new QLineEdit(actions);
+        invite_edit->setObjectName(QStringLiteral("inviteEdit"));
+        invite_edit->setPlaceholderText(tr("成员 Falcon ID"));
+        invite_edit->setFixedWidth(160);
+        invite_edit->setEnabled(is_owner);   // 邀请是 owner 动作（服务端 group_forbidden）
+        actions_layout->addWidget(invite_edit);
+        auto* invite = new QPushButton(tr("邀请成员"), actions);
+        invite->setObjectName("smButton");
+        invite->setProperty(kIdProperty, group.id);
+        invite->setEnabled(is_owner);
+        connect(invite, &QPushButton::clicked, this, &ShareGroupsPage::on_cloud_invite_member);
+        actions_layout->addWidget(invite);
+        auto* rotate = new QPushButton(tr("轮换密钥"), actions);
+        rotate->setObjectName("smButton");
+        rotate->setProperty(kIdProperty, group.id);
+        rotate->setEnabled(is_owner);
+        connect(rotate, &QPushButton::clicked, this, &ShareGroupsPage::on_cloud_rotate_key);
+        actions_layout->addWidget(rotate);
+        auto* remove = new QPushButton(tr("删除组"), actions);
+        remove->setObjectName("smButton");
+        remove->setProperty("dangerRole", true);
+        remove->setProperty(kIdProperty, group.id);
+        remove->setEnabled(is_owner);
+        connect(remove, &QPushButton::clicked, this, &ShareGroupsPage::on_cloud_remove_group);
+        actions_layout->addWidget(remove);
+
+        layout->addWidget(setting_row(group.name, meta, actions, card));
+
+        // 「权限正在更新」判据：key_version_seen 落后（服务端明文）
+        if (group.key_version_seen < group.key_version) {
+            auto* pending = new QLabel(tr("权限正在更新（密钥版本落后）"), card);
+            pending->setObjectName("summaryCaption");
+            layout->addWidget(pending);
+        }
+
+        // owner 权限编辑行：三类权限勾选 + 保存（服务端无当前权限读取面，
+        // 勾选后保存即整体覆盖）
+        if (is_owner) {
+            auto* perm_row = new QWidget(card);
+            auto* perm_layout = new QHBoxLayout(perm_row);
+            perm_layout->setContentsMargins(0, 0, 0, 0);
+            perm_layout->setSpacing(10);
+            for (const auto& spec : {
+                     std::pair<QString, const char*>(tr("文件"), "permFiles"),
+                     std::pair<QString, const char*>(tr("下载记录"), "permDownloads"),
+                     std::pair<QString, const char*>(tr("词库"), "permDictionary"),
+                 }) {
+                auto* check = new QCheckBox(spec.first, perm_row);
+                check->setObjectName(spec.second);
+                perm_layout->addWidget(check);
+            }
+            perm_layout->addStretch(1);
+            auto* save = new QPushButton(tr("保存权限"), perm_row);
+            save->setObjectName("smButton");
+            save->setProperty(kIdProperty, group.id);
+            connect(save, &QPushButton::clicked, this, &ShareGroupsPage::on_cloud_save_permissions);
+            perm_layout->addWidget(save);
+            layout->addWidget(perm_row);
+        }
+    }
+    return card;
+}
+
+void ShareGroupsPage::on_cloud_invite_member()
+{
+    auto* button = qobject_cast<QPushButton*>(sender());
+    if (!button || account_client_ == nullptr) {
+        return;
+    }
+    // 同行内联 Falcon ID 输入（#inviteEdit）
+    auto* edit = button->parentWidget() != nullptr
+                     ? button->parentWidget()->findChild<QLineEdit*>(
+                           QStringLiteral("inviteEdit"))
+                     : nullptr;
+    if (edit == nullptr) {
+        return;
+    }
+    const QString falcon_id = edit->text().trimmed();
+    if (falcon_id.isEmpty()) {
+        return;
+    }
+    edit->clear();
+    account_client_->invite_group_member(button->property(kIdProperty).toString(), falcon_id);
+}
+
+void ShareGroupsPage::on_cloud_save_permissions()
+{
+    auto* button = qobject_cast<QPushButton*>(sender());
+    if (!button || account_client_ == nullptr) {
+        return;
+    }
+    // 同行右侧权限行的三个勾选框（文件 / 下载记录 / 词库）
+    auto* perm_row = button->parentWidget();
+    if (perm_row == nullptr) {
+        return;
+    }
+    auto* files = perm_row->findChild<QCheckBox*>(QStringLiteral("permFiles"));
+    auto* downloads = perm_row->findChild<QCheckBox*>(QStringLiteral("permDownloads"));
+    auto* dictionary = perm_row->findChild<QCheckBox*>(QStringLiteral("permDictionary"));
+    if (files == nullptr || downloads == nullptr || dictionary == nullptr) {
+        return;
+    }
+    account_client_->set_group_permissions(button->property(kIdProperty).toString(),
+                                           files->isChecked(), downloads->isChecked(),
+                                           dictionary->isChecked());
+}
+
+void ShareGroupsPage::on_cloud_rotate_key()
+{
+    auto* button = qobject_cast<QPushButton*>(sender());
+    if (!button || account_client_ == nullptr) {
+        return;
+    }
+    account_client_->rotate_group_key(button->property(kIdProperty).toString());
+}
+
+void ShareGroupsPage::on_cloud_remove_group()
+{
+    // 无二次确认弹窗（与本地删除组动作同口径，见 on_remove_group）
+    auto* button = qobject_cast<QPushButton*>(sender());
+    if (!button || account_client_ == nullptr) {
+        return;
+    }
+    account_client_->delete_group(button->property(kIdProperty).toString());
 }
 
 // ============================================================

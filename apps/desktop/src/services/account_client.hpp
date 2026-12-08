@@ -108,7 +108,7 @@ struct FriendUser {
  * 一条好友请求（`GET /friends/requests`）。
  * incoming = 别人发给我的（对端在 from_ 里），outgoing = 我发出的（在 to_ 里）。
  */
-struct FriendRequest {
+struct CloudFriendRequest {
     QString id;
     QString falcon_id;
     QString nickname;
@@ -116,9 +116,15 @@ struct FriendRequest {
     qint64 created_at_ms = 0;
 };
 
-/** 分享组一行（`GET /groups.groups`）。key_version_seen < key_version 即
-    「权限正在更新」的客户端判据（服务端明文） */
-struct ShareGroup {
+/** 分享组一行（`GET /groups.groups`）。role = owner | member。
+    key_version_seen < key_version 即「权限正在更新」的客户端判据（服务端明文）。
+    边界（服务端契约现状）：GET /groups 的 JSON 行**不携带**成员的 state
+    （查询虽过滤 `state IN ('invited','active')`，但只回 id/name/role/
+    permission_version/key_version/key_version_seen）。故被邀者虽能在列表里
+    看到本组，却无从分辨自己是「待接受邀请」还是「已在组内」；无独立
+    邀请列表端点，accept 动作须已知组 id。页面按「我的成员组」如实渲染，
+    不伪造「待接受」徽标。 */
+struct CloudShareGroup {
     QString id;
     QString name;
     QString role;              // owner | member
@@ -281,8 +287,8 @@ signals:
     void friend_request_sent(const QString& request_id);
 
     /** 好友请求列表：incoming = 收到的，outgoing = 我发出的 */
-    void friend_requests_loaded(const QList<FriendRequest>& incoming,
-                                const QList<FriendRequest>& outgoing);
+    void friend_requests_loaded(const QList<CloudFriendRequest>& incoming,
+                                const QList<CloudFriendRequest>& outgoing);
 
     /** 好友列表（含关系版本；多端按 version 轮询同步） */
     void friends_loaded(qint64 version, const QList<FriendUser>& friends);
@@ -290,10 +296,10 @@ signals:
     // ---- 分享组 ----
 
     /** 分享组已创建（201）。group 是服务端回的整行 */
-    void group_created(const ShareGroup& group);
+    void group_created(const CloudShareGroup& group);
 
     /** 分享组列表（刷新自服务端） */
-    void groups_loaded(const QList<ShareGroup>& groups);
+    void groups_loaded(const QList<CloudShareGroup>& groups);
 
     /** 成员已邀请（201） */
     void group_member_invited(const QString& falcon_id, const QString& state);
@@ -368,10 +374,10 @@ private:
                                          const AccountIdentity& fallback,
                                          qint64 expires_in);
     static QList<FriendUser> friend_users_from(const QJsonArray& rows);
-    static QList<FriendRequest> friend_requests_from(const QJsonArray& rows,
+    static QList<CloudFriendRequest> friend_requests_from(const QJsonArray& rows,
                                                        bool incoming);
-    static QList<ShareGroup> share_groups_from(const QJsonArray& rows);
-    static ShareGroup share_group_from(const QJsonObject& obj);
+    static QList<CloudShareGroup> share_groups_from(const QJsonArray& rows);
+    static CloudShareGroup share_group_from(const QJsonObject& obj);
     static QList<KeyWrapRecipient> key_recipients_from(const QJsonArray& rows);
 
     QNetworkAccessManager* nam_ = nullptr;

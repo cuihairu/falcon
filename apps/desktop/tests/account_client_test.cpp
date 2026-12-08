@@ -62,10 +62,10 @@
 
 using falcon::desktop::AccountClient;
 using falcon::desktop::AccountIdentity;
-using falcon::desktop::FriendRequest;
+using falcon::desktop::CloudFriendRequest;
 using falcon::desktop::FriendUser;
 using falcon::desktop::KeyWrapRecipient;
-using falcon::desktop::ShareGroup;
+using falcon::desktop::CloudShareGroup;
 
 namespace {
 
@@ -779,10 +779,10 @@ TEST_F(AccountClientTest, FriendRequestsParsedFromNumericIds)
     body["outgoing"] = QJsonArray{out};
     server_.set_next_result(json_result(200, body));
 
-    QList<FriendRequest> incoming, outgoing;
+    QList<CloudFriendRequest> incoming, outgoing;
     bool loaded = false;
     QObject::connect(client_.get(), &AccountClient::friend_requests_loaded, client_.get(),
-            [&](const QList<FriendRequest>& in, const QList<FriendRequest>& out) {
+            [&](const QList<CloudFriendRequest>& in, const QList<CloudFriendRequest>& out) {
                 incoming = in;
                 outgoing = out;
                 loaded = true;
@@ -821,7 +821,7 @@ TEST_F(AccountClientTest, SendFriendRequestRefetchesRequests)
     QObject::connect(client_.get(), &AccountClient::friend_request_sent, client_.get(),
             [&](const QString& id) { sent_id = id; sent = true; });
     QObject::connect(client_.get(), &AccountClient::friend_requests_loaded, client_.get(),
-            [&](const QList<FriendRequest>&, const QList<FriendRequest>&) { ++reloads; });
+            [&](const QList<CloudFriendRequest>&, const QList<CloudFriendRequest>&) { ++reloads; });
     client_->send_friend_request("7654321");
     ASSERT_TRUE(spin_until([&] { return sent && reloads == 1; }));
 
@@ -858,7 +858,7 @@ TEST_F(AccountClientTest, AcceptFriendRequestRefetchesFriendsAndRequests)
     QObject::connect(client_.get(), &AccountClient::friends_loaded, client_.get(),
             [&](qint64 v, const QList<FriendUser>& f) { version = v; friends = f; ++friend_loads; });
     QObject::connect(client_.get(), &AccountClient::friend_requests_loaded, client_.get(),
-            [&](const QList<FriendRequest>&, const QList<FriendRequest>&) { ++request_loads; });
+            [&](const QList<CloudFriendRequest>&, const QList<CloudFriendRequest>&) { ++request_loads; });
     client_->accept_friend_request("42");
     ASSERT_TRUE(spin_until([&] { return friend_loads == 1 && request_loads == 1; }));
 
@@ -884,7 +884,7 @@ TEST_F(AccountClientTest, WithdrawAndIgnoreRefetchRequests)
 
     int loads = 0;
     QObject::connect(client_.get(), &AccountClient::friend_requests_loaded, client_.get(),
-            [&](const QList<FriendRequest>&, const QList<FriendRequest>&) { ++loads; });
+            [&](const QList<CloudFriendRequest>&, const QList<CloudFriendRequest>&) { ++loads; });
     client_->withdraw_friend_request("42");
     ASSERT_TRUE(spin_until([&] { return loads == 1; }));
 
@@ -944,10 +944,10 @@ TEST_F(AccountClientTest, GroupsParsedFromNumericIdsWithSeenVersion)
     body["groups"] = QJsonArray{g1, g2};
     server_.set_next_result(json_result(200, body));
 
-    QList<ShareGroup> groups;
+    QList<CloudShareGroup> groups;
     bool loaded = false;
     QObject::connect(client_.get(), &AccountClient::groups_loaded, client_.get(),
-            [&](const QList<ShareGroup>& gs) { groups = gs; loaded = true; });
+            [&](const QList<CloudShareGroup>& gs) { groups = gs; loaded = true; });
     client_->fetch_groups();
     ASSERT_TRUE(spin_until([&] { return loaded; }));
 
@@ -975,13 +975,13 @@ TEST_F(AccountClientTest, CreateGroupEmitsGroupThenRefetches)
     list["groups"] = QJsonArray{};
     server_.set_next_result(json_result(200, list));
 
-    ShareGroup got;
+    CloudShareGroup got;
     bool created_seen = false;
     bool loaded = false;
     QObject::connect(client_.get(), &AccountClient::group_created, client_.get(),
-            [&](const ShareGroup& g) { got = g; created_seen = true; });
+            [&](const CloudShareGroup& g) { got = g; created_seen = true; });
     QObject::connect(client_.get(), &AccountClient::groups_loaded, client_.get(),
-            [&](const QList<ShareGroup>&) { loaded = true; });
+            [&](const QList<CloudShareGroup>&) { loaded = true; });
     client_->create_group("Trip");
     ASSERT_TRUE(spin_until([&] { return created_seen && loaded; }));
 
@@ -1028,7 +1028,7 @@ TEST_F(AccountClientTest, InviteGroupMemberPostsAndRefetches)
     QObject::connect(client_.get(), &AccountClient::group_member_invited, client_.get(),
             [&](const QString& id, const QString& s) { invited = id; state = s; seen = true; });
     QObject::connect(client_.get(), &AccountClient::groups_loaded, client_.get(),
-            [&](const QList<ShareGroup>&) { loaded = true; });
+            [&](const QList<CloudShareGroup>&) { loaded = true; });
     client_->invite_group_member("12", "1234567");
     ASSERT_TRUE(spin_until([&] { return seen && loaded; }));
 
@@ -1163,7 +1163,7 @@ TEST_F(AccountClientTest, AcceptInvitationAndDeleteGroupRefetchList)
 
     int loads = 0;
     QObject::connect(client_.get(), &AccountClient::groups_loaded, client_.get(),
-            [&](const QList<ShareGroup>&) { ++loads; });
+            [&](const QList<CloudShareGroup>&) { ++loads; });
     client_->accept_group_invitation("12");
     ASSERT_TRUE(spin_until([&] { return loads == 1; }));
 

@@ -9,14 +9,9 @@
 #pragma once
 
 #include "widgets/proto_page.hpp"
+#include "services/account_client.hpp"
 
 #include <QList>
-
-namespace falcon::desktop {
-class AccountClient;
-struct BoundDevice;
-struct PendingDevice;
-}
 
 namespace falcon::desktop::proto {
 
@@ -71,6 +66,11 @@ public:
 
     void refresh();
 
+    /// 注入账号服务端客户端（ACC-SRV-005 / UI-SOC-001）：非空且已登录时
+    /// 渲染云端好友请求与好友列表（接受/忽略/撤回/删除走服务端）；为空时
+    /// 维持本地原型口径。
+    void set_account_client(falcon::desktop::AccountClient* client);
+
 signals:
     void pair_code_requested();
 
@@ -80,10 +80,25 @@ private slots:
     void on_reject_request();
     void on_remove_friend();
     void on_transfer();
+    // 云端动作（account_client_ 在场时）
+    void on_cloud_accept_request();
+    void on_cloud_ignore_request();
+    void on_cloud_withdraw_request();
+    void on_cloud_remove_friend();
 
 private:
     void build_content();
+    QWidget* build_cloud_section();   ///< 云端好友节（account_client 在场时）
+    /// 页头徽标语义：云端好友节在场即「云端」，否则维持本地口径「本机」
+    bool cloud_active() const;
+
     bool header_button_created_ = false;
+    falcon::desktop::AccountClient* account_client_ = nullptr;
+    // 最近一次云端快照（refresh 重建控件后仍能展示，避免异步到达即丢失）
+    QList<falcon::desktop::CloudFriendRequest> incoming_requests_;
+    QList<falcon::desktop::CloudFriendRequest> outgoing_requests_;
+    qint64 friends_version_ = 0;
+    QList<falcon::desktop::FriendUser> cloud_friends_;
 };
 
 /** 分享组：组列表 + 新建 + 组内设备 */
@@ -95,13 +110,32 @@ public:
 
     void refresh();
 
+    /// 注入账号服务端客户端（ACC-SRV-005 / UI-SOC-003~006 的服务面）：
+    /// 非空且已登录时渲染云端分享组（邀请成员、三类权限、密钥轮换、
+    /// 删除组）；为空时维持本地原型口径。
+    void set_account_client(falcon::desktop::AccountClient* client);
+
 private slots:
     void on_create_group();
     void on_remove_group();
+    // 云端动作（account_client_ 在场时）
+    void on_cloud_invite_member();
+    void on_cloud_save_permissions();
+    void on_cloud_rotate_key();
+    void on_cloud_remove_group();
 
 private:
     void build_content();
+    QWidget* build_cloud_section();   ///< 云端分享组节（account_client 在场时）
+    bool cloud_active() const;
+
     bool header_button_created_ = false;
+    falcon::desktop::AccountClient* account_client_ = nullptr;
+    // 最近一次云端快照（refresh 重建控件后仍能展示）
+    QList<falcon::desktop::CloudShareGroup> cloud_groups_;
+    // 最近一次密钥轮换应答（本端据此提示「有几台设备待回填密文」）
+    qint64 rotation_key_version_ = 0;
+    qint64 rotation_recipients_ = 0;
 };
 
 /** 分享记录：全部记录表 + 清空 */

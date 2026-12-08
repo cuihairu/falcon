@@ -25,12 +25,14 @@
 #include <gtest/gtest.h>
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QNetworkAccessManager>
 #include <QProgressBar>
@@ -45,8 +47,12 @@ namespace falcon::desktop {
 using proto::NasNodesPage;
 
 // 账号页测试共用的假 accountd 面（见 support/fake_accountd.hpp）
+using falcon::desktop::test::error_result;
+using falcon::desktop::test::FakeAccountd;
 using falcon::desktop::test::RecordedRequest;
+using falcon::desktop::test::ScriptResult;
 using falcon::desktop::test::json_result;
+using falcon::desktop::test::spin_until;
 using falcon::desktop::test::verify_ok;
 
 namespace {
@@ -1483,6 +1489,468 @@ TEST_F(AccountPageServerTest, RevokeButtonDeletesDeviceWithBearer)
         }
     }
     EXPECT_TRUE(bearer_ok);
+}
+
+// ============================================================
+// 好友/分享组页接账号服务端（ACC-SRV-005 / UI-SOC-001、003~006）
+// 真 QTcpServer 假 accountd + 注入 NAM 的 AccountClient + 真页面；
+// 动作路由（POST/DELETE 路径 + Bearer 头）与云端节渲染逐条钉住。
+// ============================================================
+
+namespace {
+
+class SocialCloudPageTest : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        ASSERT_TRUE(server_.start());
+        client_ = std::make_unique<AccountClient>(&nam_);
+        client_->set_server_url(server_.url());
+        client_->set_store_path(QDir(temp_dir_.path()).filePath("account_identity.json"));
+        // 登录一律走 verify_ok（客户端登录换取 at_1/rt_1）
+        server_.set_next_result(verify_ok());
+    }
+
+    void TearDown() override
+    {
+        client_.reset();
+        server_.close();
+    }
+
+    /// 装一套脚本化路由：登录 + 关系/组的读写面。动作后客户端会重拉
+    /// 对应 GET，路由对 GET 恒回同一份快照。
+    void route_relational(const QJsonObject& friends_requests_body,
+                          const QJsonObject& friends_body,
+                          const QJsonObject& groups_body)
+    {
+        // 按值捕获：入参绑定到 SetUp 局部量，SetUp 返回后即失效，
+        // 引用捕获会让 lambda 在请求到达时读已销毁的栈。
+        server_.set_handler([friends_requests_body, friends_body, groups_body](
+            const RecordedRequest& req) -> ScriptResult {
+            if (req.method == "POST" && req.path == "/api/v1/auth/verify-code") {
+                return verify_ok();
+            }
+            if (req.method == "GET" && req.path == "/api/v1/friends/requests") {
+                return json_result(200, friends_requests_body);
+            }
+            if (req.method == "GET" && req.path == "/api/v1/friends") {
+                return json_result(200, friends_body);
+            }
+            if (req.method == "GET" && req.path == "/api/v1/groups") {
+                return json_result(200, groups_body);
+            }
+            // 所有 POST/DELETE/PUT 动作：200（客户端据此重拉 GET）
+            return json_result(200, QJsonObject());
+        });
+    }
+
+    /// 邮箱验证码登录换取令牌（sign_in 后页面才有云端节）
+    void sign_in()
+    {
+        client_->verify_code("a@b.com", "123456", "register");
+        ASSERT_TRUE(spin_until([this]() { return client_->is_signed_in(); }));
+    }
+
+    /// 按文本找按钮
+    QPushButton* find_button(const QString& text)
+    {
+        for (auto* button : page_view_->findChildren<QPushButton*>()) {
+            if (button->text() == text) {
+                return button;
+            }
+        }
+        return nullptr;
+    }
+
+    /// 按文本 + 行标识 property 找按钮（好友/组行携带 falcon_id 或组 id）
+    QPushButton* find_button_with_id(const QString& text, const QString& id)
+    {
+        for (auto* button : page_view_->findChildren<QPushButton*>()) {
+            if (button->text() == text
+                && button->property("falcon_item_id").toString() == id) {
+                return button;
+            }
+        }
+        return nullptr;
+    }
+
+    /// 等待云端节渲染出某段文本（异步拉取完成后页面才重渲染）
+    bool wait_for_label(const QString& text)
+    {
+        return spin_until([this, text]() {
+            for (auto* label : page_view_->findChildren<QLabel*>()) {
+                if (label->text() == text) {
+                    return true;
+                }
+            }
+            return false;
+        });
+    }
+
+    /// 等待带指定 id 的动作按钮出现
+    bool wait_for_button_with_id(const QString& text, const QString& id)
+    {
+        return spin_until([this, text, id]() {
+            return find_button_with_id(text, id) != nullptr;
+        });
+    }
+
+    /// 等待出现包含指定子串的文案（例如轮换后的「待回填密文」提示）
+    bool wait_for_text_containing(const QString& needle)
+    {
+        return spin_until([this, needle]() {
+            for (auto* label : page_view_->findChildren<QLabel*>()) {
+                if (label->text().contains(needle)) {
+                    return true;
+                }
+            }
+            return false;
+        });
+    }
+
+    /// 假服务器是否收到某条请求
+    bool server_saw(const QString& method, const QString& path)
+    {
+        for (const auto& r : server_.requests()) {
+            if (r.method == method && r.path == path) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// 找带某 method/path 的请求上的 Bearer 头
+    bool bearer_ok(const QString& method, const QString& path)
+    {
+        for (const auto& r : server_.requests()) {
+            if (r.method == method && r.path == path) {
+                return r.authorization.startsWith("Bearer at_1");
+            }
+        }
+        return false;
+    }
+
+    FakeAccountd server_;
+    QNetworkAccessManager nam_;
+    std::unique_ptr<AccountClient> client_;
+    QTemporaryDir temp_dir_;
+    /// 派生 fixture 持有的页面（基类按钮查询以此为目标）
+    QWidget* page_view_ = nullptr;
+};
+
+} // namespace
+
+// ---- 好友页云端节 ----
+
+class FriendsCloudPageTest : public SocialCloudPageTest {
+protected:
+    void SetUp() override
+    {
+        SocialCloudPageTest::SetUp();
+        // 服务端事实源：1 条 incoming（id=42，来自 1234567/Alice）、1 条
+        // outgoing（id=43，发给 7654321/Bob）、2 个云端好友（version=7）
+        QJsonObject in_req;
+        in_req["id"] = 42;
+        QJsonObject from;
+        from["falcon_id"] = "1234567";
+        from["nickname"] = "Alice";
+        in_req["from"] = from;
+        QJsonObject out_req;
+        out_req["id"] = 43;
+        QJsonObject to;
+        to["falcon_id"] = "7654321";
+        to["nickname"] = "Bob";
+        out_req["to"] = to;
+        QJsonObject requests_body;
+        requests_body["incoming"] = QJsonArray{in_req};
+        requests_body["outgoing"] = QJsonArray{out_req};
+
+        QJsonObject f1;
+        f1["falcon_id"] = "7654321";
+        f1["nickname"] = "Bob";
+        QJsonObject f2;
+        f2["falcon_id"] = "1111222";
+        f2["nickname"] = "Carol";
+        QJsonObject friends_body;
+        friends_body["version"] = 7;
+        friends_body["friends"] = QJsonArray{f1, f2};
+
+        route_relational(requests_body, friends_body, QJsonObject());
+        page_ = std::make_unique<proto::FriendsPage>();
+        page_->set_account_client(client_.get());
+        page_view_ = page_.get();
+    }
+
+    void TearDown() override
+    {
+        page_.reset();
+        page_view_ = nullptr;
+        SocialCloudPageTest::TearDown();
+    }
+
+    std::unique_ptr<proto::FriendsPage> page_;
+};
+
+TEST_F(FriendsCloudPageTest, CloudSectionHiddenBeforeLogin)
+{
+    // 未登录：不渲染云端好友节（set_account_client 未触发拉取）
+    for (auto* label : page_->findChildren<QLabel*>()) {
+        EXPECT_NE(label->text(), QStringLiteral("云端好友（账号服务端）"));
+    }
+}
+
+TEST_F(FriendsCloudPageTest, CloudSectionRendersAfterLoginAndFetch)
+{
+    sign_in();  // set_account_client 已在 SetUp 触发拉取
+    ASSERT_TRUE(wait_for_label(QStringLiteral("云端好友（账号服务端）")));
+
+    // 页头徽标切到「云端」
+    bool has_cloud_badge = false;
+    for (auto* label : page_->findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("云端")) {
+            has_cloud_badge = true;
+        }
+    }
+    EXPECT_TRUE(has_cloud_badge);
+
+    // incoming 来自 1234567 / Alice
+    bool has_incoming = false;
+    bool has_outgoing = false;
+    bool has_cloud_friend = false;
+    for (auto* label : page_->findChildren<QLabel*>()) {
+        if (label->text().contains(QStringLiteral("1234567"))
+            && label->text().contains(QStringLiteral("来自"))) {
+            has_incoming = true;
+        }
+        if (label->text().contains(QStringLiteral("7654321"))
+            && label->text().contains(QStringLiteral("发送给"))) {
+            has_outgoing = true;
+        }
+        if (label->text().contains(QStringLiteral("Bob"))) {
+            has_cloud_friend = true;
+        }
+    }
+    EXPECT_TRUE(has_incoming);
+    EXPECT_TRUE(has_outgoing);
+    EXPECT_TRUE(has_cloud_friend);
+}
+
+TEST_F(FriendsCloudPageTest, AcceptRequestPostsAcceptWithBearer)
+{
+    sign_in();
+    ASSERT_TRUE(wait_for_button_with_id(QStringLiteral("接受"), QStringLiteral("42")));
+    auto* accept = find_button_with_id(QStringLiteral("接受"), QStringLiteral("42"));
+    ASSERT_NE(accept, nullptr);
+    accept->click();
+    ASSERT_TRUE(spin_until([this]() {
+        return server_saw(QStringLiteral("POST"),
+                           QStringLiteral("/api/v1/friends/requests/42/accept"));
+    }));
+    EXPECT_TRUE(bearer_ok(QStringLiteral("POST"),
+                          QStringLiteral("/api/v1/friends/requests/42/accept")));
+}
+
+TEST_F(FriendsCloudPageTest, IgnoreRequestPostsIgnoreWithBearer)
+{
+    sign_in();
+    ASSERT_TRUE(wait_for_button_with_id(QStringLiteral("忽略"), QStringLiteral("42")));
+    auto* ignore = find_button_with_id(QStringLiteral("忽略"), QStringLiteral("42"));
+    ASSERT_NE(ignore, nullptr);
+    ignore->click();
+    ASSERT_TRUE(spin_until([this]() {
+        return server_saw(QStringLiteral("POST"),
+                           QStringLiteral("/api/v1/friends/requests/42/ignore"));
+    }));
+    EXPECT_TRUE(bearer_ok(QStringLiteral("POST"),
+                          QStringLiteral("/api/v1/friends/requests/42/ignore")));
+}
+
+TEST_F(FriendsCloudPageTest, WithdrawRequestDeletesRequestWithBearer)
+{
+    sign_in();
+    ASSERT_TRUE(wait_for_button_with_id(QStringLiteral("撤回"), QStringLiteral("43")));
+    auto* withdraw = find_button_with_id(QStringLiteral("撤回"), QStringLiteral("43"));
+    ASSERT_NE(withdraw, nullptr);
+    withdraw->click();
+    ASSERT_TRUE(spin_until([this]() {
+        return server_saw(QStringLiteral("DELETE"),
+                           QStringLiteral("/api/v1/friends/requests/43"));
+    }));
+    EXPECT_TRUE(bearer_ok(QStringLiteral("DELETE"),
+                          QStringLiteral("/api/v1/friends/requests/43")));
+}
+
+TEST_F(FriendsCloudPageTest, RemoveFriendDeletesByFalconIdWithBearer)
+{
+    sign_in();
+    ASSERT_TRUE(wait_for_button_with_id(QStringLiteral("删除"), QStringLiteral("7654321")));
+    auto* remove = find_button_with_id(QStringLiteral("删除"), QStringLiteral("7654321"));
+    ASSERT_NE(remove, nullptr);
+    remove->click();
+    ASSERT_TRUE(spin_until([this]() {
+        return server_saw(QStringLiteral("DELETE"),
+                           QStringLiteral("/api/v1/friends/7654321"));
+    }));
+    EXPECT_TRUE(bearer_ok(QStringLiteral("DELETE"),
+                          QStringLiteral("/api/v1/friends/7654321")));
+}
+
+// ---- 分享组页云端节 ----
+
+class ShareGroupsCloudPageTest : public SocialCloudPageTest {
+protected:
+    void SetUp() override
+    {
+        SocialCloudPageTest::SetUp();
+        // 服务端事实源：1 个 owned 组（id=10、Team、owner、
+        // permission_version=5、key_version=3、key_version_seen=2——
+        // 后者落后 → 客户端判「权限正在更新」）
+        QJsonObject g;
+        g["id"] = 10;
+        g["name"] = "Team";
+        g["role"] = "owner";
+        g["permission_version"] = 5;
+        g["key_version"] = 3;
+        g["key_version_seen"] = 2;
+        QJsonObject groups_body;
+        groups_body["groups"] = QJsonArray{g};
+
+        // 路由：登录 + GET /friends + GET /groups + 各动作 200；
+        // 轮换密钥回 key_version=4 + 1 个 recipient
+        QJsonObject rot;
+        rot["key_version"] = 4;
+        QJsonObject rec;
+        rec["device_id"] = 77;
+        rec["x25519_pub"] = "aa";
+        rot["recipients"] = QJsonArray{rec};
+        server_.set_handler([groups_body, rot](const RecordedRequest& req) -> ScriptResult {
+            if (req.method == "POST" && req.path == "/api/v1/auth/verify-code") {
+                return verify_ok();
+            }
+            if (req.method == "GET" && req.path == "/api/v1/friends") {
+                return json_result(200, QJsonObject{{"version", 7}});
+            }
+            if (req.method == "GET" && req.path == "/api/v1/groups") {
+                return json_result(200, groups_body);
+            }
+            if (req.method == "POST" && req.path == "/api/v1/groups/10/keys") {
+                return json_result(201, rot);
+            }
+            return json_result(200, QJsonObject());
+        });
+        page_ = std::make_unique<proto::ShareGroupsPage>();
+        page_->set_account_client(client_.get());
+        page_view_ = page_.get();
+    }
+
+    void TearDown() override
+    {
+        page_.reset();
+        page_view_ = nullptr;
+        SocialCloudPageTest::TearDown();
+    }
+
+    std::unique_ptr<proto::ShareGroupsPage> page_;
+};
+
+TEST_F(ShareGroupsCloudPageTest, CloudSectionHiddenBeforeLogin)
+{
+    for (auto* label : page_->findChildren<QLabel*>()) {
+        EXPECT_NE(label->text(), QStringLiteral("云端分享组（账号服务端）"));
+    }
+}
+
+TEST_F(ShareGroupsCloudPageTest, CloudSectionRendersOwnerGroupAndPendingKey)
+{
+    sign_in();
+    ASSERT_TRUE(wait_for_label(QStringLiteral("云端分享组（账号服务端）")));
+
+    // 页头「云端」+ 组名 Team + 角色「所有者」+ 权限 v5 / 密钥 v3
+    // +「权限正在更新（密钥版本落后）」判据（key_version_seen < key_version）
+    bool has_group = false;
+    bool has_owner = false;
+    bool has_perm = false;
+    bool has_key = false;
+    bool has_pending = false;
+    for (auto* label : page_->findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("Team")) has_group = true;
+        if (label->text().contains(QStringLiteral("所有者"))) has_owner = true;
+        if (label->text().contains(QStringLiteral("权限 v5"))) has_perm = true;
+        if (label->text().contains(QStringLiteral("密钥 v3"))) has_key = true;
+        if (label->text().contains(QStringLiteral("权限正在更新"))) has_pending = true;
+    }
+    EXPECT_TRUE(has_group);
+    EXPECT_TRUE(has_owner);
+    EXPECT_TRUE(has_perm);
+    EXPECT_TRUE(has_key);
+    EXPECT_TRUE(has_pending);
+}
+
+TEST_F(ShareGroupsCloudPageTest, InvitePostsMemberWithBearer)
+{
+    sign_in();
+    ASSERT_TRUE(wait_for_button_with_id(QStringLiteral("邀请成员"), QStringLiteral("10")));
+    // 内联 #inviteEdit 填入 Falcon ID 后点邀请（非模态）
+    QLineEdit* edit = page_->findChild<QLineEdit*>(QStringLiteral("inviteEdit"));
+    ASSERT_NE(edit, nullptr);
+    edit->setText(QStringLiteral("1234567"));
+    auto* invite = find_button_with_id(QStringLiteral("邀请成员"), QStringLiteral("10"));
+    ASSERT_NE(invite, nullptr);
+    invite->click();
+    ASSERT_TRUE(spin_until([this]() {
+        return server_saw(QStringLiteral("POST"),
+                           QStringLiteral("/api/v1/groups/10/members"));
+    }));
+    EXPECT_TRUE(bearer_ok(QStringLiteral("POST"),
+                          QStringLiteral("/api/v1/groups/10/members")));
+}
+
+TEST_F(ShareGroupsCloudPageTest, SavePermissionsPutsThreeFlagsWithBearer)
+{
+    sign_in();
+    ASSERT_TRUE(wait_for_button_with_id(QStringLiteral("保存权限"), QStringLiteral("10")));
+    // 勾选「文件」后点保存（owner 权限行）
+    QCheckBox* files = page_->findChild<QCheckBox*>(QStringLiteral("permFiles"));
+    ASSERT_NE(files, nullptr);
+    files->setChecked(true);
+    auto* save = find_button_with_id(QStringLiteral("保存权限"), QStringLiteral("10"));
+    ASSERT_NE(save, nullptr);
+    save->click();
+    ASSERT_TRUE(spin_until([this]() {
+        return server_saw(QStringLiteral("PUT"),
+                           QStringLiteral("/api/v1/groups/10/permissions"));
+    }));
+    EXPECT_TRUE(bearer_ok(QStringLiteral("PUT"),
+                          QStringLiteral("/api/v1/groups/10/permissions")));
+}
+
+TEST_F(ShareGroupsCloudPageTest, RotateKeyPostsAndShowsRecipientNotice)
+{
+    sign_in();
+    ASSERT_TRUE(wait_for_button_with_id(QStringLiteral("轮换密钥"), QStringLiteral("10")));
+    auto* rotate = find_button_with_id(QStringLiteral("轮换密钥"), QStringLiteral("10"));
+    ASSERT_NE(rotate, nullptr);
+    rotate->click();
+    ASSERT_TRUE(spin_until([this]() {
+        return server_saw(QStringLiteral("POST"), QStringLiteral("/api/v1/groups/10/keys"));
+    }));
+    EXPECT_TRUE(bearer_ok(QStringLiteral("POST"),
+                          QStringLiteral("/api/v1/groups/10/keys")));
+    // 轮换应答后页头出现「待回填密文」提示（1 台设备 recipient）
+    ASSERT_TRUE(wait_for_text_containing(QStringLiteral("待回填密文")));
+}
+
+TEST_F(ShareGroupsCloudPageTest, DeleteGroupRemovesWithBearer)
+{
+    sign_in();
+    ASSERT_TRUE(wait_for_button_with_id(QStringLiteral("删除组"), QStringLiteral("10")));
+    auto* remove = find_button_with_id(QStringLiteral("删除组"), QStringLiteral("10"));
+    ASSERT_NE(remove, nullptr);
+    remove->click();
+    ASSERT_TRUE(spin_until([this]() {
+        return server_saw(QStringLiteral("DELETE"), QStringLiteral("/api/v1/groups/10"));
+    }));
+    EXPECT_TRUE(bearer_ok(QStringLiteral("DELETE"), QStringLiteral("/api/v1/groups/10")));
 }
 
 // ============================================================

@@ -335,13 +335,13 @@ QList<FriendUser> AccountClient::friend_users_from(const QJsonArray& rows)
     return out;
 }
 
-QList<FriendRequest> AccountClient::friend_requests_from(const QJsonArray& rows,
+QList<CloudFriendRequest> AccountClient::friend_requests_from(const QJsonArray& rows,
                                                            bool incoming)
 {
-    QList<FriendRequest> out;
+    QList<CloudFriendRequest> out;
     for (const auto& v : rows) {
         const QJsonObject o = v.toObject();
-        FriendRequest r;
+        CloudFriendRequest r;
         r.id = id_text(o.value(QLatin1String("id")));
         r.incoming = incoming;
         // 收到请求时对方在 from_ 里，我发出的在 to_ 里
@@ -357,11 +357,11 @@ QList<FriendRequest> AccountClient::friend_requests_from(const QJsonArray& rows,
     return out;
 }
 
-QList<ShareGroup> AccountClient::share_groups_from(const QJsonArray& rows)
+QList<CloudShareGroup> AccountClient::share_groups_from(const QJsonArray& rows)
 {
-    QList<ShareGroup> out;
+    QList<CloudShareGroup> out;
     for (const auto& v : rows) {
-        const ShareGroup g = share_group_from(v.toObject());
+        const CloudShareGroup g = share_group_from(v.toObject());
         if (!g.id.isEmpty()) {
             out.append(g);
         }
@@ -369,9 +369,9 @@ QList<ShareGroup> AccountClient::share_groups_from(const QJsonArray& rows)
     return out;
 }
 
-ShareGroup AccountClient::share_group_from(const QJsonObject& obj)
+CloudShareGroup AccountClient::share_group_from(const QJsonObject& obj)
 {
-    ShareGroup g;
+    CloudShareGroup g;
     g.id = id_text(obj.value(QLatin1String("id")));
     g.name = obj.value(QLatin1String("name")).toString();
     g.role = obj.value(QLatin1String("role")).toString();

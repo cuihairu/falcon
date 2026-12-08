@@ -1485,11 +1485,15 @@ void MainWindow::create_pages()
 
     auto* friends_page = new proto::FriendsPage(this);
     content_stack_->addWidget(friends_page);
+    // ACC-SRV-005：好友/分享组页接账号服务端客户端——已登录态渲染云端
+    // 关系与组、动作走服务端；未登录维持本地原型口径
+    friends_page->set_account_client(account_client_);
     connect(friends_page, &proto::FriendsPage::pair_code_requested,
             this, [this]() { open_pair_code_dialog(); });
 
     auto* share_groups_page = new proto::ShareGroupsPage(this);
     content_stack_->addWidget(share_groups_page);
+    share_groups_page->set_account_client(account_client_);
 
     auto* share_records_page = new proto::ShareRecordsPage(this);
     content_stack_->addWidget(share_records_page);
