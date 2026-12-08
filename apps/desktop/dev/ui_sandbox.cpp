@@ -631,6 +631,7 @@ int main(int argc, char** argv)
     bool login_flow_mode = false;
     bool ctx_menus_mode = false;
     bool airdrop_mode = false;
+    bool cross_device_mode = false;
     bool friends_mode = false;
     bool account_mode = false;
     bool share_groups_mode = false;
@@ -698,6 +699,13 @@ int main(int argc, char** argv)
                            : QStringLiteral("ui_airdrop_shots");
         // 隔空传送页设计为零夹具依赖（设备/记录空态）：隔离配置根，
         // 空态渲染不随本机 LocalStore 残留数据漂移
+        isolate_config(out_dir);
+    } else if (argc > 1 && qstrcmp(argv[1], "--cross-device") == 0) {
+        cross_device_mode = true;
+        out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
+                           : QStringLiteral("ui_cross_device_shots");
+        // 跨设备页读 LocalStore sync_settings/paired_devices：隔离配置根，
+        // 本机卡 + 空态「暂无已配对设备」渲染不随本机残留数据漂移
         isolate_config(out_dir);
     } else if (argc > 1 && qstrcmp(argv[1], "--friends") == 0) {
         friends_mode = true;
@@ -1666,6 +1674,51 @@ int main(int argc, char** argv)
         airdrop->grab().save(out_dir + "/airdrop_dark_1120.png");
         std::printf("saved %s\n", qPrintable(out_dir + "/airdrop_dark_1120.png"));
         delete airdrop;
+        return 0;
+    }
+
+    if (cross_device_mode) {
+        // 跨设备页走查(UI-RD-002 cross-device 屏):同步内容节(5 开关) +
+        // 我的设备节(本机卡 + 已配对卡 + 三步 flow) + 隔空传送节(双卡
+        // .a-ico 图标盘 + 尾端 chevron)。本机卡 foot 为生产真值(码按需
+        // 生成,不摆假码),亮暗各一张。
+        auto* cross = new proto::CrossDevicePage();
+        // 原型 cross-device 屏是长文档(页头 + 通知 + 同步内容 + 我的设备
+        // + 隔空传送 四块):主档同 1120×720 视口口径(与各轮一致),另出
+        // 一张同宽拉高的全内容档——双卡落在 720 折下,不拉高无从核对;
+        // 宽度不变则布局不变,滚动位置恒 0,拉高只是同屏多露内容。
+        cross->resize(1120, 720);
+        cross->show();
+        const auto pump = [&app](int rounds) {
+            for (int k = 0; k < rounds; ++k) {
+                app.processEvents();
+                app.sendPostedEvents(nullptr, QEvent::LayoutRequest);
+                app.sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            }
+        };
+        pump(8);
+        const ThemeType themes[] = {ThemeType::Light, ThemeType::Dark};
+        const char* tags[] = {"light", "dark"};
+        for (int t = 0; t < 2; ++t) {
+            theme.set_theme(themes[t]);
+            cross->refresh();
+            pump(8);
+            cross->resize(1120, 720);
+            pump(8);
+            const QString main =
+                out_dir + "/cross_device_" + QString::fromLatin1(tags[t])
+                + "_1120.png";
+            cross->grab().save(main);
+            std::printf("saved %s\n", qPrintable(main));
+            cross->resize(1120, 1240);
+            pump(8);
+            const QString full =
+                out_dir + "/cross_device_" + QString::fromLatin1(tags[t])
+                + "_1120x1240.png";
+            cross->grab().save(full);
+            std::printf("saved %s\n", qPrintable(full));
+        }
+        delete cross;
         return 0;
     }
 

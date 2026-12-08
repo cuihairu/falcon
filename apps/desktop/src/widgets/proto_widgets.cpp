@@ -168,47 +168,6 @@ private:
 
 } // namespace
 
-QWidget* action_card(const QString& glyph, const QString& title,
-                     const QString& subtitle, QWidget* parent,
-                     QObject* receiver, const char* member)
-{
-    auto* button = new QPushButton(parent);
-    button->setObjectName("navTab");
-    button->setCursor(Qt::PointingHandCursor);
-    button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
-
-    auto* layout = new QHBoxLayout(button);
-    layout->setContentsMargins(14, 12, 14, 12);
-    layout->setSpacing(12);
-
-    auto* icon = new QLabel(glyph, button);
-    icon->setFixedWidth(24);
-    icon->setAlignment(Qt::AlignCenter);
-    icon->setObjectName("summaryValue");
-    layout->addWidget(icon);
-
-    auto* text = new QVBoxLayout();
-    text->setSpacing(2);
-    auto* title_label = new QLabel(title, button);
-    title_label->setObjectName("sectionLabel");
-    QFont f = title_label->font();
-    f.setBold(true);
-    title_label->setFont(f);
-    text->addWidget(title_label);
-    auto* sub_label = new QLabel(subtitle, button);
-    sub_label->setObjectName("summaryCaption");
-    sub_label->setWordWrap(true);
-    text->addWidget(sub_label);
-    layout->addLayout(text);
-
-    new CardButtonContentSizer(button);
-
-    if (receiver && member) {
-        QObject::connect(button, SIGNAL(clicked()), receiver, member);
-    }
-    return button;
-}
-
 QWidget* action_card(icons::Id icon, const QString& title,
                      const QString& subtitle, QWidget* parent,
                      QObject* receiver, const char* member)

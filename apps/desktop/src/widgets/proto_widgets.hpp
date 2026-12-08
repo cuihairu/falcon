@@ -49,17 +49,9 @@ QWidget* section_card(const QString& title, QWidget* parent, int margin = 16);
 QWidget* stat_card(const QString& value, const QString& caption, QWidget* parent);
 
 /**
- * 开关式导航入口卡：图标 + 标题 + 副标题，可点击（对应原型 .airdrop-card）。
- * @param clicked 接收者槽
- */
-QWidget* action_card(const QString& glyph, const QString& title,
-                     const QString& subtitle, QWidget* parent,
-                     QObject* receiver, const char* member);
-
-/**
- * 主题图标版 action_card（原型 .airdrop-card 完整形态）：40×40 accent-soft
- * 图标盘（.a-ico）+ 标题/副标题 + 尾端禁用灰 chevron（.a-arrow）。位图取
- * 调用时刻主题，主题切换后随页面 refresh() 重建。
+ * 主题图标版 action_card（对应原型 .airdrop-card）：40×40 accent-soft 图标盘
+ * （.a-ico）+ 标题/副标题 + 尾端禁用灰 chevron（.a-arrow）。位图取调用
+ * 时刻主题，主题切换后随页面 refresh() 重建。
  */
 QWidget* action_card(icons::Id icon, const QString& title,
                      const QString& subtitle, QWidget* parent,

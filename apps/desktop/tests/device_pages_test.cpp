@@ -632,6 +632,123 @@ TEST_F(AirdropSendTest, SendCardsUseThemedIconPlatesAndArrow)
     }
 }
 
+// ============================================================
+// 跨设备页：隔空传送双卡与 airdrop 页同一形态（原型 .airdrop-card），
+// 以及「我的设备」本机卡 foot 的生产真值口径（UI-RD-002 对照轮）
+// ============================================================
+
+class CrossDevicePageTest : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        for (const PairedDevice& device : LocalStore::instance().paired_devices()) {
+            LocalStore::instance().remove_paired_device(device.id);
+        }
+        page_ = std::make_unique<falcon::desktop::proto::CrossDevicePage>();
+    }
+
+    void TearDown() override
+    {
+        for (const PairedDevice& device : LocalStore::instance().paired_devices()) {
+            LocalStore::instance().remove_paired_device(device.id);
+        }
+    }
+
+    /// 同 AirdropSendTest::refresh_page：clear_content 走 deleteLater，
+    /// offscreen 无事件循环，须显式冲掉待删控件再 findChildren
+    void refresh_page()
+    {
+        page_->refresh();
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+
+    std::unique_ptr<falcon::desktop::proto::CrossDevicePage> page_;
+};
+
+static QPushButton* find_card_button(const QWidget& page, const QString& text)
+{
+    for (auto* button : page.findChildren<QPushButton*>()) {
+        if (button->text() == text) {
+            return button;
+        }
+    }
+    return nullptr;
+}
+
+// 双卡走主题图标盘（QrCode / Scan）+ 尾端 chevron，与 airdrop 页同形态；
+// 字符 glyph ▦/⌗ 是退役前形态，不得回归。点击双卡分别发
+// show_code_requested / pair_code_requested（同原型 data-go 跳屏）。
+TEST_F(CrossDevicePageTest, AirdropCardsUseThemedIconPlatesAndArrow)
+{
+    const QList<QLabel*> boxes =
+        page_->findChildren<QLabel*>(QStringLiteral("aIconBox"));
+    ASSERT_EQ(boxes.size(), 2);
+    for (const QLabel* box : boxes) {
+        // 位图挂内层 glyph 标签，外盒只有 QSS 底（同 AirdropSendTest 先例）
+        const QList<QLabel*> glyphs = box->findChildren<QLabel*>();
+        ASSERT_EQ(glyphs.size(), 1);
+        EXPECT_FALSE(glyphs.first()->pixmap().isNull());
+        EXPECT_EQ(glyphs.first()->pixmap().size(), QSize(20, 20));
+    }
+    const QList<QLabel*> arrows =
+        page_->findChildren<QLabel*>(QStringLiteral("aArrow"));
+    ASSERT_EQ(arrows.size(), 2);
+    for (const QLabel* arrow : arrows) {
+        EXPECT_FALSE(arrow->pixmap().isNull());
+        EXPECT_EQ(arrow->pixmap().size(), QSize(16, 16));
+    }
+
+    // 双卡文案逐字 + 无退役 glyph 字符盘
+    const QStringList titles = {QStringLiteral("生成传送码"),
+                                QStringLiteral("扫码 / 输入对方的码")};
+    for (const QString& text : titles) {
+        bool saw = false;
+        for (auto* label : page_->findChildren<QLabel*>()) {
+            if (label->text() == text) {
+                saw = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(saw) << qPrintable(text);
+    }
+    for (auto* label : page_->findChildren<QLabel*>()) {
+        EXPECT_NE(label->text(), QStringLiteral("▦"));
+        EXPECT_NE(label->text(), QStringLiteral("⌗"));
+    }
+
+    // 点击双卡发请求：QGridLayout 序 0/1 = 生成传送码 / 扫码输入
+    int shown = 0;
+    int paired = 0;
+    QObject::connect(page_.get(),
+                     &falcon::desktop::proto::CrossDevicePage::show_code_requested,
+                     page_.get(), [&shown]() { ++shown; });
+    QObject::connect(page_.get(),
+                     &falcon::desktop::proto::CrossDevicePage::pair_code_requested,
+                     page_.get(), [&paired]() { ++paired; });
+    const auto cards = page_->findChildren<QPushButton*>(QStringLiteral("navTab"));
+    ASSERT_EQ(cards.size(), 2);
+    cards.first()->click();
+    cards.last()->click();
+    EXPECT_EQ(shown, 1);
+    EXPECT_EQ(paired, 1);
+}
+
+// 本机卡 foot 为生产真值：码由「展示传送码」按需生成（原型展示的是演示码
+// 482 913），生产不得把假码写进卡片（18 逻辑同 NasWebPage 先例）。
+TEST_F(CrossDevicePageTest, MachineCardFootIsProductionTruth)
+{
+    bool saw_foot = false;
+    for (auto* label : page_->findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("匹配码在「展示传送码」中生成")) {
+            saw_foot = true;
+        }
+        EXPECT_NE(label->text(), QStringLiteral("482 913"));
+    }
+    EXPECT_TRUE(saw_foot);
+    // 原型 n-foot 的「查看匹配码」按钮：生产码按需生成，不摆死按钮（18 逻辑）
+    EXPECT_EQ(find_card_button(*page_, QStringLiteral("查看匹配码")), nullptr);
+}
+
 // 好友信息卡文案对齐原型（tag.warn 后续阶段 · foot 好友之间可直接传送）
 TEST_F(AirdropSendTest, FriendsInfoCardMatchesPrototypeText)
 {

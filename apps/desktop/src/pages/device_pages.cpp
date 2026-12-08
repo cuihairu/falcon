@@ -187,10 +187,12 @@ void CrossDevicePage::build_content()
     auto* airdrop_layout = qobject_cast<QVBoxLayout*>(airdrop_card->layout());
     auto* grid = new QGridLayout();
     grid->setSpacing(12);
-    grid->addWidget(action_card(QStringLiteral("▦"), tr("生成传送码"),
+    // 同 airdrop 页发送卡：走主题图标版 action_card（40×40 accent-soft 图标盘 +
+    // 尾端 chevron），字符 glyph ▦/⌗ 是退役前形态
+    grid->addWidget(action_card(icons::Id::QrCode, tr("生成传送码"),
                                 tr("展示二维码 + 6 位码，对方扫一下即可收文件"),
                                 airdrop_card, this, SLOT(on_generate_code())), 0, 0);
-    grid->addWidget(action_card(QStringLiteral("⌗"), tr("扫码 / 输入对方的码"),
+    grid->addWidget(action_card(icons::Id::Scan, tr("扫码 / 输入对方的码"),
                                 tr("扫二维码更快，或手动输入对方给的 6 位码"),
                                 airdrop_card, this, SLOT(on_pair_clicked())), 0, 1);
     airdrop_layout->addLayout(grid);
