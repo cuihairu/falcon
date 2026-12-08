@@ -17,6 +17,7 @@
 
 #include "clock.hpp"
 #include "config.hpp"
+#include "crypto_util.hpp"
 #include "db.hpp"
 #include "jwt.hpp"
 #include "mail_sender.hpp"
@@ -24,9 +25,12 @@
 
 #include <nlohmann/json.hpp>
 
+#include <openssl/evp.h>
+
 #include <cctype>
 #include <mutex>
 #include <regex>
+#include <stdexcept>
 
 #ifdef _WIN32
 #include <process.h>
@@ -106,6 +110,65 @@ private:
     std::vector<MailMessage> sent_;
 };
 
+/// Ed25519 测试设备身份（模拟设备端：私钥只在本对象，服务端只收公钥；
+/// 签名口径 = Ed25519 签 sha256(nonce)，§3.3）
+class TestDeviceKey
+{
+public:
+    TestDeviceKey()
+    {
+        EVP_PKEY_CTX* kctx = EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, nullptr);
+        EVP_PKEY* pkey = nullptr;
+        if (!kctx || EVP_PKEY_keygen_init(kctx) != 1 ||
+            EVP_PKEY_keygen(kctx, &pkey) != 1) {
+            // 测试基建失败：抛出让用例红成基建错误而不是断言假绿
+            if (kctx) EVP_PKEY_CTX_free(kctx);
+            throw std::runtime_error("Ed25519 test keygen failed");
+        }
+        EVP_PKEY_CTX_free(kctx);
+        pkey_ = pkey;
+        unsigned char raw[32];
+        size_t len = sizeof(raw);
+        if (EVP_PKEY_get_raw_public_key(pkey_, raw, &len) != 1 ||
+            len != 32) {
+            EVP_PKEY_free(pkey_);
+            throw std::runtime_error("Ed25519 raw pubkey failed");
+        }
+        pub32_.assign(reinterpret_cast<char*>(raw), len);
+    }
+
+    ~TestDeviceKey() { EVP_PKEY_free(pkey_); }
+    TestDeviceKey(const TestDeviceKey&) = delete;
+    TestDeviceKey& operator=(const TestDeviceKey&) = delete;
+
+    const std::string& pub32() const { return pub32_; }
+    std::string pub_b64url() const { return base64url_encode(pub32_); }
+
+    /// 对任意消息的 Ed25519 单段签名（attest 传 sha256(nonce)）
+    std::string sign(const std::string& msg) const
+    {
+        EVP_MD_CTX* ctx = EVP_MD_CTX_new();
+        size_t siglen = 64;
+        std::string sig(siglen, '\0');
+        const bool ok =
+            ctx && EVP_DigestSignInit(ctx, nullptr, nullptr, nullptr, pkey_) == 1 &&
+            EVP_DigestSign(ctx, reinterpret_cast<unsigned char*>(sig.data()),
+                           &siglen,
+                           reinterpret_cast<const unsigned char*>(msg.data()),
+                           msg.size()) == 1;
+        if (ctx) EVP_MD_CTX_free(ctx);
+        if (!ok) {
+            throw std::runtime_error("Ed25519 sign failed");
+        }
+        sig.resize(siglen);
+        return sig;
+    }
+
+private:
+    EVP_PKEY* pkey_ = nullptr;
+    std::string pub32_;
+};
+
 /// 每用例重装 ServiceContext 的 fixture（drogon 控制器每请求经
 /// service_context() 取用——重装即刻生效，无需重启 app）
 class AuthFixture : public ::testing::Test
@@ -171,8 +234,9 @@ protected:
             falcon_id, email, now);
     }
 
-    /// 重装上下文（注册面开关测试用；其余用例 SetUp 已装默认开）
-    void install(bool registration_open)
+    /// 重装上下文（注册面开关/资料上限测试用；0 = 保留默认）
+    void install(bool registration_open, std::int64_t avatar_max_bytes = 0,
+                 int nickname_max = 0)
     {
         if (!db_) {
             db_ = open_db(db_path());
@@ -180,6 +244,8 @@ protected:
         }
         AccountdConfig cfg;
         cfg.registration_open = registration_open;
+        if (avatar_max_bytes > 0) cfg.avatar_max_bytes = avatar_max_bytes;
+        if (nickname_max > 0) cfg.nickname_max = nickname_max;
         cfg.jwt_rs256 = false;
         cfg.jwt_hs256_secret = "accountd-test-secret-0123456789abcdef";
         auto jwt = JwtIssuer::make_hs256(cfg.jwt_hs256_secret);
@@ -193,6 +259,9 @@ protected:
     static void clean_tables()
     {
         if (!db_) return;
+        // 子表先清（sqlite 未开外键约束，但清序照依赖方向，防遗留行串扰）
+        db_->execSqlSync("DELETE FROM devices");
+        db_->execSqlSync("DELETE FROM email_changes");
         db_->execSqlSync("DELETE FROM sessions");
         db_->execSqlSync("DELETE FROM email_verifications");
         db_->execSqlSync("DELETE FROM users");
