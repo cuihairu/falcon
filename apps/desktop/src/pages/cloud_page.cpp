@@ -465,6 +465,10 @@ void CloudPage::create_file_browser()
     // 文件列表
     file_table_ = new QTableWidget(right_panel_);
     file_table_->setColumnCount(5);
+    // 与下载/发现/回收站同款 #taskTable 卡面：原型 cloud 屏文件表也包在
+    // .table-wrap（白卡 + 描边 + 11px 圆角）里；无 objectName 时走通用
+    // QTableWidget 规则=透明无描边，文件表裸贴在页面底色上。
+    file_table_->setObjectName("taskTable");
     file_table_->setHorizontalHeaderLabels({
         tr("文件名"), tr("大小"), tr("上传时间"), tr("存储位置"), tr("操作")
     });
@@ -475,11 +479,11 @@ void CloudPage::create_file_browser()
     file_table_->horizontalHeader()->setStretchLastSection(false);
     file_table_->setContextMenuPolicy(Qt::CustomContextMenu);
 
-    // 设置列宽
-    file_table_->setColumnWidth(0, 300);  // 名称
+    // 设置列宽（列序与表头一致：文件名/大小/上传时间/存储位置/操作）
+    file_table_->setColumnWidth(0, 300);  // 文件名
     file_table_->setColumnWidth(1, 100);  // 大小
-    file_table_->setColumnWidth(2, 180);  // 修改时间
-    file_table_->setColumnWidth(3, 100);  // 类型
+    file_table_->setColumnWidth(2, 180);  // 上传时间
+    file_table_->setColumnWidth(3, 100);  // 存储位置
     file_table_->setColumnWidth(4, 100);  // 操作
 
     layout->addWidget(file_table_);

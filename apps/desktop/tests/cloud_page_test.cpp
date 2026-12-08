@@ -20,12 +20,18 @@
 #include "pages/cloud_page.hpp"
 #include "services/storage_service.hpp"
 #include "mock_http_server.hpp"
+#include "utils/theme_manager.hpp"
+#include "utils/theme_tokens.hpp"
 
 #include <gtest/gtest.h>
 
 #include <QApplication>
 #include <QElapsedTimer>
+#include <QHeaderView>
+#include <QImage>
+#include <QPixmap>
 #include <QFile>
+#include <QHeaderView>
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
@@ -39,6 +45,7 @@
 #include <functional>
 #include <memory>
 #include <system_error>
+#include <vector>
 
 namespace falcon::desktop {
 namespace {
@@ -110,6 +117,61 @@ QString first_row_name(const CloudPage& page)
     }
     const auto* item = table->item(0, 0);
     return item != nullptr ? item->text() : QString();
+}
+
+/// 卡面逐行分类探针（UI-RD-002 差异 65 像素核验用）。
+///
+/// 每行在三类令牌里取命中像素最多者作为该行角色（文字等非令牌像素不参与
+/// 竞争，故表头文字行仍归入 card_hover），再按连续同色段折叠成带。
+/// d31 教训（同一轮把表头下分隔线误认成卡顶边）：不按「第一条全幅描边行
+/// = 卡顶」的位置假设配角色，先读连续段的起止，再回推边线含义。
+struct CardBand {
+    QRgb color = qRgba(0, 0, 0, 0);
+    int first_row = -1;
+    int last_row = -1;
+};
+
+std::vector<CardBand> card_row_bands(const QImage& image, const QRgb* tokens,
+                                    size_t token_count)
+{
+    const int width = image.width();
+    const int half = width / 2;
+    std::vector<int> roles(image.height(), -1);
+    for (int y = 0; y < image.height(); ++y) {
+        int best = -1;
+        int best_hits = 0;
+        for (size_t i = 0; i < token_count; ++i) {
+            int hits = 0;
+            for (int x = 0; x < width; ++x) {
+                const QRgb pixel = image.pixel(static_cast<uint>(x),
+                                               static_cast<uint>(y));
+                if (qRed(pixel) == qRed(tokens[i])
+                    && qGreen(pixel) == qGreen(tokens[i])
+                    && qBlue(pixel) == qBlue(tokens[i])) {
+                    ++hits;
+                }
+            }
+            if (hits > best_hits) {
+                best = static_cast<int>(i);
+                best_hits = hits;
+            }
+        }
+        // 只认占该行过半的主导令牌：文字/空白混排行不构成带
+        roles[y] = best_hits >= half ? best : -1;
+    }
+    std::vector<CardBand> bands;
+    for (int y = 0; y < roles.size(); ++y) {
+        const int role = roles[y];
+        if (role < 0
+            || bands.empty()
+            || bands.back().color != tokens[role]) {
+            bands.push_back(CardBand{});
+            bands.back().color = role >= 0 ? tokens[role] : qRgba(0, 0, 0, 0);
+            bands.back().first_row = y;
+        }
+        bands.back().last_row = y;
+    }
+    return bands;
 }
 
 class CloudPageExternalUploadTest : public ::testing::Test {
@@ -319,6 +381,113 @@ TEST_F(CloudPageExternalUploadTest, OpenStorageConfigConnectsAndListsRemoteDirec
     EXPECT_TRUE(edits.contains(QString::fromStdString(server.base_url())))
         << edits.toStdString();
     EXPECT_EQ(error_count_, 0);
+}
+
+// UI-RD-002 差异 65：文件表与下载/发现/回收站同款 #taskTable 卡面。
+// 原型 cloud 屏文件表包在 .table-wrap（白卡 + 描边 + 11px 圆角）里；
+// 此前 file_table_ 无 objectName，落回通用 QTableWidget 规则（透明无描边），
+// 文件表裸贴在页面底色上。objectName 在构造期即设，不依赖连接态。
+TEST_F(CloudPageExternalUploadTest, FileTableUsesTaskTableCardSurface)
+{
+    const auto tables =
+        page_->findChildren<QTableWidget*>(QStringLiteral("taskTable"));
+    ASSERT_EQ(tables.size(), 1)
+        << "文件表应挂 #taskTable 卡面,与下载/发现/回收站同款";
+
+    auto* table = tables.first();
+    EXPECT_EQ(table->columnCount(), 5)
+        << "原型 5 列:文件名/大小/存储位置/上传时间/操作";
+
+    QAbstractItemModel* header_model = table->horizontalHeader()->model();
+    ASSERT_NE(header_model, nullptr);
+    const auto header_text = [&](int col) {
+        return header_model->headerData(col, Qt::Horizontal, Qt::DisplayRole).toString();
+    };
+    EXPECT_EQ(header_text(0), QStringLiteral("文件名"));
+    EXPECT_EQ(header_text(4), QStringLiteral("操作"));
+    // 表头未被显式隐藏（父面板在连接前 hide，isVisible 继承父可见性，
+    // 故用 isHidden 只查自身 hidden 标志）——原型 .tbl th 有 card_hover
+    // 表头带，不能隐藏表头。
+    EXPECT_FALSE(table->horizontalHeader()->isHidden())
+        << "原型 .tbl th 有 card_hover 表头带,不能隐藏表头";
+}
+
+// UI-RD-002 差异 65 像素核验：#taskTable 卡面在真实渲染下必须出现（白卡 +
+// 描边 + card_hover 表头带），与下载/发现/回收站同款。文件表只在连接后才
+// 出现（浏览器面板），沙箱无此档位 → 回环 WebDAV 空根目录 + 应用 QSS +
+// QWidget::grab 出真实像素，亮/暗两主题逐带核对。
+TEST_F(CloudPageExternalUploadTest, FileTableCardSurfaceRendersAsTaskTable)
+{
+    // 空目录：无行分隔线，卡带结构恰好五带（顶边/表头带/分隔线/白体/底边），
+    // 探针不带位置假设即可逐段核对
+    MockHttpServer server([](const std::string& method, const std::string&) {
+        if (method == "PROPFIND") {
+            return MockHttpServer::Response{
+                207,
+                R"(<?xml version="1.0" encoding="utf-8"?>"
+                R"(<d:multistatus xmlns:d="DAV:"></d:multistatus>)",
+                {{"Content-Type", "application/xml"}}};
+        }
+        return MockHttpServer::Response{204, ""};
+    });
+    ASSERT_TRUE(server.start());
+
+    CloudStorageConfig config = make_config(
+        "nasdav-card", "webdav", QString::fromStdString(server.base_url()));
+    config.bucket.clear();
+    page_->open_storage_config(config);
+    ASSERT_TRUE(spin_until([&] {
+        return page_->findChild<QTableWidget*>() != nullptr;
+    })) << "连接后应出现文件表";
+
+    // 令牌取自同一来源（tokens_for），不手抄 hex
+    const auto light = tokens_for(ThemeType::Light);
+    const auto dark = tokens_for(ThemeType::Dark);
+    struct Case {
+        const char* name;
+        QRgb border;
+        QRgb header;
+        QRgb surface;
+    };
+    const Case cases[] = {
+        {"light",
+         light.card_border.rgb(),
+         light.card_hover.rgb(),
+         light.card.rgb()},
+        {"dark",
+         dark.card_border.rgb(),
+         dark.card_hover.rgb(),
+         dark.card.rgb()},
+    };
+    for (const auto& c : cases) {
+        ThemeManager theme;
+        theme.set_theme(c.name[0] == 'l' ? ThemeType::Light : ThemeType::Dark);
+        qApp->setStyleSheet(theme.stylesheet(
+            c.name[0] == 'l' ? ThemeType::Light : ThemeType::Dark));
+        page_->resize(1120, 720);
+        page_->show();
+        QApplication::processEvents(QEventLoop::AllEvents, 50);
+
+        auto* table = page_->findChild<QTableWidget*>(
+            QStringLiteral("taskTable"));
+        ASSERT_NE(table, nullptr) << "文件表应挂 #taskTable 卡面";
+
+        const QImage image = table->grab().toImage().convertToFormat(
+            QImage::Format_RGB32);
+        ASSERT_FALSE(image.isNull());
+
+        const QRgb tokens[3] = {c.border, c.header, c.surface};
+        const auto bands = card_row_bands(image, tokens, 3);
+        ASSERT_GE(bands.size(), 5u) << "卡带结构: 顶边/表头带/分隔线/白体/底边";
+
+        EXPECT_EQ(bands.front().color, c.border) << "卡顶边应为描边色";
+        EXPECT_EQ(bands[1].color, c.header) << "表头带应为 card_hover";
+        EXPECT_GE(bands[1].last_row - bands[1].first_row, 19)
+            << "表头带厚度合理（8px 内边距 + 行高）";
+        EXPECT_EQ(bands[2].color, c.border) << "表头下应为分隔线";
+        EXPECT_EQ(bands[3].color, c.surface) << "卡体应为表面白";
+        EXPECT_EQ(bands.back().color, c.border) << "卡底边应为描边色";
+    }
 }
 
 } // namespace

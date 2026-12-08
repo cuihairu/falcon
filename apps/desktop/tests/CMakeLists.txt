@@ -779,6 +779,11 @@ add_executable(falcon_desktop_cloud_page_tests
     ../src/utils/elevation.cpp
     ../src/services/storage_service.cpp
     ../src/utils/icon_utils.cpp
+    ../src/utils/theme_manager.cpp
+    ../src/utils/status_style.cpp
+    ../src/utils/theme_tokens.hpp
+    ../src/utils/theme_manager.hpp
+    ../src/utils/status_style.hpp
     ../resources.qrc
 )
 
