@@ -99,6 +99,7 @@
 - [ ] ACC-SRV-003 [P2] 账号服务端 M3：好友关系（请求/接受/忽略/删除，多端同步）+ 分享组成员/权限/密钥轮换服务面。验收：F17/F18 服务端契约全链 loopback。依赖 ACC-SRV-002。
 - [ ] ACC-SRV-004 [P1] 桌面端接线上半：UI-ACC-001~006 全部解锁（邮箱验证注册、会话、资料同步、设备绑定/解绑、换邮箱）。依赖 ACC-SRV-001/002。
 - [ ] ACC-SRV-005 [P2] 桌面端接线下半：UI-SOC-001~006 全部解锁（好友、直传、分享组、权限、密钥轮换、组内共享）。依赖 ACC-SRV-003。
+- [ ] ACC-SRV-007 [P1]【立项 2026-12-08 用户令】账号服务端跨平台落地：Windows 构建真编与自托管可用。现状（2026-12-08 核）：设计 §6 M0 已声明「CMake Build 矩阵三平台全绿 + accountd 目标真编」，但 `apps/accountd/` 的依赖面（Drogon/OpenSSL/nlohmann_json/CURL/sqlite3）与守卫链未在三平台 CMake 腿（Windows/macOS）取证，且 SQLite 在 Windows 上需显式 vcpkg sqlite3 端口面、JWT 的 EVP 与路径语义（config/db 路径）Windows 下未验证。验收：CMake Build 矩阵 Windows 腿 accountd 目标真编通过（守卫链不豁免 CI）；loopback 套件（注册→登录→多端会话→踢会话）在 Windows 下跑通；SQLite 临时库路径与配置路径走 Windows 形态；既有 ctest 零回归。依赖 ACC-SRV-001。
 - [ ] ACC-SRV-006 [P1] 强设备身份认证接线（NAS-014 前置）：falcon-device-id 硬件指纹身份接入 daemon 授权门，`X-Falcon-Device` 自报头退役为签名声明。验收：未持有效设备身份的请求被拒、NAS 任务面板按授权可见。依赖 ACC-SRV-002。
 
 - [ ] F-FLAG-001 [P1] 设置「功能开关」关闭账号/跨设备组 → 主界面整组隐藏（用户令 2026-12-07：两开关默认开，关闭后侧栏不再显示对应入口；验收见勾选证据）。状态：代码与测试已落地待勾——设置页两开关（settings_page_sections/fields，QSignalBlocker 静默恢复）、侧栏分组容器与 set_*_visible（sidebar.cpp，组头+页面+NAS Web 管理同组收起）、主窗口接线与落盘（main_window.cpp/main_window_runtime.cpp，即时生效+QSettings desktop/cross_device_feature_enabled|account_feature_enabled+组内页兜底跳回下载页）、回归测试 falcon_desktop_feature_flags_tests 5/5 绿 + 全量 ctest 316/316 绿（0 回归）。待：commit+push+用户装机视觉验收。
