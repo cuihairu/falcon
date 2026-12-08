@@ -47,6 +47,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -134,6 +135,11 @@ struct PullSource {
     /// Node sources are always true (§10.3 data service); mirror truth comes
     /// from announce metadata when available.
     bool accept_ranges = true;
+    /// S3-3: freshly joined sources (design §3 dynamic joining) are given one
+    /// trial dispatch at the head of the shard queue, independent of EWMA
+    /// rank. Purely a scheduling flag — never a scoring input; the session
+    /// result feeds EWMA like any other source.
+    bool trial = false;
     // ---- runtime scoring (EWMA, design §1.2/§1.3) ----
     double ewma_bytes_per_s = 0.0;
     int consecutive_failures = 0;
@@ -282,6 +288,38 @@ public:
     void download(DownloadTask::Ptr task, IEventListener* listener,
                   std::vector<PullSource> pool) const;
 
+    // ---- P2SP-S3-3 dynamic middle-of-download source joining (design §3) ----
+
+    /// Inject a source into a running sharded pull (design §3: a WS
+    /// `falcon.swarm.onResourceAdded` notification → pool insertion → the
+    /// next dispatch round consumes it). @p task_key is
+    /// `std::to_string(task->id())`, the same key the bitmap store uses.
+    ///
+    /// The URL is deduped by normalize_url_key; the new source's EWMA is
+    /// seeded at the current pool median (§3) and it is additionally marked
+    /// for one fresh-source trial dispatch, so the join is actually consumed
+    /// (median seeding alone ties it behind established sources and a
+    /// saturated scheduler can starve it). In-flight shards are never
+    /// migrated (§3).
+    ///
+    /// Returns false when no sharded pull is running for @p task_key, the
+    /// pull's workers have already joined, or the URL is already in the
+    /// pool. Thread-safe: may be called from any thread while download()
+    /// runs.
+    static bool add_source(const std::string& task_key, PullSource source);
+
+    /// Source count of a running sharded pull (0 when none is running).
+    /// Diagnostics / tests.
+    static std::size_t running_source_count(const std::string& task_key);
+
+    /// add_source for the pull pulling the resource identified by @p sha256_hex
+    /// (a sharded pull is registered under its whole-file sha256 alongside its
+    /// task key). @p sha256_hex must be lowercase 64-hex. Returns the number of
+    /// running pulls that accepted the source (0 = none running for that
+    /// resource, or the URL was already in the pool).
+    static int add_source_for_resource(const std::string& sha256_hex,
+                                        PullSource source);
+
 private:
     /// Probe a single source. Returns measured bytes/s over the performed
     /// window (0.0 on failure). out_206 reports whether the server honored
@@ -299,6 +337,41 @@ private:
         bool revived_once = false;
         int degraded_hits = 0;
     };
+
+    /// S3-3 live-pull registry: a running `download_sharded` publishes its
+    /// scheduler mutex/condition variable and pool here for the lifetime of
+    /// the worker threads, so `add_source` can inject a source under the
+    /// same lock the scheduler uses. Pointers alias locals of the
+    /// `download_sharded` frame; the frame stays alive until every worker has
+    /// joined (the monitor is joined first, so `task` is not observed
+    /// mid-teardown by the registry reader).
+    struct ActivePull {
+        std::string task_key;
+        /// Whole-file sha256 of the resource this pull is fetching (§4).
+        std::string sha256_hex;
+        std::mutex* mutex;
+        std::condition_variable* cv;
+        std::vector<PullSource>* pool;
+        std::vector<int>* in_flight;
+        std::vector<SourceRuntime>* runtime;
+        /// Flipped true when every worker has joined (add_source refuses
+        /// after this — the frame is tearing down).
+        std::atomic<bool>* finished;
+    };
+    /// RAII deregistration for an ActivePull entry (dtor unlinks the task
+    /// key; a source added after the frame is gone is a refused no-op).
+    struct ActivePullRegistration {
+        std::string task_key;
+        bool active = false;
+        ~ActivePullRegistration();
+    };
+    static std::mutex registry_mutex_;
+    static std::map<std::string, ActivePull> registry_;
+
+    /// add_source with registry_mutex_ already held (add_source_for_resource
+    /// walks the registry once for every matching pull).
+    static bool add_source_locked(const std::string& task_key,
+                                  PullSource source);
 
     /// One shard session result. Done = full shard written and verified
     /// against the requested length; Failed = transfer error / short body

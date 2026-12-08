@@ -15,6 +15,7 @@
 #include "daemon/daemon.hpp"
 #include "daemon/config.hpp"
 #include "daemon/swarm_source_provider.hpp"
+#include "daemon/swarm_source_injector.hpp"
 #include "daemon/swarm_announcer.hpp"
 #include "daemon/swarm_data_service.hpp"
 
@@ -464,11 +465,21 @@ int main(int argc, char* argv[]) {
         // Registered once, process-wide; removed by the stop callback (no new
         // queries are issued during drain).
         std::shared_ptr<falcon::daemon::SwarmSourceProvider> swarm_source_provider;
+        std::shared_ptr<falcon::daemon::SwarmSourceInjector> swarm_source_injector;
         auto ensure_swarm_query = [&]() {
             if (swarm_source_provider) return true;
             if (!swarm_client) {
                 swarm_client = falcon::daemon::make_swarm_client(p2sp_config);
                 if (!swarm_client) return false;
+            }
+            // 动态加入源（S3-003，§3）：须在 client start 之前挂通知观察器。
+            // make_swarm_source_injector 返回 nullptr 时（无 CURL/未构建）只
+            // 告警，不阻断查询面——降级语义与 provider 同构（§11）。
+            swarm_source_injector =
+                falcon::daemon::make_swarm_source_injector(swarm_client);
+            if (!swarm_source_injector) {
+                FALCON_LOG_WARN_STREAM("P2SP source-join injector unavailable; "
+                                       "announcer continues without it");
             }
             swarm_source_provider =
                 falcon::daemon::make_swarm_source_provider(swarm_client);

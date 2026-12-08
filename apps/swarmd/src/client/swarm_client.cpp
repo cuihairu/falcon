@@ -185,10 +185,8 @@ bool SwarmClient::start(std::string* error) {
         SwarmWsSubscriber::Options{cfg_.host, cfg_.port, cfg_.server_token,
                                    cfg_.reconnect_delay,
                                    cfg_.rpc_timeout_ms});
-    subscriber_->set_text_handler([this](const std::string&) {
-        // 阶段 0：通知仅到达性消费（onPeerJoined/Left 由测试侧 harness
-        // 客户端断言）；client 本体不基于通知改变会话状态。
-    });
+    subscriber_->set_text_handler(
+        [this](const std::string& payload) { handle_notification_frame(payload); });
     subscriber_->start();
 
     const SwarmError err = do_register();
@@ -206,6 +204,34 @@ bool SwarmClient::start(std::string* error) {
     hb_stop_ = false;
     heartbeat_thread_ = std::thread([this] { heartbeat_loop(); });
     return true;
+}
+
+void SwarmClient::set_notification_handler(NotificationHandler handler) {
+    std::lock_guard<std::mutex> lock(notification_mutex_);
+    notification_handler_ = std::move(handler);
+}
+
+void SwarmClient::handle_notification_frame(const std::string& payload) {
+    NotificationHandler handler;
+    {
+        std::lock_guard<std::mutex> lock(notification_mutex_);
+        handler = notification_handler_;
+    }
+    if (!handler) return;  // 无观察者：到达性消费，丢弃
+
+    try {
+        const nlohmann::json frame = nlohmann::json::parse(payload);
+        if (!frame.is_object()) return;
+        const auto method = frame.find("method");
+        if (method == frame.end() || !method->is_string()) return;
+        const auto params = frame.find("params");
+        handler(method->get<std::string>(),
+                params != frame.end() && params->is_object()
+                    ? *params
+                    : nlohmann::json::object());
+    } catch (const std::exception&) {
+        // 坏帧/非 UTF-8 等：通知是增量能力（§11），不得拖垮会话线程
+    }
 }
 
 void SwarmClient::heartbeat_loop() {

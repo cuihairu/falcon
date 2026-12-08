@@ -14,6 +14,9 @@
 //     摘除并广播 onPeerLeft——e2e 心跳超时用例的客户端侧入口）。
 //   - 析构 = detach + unsubscribe 尽力（一次性 HTTP，失败静默）+ WS 收订
 //     停机，绝不阻塞退出路径（daemon RAII 先例）。
+//   - 入站 WS 通知（onResourceAdded 等）不改变会话状态，只经
+//     set_notification_handler 交给宿主；缺省无观察者 = 仅到达性消费，
+//     与阶段 0 行为逐字节一致。
 // ============================================================================
 
 #include "swarm_http_client.hpp"
@@ -25,6 +28,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -102,6 +106,19 @@ public:
     SwarmError retract(const std::vector<std::string>& sha256s,
                        nlohmann::json* result);
 
+    /// Inbound WS notification observer (S3-3 dynamic source joining):
+    /// invoked as (method, params) for each JSON-RPC notification frame
+    /// ({jsonrpc, method, params}). Runs on the subscriber thread — it must
+    /// be thread-safe, fast, and non-blocking; malformed frames and frames
+    /// with a non-string method are dropped before the callback. The default
+    /// (unset) handler discards notifications (阶段 0 behaviour: arrival-only
+    /// consumption). May be set before or after start(); the handler is
+    /// snapshotted per frame under a mutex.
+    using NotificationHandler =
+        std::function<void(const std::string& method,
+                           const nlohmann::json& params)>;
+    void set_notification_handler(NotificationHandler handler);
+
     // ---- 观测（线程安全）---------------------------------------------
     std::string node_id() const;
     std::string session() const;
@@ -119,12 +136,18 @@ private:
     SwarmError do_register();
     /// 心跳线程体：wait_for 周期 → 心跳；-32003 → 重注册自愈。
     void heartbeat_loop();
+    /// WS 文本帧入口：解析 JSON-RPC 通知信封 → 快照 handler → 回调；
+    /// 坏帧/非 method 帧静默丢弃（通知是增量能力，不能拖垮会话线程）。
+    void handle_notification_frame(const std::string& payload);
 
     SwarmClientConfig cfg_;
     SwarmKeyMaterial key_;
     SwarmHttpClient http_;
     std::unique_ptr<SwarmWsSubscriber> subscriber_;
     std::mutex start_mutex_;  // 串行化 start：查询面惰性启动可并发到达
+
+    NotificationHandler notification_handler_;
+    std::mutex notification_mutex_;  // set 与订阅线程读快照并发
 
     mutable std::mutex session_mutex_;  // session() const 读锁
     std::string session_;

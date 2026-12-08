@@ -167,6 +167,37 @@ gtest_discover_tests(falcon_daemon_swarm_source_provider_tests
     DISCOVERY_TIMEOUT 30
 )
 
+# P2SP dynamic source joining (P2SP-S3-003, p2sp-segmented-pull.md §3):
+# swarm_source_injector.cpp is compiled straight into the test target; a
+# recording InjectFn drives the notification -> source routing with zero
+# network (the puller's live registry is in-memory). Falcon::protocols
+# supplies SegmentedPuller::is_sha256_hex (hash-form gate).
+add_executable(falcon_daemon_swarm_source_injector_tests
+    swarm_source_injector_test.cpp
+    ../src/daemon/swarm_source_injector.cpp
+    ../src/daemon/swarm_source_provider.cpp
+)
+
+target_link_libraries(falcon_daemon_swarm_source_injector_tests
+    PRIVATE
+        Falcon::protocols
+        nlohmann_json::nlohmann_json
+        GTest::gtest
+        GTest::gtest_main
+        Threads::Threads
+)
+
+target_include_directories(falcon_daemon_swarm_source_injector_tests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+
+target_compile_features(falcon_daemon_swarm_source_injector_tests PRIVATE cxx_std_17)
+
+gtest_discover_tests(falcon_daemon_swarm_source_injector_tests
+    DISCOVERY_TIMEOUT 30
+)
+
 # Task Storage Tests (requires SQLite3)
 if(SQLite3_FOUND AND TARGET falcon_daemon_storage)
     add_executable(falcon_daemon_storage_tests

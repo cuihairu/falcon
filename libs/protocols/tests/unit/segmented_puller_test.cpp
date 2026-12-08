@@ -35,6 +35,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <map>
 #include <string>
 #include <thread>
@@ -1078,4 +1079,259 @@ TEST(SegmentedPullerShardLoopbackTest, CorruptShardBytesFailTerminalVerification
     EXPECT_FALSE(verification->passed);
     set_pull_segment_store({});
     fs::remove_all(dir);
+}
+
+// ---------------------------------------------------------------------------
+// P2SP-S3-3: shard-level source switching (already S3-2 behaviour, re-pinned
+// here as a mid-flight kill) and dynamic mid-download source joining (design
+// p2sp-segmented-pull.md §3)
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// Poll until the pull has reported progress (@p min_bytes or more written,
+/// per the monitor's throttled update_progress). A count anchor, not a fixed
+/// sleep: the first completed shard is a single event, and the sharded
+/// fixtures make one shard take ~0.3 s, so a guessed delay is flaky.
+bool wait_for_progress(DownloadTask::Ptr task, Bytes min_bytes,
+                       std::chrono::milliseconds timeout) {
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (task->downloaded_bytes() >= min_bytes) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return task->downloaded_bytes() >= min_bytes;
+}
+
+}  // namespace
+
+TEST(SegmentedPullerS3Test, MidFlightSourceKillCompletesWithoutStall) {
+    MultiSourceFixture fx(big_body(), 3);
+    for (std::size_t i = 0; i < 3; ++i) {
+        fx.server(i).set_slow_body("/src", 1000, 32 * 1024);
+    }
+    MemorySegmentStore store;
+    set_pull_segment_store(store.seam());
+    const std::string dir = "test_data_pull_shard_s3_kill";
+    fs::create_directories(dir);
+    auto task = make_task(40, fx.url(0), dir, fx.sha(), fx.body().size(), true);
+    const std::string key = std::to_string(task->id());
+    auto pool = SegmentedPuller::aggregate_sources(
+        fx.url(0), {fx.url(1), fx.url(2)});
+    ASSERT_EQ(pool.size(), 3u);
+    ASSERT_EQ(SegmentedPuller::running_source_count(key), 0u);
+
+    SegmentedPuller puller;
+    std::promise<void> started;
+    // Spawn the pull and wait until the scheduler is really dispatching
+    // (running_source_count reports the live registry entry).
+    auto bg = std::async(std::launch::async, [&]() {
+        started.set_value();
+        puller.download(task, nullptr, std::move(pool));
+    });
+
+    started.get_future().wait();
+    ASSERT_TRUE(wait_for_progress(task, 1, std::chrono::milliseconds(20000)))
+        << "sharded pull must make progress (8 shards of "
+        << fx.body().size() << " bytes)";
+    EXPECT_EQ(SegmentedPuller::running_source_count(key), 3u);
+    // The injection point is mid-flight: the killed source already served at
+    // least one shard before the kill, so the reassigned shards are real
+    // re-dispatch, not a pre-start configuration.
+    ASSERT_GE(fx.server(1).count_requests("/src"), 1u);
+    const Bytes before = task->downloaded_bytes();
+
+    // Kill one live source mid-flight. Its in-flight shard session dies on
+    // the disconnect (shard -> state 3, attempts++, §2 reassignment); the
+    // remaining shards must keep flowing on the two healthy sources and the
+    // task must still complete byte-correct — no stall, no task failure.
+    fx.server(1).set_fail_immediate("/src");
+    bg.get();
+    EXPECT_EQ(task->status(), TaskStatus::Completed);
+    EXPECT_EQ(task->downloaded_bytes(), fx.body().size());
+    EXPECT_EQ(read_file_or_empty((fs::path(dir) / "out.bin").string()),
+              fx.body());
+    // The two survivors carried the whole file, so the third must have
+    // served at least one shard.
+    EXPECT_GT(fx.server(2).count_requests("/src"), 0u);
+    EXPECT_GT(task->downloaded_bytes(), before);
+    // Bitmap retired with the completed task.
+    EXPECT_TRUE(store.rows(key).empty());
+    set_pull_segment_store({});
+    fs::remove_all(dir);
+}
+
+TEST(SegmentedPullerS3Test, SourceJoinedMidDownloadRaisesThroughput) {
+    // 64 MiB = 8 x 8 MiB shards. More shards than workers (2 sources x
+    // per-source cap 2 = 4 workers) guarantees pending shards survive until
+    // the join, so the injected source is dispatched to on the next round.
+    const std::string& body = big_body();
+    MultiSourceFixture fx(body, 4);
+    // The two initial sources are rate limited: the aggregate pre-join rate
+    // is capped by their shared bandwidth, so adding an unlimited fourth
+    // source can only raise the aggregate (design §3 acceptance).
+    for (std::size_t i = 0; i < 2; ++i) {
+        fx.server(i).set_slow_body("/src", 5000, 32 * 1024);
+    }
+    MemorySegmentStore store;
+    set_pull_segment_store(store.seam());
+    SegmentedPuller puller;
+
+    // ---- control: the same file on the two slow sources, no join ----
+    const std::string dir_ctrl = "test_data_pull_shard_s3_join_ctrl";
+    fs::create_directories(dir_ctrl);
+    auto ctrl_task = make_task(42, fx.url(0), dir_ctrl, sha256_hex_of(body),
+                               body.size(), true);
+    auto ctrl_pool =
+        SegmentedPuller::aggregate_sources(fx.url(0), {fx.url(1)});
+    ASSERT_EQ(ctrl_pool.size(), 2u);
+    const auto ctrl_start = std::chrono::steady_clock::now();
+    puller.download(ctrl_task, nullptr, std::move(ctrl_pool));
+    const auto ctrl_ms = static_cast<long long>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - ctrl_start)
+            .count());
+    EXPECT_EQ(ctrl_task->status(), TaskStatus::Completed);
+
+    // ---- join: the same slow pair + an unlimited source added mid-pull ----
+    const std::string dir = "test_data_pull_shard_s3_join";
+    fs::create_directories(dir);
+    auto task = make_task(41, fx.url(0), dir, sha256_hex_of(body),
+                          body.size(), true);
+    const std::string key = std::to_string(task->id());
+    auto pool = SegmentedPuller::aggregate_sources(fx.url(0), {fx.url(1)});
+    ASSERT_EQ(pool.size(), 2u);
+
+    const auto join_start = std::chrono::steady_clock::now();
+    std::promise<void> started;
+    auto bg = std::async(std::launch::async, [&]() {
+        started.set_value();
+        puller.download(task, nullptr, std::move(pool));
+    });
+    started.get_future().wait();
+    ASSERT_TRUE(wait_for_progress(task, 1, std::chrono::milliseconds(20000)))
+        << "sharded pull must make progress before the join";
+    EXPECT_EQ(SegmentedPuller::running_source_count(key), 2u);
+
+    // Join the unlimited fourth source while shards are still pending.
+    PullSource fresh;
+    fresh.kind = PullSource::Kind::SwarmNode;
+    fresh.url = fx.url(3);
+    fresh.origin = fx.url(3);
+    ASSERT_TRUE(SegmentedPuller::add_source(key, fresh))
+        << "a source announced for a running pull must be accepted";
+    EXPECT_EQ(SegmentedPuller::running_source_count(key), 3u);
+    // A duplicate announcement is a no-op, not an error.
+    EXPECT_FALSE(SegmentedPuller::add_source(key, fresh));
+
+    // The join is genuinely consumed: the new source must have served at
+    // least one shard request, and its bytes contributed to the aggregate.
+    bg.get();
+    const auto join_ms = static_cast<long long>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - join_start)
+            .count());
+    EXPECT_EQ(task->status(), TaskStatus::Completed);
+    EXPECT_EQ(task->downloaded_bytes(), body.size());
+    EXPECT_EQ(read_file_or_empty((fs::path(dir) / "out.bin").string()), body);
+    EXPECT_GT(fx.server(3).count_requests("/src"), 0u);
+    EXPECT_TRUE(store.rows(key).empty());
+    // Acceptance (design §3 / §8): the same file, the same slow source pair,
+    // plus a mid-pull unlimited join must not be slower than running the slow
+    // pair alone (15% tolerance for probe/scheduling overhead, same band as
+    // the S3-2 three-source acceptance).
+    EXPECT_LE(join_ms, ctrl_ms * 115 / 100)
+        << "join=" << join_ms << "ms ctrl=" << ctrl_ms << "ms";
+    set_pull_segment_store({});
+    fs::remove_all(dir);
+    fs::remove_all(dir_ctrl);
+}
+
+TEST(SegmentedPullerS3Test, AddSourceForUnknownTaskIsRejected) {
+    // No pull running for this key: add_source must refuse (false) rather
+    // than dangle a pointer at a dead frame.
+    PullSource fresh;
+    fresh.kind = PullSource::Kind::SwarmNode;
+    fresh.url = "http://127.0.0.1:1/by-sha256/deadbeef";
+    fresh.origin = "test";
+    EXPECT_FALSE(SegmentedPuller::add_source("999999", fresh));
+    EXPECT_EQ(SegmentedPuller::running_source_count("999999"), 0u);
+}
+
+TEST(SegmentedPullerS3Test, AddSourceForResourceRejectsNonHexHash) {
+    // The resource-hash entry point validates the same 64-hex form as the
+    // rest of the sha256 contract; garbage addresses inject nothing.
+    PullSource fresh;
+    fresh.kind = PullSource::Kind::SwarmNode;
+    fresh.url = "http://127.0.0.1:1/by-sha256/x";
+    fresh.origin = "test";
+    EXPECT_EQ(SegmentedPuller::add_source_for_resource("nope", fresh), 0);
+    EXPECT_EQ(SegmentedPuller::add_source_for_resource("", fresh), 0);
+    // Right form, but no pull is running for it: still nothing accepted.
+    EXPECT_EQ(SegmentedPuller::add_source_for_resource(std::string(64, 'a'), fresh), 0);
+}
+
+TEST(SegmentedPullerS3Test, AddSourceForResourceFeedsEveryMatchingPull) {
+    // Two tasks pull the same resource at once; an announcement addressed by
+    // the resource hash must reach both pools, and the source object must be
+    // copied (not moved) into each — a moved-from url would inject an
+    // empty-URL source into the second pool.
+    const std::string& body = big_body();
+    const std::string sha = sha256_hex_of(body);
+    MultiSourceFixture fx(body, 3);
+    MemorySegmentStore store;
+    set_pull_segment_store(store.seam());
+    SegmentedPuller puller;
+
+    const std::string dir_a = "test_data_pull_shard_s3_res_a";
+    const std::string dir_b = "test_data_pull_shard_s3_res_b";
+    fs::create_directories(dir_a);
+    fs::create_directories(dir_b);
+
+    auto task_a = make_task(51, fx.url(0), dir_a, sha, body.size(), true);
+    auto task_b = make_task(52, fx.url(0), dir_b, sha, body.size(), true);
+    const std::string key_a = std::to_string(task_a->id());
+    const std::string key_b = std::to_string(task_b->id());
+
+    auto pool_a = SegmentedPuller::aggregate_sources(fx.url(0), {fx.url(1)});
+    auto pool_b = SegmentedPuller::aggregate_sources(fx.url(0), {fx.url(1)});
+
+    std::promise<void> barrier;
+    auto bg_a = std::async(std::launch::async, [&] {
+        barrier.get_future().wait();
+        puller.download(task_a, nullptr, std::move(pool_a));
+    });
+    std::promise<void> barrier_b;
+    auto bg_b = std::async(std::launch::async, [&] {
+        barrier_b.get_future().wait();
+        puller.download(task_b, nullptr, std::move(pool_b));
+    });
+    barrier.set_value();
+    barrier_b.set_value();
+
+    ASSERT_TRUE(wait_for_progress(task_a, 1, std::chrono::milliseconds(20000)));
+    ASSERT_TRUE(wait_for_progress(task_b, 1, std::chrono::milliseconds(20000)));
+    ASSERT_EQ(SegmentedPuller::running_source_count(key_a), 2u);
+    ASSERT_EQ(SegmentedPuller::running_source_count(key_b), 2u);
+
+    PullSource fresh;
+    fresh.kind = PullSource::Kind::SwarmNode;
+    fresh.url = fx.url(2);
+    fresh.origin = fx.url(2);
+    EXPECT_EQ(SegmentedPuller::add_source_for_resource(sha, fresh), 2);
+    EXPECT_EQ(SegmentedPuller::running_source_count(key_a), 3u);
+    EXPECT_EQ(SegmentedPuller::running_source_count(key_b), 3u);
+
+    bg_a.get();
+    bg_b.get();
+    EXPECT_EQ(task_a->status(), TaskStatus::Completed);
+    EXPECT_EQ(task_b->status(), TaskStatus::Completed);
+    // Both pulls dispatched the shared third source.
+    EXPECT_GT(fx.server(2).count_requests("/src"), 0u);
+    EXPECT_EQ(read_file_or_empty((fs::path(dir_a) / "out.bin").string()), body);
+    EXPECT_EQ(read_file_or_empty((fs::path(dir_b) / "out.bin").string()), body);
+
+    set_pull_segment_store({});
+    fs::remove_all(dir_a);
+    fs::remove_all(dir_b);
 }

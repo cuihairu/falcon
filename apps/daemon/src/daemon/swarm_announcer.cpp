@@ -16,6 +16,7 @@
  */
 
 #include "daemon/swarm_announcer.hpp"
+#include "daemon/swarm_source_injector.hpp"
 #include "daemon/swarm_source_provider.hpp"
 
 
@@ -695,6 +696,26 @@ std::shared_ptr<SwarmSourceProvider> make_swarm_source_provider(
     return provider;
 }
 
+std::shared_ptr<SwarmSourceInjector> make_swarm_source_injector(
+    std::shared_ptr<falcon::swarm::SwarmClient> client) {
+    if (!client) return nullptr;
+    auto injector = std::make_shared<SwarmSourceInjector>(
+        client->node_id(),
+        [](const std::string& sha256_hex,
+           const falcon::protocols::PullSource& source) {
+            return falcon::protocols::SegmentedPuller::add_source_for_resource(
+                sha256_hex, source);
+        });
+    // The observer runs on the subscriber thread; the injector is captured by
+    // value (shared_ptr) so it outlives this factory frame for as long as the
+    // client holds the handler.
+    client->set_notification_handler(
+        [injector](const std::string& method, const nlohmann::json& params) {
+            injector->handle_notification(method, params);
+        });
+    return injector;
+}
+
 #else  // FALCON_HAS_SWARM
 
 std::unique_ptr<SwarmAnnouncer> make_swarm_announcer(
@@ -718,6 +739,11 @@ std::shared_ptr<falcon::swarm::SwarmClient> make_swarm_client(
 std::shared_ptr<SwarmSourceProvider> make_swarm_source_provider(
     std::shared_ptr<falcon::swarm::SwarmClient> /*client*/) {
     return nullptr;  // no swarm client -> no query plane (§11 degradation)
+}
+
+std::shared_ptr<SwarmSourceInjector> make_swarm_source_injector(
+    std::shared_ptr<falcon::swarm::SwarmClient> /*client*/) {
+    return nullptr;  // no swarm client -> no live source joining
 }
 
 #endif  // FALCON_HAS_SWARM

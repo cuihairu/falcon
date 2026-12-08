@@ -210,6 +210,8 @@ if(nlohmann_json_FOUND)
         src/daemon/swarm_announcer.hpp
         src/daemon/swarm_source_provider.cpp
         src/daemon/swarm_source_provider.hpp
+        src/daemon/swarm_source_injector.cpp
+        src/daemon/swarm_source_injector.hpp
         src/daemon/swarm_data_service.cpp
         src/daemon/swarm_data_service.hpp
     )

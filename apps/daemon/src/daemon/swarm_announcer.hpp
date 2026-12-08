@@ -45,6 +45,7 @@ class SwarmClient;  // 前向声明：共享客户端工厂（定义在 .cpp，�
 namespace daemon {
 
 class SwarmSourceProvider;  // forward decl: source-provider factory (defined in its own header)
+class SwarmSourceInjector;  // forward decl: source-join injector factory
 
 /// 数据服务资源台账接缝（P2SP §10.3）：announcer 工作线程在哈希成功/
 /// 内容变化/文件消失/全量 retract 时回调，把「本机完整持有」的成品同步
@@ -232,6 +233,14 @@ std::shared_ptr<falcon::swarm::SwarmClient> make_swarm_client(
 /// backoff). Null client or no swarm support -> nullptr (§11 collapse to an
 /// empty list; the download path never sees the failure).
 std::shared_ptr<SwarmSourceProvider> make_swarm_source_provider(
+    std::shared_ptr<falcon::swarm::SwarmClient> client);
+
+/// Source-join injector factory (P2SP-S3-003, §3 dynamic joining): builds
+/// the injector (onResourceAdded -> SegmentedPuller::add_source_for_resource
+/// through the §10.5 filter) and attaches it to the client's notification
+/// observer. FALCON_HAS_SWARM 缺席时返回 nullptr。调用须发生在
+/// SwarmClient::start 之前（通知观察者在 start 时被子订阅器消费）。
+std::shared_ptr<SwarmSourceInjector> make_swarm_source_injector(
     std::shared_ptr<falcon::swarm::SwarmClient> client);
 
 }  // namespace daemon

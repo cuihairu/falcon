@@ -27,7 +27,10 @@
 
 #include <random>
 
+#include <chrono>
+#include <condition_variable>
 #include <filesystem>
+#include <mutex>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -271,6 +274,65 @@ TEST(SwarmClientTest, AnnounceRoundTripMergesFileAndMirror) {
     EXPECT_TRUE(saw_url);
 
     client.stop();
+}
+
+// ===========================================================================
+// 入站通知观察者（S3-003 §3 动态加入源的客户端侧接缝）
+// ===========================================================================
+
+TEST(SwarmClientTest, NotificationHandlerReceivesResourceAdded) {
+    SwarmRendezvousHarness h;
+    ASSERT_TRUE(h.ok());
+
+    // Subscriber first: the server broadcasts only to current subscribers.
+    auto listener_key = load_or_create_swarm_key(make_temp_pem_path("ntf-lsn"));
+    ASSERT_TRUE(listener_key.valid());
+    SwarmClient listener(make_client_config(h.port()), listener_key);
+
+    std::mutex mu;
+    std::condition_variable cv;
+    std::string got_method;
+    nlohmann::json got_params;
+    listener.set_notification_handler(
+        [&](const std::string& method, const nlohmann::json& params) {
+            std::lock_guard<std::mutex> lock(mu);
+            if (method != kNotifyResourceAdded) return;  // skip peer frames
+            got_method = method;
+            got_params = params;
+            cv.notify_all();
+        });
+    std::string error;
+    ASSERT_TRUE(listener.start(&error)) << error;
+
+    // A second client announces a fresh resource -> onResourceAdded broadcast.
+    auto ann_key = load_or_create_swarm_key(make_temp_pem_path("ntf-ann"));
+    ASSERT_TRUE(ann_key.valid());
+    SwarmClient announcer(make_client_config(h.port()), ann_key);
+    ASSERT_TRUE(announcer.start(&error)) << error;
+
+    const std::string sha(64, 'd');
+    AnnounceResource entry;
+    entry.kind = "file";
+    entry.sha256 = sha;
+    entry.name = "ntf.bin";
+    entry.has_size = true;
+    entry.size = 4096;
+    nlohmann::json result;
+    ASSERT_TRUE(announcer.announce({entry}, &result).ok());
+
+    {
+        std::unique_lock<std::mutex> lock(mu);
+        ASSERT_TRUE(cv.wait_for(lock, std::chrono::seconds(5),
+                                [&] { return !got_method.empty(); }))
+            << "no onResourceAdded reached the client notification handler";
+        EXPECT_EQ(got_method, std::string(kNotifyResourceAdded));
+        EXPECT_EQ(got_params.value(kFieldSha256, ""), sha);
+        EXPECT_EQ(got_params.value(kFieldName, ""), "ntf.bin");
+        EXPECT_TRUE(got_params.contains(kFieldSources));
+    }
+
+    announcer.stop();
+    listener.stop();
 }
 
 TEST(SwarmClientTest, RetractRemovesOwnSourcesWithCounting) {

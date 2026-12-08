@@ -106,6 +106,96 @@ bool SegmentedPuller::is_sha256_hex(const std::string& s) {
     return std::all_of(s.begin(), s.end(), is_hex_digit);
 }
 
+// ---- P2SP-S3-3: live-pull registry + dynamic source joining (design §3) ----
+
+std::mutex SegmentedPuller::registry_mutex_;
+std::map<std::string, SegmentedPuller::ActivePull> SegmentedPuller::registry_;
+
+SegmentedPuller::ActivePullRegistration::~ActivePullRegistration() {
+    if (!active) return;
+    std::lock_guard<std::mutex> lock(registry_mutex_);
+    registry_.erase(task_key);
+}
+
+bool SegmentedPuller::add_source(const std::string& task_key,
+                                 PullSource source) {
+    // Lock order: registry_mutex_ -> scheduler mutex. The puller teardown
+    // only ever takes the registry mutex on its own (never while holding the
+    // scheduler mutex), so this ordering cannot cycle.
+    std::lock_guard<std::mutex> reg_lock(registry_mutex_);
+    return add_source_locked(task_key, std::move(source));
+}
+
+std::size_t SegmentedPuller::running_source_count(const std::string& task_key) {
+    std::lock_guard<std::mutex> reg_lock(registry_mutex_);
+    const auto it = registry_.find(task_key);
+    if (it == registry_.end()) return 0;
+    ActivePull& pull = it->second;
+    std::lock_guard<std::mutex> sched_lock(*pull.mutex);
+    return pull.pool->size();
+}
+
+int SegmentedPuller::add_source_for_resource(const std::string& sha256_hex,
+                                              PullSource source) {
+    const std::string sha = to_lower_copy(sha256_hex);
+    if (!is_sha256_hex(sha)) return 0;
+    std::lock_guard<std::mutex> reg_lock(registry_mutex_);
+    int accepted = 0;
+    for (const auto& [key, pull] : registry_) {
+        if (pull.sha256_hex != sha) continue;
+        // Copy, not move: two tasks may pull the same resource at once and
+        // each gets the same source (a moved-from url would inject an
+        // empty-URL source into the second pool).
+        if (add_source_locked(key, source)) ++accepted;
+    }
+    return accepted;
+}
+
+bool SegmentedPuller::add_source_locked(const std::string& task_key,
+                                         PullSource source) {
+    // Caller holds registry_mutex_ (recursive deadlock otherwise).
+    const auto it = registry_.find(task_key);
+    if (it == registry_.end()) return false;
+    ActivePull& pull = it->second;
+    std::lock_guard<std::mutex> sched_lock(*pull.mutex);
+    if (pull.finished->load(std::memory_order_relaxed)) return false;
+    // Dedup by normalized URL (§1.1/§3): a source already in the pool is a
+    // benign no-op, not an error.
+    const std::string key = normalize_url_key(source.url);
+    for (const auto& s : *pull.pool) {
+        if (normalize_url_key(s.url) == key) return false;
+    }
+    // Seed the EWMA at the current pool median (§3) so the source ranks
+    // neutrally among established ones. The `trial` flag additionally gives
+    // it one dispatch round ahead of the ranking (see try_claim): median
+    // seeding alone ties it behind equal-scored sources, and a saturated
+    // scheduler never reaches a tied-last source, so the join would never
+    // be consumed.
+    if (!pull.pool->empty()) {
+        std::vector<double> scores;
+        scores.reserve(pull.pool->size());
+        for (const auto& s : *pull.pool) scores.push_back(s.ewma_bytes_per_s);
+        const std::size_t mid = scores.size() / 2;
+        std::nth_element(scores.begin(),
+                          scores.begin() + static_cast<std::ptrdiff_t>(mid),
+                          scores.end());
+        source.ewma_bytes_per_s = scores[mid];
+    } else {
+        source.ewma_bytes_per_s = 0.0;
+    }
+    source.consecutive_failures = 0;
+    source.ejected = false;
+    source.trial = true;
+    pull.pool->push_back(std::move(source));
+    pull.in_flight->push_back(0);
+    pull.runtime->emplace_back();
+    pull.cv->notify_all();
+    FALCON_LOG_INFO_STREAM("[pull] source joined mid-download: "
+                           << pull.pool->back().origin << " (pool now "
+                           << pull.pool->size() << ")");
+    return true;
+}
+
 std::vector<PullSegmentRecord> SegmentedPuller::split_shards(
     Bytes total, Bytes shard_size) {
     std::vector<PullSegmentRecord> shards;
@@ -977,6 +1067,25 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
     std::atomic<bool> aborted{false};
     std::string fail_reason;      // guarded by m
     int degraded_sessions = 0;    // guarded by m
+    // S3-3: true once the workers have joined (add_source refuses after this
+    // — the frame is gone and its pointers must never be touched again).
+    std::atomic<bool> finished{false};
+    ActivePull active;
+    active.mutex = &m;
+    active.cv = &cv;
+    active.pool = &pool;
+    active.in_flight = &in_flight;
+    active.runtime = &runtime;
+    active.finished = &finished;
+    active.task_key = task_key;
+    active.sha256_hex = sha256_hex;
+    ActivePullRegistration registration;
+    {
+        std::lock_guard<std::mutex> lock(registry_mutex_);
+        registry_[task_key] = active;
+        registration.task_key = task_key;
+        registration.active = true;
+    }
 
     // Live-session registry for the progress monitor (each worker
     // registers its scratch before the session and removes it after).
@@ -1002,6 +1111,13 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
         std::iota(order.begin(), order.end(), std::size_t{0});
         std::stable_sort(order.begin(), order.end(),
                          [&](std::size_t a, std::size_t b) {
+                             // S3-3: trial (freshly joined, §3) sources lead
+                             // the queue, so a mid-download join is consumed
+                             // on the next dispatch round rather than
+                             // starving behind equal-scored sources.
+                             const bool at = pool[a].trial;
+                             const bool bt = pool[b].trial;
+                             if (at != bt) return at;
                              return pool[a].ewma_bytes_per_s >
                                     pool[b].ewma_bytes_per_s;
                          });
@@ -1068,6 +1184,7 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
     auto worker_fn = [&]() {
         for (;;) {
             Claim claim;
+            PullSource session_source;  // snapshot taken under the lock
             Bytes per_conn_limit = 0;
             {
                 std::unique_lock<std::mutex> lock(m);
@@ -1109,6 +1226,15 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
                 cells[claim.shard].state = 1;
                 in_flight[claim.src]++;
                 in_flight_count.fetch_add(1, std::memory_order_relaxed);
+                // One trial dispatch per joined source (§3): the flag is a
+                // scheduling nudge only, spent on this claim.
+                pool[claim.src].trial = false;
+                // Snapshot the immutable fetch identity (url/origin/Range
+                // support). The pool is append-only, so this is stable for the
+                // session; the EWMA/failure fields of that source mutate
+                // concurrently but are read/written as scalars elsewhere too
+                // (existing practice: the scheduler ranks on pool[...].ewma).
+                session_source = pool[claim.src];
                 // §6 speed limit: the task-level cap is split evenly across
                 // the active connections (download_segmented amortization
                 // shape).
@@ -1131,8 +1257,9 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
             bool fatal = false;
             long http_code = 0;
             const SessionOutcome outcome = run_shard_session(
-                task, src, cells[claim.shard].offset, cells[claim.shard].length,
-                temp_path, scratch, per_conn_limit, &fatal, &http_code);
+                task, session_source, cells[claim.shard].offset,
+                cells[claim.shard].length, temp_path, scratch,
+                per_conn_limit, &fatal, &http_code);
             const auto session_ms = static_cast<double>(
                 std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now() - session_start)
@@ -1308,6 +1435,10 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
     });
 
     for (auto& w : workers) w.join();
+    // Workers are gone: a late add_source must not touch this frame again
+    // (the registration dtor below unlinks it; this closes the race window
+    // between the last join and that unlink).
+    finished.store(true, std::memory_order_relaxed);
     monitor_stop.store(true, std::memory_order_relaxed);
     if (monitor.joinable()) monitor.join();
 
