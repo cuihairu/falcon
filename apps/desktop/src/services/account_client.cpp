@@ -49,6 +49,23 @@ QString content_type_for(const QString& path)
     return "application/octet-stream";
 }
 
+/**
+ * 把 JSON 里的标识读成十进制文本。
+ *
+ * accountd 的自增主键（sessions/devices/friendships/share_groups 的 id）是
+ * `INTEGER PRIMARY KEY AUTOINCREMENT`，序列化成 JSON **数值**；而
+ * QJsonValue::toString() 对数值返回空串——直接用会把整列 id 静默清空
+ * （假服务器曾用字符串 id 掩盖此缺陷）。用户级 falcon_id 才是字符串。
+ * 两种形态都经 QVariant 归一，测试对真假两形都钉。
+ */
+QString id_text(const QJsonValue& v)
+{
+    if (v.isString()) {
+        return v.toString();
+    }
+    return v.toVariant().toString();
+}
+
 } // namespace
 
 AccountClient::AccountClient(QObject* parent)
@@ -254,9 +271,9 @@ QList<AccountSession> AccountClient::sessions_from(const QJsonArray& rows)
     for (const auto& v : rows) {
         const QJsonObject o = v.toObject();
         AccountSession s;
-        s.id = o.value(QLatin1String("id")).toString();
+        s.id = id_text(o.value(QLatin1String("id")));
         const QJsonObject device = o.value(QLatin1String("device")).toObject();
-        s.device_id = device.value(QLatin1String("id")).toString();
+        s.device_id = id_text(device.value(QLatin1String("id")));
         s.device_name = device.value(QLatin1String("name")).toString();
         s.current = o.value(QLatin1String("current")).toBool();
         s.created_at_ms = o.value(QLatin1String("created_at")).toVariant().toLongLong();
@@ -274,7 +291,7 @@ QList<BoundDevice> AccountClient::bound_devices_from(const QJsonArray& rows)
     for (const auto& v : rows) {
         const QJsonObject o = v.toObject();
         BoundDevice d;
-        d.id = o.value(QLatin1String("id")).toString();
+        d.id = id_text(o.value(QLatin1String("id")));
         d.name = o.value(QLatin1String("name")).toString();
         d.fingerprint = o.value(QLatin1String("fingerprint")).toString();
         d.state = o.value(QLatin1String("state")).toString();
@@ -292,12 +309,89 @@ QList<PendingDevice> AccountClient::pending_devices_from(const QJsonArray& rows)
     for (const auto& v : rows) {
         const QJsonObject o = v.toObject();
         PendingDevice d;
-        d.id = o.value(QLatin1String("id")).toString();
+        d.id = id_text(o.value(QLatin1String("id")));
         d.display_code = o.value(QLatin1String("display_code")).toString();
         d.name = o.value(QLatin1String("name")).toString();
         d.requested_at_ms = o.value(QLatin1String("requested_at")).toVariant().toLongLong();
         if (!d.id.isEmpty()) {
             out.append(d);
+        }
+    }
+    return out;
+}
+
+QList<FriendUser> AccountClient::friend_users_from(const QJsonArray& rows)
+{
+    QList<FriendUser> out;
+    for (const auto& v : rows) {
+        const QJsonObject o = v.toObject();
+        FriendUser f;
+        f.falcon_id = id_text(o.value(QLatin1String("falcon_id")));
+        f.nickname = o.value(QLatin1String("nickname")).toString();
+        if (!f.falcon_id.isEmpty()) {
+            out.append(f);
+        }
+    }
+    return out;
+}
+
+QList<FriendRequest> AccountClient::friend_requests_from(const QJsonArray& rows,
+                                                           bool incoming)
+{
+    QList<FriendRequest> out;
+    for (const auto& v : rows) {
+        const QJsonObject o = v.toObject();
+        FriendRequest r;
+        r.id = id_text(o.value(QLatin1String("id")));
+        r.incoming = incoming;
+        // 收到请求时对方在 from_ 里，我发出的在 to_ 里
+        const QJsonObject user =
+            o.value(QLatin1String(incoming ? "from" : "to")).toObject();
+        r.falcon_id = id_text(user.value(QLatin1String("falcon_id")));
+        r.nickname = user.value(QLatin1String("nickname")).toString();
+        r.created_at_ms = o.value(QLatin1String("created_at")).toVariant().toLongLong();
+        if (!r.id.isEmpty()) {
+            out.append(r);
+        }
+    }
+    return out;
+}
+
+QList<ShareGroup> AccountClient::share_groups_from(const QJsonArray& rows)
+{
+    QList<ShareGroup> out;
+    for (const auto& v : rows) {
+        const ShareGroup g = share_group_from(v.toObject());
+        if (!g.id.isEmpty()) {
+            out.append(g);
+        }
+    }
+    return out;
+}
+
+ShareGroup AccountClient::share_group_from(const QJsonObject& obj)
+{
+    ShareGroup g;
+    g.id = id_text(obj.value(QLatin1String("id")));
+    g.name = obj.value(QLatin1String("name")).toString();
+    g.role = obj.value(QLatin1String("role")).toString();
+    g.permission_version =
+        obj.value(QLatin1String("permission_version")).toVariant().toLongLong();
+    g.key_version = obj.value(QLatin1String("key_version")).toVariant().toLongLong();
+    g.key_version_seen = obj.value(QLatin1String("key_version_seen")).toVariant().toLongLong();
+    return g;
+}
+
+QList<KeyWrapRecipient> AccountClient::key_recipients_from(const QJsonArray& rows)
+{
+    QList<KeyWrapRecipient> out;
+    for (const auto& v : rows) {
+        const QJsonObject o = v.toObject();
+        KeyWrapRecipient r;
+        r.device_id = id_text(o.value(QLatin1String("device_id")));
+        r.x25519_pub = o.value(QLatin1String("x25519_pub")).toString();
+        if (!r.device_id.isEmpty()) {
+            out.append(r);
         }
     }
     return out;
@@ -431,6 +525,147 @@ void AccountClient::confirm_email_change(const QString& old_code,
     body["new_code"] = new_code;
     send(Action::EmailChangeConfirm, "/api/v1/auth/email-change/confirm",
          QJsonDocument(body).toJson(QJsonDocument::Compact), "POST", true);
+}
+
+// ---- 好友（UI-SOC-001）----
+
+void AccountClient::send_friend_request(const QString& target_falcon_id)
+{
+    if (target_falcon_id.trimmed().isEmpty()) {
+        emit account_failed("invalid_request", QStringLiteral("falcon_id required"));
+        return;
+    }
+    QJsonObject body;
+    body["target_falcon_id"] = target_falcon_id.trimmed();
+    send(Action::SendFriendRequest, "/api/v1/friends/requests",
+         QJsonDocument(body).toJson(QJsonDocument::Compact), "POST", true);
+}
+
+void AccountClient::fetch_friend_requests()
+{
+    send(Action::FriendRequests, "/api/v1/friends/requests", {}, "GET", true);
+}
+
+void AccountClient::accept_friend_request(const QString& request_id)
+{
+    send(Action::AcceptFriendRequest,
+         "/api/v1/friends/requests/" + request_id + "/accept",
+         QJsonDocument(QJsonObject()).toJson(QJsonDocument::Compact), "POST", true);
+}
+
+void AccountClient::ignore_friend_request(const QString& request_id)
+{
+    send(Action::IgnoreFriendRequest,
+         "/api/v1/friends/requests/" + request_id + "/ignore",
+         QJsonDocument(QJsonObject()).toJson(QJsonDocument::Compact), "POST", true);
+}
+
+void AccountClient::withdraw_friend_request(const QString& request_id)
+{
+    send(Action::WithdrawFriendRequest,
+         "/api/v1/friends/requests/" + request_id, {}, "DELETE", true);
+}
+
+void AccountClient::fetch_friends()
+{
+    send(Action::Friends, "/api/v1/friends", {}, "GET", true);
+}
+
+void AccountClient::remove_friend(const QString& falcon_id)
+{
+    // falcon_id 是用户级标识（非整数），仍做一次最小化路径转义兜底
+    send(Action::RemoveFriend,
+         "/api/v1/friends/" + QUrl::toPercentEncoding(falcon_id.trimmed()),
+         {}, "DELETE", true);
+}
+
+// ---- 分享组（UI-SOC-003/004/005/006 服务面）----
+
+void AccountClient::create_group(const QString& name)
+{
+    if (name.trimmed().isEmpty()) {
+        emit account_failed("invalid_request", QStringLiteral("group name required"));
+        return;
+    }
+    QJsonObject body;
+    body["name"] = name.trimmed();
+    send(Action::CreateGroup, "/api/v1/groups",
+         QJsonDocument(body).toJson(QJsonDocument::Compact), "POST", true);
+}
+
+void AccountClient::fetch_groups()
+{
+    send(Action::Groups, "/api/v1/groups", {}, "GET", true);
+}
+
+void AccountClient::invite_group_member(const QString& group_id,
+                                         const QString& falcon_id)
+{
+    QJsonObject body;
+    body["falcon_id"] = falcon_id.trimmed();
+    send(Action::InviteGroupMember, "/api/v1/groups/" + group_id + "/members",
+         QJsonDocument(body).toJson(QJsonDocument::Compact), "POST", true);
+}
+
+void AccountClient::accept_group_invitation(const QString& group_id)
+{
+    send(Action::AcceptGroupInvitation,
+         "/api/v1/groups/invitations/" + group_id + "/accept",
+         QJsonDocument(QJsonObject()).toJson(QJsonDocument::Compact), "POST", true);
+}
+
+void AccountClient::remove_group_member(const QString& group_id,
+                                         const QString& falcon_id)
+{
+    send(Action::RemoveGroupMember, "/api/v1/groups/" + group_id + "/members/" +
+                                        QUrl::toPercentEncoding(falcon_id.trimmed()),
+         {}, "DELETE", true);
+}
+
+void AccountClient::set_group_permissions(const QString& group_id, bool files,
+                                           bool downloads, bool dictionary)
+{
+    QJsonObject body;
+    body["files"] = files;
+    body["downloads"] = downloads;
+    body["dictionary"] = dictionary;
+    send(Action::SetGroupPermissions, "/api/v1/groups/" + group_id + "/permissions",
+         QJsonDocument(body).toJson(QJsonDocument::Compact), "PUT", true);
+}
+
+void AccountClient::rotate_group_key(const QString& group_id)
+{
+    send(Action::RotateGroupKey, "/api/v1/groups/" + group_id + "/keys",
+         QJsonDocument(QJsonObject()).toJson(QJsonDocument::Compact), "POST", true);
+}
+
+void AccountClient::distribute_group_key_wraps(
+    const QString& group_id, qint64 version,
+    const QList<QPair<QString, QString>>& wraps)
+{
+    QJsonArray arr;
+    for (const auto& w : wraps) {
+        QJsonObject o;
+        o["device_id"] = w.first;
+        o["wrapped_key"] = w.second;
+        arr.append(o);
+    }
+    QJsonObject body;
+    body["wraps"] = arr;
+    send(Action::DistributeGroupKeyWraps,
+         "/api/v1/groups/" + group_id + "/keys/" + QString::number(version) + "/wraps",
+         QJsonDocument(body).toJson(QJsonDocument::Compact), "POST", true);
+}
+
+void AccountClient::fetch_current_group_key(const QString& group_id)
+{
+    send(Action::CurrentGroupKey, "/api/v1/groups/" + group_id + "/keys/current",
+         {}, "GET", true);
+}
+
+void AccountClient::delete_group(const QString& group_id)
+{
+    send(Action::DeleteGroup, "/api/v1/groups/" + group_id, {}, "DELETE", true);
 }
 
 // ---------------------------------------------------------------------------
@@ -608,6 +843,90 @@ void AccountClient::handle_reply(QNetworkReply* reply, Action action,
         identity_ = identity_from(obj, identity_, 0);
         persist_identity();
         emit email_changed(identity_);
+        return;
+
+    // ---- 好友 ----
+
+    case Action::FriendRequests:
+        emit friend_requests_loaded(
+            friend_requests_from(obj.value(QLatin1String("incoming")).toArray(), true),
+            friend_requests_from(obj.value(QLatin1String("outgoing")).toArray(), false));
+        return;
+
+    case Action::SendFriendRequest:
+        emit friend_request_sent(id_text(obj.value(QLatin1String("request_id"))));
+        fetch_friend_requests();
+        return;
+
+    case Action::AcceptFriendRequest:
+        // 201/200：接受后双方关系版本 +1，重拉好友与请求（服务端是事实源）
+        fetch_friends();
+        fetch_friend_requests();
+        return;
+
+    case Action::IgnoreFriendRequest:
+    case Action::WithdrawFriendRequest:
+        fetch_friend_requests();
+        return;
+
+    case Action::Friends:
+        emit friends_loaded(
+            obj.value(QLatin1String("version")).toVariant().toLongLong(),
+            friend_users_from(obj.value(QLatin1String("friends")).toArray()));
+        return;
+
+    case Action::RemoveFriend:
+        fetch_friends();
+        return;
+
+    // ---- 分享组 ----
+
+    case Action::Groups:
+        emit groups_loaded(
+            share_groups_from(obj.value(QLatin1String("groups")).toArray()));
+        return;
+
+    case Action::CreateGroup:
+        emit group_created(share_group_from(obj));
+        fetch_groups();
+        return;
+
+    case Action::InviteGroupMember: {
+        const QJsonObject member = obj.value(QLatin1String("member")).toObject();
+        emit group_member_invited(
+            id_text(member.value(QLatin1String("falcon_id"))),
+            member.value(QLatin1String("state")).toString());
+        fetch_groups();
+        return;
+    }
+
+    case Action::AcceptGroupInvitation:
+    case Action::RemoveGroupMember:
+    case Action::DeleteGroup:
+        // 204 / 200：成员或组变更后重拉列表（服务端是事实源）
+        fetch_groups();
+        return;
+
+    case Action::SetGroupPermissions:
+        emit group_permissions_updated(
+            obj.value(QLatin1String("permission_version")).toVariant().toLongLong());
+        return;
+
+    case Action::RotateGroupKey:
+        emit group_key_rotation_started(
+            obj.value(QLatin1String("key_version")).toVariant().toLongLong(),
+            key_recipients_from(obj.value(QLatin1String("recipients")).toArray()));
+        return;
+
+    case Action::DistributeGroupKeyWraps:
+        emit group_key_wraps_distributed(
+            obj.value(QLatin1String("distributed")).toVariant().toLongLong());
+        return;
+
+    case Action::CurrentGroupKey:
+        emit current_group_key_loaded(
+            obj.value(QLatin1String("key_version")).toVariant().toLongLong(),
+            obj.value(QLatin1String("wrapped_key")).toString());
         return;
     }
 

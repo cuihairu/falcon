@@ -27,6 +27,7 @@
 #include <QMap>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QQueue>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QObject>
@@ -132,9 +133,11 @@ public:
         return QStringLiteral("http://127.0.0.1:%1").arg(serverPort());
     }
 
+    /** 脚本化应答：入队 FIFO；队列耗尽后回落到最后一份（sticky 兜底） */
     void set_next_result(const ScriptResult& r)
     {
-        next_ = r;
+        next_ = r;              // 兜底默认：队列取空后仍沿用最后一份
+        queue_.enqueue(r);      // 多步脚本按序消费（201 之后紧跟重拉）
     }
 
     void set_handler(const std::function<ScriptResult(const RecordedRequest&)>& h)
@@ -164,6 +167,17 @@ protected:
     }
 
 private:
+    // 取下一份脚本化应答：有队列先出队，队列空则沿用最后一份
+    ScriptResult take_next()
+    {
+        if (!queue_.isEmpty()) {
+            const ScriptResult r = queue_.dequeue();
+            next_ = r;   // 出队同步更新兜底，保证队列耗尽后行为一致
+            return r;
+        }
+        return next_;
+    }
+
     void on_ready_read(QTcpSocket* socket)
     {
         buffers_[socket] += socket->readAll();
@@ -228,7 +242,7 @@ private:
         requests_.append(req);
         buf.remove(0, body_offset + content_length);
 
-        ScriptResult result = handler_ ? handler_(req) : next_;
+        ScriptResult result = handler_ ? handler_(req) : take_next();
         write_response(socket, result);
         return true;
     }
@@ -263,6 +277,7 @@ private:
     }
 
     QMap<QTcpSocket*, QByteArray> buffers_;
+    QQueue<ScriptResult> queue_;
     ScriptResult next_;
     std::function<ScriptResult(const RecordedRequest&)> handler_;
     QList<RecordedRequest> requests_;

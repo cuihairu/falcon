@@ -14,6 +14,14 @@
  * - 换邮箱两段（request → confirm）
  * - 头像上传（字节 + Content-Type）与下载落盘
  * - 本地凭据 restore 往返
+ * - 好友：请求列表（incoming/outgoing）、发请求后重拉、接受后重拉好友+请求、
+ *   撤回/忽略、解除后重拉
+ * - 分享组服务面：建组、列表解析、成员邀请、权限 PUT、密钥轮换两步（回收
+ *   recipient 清单 → 回填 wraps）、取当前组密钥（含 403 group_forbidden）
+ *
+ * id 形态纪律：accountd 的自增主键（friendships/share_groups/devices 的 id）
+ * 序列化进 JSON 是**数值**，本套用例一律用整数 id（如 `"id": 42`）——字符串
+ * 形态会掩盖 `id_text()` 缺失时的静默清空（QJsonValue::toString() 对数值返空串）。
  *
  * 事件循环纪律：QTcpSocket::waitForReadyRead 不处理事件，同线程服务器端永不触发
  * 会死锁——所有等待一律 processEvents 驱动（与 ipc_server_test 同纪律）。
@@ -54,6 +62,10 @@
 
 using falcon::desktop::AccountClient;
 using falcon::desktop::AccountIdentity;
+using falcon::desktop::FriendRequest;
+using falcon::desktop::FriendUser;
+using falcon::desktop::KeyWrapRecipient;
+using falcon::desktop::ShareGroup;
 
 namespace {
 
@@ -92,11 +104,24 @@ protected:
         server_.close();
     }
 
+    // 登录一次（换来 Bearer at_1 落盘）；连接上下文用 client_ 本身，
+    // 捕获 this 而非栈上局部量，避免后续信号写悬垂引用
+    void sign_in()
+    {
+        sign_in_seen_ = false;
+        QObject::connect(client_.get(), &AccountClient::signed_in, client_.get(),
+                [this](const AccountIdentity&) { sign_in_seen_ = true; });
+        server_.set_next_result(verify_ok());
+        client_->verify_code("a@b.com", "123456", "register");
+        ASSERT_TRUE(spin_until([this] { return sign_in_seen_; }));
+    }
+
     // 等待某个信号触发一次（predicate 由测试自定义捕获状态）
     FakeAccountd server_;
     QNetworkAccessManager nam_;
     std::unique_ptr<AccountClient> client_;
     QTemporaryDir temp_dir_;
+    bool sign_in_seen_ = false;
 };
 
 // ---------------------------------------------------------------------------
@@ -724,6 +749,441 @@ TEST_F(AccountClientTest, SignOutLocalClearsWithoutNetwork)
     EXPECT_TRUE(out);
     EXPECT_FALSE(QFile::exists(client_->store_path()));
     EXPECT_TRUE(server_.requests().size() == 1);  // 仅登录请求，sign_out_local 不发网络
+}
+
+// ---------------------------------------------------------------------------
+// 好友（UI-SOC-001）—— id 一律用数值形态钉住真实 accountd（autoincrement 主键）
+// ---------------------------------------------------------------------------
+
+// 回归钉子：QJsonValue::toString() 对数值 JSON 返回空串——若客户端直读会静默
+// 清空全部 id。真服务端把 friendships.id / 用户主键序列化成 JSON 数值，本测
+// 用整数 id 钉死 id_text() 路径，防旧假服务器用字符串 id 掩盖缺陷。
+TEST_F(AccountClientTest, FriendRequestsParsedFromNumericIds)
+{
+    // incoming：请求方在 from；outgoing：被请求方在 to
+    QJsonObject from, to;
+    from["falcon_id"] = 1234567;     // 数值形态（真服务端）
+    from["nickname"] = "Alice";
+    to["falcon_id"] = "7654321";
+    to["nickname"] = "Bob";
+    QJsonObject in;
+    in["id"] = 42;                   // 数值主键
+    in["from"] = from;
+    in["created_at"] = 1000;
+    QJsonObject out;
+    out["id"] = 43;
+    out["to"] = to;
+    out["created_at"] = 2000;
+    QJsonObject body;
+    body["incoming"] = QJsonArray{in};
+    body["outgoing"] = QJsonArray{out};
+    server_.set_next_result(json_result(200, body));
+
+    QList<FriendRequest> incoming, outgoing;
+    bool loaded = false;
+    QObject::connect(client_.get(), &AccountClient::friend_requests_loaded, client_.get(),
+            [&](const QList<FriendRequest>& in, const QList<FriendRequest>& out) {
+                incoming = in;
+                outgoing = out;
+                loaded = true;
+            });
+    client_->fetch_friend_requests();
+    ASSERT_TRUE(spin_until([&] { return loaded; }));
+
+    ASSERT_EQ(incoming.size(), 1);
+    EXPECT_EQ(incoming[0].id, "42");          // 数值 → 文本
+    EXPECT_EQ(incoming[0].falcon_id, "1234567");
+    EXPECT_EQ(incoming[0].nickname, "Alice");
+    EXPECT_EQ(incoming[0].created_at_ms, 1000);
+    ASSERT_EQ(outgoing.size(), 1);
+    EXPECT_EQ(outgoing[0].id, "43");
+    EXPECT_EQ(outgoing[0].falcon_id, "7654321");
+    EXPECT_EQ(outgoing[0].nickname, "Bob");
+}
+
+TEST_F(AccountClientTest, SendFriendRequestRefetchesRequests)
+{
+    sign_in();
+    // 第一步 201：request_id 数值
+    QJsonObject created;
+    created["request_id"] = 55;
+    created["state"] = "pending";
+    server_.set_next_result(json_result(201, created));
+    // 随后客户端自动重拉 GET /friends/requests（空列表即可）
+    QJsonObject reqs;
+    reqs["incoming"] = QJsonArray{};
+    reqs["outgoing"] = QJsonArray{};
+    server_.set_next_result(json_result(200, reqs));
+
+    QString sent_id;
+    bool sent = false;
+    int reloads = 0;
+    QObject::connect(client_.get(), &AccountClient::friend_request_sent, client_.get(),
+            [&](const QString& id) { sent_id = id; sent = true; });
+    QObject::connect(client_.get(), &AccountClient::friend_requests_loaded, client_.get(),
+            [&](const QList<FriendRequest>&, const QList<FriendRequest>&) { ++reloads; });
+    client_->send_friend_request("7654321");
+    ASSERT_TRUE(spin_until([&] { return sent && reloads == 1; }));
+
+    EXPECT_EQ(sent_id, "55");
+    const auto reqs_seen = server_.requests();
+    ASSERT_EQ(reqs_seen.size(), 3);   // 登录 + 发请求 + 重拉
+    EXPECT_EQ(reqs_seen[1].method, "POST");
+    EXPECT_EQ(reqs_seen[1].path, "/api/v1/friends/requests");
+    const QJsonObject body =
+        QJsonDocument::fromJson(reqs_seen[1].body).object();
+    EXPECT_EQ(body["target_falcon_id"].toString(), "7654321");
+}
+
+TEST_F(AccountClientTest, AcceptFriendRequestRefetchesFriendsAndRequests)
+{
+    sign_in();
+    server_.set_next_result(json_result(200, QJsonObject{}));
+    QJsonObject friends_body;
+    friends_body["version"] = 7;
+    QJsonObject fu;
+    fu["falcon_id"] = "7654321";
+    fu["nickname"] = "Bob";
+    friends_body["friends"] = QJsonArray{fu};
+    server_.set_next_result(json_result(200, friends_body));
+    QJsonObject reqs_body;
+    reqs_body["incoming"] = QJsonArray{};
+    reqs_body["outgoing"] = QJsonArray{};
+    server_.set_next_result(json_result(200, reqs_body));
+
+    qint64 version = 0;
+    QList<FriendUser> friends;
+    int friend_loads = 0;
+    int request_loads = 0;
+    QObject::connect(client_.get(), &AccountClient::friends_loaded, client_.get(),
+            [&](qint64 v, const QList<FriendUser>& f) { version = v; friends = f; ++friend_loads; });
+    QObject::connect(client_.get(), &AccountClient::friend_requests_loaded, client_.get(),
+            [&](const QList<FriendRequest>&, const QList<FriendRequest>&) { ++request_loads; });
+    client_->accept_friend_request("42");
+    ASSERT_TRUE(spin_until([&] { return friend_loads == 1 && request_loads == 1; }));
+
+    EXPECT_EQ(version, 7);
+    ASSERT_EQ(friends.size(), 1);
+    EXPECT_EQ(friends[0].falcon_id, "7654321");
+    const auto reqs_seen = server_.requests();
+    ASSERT_EQ(reqs_seen.size(), 4);   // 登录 + accept + friends + requests
+    EXPECT_EQ(reqs_seen[1].method, "POST");
+    EXPECT_EQ(reqs_seen[1].path, "/api/v1/friends/requests/42/accept");
+    EXPECT_EQ(reqs_seen[2].path, "/api/v1/friends");
+    EXPECT_EQ(reqs_seen[3].path, "/api/v1/friends/requests");
+}
+
+TEST_F(AccountClientTest, WithdrawAndIgnoreRefetchRequests)
+{
+    sign_in();
+    server_.set_next_result(json_result(204, QJsonObject()));
+    QJsonObject reqs;
+    reqs["incoming"] = QJsonArray{};
+    reqs["outgoing"] = QJsonArray{};
+    server_.set_next_result(json_result(200, reqs));
+
+    int loads = 0;
+    QObject::connect(client_.get(), &AccountClient::friend_requests_loaded, client_.get(),
+            [&](const QList<FriendRequest>&, const QList<FriendRequest>&) { ++loads; });
+    client_->withdraw_friend_request("42");
+    ASSERT_TRUE(spin_until([&] { return loads == 1; }));
+
+    server_.set_next_result(json_result(204, QJsonObject()));
+    server_.set_next_result(json_result(200, reqs));
+    client_->ignore_friend_request("43");
+    ASSERT_TRUE(spin_until([&] { return loads == 2; }));
+
+    const auto reqs_seen = server_.requests();
+    EXPECT_EQ(reqs_seen[1].method, "DELETE");
+    EXPECT_EQ(reqs_seen[1].path, "/api/v1/friends/requests/42");
+    EXPECT_EQ(reqs_seen[3].method, "POST");
+    EXPECT_EQ(reqs_seen[3].path, "/api/v1/friends/requests/43/ignore");
+}
+
+TEST_F(AccountClientTest, RemoveFriendRefetchesList)
+{
+    sign_in();
+    server_.set_next_result(json_result(204, QJsonObject()));
+    QJsonObject body;
+    body["version"] = 8;
+    body["friends"] = QJsonArray{};
+    server_.set_next_result(json_result(200, body));
+
+    int loads = 0;
+    QObject::connect(client_.get(), &AccountClient::friends_loaded, client_.get(),
+            [&](qint64, const QList<FriendUser>&) { ++loads; });
+    client_->remove_friend("7654321");
+    ASSERT_TRUE(spin_until([&] { return loads == 1; }));
+
+    const auto reqs_seen = server_.requests();
+    EXPECT_EQ(reqs_seen[1].method, "DELETE");
+    EXPECT_EQ(reqs_seen[1].path, "/api/v1/friends/7654321");
+}
+
+// ---------------------------------------------------------------------------
+// 分享组（UI-SOC-003/004/005 服务面）
+// ---------------------------------------------------------------------------
+
+TEST_F(AccountClientTest, GroupsParsedFromNumericIdsWithSeenVersion)
+{
+    QJsonObject g1;
+    g1["id"] = 10;                    // 数值主键
+    g1["name"] = "Team";
+    g1["role"] = "owner";
+    g1["permission_version"] = 5;
+    g1["key_version"] = 3;
+    g1["key_version_seen"] = 2;       // 落后 → 客户端判「正在更新权限」
+    QJsonObject g2;
+    g2["id"] = 11;
+    g2["name"] = "Family";
+    g2["role"] = "member";
+    g2["permission_version"] = 2;
+    g2["key_version"] = 0;
+    g2["key_version_seen"] = 0;
+    QJsonObject body;
+    body["groups"] = QJsonArray{g1, g2};
+    server_.set_next_result(json_result(200, body));
+
+    QList<ShareGroup> groups;
+    bool loaded = false;
+    QObject::connect(client_.get(), &AccountClient::groups_loaded, client_.get(),
+            [&](const QList<ShareGroup>& gs) { groups = gs; loaded = true; });
+    client_->fetch_groups();
+    ASSERT_TRUE(spin_until([&] { return loaded; }));
+
+    ASSERT_EQ(groups.size(), 2);
+    EXPECT_EQ(groups[0].id, "10");
+    EXPECT_EQ(groups[0].name, "Team");
+    EXPECT_EQ(groups[0].role, "owner");
+    EXPECT_EQ(groups[0].permission_version, 5);
+    EXPECT_EQ(groups[0].key_version, 3);
+    EXPECT_EQ(groups[0].key_version_seen, 2);
+    EXPECT_EQ(groups[1].role, "member");
+}
+
+TEST_F(AccountClientTest, CreateGroupEmitsGroupThenRefetches)
+{
+    sign_in();
+    QJsonObject created;
+    created["id"] = 12;
+    created["name"] = "Trip";
+    created["role"] = "owner";
+    created["permission_version"] = 1;
+    created["key_version"] = 0;
+    server_.set_next_result(json_result(201, created));
+    QJsonObject list;
+    list["groups"] = QJsonArray{};
+    server_.set_next_result(json_result(200, list));
+
+    ShareGroup got;
+    bool created_seen = false;
+    bool loaded = false;
+    QObject::connect(client_.get(), &AccountClient::group_created, client_.get(),
+            [&](const ShareGroup& g) { got = g; created_seen = true; });
+    QObject::connect(client_.get(), &AccountClient::groups_loaded, client_.get(),
+            [&](const QList<ShareGroup>&) { loaded = true; });
+    client_->create_group("Trip");
+    ASSERT_TRUE(spin_until([&] { return created_seen && loaded; }));
+
+    EXPECT_EQ(got.id, "12");
+    EXPECT_EQ(got.role, "owner");
+    EXPECT_EQ(got.permission_version, 1);
+    const auto reqs_seen = server_.requests();
+    ASSERT_EQ(reqs_seen.size(), 3);
+    EXPECT_EQ(reqs_seen[1].method, "POST");
+    EXPECT_EQ(reqs_seen[1].path, "/api/v1/groups");
+    const QJsonObject body =
+        QJsonDocument::fromJson(reqs_seen[1].body).object();
+    EXPECT_EQ(body["name"].toString(), "Trip");
+}
+
+TEST_F(AccountClientTest, CreateGroupRejectsEmptyNameLocally)
+{
+    QString code;
+    bool failed = false;
+    QObject::connect(client_.get(), &AccountClient::account_failed, client_.get(),
+            [&](const QString& c, const QString&) { code = c; failed = true; });
+    client_->create_group("   ");
+    EXPECT_TRUE(failed);
+    EXPECT_EQ(code, "invalid_request");
+    EXPECT_TRUE(server_.requests().isEmpty());
+}
+
+TEST_F(AccountClientTest, InviteGroupMemberPostsAndRefetches)
+{
+    sign_in();
+    QJsonObject member;
+    member["falcon_id"] = 1234567;     // 数值形态
+    member["state"] = "invited";
+    QJsonObject body;
+    body["member"] = member;
+    server_.set_next_result(json_result(201, body));
+    QJsonObject list;
+    list["groups"] = QJsonArray{};
+    server_.set_next_result(json_result(200, list));
+
+    QString invited, state;
+    bool seen = false;
+    bool loaded = false;
+    QObject::connect(client_.get(), &AccountClient::group_member_invited, client_.get(),
+            [&](const QString& id, const QString& s) { invited = id; state = s; seen = true; });
+    QObject::connect(client_.get(), &AccountClient::groups_loaded, client_.get(),
+            [&](const QList<ShareGroup>&) { loaded = true; });
+    client_->invite_group_member("12", "1234567");
+    ASSERT_TRUE(spin_until([&] { return seen && loaded; }));
+
+    EXPECT_EQ(invited, "1234567");
+    EXPECT_EQ(state, "invited");
+    const auto reqs_seen = server_.requests();
+    EXPECT_EQ(reqs_seen[1].method, "POST");
+    EXPECT_EQ(reqs_seen[1].path, "/api/v1/groups/12/members");
+    const QJsonObject sent =
+        QJsonDocument::fromJson(reqs_seen[1].body).object();
+    EXPECT_EQ(sent["falcon_id"].toString(), "1234567");
+}
+
+TEST_F(AccountClientTest, SetGroupPermissionsPutsThreeFlagsAndEmitsVersion)
+{
+    sign_in();
+    QJsonObject body;
+    body["permission_version"] = 6;
+    server_.set_next_result(json_result(200, body));
+
+    qint64 version = 0;
+    bool seen = false;
+    QObject::connect(client_.get(), &AccountClient::group_permissions_updated, client_.get(),
+            [&](qint64 v) { version = v; seen = true; });
+    client_->set_group_permissions("12", /*files*/ true, /*downloads*/ false,
+                                   /*dictionary*/ true);
+    ASSERT_TRUE(spin_until([&] { return seen; }));
+
+    EXPECT_EQ(version, 6);
+    const auto reqs_seen = server_.requests();
+    EXPECT_EQ(reqs_seen[1].method, "PUT");
+    EXPECT_EQ(reqs_seen[1].path, "/api/v1/groups/12/permissions");
+    const QJsonObject sent =
+        QJsonDocument::fromJson(reqs_seen[1].body).object();
+    EXPECT_TRUE(sent["files"].toBool());
+    EXPECT_FALSE(sent["downloads"].toBool());
+    EXPECT_TRUE(sent["dictionary"].toBool());
+}
+
+TEST_F(AccountClientTest, RotateGroupKeyReturnsRecipientsThenWrapsBack)
+{
+    sign_in();
+    // 第一步：服务端只回密文接收者清单（active 成员 bound 设备）
+    QJsonObject r1;
+    r1["device_id"] = 77;              // 数值主键
+    r1["x25519_pub"] = "aabbcc";
+    QJsonObject rot;
+    rot["key_version"] = 4;
+    rot["recipients"] = QJsonArray{r1};
+    server_.set_next_result(json_result(201, rot));
+
+    qint64 key_version = 0;
+    QList<KeyWrapRecipient> recipients;
+    bool started = false;
+    QObject::connect(client_.get(), &AccountClient::group_key_rotation_started, client_.get(),
+            [&](qint64 v, const QList<KeyWrapRecipient>& r) {
+                key_version = v;
+                recipients = r;
+                started = true;
+            });
+    client_->rotate_group_key("12");
+    ASSERT_TRUE(spin_until([&] { return started; }));
+
+    EXPECT_EQ(key_version, 4);
+    ASSERT_EQ(recipients.size(), 1);
+    EXPECT_EQ(recipients[0].device_id, "77");   // 数值 → 文本
+    EXPECT_EQ(recipients[0].x25519_pub, "aabbcc");
+
+    // 第二步：回填逐设备密文
+    server_.set_next_result(json_result(200, QJsonObject{{"distributed", 2}}));
+    bool distributed = false;
+    qint64 n = 0;
+    QObject::connect(client_.get(), &AccountClient::group_key_wraps_distributed, client_.get(),
+            [&](qint64 d) { n = d; distributed = true; });
+    client_->distribute_group_key_wraps(
+        "12", key_version,
+        {{"77", "wrap-1"}, {"78", "wrap-2"}});
+    ASSERT_TRUE(spin_until([&] { return distributed; }));
+
+    EXPECT_EQ(n, 2);
+    const auto reqs_seen = server_.requests();
+    ASSERT_EQ(reqs_seen.size(), 3);   // 登录 + 轮换第一步 + 回填
+    EXPECT_EQ(reqs_seen[2].method, "POST");
+    EXPECT_EQ(reqs_seen[2].path, "/api/v1/groups/12/keys/4/wraps");
+    const QJsonObject sent =
+        QJsonDocument::fromJson(reqs_seen[2].body).object();
+    const QJsonArray wraps = sent["wraps"].toArray();
+    ASSERT_EQ(wraps.size(), 2);
+    EXPECT_EQ(wraps[0].toObject()["device_id"].toString(), "77");
+    EXPECT_EQ(wraps[0].toObject()["wrapped_key"].toString(), "wrap-1");
+}
+
+TEST_F(AccountClientTest, FetchCurrentGroupKeyEmitsWrappedKeyOrPropagatesForbidden)
+{
+    sign_in();
+    QJsonObject body;
+    body["key_version"] = 4;
+    body["wrapped_key"] = "c2VjcmV0";
+    server_.set_next_result(json_result(200, body));
+
+    qint64 version = 0;
+    QString wrapped;
+    bool seen = false;
+    QObject::connect(client_.get(), &AccountClient::current_group_key_loaded, client_.get(),
+            [&](qint64 v, const QString& w) { version = v; wrapped = w; seen = true; });
+    client_->fetch_current_group_key("12");
+    ASSERT_TRUE(spin_until([&] { return seen; }));
+    EXPECT_EQ(version, 4);
+    EXPECT_EQ(wrapped, "c2VjcmV0");
+    const auto reqs_seen = server_.requests();
+    EXPECT_EQ(reqs_seen[1].path, "/api/v1/groups/12/keys/current");
+
+    // 第二步：被撤权 → 403 group_forbidden → account_failed
+    QString code;
+    bool failed = false;
+    QObject::connect(client_.get(), &AccountClient::account_failed, client_.get(),
+            [&](const QString& c, const QString&) { code = c; failed = true; });
+    server_.set_next_result(error_result(403, "group_forbidden", "revoked"));
+    client_->fetch_current_group_key("12");
+    ASSERT_TRUE(spin_until([&] { return failed; }));
+    EXPECT_EQ(code, "group_forbidden");
+}
+
+TEST_F(AccountClientTest, AcceptInvitationAndDeleteGroupRefetchList)
+{
+    sign_in();
+    QJsonObject empty;
+    empty["groups"] = QJsonArray{};
+
+    server_.set_next_result(json_result(200, QJsonObject{{"state", "active"}}));
+    server_.set_next_result(json_result(200, empty));
+
+    int loads = 0;
+    QObject::connect(client_.get(), &AccountClient::groups_loaded, client_.get(),
+            [&](const QList<ShareGroup>&) { ++loads; });
+    client_->accept_group_invitation("12");
+    ASSERT_TRUE(spin_until([&] { return loads == 1; }));
+
+    server_.set_next_result(json_result(204, QJsonObject()));
+    server_.set_next_result(json_result(200, empty));
+    client_->remove_group_member("12", "7654321");
+    ASSERT_TRUE(spin_until([&] { return loads == 2; }));
+
+    server_.set_next_result(json_result(204, QJsonObject()));
+    server_.set_next_result(json_result(200, empty));
+    client_->delete_group("12");
+    ASSERT_TRUE(spin_until([&] { return loads == 3; }));
+
+    const auto reqs_seen = server_.requests();
+    EXPECT_EQ(reqs_seen[1].path, "/api/v1/groups/invitations/12/accept");
+    EXPECT_EQ(reqs_seen[1].method, "POST");
+    EXPECT_EQ(reqs_seen[3].path, "/api/v1/groups/12/members/7654321");
+    EXPECT_EQ(reqs_seen[3].method, "DELETE");
+    EXPECT_EQ(reqs_seen[5].path, "/api/v1/groups/12");
+    EXPECT_EQ(reqs_seen[5].method, "DELETE");
 }
 
 } // namespace

@@ -15,6 +15,20 @@
  *     `POST /devices/{id}/confirm`、`DELETE /devices/{id}`
  *   - 换邮箱（UI-ACC-006）：`POST /auth/email-change/request` + `/confirm`
  *     （falcon_id 不变）
+ *   - 好友（UI-SOC-001）：`POST/GET /friends/requests`、`…/{id}/accept|ignore`、
+ *     `DELETE /friends/requests/{id}`、`GET /friends`、`DELETE /friends/{falcon_id}`
+ *   - 分享组服务面（UI-SOC-003/004/005/006）：`POST/GET /groups`、
+ *     `…/{id}/members`（邀请/移除）、`…/invitations/{id}/accept`、
+ *     `PUT /groups/{id}/permissions`、`…/keys`（轮换第一步：只回 recipient 清单）、
+ *     `…/keys/{version}/wraps`（轮换第二步：回填逐设备密文）、
+ *     `GET …/keys/current`、`DELETE /groups/{id}`
+ *
+ * 边界：好友直传（UI-SOC-002）与组内文件/词库的实际传输不经过本类——
+ * 那是设备数据通道的职责；本类只覆盖服务端的**关系/权限/密钥搬运**面。
+ * 组密钥明文只在成员设备内存中（服务端只搬密文），本类只搬运
+ * recipient 清单与 wrapped_key 字节，不生成 x25519 包装（设备身份层职责）。
+ * 服务端未提供「组员列表」读取面（§3.6 契约只有成员变更动作），成员端
+ * 只能凭 `permission_version` 变化感知「有变更」，无逐员明细。
  *
  * 令牌保管：access/refresh 双令牌落本地凭据文件（默认
  * QStandardPaths::AppConfigLocation/account_identity.json，测试可改路径）。
@@ -36,6 +50,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
+#include <QPair>
 #include <QString>
 
 #include <QObject>
@@ -81,6 +96,41 @@ struct PendingDevice {
     QString display_code;
     QString name;
     qint64 requested_at_ms = 0;
+};
+
+/** 一个好友（`GET /friends.friends`、`GET /friends/requests.*` 的用户简形） */
+struct FriendUser {
+    QString falcon_id;
+    QString nickname;
+};
+
+/**
+ * 一条好友请求（`GET /friends/requests`）。
+ * incoming = 别人发给我的（对端在 from_ 里），outgoing = 我发出的（在 to_ 里）。
+ */
+struct FriendRequest {
+    QString id;
+    QString falcon_id;
+    QString nickname;
+    bool incoming = false;
+    qint64 created_at_ms = 0;
+};
+
+/** 分享组一行（`GET /groups.groups`）。key_version_seen < key_version 即
+    「权限正在更新」的客户端判据（服务端明文） */
+struct ShareGroup {
+    QString id;
+    QString name;
+    QString role;              // owner | member
+    qint64 permission_version = 0;
+    qint64 key_version = 0;
+    qint64 key_version_seen = 0;
+};
+
+/** 密钥轮换的第一步应答里列出的包装目标（active 成员的 bound 设备） */
+struct KeyWrapRecipient {
+    QString device_id;
+    QString x25519_pub;
 };
 
 /**
@@ -148,6 +198,36 @@ public:
     void request_email_change(const QString& new_email);
     void confirm_email_change(const QString& old_code, const QString& new_code);
 
+    // ---- 好友（UI-SOC-001）----
+
+    /** 发起好友请求；同 pending 幂等返回原请求 */
+    void send_friend_request(const QString& target_falcon_id);
+    void fetch_friend_requests();
+    void accept_friend_request(const QString& request_id);
+    void ignore_friend_request(const QString& request_id);
+    void withdraw_friend_request(const QString& request_id);
+    void fetch_friends();
+    void remove_friend(const QString& falcon_id);
+
+    // ---- 分享组（UI-SOC-003/004/005/006 的服务面）----
+
+    void create_group(const QString& name);
+    void fetch_groups();
+    void invite_group_member(const QString& group_id, const QString& falcon_id);
+    void accept_group_invitation(const QString& group_id);
+    void remove_group_member(const QString& group_id, const QString& falcon_id);
+    /** 三类权限任一子集：files / downloads / dictionary */
+    void set_group_permissions(const QString& group_id, bool files, bool downloads,
+                               bool dictionary);
+    /** 密钥轮换第一步：服务端只回包装目标清单，新组密钥由本端本地生成 */
+    void rotate_group_key(const QString& group_id);
+    /** 密钥轮换第二步：逐设备包装后的密文回填（明文密钥只在本端内存） */
+    void distribute_group_key_wraps(const QString& group_id, qint64 version,
+                                   const QList<QPair<QString, QString>>& wraps);
+    /** 取当前生效的组密钥副本（本用户 bound 设备的密文包装） */
+    void fetch_current_group_key(const QString& group_id);
+    void delete_group(const QString& group_id);
+
     AccountIdentity identity() const;
     bool is_signed_in() const;
     void sign_out_local();
@@ -195,6 +275,42 @@ signals:
     /** 头像字节已写入 path */
     void avatar_saved(const QString& path);
 
+    // ---- 好友 ----
+
+    /** 好友请求已发起（201）。id 是请求 id */
+    void friend_request_sent(const QString& request_id);
+
+    /** 好友请求列表：incoming = 收到的，outgoing = 我发出的 */
+    void friend_requests_loaded(const QList<FriendRequest>& incoming,
+                                const QList<FriendRequest>& outgoing);
+
+    /** 好友列表（含关系版本；多端按 version 轮询同步） */
+    void friends_loaded(qint64 version, const QList<FriendUser>& friends);
+
+    // ---- 分享组 ----
+
+    /** 分享组已创建（201）。group 是服务端回的整行 */
+    void group_created(const ShareGroup& group);
+
+    /** 分享组列表（刷新自服务端） */
+    void groups_loaded(const QList<ShareGroup>& groups);
+
+    /** 成员已邀请（201） */
+    void group_member_invited(const QString& falcon_id, const QString& state);
+
+    /** 权限已更新（200）；permission_version 是新版本号 */
+    void group_permissions_updated(qint64 permission_version);
+
+    /** 密钥轮换第一步完成（201）：本端应据此生成新组密钥并包装给 recipients */
+    void group_key_rotation_started(qint64 key_version,
+                                    const QList<KeyWrapRecipient>& recipients);
+
+    /** 密钥密文已回填（200）；distributed = 本次写入的设备数 */
+    void group_key_wraps_distributed(qint64 distributed);
+
+    /** 取到当前生效组密钥副本（200） */
+    void current_group_key_loaded(qint64 key_version, const QString& wrapped_key);
+
     /** 任一动作失败。code 是服务端错误码（rate_limited / invalid_code /
         unauthorized / email_occupied / ...），空串 = 本地前置条件不满足 */
     void account_failed(const QString& code, const QString& message);
@@ -216,6 +332,25 @@ private:
         EmailChangeConfirm,
         AvatarUpload,
         AvatarFetch,
+        // ---- 好友 ----
+        FriendRequests,
+        SendFriendRequest,
+        AcceptFriendRequest,
+        IgnoreFriendRequest,
+        WithdrawFriendRequest,
+        Friends,
+        RemoveFriend,
+        // ---- 分享组 ----
+        Groups,
+        CreateGroup,
+        InviteGroupMember,
+        AcceptGroupInvitation,
+        RemoveGroupMember,
+        SetGroupPermissions,
+        RotateGroupKey,
+        DistributeGroupKeyWraps,
+        CurrentGroupKey,
+        DeleteGroup,
     };
 
     void handle_reply(QNetworkReply* reply, Action action,
@@ -232,6 +367,12 @@ private:
     static AccountIdentity identity_from(const QJsonObject& obj,
                                          const AccountIdentity& fallback,
                                          qint64 expires_in);
+    static QList<FriendUser> friend_users_from(const QJsonArray& rows);
+    static QList<FriendRequest> friend_requests_from(const QJsonArray& rows,
+                                                       bool incoming);
+    static QList<ShareGroup> share_groups_from(const QJsonArray& rows);
+    static ShareGroup share_group_from(const QJsonObject& obj);
+    static QList<KeyWrapRecipient> key_recipients_from(const QJsonArray& rows);
 
     QNetworkAccessManager* nam_ = nullptr;
     bool own_nam_ = false;
