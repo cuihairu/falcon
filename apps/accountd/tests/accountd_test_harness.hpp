@@ -1,0 +1,216 @@
+#pragma once
+
+// ============================================================================
+// falcon-accountd 测试 harness：进程内 Drogon app（port=0）+ 裸 socket HTTP
+//
+// AccountdEnv     —— app() 单例进程内嵌启动（§6 测试总约定：addListener
+//                    ("127.0.0.1", 0) + getListeners() 读回实际端口），
+//                    gtest 全局环境一次起停；控制器静态注册在链接期完成。
+// http_request    —— 裸 socket HTTP/1.1；请求恒带 Connection: close
+//                    （读到 EOF 即完整应答，免 Content-Length 拼装）。
+// register_auth   —— Authorization: Bearer 头便捷拼装（M1 会话面用）。
+//
+// 形制母本：apps/swarmd/tests/swarm_rdv_harness.hpp（裸 socket HTTP +
+// wait_until 有界轮询 + Winsock 映射）。
+// ============================================================================
+
+#include <gtest/gtest.h>
+
+#include <nlohmann/json.hpp>
+
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+using accountd_socket_t = SOCKET;
+static void accountd_test_ensure_winsock() {
+    static std::once_flag once;
+    std::call_once(once, []() { WSADATA data{}; WSAStartup(MAKEWORD(2, 2), &data); });
+}
+static void accountd_socket_close(accountd_socket_t fd) { ::closesocket(fd); }
+#else
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+using accountd_socket_t = int;
+static void accountd_test_ensure_winsock() {}
+static void accountd_socket_close(accountd_socket_t fd) { ::close(fd); }
+#endif
+
+#include <drogon/HttpAppFramework.h>
+
+#include "health_controller.hpp"
+
+namespace falcon::accountd::test {
+
+// ---------------------------------------------------------------------------
+// 进程内 app 生命周期（单例：一个测试二进制一次起停）
+// ---------------------------------------------------------------------------
+class AccountdEnv : public ::testing::Environment {
+public:
+    void SetUp() override
+    {
+        accountd_test_ensure_winsock();
+        // 钉住控制器 .o：否则测试 TU 不引用它们，路由注册整体被丢弃
+        falcon::accountd::force_link_controllers();
+        drogon::app().setLogLevel(trantor::Logger::kWarn);
+        drogon::app().setThreadNum(2);
+        drogon::app().addListener("127.0.0.1", 0);
+        run_thread_ = std::thread([] { drogon::app().run(); });
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (drogon::app().getListeners().empty()) {
+            if (std::chrono::steady_clock::now() > deadline) {
+                std::fprintf(stderr, "accountd env: listener never came up\n");
+                std::exit(2);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        port_ = drogon::app().getListeners().front().toPort();
+    }
+
+    void TearDown() override
+    {
+        drogon::app().quit();
+        if (run_thread_.joinable()) {
+            run_thread_.join();
+        }
+    }
+
+    uint16_t port() const { return port_; }
+
+private:
+    std::thread run_thread_;
+    uint16_t port_ = 0;
+};
+
+/// gtest 全局环境注册 + 全局端口读取（各测试直接调用）
+inline AccountdEnv* register_accountd_env()
+{
+    static AccountdEnv* env = [] {
+        auto* env = new AccountdEnv;
+        ::testing::AddGlobalTestEnvironment(env);
+        return env;
+    }();
+    return env;
+}
+
+inline uint16_t accountd_port()
+{
+    return register_accountd_env()->port();
+}
+
+/// 静态自注册：gtest 只认 main()（RUN_ALL_TESTS）之前注册的环境，
+/// 测试体内注册会被静默忽略（port 恒 0）；inline 变量在静态初始化期
+/// 完成注册，早于 main
+inline const bool accountd_env_auto_register = register_accountd_env();
+
+// ---------------------------------------------------------------------------
+// 裸 socket HTTP 客户端（Connection: close：读到 EOF 即完整应答）
+// ---------------------------------------------------------------------------
+struct HttpResponse
+{
+    int status = 0;
+    std::map<std::string, std::string> headers;  // 键已转小写
+    std::string body;
+};
+
+inline HttpResponse http_request(
+    uint16_t port, const char* method, const char* path,
+    const std::string& body = std::string(),
+    const std::vector<std::pair<std::string, std::string>>& extra_headers = {})
+{
+    accountd_test_ensure_winsock();
+    accountd_socket_t fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) {
+        return {};
+    }
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    addr.sin_addr.s_addr = htonl(0x7F000001);  // 127.0.0.1
+    if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+        accountd_socket_close(fd);
+        return {};
+    }
+
+    std::string req = std::string(method) + " " + path + " HTTP/1.1\r\n";
+    req += "Host: 127.0.0.1\r\n";
+    req += "Connection: close\r\n";
+    for (const auto& [k, v] : extra_headers) {
+        req += k + ": " + v + "\r\n";
+    }
+    req += "Content-Length: " + std::to_string(body.size()) + "\r\n";
+    req += "\r\n";
+    req += body;
+#ifdef _WIN32
+    ::send(fd, req.data(), static_cast<int>(req.size()), 0);
+#else
+    ::send(fd, req.data(), req.size(), 0);
+#endif
+
+    HttpResponse out;
+    std::string raw;
+    char buf[4096];
+    for (;;) {
+        const ssize_t n = ::recv(fd, buf, sizeof(buf), 0);
+        if (n <= 0) break;
+        raw.append(buf, static_cast<size_t>(n));
+    }
+    accountd_socket_close(fd);
+
+    const auto head_end = raw.find("\r\n\r\n");
+    if (head_end == std::string::npos) {
+        return out;
+    }
+    const std::string head = raw.substr(0, head_end);
+    out.body = raw.substr(head_end + 4);
+
+    // 状态行：HTTP/1.1 200 OK
+    const auto sp1 = head.find(' ');
+    const auto sp2 = head.find(' ', sp1 + 1);
+    if (sp1 != std::string::npos && sp2 != std::string::npos) {
+        out.status = std::atoi(head.c_str() + sp1 + 1);
+    }
+    // 头部逐行（键转小写；续行折叠不支持——测试面响应无 obs-fold）
+    size_t line = head.find("\r\n") + 2;
+    while (line < head.size()) {
+        const auto eol = head.find("\r\n", line);
+        const std::string kv =
+            head.substr(line, eol == std::string::npos ? std::string::npos : eol - line);
+        const auto colon = kv.find(':');
+        if (colon != std::string::npos) {
+            std::string key = kv.substr(0, colon);
+            for (char& c : key) c = static_cast<char>(::tolower(static_cast<unsigned char>(c)));
+            size_t vbegin = colon + 1;
+            while (vbegin < kv.size() && kv[vbegin] == ' ') ++vbegin;
+            out.headers[key] = kv.substr(vbegin);
+        }
+        if (eol == std::string::npos) break;
+        line = eol + 2;
+    }
+    return out;
+}
+
+/// Authorization: Bearer 头便捷拼装
+inline std::pair<std::string, std::string> bearer(const std::string& token)
+{
+    return {"Authorization", "Bearer " + token};
+}
+
+} // namespace falcon::accountd::test

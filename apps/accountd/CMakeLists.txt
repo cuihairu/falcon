@@ -1,0 +1,61 @@
+cmake_minimum_required(VERSION 3.15)
+
+# ============================================================================
+# falcon-accountd：账号服务（docs/design/account-service.md，ACC-SRV-000）
+#
+# 自足包：只依赖 Drogon（HTTP/ORM）、OpenSSL（JWT 签发 §1 A4）、
+# nlohmann_json（JSON 全链 §1 A3）。不依赖 daemon/core 包。
+#
+# 守卫链：缺 Drogon 时整包优雅跳过（形态同 apps/swarmd 守卫链）。
+# 守卫只保护未装依赖的本地环境；CI 必须真编本目标（§6 M0：
+# Ubuntu 源码前缀安装 / Windows·macOS vcpkg manifest）。
+# ============================================================================
+
+find_package(Drogon QUIET)
+if(NOT Drogon_FOUND)
+    message(WARNING
+        "Drogon not found: falcon-accountd targets will be skipped "
+        "(account service requires Drogon: apt libdrogon-dev, source "
+        "prefix, or vcpkg drogon)")
+    return()
+endif()
+
+find_package(OpenSSL QUIET)
+if(NOT TARGET OpenSSL::Crypto)
+    message(WARNING
+        "OpenSSL not found: falcon-accountd targets will be skipped "
+        "(JWT signing requires OpenSSL EVP)")
+    return()
+endif()
+
+find_package(nlohmann_json QUIET)
+if(NOT nlohmann_json_FOUND)
+    message(WARNING
+        "nlohmann_json not found: falcon-accountd targets will be skipped")
+    return()
+endif()
+
+message(STATUS "falcon-accountd targets enabled")
+
+add_library(falcon_account_core STATIC
+    src/health_controller.cpp
+)
+target_compile_features(falcon_account_core PUBLIC cxx_std_17)
+target_link_libraries(falcon_account_core
+    PUBLIC Drogon::Drogon OpenSSL::Crypto nlohmann_json::nlohmann_json
+)
+
+add_executable(falcon-accountd src/main.cpp)
+target_compile_features(falcon-accountd PRIVATE cxx_std_17)
+target_link_libraries(falcon-accountd PRIVATE falcon_account_core)
+
+include(GNUInstallDirs)
+
+install(TARGETS falcon-accountd
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+
+# Tests（GTest 在位才编；与 daemon/swarmd 包同守卫形制）
+if(FALCON_BUILD_TESTS)
+    add_subdirectory(tests)
+endif()

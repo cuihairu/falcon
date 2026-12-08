@@ -42,6 +42,10 @@ option(FALCON_BUILD_DAEMON "Build daemon service" ON)
 # 依赖 FALCON_BUILD_DAEMON=ON（复用 daemon 包的 falcon_ws_protocol /
 # falcon_daemon_core）；缺 nlohmann_json 或 OpenSSL 时整包优雅跳过
 option(FALCON_BUILD_SWARMD "Build swarm rendezvous service (falcon-swarmd)" ON)
+# 账号服务（docs/design/account-service.md，ACC-SRV-000）。独立常驻
+# 权威数据面，不依赖 daemon 包；缺 Drogon 时整包优雅跳过（守卫在
+# apps/accountd/CMakeLists.txt 内，形态同 swarmd）
+option(FALCON_BUILD_ACCOUNTD "Build account service (falcon-accountd)" ON)
 option(FALCON_BUILD_DESKTOP "Build desktop GUI application" ON)
 
 # 插件开关
@@ -208,6 +212,11 @@ endif()
 # Swarm 目录服务器（可选；依赖 daemon 包的 falcon_ws_protocol/falcon_daemon_core）
 if(FALCON_BUILD_DAEMON AND FALCON_BUILD_SWARMD)
     add_subdirectory(apps/swarmd)
+endif()
+
+# 账号服务（可选；自足包，只依赖 Drogon/OpenSSL/nlohmann_json）
+if(FALCON_BUILD_ACCOUNTD)
+    add_subdirectory(apps/accountd)
 endif()
 
 # daemon P2SP 公告网关接线（falcon-daemon add_subdirectory 先于 swarmd，

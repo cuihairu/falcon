@@ -102,7 +102,9 @@ jobs:
           # 双保险，杜绝再次零测试假绿
           # nlohmann-json3-dev：drives/config_storage 插件 find_package
           # 硬依赖（run 46507564698 实证缺失即 Configure 秒挂）
-          sudo apt-get install -y cmake ninja-build libcurl4-openssl-dev libsqlite3-dev libgtest-dev nlohmann-json3-dev
+          # libjsoncpp-dev：DrogonConfig find_dependency(Jsoncpp) 硬依赖
+          # （消费方不碰 jsoncpp 也要在位，accountd Configure 实证）
+          sudo apt-get install -y cmake ninja-build libcurl4-openssl-dev libsqlite3-dev libgtest-dev nlohmann-json3-dev libjsoncpp-dev
 
       # libdatachannel（DDC-002b 设备加密通道）：ubuntu-latest 无发行版
       # 包，源码前缀安装（Windows/macOS 走 vcpkg manifest）。与本地同参
@@ -118,6 +120,24 @@ jobs:
             -DNO_MEDIA=ON -DNO_TESTS=ON -DNO_EXAMPLES=ON -DCMAKE_INSTALL_PREFIX=/usr/local
           cmake --build /tmp/libdatachannel/build -j"$(nproc)"
           sudo cmake --install /tmp/libdatachannel/build
+
+      # drogon（ACC-SRV-001 账号服务，apps/accountd）：ubuntu-latest 无
+      # 发行版包，源码前缀安装（Windows/macOS 走 vcpkg manifest）。
+      # pinned v1.9.11 与本地联测版本同源；只开 sqlite3 ORM 面
+      # （PG/MYSQL/REDIS 依赖外部服务端，面收紧装得快）
+      - name: Install drogon (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        timeout-minutes: 15
+        run: |
+          git clone --depth 1 --recurse-submodules --shallow-submodules -b v1.9.11 \
+            https://github.com/drogonframework/drogon.git /tmp/drogon
+          cmake -B /tmp/drogon/build -S /tmp/drogon \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+            -DBUILD_SQLITE3=ON -DBUILD_POSTGRESQL=OFF -DBUILD_MYSQL=OFF \
+            -DBUILD_REDIS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF \
+            -DCMAKE_INSTALL_PREFIX=/usr/local
+          cmake --build /tmp/drogon/build -j"$(nproc)"
+          sudo cmake --install /tmp/drogon/build
 
       - name: Install dependencies (macOS)
         if: matrix.os == 'macos-latest'

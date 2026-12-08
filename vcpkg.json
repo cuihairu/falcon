@@ -25,6 +25,12 @@
     "libdatachannel",
     "libsmb2",
     {
+      "name": "drogon",
+      "features": [
+        "sqlite3"
+      ]
+    },
+    {
       "name": "expat",
       "default-features": false
     }
