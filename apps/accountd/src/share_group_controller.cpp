@@ -1,0 +1,742 @@
+/**
+ * @file share_group_controller.cpp
+ * @brief 分享组面实现（§3.6 F18）
+ *
+ * 权限模型：owner 管成员与权限，成员（active）只读自己那台设备的密钥
+ * 副本。密钥轮换两段式：POST /keys 创建 N+1 并返回 recipients（只含
+ * active 成员的 bound 设备）→ POST /keys/{N+1}/wraps 收齐逐设备密文 →
+ * 全 recipient 覆盖后 groups.key_version 前移。撤销成员后其设备不在
+ * 新版本 recipients 里，故取 current key 一律 403（撤销的密码学落地）。
+ *
+ * @author Falcon Team
+ * @date 2026-12-08
+ */
+
+#include "share_group_controller.hpp"
+
+#include "auth_guard.hpp"
+#include "crypto_util.hpp"
+#include "http_util.hpp"
+#include "jwt.hpp"
+#include "service_context.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cctype>
+
+namespace falcon::accountd {
+
+namespace {
+
+using nlohmann::json;
+
+/// Falcon ID 口径：大写（与好友/设备面同规则）
+std::string normalize_falcon_id(const std::string& id)
+{
+    std::string out;
+    out.reserve(id.size());
+    for (char c : id) {
+        out.push_back(static_cast<char>(
+            std::toupper(static_cast<unsigned char>(c))));
+    }
+    return out;
+}
+
+std::string field_or(const json& body, const char* key)
+{
+    return body.contains(key) && body[key].is_string()
+               ? body[key].get<std::string>()
+               : std::string();
+}
+
+struct GroupRow
+{
+    std::int64_t id = 0;
+    std::string name;
+    std::int64_t owner_id = 0;
+    std::int64_t permission_version = 1;
+    std::int64_t key_version = 0;
+};
+
+bool load_group(ServiceContext& ctx, std::int64_t group_id, GroupRow& out)
+{
+    const auto rows = ctx.db->execSqlSync(
+        "SELECT id, name, owner_id, permission_version, key_version"
+        " FROM share_groups WHERE id = $1 LIMIT 1",
+        group_id);
+    if (rows.empty()) {
+        return false;
+    }
+    out.id = rows[0]["id"].as<std::int64_t>();
+    out.name = rows[0]["name"].as<std::string>();
+    out.owner_id = rows[0]["owner_id"].as<std::int64_t>();
+    out.permission_version =
+        rows[0]["permission_version"].as<std::int64_t>();
+    out.key_version = rows[0]["key_version"].as<std::int64_t>();
+    return true;
+}
+
+struct MemberRow
+{
+    std::string role;
+    std::string state;
+    std::int64_t key_version_seen = 0;
+};
+
+bool load_member(ServiceContext& ctx, std::int64_t group_id,
+                 std::int64_t user_id, MemberRow& out)
+{
+    const auto rows = ctx.db->execSqlSync(
+        "SELECT role, state, key_version_seen FROM group_members"
+        " WHERE group_id = $1 AND user_id = $2 LIMIT 1",
+        group_id, user_id);
+    if (rows.empty()) {
+        return false;
+    }
+    out.role = rows[0]["role"].as<std::string>();
+    out.state = rows[0]["state"].as<std::string>();
+    out.key_version_seen =
+        rows[0]["key_version_seen"].as<std::int64_t>();
+    return true;
+}
+
+/// 好友判定：accepted 关系行（任一端发起皆认）
+bool are_friends(ServiceContext& ctx, std::int64_t a, std::int64_t b)
+{
+    const auto rows = ctx.db->execSqlSync(
+        "SELECT id FROM friendships WHERE status = 'accepted' AND"
+        " ((requester_id = $1 AND addressee_id = $2) OR"
+        "  (requester_id = $2 AND addressee_id = $1)) LIMIT 1",
+        a, b);
+    return !rows.empty();
+}
+
+bool lookup_user(ServiceContext& ctx, const std::string& falcon_id,
+                 std::int64_t& user_id)
+{
+    const auto rows = ctx.db->execSqlSync(
+        "SELECT id FROM users WHERE falcon_id = $1 LIMIT 1", falcon_id);
+    if (rows.empty()) {
+        return false;
+    }
+    user_id = rows[0]["id"].as<std::int64_t>();
+    return true;
+}
+
+/// 本组 recipient 集：active 成员的 bound 设备（owner 也是 active 成员）
+struct Recipient
+{
+    std::int64_t device_id = 0;
+    std::string x25519_hex;
+};
+
+std::vector<Recipient> recipients_of(ServiceContext& ctx,
+                                     std::int64_t group_id)
+{
+    const auto rows = ctx.db->execSqlSync(
+        "SELECT d.id AS device_id, d.x25519_pub FROM group_members m"
+        " JOIN devices d ON d.user_id = m.user_id"
+        " WHERE m.group_id = $1 AND m.state = 'active'"
+        "   AND d.state = 'bound' ORDER BY d.id",
+        group_id);
+    std::vector<Recipient> out;
+    out.reserve(rows.size());
+    for (const auto& r : rows) {
+        out.push_back(Recipient{r["device_id"].as<std::int64_t>(),
+                                r["x25519_pub"].as<std::string>()});
+    }
+    return out;
+}
+
+/// 库里 x25519_pub 为 hex 文本；线上面形与设备面一致（32 字节 base64url）
+std::string x25519_wire(const std::string& hex)
+{
+    std::string raw;
+    if (!binary_of_hex(hex, raw)) {
+        return {};
+    }
+    return base64url_encode(raw);
+}
+
+drogon::HttpResponsePtr forbidden()
+{
+    return error_response(drogon::k403Forbidden, "group_forbidden",
+                          "not permitted on this group");
+}
+
+} // namespace
+
+void ShareGroupController::create_group(
+    const drogon::HttpRequestPtr& req,
+    std::function<void(const drogon::HttpResponsePtr&)>&& callback)
+{
+    ServiceContext& ctx = service_context();
+    const std::int64_t now = ctx.clock->now_s();
+    drogon::HttpResponsePtr err;
+    const auto auth = authenticate_request(ctx, req, err);
+    if (!auth) {
+        callback(err);
+        return;
+    }
+
+    const auto body = parse_json_body(req);
+    const std::string name =
+        body.has_value() ? field_or(*body, "name") : std::string();
+    if (name.empty() ||
+        static_cast<int>(name.size()) > ctx.config.group_name_max) {
+        callback(error_response(drogon::k400BadRequest, "invalid_request",
+                                "name required (max " +
+                                    std::to_string(ctx.config.group_name_max) +
+                                    " chars)"));
+        return;
+    }
+
+    const auto ins = ctx.db->execSqlSync(
+        "INSERT INTO share_groups (name, owner_id, permission_version,"
+        " key_version, created_at) VALUES ($1, $2, 1, 0, $3) RETURNING id",
+        name, auth->user_id, now);
+    const std::int64_t group_id = ins[0]["id"].as<std::int64_t>();
+    ctx.db->execSqlSync(
+        "INSERT INTO group_members (group_id, user_id, role, state,"
+        " key_version_seen, updated_at) VALUES ($1, $2, 'owner', 'active',"
+        " 0, $3)",
+        group_id, auth->user_id, now);
+
+    callback(json_response(drogon::k201Created,
+                           json{{"id", group_id},
+                                {"name", name},
+                                {"role", "owner"},
+                                {"permission_version", 1},
+                                {"key_version", 0}}));
+}
+
+void ShareGroupController::list_groups(
+    const drogon::HttpRequestPtr& req,
+    std::function<void(const drogon::HttpResponsePtr&)>&& callback)
+{
+    ServiceContext& ctx = service_context();
+    drogon::HttpResponsePtr err;
+    const auto auth = authenticate_request(ctx, req, err);
+    if (!auth) {
+        callback(err);
+        return;
+    }
+
+    const auto rows = ctx.db->execSqlSync(
+        "SELECT g.id, g.name, g.permission_version, g.key_version,"
+        " m.role, m.key_version_seen FROM share_groups g"
+        " JOIN group_members m ON m.group_id = g.id"
+        " WHERE m.user_id = $1 AND m.state IN ('invited', 'active')"
+        " ORDER BY g.id",
+        auth->user_id);
+    json groups = json::array();
+    for (const auto& r : rows) {
+        groups.push_back(json{
+            {"id", r["id"].as<std::int64_t>()},
+            {"name", r["name"].as<std::string>()},
+            {"role", r["role"].as<std::string>()},
+            {"permission_version",
+             r["permission_version"].as<std::int64_t>()},
+            {"key_version", r["key_version"].as<std::int64_t>()},
+            {"key_version_seen",
+             r["key_version_seen"].as<std::int64_t>()}});
+    }
+    callback(json_response(drogon::k200OK, json{{"groups", groups}}));
+}
+
+void ShareGroupController::add_member(
+    const drogon::HttpRequestPtr& req,
+    std::function<void(const drogon::HttpResponsePtr&)>&& callback,
+    std::int64_t id)
+{
+    ServiceContext& ctx = service_context();
+    const std::int64_t now = ctx.clock->now_s();
+    drogon::HttpResponsePtr err;
+    const auto auth = authenticate_request(ctx, req, err);
+    if (!auth) {
+        callback(err);
+        return;
+    }
+
+    GroupRow group;
+    if (!load_group(ctx, id, group)) {
+        callback(error_response(drogon::k404NotFound, "not_found",
+                                "group not found"));
+        return;
+    }
+    if (group.owner_id != auth->user_id) {
+        callback(forbidden());
+        return;
+    }
+
+    const auto body = parse_json_body(req);
+    const std::string target_falcon_id =
+        body.has_value()
+            ? normalize_falcon_id(field_or(*body, "falcon_id"))
+            : std::string();
+    if (target_falcon_id.empty()) {
+        callback(error_response(drogon::k400BadRequest, "invalid_request",
+                                "falcon_id required"));
+        return;
+    }
+    std::int64_t target_id = 0;
+    if (!lookup_user(ctx, target_falcon_id, target_id)) {
+        callback(error_response(drogon::k404NotFound, "not_found",
+                                "falcon_id not found"));
+        return;
+    }
+
+    MemberRow existing;
+    const bool has_row = load_member(ctx, id, target_id, existing);
+    if (has_row && (existing.state == "invited" ||
+                    existing.state == "active")) {
+        callback(error_response(drogon::k409Conflict, "friend_state",
+                                "already a member"));
+        return;
+    }
+    if (!are_friends(ctx, auth->user_id, target_id)) {
+        callback(error_response(drogon::k409Conflict, "friend_state",
+                                "target must be a friend"));
+        return;
+    }
+
+    if (has_row) {
+        // revoked → 重新邀请（成员变更 → permission_version +1）
+        ctx.db->execSqlSync(
+            "UPDATE group_members SET state = 'invited', updated_at = $1"
+            " WHERE group_id = $2 AND user_id = $3",
+            now, id, target_id);
+        ctx.db->execSqlSync(
+            "UPDATE share_groups SET permission_version ="
+            " permission_version + 1 WHERE id = $1",
+            id);
+        callback(json_response(
+            drogon::k201Created,
+            json{{"member", json{{"falcon_id", target_falcon_id},
+                                 {"state", "invited"}}}}));
+        return;
+    }
+
+    const auto count_rows = ctx.db->execSqlSync(
+        "SELECT COUNT(*) AS n FROM group_members"
+        " WHERE group_id = $1 AND state IN ('invited', 'active')",
+        id);
+    if (count_rows[0]["n"].as<std::int64_t>() >=
+        ctx.config.group_max_members) {
+        callback(error_response(drogon::k400BadRequest, "invalid_request",
+                                "group is full"));
+        return;
+    }
+
+    ctx.db->execSqlSync(
+        "INSERT INTO group_members (group_id, user_id, role, state,"
+        " key_version_seen, updated_at) VALUES ($1, $2, 'member', 'invited',"
+        " 0, $3)",
+        id, target_id, now);
+    callback(json_response(
+        drogon::k201Created,
+        json{{"member", json{{"falcon_id", target_falcon_id},
+                             {"state", "invited"}}}}));
+}
+
+void ShareGroupController::accept_invitation(
+    const drogon::HttpRequestPtr& req,
+    std::function<void(const drogon::HttpResponsePtr&)>&& callback,
+    std::int64_t id)
+{
+    ServiceContext& ctx = service_context();
+    const std::int64_t now = ctx.clock->now_s();
+    drogon::HttpResponsePtr err;
+    const auto auth = authenticate_request(ctx, req, err);
+    if (!auth) {
+        callback(err);
+        return;
+    }
+
+    GroupRow group;
+    if (!load_group(ctx, id, group)) {
+        callback(error_response(drogon::k404NotFound, "not_found",
+                                "group not found"));
+        return;
+    }
+    MemberRow member;
+    if (!load_member(ctx, id, auth->user_id, member)) {
+        callback(error_response(drogon::k404NotFound, "not_found",
+                                "no invitation for this group"));
+        return;
+    }
+    if (member.state != "invited") {
+        callback(error_response(drogon::k409Conflict, "friend_state",
+                                "not invited"));
+        return;
+    }
+
+    ctx.db->execSqlSync(
+        "UPDATE group_members SET state = 'active', updated_at = $1"
+        " WHERE group_id = $2 AND user_id = $3",
+        now, id, auth->user_id);
+    // 成员变更 → 权限版本递增（F18；他端凭 version 变化刷新）
+    ctx.db->execSqlSync(
+        "UPDATE share_groups SET permission_version ="
+        " permission_version + 1 WHERE id = $1",
+        id);
+    callback(json_response(drogon::k200OK, json{{"state", "active"}}));
+}
+
+void ShareGroupController::remove_member(
+    const drogon::HttpRequestPtr& req,
+    std::function<void(const drogon::HttpResponsePtr&)>&& callback,
+    std::int64_t id, const std::string& falcon_id)
+{
+    ServiceContext& ctx = service_context();
+    const std::int64_t now = ctx.clock->now_s();
+    drogon::HttpResponsePtr err;
+    const auto auth = authenticate_request(ctx, req, err);
+    if (!auth) {
+        callback(err);
+        return;
+    }
+
+    GroupRow group;
+    if (!load_group(ctx, id, group)) {
+        callback(error_response(drogon::k404NotFound, "not_found",
+                                "group not found"));
+        return;
+    }
+    if (group.owner_id != auth->user_id) {
+        callback(forbidden());
+        return;
+    }
+    const std::string target_falcon_id = normalize_falcon_id(falcon_id);
+    if (target_falcon_id == normalize_falcon_id(auth->falcon_id)) {
+        // owner 不可移除自己（§3.6）
+        callback(forbidden());
+        return;
+    }
+    std::int64_t target_id = 0;
+    if (!lookup_user(ctx, target_falcon_id, target_id)) {
+        callback(error_response(drogon::k404NotFound, "not_found",
+                                "falcon_id not found"));
+        return;
+    }
+    MemberRow member;
+    if (!load_member(ctx, id, target_id, member)) {
+        callback(error_response(drogon::k404NotFound, "not_found",
+                                "not a member"));
+        return;
+    }
+    if (member.state == "revoked") {
+        // 幂等重复撤销：不改版本
+        callback(no_content_response());
+        return;
+    }
+
+    ctx.db->execSqlSync(
+        "UPDATE group_members SET state = 'revoked', updated_at = $1"
+        " WHERE group_id = $2 AND user_id = $3",
+        now, id, target_id);
+    ctx.db->execSqlSync(
+        "UPDATE share_groups SET permission_version ="
+        " permission_version + 1 WHERE id = $1",
+        id);
+    callback(no_content_response());
+}
+
+void ShareGroupController::put_permissions(
+    const drogon::HttpRequestPtr& req,
+    std::function<void(const drogon::HttpResponsePtr&)>&& callback,
+    std::int64_t id)
+{
+    ServiceContext& ctx = service_context();
+    drogon::HttpResponsePtr err;
+    const auto auth = authenticate_request(ctx, req, err);
+    if (!auth) {
+        callback(err);
+        return;
+    }
+
+    GroupRow group;
+    if (!load_group(ctx, id, group)) {
+        callback(error_response(drogon::k404NotFound, "not_found",
+                                "group not found"));
+        return;
+    }
+    if (group.owner_id != auth->user_id) {
+        callback(forbidden());
+        return;
+    }
+
+    const auto body = parse_json_body(req);
+    if (!body.has_value() || !body->is_object()) {
+        callback(error_response(drogon::k400BadRequest, "invalid_request",
+                                "permissions object required"));
+        return;
+    }
+    static const char* const kinds[] = {"files", "downloads", "dictionary"};
+    int provided = 0;
+    for (const char* kind : kinds) {
+        if (!body->contains(kind)) {
+            continue;
+        }
+        if (!(*body)[kind].is_boolean()) {
+            callback(error_response(drogon::k400BadRequest, "invalid_request",
+                                    std::string(kind) + " must be boolean"));
+            return;
+        }
+        ++provided;
+        ctx.db->execSqlSync(
+            "INSERT INTO group_permissions (group_id, kind, allowed)"
+            " VALUES ($1, $2, $3) ON CONFLICT (group_id, kind)"
+            " DO UPDATE SET allowed = EXCLUDED.allowed",
+            id, std::string(kind),
+            (*body)[kind].get<bool>() ? 1 : 0);
+    }
+    if (provided == 0) {
+        callback(error_response(drogon::k400BadRequest, "invalid_request",
+                                "no known permission kind provided"));
+        return;
+    }
+
+    ctx.db->execSqlSync(
+        "UPDATE share_groups SET permission_version ="
+        " permission_version + 1 WHERE id = $1",
+        id);
+    const auto rows = ctx.db->execSqlSync(
+        "SELECT permission_version FROM share_groups WHERE id = $1 LIMIT 1",
+        id);
+    callback(json_response(
+        drogon::k200OK,
+        json{{"permission_version",
+              rows[0]["permission_version"].as<std::int64_t>()}}));
+}
+
+void ShareGroupController::create_key_version(
+    const drogon::HttpRequestPtr& req,
+    std::function<void(const drogon::HttpResponsePtr&)>&& callback,
+    std::int64_t id)
+{
+    ServiceContext& ctx = service_context();
+    const std::int64_t now = ctx.clock->now_s();
+    drogon::HttpResponsePtr err;
+    const auto auth = authenticate_request(ctx, req, err);
+    if (!auth) {
+        callback(err);
+        return;
+    }
+
+    GroupRow group;
+    if (!load_group(ctx, id, group)) {
+        callback(error_response(drogon::k404NotFound, "not_found",
+                                "group not found"));
+        return;
+    }
+    if (group.owner_id != auth->user_id) {
+        callback(forbidden());
+        return;
+    }
+
+    // 已有未完成的新版本 → 冲突（owner 应先补完 wraps 或等其生效）
+    const auto pending = ctx.db->execSqlSync(
+        "SELECT key_version FROM group_keys"
+        " WHERE group_id = $1 AND key_version > $2 LIMIT 1",
+        id, group.key_version);
+    if (!pending.empty()) {
+        callback(error_response(drogon::k409Conflict, "key_version_conflict",
+                                "a key rotation is already in progress"));
+        return;
+    }
+
+    const std::int64_t new_version = group.key_version + 1;
+    ctx.db->execSqlSync(
+        "INSERT INTO group_keys (group_id, key_version, created_by,"
+        " created_at) VALUES ($1, $2, $3, $4)",
+        id, new_version, auth->user_id, now);
+
+    const auto recipients = recipients_of(ctx, id);
+    json list = json::array();
+    for (const auto& r : recipients) {
+        list.push_back(json{{"device_id", r.device_id},
+                            {"x25519_pub", x25519_wire(r.x25519_hex)}});
+    }
+    callback(json_response(drogon::k201Created,
+                           json{{"key_version", new_version},
+                                {"recipients", list}}));
+}
+
+void ShareGroupController::distribute_wraps(
+    const drogon::HttpRequestPtr& req,
+    std::function<void(const drogon::HttpResponsePtr&)>&& callback,
+    std::int64_t id, std::int64_t version)
+{
+    ServiceContext& ctx = service_context();
+    drogon::HttpResponsePtr err;
+    const auto auth = authenticate_request(ctx, req, err);
+    if (!auth) {
+        callback(err);
+        return;
+    }
+
+    GroupRow group;
+    if (!load_group(ctx, id, group)) {
+        callback(error_response(drogon::k404NotFound, "not_found",
+                                "group not found"));
+        return;
+    }
+    if (group.owner_id != auth->user_id) {
+        callback(forbidden());
+        return;
+    }
+    const auto key_rows = ctx.db->execSqlSync(
+        "SELECT key_version FROM group_keys"
+        " WHERE group_id = $1 AND key_version = $2 LIMIT 1",
+        id, version);
+    if (key_rows.empty()) {
+        callback(error_response(drogon::k400BadRequest, "invalid_request",
+                                "unknown key version"));
+        return;
+    }
+
+    const auto body = parse_json_body(req);
+    if (!body.has_value() || !body->contains("wraps") ||
+        !(*body)["wraps"].is_array()) {
+        callback(error_response(drogon::k400BadRequest, "invalid_request",
+                                "wraps array required"));
+        return;
+    }
+
+    const auto recipients = recipients_of(ctx, id);
+    int distributed = 0;
+    for (const auto& item : (*body)["wraps"]) {
+        if (!item.is_object() || !item.contains("device_id") ||
+            !item["device_id"].is_number_integer() ||
+            !item.contains("wrapped_key") ||
+            !item["wrapped_key"].is_string() ||
+            item["wrapped_key"].get<std::string>().empty()) {
+            callback(error_response(drogon::k400BadRequest, "invalid_request",
+                                    "each wrap needs device_id and"
+                                    " non-empty wrapped_key"));
+            return;
+        }
+        const std::int64_t device_id =
+            item["device_id"].get<std::int64_t>();
+        const bool is_recipient = std::any_of(
+            recipients.begin(), recipients.end(),
+            [&](const Recipient& r) { return r.device_id == device_id; });
+        if (!is_recipient) {
+            callback(error_response(drogon::k400BadRequest, "invalid_request",
+                                    "device is not a current recipient"));
+            return;
+        }
+        ctx.db->execSqlSync(
+            "INSERT INTO group_key_wraps (group_id, key_version, device_id,"
+            " wrapped_key) VALUES ($1, $2, $3, $4)"
+            " ON CONFLICT (group_id, key_version, device_id)"
+            " DO UPDATE SET wrapped_key = EXCLUDED.wrapped_key",
+            id, version, device_id, item["wrapped_key"].get<std::string>());
+        ++distributed;
+    }
+
+    // 全 recipient 覆盖 → 该版本生效（groups.key_version 前移）
+    if (!recipients.empty()) {
+        const auto covered = ctx.db->execSqlSync(
+            "SELECT COUNT(DISTINCT w.device_id) AS n FROM group_key_wraps w"
+            " JOIN devices d ON d.id = w.device_id"
+            " WHERE w.group_id = $1 AND w.key_version = $2"
+            "   AND d.state = 'bound'",
+            id, version);
+        if (covered[0]["n"].as<std::int64_t>() >=
+            static_cast<std::int64_t>(recipients.size())) {
+            ctx.db->execSqlSync(
+                "UPDATE share_groups SET key_version = $1"
+                " WHERE id = $2 AND key_version < $1",
+                version, id);
+        }
+    }
+    callback(json_response(drogon::k200OK,
+                           json{{"distributed", distributed}}));
+}
+
+void ShareGroupController::get_current_key(
+    const drogon::HttpRequestPtr& req,
+    std::function<void(const drogon::HttpResponsePtr&)>&& callback,
+    std::int64_t id)
+{
+    ServiceContext& ctx = service_context();
+    drogon::HttpResponsePtr err;
+    const auto auth = authenticate_request(ctx, req, err);
+    if (!auth) {
+        callback(err);
+        return;
+    }
+
+    GroupRow group;
+    if (!load_group(ctx, id, group)) {
+        callback(error_response(drogon::k404NotFound, "not_found",
+                                "group not found"));
+        return;
+    }
+    MemberRow member;
+    if (!load_member(ctx, id, auth->user_id, member) ||
+        member.state != "active") {
+        // 非成员 / revoked / invited 一律 403（泛化，不泄露成员关系）
+        callback(forbidden());
+        return;
+    }
+    if (group.key_version <= 0) {
+        callback(forbidden()); // 尚无已生效组密钥
+        return;
+    }
+
+    // 只回本用户 bound 设备上的副本；revoked 设备查不到 → 403（F18 验收）
+    const auto rows = ctx.db->execSqlSync(
+        "SELECT w.key_version, w.wrapped_key FROM group_key_wraps w"
+        " JOIN devices d ON d.id = w.device_id"
+        " WHERE w.group_id = $1 AND w.key_version = $2"
+        "   AND d.user_id = $3 AND d.state = 'bound'"
+        " ORDER BY d.id LIMIT 1",
+        id, group.key_version, auth->user_id);
+    if (rows.empty()) {
+        callback(forbidden());
+        return;
+    }
+    callback(json_response(
+        drogon::k200OK,
+        json{{"key_version", rows[0]["key_version"].as<std::int64_t>()},
+             {"wrapped_key", rows[0]["wrapped_key"].as<std::string>()}}));
+}
+
+void ShareGroupController::delete_group(
+    const drogon::HttpRequestPtr& req,
+    std::function<void(const drogon::HttpResponsePtr&)>&& callback,
+    std::int64_t id)
+{
+    ServiceContext& ctx = service_context();
+    drogon::HttpResponsePtr err;
+    const auto auth = authenticate_request(ctx, req, err);
+    if (!auth) {
+        callback(err);
+        return;
+    }
+
+    GroupRow group;
+    if (!load_group(ctx, id, group)) {
+        callback(error_response(drogon::k404NotFound, "not_found",
+                                "group not found"));
+        return;
+    }
+    if (group.owner_id != auth->user_id) {
+        callback(forbidden());
+        return;
+    }
+
+    ctx.db->execSqlSync("DELETE FROM group_key_wraps WHERE group_id = $1", id);
+    ctx.db->execSqlSync("DELETE FROM group_keys WHERE group_id = $1", id);
+    ctx.db->execSqlSync("DELETE FROM group_permissions WHERE group_id = $1",
+                        id);
+    ctx.db->execSqlSync("DELETE FROM group_members WHERE group_id = $1", id);
+    ctx.db->execSqlSync("DELETE FROM share_groups WHERE id = $1", id);
+    callback(no_content_response());
+}
+
+} // namespace falcon::accountd

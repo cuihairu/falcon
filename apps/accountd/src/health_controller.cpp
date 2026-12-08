@@ -14,6 +14,7 @@
 #include "device_controller.hpp"
 #include "friend_controller.hpp"
 #include "profile_controller.hpp"
+#include "share_group_controller.hpp"
 #include "session_controller.hpp"
 
 #include <nlohmann/json.hpp>
@@ -64,6 +65,16 @@ void force_link_controllers()
     (void)&FriendController::withdraw_request;
     (void)&FriendController::list_friends;
     (void)&FriendController::remove_friend;
+    (void)&ShareGroupController::create_group;
+    (void)&ShareGroupController::list_groups;
+    (void)&ShareGroupController::add_member;
+    (void)&ShareGroupController::accept_invitation;
+    (void)&ShareGroupController::remove_member;
+    (void)&ShareGroupController::put_permissions;
+    (void)&ShareGroupController::create_key_version;
+    (void)&ShareGroupController::distribute_wraps;
+    (void)&ShareGroupController::get_current_key;
+    (void)&ShareGroupController::delete_group;
 }
 
 } // namespace falcon::accountd

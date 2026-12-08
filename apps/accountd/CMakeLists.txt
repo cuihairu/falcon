@@ -66,6 +66,7 @@ add_library(falcon_account_core STATIC
     src/device_controller.cpp
     src/email_change_controller.cpp
     src/friend_controller.cpp
+    src/share_group_controller.cpp
 )
 target_compile_features(falcon_account_core PUBLIC cxx_std_17)
 target_include_directories(falcon_account_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)

@@ -13,7 +13,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <string>
+#include <vector>
 
 namespace falcon::accountd::test {
 
@@ -224,8 +226,8 @@ TEST_F(AuthFixture, FriendWithdrawAndAcceptAuthority)
     EXPECT_EQ(list_friends(port, a_token)["version"], 1);
 }
 
-// 多端同步语义：双向请求都接受后，任一端 GET /friends 看到全量（按
-// falcon_id 有序），解除时发起端 version 也递增
+// 多端同步语义：双向请求都接受后，任一端 GET /friends 看到全量，
+// 解除时发起端 version 也递增（falcon_id 随机，顺序按集合断言）
 TEST_F(AuthFixture, FriendListAggregatesBothDirections)
 {
     const uint16_t port = accountd_port();
@@ -257,12 +259,18 @@ TEST_F(AuthFixture, FriendListAggregatesBothDirections)
                   .status,
               200);
 
-    // b 的列表：a、c 两条，按 falcon_id 有序，version 2
+    // b 的列表：a、c 两条，version 2（falcon_id 随机，按集合断言不赌顺序）
     const json b_friends = list_friends(port, b_token);
     EXPECT_EQ(b_friends["version"], 2);
     ASSERT_EQ(b_friends["friends"].size(), 2U);
-    EXPECT_EQ(b_friends["friends"][0]["falcon_id"], a_id);
-    EXPECT_EQ(b_friends["friends"][1]["falcon_id"], c_id);
+    std::vector<std::string> got;
+    for (const auto& f : b_friends["friends"]) {
+        got.push_back(f["falcon_id"].get<std::string>());
+    }
+    std::vector<std::string> want = {a_id, c_id};
+    std::sort(got.begin(), got.end());
+    std::sort(want.begin(), want.end());
+    EXPECT_EQ(got, want);
     // 对端各自 version 1
     EXPECT_EQ(list_friends(port, a_token)["version"], 1);
     EXPECT_EQ(list_friends(port, c_token)["version"], 1);

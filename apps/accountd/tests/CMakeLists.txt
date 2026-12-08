@@ -23,6 +23,7 @@ add_executable(falcon_accountd_tests
     account_auth_test.cpp
     account_device_profile_test.cpp
     account_friend_test.cpp
+    account_group_test.cpp
 )
 target_compile_features(falcon_accountd_tests PRIVATE cxx_std_17)
 target_link_libraries(falcon_accountd_tests
