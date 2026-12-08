@@ -337,6 +337,39 @@ int main(int argc, char* argv[]) {
                 engine.set_next_task_id(*max_id);
             }
 
+            // P2SP-S3-2 分片位图接缝（p2sp-segmented-pull.md §4）：protocols 层
+            // 不链 daemon 存储（依赖方向单向），位图落库经此接缝反注册到
+            // TaskStorage。任务键 = 数值 TaskId 的字符串形态（恢复的任务保留
+            // 原 id，跨重启仍是同一位图）。停机回调先清空接缝再排水
+            // （在途拉取持 shared_ptr 式的接缝快照，排空后不再有回调）。
+            falcon::protocols::PullSegmentStore segment_store;
+            segment_store.load_completed =
+                [storage = task_storage.get()](const std::string& task_key) {
+                    const auto rows = storage->load_pull_segments(task_key);
+                    std::vector<falcon::protocols::PullSegmentRecord> out;
+                    out.reserve(rows.size());
+                    for (const auto& row : rows) {
+                        falcon::protocols::PullSegmentRecord rec;
+                        rec.offset = row.offset;
+                        rec.length = row.length;
+                        rec.source = row.source;
+                        out.push_back(rec);
+                    }
+                    return out;
+                };
+            segment_store.upsert_completed =
+                [storage = task_storage.get()](
+                    const std::string& task_key,
+                    const falcon::protocols::PullSegmentRecord& rec) {
+                    return storage->upsert_pull_segment(task_key, rec.offset,
+                                                        rec.length, rec.source);
+                };
+            segment_store.clear =
+                [storage = task_storage.get()](const std::string& task_key) {
+                    return storage->clear_pull_segments(task_key);
+                };
+            falcon::protocols::set_pull_segment_store(std::move(segment_store));
+
             // Load saved tasks：取全部记录，循环内跳过终态；
             // Paused 任务恢复但不自动启动
             auto saved_tasks = task_storage->list_tasks();
@@ -796,6 +829,9 @@ int main(int argc, char* argv[]) {
                 // queries (in-flight queries hold a shared_ptr copy of the
                 // provider, which keeps it alive -- no dangling reference)
                 falcon::protocols::set_pull_source_provider(nullptr);
+                // 分片位图接缝同样先清：在途拉取持接缝快照，排空完成后
+                // 不会再有 upsert/clear 回调（storage 先于引擎销毁）
+                falcon::protocols::set_pull_segment_store({});
                 if (rpc_server) {
                     rpc_server->stop();
                 }

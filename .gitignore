@@ -71,3 +71,6 @@ ui_redesign/
 
 # 内联构建 TMPDIR（会话构建约定 TMPDIR=$PWD/.tmp-build）
 .tmp-build/
+
+# 分段拉取器 loopback 测试的临时工作目录（tests 自管清理；测试异常中断时残留）
+test_data_pull_shard_*/

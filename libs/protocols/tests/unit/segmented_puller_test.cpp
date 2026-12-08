@@ -35,6 +35,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <string>
 #include <thread>
 #include <vector>
@@ -615,5 +616,466 @@ TEST(SegmentedPullerGateTest, FlagOnDualSourceEngagesMultiSourcePuller) {
     ASSERT_TRUE(verification.has_value())
         << "verification snapshot = multi-source path was taken";
     EXPECT_TRUE(verification->passed);
+    fs::remove_all(dir);
+}
+
+// ---------------------------------------------------------------------------
+// P2SP-S3-2: sharded concurrent pull (design p2sp-segmented-pull.md §1.3/§2/
+// §4; todo acceptance: 3-source loopback >= 64MB, killed source, speed not
+// below the single-source fastest, bitmap resume round-trip)
+// ---------------------------------------------------------------------------
+
+/// 64 MiB deterministic body: exactly 8 x 8 MiB shards (tail-free on
+/// purpose so the plan is eight equal cells).
+const std::string& big_body() {
+    static const std::string body = [] {
+        constexpr std::size_t kTotal = 64ULL * 1024 * 1024;
+        std::string b;
+        b.reserve(kTotal);
+        char pattern[4096];
+        for (std::size_t i = 0; i < sizeof(pattern); ++i) {
+            pattern[i] = static_cast<char>((i * 31 + 7) & 0xFF);
+        }
+        while (b.size() < kTotal) {
+            b.append(pattern, sizeof(pattern));
+        }
+        b.resize(kTotal);
+        return b;
+    }();
+    return body;
+}
+
+/// Design §0 pinned shard size (8 MiB fixed; configurability arrives with
+/// S3-3).
+constexpr Bytes kShard = 8 * 1024 * 1024;
+
+/// N loopback servers serving the same body at /src with Range support.
+/// ScriptedHttpServer is non-copyable and non-movable, so the servers live
+/// behind unique_ptrs (stable addresses, no vector-relocation hazard).
+class MultiSourceFixture {
+public:
+    MultiSourceFixture(const std::string& body, std::size_t server_count)
+        : body_(body), sha_(sha256_hex_of(body)) {
+        servers_.reserve(server_count);
+        for (std::size_t i = 0; i < server_count; ++i) {
+            servers_.push_back(std::make_unique<ScriptedHttpServer>());
+            FakeResponse resp;
+            resp.status = 200;
+            resp.body = body;
+            resp.support_range = true;
+            servers_.back()->set_response("/src", resp);
+        }
+        for (auto& s : servers_) s->start();
+    }
+
+    ScriptedHttpServer& server(std::size_t i) { return *servers_[i]; }
+    std::string url(std::size_t i) const { return servers_[i]->url("/src"); }
+    const std::string& body() const { return body_; }
+    const std::string& sha() const { return sha_; }
+
+private:
+    std::vector<std::unique_ptr<ScriptedHttpServer>> servers_;
+    std::string body_;
+    std::string sha_;
+};
+
+/// In-memory PullSegmentStore fake (mutex-guarded: upserts arrive on puller
+/// worker threads).
+class MemorySegmentStore {
+public:
+    PullSegmentStore seam() {
+        PullSegmentStore s;
+        s.load_completed = [this](const std::string& key) {
+            std::lock_guard<std::mutex> lk(m_);
+            auto it = rows_.find(key);
+            return it == rows_.end() ? std::vector<PullSegmentRecord>{}
+                                     : it->second;
+        };
+        s.upsert_completed =
+            [this](const std::string& key, const PullSegmentRecord& rec) {
+                std::lock_guard<std::mutex> lk(m_);
+                auto& v = rows_[key];
+                for (auto& e : v) {
+                    if (e.offset == rec.offset) {
+                        e = rec;
+                        return true;
+                    }
+                }
+                v.push_back(rec);
+                return true;
+            };
+        s.clear = [this](const std::string& key) {
+            std::lock_guard<std::mutex> lk(m_);
+            rows_.erase(key);
+            ++clears_;
+            return true;
+        };
+        return s;
+    }
+
+    void seed(const std::string& key, std::vector<PullSegmentRecord> rows) {
+        std::lock_guard<std::mutex> lk(m_);
+        rows_[key] = std::move(rows);
+    }
+
+    std::vector<PullSegmentRecord> rows(const std::string& key) {
+        std::lock_guard<std::mutex> lk(m_);
+        auto it = rows_.find(key);
+        return it == rows_.end() ? std::vector<PullSegmentRecord>{}
+                                 : it->second;
+    }
+
+    int clears() {
+        std::lock_guard<std::mutex> lk(m_);
+        return clears_;
+    }
+
+private:
+    std::mutex m_;
+    std::map<std::string, std::vector<PullSegmentRecord>> rows_;
+    int clears_ = 0;
+};
+
+// ---- pure helpers ----
+
+TEST(SegmentedPullerShardTest, SplitShardsBoundariesAndTail) {
+    // Exactly one shard: no phantom second cell.
+    auto one = SegmentedPuller::split_shards(kShard, kShard);
+    ASSERT_EQ(one.size(), 1u);
+    EXPECT_EQ(one[0].offset, 0u);
+    EXPECT_EQ(one[0].length, kShard);
+
+    // Tail = remainder.
+    auto two = SegmentedPuller::split_shards(kShard + 1, kShard);
+    ASSERT_EQ(two.size(), 2u);
+    EXPECT_EQ(two[1].offset, kShard);
+    EXPECT_EQ(two[1].length, 1u);
+
+    auto eight = SegmentedPuller::split_shards(64 * 1024 * 1024, kShard);
+    ASSERT_EQ(eight.size(), 8u);
+    for (std::size_t i = 0; i < 8; ++i) {
+        EXPECT_EQ(eight[i].offset, i * kShard);
+        EXPECT_EQ(eight[i].length, kShard);
+    }
+
+    // A small file yields a single covering shard (S3-1 gate keeps it off
+    // the sharded path).
+    auto tiny = SegmentedPuller::split_shards(1024, kShard);
+    ASSERT_EQ(tiny.size(), 1u);
+    EXPECT_EQ(tiny[0].length, 1024u);
+
+    EXPECT_TRUE(SegmentedPuller::split_shards(0, kShard).empty());
+}
+
+TEST(SegmentedPullerShardTest, BitmapMatchesPlanValidation) {
+    const Bytes total = 8 * kShard;
+    // Valid sparse completion (shards 0 and 3 done, gaps pending) —
+    // unsorted input is fine, rows are order-normalized.
+    EXPECT_TRUE(SegmentedPuller::bitmap_matches_plan(
+        {{3 * kShard, kShard, "b"}, {0, kShard, "a"}}, total, kShard));
+    // Zero length.
+    EXPECT_FALSE(
+        SegmentedPuller::bitmap_matches_plan({{0, 0, "a"}}, total, kShard));
+    // Not a shard boundary.
+    EXPECT_FALSE(SegmentedPuller::bitmap_matches_plan({{100, kShard, "a"}},
+                                                      total, kShard));
+    // Length is not this cell's length.
+    EXPECT_FALSE(SegmentedPuller::bitmap_matches_plan(
+        {{0, kShard - 1, "a"}}, total, kShard));
+    // Overlap (duplicate row).
+    EXPECT_FALSE(SegmentedPuller::bitmap_matches_plan(
+        {{0, kShard, "a"}, {0, kShard, "b"}}, total, kShard));
+    // Starts at/after total.
+    EXPECT_FALSE(SegmentedPuller::bitmap_matches_plan(
+        {{8 * kShard, kShard, "a"}}, total, kShard));
+    // Tail cell: its length is the remainder, not the full shard.
+    const Bytes tail_total = 7 * kShard + 100;
+    EXPECT_TRUE(SegmentedPuller::bitmap_matches_plan(
+        {{7 * kShard, 100, "t"}}, tail_total, kShard));
+    EXPECT_FALSE(SegmentedPuller::bitmap_matches_plan(
+        {{7 * kShard, kShard, "t"}}, tail_total, kShard));
+    // Empty rows = no resume data.
+    EXPECT_FALSE(SegmentedPuller::bitmap_matches_plan({}, total, kShard));
+}
+
+// ---- loopback: 3-source sharded concurrency ----
+
+TEST(SegmentedPullerShardLoopbackTest, ThreeSourceConcurrentBeatsSingleSource) {
+    MultiSourceFixture fx(big_body(), 3);
+    // 32KB per ms ≈ 32MB/s per connection; the chunk delay dominates, so
+    // the multi-vs-single ratio holds across machines.
+    for (std::size_t i = 0; i < 3; ++i) {
+        fx.server(i).set_slow_body("/src", 1000, 32 * 1024);
+    }
+    MemorySegmentStore store;
+    set_pull_segment_store(store.seam());
+    const std::string dir = "test_data_pull_shard_speed";
+    fs::create_directories(dir);
+
+    // Baseline: the same 64MB file through the S3-1 pick-one path (pool of
+    // one -> single connection from the only source).
+    SegmentedPuller puller;
+    auto base_pool = SegmentedPuller::aggregate_sources(fx.url(0), {});
+    ASSERT_EQ(base_pool.size(), 1u);
+    auto base_task =
+        make_task(30, fx.url(0), dir, fx.sha(), fx.body().size(), true);
+    const auto base_start = std::chrono::steady_clock::now();
+    puller.download(base_task, nullptr, std::move(base_pool));
+    const auto base_ms = static_cast<long long>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - base_start)
+            .count());
+    ASSERT_EQ(base_task->status(), TaskStatus::Completed);
+
+    // Sharded: 3 sources -> 8 MiB shards dispatched across up to 4
+    // connections (max_connections gate).
+    auto multi_pool = SegmentedPuller::aggregate_sources(
+        fx.url(0), {fx.url(1), fx.url(2)});
+    ASSERT_EQ(multi_pool.size(), 3u);
+    auto multi_task =
+        make_task(31, fx.url(0), dir, fx.sha(), fx.body().size(), true);
+    const auto multi_start = std::chrono::steady_clock::now();
+    puller.download(multi_task, nullptr, std::move(multi_pool));
+    const auto multi_ms = static_cast<long long>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - multi_start)
+            .count());
+    ASSERT_EQ(multi_task->status(), TaskStatus::Completed);
+    EXPECT_EQ(read_file_or_empty((fs::path(dir) / "out.bin").string()),
+              fx.body());
+    // Acceptance: 3-source sharded pull not slower than the single-source
+    // baseline (15% tolerance for probe/scheduling overhead).
+    EXPECT_LT(multi_ms, base_ms * 115 / 100)
+        << "multi=" << multi_ms << "ms base=" << base_ms << "ms";
+    set_pull_segment_store({});
+    fs::remove_all(dir);
+}
+
+TEST(SegmentedPullerShardLoopbackTest, DeadSourceDoesNotFailTheTask) {
+    MultiSourceFixture fx(big_body(), 3);
+    // Source 0 is dead for the whole task: every request (probe included)
+    // dies before a response. Shards flow to the healthy pair and the dead
+    // source is ejected — the task must still complete byte-correct.
+    fx.server(0).set_fail_immediate("/src");
+    MemorySegmentStore store;
+    set_pull_segment_store(store.seam());
+    const std::string dir = "test_data_pull_shard_dead";
+    fs::create_directories(dir);
+    auto task = make_task(32, fx.url(0), dir, fx.sha(), fx.body().size(), true);
+    auto pool = SegmentedPuller::aggregate_sources(
+        fx.url(0), {fx.url(1), fx.url(2)});
+    ASSERT_EQ(pool.size(), 3u);
+    SegmentedPuller puller;
+    puller.download(task, nullptr, std::move(pool));
+    ASSERT_EQ(task->status(), TaskStatus::Completed);
+    EXPECT_EQ(read_file_or_empty((fs::path(dir) / "out.bin").string()),
+              fx.body());
+    set_pull_segment_store({});
+    fs::remove_all(dir);
+}
+
+TEST(SegmentedPullerShardLoopbackTest, RangeDegradedSourceRetiredNotFatal) {
+    MultiSourceFixture fx(big_body(), 3);
+    // Source 2 answers 200 (full body) to every Range: degraded, not dead
+    // (§2). Its shard sessions abort instantly, its attempt budget is not
+    // consumed, and it retires after repeated degraded hits — the task must
+    // still complete byte-correct.
+    FakeResponse flat;
+    flat.status = 200;
+    flat.body = fx.body();
+    flat.support_range = false;
+    fx.server(2).set_response("/src", flat);
+    MemorySegmentStore store;
+    set_pull_segment_store(store.seam());
+    const std::string dir = "test_data_pull_shard_degraded";
+    fs::create_directories(dir);
+    auto task = make_task(37, fx.url(0), dir, fx.sha(), fx.body().size(), true);
+    auto pool = SegmentedPuller::aggregate_sources(
+        fx.url(0), {fx.url(1), fx.url(2)});
+    ASSERT_EQ(pool.size(), 3u);
+    SegmentedPuller puller;
+    puller.download(task, nullptr, std::move(pool));
+    ASSERT_EQ(task->status(), TaskStatus::Completed);
+    EXPECT_EQ(read_file_or_empty((fs::path(dir) / "out.bin").string()),
+              fx.body());
+    set_pull_segment_store({});
+    fs::remove_all(dir);
+}
+
+// ---- loopback: bitmap persistence (§4) ----
+
+TEST(SegmentedPullerShardLoopbackTest, BitmapResumeSkipsCompletedShards) {
+    MultiSourceFixture fx(big_body(), 3);
+    MemorySegmentStore store;
+    set_pull_segment_store(store.seam());
+    const std::string dir = "test_data_pull_shard_resume";
+    fs::create_directories(dir);
+    auto task = make_task(33, fx.url(0), dir, fx.sha(), fx.body().size(), true);
+    const std::string temp = task->output_path() + ".falcon.tmp";
+    // Pre-state: shards 0-3 completed (a sparse prefix — concurrent dispatch
+    // leaves gaps), temp carries their bytes at the right offsets, bitmap
+    // rows match the plan. This is the post-restart shape.
+    const std::string& body = fx.body();
+    {
+        std::ofstream f(temp, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(f.is_open());
+        for (std::size_t i = 0; i < 4; ++i) {
+            f.seekp(static_cast<std::streamoff>(i * kShard));
+            f.write(body.data() + i * kShard, kShard);
+        }
+        ASSERT_TRUE(f.good());
+    }
+    const std::string key = std::to_string(task->id());
+    std::vector<PullSegmentRecord> seed;
+    for (std::size_t i = 0; i < 4; ++i) {
+        seed.push_back(PullSegmentRecord{i * kShard, kShard, "before-restart"});
+    }
+    store.seed(key, std::move(seed));
+
+    auto pool = SegmentedPuller::aggregate_sources(
+        fx.url(0), {fx.url(1), fx.url(2)});
+    SegmentedPuller puller;
+    puller.download(task, nullptr, std::move(pool));
+    ASSERT_EQ(task->status(), TaskStatus::Completed);
+    EXPECT_EQ(read_file_or_empty((fs::path(dir) / "out.bin").string()), body);
+
+    // No recorded request pulled a resumed shard: the resumed regions'
+    // exact Range strings never appear (the probe's bytes=0-262143 does not
+    // collide with any 8 MiB shard range).
+    std::vector<std::string> resumed;
+    for (std::size_t i = 0; i < 4; ++i) {
+        resumed.push_back("bytes=" + std::to_string(i * kShard) + "-" +
+                          std::to_string((i + 1) * kShard - 1));
+    }
+    for (std::size_t i = 0; i < 3; ++i) {
+        for (const auto& req : fx.server(i).requests()) {
+            EXPECT_EQ(std::find(resumed.begin(), resumed.end(), req.range),
+                      resumed.end())
+                << "resumed shard was re-pulled: " << req.range;
+        }
+    }
+    // Completion retires the bitmap.
+    EXPECT_TRUE(store.rows(key).empty());
+    set_pull_segment_store({});
+    fs::remove_all(dir);
+}
+
+TEST(SegmentedPullerShardLoopbackTest, BitmapRoundTripAcrossPauseResume) {
+    MultiSourceFixture fx(big_body(), 3);
+    // 4KB per ms = 4MB/s per connection: the whole pull takes ~4s with 4
+    // connections, leaving a wide window to pause inside after the first
+    // shards land.
+    for (std::size_t i = 0; i < 3; ++i) {
+        fx.server(i).set_slow_body("/src", 1000, 4 * 1024);
+    }
+    MemorySegmentStore store;
+    set_pull_segment_store(store.seam());
+    const std::string dir = "test_data_pull_shard_pause";
+    fs::create_directories(dir);
+    auto task = make_task(34, fx.url(0), dir, fx.sha(), fx.body().size(), true);
+    const std::string temp = task->output_path() + ".falcon.tmp";
+    const std::string key = std::to_string(task->id());
+
+    auto pool = SegmentedPuller::aggregate_sources(
+        fx.url(0), {fx.url(1), fx.url(2)});
+    SegmentedPuller puller;
+    std::thread pull_thread(
+        [&] { puller.download(task, nullptr, std::move(pool)); });
+    // Wait for the first completed shards to reach the bitmap (§4: upsert
+    // per completed shard), then pause mid-flight.
+    for (int i = 0; i < 4000 && store.rows(key).size() < 2; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    task->set_status(TaskStatus::Paused);
+    pull_thread.join();
+    // §6 pause semantics: silent return, bitmap kept, temp kept.
+    ASSERT_GE(store.rows(key).size(), 2u);
+    EXPECT_EQ(task->status(), TaskStatus::Paused);
+    EXPECT_TRUE(fs::exists(temp));
+
+    // Resume: same task — the bitmap skips the completed shards.
+    task->set_status(TaskStatus::Downloading);
+    auto pool2 = SegmentedPuller::aggregate_sources(
+        fx.url(0), {fx.url(1), fx.url(2)});
+    puller.download(task, nullptr, std::move(pool2));
+    ASSERT_EQ(task->status(), TaskStatus::Completed);
+    EXPECT_EQ(read_file_or_empty((fs::path(dir) / "out.bin").string()),
+              fx.body());
+    EXPECT_TRUE(store.rows(key).empty());  // completion retires the bitmap
+    set_pull_segment_store({});
+    fs::remove_all(dir);
+}
+
+TEST(SegmentedPullerShardLoopbackTest, InvalidBitmapIsDiscardedAndRepulled) {
+    MultiSourceFixture fx(big_body(), 3);
+    MemorySegmentStore store;
+    set_pull_segment_store(store.seam());
+    const std::string dir = "test_data_pull_shard_bogus";
+    fs::create_directories(dir);
+    auto task = make_task(35, fx.url(0), dir, fx.sha(), fx.body().size(), true);
+    const std::string key = std::to_string(task->id());
+    // Rows that do not fit the plan (not a shard boundary): the whole
+    // bitmap is discarded and every shard is pulled from scratch (§4 — a
+    // size change must never resume across old shards).
+    store.seed(key, {{100, 50, "bogus"}});
+    auto pool = SegmentedPuller::aggregate_sources(
+        fx.url(0), {fx.url(1), fx.url(2)});
+    SegmentedPuller puller;
+    puller.download(task, nullptr, std::move(pool));
+    ASSERT_EQ(task->status(), TaskStatus::Completed);
+    EXPECT_EQ(read_file_or_empty((fs::path(dir) / "out.bin").string()),
+              fx.body());
+    EXPECT_GE(store.clears(), 1);  // discarded at resume, retired at completion
+    // Shard 0 was pulled fresh: its exact Range string appears.
+    const std::string shard0_range =
+        "bytes=0-" + std::to_string(kShard - 1);
+    bool saw_shard0 = false;
+    for (std::size_t i = 0; i < 3 && !saw_shard0; ++i) {
+        for (const auto& req : fx.server(i).requests()) {
+            if (req.range == shard0_range) {
+                saw_shard0 = true;
+                break;
+            }
+        }
+    }
+    EXPECT_TRUE(saw_shard0);
+    EXPECT_TRUE(store.rows(key).empty());
+    set_pull_segment_store({});
+    fs::remove_all(dir);
+}
+
+TEST(SegmentedPullerShardLoopbackTest, CorruptShardBytesFailTerminalVerification) {
+    std::string corrupt = big_body();
+    corrupt[5 * kShard + 17] =
+        static_cast<char>(corrupt[5 * kShard + 17] ^ 0xFF);
+    MultiSourceFixture fx(corrupt, 3);
+    MemorySegmentStore store;
+    set_pull_segment_store(store.seam());
+    const std::string dir = "test_data_pull_shard_corrupt";
+    fs::create_directories(dir);
+    // Expected hash is the CORRECT body's: all three sources serve the same
+    // corrupted bytes, so the terminal whole-file sha256 must fail (§6.3
+    // zero-privilege nail) and neither temp nor bitmap may survive.
+    auto task = make_task(36, fx.url(0), dir, sha256_hex_of(big_body()),
+                          fx.body().size(), true);
+    const std::string key = std::to_string(task->id());
+    auto pool = SegmentedPuller::aggregate_sources(
+        fx.url(0), {fx.url(1), fx.url(2)});
+    SegmentedPuller puller;
+    bool thrown = false;
+    try {
+        puller.download(task, nullptr, std::move(pool));
+        FAIL() << "corrupted shard bytes must fail terminal verification";
+    } catch (const DownloadFailedException& e) {
+        thrown = true;
+        EXPECT_NE(std::string(e.what()).find("sha256"), std::string::npos);
+    }
+    ASSERT_TRUE(thrown);
+    EXPECT_FALSE(fs::exists(task->output_path() + ".falcon.tmp"));
+    EXPECT_TRUE(store.rows(key).empty());
+    const auto verification = task->get_verification();
+    ASSERT_TRUE(verification.has_value());
+    EXPECT_FALSE(verification->passed);
+    set_pull_segment_store({});
     fs::remove_all(dir);
 }

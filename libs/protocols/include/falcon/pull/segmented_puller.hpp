@@ -85,6 +85,42 @@ void set_pull_source_provider(PullSourceProviderFn provider);
 /// Snapshot the current provider; an empty function when none registered.
 PullSourceProviderFn pull_source_provider_snapshot();
 
+/// One persisted shard row (P2SP-S3-2 bitmap, design p2sp-segmented-pull.md
+/// §4): a completed [offset, offset+length) region. Only completed shards
+/// are persisted — in-flight work is re-pulled on resume (§4 note).
+struct PullSegmentRecord {
+    std::uint64_t offset = 0;
+    std::uint64_t length = 0;
+    /// Origin of the source that last wrote this shard (diagnostics only,
+    /// never a scheduling input — §1.2).
+    std::string source;
+};
+
+/// Bitmap persistence seam (P2SP-S3-2, design §4). The host registers a
+/// store (daemon: TaskStorage-backed `pull_segments` table; tests: in-memory
+/// fakes). All callbacks run on puller worker threads and must be
+/// thread-safe. With no store registered the pull is fully in-memory (a
+/// pause/resume re-pulls from scratch — the multi-source path only engages
+/// where the provider seam is registered, which in practice is the daemon).
+struct PullSegmentStore {
+    /// Completed rows for a task key (empty = no resume data).
+    std::function<std::vector<PullSegmentRecord>(const std::string& task_key)>
+        load_completed;
+    /// Persist one completed shard row (best-effort: a false return is
+    /// logged and the pull continues — the terminal sha256 stays the
+    /// integrity authority).
+    std::function<bool(const std::string& task_key, const PullSegmentRecord&)>
+        upsert_completed;
+    /// Drop every row for the task key.
+    std::function<bool(const std::string& task_key)> clear;
+};
+
+/// Register (or clear with {}) the pull-segment bitmap store.
+void set_pull_segment_store(PullSegmentStore store);
+
+/// Snapshot the current store; an all-empty struct when none registered.
+PullSegmentStore pull_segment_store_snapshot();
+
 /// One candidate source in a multi-source pull pool (design §1.2).
 struct PullSource {
     enum class Kind { TaskUrl, SwarmNode, MirrorUrl };
@@ -123,6 +159,24 @@ public:
         /// of 5; the S3-1 whole file is the one segment). Exhaustion fails
         /// the task with the existing NetworkException semantics.
         int max_transfer_attempts = 5;
+        // ---- S3-2 sharded form (design §0/§1.3/§2) ----
+        /// Shard size: 8 MiB fixed with tail = remainder; files smaller than
+        /// this stay on the S3-1 pick-one path (§0 boundary — the pinned
+        /// S3-2 value; configurability arrives with S3-3).
+        std::size_t shard_size = 8 * 1024 * 1024;
+        /// Concurrent shard sessions per source (§1.3
+        /// `pull.per_source_concurrency`). Sources that answered 200 to a
+        /// Range (accept_ranges == false) are capped at 1 regardless (§2
+        /// degraded form).
+        int per_source_concurrency = 2;
+        /// Per-shard attempt budget (§2: a shard tried this many times
+        /// fails the task with existing NetworkException semantics; the
+        /// bitmap is kept so the task can resume).
+        int shard_attempt_limit = 5;
+        /// How long an ejected source must rest before one revival retry
+        /// (§1.3 observation period; the serial fallback of §2 polls
+        /// ejected sources on this clock).
+        std::chrono::milliseconds source_revival_period{120000};
     };
 
     SegmentedPuller() : SegmentedPuller(Config{}) {}
@@ -136,6 +190,15 @@ public:
         Bytes start_offset;
         std::chrono::steady_clock::time_point last_update;
         Bytes last_bytes;
+    };
+
+    /// S3-2 live per-session scratch for progress aggregation and abort
+    /// (worker-thread owned; the monitor sums the live counters). Public:
+    /// the anonymous-namespace curl callbacks in the TU reference the type
+    /// (same reason as PullProgress).
+    struct SessionScratch {
+        std::atomic<Bytes> written{0};
+        std::atomic<bool> abort{false};
     };
 
     // ---- pure helpers (unit-testable, zero network) ----
@@ -162,6 +225,27 @@ public:
     /// callers normalize to lowercase before use).
     static bool is_sha256_hex(const std::string& s);
 
+    /// Split [0, total) into fixed-size shards with tail = remainder
+    /// (design §1.3). total == 0 or shard_size == 0 yields a single shard
+    /// covering [0, total) (degenerate plans are never dispatched — the
+    /// caller gates on total >= shard_size and shard_size > 0).
+    static std::vector<PullSegmentRecord> split_shards(Bytes total,
+                                                       Bytes shard_size);
+
+    /// True when rows are plan-conformant completed shards for a resource
+    /// of `total` bytes pulled with `shard_size` shards: every row starts at
+    /// a shard boundary (offset multiple of shard_size), its length equals
+    /// that cell's length (shard_size, tail on the last), no two rows
+    /// overlap, and everything stays inside [0, total). Gaps are pending
+    /// shards — completion is sparse under concurrent dispatch, so this is
+    /// not a full partition check. This is the resume-side bitmap
+    /// validation (§4: a bitmap that does not fit the current plan is
+    /// discarded wholesale — a size change must never resume across old
+    /// shards; wrong bytes that slip through a coincidental shape change
+    /// are caught by the mandatory terminal sha256).
+    static bool bitmap_matches_plan(const std::vector<PullSegmentRecord>& rows,
+                                    Bytes total, Bytes shard_size);
+
     // ---- network stages ----
 
     /// Probe every source with one bounded small Range GET and rank the
@@ -173,16 +257,26 @@ public:
     void probe_and_rank(std::vector<PullSource>& pool,
                         const DownloadOptions& options) const;
 
-    /// Run the pull: probe/rank the pool, then transfer from the best
-    /// source with switch-on-failure and Range resume from the current
-    /// temp-file offset. Terminal whole-file sha256 verification is
-    /// mandatory (the gate guarantees the hash exists). Publishing, final
-    /// progress accounting and Completed transition follow download_single's
-    /// exact shape. Paused/Cancelled tasks return silently at the existing
-    /// checkpoints (worker-thread semantics shared with download_single).
+    /// Run the pull: probe/rank the pool, then transfer. Two forms:
+    ///   - S3-2 sharded (design §1.3): when total size >= shard_size and the
+    ///     pool holds >= 2 sources, the file is split into 8 MiB shards
+    ///     pulled concurrently (per-source cap 2, total capped by
+    ///     options.max_connections), completed shards are seek-written into
+    ///     the temp file and upserted into the bitmap store; on resume the
+    ///     bitmap skips completed shards (rows that do not fit the current
+    ///     shard plan are discarded wholesale). Shard failures reassign to other
+    ///     sources (§2); a shard exhausting its attempt budget fails the
+    ///     task (bitmap kept); a pause returns silently (bitmap kept); a
+    ///     cancel clears the bitmap; completion runs the mandatory
+    ///     whole-file sha256 verification and publishes like download_single.
+    ///   - S3-1 pick-one (unchanged): anything smaller / single-source.
+    ///
+    /// Paused/Cancelled tasks return silently at the existing checkpoints
+    /// (worker-thread semantics shared with download_single).
     ///
     /// Throws (task -> Failed via the worker catch):
-    ///   - NetworkException: transfer budget exhausted with no source left
+    ///   - NetworkException: shard attempt budget exhausted / no source
+    ///     left / transfer budget exhausted (S3-1 form)
     ///   - DownloadFailedException: terminal sha256 mismatch (temp deleted)
     ///   - FileIOException: temp file open/publish failures
     void download(DownloadTask::Ptr task, IEventListener* listener,
@@ -193,6 +287,50 @@ private:
     /// window (0.0 on failure). out_206 reports whether the server honored
     /// the Range (false also for probe-level failures).
     double probe_source(const std::string& url, bool* out_206) const;
+
+    // ---- internals shared with the anonymous-namespace engine code ----
+
+    /// Per-source revival bookkeeping for §1.3/§2. degraded_hits bounds the
+    /// per-task waste on a source that never serves a shard-shaped answer
+    /// (each degraded session is instantly aborted, so the design's
+    /// "degraded, not ejected" rule would otherwise retry it forever).
+    struct SourceRuntime {
+        std::chrono::steady_clock::time_point ejected_at{};
+        bool revived_once = false;
+        int degraded_hits = 0;
+    };
+
+    /// One shard session result. Done = full shard written and verified
+    /// against the requested length; Failed = transfer error / short body
+    /// / HTTP >= 500 / non-range 4xx (source takes a failure, shard is
+    /// reassigned); Degraded = non-206 Range answer (§2: source capped at
+    /// one connection, not ejected, shard attempt budget NOT consumed);
+    /// Aborted = pause/cancel observed (shard back to pending, nothing
+    /// counted).
+    enum class SessionOutcome { Done, Failed, Degraded, Aborted };
+
+    /// Run one shard session on one source. out_fatal marks a local
+    /// filesystem failure (temp file unopenable/unwritable — the caller
+    /// fails the task immediately); out_http_code carries the final
+    /// response status for ejection classification.
+    SessionOutcome run_shard_session(const DownloadTask::Ptr& task,
+                                     const PullSource& source,
+                                     Bytes offset, Bytes length,
+                                     const std::string& temp_path,
+                                     SessionScratch& scratch,
+                                     Bytes speed_limit_per_conn,
+                                     bool* out_fatal,
+                                     long* out_http_code) const;
+
+    /// S3-1 transfer loop (unchanged semantics; extracted so download() can
+    /// branch on the S3-2 sharded form by size/pool).
+    void download_pick_one(DownloadTask::Ptr task, std::vector<PullSource> pool,
+                           const std::string& sha256_hex) const;
+
+    /// S3-2 sharded engine (design §1.3 scheduler + §2 reassignment + §4
+    /// bitmap). total and sha256_hex are gate-guaranteed non-zero/valid.
+    void download_sharded(DownloadTask::Ptr task, std::vector<PullSource> pool,
+                          Bytes total, const std::string& sha256_hex) const;
 
     Config config_;
 };

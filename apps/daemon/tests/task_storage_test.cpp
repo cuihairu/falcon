@@ -790,4 +790,115 @@ TEST(TaskStorageFileTest, AllMethodsFailWhenTableDropped) {
     EXPECT_NE(std::string::npos, storage.get_last_error().find("no such table"));
 }
 
+// ============================================================================
+// P2SP-S3-2 分片位图持久化（docs/design/p2sp-segmented-pull.md §4）
+// ============================================================================
+
+// 基础 CRUD 往返：多分片落库 → 有序读回 → 同 offset upsert 替换 → 按任务键清空
+TEST_F(TaskStorageTest, PullSegmentsUpsertLoadReplaceAndClear) {
+    const std::string key = "7";  // 任务键 = 数值 TaskId 的字符串形态
+    // 表随 initialize 自动建好，初始为空
+    EXPECT_TRUE(storage_->load_pull_segments(key).empty());
+
+    EXPECT_TRUE(storage_->upsert_pull_segment(key, 16 * 1024 * 1024,
+                                              8 * 1024 * 1024, "http://a/f"));
+    EXPECT_TRUE(storage_->upsert_pull_segment(key, 0, 8 * 1024 * 1024, "http://b/f"));
+    EXPECT_TRUE(storage_->upsert_pull_segment(key, 8 * 1024 * 1024,
+                                              8 * 1024 * 1024, "http://c/f"));
+
+    // 乱序 upsert，读回必须按 offset 升序（恢复时逐分片校验拼接线）
+    auto rows = storage_->load_pull_segments(key);
+    ASSERT_EQ(3u, rows.size());
+    EXPECT_EQ(std::uint64_t{0}, rows[0].offset);
+    EXPECT_EQ(std::uint64_t{8 * 1024 * 1024}, rows[1].offset);
+    EXPECT_EQ(std::uint64_t{16 * 1024 * 1024}, rows[2].offset);
+    EXPECT_EQ(std::uint64_t{8 * 1024 * 1024}, rows[0].length);
+    EXPECT_EQ("http://b/f", rows[0].source);
+    EXPECT_EQ("http://a/f", rows[2].source);
+
+    // 同 (task_id, offset) 是 upsert 键：只替换 length/source，行数不变
+    EXPECT_TRUE(storage_->upsert_pull_segment(key, 8 * 1024 * 1024,
+                                              1024, "http://d/f"));
+    rows = storage_->load_pull_segments(key);
+    ASSERT_EQ(3u, rows.size());
+    EXPECT_EQ(std::uint64_t{1024}, rows[1].length);
+    EXPECT_EQ("http://d/f", rows[1].source);
+
+    EXPECT_TRUE(storage_->clear_pull_segments(key));
+    EXPECT_TRUE(storage_->load_pull_segments(key).empty());
+    EXPECT_TRUE(storage_->clear_pull_segments(key));  // 清空已空的键仍成功
+}
+
+// 任务键相互独立：一个任务的位图不影响其他任务
+TEST_F(TaskStorageTest, PullSegmentsArePerTaskKey) {
+    EXPECT_TRUE(storage_->upsert_pull_segment("1", 0, 8388608, "s1"));
+    EXPECT_TRUE(storage_->upsert_pull_segment("2", 0, 4096, "s2"));
+    EXPECT_TRUE(storage_->upsert_pull_segment("2", 8388608, 100, "s2b"));
+
+    auto rows = storage_->load_pull_segments("1");
+    ASSERT_EQ(1u, rows.size());
+    EXPECT_EQ("s1", rows[0].source);
+
+    rows = storage_->load_pull_segments("2");
+    ASSERT_EQ(2u, rows.size());
+    EXPECT_EQ(std::uint64_t{0}, rows[0].offset);
+    EXPECT_EQ(std::uint64_t{8388608}, rows[1].offset);
+
+    EXPECT_TRUE(storage_->clear_pull_segments("1"));
+    EXPECT_TRUE(storage_->load_pull_segments("1").empty());
+    EXPECT_EQ(2u, storage_->load_pull_segments("2").size());  // 键 2 不受影响
+}
+
+// 文件库：停机后重开进程仍读回同一位图（断点恢复 round-trip 的存储侧）
+TEST(TaskStorageFileTest, PullSegmentsPersistAcrossReopen) {
+    ScopedDbDir dir;
+    TaskStorageConfig config;
+    config.db_path = dir.db_path().string();
+    config.enable_wal_mode = false;
+
+    {
+        TaskStorage storage(config);
+        ASSERT_TRUE(storage.initialize());
+        ASSERT_TRUE(storage.upsert_pull_segment("9", 0, 4096, "src-a"));
+        ASSERT_TRUE(storage.upsert_pull_segment("9", 4096, 1024, "src-b"));
+    }
+    // 新连接（模拟重启恢复）：位图原样读回
+    TaskStorage reopened(config);
+    ASSERT_TRUE(reopened.initialize());
+    const auto rows = reopened.load_pull_segments("9");
+    ASSERT_EQ(2u, rows.size());
+    EXPECT_EQ(std::uint64_t{0}, rows[0].offset);
+    EXPECT_EQ("src-a", rows[0].source);
+    EXPECT_EQ(std::uint64_t{4096}, rows[1].offset);
+    EXPECT_EQ("src-b", rows[1].source);
+}
+
+// 第二连接 DROP pull_segments 表后：位图三方法走各自的失败收口
+TEST(TaskStorageFileTest, PullSegmentMethodsFailWhenTableDropped) {
+    ScopedDbDir dir;
+    TaskStorageConfig config;
+    config.db_path = dir.db_path().string();
+    config.enable_wal_mode = false;
+    TaskStorage storage(config);
+    ASSERT_TRUE(storage.initialize());
+    ASSERT_TRUE(storage.upsert_pull_segment("3", 0, 100, "x"));
+
+    sqlite3* raw = nullptr;
+    ASSERT_EQ(SQLITE_OK, sqlite3_open(dir.db_path().string().c_str(), &raw));
+    char* errmsg = nullptr;
+    ASSERT_EQ(SQLITE_OK,
+              sqlite3_exec(raw, "DROP TABLE pull_segments;", nullptr,
+                           nullptr, &errmsg))
+        << (errmsg ? errmsg : "");
+    sqlite3_free(errmsg);
+    sqlite3_close(raw);
+
+    // 先一条查询让 schema cache 失效，其后 upsert/load/clear 命中失败分支
+    EXPECT_TRUE(storage.load_pull_segments("3").empty());
+    EXPECT_FALSE(storage.upsert_pull_segment("3", 0, 100, "x"));
+    EXPECT_FALSE(storage.clear_pull_segments("3"));
+    EXPECT_TRUE(storage.load_pull_segments("3").empty());
+    EXPECT_NE(std::string::npos, storage.get_last_error().find("no such table"));
+}
+
 #endif // FALCON_HAS_SQLITE3

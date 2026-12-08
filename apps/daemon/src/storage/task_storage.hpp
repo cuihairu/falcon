@@ -11,6 +11,7 @@
 #include <falcon/download_options.hpp>
 #include <falcon/event_listener.hpp>
 
+#include <cstdint>
 #include <string>
 #include <vector>
 #include <memory>
@@ -40,6 +41,18 @@ struct TaskRecord {
     std::chrono::system_clock::time_point created_at{};   ///< Creation time
     std::chrono::system_clock::time_point updated_at{};   ///< Last update time
     std::optional<std::chrono::system_clock::time_point> completed_at; ///< Completion time
+};
+
+/**
+ * @brief One persisted shard row of the multi-source pull bitmap
+ *        (P2SP-S3-2, docs/design/p2sp-segmented-pull.md §4).
+ *
+ * Only completed shards are stored — in-flight work is re-pulled on resume.
+ */
+struct PullSegmentRow {
+    std::uint64_t offset = 0;         ///< Shard start offset within the file
+    std::uint64_t length = 0;         ///< Shard length
+    std::string source;               ///< Origin URL (diagnostics only)
 };
 
 /**
@@ -220,6 +233,35 @@ public:
      * @return true on success
      */
     bool mark_failed(TaskId id, const std::string& error_message);
+
+    // === P2SP-S3-2 分片位图（docs/design/p2sp-segmented-pull.md §4）====
+
+    /**
+     * @brief Load the persisted completed-shard rows for a task key
+     *        (task key = std::string of the numeric TaskId).
+     * @param task_key Task key
+     * @return Completed shard rows (empty when none stored)
+     */
+    std::vector<PullSegmentRow> load_pull_segments(const std::string& task_key);
+
+    /**
+     * @brief Upsert one completed shard row (replaces any row at the same
+     *        offset).
+     * @param task_key Task key
+     * @param offset Shard start offset
+     * @param length Shard length
+     * @param source Origin URL (diagnostics only)
+     * @return true on success
+     */
+    bool upsert_pull_segment(const std::string& task_key, std::uint64_t offset,
+                             std::uint64_t length, const std::string& source);
+
+    /**
+     * @brief Delete every shard row for a task key.
+     * @param task_key Task key
+     * @return true on success
+     */
+    bool clear_pull_segments(const std::string& task_key);
 
     // === Maintenance Operations ===
 

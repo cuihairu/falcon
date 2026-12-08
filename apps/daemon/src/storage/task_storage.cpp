@@ -14,6 +14,7 @@
 #include <mutex>
 #include <sstream>
 #include <iomanip>
+#include <cstdint>
 
 namespace falcon::daemon {
 
@@ -45,6 +46,20 @@ CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 
 constexpr const char* CREATE_INDEX_CREATED = R"sql(
 CREATE INDEX IF NOT EXISTS idx_tasks_created ON tasks(created_at);
+)sql";
+
+// P2SP-S3-2 分片位图（docs/design/p2sp-segmented-pull.md §4）：只落已完成的
+// 分片行（在途分片恢复时重拉）。task_id 用任务的持久化 id 的字符串形态做键
+// （引擎内 TaskId 是数值，位图接缝按字符串键寻址）。
+constexpr const char* CREATE_PULL_SEGMENTS_TABLE = R"sql(
+CREATE TABLE IF NOT EXISTS pull_segments (
+    task_id TEXT NOT NULL,
+    offset INTEGER NOT NULL,
+    length INTEGER NOT NULL,
+    state INTEGER NOT NULL DEFAULT 2,
+    source TEXT,
+    PRIMARY KEY (task_id, offset)
+);
 )sql";
 
 /**
@@ -623,7 +638,85 @@ private:
         if (!exec_sql(CREATE_TASKS_TABLE)) return false;
         if (!exec_sql(CREATE_INDEX_STATUS)) return false;
         if (!exec_sql(CREATE_INDEX_CREATED)) return false;
+        if (!exec_sql(CREATE_PULL_SEGMENTS_TABLE)) return false;
         return true;
+    }
+
+    // ---- P2SP-S3-2 分片位图（§4）----
+
+public:
+    std::vector<PullSegmentRow> load_pull_segments(const std::string& task_key) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        std::vector<PullSegmentRow> rows;
+        if (!db_) return rows;
+
+        const char* sql = R"sql(
+            SELECT offset, length, source FROM pull_segments
+            WHERE task_id = ? ORDER BY offset;
+        )sql";
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+            last_error_ = sqlite3_errmsg(db_);
+            return rows;
+        }
+        sqlite3_bind_text(stmt, 1, task_key.c_str(), -1, SQLITE_TRANSIENT);
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            PullSegmentRow row;
+            row.offset = static_cast<std::uint64_t>(
+                sqlite3_column_int64(stmt, 0));
+            row.length = static_cast<std::uint64_t>(
+                sqlite3_column_int64(stmt, 1));
+            const char* src = reinterpret_cast<const char*>(
+                sqlite3_column_text(stmt, 2));
+            if (src) row.source = src;
+            rows.push_back(std::move(row));
+        }
+        sqlite3_finalize(stmt);
+        return rows;
+    }
+
+    bool upsert_pull_segment(const std::string& task_key,
+                             std::uint64_t offset, std::uint64_t length,
+                             const std::string& source) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!db_) return false;
+
+        const char* sql = R"sql(
+            INSERT INTO pull_segments (task_id, offset, length, state, source)
+            VALUES (?, ?, ?, 2, ?)
+            ON CONFLICT(task_id, offset) DO UPDATE SET
+                length = excluded.length,
+                source = excluded.source;
+        )sql";
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+            last_error_ = sqlite3_errmsg(db_);
+            return false;
+        }
+        sqlite3_bind_text(stmt, 1, task_key.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(stmt, 2, static_cast<sqlite3_int64>(offset));
+        sqlite3_bind_int64(stmt, 3, static_cast<sqlite3_int64>(length));
+        sqlite3_bind_text(stmt, 4, source.c_str(), -1, SQLITE_TRANSIENT);
+        const bool ok = sqlite3_step(stmt) == SQLITE_DONE;
+        if (!ok) last_error_ = sqlite3_errmsg(db_);
+        sqlite3_finalize(stmt);
+        return ok;
+    }
+
+    bool clear_pull_segments(const std::string& task_key) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!db_) return false;
+        const char* sql = "DELETE FROM pull_segments WHERE task_id = ?;";
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+            last_error_ = sqlite3_errmsg(db_);
+            return false;
+        }
+        sqlite3_bind_text(stmt, 1, task_key.c_str(), -1, SQLITE_TRANSIENT);
+        const bool ok = sqlite3_step(stmt) == SQLITE_DONE;
+        if (!ok) last_error_ = sqlite3_errmsg(db_);
+        sqlite3_finalize(stmt);
+        return ok;
     }
 
     bool exec_sql(const char* sql) {
@@ -852,6 +945,21 @@ bool TaskStorage::update_status(TaskId id, TaskStatus status, const std::string&
 bool TaskStorage::mark_completed(TaskId id) { return impl_->mark_completed(id); }
 bool TaskStorage::mark_failed(TaskId id, const std::string& error_message) {
     return impl_->mark_failed(id, error_message);
+}
+
+std::vector<PullSegmentRow> TaskStorage::load_pull_segments(
+    const std::string& task_key) {
+    return impl_->load_pull_segments(task_key);
+}
+
+bool TaskStorage::upsert_pull_segment(const std::string& task_key,
+                                     std::uint64_t offset, std::uint64_t length,
+                                     const std::string& source) {
+    return impl_->upsert_pull_segment(task_key, offset, length, source);
+}
+
+bool TaskStorage::clear_pull_segments(const std::string& task_key) {
+    return impl_->clear_pull_segments(task_key);
 }
 
 int TaskStorage::cleanup_completed_tasks(int retention_days) {

@@ -21,10 +21,13 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <numeric>
 #include <thread>
 
 #ifdef FALCON_USE_CURL
@@ -40,6 +43,10 @@ namespace {
 /// static; protocols never links the swarm client, the host registers).
 std::mutex g_provider_mutex;
 PullSourceProviderFn g_provider;
+
+/// Bitmap persistence seam storage (S3-2, same shape as the provider seam).
+std::mutex g_segment_store_mutex;
+PullSegmentStore g_segment_store;
 
 std::string to_lower_copy(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(),
@@ -69,6 +76,16 @@ PullSourceProviderFn pull_source_provider_snapshot() {
     return g_provider;
 }
 
+void set_pull_segment_store(PullSegmentStore store) {
+    std::lock_guard<std::mutex> lock(g_segment_store_mutex);
+    g_segment_store = std::move(store);
+}
+
+PullSegmentStore pull_segment_store_snapshot() {
+    std::lock_guard<std::mutex> lock(g_segment_store_mutex);
+    return g_segment_store;
+}
+
 SegmentedPuller::SegmentedPuller(Config config) : config_(config) {}
 
 std::string SegmentedPuller::normalize_url_key(const std::string& url) {
@@ -87,6 +104,44 @@ std::string SegmentedPuller::normalize_url_key(const std::string& url) {
 bool SegmentedPuller::is_sha256_hex(const std::string& s) {
     if (s.size() != 64) return false;
     return std::all_of(s.begin(), s.end(), is_hex_digit);
+}
+
+std::vector<PullSegmentRecord> SegmentedPuller::split_shards(
+    Bytes total, Bytes shard_size) {
+    std::vector<PullSegmentRecord> shards;
+    if (total == 0) return shards;
+    const Bytes size = shard_size > 0 ? shard_size : total;
+    for (Bytes off = 0; off < total; off += size) {
+        PullSegmentRecord rec;
+        rec.offset = static_cast<std::uint64_t>(off);
+        rec.length =
+            static_cast<std::uint64_t>(std::min(size, total - off));
+        shards.push_back(std::move(rec));
+    }
+    return shards;
+}
+
+bool SegmentedPuller::bitmap_matches_plan(
+    const std::vector<PullSegmentRecord>& rows, Bytes total, Bytes shard_size) {
+    if (rows.empty() || shard_size == 0) return false;
+    auto sorted = rows;
+    std::sort(sorted.begin(), sorted.end(),
+              [](const PullSegmentRecord& a, const PullSegmentRecord& b) {
+                  return a.offset < b.offset;
+              });
+    Bytes cursor = 0;
+    for (const auto& r : sorted) {
+        const Bytes start = static_cast<Bytes>(r.offset);
+        const Bytes len = static_cast<Bytes>(r.length);
+        if (len == 0) return false;
+        if (start % shard_size != 0) return false;
+        if (start < cursor) return false;  // overlap
+        if (start >= total) return false;
+        const Bytes cell_len = std::min(shard_size, total - start);
+        if (len != cell_len) return false;  // not a plan cell
+        cursor = start + len;
+    }
+    return true;
 }
 
 double SegmentedPuller::ewma_update(double current, double sample,
@@ -186,7 +241,10 @@ double SegmentedPuller::probe_source(const std::string& url, bool* out_206) cons
     // Servers ignoring Range (200 full body) hit the sink cap and abort —
     // still a valid speed sample, and the 206 flag records the Range-less
     // answer (design §2: Range-less is degraded, not ejected).
-    const std::string range = "bytes=0-" + std::to_string(config_.probe_bytes - 1);
+    // CURLOPT_RANGE is unit-less for HTTP: libcurl formats the header as
+    // "Range: bytes=<value>" itself, so a leading "bytes=" lands doubled on
+    // the wire and a non-zero start would be parsed back as 0.
+    const std::string range = "0-" + std::to_string(config_.probe_bytes - 1);
     curl_easy_setopt(curl, CURLOPT_RANGE, range.c_str());
     const long probe_timeout_s =
         std::max<long>(1, std::chrono::duration_cast<std::chrono::seconds>(
@@ -330,11 +388,39 @@ void SegmentedPuller::download(DownloadTask::Ptr task, IEventListener* listener,
     // Rank the pool by measured speed (probe-then-pick). A total probe
     // failure (every source unreachable) leaves the pool in its original
     // order and the transfer loop still runs — graceful degradation to the
-    // task-URL-first order, which is today's behavior.
+    // task-URL-first order, which is today's behavior. S3-2 keeps the same
+    // opening probe: it seeds the EWMA ranking that the shard scheduler
+    // consumes (§1.3); shard sessions accumulate further samples.
     probe_and_rank(pool, options);
     if (pool.empty()) {
         throw NetworkException("Multi-source pool is empty");
     }
+
+    // S3-2 branch (design §1.3): true sharded concurrency once the file is
+    // at least one full shard and the pool really holds multiple sources;
+    // anything smaller / single-source stays on the S3-1 pick-one form
+    // byte-for-byte (zero-regression iron rule, §7).
+    const Bytes total = task->file_info().total_size;
+    if (config_.shard_size > 0 &&
+        total >= static_cast<Bytes>(config_.shard_size) && pool.size() >= 2) {
+        download_sharded(task, std::move(pool), total, sha256_hex);
+    } else {
+        download_pick_one(task, std::move(pool), sha256_hex);
+    }
+#else
+    (void)task;
+    (void)listener;
+    (void)pool;
+    throw UnsupportedProtocolException(
+        "Multi-source pull requires libcurl (FALCON_USE_CURL=ON)");
+#endif
+}
+
+void SegmentedPuller::download_pick_one(DownloadTask::Ptr task,
+                                        std::vector<PullSource> pool,
+                                        const std::string& sha256_hex) const {
+#ifdef FALCON_USE_CURL
+    const auto& options = task->options();
 
     const std::string temp_path = task->output_path() + ".falcon.tmp";
 
@@ -562,8 +648,731 @@ void SegmentedPuller::download(DownloadTask::Ptr task, IEventListener* listener,
                                : "Multi-source pull failed: " + last_error);
 #else
     (void)task;
-    (void)listener;
     (void)pool;
+    (void)sha256_hex;
+#endif
+}
+
+#ifdef FALCON_USE_CURL
+namespace {
+
+/// Shard-session write sink: seek-positioned ofstream + abort latches +
+/// shard-length guard. `left` caps the writes at exactly the requested
+/// shard length: a server that over-serves (ignores the Range end) gets
+/// its extra bytes consumed-but-discarded (curl keeps transferring), a
+/// short body leaves `written < length` and the session classifies as a
+/// transfer failure (§2).
+struct ShardWriteCtx {
+    std::ofstream* file;
+    SegmentedPuller::SessionScratch* scratch;
+    std::atomic<bool>* bad_response;
+    std::atomic<bool>* suppress;   // 3xx redirect-hop body: consume, don't write
+    std::uint64_t left = 0;        // bytes still expected for this shard
+    Bytes written = 0;
+};
+
+size_t shard_write_cb(void* ptr, size_t size, size_t nmemb, void* userdata) {
+    auto* ctx = static_cast<ShardWriteCtx*>(userdata);
+    const size_t total = size * nmemb;
+    if (ctx->scratch->abort.load(std::memory_order_relaxed) ||
+        ctx->bad_response->load(std::memory_order_relaxed)) {
+        return 0;  // abort the transfer
+    }
+    if (ctx->suppress->load(std::memory_order_relaxed)) return total;
+    const size_t take =
+        static_cast<size_t>(std::min<std::uint64_t>(total, ctx->left));
+    if (take > 0) {
+        ctx->file->write(static_cast<const char*>(ptr),
+                         static_cast<std::streamsize>(take));
+        if (!ctx->file->good()) return 0;
+        ctx->written += take;
+        ctx->left -= take;
+        ctx->scratch->written.store(ctx->written, std::memory_order_relaxed);
+    }
+    return total;
+}
+
+/// Response-header latch (design §5: a 206 answer's Content-Range start
+/// must equal the requested shard offset; anything else is a degraded
+/// source, §2). Redirect-aware: every HTTP/ status line starts a fresh
+/// verdict — 3xx hops suppress body delivery (intermediate bodies are not
+/// shard bytes), the final response's verdict is what the write callback
+/// sees by the time its body flows.
+struct ShardHeaderCtx {
+    std::atomic<bool>* bad_response;
+    std::atomic<bool>* suppress;
+    long* out_http_code;
+    Bytes expected_start;
+};
+
+size_t shard_header_cb(char* ptr, size_t size, size_t nmemb, void* userdata) {
+    auto* ctx = static_cast<ShardHeaderCtx*>(userdata);
+    const size_t total = size * nmemb;
+    const std::string line(ptr, total);
+    if (line.rfind("HTTP/", 0) == 0) {
+        // New response (redirect hop or final): reset the verdict. Only a
+        // 206 to our single closed Range is a shard-shaped answer; anything
+        // else latches before its first body byte (a 200 full body must
+        // never touch the temp file — design §5 strict discipline).
+        ctx->bad_response->store(false, std::memory_order_relaxed);
+        long code = 0;
+        const auto sp = line.find(' ');
+        if (sp != std::string::npos) {
+            code = std::strtol(line.c_str() + sp + 1, nullptr, 10);
+        }
+        ctx->suppress->store(code >= 300 && code < 400,
+                             std::memory_order_relaxed);
+        // 3xx hops only suppress their (non-shard) body — latching them
+        // would abort the transfer mid-redirect and break the follow.
+        if (code >= 300 && code < 400) {
+            // suppress already set
+        } else if (code != 206) {
+            ctx->bad_response->store(true, std::memory_order_relaxed);
+        }
+        if (ctx->out_http_code) *ctx->out_http_code = code;
+        return total;
+    }
+    std::string lower;
+    lower.reserve(line.size());
+    for (char c : line) {
+        lower.push_back(static_cast<char>(
+            std::tolower(static_cast<unsigned char>(c))));
+    }
+    if (lower.rfind("content-range", 0) == 0) {
+        const auto colon = lower.find(':');
+        bool bad = true;
+        if (colon != std::string::npos) {
+            const auto first_digit =
+                lower.find_first_of("0123456789", colon + 1);
+            if (first_digit != std::string::npos) {
+                const Bytes start = static_cast<Bytes>(std::strtoull(
+                    lower.c_str() + first_digit, nullptr, 10));
+                bad = start != ctx->expected_start;
+            }
+        }
+        if (bad) ctx->bad_response->store(true, std::memory_order_relaxed);
+    }
+    return total;
+}
+
+}  // namespace
+#endif  // FALCON_USE_CURL
+
+SegmentedPuller::SessionOutcome SegmentedPuller::run_shard_session(
+    const DownloadTask::Ptr& task, const PullSource& source, Bytes offset,
+    Bytes length, const std::string& temp_path, SessionScratch& scratch,
+    Bytes speed_limit_per_conn, bool* out_fatal, long* out_http_code) const {
+#ifdef FALCON_USE_CURL
+    if (out_fatal) *out_fatal = false;
+    if (out_http_code) *out_http_code = 0;
+
+    // Multi-fd writes to disjoint regions of one file (POSIX: no locks;
+    // MSVC ofstream shares by default) — the shard plan guarantees
+    // non-overlap. The terminal whole-file sha256 remains the integrity
+    // authority (§4 — V1 has no segment hashes).
+    std::ofstream file(temp_path,
+                       std::ios::binary | std::ios::in | std::ios::out);
+    if (!file.is_open()) {
+        if (out_fatal) *out_fatal = true;
+        return SessionOutcome::Failed;
+    }
+    file.seekp(static_cast<std::streamoff>(offset));
+    if (!file.good()) {
+        file.close();
+        if (out_fatal) *out_fatal = true;
+        return SessionOutcome::Failed;
+    }
+
+    std::atomic<bool> bad_response{false};
+    std::atomic<bool> suppress{false};
+    ShardWriteCtx wctx;
+    wctx.file = &file;
+    wctx.scratch = &scratch;
+    wctx.bad_response = &bad_response;
+    wctx.suppress = &suppress;
+    wctx.left = static_cast<std::uint64_t>(length);
+    ShardHeaderCtx hctx;
+    hctx.bad_response = &bad_response;
+    hctx.suppress = &suppress;
+    hctx.out_http_code = out_http_code;
+    hctx.expected_start = offset;
+
+    CURL* curl = curl_easy_init();
+    if (!curl) {
+        file.close();
+        return SessionOutcome::Failed;
+    }
+
+    curl_easy_setopt(curl, CURLOPT_URL, source.url.c_str());
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, shard_write_cb);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &wctx);
+    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, shard_header_cb);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, &hctx);
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    // CURLOPT_RANGE is unit-less for HTTP: libcurl itself formats the
+    // header as "Range: bytes=<value>" (a leading "bytes=" in the value
+    // goes on the wire doubled and every non-zero start parses as 0).
+    const std::string range = std::to_string(offset) + "-" +
+                              std::to_string(offset + length - 1);
+    curl_easy_setopt(curl, CURLOPT_RANGE, range.c_str());
+    // Stall watchdog identical to the pick-one path: <1 B/s for
+    // timeout_seconds aborts stalled shards (design §2 row: shard timeout
+    // = failure path; slow-but-healthy shards are never punished).
+    const auto& options = task->options();
+    if (options.timeout_seconds > 0) {
+        curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
+        curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME,
+                         static_cast<long>(options.timeout_seconds));
+    }
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
+    // No per-session xferinfo callback: aborts are checked in the write
+    // callback (per chunk) and progress is aggregated by the monitor
+    // thread from the live scratch counters.
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 1L);
+    if (!options.user_agent.empty()) {
+        curl_easy_setopt(curl, CURLOPT_USERAGENT, options.user_agent.c_str());
+    }
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    if (speed_limit_per_conn > 0) {
+        curl_easy_setopt(curl, CURLOPT_MAX_RECV_SPEED_LARGE,
+                         static_cast<curl_off_t>(speed_limit_per_conn));
+    }
+
+    const CURLcode res = curl_easy_perform(curl);
+    file.close();
+    long code = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
+    curl_easy_cleanup(curl);
+    if (out_http_code && *out_http_code == 0) *out_http_code = code;
+
+    if (scratch.abort.load(std::memory_order_relaxed)) {
+        return SessionOutcome::Aborted;
+    }
+    if (res == CURLE_OK && code == 206 &&
+        !bad_response.load(std::memory_order_relaxed)) {
+        // Short body = connection-level failure (§2); full body = done.
+        return scratch.written.load(std::memory_order_relaxed) == length
+                   ? SessionOutcome::Done
+                   : SessionOutcome::Failed;
+    }
+    // URL-dead class (§2: 4xx ejects immediately) and 5xx transfer
+    // failures outrank the degradation latch — a 404 that latched is a
+    // dead source, not a merely Range-less one.
+    if ((code >= 400 && code < 500 && code != 416) || code >= 500) {
+        return SessionOutcome::Failed;
+    }
+    if (bad_response.load(std::memory_order_relaxed)) {
+        return SessionOutcome::Degraded;  // non-206 / lying Content-Range (§2)
+    }
+    if (res == CURLE_OK) {
+        // Clean flow, no bytes, wrong shape: 2xx-but-not-206 (Range
+        // ignored) and 416 are the §2 degradation row ("200/416 等").
+        return SessionOutcome::Degraded;
+    }
+    return SessionOutcome::Failed;  // curl error: connect drop / stall / RST
+#else
+    (void)task;
+    (void)source;
+    (void)offset;
+    (void)length;
+    (void)temp_path;
+    (void)scratch;
+    (void)speed_limit_per_conn;
+    (void)out_fatal;
+    (void)out_http_code;
+    return SessionOutcome::Failed;
+#endif
+}
+
+void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
+                                       std::vector<PullSource> pool,
+                                       Bytes total,
+                                       const std::string& sha256_hex) const {
+#ifdef FALCON_USE_CURL
+    const auto& options = task->options();
+    const std::string temp_path = task->output_path() + ".falcon.tmp";
+    const std::string task_key = std::to_string(task->id());
+    const PullSegmentStore store = pull_segment_store_snapshot();
+
+    // ---- shard plan (§1.3: 8 MiB fixed, tail = remainder) ----
+    struct ShardCell {
+        Bytes offset = 0;
+        Bytes length = 0;
+        int state = 0;  // 0 pending / 1 in-flight / 2 done / 3 failed (scheduler-mutex guarded)
+        int attempts = 0;           // guarded by sched mutex
+        std::string last_source;    // guarded by sched mutex
+    };
+    const auto plan = split_shards(total, config_.shard_size);
+    std::vector<ShardCell> cells;
+    cells.reserve(plan.size());  // exact capacity: ShardCell is non-movable
+    for (const auto& p : plan) {
+        cells.emplace_back();
+        cells.back().offset = static_cast<Bytes>(p.offset);
+        cells.back().length = static_cast<Bytes>(p.length);
+    }
+
+    // ---- bitmap resume (§4): rows must exactly partition the current
+    // size and the temp file must exist; anything else is discarded
+    // wholesale (a size change never resumes across old shards) ----
+    Bytes resumed_bytes = 0;
+    bool resumed = false;
+    if (store.load_completed) {
+        std::vector<PullSegmentRecord> rows = store.load_completed(task_key);
+        if (!rows.empty()) {
+            std::error_code ec;
+            const bool temp_ok = std::filesystem::is_regular_file(temp_path, ec);
+            if (temp_ok && bitmap_matches_plan(rows, total,
+                                                  static_cast<Bytes>(config_.shard_size))) {
+                for (const auto& r : rows) {
+                    for (auto& c : cells) {
+                        if (c.state == 0 &&
+                            c.offset == static_cast<Bytes>(r.offset) &&
+                            c.length == static_cast<Bytes>(r.length)) {
+                            c.state = 2;
+                            resumed_bytes += c.length;
+                            break;
+                        }
+                    }
+                }
+                resumed = true;
+                FALCON_LOG_INFO_STREAM("[pull] shard bitmap resume: "
+                                       << rows.size() << " completed shard(s)");
+            } else {
+                if (store.clear) store.clear(task_key);
+                FALCON_LOG_INFO_STREAM(
+                    "[pull] shard bitmap discarded (size mismatch or missing "
+                    "temp file)");
+            }
+        }
+    }
+    if (!resumed) {
+        // Fresh start: truncate. Seek-written shards make a leftover temp
+        // from a previous (non-bitmap) attempt unusable as a byte prefix.
+        std::ofstream creator(temp_path, std::ios::binary | std::ios::trunc);
+        if (!creator.is_open()) {
+            throw FileIOException("Failed to open file: " + temp_path);
+        }
+    }
+
+    const auto all_done = [&cells]() {
+        for (const auto& c : cells) {
+            if (c.state != 2) return false;
+        }
+        return true;
+    };
+    if (all_done()) {
+        // Fully resumed before dispatch — fall through to the terminal
+        // verification below.
+        resumed_bytes = total;
+    }
+
+    // ---- scheduler state (design §1.3 dispatch + §2 reassignment) ----
+    std::mutex m;
+    std::condition_variable cv;
+    std::vector<int> in_flight(pool.size(), 0);
+    std::vector<SourceRuntime> runtime(pool.size());
+    std::atomic<Bytes> done_bytes{resumed_bytes};
+    std::atomic<int> in_flight_count{0};
+    std::atomic<bool> task_failed{false};
+    std::atomic<bool> aborted{false};
+    std::string fail_reason;      // guarded by m
+    int degraded_sessions = 0;    // guarded by m
+
+    // Live-session registry for the progress monitor (each worker
+    // registers its scratch before the session and removes it after).
+    std::mutex live_m;
+    std::vector<SessionScratch*> live;
+
+    constexpr std::size_t kNone = static_cast<std::size_t>(-1);
+    struct Claim {
+        std::size_t shard = kNone;
+        std::size_t src = kNone;
+        bool valid() const { return shard != kNone; }
+    };
+
+    const int per_source_cap = std::max(1, config_.per_source_concurrency);
+    const int attempt_limit = std::max(1, config_.shard_attempt_limit);
+    const int degraded_budget =
+        static_cast<int>(pool.size()) * attempt_limit;
+
+    auto try_claim = [&]() -> Claim {
+        // Rank sources by current EWMA (stable sort: ties keep pool order;
+        // §1.3 fastest-available-first).
+        std::vector<std::size_t> order(pool.size());
+        std::iota(order.begin(), order.end(), std::size_t{0});
+        std::stable_sort(order.begin(), order.end(),
+                         [&](std::size_t a, std::size_t b) {
+                             return pool[a].ewma_bytes_per_s >
+                                    pool[b].ewma_bytes_per_s;
+                         });
+        for (std::size_t si = 0; si < cells.size(); ++si) {
+            auto& c = cells[si];
+            const int st = c.state;
+            if (st == 1 || st == 2) continue;
+            if (c.attempts >= attempt_limit) continue;
+            std::size_t best = kNone;
+            std::size_t fallback = kNone;  // assignable but just failed
+            for (std::size_t idx : order) {
+                PullSource& s = pool[idx];
+                if (s.ejected) continue;
+                // §2 degradation: a Range-less source holds at most one
+                // shard connection (serial fetch), never ejected for it —
+                // but a source that degraded past the attempt limit is
+                // retired for this task (it demonstrably never serves a
+                // shard-shaped answer; retrying is pure waste).
+                if (runtime[idx].degraded_hits > attempt_limit) continue;
+                const int cap = s.accept_ranges ? per_source_cap : 1;
+                if (in_flight[idx] >= cap) continue;
+                if (!c.last_source.empty() && s.origin == c.last_source) {
+                    continue;
+                }
+                best = idx;
+                break;
+            }
+            if (best == kNone) {
+                best = fallback;  // sole-assignable last resort
+            }
+            if (best != kNone) return Claim{si, best};
+        }
+        return {};
+    };
+
+    auto try_revival = [&]() -> bool {
+        std::size_t victim = kNone;
+        auto oldest = std::chrono::steady_clock::time_point::max();
+        for (std::size_t i = 0; i < pool.size(); ++i) {
+            if (!pool[i].ejected || runtime[i].revived_once) continue;
+            if (runtime[i].ejected_at < oldest) {
+                oldest = runtime[i].ejected_at;
+                victim = i;
+            }
+        }
+        if (victim == kNone) return false;
+        const auto rested = std::chrono::steady_clock::now() - oldest;
+        if (rested < config_.source_revival_period) return false;
+        pool[victim].ejected = false;
+        pool[victim].consecutive_failures = 0;
+        runtime[victim].revived_once = true;
+        FALCON_LOG_WARN_STREAM("[pull] source revived for serial fallback: "
+                               << pool[victim].origin);
+        return true;
+    };
+
+    auto revival_possible = [&]() {
+        for (std::size_t i = 0; i < pool.size(); ++i) {
+            if (pool[i].ejected && !runtime[i].revived_once) return true;
+        }
+        return false;
+    };
+
+    auto worker_fn = [&]() {
+        for (;;) {
+            Claim claim;
+            Bytes per_conn_limit = 0;
+            {
+                std::unique_lock<std::mutex> lock(m);
+                for (;;) {
+                    if (task_failed.load(std::memory_order_relaxed) ||
+                        aborted.load(std::memory_order_relaxed)) {
+                        return;
+                    }
+                    if (all_done()) {
+                        cv.notify_all();
+                        return;
+                    }
+                    claim = try_claim();
+                    if (claim.valid()) break;
+                    if (in_flight_count.load(std::memory_order_relaxed) == 0) {
+                        // Nothing running and nothing claimable: every
+                        // source is ejected (§2 serial fallback polls the
+                        // revival clock) — or the budget is spent.
+                        if (!try_revival()) {
+                            if (!revival_possible()) {
+                                task_failed.store(true,
+                                                  std::memory_order_relaxed);
+                                fail_reason =
+                                    "no assignable source left for pending "
+                                    "shards";
+                                cv.notify_all();
+                                return;
+                            }
+                            cv.wait_for(lock, std::chrono::milliseconds(200));
+                            continue;  // revival clock still ticking
+                        }
+                        claim = try_claim();
+                        if (claim.valid()) break;
+                        cv.wait_for(lock, std::chrono::milliseconds(200));
+                        continue;
+                    }
+                    cv.wait_for(lock, std::chrono::milliseconds(200));
+                }
+                cells[claim.shard].state = 1;
+                in_flight[claim.src]++;
+                in_flight_count.fetch_add(1, std::memory_order_relaxed);
+                // §6 speed limit: the task-level cap is split evenly across
+                // the active connections (download_segmented amortization
+                // shape).
+                const int active = in_flight_count.load(
+                    std::memory_order_relaxed);
+                if (options.speed_limit > 0) {
+                    per_conn_limit =
+                        options.speed_limit /
+                        static_cast<Bytes>(std::max(1, active));
+                }
+            }
+
+            PullSource& src = pool[claim.src];
+            SessionScratch scratch;
+            {
+                std::lock_guard<std::mutex> lk(live_m);
+                live.push_back(&scratch);
+            }
+            const auto session_start = std::chrono::steady_clock::now();
+            bool fatal = false;
+            long http_code = 0;
+            const SessionOutcome outcome = run_shard_session(
+                task, src, cells[claim.shard].offset, cells[claim.shard].length,
+                temp_path, scratch, per_conn_limit, &fatal, &http_code);
+            const auto session_ms = static_cast<double>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - session_start)
+                    .count());
+            {
+                std::lock_guard<std::mutex> lk(live_m);
+                live.erase(std::find(live.begin(), live.end(), &scratch));
+            }
+
+            {
+                std::lock_guard<std::mutex> lock(m);
+                in_flight[claim.src]--;
+                in_flight_count.fetch_sub(1, std::memory_order_relaxed);
+                auto& c = cells[claim.shard];
+                const auto now = std::chrono::steady_clock::now();
+                if (outcome == SessionOutcome::Done) {
+                    c.state = 2;
+                    done_bytes.fetch_add(c.length, std::memory_order_relaxed);
+                    // §1.3: the session average speed is the EWMA sample.
+                    if (session_ms > 0.0) {
+                        const double bps =
+                            static_cast<double>(c.length) * 1000.0 / session_ms;
+                        src.ewma_bytes_per_s = ewma_update(
+                            src.ewma_bytes_per_s, bps, config_.ewma_alpha);
+                    }
+                    src.consecutive_failures = 0;
+                } else if (outcome == SessionOutcome::Aborted) {
+                    // Pause/cancel: the shard goes back to pending, nothing
+                    // is counted (worker semantics shared with pick-one).
+                    c.state = 0;
+                } else if (outcome == SessionOutcome::Degraded) {
+                    // §2: Range-less answer — shard attempt budget NOT
+                    // consumed; the source is already capped at one
+                    // connection (accept_ranges == false from the probe or
+                    // this session). A shared budget bounds the pathological
+                    // all-dishonest pool.
+                    c.state = 0;
+                    c.last_source = src.origin;
+                    ++degraded_sessions;
+                    ++runtime[claim.src].degraded_hits;
+                    if (degraded_sessions > degraded_budget) {
+                        task_failed.store(true, std::memory_order_relaxed);
+                        fail_reason = "too many Range-degraded sessions";
+                    }
+                } else if (fatal) {
+                    // Local filesystem failure: not a source problem — fail
+                    // the task immediately (retries cannot help).
+                    task_failed.store(true, std::memory_order_relaxed);
+                    fail_reason = "temp file write failure: " + temp_path;
+                } else {
+                    c.state = 3;
+                    c.attempts++;
+                    c.last_source = src.origin;
+                    if (http_code >= 400 && http_code < 500 && http_code != 416) {
+                        // URL-dead class: eject immediately (§2).
+                        if (!src.ejected) {
+                            src.ejected = true;
+                            runtime[claim.src].ejected_at = now;
+                            FALCON_LOG_WARN_STREAM(
+                                "[pull] source ejected (HTTP " << http_code
+                                << "): " << src.origin);
+                        }
+                    } else {
+                        ++src.consecutive_failures;
+                        if (src.consecutive_failures >=
+                            config_.source_failure_eject_threshold) {
+                            src.ejected = true;
+                            runtime[claim.src].ejected_at = now;
+                            FALCON_LOG_WARN_STREAM(
+                                "[pull] source ejected after "
+                                << src.consecutive_failures
+                                << " failures: " << src.origin);
+                        }
+                    }
+                    if (c.attempts >= attempt_limit) {
+                        task_failed.store(true, std::memory_order_relaxed);
+                        fail_reason = "shard @" +
+                                      std::to_string(c.offset) +
+                                      " exhausted " +
+                                      std::to_string(c.attempts) + " attempts";
+                    }
+                }
+                cv.notify_all();
+            }
+
+            // Bitmap upsert outside the scheduler lock (§4: one row per
+            // completed shard; persistence is best-effort — a lost row only
+            // means that shard is re-pulled after a restart).
+            if (outcome == SessionOutcome::Done && store.upsert_completed) {
+                PullSegmentRecord row;
+                row.offset = static_cast<std::uint64_t>(cells[claim.shard].offset);
+                row.length = static_cast<std::uint64_t>(cells[claim.shard].length);
+                row.source = pool[claim.src].origin;
+                if (!store.upsert_completed(task_key, row)) {
+                    FALCON_LOG_WARN_STREAM(
+                        "[pull] bitmap upsert failed for shard @"
+                        << row.offset);
+                }
+            }
+        }
+    };
+
+    // Total connection cap: sources x per-source, bounded by the task's
+    // existing max_connections gate (§1.3), and never more workers than
+    // there are shards to pull.
+    std::size_t remaining = 0;
+    for (const auto& c : cells) {
+        if (c.state != 2) ++remaining;
+    }
+    std::vector<std::thread> workers;
+    if (remaining > 0) {
+        const int by_pool =
+            static_cast<int>(pool.size()) * per_source_cap;
+        const int total_gate =
+            options.max_connections > 0
+                ? static_cast<int>(options.max_connections)
+                : by_pool;
+        int worker_count = std::min(total_gate, by_pool);
+        worker_count = std::min(worker_count, static_cast<int>(remaining));
+        worker_count = std::max(worker_count, 1);
+        workers.reserve(static_cast<std::size_t>(worker_count));
+        for (int i = 0; i < worker_count; ++i) {
+            workers.emplace_back(worker_fn);
+        }
+    }
+
+    // Progress monitor (§6: shard atomic counters → throttled task
+    // progress) and the pause/cancel detector.
+    std::atomic<bool> monitor_stop{false};
+    std::thread monitor([&]() {
+        auto last = std::chrono::steady_clock::now();
+        Bytes last_bytes = resumed_bytes;
+        for (;;) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+            if (monitor_stop.load(std::memory_order_relaxed)) return;
+            Bytes sum = done_bytes.load(std::memory_order_relaxed);
+            {
+                std::lock_guard<std::mutex> lk(live_m);
+                for (const auto* s : live) {
+                    sum += s->written.load(std::memory_order_relaxed);
+                }
+            }
+            const auto st = task->status();
+            if (st == TaskStatus::Paused || st == TaskStatus::Cancelled ||
+                st == TaskStatus::Completed || st == TaskStatus::Failed) {
+                aborted.store(true, std::memory_order_relaxed);
+                std::vector<SessionScratch*> snapshot;
+                {
+                    std::lock_guard<std::mutex> lk(live_m);
+                    snapshot = live;
+                }
+                for (auto* s : snapshot) {
+                    s->abort.store(true, std::memory_order_relaxed);
+                }
+                std::lock_guard<std::mutex> lock(m);
+                cv.notify_all();
+                return;
+            }
+            const auto now = std::chrono::steady_clock::now();
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                now - last).count();
+            if (ms >= 200) {
+                BytesPerSecond speed = 0;
+                if (ms > 0 && sum >= last_bytes) {
+                    speed = ((sum - last_bytes) * 1000) /
+                            static_cast<Bytes>(ms);
+                }
+                task->update_progress(sum, total, speed);
+                last = now;
+                last_bytes = sum;
+            }
+        }
+    });
+
+    for (auto& w : workers) w.join();
+    monitor_stop.store(true, std::memory_order_relaxed);
+    if (monitor.joinable()) monitor.join();
+
+    if (task_failed.load(std::memory_order_relaxed)) {
+        std::lock_guard<std::mutex> lock(m);
+        // §2: the bitmap is kept (可续) — the task can resume from it.
+        throw NetworkException("Sharded pull failed: " +
+                               (fail_reason.empty() ? std::string("unknown")
+                                                    : fail_reason));
+    }
+    if (aborted.load(std::memory_order_relaxed)) {
+        // Silent return on the S3-1 shape. Paused keeps the bitmap (§6:
+        // 暂停=中止全部连接+位图落库); every other externally-terminal
+        // status (cancel et al.) retires it.
+        const auto st = task->status();
+        if (st != TaskStatus::Paused && store.clear) {
+            store.clear(task_key);
+        }
+        return;
+    }
+    if (!all_done()) {
+        throw NetworkException("Sharded pull ended with pending shards");
+    }
+
+    // ---- terminal verification (§4: mandatory whole-file sha256) ----
+    const auto result = FileHasher::verify_streaming(temp_path, sha256_hex,
+                                                     HashAlgorithm::SHA256);
+    VerificationInfo info;
+    info.algorithm = "sha-256";
+    info.expected_hash = sha256_hex;
+    info.calculated_hash = result.calculated;
+    info.passed = result.valid;
+    task->update_verification(info);
+
+    if (!result.valid) {
+        // Zero-privilege nail (§6.3): wrong bytes from any source fail the
+        // task; the half-finished file is never kept and never announced,
+        // and its bitmap is retired with it.
+        std::error_code rm_ec;
+        std::filesystem::remove(temp_path, rm_ec);
+        if (store.clear) store.clear(task_key);
+        throw DownloadFailedException(
+            "Whole-file sha256 verification failed (expected " + sha256_hex +
+            ", got " + result.calculated + ")");
+    }
+
+    const auto rr = protocols::detail::rename_with_retry(
+        temp_path, task->output_path());
+    if (!rr.ok) {
+        throw FileIOException(
+            "Failed to move downloaded file to destination: " + rr.error);
+    }
+    std::error_code size_ec;
+    const auto final_size =
+        std::filesystem::file_size(task->output_path(), size_ec);
+    if (!size_ec && task->total_bytes() > 0) {
+        task->update_progress(final_size, task->total_bytes(), 0);
+    }
+    task->set_status(TaskStatus::Completed);
+    if (store.clear) store.clear(task_key);
+#else
+    (void)task;
+    (void)pool;
+    (void)total;
+    (void)sha256_hex;
     throw UnsupportedProtocolException(
         "Multi-source pull requires libcurl (FALCON_USE_CURL=ON)");
 #endif
