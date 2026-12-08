@@ -35,14 +35,38 @@ if(NOT nlohmann_json_FOUND)
     return()
 endif()
 
+# 邮件通道（A5）：libcurl SMTP
+find_package(CURL QUIET)
+if(NOT TARGET CURL::libcurl)
+    message(WARNING
+        "libcurl not found: falcon-accountd targets will be skipped "
+        "(mail sender requires CURL::libcurl)")
+    return()
+endif()
+
 message(STATUS "falcon-accountd targets enabled")
 
 add_library(falcon_account_core STATIC
     src/health_controller.cpp
+    src/crypto_util.cpp
+    src/falcon_id.cpp
+    src/clock.cpp
+    src/rate_limiter.cpp
+    src/jwt.cpp
+    src/config.cpp
+    src/db.cpp
+    src/mail_sender.cpp
+    src/http_util.cpp
+    src/auth_guard.cpp
+    src/service_context.cpp
+    src/auth_controller.cpp
+    src/session_controller.cpp
 )
 target_compile_features(falcon_account_core PUBLIC cxx_std_17)
+target_include_directories(falcon_account_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(falcon_account_core
     PUBLIC Drogon::Drogon OpenSSL::Crypto nlohmann_json::nlohmann_json
+           CURL::libcurl
 )
 
 add_executable(falcon-accountd src/main.cpp)

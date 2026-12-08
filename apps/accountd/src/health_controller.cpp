@@ -9,6 +9,9 @@
 
 #include "health_controller.hpp"
 
+#include "auth_controller.hpp"
+#include "session_controller.hpp"
+
 #include <nlohmann/json.hpp>
 
 namespace falcon::accountd {
@@ -27,8 +30,17 @@ void HealthController::health(
 
 void force_link_controllers()
 {
-    // 引用成员函数即把本翻译单元（含路由注册静态初始化）钉进链接
+    // 引用成员函数即把对应翻译单元（含路由注册静态初始化）钉进链接：
+    // 静态库按对象粒度取——不引用的控制器 .o 整体丢弃，路由即消失
+    // （测试二进制只引用 force_link_controllers 时最先踩中；可执行文件
+    // 何时被丢取决于链接序，故统一在此全部钉住）
     (void)&HealthController::health;
+    (void)&AuthController::request_code;
+    (void)&AuthController::verify_code;
+    (void)&AuthController::logout;
+    (void)&SessionController::refresh;
+    (void)&SessionController::list_sessions;
+    (void)&SessionController::kick_session;
 }
 
 } // namespace falcon::accountd
