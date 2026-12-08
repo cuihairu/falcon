@@ -139,6 +139,34 @@ gtest_discover_tests(falcon_daemon_swarm_data_service_tests
     DISCOVERY_TIMEOUT 30
 )
 
+# P2SP query source provider (P2SP-S3-001, p2sp-network.md 10.4 query
+# injection): swarm_source_provider.cpp is compiled straight into the test
+# target (nlohmann_json header-only dependency); a QueryFn fake drives the
+# back-off semantics.
+add_executable(falcon_daemon_swarm_source_provider_tests
+    swarm_source_provider_test.cpp
+    ../src/daemon/swarm_source_provider.cpp
+)
+
+target_link_libraries(falcon_daemon_swarm_source_provider_tests
+    PRIVATE
+        nlohmann_json::nlohmann_json
+        GTest::gtest
+        GTest::gtest_main
+        Threads::Threads
+)
+
+target_include_directories(falcon_daemon_swarm_source_provider_tests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+
+target_compile_features(falcon_daemon_swarm_source_provider_tests PRIVATE cxx_std_17)
+
+gtest_discover_tests(falcon_daemon_swarm_source_provider_tests
+    DISCOVERY_TIMEOUT 30
+)
+
 # Task Storage Tests (requires SQLite3)
 if(SQLite3_FOUND AND TARGET falcon_daemon_storage)
     add_executable(falcon_daemon_storage_tests

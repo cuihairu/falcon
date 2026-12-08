@@ -16,10 +16,12 @@
  */
 
 #include "daemon/swarm_announcer.hpp"
+#include "daemon/swarm_source_provider.hpp"
 
 
 #include <falcon/logger.hpp>
 #include <falcon/protocols/file_hash.hpp>
+#include <falcon/pull/segmented_puller.hpp>
 
 #include <algorithm>
 #include <mutex>
@@ -676,6 +678,23 @@ std::unique_ptr<SwarmAnnouncer> make_swarm_announcer(
                                             data_registry);
 }
 
+std::shared_ptr<SwarmSourceProvider> make_swarm_source_provider(
+    std::shared_ptr<falcon::swarm::SwarmClient> client) {
+    if (!client) return nullptr;
+    // Session lifecycle stays lazy: the announcer gateway (or another
+    // consumer) starts the shared client; a query without a session
+    // returns kErrUnknownSession and the provider's backoff surfaces it
+    // as an empty list — §11 collapse-to-empty keeps every failure
+    // invisible to the download path.
+    auto provider = std::make_shared<SwarmSourceProvider>(
+        [client](const std::string& sha256_hex, nlohmann::json* result) {
+            const auto err = client->query(sha256_hex, result);
+            return err.ok() ? 0 : -1;
+        },
+        client->node_id());
+    return provider;
+}
+
 #else  // FALCON_HAS_SWARM
 
 std::unique_ptr<SwarmAnnouncer> make_swarm_announcer(
@@ -694,6 +713,11 @@ std::shared_ptr<falcon::swarm::SwarmClient> make_swarm_client(
         "swarm client: swarm support not built (CURL/falcon-swarmd "
         "unavailable), swarm disabled");
     return nullptr;
+}
+
+std::shared_ptr<SwarmSourceProvider> make_swarm_source_provider(
+    std::shared_ptr<falcon::swarm::SwarmClient> /*client*/) {
+    return nullptr;  // no swarm client -> no query plane (§11 degradation)
 }
 
 #endif  // FALCON_HAS_SWARM

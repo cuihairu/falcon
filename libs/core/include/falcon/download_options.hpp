@@ -135,6 +135,21 @@ struct DownloadOptions {
     /// "true"/"false" explicitly override it for this download.
     /// Engines and other handlers ignore this field entirely.
     std::string p2sp_share;
+
+    /// P2SP S3-1 multi-source pull switch (P2SP-S3-001, design
+    /// p2sp-segmented-pull.md §1.1). When true AND the task carries a
+    /// pre-download whole-file sha256 AND the provider seam aggregates
+    /// >= 2 distinct sources, the HTTP handler routes the transfer through
+    /// the SegmentedPuller (probe/rank/pick-one/switch). Default false =
+    /// today's single-source behavior byte-identical (§7 zero-regression
+    /// iron rule). aria2 RPC backend untouched by this option.
+    bool pull_multi_source = false;
+
+    /// P2SP S3-1 per-source probe budget in milliseconds (connect + whole
+    /// small-Range GET, design §1.3 first-256KB probe). Consumed only when
+    /// pull_multi_source engages; 0 falls back to the puller's built-in
+    /// default.
+    std::size_t pull_probe_timeout_ms = 3000;
 };
 
 /// Parse a byte-size string with an optional single-letter binary suffix

@@ -132,6 +132,7 @@ add_library(falcon_protocols
     src/incremental_download_core.cpp
     src/file_hash.cpp
     src/host_api.cpp
+    src/pull/segmented_puller.cpp
     src/net/device_id.cpp
     src/net/device_signing_key.cpp
     src/net/device_group_recovery.cpp

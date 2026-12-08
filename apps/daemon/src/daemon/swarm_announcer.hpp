@@ -20,6 +20,8 @@
 #include <falcon/download_engine.hpp>
 #include <falcon/event_listener.hpp>
 
+#include <nlohmann/json.hpp>
+
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -41,6 +43,8 @@ class SwarmClient;  // 前向声明：共享客户端工厂（定义在 .cpp，�
 }  // namespace swarm
 
 namespace daemon {
+
+class SwarmSourceProvider;  // forward decl: source-provider factory (defined in its own header)
 
 /// 数据服务资源台账接缝（P2SP §10.3）：announcer 工作线程在哈希成功/
 /// 内容变化/文件消失/全量 retract 时回调，把「本机完整持有」的成品同步
@@ -222,6 +226,13 @@ std::unique_ptr<SwarmAnnouncer> make_swarm_announcer(
 /// share 关闭时不调用（不产生密钥文件副作用）。缺席时返回 nullptr。
 std::shared_ptr<falcon::swarm::SwarmClient> make_swarm_client(
     const P2spConfig& config);
+
+/// Query-source provider factory (P2SP-S3-001, §10.4): adapts SwarmClient
+/// into a SwarmSourceProvider (node -> by-sha256 URL / NAT filter / dedup /
+/// backoff). Null client or no swarm support -> nullptr (§11 collapse to an
+/// empty list; the download path never sees the failure).
+std::shared_ptr<SwarmSourceProvider> make_swarm_source_provider(
+    std::shared_ptr<falcon::swarm::SwarmClient> client);
 
 }  // namespace daemon
 }  // namespace falcon

@@ -154,7 +154,53 @@ public:
 
         // First, get file info to determine if we should use segmented download
         FileInfo info = get_file_info(task->url(), options);
+
+        // Preserve the pre-download hash across the HEAD refresh: hosts that
+        // know the whole-file sha256 before download (§6.4 metalink document
+        // / sidecar probe tracks) set it on the task's FileInfo before the
+        // handler runs; get_file_info builds a fresh HEAD-derived FileInfo
+        // and must not lose it (single-source tasks never set the field, so
+        // this copy is a no-op for every legacy path).
+        if (info.expected_sha256.empty()) {
+            const auto& prior = task->file_info();
+            if (!prior.expected_sha256.empty()) {
+                info.expected_sha256 = prior.expected_sha256;
+            }
+        }
         task->set_file_info(info);
+
+        // Multi-source gate (P2SP S3-1, design p2sp-segmented-pull.md §1.1):
+        // engage only when the config flag is on AND the task carries a
+        // whole-file sha256 known before download (§6.4 tracks: metalink
+        // document / sidecar probe — completion-derived is never "known
+        // during download") AND the provider seam aggregates the task URL
+        // with >= 1 injected source AND the size is known (terminal
+        // verification needs it). Anything else — no flag, no hash, empty
+        // or failed provider query, single source — falls through to the
+        // existing single-source paths byte-identical (§7 zero-regression
+        // iron rule).
+        if (options.pull_multi_source && info.total_size > 0 &&
+            !info.expected_sha256.empty()) {
+            std::vector<std::string> provider_urls;
+            if (auto provider = pull_source_provider_snapshot()) {
+                provider_urls = provider(info.expected_sha256);
+            }
+            // Provider failures are swallowed host-side (empty vector, §11
+            // degradation); a task URL-only pool (pool.size() < 2) must not
+            // enter the multi-source path.
+            auto pool = SegmentedPuller::aggregate_sources(task->url(), provider_urls);
+            if (pool.size() >= 2) {
+                protocols::SegmentedPuller::Config puller_config;
+                if (options.pull_probe_timeout_ms > 0) {
+                    puller_config.probe_timeout =
+                        std::chrono::milliseconds(
+                            static_cast<std::int64_t>(options.pull_probe_timeout_ms));
+                }
+                protocols::SegmentedPuller puller(puller_config);
+                puller.download(task, listener, std::move(pool));
+                return;
+            }
+        }
 
         // Check if segmented download is beneficial
         bool use_segments = options.resume_enabled &&

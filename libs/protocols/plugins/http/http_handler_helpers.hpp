@@ -6,6 +6,7 @@
 
 #include <falcon/protocols/segment_downloader.hpp>
 #include <falcon/protocols/fs_rename.hpp>
+#include <falcon/pull/segmented_puller.hpp>
 #include <falcon/exceptions.hpp>
 #include <falcon/logger.hpp>
 #include <algorithm>

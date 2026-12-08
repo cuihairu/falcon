@@ -718,6 +718,16 @@ private:
             j["p2sp_share"] = opts.p2sp_share;
         }
 
+        // P2SP S3-1 multi-source pull switch: persisted only when explicitly
+        // enabled (default false writes no key — old records round-trip
+        // byte-identical); probe timeout persisted only when non-default.
+        if (opts.pull_multi_source) {
+            j["pull_multi_source"] = true;
+        }
+        if (opts.pull_probe_timeout_ms != 3000) {
+            j["pull_probe_timeout_ms"] = opts.pull_probe_timeout_ms;
+        }
+
         return j;
     }
 
@@ -758,6 +768,16 @@ private:
 
         if (j.contains("p2sp_share") && j["p2sp_share"].is_string()) {
             opts.p2sp_share = j["p2sp_share"].get<std::string>();
+        }
+
+        // P2SP S3-1 multi-source switch + probe timeout readback (missing
+        // keys keep the defaults — old options_json without these keys
+        // deserializes byte-identical to pre-upgrade behavior).
+        if (j.contains("pull_multi_source") && j["pull_multi_source"].is_boolean()) {
+            opts.pull_multi_source = j["pull_multi_source"].get<bool>();
+        }
+        if (j.contains("pull_probe_timeout_ms") && j["pull_probe_timeout_ms"].is_number()) {
+            opts.pull_probe_timeout_ms = j["pull_probe_timeout_ms"];
         }
 
         return opts;

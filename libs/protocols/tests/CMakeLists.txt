@@ -203,6 +203,7 @@ add_executable(falcon_http_tests
     unit/global_speed_limit_test.cpp
     unit/pause_resume_e2e_test.cpp
     unit/range_integrity_test.cpp
+    unit/segmented_puller_test.cpp
 )
 
 target_link_libraries(falcon_http_tests

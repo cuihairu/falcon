@@ -3,6 +3,7 @@
 #include <falcon/download_engine.hpp>
 #include <falcon/logger.hpp>
 #include <falcon/event_listener.hpp>
+#include <falcon/pull/segmented_puller.hpp>
 
 #include "rpc/json_rpc_server.hpp"
 #include "rpc/browse_service.hpp"
@@ -13,6 +14,7 @@
 #include "rpc/rpc_transfer_transport.hpp"
 #include "daemon/daemon.hpp"
 #include "daemon/config.hpp"
+#include "daemon/swarm_source_provider.hpp"
 #include "daemon/swarm_announcer.hpp"
 #include "daemon/swarm_data_service.hpp"
 
@@ -421,12 +423,43 @@ int main(int argc, char* argv[]) {
         // swarmd client 时工厂返回 nullptr，由 make_swarm_announcer 自行降级。
         std::shared_ptr<falcon::swarm::SwarmClient> swarm_client;
 
+        // P2SP query plane (P2SP-S3-001, p2sp-network.md 10.4): SwarmClient ->
+        // SwarmSourceProvider -> set_pull_source_provider seam. Built when share
+        // is on (query and announce share one client session; the query plane is
+        // independent of announce success/failure -- a failure only warns, the
+        // seam stays empty = no query plane = existing single-source behaviour).
+        // Registered once, process-wide; removed by the stop callback (no new
+        // queries are issued during drain).
+        std::shared_ptr<falcon::daemon::SwarmSourceProvider> swarm_source_provider;
+        auto ensure_swarm_query = [&]() {
+            if (swarm_source_provider) return true;
+            if (!swarm_client) {
+                swarm_client = falcon::daemon::make_swarm_client(p2sp_config);
+                if (!swarm_client) return false;
+            }
+            swarm_source_provider =
+                falcon::daemon::make_swarm_source_provider(swarm_client);
+            if (!swarm_source_provider) return false;
+            falcon::protocols::set_pull_source_provider(
+                [swarm_source_provider](const std::string& sha256_hex) {
+                    return swarm_source_provider->sources_for(sha256_hex);
+                });
+            return true;
+        };
+
         // P2SP 共享公告（设计文档 §16.4）：share.enabled 时构建
         // SwarmAnnouncer 并注册进引擎事件——on_completed 只做过滤+入队，
         // 哈希与公告全部在组件自有工作线程。工厂在 FALCON_HAS_SWARM
         // 缺席（无 CURL / 未构建 swarmd client）时返回 nullptr，优雅降级。
         std::unique_ptr<falcon::daemon::SwarmAnnouncer> swarm_announcer;
         if (p2sp_config.share.enabled) {
+            // Query-plane readiness is part of the announce plane (they share
+            // one client session); a failure only warns -- announcing still works
+            // on its own (seam empty = no query plane)
+            if (!ensure_swarm_query()) {
+                FALCON_LOG_WARN_STREAM("P2SP swarm query provider unavailable; "
+                                       "announcer continues without it");
+            }
             sync_data_service(true);
             swarm_announcer = falcon::daemon::make_swarm_announcer(
                 p2sp_config, &engine, swarm_client, &swarm_data_service);
@@ -465,6 +498,12 @@ int main(int argc, char* argv[]) {
         // 本就经该锁串行化）；任一步失败清理并返回 false
         auto hot_enable_announcer = [&](const falcon::daemon::P2spConfig& cfg) {
             std::lock_guard<std::mutex> lock(*swarm_guard);
+            // The query plane is hot-enabled on the announce path (same client
+            // session); a failure only warns
+            if (!ensure_swarm_query()) {
+                FALCON_LOG_WARN_STREAM("P2SP swarm query provider unavailable; "
+                                       "announcer continues without it");
+            }
             sync_data_service(true);
             auto announcer = falcon::daemon::make_swarm_announcer(
                 cfg, &engine, swarm_client, &swarm_data_service);
@@ -752,6 +791,11 @@ int main(int argc, char* argv[]) {
         daemon_manager.run(
             [&rpc_server, &drain_engine, &stop_persistence, &sync_data_service]() {
                 // Stop callback
+                // Clear the query seam before draining: the download threads
+                // that pause_all waits on during drain stop issuing new swarm
+                // queries (in-flight queries hold a shared_ptr copy of the
+                // provider, which keeps it alive -- no dangling reference)
+                falcon::protocols::set_pull_source_provider(nullptr);
                 if (rpc_server) {
                     rpc_server->stop();
                 }

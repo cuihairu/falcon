@@ -49,6 +49,15 @@ struct FileInfo {
     std::string etag;
     /// Last-Modified 原始头值（IMF-fixdate，续传 If-Range 的 etag 缺席回落）
     std::string last_modified_header;
+    /// Whole-file sha256 known before the download starts (lowercase 64-hex;
+    /// empty = unknown). Filling tracks: metalink document / sidecar probe
+    /// (p2sp-network.md §6.4) — completion-derived is never "known during
+    /// download". P2SP S3-1 multi-source gate precondition: provider query
+    /// injection only engages when this field is non-empty (design
+    /// p2sp-segmented-pull.md §1.1), so the §6.3 terminal whole-file sha256
+    /// verification never lacks its hash. Single-source paths never consume
+    /// this field — behavior unchanged.
+    std::string expected_sha256;
 };
 
 /// Progress information
