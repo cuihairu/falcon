@@ -230,6 +230,26 @@ jobs:
         # ctest 默认仍退出 0——显式置错让「假绿」在此处即红
         run: ctest --build-config ${{ matrix.build_type }} --output-on-failure --timeout 120 --no-tests=error
 
+      # ACC-SRV-007 §6 M0: prove accountd is really configured on every leg.
+      # The apps/accountd guard chain returns early (targets silently absent)
+      # when Drogon/OpenSSL/nlohmann_json/CURL is missing; Build would then
+      # simply compile one target less and stay green. apps/accountd's
+      # CMakeLists writes falcon_accountd_configured.stamp at the build root
+      # via file(GENERATE) — generator-agnostic, present only when the guard
+      # chain fell through. Assert it here so a skip turns red instead of
+      # being swallowed. One assertion for all three platforms (bash ships on
+      # every GitHub runner).
+      - name: Assert accountd targets were configured
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          STAMP="${{ steps.strings.outputs.build-output-dir }}/falcon_accountd_configured.stamp"
+          if [ ! -f "$STAMP" ]; then
+            echo "::error::falcon_accountd_configured.stamp missing — apps/accountd guard chain skipped (Drogon/OpenSSL/nlohmann_json/CURL)"
+            exit 1
+          fi
+          echo "accountd guard chain passed on ${{ matrix.os }}: $(cat "$STAMP")"
+
   coverage:
     name: Coverage (Ubuntu)
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}

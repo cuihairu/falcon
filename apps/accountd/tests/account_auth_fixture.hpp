@@ -32,13 +32,6 @@
 #include <regex>
 #include <stdexcept>
 
-#ifdef _WIN32
-#include <process.h>
-#define ACCOUNTD_TEST_GETPID _getpid
-#else
-#define ACCOUNTD_TEST_GETPID ::getpid
-#endif
-
 namespace falcon::accountd::test {
 
 using nlohmann::json;
@@ -276,10 +269,12 @@ protected:
     static std::string& db_path()
     {
         static std::string path = [] {
-            std::string p = "/tmp/falcon-accountd-auth-test-" +
-                            std::to_string(ACCOUNTD_TEST_GETPID()) + ".db";
-            std::remove(p.c_str());
-            return p;
+            // Tests run against an in-memory DB: no file, nothing to clean up,
+            // and every test binary starts from the same clean schema. The
+            // server path (ACC-SRV-007) still exercises real on-disk
+            // persistence; only the throwaway test dialect is memory-backed.
+            // "filename=" is open_db()'s connInfo framing, not a directory.
+            return std::string("filename=:memory:");
         }();
         return path;
     }

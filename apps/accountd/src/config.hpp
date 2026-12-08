@@ -22,6 +22,12 @@ struct AccountdConfig
     std::uint16_t listen_port = 8340;
 
     // DB（§5：scheme 识别方言）
+    // DB dialect by scheme: postgresql:// / postgres:// → PostgreSQL
+    // (authoritative DDL); anything else → the sqlite3 dev/test dialect.
+    // sqlite3 note: open_db() passes this value to
+    // DbClient::newSqlite3Client(), whose arg is a connInfo KEY=VALUE string,
+    // not a path — see open_db() in db.cpp for the exact contract and the
+    // Windows path hazards it implies (forward slashes, no quoting needed).
     std::string db_url = "accountd.db";
 
     // JWT（A4：默认 RS256；密钥 PEM 文件）

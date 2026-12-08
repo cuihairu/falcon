@@ -17,12 +17,30 @@ std::shared_ptr<drogon::orm::DbClient> open_db(const std::string& url)
     if (url.rfind("postgresql://", 0) == 0 || url.rfind("postgres://", 0) == 0) {
         return drogon::orm::DbClient::newPgClient(url, 2);
     }
-    // sqlite3 分支实测口径（libdrogon 1.9.11）：newSqlite3Client 认 URI，
-    // 裸文件名会被静默当成进程内共享 :memory: —— 查询全绿但磁盘不产生文件、
-    // 重启即丢、配置的 db.url 形同虚设。故开发/CI 走本分支时只把它当
-    // 进程内句柄标识，跨重启持久化必须用 postgresql://（ACC-SRV-007 的
-    // Windows 腿尤其别踩）。
-    return drogon::orm::DbClient::newSqlite3Client(url, 1);
+    // Sqlite dialect — connInfo contract (drogon 1.9.x): newSqlite3Client's
+    // arg is NOT a path or a URI, it is a KEY=VALUE conn string parsed by
+    // DbConnection::parseConnString, which only emits `filename`. A bare
+    // filename (any path, absolute or relative) parses to zero keys, so
+    // Sqlite3Connection::init() gets an empty filename and sqlite3_open("")
+    // gives a shared in-memory DB: every query succeeds, nothing ever touches
+    // disk, and db.url is silently ignored (ACC-SRV-002 caught this on Linux;
+    // the earlier "URI is required" note was mis-diagnosed — it is the
+    // filename= key, not ?mode=... URI syntax, that matters).
+    //
+    // Parser hazard, so the contract is stated here rather than in the config
+    // file: a backslash starts an escape in this grammar, so a Windows path
+    // written as `filename=C:\Users\...` loses every separator and opens
+    // "C:Users..."; spaces and single quotes terminate the unquoted value, so
+    // Program Files paths must be single-quoted. Forward slashes need no
+    // quoting — sqlite3_open and the Win32 layer both accept them — which is
+    // why the recommended Windows db.url is forward-slashed, unquoted.
+    //
+    // Persisting form: filename=<path>. In-memory dev use: filename=:memory:.
+    std::string conn_info = url;
+    if (conn_info.rfind("filename=", 0) != 0) {
+        conn_info = "filename=" + conn_info;
+    }
+    return drogon::orm::DbClient::newSqlite3Client(conn_info, 1);
 }
 
 void migrate_db(drogon::orm::DbClient& client)

@@ -41,10 +41,25 @@ void parse_listen(const std::string& spec, std::string& host, std::uint16_t& por
     port = static_cast<std::uint16_t>(std::stoi(spec.substr(colon + 1)));
 }
 
+/// Config discovery order: --config flag (caller's job) > the platform's
+/// per-user config home > a CWD-relative "accountd.json" (keeps a bare
+/// `falcon-accountd.exe` launch from silently running on defaults).
+/// Windows has no $HOME; APPDATA/CfgLocalFolder carry the install-free
+/// self-hosted layout the design doc §5 describes. Nothing here assumes
+/// mkdir -p: the loader treats a missing file as "all defaults", so a
+/// first start needs no directory scaffolding.
 std::string default_config_path()
 {
     const char* home = std::getenv("HOME");
+#ifdef _WIN32
+    if (!home || !*home) {
+        home = std::getenv("APPDATA");
+    }
+#endif
     if (home && *home) {
+        // Path separator is written as '/' because the Win32 and MSVC-CRT
+        // path functions both accept forward slashes; it keeps one code path
+        // and one test fixture across platforms.
         return std::string(home) + "/.config/falcon/accountd.json";
     }
     return "accountd.json";

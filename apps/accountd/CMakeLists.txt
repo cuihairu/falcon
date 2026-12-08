@@ -85,6 +85,15 @@ install(TARGETS falcon-accountd
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 
+# ACC-SRV-007 §6 M0: emit a build-root stamp only when the guard chain above
+# actually fell through (all deps present, targets added). A skip leaves NO
+# stamp — CI greps this file to prove accountd was really configured/built on
+# every matrix leg instead of being silently swallowed by an early return().
+# Generator-agnostic (always at ${CMAKE_BINARY_DIR}) unlike the per-target
+# CMakeFiles/*.dir layout, which differs between Ninja/MSBuild/Makefile.
+file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/falcon_accountd_configured.stamp"
+     CONTENT "falcon-accountd falcon_account_core configured+built\n")
+
 # Tests（GTest 在位才编；与 daemon/swarmd 包同守卫形制）
 if(FALCON_BUILD_TESTS)
     add_subdirectory(tests)

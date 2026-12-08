@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <utility>
@@ -38,19 +39,39 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 using accountd_socket_t = SOCKET;
+using accountd_recv_size_t = int;
 static void accountd_test_ensure_winsock() {
     static std::once_flag once;
     std::call_once(once, []() { WSADATA data{}; WSAStartup(MAKEWORD(2, 2), &data); });
 }
 static void accountd_socket_close(accountd_socket_t fd) { ::closesocket(fd); }
+static bool accountd_socket_invalid(accountd_socket_t fd) { return fd == INVALID_SOCKET; }
+// select()'s first argument means "max fd + 1" on POSIX but is a raw SOCKET
+// handle on Windows, and its return codes differ too. The loopback client
+// is small and the harness never needs multiplexing, so a blocking recv()
+// guarded by SO_RCVTIMEO gives the same wait-then-read semantics on every
+// platform with one code path.
+static void accountd_socket_set_recv_timeout_ms(accountd_socket_t fd, int ms) {
+    const DWORD tv = static_cast<DWORD>(ms);
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof(tv));
+}
 #else
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 using accountd_socket_t = int;
+using accountd_recv_size_t = ssize_t;
 static void accountd_test_ensure_winsock() {}
 static void accountd_socket_close(accountd_socket_t fd) { ::close(fd); }
+static bool accountd_socket_invalid(accountd_socket_t fd) { return fd < 0; }
+static void accountd_socket_set_recv_timeout_ms(accountd_socket_t fd, int ms) {
+    timeval tv{};
+    tv.tv_sec = ms / 1000;
+    tv.tv_usec = (ms % 1000) * 1000;
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+}
 #endif
 
 #include <drogon/HttpAppFramework.h>
@@ -165,7 +186,7 @@ inline HttpResponse http_request(
 {
     accountd_test_ensure_winsock();
     accountd_socket_t fd = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) {
+    if (accountd_socket_invalid(fd)) {
         return {};
     }
     sockaddr_in addr{};
@@ -186,32 +207,35 @@ inline HttpResponse http_request(
     req += "Content-Length: " + std::to_string(body.size()) + "\r\n";
     req += "\r\n";
     req += body;
-#ifdef _WIN32
-    ::send(fd, req.data(), static_cast<int>(req.size()), 0);
+    // Windows: send() takes an int length (SOCKET is a handle); POSIX takes
+    // size_t. The loopback request is tiny, so a plain cast is safe either way;
+    // the type is picked per platform to stay conversion-warning clean.
+    #ifdef _WIN32
+    const int req_len = static_cast<int>(req.size());
 #else
-    ::send(fd, req.data(), req.size(), 0);
+    const size_t req_len = req.size();
 #endif
+    if (::send(fd, req.data(), req_len, 0) < 0) {
+        accountd_socket_close(fd);
+        return {};
+    }
 
     HttpResponse out;
     std::string raw;
     char buf[4096];
+    accountd_socket_set_recv_timeout_ms(fd, 100);
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     for (;;) {
-        // 响应完整性判定：EOF 收口，或头齐后可判无体/已足量（204/304
-        // 无 Content-Length，服务器也不 FIN——不能干等 EOF）
+        // Response completeness: close on EOF, or once headers are in and the
+        // body is either absent (204/304, no Content-Length, server sends no
+        // FIN) or has already arrived in full.
         if (response_complete(raw)) break;
-        fd_set rf;
-        FD_ZERO(&rf);
-        FD_SET(fd, &rf);
-        timeval tv{0, 50 * 1000};
-        const int r = ::select(
-            static_cast<int>(fd) + 1, &rf, nullptr, nullptr, &tv);
-        if (r <= 0) {
+        const accountd_recv_size_t n = ::recv(fd, buf, sizeof(buf), 0);
+        if (n == 0) break;  // peer closed: full response in `raw`
+        if (n < 0) {
             if (std::chrono::steady_clock::now() > deadline) break;
-            continue;
+            continue;  // timeout/would-block: poll again until the deadline
         }
-        const ssize_t n = ::recv(fd, buf, sizeof(buf), 0);
-        if (n <= 0) break;
         raw.append(buf, static_cast<size_t>(n));
     }
     accountd_socket_close(fd);
