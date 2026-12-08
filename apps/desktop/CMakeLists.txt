@@ -112,6 +112,7 @@ set(SOURCES
     src/services/dictionary_sync.cpp
     src/services/phrase_sync.cpp
     src/services/update_checker.cpp
+    src/services/account_client.cpp
     src/ipc/http_server.cpp
 )
 
@@ -156,6 +157,7 @@ set(HEADERS
     src/services/task_order.hpp
     src/services/local_store.hpp
     src/services/update_checker.hpp
+    src/services/account_client.hpp
     src/ipc/http_server.hpp
 )
 

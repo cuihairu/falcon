@@ -14,8 +14,10 @@
 #include "pages/device_pages.hpp"
 #include "pages/social_pages.hpp"
 #include "dialogs/flow_dialogs.hpp"
+#include "services/account_client.hpp"
 #include "services/local_store.hpp"
 #include "services/storage_service.hpp"
+#include "support/fake_accountd.hpp"
 #include "utils/qr_code.hpp"
 #include "widgets/proto_widgets.hpp"
 #include "widgets/tray_menu.hpp"
@@ -24,9 +26,13 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QDir>
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QLabel>
 #include <QMenu>
+#include <QNetworkAccessManager>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSet>
@@ -37,6 +43,11 @@
 namespace falcon::desktop {
 
 using proto::NasNodesPage;
+
+// 账号页测试共用的假 accountd 面（见 support/fake_accountd.hpp）
+using falcon::desktop::test::RecordedRequest;
+using falcon::desktop::test::json_result;
+using falcon::desktop::test::verify_ok;
 
 namespace {
 
@@ -1294,6 +1305,184 @@ TEST_F(AccountPageTest, RelationsHeaderTwoLineAndEditButtonSmallForm)
         }
     }
     EXPECT_TRUE(has_sm_edit);
+}
+
+// ============================================================
+// 账号页接账号服务端（ACC-SRV-004）：设备节渲染 / 确认 / 解绑
+// 真 QTcpServer 假 accountd + 注入 NAM 的 AccountClient + 真页面。
+// ============================================================
+
+class AccountPageServerTest : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        ASSERT_TRUE(server_.start());
+        client_ = std::make_unique<AccountClient>(&nam_);
+        client_->set_server_url(server_.url());
+        client_->set_store_path(QDir(temp_dir_.path()).filePath("account_identity.json"));
+        page_ = std::make_unique<proto::AccountPage>();
+        page_->set_account_client(client_.get());
+        // gtest fixture 非 QObject：上下文取 client_（QObject），lambda 设标志
+        QObject::connect(client_.get(), &AccountClient::devices_loaded,
+                         client_.get(),
+                         [this](const QList<BoundDevice>&, const QList<PendingDevice>&) {
+                             devices_arrived_ = true;
+                         });
+    }
+
+    void TearDown() override
+    {
+        client_.reset();
+        server_.close();
+    }
+
+    /// 邮箱验证码登录换取令牌（signed_in 后页面设备节才有内容）
+    void sign_in()
+    {
+        server_.set_next_result(verify_ok());
+        client_->verify_code("a@b.com", "123456", "register");
+        ASSERT_TRUE(falcon::desktop::test::spin_until(
+            [this]() { return client_->is_signed_in(); }));
+    }
+
+    /// 装一台待确认 + 一台已绑定设备，触发页面设备节重渲染
+    void seed_devices()
+    {
+        server_.set_handler([](const RecordedRequest& req) {
+            if (req.method == "GET" && req.path == "/api/v1/devices") {
+                QJsonObject pending;
+                pending["id"] = "dev_pending";
+                pending["display_code"] = "A7F3K2";
+                pending["name"] = "书房 Mac";
+                QJsonObject bound;
+                bound["id"] = "dev_bound";
+                bound["name"] = "客厅 Windows";
+                bound["fingerprint"] = "fp-abc123";
+                QJsonArray pending_arr;
+                pending_arr.append(pending);
+                QJsonArray bound_arr;
+                bound_arr.append(bound);
+                QJsonObject obj;
+                obj["devices"] = bound_arr;
+                obj["pending"] = pending_arr;
+                return json_result(200, obj);
+            }
+            return json_result(204, QJsonObject());
+        });
+        devices_arrived_ = false;
+        client_->fetch_devices();
+        ASSERT_TRUE(falcon::desktop::test::spin_until(
+            [this]() { return devices_arrived_; }));
+    }
+
+    /// 按文本找按钮（页面内唯一）
+    QPushButton* find_button(const QString& text)
+    {
+        for (auto* button : page_->findChildren<QPushButton*>()) {
+            if (button->text() == text) {
+                return button;
+            }
+        }
+        return nullptr;
+    }
+
+    /// 假服务器是否收到某条请求
+    bool server_saw(const QString& method, const QString& path)
+    {
+        for (const auto& r : server_.requests()) {
+            if (r.method == method && r.path == path) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    falcon::desktop::test::FakeAccountd server_;
+    QNetworkAccessManager nam_;
+    std::unique_ptr<AccountClient> client_;
+    std::unique_ptr<proto::AccountPage> page_;
+    QTemporaryDir temp_dir_;
+    bool devices_arrived_ = false;
+};
+
+TEST_F(AccountPageServerTest, DeviceSectionHiddenBeforeLogin)
+{
+    // 未登录时账号页不渲染云端设备节（build_device_section 早返回）
+    for (auto* label : page_->findChildren<QLabel*>()) {
+        EXPECT_NE(label->text(), QStringLiteral("云端可信设备"));
+    }
+}
+
+TEST_F(AccountPageServerTest, DeviceSectionRendersAfterLoginAndFetch)
+{
+    sign_in();
+    seed_devices();
+
+    bool has_title = false;
+    bool has_caption = false;
+    bool has_pending = false;
+    for (auto* label : page_->findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("云端可信设备")) {
+            has_title = true;
+        }
+        if (label->text() == QStringLiteral("账号服务端记录的登录设备：可确认新设备、解绑旧设备")) {
+            has_caption = true;
+        }
+        if (label->text().contains(QStringLiteral("A7F3K2"))) {
+            has_pending = true;
+        }
+    }
+    EXPECT_TRUE(has_title);
+    EXPECT_TRUE(has_caption);
+    EXPECT_TRUE(has_pending);
+}
+
+TEST_F(AccountPageServerTest, ConfirmButtonPostsDeviceConfirmWithBearer)
+{
+    sign_in();
+    seed_devices();
+
+    // 待确认行「确认」按钮：点击 → POST /devices/dev_pending/confirm，带 Bearer
+    QPushButton* confirm_button = find_button(QStringLiteral("确认"));
+    ASSERT_NE(confirm_button, nullptr);
+    confirm_button->click();
+    ASSERT_TRUE(falcon::desktop::test::spin_until([this]() {
+        return server_saw(QStringLiteral("POST"),
+                          QStringLiteral("/api/v1/devices/dev_pending/confirm"));
+    }));
+
+    EXPECT_TRUE(server_saw("POST", "/api/v1/devices/dev_pending/confirm"));
+    bool bearer_ok = false;
+    for (const auto& r : server_.requests()) {
+        if (r.method == "POST" && r.path == "/api/v1/devices/dev_pending/confirm") {
+            bearer_ok = r.authorization.startsWith("Bearer at_1");
+        }
+    }
+    EXPECT_TRUE(bearer_ok);
+}
+
+TEST_F(AccountPageServerTest, RevokeButtonDeletesDeviceWithBearer)
+{
+    sign_in();
+    seed_devices();
+
+    // 已绑定行「解绑」按钮：点击 → DELETE /devices/dev_bound，带 Bearer
+    QPushButton* revoke_button = find_button(QStringLiteral("解绑"));
+    ASSERT_NE(revoke_button, nullptr);
+    revoke_button->click();
+    ASSERT_TRUE(falcon::desktop::test::spin_until([this]() {
+        return server_saw(QStringLiteral("DELETE"),
+                          QStringLiteral("/api/v1/devices/dev_bound"));
+    }));
+
+    EXPECT_TRUE(server_saw("DELETE", "/api/v1/devices/dev_bound"));
+    bool bearer_ok = false;
+    for (const auto& r : server_.requests()) {
+        if (r.method == "DELETE" && r.path == "/api/v1/devices/dev_bound") {
+            bearer_ok = r.authorization.startsWith("Bearer at_1");
+        }
+    }
+    EXPECT_TRUE(bearer_ok);
 }
 
 // ============================================================

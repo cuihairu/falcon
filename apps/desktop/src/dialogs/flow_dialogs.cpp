@@ -6,6 +6,7 @@
 #include "flow_dialogs.hpp"
 
 #include "file_preview.hpp"
+#include "../services/account_client.hpp"
 #include "../services/extraction_service.hpp"
 #include "../services/local_store.hpp"
 #include "../widgets/proto_widgets.hpp"
@@ -1123,13 +1124,14 @@ LoginDialog::LoginDialog(QWidget* parent)
     logo_layout->addWidget(title);
     logo_layout->addStretch(1);
     layout->addWidget(logo_row);
-    auto* sub = new QLabel(tr("本地会话演示：验证码在本机生成，登录后资料保存在本机。"), this);
-    sub->setObjectName("heroDescription");
-    sub->setAlignment(Qt::AlignCenter);
-    sub->setWordWrap(true);
-    layout->addWidget(sub);
+    sub_ = new QLabel(tr("本地会话演示：验证码在本机生成，登录后资料保存在本机。"), this);
+    sub_->setObjectName("heroDescription");
+    sub_->setAlignment(Qt::AlignCenter);
+    sub_->setWordWrap(true);
+    layout->addWidget(sub_);
 
-    layout->addWidget(group_label(tr("手机号"), this));
+    identity_label_ = group_label(tr("手机号"), this);
+    layout->addWidget(identity_label_);
     phone_edit_ = new QLineEdit(this);
     phone_edit_->setPlaceholderText(tr("请输入手机号"));
     layout->addWidget(phone_edit_);
@@ -1153,11 +1155,60 @@ LoginDialog::LoginDialog(QWidget* parent)
     login->setObjectName("primaryButton");
     connect(login, &QPushButton::clicked, this, &LoginDialog::emit_login);
     layout->addWidget(login);
-    layout->addWidget(notice(tr("云端账号服务需后端接入；此处建立的是本地会话。"), this));
+    notice_label_ = notice(tr("云端账号服务需后端接入；此处建立的是本地会话。"), this);
+    layout->addWidget(notice_label_);
+}
+
+void LoginDialog::set_account_client(falcon::desktop::AccountClient* client)
+{
+    account_client_ = client;
+    account_mode_ = client != nullptr;
+    if (!account_mode_) {
+        return;
+    }
+    // 切到账号链路：邮箱 + 邮箱验证注册/登录
+    identity_label_->setText(tr("邮箱"));
+    phone_edit_->setPlaceholderText(tr("请输入邮箱（未注册自动创建账号）"));
+    code_hint_->clear();
+    sub_->setText(tr("邮箱验证码登录 / 注册：验证码发到邮箱，登录后跨设备同步资料与会话。"));
+    // notice() 的正文 QLabel 开了 wordWrap（图标标签没开）——按此特征定位
+    for (QLabel* label : notice_label_->findChildren<QLabel*>()) {
+        if (label->wordWrap()) {
+            label->setText(tr("账号数据由 falcon-accountd 服务端管理；本地仅保存访问令牌。"));
+            break;
+        }
+    }
+    QObject::connect(account_client_, &falcon::desktop::AccountClient::code_sent,
+                     this, [this] {
+                         code_hint_->setText(
+                             tr("验证码已发送，请查收邮件（有效期几分钟）。"));
+                     });
+    QObject::connect(account_client_, &falcon::desktop::AccountClient::signed_in,
+                     this, [this](const falcon::desktop::AccountIdentity& identity) {
+                         code_hint_->clear();
+                         emit login_succeeded(identity.email);
+                         accept();
+                     });
+    QObject::connect(account_client_,
+                     &falcon::desktop::AccountClient::account_failed,
+                     this, [this](const QString& code, const QString& message) {
+                         code_hint_->setText(
+                             tr("%1：%2").arg(code.isEmpty() ? tr("失败") : code, message));
+                     });
 }
 
 void LoginDialog::request_code()
 {
+    if (account_mode_) {
+        const QString email = phone_edit_->text().trimmed();
+        if (!email.contains(QLatin1Char('@')) || !email.contains(QLatin1Char('.'))) {
+            QMessageBox::warning(this, tr("获取验证码"), tr("请输入有效邮箱地址。"));
+            return;
+        }
+        code_hint_->setText(tr("正在发送验证码…"));
+        account_client_->request_code(email, QStringLiteral("register"));
+        return;
+    }
     if (phone_edit_->text().trimmed().size() < 6) {
         QMessageBox::warning(this, tr("获取验证码"), tr("请输入有效手机号（至少 6 位）。"));
         return;
@@ -1168,13 +1219,22 @@ void LoginDialog::request_code()
 
 void LoginDialog::emit_login()
 {
-    const QString phone = phone_edit_->text().trimmed();
+    const QString account = phone_edit_->text().trimmed();
     const QString code = code_edit_->text().trimmed();
-    if (!LocalStore::instance().login(phone, code)) {
+    if (account_mode_) {
+        if (!account.contains(QLatin1Char('@')) || code.size() < 4) {
+            QMessageBox::warning(this, tr("登录"), tr("请输入有效邮箱和验证码。"));
+            return;
+        }
+        // purpose=register：服务端按邮箱是否已存在自动取回或新建（UI-ACC-001）
+        account_client_->verify_code(account, code, QStringLiteral("register"));
+        return;
+    }
+    if (!LocalStore::instance().login(account, code)) {
         QMessageBox::warning(this, tr("登录"), tr("手机号无效或验证码错误/已过期。"));
         return;
     }
-    emit login_succeeded(phone);
+    emit login_succeeded(account);
     accept();
 }
 

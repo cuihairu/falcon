@@ -5,6 +5,7 @@
 
 #include "social_pages.hpp"
 
+#include "../services/account_client.hpp"
 #include "../services/local_store.hpp"
 #include "../widgets/proto_widgets.hpp"
 
@@ -274,6 +275,11 @@ void AccountPage::build_content()
     security_layout->addWidget(setting_row(tr("两步验证"), tr("需账号后端接入后启用"), two_factor, security));
     content->addWidget(security);
 
+    // 账号服务在场且已登录：云端可信设备节（待确认 / 已绑定）
+    if (QWidget* devices = build_device_section()) {
+        content->addWidget(devices);
+    }
+
     // 原型 .flow 两段内容步（阶段 N accent 粗体 + 副行灰小字）+ 尾注
     auto* path = section_card(tr("演进路径"), this);
     auto* path_layout = qobject_cast<QVBoxLayout*>(path->layout());
@@ -315,8 +321,112 @@ void AccountPage::on_login() { emit login_requested(); }
 
 void AccountPage::on_logout()
 {
+    if (account_client_ != nullptr) {
+        // 走账号服务登出（服务端撤销令牌）；本地清理由客户端负责
+        account_client_->logout();
+        return;
+    }
     LocalStore::instance().logout();
     refresh();
+}
+
+void AccountPage::set_account_client(falcon::desktop::AccountClient* client)
+{
+    if (account_client_ == client || client == nullptr) {
+        return;
+    }
+    account_client_ = client;
+    QObject::connect(account_client_, &falcon::desktop::AccountClient::devices_loaded,
+                     this, [this](const QList<falcon::desktop::BoundDevice>& bound,
+                                  const QList<falcon::desktop::PendingDevice>& pending) {
+                         sync_device_lists(bound, pending);
+                     });
+    // 会话被撤销 / 资料更新：刷新页面态（资料卡身份、设备节可见性）
+    QObject::connect(account_client_, &falcon::desktop::AccountClient::signed_out,
+                     this, [this]() { refresh(); });
+    QObject::connect(account_client_, &falcon::desktop::AccountClient::profile_loaded,
+                     this, [this]() { refresh(); });
+    refresh();
+}
+
+void AccountPage::sync_device_lists(
+    const QList<falcon::desktop::BoundDevice>& bound,
+    const QList<falcon::desktop::PendingDevice>& pending)
+{
+    bound_devices_ = bound;
+    pending_devices_ = pending;
+    // 已登录且拿到设备快照：确保设备节可见（重建内容）
+    refresh();
+}
+
+void AccountPage::on_confirm_device()
+{
+    auto* button = qobject_cast<QPushButton*>(sender());
+    if (button == nullptr || account_client_ == nullptr) {
+        return;
+    }
+    account_client_->confirm_device(button->property(kIdProperty).toString());
+}
+
+void AccountPage::on_revoke_device()
+{
+    auto* button = qobject_cast<QPushButton*>(sender());
+    if (button == nullptr || account_client_ == nullptr) {
+        return;
+    }
+    account_client_->revoke_device(button->property(kIdProperty).toString());
+}
+
+QWidget* AccountPage::build_device_section()
+{
+    if (account_client_ == nullptr || !account_client_->is_signed_in()) {
+        return nullptr;
+    }
+
+    auto* card = section_card(tr("云端可信设备"), this);
+    auto* layout = qobject_cast<QVBoxLayout*>(card->layout());
+
+    auto* caption = new QLabel(tr("账号服务端记录的登录设备：可确认新设备、解绑旧设备"), card);
+    caption->setObjectName("summaryCaption");
+    caption->setWordWrap(true);
+    layout->addWidget(caption);
+
+    if (pending_devices_.isEmpty() && bound_devices_.isEmpty()) {
+        auto* empty = new QLabel(tr("暂无其他设备"), card);
+        empty->setObjectName("summaryCaption");
+        layout->addWidget(empty);
+        return card;
+    }
+
+    // 待确认设备：展示配对码 + 确认按钮（UI-ACC-004 设备确认）
+    for (const falcon::desktop::PendingDevice& device : pending_devices_) {
+        auto* confirm = new QPushButton(tr("确认"), card);
+        confirm->setObjectName("toolButton");
+        confirm->setProperty(kIdProperty, device.id);
+        QObject::connect(confirm, &QPushButton::clicked, this,
+                         &AccountPage::on_confirm_device);
+        const QString desc = device.name.isEmpty()
+                                 ? tr("配对码 %1").arg(device.display_code)
+                                 : tr("%1 · 配对码 %2").arg(device.name, device.display_code);
+        layout->addWidget(setting_row(tr("待确认设备"), desc, confirm, card));
+    }
+
+    // 已绑定设备：名称 + 解绑按钮（UI-ACC-005 设备解绑）
+    for (const falcon::desktop::BoundDevice& device : bound_devices_) {
+        auto* revoke = new QPushButton(tr("解绑"), card);
+        revoke->setObjectName("toolButton");
+        revoke->setProperty("dangerRole", true);
+        revoke->setProperty(kIdProperty, device.id);
+        QObject::connect(revoke, &QPushButton::clicked, this,
+                         &AccountPage::on_revoke_device);
+        layout->addWidget(setting_row(device.name.isEmpty() ? tr("设备") : device.name,
+                                      device.fingerprint.isEmpty()
+                                          ? tr("已绑定")
+                                          : device.fingerprint,
+                                      revoke, card));
+    }
+
+    return card;
 }
 
 // ============================================================

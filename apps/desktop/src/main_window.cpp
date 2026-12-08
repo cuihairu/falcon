@@ -31,6 +31,7 @@
 #include "services/task_order.hpp"
 #include "services/local_store.hpp"
 #include "services/update_checker.hpp"
+#include "services/account_client.hpp"
 #include "utils/icon_utils.hpp"
 
 #include <QHBoxLayout>
@@ -1016,11 +1017,33 @@ void MainWindow::open_add_node_dialog()
 
 void MainWindow::open_login_dialog()
 {
+    // ACC-SRV-004：登录入口接账号服务端（邮箱验证注册/登录）。服务端地址取
+    // QSettings，缺省本机 accountd 端口 8340（apps/accountd 默认 listen）。
+    ensure_account_client();
     proto::LoginDialog dialog(this);
+    dialog.set_account_client(account_client_);
     connect(&dialog, &proto::LoginDialog::login_succeeded, this, [this](const QString&) {
         refresh_proto_pages();
     });
     dialog.exec();
+}
+
+void MainWindow::ensure_account_client()
+{
+    if (account_client_) {
+        return;
+    }
+    account_client_ = new AccountClient(this);
+    const QString url =
+        QSettings().value(QStringLiteral("desktop/account_service_url"),
+                          QStringLiteral("http://127.0.0.1:8340"))
+            .toString();
+    if (!url.isEmpty()) {
+        account_client_->set_server_url(url);
+    }
+    account_client_->restore_local_session();
+    connect(account_client_, &AccountClient::signed_out, this,
+            [this]() { refresh_proto_pages(); });
 }
 
 void MainWindow::open_edit_profile_dialog()
@@ -1445,6 +1468,10 @@ void MainWindow::create_pages()
 
     auto* account_page = new proto::AccountPage(this);
     content_stack_->addWidget(account_page);
+    // ACC-SRV-004：账号页接账号服务端客户端——已登录态恢复时直接渲染云端
+    // 设备节；登录/登出/资料更新经客户端信号刷新本页。
+    ensure_account_client();
+    account_page->set_account_client(account_client_);
     connect(account_page, &proto::AccountPage::edit_profile_requested,
             this, [this]() { open_edit_profile_dialog(); });
     connect(account_page, &proto::AccountPage::friends_requested,

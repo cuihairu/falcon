@@ -830,6 +830,7 @@ add_executable(falcon_desktop_device_tests
     ../src/services/local_store.cpp
     ../src/services/local_store_social.cpp
     ../src/services/storage_service.cpp
+    ../src/services/account_client.cpp
     ../src/services/archive_extract.cpp
     ../src/services/extraction_service.cpp
     ../src/utils/icon_utils.cpp
@@ -841,6 +842,7 @@ target_link_libraries(falcon_desktop_device_tests
         Qt6::Core
         Qt6::Gui
         Qt6::Widgets
+        Qt6::Network
         Qt6::Concurrent
         Qt6::Svg
         Qt6::Multimedia
@@ -867,5 +869,33 @@ target_include_directories(falcon_desktop_device_tests
 target_compile_features(falcon_desktop_device_tests PRIVATE cxx_std_17)
 
 gtest_discover_tests(falcon_desktop_device_tests
+    DISCOVERY_TIMEOUT 30
+)
+
+# AccountClient 回环测试（ACC-SRV-004）：QCoreApplication 事件循环 + 真实
+# QTcpServer 假 accountd + 真实 QNetworkAccessManager，覆盖注册/会话/资料/
+# 设备/换邮箱的 REST 契约与本地凭据落盘。自定义 main（无 gtest_main）。
+add_executable(falcon_desktop_account_tests
+    account_client_test.cpp
+    ../src/services/account_client.cpp
+)
+
+target_link_libraries(falcon_desktop_account_tests
+    PRIVATE
+        Qt6::Core
+        Qt6::Network
+        GTest::gtest
+        Threads::Threads
+)
+
+target_include_directories(falcon_desktop_account_tests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/..
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+
+target_compile_features(falcon_desktop_account_tests PRIVATE cxx_std_17)
+
+gtest_discover_tests(falcon_desktop_account_tests
     DISCOVERY_TIMEOUT 30
 )

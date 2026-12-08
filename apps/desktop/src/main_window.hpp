@@ -45,6 +45,7 @@ class ThemeManager;
 class SpeedFloatWidget;
 class DownloadService;
 class ExtractionService;
+class AccountClient;
 class UpdateChecker;
 struct UrlInfo;
 struct IncomingDownloadRequest;
@@ -183,6 +184,7 @@ private:
     /// 全量行喂 DownloadPage 的「设备间传输」合成行
     void poll_device_transfers();
     void open_login_dialog();
+    void ensure_account_client();
     void open_edit_profile_dialog();
     bool add_download_task(const QString& url, bool start_immediately);
     /// 带 output_directory / auto_file_renaming 的变体（todo UI-DL-008
@@ -242,6 +244,9 @@ private:
 
     // 解压作业服务（todo F-DL-EXTRACT；右键「解压到…」/ 完成时自动解压）
     ExtractionService* extraction_service_ = nullptr;
+
+    // 账号服务端客户端（ACC-SRV-004；邮箱验证注册/登录、会话/资料/设备/换邮箱）
+    AccountClient* account_client_ = nullptr;
 
     // 启动检查更新（设置页内的检查器归 SettingsPage 自持）
     UpdateChecker* update_checker_;

@@ -30,6 +30,7 @@ class QRubberBand;
 namespace falcon {
 namespace desktop {
 class ExtractionService;
+class AccountClient;
 }
 }
 
@@ -228,11 +229,17 @@ private:
 };
 
 /** 登录（本地会话）：手机号 + 本地验证码闭环 */
+class AccountClient;
+
 class LoginDialog : public QDialog
 {
     Q_OBJECT
 public:
     explicit LoginDialog(QWidget* parent = nullptr);
+
+    /// 注入账号服务端客户端（ACC-SRV-004）：非空时走邮箱验证注册/登录真链路；
+    /// 为空时保持原型本地演示（手机号 + 本机验证码）。
+    void set_account_client(falcon::desktop::AccountClient* client);
 
 signals:
     void login_succeeded(const QString& phone);
@@ -245,6 +252,11 @@ private:
     QLineEdit* phone_edit_ = nullptr;
     QLineEdit* code_edit_ = nullptr;
     QLabel* code_hint_ = nullptr;
+    QLabel* sub_ = nullptr;
+    QLabel* identity_label_ = nullptr;
+    QWidget* notice_label_ = nullptr;
+    bool account_mode_ = false;
+    falcon::desktop::AccountClient* account_client_ = nullptr;
 };
 
 /** 编辑资料（屏22）：昵称本地持久化 */
