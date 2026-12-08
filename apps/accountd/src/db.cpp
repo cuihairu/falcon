@@ -95,6 +95,59 @@ void migrate_db(drogon::orm::DbClient& client)
         "  expires_at INTEGER NOT NULL,"
         "  revoked_at INTEGER,"
         "  rotated_from INTEGER REFERENCES sessions(id))");
+    // M3（§2）：好友关系 + 分享组（F17/F18）。users.friend_list_version
+    // 已在建表语句中（F17「两边共享同一关系版本」）。
+    client.execSqlSync(
+        "CREATE TABLE IF NOT EXISTS friendships ("
+        "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "  requester_id INTEGER NOT NULL REFERENCES users(id),"
+        "  addressee_id INTEGER NOT NULL REFERENCES users(id),"
+        "  status TEXT NOT NULL,"  // pending | accepted | ignored
+        "  version INTEGER NOT NULL DEFAULT 0,"
+        "  created_at INTEGER NOT NULL,"
+        "  updated_at INTEGER NOT NULL,"
+        "  UNIQUE (requester_id, addressee_id))");
+    client.execSqlSync(
+        "CREATE TABLE IF NOT EXISTS share_groups ("
+        "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "  name TEXT NOT NULL,"
+        "  owner_id INTEGER NOT NULL REFERENCES users(id),"
+        "  permission_version INTEGER NOT NULL DEFAULT 1,"  // 成员/权限变更 +1
+        "  key_version INTEGER NOT NULL DEFAULT 0,"         // 当前组密钥版本
+        "  created_at INTEGER NOT NULL)");
+    client.execSqlSync(
+        "CREATE TABLE IF NOT EXISTS group_members ("
+        "  group_id INTEGER NOT NULL REFERENCES share_groups(id),"
+        "  user_id INTEGER NOT NULL REFERENCES users(id),"
+        "  role TEXT NOT NULL,"         // owner | member
+        "  state TEXT NOT NULL,"        // invited | active | revoked
+        "  key_version_seen INTEGER NOT NULL DEFAULT 0,"
+        "  updated_at INTEGER NOT NULL,"
+        "  PRIMARY KEY (group_id, user_id))");
+    // F18：每种共享数据单独授权（kind 与原型三项对齐）
+    client.execSqlSync(
+        "CREATE TABLE IF NOT EXISTS group_permissions ("
+        "  group_id INTEGER NOT NULL REFERENCES share_groups(id),"
+        "  kind TEXT NOT NULL,"         // files | downloads | dictionary
+        "  allowed INTEGER NOT NULL DEFAULT 0,"
+        "  PRIMARY KEY (group_id, kind))");
+    // 密钥轮换版本化（F18）：版本号单调递增，服务端只记版本不记明文
+    client.execSqlSync(
+        "CREATE TABLE IF NOT EXISTS group_keys ("
+        "  group_id INTEGER NOT NULL REFERENCES share_groups(id),"
+        "  key_version INTEGER NOT NULL,"
+        "  created_by INTEGER NOT NULL REFERENCES users(id),"
+        "  created_at INTEGER NOT NULL,"
+        "  PRIMARY KEY (group_id, key_version))");
+    // A10：服务端只存密文（wrapped_key 为 hex 文本，与 avatar/公钥同因：
+    // sqlite3 绑定器无 BLOB 方言对等保证，hex 字节级无损）
+    client.execSqlSync(
+        "CREATE TABLE IF NOT EXISTS group_key_wraps ("
+        "  group_id INTEGER NOT NULL,"
+        "  key_version INTEGER NOT NULL,"
+        "  device_id INTEGER NOT NULL REFERENCES devices(id),"
+        "  wrapped_key TEXT NOT NULL,"
+        "  PRIMARY KEY (group_id, key_version, device_id))");
 }
 
 } // namespace falcon::accountd

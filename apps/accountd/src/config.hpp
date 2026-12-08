@@ -62,6 +62,14 @@ struct AccountdConfig
     std::int64_t avatar_max_bytes = 262144;      // 头像 256KB（§3.4）
     int nickname_max = 64;                       // 昵称 64 字符（§3.4）
 
+    // 好友面（§3.5 F17）：§4 未给这两条数值，取与设备面同量级的
+    // 实现级默认并写入配置面
+    std::int64_t friend_request_per_ip_1h = 30;
+    std::int64_t friend_request_per_user_1h = 20;
+    // 分享组面（§3.6）：§4 未给数值，取与资料面同量级的实现级默认
+    int group_name_max = 64;                     // 组名上限
+    int group_max_members = 100;                // 成员上限
+
     /// 从 JSON 文件加载（缺失文件按全默认值——首启即就绪）
     static AccountdConfig load_file(const std::string& path);
 

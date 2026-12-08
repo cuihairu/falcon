@@ -12,6 +12,7 @@
 #include "auth_controller.hpp"
 #include "email_change_controller.hpp"
 #include "device_controller.hpp"
+#include "friend_controller.hpp"
 #include "profile_controller.hpp"
 #include "session_controller.hpp"
 
@@ -56,6 +57,13 @@ void force_link_controllers()
     (void)&DeviceController::attest;
     (void)&EmailChangeController::request_change;
     (void)&EmailChangeController::confirm_change;
+    (void)&FriendController::create_request;
+    (void)&FriendController::list_requests;
+    (void)&FriendController::accept_request;
+    (void)&FriendController::ignore_request;
+    (void)&FriendController::withdraw_request;
+    (void)&FriendController::list_friends;
+    (void)&FriendController::remove_friend;
 }
 
 } // namespace falcon::accountd

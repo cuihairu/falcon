@@ -260,6 +260,12 @@ protected:
     {
         if (!db_) return;
         // 子表先清（sqlite 未开外键约束，但清序照依赖方向，防遗留行串扰）
+        db_->execSqlSync("DELETE FROM group_key_wraps");
+        db_->execSqlSync("DELETE FROM group_keys");
+        db_->execSqlSync("DELETE FROM group_permissions");
+        db_->execSqlSync("DELETE FROM group_members");
+        db_->execSqlSync("DELETE FROM share_groups");
+        db_->execSqlSync("DELETE FROM friendships");
         db_->execSqlSync("DELETE FROM devices");
         db_->execSqlSync("DELETE FROM email_changes");
         db_->execSqlSync("DELETE FROM sessions");

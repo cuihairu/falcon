@@ -117,6 +117,20 @@ AccountdConfig config_from_json(const std::string& text)
         read_int(j["profile"], "nickname_max", nickname_max);
         cfg.nickname_max = static_cast<int>(nickname_max);
     }
+    if (j.contains("friends") && j["friends"].is_object()) {
+        read_int(j["friends"], "request_per_ip_per_hour",
+                 cfg.friend_request_per_ip_1h);
+        read_int(j["friends"], "request_per_user_per_hour",
+                 cfg.friend_request_per_user_1h);
+    }
+    if (j.contains("groups") && j["groups"].is_object()) {
+        std::int64_t name_max = cfg.group_name_max;
+        read_int(j["groups"], "name_max", name_max);
+        cfg.group_name_max = static_cast<int>(name_max);
+        std::int64_t max_members = cfg.group_max_members;
+        read_int(j["groups"], "max_members", max_members);
+        cfg.group_max_members = static_cast<int>(max_members);
+    }
     return cfg;
 }
 
