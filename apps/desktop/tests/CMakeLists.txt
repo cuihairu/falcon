@@ -236,7 +236,46 @@ gtest_discover_tests(falcon_desktop_clipboard_tests
 
 # StorageService 测试（QCoreApplication 级）：网络成功路径全走回环
 # MockHttpServer（storage 包共享基建），失败路径 127.0.0.1:1 回环连接拒绝
-# ——不出网。自定义 main（QSettings 隔离到临时目录 + QCoreApplication）。
+# 对话框 → 下载引擎选项映射回归（UI-DL-001 / UI-RD-002 差异 44 接线面）：
+# 保存路径/文件名/UA 从 AddDownloadDialog 落到 DownloadOptions，回环
+# MockHttpServer 承接请求并断言 UA 头 + 落盘文件。单栏引擎，不出网。
+add_executable(falcon_desktop_add_task_tests
+    add_download_task_from_dialog_test.cpp
+    ../src/dialogs/add_download_dialog.cpp
+    ../src/utils/url_detector.cpp
+    ../resources.qrc
+)
+
+target_link_libraries(falcon_desktop_add_task_tests
+    PRIVATE
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Widgets
+        Falcon::core
+        Falcon::protocols
+        Falcon::drives
+        Qt6::Network
+        GTest::gtest
+        Threads::Threads
+)
+
+target_include_directories(falcon_desktop_add_task_tests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+        ${CMAKE_SOURCE_DIR}/libs/protocols/plugins/http
+        ${CMAKE_SOURCE_DIR}/libs/storage/tests/unit
+        ${CMAKE_SOURCE_DIR}/libs/drives/include
+)
+
+target_compile_features(falcon_desktop_add_task_tests PRIVATE cxx_std_17)
+
+gtest_discover_tests(falcon_desktop_add_task_tests
+    DISCOVERY_TIMEOUT 30
+    PROPERTIES QT_QPA_PLATFORM offscreen
+)
+
+# 失败路径 127.0.0.1:1 回环连接拒绝——不出网。自定义 main（QSettings
+# 隔离到临时目录 + QCoreApplication）。
 add_executable(falcon_desktop_storage_tests
     storage_service_test.cpp
     ../src/services/storage_service.cpp
@@ -307,6 +346,7 @@ gtest_discover_tests(falcon_desktop_theme_tests
 
 # DownloadPage 多选批量动作回归测试（QApplication 级，todo UI-DL-007）：
 # 钉住已完成视图多选契约——视图切换联动选择模式、快照刷新按任务 id
+
 # 保持选择、批量删除只发选中项、全选覆盖全部可见行。自定义 main
 # （QApplication + offscreen 回落，无 gtest_main）。
 add_executable(falcon_desktop_page_tests

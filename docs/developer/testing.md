@@ -10,6 +10,8 @@ libs/protocols/tests/
 libs/storage/tests/
 libs/drives/tests/
 apps/daemon/tests/
+apps/swarmd/tests/
+apps/desktop/tests/
 ```
 
 These libraries currently contain:
@@ -176,6 +178,43 @@ TEST(DownloadEngineIntegration, AddThenStartTask) {
         task->status() == falcon::TaskStatus::Failed);
 }
 ```
+
+## Desktop (Qt) tests
+
+`apps/desktop/tests/` holds the desktop suites. Each is a separate CTest
+executable (`falcon_desktop_*`); several use a hand-written `main` that
+creates a `QApplication` because a test constructs widgets. They run
+headless:
+
+```bash
+cmake -B build-desktop -S . -DFALCON_BUILD_DESKTOP=ON
+cmake --build build-desktop
+ctest --test-dir build-desktop -R falcon_desktop --output-on-failure
+```
+
+Run one binary directly with `QT_QPA_PLATFORM=offscreen` and an isolated
+`XDG_CONFIG_HOME`, so tests never read or write the real user config:
+
+```bash
+XDG_CONFIG_HOME=/tmp/falcon-test-home QT_QPA_PLATFORM=offscreen \
+  ./build-desktop/bin/falcon_desktop_page_tests --gtest_filter='DownloadPageTest.*'
+```
+
+Conventions worth following:
+
+- **Separate widget construction from `exec()`.** Context menus are built
+  by a public `build_*_context_menu()` that returns a `QMenu`; a thin
+  wrapper calls `exec()`. Tests call the builder, never block on a menu.
+- **No network.** HTTP-dependent tests start an in-process loopback
+  server (`libs/storage/tests/unit/mock_http_server.hpp`) and assert on
+  the requests it saw. The engine still needs a protocol handler: register
+  one via `DownloadEngine::register_handler_factory()` with
+  `falcon::protocols::create_http_handler()` (see
+  `add_download_task_from_dialog_test.cpp`); the default engine has none.
+  The mock server answers `GET` only unless the handler also accepts
+  `HEAD` — the HTTP plugin probes size with `HEAD`.
+- **Negative controls.** After making a UI test pass, revert the
+  production change once and confirm the test turns red, then restore.
 
 ## Coverage
 

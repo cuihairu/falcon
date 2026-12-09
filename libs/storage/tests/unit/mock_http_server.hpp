@@ -149,6 +149,19 @@ public:
         return requests_;
     }
 
+    /// 最近一次请求的头（键小写化；无请求为空 map）
+    std::map<std::string, std::string> last_request_headers() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return last_headers_;
+    }
+
+    /// 最近一次请求头中的指定键（小写键），不存在返回空串
+    std::string last_request_header(const std::string& lower_key) const {
+        const auto headers = last_request_headers();
+        const auto it = headers.find(lower_key);
+        return it == headers.end() ? std::string() : it->second;
+    }
+
     /// 各请求的请求体（与 requests() 一一对应；无体请求为空串）。
     /// 上传内容回读断言用（UI-CLOUD-002：PUT body == 本地文件字节）。
     std::vector<std::string> bodies() const {
@@ -236,6 +249,7 @@ private:
             std::lock_guard<std::mutex> lock(mutex_);
             requests_.emplace_back(line.substr(0, sp1), line.substr(sp1 + 1, sp2 - sp1 - 1));
             bodies_.push_back(std::move(body));
+            last_headers_ = request_headers;
         }
 
         const Response resp =
@@ -292,6 +306,7 @@ private:
     mutable std::mutex mutex_;
     std::vector<std::pair<std::string, std::string>> requests_;
     std::vector<std::string> bodies_;
+    std::map<std::string, std::string> last_headers_;  // 最近一次请求头（小写键）
 };
 
 #endif  // FALCON_STORAGE_TESTS_MOCK_HTTP_SERVER_HPP
