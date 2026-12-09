@@ -853,6 +853,29 @@ void MainWindow::on_redownload_requested(const QString& url, const QString& outp
     add_download_task(url, true, output_dir, true);
 }
 
+void MainWindow::show_redownload_dialog(const QString& url, const QString& output_dir)
+{
+    UrlInfo info = UrlDetector::parse_url(url);
+    info.original_url = info.decoded_url = url;
+    const QString file_name = QFileInfo(url).fileName();
+    if (!file_name.isEmpty()) {
+        info.file_name = file_name;
+    }
+    info.is_valid = true;
+
+    AddDownloadDialog dialog(info, this);
+    if (!output_dir.isEmpty()) {
+        dialog.set_default_save_path(output_dir);
+    }
+    dialog.show();
+    dialog.raise();
+    dialog.activateWindow();
+    if (dialog.exec() != QDialog::Accepted) {
+        return;  // 用户取消：不建任务
+    }
+    add_download_task(url, true, dialog.get_save_path(), true);
+}
+
 void MainWindow::on_priority_changed(falcon::TaskId id, falcon::TaskPriority priority)
 {
     if (!download_service_) {

@@ -119,13 +119,9 @@ void DownloadPage::on_more_options_clicked()
 
         menu.addSeparator();
 
-        auto* redownload_action = menu.addAction(tr("重新下载"));
+        auto* redownload_action =
+            create_redownload_action(menu, selected_url, selected_dir);
         redownload_action->setEnabled(selected_id != 0 && !selected_url.isEmpty());
-        connect(redownload_action, &QAction::triggered, this,
-                [this, selected_url, selected_dir]() {
-                    // UI-DL-008：沿用原链接与保存目录
-                    emit redownload_requested(selected_url, selected_dir);
-                });
 
         auto* open_dir_action = menu.addAction(tr("打开所在文件夹"));
         open_dir_action->setEnabled(selected_id != 0 && !selected_dir.isEmpty());
@@ -452,6 +448,18 @@ void DownloadPage::show_context_menu(const QPoint& pos)
     delete menu;  // 建时即挂 this，exec 完毕即收（同传输菜单惯例）
 }
 
+QAction* DownloadPage::create_redownload_action(QMenu& menu, const QString& url,
+                                              const QString& output_dir)
+{
+    auto* action = menu.addAction(tr("重新下载"));
+    action->setEnabled(!url.isEmpty());
+    connect(action, &QAction::triggered, this, [this, url, output_dir]() {
+        // UI-DL-008：沿用原链接与保存目录
+        emit redownload_requested(url, output_dir);
+    });
+    return action;
+}
+
 QMenu* DownloadPage::build_task_context_menu(int row)
 {
     const auto* record = record_at_row(row);
@@ -533,6 +541,15 @@ QMenu* DownloadPage::build_task_context_menu(int row)
                 [this, save_path_for_open]() {
                     open_task_file(save_path_for_open);
                 });
+
+        // UI-RD-002 差异 42：原型已完成行菜单含「重新下载」——复用批量
+        // 菜单同一装配（红下载信号 → MainWindow 沿用原目录 + 同名不覆盖）
+        const QString redownload_dir =
+            QFileInfo(save_path_for_open.isEmpty()
+                          ? QString::fromStdString(record->snapshot.url)
+                          : save_path_for_open).absolutePath();
+        create_redownload_action(*menu, QString::fromStdString(record->snapshot.url),
+                                 redownload_dir);
 
         // UI-DL-006: 重命名（仅文件名，磁盘与任务记录同步；打开入口随
         // 快照刷新自动指向新路径）

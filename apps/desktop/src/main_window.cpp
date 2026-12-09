@@ -1193,7 +1193,7 @@ void MainWindow::create_pages()
     connect(download_page_, &DownloadPage::remove_finished_tasks_requested,
             this, &MainWindow::on_remove_finished_tasks_requested);
     connect(download_page_, &DownloadPage::redownload_requested,
-            this, &MainWindow::on_redownload_requested);
+            this, &MainWindow::show_redownload_dialog);
     connect(download_page_, &DownloadPage::priority_changed,
             this, &MainWindow::on_priority_changed);
     connect(download_page_, &DownloadPage::pause_requested,

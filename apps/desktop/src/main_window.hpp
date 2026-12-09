@@ -174,6 +174,9 @@ private:
     void update_global_search_results(const QString& query, int category);
     void activate_global_search_result(const QString& action, const QString& value);
     void show_add_download_dialog(UrlInfo url_info, const IncomingDownloadRequest* request_context);
+    /// 重新下载对话框（差异 42）：预填原文件名 + 原保存目录，确认后沿用
+    /// 同一 redownload 路径（原目录 + 同名不覆盖），取消不建任务
+    void show_redownload_dialog(const QString& url, const QString& output_dir);
     /** 数据变化后刷新全部本地数据页（设备域 + 社交域） */
     void refresh_proto_pages();
 

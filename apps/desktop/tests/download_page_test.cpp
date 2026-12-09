@@ -771,6 +771,44 @@ TEST_F(DownloadPageTest, CompletedSingleMenuCarriesSelectAllAndEnabledPurge)
     delete menu;
 }
 
+// 「重新下载」行右键（UI-RD-002 差异 42）：已完成行菜单含此项——发出
+// 原链接 + 原保存目录（UI-DL-008 语义，MainWindow 同名不覆盖）；下载中行
+// 不出该项。
+TEST_F(DownloadPageTest, CompletedMenuRedownloadEmitsOriginalUrlAndDir)
+{
+    auto completed = snapshots({1});
+    completed[0].output_path = "/tmp/falcon-page-test/kept/file-1.bin";
+    page_->update_tasks(completed);
+
+    std::vector<std::pair<QString, QString>> requests;
+    const auto conn = QObject::connect(
+        page_.get(), &DownloadPage::redownload_requested,
+        [&](const QString& url, const QString& dir) {
+            requests.emplace_back(url, dir);
+        });
+
+    auto* menu = page_->build_task_context_menu(row_of_id(*page_, 1));
+    ASSERT_NE(menu, nullptr);
+    auto* redownload = action_with_text(*menu, QStringLiteral("重新下载"));
+    ASSERT_NE(redownload, nullptr) << "已完成行菜单须含「重新下载」";
+    EXPECT_TRUE(redownload->isEnabled());
+    redownload->trigger();
+    ASSERT_EQ(requests.size(), 1u);
+    EXPECT_EQ(requests[0].first, QString::fromStdString(completed[0].url));
+    EXPECT_EQ(requests[0].second, QStringLiteral("/tmp/falcon-page-test/kept"));
+    delete menu;
+
+    auto active = snapshots({2});
+    active[0].status = falcon::TaskStatus::Downloading;
+    page_->set_view_mode(DownloadViewMode::Downloading);
+    page_->update_tasks(active);
+    menu = page_->build_task_context_menu(row_of_id(*page_, 2));
+    ASSERT_NE(menu, nullptr);
+    EXPECT_EQ(action_with_text(*menu, QStringLiteral("重新下载")), nullptr)
+        << "下载中行菜单不出「重新下载」";
+    delete menu;
+}
+
 // 「移动文件到」（UI-RD-002 差异 43）：标签目录项 + 自定义路径…
 // 默认目录（= 当前所在目录）勾选置灰；点「软件」发出 Software 目标；
 // 自定义路径经注入桩取目标后发出，取消不发

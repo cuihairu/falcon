@@ -102,6 +102,11 @@ public:
     /// 「自定义路径…」目录选择器（默认弹 QFileDialog；测试注入桩，
     /// 返回空串 = 取消）。挂载点 store_custom_dir_picker
     void set_custom_dir_picker(std::function<QString(QWidget*)> picker);
+    /// 「重新下载」动作（UI-DL-008 语义）：沿用原链接与保存目录（auto rename
+    /// 不覆盖），经 redownload_requested 出站。批量菜单与已完成行右键菜单
+    /// 共用同一装配（UI-RD-002 差异 42），url 为空时置灰。
+    QAction* create_redownload_action(QMenu& menu, const QString& url,
+                                      const QString& output_dir);
     void set_view_mode(DownloadViewMode mode);
     void set_display_style(TaskDisplayStyle style);
     /// 顶栏搜索框回车 → 按文件名过滤当前视图（空串清除过滤）
