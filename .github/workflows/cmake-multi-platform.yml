@@ -152,7 +152,15 @@ jobs:
           # in CI (same root cause as the ubuntu false green).
           # jsoncpp: DrogonConfig's find_dependency(Jsoncpp) is a hard
           # requirement for consumers (accountd Configure).
-          brew install cmake ninja curl expat googletest nlohmann-json jsoncpp openssl@3 2>/dev/null || brew upgrade cmake ninja curl expat googletest nlohmann-json jsoncpp openssl 2>/dev/null || true
+          # openssl / c-ares / brotli / util-linux: what drogon expects when
+          # built below; drogon's FindUUID needs util-linux's libuuid on macOS.
+          # Formula names without @ fall back to the installed version when it
+          # is present (no CELLAR var set), so a runner preinstall is reused;
+          # the check after drogon builds asserts that reuse.
+          brew install cmake ninja curl expat googletest nlohmann-json jsoncpp \
+            openssl@3 c-ares brotli util-linux 2>/dev/null \
+            || brew upgrade cmake ninja curl expat googletest nlohmann-json \
+              jsoncpp openssl c-ares brotli util-linux 2>/dev/null || true
 
       # drogon (ACC-SRV-001 account service, apps/accountd): the manifest
       # (vcpkg.json) lists drogon, but this job installs no vcpkg packages on
@@ -213,6 +221,18 @@ jobs:
           # Prove it configured against 3.x, not the runner default 4.x.
           grep -E "OPENSSL_(INCLUDE|SSL|CRYPTO)|OPENSSL_VERSION" \
             /tmp/drogon/build/CMakeCache.txt | head
+          # DrogonConfig hard-requires these for consumers (accountd Configure).
+          # Both must sit under the brew prefix: find_package looks there, not
+          # under util-linux/openssl keg-only subdirectories.
+          BREW="$(brew --prefix)"
+          for pkg in Jsoncpp UUID; do
+            hit="$(find "$BREW" -maxdepth 5 -name "${pkg}Config.cmake" 2>/dev/null | head -1)"
+            echo "${pkg}Config: ${hit:-MISSING}"
+            case "${hit:-}" in
+              "$BREW"/*) ;;
+              *) echo "::error::${pkg}Config.cmake not under the brew prefix"; exit 1 ;;
+            esac
+          done
 
       - name: Setup vcpkg (Windows)
         if: matrix.os == 'windows-latest'
