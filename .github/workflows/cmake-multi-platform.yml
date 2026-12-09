@@ -144,24 +144,22 @@ jobs:
 
       - name: Install dependencies (macOS)
         if: matrix.os == 'macos-latest'
-        timeout-minutes: 5
+        timeout-minutes: 10
         run: |
-          # googletest: the GTest_DIR hint branch in Dependencies.cmake already
-          # supports the brew layout (/opt/homebrew/lib/cmake/GTest), but the
-          # dependency list never installed it -- macOS tests never really ran
-          # in CI (same root cause as the ubuntu false green).
+          # Everything brew-based in ONE install: brew refuses a second
+          # `brew install` while its postinstall holds the process lock, and
+          # the call in the drogon step below then exited 1 (run 48245541268).
+          # googletest: Dependencies.cmake's GTest_DIR hint branch expects the
+          # brew CMake layout; the list never installed it before.
           # jsoncpp: DrogonConfig's find_dependency(Jsoncpp) is a hard
           # requirement for consumers (accountd Configure).
           # openssl / c-ares / brotli / util-linux / sqlite: what drogon
           # expects when built below (drogon's FindUUID needs util-linux's
-          # libuuid; sqlite is fatal when BUILD_SQLITE3=ON, zlib when not).
-          # Formula names without @ fall back to the installed version when it
-          # is present (no CELLAR var set), so a runner preinstall is reused;
-          # the check after drogon builds asserts that reuse.
+          # libuuid; missing sqlite is fatal with BUILD_SQLITE3=ON, zlib
+          # without it).
           brew install cmake ninja curl expat googletest nlohmann-json jsoncpp \
-            openssl@3 c-ares brotli util-linux sqlite 2>/dev/null \
-            || brew upgrade cmake ninja curl expat googletest nlohmann-json \
-              jsoncpp openssl c-ares brotli util-linux sqlite 2>/dev/null || true
+            openssl@3 c-ares brotli util-linux sqlite \
+            || brew upgrade cmake ninja curl expat googletest nlohmann-json jsoncpp
 
       # drogon (ACC-SRV-001 account service, apps/accountd): the manifest
       # (vcpkg.json) lists drogon, but this job installs no vcpkg packages on
@@ -187,6 +185,10 @@ jobs:
           OPENSSL_PREFIX="$(brew --prefix openssl@3)"
           UUID_DIR="$(brew --prefix util-linux)"
           export UUID_DIR
+          # CMake's FindOpenSSL only probes <prefix>/bin/openssl and
+          # /usr/bin with OPENSSL_ROOT_DIR, never the brew libexec dir, so
+          # the shim stays the one place that makes `openssl version` report
+          # and CMake find 3.x here and in the falcon configure below.
           # Args after the command name, as copyable shell text (the plain
           # bash slice "${@:2}" cannot go into this YAML verbatim: the runner
           # would read it as a GitHub Actions expression).
