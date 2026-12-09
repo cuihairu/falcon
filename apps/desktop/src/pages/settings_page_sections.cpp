@@ -22,6 +22,51 @@
 
 namespace falcon::desktop {
 
+QWidget* SettingsPage::create_feature_flags_section_widget()
+{
+    auto* group = new QGroupBox(tr("功能开关"), this);
+
+    auto* layout = new QVBoxLayout(group);
+    layout->setSpacing(16);
+    layout->setContentsMargins(16, 8, 16, 16);
+
+    // One row per flag: label plus hint on the left, checkbox on the right,
+    // matching the clipboard monitoring row shape.
+    auto add_flag_row = [this, layout](const QString& title,
+                                       const QString& description) -> QCheckBox* {
+        auto* row = new QHBoxLayout();
+        auto* text = new QVBoxLayout();
+        text->setSpacing(3);
+        text->addWidget(new QLabel(title, this));
+        auto* hint = new QLabel(description, this);
+        hint->setObjectName("cardInfoLabel");
+        hint->setWordWrap(true);
+        text->addWidget(hint);
+        row->addLayout(text, 1);
+        auto* check = new QCheckBox(this);
+        check->setAccessibleName(title);
+        row->addWidget(check);
+        layout->addLayout(row);
+        return check;
+    };
+
+    cross_device_feature_checkbox_ = add_flag_row(
+        tr("跨设备与节点"),
+        tr("关闭后侧栏不再显示跨设备、NAS 与路由、NAS Web 管理。"));
+    cross_device_feature_checkbox_->setChecked(true);
+    connect(cross_device_feature_checkbox_, &QCheckBox::toggled, this,
+            [this](bool checked) { emit cross_device_feature_toggled(checked); });
+
+    account_feature_checkbox_ = add_flag_row(
+        tr("账号与分享"),
+        tr("关闭后侧栏不再显示账号、好友、隔空传送、分享组与分享记录。"));
+    account_feature_checkbox_->setChecked(true);
+    connect(account_feature_checkbox_, &QCheckBox::toggled, this,
+            [this](bool checked) { emit account_feature_toggled(checked); });
+
+    return group;
+}
+
 QWidget* SettingsPage::create_clipboard_section_widget()
 {
     auto* group = new QGroupBox(tr("剪切板监听"), this);

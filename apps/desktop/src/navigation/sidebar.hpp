@@ -57,6 +57,23 @@ public:
     void activate_nas_nodes_page();
     void activate_share_records_page();
 
+    /**
+     * @brief Show or hide the whole cross-device group (header + pages).
+     *
+     * The group covers cross-device, NAS and router, and NAS web admin. When
+     * hidden, every member is removed from layout so the sidebar collapses
+     * the space instead of leaving an empty gap with an orphan header.
+     */
+    void set_cross_device_visible(bool visible);
+
+    /**
+     * @brief Show or hide the whole account group (header + pages).
+     *
+     * The group covers account, friends, airdrop, share groups and share
+     * records.
+     */
+    void set_account_features_visible(bool visible);
+
 signals:
     void cloudClicked();
     void discoveryClicked();
@@ -121,6 +138,11 @@ private:
     QWidget* footer_card_ = nullptr;
     QLabel* footer_value_ = nullptr;
     QLabel* footer_label_ = nullptr;
+
+    // Group containers so a feature flag can hide a whole section, header
+    // included, without leaving a bare label behind.
+    QWidget* device_group_ = nullptr;
+    QWidget* social_group_ = nullptr;
 };
 
 } // namespace falcon::desktop

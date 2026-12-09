@@ -84,6 +84,11 @@ void SettingsPage::reset_to_defaults()
     // 主流下载器语义）
     clipboard_monitoring_checkbox_->setChecked(true);
     clipboard_delay_spin_->setValue(1000);
+    // Feature flags default on: a first run shows the full sidebar, and the
+    // user opts out of a group instead of opting back in to it.
+    set_cross_device_feature_enabled(true);
+    set_account_feature_enabled(true);
+
 
     // Download settings
     download_dir_edit_->setText(QDir::homePath() + "/Downloads");
@@ -168,6 +173,10 @@ void SettingsPage::setup_ui()
 
     // Create setting sections
     scroll_layout->addWidget(create_appearance_section_widget());
+    // Feature flags gate the sidebar groups, so they sit next to
+    // appearance: both shape what the app looks like rather than how it
+    // downloads.
+    scroll_layout->addWidget(create_feature_flags_section_widget());
     scroll_layout->addWidget(create_clipboard_section_widget());
     scroll_layout->addWidget(create_download_section_widget());
     scroll_layout->addWidget(create_speed_limit_section_widget());

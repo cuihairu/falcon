@@ -43,6 +43,8 @@ public:
 
     void set_clipboard_monitoring_enabled(bool enabled);
     void set_clipboard_detection_delay(int delay_ms);
+    void set_cross_device_feature_enabled(bool enabled);
+    void set_account_feature_enabled(bool enabled);
     void set_default_download_dir(const QString& path);
     void set_max_concurrent_downloads(int count);
     void set_default_connections(int count);
@@ -87,6 +89,8 @@ public:
      * @return true if enabled
      */
     bool is_clipboard_monitoring_enabled() const;
+    bool is_cross_device_feature_enabled() const;
+    bool is_account_feature_enabled() const;
 
     /**
      * @brief Get clipboard detection delay
@@ -188,6 +192,18 @@ signals:
     void clipboard_monitoring_toggled(bool enabled);
 
     /**
+     * @brief Signal emitted when the cross-device feature is toggled
+     * @param enabled true if cross-device / nodes pages should be shown
+     */
+    void cross_device_feature_toggled(bool enabled);
+
+    /**
+     * @brief Signal emitted when the account feature is toggled
+     * @param enabled true if account / share pages should be shown
+     */
+    void account_feature_toggled(bool enabled);
+
+    /**
      * @brief Signal emitted when float widget visibility setting is toggled
      * @param enabled true if the float window should be shown
      */
@@ -237,6 +253,7 @@ private:
     void setup_ui();
     QWidget* create_page_hero();
     QWidget* create_clipboard_section_widget();
+    QWidget* create_feature_flags_section_widget();
     QWidget* create_download_section_widget();
     QWidget* create_speed_limit_section_widget();
     QWidget* create_seeding_section_widget();
@@ -261,6 +278,10 @@ private:
 
     // Clipboard settings
     QCheckBox* clipboard_monitoring_checkbox_;
+
+    // Feature flags (cross-device and account pages in the sidebar)
+    QCheckBox* cross_device_feature_checkbox_ = nullptr;
+    QCheckBox* account_feature_checkbox_ = nullptr;
     QSpinBox* clipboard_delay_spin_;
 
     // Download settings
