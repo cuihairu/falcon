@@ -771,6 +771,85 @@ TEST_F(DownloadPageTest, CompletedSingleMenuCarriesSelectAllAndEnabledPurge)
     delete menu;
 }
 
+// 「移动文件到」（UI-RD-002 差异 43）：标签目录项 + 自定义路径…
+// 默认目录（= 当前所在目录）勾选置灰；点「软件」发出 Software 目标；
+// 自定义路径经注入桩取目标后发出，取消不发
+TEST_F(DownloadPageTest, MoveMenuUsesLabeledDirsAndCustomPath)
+{
+    auto completed = snapshots({1});
+    completed[0].status = falcon::TaskStatus::Completed;
+    completed[0].output_path = "/data/downloads/movie.iso";
+    page_->update_tasks(completed);
+
+    std::vector<QString> moved;
+    const auto conn = QObject::connect(
+        page_.get(), &DownloadPage::move_task_requested,
+        [&](falcon::TaskId, const QString& dir) { moved.push_back(dir); });
+
+    QString picker_result;
+    int picker_calls = 0;
+    page_->set_custom_dir_picker([&](QWidget*) {
+        ++picker_calls;
+        return picker_result;
+    });
+
+    auto* menu = page_->build_task_context_menu(row_of_id(*page_, 1));
+    ASSERT_NE(menu, nullptr);
+    QMenu* move_menu = nullptr;
+    for (auto* action : menu->actions()) {
+        if (action->text() == QStringLiteral("移动文件到")) {
+            move_menu = action->menu();
+        }
+    }
+    ASSERT_NE(move_menu, nullptr);
+
+    QAction* default_dir = nullptr;
+    QAction* software = nullptr;
+    QAction* iso = nullptr;
+    QAction* custom = nullptr;
+    for (auto* action : move_menu->actions()) {
+        const QString text = action->text();
+        if (text.startsWith(QStringLiteral("默认目录"))) {
+            default_dir = action;
+        } else if (text.startsWith(QStringLiteral("软件"))) {
+            software = action;
+        } else if (text.startsWith(QStringLiteral("系统镜像"))) {
+            iso = action;
+        } else if (text == QStringLiteral("自定义路径…")) {
+            custom = action;
+        }
+    }
+    ASSERT_NE(default_dir, nullptr);
+    ASSERT_NE(software, nullptr);
+    ASSERT_NE(iso, nullptr);
+    ASSERT_NE(custom, nullptr);
+    // 标签 + 路径副行（原型「软件 /Downloads/Software」形态）
+    EXPECT_TRUE(software->text().contains(QStringLiteral("/data/downloads/Software")));
+    EXPECT_TRUE(iso->text().contains(QStringLiteral("/data/downloads/ISO")));
+    EXPECT_TRUE(default_dir->isCheckable());
+    EXPECT_TRUE(default_dir->isChecked());
+    EXPECT_FALSE(default_dir->isEnabled());
+    default_dir->trigger();
+    EXPECT_TRUE(moved.empty()) << "当前目录项置灰不得发出移动";
+
+    software->trigger();
+    ASSERT_EQ(moved.size(), size_t{1});
+    EXPECT_EQ(moved.back(), QStringLiteral("/data/downloads/Software"));
+
+    picker_result = QStringLiteral("/mnt/custom");
+    custom->trigger();
+    ASSERT_EQ(picker_calls, 1);
+    ASSERT_EQ(moved.size(), size_t{2});
+    EXPECT_EQ(moved.back(), QStringLiteral("/mnt/custom"));
+
+    picker_result.clear(); // 取消
+    custom->trigger();
+    EXPECT_EQ(moved.size(), size_t{2}) << "取消自定义路径不得发出移动";
+
+    QObject::disconnect(conn);
+    delete menu;
+}
+
 // 已完成多选批量菜单：全选 / 取消全选（原型多选态契约）/ 删除选中 / 彻底
 // 删除选中；触发「取消全选」清空选择，「全选」恢复全量
 TEST_F(DownloadPageTest, CompletedBatchMenuOffersClearSelection)

@@ -22,6 +22,7 @@
 
 #include <rpc/aria2_snapshots.hpp>
 
+#include <functional>
 #include <vector>
 
 namespace falcon::desktop {
@@ -98,6 +99,9 @@ public:
     /// 「发送到其他设备」动作装配（todo UI-D2D-001）：daemon 模式开关
     /// 门控——未启用返回空指针，启用则挂进菜单并返回
     QAction* append_send_to_device_action(QMenu& menu, const QString& save_path);
+    /// 「自定义路径…」目录选择器（默认弹 QFileDialog；测试注入桩，
+    /// 返回空串 = 取消）。挂载点 store_custom_dir_picker
+    void set_custom_dir_picker(std::function<QString(QWidget*)> picker);
     void set_view_mode(DownloadViewMode mode);
     void set_display_style(TaskDisplayStyle style);
     /// 顶栏搜索框回车 → 按文件名过滤当前视图（空串清除过滤）
@@ -265,6 +269,12 @@ private:
     void toggle_favorite(const QString& save_path);
     void request_task_rename(falcon::TaskId id, const QString& current_name);
     void confirm_task_purge(const QList<falcon::TaskId>& ids);
+    // 「移动文件到」子菜单（表格/卡片菜单共用，UI-RD-002 差异 43）：原型
+    // 标签目录项「默认目录 / 软件 / 系统镜像」+「自定义路径…」，当前目录项
+    // 勾选置灰（同目录移动无意义）。自定义路径经 custom_dir_picker_ 取目标
+    // （默认 QFileDialog；测试注入桩），取消不发信号
+    QMenu* append_move_menu(QMenu& menu, falcon::TaskId id, const QString& save_path);
+    std::function<QString(QWidget*)> custom_dir_picker_;
 
     const TaskRecord* record_by_id(qulonglong key) const;
     const TaskRecord* record_from_sender() const;

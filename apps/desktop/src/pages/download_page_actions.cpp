@@ -27,6 +27,7 @@
 #include <QClipboard>
 #include <QScrollArea>
 #include <QFrame>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QFile>
 #include <QDir>
@@ -633,21 +634,8 @@ QMenu* DownloadPage::build_task_context_menu(int row)
     // 传输面（set_device_transfer_enabled 由 MainWindow 打开）
     append_send_to_device_action(*menu, save_path_for_open);
 
-    // 移动文件到（todo UI-DL-009）：子菜单列预设目录，真正的移动动作——
-    // 磁盘移动（跨卷 copy+删除 回退）+ 任务路径同步更新。同目录移动 =
-    // 目标已存在，无意义，预设目录不含 current_dir
-    auto* move_menu = menu->addMenu(tr("移动文件到"));
-    const QString current_dir = QFileInfo(record->save_path).absolutePath();
-    const QStringList dirs = { current_dir + QStringLiteral("/Software"),
-                               current_dir + QStringLiteral("/ISO") };
-    const auto move_task_id = record->snapshot.id;
-    for (const QString& dir : dirs) {
-        auto* dir_action = move_menu->addAction(dir);
-        connect(dir_action, &QAction::triggered, this,
-                [this, move_task_id, dir]() {
-                    emit move_task_requested(move_task_id, dir);
-                });
-    }
+    // 移动文件到（todo UI-DL-009；UI-RD-002 差异 43 标签化）
+    append_move_menu(*menu, record->snapshot.id, save_path_for_open);
 
     auto* purge_action = menu->addAction(tr("彻底删除"));
     // 非回收站任务：原型中「彻底删除」置灰（下载中视图）
@@ -787,6 +775,59 @@ QAction* DownloadPage::append_send_to_device_action(QMenu& menu,
                 emit send_to_device_requested(save_path);
             });
     return send_action;
+}
+
+void DownloadPage::set_custom_dir_picker(std::function<QString(QWidget*)> picker)
+{
+    custom_dir_picker_ = std::move(picker);
+}
+
+/// 「移动文件到」子菜单（UI-RD-002 差异 43）：标签 + 路径副行对齐原型
+/// 「软件 /Downloads/Software」「系统镜像 /Downloads/ISO」；默认目录 = 当前
+/// 所在目录，勾选且置灰（同目录移动 = 目标已存在）。自定义路径经注入的
+/// 选择器取目标，取消不发信号。表格/卡片两种菜单共用此装配。
+QMenu* DownloadPage::append_move_menu(QMenu& menu, falcon::TaskId id,
+                                      const QString& save_path)
+{
+    auto* move_menu = menu.addMenu(tr("移动文件到"));
+    const QString current_dir = QFileInfo(save_path).absolutePath();
+    struct DirEntry {
+        QString label;
+        QString path;
+    };
+    const QList<DirEntry> entries = {
+        {tr("默认目录"), current_dir},
+        {tr("软件"), current_dir + QStringLiteral("/Software")},
+        {tr("系统镜像"), current_dir + QStringLiteral("/ISO")},
+    };
+    for (const DirEntry& entry : entries) {
+        auto* action = move_menu->addAction(
+            QStringLiteral("%1  %2").arg(entry.label, entry.path));
+        action->setToolTip(entry.path);
+        if (entry.path == current_dir) {
+            action->setCheckable(true);
+            action->setChecked(true);
+            action->setEnabled(false);
+            continue;
+        }
+        const QString target = entry.path;
+        connect(action, &QAction::triggered, this, [this, id, target]() {
+            emit move_task_requested(id, target);
+        });
+    }
+    move_menu->addSeparator();
+    auto* custom_action = move_menu->addAction(tr("自定义路径…"));
+    connect(custom_action, &QAction::triggered, this, [this, id, current_dir]() {
+        const QString target = custom_dir_picker_
+            ? custom_dir_picker_(this)
+            : QFileDialog::getExistingDirectory(
+                  this, tr("移动文件到"), current_dir);
+        if (target.isEmpty()) {
+            return; // 用户取消：不动
+        }
+        emit move_task_requested(id, target);
+    });
+    return move_menu;
 }
 
 } // namespace falcon::desktop

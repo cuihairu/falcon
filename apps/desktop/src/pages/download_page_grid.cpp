@@ -305,22 +305,9 @@ void DownloadPage::show_grid_context_menu(const QPoint& pos)
                     QString::fromStdString(snapshot_for_menu.url));
             });
 
-    // 移动文件到（todo UI-DL-009）：子菜单列预设目录，真正的移动动作——
-    // 磁盘移动（跨卷 copy+删除 回退）+ 任务路径同步更新。同目录移动 =
-    // 目标已存在，无意义，预设目录不含 current_dir
-    auto* move_menu = menu.addMenu(tr("移动文件到"));
-    const QString current_dir = QFileInfo(record->save_path).absolutePath();
-    const QStringList dirs = { current_dir + QStringLiteral("/Software"),
-                               current_dir + QStringLiteral("/ISO") };
-    for (const QString& dir : dirs) {
-        auto* dir_action = move_menu->addAction(dir);
-        connect(dir_action, &QAction::triggered, this,
-                [this, menu_task_id_for_detail, dir]() {
-                    emit move_task_requested(
-                        static_cast<falcon::TaskId>(menu_task_id_for_detail),
-                        dir);
-                });
-    }
+    // 移动文件到（todo UI-DL-009；UI-RD-002 差异 43 标签化，与表格菜单共用）
+    append_move_menu(menu, static_cast<falcon::TaskId>(menu_task_id_for_detail),
+                     record->save_path);
 
     auto* purge_action = menu.addAction(tr("彻底删除"));
     purge_action->setEnabled(view_mode_ == DownloadViewMode::Completed);
