@@ -124,6 +124,20 @@ public:
         std::function<bool(const std::string& peer_id,
                            falcon::net::DeviceCapability capability)> gate);
 
+    /// 强设备身份门（todo ACC-SRV-006，NAS-014 前置）：设岗后能力门
+    /// 不再采信 `X-Falcon-Device` 自报值，头值必须是设备签名声明
+    ///（`claim.<payload>.<sig>`，见 accountd device_claim_wire），由
+    /// 账号服务验签（已绑定 + 一次性 nonce + Ed25519）后得到设备指纹，
+    /// 指纹即能力门的设备 id。未持有效声明的请求在能力面内一律
+    /// -32002 拒（缺头/旧自报值/验签失败同形）；能力门未设时本门
+    /// 不介入（方法面无设备授权，恒无能力面方法）。回调在 RPC 线程
+    /// 调用，须线程安全（可能触网，见 DeviceAttestationVerifier）。
+    /// 返回验签后的调用者设备指纹；无效声明返回空串（不回 nullopt，
+    /// 便于跨进程接线方只传字符串）
+    using StrongIdentityVerifier =
+        std::function<std::string(const std::string& claim_header)>;
+    void set_strong_identity_verifier(StrongIdentityVerifier verifier);
+
     /// 向所有 WebSocket 订阅者与 MCP SSE 订阅者广播一条 JSON-RPC 通知。
     /// params_json 必须是已序列化的 JSON 数组文本（如 `[{"gid":"..."}]`）；
     /// WS 走 TEXT 帧，SSE 走 `data: <信封>\n\n` 行（同一信封两种帧装）。
@@ -188,6 +202,9 @@ private:
     mutable std::mutex capability_gate_mutex_;
     std::function<bool(const std::string&, falcon::net::DeviceCapability)>
         capability_gate_;
+    // 强设备身份门（ACC-SRV-006；set_strong_identity_verifier 注入目标）
+    mutable std::mutex strong_identity_mutex_;
+    StrongIdentityVerifier strong_identity_verifier_;
     falcon::TrashStore* trash_store_ = nullptr;
     std::mutex task_file_mutex_;
     BrowseService* browse_service_ = nullptr;

@@ -286,6 +286,7 @@ add_executable(falcon_daemon_rpc_coverage_tests
     json_rpc_server_coverage_test.cpp
     json_rpc_server_coverage_test_part2.cpp
     json_rpc_server_coverage_test_part3.cpp
+    json_rpc_server_strong_identity_test.cpp
 )
 
 target_link_libraries(falcon_daemon_rpc_coverage_tests

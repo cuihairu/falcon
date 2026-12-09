@@ -67,9 +67,15 @@ add_library(falcon_account_core STATIC
     src/email_change_controller.cpp
     src/friend_controller.cpp
     src/share_group_controller.cpp
+    src/attested_device.cpp
+    src/device_attestation_verifier.cpp
+    src/device_claim_wire.cpp
+    src/device_claim_verifier.cpp
 )
 target_compile_features(falcon_account_core PUBLIC cxx_std_17)
-target_include_directories(falcon_account_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(falcon_account_core PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(falcon_account_core
     PUBLIC Drogon::Drogon OpenSSL::Crypto nlohmann_json::nlohmann_json
            CURL::libcurl

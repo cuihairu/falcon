@@ -321,6 +321,12 @@ void JsonRpcServer::set_capability_gate(
     capability_gate_ = std::move(gate);
 }
 
+void JsonRpcServer::set_strong_identity_verifier(
+    StrongIdentityVerifier verifier) {
+    std::lock_guard<std::mutex> lock(strong_identity_mutex_);
+    strong_identity_verifier_ = std::move(verifier);
+}
+
 namespace {
 
 /// 能力门方法家族（DDC-008b/008c）：返回该方法所属的能力面（无门面
@@ -1053,16 +1059,30 @@ JsonRpcServer::HttpResponse JsonRpcServer::handle_jsonrpc(
                 gate = capability_gate_;
             }
             const auto needed = capability_for_method(method);
-            if (gate && needed &&
-                (peer_device.empty() || !gate(peer_device, *needed))) {
-                FALCON_LOG_WARN_STREAM(
-                    "JSON-RPC refused (unauthorized): method=" << method
-                    << " device=" << (peer_device.empty() ? "<absent>"
-                                                          : peer_device));
-                resp.body = detail::make_error(
-                    id, -32002,
-                    "Device unauthorized for this operation").dump();
-                return resp;
+            if (gate && needed) {
+                // 强身份门（ACC-SRV-006）：设岗时自报值不再可信——头值
+                // 须经账号服务验签，授权表按验签后的指纹查；拒绝先于
+                // 任何验签网络调用（能力面外的方法不付这份开销）
+                StrongIdentityVerifier strong;
+                {
+                    std::lock_guard<std::mutex> lock(strong_identity_mutex_);
+                    strong = strong_identity_verifier_;
+                }
+                std::string identity = peer_device;
+                if (strong) {
+                    identity = peer_device.empty() ? std::string{}
+                                                   : strong(peer_device);
+                }
+                if (identity.empty() || !gate(identity, *needed)) {
+                    FALCON_LOG_WARN_STREAM(
+                        "JSON-RPC refused (unauthorized): method=" << method
+                        << (strong ? " verified_device=" : " device=")
+                        << (identity.empty() ? "<absent>" : identity));
+                    resp.body = detail::make_error(
+                        id, -32002,
+                        "Device unauthorized for this operation").dump();
+                    return resp;
+                }
             }
         }
 
