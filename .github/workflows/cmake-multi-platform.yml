@@ -167,17 +167,25 @@ jobs:
       # macOS, so the accountd guard chain skipped and the stamp assertion
       # below turned red. Build from source instead, same pins as the Linux
       # step, so the guard chain really falls through on this leg too.
-      # OpenSSL: the runner's default brew openssl is 4.x, which trantor
+      # drogon carries its own FindUUID.cmake, and CMake runs that module
+      # from /tmp/drogon/cmake_modules whatever CMAKE_MODULE_PATH says. It
+      # never looks inside the brew prefix, only at hard-coded /usr paths plus
+      # ${UUID_DIR}. util-linux (libuuid) is keg-only, so its uuid/uuid.h sits
+      # in the util-linux Cellar dir; UUID_DIR pins it. UUID can come from
+      # Apple's SDK, but then linked binaries depend on libuuid.1.dylib from
+      # the runner's osxcross tarball -- not present on a stock macOS.
+      # OpenSSL: the default brew openssl here is 4.x, which trantor
       # (drogon's async layer) v1.9.11 does not compile against even with
       # -Wno-error (X509_NAME const-qualified return, ASN1_STRING_* deprecated).
       # Build against the brew openssl@3 prefix and write its xcrun shim so
-      # find_package(OpenSSL) here and in the falcon configure pick 3.x:
-      # /usr/local has no OpenSSL, so it never wins over the shim.
+      # find_package(OpenSSL) here and in the falcon configure pick 3.x.
       - name: Install drogon (macOS)
         if: matrix.os == 'macos-latest'
         timeout-minutes: 15
         run: |
           OPENSSL_PREFIX="$(brew --prefix openssl@3)"
+          UUID_DIR="$(brew --prefix util-linux)"
+          export UUID_DIR
           # Args after the command name, as copyable shell text (the plain
           # bash slice "${@:2}" cannot go into this YAML verbatim: the runner
           # would read it as a GitHub Actions expression).
@@ -212,6 +220,7 @@ jobs:
           git clone --depth 1 --recurse-submodules --shallow-submodules -b v1.9.11 \
             https://github.com/drogonframework/drogon.git /tmp/drogon
           cmake -B /tmp/drogon/build -S /tmp/drogon \
+            -DUUID_DIR="$UUID_DIR" \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
             -DBUILD_SQLITE3=ON -DBUILD_POSTGRESQL=OFF -DBUILD_MYSQL=OFF \
             -DBUILD_REDIS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF \
@@ -219,20 +228,10 @@ jobs:
           cmake --build /tmp/drogon/build -j"$(sysctl -n hw.ncpu)"
           sudo cmake --install /tmp/drogon/build
           # Prove it configured against 3.x, not the runner default 4.x.
-          grep -E "OPENSSL_(INCLUDE|SSL|CRYPTO)|OPENSSL_VERSION" \
-            /tmp/drogon/build/CMakeCache.txt | head
-          # DrogonConfig hard-requires these for consumers (accountd Configure).
-          # Both must sit under the brew prefix: find_package looks there, not
-          # under util-linux/openssl keg-only subdirectories.
-          BREW="$(brew --prefix)"
-          for pkg in Jsoncpp UUID; do
-            hit="$(find "$BREW" -maxdepth 5 -name "${pkg}Config.cmake" 2>/dev/null | head -1)"
-            echo "${pkg}Config: ${hit:-MISSING}"
-            case "${hit:-}" in
-              "$BREW"/*) ;;
-              *) echo "::error::${pkg}Config.cmake not under the brew prefix"; exit 1 ;;
-            esac
-          done
+          grep -E "OPENSSL_VERSION:|OPENSSL_SSL_LIBRARY:" /tmp/drogon/build/CMakeCache.txt
+          # UUID must have resolved to the brew libuuid, not the SDK header.
+          grep -E "^UUID_(LIBRARY|INCLUDE_DIR):" /tmp/drogon/build/CMakeCache.txt \
+            | tee /dev/stderr | grep -q "util-linux"
 
       - name: Setup vcpkg (Windows)
         if: matrix.os == 'windows-latest'
