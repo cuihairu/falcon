@@ -1279,6 +1279,13 @@ TEST(SegmentedPullerS3Test, AddSourceForResourceFeedsEveryMatchingPull) {
     const std::string& body = big_body();
     const std::string sha = sha256_hex_of(body);
     MultiSourceFixture fx(body, 3);
+    // Slow the two pool sources so both pulls are still in flight when the
+    // third source is announced. An unthrottled loopback transfer can finish
+    // between the progress barrier and the injection, and the trial dispatch
+    // for the joined source then never happens -- that is the window the
+    // request assertion below guards, so the test must hold it open.
+    fx.server(0).set_slow_body("/src", 1000, 32 * 1024);
+    fx.server(1).set_slow_body("/src", 1000, 32 * 1024);
     MemorySegmentStore store;
     set_pull_segment_store(store.seam());
     SegmentedPuller puller;
