@@ -14,6 +14,8 @@
 #include "dialogs/add_download_dialog.hpp"
 
 #include <QApplication>
+#include <QComboBox>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
@@ -61,6 +63,32 @@ TEST(AddDownloadDialogTest, FitsAvailableScreenAndKeepsFooterReachable)
     if (scroll->widget()->sizeHint().height() > scroll->viewport()->height()) {
         EXPECT_GT(scroll->verticalScrollBar()->maximum(), 0);
     }
+}
+
+// 差异 44：原型高级组 User Agent 是纯输入框（value="Falcon/1.0"），
+// 生产改回 QLineEdit，不再挂预设下拉；预填值直通 get_user_agent()
+TEST(AddDownloadDialogTest, UserAgentIsPlainLineEditPrefilled)
+{
+    UrlInfo info;
+    AddDownloadDialog dialog(info);
+
+    EXPECT_TRUE(dialog.findChildren<QComboBox*>().isEmpty())
+        << "高级组不得再出现可编辑组合框";
+    QLineEdit* ua = nullptr;
+    for (auto* edit : dialog.findChildren<QLineEdit*>()) {
+        if (edit->text() == QStringLiteral("Falcon/1.0")) {
+            ua = edit;
+        }
+    }
+    ASSERT_NE(ua, nullptr) << "User Agent 输入框预填 Falcon/1.0";
+    EXPECT_EQ(dialog.get_user_agent(), QStringLiteral("Falcon/1.0"));
+
+    ua->setText(QStringLiteral("  custom-agent/2.0  "));
+    EXPECT_EQ(dialog.get_user_agent(), QStringLiteral("custom-agent/2.0"));
+
+    dialog.set_request_user_agent(QStringLiteral(" "));
+    EXPECT_EQ(dialog.get_user_agent(), QStringLiteral("custom-agent/2.0"))
+        << "空串不得清掉已有值";
 }
 
 }  // namespace

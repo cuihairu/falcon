@@ -38,7 +38,7 @@ AddDownloadDialog::AddDownloadDialog(const UrlInfo& url_info, QWidget* parent)
     , connections_spin_(nullptr)
     , seed_ratio_spin_(nullptr)
     , seed_time_spin_(nullptr)
-    , user_agent_combo_(nullptr)
+    , user_agent_edit_(nullptr)
     , referrer_edit_(nullptr)
     , cookies_edit_(nullptr)
     , start_button_(nullptr)
@@ -111,7 +111,7 @@ int AddDownloadDialog::get_connections() const
 
 QString AddDownloadDialog::get_user_agent() const
 {
-    return user_agent_combo_->currentText();
+    return user_agent_edit_ ? user_agent_edit_->text().trimmed() : QString();
 }
 
 double AddDownloadDialog::get_seed_ratio() const
@@ -146,7 +146,7 @@ void AddDownloadDialog::set_request_referrer(const QString& referrer)
 
 void AddDownloadDialog::set_request_user_agent(const QString& user_agent)
 {
-    if (!user_agent_combo_) {
+    if (!user_agent_edit_) {
         return;
     }
 
@@ -154,7 +154,7 @@ void AddDownloadDialog::set_request_user_agent(const QString& user_agent)
     if (trimmed.isEmpty()) {
         return;
     }
-    user_agent_combo_->setCurrentText(trimmed);
+    user_agent_edit_->setText(trimmed);
 }
 
 void AddDownloadDialog::set_request_cookies(const QString& cookies)
@@ -393,14 +393,11 @@ QWidget* AddDownloadDialog::create_options_section_widget()
         tr("下载完成后持续做种的最长时间；0 = 不限时"));
     layout->addRow(seed_time_label, seed_time_spin_);
 
-    // User agent
+    // User agent：原型是纯输入框（value="Falcon/1.0"），不挂预设下拉
+    // （UI-RD-002 差异 44）
     auto* ua_label = new QLabel(tr("User Agent："), this);
-    user_agent_combo_ = new QComboBox(this);
-    user_agent_combo_->setEditable(true);
-    user_agent_combo_->addItem("Falcon/1.0");
-    user_agent_combo_->addItem("Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
-    user_agent_combo_->addItem("curl/7.68.0");
-    layout->addRow(ua_label, user_agent_combo_);
+    user_agent_edit_ = new QLineEdit(QStringLiteral("Falcon/1.0"), this);
+    layout->addRow(ua_label, user_agent_edit_);
 
     // Referrer
     auto* ref_label = new QLabel(tr("Referer："), this);

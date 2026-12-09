@@ -11,7 +11,6 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QLabel>
-#include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QSpinBox>
 #include <QPlainTextEdit>
@@ -127,7 +126,7 @@ private:
     QSpinBox* connections_spin_;
     QDoubleSpinBox* seed_ratio_spin_;
     QSpinBox* seed_time_spin_;
-    QComboBox* user_agent_combo_;
+    QLineEdit* user_agent_edit_;
     QLineEdit* referrer_edit_;
     QPlainTextEdit* cookies_edit_;
     QPushButton* start_button_;
