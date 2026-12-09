@@ -239,6 +239,7 @@ jobs:
           cmake -B /tmp/drogon/build -S /tmp/drogon \
             -DUUID_DIR="$UUID_DIR" \
             -DZLIB_ROOT="$(brew --prefix zlib)" \
+            -DOPENSSL_ROOT_DIR="$OPENSSL_PREFIX" \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
             -DBUILD_SQLITE3=ON -DBUILD_POSTGRESQL=OFF -DBUILD_MYSQL=OFF \
             -DBUILD_REDIS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF \
@@ -246,7 +247,18 @@ jobs:
           cmake --build /tmp/drogon/build -j"$(sysctl -n hw.ncpu)"
           sudo cmake --install /tmp/drogon/build
           # Prove it configured against 3.x, not the runner default 4.x.
+          # OPENSSL_ROOT_DIR above is what actually decides: the xcrun shim
+          # only intercepts openssl/pkg-config calls, while CMake's
+          # FindOpenSSL scans /opt/homebrew/lib and finds the 4.x keg that
+          # the default formula symlinks there (run 48394908670 compiled
+          # trantor against /opt/homebrew/Cellar/openssl@4/4.1.0 and died
+          # on the const-qualified X509_NAME return). Assert, don't just
+          # print: a 4.x resolve must fail this step.
           grep -E "OPENSSL_VERSION:|OPENSSL_SSL_LIBRARY:" /tmp/drogon/build/CMakeCache.txt
+          if ! grep -q "OPENSSL_VERSION:.*3\." /tmp/drogon/build/CMakeCache.txt; then
+            echo "::error::drogon configured against OpenSSL 4.x; trantor v1.9.11 does not build against it"
+            exit 1
+          fi
           # UUID must have resolved to the brew libuuid, not the SDK header.
           grep -E "^UUID_(LIBRARY|INCLUDE_DIR):" /tmp/drogon/build/CMakeCache.txt \
             | tee /dev/stderr | grep -q "util-linux"
@@ -285,6 +297,7 @@ jobs:
           -DCMAKE_C_COMPILER=${{ matrix.c_compiler }}
           -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
           -DZLIB_ROOT="$(command -v brew >/dev/null 2>&1 && brew --prefix zlib || echo /usr)"
+          -DOPENSSL_ROOT_DIR="$(command -v brew >/dev/null 2>&1 && brew --prefix openssl@3 || echo /usr)"
           -DFALCON_BUILD_TESTS=ON
           -DFALCON_BUILD_CLI=OFF
           -DFALCON_BUILD_DESKTOP=OFF
@@ -594,7 +607,18 @@ jobs:
 
       - name: Build
         timeout-minutes: 30
-        run: cmake --build ${{ github.workspace }}/build-desktop --config Release --parallel
+        # Linux caps the fan-out: ubuntu-latest is 4 vCPU / 16 GB and the
+        # unbounded `--parallel` runs 4 concurrent g++ units, each pulling
+        # multi-GB on the drogon/Qt template-heavy TUs (json_rpc_server.cpp
+        # and the desktop QR/quirc units). That OOM-killed the build at 94%
+        # in under 3 minutes (run 48394908670, `Terminated` + "wait: No
+        # child processes"), never reaching the step timeout. macOS and
+        # Windows runners have more headroom per unit and keep the default.
+        shell: bash
+        run: |
+          PAR="--parallel"
+          if [ "${{ runner.os }}" = "Linux" ]; then PAR="--parallel 2"; fi
+          cmake --build ${{ github.workspace }}/build-desktop --config Release $PAR
 
       - name: Upload artifacts (Unix)
         if: runner.os != 'Windows'
