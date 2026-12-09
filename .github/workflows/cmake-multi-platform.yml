@@ -146,10 +146,32 @@ jobs:
         if: matrix.os == 'macos-latest'
         timeout-minutes: 5
         run: |
-          # googletest：Dependencies.cmake 的 GTest_DIR 提示分支本就支持
-          # brew 布局（/opt/homebrew/lib/cmake/GTest），但依赖清单从未
-          # 装过它——macOS 的测试从未在 CI 真跑过（同 ubuntu 假绿根因）
-          brew install cmake ninja curl expat googletest nlohmann-json 2>/dev/null || brew upgrade cmake ninja curl expat googletest nlohmann-json 2>/dev/null || true
+          # googletest: the GTest_DIR hint branch in Dependencies.cmake already
+          # supports the brew layout (/opt/homebrew/lib/cmake/GTest), but the
+          # dependency list never installed it -- macOS tests never really ran
+          # in CI (same root cause as the ubuntu false green).
+          # jsoncpp: DrogonConfig's find_dependency(Jsoncpp) is a hard
+          # requirement for consumers (accountd Configure).
+          brew install cmake ninja curl expat googletest nlohmann-json jsoncpp 2>/dev/null || brew upgrade cmake ninja curl expat googletest nlohmann-json jsoncpp 2>/dev/null || true
+
+      # drogon (ACC-SRV-001 account service, apps/accountd): the manifest
+      # (vcpkg.json) lists drogon, but this job installs no vcpkg packages on
+      # macOS, so the accountd guard chain skipped and the stamp assertion
+      # below turned red. Build from source instead, same pins as the Linux
+      # step, so the guard chain really falls through on this leg too.
+      - name: Install drogon (macOS)
+        if: matrix.os == 'macos-latest'
+        timeout-minutes: 15
+        run: |
+          git clone --depth 1 --recurse-submodules --shallow-submodules -b v1.9.11 \
+            https://github.com/drogonframework/drogon.git /tmp/drogon
+          cmake -B /tmp/drogon/build -S /tmp/drogon \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+            -DBUILD_SQLITE3=ON -DBUILD_POSTGRESQL=OFF -DBUILD_MYSQL=OFF \
+            -DBUILD_REDIS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF \
+            -DCMAKE_INSTALL_PREFIX=/usr/local
+          cmake --build /tmp/drogon/build -j"$(sysctl -n hw.ncpu)"
+          sudo cmake --install /tmp/drogon/build
 
       - name: Setup vcpkg (Windows)
         if: matrix.os == 'windows-latest'
@@ -233,7 +255,7 @@ jobs:
         # ctest 默认仍退出 0——显式置错让「假绿」在此处即红
         run: ctest --build-config ${{ matrix.build_type }} --output-on-failure --timeout 120 --no-tests=error
 
-      # ACC-SRV-007 §6 M0: prove accountd is really configured on every leg.
+      # ACC-SRV-007 section 6 M0: prove accountd is really configured on every leg.
       # The apps/accountd guard chain returns early (targets silently absent)
       # when Drogon/OpenSSL/nlohmann_json/CURL is missing; Build would then
       # simply compile one target less and stay green. apps/accountd's
