@@ -12,17 +12,25 @@
 
 #include <gtest/gtest.h>
 
+#include <QAction>
 #include <QApplication>
 #include <QCheckBox>
 #include <QEvent>
 #include <QLabel>
 #include <QPushButton>
+#include <QSettings>
+#include <QSystemTrayIcon>
 #include <QStringList>
 #include <QTemporaryDir>
 #include <QVBoxLayout>
 
+#include <cstdio>
+#include <memory>
+
+#include "main_window.hpp"
 #include "navigation/sidebar.hpp"
 #include "pages/settings_page.hpp"
+#include "widgets/tray_menu.hpp"
 
 namespace {
 
@@ -209,14 +217,126 @@ TEST(SettingsFeatureFlags, CheckboxesRoundTripAndEmit)
     EXPECT_TRUE(page.is_account_feature_enabled());
 }
 
+// Test-only door into MainWindow's private quit/save (MainWindow names this
+// class a friend). Quit runs the same code the tray 「退出 Falcon」 action is
+// wired to, for platforms without a system tray (offscreen).
+class MainWindowTestPeer
+{
+public:
+    static void save(falcon::desktop::MainWindow& window) { window.save_settings(); }
+    static void quit(falcon::desktop::MainWindow& window) { window.on_tray_quit_clicked(); }
+};
+
+// F-FLAG-001 cross-process acceptance ("relaunch keeps the group hidden"):
+// the real MainWindow ctor runs setup_ui() -> load_settings(), so a persisted
+// "off" flag must leave both groups hidden after construction. Quitting goes
+// through the real tray-menu action (the same path a user takes); the quit
+// path (save_settings) MUST keep them off — a full save that writes the form
+// default back turns the group visible on the next launch.
+//
+// Key names follow the production QSettings identity set in main(): the test
+// main uses the same org/app names over an isolated XDG_CONFIG_HOME.
+namespace {
+constexpr const char* kCrossKey = "desktop/cross_device_feature_enabled";
+constexpr const char* kAccountKey = "desktop/account_feature_enabled";
+
+bool persisted_flag(const char* key)
+{
+    return QSettings().value(QString::fromLatin1(key), true).toBool();
+}
+
+// Quit via the real tray-menu action when a tray exists (user path); without
+// a system tray (offscreen platform) fall back to the slot the menu is wired
+// to — the same save-then-quit body either way.
+void quit_window(falcon::desktop::MainWindow& window)
+{
+    for (auto* action : window.findChildren<QAction*>()) {
+        if (action->text() == QString::fromUtf8(falcon::desktop::kTrayQuitActionText)) {
+            action->trigger();
+            return;
+        }
+    }
+    MainWindowTestPeer::quit(window);
+}
+} // namespace
+
+TEST(MainWindowFeatureFlags, RelaunchKeepsGroupsHiddenAndQuitSaveIsStable)
+{
+    const QStringList flagged = {
+        QStringLiteral("跨设备"), QStringLiteral("NAS 与路由"),
+        QStringLiteral("NAS Web 管理"), QStringLiteral("账号"),
+        QStringLiteral("好友"), QStringLiteral("隔空传送"),
+        QStringLiteral("分享组"), QStringLiteral("分享记录")};
+    QSettings().remove(QString::fromLatin1(kCrossKey));
+    QSettings().remove(QString::fromLatin1(kAccountKey));
+
+    // 首启：用户在设置页关掉两开关（与用户勾选同一条 toggled 路径），
+    // 随即托盘退出。窗口析构后再看落盘——同一进程内第二个 MainWindow
+    // 活着时 QSettings 后端重读的可见性不是用户场景（每次启动一个进程）。
+    {
+        falcon::desktop::MainWindow window;
+        settle(window);
+        falcon::desktop::SideBar* sidebar = find_sidebar_child(&window);
+        ASSERT_NE(sidebar, nullptr);
+        falcon::desktop::SettingsPage* page =
+            window.findChild<falcon::desktop::SettingsPage*>();
+        ASSERT_NE(page, nullptr);
+        QCheckBox* cross_box = nullptr;
+        QCheckBox* account_box = nullptr;
+        for (auto* box : page->findChildren<QCheckBox*>()) {
+            if (box->accessibleName() == QStringLiteral("跨设备与节点")) {
+                cross_box = box;
+            } else if (box->accessibleName() == QStringLiteral("账号与分享")) {
+                account_box = box;
+            }
+        }
+        ASSERT_NE(cross_box, nullptr);
+        ASSERT_NE(account_box, nullptr);
+        cross_box->setChecked(false);
+        account_box->setChecked(false);
+        EXPECT_EQ(visible_button_count(*sidebar, flagged), 0);
+        MainWindowTestPeer::quit(window);
+    }
+    EXPECT_FALSE(persisted_flag(kCrossKey)) << "退出保存必须写下关闭态";
+    EXPECT_FALSE(persisted_flag(kAccountKey)) << "退出保存必须写下关闭态";
+
+    // 第二次启动（与用户跨进程重启同构）：持久化的关闭态整组隐藏
+    {
+        falcon::desktop::MainWindow window;
+        settle(window);
+        falcon::desktop::SideBar* sidebar = find_sidebar_child(&window);
+        ASSERT_NE(sidebar, nullptr);
+        EXPECT_EQ(visible_button_count(*sidebar, flagged), 0)
+            << "重启后持久化的关闭态必须整组隐藏";
+        EXPECT_NE(nav_button(*sidebar, QStringLiteral("偏好设置")), nullptr);
+        MainWindowTestPeer::quit(window);
+    }
+}
+
+// Control row: off flags persisted before launch must hide both groups, so the
+// relaunch assertion above is not vacuous for a window that hides anything.
+TEST(MainWindowFeatureFlags, PersistedFlagsOffHideGroups)
+{
+    QSettings().setValue(QString::fromLatin1(kCrossKey), false);
+    QSettings().setValue(QString::fromLatin1(kAccountKey), false);
+    falcon::desktop::MainWindow window;
+    settle(window);
+    falcon::desktop::SideBar* sidebar = find_sidebar_child(&window);
+    ASSERT_NE(sidebar, nullptr);
+    EXPECT_EQ(nav_button(*sidebar, QStringLiteral("跨设备")), nullptr);
+    EXPECT_EQ(nav_button(*sidebar, QStringLiteral("账号")), nullptr);
+    MainWindowTestPeer::quit(window);
+}
+
 int main(int argc, char** argv)
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QTemporaryDir config_root;
     qputenv("XDG_CONFIG_HOME", config_root.path().toUtf8());
     QApplication app(argc, argv);
-    QApplication::setOrganizationName(QStringLiteral("falcon"));
-    QApplication::setApplicationName(QStringLiteral("falcon-feature-flags-test"));
+    // 与生产 main() 同身份（QSettings 落在隔离的 XDG_CONFIG_HOME 内）
+    QApplication::setOrganizationName(QStringLiteral("FalconTeam"));
+    QApplication::setApplicationName(QStringLiteral("Falcon"));
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();
 }

@@ -24,6 +24,12 @@
 
 #include "widgets/tray_status.hpp"
 
+#ifdef FALCON_DESKTOP_TESTING
+// 真 MainWindow 级回归测试的测试入口（tests/feature_flags_test.cpp，
+// F-FLAG-001）：friend 在 MainWindow 私有段声明，仅测试构建可见。
+class MainWindowTestPeer;
+#endif
+
 namespace falcon::desktop {
 
 // 前向声明
@@ -71,6 +77,10 @@ class NasWebPage;
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
+    // 真 MainWindow 级回归测试（tests/feature_flags_test.cpp，F-FLAG-001）
+    // 驱动私有入口：托盘退出（保存+关闭）与设置落盘。测试链接进的是与
+    // 主程序同一份对象库，不走 QMetaObject::invokeMethod（QObject::connect
+    // 允许取私有槽地址）。
 
 public:
     explicit MainWindow(QWidget* parent = nullptr);
@@ -102,7 +112,6 @@ private slots:
     // 系统托盘槽函数
     void on_tray_activated(QSystemTrayIcon::ActivationReason reason);
     void on_tray_show_clicked();
-    void on_tray_quit_clicked();
 
     // 主题切换槽函数（设置页三级切换：0=浅色 / 1=深色 / 2=跟随系统）
     void on_theme_mode_changed(int mode);
@@ -142,6 +151,13 @@ private slots:
     void maybe_auto_extract(falcon::TaskId id, const QString& output_path);
 
 private:
+#ifdef FALCON_DESKTOP_TESTING
+    // friend 名在类作用域首个查找到即绑定：必须与类同作用域声明，再用
+    // 全局前置声明 + using 暴露给测试；必须在此连同命名空间限定书写——
+    // 不限定名会绑定到 falcon::desktop::MainWindowTestPeer，测试侧的
+    // ::MainWindowTestPeer 拿不到访问权。
+    friend class ::MainWindowTestPeer;
+#endif
     void setup_ui();
     void create_top_bar();
     void create_side_bar();
@@ -193,6 +209,8 @@ private:
                            const QString& output_directory, bool auto_rename);
     void load_settings();
     void save_settings() const;
+    /// 托盘「退出 Falcon」(测试入口见 MainWindowTestPeer)
+    void on_tray_quit_clicked();
     void apply_settings_to_runtime();
 
     /** 启动静默检查更新（设置开启才检查；仅托盘通知，不打扰其余场景） */

@@ -248,6 +248,50 @@ if(LibArchive_FOUND)
     target_link_libraries(falcon-desktop PRIVATE LibArchive::LibArchive)
 endif()
 
+# 主窗口对象库（测试用）：除 main.cpp 外的全部应用源码编成静态库，供
+# 「真 MainWindow」级回归测试（tests/ 的 falcon_desktop_feature_flags_tests
+# 跨进程重启用例，F-FLAG-001）整窗链接。资源随库编入（AUTORCC），测试
+# 二进制与主程序读同一份 QSS/图标，不再在测试里另列源文件清单。
+# 必须早于 add_subdirectory(tests)：tests 在 configure 期就链接本 target。
+if(FALCON_BUILD_TESTS)
+    set(DESKTOP_WINDOW_SOURCES ${SOURCES})
+    list(REMOVE_ITEM DESKTOP_WINDOW_SOURCES src/main.cpp)
+    add_library(falcon_desktop_window_lib STATIC
+        ${DESKTOP_WINDOW_SOURCES} ${HEADERS} ${RESOURCES})
+    set_target_properties(falcon_desktop_window_lib PROPERTIES
+        AUTOMOC ON
+        AUTORCC ON
+    )
+    target_include_directories(falcon_desktop_window_lib PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
+    target_link_libraries(falcon_desktop_window_lib PUBLIC
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Widgets
+        Qt6::Network
+        Qt6::Concurrent
+        Qt6::Svg
+        Qt6::Multimedia
+        Falcon::core
+        Falcon::protocols
+        Falcon::storage
+        Falcon::drives
+        falcon_task_files
+        falcon_daemon_rpc_client
+    )
+    if(LibArchive_FOUND)
+        target_compile_definitions(falcon_desktop_window_lib PRIVATE
+            FALCON_DESKTOP_HAVE_LIBARCHIVE)
+        target_link_libraries(falcon_desktop_window_lib PRIVATE
+            LibArchive::LibArchive)
+    endif()
+    # 仅测试构建暴露 friend 测试入口；主程序不含
+    target_compile_definitions(falcon_desktop_window_lib PRIVATE
+        FALCON_DESKTOP_TESTING=1)
+    target_compile_features(falcon_desktop_window_lib PRIVATE cxx_std_17)
+endif()
+
 # 后端层测试（纯 C++，无需 Qt；见 tests/CMakeLists.txt）
 if(FALCON_BUILD_TESTS)
     add_subdirectory(tests)

@@ -12,6 +12,7 @@
 #include "widgets/tray_menu.hpp"
 
 #include <QAction>
+#include <QCoreApplication>
 #include <QMenu>
 #include <QMessageBox>
 #include <QObject>
@@ -21,6 +22,8 @@
 #include "utils/icon_utils.hpp"
 
 namespace falcon::desktop {
+
+const char kTrayQuitActionText[] = "退出 Falcon";
 
 QMenu* build_tray_menu(QWidget* parent, const TrayMenuHooks& hooks,
                        bool float_enabled, bool autostart_enabled)
@@ -90,7 +93,7 @@ QMenu* build_tray_menu(QWidget* parent, const TrayMenuHooks& hooks,
 
     menu->addSeparator();
 
-    auto* quit_action = menu->addAction(QObject::tr("退出 Falcon"));
+    auto* quit_action = menu->addAction(QCoreApplication::translate("falcon::desktop", kTrayQuitActionText));
     quit_action->setIcon(icons::themed(icons::Id::X));
     if (hooks.quit) {
         QObject::connect(quit_action, &QAction::triggered, hooks.quit);

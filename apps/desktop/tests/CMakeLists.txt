@@ -477,26 +477,12 @@ gtest_discover_tests(falcon_desktop_status_bar_tests
 
 # Feature-flag sidebar visibility regression tests (todo F-FLAG-001):
 # "a feature group turned off in Settings disappears from the sidebar".
-# Links the real SideBar and SettingsPage. Custom main (QApplication +
-# offscreen fallback, isolated XDG_CONFIG_HOME).
+# Links the real SideBar and SettingsPage, and the real MainWindow for the
+# relaunch regression (falcon_desktop_window_lib, defined in
+# apps/desktop/CMakeLists.txt — the whole app minus main.cpp). Custom main
+# (QApplication + offscreen fallback, isolated XDG_CONFIG_HOME).
 add_executable(falcon_desktop_feature_flags_tests
     feature_flags_test.cpp
-    ../src/navigation/sidebar.cpp
-    ../src/pages/settings_page.cpp
-    ../src/pages/settings_page_fields.cpp
-    ../src/pages/settings_page_sections.cpp
-    ../src/services/update_checker.cpp
-    ../src/services/archive_extract.cpp
-    ../src/services/extraction_service.cpp
-    ../src/utils/icon_utils.cpp
-    ../src/utils/theme_manager.cpp
-    ../src/utils/elevation.cpp
-    ../src/utils/status_style.cpp
-    ../src/widgets/speed_float_widget.cpp
-    ../src/services/search_engine_catalog.cpp
-    ../src/dialogs/search_engine_dialog.cpp
-    ../src/pages/settings_page_search_engines.cpp
-    ../resources.qrc
 )
 
 target_link_libraries(falcon_desktop_feature_flags_tests
@@ -507,18 +493,20 @@ target_link_libraries(falcon_desktop_feature_flags_tests
         Qt6::Network
         Qt6::Concurrent
         Qt6::Svg
-        falcon_core
         GTest::gtest
         Threads::Threads
+        falcon_desktop_window_lib
 )
+
+# MainWindow 里 friend 测试入口由该宏门控（主程序不含）；测试 TU 必须与
+# 对象库同宏编译，否则 friend 不可见
+target_compile_definitions(falcon_desktop_feature_flags_tests PRIVATE
+    FALCON_DESKTOP_TESTING=1)
 
 target_include_directories(falcon_desktop_feature_flags_tests
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/..
         ${CMAKE_CURRENT_SOURCE_DIR}/../src
-        # update_checker.cpp 引用 <falcon/version.hpp>（主目标经传递依赖
-        # 获得，本测试目标不链接核心库故显式补头文件路径）
-        ${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/core/include
 )
 
 target_compile_features(falcon_desktop_feature_flags_tests PRIVATE cxx_std_17)

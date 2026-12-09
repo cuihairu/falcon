@@ -46,4 +46,8 @@ QMenu* build_tray_menu(QWidget* parent, const TrayMenuHooks& hooks,
                        bool float_enabled = true,
                        bool autostart_enabled = false);
 
+/// 托盘菜单「退出 Falcon」动作的文案：菜单装配与测试按同一常量查找，
+/// 文案改动不会让退出路径的回归测试静默失效。
+extern const char kTrayQuitActionText[];
+
 }  // namespace falcon::desktop
