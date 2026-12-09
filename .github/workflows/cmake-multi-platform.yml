@@ -166,8 +166,13 @@ jobs:
           # expects when built below (drogon's FindUUID needs util-linux's
           # libuuid; missing sqlite is fatal with BUILD_SQLITE3=ON, zlib
           # without it).
+          # zlib: macOS 15 runner images no longer let CMake's FindZLIB
+          # locate the SDK's zlib, and trantor/CMakeLists.txt:506 calls
+          # find_package(ZLIB REQUIRED) — the drogon step below died on
+          # 「Could NOT find ZLIB」 (run 48263199046). Install brew zlib and
+          # pass ZLIB_ROOT from the prefix (keg-only).
           brew install cmake ninja curl expat googletest nlohmann-json jsoncpp \
-            openssl@3 c-ares brotli util-linux sqlite \
+            openssl@3 c-ares brotli util-linux sqlite zlib \
             || brew upgrade cmake ninja curl expat googletest nlohmann-json jsoncpp
 
       # drogon (ACC-SRV-001 account service, apps/accountd): the manifest
@@ -233,6 +238,7 @@ jobs:
             https://github.com/drogonframework/drogon.git /tmp/drogon
           cmake -B /tmp/drogon/build -S /tmp/drogon \
             -DUUID_DIR="$UUID_DIR" \
+            -DZLIB_ROOT="$(brew --prefix zlib)" \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
             -DBUILD_SQLITE3=ON -DBUILD_POSTGRESQL=OFF -DBUILD_MYSQL=OFF \
             -DBUILD_REDIS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF \
@@ -278,6 +284,7 @@ jobs:
           -DCMAKE_CXX_COMPILER=${{ matrix.cpp_compiler }}
           -DCMAKE_C_COMPILER=${{ matrix.c_compiler }}
           -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+          -DZLIB_ROOT="$(command -v brew >/dev/null 2>&1 && brew --prefix zlib || echo /usr)"
           -DFALCON_BUILD_TESTS=ON
           -DFALCON_BUILD_CLI=OFF
           -DFALCON_BUILD_DESKTOP=OFF
