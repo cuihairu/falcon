@@ -206,6 +206,15 @@ else()
     message(STATUS "OpenSSL not found, TLS support will be disabled")
 endif()
 
+# device_signing_key.cpp 直接 #include <nlohmann/json.hpp>（DDC-001A 持久化
+# 签名密钥记录序列化）。不显式链接就只在发行版把 json.hpp 放 /usr/include 时
+# 侥幸编译过；macOS runner 的 nlohmann-json 由 brew 装到 /opt/homebrew/include，
+# 不经系统 include 路径，缺链接即 file not found（run 48076435580 实证）。
+# 链接后 target 的 include 路径自动带入，Ubuntu 侧原兜底行为不受影响。
+if(TARGET nlohmann_json::nlohmann_json)
+    target_link_libraries(falcon_protocols PRIVATE nlohmann_json::nlohmann_json)
+endif()
+
 # ============================================================================
 # Protocol plugins
 # ============================================================================

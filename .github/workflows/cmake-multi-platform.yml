@@ -104,7 +104,10 @@ jobs:
           # 硬依赖（run 46507564698 实证缺失即 Configure 秒挂）
           # libjsoncpp-dev：DrogonConfig find_dependency(Jsoncpp) 硬依赖
           # （消费方不碰 jsoncpp 也要在位，accountd Configure 实证）
-          sudo apt-get install -y cmake ninja-build libcurl4-openssl-dev libsqlite3-dev libgtest-dev nlohmann-json3-dev libjsoncpp-dev
+          # uuid-dev：Install drogon (Linux) 从源码前缀安装 v1.9.11，其 Configure
+          # 必查 uuid.h（cmake_modules/FindUUID.cmake REQUIRED）。runner 镜像
+          # 未带 libuuid-dev 时 Configure 秒挂，全矩阵腿一起红（run 48076435580 实证）
+          sudo apt-get install -y cmake ninja-build libcurl4-openssl-dev libsqlite3-dev libgtest-dev nlohmann-json3-dev libjsoncpp-dev uuid-dev
 
       # libdatachannel（DDC-002b 设备加密通道）：ubuntu-latest 无发行版
       # 包，源码前缀安装（Windows/macOS 走 vcpkg manifest）。与本地同参
