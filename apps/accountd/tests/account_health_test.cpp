@@ -1,8 +1,8 @@
 /// @file account_health_test.cpp
-/// @brief M0 验收：GET /v1/health → 200 {"status":"ok"}（§6 M0 行）
+/// @brief M0 acceptance: GET /v1/health -> 200 {"status":"ok"}
 ///
-/// 进程内 app（AccountdEnv 一次起停，端口由内核分配后读回）；
-/// 裸 socket 客户端带 Connection: close 读到 EOF。
+/// In-process app (AccountdEnv starts/stops once, port kernel-assigned and read back);
+/// raw-socket client with Connection: close, read to EOF.
 /// @author Falcon Team
 /// @date 2026-12-08
 

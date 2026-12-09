@@ -1,17 +1,19 @@
 #pragma once
 
 // ============================================================================
-// falcon-accountd 测试 harness：进程内 Drogon app（port=0）+ 裸 socket HTTP
+// falcon-accountd test harness: in-process Drogon app (port=0) + raw-socket HTTP
 //
-// AccountdEnv     —— app() 单例进程内嵌启动（§6 测试总约定：addListener
-//                    ("127.0.0.1", 0) + getListeners() 读回实际端口），
-//                    gtest 全局环境一次起停；控制器静态注册在链接期完成。
-// http_request    —— 裸 socket HTTP/1.1；请求恒带 Connection: close
-//                    （读到 EOF 即完整应答，免 Content-Length 拼装）。
-// register_auth   —— Authorization: Bearer 头便捷拼装（M1 会话面用）。
+// AccountdEnv     -- embeds the app() singleton (test convention: addListener
+//                    ("127.0.0.1", 0) + getListeners() read back the real port),
+//                    started/stopped once as a gtest global environment;
+//                    controllers self-register at link time.
+// http_request    -- raw-socket HTTP/1.1; every request carries Connection:
+//                    close (read to EOF = full response, no Content-Length
+//                    parsing needed).
+// register_auth   -- Authorization: Bearer header convenience (M1 session face).
 //
-// 形制母本：apps/swarmd/tests/swarm_rdv_harness.hpp（裸 socket HTTP +
-// wait_until 有界轮询 + Winsock 映射）。
+// Modeled on apps/swarmd/tests/swarm_rdv_harness.hpp (raw-socket HTTP +
+// bounded wait_until polling + Winsock mapping).
 // ============================================================================
 
 #include <gtest/gtest.h>
@@ -81,14 +83,14 @@ static void accountd_socket_set_recv_timeout_ms(accountd_socket_t fd, int ms) {
 namespace falcon::accountd::test {
 
 // ---------------------------------------------------------------------------
-// 进程内 app 生命周期（单例：一个测试二进制一次起停）
+// In-process app lifecycle (singleton: one start/stop per test binary)
 // ---------------------------------------------------------------------------
 class AccountdEnv : public ::testing::Environment {
 public:
     void SetUp() override
     {
         accountd_test_ensure_winsock();
-        // 钉住控制器 .o：否则测试 TU 不引用它们，路由注册整体被丢弃
+        // Pin the controller .o files: otherwise the test TUs never reference them and the route registration is dropped
         falcon::accountd::force_link_controllers();
         drogon::app().setLogLevel(trantor::Logger::kWarn);
         drogon::app().setThreadNum(2);
@@ -103,6 +105,7 @@ public:
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         port_ = drogon::app().getListeners().front().toPort();
+        wait_until_accepting(port_);
     }
 
     void TearDown() override
@@ -116,11 +119,42 @@ public:
     uint16_t port() const { return port_; }
 
 private:
+    // getListeners() reports the bound port before the accept loop is
+    // guaranteed to be up, and connection-backlog overflow under a loaded
+    // runner can drop SYNs. Only a refused connection proves the listener is
+    // not ready yet, so probe with a bare connect (send nothing) until it is
+    // accepted; anything sent would surface later as a logged bad request.
+    static void wait_until_accepting(uint16_t port)
+    {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        for (;;) {
+            accountd_socket_t fd = ::socket(AF_INET, SOCK_STREAM, 0);
+            if (!accountd_socket_invalid(fd)) {
+                sockaddr_in addr{};
+                addr.sin_family = AF_INET;
+                addr.sin_port = htons(port);
+                addr.sin_addr.s_addr = htonl(0x7F000001);  // 127.0.0.1
+                const bool ok = ::connect(fd, reinterpret_cast<sockaddr*>(&addr),
+                                          sizeof(addr)) == 0;
+                accountd_socket_close(fd);
+                if (ok) {
+                    return;
+                }
+            }
+            if (std::chrono::steady_clock::now() > deadline) {
+                std::fprintf(stderr, "accountd env: listener never accepted on port %u\n",
+                             static_cast<unsigned>(port));
+                return;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+    }
+
     std::thread run_thread_;
     uint16_t port_ = 0;
 };
 
-/// gtest 全局环境注册 + 全局端口读取（各测试直接调用）
+/// gtest global env registration + global port read (called directly by tests)
 inline AccountdEnv* register_accountd_env()
 {
     static AccountdEnv* env = [] {
@@ -136,22 +170,22 @@ inline uint16_t accountd_port()
     return register_accountd_env()->port();
 }
 
-/// 静态自注册：gtest 只认 main()（RUN_ALL_TESTS）之前注册的环境，
-/// 测试体内注册会被静默忽略（port 恒 0）；inline 变量在静态初始化期
-/// 完成注册，早于 main
+/// Static self-registration: gtest only honors environments registered before
+/// main() (RUN_ALL_TESTS); registering inside a test body is silently ignored
+/// (port stays 0). An inline variable registers during static init, before main.
 inline const bool accountd_env_auto_register = register_accountd_env();
 
 // ---------------------------------------------------------------------------
-// 裸 socket HTTP 客户端（Connection: close：读到 EOF 即完整应答）
+// Raw-socket HTTP client (Connection: close: read to EOF = full response)
 // ---------------------------------------------------------------------------
 struct HttpResponse
 {
     int status = 0;
-    std::map<std::string, std::string> headers;  // 键已转小写
+    std::map<std::string, std::string> headers;  // key lowered
     std::string body;
 };
 
-/// 已收数据是否构成完整应答（EOF 之外的提前收口判定）
+/// Whether the data received so far is a complete response (early close without EOF)
 inline bool response_complete(const std::string& raw)
 {
     const auto head_end = raw.find("\r\n\r\n");
@@ -164,7 +198,7 @@ inline bool response_complete(const std::string& raw)
                            ? 0
                            : std::atoi(head.c_str() + sp1 + 1);
     if (status == 204 || status == 304 || (status >= 100 && status < 200)) {
-        return true;  // 无体响应
+        return true;  // bodyless response
     }
     const auto cl = head.find("Content-Length:");
     if (cl == std::string::npos) {
@@ -197,6 +231,7 @@ inline HttpResponse http_request(
         accountd_socket_close(fd);
         return {};
     }
+
 
     std::string req = std::string(method) + " " + path + " HTTP/1.1\r\n";
     req += "Host: 127.0.0.1\r\n";
@@ -247,13 +282,13 @@ inline HttpResponse http_request(
     const std::string head = raw.substr(0, head_end);
     out.body = raw.substr(head_end + 4);
 
-    // 状态行：HTTP/1.1 200 OK
+    // Status line: HTTP/1.1 200 OK
     const auto sp1 = head.find(' ');
     const auto sp2 = head.find(' ', sp1 + 1);
     if (sp1 != std::string::npos && sp2 != std::string::npos) {
         out.status = std::atoi(head.c_str() + sp1 + 1);
     }
-    // 头部逐行（键转小写；续行折叠不支持——测试面响应无 obs-fold）
+    // Header line by line (keys lowered; no obs-fold support -- test responses never use it)
     size_t line = head.find("\r\n") + 2;
     while (line < head.size()) {
         const auto eol = head.find("\r\n", line);
@@ -273,7 +308,7 @@ inline HttpResponse http_request(
     return out;
 }
 
-/// Authorization: Bearer 头便捷拼装
+/// Authorization: Bearer header convenience
 inline std::pair<std::string, std::string> bearer(const std::string& token)
 {
     return {"Authorization", "Bearer " + token};
