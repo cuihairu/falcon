@@ -608,16 +608,23 @@ QMenu* DownloadPage::build_task_context_menu(int row)
             });
 
     const QString url_for_copy = QString::fromStdString(record->snapshot.url);
-    auto* copy_url_action = menu->addAction(tr("复制下载链接"));
-    copy_url_action->setShortcut(QKeySequence(QStringLiteral("Ctrl+C")));
-    // 菜单项与 Ctrl+C 快捷键共用 copy_task_url（todo UI-DL-012）
-    connect(copy_url_action, &QAction::triggered, this,
-            [this, url_for_copy]() { copy_task_url(url_for_copy); });
+    // 差异 42：已完成行菜单按原型顺序 彻底删除 → 移动文件到 → 复制下载链接；
+    // 其它状态下「复制下载链接」保持原位（彻底删除也在原位）
+    const bool completed_row = status == falcon::TaskStatus::Completed;
+    QAction* copy_url_action = nullptr;
+    if (!completed_row) {
+        copy_url_action = menu->addAction(tr("复制下载链接"));
+        copy_url_action->setShortcut(QKeySequence(QStringLiteral("Ctrl+C")));
+        // 菜单项与 Ctrl+C 快捷键共用 copy_task_url（todo UI-DL-012）
+        connect(copy_url_action, &QAction::triggered, this,
+                [this, url_for_copy]() { copy_task_url(url_for_copy); });
+    }
 
     // ui-next 屏3/25：文件详情 / 收藏 / 添加到云盘 / 移动文件到 / 彻底删除。
     // 快照按值捕获——菜单 exec 期间 task_records_ 可能被轮询重建，不能捕获指针。
     const falcon::daemon::rpc::TaskSnapshot snapshot_for_menu = record->snapshot;
     const auto menu_task_id_for_detail = record->snapshot.id;
+    // 差异 42：已完成行菜单按原型顺序 彻底删除 → 移动到 → 复制链接
 
     auto* detail_action = menu->addAction(tr("文件详情"));
     detail_action->setShortcut(QKeySequence(QStringLiteral("Ctrl+I")));
@@ -651,16 +658,35 @@ QMenu* DownloadPage::build_task_context_menu(int row)
     // 传输面（set_device_transfer_enabled 由 MainWindow 打开）
     append_send_to_device_action(*menu, save_path_for_open);
 
+    // 差异 42：已完成行按原型先出「彻底删除」，再「移动文件到」，再「复制
+    // 下载链接」（下载中行保持原位）
+    if (completed_row) {
+        auto* completed_purge = menu->addAction(tr("彻底删除"));
+        completed_purge->setShortcut(QKeySequence(QStringLiteral("Shift+Del")));
+        connect(completed_purge, &QAction::triggered, this,
+                [this, menu_task_id_for_detail]() {
+                    confirm_task_purge({menu_task_id_for_detail});
+                });
+    }
+
     // 移动文件到（todo UI-DL-009；UI-RD-002 差异 43 标签化）
     append_move_menu(*menu, record->snapshot.id, save_path_for_open);
 
-    auto* purge_action = menu->addAction(tr("彻底删除"));
-    // 非回收站任务：原型中「彻底删除」置灰（下载中视图）
-    purge_action->setEnabled(view_mode_ == DownloadViewMode::Completed);
-    purge_action->setShortcut(QKeySequence(QStringLiteral("Shift+Del")));
-    connect(purge_action, &QAction::triggered, this, [this, menu_task_id_for_detail]() {
-        confirm_task_purge({menu_task_id_for_detail});
-    });
+    if (completed_row) {
+        copy_url_action = menu->addAction(tr("复制下载链接"));
+        copy_url_action->setShortcut(QKeySequence(QStringLiteral("Ctrl+C")));
+        connect(copy_url_action, &QAction::triggered, this,
+                [this, url_for_copy]() { copy_task_url(url_for_copy); });
+    } else {
+        auto* purge_action = menu->addAction(tr("彻底删除"));
+        // 非回收站任务：原型中「彻底删除」置灰（下载中视图）
+        purge_action->setEnabled(view_mode_ == DownloadViewMode::Completed);
+        purge_action->setShortcut(QKeySequence(QStringLiteral("Shift+Del")));
+        connect(purge_action, &QAction::triggered, this,
+                [this, menu_task_id_for_detail]() {
+                    confirm_task_purge({menu_task_id_for_detail});
+                });
+    }
 
     menu->addSeparator();
 
@@ -702,6 +728,19 @@ QMenu* DownloadPage::build_task_context_menu(int row)
     delete_action->setShortcut(QKeySequence(QStringLiteral("Del")));
     connect(delete_action, &QAction::triggered, this,
             [this, menu_task_id]() { emit remove_task_requested(menu_task_id); });
+
+    // 复用 UI-DL-007 批量分支的判定：已完成表格多选且当前行在选中集
+    // 走批量菜单（含取消全选），故此处只对「多选但右键行未选中」补
+    // 「取消全选」——多选真值下任一菜单都能一键清空（原型多选态契约）
+    if (completed_row && display_style_ == TaskDisplayStyle::Table &&
+        batch_ids.size() > 1 &&
+        !batch_ids.contains(static_cast<falcon::TaskId>(menu_task_id))) {
+        menu->addSeparator();
+        auto* clear_select_action = menu->addAction(tr("取消全选"));
+        connect(clear_select_action, &QAction::triggered, this, [this]() {
+            task_table_->selectionModel()->clearSelection();
+        });
+    }
 
     return menu;
 }

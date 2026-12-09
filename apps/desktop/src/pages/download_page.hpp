@@ -228,6 +228,11 @@ public:
     /// 私有嵌套 TaskRecord，故声明放在该 struct 之后
     const TaskRecord* current_record_for_shortcut() const;
 
+    /// 网格卡片右键菜单装配（exec 由 show_grid_context_menu 负责；测试直接
+    /// 取菜单核对/触发项，不进事件循环）
+    QMenu* build_grid_context_menu(const falcon::daemon::rpc::TaskSnapshot& snapshot,
+                                   const QString& save_path);
+
 private:
 
     void setup_ui();

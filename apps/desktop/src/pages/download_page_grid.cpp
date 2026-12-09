@@ -21,6 +21,7 @@
 #include <QStyle>
 #include <QMenu>
 #include <QAction>
+#include <memory>
 #include <QKeySequence>
 #include <QDesktopServices>
 #include <QApplication>
@@ -165,9 +166,16 @@ void DownloadPage::show_grid_context_menu(const QPoint& pos)
         return;
     }
 
-    const auto& snapshot = record->snapshot;
+    std::unique_ptr<QMenu> menu(build_grid_context_menu(record->snapshot, record->save_path));
 
-    QMenu menu(this);
+    menu->exec(grid_widget_->mapToGlobal(pos));
+}
+
+QMenu* DownloadPage::build_grid_context_menu(const falcon::daemon::rpc::TaskSnapshot& snapshot,
+                                             const QString& save_path)
+{
+    auto* menu_ptr = new QMenu(this);
+    QMenu& menu = *menu_ptr;
 
     // 根据任务状态显示不同菜单项
     const auto status = snapshot.status;
@@ -203,7 +211,7 @@ void DownloadPage::show_grid_context_menu(const QPoint& pos)
 
     // 按值捕获快照内容，理由同 show_context_menu（B18: 打开文件/文件夹
     // 统一走 open_completed_target，路径缺失明确提示）
-    const QString save_path_for_open = record->save_path;
+    const QString save_path_for_open = save_path;
     if (snapshot.status == falcon::TaskStatus::Completed) {
         // 菜单项与 Return 快捷键共用 open_task_file（todo UI-DL-012）
         auto* open_file_action = menu.addAction(tr("打开文件"));
@@ -266,12 +274,19 @@ void DownloadPage::show_grid_context_menu(const QPoint& pos)
                 open_task_folder(save_path_for_open);
             });
 
-    const QString url_for_copy = QString::fromStdString(record->snapshot.url);
-    auto* copy_url_action = menu.addAction(tr("复制下载链接"));
-    copy_url_action->setShortcut(QKeySequence(QStringLiteral("Ctrl+C")));
-    // 菜单项与 Ctrl+C 快捷键共用 copy_task_url（todo UI-DL-012）
-    connect(copy_url_action, &QAction::triggered, this,
-            [this, url_for_copy]() { copy_task_url(url_for_copy); });
+    const QString url_for_copy = QString::fromStdString(snapshot.url);
+    const bool completed_card = view_mode_ == DownloadViewMode::Completed;
+    const auto add_copy_action = [&menu, this, url_for_copy]() {
+        auto* action = menu.addAction(tr("复制下载链接"));
+        action->setShortcut(QKeySequence(QStringLiteral("Ctrl+C")));
+        // 菜单项与 Ctrl+C 快捷键共用 copy_task_url（todo UI-DL-012）
+        connect(action, &QAction::triggered, this,
+                [this, url_for_copy]() { copy_task_url(url_for_copy); });
+    };
+    // 差异 42：已完成卡片按原型顺序 彻底删除 → 移动文件到 → 复制下载链接
+    if (!completed_card) {
+        add_copy_action();
+    }
 
     // ui-next 屏3/25（网格视图）：文件详情 / 收藏 / 添加到云盘 / 移动文件到 / 彻底删除
     const falcon::daemon::rpc::TaskSnapshot snapshot_for_menu = snapshot;
@@ -306,15 +321,29 @@ void DownloadPage::show_grid_context_menu(const QPoint& pos)
             });
 
     // 移动文件到（todo UI-DL-009；UI-RD-002 差异 43 标签化，与表格菜单共用）
-    append_move_menu(menu, static_cast<falcon::TaskId>(menu_task_id_for_detail),
-                     record->save_path);
+    if (completed_card) {
+        auto* completed_purge = menu.addAction(tr("彻底删除"));
+        completed_purge->setShortcut(QKeySequence(QStringLiteral("Shift+Del")));
+        connect(completed_purge, &QAction::triggered, this,
+                [this, menu_task_id_for_detail]() {
+                    confirm_task_purge({menu_task_id_for_detail});
+                });
+    }
 
-    auto* purge_action = menu.addAction(tr("彻底删除"));
-    purge_action->setEnabled(view_mode_ == DownloadViewMode::Completed);
-    purge_action->setShortcut(QKeySequence(QStringLiteral("Shift+Del")));
-    connect(purge_action, &QAction::triggered, this, [this, menu_task_id_for_detail]() {
-        confirm_task_purge({menu_task_id_for_detail});
-    });
+    append_move_menu(menu, static_cast<falcon::TaskId>(menu_task_id_for_detail),
+                     save_path);
+
+    if (completed_card) {
+        add_copy_action();
+    } else {
+        auto* purge_action = menu.addAction(tr("彻底删除"));
+        purge_action->setEnabled(view_mode_ == DownloadViewMode::Completed);
+        purge_action->setShortcut(QKeySequence(QStringLiteral("Shift+Del")));
+        connect(purge_action, &QAction::triggered, this,
+                [this, menu_task_id_for_detail]() {
+                    confirm_task_purge({menu_task_id_for_detail});
+                });
+    }
 
     menu.addSeparator();
 
@@ -346,7 +375,7 @@ void DownloadPage::show_grid_context_menu(const QPoint& pos)
         emit remove_task_requested(id);
     });
 
-    menu.exec(grid_widget_->mapToGlobal(pos));
+    return menu_ptr;
 }
 
 void DownloadPage::sync_task_grid()

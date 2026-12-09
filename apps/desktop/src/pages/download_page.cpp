@@ -515,6 +515,16 @@ void DownloadPage::update_tasks(const std::vector<falcon::daemon::rpc::TaskSnaps
     // 选中按 id 还原（行序变化不破坏选择；消失任务跳过）
     if (!keep_selected_ids.isEmpty() && task_table_->selectionModel()) {
         task_table_->selectionModel()->clearSelection();
+        // 差异 42：程序化重选不设 current，右键菜单「命中选中行进批量
+        // 菜单」判定与用户点选不一致；先把 current 设到首个仍在的还原行，
+        // 再逐行补选（setCurrentCell 会清空选择，顺序不可颠倒）
+        for (const auto id : keep_selected_ids) {
+            const auto it = row_by_task_id_.constFind(static_cast<qulonglong>(id));
+            if (it != row_by_task_id_.constEnd()) {
+                task_table_->setCurrentCell(it.value(), 0);
+                break;
+            }
+        }
         for (const auto id : keep_selected_ids) {
             const auto it = row_by_task_id_.constFind(static_cast<qulonglong>(id));
             if (it == row_by_task_id_.constEnd()) {

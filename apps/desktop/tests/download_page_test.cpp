@@ -888,6 +888,88 @@ TEST_F(DownloadPageTest, MoveMenuUsesLabeledDirsAndCustomPath)
     delete menu;
 }
 
+namespace {
+int index_of_text(const QMenu& menu, const QString& text)
+{
+    const auto actions = menu.actions();
+    for (int i = 0; i < actions.size(); ++i) {
+        if (actions[i]->text() == text) {
+            return i;
+        }
+    }
+    return -1;
+}
+}  // namespace
+
+// 差异 42：已完成行菜单按原型顺序 彻底删除 → 移动文件到 → 复制下载链接
+// （下载中行保持原序），表格与卡片两视图一致；设置变化在装配期一次生效
+TEST_F(DownloadPageTest, CompletedMenuOrdersPurgeMoveThenCopy)
+{
+    auto completed = snapshots({1});
+    page_->set_view_mode(DownloadViewMode::Completed);
+    page_->set_display_style(TaskDisplayStyle::Table);
+    page_->update_tasks(completed);
+
+    auto* table_menu = page_->build_task_context_menu(row_of_id(*page_, 1));
+    ASSERT_NE(table_menu, nullptr);
+    const int purge = index_of_text(*table_menu, QStringLiteral("彻底删除"));
+    const int move = index_of_text(*table_menu, QStringLiteral("移动文件到"));
+    const int copy = index_of_text(*table_menu, QStringLiteral("复制下载链接"));
+    ASSERT_GE(purge, 0);
+    ASSERT_GE(move, 0);
+    ASSERT_GE(copy, 0);
+    EXPECT_LT(purge, move);
+    EXPECT_LT(move, copy) << "已完成行：彻底删除 → 移动文件到 → 复制下载链接";
+    delete table_menu;
+
+    page_->set_display_style(TaskDisplayStyle::Grid);
+    QMenu* grid_menu = page_->build_grid_context_menu(completed[0], QString::fromStdString(completed[0].output_path));
+    ASSERT_NE(grid_menu, nullptr);
+    EXPECT_LT(index_of_text(*grid_menu, QStringLiteral("彻底删除")),
+              index_of_text(*grid_menu, QStringLiteral("移动文件到")));
+    EXPECT_LT(index_of_text(*grid_menu, QStringLiteral("移动文件到")),
+              index_of_text(*grid_menu, QStringLiteral("复制下载链接")));
+    delete grid_menu;
+
+    // 下载中行：复制链接仍在彻底删除之前（原序不动）
+    auto active = snapshots({2});
+    active[0].status = falcon::TaskStatus::Downloading;
+    page_->set_display_style(TaskDisplayStyle::Table);
+    page_->set_view_mode(DownloadViewMode::Downloading);
+    page_->update_tasks(active);
+    table_menu = page_->build_task_context_menu(row_of_id(*page_, 2));
+    ASSERT_NE(table_menu, nullptr);
+    EXPECT_LT(index_of_text(*table_menu, QStringLiteral("复制下载链接")),
+              index_of_text(*table_menu, QStringLiteral("彻底删除")));
+    delete table_menu;
+}
+
+// 差异 42：已完成多选真值下，未命中批量分支的行菜单底部（删除之后）出
+// 「取消全选」，触发即清空选择——原型 ctx-menu 末项契约
+TEST_F(DownloadPageTest, CompletedMultiSelectionMenuOffersClearSelectionAtEnd)
+{
+    page_->set_view_mode(DownloadViewMode::Completed);
+    page_->set_display_style(TaskDisplayStyle::Table);
+    page_->update_tasks(snapshots({1, 2, 3}));
+    // 行 1 不在选中集、2/3 选中：右键行 1 不命中批量分支，但选中数是多选真值
+    select_id(2);
+    select_id(3);
+    ASSERT_EQ(page_->selected_task_ids().size(), 2);
+
+    auto* menu = page_->build_task_context_menu(row_of_id(*page_, 1));
+    ASSERT_NE(menu, nullptr);
+    EXPECT_EQ(index_of_text(*menu, QStringLiteral("删除选中（2 项）")), -1)
+        << "当前行未选中 → 单选菜单";
+    auto* clear_sel = action_with_text(*menu, QStringLiteral("取消全选"));
+    ASSERT_NE(clear_sel, nullptr) << "多选真值下菜单底部须出「取消全选」";
+    EXPECT_EQ(menu->actions().last(), clear_sel) << "取消全选须为末项";
+    const int del = index_of_text(*menu, QStringLiteral("删除"));
+    EXPECT_GT(index_of_text(*menu, QStringLiteral("取消全选")), del);
+    clear_sel->trigger();
+    EXPECT_TRUE(page_->selected_task_ids().empty());
+    delete menu;
+}
+
 // 已完成多选批量菜单：全选 / 取消全选（原型多选态契约）/ 删除选中 / 彻底
 // 删除选中；触发「取消全选」清空选择，「全选」恢复全量
 TEST_F(DownloadPageTest, CompletedBatchMenuOffersClearSelection)
