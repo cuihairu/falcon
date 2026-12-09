@@ -63,6 +63,18 @@ public:
     void on_directory_loaded(const QString& config_name, const QString& path,
                             const QList<RemoteResourceInfo>& resources);
 
+    /// 原型 `cloud` 屏文件表列：文件名/大小/存储位置/上传时间/操作（差异 66）。
+    /// 写表与读行全部走下标常量，列序调整只改这里与表头。
+    static constexpr int kFileColumnCount = 5;
+    static constexpr int kFileColumnName = 0;
+    static constexpr int kFileColumnSize = 1;
+    static constexpr int kFileColumnLocation = 2;
+    static constexpr int kFileColumnModified = 3;
+    static constexpr int kFileColumnAction = 4;
+    /// 远端原始类型（"directory"/"file"/…），存在文件名格 UserRole + 1：
+    /// 列序变化后不再靠某列文本判定文件夹
+    static constexpr int kFileTypeRole = Qt::UserRole + 1;
+
 private slots:
     // 连接到云存储
     void connect_to_storage();

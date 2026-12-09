@@ -40,7 +40,20 @@ public:
 
     /// Run a keyword search through this page's configured engines and result flow.
     void search_keyword(const QString& keyword);
+    /// 把一组搜索结果写进结果表（perform_search 回调同路径；sandbox/测试
+    /// 注入演示结果不跑网络搜索）
+    void display_results(const QList<SearchResultItem>& results);
 
+    /// 原型 `discovery` 屏列序：标题/大小/来源/类型/做种/下载/操作（列序
+    /// 写表/读行共用同一组下标，改列序只改此处与表头）
+    static constexpr int kResultColumnCount = 7;
+    static constexpr int kResultTitleColumn = 0;
+    static constexpr int kResultSizeColumn = 1;
+    static constexpr int kResultSourceColumn = 2;
+    static constexpr int kResultTypeColumn = 3;
+    static constexpr int kResultSeedersColumn = 4;
+    static constexpr int kResultLeechersColumn = 5;
+    static constexpr int kResultActionColumn = 6;
 protected:
     // 引擎卡网格按页宽自适应（原型 auto-fill），宽度变化时重排
     void resizeEvent(QResizeEvent* event) override;
@@ -98,8 +111,6 @@ private:
     void create_results_table();
     QWidget* create_status_bar();
 
-    // 解析并显示搜索结果
-    void display_results(const QList<SearchResultItem>& results);
     void request_configured_download_for_row(int row);
     int add_selected_items(bool start_immediately);
 

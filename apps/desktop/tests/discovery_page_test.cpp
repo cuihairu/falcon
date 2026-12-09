@@ -291,9 +291,52 @@ TEST_F(DiscoveryPageTest, ResultsTableUsesTaskTableCardSurface)
     EXPECT_EQ(header_text(3), QStringLiteral("类型"));
     EXPECT_EQ(header_text(4), QStringLiteral("做种"));
     EXPECT_EQ(header_text(5), QStringLiteral("下载"));
+    // 差异 66 同族：操作列恒在末列，中间列 做种(4)/下载(5) 不越位
     EXPECT_EQ(header_text(6), QStringLiteral("操作"));
     EXPECT_TRUE(table->horizontalHeader()->isVisible())
         << "原型 .tbl th 有 card_hover 表头带,不能隐藏表头";
+}
+
+// 差异 66 同族：结果行按共享列下标落格——做种/下载行落在「做种/下载」列，
+// 操作钮在末列；列序常量与表头一致（改常量即改整表）。
+TEST_F(DiscoveryPageTest, ResultRowFollowsHeaderColumnOrder)
+{
+    SearchResultItem item;
+    item.title = QStringLiteral("ubuntu-24.04.iso");
+    item.url = QStringLiteral("magnet:?xt=urn:btih:abc");
+    item.size = QStringLiteral("5.7 GB");
+    item.source = QStringLiteral("Ubuntu 官方");
+    item.type = QStringLiteral("BT");
+    item.seeders = 1204;
+    item.leechers = 3891;
+    page_->display_results({item});
+
+    auto* table = page_->findChild<QTableWidget*>(QStringLiteral("taskTable"));
+    ASSERT_NE(table, nullptr);
+    ASSERT_EQ(table->rowCount(), 1);
+    ASSERT_EQ(table->columnCount(), DiscoveryPage::kResultColumnCount);
+    const auto text = [&](int col) {
+        const auto* cell = table->item(0, col);
+        return cell != nullptr ? cell->text() : QString();
+    };
+    EXPECT_EQ(text(DiscoveryPage::kResultTitleColumn), item.title);
+    EXPECT_EQ(text(DiscoveryPage::kResultSizeColumn), item.size);
+    EXPECT_EQ(text(DiscoveryPage::kResultSourceColumn), item.source);
+    EXPECT_EQ(text(DiscoveryPage::kResultTypeColumn), item.type);
+    EXPECT_EQ(text(DiscoveryPage::kResultSeedersColumn), QStringLiteral("1.2K"));
+    EXPECT_EQ(text(DiscoveryPage::kResultLeechersColumn), QStringLiteral("3.9K"));
+    EXPECT_NE(table->cellWidget(0, DiscoveryPage::kResultActionColumn), nullptr)
+        << "操作钮必须在末列";
+
+    // 表头与常量一一对应
+    QAbstractItemModel* header_model = table->horizontalHeader()->model();
+    ASSERT_NE(header_model, nullptr);
+    const auto header = [&](int col) {
+        return header_model->headerData(col, Qt::Horizontal, Qt::DisplayRole).toString();
+    };
+    EXPECT_EQ(header(DiscoveryPage::kResultSeedersColumn), QStringLiteral("做种"));
+    EXPECT_EQ(header(DiscoveryPage::kResultLeechersColumn), QStringLiteral("下载"));
+    EXPECT_EQ(header(DiscoveryPage::kResultActionColumn), QStringLiteral("操作"));
 }
 
 // 差异 13：再点一次摘要行收起——展开区隐藏，回到默认折叠态。

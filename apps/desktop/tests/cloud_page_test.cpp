@@ -404,12 +404,63 @@ TEST_F(CloudPageExternalUploadTest, FileTableUsesTaskTableCardSurface)
         return header_model->headerData(col, Qt::Horizontal, Qt::DisplayRole).toString();
     };
     EXPECT_EQ(header_text(0), QStringLiteral("文件名"));
+    EXPECT_EQ(header_text(1), QStringLiteral("大小"));
+    // 差异 66：原型列序 文件名/大小/存储位置/上传时间/操作
+    EXPECT_EQ(header_text(2), QStringLiteral("存储位置"));
+    EXPECT_EQ(header_text(3), QStringLiteral("上传时间"));
     EXPECT_EQ(header_text(4), QStringLiteral("操作"));
     // 表头未被显式隐藏（父面板在连接前 hide，isVisible 继承父可见性，
     // 故用 isHidden 只查自身 hidden 标志）——原型 .tbl th 有 card_hover
     // 表头带，不能隐藏表头。
     EXPECT_FALSE(table->horizontalHeader()->isHidden())
         << "原型 .tbl th 有 card_hover 表头带,不能隐藏表头";
+}
+
+// UI-RD-002 差异 66：文件表列序按原型 文件名/大小/存储位置/上传时间/操作——
+// 存储位置列（当前连接配置名）在上传时间列（远端时间戳）之前；文件夹标记
+// 走文件名格数据位，不灭于列序调整。
+TEST_F(CloudPageExternalUploadTest, FileTableFollowsPrototypeColumnOrder)
+{
+    MockHttpServer server([](const std::string& method, const std::string& path) {
+        if (method == "PROPFIND" && path == "/") {
+            const std::string body =
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+                "<d:multistatus xmlns:d=\"DAV:\">"
+                "<d:response><d:href>/docs/</d:href><d:propstat><d:prop>"
+                "<d:resourcetype><d:collection/></d:resourcetype>"
+                "<d:getlastmodified>Sun, 22 Nov 2026 20:08:00 GMT</d:getlastmodified>"
+                "</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>"
+                "</d:response></d:multistatus>";
+            return MockHttpServer::Response{
+                207, body, {{"Content-Type", "application/xml"}}};
+        }
+        return MockHttpServer::Response{204, ""};
+    });
+    ASSERT_TRUE(server.start());
+
+    CloudStorageConfig config = make_config(
+        "nas-order", "webdav", QString::fromStdString(server.base_url()));
+    config.bucket.clear();
+    page_->open_storage_config(config);
+    ASSERT_TRUE(spin_until([&] { return first_row_name(*page_) == "docs"; }));
+
+    auto* table = page_->findChild<QTableWidget*>(QStringLiteral("taskTable"));
+    ASSERT_NE(table, nullptr);
+    const auto* name = table->item(0, CloudPage::kFileColumnName);
+    ASSERT_NE(name, nullptr);
+    EXPECT_EQ(name->text(), QStringLiteral("docs"));
+    EXPECT_EQ(name->data(CloudPage::kFileTypeRole).toString(), QStringLiteral("directory"));
+
+    const auto* location = table->item(0, CloudPage::kFileColumnLocation);
+    ASSERT_NE(location, nullptr);
+    EXPECT_EQ(location->text(), QStringLiteral("nas-order"))
+        << "存储位置列（第 3 列）应是当前连接配置名";
+
+    const auto* modified = table->item(0, CloudPage::kFileColumnModified);
+    ASSERT_NE(modified, nullptr);
+    EXPECT_FALSE(modified->text().isEmpty());
+    EXPECT_NE(modified->text(), QStringLiteral("nas-order"))
+        << "上传时间列（第 4 列）应是远端时间戳，而非配置名";
 }
 
 // UI-RD-002 差异 65 像素核验：#taskTable 卡面在真实渲染下必须出现（白卡 +

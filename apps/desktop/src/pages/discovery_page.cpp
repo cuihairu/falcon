@@ -606,7 +606,7 @@ QWidget* DiscoveryPage::create_engine_card(const CatalogEngine& engine)
 void DiscoveryPage::create_results_table()
 {
     results_table_ = new QTableWidget(this);
-    results_table_->setColumnCount(7);
+    results_table_->setColumnCount(kResultColumnCount);
     // 与下载/回收站同款 #taskTable 卡面：原型每张表都包在 .table-wrap
     // （白卡 + 描边 + 11px 圆角）里；无 objectName 时走通用 QTableWidget
     // 规则=透明无描边，结果表裸贴在页面底色上，与原型及兄弟页都不一致。
@@ -711,17 +711,19 @@ void DiscoveryPage::display_results(const QList<SearchResultItem>& results)
         int row = results_table_->rowCount();
         results_table_->insertRow(row);
 
-        results_table_->setItem(row, 0, new QTableWidgetItem(item.title));
-        results_table_->setItem(row, 1, new QTableWidgetItem(item.size));
-        results_table_->setItem(row, 2, new QTableWidgetItem(item.source));
-        results_table_->setItem(row, 3, new QTableWidgetItem(item.type));
+        results_table_->setItem(row, kResultTitleColumn, new QTableWidgetItem(item.title));
+        results_table_->setItem(row, kResultSizeColumn, new QTableWidgetItem(item.size));
+        results_table_->setItem(row, kResultSourceColumn, new QTableWidgetItem(item.source));
+        results_table_->setItem(row, kResultTypeColumn, new QTableWidgetItem(item.type));
 
         if (item.seeders > 0) {
-            results_table_->setItem(row, 4, new QTableWidgetItem(format_number(item.seeders)));
-            results_table_->setItem(row, 5, new QTableWidgetItem(format_number(item.leechers)));
+            results_table_->setItem(row, kResultSeedersColumn,
+                                    new QTableWidgetItem(format_number(item.seeders)));
+            results_table_->setItem(row, kResultLeechersColumn,
+                                    new QTableWidgetItem(format_number(item.leechers)));
         } else {
-            results_table_->setItem(row, 4, new QTableWidgetItem("-"));
-            results_table_->setItem(row, 5, new QTableWidgetItem("-"));
+            results_table_->setItem(row, kResultSeedersColumn, new QTableWidgetItem("-"));
+            results_table_->setItem(row, kResultLeechersColumn, new QTableWidgetItem("-"));
         }
 
         // 操作列添加按钮
@@ -741,7 +743,7 @@ void DiscoveryPage::display_results(const QList<SearchResultItem>& results)
         op_layout->addWidget(copy_btn);
         op_layout->addStretch();
 
-        results_table_->setCellWidget(row, 6, operation_widget);
+        results_table_->setCellWidget(row, kResultActionColumn, operation_widget);
 
         // 连接按钮信号（使用行号标识）
         connect(download_btn, &QPushButton::clicked, this, [this, row]() {

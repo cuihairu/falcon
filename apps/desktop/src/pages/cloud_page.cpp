@@ -75,7 +75,7 @@ QList<RemoteResourceInfo> CloudPage::search_loaded_entries(const QString& keywor
         return remote_search_results_;
     }
     for (int row = 0; row < file_table_->rowCount(); ++row) {
-        const auto* item = file_table_->item(row, 0);
+        const auto* item = file_table_->item(row, kFileColumnName);
         if (item && (item->text().contains(needle, Qt::CaseInsensitive) ||
                      item->data(Qt::UserRole).toString().contains(needle,
                                                                   Qt::CaseInsensitive))) {
@@ -464,13 +464,13 @@ void CloudPage::create_file_browser()
 
     // 文件列表
     file_table_ = new QTableWidget(right_panel_);
-    file_table_->setColumnCount(5);
+    file_table_->setColumnCount(kFileColumnCount);
     // 与下载/发现/回收站同款 #taskTable 卡面：原型 cloud 屏文件表也包在
     // .table-wrap（白卡 + 描边 + 11px 圆角）里；无 objectName 时走通用
     // QTableWidget 规则=透明无描边，文件表裸贴在页面底色上。
     file_table_->setObjectName("taskTable");
     file_table_->setHorizontalHeaderLabels({
-        tr("文件名"), tr("大小"), tr("上传时间"), tr("存储位置"), tr("操作")
+        tr("文件名"), tr("大小"), tr("存储位置"), tr("上传时间"), tr("操作")
     });
 
     file_table_->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -479,12 +479,12 @@ void CloudPage::create_file_browser()
     file_table_->horizontalHeader()->setStretchLastSection(false);
     file_table_->setContextMenuPolicy(Qt::CustomContextMenu);
 
-    // 设置列宽（列序与表头一致：文件名/大小/上传时间/存储位置/操作）
-    file_table_->setColumnWidth(0, 300);  // 文件名
-    file_table_->setColumnWidth(1, 100);  // 大小
-    file_table_->setColumnWidth(2, 180);  // 上传时间
-    file_table_->setColumnWidth(3, 100);  // 存储位置
-    file_table_->setColumnWidth(4, 100);  // 操作
+    // 设置列宽（列序与表头一致：文件名/大小/存储位置/上传时间/操作）
+    file_table_->setColumnWidth(kFileColumnName, 300);      // 文件名
+    file_table_->setColumnWidth(kFileColumnSize, 100);      // 大小
+    file_table_->setColumnWidth(kFileColumnLocation, 180);  // 存储位置
+    file_table_->setColumnWidth(kFileColumnModified, 100);  // 上传时间
+    file_table_->setColumnWidth(kFileColumnAction, 100);    // 操作
 
     layout->addWidget(file_table_);
 
@@ -648,30 +648,27 @@ void CloudPage::update_file_list_with_data(const QList<RemoteResourceInfo>& reso
             ? QDir::cleanPath(current_path_ + QLatin1Char('/') + resource.name)
             : resource.path;
         name_item->setData(Qt::UserRole, resource_path);
-        name_item->setData(Qt::UserRole + 1, resource.type);
+        name_item->setData(kFileTypeRole, resource.type);
         name_item->setData(Qt::UserRole + 2, resource.size);
         if (resource.type == "directory") {
             name_item->setIcon(icons::themed(icons::Id::Folder, icons::ColorRole::TextSecondary));
         } else {
             name_item->setIcon(icons::themed(icons::Id::File, icons::ColorRole::TextSecondary));
         }
-        file_table_->setItem(row, 0, name_item);
+        file_table_->setItem(row, kFileColumnName, name_item);
 
         // 大小
         QString size_str = resource.type == "directory" ? "-" :
                           (resource.size > 0 ? QString::number(resource.size) : "-");
-        file_table_->setItem(row, 1, new QTableWidgetItem(size_str));
+        file_table_->setItem(row, kFileColumnSize, new QTableWidgetItem(size_str));
 
-        // 上传时间（远端文件时间戳）
-        file_table_->setItem(row, 2, new QTableWidgetItem(resource.modified_time));
-
-        // 存储位置：当前连接的配置名（真实数据）；类型移入 tooltip 不丢失
-        QString type_str = resource.type == "directory" ? tr("文件夹") : resource.type;
+        // 存储位置：当前连接的配置名（真实数据）
         const QString location = current_config_name_.isEmpty()
                                      ? QStringLiteral("—") : current_config_name_;
-        auto* location_item = new QTableWidgetItem(location);
-        location_item->setToolTip(tr("类型：%1").arg(type_str));
-        file_table_->setItem(row, 3, location_item);
+        file_table_->setItem(row, kFileColumnLocation, new QTableWidgetItem(location));
+
+        // 上传时间（远端文件时间戳；原型「上传时间」无需 tooltip 兜类型——类型在文件名格数据位）
+        file_table_->setItem(row, kFileColumnModified, new QTableWidgetItem(resource.modified_time));
     }
 
     status_label_->setText(tr("共 %1 项。").arg(resources.size()));
@@ -683,12 +680,11 @@ void CloudPage::enter_directory(int row)
         return;
     }
 
-    auto* name_item = file_table_->item(row, 0);
+    auto* name_item = file_table_->item(row, kFileColumnName);
     QString name = name_item->text();
 
     // 检查是否为文件夹
-    auto* type_item = file_table_->item(row, 3);
-    if (type_item && type_item->text() == tr("文件夹")) {
+    if (name_item->data(kFileTypeRole).toString() == "directory") {
         QString new_path = current_path_;
         if (!new_path.endsWith("/")) {
             new_path += "/";
@@ -737,15 +733,14 @@ void CloudPage::download_file()
     }
 
     int row = selected.first()->row();
-    auto* name_item = file_table_->item(row, 0);
-    auto* type_item = file_table_->item(row, 3);
+    auto* name_item = file_table_->item(row, kFileColumnName);
 
     if (!name_item) {
         return;
     }
 
     // 检查是否为文件夹
-    if (type_item && type_item->text() == tr("文件夹")) {
+    if (name_item->data(kFileTypeRole).toString() == "directory") {
         QMessageBox::information(this, tr("提示"), tr("文件夹不能直接下载。"));
         return;
     }
@@ -934,7 +929,7 @@ void CloudPage::delete_selected()
 
     // 删除每个选中的项
     for (int row : rows) {
-        auto* name_item = file_table_->item(row, 0);
+        auto* name_item = file_table_->item(row, kFileColumnName);
         if (!name_item) {
             continue;
         }

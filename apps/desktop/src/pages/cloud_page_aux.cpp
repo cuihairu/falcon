@@ -397,10 +397,9 @@ void CloudPage::show_file_properties(int row)
     }
 
     // 获取文件信息
-    auto* name_item = file_table_->item(row, 0);
-    auto* size_item = file_table_->item(row, 1);
-    auto* date_item = file_table_->item(row, 2);
-    auto* type_item = file_table_->item(row, 3);
+    auto* name_item = file_table_->item(row, kFileColumnName);
+    auto* size_item = file_table_->item(row, kFileColumnSize);
+    auto* date_item = file_table_->item(row, kFileColumnModified);
 
     if (!name_item) {
         return;
@@ -409,10 +408,11 @@ void CloudPage::show_file_properties(int row)
     QString name = name_item->text();
     QString size = size_item ? size_item->text() : "-";
     QString date = date_item ? date_item->text() : "-";
-    QString type = type_item ? type_item->text() : "-";
+    const QString raw_type = name_item->data(kFileTypeRole).toString();
+    const QString type = raw_type == "directory" ? tr("文件夹") : raw_type;
 
     // 判断是文件还是文件夹
-    bool is_folder = (type == tr("文件夹"));
+    bool is_folder = (raw_type == "directory");
 
     // 构建属性信息
     QString info;
@@ -467,7 +467,7 @@ void CloudPage::rename_item(int row)
         return;
     }
 
-    auto* name_item = file_table_->item(row, 0);
+    auto* name_item = file_table_->item(row, kFileColumnName);
     if (!name_item) {
         return;
     }
@@ -593,7 +593,7 @@ void CloudPage::on_directory_loaded(const QString& config_name, const QString& p
     update_file_list_with_data(resources);
     if (!pending_search_focus_path_.isEmpty()) {
         for (int row = 0; row < file_table_->rowCount(); ++row) {
-            auto* item = file_table_->item(row, 0);
+            auto* item = file_table_->item(row, kFileColumnName);
             if (item && item->data(Qt::UserRole).toString() == pending_search_focus_path_) {
                 file_table_->setCurrentCell(row, 0);
                 file_table_->selectRow(row);
