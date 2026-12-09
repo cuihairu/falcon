@@ -1,6 +1,6 @@
 /**
  * @file jwt.cpp
- * @brief JWT 签发/验证实现（OpenSSL EVP；nlohmann 序列化头部与 claims）
+ * @brief JWT issue/verify implementation (OpenSSL EVP; nlohmann for header and claims)
  *
  * @author Falcon Team
  * @date 2026-12-08
@@ -92,7 +92,7 @@ std::string sign_rsa_sha256(EVP_PKEY* pkey, const std::string& data)
     return sig;
 }
 
-/// RSA-SHA256 (RS256) 验证；签名不符返回 false（不抛）
+/// RSA-SHA256 (RS256) verification; returns false on signature mismatch (never throws)
 bool verify_rsa_sha256(EVP_PKEY* pkey, const std::string& data,
                        const std::string& sig)
 {
@@ -112,7 +112,7 @@ bool verify_rsa_sha256(EVP_PKEY* pkey, const std::string& data,
     return ok;
 }
 
-/// 常数时间比较（JWT 签名核对口径）
+/// Constant-time comparison (the JWT signature check contract)
 bool ct_equal(const std::string& a, const std::string& b)
 {
     if (a.size() != b.size()) {
@@ -167,7 +167,7 @@ std::string base64url_decode(const std::string& text)
     unsigned int acc = 0;
     for (char ch : text) {
         const char* pos = std::strchr(k_b64url, ch);
-        // base64url 依赖 '=' 填充：本实现无填充，遇填充符即坏 token
+        // base64url relies on '=' padding: this implementation does not emit it, so a pad char means a bad token
         if (!pos || ch == '\0') {
             throw std::runtime_error("bad base64url");
         }
@@ -208,8 +208,14 @@ std::unique_ptr<JwtIssuer> JwtIssuer::make_hs256(const std::string& secret)
 std::unique_ptr<JwtIssuer> JwtIssuer::make_rs256_from_pem(
     const std::string& private_key_path, const std::string& public_key_path)
 {
-    BIO* priv_bio = BIO_new_mem_buf(read_file(private_key_path).data(), -1);
-    BIO* pub_bio = BIO_new_mem_buf(read_file(public_key_path).data(), -1);
+    // read_file returns a temporary: BIO_new_mem_buf does not copy, so the
+    // buffer must outlive the PEM_read_bio_* calls, not just the expression.
+    const std::string priv_pem = read_file(private_key_path);
+    const std::string pub_pem = read_file(public_key_path);
+    BIO* priv_bio = BIO_new_mem_buf(priv_pem.data(),
+                                    static_cast<int>(priv_pem.size()));
+    BIO* pub_bio = BIO_new_mem_buf(pub_pem.data(),
+                                   static_cast<int>(pub_pem.size()));
     if (!priv_bio || !pub_bio) {
         BIO_free(priv_bio);
         BIO_free(pub_bio);
@@ -283,7 +289,7 @@ std::string JwtIssuer::issue(const JwtClaims& claims) const
 JwtClaims JwtIssuer::verify(const std::string& token,
                             std::int64_t now_s) const
 {
-    // 三段式拆分；数量不对即坏 token（快速失败，无时序敏感面）
+    // Split into three segments; any other count is a bad token (fail fast, no timing-sensitive surface)
     const auto p1 = token.find('.');
     if (p1 == std::string::npos) {
         throw JwtVerifyError(false);
@@ -306,7 +312,7 @@ JwtClaims JwtIssuer::verify(const std::string& token,
         !header["alg"].is_string()) {
         throw JwtVerifyError(false);
     }
-    // 算法白名单（A4）：none / 其它算法 / 与签发方不符一律拒
+    // Algorithm allowlist (A4): none / any other algorithm / mismatch with the issuer is rejected
     const std::string alg_name = header["alg"].get<std::string>();
     const bool expect_rs = (alg_ == Alg::RS256);
     if (alg_name != (expect_rs ? "RS256" : "HS256")) {

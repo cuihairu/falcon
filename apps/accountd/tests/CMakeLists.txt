@@ -20,6 +20,7 @@ enable_testing()
 
 add_executable(falcon_accountd_tests
     account_health_test.cpp
+    account_jwt_test.cpp
     account_auth_test.cpp
     account_device_profile_test.cpp
     account_friend_test.cpp
