@@ -385,6 +385,13 @@ void MainWindow::save_settings() const
                       settings_page_->get_float_opacity_percent());
     settings.setValue("float_click_through",
                       settings_page_->is_float_click_through());
+    // Feature flags (todo F-FLAG-001): the toggle handler saves these
+    // immediately, but a full save must not reset an off flag to the form
+    // default (load_settings then shows the group again on relaunch).
+    settings.setValue("cross_device_feature_enabled",
+                      settings_page_->is_cross_device_feature_enabled());
+    settings.setValue("account_feature_enabled",
+                      settings_page_->is_account_feature_enabled());
     settings.endGroup();
     settings.sync();
 }
