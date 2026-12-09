@@ -152,17 +152,45 @@ jobs:
           # in CI (same root cause as the ubuntu false green).
           # jsoncpp: DrogonConfig's find_dependency(Jsoncpp) is a hard
           # requirement for consumers (accountd Configure).
-          brew install cmake ninja curl expat googletest nlohmann-json jsoncpp 2>/dev/null || brew upgrade cmake ninja curl expat googletest nlohmann-json jsoncpp 2>/dev/null || true
+          brew install cmake ninja curl expat googletest nlohmann-json jsoncpp openssl@3 2>/dev/null || brew upgrade cmake ninja curl expat googletest nlohmann-json jsoncpp openssl@3 2>/dev/null || true
 
       # drogon (ACC-SRV-001 account service, apps/accountd): the manifest
       # (vcpkg.json) lists drogon, but this job installs no vcpkg packages on
       # macOS, so the accountd guard chain skipped and the stamp assertion
       # below turned red. Build from source instead, same pins as the Linux
       # step, so the guard chain really falls through on this leg too.
+      # OpenSSL: the runner's default brew openssl is 4.x, which trantor
+      # (drogon's async layer) v1.9.11 does not compile against even with
+      # -Wno-error (X509_NAME const-qualified return, ASN1_STRING_* deprecated).
+      # Build against the brew openssl@3 prefix and write its xcrun shim so
+      # find_package(OpenSSL) here and in the falcon configure pick 3.x:
+      # /usr/local has no OpenSSL, so it never wins over the shim.
       - name: Install drogon (macOS)
         if: matrix.os == 'macos-latest'
         timeout-minutes: 15
         run: |
+          OPENSSL_PREFIX="$(brew --prefix openssl@3)"
+          OPENSSL_PREFIX="$OPENSSL_PREFIX" python3 - <<'PY'
+          import os, subprocess
+          prefix = os.environ["OPENSSL_PREFIX"]
+          sdk = subprocess.check_output(
+              ["xcrun", "--show-sdk-path"], text=True).strip()
+          nested = (sdk + "/usr/bin/xcrun" == subprocess.check_output(
+              ["which", "xcrun"], text=True).strip())
+          with open("/usr/local/bin/xcrun", "w") as f:
+              f.write("#!/bin/bash\n"
+                      f'if [ "$1" = "--show-sdk-path" ]; then\n'
+                      f"  exec {sdk}/usr/bin/xcrun \"$@\"\n"
+                      f"fi\n"
+                      "for f in openssl pkg-config; do\n"
+                      f'  if [ "$1" = "$f" ]; then\n'
+                      f'    exec "{prefix}/bin/$f" "${{@:2}}"\n'
+                      f"  fi\n"
+                      "done\n"
+                      + (f"exec {sdk}/usr/bin/xcrun \"$@\"\n" if nested
+                         else "echo 'xcrun: no SDK xcrun behind shim' >&2; exit 1\n"))
+          os.chmod("/usr/local/bin/xcrun", 0o755)
+          PY
           git clone --depth 1 --recurse-submodules --shallow-submodules -b v1.9.11 \
             https://github.com/drogonframework/drogon.git /tmp/drogon
           cmake -B /tmp/drogon/build -S /tmp/drogon \
@@ -172,6 +200,9 @@ jobs:
             -DCMAKE_INSTALL_PREFIX=/usr/local
           cmake --build /tmp/drogon/build -j"$(sysctl -n hw.ncpu)"
           sudo cmake --install /tmp/drogon/build
+          # Prove it configured against 3.x, not the runner default 4.x.
+          grep -E "OPENSSL_(INCLUDE|SSL|CRYPTO)|OPENSSL_VERSION" \
+            /tmp/drogon/build/CMakeCache.txt | head
 
       - name: Setup vcpkg (Windows)
         if: matrix.os == 'windows-latest'
