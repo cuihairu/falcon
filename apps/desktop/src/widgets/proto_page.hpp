@@ -52,6 +52,12 @@ public:
      */
     QPushButton* add_header_button(const QString& text, icons::Id icon);
 
+    /**
+     * 页头右侧的次级标签（原型 `.btn.sm` 小号描边钮，如好友页「添加好友」）。
+     * 与主按钮同一横向排布，按小号形态渲染（#smButton）。
+     */
+    QPushButton* add_header_small_button(const QString& text, icons::Id icon);
+
     /** 内容区布局：子类往其中 addWidget / addStretch */
     QVBoxLayout* content_layout() const { return content_layout_; }
 

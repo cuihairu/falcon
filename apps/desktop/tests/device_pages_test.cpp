@@ -1276,6 +1276,20 @@ TEST_F(FriendsPageTest, CardHeadersUseTwoLinePrototypeForm)
     }
 }
 
+// 原型好友页头「添加好友」是 .btn.sm（带 #i-plus 小号描边钮），不是主按钮。
+TEST_F(FriendsPageTest, HeaderAddButtonUsesSmallForm)
+{
+    QPushButton* add = nullptr;
+    for (auto* button : page_->findChildren<QPushButton*>()) {
+        if (button->text() == QStringLiteral("添加好友")) {
+            add = button;
+        }
+    }
+    ASSERT_NE(add, nullptr);
+    EXPECT_EQ(add->objectName(), QStringLiteral("smButton"));
+    EXPECT_FALSE(add->icon().isNull()) << "原型主操作带 plus 图标";
+}
+
 TEST_F(FriendsPageTest, RowSeparatorsSkipLastRow)
 {
     // 原型 .friend-row 行间分隔线：末行免除——3 好友行出 2 条；单请求行 0 条

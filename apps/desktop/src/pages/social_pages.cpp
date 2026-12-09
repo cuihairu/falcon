@@ -454,7 +454,7 @@ void FriendsPage::build_content()
     LocalStore& store = LocalStore::instance();
     auto* content = content_layout();
     if (!header_button_created_) {
-        auto* add = add_header_button(tr("添加好友"), icons::Id::Plus);
+        auto* add = add_header_small_button(tr("添加好友"), icons::Id::Plus);
         connect(add, &QPushButton::clicked, this, &FriendsPage::on_add_friend);
         header_button_created_ = true;
     }
