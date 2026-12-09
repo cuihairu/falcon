@@ -18,7 +18,12 @@
 #include <QEvent>
 #include <QLabel>
 #include <QPushButton>
+#include <QDialog>
+#include <QKeyEvent>
+#include <QScopedPointer>
+#include <QMenu>
 #include <QSettings>
+#include <QTimer>
 #include <QSystemTrayIcon>
 #include <QStringList>
 #include <QTemporaryDir>
@@ -258,6 +263,81 @@ void quit_window(falcon::desktop::MainWindow& window)
     }
     MainWindowTestPeer::quit(window);
 }
+
+// UI-RD-002 差异 50: the prototype marks 「新建任务」 with Ctrl N (toolbar and
+// tray). The window action carries QKeySequence::New and opens the add-task
+// dialog; the tray item shows the same combination as its hint text.
+TEST(MainWindowFeatureFlags, NewTaskShortcutOpensAddDialogAndTrayShowsHint)
+{
+    falcon::desktop::MainWindow window;
+    settle(window);
+
+    QAction* new_task = nullptr;
+    for (auto* action : window.findChildren<QAction*>()) {
+        if (action->shortcut() == QKeySequence(QKeySequence::New)
+            && action->text() == QStringLiteral("新建任务")) {
+            new_task = action;
+            break;
+        }
+    }
+    ASSERT_NE(new_task, nullptr) << "主窗须挂「新建任务」Ctrl+N 动作";
+    EXPECT_EQ(new_task->shortcut(), QKeySequence(QStringLiteral("Ctrl+N")));
+    EXPECT_TRUE(new_task->isEnabled());
+
+    // Trigger the shortcut key on the real window; the modal dialog opened by
+    // on_new_task_requested is polled for and rejected (cancel).
+    int opened = 0;
+    bool done = false;
+    QTimer poll;
+    QObject::connect(&poll, &QTimer::timeout, [&]() {
+        if (done) {
+            return;
+        }
+        QWidget* modal = QApplication::activeModalWidget();
+        if (!modal) {
+            return;
+        }
+        done = true;
+        ++opened;
+        if (auto* dialog = qobject_cast<QDialog*>(modal)) {
+            dialog->reject();
+        }
+        poll.stop();
+    });
+    poll.start(5);
+    // QTest lives in Qt6::Test; tests only need Qt6::Gui, so feed the key
+    // events straight to the window (same path a real key press takes)
+    const int key = Qt::Key_N;
+    QKeyEvent press(QEvent::KeyPress, key, Qt::ControlModifier);
+    QApplication::sendEvent(&window, &press);
+    QKeyEvent release(QEvent::KeyRelease, key, Qt::ControlModifier);
+    QApplication::sendEvent(&window, &release);
+    QTimer::singleShot(3000, [&]() {
+        done = true;
+        poll.stop();
+    });
+    while (!done) {
+        QApplication::processEvents(QEventLoop::AllEvents, 20);
+    }
+    EXPECT_EQ(opened, 1) << "Ctrl+N 触发须打开添加下载对话框";
+
+    // Menu text is checked on a stand-alone build (no system tray under the
+    // offscreen platform, so the window does not own one). The hint must stay
+    // in sync with the shortcut above.
+    bool hint = false;
+    QScopedPointer<QMenu> tray_menu(
+        falcon::desktop::build_tray_menu(nullptr, falcon::desktop::TrayMenuHooks{}));
+    for (auto* action : tray_menu->actions()) {
+        if (action->text().startsWith(QStringLiteral("新建任务"))
+            && action->text().endsWith(QStringLiteral("Ctrl+N"))) {
+            hint = true;
+        }
+    }
+    EXPECT_TRUE(hint) << "托盘「新建任务」须展示 Ctrl+N 提示";
+
+    quit_window(window);
+}
+
 } // namespace
 
 TEST(MainWindowFeatureFlags, RelaunchKeepsGroupsHiddenAndQuitSaveIsStable)

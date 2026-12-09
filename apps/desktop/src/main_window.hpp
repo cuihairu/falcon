@@ -27,6 +27,7 @@
 #ifdef FALCON_DESKTOP_TESTING
 // 真 MainWindow 级回归测试的测试入口（tests/feature_flags_test.cpp，
 // F-FLAG-001）：friend 在 MainWindow 私有段声明，仅测试构建可见。
+class QAction;
 class MainWindowTestPeer;
 #endif
 
@@ -218,6 +219,10 @@ private:
 
     /** 命中窗口边缘 6px 缩放带时返回对应边(无边框窗口 resize 光标与拖拽判定) */
     Qt::Edges resize_edge_for(const QPoint& global_pos) const;
+
+    /// 「新建任务」动作本体（差异 50）：快捷键 Ctrl+N 挂在窗口 QAction 上，
+    /// 托盘「新建任务」菜单项按同一 QKeySequence 展示提示，二者不重复绑定
+    QAction* new_task_action_ = nullptr;
 
     // 顶部工具栏
     TopBar* top_bar_;

@@ -36,7 +36,11 @@ QMenu* build_tray_menu(QWidget* parent, const TrayMenuHooks& hooks,
         QObject::connect(show_action, &QAction::triggered, hooks.toggle_main);
     }
 
-    auto* new_task_action = menu->addAction(QObject::tr("新建任务"));
+    // 原型 tray-windows 屏：「新建任务」带 kbd Ctrl N（差异 50）。QMenu 不渲染
+    // QAction::shortcut 文本，快捷键提示与真实绑定由主窗的 QAction 持有
+    // （QKeySequence::New），菜单项按同一组合逐字展示
+    auto* new_task_action =
+        menu->addAction(QObject::tr("新建任务") + QStringLiteral("\tCtrl+N"));
     new_task_action->setIcon(icons::themed(icons::Id::Plus));
     if (hooks.new_task) {
         QObject::connect(new_task_action, &QAction::triggered, hooks.new_task);

@@ -258,6 +258,13 @@ void MainWindow::create_top_bar()
     top_bar_ = new TopBar(this);
     connect(top_bar_, &TopBar::newTaskClicked, this, &MainWindow::on_new_task_requested);
 
+    // 差异 50：原型「新建链接任务」与托盘「新建任务」均标 Ctrl N。动作挂窗口
+    // （窗口级快捷键），三入口（顶栏/托盘/快捷键）走同一对话框路径
+    new_task_action_ = new QAction(tr("新建任务"), this);
+    new_task_action_->setShortcut(QKeySequence::New);
+    connect(new_task_action_, &QAction::triggered, this, &MainWindow::on_new_task_requested);
+    addAction(new_task_action_);
+
     connect(top_bar_, &TopBar::minimizeClicked, this, &MainWindow::on_minimize_requested);
     connect(top_bar_, &TopBar::maximizeClicked, this, &MainWindow::on_maximize_requested);
     connect(top_bar_, &TopBar::closeClicked, this, &MainWindow::on_close_requested);
