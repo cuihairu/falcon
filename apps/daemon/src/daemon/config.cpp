@@ -101,7 +101,8 @@ ConfigLoadResult apply_config_file(const std::string& path,
                                    bool& run_as_daemon,
                                    DownloadConfig& download_config,
                                    P2spConfig& p2sp_config,
-                                   BrowseConfig& browse_config) {
+                                   BrowseConfig& browse_config,
+                                   AccountGateConfig& account_gate_config) {
     ConfigLoadResult result;
 
     std::ifstream in(path);
@@ -124,7 +125,7 @@ ConfigLoadResult apply_config_file(const std::string& path,
 
     // 允许的节与各节键集合（未知键告警不失败——向前兼容）
     const std::string known_sections[] = {"rpc", "daemon", "storage", "download", "mcp",
-                                          "p2sp", "browse"};
+                                          "p2sp", "browse", "account"};
 
     for (auto it = root.begin(); it != root.end(); ++it) {
         bool known = false;
@@ -375,6 +376,39 @@ ConfigLoadResult apply_config_file(const std::string& path,
                 }
                 browse_config.storages.push_back(std::move(entry));
             }
+        }
+    }
+
+    // 强身份门（ACC-SRV-006）：http(s) 地址 + 服务令牌
+    if (root.contains("account")) {
+        const auto& account = root.at("account");
+        if (!account.is_object()) {
+            result.error = "'account' section must be an object";
+            return result;
+        }
+        warn_unknown_keys(account,
+                          {"url", "service_token", "timeout_ms", "devices_file"},
+                          "account", result.warnings);
+        if (!read_key(account, "url", account_gate_config.url,
+                             result.error) ||
+            !read_key(account, "service_token",
+                             account_gate_config.service_token,
+                             result.error) ||
+            !read_path_key(account, "devices_file",
+                                  account_gate_config.devices_file,
+                                  result.error)) {
+            return result;
+        }
+        if (account.contains("timeout_ms")) {
+            if (!account.at("timeout_ms").is_number_integer() ||
+                account.at("timeout_ms").get<int>() < 100 ||
+                account.at("timeout_ms").get<int>() > 60000) {
+                result.error =
+                    "'account.timeout_ms' must be an integer in [100, 60000]";
+                return result;
+            }
+            account_gate_config.timeout_ms =
+                account.at("timeout_ms").get<int>();
         }
     }
 

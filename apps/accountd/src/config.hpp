@@ -65,6 +65,11 @@ struct AccountdConfig
     std::int64_t device_challenge_per_ip_1h = 30;
     std::int64_t device_attest_per_ip_1h = 30;
     std::int64_t challenge_ttl_s = 60;            // 挑战有效期
+    // 服务间 lookup（ACC-SRV-006）：daemon 强身份门按指纹查归属。
+    // 令牌为空 = 关闭（一律 403，不服务未显式授权的部署）；按来源 IP 限频。
+    // 限频超限回 429（daemon 侧视为无结论，不缓存）
+    std::string device_lookup_token;
+    std::int64_t device_lookup_per_ip_1h = 600;
     std::int64_t avatar_max_bytes = 262144;      // 头像 256KB（§3.4）
     int nickname_max = 64;                       // 昵称 64 字符（§3.4）
 

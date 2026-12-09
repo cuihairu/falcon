@@ -219,6 +219,15 @@ if(FALCON_BUILD_ACCOUNTD)
     add_subdirectory(apps/accountd)
 endif()
 
+# daemon 强身份门生产装配（ACC-SRV-006）：falcon-daemon add_subdirectory
+# 先于 accountd，验签客户端 target 届时不存在——事后补链 + 定义；
+# 缺 target（无 Drogon/CURL/未构建 accountd）时 main.cpp 走 #else
+# 告警并拒绝启动强身份门
+if(TARGET falcon-daemon AND TARGET falcon_account_device_client)
+    target_link_libraries(falcon-daemon PRIVATE falcon_account_device_client)
+    target_compile_definitions(falcon-daemon PRIVATE FALCON_HAS_ACCOUNT=1)
+endif()
+
 # daemon P2SP 公告网关接线（falcon-daemon add_subdirectory 先于 swarmd，
 # 届时 falcon_swarm_client 尚不存在——事后在此补链 + 定义；缺 CURL 时
 # client target 不存在，daemon 侧 swarm_announcer.cpp 走 #else 空实现）

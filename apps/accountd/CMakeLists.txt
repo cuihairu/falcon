@@ -68,9 +68,6 @@ add_library(falcon_account_core STATIC
     src/friend_controller.cpp
     src/share_group_controller.cpp
     src/attested_device.cpp
-    src/device_attestation_verifier.cpp
-    src/device_claim_wire.cpp
-    src/device_claim_verifier.cpp
 )
 target_compile_features(falcon_account_core PUBLIC cxx_std_17)
 target_include_directories(falcon_account_core PUBLIC
@@ -99,6 +96,26 @@ install(TARGETS falcon-accountd
 # CMakeFiles/*.dir layout, which differs between Ninja/MSBuild/Makefile.
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/falcon_accountd_configured.stamp"
      CONTENT "falcon-accountd falcon_account_core configured+built\n")
+
+# daemon 强身份门的生产装配（ACC-SRV-006）：本地验签 + lookup 客户端只依赖
+# libcurl/OpenSSL/nlohmann，不链 Drogon——falcon-daemon 事后直接链它，
+# 不被拖进账号服务框架
+add_library(falcon_account_device_client STATIC
+    src/device_attestation_verifier.cpp
+    src/device_attestation_http.cpp
+    src/device_claim_wire.cpp
+    src/device_claim_verifier.cpp
+    src/attested_device.cpp
+    src/crypto_util.cpp
+    src/jwt.cpp
+)
+target_compile_features(falcon_account_device_client PUBLIC cxx_std_17)
+target_include_directories(falcon_account_device_client PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(falcon_account_device_client
+    PUBLIC OpenSSL::Crypto nlohmann_json::nlohmann_json CURL::libcurl
+)
 
 # Tests（GTest 在位才编；与 daemon/swarmd 包同守卫形制）
 if(FALCON_BUILD_TESTS)

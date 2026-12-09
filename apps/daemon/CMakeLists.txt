@@ -118,6 +118,8 @@ if(nlohmann_json_FOUND)
         src/rpc/device_registry_service.hpp
         src/rpc/device_connection_service.cpp
         src/rpc/device_connection_service.hpp
+        src/rpc/account_device_store.cpp
+        src/rpc/account_device_store.hpp
         src/rpc/transfer_service.cpp
         src/rpc/transfer_service.hpp
         src/rpc/rpc_transfer_transport.cpp

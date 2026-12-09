@@ -12,6 +12,11 @@
 #include "rpc/device_connection_service.hpp"
 #include "rpc/transfer_service.hpp"
 #include "rpc/rpc_transfer_transport.hpp"
+#include "rpc/account_device_store.hpp"
+#include "rpc/device_registry_service.hpp"
+#if __has_include(<falcon/accountd/device_claim_verifier.hpp>)
+#include <falcon/accountd/device_claim_verifier.hpp>
+#endif
 #include "daemon/daemon.hpp"
 #include "daemon/config.hpp"
 #include "daemon/swarm_source_provider.hpp"
@@ -92,6 +97,13 @@ int main(int argc, char* argv[]) {
     falcon::daemon::DownloadConfig download_config;
     falcon::daemon::P2spConfig p2sp_config;
     falcon::daemon::BrowseConfig browse_config;
+    falcon::daemon::AccountGateConfig account_gate_config;
+    // 强身份门验签器（设岗后 rpc_server 的回调按裸指针引用它，须活到进程结束）
+    std::unique_ptr<falcon::accountd::DeviceClaimVerifier> strong_identity_owner;
+    // 本机已绑定设备表（ACC-SRV-006；rpc_server 持裸指针，须活到进程结束）
+    std::unique_ptr<falcon::daemon::rpc::AccountDeviceStore> account_device_store;
+    // 设备组注册中心（DDC-011 持久化层；本机设备表模式的能力门判据）
+    std::unique_ptr<falcon::daemon::rpc::DeviceRegistryService> device_registry;
 
 #ifdef _WIN32
     bool install_service = false;
@@ -124,7 +136,7 @@ int main(int argc, char* argv[]) {
                 auto result = falcon::daemon::apply_config_file(
                     path, rpc_config, daemon_config, task_db_path,
                     enable_rpc, run_as_daemon, download_config, p2sp_config,
-                    browse_config);
+                    browse_config, account_gate_config);
                 if (!result.ok) {
                     std::cerr << "Error loading config file: " << result.error << "\n";
                     return 1;
@@ -766,6 +778,49 @@ int main(int argc, char* argv[]) {
             rpc_server->set_transfer_service(&transfer_service);
             // falcon.transferFrame（UI-D2D-001 临时传输面入站）
             rpc_server->set_transfer_transport(&rpc_transfer_transport);
+            // 按设备能力门（DDC-008b/008c）：设备表模式（ACC-SRV-006）下
+            // 验签身份先经 falcon.accountBind 本机设备表放行，这里叠加
+            // DevicePermissionStore 授权表
+            device_registry =
+                std::make_unique<falcon::daemon::rpc::DeviceRegistryService>(
+                    falcon::daemon::get_default_config_dir() +
+                    "/falcon-device-registry.json");
+            {
+                falcon::daemon::rpc::DeviceRegistryService* registry =
+                    device_registry.get();
+                rpc_server->set_capability_gate(
+                    [registry](const std::string& peer,
+                               falcon::net::DeviceCapability cap) {
+                        return registry->check_permission(peer, cap);
+                    });
+            }
+#ifdef FALCON_HAS_ACCOUNT
+            // 强身份门（ACC-SRV-006）：配了账号服务地址 + 服务令牌才设岗；
+            // 设岗后 X-Falcon-Device 须为签名声明（本地验签 + lookup 归属）；
+            // 设备表（falcon.accountBind 增删）非空时能力面按本表放行
+            if (!account_gate_config.url.empty() &&
+                !account_gate_config.service_token.empty()) {
+                strong_identity_owner =
+                    falcon::accountd::DeviceClaimVerifier::from_core(
+                        account_gate_config.url,
+                        account_gate_config.service_token,
+                        account_gate_config.timeout_ms);
+                account_device_store =
+                    std::make_unique<falcon::daemon::rpc::AccountDeviceStore>(
+                        account_gate_config.devices_file.empty()
+                            ? falcon::daemon::get_default_config_dir() +
+                                  "/falcon-account-devices.json"
+                            : account_gate_config.devices_file);
+                rpc_server->set_account_device_store(account_device_store.get());
+                falcon::accountd::DeviceClaimVerifier* verifier =
+                    strong_identity_owner.get();
+                rpc_server->set_strong_identity_verifier(
+                    [verifier](const std::string& header) {
+                        const auto caller = verifier->verify_header(header);
+                        return caller ? caller->device_id : std::string{};
+                    });
+            }
+#endif
             // aria2.forceShutdown/shutdown → 走正常停机流程（排水 + 落库）
             rpc_server->set_shutdown_handler([&daemon_manager]() { daemon_manager.request_stop(); });
 #ifdef FALCON_HAS_SWARM
@@ -864,13 +919,15 @@ int main(int argc, char* argv[]) {
                 falcon::daemon::DownloadConfig new_download = download_config;
                 falcon::daemon::P2spConfig new_p2sp = p2sp_config;
                 falcon::daemon::BrowseConfig new_browse = browse_config;
+                falcon::daemon::AccountGateConfig new_account_gate =
+                    account_gate_config;
                 std::string new_task_db = task_db_path;
                 bool new_enable_rpc = enable_rpc;
                 bool new_run_as_daemon = run_as_daemon;
                 const auto result = falcon::daemon::apply_config_file(
                     active_conf_path, new_rpc, new_daemon, new_task_db,
                     new_enable_rpc, new_run_as_daemon, new_download, new_p2sp,
-                    new_browse);
+                    new_browse, new_account_gate);
                 if (!result.ok) {
                     FALCON_LOG_WARN_STREAM("Config reload failed, keeping current config: "
                                          << result.error);
@@ -964,6 +1021,17 @@ int main(int argc, char* argv[]) {
                     FALCON_LOG_WARN_STREAM("Config reload: browse settings changed, "
                                          "restart required to apply");
                 }
+                // 需重启：强身份门（验签器在启动期装配）
+                if (new_account_gate.url != account_gate_config.url ||
+                    new_account_gate.service_token !=
+                        account_gate_config.service_token ||
+                    new_account_gate.timeout_ms !=
+                        account_gate_config.timeout_ms ||
+                    new_account_gate.devices_file !=
+                        account_gate_config.devices_file) {
+                    FALCON_LOG_WARN_STREAM("Config reload: account gate settings changed, "
+                                         "restart required to apply");
+                }
                 if (new_run_as_daemon != run_as_daemon ||
                     new_daemon.pid_file != daemon_config.pid_file ||
                     new_daemon.working_dir != daemon_config.working_dir ||
@@ -985,6 +1053,7 @@ int main(int argc, char* argv[]) {
                 enable_rpc = new_enable_rpc;
                 run_as_daemon = new_run_as_daemon;
                 browse_config = new_browse;
+                account_gate_config = new_account_gate;
                 FALCON_LOG_INFO_STREAM("Configuration reloaded from " << active_conf_path);
             }
         );

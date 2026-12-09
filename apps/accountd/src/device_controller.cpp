@@ -424,4 +424,59 @@ void DeviceController::attest(
                                  device[0]["falcon_id"].as<std::string>()}}));
 }
 
+void DeviceController::lookup(
+    const drogon::HttpRequestPtr& req,
+    std::function<void(const drogon::HttpResponsePtr&)>&& callback)
+{
+    ServiceContext& ctx = service_context();
+    // 服务间令牌：daemon 以服务身份查（不暴露给设备端/浏览器）
+    const std::string token = req->getHeader("x-falcon-service-token");
+    if (ctx.config.device_lookup_token.empty() ||
+        token != ctx.config.device_lookup_token) {
+        callback(error_response(drogon::k403Forbidden, "forbidden",
+                                "service token required"));
+        return;
+    }
+    const auto body = parse_json_body(req);
+    const std::string fingerprint =
+        body.has_value() && body->contains("fingerprint") &&
+                (*body)["fingerprint"].is_string()
+            ? (*body)["fingerprint"].get<std::string>()
+            : std::string();
+    if (fingerprint.empty() || fingerprint.size() > 32) {
+        callback(error_response(drogon::k400BadRequest, "invalid_request",
+                                "fingerprint invalid"));
+        return;
+    }
+    const std::string ip = client_ip_of(req);
+    if (!ctx.rate_limiter->allow("lookupip:" + ip,
+                                 ctx.config.device_lookup_per_ip_1h, 3600)) {
+        callback(error_response(
+            drogon::k429TooManyRequests, "rate_limited", "too many lookups",
+            ctx.rate_limiter->retry_after_s("lookupip:" + ip, 3600) + 1));
+        return;
+    }
+    const auto device = ctx.db->execSqlSync(
+        // 同指纹可有 pending/revoked 历史行（实机复核确认为既有语义）：
+        // 取 bound 行定归属；没有 bound 行取最新行报状态（403，解绑即失权）
+        "SELECT d.state, u.falcon_id FROM devices d"
+        " JOIN users u ON u.id = d.user_id WHERE d.fingerprint = $1"
+        " ORDER BY (d.state = 'bound') DESC, d.id DESC LIMIT 1",
+        fingerprint);
+    if (device.empty()) {
+        callback(error_response(drogon::k404NotFound, "not_found",
+                                "device not found"));
+        return;
+    }
+    if (device[0]["state"].as<std::string>() != "bound") {
+        callback(error_response(drogon::k403Forbidden, "forbidden",
+                                "device not bound"));
+        return;
+    }
+    callback(json_response(drogon::k200OK,
+                           json{{"state", "bound"},
+                                {"user_falcon_id",
+                                 device[0]["falcon_id"].as<std::string>()}}));
+}
+
 } // namespace falcon::accountd

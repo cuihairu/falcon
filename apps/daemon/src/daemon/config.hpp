@@ -90,6 +90,18 @@ struct BrowseConfig {
     std::vector<BrowseStorageEntry> storages;  ///< 已配置存储（缺 name/type 的条目告警跳过）
 };
 
+/// 强身份门配置（daemon.json 的 "account" 节，ACC-SRV-006）。
+/// 整节缺省 = 门不设岗（自报 `X-Falcon-Device` 照旧）；`url` 与
+/// `service_token` 都非空才装配生产验签器。变化需重启
+struct AccountGateConfig {
+    std::string url;            ///< 账号服务地址（如 http://127.0.0.1:8340）
+    std::string service_token;  ///< accountd `device.lookup_token`
+    /// 本机已绑定设备表（空 = 取配置目录 falcon-account-devices.json）。
+    /// 验签后的 daemon id 须在本表中才获准；`falcon.accountBind` 增删
+    std::string devices_file;
+    int timeout_ms = 3000;      ///< lookup 请求超时
+};
+
 /**
  * @brief 解析 JSON 配置文件并应用到配置结构上
  *
@@ -105,6 +117,7 @@ struct BrowseConfig {
  * - mcp: enabled
  * - p2sp: share{enabled/mode/one_way/ttl_s/hash_delay_s/announce_mirrors} +
  *         rendezvous{host/port/server_token/group_token/advertise_addr/advertise_direct}
+ * - account: url / service_token / timeout_ms（强身份门，ACC-SRV-006）
  * - browse: downloads_dir / storages[]{name/type/endpoint/username/password/
  *           access_key/secret_key/region/bucket/timeout_seconds}
  *
@@ -117,6 +130,7 @@ struct BrowseConfig {
  * @param download_config 下载参数（就地更新，optional 语义）
  * @param p2sp_config P2SP 共享/接入参数（就地更新，默认缺省 = 共享关）
  * @param browse_config Web 端目录浏览参数（就地更新，todo NAS-011）
+ * @param account_gate_config 强身份门参数（就地更新，ACC-SRV-006）
  * @return ConfigLoadResult 加载结果；warnings 含未知键提示
  */
 ConfigLoadResult apply_config_file(const std::string& path,
@@ -127,7 +141,8 @@ ConfigLoadResult apply_config_file(const std::string& path,
                                    bool& run_as_daemon,
                                    DownloadConfig& download_config,
                                    P2spConfig& p2sp_config,
-                                   BrowseConfig& browse_config);
+                                   BrowseConfig& browse_config,
+                                   AccountGateConfig& account_gate_config);
 
 /**
  * @brief 展开 "~/" 前缀为用户主目录（无前缀时原样返回）

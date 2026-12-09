@@ -202,6 +202,9 @@ CREATE TABLE group_key_wraps (               -- 服务端只存密文（A10）�
 | DELETE /api/v1/devices/{id} | （鉴权）→ `204`；`state='revoked'`，即时失去代表账号服务的权限（F16） | `unauthorized`、`not_found` |
 | POST /api/v1/devices/challenge | （设备端）`{fingerprint}` → `200 {"nonce", "expires_at"}` | `not_found`、`rate_limited` |
 | POST /api/v1/devices/attest | （设备端）`{fingerprint, nonce, sig}`（Ed25519 签 `sha256(nonce)`）→ `200 {"state":"bound","user_falcon_id"}` 或 `403` | `not_found`、`forbidden`（`state!='bound'`——**解绑即失权**的直接落点，ACC-SRV-006 的 daemon 门消费此判定）、`rate_limited` |
+| POST /api/v1/devices/lookup | （服务间，`X-Falcon-Service-Token`）+ `{fingerprint}` → `200 {"state":"bound","user_falcon_id"}` | `403`（令牌缺失/错误；或 `state!='bound'`）、`404 not_found`、`rate_limited` |
+
+**daemon 门（ACC-SRV-006）为何走 lookup 而非 attest**：daemon 验 `X-Falcon-Device` 的签名声明时，声明签名面向设备自己取的 challenge nonce，而 challenge 按指纹单条、attest 一次消费——daemon 若为判定 bound 再向账号服务取 challenge，会覆盖设备那枚 nonce，attest 必然 `nonce invalid`。attest 是「设备向账号服务自证」的协议，不提供「第三方只凭指纹查归属」的能力；因此服务间判定用 lookup（令牌门控、默认关闭：`device.lookup_token` 为空即 403）。daemon 先本地验签（公钥↔指纹↔签名互绑、同一 nonce 只认一次），再按指纹查 lookup：非 bound 结论按指纹负缓存 30s（解绑 → daemon 失权上限 30s）。lookup 的 `403` 是「令牌错 ∪ 有记录但未在服务」的并集，daemon 无法区分，按**无结论**处理（不缓存、不放行）：令牌/部署配置错不会把边缘节点误判为失权 30s，代价是未 bound 设备每次试门都会触达一次 lookup（按 IP 限频兜底）。
 
 challenge/attest 就是 swarm 注册挑战（p2sp-network.md §8.2）的账号域同构：证明「持有该指纹对应私钥」，服务端从不接收私钥（A9）。
 

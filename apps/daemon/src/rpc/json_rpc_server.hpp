@@ -35,6 +35,7 @@ class PairingService;
 class DeviceConnectionService;
 class TransferService;
 class RpcTransferTransport;
+class AccountDeviceStore;
 
 struct JsonRpcServerConfig {
     uint16_t listen_port = 6800;
@@ -138,6 +139,13 @@ public:
         std::function<std::string(const std::string& claim_header)>;
     void set_strong_identity_verifier(StrongIdentityVerifier verifier);
 
+    /// 本机已绑定设备表（ACC-SRV-006）：设岗后（且本表非空）强身份门
+    /// 改走本表——验签得到 daemon id 后须在本表中才放行；强验签者同时
+    /// 用于判 falcon.accountBind / accountUnbind / accountDevices（三方法
+    /// 在 token 闸门内，任何设备凭签名声明可查/增/删，供 NAS 设备面板
+    /// 自行登记）。生命周期由调用方管理（main 持有）。
+    void set_account_device_store(AccountDeviceStore* store);
+
     /// 向所有 WebSocket 订阅者与 MCP SSE 订阅者广播一条 JSON-RPC 通知。
     /// params_json 必须是已序列化的 JSON 数组文本（如 `[{"gid":"..."}]`）；
     /// WS 走 TEXT 帧，SSE 走 `data: <信封>\n\n` 行（同一信封两种帧装）。
@@ -159,6 +167,8 @@ public:
     ///（token 剥离后原样进入各 handler，形状随方法而定）；返回
     /// result，或 {"error":{code,message}} 形状的业务错误。
     nlohmann::json dispatch_rpc(const std::string& method, nlohmann::json params);
+    /// 强验签者快照（持锁拷贝；空 = 未设岗）
+    StrongIdentityVerifier strong_identity_verifier();
 
 private:
     /// auth 配置的带锁读取（会被配置重载并发更新，禁止直读 config_）
@@ -205,6 +215,10 @@ private:
     // 强设备身份门（ACC-SRV-006；set_strong_identity_verifier 注入目标）
     mutable std::mutex strong_identity_mutex_;
     StrongIdentityVerifier strong_identity_verifier_;
+    // 本机已绑定设备表（验签通过后仍须在此表）。设岗 + 本表非空 =
+    // 强身份门的「本机设备表」模式：强验签识别调用方，能力面按本表
+    // 放行（同一强验签者判 falcon.accountBind/Unbind/Devices）
+    AccountDeviceStore* account_devices_ = nullptr;
     falcon::TrashStore* trash_store_ = nullptr;
     std::mutex task_file_mutex_;
     BrowseService* browse_service_ = nullptr;

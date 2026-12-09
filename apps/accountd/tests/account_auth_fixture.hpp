@@ -177,6 +177,9 @@ protected:
         clean_tables();
     }
 
+    /// 服务间 lookup 令牌（ACC-SRV-006）：fixture 安装时配置，测试用此令牌
+    static std::string lookup_token() { return "svc-lookup-token-for-tests"; }
+
     static std::shared_ptr<TestClock> clock() { return current_clock_; }
     static std::shared_ptr<FakeMailSender> mail() { return current_mail_; }
 
@@ -239,6 +242,7 @@ protected:
         cfg.registration_open = registration_open;
         if (avatar_max_bytes > 0) cfg.avatar_max_bytes = avatar_max_bytes;
         if (nickname_max > 0) cfg.nickname_max = nickname_max;
+        cfg.device_lookup_token = lookup_token();
         cfg.jwt_rs256 = false;
         cfg.jwt_hs256_secret = "accountd-test-secret-0123456789abcdef";
         auto jwt = JwtIssuer::make_hs256(cfg.jwt_hs256_secret);

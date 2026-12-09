@@ -2,6 +2,7 @@
 
 #include "json_rpc_server_detail.hpp"
 
+#include "rpc/account_device_store.hpp"
 #include "rpc/mcp_server.hpp"
 #include "rpc/web_console_assets.hpp"
 #include "rpc/websocket_frame.hpp"
@@ -325,6 +326,15 @@ void JsonRpcServer::set_strong_identity_verifier(
     StrongIdentityVerifier verifier) {
     std::lock_guard<std::mutex> lock(strong_identity_mutex_);
     strong_identity_verifier_ = std::move(verifier);
+}
+
+JsonRpcServer::StrongIdentityVerifier JsonRpcServer::strong_identity_verifier() {
+    std::lock_guard<std::mutex> lock(strong_identity_mutex_);
+    return strong_identity_verifier_;
+}
+
+void JsonRpcServer::set_account_device_store(AccountDeviceStore* store) {
+    account_devices_ = store;
 }
 
 namespace {
@@ -1063,15 +1073,18 @@ JsonRpcServer::HttpResponse JsonRpcServer::handle_jsonrpc(
                 // 强身份门（ACC-SRV-006）：设岗时自报值不再可信——头值
                 // 须经账号服务验签，授权表按验签后的指纹查；拒绝先于
                 // 任何验签网络调用（能力面外的方法不付这份开销）
-                StrongIdentityVerifier strong;
-                {
-                    std::lock_guard<std::mutex> lock(strong_identity_mutex_);
-                    strong = strong_identity_verifier_;
-                }
+                const StrongIdentityVerifier strong = strong_identity_verifier();
                 std::string identity = peer_device;
                 if (strong) {
                     identity = peer_device.empty() ? std::string{}
                                                    : strong(peer_device);
+                }
+                // 本机设备表模式（ACC-SRV-006）：验签通过后还须在本机
+                // 绑定表里（falcon.accountBind 登记；换机后本机仅认自己
+                // 登记的设备），授权表在此模式下不作判据
+                if (strong && account_devices_ &&
+                    !account_devices_->contains(identity)) {
+                    identity.clear();
                 }
                 if (identity.empty() || !gate(identity, *needed)) {
                     FALCON_LOG_WARN_STREAM(
@@ -1084,6 +1097,63 @@ JsonRpcServer::HttpResponse JsonRpcServer::handle_jsonrpc(
                     return resp;
                 }
             }
+        }
+
+        // 账号设备表面（ACC-SRV-006）：falcon.accountBind / accountUnbind /
+        // accountDevices 只认签名声明验出的 daemon id（验签者与能力门同源，
+        // 均在 token 闸门内）
+        if (method == "falcon.accountBind" || method == "falcon.accountUnbind" ||
+            method == "falcon.accountDevices") {
+            const auto strong = strong_identity_verifier();
+            const std::string identity = (strong && !peer_device.empty())
+                                             ? strong(peer_device)
+                                             : std::string{};
+            if (!strong || account_devices_ == nullptr || identity.empty()) {
+                FALCON_LOG_WARN_STREAM(
+                    "JSON-RPC refused (unauthorized): method=" << method
+                    << (strong ? " verified_device=" : " verify=off")
+                    << " device=" << (identity.empty() ? "<absent>" : identity));
+                resp.body = detail::make_error(
+                    id, -32002,
+                    "Device unauthorized for this operation").dump();
+                return resp;
+            }
+            json result;
+            if (method == "falcon.accountBind") {
+                std::string name;
+                std::string user_falcon_id;
+                const json* p0 =
+                    params.is_array() && !params.empty() ? &params[0] : nullptr;
+                if (p0 && p0->is_object()) {
+                    name = p0->value("name", "");
+                    user_falcon_id = p0->value("user_falcon_id", "");
+                }
+                const auto stored =
+                    account_devices_->bind(identity, name, user_falcon_id);
+                FALCON_LOG_INFO_STREAM("account device bound: " << identity);
+                result = json{{"bound", true},
+                              {"daemon_id", stored.daemon_id},
+                              {"name", stored.name},
+                              {"user_falcon_id", stored.user_falcon_id},
+                              {"bound_at", stored.bound_at}};
+            } else if (method == "falcon.accountUnbind") {
+                const bool removed = account_devices_->unbind(identity);
+                FALCON_LOG_INFO_STREAM("account device unbind: "
+                                       << identity << " removed=" << removed);
+                result = json{{"unbound", removed}, {"daemon_id", identity}};
+            } else {
+                json list = json::array();
+                for (const auto& d : account_devices_->devices()) {
+                    list.push_back(json{{"daemon_id", d.daemon_id},
+                                        {"name", d.name},
+                                        {"user_falcon_id", d.user_falcon_id},
+                                        {"bound_at", d.bound_at},
+                                        {"self", d.daemon_id == identity}});
+                }
+                result = json{{"devices", list}};
+            }
+            resp.body = detail::make_result(id, result).dump();
+            return resp;
         }
 
         json result = dispatch_rpc(method, params);

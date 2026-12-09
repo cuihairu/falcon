@@ -44,6 +44,9 @@ struct AttestedDevice {
     std::string public_key_b64url;
     /// §3.3 GET /api/v1/devices 的 Falcon ID（同账号下唯一锚点）
     std::string user_falcon_id;
+    /// 验签后的设备 id：声明指纹经 DeviceClaimVerifier 的 DaemonFingerprintMap
+    /// 投影（生产 = 指纹 + 32 个 '0'，64 hex）；自报 device_id 与本值互绑
+    std::string device_id;
 };
 
 /// 设备登记集接缝：daemon 注入「该指纹当前是否 bound 且归属何处」的

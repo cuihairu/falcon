@@ -34,6 +34,8 @@ public:
                   drogon::Post);
     ADD_METHOD_TO(DeviceController::attest, "/api/v1/devices/attest",
                   drogon::Post);
+    ADD_METHOD_TO(DeviceController::lookup, "/api/v1/devices/lookup",
+                  drogon::Post);
     METHOD_LIST_END
 
     // 设备端（无鉴权）：提交绑定申请；同指纹重复 pending 幂等返回原请求
@@ -65,6 +67,13 @@ public:
 
     // 设备端：Ed25519 签 sha256(nonce) 证明持私钥；非 bound 一律 403
     void attest(
+        const drogon::HttpRequestPtr& req,
+        std::function<void(const drogon::HttpResponsePtr&)>&& callback);
+
+    // 服务间（X-Falcon-Service-Token）：按指纹查归属——daemon 强身份门的
+    // bound 判定权威面（ACC-SRV-006）。attest 的 challenge 按指纹单条、
+    // 一次消费，daemon 不能借它判定，见 account-service.md §3.3
+    void lookup(
         const drogon::HttpRequestPtr& req,
         std::function<void(const drogon::HttpResponsePtr&)>&& callback);
 };

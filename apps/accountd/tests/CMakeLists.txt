@@ -27,10 +27,12 @@ add_executable(falcon_accountd_tests
     account_group_test.cpp
     account_attested_device_test.cpp
     account_device_claim_test.cpp
+    account_device_attestation_http_test.cpp
 )
 target_compile_features(falcon_accountd_tests PRIVATE cxx_std_17)
 target_link_libraries(falcon_accountd_tests
-    PRIVATE falcon_account_core GTest::gtest GTest::gtest_main Threads::Threads
+    PRIVATE falcon_account_core falcon_account_device_client
+            GTest::gtest GTest::gtest_main Threads::Threads
 )
 target_include_directories(falcon_accountd_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}

@@ -110,6 +110,9 @@ AccountdConfig config_from_json(const std::string& text)
         read_int(j["device"], "attest_per_ip_per_hour",
                  cfg.device_attest_per_ip_1h);
         read_int(j["device"], "challenge_ttl_s", cfg.challenge_ttl_s);
+        read_string(j["device"], "lookup_token", cfg.device_lookup_token);
+        read_int(j["device"], "lookup_per_ip_1h",
+                 cfg.device_lookup_per_ip_1h);
     }
     if (j.contains("profile") && j["profile"].is_object()) {
         read_int(j["profile"], "avatar_max_bytes", cfg.avatar_max_bytes);

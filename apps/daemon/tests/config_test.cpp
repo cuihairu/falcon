@@ -69,6 +69,7 @@ struct AllConfigs {
     falcon::daemon::DownloadConfig download;
     falcon::daemon::P2spConfig p2sp;
     falcon::daemon::BrowseConfig browse;
+    falcon::daemon::AccountGateConfig account;
     std::string task_db_path;
     bool enable_rpc = false;
     bool run_as_daemon = false;
@@ -78,7 +79,7 @@ falcon::daemon::ConfigLoadResult load(const std::string& path, AllConfigs& c) {
     return falcon::daemon::apply_config_file(path, c.rpc, c.daemon,
                                              c.task_db_path, c.enable_rpc,
                                              c.run_as_daemon, c.download,
-                                             c.p2sp, c.browse);
+                                             c.p2sp, c.browse, c.account);
 }
 
 TEST(ConfigTest, ApplyFullConfig) {
@@ -780,6 +781,50 @@ TEST(ConfigTest, P2spUnknownKeysWarn) {
     // 已知键照常生效
     EXPECT_TRUE(c.p2sp.share.enabled);
     EXPECT_EQ(c.p2sp.rendezvous.host, "h");
+}
+
+TEST(ConfigTest, AccountGateSectionParses) {
+    const TempFile file(write_config(R"({
+        "account": {
+            "url": "http://127.0.0.1:8340",
+            "service_token": "svc-token",
+            "timeout_ms": 1500
+        }
+    })"));
+    AllConfigs c;
+    const auto result = load(file.path, c);
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_EQ(c.account.url, "http://127.0.0.1:8340");
+    EXPECT_EQ(c.account.service_token, "svc-token");
+    EXPECT_EQ(c.account.timeout_ms, 1500);
+}
+
+TEST(ConfigTest, AccountGateDefaultsAndErrors) {
+    {
+        AllConfigs c;
+        const TempFile file(write_config("{}"));
+        const auto result = load(file.path, c);
+        ASSERT_TRUE(result.ok) << result.error;
+        EXPECT_TRUE(c.account.url.empty());
+        EXPECT_TRUE(c.account.service_token.empty());
+        EXPECT_EQ(c.account.timeout_ms, 3000);
+    }
+    struct BadCase {
+        const char* name;
+        const char* json;
+    };
+    const BadCase cases[] = {
+        {"section-not-object", R"({"account": 42})"},
+        {"timeout-range", R"({"account": {"timeout_ms": 5}})"},
+        {"timeout-type", R"({"account": {"timeout_ms": "fast"}})"},
+        {"url-type", R"({"account": {"url": 1}})"},
+    };
+    for (const auto& bad : cases) {
+        const TempFile file(write_config(bad.json));
+        AllConfigs c;
+        const auto result = load(file.path, c);
+        EXPECT_FALSE(result.ok) << bad.name;
+    }
 }
 
 } // namespace
