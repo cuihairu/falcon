@@ -1319,11 +1319,14 @@ TEST(SegmentedPullerS3Test, AddSourceForResourceFeedsEveryMatchingPull) {
     fresh.url = fx.url(2);
     fresh.origin = fx.url(2);
     EXPECT_EQ(SegmentedPuller::add_source_for_resource(sha, fresh), 2);
-    EXPECT_EQ(SegmentedPuller::running_source_count(key_a), 3u);
-    EXPECT_EQ(SegmentedPuller::running_source_count(key_b), 3u);
 
     bg_a.get();
     bg_b.get();
+    // Live registry inspection is only meaningful while both pulls are in
+    // flight: a finished pull is deregistered (possibly during bg.get()),
+    // and a join after that is a refused no-op by contract.
+    EXPECT_EQ(SegmentedPuller::running_source_count(key_a), 0u);
+    EXPECT_EQ(SegmentedPuller::running_source_count(key_b), 0u);
     EXPECT_EQ(task_a->status(), TaskStatus::Completed);
     EXPECT_EQ(task_b->status(), TaskStatus::Completed);
     // Both pulls dispatched the shared third source.

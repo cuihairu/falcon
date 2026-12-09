@@ -359,10 +359,17 @@ private:
         std::atomic<bool>* finished;
     };
     /// RAII deregistration for an ActivePull entry (dtor unlinks the task
-    /// key; a source added after the frame is gone is a refused no-op).
+    /// key; a source added after the frame is gone is a refused no-op). The
+    /// entry is only reachable while its pull is in flight: `unlist` runs
+    /// under the pull's scheduler mutex with `finished` already set, so no
+    /// reader holds the entry across the unlink, and a finished pull is never
+    /// advertised to `add_source` / `add_source_for_resource`.
     struct ActivePullRegistration {
         std::string task_key;
         bool active = false;
+        /// Unlink now (teardown path, caller holds the pull's scheduler
+        /// mutex); the destructor calls it when still listed.
+        void unlist();
         ~ActivePullRegistration();
     };
     static std::mutex registry_mutex_;

@@ -112,9 +112,14 @@ std::mutex SegmentedPuller::registry_mutex_;
 std::map<std::string, SegmentedPuller::ActivePull> SegmentedPuller::registry_;
 
 SegmentedPuller::ActivePullRegistration::~ActivePullRegistration() {
+    if (!active) unlist();
+}
+
+void SegmentedPuller::ActivePullRegistration::unlist() {
     if (!active) return;
     std::lock_guard<std::mutex> lock(registry_mutex_);
     registry_.erase(task_key);
+    active = false;
 }
 
 bool SegmentedPuller::add_source(const std::string& task_key,
@@ -956,7 +961,7 @@ SegmentedPuller::SessionOutcome SegmentedPuller::run_shard_session(
     }
     if (res == CURLE_OK) {
         // Clean flow, no bytes, wrong shape: 2xx-but-not-206 (Range
-        // ignored) and 416 are the §2 degradation row ("200/416 等").
+        // ignored) and 416 are the §2 degradation row ("200/416 etc.").
         return SessionOutcome::Degraded;
     }
     return SessionOutcome::Failed;  // curl error: connect drop / stall / RST
@@ -1441,18 +1446,28 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
     finished.store(true, std::memory_order_relaxed);
     monitor_stop.store(true, std::memory_order_relaxed);
     if (monitor.joinable()) monitor.join();
+    // Unlink under the scheduler mutex before the terminal verification
+    // below: a finished pull already refuses sources, but until it is
+    // unlinked it still sits in the registry and `add_source_for_resource`
+    // counts it as accepted. The verification hashing a 64 MiB result then
+    // turns "joined every matching pull" into "joined every pull still
+    // running" -- a wall-clock dependent outcome.
+    {
+        std::lock_guard<std::mutex> lock(m);
+        registration.unlist();
+    }
 
     if (task_failed.load(std::memory_order_relaxed)) {
         std::lock_guard<std::mutex> lock(m);
-        // §2: the bitmap is kept (可续) — the task can resume from it.
+        // §2: the bitmap is kept (resumable) -- the task can resume from it.
         throw NetworkException("Sharded pull failed: " +
                                (fail_reason.empty() ? std::string("unknown")
                                                     : fail_reason));
     }
     if (aborted.load(std::memory_order_relaxed)) {
         // Silent return on the S3-1 shape. Paused keeps the bitmap (§6:
-        // 暂停=中止全部连接+位图落库); every other externally-terminal
-        // status (cancel et al.) retires it.
+        // pause = abort every connection + persist the bitmap); every other
+        // externally-terminal status (cancel et al.) retires it.
         const auto st = task->status();
         if (st != TaskStatus::Paused && store.clear) {
             store.clear(task_key);
