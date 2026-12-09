@@ -152,7 +152,7 @@ jobs:
           # in CI (same root cause as the ubuntu false green).
           # jsoncpp: DrogonConfig's find_dependency(Jsoncpp) is a hard
           # requirement for consumers (accountd Configure).
-          brew install cmake ninja curl expat googletest nlohmann-json jsoncpp openssl@3 2>/dev/null || brew upgrade cmake ninja curl expat googletest nlohmann-json jsoncpp openssl@3 2>/dev/null || true
+          brew install cmake ninja curl expat googletest nlohmann-json jsoncpp openssl@3 2>/dev/null || brew upgrade cmake ninja curl expat googletest nlohmann-json jsoncpp openssl 2>/dev/null || true
 
       # drogon (ACC-SRV-001 account service, apps/accountd): the manifest
       # (vcpkg.json) lists drogon, but this job installs no vcpkg packages on
@@ -170,9 +170,19 @@ jobs:
         timeout-minutes: 15
         run: |
           OPENSSL_PREFIX="$(brew --prefix openssl@3)"
-          OPENSSL_PREFIX="$OPENSSL_PREFIX" python3 - <<'PY'
+          # Args after the command name, as copyable shell text (the plain
+          # bash slice "${@:2}" cannot go into this YAML verbatim: the runner
+          # would read it as a GitHub Actions expression).
+          FORWARD_ARGS=""
+          i=2
+          while [ "$i" -le "$#" ]; do
+            FORWARD_ARGS="$FORWARD_ARGS ${!i}"
+            i=$((i + 1))
+          done
+          OPENSSL_PREFIX="$OPENSSL_PREFIX" FORWARD_ARGS="$FORWARD_ARGS" python3 - <<'PY'
           import os, subprocess
           prefix = os.environ["OPENSSL_PREFIX"]
+          forward = os.environ["FORWARD_ARGS"]
           sdk = subprocess.check_output(
               ["xcrun", "--show-sdk-path"], text=True).strip()
           nested = (sdk + "/usr/bin/xcrun" == subprocess.check_output(
@@ -184,7 +194,7 @@ jobs:
                       f"fi\n"
                       "for f in openssl pkg-config; do\n"
                       f'  if [ "$1" = "$f" ]; then\n'
-                      f'    exec "{prefix}/bin/$f" "${{@:2}}"\n'
+                      f'    exec "{prefix}/bin/$f"{forward}\n'
                       f"  fi\n"
                       "done\n"
                       + (f"exec {sdk}/usr/bin/xcrun \"$@\"\n" if nested
