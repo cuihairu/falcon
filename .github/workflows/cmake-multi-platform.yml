@@ -314,7 +314,10 @@ jobs:
         working-directory: ${{ steps.strings.outputs.build-output-dir }}
         # --no-tests=error：清单为空（依赖缺失导致测试全被跳过）时
         # ctest 默认仍退出 0——显式置错让「假绿」在此处即红
-        run: ctest --build-config ${{ matrix.build_type }} --output-on-failure --timeout 120 --no-tests=error
+        # --parallel: app-scale (daemon off, no desktop), ~1300 tests; serial
+        # runs left an accountd server Start() spinning at 0% CPU (pre-main
+        # hang, listener never up) and burned the 15 min budget (run 48241418737).
+        run: ctest --build-config ${{ matrix.build_type }} --output-on-failure --timeout 120 --no-tests=error --parallel 4
 
       # ACC-SRV-007 section 6 M0: prove accountd is really configured on every leg.
       # The apps/accountd guard chain returns early (targets silently absent)
