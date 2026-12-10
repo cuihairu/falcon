@@ -337,9 +337,14 @@ jobs:
         # FindSQLite3 must fall back to the system `libsqlite3-dev`, and an
         # EMPTY -DSQLite3_INCLUDE_DIR="" still counts as "defined" and breaks
         # it, so the args are emitted only when the paths really resolve.
-        # The next step consumes them via steps.sqlite3.outputs.args; when it
-        # is empty that expands to bare whitespace, which the shell ignores,
-        # so FindSQLite3 falls back to the system `libsqlite3-dev`.
+        # The next step consumes them via steps.sqlite3.outputs.args. It must
+        # stay UNQUOTED there: two -D tokens separated by a space are meant to
+        # reach CMake as two arguments, and quoting the expansion turns them
+        # into one argument whose value is
+        # "-DSQLite3_INCLUDE_DIR=<dir> -DSQLite3_LIBRARY=<lib>", so FindSQLite3
+        # reads "<dir> -DSQLite3_LIBRARY=<lib>/sqlite3.h" (run 48499180305).
+        # Empty on Linux expands to nothing and the system `libsqlite3-dev`
+        # is used.
         run: |
           set -eu
           args=""
@@ -352,6 +357,9 @@ jobs:
               args="$args -DSQLite3_LIBRARY=$prefix/lib/libsqlite3.dylib"
             fi
           fi
+          # Word splitting is the point here: the output is interpolated
+          # unquoted into the Configure step, so each -D must be its own token.
+          # shellcheck disable=SC2086
           echo "args=${args# }" >> "$GITHUB_OUTPUT"
           echo "SQLite3 configure args resolved as:${args:- <none, system default>}"
 
@@ -367,7 +375,7 @@ jobs:
           -DZLIB_ROOT="$(command -v brew >/dev/null 2>&1 && brew --prefix zlib || echo /usr)"
           -DEXPAT_ROOT="$(command -v brew >/dev/null 2>&1 && brew --prefix expat || echo /usr)"
           -DOPENSSL_ROOT_DIR="$(command -v brew >/dev/null 2>&1 && brew --prefix openssl@3 || echo /usr)"
-          "${{ steps.sqlite3.outputs.args }}"
+          ${{ steps.sqlite3.outputs.args }}
           -DFALCON_BUILD_TESTS=ON
           -DFALCON_BUILD_CLI=OFF
           -DFALCON_BUILD_DESKTOP=OFF
