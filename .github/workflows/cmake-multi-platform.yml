@@ -314,6 +314,13 @@ jobs:
       # find_package(ZLIB) and needs the version pinned to openssl@3 because
       # the runner's default 4.x does not build against trantor v1.9.11.
       #
+      # SQLite3 is named outright (header dir + dylib) rather than left to
+      # CMAKE_PREFIX_PATH: FindSQLite3's find_path(SQLite3_INCLUDE_DIR) and
+      # find_library(SQLite3_LIBRARY) honour cache variables directly, so this
+      # resolves without depending on the prefix list being consulted. Homebrew
+      # has no 'sqlite3' formula -- the dev header and the dylib both ship in
+      # 'sqlite', which the job installs.
+      #
       # The comment MUST sit above `run:`, not inside the `>` folded block --
       # there a leading `#` line terminates the whole command after folding,
       # which silently dropped every -D that followed it.
@@ -329,6 +336,8 @@ jobs:
           -DZLIB_ROOT="$(command -v brew >/dev/null 2>&1 && brew --prefix zlib || echo /usr)"
           -DEXPAT_ROOT="$(command -v brew >/dev/null 2>&1 && brew --prefix expat || echo /usr)"
           -DOPENSSL_ROOT_DIR="$(command -v brew >/dev/null 2>&1 && brew --prefix openssl@3 || echo /usr)"
+          -DSQLite3_INCLUDE_DIR="$(command -v brew >/dev/null 2>&1 && brew --prefix sqlite 2>/dev/null)/include"
+          -DSQLite3_LIBRARY="$(command -v brew >/dev/null 2>&1 && brew --prefix sqlite 2>/dev/null)/lib/libsqlite3.dylib"
           -DFALCON_BUILD_TESTS=ON
           -DFALCON_BUILD_CLI=OFF
           -DFALCON_BUILD_DESKTOP=OFF
