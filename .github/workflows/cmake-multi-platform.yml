@@ -294,13 +294,27 @@ jobs:
         run: |
           echo "build-output-dir=${{ github.workspace }}/build" >> "$GITHUB_OUTPUT"
 
-      # expat is keg-only on macOS (Homebrew does not symlink it into
-      # /opt/homebrew), so FindEXPAT finds neither expat.h nor the dylib and
-      # libmetalink's `find_package(EXPAT MODULE REQUIRED)` dies at configure
-      # time (third_party/libmetalink/CMakeLists.txt:57). Only the macOS leg
-      # sees it: Linux consumes the distro dev package, Windows goes through
-      # vcpkg. Same shape as ZLIB_ROOT.
-      # The comment MUST sit above `run:`, not inside the `>` folded block —
+      # Homebrew on macOS installs the project's dependencies as keg-only
+      # formulae: they live under /opt/homebrew/opt/<formula> and are NOT
+      # symlinked into /opt/homebrew, so CMake's find_package() sees neither
+      # their headers nor their libraries. Configure then dies on whichever of
+      # them is consumed first -- ZLIB in run 48263199046, EXPAT (via
+      # libmetalink's find_package(EXPAT MODULE REQUIRED),
+      # third_party/libmetalink/CMakeLists.txt:57) and SQLite3 since.
+      #
+      # Fix every keg-only package at once instead of adding one -D<PKG>_ROOT
+      # per failure: CMAKE_PREFIX_PATH is the generic hint every Find module
+      # and every Config-package search consults, so a single list covers
+      # all of them. Locally verified against a synthetic prefix for both
+      # FindZLIB (resolves ZLIB_INCLUDE_DIR/ZLIB_LIBRARY from it) and
+      # FindSQLite3 (resolves SQLite3_INCLUDE_DIR/SQLite3_LIBRARY from it),
+      # and FindEXPAT honors the same variable.
+      #
+      # OPENSSL_ROOT_DIR stays explicit: trantor's trantor/CMakeLists.txt calls
+      # find_package(ZLIB) and needs the version pinned to openssl@3 because
+      # the runner's default 4.x does not build against trantor v1.9.11.
+      #
+      # The comment MUST sit above `run:`, not inside the `>` folded block --
       # there a leading `#` line terminates the whole command after folding,
       # which silently dropped every -D that followed it.
       - name: Configure CMake (Unix)
@@ -311,6 +325,7 @@ jobs:
           -DCMAKE_CXX_COMPILER=${{ matrix.cpp_compiler }}
           -DCMAKE_C_COMPILER=${{ matrix.c_compiler }}
           -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+          -DCMAKE_PREFIX_PATH="$(command -v brew >/dev/null 2>&1 && for p in zlib expat sqlite3 openssl@3 c-ares brotli util-linux jsoncpp nlohmann-json curl; do printf '%s:' "$(brew --prefix "$p")"; done)"
           -DZLIB_ROOT="$(command -v brew >/dev/null 2>&1 && brew --prefix zlib || echo /usr)"
           -DEXPAT_ROOT="$(command -v brew >/dev/null 2>&1 && brew --prefix expat || echo /usr)"
           -DOPENSSL_ROOT_DIR="$(command -v brew >/dev/null 2>&1 && brew --prefix openssl@3 || echo /usr)"
