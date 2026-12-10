@@ -240,18 +240,24 @@ jobs:
             -DUUID_DIR="$UUID_DIR" \
             -DZLIB_ROOT="$(brew --prefix zlib)" \
             -DOPENSSL_ROOT_DIR="$OPENSSL_PREFIX" \
-            -DSQLite3_INCLUDE_DIR="$(brew --prefix sqlite)/include" \
-            -DSQLite3_LIBRARY="$(brew --prefix sqlite)/lib/libsqlite3.dylib" \
+            -DSQLITE3_INCLUDE_DIRS="$(brew --prefix sqlite)/include" \
+            -DSQLITE3_LIBRARIES="$(brew --prefix sqlite)/lib/libsqlite3.dylib" \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
             -DBUILD_SQLITE3=ON -DBUILD_POSTGRESQL=OFF -DBUILD_MYSQL=OFF \
             -DBUILD_REDIS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF \
             -DCMAKE_INSTALL_PREFIX=/usr/local
-          # brew sqlite is keg-only and drogon's configure probes paths, not
-          # prefix roots: without the explicit hint it logs "sqlite3 was not
-          # found", the static libdrogon.a carries no sqlite dialect and every
-          # accountd test aborts at run time (run 48656237804). Assert, don't
-          # just build.
-          grep -E "^SQLite3_(INCLUDE_DIR|LIBRARY):" /tmp/drogon/build/CMakeCache.txt
+          # brew sqlite is keg-only and drogon v1.9.11 ships its own LuaDist
+          # FindSQLite3 (plain find_path/find_library, no hints, reads
+          # SQLITE3_INCLUDE_DIRS/SQLITE3_LIBRARIES -- not the CMake module's
+          # singular names, run 48666301135). Without it configure logs
+          # "sqlite3 was not found", the static libdrogon.a carries no sqlite
+          # dialect and every accountd test aborts at run time (runs
+          # 48656237804, 48664340856). A cache entry alone proves nothing (a
+          # failed find keeps what was passed); prove the find succeeded.
+          grep -E "^SQLITE3_(INCLUDE_DIRS|LIBRARIES):" /tmp/drogon/build/CMakeCache.txt
+          cmake -S /tmp/drogon -B /tmp/drogon/build 2>&1 \
+            | grep -q "Ok! We find sqlite3" \
+            || { echo "::error::drogon build has no sqlite3"; exit 1; }
           cmake --build /tmp/drogon/build -j"$(sysctl -n hw.ncpu)"
           sudo cmake --install /tmp/drogon/build
           # Prove it configured against 3.x, not the runner default 4.x.
