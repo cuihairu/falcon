@@ -1101,6 +1101,13 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
     struct Claim {
         std::size_t shard = kNone;
         std::size_t src = kNone;
+        // Explicit ctors: MSVC rejects the implicit aggregate default
+        // constructor here ("invalid aggregate initialization", C2512) at
+        // `return {};` below, because the NSDMIs reference a local
+        // constexpr. GCC/Clang accept it, so only the Windows leg sees it.
+        Claim() = default;
+        Claim(std::size_t shard_idx, std::size_t source_idx)
+            : shard(shard_idx), src(source_idx) {}
         bool valid() const { return shard != kNone; }
     };
 
