@@ -15,11 +15,14 @@
 #include <sstream>
 #include <iomanip>
 #include <cstdint>
+#include <chrono>
+#include <functional>
 
 namespace falcon::daemon {
 
-// SQL schema version
-[[maybe_unused]] constexpr int SCHEMA_VERSION = 1;
+// SQL schema version — the version this binary migrates a database TO.
+// Bump together with a new trailing entry in schema_steps().
+constexpr int SCHEMA_VERSION = 1;
 
 // SQL statements
 constexpr const char* CREATE_TASKS_TABLE = R"sql(
@@ -62,6 +65,120 @@ CREATE TABLE IF NOT EXISTS pull_segments (
 );
 )sql";
 
+// ---------------------------------------------------------------------------
+// 结构版本元表（schema_meta）与正向迁移
+//
+// 此前没有版本记录：SCHEMA_VERSION 是 [[maybe_unused]] 死常量，建表全靠
+// CREATE TABLE IF NOT EXISTS。该语句对「已存在」的表是空操作，因此一旦未来给
+// tasks 加列，旧库不会补列——不报错，只是新版本读不到字段。schema_meta 让
+// 每次结构变化显式登记，升级路径可审计。
+// ---------------------------------------------------------------------------
+constexpr const char* CREATE_SCHEMA_META_TABLE = R"sql(
+CREATE TABLE IF NOT EXISTS schema_meta (
+    version INTEGER NOT NULL,
+    applied_at INTEGER NOT NULL,
+    description TEXT NOT NULL,
+    PRIMARY KEY (version)
+);
+)sql";
+
+/// @brief 一个正向迁移步骤：把库从 from_version 推到 from_version+1。
+struct SchemaStep {
+    int from_version = 0;
+    const char* description = "";
+    // 空的 apply = 仅登记版本号、无 DDL（用于给既有版本补录历史记录）。
+    std::function<bool(sqlite3*)> apply;
+};
+
+namespace {
+
+/// sqlite3_exec 的错误串不外抛，由调用方决定怎么报。
+bool exec_on(sqlite3* db, const char* sql, std::string& err) {
+    char* err_msg = nullptr;
+    const int rc = sqlite3_exec(db, sql, nullptr, nullptr, &err_msg);
+    if (rc != SQLITE_OK) {
+        err = err_msg ? err_msg : "Unknown error";
+        sqlite3_free(err_msg);
+        return false;
+    }
+    return true;
+}
+
+/// schema_meta 里的最高版本；表不存在时返回 0（全新库或迁移前的旧库）。
+int read_schema_version(sqlite3* db, std::string& err) {
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql = "SELECT COALESCE(MAX(version), 0) FROM schema_meta;";
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        err = sqlite3_errmsg(db);
+        sqlite3_finalize(stmt);
+        return -1;
+    }
+    int version = 0;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        version = sqlite3_column_int(stmt, 0);
+    }
+    sqlite3_finalize(stmt);
+    return version;
+}
+
+/// 该版本是否已登记过。
+bool version_recorded(sqlite3* db, int version, std::string& err) {
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql = "SELECT 1 FROM schema_meta WHERE version = ?;";
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        err = sqlite3_errmsg(db);
+        return false;
+    }
+    sqlite3_bind_int(stmt, 1, version);
+    const bool found = (sqlite3_step(stmt) == SQLITE_ROW);
+    sqlite3_finalize(stmt);
+    return found;
+}
+
+/// 登记一条迁移记录（幂等：已存在则忽略）。
+bool record_version(sqlite3* db, int version, const char* description, std::string& err) {
+    sqlite3_stmt* stmt = nullptr;
+    const char* sql =
+        "INSERT OR IGNORE INTO schema_meta (version, applied_at, description) "
+        "VALUES (?, ?, ?);";
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        err = sqlite3_errmsg(db);
+        return false;
+    }
+    const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    sqlite3_bind_int(stmt, 1, version);
+    sqlite3_bind_int64(stmt, 2, static_cast<sqlite3_int64>(now_ms));
+    sqlite3_bind_text(stmt, 3, description, -1, SQLITE_TRANSIENT);
+    const bool ok = (sqlite3_step(stmt) == SQLITE_DONE);
+    if (!ok) {
+        err = sqlite3_errmsg(db);
+    }
+    sqlite3_finalize(stmt);
+    return ok;
+}
+
+} // namespace
+
+/// 有序迁移表。新增结构变化时在末尾追加一步并把 SCHEMA_VERSION 提到新值；
+/// 每步的 DDL 必须对「已经跑过该步」的库幂等，重跑只做登记。
+const std::vector<SchemaStep>& schema_steps() {
+    static const std::vector<SchemaStep> steps = {
+        // v0 -> v1：初始结构（tasks + 两个索引 + pull_segments 位图）。
+        // 全新库走 DDL；迁移前就有表的老库，这几条 CREATE ... IF NOT EXISTS
+        // 是空操作，只把版本补录成 1，行为与此前完全一致。
+        {0, "baseline: tasks, idx_tasks_status, idx_tasks_created, pull_segments",
+         [](sqlite3* db) {
+             std::string err;
+             return exec_on(db, CREATE_TASKS_TABLE, err)
+                 && exec_on(db, CREATE_INDEX_STATUS, err)
+                 && exec_on(db, CREATE_INDEX_CREATED, err)
+                 && exec_on(db, CREATE_PULL_SEGMENTS_TABLE, err);
+         }},
+    };
+    return steps;
+}
+
 /**
  * @brief Implementation class (PIMPL pattern)
  */
@@ -99,9 +216,9 @@ public:
             exec_sql("PRAGMA synchronous=NORMAL;");
         }
 
-        // Create tables
+        // Create tables (schema_meta first, then run pending migrations)
         if (config_.auto_create_tables) {
-            if (!create_tables()) {
+            if (!migrate_schema()) {
                 close();
                 return false;
             }
@@ -634,13 +751,66 @@ public:
     }
 
 private:
-    bool create_tables() {
-        if (!exec_sql(CREATE_TASKS_TABLE)) return false;
-        if (!exec_sql(CREATE_INDEX_STATUS)) return false;
-        if (!exec_sql(CREATE_INDEX_CREATED)) return false;
-        if (!exec_sql(CREATE_PULL_SEGMENTS_TABLE)) return false;
+    /// 建立 schema_meta（若缺），再按 schema_steps() 逐级推进到 SCHEMA_VERSION。
+    /// 每一步先执行 DDL、再登记版本；DDL 失败立即返回，库停在已登记的上一个
+    /// 版本上，下次启动会从同一步重试（每步 DDL 都要求幂等）。
+    bool migrate_schema() {
+        if (!exec_sql(CREATE_SCHEMA_META_TABLE)) return false;
+
+        const int current = read_schema_version(db_, last_error_);
+        if (current < 0) return false;
+
+        for (const auto& step : schema_steps()) {
+            const int target = step.from_version + 1;
+            if (target <= current) continue;       // 已应用过，跳过
+            if (target > SCHEMA_VERSION) break;    // 程序比库旧，不降级
+
+            if (step.apply && !step.apply(db_)) {
+                if (last_error_.empty()) last_error_ = "migration step failed";
+                return false;
+            }
+            if (!record_version(db_, target, step.description, last_error_)) {
+                return false;
+            }
+        }
         return true;
     }
+
+    // ---- Schema introspection ----
+
+public:
+    int schema_version() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!db_) return 0;
+        std::string err;
+        const int v = read_schema_version(db_, err);
+        return v < 0 ? 0 : v;
+    }
+
+    std::vector<SchemaMigrationStep> schema_history() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        std::vector<SchemaMigrationStep> out;
+        if (!db_) return out;
+
+        const char* sql =
+            "SELECT version, applied_at, description FROM schema_meta ORDER BY version;";
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+            last_error_ = sqlite3_errmsg(db_);
+            return out;
+        }
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            SchemaMigrationStep row;
+            row.to_version = sqlite3_column_int(stmt, 0);
+            row.applied_at = sqlite3_column_int64(stmt, 1);
+            row.description = column_text_or_empty(stmt, 2);
+            out.push_back(row);
+        }
+        sqlite3_finalize(stmt);
+        return out;
+    }
+
+private:
 
     // ---- P2SP-S3-2 分片位图（§4）----
 
@@ -730,12 +900,19 @@ public:
         return true;
     }
 
+    /// 读 TEXT 列；NULL 列返回空串而非把 nullptr 塞给 std::string（会崩）。
+    /// 可空列如 output_path / url 只要有一行为 NULL 就会走这条路。
+    static const char* column_text_or_empty(sqlite3_stmt* stmt, int col) {
+        const char* p = reinterpret_cast<const char*>(sqlite3_column_text(stmt, col));
+        return p ? p : "";
+    }
+
     TaskRecord parse_task_record(sqlite3_stmt* stmt) const {
         TaskRecord record;
 
         record.id = static_cast<TaskId>(sqlite3_column_int64(stmt, 0));
-        record.url = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
-        record.output_path = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
+        record.url = column_text_or_empty(stmt, 1);
+        record.output_path = column_text_or_empty(stmt, 2);
         record.status = static_cast<TaskStatus>(sqlite3_column_int(stmt, 3));
         record.progress = sqlite3_column_double(stmt, 4);
         record.total_bytes = static_cast<Bytes>(sqlite3_column_int64(stmt, 5));
@@ -971,5 +1148,10 @@ bool TaskStorage::vacuum() { return impl_->vacuum(); }
 
 std::string TaskStorage::get_db_path() const { return impl_->get_db_path(); }
 std::string TaskStorage::get_last_error() const { return impl_->get_last_error(); }
+
+int TaskStorage::get_schema_version() const { return impl_->schema_version(); }
+std::vector<SchemaMigrationStep> TaskStorage::schema_migrations() const {
+    return impl_->schema_history();
+}
 
 } // namespace falcon::daemon

@@ -66,6 +66,15 @@ struct TaskStorageConfig {
 };
 
 /**
+ * @brief Outcome of one forward schema migration step.
+ */
+struct SchemaMigrationStep {
+    int to_version = 0;                 ///< Schema version this step installs
+    long long applied_at = 0;           ///< Epoch milliseconds recorded in schema_meta
+    std::string description = "";       ///< Human-readable note recorded with the version
+};
+
+/**
  * @brief Query options for listing tasks
  */
 struct TaskQueryOptions {
@@ -295,6 +304,21 @@ public:
      * @return Error message
      */
     std::string get_last_error() const;
+
+    // === Schema migration ===
+
+    /**
+     * @brief Get the schema version currently recorded in schema_meta
+     * @return Schema version (0 when schema_meta does not exist yet)
+     */
+    int get_schema_version() const;
+
+    /**
+     * @brief Get the schema migration history recorded in schema_meta
+     * @return One entry per recorded version, oldest first; empty when no
+     *         schema_meta table exists
+     */
+    std::vector<SchemaMigrationStep> schema_migrations() const;
 
 private:
     class Impl;

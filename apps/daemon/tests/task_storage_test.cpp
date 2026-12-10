@@ -901,4 +901,118 @@ TEST(TaskStorageFileTest, PullSegmentMethodsFailWhenTableDropped) {
     EXPECT_NE(std::string::npos, storage.get_last_error().find("no such table"));
 }
 
+// ---------------------------------------------------------------------------
+// 结构迁移（schema_meta）
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// 临时库路径（每个用例独立，避免 WAL 残留互相干扰）
+std::string temp_db_path(const char* tag) {
+    namespace fs = std::filesystem;
+#ifdef _WIN32
+    const int pid = _getpid();
+#else
+    const int pid = getpid();
+#endif
+    const auto dir = fs::temp_directory_path();
+    const auto name = std::string("falcon-schema-") + tag + "-" +
+                      std::to_string(pid) + ".db";
+    const auto p = (dir / name).string();
+    std::remove(p.c_str());
+    return p;
+}
+
+/// 以原始 sqlite3 API 建一个「迁移前形态」的库：有 tasks 表、没有 schema_meta。
+/// 模拟升级前用户机器上已有的数据库。
+void create_legacy_db(const std::string& path) {
+    sqlite3* raw = nullptr;
+    ASSERT_EQ(SQLITE_OK, sqlite3_open(path.c_str(), &raw));
+    const char* ddl =
+        "CREATE TABLE tasks ("
+        "  id INTEGER PRIMARY KEY, url TEXT NOT NULL, output_path TEXT,"
+        "  status INTEGER NOT NULL DEFAULT 0, progress REAL NOT NULL DEFAULT 0.0,"
+        "  total_bytes INTEGER NOT NULL DEFAULT 0, downloaded_bytes INTEGER NOT NULL DEFAULT 0,"
+        "  speed INTEGER NOT NULL DEFAULT 0, error_message TEXT, options_json TEXT,"
+        "  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, completed_at INTEGER);"
+        "INSERT INTO tasks (id, url, created_at, updated_at) VALUES (7, 'legacy://x', 1, 1);";
+    char* errmsg = nullptr;
+    ASSERT_EQ(SQLITE_OK, sqlite3_exec(raw, ddl, nullptr, nullptr, &errmsg));
+    sqlite3_free(errmsg);
+    sqlite3_close(raw);
+}
+
+} // namespace
+
+/// 新库初始化后应登记到当前 SCHEMA_VERSION，且历史表里有对应行。
+TEST(TaskStorageSchemaTest, FreshDatabaseRecordsCurrentVersion) {
+    const auto path = temp_db_path("fresh");
+    TaskStorageConfig cfg;
+    cfg.db_path = path;
+
+    TaskStorage storage(cfg);
+    ASSERT_TRUE(storage.initialize());
+
+    EXPECT_EQ(1, storage.get_schema_version());
+
+    const auto history = storage.schema_migrations();
+    ASSERT_EQ(1u, history.size());
+    EXPECT_EQ(1, history.front().to_version);
+    EXPECT_GT(history.front().applied_at, 0);
+    // 迁移历史必须能说明这一步做了什么（schema_meta.description 非空）
+    EXPECT_FALSE(history.front().description.empty());
+
+    std::remove(path.c_str());
+}
+
+/// 迁移前就有 tasks 表的老库：初始化应补建 schema_meta、把版本登记为 1，
+/// 并且不动既有数据行。
+TEST(TaskStorageSchemaTest, LegacyDatabaseGetsVersionRecordedWithoutLosingRows) {
+    const auto path = temp_db_path("legacy");
+    ASSERT_NO_FATAL_FAILURE(create_legacy_db(path));
+
+    TaskStorageConfig cfg;
+    cfg.db_path = path;
+
+    TaskStorage storage(cfg);
+    ASSERT_TRUE(storage.initialize());
+
+    // 版本补录成功
+    EXPECT_EQ(1, storage.get_schema_version());
+    ASSERT_EQ(1u, storage.schema_migrations().size());
+
+    // 老数据仍在（迁移只补 schema_meta，不重建 tasks）
+    const auto row = storage.get_task(7);
+    ASSERT_TRUE(row.has_value());
+    EXPECT_EQ("legacy://x", row->url);
+
+    std::remove(path.c_str());
+}
+
+/// 重开同一个库：迁移必须幂等，不能重复登记版本，也不能因重跑 DDL 失败。
+TEST(TaskStorageSchemaTest, ReopeningIsIdempotent) {
+    const auto path = temp_db_path("idem");
+
+    {
+        TaskStorageConfig cfg;
+        cfg.db_path = path;
+        TaskStorage first(cfg);
+        ASSERT_TRUE(first.initialize());
+        EXPECT_EQ(1, first.get_schema_version());
+    }
+
+    // 第二次打开
+    {
+        TaskStorageConfig cfg;
+        cfg.db_path = path;
+        TaskStorage second(cfg);
+        ASSERT_TRUE(second.initialize());
+        EXPECT_EQ(1, second.get_schema_version());
+        // 仍然只有一条版本记录（INSERT OR IGNORE + 跳过已应用步骤）
+        EXPECT_EQ(1u, second.schema_migrations().size());
+    }
+
+    std::remove(path.c_str());
+}
+
 #endif // FALCON_HAS_SQLITE3
