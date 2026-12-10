@@ -98,8 +98,11 @@ int main(int argc, char* argv[]) {
     falcon::daemon::P2spConfig p2sp_config;
     falcon::daemon::BrowseConfig browse_config;
     falcon::daemon::AccountGateConfig account_gate_config;
-    // 强身份门验签器（设岗后 rpc_server 的回调按裸指针引用它，须活到进程结束）
+#ifdef FALCON_HAS_ACCOUNT
+    // Strong identity verifier: the rpc_server callback keeps a raw pointer
+    // to it once installed, so it must outlive the server.
     std::unique_ptr<falcon::accountd::DeviceClaimVerifier> strong_identity_owner;
+#endif
     // 本机已绑定设备表（ACC-SRV-006；rpc_server 持裸指针，须活到进程结束）
     std::unique_ptr<falcon::daemon::rpc::AccountDeviceStore> account_device_store;
     // 设备组注册中心（DDC-011 持久化层；本机设备表模式的能力门判据）
