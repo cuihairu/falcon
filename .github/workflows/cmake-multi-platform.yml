@@ -321,9 +321,40 @@ jobs:
       # has no 'sqlite3' formula -- the dev header and the dylib both ship in
       # 'sqlite', which the job installs.
       #
-      # The comment MUST sit above `run:`, not inside the `>` folded block --
-      # there a leading `#` line terminates the whole command after folding,
-      # which silently dropped every -D that followed it.
+      # SQLite3: on macOS Homebrew keeps the dev header and dylib in the
+      # keg-only `sqlite` formula, and FindSQLite3 honours the cache vars
+      # directly, so name them outright there. On Linux the runner's
+      # `libsqlite3-dev` (installed above) already puts sqlite3.h and
+      # libsqlite3.so on the default search path — passing an empty
+      # -DSQLite3_INCLUDE_DIR=/include there made FindSQLite3 read a
+      # nonexistent header and killed Configure (run 48487483858). Guard
+      # both: emit the -D only when the path really resolves, else let
+      # CMake fall back to the system default.
+      - id: sqlite3
+        if: matrix.os != 'windows-latest'
+        # Resolve the SQLite3 -D args on a shell (a folded `>` block cannot
+        # carry the conditional). Absence of both vars is deliberate:
+        # FindSQLite3 must fall back to the system `libsqlite3-dev`, and an
+        # EMPTY -DSQLite3_INCLUDE_DIR="" still counts as "defined" and breaks
+        # it, so the args are emitted only when the paths really resolve.
+        # The next step consumes them via steps.sqlite3.outputs.args; when it
+        # is empty that expands to bare whitespace, which the shell ignores,
+        # so FindSQLite3 falls back to the system `libsqlite3-dev`.
+        run: |
+          set -eu
+          args=""
+          if command -v brew >/dev/null 2>&1; then
+            prefix="$(brew --prefix sqlite 2>/dev/null || true)"
+            if [ -f "$prefix/include/sqlite3.h" ]; then
+              args="$args -DSQLite3_INCLUDE_DIR=$prefix/include"
+            fi
+            if [ -f "$prefix/lib/libsqlite3.dylib" ]; then
+              args="$args -DSQLite3_LIBRARY=$prefix/lib/libsqlite3.dylib"
+            fi
+          fi
+          echo "args=${args# }" >> "$GITHUB_OUTPUT"
+          echo "SQLite3 configure args resolved as:${args:- <none, system default>}"
+
       - name: Configure CMake (Unix)
         if: matrix.os != 'windows-latest'
         timeout-minutes: 5
@@ -336,8 +367,7 @@ jobs:
           -DZLIB_ROOT="$(command -v brew >/dev/null 2>&1 && brew --prefix zlib || echo /usr)"
           -DEXPAT_ROOT="$(command -v brew >/dev/null 2>&1 && brew --prefix expat || echo /usr)"
           -DOPENSSL_ROOT_DIR="$(command -v brew >/dev/null 2>&1 && brew --prefix openssl@3 || echo /usr)"
-          -DSQLite3_INCLUDE_DIR="$(command -v brew >/dev/null 2>&1 && brew --prefix sqlite 2>/dev/null)/include"
-          -DSQLite3_LIBRARY="$(command -v brew >/dev/null 2>&1 && brew --prefix sqlite 2>/dev/null)/lib/libsqlite3.dylib"
+          "${{ steps.sqlite3.outputs.args }}"
           -DFALCON_BUILD_TESTS=ON
           -DFALCON_BUILD_CLI=OFF
           -DFALCON_BUILD_DESKTOP=OFF
