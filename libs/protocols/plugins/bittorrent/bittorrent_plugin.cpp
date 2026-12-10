@@ -203,11 +203,14 @@ FileInfo BitTorrentHandler::get_file_info(const std::string& url,
                             std::istreambuf_iterator<char>());
 
             libtorrent::error_code ec;
-            // torrent_info(std::string, ec) 把参数当文件路径——内存数据走
-            // load_torrent_buffer：libtorrent 2.1.3 起默认构建不再提供
-            // 带 error_code 的 bdecode_node 构造，bdecode 需显式限额
+            // torrent_info(std::string, ec) treats its argument as a file
+            // path, so in-memory data goes through load_torrent_buffer:
+            // libtorrent 2.1.3's default build no longer offers the
+            // bdecode_node ctor with an error_code, and bdecode now needs
+            // explicit limits. The handle stays `auto`: the ti member is
+            // const-qualified when TORRENT_ABI_VERSION >= 4.
             libtorrent::load_torrent_limits limits;
-            std::shared_ptr<libtorrent::torrent_info> ti =
+            auto ti =
                 libtorrent::load_torrent_buffer({data.data(), data.size()}, ec, limits).ti;
             if (ec) {
                 throw FileIOException("Failed to parse torrent: " + ec.message());
@@ -310,8 +313,9 @@ void BitTorrentHandler::download(DownloadTask::Ptr task, IEventListener* listene
                                 std::istreambuf_iterator<char>());
 
                 libtorrent::error_code ec;
-                // 同 get_file_info：内存 bencode 走 load_torrent_buffer
-                // （libtorrent 2.1.3 默认构建无 deprecated 的两参构造）
+                // Same as get_file_info: in-memory bencode goes through
+                // load_torrent_buffer (libtorrent 2.1.3's default build has
+                // no deprecated two-argument ctor).
                 libtorrent::load_torrent_limits limits;
                 params.ti = libtorrent::load_torrent_buffer(
                     {data.data(), data.size()}, ec, limits).ti;
