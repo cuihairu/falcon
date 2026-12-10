@@ -383,9 +383,14 @@ jobs:
         # FindCURL's module mode only searches the default system path, so
         # CMake reports "libcurl not found" on macOS even with the brew
         # prefix on CMAKE_PREFIX_PATH (run 48647370274). CURL_CA_BUNDLE is
-        # not a FindCURL hint and was ignored. Pass both paths explicitly;
-        # brew is absent on Linux, where FindCURL's pkg-config picks up the
-        # system curl instead.
+        # not a FindCURL hint and was ignored. Pass both paths explicitly on
+        # macOS only: a non-empty CURL_LIBRARY lets FindCURL skip the
+        # pkg-config probe, and off macOS the path would point at a dylib
+        # that does not exist (run 48651531961, "IMPORTED_LOCATION not set").
+        env:
+          # Empty (and the curl hints collapse to "") off macOS, so FindCURL
+          # keeps its own pkg-config search there.
+          CURL_PREFIX: ${{ runner.os == 'macOS' && format('{0}/opt/curl', steps.strings.outputs.homebrew-prefix) || '' }}
         run: >
           UUID_DIR="$(command -v brew >/dev/null 2>&1 && brew --prefix util-linux || echo /usr)"
           cmake -B ${{ steps.strings.outputs.build-output-dir }}
@@ -397,8 +402,8 @@ jobs:
           -DEXPAT_ROOT="$(command -v brew >/dev/null 2>&1 && brew --prefix expat || echo /usr)"
           -DOPENSSL_ROOT_DIR="$(command -v brew >/dev/null 2>&1 && brew --prefix openssl@3 || echo /usr)"
           -DCURL_NO_CURL_CMAKE="$(command -v brew >/dev/null 2>&1 && echo ON || echo OFF)"
-          -DCURL_INCLUDE_DIR="$(command -v brew >/dev/null 2>&1 && brew --prefix curl || echo /usr)/include"
-          -DCURL_LIBRARY="$(command -v brew >/dev/null 2>&1 && brew --prefix curl || echo)/lib/libcurl.dylib"
+          "-DCURL_INCLUDE_DIR=${{ runner.os == 'macOS' && format('{0}/include', env.CURL_PREFIX) || '' }}"
+          "-DCURL_LIBRARY=${{ runner.os == 'macOS' && format('{0}/lib/libcurl.dylib', env.CURL_PREFIX) || '' }}"
           ${{ steps.sqlite3.outputs.args }}
           -DFALCON_BUILD_TESTS=ON
           -DFALCON_BUILD_CLI=OFF
