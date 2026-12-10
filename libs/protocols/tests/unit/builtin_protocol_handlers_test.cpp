@@ -145,10 +145,14 @@ TEST(BuiltinProtocolHandlersTest, MetalinkUrlRoutesBeforeGenericHttp) {
     ASSERT_NE(metalink_handler, nullptr);
     EXPECT_EQ(metalink_handler->protocol_name(), "metalink");
 
-    // 无后缀的普通 URL 不受截获影响
+    // 无后缀的普通 URL 不受截获影响(HTTP 插件在无 libcurl 的构建里不注册)
     auto* plain = manager.get_handler_for_url("http://example.com/file.zip");
+#ifdef FALCON_USE_CURL
     ASSERT_NE(plain, nullptr);
     EXPECT_EQ(plain->protocol_name(), "http");
+#else
+    EXPECT_EQ(plain, nullptr);
+#endif
 #else
     GTEST_SKIP() << "Metalink handler not enabled";
 #endif

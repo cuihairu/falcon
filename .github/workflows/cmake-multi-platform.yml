@@ -379,6 +379,11 @@ jobs:
         # re-run FindCURL keeps the half-loaded CURL::libcurl, so libcurl
         # vanished on every macOS leg (run 48570127338). Skip config mode
         # there; module mode finds the brew install via CMAKE_PREFIX_PATH.
+        # CURL_CA_BUNDLE: module mode only searches the default system path,
+        # and brew curl is keg-only, so point FindCURL at its dylib (wired
+        # to the brew prefix, unused on Linux). Without it every macOS leg
+        # configured with no libcurl (run 48643522419), silently disabling
+        # the HTTP plugin and the curl-backed incremental e2e tests.
         run: >
           UUID_DIR="$(command -v brew >/dev/null 2>&1 && brew --prefix util-linux || echo /usr)"
           cmake -B ${{ steps.strings.outputs.build-output-dir }}
@@ -390,6 +395,7 @@ jobs:
           -DEXPAT_ROOT="$(command -v brew >/dev/null 2>&1 && brew --prefix expat || echo /usr)"
           -DOPENSSL_ROOT_DIR="$(command -v brew >/dev/null 2>&1 && brew --prefix openssl@3 || echo /usr)"
           -DCURL_NO_CURL_CMAKE="$(command -v brew >/dev/null 2>&1 && echo ON || echo OFF)"
+          -DCURL_CA_BUNDLE="$(command -v brew >/dev/null 2>&1 && brew --prefix curl || echo)/lib/libcurl.4.dylib"
           ${{ steps.sqlite3.outputs.args }}
           -DFALCON_BUILD_TESTS=ON
           -DFALCON_BUILD_CLI=OFF
