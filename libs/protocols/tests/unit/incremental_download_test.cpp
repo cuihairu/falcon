@@ -479,7 +479,17 @@ TEST_F(IncrementalDownloadTest, ParseHashListRejectsNonNumericMetadata) {
     EXPECT_TRUE(IncrementalDownloader::parseHashList(bad_chunk_size, 10, "sha256").empty());
 }
 
+// 远程哈希列表经 libcurl 拉取;无 curl 的构建(系统包缺 CURLConfig 的腿)
+// 按设计回退全量下载,这几条端到端用例无从成立。
+#ifndef FALCON_USE_CURL
+#define FALCON_INCREMENTAL_E2E_SKIP \
+    GTEST_SKIP() << "remote hash list needs libcurl (FALCON_USE_CURL)"
+#else
+#define FALCON_INCREMENTAL_E2E_SKIP
+#endif
+
 TEST_F(IncrementalDownloadTest, CompareAndDownloadChangedEndToEnd) {
+    FALCON_INCREMENTAL_E2E_SKIP;
     const std::string remote_content = make_content(2500, 7);
     std::string local_content = remote_content;
     // 修改第二个分块（1024..2047）
@@ -538,6 +548,7 @@ TEST_F(IncrementalDownloadTest, CompareAndDownloadChangedEndToEnd) {
 }
 
 TEST_F(IncrementalDownloadTest, CompareNoChangesDownloadsNothing) {
+    FALCON_INCREMENTAL_E2E_SKIP;
     const std::string content = make_content(2048, 42);
 
     const std::string local_path = testDir_ + "/same_local.bin";
@@ -572,6 +583,7 @@ TEST_F(IncrementalDownloadTest, CompareNoChangesDownloadsNothing) {
 }
 
 TEST_F(IncrementalDownloadTest, CompareMissingLocalDownloadsEverything) {
+    FALCON_INCREMENTAL_E2E_SKIP;
     const std::string content = make_content(2048, 99);
     const std::string remote_path = testDir_ + "/fresh_remote.bin";
     {
