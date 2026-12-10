@@ -316,6 +316,7 @@ add_executable(falcon_desktop_theme_tests
     ../src/utils/status_style.cpp
     ../src/utils/icon_utils.cpp
     ../src/widgets/speed_float_widget.cpp
+    ../src/widgets/proto_widgets.cpp
     ../resources.qrc
 )
 

@@ -762,12 +762,30 @@ QLabel#navBadge {
     font-weight: 600;
 }
 
+/* 差异 33:节头/行标签从 #sectionLabel 拆出。11px/600 灰小字只留给
+   真·caption(侧栏分组/提示条),不再兼任节头与行标签——原先节头标题
+   比自身 12px 副行还小、层级倒置。节头按原型 .section-card h3
+   14px/700 正文色；行标签按 .f-info b/.s-label 13px 正文色。 */
 QLabel#sectionLabel {
     background: transparent;
     color: {{text_secondary}};
     font-size: {{font_caption}}px;
     font-weight: 600;
     padding-left: 10px;
+}
+
+QLabel#sectionTitle {
+    background: transparent;
+    color: {{text}};
+    font-size: {{font_heading}}px;
+    font-weight: 700;
+}
+
+QLabel#rowLabel {
+    background: transparent;
+    color: {{text}};
+    font-size: {{font_base}}px;
+    font-weight: 600;
 }
 
 QLabel#sectionTag {

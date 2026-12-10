@@ -93,12 +93,10 @@ QWidget* section_card(const QString& title, QWidget* parent, int margin)
     layout->setSpacing(10);
 
     if (!title.isEmpty()) {
+        // 差异 33:节头走 #sectionTitle(原型 .section-card h3 14px/700
+        // 正文色);旧 #sectionLabel(11px/600 灰)比自身 12px 副行还小
         auto* title_label = new QLabel(title, card);
-        title_label->setObjectName("sectionLabel");
-        QFont f = title_label->font();
-        f.setPointSizeF(f.pointSizeF() + 1.5);
-        f.setBold(true);
-        title_label->setFont(f);
+        title_label->setObjectName("sectionTitle");
         layout->addWidget(title_label);
     }
     return card;
@@ -203,7 +201,8 @@ QWidget* action_card(icons::Id icon, const QString& title,
     auto* text = new QVBoxLayout();
     text->setSpacing(2);
     auto* title_label = new QLabel(title, button);
-    title_label->setObjectName("sectionLabel");
+    // 差异 33:卡片内标题按原型 .airdrop-card .a-txt b(13px 正文色)
+    title_label->setObjectName("rowLabel");
     QFont f = title_label->font();
     f.setBold(true);
     title_label->setFont(f);
@@ -369,7 +368,8 @@ QWidget* node_card(icons::Id icon, const QString& name,
     auto* text = new QVBoxLayout();
     text->setSpacing(2);
     auto* name_label = new QLabel(name, card);
-    name_label->setObjectName("sectionLabel");
+    // 差异 33:节点卡名称按原型 .g-head b/.f-info b(13px 正文色)
+    name_label->setObjectName("rowLabel");
     QFont f = name_label->font();
     f.setBold(true);
     name_label->setFont(f);
@@ -462,7 +462,8 @@ QWidget* setting_row(const QString& label, const QString& description,
     auto* text = new QVBoxLayout();
     text->setSpacing(2);
     auto* label_widget = new QLabel(label, row);
-    label_widget->setObjectName("sectionLabel");
+    // 差异 33:行标签走 #rowLabel(原型 .s-label/.f-info b 13px 正文色)
+    label_widget->setObjectName("rowLabel");
     text->addWidget(label_widget);
     if (!description.isEmpty()) {
         auto* desc_widget = new QLabel(description, row);

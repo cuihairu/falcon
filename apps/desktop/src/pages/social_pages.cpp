@@ -13,6 +13,7 @@
 #include <QComboBox>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFont>
 #include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
@@ -91,7 +92,11 @@ QWidget* person_row(const QString& glyph, const QString& name, const QString& de
     auto* text = new QVBoxLayout();
     text->setSpacing(2);
     auto* name_label = new QLabel(name, row);
-    name_label->setObjectName("sectionLabel");
+    // 差异 33:好友/成员行名称按原型 .f-info b(13px 正文色、粗体)
+    name_label->setObjectName("rowLabel");
+    QFont name_bold = name_label->font();
+    name_bold.setBold(true);
+    name_label->setFont(name_bold);
     text->addWidget(name_label);
     auto* desc_label = new QLabel(desc, row);
     desc_label->setObjectName("summaryCaption");
@@ -156,7 +161,8 @@ QWidget* group_card(const ShareGroup& group, QObject* receiver, const char* remo
     auto* text = new QVBoxLayout();
     text->setSpacing(2);
     auto* name_label = new QLabel(group.name, head);
-    name_label->setObjectName("sectionLabel");
+    // 差异 33:组卡名按原型 .g-head b(13px 正文色、粗体)
+    name_label->setObjectName("rowLabel");
     QFont bold = name_label->font();
     bold.setBold(true);
     name_label->setFont(bold);
@@ -575,7 +581,7 @@ QWidget* FriendsPage::build_cloud_section()
     // 收到的请求：忽略 / 接受（UI-SOC-001 多端同步接受与忽略）
     if (!incoming_requests_.isEmpty()) {
         auto* head = new QLabel(tr("收到的请求"), card);
-        head->setObjectName("sectionLabel");
+        head->setObjectName("rowLabel");
         layout->addWidget(head);
         for (int i = 0; i < incoming_requests_.size(); ++i) {
             const falcon::desktop::CloudFriendRequest& req = incoming_requests_.at(i);
@@ -609,7 +615,7 @@ QWidget* FriendsPage::build_cloud_section()
     // 我发出的请求：可撤回（服务端 DELETE /friends/requests/{id}）
     if (!outgoing_requests_.isEmpty()) {
         auto* head = new QLabel(tr("我发出的请求"), card);
-        head->setObjectName("sectionLabel");
+        head->setObjectName("rowLabel");
         layout->addWidget(head);
         for (int i = 0; i < outgoing_requests_.size(); ++i) {
             const falcon::desktop::CloudFriendRequest& req = outgoing_requests_.at(i);
@@ -637,7 +643,7 @@ QWidget* FriendsPage::build_cloud_section()
 
     // 云端好友：删除（服务端 DELETE /friends/{falcon_id}，双方 version +1）
     auto* head2 = new QLabel(tr("云端好友"), card);
-    head2->setObjectName("sectionLabel");
+    head2->setObjectName("rowLabel");
     layout->addWidget(head2);
     if (cloud_friends_.isEmpty()) {
         auto* empty = new QLabel(tr("暂无云端好友。"), card);
@@ -1195,11 +1201,8 @@ void ShareRecordsPage::build_content()
     auto* head_text = new QVBoxLayout();
     head_text->setSpacing(2);
     auto* title_label = new QLabel(tr("全部记录"), head);
-    title_label->setObjectName("sectionLabel");
-    QFont title_font = title_label->font();
-    title_font.setPointSizeF(title_font.pointSizeF() + 1.5);
-    title_font.setBold(true);
-    title_label->setFont(title_font);
+    // 差异 33:原型该节头同样是 .section-card h3(14px/700 正文色)
+    title_label->setObjectName("sectionTitle");
     head_text->addWidget(title_label);
     auto* caption = new QLabel(tr("共 %1 条").arg(records.size()), head);
     caption->setObjectName("summaryCaption");

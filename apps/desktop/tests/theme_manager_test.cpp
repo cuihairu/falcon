@@ -18,10 +18,13 @@
 #include "utils/theme_tokens.hpp"
 #include "utils/elevation.hpp"
 #include "utils/status_style.hpp"
+#include "widgets/proto_widgets.hpp"
 #include "widgets/speed_float_widget.hpp"
 
 #include <QApplication>
 #include <QGraphicsDropShadowEffect>
+#include <QLabel>
+#include <QFont>
 #include <QPalette>
 #include <QStyle>
 #include <QVariant>
@@ -687,6 +690,45 @@ TEST_F(ThemeManagerTest, StatusBadgesStyledInBothModes)
                 << " missing badge selector " << key;
         }
     }
+}
+
+// 差异 33(UI-RD-002):节头/行标签字号层级。原型 .section-card h3
+// 14px/700 正文色、.s-label/.f-info b 13px 正文色、副行 12px 灰小字;
+// 修复前节头与行标签共用 #sectionLabel(11px/600 灰),节头比自身 12px
+// 副行还小。这里把真实样式表应用到真实组件,按字体度量断言三档层级
+// (字符串包含断言无法证明层级,必须看渲染后的 font)。
+TEST_F(ThemeManagerTest, SectionTitleAndRowLabelHierarchy)
+{
+    qApp->setStyleSheet(manager_->stylesheet(ThemeType::Light));
+    const ThemeTokens tokens = tokens_for(ThemeFamily::Warm, ThemeType::Light);
+
+    std::unique_ptr<QWidget> card(
+        proto::section_card(QStringLiteral("节标题"), nullptr));
+    std::unique_ptr<QWidget> row(
+        proto::setting_row(QStringLiteral("行标签"), QStringLiteral("说明"),
+                           nullptr, nullptr));
+    ASSERT_NE(card, nullptr);
+    ASSERT_NE(row, nullptr);
+
+    auto* title = card->findChild<QLabel*>(QStringLiteral("sectionTitle"));
+    auto* label = row->findChild<QLabel*>(QStringLiteral("rowLabel"));
+    auto* caption = row->findChild<QLabel*>(QStringLiteral("summaryCaption"));
+    ASSERT_NE(title, nullptr) << "section_card title must carry #sectionTitle";
+    ASSERT_NE(label, nullptr) << "setting_row label must carry #rowLabel";
+    ASSERT_NE(caption, nullptr);
+
+    card->show();
+    row->show();
+    card->ensurePolished();
+    row->ensurePolished();
+    qApp->processEvents();
+
+    EXPECT_EQ(title->font().pixelSize(), tokens.type.heading);
+    EXPECT_EQ(title->font().weight(), QFont::Bold);
+    EXPECT_EQ(label->font().pixelSize(), tokens.type.base);
+    EXPECT_EQ(caption->font().pixelSize(), 12);
+    // 层级:节头 > 副行(修复前 11px < 12px,倒置)
+    EXPECT_GT(title->font().pixelSize(), caption->font().pixelSize());
 }
 
 } // namespace
