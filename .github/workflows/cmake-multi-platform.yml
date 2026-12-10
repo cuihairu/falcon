@@ -254,11 +254,17 @@ jobs:
           # trantor against /opt/homebrew/Cellar/openssl@4/4.1.0 and died
           # on the const-qualified X509_NAME return). Assert, don't just
           # print: a 4.x resolve must fail this step.
-          grep -E "OPENSSL_VERSION:|OPENSSL_SSL_LIBRARY:" /tmp/drogon/build/CMakeCache.txt
-          if ! grep -q "OPENSSL_VERSION:.*3\." /tmp/drogon/build/CMakeCache.txt; then
-            echo "::error::drogon configured against OpenSSL 4.x; trantor v1.9.11 does not build against it"
-            exit 1
-          fi
+          # Anchor on "^OPENSSL_" -- an unanchored "OPENSSL_VERSION:" also
+          # matches "_OPENSSL_VERSION:INTERNAL", which FindOpenSSL leaves
+          # holding the last candidate it probed (4.1.0) while the public
+          # OPENSSL_VERSION is the 3.x keg that was actually selected. That
+          # substring match failed the step on a correct 3.5.9 build.
+          SSL_LIB="$(grep -E '^OPENSSL_SSL_LIBRARY:' /tmp/drogon/build/CMakeCache.txt | cut -d= -f2-)"
+          echo "drogon openssl ssl library: $SSL_LIB"
+          case "$SSL_LIB" in
+            "$OPENSSL_PREFIX"/*) echo "::notice::drogon built against openssl@3 ($SSL_LIB)" ;;
+            *) echo "::error::drogon configured against OpenSSL 4.x ($SSL_LIB); trantor v1.9.11 does not build against it"; exit 1 ;;
+          esac
           # UUID must have resolved to the brew libuuid, not the SDK header.
           grep -E "^UUID_(LIBRARY|INCLUDE_DIR):" /tmp/drogon/build/CMakeCache.txt \
             | tee /dev/stderr | grep -q "util-linux"
