@@ -373,6 +373,12 @@ jobs:
         # header and killed Configure (run 48552242052). Export it in the
         # step that configures. Resolved in a folded line inside the same
         # run block; on Linux brew is absent and the hint stays empty.
+        # CURL_NO_CURL_CMAKE: FindCURL accepts brew's CURLConfig.cmake on the
+        # back of a version file without a major anchor; its
+        # find_dependency(OpenSSL) fails against brew's 4.x, and the
+        # re-run FindCURL keeps the half-loaded CURL::libcurl, so libcurl
+        # vanished on every macOS leg (run 48570127338). Skip config mode
+        # there; module mode finds the brew install via CMAKE_PREFIX_PATH.
         run: >
           UUID_DIR="$(command -v brew >/dev/null 2>&1 && brew --prefix util-linux || echo /usr)"
           cmake -B ${{ steps.strings.outputs.build-output-dir }}
@@ -383,6 +389,7 @@ jobs:
           -DZLIB_ROOT="$(command -v brew >/dev/null 2>&1 && brew --prefix zlib || echo /usr)"
           -DEXPAT_ROOT="$(command -v brew >/dev/null 2>&1 && brew --prefix expat || echo /usr)"
           -DOPENSSL_ROOT_DIR="$(command -v brew >/dev/null 2>&1 && brew --prefix openssl@3 || echo /usr)"
+          -DCURL_NO_CURL_CMAKE="$(command -v brew >/dev/null 2>&1 && echo ON || echo OFF)"
           ${{ steps.sqlite3.outputs.args }}
           -DFALCON_BUILD_TESTS=ON
           -DFALCON_BUILD_CLI=OFF
