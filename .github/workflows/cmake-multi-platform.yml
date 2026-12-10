@@ -366,7 +366,15 @@ jobs:
       - name: Configure CMake (Unix)
         if: matrix.os != 'windows-latest'
         timeout-minutes: 5
+        # drogon's installed FindUUID.cmake only sees UUID_DIR as a shell
+        # variable or $ENV{UUID_DIR}, never as a cache entry. The macOS
+        # drogon step exported UUID_DIR only inside its own step; here
+        # FindUUID fell back to /usr paths, missed the keg-only util-linux
+        # header and killed Configure (run 48552242052). Export it in the
+        # step that configures. Resolved in a folded line inside the same
+        # run block; on Linux brew is absent and the hint stays empty.
         run: >
+          UUID_DIR="$(command -v brew >/dev/null 2>&1 && brew --prefix util-linux || echo /usr)"
           cmake -B ${{ steps.strings.outputs.build-output-dir }}
           -DCMAKE_CXX_COMPILER=${{ matrix.cpp_compiler }}
           -DCMAKE_C_COMPILER=${{ matrix.c_compiler }}
