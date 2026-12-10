@@ -116,8 +116,10 @@ QWidget* SettingsPage::create_download_section_widget()
     layout->setContentsMargins(16, 8, 16, 16);
     layout->setLabelAlignment(Qt::AlignRight);
 
-    // Default download directory
-    auto* dir_label = new QLabel(tr("默认下载目录:"), this);
+    // Default download directory. The label carries no colon: the prototype
+    // row labels have none, and it has no description line that would need
+    // one.
+    auto* dir_label = new QLabel(tr("默认下载目录"), this);
 
     auto* dir_layout = new QHBoxLayout();
     dir_layout->setSpacing(8);
@@ -125,16 +127,17 @@ QWidget* SettingsPage::create_download_section_widget()
     download_dir_edit_->setReadOnly(true);
     dir_layout->addWidget(download_dir_edit_, 1);
 
-    auto* browse_btn = new QPushButton(tr("浏览..."), this);
+    // Prototype `.btn.sm`: outlined small button, not the ghost #toolButton.
+    auto* browse_btn = new QPushButton(tr("浏览…"), this);
     browse_btn->setCursor(Qt::PointingHandCursor);
-    browse_btn->setObjectName("toolButton");
+    browse_btn->setObjectName("smButton");
     connect(browse_btn, &QPushButton::clicked, this, &SettingsPage::browse_download_dir);
     dir_layout->addWidget(browse_btn);
 
     layout->addRow(dir_label, dir_layout);
 
     // Maximum concurrent downloads
-    auto* max_label = new QLabel(tr("最大并发下载数:"), this);
+    auto* max_label = new QLabel(tr("最大并发下载数"), this);
     auto* max_layout = new QHBoxLayout();
     max_layout->setSpacing(8);
 
@@ -159,7 +162,7 @@ QWidget* SettingsPage::create_speed_limit_section_widget()
     layout->setLabelAlignment(Qt::AlignRight);
 
     // Task speed limit
-    auto* task_limit_label = new QLabel(tr("单任务限速:"), this);
+    auto* task_limit_label = new QLabel(tr("单任务限速"), this);
     auto* task_limit_layout = new QHBoxLayout();
     task_limit_layout->setSpacing(8);
 
@@ -178,7 +181,7 @@ QWidget* SettingsPage::create_speed_limit_section_widget()
     layout->addRow(task_limit_label, task_limit_layout);
 
     // Global speed limit
-    auto* global_limit_label = new QLabel(tr("全局限速:"), this);
+    auto* global_limit_label = new QLabel(tr("全局限速"), this);
     auto* global_limit_layout = new QHBoxLayout();
     global_limit_layout->setSpacing(8);
 
@@ -218,7 +221,7 @@ QWidget* SettingsPage::create_seeding_section_widget()
     layout->setLabelAlignment(Qt::AlignRight);
 
     // seed-ratio 默认值
-    auto* ratio_label = new QLabel(tr("做种份额比:"), this);
+    auto* ratio_label = new QLabel(tr("做种份额比"), this);
     auto* ratio_layout = new QHBoxLayout();
     ratio_layout->setSpacing(8);
 
@@ -237,7 +240,7 @@ QWidget* SettingsPage::create_seeding_section_widget()
     layout->addRow(ratio_label, ratio_layout);
 
     // seed-time 默认值（分钟）
-    auto* time_label = new QLabel(tr("做种时长:"), this);
+    auto* time_label = new QLabel(tr("做种时长"), this);
     auto* time_layout = new QHBoxLayout();
     time_layout->setSpacing(8);
 
@@ -277,7 +280,7 @@ QWidget* SettingsPage::create_trash_section_widget()
     layout->setLabelAlignment(Qt::AlignRight);
 
     // 保留天数
-    auto* days_label = new QLabel(tr("文件保留:"), this);
+    auto* days_label = new QLabel(tr("文件保留"), this);
     auto* days_layout = new QHBoxLayout();
     days_layout->setSpacing(8);
 
@@ -319,7 +322,7 @@ QWidget* SettingsPage::create_completion_action_section_widget()
     auto* action_layout = new QHBoxLayout();
     action_layout->setSpacing(12);
 
-    auto* action_label = new QLabel(tr("完成后动作:"), this);
+    auto* action_label = new QLabel(tr("完成后动作"), this);
     action_layout->addWidget(action_label);
 
     completion_action_combo_ = new QComboBox(this);
@@ -336,7 +339,7 @@ QWidget* SettingsPage::create_completion_action_section_widget()
     auto* dbl_layout = new QHBoxLayout();
     dbl_layout->setSpacing(12);
 
-    auto* dbl_label = new QLabel(tr("已完成双击:"), this);
+    auto* dbl_label = new QLabel(tr("已完成双击"), this);
     dbl_layout->addWidget(dbl_label);
 
     completed_double_click_combo_ = new QComboBox(this);
@@ -385,14 +388,14 @@ QWidget* SettingsPage::create_connection_section_widget()
     layout->setLabelAlignment(Qt::AlignRight);
 
     // Default connections
-    auto* conn_label = new QLabel(tr("默认连接数:"), this);
+    auto* conn_label = new QLabel(tr("默认连接数"), this);
     default_connections_spin_ = new QSpinBox(this);
     default_connections_spin_->setRange(1, 16);
     default_connections_spin_->setValue(4);
     layout->addRow(conn_label, default_connections_spin_);
 
     // Connection timeout
-    auto* timeout_label = new QLabel(tr("连接超时:"), this);
+    auto* timeout_label = new QLabel(tr("连接超时"), this);
     connection_timeout_spin_ = new QSpinBox(this);
     connection_timeout_spin_->setRange(5, 120);
     connection_timeout_spin_->setValue(30);
@@ -400,7 +403,7 @@ QWidget* SettingsPage::create_connection_section_widget()
     layout->addRow(timeout_label, connection_timeout_spin_);
 
     // Retry count
-    auto* retry_label = new QLabel(tr("重试次数:"), this);
+    auto* retry_label = new QLabel(tr("重试次数"), this);
     retry_count_spin_ = new QSpinBox(this);
     retry_count_spin_->setRange(0, 10);
     retry_count_spin_->setValue(3);
@@ -408,17 +411,17 @@ QWidget* SettingsPage::create_connection_section_widget()
 
     // Daemon RPC 模式：经 aria2 兼容 JSON-RPC 连接 falcon-daemon。
     // 后端在应用启动时创建，切换需重启应用生效。
-    auto* daemon_label = new QLabel(tr("Daemon 模式:"), this);
+    auto* daemon_label = new QLabel(tr("Daemon 模式"), this);
     daemon_enabled_checkbox_ = new QCheckBox(
         tr("连接 falcon-daemon（重启后生效）"), this);
     layout->addRow(daemon_label, daemon_enabled_checkbox_);
 
-    auto* daemon_url_label = new QLabel(tr("Daemon RPC URL:"), this);
+    auto* daemon_url_label = new QLabel(tr("Daemon RPC URL"), this);
     daemon_url_edit_ = new QLineEdit(this);
     daemon_url_edit_->setPlaceholderText("http://127.0.0.1:6800/jsonrpc");
     layout->addRow(daemon_url_label, daemon_url_edit_);
 
-    auto* daemon_secret_label = new QLabel(tr("Daemon RPC 密钥:"), this);
+    auto* daemon_secret_label = new QLabel(tr("Daemon RPC 密钥"), this);
     daemon_secret_edit_ = new QLineEdit(this);
     daemon_secret_edit_->setEchoMode(QLineEdit::Password);
     daemon_secret_edit_->setPlaceholderText(tr("token 密钥（可选）"));
@@ -471,7 +474,7 @@ QWidget* SettingsPage::create_float_widget_section_widget()
     layout->addWidget(float_show_progress_checkbox_);
 
     auto* size_row = new QHBoxLayout();
-    size_row->addWidget(new QLabel(tr("大小:"), this));
+    size_row->addWidget(new QLabel(tr("大小"), this));
     float_size_combo_ = new QComboBox(this);
     float_size_combo_->addItem(tr("小"));
     float_size_combo_->addItem(tr("中"));
@@ -482,7 +485,7 @@ QWidget* SettingsPage::create_float_widget_section_widget()
     layout->addLayout(size_row);
 
     auto* opacity_row = new QHBoxLayout();
-    opacity_row->addWidget(new QLabel(tr("透明度:"), this));
+    opacity_row->addWidget(new QLabel(tr("透明度"), this));
     float_opacity_spin_ = new QSpinBox(this);
     float_opacity_spin_->setRange(30, 100);
     float_opacity_spin_->setSuffix(tr(" %"));
@@ -510,7 +513,7 @@ QWidget* SettingsPage::create_about_section_widget()
     auto* version_layout = new QHBoxLayout();
     version_layout->setSpacing(12);
 
-    version_layout->addWidget(new QLabel(tr("当前版本:"), this));
+    version_layout->addWidget(new QLabel(tr("当前版本"), this));
 
     auto* version_label = new QLabel(UpdateChecker::current_version(), this);
     version_layout->addWidget(version_label);
@@ -677,7 +680,7 @@ QWidget* SettingsPage::create_appearance_section_widget()
     current_theme_label_->hide();
     auto* view_row = make_row(tr("任务列表视图"), QString());
     view_row->addWidget(make_segments(task_view_buttons_, task_view_combo_,
-                                      {tr("卡片视图"), tr("列表视图")}));
+                                      {tr("卡片视图（默认）"), tr("列表视图")}));
     connect(theme_family_combo_, &QComboBox::currentIndexChanged, this,
             [this](int index) { emit theme_family_changed(index); });
     connect(theme_mode_combo_, &QComboBox::currentIndexChanged, this,
