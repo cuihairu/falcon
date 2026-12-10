@@ -74,6 +74,10 @@ if(NOT TARGET falcon_core)
     # 查找门与链接点同条件（RESOURCE_BROWSER 是本包唯一 curl 消费方；
     # 与根 cmake/Dependencies.cmake 的门不同——根按全包消费方求并集）
     if(FALCON_ENABLE_RESOURCE_BROWSER)
+        # Same escape hatch as libs/protocols: a CURLConfig.cmake without a
+        # version anchor is accepted once its find_dependency(OpenSSL) has
+        # already run, yet the imported target it defines stays in place.
+        set(CURL_NO_CURL_CMAKE ON)
         find_package(CURL QUIET)
     endif()
 endif()

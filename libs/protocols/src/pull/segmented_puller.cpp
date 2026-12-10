@@ -425,6 +425,7 @@ void SegmentedPuller::probe_and_rank(std::vector<PullSource>&,
 
 namespace {
 
+#ifdef FALCON_USE_CURL
 /// Transfer write sink (plain function: curl varargs have no type safety).
 size_t pull_write_cb(void* ptr, size_t size, size_t nmemb, void* userdata) {
     auto* stream = static_cast<std::ofstream*>(userdata);
@@ -461,6 +462,7 @@ int pull_progress_cb(void* clientp, curl_off_t dltotal, curl_off_t dlnow,
     }
     return 0;
 }
+#endif  // FALCON_USE_CURL
 
 }  // namespace
 

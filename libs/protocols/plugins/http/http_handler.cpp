@@ -1,3 +1,6 @@
+// FALCON_USE_CURL is PUBLIC on the parent falcon_protocols target, so this
+// TU carries the same definition as http_handler_helpers.hpp and the helper
+// header below pulls <curl/curl.h> when it is set.
 #include "http_handler_helpers.hpp"
 
 namespace falcon {
@@ -223,8 +226,10 @@ public:
 #endif
     }
 
-    void download_single(DownloadTask::Ptr task, IEventListener* listener, const FileInfo& info) {
+    // The whole data-plane region shares one guard: per-method guards let
+    // curl-only declarations leak into a no-libcurl build (run 48560954741).
 #ifdef FALCON_USE_CURL
+    void download_single(DownloadTask::Ptr task, IEventListener* listener, const FileInfo& info) {
         const auto& options = task->options();
         std::string temp_path = task->output_path() + ".falcon.tmp";
 

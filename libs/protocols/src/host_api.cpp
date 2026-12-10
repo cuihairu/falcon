@@ -8,7 +8,9 @@
  */
 #include <falcon/protocols/host_api.hpp>
 
+#ifdef FALCON_USE_CURL
 #include <curl/curl.h>
+#endif
 
 #include <cstdio>
 #include <cstdlib>
@@ -40,6 +42,13 @@ falcon_str dup_for_plugin(void* host_data, const falcon_host_api* api,
     return out;
 }
 
+std::string to_string(falcon_str value) {
+    return (value.data && value.size)
+               ? std::string(value.data, value.size)
+               : std::string();
+}
+
+#ifdef FALCON_USE_CURL
 struct ResponseBuffer {
     std::string data;
 };
@@ -48,12 +57,6 @@ size_t write_callback(char* ptr, size_t size, size_t nmemb, void* userdata) {
     const size_t bytes = size * nmemb;
     static_cast<ResponseBuffer*>(userdata)->data.append(ptr, bytes);
     return bytes;
-}
-
-std::string to_string(falcon_str value) {
-    return (value.data && value.size)
-               ? std::string(value.data, value.size)
-               : std::string();
 }
 
 curl_slist* build_headers(const falcon_http_header* headers, uint32_t count) {
@@ -117,6 +120,18 @@ void do_request(void* host_data, const falcon_host_api* api,
     curl_slist_free_all(header_list);
     curl_easy_cleanup(curl);
 }
+#else   // !FALCON_USE_CURL
+void do_request(void* host_data, const falcon_host_api* api,
+                falcon_str, falcon_str, bool,
+                const falcon_http_header*, uint32_t,
+                int32_t, falcon_http_response* out) {
+    if (!out) return;
+    *out = falcon_http_response{};
+    out->error = dup_for_plugin(host_data, api,
+                                "HTTP host API requires libcurl "
+                                "(FALCON_USE_CURL=ON)");
+}
+#endif  // FALCON_USE_CURL
 
 void host_http_get(void* host_data, falcon_str url,
                    const falcon_http_header* headers, uint32_t header_count,

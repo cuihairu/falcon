@@ -23,6 +23,11 @@
 #include <falcon/logger.hpp>
 #include <falcon/protocols/fs_rename.hpp>
 
+// Without libcurl the handler still exists as a stub that refuses to
+// download, so create_webdav_handler() stays defined: the object library
+// falcon_builtin_protocol_handlers always calls it when
+// FALCON_ENABLE_WEBDAV_PLUGIN is set, whatever the curl outcome.
+#ifdef FALCON_USE_CURL
 #include <curl/curl.h>
 
 #include <atomic>
@@ -467,3 +472,45 @@ std::string to_http_url(const WebdavEndpoint& endpoint) {
 } // namespace detail
 
 } // namespace falcon::protocols
+#else   // !FALCON_USE_CURL
+namespace falcon::protocols {
+
+WebdavHandler::WebdavHandler() = default;
+WebdavHandler::~WebdavHandler() = default;
+
+bool WebdavHandler::can_handle(const std::string& url) const {
+    return url.rfind("dav://", 0) == 0 || url.rfind("davs://", 0) == 0;
+}
+
+FileInfo WebdavHandler::get_file_info(const std::string& url, const DownloadOptions&) {
+    const auto endpoint = detail::parse_dav_url(url, DownloadOptions{});
+    FileInfo info;
+    info.url = detail::to_http_url(endpoint);
+    return info;
+}
+
+void WebdavHandler::download(DownloadTask::Ptr, IEventListener*) {
+    throw UnsupportedProtocolException(
+        "WebDAV downloads require libcurl. Please compile with FALCON_USE_CURL=ON");
+}
+
+void WebdavHandler::pause(DownloadTask::Ptr task) {
+    if (!task) return;
+    task->set_status(TaskStatus::Paused);
+}
+
+void WebdavHandler::resume(DownloadTask::Ptr task, IEventListener* listener) {
+    download(std::move(task), listener);
+}
+
+void WebdavHandler::cancel(DownloadTask::Ptr task) {
+    if (!task) return;
+    task->set_status(TaskStatus::Cancelled);
+}
+
+std::unique_ptr<IProtocolHandler> create_webdav_handler() {
+    return std::make_unique<WebdavHandler>();
+}
+
+} // namespace falcon::protocols
+#endif  // FALCON_USE_CURL

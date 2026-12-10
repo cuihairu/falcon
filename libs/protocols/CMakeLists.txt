@@ -184,7 +184,11 @@ target_link_libraries(falcon_protocols
 
 if(CURL_FOUND)
     target_link_libraries(falcon_protocols PUBLIC CURL::libcurl)
-    target_compile_definitions(falcon_protocols PRIVATE FALCON_USE_CURL)
+    # PUBLIC: the plugin headers guard their libcurl parts on this macro, so
+    # every consumer TU must see the same definition as the library itself
+    # (usage requirements reach subdirectories added later, so the plugins
+    # below compile their real data plane rather than the stub).
+    target_compile_definitions(falcon_protocols PUBLIC FALCON_USE_CURL)
 endif()
 
 # Support both OpenSSL_FOUND (modern) and OPENSSL_FOUND (legacy)

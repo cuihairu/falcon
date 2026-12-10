@@ -12,6 +12,11 @@
 #include <falcon/exceptions.hpp>
 #include <falcon/logger.hpp>
 
+// Without libcurl the handler still exists as a stub that refuses to
+// download, so create_ftp_handler() stays defined: the object library
+// falcon_builtin_protocol_handlers always calls it when FALCON_ENABLE_FTP_PLUGIN
+// is set, whatever the curl outcome.
+#ifdef FALCON_USE_CURL
 #include <curl/curl.h>
 
 #include <atomic>
@@ -284,3 +289,10 @@ std::unique_ptr<IProtocolHandler> create_ftp_handler() {
 }
 
 } // namespace falcon::protocols
+#else   // !FALCON_USE_CURL
+namespace falcon::protocols {
+std::unique_ptr<IProtocolHandler> create_ftp_handler() {
+    return std::make_unique<FtpHandler>();
+}
+} // namespace falcon::protocols
+#endif  // FALCON_USE_CURL

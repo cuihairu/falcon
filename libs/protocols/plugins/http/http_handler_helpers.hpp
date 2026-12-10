@@ -43,6 +43,11 @@ static std::string get_scheme(const std::string& url) {
     return scheme;
 }
 
+// The rest of this header is the libcurl data plane. Without libcurl the
+// HTTP plugin still compiles as a handler that refuses to download, so the
+// curl-dependent helpers must not exist at all (they fail to compile
+// without <curl/curl.h>). The parent CMakeLists makes FALCON_USE_CURL
+// PUBLIC so every TU including this header agrees.
 #ifdef FALCON_USE_CURL
 
 // CURL callback for writing data
@@ -542,7 +547,7 @@ static bool download_segment_curl(
     return res == CURLE_OK && !cancelled.load();
 }
 
-#endif  // FALCON_USE_CURL
-
 } // namespace protocols
 } // namespace falcon
+
+#endif  // FALCON_USE_CURL

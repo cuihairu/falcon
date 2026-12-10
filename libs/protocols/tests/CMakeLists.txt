@@ -196,6 +196,9 @@ target_include_directories(falcon_protocols_tests PRIVATE
 # ============================================================================
 # HTTP plugin tests (separate executable, requires CURL)
 # ============================================================================
+# The curl-less fallbacks in the HTTP handler are only for CMake trees that
+# still reached plugins/http; without libcurl this target has no sources.
+if(CURL_FOUND)
 add_executable(falcon_http_tests
     unit/http_handler_test.cpp
     unit/http_handler_edges_test.cpp
@@ -250,6 +253,7 @@ if(FALCON_ENABLE_METALINK)
         ${CMAKE_CURRENT_SOURCE_DIR}/../plugins/metalink
     )
 endif()
+endif()  # CURL_FOUND (HTTP tests)
 
 # ============================================================================
 # FTP plugin tests (conditional)
@@ -318,6 +322,9 @@ endif()
 # ============================================================================
 # Integration tests
 # ============================================================================
+# download_integration_test.cpp registers the HTTP handler directly, which only
+# exists when libcurl is found.
+if(CURL_FOUND)
 add_executable(falcon_integration_tests
     integration/download_integration_test.cpp
 )
@@ -351,13 +358,16 @@ if(OpenSSL_FOUND)
 elseif(OPENSSL_FOUND)
     target_compile_definitions(falcon_integration_tests PRIVATE FALCON_ENABLE_OPENSSL)
 endif()
+endif()  # CURL_FOUND (integration tests)
 
 # ============================================================================
 # Register with CTest
 # ============================================================================
 include(GoogleTest)
 gtest_discover_tests(falcon_protocols_tests)
-gtest_discover_tests(falcon_http_tests)
+if(TARGET falcon_http_tests)
+    gtest_discover_tests(falcon_http_tests)
+endif()
 
 if(TARGET falcon_ftp_tests)
     gtest_discover_tests(falcon_ftp_tests)
@@ -371,4 +381,6 @@ if(TARGET falcon_webdav_tests)
     gtest_discover_tests(falcon_webdav_tests)
 endif()
 
-gtest_discover_tests(falcon_integration_tests)
+if(TARGET falcon_integration_tests)
+    gtest_discover_tests(falcon_integration_tests)
+endif()

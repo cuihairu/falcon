@@ -26,6 +26,10 @@ target_link_libraries(falcon_plugin_webdav
         CURL::libcurl
 )
 
+# Parent falcon_protocols defines this PUBLIC (see libs/protocols/CMakeLists.txt);
+# its usage requirements do not reach this STATIC library's own TUs.
+target_compile_definitions(falcon_plugin_webdav PRIVATE FALCON_USE_CURL)
+
 # Optional: spdlog for logging
 find_package(spdlog QUIET)
 if(spdlog_FOUND)
