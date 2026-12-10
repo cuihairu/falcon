@@ -780,26 +780,34 @@ int main(int argc, char* argv[]) {
             rpc_server->set_transfer_transport(&rpc_transfer_transport);
             // 按设备能力门（DDC-008b/008c）：设备表模式（ACC-SRV-006）下
             // 验签身份先经 falcon.accountBind 本机设备表放行，这里叠加
-            // DevicePermissionStore 授权表
+            // DevicePermissionStore 授权表。
+            // 只在设备表模式挂门——见下方 FALCON_HAS_ACCOUNT 分支：
+            // 配了账号服务地址 + 服务令牌才算是设备表模式。单机本地
+            // daemon（没配账号服务、没配对设备）不挂门，否则
+            // DevicePermissionStore 是 default-deny（非法/空 peer 直接拒），
+            // 本地 CLI 与集成测试连 aria2.tellStatus 都拿 -32002
+            // "Device unauthorized"。35aa30f 曾无条件挂门，就是这样把
+            // MainIntegrationTest.RestoreDownloadingTaskAutoStarts 和
+            // ShutdownDrainsActiveDownloadTask 打成红的。
             device_registry =
                 std::make_unique<falcon::daemon::rpc::DeviceRegistryService>(
                     falcon::daemon::get_default_config_dir() +
                     "/falcon-device-registry.json");
-            {
-                falcon::daemon::rpc::DeviceRegistryService* registry =
-                    device_registry.get();
-                rpc_server->set_capability_gate(
-                    [registry](const std::string& peer,
-                               falcon::net::DeviceCapability cap) {
-                        return registry->check_permission(peer, cap);
-                    });
-            }
 #ifdef FALCON_HAS_ACCOUNT
             // 强身份门（ACC-SRV-006）：配了账号服务地址 + 服务令牌才设岗；
             // 设岗后 X-Falcon-Device 须为签名声明（本地验签 + lookup 归属）；
             // 设备表（falcon.accountBind 增删）非空时能力面按本表放行
             if (!account_gate_config.url.empty() &&
                 !account_gate_config.service_token.empty()) {
+                {
+                    falcon::daemon::rpc::DeviceRegistryService* registry =
+                        device_registry.get();
+                    rpc_server->set_capability_gate(
+                        [registry](const std::string& peer,
+                                   falcon::net::DeviceCapability cap) {
+                            return registry->check_permission(peer, cap);
+                        });
+                }
                 strong_identity_owner =
                     falcon::accountd::DeviceClaimVerifier::from_core(
                         account_gate_config.url,
