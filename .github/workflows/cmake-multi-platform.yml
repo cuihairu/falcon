@@ -325,7 +325,7 @@ jobs:
           -DCMAKE_CXX_COMPILER=${{ matrix.cpp_compiler }}
           -DCMAKE_C_COMPILER=${{ matrix.c_compiler }}
           -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
-          -DCMAKE_PREFIX_PATH="$(command -v brew >/dev/null 2>&1 && for p in zlib expat sqlite3 openssl@3 c-ares brotli util-linux jsoncpp nlohmann-json curl; do printf '%s:' "$(brew --prefix "$p")"; done)"
+          -DCMAKE_PREFIX_PATH="$(command -v brew >/dev/null 2>&1 && for p in zlib expat sqlite3 sqlite openssl@3 c-ares brotli util-linux jsoncpp nlohmann-json curl; do pr="$(brew --prefix "$p" 2>/dev/null)" && [ -d "$pr" ] && printf '%s:' "$pr"; done)"
           -DZLIB_ROOT="$(command -v brew >/dev/null 2>&1 && brew --prefix zlib || echo /usr)"
           -DEXPAT_ROOT="$(command -v brew >/dev/null 2>&1 && brew --prefix expat || echo /usr)"
           -DOPENSSL_ROOT_DIR="$(command -v brew >/dev/null 2>&1 && brew --prefix openssl@3 || echo /usr)"
