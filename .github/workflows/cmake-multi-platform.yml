@@ -240,10 +240,18 @@ jobs:
             -DUUID_DIR="$UUID_DIR" \
             -DZLIB_ROOT="$(brew --prefix zlib)" \
             -DOPENSSL_ROOT_DIR="$OPENSSL_PREFIX" \
+            -DSQLite3_INCLUDE_DIR="$(brew --prefix sqlite)/include" \
+            -DSQLite3_LIBRARY="$(brew --prefix sqlite)/lib/libsqlite3.dylib" \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
             -DBUILD_SQLITE3=ON -DBUILD_POSTGRESQL=OFF -DBUILD_MYSQL=OFF \
             -DBUILD_REDIS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF \
             -DCMAKE_INSTALL_PREFIX=/usr/local
+          # brew sqlite is keg-only and drogon's configure probes paths, not
+          # prefix roots: without the explicit hint it logs "sqlite3 was not
+          # found", the static libdrogon.a carries no sqlite dialect and every
+          # accountd test aborts at run time (run 48656237804). Assert, don't
+          # just build.
+          grep -E "^SQLite3_(INCLUDE_DIR|LIBRARY):" /tmp/drogon/build/CMakeCache.txt
           cmake --build /tmp/drogon/build -j"$(sysctl -n hw.ncpu)"
           sudo cmake --install /tmp/drogon/build
           # Prove it configured against 3.x, not the runner default 4.x.
