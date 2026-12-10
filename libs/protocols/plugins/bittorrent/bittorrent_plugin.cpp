@@ -211,7 +211,9 @@ FileInfo BitTorrentHandler::get_file_info(const std::string& url,
             // const-qualified when TORRENT_ABI_VERSION >= 4.
             libtorrent::load_torrent_limits limits;
             auto ti =
-                libtorrent::load_torrent_buffer({data.data(), data.size()}, ec, limits).ti;
+                libtorrent::load_torrent_buffer(
+                    {data.data(), static_cast<std::ptrdiff_t>(data.size())},
+                    ec, limits).ti;
             if (ec) {
                 throw FileIOException("Failed to parse torrent: " + ec.message());
             }
@@ -318,7 +320,8 @@ void BitTorrentHandler::download(DownloadTask::Ptr task, IEventListener* listene
                 // no deprecated two-argument ctor).
                 libtorrent::load_torrent_limits limits;
                 params.ti = libtorrent::load_torrent_buffer(
-                    {data.data(), data.size()}, ec, limits).ti;
+                    {data.data(), static_cast<std::ptrdiff_t>(data.size())},
+                    ec, limits).ti;
                 if (ec) {
                     throw FileIOException("Failed to parse torrent: " + ec.message());
                 }
