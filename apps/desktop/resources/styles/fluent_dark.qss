@@ -1151,9 +1151,14 @@ QLabel#cardStatusBadge[taskStatus="warn"] {
     color: {{text_secondary}};
 }
 
+/* Active transfer: the prototype writes the running tag as bare text
+   inside .task-meta (no pill background, .task-meta text-2 color), unlike
+   the pill bubbles of the other states. */
 QLabel#cardStatusBadge[taskStatus="running"] {
     background-color: transparent;
     color: {{text_secondary}};
+    font-size: 13px;
+    font-weight: 400;
 }
 
 QLabel#cloudConnectionStatus {

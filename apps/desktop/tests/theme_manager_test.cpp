@@ -692,6 +692,45 @@ TEST_F(ThemeManagerTest, StatusBadgesStyledInBothModes)
     }
 }
 
+// Grid card "running" badge (UI-RD-002): the prototype renders the active
+// card's 下载中 as bare .task-meta text (no pill background, text-2 color,
+// 13px/400), while the other states are pills. Render the real badge with
+// the real stylesheet and check the painted result, not just the selector
+// text: detection on a normally painted box is impossible, so add the
+// selector one round later and confirm the hit actually covers the corners.
+TEST_F(ThemeManagerTest, RunningBadgeIsPlainTextInBothModes)
+{
+    for (const ThemeType theme : {ThemeType::Light, ThemeType::Dark}) {
+        qApp->setStyleSheet(manager_->stylesheet(theme));
+
+        QLabel running(QStringLiteral("下载中"));
+        running.setObjectName(QStringLiteral("cardStatusBadge"));
+        running.setProperty("taskStatus", QStringLiteral("running"));
+        QLabel done(QStringLiteral("已完成"));
+        done.setObjectName(QStringLiteral("cardStatusBadge"));
+        done.setProperty("taskStatus", QStringLiteral("done"));
+        running.show();
+        done.show();
+        qApp->processEvents();
+
+        // Corner pixel just inside the 9px pill radius: transparent for
+        // the running text, painted for the done pill.
+        auto corner_alpha = [](QLabel& label) {
+            const QImage image = label.grab().toImage().convertToFormat(
+                QImage::Format_ARGB32);
+            const QColor c = image.pixelColor(1, 1);
+            return c.alpha();
+        };
+        EXPECT_EQ(corner_alpha(running), 0)
+                << "running badge must not paint a pill background";
+        EXPECT_GT(corner_alpha(done), 0)
+                << "done badge must keep its pill background";
+
+        EXPECT_EQ(running.font().pixelSize(), 13);
+        EXPECT_EQ(running.font().weight(), QFont::Normal);
+    }
+}
+
 // 差异 33(UI-RD-002):节头/行标签字号层级。原型 .section-card h3
 // 14px/700 正文色、.s-label/.f-info b 13px 正文色、副行 12px 灰小字;
 // 修复前节头与行标签共用 #sectionLabel(11px/600 灰),节头比自身 12px

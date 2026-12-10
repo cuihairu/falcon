@@ -2642,7 +2642,7 @@ TEST(TrayMenuTest, ItemListMatchesPrototype)
 
     const QStringList expected = QStringList()
         << QStringLiteral("显示 / 隐藏主界面")
-        << QStringLiteral("新建任务")
+        << QStringLiteral("新建任务\tCtrl+N")
         << QStringLiteral("全部暂停")
         << QStringLiteral("展示传送码")
         << QStringLiteral("悬浮速度窗")
