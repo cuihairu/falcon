@@ -17,6 +17,7 @@
 
 #ifdef FALCON_USE_LIBTORRENT
 #include <libtorrent/bdecode.hpp>
+#include <libtorrent/load_torrent.hpp>
 #endif
 
 namespace falcon {
@@ -202,20 +203,18 @@ FileInfo BitTorrentHandler::get_file_info(const std::string& url,
                             std::istreambuf_iterator<char>());
 
             libtorrent::error_code ec;
-            // torrent_info(std::string, ec) 把参数当文件路径——内存数据
-            // 须先 bdecode 再从 bdecode_node 构造
-            libtorrent::bdecode_node node;
-            libtorrent::bdecode(data.data(), data.data() + data.size(), node, ec);
-            if (ec) {
-                throw FileIOException("Failed to decode torrent: " + ec.message());
-            }
-            libtorrent::torrent_info ti(node, ec);
+            // torrent_info(std::string, ec) 把参数当文件路径——内存数据走
+            // load_torrent_buffer：libtorrent 2.1.3 起默认构建不再提供
+            // 带 error_code 的 bdecode_node 构造，bdecode 需显式限额
+            libtorrent::load_torrent_limits limits;
+            std::shared_ptr<libtorrent::torrent_info> ti =
+                libtorrent::load_torrent_buffer({data.data(), data.size()}, ec, limits).ti;
             if (ec) {
                 throw FileIOException("Failed to parse torrent: " + ec.message());
             }
 
-            info.filename = ti.name();
-            info.total_size = static_cast<Bytes>(ti.total_size());
+            info.filename = ti->name();
+            info.total_size = static_cast<Bytes>(ti->total_size());
             // FileInfo::last_modified 是 steady_clock 时间点（HTTP 条件
             // 下载语义），文件 mtime（file_clock）不可转换——BT 路径
             // 不消费该字段，保持默认值
@@ -311,14 +310,11 @@ void BitTorrentHandler::download(DownloadTask::Ptr task, IEventListener* listene
                                 std::istreambuf_iterator<char>());
 
                 libtorrent::error_code ec;
-                // 同 get_file_info：内存 bencode 须先 bdecode（string 构造
-                // 重载按文件路径处理）
-                libtorrent::bdecode_node node;
-                libtorrent::bdecode(data.data(), data.data() + data.size(), node, ec);
-                if (ec) {
-                    throw FileIOException("Failed to decode torrent: " + ec.message());
-                }
-                params.ti = std::make_shared<libtorrent::torrent_info>(node, ec);
+                // 同 get_file_info：内存 bencode 走 load_torrent_buffer
+                // （libtorrent 2.1.3 默认构建无 deprecated 的两参构造）
+                libtorrent::load_torrent_limits limits;
+                params.ti = libtorrent::load_torrent_buffer(
+                    {data.data(), data.size()}, ec, limits).ti;
                 if (ec) {
                     throw FileIOException("Failed to parse torrent: " + ec.message());
                 }
