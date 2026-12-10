@@ -303,6 +303,15 @@ jobs:
           -DCMAKE_C_COMPILER=${{ matrix.c_compiler }}
           -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
           -DZLIB_ROOT="$(command -v brew >/dev/null 2>&1 && brew --prefix zlib || echo /usr)"
+          # expat is keg-only too — Homebrew does not symlink it into
+          # /opt/homebrew, so FindEXPAT finds neither expat.h nor the dylib.
+          # libmetalink's `find_package(EXPAT MODULE REQUIRED)`
+          # (third_party/libmetalink/CMakeLists.txt:57) then dies at
+          # configure time. Only this leg sees it: Linux consumes the distro
+          # dev package and Windows goes through vcpkg. Same class of problem
+          # as ZLIB_ROOT above; on a machine without brew the /usr fallback is
+          # an already-searched prefix and the normal FindEXPAT search wins.
+          -DEXPAT_ROOT="$(command -v brew >/dev/null 2>&1 && brew --prefix expat || echo /usr)"
           -DOPENSSL_ROOT_DIR="$(command -v brew >/dev/null 2>&1 && brew --prefix openssl@3 || echo /usr)"
           -DFALCON_BUILD_TESTS=ON
           -DFALCON_BUILD_CLI=OFF
