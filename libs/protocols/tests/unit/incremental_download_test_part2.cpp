@@ -21,7 +21,17 @@
 #include "incremental_download_test_common.hpp"
 
 
+// 远程哈希列表/块列表经 libcurl 拉取;无 curl 的构建(系统包缺 CURLConfig 的
+// 腿)按设计回退,这几条端到端用例无从成立。
+#ifndef FALCON_USE_CURL
+#define FALCON_INCREMENTAL_E2E_SKIP \
+    GTEST_SKIP() << "remote hash list needs libcurl (FALCON_USE_CURL)"
+#else
+#define FALCON_INCREMENTAL_E2E_SKIP
+#endif
+
 TEST_F(IncrementalDownloadTest, DownloadChangedVerifiesFileHashEndToEnd) {
+    FALCON_INCREMENTAL_E2E_SKIP;
     const std::string remote_content = make_content(2500, 7);
     std::string local_content = remote_content;
     for (std::size_t i = 1024; i < 2048; ++i) {
@@ -72,6 +82,7 @@ TEST_F(IncrementalDownloadTest, DownloadChangedVerifiesFileHashEndToEnd) {
 // 错误 fileHash（分块内容与分块哈希全部正确）→ 整文件校验拦截，
 // 失败且输出被删除——损坏成品绝不顶着成功语义留下
 TEST_F(IncrementalDownloadTest, DownloadChangedDetectsFileHashMismatch) {
+    FALCON_INCREMENTAL_E2E_SKIP;
     const std::string remote_content = make_content(2048, 11);
     const std::string remote_path = testDir_ + "/mismatch_remote.bin";
     {
@@ -109,6 +120,7 @@ TEST_F(IncrementalDownloadTest, DownloadChangedDetectsFileHashMismatch) {
 
 // verifyDownload=false：显式关闭整文件校验（开关方向钉住）
 TEST_F(IncrementalDownloadTest, VerifyDownloadDisabledSkipsFileHashCheck) {
+    FALCON_INCREMENTAL_E2E_SKIP;
     const std::string remote_content = make_content(2048, 17);
     const std::string remote_path = testDir_ + "/noskip_remote.bin";
     {
@@ -147,6 +159,7 @@ TEST_F(IncrementalDownloadTest, VerifyDownloadDisabledSkipsFileHashCheck) {
 
 // 服务器投毒（尺寸正确、字节翻转）→ 分块哈希校验拦下，失败且无输出
 TEST_F(IncrementalDownloadTest, DownloadChangedDetectsChunkHashMismatch) {
+    FALCON_INCREMENTAL_E2E_SKIP;
     const std::string remote_content = make_content(2048, 23);
     const std::string remote_path = testDir_ + "/poison_remote.bin";
     {
@@ -244,6 +257,7 @@ TEST_F(IncrementalDownloadTest, CalculateChunkHashesDirectoryReadFailsAfterSeek)
 
 // 远程哈希列表非法（算法元数据与请求不一致）→ 回退全量下载建议
 TEST_F(IncrementalDownloadTest, CompareInvalidRemoteHashListFallsBackToFullDownload) {
+    FALCON_INCREMENTAL_E2E_SKIP;
     const std::string local = createTestFile("invalid_list.bin", 2048);
 
     IncrementalTestServer server;
@@ -266,6 +280,7 @@ TEST_F(IncrementalDownloadTest, CompareInvalidRemoteHashListFallsBackToFullDownl
 
 // Range 服务器短传（Content-Length 与实际一致但尺寸不足）→ 尺寸不匹配 → 干净失败
 TEST_F(IncrementalDownloadTest, DownloadChangedRangeShortServerFailsCleanly) {
+    FALCON_INCREMENTAL_E2E_SKIP;
     const std::string remote_content = make_content(2048, 5);
     const std::string remote_path = testDir_ + "/range_short_remote.bin";
     {
@@ -819,6 +834,7 @@ TEST_F(IncrementalDownloadTest, PlanRsyncEmptyLocalDownloadsEverything) {
 // （错位 LocalCopy 走独立输出缓冲路径；尾巴与插入处走 Range 下载；最后
 // 整文件哈希校验放行）
 TEST_F(IncrementalDownloadTest, CompareRsyncEndToEndRebuildsShiftedRemote) {
+    FALCON_INCREMENTAL_E2E_SKIP;
     const std::string local_content = make_rsync_remote(9);
     std::string remote_content =
         local_content.substr(0, 1024) + "PRE" + local_content.substr(1024);
