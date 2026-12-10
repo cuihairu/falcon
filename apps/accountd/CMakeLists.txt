@@ -11,7 +11,9 @@ cmake_minimum_required(VERSION 3.15)
 # Ubuntu 源码前缀安装 / Windows·macOS vcpkg manifest）。
 # ============================================================================
 
-find_package(Drogon QUIET)
+# DrogonConfig's find_dependency(SQLite3) is defused in the included file
+# (config-mode sqlite3 probe miss / Drogon's own FindSQLite3 target clash).
+include(${CMAKE_SOURCE_DIR}/cmake/FalconFindPackageDrogon.cmake)
 if(NOT Drogon_FOUND)
     message(WARNING
         "Drogon not found: falcon-accountd targets will be skipped "
