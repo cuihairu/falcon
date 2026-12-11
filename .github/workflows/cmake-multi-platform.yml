@@ -263,34 +263,32 @@ jobs:
             https://github.com/drogonframework/drogon.git /tmp/drogon
           # Build-time dependencies resolved in drogon's own configure only
           # (jsoncpp above, trantor from drogon's own subproject, zlib and
-          # the sqlite dialect on the target). The second pass bakes them into the
-          # Drogon::Drogon interface: the exported target is linked from
+          # the sqlite dialect on the target). The second pass bakes them into
+          # the Drogon::Drogon interface: the exported target is linked from
           # libdrogon.a and the config does not put them on consumers (same
           # scope problem for SQLite3_lib). Include dirs and link dirs only;
           # drogon already records its own link libraries.
+          # The two set() lines go straight into the template. A -D variable
+          # cannot carry them: configure_package_config_file truncates at the
+          # first newline, and a ';'-joined value makes its ${var} reference
+          # a CMake list (first item only, no variable refs, run 48735744575).
+          # The .in file is the template, never a generated config, so it is
+          # not rewritten more than once.
           SQLITE_PREFIX="$(brew --prefix sqlite)"
           TRANTOR_PREFIX="/usr/local"
-          DROGON_EXT="$(python3 - "$SQLITE_PREFIX" "$TRANTOR_PREFIX" \
+          python3 - "$SQLITE_PREFIX" "$TRANTOR_PREFIX" \
             "$(brew --prefix zlib)" <<'PY'
           import sys
           sqlite, trantor, zlib = sys.argv[1:4]
-          # The ${...} results are spliced in later by configure_file, so
-          # they must stay literal here. Use %s, not str.format: format
-          # reads {DROGON_INCLUDE_DIRS} as a named placeholder and dies with
-          # KeyError (run 48719353302) because no such keyword is passed.
-          print("set(DROGON_INCLUDE_DIRS ${DROGON_INCLUDE_DIRS} %s/include "
-                "%s/include %s/include)" % (sqlite, trantor, zlib))
-          print("set(DROGON_LIBRARIES ${DROGON_LIBRARIES} %s/lib %s/lib)"
-                % (sqlite, trantor))
-          PY
-          )"
-          python3 - <<'PY'
-          import os
-          os.environ["DROGON_EXT"] = os.environ.pop("DROGON_EXT").replace("\n", ";")
           path = "/tmp/drogon/cmake/templates/DrogonConfig.cmake.in"
           text = open(path).read()
-          text = text.replace("@PACKAGE_INIT@", "@PACKAGE_INIT@\n@FALCON_DROGON_EXT@", 1)
-          assert "@FALCON_DROGON_EXT@" in text
+          ext = ("set(DROGON_INCLUDE_DIRS ${DROGON_INCLUDE_DIRS} %s/include "
+                 "%s/include %s/include)\n"
+                 "set(DROGON_LIBRARIES ${DROGON_LIBRARIES} %s/lib %s/lib)"
+                 % (sqlite, trantor, zlib, sqlite, trantor))
+          text = text.replace("@PACKAGE_INIT@",
+                              "@PACKAGE_INIT@\n" + ext, 1)
+          assert text.count("set(DROGON_INCLUDE_DIRS ${DROGON_INCLUDE_DIRS} ") == 1
           open(path, "w").write(text)
           PY
           # brew sqlite is keg-only and drogon v1.9.11 ships its own LuaDist
@@ -321,14 +319,9 @@ jobs:
           # Second pass inside the source tree: CMake makes a module path
           # outside the source root relative to the binary dir, so an
           # out-of-tree -S would dangle.
-          # configure_package_config_file (CPack) cannot take a newline: join
-          # the two set() lines with ';'. PATH_VARS is empty, so the @...@
-          # placeholders are literal; the config lands at the source root.
-          (cd /tmp/drogon && DROGON_EXT="$(printf '%s;' "$DROGON_EXT")" \
-            cmake -B build -S . "${DROGON_ARGS[@]}" \
-              "-DFALCON_DROGON_EXT=$DROGON_EXT")
+          (cd /tmp/drogon && cmake -B build -S . "${DROGON_ARGS[@]}")
           grep -q "DROGON_INCLUDE_DIRS} .*/sqlite/include /usr/local/include" \
-            /tmp/drogon/DrogonConfig.cmake \
+            /tmp/drogon/build/DrogonConfig.cmake \
             || { echo "::error::drogon config lacks the jsoncpp/include dirs"; exit 1; }
           cmake --build /tmp/drogon/build -j"$(sysctl -n hw.ncpu)"
           sudo cmake --install /tmp/drogon/build
