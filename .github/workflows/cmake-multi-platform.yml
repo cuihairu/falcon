@@ -275,17 +275,22 @@ jobs:
           # reference a CMake list (run 48735744575): neither route works.
           SQLITE_PREFIX="$(brew --prefix sqlite)"
           TRANTOR_PREFIX="/usr/local"
+          JSONCPP_PREFIX="$(brew --prefix jsoncpp)"
           patch_config() {
             python3 - "$SQLITE_PREFIX" "$TRANTOR_PREFIX" \
-              "$(brew --prefix zlib)" <<'PY'
+              "$(brew --prefix zlib)" "$JSONCPP_PREFIX" <<'PY'
           import sys
-          sqlite, trantor, zlib = sys.argv[1:4]
+          sqlite, trantor, zlib, jsoncpp = sys.argv[1:5]
           path = "/tmp/drogon/build/CMakeFiles/DrogonConfig.cmake"
           text = open(path).read()
+          # The config's Jsoncpp find_dependency runs in the config's own
+          # scope; a hit there never reaches Drogon::Drogon's include
+          # dirs. The configured jsoncppConfig is not found from the
+          # consumer either, so bake the include dir in as well.
           ext = ("set(DROGON_INCLUDE_DIRS ${DROGON_INCLUDE_DIRS} %s/include "
-                 "%s/include %s/include)\n"
+                 "/usr/local/include %s/include %s/include)\n"
                  "set(DROGON_LIBRARIES ${DROGON_LIBRARIES} %s/lib %s/lib)"
-                 % (sqlite, trantor, zlib, sqlite, trantor))
+                 % (sqlite, zlib, jsoncpp, sqlite, trantor))
           # A newline at the first @PACKAGE_INIT@ splits the expanded
           # banner's own lines into unparseable CMake (run 48742510433);
           # the last path line is followed by a blank one. Exit non-zero
@@ -332,7 +337,7 @@ jobs:
           # further configure below would rewrite the config.
           cmake --build /tmp/drogon/build -j"$(sysctl -n hw.ncpu)"
           patch_config
-          grep -q "DROGON_INCLUDE_DIRS} .*/sqlite/include /usr/local/include" \
+          grep -q "DROGON_INCLUDE_DIRS} .*/sqlite/include /usr/local/include .*/jsoncpp/include" \
             /tmp/drogon/build/CMakeFiles/DrogonConfig.cmake \
             || { echo "::error::drogon config lacks the trantor/include dirs"; exit 1; }
           sudo cmake --install /tmp/drogon/build
