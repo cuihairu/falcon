@@ -501,6 +501,15 @@ jobs:
       # ask for the concrete libraries (vcpkg names them in its own exports).
       - name: vcpkg drogon link deps (Windows)
         if: matrix.os == 'windows-latest'
+        shell: bash
+        # Heredoc + bash-only syntax below, so this step must name bash
+        # explicitly: the runner's default shell is pwsh, which reads
+        # `<<'PY'` as an input redirection and dies with
+        # "Missing file specification after redirection operator" before a
+        # single line executes (run 48720928362, 40 s in). The sibling
+        # "Assert accountd targets were configured" step does the same and
+        # declares shell: bash for the same reason. Windows runners ship
+        # Git Bash on PATH, as the later "Build" step relies on.
         run: |
           f="${{ github.workspace }}/build/vcpkg_installed/x64-windows/share/drogon/DrogonTargets.cmake"
           python3 - "$f" <<'PY'
