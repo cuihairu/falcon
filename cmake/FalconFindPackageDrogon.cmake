@@ -23,7 +23,8 @@
 # dependency, and a later load of DrogonConfig then redirects into our
 # Find<Dep> -- which must exist, or the package turns "not found" (macOS
 # build leg, run 48678917784). This dir carries FindDrogon and a Findsqlite3
-# stub; falcon's cmake/ carries FindLibArchive.
+# case variant (empty SQLite3_lib, see that file); falcon's cmake/ carries
+# FindLibArchive.
 
 set(_FalconFindDrogon_saved_module_path ${CMAKE_MODULE_PATH})
 list(PREPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_LIST_DIR})
@@ -55,6 +56,14 @@ file(WRITE ${_FalconFindDrogon_stub}/FindSQLite3.cmake
      "set(SQLite3_FOUND TRUE)\n")
 include(${_FalconFindDrogon_stub}/FindSQLite3.cmake)
 
+# DrogonConfig prepends its own dir to CMAKE_MODULE_PATH (it carries a
+# LuaDist FindSQLite3 with a broken SQLite3_lib); the SQLite3 request must
+# resolve into our proxy instead. Re-prepend right before the call.
+list(PREPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_LIST_DIR})
+# NOT_FOUND bypasses the redirect dir: a miss from an earlier run (or a
+# sibling package's dependency) would otherwise replay this config's own
+# chain and fail on first-run-only symbols (project() macros).
+set(Drogon_DIR "")
 if(NOT Drogon_FIND_VERSION)
     find_package(Drogon CONFIG QUIET)
 else()

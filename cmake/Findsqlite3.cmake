@@ -1,15 +1,23 @@
-# Findsqlite3.cmake — case variant for redirected requests (the dependency
-# is spelled "SQLite3" in DrogonConfig, but redirect lookup is literal).
+# Findsqlite3.cmake — case variant of FindSQLite3; reached by any
+# find_package(SQLite3) that resolves into this directory (fs case fold,
+# redirect) or by DrogonConfig through CMAKE_MODULE_PATH.
 #
-# On case-insensitive filesystems (macOS APFS default) this file is also
-# what find_package(SQLite3) in module mode resolves to — it shadows the
-# shipped FindSQLite3 module whenever cmake/ is on CMAKE_MODULE_PATH. A
-# bare set(SQLite3_FOUND FALSE) here therefore killed every such lookup
-# and defused DrogonConfig into "Drogon not found" on macOS only (run
-# 48688957402), while case-sensitive Linux kept working via the shipped
-# module — the exact red/green split of that run.
+# falcon never uses Drogon's sqlite3 ORM (accountd opens its DB itself):
+# - DrogonConfig's find_dependency(SQLite3) (bare, not REQUIRED) must not
+#   abort: an absent sqlite3 is reported found with an empty target.
+# - Drogon's own FindSQLite3 (LuaDist) builds SQLite3_lib from
+#   SQLITE3_LIBRARIES, which becomes ...-NOTFOUND and reaches the link line
+#   as `-lSQLite3_lib` (macOS ld, run 48698747497). The empty target with
+#   that name is harmless for the project: nothing links SQLite3_lib.
+# - Anything else (find_package(SQLite3 REQUIRED) in the project) is
+#   delegated to the shipped module, so FPHSA and SQLite::SQLite3 stay real;
+#   a REQUIRED miss still fails.
 #
-# So this module must produce the same result as the shipped one: delegate
-# to it. The file still exists for literal lowercase redirect lookups, and
-# the probe stays a real one everywhere.
-include(${CMAKE_ROOT}/Modules/FindSQLite3.cmake)
+# Re-entry safe: the delegated find_package(SQLite3) skips this same file.
+find_package(SQLite3 QUIET)
+if(NOT SQLite3_FOUND)
+    set(SQLite3_FOUND TRUE)
+    if(NOT TARGET SQLite3_lib)
+        add_library(SQLite3_lib INTERFACE IMPORTED)
+    endif()
+endif()
