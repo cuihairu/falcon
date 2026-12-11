@@ -338,16 +338,22 @@ jobs:
           sudo cmake --install /tmp/drogon/build
           grep -q "/usr/local/include" /usr/local/lib/cmake/Drogon/DrogonConfig.cmake \
             || { echo "::error::installed drogon config lacks the trantor include dir"; exit 1; }
-          # Link a real drogon program the way the consumer does (CONFIG
-          # find_package, not the falcon proxy): the interface must carry
-          # drogon + Trantor + its deps, or the accountd link fails later.
+          # Link a real drogon program the way CI configures falcon
+          # (CONFIG find_package): the interface must carry drogon +
+          # Trantor + its deps, or the accountd link fails later. Pass the
+          # same root dirs as DROGON_ARGS: by default FindOpenSSL picks the
+          # 4.x keg in /opt/homebrew/lib (trantor v1.9.11 does not link
+          # against it), as in drogon's own configure.
           mkdir -p /tmp/drogon-probe
           printf '#include <drogon/drogon.h>\nint main() { auto &a = drogon::app(); return a.getLoop()->isInLoopThread() ? 0 : 1; }\n' \
             > /tmp/drogon-probe/main.cpp
           printf 'cmake_minimum_required(VERSION 3.15)\nproject(p CXX)\nfind_package(Drogon CONFIG REQUIRED)\nadd_executable(p main.cpp)\ntarget_link_libraries(p PRIVATE Drogon::Drogon)\n' \
             > /tmp/drogon-probe/CMakeLists.txt
           cmake -S /tmp/drogon-probe -B /tmp/drogon-probe/build \
-            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=20
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=20 \
+            -DOPENSSL_ROOT_DIR="$OPENSSL_PREFIX" \
+            -DZLIB_ROOT="$(brew --prefix zlib)" -DUUID_DIR="$UUID_DIR" \
+            "-DCMAKE_PREFIX_PATH=$(brew --prefix sqlite);$(brew --prefix zlib)"
           cmake --build /tmp/drogon-probe/build \
             || { echo "::error::drogon consumer does not link"; exit 1; }
           # Prove it configured against 3.x, not the runner default 4.x.
