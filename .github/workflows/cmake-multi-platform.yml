@@ -324,22 +324,32 @@ jobs:
             -DCMAKE_INSTALL_PREFIX=/usr/local
           )
           cmake -B /tmp/drogon/build -S /tmp/drogon "${DROGON_ARGS[@]}"
-          patch_config
           grep -E "^SQLITE3_(INCLUDE_DIRS|LIBRARIES):" /tmp/drogon/build/CMakeCache.txt
           cmake -S /tmp/drogon -B /tmp/drogon/build 2>&1 \
             | grep -q "Ok! We find sqlite3" \
             || { echo "::error::drogon build has no sqlite3"; exit 1; }
-          # Second pass inside the source tree: CMake makes a module path
-          # outside the source root relative to the binary dir, so an
-          # out-of-tree -S would dangle.
-          (cd /tmp/drogon && cmake -B build -S . "${DROGON_ARGS[@]}")
-          # Each configure regenerates the config; patch it again.
+          # Only the build: `cmake --build` does not regenerate, whereas any
+          # further configure below would rewrite the config.
+          cmake --build /tmp/drogon/build -j"$(sysctl -n hw.ncpu)"
           patch_config
           grep -q "DROGON_INCLUDE_DIRS} .*/sqlite/include /usr/local/include" \
             /tmp/drogon/build/CMakeFiles/DrogonConfig.cmake \
-            || { echo "::error::drogon config lacks the jsoncpp/include dirs"; exit 1; }
-          cmake --build /tmp/drogon/build -j"$(sysctl -n hw.ncpu)"
+            || { echo "::error::drogon config lacks the trantor/include dirs"; exit 1; }
           sudo cmake --install /tmp/drogon/build
+          grep -q "/usr/local/include" /usr/local/lib/cmake/Drogon/DrogonConfig.cmake \
+            || { echo "::error::installed drogon config lacks the trantor include dir"; exit 1; }
+          # Link a real drogon program the way the consumer does (CONFIG
+          # find_package, not the falcon proxy): the interface must carry
+          # drogon + Trantor + its deps, or the accountd link fails later.
+          mkdir -p /tmp/drogon-probe
+          printf '#include <drogon/drogon.h>\nint main() { auto &a = drogon::app(); return a.getLoop()->isInLoopThread() ? 0 : 1; }\n' \
+            > /tmp/drogon-probe/main.cpp
+          printf 'cmake_minimum_required(VERSION 3.15)\nproject(p CXX)\nfind_package(Drogon CONFIG REQUIRED)\nadd_executable(p main.cpp)\ntarget_link_libraries(p PRIVATE Drogon::Drogon)\n' \
+            > /tmp/drogon-probe/CMakeLists.txt
+          cmake -S /tmp/drogon-probe -B /tmp/drogon-probe/build \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=20
+          cmake --build /tmp/drogon-probe/build \
+            || { echo "::error::drogon consumer does not link"; exit 1; }
           # Prove it configured against 3.x, not the runner default 4.x.
           # OPENSSL_ROOT_DIR above is what actually decides: the xcrun shim
           # only intercepts openssl/pkg-config calls, while CMake's
