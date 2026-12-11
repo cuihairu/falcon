@@ -12,11 +12,12 @@
 #   find_package(SQLite3) in the project (plugins/drives/config_storage)
 #   still performs a real, target-creating probe.
 # Route 2: cmake/FindDrogon.cmake (include dir + library, Gnu type), when
-#   no config was found. Which runner CMake aborts on DrogonConfig's
-#   REQUIRED find_dependency chain (Jsoncpp/Trantor/ZLIB/UUID...) differs
-#   by version and is not yet confirmed; the fallback keeps accountd
-#   buildable there, and the callers' header probe + link/test prove the
-#   headers and libdrogon are usable.
+#   the config route did not end with Drogon::Drogon defined -- the config
+#   aborts on its REQUIRED find_dependency chain (vcpkg: Jsoncpp/Trantor/
+#   ZLIB/UUID), or came back before creating its target. The fallback keeps
+#   accountd buildable there, and the callers' header probe + link/test
+#   prove the headers and drogon library are usable. A Drogon::Drogon the
+#   config did create wins over both.
 #
 # CMAKE_MODULE_PATH note: DrogonConfig appends its own module dir before
 # loading its dependencies; any config-mode miss writes a redirect for that
@@ -60,10 +61,14 @@ include(${_FalconFindDrogon_stub}/FindSQLite3.cmake)
 # LuaDist FindSQLite3 with a broken SQLite3_lib); the SQLite3 request must
 # resolve into our proxy instead. Re-prepend right before the call.
 list(PREPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_LIST_DIR})
-# NOT_FOUND bypasses the redirect dir: a miss from an earlier run (or a
-# sibling package's dependency) would otherwise replay this config's own
-# chain and fail on first-run-only symbols (project() macros).
-set(Drogon_DIR "")
+# Drogon_DIR must name a directory, not NOT_FOUND: CMake then bypasses the
+# redirect dir, where an earlier miss (this run or an older one) replays a
+# failing DrogonConfig. The package's config rewrites the variable to its
+# own dir in the call's scope. In the top-level scope this set also removes
+# every normal variable of this include when the call returns (CMP0126).
+if(NOT Drogon_DIR)
+    set(Drogon_DIR "-")
+endif()
 if(NOT Drogon_FIND_VERSION)
     find_package(Drogon CONFIG QUIET)
 else()
@@ -86,14 +91,38 @@ if(NOT _FalconFindDrogon_toplevel)
     unset(SQLite3_FOUND PARENT_SCOPE)
 endif()
 
+# A config that reports success without its target came back before
+# creating it; the module finder below would see Drogon_FOUND and skip.
 if(Drogon_FOUND AND NOT TARGET Drogon::Drogon)
     message(FATAL_ERROR
         "Drogon config found but Drogon::Drogon is missing (${Drogon_DIR})")
+    unset(Drogon_FOUND)
 endif()
 
 # --- Route 2: module finder (include dir + library) -----------------------
+# The proxy finds packages relative to CMAKE_MODULE_PATH, which is restored
+# below; hand the module where the config was found directly.
 if(NOT Drogon_FOUND)
+    set(_FalconFindPackageDrogon_pined_dir "${Drogon_DIR}")
+    set(_FalconFindPackageDrogon_pinned "-")
+    if(_FalconFindPackageDrogon_pined_dir AND
+       NOT _FalconFindPackageDrogon_pined_dir STREQUAL "-")
+        set(_FalconFindPackageDrogon_pinned
+            "${_FalconFindPackageDrogon_pined_dir}")
+    endif()
     find_package(Drogon MODULE QUIET)
+    unset(_FalconFindPackageDrogon_pined_dir)
+    unset(_FalconFindPackageDrogon_pinned)
+endif()
+
+# Route 1 can define Drogon::Drogon without Drogon_FOUND when the package's
+# dependency chain aborts after its targets were created (vcpkg's
+# DrogonConfig on Windows; run 48788713225). The target is then the complete
+# package: FPHSA as the last command of the module resolve reaches the caller
+# by return(), so a target without it means the module was not the one that
+# ran.
+if(TARGET Drogon::Drogon)
+    set(Drogon_FOUND TRUE)
 endif()
 
 set(CMAKE_MODULE_PATH ${_FalconFindDrogon_saved_module_path})
