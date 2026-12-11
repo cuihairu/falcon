@@ -610,7 +610,7 @@ jobs:
               "INTERFACE_LINK_LIBRARIES \"" + ";".join(entries) + "\")",
               "endif()",
           ]
-          module_path = path.rsplit("/", 2)[0] + "/FindDrogon.cmake"
+          module_path = path.rsplit("/", 1)[0] + "/FindDrogon.cmake"
           open(module_path, "w").write("\n".join(module + [""]))
           link = ("set_property(TARGET Drogon::Drogon PROPERTY "
                   "INTERFACE_LINK_LIBRARIES \"" + ";".join(release) + "\")")
@@ -625,7 +625,7 @@ jobs:
           open(path, "w").write(text)
           PY
           g="$(dirname "$f")/FindDrogon.cmake"
-          grep -q "CONFIG:Release>:sqlite3;Trantor::Trantor" "$g" \
+          grep -q "CONFIG:Release>:sqlite3>;\$<\$<CONFIG:Release>:Trantor::Trantor" "$g" \
             || { echo "::error::drogon export still has no link libraries"; exit 1; }
 
       - name: Configure CMake (Windows)
