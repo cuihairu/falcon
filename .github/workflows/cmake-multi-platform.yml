@@ -573,9 +573,9 @@ jobs:
           # absent; the debug drogon.dll import lib names its runtime deps).
           release = [
               "sqlite3", "Trantor::Trantor", "jsoncpp::jsoncpp",
-              "unofficial::sqlite3::sqlite3", "brotlidec", "brotlicommon", "cares", "libssl", "libcrypto",
-              "yaml", "uuid", "ws2_32", "iphlpapi", "crypt32", "advapi32",
-              "rpcrt4", "bcrypt",
+              "unofficial::sqlite3::sqlite3", "brotlidec", "brotlicommon",
+              "cares", "libssl", "libcrypto", "yaml", "uuid", "ws2_32",
+              "iphlpapi", "crypt32", "advapi32", "rpcrt4", "bcrypt",
           ]
           debug = [
               "dsqlite3", "drogontrun", "trantord", "spdlogd", "fmtd",
@@ -601,7 +601,14 @@ jobs:
           open(module_path, "w").write("\n".join(module + [""]))
           link = ("set_property(TARGET Drogon::Drogon PROPERTY "
                   "INTERFACE_LINK_LIBRARIES \"" + ";".join(release) + "\")")
-          text = pattern.sub(lambda m: m.group(0) + "\n" + link, text)
+          # Append, do not splice in at the add_library line. The export sets
+          # INTERFACE_LINK_LIBRARIES itself in the set_target_properties block
+          # that follows add_library, and CMake's last-write-wins drops any
+          # injection placed before it: verified locally
+          # (FINAL_INTERFACE = [$<LINK_ONLY:trantor>], my Trantor/jsoncpp/ws2_32
+          # gone), which is why run 48750644513 passed this step yet still
+          # failed with 18 trantor::* LNK2001.
+          text = text.rstrip("\n") + "\n\n" + link + "\n"
           open(path, "w").write(text)
           PY
           g="$(dirname "$f")/FindDrogon.cmake"
