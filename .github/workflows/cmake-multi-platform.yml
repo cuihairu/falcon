@@ -502,6 +502,7 @@ jobs:
       - name: vcpkg drogon link deps (Windows)
         if: matrix.os == 'windows-latest'
         shell: bash
+        timeout-minutes: 120
         # Heredoc + bash-only syntax below, so this step must name bash
         # explicitly: the runner's default shell is pwsh, which reads
         # `<<'PY'` as an input redirection and dies with
@@ -511,6 +512,12 @@ jobs:
         # declares shell: bash for the same reason. Windows runners ship
         # Git Bash on PATH, as the later "Build" step relies on.
         run: |
+          # vcpkg installs in manifest mode on the first configure; run that
+          # install here so the export can be patched before any target
+          # resolves Drogon::Drogon.
+          "${{ github.workspace }}/vcpkg/vcpkg.exe" install \
+            --x-manifest-root="${{ github.workspace }}" \
+            --triplet=x64-windows --x-install-root="${{ github.workspace }}/build/vcpkg_installed"
           f="${{ github.workspace }}/build/vcpkg_installed/x64-windows/share/drogon/DrogonTargets.cmake"
           python3 - "$f" <<'PY'
           import sys
