@@ -262,19 +262,24 @@ jobs:
           git clone --depth 1 --recurse-submodules --shallow-submodules -b v1.9.11 \
             https://github.com/drogonframework/drogon.git /tmp/drogon
           # Build-time dependencies resolved in drogon's own configure only
-          # (jsoncpp above, trantor/zlib on the target, the sqlite dialect
-          # on the configured sqlite). The second pass bakes them into the
+          # (jsoncpp above, trantor from drogon's own subproject, zlib and
+          # the sqlite dialect on the target). The second pass bakes them into the
           # Drogon::Drogon interface: the exported target is linked from
           # libdrogon.a and the config does not put them on consumers (same
           # scope problem for SQLite3_lib). Include dirs and link dirs only;
           # drogon already records its own link libraries.
-          DROGON_EXT="$(python3 - "$(brew --prefix sqlite)" \
-            "$(brew --prefix trantor)" "$(brew --prefix zlib)" <<'PY'
+          SQLITE_PREFIX="$(brew --prefix sqlite)"
+          TRANTOR_PREFIX="/usr/local"
+          DROGON_EXT="$(python3 - "$SQLITE_PREFIX" "$TRANTOR_PREFIX" \
+            "$(brew --prefix zlib)" <<'PY'
           import sys
           sqlite, trantor, zlib = sys.argv[1:4]
-          print("set(DROGON_INCLUDE_DIRS ${DROGON_INCLUDE_DIRS} {}/include {}/include {}/include)"
-                .format(sqlite, trantor, zlib))
-          print("set(DROGON_LIBRARIES ${DROGON_LIBRARIES} {}/lib {}/lib)".format(sqlite, trantor))
+          # The ${...} results are spliced in later by configure_file, so
+          # they must stay literal here.
+          print("set(DROGON_INCLUDE_DIRS " + "${DROGON_INCLUDE_DIRS} {}/include"
+                " {}/include {}/include)".format(sqlite, trantor, zlib))
+          print("set(DROGON_LIBRARIES " + "${DROGON_LIBRARIES} {}/lib"
+                " {}/lib)".format(sqlite, trantor))
           PY
           )"
           export DROGON_EXT
@@ -316,7 +321,7 @@ jobs:
           # out-of-tree -S would dangle.
           (cd /tmp/drogon && cmake -B build -S . "${DROGON_ARGS[@]}" \
             "-DFALCON_DROGON_EXT=$DROGON_EXT")
-          grep -q "DROGON_INCLUDE_DIRS} .*/trantor/include" \
+          grep -q "DROGON_INCLUDE_DIRS} .*/sqlite/include /usr/local/include" \
             /tmp/drogon/build/DrogonConfig.cmake \
             || { echo "::error::drogon config lacks the jsoncpp/include dirs"; exit 1; }
           cmake --build /tmp/drogon/build -j"$(sysctl -n hw.ncpu)"
