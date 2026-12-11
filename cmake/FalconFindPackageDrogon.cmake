@@ -20,9 +20,12 @@ set(_FalconFindDrogon_saved_dir "")
 if(DEFINED CMAKE_FIND_PACKAGE_REDIRECTS_DIR)
     set(_FalconFindDrogon_saved_dir ${CMAKE_FIND_PACKAGE_REDIRECTS_DIR})
 endif()
-string(RANDOM LENGTH 8 _FalconFindDrogon_tag)
+# Fixed name (no random tag): find_dependency recurses into requests for
+# SQLite3, and a find that first met the stub in one redirects dir must
+# find the same module on every later request or find_package aborts with
+# "_CMAKE_SQLite3_..._FOUND not fulfilled" (macOS leg, run 48674622957).
 set(_FalconFindDrogon_stub
-    ${CMAKE_BINARY_DIR}/CMakeTmp/falcon-sqlite3-stub-${_FalconFindDrogon_tag})
+    ${CMAKE_BINARY_DIR}/CMakeFiles/falcon-sqlite3-stub)
 file(WRITE ${_FalconFindDrogon_stub}/FindSQLite3.cmake
      "# Falcon no-op stub: Drogon's sqlite3 dependency is unused.\n"
      "set(SQLite3_FOUND FALSE)\n")
@@ -40,18 +43,22 @@ else()
     unset(CMAKE_FIND_PACKAGE_REDIRECTS_DIR)
 endif()
 
-if(Drogon_FOUND)
+# Gating is by Drogon_FOUND only: callers pass QUIET without REQUIRED and
+# skip their targets themselves when the config is absent.
+if(NOT Drogon_FOUND)
+    if(Drogon_FIND_REQUIRED)
+        message(FATAL_ERROR
+            "Drogon not found: install it (apt libdrogon-dev, source "
+            "prefix, or vcpkg drogon) and put its cmake dir on "
+            "CMAKE_PREFIX_PATH")
+    elseif(NOT Drogon_FIND_QUIETLY)
+        message(STATUS "Drogon not found; falcon-accountd features disabled")
+    endif()
+else()
     find_package_handle_standard_args(Drogon
         REQUIRED_VARS Drogon_DIR
         VERSION_VAR Drogon_VERSION)
-elseif(Drogon_FIND_REQUIRED)
-    message(FATAL_ERROR
-        "Drogon not found: install it (apt libdrogon-dev, source prefix, "
-        "or vcpkg drogon) and put its cmake dir on CMAKE_PREFIX_PATH")
-elseif(NOT Drogon_FIND_QUIETLY)
-    message(STATUS "Drogon not found; falcon-accountd features disabled")
 endif()
 
-unset(_FalconFindDrogon_tag)
 unset(_FalconFindDrogon_stub)
 unset(_FalconFindDrogon_saved_dir)

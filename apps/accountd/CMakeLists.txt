@@ -13,6 +13,7 @@ cmake_minimum_required(VERSION 3.15)
 
 # DrogonConfig's find_dependency(SQLite3) is defused in the included file
 # (config-mode sqlite3 probe miss / Drogon's own FindSQLite3 target clash).
+list(APPEND CMAKE_PREFIX_PATH /usr/local)
 include(${CMAKE_SOURCE_DIR}/cmake/FalconFindPackageDrogon.cmake)
 if(NOT Drogon_FOUND)
     message(WARNING
