@@ -11,6 +11,13 @@
 # FindSQLite3 stub, so the dependency resolves there. find_dependency only
 # soft-fails on a miss unless the caller itself was REQUIRED.
 #
+# CMAKE_MODULE_PATH: DrogonConfig appends its own module dir before loading
+# its dependencies, and a config-mode miss writes a redirect for that
+# dependency; any later load of DrogonConfig then redirects into our
+# Find<Dep> -- which must exist, or the package silently turns "not found"
+# (macOS build leg, run 48678917784). This dir carries FindDrogon and a
+# Findsqlite3 stub; falcon's cmake/ carries FindLibArchive.
+#
 # A genuine sqlite3 miss still lets Drogon fail on its own terms later:
 # Drogon's headers reference sqlite3.h unconditionally in SQLITE3_ON builds.
 
@@ -30,6 +37,9 @@ file(WRITE ${_FalconFindDrogon_stub}/FindSQLite3.cmake
      "# Falcon no-op stub: Drogon's sqlite3 dependency is unused.\n"
      "set(SQLite3_FOUND FALSE)\n")
 set(CMAKE_FIND_PACKAGE_REDIRECTS_DIR ${_FalconFindDrogon_stub})
+
+list(APPEND CMAKE_MODULE_PATH
+     ${CMAKE_CURRENT_LIST_DIR} ${CMAKE_SOURCE_DIR}/cmake)
 
 if(NOT Drogon_FIND_VERSION)
     find_package(Drogon CONFIG QUIET)
