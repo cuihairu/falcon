@@ -39,6 +39,14 @@ macro(_falcon_find_drogon_in_dir _dir)
        "${Drogon_INCLUDE_DIR}/drogon/HttpAppFramework.h")
         set(Drogon_INCLUDE_DIR Drogon_INCLUDE_DIR-NOTFOUND CACHE PATH "" FORCE)
     endif()
+    # Windows: the MSVC and clang-cl forms first (with clang-cl
+    # CMAKE_LIBRARY_ARCHITECTURE can be a GNU triple that the cl link
+    # lines do not use).
+    if(WIN32)
+        set(_FalconFindDrogon_lib_dirs
+            "${_dir}/lib" "${_dir}/lib/${CMAKE_LIBRARY_ARCHITECTURE}"
+            "${_dir}/share/drogon" "${_dir}/share/drogon/lib")
+    endif()
     if(NOT Drogon_INCLUDE_DIR)
         foreach(_FalconFindDrogon_d IN LISTS _FalconFindDrogon_inc_dirs)
             if(EXISTS "${_FalconFindDrogon_d}/drogon/HttpAppFramework.h")
