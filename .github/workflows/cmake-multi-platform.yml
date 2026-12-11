@@ -242,6 +242,8 @@ jobs:
             -DOPENSSL_ROOT_DIR="$OPENSSL_PREFIX" \
             -DSQLITE3_INCLUDE_DIRS="$(brew --prefix sqlite)/include" \
             -DSQLITE3_LIBRARIES="$(brew --prefix sqlite)/lib/libsqlite3.dylib" \
+            -DJSONCPP_INCLUDE_DIRS="$(brew --prefix jsoncpp)/include" \
+            -DJSONCPP_LIBRARIES="$(brew --prefix jsoncpp)/lib/libjsoncpp.dylib" \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
             -DBUILD_SQLITE3=ON -DBUILD_POSTGRESQL=OFF -DBUILD_MYSQL=OFF \
             -DBUILD_REDIS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF \
@@ -254,7 +256,13 @@ jobs:
           # dialect and every accountd test aborts at run time (runs
           # 48656237804, 48664340856). A cache entry alone proves nothing (a
           # failed find keeps what was passed); prove the find succeeded.
+          # DrogonConfig runs its FindJsoncpp in the config's own scope, so
+          # the consumer never sees Jsoncpp_FOUND and drogon's INTERFACE
+          # lists carry no jsoncpp include dir: Drogon::Drogon headers miss
+          # <json/json.h> (run 48710067055). Same explicit cache entries.
           grep -E "^SQLITE3_(INCLUDE_DIRS|LIBRARIES):" /tmp/drogon/build/CMakeCache.txt
+          grep -E "^JSONCPP_(INCLUDE_DIRS|LIBRARIES):" /tmp/drogon/build/CMakeCache.txt \
+            || { echo "::error::drogon build has no jsoncpp"; exit 1; }
           cmake -S /tmp/drogon -B /tmp/drogon/build 2>&1 \
             | grep -q "Ok! We find sqlite3" \
             || { echo "::error::drogon build has no sqlite3"; exit 1; }
