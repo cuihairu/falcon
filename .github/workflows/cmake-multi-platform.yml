@@ -536,6 +536,7 @@ jobs:
           text = pattern.sub(
               lambda m: m.group(0) + "\nset_property(TARGET Drogon::Drogon PROPERTY INTERFACE_LINK_LIBRARIES Trantor::Trantor jsoncpp::jsoncpp unofficial::sqlite3::sqlite3 ws2_32)",
               text)
+          assert "$<CONFIG:debug>" not in text
           open(path, "w").write(text)
           PY
           grep -q "Trantor::Trantor jsoncpp::jsoncpp" "$f" \
