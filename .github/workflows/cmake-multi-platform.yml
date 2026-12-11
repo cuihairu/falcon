@@ -268,19 +268,19 @@ jobs:
           # libdrogon.a and the config does not put them on consumers (same
           # scope problem for SQLite3_lib). Include dirs and link dirs only;
           # drogon already records its own link libraries.
-          # The two set() lines go straight into the template. A -D variable
-          # cannot carry them: configure_package_config_file truncates at the
-          # first newline, and a ';'-joined value makes its ${var} reference
-          # a CMake list (first item only, no variable refs, run 48735744575).
-          # The .in file is the template, never a generated config, so it is
-          # not rewritten more than once.
+          # The config is generated into ${binary}/CMakeFiles (drogon's
+          # CMakeLists, run 48738323585), so the generated file is edited
+          # after each pass. configure_package_config_file cannot take a
+          # newline (truncated) and a ';'-joined value makes its ${var}
+          # reference a CMake list (run 48735744575): neither route works.
           SQLITE_PREFIX="$(brew --prefix sqlite)"
           TRANTOR_PREFIX="/usr/local"
-          python3 - "$SQLITE_PREFIX" "$TRANTOR_PREFIX" \
-            "$(brew --prefix zlib)" <<'PY'
+          patch_config() {
+            python3 - "$SQLITE_PREFIX" "$TRANTOR_PREFIX" \
+              "$(brew --prefix zlib)" <<'PY'
           import sys
           sqlite, trantor, zlib = sys.argv[1:4]
-          path = "/tmp/drogon/cmake/templates/DrogonConfig.cmake.in"
+          path = "/tmp/drogon/build/CMakeFiles/DrogonConfig.cmake"
           text = open(path).read()
           ext = ("set(DROGON_INCLUDE_DIRS ${DROGON_INCLUDE_DIRS} %s/include "
                  "%s/include %s/include)\n"
@@ -291,6 +291,7 @@ jobs:
           assert text.count("set(DROGON_INCLUDE_DIRS ${DROGON_INCLUDE_DIRS} ") == 1
           open(path, "w").write(text)
           PY
+          }
           # brew sqlite is keg-only and drogon v1.9.11 ships its own LuaDist
           # FindSQLite3 (plain find_path/find_library, no hints, reads
           # SQLITE3_INCLUDE_DIRS/SQLITE3_LIBRARIES -- not the CMake module's
@@ -312,6 +313,7 @@ jobs:
             -DCMAKE_INSTALL_PREFIX=/usr/local
           )
           cmake -B /tmp/drogon/build -S /tmp/drogon "${DROGON_ARGS[@]}"
+          patch_config
           grep -E "^SQLITE3_(INCLUDE_DIRS|LIBRARIES):" /tmp/drogon/build/CMakeCache.txt
           cmake -S /tmp/drogon -B /tmp/drogon/build 2>&1 \
             | grep -q "Ok! We find sqlite3" \
@@ -320,8 +322,10 @@ jobs:
           # outside the source root relative to the binary dir, so an
           # out-of-tree -S would dangle.
           (cd /tmp/drogon && cmake -B build -S . "${DROGON_ARGS[@]}")
+          # Each configure regenerates the config; patch it again.
+          patch_config
           grep -q "DROGON_INCLUDE_DIRS} .*/sqlite/include /usr/local/include" \
-            /tmp/drogon/build/DrogonConfig.cmake \
+            /tmp/drogon/build/CMakeFiles/DrogonConfig.cmake \
             || { echo "::error::drogon config lacks the jsoncpp/include dirs"; exit 1; }
           cmake --build /tmp/drogon/build -j"$(sysctl -n hw.ncpu)"
           sudo cmake --install /tmp/drogon/build
