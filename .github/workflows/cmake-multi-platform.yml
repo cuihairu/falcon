@@ -275,11 +275,13 @@ jobs:
           import sys
           sqlite, trantor, zlib = sys.argv[1:4]
           # The ${...} results are spliced in later by configure_file, so
-          # they must stay literal here.
-          print("set(DROGON_INCLUDE_DIRS " + "${DROGON_INCLUDE_DIRS} {}/include"
-                " {}/include {}/include)".format(sqlite, trantor, zlib))
-          print("set(DROGON_LIBRARIES " + "${DROGON_LIBRARIES} {}/lib"
-                " {}/lib)".format(sqlite, trantor))
+          # they must stay literal here. Use %s, not str.format: format
+          # reads {DROGON_INCLUDE_DIRS} as a named placeholder and dies with
+          # KeyError (run 48719353302) because no such keyword is passed.
+          print("set(DROGON_INCLUDE_DIRS ${DROGON_INCLUDE_DIRS} %s/include "
+                "%s/include %s/include)" % (sqlite, trantor, zlib))
+          print("set(DROGON_LIBRARIES ${DROGON_LIBRARIES} %s/lib %s/lib)"
+                % (sqlite, trantor))
           PY
           )"
           export DROGON_EXT
