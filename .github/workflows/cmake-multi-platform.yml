@@ -286,9 +286,20 @@ jobs:
                  "%s/include %s/include)\n"
                  "set(DROGON_LIBRARIES ${DROGON_LIBRARIES} %s/lib %s/lib)"
                  % (sqlite, trantor, zlib, sqlite, trantor))
-          text = text.replace("@PACKAGE_INIT@",
-                              "@PACKAGE_INIT@\n" + ext, 1)
+          # A newline at the first @PACKAGE_INIT@ splits the expanded
+          # banner's own lines into unparseable CMake (run 48742510433);
+          # the last path line is followed by a blank one. Exit non-zero
+          # when the shape differs, so the step fails loudly instead of
+          # reading the wrong content.
+          lines = text.splitlines(keepends=True)
+          paths = [i for i, line in enumerate(lines)
+                   if "PACKAGE_PREFIX_DIR" in line and "ABSOLUTE" in line]
+          if len(paths) != 1 or lines[paths[0] - 1].strip():
+              sys.exit("unexpected DrogonConfig banner")
+          lines.insert(paths[0], ext + "\n\n")
+          text = "".join(lines)
           assert text.count("set(DROGON_INCLUDE_DIRS ${DROGON_INCLUDE_DIRS} ") == 1
+          assert ext in text
           open(path, "w").write(text)
           PY
           }
