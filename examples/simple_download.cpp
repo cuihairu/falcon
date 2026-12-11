@@ -7,6 +7,7 @@
 
 #include <falcon/download_engine.hpp>
 #include <falcon/event_listener.hpp>
+#include <falcon/protocols/builtin_handlers.hpp>
 #include <iostream>
 #include <iomanip>
 #include <thread>
@@ -57,6 +58,7 @@ int main(int argc, char* argv[]) {
     try {
         // 创建下载引擎
         falcon::DownloadEngine engine;
+        engine.register_builtin_handlers(falcon::register_builtin_protocol_handlers);
 
         // 设置事件监听器
         SimpleListener listener;

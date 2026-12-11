@@ -16,6 +16,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <thread>
@@ -335,7 +336,11 @@ TEST_F(DownloadBackendTest, DaemonAddTaskRoundTrip) {
     EXPECT_EQ(tasks[0].url, "test://backend-add");
     // daemon 的 tellStatus 路径 = dir + URL 推断文件名；
     // 未传 out 选项时 handler 的 file_info 不参与
-    EXPECT_EQ(tasks[0].output_path, "/tmp/backend-add");
+    // 拼接口径是 std::filesystem::path（原生分隔符），不能钉死 POSIX 字面量：
+    // Windows 下同一份语义产出 "/tmp\backend-add"
+    const auto expected_output =
+        (std::filesystem::path("/tmp") / "backend-add").string();
+    EXPECT_EQ(tasks[0].output_path, expected_output);
     EXPECT_EQ(tasks[0].total_bytes, 0u);
     EXPECT_EQ(tasks[0].priority, falcon::TaskPriority::Normal);
 

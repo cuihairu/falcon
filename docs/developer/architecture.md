@@ -50,7 +50,7 @@ The core layer contains the stable domain model and scheduling abstractions:
 - `EventDispatcher`, `IEventListener`
 - Basic types, exceptions, logging, versioning, password management
 
-`falcon_core` can be built and tested independently, with no dependency on concrete protocol implementations. Built-in protocol registration goes through weak-symbol stub functions provided by `builtin_protocol_handlers_stub.cpp`; when the final program also links `falcon_protocols`, the real implementations in `libfalcon-protocols/src/builtin_protocol_handlers.cpp` override the stubs and register concrete handlers such as HTTP and FTP.
+`falcon_core` can be built and tested independently, with no dependency on concrete protocol implementations. Built-in protocol registration is an explicit step taken by the application entry point: `DownloadEngine::register_builtin_handlers(falcon::register_builtin_protocol_handlers)`, where the loader lives in `libfalcon-protocols` (`libs/protocols/include/falcon/protocols/builtin_handlers.hpp`). Core never references, stubs, or weak-links the real implementations, so the dependency direction stays `protocols → core` on every compiler and linker.
 
 ### libfalcon-protocols
 
@@ -265,7 +265,6 @@ From the `DownloadEngine` implementation, tasks are typically first created via 
 
 - Registering protocol handlers
 - Routing a URL to the appropriate handler
-- Loading the built-in handlers available in the current build
 - Providing protocol and scheme queries
 
 Core methods from the public header include:
@@ -274,9 +273,12 @@ Core methods from the public header include:
 void register_handler(std::unique_ptr<IProtocolHandler> handler);
 IProtocolHandler* get_handler(const std::string& protocol) const;
 IProtocolHandler* get_handler_for_url(const std::string& url) const;
-void load_builtin_handlers();
 bool supports_url(const std::string& url) const;
 ```
+
+Built-in handlers are pulled in from `libfalcon-protocols` by the caller
+(`falcon::register_builtin_protocol_handlers(registry)`), not by the registry
+itself.
 
 ### IProtocolHandler
 

@@ -137,6 +137,11 @@ public:
     /// @param factory Factory function
     void register_handler_factory(ProtocolHandlerFactory factory);
 
+    /// Register built-in protocol handlers via an explicit loader function
+    /// (e.g., falcon::register_builtin_protocol_handlers from libfalcon-protocols)
+    /// and wire protocol registry extensions.
+    void register_builtin_handlers(void (*loader)(ProtocolRegistry&));
+
     /// Get list of supported protocols
     [[nodiscard]] std::vector<std::string> get_supported_protocols() const;
 

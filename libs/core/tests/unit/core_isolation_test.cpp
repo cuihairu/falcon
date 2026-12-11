@@ -10,10 +10,6 @@
 TEST(CoreIsolationTest, ProtocolRegistryWorksWithoutProtocols) {
     falcon::ProtocolRegistry registry;
 
-    // The weak stub makes load_builtin_handlers() a no-op when falcon_protocols
-    // is not linked.
-    registry.load_builtin_handlers();
-
     EXPECT_EQ(registry.handler_count(), 0u);
     EXPECT_EQ(registry.get_handler("http"), nullptr);
 }
@@ -63,10 +59,7 @@ TEST(CoreIsolationTest, ProtocolRegistrySupportsManualRegistration) {
     EXPECT_TRUE(registry.supports_url("dummy://test"));
 }
 
-// 本二进制只链 falcon_core：describe_builtin_protocols() 命中 core 侧的
-// weak 空 stub（真实实现在 protocols，GNU ld 归档一次扫描下未被拉入，
-// 与 register_builtin_protocol_handlers 的链接形态同理）。daemon 等
-// 引用强符号的二进制才命中真实实现——此断言固化 stub 路径的存在。
-TEST(CoreIsolationTest, DescribeBuiltinProtocolsStubIsEmptyInCoreOnly) {
-    EXPECT_TRUE(falcon::describe_builtin_protocols().empty());
+TEST(CoreIsolationTest, DownloadEngineStartsWithEmptyRegistryWithoutProtocols) {
+    falcon::DownloadEngine engine;
+    EXPECT_TRUE(engine.get_supported_protocols().empty());
 }

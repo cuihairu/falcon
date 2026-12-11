@@ -301,10 +301,10 @@ project).
   comments at all three projections (no shared cmake module abstraction —
   under the vcpkg port shape include paths are not controllable, and
   explicit duplication beats implicit coupling);
-- **The OBJECT library falcon_builtin_protocol_handlers**: it is archived
-  into falcon_protocols (same CMakeLists), so the port split has zero
-  impact; the weak/strong symbol caveats (batch F lesson) travel with the
-  package unchanged;
+- **Built-in handler registration is compiled into `falcon_protocols`**
+  (`src/builtin_protocol_handlers.cpp`) and invoked explicitly by each
+  application entry point (`DownloadEngine::register_builtin_handlers`), so
+  the port split has zero impact and no weak/strong symbol trick is needed;
 - **Header forwarding shims** (the 24 old paths): they continue to install
   via each package's DIRECTORY install rules; the BT shim
   dangling-exclusion logic (the #12 mtime lesson) is preserved verbatim in

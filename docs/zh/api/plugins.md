@@ -70,7 +70,8 @@ public:
     IProtocolHandler* get_handler(const std::string& protocol) const;
     IProtocolHandler* get_handler_for_url(const std::string& url) const;
 
-    void load_builtin_handlers();
+    // 内置 handler 装载不在注册表内：
+    // 见 falcon::register_builtin_protocol_handlers()（falcon/protocols/builtin_handlers.hpp）
     std::vector<std::string> supported_protocols() const;
     std::vector<std::string> supported_schemes() const;
     bool supports_url(const std::string& url) const;
@@ -82,7 +83,7 @@ public:
 
 ```cpp
 falcon::ProtocolRegistry registry;
-registry.load_builtin_handlers();
+falcon::register_builtin_protocol_handlers(registry);  // libs/protocols 提供
 
 for (const auto& protocol : registry.supported_protocols()) {
     std::cout << protocol << std::endl;

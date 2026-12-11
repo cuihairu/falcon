@@ -78,8 +78,8 @@ falcon_task_files  # 桌面和 daemon 共用的回收站文件操作
 ```
 
 依赖方向单向：`protocols/storage/drives → core`，core 不反向依赖。
-内建协议注册经弱符号桩解耦（`libs/core/src/builtin_protocol_handlers_stub.cpp`）：
-最终程序链接 `falcon_protocols` 后真实注册函数接管。
+内置协议注册由应用入口显式调用 `falcon::register_builtin_protocol_handlers()`
+（实现在 `falcon_protocols`）完成，core 侧不再保留弱符号桩。
 
 版本号现状：**来源分裂**——`libs/core/include/falcon/version.hpp`（0.1.0，
 core/desktop「关于」/daemon RPC getVersion 用）vs `apps/cli`、`apps/daemon` 的

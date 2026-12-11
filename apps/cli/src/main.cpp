@@ -8,6 +8,7 @@
 #include <falcon/download_engine.hpp>
 #include <falcon/download_options.hpp>
 #include <falcon/event_listener.hpp>
+#include <falcon/protocols/builtin_handlers.hpp>
 #include "arg_parser.hpp"
 #include "config_loader.hpp"
 #include "terminal.hpp"
@@ -716,6 +717,7 @@ int main(int argc, char* argv[]) {
         falcon::EngineConfig engine_config;
         engine_config.max_concurrent_tasks = static_cast<std::size_t>(args.max_concurrent_downloads);
         falcon::DownloadEngine engine(engine_config);
+        engine.register_builtin_handlers(falcon::register_builtin_protocol_handlers);
         g_engine = &engine;
 
         // 设置下载选项

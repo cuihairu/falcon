@@ -19,6 +19,7 @@
 #include "services/archive_extract.hpp"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
@@ -154,27 +155,32 @@ TEST_F(ExtractionServiceTest, IsArchivePathWhitelist)
 
 TEST_F(ExtractionServiceTest, DefaultDestStripsCompoundExtension)
 {
-    EXPECT_EQ(ExtractionService::default_dest_for(
-                  QStringLiteral("/a/pkg.tar.gz")),
-              QStringLiteral("/a/pkg"));
-    EXPECT_EQ(ExtractionService::default_dest_for(
-                  QStringLiteral("/a/pkg.tar.bz2")),
-              QStringLiteral("/a/pkg"));
-    EXPECT_EQ(ExtractionService::default_dest_for(
-                  QStringLiteral("/a/pkg.tar.xz")),
-              QStringLiteral("/a/pkg"));
-    EXPECT_EQ(ExtractionService::default_dest_for(
-                  QStringLiteral("/a/pkg.zip")),
-              QStringLiteral("/a/pkg"));
+    // 期望值必须从同一套绝对路径归约得出：Windows 把 "/a/pkg.tar.gz"
+    // 解析成 "<drive>:/a/pkg.tar.gz"，钉死 POSIX 字面量会在 Windows 上必红
+    const QString root =
+        QDir(QDir::tempPath()).filePath(QStringLiteral("falcon-extract-default"));
+    const auto in_dir = [&root](const QString& leaf) {
+        return root + QLatin1Char('/') + leaf;
+    };
+    const auto expect_dest = [&root](const QString& leaf) {
+        return root + QLatin1Char('/') + leaf;
+    };
+
+    EXPECT_EQ(ExtractionService::default_dest_for(in_dir("pkg.tar.gz")),
+              expect_dest("pkg"));
+    EXPECT_EQ(ExtractionService::default_dest_for(in_dir("pkg.tar.bz2")),
+              expect_dest("pkg"));
+    EXPECT_EQ(ExtractionService::default_dest_for(in_dir("pkg.tar.xz")),
+              expect_dest("pkg"));
+    EXPECT_EQ(ExtractionService::default_dest_for(in_dir("pkg.zip")),
+              expect_dest("pkg"));
     // 名字带点：只剥扩展，不动主体
-    EXPECT_EQ(ExtractionService::default_dest_for(
-                  QStringLiteral("/a/my.data.tar.xz")),
-              QStringLiteral("/a/my.data"));
-    EXPECT_EQ(ExtractionService::default_dest_for(
-                  QStringLiteral("/a/v1.2.zip")),
+    EXPECT_EQ(ExtractionService::default_dest_for(in_dir("my.data.tar.xz")),
+              expect_dest("my.data"));
+    EXPECT_EQ(ExtractionService::default_dest_for(in_dir("v1.2.zip")),
               // 非复合扩展走 completeBaseName：只剥最后一个扩展，
               // 点号主体保留（v1.2.zip → v1.2，不吞掉版本号）
-              QStringLiteral("/a/v1.2"));
+              expect_dest("v1.2"));
 }
 
 TEST_F(ExtractionServiceTest, AutoOverridePrecedenceOverGlobalSwitch)

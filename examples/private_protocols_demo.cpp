@@ -6,12 +6,14 @@
  */
 
 #include <falcon/falcon.hpp>
+#include <falcon/protocols/builtin_handlers.hpp>
 #include <iostream>
 
 int main() {
     try {
         // 创建下载引擎（插件会自动加载）
         falcon::DownloadEngine engine;
+        engine.register_builtin_handlers(falcon::register_builtin_protocol_handlers);
 
         std::cout << "支持的协议：\n";
         auto protocols = engine.get_supported_protocols();

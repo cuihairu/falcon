@@ -8,6 +8,7 @@
 #include <falcon/download_engine.hpp>
 #include <falcon/download_options.hpp>
 #include <falcon/event_listener.hpp>
+#include <falcon/protocols/builtin_handlers.hpp>
 #include <iostream>
 #include <iomanip>
 #include <chrono>
@@ -70,6 +71,7 @@ int main(int argc, char* argv[]) {
         // Create download engine
         cout << "Initializing Falcon Download Engine..." << endl;
         DownloadEngine engine;
+        engine.register_builtin_handlers(falcon::register_builtin_protocol_handlers);
 
         // List supported protocols
         auto protocols = engine.get_supported_protocols();

@@ -11,6 +11,7 @@
 #include <falcon/download_options.hpp>
 #include <falcon/event_listener.hpp>
 #include <falcon/logger.hpp>
+#include <falcon/protocols/builtin_handlers.hpp>
 
 #include <chrono>
 #include <iomanip>
@@ -58,6 +59,7 @@ int main(int argc, char* argv[]) {
     EngineConfig config;
     config.max_concurrent_tasks = 5;
     DownloadEngine engine(config);
+    engine.register_builtin_handlers(falcon::register_builtin_protocol_handlers);
 
     ProgressListener listener;
     engine.add_listener(&listener);

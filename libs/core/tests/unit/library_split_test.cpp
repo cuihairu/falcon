@@ -6,6 +6,7 @@
 #include <falcon/event_listener.hpp>
 #include <falcon/exceptions.hpp>
 #include <falcon/protocol_registry.hpp>
+#include <falcon/protocols/builtin_handlers.hpp>
 #include <falcon/protocol_handler.hpp>
 #include <falcon/types.hpp>
 #include <falcon/version.hpp>
@@ -199,16 +200,25 @@ TEST(LibrarySplitTest, EventListenerWorksAcrossSplit) {
 
 TEST(LibrarySplitTest, LoadAllPluginsWithFullLink) {
     falcon::ProtocolRegistry manager;
-    manager.load_builtin_handlers();
+    falcon::register_builtin_protocol_handlers(manager);
 
-    // With falcon_protocols linked, at least HTTP should be available
-#if defined(FALCON_ENABLE_HTTP) || defined(FALCON_ENABLE_HTTP_PLUGIN)
-    EXPECT_GT(manager.handler_count(), 0u);
-    EXPECT_NE(manager.get_handler("http"), nullptr);
-#else
-    // Without HTTP, still should not crash
-    EXPECT_EQ(manager.handler_count(), 0u);
-#endif
+    // 哪些协议被编入由 falcon_protocols 的编译宏决定（不在本 TU 的编译
+    // 定义里），因此用同库导出的 describe_builtin_protocols() 运行时判定，
+    // 避免 #if 守卫与库侧实际注册集合漂移。
+    bool http_compiled = false;
+    for (const auto& info : falcon::describe_builtin_protocols()) {
+        if (info.protocol == "http") {
+            http_compiled = info.compiled_in;
+        }
+    }
+
+    if (http_compiled) {
+        EXPECT_GT(manager.handler_count(), 0u);
+        EXPECT_NE(manager.get_handler("http"), nullptr);
+    } else {
+        // 未编入 HTTP 时至少不应崩溃，也不应凭空注册处理器
+        EXPECT_EQ(manager.handler_count(), 0u);
+    }
 }
 
 // ---------------------------------------------------------------------------

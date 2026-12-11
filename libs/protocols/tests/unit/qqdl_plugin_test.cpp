@@ -18,7 +18,7 @@
 #include <falcon/download_engine.hpp>
 #include <falcon/download_task.hpp>
 #include <falcon/exceptions.hpp>
-#include <falcon/protocol_registry.hpp>
+#include <falcon/protocols/builtin_handlers.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -260,6 +260,7 @@ TEST_F(QQDLPluginTest, WrappedLinkDownloadsThroughSharedEntry) {
     // 共用任务入口：引擎构造即装载内建处理器（含 qqdl 与 http），
     // 包装链接交给引擎路由——不预先手工插处理器
     falcon::DownloadEngine engine;
+    engine.register_builtin_handlers(falcon::register_builtin_protocol_handlers);
     auto task = engine.add_task(wrapped, options);
     ASSERT_NE(task, nullptr);
     ASSERT_TRUE(engine.start_task(task->id()));

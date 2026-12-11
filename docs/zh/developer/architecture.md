@@ -50,7 +50,7 @@ Falcon::falcon = falcon_core + falcon_protocols + falcon_storage + falcon_drives
 - `EventDispatcher`、`IEventListener`
 - 基础类型、异常、日志、版本、密码管理
 
-`falcon_core` 可以独立构建和测试，不依赖具体协议实现。内置协议注册通过 `builtin_protocol_handlers_stub.cpp` 提供弱符号桩函数；当最终程序同时链接 `falcon_protocols` 时，`libfalcon-protocols/src/builtin_protocol_handlers.cpp` 中的真实实现会覆盖桩函数并注册 HTTP/FTP 等具体处理器。
+`falcon_core` 可以独立构建和测试，不依赖具体协议实现。内置协议注册改由应用入口显式调用：`DownloadEngine::register_builtin_handlers(falcon::register_builtin_protocol_handlers)`，注册函数本身位于 `libfalcon-protocols`（`libs/protocols/include/falcon/protocols/builtin_handlers.hpp`）。core 不再引用、桩接或弱符号依赖任何真实实现，依赖方向在任何编译器/链接器下都保持 `protocols → core`。
 
 ### libfalcon-protocols
 
@@ -257,7 +257,6 @@ bool is_url_supported(const std::string& url) const;
 
 - 注册协议处理器
 - 根据 URL 路由到合适处理器
-- 加载当前构建里可用的内置 handler
 - 提供协议与 scheme 查询
 
 公共头文件中的核心方法包括：
@@ -266,9 +265,11 @@ bool is_url_supported(const std::string& url) const;
 void register_handler(std::unique_ptr<IProtocolHandler> handler);
 IProtocolHandler* get_handler(const std::string& protocol) const;
 IProtocolHandler* get_handler_for_url(const std::string& url) const;
-void load_builtin_handlers();
 bool supports_url(const std::string& url) const;
 ```
+
+内置 handler 由调用方从 `libfalcon-protocols` 取用
+（`falcon::register_builtin_protocol_handlers(registry)`），注册表自身不再承担加载职责。
 
 ### IProtocolHandler
 

@@ -11,7 +11,7 @@
 // 产品代码），覆盖率批次 F 全部删除重写。
 
 #include "plugins/ftp/ftp_handler.hpp"
-#include <falcon/protocol_registry.hpp>
+#include <falcon/protocols/builtin_handlers.hpp>
 #include <falcon/download_options.hpp>
 #include <falcon/download_task.hpp>
 #include <falcon/exceptions.hpp>
@@ -130,7 +130,7 @@ TEST_F(FtpHandlerTest, ProtocolRegistryLoadsFtpHandler) {
     EXPECT_FALSE(described.empty());
 
     falcon::ProtocolRegistry registry;
-    registry.load_builtin_handlers();
+    falcon::register_builtin_protocol_handlers(registry);
     const auto schemes = registry.supported_schemes();
     EXPECT_TRUE(std::find(schemes.begin(), schemes.end(), "ftp") != schemes.end());
     EXPECT_TRUE(std::find(schemes.begin(), schemes.end(), "ftps") != schemes.end());

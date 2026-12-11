@@ -10,6 +10,7 @@
 #include <rpc/websocket_rpc_client.hpp>
 
 #include <falcon/download_engine.hpp>
+#include <falcon/protocols/builtin_handlers.hpp>
 #include <falcon/protocols/fs_rename.hpp>
 
 #include <algorithm>
@@ -150,6 +151,7 @@ std::filesystem::path move_target_path(const std::string& current_path,
 class InProcessBackend final : public IDownloadBackend {
 public:
     InProcessBackend() : engine_(std::make_unique<falcon::DownloadEngine>()) {
+        engine_->register_builtin_handlers(falcon::register_builtin_protocol_handlers);
         // TaskManager 后台清理默认每 60s 擦除终态任务（daemon 有 SQLite
         // 落库不受影响），桌面进程内后端直接读引擎内存——不关掉的话
         // 下载完成的任务一分钟后就从列表里蒸发。设为极大值等效禁用，
