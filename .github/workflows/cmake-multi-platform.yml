@@ -542,24 +542,30 @@ jobs:
           "${{ github.workspace }}/vcpkg/vcpkg.exe" install \
             --x-manifest-root="${{ github.workspace }}" \
             --triplet=x64-windows --x-install-root="${{ github.workspace }}/build/vcpkg_installed"
-          # vcpkg's drogon export adds Drogon::Drogon per configuration
-          # (add_library(Drogon::Drogon ... IMPORTED) inside
-          # foreach(_target "Drogon::Drogon") over the configs), so the plain
-          # INTERFACE IMPORTED spelling may not be there (run 48735744575).
-          # The first run's failure is reprinted, so it is dumped here
-          # (run 48742510433).
+          # Drogon 1.9.11 exports via install(EXPORT DrogonTargets
+          # NAMESPACE Drogon::) after set_target_properties(... EXPORT_NAME
+          # Drogon). BUILD_SHARED_LIBS is OFF by default, so the emitted line
+          # is "add_library(Drogon::Drogon STATIC IMPORTED)" (SHARED when it
+          # is ON, INTERFACE for a header-only target). Accept every library
+          # kind, the optional trailing GLOBAL, and case-insensitive -- a
+          # bare "$" anchored to ")" missed "IMPORTED GLOBAL)" and any
+          # trailing per-config property (run 48723435462 family).
           f="${{ github.workspace }}/build/vcpkg_installed/x64-windows/share/drogon/DrogonTargets.cmake"
           python3 - "$f" <<'PY'
           import re, sys
           path = sys.argv[1]
           text = open(path).read()
-          pattern = re.compile(r"^add_library\(Drogon::Drogon \S+ IMPORTED\)$",
-                               re.MULTILINE)
+          pattern = re.compile(
+              r"^\s*add_library\(\s*Drogon::Drogon\s+\S+\s+IMPORTED"
+              r"(?:\s+GLOBAL)?\s*\)",
+              re.MULTILINE | re.IGNORECASE)
           if not pattern.search(text):
               sys.exit("no Drogon::Drogon add_library in export:\n" + text[:4000])
-          text = pattern.sub(
-              lambda m: m.group(0) + "\nset_property(TARGET Drogon::Drogon PROPERTY INTERFACE_LINK_LIBRARIES Trantor::Trantor jsoncpp::jsoncpp unofficial::sqlite3::sqlite3 ws2_32)",
-              text)
+          link = (
+              f"set_property(TARGET Drogon::Drogon PROPERTY INTERFACE_LINK_LIBRARIES "
+              f"Trantor::Trantor jsoncpp::jsoncpp unofficial::sqlite3::sqlite3 "
+              f"ws2_32)")
+          text = pattern.sub(lambda m: m.group(0) + "\n" + link, text)
           assert "$<CONFIG:debug>" not in text
           open(path, "w").write(text)
           PY
