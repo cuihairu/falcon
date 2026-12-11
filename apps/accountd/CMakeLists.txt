@@ -48,6 +48,14 @@ if(NOT TARGET CURL::libcurl)
     return()
 endif()
 
+# Drogon::Drogon may be an imported INTERFACE target whose include dir is
+# not a system dir: compile one include-only TU first, so a wrong include dir
+# fails here even when the rest of the package is not built.
+set(CMAKE_CXX_STANDARD 17)
+add_library(falcon_account_drogon_probe OBJECT header_probe.cpp)
+target_compile_features(falcon_account_drogon_probe PRIVATE cxx_std_17)
+target_link_libraries(falcon_account_drogon_probe PRIVATE Drogon::Drogon)
+
 message(STATUS "falcon-accountd targets enabled")
 
 add_library(falcon_account_core STATIC
