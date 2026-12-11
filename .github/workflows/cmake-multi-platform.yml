@@ -544,12 +544,12 @@ jobs:
             --triplet=x64-windows --x-install-root="${{ github.workspace }}/build/vcpkg_installed"
           # Drogon 1.9.11 exports via install(EXPORT DrogonTargets
           # NAMESPACE Drogon::) after set_target_properties(... EXPORT_NAME
-          # Drogon). BUILD_SHARED_LIBS is OFF by default, so the emitted line
-          # is "add_library(Drogon::Drogon STATIC IMPORTED)" (SHARED when it
-          # is ON, INTERFACE for a header-only target). Accept every library
-          # kind, the optional trailing GLOBAL, and case-insensitive -- a
-          # bare "$" anchored to ")" missed "IMPORTED GLOBAL)" and any
-          # trailing per-config property (run 48723435462 family).
+          # Drogon), so the emitted line is add_library(Drogon::Drogon STATIC
+          # IMPORTED) (SHARED when BUILD_SHARED_LIBS is ON, INTERFACE for a
+          # header-only target). vcpkg's usage file consumes the bare
+          # target: no find_dependency(Trantor), and every dependency is
+          # PRIVATE, so the exported interface carries no trantor at all
+          # (LNK2001, run 48742607755).
           f="${{ github.workspace }}/build/vcpkg_installed/x64-windows/share/drogon/DrogonTargets.cmake"
           python3 - "$f" <<'PY'
           import re, sys
@@ -561,15 +561,45 @@ jobs:
               re.MULTILINE | re.IGNORECASE)
           if not pattern.search(text):
               sys.exit("no Drogon::Drogon add_library in export:\n" + text[:4000])
-          link = (
-              f"set_property(TARGET Drogon::Drogon PROPERTY INTERFACE_LINK_LIBRARIES "
-              f"Trantor::Trantor jsoncpp::jsoncpp unofficial::sqlite3::sqlite3 "
-              f"ws2_32)")
+          # Release import: plain names, found on the link line via the
+          # vcpkg lib dirs (sqlite3.lib is vcpkg's, kept first). Debug import:
+          # vcpkg's d-suffixed names before the release ones (harmless if
+          # absent; the debug drogon.dll import lib names its runtime deps).
+          release = [
+              "sqlite3", "Trantor::Trantor", "jsoncpp::jsoncpp",
+              "unofficial::sqlite3::sqlite3", "brotlidec", "brotlicommon", "cares", "libssl", "libcrypto",
+              "yaml", "uuid", "ws2_32", "iphlpapi", "crypt32", "advapi32",
+              "rpcrt4", "bcrypt",
+          ]
+          debug = [
+              "dsqlite3", "drogontrun", "trantord", "spdlogd", "fmtd",
+              "brotlidecd", "brotlicommond", "caresd", "libssld", "libcryptod",
+              "yamld", "uuidd",
+          ] + release
+          entries = ["$<$<CONFIG:Debug>:" + x + ">" for x in debug]
+          entries += ["$<$<CONFIG:Release>:" + x + ">" for x in release]
+          # Link entries may name plain libraries (real paths or -l names).
+          # A FindDrogon.cmake module next to the config lets falcon's proxy
+          # (CONFIG miss -> MODULE) pick them up instead: an imported target
+          # is unknown to CMake until generation, so the config cannot link
+          # it until then.
+          module = [
+              "set(Drogon_FOUND TRUE)",
+              "if(NOT TARGET Drogon::Drogon)",
+              "  add_library(Drogon::Drogon INTERFACE IMPORTED)",
+              "  set_property(TARGET Drogon::Drogon PROPERTY "
+              "INTERFACE_LINK_LIBRARIES \"" + ";".join(entries) + "\")",
+              "endif()",
+          ]
+          module_path = path.rsplit("/", 2)[0] + "/FindDrogon.cmake"
+          open(module_path, "w").write("\n".join(module + [""]))
+          link = ("set_property(TARGET Drogon::Drogon PROPERTY "
+                  "INTERFACE_LINK_LIBRARIES \"" + ";".join(release) + "\")")
           text = pattern.sub(lambda m: m.group(0) + "\n" + link, text)
-          assert "$<CONFIG:debug>" not in text
           open(path, "w").write(text)
           PY
-          grep -q "Trantor::Trantor jsoncpp::jsoncpp" "$f" \
+          g="$(dirname "$f")/FindDrogon.cmake"
+          grep -q "CONFIG:Release>:sqlite3;Trantor::Trantor" "$g" \
             || { echo "::error::drogon export still has no link libraries"; exit 1; }
 
       - name: Configure CMake (Windows)
