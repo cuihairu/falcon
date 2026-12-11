@@ -284,9 +284,9 @@ jobs:
                 % (sqlite, trantor))
           PY
           )"
-          export DROGON_EXT
           python3 - <<'PY'
           import os
+          os.environ["DROGON_EXT"] = os.environ.pop("DROGON_EXT").replace("\n", ";")
           path = "/tmp/drogon/cmake/templates/DrogonConfig.cmake.in"
           text = open(path).read()
           text = text.replace("@PACKAGE_INIT@", "@PACKAGE_INIT@\n@FALCON_DROGON_EXT@", 1)
@@ -321,10 +321,14 @@ jobs:
           # Second pass inside the source tree: CMake makes a module path
           # outside the source root relative to the binary dir, so an
           # out-of-tree -S would dangle.
-          (cd /tmp/drogon && cmake -B build -S . "${DROGON_ARGS[@]}" \
-            "-DFALCON_DROGON_EXT=$DROGON_EXT")
+          # configure_package_config_file (CPack) cannot take a newline: join
+          # the two set() lines with ';'. PATH_VARS is empty, so the @...@
+          # placeholders are literal; the config lands at the source root.
+          (cd /tmp/drogon && DROGON_EXT="$(printf '%s;' "$DROGON_EXT")" \
+            cmake -B build -S . "${DROGON_ARGS[@]}" \
+              "-DFALCON_DROGON_EXT=$DROGON_EXT")
           grep -q "DROGON_INCLUDE_DIRS} .*/sqlite/include /usr/local/include" \
-            /tmp/drogon/build/DrogonConfig.cmake \
+            /tmp/drogon/DrogonConfig.cmake \
             || { echo "::error::drogon config lacks the jsoncpp/include dirs"; exit 1; }
           cmake --build /tmp/drogon/build -j"$(sysctl -n hw.ncpu)"
           sudo cmake --install /tmp/drogon/build
