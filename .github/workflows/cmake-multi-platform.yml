@@ -234,38 +234,91 @@ jobs:
                          else "echo 'xcrun: no SDK xcrun behind shim' >&2; exit 1\n"))
           os.chmod("/usr/local/bin/xcrun", 0o755)
           PY
+          # drogon v1.9.11's config asks for `jsoncpp` (CONFIG) and falls back
+          # to its FindJsoncpp re-resolved in the CONFIG'S OWN scope: a hit
+          # there never reaches the consumer, so Drogon::Drogon's interface
+          # lists carry no jsoncpp include dir and drogon's own headers fail
+          # on <json/json.h> (run 48710067055). brew jsoncpp is built with
+          # meson, whose config writes back the CONFIG-branch variable
+          # `jsoncpp_FOUND` but never defines jsoncpp::jsoncpp, so drogon's
+          # FindJsoncpp (tried under `NOT jsoncpp_FOUND`) never runs and the
+          # target stays undefined. Replace the config with one that names
+          # the target; drogon links the brew bottle itself.
+          JSONCPP_PREFIX="$(brew --prefix jsoncpp)"
+          mkdir -p /tmp/jsoncppcmake
+          cat > /tmp/jsoncppcmake/jsoncppConfig.cmake <<JSONCPP
+          # Falcon CI: meson jsoncpp config plus jsoncpp::jsoncpp.
+          set(jsoncpp_FOUND TRUE)
+          if(NOT TARGET jsoncpp::jsoncpp)
+            add_library(jsoncpp::jsoncpp INTERFACE IMPORTED)
+            set_target_properties(jsoncpp::jsoncpp PROPERTIES
+              INTERFACE_INCLUDE_DIRECTORIES "${JSONCPP_PREFIX}/include"
+              INTERFACE_LINK_LIBRARIES "${JSONCPP_PREFIX}/lib/libjsoncpp.dylib")
+          endif()
+          JSONCPP
+          sudo mkdir -p /usr/local/lib/cmake/jsoncpp
+          sudo cp /tmp/jsoncppcmake/jsoncppConfig.cmake \
+            /usr/local/lib/cmake/jsoncpp/jsoncppConfig.cmake
           git clone --depth 1 --recurse-submodules --shallow-submodules -b v1.9.11 \
             https://github.com/drogonframework/drogon.git /tmp/drogon
-          cmake -B /tmp/drogon/build -S /tmp/drogon \
-            -DUUID_DIR="$UUID_DIR" \
-            -DZLIB_ROOT="$(brew --prefix zlib)" \
-            -DOPENSSL_ROOT_DIR="$OPENSSL_PREFIX" \
-            -DSQLITE3_INCLUDE_DIRS="$(brew --prefix sqlite)/include" \
-            -DSQLITE3_LIBRARIES="$(brew --prefix sqlite)/lib/libsqlite3.dylib" \
-            -DJSONCPP_INCLUDE_DIRS="$(brew --prefix jsoncpp)/include" \
-            -DJSONCPP_LIBRARIES="$(brew --prefix jsoncpp)/lib/libjsoncpp.dylib" \
-            -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
-            -DBUILD_SQLITE3=ON -DBUILD_POSTGRESQL=OFF -DBUILD_MYSQL=OFF \
-            -DBUILD_REDIS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF \
-            -DCMAKE_INSTALL_PREFIX=/usr/local
+          # Build-time dependencies resolved in drogon's own configure only
+          # (jsoncpp above, trantor/zlib on the target, the sqlite dialect
+          # on the configured sqlite). The second pass bakes them into the
+          # Drogon::Drogon interface: the exported target is linked from
+          # libdrogon.a and the config does not put them on consumers (same
+          # scope problem for SQLite3_lib). Include dirs and link dirs only;
+          # drogon already records its own link libraries.
+          DROGON_EXT="$(python3 - "$(brew --prefix sqlite)" \
+            "$(brew --prefix trantor)" "$(brew --prefix zlib)" <<'PY'
+          import sys
+          sqlite, trantor, zlib = sys.argv[1:4]
+          print("set(DROGON_INCLUDE_DIRS ${DROGON_INCLUDE_DIRS} {}/include {}/include {}/include)"
+                .format(sqlite, trantor, zlib))
+          print("set(DROGON_LIBRARIES ${DROGON_LIBRARIES} {}/lib {}/lib)".format(sqlite, trantor))
+          PY
+          )"
+          export DROGON_EXT
+          python3 - <<'PY'
+          import os
+          path = "/tmp/drogon/cmake/templates/DrogonConfig.cmake.in"
+          text = open(path).read()
+          text = text.replace("@PACKAGE_INIT@", "@PACKAGE_INIT@\n@FALCON_DROGON_EXT@", 1)
+          assert "@FALCON_DROGON_EXT@" in text
+          open(path, "w").write(text)
+          PY
           # brew sqlite is keg-only and drogon v1.9.11 ships its own LuaDist
           # FindSQLite3 (plain find_path/find_library, no hints, reads
           # SQLITE3_INCLUDE_DIRS/SQLITE3_LIBRARIES -- not the CMake module's
           # singular names, run 48666301135). Without it configure logs
           # "sqlite3 was not found", the static libdrogon.a carries no sqlite
           # dialect and every accountd test aborts at run time (runs
-          # 48656237804, 48664340856). A cache entry alone proves nothing (a
-          # failed find keeps what was passed); prove the find succeeded.
-          # DrogonConfig runs its FindJsoncpp in the config's own scope, so
-          # the consumer never sees Jsoncpp_FOUND and drogon's INTERFACE
-          # lists carry no jsoncpp include dir: Drogon::Drogon headers miss
-          # <json/json.h> (run 48710067055). Same explicit cache entries.
+          # 48656237804, 48664340856).
+          DROGON_ARGS=(
+            -DUUID_DIR="$UUID_DIR"
+            -DZLIB_ROOT="$(brew --prefix zlib)"
+            -DOPENSSL_ROOT_DIR="$OPENSSL_PREFIX"
+            -DSQLITE3_INCLUDE_DIRS="$(brew --prefix sqlite)/include"
+            -DSQLITE3_LIBRARIES="$(brew --prefix sqlite)/lib/libsqlite3.dylib"
+            -DJSONCPP_INCLUDE_DIRS="$(brew --prefix jsoncpp)/include"
+            -DJSONCPP_LIBRARIES="$(brew --prefix jsoncpp)/lib/libjsoncpp.dylib"
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF
+            -DBUILD_SQLITE3=ON -DBUILD_POSTGRESQL=OFF -DBUILD_MYSQL=OFF
+            -DBUILD_REDIS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF
+            -DCMAKE_INSTALL_PREFIX=/usr/local
+          )
+          cmake -B /tmp/drogon/build -S /tmp/drogon "${DROGON_ARGS[@]}"
           grep -E "^SQLITE3_(INCLUDE_DIRS|LIBRARIES):" /tmp/drogon/build/CMakeCache.txt
-          grep -E "^JSONCPP_(INCLUDE_DIRS|LIBRARIES):" /tmp/drogon/build/CMakeCache.txt \
-            || { echo "::error::drogon build has no jsoncpp"; exit 1; }
           cmake -S /tmp/drogon -B /tmp/drogon/build 2>&1 \
             | grep -q "Ok! We find sqlite3" \
             || { echo "::error::drogon build has no sqlite3"; exit 1; }
+          # Second pass inside the source tree: CMake makes a module path
+          # outside the source root relative to the binary dir, so an
+          # out-of-tree -S would dangle.
+          (cd /tmp/drogon && cmake -B build -S . "${DROGON_ARGS[@]}" \
+            "-DFALCON_DROGON_EXT=$DROGON_EXT")
+          grep -q "DROGON_INCLUDE_DIRS} .*/trantor/include" \
+            /tmp/drogon/build/DrogonConfig.cmake \
+            || { echo "::error::drogon config lacks the jsoncpp/include dirs"; exit 1; }
           cmake --build /tmp/drogon/build -j"$(sysctl -n hw.ncpu)"
           sudo cmake --install /tmp/drogon/build
           # Prove it configured against 3.x, not the runner default 4.x.
