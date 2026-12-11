@@ -494,6 +494,29 @@ jobs:
           -DFALCON_BUILD_EXAMPLES=OFF
           -S ${{ github.workspace }}
 
+      # Drogon::Drogon is an InterfaceLib importing trantor and jsoncpp: the
+      # exported target carries no link libraries of its own, so accountd
+      # links nothing and dies on ~245 unresolved trantor/ws2_32 symbols
+      # (run 48713909143). Same class as the jsoncpp include dir on macOS:
+      # ask for the concrete libraries (vcpkg names them in its own exports).
+      - name: vcpkg drogon link deps (Windows)
+        if: matrix.os == 'windows-latest'
+        run: |
+          f="${{ github.workspace }}/build/vcpkg_installed/x64-windows/share/drogon/DrogonTargets.cmake"
+          python3 - "$f" <<'PY'
+          import sys
+          path = sys.argv[1]
+          text = open(path).read()
+          assert "add_library(Drogon::Drogon INTERFACE IMPORTED)" in text
+          text = text.replace(
+              "add_library(Drogon::Drogon INTERFACE IMPORTED)",
+              "add_library(Drogon::Drogon INTERFACE IMPORTED)\nset_property(TARGET Drogon::Drogon PROPERTY INTERFACE_LINK_LIBRARIES Trantor::Trantor jsoncpp::jsoncpp unofficial::sqlite3::sqlite3 ws2_32)",
+              1)
+          open(path, "w").write(text)
+          PY
+          grep -q "Trantor::Trantor jsoncpp::jsoncpp" "$f" \
+            || { echo "::error::drogon export still has no link libraries"; exit 1; }
+
       - name: Configure CMake (Windows)
         if: matrix.os == 'windows-latest'
         # manifest 变更后首轮 vcpkg 全套源码构建（libtorrent MSVC 单包
