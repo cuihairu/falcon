@@ -548,6 +548,16 @@ jobs:
           "${{ github.workspace }}/vcpkg/vcpkg.exe" install \
             --x-manifest-root="${{ github.workspace }}" \
             --triplet=x64-windows --x-install-root="${{ github.workspace }}/build/vcpkg_installed"
+          # The package tree (CI cache) can hold a build the script cache
+          # lacks, and then nothing is installed into --x-install-root
+          # (run 48783725048).
+          if [ ! -f "${{ github.workspace }}/build/vcpkg_installed/x64-windows/share/drogon/DrogonTargets.cmake" ]; then
+            echo "::error::vcpkg drogon export missing after install"
+            find "${{ github.workspace }}/vcpkg_installed" \
+              "${{ github.workspace }}/vcpkg/packages" -maxdepth 4 -name "Drogon*" \
+              2>/dev/null | head -20
+            exit 1
+          fi
           # Drogon 1.9.11 exports via install(EXPORT DrogonTargets
           # NAMESPACE Drogon::) after set_target_properties(... EXPORT_NAME
           # Drogon), so the emitted line is add_library(Drogon::Drogon STATIC
@@ -560,7 +570,10 @@ jobs:
           python3 - "$f" <<'PY'
           import re, sys
           path = sys.argv[1]
-          text = open(path).read()
+          try:
+              text = open(path).read()
+          except FileNotFoundError:
+              sys.exit("missing drogon export: " + path)
           pattern = re.compile(
               r"^\s*add_library\(\s*Drogon::Drogon\s+\S+\s+IMPORTED"
               r"(?:\s+GLOBAL)?\s*\)",
