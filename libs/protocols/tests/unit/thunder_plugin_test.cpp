@@ -175,8 +175,10 @@ TEST_F(ThunderPluginTest, XLComplexPayloadReportsExplicitUnsupported) {
     } catch (const UnsupportedProtocolException& e) {
         reason = e.what();
     }
-    EXPECT_NE(reason.find("not fully supported"), std::string::npos)
-        << "unsupported reason must stay in the exception: " << reason;
+    EXPECT_NE(reason.find("thunderxl"), std::string::npos)
+        << "unsupported reason must name the protocol: " << reason;
+    EXPECT_EQ(reason.find("Invalid thunder URL"), std::string::npos)
+        << "unsupported payload must not read as a malformed link: " << reason;
 
     // download 路径：同样保型，且原因文本进任务错误
     auto task = make_task(1, "thunderxl://QUFB");
@@ -234,6 +236,57 @@ TEST_F(ThunderPluginTest, XLDirectLinkDownloadsThroughSharedEntry) {
     const std::string out_path = (dir.path() / "wrapped.bin").string();
     EXPECT_EQ(read_file(out_path), body);
     EXPECT_GE(server.count_requests("/wrapped.bin"), 1u);
+
+    server.stop();
+}
+
+TEST_F(ThunderPluginTest, XLEnvelopeDownloadsThroughSharedEntry) {
+    using falcon::testscripts::FakeResponse;
+    using falcon::testscripts::ScriptedHttpServer;
+    using falcon::testscripts::TempDir;
+
+    ScriptedHttpServer server;
+    server.start();
+
+    {
+        ProtocolRegistry probe;
+        falcon::register_builtin_protocol_handlers(probe);
+        if (probe.get_handler_for_url(server.url("/envelope.bin")) == nullptr) {
+            server.stop();
+            GTEST_SKIP() << "HTTP plugin not compiled in; cannot exercise "
+                            "envelope delegation";
+        }
+    }
+
+    const std::string body = "falcon thunderxl envelope payload\n";
+    server.set_response("/envelope.bin",
+                        FakeResponse{200, "OK", {}, body, false, {}, false,
+                                     false, false, 0, {}});
+
+    // 经典 AA..ZZ 信封被 thunderxl 复用：base64("AA" + inner + "ZZ")
+    const std::string inner = server.url("/envelope.bin");
+    const std::string wrapped =
+        "thunderxl://" + base64_encode("AA" + inner + "ZZ");
+
+    TempDir dir;
+    DownloadOptions options;
+    options.output_directory = dir.string();
+    options.output_filename = "envelope.bin";
+    options.max_connections = 1;
+    options.resume_enabled = false;
+
+    falcon::DownloadEngine engine;
+    engine.register_builtin_handlers(falcon::register_builtin_protocol_handlers);
+    auto task = engine.add_task(wrapped, options);
+    ASSERT_NE(task, nullptr);
+    ASSERT_TRUE(engine.start_task(task->id()));
+
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds(60)));
+    ASSERT_EQ(task->status(), falcon::TaskStatus::Completed);
+
+    const std::string out_path = (dir.path() / "envelope.bin").string();
+    EXPECT_EQ(read_file(out_path), body);
+    EXPECT_GE(server.count_requests("/envelope.bin"), 1u);
 
     server.stop();
 }
