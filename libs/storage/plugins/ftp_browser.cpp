@@ -29,10 +29,14 @@ public:
             throw std::runtime_error("Failed to initialize CURL");
         }
 
-        // 设置FTP选项
+        // 安全默认：一旦走 TLS 就校验对端证书（与 http/ftp/webdav 插件一致）。
+        // VERIFYPEER/VERIFYHOST 对明文 ftp:// 无影响（libcurl 仅在 TLS 握手时
+        // 校验），所以既有明文用例不受影响；真正的 FTPS 连接不再接受自签名/
+        // 伪造证书。CURLUSESSL_TRY 仅对明文 ftp:// 允许不升级；
+        // ftps:// 在 connect() 中强制升级为 ALL，杜绝静默降级到明文。
         curl_easy_setopt(curl_, CURLOPT_USE_SSL, CURLUSESSL_TRY);
-        curl_easy_setopt(curl_, CURLOPT_SSL_VERIFYPEER, 0L);
-        curl_easy_setopt(curl_, CURLOPT_SSL_VERIFYHOST, 0L);
+        curl_easy_setopt(curl_, CURLOPT_SSL_VERIFYPEER, 1L);
+        curl_easy_setopt(curl_, CURLOPT_SSL_VERIFYHOST, 2L);
     }
 
     ~Impl() {
@@ -122,6 +126,29 @@ public:
             curl_easy_setopt(curl_, CURLOPT_USE_SSL, CURLUSESSL_ALL);
         }
         // 其他值保持构造时的 CURLUSESSL_TRY
+    }
+
+    /// ftps:// 显式加密意图：强制协商 TLS，不允许回退明文。
+    void force_tls_all() {
+        curl_easy_setopt(curl_, CURLOPT_USE_SSL, CURLUSESSL_ALL);
+    }
+
+    /// verify_ssl 选项（缺省 true=校验）：显式 false 才关闭证书校验。
+    /// 与 http/ftp/webdav 下载插件的 verify_ssl 语义一致，给自签名/测试
+    /// 场景留显式退出通道，但绝不再默认关闭。
+    void apply_verify_ssl_option(const std::string& value) {
+        std::string v = value;
+        std::transform(v.begin(), v.end(), v.begin(), ::tolower);
+        if (v == "false" || v == "0" || v == "off" || v == "no") {
+            curl_easy_setopt(curl_, CURLOPT_SSL_VERIFYPEER, 0L);
+            curl_easy_setopt(curl_, CURLOPT_SSL_VERIFYHOST, 0L);
+            FALCON_LOG_WARN("FTPBrowser: TLS certificate verification disabled "
+                            "via verify_ssl option — connection is vulnerable "
+                            "to man-in-the-middle attacks");
+        } else {
+            curl_easy_setopt(curl_, CURLOPT_SSL_VERIFYPEER, 1L);
+            curl_easy_setopt(curl_, CURLOPT_SSL_VERIFYHOST, 2L);
+        }
     }
 
     std::string perform_list(const std::string& url) {
@@ -538,6 +565,16 @@ bool FTPBrowser::connect(const std::string& url,
     it = options.find("ssl");
     if (it != options.end() && !it->second.empty()) {
         p_impl_->apply_ssl_option(it->second);
+    } else if (url.find("ftps://") == 0) {
+        // ftps:// 是显式的加密意图：强制 ALL，避免 CURLUSESSL_TRY 在服务端
+        // 不支持 AUTH TLS 时静默回退到明文 FTP（凭据/数据裸奔）。
+        p_impl_->force_tls_all();
+    }
+
+    // 证书校验选项（缺省 true=校验；显式 false 才关闭）
+    it = options.find("verify_ssl");
+    if (it != options.end() && !it->second.empty()) {
+        p_impl_->apply_verify_ssl_option(it->second);
     }
 
     // 测试连接

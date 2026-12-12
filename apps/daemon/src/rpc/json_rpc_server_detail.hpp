@@ -312,6 +312,18 @@ inline json make_result(const json& id, json result) {
     };
 }
 
+/// 恒定时间字符串比较：不因首个不等字节提前返回，避免通过响应时延逐字节
+/// 推断 secret。长度不同时仍立即返回——token 长度（"token:"+secret）并非秘密，
+/// 且长度不等本就无法逐字节对齐。
+inline bool constant_time_equals(const std::string& a, const std::string& b) {
+    if (a.size() != b.size()) return false;
+    unsigned char diff = 0;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        diff |= static_cast<unsigned char>(a[i]) ^ static_cast<unsigned char>(b[i]);
+    }
+    return diff == 0;
+}
+
 inline bool validate_and_strip_token(json& params, const std::string& secret) {
     if (secret.empty()) {
         return true;
@@ -321,7 +333,7 @@ inline bool validate_and_strip_token(json& params, const std::string& secret) {
     }
     const std::string token = params[0].get<std::string>();
     const std::string expected = "token:" + secret;
-    if (token != expected) {
+    if (!constant_time_equals(token, expected)) {
         return false;
     }
     params.erase(params.begin());
@@ -333,7 +345,7 @@ inline void maybe_strip_token(json& params, const std::string& secret) {
     if (!params.is_array() || params.empty() || !params[0].is_string()) return;
     const std::string token = params[0].get<std::string>();
     const std::string expected = "token:" + secret;
-    if (token == expected) {
+    if (constant_time_equals(token, expected)) {
         params.erase(params.begin());
     }
 }
