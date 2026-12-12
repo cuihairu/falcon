@@ -2042,12 +2042,16 @@ TEST(JsonRpcServerTransferTest, TransferLoopbackEndsToEnd) {
     const auto dest = recv_dir / "报告 final v2.bin";
     ASSERT_TRUE(std::filesystem::exists(dest));
     EXPECT_EQ(file_sha256(dest), expect_sha);
-    std::ifstream a(big, std::ios::binary), b(dest, std::ios::binary);
-    ASSERT_TRUE(a && b);
-    EXPECT_EQ(std::string(std::istreambuf_iterator<char>(a),
-                          std::istreambuf_iterator<char>()),
-              std::string(std::istreambuf_iterator<char>(b),
-                          std::istreambuf_iterator<char>()));
+    {
+        // Windows 上未关闭的 ifstream 会锁住文件，后面 remove_all(tmp) 会抛
+        // "being used by another process"（gtest 报 unknown-file exception）
+        std::ifstream a(big, std::ios::binary), b(dest, std::ios::binary);
+        ASSERT_TRUE(a && b);
+        EXPECT_EQ(std::string(std::istreambuf_iterator<char>(a),
+                              std::istreambuf_iterator<char>()),
+                  std::string(std::istreambuf_iterator<char>(b),
+                              std::istreambuf_iterator<char>()));
+    }
     int entries = 0;
     for (const auto& e : std::filesystem::directory_iterator(recv_dir)) {
         (void)e;
@@ -2065,7 +2069,9 @@ TEST(JsonRpcServerTransferTest, TransferLoopbackEndsToEnd) {
     EXPECT_EQ(status2, "done");
     EXPECT_TRUE(std::filesystem::exists(recv_dir / "empty.bin"));
 
-    std::filesystem::remove_all(tmp);
+    // 收尾不清错：残留文件被占用时不能让用例以未捕获异常收场
+    std::error_code cleanup_ec;
+    std::filesystem::remove_all(tmp, cleanup_ec);
 }
 
 /// 拒绝/超时/取消路径（验收 4 + 看门狗 §6）：终验名已存在 → refused
