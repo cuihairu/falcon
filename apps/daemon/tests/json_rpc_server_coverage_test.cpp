@@ -828,7 +828,8 @@ TEST_F(JsonRpcCoverageTest, MoveTaskMovesFileAndUpdatesPaths) {
     const std::string dir = ::testing::TempDir();
     const std::string src = dir + "falcon-move-src.bin";
     const std::string target_dir = dir + "falcon-move-target";
-    const std::string dst = target_dir + "/falcon-move-src.bin";
+    const std::string dst =
+        (std::filesystem::path(target_dir) / "falcon-move-src.bin").string();
 
     auto parsed = call("aria2.addUri",
                        json::array({json::array({"test://local/move-ok.bin"}),
