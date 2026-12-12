@@ -77,7 +77,8 @@ public:
     bool has_route(const std::string& id) const;
 
 private:
-    void send_frame(const std::vector<std::uint8_t>& frame);
+    /// true = 帧已交给对端 RPC（result 形状）；false = 无路由/无泵/对端回 error
+    bool send_frame(const std::vector<std::uint8_t>& frame);
 
     Deps deps_;
     TransferTransport transport_;

@@ -21,6 +21,17 @@
  * 队列进入 worker）；台账 map 由独立互斥保护，RPC 线程只做快照读。
  * 看门狗 = 每次发出帧后刷新截止时刻，worker 空转醒来惰性检查。
  *
+ * Channel-safety notes (DDC-005b "OFFER stall" fix, 2026-12-04):
+ * - The transport seam reports delivery (send -> bool); any frame that
+ *   cannot go out fails the affected transfer immediately instead of
+ *   idling until the watchdog. Oversized CHUNK frames used to be killed
+ *   server-side by the relay (badframe session teardown, 256 KiB DATA
+ *   cap) or dropped by the UDP datagram limit, which stalled the transfer.
+ * - Both sides watchdog: the receiver sweeps its .part file and ledger row
+ *   if the sender goes silent (the row used to stay "sending" forever).
+ * - Chunk/frame caps are enforced at submit time; see Config::chunk_size
+ *   and Config::max_frame_bytes for the per-path arithmetic.
+ *
  * 台账纯内存（进行中的传送是瞬时事实；桌面 UI-SEND-006 的历史台账
  * 仍是桌面侧的），daemon 重启清空。
  *
@@ -60,10 +71,17 @@ struct TransferRecord {
     std::string reason;       ///< refused/failed 的机器可读原因（可空）
 };
 
-/// 帧传输缝：send 由本服务 worker 调用（实现须线程安全）；deliver 由
-/// 接收侧注入（对端帧到达 → TransferService::enqueue_inbound）。
+/// Frame transport seam: `send` is called by this service's worker thread
+/// (implementations must be thread-safe) and must return false when the
+/// frame did NOT go out (channel dead, rejected by the peer transport,
+/// datagram too large for the path). The engine treats false as an
+/// immediate transfer failure — the pre-fix seam returned void, so an
+/// oversized CHUNK that the relay silently killed left the sender waiting
+/// for an ACK that never came (the DDC-005b "OFFER stall").
+/// `deliver` is injected by the receiving side (peer frame arrives →
+/// TransferService::enqueue_inbound).
 struct TransferTransport {
-    std::function<void(const std::vector<std::uint8_t>&)> send;
+    std::function<bool(const std::vector<std::uint8_t>&)> send;
     std::function<void(const std::vector<std::uint8_t>&)> deliver;
 };
 
@@ -81,11 +99,25 @@ bool parse_transfer_frame(const std::vector<std::uint8_t>& frame,
 class TransferService {
 public:
     struct Config {
-        std::uint64_t chunk_size = 262144;        ///< CHUNK 载荷上限（256 KiB）
+        /// CHUNK payload cap. Must fit the transport frame budget (see
+        /// max_frame_bytes): the wire paths of the DDC chain cap frames hard
+        /// — relay DATA payloads at 256 KiB (including the 16-byte GCM tag)
+        /// and direct UDP datagrams at 65507 bytes (IPv4 payload max,
+        /// including the 8-byte counter + 16-byte tag the channel seals on).
+        /// 48 KiB keeps 5 + ~256-byte JSON body + payload well under the
+        /// tighter UDP bound, so the same default is safe on both paths.
+        std::uint64_t chunk_size = 49152;
         std::uint64_t max_file_size = 2ull << 30; ///< OFFER 尺寸门（2 GiB）
         int watchdog_seconds = 30;                ///< 等帧截止（秒）
         std::string save_dir;                     ///< 接收目录（.part + 原子改名）
         bool auto_accept = true;                  ///< OFFER 自动接受策略
+        /// Whole-frame budget in bytes (u32be length + type + JSON body +
+        /// payload) the bound transport can carry for one send. Default is
+        /// the UDP datagram bound (65507), the tighter of the two DDC paths;
+        /// relay-only deployments may raise it to 262128 (256 KiB cap minus
+        /// the GCM tag). submit_transfer refuses configurations whose
+        /// chunk_size cannot fit, instead of stalling mid-transfer.
+        std::uint64_t max_frame_bytes = 65507;
         std::function<std::int64_t()> now = {};   ///< epoch 秒时钟源
     };
 
@@ -166,6 +198,10 @@ private:
     void handle_done(const nlohmann::json& body);
     void handle_result(const nlohmann::json& body);
     void send_next_chunk(const std::string& id);
+    /// Deliver one frame through the bound transport; false = not delivered
+    /// (missing seam or the transport refused it). Callers fail the affected
+    /// transfer immediately instead of waiting out the watchdog.
+    bool send_frame(const std::vector<std::uint8_t>& frame);
     void update_record(const std::string& id,
                        const std::function<void(TransferRecord&)>& mutate);
     std::int64_t clock_now() const;
