@@ -141,11 +141,12 @@ graph TD
 | `libs/core` | 下载引擎/任务管理/事件系统 | `Falcon::core` | 开发中 |
 | `libs/protocols` | HTTP/FTP/BT/ED2K/HLS 等协议 | `Falcon::protocols` | 开发中 |
 | `libs/storage` | S3/OSS/COS/Kodo/Upyun 对象存储 | `Falcon::storage` | 开发中 |
-| `libs/drives` | 网盘/云存储/搜索/配置管理 | `Falcon::drives` | 开发中 |
+| `libs/drives` | 网盘/云存储/搜索/配置管理（C11 ABI 宿主） | `Falcon::drives` | 开发中 |
+| `libs/common` | 共享 RPC 客户端/WS 帧协议/DaemonCore（回收站见 `libs/task_files`） | `Falcon::rpc_client` / `Falcon::daemon_core` | 开发中 |
 | `apps/cli` | 命令行下载工具 | `falcon-cli` | 开发中 |
 | `apps/daemon` | 后台守护进程 + RPC 服务 | `falcon-daemon` | 开发中 |
 | `apps/swarmd` | P2SP Rendezvous Service（发现/会合服务）+ 节点侧 SwarmClient | `falcon-swarmd` | 开发中（阶段 0） |
-| `apps/desktop` | GUI 桌面应用（Qt6） | `falcon-desktop` | 规划中 |
+| `apps/desktop` | GUI 桌面应用（Qt6） | `falcon-desktop` | 开发中 |
 | `apps/web` | Web 管理界面（预留） | — | 规划中 |
 
 ---

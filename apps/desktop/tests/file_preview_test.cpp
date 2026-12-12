@@ -25,6 +25,13 @@
 #include <QThread>
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <system_error>
+
+#ifdef _WIN32
+#include <cstdio>
+#endif
+
 namespace falcon::desktop {
 namespace {
 
@@ -128,8 +135,20 @@ TEST_F(FilePreviewTest, SymlinkedImageResolvesToCanonical)
 {
     const QString real = write_image("real.png", QSize(64, 32));
     const QString link = dir_.path() + QLatin1String("/link.png");
+#if defined(_WIN32)
+    // Windows 建符号链接需要开发者模式/管理员权限；建不出来就跳过——
+    // 这里要验的是「链接解析成 canonical」，不是建链能力本身
+    std::error_code ec;
+    std::filesystem::create_symlink(std::filesystem::path(real.toStdString()),
+                                    std::filesystem::path(link.toStdString()),
+                                    ec);
+    if (ec) {
+        GTEST_SKIP() << "cannot create symlink: " << ec.message();
+    }
+#else
     ASSERT_EQ(::symlink(real.toUtf8().constData(),
                         link.toUtf8().constData()), 0);
+#endif
 
     FilePreviewWidget widget(link);
     EXPECT_TRUE(widget.has_preview());

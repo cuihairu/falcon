@@ -368,10 +368,10 @@ public:
         return task_manager_.adjust_task_priority(id, priority);
     }
 
-    void load_all_handlers() {
-        protocol_registry_.load_builtin_handlers();
-
-        // 为已注册的处理器设置 registry
+    void register_builtin_handlers(void (*loader)(ProtocolRegistry&)) {
+        if (loader) {
+            loader(protocol_registry_);
+        }
         setup_handler_registry(&protocol_registry_);
     }
 
@@ -406,15 +406,17 @@ private:
 // DownloadEngine 实现
 DownloadEngine::DownloadEngine()
     : impl_(std::make_unique<Impl>(EngineConfig{})) {
-    impl_->load_all_handlers();
 }
 
 DownloadEngine::DownloadEngine(const EngineConfig& config)
     : impl_(std::make_unique<Impl>(config)) {
-    impl_->load_all_handlers();
 }
 
 DownloadEngine::~DownloadEngine() = default;
+
+void DownloadEngine::register_builtin_handlers(void (*loader)(ProtocolRegistry&)) {
+    impl_->register_builtin_handlers(loader);
+}
 
 DownloadTask::Ptr DownloadEngine::add_task(const std::string& url,
                                             const DownloadOptions& options) {

@@ -215,7 +215,6 @@ target_link_libraries(falcon-desktop PRIVATE
     Qt6::Multimedia
     Falcon::core
     Falcon::protocols
-    Falcon::builtin_protocol_handlers
     Falcon::storage
     Falcon::drives
     falcon_task_files
@@ -240,7 +239,7 @@ if(NOT TARGET falcon_daemon_rpc_client)
         "falcon-desktop requires falcon_daemon_rpc_client (needs nlohmann_json + CURL). "
         "Keep FALCON_BUILD_DAEMON=ON or install the missing dependencies.")
 endif()
-target_link_libraries(falcon-desktop PRIVATE falcon_daemon_rpc_client)
+target_link_libraries(falcon-desktop PRIVATE falcon_daemon_rpc_client falcon_task_files)
 
 # libarchive（可选接入；编译定义即功能闸：见 archive_extract.cpp）
 if(LibArchive_FOUND)

@@ -127,6 +127,7 @@ endif()
 # ============================================================================
 
 add_library(falcon_protocols
+    src/builtin_protocol_handlers.cpp
     src/segment_downloader.cpp
     src/incremental_download.cpp
     src/incremental_download_core.cpp
@@ -171,10 +172,6 @@ if(BUILD_SHARED_LIBS)
     # （无任何 __declspec 接线），共享构建导出表为空 = 坏 DLL。CMake 在
     # MSVC 构建期枚举符号生成 .def 自动导出（非 MSVC 平台忽略此属性）
     set_target_properties(falcon_protocols PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON)
-    # MSVC 弱符号歧义注记：core 的 builtin_protocol_handlers_stub.cpp 用
-    # __attribute__((weak))（MSVC 不支持 → 强符号），共享构建下 core.dll
-    # 与 protocols.dll 都导出这两个符号，由链接序（直接依赖先于传递依赖）
-    # 决定解析——与根 CLAUDE.md 记录的消费方链接序约束同构
 endif()
 
 target_link_libraries(falcon_protocols
@@ -436,51 +433,6 @@ if(FALCON_ENABLE_HLS)
         target_compile_definitions(falcon_protocols PRIVATE FALCON_HLS_NO_JSON)
     endif()
 endif()
-
-# ============================================================================
-# 内置协议处理器注册锚点（对象库）
-#
-# register_builtin_protocol_handlers 的强符号定义必须以目标文件形式进入
-# 最终链接，否则静态库场景下 core 中的弱符号 stub 可能优先被解析，
-# 导致可执行文件（CLI/Daemon）拿不到任何内置协议处理器。
-# 需要内置协议的可执行文件除链接 Falcon::protocols 外，
-# 还应链接 falcon_builtin_protocol_handlers 以强制纳入强符号定义。
-# ============================================================================
-
-add_library(falcon_builtin_protocol_handlers OBJECT
-    src/builtin_protocol_handlers.cpp
-)
-add_library(Falcon::builtin_protocol_handlers ALIAS falcon_builtin_protocol_handlers)
-
-target_compile_features(falcon_builtin_protocol_handlers PRIVATE cxx_std_17)
-
-target_link_libraries(falcon_builtin_protocol_handlers
-    PRIVATE
-        falcon_core
-)
-
-target_include_directories(falcon_builtin_protocol_handlers
-    PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/src
-        ${CMAKE_CURRENT_SOURCE_DIR}/include
-)
-
-if(WIN32)
-    target_compile_definitions(falcon_builtin_protocol_handlers PRIVATE NOMINMAX)
-endif()
-
-# 镜像 falcon_protocols 的插件编译宏，保证强符号与库内编译结果一致
-get_target_property(FALCON_PROTO_COMPILE_DEFS falcon_protocols COMPILE_DEFINITIONS)
-if(FALCON_PROTO_COMPILE_DEFS)
-    target_compile_definitions(falcon_builtin_protocol_handlers
-        PRIVATE ${FALCON_PROTO_COMPILE_DEFS}
-    )
-endif()
-
-# 对象同时进入 falcon_protocols 归档，保持库内容不变
-target_sources(falcon_protocols PRIVATE
-    $<TARGET_OBJECTS:falcon_builtin_protocol_handlers>
-)
 
 # ============================================================================
 # Installation rules

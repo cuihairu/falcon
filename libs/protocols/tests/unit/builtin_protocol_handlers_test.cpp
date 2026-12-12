@@ -1,7 +1,7 @@
 // Test that register_builtin_protocol_handlers() registers the correct
 // protocol handlers when falcon_protocols is linked.
 
-#include <falcon/protocol_registry.hpp>
+#include <falcon/protocols/builtin_handlers.hpp>
 
 #include <gtest/gtest.h>
 
@@ -44,7 +44,7 @@ TEST(BuiltinProtocolHandlersTest, BuiltinProtocolDescriptionReflectsRegistryInte
 TEST(BuiltinProtocolHandlersTest, LoadBuiltinHandlersRegistersHttpWhenEnabled) {
 #if defined(FALCON_ENABLE_HTTP) || defined(FALCON_ENABLE_HTTP_PLUGIN)
     falcon::ProtocolRegistry registry;
-    registry.load_builtin_handlers();
+    falcon::register_builtin_protocol_handlers(registry);
 
     EXPECT_NE(registry.get_handler("http"), nullptr);
 
@@ -59,7 +59,7 @@ TEST(BuiltinProtocolHandlersTest, LoadBuiltinHandlersRegistersHttpWhenEnabled) {
 TEST(BuiltinProtocolHandlersTest, LoadBuiltinHandlersRegistersFtpWhenEnabled) {
 #ifdef FALCON_ENABLE_FTP_PLUGIN
     falcon::ProtocolRegistry registry;
-    registry.load_builtin_handlers();
+    falcon::register_builtin_protocol_handlers(registry);
 
     EXPECT_NE(registry.get_handler("ftp"), nullptr);
 
@@ -74,7 +74,7 @@ TEST(BuiltinProtocolHandlersTest, LoadBuiltinHandlersRegistersFtpWhenEnabled) {
 TEST(BuiltinProtocolHandlersTest, SupportedSchemesIncludeHttpHttps) {
 #if defined(FALCON_ENABLE_HTTP) || defined(FALCON_ENABLE_HTTP_PLUGIN)
     falcon::ProtocolRegistry registry;
-    registry.load_builtin_handlers();
+    falcon::register_builtin_protocol_handlers(registry);
 
     auto schemes = registry.supported_schemes();
     EXPECT_NE(std::find(schemes.begin(), schemes.end(), "http"), schemes.end());
@@ -88,7 +88,7 @@ TEST(BuiltinProtocolHandlersTest, SupportedSchemesIncludeHttpHttps) {
 TEST(BuiltinProtocolHandlersTest, CanHandleHttpUrl) {
 #if defined(FALCON_ENABLE_HTTP) || defined(FALCON_ENABLE_HTTP_PLUGIN)
     falcon::ProtocolRegistry manager;
-    manager.load_builtin_handlers();
+    falcon::register_builtin_protocol_handlers(manager);
 
     EXPECT_TRUE(manager.supports_url("http://example.com/file.zip"));
     EXPECT_TRUE(manager.supports_url("https://example.com/file.zip"));
@@ -100,7 +100,7 @@ TEST(BuiltinProtocolHandlersTest, CanHandleHttpUrl) {
 TEST(BuiltinProtocolHandlersTest, GetPluginByUrlRoutesCorrectly) {
 #if defined(FALCON_ENABLE_HTTP) || defined(FALCON_ENABLE_HTTP_PLUGIN)
     falcon::ProtocolRegistry manager;
-    manager.load_builtin_handlers();
+    falcon::register_builtin_protocol_handlers(manager);
 
     auto* handler = manager.get_handler_for_url("http://example.com/file.zip");
     ASSERT_NE(handler, nullptr);
@@ -118,7 +118,7 @@ TEST(BuiltinProtocolHandlersTest, GetPluginByUrlRoutesCorrectly) {
 TEST(BuiltinProtocolHandlersTest, LoadBuiltinHandlersRegistersMetalinkWhenEnabled) {
 #ifdef FALCON_ENABLE_METALINK_PLUGIN
     falcon::ProtocolRegistry registry;
-    registry.load_builtin_handlers();
+    falcon::register_builtin_protocol_handlers(registry);
 
     ASSERT_NE(registry.get_handler("metalink"), nullptr);
 
@@ -133,7 +133,7 @@ TEST(BuiltinProtocolHandlersTest, LoadBuiltinHandlersRegistersMetalinkWhenEnable
 TEST(BuiltinProtocolHandlersTest, MetalinkUrlRoutesBeforeGenericHttp) {
 #ifdef FALCON_ENABLE_METALINK_PLUGIN
     falcon::ProtocolRegistry manager;
-    manager.load_builtin_handlers();
+    falcon::register_builtin_protocol_handlers(manager);
 
     auto* handler = manager.get_handler_for_url(
         "http://mirror.example.com/ubuntu.iso.meta4");

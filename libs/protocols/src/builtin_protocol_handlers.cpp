@@ -1,4 +1,4 @@
-#include <falcon/protocol_registry.hpp>
+#include <falcon/protocols/builtin_handlers.hpp>
 
 #if defined(FALCON_ENABLE_HTTP_PLUGIN) || defined(FALCON_ENABLE_HTTP)
 #include "../plugins/http/http_handler.hpp"

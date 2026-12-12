@@ -12,7 +12,7 @@
 
 #include "plugins/webdav/webdav_handler.hpp"
 #include <falcon/detail/injection.hpp>
-#include <falcon/protocol_registry.hpp>
+#include <falcon/protocols/builtin_handlers.hpp>
 #include <falcon/download_options.hpp>
 #include <falcon/download_task.hpp>
 #include <falcon/exceptions.hpp>
@@ -125,7 +125,7 @@ TEST_F(WebdavHandlerTest, ProtocolRegistryLoadsWebdavHandler) {
 #endif
 
     falcon::ProtocolRegistry registry;
-    registry.load_builtin_handlers();
+    falcon::register_builtin_protocol_handlers(registry);
     const auto schemes = registry.supported_schemes();
     EXPECT_TRUE(std::find(schemes.begin(), schemes.end(), "dav") !=
                 schemes.end());

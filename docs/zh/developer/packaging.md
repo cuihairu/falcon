@@ -248,9 +248,9 @@ CI 三平台端口冒烟。本设计只留判定注记，不预做。
   消费方查找是三份同族逻辑；收敛手段是打标变量单一事实源 + 三处投影
   注释互指（不抽象共享 cmake 模块——vcpkg 端口形态下 include 路径
   不可控，显式重复优于隐式耦合）；
-- **OBJECT 库 falcon_builtin_protocol_handlers**：归档内嵌进
-  falcon_protocols（同一 CMakeLists），端口拆分零影响；weak/strong
-  符号注意事项（批次 F 教训）随包走不变；
+- **内置协议注册编进 `falcon_protocols`**（`src/builtin_protocol_handlers.cpp`），
+  由各应用入口显式调用 `DownloadEngine::register_builtin_handlers`；端口拆分
+  零影响，且不再需要弱/强符号技巧；
 - **头文件转发 shim**（24 枚旧路径）：随各包 DIRECTORY 安装规则继续
   安装；BT shim 悬空排除逻辑（#12 mtime 教训）在 FalconProtocols
   导出中原样保留；

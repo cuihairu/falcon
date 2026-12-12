@@ -14,10 +14,10 @@
 #include <vector>
 
 /// test:// 协议的阻塞 handler（json_rpc_storage_test.cpp 同款形态）。
-/// 测试二进制不引用 protocols 符号时 GNU ld 归档单次扫描会让 core 的
-/// weak 空 stub 生效（load_builtin_handlers 注册 0 个 handler），任何
-/// http:// URL 都抛 UnsupportedProtocolException——注册自定义 handler
-/// 既有确定性又规避该链接陷阱。download 阻塞至任务终态/暂停。
+/// 引擎不再自动装载内置协议（core 已无弱符号桩），测试二进制若未显式
+/// 调用 falcon::register_builtin_protocol_handlers 就注册 0 个 handler，
+/// 任何 http:// URL 都抛 UnsupportedProtocolException——注册自定义
+/// handler 既有确定性又不依赖构建宏。download 阻塞至任务终态/暂停。
 class BlockingTestHandler final : public falcon::IProtocolHandler {
 public:
     std::string protocol_name() const override { return "test"; }

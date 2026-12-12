@@ -19,14 +19,6 @@
 
 namespace falcon {
 
-struct BuiltinProtocolInfo {
-    std::string protocol;
-    std::string display_name;
-    std::vector<std::string> schemes;
-    bool compiled_in = false;
-    bool registry_integrated = false;
-};
-
 /**
  * @class ProtocolRegistry
  * @brief Registry for protocol handlers
@@ -79,12 +71,6 @@ public:
     IProtocolHandler* get_handler_for_url(const std::string& url) const;
 
     /**
-     * @brief Load all built-in protocol handlers
-     * @note This function is implemented in the protocols library
-     */
-    void load_builtin_handlers();
-
-    /**
      * @brief Get all supported protocols
      * @return Vector of supported protocol names
      */
@@ -120,24 +106,5 @@ private:
     /// 无锁查找：要求调用方已持有 mutex_（共享或独占）
     IProtocolHandler* find_handler_unlocked(const std::string& protocol) const;
 };
-
-/**
- * Register built-in protocol handlers.
- *
- * This function is implemented in the protocols library so that
- * falcon_core does not depend on concrete protocol implementations.
- *
- * @param registry The registry to register handlers to
- */
-void register_builtin_protocol_handlers(ProtocolRegistry& registry);
-
-/**
- * Describe built-in protocol support compiled into the current binary.
- *
- * `compiled_in` indicates the protocol implementation is enabled in this build.
- * `registry_integrated` indicates the implementation is currently wired into
- * `ProtocolRegistry` / `DownloadEngine` automatic loading.
- */
-std::vector<BuiltinProtocolInfo> describe_builtin_protocols();
 
 } // namespace falcon

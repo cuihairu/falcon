@@ -18,6 +18,7 @@
 #include <falcon/download_task.hpp>
 #include <falcon/exceptions.hpp>
 #include <falcon/protocol_registry.hpp>
+#include <falcon/protocols/builtin_handlers.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -222,6 +223,7 @@ TEST_F(ThunderPluginTest, XLDirectLinkDownloadsThroughSharedEntry) {
     options.resume_enabled = false;
 
     falcon::DownloadEngine engine;
+    engine.register_builtin_handlers(falcon::register_builtin_protocol_handlers);
     auto task = engine.add_task(wrapped, options);
     ASSERT_NE(task, nullptr);
     ASSERT_TRUE(engine.start_task(task->id()));
@@ -304,6 +306,7 @@ TEST_F(ThunderPluginTest, WrappedLinkDownloadsThroughSharedEntry) {
     // 共用任务入口：引擎构造即装载内建处理器（含 thunder 与 http），
     // 包装链接交给引擎路由——不预先手工插处理器
     falcon::DownloadEngine engine;
+    engine.register_builtin_handlers(falcon::register_builtin_protocol_handlers);
     auto task = engine.add_task(wrapped, options);
     ASSERT_NE(task, nullptr);
     ASSERT_TRUE(engine.start_task(task->id()));
@@ -402,6 +405,7 @@ TEST_F(ThunderPluginTest, WrappedLinkPreservesSignedUrlAuthParams) {
 
     // 授权成功：200 + 成品逐字节一致 + 服务器看到的请求目标原样
     falcon::DownloadEngine engine_ok;
+    engine_ok.register_builtin_handlers(falcon::register_builtin_protocol_handlers);
     auto ok = run_wrapped(engine_ok, wrapped_of("/ok.bin"), dir.string(),
                           "ok.bin");
     ASSERT_NE(ok, nullptr);
@@ -413,6 +417,7 @@ TEST_F(ThunderPluginTest, WrappedLinkPreservesSignedUrlAuthParams) {
     // 拒绝：403 如实映射任务失败，签名 query 原样送达（错的也要按
     // 原样送出去，源才有资格判「拒绝」）
     falcon::DownloadEngine engine_denied;
+    engine_denied.register_builtin_handlers(falcon::register_builtin_protocol_handlers);
     auto denied =
         run_wrapped(engine_denied, wrapped_of("/denied.bin"), dir.string(),
                     "denied.bin");
@@ -423,6 +428,7 @@ TEST_F(ThunderPluginTest, WrappedLinkPreservesSignedUrlAuthParams) {
 
     // 过期：410 同样如实映射失败
     falcon::DownloadEngine engine_expired;
+    engine_expired.register_builtin_handlers(falcon::register_builtin_protocol_handlers);
     auto expired =
         run_wrapped(engine_expired, wrapped_of("/expired.bin"), dir.string(),
                     "expired.bin");

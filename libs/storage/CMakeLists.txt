@@ -252,7 +252,10 @@ if(FALCON_ENABLE_RESOURCE_BROWSER)
         if(LIBSMB2_LIBRARY)
             if(NOT TARGET FalconSmb2::libsmb2)
                 add_library(FalconSmb2::libsmb2 UNKNOWN IMPORTED)
-                if(LIBSMB2_LIBRARY MATCHES "^/")
+                # Windows 上 vcpkg 的模块模式回的是 "C:/.../smb2.lib" 全路径，
+                # 旧判据 "^/" 只认 POSIX 绝对路径，会掉进 find_library 分支
+                # 得到 ...-NOTFOUND（缺 pkg-config 的新树必然踩到）。
+                if(IS_ABSOLUTE "${LIBSMB2_LIBRARY}")
                     set_target_properties(FalconSmb2::libsmb2 PROPERTIES
                         IMPORTED_LOCATION "${LIBSMB2_LIBRARY}")
                 else()

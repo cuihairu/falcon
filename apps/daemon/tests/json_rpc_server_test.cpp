@@ -18,8 +18,10 @@
 #include <cstring>
 #include <memory>
 
+#ifndef _WIN32
 #include <fcntl.h>
 #include <poll.h>
+#endif
 
 #include <filesystem>
 #include <fstream>
@@ -84,6 +86,17 @@ static void ensure_winsock_started() {
 using recv_send_size_t = ssize_t;
 static int socket_close(int fd) { return ::close(fd); }
 static void ensure_winsock_started() {}
+#endif
+
+#ifdef _WIN32
+namespace {
+// 回环 UDP/TCP 助手直接调 socket API：任何 helper 第一次用 socket 前都要
+// 完成 WSAStartup，否则 ::socket 返回 WSANOTINITIALISED。用静态对象兜底。
+struct WinsockBootstrap {
+    WinsockBootstrap() { ensure_winsock_started(); }
+};
+WinsockBootstrap g_winsock_bootstrap;
+} // namespace
 #endif
 
 struct ScopedFd {
@@ -475,11 +488,19 @@ public:
         if (::listen(fd_, 8) != 0) return false;
         // 非阻塞监听 + poll 轮询：stop() 关 fd 不会唤醒阻塞中的 accept
         //（Linux 语义），轮询才保证 join 能收尾
+        // 非阻塞监听：POSIX 用 fcntl，Windows 用 ioctlsocket（FIONBIO）
+#ifdef _WIN32
+        u_long mode = 1;
+        if (::ioctlsocket(fd_, FIONBIO, &mode) != 0) {
+            return false;
+        }
+#else
         const int flags = ::fcntl(fd_, F_GETFL, 0);
         if (flags < 0
             || ::fcntl(fd_, F_SETFL, flags | O_NONBLOCK) != 0) {
             return false;
         }
+#endif
         socklen_t len = sizeof(addr);
         if (::getsockname(fd_, reinterpret_cast<sockaddr*>(&addr), &len) != 0) {
             return false;
@@ -573,10 +594,18 @@ private:
                 std::lock_guard<std::mutex> lock(mutex_);
                 if (stop_) return;
             }
+            // 200ms 轮询：stop() 关 fd 不保证唤醒阻塞 accept，轮询才收得住
+#ifdef _WIN32
+            WSAPOLLFD p{};
+            p.fd = fd_;
+            p.events = POLLIN;
+            const int ready = ::WSAPoll(&p, 1, 200);
+#else
             pollfd p{};
             p.fd = fd_;
             p.events = POLLIN;
             const int ready = ::poll(&p, 1, 200);
+#endif
             if (ready <= 0) continue;
             const int client = ::accept(fd_, nullptr, nullptr);
             if (client < 0) {

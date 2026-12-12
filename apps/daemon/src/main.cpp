@@ -4,6 +4,7 @@
 #include <falcon/logger.hpp>
 #include <falcon/event_listener.hpp>
 #include <falcon/pull/segmented_puller.hpp>
+#include <falcon/protocols/builtin_handlers.hpp>
 
 #include "rpc/json_rpc_server.hpp"
 #include "rpc/browse_service.hpp"
@@ -314,6 +315,7 @@ int main(int argc, char* argv[]) {
 
         // Create download engine
         falcon::DownloadEngine engine;
+        engine.register_builtin_handlers(falcon::register_builtin_protocol_handlers);
 
         // 应用配置文件的下载参数（引擎运行时可调，SIGHUP 重载同样走这里）
         if (download_config.max_concurrent_tasks) {

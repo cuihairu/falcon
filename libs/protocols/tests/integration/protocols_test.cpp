@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 #include <falcon/falcon.hpp>
 #include <falcon/protocol_registry.hpp>
+#include <falcon/protocols/builtin_handlers.hpp>
 #include <thread>
 #include <chrono>
 
@@ -18,7 +19,8 @@ protected:
     void SetUp() override {
         engine = std::make_unique<DownloadEngine>();
 
-        // Note: Built-in handlers are loaded automatically by DownloadEngine constructor
+        // 内置协议注册已改为入口显式调用（core 不再持弱符号桩）
+        engine->register_builtin_handlers(falcon::register_builtin_protocol_handlers);
 
         // 列出支持的协议
         protocols = engine->get_supported_protocols();

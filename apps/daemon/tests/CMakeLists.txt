@@ -123,6 +123,9 @@ add_executable(falcon_daemon_swarm_data_service_tests
 target_link_libraries(falcon_daemon_swarm_data_service_tests
     PRIVATE
         Falcon::protocols
+        # config.hpp -> "daemon/daemon.hpp" 已随 libs/common 下沉，需经
+        # falcon_daemon_core 取得 libs/common/include 的公开头路径
+        falcon_daemon_core
         GTest::gtest
         GTest::gtest_main
         Threads::Threads

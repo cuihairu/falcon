@@ -94,10 +94,6 @@ IProtocolHandler* ProtocolRegistry::get_handler_for_url(const std::string& url) 
     return nullptr;
 }
 
-void ProtocolRegistry::load_builtin_handlers() {
-    register_builtin_protocol_handlers(*this);
-}
-
 std::vector<std::string> ProtocolRegistry::supported_protocols() const {
     std::vector<std::string> protocols;
 
