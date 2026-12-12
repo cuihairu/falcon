@@ -17,12 +17,14 @@
 #include <QCheckBox>
 #include <QEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QDialog>
 #include <QKeyEvent>
 #include <QScopedPointer>
 #include <QMenu>
 #include <QSettings>
+#include <QSpinBox>
 #include <QTimer>
 #include <QSystemTrayIcon>
 #include <QStringList>
@@ -35,6 +37,7 @@
 #include "main_window.hpp"
 #include "navigation/sidebar.hpp"
 #include "pages/settings_page.hpp"
+#include "services/search_engine_catalog.hpp"
 #include "widgets/tray_menu.hpp"
 
 namespace {
@@ -220,6 +223,50 @@ TEST(SettingsFeatureFlags, CheckboxesRoundTripAndEmit)
     EXPECT_EQ(account_emits, 1) << "用户侧勾选必须发出 account_feature_toggled";
     EXPECT_TRUE(page.is_cross_device_feature_enabled());
     EXPECT_TRUE(page.is_account_feature_enabled());
+}
+
+// 资源搜索组的全局参数行（todo UI-RD-002 差异 69）：并发请求数 / 超时时间 /
+// 出站代理直接写 engines.json global_settings，SearchService 每次搜索读取。
+TEST(SettingsFeatureFlags, SearchEngineGlobalSettingsControlsPersist)
+{
+    falcon::desktop::SettingsPage page;
+    settle(page);
+
+    auto* concurrency = page.findChild<QSpinBox*>("searchConcurrencySpin");
+    auto* timeout = page.findChild<QSpinBox*>("searchTimeoutSpin");
+    auto* proxy_check = page.findChild<QCheckBox*>("searchProxyCheck");
+    auto* proxy_host = page.findChild<QLineEdit*>("searchProxyHostEdit");
+    auto* proxy_port = page.findChild<QSpinBox*>("searchProxyPortSpin");
+    ASSERT_NE(concurrency, nullptr);
+    ASSERT_NE(timeout, nullptr);
+    ASSERT_NE(proxy_check, nullptr);
+    ASSERT_NE(proxy_host, nullptr);
+    ASSERT_NE(proxy_port, nullptr);
+
+    // 控件默认值与模板一致；代理地址在未启用时不可编辑
+    EXPECT_EQ(concurrency->value(), 3);
+    EXPECT_EQ(timeout->value(), 30);
+    EXPECT_FALSE(proxy_check->isChecked());
+    EXPECT_FALSE(proxy_host->isEnabled());
+    EXPECT_FALSE(proxy_port->isEnabled());
+
+    // 用户改值即落盘（最后改端口，顺带把主机文本一起持久化）
+    concurrency->setValue(5);
+    timeout->setValue(45);
+    proxy_check->setChecked(true);
+    EXPECT_TRUE(proxy_host->isEnabled());
+    proxy_host->setText(QStringLiteral("127.0.0.1"));
+    proxy_port->setValue(7890);
+
+    falcon::desktop::SearchEngineCatalog catalog(
+        falcon::desktop::SearchEngineCatalog::default_path());
+    ASSERT_TRUE(catalog.load());
+    const auto& settings = catalog.global_settings();
+    EXPECT_EQ(settings.parallel_requests, 5);
+    EXPECT_EQ(settings.timeout_seconds, 45);
+    EXPECT_TRUE(settings.proxy_enabled);
+    EXPECT_EQ(settings.proxy_host, "127.0.0.1");
+    EXPECT_EQ(settings.proxy_port, 7890);
 }
 
 // Test-only door into MainWindow's private quit/save (MainWindow names this

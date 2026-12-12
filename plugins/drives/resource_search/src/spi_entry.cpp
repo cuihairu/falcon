@@ -122,6 +122,7 @@ SearchQuery query_from_abi(const falcon_search_query& raw) {
     query.page = raw.page;
     query.sort_by = abi::copy(raw.sort_by);
     query.sort_desc = raw.sort_desc;
+    query.timeout_seconds = raw.timeout_seconds;
     return query;
 }
 

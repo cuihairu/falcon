@@ -11,6 +11,8 @@
 #include "../services/search_engine_catalog.hpp"
 
 #include <QFontMetrics>
+#include <QFormLayout>
+#include <QFrame>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QMessageBox>
@@ -39,6 +41,104 @@ QWidget* SettingsPage::create_search_engines_section_widget()
     rows_layout->setSpacing(8);
     layout->addWidget(search_engine_rows_host_);
     rebuild_search_engine_rows();
+
+    // ---- 全局搜索参数（原型资源站组底部三行） -----------------------------
+    // 数据面：engines.json global_settings；SearchService 每次搜索读取，
+    // 真接 ResourceSearchManager（并发闸 / 单站超时）与宿主 HTTP 代理。
+    CatalogGlobalSettings settings;
+    {
+        SearchEngineCatalog catalog(search_config_path_);
+        if (catalog.load()) {
+            settings = catalog.global_settings();
+        }
+    }
+
+    auto* separator = new QFrame(this);
+    separator->setFrameShape(QFrame::HLine);
+    separator->setObjectName("settingsSeparator");
+    layout->addWidget(separator);
+
+    auto* global_form = new QFormLayout;
+    global_form->setSpacing(12);
+    global_form->setContentsMargins(0, 0, 0, 0);
+    global_form->setLabelAlignment(Qt::AlignRight);
+
+    auto* concurrency_row = new QHBoxLayout;
+    concurrency_row->setSpacing(8);
+    auto* concurrency_spin = new QSpinBox(this);
+    concurrency_spin->setObjectName("searchConcurrencySpin");
+    concurrency_spin->setRange(1, 16);
+    concurrency_spin->setValue(settings.parallel_requests);
+    concurrency_spin->setMaximumWidth(90);
+    concurrency_spin->setToolTip(
+        tr("同时向几个站点发起搜索；超出的站点排队等待"));
+    concurrency_row->addWidget(concurrency_spin);
+    concurrency_row->addStretch();
+    global_form->addRow(tr("并发请求数"), concurrency_row);
+
+    auto* timeout_row = new QHBoxLayout;
+    timeout_row->setSpacing(8);
+    auto* timeout_spin = new QSpinBox(this);
+    timeout_spin->setObjectName("searchTimeoutSpin");
+    timeout_spin->setRange(1, 300);
+    timeout_spin->setSuffix(tr(" 秒"));
+    timeout_spin->setValue(settings.timeout_seconds);
+    timeout_spin->setMaximumWidth(110);
+    timeout_spin->setToolTip(tr("单个站点请求的超时时间"));
+    timeout_row->addWidget(timeout_spin);
+    timeout_row->addStretch();
+    global_form->addRow(tr("超时时间"), timeout_row);
+
+    auto* proxy_row = new QHBoxLayout;
+    proxy_row->setSpacing(8);
+    auto* proxy_check = new QCheckBox(tr("启用"), this);
+    proxy_check->setObjectName("searchProxyCheck");
+    proxy_check->setChecked(settings.proxy_enabled);
+    proxy_row->addWidget(proxy_check);
+
+    auto* proxy_host = new QLineEdit(this);
+    proxy_host->setObjectName("searchProxyHostEdit");
+    proxy_host->setPlaceholderText(tr("代理主机，如 127.0.0.1"));
+    proxy_host->setText(QString::fromStdString(settings.proxy_host));
+    proxy_host->setEnabled(settings.proxy_enabled);
+    proxy_row->addWidget(proxy_host, 1);
+
+    auto* proxy_port = new QSpinBox(this);
+    proxy_port->setObjectName("searchProxyPortSpin");
+    proxy_port->setRange(0, 65535);
+    proxy_port->setSpecialValueText(tr("端口"));
+    proxy_port->setMaximumWidth(110);
+    proxy_port->setValue(settings.proxy_port);
+    proxy_port->setEnabled(settings.proxy_enabled);
+    proxy_row->addWidget(proxy_port);
+    global_form->addRow(tr("出站代理"), proxy_row);
+
+    layout->addLayout(global_form);
+
+    const auto persist_global = [this, concurrency_spin, timeout_spin,
+                                 proxy_check, proxy_host, proxy_port]() {
+        CatalogGlobalSettings updated;
+        updated.parallel_requests = concurrency_spin->value();
+        updated.timeout_seconds = timeout_spin->value();
+        updated.proxy_enabled = proxy_check->isChecked();
+        updated.proxy_host = proxy_host->text().trimmed().toStdString();
+        updated.proxy_port = proxy_port->value();
+        SearchEngineCatalog(search_config_path_).set_global_settings(updated);
+    };
+    connect(concurrency_spin, QOverload<int>::of(&QSpinBox::valueChanged),
+            this, [persist_global](int) { persist_global(); });
+    connect(timeout_spin, QOverload<int>::of(&QSpinBox::valueChanged),
+            this, [persist_global](int) { persist_global(); });
+    connect(proxy_port, QOverload<int>::of(&QSpinBox::valueChanged),
+            this, [persist_global](int) { persist_global(); });
+    connect(proxy_host, &QLineEdit::editingFinished,
+            this, [persist_global]() { persist_global(); });
+    connect(proxy_check, &QCheckBox::toggled, this,
+            [persist_global, proxy_host, proxy_port](bool checked) {
+                proxy_host->setEnabled(checked);
+                proxy_port->setEnabled(checked);
+                persist_global();
+            });
 
     // 说明文字
     auto* desc_label = new QLabel(

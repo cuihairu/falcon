@@ -35,7 +35,7 @@ extern "C" {
 #endif
 
 #define FALCON_PLUGIN_ABI_MAJOR 1u
-#define FALCON_PLUGIN_ABI_MINOR 0u
+#define FALCON_PLUGIN_ABI_MINOR 1u /* +falcon_search_query.timeout_seconds（尾部追加） */
 #define FALCON_PLUGIN_ABI_VERSION \
     ((FALCON_PLUGIN_ABI_MAJOR << 16) | FALCON_PLUGIN_ABI_MINOR)
 #define FALCON_PLUGIN_ABI_COMPATIBLE(v) \
@@ -243,6 +243,8 @@ typedef struct falcon_search_query {
     int32_t page;
     falcon_str sort_by;
     bool sort_desc;
+    /* 单站请求超时（秒）；0 = 插件缺省（30）。尾部追加，旧插件忽略。 */
+    int32_t timeout_seconds;
 } falcon_search_query;
 
 typedef struct falcon_search_engine_config {

@@ -15,11 +15,26 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <string>
 
 namespace falcon {
 namespace protocols {
 namespace {
+
+/// 出站代理（进程级）。资源搜索等「可选出站代理」配置经此下发；
+/// 读侧在每次请求前取快照，写侧一把锁，避免与并发请求竞争。
+std::mutex& proxy_mutex()
+{
+    static std::mutex value;
+    return value;
+}
+
+std::string& proxy_slot()
+{
+    static std::string value;
+    return value;
+}
 
 void* host_allocate(void*, size_t bytes) {
     return std::malloc(bytes ? bytes : 1);
@@ -95,6 +110,12 @@ void do_request(void* host_data, const falcon_host_api* api,
                      timeout_seconds > 0 ? timeout_seconds : 30);
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
     curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
+    {
+        std::lock_guard<std::mutex> lock(proxy_mutex());
+        if (!proxy_slot().empty()) {
+            curl_easy_setopt(curl, CURLOPT_PROXY, proxy_slot().c_str());
+        }
+    }
     if (header_list) {
         curl_easy_setopt(curl, CURLOPT_HTTPHEADER, header_list);
     }
@@ -182,6 +203,18 @@ const falcon_host_api* host_api() {
         return value;
     }();
     return &api;
+}
+
+void set_host_http_proxy(const std::string& proxy_url)
+{
+    std::lock_guard<std::mutex> lock(proxy_mutex());
+    proxy_slot() = proxy_url;
+}
+
+std::string host_http_proxy()
+{
+    std::lock_guard<std::mutex> lock(proxy_mutex());
+    return proxy_slot();
 }
 
 } // namespace protocols

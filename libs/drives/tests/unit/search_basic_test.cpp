@@ -8,8 +8,11 @@
 #include <gtest/gtest.h>
 #include <falcon/drives/resource_search.hpp>
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <memory>
 #include <set>
+#include <thread>
 #include <vector>
 
 using namespace falcon::search;
@@ -233,4 +236,112 @@ TEST_F(SearchBasicTest, AvailabilityCheck) {
 TEST_F(SearchBasicTest, GetDelay) {
     MockSearchProvider provider("Test");
     EXPECT_EQ(provider.get_delay(), 100);
+}
+
+// ---------------------------------------------------------------------------
+// 并发闸 / 单站超时（todo UI-RD-002 差异 69 数据面）
+// ---------------------------------------------------------------------------
+
+/// 记录同时搜索的峰值线程数与 query.timeout_seconds
+class ProbeProvider : public ISearchProvider {
+public:
+    ProbeProvider(const std::string& name, std::atomic<int>& inflight,
+                  std::atomic<int>& peak, std::atomic<int>& seen_timeout)
+        : name_(name), inflight_(inflight), peak_(peak),
+          seen_timeout_(seen_timeout) {}
+
+    std::string name() const override { return name_; }
+
+    std::vector<SearchResult> search(const SearchQuery& query) override {
+        seen_timeout_.store(query.timeout_seconds);
+        const int now = inflight_.fetch_add(1) + 1;
+        int observed = peak_.load();
+        while (now > observed
+               && !peak_.compare_exchange_weak(observed, now)) {
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(80));
+        inflight_.fetch_sub(1);
+        return {};
+    }
+
+    bool is_available() override { return true; }
+    int get_delay() const override { return 0; }
+
+private:
+    std::string name_;
+    std::atomic<int>& inflight_;
+    std::atomic<int>& peak_;
+    std::atomic<int>& seen_timeout_;
+};
+
+TEST_F(SearchBasicTest, SearchConcurrencyLimitsInflightProviders)
+{
+    std::atomic<int> inflight{0};
+    std::atomic<int> peak{0};
+    std::atomic<int> seen_timeout{0};
+    for (int i = 0; i < 4; ++i) {
+        manager_->register_provider(std::make_unique<ProbeProvider>(
+            "Probe" + std::to_string(i), inflight, peak, seen_timeout));
+    }
+    manager_->set_search_concurrency(2);
+
+    SearchQuery query;
+    query.keyword = "limited";
+    manager_->search_all(query);
+
+    // 2 个在途 + 4 个引擎：峰值恰好到 2，绝不会超过
+    EXPECT_EQ(peak.load(), 2);
+    EXPECT_EQ(inflight.load(), 0);
+}
+
+TEST_F(SearchBasicTest, SearchConcurrencyFourAllowsAllProviders)
+{
+    std::atomic<int> inflight{0};
+    std::atomic<int> peak{0};
+    std::atomic<int> seen_timeout{0};
+    for (int i = 0; i < 4; ++i) {
+        manager_->register_provider(std::make_unique<ProbeProvider>(
+            "Probe" + std::to_string(i), inflight, peak, seen_timeout));
+    }
+    manager_->set_search_concurrency(4);
+
+    SearchQuery query;
+    query.keyword = "parallel";
+    manager_->search_all(query);
+
+    EXPECT_EQ(peak.load(), 4);
+}
+
+TEST_F(SearchBasicTest, GlobalTimeoutFillsUnsetQuery)
+{
+    std::atomic<int> inflight{0};
+    std::atomic<int> peak{0};
+    std::atomic<int> seen_timeout{0};
+    manager_->register_provider(std::make_unique<ProbeProvider>(
+        "Probe", inflight, peak, seen_timeout));
+    manager_->set_request_timeout_seconds(7);
+
+    SearchQuery query;
+    query.keyword = "timeout";
+    query.timeout_seconds = 0; // 未指定 → 用 manager 全局值
+    manager_->search_all(query);
+
+    EXPECT_EQ(seen_timeout.load(), 7);
+}
+
+TEST_F(SearchBasicTest, ExplicitQueryTimeoutWinsOverGlobal)
+{
+    std::atomic<int> inflight{0};
+    std::atomic<int> peak{0};
+    std::atomic<int> seen_timeout{0};
+    manager_->register_provider(std::make_unique<ProbeProvider>(
+        "Probe", inflight, peak, seen_timeout));
+    manager_->set_request_timeout_seconds(7);
+
+    SearchQuery query;
+    query.keyword = "timeout";
+    query.timeout_seconds = 12;
+    manager_->search_all(query);
+
+    EXPECT_EQ(seen_timeout.load(), 12);
 }

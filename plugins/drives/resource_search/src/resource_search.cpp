@@ -154,7 +154,8 @@ public:
             return results;
         }
 
-        // 发送请求
+        // 发送请求（超时由全局设置经 query 传入；0 = 缺省 30 秒）
+        crawler_->set_timeout(query.timeout_seconds > 0 ? query.timeout_seconds : 30);
         FALCON_LOG_DEBUG_STREAM("Searching " << config_.name << " with query: " << query.keyword);
         std::string response = crawler_->get(search_url);
 

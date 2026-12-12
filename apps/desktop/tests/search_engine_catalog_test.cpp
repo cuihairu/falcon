@@ -311,4 +311,152 @@ TEST(SearchEngineCatalogTest, TemplateShipsWeightOne)
     EXPECT_DOUBLE_EQ(catalog.engines().front().weight, 1.0);
 }
 
+// ---------------------------------------------------------------------------
+// global_settings（todo UI-RD-002 差异 69 数据面）：并发 / 超时 / 代理
+// ---------------------------------------------------------------------------
+
+TEST(SearchEngineCatalogTest, TemplateShipsGlobalSettingsDefaults)
+{
+    TempDir dir;
+    const std::string path = dir.engines_path();
+    ASSERT_TRUE(SearchEngineCatalog::ensure_default(path));
+
+    SearchEngineCatalog catalog(path);
+    ASSERT_TRUE(catalog.load());
+    const auto& settings = catalog.global_settings();
+    EXPECT_EQ(settings.parallel_requests, 3);
+    EXPECT_EQ(settings.timeout_seconds, 30);
+    EXPECT_FALSE(settings.proxy_enabled);
+    EXPECT_TRUE(settings.proxy_host.empty());
+    EXPECT_EQ(settings.proxy_port, 0);
+
+    // 模板写的是随包示例的键名（parallel_requests / timeout_seconds）
+    const std::string text = read_file(path);
+    EXPECT_NE(text.find("\"parallel_requests\": 3"), std::string::npos);
+    EXPECT_NE(text.find("\"timeout_seconds\": 30"), std::string::npos);
+    EXPECT_NE(text.find("\"enabled\": false"), std::string::npos);
+}
+
+TEST(SearchEngineCatalogTest, LoadGlobalSettingsParsesCustomValues)
+{
+    TempDir dir;
+    const std::string path = dir.engines_path();
+    write_file(path, R"({
+  "search_engines": [],
+  "global_settings": {
+    "parallel_requests": 5,
+    "timeout_seconds": 45,
+    "proxy": {"enabled": true, "host": "127.0.0.1", "port": 7890}
+  }
+})");
+
+    SearchEngineCatalog catalog(path);
+    ASSERT_TRUE(catalog.load());
+    const auto& settings = catalog.global_settings();
+    EXPECT_EQ(settings.parallel_requests, 5);
+    EXPECT_EQ(settings.timeout_seconds, 45);
+    EXPECT_TRUE(settings.proxy_enabled);
+    EXPECT_EQ(settings.proxy_host, "127.0.0.1");
+    EXPECT_EQ(settings.proxy_port, 7890);
+}
+
+TEST(SearchEngineCatalogTest, LoadGlobalSettingsClampsOutOfRangeValues)
+{
+    TempDir dir;
+    const std::string path = dir.engines_path();
+    write_file(path, R"({
+  "search_engines": [],
+  "global_settings": {
+    "parallel_requests": 0,
+    "timeout_seconds": 9999,
+    "proxy": {"enabled": true, "host": "h", "port": 70000}
+  }
+})");
+
+    SearchEngineCatalog catalog(path);
+    ASSERT_TRUE(catalog.load());
+    const auto& settings = catalog.global_settings();
+    EXPECT_EQ(settings.parallel_requests, 1);
+    EXPECT_EQ(settings.timeout_seconds, 300);
+    EXPECT_EQ(settings.proxy_port, 65535);
+}
+
+TEST(SearchEngineCatalogTest, LoadGlobalSettingsAcceptsLegacyAliases)
+{
+    TempDir dir;
+    const std::string path = dir.engines_path();
+    // 早期别名（todo 命名草稿）与旧模板的 proxy.enable 都要认
+    write_file(path, R"({
+  "search_engines": [],
+  "global_settings": {
+    "search_concurrency": 7,
+    "search_timeout_seconds": 12,
+    "proxy": {"enable": true, "host": "proxy.local", "port": 8080}
+  }
+})");
+
+    SearchEngineCatalog catalog(path);
+    ASSERT_TRUE(catalog.load());
+    const auto& settings = catalog.global_settings();
+    EXPECT_EQ(settings.parallel_requests, 7);
+    EXPECT_EQ(settings.timeout_seconds, 12);
+    EXPECT_TRUE(settings.proxy_enabled);
+    EXPECT_EQ(settings.proxy_host, "proxy.local");
+    EXPECT_EQ(settings.proxy_port, 8080);
+}
+
+TEST(SearchEngineCatalogTest, SetGlobalSettingsRoundTripsAndPreservesUnknownKeys)
+{
+    TempDir dir;
+    const std::string path = dir.engines_path();
+    write_file(path, R"({
+  "version": 1,
+  "_usage": {"how_to": "doc"},
+  "global_settings": {"default_delay_ms": 3000},
+  "search_engines": [
+    {"name": "mine", "base_url": "https://example.org", "enabled": true}
+  ]
+})");
+
+    SearchEngineCatalog catalog(path);
+    ASSERT_TRUE(catalog.load());
+
+    CatalogGlobalSettings updated;
+    updated.parallel_requests = 6;
+    updated.timeout_seconds = 60;
+    updated.proxy_enabled = true;
+    updated.proxy_host = "10.0.0.1";
+    updated.proxy_port = 3128;
+    ASSERT_TRUE(catalog.set_global_settings(updated));
+
+    // 重开实例读取：三组值都落盘
+    SearchEngineCatalog reloaded(path);
+    ASSERT_TRUE(reloaded.load());
+    const auto& settings = reloaded.global_settings();
+    EXPECT_EQ(settings.parallel_requests, 6);
+    EXPECT_EQ(settings.timeout_seconds, 60);
+    EXPECT_TRUE(settings.proxy_enabled);
+    EXPECT_EQ(settings.proxy_host, "10.0.0.1");
+    EXPECT_EQ(settings.proxy_port, 3128);
+
+    // 其余键原样保留：_usage / 引擎数组 / global_settings 内未知键
+    const std::string text = read_file(path);
+    EXPECT_NE(text.find("\"how_to\": \"doc\""), std::string::npos);
+    EXPECT_NE(text.find("\"default_delay_ms\": 3000"), std::string::npos);
+    EXPECT_NE(text.find("\"name\": \"mine\""), std::string::npos);
+    EXPECT_NE(text.find("\"parallel_requests\": 6"), std::string::npos);
+    // 旧拼写 enable 归一为 enabled，不再写回
+    EXPECT_EQ(text.find("\"enable\":"), std::string::npos);
+    EXPECT_NE(text.find("\"enabled\": true"), std::string::npos);
+}
+
+TEST(SearchEngineCatalogTest, SetGlobalSettingsFailsOnMissingFile)
+{
+    TempDir dir;
+    SearchEngineCatalog catalog(dir.engines_path());
+    CatalogGlobalSettings settings;
+    EXPECT_FALSE(catalog.set_global_settings(settings));
+    EXPECT_FALSE(fs::exists(dir.engines_path()));
+}
+
 } // namespace falcon::desktop

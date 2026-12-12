@@ -1,0 +1,17 @@
+todo UI-RD-002 差异 69 —— 设置页资源搜索全局参数（并发/超时/代理）落地证据
+日期: 2026-12-12
+
+测试
+- SearchEngineCatalogTest 全套 17 例 PASS（含新增 6 例: TemplateShipsGlobalSettingsDefaults /
+  LoadGlobalSettingsParsesCustomValues / LoadGlobalSettingsClampsOutOfRangeValues /
+  LoadGlobalSettingsAcceptsLegacyAliases / SetGlobalSettingsRoundTripsAndPreservesUnknownKeys /
+  SetGlobalSettingsFailsOnMissingFile）
+- SearchBasicTest 新增 4 例 PASS: SearchConcurrencyLimitsInflightProviders（峰值=2）/
+  SearchConcurrencyFourAllowsAllProviders / GlobalTimeoutFillsUnsetQuery /
+  ExplicitQueryTimeoutWinsOverGlobal
+- SettingsFeatureFlags.SearchEngineGlobalSettingsControlsPersist PASS（端到端: 控件改动→engines.json）
+- ctest -R 'Search|Discovery' → 111/111 passed
+
+截图（离屏 sandbox，QT_QPA_PLATFORM=offscreen）
+- ui-rd-002-d69-settings-search.png（亮色 1120）
+- ui-rd-002-d69-settings-search-dark.png（暗色 1120）

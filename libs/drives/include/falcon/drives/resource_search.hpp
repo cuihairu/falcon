@@ -47,6 +47,7 @@ struct SearchQuery {
     int page = 1;                // 页码
     std::string sort_by;         // 排序字段（size/seeds/date）
     bool sort_desc = true;       // 是否降序
+    int timeout_seconds = 30;    // 单站请求超时（<=0 由 manager 用全局值补）
 };
 
 /**
@@ -154,6 +155,20 @@ public:
      * @brief 设置全局搜索延迟
      */
     void set_global_delay(int delay_ms);
+
+    /**
+     * @brief 同时向几个站点发起搜索（默认 3；<=0 按 1）
+     *
+     * search_all() 以信号量限制在途 provider 数，超出的引擎排队等空位。
+     */
+    void set_search_concurrency(int concurrency);
+
+    /**
+     * @brief 单站请求超时（秒，默认 30；<=0 按 30）
+     *
+     * 传给插件侧 HTTP 请求（curl CURLOPT_TIMEOUT）。
+     */
+    void set_request_timeout_seconds(int seconds);
 
     /**
      * @brief 启用/禁用搜索引擎

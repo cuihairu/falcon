@@ -10,6 +10,7 @@
 #include "search_engine_catalog.hpp"
 
 #include <falcon/drives/resource_search.hpp>
+#include <falcon/protocols/host_api.hpp>
 
 #include <QMetaObject>
 #include <QtConcurrent/QtConcurrentRun>
@@ -44,6 +45,17 @@ quint64 size_unit_factor(const QString& unit)
 {
     return unit == QLatin1String("gb") ? 1024ull * 1024 * 1024
                                        : 1024ull * 1024;
+}
+
+/// engines.json 的代理配置 → curl 代理 URL（未启用/未填完整返回空 = 直连）
+std::string proxy_url_for(const CatalogGlobalSettings& settings)
+{
+    if (!settings.proxy_enabled || settings.proxy_host.empty()
+        || settings.proxy_port <= 0) {
+        return {};
+    }
+    return "http://" + settings.proxy_host + ":"
+           + std::to_string(settings.proxy_port);
 }
 
 } // namespace
@@ -134,6 +146,18 @@ void SearchService::run_search(quint64 seq, const QString& keyword,
                      tr("engines.json 无法加载（格式无效），请修正后重试。"));
         return;
     }
+
+    // 全局搜索参数（设置页「资源搜索」组）：并发站点数 / 单站超时 / 出站代理
+    const CatalogGlobalSettings& global = catalog.global_settings();
+    manager.set_search_concurrency(global.parallel_requests);
+    manager.set_request_timeout_seconds(global.timeout_seconds);
+    // 宿主 HTTP 只有进程级代理槽位：搜索期间挂上，结束后恢复原值
+    const std::string previous_proxy = falcon::protocols::host_http_proxy();
+    struct ProxyRestore {
+        std::string previous;
+        ~ProxyRestore() { falcon::protocols::set_host_http_proxy(previous); }
+    } proxy_restore{previous_proxy};
+    falcon::protocols::set_host_http_proxy(proxy_url_for(global));
 
     falcon::search::SearchQuery query;
     query.keyword = keyword.toStdString();

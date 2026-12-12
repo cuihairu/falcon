@@ -436,6 +436,7 @@ target_link_libraries(falcon_desktop_discovery_tests
         falcon_daemon_rpc_client
         Falcon::core
         Falcon::drives
+        Falcon::protocols
         GTest::gtest
         Threads::Threads
 )

@@ -29,6 +29,15 @@ struct CatalogEngine {
     std::map<std::string, std::string> headers;    ///< 可选：额外请求头
 };
 
+/// engines.json global_settings 的投影（搜索行为全局参数，与单个引擎无关）
+struct CatalogGlobalSettings {
+    int parallel_requests = 3;    ///< 同时向几个站点发起搜索（1..16）
+    int timeout_seconds = 30;     ///< 单站请求超时秒数（1..300）
+    bool proxy_enabled = false;   ///< 出站代理开关
+    std::string proxy_host;       ///< 代理主机（proxy_enabled 时生效）
+    int proxy_port = 0;           ///< 代理端口（0 = 未填）
+};
+
 /**
  * @brief 搜索引擎目录（~/.config/falcon/engines.json）
  *
@@ -60,8 +69,13 @@ public:
     bool load();
 
     const std::vector<CatalogEngine>& engines() const { return engines_; }
+    const CatalogGlobalSettings& global_settings() const { return global_settings_; }
     bool has_enabled() const;
     const std::string& path() const { return path_; }
+
+    /// 写回 global_settings（读-改-写；对象内未知键与 search_engines/_usage
+    /// 等其余顶层键原样保留）。文件缺失 / 损坏返回 false。
+    bool set_global_settings(const CatalogGlobalSettings& settings);
 
     /// 翻转指定引擎的 enabled 并原子落盘（重读完整 JSON，仅改该键——
     /// headers/params/selectors/_usage 等字段全保留）。
@@ -81,6 +95,7 @@ public:
 private:
     std::string path_;
     std::vector<CatalogEngine> engines_;
+    CatalogGlobalSettings global_settings_;
 };
 
 } // namespace falcon::desktop

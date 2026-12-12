@@ -82,11 +82,16 @@ std::string default_template_json()
             {"enabled", "是否启用（设置页可切换）"},
             {"delay_ms", "与上一引擎请求的最小间隔毫秒数"},
             {"weight", "排序权重（默认 1.0；发现页合并结果按 置信度×权重 排序，越大越靠前，0 = 不加权）"},
-            {"headers", "可选：额外请求头（键值对）"}}}};
+            {"headers", "可选：额外请求头（键值对）"},
+            {"global_settings.parallel_requests", "同时向几个站点发起搜索（1-16，默认 3）"},
+            {"global_settings.timeout_seconds", "单站请求超时秒数（1-300，默认 30）"},
+            {"global_settings.proxy", "出站代理：{enabled, host, port}；enabled=false 时直连"}}}};
 
     root["global_settings"] = nlohmann::json{
         {"default_delay_ms", 2000},
-        {"proxy", nlohmann::json{{"enable", false}, {"host", ""}, {"port", 0}}}};
+        {"parallel_requests", 3},
+        {"timeout_seconds", 30},
+        {"proxy", nlohmann::json{{"enabled", false}, {"host", ""}, {"port", 0}}}};
 
     root["search_engines"] = nlohmann::json::array({engine});
     return root.dump(2);
@@ -132,6 +137,62 @@ bool engine_from_json(const nlohmann::json& j, CatalogEngine& out)
     read_string_map("selectors", out.selectors);
     read_string_map("headers", out.headers);
     return true;
+}
+
+int clamp_int(int value, int lo, int hi)
+{
+    return value < lo ? lo : (value > hi ? hi : value);
+}
+
+/// global_settings 宽松投影：缺键/类型错按缺省，数值越界收敛到合法区间
+/// （与引擎 weight 的宽松语义一致，手改配置不整份拒绝）。
+/// 键名以本仓库 config/search_engines.json 既有拼写为准
+/// （parallel_requests / timeout_seconds / proxy.enabled），兼容早期别名。
+void parse_global_settings(const nlohmann::json& root,
+                           CatalogGlobalSettings& out)
+{
+    out = CatalogGlobalSettings{};
+    const auto it = root.find("global_settings");
+    if (it == root.end() || !it->is_object()) {
+        return;
+    }
+    const auto& gs = *it;
+    const auto int_field = [&gs](const char* key, int fallback) {
+        const auto f = gs.find(key);
+        return (f != gs.end() && f->is_number_integer())
+                   ? f->get<int>() : fallback;
+    };
+    int parallel = int_field("parallel_requests", 3);
+    if (gs.find("parallel_requests") == gs.end()) {
+        parallel = int_field("search_concurrency", parallel);
+    }
+    int timeout = int_field("timeout_seconds", 30);
+    if (gs.find("timeout_seconds") == gs.end()) {
+        timeout = int_field("search_timeout_seconds", timeout);
+    }
+    out.parallel_requests = clamp_int(parallel, 1, 16);
+    out.timeout_seconds = clamp_int(timeout, 1, 300);
+
+    const auto p = gs.find("proxy");
+    if (p == gs.end() || !p->is_object()) {
+        return;
+    }
+    // 历史模板写 enable，随包示例写 enabled——两者都认
+    const auto enabled = p->find("enabled");
+    const auto enable = p->find("enable");
+    if (enabled != p->end() && enabled->is_boolean()) {
+        out.proxy_enabled = enabled->get<bool>();
+    } else if (enable != p->end() && enable->is_boolean()) {
+        out.proxy_enabled = enable->get<bool>();
+    }
+    const auto host = p->find("host");
+    if (host != p->end() && host->is_string()) {
+        out.proxy_host = host->get<std::string>();
+    }
+    const auto port = p->find("port");
+    if (port != p->end() && port->is_number_integer()) {
+        out.proxy_port = clamp_int(port->get<int>(), 0, 65535);
+    }
 }
 
 /// 读入完整 JSON 根对象（文件缺失 / 非 object / 解析失败返回 false——
@@ -237,6 +298,7 @@ bool SearchEngineCatalog::ensure_default(const std::string& path)
 bool SearchEngineCatalog::load()
 {
     engines_.clear();
+    global_settings_ = CatalogGlobalSettings{};
     std::ifstream in(path_);
     if (!in) {
         return false; // 首次使用 / 文件缺失：空目录录，不写盘
@@ -261,11 +323,44 @@ bool SearchEngineCatalog::load()
             parsed.push_back(std::move(engine));
         }
         engines_ = std::move(parsed);
+        parse_global_settings(root, global_settings_);
         return true;
     } catch (const std::exception&) {
         engines_.clear();
+        global_settings_ = CatalogGlobalSettings{};
         return false; // JSON 损坏按空目录处理，不写盘
     }
+}
+
+bool SearchEngineCatalog::set_global_settings(
+    const CatalogGlobalSettings& settings)
+{
+    nlohmann::json root;
+    if (!load_root(path_, root)) {
+        return false;
+    }
+    // 保留对象内未知键（default_delay_ms / cache_duration_minutes 等）
+    nlohmann::json gs = nlohmann::json::object();
+    const auto existing = root.find("global_settings");
+    if (existing != root.end() && existing->is_object()) {
+        gs = *existing;
+    }
+    gs["parallel_requests"] = clamp_int(settings.parallel_requests, 1, 16);
+    gs["timeout_seconds"] = clamp_int(settings.timeout_seconds, 1, 300);
+
+    nlohmann::json proxy = nlohmann::json::object();
+    const auto existing_proxy = gs.find("proxy");
+    if (existing_proxy != gs.end() && existing_proxy->is_object()) {
+        proxy = *existing_proxy;
+    }
+    proxy.erase("enable"); // 归一为随包示例的 enabled 拼写
+    proxy["enabled"] = settings.proxy_enabled;
+    proxy["host"] = settings.proxy_host;
+    proxy["port"] = clamp_int(settings.proxy_port, 0, 65535);
+    gs["proxy"] = std::move(proxy);
+
+    root["global_settings"] = std::move(gs);
+    return atomic_write(path_, root.dump(2));
 }
 
 bool SearchEngineCatalog::has_enabled() const

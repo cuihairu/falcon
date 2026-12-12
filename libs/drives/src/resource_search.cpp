@@ -11,8 +11,10 @@
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <future>
 #include <iterator>
+#include <mutex>
 #include <thread>
 #include <unordered_set>
 #include <utility>
@@ -133,6 +135,7 @@ public:
         q.page = query.page;
         q.sort_by = abi::view(query.sort_by);
         q.sort_desc = query.sort_desc;
+        q.timeout_seconds = query.timeout_seconds;
 
         falcon_search_results raw{};
         service_->search_one(service_->service_data, &raw_, &q, &raw);
@@ -212,6 +215,8 @@ public:
     std::vector<std::unique_ptr<ISearchProvider>> providers_;
     std::map<std::string, SearchEngineConfig> engine_configs_;
     int global_delay_ms_ = 2000;
+    int search_concurrency_ = 3;
+    int request_timeout_seconds_ = 30;
 
 private:
     const falcon_search_service* service_ = nullptr;
@@ -236,11 +241,50 @@ std::vector<SearchResult> ResourceSearchManager::search_all(const SearchQuery& q
     std::vector<std::future<std::vector<SearchResult>>> futures;
     std::vector<double> weights;
 
+    // 单站超时：调用方未指定时用 manager 的全局值（<=0 兜底 30 秒）
+    SearchQuery effective_query = query;
+    if (effective_query.timeout_seconds <= 0) {
+        effective_query.timeout_seconds =
+            p_impl->request_timeout_seconds_ > 0
+                ? p_impl->request_timeout_seconds_ : 30;
+    }
+
+    // 并发闸：同时最多 limit 个 provider 在途，其余排队等空位
+    const int limit =
+        p_impl->search_concurrency_ > 0 ? p_impl->search_concurrency_ : 1;
+    std::mutex slot_mutex;
+    std::condition_variable slot_cv;
+    int inflight = 0;
+    auto release_slot = [&slot_mutex, &slot_cv, &inflight]() {
+        std::lock_guard<std::mutex> lock(slot_mutex);
+        --inflight;
+        slot_cv.notify_one();
+    };
+
     for (auto& provider : p_impl->providers_) {
         if (provider->is_available()) {
-            auto future = std::async(std::launch::async, [&provider, query]() {
-                return provider->search(query);
-            });
+            {
+                std::unique_lock<std::mutex> lock(slot_mutex);
+                slot_cv.wait(lock, [&inflight, limit] { return inflight < limit; });
+                ++inflight;
+            }
+            std::future<std::vector<SearchResult>> future;
+            try {
+                future = std::async(
+                    std::launch::async,
+                    [&provider, &effective_query, &release_slot]() {
+                        // provider 抛异常也要归还并发槽位
+                        struct SlotGuard {
+                            decltype(release_slot)& release;
+                            ~SlotGuard() { release(); }
+                        } guard{release_slot};
+                        return provider->search(effective_query);
+                    });
+            } catch (const std::exception& e) {
+                release_slot(); // 线程没能起来，归还槽位避免后续排队死等
+                FALCON_LOG_ERROR_STREAM("Search dispatch failed: " << e.what());
+                continue;
+            }
             futures.push_back(std::move(future));
             weights.push_back(ranking_weight(provider->weight()));
             std::this_thread::sleep_for(std::chrono::milliseconds(provider->get_delay()));
@@ -331,6 +375,14 @@ std::vector<std::string> ResourceSearchManager::get_suggestions(const std::strin
 
 void ResourceSearchManager::set_global_delay(int delay_ms) {
     p_impl->global_delay_ms_ = delay_ms;
+}
+
+void ResourceSearchManager::set_search_concurrency(int concurrency) {
+    p_impl->search_concurrency_ = concurrency > 0 ? concurrency : 1;
+}
+
+void ResourceSearchManager::set_request_timeout_seconds(int seconds) {
+    p_impl->request_timeout_seconds_ = seconds > 0 ? seconds : 30;
 }
 
 void ResourceSearchManager::enable_provider(const std::string& name, bool enabled) {
