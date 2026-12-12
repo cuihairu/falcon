@@ -88,12 +88,27 @@ json record_to_json(const TransferRecord& r) {
                 {"reason", r.reason}};
 }
 
+// Frame budget arithmetic shared by the submit-time guard (channel caps are
+// documented next to TransferService::Config::max_frame_bytes):
+//   frame = u32be length (4) + type byte (1) + JSON body + payload.
+constexpr std::uint64_t kFrameHeaderBytes = 5;
+/// CHUNK JSON body budget: {"id":"xfer-<16 hex>","seq":N,"offset":N,"size":N}
+constexpr std::uint64_t kChunkBodyAllowance = 256;
+
 } // namespace
 
 void wire_loopback_transport(TransferTransport& a, TransferTransport& b) {
     // a 发出的帧到达 b 的入站钩子（deliver 由各端绑自己的 enqueue_inbound）
-    a.send = [&b](const std::vector<std::uint8_t>& f) { b.deliver(f); };
-    b.send = [&a](const std::vector<std::uint8_t>& f) { a.deliver(f); };
+    // In-memory delivery always succeeds: the peer's inbound queue accepts
+    // unconditionally, so the bool seam reports true.
+    a.send = [&b](const std::vector<std::uint8_t>& f) {
+        b.deliver(f);
+        return true;
+    };
+    b.send = [&a](const std::vector<std::uint8_t>& f) {
+        a.deliver(f);
+        return true;
+    };
 }
 
 std::vector<std::uint8_t> make_transfer_frame(std::uint8_t type,
@@ -186,6 +201,8 @@ struct TransferService::Engine {
         std::string sha256;
         std::uint64_t size = 0;
         std::uint64_t received = 0;
+        std::uint64_t chunk = 0;  ///< Chunk cap declared by the peer in OFFER
+        std::int64_t deadline = 0; ///< Frame deadline; sweeps .part if silent
         std::string part_path;
         std::string final_path;
         std::ofstream part;
@@ -205,8 +222,13 @@ TransferService::TransferService(Config config) : config_(std::move(config)) {
                 .count();
         };
     }
-    if (config_.chunk_size == 0) config_.chunk_size = 262144;
+    // Fallback must match the Config default (49152): an explicit larger
+    // chunk with a raised max_frame_bytes is legitimate and only the
+    // submit-time budget gate judges it
+    if (config_.chunk_size == 0) config_.chunk_size = 49152;
     if (config_.max_file_size == 0) config_.max_file_size = 2ull << 30;
+    // Zero budget would fail every submit at the frame-budget gate
+    if (config_.max_frame_bytes == 0) config_.max_frame_bytes = 65507;
     engine_ = std::make_unique<Engine>();
     worker_ = std::thread([this] { run_worker(); });
 }
@@ -233,6 +255,11 @@ void TransferService::set_inbound_authorizer(
     std::function<bool(const std::string& peer_id)> auth) {
     std::lock_guard<std::mutex> lock(authorizer_mutex_);
     inbound_authorizer_ = std::move(auth);
+}
+
+bool TransferService::send_frame(const std::vector<std::uint8_t>& frame) {
+    if (!transport_ || !transport_->send) return false;
+    return transport_->send(frame);
 }
 
 std::int64_t TransferService::clock_now() const { return config_.now(); }
@@ -274,6 +301,16 @@ nlohmann::json TransferService::submit_transfer(const json& params) {
     if (!std::filesystem::is_regular_file(
             std::filesystem::path(path), ec)) {
         return error(-32000, "Not a regular file: " + path);
+    }
+    // Transport frame budget, checked at submit time: an oversized chunk is
+    // killed server-side (relay badframe teardown) or dropped by the UDP
+    // datagram limit, and the sender can only wait out its watchdog. Fail
+    // visibly at submit instead.
+    if (config_.chunk_size + kFrameHeaderBytes + kChunkBodyAllowance >
+        config_.max_frame_bytes) {
+        return error(-32000,
+                     "chunk size exceeds transport frame budget; lower "
+                     "chunk_size or raise max_frame_bytes");
     }
 
     // id 预生成（设计 §4d：台账先于引擎事件存在）
@@ -434,6 +471,25 @@ void TransferService::run_worker() {
                 r.reason = "timeout";
             });
         }
+        // Receiver-side watchdog: a silent sender leaves the ledger row
+        // stuck in "sending" and the .part file on disk forever (the
+        // receiver half of the DDC-005b OFFER stall), so sweep it here.
+        std::vector<std::string> expired_recv;
+        for (const auto& [id, r] : engine_->recvs) {
+            if (r.deadline > 0 && now > r.deadline) expired_recv.push_back(id);
+        }
+        for (const auto& id : expired_recv) {
+            const auto rit = engine_->recvs.find(id);
+            if (rit == engine_->recvs.end()) continue;
+            if (rit->second.part.is_open()) rit->second.part.close();
+            std::error_code ec;
+            std::filesystem::remove(rit->second.part_path, ec);
+            engine_->recvs.erase(rit);
+            update_record(id, [](TransferRecord& r) {
+                r.status = "failed";
+                r.reason = "timeout";
+            });
+        }
     }
 }
 
@@ -453,11 +509,9 @@ void TransferService::handle_control(const Control& c) {
             std::error_code ec;
             std::filesystem::remove(rit->second.part_path, ec);
             engine_->recvs.erase(rit);
-            if (transport_ && transport_->send) {
-                transport_->send(make_transfer_frame(
-                    kFrameResult,
-                    json{{"id", c.id}, {"ok", false}, {"reason", "canceled"}}));
-            }
+            (void)send_frame(make_transfer_frame(
+                kFrameResult,
+                json{{"id", c.id}, {"ok", false}, {"reason", "canceled"}}));
             update_record(c.id, [](TransferRecord& r) {
                 r.status = "canceled";
                 r.reason = "canceled by user";
@@ -516,13 +570,19 @@ void TransferService::handle_control(const Control& c) {
         });
         return;
     }
-    transport_->send(make_transfer_frame(
-        kFrameOffer, json{{"id", c.id},
-                          {"from", c.device_id},
-                          {"name", c.name},
-                          {"size", size},
-                          {"sha256", sha},
-                          {"chunk", config_.chunk_size}}));
+    if (!send_frame(make_transfer_frame(
+            kFrameOffer, json{{"id", c.id},
+                              {"from", c.device_id},
+                              {"name", c.name},
+                              {"size", size},
+                              {"sha256", sha},
+                              {"chunk", config_.chunk_size}}))) {
+        engine_->sends.erase(c.id);
+        update_record(c.id, [](TransferRecord& r) {
+            r.status = "failed";
+            r.reason = "send failed";
+        });
+    }
 }
 
 void TransferService::handle_frame(const std::vector<std::uint8_t>& frame) {
@@ -555,7 +615,7 @@ void TransferService::handle_offer(const json& body) {
         auth = inbound_authorizer_;
     }
     if (auth && !auth(from)) {
-        transport_->send(make_transfer_frame(
+        (void)send_frame(make_transfer_frame(
             kFrameRefuse, json{{"id", id}, {"reason", "unauthorized"}}));
         return;
     }
@@ -580,7 +640,7 @@ void TransferService::handle_offer(const json& body) {
         return {};
     }();
     if (!refuse.empty()) {
-        transport_->send(make_transfer_frame(
+        (void)send_frame(make_transfer_frame(
             kFrameRefuse, json{{"id", id}, {"reason", refuse}}));
         return;
     }
@@ -590,6 +650,11 @@ void TransferService::handle_offer(const json& body) {
     r.name = name;
     r.sha256 = sha;
     r.size = size;
+    // The chunk cap is the one the peer declared in OFFER: the two ends can
+    // run different configurations, and validating against our own
+    // chunk_size would reject a legal chunk as a sequence error.
+    r.chunk = chunk;
+    r.deadline = clock_now() + config_.watchdog_seconds;
     namespace fs = std::filesystem;
     const fs::path dir = config_.save_dir.empty() ? fs::current_path()
                                                   : fs::path(config_.save_dir);
@@ -597,13 +662,16 @@ void TransferService::handle_offer(const json& body) {
     r.final_path = (dir / name).generic_string();
     r.part.open(r.part_path, std::ios::binary | std::ios::trunc);
     if (!r.part) {
-        transport_->send(make_transfer_frame(
+        (void)send_frame(make_transfer_frame(
             kFrameRefuse, json{{"id", id}, {"reason", "io"}}));
         return;
     }
     engine_->recvs[id] = std::move(r);
 
-    // 台账：接收行与发送行同一形状（界面同一数据源）
+    // Ledger row; paths must come from the map entry (r was moved from, and
+    // a moved-from std::string reads back empty, which would store a blank
+    // path in the row the UI reads)
+    const std::string final_path = engine_->recvs[id].final_path;
     TransferRecord record;
     record.id = id;
     // DDC-008a 起 OFFER 携带发送方自报 id（from）；通道级强身份随 DDC-002b
@@ -611,7 +679,7 @@ void TransferService::handle_offer(const json& body) {
     record.device_id = from;
     record.direction = "receive";
     record.name = name;
-    record.local_path = r.final_path;
+    record.local_path = final_path;
     record.size = size;
     record.sha256 = sha;
     record.status = "sending";
@@ -621,8 +689,23 @@ void TransferService::handle_offer(const json& body) {
         std::lock_guard<std::mutex> lock(records_mutex_);
         records_[id] = record;
     }
-    transport_->send(make_transfer_frame(
-        kFrameAccept, json{{"id", id}, {"offset", 0}}));
+    if (!send_frame(make_transfer_frame(
+            kFrameAccept, json{{"id", id}, {"offset", 0}}))) {
+        // ACCEPT did not go out: the sender can only idle out its watchdog,
+        // so tear down the receiving side too (no row stuck in "sending",
+        // no .part residue)
+        const auto rit = engine_->recvs.find(id);
+        if (rit != engine_->recvs.end()) {
+            if (rit->second.part.is_open()) rit->second.part.close();
+            std::error_code ec;
+            std::filesystem::remove(rit->second.part_path, ec);
+            engine_->recvs.erase(rit);
+        }
+        update_record(id, [](TransferRecord& rec) {
+            rec.status = "failed";
+            rec.reason = "send failed";
+        });
+    }
 }
 
 void TransferService::handle_accept(const json& body) {
@@ -640,8 +723,17 @@ void TransferService::send_next_chunk(const std::string& id) {
     if (it == engine_->sends.end()) return;
     Engine::Send& s = it->second;
     if (s.offset >= s.size) {
-        // 全部确认：收尾帧（RESULT 回来后终态）
-        transport_->send(make_transfer_frame(kFrameDone, json{{"id", id}}));
+        // All chunks confirmed: closing frame (final state lands on RESULT).
+        // If it cannot go out the channel is dead — settle immediately
+        // instead of leaving the row in "sending" until the watchdog.
+        if (!send_frame(make_transfer_frame(kFrameDone, json{{"id", id}}))) {
+            engine_->sends.erase(it);
+            update_record(id, [](TransferRecord& r) {
+                r.status = "failed";
+                r.reason = "send failed";
+            });
+            return;
+        }
         s.deadline = clock_now() + config_.watchdog_seconds;
         return;
     }
@@ -658,11 +750,18 @@ void TransferService::send_next_chunk(const std::string& id) {
         return;
     }
     std::vector<std::uint8_t> payload(buf.begin(), buf.end());
-    transport_->send(make_transfer_frame(
-        kFrameChunk,
-        json{{"id", id}, {"seq", s.offset / config_.chunk_size},
-             {"offset", s.offset}, {"size", len}},
-        payload));
+    if (!send_frame(make_transfer_frame(
+            kFrameChunk,
+            json{{"id", id}, {"seq", s.offset / config_.chunk_size},
+                 {"offset", s.offset}, {"size", len}},
+            payload))) {
+        engine_->sends.erase(it);
+        update_record(id, [](TransferRecord& r) {
+            r.status = "failed";
+            r.reason = "send failed";
+        });
+        return;
+    }
     s.deadline = clock_now() + config_.watchdog_seconds;
 }
 
@@ -682,6 +781,11 @@ void TransferService::handle_ack(const json& body) {
     if (it == engine_->sends.end()) return;
     const std::uint64_t offset = body.value("offset", std::uint64_t{0});
     if (offset > it->second.size) return;  // 越界 ACK 忽略
+    // Ignore regressed/replayed ACKs: the channel (relay retransmit,
+    // reordered datagrams) can duplicate a frame, and writing back a stale
+    // offset would resend a confirmed chunk — which the receiver then fails
+    // as a sequence error.
+    if (offset < it->second.offset) return;
     it->second.offset = offset;
     update_record(id, [&](TransferRecord& r) { r.transferred = offset; });
     send_next_chunk(id);
@@ -695,14 +799,14 @@ void TransferService::handle_chunk(const json& body,
     Engine::Recv& r = it->second;
     const std::uint64_t offset = body.value("offset", std::uint64_t{0});
     const std::uint64_t size = body.value("size", std::uint64_t{0});
-    if (payload.size() != size || size == 0 ||
-        size > config_.chunk_size || offset != r.received) {
+    if (payload.size() != size || size == 0 || size > r.chunk ||
+        offset != r.received) {
         // 坏数据即断（设计 §4b：坏数据失败删 .part，不保留续传基点）
         r.part.close();
         std::error_code ec;
         std::filesystem::remove(r.part_path, ec);
         engine_->recvs.erase(it);
-        transport_->send(make_transfer_frame(
+        (void)send_frame(make_transfer_frame(
             kFrameResult,
             json{{"id", id}, {"ok", false}, {"reason", "sequence"}}));
         update_record(id, [](TransferRecord& r) {
@@ -718,7 +822,7 @@ void TransferService::handle_chunk(const json& body,
         std::error_code ec;
         std::filesystem::remove(r.part_path, ec);
         engine_->recvs.erase(it);
-        transport_->send(make_transfer_frame(
+        (void)send_frame(make_transfer_frame(
             kFrameResult, json{{"id", id}, {"ok", false}, {"reason", "io"}}));
         update_record(id, [](TransferRecord& r) {
             r.status = "failed";
@@ -727,11 +831,25 @@ void TransferService::handle_chunk(const json& body,
         return;
     }
     r.received += size;
+    r.deadline = clock_now() + config_.watchdog_seconds;
     update_record(id, [&](TransferRecord& rec) { rec.transferred = r.received; });
-    transport_->send(make_transfer_frame(
-        kFrameAck, json{{"id", id},
-                        {"seq", body.value("seq", std::uint64_t{0})},
-                        {"offset", r.received}}));
+    if (!send_frame(make_transfer_frame(
+            kFrameAck, json{{"id", id},
+                                {"seq", body.value("seq", std::uint64_t{0})},
+                                {"offset", r.received}}))) {
+        // ACK did not go out: stop-and-wait cannot advance (the sender can
+        // only idle out its watchdog), so drop the receiving state and the
+        // .part file and settle the ledger row instead.
+        if (r.part.is_open()) r.part.close();
+        std::error_code ec;
+        std::filesystem::remove(r.part_path, ec);
+        engine_->recvs.erase(it);
+        update_record(id, [](TransferRecord& rec) {
+            rec.status = "failed";
+            rec.reason = "send failed";
+        });
+        return;
+    }
 }
 
 void TransferService::handle_done(const json& body) {
@@ -745,7 +863,7 @@ void TransferService::handle_done(const json& body) {
         std::error_code ec;
         std::filesystem::remove(r.part_path, ec);
         engine_->recvs.erase(it);
-        transport_->send(make_transfer_frame(
+        (void)send_frame(make_transfer_frame(
             kFrameResult, json{{"id", id}, {"ok", false}, {"reason", reason}}));
         update_record(id, [&](TransferRecord& rec) {
             rec.status = "failed";
@@ -764,25 +882,30 @@ void TransferService::handle_done(const json& body) {
         fail("digest");
         return;
     }
-    // 校验通过才落最终名（原子改名；Windows sharing violation 是 transient，
-    // 走协议库重试 helper）
-    const falcon::protocols::detail::RenameRetryResult renamed =
-        falcon::protocols::detail::rename_with_retry(
-            std::filesystem::path(r.part_path),
-            std::filesystem::path(r.final_path));
-    if (!renamed.ok) {
-        fail("io");
-        return;
-    }
     // Both values must be captured before the entry is erased below: the
     // success-path ledger lambda runs after the erase, where `r` (a
     // reference into the map value) dangles — reading `r.size` there yields
     // whatever the freed slot holds, so the receive row reported garbage
     // "transferred" bytes.
+    const std::string final_path = r.final_path;
     const std::uint64_t final_size = r.size;
+    // 校验通过才落最终名（原子改名；Windows sharing violation 是 transient，
+    // 走协议库重试 helper）
+    const falcon::protocols::detail::RenameRetryResult renamed =
+        falcon::protocols::detail::rename_with_retry(
+            std::filesystem::path(r.part_path),
+            std::filesystem::path(final_path));
+    if (!renamed.ok) {
+        fail("io");
+        return;
+    }
     engine_->recvs.erase(it);
-    transport_->send(make_transfer_frame(
-        kFrameResult, json{{"id", id}, {"ok", true}}));
+    // If RESULT(ok) cannot go out this side still records "done": the bytes
+    // verified and the file was renamed, so the fact holds locally; the
+    // sender without a receipt settles failed via its own watchdog (both
+    // sides report truthfully).
+    (void)send_frame(make_transfer_frame(kFrameResult, json{{"id", id},
+                                                        {"ok", true}}));
     update_record(id, [&](TransferRecord& rec) {
         rec.status = "done";
         rec.transferred = final_size;

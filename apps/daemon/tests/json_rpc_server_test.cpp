@@ -2012,8 +2012,10 @@ TEST(JsonRpcServerTransferTest, TransferLoopbackEndsToEnd) {
 
     falcon::daemon::rpc::TransferService::Config scfg;
     scfg.chunk_size = 64 * 1024;
+    scfg.max_frame_bytes = 128 * 1024;
     falcon::daemon::rpc::TransferService::Config rcfg;
     rcfg.chunk_size = 64 * 1024;
+    rcfg.max_frame_bytes = 128 * 1024;
     rcfg.save_dir = recv_dir.generic_string();
     TransferLoopbackPair pair(scfg, rcfg);
 
@@ -2043,8 +2045,8 @@ TEST(JsonRpcServerTransferTest, TransferLoopbackEndsToEnd) {
     ASSERT_TRUE(std::filesystem::exists(dest));
     EXPECT_EQ(file_sha256(dest), expect_sha);
     {
-        // Windows 上未关闭的 ifstream 会锁住文件，后面 remove_all(tmp) 会抛
-        // "being used by another process"（gtest 报 unknown-file exception）
+        // 流必须在本作用域内关掉：Windows 上未关闭的 ifstream 会锁住文件，
+        // 后面 remove_all(tmp) 会抛 "being used by another process"
         std::ifstream a(big, std::ios::binary), b(dest, std::ios::binary);
         ASSERT_TRUE(a && b);
         EXPECT_EQ(std::string(std::istreambuf_iterator<char>(a),
@@ -2074,6 +2076,70 @@ TEST(JsonRpcServerTransferTest, TransferLoopbackEndsToEnd) {
     std::filesystem::remove_all(tmp, cleanup_ec);
 }
 
+/// 提交期帧预算门 + 投递失败立即收口（DDC-005b "OFFER stall" 回归）：
+/// 超预算的 chunk 必须在 submit 阶段被拒，而不是把帧发出去等看门狗；
+/// 传输缝回 false 时对应传送必须立即 failed，不留 "sending" 行。
+TEST(JsonRpcServerTransferTest, SubmitRejectsChunkAboveFrameBudget) {
+    const auto tmp = std::filesystem::temp_directory_path() /
+                     ("falcon-xfer-budget-" + std::to_string(getpid()));
+    std::filesystem::remove_all(tmp);
+    const auto src = make_random_file(tmp / "src", "budget.bin", 4096);
+
+    falcon::daemon::rpc::TransferService::Config cfg;
+    cfg.chunk_size = 64 * 1024;  // 64 KiB 载荷塞不进默认 65507 字节帧预算
+    falcon::daemon::rpc::TransferService svc(cfg);
+    // 先满足「传输已绑定」前置条件，才能落到帧预算门
+    falcon::daemon::rpc::TransferTransport bound;
+    bound.send = [](const std::vector<uint8_t>&) { return true; };
+    bound.deliver = [](const std::vector<uint8_t>&) {};
+    svc.bind_transport(&bound);
+
+    json submitted = svc.submit_transfer(
+        json::array({"peer-b", src.generic_string()}));
+    ASSERT_TRUE(submitted.contains("error")) << submitted.dump();
+    EXPECT_EQ(submitted["error"]["code"], -32000);
+    EXPECT_NE(std::string(submitted["error"]["message"])
+                  .find("frame budget"),
+              std::string::npos)
+        << submitted["error"]["message"].dump();
+    // 被拒的提交不入册
+    EXPECT_FALSE(submitted.contains("id"));
+
+    std::filesystem::remove_all(tmp);
+}
+
+TEST(JsonRpcServerTransferTest, TransportRefusalFailsTransferImmediately) {
+    const auto tmp = std::filesystem::temp_directory_path() /
+                     ("falcon-xfer-refuse-" + std::to_string(getpid()));
+    std::filesystem::remove_all(tmp);
+    const auto src = make_random_file(tmp / "src", "refuse.bin", 4096);
+
+    falcon::daemon::rpc::TransferService::Config cfg;
+    cfg.watchdog_seconds = 30;  // 必须靠投递回执收口，而不是等超时
+    falcon::daemon::rpc::TransferService svc(cfg);
+
+    // 缝回 false = 帧没有真的出去（通道断/超出数据报上限）
+    falcon::daemon::rpc::TransferTransport dead;
+    dead.send = [](const std::vector<uint8_t>&) { return false; };
+    dead.deliver = [](const std::vector<uint8_t>&) {};
+    svc.bind_transport(&dead);
+
+    json submitted = svc.submit_transfer(
+        json::array({"peer-b", src.generic_string()}));
+    ASSERT_TRUE(submitted.contains("id")) << submitted.dump();
+    const std::string id = submitted["id"];
+
+    std::string status;
+    ASSERT_TRUE(wait_transfer_terminal(svc, id, status, 5000))
+        << "transfer must settle without waiting out the 30s watchdog";
+    EXPECT_EQ(status, "failed");
+    falcon::daemon::rpc::TransferRecord row;
+    ASSERT_TRUE(svc.record_snapshot(id, row));
+    EXPECT_EQ(row.reason, "send failed");
+
+    std::filesystem::remove_all(tmp);
+}
+
 /// 拒绝/超时/取消路径（验收 4 + 看门狗 §6）：终验名已存在 → refused
 /// exists；发送侧尺寸门 → failed size；黑洞传输等帧 → timeout；用户
 /// 取消 → canceled；接收侧坏名 → REFUSE name 且不入册。
@@ -2085,6 +2151,7 @@ TEST(JsonRpcServerTransferTest, TransferRefuseTimeoutCancelPaths) {
 
     falcon::daemon::rpc::TransferService::Config scfg;
     scfg.chunk_size = 64 * 1024;
+    scfg.max_frame_bytes = 128 * 1024;
     falcon::daemon::rpc::TransferService::Config rcfg;
     rcfg.save_dir = recv_dir.generic_string();
 
@@ -2113,7 +2180,7 @@ TEST(JsonRpcServerTransferTest, TransferRefuseTimeoutCancelPaths) {
         falcon::daemon::rpc::TransferService::Config tiny = scfg;
         tiny.max_file_size = 1024;
         falcon::daemon::rpc::TransferTransport blackhole;
-        blackhole.send = [](const std::vector<uint8_t>&) {};
+        blackhole.send = [](const std::vector<uint8_t>&) { return true; };
         falcon::daemon::rpc::TransferService solo(tiny);
         solo.bind_transport(&blackhole);
         json s = solo.submit_transfer(json::array({"peer-b", src2.generic_string()}));
@@ -2130,7 +2197,7 @@ TEST(JsonRpcServerTransferTest, TransferRefuseTimeoutCancelPaths) {
         falcon::daemon::rpc::TransferService::Config slow = scfg;
         slow.watchdog_seconds = 1;
         falcon::daemon::rpc::TransferTransport blackhole;
-        blackhole.send = [](const std::vector<uint8_t>&) {};
+        blackhole.send = [](const std::vector<uint8_t>&) { return true; };
         falcon::daemon::rpc::TransferService solo(slow);
         solo.bind_transport(&blackhole);
         json s = solo.submit_transfer(json::array({"peer-b", src2.generic_string()}));
@@ -2145,7 +2212,7 @@ TEST(JsonRpcServerTransferTest, TransferRefuseTimeoutCancelPaths) {
     // ④ 用户取消（黑洞传输在途取消）→ canceled
     {
         falcon::daemon::rpc::TransferTransport blackhole;
-        blackhole.send = [](const std::vector<uint8_t>&) {};
+        blackhole.send = [](const std::vector<uint8_t>&) { return true; };
         falcon::daemon::rpc::TransferService solo(scfg);
         solo.bind_transport(&blackhole);
         json s = solo.submit_transfer(json::array({"peer-b", src2.generic_string()}));
@@ -2172,6 +2239,7 @@ TEST(JsonRpcServerTransferTest, TransferRefuseTimeoutCancelPaths) {
         std::vector<std::vector<uint8_t>> replies;
         pair.tb.send = [&](const std::vector<uint8_t>& f) {
             replies.push_back(f);  // 捕获接收侧回帧
+            return true;
         };
         pair.receiver.enqueue_inbound(frame);
         for (int i = 0; i < 50 && replies.empty(); ++i) {
@@ -2211,6 +2279,7 @@ TEST(JsonRpcServerTransferTest, TransferRpcLoopbackSubmitStatusCancel) {
     // daemon 侧服务 = 发送端；对端接收服务在测试体，回环 transport 互投
     falcon::daemon::rpc::TransferService::Config scfg;
     scfg.chunk_size = 64 * 1024;
+    scfg.max_frame_bytes = 128 * 1024;
     falcon::daemon::rpc::TransferService::Config rcfg;
     rcfg.save_dir = recv_dir.generic_string();
     falcon::daemon::rpc::TransferService daemon_side(scfg);
@@ -2419,8 +2488,10 @@ TEST(RpcTransferTransportTest, FramePumpLoopbackTransfersFile) {
 
     falcon::daemon::rpc::TransferService::Config scfg;
     scfg.chunk_size = 64 * 1024;
+    scfg.max_frame_bytes = 128 * 1024;
     falcon::daemon::rpc::TransferService::Config rcfg;
     rcfg.chunk_size = 64 * 1024;
+    rcfg.max_frame_bytes = 128 * 1024;
     rcfg.save_dir = recv_dir.generic_string();
     falcon::daemon::rpc::TransferService sender(scfg);
     falcon::daemon::rpc::TransferService receiver(rcfg);
@@ -2977,8 +3048,10 @@ TEST(JsonRpcServerTransferTest, TransferOverRpcFramesHttpEndToEnd) {
 
     falcon::daemon::rpc::TransferService::Config scfg;
     scfg.chunk_size = 64 * 1024;
+    scfg.max_frame_bytes = 128 * 1024;
     falcon::daemon::rpc::TransferService::Config rcfg;
     rcfg.chunk_size = 64 * 1024;
+    rcfg.max_frame_bytes = 128 * 1024;
     rcfg.save_dir = recv_dir.generic_string();
     falcon::daemon::rpc::TransferService xa(scfg);
     falcon::daemon::rpc::TransferService xb(rcfg);
