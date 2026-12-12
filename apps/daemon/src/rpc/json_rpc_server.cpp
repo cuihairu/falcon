@@ -73,6 +73,24 @@ static int socket_shutdown(int fd) { return ::shutdown(fd, SHUT_RDWR); }
 static void ensure_winsock_started() {}
 #endif
 
+/// 等 fd 可读，最长 timeout_ms：1 = 可读，0 = 超时，<0 = 出错。
+/// 会话循环用它做 stop_requested_ 的周期检查——只靠 stop() 里的
+/// shutdown 唤醒 recv 存在竞态（会话尚未注册到 ws_clients_ 时会被漏掉，
+/// 该线程就一直阻塞在 recv 上，stop() 的 join 跟着挂死）。
+static int wait_readable_ms(int fd, int timeout_ms) {
+    fd_set rfds;
+    FD_ZERO(&rfds);
+    FD_SET(fd, &rfds);
+    timeval tv{};
+    tv.tv_sec = timeout_ms / 1000;
+    tv.tv_usec = (timeout_ms % 1000) * 1000;
+#ifdef _WIN32
+    return ::select(0, &rfds, nullptr, nullptr, &tv);
+#else
+    return ::select(fd + 1, &rfds, nullptr, nullptr, &tv);
+#endif
+}
+
 struct ScopedFd {
     int fd = -1;
     ~ScopedFd() {
@@ -751,6 +769,10 @@ void JsonRpcServer::handle_websocket(int client_fd, const HttpRequest& req) {
     bool disconnect = false;
     char tmp[4096];
     while (!stop_requested_.load() && !disconnect) {
+        // 500ms 周期醒来检查 stop_requested_（不依赖 shutdown 唤醒的时序）
+        const int ready = wait_readable_ms(fd.fd, 500);
+        if (ready == 0) continue;
+        if (ready < 0) break;
         recv_send_size_t n = ::recv(fd.fd, tmp, sizeof(tmp), 0);
         if (n <= 0) break;
 
@@ -850,6 +872,10 @@ void JsonRpcServer::handle_mcp_sse(int client_fd, const HttpRequest& req) {
     // 字节忽略。
     char tmp[256];
     while (!stop_requested_.load()) {
+        // 500ms 周期醒来检查 stop_requested_
+        const int ready = wait_readable_ms(fd.fd, 500);
+        if (ready == 0) continue;
+        if (ready < 0) break;
         recv_send_size_t n = ::recv(fd.fd, tmp, sizeof(tmp), 0);
         if (n <= 0) break;
     }
