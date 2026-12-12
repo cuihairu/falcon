@@ -548,12 +548,30 @@ private:
                "Connection: close\r\n\r\n" + xml;
     }
 
+    /// recv 包一层：Windows 上 accept 出来的 socket 可能沿用监听端的非阻塞模式
+    /// （FIONBIO 生效后 recv 直接返回 WSAEWOULDBLOCK），这里等数据可读再重试。
+    static recv_send_size_t recv_wait(int client, char* buf, int len) {
+        for (;;) {
+            const recv_send_size_t n = ::recv(client, buf, len, 0);
+#ifdef _WIN32
+            if (n == -1 && ::WSAGetLastError() == WSAEWOULDBLOCK) {
+                fd_set rfds;
+                FD_ZERO(&rfds);
+                FD_SET(client, &rfds);
+                timeval tv{0, 1000};
+                ::select(0, &rfds, nullptr, nullptr, &tv);
+                continue;
+            }
+#endif
+            return n;
+        }
+    }
     void serve_one(int client) {
         // 读完头部取 Content-Length，再把 body 读完（PROPFIND 带 XML 体）
         std::string data;
         char buf[4096];
         while (data.find("\r\n\r\n") == std::string::npos) {
-            const recv_send_size_t n = ::recv(client, buf, sizeof(buf), 0);
+            const recv_send_size_t n = recv_wait(client, buf, sizeof(buf));
             if (n <= 0) {
                 socket_close(client);
                 return;
@@ -572,7 +590,7 @@ private:
             break;
         }
         while (data.size() < head_end + 4 + content_length) {
-            const recv_send_size_t n = ::recv(client, buf, sizeof(buf), 0);
+            const recv_send_size_t n = recv_wait(client, buf, sizeof(buf));
             if (n <= 0) break;
             data.append(buf, buf + n);
         }
