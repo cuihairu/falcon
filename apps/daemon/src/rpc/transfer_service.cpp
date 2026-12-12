@@ -774,12 +774,18 @@ void TransferService::handle_done(const json& body) {
         fail("io");
         return;
     }
+    // Both values must be captured before the entry is erased below: the
+    // success-path ledger lambda runs after the erase, where `r` (a
+    // reference into the map value) dangles — reading `r.size` there yields
+    // whatever the freed slot holds, so the receive row reported garbage
+    // "transferred" bytes.
+    const std::uint64_t final_size = r.size;
     engine_->recvs.erase(it);
     transport_->send(make_transfer_frame(
         kFrameResult, json{{"id", id}, {"ok", true}}));
     update_record(id, [&](TransferRecord& rec) {
         rec.status = "done";
-        rec.transferred = r.size;
+        rec.transferred = final_size;
     });
 }
 
