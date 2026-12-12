@@ -964,11 +964,14 @@ TEST(McpServerHttpTest, AddOptionWhitelistAndConflictsSurfaceAsIsError) {
 
 TEST(McpDeviceToolsTest, PairingToolsMatchJsonRpcParity) {
     falcon::DownloadEngine engine;
-    auto server = make_server(engine);
+    // 服务须先于 server 声明：server 只存裸指针，析构时若服务已销毁，
+    // 收尾期仍在跑的会话线程会解引用已释放的栈对象（/RTC1 报
+    // "Stack around the variable ... was corrupted"）
     const auto store = std::filesystem::temp_directory_path()
                        / "falcon-mcp-pair-tools.json";
     std::filesystem::remove(store);  // 防前轮残留台账串扰
     falcon::daemon::rpc::PairingService pairing(store.generic_string());
+    auto server = make_server(engine);
     server->set_pairing_service(&pairing);
     std::string sid = open_session(server->port(), kSecret);
 
@@ -1003,8 +1006,8 @@ TEST(McpDeviceToolsTest, PairingToolsMatchJsonRpcParity) {
 
 TEST(McpDeviceToolsTest, ConnectionToolsMatchJsonRpcParity) {
     falcon::DownloadEngine engine;
-    auto server = make_server(engine);
     falcon::daemon::rpc::DeviceConnectionService connections;
+    auto server = make_server(engine);
     server->set_device_connection_service(&connections);
     std::string sid = open_session(server->port(), kSecret);
 
@@ -1037,8 +1040,8 @@ TEST(McpDeviceToolsTest, ConnectionToolsMatchJsonRpcParity) {
 
 TEST(McpDeviceToolsTest, TransferToolsMatchJsonRpcParity) {
     falcon::DownloadEngine engine;
-    auto server = make_server(engine);
     falcon::daemon::rpc::TransferService transfers;
+    auto server = make_server(engine);
     server->set_transfer_service(&transfers);
     std::string sid = open_session(server->port(), kSecret);
 
