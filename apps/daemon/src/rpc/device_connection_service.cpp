@@ -145,6 +145,13 @@ bool udp_echo_probe(const std::string& host, std::uint16_t port,
     const auto n = ::recvfrom(fd, buf.data(), static_cast<int>(buf.size()), 0,
                               reinterpret_cast<sockaddr*>(&from), &flen);
     close_socket(fd);
+    if (n < 0) {
+        // Winsock 把 ICMP "port unreachable" 报成可读（select 返回就绪），
+        // recvfrom 随即失败；失败意味着对端不可达，与超时同义，不能算
+        // "echo mismatch"——POSIX 下同一端点状态本就落到 timeout。
+        reason = "echo timeout";
+        return false;
+    }
     if (n != static_cast<int>(token.size()) ||
         std::memcmp(buf.data(), token.data(), token.size()) != 0) {
         reason = "echo mismatch";
