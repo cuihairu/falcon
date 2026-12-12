@@ -300,28 +300,35 @@ std::string ThunderHandler::decodeClassicThunder(const std::string& encoded) {
 }
 
 std::string ThunderHandler::decodeThunderXL(const std::string& encoded) {
-    // 迅雷离线链接格式更复杂，可能包含额外的信息
-    // 这里简化处理，实际实现需要根据迅雷的离线协议文档
-
+    // thunderxl 只支持「内嵌受支持原站直链」的两种形态（LINK-002）：
+    //   1) base64(原站直链)                  —— 简单形态
+    //   2) base64("AA" + 原站直链 + "ZZ")    —— 经典信封被 xl 复用的形态
+    // 厂商资源 ID、云盘、会员加速等私有载荷不猜、不静默失败：以明确的
+    // UnsupportedProtocolException 上报「未支持」，与「URL 格式错误」
+    // 区分开（后者才是 InvalidURLException）。
+    std::string decoded;
     try {
-        std::string decoded = base64_decode(encoded);
-
-        // XL链接可能有特殊格式，这里做基础解析
-        if (decoded.find("http://") == 0 || decoded.find("https://") == 0 ||
-            decoded.find("ftp://") == 0 || decoded.find("magnet:") == 0) {
-            return decoded;
-        }
-
-        // 如果不是直接链接，可能是需要进一步解析的格式
-        throw UnsupportedProtocolException("Thunder XL complex format not fully supported");
-
-    } catch (const UnsupportedProtocolException&) {
-        // 保型上抛：复杂的 XL 私有载荷是「明确未支持」，不是解码失败
-        // （todo LINK-002）
-        throw;
+        decoded = base64_decode(encoded);
     } catch (const std::exception& e) {
-        throw InvalidURLException("Failed to decode thunder XL URL: " + std::string(e.what()));
+        // Base64 本身解不开 = 链接格式错误，不是「不支持的私有载荷」
+        throw InvalidURLException("Failed to decode thunder XL Base64: " +
+                                  std::string(e.what()));
     }
+
+    std::string candidate = decoded;
+    if (candidate.size() >= 4 && candidate.compare(0, 2, "AA") == 0 &&
+        candidate.compare(candidate.size() - 2, 2, "ZZ") == 0) {
+        candidate = candidate.substr(2, candidate.size() - 4);
+    }
+
+    if (candidate.find("http://") == 0 || candidate.find("https://") == 0 ||
+        candidate.find("ftp://") == 0 || candidate.find("magnet:") == 0) {
+        return candidate;
+    }
+
+    throw UnsupportedProtocolException(
+        "thunderxl private payload (only a direct URL or an AA..ZZ-wrapped "
+        "URL is supported)");
 }
 
 bool ThunderHandler::isValidUrl(const std::string& url) {
