@@ -492,11 +492,21 @@ TEST_F(ConfigLoaderTest, LoadFromEnv) {
 TEST_F(ConfigLoaderTest, SaveToUnwritablePathFails) {
     falcon::cli::CliConfig config;
     config.max_connections = 4;
-    // /proc 只读：任何写都失败
-    EXPECT_FALSE(
-        falcon::cli::ConfigLoader::save(config, "/proc/falcon_save_test.json"));
-    // 目录路径本身也是不可写（ofstream 打开目录失败）
+    // 目录路径本身不可写（ofstream 打开目录失败，跨平台）
     EXPECT_FALSE(falcon::cli::ConfigLoader::save(config, test_dir_.string()));
+    // 父路径是普通文件：Windows/POSIX 都无法在其下建文件
+    // （原 /proc 用例在 Windows 上会被解析成 C:\proc 而写成功）
+    const auto blocker = std::filesystem::path(::testing::TempDir()) /
+                         "falcon-save-blocker";
+    {
+        std::ofstream out(blocker, std::ios::binary);
+        ASSERT_TRUE(out.is_open());
+        out << "x";
+    }
+    EXPECT_FALSE(falcon::cli::ConfigLoader::save(
+        config, (blocker / "falcon_save_test.json").string()));
+    std::error_code ec;
+    std::filesystem::remove(blocker, ec);
 }
 
 } // anonymous namespace

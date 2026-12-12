@@ -736,7 +736,9 @@ TEST_F(JsonRpcStorageTest, MoveTaskOnStorageOnlyRecordUpdatesRecord) {
     auto moved = call("falcon.moveTask", json::array({gid_of(45), target_dir}));
     ASSERT_TRUE(moved.contains("result")) << moved.dump();
 
-    const std::string dst = target_dir + "/falcon-move-store-src.bin";
+    const std::string dst =
+        (std::filesystem::path(target_dir) /
+         "falcon-move-store-src.bin").string();
     EXPECT_FALSE(std::filesystem::exists(src));
     ASSERT_TRUE(std::filesystem::exists(dst));
 
