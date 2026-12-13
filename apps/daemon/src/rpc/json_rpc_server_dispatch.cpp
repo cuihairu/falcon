@@ -111,11 +111,13 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
             }
             const std::string cm = call.value("methodName", "");
             json cp = call.value("params", json::array());
-            json r = dispatch_rpc(cm, cp);
-            if (r.is_object() && r.contains("error")) {
-                results.push_back(r["error"]);
+            auto outcome = dispatch_rpc_outcome(cm, cp);
+            if (std::holds_alternative<DispatchFailure>(outcome)) {
+                const auto& failure = std::get<DispatchFailure>(outcome);
+                results.push_back(json{{"code", failure.code},
+                                       {"message", failure.message}});
             } else {
-                results.push_back(json::array({r}));
+                results.push_back(json::array({std::get<json>(outcome)}));
             }
         }
         return results;
