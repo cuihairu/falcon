@@ -1257,6 +1257,11 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc_outcome(
     auto value = dispatch_rpc(method, std::move(params));
     // Compatibility adapter for legacy handlers while they migrate to explicit
     // DispatchFailure returns. Transport code consumes the tagged outcome.
+    // Swarm status is a provider-defined success payload. Its schema is not
+    // owned by this dispatcher and may legitimately contain an "error" key.
+    if (method == "falcon.swarm.status" && swarm_status_handler_) {
+        return value;
+    }
     if (value.is_object()) {
         const auto it = value.find("error");
         if (it != value.end()) {

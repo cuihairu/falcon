@@ -261,6 +261,19 @@ TEST(JsonRpcServerTest, DispatchOutcomeSeparatesSuccessAndUnknownMethodFailure) 
     EXPECT_EQ(std::get<JsonRpcServer::DispatchFailure>(failure).code, -32601);
 }
 
+TEST(JsonRpcServerTest, DispatchOutcomePreservesErrorFieldInSwarmPayload) {
+    using falcon::daemon::rpc::JsonRpcServer;
+    falcon::DownloadEngine engine;
+    JsonRpcServer server(&engine, {});
+    server.set_swarm_status_handler([] {
+        return json{{"error", "provider diagnostic"}, {"enabled", true}};
+    });
+    auto outcome = server.dispatch_rpc_outcome("falcon.swarm.status",
+                                               json::array());
+    ASSERT_TRUE(std::holds_alternative<json>(outcome));
+    EXPECT_EQ(std::get<json>(outcome)["error"], "provider diagnostic");
+}
+
 TEST(JsonRpcServerTest, MulticallKeepsPerMethodFailureSeparateFromSuccess) {
     using falcon::daemon::rpc::JsonRpcServer;
     falcon::DownloadEngine engine;
