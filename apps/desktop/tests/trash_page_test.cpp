@@ -147,6 +147,21 @@ TEST_F(TrashPageTest, EmptyStateTogglesWithEntries)
     EXPECT_EQ(table->rowCount(), 2);
 }
 
+// The hero is compact and the empty state owns the remaining content height.
+TEST_F(TrashPageTest, EmptyStateGetsMoreHeightThanPageHero)
+{
+    page_->resize(900, 700);
+    page_->set_entries({});
+    QApplication::processEvents();
+
+    auto* hero = page_->findChild<QWidget*>(QStringLiteral("downloadHero"));
+    auto* empty = page_->findChild<QWidget*>(QStringLiteral("summaryCard"));
+    ASSERT_NE(hero, nullptr);
+    ASSERT_NE(empty, nullptr);
+    EXPECT_LE(hero->height(), 120);
+    EXPECT_GT(empty->height(), hero->height() * 2);
+}
+
 // 行内操作钮携带 entryId 并发出对应信号（还原/彻底删除的既有契约）。
 TEST_F(TrashPageTest, RowButtonsCarryEntryIdAndEmitSignals)
 {

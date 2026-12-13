@@ -84,7 +84,10 @@ void TrashPage::setup_ui()
     empty_body->setAlignment(Qt::AlignCenter);
     empty_body->setWordWrap(true);
     empty_layout->addWidget(empty_body);
-    main_layout->addWidget(empty_state_);
+    // The empty state is the primary content area when there are no entries.
+    // Let it absorb the available height instead of splitting it evenly with
+    // the compact page hero.
+    main_layout->addWidget(empty_state_, 1);
     empty_state_->setVisible(false);
 }
 
@@ -92,6 +95,10 @@ QWidget* TrashPage::create_page_hero()
 {
     auto* hero = new QWidget(this);
     hero->setObjectName("downloadHero");
+    // This page hero contains only a title, one line of help text, and an
+    // action. Keeping it compact leaves the bulk of the page for the table or
+    // empty-state content below.
+    hero->setFixedHeight(112);
     elevation::apply(hero, elevation::Level::Raised);
 
     auto* layout = new QHBoxLayout(hero);
