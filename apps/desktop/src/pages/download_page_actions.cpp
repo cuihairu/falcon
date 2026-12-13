@@ -408,6 +408,10 @@ QString DownloadPage::seed_column_tooltip(
     const falcon::daemon::rpc::TaskSnapshot& snapshot)
 {
     QStringList lines;
+    const QString summary = seed_column_text(snapshot);
+    if (!summary.isEmpty()) {
+        lines << summary;
+    }
     lines << tr("上传 %1 / 下载 %2")
                  .arg(format_bytes(snapshot.seed_uploaded_bytes),
                       format_bytes(snapshot.seed_downloaded_bytes));

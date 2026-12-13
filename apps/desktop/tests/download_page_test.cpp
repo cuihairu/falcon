@@ -139,6 +139,28 @@ TEST_F(DownloadPageTest, GridReflowsOnResizeWithoutReplacingCards)
     EXPECT_LT(cards[0]->y(), cards[2]->y());
 }
 
+TEST_F(DownloadPageTest, SeedingSummaryIsRepeatedInTooltipWhenColumnTruncates)
+{
+    auto task = make_completed(77);
+    task.seeding_active = true;
+    task.seed_uploaded_bytes = 1200;
+    task.seed_downloaded_bytes = 1000;
+    task.seed_total_size = 1000;
+    task.seeded_seconds = 8100;
+    page_->update_tasks({task});
+
+    auto* table = page_->findChild<QTableWidget*>(QStringLiteral("taskTable"));
+    ASSERT_NE(table, nullptr);
+    ASSERT_EQ(table->rowCount(), 1);
+    const auto* seed_cell = table->item(0, 5);
+    ASSERT_NE(seed_cell, nullptr);
+    const QString summary = QStringLiteral("做种中 · 1.20 · 2时15分");
+    EXPECT_EQ(seed_cell->text(), summary);
+    EXPECT_TRUE(seed_cell->toolTip().startsWith(summary));
+    EXPECT_TRUE(seed_cell->toolTip().contains(QStringLiteral("上传")));
+    EXPECT_TRUE(seed_cell->toolTip().contains(QStringLiteral("下载")));
+}
+
 TEST_F(DownloadPageTest, TableKeepsTitleReadableAndReordersVisualColumnsOnly)
 {
     page_->set_view_mode(DownloadViewMode::Downloading);
