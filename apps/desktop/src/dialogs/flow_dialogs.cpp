@@ -1249,9 +1249,11 @@ void LoginDialog::emit_login()
 // ============================================================
 // 编辑资料
 // ============================================================
-EditProfileDialog::EditProfileDialog(QWidget* parent)
+EditProfileDialog::EditProfileDialog(falcon::desktop::AccountClient* account_client,
+                                     QWidget* parent)
     : QDialog(parent)
     , nickname_edit_(nullptr)
+    , account_client_(account_client)
 {
     setWindowTitle(tr("编辑资料"));
     resize(420, 340);
@@ -1263,7 +1265,11 @@ EditProfileDialog::EditProfileDialog(QWidget* parent)
     auto* title = new QLabel(tr("编辑资料"), this);
     title->setObjectName("heroTitle");
     layout->addWidget(title);
-    auto* sub = new QLabel(tr("昵称在好友、分享组与分享记录中显示，保存在本机。"), this);
+    const bool cloud_profile = account_client_ != nullptr
+                               && account_client_->is_signed_in();
+    auto* sub = new QLabel(cloud_profile
+                               ? tr("昵称与头像同步到账号，可导入本机昵称。")
+                               : tr("昵称在好友、分享组与分享记录中显示，保存在本机。"), this);
     sub->setObjectName("heroDescription");
     sub->setWordWrap(true);
     layout->addWidget(sub);
@@ -1272,7 +1278,12 @@ EditProfileDialog::EditProfileDialog(QWidget* parent)
     // social_pages person_row 大盘与账号页资料行；旧 #summaryValue 48×48
     // 方形字符无盘底）。原型同位还有「更换头像」.btn sm——生产 LocalProfile
     // 无 avatar 字段，登记差异不挂死按钮
-    const QString nickname = LocalStore::instance().profile().nickname;
+    const QString local_nickname = LocalStore::instance().profile().nickname;
+    const QString nickname = cloud_profile
+                                 ? (account_client_->identity().nickname.isEmpty()
+                                        ? local_nickname
+                                        : account_client_->identity().nickname)
+                                 : local_nickname;
     auto* avatar = new QLabel(nickname.isEmpty() ? QStringLiteral("?")
                                                  : nickname.left(1).toUpper(),
                               this);
@@ -1289,11 +1300,39 @@ EditProfileDialog::EditProfileDialog(QWidget* parent)
 
     layout->addWidget(group_label(tr("昵称"), this));
     nickname_edit_ = new QLineEdit(this);
+    nickname_edit_->setObjectName("profileNicknameEdit");
     nickname_edit_->setText(nickname);
     layout->addWidget(nickname_edit_);
 
+    if (cloud_profile) {
+        auto* actions = new QHBoxLayout();
+        auto* import_local = new QPushButton(tr("导入本机昵称"), this);
+        import_local->setObjectName("importLocalProfileButton");
+        connect(import_local, &QPushButton::clicked, this, [this, local_nickname]() {
+            nickname_edit_->setText(local_nickname);
+        });
+        auto* choose_avatar = new QPushButton(tr("选择头像图片…"), this);
+        choose_avatar->setObjectName("chooseProfileAvatarButton");
+        connect(choose_avatar, &QPushButton::clicked, this, [this, choose_avatar]() {
+            const QString path = QFileDialog::getOpenFileName(
+                this, tr("选择头像图片"), QString(),
+                tr("图片文件 (*.png *.jpg *.jpeg *.webp *.bmp)"));
+            if (!path.isEmpty()) {
+                avatar_file_path_ = path;
+                choose_avatar->setText(QFileInfo(path).fileName());
+            }
+        });
+        actions->addWidget(import_local);
+        actions->addWidget(choose_avatar);
+        layout->addLayout(actions);
+    }
+
     layout->addWidget(group_label(tr("Falcon ID"), this));
-    auto* id = new QLineEdit(LocalStore::instance().profile().id, this);
+    const QString profile_id = cloud_profile
+                                   ? account_client_->identity().falcon_id
+                                   : LocalStore::instance().profile().id;
+    auto* id = new QLineEdit(profile_id, this);
+    id->setObjectName("profileIdEdit");
     id->setReadOnly(true);
     layout->addWidget(id);
     auto* id_note = new QLabel(tr("ID 由系统生成，不可修改"), this);
@@ -1315,9 +1354,18 @@ void EditProfileDialog::emit_save()
         QMessageBox::warning(this, tr("编辑资料"), tr("昵称不能为空。"));
         return;
     }
-    LocalProfile profile = LocalStore::instance().profile();
-    profile.nickname = nickname;
-    LocalStore::instance().save_profile(profile);
+    if (account_client_ != nullptr && account_client_->is_signed_in()) {
+        if (nickname != account_client_->identity().nickname) {
+            account_client_->set_nickname(nickname);
+        }
+        if (!avatar_file_path_.isEmpty()) {
+            account_client_->upload_avatar(avatar_file_path_);
+        }
+    } else {
+        LocalProfile profile = LocalStore::instance().profile();
+        profile.nickname = nickname;
+        LocalStore::instance().save_profile(profile);
+    }
     accept();
 }
 

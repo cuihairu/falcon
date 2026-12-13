@@ -60,6 +60,7 @@ private:
     QList<falcon::desktop::AccountSession> sessions_;
     bool sessions_loading_ = false;
     QString sessions_error_;
+    QString cloud_avatar_path_;
 };
 
 /** 好友：请求处理 + 好友列表 + 添加好友 */

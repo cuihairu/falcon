@@ -1700,6 +1700,42 @@ TEST_F(AccountPageServerTest, DeviceSectionHiddenBeforeLogin)
     }
 }
 
+TEST_F(AccountPageServerTest, CloudProfileIsLoadedAndRenderedOnTheAccountPage)
+{
+    server_.set_handler([](const RecordedRequest& req) {
+        if (req.method == "POST" && req.path == "/api/v1/auth/verify-code") {
+            return verify_ok();
+        }
+        if (req.method == "GET" && req.path == "/api/v1/profile") {
+            QJsonObject profile;
+            profile["falcon_id"] = "falcon_cloud_123";
+            profile["email"] = "cloud@example.com";
+            profile["nickname"] = "云端昵称";
+            return json_result(200, profile);
+        }
+        return json_result(204, QJsonObject());
+    });
+    sign_in();
+    ASSERT_TRUE(falcon::desktop::test::spin_until([this]() {
+        return client_->identity().nickname == QStringLiteral("云端昵称");
+    }));
+
+    bool rendered_cloud_name = false;
+    bool rendered_cloud_id = false;
+    for (const auto* label : page_->findChildren<QLabel*>()) {
+        if (label->objectName() == QStringLiteral("rowLabel")
+            && label->text() == QStringLiteral("云端昵称")) {
+            rendered_cloud_name = true;
+        }
+        if (label->text().contains(QStringLiteral("falcon_cloud_123"))) {
+            rendered_cloud_id = true;
+        }
+    }
+    EXPECT_TRUE(rendered_cloud_name);
+    EXPECT_TRUE(rendered_cloud_id);
+
+}
+
 TEST_F(AccountPageServerTest, DeviceSectionRendersAfterLoginAndFetch)
 {
     sign_in();

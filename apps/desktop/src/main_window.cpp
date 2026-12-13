@@ -981,7 +981,7 @@ void MainWindow::ensure_account_client()
 
 void MainWindow::open_edit_profile_dialog()
 {
-    proto::EditProfileDialog dialog(this);
+    proto::EditProfileDialog dialog(account_client_, this);
     dialog.exec();
     refresh_proto_pages();
 }

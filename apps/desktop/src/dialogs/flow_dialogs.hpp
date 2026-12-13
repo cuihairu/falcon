@@ -266,13 +266,16 @@ class EditProfileDialog : public QDialog
 {
     Q_OBJECT
 public:
-    explicit EditProfileDialog(QWidget* parent = nullptr);
+    explicit EditProfileDialog(falcon::desktop::AccountClient* account_client = nullptr,
+                               QWidget* parent = nullptr);
 
 private slots:
     void emit_save();
 
 private:
     QLineEdit* nickname_edit_ = nullptr;
+    QString avatar_file_path_;
+    falcon::desktop::AccountClient* account_client_ = nullptr;
 };
 
 } // namespace falcon::desktop::proto

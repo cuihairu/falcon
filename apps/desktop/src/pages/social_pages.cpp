@@ -12,6 +12,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDateTime>
+#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFont>
@@ -21,6 +22,8 @@
 #include <QLocale>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QPixmap>
+#include <QStandardPaths>
 #include <QVector>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -71,7 +74,8 @@ QWidget* profile_stats(QWidget* parent)
 
 /** 资料行：头像字母 + 名字 + 说明 + 右侧控件 */
 QWidget* person_row(const QString& glyph, const QString& name, const QString& desc,
-                    QWidget* right, QWidget* parent, bool large = false)
+                    QWidget* right, QWidget* parent, bool large = false,
+                    const QString& avatar_path = QString())
 {
     auto* row = new QWidget(parent);
     auto* layout = new QHBoxLayout(row);
@@ -88,6 +92,15 @@ QWidget* person_row(const QString& glyph, const QString& name, const QString& de
         avatar->setProperty("avatarLg", true);
     }
     avatar->setAttribute(Qt::WA_StyledBackground, true);
+    if (!avatar_path.isEmpty()) {
+        const QPixmap pixmap(avatar_path);
+        if (!pixmap.isNull()) {
+            avatar->setText(QString());
+            avatar->setPixmap(pixmap.scaled(avatar->size(), Qt::KeepAspectRatioByExpanding,
+                                            Qt::SmoothTransformation));
+            avatar->setScaledContents(true);
+        }
+    }
     layout->addWidget(avatar);
 
     auto* text = new QVBoxLayout();
@@ -260,11 +273,26 @@ void AccountPage::build_content()
     auto* edit = new QPushButton(tr("编辑资料"), profile_card);
     edit->setObjectName("smButton");
     connect(edit, &QPushButton::clicked, this, &AccountPage::on_edit_profile);
-    profile_layout->addWidget(person_row(avatar_letter(profile.nickname), profile.nickname,
-                                         profile.logged_in
-                                             ? tr("ID: %1 · 手机号登录").arg(profile.id)
-                                             : tr("ID: %1 · 本地模式").arg(profile.id),
-                                         edit, profile_card, /*large=*/true));
+    const falcon::desktop::AccountIdentity cloud_identity =
+        account_client_ != nullptr && account_signed_in
+            ? account_client_->identity()
+            : falcon::desktop::AccountIdentity{};
+    const QString displayed_name = account_client_ != nullptr && account_signed_in
+                                       ? (cloud_identity.nickname.isEmpty()
+                                              ? profile.nickname
+                                              : cloud_identity.nickname)
+                                       : profile.nickname;
+    const QString displayed_id = account_client_ != nullptr && account_signed_in
+                                     ? cloud_identity.falcon_id
+                                     : profile.id;
+    const QString profile_desc = account_client_ != nullptr && account_signed_in
+                                     ? tr("ID: %1 · 邮箱登录").arg(displayed_id)
+                                     : profile.logged_in
+                                           ? tr("ID: %1 · 手机号登录").arg(displayed_id)
+                                           : tr("ID: %1 · 本地模式").arg(displayed_id);
+    profile_layout->addWidget(person_row(avatar_letter(displayed_name), displayed_name,
+                                         profile_desc, edit, profile_card, true,
+                                         cloud_avatar_path_));
     profile_layout->addWidget(profile_stats(profile_card));
     content->addWidget(profile_card);
 
@@ -407,6 +435,7 @@ void AccountPage::set_account_client(falcon::desktop::AccountClient* client)
                          refresh();
                          account_client_->fetch_devices();
                          account_client_->fetch_sessions();
+                         account_client_->fetch_profile();
                      });
     // 会话被撤销 / 资料更新：刷新页面态（资料卡身份、设备节可见性）
     QObject::connect(account_client_, &falcon::desktop::AccountClient::signed_out,
@@ -414,12 +443,31 @@ void AccountPage::set_account_client(falcon::desktop::AccountClient* client)
                          bound_devices_.clear();
                          pending_devices_.clear();
                          sessions_.clear();
+                         cloud_avatar_path_.clear();
                          sessions_loading_ = false;
                          sessions_error_.clear();
                          refresh();
                      });
     QObject::connect(account_client_, &falcon::desktop::AccountClient::profile_loaded,
-                     this, [this]() { refresh(); });
+                     this, [this](const falcon::desktop::AccountIdentity& identity) {
+                         if (!identity.avatar_url.isEmpty()) {
+                             const QString cache_dir = QStandardPaths::writableLocation(
+                                 QStandardPaths::CacheLocation);
+                             if (QDir().mkpath(cache_dir)) {
+                                 cloud_avatar_path_ = QDir(cache_dir).filePath(
+                                     QStringLiteral("account-avatar"));
+                                 account_client_->fetch_avatar(cloud_avatar_path_);
+                             }
+                         } else {
+                             cloud_avatar_path_.clear();
+                         }
+                         refresh();
+                     });
+    QObject::connect(account_client_, &falcon::desktop::AccountClient::avatar_saved,
+                     this, [this](const QString& path) {
+                         cloud_avatar_path_ = path;
+                         refresh();
+                     });
     if (account_client_->is_signed_in()) {
         sessions_loading_ = true;
     }
@@ -427,6 +475,7 @@ void AccountPage::set_account_client(falcon::desktop::AccountClient* client)
     if (account_client_->is_signed_in()) {
         account_client_->fetch_devices();
         account_client_->fetch_sessions();
+        account_client_->fetch_profile();
     }
 }
 
