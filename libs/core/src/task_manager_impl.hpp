@@ -216,6 +216,25 @@ public:
         return true;
     }
 
+    bool discard_unstarted_task(TaskId id) {
+        std::lock_guard<std::mutex> tasks_lock(tasks_mutex_);
+        const auto task_it = tasks_.find(id);
+        if (task_it == tasks_.end() || task_it->second->is_active() ||
+            task_it->second->status() != TaskStatus::Pending) {
+            return false;
+        }
+
+        // A task queued for execution is no longer eligible for rollback.
+        // Lock order matches start_task's task lookup followed by queue access.
+        std::lock_guard<std::mutex> queue_lock(queue_mutex_);
+        if (queued_task_versions_.find(id) != queued_task_versions_.end()) {
+            return false;
+        }
+        tasks_.erase(task_it);
+        save_state_async();
+        return true;
+    }
+
     size_t cleanup_finished_tasks() {
         std::lock_guard<std::mutex> lock(tasks_mutex_);
         size_t count = 0;

@@ -231,6 +231,10 @@ public:
         return task_manager_.remove_task(id);
     }
 
+    bool discard_unstarted_task(TaskId id) {
+        return task_manager_.discard_unstarted_task(id);
+    }
+
     size_t remove_finished_tasks() {
         return task_manager_.cleanup_finished_tasks();
     }
@@ -452,6 +456,10 @@ std::vector<DownloadTask::Ptr> DownloadEngine::get_active_tasks() const {
 
 bool DownloadEngine::remove_task(TaskId id) {
     return impl_->remove_task(id);
+}
+
+bool DownloadEngine::discard_unstarted_task(TaskId id) {
+    return impl_->discard_unstarted_task(id);
 }
 
 size_t DownloadEngine::remove_finished_tasks() {

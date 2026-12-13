@@ -40,6 +40,10 @@ bool TaskManager::remove_task(TaskId id) {
     return impl_->remove_task(id);
 }
 
+bool TaskManager::discard_unstarted_task(TaskId id) {
+    return impl_->discard_unstarted_task(id);
+}
+
 size_t TaskManager::cleanup_finished_tasks() {
     return impl_->cleanup_finished_tasks();
 }

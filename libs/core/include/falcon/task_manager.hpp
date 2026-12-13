@@ -162,6 +162,10 @@ public:
      */
     bool remove_task(TaskId id);
 
+    /// Roll back a newly inserted, not-yet-started task without emitting a
+    /// status transition. Used when a higher-level persistence step fails.
+    bool discard_unstarted_task(TaskId id);
+
     /**
      * @brief 清理已完成的任务
      * @return 清理的任务数量

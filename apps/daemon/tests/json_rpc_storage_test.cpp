@@ -38,6 +38,7 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -354,6 +355,21 @@ TEST_F(JsonRpcStorageTest, TellStatusPrefersEngineState) {
     ASSERT_TRUE(resp.contains("result")) << resp.dump();
     EXPECT_NE(resp["result"]["files"][0]["path"].get<std::string>().find("engine.bin"),
               std::string::npos);
+}
+
+TEST_F(JsonRpcStorageTest, AddUriPersistenceConflictRollsBackEngineTask) {
+    seed_record(1, falcon::TaskStatus::Completed, "test://existing-id", 17);
+
+    const auto response = call(
+        "aria2.addUri",
+        json::array({json::array({"test://persistence-conflict"}),
+                     json{{"dir", "/tmp"}, {"out", "conflict.bin"}}}));
+
+    ASSERT_TRUE(response.contains("error")) << response.dump();
+    EXPECT_EQ(response["error"]["code"], -32000);
+    EXPECT_FALSE(engine_.get_task(1));
+    ASSERT_TRUE(storage_->task_exists(1));
+    EXPECT_EQ(storage_->get_task(1)->url, "test://existing-id");
 }
 
 TEST_F(JsonRpcStorageTest, TellStatusUnknownGidIsError) {
@@ -889,4 +905,34 @@ TEST_F(JsonRpcStorageTest, TrashTaskCancelsActiveTask) {
     EXPECT_EQ(listed["result"][0]["url"], "test://trash-active");
 
     (void)std::filesystem::remove_all(tdir);
+}
+
+TEST_F(JsonRpcStorageTest, TrashStoreFailureKeepsTaskAndStorageRecord) {
+    // A regular file at the store path prevents the manifest from being
+    // persisted; add must fail before cancelling or deleting the task.
+    const auto blocker = std::filesystem::temp_directory_path() /
+        ("falcon-trash-store-blocker-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    {
+        std::ofstream out(blocker);
+        ASSERT_TRUE(out.good());
+    }
+    falcon::TrashStore store((blocker / "nested").string());
+    server_->set_trash_store(&store);
+    const auto added = call(
+        "aria2.addUri",
+        json::array({json::array({"test://trash-store-unavailable"}),
+                     json{{"dir", "/tmp"}}}));
+    ASSERT_TRUE(added.contains("result")) << added.dump();
+    const auto id = static_cast<falcon::TaskId>(
+        std::stoull(added["result"].get<std::string>(), nullptr, 16));
+
+    const auto trashed = call("falcon.trashTask", json::array({added["result"]}));
+    ASSERT_TRUE(trashed.contains("error")) << trashed.dump();
+    EXPECT_EQ(trashed["error"]["code"], -32000);
+    ASSERT_TRUE(engine_.get_task(id));
+    EXPECT_EQ(engine_.get_task(id)->status(), falcon::TaskStatus::Downloading);
+    EXPECT_TRUE(storage_->task_exists(id));
+    EXPECT_EQ(store.size(), 0u);
+    std::filesystem::remove(blocker);
 }

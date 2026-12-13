@@ -168,14 +168,20 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         if (storage_) {
             if (method == "aria2.pauseAll") {
                 for (auto id : affected) {
-                    storage_->update_status(id, TaskStatus::Paused);
+                    if (!storage_->update_status(id, TaskStatus::Paused)) {
+                        return DispatchFailure{-32000,
+                            "Pause applied in memory, but persistence failed; restart may recover the previous states"};
+                    }
                 }
             } else {
                 // 恢复经任务队列重新入队，RPC 返回时通常为 Pending，
                 // 后续状态变化由持久化监听器异步修正
                 for (auto id : affected) {
                     if (auto t = engine_->get_task(id)) {
-                        storage_->update_status(id, t->status());
+                        if (!storage_->update_status(id, t->status())) {
+                            return DispatchFailure{-32000,
+                                "Resume applied in memory, but persistence failed; restart may recover the previous states"};
+                        }
                     }
                 }
             }
@@ -195,17 +201,21 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
     }
 
     if (method == "aria2.purgeDownloadResult") {
-        engine_->remove_finished_tasks();
+        std::lock_guard<std::mutex> lock(task_file_mutex_);
 #ifdef FALCON_HAS_SQLITE3
         if (storage_) {
             for (auto status : {falcon::TaskStatus::Completed, falcon::TaskStatus::Failed,
                                 falcon::TaskStatus::Cancelled}) {
                 for (const auto& record : storage_->get_tasks_by_status(status)) {
-                    storage_->delete_task(record.id);
+                    if (!storage_->delete_task(record.id)) {
+                        return DispatchFailure{-32000,
+                            "Purge partially changed storage; remaining engine tasks were retained"};
+                    }
                 }
             }
         }
 #endif
+        engine_->remove_finished_tasks();
         return "OK";
     }
 
@@ -464,7 +474,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         auto task = engine_->get_task(*tid);
 #ifdef FALCON_HAS_SQLITE3
         std::optional<TaskRecord> record;
-        if ((permanent || !task || task->output_path().empty()) && storage_) {
+        if (storage_) {
             record = storage_->get_task(*tid);
         }
 #else
@@ -509,11 +519,19 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
             }
 #ifdef FALCON_HAS_SQLITE3
             if (record && !storage_->delete_task(*tid)) {
-                return DispatchFailure{3, "Failed to remove stored task"};
+                return DispatchFailure{-32000,
+                    "Output file was deleted, but stored task removal failed; task record was retained"};
             }
 #endif
             if (task && !engine_->remove_task(*tid)) {
-                return DispatchFailure{3, "Failed to remove task"};
+#ifdef FALCON_HAS_SQLITE3
+                if (record && storage_->create_task(*record) != *tid) {
+                    return DispatchFailure{-32000,
+                        "Output file was deleted; engine removal and stored record compensation failed"};
+                }
+#endif
+                return DispatchFailure{3,
+                    "Output file was deleted; task removal failed and stored record was restored when available"};
             }
             return detail::task_id_to_gid(*tid);
         }
@@ -526,38 +544,41 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
             entry.status = "cancelled";
         }
 
-        // 活动/暂停任务先取消（引擎 remove_task 只收终态）；移除失败
-        // 不入回收站（任务仍在列表，用户可重试）
-        if (task) {
-            if (was_active) {
-                (void)engine_->cancel_task(*tid);
-            }
-            if (!engine_->remove_task(*tid)) {
-                return DispatchFailure{3, "Failed to remove task"};
-            }
-        }
-#ifdef FALCON_HAS_SQLITE3
-        if (storage_) {
-            (void)storage_->delete_task(*tid);
-        }
-#endif
-
+        // 先登记回收站，再移除引擎和存储记录。任何前置失败均保留可见
+        // 任务/记录；删除后续步骤失败时尝试还原回收站条目与文件。
         entry.deleted_at = std::chrono::duration_cast<std::chrono::seconds>(
                                std::chrono::system_clock::now().time_since_epoch())
                                .count();
-        // 仅 Completed 且成品文件在位才移入；取消/失败的半成品不动
         std::string move_file;
         std::error_code file_ec;
         if (entry.status == "completed" && !entry.output_path.empty()
             && std::filesystem::is_regular_file(entry.output_path, file_ec)) {
             move_file = entry.output_path;
         }
-        if (!trash_store_->add(std::move(entry), move_file)) {
-            // 任务已移除但入账失败（桌面侧同语义：warn 不失败）——文件
-            // 仍在原路径，条目缺失可接受
-            FALCON_LOG_WARN_STREAM("[rpc] trash: failed to add entry for task "
-                                   << *tid);
+        if (!trash_store_->add(entry, move_file)) {
+            return DispatchFailure{-32000,
+                "Could not persist trash entry; task remains available"};
         }
+
+        if (task) {
+            if (was_active) {
+                (void)engine_->cancel_task(*tid);
+            }
+            if (!engine_->remove_task(*tid)) {
+                const auto restored = trash_store_->restore(entry.id);
+                return DispatchFailure{3, restored
+                    ? "Failed to remove task; trash entry was rolled back"
+                    : "Failed to remove task and trash rollback failed; entry remains recoverable"};
+            }
+        }
+#ifdef FALCON_HAS_SQLITE3
+        if (record && !storage_->delete_task(*tid)) {
+            const auto restored = trash_store_->restore(entry.id);
+            return DispatchFailure{-32000, restored
+                ? "Failed to remove stored task; trash entry was rolled back"
+                : "Failed to remove stored task and trash rollback failed; entry remains recoverable"};
+        }
+#endif
         return detail::task_id_to_gid(*tid);
     }
 
@@ -996,11 +1017,42 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
             record.created_at = std::chrono::system_clock::now();
             record.updated_at = std::chrono::system_clock::now();
 
-            storage_->create_task(record);
+            if (storage_->create_task(record) != task->id()) {
+                const bool removed = engine_->discard_unstarted_task(task->id());
+                return DispatchFailure{
+                    -32000,
+                    removed
+                        ? "Could not persist download task; unstarted engine task was rolled back"
+                        : "Could not persist download task and engine rollback failed; task remains pending"};
+            }
         }
 #endif
 
-        engine_->start_task(task->id());
+        if (!engine_->start_task(task->id())) {
+            const bool cancelled = engine_->cancel_task(task->id());
+            const bool removed = cancelled && engine_->remove_task(task->id());
+            bool record_removed = true;
+            bool record_marked_cancelled = true;
+#ifdef FALCON_HAS_SQLITE3
+            if (storage_) {
+                record_removed = storage_->delete_task(task->id());
+                if (!record_removed) {
+                    // A cancelled row is terminal and therefore is never
+                    // restarted by startup recovery; keep it visible for repair.
+                    record_marked_cancelled =
+                        storage_->update_status(task->id(), TaskStatus::Cancelled);
+                }
+            }
+#endif
+            std::string message = "Could not start download task";
+            if (!removed) message += "; engine rollback failed";
+            if (!record_removed && record_marked_cancelled) {
+                message += "; cancelled history was retained for recovery";
+            } else if (!record_removed) {
+                message += "; storage may still recover the previous state";
+            }
+            return DispatchFailure{-32000, std::move(message)};
+        }
         return detail::task_id_to_gid(task->id());
     }
 
@@ -1094,7 +1146,10 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
             }
 #ifdef FALCON_HAS_SQLITE3
             // Update storage
-            if (storage_) storage_->update_status(*tid, TaskStatus::Paused);
+            if (storage_ && !storage_->update_status(*tid, TaskStatus::Paused)) {
+                return DispatchFailure{-32000,
+                    "Task paused in memory, but persistence failed; restart may recover the previous state"};
+            }
 #endif
             return gid;
         }
@@ -1107,7 +1162,10 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
             if (storage_) {
                 auto current_task = engine_->get_task(*tid);
                 if (current_task) {
-                    storage_->update_status(*tid, current_task->status());
+                    if (!storage_->update_status(*tid, current_task->status())) {
+                        return DispatchFailure{-32000,
+                            "Task resumed in memory, but persistence failed; restart may recover the previous state"};
+                    }
                 }
             }
 #endif
@@ -1119,7 +1177,10 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         }
 #ifdef FALCON_HAS_SQLITE3
         // Update storage
-        if (storage_) storage_->update_status(*tid, TaskStatus::Cancelled);
+        if (storage_ && !storage_->update_status(*tid, TaskStatus::Cancelled)) {
+            return DispatchFailure{-32000,
+                "Task cancelled in memory, but persistence failed; restart may recover the previous state"};
+        }
 #endif
         return gid;
     }
@@ -1200,25 +1261,39 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
             return DispatchFailure{2, "Task not found"};
         }
 
-        bool existed = false;
-        if (auto task = engine_->get_task(*tid)) {
-            existed = true;
-            // 引擎只允许移除终态任务；活动任务返回失败
-            if (!engine_->remove_task(*tid)) {
-                return DispatchFailure{1, "Task cannot be removed while active"};
-            }
+        std::lock_guard<std::mutex> lock(task_file_mutex_);
+        const auto task = engine_->get_task(*tid);
+        if (task && !task->is_finished()) {
+            return DispatchFailure{1, "Task cannot be removed while active"};
         }
 #ifdef FALCON_HAS_SQLITE3
+        std::optional<TaskRecord> record;
         if (storage_) {
-            if (storage_->task_exists(*tid)) {
-                existed = true;
-                storage_->delete_task(*tid);
+            record = storage_->get_task(*tid);
+            if (record && !storage_->delete_task(*tid)) {
+                return DispatchFailure{-32000, "Failed to delete stored task; engine state was retained"};
             }
         }
+        const bool existed = static_cast<bool>(task) || record.has_value();
+#else
+        const bool existed = static_cast<bool>(task);
 #endif
         if (!existed) {
             return DispatchFailure{2, "Task not found"};
         }
+#ifdef FALCON_HAS_SQLITE3
+        if (task && !engine_->remove_task(*tid)) {
+            if (record && storage_->create_task(*record) != *tid) {
+                return DispatchFailure{-32000,
+                    "Engine task removal failed and stored record compensation failed"};
+            }
+            return DispatchFailure{1, "Task removal failed; stored record was restored"};
+        }
+#else
+        if (task && !engine_->remove_task(*tid)) {
+            return DispatchFailure{1, "Task cannot be removed while active"};
+        }
+#endif
         return "OK";
     }
 

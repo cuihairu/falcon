@@ -16,6 +16,13 @@
 #include <fstream>
 #include <system_error>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
+#endif
+
 namespace falcon {
 
 namespace {
@@ -148,12 +155,14 @@ void TrashStore::load()
     }
 }
 
-void TrashStore::save_locked() const
+bool TrashStore::save_locked() const
 {
     const fs::path dir(store_dir_);
     std::error_code ec;
     fs::create_directories(dir, ec);
-    ec.clear();
+    if (ec) {
+        return false;
+    }
 
     nlohmann::json root;
     root["version"] = kManifestVersion;
@@ -167,14 +176,30 @@ void TrashStore::save_locked() const
     {
         std::ofstream out(tmp, std::ios::trunc);
         if (!out) {
-            return; // 目录不可写：条目仅在内存（重启后丢失，可接受）
+            return false;
         }
         out << root.dump(2);
+        out.flush();
+        if (!out) {
+            out.close();
+            fs::remove(tmp, ec);
+            return false;
+        }
     }
-    fs::rename(tmp, dir / kManifestName, ec);
+    const fs::path manifest = dir / kManifestName;
+#ifdef _WIN32
+    if (!MoveFileExW(tmp.c_str(), manifest.c_str(),
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        ec = std::error_code(static_cast<int>(GetLastError()), std::system_category());
+    }
+#else
+    fs::rename(tmp, manifest, ec);
+#endif
     if (ec) {
         fs::remove(tmp, ec);
+        return false;
     }
+    return true;
 }
 
 TrashEntry* TrashStore::find_locked(std::uint64_t id)
@@ -225,13 +250,28 @@ bool TrashStore::add(TrashEntry entry, const std::string& move_source)
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
-    // 同 id 旧条目（理论上不可能：id 单调递增）先移除防重复
-    if (auto* existing = find_locked(entry.id)) {
-        *existing = std::move(entry);
+    const auto existing = std::find_if(entries_.begin(), entries_.end(),
+        [&entry](const TrashEntry& item) { return item.id == entry.id; });
+    std::optional<TrashEntry> previous;
+    if (existing != entries_.end()) {
+        previous = *existing;
+        *existing = entry;
     } else {
-        entries_.push_back(std::move(entry));
+        entries_.push_back(entry);
     }
-    save_locked();
+    if (!save_locked()) {
+        if (previous) {
+            *std::find_if(entries_.begin(), entries_.end(),
+                [&entry](const TrashEntry& item) { return item.id == entry.id; }) = *previous;
+        } else {
+            entries_.erase(std::remove_if(entries_.begin(), entries_.end(),
+                [&entry](const TrashEntry& item) { return item.id == entry.id; }), entries_.end());
+        }
+        if (entry.file_in_trash && !entry.trash_file_path.empty()) {
+            (void)move_file(entry.trash_file_path, move_source);
+        }
+        return false;
+    }
     return true;
 }
 

@@ -15,7 +15,7 @@
 
 - [x] ARCH-001 [P0] 修复桌面存储服务异步任务对局部变量的引用捕获。连接与探活统一经 `detail::run_connection_attempt` 返回值对象；超时采用“返回超时、丢弃结果”，worker 自持调用参数和浏览器引用并可安全完成。回归 `StorageConnectionRunnerTest.LateWorkerCompletionIsSafeAndDiscarded` 验证调用返回超时后 worker 完成；VS2026 构建 `falcon_desktop_storage_tests`，StorageConnectionRunner + StorageService 25/25 通过（2026-12-13）。
 - [x] ARCH-002 [P0] 收敛 `SwarmDataService` 连接线程生命周期。固定 4 个 worker、最多排队 32 个连接，超额立即关闭；accept 以 100ms `select` 检查停机，连接读写使用超时，停机先 join accept、shutdown 所有连接，再 join 全部 worker，析构前不会遗留访问 `this` 的线程。覆盖并发客户端、监听关闭及 8 个空闲/排队连接停机；WSL 全套 16/16、VS2026 Windows 停机回归 1/1 通过（2026-12-13）。
-- [ ] ARCH-003 [P1] 明确任务创建、启动、删除、回收站操作跨引擎与持久化的失败语义。检查并处理存储及引擎操作结果，定义补偿和重启恢复规则。
+- [x] ARCH-003 [P1] 明确任务创建、启动、删除、回收站操作跨引擎与持久化的失败语义。`addUri` 检查 SQLite 创建和引擎启动结果，分别回滚未启动任务或补偿删除；暂停/恢复/取消及批量操作检查状态落库，错误指出内存状态已变及重启可能恢复旧状态。删除和清理路径先检查持久化结果再改引擎；回收站先持久化清单/暂存成品，再删任务与记录，失败时还原条目，永久删除等不可逆步骤在错误中明确告知。`TrashStore::add` 现在检查原子清单写入并在失败时回滚内存条目和文件移动；Windows 使用可替换现有清单的原子替换。启动恢复仍按持久化状态重建活动任务、终态记录不自动重启，补偿失败时保留并报告可恢复记录。WSL core 449/449、RPC 存储集成 28/28 通过；新增冲突回滚、清单写入失败和引擎回滚用例。VS2026 RPC 目标链接成功；core 测试链接被当前 GoogleTest 库符号版本不匹配阻断（`PrintStringTo(std::string)`/`std::string_view`）（2026-12-13）。
 - [ ] ARCH-004 [P1] 提取下载任务应用服务与查询服务，让 JSON-RPC、MCP 等接入层复用任务业务流程。保留现有 RPC 行为兼容。
 - [ ] ARCH-005 [P1] 将桌面主窗口中的下载、设备等流程逐步移入控制器或服务，减少窗口类的业务职责。
 - [ ] ARCH-006 [P1] 统一桌面耗时操作的异步处理方式，逐步移除嵌套事件循环和同步等待，并补取消及对象销毁场景处理。

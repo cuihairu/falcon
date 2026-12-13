@@ -84,6 +84,10 @@ public:
     /// @return true if removed successfully
     bool remove_task(TaskId id);
 
+    /// Discard a newly added Pending task before it has been queued for work.
+    /// Unlike cancel_task(), this emits no terminal status event.
+    bool discard_unstarted_task(TaskId id);
+
     /// Remove all finished tasks
     /// @return Number of tasks removed
     std::size_t remove_finished_tasks();

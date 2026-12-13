@@ -69,7 +69,7 @@ public:
 
 private:
     void load();
-    void save_locked() const;
+    bool save_locked() const;
     TrashEntry* find_locked(std::uint64_t id);
 
     std::string store_dir_;

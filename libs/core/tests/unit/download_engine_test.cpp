@@ -334,6 +334,20 @@ TEST(DownloadEngineTest, RemoveNonExistentTask) {
     EXPECT_FALSE(engine.remove_task(99999));
 }
 
+TEST(DownloadEngineTest, DiscardUnstartedTaskRollsBackWithoutStatusChange) {
+    falcon::DownloadEngine engine;
+    engine.register_handler(std::make_unique<TestProtocolHandler>());
+
+    auto task = engine.add_task("test://example.com/rollback.bin",
+                                falcon::DownloadOptions{});
+    ASSERT_NE(task, nullptr);
+    ASSERT_EQ(task->status(), falcon::TaskStatus::Pending);
+
+    EXPECT_TRUE(engine.discard_unstarted_task(task->id()));
+    EXPECT_EQ(task->status(), falcon::TaskStatus::Pending);
+    EXPECT_EQ(engine.get_task(task->id()), nullptr);
+}
+
 // 新增：获取所有任务
 TEST(DownloadEngineTest, GetAllTasks) {
     falcon::DownloadEngine engine;
