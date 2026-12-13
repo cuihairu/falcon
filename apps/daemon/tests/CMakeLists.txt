@@ -15,6 +15,22 @@ endif()
 
 enable_testing()
 
+add_executable(falcon_daemon_application_tests
+    daemon_application_test.cpp
+)
+target_link_libraries(falcon_daemon_application_tests
+    PRIVATE
+        falcon_daemon_application
+        GTest::gtest
+        GTest::gtest_main
+        Threads::Threads
+)
+target_include_directories(falcon_daemon_application_tests
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+target_compile_features(falcon_daemon_application_tests PRIVATE cxx_std_17)
+gtest_discover_tests(falcon_daemon_application_tests)
+
 # RPC Tests（含 WebSocket 事件流订阅 + MCP 端点 + MCP stdio 薄壳）
 add_executable(falcon_daemon_rpc_tests
     json_rpc_server_test.cpp

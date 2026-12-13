@@ -32,7 +32,7 @@
 
 ### P1：Daemon 入口包含恢复业务
 
-`apps/daemon/src/main.cpp` 包含任务重建和恢复状态处理。建议将生命周期编排与任务恢复抽到独立对象，明确服务启动依赖和逆序关闭流程。
+ARCH-007 已将任务恢复抽到 `TaskRecoveryService`，入口只组装存储与引擎；无效或不支持的持久化 URL 单独记为恢复失败，不阻断其他记录。`DaemonLifecycle` 将停机顺序固定为清理 swarm provider 与分片存储接缝、停止 RPC 和 swarm 数据服务、排空下载引擎、停止持久化监听器，并用 `call_once` 保证并发/重复停机只执行一遍。启动依赖仍由 `main.cpp` 构造顺序和 CMake target 链表达，未再另造通用容器。WSL 与 VS2026 daemon 应用测试均 2/2 通过，daemon 目标构建通过。详见 `todo.md` 的 ARCH-007。
 
 ### P2：构建和目录约定
 

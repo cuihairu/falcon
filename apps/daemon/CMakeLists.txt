@@ -104,6 +104,22 @@ if(nlohmann_json_FOUND)
         target_compile_definitions(falcon_daemon_storage PUBLIC FALCON_HAS_SQLITE3)
     endif()
 
+    add_library(falcon_daemon_application STATIC
+        src/daemon/daemon_lifecycle.cpp
+        src/daemon/daemon_lifecycle.hpp
+        src/daemon/task_recovery_service.hpp
+    )
+    target_link_libraries(falcon_daemon_application PUBLIC Falcon::core)
+    target_include_directories(falcon_daemon_application PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_compile_features(falcon_daemon_application PRIVATE cxx_std_17)
+    if(TARGET falcon_daemon_storage)
+        target_sources(falcon_daemon_application PRIVATE
+            src/daemon/task_recovery_service.cpp)
+        target_link_libraries(falcon_daemon_application PUBLIC
+            falcon_daemon_storage)
+    endif()
+
     target_link_libraries(falcon_daemon_rpc
         PUBLIC
             Falcon::core
@@ -155,6 +171,7 @@ if(nlohmann_json_FOUND)
     target_link_libraries(falcon-daemon
         PRIVATE
             falcon_daemon_rpc
+            falcon_daemon_application
             # daemon.cpp 拆出后不再经 falcon_daemon_rpc 携带，显式链接
             falcon_daemon_core
     )

@@ -20,6 +20,8 @@
 #endif
 #include "daemon/daemon.hpp"
 #include "daemon/config.hpp"
+#include "daemon/daemon_lifecycle.hpp"
+#include "daemon/task_recovery_service.hpp"
 #include "daemon/swarm_source_provider.hpp"
 #include "daemon/swarm_source_injector.hpp"
 #include "daemon/swarm_announcer.hpp"
@@ -388,40 +390,17 @@ int main(int argc, char* argv[]) {
                 };
             falcon::protocols::set_pull_segment_store(std::move(segment_store));
 
-            // Load saved tasks：取全部记录，循环内跳过终态；
-            // Paused 任务恢复但不自动启动
-            auto saved_tasks = task_storage->list_tasks();
-            FALCON_LOG_INFO_STREAM("Loading " << saved_tasks.size() << " saved tasks...");
-
-            for (const auto& record : saved_tasks) {
-                // Skip completed or failed tasks
-                if (record.status == falcon::TaskStatus::Completed ||
-                    record.status == falcon::TaskStatus::Failed ||
-                    record.status == falcon::TaskStatus::Cancelled) {
-                    continue;
-                }
-
-                // Re-create the task in the engine under its persisted id:
-                // RPC 按该 id 寻址（gid ↔ TaskId），若 add_task 重新分配，
-                // 重启后 pause/unpause/remove 等操作全部落到错误的 id 上
-                auto task = engine.add_task_as_id(record.id, record.url, record.options);
-                if (task) {
-                    // Restore the output path recorded before shutdown
-                    if (!record.output_path.empty()) {
-                        task->set_output_path(record.output_path);
-                    }
-                    // Only start tasks that were active (not paused)
-                    if (record.status == falcon::TaskStatus::Downloading ||
-                        record.status == falcon::TaskStatus::Preparing) {
-                        engine.start_task(task->id());
-                    } else if (record.status == falcon::TaskStatus::Paused) {
-                        // add_task_as_id 重建的任务是初始 Pending；暂停
-                        // 任务必须还原为 Paused，resume_task 才会接受
-                        // （aria2.unpause / resume_all 均按 Paused 判定）
-                        task->set_status(falcon::TaskStatus::Paused);
-                    }
-                    FALCON_LOG_INFO_STREAM("Restored task: " << record.url);
-                }
+            falcon::daemon::TaskRecoveryService recovery(engine, *task_storage);
+            const auto result = recovery.recover();
+            FALCON_LOG_INFO_STREAM("Task recovery: " << result.restored << "/"
+                << result.stored << " restored, " << result.terminal_skipped
+                << " terminal skipped, " << result.started << " restarted, "
+                << result.paused << " paused");
+            for (const auto id : result.restore_failures) {
+                FALCON_LOG_WARN_STREAM("Could not restore persisted task " << id);
+            }
+            for (const auto id : result.start_failures) {
+                FALCON_LOG_WARN_STREAM("Could not restart persisted task " << id);
             }
         } else {
             FALCON_LOG_WARN_STREAM("Failed to initialize task storage: " << task_storage->get_last_error());
@@ -900,25 +879,18 @@ int main(int argc, char* argv[]) {
         }
 
         // Run main loop；stop 回调在收到停止信号/服务停止时执行
+        falcon::daemon::DaemonLifecycle lifecycle({
+            // Disable new swarm work before draining workers that may still
+            // hold snapshots of these providers.
+            [] { falcon::protocols::set_pull_source_provider(nullptr); },
+            [] { falcon::protocols::set_pull_segment_store({}); },
+            [&rpc_server] { if (rpc_server) rpc_server->stop(); },
+            [&sync_data_service] { sync_data_service(false); },
+            drain_engine,
+            stop_persistence,
+        });
         daemon_manager.run(
-            [&rpc_server, &drain_engine, &stop_persistence, &sync_data_service]() {
-                // Stop callback
-                // Clear the query seam before draining: the download threads
-                // that pause_all waits on during drain stop issuing new swarm
-                // queries (in-flight queries hold a shared_ptr copy of the
-                // provider, which keeps it alive -- no dangling reference)
-                falcon::protocols::set_pull_source_provider(nullptr);
-                // 分片位图接缝同样先清：在途拉取持接缝快照，排空完成后
-                // 不会再有 upsert/clear 回调（storage 先于引擎销毁）
-                falcon::protocols::set_pull_segment_store({});
-                if (rpc_server) {
-                    rpc_server->stop();
-                }
-                // 数据服务先于引擎排水停听：停机语义下不再向圈内供数
-                sync_data_service(false);
-                drain_engine();
-                stop_persistence();
-            },
+            [&lifecycle]() { lifecycle.shutdown(); },
             [&]() {
                 // Reload callback：重读 daemon.json，热更认证项，其余告警需重启。
                 // 失败时保持现有配置继续运行（区别于启动时的硬失败）。
