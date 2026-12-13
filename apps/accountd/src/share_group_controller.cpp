@@ -23,6 +23,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <cctype>
 #include <map>
 #include <utility>
@@ -596,17 +597,13 @@ void ShareGroupController::create_key_version(
         return;
     }
 
-    // 已有未完成的新版本 → 冲突（owner 应先补完 wraps 或等其生效）
+    // 已有未完成的新版本 → 返回原版本与当前 recipient 清单。桌面端可能
+    // 在本地安全存储或上传 wraps 时失败；允许它恢复同一 epoch。桌面端
+    // 从 OS keychain 读回已保存的组密钥并重新包装当前 recipient 清单。
     const auto pending = ctx.db->execSqlSync(
         "SELECT key_version FROM group_keys"
         " WHERE group_id = $1 AND key_version > $2 LIMIT 1",
         id, group.key_version);
-    if (!pending.empty()) {
-        callback(error_response(drogon::k409Conflict, "key_version_conflict",
-                                "a key rotation is already in progress"));
-        return;
-    }
-
     const auto recipients = recipients_of(ctx, id);
     if (recipients.empty()) {
         callback(error_response(drogon::k409Conflict, "no_key_recipients",
@@ -614,11 +611,15 @@ void ShareGroupController::create_key_version(
         return;
     }
 
-    const std::int64_t new_version = group.key_version + 1;
-    ctx.db->execSqlSync(
-        "INSERT INTO group_keys (group_id, key_version, created_by,"
-        " created_at) VALUES ($1, $2, $3, $4)",
-        id, new_version, auth->user_id, now);
+    const std::int64_t new_version = pending.empty()
+        ? group.key_version + 1
+        : pending[0]["key_version"].as<std::int64_t>();
+    if (pending.empty()) {
+        ctx.db->execSqlSync(
+            "INSERT INTO group_keys (group_id, key_version, created_by,"
+            " created_at) VALUES ($1, $2, $3, $4)",
+            id, new_version, auth->user_id, now);
+    }
 
     json list = json::array();
     for (const auto& r : recipients) {
@@ -672,7 +673,7 @@ void ShareGroupController::distribute_wraps(
     }
 
     const auto recipients = recipients_of(ctx, id);
-    int distributed = 0;
+    std::map<std::int64_t, std::string> submitted;
     for (const auto& item : (*body)["wraps"]) {
         if (!item.is_object() || !item.contains("device_id") ||
             !item["device_id"].is_number_integer() ||
@@ -694,33 +695,61 @@ void ShareGroupController::distribute_wraps(
                                     "device is not a current recipient"));
             return;
         }
+        const auto inserted = submitted.emplace(
+            device_id, item["wrapped_key"].get<std::string>());
+        if (!inserted.second) {
+            callback(error_response(drogon::k400BadRequest, "invalid_request",
+                                    "duplicate device_id in wraps"));
+            return;
+        }
+    }
+    if (submitted.size() != recipients.size()) {
+        callback(error_response(drogon::k409Conflict, "incomplete_key_wraps",
+                                "wraps must cover every current recipient"));
+        return;
+    }
+    for (const auto& recipient : recipients) {
+        if (submitted.find(recipient.device_id) == submitted.end()) {
+            callback(error_response(drogon::k409Conflict, "incomplete_key_wraps",
+                                    "recipient set changed; refresh recipients"));
+            return;
+        }
+    }
+
+    for (const auto& [device_id, wrapped_key] : submitted) {
         ctx.db->execSqlSync(
             "INSERT INTO group_key_wraps (group_id, key_version, device_id,"
             " wrapped_key) VALUES ($1, $2, $3, $4)"
             " ON CONFLICT (group_id, key_version, device_id)"
             " DO UPDATE SET wrapped_key = EXCLUDED.wrapped_key",
-            id, version, device_id, item["wrapped_key"].get<std::string>());
-        ++distributed;
+            id, version, device_id, wrapped_key);
     }
 
-    // 全 recipient 覆盖 → 该版本生效（groups.key_version 前移）
-    if (!recipients.empty()) {
+    // 重查当前 recipient 集合，避免两阶段之间成员/设备发生变化时
+    // 把尚未覆盖完整的 key epoch 提前标记为生效。
+    const auto current_recipients = recipients_of(ctx, id);
+    bool effective = !current_recipients.empty();
+    for (const auto& recipient : current_recipients) {
         const auto covered = ctx.db->execSqlSync(
-            "SELECT COUNT(DISTINCT w.device_id) AS n FROM group_key_wraps w"
-            " JOIN devices d ON d.id = w.device_id"
-            " WHERE w.group_id = $1 AND w.key_version = $2"
-            "   AND d.state = 'bound'",
-            id, version);
-        if (covered[0]["n"].as<std::int64_t>() >=
-            static_cast<std::int64_t>(recipients.size())) {
-            ctx.db->execSqlSync(
-                "UPDATE share_groups SET key_version = $1"
-                " WHERE id = $2 AND key_version < $1",
-                version, id);
+            "SELECT 1 FROM group_key_wraps"
+            " WHERE group_id = $1 AND key_version = $2 AND device_id = $3"
+            " LIMIT 1",
+            id, version, recipient.device_id);
+        if (covered.empty()) {
+            effective = false;
+            break;
         }
     }
+    if (effective) {
+        // 所有当前 active bound 设备都已有包装 → 该版本生效
+        ctx.db->execSqlSync(
+            "UPDATE share_groups SET key_version = $1"
+            " WHERE id = $2 AND key_version < $1",
+            version, id);
+    }
     callback(json_response(drogon::k200OK,
-                           json{{"distributed", distributed}}));
+                           json{{"distributed", submitted.size()},
+                                {"effective", effective}}));
 }
 
 void ShareGroupController::get_current_key(
@@ -754,21 +783,39 @@ void ShareGroupController::get_current_key(
         return;
     }
 
-    // 只回本用户 bound 设备上的副本；revoked 设备查不到 → 403（F18 验收）
+    // Return the copy for the requesting bound device. The optional query is
+    // retained for older clients; new desktop clients always specify it so a
+    // multi-device account never unwraps another device's envelope.
+    const std::string requested_device = req->getParameter("device_id");
+    std::int64_t device_id = 0;
+    if (!requested_device.empty()) {
+        const auto parsed = std::from_chars(
+            requested_device.data(),
+            requested_device.data() + requested_device.size(), device_id);
+        if (parsed.ec != std::errc{} ||
+            parsed.ptr != requested_device.data() + requested_device.size() ||
+            device_id <= 0) {
+            callback(error_response(drogon::k400BadRequest, "invalid_request",
+                                    "device_id must be a positive integer"));
+            return;
+        }
+    }
     const auto rows = ctx.db->execSqlSync(
-        "SELECT w.key_version, w.wrapped_key FROM group_key_wraps w"
-        " JOIN devices d ON d.id = w.device_id"
+        "SELECT w.device_id, w.key_version, w.wrapped_key"
+        " FROM group_key_wraps w JOIN devices d ON d.id = w.device_id"
         " WHERE w.group_id = $1 AND w.key_version = $2"
         "   AND d.user_id = $3 AND d.state = 'bound'"
+        "   AND ($4 = 0 OR d.id = $4)"
         " ORDER BY d.id LIMIT 1",
-        id, group.key_version, auth->user_id);
+        id, group.key_version, auth->user_id, device_id);
     if (rows.empty()) {
         callback(forbidden());
         return;
     }
     callback(json_response(
         drogon::k200OK,
-        json{{"key_version", rows[0]["key_version"].as<std::int64_t>()},
+        json{{"device_id", rows[0]["device_id"].as<std::int64_t>()},
+             {"key_version", rows[0]["key_version"].as<std::int64_t>()},
              {"wrapped_key", rows[0]["wrapped_key"].as<std::string>()}}));
 }
 

@@ -916,7 +916,8 @@ jobs:
             libgl1-mesa-dev \
             qt6-base-dev \
             qt6-svg-dev \
-            qt6-multimedia-dev
+            qt6-multimedia-dev \
+            qtkeychain-qt6-dev
 
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'

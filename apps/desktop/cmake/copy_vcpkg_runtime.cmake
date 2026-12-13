@@ -1,0 +1,13 @@
+if(NOT DEFINED VCPKG_RUNTIME_BIN OR NOT DEFINED DESTINATION)
+  message(FATAL_ERROR "VCPKG_RUNTIME_BIN and DESTINATION are required")
+endif()
+
+file(GLOB runtime_dlls "${VCPKG_RUNTIME_BIN}/*.dll")
+file(MAKE_DIRECTORY "${DESTINATION}")
+foreach(runtime_dll IN LISTS runtime_dlls)
+  get_filename_component(runtime_name "${runtime_dll}" NAME)
+  if(FALCON_EXTERNAL_QT AND runtime_name MATCHES "^(Qt6|qt6).*[.]dll$")
+    continue()
+  endif()
+  configure_file("${runtime_dll}" "${DESTINATION}/${runtime_name}" COPYONLY)
+endforeach()

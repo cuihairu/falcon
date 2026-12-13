@@ -259,17 +259,30 @@ TEST_F(AuthFixture, ShareGroupInviteAcceptRotateAndIsolation)
     ASSERT_EQ(mk_body["recipients"].size(), 2U);
     EXPECT_FALSE(mk_body["recipients"][0]["x25519_pub"].get<std::string>()
                      .empty());
-    // 未完成前再发起 → 409 key_version_conflict
+    // 上次客户端可能在本地保存/上传包装时中断：重复请求恢复同一 pending
+    // 版本及当前 recipient 清单，不额外创建版本。
     const HttpResponse again = http_request(port, "POST", keys_url.c_str(), "",
                                             {bearer(owner["access_token"])});
-    ASSERT_EQ(again.status, 409) << again.body;
-    EXPECT_EQ(json::parse(again.body)["error"]["code"],
-              "key_version_conflict");
+    ASSERT_EQ(again.status, 201) << again.body;
+    const json resumed = json::parse(again.body);
+    EXPECT_EQ(resumed["key_version"], 1);
+    EXPECT_EQ(resumed["recipients"].size(), 2U);
 
     // 非 recipient（陌生人的设备）→ 400 invalid_request
     TestDeviceKey skey;
     const json s_bind = bind_and_confirm(port, stranger, skey);
     const std::string wrap_url = keys_url + "/1/wraps";
+    const json incomplete_body = {
+        {"wraps", json::array({json{{"device_id", o_dev},
+                                   {"wrapped_key", "PARTIAL"}}})}};
+    const HttpResponse incomplete = http_request(
+        port, "POST", wrap_url.c_str(), incomplete_body.dump(),
+        {bearer(owner["access_token"])});
+    ASSERT_EQ(incomplete.status, 409) << incomplete.body;
+    EXPECT_EQ(json::parse(incomplete.body)["error"]["code"],
+              "incomplete_key_wraps");
+    EXPECT_EQ(group_by_id(groups_of(port, owner), g1_id)["key_version"], 0);
+
     EXPECT_EQ(http_request(port, "POST", wrap_url.c_str(),
                           json{{"wraps", json::array({{{"device_id",
                                                         s_bind["request_id"]},
@@ -287,7 +300,9 @@ TEST_F(AuthFixture, ShareGroupInviteAcceptRotateAndIsolation)
                                            json(wraps).dump(),
                                            {bearer(owner["access_token"])});
     ASSERT_EQ(dist.status, 200) << dist.body;
-    EXPECT_EQ(json::parse(dist.body)["distributed"], 2);
+    const json dist_body = json::parse(dist.body);
+    EXPECT_EQ(dist_body["distributed"], 2);
+    EXPECT_EQ(dist_body["effective"], true);
     EXPECT_EQ(group_by_id(groups_of(port, owner), g1_id)["key_version"], 1);
 
     // 各自只拿到自己 bound 设备的副本
@@ -296,11 +311,25 @@ TEST_F(AuthFixture, ShareGroupInviteAcceptRotateAndIsolation)
     ASSERT_EQ(f_cur.status, 200) << f_cur.body;
     const json fc = json::parse(f_cur.body);
     EXPECT_EQ(fc["key_version"], 1);
+    EXPECT_EQ(fc["device_id"], f_dev);
     EXPECT_EQ(fc["wrapped_key"], "WRAP-F1-1");
     const HttpResponse o_cur = http_request(
         port, "GET", current_url.c_str(), "", {bearer(owner["access_token"])});
     ASSERT_EQ(o_cur.status, 200) << o_cur.body;
     EXPECT_EQ(json::parse(o_cur.body)["wrapped_key"], "WRAP-OWNER-1");
+    EXPECT_EQ(json::parse(o_cur.body)["device_id"], o_dev);
+    const std::string f_device_current =
+        current_url + "?device_id=" + std::to_string(f_dev);
+    const HttpResponse f_device_key = http_request(
+        port, "GET", f_device_current.c_str(), "",
+        {bearer(f1["access_token"])});
+    ASSERT_EQ(f_device_key.status, 200) << f_device_key.body;
+    EXPECT_EQ(json::parse(f_device_key.body)["wrapped_key"], "WRAP-F1-1");
+    const HttpResponse foreign_device_key = http_request(
+        port, "GET",
+        (current_url + "?device_id=" + std::to_string(f_dev)).c_str(), "",
+        {bearer(owner["access_token"])});
+    EXPECT_EQ(foreign_device_key.status, 403);
 
     // 隔离：第二个组与第一个组互不串用
     const json g2 = create_group(port, owner, "工作共享");

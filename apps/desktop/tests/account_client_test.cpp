@@ -507,12 +507,14 @@ TEST_F(AccountClientTest, DevicesLoadedParsesBoundAndPending)
     bound["id"] = "dev_1";
     bound["name"] = "desktop";
     bound["fingerprint"] = "aa:bb";
-    bound["state"] = "confirmed";
+    bound["x25519_pub"] = "cHViLWtleQ";
+    bound["state"] = "bound";
     bound["confirmed_at"] = 500;
     QJsonObject pending;
     pending["id"] = "pnd_1";
     pending["display_code"] = "7Q2X";
     pending["name"] = "phone";
+    pending["x25519_pub"] = "cGVuZGluZw";
     pending["requested_at"] = 600;
     QJsonObject body;
     body["devices"] = QJsonArray{bound};
@@ -534,9 +536,11 @@ TEST_F(AccountClientTest, DevicesLoadedParsesBoundAndPending)
     ASSERT_EQ(b.size(), 1);
     EXPECT_EQ(b[0].id, "dev_1");
     EXPECT_EQ(b[0].fingerprint, "aa:bb");
+    EXPECT_EQ(b[0].x25519_pub, "cHViLWtleQ");
     EXPECT_EQ(b[0].confirmed_at_ms, 500);
     ASSERT_EQ(p.size(), 1);
     EXPECT_EQ(p[0].display_code, "7Q2X");
+    EXPECT_EQ(p[0].x25519_pub, "cGVuZGluZw");
     EXPECT_EQ(p[0].requested_at_ms, 600);
 }
 
@@ -1164,17 +1168,24 @@ TEST_F(AccountClientTest, RotateGroupKeyReturnsRecipientsThenWrapsBack)
     EXPECT_EQ(recipients[0].x25519_pub, "aabbcc");
 
     // 第二步：回填逐设备密文
-    server_.set_next_result(json_result(200, QJsonObject{{"distributed", 2}}));
+    server_.set_next_result(json_result(
+        200, QJsonObject{{"distributed", 2}, {"effective", true}}));
     bool distributed = false;
     qint64 n = 0;
+    bool effective = false;
     QObject::connect(client_.get(), &AccountClient::group_key_wraps_distributed, client_.get(),
-            [&](qint64 d) { n = d; distributed = true; });
+            [&](qint64 d, bool active) {
+                n = d;
+                effective = active;
+                distributed = true;
+            });
     client_->distribute_group_key_wraps(
         "12", key_version,
         {{"77", "wrap-1"}, {"78", "wrap-2"}});
     ASSERT_TRUE(spin_until([&] { return distributed; }));
 
     EXPECT_EQ(n, 2);
+    EXPECT_TRUE(effective);
     const auto reqs_seen = server_.requests();
     ASSERT_EQ(reqs_seen.size(), 3);   // 登录 + 轮换第一步 + 回填
     EXPECT_EQ(reqs_seen[2].method, "POST");
@@ -1183,7 +1194,7 @@ TEST_F(AccountClientTest, RotateGroupKeyReturnsRecipientsThenWrapsBack)
         QJsonDocument::fromJson(reqs_seen[2].body).object();
     const QJsonArray wraps = sent["wraps"].toArray();
     ASSERT_EQ(wraps.size(), 2);
-    EXPECT_EQ(wraps[0].toObject()["device_id"].toString(), "77");
+    EXPECT_EQ(wraps[0].toObject()["device_id"].toInt(), 77);
     EXPECT_EQ(wraps[0].toObject()["wrapped_key"].toString(), "wrap-1");
 }
 
@@ -1192,30 +1203,103 @@ TEST_F(AccountClientTest, FetchCurrentGroupKeyEmitsWrappedKeyOrPropagatesForbidd
     sign_in();
     QJsonObject body;
     body["key_version"] = 4;
+    body["device_id"] = 77;
     body["wrapped_key"] = "c2VjcmV0";
     server_.set_next_result(json_result(200, body));
 
     qint64 version = 0;
+    QString device_id;
     QString wrapped;
     bool seen = false;
     QObject::connect(client_.get(), &AccountClient::current_group_key_loaded, client_.get(),
-            [&](qint64 v, const QString& w) { version = v; wrapped = w; seen = true; });
+            [&](qint64 v, const QString& d, const QString& w) {
+                version = v; device_id = d; wrapped = w; seen = true;
+            });
     client_->fetch_current_group_key("12");
     ASSERT_TRUE(spin_until([&] { return seen; }));
     EXPECT_EQ(version, 4);
+    EXPECT_EQ(device_id, "77");
     EXPECT_EQ(wrapped, "c2VjcmV0");
     const auto reqs_seen = server_.requests();
     EXPECT_EQ(reqs_seen[1].path, "/api/v1/groups/12/keys/current");
 
+    seen = false;
+    server_.set_next_result(json_result(200, body));
+    client_->fetch_current_group_key("12", "77");
+    ASSERT_TRUE(spin_until([&] { return seen; }));
+    const auto device_request = server_.requests();
+    EXPECT_EQ(device_request[2].path,
+              "/api/v1/groups/12/keys/current?device_id=77");
+
     // 第二步：被撤权 → 403 group_forbidden → account_failed
     QString code;
+    QString key_operation;
+    QString key_failure_code;
     bool failed = false;
+    QObject::connect(client_.get(),
+            &AccountClient::group_key_operation_failed, client_.get(),
+            [&](const QString& operation, const QString& c, const QString&) {
+                key_operation = operation;
+                key_failure_code = c;
+            });
     QObject::connect(client_.get(), &AccountClient::account_failed, client_.get(),
             [&](const QString& c, const QString&) { code = c; failed = true; });
     server_.set_next_result(error_result(403, "group_forbidden", "revoked"));
     client_->fetch_current_group_key("12");
     ASSERT_TRUE(spin_until([&] { return failed; }));
     EXPECT_EQ(code, "group_forbidden");
+    EXPECT_EQ(key_operation, "fetch");
+    EXPECT_EQ(key_failure_code, "group_forbidden");
+}
+
+TEST_F(AccountClientTest, GroupKeyFailuresAreScopedToTheirAccountAction)
+{
+    sign_in();
+    int key_failures = 0;
+    QString operation;
+    QString code;
+    bool unrelated_failed = false;
+    QObject::connect(client_.get(), &AccountClient::account_failed, client_.get(),
+            [&](const QString& c, const QString&) {
+                if (c == QLatin1String("server_error")) unrelated_failed = true;
+            });
+    QObject::connect(client_.get(),
+            &AccountClient::group_key_operation_failed, client_.get(),
+            [&](const QString& op, const QString& c, const QString&) {
+                ++key_failures;
+                operation = op;
+                code = c;
+            });
+
+    server_.set_next_result(error_result(500, "server_error", "temporary"));
+    client_->fetch_groups();
+    ASSERT_TRUE(spin_until([&] { return unrelated_failed; }));
+    EXPECT_EQ(key_failures, 0);
+
+    server_.set_next_result(error_result(409, "key_version_conflict", "pending"));
+    client_->rotate_group_key("12");
+    ASSERT_TRUE(spin_until([&] { return key_failures == 1; }));
+    EXPECT_EQ(operation, "rotate");
+    EXPECT_EQ(code, "key_version_conflict");
+}
+
+TEST_F(AccountClientTest, DeviceBindFailuresHaveTheirOwnSignal)
+{
+    sign_in();
+    QString code;
+    bool failed = false;
+    QObject::connect(client_.get(),
+            &AccountClient::device_bind_request_failed, client_.get(),
+            [&](const QString& c, const QString&) {
+                code = c;
+                failed = true;
+            });
+    server_.set_next_result(error_result(409, "conflict", "device exists"));
+
+    client_->request_device_bind("Desktop", "ABCD1234", "signing-key",
+                                 "x25519-key");
+    ASSERT_TRUE(spin_until([&] { return failed; }));
+    EXPECT_EQ(code, "conflict");
 }
 
 TEST_F(AccountClientTest, AcceptInvitationAndDeleteGroupRefetchList)

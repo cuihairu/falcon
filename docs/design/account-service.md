@@ -167,7 +167,8 @@ CREATE TABLE group_key_wraps (               -- 服务端只存密文（A10）�
 错误码全集：`invalid_request`(400)、`invalid_code`/`code_expired`/`code_attempts_exhausted`(400)、
 `unauthorized`(401)、`token_expired`(401)、`forbidden`(403)、`registration_closed`(403)、
 `device_not_confirmed`(403)、`not_found`(404，泛化——不区分「不存在」与「无权见」)、
-`email_occupied`(409)、`friend_state`(409)、`group_forbidden`(403)、`key_version_conflict`(409)、
+`email_occupied`(409)、`friend_state`(409)、`group_forbidden`(403)、
+`no_key_recipients`/`incomplete_key_wraps`(409)、
 `rate_limited`(429，附 `Retry-After` 头)。
 
 ### 3.1 认证（M1）
@@ -197,7 +198,7 @@ CREATE TABLE group_key_wraps (               -- 服务端只存密文（A10）�
 | Method + Path | 请求 → 响应 | 错误码 |
 |---|---|---|
 | POST /api/v1/devices/bind-requests | （设备端，无鉴权）`{falcon_id, signing_pub, x25519_pub, name, display_code}` → `202 {"request_id", "state": "pending"}`；按 IP 与 falcon_id 双维限频 | `not_found`（falcon_id 不存在——与限频同样泛化，不助枚举）、`rate_limited`、`conflict`（同指纹重复 pending → 幂等返回原请求） |
-| GET /api/v1/devices | （鉴权）→ `200 {"devices": [{"id","name","fingerprint","state","confirmed_at"}], "pending": [{"id","display_code","name","requested_at"}]}` | `unauthorized` |
+| GET /api/v1/devices | （鉴权）→ `200 {"devices": [{"id","name","fingerprint","x25519_pub","state","confirmed_at"}], "pending": [{"id","display_code","name","x25519_pub","requested_at"}]}`；公钥为 base64url | `unauthorized` |
 | POST /api/v1/devices/{id}/confirm | （鉴权，**必须来自已登录会话**——F16「已登录用户在『我的设备』确认绑定」）→ `200 {"id","state":"bound"}` | `not_found`、`forbidden` |
 | DELETE /api/v1/devices/{id} | （鉴权）→ `204`；`state='revoked'`，即时失去代表账号服务的权限（F16） | `unauthorized`、`not_found` |
 | POST /api/v1/devices/challenge | （设备端）`{fingerprint}` → `200 {"nonce", "expires_at"}` | `not_found`、`rate_limited` |
@@ -243,9 +244,9 @@ challenge/attest 就是 swarm 注册挑战（p2sp-network.md §8.2）的账号�
 | POST /api/v1/groups/invitations/{id}/accept | （被邀者）→ `200 {"state":"active"}`；成员变更 → `permission_version` +1 | `not_found`、`friend_state` |
 | DELETE /api/v1/groups/{id}/members/{falcon_id} | （owner）→ `204`；`state='revoked'` + `permission_version` +1；owner 不可移除自己 | `group_forbidden` |
 | PUT /api/v1/groups/{id}/permissions | （owner）`{"files": true, "downloads": false, "dictionary": true}` → `200 {"permission_version"}`（每成员变更同样 +1） | `group_forbidden` |
-| POST /api/v1/groups/{id}/keys | （owner，**轮换第一步**）→ `201 {"key_version": N+1, "recipients": [{"device_id","x25519_pub"}...]}`——recipients 只含 **active 成员的 bound 设备**；owner 客户端本地生成新组密钥并逐设备包装 | `group_forbidden`、`key_version_conflict`（已有进行中的未完成版本）、`no_key_recipients`（没有 active 成员的 bound 设备；不创建 pending 版本） |
-| POST /api/v1/groups/{id}/keys/{version}/wraps | （owner）`{"wraps": [{"device_id","wrapped_key"}]}` → `200 {"distributed": <n>}`；全部 recipient 覆盖后该版本生效 | `group_forbidden`、`invalid_request` |
-| GET /api/v1/groups/{id}/keys/current | （成员）→ `200 {"key_version","wrapped_key"}`（只回**本用户 bound 设备**的副本）或 `403 group_forbidden`（revoked/未覆盖——已撤销设备读不到后续内容，F18 验收行） | `group_forbidden` |
+| POST /api/v1/groups/{id}/keys | （owner，**轮换第一步**）→ `201 {"key_version": N+1, "recipients": [{"device_id","x25519_pub"}...]}`——recipients 只含 **active 成员的 bound 设备**；owner 客户端本地生成新组密钥并逐设备包装。已有 pending 版本时幂等返回同一版本及当前 recipient 清单，供客户端恢复中断的轮换 | `group_forbidden`、`no_key_recipients`（没有 active 成员的 bound 设备） |
+| POST /api/v1/groups/{id}/keys/{version}/wraps | （owner）`{"wraps": [{"device_id","wrapped_key"}]}` → `200 {"distributed": <n>, "effective": true|false}`；请求必须完整覆盖当前 recipient 且 device_id 不重复；全部当前 recipient 覆盖后该版本生效。`effective:false` 表示两阶段之间设备清单改变，客户端应重取 recipients 并复用同一组密钥重试 | `group_forbidden`、`invalid_request`、`incomplete_key_wraps` |
+| GET /api/v1/groups/{id}/keys/current?device_id={id} | （成员）→ `200 {"device_id","key_version","wrapped_key"}`；显式 `device_id` 必须是本用户仍 bound 的设备，只回该设备密文。兼容旧客户端时省略参数回最小 id 的 bound 设备；revoked/外部设备/未覆盖返回 `403 group_forbidden` | `group_forbidden` |
 | DELETE /api/v1/groups/{id} | （owner）→ `204` | `group_forbidden` |
 
 密钥流转与服务器角色：明文组密钥只在成员设备内存中存在；服务器只搬运密文（A10）。成员变更 → 权限版本 +1 → owner 发起新 key_version → 新密文只包装给仍有权限的设备（F18「将密钥材料安全分发给仍有权限的设备」）——**旧成员被移除后拿不到新版本**，这就是撤销的密码学落地，不依赖服务器"追回"。

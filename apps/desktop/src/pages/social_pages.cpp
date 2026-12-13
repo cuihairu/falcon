@@ -1184,6 +1184,54 @@ void ShareGroupsPage::set_account_client(falcon::desktop::AccountClient* client)
         return;
     }
     account_client_ = client;
+    secret_store_ = new falcon::desktop::SecureSecretStore(this);
+    group_key_service_ = new falcon::desktop::GroupKeyService(
+        account_client_, secret_store_, this);
+    connect(group_key_service_, &falcon::desktop::GroupKeyService::device_binding_pending,
+            this, [this](const QString&, const QString&) {
+                device_binding_pending_ = true;
+                refresh();
+            });
+    connect(group_key_service_, &falcon::desktop::GroupKeyService::device_bound,
+            this, [this](const QString&) {
+                device_binding_pending_ = false;
+                refresh();
+            });
+    connect(group_key_service_, &falcon::desktop::GroupKeyService::device_unbound,
+            this, [this]() {
+                device_binding_pending_ = false;
+                refresh();
+            });
+    connect(group_key_service_,
+            &falcon::desktop::GroupKeyService::group_key_rotation_completed,
+            this, [this](const QString&, qint64 version, qint64 distributed) {
+                rotation_in_progress_ = false;
+                rotation_key_version_ = version;
+                rotation_distributed_ = distributed;
+                refresh();
+            });
+    connect(group_key_service_, &falcon::desktop::GroupKeyService::group_key_available,
+            this, [this](const QString&, qint64) {
+                QMessageBox::information(this, tr("分享组密钥"),
+                                         tr("当前设备的组密钥已安全保存。"));
+                refresh();
+            });
+    connect(group_key_service_, &falcon::desktop::GroupKeyService::operation_failed,
+            this, [this](const QString& operation, const QString& reason) {
+                const bool rotation_error =
+                    operation == QLatin1String("rotate") ||
+                    operation == QLatin1String("distribute");
+                if (rotation_error) {
+                    rotation_in_progress_ = false;
+                }
+                const QString detail = operation == QLatin1String("distribute")
+                    ? reason + tr("\n可以再次点击“轮换密钥”重试分发。")
+                    : reason;
+                QMessageBox::warning(this, tr("分享组密钥"), detail);
+                if (rotation_error) {
+                    QTimer::singleShot(0, this, &ShareGroupsPage::refresh);
+                }
+            });
     cloud_sync_timer_ = new QTimer(this);
     cloud_sync_timer_->setInterval(30000);
     connect(cloud_sync_timer_, &QTimer::timeout, this, [this]() {
@@ -1202,22 +1250,13 @@ void ShareGroupsPage::set_account_client(falcon::desktop::AccountClient* client)
                      this, [this](const QString&, const QString&) { refresh(); });
     QObject::connect(account_client_, &falcon::desktop::AccountClient::group_permissions_updated,
                      this, [this](qint64) { refresh(); });
-    // 密钥轮换应答：记录「有几台设备待回填密文」用于提示（设备身份层未接入，
-    // 不伪造完成）。version=0 表示本端尚未发起过轮换。
-    QObject::connect(account_client_, &falcon::desktop::AccountClient::group_key_rotation_started,
-                     this, [this](qint64 version, const QList<falcon::desktop::KeyWrapRecipient>& r) {
-                         rotation_key_version_ = version;
-                         rotation_recipients_ = r.size();
-                         refresh();
-                     });
-    QObject::connect(account_client_, &falcon::desktop::AccountClient::group_key_wraps_distributed,
-                     this, [this](qint64) { refresh(); });
     QObject::connect(account_client_, &falcon::desktop::AccountClient::current_group_key_loaded,
-                     this, [this](qint64, const QString&) { refresh(); });
+                     this, [this](qint64, const QString&, const QString&) { refresh(); });
     // 会话被撤销：回到本地口径
     QObject::connect(account_client_, &falcon::desktop::AccountClient::signed_out,
                      this, [this]() {
                          cloud_sync_timer_->stop();
+                         device_binding_pending_ = false;
                          refresh();
                      });
     // 登录成功：拉取分享组列表（同好友页，set_account_client 可能先于登录）
@@ -1249,11 +1288,25 @@ QWidget* ShareGroupsPage::build_cloud_section()
     caption->setWordWrap(true);
     layout->addWidget(caption);
 
-    // 密钥轮换进行中提示（设备身份层未接入，回填需设备侧生成 x25519 包装）
-    if (rotation_recipients_ > 0) {
+    auto* bind_device = new QPushButton(
+        group_key_service_ && !group_key_service_->device_id().isEmpty()
+            ? tr("此桌面已绑定")
+            : (device_binding_pending_ ? tr("等待账号页确认绑定")
+                                      : tr("绑定此桌面设备")),
+        card);
+    bind_device->setObjectName("bindGroupKeyDeviceButton");
+    bind_device->setEnabled(group_key_service_ && account_client_ &&
+        account_client_->is_signed_in() &&
+        group_key_service_->device_id().isEmpty() && !device_binding_pending_);
+    connect(bind_device, &QPushButton::clicked,
+            this, &ShareGroupsPage::on_bind_this_device);
+    layout->addWidget(bind_device);
+
+    // 只有安全存储成功且服务器收齐所有设备包装后，才显示轮换完成。
+    if (rotation_distributed_ > 0) {
         auto* notice = new QLabel(
-            tr("密钥已轮换到版本 %1：%2 台设备待回填密文（需设备身份层生成包装后回填）")
-                .arg(rotation_key_version_).arg(rotation_recipients_), card);
+            tr("密钥版本 %1 已分发给 %2 台设备。")
+                .arg(rotation_key_version_).arg(rotation_distributed_), card);
         notice->setObjectName("summaryCaption");
         notice->setWordWrap(true);
         layout->addWidget(notice);
@@ -1270,6 +1323,7 @@ QWidget* ShareGroupsPage::build_cloud_section()
         // 组行：名字 + 角色/版本 + 操作钮
         const bool is_owner = group.role == QLatin1String("owner");
         const bool invited = group.state == QLatin1String("invited");
+        const bool is_active = group.state == QLatin1String("active");
         const QString role = invited ? tr("待接受邀请")
                                      : (is_owner ? tr("所有者") : tr("成员"));
         const QString meta = tr("%1 · 权限 v%2 · 密钥 v%3")
@@ -1310,12 +1364,27 @@ QWidget* ShareGroupsPage::build_cloud_section()
                 return member.state == QLatin1String("active")
                        && !member.devices.isEmpty();
             });
-        rotate->setEnabled(is_owner && has_key_recipient);
+        rotate->setEnabled(is_owner && has_key_recipient &&
+                           !rotation_in_progress_);
         if (is_owner && !has_key_recipient) {
             rotate->setToolTip(tr("至少需要一台已加入成员的已绑定设备。"));
+        } else if (is_owner && rotation_in_progress_) {
+            rotate->setToolTip(tr("密钥轮换正在处理。"));
         }
         connect(rotate, &QPushButton::clicked, this, &ShareGroupsPage::on_cloud_rotate_key);
         actions_layout->addWidget(rotate);
+        auto* fetch_key = new QPushButton(tr("同步密钥"), actions);
+        fetch_key->setObjectName("smButton");
+        fetch_key->setProperty(kIdProperty, group.id);
+        const bool can_fetch_key = group.key_version > 0 &&
+            group_key_service_ && !group_key_service_->device_id().isEmpty();
+        fetch_key->setEnabled(is_active && can_fetch_key);
+        if (is_active && group.key_version > 0 && !can_fetch_key) {
+            fetch_key->setToolTip(tr("请先在账号页确认本机设备绑定。"));
+        }
+        connect(fetch_key, &QPushButton::clicked,
+                this, &ShareGroupsPage::on_cloud_fetch_group_key);
+        actions_layout->addWidget(fetch_key);
         auto* remove = new QPushButton(tr("删除组"), actions);
         remove->setObjectName("smButton");
         remove->setProperty("dangerRole", true);
@@ -1453,7 +1522,25 @@ void ShareGroupsPage::on_cloud_rotate_key()
     if (!button || account_client_ == nullptr) {
         return;
     }
-    account_client_->rotate_group_key(button->property(kIdProperty).toString());
+    if (group_key_service_) {
+        const QString group_id = button->property(kIdProperty).toString();
+        rotation_in_progress_ = true;
+        button->setEnabled(false);
+        group_key_service_->rotate_group_key(group_id);
+    }
+}
+
+void ShareGroupsPage::on_cloud_fetch_group_key()
+{
+    auto* button = qobject_cast<QPushButton*>(sender());
+    if (!button || !group_key_service_) return;
+    group_key_service_->fetch_current_group_key(
+        button->property(kIdProperty).toString());
+}
+
+void ShareGroupsPage::on_bind_this_device()
+{
+    if (group_key_service_) group_key_service_->ensure_device_binding();
 }
 
 void ShareGroupsPage::on_cloud_remove_group()

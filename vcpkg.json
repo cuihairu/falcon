@@ -56,6 +56,10 @@
         {
           "name": "qtmultimedia",
           "platform": "!linux"
+        },
+        {
+          "name": "qtkeychain-qt6",
+          "platform": "!linux"
         }
       ]
     },

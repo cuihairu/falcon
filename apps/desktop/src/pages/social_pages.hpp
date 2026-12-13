@@ -10,6 +10,8 @@
 
 #include "widgets/proto_page.hpp"
 #include "services/account_client.hpp"
+#include "services/group_key_service.hpp"
+#include "services/secure_secret_store.hpp"
 
 #include <QList>
 
@@ -136,6 +138,8 @@ private slots:
     void on_cloud_remove_group();
     void on_cloud_accept_invitation();
     void on_cloud_remove_member();
+    void on_cloud_fetch_group_key();
+    void on_bind_this_device();
 
 private:
     void build_content();
@@ -144,12 +148,16 @@ private:
 
     bool header_button_created_ = false;
     falcon::desktop::AccountClient* account_client_ = nullptr;
+    falcon::desktop::SecureSecretStore* secret_store_ = nullptr;
+    falcon::desktop::GroupKeyService* group_key_service_ = nullptr;
     QTimer* cloud_sync_timer_ = nullptr;
     // 最近一次云端快照（refresh 重建控件后仍能展示）
     QList<falcon::desktop::CloudShareGroup> cloud_groups_;
-    // 最近一次密钥轮换应答（本端据此提示「有几台设备待回填密文」）
+    // 最近一次本地安全保存且服务端完整激活的密钥轮换
     qint64 rotation_key_version_ = 0;
-    qint64 rotation_recipients_ = 0;
+    qint64 rotation_distributed_ = 0;
+    bool rotation_in_progress_ = false;
+    bool device_binding_pending_ = false;
 };
 
 /** 分享记录：全部记录表 + 清空 */

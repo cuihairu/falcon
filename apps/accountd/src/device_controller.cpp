@@ -75,9 +75,13 @@ std::string fingerprint_of(const std::string& pub32)
 /// 设备列呈现（GET /devices：bound/revoked 同列，state 明出）
 json device_json(const drogon::orm::Row& r)
 {
+    std::string x25519_raw;
+    const std::string x25519_hex = r["x25519_pub"].as<std::string>();
+    const bool has_x25519 = binary_of_hex(x25519_hex, x25519_raw);
     return {{"id", r["id"].as<std::int64_t>()},
             {"name", r["name"].as<std::string>()},
             {"fingerprint", r["fingerprint"].as<std::string>()},
+            {"x25519_pub", has_x25519 ? base64url_encode(x25519_raw) : ""},
             {"state", r["state"].as<std::string>()},
             {"confirmed_at", r["confirmed_at"].isNull()
                                  ? json(nullptr)
@@ -216,7 +220,7 @@ void DeviceController::list_devices(
     }
 
     const auto rows = ctx.db->execSqlSync(
-        "SELECT id, name, fingerprint, state, confirmed_at, display_code,"
+        "SELECT id, name, fingerprint, x25519_pub, state, confirmed_at, display_code,"
         " created_at FROM devices WHERE user_id = $1 ORDER BY id",
         auth->user_id);
     json devices = json::array();
@@ -227,6 +231,12 @@ void DeviceController::list_devices(
                 {"id", r["id"].as<std::int64_t>()},
                 {"display_code", r["display_code"].as<std::string>()},
                 {"name", r["name"].as<std::string>()},
+                {"x25519_pub", base64url_encode([&r]() {
+                    std::string raw;
+                    if (!binary_of_hex(r["x25519_pub"].as<std::string>(), raw))
+                        return std::string();
+                    return raw;
+                }())},
                 {"requested_at", r["created_at"].as<std::int64_t>()}});
         } else {
             devices.push_back(device_json(r));

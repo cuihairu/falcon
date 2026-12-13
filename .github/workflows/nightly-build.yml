@@ -101,6 +101,7 @@ jobs:
             qt6-base-dev \
             qt6-svg-dev \
             qt6-multimedia-dev \
+            qtkeychain-qt6-dev \
             patchelf \
             appstream \
             wget

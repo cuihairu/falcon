@@ -50,11 +50,11 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QList>
-#include <QPair>
 #include <QString>
 #include <QStringList>
 
 #include <QObject>
+#include <utility>
 
 class QNetworkAccessManager;
 class QNetworkReply;
@@ -87,6 +87,7 @@ struct BoundDevice {
     QString id;
     QString name;
     QString fingerprint;
+    QString x25519_pub;
     QString state;
     qint64 confirmed_at_ms = 0;
 };
@@ -96,6 +97,7 @@ struct PendingDevice {
     QString id;
     QString display_code;
     QString name;
+    QString x25519_pub;
     qint64 requested_at_ms = 0;
 };
 
@@ -209,6 +211,9 @@ public:
     // ---- 设备绑定 / 解绑（UI-ACC-004 / UI-ACC-005）----
 
     void fetch_devices();
+    void request_device_bind(const QString& name, const QString& display_code,
+                             const QString& signing_pub,
+                             const QString& x25519_pub);
     void confirm_device(const QString& device_id);
     void revoke_device(const QString& device_id);
 
@@ -242,9 +247,10 @@ public:
     void rotate_group_key(const QString& group_id);
     /** 密钥轮换第二步：逐设备包装后的密文回填（明文密钥只在本端内存） */
     void distribute_group_key_wraps(const QString& group_id, qint64 version,
-                                   const QList<QPair<QString, QString>>& wraps);
+                                   const QList<std::pair<QString, QString>>& wraps);
     /** 取当前生效的组密钥副本（本用户 bound 设备的密文包装） */
-    void fetch_current_group_key(const QString& group_id);
+    void fetch_current_group_key(const QString& group_id,
+                                 const QString& device_id = {});
     void delete_group(const QString& group_id);
 
     AccountIdentity identity() const;
@@ -287,6 +293,9 @@ signals:
     /** 设备列表：已绑定 + 待确认 */
     void devices_loaded(const QList<BoundDevice>& bound,
                         const QList<PendingDevice>& pending);
+    void device_bind_request_created(const QString& request_id);
+    void device_bind_request_failed(const QString& code,
+                                    const QString& message);
 
     /** 换邮箱第一段已发出（原邮箱收到码） */
     void email_change_requested();
@@ -334,10 +343,16 @@ signals:
                                     const QList<KeyWrapRecipient>& recipients);
 
     /** 密钥密文已回填（200）；distributed = 本次写入的设备数 */
-    void group_key_wraps_distributed(qint64 distributed);
+    void group_key_wraps_distributed(qint64 distributed, bool effective);
 
     /** 取到当前生效组密钥副本（200） */
-    void current_group_key_loaded(qint64 key_version, const QString& wrapped_key);
+    void current_group_key_loaded(qint64 key_version, const QString& device_id,
+                                  const QString& wrapped_key);
+
+    /** 仅密钥轮换/分发/读取请求失败，避免其他账号请求串扰密钥状态。 */
+    void group_key_operation_failed(const QString& operation,
+                                    const QString& code,
+                                    const QString& message);
 
     /** 任一动作失败。code 是服务端错误码（rate_limited / invalid_code /
         unauthorized / email_occupied / ...），空串 = 本地前置条件不满足 */
@@ -354,6 +369,7 @@ private:
         Profile,
         Nickname,
         Devices,
+        CreateDeviceBindRequest,
         ConfirmDevice,
         RevokeDevice,
         EmailChangeRequest,

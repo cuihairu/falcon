@@ -34,12 +34,14 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMessageBox>
 #include <QNetworkAccessManager>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSet>
 #include <QTableWidget>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QVector>
 #include <QWidgetAction>
 
@@ -2417,20 +2419,34 @@ TEST_F(ShareGroupsCloudPageTest, RotationDisabledWithoutActiveBoundRecipient)
     EXPECT_FALSE(rotate->toolTip().isEmpty());
 }
 
-TEST_F(ShareGroupsCloudPageTest, RotateKeyPostsAndShowsRecipientNotice)
+TEST_F(ShareGroupsCloudPageTest, RotationRequestDoesNotClaimSuccessForInvalidRecipientKey)
 {
     sign_in();
     ASSERT_TRUE(wait_for_button_with_id(QStringLiteral("轮换密钥"), QStringLiteral("10")));
     auto* rotate = find_button_with_id(QStringLiteral("轮换密钥"), QStringLiteral("10"));
     ASSERT_NE(rotate, nullptr);
+
+    // The fake recipient key is deliberately malformed. Dismiss the resulting
+    // warning so the test verifies that the UI never reports an active epoch.
+    QTimer dismiss_warning;
+    QObject::connect(&dismiss_warning, &QTimer::timeout, &dismiss_warning, [&]() {
+        if (auto* warning = qobject_cast<QMessageBox*>(
+                QApplication::activeModalWidget())) {
+            warning->accept();
+            dismiss_warning.stop();
+        }
+    });
+    dismiss_warning.start(10);
     rotate->click();
     ASSERT_TRUE(spin_until([this]() {
         return server_saw(QStringLiteral("POST"), QStringLiteral("/api/v1/groups/10/keys"));
     }));
     EXPECT_TRUE(bearer_ok(QStringLiteral("POST"),
                           QStringLiteral("/api/v1/groups/10/keys")));
-    // 轮换应答后页头出现「待回填密文」提示（1 台设备 recipient）
-    ASSERT_TRUE(wait_for_text_containing(QStringLiteral("待回填密文")));
+    ASSERT_TRUE(spin_until([&]() { return !dismiss_warning.isActive(); }));
+    for (const auto* label : page_->findChildren<QLabel*>()) {
+        EXPECT_FALSE(label->text().contains(QStringLiteral("已分发给")));
+    }
 }
 
 TEST_F(ShareGroupsCloudPageTest, DeleteGroupRemovesWithBearer)

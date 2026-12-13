@@ -827,6 +827,9 @@ add_executable(falcon_desktop_device_tests
     ../src/widgets/proto_page.cpp
     ../src/services/storage_service.cpp
     ../src/services/account_client.cpp
+    ../src/services/group_key_crypto.cpp
+    ../src/services/secure_secret_store.cpp
+    ../src/services/group_key_service.cpp
     ../resources.qrc
 )
 
@@ -842,6 +845,8 @@ target_link_libraries(falcon_desktop_device_tests
         Qt6::Concurrent
         Qt6::Svg
         Qt6::Multimedia
+        Qt6Keychain::Qt6Keychain
+        OpenSSL::Crypto
         Falcon::storage
         Falcon::core
         falcon_daemon_rpc_client
@@ -888,3 +893,35 @@ target_compile_features(falcon_desktop_account_tests PRIVATE cxx_std_17)
 gtest_discover_tests(falcon_desktop_account_tests
     DISCOVERY_TIMEOUT 30
 )
+
+# Group-key wrapping uses the same X25519/HKDF-SHA256/AES-256-GCM family as
+# the swarm relay, with explicit group/version/device binding in its envelope.
+add_executable(falcon_desktop_group_key_crypto_tests
+    group_key_crypto_test.cpp
+    ../src/services/group_key_crypto.cpp
+)
+target_link_libraries(falcon_desktop_group_key_crypto_tests
+    PRIVATE OpenSSL::Crypto GTest::gtest GTest::gtest_main
+)
+target_include_directories(falcon_desktop_group_key_crypto_tests
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+target_compile_features(falcon_desktop_group_key_crypto_tests PRIVATE cxx_std_17)
+gtest_discover_tests(falcon_desktop_group_key_crypto_tests DISCOVERY_TIMEOUT 30)
+
+# Exercise the real Windows Credential Manager backend with a unique,
+# self-cleaning entry. Other platforms use their desktop secret service and
+# are validated by packaging/build CI rather than a headless vault test.
+if(WIN32)
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(falcon_desktop_secret_store_tests
+        secure_secret_store_test.cpp
+        ../src/services/secure_secret_store.cpp
+    )
+    target_link_libraries(falcon_desktop_secret_store_tests
+        PRIVATE Qt6::Core Qt6::Test Qt6Keychain::Qt6Keychain GTest::gtest)
+    target_include_directories(falcon_desktop_secret_store_tests
+        PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+    target_compile_features(falcon_desktop_secret_store_tests PRIVATE cxx_std_17)
+    gtest_discover_tests(falcon_desktop_secret_store_tests DISCOVERY_TIMEOUT 30)
+endif()

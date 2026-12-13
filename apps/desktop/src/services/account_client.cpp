@@ -294,6 +294,7 @@ QList<BoundDevice> AccountClient::bound_devices_from(const QJsonArray& rows)
         d.id = id_text(o.value(QLatin1String("id")));
         d.name = o.value(QLatin1String("name")).toString();
         d.fingerprint = o.value(QLatin1String("fingerprint")).toString();
+        d.x25519_pub = o.value(QLatin1String("x25519_pub")).toString();
         d.state = o.value(QLatin1String("state")).toString();
         d.confirmed_at_ms = o.value(QLatin1String("confirmed_at")).toVariant().toLongLong();
         if (!d.id.isEmpty()) {
@@ -312,6 +313,7 @@ QList<PendingDevice> AccountClient::pending_devices_from(const QJsonArray& rows)
         d.id = id_text(o.value(QLatin1String("id")));
         d.display_code = o.value(QLatin1String("display_code")).toString();
         d.name = o.value(QLatin1String("name")).toString();
+        d.x25519_pub = o.value(QLatin1String("x25519_pub")).toString();
         d.requested_at_ms = o.value(QLatin1String("requested_at")).toVariant().toLongLong();
         if (!d.id.isEmpty()) {
             out.append(d);
@@ -533,6 +535,26 @@ void AccountClient::fetch_devices()
     send(Action::Devices, "/api/v1/devices", {}, "GET", true);
 }
 
+void AccountClient::request_device_bind(const QString& name,
+                                        const QString& display_code,
+                                        const QString& signing_pub,
+                                        const QString& x25519_pub)
+{
+    if (!is_signed_in() || identity_.falcon_id.isEmpty()) {
+        emit account_failed(QStringLiteral("unauthorized"),
+                            QStringLiteral("请先登录账号再绑定此设备"));
+        return;
+    }
+    QJsonObject body;
+    body[QStringLiteral("falcon_id")] = identity_.falcon_id;
+    body[QStringLiteral("name")] = name;
+    body[QStringLiteral("display_code")] = display_code;
+    body[QStringLiteral("signing_pub")] = signing_pub;
+    body[QStringLiteral("x25519_pub")] = x25519_pub;
+    send(Action::CreateDeviceBindRequest, "/api/v1/devices/bind-requests",
+         QJsonDocument(body).toJson(QJsonDocument::Compact), "POST", false);
+}
+
 void AccountClient::confirm_device(const QString& device_id)
 {
     send(Action::ConfirmDevice, "/api/v1/devices/" + device_id + "/confirm",
@@ -677,12 +699,20 @@ void AccountClient::rotate_group_key(const QString& group_id)
 
 void AccountClient::distribute_group_key_wraps(
     const QString& group_id, qint64 version,
-    const QList<QPair<QString, QString>>& wraps)
+    const QList<std::pair<QString, QString>>& wraps)
 {
     QJsonArray arr;
     for (const auto& w : wraps) {
+        bool id_ok = false;
+        const qlonglong device_id = w.first.toLongLong(&id_ok);
+        if (!id_ok || device_id <= 0 || w.second.isEmpty()) {
+            emit group_key_operation_failed(
+                QStringLiteral("distribute"), QStringLiteral("invalid_request"),
+                QStringLiteral("设备 ID 或密钥包装无效"));
+            return;
+        }
         QJsonObject o;
-        o["device_id"] = w.first;
+        o["device_id"] = static_cast<qint64>(device_id);
         o["wrapped_key"] = w.second;
         arr.append(o);
     }
@@ -693,10 +723,15 @@ void AccountClient::distribute_group_key_wraps(
          QJsonDocument(body).toJson(QJsonDocument::Compact), "POST", true);
 }
 
-void AccountClient::fetch_current_group_key(const QString& group_id)
+void AccountClient::fetch_current_group_key(const QString& group_id,
+                                            const QString& device_id)
 {
-    send(Action::CurrentGroupKey, "/api/v1/groups/" + group_id + "/keys/current",
-         {}, "GET", true);
+    QString path = "/api/v1/groups/" + group_id + "/keys/current";
+    if (!device_id.isEmpty()) {
+        path += "?device_id=" +
+                QString::fromLatin1(QUrl::toPercentEncoding(device_id));
+    }
+    send(Action::CurrentGroupKey, path, {}, "GET", true);
 }
 
 void AccountClient::delete_group(const QString& group_id)
@@ -735,31 +770,53 @@ void AccountClient::handle_reply(QNetworkReply* reply, Action action,
         reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QString error_string = reply->errorString();
     reply->deleteLater();
+    const auto emit_action_failure = [this, action](const QString& code,
+                                                    const QString& message) {
+        switch (action) {
+        case Action::RotateGroupKey:
+            emit group_key_operation_failed(QStringLiteral("rotate"), code,
+                                            message);
+            break;
+        case Action::DistributeGroupKeyWraps:
+            emit group_key_operation_failed(QStringLiteral("distribute"), code,
+                                            message);
+            break;
+        case Action::CurrentGroupKey:
+            emit group_key_operation_failed(QStringLiteral("fetch"), code,
+                                            message);
+            break;
+        case Action::CreateDeviceBindRequest:
+            emit device_bind_request_failed(code, message);
+            break;
+        default:
+            break;
+        }
+    };
 
     // Qt 对 HTTP 4xx/5xx 也会置 reply->error()（ProtocolUnknown），但响应
     // 已完整到达、状态码可读——不能据此提前判网络失败。仅当完全没有 HTTP
     // 响应头（status==0）且确有传输错误时才按网络失败处理。
     if (status == 0) {
+        const QString message = transport_error
+            ? error_string : QStringLiteral("empty response");
+        emit_action_failure(QStringLiteral("network"), message);
         if (action == Action::Sessions || action == Action::RevokeSession) {
             emit sessions_failed(
-                QStringLiteral("network"),
-                transport_error ? error_string : QStringLiteral("empty response"));
+                QStringLiteral("network"), message);
         }
         if (action == Action::EmailChangeRequest
             || action == Action::EmailChangeConfirm) {
-            emit email_change_failed(
-                QStringLiteral("network"),
-                transport_error ? error_string : QStringLiteral("empty response"));
+            emit email_change_failed(QStringLiteral("network"), message);
         }
-        emit account_failed("network",
-                            transport_error ? error_string
-                                            : QStringLiteral("empty response"));
+        emit account_failed(QStringLiteral("network"), message);
         return;
     }
 
     // 鉴权面失效：会话被撤销 / refresh 重放（服务端撤销整条旋转链）。
     // 本地凭据一律清空并强制重登——这是失窃检测的客户端落点。
     if (status == 401) {
+        emit_action_failure(QStringLiteral("unauthorized"),
+                            QStringLiteral("账号会话已失效，请重新登录"));
         clear_local_session();
         emit signed_out();
         return;
@@ -774,6 +831,7 @@ void AccountClient::handle_reply(QNetworkReply* reply, Action action,
     if (status < 200 || status >= 300) {
         const QString code = error_code_of(obj, status);
         const QString message = error_message_of(obj);
+        emit_action_failure(code, message);
         if (action == Action::Sessions || action == Action::RevokeSession) {
             emit sessions_failed(code, message);
         }
@@ -891,6 +949,20 @@ void AccountClient::handle_reply(QNetworkReply* reply, Action action,
             pending_devices_from(obj.value(QLatin1String("pending")).toArray()));
         return;
 
+    case Action::CreateDeviceBindRequest:
+        if (const QString request_id =
+                id_text(obj.value(QLatin1String("request_id")));
+            request_id.isEmpty()) {
+            emit device_bind_request_failed(
+                QStringLiteral("protocol"),
+                QStringLiteral("绑定请求响应缺少 request_id"));
+            return;
+        } else {
+            emit device_bind_request_created(request_id);
+        }
+        fetch_devices();
+        return;
+
     case Action::ConfirmDevice:
     case Action::RevokeDevice:
         // 204 / 200：确认或解绑后刷新设备列表（服务端是唯一事实源）
@@ -992,12 +1064,14 @@ void AccountClient::handle_reply(QNetworkReply* reply, Action action,
 
     case Action::DistributeGroupKeyWraps:
         emit group_key_wraps_distributed(
-            obj.value(QLatin1String("distributed")).toVariant().toLongLong());
+            obj.value(QLatin1String("distributed")).toVariant().toLongLong(),
+            obj.value(QLatin1String("effective")).toBool(false));
         return;
 
     case Action::CurrentGroupKey:
         emit current_group_key_loaded(
             obj.value(QLatin1String("key_version")).toVariant().toLongLong(),
+            id_text(obj.value(QLatin1String("device_id"))),
             obj.value(QLatin1String("wrapped_key")).toString());
         return;
     }

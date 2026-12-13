@@ -31,7 +31,14 @@ endif()
 # 查找 Qt6(Svg 为 REQUIRED:内嵌 SVG 图标系统经 QSvgRenderer 渲染,
 # 缺依赖在 configure 期报错好过运行时图标全空)
 find_package(Qt6 REQUIRED COMPONENTS Core Widgets Network Concurrent Svg Multimedia)
+find_package(Qt6Keychain REQUIRED CONFIG)
 find_package(Qt6 OPTIONAL_COMPONENTS LinguistTools)
+
+set(_falcon_external_qt FALSE)
+if(WIN32 AND DEFINED VCPKG_INSTALLED_DIR AND DEFINED Qt6_DIR AND
+   NOT Qt6_DIR MATCHES "^${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/")
+  set(_falcon_external_qt TRUE)
+endif()
 
 # libarchive (optional, BSD-2-Clause): archive extraction and in-archive
 # listing for completed downloads (zip/7z/tar/tar.gz/rar5-read).
@@ -98,6 +105,9 @@ set(SOURCES
     src/services/device_transfer_service.cpp
     src/services/update_checker.cpp
     src/services/account_client.cpp
+    src/services/group_key_crypto.cpp
+    src/services/secure_secret_store.cpp
+    src/services/group_key_service.cpp
     src/ipc/http_server.cpp
 )
 
@@ -242,7 +252,16 @@ endif()
 # 创建可执行文件(resources.qrc 进 sources 由 AUTORCC 编入——资源必须在
 # add_executable 之后再挂:此前 qt_add_resources 在此之前调用是无效调用,
 # 资源从未进过二进制,运行时 QSS/图标读取全部落空)
+set(_falcon_saved_vcpkg_applocal_deps "${VCPKG_APPLOCAL_DEPS}")
+if(_falcon_external_qt)
+  # vcpkg's automatic scan resolves Qt imports to its own Qt build even when
+  # this executable was linked against a separate Qt installation.
+  set(VCPKG_APPLOCAL_DEPS OFF)
+endif()
 add_executable(falcon-desktop ${SOURCES} ${HEADERS} ${UI_FILES} ${RESOURCES})
+if(_falcon_external_qt)
+  set(VCPKG_APPLOCAL_DEPS "${_falcon_saved_vcpkg_applocal_deps}")
+endif()
 
 # Windows GUI 子系统(启动不弹控制台终端)。此前顶部 set(WIN32_EXECUTABLE
 # TRUE) 的变量名是错的——CMake 读取的变量是 CMAKE_WIN32_EXECUTABLE,
@@ -281,6 +300,8 @@ target_link_libraries(falcon-desktop PRIVATE
     Qt6::Multimedia
     Falcon::core
     Falcon::protocols
+    OpenSSL::Crypto
+    Qt6Keychain::Qt6Keychain
     Falcon::storage
     Falcon::drives
     falcon_task_files
@@ -351,7 +372,17 @@ endif()
 
 # 后端层测试（纯 C++，无需 Qt；见 tests/CMakeLists.txt）
 if(FALCON_BUILD_TESTS)
+    if(_falcon_external_qt)
+        # All desktop test executables share the bin directory with the app.
+        # Keep vcpkg's Qt DLL scanner from overwriting the selected Qt after
+        # the app has deployed its runtime there.
+        set(_falcon_saved_vcpkg_applocal_deps "${VCPKG_APPLOCAL_DEPS}")
+        set(VCPKG_APPLOCAL_DEPS OFF)
+    endif()
     add_subdirectory(tests)
+    if(_falcon_external_qt)
+        set(VCPKG_APPLOCAL_DEPS "${_falcon_saved_vcpkg_applocal_deps}")
+    endif()
 endif()
 
 # 离屏 UI 截图沙盒（默认 OFF，见 dev/ui_sandbox.cpp）：无显示环境下
@@ -420,19 +451,41 @@ if(NOT APPLE)
 
     # 复制 vcpkg 的运行时 DLL
     if(DEFINED VCPKG_INSTALLED_DIR)
-      # 复制 vcpkg bin 目录的 DLL 到构建输出目录
+      # When Qt comes from a separate Qt installation (for example C:/Qt),
+      # do not overwrite its Qt DLLs with vcpkg's Qt build. Mixing Qt patch
+      # versions can make the app and plugins ABI-incompatible. Qt's own
+      # deployment tool handles the selected Qt runtime; vcpkg supplies the
+      # remaining third-party DLLs.
+      # Select debug/bin for Debug builds and bin for other configurations;
+      # copying release CRT dependencies beside a Debug executable can crash
+      # during test discovery before any test code runs.
       add_custom_command(TARGET falcon-desktop POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-          ${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/*.dll
-          $<TARGET_FILE_DIR:falcon-desktop> 2>nul || cd .
+        COMMAND ${CMAKE_COMMAND}
+          "-DVCPKG_RUNTIME_BIN=$<IF:$<CONFIG:Debug>,${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/debug/bin,${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin>"
+          "-DDESTINATION=$<TARGET_FILE_DIR:falcon-desktop>"
+          "-DFALCON_EXTERNAL_QT=${_falcon_external_qt}"
+          -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/copy_vcpkg_runtime.cmake"
         COMMENT "Copying vcpkg runtime DLLs..."
       )
+      if(_falcon_external_qt)
+        add_custom_command(TARGET falcon-desktop POST_BUILD
+          COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:Qt6Keychain::Qt6Keychain>"
+            "$<TARGET_FILE_DIR:falcon-desktop>"
+          COMMENT "Copying QtKeychain built against the selected Qt..."
+        )
+      endif()
 
-      # 安装时也复制 vcpkg DLL
-      install(DIRECTORY ${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/
-        DESTINATION bin
-        FILES_MATCHING PATTERN "*.dll"
-      )
+      # 安装 release runtime DLLs without replacing an externally selected Qt.
+      file(GLOB _falcon_vcpkg_runtime_dlls
+        "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/*.dll")
+      if(_falcon_external_qt)
+        list(FILTER _falcon_vcpkg_runtime_dlls EXCLUDE REGEX
+          "[/\\\\](Qt6|qt6)[^/\\\\]*[.]dll$")
+      endif()
+      install(FILES ${_falcon_vcpkg_runtime_dlls}
+        "$<TARGET_FILE:Qt6Keychain::Qt6Keychain>"
+        DESTINATION bin)
     endif()
   endif()
 endif()
