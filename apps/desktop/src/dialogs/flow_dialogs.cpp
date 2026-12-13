@@ -921,7 +921,11 @@ AddNodeDialog::AddNodeDialog(QWidget* parent)
     auto* presets_layout = qobject_cast<QVBoxLayout*>(presets->layout());
     auto* preset_row = new QHBoxLayout();
     preset_row->setSpacing(6);
-    for (const QString& text : QStringList() << tr("自定义") << tr("飞牛 NAS") << tr("OpenWrt") << tr("S3 兼容") << tr("SFTP 服务器") << tr("SMB 共享") << tr("Falcon Daemon")) {
+    const QStringList preset_names{
+        tr("自定义"), tr("飞牛 NAS"), tr("OpenWrt"), tr("S3 兼容"),
+        tr("SFTP 服务器"), tr("SMB 共享"), tr("Falcon Daemon")
+    };
+    for (const QString& text : preset_names) {
         auto* button = new QPushButton(text, presets);
         connect(button, &QPushButton::clicked, this, [this, text]() { apply_preset(text); });
         preset_row->addWidget(button);
