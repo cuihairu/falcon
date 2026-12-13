@@ -1003,7 +1003,9 @@ jobs:
         run: |
           PAR="--parallel"
           if [ "${{ runner.os }}" = "Linux" ]; then PAR="--parallel 2"; fi
-          cmake --build ${{ github.workspace }}/build-desktop --config Release $PAR
+          # Quoted: unquoted D:\a\... loses backslashes in Git Bash and CMake
+          # then resolves D:afalconfalcon/build-desktop relative to the cwd.
+          cmake --build "${{ github.workspace }}/build-desktop" --config Release $PAR
 
       - name: Upload artifacts (Unix)
         if: runner.os != 'Windows'
