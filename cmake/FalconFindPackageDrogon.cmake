@@ -108,6 +108,23 @@ if(TARGET Drogon::Drogon)
         unset(_FalconFindDrogon_bare_trantor)
         unset(_FalconFindDrogon_link)
     endif()
+    # CI diagnostic for transitive header paths (macOS json/json.h miss).
+    if(NOT Drogon_FIND_QUIETLY)
+        get_target_property(_FalconFindDrogon_if_link
+            Drogon::Drogon INTERFACE_LINK_LIBRARIES)
+        message(STATUS "Drogon::Drogon INTERFACE_LINK_LIBRARIES: "
+            "${_FalconFindDrogon_if_link}")
+        unset(_FalconFindDrogon_if_link)
+        if(TARGET Jsoncpp_lib)
+            get_target_property(_FalconFindDrogon_json_inc
+                Jsoncpp_lib INTERFACE_INCLUDE_DIRECTORIES)
+            message(STATUS "Jsoncpp_lib include dirs: "
+                "${_FalconFindDrogon_json_inc}")
+            unset(_FalconFindDrogon_json_inc)
+        else()
+            message(STATUS "Jsoncpp_lib target is not defined")
+        endif()
+    endif()
 endif()
 
 if(_FalconFindDrogon_sqlite_had)

@@ -250,11 +250,13 @@ jobs:
               INTERFACE_INCLUDE_DIRECTORIES "${JSONCPP_PREFIX}/include"
               INTERFACE_LINK_LIBRARIES "${JSONCPP_PREFIX}/lib/libjsoncpp.dylib")
           endif()
-          # drogon v1.9.11 links the module-mode name `Jsoncpp_lib`, not the
-          # config-mode `jsoncpp::jsoncpp`; without it the exported
+          # drogon v1.9.11 links the module-mode name Jsoncpp_lib, not the
+          # config-mode jsoncpp::jsoncpp; without it the exported
           # Drogon::Drogon carries no jsoncpp include dir and its headers
           # fail on <json/json.h> (run 48974588700, the earlier patch only
           # added a DROGON_INCLUDE_DIRS variable that the config overwrites).
+          # No backticks in this unquoted heredoc: bash evaluates them even
+          # on comment lines (Jsoncpp_lib: command not found in run 49047268734).
           if(NOT TARGET Jsoncpp_lib)
             add_library(Jsoncpp_lib INTERFACE IMPORTED)
             set_target_properties(Jsoncpp_lib PROPERTIES
@@ -352,6 +354,8 @@ jobs:
           sudo cmake --install /tmp/drogon/build
           grep -q "/usr/local/include" /usr/local/lib/cmake/Drogon/DrogonConfig.cmake \
             || { echo "::error::installed drogon config lacks the trantor include dir"; exit 1; }
+          grep -E "INTERFACE_LINK_LIBRARIES|INTERFACE_INCLUDE_DIRECTORIES" \
+            /usr/local/lib/cmake/Drogon/DrogonTargets.cmake
           # Link a real drogon program the way CI configures falcon
           # (CONFIG find_package): the interface must carry drogon +
           # Trantor + its deps, or the accountd link fails later. Pass the
