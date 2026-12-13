@@ -894,6 +894,7 @@ void MainWindow::changeEvent(QEvent* event)
     if (event->type() == QEvent::WindowStateChange && top_bar_) {
         // 最大化/还原切换顶栏按钮图标(Square ↔ Restore)
         top_bar_->set_maximized(isMaximized());
+        update_window_mask();
     }
     QMainWindow::changeEvent(event);
 }

@@ -61,6 +61,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPainterPath>
 
 namespace falcon::desktop {
 
@@ -252,6 +253,28 @@ void MainWindow::setup_ui()
 
     // 无边框窗口边缘缩放必须监听 qApp 级事件（见 eventFilter 注释）
     qApp->installEventFilter(this);
+
+    update_window_mask();
+}
+
+void MainWindow::resizeEvent(QResizeEvent* event)
+{
+    QMainWindow::resizeEvent(event);
+    update_window_mask();
+}
+
+void MainWindow::update_window_mask()
+{
+    if (isMaximized()) {
+        clearMask();
+        return;
+    }
+
+    // 无边框窗口的客户区不会由系统自动裁成圆角；用窗口区域裁剪整个界面，
+    // 并在 resizeEvent 中更新，保证不同 Windows 版本下效果一致。
+    QPainterPath path;
+    path.addRoundedRect(rect(), 14.0, 14.0);
+    setMask(QRegion(path.toFillPolygon().toPolygon()));
 }
 
 void MainWindow::create_top_bar()

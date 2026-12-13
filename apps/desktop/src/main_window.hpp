@@ -88,6 +88,8 @@ public:
     ~MainWindow() override;
 
 protected:
+    void resizeEvent(QResizeEvent* event) override;
+
     /** 窗口最大化状态变化时同步顶栏按钮图标(最大化/还原) */
     void changeEvent(QEvent* event) override;
 
@@ -160,6 +162,7 @@ private:
     friend class ::MainWindowTestPeer;
 #endif
     void setup_ui();
+    void update_window_mask();
     void create_top_bar();
     void create_side_bar();
     void create_content_area();
