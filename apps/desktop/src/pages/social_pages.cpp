@@ -24,6 +24,7 @@
 #include <QPushButton>
 #include <QPixmap>
 #include <QStandardPaths>
+#include <QTimer>
 #include <QVector>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -878,7 +879,20 @@ QWidget* FriendsPage::build_cloud_section()
     return card;
 }
 
-void FriendsPage::on_add_friend() { emit pair_code_requested(); }
+void FriendsPage::on_add_friend()
+{
+    if (!cloud_active()) {
+        emit pair_code_requested();
+        return;
+    }
+    bool accepted = false;
+    const QString falcon_id = QInputDialog::getText(
+        this, tr("添加账号好友"), tr("输入对方的 Falcon ID："),
+        QLineEdit::Normal, QString(), &accepted).trimmed();
+    if (accepted && !falcon_id.isEmpty()) {
+        account_client_->send_friend_request(falcon_id);
+    }
+}
 
 void FriendsPage::on_accept_request()
 {
@@ -963,6 +977,13 @@ void FriendsPage::set_account_client(falcon::desktop::AccountClient* client)
         return;
     }
     account_client_ = client;
+    cloud_sync_timer_ = new QTimer(this);
+    cloud_sync_timer_->setInterval(30000);
+    connect(cloud_sync_timer_, &QTimer::timeout, this, [this]() {
+        if (isVisible()) {
+            refresh_cloud_data();
+        }
+    });
     QObject::connect(account_client_, &falcon::desktop::AccountClient::friend_requests_loaded,
                      this, [this](const QList<falcon::desktop::CloudFriendRequest>& incoming,
                                   const QList<falcon::desktop::CloudFriendRequest>& outgoing) {
@@ -978,19 +999,31 @@ void FriendsPage::set_account_client(falcon::desktop::AccountClient* client)
                      });
     // 会话被撤销：回到本地口径
     QObject::connect(account_client_, &falcon::desktop::AccountClient::signed_out,
-                     this, [this]() { refresh(); });
+                     this, [this]() {
+                         cloud_sync_timer_->stop();
+                         refresh();
+                     });
     // 登录成功：拉取关系面（好友请求 + 好友列表）。set_account_client 通常
     // 先于登录发生，故在 signed_in 时再拉一次。
     QObject::connect(account_client_, &falcon::desktop::AccountClient::signed_in,
                      this, [this](const falcon::desktop::AccountIdentity&) {
-                         account_client_->fetch_friend_requests();
-                         account_client_->fetch_friends();
+                         refresh_cloud_data();
+                         cloud_sync_timer_->start();
                      });
     refresh();
     if (account_client_->is_signed_in()) {
-        account_client_->fetch_friend_requests();
-        account_client_->fetch_friends();
+        refresh_cloud_data();
+        cloud_sync_timer_->start();
     }
+}
+
+void FriendsPage::refresh_cloud_data()
+{
+    if (!cloud_active()) {
+        return;
+    }
+    account_client_->fetch_friend_requests();
+    account_client_->fetch_friends();
 }
 
 void FriendsPage::on_cloud_accept_request()

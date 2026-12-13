@@ -13,6 +13,8 @@
 
 #include <QList>
 
+class QTimer;
+
 namespace falcon::desktop::proto {
 
 /** 账号：资料卡 + 统计 + 账号安全 + 演进路径 + 关系能力入口 */
@@ -92,6 +94,7 @@ private slots:
     void on_cloud_ignore_request();
     void on_cloud_withdraw_request();
     void on_cloud_remove_friend();
+    void refresh_cloud_data();
 
 private:
     void build_content();
@@ -101,6 +104,7 @@ private:
 
     bool header_button_created_ = false;
     falcon::desktop::AccountClient* account_client_ = nullptr;
+    QTimer* cloud_sync_timer_ = nullptr;
     // 最近一次云端快照（refresh 重建控件后仍能展示，避免异步到达即丢失）
     QList<falcon::desktop::CloudFriendRequest> incoming_requests_;
     QList<falcon::desktop::CloudFriendRequest> outgoing_requests_;
