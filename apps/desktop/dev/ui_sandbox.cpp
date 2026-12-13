@@ -46,6 +46,7 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QImage>
+#include <QLibraryInfo>
 #include <QMenu>
 #include <QPalette>
 #include <QProcess>
@@ -609,7 +610,16 @@ static void isolate_config(const QString& out_dir)
 
 int main(int argc, char** argv)
 {
-    // 必须先于 QApplication;无显示环境下纯软件渲染
+    // 必须先于 QApplication;无显示环境下纯软件渲染。Qt 的开发构建会优先
+    // 从可执行文件旁的 platforms/ 加载插件；CMake 不会把 qoffscreen 插件
+    // 自动复制到该目录（通常只有 qwindowsd.dll），导致 offscreen 初始化
+    // 失败。默认明确指向当前 Qt 安装的插件目录，尊重调用者显式覆盖。
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM_PLUGIN_PATH")) {
+        const QString plugin_path =
+            QDir(QLibraryInfo::path(QLibraryInfo::PluginsPath))
+                .filePath(QStringLiteral("platforms"));
+        qputenv("QT_QPA_PLATFORM_PLUGIN_PATH", plugin_path.toLocal8Bit());
+    }
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
 
