@@ -138,6 +138,18 @@ Daemon 监听器接受 TCP，解析 HTTP，并服务 `/jsonrpc` 和 WebSocket �
 无 STL、无第三方头）。第三方网盘插件只需包含该头并导出两个 C 符号，无需链接
 `falcon_drives`。
 
+### 扩展模型与所有权
+
+三个目录树都使用了“插件”一词，但它们属于不同扩展模型，不能视为同一 ABI：
+
+| 位置 | 契约与注册方式 | 版本策略 | 生命周期 |
+| --- | --- | --- | --- |
+| `libs/protocols/plugins/` | 仓内 C++ `IProtocolHandler` 实现，编入 `falcon_protocols`；应用显式调用 `DownloadEngine::register_builtin_handlers(register_builtin_protocol_handlers)` 注册。 | 没有运行时插件版本。接口和实现随同一次构建发布，必须一起更新。 | `DownloadEngine` 持有已注册 handler 实例；销毁引擎前先停止其工作。实现不会单独卸载。 |
+| `libs/storage/plugins/` | 仓内 C++ `IResourceBrowser` provider，按功能开关与依赖编入 `falcon_storage`；`BrowserFactory` 只注册一次内置 factory，调用方取得并拥有 `unique_ptr<IResourceBrowser>` 实例。 | 没有运行时插件版本。修改 C++ 接口时，库与消费者须一起重编。 | `BrowserFactory` 持有 factory 回调；每个调用方持有自己的浏览器实例。这些 provider 不是运行时加载模块。 |
+| `plugins/drives/` | 运行时 `MODULE`，实现 `falcon/abi/drive_api.h` 的 C11 契约；导出 `falcon_plugin_entry`，并可接收 `falcon_plugin_set_host`。`PluginLoader` 校验 manifest 和服务表。 | 加载时校验 `abi_version` 主版本。兼容字段只追加在尾部，可选能力通过 `extension(id)` 查询；破坏性变更提升 `FALCON_PLUGIN_ABI_MAJOR`。descriptor 的 `version` 是 provider 版本，不是 ABI 版本。 | 进程级 `PluginLoader` 持有原生动态库句柄。首次访问前注入宿主服务。调用 `PluginLoader::reload()` 或进程退出前，必须销毁全部插件实例并释放服务表/descriptor 指针。 |
+
+`libs/protocols/plugins/` 与 `libs/storage/plugins/` 是源码目录，不是动态插件包；实现依赖进程内 C++ 引擎或存储契约，随仓库同版本构建。`plugins/drives/` 跨越独立版本化的 C ABI，允许第三方 provider 单独分发。除非 provider 的实际 ABI 和依赖模型改变，不应为了统一目录命名而合并这些边界。
+
 ### 发现与加载
 
 门面在启动时（或 `PluginLoader::reload()` 时）按以下顺序发现插件：

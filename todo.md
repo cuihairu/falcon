@@ -21,7 +21,7 @@
 - [x] ARCH-006 [P1] 统一桌面耗时操作的异步处理方式，逐步移除嵌套事件循环和同步等待，并补取消及对象销毁场景处理。将真实配对、设备发现和 NAS 节点下发改为 watcher + 单次定时器回调，不再嵌套 `QEventLoop`；超时反馈后让 worker 按自身网络超时收尾，迟到结果只清理 watcher，不再触碰窗口。`SearchService` 改为 worker 不捕获服务对象，结果通过归属服务的 `QFutureWatcher` 回到 GUI 线程；取消/新搜索序号使迟到结果失效，析构仅使共享状态失效并断开 watcher，不再 `waitForFinished()`。进程级 HTTP 代理临时覆盖在搜索间串行保护。新增搜索取消与服务销毁回归；VS2026 桌面/发现页目标构建成功，发现页测试 12/12 通过；Qt C++ review lint 0 finding（2026-12-13）。屏幕截取流程中的一次 `processEvents()` 保留用于先隐藏弹窗再抓屏；标准用户模态对话框仍使用 `exec()`。
 - [x] ARCH-007 [P1] 从 Daemon 入口提取应用生命周期和任务恢复编排，明确服务启动依赖及关闭顺序。新增 `TaskRecoveryService` 负责恢复非终态任务、保留 ID/输出路径、仅重启运行中的任务，并逐条记录坏 URL/启动失败；新增 `DaemonLifecycle` 固定 provider → segment store → RPC → swarm data → engine drain → persistence 的幂等停机顺序。入口只负责组装依赖，恢复和停机各有独立测试。WSL 与 VS2026 的 daemon 应用测试及 daemon 目标构建通过（2026-12-13）。
 - [x] ARCH-008 [P2] 将测试共用的生产代码整理为内部 CMake 库，减少测试目标直接重复编译生产 `.cpp` 的情况。新增 `falcon_desktop_sync_services`、`falcon_desktop_ui_utilities`、`falcon_desktop_archive_services`、`falcon_desktop_common_services` 四个内部库，由桌面程序和相关测试共同链接；16 个重复生产源文件不再由多个测试目标各自编译。测试 CMake 中 `../src/*.cpp` 引用从 91 处降到 40 处（剩余目标专属/尚未抽取的代码保留原状）。VS2026 `falcon-desktop` 与相关测试目标构建通过；传输/同步 36/36、URL/排序/归档/解压 34/34 通过。搜索引擎目录测试 16/17，唯一失败用例需要当前未能加载的资源搜索插件；Qt GUI 的 CTest 自动发现受既有 `falcon_desktop_clipboard_tests` 进程在无桌面会话下挂起影响，相关界面目标已成功编译（2026-12-13）。
-- [ ] ARCH-009 [P2] 记录协议、存储和网盘插件的注册、加载、接口版本及生命周期约定；按实际依赖决定是否调整目录。
+- [x] ARCH-009 [P2] 记录协议、存储和网盘插件的注册、加载、接口版本及生命周期约定；按实际依赖决定是否调整目录。已对照实现补充中英文架构文档：协议 handler 与资源浏览器是随应用同版本构建的 C++ 扩展；`plugins/drives/` 是按稳定 C11 ABI 动态加载的模块，明确了版本校验、宿主注入、实例所有权及 reload 前置条件。目录依赖边界不同，保留现状，不为名称统一而移动。源码交叉核对完成；文档格式检查通过（2026-12-13）。
 - [ ] ARCH-010 [P2] 按职责评估大型源文件拆分，优先处理 RPC 分发、主窗口和 Daemon 入口，避免仅按文件大小机械拆分。
 
 ### RPC 类型定义与交互契约

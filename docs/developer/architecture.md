@@ -140,6 +140,23 @@ The plugin boundary is the stable C header `libs/core/include/falcon/abi/drive_a
 (C11-compatible; no C++, no STL, no third-party headers). Third-party cloud-drive plugins
 only need to include this header and export two C symbols; they do not link `falcon_drives`.
 
+### Extension models and ownership
+
+The word “plugin” appears in three directory trees, but they are different extension
+models and must not be treated as one ABI:
+
+| Location | Contract and registration | Versioning | Lifetime |
+| --- | --- | --- | --- |
+| `libs/protocols/plugins/` | In-tree C++ `IProtocolHandler` implementations, compiled into `falcon_protocols`; applications register them explicitly with `DownloadEngine::register_builtin_handlers(register_builtin_protocol_handlers)`. | No runtime plugin version. Interface and implementation ship in the same build and must be updated together. | `DownloadEngine` owns registered handler instances; stop engine work before destroying the engine. The implementations are not independently unloaded. |
+| `libs/storage/plugins/` | In-tree C++ `IResourceBrowser` providers, compiled into `falcon_storage` when their feature and dependencies are enabled; `BrowserFactory` registers built-ins once and creates owned instances. | No runtime plugin version. C++ interface changes require rebuilding the library and consumers together. | `BrowserFactory` owns factory callbacks; each caller owns its `unique_ptr<IResourceBrowser>`. These providers are not runtime-loaded modules. |
+| `plugins/drives/` | Runtime `MODULE` libraries implementing the C11 contract in `falcon/abi/drive_api.h`; export `falcon_plugin_entry` and optionally accept `falcon_plugin_set_host`. `PluginLoader` validates manifests and service tables. | `abi_version` major is checked at load time. Append compatible fields and query optional capabilities through `extension(id)`; raise `FALCON_PLUGIN_ABI_MAJOR` for breaking changes. Descriptor `version` is the provider version, not the ABI version. | The process-wide `PluginLoader` owns native library handles. Set host services before first access. Destroy all instances and release service/descriptor pointers before `PluginLoader::reload()` or process shutdown. |
+
+`libs/protocols/plugins/` and `libs/storage/plugins/` are deliberately source directories,
+not dynamic plugin packages. Their implementations need the in-process C++ engine or
+storage contracts and are built in lockstep. `plugins/drives/` crosses a separately
+versioned C boundary so third-party providers can be distributed independently. Keep
+these directory boundaries unless a provider's actual ABI and dependency model changes.
+
 ### Discovery and loading
 
 The facade discovers plugins at startup (or on `PluginLoader::reload()`) from:
