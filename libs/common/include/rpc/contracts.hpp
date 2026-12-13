@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -40,5 +41,16 @@ struct CreateTaskCommand {
 
 /// Protocol-independent acknowledgement returned by a remote task service.
 struct CreateTaskResult { std::string task_id; };
+
+/// Protocol-independent remote task state. Optional counters distinguish an
+/// unavailable field from a real zero reported by the remote service.
+struct TaskState {
+    std::string task_id;
+    std::string state;
+    std::uint64_t total_bytes = 0;
+    std::uint64_t completed_bytes = 0;
+    std::uint64_t download_bytes_per_second = 0;
+    std::optional<std::uint64_t> peer_count;
+};
 
 } // namespace falcon::daemon::rpc

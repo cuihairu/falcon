@@ -1,4 +1,5 @@
 #include "rpc/json_rpc_client.hpp"
+#include "rpc/aria2_snapshots.hpp"
 
 #include <falcon/detail/injection.hpp>
 
@@ -227,6 +228,22 @@ std::optional<std::string> JsonRpcClient::change_priority(const std::string& gid
 std::optional<nlohmann::json> JsonRpcClient::tell_status(const std::string& gid,
                                                          JsonRpcError* err) {
     return call("aria2.tellStatus", nlohmann::json::array({gid}), err);
+}
+
+RpcResult<TaskState> JsonRpcClient::query_task_state(const std::string& task_id) {
+    JsonRpcError error;
+    auto response = tell_status(task_id, &error);
+    if (!response) {
+        return RpcFailure{error.code == -32000 ? RpcFailure::Kind::Transport
+                                               : RpcFailure::Kind::Business,
+                          error.code, error.message};
+    }
+    auto state = task_state_from_aria2_json(*response);
+    if (!state) {
+        return RpcFailure{RpcFailure::Kind::Decode, -32603,
+                          "Invalid aria2 tellStatus result"};
+    }
+    return std::move(*state);
 }
 
 std::optional<nlohmann::json> JsonRpcClient::tell_active(JsonRpcError* err) {

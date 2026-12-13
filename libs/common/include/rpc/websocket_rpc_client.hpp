@@ -79,6 +79,7 @@ public:
                                                JsonRpcError* err = nullptr);
     std::optional<nlohmann::json> tell_status(const std::string& gid,
                                               JsonRpcError* err = nullptr);
+    RpcResult<TaskState> query_task_state(const std::string& task_id);
     std::optional<nlohmann::json> tell_active(JsonRpcError* err = nullptr);
     std::optional<nlohmann::json> tell_waiting(JsonRpcError* err = nullptr);
     std::optional<nlohmann::json> tell_stopped(JsonRpcError* err = nullptr);

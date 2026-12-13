@@ -443,6 +443,15 @@ TEST_F(JsonRpcClientTest, TypedCreateTaskRejectsEmptySources) {
     EXPECT_EQ(std::get<RpcFailure>(result).code, -32602);
 }
 
+TEST_F(JsonRpcClientTest, TypedTaskStateQueryMapsAria2Response) {
+    const auto gid = add_active_task("typed-state");
+    const auto state = client_->query_task_state(gid);
+    ASSERT_TRUE(std::holds_alternative<falcon::daemon::rpc::TaskState>(state));
+    const auto& value = std::get<falcon::daemon::rpc::TaskState>(state);
+    EXPECT_EQ(value.task_id, gid);
+    EXPECT_EQ(value.state, "active");
+}
+
 TEST_F(JsonRpcClientTest, TellActiveListsRunningTask) {
     add_active_task("active-list");
 

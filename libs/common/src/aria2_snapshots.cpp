@@ -192,6 +192,57 @@ std::optional<TaskSnapshot> snapshot_from_status_json(const nlohmann::json& stat
     return snap;
 }
 
+std::optional<TaskState> task_state_from_aria2_json(const nlohmann::json& status) {
+    if (!status.is_object()) return std::nullopt;
+    const auto gid = status.find("gid");
+    const auto state = status.find("status");
+    if (gid == status.end() || !gid->is_string() ||
+        state == status.end() || !state->is_string()) return std::nullopt;
+    const auto id = task_id_from_gid(gid->get<std::string>());
+    if (!id || !task_status_from_aria2_string(state->get<std::string>())) {
+        return std::nullopt;
+    }
+    auto parse_counter = [&status](const char* key,
+                                  std::uint64_t* value) -> bool {
+        const auto it = status.find(key);
+        if (it == status.end()) { *value = 0; return true; }
+        if (it->is_string()) {
+            const auto text = it->get<std::string>();
+            if (text.empty() || text.front() == '-') return false;
+            try {
+                std::size_t used = 0;
+                const auto parsed = std::stoull(text, &used);
+                if (used != text.size()) return false;
+                *value = parsed;
+                return true;
+            } catch (...) { return false; }
+        }
+        if (it->is_number_unsigned()) { *value = it->get<std::uint64_t>(); return true; }
+        if (it->is_number_integer()) {
+            const auto parsed = it->get<std::int64_t>();
+            if (parsed < 0) return false;
+            *value = static_cast<std::uint64_t>(parsed);
+            return true;
+        }
+        return false;
+    };
+    TaskState result;
+    result.task_id = gid->get<std::string>();
+    result.state = state->get<std::string>();
+    if (!parse_counter("totalLength", &result.total_bytes) ||
+        !parse_counter("completedLength", &result.completed_bytes) ||
+        !parse_counter("downloadSpeed", &result.download_bytes_per_second)) {
+        return std::nullopt;
+    }
+    if (const auto peers = status.find("numSeeders"); peers != status.end()) {
+        std::uint64_t value = 0;
+        nlohmann::json one = {{"value", *peers}};
+        if (!parse_counter("value", &value)) return std::nullopt;
+        result.peer_count = value;
+    }
+    return result;
+}
+
 std::vector<TaskSnapshot> snapshots_from_status_array(const nlohmann::json& array) {
     std::vector<TaskSnapshot> out;
     if (!array.is_array()) return out;

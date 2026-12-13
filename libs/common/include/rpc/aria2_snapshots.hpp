@@ -2,6 +2,7 @@
 
 #include <falcon/event_listener.hpp>
 #include <falcon/types.hpp>
+#include <rpc/contracts.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -92,6 +93,9 @@ struct GlobalStats {
 
 /// tellStatus 单对象 → 快照；JSON 形状不符返回 nullopt
 std::optional<TaskSnapshot> snapshot_from_status_json(const nlohmann::json& status);
+
+/// Decode aria2 tellStatus into the protocol-independent state contract.
+std::optional<TaskState> task_state_from_aria2_json(const nlohmann::json& status);
 
 /// tellActive/tellWaiting/tellStopped 的数组 → 快照列表
 std::vector<TaskSnapshot> snapshots_from_status_array(const nlohmann::json& array);

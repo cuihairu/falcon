@@ -9,10 +9,36 @@ namespace {
 
 using json = nlohmann::json;
 using falcon::daemon::rpc::snapshot_from_status_json;
+using falcon::daemon::rpc::task_state_from_aria2_json;
 using falcon::daemon::rpc::snapshots_from_status_array;
 using falcon::daemon::rpc::stats_from_global_stat_json;
 using falcon::daemon::rpc::task_id_from_gid;
 using falcon::daemon::rpc::task_status_from_aria2_string;
+
+TEST(Aria2TaskStateContract, ParsesLargeCountersAndPreservesMissingVsZero) {
+    json status = {{"gid", "0000000000000001"}, {"status", "active"},
+                   {"totalLength", "18446744073709551615"},
+                   {"completedLength", "0"}, {"downloadSpeed", "17"},
+                   {"numSeeders", "0"}};
+    auto state = task_state_from_aria2_json(status);
+    ASSERT_TRUE(state);
+    EXPECT_EQ(state->total_bytes, UINT64_MAX);
+    ASSERT_TRUE(state->peer_count);
+    EXPECT_EQ(*state->peer_count, 0u);
+    status.erase("numSeeders");
+    state = task_state_from_aria2_json(status);
+    ASSERT_TRUE(state);
+    EXPECT_FALSE(state->peer_count);
+}
+
+TEST(Aria2TaskStateContract, RejectsOverflowAndUnknownState) {
+    json status = {{"gid", "1"}, {"status", "active"},
+                   {"totalLength", "18446744073709551616"}};
+    EXPECT_FALSE(task_state_from_aria2_json(status));
+    status["totalLength"] = "0";
+    status["status"] = "mystery";
+    EXPECT_FALSE(task_state_from_aria2_json(status));
+}
 
 json make_status() {
     return json{
