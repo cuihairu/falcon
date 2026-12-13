@@ -12,6 +12,8 @@
 
 #include "widgets/tray_status.hpp"
 
+#include "utils/format_utils.hpp"
+
 #include <QApplication>
 #include <QPainter>
 #include <QPainterPath>
@@ -175,7 +177,8 @@ QString tray_activity_label(TrayActivity activity)
     return QString();
 }
 
-QString tray_tooltip_text(const std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks)
+QString tray_tooltip_text(const std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks,
+                          std::uint64_t download_speed)
 {
     const TrayActivity activity = tray_activity(tasks);
     int active = 0;
@@ -197,8 +200,9 @@ QString tray_tooltip_text(const std::vector<falcon::daemon::rpc::TaskSnapshot>& 
 
     QString count;
     if (activity == TrayActivity::Downloading) {
-        count = QCoreApplication::translate("TrayStatus", "（%1 个任务）")
-                    .arg(active);
+        count = QCoreApplication::translate("TrayStatus", "（%1 个任务 · %2）")
+                    .arg(active)
+                    .arg(fmt::speed(download_speed));
     } else if (activity == TrayActivity::Paused) {
         count = QCoreApplication::translate("TrayStatus", "（%1 个暂停）")
                     .arg(paused);

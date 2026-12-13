@@ -33,6 +33,7 @@
 #include "services/task_visibility.hpp"
 #include "services/update_checker.hpp"
 #include "utils/icon_utils.hpp"
+#include "utils/format_utils.hpp"
 
 #include <rpc/json_rpc_client.hpp>  // Falcon Daemon 节点下发（todo NAS-009）
 
@@ -604,6 +605,11 @@ void MainWindow::setup_system_tray()
         content_stack_->setCurrentIndex(PAGE_SETTINGS);
     };
     hooks.quit = [this]() { on_tray_quit_clicked(); };
+    hooks.summary = [this]() {
+        return tr("%1 个任务 · %2")
+            .arg(latest_stats_.active_tasks)
+            .arg(fmt::speed(static_cast<std::uint64_t>(latest_stats_.download_speed)));
+    };
 
     bool float_enabled = true;
     {
@@ -622,7 +628,8 @@ void MainWindow::setup_system_tray()
     system_tray_->show();
 
     // 设置托盘提示（状态 + 活动任务计数，todo UI-TRAY-001）
-    system_tray_->setToolTip(tray_tooltip_text(latest_task_snapshots_));
+    system_tray_->setToolTip(tray_tooltip_text(
+        latest_task_snapshots_, static_cast<std::uint64_t>(latest_stats_.download_speed)));
 }
 
 void MainWindow::update_tray_activity(
@@ -633,7 +640,8 @@ void MainWindow::update_tray_activity(
     }
     const TrayActivity activity = tray_activity(tasks);
     // 提示文本随活动/暂停计数变化，状态不变也刷新；图标仅在状态变化时换
-    system_tray_->setToolTip(tray_tooltip_text(tasks));
+    system_tray_->setToolTip(tray_tooltip_text(
+        tasks, static_cast<std::uint64_t>(latest_stats_.download_speed)));
     if (activity == tray_activity_) {
         return;
     }
@@ -1070,6 +1078,11 @@ void MainWindow::on_stats_refreshed(falcon::daemon::rpc::GlobalStats stats)
 {
     // 浏览器扩展 IPC /v1/stats 的数据源
     latest_stats_ = stats;
+
+    if (system_tray_) {
+        system_tray_->setToolTip(tray_tooltip_text(
+            latest_task_snapshots_, static_cast<std::uint64_t>(stats.download_speed)));
+    }
 
     if (status_bar_) {
         status_bar_->set_download_speed(static_cast<uint64_t>(stats.download_speed));

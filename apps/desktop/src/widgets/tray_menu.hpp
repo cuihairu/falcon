@@ -35,6 +35,7 @@ struct TrayMenuHooks {
     std::function<bool(bool, QString*)> set_autostart;
     std::function<void()> open_settings;             ///< 设置
     std::function<void()> quit;                      ///< 退出 Falcon
+    std::function<QString()> summary;                 ///< 活动任务数与实时下载速度（菜单展开时读取）
 };
 
 /// 装配托盘右键菜单（原型 tray-windows 屏项集）：

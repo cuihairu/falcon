@@ -41,6 +41,7 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QVector>
+#include <QWidgetAction>
 
 #include <algorithm>
 
@@ -2770,8 +2771,15 @@ TEST_F(AddNodeDialogTest, FooterButtonFormsMatchPrototype)
 // 钉住，两个勾选项（悬浮速度窗/开机自动启动）默认态与 checkable 语义在位
 TEST(TrayMenuTest, ItemListMatchesPrototype)
 {
-    QMenu* menu = falcon::desktop::build_tray_menu(nullptr, {}, true, true);
+    falcon::desktop::TrayMenuHooks hooks;
+    hooks.summary = []() { return QStringLiteral("2 个任务 · 1.5 MB/s"); };
+    QMenu* menu = falcon::desktop::build_tray_menu(nullptr, hooks, true, true);
     ASSERT_NE(menu, nullptr);
+    auto* header = menu->findChild<QLabel*>(QStringLiteral("trayMenuSummary"));
+    ASSERT_NE(header, nullptr);
+    EXPECT_TRUE(header->text().isEmpty());
+    ASSERT_TRUE(QMetaObject::invokeMethod(menu, "aboutToShow", Qt::DirectConnection));
+    EXPECT_EQ(header->text(), QStringLiteral("2 个任务 · 1.5 MB/s"));
 
     const QStringList expected = QStringList()
         << QStringLiteral("显示 / 隐藏主界面")
@@ -2785,8 +2793,11 @@ TEST(TrayMenuTest, ItemListMatchesPrototype)
     QStringList actual;
     int separators = 0;
     const QList<QAction*> actions = menu->actions();
-    ASSERT_EQ(actions.size(), 10);  // 8 项 + 2 分隔线
+    ASSERT_EQ(actions.size(), 11);  // 头部 + 8 项 + 2 分隔线
     for (const QAction* action : actions) {
+        if (qobject_cast<const QWidgetAction*>(action)) {
+            continue;
+        }
         if (action->isSeparator()) {
             ++separators;
             continue;
@@ -2796,26 +2807,27 @@ TEST(TrayMenuTest, ItemListMatchesPrototype)
     EXPECT_EQ(actual, expected);
     EXPECT_EQ(separators, 2);  // 展示传送码之后 / 设置之前
 
-    // 勾选项（actions() 含分隔线：索引 4/8 是分隔线）：悬浮速度窗(5)、
-    // 开机自动启动(6) checkable 且按传入初值勾选；其余动作不可勾选
+    // 首项为 QWidgetAction 头；分隔线索引 5/9，悬浮速度窗(6)、
+    // 开机自动启动(7) checkable 且按传入初值勾选；其余动作不可勾选
     const QList<QAction*> items = menu->actions();
-    EXPECT_TRUE(items.at(4)->isSeparator());
-    EXPECT_TRUE(items.at(8)->isSeparator());
-    EXPECT_TRUE(items.at(5)->isCheckable());
-    EXPECT_TRUE(items.at(5)->isChecked());
+    EXPECT_NE(qobject_cast<QWidgetAction*>(items.at(0)), nullptr);
+    EXPECT_TRUE(items.at(5)->isSeparator());
+    EXPECT_TRUE(items.at(9)->isSeparator());
     EXPECT_TRUE(items.at(6)->isCheckable());
     EXPECT_TRUE(items.at(6)->isChecked());
-    for (int i : {0, 1, 2, 3, 7, 9}) {
+    EXPECT_TRUE(items.at(7)->isCheckable());
+    EXPECT_TRUE(items.at(7)->isChecked());
+    for (int i : {1, 2, 3, 4, 8, 10}) {
         EXPECT_FALSE(items.at(i)->isCheckable()) << i;
     }
 
     // 图标:主界面 mark + 新建任务/全部暂停/展示传送码/设置/退出在位
-    EXPECT_FALSE(items.at(0)->icon().isNull());
     EXPECT_FALSE(items.at(1)->icon().isNull());
     EXPECT_FALSE(items.at(2)->icon().isNull());
     EXPECT_FALSE(items.at(3)->icon().isNull());
-    EXPECT_FALSE(items.at(7)->icon().isNull());
-    EXPECT_FALSE(items.at(9)->icon().isNull());
+    EXPECT_FALSE(items.at(4)->icon().isNull());
+    EXPECT_FALSE(items.at(8)->icon().isNull());
+    EXPECT_FALSE(items.at(10)->icon().isNull());
     delete menu;
 }
 

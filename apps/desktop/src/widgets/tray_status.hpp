@@ -45,8 +45,9 @@ QColor tray_badge_color(TrayActivity activity);
 /// 状态单行标签（空闲 / 下载中 / 已暂停 / 全部完成），供 tooltip 与测试
 QString tray_activity_label(TrayActivity activity);
 
-/// 托盘 tooltip：状态标签 + 活动任务计数（如「Falcon 下载器 · 下载中（2 个任务）」）
-QString tray_tooltip_text(const std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks);
+/// 托盘 tooltip：状态、活动计数与下载速度（下载中时显示速度）
+QString tray_tooltip_text(const std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks,
+                          std::uint64_t download_speed = 0);
 
 /// Tray icon built from the prototype F mark and a status badge.
 /// size_px controls the rendered edge length.

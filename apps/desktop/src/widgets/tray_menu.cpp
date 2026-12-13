@@ -13,11 +13,15 @@
 
 #include <QAction>
 #include <QCoreApplication>
+#include <QHBoxLayout>
+#include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
 #include <QObject>
 #include <QSignalBlocker>
+#include <QVBoxLayout>
 #include <QWidget>
+#include <QWidgetAction>
 
 #include "utils/icon_utils.hpp"
 
@@ -29,6 +33,24 @@ QMenu* build_tray_menu(QWidget* parent, const TrayMenuHooks& hooks,
                        bool float_enabled, bool autostart_enabled)
 {
     QMenu* menu = new QMenu(parent);
+
+    auto* header = new QWidget(menu);
+    header->setObjectName("trayMenuHeader");
+    auto* header_layout = new QVBoxLayout(header);
+    header_layout->setContentsMargins(12, 8, 12, 8);
+    header_layout->setSpacing(2);
+    auto* brand = new QLabel(QStringLiteral("Falcon"), header);
+    brand->setObjectName("trayMenuBrand");
+    auto* summary = new QLabel(header);
+    summary->setObjectName("trayMenuSummary");
+    header_layout->addWidget(brand);
+    header_layout->addWidget(summary);
+    auto* header_action = new QWidgetAction(menu);
+    header_action->setDefaultWidget(header);
+    menu->addAction(header_action);
+    QObject::connect(menu, &QMenu::aboutToShow, menu, [summary, hooks]() {
+        summary->setText(hooks.summary ? hooks.summary() : QString());
+    });
 
     auto* show_action = menu->addAction(QObject::tr("显示 / 隐藏主界面"));
     show_action->setIcon(QIcon(":/icons/falcon-mark.svg"));

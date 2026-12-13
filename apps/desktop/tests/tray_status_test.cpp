@@ -175,9 +175,10 @@ TEST(TrayTooltipTest, TooltipCarriesStateLabelAndCounts)
         make_snap(falcon::TaskStatus::Downloading),
         make_snap(falcon::TaskStatus::Preparing),
     };
-    const QString downloading_tip = tray_tooltip_text(downloading);
+    const QString downloading_tip = tray_tooltip_text(downloading, 1536u * 1024u);
     EXPECT_TRUE(downloading_tip.contains(QStringLiteral("下载中")));
     EXPECT_TRUE(downloading_tip.contains(QStringLiteral("2 个任务")));
+    EXPECT_TRUE(downloading_tip.contains(QStringLiteral("1.5 MB/s")));
 
     const std::vector<TaskSnapshot> paused{
         make_snap(falcon::TaskStatus::Paused),
