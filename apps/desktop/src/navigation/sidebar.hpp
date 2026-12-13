@@ -108,10 +108,11 @@ private:
     bool nav_dumped_ = false;
     void create_download_section();
     void create_space_section();
-    void create_device_section();
-    void create_social_section();
+    void create_device_section(QVBoxLayout* layout);
+    void create_social_section(QVBoxLayout* layout);
     void create_web_section();
-    QPushButton* create_nav_button(const QString& text, icons::Id icon);
+    QPushButton* create_nav_button(const QString& text, icons::Id icon,
+                                   QWidget* parent = nullptr);
 
     // 主布局
     QVBoxLayout* main_layout_;

@@ -19,6 +19,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QRect>
 #include <QDialog>
 #include <QKeyEvent>
 #include <QScopedPointer>
@@ -109,6 +110,55 @@ TEST(SidebarFeatureFlags, GroupsVisibleByDefault)
     }
     EXPECT_TRUE(device_header);
     EXPECT_TRUE(social_header);
+
+    const auto* device_group =
+        sidebar.findChild<QWidget*>(QStringLiteral("sideBarDeviceGroup"));
+    const auto* social_group =
+        sidebar.findChild<QWidget*>(QStringLiteral("sideBarSocialGroup"));
+    ASSERT_NE(device_group, nullptr);
+    ASSERT_NE(social_group, nullptr);
+
+    const auto nav_rect = [&sidebar](QWidget* widget) {
+        return QRect(widget->mapTo(&sidebar, QPoint(0, 0)), widget->size());
+    };
+    QLabel* device_header_label = nullptr;
+    QLabel* social_header_label = nullptr;
+    for (auto* label : sidebar.findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("跨设备与节点")) {
+            device_header_label = label;
+            EXPECT_EQ(label->parentWidget()->parentWidget(), device_group);
+        } else if (label->text() == QStringLiteral("账号与分享")) {
+            social_header_label = label;
+            EXPECT_EQ(label->parentWidget()->parentWidget(), social_group);
+        }
+    }
+    ASSERT_NE(device_header_label, nullptr);
+    ASSERT_NE(social_header_label, nullptr);
+
+    const QStringList device_items = {
+        QStringLiteral("跨设备"), QStringLiteral("NAS 与路由"),
+        QStringLiteral("NAS Web 管理")};
+    for (const auto& text : device_items) {
+        auto* button = nav_button(sidebar, text);
+        ASSERT_NE(button, nullptr);
+        EXPECT_EQ(button->parentWidget(), device_group);
+        const QRect header_rect = nav_rect(device_header_label->parentWidget());
+        EXPECT_FALSE(header_rect.intersects(nav_rect(button)))
+            << text.toStdString();
+    }
+
+    const QStringList account_items = {
+        QStringLiteral("账号"), QStringLiteral("好友"),
+        QStringLiteral("隔空传送"), QStringLiteral("分享组"),
+        QStringLiteral("分享记录")};
+    for (const auto& text : account_items) {
+        auto* button = nav_button(sidebar, text);
+        ASSERT_NE(button, nullptr);
+        EXPECT_EQ(button->parentWidget(), social_group);
+        const QRect header_rect = nav_rect(social_header_label->parentWidget());
+        EXPECT_FALSE(header_rect.intersects(nav_rect(button)))
+            << text.toStdString();
+    }
 }
 
 TEST(SidebarFeatureFlags, CrossDeviceGroupHidesHeaderAndPages)

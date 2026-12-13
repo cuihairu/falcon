@@ -134,18 +134,8 @@ void SideBar::setup_ui()
     // its gap too — no doubled spacing or orphan gaps stay behind.
     device_group_layout->addSpacing(8);
     device_group_layout->addWidget(
-        create_tagged_section_label(tr("跨设备与节点"), tr("物"), this));
-    create_device_section();
-    // create_device_section() 挂在 main_layout_ 上，把刚加的布局项挪进
-    // 分组容器，保证隐藏时整组（含组头）一起收起、不留孤儿标题
-    if (QLayoutItem* item = main_layout_->takeAt(main_layout_->count() - 1)) {
-        if (auto* nested = item->layout()) {
-            device_group_layout->addLayout(nested);
-        } else if (auto* widget = item->widget()) {
-            device_group_layout->addWidget(widget);
-        }
-        delete item;
-    }
+        create_tagged_section_label(tr("跨设备与节点"), tr("物"), device_group_));
+    create_device_section(device_group_layout);
     main_layout_->addWidget(device_group_);
 
     social_group_ = new QWidget(this);
@@ -155,16 +145,8 @@ void SideBar::setup_ui()
     social_group_layout->setSpacing(0);
     social_group_layout->addSpacing(8);
     social_group_layout->addWidget(
-        create_tagged_section_label(tr("账号与分享"), tr("人"), this));
-    create_social_section();
-    if (QLayoutItem* item = main_layout_->takeAt(main_layout_->count() - 1)) {
-        if (auto* nested = item->layout()) {
-            social_group_layout->addLayout(nested);
-        } else if (auto* widget = item->widget()) {
-            social_group_layout->addWidget(widget);
-        }
-        delete item;
-    }
+        create_tagged_section_label(tr("账号与分享"), tr("人"), social_group_));
+    create_social_section(social_group_layout);
     main_layout_->addWidget(social_group_);
 
     main_layout_->addSpacing(8);
@@ -296,9 +278,10 @@ void SideBar::activate_share_records_page()
     }
 }
 
-QPushButton* SideBar::create_nav_button(const QString& text, icons::Id icon)
+QPushButton* SideBar::create_nav_button(const QString& text, icons::Id icon,
+                                        QWidget* parent)
 {
-    auto* button = new QPushButton(text, this);
+    auto* button = new QPushButton(text, parent != nullptr ? parent : this);
     button->setObjectName("navTab");
     button->setCheckable(true);
     button->setIconSize(QSize(17, 17));
@@ -355,50 +338,46 @@ void SideBar::create_space_section()
     connect(trash_button_, &QPushButton::clicked, this, &SideBar::trashClicked);
 }
 
-void SideBar::create_device_section()
+void SideBar::create_device_section(QVBoxLayout* layout)
 {
-    auto* layout = new QVBoxLayout();
-    layout->setSpacing(kItemSpacing);
-    main_layout_->addLayout(layout);
-
-    auto* cross = create_nav_button(tr("跨设备"), icons::Id::Devices);
+    auto* cross = create_nav_button(tr("跨设备"), icons::Id::Devices, device_group_);
     layout->addWidget(cross);
     extra_nav_buttons_ << cross;
     connect(cross, &QPushButton::clicked, this, &SideBar::crossDeviceClicked);
 
-    auto* nas = create_nav_button(tr("NAS 与路由"), icons::Id::Server);
+    auto* nas = create_nav_button(tr("NAS 与路由"), icons::Id::Server,
+                                  device_group_);
     layout->addWidget(nas);
     extra_nav_buttons_ << nas;
     connect(nas, &QPushButton::clicked, this, &SideBar::nasNodesClicked);
 }
 
-void SideBar::create_social_section()
+void SideBar::create_social_section(QVBoxLayout* layout)
 {
-    auto* layout = new QVBoxLayout();
-    layout->setSpacing(kItemSpacing);
-    main_layout_->addLayout(layout);
-
-    auto* account = create_nav_button(tr("账号"), icons::Id::User);
+    auto* account = create_nav_button(tr("账号"), icons::Id::User, social_group_);
     layout->addWidget(account);
     extra_nav_buttons_ << account;
     connect(account, &QPushButton::clicked, this, &SideBar::accountClicked);
 
-    auto* friends = create_nav_button(tr("好友"), icons::Id::Users);
+    auto* friends = create_nav_button(tr("好友"), icons::Id::Users, social_group_);
     layout->addWidget(friends);
     extra_nav_buttons_ << friends;
     connect(friends, &QPushButton::clicked, this, &SideBar::friendsClicked);
 
-    auto* airdrop = create_nav_button(tr("隔空传送"), icons::Id::QrCode);
+    auto* airdrop = create_nav_button(tr("隔空传送"), icons::Id::QrCode,
+                                      social_group_);
     layout->addWidget(airdrop);
     extra_nav_buttons_ << airdrop;
     connect(airdrop, &QPushButton::clicked, this, &SideBar::airdropClicked);
 
-    auto* groups = create_nav_button(tr("分享组"), icons::Id::Users);
+    auto* groups = create_nav_button(tr("分享组"), icons::Id::Users,
+                                      social_group_);
     layout->addWidget(groups);
     extra_nav_buttons_ << groups;
     connect(groups, &QPushButton::clicked, this, &SideBar::shareGroupsClicked);
 
-    share_records_button_ = create_nav_button(tr("分享记录"), icons::Id::History);
+    share_records_button_ = create_nav_button(tr("分享记录"), icons::Id::History,
+                                              social_group_);
     layout->addWidget(share_records_button_);
     extra_nav_buttons_ << share_records_button_;
     connect(share_records_button_, &QPushButton::clicked, this,
@@ -407,7 +386,8 @@ void SideBar::create_social_section()
 
 void SideBar::create_web_section()
 {
-    auto* nas_web = create_nav_button(tr("NAS Web 管理"), icons::Id::Server);
+    auto* nas_web = create_nav_button(tr("NAS Web 管理"), icons::Id::Server,
+                                      device_group_);
     // NAS Web 管理 belongs to the 跨设备与节点 feature group (it opens the
     // NAS admin surface), so hiding the group hides it too. Reparent the
     // button into the group container the same way as the sections above.
