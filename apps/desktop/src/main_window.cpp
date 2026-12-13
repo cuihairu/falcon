@@ -61,7 +61,14 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QPainterPath>
+
+#ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <dwmapi.h>
+#endif
 
 namespace falcon::desktop {
 
@@ -254,27 +261,22 @@ void MainWindow::setup_ui()
     // 无边框窗口边缘缩放必须监听 qApp 级事件（见 eventFilter 注释）
     qApp->installEventFilter(this);
 
-    update_window_mask();
 }
 
-void MainWindow::resizeEvent(QResizeEvent* event)
+void MainWindow::showEvent(QShowEvent* event)
 {
-    QMainWindow::resizeEvent(event);
-    update_window_mask();
-}
-
-void MainWindow::update_window_mask()
-{
-    if (isMaximized()) {
-        clearMask();
-        return;
-    }
-
-    // 无边框窗口的客户区不会由系统自动裁成圆角；用窗口区域裁剪整个界面，
-    // 并在 resizeEvent 中更新，保证不同 Windows 版本下效果一致。
-    QPainterPath path;
-    path.addRoundedRect(rect(), 14.0, 14.0);
-    setMask(QRegion(path.toFillPolygon().toPolygon()));
+    QMainWindow::showEvent(event);
+#ifdef Q_OS_WIN
+    // FramelessWindowHint creates a popup-style HWND. Apply the preference
+    // after Qt has shown the final native handle so DWM can anti-alias the
+    // actual window corners at the current display scale.
+    constexpr auto kWindowCornerPreferenceAttribute =
+        static_cast<DWMWINDOWATTRIBUTE>(33);
+    const DWM_WINDOW_CORNER_PREFERENCE preference = DWMWCP_ROUND;
+    DwmSetWindowAttribute(reinterpret_cast<HWND>(winId()),
+                          kWindowCornerPreferenceAttribute,
+                          &preference, sizeof(preference));
+#endif
 }
 
 void MainWindow::create_top_bar()

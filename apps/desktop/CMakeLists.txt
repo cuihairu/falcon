@@ -328,6 +328,10 @@ if(NOT TARGET falcon_daemon_rpc_client)
 endif()
 target_link_libraries(falcon-desktop PRIVATE falcon_daemon_rpc_client falcon_task_files)
 
+if(WIN32)
+  target_link_libraries(falcon-desktop PRIVATE dwmapi)
+endif()
+
 # 主窗口对象库（测试用）：除 main.cpp 外的全部应用源码编成静态库，供
 # 「真 MainWindow」级回归测试（tests/ 的 falcon_desktop_feature_flags_tests
 # 跨进程重启用例，F-FLAG-001）整窗链接。资源随库编入（AUTORCC），测试
