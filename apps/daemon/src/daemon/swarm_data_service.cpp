@@ -32,15 +32,53 @@ namespace falcon::daemon {
 
 namespace {
 
+constexpr std::size_t kConnectionWorkerCount = 4;
+constexpr std::size_t kMaxPendingConnections = 32;
+
 #ifdef _WIN32
 using socket_len_t = int;
-constexpr int kInvalidSocket = INVALID_SOCKET;
+constexpr int kInvalidSocket = -1;
 void close_socket(int fd) { ::closesocket(fd); }
 #else
 using socket_len_t = socklen_t;
 constexpr int kInvalidSocket = -1;
 void close_socket(int fd) { ::close(fd); }
 #endif
+
+int wait_for_listener(int fd) {
+    fd_set readable;
+    FD_ZERO(&readable);
+    FD_SET(fd, &readable);
+    timeval timeout{};
+    timeout.tv_usec = 100000;
+#ifdef _WIN32
+    return ::select(0, &readable, nullptr, nullptr, &timeout);
+#else
+    return ::select(fd + 1, &readable, nullptr, nullptr, &timeout);
+#endif
+}
+
+bool configure_connection_timeouts(int fd) {
+#ifdef _WIN32
+    const DWORD recv_timeout_ms = 200;
+    const DWORD send_timeout_ms = 1000;
+    return ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO,
+                        reinterpret_cast<const char*>(&recv_timeout_ms),
+                        sizeof(recv_timeout_ms)) == 0 &&
+           ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO,
+                        reinterpret_cast<const char*>(&send_timeout_ms),
+                        sizeof(send_timeout_ms)) == 0;
+#else
+    timeval recv_timeout{};
+    recv_timeout.tv_usec = 200000;
+    timeval send_timeout{};
+    send_timeout.tv_sec = 1;
+    return ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &recv_timeout,
+                        sizeof(recv_timeout)) == 0 &&
+           ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &send_timeout,
+                        sizeof(send_timeout)) == 0;
+#endif
+}
 
 // send() 全量写出：返回 true 表示全部字节已交给内核。
 // POSIX 走 MSG_NOSIGNAL（对端 RST 后写 socket 不杀进程——daemon 其余
@@ -69,7 +107,8 @@ bool send_all(int fd, const char* data, std::size_t len) {
 
 // 读满请求头区（到 \r\n\r\n）或对端关闭；返回 false 表示连接已不可用。
 // 有界：头区上限 16KB，防无界膨胀。
-bool recv_request_headers(int fd, std::string* out) {
+bool recv_request_headers(int fd, std::string* out,
+                         const std::atomic<bool>& stop_requested) {
     constexpr std::size_t kMaxHeaderBytes = 16 * 1024;
     char buf[4096];
     while (true) {
@@ -83,6 +122,15 @@ bool recv_request_headers(int fd, std::string* out) {
         if (n < 0) {
 #ifdef _WIN32
             if (WSAGetLastError() == WSAEINTR) continue;
+            if (WSAGetLastError() == WSAETIMEDOUT) {
+                if (stop_requested.load()) return false;
+                continue;
+            }
+#else
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                if (stop_requested.load()) return false;
+                continue;
+            }
 #endif
             return false;
         }
@@ -243,10 +291,40 @@ bool SwarmDataService::start(std::string* error) {
         return false;
     }
 
-    listen_fd_ = fd;
     stop_requested_.store(false);
-    running_.store(true);
-    accept_thread_ = std::thread([this] { accept_loop(); });
+    {
+        std::lock_guard<std::mutex> lk(conns_mutex_);
+        workers_stopping_ = false;
+        pending_fds_.clear();
+    }
+    try {
+        workers_.reserve(kConnectionWorkerCount);
+        for (std::size_t i = 0; i < kConnectionWorkerCount; ++i) {
+            workers_.emplace_back([this] { connection_worker_loop(); });
+        }
+        listen_fd_ = fd;
+        running_.store(true);
+        accept_thread_ = std::thread([this] { accept_loop(); });
+    } catch (const std::exception& e) {
+        running_.store(false);
+        stop_requested_.store(true);
+        listen_fd_ = kInvalidSocket;
+        close_socket(fd);
+        {
+            std::lock_guard<std::mutex> lk(conns_mutex_);
+            workers_stopping_ = true;
+        }
+        conns_cv_.notify_all();
+        for (auto& worker : workers_) {
+            if (worker.joinable()) worker.join();
+        }
+        workers_.clear();
+        if (error) *error = std::string("failed to start data service threads: ") + e.what();
+#ifdef _WIN32
+        WSACleanup();
+#endif
+        return false;
+    }
 
     FALCON_LOG_INFO_STREAM("P2SP data service listening on " << config_.bind_address << ":"
                                                             << port_);
@@ -254,39 +332,29 @@ bool SwarmDataService::start(std::string* error) {
 }
 
 void SwarmDataService::stop() {
-    if (!running_.exchange(false)) {
-        // 即便未运行也保证 accept 线程被回收（start 失败后可能残留）。
-        if (accept_thread_.joinable()) accept_thread_.join();
-        return;
-    }
+    running_.store(false);
     stop_requested_.store(true);
 
+    // accept_loop 用有界 select 等待停止标志；先 join 再关闭 listener，
+    // 避免关闭后 fd 被系统复用而 accept 误操作其他 socket。
+    if (accept_thread_.joinable()) accept_thread_.join();
     if (listen_fd_ != kInvalidSocket) {
-        ::shutdown(listen_fd_, 2 /* SHUT_RDWR */);
         close_socket(listen_fd_);
         listen_fd_ = kInvalidSocket;
     }
 
-    // 先 join accept 线程再 shutdown 存量连接 fd——join 之后不再产生新
-    // 连接线程，conn_fds_ 集合稳定，accept() 返回但尚未登记进台账的 fd
-    // 不会漏醒（否则该连接线程阻塞在 recv 到 5s 兜底耗尽，析构后仍触碰
-    // this）。shutdown 不 close，fd 由各连接线程自身收尾，避免编号复用
-    // 误关不属于自己的 socket。沿 2026-10-01 detached 线程收口纪律与
-    // scripted_http_server.hpp 同款顺序。
-    if (accept_thread_.joinable()) accept_thread_.join();
-
-    // 唤醒全部会话线程的阻塞 recv：shutdown 存量 fd（不 close，fd 由
-    // 各连接线程自身收尾，避免编号复用误关不属于自己的 socket）。
+    // 唤醒排队或处理中的连接。shutdown 不 close；worker 从队列取出后
+    // 仍负责关闭 fd，避免 socket 编号复用时重复关闭新连接。
     {
         std::lock_guard<std::mutex> lk(conns_mutex_);
         for (int cfd : conn_fds_) ::shutdown(cfd, 2);
+        workers_stopping_ = true;
     }
-
-    // 有界等待会话线程归零（5s 兜底：宁可放走迟到线程的微秒残窗，
-    // 也不让析构后仍有无界触碰——沿 2026-10-01 detached 线程收口纪律）。
-    std::unique_lock<std::mutex> lk(conns_mutex_);
-    conns_cv_.wait_for(lk, std::chrono::seconds(5),
-                       [this] { return active_conns_.load() == 0; });
+    conns_cv_.notify_all();
+    for (auto& worker : workers_) {
+        if (worker.joinable()) worker.join();
+    }
+    workers_.clear();
 }
 
 void SwarmDataService::register_resource(const std::string& sha256_hex, const std::string& path) {
@@ -318,40 +386,83 @@ bool SwarmDataService::lookup(const std::string& sha256_hex, std::string* path) 
 }
 
 void SwarmDataService::accept_loop() {
+    const int listener_fd = listen_fd_;
     while (!stop_requested_.load()) {
+        if (wait_for_listener(listener_fd) <= 0) {
+            continue;
+        }
+        if (stop_requested_.load()) break;
         sockaddr_in peer{};
         socket_len_t plen = sizeof(peer);
         int cfd = static_cast<int>(
-            ::accept(listen_fd_, reinterpret_cast<sockaddr*>(&peer), &plen));
+            ::accept(listener_fd, reinterpret_cast<sockaddr*>(&peer), &plen));
         if (cfd == kInvalidSocket) {
             if (stop_requested_.load()) break;
             continue;  // 瞬态 accept 失败（ECONNABORTED 等）继续
         }
+        // 读超时让 worker 能观察停机；不支持超时配置的 socket 无法保证
+        // 停机 join，因此直接关闭并拒绝该连接。
+        if (!configure_connection_timeouts(cfd)) {
+            close_socket(cfd);
+            continue;
+        }
 
-        // spawn 前登记台账（spawn 与登记间无窗口——沿 2026-10-01 教训）。
+        bool queued = false;
         {
             std::lock_guard<std::mutex> lk(conns_mutex_);
-            conn_fds_.insert(cfd);
-        }
-        active_conns_.fetch_add(1);
-
-        std::thread([this, cfd] {
-            handle_connection(cfd);
-            // 线程体收尾：最后一次 this 访问是台账注销 + 计数递减。
-            {
-                std::lock_guard<std::mutex> lk(conns_mutex_);
-                conn_fds_.erase(cfd);
-                active_conns_.fetch_sub(1);
+            if (!workers_stopping_ && pending_fds_.size() < kMaxPendingConnections) {
+                conn_fds_.insert(cfd);
+                pending_fds_.push_back(cfd);
+                active_conns_.fetch_add(1);
+                queued = true;
             }
-            conns_cv_.notify_all();
-        }).detach();
+        }
+        if (queued) {
+            conns_cv_.notify_one();
+        } else {
+            // worker 与有界队列均满时拒绝新连接，避免资源无界增长。
+            close_socket(cfd);
+        }
+    }
+}
+
+void SwarmDataService::connection_worker_loop() {
+    while (true) {
+        int cfd = kInvalidSocket;
+        {
+            std::unique_lock<std::mutex> lk(conns_mutex_);
+            conns_cv_.wait(lk, [this] {
+                return workers_stopping_ || !pending_fds_.empty();
+            });
+            if (pending_fds_.empty()) {
+                if (workers_stopping_) return;
+                continue;
+            }
+            cfd = pending_fds_.front();
+            pending_fds_.pop_front();
+        }
+
+        try {
+            handle_connection(cfd);
+        } catch (const std::exception& e) {
+            FALCON_LOG_ERROR_STREAM("P2SP data service connection failed: " << e.what());
+        } catch (...) {
+            FALCON_LOG_ERROR_STREAM("P2SP data service connection failed: unknown error");
+        }
+        {
+            // worker 退出前最后一次访问 this：释放 fd 台账与计数。
+            std::lock_guard<std::mutex> lk(conns_mutex_);
+            close_socket(cfd);
+            conn_fds_.erase(cfd);
+            active_conns_.fetch_sub(1);
+        }
+        conns_cv_.notify_all();
     }
 }
 
 void SwarmDataService::handle_connection(int fd) {
     std::string headers;
-    if (!recv_request_headers(fd, &headers)) {
-        close_socket(fd);
+    if (!recv_request_headers(fd, &headers, stop_requested_)) {
         return;
     }
 
@@ -371,7 +482,6 @@ void SwarmDataService::handle_connection(int fd) {
     // 方法白名单：只读 GET/HEAD，其余 405。
     if (method != "GET" && method != "HEAD") {
         respond_status(405, "Method Not Allowed");
-        close_socket(fd);
         return;
     }
 
@@ -383,20 +493,17 @@ void SwarmDataService::handle_connection(int fd) {
 
     if (path_only.compare(0, prefix.size(), prefix) != 0) {
         respond_status(404, "Not Found");
-        close_socket(fd);
         return;
     }
     std::string hex = path_only.substr(prefix.size());
     if (!is_hex_string(hex)) {
         respond_status(400, "Bad Request");
-        close_socket(fd);
         return;
     }
 
     std::string local_path;
     if (!lookup(hex, &local_path)) {
         respond_status(404, "Not Found");
-        close_socket(fd);
         return;
     }
 
@@ -405,7 +512,6 @@ void SwarmDataService::handle_connection(int fd) {
     std::ifstream in(local_path, std::ios::binary);
     if (!in) {
         respond_status(404, "Not Found");
-        close_socket(fd);
         return;
     }
     in.seekg(0, std::ios::end);
@@ -445,7 +551,6 @@ void SwarmDataService::handle_connection(int fd) {
         resp << "Content-Length: 0\r\n";
         resp << "Connection: close\r\n\r\n";
         send_all(fd, resp.str().data(), resp.str().size());
-        close_socket(fd);
         return;
     }
 
@@ -469,7 +574,6 @@ void SwarmDataService::handle_connection(int fd) {
     head << "Connection: close\r\n\r\n";
     std::string head_str = head.str();
     if (!send_all(fd, head_str.data(), head_str.size())) {
-        close_socket(fd);
         return;
     }
     FALCON_LOG_INFO_STREAM("P2SP data service serving " << hex << " bytes "
@@ -480,7 +584,6 @@ void SwarmDataService::handle_connection(int fd) {
     // HEAD：头之后不发体。
     if (method == "HEAD") {
         served_requests_.fetch_add(1);
-        close_socket(fd);
         return;
     }
 
@@ -502,7 +605,6 @@ void SwarmDataService::handle_connection(int fd) {
     }
 
     served_requests_.fetch_add(1);
-    close_socket(fd);
 }
 
 }  // namespace falcon::daemon

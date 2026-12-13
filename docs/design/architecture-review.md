@@ -16,7 +16,7 @@
 
 ### P0：SwarmDataService 使用分离线程
 
-`apps/daemon/src/daemon/swarm_data_service.cpp` 为每个连接创建 `detach()` 线程，并在停止时最多等待五秒。连接线程捕获 `this`，超时后服务对象可能先销毁而线程仍访问成员。无并发上限也可能在连接突增时耗尽线程和资源。建议使用有界工作线程池，并在销毁服务前确定所有工作线程退出。
+`apps/daemon/src/daemon/swarm_data_service.cpp` 曾为每个连接创建 `detach()` 线程，并在停止时最多等待五秒，可能留下访问已销毁服务对象的线程。ARCH-002 已改为固定 4 个 worker 和最多 32 个等待连接；超额连接关闭。停机先停止并 join accept，再 shutdown 所有已接收 socket 并 join 全部 worker；读写超时确保空闲或阻塞 socket 能收口。回归覆盖并发客户端与活动连接期间停机：WSL 全套 16/16、VS2026 Windows 停机测试 1/1 通过。详见 `todo.md` 的 ARCH-002。
 
 ### P1：任务操作跨引擎和持久化缺少明确失败语义
 

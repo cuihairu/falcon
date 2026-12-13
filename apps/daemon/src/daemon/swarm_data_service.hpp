@@ -17,10 +17,9 @@
  *     由 OS 分配随机端口，`port()` 访问器对外）；绑定地址默认私网可达
  *     （配置化）。
  *
- * 线程模型：start() 起一个 accept 线程；每连接一个 detached 连接线程
- * （沿用 daemon RPC / RawWsServer 的会话线程 + 台账 + 有界等待归零收口
- * 形态，见 json_rpc_server 的 ws_clients_ 与 2026-10-01 detached 线程
- * 生命周期教训）。stop() 唤醒 accept 与全部会话线程后等待归零。
+ * 线程模型：start() 起一个 accept 线程和固定大小的连接 worker 池；连接
+ * 队列有界，超额连接关闭。stop() 唤醒 accept 与所有已接收连接并 join
+ * 全部线程，保证服务析构后没有线程继续访问 this。
  */
 
 #pragma once
@@ -30,6 +29,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <mutex>
 #include <set>
@@ -62,7 +62,7 @@ public:
     /// 起监听 + accept 线程。失败返回 false（错误经 error 回传）。
     bool start(std::string* error = nullptr);
 
-    /// 停机：唤醒 accept 与全部会话线程，等待归零（幂等）。
+    /// 停机：停止 accept，唤醒连接队列/worker 并 join 全部线程（幂等）。
     void stop();
 
     /// 注册一个可服务资源（已完成成品：sha256 → 本地路径）。幂等。
@@ -83,8 +83,9 @@ public:
 
 private:
     void accept_loop();
-    /// 单个连接线程体：解析请求行/头，路由 /by-sha256/<hex>，回响应。
-    /// 返回后连接线程自行注销台账（最后一次 this 访问是计数递减）。
+    void connection_worker_loop();
+    /// 单个 worker 的连接处理体：解析请求行/头，路由 /by-sha256/<hex>，回响应。
+    /// fd 由 worker 在返回后统一关闭并从台账注销。
     void handle_connection(int fd);
 
     /// 查询注册表（返回本地路径副本；未注册返回 false）。
@@ -101,11 +102,14 @@ private:
 
     std::thread accept_thread_;
 
-    // 会话线程台账（台账纪律对齐 2026-10-01 detached 线程教训：spawn 前
-    // 登记 fd、线程体收尾注销、stop() 对存量 fd shutdown 唤醒后有界轮询归零）
+    // 连接 fd 台账同时覆盖排队与正在处理的连接。stop() join accept 后
+    // shutdown 全部 fd，再通知并 join 固定 worker 池。
     mutable std::mutex conns_mutex_;
     std::condition_variable conns_cv_;
     std::set<int> conn_fds_;
+    std::deque<int> pending_fds_;
+    std::vector<std::thread> workers_;
+    bool workers_stopping_ = false;
     std::atomic<int> active_conns_{0};
 
     std::atomic<std::uint64_t> served_requests_{0};

@@ -388,6 +388,34 @@ TEST(SwarmDataServiceTest, StopIsIdempotentAndClosesListener) {
     EXPECT_LT(fd, 0);
 }
 
+TEST(SwarmDataServiceTest, StopWakesAndJoinsWorkersWithIdleClients) {
+    SwarmDataServiceConfig cfg;
+    cfg.bind_address = "127.0.0.1";
+    cfg.listen_port = 0;
+    SwarmDataService svc(cfg);
+    ASSERT_TRUE(svc.start());
+
+    std::vector<int> clients;
+    for (int i = 0; i < 8; ++i) {
+        const int fd = connect_to(svc.port());
+        ASSERT_GE(fd, 0);
+        clients.push_back(fd);
+    }
+    // Leave connections in recv_request_headers(): stop must wake active and
+    // queued sockets, then join every worker before returning.
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    const auto started = std::chrono::steady_clock::now();
+    svc.stop();
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+    EXPECT_LT(elapsed, std::chrono::seconds(2));
+    EXPECT_FALSE(svc.running());
+    for (const int fd : clients) {
+        char byte = 0;
+        EXPECT_LE(::recv(fd, &byte, 1, 0), 0);
+        close_fd(fd);
+    }
+}
+
 TEST(SwarmDataServiceTest, ConcurrentClientsServed) {
     SwarmDataServiceConfig cfg;
     cfg.bind_address = "127.0.0.1";
@@ -472,8 +500,34 @@ TEST(SwarmDataServiceTest, StartBindInUseFails) {
 
 #else  // _WIN32
 
-TEST(SwarmDataServiceTest, WindowsPlaceholder) {
-    GTEST_SKIP() << "data service loopback tests are POSIX-only in this suite";
+TEST(SwarmDataServiceTest, StopWakesAndJoinsWorkersWithIdleClients) {
+    SwarmDataServiceConfig cfg;
+    cfg.bind_address = "127.0.0.1";
+    cfg.listen_port = 0;
+    SwarmDataService svc(cfg);
+    ASSERT_TRUE(svc.start());
+
+    std::vector<SOCKET> clients;
+    for (int i = 0; i < 8; ++i) {
+        SOCKET fd = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        ASSERT_NE(fd, INVALID_SOCKET);
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(svc.port());
+        ASSERT_EQ(::inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr), 1);
+        ASSERT_EQ(::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)), 0);
+        clients.push_back(fd);
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    const auto started = std::chrono::steady_clock::now();
+    svc.stop();
+    EXPECT_LT(std::chrono::steady_clock::now() - started, std::chrono::seconds(2));
+    EXPECT_FALSE(svc.running());
+    for (const SOCKET fd : clients) {
+        char byte = 0;
+        EXPECT_LE(::recv(fd, &byte, 1, 0), 0);
+        ::closesocket(fd);
+    }
 }
 
 #endif  // !_WIN32
