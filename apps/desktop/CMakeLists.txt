@@ -56,7 +56,6 @@ set(SOURCES
     src/widgets/status_bar.cpp
     src/widgets/speed_float_widget.cpp
     src/widgets/task_table_widget.cpp
-    src/widgets/proto_widgets.cpp
     src/widgets/proto_page.cpp
     src/widgets/tray_status.cpp
     src/widgets/tray_menu.cpp
@@ -80,13 +79,9 @@ set(SOURCES
     src/dialogs/flow_dialogs.cpp
     src/dialogs/link_favorites_dialog.cpp
     src/dialogs/file_preview.cpp
-    src/utils/url_detector.cpp
     src/utils/deep_link.cpp
     src/utils/clipboard_monitor.cpp
     src/utils/theme_manager.cpp
-    src/utils/elevation.cpp
-    src/utils/status_style.cpp
-    src/utils/icon_utils.cpp
     src/utils/qr_code.cpp
     # vendored quirc（QR 解码，UI-SEND-007；ISC，见 utils/quirc/README.md）
     src/utils/quirc/quirc.c
@@ -96,28 +91,97 @@ set(SOURCES
     src/services/storage_service.cpp
     src/services/search_service.cpp
     src/services/global_search_service.cpp
-    src/services/search_engine_catalog.cpp
-    src/services/archive_extract.cpp
-    src/services/extraction_service.cpp
     src/services/download_backend.cpp
     src/services/download_service.cpp
     src/services/download_request_service.cpp
     src/services/download_request_options.cpp
     src/services/device_transfer_service.cpp
-    src/services/task_order.cpp
-    src/services/local_store.cpp
-    src/services/local_store_social.cpp
-    # 设备通道族（UI-SEND-003 协议 + UI-SYNC-001 剪贴板 + UI-SYNC-002
-    # 下载记录 + UI-SYNC-003 词库 + UI-SYNC-004 常用语同步；传输缝待 DDC 链）
-    src/services/file_transfer.cpp
-    src/services/clipboard_sync.cpp
-    src/services/task_history_sync.cpp
-    src/services/dictionary_sync.cpp
-    src/services/phrase_sync.cpp
     src/services/update_checker.cpp
     src/services/account_client.cpp
     src/ipc/http_server.cpp
 )
+
+# 设备传输与同步服务是生产程序和多组回归测试共用的实现。
+# 单独编译为内部库，避免每个测试目标重新编译同一批 QObject/存储代码。
+add_library(falcon_desktop_sync_services STATIC
+    src/services/file_transfer.cpp
+    src/services/file_transfer.hpp
+    src/services/local_store.cpp
+    src/services/local_store.hpp
+    src/services/local_store_social.cpp
+    src/services/clipboard_sync.cpp
+    src/services/clipboard_sync.hpp
+    src/services/task_history_sync.cpp
+    src/services/task_history_sync.hpp
+    src/services/dictionary_sync.cpp
+    src/services/dictionary_sync.hpp
+    src/services/phrase_sync.cpp
+    src/services/phrase_sync.hpp
+)
+set_target_properties(falcon_desktop_sync_services PROPERTIES AUTOMOC ON)
+target_include_directories(falcon_desktop_sync_services PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_link_libraries(falcon_desktop_sync_services PUBLIC
+    Qt6::Core
+    Qt6::Gui
+    Qt6::Network
+)
+target_compile_features(falcon_desktop_sync_services PUBLIC cxx_std_17)
+
+# 页面、对话框与多个小型测试目标共享这些基础实现。
+add_library(falcon_desktop_ui_utilities STATIC
+    src/utils/elevation.cpp
+    src/utils/elevation.hpp
+    src/utils/status_style.cpp
+    src/utils/status_style.hpp
+    src/utils/icon_utils.cpp
+    src/utils/icon_utils.hpp
+    src/utils/url_detector.cpp
+    src/utils/url_detector.hpp
+)
+target_include_directories(falcon_desktop_ui_utilities PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_link_libraries(falcon_desktop_ui_utilities PUBLIC
+    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Svg Falcon::drives)
+target_compile_features(falcon_desktop_ui_utilities PUBLIC cxx_std_17)
+
+# 解压实现由应用与测试共用，可选 libarchive 能力在此统一配置。
+add_library(falcon_desktop_archive_services STATIC
+    src/services/archive_extract.cpp
+    src/services/archive_extract.hpp
+    src/services/extraction_service.cpp
+    src/services/extraction_service.hpp
+)
+set_target_properties(falcon_desktop_archive_services PROPERTIES AUTOMOC ON)
+target_include_directories(falcon_desktop_archive_services PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(falcon_desktop_archive_services PUBLIC
+    Qt6::Core Qt6::Concurrent)
+target_compile_features(falcon_desktop_archive_services PUBLIC cxx_std_17)
+if(LibArchive_FOUND)
+    target_compile_definitions(falcon_desktop_archive_services PRIVATE
+        FALCON_DESKTOP_HAVE_LIBARCHIVE)
+    target_link_libraries(falcon_desktop_archive_services PUBLIC LibArchive::LibArchive)
+endif()
+
+# 纯领域服务在生产程序与隔离单测间共享同一编译目标。
+add_library(falcon_desktop_common_services STATIC
+    src/services/search_engine_catalog.cpp
+    src/services/search_engine_catalog.hpp
+    src/services/task_order.cpp
+    src/services/task_order.hpp
+)
+target_include_directories(falcon_desktop_common_services PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(falcon_desktop_common_services PUBLIC
+    Falcon::core nlohmann_json::nlohmann_json)
+target_compile_features(falcon_desktop_common_services PUBLIC cxx_std_17)
+
+target_sources(falcon_desktop_ui_utilities PRIVATE
+    src/widgets/proto_widgets.cpp
+    src/widgets/proto_widgets.hpp)
 
 # 头文件
 set(HEADERS
@@ -126,7 +190,6 @@ set(HEADERS
     src/widgets/status_bar.hpp
     src/widgets/speed_float_widget.hpp
     src/widgets/task_table_widget.hpp
-    src/widgets/proto_widgets.hpp
     src/widgets/proto_page.hpp
     src/widgets/tray_status.hpp
     src/widgets/tray_menu.hpp
@@ -143,25 +206,18 @@ set(HEADERS
     src/dialogs/flow_dialogs.hpp
     src/dialogs/link_favorites_dialog.hpp
     src/dialogs/file_preview.hpp
-    src/utils/url_detector.hpp
     src/utils/deep_link.hpp
     src/utils/clipboard_monitor.hpp
     src/utils/theme_manager.hpp
     src/utils/theme_tokens.hpp
-    src/utils/icon_utils.hpp
     src/services/storage_service.hpp
     src/services/search_service.hpp
     src/services/global_search_service.hpp
-    src/services/search_engine_catalog.hpp
-    src/services/archive_extract.hpp
-    src/services/extraction_service.hpp
     src/services/download_backend.hpp
     src/services/download_service.hpp
     src/services/download_request_service.hpp
     src/services/device_transfer_service.hpp
     src/services/device_transfer_types.hpp
-    src/services/task_order.hpp
-    src/services/local_store.hpp
     src/services/update_checker.hpp
     src/services/account_client.hpp
     src/ipc/http_server.hpp
@@ -213,6 +269,10 @@ target_include_directories(falcon-desktop PRIVATE
 
 # 链接库
 target_link_libraries(falcon-desktop PRIVATE
+    falcon_desktop_common_services
+    falcon_desktop_ui_utilities
+    falcon_desktop_archive_services
+    falcon_desktop_sync_services
     Qt6::Core
     Qt6::Widgets
     Qt6::Network
@@ -247,12 +307,6 @@ if(NOT TARGET falcon_daemon_rpc_client)
 endif()
 target_link_libraries(falcon-desktop PRIVATE falcon_daemon_rpc_client falcon_task_files)
 
-# libarchive（可选接入；编译定义即功能闸：见 archive_extract.cpp）
-if(LibArchive_FOUND)
-    target_compile_definitions(falcon-desktop PRIVATE FALCON_DESKTOP_HAVE_LIBARCHIVE)
-    target_link_libraries(falcon-desktop PRIVATE LibArchive::LibArchive)
-endif()
-
 # 主窗口对象库（测试用）：除 main.cpp 外的全部应用源码编成静态库，供
 # 「真 MainWindow」级回归测试（tests/ 的 falcon_desktop_feature_flags_tests
 # 跨进程重启用例，F-FLAG-001）整窗链接。资源随库编入（AUTORCC），测试
@@ -271,6 +325,10 @@ if(FALCON_BUILD_TESTS)
         ${CMAKE_CURRENT_SOURCE_DIR}/src
     )
     target_link_libraries(falcon_desktop_window_lib PUBLIC
+        falcon_desktop_common_services
+        falcon_desktop_ui_utilities
+        falcon_desktop_archive_services
+        falcon_desktop_sync_services
         Qt6::Core
         Qt6::Gui
         Qt6::Widgets
@@ -285,12 +343,6 @@ if(FALCON_BUILD_TESTS)
         falcon_task_files
         falcon_daemon_rpc_client
     )
-    if(LibArchive_FOUND)
-        target_compile_definitions(falcon_desktop_window_lib PRIVATE
-            FALCON_DESKTOP_HAVE_LIBARCHIVE)
-        target_link_libraries(falcon_desktop_window_lib PRIVATE
-            LibArchive::LibArchive)
-    endif()
     # 仅测试构建暴露 friend 测试入口；主程序不含
     target_compile_definitions(falcon_desktop_window_lib PRIVATE
         FALCON_DESKTOP_TESTING=1)
@@ -315,6 +367,10 @@ if(FALCON_BUILD_UI_SANDBOX)
   target_include_directories(falcon-ui-sandbox PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_link_libraries(falcon-ui-sandbox PRIVATE
+      falcon_desktop_common_services
+      falcon_desktop_ui_utilities
+      falcon_desktop_archive_services
+      falcon_desktop_sync_services
       Qt6::Core
       Qt6::Widgets
       Qt6::Network

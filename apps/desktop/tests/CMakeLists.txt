@@ -25,7 +25,6 @@ add_executable(falcon_desktop_backend_tests
     download_service_test.cpp
     ../src/services/download_backend.cpp
     ../src/services/download_service.cpp
-    ../src/services/search_engine_catalog.cpp
 )
 
 # 测试 harness 直接使用真实 JsonRpcServer：其符号在 falcon_daemon_rpc 中
@@ -33,6 +32,7 @@ add_executable(falcon_desktop_backend_tests
 # download_service.cpp 是 QObject（Q_OBJECT，AUTOMOC 处理）：补 Qt6::Core
 target_link_libraries(falcon_desktop_backend_tests
     PRIVATE
+        falcon_desktop_common_services
         falcon_daemon_rpc
         falcon_daemon_rpc_client
         Falcon::drives
@@ -66,12 +66,12 @@ gtest_discover_tests(falcon_desktop_backend_tests
 add_executable(falcon_desktop_url_tests
     url_detector_test.cpp
     deep_link_test.cpp
-    ../src/utils/url_detector.cpp
     ../src/utils/deep_link.cpp
 )
 
 target_link_libraries(falcon_desktop_url_tests
     PRIVATE
+        falcon_desktop_ui_utilities
         Qt6::Core
         Falcon::drives
         GTest::gtest
@@ -95,11 +95,11 @@ gtest_discover_tests(falcon_desktop_url_tests
 # （可见子集换位/未知任务排尾/序列化容错）全部在这层钉住。
 add_executable(falcon_desktop_order_tests
     task_order_test.cpp
-    ../src/services/task_order.cpp
 )
 
 target_link_libraries(falcon_desktop_order_tests
     PRIVATE
+        falcon_desktop_common_services
         Falcon::core
         GTest::gtest
         GTest::gtest_main
@@ -209,11 +209,11 @@ gtest_discover_tests(falcon_desktop_ipc_tests
 add_executable(falcon_desktop_clipboard_tests
     clipboard_monitor_test.cpp
     ../src/utils/clipboard_monitor.cpp
-    ../src/utils/url_detector.cpp
 )
 
 target_link_libraries(falcon_desktop_clipboard_tests
     PRIVATE
+        falcon_desktop_ui_utilities
         Qt6::Core
         Qt6::Gui
         Qt6::Widgets
@@ -244,12 +244,12 @@ add_executable(falcon_desktop_add_task_tests
     download_request_service_test.cpp
     ../src/services/download_request_options.cpp
     ../src/dialogs/add_download_dialog.cpp
-    ../src/utils/url_detector.cpp
     ../resources.qrc
 )
 
 target_link_libraries(falcon_desktop_add_task_tests
     PRIVATE
+        falcon_desktop_ui_utilities
         Qt6::Core
         Qt6::Gui
         Qt6::Widgets
@@ -314,16 +314,13 @@ gtest_discover_tests(falcon_desktop_storage_tests
 add_executable(falcon_desktop_theme_tests
     theme_manager_test.cpp
     ../src/utils/theme_manager.cpp
-    ../src/utils/elevation.cpp
-    ../src/utils/status_style.cpp
-    ../src/utils/icon_utils.cpp
     ../src/widgets/speed_float_widget.cpp
-    ../src/widgets/proto_widgets.cpp
     ../resources.qrc
 )
 
 target_link_libraries(falcon_desktop_theme_tests
     PRIVATE
+        falcon_desktop_ui_utilities
         Qt6::Core
         Qt6::Gui
         Qt6::Widgets
@@ -361,25 +358,21 @@ add_executable(falcon_desktop_page_tests
     ../src/pages/download_page.cpp
     ../src/pages/download_page_actions.cpp
     ../src/pages/download_page_grid.cpp
-    ../src/utils/elevation.cpp
-    ../src/utils/status_style.cpp
     ../src/dialogs/add_download_dialog.cpp
-    ../src/utils/url_detector.cpp
     ../src/dialogs/link_favorites_dialog.cpp
     ../src/dialogs/device_picker_dialog.cpp
     ../src/dialogs/file_preview.cpp
     ../src/widgets/task_table_widget.cpp
     ../src/widgets/tray_status.cpp
-    ../src/utils/icon_utils.cpp
     ../src/services/autostart.cpp
-    ../src/services/task_order.cpp
-    ../src/services/archive_extract.cpp
-    ../src/services/extraction_service.cpp
     ../resources.qrc
 )
 
 target_link_libraries(falcon_desktop_page_tests
     PRIVATE
+        falcon_desktop_ui_utilities
+        falcon_desktop_archive_services
+        falcon_desktop_common_services
         Qt6::Core
         Qt6::Gui
         Qt6::Widgets
@@ -392,13 +385,6 @@ target_link_libraries(falcon_desktop_page_tests
         GTest::gtest
         Threads::Threads
 )
-
-if(LibArchive_FOUND)
-    target_compile_definitions(falcon_desktop_page_tests
-        PRIVATE FALCON_DESKTOP_HAVE_LIBARCHIVE)
-    target_link_libraries(falcon_desktop_page_tests
-        PRIVATE LibArchive::LibArchive)
-endif()
 
 target_include_directories(falcon_desktop_page_tests
     PRIVATE
@@ -422,14 +408,13 @@ add_executable(falcon_desktop_discovery_tests
     discovery_page_test.cpp
     ../src/pages/discovery_page.cpp
     ../src/services/search_service.cpp
-    ../src/services/search_engine_catalog.cpp
-    ../src/utils/icon_utils.cpp
-    ../src/utils/elevation.cpp
     ../resources.qrc
 )
 
 target_link_libraries(falcon_desktop_discovery_tests
     PRIVATE
+        falcon_desktop_common_services
+        falcon_desktop_ui_utilities
         Qt6::Core
         Qt6::Gui
         Qt6::Widgets
@@ -462,13 +447,12 @@ gtest_discover_tests(falcon_desktop_discovery_tests
 add_executable(falcon_desktop_trash_page_tests
     trash_page_test.cpp
     ../src/pages/trash_page.cpp
-    ../src/utils/icon_utils.cpp
-    ../src/utils/elevation.cpp
     ../resources.qrc
 )
 
 target_link_libraries(falcon_desktop_trash_page_tests
     PRIVATE
+        falcon_desktop_ui_utilities
         Qt6::Core
         Qt6::Gui
         Qt6::Svg
@@ -592,21 +576,18 @@ gtest_discover_tests(falcon_desktop_device_picker_tests
 # 引擎代码照常编译，用例按 available() 自跳过
 add_executable(falcon_desktop_archive_tests
     archive_extract_test.cpp
-    ../src/services/archive_extract.cpp
 )
 
 target_link_libraries(falcon_desktop_archive_tests
     PRIVATE
+        falcon_desktop_archive_services
         Qt6::Core
         GTest::gtest_main
         Threads::Threads
 )
-
 if(LibArchive_FOUND)
-    target_compile_definitions(falcon_desktop_archive_tests
-        PRIVATE FALCON_DESKTOP_HAVE_LIBARCHIVE)
-    target_link_libraries(falcon_desktop_archive_tests
-        PRIVATE LibArchive::LibArchive)
+    target_compile_definitions(falcon_desktop_archive_tests PRIVATE
+        FALCON_DESKTOP_HAVE_LIBARCHIVE)
 endif()
 
 target_include_directories(falcon_desktop_archive_tests
@@ -617,11 +598,11 @@ target_include_directories(falcon_desktop_archive_tests
 # UI-SEND-003：设备间分块传输引擎（docs/design/device-transfer.md）
 add_executable(falcon_desktop_transfer_tests
     file_transfer_test.cpp
-    ../src/services/file_transfer.cpp
 )
 
 target_link_libraries(falcon_desktop_transfer_tests
     PRIVATE
+        falcon_desktop_sync_services
         Qt6::Core
         Qt6::Network
         GTest::gtest_main
@@ -642,14 +623,11 @@ gtest_discover_tests(falcon_desktop_transfer_tests
 # 隔离进临时目录）——文本过线 / 开关即停（出向+入向双门）/ 回环抑制 / 上限门
 add_executable(falcon_desktop_clipboard_sync_tests
     clipboard_sync_test.cpp
-    ../src/services/clipboard_sync.cpp
-    ../src/services/file_transfer.cpp
-    ../src/services/local_store.cpp
-    ../src/services/local_store_social.cpp
 )
 
 target_link_libraries(falcon_desktop_clipboard_sync_tests
     PRIVATE
+        falcon_desktop_sync_services
         Qt6::Core
         Qt6::Gui
         Qt6::Network
@@ -672,14 +650,11 @@ gtest_discover_tests(falcon_desktop_clipboard_sync_tests
 # 帧往返 / 合并去重（键 (task_id, device)）/ 新者胜 / 来源设备分行 / 开关双向门
 add_executable(falcon_desktop_task_sync_tests
     task_history_sync_test.cpp
-    ../src/services/task_history_sync.cpp
-    ../src/services/file_transfer.cpp
-    ../src/services/local_store.cpp
-    ../src/services/local_store_social.cpp
 )
 
 target_link_libraries(falcon_desktop_task_sync_tests
     PRIVATE
+        falcon_desktop_sync_services
         Qt6::Core
         Qt6::Network
         GTest::gtest
@@ -702,14 +677,11 @@ gtest_discover_tests(falcon_desktop_task_sync_tests
 # 双端收敛（互推一次词面一致，已删词不复活）
 add_executable(falcon_desktop_dict_sync_tests
     dictionary_sync_test.cpp
-    ../src/services/dictionary_sync.cpp
-    ../src/services/file_transfer.cpp
-    ../src/services/local_store.cpp
-    ../src/services/local_store_social.cpp
 )
 
 target_link_libraries(falcon_desktop_dict_sync_tests
     PRIVATE
+        falcon_desktop_sync_services
         Qt6::Core
         Qt6::Network
         GTest::gtest
@@ -732,14 +704,11 @@ gtest_discover_tests(falcon_desktop_dict_sync_tests
 # 关闭保留本机数据 / 两端收敛
 add_executable(falcon_desktop_phrase_sync_tests
     phrase_sync_test.cpp
-    ../src/services/phrase_sync.cpp
-    ../src/services/file_transfer.cpp
-    ../src/services/local_store.cpp
-    ../src/services/local_store_social.cpp
 )
 
 target_link_libraries(falcon_desktop_phrase_sync_tests
     PRIVATE
+        falcon_desktop_sync_services
         Qt6::Core
         Qt6::Network
         GTest::gtest
@@ -769,23 +738,19 @@ gtest_discover_tests(falcon_desktop_archive_tests
 # libarchive 未接入时纯语义用例照跑，作业类用例按 available() 自跳过
 add_executable(falcon_desktop_extraction_tests
     extraction_service_test.cpp
-    ../src/services/archive_extract.cpp
-    ../src/services/extraction_service.cpp
 )
 
 target_link_libraries(falcon_desktop_extraction_tests
     PRIVATE
+        falcon_desktop_archive_services
         Qt6::Core
         Qt6::Concurrent
         GTest::gtest
         Threads::Threads
 )
-
 if(LibArchive_FOUND)
-    target_compile_definitions(falcon_desktop_extraction_tests
-        PRIVATE FALCON_DESKTOP_HAVE_LIBARCHIVE)
-    target_link_libraries(falcon_desktop_extraction_tests
-        PRIVATE LibArchive::LibArchive)
+    target_compile_definitions(falcon_desktop_extraction_tests PRIVATE
+        FALCON_DESKTOP_HAVE_LIBARCHIVE)
 endif()
 
 target_include_directories(falcon_desktop_extraction_tests
@@ -808,11 +773,8 @@ add_executable(falcon_desktop_cloud_page_tests
     cloud_page_test.cpp
     ../src/pages/cloud_page.cpp
     ../src/pages/cloud_page_aux.cpp
-    ../src/utils/elevation.cpp
     ../src/services/storage_service.cpp
-    ../src/utils/icon_utils.cpp
     ../src/utils/theme_manager.cpp
-    ../src/utils/status_style.cpp
     ../src/utils/theme_tokens.hpp
     ../src/utils/theme_manager.hpp
     ../src/utils/status_style.hpp
@@ -821,6 +783,7 @@ add_executable(falcon_desktop_cloud_page_tests
 
 target_link_libraries(falcon_desktop_cloud_page_tests
     PRIVATE
+        falcon_desktop_ui_utilities
         Qt6::Core
         Qt6::Gui
         Qt6::Widgets
@@ -860,22 +823,18 @@ add_executable(falcon_desktop_device_tests
     ../src/utils/quirc/identify.c
     ../src/utils/quirc/decode.c
     ../src/utils/quirc/version_db.c
-    ../src/widgets/proto_widgets.cpp
     ../src/widgets/tray_menu.cpp
-    ../src/utils/elevation.cpp
     ../src/widgets/proto_page.cpp
-    ../src/services/local_store.cpp
-    ../src/services/local_store_social.cpp
     ../src/services/storage_service.cpp
     ../src/services/account_client.cpp
-    ../src/services/archive_extract.cpp
-    ../src/services/extraction_service.cpp
-    ../src/utils/icon_utils.cpp
     ../resources.qrc
 )
 
 target_link_libraries(falcon_desktop_device_tests
     PRIVATE
+        falcon_desktop_ui_utilities
+        falcon_desktop_archive_services
+        falcon_desktop_sync_services
         Qt6::Core
         Qt6::Gui
         Qt6::Widgets
@@ -889,13 +848,6 @@ target_link_libraries(falcon_desktop_device_tests
         GTest::gtest
         Threads::Threads
 )
-
-if(LibArchive_FOUND)
-    target_compile_definitions(falcon_desktop_device_tests
-        PRIVATE FALCON_DESKTOP_HAVE_LIBARCHIVE)
-    target_link_libraries(falcon_desktop_device_tests
-        PRIVATE LibArchive::LibArchive)
-endif()
 
 target_include_directories(falcon_desktop_device_tests
     PRIVATE

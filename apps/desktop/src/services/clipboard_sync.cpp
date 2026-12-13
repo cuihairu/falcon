@@ -111,5 +111,3 @@ void ClipboardSyncService::on_frame(const QByteArray& frame)
 }
 
 } // namespace falcon::desktop
-
-#include "clipboard_sync.moc"
