@@ -1219,16 +1219,32 @@ void ShareRecordsPage::build_content()
     head_layout->addWidget(segmented_control(
         filter, {tr("全部"), tr("单次传送"), tr("分组分享")}, head));
     records_layout->addWidget(head);
-    QStringList rows;
+    QVector<DataTableRow> rows;
     for (const ShareRecord& record : records) {
-        rows << record.content + QStringLiteral("\t") + record.target + QStringLiteral("\t")
-             + record.method + QStringLiteral("\t") + format_timestamp(record.created_at)
-             + QStringLiteral("\t") + share_status_label(record.status);
+        DataTableBadgeRole status_role = DataTableBadgeRole::Muted;
+        if (record.status == QLatin1String(share_status::kSending)) {
+            status_role = DataTableBadgeRole::Info;
+        } else if (record.status == QLatin1String(share_status::kCompleted)) {
+            status_role = DataTableBadgeRole::Success;
+        } else if (record.status == QLatin1String(share_status::kFailed)) {
+            status_role = DataTableBadgeRole::Danger;
+        }
+        rows.append({
+            DataTableCell::title_with_detail(record.content, record.size),
+            DataTableCell::text(record.target),
+            DataTableCell::badge(record.method, DataTableBadgeRole::Accent),
+            DataTableCell::text(format_timestamp(record.created_at)),
+            DataTableCell::badge(share_status_label(record.status), status_role),
+        });
     }
     if (rows.isEmpty()) {
-        rows << (filter_index_ == 2
-                     ? tr("暂无分组分享记录\t—\t—\t—\t—")
-                     : tr("暂无分享记录\t—\t—\t—\t—"));
+        rows.append({DataTableCell::text(filter_index_ == 2
+                                             ? tr("暂无分组分享记录")
+                                             : tr("暂无分享记录")),
+                     DataTableCell::text(QStringLiteral("—")),
+                     DataTableCell::text(QStringLiteral("—")),
+                     DataTableCell::text(QStringLiteral("—")),
+                     DataTableCell::text(QStringLiteral("—"))});
     }
     records_layout->addWidget(data_table(
         QStringList() << tr("内容") << tr("对象") << tr("方式") << tr("时间") << tr("状态"),

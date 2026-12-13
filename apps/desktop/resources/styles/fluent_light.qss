@@ -600,6 +600,43 @@ QTableView::item:hover {
     font-size: {{font_caption}}px;
 }
 
+QLabel#tableBadge {
+    border-radius: 9px;
+    font-size: {{font_caption}}px;
+    font-weight: 600;
+    padding: 2px 8px;
+}
+
+QLabel#tableBadge[badgeRole="accent"] {
+    background-color: {{accent_soft}};
+    color: {{accent}};
+}
+
+QLabel#tableBadge[badgeRole="success"] {
+    background-color: {{success_soft}};
+    color: {{success}};
+}
+
+QLabel#tableBadge[badgeRole="warn"] {
+    background-color: {{warn_soft}};
+    color: {{warn}};
+}
+
+QLabel#tableBadge[badgeRole="danger"] {
+    background-color: {{danger_soft}};
+    color: {{danger}};
+}
+
+QLabel#tableBadge[badgeRole="info"] {
+    background-color: {{info_soft}};
+    color: {{info}};
+}
+
+QLabel#tableBadge[badgeRole="muted"] {
+    background-color: {{hover_bg}};
+    color: {{text_secondary}};
+}
+
 QHeaderView {
     background: transparent;
     border: none;

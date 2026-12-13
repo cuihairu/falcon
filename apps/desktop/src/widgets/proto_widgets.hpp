@@ -20,6 +20,9 @@
 
 #include <QString>
 #include <QStringList>
+#include <QVector>
+
+#include <utility>
 
 #include <QLabel>
 #include <QPushButton>
@@ -93,12 +96,34 @@ QWidget* node_card(icons::Id icon, const QString& name,
                    const QStringList& capabilities, const QString& footer,
                    QWidget* parent, QWidget* actions_row = nullptr);
 
-/**
- * 数据表格：表头 + 行数据（对应原型 .tbl）。
- * @param rows 每行以 \t 分隔单元格
- */
+enum class DataTableBadgeRole { Accent, Success, Warning, Danger, Info, Muted };
+
+struct DataTableCell {
+    enum class Kind { Text, TitleWithDetail, Badge };
+    Kind kind = Kind::Text;
+    QString primary;
+    QString secondary;
+    DataTableBadgeRole badge_role = DataTableBadgeRole::Muted;
+
+    static DataTableCell text(QString value) {
+        return {Kind::Text, std::move(value), {}, DataTableBadgeRole::Muted};
+    }
+    static DataTableCell title_with_detail(QString title, QString detail) {
+        return {Kind::TitleWithDetail, std::move(title), std::move(detail),
+                DataTableBadgeRole::Muted};
+    }
+    static DataTableCell badge(QString value, DataTableBadgeRole role) {
+        return {Kind::Badge, std::move(value), {}, role};
+    }
+};
+
+using DataTableRow = QVector<DataTableCell>;
+
+/// 数据表格：保留旧式文本行兼容入口，并支持两行标题与语义徽标单元格。
 QTableWidget* data_table(const QStringList& headers, const QStringList& rows,
                          QWidget* parent);
+QTableWidget* data_table(const QStringList& headers,
+                         const QVector<DataTableRow>& rows, QWidget* parent);
 
 /**
  * 分段选择器（对应原型 .segmented，并列分段非下拉）：checkable 按钮组 +

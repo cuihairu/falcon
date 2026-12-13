@@ -428,6 +428,21 @@ QWidget* node_card(icons::Id icon, const QString& name,
 QTableWidget* data_table(const QStringList& headers, const QStringList& rows,
                          QWidget* parent)
 {
+    QVector<DataTableRow> typed_rows;
+    typed_rows.reserve(rows.size());
+    for (const QString& row : rows) {
+        DataTableRow typed_row;
+        const QStringList cells = row.split('\t');
+        typed_row.reserve(cells.size());
+        for (const QString& cell : cells) typed_row.append(DataTableCell::text(cell));
+        typed_rows.append(std::move(typed_row));
+    }
+    return data_table(headers, typed_rows, parent);
+}
+
+QTableWidget* data_table(const QStringList& headers,
+                         const QVector<DataTableRow>& rows, QWidget* parent)
+{
     auto* table = new QTableWidget(parent);
     table->setObjectName("taskTable");
     table->setColumnCount(headers.size());
@@ -441,13 +456,51 @@ QTableWidget* data_table(const QStringList& headers, const QStringList& rows,
     table->setSelectionMode(QAbstractItemView::SingleSelection);
 
     for (int r = 0; r < rows.size(); ++r) {
-        const QStringList cells = rows.at(r).split('\t');
+        const DataTableRow& cells = rows.at(r);
         for (int c = 0; c < headers.size() && c < cells.size(); ++c) {
-            auto* item = new QTableWidgetItem(cells.at(c));
-            item->setToolTip(cells.at(c));
+            const DataTableCell& cell = cells.at(c);
+            auto* item = new QTableWidgetItem();
+            item->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled);
+            item->setToolTip(cell.secondary.isEmpty()
+                                 ? cell.primary
+                                 : cell.primary + QStringLiteral("\n") + cell.secondary);
             table->setItem(r, c, item);
+
+            if (cell.kind == DataTableCell::Kind::TitleWithDetail) {
+                auto* content = new QWidget(table);
+                auto* layout = new QVBoxLayout(content);
+                layout->setContentsMargins(12, 5, 8, 5);
+                layout->setSpacing(2);
+                auto* title = new QLabel(cell.primary, content);
+                title->setObjectName("rowLabel");
+                auto* detail = new QLabel(cell.secondary, content);
+                detail->setObjectName("summaryCaption");
+                layout->addWidget(title);
+                if (!cell.secondary.isEmpty()) layout->addWidget(detail);
+                table->setCellWidget(r, c, content);
+            } else if (cell.kind == DataTableCell::Kind::Badge) {
+                auto* content = new QWidget(table);
+                auto* layout = new QHBoxLayout(content);
+                layout->setContentsMargins(12, 0, 8, 0);
+                layout->setSpacing(0);
+                auto* badge = new QLabel(cell.primary, content);
+                badge->setObjectName("tableBadge");
+                const char* role = "muted";
+                switch (cell.badge_role) {
+                    case DataTableBadgeRole::Accent: role = "accent"; break;
+                    case DataTableBadgeRole::Success: role = "success"; break;
+                    case DataTableBadgeRole::Warning: role = "warn"; break;
+                    case DataTableBadgeRole::Danger: role = "danger"; break;
+                    case DataTableBadgeRole::Info: role = "info"; break;
+                    case DataTableBadgeRole::Muted: role = "muted"; break;
+                }
+                badge->setProperty("badgeRole", role);
+                layout->addWidget(badge, 0, Qt::AlignVCenter | Qt::AlignLeft);
+                table->setCellWidget(r, c, content);
+            }
         }
     }
+    table->resizeRowsToContents();
     return table;
 }
 

@@ -917,6 +917,37 @@ TEST_F(AirdropSendTest, ShareRecordNeverStoresOneTimeCode)
               QStringLiteral("本机演示"));
 }
 
+TEST_F(AirdropSendTest, RecentTransferTableShowsFileSizeAndStatusBadge)
+{
+    ASSERT_TRUE(LocalStore::instance().add_paired_device(
+        make_device("dev-table", QStringLiteral("书房台式机"), QStringLiteral("Linux"))));
+    refresh_page(*this);
+    auto* row = find_device_row(*page_, QStringLiteral("dev-table"));
+    ASSERT_NE(row, nullptr);
+    row->click();
+
+    const QString path = make_source_file();
+    ASSERT_FALSE(path.isEmpty());
+    ASSERT_EQ(page_->send_transfer_request(path), QStringLiteral("书房台式机"));
+    refresh_page(*this);
+
+    auto* table = page_->findChild<QTableWidget*>(QStringLiteral("taskTable"));
+    ASSERT_NE(table, nullptr);
+    ASSERT_EQ(table->rowCount(), 1);
+    auto* content_cell = table->cellWidget(0, 0);
+    ASSERT_NE(content_cell, nullptr);
+    const auto labels = content_cell->findChildren<QLabel*>();
+    ASSERT_EQ(labels.size(), 2);
+    EXPECT_EQ(labels.at(0)->text(), QStringLiteral("src.bin"));
+    EXPECT_FALSE(labels.at(1)->text().isEmpty());
+    auto* status_cell = table->cellWidget(0, 4);
+    ASSERT_NE(status_cell, nullptr);
+    auto* status = status_cell->findChild<QLabel*>(QStringLiteral("tableBadge"));
+    ASSERT_NE(status, nullptr);
+    EXPECT_EQ(status->text(), QStringLiteral("发送中"));
+    EXPECT_EQ(status->property("badgeRole").toString(), QStringLiteral("info"));
+}
+
 // ============================================================
 // UI-SEND-007：桌面二维码扫描——屏上展示码直读，与手输同流程
 // ============================================================
@@ -2260,6 +2291,38 @@ TEST_F(ShareRecordsPageTest, SectionHeaderConstantTitleCountCaptionAndSegmented)
     ASSERT_EQ(buttons.size(), 3);
     EXPECT_TRUE(buttons.at(0)->isCheckable());
     EXPECT_TRUE(buttons.at(0)->isChecked());
+}
+
+TEST_F(ShareRecordsPageTest, RecordTableShowsFileDetailsAndSemanticBadges)
+{
+    auto* table = page_->findChild<QTableWidget*>(QStringLiteral("taskTable"));
+    ASSERT_NE(table, nullptr);
+    ASSERT_EQ(table->rowCount(), 3);
+
+    auto* content_cell = table->cellWidget(0, 0);
+    ASSERT_NE(content_cell, nullptr);
+    auto* title = content_cell->findChild<QLabel*>(QStringLiteral("rowLabel"));
+    auto* size = content_cell->findChild<QLabel*>(QStringLiteral("summaryCaption"));
+    ASSERT_NE(title, nullptr);
+    ASSERT_NE(size, nullptr);
+    EXPECT_EQ(title->text(), QStringLiteral("安装包.zip"));
+    EXPECT_EQ(size->text(), QStringLiteral("156 MB"));
+
+    const auto badge_in = [table](int row, int column) {
+        auto* cell = table->cellWidget(row, column);
+        return cell ? cell->findChild<QLabel*>(QStringLiteral("tableBadge")) : nullptr;
+    };
+    auto* method = badge_in(0, 2);
+    auto* completed = badge_in(0, 4);
+    auto* canceled = badge_in(1, 4);
+    ASSERT_NE(method, nullptr);
+    ASSERT_NE(completed, nullptr);
+    ASSERT_NE(canceled, nullptr);
+    EXPECT_EQ(method->property("badgeRole").toString(), QStringLiteral("accent"));
+    EXPECT_EQ(completed->text(), QStringLiteral("已完成"));
+    EXPECT_EQ(completed->property("badgeRole").toString(), QStringLiteral("success"));
+    EXPECT_EQ(canceled->text(), QStringLiteral("已取消"));
+    EXPECT_EQ(canceled->property("badgeRole").toString(), QStringLiteral("muted"));
 }
 
 TEST_F(ShareRecordsPageTest, SegmentedClickRefiltersTableRows)

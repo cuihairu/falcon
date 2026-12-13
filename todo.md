@@ -67,7 +67,7 @@
   - [ ] 机器对照轮发现差异 26：详情弹层「校验」格原型写 `SHA-256 · 校验中`（进行时），生产 `verification_cell_text` 只认结果态（`通过`/`失败`，无结果返回「—」）。`TaskSnapshot::verification` 是结果快照（algorithm/expected/calculated/passed），没有「校验中」中间态，要补得先在 daemon 发布 `verificationStatus=in_progress`。属协议面扩展，需设计/协议定夺，UI 侧无从单方面复刻。
   - [x] 机器对照轮发现差异 27：定夺保留生产 `fmt::duration` 中文紧凑式。任务详情与下载列表共用该格式，短剩余时长更紧凑，避免只为单个弹层引入第二套展示规则；原型 HH:MM:SS 作为静态示例不覆盖生产一致性。
   - [x] 机器对照轮发现差异 28：定夺以当前可用功能为准，保留已配设备选择与真实的一次性会话操作，不把规划示意卡片替换成静态 roadmap。好友尚未接入 UI-SOC 后端，继续显示明确标注「后续阶段」的占位卡，避免把未实现能力伪装成可操作流程。该信息架构决策不解除 UI-SOC 外部依赖。
-  - [ ] 机器对照轮发现差异 29：最近传送表「方式/状态」列原型用 `.tag` 徽标（ Accent 软底/灰底），生产 `data_table` 是纯文本单元格。徽标形态属共享组件（data_table 全部页面一致），单页擅改会制造页间差异；需统一定夺 data_table 是否支持 cell 徽标角色。share-records 屏对照轮扩同族：原型两表（airdrop 最近传送 + share-records 全部记录）内容格都是两行（`<b>名</b>` + muted tiny 大小），生产 `data_table` 单行文本且 `ShareRecord::size` 字段已有未渲染（airdrop 侧同缺）——内容格两行形态 + 大小数据渲染并入本差异统一裁决。
+  - [x] 机器对照轮发现差异 29：扩展共享 `data_table`，保留旧 `QStringList` 文本行 API，并新增两行标题/副信息与带主题语义角色的徽标单元格；隔空传送和分享记录表现在均显示真实文件大小，方式/状态按 accent、info、success、danger、muted 徽标呈现。新增分享记录单元格与隔空传送表回归；VS2026 构建 `falcon_desktop_device_tests` 成功，设置 `QT_QPA_PLATFORM_PLUGIN_PATH=C:\Qt\plugins\platforms` 后相关用例 6/6 通过（默认未设置该变量时 GoogleTest 发现阶段找不到 offscreen 插件）。
   - [x] 机器对照轮发现差异 30：定夺保留 `set_header` 的单个 `#summaryCard` 环境摘要，不为单页扩成双徽标。`set_header` 被多页面共用，原型的「一次性码」「端到端加密」双 tag 属另一套页面头信息架构；若要切换，应作为全族组件重设计，而不是在单页制造例外。当前留待后续统一组件设计，不阻塞本页实现。
   - [ ] 机器对照轮发现差异 31：好友行在线状态徽标——原型每行带「在线」（`.tag ok`）/「离线」（`.tag gray`）状态徽标，生产 `LocalStore::Friend` 无 presence 字段，本地模式无从取真值（在线本质是服务端/会话面状态，本地 CRUD 无从判定）。需后端会话面接入（UI-SOC 族）或演示数据定夺，UI 侧无从单方面复刻。
   - [x] 机器对照轮发现差异 32：定夺页头展示真实运行环境（好友页「本机」、账号页「本地模式/已登录」），不以原型的「后续阶段」roadmap 标签覆盖当前状态。share-groups/share-records 同一页头组件族继续保留「本机」环境徽标；好友直传等缺少的后端能力仍由 UI-SOC 待办追踪。
