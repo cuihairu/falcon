@@ -153,7 +153,6 @@ QPushButton#trashRestoreButton {
 
 QPushButton#trashRestoreButton:hover {
     background: {{card_hover}};
-    border-color: {{accent}};
 }
 
 QPushButton#trashPurgeButton {
