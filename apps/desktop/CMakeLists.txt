@@ -101,6 +101,9 @@ set(SOURCES
     src/services/extraction_service.cpp
     src/services/download_backend.cpp
     src/services/download_service.cpp
+    src/services/download_request_service.cpp
+    src/services/download_request_options.cpp
+    src/services/device_transfer_service.cpp
     src/services/task_order.cpp
     src/services/local_store.cpp
     src/services/local_store_social.cpp
@@ -154,6 +157,9 @@ set(HEADERS
     src/services/extraction_service.hpp
     src/services/download_backend.hpp
     src/services/download_service.hpp
+    src/services/download_request_service.hpp
+    src/services/device_transfer_service.hpp
+    src/services/device_transfer_types.hpp
     src/services/task_order.hpp
     src/services/local_store.hpp
     src/services/update_checker.hpp

@@ -26,6 +26,8 @@
 #include "utils/theme_manager.hpp"
 #include "ipc/http_server.hpp"
 #include "services/download_service.hpp"
+#include "services/download_request_service.hpp"
+#include "services/device_transfer_service.hpp"
 #include "services/download_backend.hpp"
 #include "services/extraction_service.hpp"
 #include "services/task_order.hpp"
@@ -769,8 +771,6 @@ bool MainWindow::daemon_is_loopback() const
 
 void MainWindow::start_device_transfer(const QString& file_path)
 {
-    namespace rpc = falcon::daemon::rpc;
-
     // 传输面依赖 daemon（配对台账 + 帧泵在 daemon 侧）；进程内引擎无对端
     if (!active_daemon_config_) {
         QMessageBox::warning(this, tr("发送到其他设备"),
@@ -796,35 +796,7 @@ void MainWindow::start_device_transfer(const QString& file_path)
     });
 
     watcher->setFuture(QtConcurrent::run([config]() {
-        PickRows rows;
-        rpc::JsonRpcClient client(config);
-        rpc::JsonRpcError err;
-        auto status = client.call("falcon.connectionStatus",
-                                  nlohmann::json::array(), &err);
-        if (!status || !status->contains("devices")) {
-            return rows;  // daemon 不可达/旧版无连接面：空候选（对话框空态）
-        }
-        for (const auto& device : (*status)["devices"]) {
-            falcon::desktop::DevicePickRow row;
-            row.id = QString::fromStdString(device.value("id", ""));
-            row.name = QString::fromStdString(device.value("name", ""));
-            // 在线探针：打台账 endpoint；无 endpoint 也是明确的离线原因
-            auto check = client.call("falcon.connectionCheck",
-                                     nlohmann::json::array({row.id.toStdString()}),
-                                     &err);
-            if (check) {
-                row.online = check->value("state", "") == "online";
-                row.reason = row.online
-                                 ? QString()
-                                 : QString::fromStdString(check->value("detail", ""));
-            } else {
-                row.online = false;
-                row.reason = QString::fromStdString(
-                    err.message.empty() ? "daemon unreachable" : err.message);
-            }
-            rows.push_back(row);
-        }
-        return rows;
+        return DeviceTransferService::discover_devices(config);
     }));
     wait_timer.start(20000);
     loop->exec();
@@ -854,14 +826,13 @@ void MainWindow::start_device_transfer(const QString& file_path)
     // 路径；哈希与停等引擎在 daemon worker 上做）。轮询面回填进度
     const std::string device_utf8 = device_id.toStdString();
     const std::string path_utf8 = file_path.toStdString();
-    using SubmitResult =
-        std::pair<std::optional<nlohmann::json>, rpc::JsonRpcError>;
+    using SubmitResult = DeviceTransferSubmitResult;
     auto* submit_watcher = new QFutureWatcher<SubmitResult>(this);
     connect(submit_watcher, &QFutureWatcher<SubmitResult>::finished, this,
             [this, submit_watcher]() {
                 const auto result = submit_watcher->result();
                 submit_watcher->deleteLater();
-                if (result.first && result.first->contains("id")) {
+                if (result.response && result.response->contains("id")) {
                     if (system_tray_ && system_tray_->isVisible()) {
                         system_tray_->showMessage(
                             tr("发送到其他设备"),
@@ -871,21 +842,15 @@ void MainWindow::start_device_transfer(const QString& file_path)
                     return;
                 }
                 const QString reason =
-                    result.second.message.empty()
+                    result.error.message.empty()
                         ? tr("无法连接 daemon")
-                        : QString::fromStdString(result.second.message);
+                        : QString::fromStdString(result.error.message);
                 QMessageBox::warning(this, tr("发送到其他设备"),
                                      tr("发送失败：%1").arg(reason));
             });
     submit_watcher->setFuture(QtConcurrent::run(
-        [config, device_utf8, path_utf8]() mutable {
-            config.timeout_seconds = 15;
-            rpc::JsonRpcClient client(config);
-            rpc::JsonRpcError err;
-            auto result = client.call("falcon.transferSubmit",
-                                      nlohmann::json::array({device_utf8, path_utf8}),
-                                      &err);
-            return std::make_pair(std::move(result), err);
+        [config, device_utf8, path_utf8]() {
+            return DeviceTransferService::submit(config, device_utf8, path_utf8);
         }));
 }
 
@@ -905,9 +870,7 @@ void MainWindow::setup_device_transfers()
             [config = *active_daemon_config_](const QString& transfer_id) {
                 const auto id = transfer_id.toStdString();
                 (void)QtConcurrent::run([config, id]() {
-                    falcon::daemon::rpc::JsonRpcClient client(config);
-                    falcon::daemon::rpc::JsonRpcError error;
-                    client.call("falcon.transferCancel", nlohmann::json::array({id}), &error);
+                    DeviceTransferService::cancel(config, id);
                 });
             });
     device_transfer_timer_ = new QTimer(this);
@@ -917,7 +880,6 @@ void MainWindow::setup_device_transfers()
 
 void MainWindow::poll_device_transfers()
 {
-    namespace rpc = falcon::daemon::rpc;
     if (!active_daemon_config_ || device_transfer_poll_in_flight_) {
         return;
     }
@@ -938,28 +900,7 @@ void MainWindow::poll_device_transfers()
                 download_page_->update_device_transfers(watcher->result());
             });
     watcher->setFuture(QtConcurrent::run([config]() {
-        std::vector<falcon::desktop::DeviceTransferSnapshot> rows;
-        rpc::JsonRpcClient client(config);
-        rpc::JsonRpcError err;
-        auto status = client.call("falcon.transferStatus",
-                                  nlohmann::json::array(), &err);
-        if (!status || !status->contains("transfers")) {
-            return rows;
-        }
-        for (const auto& t : (*status)["transfers"]) {
-            falcon::desktop::DeviceTransferSnapshot row;
-            row.id = QString::fromStdString(t.value("id", ""));
-            row.device_id = QString::fromStdString(t.value("device_id", ""));
-            row.direction = QString::fromStdString(t.value("direction", ""));
-            row.name = QString::fromStdString(t.value("name", ""));
-            row.status = QString::fromStdString(t.value("status", ""));
-            row.reason = QString::fromStdString(t.value("reason", ""));
-            row.size = static_cast<quint64>(t.value("size", std::uint64_t{0}));
-            row.transferred = static_cast<quint64>(
-                t.value("transferred", std::uint64_t{0}));
-            rows.push_back(std::move(row));
-        }
-        return rows;
+        return DeviceTransferService::list_transfers(config);
     }));
 }
 
@@ -1070,30 +1011,20 @@ bool MainWindow::add_download_task(const QString& url, bool start_immediately,
 {
     ensure_download_service();
 
-    falcon::DownloadOptions options;
-    // 无对话框路径（剪贴板/扩展/发现页直达）：seed_ratio < 0 是桌面层
-    // 「未显式设置」哨兵，后端按全局做种默认填充
-    options.seed_ratio = -1.0;
+    DownloadRequestDefaults defaults;
     if (settings_page_) {
-        options.max_connections = static_cast<std::size_t>(settings_page_->get_default_connections());
-        options.output_directory = settings_page_->get_default_download_dir().toStdString();
+        defaults.max_connections = static_cast<std::size_t>(settings_page_->get_default_connections());
+        defaults.output_directory = settings_page_->get_default_download_dir().toStdString();
         // 应用任务速度限制（KB/s -> bytes/s）+ 连接超时与重试次数
         const int task_limit_kb = settings_page_->get_task_speed_limit();
-        options.speed_limit = static_cast<std::size_t>(task_limit_kb * 1024);
-        options.timeout_seconds =
+        defaults.speed_limit = static_cast<std::size_t>(task_limit_kb * 1024);
+        defaults.timeout_seconds =
             static_cast<std::size_t>(settings_page_->get_connection_timeout());
-        options.max_retries =
+        defaults.max_retries =
             static_cast<std::size_t>(settings_page_->get_retry_count());
     }
-    // UI-DL-008 重新下载：显式目录优先于默认下载目录；auto_file_renaming
-    // 让目标同名时自动改名（file.1.ext），绝不覆盖既有文件
-    if (!output_directory.isEmpty()) {
-        options.output_directory = output_directory.toStdString();
-    }
-    options.auto_file_renaming = auto_rename;
-
-    // 异步提交；被拒绝时经 task_add_failed 信号提示
-    download_service_->add_task(url, options, start_immediately);
+    DownloadRequestService::submit(*download_service_, url, start_immediately,
+                                   defaults, output_directory, auto_rename);
     return true;
 }
 

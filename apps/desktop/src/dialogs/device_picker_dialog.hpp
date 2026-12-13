@@ -18,20 +18,13 @@
 #include <QVector>
 #include <QString>
 
+#include "services/device_transfer_types.hpp"
+
 class QListWidget;
 class QPushButton;
 class QLabel;
 
 namespace falcon::desktop {
-
-/// 候选设备行（falcon.connectionStatus + falcon.connectionCheck 的
-/// 桌面侧投影；离线原因 = connectionCheck 的 detail 文案）
-struct DevicePickRow {
-    QString id;         ///< 对端设备 id（公钥 hex）
-    QString name;       ///< 显示名（FLCN-XXXX / 台账名）
-    bool online = false;
-    QString reason;     ///< 离线原因（在线时为空）
-};
 
 /**
  * @brief 目标设备选择对话框

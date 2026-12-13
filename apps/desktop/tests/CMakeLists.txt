@@ -241,6 +241,8 @@ gtest_discover_tests(falcon_desktop_clipboard_tests
 # MockHttpServer 承接请求并断言 UA 头 + 落盘文件。单栏引擎，不出网。
 add_executable(falcon_desktop_add_task_tests
     add_download_task_from_dialog_test.cpp
+    download_request_service_test.cpp
+    ../src/services/download_request_options.cpp
     ../src/dialogs/add_download_dialog.cpp
     ../src/utils/url_detector.cpp
     ../resources.qrc

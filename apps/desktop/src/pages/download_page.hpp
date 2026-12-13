@@ -21,6 +21,7 @@
 #include <QAction>
 
 #include <rpc/aria2_snapshots.hpp>
+#include "services/device_transfer_types.hpp"
 
 #include <functional>
 #include <vector>
@@ -28,20 +29,6 @@
 namespace falcon::desktop {
 
 class TaskTableWidget;
-
-/// 设备间传输行（todo UI-D2D-001）：daemon falcon.transferStatus 行的
-/// 桌面侧投影（与 daemon TransferRecord 字段一一对应；MainWindow 经
-/// RPC 轮询解析后喂给 update_device_transfers）
-struct DeviceTransferSnapshot {
-    QString id;             ///< 传送 id（两端同 id 对账）
-    QString device_id;      ///< 对端设备 id（公钥 hex）
-    QString direction;      ///< send | receive
-    QString name;           ///< 传输用文件名
-    QString status;         ///< queued|sending|done|failed|refused|canceled
-    QString reason;         ///< refused/failed 机器可读原因
-    quint64 size = 0;
-    quint64 transferred = 0;
-};
 
 /**
  * @brief 当前视图模式
