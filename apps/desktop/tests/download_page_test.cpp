@@ -29,6 +29,7 @@
 #include <QShortcut>
 #include <QScrollBar>
 #include <QTableWidget>
+#include <QToolButton>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -159,6 +160,40 @@ TEST_F(DownloadPageTest, SeedingSummaryIsRepeatedInTooltipWhenColumnTruncates)
     EXPECT_TRUE(seed_cell->toolTip().startsWith(summary));
     EXPECT_TRUE(seed_cell->toolTip().contains(QStringLiteral("上传")));
     EXPECT_TRUE(seed_cell->toolTip().contains(QStringLiteral("下载")));
+}
+
+TEST_F(DownloadPageTest, CompletedQuickActionOpensFolderWhileActiveActionDeletes)
+{
+    page_->update_tasks(snapshots({77}));
+    auto* table = page_->findChild<QTableWidget*>(QStringLiteral("taskTable"));
+    ASSERT_NE(table, nullptr);
+    ASSERT_EQ(table->rowCount(), 1);
+    auto* completed_actions = table->cellWidget(0, 6);
+    ASSERT_NE(completed_actions, nullptr);
+    auto* open_folder = completed_actions->findChild<QToolButton*>(
+        QStringLiteral("openCompletedButton"));
+    ASSERT_NE(open_folder, nullptr);
+    EXPECT_EQ(open_folder->toolTip(), QStringLiteral("打开所在文件夹"));
+    const auto completed_row_actions = completed_actions->findChildren<QToolButton*>(
+        QStringLiteral("rowActionButton"));
+    ASSERT_EQ(completed_row_actions.size(), 1);
+    EXPECT_FALSE(completed_row_actions.front()->isVisible());
+
+    page_->set_view_mode(DownloadViewMode::Downloading);
+    auto active = make_completed(88);
+    active.status = falcon::TaskStatus::Downloading;
+    page_->update_tasks({active});
+    ASSERT_EQ(table->rowCount(), 1);
+    auto* active_actions = table->cellWidget(0, 6);
+    ASSERT_NE(active_actions, nullptr);
+    const auto active_row_actions = active_actions->findChildren<QToolButton*>(
+        QStringLiteral("rowActionButton"));
+    ASSERT_EQ(active_row_actions.size(), 2);
+    const auto remove = std::find_if(active_row_actions.cbegin(), active_row_actions.cend(),
+        [](const QToolButton* button) {
+            return button->toolTip() == QStringLiteral("删除");
+        });
+    ASSERT_NE(remove, active_row_actions.cend());
 }
 
 TEST_F(DownloadPageTest, TableKeepsTitleReadableAndReordersVisualColumnsOnly)

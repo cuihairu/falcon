@@ -848,14 +848,30 @@ void DownloadPage::sync_task_row(const TaskRecord& record)
     connect(pause_btn, &QToolButton::clicked, this, &DownloadPage::on_pause_selected);
     actions_layout->addWidget(pause_btn);
 
-    auto* delete_btn = new QToolButton(actions_widget);
-    delete_btn->setObjectName("rowActionButton");
-    delete_btn->setIcon(icons::themed(icons::Id::Trash, icons::ColorRole::TextSecondary));
-    delete_btn->setAutoRaise(true);
-    delete_btn->setToolTip(tr("删除"));
-    delete_btn->setProperty("taskId", QVariant::fromValue<qulonglong>(key));
-    connect(delete_btn, &QToolButton::clicked, this, &DownloadPage::on_delete_selected);
-    actions_layout->addWidget(delete_btn);
+    auto* quick_action_btn = new QToolButton(actions_widget);
+    quick_action_btn->setObjectName(row_status == falcon::TaskStatus::Completed
+                                        ? "openCompletedButton"
+                                        : "rowActionButton");
+    quick_action_btn->setAutoRaise(true);
+    quick_action_btn->setProperty("taskId", QVariant::fromValue<qulonglong>(key));
+    if (row_status == falcon::TaskStatus::Completed) {
+        quick_action_btn->setIcon(
+            icons::themed(icons::Id::FolderOpen, icons::ColorRole::TextSecondary));
+        quick_action_btn->setToolTip(tr("打开所在文件夹"));
+        connect(quick_action_btn, &QToolButton::clicked, this, [this, key]() {
+            const auto* current = record_by_id(key);
+            if (current) {
+                open_completed_target(current->save_path, true);
+            }
+        });
+    } else {
+        quick_action_btn->setIcon(
+            icons::themed(icons::Id::Trash, icons::ColorRole::TextSecondary));
+        quick_action_btn->setToolTip(tr("删除"));
+        connect(quick_action_btn, &QToolButton::clicked, this,
+                &DownloadPage::on_delete_selected);
+    }
+    actions_layout->addWidget(quick_action_btn);
 
     task_table_->setCellWidget(row, 6, actions_widget);
 }
