@@ -30,6 +30,7 @@
 #include <QHBoxLayout>
 #include <QGridLayout>
 
+#include <algorithm>
 #include <utility>
 
 namespace falcon::desktop::proto {
@@ -1303,7 +1304,16 @@ QWidget* ShareGroupsPage::build_cloud_section()
         auto* rotate = new QPushButton(tr("轮换密钥"), actions);
         rotate->setObjectName("smButton");
         rotate->setProperty(kIdProperty, group.id);
-        rotate->setEnabled(is_owner);
+        const bool has_key_recipient = std::any_of(
+            group.members.cbegin(), group.members.cend(),
+            [](const falcon::desktop::CloudGroupMember& member) {
+                return member.state == QLatin1String("active")
+                       && !member.devices.isEmpty();
+            });
+        rotate->setEnabled(is_owner && has_key_recipient);
+        if (is_owner && !has_key_recipient) {
+            rotate->setToolTip(tr("至少需要一台已加入成员的已绑定设备。"));
+        }
         connect(rotate, &QPushButton::clicked, this, &ShareGroupsPage::on_cloud_rotate_key);
         actions_layout->addWidget(rotate);
         auto* remove = new QPushButton(tr("删除组"), actions);

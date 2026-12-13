@@ -107,6 +107,32 @@ const json& group_by_id(const json& list, int64_t id)
 
 } // namespace
 
+TEST_F(AuthFixture, GroupKeyRotationNeedsBoundRecipientsBeforeCreatingVersion)
+{
+    const uint16_t port = accountd_port();
+    const json owner = register_or_login(port, email("@sg-no-device.test"),
+                                         "register");
+    const json group = create_group(port, owner, "No recipients yet");
+    const std::int64_t group_id = group["id"].get<std::int64_t>();
+    const std::string keys_url =
+        "/api/v1/groups/" + std::to_string(group_id) + "/keys";
+
+    const HttpResponse no_recipients = http_request(
+        port, "POST", keys_url.c_str(), "", {bearer(owner["access_token"])});
+    ASSERT_EQ(no_recipients.status, 409) << no_recipients.body;
+    EXPECT_EQ(json::parse(no_recipients.body)["error"]["code"],
+              "no_key_recipients");
+    EXPECT_EQ(group_by_id(groups_of(port, owner), group_id)["key_version"], 0);
+
+    TestDeviceKey key;
+    ASSERT_EQ(bind_and_confirm(port, owner, key)["state"], "pending");
+    const HttpResponse retry = http_request(
+        port, "POST", keys_url.c_str(), "", {bearer(owner["access_token"])});
+    ASSERT_EQ(retry.status, 201) << retry.body;
+    EXPECT_EQ(json::parse(retry.body)["key_version"], 1);
+    EXPECT_EQ(json::parse(retry.body)["recipients"].size(), 1U);
+}
+
 // 邀请→active→权限版本递增→轮换只含 active 成员 bound 设备→取 current key
 // 两组数据不串用；非好友邀请被拒
 TEST_F(AuthFixture, ShareGroupInviteAcceptRotateAndIsolation)

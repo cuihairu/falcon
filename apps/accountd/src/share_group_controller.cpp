@@ -607,13 +607,19 @@ void ShareGroupController::create_key_version(
         return;
     }
 
+    const auto recipients = recipients_of(ctx, id);
+    if (recipients.empty()) {
+        callback(error_response(drogon::k409Conflict, "no_key_recipients",
+                                "group has no active bound devices"));
+        return;
+    }
+
     const std::int64_t new_version = group.key_version + 1;
     ctx.db->execSqlSync(
         "INSERT INTO group_keys (group_id, key_version, created_by,"
         " created_at) VALUES ($1, $2, $3, $4)",
         id, new_version, auth->user_id, now);
 
-    const auto recipients = recipients_of(ctx, id);
     json list = json::array();
     for (const auto& r : recipients) {
         list.push_back(json{{"device_id", r.device_id},

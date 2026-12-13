@@ -2254,11 +2254,18 @@ protected:
         member["falcon_id"] = "FLCN_MEMBER";
         member["nickname"] = "Alice";
         member["role"] = "member";
-        member["state"] = "invited";
+        member["state"] = "active";
         member["devices"] = QJsonArray{device};
         g["members"] = QJsonArray{member};
+
+        QJsonObject waiting_group = g;
+        waiting_group["id"] = 11;
+        waiting_group["name"] = "Waiting";
+        QJsonObject invited_member = member;
+        invited_member["state"] = "invited";
+        waiting_group["members"] = QJsonArray{invited_member};
         QJsonObject groups_body;
-        groups_body["groups"] = QJsonArray{g};
+        groups_body["groups"] = QJsonArray{g, waiting_group};
 
         // 路由：登录 + GET /friends + GET /groups + 各动作 200；
         // 轮换密钥回 key_version=4 + 1 个 recipient
@@ -2396,6 +2403,18 @@ TEST_F(ShareGroupsCloudPageTest, SavePermissionsPutsThreeFlagsWithBearer)
     }));
     EXPECT_TRUE(bearer_ok(QStringLiteral("PUT"),
                           QStringLiteral("/api/v1/groups/10/permissions")));
+}
+
+TEST_F(ShareGroupsCloudPageTest, RotationDisabledWithoutActiveBoundRecipient)
+{
+    sign_in();
+    ASSERT_TRUE(wait_for_button_with_id(QStringLiteral("轮换密钥"),
+                                        QStringLiteral("11")));
+    const auto* rotate = find_button_with_id(QStringLiteral("轮换密钥"),
+                                             QStringLiteral("11"));
+    ASSERT_NE(rotate, nullptr);
+    EXPECT_FALSE(rotate->isEnabled());
+    EXPECT_FALSE(rotate->toolTip().isEmpty());
 }
 
 TEST_F(ShareGroupsCloudPageTest, RotateKeyPostsAndShowsRecipientNotice)

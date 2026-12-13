@@ -243,7 +243,7 @@ challenge/attest 就是 swarm 注册挑战（p2sp-network.md §8.2）的账号�
 | POST /api/v1/groups/invitations/{id}/accept | （被邀者）→ `200 {"state":"active"}`；成员变更 → `permission_version` +1 | `not_found`、`friend_state` |
 | DELETE /api/v1/groups/{id}/members/{falcon_id} | （owner）→ `204`；`state='revoked'` + `permission_version` +1；owner 不可移除自己 | `group_forbidden` |
 | PUT /api/v1/groups/{id}/permissions | （owner）`{"files": true, "downloads": false, "dictionary": true}` → `200 {"permission_version"}`（每成员变更同样 +1） | `group_forbidden` |
-| POST /api/v1/groups/{id}/keys | （owner，**轮换第一步**）→ `201 {"key_version": N+1, "recipients": [{"device_id","x25519_pub"}...]}`——recipients 只含 **active 成员的 bound 设备**；owner 客户端本地生成新组密钥并逐设备包装 | `group_forbidden`、`key_version_conflict`（已有进行中的未完成版本） |
+| POST /api/v1/groups/{id}/keys | （owner，**轮换第一步**）→ `201 {"key_version": N+1, "recipients": [{"device_id","x25519_pub"}...]}`——recipients 只含 **active 成员的 bound 设备**；owner 客户端本地生成新组密钥并逐设备包装 | `group_forbidden`、`key_version_conflict`（已有进行中的未完成版本）、`no_key_recipients`（没有 active 成员的 bound 设备；不创建 pending 版本） |
 | POST /api/v1/groups/{id}/keys/{version}/wraps | （owner）`{"wraps": [{"device_id","wrapped_key"}]}` → `200 {"distributed": <n>}`；全部 recipient 覆盖后该版本生效 | `group_forbidden`、`invalid_request` |
 | GET /api/v1/groups/{id}/keys/current | （成员）→ `200 {"key_version","wrapped_key"}`（只回**本用户 bound 设备**的副本）或 `403 group_forbidden`（revoked/未覆盖——已撤销设备读不到后续内容，F18 验收行） | `group_forbidden` |
 | DELETE /api/v1/groups/{id} | （owner）→ `204` | `group_forbidden` |
