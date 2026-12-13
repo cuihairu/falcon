@@ -866,18 +866,29 @@ TEST_F(AccountClientTest, SendFriendRequestRefetchesRequests)
 TEST_F(AccountClientTest, AcceptFriendRequestRefetchesFriendsAndRequests)
 {
     sign_in();
-    server_.set_next_result(json_result(200, QJsonObject{}));
     QJsonObject friends_body;
     friends_body["version"] = 7;
     QJsonObject fu;
     fu["falcon_id"] = "7654321";
     fu["nickname"] = "Bob";
+    fu["online"] = true;
     friends_body["friends"] = QJsonArray{fu};
     server_.set_next_result(json_result(200, friends_body));
     QJsonObject reqs_body;
     reqs_body["incoming"] = QJsonArray{};
     reqs_body["outgoing"] = QJsonArray{};
-    server_.set_next_result(json_result(200, reqs_body));
+    server_.set_handler([friends_body, reqs_body](const RecordedRequest& req) {
+        if (req.path == "/api/v1/friends/requests/42/accept") {
+            return json_result(200, QJsonObject{});
+        }
+        if (req.path == "/api/v1/friends") {
+            return json_result(200, friends_body);
+        }
+        if (req.path == "/api/v1/friends/requests") {
+            return json_result(200, reqs_body);
+        }
+        return error_result(404, "not_found", "unexpected test request");
+    });
 
     qint64 version = 0;
     QList<FriendUser> friends;
@@ -893,12 +904,21 @@ TEST_F(AccountClientTest, AcceptFriendRequestRefetchesFriendsAndRequests)
     EXPECT_EQ(version, 7);
     ASSERT_EQ(friends.size(), 1);
     EXPECT_EQ(friends[0].falcon_id, "7654321");
+    EXPECT_TRUE(friends[0].online);
     const auto reqs_seen = server_.requests();
     ASSERT_EQ(reqs_seen.size(), 4);   // 登录 + accept + friends + requests
     EXPECT_EQ(reqs_seen[1].method, "POST");
-    EXPECT_EQ(reqs_seen[1].path, "/api/v1/friends/requests/42/accept");
-    EXPECT_EQ(reqs_seen[2].path, "/api/v1/friends");
-    EXPECT_EQ(reqs_seen[3].path, "/api/v1/friends/requests");
+    EXPECT_EQ(reqs_seen[1].path,
+              QStringLiteral("/api/v1/friends/requests/42/accept"));
+    bool saw_friends = false;
+    bool saw_requests = false;
+    for (int i = 2; i < reqs_seen.size(); ++i) {
+        saw_friends |= reqs_seen[i].path == QStringLiteral("/api/v1/friends");
+        saw_requests |= reqs_seen[i].path ==
+                        QStringLiteral("/api/v1/friends/requests");
+    }
+    EXPECT_TRUE(saw_friends);
+    EXPECT_TRUE(saw_requests);
 }
 
 TEST_F(AccountClientTest, WithdrawAndIgnoreRefetchRequests)

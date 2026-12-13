@@ -855,6 +855,11 @@ QWidget* FriendsPage::build_cloud_section()
         auto* actions_layout = new QHBoxLayout(actions);
         actions_layout->setContentsMargins(0, 0, 0, 0);
         actions_layout->setSpacing(8);
+        auto* presence = new QLabel(item.online ? tr("在线") : tr("离线"), actions);
+        presence->setObjectName("nodeTag");
+        presence->setProperty("tagRole", item.online ? QStringLiteral("ok")
+                                                       : QStringLiteral("gray"));
+        actions_layout->addWidget(presence);
         // 直传入口（UI-SOC-002）：文件实际传输属设备数据通道，本类只做入口
         auto* transfer = new QPushButton(tr("传送文件"), actions);
         transfer->setObjectName("smButton");

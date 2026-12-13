@@ -39,19 +39,29 @@ std::optional<AuthContext> authenticate_request(
     }
 
     // A11：每请求查会话行——revoked_at 非空即失效（踢除/注销即时生效）
+    const std::int64_t now = ctx.clock->now_s();
     const auto rows = ctx.db->execSqlSync(
-        "SELECT user_id, revoked_at, expires_at FROM sessions WHERE id = $1",
+        "SELECT user_id, revoked_at, expires_at, last_seen_at"
+        " FROM sessions WHERE id = $1",
         claims.session_id);
     bool session_dead = (rows.size() != 1);
     if (!session_dead) {
         const auto& row = rows[0];
         const bool revoked = !row["revoked_at"].isNull();
         const std::int64_t expires = row["expires_at"].as<std::int64_t>();
-        session_dead = revoked || expires <= ctx.clock->now_s();
+        session_dead = revoked || expires <= now;
         if (!session_dead &&
             row["user_id"].as<std::int64_t>() != claims.user_id) {
             // token 声称的用户与会话行不一致：同样按未授权处理
             session_dead = true;
+        }
+        // Presence and session lists use authenticated API activity as a
+        // heartbeat. Throttle writes to at most one per session per minute.
+        if (!session_dead && row["last_seen_at"].as<std::int64_t>() <= now - 60) {
+            ctx.db->execSqlSync(
+                "UPDATE sessions SET last_seen_at = $1"
+                " WHERE id = $2 AND revoked_at IS NULL AND last_seen_at <= $3",
+                now, claims.session_id, now - 60);
         }
     }
     if (session_dead) {

@@ -2085,9 +2085,11 @@ protected:
         QJsonObject f1;
         f1["falcon_id"] = "7654321";
         f1["nickname"] = "Bob";
+        f1["online"] = true;
         QJsonObject f2;
         f2["falcon_id"] = "1111222";
         f2["nickname"] = "Carol";
+        f2["online"] = false;
         QJsonObject friends_body;
         friends_body["version"] = 7;
         friends_body["friends"] = QJsonArray{f1, f2};
@@ -2134,7 +2136,17 @@ TEST_F(FriendsCloudPageTest, CloudSectionRendersAfterLoginAndFetch)
     bool has_incoming = false;
     bool has_outgoing = false;
     bool has_cloud_friend = false;
+    bool has_online_tag = false;
+    bool has_offline_tag = false;
     for (auto* label : page_->findChildren<QLabel*>()) {
+        if (label->objectName() == QStringLiteral("nodeTag")
+            && label->text() == QStringLiteral("在线")) {
+            has_online_tag = true;
+        }
+        if (label->objectName() == QStringLiteral("nodeTag")
+            && label->text() == QStringLiteral("离线")) {
+            has_offline_tag = true;
+        }
         if (label->text().contains(QStringLiteral("1234567"))
             && label->text().contains(QStringLiteral("来自"))) {
             has_incoming = true;
@@ -2150,6 +2162,8 @@ TEST_F(FriendsCloudPageTest, CloudSectionRendersAfterLoginAndFetch)
     EXPECT_TRUE(has_incoming);
     EXPECT_TRUE(has_outgoing);
     EXPECT_TRUE(has_cloud_friend);
+    EXPECT_TRUE(has_online_tag);
+    EXPECT_TRUE(has_offline_tag);
 }
 
 TEST_F(FriendsCloudPageTest, AcceptRequestPostsAcceptWithBearer)

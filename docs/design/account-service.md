@@ -228,7 +228,7 @@ challenge/attest 就是 swarm 注册挑战（p2sp-network.md §8.2）的账号�
 | POST /api/v1/friends/requests/{id}/accept | → `200 {"friend": {"falcon_id","nickname"}}`；双方 `friend_list_version` +1 | `not_found`、`friend_state`（非 pending） |
 | POST /api/v1/friends/requests/{id}/ignore | → `204` | 同上 |
 | DELETE /api/v1/friends/requests/{id} | （请求方撤回）→ `204` | 同上 |
-| GET /api/v1/friends | → `200 {"version": <friend_list_version>, "friends": [{"falcon_id","nickname"}]}`；客户端按 version 轮询同步（多端一致，F17「两边共享同一关系版本」） | `unauthorized` |
+| GET /api/v1/friends | → `200 {"version": <friend_list_version>, "friends": [{"falcon_id","nickname","online"}]}`；`online=true` 表示好友至少有一个未撤销、未过期会话在最近 5 分钟有过鉴权 API 活动；鉴权守卫按会话每分钟最多写入一次 `last_seen_at`。客户端按 version 轮询关系，presence 每次列表请求实时计算，不改变关系版本 | `unauthorized` |
 | DELETE /api/v1/friends/{falcon_id} | → `204`；双向解除，version +1 | `not_found` |
 
 好友直传的路由/投递不在本设计（F17 明文「资料存放和离线投递方式待单独设计」）；本服务只维护关系面。

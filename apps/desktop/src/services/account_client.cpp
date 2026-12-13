@@ -328,6 +328,7 @@ QList<FriendUser> AccountClient::friend_users_from(const QJsonArray& rows)
         FriendUser f;
         f.falcon_id = id_text(o.value(QLatin1String("falcon_id")));
         f.nickname = o.value(QLatin1String("nickname")).toString();
+        f.online = o.value(QLatin1String("online")).toBool();
         if (!f.falcon_id.isEmpty()) {
             out.append(f);
         }

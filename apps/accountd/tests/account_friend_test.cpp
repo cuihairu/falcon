@@ -161,6 +161,39 @@ TEST_F(AuthFixture, FriendRequestAcceptRemoveStateMachine)
               404);
 }
 
+TEST_F(AuthFixture, FriendPresenceTracksRecentAuthenticatedActivity)
+{
+    const uint16_t port = accountd_port();
+    const json a = register_or_login(port, email("@presence-a.test"), "register");
+    const json b = register_or_login(port, email("@presence-b.test"), "register");
+    const std::string a_token = a["access_token"];
+    const std::string b_token = b["access_token"];
+    const std::string a_id = a["user"]["falcon_id"];
+    const std::string b_id = b["user"]["falcon_id"];
+
+    const std::int64_t request_id = req_friend(port, a_token, b_id)["request_id"];
+    ASSERT_EQ(http_request(
+                  port, "POST",
+                  ("/api/v1/friends/requests/" + std::to_string(request_id) +
+                   "/accept")
+                      .c_str(),
+                  "", {bearer(b_token)})
+                  .status,
+              200);
+
+    // Both sessions go idle beyond the documented 5 minute presence window.
+    clock()->advance(301);
+    json a_view = list_friends(port, a_token);
+    ASSERT_EQ(a_view["friends"].size(), 1U);
+    EXPECT_EQ(a_view["friends"][0]["falcon_id"], b_id);
+    EXPECT_EQ(a_view["friends"][0]["online"], false);
+
+    // Authenticated activity updates last_seen_at; the next friend snapshot sees it.
+    (void)list_friends(port, b_token);
+    a_view = list_friends(port, a_token);
+    EXPECT_EQ(a_view["friends"][0]["online"], true);
+}
+
 // 请求方/被请求方动作边界：撤回后任一方查不到 pending；他人申请接受 404
 TEST_F(AuthFixture, FriendWithdrawAndAcceptAuthority)
 {

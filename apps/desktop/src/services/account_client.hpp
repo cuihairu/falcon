@@ -103,6 +103,7 @@ struct PendingDevice {
 struct FriendUser {
     QString falcon_id;
     QString nickname;
+    bool online = false;
 };
 
 /**

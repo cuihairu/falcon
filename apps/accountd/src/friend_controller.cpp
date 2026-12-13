@@ -20,6 +20,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cctype>
+#include <utility>
 
 namespace falcon::accountd {
 
@@ -360,18 +361,32 @@ void FriendController::list_friends(
                                 "user no longer exists"));
         return;
     }
+    const std::int64_t now = ctx.clock->now_s();
+    constexpr std::int64_t kOnlineWindowSeconds = 5 * 60;
     const auto rows = ctx.db->execSqlSync(
-        "SELECT u.falcon_id, u.nickname FROM friendships f"
-        " JOIN users u ON u.id = CASE WHEN f.requester_id = $1"
+        "WITH presence_bounds AS (SELECT $1 AS viewer_id,"
+        " $2 AS presence_since, $3 AS now_s) "
+        "SELECT u.falcon_id, u.nickname,"
+        " CASE WHEN EXISTS (SELECT 1 FROM sessions s"
+        "   WHERE s.user_id = u.id AND s.revoked_at IS NULL"
+        "     AND s.last_seen_at >= presence_bounds.presence_since"
+        "     AND s.expires_at > presence_bounds.now_s)"
+        " THEN 1 ELSE 0 END AS online"
+        " FROM friendships f"
+        " CROSS JOIN presence_bounds"
+        " JOIN users u ON u.id = CASE WHEN f.requester_id = presence_bounds.viewer_id"
         "                             THEN f.addressee_id ELSE f.requester_id END"
         " WHERE f.status = 'accepted'"
-        "   AND (f.requester_id = $1 OR f.addressee_id = $1)"
+        "   AND (f.requester_id = presence_bounds.viewer_id"
+        "        OR f.addressee_id = presence_bounds.viewer_id)"
         " ORDER BY u.falcon_id",
-        auth->user_id);
+        auth->user_id, now - kOnlineWindowSeconds, now);
 
     json friends = json::array();
     for (const auto& r : rows) {
-        friends.push_back(user_brief(r));
+        json friend_user = user_brief(r);
+        friend_user["online"] = r["online"].as<std::int64_t>() != 0;
+        friends.push_back(std::move(friend_user));
     }
     callback(json_response(
         drogon::k200OK,
