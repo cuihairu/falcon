@@ -1182,25 +1182,17 @@ JsonRpcServer::HttpResponse JsonRpcServer::handle_jsonrpc(
             return resp;
         }
 
-        json result = dispatch_rpc(method, params);
-        if (result.is_object() && result.contains("error")) {
+        auto outcome = dispatch_rpc_outcome(method, params);
+        if (std::holds_alternative<DispatchFailure>(outcome)) {
             // 服务层错误信封两种形状：{code,message} 对象（多数服务）与
             // 纯字符串（pairExchange/pairEnter 失败态——DDC-004a 实测两进程
             // e2e 暴露：string 上调 value() 抛 306 → -32603 掩盖真实原因）
-            const json& err = result["error"];
-            if (err.is_object()) {
-                resp.body = detail::make_error(
-                    id, err.value("code", -32000),
-                    err.value("message", "Error")).dump();
-            } else {
-                resp.body = detail::make_error(
-                    id, -32000,
-                    err.is_string() ? err.get<std::string>() : "Error").dump();
-            }
+            const auto& err = std::get<DispatchFailure>(outcome);
+            resp.body = detail::make_error(id, err.code, err.message).dump();
             return resp;
         }
 
-        resp.body = detail::make_result(id, result).dump();
+        resp.body = detail::make_result(id, std::get<json>(outcome)).dump();
         return resp;
     } catch (const json::parse_error& e) {
         // -32700 专属于请求体不是合法 JSON 的情形

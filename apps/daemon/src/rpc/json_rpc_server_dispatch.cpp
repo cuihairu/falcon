@@ -1250,4 +1250,22 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
     return json{{"error", json{{"code", -32601}, {"message", "Method not found"}}}};
 }
 
+JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc_outcome(
+    const std::string& method, nlohmann::json params) {
+    auto value = dispatch_rpc(method, std::move(params));
+    // Compatibility adapter for legacy handlers while they migrate to explicit
+    // DispatchFailure returns. Transport code consumes the tagged outcome.
+    if (value.is_object()) {
+        const auto it = value.find("error");
+        if (it != value.end()) {
+            if (it->is_object()) {
+                return DispatchFailure{it->value("code", -32603),
+                                       it->value("message", std::string("RPC error"))};
+            }
+            if (it->is_string()) return DispatchFailure{-32603, it->get<std::string>()};
+        }
+    }
+    return value;
+}
+
 } // namespace falcon::daemon::rpc
