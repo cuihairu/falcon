@@ -6,6 +6,7 @@
  */
 
 #include "storage_service.hpp"
+#include "detail/storage_connection_runner.hpp"
 #include <QSettings>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -13,14 +14,13 @@
 #include <QThread>
 #include <QMutexLocker>
 #include <QMutex>
-#include <QFuture>
-#include <QElapsedTimer>
 #include <QDir>
 #include <QDateTime>
 #include <QSet>
 #include <QtConcurrent>
 #include <deque>
 #include <functional>
+#include <chrono>
 
 #include <falcon/storage/resource_browser.hpp>
 
@@ -276,34 +276,18 @@ bool StorageService::connect_storage(const CloudStorageConfig& config) {
     // 转换连接选项
     auto options = to_connection_options(config);
 
-    // 尝试连接（在后台线程执行）
-    bool success = false;
-    QString error_message;
-
-    QEventLoop loop;
-    QElapsedTimer timer;
-    timer.start();
-    QFuture<bool> future = QtConcurrent::run([shared_browser, url, options, &error_message]() {
-        try {
+    // 超时后只丢弃结果；worker 自持浏览器与参数，不触碰调用栈数据。
+    const auto outcome = detail::run_connection_attempt(
+        [shared_browser, url, options]() {
             return shared_browser->connect(url, options);
-        } catch (const std::exception& e) {
-            error_message = QString::fromStdString(e.what());
-            return false;
-        }
-    });
+        }, std::chrono::seconds(30));
 
-    // 等待连接完成（最多 30 秒）
-    while (!future.isFinished() && timer.elapsed() < 30000) {
-        loop.processEvents(QEventLoop::AllEvents, 50);
-    }
-
-    if (future.isFinished()) {
-        success = future.result();
-    }
-
-    if (!success) {
+    if (!outcome.completed || !outcome.success) {
+        QString error_message = outcome.error_message;
         if (error_message.isEmpty()) {
-            error_message = tr("Connection timeout or failed");
+            error_message = outcome.completed
+                ? tr("Connection failed")
+                : tr("Connection timed out; the background result was discarded");
         }
         emit error(config.name, error_message);
         return false;
@@ -350,52 +334,39 @@ void StorageService::test_connection(const CloudStorageConfig& config) {
     auto options = to_connection_options(config);
     options["timeout_seconds"] = "10";
 
-    QEventLoop loop;
-    QElapsedTimer timer;
-    timer.start();
-    QString error_message;
-    QFuture<bool> future = QtConcurrent::run([shared_browser, url, options,
-                                              &error_message]() {
-        try {
+    const auto outcome = detail::run_connection_attempt(
+        [shared_browser, url, options]() {
             return shared_browser->connect(url, options);
-        } catch (const std::exception& e) {
-            error_message = QString::fromStdString(e.what());
-            return false;
-        }
-    });
+        }, std::chrono::seconds(30));
 
-    // 探活请求带 10s 超时，此上限仅为兜底
-    while (!future.isFinished() && timer.elapsed() < 30000) {
-        loop.processEvents(QEventLoop::AllEvents, 50);
-    }
-
-    if (!future.isFinished()) {
+    // 探活请求带 10s 超时，此 30s 上限仅为兜底。超时只丢弃结果，
+    // worker 可在独立持有的 browser 上安全完成。
+    if (!outcome.completed) {
         emit connection_tested(config.name, QStringLiteral("unreachable"),
             tr("Connection timed out"));
         return;
     }
 
-    if (future.result()) {
+    if (outcome.success) {
         emit connection_tested(config.name, QStringLiteral("connected"),
             tr("Connection succeeded"));
         return;
     }
 
     QString status;
-    QString message;
+    QString message = outcome.error_message;
     switch (shared_browser->last_connection_status()) {
     case falcon::ConnectionStatus::AuthRejected:
         status = QStringLiteral("auth_rejected");
-        message = tr("Authentication rejected (401/403), check credentials");
+        if (message.isEmpty()) message = tr("Authentication rejected (401/403), check credentials");
         break;
     case falcon::ConnectionStatus::Unreachable:
         status = QStringLiteral("unreachable");
-        message = tr("Endpoint unreachable or timed out");
+        if (message.isEmpty()) message = tr("Endpoint unreachable or timed out");
         break;
     default:
         status = QStringLiteral("failed");
-        message = error_message.isEmpty()
-                      ? tr("Connection failed") : error_message;
+        if (message.isEmpty()) message = tr("Connection failed");
         break;
     }
     emit connection_tested(config.name, status, message);

@@ -20,6 +20,7 @@
  */
 
 #include "services/storage_service.hpp"
+#include "services/detail/storage_connection_runner.hpp"
 #include "mock_http_server.hpp"
 
 #include <gtest/gtest.h>
@@ -35,6 +36,8 @@
 
 #include <functional>
 #include <memory>
+#include <atomic>
+#include <chrono>
 
 namespace {
 
@@ -150,6 +153,24 @@ protected:
 };
 
 } // namespace
+
+TEST(StorageConnectionRunnerTest, LateWorkerCompletionIsSafeAndDiscarded)
+{
+    auto completed = std::make_shared<std::atomic_bool>(false);
+    const auto result = falcon::desktop::detail::run_connection_attempt(
+        [completed]() {
+            QThread::msleep(40);
+            completed->store(true, std::memory_order_release);
+            return true;
+        }, std::chrono::milliseconds(1));
+
+    ASSERT_FALSE(result.completed);
+    ASSERT_FALSE(result.success);
+    for (int i = 0; i < 100 && !completed->load(std::memory_order_acquire); ++i) {
+        QThread::msleep(5);
+    }
+    EXPECT_TRUE(completed->load(std::memory_order_acquire));
+}
 
 // ---------- 配置持久化 ----------
 

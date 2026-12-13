@@ -13,7 +13,7 @@
 
 > 背景与代码位置见 [`docs/design/architecture-review.md`](docs/design/architecture-review.md)。风险项来自静态审查，实施时需补运行验证。
 
-- [ ] ARCH-001 [P0] 修复桌面存储服务异步任务对局部变量的引用捕获。让后台任务以值返回结果，并定义超时后的取消或丢弃行为；覆盖超时后后台任务完成的回归场景。详见架构审查 §重点问题。
+- [x] ARCH-001 [P0] 修复桌面存储服务异步任务对局部变量的引用捕获。连接与探活统一经 `detail::run_connection_attempt` 返回值对象；超时采用“返回超时、丢弃结果”，worker 自持调用参数和浏览器引用并可安全完成。回归 `StorageConnectionRunnerTest.LateWorkerCompletionIsSafeAndDiscarded` 验证调用返回超时后 worker 完成；VS2026 构建 `falcon_desktop_storage_tests`，StorageConnectionRunner + StorageService 25/25 通过（2026-12-13）。
 - [ ] ARCH-002 [P0] 收敛 `SwarmDataService` 连接线程生命周期。采用有界工作线程并确保服务销毁前线程退出；覆盖并发连接、停止监听和活动连接期间停机。
 - [ ] ARCH-003 [P1] 明确任务创建、启动、删除、回收站操作跨引擎与持久化的失败语义。检查并处理存储及引擎操作结果，定义补偿和重启恢复规则。
 - [ ] ARCH-004 [P1] 提取下载任务应用服务与查询服务，让 JSON-RPC、MCP 等接入层复用任务业务流程。保留现有 RPC 行为兼容。

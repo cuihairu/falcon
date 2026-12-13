@@ -1,6 +1,6 @@
 # Falcon 架构审查
 
-> 基于仓库静态代码阅读整理，记录可观察到的职责边界和风险点，作为重构待办的背景。尚未通过运行测试复现其中的并发风险。
+> 基于仓库代码阅读整理，记录可观察到的职责边界和风险点，作为重构待办的背景。每项风险的复现与修复状态以根目录 `todo.md` 为准。
 
 ## 当前结构
 
@@ -12,7 +12,7 @@
 
 ### P0：异步任务捕获局部变量引用
 
-`apps/desktop/src/services/storage_service.cpp` 的连接与探活任务通过引用捕获局部 `error_message`。外层等待超时后可能返回，而后台任务仍在执行，之后写入已销毁对象会产生未定义行为。建议让异步任务返回包含成功状态和错误信息的结果对象，并定义超时后的取消或丢弃策略。
+`apps/desktop/src/services/storage_service.cpp` 的连接与探活任务曾通过引用捕获局部 `error_message`，等待超时后后台任务可能继续写入已销毁对象。ARCH-001 已修复：`detail::run_connection_attempt` 让 worker 按值返回成功状态和错误信息；超时后调用方丢弃结果，后台任务凭自持参数与浏览器引用安全完成。`StorageConnectionRunnerTest.LateWorkerCompletionIsSafeAndDiscarded` 覆盖超时后 worker 完成，VS2026 下 StorageConnectionRunner + StorageService 测试 25/25 通过。详见 `todo.md` 的 ARCH-001。
 
 ### P0：SwarmDataService 使用分离线程
 
