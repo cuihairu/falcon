@@ -147,6 +147,8 @@ TEST_F(AuthFixture, ShareGroupInviteAcceptRotateAndIsolation)
     ASSERT_EQ(f1_list["groups"].size(), 1U);
     EXPECT_EQ(f1_list["groups"][0]["id"], g1_id);
     EXPECT_EQ(f1_list["groups"][0]["role"], "member");
+    EXPECT_EQ(f1_list["groups"][0]["state"], "invited");
+    EXPECT_FALSE(f1_list["groups"][0].contains("members"));
     EXPECT_EQ(f1_list["groups"][0]["permission_version"], 1);
     EXPECT_EQ(f1_list["groups"][0]["key_version"], 0);
 
@@ -164,6 +166,10 @@ TEST_F(AuthFixture, ShareGroupInviteAcceptRotateAndIsolation)
     EXPECT_EQ(json::parse(acc.body)["state"], "active");
     EXPECT_EQ(group_by_id(groups_of(port, owner), g1_id)["permission_version"],
               2);
+    const json owner_roster = group_by_id(groups_of(port, owner), g1_id);
+    EXPECT_EQ(owner_roster["state"], "active");
+    ASSERT_EQ(owner_roster["members"].size(), 2U);
+    EXPECT_EQ(owner_roster["members"][0]["state"], "active");
     // 重复接受 → 409 friend_state
     EXPECT_EQ(accept_invite(port, f1, g1_id).status, 409);
 
@@ -196,6 +202,17 @@ TEST_F(AuthFixture, ShareGroupInviteAcceptRotateAndIsolation)
     const json f_bind = bind_and_confirm(port, f1, fkey);
     const int64_t o_dev = o_bind["request_id"];
     const int64_t f_dev = f_bind["request_id"];
+
+    const json roster_with_devices = group_by_id(groups_of(port, owner), g1_id);
+    bool found_friend_device = false;
+    for (const auto& member : roster_with_devices["members"]) {
+        if (member["falcon_id"] == f1["user"]["falcon_id"]) {
+            ASSERT_EQ(member["devices"].size(), 1U);
+            EXPECT_FALSE(member["devices"][0]["fingerprint"].get<std::string>().empty());
+            found_friend_device = true;
+        }
+    }
+    EXPECT_TRUE(found_friend_device);
 
     // 轮换第一步：recipients 只有 active 成员的 bound 设备（owner+f1）
     const std::string keys_url =

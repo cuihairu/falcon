@@ -52,6 +52,7 @@
 #include <QList>
 #include <QPair>
 #include <QString>
+#include <QStringList>
 
 #include <QObject>
 
@@ -116,21 +117,28 @@ struct CloudFriendRequest {
     qint64 created_at_ms = 0;
 };
 
+/** 分享组成员一行（仅 owner/active 成员可见） */
+struct CloudGroupMember {
+    QString falcon_id;
+    QString nickname;
+    QString role;
+    QString state;
+    QStringList devices;
+};
+
 /** 分享组一行（`GET /groups.groups`）。role = owner | member。
     key_version_seen < key_version 即「权限正在更新」的客户端判据（服务端明文）。
-    边界（服务端契约现状）：GET /groups 的 JSON 行**不携带**成员的 state
-    （查询虽过滤 `state IN ('invited','active')`，但只回 id/name/role/
-    permission_version/key_version/key_version_seen）。故被邀者虽能在列表里
-    看到本组，却无从分辨自己是「待接受邀请」还是「已在组内」；无独立
-    邀请列表端点，accept 动作须已知组 id。页面按「我的成员组」如实渲染，
-    不伪造「待接受」徽标。 */
+    state = invited | active；roster 在 owner/active 成员视图包含 active/invited
+    成员及其已绑定设备。被邀者尚未接受时只得到自己的邀请状态，不见组成员。 */
 struct CloudShareGroup {
     QString id;
     QString name;
     QString role;              // owner | member
+    QString state;             // invited | active
     qint64 permission_version = 0;
     qint64 key_version = 0;
     qint64 key_version_seen = 0;
+    QList<CloudGroupMember> members;
 };
 
 /** 密钥轮换的第一步应答里列出的包装目标（active 成员的 bound 设备） */
@@ -383,6 +391,7 @@ private:
                                          const AccountIdentity& fallback,
                                          qint64 expires_in);
     static QList<FriendUser> friend_users_from(const QJsonArray& rows);
+    static QList<CloudGroupMember> group_members_from(const QJsonArray& rows);
     static QList<CloudFriendRequest> friend_requests_from(const QJsonArray& rows,
                                                        bool incoming);
     static QList<CloudShareGroup> share_groups_from(const QJsonArray& rows);

@@ -375,11 +375,38 @@ CloudShareGroup AccountClient::share_group_from(const QJsonObject& obj)
     g.id = id_text(obj.value(QLatin1String("id")));
     g.name = obj.value(QLatin1String("name")).toString();
     g.role = obj.value(QLatin1String("role")).toString();
+    g.state = obj.value(QLatin1String("state")).toString();
     g.permission_version =
         obj.value(QLatin1String("permission_version")).toVariant().toLongLong();
     g.key_version = obj.value(QLatin1String("key_version")).toVariant().toLongLong();
     g.key_version_seen = obj.value(QLatin1String("key_version_seen")).toVariant().toLongLong();
+    g.members = group_members_from(obj.value(QLatin1String("members")).toArray());
     return g;
+}
+
+QList<CloudGroupMember> AccountClient::group_members_from(const QJsonArray& rows)
+{
+    QList<CloudGroupMember> members;
+    for (const auto& value : rows) {
+        const QJsonObject obj = value.toObject();
+        CloudGroupMember member;
+        member.falcon_id = id_text(obj.value(QLatin1String("falcon_id")));
+        member.nickname = obj.value(QLatin1String("nickname")).toString();
+        member.role = obj.value(QLatin1String("role")).toString();
+        member.state = obj.value(QLatin1String("state")).toString();
+        const QJsonArray devices = obj.value(QLatin1String("devices")).toArray();
+        for (const auto& device_value : devices) {
+            const QJsonObject device = device_value.toObject();
+            const QString name = device.value(QLatin1String("name")).toString();
+            if (!name.isEmpty()) {
+                member.devices.append(name);
+            }
+        }
+        if (!member.falcon_id.isEmpty()) {
+            members.append(member);
+        }
+    }
+    return members;
 }
 
 QList<KeyWrapRecipient> AccountClient::key_recipients_from(const QJsonArray& rows)

@@ -1178,6 +1178,13 @@ void ShareGroupsPage::set_account_client(falcon::desktop::AccountClient* client)
         return;
     }
     account_client_ = client;
+    cloud_sync_timer_ = new QTimer(this);
+    cloud_sync_timer_->setInterval(30000);
+    connect(cloud_sync_timer_, &QTimer::timeout, this, [this]() {
+        if (isVisible() && cloud_active()) {
+            account_client_->fetch_groups();
+        }
+    });
     QObject::connect(account_client_, &falcon::desktop::AccountClient::groups_loaded,
                      this, [this](const QList<falcon::desktop::CloudShareGroup>& groups) {
                          cloud_groups_ = groups;
@@ -1203,15 +1210,20 @@ void ShareGroupsPage::set_account_client(falcon::desktop::AccountClient* client)
                      this, [this](qint64, const QString&) { refresh(); });
     // 会话被撤销：回到本地口径
     QObject::connect(account_client_, &falcon::desktop::AccountClient::signed_out,
-                     this, [this]() { refresh(); });
+                     this, [this]() {
+                         cloud_sync_timer_->stop();
+                         refresh();
+                     });
     // 登录成功：拉取分享组列表（同好友页，set_account_client 可能先于登录）
     QObject::connect(account_client_, &falcon::desktop::AccountClient::signed_in,
                      this, [this](const falcon::desktop::AccountIdentity&) {
                          account_client_->fetch_groups();
+                         cloud_sync_timer_->start();
                      });
     refresh();
     if (account_client_->is_signed_in()) {
         account_client_->fetch_groups();
+        cloud_sync_timer_->start();
     }
 }
 
@@ -1251,14 +1263,25 @@ QWidget* ShareGroupsPage::build_cloud_section()
     for (const falcon::desktop::CloudShareGroup& group : cloud_groups_) {
         // 组行：名字 + 角色/版本 + 操作钮
         const bool is_owner = group.role == QLatin1String("owner");
+        const bool invited = group.state == QLatin1String("invited");
+        const QString role = invited ? tr("待接受邀请")
+                                     : (is_owner ? tr("所有者") : tr("成员"));
         const QString meta = tr("%1 · 权限 v%2 · 密钥 v%3")
-                                 .arg(is_owner ? tr("所有者") : tr("成员"))
+                                 .arg(role)
                                  .arg(group.permission_version)
                                  .arg(group.key_version);
         auto* actions = new QWidget(card);
         auto* actions_layout = new QHBoxLayout(actions);
         actions_layout->setContentsMargins(0, 0, 0, 0);
         actions_layout->setSpacing(8);
+        if (invited) {
+            auto* accept = new QPushButton(tr("接受邀请"), actions);
+            accept->setObjectName("acceptGroupInvitationButton");
+            accept->setProperty(kIdProperty, group.id);
+            connect(accept, &QPushButton::clicked,
+                    this, &ShareGroupsPage::on_cloud_accept_invitation);
+            actions_layout->addWidget(accept);
+        }
         // owner：内联 Falcon ID 输入 + 邀请（同行取文本，避免模态弹层）
         auto* invite_edit = new QLineEdit(actions);
         invite_edit->setObjectName(QStringLiteral("inviteEdit"));
@@ -1287,6 +1310,39 @@ QWidget* ShareGroupsPage::build_cloud_section()
         actions_layout->addWidget(remove);
 
         layout->addWidget(setting_row(group.name, meta, actions, card));
+
+        if (!invited) {
+            for (const falcon::desktop::CloudGroupMember& member : group.members) {
+                const bool self = member.falcon_id == account_client_->identity().falcon_id;
+                auto* member_actions = new QWidget(card);
+                auto* member_actions_layout = new QHBoxLayout(member_actions);
+                member_actions_layout->setContentsMargins(0, 0, 0, 0);
+                if (is_owner && !self) {
+                    auto* remove_member = new QPushButton(tr("移除成员"), member_actions);
+                    remove_member->setObjectName("removeGroupMemberButton");
+                    remove_member->setProperty(kIdProperty, group.id);
+                    remove_member->setProperty("falcon_id", member.falcon_id);
+                    connect(remove_member, &QPushButton::clicked,
+                            this, &ShareGroupsPage::on_cloud_remove_member);
+                    member_actions_layout->addWidget(remove_member);
+                }
+                const QString display_name = member.nickname.isEmpty()
+                                                 ? member.falcon_id
+                                                 : member.nickname;
+                const QString state = member.state == QLatin1String("invited")
+                                          ? tr("待接受")
+                                          : tr("已加入");
+                const QString devices = member.devices.isEmpty()
+                                            ? tr("尚无已绑定设备")
+                                            : tr("设备：%1").arg(member.devices.join(tr("、")));
+                auto* member_row = person_row(avatar_letter(display_name), display_name,
+                                              tr("%1 · %2 · %3")
+                                                  .arg(member.falcon_id, state, devices),
+                                              member_actions, card);
+                member_row->setObjectName("cloudGroupMemberRow");
+                layout->addWidget(member_row);
+            }
+        }
 
         // 「权限正在更新」判据：key_version_seen 落后（服务端明文）
         if (group.key_version_seen < group.key_version) {
@@ -1384,6 +1440,25 @@ void ShareGroupsPage::on_cloud_remove_group()
         return;
     }
     account_client_->delete_group(button->property(kIdProperty).toString());
+}
+
+void ShareGroupsPage::on_cloud_accept_invitation()
+{
+    auto* button = qobject_cast<QPushButton*>(sender());
+    if (button != nullptr && account_client_ != nullptr) {
+        account_client_->accept_group_invitation(
+            button->property(kIdProperty).toString());
+    }
+}
+
+void ShareGroupsPage::on_cloud_remove_member()
+{
+    auto* button = qobject_cast<QPushButton*>(sender());
+    if (button != nullptr && account_client_ != nullptr) {
+        account_client_->remove_group_member(
+            button->property(kIdProperty).toString(),
+            button->property("falcon_id").toString());
+    }
 }
 
 // ============================================================

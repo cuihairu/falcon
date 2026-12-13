@@ -238,7 +238,7 @@ challenge/attest 就是 swarm 注册挑战（p2sp-network.md §8.2）的账号�
 | Method + Path | 请求 → 响应 | 错误码 |
 |---|---|---|
 | POST /api/v1/groups | `{name}` → `201 {"id","name","role":"owner","permission_version":1,"key_version":0}`；创建者即 owner | `unauthorized` |
-| GET /api/v1/groups | → `200 {"groups": [{"id","name","role","permission_version","key_version","key_version_seen"}]}`（`key_version_seen < key_version` 即客户端「正在更新权限」判据） | `unauthorized` |
+| GET /api/v1/groups | → `200 {"groups": [{"id","name","role","state","permission_version","key_version","key_version_seen","members"?}]}`；本人 state 为 `invited` 或 `active`，owner/active 成员可见 `members:[{falcon_id,nickname,role,state,devices:[{id,name,fingerprint}]}]`；被邀者未接受前不返回成员清单。`key_version_seen < key_version` 即客户端「正在更新权限」判据 | `unauthorized` |
 | POST /api/v1/groups/{id}/members | （owner）`{falcon_id}` → `201 {"member": {"falcon_id","state":"invited"}}`；被邀者须为好友（F18 家庭场景先验，防止凭 ID 拉人） | `group_forbidden`（非 owner）、`not_found`、`friend_state` |
 | POST /api/v1/groups/invitations/{id}/accept | （被邀者）→ `200 {"state":"active"}`；成员变更 → `permission_version` +1 | `not_found`、`friend_state` |
 | DELETE /api/v1/groups/{id}/members/{falcon_id} | （owner）→ `204`；`state='revoked'` + `permission_version` +1；owner 不可移除自己 | `group_forbidden` |

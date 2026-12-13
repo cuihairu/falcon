@@ -958,9 +958,17 @@ TEST_F(AccountClientTest, GroupsParsedFromNumericIdsWithSeenVersion)
     g1["id"] = 10;                    // 数值主键
     g1["name"] = "Team";
     g1["role"] = "owner";
+    g1["state"] = "active";
     g1["permission_version"] = 5;
     g1["key_version"] = 3;
     g1["key_version_seen"] = 2;       // 落后 → 客户端判「正在更新权限」
+    QJsonObject member;
+    member["falcon_id"] = "FLCN_MEMBER";
+    member["nickname"] = "Alice";
+    member["role"] = "member";
+    member["state"] = "active";
+    member["devices"] = QJsonArray{QJsonObject{{"id", 12}, {"name", "Laptop"}}};
+    g1["members"] = QJsonArray{member};
     QJsonObject g2;
     g2["id"] = 11;
     g2["name"] = "Family";
@@ -983,9 +991,13 @@ TEST_F(AccountClientTest, GroupsParsedFromNumericIdsWithSeenVersion)
     EXPECT_EQ(groups[0].id, "10");
     EXPECT_EQ(groups[0].name, "Team");
     EXPECT_EQ(groups[0].role, "owner");
+    EXPECT_EQ(groups[0].state, "active");
     EXPECT_EQ(groups[0].permission_version, 5);
     EXPECT_EQ(groups[0].key_version, 3);
     EXPECT_EQ(groups[0].key_version_seen, 2);
+    ASSERT_EQ(groups[0].members.size(), 1);
+    EXPECT_EQ(groups[0].members[0].falcon_id, "FLCN_MEMBER");
+    EXPECT_EQ(groups[0].members[0].devices, QStringList{"Laptop"});
     EXPECT_EQ(groups[1].role, "member");
 }
 

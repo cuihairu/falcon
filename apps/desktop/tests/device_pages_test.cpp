@@ -2226,9 +2226,21 @@ protected:
         g["id"] = 10;
         g["name"] = "Team";
         g["role"] = "owner";
+        g["state"] = "active";
         g["permission_version"] = 5;
         g["key_version"] = 3;
         g["key_version_seen"] = 2;
+        QJsonObject device;
+        device["id"] = 77;
+        device["name"] = "Office PC";
+        device["fingerprint"] = "fp-member";
+        QJsonObject member;
+        member["falcon_id"] = "FLCN_MEMBER";
+        member["nickname"] = "Alice";
+        member["role"] = "member";
+        member["state"] = "invited";
+        member["devices"] = QJsonArray{device};
+        g["members"] = QJsonArray{member};
         QJsonObject groups_body;
         groups_body["groups"] = QJsonArray{g};
 
@@ -2289,18 +2301,38 @@ TEST_F(ShareGroupsCloudPageTest, CloudSectionRendersOwnerGroupAndPendingKey)
     bool has_perm = false;
     bool has_key = false;
     bool has_pending = false;
+    bool has_member_device = false;
     for (auto* label : page_->findChildren<QLabel*>()) {
         if (label->text() == QStringLiteral("Team")) has_group = true;
         if (label->text().contains(QStringLiteral("所有者"))) has_owner = true;
         if (label->text().contains(QStringLiteral("权限 v5"))) has_perm = true;
         if (label->text().contains(QStringLiteral("密钥 v3"))) has_key = true;
         if (label->text().contains(QStringLiteral("权限正在更新"))) has_pending = true;
+        if (label->text().contains(QStringLiteral("FLCN_MEMBER"))
+            && label->text().contains(QStringLiteral("Office PC"))) {
+            has_member_device = true;
+        }
     }
     EXPECT_TRUE(has_group);
     EXPECT_TRUE(has_owner);
     EXPECT_TRUE(has_perm);
     EXPECT_TRUE(has_key);
     EXPECT_TRUE(has_pending);
+    EXPECT_TRUE(has_member_device);
+}
+
+TEST_F(ShareGroupsCloudPageTest, RemoveMemberUsesFalconIdWithBearer)
+{
+    sign_in();
+    ASSERT_TRUE(wait_for_button_with_id(QStringLiteral("移除成员"), QStringLiteral("10")));
+    auto* remove = find_button_with_id(QStringLiteral("移除成员"), QStringLiteral("10"));
+    ASSERT_NE(remove, nullptr);
+    remove->click();
+    const QString path = QStringLiteral("/api/v1/groups/10/members/FLCN_MEMBER");
+    ASSERT_TRUE(spin_until([this, path]() {
+        return server_saw(QStringLiteral("DELETE"), path);
+    }));
+    EXPECT_TRUE(bearer_ok(QStringLiteral("DELETE"), path));
 }
 
 TEST_F(ShareGroupsCloudPageTest, InvitePostsMemberWithBearer)

@@ -53,7 +53,8 @@ public:
         const drogon::HttpRequestPtr& req,
         std::function<void(const drogon::HttpResponsePtr&)>&& callback);
 
-    // → 200 {groups:[{id,name,role,permission_version,key_version,key_version_seen}]}
+    // → 200 groups include own invited/active state; owner/active members also
+    // receive the active/invited roster and each member's bound devices.
     void list_groups(
         const drogon::HttpRequestPtr& req,
         std::function<void(const drogon::HttpResponsePtr&)>&& callback);

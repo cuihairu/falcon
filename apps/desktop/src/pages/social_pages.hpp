@@ -134,6 +134,8 @@ private slots:
     void on_cloud_save_permissions();
     void on_cloud_rotate_key();
     void on_cloud_remove_group();
+    void on_cloud_accept_invitation();
+    void on_cloud_remove_member();
 
 private:
     void build_content();
@@ -142,6 +144,7 @@ private:
 
     bool header_button_created_ = false;
     falcon::desktop::AccountClient* account_client_ = nullptr;
+    QTimer* cloud_sync_timer_ = nullptr;
     // 最近一次云端快照（refresh 重建控件后仍能展示）
     QList<falcon::desktop::CloudShareGroup> cloud_groups_;
     // 最近一次密钥轮换应答（本端据此提示「有几台设备待回填密文」）

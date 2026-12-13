@@ -24,6 +24,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <map>
+#include <utility>
 
 namespace falcon::accountd {
 
@@ -225,22 +227,69 @@ void ShareGroupController::list_groups(
 
     const auto rows = ctx.db->execSqlSync(
         "SELECT g.id, g.name, g.permission_version, g.key_version,"
-        " m.role, m.key_version_seen FROM share_groups g"
+        " m.role, m.state, m.key_version_seen FROM share_groups g"
         " JOIN group_members m ON m.group_id = g.id"
         " WHERE m.user_id = $1 AND m.state IN ('invited', 'active')"
         " ORDER BY g.id",
         auth->user_id);
+    std::map<std::int64_t, std::map<std::string, json>> roster_by_group;
+    const auto roster_rows = ctx.db->execSqlSync(
+        "SELECT visible.group_id, u.falcon_id, u.nickname, m.role, m.state,"
+        " d.id AS device_id, d.name AS device_name,"
+        " d.fingerprint AS device_fingerprint"
+        " FROM group_members visible"
+        " JOIN group_members m ON m.group_id = visible.group_id"
+        " JOIN users u ON u.id = m.user_id"
+        " LEFT JOIN devices d ON d.user_id = u.id AND d.state = 'bound'"
+        " WHERE visible.user_id = $1"
+        " AND visible.state IN ('invited', 'active')"
+        " AND (visible.role = 'owner' OR visible.state = 'active')"
+        " AND m.state IN ('invited', 'active')"
+        " ORDER BY visible.group_id, u.falcon_id, d.id",
+        auth->user_id);
+    for (const auto& row : roster_rows) {
+        const std::int64_t group_id = row["group_id"].as<std::int64_t>();
+        const std::string falcon_id = row["falcon_id"].as<std::string>();
+        json& member = roster_by_group[group_id][falcon_id];
+        if (member.is_null()) {
+            member = json{{"falcon_id", falcon_id},
+                          {"nickname", row["nickname"].as<std::string>()},
+                          {"role", row["role"].as<std::string>()},
+                          {"state", row["state"].as<std::string>()},
+                          {"devices", json::array()}};
+        }
+        if (!row["device_id"].isNull()) {
+            member["devices"].push_back(json{
+                {"id", row["device_id"].as<std::int64_t>()},
+                {"name", row["device_name"].as<std::string>()},
+                {"fingerprint", row["device_fingerprint"].as<std::string>()}});
+        }
+    }
     json groups = json::array();
     for (const auto& r : rows) {
-        groups.push_back(json{
+        json group{
             {"id", r["id"].as<std::int64_t>()},
             {"name", r["name"].as<std::string>()},
             {"role", r["role"].as<std::string>()},
+            {"state", r["state"].as<std::string>()},
             {"permission_version",
              r["permission_version"].as<std::int64_t>()},
             {"key_version", r["key_version"].as<std::int64_t>()},
             {"key_version_seen",
-             r["key_version_seen"].as<std::int64_t>()}});
+             r["key_version_seen"].as<std::int64_t>()}};
+        const bool can_view_roster = r["role"].as<std::string>() == "owner"
+                                     || r["state"].as<std::string>() == "active";
+        if (can_view_roster) {
+            json roster = json::array();
+            const auto members = roster_by_group.find(r["id"].as<std::int64_t>());
+            if (members != roster_by_group.end()) {
+                for (const auto& member : members->second) {
+                    roster.push_back(member.second);
+                }
+            }
+            group["members"] = std::move(roster);
+        }
+        groups.push_back(std::move(group));
     }
     callback(json_response(drogon::k200OK, json{{"groups", groups}}));
 }

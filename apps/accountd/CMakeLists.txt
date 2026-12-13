@@ -89,6 +89,12 @@ target_link_libraries(falcon_account_core
     PUBLIC Drogon::Drogon OpenSSL::Crypto nlohmann_json::nlohmann_json
            CURL::libcurl
 )
+if(WIN32)
+    # The vcpkg Drogon import target in Visual Studio's generator omits its
+    # Trantor and Winsock import libraries from the generated link closure.
+    # Keep accountd's public link interface complete for the daemon and tests.
+    target_link_libraries(falcon_account_core PUBLIC Trantor::Trantor ws2_32)
+endif()
 
 add_executable(falcon-accountd src/main.cpp)
 target_compile_features(falcon-accountd PRIVATE cxx_std_17)
