@@ -152,7 +152,7 @@
 > 这些界面目前有本地数据操作，但云端身份、跨设备同步和设备级授权仍依赖服务端接口；本地 CRUD 不视为联网完成。
 
 - [ ] NAS-014 [P1]【blocked：设备组/权限远端链路与强设备身份认证完成后】从设备组打开 NAS 任务面板。获准设备可查看、暂停、继续和移除该 NAS 任务；未获同步权限的设备请求必须被拒绝。daemon 已有能力门，但当前设备 ID 由 `X-Falcon-Device` 请求头自报，客户端从配置直接填写，未与设备签名或认证通道绑定；完成可信设备身份校验前不得据此授予任务权限，也不能依赖共享 RPC token。
-- [ ] UI-ACC-001 [P2]【blocked：账号服务】接入邮箱验证与首次注册；邮箱重复登录取回同一 Falcon ID，过期、已用或邮箱不匹配的验证码均拒绝。
+- [x] UI-ACC-001 [P2] 接入邮箱验证注册与登录：LoginDialog 以邮箱请求验证码并通过 accountd 验证，重复邮箱取回同一 Falcon ID；服务端拒绝过期、已用及邮箱不匹配验证码。证据：ACC-SRV-004 登录窗口接线；`falcon_desktop_account_tests` 的注册/令牌持久化、请求体与服务端错误契约测试通过（2026-12-14）。
 - [x] UI-ACC-002 [P2] 接通账号会话：登录后账号页读取并显示服务端会话，标明当前设备；其他设备可单独注销并自动刷新列表，本机「退出」撤销当前服务端会话并清除本地令牌。账号页会在恢复/新登录时读取会话，服务端登录状态不再误用 LocalStore 本地登录态；读取/注销失败显示错误且不伪报空列表。VS2026 Release 构建 falcon_desktop_device_tests / falcon_desktop_account_tests 成功；AccountPageServerTest.* 8/8 与会话解析/失败信号/注销刷新/登出/401 撤销契约 5/5 通过；Qt review lint 0 finding（2026-12-14）。
 - [x] UI-ACC-003 [P2] 接通账号昵称与头像资料同步：恢复/登录时拉取服务端资料，账号卡显示云端昵称、Falcon ID 与头像；编辑资料可回写昵称、上传头像，并导入本机昵称。验证：VS2026 Release `falcon-desktop`、`falcon_desktop_device_tests` 编译通过；账号页云端资料展示集成用例曾通过（10/10 页面相关用例）；AccountClient 资料/昵称/头像契约用例既有通过（ProfileGetAndNicknamePutRouteSeparately、UploadAvatarSendsBytesAndContentType、AvatarFetchWritesBytesToDisk）；Qt review lint 0 finding，`git diff --check` 通过（2026-12-14）。
 - [x] UI-ACC-004 [P2] 接通账号设备绑定：账号页读取待确认绑定请求，已登录设备可确认，新设备仅在服务端确认后进入绑定设备列表。验证：`AccountPageServerTest.ConfirmButtonPostsDeviceConfirmWithBearer` 覆盖确认动作及 Bearer 鉴权；页面设备集成用例 10/10 通过（2026-12-14）。
