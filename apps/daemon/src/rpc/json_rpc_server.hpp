@@ -173,7 +173,7 @@ public:
     /// MCP tools/call 翻译层复用同一方法面。params 为 JSON-RPC 形状
     ///（token 剥离后原样进入各 handler，形状随方法而定）；返回
     /// result 或 DispatchFailure 形状的业务错误。
-    nlohmann::json dispatch_rpc(const std::string& method, nlohmann::json params);
+    DispatchOutcome dispatch_rpc(const std::string& method, nlohmann::json params);
     /// Typed transport-facing adapter. Legacy handlers are normalized here
     /// until each dispatch branch returns explicit failures directly.
     DispatchOutcome dispatch_rpc_outcome(const std::string& method,

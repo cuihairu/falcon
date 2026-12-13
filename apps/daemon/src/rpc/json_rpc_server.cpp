@@ -980,7 +980,12 @@ JsonRpcServer::HttpResponse JsonRpcServer::handle_http_request(const HttpRequest
             // 返回，绝不让异常逃进连接线程（terminate 整个进程）。
             [this](const std::string& m, nlohmann::json p) -> nlohmann::json {
                 try {
-                    return dispatch_rpc(m, std::move(p));
+                    auto outcome = dispatch_rpc(m, std::move(p));
+                    if (const auto* failure = std::get_if<DispatchFailure>(&outcome)) {
+                        return {{"error", {{"code", failure->code},
+                                            {"message", failure->message}}}};
+                    }
+                    return std::get<json>(std::move(outcome));
                 } catch (const std::exception& e) {
                     return {{"error", {{"code", -32603},
                                        {"message",

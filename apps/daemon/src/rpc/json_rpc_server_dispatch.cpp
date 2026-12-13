@@ -29,7 +29,8 @@ namespace falcon::daemon::rpc {
 
 using json = nlohmann::json;
 
-nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::json params) {
+JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
+    const std::string& method, nlohmann::json params) {
     // MCP tools/call 翻译层与 JSON-RPC 共用的方法分发（原 handle_jsonrpc 内联
     // lambda 提取）：token 容错剥离后按方法分发；业务错误以
     // {"error":{code,message}} 形状返回，由调用方决定映射为
@@ -99,7 +100,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
 
     if (method == "system.multicall") {
         if (!params.is_array() || params.empty() || !params[0].is_array()) {
-            return json{{"error", json{{"code", -32602}, {"message", "Invalid params"}}}};
+            return DispatchFailure{-32602, "Invalid params"};
         }
         json results = json::array();
         for (const auto& call : params[0]) {
@@ -223,11 +224,11 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         // 这是 Falcon 客户端约定
         if (!params.is_array() || params.size() < 2 || !params[0].is_string() ||
             (!params[1].is_number_integer() && !params[1].is_string())) {
-            return json{{"error", json{{"code", -32602}, {"message", "Invalid params"}}}};
+            return DispatchFailure{-32602, "Invalid params"};
         }
         auto tid = detail::gid_to_task_id(params[0].get<std::string>());
         if (!tid) {
-            return json{{"error", json{{"code", -32602}, {"message", "Invalid params"}}}};
+            return DispatchFailure{-32602, "Invalid params"};
         }
         int value = -1;
         try {
@@ -235,15 +236,14 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
                         ? params[1].get<int>()
                         : std::stoi(params[1].get<std::string>());
         } catch (const std::exception&) {
-            return json{{"error", json{{"code", -32602}, {"message", "Invalid priority"}}}};
+            return DispatchFailure{-32602, "Invalid priority"};
         }
         if (value < 0 || value > 3) {
-            return json{{"error", json{{"code", 1},
-                                       {"message", "Priority must be 0..3"}}}};
+            return DispatchFailure{1, "Priority must be 0..3"};
         }
         auto task = engine_->get_task(*tid);
         if (!task) {
-            return json{{"error", json{{"code", 2}, {"message", "Task not found"}}}};
+            return DispatchFailure{2, "Task not found"};
         }
         engine_->adjust_task_priority(
             *tid, static_cast<falcon::TaskPriority>(value));
@@ -255,20 +255,19 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         // 置粘性标志，BT 监控循环下一 tick 与策略达标同路径收口。
         // 错误码约定：1 = 任务不支持做种（非 BT/未在做种），2 = gid 不存在
         if (!params.is_array() || params.empty() || !params[0].is_string()) {
-            return json{{"error", json{{"code", -32602}, {"message", "Invalid params"}}}};
+            return DispatchFailure{-32602, "Invalid params"};
         }
         auto tid = detail::gid_to_task_id(params[0].get<std::string>());
         if (!tid) {
-            return json{{"error", json{{"code", 2}, {"message", "Task not found"}}}};
+            return DispatchFailure{2, "Task not found"};
         }
         auto task = engine_->get_task(*tid);
         if (!task) {
-            return json{{"error", json{{"code", 2}, {"message", "Task not found"}}}};
+            return DispatchFailure{2, "Task not found"};
         }
         const auto seed = task->get_seed_info();
         if (!seed.seeding_active) {
-            return json{{"error", json{{"code", 1},
-                                       {"message", "Task is not seeding"}}}};
+            return DispatchFailure{1, "Task is not seeding"};
         }
         task->request_stop_seeding();
         return detail::task_id_to_gid(*tid);
@@ -283,17 +282,17 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         // 3 = 任务未完成，4 = 磁盘改名失败
         if (!params.is_array() || params.size() != 2 ||
             !params[0].is_string() || !params[1].is_string()) {
-            return json{{"error", json{{"code", -32602}, {"message", "Invalid params"}}}};
+            return DispatchFailure{-32602, "Invalid params"};
         }
         const auto tid = detail::gid_to_task_id(params[0].get<std::string>());
         if (!tid) {
-            return json{{"error", json{{"code", 2}, {"message", "Task not found"}}}};
+            return DispatchFailure{2, "Task not found"};
         }
         const std::string new_filename = params[1].get<std::string>();
         if (new_filename.empty() ||
             new_filename.find('/') != std::string::npos ||
             new_filename.find('\\') != std::string::npos) {
-            return json{{"error", json{{"code", 1}, {"message", "Invalid filename"}}}};
+            return DispatchFailure{1, "Invalid filename"};
         }
 
         // 当前成品路径：引擎内存态优先，storage 记录回落（重启后只有记录）
@@ -312,16 +311,16 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         }
 #endif
         if (current_path.empty()) {
-            return json{{"error", json{{"code", 2}, {"message", "Task not found"}}}};
+            return DispatchFailure{2, "Task not found"};
         }
 
         if (task && task->status() != falcon::TaskStatus::Completed) {
-            return json{{"error", json{{"code", 3}, {"message", "Task is not completed"}}}};
+            return DispatchFailure{3, "Task is not completed"};
         }
         if (!task) {
 #ifdef FALCON_HAS_SQLITE3
             if (!record || record->status != falcon::TaskStatus::Completed) {
-                return json{{"error", json{{"code", 3}, {"message", "Task is not completed"}}}};
+                return DispatchFailure{3, "Task is not completed"};
             }
 #endif
         }
@@ -330,12 +329,11 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         const std::filesystem::path target = current.parent_path() / new_filename;
         if (target == current ||
             std::filesystem::exists(std::filesystem::symlink_status(target))) {
-            return json{{"error", json{{"code", 1},
-                                       {"message", "Invalid filename or target already exists"}}}};
+            return DispatchFailure{1, "Invalid filename or target already exists"};
         }
         const auto renamed = falcon::protocols::detail::rename_with_retry(current, target);
         if (!renamed.ok) {
-            return json{{"error", json{{"code", 4}, {"message", renamed.error}}}};
+            return DispatchFailure{4, renamed.error};
         }
 
         // 双源同步：引擎内存路径 + storage 记录（engine_ids 内的任务同样
@@ -365,15 +363,15 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         // 2 = gid 不存在，3 = 任务未完成，4 = 磁盘移动失败
         if (!params.is_array() || params.size() != 2 ||
             !params[0].is_string() || !params[1].is_string()) {
-            return json{{"error", json{{"code", -32602}, {"message", "Invalid params"}}}};
+            return DispatchFailure{-32602, "Invalid params"};
         }
         const auto tid = detail::gid_to_task_id(params[0].get<std::string>());
         if (!tid) {
-            return json{{"error", json{{"code", 2}, {"message", "Task not found"}}}};
+            return DispatchFailure{2, "Task not found"};
         }
         const std::string target_dir = params[1].get<std::string>();
         if (target_dir.empty()) {
-            return json{{"error", json{{"code", 1}, {"message", "Invalid target directory"}}}};
+            return DispatchFailure{1, "Invalid target directory"};
         }
 
         // 当前成品路径：引擎内存态优先，storage 记录回落（重启后只有记录）
@@ -392,16 +390,16 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         }
 #endif
         if (current_path.empty()) {
-            return json{{"error", json{{"code", 2}, {"message", "Task not found"}}}};
+            return DispatchFailure{2, "Task not found"};
         }
 
         if (task && task->status() != falcon::TaskStatus::Completed) {
-            return json{{"error", json{{"code", 3}, {"message", "Task is not completed"}}}};
+            return DispatchFailure{3, "Task is not completed"};
         }
         if (!task) {
 #ifdef FALCON_HAS_SQLITE3
             if (!record || record->status != falcon::TaskStatus::Completed) {
-                return json{{"error", json{{"code", 3}, {"message", "Task is not completed"}}}};
+                return DispatchFailure{3, "Task is not completed"};
             }
 #endif
         }
@@ -411,20 +409,18 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
             std::filesystem::path(target_dir) / current.filename();
         // 同目录移动同样命中 exists 检查（target == current 且在盘上）
         if (std::filesystem::exists(std::filesystem::symlink_status(target))) {
-            return json{{"error", json{{"code", 1},
-                                       {"message", "Invalid target directory or target already exists"}}}};
+            return DispatchFailure{1, "Invalid target directory or target already exists"};
         }
         std::error_code mkdir_ec;
         std::filesystem::create_directories(target.parent_path(), mkdir_ec);
         if (mkdir_ec) {
-            return json{{"error", json{{"code", 1},
-                                       {"message", "Invalid target directory: " + mkdir_ec.message()}}}};
+            return DispatchFailure{1, "Invalid target directory: " + mkdir_ec.message()};
         }
         const auto moved = falcon::protocols::detail::move_with_fallback(current, target);
         if (!moved.ok) {
             // 失败收口：源文件原地完好（copy 成功但源删除失败时目标已在、
             // 源还在），任务路径不得更新
-            return json{{"error", json{{"code", 4}, {"message", moved.error}}}};
+            return DispatchFailure{4, moved.error};
         }
 
         // 双源同步：引擎内存路径 + storage 记录
@@ -447,8 +443,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
     // 条目 id = 原任务 id，RPC 侧一律以 gid 十六进制串传递
     if (method.rfind("falcon.trash", 0) == 0) {
         if (!trash_store_) {
-            return json{{"error", json{{"code", -32603},
-                                       {"message", "Trash store unavailable"}}}};
+            return DispatchFailure{-32603, "Trash store unavailable"};
         }
     }
 
@@ -460,11 +455,11 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         // 只记录不移动），storage 记录删除。错误码：2 = gid 不存在，
         // 3 = 引擎移除失败（任务仍在列表可重试）
         if (!params.is_array() || params.size() != 1 || !params[0].is_string()) {
-            return json{{"error", json{{"code", -32602}, {"message", "Invalid params"}}}};
+            return DispatchFailure{-32602, "Invalid params"};
         }
         const auto tid = detail::gid_to_task_id(params[0].get<std::string>());
         if (!tid) {
-            return json{{"error", json{{"code", 2}, {"message", "Task not found"}}}};
+            return DispatchFailure{2, "Task not found"};
         }
         auto task = engine_->get_task(*tid);
 #ifdef FALCON_HAS_SQLITE3
@@ -476,7 +471,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         std::optional<TaskRecord> record;
 #endif
         if (!task && !record) {
-            return json{{"error", json{{"code", 2}, {"message", "Task not found"}}}};
+            return DispatchFailure{2, "Task not found"};
         }
 
         // 条目元数据：引擎内存态优先，storage 记录回落
@@ -504,22 +499,21 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         if (permanent) {
             if (task && (task->get_seed_info().seeding_active ||
                          (was_active && !engine_->cancel_task(*tid) && !task->is_finished()))) {
-                return json{{"error", json{{"code", 3},
-                    {"message", "Stop the task or seeding before deleting it"}}}};
+                return DispatchFailure{3, "Stop the task or seeding before deleting it"};
             }
             if (status == falcon::TaskStatus::Completed) {
                 const auto error = falcon::detail::remove_output_file(entry.output_path);
                 if (!error.empty()) {
-                    return json{{"error", json{{"code", 4}, {"message", error}}}};
+                    return DispatchFailure{4, error};
                 }
             }
 #ifdef FALCON_HAS_SQLITE3
             if (record && !storage_->delete_task(*tid)) {
-                return json{{"error", json{{"code", 3}, {"message", "Failed to remove stored task"}}}};
+                return DispatchFailure{3, "Failed to remove stored task"};
             }
 #endif
             if (task && !engine_->remove_task(*tid)) {
-                return json{{"error", json{{"code", 3}, {"message", "Failed to remove task"}}}};
+                return DispatchFailure{3, "Failed to remove task"};
             }
             return detail::task_id_to_gid(*tid);
         }
@@ -539,7 +533,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
                 (void)engine_->cancel_task(*tid);
             }
             if (!engine_->remove_task(*tid)) {
-                return json{{"error", json{{"code", 3}, {"message", "Failed to remove task"}}}};
+                return DispatchFailure{3, "Failed to remove task"};
             }
         }
 #ifdef FALCON_HAS_SQLITE3
@@ -592,15 +586,15 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         // params = [gid]——文件移回原位（父目录自动创建、同名 ".N" 去重），
         // 条目删除。任务记录不重建（桌面侧同语义）。错误码：2 = 条目不存在
         if (!params.is_array() || params.size() != 1 || !params[0].is_string()) {
-            return json{{"error", json{{"code", -32602}, {"message", "Invalid params"}}}};
+            return DispatchFailure{-32602, "Invalid params"};
         }
         const auto tid = detail::gid_to_task_id(params[0].get<std::string>());
         if (!tid) {
-            return json{{"error", json{{"code", 2}, {"message", "Trash entry not found"}}}};
+            return DispatchFailure{2, "Trash entry not found"};
         }
         auto restored = trash_store_->restore(static_cast<std::uint64_t>(*tid));
         if (!restored) {
-            return json{{"error", json{{"code", 2}, {"message", "Could not restore trash entry"}}}};
+            return DispatchFailure{2, "Could not restore trash entry"};
         }
         return *restored;
     }
@@ -609,11 +603,11 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         // params = [gid]——彻底删除：回收站文件 + 条目一并清除。
         // 错误码：2 = 条目不存在
         if (!params.is_array() || params.size() != 1 || !params[0].is_string()) {
-            return json{{"error", json{{"code", -32602}, {"message", "Invalid params"}}}};
+            return DispatchFailure{-32602, "Invalid params"};
         }
         const auto tid = detail::gid_to_task_id(params[0].get<std::string>());
         if (!tid || !trash_store_->purge(static_cast<std::uint64_t>(*tid))) {
-            return json{{"error", json{{"code", 2}, {"message", "Trash entry not found"}}}};
+            return DispatchFailure{2, "Trash entry not found"};
         }
         return true;
     }
@@ -627,8 +621,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         // Falcon 扩展（§16.5）：announcer 快照。处理器由 main 注入——
         // FALCON_HAS_SWARM 缺席（未链 swarm client）时未注册，报 -32603
         if (!swarm_status_handler_) {
-            return json{{"error", json{{"code", -32603},
-                                       {"message", "Swarm announcer unavailable"}}}};
+            return DispatchFailure{-32603, "Swarm announcer unavailable"};
         }
         return swarm_status_handler_();
     }
@@ -637,13 +630,11 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         // Falcon 扩展（§16.5）：params = [{enabled: bool}]——运行期共享
         // 开关（与 SIGHUP 热更同语义：翻关全量 retract，announcer 不停机）
         if (!swarm_share_handler_) {
-            return json{{"error", json{{"code", -32603},
-                                       {"message", "Swarm announcer unavailable"}}}};
+            return DispatchFailure{-32603, "Swarm announcer unavailable"};
         }
         if (!params.is_array() || params.empty() || !params[0].is_object() ||
             !params[0].contains("enabled") || !params[0]["enabled"].is_boolean()) {
-            return json{{"error", json{{"code", -32602},
-                                       {"message", "Invalid params"}}}};
+            return DispatchFailure{-32602, "Invalid params"};
         }
         return swarm_share_handler_(params[0]["enabled"].get<bool>());
     }
@@ -653,9 +644,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         // Web 端目录浏览（todo NAS-011）：服务由 main 注入——未注入
         //（未配置 browse 节或旧构建）时报 -32603，与 trash 族同语义
         if (!browse_service_) {
-            return json{{"error", json{{"code", -32603},
-                                       {"message",
-                                        "Browse service unavailable"}}}};
+            return DispatchFailure{-32603, "Browse service unavailable"};
         }
         if (method == "falcon.listDir") return browse_service_->list_downloads_dir(params);
         if (method == "falcon.listStorages") return browse_service_->list_storages(params);
@@ -670,9 +659,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         // Web 端设备配对（todo NAS-012）：服务由 main 注入——未注入
         //（旧构建）时报 -32603，与 browse 族同语义
         if (!pairing_service_) {
-            return json{{"error", json{{"code", -32603},
-                                       {"message",
-                                        "Pairing service unavailable"}}}};
+            return DispatchFailure{-32603, "Pairing service unavailable"};
         }
         if (method == "falcon.pairStart") return pairing_service_->start_pairing(params);
         if (method == "falcon.pairStatus") return pairing_service_->pair_status(params);
@@ -688,9 +675,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         // 设备连接状态（todo DDC-005a）：服务由 main 注入——未注入
         //（旧构建）时报 -32603，与 browse/pair 族同语义
         if (!device_connection_service_) {
-            return json{{"error", json{{"code", -32603},
-                                       {"message",
-                                        "Device connection service unavailable"}}}};
+            return DispatchFailure{-32603, "Device connection service unavailable"};
         }
         if (method == "falcon.connectionStatus") {
             return device_connection_service_->connection_status(params);
@@ -707,9 +692,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         // 设备传送（todo DDC-005b）：台账与进行态的同一数据源。服务由
         // main 注入——未注入（旧构建）时报 -32603，与 connection 族同语义
         if (!transfer_service_) {
-            return json{{"error", json{{"code", -32603},
-                                       {"message",
-                                        "Transfer service unavailable"}}}};
+            return DispatchFailure{-32603, "Transfer service unavailable"};
         }
         if (method == "falcon.transferSubmit") {
             return transfer_service_->submit_transfer(params);
@@ -726,9 +709,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         // 走既有 token 闸（鉴权边界见 rpc_transfer_transport.hpp）；未
         // 注入帧泵报 -32603，形状非法 -32602
         if (!transfer_transport_) {
-            return json{{"error", json{{"code", -32603},
-                                       {"message",
-                                        "Transfer transport unavailable"}}}};
+            return DispatchFailure{-32603, "Transfer transport unavailable"};
         }
         const std::string frame_hex = params.is_array() && !params.empty()
                                           && params[0].is_string()
@@ -736,18 +717,14 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
                                       : std::string{};
         std::vector<std::uint8_t> frame;
         if (!detail::hex_decode_strict(frame_hex, frame) || frame.empty()) {
-            return json{{"error", json{{"code", -32602},
-                                       {"message",
-                                        "Invalid params: need hex frame"}}}};
+            return DispatchFailure{-32602, "Invalid params: need hex frame"};
         }
         const std::string sender =
             params.is_array() && params.size() > 1 && params[1].is_string()
                 ? params[1].get<std::string>()
                 : std::string{};
         if (!transfer_transport_->accept_inbound(sender, frame)) {
-            return json{{"error", json{{"code", -32602},
-                                       {"message",
-                                        "Invalid params: not a transfer frame"}}}};
+            return DispatchFailure{-32602, "Invalid params: not a transfer frame"};
         }
         return json{{"accepted", true}};
     }
@@ -755,7 +732,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
     if (method == "aria2.changeGlobalOption") {
         // aria2 签名是 (secret, options)：token 剥离后 options 就在 params[0]
         if (!params.is_array() || params.empty() || !params[0].is_object()) {
-            return json{{"error", json{{"code", -32602}, {"message", "Invalid params"}}}};
+            return DispatchFailure{-32602, "Invalid params"};
         }
         json result;
         for (const auto& [key, value] : params[0].items()) {
@@ -775,12 +752,10 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
                         : static_cast<std::size_t>(std::stoull(value.get<std::string>()));
                     engine_->set_max_concurrent_tasks(n);
                 } else {
-                    return json{{"error", json{{"code", 1},
-                                               {"message", "Option not supported: " + key}}}};
+                    return DispatchFailure{1, "Option not supported: " + key};
                 }
             } catch (const std::exception&) {
-                return json{{"error", json{{"code", 1},
-                                           {"message", "Invalid option value: " + key}}}};
+                return DispatchFailure{1, "Invalid option value: " + key};
             }
         }
         return "OK";
@@ -833,7 +808,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
 
     if (method == "aria2.addUri") {
         if (!params.is_array() || params.empty() || !params[0].is_array() || params[0].empty()) {
-            return json{{"error", json{{"code", -32602}, {"message", "Invalid params"}}}};
+            return DispatchFailure{-32602, "Invalid params"};
         }
         const auto& uris = params[0];
         const std::string url = uris[0].get<std::string>();
@@ -857,28 +832,28 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
 
             if (o.contains("check-certificate")) {
                 auto v = detail::parse_bool_option(o["check-certificate"]);
-                if (!v) return json{{"error", json{{"code", -32602}, {"message", "Invalid value for option: check-certificate"}}}};
+                if (!v) return DispatchFailure{-32602, "Invalid value for option: check-certificate"};
                 options.verify_ssl = *v;
             }
 
             if (o.contains("max-tries")) {
                 auto v = detail::parse_numeric_option(o["max-tries"]);
-                if (!v) return json{{"error", json{{"code", -32602}, {"message", "Invalid value for option: max-tries"}}}};
+                if (!v) return DispatchFailure{-32602, "Invalid value for option: max-tries"};
                 options.max_retries = *v;
             }
             if (o.contains("retry-wait")) {
                 auto v = detail::parse_numeric_option(o["retry-wait"]);
-                if (!v) return json{{"error", json{{"code", -32602}, {"message", "Invalid value for option: retry-wait"}}}};
+                if (!v) return DispatchFailure{-32602, "Invalid value for option: retry-wait"};
                 options.retry_delay_seconds = *v;
             }
             if (o.contains("timeout")) {
                 auto v = detail::parse_numeric_option(o["timeout"]);
-                if (!v) return json{{"error", json{{"code", -32602}, {"message", "Invalid value for option: timeout"}}}};
+                if (!v) return DispatchFailure{-32602, "Invalid value for option: timeout"};
                 options.timeout_seconds = *v;
             }
             if (o.contains("max-connection-per-server")) {
                 auto v = detail::parse_numeric_option(o["max-connection-per-server"]);
-                if (!v) return json{{"error", json{{"code", -32602}, {"message", "Invalid value for option: max-connection-per-server"}}}};
+                if (!v) return DispatchFailure{-32602, "Invalid value for option: max-connection-per-server"};
                 options.max_connections = *v;
             }
             // min-split-size（aria2 同名键）：分段最小段长，接受裸字
@@ -886,15 +861,15 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
             // 永不抛，溢出即 -32602）
             if (o.contains("min-split-size")) {
                 if (!o["min-split-size"].is_string()) {
-                    return json{{"error", json{{"code", -32602}, {"message", "Invalid value for option: min-split-size"}}}};
+                    return DispatchFailure{-32602, "Invalid value for option: min-split-size"};
                 }
                 auto v = falcon::parse_size_with_suffix(o["min-split-size"].get<std::string>());
-                if (!v) return json{{"error", json{{"code", -32602}, {"message", "Invalid value for option: min-split-size"}}}};
+                if (!v) return DispatchFailure{-32602, "Invalid value for option: min-split-size"};
                 options.min_segment_size = static_cast<std::size_t>(*v);
             }
             if (o.contains("max-download-limit")) {
                 auto v = detail::parse_numeric_option(o["max-download-limit"]);
-                if (!v) return json{{"error", json{{"code", -32602}, {"message", "Invalid value for option: max-download-limit"}}}};
+                if (!v) return DispatchFailure{-32602, "Invalid value for option: max-download-limit"};
                 options.speed_limit = static_cast<falcon::BytesPerSecond>(*v);
             }
 
@@ -904,22 +879,22 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
             // 覆盖 / 自动改名），不再静默丢弃
             if (o.contains("split")) {
                 auto v = detail::parse_numeric_option(o["split"]);
-                if (!v) return json{{"error", json{{"code", -32602}, {"message", "Invalid value for option: split"}}}};
+                if (!v) return DispatchFailure{-32602, "Invalid value for option: split"};
                 options.max_connections = *v;
             }
             if (o.contains("continue")) {
                 auto v = detail::parse_bool_option(o["continue"]);
-                if (!v) return json{{"error", json{{"code", -32602}, {"message", "Invalid value for option: continue"}}}};
+                if (!v) return DispatchFailure{-32602, "Invalid value for option: continue"};
                 options.resume_enabled = *v;
             }
             if (o.contains("allow-overwrite")) {
                 auto v = detail::parse_bool_option(o["allow-overwrite"]);
-                if (!v) return json{{"error", json{{"code", -32602}, {"message", "Invalid value for option: allow-overwrite"}}}};
+                if (!v) return DispatchFailure{-32602, "Invalid value for option: allow-overwrite"};
                 options.overwrite_existing = *v;
             }
             if (o.contains("auto-file-renaming")) {
                 auto v = detail::parse_bool_option(o["auto-file-renaming"]);
-                if (!v) return json{{"error", json{{"code", -32602}, {"message", "Invalid value for option: auto-file-renaming"}}}};
+                if (!v) return DispatchFailure{-32602, "Invalid value for option: auto-file-renaming"};
                 options.auto_file_renaming = *v;
             }
 
@@ -927,13 +902,13 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
             // DownloadOptions 并随任务持久化，不再声称有引擎侧门禁
             if (o.contains("file-allocation")) {
                 if (!o["file-allocation"].is_string()) {
-                    return json{{"error", json{{"code", -32602}, {"message", "Invalid value for option: file-allocation"}}}};
+                    return DispatchFailure{-32602, "Invalid value for option: file-allocation"};
                 }
                 options.file_allocation = o["file-allocation"].get<std::string>();
             }
             if (o.contains("conditional-get")) {
                 auto v = detail::parse_bool_option(o["conditional-get"]);
-                if (!v) return json{{"error", json{{"code", -32602}, {"message", "Invalid value for option: conditional-get"}}}};
+                if (!v) return DispatchFailure{-32602, "Invalid value for option: conditional-get"};
                 options.conditional_get = *v;
             }
 
@@ -975,8 +950,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
                 if (!o["p2sp-share"].is_string() ||
                     (o["p2sp-share"].get<std::string>() != "true" &&
                      o["p2sp-share"].get<std::string>() != "false")) {
-                    return json{{"error", json{{"code", -32602},
-                                               {"message", "p2sp-share must be \"true\" or \"false\""}}}};
+                    return DispatchFailure{-32602, "p2sp-share must be \"true\" or \"false\""};
                 }
                 options.p2sp_share = o["p2sp-share"].get<std::string>();
             }
@@ -1002,7 +976,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
 
         auto task = engine_->add_task(url, options);
         if (!task) {
-            return json{{"error", json{{"code", 1}, {"message", "Unsupported URL"}}}};
+            return DispatchFailure{1, "Unsupported URL"};
         }
 
 #ifdef FALCON_HAS_SQLITE3
@@ -1032,11 +1006,11 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
 
     if (method == "aria2.tellStatus") {
         if (!params.is_array() || params.empty() || !params[0].is_string()) {
-            return json{{"error", json{{"code", -32602}, {"message", "Invalid params"}}}};
+            return DispatchFailure{-32602, "Invalid params"};
         }
         auto tid = detail::gid_to_task_id(params[0].get<std::string>());
         if (!tid) {
-            return json{{"error", json{{"code", 2}, {"message", "Task not found"}}}};
+            return DispatchFailure{2, "Task not found"};
         }
         // 引擎内存态优先；引擎查不到时（重启后终态历史）回落到 storage
         if (auto task = engine_->get_task(*tid)) {
@@ -1049,16 +1023,16 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
             }
         }
 #endif
-        return json{{"error", json{{"code", 2}, {"message", "Task not found"}}}};
+        return DispatchFailure{2, "Task not found"};
     }
 
     if (method == "aria2.getFiles" || method == "aria2.getUris" || method == "aria2.getOption") {
         if (!params.is_array() || params.empty() || !params[0].is_string()) {
-            return json{{"error", json{{"code", -32602}, {"message", "Invalid params"}}}};
+            return DispatchFailure{-32602, "Invalid params"};
         }
         auto tid = detail::gid_to_task_id(params[0].get<std::string>());
         if (!tid) {
-            return json{{"error", json{{"code", 2}, {"message", "Task not found"}}}};
+            return DispatchFailure{2, "Task not found"};
         }
 
         auto task = engine_->get_task(*tid);
@@ -1068,7 +1042,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
             record = storage_->get_task(*tid);
         }
         if (!task && !record) {
-            return json{{"error", json{{"code", 2}, {"message", "Task not found"}}}};
+            return DispatchFailure{2, "Task not found"};
         }
         if (method == "aria2.getFiles") {
             if (task) {
@@ -1085,7 +1059,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         return detail::download_options_to_json(task ? task->options() : record->options);
 #else
         if (!task) {
-            return json{{"error", json{{"code", 2}, {"message", "Task not found"}}}};
+            return DispatchFailure{2, "Task not found"};
         }
         if (method == "aria2.getFiles") {
             return detail::files_json(task->output_path(), task->total_bytes(),
@@ -1102,21 +1076,21 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         method == "aria2.unpause" ||
         method == "aria2.remove" || method == "aria2.forceRemove") {
         if (!params.is_array() || params.empty() || !params[0].is_string()) {
-            return json{{"error", json{{"code", -32602}, {"message", "Invalid params"}}}};
+            return DispatchFailure{-32602, "Invalid params"};
         }
         const std::string gid = params[0].get<std::string>();
         auto tid = detail::gid_to_task_id(gid);
         if (!tid) {
-            return json{{"error", json{{"code", 2}, {"message", "Task not found"}}}};
+            return DispatchFailure{2, "Task not found"};
         }
         auto task = engine_->get_task(*tid);
         if (!task) {
-            return json{{"error", json{{"code", 2}, {"message", "Task not found"}}}};
+            return DispatchFailure{2, "Task not found"};
         }
 
         if (method == "aria2.pause" || method == "aria2.forcePause") {
             if (!engine_->pause_task(*tid)) {
-                return json{{"error", json{{"code", 1}, {"message", "Pause failed"}}}};
+                return DispatchFailure{1, "Pause failed"};
             }
 #ifdef FALCON_HAS_SQLITE3
             // Update storage
@@ -1126,7 +1100,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         }
         if (method == "aria2.unpause") {
             if (!engine_->resume_task(*tid)) {
-                return json{{"error", json{{"code", 1}, {"message", "Resume failed"}}}};
+                return DispatchFailure{1, "Resume failed"};
             }
 #ifdef FALCON_HAS_SQLITE3
             // Update storage - task will be in Downloading state
@@ -1141,7 +1115,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         }
         // aria2.remove / aria2.forceRemove
         if (!engine_->cancel_task(*tid)) {
-            return json{{"error", json{{"code", 1}, {"message", "Remove failed"}}}};
+            return DispatchFailure{1, "Remove failed"};
         }
 #ifdef FALCON_HAS_SQLITE3
         // Update storage
@@ -1161,7 +1135,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
 
     if (method == "aria2.tellWaiting") {
         if (!params.is_array() || params.size() < 2) {
-            return json{{"error", json{{"code", -32602}, {"message", "Invalid params"}}}};
+            return DispatchFailure{-32602, "Invalid params"};
         }
         const int offset = params[0].is_number_integer() ? params[0].get<int>() : std::stoi(params[0].get<std::string>());
         const int num = params[1].is_number_integer() ? params[1].get<int>() : std::stoi(params[1].get<std::string>());
@@ -1189,7 +1163,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
 
     if (method == "aria2.tellStopped") {
         if (!params.is_array() || params.size() < 2) {
-            return json{{"error", json{{"code", -32602}, {"message", "Invalid params"}}}};
+            return DispatchFailure{-32602, "Invalid params"};
         }
         const int offset = params[0].is_number_integer() ? params[0].get<int>() : std::stoi(params[0].get<std::string>());
         const int num = params[1].is_number_integer() ? params[1].get<int>() : std::stoi(params[1].get<std::string>());
@@ -1219,11 +1193,11 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
 
     if (method == "aria2.removeDownloadResult") {
         if (!params.is_array() || params.empty() || !params[0].is_string()) {
-            return json{{"error", json{{"code", -32602}, {"message", "Invalid params"}}}};
+            return DispatchFailure{-32602, "Invalid params"};
         }
         auto tid = detail::gid_to_task_id(params[0].get<std::string>());
         if (!tid) {
-            return json{{"error", json{{"code", 2}, {"message", "Task not found"}}}};
+            return DispatchFailure{2, "Task not found"};
         }
 
         bool existed = false;
@@ -1231,8 +1205,7 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
             existed = true;
             // 引擎只允许移除终态任务；活动任务返回失败
             if (!engine_->remove_task(*tid)) {
-                return json{{"error", json{{"code", 1},
-                                           {"message", "Task cannot be removed while active"}}}};
+                return DispatchFailure{1, "Task cannot be removed while active"};
             }
         }
 #ifdef FALCON_HAS_SQLITE3
@@ -1244,17 +1217,19 @@ nlohmann::json JsonRpcServer::dispatch_rpc(const std::string& method, nlohmann::
         }
 #endif
         if (!existed) {
-            return json{{"error", json{{"code", 2}, {"message", "Task not found"}}}};
+            return DispatchFailure{2, "Task not found"};
         }
         return "OK";
     }
 
-    return json{{"error", json{{"code", -32601}, {"message", "Method not found"}}}};
+    return DispatchFailure{-32601, "Method not found"};
 }
 
 JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc_outcome(
     const std::string& method, nlohmann::json params) {
-    auto value = dispatch_rpc(method, std::move(params));
+    auto outcome = dispatch_rpc(method, std::move(params));
+    if (std::holds_alternative<DispatchFailure>(outcome)) return outcome;
+    auto value = std::get<json>(std::move(outcome));
     // Compatibility adapter for legacy handlers while they migrate to explicit
     // DispatchFailure returns. Transport code consumes the tagged outcome.
     // Swarm status is a provider-defined success payload. Its schema is not

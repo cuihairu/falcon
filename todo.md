@@ -31,7 +31,7 @@
 - [x] RPC-TYPE-001 [P1] 在 common 中建立共享 RPC 基础类型。现有实现包含 `RequestId`、`RpcFailure`、`RpcResult<T>`，后续任务命令和状态契约均保持协议无关；类型由后续 RPC-TYPE-002/003 扩展。VS 2026 Developer PowerShell 编译 RPC 客户端成功。
 - [x] RPC-TYPE-002 [P1] 引入协议无关的 `CreateTaskCommand`/`CreateTaskResult`，由 HTTP JSON-RPC 客户端作为 aria2 兼容适配器映射到 `aria2.addUri`；旧 `add_uri` 接口保留。新增回环成功与空来源校验测试。VS 2026 Developer PowerShell 下 `falcon_daemon_rpc_client_tests` 编译通过，新增 2 项测试直接运行 2/2 通过。WebSocket 类型化调用和桌面 DownloadOptions 映射仍待后续完善，本项范围不再声称覆盖它们。
 - [x] RPC-TYPE-003 [P1] 迁移 `aria2.tellStatus`。新增协议无关 `TaskState`，HTTP/WebSocket 客户端均提供类型化单项查询，aria2 适配器拒绝非法状态和计数字符串并保留大整数精度；缺失 peer_count 与真实零值分开表示。活动、等待、历史列表沿用同一 `snapshots_from_status_array` → `TaskSnapshot` 映射。新增测试覆盖单项 HTTP 查询、大整数上限、溢出、缺失/零值和未知状态。VS 2026 Developer PowerShell 构建 `falcon_daemon_rpc_client_tests` 成功，完整目标 84/84 通过。
-- [ ] RPC-TYPE-004 [P1] 用显式成功或失败类型替换分发器对 `error` 键的判断。JSON-RPC 与 `system.multicall` 消费 `DispatchOutcome`，legacy handler 错误仍由归一化入口兼容；MCP 的两个判断映射工具业务错误及聚合查询错误，尚待迁移。variant 成功/未知方法错误、multicall 混合成功失败、swarm 成功载荷含 `error` 字段、pairExchange 字符串错误及 SFTP/SMB 不可达分类共 5 项测试在启用 SFTP/SMB 插件的 `build-verify` 均通过。完整 147 项 daemon RPC 套件因 capability gate 测试触发 Windows SEH 后停滞并中断，未全量通过。legacy 错误键归一化和 MCP 显式结果迁移仍待完成。
+- [ ] RPC-TYPE-004 [P1] 用显式成功或失败类型替换分发器对 `error` 键的判断。dispatcher 直接生成的错误分支已改为 `DispatchFailure`，JSON-RPC 与 `system.multicall` 消费 `DispatchOutcome`。opaque legacy service 回调仍通过兼容入口识别错误 JSON，需继续逐个改成显式结果；MCP 的工具业务错误包装和聚合查询错误也需迁移。启用 SFTP/SMB 插件的 `build-verify` 下，variant 分支、multicall、swarm 成功载荷含 `error`、pairExchange 字符串错误和 SFTP/SMB 不可达共 6 项相关测试通过。完整 daemon RPC 套件在 Windows capability gate/WebSocket 测试发生 SEH 并停滞，尚未全量通过。
 - [ ] RPC-TYPE-005 [P2] 以 `falcon.onProgress` 为首个类型化通知，逐步覆盖其他任务、设备和 swarm 方法。登记字段、单位和兼容行为，确认未知通知不干扰正常响应。
 
 ## 桌面界面
