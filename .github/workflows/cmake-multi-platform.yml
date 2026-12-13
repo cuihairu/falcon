@@ -234,16 +234,11 @@ jobs:
                          else "echo 'xcrun: no SDK xcrun behind shim' >&2; exit 1\n"))
           os.chmod("/usr/local/bin/xcrun", 0o755)
           PY
-          # drogon v1.9.11's config asks for `jsoncpp` (CONFIG) and falls back
-          # to its FindJsoncpp re-resolved in the CONFIG'S OWN scope: a hit
-          # there never reaches the consumer, so Drogon::Drogon's interface
-          # lists carry no jsoncpp include dir and drogon's own headers fail
-          # on <json/json.h> (run 48710067055). brew jsoncpp is built with
-          # meson, whose config writes back the CONFIG-branch variable
-          # `jsoncpp_FOUND` but never defines jsoncpp::jsoncpp, so drogon's
-          # FindJsoncpp (tried under `NOT jsoncpp_FOUND`) never runs and the
-          # target stays undefined. Replace the config with one that names
-          # the target; drogon links the brew bottle itself.
+          # drogon v1.9.11 links `Jsoncpp_lib`, defined by its cmake_modules
+          # FindJsoncpp on a module-mode hit. The config-mode hit below
+          # (`jsoncpp_FOUND`) skips that module; brew jsoncpp is also built
+          # with meson and never defines `jsoncpp::jsoncpp`. Point both names
+          # at the brew bottle in the replacement config.
           JSONCPP_PREFIX="$(brew --prefix jsoncpp)"
           mkdir -p /tmp/jsoncppcmake
           cat > /tmp/jsoncppcmake/jsoncppConfig.cmake <<JSONCPP
@@ -255,10 +250,24 @@ jobs:
               INTERFACE_INCLUDE_DIRECTORIES "${JSONCPP_PREFIX}/include"
               INTERFACE_LINK_LIBRARIES "${JSONCPP_PREFIX}/lib/libjsoncpp.dylib")
           endif()
+          # drogon v1.9.11 links the module-mode name `Jsoncpp_lib`, not the
+          # config-mode `jsoncpp::jsoncpp`; without it the exported
+          # Drogon::Drogon carries no jsoncpp include dir and its headers
+          # fail on <json/json.h> (run 48974588700, the earlier patch only
+          # added a DROGON_INCLUDE_DIRS variable that the config overwrites).
+          if(NOT TARGET Jsoncpp_lib)
+            add_library(Jsoncpp_lib INTERFACE IMPORTED)
+            set_target_properties(Jsoncpp_lib PROPERTIES
+              INTERFACE_INCLUDE_DIRECTORIES "${JSONCPP_PREFIX}/include"
+              INTERFACE_LINK_LIBRARIES "${JSONCPP_PREFIX}/lib/libjsoncpp.dylib")
+          endif()
           JSONCPP
           sudo mkdir -p /usr/local/lib/cmake/jsoncpp
           sudo cp /tmp/jsoncppcmake/jsoncppConfig.cmake \
             /usr/local/lib/cmake/jsoncpp/jsoncppConfig.cmake
+          grep -q "add_library(Jsoncpp_lib" \
+            /usr/local/lib/cmake/jsoncpp/jsoncppConfig.cmake \
+            || { echo "::error::jsoncpp config lacks Jsoncpp_lib (drogon's link name)"; exit 1; }
           git clone --depth 1 --recurse-submodules --shallow-submodules -b v1.9.11 \
             https://github.com/drogonframework/drogon.git /tmp/drogon
           # Build-time dependencies resolved in drogon's own configure only
@@ -350,7 +359,10 @@ jobs:
           # 4.x keg in /opt/homebrew/lib (trantor v1.9.11 does not link
           # against it), as in drogon's own configure.
           mkdir -p /tmp/drogon-probe
-          printf '#include <drogon/drogon.h>\nint main() { auto &a = drogon::app(); return a.getLoop()->isInLoopThread() ? 0 : 1; }\n' \
+          # Include the headers accountd really uses (<drogon/HttpRequest.h>
+          # pulls <json/json.h> and <trantor/...>) so a missing include dir on
+          # the interface fails here, not in the falcon build.
+          printf '#include <drogon/drogon.h>\n#include <drogon/HttpRequest.h>\n#include <drogon/orm/DbClient.h>\nint main() { auto &a = drogon::app(); return a.getLoop()->isInLoopThread() ? 0 : 1; }\n' \
             > /tmp/drogon-probe/main.cpp
           printf 'cmake_minimum_required(VERSION 3.15)\nproject(p CXX)\nfind_package(Drogon CONFIG REQUIRED)\nadd_executable(p main.cpp)\ntarget_link_libraries(p PRIVATE Drogon::Drogon)\n' \
             > /tmp/drogon-probe/CMakeLists.txt
@@ -358,7 +370,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=20 \
             -DOPENSSL_ROOT_DIR="$OPENSSL_PREFIX" \
             -DZLIB_ROOT="$(brew --prefix zlib)" -DUUID_DIR="$UUID_DIR" \
-            "-DCMAKE_PREFIX_PATH=$(brew --prefix sqlite);$(brew --prefix zlib)"
+            "-DCMAKE_PREFIX_PATH=$(brew --prefix sqlite);$(brew --prefix zlib);$(brew --prefix jsoncpp)"
           cmake --build /tmp/drogon-probe/build \
             || { echo "::error::drogon consumer does not link"; exit 1; }
           # Prove it configured against 3.x, not the runner default 4.x.
@@ -572,9 +584,11 @@ jobs:
           # PRIVATE, so the exported interface carries no trantor at all
           # (LNK2001, run 48742607755).
           f="${{ github.workspace }}/build/vcpkg_installed/x64-windows/share/drogon/DrogonTargets.cmake"
-          python3 - "$f" <<'PY'
+          VCPKG_INST="${{ github.workspace }}/build/vcpkg_installed/x64-windows"
+          python3 - "$f" "$VCPKG_INST/include" "$VCPKG_INST/lib" <<'PY'
           import re, sys
-          path = sys.argv[1]
+          path, headers, libdir = (sys.argv[1], sys.argv[2].replace("\\", "/"),
+                                   sys.argv[3].replace("\\", "/"))
           try:
               text = open(path).read()
           except FileNotFoundError:
@@ -628,6 +642,36 @@ jobs:
           # failed with 18 trantor::* LNK2001.
           text = text.rstrip("\n") + "\n\n" + link + "\n"
           open(path, "w").write(text)
+          # Trantor is listed above but nothing defined its target: the
+          # import block names trantor's BUILD-tree target, and this export
+          # never ran find_dependency(Trantor). Define Trantor::Trantor next
+          # to the config (find_dependency reaches it via the config's own
+          # module path) and prove falcon's Configure can create it.
+          import os
+          drogon_dir = os.path.dirname(path)
+          if not drogon_dir.endswith("/share/drogon"):
+              sys.exit("unexpected drogon config dir: " + drogon_dir)
+          trantor_cfg = os.path.join(
+              drogon_dir[:-len("drogon")] + "trantor", "TrantorConfig.cmake")
+          if not os.path.isfile(trantor_cfg):
+              sys.exit("vcpkg trantor config missing: " + trantor_cfg)
+          g2 = path.rsplit("/", 1)[0] + "/FindTrantor.cmake"
+          open(g2, "w").write("\n".join([
+              "if(NOT TARGET Trantor::Trantor)",
+              "  find_library(_falcon_trantor_import NAMES trantor",
+              "    HINTS \"" + libdir + "\" NO_DEFAULT_PATH)",
+              "  add_library(Trantor::Trantor INTERFACE IMPORTED)",
+              "  set_property(TARGET Trantor::Trantor PROPERTY "
+              "INTERFACE_INCLUDE_DIRECTORIES \"" + headers + "\")",
+              "  if(_falcon_trantor_import)",
+              "    set_property(TARGET Trantor::Trantor PROPERTY "
+              "INTERFACE_LINK_LIBRARIES \"${_falcon_trantor_import}\")",
+              "  endif()",
+              "endif()",
+              "",
+          ]))
+          if not os.path.isfile(g2):
+              sys.exit("trantor module not written: " + g2)
           PY
           g="$(dirname "$f")/FindDrogon.cmake"
           grep -q "CONFIG:Release>:sqlite3>;\$<\$<CONFIG:Release>:Trantor::Trantor" "$g" \
@@ -656,6 +700,28 @@ jobs:
           -DFALCON_BUILD_DAEMON=OFF
           -DFALCON_BUILD_EXAMPLES=OFF
           -S ${{ github.workspace }}
+
+      # The vcpkg export's Drogon::Drogon lists trantor's BUILD-tree name,
+      # which only the site-generated Trantor::Trantor satisfies (the
+      # sibling drogon step writes it as FindTrantor.cmake). The header
+      # probe target fails at Configure when no Trantor::Trantor exists, so
+      # a successful Configure plus the generated module is the signal that
+      # accountd will link; without it the Build step dies on ~18 trantor
+      # LNK2001 (run 48974588700).
+      - name: Assert trantor module for drogon (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          BUILD="${{ steps.strings.outputs.build-output-dir }}"
+          grep -q '^CMAKE_GENERATOR:' "$BUILD/CMakeCache.txt" \
+            || { echo "::error::configure did not complete"; exit 1; }
+          MODULES="$BUILD/vcpkg_installed/x64-windows/share/drogon"
+          [ -n "$MODULES" ] && [ -f "$MODULES/FindTrantor.cmake" ] \
+            || { echo "::error::FindTrantor.cmake not found next to DrogonConfig"; exit 1; }
+          grep -q 'Trantor::Trantor' "$MODULES/FindTrantor.cmake" \
+            || { echo "::error::FindTrantor.cmake does not define Trantor::Trantor"; exit 1; }
+          echo "trantor module: $MODULES/FindTrantor.cmake"
 
       - name: Build
         # Windows 侧 BT 插件 TU 吞 libtorrent 重头（session.hpp 级），编译

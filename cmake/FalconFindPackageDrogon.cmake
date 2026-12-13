@@ -75,6 +75,41 @@ else()
     find_package(Drogon ${Drogon_FIND_VERSION} CONFIG QUIET)
 endif()
 
+# vcpkg's export sets INTERFACE_LINK_LIBRARIES to the BUILD-tree name
+# `trantor`, which no installed package defines (the installed target is
+# Trantor::Trantor); accountd then compiles but fails to link with ~18
+# trantor LNK2001 (run 48974588700). Rename the entry once the target
+# exists, and stay quiet without it (the header probe and link tests still
+# prove usability; CI's REQUIRED call turns the gap into a Configure error).
+if(TARGET Drogon::Drogon)
+    get_target_property(_FalconFindDrogon_link
+        Drogon::Drogon INTERFACE_LINK_LIBRARIES)
+    if(_FalconFindDrogon_link)
+        list(FIND _FalconFindDrogon_link "trantor"
+            _FalconFindDrogon_bare_trantor)
+        if(NOT _FalconFindDrogon_bare_trantor EQUAL -1)
+            if(TARGET Trantor::Trantor)
+                list(REMOVE_ITEM _FalconFindDrogon_link "trantor")
+                list(APPEND _FalconFindDrogon_link Trantor::Trantor)
+                set_property(TARGET Drogon::Drogon PROPERTY
+                    INTERFACE_LINK_LIBRARIES "${_FalconFindDrogon_link}")
+                if(NOT Drogon_FIND_QUIETLY)
+                    message(STATUS
+                        "drogon export: trantor -> Trantor::Trantor")
+                endif()
+            elseif(Drogon_FIND_REQUIRED)
+                message(FATAL_ERROR
+                    "drogon export links bare `trantor` but no "
+                    "Trantor::Trantor target exists (the site sets "
+                    "CMAKE_PREFIX_PATH; vcpkg CI writes FindTrantor.cmake "
+                    "next to DrogonConfig)")
+            endif()
+        endif()
+        unset(_FalconFindDrogon_bare_trantor)
+        unset(_FalconFindDrogon_link)
+    endif()
+endif()
+
 if(_FalconFindDrogon_sqlite_had)
     set(${_FalconFindDrogon_sqlite_memo} ${_FalconFindDrogon_sqlite_saved})
 else()
