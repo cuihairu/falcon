@@ -248,6 +248,19 @@ TEST(JsonRpcServerTest, ListMethods) {
     server.stop();
 }
 
+TEST(JsonRpcServerTest, DispatchOutcomeSeparatesSuccessAndUnknownMethodFailure) {
+    using falcon::daemon::rpc::JsonRpcServer;
+    falcon::DownloadEngine engine;
+    JsonRpcServer server(&engine, {});
+
+    auto success = server.dispatch_rpc_outcome("system.listMethods", json::array());
+    EXPECT_TRUE(std::holds_alternative<json>(success));
+    auto failure = server.dispatch_rpc_outcome("falcon.methodDoesNotExist",
+                                               json::array());
+    ASSERT_TRUE(std::holds_alternative<JsonRpcServer::DispatchFailure>(failure));
+    EXPECT_EQ(std::get<JsonRpcServer::DispatchFailure>(failure).code, -32601);
+}
+
 TEST(JsonRpcServerTest, SecretTokenRequired) {
     falcon::DownloadEngine engine;
     falcon::daemon::rpc::JsonRpcServerConfig cfg;
