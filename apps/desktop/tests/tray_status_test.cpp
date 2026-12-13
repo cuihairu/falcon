@@ -146,6 +146,18 @@ TEST(TrayIconTest, IdleIconCarriesNoBadgeColor)
     EXPECT_LT(pixels_near(image, QColor::fromString(QStringLiteral("#22c55e")), 30), 10);
 }
 
+TEST(TrayIconTest, IdleIconUsesFalconAppLogo)
+{
+    const QImage image = tray_icon(TrayActivity::Idle, 64)
+                             .pixmap(64, 64)
+                             .toImage()
+                             .convertToFormat(QImage::Format_ARGB32);
+    ASSERT_FALSE(image.isNull());
+    // The application mark has a dark background. The old F tile was
+    // transparent outside its small canvas and used a salmon background.
+    EXPECT_EQ(image.pixelColor(32, 4), QColor::fromString(QStringLiteral("#171018")));
+}
+
 TEST(TrayIconTest, FourStatesPairwiseDistinctAtTraySize)
 {
     const QVector<TrayActivity> states{

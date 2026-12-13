@@ -30,12 +30,12 @@ constexpr auto kBadgePaused = "#f59e0b";
 constexpr auto kBadgeCompleted = "#22c55e";
 constexpr auto kRingColor = "#ffffff";
 
-/// Base artwork: the prototype F mark, rendered with a transparent background.
+/// Base artwork: the Falcon app mark used by the window and application icon.
 QPixmap base_logo_pixmap(int size_px)
 {
     QPixmap pixmap(size_px, size_px);
     pixmap.fill(Qt::transparent);
-    QSvgRenderer renderer(QStringLiteral(":/icons/falcon-mark.svg"));
+    QSvgRenderer renderer(QStringLiteral(":/icons/falcon.svg"));
     {
         QPainter painter(&pixmap);
         painter.setRenderHint(QPainter::Antialiasing, true);
