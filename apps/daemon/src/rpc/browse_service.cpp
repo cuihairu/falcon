@@ -21,12 +21,12 @@ namespace fs = std::filesystem;
 namespace {
 
 using json = nlohmann::json;
+using falcon::daemon::rpc::RpcDispatchFailure;
 
 constexpr int kBrowseErrorCode = -32000;  ///< JSON-RPC server error 段起点
 
-json browse_error(const std::string& message) {
-    return json{{"error", json{{"code", kBrowseErrorCode},
-                               {"message", message}}}};
+RpcDispatchFailure browse_error(const std::string& message) {
+    return {kBrowseErrorCode, message};
 }
 
 /// 词法归一（解 "."/".." 与重复分隔符）；返回形如 "/a/b" 的 POSIX 风格
@@ -178,13 +178,12 @@ BrowseService::BrowseService(std::string downloads_root,
 
 BrowseService::~BrowseService() = default;
 
-nlohmann::json BrowseService::list_downloads_dir(const nlohmann::json& params) {
+RpcDispatchOutcome BrowseService::list_downloads_dir(const nlohmann::json& params) {
     if (downloads_root_.empty()) {
         return browse_error("Download directory browsing is disabled");
     }
     if (!params.is_array() || params.empty() || !params[0].is_string()) {
-        return json{{"error", json{{"code", -32602},
-                                   {"message", "Invalid params"}}}};
+        return RpcDispatchFailure{-32602, "Invalid params"};
     }
     const std::string rel = normalize_rel_path(params[0].get<std::string>());
     const fs::path target = fs::path(downloads_root_) / fs::path(rel).relative_path();
@@ -280,11 +279,10 @@ falcon::IResourceBrowser* BrowseService::browser_for(
     return raw;
 }
 
-nlohmann::json BrowseService::list_storage_dir(const nlohmann::json& params) {
+RpcDispatchOutcome BrowseService::list_storage_dir(const nlohmann::json& params) {
     if (!params.is_array() || params.size() < 2 || !params[0].is_string()
         || !params[1].is_string()) {
-        return json{{"error", json{{"code", -32602},
-                                   {"message", "Invalid params"}}}};
+        return RpcDispatchFailure{-32602, "Invalid params"};
     }
     const std::string& name = params[0].get<std::string>();
     const std::string path = normalize_rel_path(params[1].get<std::string>());

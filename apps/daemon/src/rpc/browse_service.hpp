@@ -22,6 +22,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include "rpc_dispatch_result.hpp"
+
 #include <map>
 #include <memory>
 #include <mutex>
@@ -61,15 +63,15 @@ public:
 
     /// falcon.listDir params = [path]（token 已剥离）→
     /// {path, entries:[{name,type,size,mtime}]}，目录在前按名排序。
-    /// 越界/不存在 → {"error":{code,message}}
-    nlohmann::json list_downloads_dir(const nlohmann::json& params);
+    /// 越界/不存在 → RpcDispatchFailure
+    RpcDispatchOutcome list_downloads_dir(const nlohmann::json& params);
 
     /// falcon.listStorages params = [] → [{name,type}]（不含任何凭据）
     nlohmann::json list_storages(const nlohmann::json& params);
 
     /// falcon.listStorageDir params = [name, path] → 同 listDir 形状。
-    /// 未知名 / 连接失败 / 列表失败 → {"error":{code,message}}
-    nlohmann::json list_storage_dir(const nlohmann::json& params);
+    /// 未知名 / 连接失败 / 列表失败 → RpcDispatchFailure
+    RpcDispatchOutcome list_storage_dir(const nlohmann::json& params);
 
 private:
     /// 连接缓存查找 + 懒建；返回空指针 = 资源浏览器宏关闭（不可用）

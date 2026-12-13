@@ -59,7 +59,7 @@ bool RpcTransferTransport::send_frame(
     const std::vector<std::uint8_t>& frame) {
     // 引擎 worker 线程：解析拿 transfer id 查路由（锁内只查表），帧泵
     // POST 在锁外。返回值语义 = 帧是否真的交给对端：无路由/形状非法/
-    // 对端回 error 都算"没发出去"，让 TransferService 立刻失败对应传送，
+    // 对端显式 RPC failure 都算"没发出去"，让 TransferService 立刻失败对应传送，
     // 而不是等看门狗超时（DDC-005b OFFER 停摆）。
     std::uint8_t type = 0;
     nlohmann::json body;
@@ -76,10 +76,12 @@ bool RpcTransferTransport::send_frame(
         endpoint = it->second;
     }
     if (endpoint.empty() || !deps_.post_frame) return false;
-    const nlohmann::json response =
+    const RpcDispatchOutcome response =
         deps_.post_frame(endpoint, to_hex(frame), deps_.self_endpoint);
-    // 对端 result 形状 = 帧已入站；error 或空响应 = 没送到
-    return response.is_object() && !response.contains("error");
+    // 对端 result 形状 = 帧已入站；typed failure = 没送到
+    if (std::holds_alternative<RpcDispatchFailure>(response)) return false;
+    const auto& result = std::get<nlohmann::json>(response);
+    return result.is_object();
 }
 
 } // namespace falcon::daemon::rpc

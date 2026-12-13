@@ -747,9 +747,10 @@ TEST(McpServerDirectTest, ListTasksDispatchErrorPropagates) {
     ASSERT_TRUE(it != r.headers.end());
     const std::string sid = it->second;
 
-    auto mock_dispatch = [](const std::string& method, json) -> json {
+    auto mock_dispatch = [](const std::string& method, json)
+                             -> falcon::daemon::rpc::RpcDispatchOutcome {
         if (method == "aria2.tellActive")
-            return json{{"error", json{{"code", 2}, {"message", "boom"}}}};
+            return falcon::daemon::rpc::RpcDispatchFailure{2, "boom"};
         return json::array();
     };
     Req call;
@@ -764,6 +765,39 @@ TEST(McpServerDirectTest, ListTasksDispatchErrorPropagates) {
     EXPECT_EQ(body["result"].at("isError"), true);
     const std::string text = body["result"]["content"][0]["text"].get<std::string>();
     EXPECT_NE(text.find("boom"), std::string::npos) << text;
+}
+
+TEST(McpServerDirectTest, SuccessfulPayloadErrorFieldIsNotAnRpcFailure) {
+    falcon::daemon::rpc::McpServer server;
+    using Req = falcon::daemon::rpc::McpServer::Request;
+    using Resp = falcon::daemon::rpc::McpServer::Response;
+    const std::string token = "direct-secret";
+
+    Req init;
+    init.method = "POST";
+    init.headers["authorization"] = "Bearer " + token;
+    init.body = R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"direct","version":"0"}}})";
+    Resp response = server.handle_request(init, token,
+        [](const std::string&, json) { return json::object(); });
+    ASSERT_EQ(response.status_code, 200);
+    const std::string sid = response.headers.at("Mcp-Session-Id");
+
+    Req call;
+    call.method = "POST";
+    call.headers["authorization"] = "Bearer " + token;
+    call.headers["mcp-session-id"] = sid;
+    call.body = R"({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"falcon_get_task","arguments":{"gid":"1"}}})";
+    response = server.handle_request(call, token,
+        [](const std::string&, json) {
+            return json{{"gid", "1"}, {"error", "provider diagnostic"}};
+        });
+
+    ASSERT_EQ(response.status_code, 200);
+    const json body = json::parse(response.body);
+    ASSERT_TRUE(body.contains("result"));
+    EXPECT_FALSE(body["result"].value("isError", false));
+    EXPECT_EQ(body["result"]["structuredContent"]["error"],
+              "provider diagnostic");
 }
 
 

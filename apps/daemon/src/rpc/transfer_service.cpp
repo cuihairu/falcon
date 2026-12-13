@@ -34,8 +34,8 @@ constexpr std::uint8_t kFrameAck = 0x05;
 constexpr std::uint8_t kFrameDone = 0x06;
 constexpr std::uint8_t kFrameResult = 0x07;
 
-json error(int code, const std::string& message) {
-    return json{{"error", json{{"code", code}, {"message", message}}}};
+RpcDispatchFailure error(int code, const std::string& message) {
+    return {code, message};
 }
 
 const json* first_param(const json& params) {
@@ -286,7 +286,7 @@ void TransferService::enqueue_inbound(
 // RPC 面
 // ============================================================================
 
-nlohmann::json TransferService::submit_transfer(const json& params) {
+RpcDispatchOutcome TransferService::submit_transfer(const json& params) {
     const std::string device = param_string(params, 0);
     const std::string path = param_string(params, 1);
     if (device.empty() || path.empty()) {
@@ -359,7 +359,7 @@ nlohmann::json TransferService::submit_transfer(const json& params) {
     return record_to_json(record);
 }
 
-nlohmann::json TransferService::transfer_status(const json& params) {
+RpcDispatchOutcome TransferService::transfer_status(const json& params) {
     const std::string filter = param_string(params, 0);
     std::vector<TransferRecord> rows;
     {
@@ -389,7 +389,7 @@ nlohmann::json TransferService::transfer_status(const json& params) {
     return json{{"transfers", out}, {"summary", summary}};
 }
 
-nlohmann::json TransferService::cancel_transfer(const json& params) {
+RpcDispatchOutcome TransferService::cancel_transfer(const json& params) {
     const std::string id = param_string(params, 0);
     if (id.empty()) {
         return error(-32602, "Invalid params: need transfer id");

@@ -87,13 +87,8 @@ struct ProtocolError {
 
 /// 语义性参数错误（白名单外键/别名冲突）：业务错误形状，
 /// 由 wrap_tool_result 映射为 MCP result.isError。
-json business_error(std::string message) {
-    json e = json::object();
-    e["code"] = 1;
-    e["message"] = std::move(message);
-    json r = json::object();
-    r["error"] = std::move(e);
-    return r;
+RpcDispatchFailure business_error(std::string message) {
+    return {1, std::move(message)};
 }
 
 json slice_array(const json& arr, int64_t offset, int64_t limit) {
@@ -104,28 +99,21 @@ json slice_array(const json& arr, int64_t offset, int64_t limit) {
     return out;
 }
 
-/// dispatch 业务错误 {"error":{code,message}} → MCP result
-/// {isError:true, content:[text "Error(<code>): <message>"]}；
+/// 显式业务失败 → MCP result {isError:true, content:[text ...]}；
 /// 成功 → {content:[text], structuredContent: 结果}。
-json wrap_tool_result(json&& dispatched) {
-    if (dispatched.is_object() && dispatched.contains("error")) {
-        const json& err = dispatched.at("error");
-        const int code = err.contains("code") && err.at("code").is_number_integer()
-                             ? err.at("code").get<int>()
-                             : 1;
-        std::string message = err.contains("message") && err.at("message").is_string()
-                                  ? err.at("message").get<std::string>()
-                                  : std::string("unknown error");
+json wrap_tool_result(RpcDispatchOutcome&& outcome) {
+    if (auto* failure = std::get_if<RpcDispatchFailure>(&outcome)) {
         json content = json::array();
         json item = json::object();
         item["type"] = "text";
-        item["text"] = "Error(" + std::to_string(code) + "): " + message;
+        item["text"] = "Error(" + std::to_string(failure->code) + "): " + failure->message;
         content.push_back(std::move(item));
         json r = json::object();
         r["content"] = std::move(content);
         r["isError"] = true;
         return r;
     }
+    auto dispatched = std::get<json>(std::move(outcome));
     std::string text = dispatched.is_string() ? dispatched.get<std::string>()
                                               : dispatched.dump();
     json content = json::array();
@@ -154,9 +142,9 @@ const std::set<std::string>& allowed_add_uri_options() {
 
 /// 工具名 → aria2 方法翻译（设计文档 §3 翻译表）。
 /// 参数形状错误抛 ProtocolError；语义性参数错误与 dispatch 业务错误
-/// 以 {"error":{code,message}} 形状返回（调用方包成 result.isError）。
-json translate_tool_call(const std::string& tool, const json& args,
-                         const McpServer::DispatchFn& dispatch) {
+/// 以 RpcDispatchFailure 返回（调用方包成 result.isError）。
+RpcDispatchOutcome translate_tool_call(const std::string& tool, const json& args,
+                                       const McpServer::DispatchFn& dispatch) {
     auto require_string = [&](const char* key) {
         auto it = args.find(key);
         if (it == args.end() || !it->is_string())
@@ -223,14 +211,15 @@ json translate_tool_call(const std::string& tool, const json& args,
         }
 
         json tasks = json::array();
-        json error;
-        auto append = [&](json r) {
-            if (r.is_object() && r.contains("error")) {
-                error = std::move(r);
+        std::optional<RpcDispatchFailure> failure;
+        auto append = [&](RpcDispatchOutcome outcome) {
+            if (auto* err = std::get_if<RpcDispatchFailure>(&outcome)) {
+                failure = std::move(*err);
                 return;
             }
+            auto r = std::get<json>(std::move(outcome));
             if (!r.is_array()) {
-                error = business_error("Unexpected non-array response from daemon query");
+                failure = business_error("Unexpected non-array response from daemon query");
                 return;
             }
             for (auto& t : r) tasks.push_back(std::move(t));
@@ -243,13 +232,13 @@ json translate_tool_call(const std::string& tool, const json& args,
             append(dispatch("aria2.tellStopped", json::array({offset, limit})));
         } else {  // all：三队列合并后统一切片
             append(dispatch("aria2.tellActive", json::array()));
-            if (error.is_null())
+            if (!failure)
                 append(dispatch("aria2.tellWaiting", json::array({0, 100000})));
-            if (error.is_null())
+            if (!failure)
                 append(dispatch("aria2.tellStopped", json::array({0, 100000})));
         }
-        if (!error.is_null())
-            return error;
+        if (failure)
+            return std::move(*failure);
         const int64_t total = static_cast<int64_t>(tasks.size());
         if (status == "all" || status == "active")
             tasks = slice_array(tasks, offset, limit);
@@ -549,7 +538,7 @@ McpServer::Response McpServer::handle_request(const Request& req,
             return json_response(200, "OK",
                                  rpc_error(id, -32602, "Unknown tool: " + tool));
         try {
-            json business = translate_tool_call(tool, args, dispatch);
+            auto business = translate_tool_call(tool, args, dispatch);
             return json_response(200, "OK",
                                  rpc_result(id, wrap_tool_result(std::move(business))));
         } catch (const ProtocolError& e) {

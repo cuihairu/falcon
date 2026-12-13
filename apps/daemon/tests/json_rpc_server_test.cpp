@@ -72,6 +72,12 @@ const SigpipeImmunity falcon_test_sigpipe_immunity;
 
 using json = nlohmann::json;
 
+json rpc_outcome_json(falcon::daemon::rpc::RpcDispatchOutcome outcome) {
+    if (auto* value = std::get_if<json>(&outcome)) return std::move(*value);
+    const auto& failure = std::get<falcon::daemon::rpc::RpcDispatchFailure>(outcome);
+    return json{{"error", {{"code", failure.code}, {"message", failure.message}}}};
+}
+
 #ifdef _WIN32
 using recv_send_size_t = int;
 static int socket_close(int fd) { return ::closesocket(static_cast<SOCKET>(fd)); }
@@ -253,10 +259,9 @@ TEST(JsonRpcServerTest, DispatchOutcomeSeparatesSuccessAndUnknownMethodFailure) 
     falcon::DownloadEngine engine;
     JsonRpcServer server(&engine, {});
 
-    auto success = server.dispatch_rpc_outcome("system.listMethods", json::array());
+    auto success = server.dispatch_rpc("system.listMethods", json::array());
     EXPECT_TRUE(std::holds_alternative<json>(success));
-    auto failure = server.dispatch_rpc_outcome("falcon.methodDoesNotExist",
-                                               json::array());
+    auto failure = server.dispatch_rpc("falcon.methodDoesNotExist", json::array());
     ASSERT_TRUE(std::holds_alternative<JsonRpcServer::DispatchFailure>(failure));
     EXPECT_EQ(std::get<JsonRpcServer::DispatchFailure>(failure).code, -32601);
 }
@@ -268,8 +273,7 @@ TEST(JsonRpcServerTest, DispatchOutcomePreservesErrorFieldInSwarmPayload) {
     server.set_swarm_status_handler([] {
         return json{{"error", "provider diagnostic"}, {"enabled", true}};
     });
-    auto outcome = server.dispatch_rpc_outcome("falcon.swarm.status",
-                                               json::array());
+    auto outcome = server.dispatch_rpc("falcon.swarm.status", json::array());
     ASSERT_TRUE(std::holds_alternative<json>(outcome));
     EXPECT_EQ(std::get<json>(outcome)["error"], "provider diagnostic");
 }
@@ -284,8 +288,7 @@ TEST(JsonRpcServerTest, MulticallKeepsPerMethodFailureSeparateFromSuccess) {
         json{{"methodName", "falcon.methodDoesNotExist"},
              {"params", json::array()}},
     });
-    auto outcome = server.dispatch_rpc_outcome(
-        "system.multicall", json::array({calls}));
+    auto outcome = server.dispatch_rpc("system.multicall", json::array({calls}));
     ASSERT_TRUE(std::holds_alternative<json>(outcome));
     const auto& results = std::get<json>(outcome);
     ASSERT_EQ(results.size(), 2u);
@@ -1080,20 +1083,20 @@ TEST(JsonRpcServerPairingTest, ExpiredSessionRejectedByInjectedClock) {
         pairing_store_path("expired").generic_string(), 60,
         [now] { return *now; });
 
-    json started = service.start_pairing(json::array());
+    json started = rpc_outcome_json(service.start_pairing(json::array()));
     ASSERT_TRUE(started.contains("code"));
     EXPECT_EQ(started["expires_at"].get<std::int64_t>(), 1060);
 
     // 有效期内可确认
     const std::string code = started["code"];
-    json ok = service.confirm_pairing(json::array({code, "a", "dev-a"}));
+    json ok = rpc_outcome_json(service.confirm_pairing(json::array({code, "a", "dev-a"})));
     ASSERT_TRUE(ok.contains("paired"));
 
     // 越过有效期：会话即刻作废（惰性清扫）+ 状态里 session 为 null
     *now = 1061;
     json status = service.pair_status(json::array());
     EXPECT_TRUE(status["session"].is_null());
-    json late = service.confirm_pairing(json::array({code, "b", "dev-b"}));
+    json late = rpc_outcome_json(service.confirm_pairing(json::array({code, "b", "dev-b"})));
     ASSERT_TRUE(late.contains("error"));
     EXPECT_NE(std::string(late["error"]["message"]).find("过期"),
               std::string::npos);
@@ -1104,18 +1107,18 @@ TEST(JsonRpcServerPairingTest, ExpiredSessionRejectedByInjectedClock) {
 TEST(JsonRpcServerPairingTest, StartSupersedesPreviousCode) {
     falcon::daemon::rpc::PairingService service(
         pairing_store_path("supersede").generic_string());
-    json first = service.start_pairing(json::array());
-    json second = service.start_pairing(json::array());
+    json first = rpc_outcome_json(service.start_pairing(json::array()));
+    json second = rpc_outcome_json(service.start_pairing(json::array()));
     ASSERT_TRUE(first.contains("code") && second.contains("code"));
     const std::string code1 = first["code"];
     const std::string code2 = second["code"];
     EXPECT_NE(code1, code2);
 
-    json stale = service.confirm_pairing(json::array({code1, "旧对端"}));
+    json stale = rpc_outcome_json(service.confirm_pairing(json::array({code1, "旧对端"})));
     ASSERT_TRUE(stale.contains("error"));
     EXPECT_NE(std::string(stale["error"]["message"]).find("配对码不正确"),
               std::string::npos);
-    json fresh = service.confirm_pairing(json::array({code2, "新对端"}));
+    json fresh = rpc_outcome_json(service.confirm_pairing(json::array({code2, "新对端"})));
     EXPECT_TRUE(fresh.contains("paired"));
     EXPECT_EQ(service.pair_status(json::array())["devices"].size(), 1u);
 }
@@ -1125,22 +1128,22 @@ TEST(JsonRpcServerPairingTest, CancelAndAbsentSessionAndBadParams) {
         pairing_store_path("cancel").generic_string());
 
     // 无会话确认 → 清晰报错；坏参数 → -32602
-    json absent = service.confirm_pairing(json::array({"FLCN-AAAAA-BBBBB", "x"}));
+    json absent = rpc_outcome_json(service.confirm_pairing(json::array({"FLCN-AAAAA-BBBBB", "x"})));
     ASSERT_TRUE(absent.contains("error"));
     EXPECT_EQ(absent["error"]["code"], -32000);
-    json bad = service.confirm_pairing(json::array({"", "x"}));
+    json bad = rpc_outcome_json(service.confirm_pairing(json::array({"", "x"})));
     EXPECT_EQ(bad["error"]["code"], -32602);
-    json no_name = service.confirm_pairing(json::array({"FLCN-AAAAA-BBBBB", ""}));
+    json no_name = rpc_outcome_json(service.confirm_pairing(json::array({"FLCN-AAAAA-BBBBB", ""})));
     EXPECT_EQ(no_name["error"]["code"], -32602);
 
     // 发起 → 取消 → 确认失效；再取消幂等成功
-    json started = service.start_pairing(json::array());
+    json started = rpc_outcome_json(service.start_pairing(json::array()));
     ASSERT_TRUE(started.contains("code"));
     const std::string code = started["code"];
     json cancelled = service.cancel_pairing(json::array());
     EXPECT_TRUE(cancelled.contains("cancelled"));
     EXPECT_TRUE(service.pair_status(json::array())["session"].is_null());
-    json dead = service.confirm_pairing(json::array({code, "x"}));
+    json dead = rpc_outcome_json(service.confirm_pairing(json::array({code, "x"})));
     EXPECT_TRUE(dead.contains("error"));
     EXPECT_TRUE(service.cancel_pairing(json::array()).contains("cancelled"));
 }
@@ -1149,9 +1152,9 @@ TEST(JsonRpcServerPairingTest, DevicesPersistAcrossRestartAndRemove) {
     const auto path = pairing_store_path("persist").generic_string();
     {
         falcon::daemon::rpc::PairingService service(path);
-        json started = service.start_pairing(json::array());
+        json started = rpc_outcome_json(service.start_pairing(json::array()));
         const std::string code = started["code"];
-        json ok = service.confirm_pairing(json::array({code, "台式机", "dev-desk"}));
+        json ok = rpc_outcome_json(service.confirm_pairing(json::array({code, "台式机", "dev-desk"})));
         ASSERT_TRUE(ok.contains("paired"));
     }
     // 新实例从台账文件恢复
@@ -1164,10 +1167,10 @@ TEST(JsonRpcServerPairingTest, DevicesPersistAcrossRestartAndRemove) {
         // 新实例无会话（会话不持久化——过期语义由本机时钟驱动）
         EXPECT_TRUE(status["session"].is_null());
 
-        json removed = service.remove_device(json::array({"dev-desk"}));
+        json removed = rpc_outcome_json(service.remove_device(json::array({"dev-desk"})));
         ASSERT_TRUE(removed.contains("removed"));
         EXPECT_EQ(removed["devices"].size(), 0u);
-        json unknown = service.remove_device(json::array({"dev-desk"}));
+        json unknown = rpc_outcome_json(service.remove_device(json::array({"dev-desk"})));
         EXPECT_EQ(unknown["error"]["code"], -32000);
     }
     // 移除同样落盘
@@ -1334,7 +1337,7 @@ TEST(JsonRpcServerPairingTest, PairExchangeLoopbackRegistersVerifiedDevice) {
 TEST(JsonRpcServerPairingTest, PairExchangeWrongCodeFailsWithReason) {
     falcon::daemon::rpc::PairingService service(
         pairing_store_path("proto-wrong").generic_string());
-    json started = service.start_pairing(json::array());
+    json started = rpc_outcome_json(service.start_pairing(json::array()));
     ASSERT_TRUE(started.contains("code"));
     std::string wrong = started["code"].get<std::string>();
     // 末字符换成字符表里的另一个符号（同形状、不同码）
@@ -1350,7 +1353,7 @@ TEST(JsonRpcServerPairingTest, PairExchangeWrongCodeFailsWithReason) {
     ASSERT_TRUE(initiator);
 
     auto pump = [&](const std::vector<uint8_t>& frame) {
-        return service.pair_exchange(json::array({frames_to_hex(frame)}));
+        return rpc_outcome_json(service.pair_exchange(json::array({frames_to_hex(frame)})));
     };
     const auto start_frames = initiator->start();
     ASSERT_EQ(start_frames.size(), 1u);
@@ -1368,17 +1371,16 @@ TEST(JsonRpcServerPairingTest, PairExchangeWrongCodeFailsWithReason) {
     const auto ca = initiator->feed(p_b);
     ASSERT_EQ(ca.size(), 1u);
     json r2 = pump(ca[0]);
-    // 应答方验 cA 失败：failed + 清晰原因（confirmation mismatch）
-    ASSERT_TRUE(r2.contains("state")) << r2.dump();
-    EXPECT_EQ(r2["state"], "failed");
-    ASSERT_TRUE(r2.contains("error"));
-    EXPECT_NE(r2["error"].get<std::string>().find("confirmation"),
+    // 应答方验 cA 失败：typed RPC failure + 会话状态保留原因
+    ASSERT_TRUE(r2.contains("error")) << r2.dump();
+    EXPECT_EQ(r2["error"]["code"], -32000);
+    EXPECT_NE(r2["error"]["message"].get<std::string>().find("confirmation"),
               std::string::npos);
 
     // 状态面同源：session failed + 原因；设备不入册
     json status = service.pair_status(json::array());
     EXPECT_EQ(status["session"]["state"], "failed");
-    EXPECT_EQ(status["session"]["error"], r2["error"]);
+    EXPECT_EQ(status["session"]["error"], r2["error"]["message"]);
     EXPECT_EQ(status["devices"].size(), 0u);
 }
 
@@ -1390,16 +1392,16 @@ TEST(JsonRpcServerPairingTest, PairExchangeExpiredAndAbsentReasons) {
         [now] { return *now; });
 
     // 无会话
-    json absent = service.pair_exchange(json::array({"01"}));
+    json absent = rpc_outcome_json(service.pair_exchange(json::array({"01"})));
     ASSERT_TRUE(absent.contains("error"));
     EXPECT_EQ(absent["error"]["code"], -32000);
     EXPECT_NE(absent["error"]["message"].get<std::string>().find("No active pairing session"),
               std::string::npos);
 
-    json started = service.start_pairing(json::array());
+    json started = rpc_outcome_json(service.start_pairing(json::array()));
     ASSERT_TRUE(started.contains("code"));
     *now = 1061; // 越过会话/码窗 TTL
-    json late = service.pair_exchange(json::array({"01"}));
+    json late = rpc_outcome_json(service.pair_exchange(json::array({"01"})));
     ASSERT_TRUE(late.contains("error"));
     EXPECT_NE(late["error"]["message"].get<std::string>().find("No active pairing session"),
               std::string::npos);
@@ -1409,13 +1411,13 @@ TEST(JsonRpcServerPairingTest, PairExchangeExpiredAndAbsentReasons) {
 TEST(JsonRpcServerPairingTest, PairExchangeBadFrameParams) {
     falcon::daemon::rpc::PairingService service(
         pairing_store_path("proto-badparams").generic_string());
-    service.start_pairing(json::array());
-    json odd = service.pair_exchange(json::array({"abc"})); // 奇数长度
+    rpc_outcome_json(service.start_pairing(json::array()));
+    json odd = rpc_outcome_json(service.pair_exchange(json::array({"abc"}))); // 奇数长度
     ASSERT_TRUE(odd.contains("error"));
     EXPECT_EQ(odd["error"]["code"], -32602);
-    json empty = service.pair_exchange(json::array({""}));
+    json empty = rpc_outcome_json(service.pair_exchange(json::array({""})));
     EXPECT_EQ(empty["error"]["code"], -32602);
-    json missing = service.pair_exchange(json::array());
+    json missing = rpc_outcome_json(service.pair_exchange(json::array()));
     EXPECT_EQ(missing["error"]["code"], -32602);
 }
 
@@ -1424,16 +1426,17 @@ TEST(JsonRpcServerPairingTest, PairExchangeBadFrameParams) {
 TEST(JsonRpcServerPairingTest, PairEnterLoopbackRegistersBothLedgers) {
     falcon::daemon::rpc::PairingService peer(
         pairing_store_path("enter-peer").generic_string(), 120);
-    json started = peer.start_pairing(json::array());
+    json started = rpc_outcome_json(peer.start_pairing(json::array()));
     ASSERT_TRUE(started.contains("code"));
 
     falcon::daemon::rpc::PairingService initiator(
         pairing_store_path("enter-init").generic_string(), 120);
-    initiator.set_pair_pump([&peer](const std::string&, const std::string& frame_hex) {
+    initiator.set_pair_pump([&peer](const std::string&, const std::string& frame_hex)
+                                -> falcon::daemon::rpc::RpcDispatchOutcome {
         return peer.pair_exchange(json::array({frame_hex}));
     });
-    json res = initiator.pair_enter(
-        json::array({pairing_code_body(started["code"].get<std::string>()), "peer://"}));
+    json res = rpc_outcome_json(initiator.pair_enter(
+        json::array({pairing_code_body(started["code"].get<std::string>()), "peer://"})));
     ASSERT_TRUE(res.contains("state")) << res.dump();
     EXPECT_EQ(res["state"], "completed");
     // 入册身份 = 验签通过的对端公钥 hex + 设备码显示名
@@ -1453,8 +1456,8 @@ TEST(JsonRpcServerPairingTest, PairEnterLoopbackRegistersBothLedgers) {
     EXPECT_EQ(is["devices"][0]["id"], res["device"]["id"]);
 
     // 单次使用：同码再入被对端准入闸拒（already used），台账不变
-    json again = initiator.pair_enter(
-        json::array({pairing_code_body(started["code"].get<std::string>()), "peer://"}));
+    json again = rpc_outcome_json(initiator.pair_enter(
+        json::array({pairing_code_body(started["code"].get<std::string>()), "peer://"})));
     ASSERT_TRUE(again.contains("error"));
     EXPECT_EQ(again["error"]["code"], -32000);
     EXPECT_NE(again["error"]["message"].get<std::string>().find("already used"),
@@ -1468,7 +1471,7 @@ TEST(JsonRpcServerPairingTest, PairEnterLoopbackRegistersBothLedgers) {
 TEST(JsonRpcServerPairingTest, PairEnterWrongCodeFailsBothSides) {
     falcon::daemon::rpc::PairingService peer(
         pairing_store_path("enter-wrong-peer").generic_string(), 120);
-    json started = peer.start_pairing(json::array());
+    json started = rpc_outcome_json(peer.start_pairing(json::array()));
     ASSERT_TRUE(started.contains("code"));
     // 末字符换成字符表里的另一个符号（同形状、不同码）
     std::string wrong = started["code"].get<std::string>();
@@ -1476,11 +1479,12 @@ TEST(JsonRpcServerPairingTest, PairEnterWrongCodeFailsBothSides) {
 
     falcon::daemon::rpc::PairingService initiator(
         pairing_store_path("enter-wrong-init").generic_string(), 120);
-    initiator.set_pair_pump([&peer](const std::string&, const std::string& frame_hex) {
+    initiator.set_pair_pump([&peer](const std::string&, const std::string& frame_hex)
+                                -> falcon::daemon::rpc::RpcDispatchOutcome {
         return peer.pair_exchange(json::array({frame_hex}));
     });
-    json res = initiator.pair_enter(
-        json::array({pairing_code_body(wrong), "peer://"}));
+    json res = rpc_outcome_json(initiator.pair_enter(
+        json::array({pairing_code_body(wrong), "peer://"})));
     ASSERT_TRUE(res.contains("error")) << res.dump();
     EXPECT_EQ(res["error"]["code"], -32000);
     EXPECT_NE(res["error"]["message"].get<std::string>().find("confirmation"),
@@ -1501,20 +1505,20 @@ TEST(JsonRpcServerPairingTest, PairEnterParamAndPumpValidation) {
     falcon::daemon::rpc::PairingService service(
         pairing_store_path("enter-params").generic_string());
 
-    json missing = service.pair_enter(json::array({"FLCN-AAAAA-BBBBB"}));
+    json missing = rpc_outcome_json(service.pair_enter(json::array({"FLCN-AAAAA-BBBBB"})));
     ASSERT_TRUE(missing.contains("error"));
     EXPECT_EQ(missing["error"]["code"], -32602);
 
-    json no_pump = service.pair_enter(json::array({"FLCN-AAAAA-BBBBB", "peer://"}));
+    json no_pump = rpc_outcome_json(service.pair_enter(json::array({"FLCN-AAAAA-BBBBB", "peer://"})));
     ASSERT_TRUE(no_pump.contains("error"));
     EXPECT_EQ(no_pump["error"]["code"], -32000);
     EXPECT_NE(no_pump["error"]["message"].get<std::string>().find("pump"),
               std::string::npos);
 
     service.set_pair_pump([](const std::string&, const std::string&) {
-        return json{{"error", json{{"code", -32000}, {"message", "down"}}}};
+        return falcon::daemon::rpc::RpcDispatchFailure{-32000, "down"};
     });
-    json empty_code = service.pair_enter(json::array({"!!!", "peer://"}));
+    json empty_code = rpc_outcome_json(service.pair_enter(json::array({"!!!", "peer://"})));
     ASSERT_TRUE(empty_code.contains("error"));
     EXPECT_EQ(empty_code["error"]["code"], -32602);
 }
@@ -1554,7 +1558,8 @@ TEST(JsonRpcServerPairingTest, PairEnterHttpEndToEndBetweenTwoServers) {
     const std::string code = started["result"]["code"];
 
     // 生产同形泵：每帧一个 JsonRpcClient，无 secret（免 token 通路）
-    pa.set_pair_pump([](const std::string& base_url, const std::string& frame_hex) {
+    pa.set_pair_pump([](const std::string& base_url, const std::string& frame_hex)
+                         -> falcon::daemon::rpc::RpcDispatchOutcome {
         falcon::daemon::rpc::JsonRpcClientConfig cfg;
         cfg.url = "http://" + base_url + "/jsonrpc";
         cfg.timeout_seconds = 10;
@@ -1563,12 +1568,11 @@ TEST(JsonRpcServerPairingTest, PairEnterHttpEndToEndBetweenTwoServers) {
         auto r = client.call("falcon.pairExchange",
                              json::array({frame_hex}), &err);
         if (!r) {
-            return json{{"error",
-                         json{{"code", err.code}, {"message", err.message}}}};
+            return falcon::daemon::rpc::RpcDispatchFailure{err.code, err.message};
         }
         return *r;
     });
-    json res = pa.pair_enter(json::array({code, b_base}));
+    json res = rpc_outcome_json(pa.pair_enter(json::array({code, b_base})));
     ASSERT_TRUE(res.contains("state")) << res.dump();
     EXPECT_EQ(res["state"], "completed");
 
@@ -1812,10 +1816,10 @@ TEST(JsonRpcServerConnectionTest, ProbeLoopbackDirectRelayFallbackAndSweep) {
         pairing_store_path("conn-a").generic_string(), 300,
         [now] { return *now; });
     // 台账入册一台设备（NAS 本地流：码 + 名 + 显式 id）
-    json started = pairing.start_pairing(json::array());
+    json started = rpc_outcome_json(pairing.start_pairing(json::array()));
     ASSERT_TRUE(started.contains("code"));
-    json confirmed = pairing.confirm_pairing(
-        json::array({started["code"], "书房笔记本", "dev1"}));
+    json confirmed = rpc_outcome_json(pairing.confirm_pairing(
+        json::array({started["code"], "书房笔记本", "dev1"})));
     ASSERT_TRUE(confirmed.contains("paired"));
 
     falcon::daemon::rpc::DeviceConnectionService service(
@@ -1823,7 +1827,7 @@ TEST(JsonRpcServerConnectionTest, ProbeLoopbackDirectRelayFallbackAndSweep) {
     service.set_pairing_service(&pairing);
 
     // 未观察：台账播种 offline，汇总计数对应
-    json status = service.connection_status(json::array());
+    json status = rpc_outcome_json(service.connection_status(json::array()));
     ASSERT_EQ(status["devices"].size(), 1u);
     EXPECT_EQ(status["devices"][0]["id"], "dev1");
     EXPECT_EQ(status["devices"][0]["state"], "offline");
@@ -1838,7 +1842,7 @@ TEST(JsonRpcServerConnectionTest, ProbeLoopbackDirectRelayFallbackAndSweep) {
     relay_obs.at = 1000;
     relay_obs.detail = "relay session";
     service.report_channel("dev1", relay_obs);
-    status = service.connection_status(json::array());
+    status = rpc_outcome_json(service.connection_status(json::array()));
     EXPECT_EQ(status["devices"][0]["state"], "online");
     EXPECT_EQ(status["devices"][0]["path"], "relay");
     EXPECT_EQ(status["summary"]["relay"], 1);
@@ -1846,22 +1850,22 @@ TEST(JsonRpcServerConnectionTest, ProbeLoopbackDirectRelayFallbackAndSweep) {
     // 直连腿真实探活（回环 UDP 回声）：翻 online/direct（直连优先）
     UdpEchoServer echo;
     ASSERT_TRUE(echo.ok());
-    json probed = service.probe_device(
-        json::array({"dev1", "127.0.0.1", std::to_string(echo.port())}));
+    json probed = rpc_outcome_json(service.probe_device(
+        json::array({"dev1", "127.0.0.1", std::to_string(echo.port())})));
     EXPECT_EQ(probed["state"], "online");
     EXPECT_EQ(probed["path"], "direct");
     EXPECT_EQ(probed["detail"], "udp echo ok");
     EXPECT_EQ(status["summary"]["direct"], 0);  // 上一次快照不受影响
-    status = service.connection_status(json::array());
+    status = rpc_outcome_json(service.connection_status(json::array()));
     EXPECT_EQ(status["summary"]["direct"], 1);
     EXPECT_EQ(status["summary"]["relay"], 0);
 
     // 回声服务撤下（echo 已析构）：探一个无监听的回环端口（未连接 UDP
     // 不吃 ICMP 差错 → select 超时）→ 探活失败且无中继在位 → offline
-    probed = service.probe_device(json::array({"dev1", "127.0.0.1", "1"}));
+    probed = rpc_outcome_json(service.probe_device(json::array({"dev1", "127.0.0.1", "1"})));
     EXPECT_EQ(probed["state"], "offline");
     EXPECT_EQ(probed["detail"], "echo timeout");
-    status = service.connection_status(json::array());
+    status = rpc_outcome_json(service.connection_status(json::array()));
     EXPECT_EQ(status["devices"][0]["state"], "offline");
     EXPECT_EQ(status["summary"]["offline"], 1);
 
@@ -1872,11 +1876,11 @@ TEST(JsonRpcServerConnectionTest, ProbeLoopbackDirectRelayFallbackAndSweep) {
     relay2.using_relay = true;
     relay2.at = 1010;
     service.report_channel("dev1", relay2);
-    status = service.connection_status(json::array());
+    status = rpc_outcome_json(service.connection_status(json::array()));
     EXPECT_EQ(status["devices"][0]["state"], "online");
     EXPECT_EQ(status["devices"][0]["path"], "relay");
     *now = 1030;  // 超过 stale_seconds=10 的无观察窗
-    status = service.connection_status(json::array());
+    status = rpc_outcome_json(service.connection_status(json::array()));
     EXPECT_EQ(status["devices"][0]["state"], "offline");
     EXPECT_EQ(status["devices"][0]["path"], "");
     EXPECT_EQ(status["devices"][0]["detail"], "timeout");
@@ -2082,8 +2086,8 @@ TEST(JsonRpcServerTransferTest, TransferLoopbackEndsToEnd) {
     rcfg.save_dir = recv_dir.generic_string();
     TransferLoopbackPair pair(scfg, rcfg);
 
-    json submitted = pair.sender.submit_transfer(
-        json::array({"peer-b", big.generic_string()}));
+    json submitted = rpc_outcome_json(pair.sender.submit_transfer(
+        json::array({"peer-b", big.generic_string()})));
     ASSERT_TRUE(submitted.contains("id")) << submitted.dump();
     const std::string id = submitted["id"];
     EXPECT_EQ(submitted["direction"], "send");
@@ -2126,8 +2130,8 @@ TEST(JsonRpcServerTransferTest, TransferLoopbackEndsToEnd) {
 
     // 空文件往返（验收 5）：OFFER → ACCEPT → 无 CHUNK → DONE → RESULT
     const auto empty = make_random_file(tmp / "src", "empty.bin", 0);
-    json submitted2 = pair.sender.submit_transfer(
-        json::array({"peer-b", empty.generic_string()}));
+    json submitted2 = rpc_outcome_json(pair.sender.submit_transfer(
+        json::array({"peer-b", empty.generic_string()})));
     ASSERT_TRUE(submitted2.contains("id"));
     std::string status2;
     ASSERT_TRUE(wait_transfer_terminal(pair.sender, submitted2["id"], status2));
@@ -2157,8 +2161,8 @@ TEST(JsonRpcServerTransferTest, SubmitRejectsChunkAboveFrameBudget) {
     bound.deliver = [](const std::vector<uint8_t>&) {};
     svc.bind_transport(&bound);
 
-    json submitted = svc.submit_transfer(
-        json::array({"peer-b", src.generic_string()}));
+    json submitted = rpc_outcome_json(svc.submit_transfer(
+        json::array({"peer-b", src.generic_string()})));
     ASSERT_TRUE(submitted.contains("error")) << submitted.dump();
     EXPECT_EQ(submitted["error"]["code"], -32000);
     EXPECT_NE(std::string(submitted["error"]["message"])
@@ -2187,8 +2191,8 @@ TEST(JsonRpcServerTransferTest, TransportRefusalFailsTransferImmediately) {
     dead.deliver = [](const std::vector<uint8_t>&) {};
     svc.bind_transport(&dead);
 
-    json submitted = svc.submit_transfer(
-        json::array({"peer-b", src.generic_string()}));
+    json submitted = rpc_outcome_json(svc.submit_transfer(
+        json::array({"peer-b", src.generic_string()})));
     ASSERT_TRUE(submitted.contains("id")) << submitted.dump();
     const std::string id = submitted["id"];
 
@@ -2224,8 +2228,8 @@ TEST(JsonRpcServerTransferTest, TransferRefuseTimeoutCancelPaths) {
     { std::ofstream touch(recv_dir / "dup.bin", std::ios::binary); }
     {
         TransferLoopbackPair pair(scfg, rcfg);
-        json s = pair.sender.submit_transfer(
-            json::array({"peer-b", src1.generic_string()}));
+        json s = rpc_outcome_json(pair.sender.submit_transfer(
+            json::array({"peer-b", src1.generic_string()})));
         std::string st;
         ASSERT_TRUE(wait_transfer_terminal(pair.sender, s["id"], st));
         EXPECT_EQ(st, "refused");
@@ -2246,7 +2250,7 @@ TEST(JsonRpcServerTransferTest, TransferRefuseTimeoutCancelPaths) {
         blackhole.send = [](const std::vector<uint8_t>&) { return true; };
         falcon::daemon::rpc::TransferService solo(tiny);
         solo.bind_transport(&blackhole);
-        json s = solo.submit_transfer(json::array({"peer-b", src2.generic_string()}));
+        json s = rpc_outcome_json(solo.submit_transfer(json::array({"peer-b", src2.generic_string()})));
         std::string st;
         ASSERT_TRUE(wait_transfer_terminal(solo, s["id"], st));
         EXPECT_EQ(st, "failed");
@@ -2263,7 +2267,7 @@ TEST(JsonRpcServerTransferTest, TransferRefuseTimeoutCancelPaths) {
         blackhole.send = [](const std::vector<uint8_t>&) { return true; };
         falcon::daemon::rpc::TransferService solo(slow);
         solo.bind_transport(&blackhole);
-        json s = solo.submit_transfer(json::array({"peer-b", src2.generic_string()}));
+        json s = rpc_outcome_json(solo.submit_transfer(json::array({"peer-b", src2.generic_string()})));
         std::string st;
         ASSERT_TRUE(wait_transfer_terminal(solo, s["id"], st, 5000));
         EXPECT_EQ(st, "failed");
@@ -2278,15 +2282,15 @@ TEST(JsonRpcServerTransferTest, TransferRefuseTimeoutCancelPaths) {
         blackhole.send = [](const std::vector<uint8_t>&) { return true; };
         falcon::daemon::rpc::TransferService solo(scfg);
         solo.bind_transport(&blackhole);
-        json s = solo.submit_transfer(json::array({"peer-b", src2.generic_string()}));
+        json s = rpc_outcome_json(solo.submit_transfer(json::array({"peer-b", src2.generic_string()})));
         const std::string id = s["id"];
-        json c = solo.cancel_transfer(json::array({id}));
+        json c = rpc_outcome_json(solo.cancel_transfer(json::array({id})));
         ASSERT_TRUE(c.contains("id")) << c.dump();
         std::string st;
         ASSERT_TRUE(wait_transfer_terminal(solo, id, st));
         EXPECT_EQ(st, "canceled");
         // 终态行再取消 → -32000
-        json again = solo.cancel_transfer(json::array({id}));
+        json again = rpc_outcome_json(solo.cancel_transfer(json::array({id})));
         ASSERT_TRUE(again.contains("error"));
         EXPECT_EQ(again["error"]["code"], -32000);
     }
@@ -2423,8 +2427,8 @@ TEST(JsonRpcServerTransferTest, TransferRpcLoopbackSubmitStatusCancel) {
     // 未绑定传输缝的独立服务：submit 报 -32000（设备通道未接线前的诚实面）
     {
         falcon::daemon::rpc::TransferService unbound;
-        json err = unbound.submit_transfer(
-            json::array({"peer-x", src.generic_string()}));
+        json err = rpc_outcome_json(unbound.submit_transfer(
+            json::array({"peer-x", src.generic_string()})));
         ASSERT_TRUE(err.contains("error"));
         EXPECT_EQ(err["error"]["code"], -32000);
     }
@@ -2457,7 +2461,7 @@ std::filesystem::path d2d_tmp_dir(const char* tag) {
 }
 
 /// 帧泵缝类型（可读别名）
-using PostFrameFn = std::function<nlohmann::json(
+using PostFrameFn = std::function<falcon::daemon::rpc::RpcDispatchOutcome(
     const std::string& endpoint, const std::string& frame_hex,
     const std::string& self_endpoint)>;
 
@@ -2618,8 +2622,8 @@ TEST(RpcTransferTransportTest, FramePumpLoopbackTransfersFile) {
     });
     receiver.bind_transport(&rb.transport());
 
-    json submitted = sender.submit_transfer(
-        json::array({"dev-b", src.generic_string()}));
+    json submitted = rpc_outcome_json(sender.submit_transfer(
+        json::array({"dev-b", src.generic_string()})));
     ASSERT_TRUE(submitted.contains("id")) << submitted.dump();
     std::string status;
     ASSERT_TRUE(wait_transfer_terminal(sender, submitted["id"], status));
@@ -2755,8 +2759,8 @@ TEST(JsonRpcServerTransferTest, InboundAuthorizerDeniesUngrantedSender) {
         });
 
     const std::string peer = device_id_from_seed("dev-a");
-    json submitted = pair.sender.submit_transfer(
-        json::array({peer, src.generic_string()}));
+    json submitted = rpc_outcome_json(pair.sender.submit_transfer(
+        json::array({peer, src.generic_string()})));
     ASSERT_TRUE(submitted.contains("id")) << submitted.dump();
     const std::string id = submitted["id"];
 
@@ -2800,8 +2804,8 @@ TEST(JsonRpcServerTransferTest, InboundAuthorizerAllowsGrantedSender) {
     const std::string peer = device_id_from_seed("dev-a");
     grants.grant(peer, falcon::net::DeviceCapability::kFileTransfer, "tester");
 
-    json submitted = pair.sender.submit_transfer(
-        json::array({peer, src.generic_string()}));
+    json submitted = rpc_outcome_json(pair.sender.submit_transfer(
+        json::array({peer, src.generic_string()})));
     ASSERT_TRUE(submitted.contains("id")) << submitted.dump();
     const std::string id = submitted["id"];
 
@@ -2843,8 +2847,8 @@ TEST(JsonRpcServerTransferTest, InboundAuthorizerRevokedSenderRejectedAgain) {
 
     const std::string peer = device_id_from_seed("dev-a");
     grants.grant(peer, falcon::net::DeviceCapability::kFileTransfer, "tester");
-    json first = pair.sender.submit_transfer(
-        json::array({peer, src.generic_string()}));
+    json first = rpc_outcome_json(pair.sender.submit_transfer(
+        json::array({peer, src.generic_string()})));
     ASSERT_TRUE(first.contains("id"));
     std::string status;
     ASSERT_TRUE(wait_transfer_terminal(pair.sender, first["id"], status));
@@ -2852,8 +2856,8 @@ TEST(JsonRpcServerTransferTest, InboundAuthorizerRevokedSenderRejectedAgain) {
 
     grants.revoke(peer, falcon::net::DeviceCapability::kFileTransfer,
                   "tester");
-    json second = pair.sender.submit_transfer(
-        json::array({peer, src.generic_string()}));
+    json second = rpc_outcome_json(pair.sender.submit_transfer(
+        json::array({peer, src.generic_string()})));
     ASSERT_TRUE(second.contains("id"));
     const std::string id2 = second["id"];
     ASSERT_TRUE(wait_transfer_terminal(pair.sender, id2, status));
@@ -2886,8 +2890,8 @@ TEST(JsonRpcServerTransferTest, NoInboundAuthorizerKeepsLegacyAccept) {
     rcfg.save_dir = recv_dir.generic_string();
     TransferLoopbackPair pair(scfg, rcfg);  // 不调 set_inbound_authorizer
 
-    json submitted = pair.sender.submit_transfer(
-        json::array({"peer-b", src.generic_string()}));
+    json submitted = rpc_outcome_json(pair.sender.submit_transfer(
+        json::array({"peer-b", src.generic_string()})));
     ASSERT_TRUE(submitted.contains("id")) << submitted.dump();
     std::string status;
     ASSERT_TRUE(
@@ -2991,31 +2995,31 @@ TEST(JsonRpcServerTransferTest, ForgedOfferWithoutGrantRefusedBeforeState) {
 TEST(JsonRpcServerConnectionTest, ConnectionCheckRpcProbeSeam) {
     falcon::daemon::rpc::PairingService pairing(
         pairing_store_path("check-probe").generic_string());
-    json started = pairing.start_pairing(json::array());
+    json started = rpc_outcome_json(pairing.start_pairing(json::array()));
     ASSERT_TRUE(started.contains("code"));
     // NAS 本地流入册：无 endpoint（本地确认/旧台账路径）
-    json confirmed = pairing.confirm_pairing(
-        json::array({started["code"], "书房笔记本", "dev3"}));
+    json confirmed = rpc_outcome_json(pairing.confirm_pairing(
+        json::array({started["code"], "书房笔记本", "dev3"})));
     ASSERT_TRUE(confirmed.contains("paired"));
 
     falcon::daemon::rpc::DeviceConnectionService service;
     service.set_pairing_service(&pairing);
 
     // endpoint 缺失：offline + 原因文案（不是错误）
-    json checked = service.check_device(json::array({"dev3"}));
+    json checked = rpc_outcome_json(service.check_device(json::array({"dev3"})));
     EXPECT_EQ(checked["state"], "offline");
     EXPECT_EQ(checked["endpoint"], "");
     EXPECT_EQ(checked["detail"], "no endpoint known; re-pair with endpoint");
-    json status = service.connection_status(json::array());
+    json status = rpc_outcome_json(service.connection_status(json::array()));
     EXPECT_EQ(status["summary"]["offline"], 1);
     ASSERT_EQ(status["devices"].size(), 1u);
     EXPECT_EQ(status["devices"][0]["endpoint"], "");
 
     // 未知设备 → -32000；缺参 → -32602
-    json unknown = service.check_device(json::array({"no-such"}));
+    json unknown = rpc_outcome_json(service.check_device(json::array({"no-such"})));
     ASSERT_TRUE(unknown.contains("error"));
     EXPECT_EQ(unknown["error"]["code"], -32000);
-    json bad = service.check_device(json::array());
+    json bad = rpc_outcome_json(service.check_device(json::array()));
     ASSERT_TRUE(bad.contains("error"));
     EXPECT_EQ(bad["error"]["code"], -32602);
 
@@ -3023,17 +3027,18 @@ TEST(JsonRpcServerConnectionTest, ConnectionCheckRpcProbeSeam) {
     // params[1] 学到发起侧自报基址）
     falcon::daemon::rpc::PairingService peer(
         pairing_store_path("check-probe-peer").generic_string(), 120);
-    json started2 = peer.start_pairing(json::array());
+    json started2 = rpc_outcome_json(peer.start_pairing(json::array()));
     ASSERT_TRUE(started2.contains("code"));
     falcon::daemon::rpc::PairingService initiator(
         pairing_store_path("check-probe-init").generic_string(), 120);
     initiator.set_pair_pump([&peer](const std::string&,
-                                    const std::string& frame_hex) {
+                                    const std::string& frame_hex)
+                                -> falcon::daemon::rpc::RpcDispatchOutcome {
         return peer.pair_exchange(json::array({frame_hex, "10.0.0.2:6800"}));
     });
-    json entered = initiator.pair_enter(
+    json entered = rpc_outcome_json(initiator.pair_enter(
         json::array({pairing_code_body(started2["code"].get<std::string>()),
-                     "10.0.0.9:6800"}));
+                     "10.0.0.9:6800"})));
     ASSERT_TRUE(entered.contains("state")) << entered.dump();
     ASSERT_EQ(initiator.devices().size(), 1u);
     ASSERT_EQ(peer.devices().size(), 1u);
@@ -3059,7 +3064,7 @@ TEST(JsonRpcServerConnectionTest, ConnectionCheckRpcProbeSeam) {
     const std::string dev_id = initiator.devices()[0].id;
 
     // 未配探针 + 有 endpoint → -32000（诚实面，不静默 offline）
-    json noprobe = probed.check_device(json::array({dev_id}));
+    json noprobe = rpc_outcome_json(probed.check_device(json::array({dev_id})));
     ASSERT_TRUE(noprobe.contains("error")) << noprobe.dump();
     EXPECT_EQ(noprobe["error"]["code"], -32000);
     EXPECT_NE(noprobe["error"]["message"].get<std::string>().find("probe"),
@@ -3071,16 +3076,16 @@ TEST(JsonRpcServerConnectionTest, ConnectionCheckRpcProbeSeam) {
         return last_probe_ok.load();
     });
     // 失败 → offline + rpc probe failed
-    json down = probed.check_device(json::array({dev_id}));
+    json down = rpc_outcome_json(probed.check_device(json::array({dev_id})));
     EXPECT_EQ(down["state"], "offline");
     EXPECT_EQ(down["detail"], "rpc probe failed");
     // 成功 → online/direct + rpc probe ok，汇总对应
     last_probe_ok = true;
-    json up = probed.check_device(json::array({dev_id}));
+    json up = rpc_outcome_json(probed.check_device(json::array({dev_id})));
     EXPECT_EQ(up["state"], "online");
     EXPECT_EQ(up["path"], "direct");
     EXPECT_EQ(up["detail"], "rpc probe ok");
-    json s2 = probed.connection_status(json::array());
+    json s2 = rpc_outcome_json(probed.connection_status(json::array()));
     EXPECT_EQ(s2["summary"]["online"], 1);
     EXPECT_EQ(s2["summary"]["direct"], 1);
 }
@@ -3140,7 +3145,8 @@ TEST(JsonRpcServerTransferTest, TransferOverRpcFramesHttpEndToEnd) {
         deps.post_frame =
             [self_base](const std::string& endpoint,
                         const std::string& frame_hex,
-                        const std::string&) -> nlohmann::json {
+                        const std::string&)
+                -> falcon::daemon::rpc::RpcDispatchOutcome {
             std::string base = endpoint;
             if (base.rfind("http://", 0) != 0) base = "http://" + base;
             while (!base.empty() && base.back() == '/') base.pop_back();
@@ -3158,9 +3164,8 @@ TEST(JsonRpcServerTransferTest, TransferOverRpcFramesHttpEndToEnd) {
             auto r = client.call("falcon.transferFrame",
                                  json::array({frame_hex, self_base}), &err);
             if (!r) {
-                return json{{"error",
-                             json{{"code", err.code},
-                                  {"message", err.message}}}};
+                return falcon::daemon::rpc::RpcDispatchFailure{
+                    err.code, err.message};
             }
             return *r;
         };
@@ -3213,7 +3218,7 @@ TEST(JsonRpcServerTransferTest, TransferOverRpcFramesHttpEndToEnd) {
         }
         return *r;
     });
-    json entered = pa.pair_enter(json::array({pairing_code_body(code), b_base}));
+    json entered = rpc_outcome_json(pa.pair_enter(json::array({pairing_code_body(code), b_base})));
     ASSERT_TRUE(entered.contains("state")) << entered.dump();
     ASSERT_EQ(pa.devices().size(), 1u);
     EXPECT_EQ(pa.devices()[0].endpoint, b_base);

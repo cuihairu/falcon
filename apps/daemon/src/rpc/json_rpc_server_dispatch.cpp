@@ -113,7 +113,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
             }
             const std::string cm = call.value("methodName", "");
             json cp = call.value("params", json::array());
-            auto outcome = dispatch_rpc_outcome(cm, cp);
+            auto outcome = dispatch_rpc(cm, cp);
             if (std::holds_alternative<DispatchFailure>(outcome)) {
                 const auto& failure = std::get<DispatchFailure>(outcome);
                 results.push_back(json{{"code", failure.code},
@@ -1246,31 +1246,6 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
     }
 
     return DispatchFailure{-32601, "Method not found"};
-}
-
-JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc_outcome(
-    const std::string& method, nlohmann::json params) {
-    auto outcome = dispatch_rpc(method, std::move(params));
-    if (std::holds_alternative<DispatchFailure>(outcome)) return outcome;
-    auto value = std::get<json>(std::move(outcome));
-    // Compatibility adapter for legacy handlers while they migrate to explicit
-    // DispatchFailure returns. Transport code consumes the tagged outcome.
-    // Swarm status is a provider-defined success payload. Its schema is not
-    // owned by this dispatcher and may legitimately contain an "error" key.
-    if (method == "falcon.swarm.status" && swarm_status_handler_) {
-        return value;
-    }
-    if (value.is_object()) {
-        const auto it = value.find("error");
-        if (it != value.end()) {
-            if (it->is_object()) {
-                return DispatchFailure{it->value("code", -32000),
-                                       it->value("message", std::string("RPC error"))};
-            }
-            if (it->is_string()) return DispatchFailure{-32000, it->get<std::string>()};
-        }
-    }
-    return value;
 }
 
 } // namespace falcon::daemon::rpc

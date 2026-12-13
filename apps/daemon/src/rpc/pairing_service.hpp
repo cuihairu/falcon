@@ -25,6 +25,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include "rpc_dispatch_result.hpp"
+
 #include "falcon/protocols/net/pairing_protocol.hpp"
 
 #include <cstdint>
@@ -64,7 +66,7 @@ public:
 
     /// 发起配对：生成新配对码（取代旧会话）。返回
     /// {code, expires_at, ttl_seconds}
-    nlohmann::json start_pairing(const nlohmann::json& params);
+    RpcDispatchOutcome start_pairing(const nlohmann::json& params);
 
     /// 配对状态：{session: null | {code, expires_at, remaining_seconds,
     /// state}, devices: [...]}
@@ -73,23 +75,24 @@ public:
     /// 对端确认：params[0]=配对码、params[1]=设备名、params[2]=设备 id
     /// （可空，缺省现场生成）。码不符 / 会话缺失或过期分别报
     /// -32000 清晰错误；成功入册并持久化，重复 id 视为改名更新。
-    nlohmann::json confirm_pairing(const nlohmann::json& params);
+    RpcDispatchOutcome confirm_pairing(const nlohmann::json& params);
 
     /// DDC-005 协议帧泵：params[0]=对端（发起侧）投来的一个 hex 帧、
     /// params[1]=发起侧自报 RPC 基址（可空；完成入册时存入台账，
     /// UI-D2D-001 临时寻址——身份仍取验签公钥，自报基址只作寻址）。
     /// 码窗准入先行（未签发/已消费/过期/锁定各回 -32000 清晰原因），
-    /// 然后喂给应答侧交换，返回 {frames: [hex...], state, error?}——
-    /// state ∈ pending | confirmed | failed。完成 = 对端身份验签通过，
-    /// 以对端公钥入册（可复制的真实身份，非调用方自报名）。
-    nlohmann::json pair_exchange(const nlohmann::json& params);
+    /// 然后喂给应答侧交换。成功返回 {frames, state}，state ∈
+    /// pending | confirmed；失败由 RpcDispatchFailure 表达，终态原因仍
+    /// 通过 pairStatus 暴露。完成 = 对端身份验签通过，以对端公钥入册
+    ///（可复制的真实身份，非调用方自报名）。
+    RpcDispatchOutcome pair_exchange(const nlohmann::json& params);
 
     /// DDC-004a 发起侧泵缝：把一帧投给对端 daemon 的 falcon.pairExchange。
     /// 输入 = 对端 RPC 基址 + hex 帧；返回对端 result 形状
-    ///（{frames, state, error?}）或 {"error":{code,message}}（传输/业务
-    /// 失败）。生产实现 = JsonRpcClient（main 接线；pairExchange 免
+    ///（成功的 {frames, state}）或 typed RPC failure（传输/业务失败）。
+    /// 生产实现 = JsonRpcClient（main 接线；pairExchange 免
     /// token，授权 = 一次性码知识 + 码窗锁定）；测试注入回环假泵。
-    using PairPump = std::function<nlohmann::json(
+    using PairPump = std::function<RpcDispatchOutcome(
         const std::string& base_url, const std::string& frame_hex)>;
 
     /// 注入泵缝（pairEnter 前必须就位；未注入报 -32000）
@@ -102,13 +105,13 @@ public:
     /// 返回 {state: "completed", device: {...}}；对端拒码 / 确认失败 /
     /// 对端断泵各回 -32000 机器可读原因。本端无码窗（码由对端签发），
     /// 失败不计本端板。
-    nlohmann::json pair_enter(const nlohmann::json& params);
+    RpcDispatchOutcome pair_enter(const nlohmann::json& params);
 
     /// 取消当前会话（幂等成功）
     nlohmann::json cancel_pairing(const nlohmann::json& params);
 
     /// 移除已配对设备：params[0]=设备 id；未知 id 报 -32000
-    nlohmann::json remove_device(const nlohmann::json& params);
+    RpcDispatchOutcome remove_device(const nlohmann::json& params);
 
     /// 台账快照（锁内拷贝）：连接状态服务的设备清单数据源（DDC-005a）
     std::vector<PairedDevice> devices() const;

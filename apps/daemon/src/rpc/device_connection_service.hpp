@@ -35,6 +35,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include "rpc_dispatch_result.hpp"
+
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -75,13 +77,13 @@ public:
     /// {devices: [{id, name, state, path, last_seen, last_change_at,
     /// seconds_since_seen, detail}], summary: {online, direct, relay,
     /// offline}}；过滤 id 未知报 -32000。
-    nlohmann::json connection_status(const nlohmann::json& params);
+    RpcDispatchOutcome connection_status(const nlohmann::json& params);
 
     /// falcon.connectionProbe：params[0]=设备 id、params[1]=host、
     /// params[2]=port → 发起一次真实 UDP 回声探活并按结论翻转状态
     ///（探活成功 = online/direct；失败保住中继腿则 online/relay，否则
     /// offline）。未知设备 -32000；参数形状 -32602；返回该设备状态行。
-    nlohmann::json probe_device(const nlohmann::json& params);
+    RpcDispatchOutcome probe_device(const nlohmann::json& params);
 
     /// RPC 可达性探针缝（UI-D2D-001）：输入对端 RPC 基址，返回是否可达。
     /// 生产 = JsonRpcClient system.listMethods 短超时（main 接线）；测试
@@ -96,7 +98,7 @@ public:
     /// detail 记测量方式；失败 = offline 带原因；台账无 endpoint = offline
     /// + "no endpoint known"，不报错——UI 置灰带原因的数据源）。未知设备
     /// -32000；返回该设备状态行（含 endpoint 字段）。
-    nlohmann::json check_device(const nlohmann::json& params);
+    RpcDispatchOutcome check_device(const nlohmann::json& params);
 
     /// 渠道观察缝：设备通道层（生产）与测试共用同一入口，按状态机应用
     void report_channel(const std::string& device_id,

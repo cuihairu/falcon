@@ -316,7 +316,7 @@ void JsonRpcServer::set_swarm_status_handler(
 }
 
 void JsonRpcServer::set_swarm_share_handler(
-    std::function<nlohmann::json(bool)> handler) {
+    std::function<RpcDispatchOutcome(bool)> handler) {
     swarm_share_handler_ = std::move(handler);
 }
 
@@ -985,18 +985,12 @@ JsonRpcServer::HttpResponse JsonRpcServer::handle_http_request(const HttpRequest
             // 异常边界对齐 handle_jsonrpc：dispatch 内部运行时失败（如
             // 协议无 handler 抛 UnsupportedProtocolException）以 -32603
             // 返回，绝不让异常逃进连接线程（terminate 整个进程）。
-            [this](const std::string& m, nlohmann::json p) -> nlohmann::json {
+            [this](const std::string& m, nlohmann::json p) -> RpcDispatchOutcome {
                 try {
-                    auto outcome = dispatch_rpc(m, std::move(p));
-                    if (const auto* failure = std::get_if<DispatchFailure>(&outcome)) {
-                        return {{"error", {{"code", failure->code},
-                                            {"message", failure->message}}}};
-                    }
-                    return std::get<json>(std::move(outcome));
+                    return dispatch_rpc(m, std::move(p));
                 } catch (const std::exception& e) {
-                    return {{"error", {{"code", -32603},
-                                       {"message",
-                                        std::string("Internal error: ") + e.what()}}}};
+                    return DispatchFailure{-32603,
+                        std::string("Internal error: ") + e.what()};
                 }
             });
         resp.status_code = mresp.status_code;
@@ -1194,11 +1188,8 @@ JsonRpcServer::HttpResponse JsonRpcServer::handle_jsonrpc(
             return resp;
         }
 
-        auto outcome = dispatch_rpc_outcome(method, params);
+        auto outcome = dispatch_rpc(method, params);
         if (std::holds_alternative<DispatchFailure>(outcome)) {
-            // 服务层错误信封两种形状：{code,message} 对象（多数服务）与
-            // 纯字符串（pairExchange/pairEnter 失败态——DDC-004a 实测两进程
-            // e2e 暴露：string 上调 value() 抛 306 → -32603 掩盖真实原因）
             const auto& err = std::get<DispatchFailure>(outcome);
             resp.body = detail::make_error(id, err.code, err.message).dump();
             return resp;

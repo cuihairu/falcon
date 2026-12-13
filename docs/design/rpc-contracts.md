@@ -9,7 +9,7 @@
 | `libs/common/src/{json_rpc_client,websocket_rpc_client}.cpp` | 两套客户端分别拼方法名和位置参数，查询返回 JSON | 同一方法共用一份参数与结果编解码 |
 | `apps/desktop/src/services/download_backend.cpp` 的 `options_to_aria2` | 桌面端拼键名、转数字字符串，还决定连接数上限 | 后端适配器决定取值，共享编码器决定报文格式 |
 | `apps/daemon/src/rpc/json_rpc_server_dispatch.cpp` 的 `aria2.addUri` | 检查 URI 数组非空后直接取首项为字符串 | 在调用引擎前检查元素类型，参数错误返回 `-32602` |
-| `apps/daemon/src/rpc/json_rpc_server.cpp` 的 `handle_jsonrpc` | 用 `result.contains("error")` 判定失败 | 显式区分成功值和错误，允许成功对象含同名业务字段 |
+| `apps/daemon/src/rpc/json_rpc_server_dispatch.cpp` 与 MCP 翻译层 | 方法结果由 `RpcDispatchOutcome = variant<json, RpcDispatchFailure>` 显式标记；服务回调不再把失败塞进 JSON 的 `error` 字段 | HTTP JSON-RPC、multicall 和 MCP 共用成功/失败分支；成功 JSON 可包含同名业务字段 |
 | `libs/common/include/rpc/aria2_snapshots.hpp` | `TaskSnapshot` 同时服务进程内和远端后端 | 保留 UI 快照，由适配器将远端结果映射到快照 |
 
 ## 一个方法绑定一组类型
@@ -110,7 +110,7 @@ RpcResult<typename Method::Result> invoke(const typename Method::Params& params)
 {"jsonrpc":"2.0","id":"q1","error":{"code":2,"message":"Task not found"}}
 ```
 
-每个响应只含 `result` 或 `error` 之一。两者同时存在或都缺失属于解码失败。业务结果内部的 `error` 键不改变外层分支。服务端方法直接返回成功值或显式失败，由统一出口封装响应。
+每个响应只含 `result` 或 `error` 之一。两者同时存在或都缺失属于解码失败。业务结果内部的 `error` 键不改变外层分支。服务端方法直接返回成功值或显式失败，由统一出口封装响应。daemon 侧类型定义在 `apps/daemon/src/rpc/rpc_dispatch_result.hpp`；JSON-RPC 外层把失败映射为 `error` 信封，MCP 把同一失败映射为 `result.isError`。目录浏览、配对、设备连接、传输、swarm 开关和对端配对/传输帧泵均使用此类型。配对交换进入失败终态时返回显式 RPC 失败，`pairStatus` 仍暴露已记录的状态和原因；成功服务载荷中的 `error` 字段只作为业务数据保留。
 
 | 场景 | 分类 | 对外处理 |
 | --- | --- | --- |
@@ -127,5 +127,5 @@ WebSocket 的 `falcon.onProgress` 等推送单独定义通知载荷。读线程�
 
 1. RPC-TYPE-001 建立标识符、方法声明和结果类型，保留旧接口适配。先记录现有请求与响应样例。
 2. RPC-TYPE-002 和 003 分别迁移添加与查询。HTTP 和 WebSocket 使用同组样例，比较方法名、参数位置、字段类型与返回值，覆盖启用和关闭鉴权两种配置。
-3. RPC-TYPE-004 迁移服务端成功与失败分支，同步核对 MCP 对分发结果的处理。覆盖成功对象含 `error`、无效参数、未知任务和断线。
+3. RPC-TYPE-004 已迁移服务端成功与失败分支及 MCP 聚合查询；回归覆盖成功对象含 `error`、显式业务失败、无效参数、pairExchange 终态失败、multicall 与远程帧泵。
 4. RPC-TYPE-005 迁移通知及其他方法。每个方法登记请求、结果、错误、可选字段、单位和兼容行为。复用编解码规则，分别定义 daemon、swarmd 和设备交互的业务类型。

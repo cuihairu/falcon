@@ -3,6 +3,8 @@
 #include <falcon/download_engine.hpp>
 #include <falcon/protocols/net/device_permission.hpp>  // DeviceCapability（DDC-008b/008c 门）
 
+#include "rpc_dispatch_result.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <atomic>
@@ -56,11 +58,8 @@ struct JsonRpcServerConfig {
 
 class JsonRpcServer {
 public:
-    struct DispatchFailure {
-        int code = -32603;
-        std::string message;
-    };
-    using DispatchOutcome = std::variant<nlohmann::json, DispatchFailure>;
+    using DispatchFailure = RpcDispatchFailure;
+    using DispatchOutcome = RpcDispatchOutcome;
 
     struct HttpRequest;
     struct HttpResponse;
@@ -88,7 +87,7 @@ public:
 
     /// 注册 falcon.swarm.setShare 处理器（enabled 已校验为布尔）。
     /// 未注册时该方法报 -32603。
-    void set_swarm_share_handler(std::function<nlohmann::json(bool)> handler);
+    void set_swarm_share_handler(std::function<RpcDispatchOutcome(bool)> handler);
 
     /// 注入回收站（todo UI-DL-011）：daemon 所在机器的软删除暂存区。
     /// 未注入时 falcon.trash* 族方法报 -32603（无 sqlite/桌面侧未接入）。
@@ -179,10 +178,6 @@ public:
     ///（token 剥离后原样进入各 handler，形状随方法而定）；返回
     /// result 或 DispatchFailure 形状的业务错误。
     DispatchOutcome dispatch_rpc(const std::string& method, nlohmann::json params);
-    /// Typed transport-facing adapter. Legacy handlers are normalized here
-    /// until each dispatch branch returns explicit failures directly.
-    DispatchOutcome dispatch_rpc_outcome(const std::string& method,
-                                         nlohmann::json params);
     /// 强验签者快照（持锁拷贝；空 = 未设岗）
     StrongIdentityVerifier strong_identity_verifier();
 
@@ -225,7 +220,7 @@ private:
     bool auth_allow_origin_all_ = false;
     std::function<void()> shutdown_handler_;
     std::function<nlohmann::json()> swarm_status_handler_;
-    std::function<nlohmann::json(bool)> swarm_share_handler_;
+    std::function<RpcDispatchOutcome(bool)> swarm_share_handler_;
     // 按设备能力门（DDC-008b/008c；set_capability_gate 注入目标）
     mutable std::mutex capability_gate_mutex_;
     std::function<bool(const std::string&, falcon::net::DeviceCapability)>

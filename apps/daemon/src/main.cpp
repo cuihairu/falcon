@@ -642,7 +642,8 @@ int main(int argc, char* argv[]) {
         // 入册时存台账（UI-D2D-001 回帧寻址）
         pairing_service.set_pair_pump(
             [&self_endpoint_base](const std::string& base_url,
-                                  const std::string& frame_hex) {
+                                  const std::string& frame_hex)
+                -> falcon::daemon::rpc::RpcDispatchOutcome {
                 std::string base = base_url;
                 if (base.rfind("http://", 0) != 0) base = "http://" + base;
                 while (!base.empty() && base.back() == '/') base.pop_back();
@@ -660,9 +661,8 @@ int main(int argc, char* argv[]) {
                     "falcon.pairExchange",
                     nlohmann::json::array({frame_hex, self_endpoint_base}), &err);
                 if (!result) {
-                    return nlohmann::json{
-                        {"error",
-                         nlohmann::json{{"code", err.code}, {"message", err.message}}}};
+                    return falcon::daemon::rpc::RpcDispatchFailure{
+                        err.code, err.message};
                 }
                 return *result;
             });
@@ -712,7 +712,8 @@ int main(int argc, char* argv[]) {
                     transfer_service.enqueue_inbound(frame);
                 },
                 [](const std::string& endpoint, const std::string& frame_hex,
-                   const std::string& self_base) {
+                   const std::string& self_base)
+                    -> falcon::daemon::rpc::RpcDispatchOutcome {
                     // 出站帧泵：POST 对端 falcon.transferFrame（token 闸
                     // 按对端配置如实裁决；失败由引擎看门狗收口）。基址
                     // 归一化与 pair 泵同形
@@ -730,12 +731,14 @@ int main(int argc, char* argv[]) {
                     config.timeout_seconds = 10;
                     falcon::daemon::rpc::JsonRpcClient client(config);
                     falcon::daemon::rpc::JsonRpcError err;
-                    return client.call("falcon.transferFrame",
-                                       nlohmann::json::array({frame_hex, self_base}),
-                                       &err)
-                        .value_or(nlohmann::json{
-                            {"error", nlohmann::json{{"code", err.code},
-                                                     {"message", err.message}}}});
+                    auto result = client.call(
+                        "falcon.transferFrame",
+                        nlohmann::json::array({frame_hex, self_base}), &err);
+                    if (!result) {
+                        return falcon::daemon::rpc::RpcDispatchFailure{
+                            err.code, err.message};
+                    }
+                    return *result;
                 }});
         transfer_service.bind_transport(&rpc_transfer_transport.transport());
         // 路由登记缝：transfer id → 对端台账 endpoint（出站帧的寻址源）
@@ -841,7 +844,7 @@ int main(int argc, char* argv[]) {
             rpc_server->set_swarm_share_handler(
                 [&swarm_announcer, &p2sp_config, &swarm_guard,
                  &hot_enable_announcer, &swarm_status_json,
-                 &sync_data_service](bool enabled) -> nlohmann::json {
+                 &sync_data_service](bool enabled) -> falcon::daemon::rpc::RpcDispatchOutcome {
                     bool have = false;
                     falcon::daemon::P2spConfig snapshot;
                     {
@@ -857,9 +860,8 @@ int main(int argc, char* argv[]) {
                     if (!have && enabled) {
                         snapshot.share.enabled = true;
                         if (!hot_enable_announcer(snapshot)) {
-                            return nlohmann::json{
-                                {"error", nlohmann::json{{"code", 1},
-                                                         {"message", "Failed to start swarm announcer"}}}};
+                            return falcon::daemon::rpc::RpcDispatchFailure{
+                                1, "Failed to start swarm announcer"};
                         }
                     }
                     // 数据服务与生效位同步（start 幂等；stop 对未运行服务

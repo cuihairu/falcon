@@ -26,12 +26,12 @@ using json = nlohmann::json;
 constexpr const char* kCodeAlphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 constexpr int kCodeBodyChars = 10;  // XXXXX-XXXXX
 
-json error(int code, const char* message) {
-    return json{{"error", json{{"code", code}, {"message", message}}}};
+RpcDispatchFailure error(int code, const char* message) {
+    return {code, message};
 }
 
-json error(int code, const std::string& message) {
-    return json{{"error", json{{"code", code}, {"message", message}}}};
+RpcDispatchFailure error(int code, const std::string& message) {
+    return {code, message};
 }
 
 json device_to_json(const PairedDevice& d) {
@@ -229,7 +229,7 @@ PairingService::Session* PairingService::live_session_locked() {
     return session_.get();
 }
 
-nlohmann::json PairingService::start_pairing(const json& params) {
+RpcDispatchOutcome PairingService::start_pairing(const json& params) {
     (void)first_param(params);  // 无业务参数要求，token-only 调用合法
     std::lock_guard<std::mutex> lock(mutex_);
     Session s;
@@ -279,7 +279,7 @@ nlohmann::json PairingService::pair_status(const json& params) {
     return result;
 }
 
-nlohmann::json PairingService::confirm_pairing(const json& params) {
+RpcDispatchOutcome PairingService::confirm_pairing(const json& params) {
     const std::string code = param_string(params, 0);
     const std::string name = param_string(params, 1);
     const std::string id = param_string(params, 2);
@@ -344,7 +344,7 @@ std::vector<PairedDevice> PairingService::devices() const {
     return devices_;  // 台账快照：消费方（连接状态服务）自行增删
 }
 
-nlohmann::json PairingService::pair_exchange(const json& params) {
+RpcDispatchOutcome PairingService::pair_exchange(const json& params) {
     const std::string frame_hex = param_string(params, 0);
     std::vector<uint8_t> frame;
     if (!hex_to_bytes(frame_hex, frame) || frame.empty()) {
@@ -395,8 +395,7 @@ nlohmann::json PairingService::pair_exchange(const json& params) {
         } else {
             board_.register_failure(normalized);  // 防在线猜测：计次锁定
             s->last_error = falcon::net::pairing_error_message(r.error);
-            result["state"] = "failed";
-            result["error"] = s->last_error;
+            return error(-32000, s->last_error);
         }
     } else {
         result["state"] = "pending";
@@ -409,7 +408,7 @@ void PairingService::set_pair_pump(PairPump pump) {
     pump_ = std::move(pump);
 }
 
-nlohmann::json PairingService::pair_enter(const json& params) {
+RpcDispatchOutcome PairingService::pair_enter(const json& params) {
     const std::string typed = param_string(params, 0);
     const std::string base_url = param_string(params, 1);
     if (typed.empty() || base_url.empty()) {
@@ -464,27 +463,21 @@ nlohmann::json PairingService::pair_enter(const json& params) {
         std::vector<std::vector<uint8_t>> replies;
         bool peer_failed = false;
         for (const auto& frame : pending) {
-            const json resp = pump_(base_url, to_hex(frame.data(), frame.size()));
+            auto pump_result = pump_(base_url, to_hex(frame.data(), frame.size()));
+            if (const auto* failure = std::get_if<RpcDispatchFailure>(&pump_result)) {
+                pump_error = failure->message;
+                peer_failed = true;
+                break;
+            }
+            const json& resp = std::get<json>(pump_result);
             if (!resp.is_object()) {
                 pump_error = "Malformed peer pump response";
                 peer_failed = true;
                 break;
             }
-            if (resp.contains("error")) {
-                // 两种形状：pairExchange 失败态的 error 为字符串；泵自身
-                // 传输/业务失败（main 接线的 JsonRpcClient）为对象
-                const json& e = resp["error"];
-                if (e.is_string()) {
-                    pump_error = e.get<std::string>();
-                } else if (e.is_object() && e.contains("message")
-                           && e["message"].is_string()) {
-                    pump_error = e["message"].get<std::string>();
-                } else {
-                    pump_error = "peer rejected frame";
-                }
-                peer_failed = true;
-                break;
-            }
+            // A protocol-level `error` field in pairExchange is part of the
+            // successful state payload. Only the typed RPC result indicates
+            // transport or method failure.
             for (const auto& h : resp.value("frames", json::array())) {
                 if (!h.is_string()) continue;
                 std::vector<uint8_t> bytes;
@@ -536,7 +529,7 @@ nlohmann::json PairingService::cancel_pairing(const json& params) {
     return json{{"cancelled", true}};
 }
 
-nlohmann::json PairingService::remove_device(const json& params) {
+RpcDispatchOutcome PairingService::remove_device(const json& params) {
     const std::string id = param_string(params, 0);
     if (id.empty()) {
         return error(-32602, "Invalid params: need device id");

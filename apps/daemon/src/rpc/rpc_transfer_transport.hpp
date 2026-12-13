@@ -52,10 +52,10 @@ public:
         /// 入站帧汇（= TransferService::enqueue_inbound）
         std::function<void(const std::vector<std::uint8_t>&)> inbound_sink;
         /// 帧泵缝（测试注入回环假泵；生产 = JsonRpcClient POST
-        /// falcon.transferFrame，main 接线）。返回对端 result/error 形状
-        std::function<nlohmann::json(const std::string& endpoint,
-                                     const std::string& frame_hex,
-                                     const std::string& self_endpoint)>
+        /// falcon.transferFrame，main 接线）。返回显式 result/error outcome
+        std::function<RpcDispatchOutcome(const std::string& endpoint,
+                                         const std::string& frame_hex,
+                                         const std::string& self_endpoint)>
             post_frame;
     };
 

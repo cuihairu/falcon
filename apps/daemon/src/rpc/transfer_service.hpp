@@ -1,5 +1,7 @@
 #pragma once
 
+#include "rpc_dispatch_result.hpp"
+
 /**
  * @file transfer_service.hpp
  * @brief daemon 设备传送服务（todo DDC-005b）
@@ -150,15 +152,15 @@ public:
     /// falcon.transferSubmit：params[0]=对端设备 id、params[1]=本地文件
     /// 路径。预生成 id、登记台账（queued）、控制队列交给 worker（哈希 +
     /// OFFER 在 worker 上做，不占 RPC 线程）。路径不是常规文件报 -32000。
-    nlohmann::json submit_transfer(const nlohmann::json& params);
+    RpcDispatchOutcome submit_transfer(const nlohmann::json& params);
 
     /// falcon.transferStatus：params[0] 可选传送 id 过滤。返回
     /// {transfers: [...], summary: {active, done, failed}}；未知 id -32000。
-    nlohmann::json transfer_status(const nlohmann::json& params);
+    RpcDispatchOutcome transfer_status(const nlohmann::json& params);
 
     /// falcon.transferCancel：params[0]=传送 id。终态行不可取消（-32000）；
     /// 发送侧停发、接收侧删 .part 并回 RESULT(canceled)。
-    nlohmann::json cancel_transfer(const nlohmann::json& params);
+    RpcDispatchOutcome cancel_transfer(const nlohmann::json& params);
 
     /// 入站帧投递口（TransferTransport::deliver 的注入目标；线程安全）
     void enqueue_inbound(const std::vector<std::uint8_t>& frame);

@@ -42,8 +42,8 @@ namespace {
 
 using json = nlohmann::json;
 
-json error(int code, const std::string& message) {
-    return json{{"error", json{{"code", code}, {"message", message}}}};
+RpcDispatchFailure error(int code, const std::string& message) {
+    return {code, message};
 }
 
 const json* first_param(const json& params) {
@@ -295,7 +295,7 @@ void DeviceConnectionService::report_channel_batch(
     sweep_locked(now);
 }
 
-nlohmann::json DeviceConnectionService::connection_status(
+RpcDispatchOutcome DeviceConnectionService::connection_status(
     const json& params) {
     const std::string filter = param_string(params, 0);
 
@@ -327,7 +327,7 @@ nlohmann::json DeviceConnectionService::connection_status(
     return result;
 }
 
-nlohmann::json DeviceConnectionService::probe_device(const json& params) {
+RpcDispatchOutcome DeviceConnectionService::probe_device(const json& params) {
     const std::string id = param_string(params, 0);
     const std::string host = param_string(params, 1);
     const std::string port_str = param_string(params, 2);
@@ -385,7 +385,7 @@ nlohmann::json DeviceConnectionService::probe_device(const json& params) {
     return entry_to_json(entries_[id], now_());
 }
 
-nlohmann::json DeviceConnectionService::check_device(const json& params) {
+RpcDispatchOutcome DeviceConnectionService::check_device(const json& params) {
     const std::string id = param_string(params, 0);
     if (id.empty()) {
         return error(-32602, "Invalid params: need device id");

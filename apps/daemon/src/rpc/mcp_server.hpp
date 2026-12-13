@@ -1,5 +1,7 @@
 #pragma once
 
+#include "rpc_dispatch_result.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include <cstddef>
@@ -18,7 +20,7 @@ namespace falcon::daemon::rpc {
 /// 处理：initialize 建会话（Mcp-Session-Id 响应头）→ 会话校验 →
 /// tools/list / tools/call。业务方法分发经 DispatchFn 回到
 /// JsonRpcServer::dispatch_rpc（aria2 方法面）；业务错误
-/// {"error":{code,message}} 映射为 MCP result.isError 形状，
+/// typed dispatch failure 映射为 MCP result.isError 形状，
 /// 不占用 JSON-RPC 协议错误码。
 ///
 /// 阶段边界：GET（SSE 服务器→客户端通知流）经 validate_sse_request
@@ -42,10 +44,10 @@ public:
         std::string body;
     };
 
-    /// aria2 方法面分发回调（method, params）→ result 或
-    /// {"error":{code,message}}。线程安全要求与 JSON-RPC 主路径一致。
+    /// aria2 方法面分发回调（method, params）→ 显式成功/失败结果。
+    /// 线程安全要求与 JSON-RPC 主路径一致。
     using DispatchFn =
-        std::function<nlohmann::json(const std::string&, nlohmann::json)>;
+        std::function<RpcDispatchOutcome(const std::string&, nlohmann::json)>;
 
     /// 处理一次 /mcp 请求。auth_secret 为空时拒绝一切请求
     ///（secret 未配置则认证不可能成立，端点整体不可用）。
