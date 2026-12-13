@@ -226,7 +226,7 @@ TEST(SegmentedPullerLoopbackTest, DualSourceCompletesThroughMultiSourcePath) {
     EXPECT_EQ(read_file_or_empty((fs::path(dir) / "out.bin").string()), fx.body());
     const auto verification = task->get_verification();
     ASSERT_TRUE(verification.has_value());
-    EXPECT_TRUE(verification->passed);
+    EXPECT_EQ(verification->status, VerificationStatus::Passed);
     EXPECT_EQ(verification->algorithm, "sha-256");
     EXPECT_EQ(verification->expected_hash, fx.sha());
     EXPECT_FALSE(fs::exists((fs::path(dir) / "out.bin").string() + ".falcon.tmp"));
@@ -305,7 +305,7 @@ TEST(SegmentedPullerLoopbackTest, ChosenSourceKilledMidTransferSwitches) {
         << "killed source must be switched away from, not fail the task";
     EXPECT_EQ(read_file_or_empty((fs::path(dir) / "out.bin").string()), fx.body());
     EXPECT_TRUE(task->get_verification().has_value());
-    EXPECT_TRUE(task->get_verification()->passed);
+    EXPECT_EQ(task->get_verification()->status, VerificationStatus::Passed);
     fs::remove_all(dir);
 }
 
@@ -616,7 +616,7 @@ TEST(SegmentedPullerGateTest, FlagOnDualSourceEngagesMultiSourcePuller) {
     const auto verification = task->get_verification();
     ASSERT_TRUE(verification.has_value())
         << "verification snapshot = multi-source path was taken";
-    EXPECT_TRUE(verification->passed);
+    EXPECT_EQ(verification->status, VerificationStatus::Passed);
     fs::remove_all(dir);
 }
 
@@ -1076,7 +1076,7 @@ TEST(SegmentedPullerShardLoopbackTest, CorruptShardBytesFailTerminalVerification
     EXPECT_TRUE(store.rows(key).empty());
     const auto verification = task->get_verification();
     ASSERT_TRUE(verification.has_value());
-    EXPECT_FALSE(verification->passed);
+    EXPECT_EQ(verification->status, VerificationStatus::Failed);
     set_pull_segment_store({});
     fs::remove_all(dir);
 }

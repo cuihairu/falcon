@@ -227,8 +227,14 @@ public:
         falcon::VerificationInfo info;
         info.algorithm = kAlgorithm;
         info.expected_hash = kExpected;
+        info.status = falcon::VerificationStatus::InProgress;
+        task->update_verification(info);
+
+        // Keep the observable hashing phase open long enough for the RPC
+        // backend test to fetch it before the terminal snapshot is published.
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
         info.calculated_hash = kCalculated;
-        info.passed = false;
+        info.status = falcon::VerificationStatus::Failed;
         task->update_verification(info);
 
         // 挂起保持 active，让快照轮询有窗口取到结果；TearDown cancel 收口
@@ -539,27 +545,38 @@ TEST_F(DownloadBackendTest, DaemonVerificationSnapshotRoundtrip) {
     ASSERT_TRUE(result.ok) << result.error;
     const auto id = result.id;
 
-    std::optional<falcon::daemon::rpc::TaskSnapshot> snap;
-    for (int i = 0; i < 2500 && !snap; ++i) {
+    std::optional<falcon::daemon::rpc::TaskSnapshot> in_progress;
+    std::optional<falcon::daemon::rpc::TaskSnapshot> terminal;
+    for (int i = 0; i < 2500 && !terminal; ++i) {
         for (const auto& t : daemon_backend_->fetch_tasks()) {
-            if (t.id == id && t.verification.has_value()) {
-                snap = t;
+            if (t.id != id || !t.verification.has_value()) continue;
+            using Status = falcon::daemon::rpc::TaskSnapshot::VerificationSnapshot::Status;
+            if (t.verification->status == Status::InProgress) {
+                in_progress = t;
+            } else if (t.verification->status == Status::Failed) {
+                terminal = t;
                 break;
             }
         }
-        if (!snap) {
+        if (!terminal) {
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
     }
-    ASSERT_TRUE(snap);
-    ASSERT_TRUE(snap->verification.has_value());
-    EXPECT_EQ(snap->verification->algorithm,
+    ASSERT_TRUE(in_progress);
+    ASSERT_TRUE(in_progress->verification.has_value());
+    EXPECT_TRUE(in_progress->verification->calculated.empty());
+    EXPECT_EQ(in_progress->verification->status,
+              falcon::daemon::rpc::TaskSnapshot::VerificationSnapshot::Status::InProgress);
+    ASSERT_TRUE(terminal);
+    ASSERT_TRUE(terminal->verification.has_value());
+    EXPECT_EQ(terminal->verification->algorithm,
               VerificationHandler::kAlgorithm);
-    EXPECT_EQ(snap->verification->expected,
+    EXPECT_EQ(terminal->verification->expected,
               VerificationHandler::kExpected);
-    EXPECT_EQ(snap->verification->calculated,
+    EXPECT_EQ(terminal->verification->calculated,
               VerificationHandler::kCalculated);
-    EXPECT_FALSE(snap->verification->passed);
+    EXPECT_EQ(terminal->verification->status,
+              falcon::daemon::rpc::TaskSnapshot::VerificationSnapshot::Status::Failed);
     // TearDown cancel 收口 handler 挂起循环
 }
 

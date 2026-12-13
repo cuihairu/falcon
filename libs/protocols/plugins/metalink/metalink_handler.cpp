@@ -437,13 +437,23 @@ bool verify_or_discard(DownloadTask::Ptr task, const MetalinkFile& mf,
         return false;
     }
     for (const auto& [expected, algo] : mf.hashes) {
-        const auto result =
-            FileHasher::verify_streaming(part_path, expected, algo);
         VerificationInfo info;
         info.algorithm = algorithm_name(algo);
         info.expected_hash = expected;
+        info.status = VerificationStatus::InProgress;
+        task->update_verification(info);
+        const auto result = [&]() {
+            try {
+                return FileHasher::verify_streaming(part_path, expected, algo);
+            } catch (...) {
+                info.status = VerificationStatus::Failed;
+                task->update_verification(info);
+                throw;
+            }
+        }();
         info.calculated_hash = result.calculated;
-        info.passed = result.valid;
+        info.status = result.valid ? VerificationStatus::Passed
+                                   : VerificationStatus::Failed;
         task->update_verification(info);
         if (result.valid) return true;
     }

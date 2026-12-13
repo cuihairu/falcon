@@ -48,15 +48,15 @@ struct PeerCounts {
     std::optional<std::uint64_t> pex;      ///< 经 PEX 发现的已连接节点数
 };
 
-/// 文件校验结果（todo UI-DL-005）：整文件哈希校验（Metalink 等元数据
-/// 携带期望哈希的多源协议）由协议层在校验完成后发布一次；无校验源的
-/// 协议（HTTP/FTP 直链、BT 分片校验）不发布——快照/UI 层以「缺失」
-/// 渲染空值。算法/期望值/实际值与通过结论一并记录。
+/// 文件校验状态。协议层在开始校验和校验结束时发布；没有整文件校验
+/// 的协议不发布该状态。
+enum class VerificationStatus { InProgress, Passed, Failed };
+
 struct VerificationInfo {
     std::string algorithm;        ///< 实际采用的算法（canonical 名 "sha-256" 等）
     std::string expected_hash;    ///< 元数据期望值（hex）
     std::string calculated_hash;  ///< 下载产物实际计算值（hex）
-    bool passed = false;          ///< 校验结论
+    VerificationStatus status = VerificationStatus::InProgress;
 };
 
 /// Download task class representing a single download operation

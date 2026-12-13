@@ -66,7 +66,17 @@ falcon::daemon::rpc::TaskSnapshot snapshot_from_download_task(
         snap_v.algorithm = v->algorithm;
         snap_v.expected = v->expected_hash;
         snap_v.calculated = v->calculated_hash;
-        snap_v.passed = v->passed;
+        switch (v->status) {
+            case falcon::VerificationStatus::InProgress:
+                snap_v.status = falcon::daemon::rpc::TaskSnapshot::VerificationSnapshot::Status::InProgress;
+                break;
+            case falcon::VerificationStatus::Passed:
+                snap_v.status = falcon::daemon::rpc::TaskSnapshot::VerificationSnapshot::Status::Passed;
+                break;
+            case falcon::VerificationStatus::Failed:
+                snap_v.status = falcon::daemon::rpc::TaskSnapshot::VerificationSnapshot::Status::Failed;
+                break;
+        }
         snap.verification = std::move(snap_v);
     }
     // Falcon 扩展字段：完成时刻（todo UI-DL-002；未完成 = unset）

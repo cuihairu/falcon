@@ -8,6 +8,7 @@
 namespace {
 
 using json = nlohmann::json;
+using falcon::daemon::rpc::TaskSnapshot;
 using falcon::daemon::rpc::snapshot_from_status_json;
 using falcon::daemon::rpc::task_state_from_aria2_json;
 using falcon::daemon::rpc::snapshots_from_status_array;
@@ -351,8 +352,7 @@ TEST(Aria2SnapshotsTest, PeerCountFieldsAbsentOrInvalidMeansUnset) {
     EXPECT_FALSE(negative_snap->num_connections.has_value());
 }
 
-// Falcon 扩展校验字段组（todo UI-DL-005）：verificationStatus ∈
-// {passed, failed} 视为已发布，算法/期望/实际/结论一并读入
+// Falcon 扩展校验字段组：进行中和终态均可读入，旧 daemon 缺省时保持 unset
 TEST(Aria2SnapshotsTest, VerificationFieldsParseFromExtensionFields) {
     auto status = make_status();
     status["verificationAlgorithm"] = "sha-256";
@@ -365,13 +365,24 @@ TEST(Aria2SnapshotsTest, VerificationFieldsParseFromExtensionFields) {
     EXPECT_EQ(snap->verification->algorithm, "sha-256");
     EXPECT_EQ(snap->verification->expected, "aa11");
     EXPECT_EQ(snap->verification->calculated, "bb22");
-    EXPECT_TRUE(snap->verification->passed);
+    EXPECT_EQ(snap->verification->status,
+              TaskSnapshot::VerificationSnapshot::Status::Passed);
 
     status["verificationStatus"] = "failed";
     auto failed = snapshot_from_status_json(status);
     ASSERT_TRUE(failed.has_value());
     ASSERT_TRUE(failed->verification.has_value());
-    EXPECT_FALSE(failed->verification->passed);
+    EXPECT_EQ(failed->verification->status,
+              TaskSnapshot::VerificationSnapshot::Status::Failed);
+
+    status["verificationStatus"] = "in_progress";
+    status.erase("verificationCalculated");
+    auto in_progress = snapshot_from_status_json(status);
+    ASSERT_TRUE(in_progress.has_value());
+    ASSERT_TRUE(in_progress->verification.has_value());
+    EXPECT_EQ(in_progress->verification->status,
+              TaskSnapshot::VerificationSnapshot::Status::InProgress);
+    EXPECT_TRUE(in_progress->verification->calculated.empty());
 }
 
 // 缺失（无校验源协议/旧 daemon）或 status 非法 → 整组 unset
@@ -460,14 +471,21 @@ TEST(Aria2SnapshotsTest, EngineStatusJsonWritesVerificationWhenPublished) {
     falcon::DownloadOptions options;
     const auto task = std::make_shared<falcon::DownloadTask>(
         0x2e, "doc.meta4", options);
-    task->set_status(falcon::TaskStatus::Completed);
+    task->set_status(falcon::TaskStatus::Downloading);
 
     falcon::VerificationInfo info;
     info.algorithm = "sha-256";
     info.expected_hash = "aa11";
-    info.calculated_hash = "aa11";
-    info.passed = true;
+    info.status = falcon::VerificationStatus::InProgress;
     task->update_verification(info);
+    const json running = falcon::daemon::rpc::detail::task_to_status_json(*task);
+    EXPECT_EQ(running["verificationStatus"], "in_progress");
+    EXPECT_FALSE(running.contains("verificationCalculated"));
+
+    info.calculated_hash = "aa11";
+    info.status = falcon::VerificationStatus::Passed;
+    task->update_verification(info);
+    task->set_status(falcon::TaskStatus::Completed);
 
     const json out = falcon::daemon::rpc::detail::task_to_status_json(*task);
     ASSERT_TRUE(out.contains("verificationAlgorithm"));

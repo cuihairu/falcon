@@ -2639,6 +2639,27 @@ TEST(TaskDetailDialogTest, DetailCellsUseHumanReadableSizes)
     EXPECT_GE(dashes, 2);
 }
 
+TEST(TaskDetailDialogTest, VerificationCellShowsInProgressProtocolState)
+{
+    auto snapshot = detail_snapshot();
+    falcon::daemon::rpc::TaskSnapshot::VerificationSnapshot verification;
+    verification.algorithm = "sha-256";
+    verification.expected = "aabbcc";
+    verification.status =
+        falcon::daemon::rpc::TaskSnapshot::VerificationSnapshot::Status::InProgress;
+    snapshot.verification = verification;
+
+    proto::TaskDetailDialog dialog(snapshot, nullptr);
+    bool saw_in_progress = false;
+    for (const QLabel* label : dialog.findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("sha-256 · 校验中")) {
+            saw_in_progress = true;
+        }
+        EXPECT_NE(label->text(), QStringLiteral("aabbcc"));
+    }
+    EXPECT_TRUE(saw_in_progress);
+}
+
 // 底部主次（原型屏21）：「完成」持主色，「添加到云盘」退为朴素样式
 TEST(TaskDetailDialogTest, FooterPrimaryIsDone)
 {

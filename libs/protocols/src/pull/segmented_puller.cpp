@@ -673,14 +673,24 @@ void SegmentedPuller::download_pick_one(DownloadTask::Ptr task,
             // failure = task failure + half-finished file deleted
             // (verify_or_discard semantics), then the download_single
             // publish/complete shape.
-            const auto result =
-                FileHasher::verify_streaming(temp_path, sha256_hex,
-                                             HashAlgorithm::SHA256);
             VerificationInfo info;
             info.algorithm = "sha-256";
             info.expected_hash = sha256_hex;
+            info.status = VerificationStatus::InProgress;
+            task->update_verification(info);
+            const auto result = [&]() {
+                try {
+                    return FileHasher::verify_streaming(
+                        temp_path, sha256_hex, HashAlgorithm::SHA256);
+                } catch (...) {
+                    info.status = VerificationStatus::Failed;
+                    task->update_verification(info);
+                    throw;
+                }
+            }();
             info.calculated_hash = result.calculated;
-            info.passed = result.valid;
+            info.status = result.valid ? VerificationStatus::Passed
+                                       : VerificationStatus::Failed;
             task->update_verification(info);
 
             if (!result.valid) {
@@ -1488,13 +1498,24 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
     }
 
     // ---- terminal verification (§4: mandatory whole-file sha256) ----
-    const auto result = FileHasher::verify_streaming(temp_path, sha256_hex,
-                                                     HashAlgorithm::SHA256);
     VerificationInfo info;
     info.algorithm = "sha-256";
     info.expected_hash = sha256_hex;
+    info.status = VerificationStatus::InProgress;
+    task->update_verification(info);
+    const auto result = [&]() {
+        try {
+            return FileHasher::verify_streaming(temp_path, sha256_hex,
+                                                HashAlgorithm::SHA256);
+        } catch (...) {
+            info.status = VerificationStatus::Failed;
+            task->update_verification(info);
+            throw;
+        }
+    }();
     info.calculated_hash = result.calculated;
-    info.passed = result.valid;
+    info.status = result.valid ? VerificationStatus::Passed
+                               : VerificationStatus::Failed;
     task->update_verification(info);
 
     if (!result.valid) {

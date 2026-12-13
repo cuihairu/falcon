@@ -166,13 +166,19 @@ QString verification_cell_text(const falcon::daemon::rpc::TaskSnapshot& snapshot
     }
     const auto& v = *snapshot.verification;
     const QString algo = QString::fromStdString(v.algorithm);
-    const QString verdict = v.passed ? QObject::tr("通过") : QObject::tr("失败");
+    using VerificationStatus =
+        falcon::daemon::rpc::TaskSnapshot::VerificationSnapshot::Status;
+    if (v.status == VerificationStatus::InProgress) {
+        return algo + QStringLiteral(" · ") + QObject::tr("校验中");
+    }
+    const bool passed = v.status == VerificationStatus::Passed;
+    const QString verdict = passed ? QObject::tr("通过") : QObject::tr("失败");
     QString text = algo + QStringLiteral(" · ") + verdict;
     const QString expected =
         QString::fromStdString(v.expected).toLower();
     const QString calculated =
         QString::fromStdString(v.calculated).toLower();
-    if (v.passed) {
+    if (passed) {
         // 通过:期望与实际一致,展示一份校验值
         text += QLatin1String("\n") + (expected.isEmpty() ? calculated : expected);
     } else {

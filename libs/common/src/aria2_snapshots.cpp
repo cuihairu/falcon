@@ -168,15 +168,20 @@ std::optional<TaskSnapshot> snapshot_from_status_json(const nlohmann::json& stat
     snap.num_tracker = parse_optional_u64(status, "trackerNodes");
     snap.num_pex = parse_optional_u64(status, "pexNodes");
 
-    // 文件校验结果组（todo UI-DL-005）：verificationStatus ∈
-    // {passed, failed} 视为已发布（旧版 daemon/无校验源 → 整组省略 =
-    // unset），其余三个字符串字段缺省空串
+    // 文件校验组：接受 in_progress 以及终态；旧版 daemon/无校验源不发布
+    // 状态字段时保持 unset。
     const auto vs_it = status.find("verificationStatus");
     if (vs_it != status.end() && vs_it->is_string()) {
         const std::string vs = vs_it->get<std::string>();
-        if (vs == "passed" || vs == "failed") {
+        if (vs == "in_progress" || vs == "passed" || vs == "failed") {
             TaskSnapshot::VerificationSnapshot v;
-            v.passed = (vs == "passed");
+            if (vs == "in_progress") {
+                v.status = TaskSnapshot::VerificationSnapshot::Status::InProgress;
+            } else if (vs == "passed") {
+                v.status = TaskSnapshot::VerificationSnapshot::Status::Passed;
+            } else {
+                v.status = TaskSnapshot::VerificationSnapshot::Status::Failed;
+            }
             auto string_or_empty = [&status](const char* key) {
                 const auto it = status.find(key);
                 return (it != status.end() && it->is_string())

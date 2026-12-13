@@ -104,6 +104,8 @@ RpcResult<typename Method::Result> invoke(const typename Method::Params& params)
 
 活动任务和历史记录应使用同一结果编码器。保留现有文件、做种、优先级和校验字段。旧端缺少扩展字段时沿用快照缺省语义，新增未知字段可忽略。
 
+整文件校验使用可选扩展字段组：`verificationStatus` 取 `in_progress`、`passed`、`failed`；`verificationAlgorithm` 与 `verificationExpected` 在组发布时提供；`verificationCalculated` 只在终态提供。协议层在哈希计算开始前发布 `in_progress`，结束后发布 `passed`/`failed`，校验异常以 `failed` 收口。无整文件校验的协议和旧 daemon 仍可省略整组字段，旧客户端忽略未知扩展字段。
+
 ## 失败和通知
 
 ```json

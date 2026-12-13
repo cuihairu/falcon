@@ -44,6 +44,7 @@ using falcon::FileIOException;
 using falcon::ProgressInfo;
 using falcon::ProtocolRegistry;
 using falcon::TaskStatus;
+using falcon::VerificationStatus;
 using falcon::protocols::HttpHandler;
 using falcon::protocols::metalink::MetalinkHandler;
 using falcon::testscripts::FakeResponse;
@@ -317,7 +318,7 @@ TEST_F(MetalinkHandlerTest, VerificationPassedPublishedToTask) {
     EXPECT_EQ(v->algorithm, "sha-256");
     EXPECT_EQ(v->expected_hash, std::string(kMirror1Sha256));
     EXPECT_EQ(v->calculated_hash, std::string(kMirror1Sha256));
-    EXPECT_TRUE(v->passed);
+    EXPECT_EQ(v->status, VerificationStatus::Passed);
 }
 
 // 校验结果发布·失败（todo UI-DL-005）：失败任务同样携带算法、期望值
@@ -342,7 +343,7 @@ TEST_F(MetalinkHandlerTest, VerificationFailedPublishedToTask) {
     EXPECT_EQ(v->algorithm, "sha-256");
     EXPECT_EQ(v->expected_hash, std::string(kMirror1Sha256));
     EXPECT_EQ(v->calculated_hash, std::string(kMirror2Sha256));
-    EXPECT_FALSE(v->passed);
+    EXPECT_EQ(v->status, VerificationStatus::Failed);
 }
 
 TEST_F(MetalinkHandlerTest, AllMirrorsUnreachableFailsWithDetail) {
