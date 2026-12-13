@@ -46,10 +46,37 @@
 #include <QWidgetAction>
 
 #include <algorithm>
+#include <memory>
+#include <vector>
 
 namespace falcon::desktop {
 
 using proto::NasNodesPage;
+
+TEST(ProtoPageLayoutTest, HeaderHasConsistentPageGuttersAcrossDeviceAndSocialPages)
+{
+    std::vector<std::unique_ptr<proto::ProtoPage>> pages;
+    pages.push_back(std::make_unique<proto::CrossDevicePage>());
+    pages.push_back(std::make_unique<proto::NasNodesPage>());
+    pages.push_back(std::make_unique<proto::AirdropPage>());
+    pages.push_back(std::make_unique<proto::NasWebPage>());
+    pages.push_back(std::make_unique<proto::AccountPage>());
+    pages.push_back(std::make_unique<proto::FriendsPage>());
+    pages.push_back(std::make_unique<proto::ShareGroupsPage>());
+    pages.push_back(std::make_unique<proto::ShareRecordsPage>());
+
+    for (const auto& page : pages) {
+        page->resize(1000, 700);
+        page->show();
+        QApplication::processEvents();
+
+        auto* header = page->findChild<QWidget*>(QStringLiteral("downloadHero"));
+        ASSERT_NE(header, nullptr);
+        EXPECT_GE(header->geometry().left(), 24);
+        EXPECT_GE(page->width() - header->geometry().right() - 1, 24);
+        page->hide();
+    }
+}
 
 // 账号页测试共用的假 accountd 面（见 support/fake_accountd.hpp）
 using falcon::desktop::test::error_result;

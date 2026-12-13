@@ -27,8 +27,11 @@ ProtoPage::ProtoPage(QWidget* parent)
 void ProtoPage::setup_ui()
 {
     auto* root = new QVBoxLayout(this);
-    root->setContentsMargins(0, 0, 0, 0);
-    root->setSpacing(0);
+    // Align the header card with the cards in the scroll body and keep it away
+    // from the main window's right edge. The content layout's horizontal
+    // inset moves to the root so both sections share one page gutter.
+    root->setContentsMargins(24, 14, 24, 18);
+    root->setSpacing(8);
 
     header_host_ = new QWidget(this);
     header_host_->setObjectName("downloadHero");
@@ -51,7 +54,7 @@ void ProtoPage::setup_ui()
 
     auto* scroll_body = new QWidget(scroll);
     content_layout_ = new QVBoxLayout(scroll_body);
-    content_layout_->setContentsMargins(24, 8, 24, 24);
+    content_layout_->setContentsMargins(0, 8, 0, 24);
     content_layout_->setSpacing(12);
     // 内容顶对齐：clear_content 全清会把构造期补的 addStretch 一并带走
     // （refresh 每轮都过 clear），此后布局无弹簧——内容不足一屏的页面
