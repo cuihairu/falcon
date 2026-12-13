@@ -28,6 +28,7 @@
 #include <QProgressBar>
 #include <QShortcut>
 #include <QScrollBar>
+#include <QStackedWidget>
 #include <QTableWidget>
 #include <QToolButton>
 #include <gtest/gtest.h>
@@ -112,6 +113,24 @@ protected:
 
     std::unique_ptr<DownloadPage> page_;
 };
+
+TEST_F(DownloadPageTest, EmptyStateCardFillsAvailableContentHeight)
+{
+    page_->set_view_mode(DownloadViewMode::Downloading);
+    page_->resize(1120, 720);
+    page_->show();
+    QApplication::processEvents();
+
+    auto* stack = page_->findChild<QStackedWidget*>();
+    auto* title = page_->findChild<QLabel*>(QStringLiteral("emptyStateTitle"));
+    ASSERT_NE(stack, nullptr);
+    ASSERT_NE(title, nullptr);
+    ASSERT_EQ(stack->currentWidget(), title->parentWidget()->parentWidget());
+
+    const QWidget* card = title->parentWidget();
+    EXPECT_EQ(card->height(), stack->currentWidget()->height());
+    EXPECT_GE(card->height(), 300);
+}
 
 TEST_F(DownloadPageTest, GridReflowsOnResizeWithoutReplacingCards)
 {

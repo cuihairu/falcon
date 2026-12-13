@@ -107,18 +107,15 @@ void DownloadPage::setup_ui()
     install_task_shortcuts();
 
     // 内容区三页栈（空态/表格/网格）：三态恒占同一 stretch=1 区域，
-    // 有无任务页面占用体积一致——旧布局空态卡片自然高度直挂、表格
-    // stretch=1，任务出现/清空时内容区高度跳变（用户实测「有任务和
-    // 没有任务占的体积不一样、窗口跳来跳去」）。空态页卡片垂直居中。
+    // 有无任务页面占用体积一致——空态卡片填满内容区，避免卡片过短；
+    // 表格 stretch=1，任务出现/清空时内容区高度不跳变。
     // 表格/网格页必须由 stack 全高承载：无 stretch 时 QScrollArea
     // 初始 sizeHint 近 0，网格视口被压扁卡片裁剪（2026-09-17 教训）
     content_stack_ = new QStackedWidget(this);
     empty_page_ = new QWidget(content_stack_);
     auto* empty_layout = new QVBoxLayout(empty_page_);
     empty_layout->setContentsMargins(0, 0, 0, 0);
-    empty_layout->addStretch(1);
-    empty_layout->addWidget(empty_state_widget_);
-    empty_layout->addStretch(1);
+    empty_layout->addWidget(empty_state_widget_, 1);
     content_stack_->addWidget(empty_page_);
     table_page_ = new QWidget(content_stack_);
     auto* table_layout = new QVBoxLayout(table_page_);
@@ -226,15 +223,17 @@ void DownloadPage::create_empty_state()
 {
     empty_state_widget_ = new QWidget(this);
     empty_state_widget_->setObjectName("summaryCard");
-    // 空态卡给足展示高度（≥200px）：此前自然高度 ~90px 塌缩、标题正文挤
-    // 成一行（用户 bug 反馈）。宽度由 empty_layout 撑满列表区，卡片在本页
-    // 内垂直居中悬浮（两 stretch 包夹）
+    // 空态卡填满任务内容区，避免 232px 的最小高度在 720px 窗口中显得过小；
+    // 较矮窗口仍保留足够高度，内部内容通过对称 stretch 保持垂直居中。
     empty_state_widget_->setMinimumHeight(kEmptyStateMinHeight);
+    empty_state_widget_->setSizePolicy(QSizePolicy::Expanding,
+                                       QSizePolicy::Expanding);
     elevation::apply(empty_state_widget_, elevation::Level::Popover);
 
     auto* layout = new QVBoxLayout(empty_state_widget_);
     layout->setContentsMargins(24, 36, 24, 36);
     layout->setSpacing(12);
+    layout->addStretch(1);
     // 不在 layout 层设 AlignCenter：会给标签按 sizeHint 紧凑宽度分配，
     // 开了 wordWrap 的正文立即缩成窄列三行折行。标签各自内部居中 +
     // layout 默认横向撑满，正文按卡片全宽折行（正常单行）
@@ -268,6 +267,7 @@ void DownloadPage::create_empty_state()
     connect(empty_state_button_, &QPushButton::clicked,
             this, &DownloadPage::on_new_task_clicked);
     layout->addWidget(empty_state_button_, 0, Qt::AlignHCenter);
+    layout->addStretch(1);
 }
 
 void DownloadPage::create_header_bar()
