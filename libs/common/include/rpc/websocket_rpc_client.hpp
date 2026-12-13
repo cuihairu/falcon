@@ -14,6 +14,7 @@
 #pragma once
 
 #include "rpc/json_rpc_client.hpp"
+#include <rpc/contracts.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -40,6 +41,11 @@ public:
     /// （setter 返回后保证不再有在途调用），handler 内可安全调用 call()。
     using NotificationHandler = std::function<void(
         const std::string& method, const std::string& params_json)>;
+    /// Typed falcon.onProgress callback. Invoked only when the payload
+    /// validates; malformed or unknown notifications still leave request
+    /// response matching untouched.
+    using ProgressNotificationHandler =
+        std::function<void(const TaskProgressNotification& notification)>;
 
     explicit WebSocketRpcClient(JsonRpcClientConfig config);
     ~WebSocketRpcClient();
@@ -59,6 +65,7 @@ public:
     bool is_connected() const { return connected_.load(); }
 
     void set_notification_handler(NotificationHandler handler);
+    void set_progress_notification_handler(ProgressNotificationHandler handler);
 
     /// 同步调用。语义与 JsonRpcClient::call 一致：自动前置 token、
     /// 错误码约定相同（-32000 为传输层失败）。未连接时先尝试重连。
@@ -137,6 +144,7 @@ private:
 
     std::mutex handler_mutex_;
     NotificationHandler handler_;
+    ProgressNotificationHandler progress_handler_;
 };
 
 } // namespace falcon::daemon::rpc

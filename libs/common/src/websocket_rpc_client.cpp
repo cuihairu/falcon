@@ -7,6 +7,7 @@
 
 #include "rpc/websocket_rpc_client.hpp"
 #include "rpc/aria2_snapshots.hpp"
+#include <rpc/progress_notification_codec.hpp>
 
 #include "rpc/websocket_frame.hpp"
 #include <falcon/detail/injection.hpp>
@@ -335,6 +336,12 @@ void WebSocketRpcClient::set_notification_handler(NotificationHandler handler) {
     handler_ = std::move(handler);
 }
 
+void WebSocketRpcClient::set_progress_notification_handler(
+    ProgressNotificationHandler handler) {
+    std::lock_guard<std::mutex> lock(handler_mutex_);
+    progress_handler_ = std::move(handler);
+}
+
 // ---------------------------------------------------------------------------
 // 会话读线程
 // ---------------------------------------------------------------------------
@@ -420,10 +427,19 @@ void WebSocketRpcClient::dispatch_message(const std::string& payload) {
             return;
         }
     }
-    // 持锁调用：set_notification_handler 返回后不会再有在途调用。
+    const std::string method = parsed["method"].get<std::string>();
+    // 持锁调用：handler setter 返回后不会再有在途调用。
     // handler 内允许调用 call()（不取 handler_mutex_），但不允许 disconnect()。
     std::lock_guard<std::mutex> lock(handler_mutex_);
-    if (handler_) handler_(parsed["method"].get<std::string>(), params_text);
+    if (handler_) handler_(method, params_text);
+    if (method == "falcon.onProgress" && progress_handler_) {
+        const auto params = parsed.value("params", nlohmann::json::array());
+        auto decoded = decode_progress_notification_params(params);
+        if (const auto* notification =
+                std::get_if<TaskProgressNotification>(&decoded)) {
+            progress_handler_(*notification);
+        }
+    }
 }
 
 void WebSocketRpcClient::fail_pending(int code, const std::string& message) {

@@ -7,6 +7,7 @@
 #include "rpc/mcp_server.hpp"
 #include "rpc/web_console_assets.hpp"
 #include "rpc/websocket_frame.hpp"
+#include <rpc/progress_notification_codec.hpp>
 
 #ifdef FALCON_HAS_SQLITE3
 #include "storage/task_storage.hpp"
@@ -240,17 +241,17 @@ public:
             server = server_;
         }
 
-        json params = json::array();
-        json entry;
-        entry["gid"] = detail::task_id_to_gid(info.task_id);
+        falcon::daemon::rpc::TaskProgressNotification notification;
+        notification.task_id = detail::task_id_to_gid(info.task_id);
         if (auto task = engine_->get_task(info.task_id)) {
-            entry["status"] = detail::aria2_status_from_task(*task);
+            notification.state = detail::aria2_status_from_task(*task);
         }
-        entry["progress"] = info.progress;
-        entry["totalLength"] = std::to_string(info.total_bytes);
-        entry["completedLength"] = std::to_string(info.downloaded_bytes);
-        entry["downloadSpeed"] = std::to_string(info.speed);
-        params.push_back(std::move(entry));
+        notification.progress = info.progress;
+        notification.total_bytes = info.total_bytes;
+        notification.completed_bytes = info.downloaded_bytes;
+        notification.download_bytes_per_second = info.speed;
+        auto params =
+            falcon::daemon::rpc::encode_progress_notification_params(notification);
         server->broadcast_notification("falcon.onProgress", params.dump());
     }
 

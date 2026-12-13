@@ -5,6 +5,7 @@
 // 的 id 匹配、客户端掩码帧编码。
 
 #include "rpc/json_rpc_server.hpp"
+#include "rpc/progress_notification_codec.hpp"
 #include "rpc/websocket_rpc_client.hpp"
 #include "rpc/websocket_frame.hpp"
 
@@ -105,6 +106,7 @@ public:
 
     void download(falcon::DownloadTask::Ptr task, falcon::IEventListener*) override {
         task->set_status(falcon::TaskStatus::Downloading);
+        task->update_progress(25, 100, 32);
     }
 
     void pause(falcon::DownloadTask::Ptr task) override {
@@ -265,20 +267,126 @@ TEST_F(WsRpcClientTest, ReceivesNotifications) {
     }
     ASSERT_TRUE(got) << "no notification received";
 
-    std::lock_guard<std::mutex> lock(m);
-    bool saw_state_notification = false;
-    for (const auto& [method, params_json] : notifications) {
-        if (method == "aria2.onDownloadStart" || method == "aria2.onDownloadComplete") {
-            saw_state_notification = true;
-            auto params = json::parse(params_json);
-            ASSERT_TRUE(params.is_array());
-            ASSERT_FALSE(params.empty());
-            EXPECT_EQ(params[0]["gid"], *gid);
+    {
+        std::lock_guard<std::mutex> lock(m);
+        bool saw_state_notification = false;
+        for (const auto& [method, params_json] : notifications) {
+            if (method == "aria2.onDownloadStart" || method == "aria2.onDownloadComplete") {
+                saw_state_notification = true;
+                auto params = json::parse(params_json);
+                ASSERT_TRUE(params.is_array());
+                ASSERT_FALSE(params.empty());
+                EXPECT_EQ(params[0]["gid"], *gid);
+            }
         }
+        EXPECT_TRUE(saw_state_notification);
     }
-    EXPECT_TRUE(saw_state_notification);
 
     client.disconnect();
+}
+
+TEST(ProgressNotificationCodecTest, PreservesLegacyWireShapeAndLargeCounters) {
+    using namespace falcon::daemon::rpc;
+    TaskProgressNotification notification;
+    notification.task_id = "0000000000000042";
+    notification.state = "active";
+    notification.progress = 0.25;
+    notification.total_bytes = UINT64_C(18446744073709551615);
+    notification.completed_bytes = UINT64_C(9007199254740993);
+    notification.download_bytes_per_second = UINT64_C(4294967296);
+
+    const auto params = encode_progress_notification_params(notification);
+    ASSERT_EQ(params.size(), 1u);
+    EXPECT_EQ(params[0]["gid"], notification.task_id);
+    EXPECT_EQ(params[0]["progress"], 0.25);
+    EXPECT_EQ(params[0]["totalLength"], "18446744073709551615");
+    EXPECT_EQ(params[0]["completedLength"], "9007199254740993");
+    EXPECT_EQ(params[0]["downloadSpeed"], "4294967296");
+
+    auto decoded = decode_progress_notification_params(params);
+    ASSERT_TRUE(std::holds_alternative<TaskProgressNotification>(decoded));
+    const auto& roundtrip = std::get<TaskProgressNotification>(decoded);
+    EXPECT_EQ(roundtrip.task_id, notification.task_id);
+    EXPECT_EQ(roundtrip.state, notification.state);
+    EXPECT_EQ(roundtrip.total_bytes, notification.total_bytes);
+    EXPECT_EQ(roundtrip.completed_bytes, notification.completed_bytes);
+    EXPECT_EQ(roundtrip.download_bytes_per_second,
+              notification.download_bytes_per_second);
+}
+
+TEST(ProgressNotificationCodecTest, AcceptsOptionalStatusAndUnknownFields) {
+    using namespace falcon::daemon::rpc;
+    const auto decoded = decode_progress_notification_params(
+        json::array({{{"gid", "task"}, {"progress", 0.0},
+                      {"totalLength", "0"}, {"completedLength", "0"},
+                      {"downloadSpeed", "0"}, {"futureField", true}}}));
+    ASSERT_TRUE(std::holds_alternative<TaskProgressNotification>(decoded));
+    EXPECT_FALSE(std::get<TaskProgressNotification>(decoded).state.has_value());
+}
+
+TEST(ProgressNotificationCodecTest, RejectsMalformedCountersAndProgress) {
+    using namespace falcon::daemon::rpc;
+    const auto valid = json::array({{{"gid", "task"}, {"progress", 0.5},
+                                     {"totalLength", "10"},
+                                     {"completedLength", "5"},
+                                     {"downloadSpeed", "1"}}});
+    for (const auto& [field, value] : std::vector<std::pair<std::string, json>>{
+             {"progress", 1.1}, {"totalLength", "18446744073709551616"},
+             {"completedLength", -1}, {"downloadSpeed", "1.2"}}) {
+        auto malformed = valid;
+        malformed[0][field] = value;
+        const auto decoded = decode_progress_notification_params(malformed);
+        EXPECT_TRUE(std::holds_alternative<RpcFailure>(decoded)) << field;
+    }
+}
+
+TEST_F(WsRpcClientTest, DeliversTypedProgressAndIgnoresUnknownNotificationsForCalls) {
+    using falcon::daemon::rpc::TaskProgressNotification;
+    WebSocketRpcClient client(client_config());
+    std::mutex m;
+    std::condition_variable cv;
+    std::optional<TaskProgressNotification> progress;
+    bool saw_unknown = false;
+    client.set_notification_handler([&](const std::string& method,
+                                        const std::string&) {
+        if (method == "falcon.future") {
+            std::lock_guard<std::mutex> lock(m);
+            saw_unknown = true;
+            cv.notify_all();
+        }
+    });
+    client.set_progress_notification_handler([&](const TaskProgressNotification& value) {
+        std::lock_guard<std::mutex> lock(m);
+        progress = value;
+        cv.notify_all();
+    });
+    ASSERT_TRUE(client.connect());
+
+    JsonRpcError err;
+    const auto gid = client.add_uri({"test://typed-progress"}, json::object(), &err);
+    ASSERT_TRUE(gid) << err.message;
+    {
+        std::unique_lock<std::mutex> lock(m);
+        ASSERT_TRUE(cv.wait_for(lock, std::chrono::seconds(5),
+                                [&] { return progress.has_value(); }));
+        EXPECT_EQ(progress->task_id, *gid);
+        EXPECT_DOUBLE_EQ(progress->progress, 0.25);
+        EXPECT_EQ(progress->total_bytes, 100u);
+        EXPECT_EQ(progress->completed_bytes, 25u);
+        EXPECT_EQ(progress->download_bytes_per_second, 32u);
+    }
+
+    for (int i = 0; i < 100 && server_->websocket_client_count() == 0; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    server_->broadcast_notification("falcon.future", "[]");
+    {
+        std::unique_lock<std::mutex> lock(m);
+        ASSERT_TRUE(cv.wait_for(lock, std::chrono::seconds(2), [&] { return saw_unknown; }));
+    }
+    const auto stat = client.get_global_stat(&err);
+    ASSERT_TRUE(stat) << err.message;
+    EXPECT_TRUE(stat->contains("downloadSpeed"));
 }
 
 TEST_F(WsRpcClientTest, ReconnectAfterDisconnect) {

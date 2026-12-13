@@ -53,4 +53,15 @@ struct TaskState {
     std::optional<std::uint64_t> peer_count;
 };
 
+/// falcon.onProgress payload. progress is a fraction in [0, 1];
+/// byte counters and speed are exact integer values independent of JSON.
+struct TaskProgressNotification {
+    std::string task_id;
+    std::optional<std::string> state;
+    double progress = 0.0;
+    std::uint64_t total_bytes = 0;
+    std::uint64_t completed_bytes = 0;
+    std::uint64_t download_bytes_per_second = 0;
+};
+
 } // namespace falcon::daemon::rpc

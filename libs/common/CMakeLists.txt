@@ -69,6 +69,8 @@ if(nlohmann_json_FOUND AND CURL_FOUND)
         src/json_rpc_client.cpp
         include/rpc/json_rpc_client.hpp
         include/rpc/contracts.hpp
+        include/rpc/progress_notification_codec.hpp
+        src/progress_notification_codec.cpp
         src/aria2_snapshots.cpp
         include/rpc/aria2_snapshots.hpp
         src/websocket_rpc_client.cpp

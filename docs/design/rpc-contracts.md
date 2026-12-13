@@ -121,7 +121,18 @@ RpcResult<typename Method::Result> invoke(const typename Method::Params& params)
 
 保留旧 `JsonRpcError` 适配入口。远端可选的 `error.data` 由报文层保留，已知结构按方法解码。错误分类依据产生位置和方法约定，避免仅凭错误码正负推断来源。
 
-WebSocket 的 `falcon.onProgress` 等推送单独定义通知载荷。读线程解码后向接收方投递值对象，UI 更新切回 Qt 线程。未知通知保留通用回调，单条无效通知不影响其他请求匹配。
+WebSocket 的 `falcon.onProgress` 是 Falcon 扩展通知，JSON-RPC 通知不带 `id`，`params` 为恰含一个对象的数组。对象字段登记如下：
+
+| 字段 | 类型 | 含义和兼容行为 |
+| --- | --- | --- |
+| `gid` | string | 任务标识，必填 |
+| `status` | string，可省略 | aria2 兼容状态；任务已移除时服务端可省略 |
+| `progress` | number | 已完成比例，范围 `[0, 1]` |
+| `totalLength` | 十进制 string | 总字节数；字符串避免 JSON 数字在 JavaScript 等客户端的精度损失 |
+| `completedLength` | 十进制 string | 已完成字节数，单位 byte |
+| `downloadSpeed` | 十进制 string | 当前下载速率，单位 byte/second |
+
+服务端沿用按任务节流，WebSocket 与 SSE 使用同一信封和参数结构。客户端同时保留 `(method, params)` 通用通知回调，并为 `falcon.onProgress` 提供可选值对象回调；解码器也接受无符号 JSON 整数计数以兼容旧发送端，忽略未知字段以允许扩展。未知通知继续交给通用回调，不参与带 `id` 的响应匹配；格式错误的进度通知仅跳过类型化回调，不影响连接和其他 RPC 响应。UI 更新切回 Qt 线程。
 
 ## 迁移与验收
 

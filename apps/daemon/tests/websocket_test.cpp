@@ -726,8 +726,14 @@ TEST(WsServerTest, ProgressNotificationAndThrottling) {
 
     auto progress = client.read_notification("falcon.onProgress", 5000);
     ASSERT_TRUE(progress.has_value());
-    // progress 是 Falcon 扩展的浮点（0~1）
-    EXPECT_TRUE((*progress)["params"][0].contains("progress"));
+    const auto& entry = (*progress)["params"][0];
+    EXPECT_EQ(entry["gid"], (*start)["params"][0]["gid"]);
+    const double fraction = entry["progress"].get<double>();
+    EXPECT_TRUE(fraction == 0.25 || fraction == 0.50);
+    EXPECT_EQ(entry["totalLength"], "1000");
+    EXPECT_EQ(entry["completedLength"], fraction == 0.25 ? "250" : "500");
+    EXPECT_EQ(entry["downloadSpeed"], "100");
+    EXPECT_TRUE(entry["status"].is_string());
     // 节流窗口内（80ms < 10s）不应出现第二条
     auto second = client.read_notification("falcon.onProgress", 300);
     EXPECT_FALSE(second.has_value());

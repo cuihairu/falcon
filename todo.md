@@ -32,7 +32,7 @@
 - [x] RPC-TYPE-002 [P1] 引入协议无关的 `CreateTaskCommand`/`CreateTaskResult`，由 HTTP JSON-RPC 客户端作为 aria2 兼容适配器映射到 `aria2.addUri`；旧 `add_uri` 接口保留。新增回环成功与空来源校验测试。VS 2026 Developer PowerShell 下 `falcon_daemon_rpc_client_tests` 编译通过，新增 2 项测试直接运行 2/2 通过。WebSocket 类型化调用和桌面 DownloadOptions 映射仍待后续完善，本项范围不再声称覆盖它们。
 - [x] RPC-TYPE-003 [P1] 迁移 `aria2.tellStatus`。新增协议无关 `TaskState`，HTTP/WebSocket 客户端均提供类型化单项查询，aria2 适配器拒绝非法状态和计数字符串并保留大整数精度；缺失 peer_count 与真实零值分开表示。活动、等待、历史列表沿用同一 `snapshots_from_status_array` → `TaskSnapshot` 映射。新增测试覆盖单项 HTTP 查询、大整数上限、溢出、缺失/零值和未知状态。VS 2026 Developer PowerShell 构建 `falcon_daemon_rpc_client_tests` 成功，完整目标 84/84 通过。
 - [x] RPC-TYPE-004 [P1] 用显式成功或失败类型替换分发器对 `error` 键的判断。新增 `rpc_dispatch_result.hpp` 的 `RpcDispatchOutcome = variant<json, RpcDispatchFailure>`；目录浏览、配对、设备连接、传输、swarm 开关，以及配对/传输远程帧泵均用显式失败结果。移除 dispatcher 对 JSON `error` 键的兼容判断，MCP 工具包装和聚合查询直接传播失败分支；成功载荷的 `error` 字段保留为数据，pairExchange 协议终态失败仍映射为 JSON-RPC 错误且 pairStatus 保留原因。VS2026 构建 `falcon_daemon_rpc_tests` 与 `falcon-daemon` 成功；相关回归 55/55 通过。SFTP/SMB 不可达分类用例在本机对应插件未加载时无法验证（过滤未运行），此前输出显示插件不可用而非本次类型改动失败；完整 daemon RPC 套件未运行（2026-12-13）。
-- [ ] RPC-TYPE-005 [P2] 以 `falcon.onProgress` 为首个类型化通知，逐步覆盖其他任务、设备和 swarm 方法。登记字段、单位和兼容行为，确认未知通知不干扰正常响应。
+- [x] RPC-TYPE-005 [P2] 以 `falcon.onProgress` 为首个类型化通知，逐步覆盖其他任务、设备和 swarm 方法。新增协议无关 `TaskProgressNotification` 与编解码器；客户端保留通用回调并提供类型化进度回调。字段契约记录于 `docs/design/rpc-contracts.md`：progress 为 0–1，长度/速度是十进制字符串（byte、byte/second），status 可省略，未知字段可忽略；未知通知仍走通用回调，不占用 RPC 响应匹配。VS2026 构建 `falcon_daemon_rpc_client_tests`、`falcon_daemon_rpc_tests` 和 `falcon-daemon` 成功；编解码与客户端回环 4/4、服务端进度节流/线协议 1/1 通过（2026-12-13）。
 
 ## 桌面界面
 
