@@ -1,6 +1,8 @@
 #pragma once
 
 #include <nlohmann/json.hpp>
+#include <rpc/contracts.hpp>
+#include <rpc/contracts.hpp>
 
 #include <optional>
 #include <string>
@@ -53,6 +55,7 @@ public:
     std::optional<std::string> add_uri(const std::vector<std::string>& uris,
                                        const nlohmann::json& options = {},
                                        JsonRpcError* err = nullptr);
+    RpcResult<CreateTaskResult> create_task(const CreateTaskCommand& command);
     std::optional<std::string> pause(const std::string& gid, JsonRpcError* err = nullptr);
     std::optional<std::string> unpause(const std::string& gid, JsonRpcError* err = nullptr);
     std::optional<std::string> remove(const std::string& gid, JsonRpcError* err = nullptr);

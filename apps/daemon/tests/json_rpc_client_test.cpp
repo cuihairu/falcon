@@ -421,6 +421,28 @@ TEST_F(JsonRpcClientTest, AddUriAndTellStatusRoundTrip) {
     EXPECT_EQ(status->value("status", ""), "active");
 }
 
+TEST_F(JsonRpcClientTest, TypedCreateTaskCommandUsesAria2CompatibilityAdapter) {
+    using namespace falcon::daemon::rpc;
+    CreateTaskCommand command;
+    command.sources = {"test://typed-command"};
+    command.output_directory = "/tmp";
+    command.output_filename = "typed.bin";
+    command.max_connections_per_source = 3;
+
+    const auto result = client_->create_task(command);
+    ASSERT_TRUE(std::holds_alternative<CreateTaskResult>(result));
+    const auto& created = std::get<CreateTaskResult>(result);
+    EXPECT_FALSE(created.task_id.empty());
+    EXPECT_TRUE(client_->remove(created.task_id).has_value());
+}
+
+TEST_F(JsonRpcClientTest, TypedCreateTaskRejectsEmptySources) {
+    using namespace falcon::daemon::rpc;
+    const auto result = client_->create_task(CreateTaskCommand{});
+    ASSERT_TRUE(std::holds_alternative<RpcFailure>(result));
+    EXPECT_EQ(std::get<RpcFailure>(result).code, -32602);
+}
+
 TEST_F(JsonRpcClientTest, TellActiveListsRunningTask) {
     add_active_task("active-list");
 

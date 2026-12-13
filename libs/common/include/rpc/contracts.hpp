@@ -2,7 +2,6 @@
 
 #include <cstdint>
 #include <string>
-#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -13,16 +12,6 @@ namespace falcon::daemon::rpc {
 /// certain error responses.
 struct RequestId {
     std::variant<std::int64_t, std::string> value;
-};
-
-/// aria2-compatible task identifier. Validation and conversion to an engine
-/// TaskId are performed at the protocol boundary.
-struct Gid {
-    std::string value;
-
-    friend bool operator==(const Gid& lhs, const Gid& rhs) {
-        return lhs.value == rhs.value;
-    }
 };
 
 struct RpcFailure {
@@ -41,42 +30,15 @@ struct RpcFailure {
 template <typename T>
 using RpcResult = std::variant<T, RpcFailure>;
 
-/// Typed declaration for one JSON-RPC method.
-template <typename ParamsT, typename ResultT>
-struct MethodContract {
-    using Params = ParamsT;
-    using Result = ResultT;
+/// Protocol-independent request to create a download task.
+struct CreateTaskCommand {
+    std::vector<std::string> sources;
+    std::string output_directory;
+    std::string output_filename;
+    std::uint32_t max_connections_per_source = 0;
 };
 
-struct AddUriOptions {
-    std::string directory;
-    std::string filename;
-    std::uint32_t max_connections_per_server = 0;
-};
-
-struct AddUriParams {
-    std::vector<std::string> uris;
-    AddUriOptions options;
-};
-
-struct AddUriMethod : MethodContract<AddUriParams, Gid> {
-    static constexpr std::string_view name = "aria2.addUri";
-};
-
-struct TellStatusParams {
-    Gid gid;
-};
-
-struct TaskStatusResult {
-    Gid gid;
-    std::string status;
-    std::uint64_t total_bytes = 0;
-    std::uint64_t completed_bytes = 0;
-    std::uint64_t download_speed_bytes_per_second = 0;
-};
-
-struct TellStatusMethod : MethodContract<TellStatusParams, TaskStatusResult> {
-    static constexpr std::string_view name = "aria2.tellStatus";
-};
+/// Protocol-independent acknowledgement returned by a remote task service.
+struct CreateTaskResult { std::string task_id; };
 
 } // namespace falcon::daemon::rpc

@@ -575,6 +575,30 @@ std::optional<std::string> WebSocketRpcClient::add_uri(const std::vector<std::st
     return as_gid(call("aria2.addUri", std::move(params), err), err);
 }
 
+RpcResult<CreateTaskResult> WebSocketRpcClient::create_task(
+    const CreateTaskCommand& command) {
+    if (command.sources.empty()) {
+        return RpcFailure{RpcFailure::Kind::Protocol, -32602,
+                          "CreateTaskCommand requires at least one source"};
+    }
+    nlohmann::json options = nlohmann::json::object();
+    if (!command.output_directory.empty()) options["dir"] = command.output_directory;
+    if (!command.output_filename.empty()) options["out"] = command.output_filename;
+    if (command.max_connections_per_source > 0) {
+        options["max-connection-per-server"] =
+            std::to_string(command.max_connections_per_source);
+    }
+    JsonRpcError error;
+    auto gid = add_uri(command.sources, options, &error);
+    if (!gid) {
+        const auto kind = error.code == -32000
+                              ? RpcFailure::Kind::Transport
+                              : RpcFailure::Kind::Business;
+        return RpcFailure{kind, error.code, error.message};
+    }
+    return CreateTaskResult{std::move(*gid)};
+}
+
 std::optional<std::string> WebSocketRpcClient::pause(const std::string& gid,
                                                      JsonRpcError* err) {
     return as_gid(call("aria2.pause", nlohmann::json::array({gid}), err), err);

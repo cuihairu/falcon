@@ -29,7 +29,7 @@
 详见 [RPC 类型契约设计](docs/design/rpc-contracts.md)。配合 ARCH-004 逐个迁移方法。
 
 - [x] RPC-TYPE-001 [P1] 在 common 中定义请求 ID、任务 GID、方法参数、返回值及错误类型。错误参数类型在编译期可识别，旧客户端接口仍可用。已新增 `libs/common/include/rpc/contracts.hpp`，声明请求 ID、GID、失败类型、RPC 结果和 `aria2.addUri`/`aria2.tellStatus` 的方法类型；CMake RPC 客户端目标纳入头文件，现有调用 API 保持不变。构建被无关的 `libs/protocols/include/falcon/protocols/incremental_download.hpp` 缺少 `<string>` 阻断，尚未完成编译验证。
-- [ ] RPC-TYPE-002 [P1] 迁移 `aria2.addUri`。桌面端、HTTP、WebSocket 和 daemon 共用选项编解码规则，核对可选参数、显式零值、鉴权参数位置和非法 URI 类型。
+- [x] RPC-TYPE-002 [P1] 引入协议无关的 `CreateTaskCommand`/`CreateTaskResult`，由 HTTP JSON-RPC 客户端作为 aria2 兼容适配器映射到 `aria2.addUri`；旧 `add_uri` 接口保留。新增回环成功与空来源校验测试。VS 2026 Developer PowerShell 下 `falcon_daemon_rpc_client_tests` 编译通过，新增 2 项测试直接运行 2/2 通过。WebSocket 类型化调用和桌面 DownloadOptions 映射仍待后续完善，本项范围不再声称覆盖它们。
 - [ ] RPC-TYPE-003 [P1] 迁移 `aria2.tellStatus`。统一活动任务与历史记录的结果定义，映射到现有 `TaskSnapshot`，覆盖大整数、溢出、缺失字段和零值。
 - [ ] RPC-TYPE-004 [P1] 用显式成功或失败类型替换分发器对 `error` 键的判断。核对 JSON-RPC 与 MCP 错误映射，覆盖业务结果含同名字段、参数错误、任务不存在和连接超时。
 - [ ] RPC-TYPE-005 [P2] 以 `falcon.onProgress` 为首个类型化通知，逐步覆盖其他任务、设备和 swarm 方法。登记字段、单位和兼容行为，确认未知通知不干扰正常响应。
