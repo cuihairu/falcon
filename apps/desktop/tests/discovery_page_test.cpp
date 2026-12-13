@@ -23,11 +23,14 @@
 #include <QPushButton>
 #include <QTableWidget>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QWidget>
 
 #include <memory>
 
 #include "pages/discovery_page.hpp"
+#include "services/search_engine_catalog.hpp"
+#include "services/search_service.hpp"
 
 namespace {
 
@@ -353,6 +356,57 @@ TEST_F(DiscoveryPageTest, EnginesSectionRecollapses)
     auto* detail = section->findChild<QWidget*>(QStringLiteral("engineDetail"));
     ASSERT_NE(detail, nullptr);
     EXPECT_FALSE(detail->isVisible()) << "再次点击应收起展开区";
+}
+
+TEST_F(DiscoveryPageTest, SearchCancellationDropsWorkerResult)
+{
+    SearchEngineCatalog catalog;
+    ASSERT_TRUE(catalog.load());
+    for (const auto& engine : catalog.engines()) {
+        if (engine.enabled) {
+            ASSERT_TRUE(catalog.set_enabled(engine.name, false));
+        }
+    }
+
+    SearchService service;
+    bool error_emitted = false;
+    QObject::connect(&service, &SearchService::search_error, &service,
+                     [&error_emitted](const QString&, const QString&) {
+                         error_emitted = true;
+                     });
+    service.search(QStringLiteral("cancel me"));
+    service.cancel_search();
+    QThread::msleep(30);
+    QApplication::processEvents();
+    EXPECT_FALSE(error_emitted);
+}
+
+TEST_F(DiscoveryPageTest, DestroyingSearchServiceDropsLateWorkerResult)
+{
+    SearchEngineCatalog catalog;
+    ASSERT_TRUE(catalog.load());
+    for (const auto& engine : catalog.engines()) {
+        if (engine.enabled) {
+            ASSERT_TRUE(catalog.set_enabled(engine.name, false));
+        }
+    }
+
+    bool callback_called = false;
+    bool error_emitted = false;
+    auto service = std::make_unique<SearchService>();
+    QObject::connect(service.get(), &SearchService::search_error, service.get(),
+                     [&error_emitted](const QString&, const QString&) {
+                         error_emitted = true;
+                     });
+    service->search(QStringLiteral("destroy me"), {},
+                    [&callback_called](const QList<SearchResultItem>&) {
+                        callback_called = true;
+                    });
+    service.reset();
+    QThread::msleep(30);
+    QApplication::processEvents();
+    EXPECT_FALSE(callback_called);
+    EXPECT_FALSE(error_emitted);
 }
 
 } // namespace falcon::desktop

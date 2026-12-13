@@ -12,10 +12,11 @@
 #include <falcon/drives/resource_search.hpp>
 #include <falcon/protocols/host_api.hpp>
 
-#include <QMetaObject>
+#include <QFutureWatcher>
+#include <QPointer>
 #include <QtConcurrent/QtConcurrentRun>
 
-#include <algorithm>
+#include <atomic>
 #include <mutex>
 #include <vector>
 
@@ -24,6 +25,7 @@ namespace falcon::desktop {
 namespace {
 
 constexpr size_t kDefaultLimit = 50;
+std::mutex g_host_proxy_search_mutex;
 
 /// DiscoveryPage 排序键 → manager sort_by（"" = 相关度，manager 回落
 /// confidence 降序；"size"/"date"/"seeds" 为 manager 仅有的字段排序）
@@ -61,43 +63,104 @@ std::string proxy_url_for(const CatalogGlobalSettings& settings)
 } // namespace
 
 struct SearchService::Impl {
-    std::mutex mutex;
-    std::vector<QFuture<void>> inflight; // 析构等待在途 worker，防 this 悬垂
     std::atomic<bool> cancelled{false};
     std::atomic<quint64> search_seq{0};
-
-    void track(QFuture<void> future)
-    {
-        std::lock_guard<std::mutex> lock(mutex);
-        inflight.erase(std::remove_if(inflight.begin(), inflight.end(),
-                                      [](const QFuture<void>& f) {
-                                          return f.isFinished();
-                                      }),
-                       inflight.end());
-        inflight.push_back(std::move(future));
-    }
-
-    void wait_all()
-    {
-        std::vector<QFuture<void>> local;
-        {
-            std::lock_guard<std::mutex> lock(mutex);
-            local.swap(inflight);
-        }
-        for (auto& future : local) {
-            future.waitForFinished();
-        }
-    }
 };
+
+namespace {
+
+struct SearchWorkResult {
+    QList<SearchResultItem> items;
+    QString error;
+};
+
+template <typename State>
+SearchWorkResult perform_search(const std::shared_ptr<State>& state,
+                                quint64 seq, const QString& keyword,
+                                const SearchOptions& options) {
+    SearchWorkResult result;
+    const auto fail = [&result](const QString& message) {
+        result.error = message;
+        return result;
+    };
+    if (state->cancelled.load() || seq != state->search_seq.load()) {
+        return result;
+    }
+
+    SearchEngineCatalog catalog;
+    if (!catalog.load() || !catalog.has_enabled()) {
+        return fail(QObject::tr("未启用任何搜索引擎。请在设置页「资源搜索」组勾选启用，"
+                                "或编辑 engines.json 添加引擎。"));
+    }
+
+    falcon::search::ResourceSearchManager manager;
+    if (!manager.load_config(catalog.path())) {
+        return fail(QObject::tr("engines.json 无法加载（格式无效），请修正后重试。"));
+    }
+
+    const CatalogGlobalSettings& global = catalog.global_settings();
+    manager.set_search_concurrency(global.parallel_requests);
+    manager.set_request_timeout_seconds(global.timeout_seconds);
+
+    falcon::search::SearchQuery query;
+    query.keyword = keyword.toStdString();
+    query.sort_by = sort_by_for_manager(options.sort_by);
+    const quint64 factor = size_unit_factor(options.size_unit);
+    if (options.min_size > 0) {
+        query.min_size = static_cast<size_t>(options.min_size * factor);
+    }
+    if (options.max_size > 0) {
+        query.max_size = static_cast<size_t>(options.max_size * factor);
+    }
+    query.limit = options.max_results > 0
+        ? static_cast<size_t>(options.max_results) : kDefaultLimit;
+
+    std::vector<falcon::search::SearchResult> matches;
+    {
+        // The protocol host proxy is process-global; serialize its temporary override.
+        std::lock_guard<std::mutex> proxy_lock(g_host_proxy_search_mutex);
+        const std::string previous_proxy = falcon::protocols::host_http_proxy();
+        struct ProxyRestore {
+            std::string previous;
+            ~ProxyRestore() { falcon::protocols::set_host_http_proxy(previous); }
+        } proxy_restore{previous_proxy};
+        falcon::protocols::set_host_http_proxy(proxy_url_for(global));
+        matches = manager.search_all(query);
+    }
+
+    if (state->cancelled.load() || seq != state->search_seq.load()) {
+        return result;
+    }
+    result.items.reserve(static_cast<int>(matches.size()));
+    for (const auto& match : matches) {
+        SearchResultItem item;
+        item.title = QString::fromStdString(match.title);
+        item.url = QString::fromStdString(match.url);
+        item.size = match.size > 0
+            ? SearchService::format_size(static_cast<quint64>(match.size))
+            : QObject::tr("未知");
+        item.source = QString::fromStdString(match.source);
+        item.type = QString::fromStdString(match.type);
+        item.date = QString::fromStdString(match.publish_date);
+        item.seeders = match.seeds;
+        item.leechers = match.peers;
+        item.magnet_link = item.url.startsWith(QLatin1String("magnet:"))
+            ? item.url : QString();
+        result.items.append(std::move(item));
+    }
+    return result;
+}
+
+} // namespace
 
 SearchService::SearchService(QObject* parent)
     : QObject(parent)
-    , p_impl_(std::make_unique<Impl>()) {}
+    , p_impl_(std::make_shared<Impl>()) {}
 
 SearchService::~SearchService()
 {
     p_impl_->cancelled.store(true);
-    p_impl_->wait_all();
+    p_impl_->search_seq.fetch_add(1);
 }
 
 void SearchService::search(const QString& keyword, const SearchOptions& options,
@@ -115,115 +178,34 @@ void SearchService::search(const QString& keyword, const SearchOptions& options,
 
     emit search_started(trimmed);
 
-    p_impl_->track(QtConcurrent::run(
-        [this, seq, trimmed, options, callback = std::move(callback)]() {
-            run_search(seq, trimmed, options, std::move(callback));
+    const auto state = p_impl_;
+    auto* watcher = new QFutureWatcher<SearchWorkResult>(this);
+    connect(watcher, &QFutureWatcher<SearchWorkResult>::finished, this,
+            [this, watcher, state, seq, trimmed, callback = std::move(callback)]() {
+                const SearchWorkResult result = watcher->result();
+                watcher->deleteLater();
+                if (state->cancelled.load() || seq != state->search_seq.load()) {
+                    return;
+                }
+                if (!result.error.isEmpty()) {
+                    emit search_error(trimmed, result.error);
+                    return;
+                }
+                const QPointer<SearchService> guard(this);
+                emit search_finished(trimmed, result.items.size());
+                if (guard && callback) {
+                    callback(result.items);
+                }
+            });
+    watcher->setFuture(QtConcurrent::run(
+        [state, seq, trimmed, options]() {
+            return perform_search(state, seq, trimmed, options);
         }));
 }
 
 void SearchService::cancel_search()
 {
     p_impl_->cancelled.store(true);
-}
-
-void SearchService::run_search(quint64 seq, const QString& keyword,
-                               const SearchOptions& options,
-                               SearchCallback callback)
-{
-    // 每次搜索重载目录：设置页启停即时生效（文件缺失/损坏按空目录，
-    // 与 manager load_config 的整份拒绝语义一致）
-    SearchEngineCatalog catalog;
-    if (!catalog.load() || !catalog.has_enabled()) {
-        finish_error(seq, keyword,
-                     tr("未启用任何搜索引擎。请在设置页「资源搜索」组勾选启用，"
-                        "或编辑 engines.json 添加引擎。"));
-        return;
-    }
-
-    falcon::search::ResourceSearchManager manager;
-    if (!manager.load_config(catalog.path())) {
-        finish_error(seq, keyword,
-                     tr("engines.json 无法加载（格式无效），请修正后重试。"));
-        return;
-    }
-
-    // 全局搜索参数（设置页「资源搜索」组）：并发站点数 / 单站超时 / 出站代理
-    const CatalogGlobalSettings& global = catalog.global_settings();
-    manager.set_search_concurrency(global.parallel_requests);
-    manager.set_request_timeout_seconds(global.timeout_seconds);
-    // 宿主 HTTP 只有进程级代理槽位：搜索期间挂上，结束后恢复原值
-    const std::string previous_proxy = falcon::protocols::host_http_proxy();
-    struct ProxyRestore {
-        std::string previous;
-        ~ProxyRestore() { falcon::protocols::set_host_http_proxy(previous); }
-    } proxy_restore{previous_proxy};
-    falcon::protocols::set_host_http_proxy(proxy_url_for(global));
-
-    falcon::search::SearchQuery query;
-    query.keyword = keyword.toStdString();
-    query.sort_by = sort_by_for_manager(options.sort_by);
-    const quint64 factor = size_unit_factor(options.size_unit);
-    if (options.min_size > 0) {
-        query.min_size = static_cast<size_t>(options.min_size * factor);
-    }
-    if (options.max_size > 0) {
-        query.max_size = static_cast<size_t>(options.max_size * factor);
-    }
-    query.limit = options.max_results > 0
-        ? static_cast<size_t>(options.max_results) : kDefaultLimit;
-
-    const auto results = manager.search_all(query);
-
-    QList<SearchResultItem> items;
-    items.reserve(static_cast<int>(results.size()));
-    for (const auto& r : results) {
-        SearchResultItem item;
-        item.title = QString::fromStdString(r.title);
-        item.url = QString::fromStdString(r.url);
-        item.size = r.size > 0
-            ? format_size(static_cast<quint64>(r.size))
-            : tr("未知");
-        item.source = QString::fromStdString(r.source);
-        item.type = QString::fromStdString(r.type);
-        item.date = QString::fromStdString(r.publish_date);
-        item.seeders = r.seeds;
-        item.leechers = r.peers;
-        // 磁力标记仅对真实 magnet: 链接成立，不按来源猜
-        item.magnet_link = item.url.startsWith(QLatin1String("magnet:"))
-            ? item.url : QString();
-        items.append(item);
-    }
-
-    if (p_impl_->cancelled.load() || seq != p_impl_->search_seq.load()) {
-        return;
-    }
-    emit search_finished(keyword, static_cast<int>(items.size()));
-
-    if (!callback) {
-        return;
-    }
-    // 回调在 worker 线程不能直调（消费方 display_results 操作 GUI 控件）
-    // ——编组回本对象所在线程；执行时再校验一次 seq/cancelled 防迟到旧结果
-    const quint64 exec_seq = seq;
-    QMetaObject::invokeMethod(
-        this,
-        [this, exec_seq, callback = std::move(callback), items]() {
-            if (p_impl_->cancelled.load()
-                || exec_seq != p_impl_->search_seq.load()) {
-                return;
-            }
-            callback(items);
-        },
-        Qt::QueuedConnection);
-}
-
-void SearchService::finish_error(quint64 seq, const QString& keyword,
-                                 const QString& message)
-{
-    if (p_impl_->cancelled.load() || seq != p_impl_->search_seq.load()) {
-        return;
-    }
-    emit search_error(keyword, message);
 }
 
 QString SearchService::format_size(quint64 bytes)

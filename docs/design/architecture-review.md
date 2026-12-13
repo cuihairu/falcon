@@ -28,7 +28,7 @@
 
 ### P1：桌面窗口职责集中，异步方式不统一
 
-`main_window.cpp` 与 `main_window_runtime.cpp` 实现体量较大。ARCH-005 已把默认下载选项/重下载策略提取到 `DownloadRequestService`，把设备发现、在线探测、传输提交/取消及进度响应映射提取到 `DeviceTransferService`，并将设备数据投影移到独立类型头。主窗口保留设置页面读取、对话框交互和 worker 调度；配对、目录浏览等流程仍适合后续抽取。设备发现目前仍使用嵌套 `QEventLoop`，其他桌面路径也可见 `processEvents()` 和 `waitForFinished()`，由 ARCH-006 处理为统一异步状态流及取消/销毁安全。VS2026 桌面构建通过，新增下载选项测试 3/3、添加任务测试 4/4 通过，Qt C++ review lint 未发现问题。详见 `todo.md` 的 ARCH-005。
+`main_window.cpp` 与 `main_window_runtime.cpp` 实现体量较大。ARCH-005 已把默认下载选项/重下载策略提取到 `DownloadRequestService`，把设备发现、在线探测、传输提交/取消及进度响应映射提取到 `DeviceTransferService`，并将设备数据投影移到独立类型头。ARCH-006 又将真实配对、设备发现和 NAS 节点下发的 worker 等待改为 watcher 回调与超时定时器，移除这些路径的嵌套 `QEventLoop`。`SearchService` worker 不再捕获服务对象，watcher 承载结果交付；取消/替换搜索时丢弃旧结果，服务析构不会等待 worker。由于协议层代理设置是进程全局值，搜索期间的临时覆盖已串行化。剩余 `processEvents()` 仅用于截屏前刷新隐藏窗口；普通模态对话框仍使用 Qt 的 `exec()`。VS2026 桌面/发现页目标构建通过，发现页测试 12/12 通过，Qt C++ review lint 未发现问题。详见 `todo.md` 的 ARCH-005/006。
 
 ### P1：Daemon 入口包含恢复业务
 

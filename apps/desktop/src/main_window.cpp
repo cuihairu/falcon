@@ -49,7 +49,6 @@
 #include <QFileInfo>
 #include <QHostAddress>
 #include <QMessageBox>
-#include <QEventLoop>
 #include <QFutureWatcher>
 #include <QTimer>
 #include <QtConcurrent/QtConcurrentRun>
@@ -699,18 +698,45 @@ void MainWindow::run_real_pairing(const QString& code, const QString& peer_endpo
     config.timeout_seconds = 15;
 
     // 泵链同步跑秒级（SPAKE2 scrypt × 多帧 + 对端 HTTP 往返）：
-    // QtConcurrent 放 worker，GUI 线程只等结果（run_node_dispatch 先例）
+    // QtConcurrent 放 worker，GUI 线程通过 watcher 异步接收结果
     using PairResult = std::pair<std::optional<nlohmann::json>, rpc::JsonRpcError>;
     auto* watcher = new QFutureWatcher<PairResult>(this);
-    auto* loop = new QEventLoop(this);
-    bool timed_out = false;
-    connect(watcher, &QFutureWatcher<PairResult>::finished, loop, &QEventLoop::quit);
-    QTimer wait_timer;
-    wait_timer.setSingleShot(true);
-    connect(&wait_timer, &QTimer::timeout, loop, [&timed_out, loop]() {
-        timed_out = true;
-        loop->quit();
+    watcher->setProperty("timedOut", false);
+    auto* wait_timer = new QTimer(watcher);
+    wait_timer->setSingleShot(true);
+    connect(wait_timer, &QTimer::timeout, watcher, [this, watcher]() {
+        watcher->setProperty("timedOut", true);
+        QMessageBox::warning(this, tr("匹配码配对"),
+                             tr("配对超时（45s），请确认对方端点可达后重试。"));
     });
+    connect(watcher, &QFutureWatcher<PairResult>::finished, watcher,
+            [this, watcher, wait_timer]() {
+                wait_timer->stop();
+                wait_timer->deleteLater();
+                if (watcher->property("timedOut").toBool()) {
+                    watcher->deleteLater();
+                    return;
+                }
+                const PairResult result = watcher->result();
+                watcher->deleteLater();
+                if (result.first && result.first->value("state", "") == "completed") {
+                    refresh_proto_pages();
+                    const std::string name = result.first->contains("device")
+                        ? result.first->at("device").value("name", "")
+                        : std::string();
+                    QMessageBox::information(
+                        this, tr("匹配码配对"),
+                        tr("配对成功：%1 已加入「跨设备 → 我的设备」。")
+                            .arg(name.empty() ? QStringLiteral("对方设备")
+                                              : QString::fromStdString(name)));
+                    return;
+                }
+                const QString reason = result.second.message.empty()
+                    ? tr("无法连接 daemon")
+                    : QString::fromStdString(result.second.message);
+                QMessageBox::warning(this, tr("匹配码配对"),
+                                     tr("配对失败：%1").arg(reason));
+            });
 
     const std::string code_utf8 = code.toStdString();
     const std::string endpoint_utf8 = peer_endpoint.toStdString();
@@ -723,39 +749,7 @@ void MainWindow::run_real_pairing(const QString& code, const QString& peer_endpo
         // 失败（对端拒码/确认失败/不可达）= nullopt + err 机器可读原因
         return std::make_pair(std::move(result), err);
     }));
-    wait_timer.start(45000);
-    loop->exec();
-
-    if (timed_out) {
-        connect(watcher, &QFutureWatcher<PairResult>::finished,
-                watcher, &QObject::deleteLater);
-        loop->deleteLater();
-        QMessageBox::warning(this, tr("匹配码配对"),
-                             tr("配对超时（45s），请确认对方端点可达后重试。"));
-        return;
-    }
-    const PairResult result = watcher->result();
-    watcher->deleteLater();
-    loop->deleteLater();
-
-    if (result.first && result.first->value("state", "") == "completed") {
-        refresh_proto_pages();
-        const std::string name = result.first->contains("device")
-                                     ? result.first->at("device").value("name", "")
-                                     : std::string();
-        QMessageBox::information(this, tr("匹配码配对"),
-                                 tr("配对成功：%1 已加入「跨设备 → 我的设备」。")
-                                     .arg(name.empty() ? QStringLiteral("对方设备")
-                                                       : QString::fromStdString(name)));
-        return;
-    }
-    // 失败原因取 daemon 机器可读 message（错码/过期/对端拒码各有明确文案）
-    const QString reason =
-        result.second.message.empty()
-            ? tr("无法连接 daemon")
-            : QString::fromStdString(result.second.message);
-    QMessageBox::warning(this, tr("匹配码配对"),
-                         tr("配对失败：%1").arg(reason));
+    wait_timer->start(45000);
 }
 
 bool MainWindow::daemon_is_loopback() const
@@ -785,73 +779,68 @@ void MainWindow::start_device_transfer(const QString& file_path)
     // 才可选——用户确认的设计方向
     using PickRows = QVector<falcon::desktop::DevicePickRow>;
     auto* watcher = new QFutureWatcher<PickRows>(this);
-    auto* loop = new QEventLoop(this);
-    bool timed_out = false;
-    connect(watcher, &QFutureWatcher<PickRows>::finished, loop, &QEventLoop::quit);
-    QTimer wait_timer;
-    wait_timer.setSingleShot(true);
-    connect(&wait_timer, &QTimer::timeout, loop, [&timed_out, loop]() {
-        timed_out = true;
-        loop->quit();
+    watcher->setProperty("timedOut", false);
+    auto* wait_timer = new QTimer(watcher);
+    wait_timer->setSingleShot(true);
+    connect(wait_timer, &QTimer::timeout, watcher, [this, watcher]() {
+        watcher->setProperty("timedOut", true);
+        QMessageBox::warning(this, tr("发送到其他设备"),
+                             tr("获取设备状态超时，请确认 daemon 可达后重试。"));
     });
+    connect(watcher, &QFutureWatcher<PickRows>::finished, watcher,
+            [this, watcher, wait_timer, config, file_path]() {
+                wait_timer->stop();
+                wait_timer->deleteLater();
+                if (watcher->property("timedOut").toBool()) {
+                    watcher->deleteLater();
+                    return;
+                }
+                const PickRows rows = watcher->result();
+                watcher->deleteLater();
 
+                falcon::desktop::DevicePickerDialog dialog(this);
+                dialog.populate(rows);
+                if (dialog.exec() != QDialog::Accepted) {
+                    return;
+                }
+                const QString device_id = dialog.selected_device_id();
+                if (device_id.isEmpty()) {
+                    return;
+                }
+
+                const std::string device_utf8 = device_id.toStdString();
+                const std::string path_utf8 = file_path.toStdString();
+                auto* submit_watcher = new QFutureWatcher<DeviceTransferSubmitResult>(this);
+                connect(submit_watcher,
+                        &QFutureWatcher<DeviceTransferSubmitResult>::finished,
+                        this, [this, submit_watcher]() {
+                            const auto result = submit_watcher->result();
+                            submit_watcher->deleteLater();
+                            if (result.response && result.response->contains("id")) {
+                                if (system_tray_ && system_tray_->isVisible()) {
+                                    system_tray_->showMessage(
+                                        tr("发送到其他设备"),
+                                        tr("已开始发送，进度见下载列表「设备间传输」。"),
+                                        QSystemTrayIcon::Information, 3000);
+                                }
+                                return;
+                            }
+                            const QString reason = result.error.message.empty()
+                                ? tr("无法连接 daemon")
+                                : QString::fromStdString(result.error.message);
+                            QMessageBox::warning(this, tr("发送到其他设备"),
+                                                 tr("发送失败：%1").arg(reason));
+                        });
+                submit_watcher->setFuture(QtConcurrent::run(
+                    [config, device_utf8, path_utf8]() {
+                        return DeviceTransferService::submit(config, device_utf8,
+                                                             path_utf8);
+                    }));
+            });
     watcher->setFuture(QtConcurrent::run([config]() {
         return DeviceTransferService::discover_devices(config);
     }));
-    wait_timer.start(20000);
-    loop->exec();
-
-    if (timed_out) {
-        watcher->deleteLater();
-        loop->deleteLater();
-        QMessageBox::warning(this, tr("发送到其他设备"),
-                             tr("获取设备状态超时，请确认 daemon 可达后重试。"));
-        return;
-    }
-    const PickRows rows = watcher->result();
-    watcher->deleteLater();
-    loop->deleteLater();
-
-    falcon::desktop::DevicePickerDialog dialog(this);
-    dialog.populate(rows);
-    if (dialog.exec() != QDialog::Accepted) {
-        return;
-    }
-    const QString device_id = dialog.selected_device_id();
-    if (device_id.isEmpty()) {
-        return;
-    }
-
-    // 下发（falcon.transferSubmit：params[0]=对端设备 id、params[1]=本地
-    // 路径；哈希与停等引擎在 daemon worker 上做）。轮询面回填进度
-    const std::string device_utf8 = device_id.toStdString();
-    const std::string path_utf8 = file_path.toStdString();
-    using SubmitResult = DeviceTransferSubmitResult;
-    auto* submit_watcher = new QFutureWatcher<SubmitResult>(this);
-    connect(submit_watcher, &QFutureWatcher<SubmitResult>::finished, this,
-            [this, submit_watcher]() {
-                const auto result = submit_watcher->result();
-                submit_watcher->deleteLater();
-                if (result.response && result.response->contains("id")) {
-                    if (system_tray_ && system_tray_->isVisible()) {
-                        system_tray_->showMessage(
-                            tr("发送到其他设备"),
-                            tr("已开始发送，进度见下载列表「设备间传输」。"),
-                            QSystemTrayIcon::Information, 3000);
-                    }
-                    return;
-                }
-                const QString reason =
-                    result.error.message.empty()
-                        ? tr("无法连接 daemon")
-                        : QString::fromStdString(result.error.message);
-                QMessageBox::warning(this, tr("发送到其他设备"),
-                                     tr("发送失败：%1").arg(reason));
-            });
-    submit_watcher->setFuture(QtConcurrent::run(
-        [config, device_utf8, path_utf8]() {
-            return DeviceTransferService::submit(config, device_utf8, path_utf8);
-        }));
+    wait_timer->start(20000);
 }
 
 void MainWindow::setup_device_transfers()

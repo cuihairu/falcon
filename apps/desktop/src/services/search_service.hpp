@@ -48,7 +48,7 @@ struct SearchOptions {
  * 线程模型：search() 立即返回，搜索在 QtConcurrent worker 中执行；
  * 信号跨线程排队投递，SearchCallback 经 invokeMethod 编组回本对象
  * 所在线程后调用（消费方可在回调里直接操作 GUI 控件）。
- * 析构等待全部在途 worker（cancelled 置位短路结果投递）。
+ * worker 不持有服务对象；服务销毁时 watcher 自动断开，迟到结果被丢弃。
  */
 class SearchService : public QObject {
     Q_OBJECT
@@ -75,13 +75,7 @@ signals:
 
 private:
     struct Impl;
-    std::unique_ptr<Impl> p_impl_;
-
-    /// worker 主体：载入目录 → manager 搜索 → 映射结果 → 投递
-    void run_search(quint64 seq, const QString& keyword,
-                    const SearchOptions& options, SearchCallback callback);
-    /// 结果作废（被新搜索顶替或显式取消）时丢弃错误投递
-    void finish_error(quint64 seq, const QString& keyword, const QString& message);
+    std::shared_ptr<Impl> p_impl_;
 };
 
 } // namespace falcon::desktop

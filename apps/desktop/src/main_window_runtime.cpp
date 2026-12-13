@@ -54,7 +54,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QEventLoop>
 #include <QTimer>
 #include <QFutureWatcher>
 #include <QtConcurrent/QtConcurrentRun>
@@ -504,20 +503,40 @@ void MainWindow::run_node_dispatch(const NasNode& node, const QString& url,
     config.secret = node.secret_key.toStdString();
     config.timeout_seconds = 30;
 
-    // 同步 RPC 放 worker 线程（curl 阻塞最长 30s），GUI 线程只等结果
+    // 同步 RPC 放 worker 线程，UI 继续响应；超时只结束等待，不阻塞 GUI
     using DispatchResult = std::pair<std::optional<std::string>, rpc::JsonRpcError>;
     auto* watcher = new QFutureWatcher<DispatchResult>(this);
-    auto* loop = new QEventLoop(this);
-    bool timed_out = false;
-    connect(watcher, &QFutureWatcher<DispatchResult>::finished, loop, &QEventLoop::quit);
-    // 局部定时器（非 singleShot(this)）：函数返回即销毁，无悬挂引用；
-    // 超时置位 + 退出循环，worker 侧 curl 仍有自身 30s 超时兜底
-    QTimer wait_timer;
-    wait_timer.setSingleShot(true);
-    connect(&wait_timer, &QTimer::timeout, loop, [&timed_out, loop]() {
-        timed_out = true;
-        loop->quit();
+    watcher->setProperty("timedOut", false);
+    auto* wait_timer = new QTimer(watcher);
+    wait_timer->setSingleShot(true);
+    connect(wait_timer, &QTimer::timeout, watcher, [this, watcher, node_name = node.name]() {
+        watcher->setProperty("timedOut", true);
+        QMessageBox::warning(this, tr("下发任务"),
+                             tr("节点 %1 无响应（30s 超时），任务未确认下发。")
+                                 .arg(node_name));
     });
+    connect(watcher, &QFutureWatcher<DispatchResult>::finished, watcher,
+            [this, watcher, wait_timer, node_name = node.name]() {
+                wait_timer->stop();
+                wait_timer->deleteLater();
+                if (watcher->property("timedOut").toBool()) {
+                    watcher->deleteLater();
+                    return;
+                }
+                const DispatchResult result = watcher->result();
+                watcher->deleteLater();
+                if (result.first) {
+                    QMessageBox::information(
+                        this, tr("下发任务"),
+                        tr("已提交到 %1（任务 ID %2）。节点将独立执行，桌面端退出不影响下载。")
+                            .arg(node_name, QString::fromStdString(*result.first)));
+                } else {
+                    QMessageBox::warning(
+                        this, tr("下发任务"),
+                        tr("下发到 %1 失败：%2")
+                            .arg(node_name, QString::fromStdString(result.second.message)));
+                }
+            });
 
     const std::string url_utf8 = url.toStdString();
     const std::string dir_utf8 = directory.toStdString();
@@ -528,34 +547,7 @@ void MainWindow::run_node_dispatch(const NasNode& node, const QString& url,
             {url_utf8}, nlohmann::json{{"dir", dir_utf8}}, &err);
         return std::make_pair(gid, err);
     }));
-    wait_timer.start(30000);
-    loop->exec();
-
-    if (timed_out) {
-        // worker 可能仍在途（等 curl 自身超时收尾）：finished 时自清理，
-        // 不在此处 result()（未 finished 的 result() 会阻塞 GUI）
-        connect(watcher, &QFutureWatcher<DispatchResult>::finished,
-                watcher, &QObject::deleteLater);
-        loop->deleteLater();
-        QMessageBox::warning(this, tr("下发任务"),
-                             tr("节点 %1 无响应（30s 超时），任务未确认下发。")
-                                 .arg(node.name));
-        return;
-    }
-    const DispatchResult result = watcher->result();
-    watcher->deleteLater();
-    loop->deleteLater();
-    if (result.first) {
-        QMessageBox::information(
-            this, tr("下发任务"),
-            tr("已提交到 %1（任务 ID %2）。节点将独立执行，桌面端退出不影响下载。")
-                .arg(node.name, QString::fromStdString(*result.first)));
-    } else {
-        QMessageBox::warning(
-            this, tr("下发任务"),
-            tr("下发到 %1 失败：%2")
-                .arg(node.name, QString::fromStdString(result.second.message)));
-    }
+    wait_timer->start(30000);
 }
 
 void MainWindow::setup_system_tray()
