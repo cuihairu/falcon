@@ -1261,10 +1261,10 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc_outcome(
         const auto it = value.find("error");
         if (it != value.end()) {
             if (it->is_object()) {
-                return DispatchFailure{it->value("code", -32603),
+                return DispatchFailure{it->value("code", -32000),
                                        it->value("message", std::string("RPC error"))};
             }
-            if (it->is_string()) return DispatchFailure{-32603, it->get<std::string>()};
+            if (it->is_string()) return DispatchFailure{-32000, it->get<std::string>()};
         }
     }
     return value;
