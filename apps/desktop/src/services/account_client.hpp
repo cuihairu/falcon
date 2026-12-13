@@ -268,6 +268,9 @@ signals:
     /** 会话列表（刷新自服务端） */
     void sessions_loaded(const QList<AccountSession>& sessions);
 
+    /** 会话读取或注销失败；列表继续保留最近一次成功状态 */
+    void sessions_failed(const QString& code, const QString& message);
+
     /** 设备列表：已绑定 + 待确认 */
     void devices_loaded(const QList<BoundDevice>& bound,
                         const QList<PendingDevice>& pending);

@@ -42,12 +42,14 @@ private slots:
     void on_share_records();
     void on_login();
     void on_logout();
+    void on_revoke_session();
     void on_confirm_device();
     void on_revoke_device();
 
 private:
     void build_content();
     QWidget* build_device_section();   ///< 账号页设备节（account_client 在场时）
+    QWidget* build_sessions_section(); ///< 账号页登录会话节（当前会话不可被远端注销）
     void sync_device_lists(const QList<falcon::desktop::BoundDevice>& bound,
                            const QList<falcon::desktop::PendingDevice>& pending);
 
@@ -55,6 +57,9 @@ private:
     // 最近一次设备列表快照（refresh 重建控件后仍能展示，避免异步到达即丢失）
     QList<falcon::desktop::BoundDevice> bound_devices_;
     QList<falcon::desktop::PendingDevice> pending_devices_;
+    QList<falcon::desktop::AccountSession> sessions_;
+    bool sessions_loading_ = false;
+    QString sessions_error_;
 };
 
 /** 好友：请求处理 + 好友列表 + 添加好友 */

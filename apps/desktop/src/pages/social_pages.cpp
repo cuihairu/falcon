@@ -11,6 +11,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDateTime>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFont>
@@ -224,9 +225,12 @@ AccountPage::AccountPage(QWidget* parent)
 void AccountPage::refresh()
 {
     const LocalProfile profile = LocalStore::instance().profile();
+    const bool account_signed_in = account_client_ != nullptr
+                                       ? account_client_->is_signed_in()
+                                       : profile.logged_in;
     set_header(tr("账号"),
                tr("账号是「人」的域：身份、好友、分享组都归在这里，与「跨设备与节点」的物正交。"),
-               profile.logged_in ? tr("已登录") : tr("本地模式"));
+               account_signed_in ? tr("已登录") : tr("本地模式"));
     clear_content();
     build_content();
 }
@@ -234,13 +238,20 @@ void AccountPage::refresh()
 void AccountPage::build_content()
 {
     const LocalProfile profile = LocalStore::instance().profile();
+    const bool account_signed_in = account_client_ != nullptr
+                                       ? account_client_->is_signed_in()
+                                       : profile.logged_in;
     auto* content = content_layout();
 
     content->addWidget(notice(
-        profile.logged_in
-            ? tr("已登录 %1（本地会话）。设备与关系数据保存在本机；云端同步需后端接入。").arg(profile.phone)
-            : tr("第一期不依赖账号：设备间靠匹配码建立可信连接。"
-                 "当前为本地模式，资料保存在本机；云端同步需后端接入。"),
+        account_client_ != nullptr && account_signed_in
+            ? tr("已登录 %1；账号会话由服务端管理。设备与关系页面中的本机数据仍保存在此设备。")
+                  .arg(account_client_->identity().email)
+            : profile.logged_in
+                  ? tr("已登录 %1（本地会话）。资料与关系数据保存在本机。")
+                        .arg(profile.phone)
+                  : tr("第一期不依赖账号：设备间靠匹配码建立可信连接。"
+                       "当前为本地模式，资料保存在本机。"),
         this));
 
     auto* profile_card = section_card(QString(), this);
@@ -264,12 +275,17 @@ void AccountPage::build_content()
     security_caption->setObjectName("summaryCaption");
     security_caption->setWordWrap(true);
     security_layout->addWidget(security_caption);
-    auto* manage = new QPushButton(profile.logged_in ? tr("退出") : tr("登录"), security);
+    auto* manage = new QPushButton(account_signed_in ? tr("退出") : tr("登录"), security);
     manage->setObjectName("toolButton");
     connect(manage, &QPushButton::clicked, this,
-            profile.logged_in ? &AccountPage::on_logout : &AccountPage::on_login);
+            account_signed_in ? &AccountPage::on_logout : &AccountPage::on_login);
+    const QString login_method = account_client_ != nullptr && account_signed_in
+                                     ? tr("邮箱 %1").arg(account_client_->identity().email)
+                                     : (profile.logged_in
+                                            ? tr("手机号 %1").arg(profile.phone)
+                                            : tr("未登录（本地模式）"));
     security_layout->addWidget(setting_row(tr("登录方式"),
-                                           profile.logged_in ? tr("手机号 %1").arg(profile.phone) : tr("未登录（本地模式）"),
+                                           login_method,
                                            manage, security));
     auto* view = new QPushButton(tr("查看"), security);
     view->setObjectName("toolButton");
@@ -286,6 +302,9 @@ void AccountPage::build_content()
     // 账号服务在场且已登录：云端可信设备节（待确认 / 已绑定）
     if (QWidget* devices = build_device_section()) {
         content->addWidget(devices);
+    }
+    if (QWidget* sessions = build_sessions_section()) {
+        content->addWidget(sessions);
     }
 
     // 原型 .flow 两段内容步（阶段 N accent 粗体 + 副行灰小字）+ 尾注
@@ -338,6 +357,25 @@ void AccountPage::on_logout()
     refresh();
 }
 
+void AccountPage::on_revoke_session()
+{
+    auto* button = qobject_cast<QPushButton*>(sender());
+    if (button == nullptr || account_client_ == nullptr) {
+        return;
+    }
+    const QString session_id = button->property(kIdProperty).toString();
+    if (!session_id.isEmpty()) {
+        sessions_loading_ = true;
+        sessions_error_.clear();
+        for (auto* revoke : findChildren<QPushButton*>(
+                 QStringLiteral("revokeSessionButton"))) {
+            revoke->setEnabled(false);
+        }
+        button->setText(tr("正在注销…"));
+        account_client_->revoke_session(session_id);
+    }
+}
+
 void AccountPage::set_account_client(falcon::desktop::AccountClient* client)
 {
     if (account_client_ == client || client == nullptr) {
@@ -349,12 +387,112 @@ void AccountPage::set_account_client(falcon::desktop::AccountClient* client)
                                   const QList<falcon::desktop::PendingDevice>& pending) {
                          sync_device_lists(bound, pending);
                      });
+    QObject::connect(account_client_, &falcon::desktop::AccountClient::sessions_loaded,
+                     this, [this](const QList<falcon::desktop::AccountSession>& sessions) {
+                         sessions_ = sessions;
+                         sessions_loading_ = false;
+                         sessions_error_.clear();
+                         refresh();
+                     });
+    QObject::connect(account_client_, &falcon::desktop::AccountClient::sessions_failed,
+                     this, [this](const QString&, const QString& message) {
+                         sessions_loading_ = false;
+                         sessions_error_ = message;
+                         refresh();
+                     });
+    QObject::connect(account_client_, &falcon::desktop::AccountClient::signed_in,
+                     this, [this](const falcon::desktop::AccountIdentity&) {
+                         sessions_loading_ = true;
+                         sessions_error_.clear();
+                         refresh();
+                         account_client_->fetch_devices();
+                         account_client_->fetch_sessions();
+                     });
     // 会话被撤销 / 资料更新：刷新页面态（资料卡身份、设备节可见性）
     QObject::connect(account_client_, &falcon::desktop::AccountClient::signed_out,
-                     this, [this]() { refresh(); });
+                     this, [this]() {
+                         bound_devices_.clear();
+                         pending_devices_.clear();
+                         sessions_.clear();
+                         sessions_loading_ = false;
+                         sessions_error_.clear();
+                         refresh();
+                     });
     QObject::connect(account_client_, &falcon::desktop::AccountClient::profile_loaded,
                      this, [this]() { refresh(); });
+    if (account_client_->is_signed_in()) {
+        sessions_loading_ = true;
+    }
     refresh();
+    if (account_client_->is_signed_in()) {
+        account_client_->fetch_devices();
+        account_client_->fetch_sessions();
+    }
+}
+
+QWidget* AccountPage::build_sessions_section()
+{
+    if (account_client_ == nullptr || !account_client_->is_signed_in()) {
+        return nullptr;
+    }
+
+    auto* card = section_card(tr("登录会话"), this);
+    auto* layout = qobject_cast<QVBoxLayout*>(card->layout());
+    auto* caption = new QLabel(
+        tr("查看此账号的登录设备；注销其他会话后，该设备需要重新登录。"), card);
+    caption->setObjectName("summaryCaption");
+    caption->setWordWrap(true);
+    layout->addWidget(caption);
+
+    if (!sessions_error_.isEmpty()) {
+        auto* error = new QLabel(
+            tr("无法读取登录会话：%1").arg(sessions_error_), card);
+        error->setObjectName("summaryCaption");
+        error->setWordWrap(true);
+        layout->addWidget(error);
+        if (sessions_.isEmpty()) {
+            return card;
+        }
+    } else if (sessions_loading_) {
+        auto* loading = new QLabel(tr("正在加载登录会话…"), card);
+        loading->setObjectName("summaryCaption");
+        layout->addWidget(loading);
+    } else if (sessions_.isEmpty()) {
+        auto* empty = new QLabel(tr("暂无其他登录会话"), card);
+        empty->setObjectName("summaryCaption");
+        layout->addWidget(empty);
+        return card;
+    }
+
+    for (const falcon::desktop::AccountSession& session : sessions_) {
+        const QString device_name = session.device_name.isEmpty()
+                                        ? (session.device_id.isEmpty()
+                                               ? tr("未知设备")
+                                               : session.device_id)
+                                        : session.device_name;
+        const QString last_seen = session.last_seen_at_ms > 0
+                                      ? QDateTime::fromMSecsSinceEpoch(
+                                            session.last_seen_at_ms)
+                                            .toLocalTime()
+                                            .toString(QStringLiteral("yyyy-MM-dd HH:mm"))
+                                      : tr("时间未知");
+        const QString description = session.current
+                                        ? tr("当前设备 · 最近活动 %1").arg(last_seen)
+                                        : tr("最近活动 %1").arg(last_seen);
+        QWidget* action = nullptr;
+        if (!session.current) {
+            auto* revoke = new QPushButton(tr("注销此会话"), card);
+            revoke->setObjectName("revokeSessionButton");
+            revoke->setProperty(kIdProperty, session.id);
+            revoke->setProperty("dangerRole", true);
+            revoke->setEnabled(!sessions_loading_);
+            connect(revoke, &QPushButton::clicked, this,
+                    &AccountPage::on_revoke_session);
+            action = revoke;
+        }
+        layout->addWidget(setting_row(device_name, description, action, card));
+    }
+    return card;
 }
 
 void AccountPage::sync_device_lists(

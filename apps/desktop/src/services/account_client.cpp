@@ -704,6 +704,11 @@ void AccountClient::handle_reply(QNetworkReply* reply, Action action,
     // 已完整到达、状态码可读——不能据此提前判网络失败。仅当完全没有 HTTP
     // 响应头（status==0）且确有传输错误时才按网络失败处理。
     if (status == 0) {
+        if (action == Action::Sessions || action == Action::RevokeSession) {
+            emit sessions_failed(
+                QStringLiteral("network"),
+                transport_error ? error_string : QStringLiteral("empty response"));
+        }
         emit account_failed("network",
                             transport_error ? error_string
                                             : QStringLiteral("empty response"));
@@ -725,8 +730,12 @@ void AccountClient::handle_reply(QNetworkReply* reply, Action action,
     const QJsonObject obj = json_ok ? doc.object() : QJsonObject();
 
     if (status < 200 || status >= 300) {
-        emit account_failed(error_code_of(obj, status),
-                            error_message_of(obj));
+        const QString code = error_code_of(obj, status);
+        const QString message = error_message_of(obj);
+        if (action == Action::Sessions || action == Action::RevokeSession) {
+            emit sessions_failed(code, message);
+        }
+        emit account_failed(code, message);
         return;
     }
 
@@ -777,6 +786,13 @@ void AccountClient::handle_reply(QNetworkReply* reply, Action action,
         return;
 
     case Action::Sessions:
+        if (!json_ok
+            || !obj.value(QLatin1String("sessions")).isArray()) {
+            const QString message = QStringLiteral("invalid sessions response");
+            emit sessions_failed(QStringLiteral("protocol"), message);
+            emit account_failed(QStringLiteral("protocol"), message);
+            return;
+        }
         emit sessions_loaded(
             sessions_from(obj.value(QLatin1String("sessions")).toArray()));
         return;

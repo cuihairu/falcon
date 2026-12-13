@@ -402,6 +402,26 @@ TEST_F(AccountClientTest, SessionsLoadedParsed)
     EXPECT_EQ(got[1].id, "ses_2");
 }
 
+TEST_F(AccountClientTest, SessionsFailureIsReportedSeparately)
+{
+    server_.set_next_result(
+        error_result(503, "temporarily_unavailable", "try again later"));
+
+    QString code;
+    QString message;
+    bool failed = false;
+    QObject::connect(client_.get(), &AccountClient::sessions_failed, client_.get(),
+                     [&](const QString& failure_code, const QString& failure_message) {
+                         code = failure_code;
+                         message = failure_message;
+                         failed = true;
+                     });
+    client_->fetch_sessions();
+    ASSERT_TRUE(spin_until([&] { return failed; }));
+    EXPECT_EQ(code, "temporarily_unavailable");
+    EXPECT_EQ(message, "try again later");
+}
+
 TEST_F(AccountClientTest, RevokeSessionRefetchesList)
 {
     server_.set_next_result(json_result(204, QJsonObject()));

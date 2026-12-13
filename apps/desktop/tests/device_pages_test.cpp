@@ -1546,6 +1546,17 @@ protected:
                          [this](const QList<BoundDevice>&, const QList<PendingDevice>&) {
                              devices_arrived_ = true;
                          });
+        QObject::connect(client_.get(), &AccountClient::sessions_loaded,
+                         client_.get(),
+                         [this](const QList<AccountSession>&) {
+                             ++session_responses_;
+                         });
+        QObject::connect(client_.get(), &AccountClient::sessions_failed,
+                         client_.get(),
+                         [this](const QString&, const QString& message) {
+                             ++session_failures_;
+                             last_session_error_ = message;
+                         });
     }
 
     void TearDown() override
@@ -1593,6 +1604,60 @@ protected:
             [this]() { return devices_arrived_; }));
     }
 
+    /// 装当前会话与另一设备会话，并为远程注销提供可读回列表。
+    void seed_sessions()
+    {
+        session_rows_ = QJsonArray();
+        QJsonObject current_device;
+        current_device["id"] = "dev_current";
+        current_device["name"] = "本机 Windows";
+        QJsonObject current;
+        current["id"] = "ses_current";
+        current["device"] = current_device;
+        current["current"] = true;
+        current["created_at"] = 1765700000000LL;
+        current["last_seen_at"] = 1765700100000LL;
+        session_rows_.append(current);
+
+        QJsonObject remote_device;
+        remote_device["id"] = "dev_remote";
+        remote_device["name"] = "书房 Mac";
+        QJsonObject remote;
+        remote["id"] = "ses_remote";
+        remote["device"] = remote_device;
+        remote["current"] = false;
+        remote["created_at"] = 1765600000000LL;
+        remote["last_seen_at"] = 1765690000000LL;
+        session_rows_.append(remote);
+
+        server_.set_handler([this](const RecordedRequest& req) {
+            if (req.method == "GET" && req.path == "/api/v1/sessions") {
+                QJsonObject body;
+                body["sessions"] = session_rows_;
+                return json_result(200, body);
+            }
+            const QString prefix = QStringLiteral("/api/v1/sessions/");
+            if (req.method == "DELETE" && req.path.startsWith(prefix)) {
+                const QString id = req.path.mid(prefix.size());
+                QJsonArray remaining;
+                for (const auto& row : session_rows_) {
+                    if (row.toObject().value(QStringLiteral("id")).toString() != id) {
+                        remaining.append(row);
+                    }
+                }
+                session_rows_ = remaining;
+                return json_result(204, QJsonObject());
+            }
+            return json_result(204, QJsonObject());
+        });
+
+        const int responses_before = session_responses_;
+        client_->fetch_sessions();
+        ASSERT_TRUE(falcon::desktop::test::spin_until([this, responses_before]() {
+            return session_responses_ > responses_before;
+        }));
+    }
+
     /// 按文本找按钮（页面内唯一）
     QPushButton* find_button(const QString& text)
     {
@@ -1621,6 +1686,10 @@ protected:
     std::unique_ptr<proto::AccountPage> page_;
     QTemporaryDir temp_dir_;
     bool devices_arrived_ = false;
+    int session_responses_ = 0;
+    int session_failures_ = 0;
+    QString last_session_error_;
+    QJsonArray session_rows_;
 };
 
 TEST_F(AccountPageServerTest, DeviceSectionHiddenBeforeLogin)
@@ -1701,6 +1770,106 @@ TEST_F(AccountPageServerTest, RevokeButtonDeletesDeviceWithBearer)
         }
     }
     EXPECT_TRUE(bearer_ok);
+}
+
+TEST_F(AccountPageServerTest, LoginSessionsShowCurrentAndRemoteDevices)
+{
+    sign_in();
+    seed_sessions();
+
+    bool current_visible = false;
+    bool remote_visible = false;
+    for (auto* label : page_->findChildren<QLabel*>()) {
+        current_visible |= label->text() == QStringLiteral("本机 Windows");
+        remote_visible |= label->text() == QStringLiteral("书房 Mac");
+    }
+    EXPECT_TRUE(current_visible);
+    EXPECT_TRUE(remote_visible);
+    auto* revoke = find_button(QStringLiteral("注销此会话"));
+    ASSERT_NE(revoke, nullptr);
+    EXPECT_EQ(revoke->property("falcon_item_id").toString(),
+              QStringLiteral("ses_remote"));
+    EXPECT_EQ(page_->findChildren<QPushButton*>(
+                  QStringLiteral("revokeSessionButton")).size(),
+              1);
+    EXPECT_NE(find_button(QStringLiteral("退出")), nullptr);
+}
+
+TEST_F(AccountPageServerTest, RevokingRemoteSessionDeletesItAndRefreshesTheList)
+{
+    sign_in();
+    seed_sessions();
+
+    QPushButton* revoke = find_button(QStringLiteral("注销此会话"));
+    ASSERT_NE(revoke, nullptr);
+    EXPECT_EQ(revoke->property("falcon_item_id").toString(),
+              QStringLiteral("ses_remote"));
+    const int responses_before_revoke = session_responses_;
+    revoke->click();
+
+    ASSERT_TRUE(falcon::desktop::test::spin_until([this, responses_before_revoke]() {
+        return session_responses_ > responses_before_revoke
+               && find_button(QStringLiteral("注销此会话")) == nullptr;
+    }));
+    EXPECT_TRUE(server_saw("DELETE", "/api/v1/sessions/ses_remote"));
+
+    bool current_visible = false;
+    bool remote_visible = false;
+    for (auto* label : page_->findChildren<QLabel*>()) {
+        current_visible |= label->text() == QStringLiteral("本机 Windows");
+        remote_visible |= label->text() == QStringLiteral("书房 Mac");
+    }
+    EXPECT_TRUE(current_visible);
+    EXPECT_FALSE(remote_visible);
+
+    bool bearer_ok = false;
+    for (const auto& req : server_.requests()) {
+        if (req.method == "DELETE" && req.path == "/api/v1/sessions/ses_remote") {
+            bearer_ok = req.authorization.startsWith("Bearer at_1");
+        }
+    }
+    EXPECT_TRUE(bearer_ok);
+}
+
+TEST_F(AccountPageServerTest, FailedSessionFetchShowsAnErrorInsteadOfAnEmptyList)
+{
+    sign_in();
+    server_.set_handler([](const RecordedRequest& req) {
+        if (req.method == "GET" && req.path == "/api/v1/sessions") {
+            return error_result(503, "temporarily_unavailable", "try again later");
+        }
+        return json_result(204, QJsonObject());
+    });
+    const int failures_before = session_failures_;
+    client_->fetch_sessions();
+    ASSERT_TRUE(falcon::desktop::test::spin_until([this, failures_before]() {
+        return session_failures_ > failures_before;
+    }));
+
+    bool shows_error = false;
+    bool claims_empty = false;
+    for (auto* label : page_->findChildren<QLabel*>()) {
+        shows_error |= label->text().contains(last_session_error_);
+        claims_empty |= label->text() == QStringLiteral("暂无其他登录会话");
+    }
+    EXPECT_TRUE(shows_error);
+    EXPECT_FALSE(claims_empty);
+}
+
+TEST_F(AccountPageServerTest, LogoutButtonRevokesTheCurrentSession)
+{
+    sign_in();
+    ASSERT_NE(find_button(QStringLiteral("退出")), nullptr);
+
+    find_button(QStringLiteral("退出"))->click();
+    ASSERT_TRUE(falcon::desktop::test::spin_until([this]() {
+        return !client_->is_signed_in()
+               && find_button(QStringLiteral("登录")) != nullptr;
+    }));
+
+    EXPECT_TRUE(server_saw("POST", "/api/v1/auth/logout"));
+    EXPECT_EQ(find_button(QStringLiteral("退出")), nullptr);
+    EXPECT_EQ(find_button(QStringLiteral("注销此会话")), nullptr);
 }
 
 // ============================================================
