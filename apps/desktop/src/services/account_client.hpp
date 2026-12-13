@@ -244,9 +244,10 @@ public:
     void set_group_permissions(const QString& group_id, bool files, bool downloads,
                                bool dictionary);
     /** 密钥轮换第一步：服务端只回包装目标清单，新组密钥由本端本地生成 */
-    void rotate_group_key(const QString& group_id);
+    void rotate_group_key(const QString& group_id, const QString& device_id);
     /** 密钥轮换第二步：逐设备包装后的密文回填（明文密钥只在本端内存） */
     void distribute_group_key_wraps(const QString& group_id, qint64 version,
+                                   const QString& rotation_device_id,
                                    const QList<std::pair<QString, QString>>& wraps);
     /** 取当前生效的组密钥副本（本用户 bound 设备的密文包装） */
     void fetch_current_group_key(const QString& group_id,

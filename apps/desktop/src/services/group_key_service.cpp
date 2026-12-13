@@ -332,7 +332,7 @@ void GroupKeyService::prepare_rotation_wraps(const QByteArray& stored_key,
         pending_rotation_ready_ = true;
         account_client_->distribute_group_key_wraps(
             pending_rotation_group_id_, pending_rotation_version_,
-            pending_rotation_wraps_);
+            device_id_, pending_rotation_wraps_);
         return;
     }
 
@@ -426,7 +426,7 @@ void GroupKeyService::on_secret_written(const QString& key)
         pending_rotation_ready_ = true;
         account_client_->distribute_group_key_wraps(
             pending_rotation_group_id_, pending_rotation_version_,
-            pending_rotation_wraps_);
+            device_id_, pending_rotation_wraps_);
         return;
     }
     if (key == pending_group_key_write_) {
@@ -503,7 +503,7 @@ void GroupKeyService::rotate_group_key(const QString& group_id)
             pending_rotation_ready_) {
             // Re-fetch the idempotent pending epoch so devices added between
             // phases are included. The service reuses the stored group key.
-            account_client_->rotate_group_key(group_id);
+            account_client_->rotate_group_key(group_id, device_id_);
             return;
         }
         emit operation_failed(QStringLiteral("rotate"),
@@ -516,7 +516,13 @@ void GroupKeyService::rotate_group_key(const QString& group_id)
         return;
     }
     pending_rotation_group_id_ = group_id;
-    account_client_->rotate_group_key(group_id);
+    if (device_id_.isEmpty()) {
+        pending_rotation_group_id_.clear();
+        emit operation_failed(QStringLiteral("rotate"),
+                              QStringLiteral("请先绑定本机设备再轮换分享组密钥"));
+        return;
+    }
+    account_client_->rotate_group_key(group_id, device_id_);
 }
 
 void GroupKeyService::fetch_current_group_key(const QString& group_id)

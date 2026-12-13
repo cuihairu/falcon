@@ -12,6 +12,7 @@
 
 #include <gtest/gtest.h>
 
+#include <future>
 #include <string>
 
 namespace falcon::accountd::test {
@@ -105,6 +106,17 @@ const json& group_by_id(const json& list, int64_t id)
     return empty;
 }
 
+json rotation_request(std::int64_t device_id)
+{
+    return json{{"device_id", device_id}};
+}
+
+json wraps_request(std::int64_t leader_device_id, json wraps)
+{
+    return json{{"rotation_device_id", leader_device_id},
+                {"wraps", std::move(wraps)}};
+}
+
 } // namespace
 
 TEST_F(AuthFixture, GroupKeyRotationNeedsBoundRecipientsBeforeCreatingVersion)
@@ -125,9 +137,12 @@ TEST_F(AuthFixture, GroupKeyRotationNeedsBoundRecipientsBeforeCreatingVersion)
     EXPECT_EQ(group_by_id(groups_of(port, owner), group_id)["key_version"], 0);
 
     TestDeviceKey key;
-    ASSERT_EQ(bind_and_confirm(port, owner, key)["state"], "pending");
+    const json bound = bind_and_confirm(port, owner, key);
+    ASSERT_EQ(bound["state"], "pending");
     const HttpResponse retry = http_request(
-        port, "POST", keys_url.c_str(), "", {bearer(owner["access_token"])});
+        port, "POST", keys_url.c_str(),
+        rotation_request(bound["request_id"]).dump(),
+        {bearer(owner["access_token"])});
     ASSERT_EQ(retry.status, 201) << retry.body;
     EXPECT_EQ(json::parse(retry.body)["key_version"], 1);
     EXPECT_EQ(json::parse(retry.body)["recipients"].size(), 1U);
@@ -251,7 +266,8 @@ TEST_F(AuthFixture, ShareGroupInviteAcceptRotateAndIsolation)
     // 轮换第一步：recipients 只有 active 成员的 bound 设备（owner+f1）
     const std::string keys_url =
         "/api/v1/groups/" + std::to_string(g1_id) + "/keys";
-    const HttpResponse mk = http_request(port, "POST", keys_url.c_str(), "",
+    const HttpResponse mk = http_request(port, "POST", keys_url.c_str(),
+                                         rotation_request(o_dev).dump(),
                                          {bearer(owner["access_token"])});
     ASSERT_EQ(mk.status, 201) << mk.body;
     const json mk_body = json::parse(mk.body);
@@ -261,7 +277,8 @@ TEST_F(AuthFixture, ShareGroupInviteAcceptRotateAndIsolation)
                      .empty());
     // 上次客户端可能在本地保存/上传包装时中断：重复请求恢复同一 pending
     // 版本及当前 recipient 清单，不额外创建版本。
-    const HttpResponse again = http_request(port, "POST", keys_url.c_str(), "",
+    const HttpResponse again = http_request(port, "POST", keys_url.c_str(),
+                                            rotation_request(o_dev).dump(),
                                             {bearer(owner["access_token"])});
     ASSERT_EQ(again.status, 201) << again.body;
     const json resumed = json::parse(again.body);
@@ -272,9 +289,9 @@ TEST_F(AuthFixture, ShareGroupInviteAcceptRotateAndIsolation)
     TestDeviceKey skey;
     const json s_bind = bind_and_confirm(port, stranger, skey);
     const std::string wrap_url = keys_url + "/1/wraps";
-    const json incomplete_body = {
-        {"wraps", json::array({json{{"device_id", o_dev},
-                                   {"wrapped_key", "PARTIAL"}}})}};
+    const json incomplete_body = wraps_request(
+        o_dev, json::array({json{{"device_id", o_dev},
+                            {"wrapped_key", "PARTIAL"}}}));
     const HttpResponse incomplete = http_request(
         port, "POST", wrap_url.c_str(), incomplete_body.dump(),
         {bearer(owner["access_token"])});
@@ -284,18 +301,18 @@ TEST_F(AuthFixture, ShareGroupInviteAcceptRotateAndIsolation)
     EXPECT_EQ(group_by_id(groups_of(port, owner), g1_id)["key_version"], 0);
 
     EXPECT_EQ(http_request(port, "POST", wrap_url.c_str(),
-                          json{{"wraps", json::array({{{"device_id",
-                                                        s_bind["request_id"]},
-                                                       {"wrapped_key", "X"}}})}}
+                          wraps_request(o_dev, json::array({{{"device_id",
+                                                              s_bind["request_id"]},
+                                                             {"wrapped_key", "X"}}}))
                               .dump(),
                           {bearer(owner["access_token"])})
                   .status,
               400);
 
     // 分发给两台设备 → distributed 2，版本生效
-    const json wraps = {
-        {"wraps", json::array({{{"device_id", o_dev}, {"wrapped_key", "WRAP-OWNER-1"}},
-                               {{"device_id", f_dev}, {"wrapped_key", "WRAP-F1-1"}}})}};
+    const json wraps = wraps_request(
+        o_dev, json::array({{{"device_id", o_dev}, {"wrapped_key", "WRAP-OWNER-1"}},
+                            {{"device_id", f_dev}, {"wrapped_key", "WRAP-F1-1"}}}));
     const HttpResponse dist = http_request(port, "POST", wrap_url.c_str(),
                                            json(wraps).dump(),
                                            {bearer(owner["access_token"])});
@@ -345,7 +362,7 @@ TEST_F(AuthFixture, ShareGroupInviteAcceptRotateAndIsolation)
     const std::string g2_keys =
         "/api/v1/groups/" + std::to_string(g2_id) + "/keys";
     const HttpResponse g2_mk =
-        http_request(port, "POST", g2_keys.c_str(), "",
+        http_request(port, "POST", g2_keys.c_str(), rotation_request(o_dev).dump(),
                      {bearer(owner["access_token"])});
     ASSERT_EQ(g2_mk.status, 201) << g2_mk.body;
     const json g2_body = json::parse(g2_mk.body);
@@ -353,8 +370,8 @@ TEST_F(AuthFixture, ShareGroupInviteAcceptRotateAndIsolation)
     EXPECT_EQ(g2_body["recipients"][0]["device_id"], o_dev);
     const HttpResponse g2_dist = http_request(
         port, "POST", (g2_keys + "/1/wraps").c_str(),
-        json{{"wraps", json::array({{{"device_id", o_dev},
-                                     {"wrapped_key", "WRAP-G2-1"}}})}}
+        wraps_request(o_dev, json::array({{{"device_id", o_dev},
+                                           {"wrapped_key", "WRAP-G2-1"}}}))
             .dump(),
         {bearer(owner["access_token"])});
     ASSERT_EQ(g2_dist.status, 200) << g2_dist.body;
@@ -393,16 +410,17 @@ TEST_F(AuthFixture, ShareGroupRotationSkipsRevokedDeviceAndMember)
         "/api/v1/groups/" + std::to_string(gid) + "/keys";
     const std::string current_url =
         "/api/v1/groups/" + std::to_string(gid) + "/keys/current";
-    ASSERT_EQ(http_request(port, "POST", keys_url.c_str(), "",
+    ASSERT_EQ(http_request(port, "POST", keys_url.c_str(),
+                           rotation_request(o_dev).dump(),
                            {bearer(owner["access_token"])})
                   .status,
               201);
     ASSERT_EQ(http_request(
                   port, "POST", (keys_url + "/1/wraps").c_str(),
-                  json{{"wraps", json::array({{{"device_id", o_dev},
+                  wraps_request(o_dev, json::array({{{"device_id", o_dev},
                                                {"wrapped_key", "O-1"}},
                                               {{"device_id", f_dev},
-                                               {"wrapped_key", "F-1"}}})}}
+                                               {"wrapped_key", "F-1"}}}))
                       .dump(),
                   {bearer(owner["access_token"])})
                   .status,
@@ -444,7 +462,8 @@ TEST_F(AuthFixture, ShareGroupRotationSkipsRevokedDeviceAndMember)
     EXPECT_TRUE(groups_of(port, f1)["groups"].empty());
 
     // 下一轮换 recipients 只剩 owner 的设备
-    const HttpResponse mk2 = http_request(port, "POST", keys_url.c_str(), "",
+    const HttpResponse mk2 = http_request(port, "POST", keys_url.c_str(),
+                                          rotation_request(o_dev).dump(),
                                           {bearer(owner["access_token"])});
     ASSERT_EQ(mk2.status, 201) << mk2.body;
     const json mk2_body = json::parse(mk2.body);
@@ -452,9 +471,9 @@ TEST_F(AuthFixture, ShareGroupRotationSkipsRevokedDeviceAndMember)
     ASSERT_EQ(mk2_body["recipients"].size(), 1U);
     EXPECT_EQ(mk2_body["recipients"][0]["device_id"], o_dev);
     ASSERT_EQ(http_request(port, "POST", (keys_url + "/2/wraps").c_str(),
-                           json{{"wraps", json::array({{{"device_id", o_dev},
+                           wraps_request(o_dev, json::array({{{"device_id", o_dev},
                                                         {"wrapped_key",
-                                                         "O-2"}}})}}
+                                                         "O-2"}}}))
                                .dump(),
                            {bearer(owner["access_token"])})
                   .status,
@@ -468,6 +487,95 @@ TEST_F(AuthFixture, ShareGroupRotationSkipsRevokedDeviceAndMember)
         port, "GET", current_url.c_str(), "", {bearer(owner["access_token"])});
     ASSERT_EQ(o_cur.status, 200);
     EXPECT_EQ(json::parse(o_cur.body)["wrapped_key"], "O-2");
+}
+
+TEST_F(AuthFixture, ShareGroupRotationSerializesOwnerDevicesAndRecoversRevokedLeader)
+{
+    const uint16_t port = accountd_port();
+    const json owner =
+        register_or_login(port, email("@rotation-lease-owner.test"), "register");
+    const int64_t gid = create_group(port, owner, "轮换租约组")["id"];
+
+    TestDeviceKey first_key;
+    TestDeviceKey second_key;
+    const int64_t first_device =
+        bind_and_confirm(port, owner, first_key)["request_id"];
+    const int64_t second_device =
+        bind_and_confirm(port, owner, second_key)["request_id"];
+    const std::string keys_url =
+        "/api/v1/groups/" + std::to_string(gid) + "/keys";
+
+    const auto start_rotation = [&](int64_t device_id) {
+        return http_request(port, "POST", keys_url.c_str(),
+                            rotation_request(device_id).dump(),
+                            {bearer(owner["access_token"])});
+    };
+    auto first_request = std::async(std::launch::async, start_rotation,
+                                    first_device);
+    auto second_request = std::async(std::launch::async, start_rotation,
+                                     second_device);
+    const HttpResponse first_response = first_request.get();
+    const HttpResponse second_response = second_request.get();
+
+    const HttpResponse* winner = nullptr;
+    const HttpResponse* loser = nullptr;
+    int64_t leader_device = 0;
+    int64_t recovery_device = 0;
+    if (first_response.status == 201 && second_response.status == 409) {
+        winner = &first_response;
+        loser = &second_response;
+        leader_device = first_device;
+        recovery_device = second_device;
+    } else if (second_response.status == 201 && first_response.status == 409) {
+        winner = &second_response;
+        loser = &first_response;
+        leader_device = second_device;
+        recovery_device = first_device;
+    } else {
+        ADD_FAILURE() << "expected exactly one rotation leader; first="
+                      << first_response.status << " " << first_response.body
+                      << ", second=" << second_response.status << " "
+                      << second_response.body;
+        return;
+    }
+    EXPECT_EQ(json::parse(winner->body)["key_version"], 1);
+    EXPECT_EQ(json::parse(loser->body)["error"]["code"],
+              "key_rotation_in_progress");
+
+    const json rejected_wraps = wraps_request(
+        recovery_device,
+        json::array({{{"device_id", first_device}, {"wrapped_key", "wrong-1"}},
+                     {{"device_id", second_device}, {"wrapped_key", "wrong-2"}}}));
+    const HttpResponse nonleader_upload = http_request(
+        port, "POST", (keys_url + "/1/wraps").c_str(),
+        rejected_wraps.dump(), {bearer(owner["access_token"])});
+    EXPECT_EQ(nonleader_upload.status, 409) << nonleader_upload.body;
+    EXPECT_EQ(json::parse(nonleader_upload.body)["error"]["code"],
+              "key_rotation_leader_changed");
+
+    const HttpResponse revoke_leader = http_request(
+        port, "DELETE",
+        ("/api/v1/devices/" + std::to_string(leader_device)).c_str(), "",
+        {bearer(owner["access_token"])});
+    ASSERT_EQ(revoke_leader.status, 204) << revoke_leader.body;
+
+    const HttpResponse takeover = start_rotation(recovery_device);
+    ASSERT_EQ(takeover.status, 201) << takeover.body;
+    const json takeover_body = json::parse(takeover.body);
+    EXPECT_EQ(takeover_body["key_version"], 1);
+    ASSERT_EQ(takeover_body["recipients"].size(), 1U);
+    EXPECT_EQ(takeover_body["recipients"][0]["device_id"], recovery_device);
+
+    const HttpResponse complete = http_request(
+        port, "POST", (keys_url + "/1/wraps").c_str(),
+        wraps_request(recovery_device,
+                      json::array({{{"device_id", recovery_device},
+                                    {"wrapped_key", "recovered-wrap"}}}))
+            .dump(),
+        {bearer(owner["access_token"])});
+    ASSERT_EQ(complete.status, 200) << complete.body;
+    EXPECT_TRUE(json::parse(complete.body)["effective"]);
+    EXPECT_EQ(group_by_id(groups_of(port, owner), gid)["key_version"], 1);
 }
 
 // 权限守卫与校验：非 owner / 移除自己 / 未知版本 / 空权限

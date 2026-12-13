@@ -166,6 +166,18 @@ void migrate_db(drogon::orm::DbClient& client)
         "  device_id INTEGER NOT NULL REFERENCES devices(id),"
         "  wrapped_key TEXT NOT NULL,"
         "  PRIMARY KEY (group_id, key_version, device_id))");
+    // A pending group-key epoch belongs to one bound owner device. This lease
+    // serializes competing owner devices and can be claimed by another bound
+    // owner device after the previous leader is revoked.
+    client.execSqlSync(
+        "CREATE TABLE IF NOT EXISTS group_key_rotation_leases ("
+        "  group_id INTEGER NOT NULL,"
+        "  key_version INTEGER NOT NULL,"
+        "  device_id INTEGER NOT NULL REFERENCES devices(id),"
+        "  created_at INTEGER NOT NULL,"
+        "  PRIMARY KEY (group_id, key_version),"
+        "  FOREIGN KEY (group_id, key_version)"
+        "    REFERENCES group_keys(group_id, key_version))");
 }
 
 } // namespace falcon::accountd

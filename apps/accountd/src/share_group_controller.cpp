@@ -597,13 +597,6 @@ void ShareGroupController::create_key_version(
         return;
     }
 
-    // 已有未完成的新版本 → 返回原版本与当前 recipient 清单。桌面端可能
-    // 在本地安全存储或上传 wraps 时失败；允许它恢复同一 epoch。桌面端
-    // 从 OS keychain 读回已保存的组密钥并重新包装当前 recipient 清单。
-    const auto pending = ctx.db->execSqlSync(
-        "SELECT key_version FROM group_keys"
-        " WHERE group_id = $1 AND key_version > $2 LIMIT 1",
-        id, group.key_version);
     const auto recipients = recipients_of(ctx, id);
     if (recipients.empty()) {
         callback(error_response(drogon::k409Conflict, "no_key_recipients",
@@ -611,14 +604,102 @@ void ShareGroupController::create_key_version(
         return;
     }
 
-    const std::int64_t new_version = pending.empty()
+    const auto body = parse_json_body(req);
+    if (!body.has_value() || !body->is_object() ||
+        !body->contains("device_id") ||
+        !(*body)["device_id"].is_number_integer()) {
+        callback(error_response(drogon::k400BadRequest, "invalid_request",
+                                "bound owner device_id is required"));
+        return;
+    }
+    const std::int64_t leader_device_id =
+        (*body)["device_id"].get<std::int64_t>();
+    if (leader_device_id <= 0) {
+        callback(error_response(drogon::k400BadRequest, "invalid_request",
+                                "device_id must be a positive integer"));
+        return;
+    }
+    const auto owner_device = ctx.db->execSqlSync(
+        "SELECT id FROM devices WHERE id = $1 AND user_id = $2"
+        " AND state = 'bound' LIMIT 1",
+        leader_device_id, auth->user_id);
+    if (owner_device.empty()) {
+        callback(forbidden());
+        return;
+    }
+
+    // 已有未完成的新版本 → 返回原版本与当前 recipient 清单。桌面端可能
+    // 在本地安全存储或上传 wraps 时失败；允许它恢复同一 epoch。桌面端
+    // 从 OS keychain 读回已保存的组密钥并重新包装当前 recipient 清单。
+    const auto pending = ctx.db->execSqlSync(
+        "SELECT key_version FROM group_keys"
+        " WHERE group_id = $1 AND key_version > $2"
+        " ORDER BY key_version DESC LIMIT 1",
+        id, group.key_version);
+    if (std::none_of(recipients.begin(), recipients.end(),
+                     [&](const Recipient& recipient) {
+                         return recipient.device_id == leader_device_id;
+                     })) {
+        callback(forbidden());
+        return;
+    }
+
+    std::int64_t new_version = pending.empty()
         ? group.key_version + 1
         : pending[0]["key_version"].as<std::int64_t>();
     if (pending.empty()) {
         ctx.db->execSqlSync(
             "INSERT INTO group_keys (group_id, key_version, created_by,"
-            " created_at) VALUES ($1, $2, $3, $4)",
+            " created_at) VALUES ($1, $2, $3, $4)"
+            " ON CONFLICT (group_id, key_version) DO NOTHING",
             id, new_version, auth->user_id, now);
+        const auto created = ctx.db->execSqlSync(
+            "SELECT key_version FROM group_keys WHERE group_id = $1"
+            " AND key_version > $2 ORDER BY key_version DESC LIMIT 1",
+            id, group.key_version);
+        if (created.empty()) {
+            callback(error_response(drogon::k409Conflict,
+                                    "key_rotation_conflict",
+                                    "could not create pending key version"));
+            return;
+        }
+        new_version = created[0]["key_version"].as<std::int64_t>();
+    }
+
+    // First writer claims an unowned epoch. A different live leader must
+    // wait; revoking the old device permits a new bound owner device to take
+    // over the same epoch and rewrap the complete current recipient set.
+    ctx.db->execSqlSync(
+        "INSERT INTO group_key_rotation_leases"
+        " (group_id, key_version, device_id, created_at)"
+        " VALUES ($1, $2, $3, $4)"
+        " ON CONFLICT (group_id, key_version) DO NOTHING",
+        id, new_version, leader_device_id, now);
+    auto lease = ctx.db->execSqlSync(
+        "SELECT device_id FROM group_key_rotation_leases"
+        " WHERE group_id = $1 AND key_version = $2 LIMIT 1",
+        id, new_version);
+    if (!lease.empty() &&
+        lease[0]["device_id"].as<std::int64_t>() != leader_device_id) {
+        ctx.db->execSqlSync(
+            "UPDATE group_key_rotation_leases"
+            " SET device_id = $1, created_at = $2"
+            " WHERE group_id = $3 AND key_version = $4"
+            " AND NOT EXISTS (SELECT 1 FROM devices old_leader"
+            " WHERE old_leader.id = group_key_rotation_leases.device_id"
+            " AND old_leader.state = 'bound')",
+            leader_device_id, now, id, new_version);
+        lease = ctx.db->execSqlSync(
+            "SELECT device_id FROM group_key_rotation_leases"
+            " WHERE group_id = $1 AND key_version = $2 LIMIT 1",
+            id, new_version);
+    }
+    if (lease.empty() ||
+        lease[0]["device_id"].as<std::int64_t>() != leader_device_id) {
+        callback(error_response(drogon::k409Conflict,
+                                "key_rotation_in_progress",
+                                "another bound owner device leads this rotation"));
+        return;
     }
 
     json list = json::array();
@@ -654,6 +735,40 @@ void ShareGroupController::distribute_wraps(
         callback(forbidden());
         return;
     }
+    const auto body = parse_json_body(req);
+    if (!body.has_value() || !body->is_object() ||
+        !body->contains("rotation_device_id") ||
+        !(*body)["rotation_device_id"].is_number_integer()) {
+        callback(error_response(drogon::k400BadRequest, "invalid_request",
+                                "rotation_device_id is required"));
+        return;
+    }
+    const std::int64_t leader_device_id =
+        (*body)["rotation_device_id"].get<std::int64_t>();
+    if (leader_device_id <= 0) {
+        callback(error_response(drogon::k400BadRequest, "invalid_request",
+                                "rotation_device_id must be positive"));
+        return;
+    }
+    const auto owner_device = ctx.db->execSqlSync(
+        "SELECT id FROM devices WHERE id = $1 AND user_id = $2"
+        " AND state = 'bound' LIMIT 1",
+        leader_device_id, auth->user_id);
+    if (owner_device.empty()) {
+        callback(forbidden());
+        return;
+    }
+    const auto lease = ctx.db->execSqlSync(
+        "SELECT device_id FROM group_key_rotation_leases"
+        " WHERE group_id = $1 AND key_version = $2 LIMIT 1",
+        id, version);
+    if (lease.empty() ||
+        lease[0]["device_id"].as<std::int64_t>() != leader_device_id) {
+        callback(error_response(drogon::k409Conflict,
+                                "key_rotation_leader_changed",
+                                "this device no longer leads the rotation"));
+        return;
+    }
     const auto key_rows = ctx.db->execSqlSync(
         "SELECT key_version FROM group_keys"
         " WHERE group_id = $1 AND key_version = $2 LIMIT 1",
@@ -664,8 +779,7 @@ void ShareGroupController::distribute_wraps(
         return;
     }
 
-    const auto body = parse_json_body(req);
-    if (!body.has_value() || !body->contains("wraps") ||
+    if (!body->contains("wraps") ||
         !(*body)["wraps"].is_array()) {
         callback(error_response(drogon::k400BadRequest, "invalid_request",
                                 "wraps array required"));
@@ -717,19 +831,38 @@ void ShareGroupController::distribute_wraps(
     }
 
     for (const auto& [device_id, wrapped_key] : submitted) {
-        ctx.db->execSqlSync(
+        const auto write = ctx.db->execSqlSync(
             "INSERT INTO group_key_wraps (group_id, key_version, device_id,"
-            " wrapped_key) VALUES ($1, $2, $3, $4)"
+            " wrapped_key) SELECT $1, $2, $3, $4 WHERE EXISTS ("
+            " SELECT 1 FROM group_key_rotation_leases l"
+            " JOIN devices d ON d.id = l.device_id"
+            " WHERE l.group_id = $1 AND l.key_version = $2"
+            " AND l.device_id = $5 AND d.state = 'bound')"
             " ON CONFLICT (group_id, key_version, device_id)"
-            " DO UPDATE SET wrapped_key = EXCLUDED.wrapped_key",
-            id, version, device_id, wrapped_key);
+            " DO UPDATE SET wrapped_key = EXCLUDED.wrapped_key"
+            " WHERE EXISTS (SELECT 1 FROM group_key_rotation_leases l"
+            " JOIN devices d ON d.id = l.device_id"
+            " WHERE l.group_id = $1 AND l.key_version = $2"
+            " AND l.device_id = $5 AND d.state = 'bound')",
+            id, version, device_id, wrapped_key, leader_device_id);
+        if (write.affectedRows() == 0) {
+            callback(error_response(drogon::k409Conflict,
+                                    "key_rotation_leader_changed",
+                                    "this device no longer leads the rotation"));
+            return;
+        }
     }
 
     // 重查当前 recipient 集合，避免两阶段之间成员/设备发生变化时
     // 把尚未覆盖完整的 key epoch 提前标记为生效。
     const auto current_recipients = recipients_of(ctx, id);
-    bool effective = !current_recipients.empty();
+    bool effective = !current_recipients.empty() &&
+                     current_recipients.size() == submitted.size();
     for (const auto& recipient : current_recipients) {
+        if (submitted.find(recipient.device_id) == submitted.end()) {
+            effective = false;
+            break;
+        }
         const auto covered = ctx.db->execSqlSync(
             "SELECT 1 FROM group_key_wraps"
             " WHERE group_id = $1 AND key_version = $2 AND device_id = $3"
@@ -740,12 +873,38 @@ void ShareGroupController::distribute_wraps(
             break;
         }
     }
+    const auto current_lease = ctx.db->execSqlSync(
+        "SELECT 1 FROM group_key_rotation_leases l"
+        " JOIN devices d ON d.id = l.device_id"
+        " WHERE l.group_id = $1 AND l.key_version = $2"
+        " AND l.device_id = $3 AND d.state = 'bound' LIMIT 1",
+        id, version, leader_device_id);
+    if (current_lease.empty()) {
+        callback(error_response(drogon::k409Conflict,
+                                "key_rotation_leader_changed",
+                                "this device no longer leads the rotation"));
+        return;
+    }
     if (effective) {
         // 所有当前 active bound 设备都已有包装 → 该版本生效
         ctx.db->execSqlSync(
             "UPDATE share_groups SET key_version = $1"
-            " WHERE id = $2 AND key_version < $1",
-            version, id);
+            " WHERE id = $2 AND key_version < $1 AND EXISTS ("
+            " SELECT 1 FROM group_key_rotation_leases l"
+            " JOIN devices d ON d.id = l.device_id"
+            " WHERE l.group_id = $2 AND l.key_version = $1"
+            " AND l.device_id = $3 AND d.state = 'bound')",
+            version, id, leader_device_id);
+        const auto finalized = ctx.db->execSqlSync(
+            "SELECT key_version FROM share_groups WHERE id = $1 LIMIT 1", id);
+        effective = !finalized.empty() &&
+                    finalized[0]["key_version"].as<std::int64_t>() >= version;
+        if (!effective) {
+            callback(error_response(drogon::k409Conflict,
+                                    "key_rotation_leader_changed",
+                                    "rotation leadership changed before activation"));
+            return;
+        }
     }
     callback(json_response(drogon::k200OK,
                            json{{"distributed", submitted.size()},
@@ -844,6 +1003,8 @@ void ShareGroupController::delete_group(
     }
 
     ctx.db->execSqlSync("DELETE FROM group_key_wraps WHERE group_id = $1", id);
+    ctx.db->execSqlSync(
+        "DELETE FROM group_key_rotation_leases WHERE group_id = $1", id);
     ctx.db->execSqlSync("DELETE FROM group_keys WHERE group_id = $1", id);
     ctx.db->execSqlSync("DELETE FROM group_permissions WHERE group_id = $1",
                         id);

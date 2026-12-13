@@ -691,14 +691,27 @@ void AccountClient::set_group_permissions(const QString& group_id, bool files,
          QJsonDocument(body).toJson(QJsonDocument::Compact), "PUT", true);
 }
 
-void AccountClient::rotate_group_key(const QString& group_id)
+void AccountClient::rotate_group_key(const QString& group_id,
+                                     const QString& device_id)
 {
+    bool id_ok = false;
+    const qlonglong numeric_device_id = device_id.toLongLong(&id_ok);
+    if (group_id.isEmpty() || !id_ok || numeric_device_id <= 0) {
+        emit group_key_operation_failed(
+            QStringLiteral("rotate"), QStringLiteral("invalid_request"),
+            QStringLiteral("分享组 ID 或本机设备 ID 无效"));
+        return;
+    }
+    QJsonObject body;
+    body[QStringLiteral("device_id")] =
+        static_cast<qint64>(numeric_device_id);
     send(Action::RotateGroupKey, "/api/v1/groups/" + group_id + "/keys",
-         QJsonDocument(QJsonObject()).toJson(QJsonDocument::Compact), "POST", true);
+         QJsonDocument(body).toJson(QJsonDocument::Compact), "POST", true);
 }
 
 void AccountClient::distribute_group_key_wraps(
     const QString& group_id, qint64 version,
+    const QString& rotation_device_id,
     const QList<std::pair<QString, QString>>& wraps)
 {
     QJsonArray arr;
@@ -718,6 +731,17 @@ void AccountClient::distribute_group_key_wraps(
     }
     QJsonObject body;
     body["wraps"] = arr;
+    bool leader_ok = false;
+    const qlonglong leader_device_id =
+        rotation_device_id.toLongLong(&leader_ok);
+    if (!leader_ok || leader_device_id <= 0) {
+        emit group_key_operation_failed(
+            QStringLiteral("distribute"), QStringLiteral("invalid_request"),
+            QStringLiteral("轮换发起设备 ID 无效"));
+        return;
+    }
+    body[QStringLiteral("rotation_device_id")] =
+        static_cast<qint64>(leader_device_id);
     send(Action::DistributeGroupKeyWraps,
          "/api/v1/groups/" + group_id + "/keys/" + QString::number(version) + "/wraps",
          QJsonDocument(body).toJson(QJsonDocument::Compact), "POST", true);

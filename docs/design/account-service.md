@@ -148,6 +148,15 @@ CREATE TABLE group_keys (                    -- 密钥轮换版本化（F18）
   PRIMARY KEY (group_id, key_version)
 );
 
+CREATE TABLE group_key_rotation_leases (     -- 每个 pending epoch 只有一个 owner 设备 leader
+  group_id    BIGINT NOT NULL,
+  key_version BIGINT NOT NULL,
+  device_id   BIGINT NOT NULL REFERENCES devices(id),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (group_id, key_version),
+  FOREIGN KEY (group_id, key_version) REFERENCES group_keys(group_id, key_version)
+);
+
 CREATE TABLE group_key_wraps (               -- 服务端只存密文（A10）：明文组密钥不过服务端
   group_id    BIGINT NOT NULL,
   key_version BIGINT NOT NULL,
@@ -244,8 +253,8 @@ challenge/attest 就是 swarm 注册挑战（p2sp-network.md §8.2）的账号�
 | POST /api/v1/groups/invitations/{id}/accept | （被邀者）→ `200 {"state":"active"}`；成员变更 → `permission_version` +1 | `not_found`、`friend_state` |
 | DELETE /api/v1/groups/{id}/members/{falcon_id} | （owner）→ `204`；`state='revoked'` + `permission_version` +1；owner 不可移除自己 | `group_forbidden` |
 | PUT /api/v1/groups/{id}/permissions | （owner）`{"files": true, "downloads": false, "dictionary": true}` → `200 {"permission_version"}`（每成员变更同样 +1） | `group_forbidden` |
-| POST /api/v1/groups/{id}/keys | （owner，**轮换第一步**）→ `201 {"key_version": N+1, "recipients": [{"device_id","x25519_pub"}...]}`——recipients 只含 **active 成员的 bound 设备**；owner 客户端本地生成新组密钥并逐设备包装。已有 pending 版本时幂等返回同一版本及当前 recipient 清单，供客户端恢复中断的轮换 | `group_forbidden`、`no_key_recipients`（没有 active 成员的 bound 设备） |
-| POST /api/v1/groups/{id}/keys/{version}/wraps | （owner）`{"wraps": [{"device_id","wrapped_key"}]}` → `200 {"distributed": <n>, "effective": true|false}`；请求必须完整覆盖当前 recipient 且 device_id 不重复；全部当前 recipient 覆盖后该版本生效。`effective:false` 表示两阶段之间设备清单改变，客户端应重取 recipients 并复用同一组密钥重试 | `group_forbidden`、`invalid_request`、`incomplete_key_wraps` |
+| POST /api/v1/groups/{id}/keys | （owner）`{"device_id": <本机 bound 设备 ID>}`，**轮换第一步** → `201 {"key_version": N+1, "recipients": [{"device_id","x25519_pub"}...]}`——recipients 只含 **active 成员的 bound 设备**；每个 pending 版本有唯一 owner 设备 leader，同一设备可幂等恢复，另一台仍 bound 的 owner 设备得到 `409 key_rotation_in_progress`；原 leader 被撤销后，另一台 bound owner 设备可接管该版本 | `group_forbidden`、`no_key_recipients`、`key_rotation_in_progress`、`invalid_request` |
+| POST /api/v1/groups/{id}/keys/{version}/wraps | （owner）`{"rotation_device_id": <leader ID>, "wraps": [{"device_id","wrapped_key"}]}` → `200 {"distributed": <n>, "effective": true|false}`；仅当前 bound leader 可上传；请求必须完整覆盖当前 recipient 且 device_id 不重复；每次写入与生效操作均再次校验 leader，防止已撤销 leader 的迟到请求覆盖接管者。`effective:false` 表示两阶段之间设备清单改变，客户端应重取 recipients 并复用同一组密钥重试 | `group_forbidden`、`invalid_request`、`incomplete_key_wraps`、`key_rotation_leader_changed` |
 | GET /api/v1/groups/{id}/keys/current?device_id={id} | （成员）→ `200 {"device_id","key_version","wrapped_key"}`；显式 `device_id` 必须是本用户仍 bound 的设备，只回该设备密文。兼容旧客户端时省略参数回最小 id 的 bound 设备；revoked/外部设备/未覆盖返回 `403 group_forbidden` | `group_forbidden` |
 | DELETE /api/v1/groups/{id} | （owner）→ `204` | `group_forbidden` |
 

@@ -83,13 +83,13 @@ public:
         std::function<void(const drogon::HttpResponsePtr&)>&& callback,
         std::int64_t id);
 
-    // （owner，轮换第一步）→ 201 {key_version:N+1, recipients:[{device_id,x25519_pub}]}
+    // （owner，带本机 bound device_id，轮换第一步）→ 201 {key_version, recipients}
     void create_key_version(
         const drogon::HttpRequestPtr& req,
         std::function<void(const drogon::HttpResponsePtr&)>&& callback,
         std::int64_t id);
 
-    // （owner）{wraps:[{device_id,wrapped_key}]} → 200 {distributed:n}
+    // （leader owner device）{rotation_device_id, wraps:[{device_id,wrapped_key}]}
     void distribute_wraps(
         const drogon::HttpRequestPtr& req,
         std::function<void(const drogon::HttpResponsePtr&)>&& callback,

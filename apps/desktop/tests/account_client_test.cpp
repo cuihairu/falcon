@@ -1159,7 +1159,7 @@ TEST_F(AccountClientTest, RotateGroupKeyReturnsRecipientsThenWrapsBack)
                 recipients = r;
                 started = true;
             });
-    client_->rotate_group_key("12");
+    client_->rotate_group_key("12", "77");
     ASSERT_TRUE(spin_until([&] { return started; }));
 
     EXPECT_EQ(key_version, 4);
@@ -1180,7 +1180,7 @@ TEST_F(AccountClientTest, RotateGroupKeyReturnsRecipientsThenWrapsBack)
                 distributed = true;
             });
     client_->distribute_group_key_wraps(
-        "12", key_version,
+        "12", key_version, "77",
         {{"77", "wrap-1"}, {"78", "wrap-2"}});
     ASSERT_TRUE(spin_until([&] { return distributed; }));
 
@@ -1192,10 +1192,14 @@ TEST_F(AccountClientTest, RotateGroupKeyReturnsRecipientsThenWrapsBack)
     EXPECT_EQ(reqs_seen[2].path, "/api/v1/groups/12/keys/4/wraps");
     const QJsonObject sent =
         QJsonDocument::fromJson(reqs_seen[2].body).object();
+    EXPECT_EQ(sent["rotation_device_id"].toInt(), 77);
     const QJsonArray wraps = sent["wraps"].toArray();
     ASSERT_EQ(wraps.size(), 2);
     EXPECT_EQ(wraps[0].toObject()["device_id"].toInt(), 77);
     EXPECT_EQ(wraps[0].toObject()["wrapped_key"].toString(), "wrap-1");
+    const QJsonObject rotation =
+        QJsonDocument::fromJson(reqs_seen[1].body).object();
+    EXPECT_EQ(rotation["device_id"].toInt(), 77);
 }
 
 TEST_F(AccountClientTest, FetchCurrentGroupKeyEmitsWrappedKeyOrPropagatesForbidden)
@@ -1277,7 +1281,7 @@ TEST_F(AccountClientTest, GroupKeyFailuresAreScopedToTheirAccountAction)
     EXPECT_EQ(key_failures, 0);
 
     server_.set_next_result(error_result(409, "key_version_conflict", "pending"));
-    client_->rotate_group_key("12");
+    client_->rotate_group_key("12", "77");
     ASSERT_TRUE(spin_until([&] { return key_failures == 1; }));
     EXPECT_EQ(operation, "rotate");
     EXPECT_EQ(code, "key_version_conflict");
