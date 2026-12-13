@@ -31,9 +31,8 @@ namespace {
 const char* kSyncKeyProperty = "falcon_sync_key";
 const char* kIdProperty = "falcon_item_id";
 
-/** NasNode → 云存储连接配置（NAS 节点页探测/浏览共用，NAS-004/005/008）：
- *  协议归一小写（节点存展示名 WebDAV/S3）；区域字段容错承载 Bucket
- *  （「区域, Bucket」约定，S3 探活与列举必需） */
+/** NasNode → 云存储连接配置（NAS-004/005/008）。旧记录把 Bucket 逗号拼入
+ *  region；读取时兼容旧格式，新记录优先使用独立的 bucket 字段。 */
 CloudStorageConfig nas_node_to_config(const NasNode& node)
 {
     CloudStorageConfig config;
@@ -42,10 +41,13 @@ CloudStorageConfig nas_node_to_config(const NasNode& node)
     config.endpoint = node.endpoint;
     config.access_key = node.access_key;
     config.secret_key = node.secret_key;
-    const QStringList region_bucket = node.region.split(QLatin1Char(','));
-    config.region = region_bucket.value(0).trimmed();
-    config.bucket = region_bucket.size() > 1 ? region_bucket.value(1).trimmed()
-                                             : region_bucket.value(0).trimmed();
+    const QStringList legacy_region_bucket = node.region.split(QLatin1Char(','));
+    config.region = legacy_region_bucket.value(0).trimmed();
+    config.bucket = !node.bucket.trimmed().isEmpty()
+                        ? node.bucket.trimmed()
+                        : (legacy_region_bucket.size() > 1
+                               ? legacy_region_bucket.value(1).trimmed()
+                               : legacy_region_bucket.value(0).trimmed());
     if (config.protocol != QStringLiteral("s3")) {
         config.bucket.clear();
     }

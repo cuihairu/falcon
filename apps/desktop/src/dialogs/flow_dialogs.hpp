@@ -178,6 +178,7 @@ struct NodeDraft {
     QString access_key;
     QString secret_key;
     QString region;
+    QString bucket;
 };
 
 /** 添加 NAS 节点（屏20）：预设 + 协议参数（本地保存 + 参数校验） */
@@ -203,6 +204,7 @@ private:
     QLineEdit* access_key_edit_ = nullptr;
     QLineEdit* secret_key_edit_ = nullptr;
     QLineEdit* region_edit_ = nullptr;
+    QLineEdit* bucket_edit_ = nullptr;
 
     NodeDraft draft() const;
 };

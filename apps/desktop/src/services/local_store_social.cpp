@@ -139,6 +139,7 @@ QVector<NasNode> LocalStore::nas_nodes() const
         n.access_key = json_string(obj, "access_key");
         n.secret_key = json_string(obj, "secret_key");
         n.region = json_string(obj, "region");
+        n.bucket = json_string(obj, "bucket");
         n.capabilities = json_to_string_list(obj.value(QStringLiteral("capabilities")));
         n.online = obj.value(QStringLiteral("online")).toBool(false);
         n.added_at = json_epoch(obj, "added_at");
@@ -164,6 +165,9 @@ bool LocalStore::add_nas_node(const NasNode& node)
     obj[QStringLiteral("access_key")] = node.access_key;
     obj[QStringLiteral("secret_key")] = node.secret_key;
     obj[QStringLiteral("region")] = node.region;
+    if (!node.bucket.isEmpty()) {
+        obj[QStringLiteral("bucket")] = node.bucket;
+    }
     obj[QStringLiteral("capabilities")] = string_list_to_json(node.capabilities);
     obj[QStringLiteral("online")] = node.online;
     obj[QStringLiteral("added_at")] = static_cast<double>(

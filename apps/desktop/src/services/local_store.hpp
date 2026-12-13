@@ -63,6 +63,7 @@ struct NasNode {
     QString access_key;
     QString secret_key;
     QString region;
+    QString bucket;
     QStringList capabilities;
     bool online = false;
     qint64 added_at = 0;

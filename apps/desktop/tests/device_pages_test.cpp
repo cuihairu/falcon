@@ -42,6 +42,8 @@
 #include <QTemporaryDir>
 #include <QVector>
 
+#include <algorithm>
+
 namespace falcon::desktop {
 
 using proto::NasNodesPage;
@@ -142,6 +144,53 @@ TEST_F(NasNodesBrowseTest, BrowseButtonDisabledForUnsupportedProtocol)
     ASSERT_NE(browse, nullptr);
     // 工厂尚无 NFS 浏览器：置灰 + tooltip 说明，点击不发信号
     EXPECT_FALSE(browse->isEnabled());
+}
+
+TEST_F(NasNodesBrowseTest, S3UsesIndependentRegionAndBucketFields)
+{
+    NasNode node = make_node("s3-explicit", "S3", QStringLiteral("eu-west-1"));
+    node.bucket = QStringLiteral("falcon-archive");
+    ASSERT_TRUE(LocalStore::instance().add_nas_node(node));
+
+    const auto stored = LocalStore::instance().nas_nodes();
+    const auto saved = std::find_if(stored.cbegin(), stored.cend(), [](const NasNode& candidate) {
+        return candidate.id == QStringLiteral("s3-explicit");
+    });
+    ASSERT_NE(saved, stored.cend());
+    EXPECT_EQ(saved->region, QStringLiteral("eu-west-1"));
+    EXPECT_EQ(saved->bucket, QStringLiteral("falcon-archive"));
+
+    page_->refresh();
+    QVector<CloudStorageConfig> received;
+    QObject::connect(page_.get(), &falcon::desktop::proto::NasNodesPage::browse_node_requested,
+                     page_.get(), [&received](const CloudStorageConfig& config) {
+                         received.append(config);
+                     });
+    auto* browse = find_button(*page_, QStringLiteral("打开目录"));
+    ASSERT_NE(browse, nullptr);
+    browse->click();
+    ASSERT_EQ(received.size(), 1);
+    EXPECT_EQ(received.first().region, QStringLiteral("eu-west-1"));
+    EXPECT_EQ(received.first().bucket, QStringLiteral("falcon-archive"));
+}
+
+TEST_F(NasNodesBrowseTest, LegacyS3RegionBucketRecordRemainsReadable)
+{
+    ASSERT_TRUE(LocalStore::instance().add_nas_node(
+        make_node("s3-legacy", "S3", QStringLiteral("ap-east-1,legacy-bucket"))));
+    page_->refresh();
+
+    QVector<CloudStorageConfig> received;
+    QObject::connect(page_.get(), &falcon::desktop::proto::NasNodesPage::browse_node_requested,
+                     page_.get(), [&received](const CloudStorageConfig& config) {
+                         received.append(config);
+                     });
+    auto* browse = find_button(*page_, QStringLiteral("打开目录"));
+    ASSERT_NE(browse, nullptr);
+    browse->click();
+    ASSERT_EQ(received.size(), 1);
+    EXPECT_EQ(received.first().region, QStringLiteral("ap-east-1"));
+    EXPECT_EQ(received.first().bucket, QStringLiteral("legacy-bucket"));
 }
 
 TEST_F(NasNodesBrowseTest, DaemonNodeGetsDispatchButtonButNoBrowse)

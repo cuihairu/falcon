@@ -911,13 +911,8 @@ void MainWindow::open_add_node_dialog()
                 config.endpoint = draft.endpoint;
                 config.access_key = draft.access_key;
                 config.secret_key = draft.secret_key;
-                const QStringList region_bucket = draft.region.split(QLatin1Char(','));
-                config.region = region_bucket.value(0).trimmed();
-                config.bucket = status_key == QStringLiteral("s3")
-                                    ? (region_bucket.size() > 1
-                                           ? region_bucket.value(1).trimmed()
-                                           : region_bucket.value(0).trimmed())
-                                    : QString();
+                config.region = draft.region;
+                config.bucket = status_key == QStringLiteral("s3") ? draft.bucket : QString();
                 // 一次性回执（对话框可反复打开，避免连接累积）
                 connect(storage_service_.get(), &StorageService::connection_tested,
                         this,
@@ -943,6 +938,7 @@ void MainWindow::open_add_node_dialog()
                 node.access_key = draft.access_key;
                 node.secret_key = draft.secret_key;
                 node.region = draft.region;
+                node.bucket = draft.bucket;
                 node.capabilities = QStringList() << draft.protocol;
                 LocalStore::instance().add_nas_node(node);
                 refresh_proto_pages();

@@ -904,7 +904,7 @@ AddNodeDialog::AddNodeDialog(QWidget* parent)
     : QDialog(parent)
 {
     setWindowTitle(tr("添加存储节点"));
-    resize(560, 480);
+    resize(560, 520);
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(22, 20, 22, 20);
@@ -946,7 +946,8 @@ AddNodeDialog::AddNodeDialog(QWidget* parent)
     add_field(2, tr("Endpoint"), endpoint_edit_, tr("https://192.168.1.20:5006"));
     add_field(3, tr("Access Key"), access_key_edit_, tr("用户名 / AK"));
     add_field(4, tr("Secret Key"), secret_key_edit_, tr("密码 / SK"));
-    add_field(5, tr("区域 / Bucket"), region_edit_, tr("区域, Bucket"));
+    add_field(5, tr("区域"), region_edit_, tr("区域（例如 us-east-1）"));
+    add_field(6, tr("Bucket"), bucket_edit_, tr("S3 存储桶名称"));
     params_layout->addLayout(form);
     layout->addWidget(params);
 
@@ -1007,6 +1008,7 @@ NodeDraft AddNodeDialog::draft() const
     d.access_key = access_key_edit_->text().trimmed();
     d.secret_key = secret_key_edit_->text().trimmed();
     d.region = region_edit_->text().trimmed();
+    d.bucket = bucket_edit_->text().trimmed();
     return d;
 }
 
