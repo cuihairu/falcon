@@ -36,6 +36,8 @@ if(nlohmann_json_FOUND)
     # ============================================================================
 
     add_library(falcon_daemon_rpc STATIC
+        src/application/download_task_service.cpp
+        src/application/download_task_service.hpp
         src/rpc/json_rpc_server.cpp
         src/rpc/json_rpc_server.hpp
         src/rpc/json_rpc_server_detail.hpp

@@ -22,6 +22,11 @@ namespace falcon::daemon {
     class TaskStorage;
 }
 
+namespace falcon::daemon::application {
+    class DownloadTaskService;
+    class TaskQueryService;
+}
+
 namespace falcon {
     class TrashStore;
 }
@@ -211,6 +216,8 @@ private:
 
     falcon::DownloadEngine* engine_ = nullptr;
     TaskStorage* storage_ = nullptr;
+    std::unique_ptr<falcon::daemon::application::DownloadTaskService> task_service_;
+    std::unique_ptr<falcon::daemon::application::TaskQueryService> task_query_service_;
     JsonRpcServerConfig config_;
     // 认证配置的运行时视图（update_auth 热更目标；启动值来自 config_）
     mutable std::mutex auth_mutex_;

@@ -1,4 +1,5 @@
 #include "json_rpc_server.hpp"
+#include "application/download_task_service.hpp"
 
 #include "json_rpc_server_detail.hpp"
 
@@ -291,6 +292,12 @@ JsonRpcServer::JsonRpcServer(falcon::DownloadEngine* engine,
                                TaskStorage* storage)
     : engine_(engine),
       storage_(storage),
+      task_service_(engine ? std::make_unique<falcon::daemon::application::DownloadTaskService>(
+                                *engine, storage)
+                          : nullptr),
+      task_query_service_(engine ? std::make_unique<falcon::daemon::application::TaskQueryService>(
+                                      *engine, storage)
+                                : nullptr),
       config_(config),
       auth_secret_(config.secret),
       auth_allow_origin_all_(config.allow_origin_all),

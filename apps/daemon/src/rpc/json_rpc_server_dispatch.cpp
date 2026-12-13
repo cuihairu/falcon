@@ -1,4 +1,5 @@
 #include "json_rpc_server.hpp"
+#include "application/download_task_service.hpp"
 #include "json_rpc_server_detail.hpp"
 #include "browse_service.hpp"  // falcon.listDir 族（NAS-011）
 #include "pairing_service.hpp" // falcon.pair* 族（NAS-012）
@@ -995,65 +996,14 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
             }
         }
 
-        auto task = engine_->add_task(url, options);
-        if (!task) {
-            return DispatchFailure{1, "Unsupported URL"};
+        const auto outcome = task_service_->create_task(url, options);
+        if (const auto* error = std::get_if<falcon::daemon::application::TaskApplicationError>(&outcome)) {
+            const int code = error->kind == falcon::daemon::application::TaskApplicationErrorKind::UnsupportedUrl
+                                 ? 1
+                                 : -32000;
+            return DispatchFailure{code, error->message};
         }
-
-#ifdef FALCON_HAS_SQLITE3
-        // Persist task to database if storage is available
-        if (storage_) {
-            TaskRecord record;
-            record.id = task->id();
-            record.url = task->url();
-            record.output_path = task->output_path();
-            record.status = task->status();
-            record.progress = task->progress();
-            record.total_bytes = task->total_bytes();
-            record.downloaded_bytes = task->downloaded_bytes();
-            record.speed = task->speed();
-            record.error_message = task->error_message();
-            record.options = options;
-            record.created_at = std::chrono::system_clock::now();
-            record.updated_at = std::chrono::system_clock::now();
-
-            if (storage_->create_task(record) != task->id()) {
-                const bool removed = engine_->discard_unstarted_task(task->id());
-                return DispatchFailure{
-                    -32000,
-                    removed
-                        ? "Could not persist download task; unstarted engine task was rolled back"
-                        : "Could not persist download task and engine rollback failed; task remains pending"};
-            }
-        }
-#endif
-
-        if (!engine_->start_task(task->id())) {
-            const bool cancelled = engine_->cancel_task(task->id());
-            const bool removed = cancelled && engine_->remove_task(task->id());
-            bool record_removed = true;
-            bool record_marked_cancelled = true;
-#ifdef FALCON_HAS_SQLITE3
-            if (storage_) {
-                record_removed = storage_->delete_task(task->id());
-                if (!record_removed) {
-                    // A cancelled row is terminal and therefore is never
-                    // restarted by startup recovery; keep it visible for repair.
-                    record_marked_cancelled =
-                        storage_->update_status(task->id(), TaskStatus::Cancelled);
-                }
-            }
-#endif
-            std::string message = "Could not start download task";
-            if (!removed) message += "; engine rollback failed";
-            if (!record_removed && record_marked_cancelled) {
-                message += "; cancelled history was retained for recovery";
-            } else if (!record_removed) {
-                message += "; storage may still recover the previous state";
-            }
-            return DispatchFailure{-32000, std::move(message)};
-        }
-        return detail::task_id_to_gid(task->id());
+        return detail::task_id_to_gid(std::get<falcon::TaskId>(outcome));
     }
 
     if (method == "aria2.tellStatus") {
@@ -1064,15 +1014,13 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         if (!tid) {
             return DispatchFailure{2, "Task not found"};
         }
-        // 引擎内存态优先；引擎查不到时（重启后终态历史）回落到 storage
-        if (auto task = engine_->get_task(*tid)) {
-            return detail::task_to_status_json(*task);
+        const auto lookup = task_query_service_->find(*tid);
+        if (lookup.live_task) {
+            return detail::task_to_status_json(*lookup.live_task);
         }
 #ifdef FALCON_HAS_SQLITE3
-        if (storage_) {
-            if (auto record = storage_->get_task(*tid)) {
-                return detail::task_record_to_status_json(*record);
-            }
+        if (lookup.stored_task) {
+            return detail::task_record_to_status_json(*lookup.stored_task);
         }
 #endif
         return DispatchFailure{2, "Task not found"};
