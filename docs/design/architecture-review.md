@@ -1,0 +1,72 @@
+# Falcon 架构审查
+
+> 基于仓库静态代码阅读整理，记录可观察到的职责边界和风险点，作为重构待办的背景。尚未通过运行测试复现其中的并发风险。
+
+## 当前结构
+
+仓库按应用和共享库划分。`apps/` 包含桌面端、daemon、CLI、账号服务、swarm 服务和浏览器扩展；`libs/` 包含 common、core、protocols、storage、drives、task_files。顶层模块划分清楚，已有协议扩展和测试基础。
+
+主要问题集中在应用内部：RPC 分发器同时解析协议、编排任务和操作存储；桌面主窗口承担多种流程；部分异步操作使用嵌套事件循环或同步等待；任务状态跨内存引擎、SQLite 和回收站变更时缺少明确的一致性边界。
+
+## 重点问题
+
+### P0：异步任务捕获局部变量引用
+
+`apps/desktop/src/services/storage_service.cpp` 的连接与探活任务通过引用捕获局部 `error_message`。外层等待超时后可能返回，而后台任务仍在执行，之后写入已销毁对象会产生未定义行为。建议让异步任务返回包含成功状态和错误信息的结果对象，并定义超时后的取消或丢弃策略。
+
+### P0：SwarmDataService 使用分离线程
+
+`apps/daemon/src/daemon/swarm_data_service.cpp` 为每个连接创建 `detach()` 线程，并在停止时最多等待五秒。连接线程捕获 `this`，超时后服务对象可能先销毁而线程仍访问成员。无并发上限也可能在连接突增时耗尽线程和资源。建议使用有界工作线程池，并在销毁服务前确定所有工作线程退出。
+
+### P1：任务操作跨引擎和持久化缺少明确失败语义
+
+`apps/daemon/src/rpc/json_rpc_server_dispatch.cpp` 的任务创建路径先创建引擎任务，再尝试持久化，随后启动任务；存储和启动结果没有完整反馈。删除路径也会忽略存储删除失败。需要明确部分失败时的回滚、补偿和重启恢复规则，并由统一应用服务协调引擎、仓储与回收站。
+
+### P1：RPC 分发器混合协议与业务职责
+
+`json_rpc_server_dispatch.cpp` 同时处理参数解析、任务生命周期、存储、文件判断及回收站流程。建议逐步提取 `DownloadTaskService`、`TaskQueryService`、`TrashService` 和 `TaskRecoveryService`，由 RPC 负责协议转换和错误映射。
+
+### P1：桌面窗口职责集中，异步方式不统一
+
+`main_window.cpp` 与 `main_window_runtime.cpp` 实现体量较大。配对和调度等流程适合移到控制器或服务。桌面代码可见嵌套 `QEventLoop`、`processEvents()` 和 `waitForFinished()`，应逐步统一为信号/观察器回调，并为耗时操作提供取消和对象销毁后的安全处理。
+
+### P1：Daemon 入口包含恢复业务
+
+`apps/daemon/src/main.cpp` 包含任务重建和恢复状态处理。建议将生命周期编排与任务恢复抽到独立对象，明确服务启动依赖和逆序关闭流程。
+
+### P2：构建和目录约定
+
+多个测试目标直接编译 `../src` 下的生产 `.cpp`，增加重复编译和构建配置分叉风险。可将可复用生产代码收敛为内部库供应用与测试链接。插件实现分布在 `plugins/`、`libs/protocols/plugins/`、`libs/storage/plugins/` 等位置，需补充统一的注册、加载和生命周期约定，是否移动目录应由具体依赖决定。
+
+若干文件体积较大，例如桌面主窗口、下载页面、RPC 分发器、Daemon 入口和分段拉取器。体积是进一步检查职责的信号，不应仅按行数机械拆分。
+
+## 建议目标边界
+
+优先明确 [JSON-RPC 类型契约](rpc-contracts.md)。先用 `aria2.addUri` 和 `aria2.tellStatus` 串起请求、结果、错误及领域类型转换，再按相同规则迁移其他方法。对应根目录 `todo.md` 中的 RPC-TYPE-001 至 005。
+
+```text
+Desktop / CLI / JSON-RPC / MCP
+                 ↓
+          Application Services
+          ├── Task Commands
+          ├── Task Queries
+          ├── Recovery
+          └── Trash
+                 ↓
+       DownloadEngine + Repository
+          ├── Protocols
+          ├── SQLite
+          └── Task Files
+```
+
+`core` 维护下载执行和运行时状态，不依赖 Qt、RPC 或 SQLite。应用服务编排用例和状态一致性。接入层负责用户交互或协议适配。存储实现通过仓储接口提供给应用服务。
+
+## 重构顺序
+
+1. 修复异步引用和线程退出生命周期风险，补充针对超时与停机的回归验证。
+2. 为任务创建、启动、删除和回收站操作定义一致的失败语义。
+3. 提取任务应用服务，再让 JSON-RPC、MCP 和桌面流程复用。
+4. 拆分桌面控制器与 Daemon 生命周期管理，统一异步处理方式。
+5. 收敛测试目标和插件约定，按职责拆分大文件。
+
+本审查是静态分析，风险项需要结合现有停止顺序、线程安全约束及测试验证后再定级；本文件不代表已复现的运行缺陷。
