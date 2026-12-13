@@ -172,7 +172,7 @@ QString tray_activity_label(TrayActivity activity)
         case TrayActivity::Paused:
             return QCoreApplication::translate("TrayStatus", "已暂停");
         case TrayActivity::Completed:
-            return QCoreApplication::translate("TrayStatus", "全部完成");
+            return QCoreApplication::translate("TrayStatus", "有完成");
     }
     return QString();
 }

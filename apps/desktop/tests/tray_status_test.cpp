@@ -190,7 +190,7 @@ TEST(TrayTooltipTest, TooltipCarriesStateLabelAndCounts)
     EXPECT_TRUE(paused_tip.contains(QStringLiteral("3 个暂停")));
 
     EXPECT_TRUE(tray_tooltip_text({make_snap(falcon::TaskStatus::Completed)})
-                    .contains(QStringLiteral("全部完成")));
+                    .contains(QStringLiteral("有完成")));
 }
 
 }  // namespace

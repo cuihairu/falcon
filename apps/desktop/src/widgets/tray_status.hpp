@@ -33,7 +33,7 @@ enum class TrayActivity {
     Idle,        ///< 空闲：无任务，或只剩失败/取消的终态
     Downloading, ///< 下载中：有任务在排队/取信息/下载
     Paused,      ///< 已暂停：无活动任务但有暂停任务
-    Completed    ///< 全部完成：无活动/暂停任务且有完成任务
+    Completed    ///< 有完成：无活动/暂停任务且至少一个任务完成
 };
 
 /// 从最近一轮任务快照派生托盘状态（见文件头规则）
@@ -42,7 +42,7 @@ TrayActivity tray_activity(const std::vector<falcon::daemon::rpc::TaskSnapshot>&
 /// 状态徽标颜色（Downloading 蓝 / Paused 琥珀 / Completed 绿 / Idle 无徽标）
 QColor tray_badge_color(TrayActivity activity);
 
-/// 状态单行标签（空闲 / 下载中 / 已暂停 / 全部完成），供 tooltip 与测试
+/// 状态单行标签（空闲 / 下载中 / 已暂停 / 有完成），供 tooltip 与测试
 QString tray_activity_label(TrayActivity activity);
 
 /// 托盘 tooltip：状态、活动计数与下载速度（下载中时显示速度）
