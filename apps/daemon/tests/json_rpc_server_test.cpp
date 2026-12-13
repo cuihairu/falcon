@@ -261,6 +261,25 @@ TEST(JsonRpcServerTest, DispatchOutcomeSeparatesSuccessAndUnknownMethodFailure) 
     EXPECT_EQ(std::get<JsonRpcServer::DispatchFailure>(failure).code, -32601);
 }
 
+TEST(JsonRpcServerTest, MulticallKeepsPerMethodFailureSeparateFromSuccess) {
+    using falcon::daemon::rpc::JsonRpcServer;
+    falcon::DownloadEngine engine;
+    JsonRpcServer server(&engine, {});
+    const json calls = json::array({
+        json{{"methodName", "system.listMethods"},
+             {"params", json::array()}},
+        json{{"methodName", "falcon.methodDoesNotExist"},
+             {"params", json::array()}},
+    });
+    auto outcome = server.dispatch_rpc_outcome(
+        "system.multicall", json::array({calls}));
+    ASSERT_TRUE(std::holds_alternative<json>(outcome));
+    const auto& results = std::get<json>(outcome);
+    ASSERT_EQ(results.size(), 2u);
+    EXPECT_TRUE(results[0].is_array());
+    EXPECT_EQ(results[1]["code"], -32601);
+}
+
 TEST(JsonRpcServerTest, SecretTokenRequired) {
     falcon::DownloadEngine engine;
     falcon::daemon::rpc::JsonRpcServerConfig cfg;
