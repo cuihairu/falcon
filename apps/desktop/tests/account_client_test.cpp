@@ -962,6 +962,8 @@ TEST_F(AccountClientTest, GroupsParsedFromNumericIdsWithSeenVersion)
     g1["permission_version"] = 5;
     g1["key_version"] = 3;
     g1["key_version_seen"] = 2;       // 落后 → 客户端判「正在更新权限」
+    g1["permissions"] = QJsonObject{{"files", true}, {"downloads", false},
+                                    {"dictionary", true}};
     QJsonObject member;
     member["falcon_id"] = "FLCN_MEMBER";
     member["nickname"] = "Alice";
@@ -995,6 +997,10 @@ TEST_F(AccountClientTest, GroupsParsedFromNumericIdsWithSeenVersion)
     EXPECT_EQ(groups[0].permission_version, 5);
     EXPECT_EQ(groups[0].key_version, 3);
     EXPECT_EQ(groups[0].key_version_seen, 2);
+    EXPECT_TRUE(groups[0].has_permissions);
+    EXPECT_TRUE(groups[0].files_allowed);
+    EXPECT_FALSE(groups[0].downloads_allowed);
+    EXPECT_TRUE(groups[0].dictionary_allowed);
     ASSERT_EQ(groups[0].members.size(), 1);
     EXPECT_EQ(groups[0].members[0].falcon_id, "FLCN_MEMBER");
     EXPECT_EQ(groups[0].members[0].devices, QStringList{"Laptop"});

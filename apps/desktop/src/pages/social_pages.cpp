@@ -1365,6 +1365,15 @@ QWidget* ShareGroupsPage::build_cloud_section()
                  }) {
                 auto* check = new QCheckBox(spec.first, perm_row);
                 check->setObjectName(spec.second);
+                if (group.has_permissions) {
+                    if (qstrcmp(spec.second, "permFiles") == 0) {
+                        check->setChecked(group.files_allowed);
+                    } else if (qstrcmp(spec.second, "permDownloads") == 0) {
+                        check->setChecked(group.downloads_allowed);
+                    } else {
+                        check->setChecked(group.dictionary_allowed);
+                    }
+                }
                 perm_layout->addWidget(check);
             }
             perm_layout->addStretch(1);

@@ -138,6 +138,10 @@ struct CloudShareGroup {
     qint64 permission_version = 0;
     qint64 key_version = 0;
     qint64 key_version_seen = 0;
+    bool has_permissions = false;
+    bool files_allowed = false;
+    bool downloads_allowed = false;
+    bool dictionary_allowed = false;
     QList<CloudGroupMember> members;
 };
 

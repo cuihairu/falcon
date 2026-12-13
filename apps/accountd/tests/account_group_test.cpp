@@ -188,6 +188,14 @@ TEST_F(AuthFixture, ShareGroupInviteAcceptRotateAndIsolation)
         {bearer(owner["access_token"])});
     ASSERT_EQ(perms.status, 200) << perms.body;
     EXPECT_EQ(json::parse(perms.body)["permission_version"], 3);
+    const json owner_permissions =
+        group_by_id(groups_of(port, owner), g1_id)["permissions"];
+    EXPECT_EQ(owner_permissions["files"], true);
+    EXPECT_EQ(owner_permissions["downloads"], false);
+    EXPECT_EQ(owner_permissions["dictionary"], true);
+    const json member_permissions =
+        group_by_id(groups_of(port, f1), g1_id)["permissions"];
+    EXPECT_EQ(member_permissions, owner_permissions);
     // 非 boolean → 400
     EXPECT_EQ(http_request(port, "PUT", perms_url.c_str(),
                           json{{"files", "yes"}}.dump(),

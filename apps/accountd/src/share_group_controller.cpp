@@ -227,7 +227,14 @@ void ShareGroupController::list_groups(
 
     const auto rows = ctx.db->execSqlSync(
         "SELECT g.id, g.name, g.permission_version, g.key_version,"
-        " m.role, m.state, m.key_version_seen FROM share_groups g"
+        " m.role, m.state, m.key_version_seen,"
+        " COALESCE((SELECT allowed FROM group_permissions p"
+        "   WHERE p.group_id = g.id AND p.kind = 'files'), 0) AS files_allowed,"
+        " COALESCE((SELECT allowed FROM group_permissions p"
+        "   WHERE p.group_id = g.id AND p.kind = 'downloads'), 0) AS downloads_allowed,"
+        " COALESCE((SELECT allowed FROM group_permissions p"
+        "   WHERE p.group_id = g.id AND p.kind = 'dictionary'), 0) AS dictionary_allowed"
+        " FROM share_groups g"
         " JOIN group_members m ON m.group_id = g.id"
         " WHERE m.user_id = $1 AND m.state IN ('invited', 'active')"
         " ORDER BY g.id",
@@ -280,6 +287,10 @@ void ShareGroupController::list_groups(
         const bool can_view_roster = r["role"].as<std::string>() == "owner"
                                      || r["state"].as<std::string>() == "active";
         if (can_view_roster) {
+            group["permissions"] = json{
+                {"files", r["files_allowed"].as<std::int64_t>() != 0},
+                {"downloads", r["downloads_allowed"].as<std::int64_t>() != 0},
+                {"dictionary", r["dictionary_allowed"].as<std::int64_t>() != 0}};
             json roster = json::array();
             const auto members = roster_by_group.find(r["id"].as<std::int64_t>());
             if (members != roster_by_group.end()) {

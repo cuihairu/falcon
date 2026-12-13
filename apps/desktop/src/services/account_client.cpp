@@ -380,6 +380,14 @@ CloudShareGroup AccountClient::share_group_from(const QJsonObject& obj)
         obj.value(QLatin1String("permission_version")).toVariant().toLongLong();
     g.key_version = obj.value(QLatin1String("key_version")).toVariant().toLongLong();
     g.key_version_seen = obj.value(QLatin1String("key_version_seen")).toVariant().toLongLong();
+    const QJsonValue permissions_value = obj.value(QLatin1String("permissions"));
+    if (permissions_value.isObject()) {
+        const QJsonObject permissions = permissions_value.toObject();
+        g.has_permissions = true;
+        g.files_allowed = permissions.value(QLatin1String("files")).toBool();
+        g.downloads_allowed = permissions.value(QLatin1String("downloads")).toBool();
+        g.dictionary_allowed = permissions.value(QLatin1String("dictionary")).toBool();
+    }
     g.members = group_members_from(obj.value(QLatin1String("members")).toArray());
     return g;
 }

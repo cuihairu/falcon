@@ -161,7 +161,7 @@
 - [x] UI-SOC-001 [P2] 好友请求改由 Falcon ID 的账号身份投递；云端好友页可发送/接受/忽略/撤回/删除，登录后自动拉取，并在好友页可见期间每 30 秒同步请求和关系版本，未登录仍保留本地设备配对流程。验证：VS2026 Release `falcon-desktop` 与 `falcon_desktop_device_tests` 源码编译/链接成功；`AccountClientTest.SendFriendRequestRefetchesRequests` 1/1 通过；Qt review lint 0 finding。限制：CMake 的 GoogleTest 自动发现本次在启动 `falcon_desktop_device_tests.exe --gtest_list_tests` 时 30 秒超时（无测试输出），页面运行用例未能复跑（2026-12-14）。
 - [ ] UI-SOC-002 [P2]【blocked：账号身份/好友服务与在线传输】接通好友直传；从好友列表选择接收方后走真实文件传输并生成传输记录。
 - [x] UI-SOC-003 [P2] 分享组 `GET /groups` 现在返回本人邀请/加入状态；owner 与 active 成员可读取成员 Falcon ID、角色、邀请状态及成员的已绑定设备。云端页显示并接受待处理邀请、移除成员和查看其设备，页面可见期间每 30 秒同步；服务端通过账号好友关系限制邀请。验证：VS2026 Release `falcon-desktop` 构建成功；`falcon_accountd_tests` 的 `ShareGroupInviteAcceptRotateAndIsolation` 通过；`falcon_desktop_account_tests` 的组列表解析、邀请、接受/删除相关用例通过；页面目标编译/链接成功，但 CMake 的 GoogleTest 自动发现启动后 30 秒超时（无输出），页面测试未能复跑。Qt review lint 0 finding（2026-12-14）。
-- [ ] UI-SOC-004 [P2]【blocked：分享组权限服务】接通分享组权限检查；只有授权成员可访问组内文件和同步数据。
+- [ ] UI-SOC-004 [P2]【blocked：组文件/同步数据面尚不存在】`GET /groups` 已为 owner/active 成员返回当前权限，云端组页可据此显示准确勾选状态；剩余验收是将 `files/downloads/dictionary` 权限强制接入真实组文件与同步请求，当前没有可接入的数据面。不可将“能配置权限”视为访问控制完成。
 - [ ] UI-SOC-005 [P2]【blocked：分享组密钥服务】接通分享组密钥轮换；移除成员后，旧成员不能读取后续组数据。
 - [ ] UI-SOC-006 [P2]【blocked：分享组服务与实际传输】接通分享组文件、下载记录和词库共享；授权成员可通过实际传输与同步取得数据。
 ## 设备直连验收

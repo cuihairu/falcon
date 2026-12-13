@@ -2230,6 +2230,8 @@ protected:
         g["permission_version"] = 5;
         g["key_version"] = 3;
         g["key_version_seen"] = 2;
+        g["permissions"] = QJsonObject{{"files", true}, {"downloads", false},
+                                       {"dictionary", true}};
         QJsonObject device;
         device["id"] = 77;
         device["name"] = "Office PC";
@@ -2319,6 +2321,15 @@ TEST_F(ShareGroupsCloudPageTest, CloudSectionRendersOwnerGroupAndPendingKey)
     EXPECT_TRUE(has_key);
     EXPECT_TRUE(has_pending);
     EXPECT_TRUE(has_member_device);
+    auto* files = page_->findChild<QCheckBox*>(QStringLiteral("permFiles"));
+    auto* downloads = page_->findChild<QCheckBox*>(QStringLiteral("permDownloads"));
+    auto* dictionary = page_->findChild<QCheckBox*>(QStringLiteral("permDictionary"));
+    ASSERT_NE(files, nullptr);
+    ASSERT_NE(downloads, nullptr);
+    ASSERT_NE(dictionary, nullptr);
+    EXPECT_TRUE(files->isChecked());
+    EXPECT_FALSE(downloads->isChecked());
+    EXPECT_TRUE(dictionary->isChecked());
 }
 
 TEST_F(ShareGroupsCloudPageTest, RemoveMemberUsesFalconIdWithBearer)
