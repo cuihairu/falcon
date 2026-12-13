@@ -1397,6 +1397,11 @@ void MainWindow::create_pages()
     account_page->set_account_client(account_client_);
     connect(account_page, &proto::AccountPage::edit_profile_requested,
             this, [this]() { open_edit_profile_dialog(); });
+    connect(account_page, &proto::AccountPage::change_email_requested, this,
+            [this]() {
+                proto::ChangeEmailDialog dialog(account_client_, this);
+                dialog.exec();
+            });
     connect(account_page, &proto::AccountPage::friends_requested,
             this, [this]() { content_stack_->setCurrentIndex(PAGE_FRIENDS); });
     connect(account_page, &proto::AccountPage::share_groups_requested,

@@ -157,7 +157,7 @@
 - [x] UI-ACC-003 [P2] 接通账号昵称与头像资料同步：恢复/登录时拉取服务端资料，账号卡显示云端昵称、Falcon ID 与头像；编辑资料可回写昵称、上传头像，并导入本机昵称。验证：VS2026 Release `falcon-desktop`、`falcon_desktop_device_tests` 编译通过；账号页云端资料展示集成用例曾通过（10/10 页面相关用例）；AccountClient 资料/昵称/头像契约用例既有通过（ProfileGetAndNicknamePutRouteSeparately、UploadAvatarSendsBytesAndContentType、AvatarFetchWritesBytesToDisk）；Qt review lint 0 finding，`git diff --check` 通过（2026-12-14）。
 - [x] UI-ACC-004 [P2] 接通账号设备绑定：账号页读取待确认绑定请求，已登录设备可确认，新设备仅在服务端确认后进入绑定设备列表。验证：`AccountPageServerTest.ConfirmButtonPostsDeviceConfirmWithBearer` 覆盖确认动作及 Bearer 鉴权；页面设备集成用例 10/10 通过（2026-12-14）。
 - [x] UI-ACC-005 [P2] 接通账号设备解绑：账号页可撤销已绑定设备，成功后刷新服务端设备列表；解绑的授权由服务端立即撤销，不改变本机下载数据。验证：`AccountPageServerTest.RevokeButtonDeletesDeviceWithBearer` 覆盖解绑请求与 Bearer 鉴权；页面设备集成用例 10/10 通过（2026-12-14）。
-- [ ] UI-ACC-006 [P2]【blocked：账号服务与邮件验证】接通绑定邮箱更换；新旧邮箱验证成功才变更，失败或邮箱已占用时保留原绑定。
+- [x] UI-ACC-006 [P2] 接通绑定邮箱更换：账号安全页提供分步对话框，先请求当前邮箱验证码，验证后请求新邮箱验证码，最后确认；成功保留 Falcon ID，错误留在当前步骤并显示服务端原因。修正 AccountClient 对中间 `202` 的处理，独立发出“新邮箱验证码已发送”信号，不再误报换绑完成。验证：VS2026 Release `falcon-desktop` 与 `falcon_desktop_account_tests` 构建成功；`AccountClientTest.EmailChangeTwoStep` 通过；Qt review lint 0 finding，`git diff --check` 通过（2026-12-14）。
 - [ ] UI-SOC-001 [P2]【blocked：账号身份与好友服务】让好友请求通过账号身份投递，并在多端同步发送、接受、忽略和删除状态；好友关系与设备配对分开管理。
 - [ ] UI-SOC-002 [P2]【blocked：账号身份/好友服务与在线传输】接通好友直传；从好友列表选择接收方后走真实文件传输并生成传输记录。
 - [ ] UI-SOC-003 [P2]【blocked：账号身份与分享组服务】接通分享组成员与设备管理；邀请、加入、移除后的成员和设备归属在成员端同步。

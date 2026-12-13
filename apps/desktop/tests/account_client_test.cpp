@@ -600,7 +600,15 @@ TEST_F(AccountClientTest, EmailChangeTwoStep)
         QJsonDocument::fromJson(server_.requests().last().body).object();
     EXPECT_EQ(req_body["new_email"].toString(), "new@b.com");
 
-    // 第二段：confirm（携带双码）
+    // 原邮箱码通过后服务端返回 202，并向新邮箱发第二个验证码。
+    server_.set_next_result(json_result(202, QJsonObject{{"sent", true}}));
+    bool new_code_requested = false;
+    QObject::connect(client_.get(), &AccountClient::email_change_new_code_requested,
+                     client_.get(), [&] { new_code_requested = true; });
+    client_->confirm_email_change("111111", QString());
+    ASSERT_TRUE(spin_until([&] { return new_code_requested; }));
+
+    // 最终确认携带旧邮箱与新邮箱验证码。
     QJsonObject changed;
     changed["falcon_id"] = "usr_1";
     changed["email"] = "new@b.com";

@@ -278,4 +278,29 @@ private:
     falcon::desktop::AccountClient* account_client_ = nullptr;
 };
 
+/** 账号邮箱更换：验证旧邮箱，再验证新邮箱（服务端两阶段） */
+class ChangeEmailDialog : public QDialog
+{
+    Q_OBJECT
+public:
+    explicit ChangeEmailDialog(falcon::desktop::AccountClient* account_client,
+                               QWidget* parent = nullptr);
+
+private slots:
+    void advance();
+
+private:
+    enum class Step { RequestOldCode, VerifyOldCode, VerifyNewCode, Submitting };
+    void set_step(Step step, const QString& message = QString());
+
+    falcon::desktop::AccountClient* account_client_ = nullptr;
+    QLineEdit* new_email_edit_ = nullptr;
+    QLineEdit* old_code_edit_ = nullptr;
+    QLineEdit* new_code_edit_ = nullptr;
+    QLabel* status_label_ = nullptr;
+    QPushButton* advance_button_ = nullptr;
+    Step step_ = Step::RequestOldCode;
+    Step submitted_from_ = Step::RequestOldCode;
+};
+
 } // namespace falcon::desktop::proto

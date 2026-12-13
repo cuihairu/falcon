@@ -34,6 +34,7 @@ signals:
     void share_groups_requested();
     void share_records_requested();
     void login_requested();
+    void change_email_requested();
 
 private slots:
     void on_edit_profile();

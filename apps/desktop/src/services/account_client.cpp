@@ -709,6 +709,12 @@ void AccountClient::handle_reply(QNetworkReply* reply, Action action,
                 QStringLiteral("network"),
                 transport_error ? error_string : QStringLiteral("empty response"));
         }
+        if (action == Action::EmailChangeRequest
+            || action == Action::EmailChangeConfirm) {
+            emit email_change_failed(
+                QStringLiteral("network"),
+                transport_error ? error_string : QStringLiteral("empty response"));
+        }
         emit account_failed("network",
                             transport_error ? error_string
                                             : QStringLiteral("empty response"));
@@ -734,6 +740,10 @@ void AccountClient::handle_reply(QNetworkReply* reply, Action action,
         const QString message = error_message_of(obj);
         if (action == Action::Sessions || action == Action::RevokeSession) {
             emit sessions_failed(code, message);
+        }
+        if (action == Action::EmailChangeRequest
+            || action == Action::EmailChangeConfirm) {
+            emit email_change_failed(code, message);
         }
         emit account_failed(code, message);
         return;
@@ -856,6 +866,16 @@ void AccountClient::handle_reply(QNetworkReply* reply, Action action,
         return;
 
     case Action::EmailChangeConfirm:
+        if (status == 202) {
+            emit email_change_new_code_requested();
+            return;
+        }
+        if (status != 200) {
+            const QString message = QStringLiteral("unexpected email change response");
+            emit email_change_failed(QStringLiteral("protocol"), message);
+            emit account_failed(QStringLiteral("protocol"), message);
+            return;
+        }
         identity_ = identity_from(obj, identity_, 0);
         persist_identity();
         emit email_changed(identity_);

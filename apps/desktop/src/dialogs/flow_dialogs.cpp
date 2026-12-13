@@ -1369,4 +1369,164 @@ void EditProfileDialog::emit_save()
     accept();
 }
 
+// ============================================================
+// 换邮箱
+// ============================================================
+ChangeEmailDialog::ChangeEmailDialog(falcon::desktop::AccountClient* account_client,
+                                     QWidget* parent)
+    : QDialog(parent)
+    , account_client_(account_client)
+{
+    setWindowTitle(tr("更换绑定邮箱"));
+    resize(440, 360);
+
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(22, 20, 22, 20);
+    layout->setSpacing(12);
+    auto* title = new QLabel(tr("更换绑定邮箱"), this);
+    title->setObjectName("heroTitle");
+    layout->addWidget(title);
+    auto* description = new QLabel(
+        tr("先验证当前邮箱，再验证新邮箱。验证完成后 Falcon ID 与账号资料保持不变。"),
+        this);
+    description->setObjectName("heroDescription");
+    description->setWordWrap(true);
+    layout->addWidget(description);
+
+    layout->addWidget(group_label(tr("新邮箱"), this));
+    new_email_edit_ = new QLineEdit(this);
+    new_email_edit_->setObjectName("changeEmailAddressEdit");
+    new_email_edit_->setPlaceholderText(tr("name@example.com"));
+    layout->addWidget(new_email_edit_);
+    layout->addWidget(group_label(tr("当前邮箱验证码"), this));
+    old_code_edit_ = new QLineEdit(this);
+    old_code_edit_->setObjectName("changeEmailOldCodeEdit");
+    old_code_edit_->setMaxLength(12);
+    layout->addWidget(old_code_edit_);
+    layout->addWidget(group_label(tr("新邮箱验证码"), this));
+    new_code_edit_ = new QLineEdit(this);
+    new_code_edit_->setObjectName("changeEmailNewCodeEdit");
+    new_code_edit_->setMaxLength(12);
+    new_code_edit_->setEnabled(false);
+    layout->addWidget(new_code_edit_);
+
+    status_label_ = new QLabel(this);
+    status_label_->setObjectName("summaryCaption");
+    status_label_->setWordWrap(true);
+    layout->addWidget(status_label_);
+
+    auto* footer = new QHBoxLayout();
+    auto* cancel = new QPushButton(tr("取消"), this);
+    connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+    advance_button_ = new QPushButton(tr("发送当前邮箱验证码"), this);
+    advance_button_->setObjectName("primaryButton");
+    connect(advance_button_, &QPushButton::clicked,
+            this, &ChangeEmailDialog::advance);
+    footer->addWidget(cancel);
+    footer->addWidget(advance_button_);
+    layout->addLayout(footer);
+
+    if (account_client_ != nullptr) {
+        connect(account_client_, &falcon::desktop::AccountClient::email_change_requested, this,
+                [this]() {
+                    set_step(Step::VerifyOldCode,
+                             tr("验证码已发送到当前邮箱，请输入后继续。"));
+                });
+        connect(account_client_, &falcon::desktop::AccountClient::email_change_new_code_requested, this,
+                [this]() {
+                    set_step(Step::VerifyNewCode,
+                             tr("当前邮箱验证通过，验证码已发送到新邮箱。"));
+                });
+        connect(account_client_, &falcon::desktop::AccountClient::email_changed, this,
+                [this](const falcon::desktop::AccountIdentity&) { accept(); });
+        connect(account_client_, &falcon::desktop::AccountClient::signed_out, this,
+                [this]() {
+                    set_step(Step::RequestOldCode,
+                             tr("账号会话已失效，请重新登录后重试。"));
+                });
+        connect(account_client_, &falcon::desktop::AccountClient::email_change_failed, this,
+                [this](const QString& code, const QString& message) {
+                    if (step_ == Step::Submitting) {
+                        set_step(submitted_from_);
+                    }
+                    status_label_->setText(
+                        tr("更换失败：%1%2")
+                            .arg(code.isEmpty() ? QString() : code + QStringLiteral("："),
+                                 message));
+                });
+    }
+}
+
+void ChangeEmailDialog::advance()
+{
+    if (account_client_ == nullptr || !account_client_->is_signed_in()) {
+        status_label_->setText(tr("账号会话已失效，请重新登录后重试。"));
+        return;
+    }
+    switch (step_) {
+    case Step::RequestOldCode: {
+        const QString email = new_email_edit_->text().trimmed();
+        if (!email.contains(QLatin1Char('@')) || !email.contains(QLatin1Char('.'))) {
+            status_label_->setText(tr("请输入有效的新邮箱地址。"));
+            return;
+        }
+        step_ = Step::Submitting;
+        submitted_from_ = Step::RequestOldCode;
+        set_step(Step::Submitting, tr("正在向当前邮箱发送验证码…"));
+        account_client_->request_email_change(email);
+        return;
+    }
+    case Step::VerifyOldCode:
+        if (old_code_edit_->text().trimmed().isEmpty()) {
+            status_label_->setText(tr("请输入当前邮箱收到的验证码。"));
+            return;
+        }
+        step_ = Step::Submitting;
+        submitted_from_ = Step::VerifyOldCode;
+        set_step(Step::Submitting, tr("正在验证当前邮箱…"));
+        account_client_->confirm_email_change(old_code_edit_->text().trimmed(), QString());
+        return;
+    case Step::VerifyNewCode:
+        if (new_code_edit_->text().trimmed().isEmpty()) {
+            status_label_->setText(tr("请输入新邮箱收到的验证码。"));
+            return;
+        }
+        step_ = Step::Submitting;
+        submitted_from_ = Step::VerifyNewCode;
+        set_step(Step::Submitting, tr("正在确认新邮箱…"));
+        account_client_->confirm_email_change(old_code_edit_->text().trimmed(),
+                                              new_code_edit_->text().trimmed());
+        return;
+    case Step::Submitting:
+        return;
+    }
+}
+
+void ChangeEmailDialog::set_step(Step step, const QString& message)
+{
+    step_ = step;
+    new_email_edit_->setEnabled(step == Step::RequestOldCode);
+    old_code_edit_->setEnabled(step == Step::VerifyOldCode
+                               || step == Step::VerifyNewCode);
+    new_code_edit_->setEnabled(step == Step::VerifyNewCode);
+    advance_button_->setEnabled(step != Step::Submitting);
+    switch (step) {
+    case Step::RequestOldCode:
+        advance_button_->setText(tr("发送当前邮箱验证码"));
+        break;
+    case Step::VerifyOldCode:
+        advance_button_->setText(tr("验证当前邮箱"));
+        break;
+    case Step::VerifyNewCode:
+        advance_button_->setText(tr("确认更换邮箱"));
+        break;
+    case Step::Submitting:
+        advance_button_->setText(tr("正在验证…"));
+        break;
+    }
+    if (!message.isEmpty()) {
+        status_label_->setText(message);
+    }
+}
+
 } // namespace falcon::desktop::proto

@@ -315,6 +315,15 @@ void AccountPage::build_content()
     security_layout->addWidget(setting_row(tr("登录方式"),
                                            login_method,
                                            manage, security));
+    if (account_client_ != nullptr && account_signed_in) {
+        auto* change_email = new QPushButton(tr("更换邮箱"), security);
+        change_email->setObjectName("changeAccountEmailButton");
+        connect(change_email, &QPushButton::clicked, this,
+                &AccountPage::change_email_requested);
+        security_layout->addWidget(setting_row(tr("绑定邮箱"),
+                                               account_client_->identity().email,
+                                               change_email, security));
+    }
     auto* view = new QPushButton(tr("查看"), security);
     view->setObjectName("toolButton");
     connect(view, &QPushButton::clicked, this, &AccountPage::on_friends);
@@ -468,6 +477,8 @@ void AccountPage::set_account_client(falcon::desktop::AccountClient* client)
                          cloud_avatar_path_ = path;
                          refresh();
                      });
+    QObject::connect(account_client_, &falcon::desktop::AccountClient::email_changed,
+                     this, [this](const falcon::desktop::AccountIdentity&) { refresh(); });
     if (account_client_->is_signed_in()) {
         sessions_loading_ = true;
     }

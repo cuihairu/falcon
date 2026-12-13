@@ -278,6 +278,12 @@ signals:
     /** 换邮箱第一段已发出（原邮箱收到码） */
     void email_change_requested();
 
+    /** 原邮箱码验证通过，验证码已发往目标邮箱（等待新邮箱码） */
+    void email_change_new_code_requested();
+
+    /** 换邮箱请求或验证码校验失败 */
+    void email_change_failed(const QString& code, const QString& message);
+
     /** 换邮箱完成（falcon_id 不变） */
     void email_changed(const AccountIdentity& identity);
 
