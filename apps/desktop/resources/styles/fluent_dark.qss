@@ -352,7 +352,9 @@ QPushButton#closeButton:pressed {
 
 /* ---------- 2. 输入控件 ---------- */
 
-QLineEdit {
+QLineEdit,
+QPlainTextEdit,
+QTextEdit {
     background-color: {{input_bg}};
     color: {{text}};
     border: 1px solid {{divider}};
@@ -362,11 +364,28 @@ QLineEdit {
     selection-color: {{accent_text}};
 }
 
+QPlainTextEdit,
+QTextEdit {
+    padding: 7px 10px;
+}
+
 QLineEdit:focus {
     border-color: {{accent}};
 }
 
+QPlainTextEdit:focus,
+QTextEdit:focus {
+    border-color: {{accent}};
+}
+
 QLineEdit:disabled {
+    background-color: {{surface}};
+    color: {{text_disabled}};
+    border-color: {{card}};
+}
+
+QPlainTextEdit:disabled,
+QTextEdit:disabled {
     background-color: {{surface}};
     color: {{text_disabled}};
     border-color: {{card}};
@@ -466,7 +485,7 @@ QComboBox QAbstractItemView {
     outline: none;
 }
 
-QSpinBox {
+QAbstractSpinBox {
     background-color: {{input_bg}};
     color: {{text}};
     border: 1px solid {{divider}};
@@ -474,8 +493,14 @@ QSpinBox {
     padding: 5px 8px;
 }
 
-QSpinBox:focus {
+QAbstractSpinBox:focus {
     border-color: {{accent}};
+}
+
+QAbstractSpinBox:disabled {
+    background-color: {{surface}};
+    color: {{text_disabled}};
+    border-color: {{card}};
 }
 
 QCheckBox {

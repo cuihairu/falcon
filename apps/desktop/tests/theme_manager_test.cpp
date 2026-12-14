@@ -477,6 +477,17 @@ TEST_F(ThemeManagerTest, TypographyScaleUsesReadableDesktopSizes)
     EXPECT_FALSE(qss.contains("font-size: 28px"));
 }
 
+TEST_F(ThemeManagerTest, EditableControlsShareRoundedCorners)
+{
+    for (const ThemeType theme : {ThemeType::Light, ThemeType::Dark}) {
+        const QString qss = manager_->stylesheet(theme);
+        EXPECT_TRUE(qss.contains("QLineEdit,\nQPlainTextEdit,\nQTextEdit {"));
+        EXPECT_TRUE(qss.contains("QAbstractSpinBox {"));
+        EXPECT_FALSE(qss.contains("QSpinBox {"));
+        EXPECT_TRUE(qss.contains("border-radius: 8px;"));
+    }
+}
+
 // elevation::apply() attaches a themed QGraphicsDropShadowEffect with the
 // tier geometry; elevation::sync_all() (called from apply_stylesheet)
 // recolors it on theme switches without touching geometry.
