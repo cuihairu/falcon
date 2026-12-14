@@ -9,6 +9,7 @@
 #include <QIcon>
 #include <QTranslator>
 #include <QLibraryInfo>
+#include <QStandardPaths>
 #include <QLocale>
 #include <cstdio>
 
@@ -18,6 +19,7 @@
 
 #include "main_window.hpp"
 #include "utils/deep_link.hpp"
+#include "utils/single_instance.hpp"
 
 namespace {
 
@@ -51,6 +53,28 @@ int main(int argc, char* argv[])
     app.setApplicationVersion("0.1.0");
     app.setOrganizationName("FalconTeam");
 
+    const QString falcon_arg = extract_falcon_url_from_argv(app.arguments());
+    const QString deep_link_url = falcon_arg.isEmpty()
+        ? QString()
+        : falcon::desktop::falcon_deep_link_url(falcon_arg);
+    falcon::desktop::SingleInstance single_instance(
+        QStringLiteral("falcon-desktop"),
+        QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation));
+    if (!single_instance.error_string().isEmpty()) {
+        const QByteArray error = single_instance.error_string().toLocal8Bit();
+        std::fprintf(stderr, "Falcon: could not start single-instance service: %s\n",
+                     error.constData());
+        return 1;
+    }
+    if (!single_instance.is_primary()) {
+        if (single_instance.forward_to_primary(deep_link_url)) {
+            return 0;
+        }
+        std::fprintf(stderr,
+                     "Falcon: another instance is running but could not be reached\n");
+        return 1;
+    }
+
     // Use the prototype F mark for the application window and taskbar.
     app.setWindowIcon(QIcon(":/icons/falcon-mark.svg"));
 
@@ -68,15 +92,24 @@ int main(int argc, char* argv[])
     app.installTranslator(&app_translator);
 
     falcon::desktop::MainWindow window;
+    QObject::connect(&single_instance, &falcon::desktop::SingleInstance::message_received,
+                     &window, [&window](const QString& url) {
+        if (window.isMinimized() || !window.isVisible()) {
+            window.showNormal();
+        }
+        window.raise();
+        window.activateWindow();
+        if (!url.isEmpty()) {
+            window.open_url(url);
+        }
+    });
     window.show();
 
     // Optional: handle `falcon://add?url=...` deep-link
-    const QString falcon_arg = extract_falcon_url_from_argv(app.arguments());
-    if (!falcon_arg.isEmpty()) {
-        const QString url = falcon::desktop::falcon_deep_link_url(falcon_arg);
-        if (!url.isEmpty()) {
-            QMetaObject::invokeMethod(&window, [url, &window]() { window.open_url(url); }, Qt::QueuedConnection);
-        }
+    if (!deep_link_url.isEmpty()) {
+        QMetaObject::invokeMethod(&window, [deep_link_url, &window]() {
+            window.open_url(deep_link_url);
+        }, Qt::QueuedConnection);
     }
 
     return app.exec();
