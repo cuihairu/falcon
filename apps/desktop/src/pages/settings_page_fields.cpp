@@ -220,6 +220,22 @@ void SettingsPage::set_check_updates_on_startup_enabled(bool enabled)
     }
 }
 
+void SettingsPage::set_update_channel(int channel)
+{
+    if (update_channel_combo_) {
+        const int index = update_channel_combo_->findData(channel);
+        update_channel_combo_->setCurrentIndex(index >= 0 ? index : 0);
+    }
+}
+
+void SettingsPage::set_update_interval_days(int days)
+{
+    if (update_interval_combo_) {
+        const int index = update_interval_combo_->findData(days);
+        update_interval_combo_->setCurrentIndex(index >= 0 ? index : 0);
+    }
+}
+
 bool SettingsPage::is_clipboard_monitoring_enabled() const
 {
     return clipboard_monitoring_checkbox_->isChecked();
@@ -389,6 +405,16 @@ bool SettingsPage::is_check_updates_on_startup_enabled() const
     return check_updates_on_startup_checkbox_
                ? check_updates_on_startup_checkbox_->isChecked()
                : false;
+}
+
+int SettingsPage::get_update_channel() const
+{
+    return update_channel_combo_ ? update_channel_combo_->currentData().toInt() : 0;
+}
+
+int SettingsPage::get_update_interval_days() const
+{
+    return update_interval_combo_ ? update_interval_combo_->currentData().toInt() : 1;
 }
 
 void SettingsPage::set_task_view_grid(bool grid_view)

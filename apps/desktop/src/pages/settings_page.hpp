@@ -83,6 +83,8 @@ public:
     void set_daemon_rpc_url(const QString& url);
     void set_daemon_rpc_secret(const QString& secret);
     void set_check_updates_on_startup_enabled(bool enabled);
+    void set_update_channel(int channel);
+    void set_update_interval_days(int days);
 
     /**
      * @brief Get clipboard monitoring enabled state
@@ -167,6 +169,8 @@ public:
 
     /// 启动时静默检查更新（仅弹托盘通知，不打扰其余场景）
     bool is_check_updates_on_startup_enabled() const;
+    int get_update_channel() const;
+    int get_update_interval_days() const;
 
     /// 悬浮速度窗（开关/显示内容/大小档 0小1中2大/透明度 %/鼠标穿透）
     bool is_float_widget_enabled() const;
@@ -342,6 +346,8 @@ private:
     QPushButton* check_updates_button_;
     QLabel* update_result_label_;
     QCheckBox* check_updates_on_startup_checkbox_;
+    QComboBox* update_channel_combo_;
+    QComboBox* update_interval_combo_;
     UpdateChecker* update_checker_;
 
     // Action buttons

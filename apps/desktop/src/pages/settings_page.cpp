@@ -53,6 +53,8 @@ SettingsPage::SettingsPage(QWidget* parent)
     , check_updates_button_(nullptr)
     , update_result_label_(nullptr)
     , check_updates_on_startup_checkbox_(nullptr)
+    , update_channel_combo_(nullptr)
+    , update_interval_combo_(nullptr)
     , update_checker_(nullptr)
     , apply_button_(nullptr)
     , reset_button_(nullptr)
@@ -135,6 +137,8 @@ void SettingsPage::reset_to_defaults()
 
     // About & update settings
     check_updates_on_startup_checkbox_->setChecked(true);
+    set_update_channel(0);
+    set_update_interval_days(1);
 
     // 任务列表视图（默认卡片）——set_task_view_grid 程序化回写不发信号，
     // 恢复默认需显式回发让下载页即时回到卡片视图

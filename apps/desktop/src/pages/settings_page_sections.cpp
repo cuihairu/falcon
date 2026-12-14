@@ -535,9 +535,25 @@ QWidget* SettingsPage::create_about_section_widget()
     update_result_label_->setOpenExternalLinks(true);
     layout->addWidget(update_result_label_);
 
-    check_updates_on_startup_checkbox_ = new QCheckBox(tr("启动时自动检查更新"), this);
+    check_updates_on_startup_checkbox_ = new QCheckBox(tr("自动检查更新"), this);
     check_updates_on_startup_checkbox_->setChecked(true);
     layout->addWidget(check_updates_on_startup_checkbox_);
+
+    auto* update_options = new QHBoxLayout();
+    update_options->addWidget(new QLabel(tr("更新渠道"), this));
+    update_channel_combo_ = new QComboBox(this);
+    update_channel_combo_->addItem(tr("稳定版（Release）"), 0);
+    update_channel_combo_->addItem(tr("开发版（每日构建）"), 1);
+    update_options->addWidget(update_channel_combo_);
+    update_options->addSpacing(16);
+    update_options->addWidget(new QLabel(tr("检测周期"), this));
+    update_interval_combo_ = new QComboBox(this);
+    update_interval_combo_->addItem(tr("每天"), 1);
+    update_interval_combo_->addItem(tr("每 3 天"), 3);
+    update_interval_combo_->addItem(tr("每 7 天"), 7);
+    update_options->addWidget(update_interval_combo_);
+    update_options->addStretch();
+    layout->addLayout(update_options);
 
     auto* desc_label = new QLabel(
         tr("发现新版本时提供 GitHub 发布页链接，应用不会自动下载或安装更新。"), this);
@@ -553,7 +569,9 @@ QWidget* SettingsPage::create_about_section_widget()
         check_updates_button_->setEnabled(false);
         check_updates_button_->setText(tr("正在检查…"));
         update_result_label_->setText(tr("正在连接 GitHub Releases…"));
-        update_checker_->check_for_updates();
+        update_checker_->check_for_updates(
+            get_update_channel() == 1 ? UpdateChecker::Channel::Dev
+                                      : UpdateChecker::Channel::Stable);
     });
     connect(update_checker_, &UpdateChecker::update_available, this,
             [this](const QString& latest, const QString& url) {

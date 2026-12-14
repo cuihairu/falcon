@@ -123,3 +123,17 @@ TEST(UpdateCheckerVersionTest, WhitespacePaddedNewerTagTrims)
                                .arg(0);
     EXPECT_TRUE(UpdateChecker::is_newer_tag_version(padded));
 }
+
+TEST(UpdateCheckerVersionTest, NightlyReleaseMetadataComparesBuildCommit)
+{
+    const QString body = QStringLiteral(
+        "## Nightly\n**版本:** nightly-20261214-a1b2c3d\n");
+
+    EXPECT_EQ(UpdateChecker::nightly_version_from_release_body(body),
+              QStringLiteral("nightly-20261214-a1b2c3d"));
+    EXPECT_FALSE(UpdateChecker::is_newer_nightly_build(body, QStringLiteral("a1b2c3d98765")));
+    EXPECT_TRUE(UpdateChecker::is_newer_nightly_build(body, QStringLiteral("deadbee98765")));
+    EXPECT_TRUE(UpdateChecker::is_newer_nightly_build(body, QString()));
+    EXPECT_TRUE(UpdateChecker::nightly_version_from_release_body(QStringLiteral("nightly"))
+                    .isEmpty());
+}

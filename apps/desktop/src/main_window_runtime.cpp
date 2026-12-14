@@ -38,6 +38,9 @@
 #include <rpc/json_rpc_client.hpp>  // Falcon Daemon 节点下发（todo NAS-009）
 
 #include <QHBoxLayout>
+#include <QDateTime>
+
+#include <algorithm>
 #include <QWidget>
 #include <QApplication>
 #include <QEvent>
@@ -308,6 +311,8 @@ void MainWindow::load_settings()
         settings.value("daemon_rpc_secret", "").toString());
     settings_page_->set_check_updates_on_startup_enabled(
         settings.value("check_updates_on_startup", true).toBool());
+    settings_page_->set_update_channel(settings.value("update_channel", 0).toInt());
+    settings_page_->set_update_interval_days(settings.value("update_interval_days", 1).toInt());
     settings_page_->set_trash_retention_days(
         settings.value("trash_retention_days", 7).toInt());
     settings_page_->set_float_widget_enabled(
@@ -371,6 +376,8 @@ void MainWindow::save_settings() const
     settings.setValue("daemon_rpc_secret", settings_page_->get_daemon_rpc_secret());
     settings.setValue("check_updates_on_startup",
                       settings_page_->is_check_updates_on_startup_enabled());
+    settings.setValue("update_channel", settings_page_->get_update_channel());
+    settings.setValue("update_interval_days", settings_page_->get_update_interval_days());
     settings.setValue("trash_retention_days",
                       settings_page_->get_trash_retention_days());
     settings.setValue("float_widget_enabled",
@@ -398,13 +405,38 @@ void MainWindow::save_settings() const
 
 void MainWindow::check_for_updates_on_startup()
 {
+    if (!update_check_timer_) {
+        update_check_timer_ = new QTimer(this);
+        update_check_timer_->setInterval(60 * 60 * 1000);
+        connect(update_check_timer_, &QTimer::timeout,
+                this, &MainWindow::check_for_updates_on_startup);
+        update_check_timer_->start();
+    }
     if (!settings_page_ || !settings_page_->is_check_updates_on_startup_enabled()) {
         return;
     }
 
-    update_checker_ = new UpdateChecker(this);
-    connect(update_checker_, &UpdateChecker::update_available, this,
-            [this](const QString& latest, const QString& url) {
+    QSettings settings;
+    settings.beginGroup("desktop");
+    const int update_channel = settings_page_->get_update_channel();
+    const QString last_check_key = update_channel == 1
+        ? QStringLiteral("last_update_check_dev_utc")
+        : QStringLiteral("last_update_check_stable_utc");
+    const QDateTime last_check = settings.value(last_check_key).toDateTime();
+    const int interval_days = std::clamp(settings_page_->get_update_interval_days(), 1, 30);
+    if (last_check.isValid()
+        && last_check.toUTC().secsTo(QDateTime::currentDateTimeUtc()) < interval_days * 86400) {
+        settings.endGroup();
+        return;
+    }
+    settings.setValue(last_check_key, QDateTime::currentDateTimeUtc());
+    settings.endGroup();
+    settings.sync();
+
+    if (!update_checker_) {
+        update_checker_ = new UpdateChecker(this);
+        connect(update_checker_, &UpdateChecker::update_available, this,
+                [this](const QString& latest, const QString& url) {
         // 启动静默检查仅托盘通知（发现页/设置页不打扰）；url 需用户
         // 自行前往设置页查看或访问 GitHub 发布页，不接入 messageClicked
         Q_UNUSED(url);
@@ -415,9 +447,10 @@ void MainWindow::check_for_updates_on_startup()
                 QSystemTrayIcon::Information, 8000);
         }
     });
-    // up_to_date / check_failed 在启动路径一律静默（网络不通等情况不打扰）
+    }
 
-    update_checker_->check_for_updates();
+    update_checker_->check_for_updates(
+        update_channel == 1 ? UpdateChecker::Channel::Dev : UpdateChecker::Channel::Stable);
 }
 
 void MainWindow::apply_settings_to_runtime()

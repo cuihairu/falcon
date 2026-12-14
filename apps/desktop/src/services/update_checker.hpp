@@ -27,11 +27,14 @@ class UpdateChecker : public QObject
     Q_OBJECT
 
 public:
+    enum class Channel { Stable, Dev };
+    Q_ENUM(Channel)
+
     explicit UpdateChecker(QObject* parent = nullptr);
     ~UpdateChecker() override;
 
     /** 异步发起检查（进行中重入忽略）；结果经信号返回 */
-    void check_for_updates();
+    void check_for_updates(Channel channel = Channel::Stable);
 
     bool checking() const { return checking_; }
 
@@ -44,6 +47,9 @@ public:
      * 可离线测试面，公开供单测直调（request_refresh 提升同先例）。
      */
     static bool is_newer_tag_version(const QString& tag);
+    static QString build_commit();
+    static QString nightly_version_from_release_body(const QString& body);
+    static bool is_newer_nightly_build(const QString& body, const QString& local_commit);
 
 signals:
     /** 有更新：latest_version 已剥 v 前缀 */

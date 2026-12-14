@@ -278,6 +278,7 @@ private:
 
     // 启动检查更新（设置页内的检查器归 SettingsPage 自持）
     UpdateChecker* update_checker_;
+    QTimer* update_check_timer_ = nullptr;
 
     // 最近一轮任务快照的 URL 映射（错误通知里显示文件名用）
     QHash<qulonglong, QString> task_url_by_id_;

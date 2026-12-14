@@ -260,6 +260,18 @@ if(_falcon_external_qt)
   set(VCPKG_APPLOCAL_DEPS OFF)
 endif()
 add_executable(falcon-desktop ${SOURCES} ${HEADERS} ${UI_FILES} ${RESOURCES})
+execute_process(
+  COMMAND git rev-parse --short=12 HEAD
+  WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+  OUTPUT_VARIABLE FALCON_BUILD_COMMIT
+  OUTPUT_STRIP_TRAILING_WHITESPACE
+  ERROR_QUIET
+)
+if(FALCON_BUILD_COMMIT)
+  target_compile_definitions(falcon-desktop PRIVATE
+    FALCON_BUILD_COMMIT="${FALCON_BUILD_COMMIT}"
+  )
+endif()
 if(_falcon_external_qt)
   set(VCPKG_APPLOCAL_DEPS "${_falcon_saved_vcpkg_applocal_deps}")
 endif()
