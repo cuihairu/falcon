@@ -462,6 +462,11 @@ QComboBox:hover {
     background-color: rgba(255, 255, 255, 15);
 }
 
+QComboBox:on {
+    background-color: {{hover_bg}};
+    border-color: {{accent}};
+}
+
 QComboBox:focus {
     border-color: {{accent}};
 }
@@ -480,9 +485,23 @@ QComboBox QAbstractItemView {
     background-color: {{surface}};
     color: {{text}};
     border: 1px solid {{card}};
-    selection-background-color: rgba(255, 255, 255, 15);
+    selection-background-color: {{accent_soft}};
     selection-color: {{text}};
     outline: none;
+}
+
+QComboBox QAbstractItemView::item {
+    min-height: 28px;
+    padding: 4px 10px;
+}
+
+QComboBox QAbstractItemView::item:hover {
+    background-color: {{hover_bg}};
+}
+
+QComboBox QAbstractItemView::item:selected {
+    background-color: {{accent_soft}};
+    color: {{text}};
 }
 
 QAbstractSpinBox {

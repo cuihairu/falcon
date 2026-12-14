@@ -18,9 +18,95 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QLocale>
+#include <QValidator>
 #include <QVBoxLayout>
 
 namespace falcon::desktop {
+namespace {
+
+/** Stores the speed limit in KB/s while displaying MB/s for larger values. */
+class SpeedLimitSpinBox final : public QSpinBox
+{
+public:
+    explicit SpeedLimitSpinBox(QWidget* parent = nullptr)
+        : QSpinBox(parent)
+    {
+        setRange(0, 100000);
+        setSpecialValueText(tr("不限速"));
+    }
+
+protected:
+    void stepBy(int steps) override
+    {
+        const qint64 step = value() >= 1024 ? 10 : 1;
+        const qint64 next = static_cast<qint64>(value()) + step * steps;
+        const qint64 bounded = qBound<qint64>(static_cast<qint64>(minimum()),
+                                               next,
+                                               static_cast<qint64>(maximum()));
+        setValue(static_cast<int>(bounded));
+    }
+
+    QString textFromValue(int value) const override
+    {
+        if (value >= 1024) {
+            return locale().toString(static_cast<double>(value) / 1024.0,
+                                     'f', 2) + QStringLiteral(" MB/s");
+        }
+        return locale().toString(value) + QStringLiteral(" KB/s");
+    }
+
+    int valueFromText(const QString& text) const override
+    {
+        QString number = text.trimmed();
+        bool megabytes = false;
+        if (number.endsWith(QStringLiteral("MB/s"), Qt::CaseInsensitive)) {
+            megabytes = true;
+            number.chop(4);
+        } else if (number.endsWith(QStringLiteral("KB/s"), Qt::CaseInsensitive)) {
+            number.chop(4);
+        } else {
+            // When the user replaces the number in an MB/s display, keep the
+            // displayed unit even if the selected text omitted its suffix.
+            megabytes = value() >= 1024;
+        }
+
+        bool ok = false;
+        const double amount = locale().toDouble(number.trimmed(), &ok);
+        if (!ok || amount <= 0.0) {
+            return 0;
+        }
+        const double kbPerSecond = megabytes ? amount * 1024.0 : amount;
+        if (kbPerSecond >= maximum()) {
+            return maximum();
+        }
+        return qBound(minimum(), qRound(kbPerSecond), maximum());
+    }
+
+    QValidator::State validate(QString& input, int& position) const override
+    {
+        Q_UNUSED(position);
+        const QString candidate = input.trimmed();
+        if (candidate.isEmpty() || candidate == QStringLiteral("+") ||
+            candidate == QStringLiteral(".")) {
+            return QValidator::Intermediate;
+        }
+
+        QString number = candidate;
+        if (number.endsWith(QStringLiteral("MB/s"), Qt::CaseInsensitive) ||
+            number.endsWith(QStringLiteral("KB/s"), Qt::CaseInsensitive)) {
+            number.chop(4);
+        }
+        bool ok = false;
+        const double parsed = locale().toDouble(number.trimmed(), &ok);
+        if (ok && parsed >= 0.0) {
+            return QValidator::Acceptable;
+        }
+        return QValidator::Intermediate;
+    }
+};
+
+} // namespace
 
 QWidget* SettingsPage::create_feature_flags_section_widget()
 {
@@ -166,11 +252,9 @@ QWidget* SettingsPage::create_speed_limit_section_widget()
     auto* task_limit_layout = new QHBoxLayout();
     task_limit_layout->setSpacing(8);
 
-    task_speed_limit_spin_ = new QSpinBox(this);
-    task_speed_limit_spin_->setRange(0, 100000);
+    task_speed_limit_spin_ = new SpeedLimitSpinBox(this);
+    task_speed_limit_spin_->setObjectName("taskSpeedLimitSpin");
     task_speed_limit_spin_->setValue(0);
-    task_speed_limit_spin_->setSuffix(" KB/s");
-    task_speed_limit_spin_->setSpecialValueText(tr("不限速"));
     task_limit_layout->addWidget(task_speed_limit_spin_);
 
     auto* task_limit_hint = new QLabel(tr("（0 = 不限速）"), this);
@@ -185,11 +269,9 @@ QWidget* SettingsPage::create_speed_limit_section_widget()
     auto* global_limit_layout = new QHBoxLayout();
     global_limit_layout->setSpacing(8);
 
-    global_speed_limit_spin_ = new QSpinBox(this);
-    global_speed_limit_spin_->setRange(0, 100000);
+    global_speed_limit_spin_ = new SpeedLimitSpinBox(this);
+    global_speed_limit_spin_->setObjectName("globalSpeedLimitSpin");
     global_speed_limit_spin_->setValue(0);
-    global_speed_limit_spin_->setSuffix(" KB/s");
-    global_speed_limit_spin_->setSpecialValueText(tr("不限速"));
     global_limit_layout->addWidget(global_speed_limit_spin_);
 
     auto* global_limit_hint = new QLabel(tr("（0 = 不限速）"), this);

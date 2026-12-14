@@ -485,6 +485,8 @@ TEST_F(ThemeManagerTest, EditableControlsShareRoundedCorners)
         EXPECT_TRUE(qss.contains("QAbstractSpinBox {"));
         EXPECT_TRUE(qss.contains("QAbstractSpinBox QLineEdit {"));
         EXPECT_TRUE(qss.contains("QAbstractSpinBox::up-button,"));
+        EXPECT_TRUE(qss.contains("QComboBox:on {"));
+        EXPECT_TRUE(qss.contains("QComboBox QAbstractItemView::item:selected {"));
         EXPECT_FALSE(qss.contains("QSpinBox {"));
         EXPECT_TRUE(qss.contains("border-radius: 8px;"));
     }
