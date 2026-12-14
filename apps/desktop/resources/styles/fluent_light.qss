@@ -11,9 +11,8 @@
      · 小件(工具钮/行内钮/菜单项/提示/导航段) 4px · 条形(进度/滚动)
      高度半圆
    字体:随应用分发的 Noto Sans SC(OFL-1.1)优先,缺字时回落系统字体。
-   字号刻度(全表仅此五档):
-     11 caption(元信息/徽标) · 12 secondary(说明) · 13 body(默认,原型 body)
-     14 heading(节标题) · 18 title(页头 h1) · 22 display(统计数字 statValue,原型 .num)
+   字号刻度(全表仅此六档):
+     12 caption · 14 secondary · 15 body · 16 heading · 20 title · 24 display
    与 fluent_dark.qss 严格成对:新增/删除规则必须同步两份。
    ============================================================ */
 
@@ -25,6 +24,7 @@ QWidget {
     font-family: "Noto Sans SC", "Noto Sans CJK SC", "Segoe UI Variable Text",
                  "Segoe UI", -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
     font-size: {{font_base}}px;
+    font-weight: 500;
 }
 
 QMainWindow, QDialog {

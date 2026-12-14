@@ -451,32 +451,29 @@ TEST_F(ThemeManagerTest, PrototypeTokensCarriedIntoHeader)
     EXPECT_EQ(dark_warm.accent_ring.alpha(), 87);
     EXPECT_NE(light_warm.accent_ring, dark_warm.accent_ring);
 }
-// Typography/spacing scale (2026-12-05): values carried from the
-// prototype stylesheet; the rendered QSS must consume them via the
-// {{font_*}}/{{pad_control_*}} placeholders (no leftover placeholder
-// text, base/display/title at the prototype numbers).
-TEST_F(ThemeManagerTest, TypographyScaleMatchesPrototype)
+// Typography/spacing scale: desktop-readable type sizes flow into QSS
+// through {{font_*}} placeholders without unresolved tokens.
+TEST_F(ThemeManagerTest, TypographyScaleUsesReadableDesktopSizes)
 {
     const ThemeTokens tokens = tokens_for(ThemeFamily::Warm, ThemeType::Light);
-    EXPECT_EQ(tokens.type.base, 13);
-    EXPECT_EQ(tokens.type.secondary, 12);
-    EXPECT_EQ(tokens.type.caption, 11);
-    EXPECT_EQ(tokens.type.heading, 14);
-    EXPECT_EQ(tokens.type.title, 18);
-    EXPECT_EQ(tokens.type.display, 22);
+    EXPECT_EQ(tokens.type.base, 15);
+    EXPECT_EQ(tokens.type.secondary, 14);
+    EXPECT_EQ(tokens.type.caption, 12);
+    EXPECT_EQ(tokens.type.heading, 16);
+    EXPECT_EQ(tokens.type.title, 20);
+    EXPECT_EQ(tokens.type.display, 24);
     EXPECT_EQ(tokens.spacing.control_pad_x, 14);
     EXPECT_EQ(tokens.spacing.control_pad_y, 7);
 
     manager_->set_family(ThemeFamily::Warm);
     const QString qss = manager_->stylesheet(ThemeType::Light);
-    EXPECT_TRUE(qss.contains("font-size: 13px"));
-    EXPECT_TRUE(qss.contains("font-size: 22px"));
-    EXPECT_TRUE(qss.contains("font-size: 18px"));
+    EXPECT_TRUE(qss.contains("font-size: 15px"));
+    EXPECT_TRUE(qss.contains("font-size: 24px"));
+    EXPECT_TRUE(qss.contains("font-size: 20px"));
     EXPECT_TRUE(qss.contains("padding: 7px 14px"));
     EXPECT_FALSE(qss.contains("{{font_"));
     EXPECT_FALSE(qss.contains("{{pad_control_"));
-    // The 28px display tier from the first elevation pass is retired in
-    // favor of the prototype 22px .num.
+    // The 28px display tier from the first elevation pass remains retired.
     EXPECT_FALSE(qss.contains("font-size: 28px"));
 }
 

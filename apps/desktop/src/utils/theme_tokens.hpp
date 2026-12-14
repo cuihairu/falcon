@@ -42,18 +42,18 @@ struct ThemeShape {
 };
 
 /**
- * @brief 排版刻度(字号,单位 px)——2026-12-05 二次收口逐值取自
- * ui-next 原型 styles.css。经 render_qss 写入 QSS 模板
+ * @brief 排版刻度(字号,单位 px)。正文与辅助文字采用更易读的桌面尺寸，
+ * 避免高分屏与远程桌面呈现时过细。经 render_qss 写入 QSS 模板
  * ({{font_base}}/{{font_secondary}}/{{font_caption}}/{{font_heading}}/
  * {{font_title}}/{{font_display}}),未挂占位符的零散字号仍为字面值。
  */
 struct ThemeTypography {
-    int base      = 13; // 原型 body 13px(全 UI 基准,原 14px)
-    int secondary = 12; // 原型 .page-head p / .stat-card .cap 12px
-    int caption   = 11; // 最小刻度:元信息/徽标 11px
-    int heading   = 14; // 原型 .section-card h3 14px/700
-    int title     = 18; // 原型 .page-head h1 18px/700
-    int display   = 22; // 原型 .stat-card .num 22px/750(粗细取 700)
+    int base      = 15; // 正文与导航标签
+    int secondary = 14; // 说明文字
+    int caption   = 12; // 元信息/徽标最小字号
+    int heading   = 16; // 区块标题
+    int title     = 20; // 页面标题
+    int display   = 24; // 统计数字
 };
 
 /**
