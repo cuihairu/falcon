@@ -53,10 +53,9 @@ int main(int argc, char* argv[])
         const QStringList families = QFontDatabase::applicationFontFamilies(noto_font_id);
         if (!families.isEmpty()) {
             QFont ui_font(families.constFirst());
-            ui_font.setStyleHint(QFont::SansSerif, QFont::PreferAntialias);
-            ui_font.setStyleStrategy(static_cast<QFont::StyleStrategy>(
-                QFont::PreferAntialias | QFont::NoSubpixelAntialias));
-            ui_font.setHintingPreference(QFont::PreferVerticalHinting);
+            // Let Windows DirectWrite choose ClearType/GASP from the active
+            // display and the bundled font instead of forcing grayscale AA.
+            ui_font.setStyleHint(QFont::SansSerif);
             app.setFont(ui_font);
         }
     }
