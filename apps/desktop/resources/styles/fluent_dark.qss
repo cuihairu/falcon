@@ -503,6 +503,30 @@ QAbstractSpinBox:disabled {
     border-color: {{card}};
 }
 
+/* Spin boxes own a line edit and two native arrow buttons. Keep those
+   internals transparent so they cannot square off the shared rounded frame. */
+QAbstractSpinBox QLineEdit {
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    padding: 0;
+}
+
+QAbstractSpinBox::up-button,
+QAbstractSpinBox::down-button {
+    background: transparent;
+    border: none;
+    width: 16px;
+}
+
+QAbstractSpinBox::up-button {
+    border-top-right-radius: {{radius_control}}px;
+}
+
+QAbstractSpinBox::down-button {
+    border-bottom-right-radius: {{radius_control}}px;
+}
+
 QCheckBox {
     background: transparent;
     color: {{text}};

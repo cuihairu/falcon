@@ -483,6 +483,8 @@ TEST_F(ThemeManagerTest, EditableControlsShareRoundedCorners)
         const QString qss = manager_->stylesheet(theme);
         EXPECT_TRUE(qss.contains("QLineEdit,\nQPlainTextEdit,\nQTextEdit {"));
         EXPECT_TRUE(qss.contains("QAbstractSpinBox {"));
+        EXPECT_TRUE(qss.contains("QAbstractSpinBox QLineEdit {"));
+        EXPECT_TRUE(qss.contains("QAbstractSpinBox::up-button,"));
         EXPECT_FALSE(qss.contains("QSpinBox {"));
         EXPECT_TRUE(qss.contains("border-radius: 8px;"));
     }
