@@ -248,6 +248,21 @@ TEST_F(DiscoveryPageTest, EnginesExpandShowsOneCardPerEnabledEngine)
     EXPECT_TRUE(joined.contains(QStringLiteral("延迟 2500ms")));
 }
 
+TEST_F(DiscoveryPageTest, EngineCardBadgesUseCenteredSquareMark)
+{
+    auto* summary = page_->findChild<QPushButton*>(QStringLiteral("engineSummary"));
+    ASSERT_NE(summary, nullptr);
+    summary->click();
+    QApplication::processEvents();
+
+    const auto badges = page_->findChildren<QLabel*>(QStringLiteral("engineCardBadge"));
+    ASSERT_FALSE(badges.isEmpty());
+    for (const QLabel* badge : badges) {
+        EXPECT_EQ(badge->size(), QSize(34, 34));
+        EXPECT_EQ(badge->alignment(), Qt::AlignCenter);
+    }
+}
+
 // 差异 13：展开后引擎卡不得被下方结果表挤扁——卡片内容三行（名称/元信息/
 // 底部操作），高度至少有可读阈值。结果表是 Expanding，此前会把展开区压到
 // 最小高度，卡片互相重叠。

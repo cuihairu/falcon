@@ -548,6 +548,8 @@ QWidget* DiscoveryPage::create_engine_card(const CatalogEngine& engine)
     }
     auto* badge = new QLabel(abbr.isEmpty() ? tr("·") : abbr, top);
     badge->setObjectName("engineCardBadge");
+    badge->setFixedSize(34, 34);
+    badge->setAlignment(Qt::AlignCenter);
     top_layout->addWidget(badge);
     auto* name_box = new QWidget(top);
     auto* name_layout = new QVBoxLayout(name_box);
