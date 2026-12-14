@@ -18,8 +18,10 @@
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
+#include <QFrame>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLayout>
 #include <QPushButton>
 #include <QTableWidget>
 #include <QTemporaryDir>
@@ -261,6 +263,15 @@ TEST_F(DiscoveryPageTest, EngineCardBadgesUseCenteredSquareMark)
         EXPECT_EQ(badge->size(), QSize(34, 34));
         EXPECT_EQ(badge->alignment(), Qt::AlignCenter);
     }
+}
+
+TEST_F(DiscoveryPageTest, EngineSummaryGlobeIsCenteredInItsPlate)
+{
+    auto* plate = page_->findChild<QFrame*>(QStringLiteral("engineSummaryIco"));
+    ASSERT_NE(plate, nullptr);
+    ASSERT_NE(plate->layout(), nullptr);
+    ASSERT_NE(plate->layout()->itemAt(0), nullptr);
+    EXPECT_EQ(plate->layout()->itemAt(0)->alignment(), Qt::AlignCenter);
 }
 
 // 差异 13：展开后引擎卡不得被下方结果表挤扁——卡片内容三行（名称/元信息/

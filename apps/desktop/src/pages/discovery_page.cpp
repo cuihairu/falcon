@@ -308,7 +308,7 @@ QWidget* DiscoveryPage::create_engines_section()
         .pixmap(QSize(18, 18)));
     globe->setFixedSize(18, 18);
     globe->setAlignment(Qt::AlignCenter);
-    ico_layout->addWidget(globe);
+    ico_layout->addWidget(globe, 0, Qt::AlignCenter);
     summary_layout->addWidget(engines_ico_);
 
     auto* text_box = new QWidget(engines_summary_);
