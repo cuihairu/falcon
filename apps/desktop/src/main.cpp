@@ -92,8 +92,8 @@ int main(int argc, char* argv[])
         return 1;
     }
 
-    // Use the prototype F mark for the application window and taskbar.
-    app.setWindowIcon(QIcon(":/icons/falcon-mark.svg"));
+    // Use the Falcon brand logo for the application window and taskbar.
+    app.setWindowIcon(QIcon(":/icons/falcon.svg"));
 
     // Qt base translations (widgets, dialogs, etc)
     QTranslator qt_translator;
