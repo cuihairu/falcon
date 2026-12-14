@@ -11,8 +11,7 @@
      按钮/输入 8px · 卡片/面板(组框/菜单/Hero/任务卡) 12px
      · 小件(工具钮/行内钮/菜单项/提示/导航段) 4px · 条形(进度/滚动)
      高度半圆
-   字体:保持系统原生栈(桌面原生渲染 hinting 优于自托管 web 字体;
-   与文档站 Geist 不做字面一致,品牌一致性经色彩/形状语言达成)。
+   字体:随应用分发的 Noto Sans SC(OFL-1.1)优先,缺字时回落系统字体。
    字号刻度(全表仅此五档):
      11 caption(元信息/徽标) · 12 secondary(说明) · 13 body(默认,原型 body)
      14 heading(节标题) · 18 title(页头 h1) · 22 display(统计数字 statValue,原型 .num)
@@ -24,8 +23,8 @@
    明确的表面类控件上给出。 */
 QWidget {
     color: {{text}};
-    font-family: "Segoe UI Variable Text", "Segoe UI", -apple-system,
-                 "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-family: "Noto Sans SC", "Noto Sans CJK SC", "Segoe UI Variable Text",
+                 "Segoe UI", -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
     font-size: {{font_base}}px;
 }
 
@@ -548,6 +547,39 @@ QMenu::separator {
     height: 1px;
     background-color: {{card}};
     margin: 4px 8px;
+}
+
+QMenu#trayMenu {
+    min-width: 248px;
+    padding: 6px;
+}
+
+QMenu#trayMenu::item {
+    min-height: 30px;
+    padding: 6px 14px 6px 12px;
+    margin: 1px 2px;
+    border-radius: {{radius_small}}px;
+}
+
+QWidget#trayMenuHeader {
+    background: transparent;
+}
+
+QLabel#trayMenuBrand {
+    color: {{text}};
+    font-size: 14px;
+    font-weight: 700;
+}
+
+QLabel#trayMenuSummary {
+    color: {{text_secondary}};
+    font-size: 12px;
+}
+
+QFrame#trayMenuDivider {
+    max-height: 1px;
+    background-color: {{card}};
+    border: none;
 }
 
 QToolTip {

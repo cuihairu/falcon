@@ -3099,6 +3099,10 @@ TEST(TrayMenuTest, ItemListMatchesPrototype)
     hooks.summary = []() { return QStringLiteral("2 个任务 · 1.5 MB/s"); };
     QMenu* menu = falcon::desktop::build_tray_menu(nullptr, hooks, true, true);
     ASSERT_NE(menu, nullptr);
+    EXPECT_EQ(menu->objectName(), QStringLiteral("trayMenu"));
+    EXPECT_GE(menu->minimumWidth(), 248);
+    auto* brand_mark = menu->findChild<QLabel*>(QStringLiteral("trayMenuMark"));
+    ASSERT_NE(brand_mark, nullptr);
     auto* header = menu->findChild<QLabel*>(QStringLiteral("trayMenuSummary"));
     ASSERT_NE(header, nullptr);
     EXPECT_TRUE(header->text().isEmpty());

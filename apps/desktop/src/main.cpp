@@ -7,6 +7,8 @@
 
 #include <QApplication>
 #include <QIcon>
+#include <QFont>
+#include <QFontDatabase>
 #include <QTranslator>
 #include <QLibraryInfo>
 #include <QStandardPaths>
@@ -44,6 +46,15 @@ int main(int argc, char* argv[])
     }
 
     QApplication app(argc, argv);
+
+    const int noto_font_id = QFontDatabase::addApplicationFont(
+        QStringLiteral(":/fonts/NotoSansSC-VF.ttf"));
+    if (noto_font_id >= 0) {
+        const QStringList families = QFontDatabase::applicationFontFamilies(noto_font_id);
+        if (!families.isEmpty()) {
+            app.setFont(QFont(families.constFirst()));
+        }
+    }
 
     // 在加载任何 Drives 插件之前注入宿主服务表（含协议层 HTTP 能力），
     // 第三方插件经 falcon_plugin_set_host 收到后即可调用内核协议。

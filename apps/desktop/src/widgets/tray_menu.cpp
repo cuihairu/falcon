@@ -13,6 +13,7 @@
 
 #include <QAction>
 #include <QCoreApplication>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMenu>
@@ -33,18 +34,33 @@ QMenu* build_tray_menu(QWidget* parent, const TrayMenuHooks& hooks,
                        bool float_enabled, bool autostart_enabled)
 {
     QMenu* menu = new QMenu(parent);
+    menu->setObjectName(QStringLiteral("trayMenu"));
+    menu->setMinimumWidth(248);
 
     auto* header = new QWidget(menu);
     header->setObjectName("trayMenuHeader");
     auto* header_layout = new QVBoxLayout(header);
-    header_layout->setContentsMargins(12, 8, 12, 8);
-    header_layout->setSpacing(2);
+    header_layout->setContentsMargins(10, 8, 10, 8);
+    header_layout->setSpacing(7);
+    auto* brand_row = new QHBoxLayout();
+    brand_row->setContentsMargins(0, 0, 0, 0);
+    brand_row->setSpacing(8);
+    auto* mark = new QLabel(header);
+    mark->setObjectName("trayMenuMark");
+    mark->setPixmap(QIcon(QStringLiteral(":/icons/falcon-mark.svg")).pixmap(QSize(22, 22)));
     auto* brand = new QLabel(QStringLiteral("Falcon"), header);
     brand->setObjectName("trayMenuBrand");
+    brand_row->addWidget(mark, 0, Qt::AlignVCenter);
+    brand_row->addWidget(brand, 1, Qt::AlignVCenter);
     auto* summary = new QLabel(header);
     summary->setObjectName("trayMenuSummary");
-    header_layout->addWidget(brand);
+    header_layout->addLayout(brand_row);
     header_layout->addWidget(summary);
+    auto* divider = new QFrame(header);
+    divider->setObjectName("trayMenuDivider");
+    divider->setFrameShape(QFrame::HLine);
+    divider->setFrameShadow(QFrame::Plain);
+    header_layout->addWidget(divider);
     auto* header_action = new QWidgetAction(menu);
     header_action->setDefaultWidget(header);
     menu->addAction(header_action);

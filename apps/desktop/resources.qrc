@@ -3,6 +3,10 @@
         <file alias="fluent_light.qss">resources/styles/fluent_light.qss</file>
         <file alias="fluent_dark.qss">resources/styles/fluent_dark.qss</file>
     </qresource>
+    <qresource prefix="/fonts">
+        <file alias="NotoSansSC-VF.ttf">resources/fonts/NotoSansSC-VF.ttf</file>
+        <file alias="OFL.txt">resources/fonts/OFL.txt</file>
+    </qresource>
     <qresource prefix="/icons">
         <file alias="falcon.svg">resources/icons/falcon.svg</file>
         <file alias="falcon-mark.svg">resources/icons/falcon-mark.svg</file>
