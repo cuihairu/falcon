@@ -6,6 +6,8 @@
     <qresource prefix="/fonts">
         <file alias="NotoSansSC-VF.ttf">resources/fonts/NotoSansSC-VF.ttf</file>
         <file alias="OFL.txt">resources/fonts/OFL.txt</file>
+        <file alias="JetBrainsMono-VF.ttf">resources/fonts/JetBrainsMono-VF.ttf</file>
+        <file alias="JetBrainsMono-OFL.txt">resources/fonts/JetBrainsMono-OFL.txt</file>
     </qresource>
     <qresource prefix="/icons">
         <file alias="falcon.svg">resources/icons/falcon.svg</file>

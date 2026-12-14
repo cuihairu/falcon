@@ -41,6 +41,17 @@ QLabel {
     color: {{text}};
 }
 
+QLabel#statValue,
+QLabel#profileStatValue,
+QLabel#sidebarStatValue,
+QLabel#statusBarLabel,
+QLabel#trayMenuSummary,
+QLabel#summaryValue,
+QLineEdit#profileIdEdit {
+    font-family: "JetBrains Mono", "Noto Sans SC", "Segoe UI Variable Text",
+                 "Segoe UI", "PingFang SC", "Microsoft YaHei", monospace;
+}
+
 /* ---------- 1. 控件通用 ---------- */
 
 /* 次级按钮(细边框、暖深底) */

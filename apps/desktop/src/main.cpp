@@ -55,6 +55,8 @@ int main(int argc, char* argv[])
             app.setFont(QFont(families.constFirst()));
         }
     }
+    (void)QFontDatabase::addApplicationFont(
+        QStringLiteral(":/fonts/JetBrainsMono-VF.ttf"));
 
     // 在加载任何 Drives 插件之前注入宿主服务表（含协议层 HTTP 能力），
     // 第三方插件经 falcon_plugin_set_host 收到后即可调用内核协议。

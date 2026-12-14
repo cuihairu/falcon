@@ -29,6 +29,7 @@
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
+#include <QFontDatabase>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
@@ -3157,6 +3158,21 @@ TEST(TrayMenuTest, ItemListMatchesPrototype)
     EXPECT_FALSE(items.at(8)->icon().isNull());
     EXPECT_FALSE(items.at(10)->icon().isNull());
     delete menu;
+}
+
+TEST(DesktopFontTest, BundledFamiliesAreRegistered)
+{
+    const int noto_id = QFontDatabase::addApplicationFont(
+        QStringLiteral(":/fonts/NotoSansSC-VF.ttf"));
+    ASSERT_GE(noto_id, 0);
+    EXPECT_TRUE(QFontDatabase::applicationFontFamilies(noto_id)
+                    .contains(QStringLiteral("Noto Sans SC")));
+
+    const int mono_id = QFontDatabase::addApplicationFont(
+        QStringLiteral(":/fonts/JetBrainsMono-VF.ttf"));
+    ASSERT_GE(mono_id, 0);
+    EXPECT_TRUE(QFontDatabase::applicationFontFamilies(mono_id)
+                    .contains(QStringLiteral("JetBrains Mono")));
 }
 
 } // namespace
