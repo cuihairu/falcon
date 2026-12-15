@@ -81,10 +81,10 @@
   const picker = $('#screens');
   const emptyDemo = $('#emptyDemo');
   const tasks = [
-    {name:'ubuntu-24.04.3-desktop-amd64.iso', size:'5.7 GB', speed:10.7, progress:57, state:'下载中'},
-    {name:'fedora-workstation-live.x86_64.iso', size:'2.7 GB', speed:3.9, progress:35, state:'下载中'},
-    {name:'source-code.tar.gz', size:'463.5 MB', speed:0, progress:72, state:'已暂停'},
-    {name:'season-01.m3u8', size:'743.9 MB', speed:0, progress:12, state:'失败'}
+    {name:'ubuntu-24.04.3-desktop-amd64.iso', size:'5.7 GB', speed:10.7, progress:57, origin:1949.4, p2p:1299.6, state:'下载中'},
+    {name:'fedora-workstation-live.x86_64.iso', size:'2.7 GB', speed:3.9, progress:35, origin:189, p2p:756, state:'下载中'},
+    {name:'source-code.tar.gz', size:'463.5 MB', speed:0, progress:72, origin:333.72, p2p:0, state:'已暂停'},
+    {name:'season-01.m3u8', size:'743.9 MB', speed:0, progress:12, origin:89.268, p2p:0, state:'失败'}
   ];
   let view = 'download-card';
   let filter = '';
@@ -98,6 +98,72 @@
     b.onclick = action;
     return b;
   }
+  // Fixture amounts in decimal MB. Peer counts cannot be used to infer traffic.
+  const periods = [
+    {label:'今日', origin:3200, p2p:3200},
+    {label:'近 7 天', origin:18600, p2p:12400},
+    {label:'近 30 天', origin:45360, p2p:62640}
+  ];
+  const sourceDialog = $('#sourceDialog');
+  const recent = $('#recentStats');
+  const statsSwitch = $('#statsSwitch');
+  const formatVolume = mb => mb >= 1000 ? Number((mb/1000).toFixed(2))+' GB' : Number(mb.toFixed(2))+' MB';
+  function showBreakdown(container, {origin, p2p}) {
+    const total = origin + p2p;
+    const share = Math.round(origin / total * 100);
+    $('.source-bar i',container).style.width = share+'%';
+    $('.source-labels',container).innerHTML = ['原站','P2P'].map((label,i) =>
+      '<span>'+label+(container === recent ? '' : '<b>'+formatVolume(i ? p2p : origin)+'</b>')+
+      ' '+(i ? 100-share : share)+'%</span>').join('');
+  }
+  function openSources(task) {
+    const ranges = $('#sourceRanges');
+    const body = $('#sourceBody');
+    $('#sourceTitle').textContent = task ? '下载来源' : '近期下载统计';
+    $('#sourceFile').hidden = !task;
+    $('#sourceFile').textContent = task?.name || '';
+    ranges.hidden = !!task;
+    function draw(data) {
+      all('button',ranges).forEach((b,i)=>{
+        b.classList.toggle('active',periods[i] === data);
+        b.setAttribute('aria-pressed',periods[i] === data);
+      });
+      const total = data.origin + data.p2p;
+      if (!total) {
+        body.textContent = '尚未收到数据，开始传输后可查看来源。';
+        return;
+      }
+      body.innerHTML = '已下载 <strong>'+formatVolume(total)+'</strong>'+
+        '<div class="source-bar"><i></i></div><div class="source-labels"></div>';
+      showBreakdown(body,data);
+    }
+    ranges.replaceChildren(...periods.map(period=>button(period.label,()=>draw(period),'')));
+    draw(task || periods[0]);
+    sourceDialog.showModal();
+  }
+  function sourceButton(task) {
+    const btn = button('来源',()=>openSources(task),'source-link');
+    btn.setAttribute('aria-label','查看下载来源 · '+task.name);
+    btn.setAttribute('aria-haspopup','dialog');
+    return btn;
+  }
+  $('button',sourceDialog).onclick = () => sourceDialog.close();
+  sourceDialog.onkeydown = e => e.stopPropagation();
+  $('strong',recent).textContent = formatVolume(periods[0].origin + periods[0].p2p);
+  showBreakdown(recent,periods[0]);
+  recent.onclick = () => openSources();
+  const statsKey = 'falcon.ui-next.showStats';
+  function displayStats(enabled) {
+    recent.hidden = !enabled;
+    statsSwitch.classList.toggle('on',enabled);
+    statsSwitch.setAttribute('aria-checked',enabled);
+  }
+  try { displayStats(localStorage.getItem(statsKey) !== 'false'); } catch { /* Storage may be blocked. */ }
+  statsSwitch.onclick = () => {
+    displayStats(recent.hidden);
+    try { localStorage.setItem(statsKey,String(!recent.hidden)); } catch { /* Keep session preference. */ }
+  };
+
   function toggleTask(task) {
     task.state = task.state === '下载中' ? '已暂停' : '下载中';
     renderQueue();
@@ -159,6 +225,7 @@
           item.cells[0].textContent = t.name;
         }
         const actions = cards ? $('.task-foot',item) : item.cells[5];
+        actions.append(sourceButton(t));
         actions.append(button(t.state==='失败'?'重试':t.state==='下载中'?'暂停':'继续',()=>toggleTask(t)));
         actions.append(button('移到回收站',()=>removeTask(t),'btn sm ghost'));
         item.oncontextmenu = e => { e.preventDefault(); showScreen('task-context-menu'); };
@@ -303,6 +370,12 @@
   }
 
   const completed = screen('completed');
+  for (const cell of all('[data-origin]',completed)) {
+    const task = {name:cell.parentElement.cells[0].textContent, origin:Number(cell.dataset.origin), p2p:Number(cell.dataset.p2p)};
+    const link = sourceButton(task);
+    link.textContent = task.origin && task.p2p ? '原站 + P2P' : task.origin ? '原站' : 'P2P';
+    cell.append(link);
+  }
   function filterTable(page,q) {
     const rows = all('tbody tr',page);
     rows.forEach(row => row.hidden = !matches(row.cells[0].textContent,q));

@@ -95,6 +95,7 @@
   <div class="body">
     <!-- 侧栏 -->
     <aside class="sidebar">
+      <nav class="side-scroll" aria-label="主导航">
       <div class="nav-group">
         <div class="g-title">我的下载</div>
         <div class="nav-item active" data-screen="download-card"><svg viewBox="0 0 24 24" class="ico"><use href="#i-download"/></svg>下载中<span class="badge">4</span></div>
@@ -122,12 +123,13 @@
         <div class="nav-item" data-screen="share-groups"><svg viewBox="0 0 24 24" class="ico"><use href="#i-users"/></svg>分享组</div>
         <div class="nav-item" data-screen="share-records"><svg viewBox="0 0 24 24" class="ico"><use href="#i-history"/></svg>分享记录</div>
       </div>
-      <div class="nav-group">
-        <div class="g-title">系统</div>
-        <div class="nav-item" data-screen="settings"><svg viewBox="0 0 24 24" class="ico"><use href="#i-settings"/></svg>偏好设置</div>
-
-      </div>
-
+      </nav>
+      <div class="nav-item" data-screen="settings"><svg viewBox="0 0 24 24" class="ico"><use href="#i-settings"/></svg>偏好设置</div>
+      <button id="recentStats" aria-haspopup="dialog" aria-label="查看近期下载统计">
+        <span>今日下载 <strong></strong> ›</span>
+        <span class="source-bar"><i></i></span>
+        <span class="source-labels"></span>
+      </button>
     </aside>
 
     <!-- 内容区 -->
@@ -252,11 +254,11 @@
         </div>
         <div class="table-wrap">
           <table class="tbl">
-            <thead><tr><th>标题</th><th>大小</th><th>完成时间</th><th>做种</th><th>保存位置</th><th>操作</th></tr></thead>
+            <thead><tr><th>标题</th><th>大小</th><th>下载来源</th><th>完成时间</th><th>做种</th><th>保存位置</th><th>操作</th></tr></thead>
             <tbody>
-              <tr><td class="fname">debian-12.8.0-amd64-netinst.iso</td><td>672 MB</td><td>2026-11-25 14:32</td><td><span class="tag ok">做种中</span></td><td class="mono">/home/Downloads</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
-              <tr><td class="fname">Falcon_User_Guide.pdf</td><td>18.4 MB</td><td>2026-11-24 09:15</td><td><span class="tag gray">—</span></td><td class="mono">/home/Downloads</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
-              <tr><td class="fname">dataset-sample.zip</td><td>1.2 GB</td><td>2026-11-22 20:08</td><td><span class="tag gray">—</span></td><td class="mono">/mnt/nas/share</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
+              <tr><td class="fname">debian-12.8.0-amd64-netinst.iso</td><td>672 MB</td><td data-origin="168" data-p2p="504"></td><td>2026-11-25 14:32</td><td><span class="tag ok">做种中</span></td><td class="mono">/home/Downloads</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
+              <tr><td class="fname">Falcon_User_Guide.pdf</td><td>18.4 MB</td><td data-origin="18.4" data-p2p="0"></td><td>2026-11-24 09:15</td><td><span class="tag gray">—</span></td><td class="mono">/home/Downloads</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
+              <tr><td class="fname">dataset-sample.zip</td><td>1.2 GB</td><td data-origin="720" data-p2p="480"></td><td>2026-11-22 20:08</td><td><span class="tag gray">—</span></td><td class="mono">/mnt/nas/share</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
             </tbody>
           </table>
         </div>
@@ -553,6 +555,7 @@
             <button data-mode="dark">深色</button>
             <button data-mode="system">跟随系统</button>
           </span></div></div>
+          <div class="setting-row"><div class="s-label" id="statsLabel">侧栏显示下载统计<div class="s-desc">在左下角显示今日下载量，点击查看近期来源分布</div></div><button class="switch on" role="switch" aria-checked="true" aria-labelledby="statsLabel" id="statsSwitch"></button></div>
           <div class="setting-row"><div class="s-label">任务列表视图</div><div class="s-ctrl"><div class="segmented"><button class="active">卡片视图（默认）</button><button>列表视图</button></div></div></div>
         </div>
         <div class="section-card">
@@ -874,6 +877,13 @@
 </div>
 </div>
 
+<dialog id="sourceDialog" aria-labelledby="sourceTitle">
+  <header><h2 id="sourceTitle"></h2><button class="btn sm ghost" aria-label="关闭">关闭</button></header>
+  <p id="sourceFile"></p>
+  <div id="sourceRanges" class="segmented"></div>
+  <div id="sourceBody" aria-live="polite"></div>
+  <small>原型示例数据 · 仅统计已下载的文件内容</small>
+</dialog>
 <script src="app.js"></script>
 </body>
 </html>
