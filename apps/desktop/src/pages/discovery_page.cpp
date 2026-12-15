@@ -78,7 +78,7 @@ void DiscoveryPage::search_keyword(const QString& keyword)
 void DiscoveryPage::setup_ui()
 {
     auto* main_layout = new QVBoxLayout(this);
-    main_layout->setContentsMargins(18, 18, 18, 18);
+    main_layout->setContentsMargins(24, 22, 24, 24);
     main_layout->setSpacing(14);
 
     main_layout->addWidget(create_page_hero());
@@ -120,20 +120,23 @@ void DiscoveryPage::setup_ui()
 QWidget* DiscoveryPage::create_page_hero()
 {
     auto* hero = new QWidget(this);
-    hero->setObjectName("downloadHero");
+    hero->setObjectName("discoveryPageHeader");
+    hero->setFixedHeight(42);
 
-    auto* layout = new QVBoxLayout(hero);
-    layout->setContentsMargins(20, 18, 20, 18);
-    layout->setSpacing(4);
+    auto* layout = new QHBoxLayout(hero);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(12);
 
     auto* title = new QLabel(tr("资源发现"), hero);
-    title->setObjectName("heroTitle");
+    title->setObjectName("pageTitle");
     layout->addWidget(title);
-
-    auto* desc = new QLabel(tr("按关键词搜索 engines.json 中启用的资源站，一键加入下载队列。"), hero);
-    desc->setObjectName("heroDescription");
-    desc->setWordWrap(true);
-    layout->addWidget(desc);
+    layout->addStretch(1);
+    auto* manage = new QPushButton(tr("管理资源站"), hero);
+    manage->setObjectName("toolButton");
+    manage->setCursor(Qt::PointingHandCursor);
+    connect(manage, &QPushButton::clicked, this,
+            &DiscoveryPage::manage_engines_requested);
+    layout->addWidget(manage);
 
     return hero;
 }
@@ -363,12 +366,6 @@ QWidget* DiscoveryPage::create_engines_section()
     detail_title_layout->addWidget(detail_title);
     detail_title_layout->addWidget(detail_subtitle);
     detail_header_layout->addWidget(detail_title_box, 1);
-    auto* manage_btn = new QPushButton(tr("管理资源站"), detail_header);
-    manage_btn->setObjectName("downloadBatchButton");
-    manage_btn->setCursor(Qt::PointingHandCursor);
-    connect(manage_btn, &QPushButton::clicked, this,
-            &DiscoveryPage::manage_engines_requested);
-    detail_header_layout->addWidget(manage_btn, 0, Qt::AlignRight);
     detail_layout->addWidget(detail_header);
 
     engines_grid_ = new QWidget(engines_detail_);

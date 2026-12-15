@@ -1013,7 +1013,8 @@ QLabel#statusChip[chipStatus="failed"] {
 }
 
 #cloudPageHeader,
-#trashPageHeader {
+#trashPageHeader,
+#discoveryPageHeader {
     background: transparent;
     border: none;
 }
