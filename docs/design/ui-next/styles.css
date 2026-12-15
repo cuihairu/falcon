@@ -914,7 +914,7 @@ hr.soft { border: 0; border-top: 1px solid var(--divider); margin: 14px 0; }
   margin: 0 auto 5px; font-weight: 800; font-size: 14px;
   background: var(--accent-soft); color: var(--accent); border: 1px solid var(--border); position: relative;
 }
-.ts-ico.active::after { content: ""; position: absolute; inset: -3px; border-radius: 11px; border: 2px solid var(--accent); border-right-color: transparent; transform: rotate(20deg); }
+.ts-ico.active::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; background: conic-gradient(var(--accent) 0 72%, transparent 72% 100%); -webkit-mask: radial-gradient(farthest-side,transparent calc(100% - 2px),#000 calc(100% - 2px)); mask: radial-gradient(farthest-side,transparent calc(100% - 2px),#000 calc(100% - 2px)); pointer-events:none; }
 .ts-ico.paused { opacity: .55; }
 .ts-ico.done::after { content: ""; position: absolute; right: -3px; top: -3px; width: 9px; height: 9px; border-radius: 50%; background: var(--err); border: 2px solid var(--card); }
 .fs-state.fs-active { border-style: solid; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-ring); }
