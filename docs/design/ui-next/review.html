@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Falcon · 25 屏设计审查</title>
+<style>
+body{margin:0 auto;padding:20px;max-width:1420px;font:16px/1.6 system-ui;color:#28221e;background:#faf9f6}
+header,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+h1{font-size:22px;margin:0 auto 0 0}
+select,button{font:inherit;color:inherit;background:white;padding:5px 12px;border:1px solid #b4aaa4;border-radius:7px}
+button{cursor:pointer}button:disabled{opacity:.45}
+main{display:grid;grid-template-columns:3fr 1fr;gap:24px;margin-top:20px}
+figure{margin:0;position:relative;align-self:start}
+img{width:100%;display:block}
+#box{position:absolute;outline:3px solid var(--color);border-radius:6px;box-shadow:0 0 0 4px #fff9;pointer-events:none}
+#box span{background:var(--color);color:white;position:absolute;top:0;right:100%;padding:0 6px;font-weight:bold}
+h2{margin:0;font-size:21px}h3{font-size:15px;color:#914014;margin:18px 0 4px}p{margin:4px 0}footer{font-size:14px;color:#605750;margin-top:12px}
+@media(max-width:960px){main{display:block}aside{margin-top:18px}}
+</style>
+<header><h1>Falcon · 逐屏审查</h1>
+<nav><button id="prev">上一屏</button><select id="page" aria-label="页面"></select><button id="next">下一屏</button>
+<label><input id="dark" type="checkbox">深色原型</label>
+<label><input id="mark" type="checkbox" checked>标注</label></nav></header>
+<main>
+<figure><a id="full"><img id="shot" alt=""></a><div id="box"><span id="tag"></span></div></figure>
+<aside aria-live="polite"><h2 id="heading"></h2><h3>观察</h3><p id="issue"></p><h3>建议与验收</h3><p id="fix"></p></aside>
+</main>
+<footer>图框定位原型区域。Qt 特有的交互问题见 <a href="review.md">审查报告</a> 中的源码与复核步骤。点击截图查看原图。</footer>
+<script>
+const screens = [
+  ["download-table.png","下载列表","F06","20,10,78,33","两条在下载、一条暂停、一条失败，却写“4 活跃任务”。标题、说明、两张统计卡和视图切换占去约四成高度。","合并为一行“下载中 2 · 暂停 1 · 失败 1”，速度保留在状态栏。1120×720 下首行任务在内容区上四分之一内可见。"],
+  ["download-card.png","下载卡片","F06","42,1,55,20","顶栏和页头同时强调新建。Qt 空队列再加一个同名按钮。失败卡片给出图标，原因不在卡面。","顶栏保留“＋ 新建下载”。空白区提示粘贴链接，失败卡直接显示原因摘要和“重试”。有无任务时新建入口位置不变。"],
+  ["completed.png","已完成","F02","20,10,78,42","原型展示有记录时的批量操作。Qt 无记录时仍显示“新建下载”，点击却走批量菜单。","零条隐藏批量操作，空态说明成品出现的位置。若保留新建动作，必须打开新建窗口。筛选为空时提供清除筛选。"],
+  ["discovery.png","资源发现","F07","20,23,78,28","顶栏和页内都有搜索。标题解释 engines.json，用户仍需猜测搜本地还是资源站。","页内写“搜资源站”，按钮显示搜索范围。站点数与管理入口并排，零站点时直接引导启用，配置路径移到管理页。"],
+  ["cloud.png","云盘空间","F08","20,23,78,31","卡片提供“浏览文件”，下方文件表又有存储位置。多个连接时，当前浏览范围不够突出。","标题显示“全部存储”或节点名和路径。切换节点后，上传目标与面包屑一致，断开前明确节点名。"],
+  ["recycle.png","回收站","F09","20,10,78,39","还原和彻底删除并列。Qt 保留期设为 0 时，页头说手动清空，空态仍说自动清理。","还原常驻，永久删除放入更多菜单。保留期 0 和 7 天分别核对标题、空态、到期列，永久删除前列出文件后果。"],
+  ["cross-device.png","跨设备","F08","20,30,78,55","同步开关在设备列表之前，还包含个人词库和常用语。首次连接设备要先理解多组设置。","未配对时先展示“连接设备”，已配对时先展示设备及最近同步结果。非下载类同步项折叠。"],
+  ["nas-nodes.png","NAS 与路由","F08","20,23,78,52","节点、协议优先级和未来安装方式并列。用户需要区分仅能保存文件和能独立下载的节点。","每个节点标“可存储”或“可远程下载”，只展示可用动作。安装指南移入帮助，离线时突出重连。"],
+  ["account.png","账号","F10","20,10,78,43","“人”“物”“正交”解释内部模型。资料和设备统计很接近，容易把本机数量当成云端数量。","标题改为登录状态与账号标识，统计标“本机”。登录前后都能回答哪些资料会同步。"],
+  ["friends.png","好友","F10","20,23,78,44","原型以六位码加好友。Qt 还有按 Falcon ID 添加账号好友的路径，两个入口的结果不同。","按目的命名“添加本机联系人”和“添加账号好友”。提交前显示目标身份和保存范围，待处理请求排在联系人前。"],
+  ["airdrop.png","隔空传送","F03","20,30,78,49","原型将生成码、扫码、选接收方并列。Qt 提示链接是演示，但按钮仍承诺发送，随后写入发送中。","先选接收方和内容，再显示可执行动作。演示标“仅本机记录”，不进入发送队列。离线时给出重连入口。"],
+  ["share-groups.png","分享组","F10","20,30,78,44","卡片强调成员数、设备数和“活跃”。Qt 本机组卡固定写“活跃”，不能据此判断可达性。","展示组的成员和可访问内容。无法确认在线状态时去掉活跃标签；添加成员时预览新增权限。"],
+  ["share-records.png","分享记录","F05","20,23,78,40","原型按方向筛选，Qt 按方式筛选。Qt 过滤后标题仍为全部记录，数量是筛选值，清空作用于所有记录。","标题随筛选变化。全局动作写“清空全部 N 条”，确认框明确含隐藏记录。当前结果为零时也不可误认范围。"],
+  ["settings.png","偏好设置","F11","20,23,78,74","外观、监听、下载等纵向堆叠。Qt 部分设置即时保存，部分需应用，另有重启生效项。","提供分区定位和常驻保存反馈。待提交时固定“应用更改”，即时项标“已保存”，重启项就地说明。切页再返回能确认状态。"],
+  ["add-task.png","添加下载","F12","34,39,47,59","示例 HTTPS 链接与做种份额、时长、请求头、Cookies 一起展开，挤压常用字段。","默认只展开链接、文件名、保存位置。BT 才显示做种项，HTTP 参数折叠。小窗口底部始终可开始或取消。"],
+  ["pair-code.png","匹配码配对","F04","36,30,43,50","扫码和手动输入并列，桌面端“扫码”没有直接表达要截取屏幕还是用手机。","按动作写“截取屏幕二维码”和“输入对方的码”。失败可直接改为手输，保留已输入内容。"],
+  ["show-code.png","展示传送码","F04","36,30,43,51","二维码和六位码并排很直观。Qt 到零仍显示“0 秒后失效”，复制动作仍可用。","到期显示“已过期”，遮住旧码，禁用复制并突出刷新。取码失败不应把空值写入剪贴板。"],
+  ["add-node.png","添加节点","F01","35,52,48,35","多种协议共用 Endpoint、Access Key、Secret Key、区域和 Bucket。Qt 密码框沿用了普通输入框。","协议决定字段。S3 展示区域和桶，SMB 展示用户名和密码。密钥默认遮蔽，测试连接失败保留已填内容。"],
+  ["login.png","登录","F10","37,36,41,42","原型是邮箱，Qt 另有本机模拟手机号会话。相同的“登录 / 注册”容易让人误判账号已开通。","真实登录先说明验证码去向；演示明确写“进入本机演示”。本机模式不显示云端登录成功。"],
+  ["edit-profile.png","编辑资料","F10","37,32,41,51","只读 ID 与可编辑昵称采用相近的输入框，保存作用域依赖说明文字。","ID 改成可复制文本，保存按钮按所在模式写“保存到本机”或“同步到账号”。保存失败保留修改。"],
+  ["nas-web.png","NAS Web 管理","F08","20,23,78,39","原型像内嵌远端控制台。Qt 展示本机节点统计并跳转浏览器，“局域网”来自固定文案。","改为节点详情的“在浏览器打开控制台”。显示目标主机，未查询到实际监听范围就标未知。普通存储节点不显示远程控制。"],
+  ["tray-windows.png","Windows 托盘","F13","33,28,31,63","有“全部暂停”，同一菜单没有对应的恢复动作。Qt 菜单头和显示窗口项仍引用字母 F。","按队列状态提供“继续已暂停任务”，标注影响数量。菜单品牌图使用鹰标，保留不同任务状态徽标。"],
+  ["task-context-menu.png","任务右键菜单","F05","40,27,40,58","原型并列删除与禁用的彻底删除。Qt 页内批量菜单还包含全部取消，筛选后范围与统计不同。","单项写“移到回收站”，多选写数量。按选中、筛选结果、全队列区分作用域；当前状态无意义的选项隐藏。"],
+  ["task-detail.png","文件详情","F12","37,37,42,38","示例任务仍在下载，底部已有“添加到云盘”和“完成”。完成容易与任务完成混淆。","关闭动作写“关闭”。只有成品可用时才允许上传，否则说明原因。长路径可复制完整值。"],
+  ["completed-context-menu.png","已完成右键菜单","F09","40,26,27,68","打开、文件管理、删除、重新下载和举报混排，两种删除相邻，低频动作占用首层。","首组为打开文件和所在文件夹，重命名与移动归组。移到回收站与永久删除分开，永久操作确认文件名及数量。"]
+];
+const byId = id => document.getElementById(id);
+const page = byId('page');
+screens.forEach((s,i) => page.add(new Option((i+1)+' · '+s[1], i+1)));
+function render() {
+  const n = Number(location.hash.slice(1));
+  const i = Number.isInteger(n) && n >= 1 && n <= screens.length ? n : 1;
+  const [file,title,id,rect,issue,fix] = screens[i-1];
+  page.value = i;
+  byId('prev').disabled = i === 1;
+  byId('next').disabled = i === screens.length;
+  const dark = byId('dark').checked;
+  const path = '../../public/design/ui-next/screens/warm-' + (dark?'dark/':'light/')
+    + String(i + (dark?22:0)).padStart(3,'0') + '-' + file;
+  byId('full').href = byId('shot').src = path;
+  byId('shot').alt = title + '原型';
+  byId('heading').textContent = i + ' / 25 · ' + title;
+  byId('issue').textContent = issue;
+  byId('fix').textContent = fix;
+  const box = byId('box');
+  box.hidden = !byId('mark').checked;
+  box.style.setProperty('--color',id <= 'F05'?'#ac390b':id === 'F13'?'#225791':'#845700');
+  byId('tag').textContent = id;
+  rect.split(',').forEach((v,j) => box.style[['left','top','width','height'][j]] = v+'%');
+}
+page.onchange = () => location.hash = page.value;
+byId('prev').onclick = () => location.hash = Number(page.value)-1;
+byId('next').onclick = () => location.hash = Number(page.value)+1;
+byId('dark').onchange = byId('mark').onchange = window.onhashchange = render;
+render();
+</script>
+</html>
