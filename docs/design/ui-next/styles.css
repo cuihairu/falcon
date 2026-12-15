@@ -998,7 +998,6 @@ body.export-clean * { transition-duration: 0s !important; }
 .blank { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; min-height:430px; background:var(--card); color:var(--text-2); border:1px solid var(--divider); border-radius:12px; }
 .blank strong { font-size:18px; color:var(--text); }
 .blank .ico { width:36px; height:36px; color:var(--accent); }
-#speed { color:var(--text-2); font-variant-numeric:tabular-nums; margin-left:auto; }
 .settings-tabs { margin-bottom:14px; flex-wrap:wrap; }
 summary { cursor:pointer; padding:6px 0; font-weight:600; }
 .modal-demo:has(.modal) { min-height:590px; padding:14px; }
@@ -1092,8 +1091,6 @@ summary { cursor:pointer; padding:6px 0; font-weight:600; }
 .ubuntu-dock span { width:28px; height:28px; display:grid; place-items:center; border-radius:7px; background:#45414a; }
 .ubuntu-dock .ubuntu-active { background:var(--card); }
 .ubuntu-indicator-pop { width:min(300px,calc(100% - 75px)); position:absolute; top:42px; right:10px; padding:12px; border-radius:10px; background:var(--card); box-shadow:var(--shadow-pop); }
-.app:has(.screen[data-screen="tray-windows"].active) #speed,
-.app:has(.screen[data-screen="tray-windows"].active) #recentStats { visibility:hidden; }
 @media(max-width:900px) { .platform-preview-grid { grid-template-columns:1fr; } }
 
 .sidebar > .nav-item { flex:none; margin:3px 0; }
