@@ -486,6 +486,7 @@
     picker.add(new Option((i+1)+'  '+title,name));
   });
   picker.onchange = () => showScreen(picker.value);
+  $('#backToDownloads').onclick = () => showScreen(view,false);
   all('#statsPeriod button').forEach(b=>b.onclick=()=>{
     all('#statsPeriod button').forEach(x=>x.classList.toggle('active',x===b));
     const long=b.dataset.period==='30';
