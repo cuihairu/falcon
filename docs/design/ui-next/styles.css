@@ -1,6 +1,6 @@
 /* ==========================================================================
    Falcon UI · ui-next 设计原型
-   主题系统：3 主题色（warm 橙 / cold 蓝 / graphite 绿）× 亮暗双模式
+   主题系统：7 主题色× 亮暗双模式
    变量命名沿用早期设计的 token 角色定义，便于对照
    ========================================================================== */
 
@@ -161,6 +161,53 @@
   --ok: #4ade80; --warn: #fbbf24; --err: #f87171; --info: #93c5fd;
 }
 
+/* 新色板复用中性底色，卡片和分隔线随强调色轻微偏色。 */
+:root:is([data-theme="violet"],[data-theme="teal"],[data-theme="rose"],[data-theme="amber"]) {
+  --window: color-mix(in srgb, var(--accent) 3%, #fafafa);
+  --divider: color-mix(in srgb, var(--text) 12%, var(--card));
+  --border: color-mix(in srgb, var(--text) 21%, var(--card));
+  --control-bg: color-mix(in srgb, var(--text) 8%, var(--card));
+  --card-hover: color-mix(in srgb, var(--accent) 4%, var(--card));
+  --hover-bg: color-mix(in srgb, var(--accent) 7%, var(--card));
+  --track: var(--control-bg);
+  --accent-soft: color-mix(in srgb, var(--accent) 8%, transparent);
+  --accent-ring: color-mix(in srgb, var(--accent) 30%, transparent);
+  --accent-hover: color-mix(in srgb, var(--accent) 84%, black);
+  --accent-pressed: color-mix(in srgb, var(--accent) 72%, black);
+}
+:root:is([data-theme="violet"],[data-theme="teal"],[data-theme="rose"],[data-theme="amber"])[data-mode="dark"] {
+  --window: color-mix(in srgb, var(--accent) 4%, #101014);
+  --card: color-mix(in srgb, var(--accent) 6%, #19191d);
+  --text: #f6f6fa;
+  --text-2: #c1c1cc;
+  --text-disabled: #9696a4;
+  --accent-text: #13131a;
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --accent-hover: color-mix(in srgb, var(--accent) 80%, white);
+  --accent-pressed: color-mix(in srgb, var(--accent) 85%, black);
+  --shadow: 0 1px 3px #0005;
+  --shadow-pop: 0 12px 40px #0009;
+  --ok: #4ade80; --warn: #fbbf24; --err: #fb8585; --info: #93c5fd;
+}
+:root[data-theme="violet"][data-mode="light"] { --accent: #6d38bd; }
+:root[data-theme="violet"][data-mode="dark"] { --accent: #c7a6ff; }
+:root[data-theme="teal"][data-mode="light"] { --accent: #006b76; }
+:root[data-theme="teal"][data-mode="dark"] { --accent: #52d9e5; }
+:root[data-theme="rose"][data-mode="light"] { --accent: #ac205d; }
+:root[data-theme="rose"][data-mode="dark"] { --accent: #ff96be; }
+:root[data-theme="amber"][data-mode="light"] { --accent: #895500; }
+:root[data-theme="amber"][data-mode="dark"] { --accent: #ffca63; }
+
+#reviewColors { display:inline-flex; gap:6px; }
+[data-set="warm"] { background:#e86529; }
+[data-set="cold"] { background:#4789eb; }
+[data-set="graphite"] { background:#159868; }
+[data-set="violet"] { background:#9260ed; }
+[data-set="teal"] { background:#10aebb; }
+[data-set="rose"] { background:#df4886; }
+[data-set="amber"] { background:#efa921; }
+#reviewColors button:focus-visible { outline:2px solid white; outline-offset:3px; }
+
 /* ==========================================================================
    基础与审查页外壳
    ========================================================================== */
@@ -201,9 +248,6 @@ body {
   transition: transform .12s ease, border-color .12s ease;
 }
 .swatch:hover { transform: scale(1.12); }
-.swatch[data-set="warm"] { background: #c2410c; }
-.swatch[data-set="cold"] { background: #2f6fd0; }
-.swatch[data-set="graphite"] { background: #0b7d59; }
 .swatch.active { border-color: #fff; box-shadow: 0 0 0 2px rgba(255,255,255,.35); }
 .mode-toggle {
   display: inline-flex; border: 1px solid #3a4150; border-radius: 8px; overflow: hidden;
@@ -356,9 +400,6 @@ body {
   border: 2px solid transparent; transition: transform .12s ease, box-shadow .12s ease;
 }
 .q-swatch:hover { transform: scale(1.12); }
-.q-swatch[data-set="warm"] { background: #c2410c; }
-.q-swatch[data-set="cold"] { background: #2f6fd0; }
-.q-swatch[data-set="graphite"] { background: #0b7d59; }
 .q-swatch.active { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--text); }
 
 /* 设置页 · 模式切换（覆盖审查工具条的深色样式） */
@@ -918,7 +959,7 @@ body.export-clean * { transition-duration: 0s !important; }
 .brand-icon { display:block; width:100%; height:100%; object-fit:contain; }
 .logo .mark, .tray-icon, .ts-ico { background:transparent; flex-shrink:0; }
 .tray-icon span { display:block; width:100%; height:100%; }
-.review-bar { gap:14px; padding:10px 18px; font-size:13px; }
+.review-bar { gap:12px; padding:10px 18px; font-size:13px; }
 .review-bar a { color:#ffbc99; }
 #screens { background:#303745; color:white; border:1px solid #657083; border-radius:6px; padding:6px; max-width:195px; }
 .sidebar { padding:12px; }
@@ -969,4 +1010,5 @@ summary { cursor:pointer; padding:6px 0; font-weight:600; }
 #cloudScope, #transferStatus { margin:14px 0; }
 [data-mode=dark] .app { color-scheme:dark; }
 .table-wrap { overflow-x:auto; }
-@media(max-width:960px) { .scale-note {display:none} .sidebar {flex-basis:168px} .content {padding:16px} .toolbar {flex-wrap:wrap} }
+@media(max-width:1250px) { .scale-note {display:none} }
+@media(max-width:960px) { .sidebar {flex-basis:168px} .content {padding:16px} .toolbar {flex-wrap:wrap} }

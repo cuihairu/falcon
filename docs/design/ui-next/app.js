@@ -10,13 +10,29 @@
   var root = document.documentElement;
 
   /* ---------- 主题切换（审查工具条 + 设置页外观区，双向联动）---------- */
-  var THEME_NAMES = { warm: "暖橙（默认）", cold: "冷蓝", graphite: "石墨绿" };
+  const THEME_NAMES = {
+    warm: "暖橙（默认）", cold: "冷蓝", graphite: "石墨绿", violet: "紫罗兰",
+    teal: "青碧", rose: "玫红", amber: "琥珀"
+  };
+  for (const [selector, className] of [["#reviewColors", "swatch"], [".theme-picker", "q-swatch"]]) {
+    const palette = document.querySelector(selector);
+    for (const [id, name] of Object.entries(THEME_NAMES)) {
+      const swatch = document.createElement("button");
+      swatch.className = className;
+      swatch.dataset.set = id;
+      swatch.title = name;
+      swatch.setAttribute("aria-label", name);
+      palette.append(swatch);
+    }
+  }
 
   function setTheme(theme) {
+    if (!Object.hasOwn(THEME_NAMES, theme)) theme = "warm";
     root.setAttribute("data-theme", theme);
     // 同步所有色块：审查工具条 .swatch 与设置页 .q-swatch
     document.querySelectorAll(".swatch, .q-swatch").forEach(function (s) {
-      s.classList.toggle("active", s.getAttribute("data-set") === theme);
+      s.classList.toggle("active", s.dataset.set === theme);
+      s.setAttribute("aria-pressed", String(s.dataset.set === theme));
     });
     var name = THEME_NAMES[theme];
     var note = document.querySelector(".scale-note");

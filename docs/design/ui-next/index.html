@@ -52,9 +52,7 @@
   <div class="brand"><span class="dot"></span>Falcon UI · ui-next</div>
   <div class="review-group">
     <span class="lbl">主题色</span>
-    <span class="swatch active" data-set="warm" title="暖橙（默认）"></span>
-    <span class="swatch" data-set="cold" title="冷蓝"></span>
-    <span class="swatch" data-set="graphite" title="石墨绿"></span>
+    <span id="reviewColors" role="group" aria-label="预览主题色"></span>
   </div>
   <div class="review-group">
     <span class="lbl">模式</span>
@@ -549,11 +547,7 @@
         <div class="settings-tabs segmented"></div>
         <div class="section-card">
           <h3>外观</h3>
-          <div class="setting-row"><div class="s-label">主题色<div class="s-desc">默认暖橙，可切换冷蓝或石墨绿</div></div><div class="s-ctrl"><div class="theme-picker">
-            <span class="q-swatch active" data-set="warm" title="暖橙（默认）"></span>
-            <span class="q-swatch" data-set="cold" title="冷蓝"></span>
-            <span class="q-swatch" data-set="graphite" title="石墨绿"></span>
-          </div><span class="muted tiny" id="themeName">暖橙（默认）</span></div></div>
+          <div class="setting-row"><div class="s-label">主题色<div class="s-desc">浅色和深色分别适配</div></div><div class="s-ctrl"><div class="theme-picker" role="group" aria-label="主题色"></div><span class="muted tiny" id="themeName">暖橙（默认）</span></div></div>
           <div class="setting-row"><div class="s-label">主题模式<div class="s-desc">跟随系统时自动切换浅色/深色</div></div><div class="s-ctrl"><span class="mode-toggle setting-mode">
             <button data-mode="light" class="active">浅色</button>
             <button data-mode="dark">深色</button>
