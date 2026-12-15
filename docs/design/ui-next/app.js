@@ -352,7 +352,7 @@
     if (current!==name && $('.modal',target) && fromNav !== false) previous.push(current);
     if (!$('.modal',target)) previous.length = 0;
     picker.value = name;
-    if (name.startsWith('download-')) {
+    if (name === 'download-card' || name === 'download-table') {
       view = name;
       all('.setting-row .segmented button',settings).forEach((b,i)=>b.classList.toggle('active',i===Number(view==='download-table')));
     }
@@ -482,7 +482,7 @@
   const previous = [];
   screens.forEach((s,i) => {
     const name = s.dataset.screen;
-    const title = name.startsWith('download-') ? '下载中 · '+(name===view?'卡片':'列表') : $('h1',s).textContent;
+    const title = name === 'download-card' || name === 'download-table' ? '下载中 · '+(name===view?'卡片':'列表') : $('h1',s).textContent;
     picker.add(new Option((i+1)+'  '+title,name));
   });
   picker.onchange = () => showScreen(picker.value);
