@@ -277,6 +277,9 @@ void DownloadPage::create_header_bar()
     header_layout_->setContentsMargins(0, 0, 0, 0);
     header_layout_->setObjectName("downloadToolbar");
 
+    page_title_label_ = new QLabel(tr("下载中"), this);
+    page_title_label_->setObjectName("pageTitle");
+    header_layout_->addWidget(page_title_label_);
     header_layout_->addStretch();
 
     auto* segmented = new QWidget(this);
@@ -415,6 +418,9 @@ void DownloadPage::set_view_mode(DownloadViewMode mode)
 void DownloadPage::update_header_for_mode()
 {
     const bool completed = view_mode_ == DownloadViewMode::Completed;
+    if (auto* hero = findChild<QWidget*>(QStringLiteral("downloadHero"))) {
+        hero->hide();
+    }
     // The downloading view already exposes live speed and task counts in the
     // application status bar. Keep the summary cards for completed totals only.
     summary_container_->setVisible(completed);
@@ -430,6 +436,9 @@ void DownloadPage::update_header_for_mode()
     // prominent action in the downloading page header.
     new_task_button_->setVisible(completed);
     more_button_->setVisible(!completed);
+    if (page_title_label_) {
+        page_title_label_->setText(completed ? tr("已完成") : tr("下载中"));
+    }
 
     switch (view_mode_) {
         case DownloadViewMode::Downloading:

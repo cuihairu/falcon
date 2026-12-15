@@ -313,6 +313,7 @@ private:
 
     // 头部区域
     QHBoxLayout* header_layout_;
+    QLabel* page_title_label_ = nullptr;
     QLabel* status_label_;
     QLabel* hero_title_label_ = nullptr;
     QLabel* hero_description_label_ = nullptr;
