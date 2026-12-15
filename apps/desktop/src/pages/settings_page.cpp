@@ -161,8 +161,8 @@ void SettingsPage::apply_settings()
 void SettingsPage::setup_ui()
 {
     auto* main_layout = new QVBoxLayout(this);
-    main_layout->setContentsMargins(18, 18, 18, 18);
-    main_layout->setSpacing(14);
+    main_layout->setContentsMargins(24, 22, 24, 24);
+    main_layout->setSpacing(8);
 
     main_layout->addWidget(create_page_hero());
 
@@ -205,20 +205,15 @@ void SettingsPage::setup_ui()
 QWidget* SettingsPage::create_page_hero()
 {
     auto* hero = new QWidget(this);
-    hero->setObjectName("downloadHero");
+    hero->setObjectName("settingsPageHeader");
 
-    auto* layout = new QVBoxLayout(hero);
-    layout->setContentsMargins(20, 18, 20, 18);
-    layout->setSpacing(4);
+    auto* layout = new QHBoxLayout(hero);
+    layout->setContentsMargins(0, 0, 0, 0);
 
     auto* title = new QLabel(tr("下载器设置"), hero);
-    title->setObjectName("heroTitle");
+    title->setObjectName("pageTitle");
     layout->addWidget(title);
-
-    auto* desc = new QLabel(tr("统一管理主题、连接、限速、通知与下载目录。"), hero);
-    desc->setObjectName("heroDescription");
-    desc->setWordWrap(true);
-    layout->addWidget(desc);
+    layout->addStretch(1);
 
     return hero;
 }
