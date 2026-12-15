@@ -125,10 +125,14 @@
       </div>
       </nav>
       <div class="nav-item" data-screen="settings"><svg viewBox="0 0 24 24" class="ico"><use href="#i-settings"/></svg>偏好设置</div>
-      <button id="recentStats" aria-haspopup="dialog" aria-label="查看近期下载统计">
-        <span>今日下载 <strong></strong> ›</span>
-        <span class="source-bar"><i></i></span>
-        <span class="source-labels"></span>
+      <button id="recentStats" aria-expanded="false" aria-controls="recentPanel">
+        <span class="live-summary"><span><i class="live-dot"></i>下载中 <strong id="runningCount"></strong> 项</span><span><strong id="runningSpeed"></strong></span><span class="expand-mark">⌃</span></span>
+        <span id="recentPanel" hidden>
+          <span class="recent-heading">最近下载统计 <small>近 7 天</small></span>
+          <span class="source-bar"><i></i></span>
+          <span class="source-labels"></span>
+          <span class="category-stats"></span>
+        </span>
       </button>
     </aside>
 

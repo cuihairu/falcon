@@ -99,15 +99,12 @@
     return b;
   }
   // Fixture amounts in decimal MB. Peer counts cannot be used to infer traffic.
-  const periods = [
-    {label:'今日', origin:3200, p2p:3200},
-    {label:'近 7 天', origin:18600, p2p:12400},
-    {label:'近 30 天', origin:45360, p2p:62640}
-  ];
-  const sourceDialog = $('#sourceDialog');
+  const recentStats = {total:18600, origin:11160, p2p:7440, categories:[['影视',8120],['软件',5960],['文档',2840],['其他',1680]]};
   const recent = $('#recentStats');
+  const recentPanel = $('#recentPanel');
   const statsSwitch = $('#statsSwitch');
   const formatVolume = mb => mb >= 1000 ? Number((mb/1000).toFixed(2))+' GB' : Number(mb.toFixed(2))+' MB';
+  const formatSpeed = mb => mb >= 1 ? mb.toFixed(1)+' MB/s' : Math.round(mb*1024)+' KB/s';
   function showBreakdown(container, {origin, p2p}) {
     const total = origin + p2p;
     const share = Math.round(origin / total * 100);
@@ -117,6 +114,12 @@
       ' '+(i ? 100-share : share)+'%</span>').join('');
   }
   function openSources(task) {
+    const sourceDialog = $('#sourceDialog');
+    const periods = [
+      {label:'今日', origin:3200, p2p:3200},
+      {label:'近 7 天', origin:18600, p2p:12400},
+      {label:'近 30 天', origin:45360, p2p:62640}
+    ];
     const ranges = $('#sourceRanges');
     const body = $('#sourceBody');
     $('#sourceTitle').textContent = task ? '下载来源' : '近期下载统计';
@@ -147,11 +150,12 @@
     btn.setAttribute('aria-haspopup','dialog');
     return btn;
   }
-  $('button',sourceDialog).onclick = () => sourceDialog.close();
-  sourceDialog.onkeydown = e => e.stopPropagation();
-  $('strong',recent).textContent = formatVolume(periods[0].origin + periods[0].p2p);
-  showBreakdown(recent,periods[0]);
-  recent.onclick = () => openSources();
+  $('#runningCount').textContent = tasks.filter(t=>t.state==='下载中').length;
+  $('#runningSpeed').textContent = formatSpeed(tasks.filter(t=>t.state==='下载中').reduce((n,t)=>n+t.speed,0));
+  recentPanel.querySelector('.source-bar i').style.width = (recentStats.origin/recentStats.total*100)+'%';
+  recentPanel.querySelector('.source-labels').innerHTML = '<span>原站 <b>'+formatVolume(recentStats.origin)+'</b></span><span>P2P <b>'+formatVolume(recentStats.p2p)+'</b></span>';
+  recentPanel.querySelector('.category-stats').innerHTML = recentStats.categories.map(([name,size])=>'<span>'+name+'<b>'+formatVolume(size)+'</b></span>').join('');
+  recent.onclick = () => { recentPanel.hidden = !recentPanel.hidden; recent.setAttribute('aria-expanded',String(!recentPanel.hidden)); };
   const statsKey = 'falcon.ui-next.showStats';
   function displayStats(enabled) {
     recent.hidden = !enabled;
@@ -163,6 +167,8 @@
     displayStats(recent.hidden);
     try { localStorage.setItem(statsKey,String(!recent.hidden)); } catch { /* Keep session preference. */ }
   };
+  document.querySelector('#sourceDialog button').onclick = () => $('#sourceDialog').close();
+  $('#sourceDialog').onkeydown = e => e.stopPropagation();
 
   function toggleTask(task) {
     task.state = task.state === '下载中' ? '已暂停' : '下载中';
@@ -175,6 +181,8 @@
     const running = data.filter(t => t.state === '下载中');
     $('.nav-item .badge').textContent = data.length;
     $('#speed').textContent = running.reduce((sum,t) => sum+t.speed,0).toFixed(1) + ' MB/s';
+    $('#runningCount').textContent = running.length;
+    $('#runningSpeed').textContent = formatSpeed(running.reduce((sum,t)=>sum+t.speed,0));
     for (const panel of all('.queue')) {
       const page = panel.closest('.screen');
       const cards = panel.dataset.view === 'card';
