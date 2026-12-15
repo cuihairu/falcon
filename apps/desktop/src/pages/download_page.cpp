@@ -415,7 +415,9 @@ void DownloadPage::set_view_mode(DownloadViewMode mode)
 void DownloadPage::update_header_for_mode()
 {
     const bool completed = view_mode_ == DownloadViewMode::Completed;
-    summary_container_->setVisible(!completed);
+    // The downloading view already exposes live speed and task counts in the
+    // application status bar. Keep the summary cards for completed totals only.
+    summary_container_->setVisible(completed);
     grid_view_button_->parentWidget()->setVisible(!completed);
     new_task_button_->setText(completed ? tr("批量操作") : tr("新建下载"));
     new_task_button_->setObjectName(completed ? "downloadBatchButton" : "primaryButton");
@@ -424,6 +426,9 @@ void DownloadPage::update_header_for_mode()
         : icons::themed(icons::Id::Plus, icons::ColorRole::AccentText));
     new_task_button_->style()->unpolish(new_task_button_);
     new_task_button_->style()->polish(new_task_button_);
+    // New download is available from the application toolbar. Avoid a second
+    // prominent action in the downloading page header.
+    new_task_button_->setVisible(completed);
     more_button_->setVisible(!completed);
 
     switch (view_mode_) {
