@@ -71,7 +71,7 @@ TEST(ProtoPageLayoutTest, HeaderHasConsistentPageGuttersAcrossDeviceAndSocialPag
         page->show();
         QApplication::processEvents();
 
-        auto* header = page->findChild<QWidget*>(QStringLiteral("downloadHero"));
+        auto* header = page->findChild<QWidget*>(QStringLiteral("protoPageHeader"));
         ASSERT_NE(header, nullptr);
         EXPECT_GE(header->geometry().left(), 24);
         EXPECT_GE(page->width() - header->geometry().right() - 1, 24);

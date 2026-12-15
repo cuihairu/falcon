@@ -30,19 +30,17 @@ void ProtoPage::setup_ui()
     // Align the header card with the cards in the scroll body and keep it away
     // from the main window's right edge. The content layout's horizontal
     // inset moves to the root so both sections share one page gutter.
-    root->setContentsMargins(24, 14, 24, 18);
+    root->setContentsMargins(24, 22, 24, 24);
     root->setSpacing(8);
 
     header_host_ = new QWidget(this);
-    header_host_->setObjectName("downloadHero");
-    header_host_->setAttribute(Qt::WA_StyledBackground, true);
-    elevation::apply(header_host_, elevation::Level::Card);
+    header_host_->setObjectName("protoPageHeader");
     header_top_ = new QHBoxLayout(header_host_);
-    header_top_->setContentsMargins(18, 14, 18, 14);
+    header_top_->setContentsMargins(0, 0, 0, 0);
     header_top_->setSpacing(12);
 
     header_layout_ = new QVBoxLayout();
-    header_layout_->setSpacing(4);
+    header_layout_->setSpacing(2);
     header_top_->addLayout(header_layout_, 1);
 
     root->addWidget(header_host_);
@@ -54,7 +52,7 @@ void ProtoPage::setup_ui()
 
     auto* scroll_body = new QWidget(scroll);
     content_layout_ = new QVBoxLayout(scroll_body);
-    content_layout_->setContentsMargins(0, 8, 0, 24);
+    content_layout_->setContentsMargins(0, 0, 0, 24);
     content_layout_->setSpacing(12);
     // 内容顶对齐：clear_content 全清会把构造期补的 addStretch 一并带走
     // （refresh 每轮都过 clear），此后布局无弹簧——内容不足一屏的页面
@@ -81,7 +79,7 @@ void ProtoPage::set_header(const QString& title, const QString& subtitle,
     }
 
     auto* title_label = new QLabel(title, header_host_);
-    title_label->setObjectName("heroTitle");
+    title_label->setObjectName("pageTitle");
     header_layout_->addWidget(title_label);
 
     auto* subtitle_label = new QLabel(subtitle, header_host_);

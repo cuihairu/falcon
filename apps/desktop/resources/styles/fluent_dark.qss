@@ -1015,7 +1015,8 @@ QLabel#statusChip[chipStatus="failed"] {
 
 #cloudPageHeader,
 #trashPageHeader,
-#discoveryPageHeader {
+#discoveryPageHeader,
+#protoPageHeader {
     background: transparent;
     border: none;
 }
