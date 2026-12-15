@@ -482,12 +482,12 @@ ShowCodeDialog::ShowCodeDialog(QWidget* parent, const QString& purpose)
     , purpose_(purpose)
 {
     setWindowTitle(tr("展示传送码"));
-    resize(520, 470);
+    resize(520, 400);
     regenerate();
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(22, 20, 22, 20);
-    layout->setSpacing(12);
+    layout->setSpacing(10);
 
     auto* title = new QLabel(tr("展示传送码"), this);
     title->setObjectName("heroTitle");
@@ -500,31 +500,51 @@ ShowCodeDialog::ShowCodeDialog(QWidget* parent, const QString& purpose)
     qr_label_ = new QLabel(this);
     qr_label_->setAlignment(Qt::AlignCenter);
     qr_label_->setObjectName("summaryCard");
-    qr_label_->setMinimumHeight(160);
+    qr_label_->setFixedSize(184, 184);
     qr_label_->setFrameShape(QFrame::Box);
-    qr_label_->setToolTip(tr("扫码与下方 6 位码等价；这是标准二维码，可用手机相机扫描。"));
-    layout->addWidget(qr_label_);
+    qr_label_->setToolTip(tr("这是标准二维码，可用手机相机扫描。"));
+    auto* content = new QHBoxLayout();
+    content->setSpacing(20);
+    content->addWidget(qr_label_, 0, Qt::AlignTop);
+
+    auto* code_panel = new QVBoxLayout();
+    code_panel->setSpacing(8);
+    auto* code_caption = new QLabel(tr("6 位传送码"), this);
+    code_caption->setObjectName("cardInfoLabel");
+    code_panel->addWidget(code_caption);
 
     code_label_ = new QLabel(code_, this);
     code_label_->setObjectName("summaryValue");
-    code_label_->setAlignment(Qt::AlignCenter);
+    code_label_->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     QFont big = code_label_->font();
     big.setPointSizeF(big.pointSizeF() + 12);
     big.setBold(true);
     code_label_->setFont(big);
-    layout->addWidget(code_label_);
+    code_panel->addWidget(code_label_);
 
     countdown_label_ = new QLabel(this);
     countdown_label_->setObjectName("sectionLabel");
-    countdown_label_->setAlignment(Qt::AlignCenter);
-    layout->addWidget(countdown_label_);
+    countdown_label_->setAlignment(Qt::AlignLeft);
+    code_panel->addWidget(countdown_label_);
+    auto* privacy = new QLabel(
+        tr("一次性 · 配对成功后立即作废\n中继服务器看不到码与密钥"), this);
+    privacy->setObjectName("cardInfoLabel");
+    privacy->setWordWrap(true);
+    code_panel->addWidget(privacy);
 
-    layout->addWidget(notice(tr("一次性 · 120 秒内有效，配对成功后立即作废；码与密钥不会离开本机。"), this));
-
+    auto* code_actions = new QHBoxLayout();
     auto* copy = new QPushButton(tr("复制码"), this);
     connect(copy, &QPushButton::clicked, this, &ShowCodeDialog::copy_code);
     auto* refresh = new QPushButton(tr("刷新码"), this);
     connect(refresh, &QPushButton::clicked, this, &ShowCodeDialog::refresh_code);
+    code_actions->addWidget(copy);
+    code_actions->addWidget(refresh);
+    code_panel->addLayout(code_actions);
+    code_panel->addStretch(1);
+    content->addLayout(code_panel, 1);
+    layout->addLayout(content);
+
+    layout->addWidget(notice(tr("120 秒内有效；给自己的设备，配对后会出现在跨设备列表。"), this));
     auto* done = new QPushButton(tr("完成"), this);
     done->setObjectName("primaryButton");
     connect(done, &QPushButton::clicked, this, &QDialog::accept);
