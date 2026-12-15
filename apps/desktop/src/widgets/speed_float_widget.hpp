@@ -27,6 +27,7 @@
 class QFrame;
 class QLabel;
 class QProgressBar;
+class QPushButton;
 class QToolButton;
 
 namespace falcon::desktop {
@@ -103,6 +104,9 @@ signals:
     /// 右键菜单「关闭浮窗」(宿主负责隐藏 + 持久化关闭状态)
     void close_requested();
 
+    /// 詳情卡片底部点击请求显示主窗口
+    void open_main_requested();
+
 protected:
     void contextMenuEvent(QContextMenuEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
@@ -129,6 +133,9 @@ private:
     QLabel* percent_label_ = nullptr;
     QLabel* speed_label_ = nullptr;
     QLabel* task_count_label_ = nullptr;
+    QToolButton* compact_button_ = nullptr;
+    QToolButton* collapse_button_ = nullptr;
+    QPushButton* open_main_button_ = nullptr;
     QFrame* card_ = nullptr;  // 不透明卡片本体(窗体只当透明影子画布)
 
     bool show_active_tasks_ = true;
@@ -136,7 +143,7 @@ private:
     SizePreset size_preset_ = SizePreset::Small;   // B21①: 默认紧凑档
     int opacity_percent_ = 90;
     bool click_through_ = false;
-    bool compact_ = false;   // 胶囊态（原型两态之一）
+    bool compact_ = true;    // 原型默认态：迷你速度胶囊
     bool dragging_ = false;
     QPoint drag_offset_;
 };

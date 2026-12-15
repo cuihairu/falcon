@@ -22,10 +22,12 @@
 #include <QGraphicsDropShadowEffect>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QLabel>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QProgressBar>
+#include <QPushButton>
 #include <QShowEvent>
 #include <QToolButton>
 #include <QUrl>
@@ -77,6 +79,7 @@ SpeedFloatWidget::SpeedFloatWidget(QWidget* parent)
     setToolTip(tr("拖动移动位置 · 右键更多操作"));
 
     setup_ui();
+    setCompact(compact_);
     set_size_preset(size_preset_);
     restyle();
 }
@@ -122,6 +125,15 @@ void SpeedFloatWidget::setup_ui()
     name_label_->setTextInteractionFlags(Qt::NoTextInteraction);
     top_row->addWidget(name_label_, /*stretch=*/1);
 
+    collapse_button_ = new QToolButton(card_);
+    collapse_button_->setObjectName("floatCollapseButton");
+    collapse_button_->setAutoRaise(true);
+    collapse_button_->setText(QStringLiteral("−"));
+    collapse_button_->setToolTip(tr("收起为速度胶囊"));
+    connect(collapse_button_, &QToolButton::clicked, this,
+            [this]() { setCompact(true); });
+    top_row->addWidget(collapse_button_);
+
     pause_button_ = new QToolButton(card_);
     pause_button_->setObjectName("floatPauseButton");
     pause_button_->setAutoRaise(true);
@@ -157,12 +169,30 @@ void SpeedFloatWidget::setup_ui()
     speed_label_->setObjectName("floatMetaLabel");
     meta_row->addWidget(speed_label_);
 
+    compact_button_ = new QToolButton(card_);
+    compact_button_->setObjectName("floatCompactButton");
+    compact_button_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    compact_button_->setIcon(QIcon(QStringLiteral(":/icons/falcon-mark.svg")));
+    compact_button_->setIconSize(QSize(20, 20));
+    compact_button_->setToolTip(tr("展开下载详情"));
+    connect(compact_button_, &QToolButton::clicked, this,
+            [this]() { setCompact(false); });
+    meta_row->insertWidget(0, compact_button_);
+
     meta_row->addStretch();
 
     task_count_label_ = new QLabel(card_);
     task_count_label_->setObjectName("floatMetaLabel");
     meta_row->addWidget(task_count_label_);
     root->addLayout(meta_row);
+
+    open_main_button_ = new QPushButton(tr("点击展开主界面查看任务详情"), card_);
+    open_main_button_->setObjectName("floatOpenMainButton");
+    open_main_button_->setFlat(true);
+    open_main_button_->setCursor(Qt::PointingHandCursor);
+    connect(open_main_button_, &QPushButton::clicked, this,
+            &SpeedFloatWidget::open_main_requested);
+    root->addWidget(open_main_button_);
 }
 
 void SpeedFloatWidget::apply_theme(ThemeType theme)
@@ -240,6 +270,10 @@ void SpeedFloatWidget::setCompact(bool compact)
     // 胶囊态：只保留速度标签，其余控件隐藏；布局自动收缩，窗口按内容重算高度。
     // 详情态：恢复所有控件（各自显示开关仍由 show_active_tasks_ 等控制）。
     if (name_label_) name_label_->setVisible(!compact);
+    if (collapse_button_) collapse_button_->setVisible(!compact);
+    if (compact_button_) compact_button_->setVisible(compact);
+    if (speed_label_) speed_label_->setVisible(!compact);
+    if (open_main_button_) open_main_button_->setVisible(!compact);
     if (pause_button_) pause_button_->setVisible(!compact && preview_.has_task);
     if (progress_bar_) progress_bar_->setVisible(!compact && show_total_progress_);
     if (percent_label_) percent_label_->setVisible(!compact && show_total_progress_);
@@ -281,6 +315,7 @@ void SpeedFloatWidget::refresh_display()
 
     // 元信息行:速度 | 任务数(两格,各自独立布局约束)
     speed_label_->setText(tr("⬇ %1").arg(format_speed(stats_.download_speed)));
+    compact_button_->setText(tr("↑ %1").arg(format_speed(stats_.download_speed)));
     task_count_label_->setText(tr("%1 个任务").arg(stats_.active_tasks));
     task_count_label_->setVisible(!compact_ && show_active_tasks_);
     // 详情态下文件名/暂停钮随任务存在性恢复（setCompact(true) 时已隐藏）
@@ -323,6 +358,16 @@ void SpeedFloatWidget::restyle()
         "  padding: 1px 10px; font-size: 11px; }"
         "#floatPauseButton:hover:enabled { color: %5; border-color: %5; }"
         "#floatPauseButton:disabled { color: %6; border-color: %2; }"
+        "#floatCollapseButton { color: %4; background: transparent;"
+        "  border: none; font-size: 18px; padding: 0 5px; }"
+        "#floatCollapseButton:hover { color: %5; }"
+        "#floatCompactButton { color: %3; background: transparent;"
+        "  border: none; border-radius: 10px; padding: 2px 8px;"
+        "  font-size: 12px; font-weight: 600; }"
+        "#floatCompactButton:hover { background: %2; }"
+        "#floatOpenMainButton { color: %4; background: transparent;"
+        "  border: none; font-size: 11px; padding: 2px; }"
+        "#floatOpenMainButton:hover { color: %5; }"
         "#floatProgressBar { background: %7; border: none;"
         "  border-radius: 3px; min-height: 6px; max-height: 6px; }"
         "#floatProgressBar::chunk { background: %5; border-radius: 3px; }")

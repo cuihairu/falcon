@@ -26,7 +26,9 @@
 #include <QLabel>
 #include <QFont>
 #include <QPalette>
+#include <QPushButton>
 #include <QStyle>
+#include <QToolButton>
 #include <QVariant>
 #include <gtest/gtest.h>
 
@@ -45,6 +47,35 @@ QString family_key(ThemeFamily family)
     return family == ThemeFamily::Warm   ? QStringLiteral("warm")
            : family == ThemeFamily::Cold ? QStringLiteral("cold")
                                         : QStringLiteral("graphite");
+}
+
+TEST(SpeedFloatWidgetTest, PrototypeCapsuleAndDetailControlsToggleStates)
+{
+    SpeedFloatWidget widget;
+    auto* compact = widget.findChild<QToolButton*>("floatCompactButton");
+    auto* collapse = widget.findChild<QToolButton*>("floatCollapseButton");
+    auto* speed = widget.findChild<QLabel*>("floatMetaLabel");
+    auto* open_main = widget.findChild<QPushButton*>("floatOpenMainButton");
+    ASSERT_NE(compact, nullptr);
+    ASSERT_NE(collapse, nullptr);
+    ASSERT_NE(speed, nullptr);
+    ASSERT_NE(open_main, nullptr);
+
+    widget.setCompact(true);
+    EXPECT_FALSE(compact->isHidden());
+    EXPECT_TRUE(collapse->isHidden());
+    EXPECT_TRUE(speed->isHidden());
+    compact->click();
+    EXPECT_FALSE(widget.is_compact());
+    EXPECT_FALSE(collapse->isHidden());
+    EXPECT_FALSE(open_main->isHidden());
+    bool open_requested = false;
+    QObject::connect(&widget, &SpeedFloatWidget::open_main_requested,
+                     [&open_requested]() { open_requested = true; });
+    open_main->click();
+    EXPECT_TRUE(open_requested);
+    collapse->click();
+    EXPECT_TRUE(widget.is_compact());
 }
 
 class ThemeManagerTest : public ::testing::Test {

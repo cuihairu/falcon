@@ -216,6 +216,12 @@ void MainWindow::setup_speed_float()
         }
     });
 
+    connect(speed_float_, &SpeedFloatWidget::open_main_requested, this, [this]() {
+        showNormal();
+        raise();
+        activateWindow();
+    });
+
     // 恢复上次位置；无记录默认停靠主屏右下角
     QSettings settings;
     settings.beginGroup("desktop");
