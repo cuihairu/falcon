@@ -730,32 +730,40 @@ PairCodeDialog::PairCodeDialog(QWidget* parent)
 
     scan_pane_ = new QWidget(this);
     auto* scan_layout = new QVBoxLayout(scan_pane_);
-    auto* scan_hint = new QLabel(
-        tr("用手机扫描对方展示的二维码后，把得到的配对码粘贴到下方；与手动输入完全等价。"),
-        scan_pane_);
-    scan_hint->setObjectName("heroDescription");
-    scan_hint->setWordWrap(true);
-    scan_layout->addWidget(scan_hint);
-
     scan_code_edit_ = new QLineEdit(scan_pane_);
     scan_code_edit_->setObjectName(QStringLiteral("scanCodeEdit"));
     scan_code_edit_->setPlaceholderText(tr("粘贴扫码得到的配对码"));
     scan_code_edit_->setMaxLength(24);
-    scan_layout->addWidget(scan_code_edit_);
+    scan_code_edit_->hide();
 
-    auto* paste_button = new QPushButton(tr("从剪贴板粘贴"), scan_pane_);
-    connect(paste_button, &QPushButton::clicked, this, &PairCodeDialog::paste_from_clipboard);
-    scan_layout->addWidget(paste_button);
+    auto* scan_box = new QFrame(scan_pane_);
+    scan_box->setObjectName(QStringLiteral("pairScanBox"));
+    auto* scan_box_layout = new QVBoxLayout(scan_box);
+    scan_box_layout->setContentsMargins(20, 20, 20, 20);
+    scan_box_layout->setSpacing(8);
+    auto* scan_title = new QLabel(tr("在屏幕上框选对方的二维码"), scan_box);
+    scan_title->setAlignment(Qt::AlignCenter);
+    scan_box_layout->addWidget(scan_title);
+    auto* scan_hint = new QLabel(
+        tr("扫码会自动填入配对码，与手动输入等价。"), scan_box);
+    scan_hint->setObjectName("cardInfoLabel");
+    scan_hint->setWordWrap(true);
+    scan_hint->setAlignment(Qt::AlignCenter);
+    scan_box_layout->addWidget(scan_hint);
 
     // UI-SEND-007：桌面直接读取屏上展示码——拉框截取 → 本地解码 → 与手输同流程
-    auto* screen_button = new QPushButton(tr("截屏识别屏上二维码"), scan_pane_);
+    auto* screen_button = new QPushButton(tr("截取屏幕二维码"), scan_box);
     screen_button->setObjectName(QStringLiteral("screenScanButton"));
+    screen_button->setCursor(Qt::PointingHandCursor);
     connect(screen_button, &QPushButton::clicked,
             this, &PairCodeDialog::pick_from_screen);
-    scan_layout->addWidget(screen_button);
-    scan_layout->addWidget(new QLabel(
-        tr("点击后拖框圈住对方窗口上的二维码，识别后自动填入，后续流程与手输完全相同。"),
-        scan_pane_), 0, Qt::AlignLeft);
+    scan_box_layout->addWidget(screen_button, 0, Qt::AlignHCenter);
+    scan_layout->addWidget(scan_box);
+    auto* paste_button = new QPushButton(tr("从剪贴板粘贴配对码"), scan_pane_);
+    paste_button->setObjectName("toolButton");
+    paste_button->setCursor(Qt::PointingHandCursor);
+    connect(paste_button, &QPushButton::clicked, this, &PairCodeDialog::paste_from_clipboard);
+    scan_layout->addWidget(paste_button, 0, Qt::AlignHCenter);
     scan_layout->addStretch(1);
     layout->addWidget(scan_pane_);
 

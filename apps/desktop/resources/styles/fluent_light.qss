@@ -580,6 +580,12 @@ QGroupBox {
     font-size: 14px;
 }
 
+QFrame#pairScanBox {
+    background-color: {{window}};
+    border: 1px dashed {{card}};
+    border-radius: {{radius_card}}px;
+}
+
 /* Keep the title inside the card padding area to prevent clipping. */
 QGroupBox::title {
     subcontrol-origin: padding;
