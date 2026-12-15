@@ -20,6 +20,7 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QToolButton>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -89,6 +90,26 @@ TEST(AddDownloadDialogTest, UserAgentIsPlainLineEditPrefilled)
     dialog.set_request_user_agent(QStringLiteral(" "));
     EXPECT_EQ(dialog.get_user_agent(), QStringLiteral("custom-agent/2.0"))
         << "空串不得清掉已有值";
+}
+
+TEST(AddDownloadDialogTest, AdvancedOptionsStartCollapsedAndCanBeExpanded)
+{
+    UrlInfo info;
+    AddDownloadDialog dialog(info);
+
+    QWidget* options = dialog.findChild<QWidget*>(QStringLiteral("advancedOptions"));
+    ASSERT_NE(options, nullptr);
+    auto* toggle = options->findChild<QToolButton*>();
+    ASSERT_NE(toggle, nullptr);
+    EXPECT_EQ(toggle->text(), QStringLiteral("高级选项"));
+    EXPECT_FALSE(toggle->isChecked());
+
+    auto* fields = options->findChild<QWidget*>(QStringLiteral("advancedOptionsFields"));
+    ASSERT_NE(fields, nullptr);
+    EXPECT_TRUE(fields->isHidden());
+
+    toggle->setChecked(true);
+    EXPECT_FALSE(fields->isHidden());
 }
 
 }  // namespace

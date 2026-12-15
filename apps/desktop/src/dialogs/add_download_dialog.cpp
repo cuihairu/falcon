@@ -19,6 +19,7 @@
 #include <QGuiApplication>
 #include <QScreen>
 #include <QScrollArea>
+#include <QToolButton>
 
 namespace falcon::desktop {
 
@@ -45,7 +46,7 @@ AddDownloadDialog::AddDownloadDialog(const UrlInfo& url_info, QWidget* parent)
     , cancel_button_(nullptr)
 {
     setup_ui();
-    setWindowTitle(tr("添加下载任务"));
+    setWindowTitle(tr("新建下载"));
     setModal(true);
 
     const QScreen* screen = parentWidget() ? parentWidget()->screen()
@@ -262,18 +263,18 @@ void AddDownloadDialog::setup_ui()
 QWidget* AddDownloadDialog::create_page_hero()
 {
     auto* hero = new QWidget(this);
-    hero->setObjectName("downloadHero");
+    hero->setObjectName("addDownloadHeader");
 
     auto* layout = new QVBoxLayout(hero);
-    layout->setContentsMargins(18, 16, 18, 16);
-    layout->setSpacing(4);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(3);
 
-    auto* title = new QLabel(tr("添加下载任务"), hero);
-    title->setObjectName("heroTitle");
+    auto* title = new QLabel(tr("新建下载"), hero);
+    title->setObjectName("pageTitle");
     layout->addWidget(title);
 
-    auto* desc = new QLabel(tr("确认文件名、保存目录与请求参数后开始下载。"), hero);
-    desc->setObjectName("heroDescription");
+    auto* desc = new QLabel(tr("粘贴下载地址或磁力链接，确认保存位置。"), hero);
+    desc->setObjectName("cardInfoLabel");
     desc->setWordWrap(true);
     layout->addWidget(desc);
 
@@ -282,7 +283,7 @@ QWidget* AddDownloadDialog::create_page_hero()
 
 QWidget* AddDownloadDialog::create_url_section_widget()
 {
-    auto* group = new QGroupBox(tr("URL"), this);
+    auto* group = new QGroupBox(tr("下载链接"), this);
 
     auto* layout = new QVBoxLayout(group);
     layout->setSpacing(12);
@@ -359,18 +360,40 @@ QWidget* AddDownloadDialog::create_file_section_widget()
 
 QWidget* AddDownloadDialog::create_options_section_widget()
 {
-    auto* group = new QGroupBox(tr("高级"), this);
+    auto* group = new QWidget(this);
+    group->setObjectName("advancedOptions");
 
-    auto* layout = new QFormLayout(group);
-    layout->setSpacing(12);
-    layout->setLabelAlignment(Qt::AlignRight);
+    auto* layout = new QVBoxLayout(group);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(8);
+    auto* toggle = new QToolButton(group);
+    toggle->setText(tr("高级选项"));
+    toggle->setCheckable(true);
+    toggle->setChecked(false);
+    toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    toggle->setArrowType(Qt::RightArrow);
+    toggle->setCursor(Qt::PointingHandCursor);
+    layout->addWidget(toggle, 0, Qt::AlignLeft);
+
+    auto* fields = new QWidget(group);
+    fields->setObjectName("advancedOptionsFields");
+    auto* form = new QFormLayout(fields);
+    form->setContentsMargins(0, 0, 0, 0);
+    form->setSpacing(12);
+    form->setLabelAlignment(Qt::AlignRight);
+    fields->hide();
+    layout->addWidget(fields);
+    connect(toggle, &QToolButton::toggled, fields, &QWidget::setVisible);
+    connect(toggle, &QToolButton::toggled, toggle, [toggle](bool expanded) {
+        toggle->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+    });
 
     // Connections
     auto* conn_label = new QLabel(tr("连接数："), this);
     connections_spin_ = new QSpinBox(this);
     connections_spin_->setRange(1, 16);
     connections_spin_->setValue(4);
-    layout->addRow(conn_label, connections_spin_);
+    form->addRow(conn_label, connections_spin_);
 
     // 做种策略（BitTorrent；aria2 seed-ratio / seed-time 同语义）
     auto* seed_ratio_label = new QLabel(tr("做种份额比："), this);
@@ -381,7 +404,7 @@ QWidget* AddDownloadDialog::create_options_section_widget()
     seed_ratio_spin_->setValue(1.0);
     seed_ratio_spin_->setToolTip(
         tr("上传量达到下载量的该倍数后停止做种；0 = 不按份额停止"));
-    layout->addRow(seed_ratio_label, seed_ratio_spin_);
+    form->addRow(seed_ratio_label, seed_ratio_spin_);
 
     auto* seed_time_label = new QLabel(tr("做种时长："), this);
     seed_time_spin_ = new QSpinBox(this);
@@ -391,19 +414,19 @@ QWidget* AddDownloadDialog::create_options_section_widget()
     seed_time_spin_->setSpecialValueText(tr("不限时"));
     seed_time_spin_->setToolTip(
         tr("下载完成后持续做种的最长时间；0 = 不限时"));
-    layout->addRow(seed_time_label, seed_time_spin_);
+    form->addRow(seed_time_label, seed_time_spin_);
 
     // User agent：原型是纯输入框（value="Falcon/1.0"），不挂预设下拉
     // （UI-RD-002 差异 44）
     auto* ua_label = new QLabel(tr("User Agent："), this);
     user_agent_edit_ = new QLineEdit(QStringLiteral("Falcon/1.0"), this);
-    layout->addRow(ua_label, user_agent_edit_);
+    form->addRow(ua_label, user_agent_edit_);
 
     // Referrer
     auto* ref_label = new QLabel(tr("Referer："), this);
     referrer_edit_ = new QLineEdit(this);
     referrer_edit_->setPlaceholderText("https://example.com/");
-    layout->addRow(ref_label, referrer_edit_);
+    form->addRow(ref_label, referrer_edit_);
 
     // Cookies
     auto* cookie_label = new QLabel(tr("Cookies："), this);
@@ -411,7 +434,7 @@ QWidget* AddDownloadDialog::create_options_section_widget()
     cookies_edit_->setPlaceholderText("name=value; ...");
     cookies_edit_->setMaximumBlockCount(50);
     cookies_edit_->setFixedHeight(72);
-    layout->addRow(cookie_label, cookies_edit_);
+    form->addRow(cookie_label, cookies_edit_);
 
     return group;
 }
