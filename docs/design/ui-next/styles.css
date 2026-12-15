@@ -1092,7 +1092,8 @@ summary { cursor:pointer; padding:6px 0; font-weight:600; }
 .ubuntu-dock span { width:28px; height:28px; display:grid; place-items:center; border-radius:7px; background:#45414a; }
 .ubuntu-dock .ubuntu-active { background:var(--card); }
 .ubuntu-indicator-pop { width:min(300px,calc(100% - 75px)); position:absolute; top:42px; right:10px; padding:12px; border-radius:10px; background:var(--card); box-shadow:var(--shadow-pop); }
-.app:has(.screen[data-screen="tray-windows"].active) #speed { visibility:hidden; }
+.app:has(.screen[data-screen="tray-windows"].active) #speed,
+.app:has(.screen[data-screen="tray-windows"].active) #recentStats { visibility:hidden; }
 @media(max-width:900px) { .platform-preview-grid { grid-template-columns:1fr; } }
 
 .sidebar > .nav-item { flex:none; margin:3px 0; }
