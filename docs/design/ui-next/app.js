@@ -101,7 +101,6 @@
   // Fixture amounts in decimal MB. Peer counts cannot be used to infer traffic.
   const recentStats = {total:18600, origin:11160, p2p:7440, categories:[['影视',8120],['软件',5960],['文档',2840],['其他',1680]]};
   const recent = $('#recentStats');
-  const recentPanel = $('#recentPanel');
   const statsSwitch = $('#statsSwitch');
   const formatVolume = mb => mb >= 1000 ? Number((mb/1000).toFixed(2))+' GB' : Number(mb.toFixed(2))+' MB';
   const formatSpeed = mb => mb >= 1 ? mb.toFixed(1)+' MB/s' : Math.round(mb*1024)+' KB/s';
@@ -152,10 +151,7 @@
   }
   $('#runningCount').textContent = tasks.filter(t=>t.state==='下载中').length;
   $('#runningSpeed').textContent = formatSpeed(tasks.filter(t=>t.state==='下载中').reduce((n,t)=>n+t.speed,0));
-  recentPanel.querySelector('.source-bar i').style.width = (recentStats.origin/recentStats.total*100)+'%';
-  recentPanel.querySelector('.source-labels').innerHTML = '<span>原站 <b>'+formatVolume(recentStats.origin)+'</b></span><span>P2P <b>'+formatVolume(recentStats.p2p)+'</b></span>';
-  recentPanel.querySelector('.category-stats').innerHTML = recentStats.categories.map(([name,size])=>'<span>'+name+'<b>'+formatVolume(size)+'</b></span>').join('');
-  recent.onclick = () => { recentPanel.hidden = !recentPanel.hidden; recent.setAttribute('aria-expanded',String(!recentPanel.hidden)); };
+  recent.onclick = () => showScreen('download-stats',true);
   const statsKey = 'falcon.ui-next.showStats';
   function displayStats(enabled) {
     recent.hidden = !enabled;
@@ -490,6 +486,16 @@
     picker.add(new Option((i+1)+'  '+title,name));
   });
   picker.onchange = () => showScreen(picker.value);
+  all('#statsPeriod button').forEach(b=>b.onclick=()=>{
+    all('#statsPeriod button').forEach(x=>x.classList.toggle('active',x===b));
+    const long=b.dataset.period==='30';
+    $('#statTotal').textContent=long?'108.00 GB':'18.60 GB';
+    const cards=all('.stats-summary-grid .stat-card');
+    cards[1].querySelector('strong').textContent=long?'45.36 GB':'11.16 GB';
+    cards[1].querySelector('small').textContent=long?'42% 的下载流量':'60% 的下载流量';
+    cards[2].querySelector('strong').textContent=long?'62.64 GB':'7.44 GB';
+    cards[2].querySelector('small').textContent=long?'58% 的下载流量':'40% 的下载流量';
+  });
   function back() { showScreen(previous.pop() || view, false); }
   all('[data-back],.m-foot button').forEach(b=>{
     if (b.hasAttribute('data-back') || b.textContent==='取消' && !b.dataset.go) b.onclick = back;

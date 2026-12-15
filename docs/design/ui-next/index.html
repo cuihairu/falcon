@@ -125,14 +125,8 @@
       </div>
       </nav>
       <div class="nav-item" data-screen="settings"><svg viewBox="0 0 24 24" class="ico"><use href="#i-settings"/></svg>偏好设置</div>
-      <button id="recentStats" aria-expanded="false" aria-controls="recentPanel">
-        <span class="live-summary"><span><i class="live-dot"></i>下载中 <strong id="runningCount"></strong> 项</span><span><strong id="runningSpeed"></strong></span><span class="expand-mark">⌃</span></span>
-        <span id="recentPanel" hidden>
-          <span class="recent-heading">最近下载统计 <small>近 7 天</small></span>
-          <span class="source-bar"><i></i></span>
-          <span class="source-labels"></span>
-          <span class="category-stats"></span>
-        </span>
+      <button id="recentStats" aria-label="打开下载统计页面">
+        <span class="live-summary"><span><i class="live-dot"></i>下载中 <strong id="runningCount"></strong> 项</span><span><strong id="runningSpeed"></strong></span><span class="expand-mark">›</span></span>
       </button>
     </aside>
 
@@ -546,6 +540,20 @@
       </section>
 
       <!-- ===== 偏好设置 ===== -->
+      <section class="screen" data-screen="download-stats">
+        <div class="page-head"><h1>下载统计</h1><div class="spacer"></div><div class="segmented" id="statsPeriod"><button class="active" data-period="7">近 7 天</button><button data-period="30">近 30 天</button></div></div>
+        <div class="stats-summary-grid">
+          <article class="stat-card"><span>下载总量</span><strong id="statTotal">18.60 GB</strong><small>所选周期内已完成的数据</small></article>
+          <article class="stat-card"><span>原站来源</span><strong>11.16 GB</strong><small>60% 的下载流量</small></article>
+          <article class="stat-card"><span>P2P 来源</span><strong>7.44 GB</strong><small>40% 的下载流量</small></article>
+        </div>
+        <article class="stats-card"><h2>每日下载流量</h2><div class="stats-chart" aria-label="最近七天每天下载流量柱状图"><div><i style="height:42%"></i><span>周一</span></div><div><i style="height:68%"></i><span>周二</span></div><div><i style="height:51%"></i><span>周三</span></div><div><i style="height:83%"></i><span>周四</span></div><div><i style="height:61%"></i><span>周五</span></div><div><i style="height:100%"></i><span>周六</span></div><div><i style="height:72%"></i><span>周日</span></div></div></article>
+        <div class="stats-detail-grid">
+          <article class="stats-card"><h2>下载来源</h2><div class="stats-source-row"><span>原站</span><div class="source-bar"><i style="width:60%"></i></div><strong>11.16 GB</strong><small>60%</small></div><div class="stats-source-row"><span>P2P</span><div class="source-bar"><i class="p2p-bar" style="width:40%"></i></div><strong>7.44 GB</strong><small>40%</small></div></article>
+          <article class="stats-card"><h2>资源分类</h2><div class="category-table"><div><span>影视</span><b>8.12 GB</b><span>44%</span></div><div><span>软件</span><b>5.96 GB</b><span>32%</span></div><div><span>文档</span><b>2.84 GB</b><span>15%</span></div><div><span>其他</span><b>1.68 GB</b><span>9%</span></div></div></article>
+        </div>
+      </section>
+
       <section class="screen" data-screen="settings">
         <div class="page-head">
           <h1>偏好设置</h1><div class="spacer"></div><span class="muted">更改仅在本次预览生效</span>
@@ -559,7 +567,7 @@
             <button data-mode="dark">深色</button>
             <button data-mode="system">跟随系统</button>
           </span></div></div>
-          <div class="setting-row"><div class="s-label" id="statsLabel">侧栏显示下载统计<div class="s-desc">在左下角显示今日下载量，点击查看近期来源分布</div></div><button class="switch on" role="switch" aria-checked="true" aria-labelledby="statsLabel" id="statsSwitch"></button></div>
+          <div class="setting-row"><div class="s-label" id="statsLabel">侧栏显示下载统计<div class="s-desc">在左侧底部显示下载速度和任务数，点击 statsbar 打开统计页</div></div><button class="switch on" role="switch" aria-checked="true" aria-labelledby="statsLabel" id="statsSwitch"></button></div>
           <div class="setting-row"><div class="s-label">任务列表视图</div><div class="s-ctrl"><div class="segmented"><button class="active">卡片视图（默认）</button><button>列表视图</button></div></div></div>
         </div>
         <div class="section-card">
@@ -891,3 +899,4 @@
 <script src="app.js"></script>
 </body>
 </html>
+
