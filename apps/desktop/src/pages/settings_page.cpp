@@ -90,6 +90,7 @@ void SettingsPage::reset_to_defaults()
     // user opts out of a group instead of opting back in to it.
     set_cross_device_feature_enabled(true);
     set_account_feature_enabled(true);
+    set_stats_bar_enabled(true);
 
 
     // Download settings

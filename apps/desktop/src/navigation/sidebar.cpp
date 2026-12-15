@@ -166,10 +166,13 @@ void SideBar::setup_ui()
 
     main_layout_->addStretch();
 
-    footer_card_ = new QWidget(this);
+    auto* footer_button = new QPushButton(this);
+    footer_card_ = footer_button;
     footer_card_->setObjectName("sideBarFooter");
-    // 裸 QWidget 默认不绘制 QSS 边框/背景，必须显式开启
-    footer_card_->setAttribute(Qt::WA_StyledBackground, true);
+    footer_button->setFlat(true);
+    footer_button->setCursor(Qt::PointingHandCursor);
+    footer_button->setFocusPolicy(Qt::NoFocus);
+    connect(footer_button, &QPushButton::clicked, this, &SideBar::statsClicked);
     auto* footer_layout = new QVBoxLayout(footer_card_);
     footer_layout->setContentsMargins(10, 9, 10, 8);
     footer_layout->setSpacing(4);
@@ -189,6 +192,23 @@ void SideBar::set_queue_count(int count)
 {
     if (footer_value_) {
         footer_value_->setText(QString::number(count));
+    }
+}
+
+void SideBar::set_stats_summary(const QString& speed, int active_tasks)
+{
+    if (footer_value_) {
+        footer_value_->setText(speed);
+    }
+    if (footer_label_) {
+        footer_label_->setText(tr("%1 个活跃任务").arg(active_tasks));
+    }
+}
+
+void SideBar::set_stats_bar_visible(bool visible)
+{
+    if (footer_card_) {
+        footer_card_->setVisible(visible);
     }
 }
 

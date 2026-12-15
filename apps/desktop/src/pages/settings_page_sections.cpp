@@ -776,6 +776,15 @@ QWidget* SettingsPage::create_appearance_section_widget()
         {tr("浅色"), tr("深色"), tr("跟随系统")});
     theme_mode_segments->setObjectName("themeModeSegmented");
     mode_row->addWidget(theme_mode_segments);
+    auto* stats_row = make_row(
+        tr("侧栏显示下载统计"),
+        tr("在左侧底部显示下载速度和任务数，点击打开统计页"));
+    stats_bar_checkbox_ = new QCheckBox(this);
+    stats_bar_checkbox_->setAccessibleName(tr("侧栏显示下载统计"));
+    stats_bar_checkbox_->setChecked(true);
+    stats_row->addWidget(stats_bar_checkbox_);
+    connect(stats_bar_checkbox_, &QCheckBox::toggled, this,
+            &SettingsPage::stats_bar_toggled);
     current_theme_label_ = new QLabel(this);
     current_theme_label_->hide();
     auto* view_row = make_row(tr("任务列表视图"), QString());

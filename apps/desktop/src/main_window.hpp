@@ -41,6 +41,7 @@ class SideBar;
 class TopBar;
 class StatusBar;
 class DownloadPage;
+class DownloadStatsPage;
 class DiscoveryPage;
 class TrashPage;
 class CloudPage;
@@ -244,6 +245,7 @@ private:
     // 页面实例
     QSharedPointer<StorageService> storage_service_;  // 全应用共享（云盘页/NAS 节点页/添加节点）
     DownloadPage* download_page_;
+    DownloadStatsPage* download_stats_page_ = nullptr;
     DiscoveryPage* discovery_page_ = nullptr;
     TrashPage* trash_page_;
     CloudPage* cloud_page_ = nullptr;
@@ -312,6 +314,7 @@ private:
         PAGE_FRIENDS,
         PAGE_SHARE_GROUPS,
         PAGE_SHARE_RECORDS,
+        PAGE_DOWNLOAD_STATS,
         PAGE_COUNT
     };
 };

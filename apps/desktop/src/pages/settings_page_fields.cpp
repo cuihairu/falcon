@@ -45,6 +45,14 @@ void SettingsPage::set_account_feature_enabled(bool enabled)
     }
 }
 
+void SettingsPage::set_stats_bar_enabled(bool enabled)
+{
+    if (stats_bar_checkbox_) {
+        const QSignalBlocker block(*stats_bar_checkbox_);
+        stats_bar_checkbox_->setChecked(enabled);
+    }
+}
+
 void SettingsPage::set_default_download_dir(const QString& path)
 {
     download_dir_edit_->setText(path);
@@ -250,6 +258,11 @@ bool SettingsPage::is_cross_device_feature_enabled() const
 bool SettingsPage::is_account_feature_enabled() const
 {
     return account_feature_checkbox_ && account_feature_checkbox_->isChecked();
+}
+
+bool SettingsPage::is_stats_bar_enabled() const
+{
+    return stats_bar_checkbox_ && stats_bar_checkbox_->isChecked();
 }
 
 int SettingsPage::get_clipboard_detection_delay() const

@@ -12,6 +12,7 @@
 #include "widgets/tray_menu.hpp"
 #include "navigation/sidebar.hpp"
 #include "pages/download_page.hpp"
+#include "pages/download_stats_page.hpp"
 #include "pages/cloud_page.hpp"
 #include "pages/discovery_page.hpp"
 #include "pages/trash_page.hpp"
@@ -254,6 +255,9 @@ void MainWindow::load_settings()
     settings_page_->set_account_feature_enabled(account_feature);
     side_bar_->set_cross_device_visible(cross_device_feature);
     side_bar_->set_account_features_visible(account_feature);
+    const bool stats_bar_enabled = settings.value("stats_bar_enabled", true).toBool();
+    settings_page_->set_stats_bar_enabled(stats_bar_enabled);
+    side_bar_->set_stats_bar_visible(stats_bar_enabled);
     // 当前停在被关掉的组内页面时兜底跳回下载页（启动态即隐藏时
     // content_stack 默认在下载页，此分支只在用户改开关后重进时命中）
     const int current = content_stack_->currentIndex();
@@ -399,6 +403,7 @@ void MainWindow::save_settings() const
                       settings_page_->is_cross_device_feature_enabled());
     settings.setValue("account_feature_enabled",
                       settings_page_->is_account_feature_enabled());
+    settings.setValue("stats_bar_enabled", settings_page_->is_stats_bar_enabled());
     settings.endGroup();
     settings.sync();
 }
@@ -1036,6 +1041,9 @@ void MainWindow::on_tasks_refreshed(const std::vector<falcon::daemon::rpc::TaskS
 {
     // 浏览器扩展 IPC /v1/tasks 的数据源
     latest_task_snapshots_ = tasks;
+    if (download_stats_page_) {
+        download_stats_page_->set_tasks(tasks);
+    }
 
     if (side_bar_) {
         const int download_count = static_cast<int>(std::count_if(
@@ -1123,9 +1131,11 @@ void MainWindow::on_stats_refreshed(falcon::daemon::rpc::GlobalStats stats)
                                      static_cast<int>(stats.stopped_tasks));
     }
 
-    // 侧栏底部统计卡:真实活跃任务数(替代此前的硬编码假数据)
+    // 侧栏 statsbar 展示全局实时速度与活跃任务数。
     if (side_bar_) {
-        side_bar_->set_queue_count(static_cast<int>(stats.active_tasks));
+        side_bar_->set_stats_summary(
+            fmt::speed(static_cast<std::uint64_t>(stats.download_speed)),
+            static_cast<int>(stats.active_tasks));
     }
 
     // 悬浮速度窗:速度/活跃任务数取自统计快照;总进度 = 活跃任务平均进度

@@ -70,6 +70,7 @@ set(SOURCES
     src/pages/download_page.cpp
     src/pages/download_page_actions.cpp
     src/pages/download_page_grid.cpp
+    src/pages/download_stats_page.cpp
     src/pages/cloud_page.cpp
     src/pages/cloud_page_aux.cpp
     src/pages/discovery_page.cpp

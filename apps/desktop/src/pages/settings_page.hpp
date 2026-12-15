@@ -45,6 +45,7 @@ public:
     void set_clipboard_detection_delay(int delay_ms);
     void set_cross_device_feature_enabled(bool enabled);
     void set_account_feature_enabled(bool enabled);
+    void set_stats_bar_enabled(bool enabled);
     void set_default_download_dir(const QString& path);
     void set_max_concurrent_downloads(int count);
     void set_default_connections(int count);
@@ -93,6 +94,7 @@ public:
     bool is_clipboard_monitoring_enabled() const;
     bool is_cross_device_feature_enabled() const;
     bool is_account_feature_enabled() const;
+    bool is_stats_bar_enabled() const;
 
     /**
      * @brief Get clipboard detection delay
@@ -206,6 +208,7 @@ signals:
      * @param enabled true if account / share pages should be shown
      */
     void account_feature_toggled(bool enabled);
+    void stats_bar_toggled(bool enabled);
 
     /**
      * @brief Signal emitted when float widget visibility setting is toggled
@@ -286,6 +289,7 @@ private:
     // Feature flags (cross-device and account pages in the sidebar)
     QCheckBox* cross_device_feature_checkbox_ = nullptr;
     QCheckBox* account_feature_checkbox_ = nullptr;
+    QCheckBox* stats_bar_checkbox_ = nullptr;
     QSpinBox* clipboard_delay_spin_;
 
     // Download settings

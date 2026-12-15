@@ -39,7 +39,9 @@ public:
 
     /** 底部统计卡显示当前活跃任务数(DownloadService stats 推送) */
     void set_queue_count(int count);
+    void set_stats_summary(const QString& speed, int active_tasks);
     void set_download_count(int count);
+    void set_stats_bar_visible(bool visible);
 
     /**
      * 下载页签高亮跟随（B20 双向联动：页签 → 侧栏方向）
@@ -91,6 +93,7 @@ signals:
     void shareGroupsClicked();
     void shareRecordsClicked();
     void nasWebClicked();
+    void statsClicked();
 
 protected:
     /**

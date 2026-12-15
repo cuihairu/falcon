@@ -11,6 +11,7 @@
 #include "widgets/speed_float_widget.hpp"
 #include "navigation/sidebar.hpp"
 #include "pages/download_page.hpp"
+#include "pages/download_stats_page.hpp"
 #include "pages/cloud_page.hpp"
 #include "pages/discovery_page.hpp"
 #include "pages/trash_page.hpp"
@@ -1074,6 +1075,9 @@ void MainWindow::create_side_bar()
     connect(side_bar_, &SideBar::settingsClicked, this, [this]() {
         content_stack_->setCurrentIndex(PAGE_SETTINGS);
     });
+    connect(side_bar_, &SideBar::statsClicked, this, [this]() {
+        content_stack_->setCurrentIndex(PAGE_DOWNLOAD_STATS);
+    });
 
     // ui-next 新增页面导航
     connect(side_bar_, &SideBar::crossDeviceClicked, this, [this]() {
@@ -1299,6 +1303,14 @@ void MainWindow::create_pages()
                     }
                 }
             });
+    connect(settings_page_, &SettingsPage::stats_bar_toggled, this,
+            [this](bool enabled) {
+                side_bar_->set_stats_bar_visible(enabled);
+                QSettings settings;
+                settings.beginGroup("desktop");
+                settings.setValue("stats_bar_enabled", enabled);
+                settings.endGroup();
+            });
     // B21③: 设置页「显示悬浮速度窗」开关即时生效 + 即时落盘（沿
     // clipboard 范式——勾选后直接关机也不丢，右键「关闭浮窗」也走此
     // 处理器统一收口：回写复选框 → toggled → 显隐 + 落盘）
@@ -1315,6 +1327,7 @@ void MainWindow::create_pages()
     connect(settings_page_, &SettingsPage::settings_changed, this, [this]() {
         save_settings();
         apply_settings_to_runtime();
+        side_bar_->set_stats_bar_visible(settings_page_->is_stats_bar_enabled());
     });
     // 设置页三级切换：模式（浅色/深色/跟随系统）与家族（三家族）分别
     // 落盘热生效（沿浮窗/双击行为范式，不等「应用」按钮）
@@ -1450,6 +1463,11 @@ void MainWindow::create_pages()
 
     auto* share_records_page = new proto::ShareRecordsPage(this);
     content_stack_->addWidget(share_records_page);
+
+    download_stats_page_ = new DownloadStatsPage(this);
+    content_stack_->addWidget(download_stats_page_);
+    connect(download_stats_page_, &DownloadStatsPage::back_requested,
+            this, [this]() { content_stack_->setCurrentIndex(PAGE_DOWNLOAD); });
 
     const auto stage_cloud_upload = [this](const QString& path) {
         if (active_daemon_config_ && !daemon_is_loopback()) {
