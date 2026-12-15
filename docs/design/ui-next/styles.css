@@ -234,7 +234,7 @@ body {
   display: flex; flex-direction: column;
   overflow: hidden;
   border: 1px solid var(--border);
-  transition: background .18s ease, color .18s ease, border-color .18s ease;
+
 }
 
 /* 顶栏 */
@@ -913,3 +913,60 @@ body.export-clean .app {
 /* 截图时禁用入场动画，避免捕获到半透明中间帧 */
 body.export-clean .screen.active { animation: none; opacity: 1; transform: none; }
 body.export-clean * { transition-duration: 0s !important; }
+/* Desktop preview */
+[hidden] { display:none !important; }
+.brand-icon { display:block; width:100%; height:100%; object-fit:contain; }
+.logo .mark, .tray-icon, .ts-ico { background:transparent; flex-shrink:0; }
+.tray-icon span { display:block; width:100%; height:100%; }
+.review-bar { gap:14px; padding:10px 18px; font-size:13px; }
+.review-bar a { color:#ffbc99; }
+#screens { background:#303745; color:white; border:1px solid #657083; border-radius:6px; padding:6px; max-width:195px; }
+.sidebar { padding:12px; }
+.nav-group + .nav-group { margin-top:12px; }
+.nav-item { font-size:14px; height:34px; }
+.g-title, .modal .m-group .g-label, .muted, .nav-group .g-title { color:var(--text-2); }
+.page-head { padding:0; min-height:38px; margin-bottom:16px; background:none; border:none; box-shadow:none; flex-wrap:wrap; gap:10px; }
+.page-head h1 { font-size:21px; }
+.content { padding:20px 24px; }
+.screen.active { animation:none; }
+.app { font-size:14px; }
+.app button:disabled { opacity:.55; cursor:not-allowed; }
+.app :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+#spEmpty .sp-result { width:100%; border:0; color:var(--text); background:transparent; overflow-wrap:anywhere; }
+#spEmpty .sp-result:hover { background:var(--hover-bg); }
+#spEmpty { max-height:330px; overflow:auto; }
+.states { display:flex; gap:4px; }
+.state { border:none; background:transparent; color:var(--text-2); font-size:13px; border-radius:7px; padding:7px 12px; cursor:pointer; }
+.state:hover { background:var(--hover-bg); }
+.state[aria-pressed=true] { background:var(--accent-soft); color:var(--accent); font-weight:600; }
+.task-grid { grid-template-columns:repeat(auto-fill,minmax(min(340px,100%),1fr)); gap:16px; }
+.task-card { min-width:0; padding:18px; }
+.file-line { display:flex; gap:12px; align-items:center; margin-bottom:20px; }
+.file-line strong,.queue .fname { overflow-wrap:anywhere; }
+.ext { display:grid; place-items:center; height:38px; min-width:38px; border-radius:9px; background:var(--accent-soft); color:var(--accent); font:bold 12px monospace; }
+.task-meta { font-size:13px; font-variant-numeric:tabular-nums; gap:14px; }
+.task-meta b { color:var(--text); }
+.task-meta span:last-child { margin-left:auto; }
+.task-foot { align-items:center; margin-top:15px; }
+.task-foot .spacer { flex:1; }
+.queue td:last-child { white-space:nowrap; }
+.queue td .progress { margin:4px 0; min-width:64px; }
+.queue .fname { max-width:270px; }
+.task-card:has(.err) .progress i { background:var(--err); }
+.task-card:has(.gray) .progress i { background:var(--text-2); }
+.blank { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; min-height:430px; background:var(--card); color:var(--text-2); border:1px solid var(--divider); border-radius:12px; }
+.blank strong { font-size:18px; color:var(--text); }
+.blank .ico { width:36px; height:36px; color:var(--accent); }
+#speed { color:var(--text-2); font-variant-numeric:tabular-nums; margin-left:auto; }
+.settings-tabs { margin-bottom:14px; flex-wrap:wrap; }
+summary { cursor:pointer; padding:6px 0; font-weight:600; }
+.modal-demo:has(.modal) { min-height:590px; padding:14px; }
+.screen:has(.modal) > .page-head { display:none; }
+.modal { max-height:560px; overflow:auto; }
+.modal .m-foot { position:sticky; bottom:-18px; padding:12px 0; margin:0; background:var(--card); }
+.modal input, .modal .row { min-width:0; }
+.modal .form-grid .row input { flex:1; }
+#cloudScope, #transferStatus { margin:14px 0; }
+[data-mode=dark] .app { color-scheme:dark; }
+.table-wrap { overflow-x:auto; }
+@media(max-width:960px) { .scale-note {display:none} .sidebar {flex-basis:168px} .content {padding:16px} .toolbar {flex-wrap:wrap} }

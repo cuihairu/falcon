@@ -64,9 +64,9 @@
       <button data-mode="system">跟随系统</button>
     </span>
   </div>
-  <div class="hint">点左侧导航逐屏审查 · 顶部可切换主题色与亮暗</div>
+  <select id="screens" aria-label="逐屏预览"></select><label><input type="checkbox" id="emptyDemo"> 空队列</label><a href="review.html" target="_blank">原版对照 ↗</a>
   <div class="spacer"></div>
-  <div class="scale-note">默认：暖橙 · 1120 × 720 预览</div>
+  <span class="scale-note">1120 × 720</span>
 </div>
 
 <!-- ============ 模拟 Falcon 窗口 ============ -->
@@ -75,33 +75,21 @@
 
   <!-- 顶栏 -->
   <div class="topbar">
-    <div class="logo"><span class="mark">F</span>Falcon</div>
+    <div class="logo"><span class="mark"><img width="22" height="22" class="brand-icon" src="falcon.svg" alt=""></span>Falcon</div>
     <div class="global-search" id="globalSearch">
-      <svg class="ico" style="width:15px;height:15px;flex:0 0 15px"><use href="#i-search"/></svg>
-      <input id="searchInput" type="text" placeholder="搜文件、贴链接" autocomplete="off">
-      <button class="gs-globe" id="gsGlobe" title="全网搜索"><svg class="ico" style="width:15px;height:15px"><use href="#i-globe"/></svg></button>
-      <!-- 展开的分类搜索面板 -->
+      <svg viewBox="0 0 24 24" class="ico" style="width:15px;height:15px;flex:0 0 15px"><use href="#i-search"/></svg>
+      <input id="searchInput" type="text" placeholder="搜索下载和云盘，或粘贴链接" autocomplete="off">
+      <button class="gs-globe" id="gsGlobe" title="搜索资源站"><svg viewBox="0 0 24 24" class="ico" style="width:16px;height:16px"><use href="#i-globe"/></svg></button>
       <div class="search-panel" id="searchPanel">
-        <div class="sp-tabs" id="spTabs">
-          <button class="active">综合</button><button>链接</button><button>云盘</button><button>下载</button><button>其他设备</button><button>网址收藏</button><button>历史记录</button>
-        </div>
-        <button class="sp-open-web" id="spOpenWeb"><svg class="ico" style="width:16px;height:16px"><use href="#i-globe"/></svg><span>打开浏览器全网搜</span><svg class="ico" style="width:15px;height:15px;margin-left:auto"><use href="#i-chevron-right"/></svg></button>
-        <div class="sp-empty" id="spEmpty">输入关键词开始搜索</div>
+        <div class="sp-empty" id="spEmpty">搜索下载和云盘，或粘贴链接按回车新建下载</div>
+
       </div>
     </div>
-    <div class="topbar-new">
-      <button class="btn primary sm" id="newBtn"><svg class="ico" style="width:14px;height:14px"><use href="#i-plus"/></svg>新建</button>
-      <div class="new-menu" id="newMenu">
-        <button data-go="add-task"><svg class="ico" style="width:15px;height:15px"><use href="#i-link"/></svg>新建链接任务<span class="shortcut">Ctrl N</span></button>
-        <button data-go="add-task"><svg class="ico" style="width:15px;height:15px"><use href="#i-download"/></svg>新建 BT 任务</button>
-        <button data-go="add-task"><svg class="ico" style="width:15px;height:15px"><use href="#i-list"/></svg>新建批量任务</button>
-        <button data-go="cloud"><svg class="ico" style="width:15px;height:15px"><use href="#i-cloud"/></svg>上传至云盘</button>
-      </div>
-    </div>
+    <button class="btn primary" id="newBtn" data-go="add-task"><svg viewBox="0 0 24 24" class="ico" style="width:16px;height:16px"><use href="#i-plus"/></svg>新建下载</button>
+
     <div class="spacer"></div>
-    <button class="icon-btn" title="刷新" id="topRefresh"><svg class="ico" style="width:16px;height:16px"><use href="#i-refresh"/></svg></button>
-    <button class="icon-btn" title="视图"><svg class="ico" style="width:16px;height:16px"><use href="#i-grid"/></svg></button>
-    <div class="win-ctl">
+
+    <span id="speed"></span><div class="win-ctl">
       <button class="icon-btn">─</button><button class="icon-btn">□</button><button class="icon-btn">×</button>
     </div>
   </div>
@@ -111,54 +99,37 @@
     <aside class="sidebar">
       <div class="nav-group">
         <div class="g-title">我的下载</div>
-        <div class="nav-item active" data-screen="download-card"><svg class="ico"><use href="#i-download"/></svg>下载中<span class="badge">4</span></div>
-        <div class="nav-item" data-screen="task-context-menu"><svg class="ico"><use href="#i-list"/></svg>任务右键菜单</div>
-        <div class="nav-item" data-screen="completed"><svg class="ico"><use href="#i-check"/></svg>已完成</div>
-        <div class="nav-item" data-screen="completed-context-menu"><svg class="ico"><use href="#i-list"/></svg>已完成右键菜单</div>
+        <div class="nav-item active" data-screen="download-card"><svg viewBox="0 0 24 24" class="ico"><use href="#i-download"/></svg>下载中<span class="badge">4</span></div>
+
+        <div class="nav-item" data-screen="completed"><svg viewBox="0 0 24 24" class="ico"><use href="#i-check"/></svg>已完成</div>
+
       </div>
       <div class="nav-group">
         <div class="g-title">发现与空间</div>
-        <div class="nav-item" data-screen="discovery"><svg class="ico"><use href="#i-compass"/></svg>资源发现</div>
-        <div class="nav-item" data-screen="cloud"><svg class="ico"><use href="#i-cloud"/></svg>云盘空间</div>
-        <div class="nav-item" data-screen="recycle"><svg class="ico"><use href="#i-trash"/></svg>回收站</div>
+        <div class="nav-item" data-screen="discovery"><svg viewBox="0 0 24 24" class="ico"><use href="#i-compass"/></svg>资源发现</div>
+        <div class="nav-item" data-screen="cloud"><svg viewBox="0 0 24 24" class="ico"><use href="#i-cloud"/></svg>云盘空间</div>
+        <div class="nav-item" data-screen="recycle"><svg viewBox="0 0 24 24" class="ico"><use href="#i-trash"/></svg>回收站</div>
       </div>
       <div class="nav-group">
-        <div class="g-title">跨设备与节点 <span class="tag" style="font-size:9px;padding:0 5px">物</span></div>
-        <div class="nav-item" data-screen="cross-device"><svg class="ico"><use href="#i-devices"/></svg>跨设备</div>
-        <div class="nav-item" data-screen="nas-nodes"><svg class="ico"><use href="#i-server"/></svg>NAS 与路由</div>
+        <div class="g-title">跨设备与节点 </div>
+        <div class="nav-item" data-screen="cross-device"><svg viewBox="0 0 24 24" class="ico"><use href="#i-devices"/></svg>跨设备</div>
+        <div class="nav-item" data-screen="nas-nodes"><svg viewBox="0 0 24 24" class="ico"><use href="#i-server"/></svg>NAS 与路由</div>
+        <div class="nav-item" data-screen="nas-web"><svg viewBox="0 0 24 24" class="ico"><use href="#i-server"/></svg>NAS Web 管理</div>
       </div>
       <div class="nav-group">
-        <div class="g-title">账号与分享 <span class="tag" style="font-size:9px;padding:0 5px">人</span></div>
-        <div class="nav-item" data-screen="account"><svg class="ico"><use href="#i-user"/></svg>账号</div>
-        <div class="nav-item" data-screen="friends"><svg class="ico"><use href="#i-users"/></svg>好友</div>
-        <div class="nav-item" data-screen="airdrop"><svg class="ico"><use href="#i-qr"/></svg>隔空传送</div>
-        <div class="nav-item" data-screen="share-groups"><svg class="ico"><use href="#i-users"/></svg>分享组</div>
-        <div class="nav-item" data-screen="share-records"><svg class="ico"><use href="#i-history"/></svg>分享记录</div>
+        <div class="g-title">账号与分享 </div>
+        <div class="nav-item" data-screen="account"><svg viewBox="0 0 24 24" class="ico"><use href="#i-user"/></svg>账号</div>
+        <div class="nav-item" data-screen="friends"><svg viewBox="0 0 24 24" class="ico"><use href="#i-users"/></svg>好友</div>
+        <div class="nav-item" data-screen="airdrop"><svg viewBox="0 0 24 24" class="ico"><use href="#i-qr"/></svg>隔空传送</div>
+        <div class="nav-item" data-screen="share-groups"><svg viewBox="0 0 24 24" class="ico"><use href="#i-users"/></svg>分享组</div>
+        <div class="nav-item" data-screen="share-records"><svg viewBox="0 0 24 24" class="ico"><use href="#i-history"/></svg>分享记录</div>
       </div>
       <div class="nav-group">
         <div class="g-title">系统</div>
-        <div class="nav-item" data-screen="settings"><svg class="ico"><use href="#i-settings"/></svg>偏好设置</div>
-        <div class="nav-item" data-screen="tray-windows"><svg class="ico"><use href="#i-bolt"/></svg>Windows 托盘</div>
+        <div class="nav-item" data-screen="settings"><svg viewBox="0 0 24 24" class="ico"><use href="#i-settings"/></svg>偏好设置</div>
+
       </div>
-      <div class="nav-group">
-        <div class="g-title">弹层预览</div>
-        <div class="nav-item" data-screen="add-task"><svg class="ico"><use href="#i-plus"/></svg>添加下载任务</div>
-        <div class="nav-item" data-screen="show-code"><svg class="ico"><use href="#i-qr"/></svg>展示传送码</div>
-        <div class="nav-item" data-screen="pair-code"><svg class="ico"><use href="#i-link"/></svg>匹配码配对（输入 / 扫码）</div>
-        <div class="nav-item" data-screen="add-node"><svg class="ico"><use href="#i-server"/></svg>添加 NAS 节点</div>
-        <div class="nav-item" data-screen="login"><svg class="ico"><use href="#i-user"/></svg>登录</div>
-        <div class="nav-item" data-screen="edit-profile"><svg class="ico"><use href="#i-user"/></svg>编辑资料</div>
-        <div class="nav-item" data-screen="task-detail"><svg class="ico"><use href="#i-info"/></svg>文件详情（弹层）</div>
-      </div>
-      <div class="nav-group">
-        <div class="g-title">Web 端</div>
-        <div class="nav-item" data-screen="nas-web"><svg class="ico"><use href="#i-server"/></svg>NAS Web 管理</div>
-      </div>
-      <div class="spacer"></div>
-      <div class="side-stat">
-        <div class="row"><span>当前活跃任务</span><b>2</b></div>
-        <div class="row"><span>速度</span><span>14.7 MB/s</span></div>
-      </div>
+
     </aside>
 
     <!-- 内容区 -->
@@ -167,63 +138,39 @@
       <!-- ===== 下载中（卡片） ===== -->
       <section class="screen active" data-screen="download-card">
         <div class="page-head">
-          <div><h1>下载中</h1><p>优先关注活跃任务、速度与剩余进度。</p></div>
-          <div class="spacer"></div>
-          <button class="btn primary" data-go="add-task"><svg class="ico" style="width:15px;height:15px"><use href="#i-plus"/></svg>新建下载</button>
-        </div>
-        <div class="stat-row">
-          <div class="stat-card"><div class="num">4</div><div class="cap">活跃任务</div></div>
-          <div class="stat-card"><div class="num">14.7 MB/s</div><div class="cap">当前速度</div></div>
+          <h1>下载中</h1><div class="spacer"></div>
+          <input class="input filter" type="search" placeholder="筛选任务名称" aria-label="筛选任务名称">
+          <div class="segmented"><button data-go="download-card">卡片</button><button data-go="download-table">列表</button></div>
         </div>
         <div class="toolbar">
-          <div class="spacer"></div>
-          <div class="segmented"><button class="active">卡片视图</button><button data-go="download-table">列表视图</button></div>
-          <button class="btn sm">批量操作</button>
+          <div class="states" aria-label="任务状态"></div><div class="spacer"></div>
+          <button class="btn sm batch"></button>
         </div>
-        <div class="task-grid">
-          <div class="task-card"><div class="name">ubuntu-24.04.3-desktop-amd64.iso</div><div class="progress"><i style="width:57%"></i></div><div class="task-meta"><span>5.7 GB</span><span>10.7 MB/s</span><span class="right">下载中</span></div><div class="task-foot"><button class="icon-btn"><svg class="ico" style="width:14px;height:14px"><use href="#i-pause"/></svg></button><button class="icon-btn danger"><svg class="ico" style="width:14px;height:14px"><use href="#i-trash"/></svg></button></div></div>
-          <div class="task-card"><div class="name">fedora-workstation-live.x86_64.iso</div><div class="progress"><i style="width:35%"></i></div><div class="task-meta"><span>2.7 GB</span><span>3.9 MB/s</span><span class="right">下载中</span></div><div class="task-foot"><button class="icon-btn"><svg class="ico" style="width:14px;height:14px"><use href="#i-pause"/></svg></button><button class="icon-btn danger"><svg class="ico" style="width:14px;height:14px"><use href="#i-trash"/></svg></button></div></div>
-          <div class="task-card"><div class="name">source-code.tar.gz</div><div class="progress"><i style="width:68%"></i></div><div class="task-meta"><span>463.5 MB</span><span>—</span><span class="right"><span class="tag gray">已暂停</span></span></div><div class="task-foot"><button class="icon-btn"><svg class="ico" style="width:14px;height:14px"><use href="#i-play"/></svg></button><button class="icon-btn danger"><svg class="ico" style="width:14px;height:14px"><use href="#i-trash"/></svg></button></div></div>
-          <div class="task-card"><div class="name">season-01.m3u8</div><div class="progress"><i style="width:12%;background:var(--err)"></i></div><div class="task-meta"><span>743.9 MB</span><span>—</span><span class="right"><span class="tag err">失败</span></span></div><div class="task-foot"><button class="icon-btn"><svg class="ico" style="width:14px;height:14px"><use href="#i-play"/></svg></button><button class="icon-btn danger"><svg class="ico" style="width:14px;height:14px"><use href="#i-trash"/></svg></button></div></div>
-        </div>
+        <div class="queue" data-view="card"></div>
+
       </section>
 
       <!-- ===== 下载中（表格） ===== -->
       <section class="screen" data-screen="download-table">
         <div class="page-head">
-          <div><h1>下载中</h1><p>优先关注活跃任务、速度与剩余进度。</p></div>
-          <div class="spacer"></div>
-          <button class="btn primary" data-go="add-task"><svg class="ico" style="width:15px;height:15px"><use href="#i-plus"/></svg>新建下载</button>
-        </div>
-        <div class="stat-row">
-          <div class="stat-card"><div class="num">4</div><div class="cap">活跃任务</div></div>
-          <div class="stat-card"><div class="num">14.7 MB/s</div><div class="cap">当前速度</div></div>
+          <h1>下载中</h1><div class="spacer"></div>
+          <input class="input filter" type="search" placeholder="筛选任务名称" aria-label="筛选任务名称">
+          <div class="segmented"><button data-go="download-card">卡片</button><button data-go="download-table">列表</button></div>
         </div>
         <div class="toolbar">
-          <div class="spacer"></div>
-          <div class="segmented"><button data-go="download-card">卡片视图</button><button class="active">列表视图</button></div>
+          <div class="states" aria-label="任务状态"></div><div class="spacer"></div>
+          <button class="btn sm batch"></button>
         </div>
-        <div class="table-wrap">
-          <table class="tbl">
-            <thead><tr><th>标题</th><th>大小</th><th>速度</th><th>进度</th><th>状态</th><th>来源</th><th>操作</th></tr></thead>
-            <tbody>
-              <tr><td class="fname">ubuntu-24.04.3-desktop-amd64.iso</td><td>5.7 GB</td><td>10.7 MB/s</td><td><div class="mini-progress"><i style="width:57%"></i></div></td><td><span class="tag info">下载中</span></td><td>cdn.example.com</td><td><button class="icon-btn"><svg class="ico" style="width:13px;height:13px"><use href="#i-pause"/></svg></button></td></tr>
-              <tr><td class="fname">fedora-workstation-live.x86_64.iso</td><td>2.7 GB</td><td>3.9 MB/s</td><td><div class="mini-progress"><i style="width:35%"></i></div></td><td><span class="tag info">下载中</span></td><td>fedora.org</td><td><button class="icon-btn"><svg class="ico" style="width:13px;height:13px"><use href="#i-pause"/></svg></button></td></tr>
-              <tr><td class="fname">source-code.tar.gz</td><td>463.5 MB</td><td>—</td><td><div class="mini-progress"><i style="width:68%"></i></div></td><td><span class="tag gray">已暂停</span></td><td>github.com</td><td><button class="icon-btn"><svg class="ico" style="width:13px;height:13px"><use href="#i-play"/></svg></button></td></tr>
-              <tr><td class="fname">season-01.m3u8</td><td>743.9 MB</td><td>—</td><td><div class="mini-progress"><i style="width:12%;background:var(--err)"></i></div></td><td><span class="tag err">失败</span></td><td>mirror.example.com</td><td><button class="icon-btn"><svg class="ico" style="width:13px;height:13px"><use href="#i-play"/></svg></button></td></tr>
-            </tbody>
-          </table>
-        </div>
+        <div class="queue" data-view="table"></div>
+
       </section>
 
       <!-- ===== 任务右键菜单 ===== -->
       <section class="screen" data-screen="task-context-menu">
         <div class="page-head">
-          <div><h1>任务右键菜单</h1><p>在下载任务上右键：暂停 / 打开 / 收藏 / 详情 / 云盘 / 删除 / 移动 / 复制链接；多选态下出现「取消全选」。</p></div>
+          <div><h1>任务右键菜单</h1></div>
           <div class="spacer"></div><span class="tag gray">上下文菜单</span>
         </div>
-
-        <div class="notice"><span class="ni"><svg class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>菜单项按迅雷形态补全为 10 项并 Falcon 化；「会员试用」商业化文案不收录。「文件详情」「添加到云盘」可直接跳转，「移动文件到」展开子菜单。</div></div>
 
         <div class="ctx-stage">
           <div class="ctx-row-head"><span>标题</span><span>大小</span><span>速度</span><span>剩余</span><span>状态</span></div>
@@ -241,16 +188,16 @@
           </div>
 
           <div class="ctx-menu" style="top:16px;left:36%">
-            <div class="ctx-item"><svg class="ico"><use href="#i-pause"/></svg>暂停下载<kbd>Ctrl P</kbd></div>
-            <div class="ctx-item"><svg class="ico"><use href="#i-folder"/></svg>打开文件夹<kbd>Ctrl E</kbd></div>
-            <div class="ctx-item"><svg class="ico"><use href="#i-check"/></svg>收藏至收藏夹</div>
-            <div class="ctx-item" data-go="task-detail"><svg class="ico"><use href="#i-info"/></svg>文件详情<kbd>Ctrl I</kbd></div>
-            <div class="ctx-item" data-go="cloud"><svg class="ico"><use href="#i-cloud"/></svg>添加到云盘<kbd>Ctrl Y</kbd></div>
+            <div class="ctx-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-pause"/></svg>暂停下载<kbd>Ctrl P</kbd></div>
+            <div class="ctx-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-folder"/></svg>打开文件夹<kbd>Ctrl E</kbd></div>
+            <div class="ctx-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-check"/></svg>收藏至收藏夹</div>
+            <div class="ctx-item" data-go="task-detail"><svg viewBox="0 0 24 24" class="ico"><use href="#i-info"/></svg>文件详情<kbd>Ctrl I</kbd></div>
+            <div class="ctx-item" data-go="cloud"><svg viewBox="0 0 24 24" class="ico"><use href="#i-cloud"/></svg>添加到云盘<kbd>Ctrl Y</kbd></div>
             <div class="ctx-sep"></div>
-            <div class="ctx-item danger"><svg class="ico"><use href="#i-trash"/></svg>删除<kbd>Del</kbd></div>
-            <div class="ctx-item danger disabled"><svg class="ico"><use href="#i-trash"/></svg>彻底删除<kbd>Shift Del</kbd></div>
+            <div class="ctx-item danger"><svg viewBox="0 0 24 24" class="ico"><use href="#i-trash"/></svg>移到回收站<kbd>Del</kbd></div>
+
             <div class="ctx-sep"></div>
-            <div class="ctx-item has-sub"><svg class="ico"><use href="#i-folder"/></svg>移动文件到<svg class="ico sub-arrow"><use href="#i-chevron-right"/></svg>
+            <div class="ctx-item has-sub"><svg viewBox="0 0 24 24" class="ico"><use href="#i-folder"/></svg>移动文件到<svg viewBox="0 0 24 24" class="ico sub-arrow"><use href="#i-chevron-right"/></svg>
               <div class="ctx-sub">
                 <div class="ctx-sub-title">选择目标目录</div>
                 <div class="ctx-sub-item checked">默认目录 <span class="muted tiny">/Downloads</span></div>
@@ -259,16 +206,16 @@
                 <div class="ctx-sub-item">自定义路径…</div>
               </div>
             </div>
-            <div class="ctx-item"><svg class="ico"><use href="#i-link"/></svg>复制下载链接<kbd>Ctrl C</kbd></div>
+            <div class="ctx-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-link"/></svg>复制下载链接<kbd>Ctrl C</kbd></div>
             <div class="ctx-sep"></div>
-            <div class="ctx-item disabled"><svg class="ico"><use href="#i-close"/></svg>取消全选</div>
+            <div class="ctx-item disabled"><svg viewBox="0 0 24 24" class="ico"><use href="#i-close"/></svg>取消全选</div>
           </div>
         </div>
 
         <div class="tray-layout" style="margin-top:14px">
           <div class="section-card">
             <h3>多选与禁用态</h3>
-            <div class="row wrap" style="margin-top:10px"><span class="tag info">已选中 2 项</span><span class="muted tiny">菜单底部出现「取消全选」；非回收站任务里「彻底删除」置灰。</span></div>
+            <div class="row wrap" style="margin-top:10px"><span class="tag info">已选中 2 项</span><span class="muted tiny">菜单底部出现「取消全选」；下载中的文件只能移到回收站。</span></div>
             <div class="row wrap" style="margin-top:8px"><button class="btn sm">全选 <kbd>Ctrl A</kbd></button><button class="btn sm">取消全选</button><button class="btn sm danger">删除</button></div>
           </div>
           <div class="section-card">
@@ -280,7 +227,7 @@
 
       <!-- ===== 弹层：文件详情 ===== -->
       <section class="screen" data-screen="task-detail">
-        <div class="page-head"><div><h1>文件详情</h1><p>由任务右键菜单「文件详情 Ctrl I」进入；展示来源、路径、节点与校验信息。</p></div></div>
+        <div class="page-head"><div><h1>文件详情</h1></div></div>
         <div class="modal-demo">
           <div class="modal-backdrop"></div>
           <div class="modal">
@@ -294,7 +241,7 @@
               <div><span class="muted tiny">原始节点数</span><b>1</b></div>
               <div><span class="muted tiny">校验</span><b class="mono">SHA-256 · 校验中</b></div>
             </div>
-            <div class="m-foot"><button class="btn" data-go="task-context-menu">返回</button><button class="btn" data-go="cloud">添加到云盘</button><button class="btn primary" data-go="download-table">完成</button></div>
+            <div class="m-foot"><button class="btn" disabled title="下载完成后可上传">添加到云盘</button><button class="btn" data-back>关闭</button></div>
           </div>
         </div>
       </section>
@@ -302,16 +249,16 @@
       <!-- ===== 已完成 ===== -->
       <section class="screen" data-screen="completed">
         <div class="page-head">
-          <div><h1>已完成</h1><p>已下载完成的任务，可继续做种或移到回收站。</p></div>
-          <div class="spacer"></div><button class="btn sm" data-go="completed-context-menu">右键菜单</button><button class="btn sm">批量操作</button>
+          <div><h1>已完成</h1></div>
+          <div class="spacer"></div><input class="input" type="search" placeholder="筛选已完成文件" aria-label="筛选已完成文件"><button class="btn sm" id="completedMenu">文件操作预览</button>
         </div>
         <div class="table-wrap">
           <table class="tbl">
             <thead><tr><th>标题</th><th>大小</th><th>完成时间</th><th>做种</th><th>保存位置</th><th>操作</th></tr></thead>
             <tbody>
-              <tr><td class="fname">debian-12.8.0-amd64-netinst.iso</td><td>672 MB</td><td>2026-11-25 14:32</td><td><span class="tag ok">做种中</span></td><td class="mono">/home/Downloads</td><td><button class="icon-btn"><svg class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
-              <tr><td class="fname">Falcon_User_Guide.pdf</td><td>18.4 MB</td><td>2026-11-24 09:15</td><td><span class="tag gray">—</span></td><td class="mono">/home/Downloads</td><td><button class="icon-btn"><svg class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
-              <tr><td class="fname">dataset-sample.zip</td><td>1.2 GB</td><td>2026-11-22 20:08</td><td><span class="tag gray">—</span></td><td class="mono">/mnt/nas/share</td><td><button class="icon-btn"><svg class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
+              <tr><td class="fname">debian-12.8.0-amd64-netinst.iso</td><td>672 MB</td><td>2026-11-25 14:32</td><td><span class="tag ok">做种中</span></td><td class="mono">/home/Downloads</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
+              <tr><td class="fname">Falcon_User_Guide.pdf</td><td>18.4 MB</td><td>2026-11-24 09:15</td><td><span class="tag gray">—</span></td><td class="mono">/home/Downloads</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
+              <tr><td class="fname">dataset-sample.zip</td><td>1.2 GB</td><td>2026-11-22 20:08</td><td><span class="tag gray">—</span></td><td class="mono">/mnt/nas/share</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
             </tbody>
           </table>
         </div>
@@ -320,12 +267,12 @@
       <!-- ===== 资源发现 ===== -->
       <section class="screen" data-screen="discovery">
         <div class="page-head">
-          <div><h1>资源发现</h1><p>按关键词搜索 engines.json 中启用的资源站，一键加入下载队列。</p></div>
+          <h1>资源发现</h1><div class="spacer"></div><button class="btn sm" data-go="settings" data-anchor="engines">管理资源站</button>
         </div>
         <div class="section-card">
           <div class="row wrap">
             <input class="input" style="flex:1;min-width:260px" placeholder="输入关键词、片名、文件名或资源描述">
-            <button class="btn primary">搜索</button><button class="btn ghost">清空</button>
+            <button class="btn primary">搜资源站</button><button class="btn ghost">清空</button>
             <div class="segmented"><button class="active">相关度</button><button>大小</button><button>时间</button></div>
           </div>
           <div class="row wrap" style="margin-top:12px">
@@ -338,16 +285,15 @@
         <div class="section-card engine-section" id="engineSection">
           <!-- 默认折叠：单个图标入口 -->
           <button class="engine-summary" id="engineSummary" aria-expanded="false">
-            <span class="es-ico"><svg class="ico" style="width:18px;height:18px"><use href="#i-globe"/></svg></span>
+            <span class="es-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-globe"/></svg></span>
             <span class="es-text"><b>已启用资源站</b><span class="muted tiny">5 个站点 · 搜索时并发请求</span></span>
-            <svg class="ico es-arrow" style="width:16px;height:16px"><use href="#i-chevron-right"/></svg>
+            <svg viewBox="0 0 24 24" class="ico es-arrow" style="width:16px;height:16px"><use href="#i-chevron-right"/></svg>
           </button>
           <!-- 展开后：完整卡片区 -->
           <div class="engine-detail" id="engineDetail">
             <div class="row" style="margin-bottom:12px">
               <div><h3 style="margin:0">已启用资源站</h3><div class="muted tiny">来自 <span class="mono">config/search_engines.json</span> · 搜索时并发请求以下站点</div></div>
               <div class="spacer"></div>
-              <button class="btn sm" data-go="settings" data-anchor="engines">管理资源站</button>
             </div>
             <div class="engine-grid">
             <div class="engine-card"><div class="e-top"><div class="e-ico">TG</div><div><div class="e-name">TorrentGalaxy</div><div class="e-url">torrentgalaxy.to</div></div></div><div class="e-meta"><span class="tag ok">已启用</span><span class="mono">权重 1.0</span></div><div class="e-foot"><span class="muted tiny">延迟 2000ms</span><div class="spacer"></div><button class="btn sm ghost" data-go="settings" data-anchor="engines">配置</button></div></div>
@@ -373,21 +319,22 @@
       <!-- ===== 云盘空间 ===== -->
       <section class="screen" data-screen="cloud">
         <div class="page-head">
-          <div><h1>云盘空间</h1><p>连接 S3 兼容存储，把下载直接保存到云端或 NAS。</p></div>
-          <div class="spacer"></div><button class="btn primary" data-go="add-node"><svg class="ico" style="width:15px;height:15px"><use href="#i-plus"/></svg>添加云存储</button>
+          <div><h1>云盘空间</h1></div>
+          <div class="spacer"></div><button class="btn primary" data-go="add-node"><svg viewBox="0 0 24 24" class="ico" style="width:15px;height:15px"><use href="#i-plus"/></svg>添加云存储</button>
         </div>
         <div class="node-grid" style="margin-bottom:14px">
           <div class="node-card">
-            <div class="n-top"><div class="n-ico"><svg class="ico" style="width:18px;height:18px"><use href="#i-cloud"/></svg></div><div><div class="n-name">Tencent COS</div><div class="n-sub">已连接 · ap-guangzhou</div></div><div class="right"><span class="tag ok">已连接</span></div></div>
+            <div class="n-top"><div class="n-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-cloud"/></svg></div><div><div class="n-name">Tencent COS</div><div class="n-sub">已连接 · ap-guangzhou</div></div><div class="right"><span class="tag ok">已连接</span></div></div>
             <div class="caps"><span class="tag gray">S3</span><span class="tag gray">读写</span></div>
             <div class="n-foot"><button class="btn sm">浏览文件</button><div class="spacer"></div><button class="btn sm ghost">断开</button></div>
           </div>
           <div class="node-card">
-            <div class="n-top"><div class="n-ico"><svg class="ico" style="width:18px;height:18px"><use href="#i-server"/></svg></div><div><div class="n-name">飞牛 NAS · 书房</div><div class="n-sub">WebDAV · 192.168.1.20</div></div><div class="right"><span class="tag ok">已连接</span></div></div>
+            <div class="n-top"><div class="n-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-server"/></svg></div><div><div class="n-name">飞牛 NAS · 书房</div><div class="n-sub">WebDAV · 192.168.1.20</div></div><div class="right"><span class="tag ok">已连接</span></div></div>
             <div class="caps"><span class="tag gray">WebDAV</span><span class="tag gray">SMB</span></div>
             <div class="n-foot"><button class="btn sm">浏览文件</button><div class="spacer"></div><button class="btn sm ghost">断开</button></div>
           </div>
         </div>
+        <h3 id="cloudScope">全部存储</h3>
         <div class="table-wrap">
           <table class="tbl">
             <thead><tr><th>文件名</th><th>大小</th><th>存储位置</th><th>上传时间</th><th>操作</th></tr></thead>
@@ -399,15 +346,15 @@
       <!-- ===== 回收站 ===== -->
       <section class="screen" data-screen="recycle">
         <div class="page-head">
-          <div><h1>回收站</h1><p>删除的任务保留 7 天，到期后自动清理。</p></div>
+          <h1>回收站</h1><span id="binStatus" class="muted"></span>
           <div class="spacer"></div><button class="btn sm danger">清空回收站</button>
         </div>
         <div class="table-wrap">
           <table class="tbl">
             <thead><tr><th>标题</th><th>大小</th><th>删除时间</th><th>剩余</th><th>操作</th></tr></thead>
             <tbody>
-              <tr><td class="fname">old-build-v0.9.7.dmg</td><td>340 MB</td><td>2026-11-23 11:40</td><td>4 天</td><td><button class="btn sm">还原</button> <button class="btn sm ghost danger">彻底删除</button></td></tr>
-              <tr><td class="fname">temp-download.tmp</td><td>88 MB</td><td>2026-11-25 16:02</td><td>6 天</td><td><button class="btn sm">还原</button> <button class="btn sm ghost danger">彻底删除</button></td></tr>
+              <tr><td class="fname">old-build-v0.9.7.dmg</td><td>340 MB</td><td>2026-11-23 11:40</td><td>4 天</td><td><button class="btn sm">还原</button> <button class="btn sm ghost danger">永久删除</button></td></tr>
+              <tr><td class="fname">temp-download.tmp</td><td>88 MB</td><td>2026-11-25 16:02</td><td>6 天</td><td><button class="btn sm">还原</button> <button class="btn sm ghost danger">永久删除</button></td></tr>
             </tbody>
           </table>
         </div>
@@ -416,64 +363,51 @@
       <!-- ===== 跨设备（新） ===== -->
       <section class="screen" data-screen="cross-device">
         <div class="page-head">
-          <div><h1>跨设备</h1><p>通过匹配码配对设备，逐项同步你的数据。第一期无需账号。</p></div>
-          <div class="spacer"></div><span class="tag">匹配码配对</span>
-        </div>
-        <div class="notice"><span class="ni"><svg class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>第一期的同步能力<strong>不依赖登录</strong>：设备之间用 6 位匹配码建立可信连接，账号系统作为后续阶段的增强能力。</div></div>
-
-        <div class="section-card">
-          <h3>同步内容</h3>
-          <div class="setting-row"><div class="s-label">跨设备复制粘贴<div class="s-desc">在一台设备复制，另一台直接粘贴</div></div><div class="s-ctrl"><div class="switch on" data-sw></div></div></div>
-          <div class="setting-row"><div class="s-label">个人词库同步<div class="s-desc">输入习惯与自定义词条跨设备共享</div></div><div class="s-ctrl"><div class="switch on" data-sw></div></div></div>
-          <div class="setting-row"><div class="s-label">常用语同步<div class="s-desc">常用短语与快捷回复同步</div></div><div class="s-ctrl"><div class="switch on" data-sw></div></div></div>
-          <div class="setting-row"><div class="s-label">下载记录同步<div class="s-desc">下载中/已完成列表在多设备保持一致</div></div><div class="s-ctrl"><div class="switch" data-sw></div></div></div>
-          <div class="setting-row"><div class="s-label">隔空传送<div class="s-desc">在设备间快速传文件与链接</div></div><div class="s-ctrl"><div class="switch on" data-sw></div></div></div>
+          <div><h1>跨设备</h1></div>
+          <div class="spacer"></div><button class="btn primary" data-go="pair-code">连接设备</button>
         </div>
 
         <div class="section-card">
           <h3>我的设备</h3>
           <div class="node-grid">
-            <div class="node-card"><div class="n-top"><div class="n-ico"><svg class="ico" style="width:18px;height:18px"><use href="#i-devices"/></svg></div><div><div class="n-name">本机 · Windows</div><div class="n-sub">当前设备 · Falcon 0.1.0</div></div><div class="right"><span class="tag ok">在线</span></div></div><div class="n-foot"><span class="muted tiny">匹配码</span><b class="mono">482 913</b><div class="spacer"></div><button class="btn sm" data-go="show-code">查看匹配码</button></div></div>
-            <div class="node-card"><div class="n-top"><div class="n-ico"><svg class="ico" style="width:18px;height:18px"><use href="#i-user"/></svg></div><div><div class="n-name">关联手机端</div><div class="n-sub">iOS / Android</div></div></div><div class="n-foot"><button class="btn sm">下载手机版</button></div></div>
+            <div class="node-card"><div class="n-top"><div class="n-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-devices"/></svg></div><div><div class="n-name">本机 · Windows</div><div class="n-sub">当前设备 · Falcon 0.1.0</div></div><div class="right"><span class="tag ok">在线</span></div></div><div class="n-foot"><div class="spacer"></div><button class="btn sm" data-go="show-code">展示配对码</button></div></div>
+            <div class="node-card"><div class="n-top"><div class="n-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-user"/></svg></div><div><div class="n-name">关联手机端</div><div class="n-sub">iOS / Android</div></div></div><div class="n-foot"><button class="btn sm">下载手机版</button></div></div>
           </div>
-          <div class="flow" style="margin-top:14px"><div class="step"><b>1</b> 在 A 设备展示匹配码（二维码 / 6 位码）</div><span class="arrow">→</span><div class="step"><b>2</b> 在 B 设备扫码或输入同一个码</div><span class="arrow">→</span><div class="step"><b>3</b> 建立端到端加密连接</div></div>
-          <div class="muted tiny" style="margin-top:8px">扫码与输入是同一串码的两种形态：扫码更快、手输作兜底，配对机制完全相同。</div>
+
         </div>
         <div class="section-card">
-          <div class="row"><div><h3 style="margin:0">隔空传送</h3><div class="muted tiny">与跨设备配对共用同一串码 · 这里是从设备视角的快捷入口</div></div><div class="spacer"></div><span class="tag">一次性码</span><button class="btn sm" data-go="airdrop">从分享视角查看</button></div>
-          <div class="airdrop-grid">
-            <button class="airdrop-card" data-go="show-code"><span class="a-ico"><svg class="ico" style="width:20px;height:20px"><use href="#i-qr"/></svg></span><span class="a-txt"><b>生成传送码</b><small>展示二维码 + 6 位码，对方扫一下即可收文件</small></span><svg class="ico a-arrow"><use href="#i-chevron-right"/></svg></button>
-            <button class="airdrop-card" data-go="pair-code"><span class="a-ico"><svg class="ico" style="width:20px;height:20px"><use href="#i-scan"/></svg></span><span class="a-txt"><b>扫码 / 输入对方的码</b><small>扫二维码更快，或手动输入对方给的 6 位码</small></span><svg class="ico a-arrow"><use href="#i-chevron-right"/></svg></button>
-          </div>
+          <h3>同步内容</h3>
+          <div class="setting-row">下载记录<div class="switch on" data-sw></div></div>
+          <div class="setting-row">跨设备剪贴板<div class="switch" data-sw></div></div>
+          <details><summary>其他同步选项</summary>
+            <div class="setting-row">个人词库<div class="switch" data-sw></div></div>
+            <div class="setting-row">常用语<div class="switch" data-sw></div></div>
+          </details>
         </div>
       </section>
 
       <!-- ===== NAS 与路由（新） ===== -->
       <section class="screen" data-screen="nas-nodes">
         <div class="page-head">
-          <div><h1>NAS 与路由</h1><p>按协议层接入 NAS / 路由；原生安装 Falcon 的设备可作为常驻节点。</p></div>
-          <div class="spacer"></div><button class="btn primary" data-go="add-node"><svg class="ico" style="width:15px;height:15px"><use href="#i-plus"/></svg>添加节点</button>
+          <div><h1>NAS 与路由</h1></div>
+          <div class="spacer"></div><button class="btn primary" data-go="add-node"><svg viewBox="0 0 24 24" class="ico" style="width:15px;height:15px"><use href="#i-plus"/></svg>添加节点</button>
         </div>
-        <div class="notice"><span class="ni"><svg class="ico" style="width:16px;height:16px"><use href="#i-bolt"/></svg></span><div>接入优先级：<strong>WebDAV</strong> ＞ SMB ＞ SFTP/FTPS ＞ 厂商 API（仅远程穿透）。Falcon 原生设备走匹配码，能力标签会自动标注。</div></div>
+
         <div class="node-grid">
-          <div class="node-card"><div class="n-top"><div class="n-ico"><svg class="ico" style="width:18px;height:18px"><use href="#i-server"/></svg></div><div><div class="n-name">飞牛 NAS · 书房</div><div class="n-sub">fnOS · 192.168.1.20</div></div><div class="right"><span class="tag ok">在线</span></div></div><div class="caps"><span class="tag">WebDAV</span><span class="tag gray">SMB3</span><span class="tag gray">原生包</span></div><div class="n-foot"><button class="btn sm">管理</button><div class="spacer"></div><span class="muted tiny">当作下载落盘目录</span></div></div>
-          <div class="node-card"><div class="n-top"><div class="n-ico"><svg class="ico" style="width:18px;height:18px"><use href="#i-server"/></svg></div><div><div class="n-name">OpenWrt 路由</div><div class="n-sub">iStoreOS · 192.168.1.1</div></div><div class="right"><span class="tag ok">在线</span></div></div><div class="caps"><span class="tag">Aria2</span><span class="tag gray">Samba</span><span class="tag gray">原生包</span></div><div class="n-foot"><button class="btn sm">管理</button><div class="spacer"></div><span class="muted tiny">低功耗常驻下载</span></div></div>
-          <div class="node-card"><div class="n-top"><div class="n-ico"><svg class="ico" style="width:18px;height:18px"><use href="#i-cloud"/></svg></div><div><div class="n-name">群晖 DS220+</div><div class="n-sub">DSM · 内网穿透</div></div><div class="right"><span class="tag warn">离线</span></div></div><div class="caps"><span class="tag gray">WebDAV</span><span class="tag gray">SFTP</span></div><div class="n-foot"><button class="btn sm">重连</button><div class="spacer"></div><button class="btn sm ghost danger">移除</button></div></div>
+          <div class="node-card"><div class="n-top"><div class="n-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-server"/></svg></div><div><div class="n-name">飞牛 NAS · 书房</div><div class="n-sub">fnOS · 192.168.1.20</div></div><div class="right"><span class="tag ok">在线</span></div></div><div class="caps"><span class="tag">WebDAV</span><span class="tag gray">SMB3</span><span class="tag gray">原生包</span></div><div class="n-foot"><button class="btn sm" data-go="cloud">浏览文件</button><div class="spacer"></div><span class="muted tiny">可存储文件</span></div></div>
+          <div class="node-card"><div class="n-top"><div class="n-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-server"/></svg></div><div><div class="n-name">OpenWrt 路由</div><div class="n-sub">iStoreOS · 192.168.1.1</div></div><div class="right"><span class="tag ok">在线</span></div></div><div class="caps"><span class="tag">Aria2</span><span class="tag gray">Samba</span><span class="tag gray">原生包</span></div><div class="n-foot"><button class="btn sm" data-go="nas-web">打开控制台</button><div class="spacer"></div><span class="muted tiny">可远程下载</span></div></div>
+          <div class="node-card"><div class="n-top"><div class="n-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-cloud"/></svg></div><div><div class="n-name">群晖 DS220+</div><div class="n-sub">DSM · 内网穿透</div></div><div class="right"><span class="tag warn">离线</span></div></div><div class="caps"><span class="tag gray">WebDAV</span><span class="tag gray">SFTP</span></div><div class="n-foot"><button class="btn sm">重连</button><div class="spacer"></div><button class="btn sm ghost danger">移到回收站</button></div></div>
         </div>
-        <div class="section-card" style="margin-top:14px">
-          <h3>原生安装（后续阶段）</h3>
-          <div class="muted tiny">Falcon 可直接装到 NAS / 路由，作为常驻节点：飞牛 / 群晖用 Docker Compose，OpenWrt 用 opkg + LuCI 入口。Web 管理界面先做「任务 + 存储 + 配对」最小集，默认只监听局域网。</div>
-          <div class="flow" style="margin-top:12px"><div class="step">桌面端下发任务</div><span class="arrow">→</span><div class="step">NAS 版 Falcon 落盘到本地硬盘</div><span class="arrow">→</span><div class="step">桌面端关机仍持续下载</div></div>
-        </div>
+
       </section>
 
       <!-- ===== 账号（新，未来阶段） ===== -->
       <section class="screen" data-screen="account">
         <div class="page-head">
-          <div><h1>账号</h1><p>账号是「人」的域：身份、好友、分享组都归在这里，与「跨设备与节点」的物正交。</p></div>
-          <div class="spacer"></div><span class="tag warn">后续阶段</span>
+          <div><h1>账号</h1></div>
+          <div class="spacer"></div><button class="btn sm" data-go="login">切换账号</button>
         </div>
-        <div class="notice"><span class="ni"><svg class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>第一期不依赖账号：设备间靠匹配码建立可信连接。账号、好友、分享组完成设计预留，账号按钮可在设置中隐藏。</div></div>
+
         <div class="section-card">
           <div class="profile-card">
             <div class="avatar lg">F</div>
@@ -494,33 +428,23 @@
           <div class="setting-row"><div class="s-label">登录设备管理<div class="s-desc">3 台设备已登录 · 移除后需重新配对</div></div><div class="s-ctrl"><button class="btn sm">查看</button></div></div>
           <div class="setting-row"><div class="s-label">两步验证<div class="s-desc">为账号增加一层保护</div></div><div class="s-ctrl"><div class="switch" data-sw></div></div></div>
         </div>
+
         <div class="section-card">
-          <h3>演进路径</h3>
-          <div class="flow">
-            <div class="step"><b>阶段 1</b><div>设备配对<br><span class="muted tiny">匹配码 · 无账号</span></div></div><span class="arrow">→</span>
-            <div class="step"><b>阶段 2</b><div>账号 + 好友<br><span class="muted tiny">身份与可信联系人</span></div></div><span class="arrow">→</span>
-            <div class="step"><b>阶段 3</b><div>分享组 + 云同步<br><span class="muted tiny">人与设备组成共享域</span></div></div>
-          </div>
-          <div class="muted tiny" style="margin-top:8px">跨设备与节点（物）和账号与分享（人）是正交的两域；分享组是连接点，同一套匹配码底层（syncbond）服务于两种关系。</div>
+          <h3>本机联系人与分享</h3>
+          <div class="setting-row"><div class="s-label">好友<div class="s-desc">用匹配码添加可信联系人，管理好友请求</div></div><div class="s-ctrl"><button class="btn sm" data-go="friends">查看</button></div></div>
+          <div class="setting-row"><div class="s-label">分享组<div class="s-desc">把我的设备与好友的设备编入同一共享域</div></div><div class="s-ctrl"><button class="btn sm" data-go="share-groups">查看</button></div></div>
+          <div class="setting-row"><div class="s-label">分享记录<div class="s-desc">追溯每一次隔空传送与分组分享</div></div><div class="s-ctrl"><button class="btn sm" data-go="share-records">查看</button></div></div>
         </div>
-        <div class="section-card">
-          <div class="row"><div><h3 style="margin:0">关系能力（后续阶段）</h3><div class="muted tiny">均已完成设计，可逐屏审查</div></div><div class="spacer"></div></div>
-          <div class="setting-row"><div class="s-label">好友<div class="s-desc">用匹配码添加可信联系人，管理好友请求</div></div><div class="s-ctrl"><button class="btn sm" data-go="friends">查看设计</button></div></div>
-          <div class="setting-row"><div class="s-label">分享组<div class="s-desc">把我的设备与好友的设备编入同一共享域</div></div><div class="s-ctrl"><button class="btn sm" data-go="share-groups">查看设计</button></div></div>
-          <div class="setting-row"><div class="s-label">分享记录<div class="s-desc">追溯每一次隔空传送与分组分享</div></div><div class="s-ctrl"><button class="btn sm" data-go="share-records">查看设计</button></div></div>
-        </div>
-        <div class="section-card">
-          <div class="row"><div><h3 style="margin:0">登录入口（预览）</h3><div class="muted tiny">复用现有登录弹窗，成功后把本地设备绑定到账号</div></div><div class="spacer"></div><button class="btn primary" data-go="login">查看登录弹窗</button></div>
-        </div>
+
       </section>
 
       <!-- ===== 好友（新：账号与分享） ===== -->
       <section class="screen" data-screen="friends">
         <div class="page-head">
-          <div><h1>好友</h1><p>用匹配码添加可信联系人。好友是「人」，与「我的设备」分开管理。</p></div>
-          <div class="spacer"></div><span class="tag warn">后续阶段</span><button class="btn primary"><svg class="ico" style="width:15px;height:15px"><use href="#i-plus"/></svg>添加好友</button>
+          <div><h1>好友</h1></div>
+          <div class="spacer"></div><button class="btn primary" data-go="pair-code"><svg viewBox="0 0 24 24" class="ico" style="width:15px;height:15px"><use href="#i-plus"/></svg>用配对码添加联系人</button>
         </div>
-        <div class="notice"><span class="ni"><svg class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>添加好友复用同一套 6 位匹配码：对方在「账号 → 好友」展示码，你扫码或输入即可建立可信关系，无需搜索用户名。</div></div>
+
         <div class="section-card">
           <div class="row"><div><h3 style="margin:0">好友请求</h3><div class="muted tiny">1 条待处理</div></div><div class="spacer"></div></div>
           <div class="friend-row"><div class="avatar">L</div><div class="f-info"><b>lin</b><small>通过匹配码请求添加 · 2 分钟前</small></div><div class="spacer"></div><button class="btn sm">忽略</button><button class="btn sm primary">接受</button></div>
@@ -536,25 +460,23 @@
       <!-- ===== 隔空传送（新：账号与分享） ===== -->
       <section class="screen" data-screen="airdrop">
         <div class="page-head">
-          <div><h1>隔空传送</h1><p>用同一串 6 位码，把文件与链接发给我的设备、好友，或临时会话的对方。</p></div>
-          <div class="spacer"></div><span class="tag">一次性码</span><span class="tag gray">端到端加密</span>
+          <div><h1>隔空传送</h1></div>
+
         </div>
-        <div class="notice"><span class="ni"><svg class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>这里与「跨设备」共用同一套 syncbond 匹配码；扫码是密码的图形形态，扫码与手输完全等价，只是入口从「分享」视角组织。</div></div>
         <div class="section-card">
-          <div class="row"><div><h3 style="margin:0">发送</h3><div class="muted tiny">两种方向，同一套机制</div></div><div class="spacer"></div></div>
+          <h3>发送文件</h3>
+          <div class="row wrap"><select class="input" id="receiver" aria-label="选择接收方"><option>我的 MacBook</option><option>zhang</option><option disabled>wang（离线）</option><option>chen</option></select>
+          <input type="file" id="transferFile" aria-label="选择文件"><button class="btn primary" id="prepare">预览发送</button></div>
+          <p id="transferStatus" class="muted">仅预览文件与接收方，文件不会离开本机。链接传送暂不可用。</p>
+        </div>
+        <div class="section-card">
+          <h3>临时传送</h3>
           <div class="airdrop-grid">
-            <button class="airdrop-card" data-go="show-code"><span class="a-ico"><svg class="ico" style="width:20px;height:20px"><use href="#i-qr"/></svg></span><span class="a-txt"><b>生成传送码</b><small>展示二维码 + 6 位码，对方扫一下即可收文件</small></span><svg class="ico a-arrow"><use href="#i-chevron-right"/></svg></button>
-            <button class="airdrop-card" data-go="pair-code"><span class="a-ico"><svg class="ico" style="width:20px;height:20px"><use href="#i-scan"/></svg></span><span class="a-txt"><b>扫码 / 输入对方的码</b><small>扫二维码更快，或手动输入对方给的 6 位码</small></span><svg class="ico a-arrow"><use href="#i-chevron-right"/></svg></button>
+            <button class="airdrop-card" data-go="show-code"><span class="a-ico"><svg viewBox="0 0 24 24" class="ico" style="width:20px;height:20px"><use href="#i-qr"/></svg></span><span class="a-txt"><b>生成传送码</b><small>展示二维码 + 6 位码，对方扫一下即可收文件</small></span><svg viewBox="0 0 24 24" class="ico a-arrow"><use href="#i-chevron-right"/></svg></button>
+            <button class="airdrop-card" data-go="pair-code"><span class="a-ico"><svg viewBox="0 0 24 24" class="ico" style="width:20px;height:20px"><use href="#i-scan"/></svg></span><span class="a-txt"><b>扫码 / 输入对方的码</b><small>扫二维码更快，或手动输入对方给的 6 位码</small></span><svg viewBox="0 0 24 24" class="ico a-arrow"><use href="#i-chevron-right"/></svg></button>
           </div>
         </div>
-        <div class="section-card">
-          <h3>接收方</h3>
-          <div class="node-grid">
-            <div class="node-card"><div class="n-top"><div class="n-ico"><svg class="ico" style="width:18px;height:18px"><use href="#i-devices"/></svg></div><div><div class="n-name">我的设备</div><div class="n-sub">已配对设备 · 物</div></div><div class="right"><span class="tag ok">第一期</span></div></div><div class="n-foot"><span class="muted tiny">持续连接，无需每次输码</span></div></div>
-            <div class="node-card"><div class="n-top"><div class="n-ico"><svg class="ico" style="width:18px;height:18px"><use href="#i-user"/></svg></div><div><div class="n-name">好友</div><div class="n-sub">可信联系人 · 人</div></div><div class="right"><span class="tag warn">后续阶段</span></div></div><div class="n-foot"><span class="muted tiny">好友之间可直接传送</span></div></div>
-            <div class="node-card"><div class="n-top"><div class="n-ico"><svg class="ico" style="width:18px;height:18px"><use href="#i-bolt"/></svg></div><div><div class="n-name">一次性会话</div><div class="n-sub">临时码 · 不留存关系</div></div><div class="right"><span class="tag ok">第一期</span></div></div><div class="n-foot"><span class="muted tiny">码过期即失效</span></div></div>
-          </div>
-        </div>
+
         <div class="section-card">
           <h3>最近传送</h3>
           <div class="table-wrap">
@@ -571,20 +493,20 @@
       <!-- ===== 分享组（新） ===== -->
       <section class="screen" data-screen="share-groups">
         <div class="page-head">
-          <div><h1>分享组</h1><p>把「我的设备」与「好友的设备」编入同一共享域——这是人与物的连接点。</p></div>
-          <div class="spacer"></div><span class="tag warn">后续阶段</span><button class="btn primary"><svg class="ico" style="width:15px;height:15px"><use href="#i-plus"/></svg>新建分享组</button>
+          <div><h1>分享组</h1></div>
+          <div class="spacer"></div><button class="btn primary"><svg viewBox="0 0 24 24" class="ico" style="width:15px;height:15px"><use href="#i-plus"/></svg>新建分享组</button>
         </div>
-        <div class="notice"><span class="ni"><svg class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>组内共享：文件、下载记录、词库。邀请成员用匹配码；每组有独立 key epoch，成员移除即轮换密钥、撤销其访问。</div></div>
+
         <div class="section-card">
           <h3>我的分享组</h3>
           <div class="group-grid">
             <div class="group-card">
-              <div class="g-head"><div class="g-ico"><svg class="ico" style="width:18px;height:18px"><use href="#i-users"/></svg></div><div><b>家庭共享</b><div class="muted tiny">4 名成员 · 6 台设备</div></div><div class="spacer"></div><span class="tag ok">活跃</span></div>
+              <div class="g-head"><div class="g-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-users"/></svg></div><div><b>家庭共享</b><div class="muted tiny">4 名成员 · 6 台设备</div></div><div class="spacer"></div></div>
               <div class="g-members"><span class="chip">我</span><span class="chip">zhang</span><span class="chip">wang</span><span class="chip">chen</span></div>
               <div class="g-foot"><span class="muted tiny">共享：文件 · 下载记录 · 词库</span><div class="spacer"></div><button class="btn sm">管理</button></div>
             </div>
             <div class="group-card">
-              <div class="g-head"><div class="g-ico"><svg class="ico" style="width:18px;height:18px"><use href="#i-users"/></svg></div><div><b>项目组</b><div class="muted tiny">2 名成员 · 4 台设备</div></div><div class="spacer"></div><span class="tag ok">活跃</span></div>
+              <div class="g-head"><div class="g-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-users"/></svg></div><div><b>项目组</b><div class="muted tiny">2 名成员 · 4 台设备</div></div><div class="spacer"></div></div>
               <div class="g-members"><span class="chip">我</span><span class="chip">chen</span></div>
               <div class="g-foot"><span class="muted tiny">共享：文件 · 下载记录</span><div class="spacer"></div><button class="btn sm">管理</button></div>
             </div>
@@ -593,9 +515,9 @@
         <div class="section-card">
           <h3>组内设备（家庭共享）</h3>
           <div class="node-grid">
-            <div class="node-card"><div class="n-top"><div class="n-ico"><svg class="ico" style="width:18px;height:18px"><use href="#i-devices"/></svg></div><div><div class="n-name">本机 · Windows</div><div class="n-sub">我的设备</div></div><div class="right"><span class="tag gray">物</span></div></div></div>
-            <div class="node-card"><div class="n-top"><div class="n-ico"><svg class="ico" style="width:18px;height:18px"><use href="#i-server"/></svg></div><div><div class="n-name">飞牛 NAS · 客厅</div><div class="n-sub">我的节点 · 常驻</div></div><div class="right"><span class="tag gray">物</span></div></div></div>
-            <div class="node-card"><div class="n-top"><div class="n-ico"><svg class="ico" style="width:18px;height:18px"><use href="#i-user"/></svg></div><div><div class="n-name">zhang 的 Mac</div><div class="n-sub">好友设备</div></div><div class="right"><span class="tag info">人</span></div></div></div>
+            <div class="node-card"><div class="n-top"><div class="n-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-devices"/></svg></div><div><div class="n-name">本机 · Windows</div><div class="n-sub">我的设备</div></div><div class="right"><span class="tag gray">设备</span></div></div></div>
+            <div class="node-card"><div class="n-top"><div class="n-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-server"/></svg></div><div><div class="n-name">飞牛 NAS · 客厅</div><div class="n-sub">我的节点 · 常驻</div></div><div class="right"><span class="tag gray">设备</span></div></div></div>
+            <div class="node-card"><div class="n-top"><div class="n-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-user"/></svg></div><div><div class="n-name">zhang 的 Mac</div><div class="n-sub">好友设备</div></div><div class="right"><span class="tag info">好友</span></div></div></div>
           </div>
         </div>
       </section>
@@ -603,11 +525,11 @@
       <!-- ===== 分享记录（新） ===== -->
       <section class="screen" data-screen="share-records">
         <div class="page-head">
-          <div><h1>分享记录</h1><p>追溯每一次隔空传送与分组分享，一次性码过期后记录仍保留。</p></div>
-          <div class="spacer"></div><span class="tag warn">后续阶段</span>
+          <div><h1>分享记录</h1></div>
+          <div class="spacer"></div>
         </div>
         <div class="section-card">
-          <div class="row"><div><h3 style="margin:0">全部记录</h3><div class="muted tiny">最近 30 天</div></div><div class="spacer"></div><div class="segmented"><button class="active">全部</button><button>我分享的</button><button>分享给我的</button></div></div>
+          <div class="row"><div><h3 style="margin:0">全部记录</h3><div class="muted tiny">本机</div></div><div class="spacer"></div><div class="segmented"><button class="active">全部</button><button>单次传送</button><button>分组分享</button></div></div>
           <div class="table-wrap">
             <table class="tbl"><thead><tr><th>内容</th><th>对象</th><th>方式</th><th>时间</th><th>状态</th></tr></thead><tbody>
               <tr><td><b>项目资料归档.zip</b><div class="muted tiny">156 MB</div></td><td>zhang</td><td><span class="tag info">好友直传</span></td><td class="muted">昨天 21:04</td><td><span class="tag ok">已完成</span></td></tr>
@@ -616,14 +538,15 @@
             </tbody></table>
           </div>
         </div>
-        <div class="notice"><span class="ni"><svg class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>一次性码传送的记录只保留"发生过"与文件信息，不保留码本身；中继服务器始终看不到明文与密钥。</div></div>
+
       </section>
 
       <!-- ===== 偏好设置 ===== -->
       <section class="screen" data-screen="settings">
         <div class="page-head">
-          <div><h1>下载器设置</h1><p>统一管理主题、连接、限速、通知与下载目录。</p></div>
+          <h1>偏好设置</h1><div class="spacer"></div><span class="muted">更改仅在本次预览生效</span>
         </div>
+        <div class="settings-tabs segmented"></div>
         <div class="section-card">
           <h3>外观</h3>
           <div class="setting-row"><div class="s-label">主题色<div class="s-desc">默认暖橙，可切换冷蓝或石墨绿</div></div><div class="s-ctrl"><div class="theme-picker">
@@ -647,6 +570,9 @@
           <h3>下载</h3>
           <div class="setting-row"><div class="s-label">默认下载目录</div><div class="s-ctrl"><input class="input" value="/home/cui/Downloads"><button class="btn sm">浏览…</button></div></div>
           <div class="setting-row"><div class="s-label">最大并发下载数</div><div class="s-ctrl"><input class="input" style="width:80px" value="3"></div></div>
+          <div class="setting-row">单任务限速<input class="input limit" aria-label="单任务限速" value="1.50 MB/s" data-kb="1536"></div>
+          <div class="setting-row">全局限速<input class="input limit" aria-label="全局限速" value="不限速" data-kb="0"></div>
+          <div class="muted">编辑时输入 KB/s，0 表示不限速。</div>
         </div>
         <div class="section-card" id="engines">
           <h3>资源站（发现引擎）</h3>
@@ -665,43 +591,50 @@
           <h3>种子 (BitTorrent)</h3>
           <div class="setting-row"><div class="s-label">做种份额比</div><div class="s-ctrl"><input class="input" style="width:90px" value="1.00"></div></div>
           <div class="setting-row"><div class="s-label">做种时长</div><div class="s-ctrl"><input class="input" style="width:120px" value="不限时"></div></div>
-          <div class="setting-row"><div class="s-label">Daemon 模式 / RPC</div><div class="s-ctrl"><div class="switch on" data-sw></div><input class="input" style="width:160px" value="127.0.0.1:6800"></div></div>
+        </div>
+        <div class="section-card"><h3>连接</h3>          <div class="setting-row"><div class="s-label">Daemon 模式 / RPC</div><div class="s-ctrl"><div class="switch on" data-sw></div><input class="input" style="width:160px" value="127.0.0.1:6800"></div></div>
+          <p class="muted">切换运行模式后，下次启动生效。</p>
+        </div>
+        <div class="section-card"><h3>更新</h3>
+          <div class="setting-row">自动检查更新<div class="switch on" data-sw></div></div>
+          <div class="setting-row">更新渠道<select class="input" aria-label="更新渠道"><option>稳定版 · Release</option><option>开发版 · 每日构建</option></select></div>
+          <div class="setting-row">检测周期<select class="input" aria-label="检测周期"><option>每天</option><option>每 3 天</option><option>每周</option></select></div>
         </div>
       </section>
 
       <!-- ===== 弹层：添加下载任务 ===== -->
       <section class="screen" data-screen="add-task">
-        <div class="page-head"><div><h1>添加下载任务</h1><p>弹层预览 · 确认文件名、保存目录与请求参数后开始下载。</p></div></div>
+        <div class="page-head"><div><h1>新建下载</h1></div></div>
         <div class="modal-demo">
           <div class="modal-backdrop"></div>
           <div class="modal wide">
-            <h3>添加下载任务</h3><div class="sub">确认文件名、保存目录与请求参数后开始下载。</div>
-            <div class="m-group"><div class="g-label">URL</div><div class="tiny muted" style="margin-bottom:6px">协议：HTTPS</div><input class="input" style="width:100%" value="https://cdn.example.com/media/ubuntu-24.04.3-desktop-amd64.iso"></div>
+            <h3>新建下载</h3><div class="sub">粘贴下载地址或磁力链接，确认保存位置。</div>
+            <div class="m-group"><label for="url">下载链接</label><input id="url" class="input" type="url" placeholder="https://… 或 magnet:…" style="width:100%"></div>
             <div class="m-group"><div class="g-label">保存</div><div class="form-grid"><div class="fl">文件名：</div><input class="input" value="ubuntu-24.04.3-desktop-amd64.iso"><div class="fl">保存路径：</div><div class="row"><input class="input" value="/home/cui/Downloads"><button class="btn sm">浏览…</button></div></div></div>
-            <div class="m-group"><div class="g-label">高级</div><div class="form-grid"><div class="fl">连接数：</div><input class="input" style="width:90px" value="4"><div class="fl">做种份额比：</div><input class="input" style="width:90px" value="1.00"><div class="fl">做种时长：</div><input class="input" style="width:130px" value="不限时"><div class="fl">User Agent：</div><input class="input" value="Falcon/1.0"><div class="fl">Referer：</div><input class="input" placeholder="https://example.com/"><div class="fl">Cookies：</div><textarea class="input" placeholder="name=value; ..."></textarea></div></div>
-            <div class="m-foot"><button class="btn">取消</button><button class="btn primary">开始下载</button></div>
+            <details class="m-group"><summary>高级选项</summary><div class="form-grid"><div class="fl">连接数：</div><input class="input" style="width:90px" value="4"><div class="fl">做种份额比：</div><input class="input" style="width:90px" value="1.00"><div class="fl">做种时长：</div><input class="input" style="width:130px" value="不限时"><div class="fl">User Agent：</div><input class="input" value="Falcon/1.0"><div class="fl">Referer：</div><input class="input" placeholder="https://example.com/"><div class="fl">Cookies：</div><textarea class="input" placeholder="name=value; ..."></textarea></div></details>
+            <div class="m-foot"><button class="btn" data-back>取消</button><button class="btn primary" id="startTask">开始下载</button></div>
           </div>
         </div>
       </section>
 
       <!-- ===== 弹层：匹配码配对 ===== -->
       <section class="screen" data-screen="pair-code">
-        <div class="page-head"><div><h1>匹配码配对</h1><p>弹层预览 · 扫码与手动输入是同一串码的两种形态，配对机制完全相同。</p></div></div>
+        <div class="page-head"><div><h1>匹配码配对</h1></div></div>
         <div class="modal-demo">
           <div class="modal-backdrop"></div>
           <div class="modal">
             <h3>连接对方设备</h3>
             <div class="sub">扫码更快，或手动输入对方展示的 6 位码。两者等价，任选其一。</div>
             <div class="pair-tabs" id="pairTabs">
-              <button class="active" data-tab="scan"><svg class="ico" style="width:15px;height:15px"><use href="#i-scan"/></svg>扫码</button>
-              <button data-tab="manual"><svg class="ico" style="width:15px;height:15px"><use href="#i-qr"/></svg>手动输入</button>
+              <button class="active" data-tab="scan"><svg viewBox="0 0 24 24" class="ico" style="width:15px;height:15px"><use href="#i-scan"/></svg>截取屏幕二维码</button>
+              <button data-tab="manual"><svg viewBox="0 0 24 24" class="ico" style="width:15px;height:15px"><use href="#i-qr"/></svg>输入对方的码</button>
             </div>
             <div class="pair-pane active" data-pane="scan">
               <div class="scan-box">
                 <div class="scan-corner tl"></div><div class="scan-corner tr"></div><div class="scan-corner bl"></div><div class="scan-corner br"></div>
                 <div class="scan-line"></div>
-                <svg class="ico" style="width:34px;height:34px"><use href="#i-scan"/></svg>
-                <div class="muted" style="margin-top:8px">将摄像头对准对方展示的二维码</div>
+                <svg viewBox="0 0 24 24" class="ico" style="width:34px;height:34px"><use href="#i-scan"/></svg>
+                <div class="muted" style="margin-top:8px">在屏幕上框选对方的二维码</div>
                 <div class="muted tiny" style="margin-top:4px">扫码 = 自动填入那串码，无需手动输入</div>
               </div>
               <button class="linkish" data-go="show-code">没有二维码？看对方如何展示 →</button>
@@ -717,12 +650,12 @@
 
       <!-- ===== 弹层：展示传送码（二维码 + 6 位码，同一串码） ===== -->
       <section class="screen" data-screen="show-code">
-        <div class="page-head"><div><h1>展示传送码</h1><p>弹层预览 · 二维码与 6 位码是同一串码；扫码更快，手输作兜底。</p></div></div>
+        <div class="page-head"><div><h1>展示传送码</h1></div></div>
         <div class="modal-demo">
           <div class="modal-backdrop"></div>
           <div class="modal">
             <h3>展示传送码</h3>
-            <div class="sub">让对方扫二维码，或把 6 位码告诉他手动输入——两种方式连的是同一条加密通道。</div>
+            <div class="sub">让对方扫二维码，或把 6 位码告诉他手动输入——仅供界面预览，二维码不可扫描。</div>
             <div class="qr-display">
               <div class="qr-box" id="qrBox"><div class="qr-finder tl"></div><div class="qr-finder tr"></div><div class="qr-finder bl"></div><div class="qr-grid" id="qrGrid"></div></div>
               <div class="qr-side">
@@ -733,21 +666,21 @@
                 <button class="btn sm" id="copyCode" style="margin-top:10px">复制码</button>
               </div>
             </div>
-            <div class="notice" style="margin-top:12px"><span class="ni"><svg class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>给自己的设备：扫完即在「跨设备」里关联。给其他人：把二维码或码发过去，对方输入即可临时传文件，无需账号、无需加好友。</div></div>
-            <div class="m-foot"><button class="btn" id="refreshCode">刷新码</button><button class="btn primary" data-go="cross-device">完成</button></div>
+            <div class="notice" style="margin-top:12px"><span class="ni"><svg viewBox="0 0 24 24" class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>给自己的设备：扫完即在「跨设备」里关联。给其他人：把二维码或码发过去，对方输入即可临时传文件，无需账号、无需加好友。</div></div>
+            <div class="m-foot"><button class="btn" id="refreshCode">刷新码</button><button class="btn primary" data-back>完成</button></div>
           </div>
         </div>
       </section>
 
       <!-- ===== 弹层：添加 NAS 节点 ===== -->
       <section class="screen" data-screen="add-node">
-        <div class="page-head"><div><h1>添加 NAS / 云存储节点</h1><p>弹层预览 · 预设快速填入，或自定义协议参数。</p></div></div>
+        <div class="page-head"><div><h1>添加 NAS / 云存储节点</h1></div></div>
         <div class="modal-demo">
           <div class="modal-backdrop"></div>
           <div class="modal wide">
             <h3>添加存储节点</h3><div class="sub">选择预设可自动填入参数，也可自定义。</div>
             <div class="m-group"><div class="g-label">预设</div><div class="row wrap"><div class="segmented"><button class="active">自定义</button><button>飞牛 NAS</button><button>OpenWrt</button><button>Tencent COS</button></div></div><div class="muted tiny" style="margin-top:8px">自定义：手动填写全部字段。</div></div>
-            <div class="m-group"><div class="g-label">连接参数</div><div class="form-grid"><div class="fl">协议：</div><div class="segmented"><button class="active">WebDAV</button><button>SMB</button><button>SFTP</button><button>S3</button></div><div class="fl">Endpoint：</div><input class="input" placeholder="https://192.168.1.20:5006"><div class="fl">Access Key：</div><input class="input" placeholder="用户名 / AK"><div class="fl">Secret Key：</div><input class="input" placeholder="密码 / SK"><div class="fl">区域 / Bucket：</div><div class="row"><input class="input" placeholder="区域"><input class="input" placeholder="Bucket"></div></div></div>
+            <div class="m-group"><div class="g-label">连接参数</div><div class="form-grid"><div class="fl">协议：</div><div class="segmented"><button class="active">WebDAV</button><button>SMB</button><button>SFTP</button><button>S3</button></div><div class="fl">Endpoint：</div><input class="input" placeholder="https://192.168.1.20:5006"><div class="fl">Access Key：</div><input class="input" placeholder="用户名 / AK"><div class="fl">Secret Key：</div><input class="input" type="password" autocomplete="new-password" placeholder="密码 / SK"><div class="fl">区域 / Bucket：</div><div class="row"><input class="input" placeholder="区域"><input class="input" placeholder="Bucket"></div></div></div>
             <div class="m-foot"><button class="btn">取消</button><button class="btn ghost">测试连接</button><button class="btn primary">保存配置</button></div>
           </div>
         </div>
@@ -755,11 +688,11 @@
 
       <!-- ===== 弹层：登录 ===== -->
       <section class="screen" data-screen="login">
-        <div class="page-head"><div><h1>欢迎登录 Falcon</h1><p>弹层预览 · 后续阶段启用；第一期可隐藏该入口。</p></div></div>
+        <div class="page-head"><div><h1>欢迎登录 Falcon</h1></div></div>
         <div class="modal-demo">
           <div class="modal-backdrop"></div>
           <div class="modal">
-            <div class="center" style="padding:8px 0 14px"><div class="logo" style="justify-content:center;font-size:18px"><span class="mark">F</span>Falcon</div></div>
+            <div class="center" style="padding:8px 0 14px"><div class="logo" style="justify-content:center;font-size:18px"><span class="mark"><img width="22" height="22" class="brand-icon" src="falcon.svg" alt=""></span>Falcon</div></div>
             <div class="center sub">登录后可管理账号资料和绑定设备。</div>
             <div class="m-group"><label class="g-label" for="loginEmail" style="display:block">邮箱</label><input class="input" id="loginEmail" type="email" autocomplete="email" style="width:100%" placeholder="请输入邮箱"></div>
             <div class="m-group"><label class="g-label" for="loginCode" style="display:block">验证码</label><div class="row"><input class="input" id="loginCode" inputmode="numeric" autocomplete="one-time-code" style="flex:1" placeholder="请输入邮件验证码"><button class="btn">发送验证码</button></div></div>
@@ -771,7 +704,7 @@
 
       <!-- ===== 弹层：编辑资料 ===== -->
       <section class="screen" data-screen="edit-profile">
-        <div class="page-head"><div><h1>编辑资料</h1><p>弹层预览 · 后续阶段 · 账号昵称与头像。</p></div></div>
+        <div class="page-head"><div><h1>编辑资料</h1></div></div>
         <div class="modal-demo">
           <div class="modal-backdrop"></div>
           <div class="modal">
@@ -779,19 +712,19 @@
             <div class="sub">昵称在好友、分享组与分享记录中显示。</div>
             <div class="center" style="margin-bottom:14px"><div class="avatar lg">F</div><button class="btn sm" style="margin-top:8px">更换头像</button></div>
             <div class="m-group"><div class="g-label">昵称</div><input class="input" style="width:100%" value="Falcon 用户"></div>
-            <div class="m-group"><div class="g-label">Falcon ID</div><input class="input" style="width:100%" value="8f2c…9a1d" disabled><div class="muted tiny" style="margin-top:6px">ID 由系统生成，不可修改</div></div>
-            <div class="m-foot"><button class="btn" data-go="account">取消</button><button class="btn primary">保存</button></div>
+            <div class="m-group">Falcon ID　<code>8f2c…9a1d</code></div>
+            <div class="m-foot"><button class="btn" data-go="account">取消</button><button class="btn primary">同步到账号</button></div>
           </div>
         </div>
       </section>
 
       <!-- ===== NAS Web 管理界面 ===== -->
       <section class="screen" data-screen="nas-web">
-        <div class="page-head"><div><h1>NAS / 路由版 Web 管理</h1><p>最小集：任务 + 存储 + 配对 · 默认只监听局域网。</p></div><div class="spacer"></div><span class="tag">Web 端</span></div>
+        <div class="page-head"><h1>OpenWrt 路由</h1><span class="muted">192.168.1.1 · 控制台预览</span><div class="spacer"></div><button class="btn sm" data-go="nas-nodes">返回节点</button></div>
         <div class="modal-demo" style="min-height:0;padding:0;background:transparent">
           <div style="width:100%;border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--card);box-shadow:var(--shadow)">
             <div style="height:42px;display:flex;align-items:center;gap:12px;padding:0 14px;border-bottom:1px solid var(--divider)">
-              <div class="logo" style="font-size:14px"><span class="mark" style="width:18px;height:18px;font-size:11px">F</span>Falcon NAS</div>
+              <div class="logo" style="font-size:14px"><span class="mark" style="width:18px;height:18px;font-size:11px"><img width="22" height="22" class="brand-icon" src="falcon.svg" alt=""></span>Falcon NAS</div>
               <div class="segmented" style="margin-left:10px"><button class="active">任务</button><button>存储</button><button>配对</button></div>
               <div class="spacer"></div><span class="tag ok">局域网</span>
             </div>
@@ -805,7 +738,7 @@
 
       <!-- ===== Windows 系统托盘（仅 Windows；macOS 为菜单栏另一套） ===== -->
       <section class="screen" data-screen="tray-windows">
-        <div class="page-head"><div><h1>Windows 系统托盘</h1><p>常驻托盘 + 右键菜单 + 悬浮速度窗，形态参考迅雷；仅 Windows，macOS 为菜单栏另一套。</p></div><div class="spacer"></div><span class="tag gray">Windows only</span></div>
+        <div class="page-head"><div><h1>Windows 系统托盘</h1></div><div class="spacer"></div><span class="tag gray">Windows only</span></div>
 
         <div class="tray-layout">
           <div class="section-card tray-stage">
@@ -815,19 +748,20 @@
               <div class="tb-right">
                 <div class="tb-time">13:41<br>2026/11/26</div>
                 <div class="tray-anchor">
-                  <div class="tray-icon"><span>F</span><i class="tray-dot"></i></div>
+                  <div class="tray-icon"><span><img width="22" height="22" class="brand-icon" src="falcon.svg" alt=""></span><i class="tray-dot"></i></div>
                   <div class="tray-menu">
-                    <div class="tm-head"><b>Falcon</b><span>4 个任务 · 14.7 MB/s</span></div>
+                    <div class="tm-head"><b>Falcon</b><span>4 个任务 · 14.6 MB/s</span></div>
                     <div class="tm-item">显示 / 隐藏主界面<kbd>左键单击</kbd></div>
-                    <div class="tm-item"><svg class="ico"><use href="#i-plus"/></svg>新建任务<kbd>Ctrl N</kbd></div>
-                    <div class="tm-item"><svg class="ico"><use href="#i-pause"/></svg>全部暂停</div>
+                    <div class="tm-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-plus"/></svg>新建下载<kbd>Ctrl N</kbd></div>
+                    <div class="tm-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-pause"/></svg>全部暂停（2）</div>
+                    <div class="tm-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-play"/></svg>继续已暂停任务（1）</div>
                     <div class="tm-sep"></div>
-                    <div class="tm-item"><svg class="ico"><use href="#i-qr"/></svg>展示传送码</div>
-                    <div class="tm-item checked"><svg class="ico"><use href="#i-bolt"/></svg>悬浮速度窗</div>
-                    <div class="tm-item checked"><svg class="ico"><use href="#i-check"/></svg>开机自动启动</div>
+                    <div class="tm-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-qr"/></svg>展示传送码</div>
+                    <div class="tm-item checked"><svg viewBox="0 0 24 24" class="ico"><use href="#i-bolt"/></svg>悬浮速度窗</div>
+                    <div class="tm-item checked"><svg viewBox="0 0 24 24" class="ico"><use href="#i-check"/></svg>开机自动启动</div>
                     <div class="tm-sep"></div>
-                    <div class="tm-item"><svg class="ico"><use href="#i-settings"/></svg>设置</div>
-                    <div class="tm-item"><svg class="ico"><use href="#i-close"/></svg>退出 Falcon</div>
+                    <div class="tm-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-settings"/></svg>设置</div>
+                    <div class="tm-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-close"/></svg>退出 Falcon</div>
                   </div>
                 </div>
               </div>
@@ -839,12 +773,12 @@
             <div class="section-card">
               <h3>图标状态</h3>
               <div class="tray-states">
-                <div><div class="ts-ico idle">F</div><span>空闲</span></div>
-                <div><div class="ts-ico active">F</div><span>下载中</span></div>
-                <div><div class="ts-ico paused">F</div><span>暂停</span></div>
-                <div><div class="ts-ico done">F</div><span>有完成</span></div>
+                <div><div class="ts-ico idle"><img width="22" height="22" class="brand-icon" src="falcon.svg" alt=""></div><span>空闲</span></div>
+                <div><div class="ts-ico active"><img width="22" height="22" class="brand-icon" src="falcon.svg" alt=""></div><span>下载中</span></div>
+                <div><div class="ts-ico paused"><img width="22" height="22" class="brand-icon" src="falcon.svg" alt=""></div><span>暂停</span></div>
+                <div><div class="ts-ico done"><img width="22" height="22" class="brand-icon" src="falcon.svg" alt=""></div><span>有完成</span></div>
               </div>
-              <div class="muted tiny" style="margin-top:10px">与迅雷一致：常驻、状态一眼可见、不打断当前工作。</div>
+              <div class="muted tiny" style="margin-top:10px">常驻、状态一眼可见、不打断当前工作。</div>
             </div>
             <div class="section-card">
               <h3>悬浮速度窗 · 两态</h3>
@@ -867,7 +801,7 @@
                   <div class="muted tiny" style="margin-bottom:8px">② 点击胶囊展开：详细卡片</div>
                   <div class="fly-speed">
                     <div class="fs-head">Falcon <span class="fs-dot"></span><span class="right fs-collapse" data-fs-collapse>−</span></div>
-                    <div class="fs-speed"><span>↓ 14.7 MB/s</span><span>↑ 1.2 MB/s</span></div>
+                    <div class="fs-speed"><span>↓ 14.6 MB/s</span><span>↑ 1.2 MB/s</span></div>
                     <div class="mini-progress"><i style="width:57%"></i></div>
                     <div class="fs-foot">4 个任务 · 点击展开主界面</div>
                   </div>
@@ -875,7 +809,7 @@
               </div>
               <div class="muted tiny" style="margin-top:10px">两态共用同一窗口：默认收起为胶囊，点击展开为详细卡片并记住位置；始终置顶、可拖动。</div>
             </div>
-            <div class="notice"><span class="ni"><svg class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>macOS 不走 Windows 托盘：改为菜单栏图标 + 下拉菜单，遵循 macOS 状态栏规范；此版本只标注差异，不出 macOS 图。</div></div>
+            <div class="notice"><span class="ni"><svg viewBox="0 0 24 24" class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>macOS 不走 Windows 托盘：改为菜单栏图标 + 下拉菜单，遵循 macOS 状态栏规范；此版本只标注差异，不出 macOS 图。</div></div>
           </div>
         </div>
       </section>
@@ -883,11 +817,9 @@
       <!-- ===== 已完成右键菜单 ===== -->
       <section class="screen" data-screen="completed-context-menu">
         <div class="page-head">
-          <div><h1>已完成右键菜单</h1><p>在「已完成」任务上右键：打开成品 / 重新下载 / 重命名 / 举报；与下载中菜单共用「添加云盘、移动、复制链接」等能力。</p></div>
+          <div><h1>已完成右键菜单</h1></div>
           <div class="spacer"></div><span class="tag gray">上下文菜单</span>
         </div>
-
-        <div class="notice"><span class="ni"><svg class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>按迅雷「已完成」右键形态 Falcon 化：13 项、6 组分隔线、保留快捷键；不含会员文案。「彻底删除」在完成态可直接执行，回收站任务另提供还原。</div></div>
 
         <div class="ctx-stage">
           <div class="ctx-row-head"><span>标题</span><span>大小</span><span>完成时间</span><span>做种</span><span>状态</span></div>
@@ -909,36 +841,36 @@
           </div>
 
           <div class="ctx-menu compact" style="top:8px;left:42%">
-            <div class="ctx-item"><svg class="ico"><use href="#i-play"/></svg>打开文件<kbd>Ent</kbd></div>
-            <div class="ctx-item"><svg class="ico"><use href="#i-folder"/></svg>打开文件夹<kbd>Ctrl E</kbd></div>
-            <div class="ctx-item"><svg class="ico"><use href="#i-star"/></svg>收藏至链接库</div>
-            <div class="ctx-item" data-go="task-detail"><svg class="ico"><use href="#i-info"/></svg>文件详情<kbd>Ctrl I</kbd></div>
+            <div class="ctx-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-play"/></svg>打开文件<kbd>Ent</kbd></div>
+            <div class="ctx-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-folder"/></svg>打开文件夹<kbd>Ctrl E</kbd></div>
+            <div class="ctx-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-star"/></svg>收藏至链接库</div>
+            <div class="ctx-item" data-go="task-detail"><svg viewBox="0 0 24 24" class="ico"><use href="#i-info"/></svg>文件详情<kbd>Ctrl I</kbd></div>
             <div class="ctx-sep"></div>
-            <div class="ctx-item" data-go="cloud"><svg class="ico"><use href="#i-cloud"/></svg>添加到云盘<kbd>Ctrl Y</kbd></div>
+            <div class="ctx-item" data-go="cloud"><svg viewBox="0 0 24 24" class="ico"><use href="#i-cloud"/></svg>添加到云盘<kbd>Ctrl Y</kbd></div>
             <div class="ctx-sep"></div>
-            <div class="ctx-item danger"><svg class="ico"><use href="#i-trash"/></svg>删除<kbd>Del</kbd></div>
-            <div class="ctx-item danger"><svg class="ico"><use href="#i-trash"/></svg>彻底删除<kbd>Shift Del</kbd></div>
+            <div class="ctx-item danger"><svg viewBox="0 0 24 24" class="ico"><use href="#i-trash"/></svg>移到回收站<kbd>Del</kbd></div>
+
             <div class="ctx-sep"></div>
-            <div class="ctx-item"><svg class="ico"><use href="#i-edit"/></svg>重命名<kbd>F2</kbd></div>
-            <div class="ctx-item"><svg class="ico"><use href="#i-refresh"/></svg>重新下载</div>
+            <div class="ctx-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-edit"/></svg>重命名<kbd>F2</kbd></div>
+            <div class="ctx-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-refresh"/></svg>重新下载</div>
             <div class="ctx-sep"></div>
-            <div class="ctx-item has-sub"><svg class="ico"><use href="#i-folder"/></svg>移动文件到<svg class="ico sub-arrow"><use href="#i-chevron-right"/></svg></div>
-            <div class="ctx-item"><svg class="ico"><use href="#i-link"/></svg>复制下载链接<kbd>Ctrl C</kbd></div>
+            <div class="ctx-item has-sub"><svg viewBox="0 0 24 24" class="ico"><use href="#i-folder"/></svg>移动文件到<svg viewBox="0 0 24 24" class="ico sub-arrow"><use href="#i-chevron-right"/></svg></div>
+            <div class="ctx-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-link"/></svg>复制下载链接<kbd>Ctrl C</kbd></div>
             <div class="ctx-sep"></div>
-            <div class="ctx-item"><svg class="ico"><use href="#i-check"/></svg>全选<kbd>Ctrl A</kbd></div>
+            <div class="ctx-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-check"/></svg>全选<kbd>Ctrl A</kbd></div>
             <div class="ctx-sep"></div>
-            <div class="ctx-item"><svg class="ico"><use href="#i-flag"/></svg>举报</div>
+            <div class="ctx-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-flag"/></svg>举报</div>
           </div>
         </div>
 
         <div class="tray-layout" style="margin-top:14px">
           <div class="section-card">
             <h3>与下载中菜单的差异</h3>
-            <div class="muted tiny" style="margin-top:10px;line-height:1.8">「暂停下载」换成「打开文件 / 重新下载」；「取消全选」换成「全选」；新增「重命名」与「举报」。「文件详情」复用屏 21 的弹层结构，完成态数据后续替换。</div>
+            <div class="muted tiny" style="margin-top:10px;line-height:1.8">「暂停下载」换成「打开文件 / 重新下载」；「取消全选」换成「全选」；新增「重命名」与「举报」。</div>
           </div>
           <div class="section-card">
             <h3>安全边界</h3>
-            <div class="muted tiny" style="margin-top:10px;line-height:1.8">「彻底删除」需要二次确认；「重新下载」沿用原链接与保存目录，不自动覆盖未确认的同名文件。</div>
+            <div class="muted tiny" style="margin-top:10px;line-height:1.8">「永久删除」需要二次确认；「重新下载」沿用原链接与保存目录，不自动覆盖未确认的同名文件。</div>
           </div>
         </div>
       </section>
