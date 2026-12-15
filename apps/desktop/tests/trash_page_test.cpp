@@ -154,7 +154,7 @@ TEST_F(TrashPageTest, EmptyStateGetsMoreHeightThanPageHero)
     page_->set_entries({});
     QApplication::processEvents();
 
-    auto* hero = page_->findChild<QWidget*>(QStringLiteral("downloadHero"));
+    auto* hero = page_->findChild<QWidget*>(QStringLiteral("trashPageHeader"));
     auto* empty = page_->findChild<QWidget*>(QStringLiteral("summaryCard"));
     ASSERT_NE(hero, nullptr);
     ASSERT_NE(empty, nullptr);

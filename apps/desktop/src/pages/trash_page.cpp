@@ -29,7 +29,7 @@ TrashPage::TrashPage(QWidget* parent)
 void TrashPage::setup_ui()
 {
     auto* main_layout = new QVBoxLayout(this);
-    main_layout->setContentsMargins(18, 18, 18, 18);
+    main_layout->setContentsMargins(24, 22, 24, 24);
     main_layout->setSpacing(14);
 
     main_layout->addWidget(create_page_hero());
@@ -94,28 +94,28 @@ void TrashPage::setup_ui()
 QWidget* TrashPage::create_page_hero()
 {
     auto* hero = new QWidget(this);
-    hero->setObjectName("downloadHero");
+    hero->setObjectName("trashPageHeader");
     // This page hero contains only a title, one line of help text, and an
     // action. Keeping it compact leaves the bulk of the page for the table or
     // empty-state content below.
-    hero->setFixedHeight(112);
-    elevation::apply(hero, elevation::Level::Raised);
+    hero->setFixedHeight(42);
 
     auto* layout = new QHBoxLayout(hero);
-    layout->setContentsMargins(20, 18, 20, 18);
+    layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(12);
 
     auto* text_layout = new QVBoxLayout();
-    text_layout->setSpacing(4);
+    text_layout->setSpacing(0);
 
     auto* title = new QLabel(tr("回收站"), hero);
-    title->setObjectName("heroTitle");
+    title->setObjectName("pageTitle");
     text_layout->addWidget(title);
 
     hero_description_ = new QLabel(hero);
     hero_description_->setObjectName("heroDescription");
     hero_description_->setWordWrap(true);
     text_layout->addWidget(hero_description_);
+    hero_description_->hide();
     update_hero_description();
     layout->addLayout(text_layout, 1);
 

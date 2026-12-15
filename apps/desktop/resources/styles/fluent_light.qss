@@ -1012,7 +1012,8 @@ QLabel#statusChip[chipStatus="failed"] {
     border-radius: {{radius_card}}px;
 }
 
-#cloudPageHeader {
+#cloudPageHeader,
+#trashPageHeader {
     background: transparent;
     border: none;
 }
