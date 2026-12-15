@@ -210,7 +210,7 @@ QWidget* SettingsPage::create_page_hero()
     auto* layout = new QHBoxLayout(hero);
     layout->setContentsMargins(0, 0, 0, 0);
 
-    auto* title = new QLabel(tr("下载器设置"), hero);
+    auto* title = new QLabel(tr("偏好设置"), hero);
     title->setObjectName("pageTitle");
     layout->addWidget(title);
     layout->addStretch(1);
