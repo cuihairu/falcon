@@ -552,6 +552,47 @@
       engineSummary.setAttribute("aria-expanded", expanded ? "true" : "false");
     });
   }
+  const customEngines = $('#customEngines');
+  const engineDialog = $('#engineDialog');
+  const engineForm = $('#engineForm');
+  const engineStoreKey = 'falcon.ui-next.customEngines';
+  let customEngineData = [];
+  try { customEngineData = JSON.parse(localStorage.getItem(engineStoreKey) || '[]'); } catch { customEngineData = []; }
+  function saveEngines() { try { localStorage.setItem(engineStoreKey,JSON.stringify(customEngineData)); } catch {} }
+  function renderCustomEngines() {
+    customEngines.replaceChildren();
+    customEngineData.forEach((engine,index)=>{
+      const row=document.createElement('div'); row.className='setting-row custom-engine-row';
+      const info=document.createElement('div'); info.className='s-label';
+      const name=document.createElement('b'); name.textContent=engine.name;
+      const desc=document.createElement('div'); desc.className='s-desc mono'; desc.textContent=engine.url+' · '+engine.format.toUpperCase()+' · 权重 '+engine.weight;
+      info.append(name,desc);
+      const controls=document.createElement('div'); controls.className='s-ctrl';
+      const toggle=document.createElement('button'); toggle.className='switch'+(engine.enabled?' on':''); toggle.type='button'; toggle.setAttribute('role','switch'); toggle.setAttribute('aria-checked',String(engine.enabled)); toggle.setAttribute('aria-label','启用'+engine.name);
+      toggle.onclick=()=>{engine.enabled=!engine.enabled;saveEngines();renderCustomEngines();};
+      const edit=button('编辑',()=>openEngineEditor(index),'btn sm ghost');
+      const remove=button('删除',()=>{customEngineData.splice(index,1);saveEngines();renderCustomEngines();},'btn sm ghost');
+      controls.append(toggle,edit,remove); row.append(info,controls); customEngines.append(row);
+    });
+  }
+  function openEngineEditor(index=-1) {
+    engineForm.reset(); engineForm.elements.weight.value='1';
+    $('#engineDialogTitle').textContent=index<0?'添加自定义引擎':'编辑自定义引擎';
+    if(index>=0){const e=customEngineData[index]; for(const key of ['name','url','format','weight','enabled']) engineForm.elements[key].type==='checkbox' ? engineForm.elements[key].checked=e[key] : engineForm.elements[key].value=e[key];}
+    engineForm.dataset.editIndex=String(index); engineDialog.showModal();
+  }
+  $('#addEngine').onclick=()=>openEngineEditor();
+  all('[data-close-engine]').forEach(b=>b.onclick=()=>engineDialog.close());
+  engineForm.onsubmit=e=>{
+    e.preventDefault(); const data=new FormData(engineForm); const url=String(data.get('url')).trim();
+    if(!url.includes('{query}')){engineForm.elements.url.setCustomValidity('搜索地址必须包含 {query} 占位符');engineForm.elements.url.reportValidity();return;}
+    engineForm.elements.url.setCustomValidity('');
+    const item={name:String(data.get('name')).trim(),url,format:String(data.get('format')),weight:Number(data.get('weight')),enabled:engineForm.elements.enabled.checked};
+    const index=Number(engineForm.dataset.editIndex); if(index<0) customEngineData.push(item); else customEngineData[index]=item;
+    saveEngines();renderCustomEngines();engineDialog.close();
+  };
+  engineForm.elements.url.oninput=()=>engineForm.elements.url.setCustomValidity('');
+  renderCustomEngines();
   // 分段按钮组内单选（外观主题色预览等）
   document.querySelectorAll(".segmented").forEach(function (seg) {
     seg.addEventListener("click", function (e) {

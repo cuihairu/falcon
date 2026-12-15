@@ -1060,6 +1060,20 @@ summary { cursor:pointer; padding:6px 0; font-weight:600; }
 #sourceBody .source-labels { display:grid; justify-content:stretch; gap:10px; color:var(--text-2); }
 #sourceBody b { color:var(--text); margin:0 12px 0 auto; }
 #sourceDialog small { color:var(--text-2); }
+.custom-engine-head { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:8px 0; }
+.custom-engine-head .muted { margin-top:4px; }
+.custom-engine-row .s-ctrl { gap:8px; }
+#engineDialog { width:min(520px,92vw); margin:auto; border:1px solid var(--divider); border-radius:14px; padding:22px; background:var(--card); color:var(--text); box-shadow:var(--shadow-pop); }
+#engineDialog::backdrop { background:rgb(0 0 0 / 30%); }
+#engineDialog header { display:flex; align-items:center; justify-content:space-between; margin-bottom:18px; }
+#engineDialog h2 { font-size:18px; margin:0; }
+#engineForm { display:grid; gap:14px; }
+#engineForm label { display:grid; gap:6px; font-size:13px; color:var(--text-2); }
+#engineForm small { color:var(--text-2); }
+#engineForm .input { width:100%; }
+.engine-form-grid { display:grid; grid-template-columns:1fr 100px; gap:12px; }
+#engineForm .engine-enable { display:flex; align-items:center; gap:8px; }
+#engineForm footer { display:flex; justify-content:flex-end; gap:8px; margin-top:4px; }
 
 .sidebar > .nav-item { flex:none; margin:3px 0; }
 .side-scroll .nav-item { height:31px; }
