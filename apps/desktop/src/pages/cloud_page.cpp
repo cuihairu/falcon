@@ -159,25 +159,23 @@ void CloudPage::focus_search_result(const QString& path)
 void CloudPage::setup_ui()
 {
     auto* main_layout = new QVBoxLayout(this);
-    main_layout->setContentsMargins(18, 18, 18, 18);
+    main_layout->setContentsMargins(24, 22, 24, 24);
     main_layout->setSpacing(14);
 
     // 页面 hero(标题 + 描述,与其余页面同一套 #downloadHero 结构)
     auto* hero = new QWidget(this);
-    hero->setObjectName("downloadHero");
+    hero->setObjectName("cloudPageHeader");
     auto* hero_layout = new QHBoxLayout(hero);
-    hero_layout->setContentsMargins(20, 18, 20, 18);
+    hero_layout->setContentsMargins(0, 0, 0, 0);
     hero_layout->setSpacing(14);
     auto* hero_text = new QVBoxLayout();
-    hero_text->setSpacing(4);
+    hero_text->setSpacing(0);
 
     auto* hero_title = new QLabel(tr("云盘空间"), hero);
-    hero_title->setObjectName("heroTitle");
+    hero_title->setObjectName("pageTitle");
     hero_text->addWidget(hero_title);
 
-    auto* hero_desc = new QLabel(tr("连接对象存储，浏览、上传与管理远端文件。"), hero);
-    hero_desc->setObjectName("heroDescription");
-    hero_text->addWidget(hero_desc);
+    hero->setFixedHeight(42);
     hero_layout->addLayout(hero_text, 1);
     auto* add_storage = new QPushButton(tr("添加云存储"), hero);
     add_storage->setObjectName("primaryButton");
