@@ -430,11 +430,16 @@ if(FALCON_BUILD_UI_SANDBOX)
       Qt6::Multimedia
       Falcon::core
       Falcon::protocols
+      OpenSSL::Crypto
+      Qt6Keychain::Qt6Keychain
       Falcon::storage
       Falcon::drives
       falcon_task_files
       falcon_daemon_rpc_client
   )
+  if(WIN32)
+    target_link_libraries(falcon-ui-sandbox PRIVATE dwmapi)
+  endif()
 endif()
 
 # 安装目标（macOS 使用手动打包，跳过 install）
