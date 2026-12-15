@@ -3098,6 +3098,7 @@ TEST(TrayMenuTest, ItemListMatchesPrototype)
 {
     falcon::desktop::TrayMenuHooks hooks;
     hooks.summary = []() { return QStringLiteral("2 个任务 · 1.5 MB/s"); };
+    hooks.task_action_counts = []() { return qMakePair(2, 1); };
     QMenu* menu = falcon::desktop::build_tray_menu(nullptr, hooks, true, true);
     ASSERT_NE(menu, nullptr);
     EXPECT_EQ(menu->objectName(), QStringLiteral("trayMenu"));
@@ -3113,7 +3114,8 @@ TEST(TrayMenuTest, ItemListMatchesPrototype)
     const QStringList expected = QStringList()
         << QStringLiteral("显示 / 隐藏主界面")
         << QStringLiteral("新建任务\tCtrl+N")
-        << QStringLiteral("全部暂停")
+        << QStringLiteral("全部暂停（2）")
+        << QStringLiteral("继续已暂停任务（1）")
         << QStringLiteral("展示传送码")
         << QStringLiteral("悬浮速度窗")
         << QStringLiteral("开机自动启动")
@@ -3122,7 +3124,7 @@ TEST(TrayMenuTest, ItemListMatchesPrototype)
     QStringList actual;
     int separators = 0;
     const QList<QAction*> actions = menu->actions();
-    ASSERT_EQ(actions.size(), 11);  // 头部 + 8 项 + 2 分隔线
+    ASSERT_EQ(actions.size(), 12);  // 头部 + 9 项 + 2 分隔线
     for (const QAction* action : actions) {
         if (qobject_cast<const QWidgetAction*>(action)) {
             continue;
@@ -3136,17 +3138,17 @@ TEST(TrayMenuTest, ItemListMatchesPrototype)
     EXPECT_EQ(actual, expected);
     EXPECT_EQ(separators, 2);  // 展示传送码之后 / 设置之前
 
-    // 首项为 QWidgetAction 头；分隔线索引 5/9，悬浮速度窗(6)、
-    // 开机自动启动(7) checkable 且按传入初值勾选；其余动作不可勾选
+    // 首项为 QWidgetAction 头；分隔线索引 6/10，悬浮速度窗(7)、
+    // 开机自动启动(8) checkable 且按传入初值勾选；其余动作不可勾选
     const QList<QAction*> items = menu->actions();
     EXPECT_NE(qobject_cast<QWidgetAction*>(items.at(0)), nullptr);
-    EXPECT_TRUE(items.at(5)->isSeparator());
-    EXPECT_TRUE(items.at(9)->isSeparator());
-    EXPECT_TRUE(items.at(6)->isCheckable());
-    EXPECT_TRUE(items.at(6)->isChecked());
+    EXPECT_TRUE(items.at(6)->isSeparator());
+    EXPECT_TRUE(items.at(10)->isSeparator());
     EXPECT_TRUE(items.at(7)->isCheckable());
     EXPECT_TRUE(items.at(7)->isChecked());
-    for (int i : {1, 2, 3, 4, 8, 10}) {
+    EXPECT_TRUE(items.at(8)->isCheckable());
+    EXPECT_TRUE(items.at(8)->isChecked());
+    for (int i : {1, 2, 3, 4, 5, 9, 11}) {
         EXPECT_FALSE(items.at(i)->isCheckable()) << i;
     }
 
@@ -3155,8 +3157,9 @@ TEST(TrayMenuTest, ItemListMatchesPrototype)
     EXPECT_FALSE(items.at(2)->icon().isNull());
     EXPECT_FALSE(items.at(3)->icon().isNull());
     EXPECT_FALSE(items.at(4)->icon().isNull());
-    EXPECT_FALSE(items.at(8)->icon().isNull());
-    EXPECT_FALSE(items.at(10)->icon().isNull());
+    EXPECT_FALSE(items.at(5)->icon().isNull());
+    EXPECT_FALSE(items.at(9)->icon().isNull());
+    EXPECT_FALSE(items.at(11)->icon().isNull());
     delete menu;
 }
 

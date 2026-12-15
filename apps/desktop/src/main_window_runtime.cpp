@@ -620,6 +620,29 @@ void MainWindow::setup_system_tray()
             }
         }
     };
+    hooks.resume_paused = [this]() {
+        if (!download_service_) {
+            return;
+        }
+        for (const auto& snap : latest_task_snapshots_) {
+            if (snap.status == falcon::TaskStatus::Paused) {
+                download_service_->resume_task(snap.id);
+            }
+        }
+    };
+    hooks.task_action_counts = [this]() {
+        int pauseable = 0;
+        int resumable = 0;
+        for (const auto& snap : latest_task_snapshots_) {
+            if (snap.status == falcon::TaskStatus::Downloading
+                || snap.status == falcon::TaskStatus::Preparing) {
+                ++pauseable;
+            } else if (snap.status == falcon::TaskStatus::Paused) {
+                ++resumable;
+            }
+        }
+        return qMakePair(pauseable, resumable);
+    };
     // 原型 ui-next 屏24：展示传送码（复用已本地闭环的 ShowCodeDialog）
     hooks.show_code = [this]() { open_show_code_dialog(); };  // 菜单入口=配对码（默认 airdrop）
     // 悬浮速度窗开关（checkable）：走设置页 setter → 既有显隐/落盘接线

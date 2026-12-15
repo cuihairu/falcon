@@ -19,6 +19,7 @@
 #include <functional>
 
 #include <QMenu>
+#include <QPair>
 
 class QWidget;
 
@@ -29,6 +30,8 @@ struct TrayMenuHooks {
     std::function<void()> toggle_main;               ///< 显示 / 隐藏主界面
     std::function<void()> new_task;                  ///< 新建任务
     std::function<void()> pause_all;                 ///< 全部暂停
+    std::function<void()> resume_paused;             ///< 继续已暂停任务
+    std::function<QPair<int, int>()> task_action_counts; ///< 可暂停数/可继续数
     std::function<void()> show_code;                 ///< 展示传送码
     std::function<void(bool)> set_float_enabled;     ///< 悬浮速度窗开关
     /// 开机自动启动开关（false 时 error 写原因，装配方负责回翻勾选）

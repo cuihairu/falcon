@@ -84,11 +84,25 @@ QMenu* build_tray_menu(QWidget* parent, const TrayMenuHooks& hooks,
         QObject::connect(new_task_action, &QAction::triggered, hooks.new_task);
     }
 
-    auto* pause_all_action = menu->addAction(QObject::tr("全部暂停"));
+    auto* pause_all_action = menu->addAction(QObject::tr("全部暂停（0）"));
     pause_all_action->setIcon(icons::themed(icons::Id::Pause));
+    auto* resume_action = menu->addAction(QObject::tr("继续已暂停任务（0）"));
+    resume_action->setIcon(icons::themed(icons::Id::Play));
     if (hooks.pause_all) {
         QObject::connect(pause_all_action, &QAction::triggered, hooks.pause_all);
     }
+    if (hooks.resume_paused) {
+        QObject::connect(resume_action, &QAction::triggered, hooks.resume_paused);
+    }
+    QObject::connect(menu, &QMenu::aboutToShow, menu,
+                     [hooks, pause_all_action, resume_action]() {
+        const auto counts = hooks.task_action_counts
+            ? hooks.task_action_counts() : qMakePair(0, 0);
+        pause_all_action->setText(QObject::tr("全部暂停（%1）").arg(counts.first));
+        resume_action->setText(QObject::tr("继续已暂停任务（%1）").arg(counts.second));
+        pause_all_action->setEnabled(counts.first > 0);
+        resume_action->setEnabled(counts.second > 0);
+    });
 
     auto* show_code_action = menu->addAction(QObject::tr("展示传送码"));
     show_code_action->setIcon(icons::themed(icons::Id::QrCode));
