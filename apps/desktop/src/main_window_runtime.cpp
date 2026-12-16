@@ -297,6 +297,8 @@ void MainWindow::load_settings()
         settings.value("task_speed_limit_kb", 0).toInt());
     settings_page_->set_global_speed_limit(
         settings.value("global_speed_limit_kb", 0).toInt());
+    settings_page_->set_global_upload_speed_limit(
+        settings.value("global_upload_speed_limit_kb", 0).toInt());
     settings_page_->set_seed_ratio(
         settings.value("seed_ratio", 1.0).toDouble());
     settings_page_->set_seed_time_minutes(
@@ -374,6 +376,8 @@ void MainWindow::save_settings() const
     settings.setValue("retry_count", settings_page_->get_retry_count());
     settings.setValue("task_speed_limit_kb", settings_page_->get_task_speed_limit());
     settings.setValue("global_speed_limit_kb", settings_page_->get_global_speed_limit());
+    settings.setValue("global_upload_speed_limit_kb",
+                      settings_page_->get_global_upload_speed_limit());
     settings.setValue("seed_ratio", settings_page_->get_seed_ratio());
     settings.setValue("seed_time_minutes", settings_page_->get_seed_time_minutes());
     settings.setValue("action_when_completed", settings_page_->get_action_when_completed());
@@ -478,7 +482,8 @@ void MainWindow::apply_settings_to_runtime()
     if (download_service_) {
         download_service_->apply_global_settings(
             static_cast<std::size_t>(settings_page_->get_max_concurrent_downloads()),
-            static_cast<std::size_t>(settings_page_->get_global_speed_limit()) * 1024);
+            static_cast<std::size_t>(settings_page_->get_global_speed_limit()) * 1024,
+            static_cast<std::size_t>(settings_page_->get_global_upload_speed_limit()) * 1024);
         download_service_->apply_seed_defaults(
             settings_page_->get_seed_ratio(),
             static_cast<std::size_t>(settings_page_->get_seed_time_minutes()));

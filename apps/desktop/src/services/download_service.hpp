@@ -73,7 +73,8 @@ public:
     void remove_finished_tasks();
     void set_priority(falcon::TaskId id, falcon::TaskPriority priority);
     void apply_global_settings(std::size_t max_concurrent_tasks,
-                               std::size_t global_speed_limit_bytes);
+                               std::size_t global_speed_limit_bytes,
+                               std::size_t global_upload_speed_limit_bytes);
     /// 做种全局默认值（IPC/扩展路径新任务按此填充；负 ratio 视为未设）
     void apply_seed_defaults(double seed_ratio, std::size_t seed_time_minutes);
     /// 请求任务停止做种（BitTorrent；仅在做种中的任务上生效）

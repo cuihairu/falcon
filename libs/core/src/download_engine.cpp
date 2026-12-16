@@ -57,6 +57,7 @@ public:
           }(),
           &event_dispatcher_)
         , global_speed_limiter_(config.global_speed_limit)
+        , global_upload_speed_limiter_(0)
         , next_task_id_(1) {
 
         // Apply global log level
@@ -277,6 +278,7 @@ public:
 
     void register_handler(std::unique_ptr<IProtocolHandler> handler) {
         if (handler) {
+            handler->set_global_upload_speed_limit(global_upload_speed_limiter_.load());
             // 注册时即接线扩展接口（委托类插件注册后立即可拿到 registry）
             setup_handler_registry(handler.get(), &protocol_registry_);
             protocol_registry_.register_handler(std::move(handler));
@@ -290,6 +292,7 @@ public:
         if (!factory) return;
         auto handler = factory();
         if (handler) {
+            handler->set_global_upload_speed_limit(global_upload_speed_limiter_.load());
             setup_handler_registry(handler.get(), &protocol_registry_);
             protocol_registry_.register_handler(std::move(handler));
         }
@@ -340,6 +343,19 @@ public:
 
     BytesPerSecond get_global_speed_limit() const {
         return global_speed_limiter_.load();
+    }
+
+    void set_global_upload_speed_limit(BytesPerSecond bytes_per_second) {
+        global_upload_speed_limiter_.store(bytes_per_second);
+        for (const auto& protocol : protocol_registry_.supported_protocols()) {
+            if (auto* handler = protocol_registry_.get_handler(protocol)) {
+                handler->set_global_upload_speed_limit(bytes_per_second);
+            }
+        }
+    }
+
+    BytesPerSecond get_global_upload_speed_limit() const {
+        return global_upload_speed_limiter_.load();
     }
 
     std::size_t get_max_concurrent_tasks() const {
@@ -404,6 +420,7 @@ private:
     TaskManager task_manager_;
 
     std::atomic<BytesPerSecond> global_speed_limiter_;
+    std::atomic<BytesPerSecond> global_upload_speed_limiter_;
     std::atomic<TaskId> next_task_id_;
 };
 
@@ -540,6 +557,14 @@ void DownloadEngine::set_max_concurrent_tasks(std::size_t max_tasks) {
 
 BytesPerSecond DownloadEngine::get_global_speed_limit() const {
     return impl_->get_global_speed_limit();
+}
+
+void DownloadEngine::set_global_upload_speed_limit(BytesPerSecond bytes_per_second) {
+    impl_->set_global_upload_speed_limit(bytes_per_second);
+}
+
+BytesPerSecond DownloadEngine::get_global_upload_speed_limit() const {
+    return impl_->get_global_upload_speed_limit();
 }
 
 std::size_t DownloadEngine::get_max_concurrent_tasks() const {

@@ -14,6 +14,7 @@
 #include <fstream>
 #include <cctype>
 #include <algorithm>
+#include <limits>
 
 #ifdef FALCON_USE_LIBTORRENT
 #include <libtorrent/bdecode.hpp>
@@ -613,6 +614,19 @@ void BitTorrentHandler::cancel(DownloadTask::Ptr task) {
     // 从活动任务中移除
     activeTasks_.erase(task->id());
     FALCON_LOG_INFO("BitTorrent download cancelled: {}", task->id());
+#endif
+}
+
+void BitTorrentHandler::set_global_upload_speed_limit(BytesPerSecond limit) {
+#ifdef FALCON_USE_LIBTORRENT
+    libtorrent::settings_pack settings;
+    const auto bounded = std::min<BytesPerSecond>(
+        limit, static_cast<BytesPerSecond>(std::numeric_limits<int>::max()));
+    settings.set_int(libtorrent::settings_pack::upload_rate_limit,
+                     static_cast<int>(bounded));
+    session_.apply_settings(std::move(settings));
+#else
+    (void)limit;
 #endif
 }
 

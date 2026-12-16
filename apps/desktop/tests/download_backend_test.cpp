@@ -402,9 +402,10 @@ TEST_F(DownloadBackendTest, DaemonRejectsUnsupportedUrl) {
 }
 
 TEST_F(DownloadBackendTest, DaemonApplyGlobalSettings) {
-    daemon_backend_->apply_global_settings(7, 8192);
+    daemon_backend_->apply_global_settings(7, 8192, 4096);
     EXPECT_EQ(engine_.get_max_concurrent_tasks(), 7u);
     EXPECT_EQ(engine_.get_global_speed_limit(), falcon::BytesPerSecond{8192});
+    EXPECT_EQ(engine_.get_global_upload_speed_limit(), falcon::BytesPerSecond{4096});
 }
 
 TEST_F(DownloadBackendTest, DaemonWakeCallbackOnNotification) {

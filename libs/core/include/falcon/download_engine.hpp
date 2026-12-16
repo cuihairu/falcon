@@ -175,6 +175,12 @@ public:
     /// @return Speed limit in bytes/second (0 = unlimited)
     [[nodiscard]] BytesPerSecond get_global_speed_limit() const;
 
+    /// Set global upload speed limit in bytes/second (0 = unlimited).
+    void set_global_upload_speed_limit(BytesPerSecond bytes_per_second);
+
+    /// Get global upload speed limit in bytes/second.
+    [[nodiscard]] BytesPerSecond get_global_upload_speed_limit() const;
+
     /// Set maximum concurrent tasks
     /// @param max_tasks Maximum number
     void set_max_concurrent_tasks(std::size_t max_tasks);

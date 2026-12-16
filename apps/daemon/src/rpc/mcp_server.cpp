@@ -708,7 +708,8 @@ nlohmann::json mcp_tools_manifest() {
             json{{"title", "Get task files"}, {"readOnlyHint", true}, {"openWorldHint", false}}),
 
         tool("falcon_get_global_option",
-             "Get daemon global options: max-overall-download-limit (bytes per "
+             "Get daemon global options: max-overall-download-limit and "
+             "max-overall-upload-limit (bytes per "
              "second as a string, \"0\" = unlimited), max-concurrent-downloads "
              "and dir (\"\": Falcon picks the output directory per download).",
              json::object(), json::array(),
@@ -719,13 +720,15 @@ nlohmann::json mcp_tools_manifest() {
         tool(
             "falcon_set_global_option",
             "Change daemon global options (aria2 key names). Supported keys: "
-            "max-overall-download-limit (string, bytes per second; \"0\" or "
+            "max-overall-download-limit and max-overall-upload-limit (string, "
+            "bytes per second; \"0\" or "
             "\"none\" = unlimited) and max-concurrent-downloads (integer). "
             "Returns \"OK\" on success; unsupported keys or invalid values fail.",
             [&] {
                 json p = json::object();
                 p["options"] = prop("object",
-                                    "Options to change: max-overall-download-limit "
+                                    "Options to change: max-overall-download-limit, "
+                                    "max-overall-upload-limit "
                                     "or max-concurrent-downloads.");
                 return p;
             }(),

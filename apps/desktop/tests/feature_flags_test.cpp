@@ -275,6 +275,20 @@ TEST(SettingsFeatureFlags, CheckboxesRoundTripAndEmit)
     EXPECT_TRUE(page.is_account_feature_enabled());
 }
 
+TEST(SettingsFeatureFlags, UploadLimitHasIndependentControl)
+{
+    falcon::desktop::SettingsPage page;
+    settle(page);
+    auto* upload = page.findChild<QSpinBox*>("globalUploadSpeedLimitSpin");
+    ASSERT_NE(upload, nullptr);
+    EXPECT_EQ(page.get_global_upload_speed_limit(), 0);
+    upload->setValue(4096);
+    EXPECT_EQ(page.get_global_upload_speed_limit(), 4096);
+    EXPECT_EQ(page.get_global_speed_limit(), 0);
+    page.set_global_upload_speed_limit(8192);
+    EXPECT_EQ(upload->value(), 8192);
+}
+
 // 资源搜索组的全局参数行（todo UI-RD-002 差异 69）：并发请求数 / 超时时间 /
 // 出站代理直接写 engines.json global_settings，SearchService 每次搜索读取。
 TEST(SettingsFeatureFlags, SearchEngineGlobalSettingsControlsPersist)

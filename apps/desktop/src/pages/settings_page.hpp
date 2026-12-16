@@ -55,6 +55,7 @@ public:
     void set_sound_notifications_enabled(bool enabled);
     void set_task_speed_limit(int kb_per_sec);
     void set_global_speed_limit(int kb_per_sec);
+    void set_global_upload_speed_limit(int kb_per_sec);
     void set_seed_ratio(double ratio);
     void set_seed_time_minutes(int minutes);
     void set_trash_retention_days(int days);
@@ -143,6 +144,7 @@ public:
      * @return Speed limit in KB/s (0 = unlimited)
      */
     int get_global_speed_limit() const;
+    int get_global_upload_speed_limit() const;
 
     /// 做种全局默认：份额比（新 BT 任务的 seed-ratio 缺省值）
     double get_seed_ratio() const;
@@ -309,6 +311,7 @@ private:
     // Speed limit settings
     QSpinBox* task_speed_limit_spin_;
     QSpinBox* global_speed_limit_spin_;
+    QSpinBox* global_upload_speed_limit_spin_;
 
     // Seeding defaults（BitTorrent 做种策略）
     QDoubleSpinBox* seed_ratio_spin_;

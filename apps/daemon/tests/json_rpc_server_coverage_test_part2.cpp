@@ -596,15 +596,18 @@ TEST_F(JsonRpcCoverageTest, GlobalOptionRoundTrip) {
     start_server();
     auto parsed = call("aria2.changeGlobalOption",
                        json::array({json{{"max-overall-download-limit", "2048"},
+                                          {"max-overall-upload-limit", "1024"},
                                           {"max-concurrent-downloads", "2"}}}));
     ASSERT_TRUE(parsed.contains("result")) << parsed.dump();
     EXPECT_EQ(parsed["result"], "OK");
     EXPECT_EQ(engine_.get_global_speed_limit(), falcon::BytesPerSecond{2048});
+    EXPECT_EQ(engine_.get_global_upload_speed_limit(), falcon::BytesPerSecond{1024});
     EXPECT_EQ(engine_.get_max_concurrent_tasks(), std::size_t{2});
 
     parsed = call("aria2.getGlobalOption", json::array());
     ASSERT_TRUE(parsed.contains("result")) << parsed.dump();
     EXPECT_EQ(parsed["result"]["max-overall-download-limit"], "2048");
+    EXPECT_EQ(parsed["result"]["max-overall-upload-limit"], "1024");
     EXPECT_EQ(parsed["result"]["max-concurrent-downloads"], "2");
 
     // "none" 取消限速
@@ -612,6 +615,11 @@ TEST_F(JsonRpcCoverageTest, GlobalOptionRoundTrip) {
                   json::array({json{{"max-overall-download-limit", "none"}}}));
     ASSERT_TRUE(parsed.contains("result")) << parsed.dump();
     EXPECT_EQ(engine_.get_global_speed_limit(), falcon::BytesPerSecond{0});
+
+    parsed = call("aria2.changeGlobalOption",
+                  json::array({json{{"max-overall-upload-limit", "none"}}}));
+    ASSERT_TRUE(parsed.contains("result")) << parsed.dump();
+    EXPECT_EQ(engine_.get_global_upload_speed_limit(), falcon::BytesPerSecond{0});
 
     // 非法数值
     parsed = call("aria2.changeGlobalOption",

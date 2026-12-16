@@ -174,7 +174,7 @@
 - [x] UI-SOC-007 [P2] 服务端串行化跨设备分享组密钥轮换：新增每个 pending epoch 唯一 leader 租约；两台 owner 设备并发时只接受先取得租约者，wrap 上传及版本生效再次校验 leader；撤销原 leader 后允许另一台已绑定 owner 设备接管同一版本并按当前接收设备清单重包。客户端在创建版本和提交 wraps 时发送本机 device_id。验证：VS2026 Debug `falcon_accountd_tests` 48/48、`falcon_desktop_account_tests` 38/38，新增真实并发竞争与撤销接管回归；`falcon-desktop` 与 accountd 测试目标构建成功；`git diff --check` 通过。
 ## BitTorrent 分享与上传
 
-- [ ] BT-SHARE-001 [P1] 完成分享中页面与真实上传限速。已完成数据契约：BT 运行快照、daemon JSON-RPC 和 aria2 兼容快照均带实时 `uploadSpeed`/`uploadActive`（提交 `83936bb5`）；已完成“我的下载 → 分享中”导航与页面，涵盖下载未完成时向 peer 上传及已完成做种，并显示真实上传速度。当前页面改动已编译，新增页面回归 1/1 通过。待完成：实现并验证独立全局上传速度限制，确保 daemon/aria2 与 libtorrent BT 引擎都实际执行后，再提供设置项；同时补齐设置页和配置持久化测试。
+- [ ] BT-SHARE-001 [P1] 完成分享中页面与真实上传限速。已完成数据契约（提交 `83936bb5`）与“我的下载 → 分享中”页面（提交 `4d23d42f`），覆盖下载尚未完成时正在向 peer 上传及完成后做种，并显示上传速度。当前待办分支已增加独立“全局上传限速”设置、QSettings 持久化、进程内引擎协议接口、daemon aria2 兼容键 `max-overall-upload-limit` 和 libtorrent session `upload_rate_limit` 接线；core 458/458、daemon RPC coverage 115/115、daemon RPC client 88/88、desktop backend 47/47、设置页 10/10 均通过，桌面 Debug 主程序构建成功，Qt C++ review lint 0 finding。仍需在实际启用 libtorrent 的构建中编译/验收：当前 `build-msvc` 找不到 libtorrent-rasterbar，仅能编译 BT limited 分支；通用 session 限速代码目前未被该本机构建覆盖。另需确认局域网 peer 的限速行为，libtorrent 文档说明默认本地 peer 不受全局速率限制。
 
 ## 设备直连验收
 

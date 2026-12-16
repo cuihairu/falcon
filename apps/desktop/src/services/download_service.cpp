@@ -194,10 +194,13 @@ void DownloadService::set_priority(falcon::TaskId id, falcon::TaskPriority prior
 }
 
 void DownloadService::apply_global_settings(std::size_t max_concurrent_tasks,
-                                            std::size_t global_speed_limit_bytes)
+                                            std::size_t global_speed_limit_bytes,
+                                            std::size_t global_upload_speed_limit_bytes)
 {
-    enqueue([this, max_concurrent_tasks, global_speed_limit_bytes]() {
-        backend_->apply_global_settings(max_concurrent_tasks, global_speed_limit_bytes);
+    enqueue([this, max_concurrent_tasks, global_speed_limit_bytes,
+             global_upload_speed_limit_bytes]() {
+        backend_->apply_global_settings(max_concurrent_tasks, global_speed_limit_bytes,
+                                        global_upload_speed_limit_bytes);
     });
 }
 

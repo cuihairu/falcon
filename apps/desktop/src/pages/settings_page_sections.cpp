@@ -281,6 +281,19 @@ QWidget* SettingsPage::create_speed_limit_section_widget()
 
     layout->addRow(global_limit_label, global_limit_layout);
 
+    auto* upload_limit_label = new QLabel(tr("全局上传限速"), this);
+    auto* upload_limit_layout = new QHBoxLayout();
+    upload_limit_layout->setSpacing(8);
+    global_upload_speed_limit_spin_ = new SpeedLimitSpinBox(this);
+    global_upload_speed_limit_spin_->setObjectName("globalUploadSpeedLimitSpin");
+    global_upload_speed_limit_spin_->setValue(0);
+    upload_limit_layout->addWidget(global_upload_speed_limit_spin_);
+    auto* upload_limit_hint = new QLabel(tr("（BT/P2P 上传，0 = 不限速）"), this);
+    upload_limit_hint->setObjectName("cardInfoLabel");
+    upload_limit_layout->addWidget(upload_limit_hint);
+    upload_limit_layout->addStretch();
+    layout->addRow(upload_limit_label, upload_limit_layout);
+
     // 说明文字
     auto* desc_label = new QLabel(
         tr("限速有助于控制带宽占用；全局限速对所有下载任务生效。"),

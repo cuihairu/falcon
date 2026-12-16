@@ -542,7 +542,12 @@ target_link_libraries(falcon_desktop_feature_flags_tests
         GTest::gtest
         Threads::Threads
         falcon_desktop_window_lib
+        OpenSSL::Crypto
+        Qt6Keychain::Qt6Keychain
 )
+if(WIN32)
+    target_link_libraries(falcon_desktop_feature_flags_tests PRIVATE dwmapi)
+endif()
 
 # MainWindow 里 friend 测试入口由该宏门控（主程序不含）；测试 TU 必须与
 # 对象库同宏编译，否则 friend 不可见

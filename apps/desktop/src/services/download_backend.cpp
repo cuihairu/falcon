@@ -206,9 +206,11 @@ public:
     }
 
     void apply_global_settings(std::size_t max_concurrent_tasks,
-                               std::size_t global_speed_limit_bytes) override {
+                               std::size_t global_speed_limit_bytes,
+                               std::size_t global_upload_speed_limit_bytes) override {
         engine_->set_max_concurrent_tasks(max_concurrent_tasks);
         engine_->set_global_speed_limit(global_speed_limit_bytes);
+        engine_->set_global_upload_speed_limit(global_upload_speed_limit_bytes);
     }
 
     void apply_seed_defaults(double seed_ratio,
@@ -462,11 +464,15 @@ public:
     }
 
     void apply_global_settings(std::size_t max_concurrent_tasks,
-                               std::size_t global_speed_limit_bytes) override {
+                               std::size_t global_speed_limit_bytes,
+                               std::size_t global_upload_speed_limit_bytes) override {
         nlohmann::json options = nlohmann::json::object();
         options["max-concurrent-downloads"] = std::to_string(max_concurrent_tasks);
         options["max-overall-download-limit"] =
             global_speed_limit_bytes > 0 ? std::to_string(global_speed_limit_bytes) : "0";
+        options["max-overall-upload-limit"] =
+            global_upload_speed_limit_bytes > 0
+                ? std::to_string(global_upload_speed_limit_bytes) : "0";
         (void)client_.change_global_option(options);
     }
 

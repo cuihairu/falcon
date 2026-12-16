@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <atomic>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -55,9 +56,14 @@ public:
     void cancel(falcon::DownloadTask::Ptr task) override {
         if (task) task->set_status(falcon::TaskStatus::Cancelled);
     }
+    void set_global_upload_speed_limit(falcon::BytesPerSecond limit) override {
+        upload_limit_.store(limit);
+    }
+    falcon::BytesPerSecond upload_limit() const { return upload_limit_.load(); }
 
 private:
     std::string proto_;
+    std::atomic<falcon::BytesPerSecond> upload_limit_{0};
 };
 
 class OrderedBlockingHandler final : public falcon::IProtocolHandler {
@@ -158,6 +164,20 @@ TEST(DownloadEngineApiTest, SetGlobalSpeedLimit) {
     engine.set_global_speed_limit(1024 * 1024);  // 1 MB/s
     // No crash, config accepted
     EXPECT_EQ(engine.get_total_speed(), 0u);
+}
+
+TEST(DownloadEngineApiTest, GlobalUploadLimitPropagatesToRegisteredProtocols) {
+    falcon::DownloadEngine engine;
+    auto handler = std::make_unique<QuickHandler>();
+    auto* observed = handler.get();
+    engine.register_handler(std::move(handler));
+
+    engine.set_global_upload_speed_limit(64 * 1024);
+    EXPECT_EQ(engine.get_global_upload_speed_limit(), 64u * 1024u);
+    EXPECT_EQ(observed->upload_limit(), 64u * 1024u);
+
+    engine.set_global_upload_speed_limit(0);
+    EXPECT_EQ(observed->upload_limit(), 0u);
 }
 
 TEST(DownloadEngineApiTest, SetMaxConcurrentTasks) {

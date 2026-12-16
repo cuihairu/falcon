@@ -499,13 +499,16 @@ TEST_F(JsonRpcClientTest, ChangePriorityRoundTrip) {
 TEST_F(JsonRpcClientTest, ChangeGlobalOptionRoundTrip) {
     falcon::daemon::rpc::JsonRpcError err;
     ASSERT_TRUE(client_->change_global_option(
-        json{{"max-overall-download-limit", "4096"}}, &err))
+        json{{"max-overall-download-limit", "4096"},
+             {"max-overall-upload-limit", "2048"}}, &err))
         << err.message;
     EXPECT_EQ(engine_.get_global_speed_limit(), falcon::BytesPerSecond{4096});
+    EXPECT_EQ(engine_.get_global_upload_speed_limit(), falcon::BytesPerSecond{2048});
 
     auto options = client_->get_global_option(&err);
     ASSERT_FALSE(err.is_error()) << err.message;
     EXPECT_EQ(options->value("max-overall-download-limit", ""), "4096");
+    EXPECT_EQ(options->value("max-overall-upload-limit", ""), "2048");
 }
 
 TEST_F(JsonRpcClientTest, RemoveAndPurgeRoundTrip) {

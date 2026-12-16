@@ -55,6 +55,12 @@ public:
     /// @param task The download task to cancel
     virtual void cancel(DownloadTask::Ptr task) = 0;
 
+    /// Set protocol-wide upload cap in bytes/second (0 = unlimited).
+    /// Protocols without upload support may keep the default no-op behavior.
+    virtual void set_global_upload_speed_limit(BytesPerSecond limit) {
+        (void)limit;
+    }
+
     /// Check if protocol supports resume
     [[nodiscard]] virtual bool supports_resume() const { return false; }
 

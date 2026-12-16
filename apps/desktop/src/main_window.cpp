@@ -567,7 +567,8 @@ void MainWindow::ensure_download_service()
     if (settings_page_) {
         download_service_->apply_global_settings(
             static_cast<std::size_t>(settings_page_->get_max_concurrent_downloads()),
-            static_cast<std::size_t>(settings_page_->get_global_speed_limit()) * 1024);
+            static_cast<std::size_t>(settings_page_->get_global_speed_limit()) * 1024,
+            static_cast<std::size_t>(settings_page_->get_global_upload_speed_limit()) * 1024);
         download_service_->apply_seed_defaults(
             settings_page_->get_seed_ratio(),
             static_cast<std::size_t>(settings_page_->get_seed_time_minutes()));

@@ -118,6 +118,11 @@ void SettingsPage::set_global_speed_limit(int kb_per_sec)
     global_speed_limit_spin_->setValue(kb_per_sec);
 }
 
+void SettingsPage::set_global_upload_speed_limit(int kb_per_sec)
+{
+    global_upload_speed_limit_spin_->setValue(kb_per_sec);
+}
+
 void SettingsPage::set_seed_ratio(double ratio)
 {
     seed_ratio_spin_->setValue(ratio < 0.0 ? 1.0 : ratio);
@@ -353,6 +358,11 @@ int SettingsPage::get_task_speed_limit() const
 int SettingsPage::get_global_speed_limit() const
 {
     return global_speed_limit_spin_->value();
+}
+
+int SettingsPage::get_global_upload_speed_limit() const
+{
+    return global_upload_speed_limit_spin_->value();
 }
 
 double SettingsPage::get_seed_ratio() const

@@ -59,7 +59,7 @@ public:
     }
     std::size_t remove_finished_tasks() override { return 0; }
     bool set_priority(falcon::TaskId, falcon::TaskPriority) override { return true; }
-    void apply_global_settings(std::size_t, std::size_t) override {}
+    void apply_global_settings(std::size_t, std::size_t, std::size_t) override {}
     std::vector<rpc::TaskSnapshot> fetch_tasks() override { return snapshots_; }
     std::optional<rpc::GlobalStats> fetch_stats() override { return std::nullopt; }
 

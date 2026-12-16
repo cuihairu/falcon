@@ -77,6 +77,8 @@ public:
 
     void cancel(DownloadTask::Ptr task) override;
 
+    void set_global_upload_speed_limit(BytesPerSecond limit) override;
+
     [[nodiscard]] bool supports_resume() const override { return true; }
 
     [[nodiscard]] int priority() const override { return 50; }

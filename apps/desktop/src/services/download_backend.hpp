@@ -56,7 +56,8 @@ public:
 
     // ---- 全局设置 ----
     virtual void apply_global_settings(std::size_t max_concurrent_tasks,
-                                       std::size_t global_speed_limit_bytes) = 0;
+                                       std::size_t global_speed_limit_bytes,
+                                       std::size_t global_upload_speed_limit_bytes) = 0;
     /// 做种全局默认值（IPC/扩展等无对话框路径的新任务按此填充；
     /// 对话框路径总是显式携带两字段，不受影响）。负 ratio 视为未设。
     virtual void apply_seed_defaults(double seed_ratio,

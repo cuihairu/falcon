@@ -223,6 +223,8 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
     if (method == "aria2.getGlobalOption") {
         json out;
         out["max-overall-download-limit"] = std::to_string(engine_->get_global_speed_limit());
+        out["max-overall-upload-limit"] =
+            std::to_string(engine_->get_global_upload_speed_limit());
         out["max-concurrent-downloads"] = std::to_string(engine_->get_max_concurrent_tasks());
         // daemon 没有全局默认下载目录的概念（addUri 逐任务指定），保持 aria2 键位存在
         out["dir"] = "";
@@ -768,6 +770,15 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
                         limit = static_cast<falcon::BytesPerSecond>(std::stoull(v));
                     }
                     engine_->set_global_speed_limit(limit);
+                } else if (key == "max-overall-upload-limit") {
+                    const std::string v = value.is_string()
+                                              ? value.get<std::string>()
+                                              : value.dump();
+                    falcon::BytesPerSecond limit = 0;
+                    if (v != "none" && v != "0") {
+                        limit = static_cast<falcon::BytesPerSecond>(std::stoull(v));
+                    }
+                    engine_->set_global_upload_speed_limit(limit);
                 } else if (key == "max-concurrent-downloads") {
                     const std::size_t n = value.is_number_integer()
                         ? static_cast<std::size_t>(value.get<int>())
