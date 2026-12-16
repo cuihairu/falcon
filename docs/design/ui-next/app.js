@@ -175,7 +175,7 @@
     const found = data.filter(t => matches(t.name, filter));
     const visible = found.filter(t => status === '全部' || status === t.state);
     const running = data.filter(t => t.state === '下载中');
-    $('.nav-item .badge').textContent = data.length;
+    $('.nav-item[data-screen="download-card"] .badge').textContent = data.length;
     $('#speed').textContent = running.reduce((sum,t) => sum+t.speed,0).toFixed(1) + ' MB/s';
     $('#runningCount').textContent = running.length;
     $('#runningSpeed').textContent = formatSpeed(running.reduce((sum,t)=>sum+t.speed,0));
@@ -339,6 +339,13 @@
   /* ---------- 界面导航 ---------- */
   var screens = Array.prototype.slice.call(document.querySelectorAll(".screen"));
   var navItems = Array.prototype.slice.call(document.querySelectorAll(".nav-item"));
+  for (const group of all('.side-scroll .nav-group')) {
+    const key = 'falcon.nav.' + group.dataset.group;
+    try { group.open = localStorage.getItem(key) !== 'closed'; } catch {}
+    group.addEventListener('toggle', () => {
+      try { localStorage.setItem(key, group.open ? 'open' : 'closed'); } catch {}
+    });
+  }
 
   // 卡片视图与列表视图同属「下载中」，共用同一侧栏锚点
   var NAV_ALIAS = { "download-table": "download-card" };
@@ -366,7 +373,18 @@
     var navKey = navKeyFor(name);
     var nav = navItems.filter(function (n) { return n.getAttribute("data-screen") === navKey; })[0];
     navItems.forEach(function (n) { n.classList.remove("active"); });
-    if (nav) nav.classList.add("active");
+    if (nav) {
+      nav.classList.add("active");
+      const group = nav.closest('.nav-group');
+      if (group && (current !== name || fromNav)) {
+        group.open = true;
+        const list = group.parentElement;
+        const box = list.getBoundingClientRect();
+        const item = nav.getBoundingClientRect();
+        if (item.bottom > box.bottom) list.scrollTop += item.bottom - box.bottom;
+        if (item.top < box.top) list.scrollTop -= box.top - item.top;
+      }
+    }
 
     var content = document.getElementById("content");
     if (content) content.scrollTop = 0;

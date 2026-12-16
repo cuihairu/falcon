@@ -419,9 +419,16 @@ body {
 }
 .nav-group + .nav-group { margin-top: 18px; }
 .nav-group .g-title {
+  display: flex; align-items: center; justify-content: space-between;
+  cursor: pointer; user-select: none; list-style: none; min-height: 23px;
   font-size: 11px; color: var(--text-disabled);
   padding: 0 10px 6px; font-weight: 600; letter-spacing: .4px;
 }
+.g-title::-webkit-details-marker { display: none; }
+.nav-group .g-title .ico { width: 13px; height: 13px; }
+.nav-group[open] .g-title .ico { transform: rotate(90deg); }
+.nav-group .g-title:hover, .nav-group:not([open]):has(.active) .g-title { color: var(--accent); }
+.side-scroll :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 6px; }
 .nav-item {
   display: flex; align-items: center; gap: 10px;
   height: 36px; padding: 0 10px;

@@ -11,6 +11,8 @@
 <!-- ============ 图标 sprite ============ -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
 <defs>
+  <g id="i-upload" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3m-4 4 4-4 4 4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></g>
+  <g id="i-seed" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21v-7C12 8 15 4 22 4c0 6-3 10-10 10ZM12 17C5 17 2 14 2 8c6 0 10 3 10 9Z"/></g>
   <g id="i-download" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></g>
   <g id="i-check" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/></g>
   <g id="i-compass" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5 5-2z"/></g>
@@ -96,33 +98,41 @@
     <!-- 侧栏 -->
     <aside class="sidebar">
       <nav class="side-scroll" aria-label="主导航">
-      <div class="nav-group">
-        <div class="g-title">我的下载</div>
+      <details class="nav-group" data-group="downloads" open>
+        <summary class="g-title">我的下载<svg viewBox="0 0 24 24" class="ico"><use href="#i-chevron-right"/></svg></summary>
         <div class="nav-item active" data-screen="download-card"><svg viewBox="0 0 24 24" class="ico"><use href="#i-download"/></svg>下载中<span class="badge">4</span></div>
-
         <div class="nav-item" data-screen="completed"><svg viewBox="0 0 24 24" class="ico"><use href="#i-check"/></svg>已完成</div>
-
-      </div>
-      <div class="nav-group">
-        <div class="g-title">发现与空间</div>
+        <div class="nav-item" data-screen="recycle"><svg viewBox="0 0 24 24" class="ico"><use href="#i-trash"/></svg>回收站</div>
+      </details>
+      <details class="nav-group" data-group="uploads" open>
+        <summary class="g-title">我的上传<svg viewBox="0 0 24 24" class="ico"><use href="#i-chevron-right"/></svg></summary>
+        <div class="nav-item" data-screen="uploading"><svg viewBox="0 0 24 24" class="ico"><use href="#i-upload"/></svg>上传中</div>
+        <div class="nav-item" data-screen="seeding"><svg viewBox="0 0 24 24" class="ico"><use href="#i-seed"/></svg>做种中</div>
+        <div class="nav-item" data-screen="upload-history"><svg viewBox="0 0 24 24" class="ico"><use href="#i-history"/></svg>上传历史</div>
+      </details>
+      <details class="nav-group" data-group="shares" open>
+        <summary class="g-title">我的分享<svg viewBox="0 0 24 24" class="ico"><use href="#i-chevron-right"/></svg></summary>
+        <div class="nav-item" data-screen="share-management"><svg viewBox="0 0 24 24" class="ico"><use href="#i-link"/></svg>分享管理</div>
+        <div class="nav-item" data-screen="share-groups"><svg viewBox="0 0 24 24" class="ico"><use href="#i-users"/></svg>分享组</div>
+        <div class="nav-item" data-screen="share-records"><svg viewBox="0 0 24 24" class="ico"><use href="#i-history"/></svg>分享记录</div>
+      </details>
+      <details class="nav-group" data-group="space" open>
+        <summary class="g-title">发现与空间<svg viewBox="0 0 24 24" class="ico"><use href="#i-chevron-right"/></svg></summary>
         <div class="nav-item" data-screen="discovery"><svg viewBox="0 0 24 24" class="ico"><use href="#i-compass"/></svg>资源发现</div>
         <div class="nav-item" data-screen="cloud"><svg viewBox="0 0 24 24" class="ico"><use href="#i-cloud"/></svg>云盘空间</div>
-        <div class="nav-item" data-screen="recycle"><svg viewBox="0 0 24 24" class="ico"><use href="#i-trash"/></svg>回收站</div>
-      </div>
-      <div class="nav-group">
-        <div class="g-title">跨设备与节点 </div>
+      </details>
+      <details class="nav-group" data-group="devices" open>
+        <summary class="g-title">设备与节点<svg viewBox="0 0 24 24" class="ico"><use href="#i-chevron-right"/></svg></summary>
         <div class="nav-item" data-screen="cross-device"><svg viewBox="0 0 24 24" class="ico"><use href="#i-devices"/></svg>跨设备</div>
         <div class="nav-item" data-screen="nas-nodes"><svg viewBox="0 0 24 24" class="ico"><use href="#i-server"/></svg>NAS 与路由</div>
         <div class="nav-item" data-screen="nas-web"><svg viewBox="0 0 24 24" class="ico"><use href="#i-server"/></svg>NAS Web 管理</div>
-      </div>
-      <div class="nav-group">
-        <div class="g-title">账号与分享 </div>
-        <div class="nav-item" data-screen="account"><svg viewBox="0 0 24 24" class="ico"><use href="#i-user"/></svg>账号</div>
-        <div class="nav-item" data-screen="friends"><svg viewBox="0 0 24 24" class="ico"><use href="#i-users"/></svg>好友</div>
+      </details>
+      <details class="nav-group" data-group="social" open>
+        <summary class="g-title">账号与社交<svg viewBox="0 0 24 24" class="ico"><use href="#i-chevron-right"/></svg></summary>
+        <div class="nav-item" data-screen="account"><svg viewBox="0 0 24 24" class="ico"><use href="#i-user"/></svg>我的账号</div>
+        <div class="nav-item" data-screen="friends"><svg viewBox="0 0 24 24" class="ico"><use href="#i-users"/></svg>我的好友</div>
         <div class="nav-item" data-screen="airdrop"><svg viewBox="0 0 24 24" class="ico"><use href="#i-qr"/></svg>隔空传送</div>
-        <div class="nav-item" data-screen="share-groups"><svg viewBox="0 0 24 24" class="ico"><use href="#i-users"/></svg>分享组</div>
-        <div class="nav-item" data-screen="share-records"><svg viewBox="0 0 24 24" class="ico"><use href="#i-history"/></svg>分享记录</div>
-      </div>
+      </details>
       </nav>
       <div class="nav-item" data-screen="settings"><svg viewBox="0 0 24 24" class="ico"><use href="#i-settings"/></svg>偏好设置</div>
       <button id="recentStats" aria-label="打开下载统计页面">
@@ -889,6 +899,22 @@
         </div>
       </section>
 
+      <section class="screen" data-screen="uploading">
+        <div class="page-head"><h1>上传中</h1></div>
+        <div class="blank"><svg viewBox="0 0 24 24" class="ico"><use href="#i-upload"/></svg><strong>暂无上传任务</strong>正在向其他设备传送数据的资源会显示在这里。</div>
+      </section>
+      <section class="screen" data-screen="seeding">
+        <div class="page-head"><h1>做种中</h1></div>
+        <div class="blank"><svg viewBox="0 0 24 24" class="ico"><use href="#i-seed"/></svg><strong>暂无做种任务</strong>正在做种的资源会显示在这里，包括等待连接的任务。</div>
+      </section>
+      <section class="screen" data-screen="upload-history">
+        <div class="page-head"><h1>上传历史</h1></div>
+        <div class="blank"><svg viewBox="0 0 24 24" class="ico"><use href="#i-history"/></svg><strong>暂无上传记录</strong>已结束的上传任务会显示在这里。</div>
+      </section>
+      <section class="screen" data-screen="share-management">
+        <div class="page-head"><h1>分享管理</h1></div>
+        <div class="blank"><svg viewBox="0 0 24 24" class="ico"><use href="#i-link"/></svg><strong>暂无分享链接</strong>你创建的分享链接会显示在这里。</div>
+      </section>
     </main>
   </div>
 </div>
