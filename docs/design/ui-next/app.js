@@ -216,6 +216,7 @@
     const running = data.filter(t => t.state === '下载中');
     $('.nav-item[data-screen="download-card"] .badge').textContent = data.length;
     updateDownloadHint(running.length);
+    document.dispatchEvent(new CustomEvent('queue-change',{detail:data.map(t=>t.name)}));
     $('#runningCount').textContent = running.length;
     $('#runningSpeed').textContent = formatSpeed(running.reduce((sum,t)=>sum+t.speed,0));
     for (const panel of all('.queue')) {

@@ -263,7 +263,7 @@
           <table class="tbl">
             <thead><tr><th>标题</th><th>大小</th><th>下载来源</th><th>完成时间</th><th>做种</th><th>保存位置</th><th>操作</th></tr></thead>
             <tbody>
-              <tr><td class="fname">debian-12.8.0-amd64-netinst.iso</td><td>672 MB</td><td data-origin="168" data-p2p="504"></td><td>2026-11-25 14:32</td><td><span class="tag ok">做种中</span></td><td class="mono">/home/Downloads</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
+              <tr><td class="fname">debian-12.8.0-amd64-netinst.iso</td><td>672 MB</td><td data-origin="168" data-p2p="504"></td><td>2026-11-25 14:32</td><td><button id="seedLink" class="tag ok" data-go="seeding">做种中</button></td><td class="mono">/home/Downloads</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
               <tr><td class="fname">Falcon_User_Guide.pdf</td><td>18.4 MB</td><td data-origin="18.4" data-p2p="0"></td><td>2026-11-24 09:15</td><td><span class="tag gray">—</span></td><td class="mono">/home/Downloads</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
               <tr><td class="fname">dataset-sample.zip</td><td>1.2 GB</td><td data-origin="720" data-p2p="480"></td><td>2026-11-22 20:08</td><td><span class="tag gray">—</span></td><td class="mono">/mnt/nas/share</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
             </tbody>
@@ -896,21 +896,26 @@
         </div>
       </section>
 
-      <section class="screen" data-screen="uploading">
-        <div class="page-head"><h1>上传中</h1></div>
-        <div class="table-wrap"><table><thead><tr><th>资源名称</th><th>状态</th><th>上传速度</th><th>上传限速</th></tr></thead>
-          <tbody><tr><td class="fname">debian-12.8.0-amd64-netinst.iso</td><td><span class="tag ok">做种中</span></td><td>1.2 MB/s</td><td>不限速</td></tr></tbody>
-        </table></div>
+      <section class="screen upl" data-screen="uploading">
+        <div class="page-head"><h1>上传中</h1><div class="spacer"></div></div>
+        <div class="toolbar"><div class="segmented"></div><div class="spacer"></div>
+          <input class="input" type="search" placeholder="搜索资源名称" aria-label="搜索上传中资源">
+        </div>
+        <div class="upl-results"></div>
       </section>
-      <section class="screen" data-screen="seeding">
-        <div class="page-head"><h1>做种中</h1></div>
-        <div class="table-wrap"><table><thead><tr><th>资源名称</th><th>状态</th><th>上传速度</th><th>上传限速</th></tr></thead>
-          <tbody><tr><td class="fname">debian-12.8.0-amd64-netinst.iso</td><td><span class="tag ok">做种中</span></td><td>1.2 MB/s</td><td>不限速</td></tr></tbody>
-        </table></div>
+      <section class="screen upl" data-screen="seeding">
+        <div class="page-head"><h1>做种中</h1><div class="spacer"></div></div>
+        <div class="toolbar"><div class="segmented"></div><div class="spacer"></div>
+          <input class="input" type="search" placeholder="搜索资源名称" aria-label="搜索做种中资源">
+        </div>
+        <div class="upl-results"></div>
       </section>
-      <section class="screen" data-screen="upload-history">
-        <div class="page-head"><h1>上传历史</h1></div>
-        <div class="blank"><svg viewBox="0 0 24 24" class="ico"><use href="#i-history"/></svg><strong>暂无上传记录</strong>已结束的上传任务会显示在这里。</div>
+      <section class="screen upl" data-screen="upload-history">
+        <div class="page-head"><h1>上传历史</h1><div class="spacer"></div></div>
+        <div class="toolbar"><div class="segmented"></div><div class="spacer"></div>
+          <input class="input" type="search" placeholder="搜索资源名称" aria-label="搜索上传历史资源">
+        </div>
+        <div class="upl-results"></div>
       </section>
       <section class="screen" data-screen="share-management">
         <div class="page-head"><h1>分享管理</h1></div>
@@ -920,8 +925,8 @@
   </div>
   <footer id="statusBar" aria-label="全局状态栏">
     <button data-status="下载" id="statusDownload"><svg class="ico" viewBox="0 0 24 24"><use href="#i-download"/></svg><span class="caption">下载</span><b id="runningSpeed"></b>· <span id="runningCount"></span> 项</button>
-    <button data-status="上传" data-go="uploading" title="上传中 1 项 · BT 1.2 MB/s · 不限速"><svg class="ico" viewBox="0 0 24 24"><use href="#i-upload"/></svg><span class="caption">上传</span><b>1.2 MB/s</b>· 1 项</button>
-    <button data-status="做种" data-go="seeding" title="查看做种任务"><svg class="ico" viewBox="0 0 24 24"><use href="#i-seed"/></svg>做种 1</button>
+    <button data-status="上传" data-go="uploading"><svg class="ico" viewBox="0 0 24 24"><use href="#i-upload"/></svg><span class="caption">上传</span><b id="upRate"></b>· <span id="upCount"></span> 项</button>
+    <button data-status="做种" data-go="seeding" title="查看做种任务"><svg class="ico" viewBox="0 0 24 24"><use href="#i-seed"/></svg>做种 <span id="seedCount"></span></button>
     <span class="spacer"></span>
     <button data-status="分享" data-go="share-management" title="管理有效分享链接"><svg class="ico" viewBox="0 0 24 24"><use href="#i-link"/></svg>分享 0</button>
     <button data-status="在线设备" data-go="cross-device" title="查看在线设备（含本机）"><svg class="ico" viewBox="0 0 24 24"><use href="#i-devices"/></svg>在线设备 1</button>
@@ -953,7 +958,9 @@
     <footer><button class="btn" type="button" data-close-engine>取消</button><button class="btn primary" type="submit">保存引擎</button></footer>
   </form>
 </dialog>
+<dialog id="uploadDialog" aria-labelledby="uploadTitle"></dialog>
 <script src="app.js"></script>
+<script src="uploads.js"></script>
 </body>
 </html>
 

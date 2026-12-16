@@ -1124,3 +1124,35 @@ summary { cursor:pointer; padding:6px 0; font-weight:600; }
 @container (max-width:480px) {
   #statusBar [data-status="引擎"], #statusBar [data-status="做种"] { display:none; }
 }
+
+/* Upload queue, seeding and history */
+.upl .toolbar input { width:190px; }
+.upl .tbl { white-space:nowrap; font-variant-numeric:tabular-nums; }
+.upl .tbl :is(th,td) { padding:13px 10px; }
+.upl .tbl :is(th,td):first-child { padding-left:16px; width:36%; }
+.upl .tbl :is(th,td):last-child { padding-right:16px; }
+.upl-file { display:flex; align-items:center; gap:10px; }
+.upl-file b { display:block; width:clamp(145px,19cqw,280px); overflow:hidden; text-overflow:ellipsis; }
+.upl-file span { display:grid; place-items:center; width:34px; height:38px; border-radius:7px; font-size:10px; font-weight:700; background:var(--accent-soft); color:var(--accent); }
+.upl-file .file-ISO { background:color-mix(in srgb,var(--info) 10%,transparent); color:var(--info); }
+.upl-file small, .upl-note, #uploadDialog small, .upl-axis { color:var(--text-2); font-size:12px; }
+.upl-file small:not(:empty) { display:block; margin-top:5px; }
+.upl-note { margin:14px 4px; }
+.upl-speed { color:var(--ok); }
+.upl .mini-progress { margin-top:7px; }
+.upl-limit, #seedLink { border:0; font:inherit; cursor:pointer; }
+.upl-limit { color:var(--accent); background:none; border-bottom:1px dotted currentColor; }
+#uploadDialog { margin:auto; padding:22px; width:min(510px,94vw); background:var(--card); color:var(--text); border:1px solid var(--divider); border-radius:14px; box-shadow:var(--shadow-pop); font-size:14px; }
+#uploadDialog::backdrop { background:rgb(0 0 0 / 30%); }
+#uploadDialog header, .upl-axis { display:flex; align-items:center; justify-content:space-between; margin-bottom:16px; }
+#uploadDialog h2 { font-size:18px; }
+#uploadDialog p { margin:15px 0; }
+#uploadDialog input { display:block; width:100%; margin:8px 0 14px; }
+#uploadDialog footer { display:flex; justify-content:flex-end; gap:8px; margin-top:20px; }
+.upl-bars { display:flex; align-items:stretch; gap:5px; height:120px; border-bottom:1px solid var(--divider); margin-bottom:6px; }
+.upl-bars div { flex:1; display:flex; align-items:end; background:var(--hover-bg); }
+.upl-bars i { width:100%; background:var(--accent); border-radius:4px 4px 0 0; }
+@container (max-width:990px) {
+  .upl .tbl :is(th,td) { padding-inline:6px; }
+  .upl-file b { width:142px; }
+}
