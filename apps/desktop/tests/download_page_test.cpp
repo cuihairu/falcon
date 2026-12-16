@@ -265,6 +265,48 @@ TEST_F(DownloadPageTest, StatusColumnHiddenOnlyInCompletedView)
     EXPECT_TRUE(table->isColumnHidden(4));
 }
 
+TEST_F(DownloadPageTest, SharingViewShowsLiveUploadRateForActiveAndSeedingTasks)
+{
+    auto uploading = make_completed(901);
+    uploading.status = falcon::TaskStatus::Downloading;
+    uploading.seeding_active = false;
+    uploading.upload_active = true;
+    uploading.upload_speed = 1536;
+
+    auto seeding = make_completed(902);
+    seeding.seeding_active = true;
+    seeding.upload_active = false;
+    seeding.upload_speed = 512;
+
+    page_->set_view_mode(DownloadViewMode::Sharing);
+    page_->update_tasks({uploading, seeding});
+
+    auto* table = page_->findChild<QTableWidget*>("taskTable");
+    ASSERT_NE(table, nullptr);
+    ASSERT_EQ(table->rowCount(), 2);
+    EXPECT_EQ(table->horizontalHeaderItem(3)->text(), QStringLiteral("上传速度"));
+    EXPECT_TRUE(table->isColumnHidden(1));
+
+    bool found_uploading = false;
+    bool found_seeding = false;
+    for (int row = 0; row < table->rowCount(); ++row) {
+        const auto id = table->item(row, 0)->data(Qt::UserRole).toULongLong();
+        if (id == 901) {
+            found_uploading = true;
+            EXPECT_FALSE(table->item(row, 3)->text().isEmpty());
+            EXPECT_EQ(table->item(row, 3)->data(Qt::UserRole).toULongLong(), 1536u);
+            EXPECT_EQ(table->item(row, 4)->text(), QStringLiteral("P2P 上传中"));
+        } else if (id == 902) {
+            found_seeding = true;
+            EXPECT_FALSE(table->item(row, 3)->text().isEmpty());
+            EXPECT_EQ(table->item(row, 3)->data(Qt::UserRole).toULongLong(), 512u);
+            EXPECT_EQ(table->item(row, 4)->text(), QStringLiteral("做种中"));
+        }
+    }
+    EXPECT_TRUE(found_uploading);
+    EXPECT_TRUE(found_seeding);
+}
+
 // 快照刷新后按任务 id 保持选择：行序变化（新任务插入 + 重排）不破坏
 // 选中集合；已消失任务自然落选（验收「列表刷新后按任务 ID 保持选择」）
 TEST_F(DownloadPageTest, SelectionPreservedByTaskIdAcrossRefresh)

@@ -240,9 +240,9 @@ bool SideBar::eventFilter(QObject* watched, QEvent* event)
     return QWidget::eventFilter(watched, event);
 }
 
-void SideBar::set_active_download_tab(bool completed)
+void SideBar::set_active_download_tab(int mode)
 {
-    if (!downloading_tab_ || !completed_tab_) {
+    if (!downloading_tab_ || !completed_tab_ || !sharing_tab_) {
         return;
     }
     // QSignalBlocker + 双向显式 setChecked：程序化高亮不触发 clicked
@@ -250,10 +250,13 @@ void SideBar::set_active_download_tab(bool completed)
     // QButtonGroup 排他行为在信号阻断下的具体实现
     const QSignalBlocker block_downloading(downloading_tab_);
     const QSignalBlocker block_completed(completed_tab_);
-    downloading_tab_->setChecked(!completed);
-    completed_tab_->setChecked(completed);
-    set_nav_icon(downloading_tab_, icons::Id::Download, !completed);
-    set_nav_icon(completed_tab_, icons::Id::CheckCircle, completed);
+    const QSignalBlocker block_sharing(sharing_tab_);
+    downloading_tab_->setChecked(mode == 0);
+    completed_tab_->setChecked(mode == 1);
+    sharing_tab_->setChecked(mode == 2);
+    set_nav_icon(downloading_tab_, icons::Id::Download, mode == 0);
+    set_nav_icon(completed_tab_, icons::Id::CheckCircle, mode == 1);
+    set_nav_icon(sharing_tab_, icons::Id::Upload, mode == 2);
 }
 
 void SideBar::activate_downloading_tab()
@@ -337,6 +340,10 @@ void SideBar::create_download_section()
     completed_tab_ = create_nav_button(tr("已完成"), icons::Id::CheckCircle);
     tabs_layout->addWidget(completed_tab_);
     connect(completed_tab_, &QPushButton::clicked, this, &SideBar::completedTabClicked);
+
+    sharing_tab_ = create_nav_button(tr("分享中"), icons::Id::Upload);
+    tabs_layout->addWidget(sharing_tab_);
+    connect(sharing_tab_, &QPushButton::clicked, this, &SideBar::sharingTabClicked);
 }
 
 void SideBar::create_space_section()

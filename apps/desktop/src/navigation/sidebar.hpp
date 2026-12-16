@@ -48,7 +48,7 @@ public:
      * 程序化设置「下载中/已完成」高亮（不触发 clicked，不回流）；
      * @param completed true=高亮「已完成」，false=高亮「下载中」
      */
-    void set_active_download_tab(bool completed);
+    void set_active_download_tab(int mode);
     /// Activate the downloading navigation item through its existing page-change signal.
     void activate_downloading_tab();
 
@@ -83,6 +83,7 @@ signals:
     void settingsClicked();
     void downloadingTabClicked();
     void completedTabClicked();
+    void sharingTabClicked();
 
     // ui-next 新增页面（跨设备与节点 / 账号与分享）
     void crossDeviceClicked();
@@ -128,6 +129,7 @@ private:
     QPushButton* downloading_tab_;
     QLabel* download_count_badge_ = nullptr;
     QPushButton* completed_tab_;
+    QPushButton* sharing_tab_;
 
     // 发现与空间区域
     QPushButton* library_button_;

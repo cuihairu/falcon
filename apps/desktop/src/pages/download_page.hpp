@@ -35,7 +35,8 @@ class TaskTableWidget;
  */
 enum class DownloadViewMode {
     Downloading,   // 下载中
-    Completed      // 已完成
+    Completed,     // 已完成
+    Sharing        // 分享中（正在做种或向 peer 上传）
 };
 
 /**

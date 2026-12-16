@@ -389,12 +389,12 @@ void DownloadPage::create_task_table()
 void DownloadPage::set_view_mode(DownloadViewMode mode)
 {
     const bool changed = (view_mode_ != mode);
-    if (mode == DownloadViewMode::Completed) {
-        if (view_mode_ != DownloadViewMode::Completed) {
+    if (mode != DownloadViewMode::Downloading) {
+        if (view_mode_ == DownloadViewMode::Downloading) {
             downloading_display_style_ = display_style_;
         }
         display_style_ = TaskDisplayStyle::Table;
-    } else if (view_mode_ == DownloadViewMode::Completed) {
+    } else if (view_mode_ != DownloadViewMode::Downloading) {
         display_style_ = downloading_display_style_;
     }
     view_mode_ = mode;
@@ -418,16 +418,18 @@ void DownloadPage::set_view_mode(DownloadViewMode mode)
 void DownloadPage::update_header_for_mode()
 {
     const bool completed = view_mode_ == DownloadViewMode::Completed;
+    const bool sharing = view_mode_ == DownloadViewMode::Sharing;
+    const bool downloads = view_mode_ == DownloadViewMode::Downloading;
     if (auto* hero = findChild<QWidget*>(QStringLiteral("downloadHero"))) {
         hero->hide();
     }
     // The downloading view already exposes live speed and task counts in the
     // application status bar. Keep the summary cards for completed totals only.
     summary_container_->setVisible(completed);
-    grid_view_button_->parentWidget()->setVisible(!completed);
+    grid_view_button_->parentWidget()->setVisible(downloads);
     new_task_button_->setText(completed ? tr("批量操作") : tr("新建下载"));
-    new_task_button_->setObjectName(completed ? "downloadBatchButton" : "primaryButton");
-    new_task_button_->setIcon(completed
+    new_task_button_->setObjectName(downloads ? "primaryButton" : "downloadBatchButton");
+    new_task_button_->setIcon(!downloads
         ? QIcon{}
         : icons::themed(icons::Id::Plus, icons::ColorRole::AccentText));
     new_task_button_->style()->unpolish(new_task_button_);
@@ -435,9 +437,9 @@ void DownloadPage::update_header_for_mode()
     // New download is available from the application toolbar. Avoid a second
     // prominent action in the downloading page header.
     new_task_button_->setVisible(completed);
-    more_button_->setVisible(!completed);
+    more_button_->setVisible(downloads);
     if (page_title_label_) {
-        page_title_label_->setText(completed ? tr("已完成") : tr("下载中"));
+        page_title_label_->setText(completed ? tr("已完成") : sharing ? tr("分享中") : tr("下载中"));
     }
 
     switch (view_mode_) {
@@ -448,6 +450,10 @@ void DownloadPage::update_header_for_mode()
         case DownloadViewMode::Completed:
             hero_title_label_->setText(tr("已完成"));
             hero_description_label_->setText(tr("已下载完成的任务，可继续做种或移到回收站。"));
+            break;
+        case DownloadViewMode::Sharing:
+            hero_title_label_->setText(tr("分享中"));
+            hero_description_label_->setText(tr("正在向其他 peer 提供数据的任务及实时上传速度。"));
             break;
     }
 }
@@ -650,8 +656,9 @@ void DownloadPage::append_device_transfer_rows()
                             || row.status == QStringLiteral("sending");
         // 活动行归「下载中」视图、终态行归「已完成」视图（todo 语义：
         // 进度在下载列表以「设备间传输」类别展示）
-        const bool visible =
-            view_mode_ == DownloadViewMode::Downloading ? active : !active;
+        const bool visible = view_mode_ == DownloadViewMode::Downloading
+            ? active
+            : view_mode_ == DownloadViewMode::Completed && !active;
         if (!visible) {
             continue;
         }
@@ -731,6 +738,8 @@ bool DownloadPage::should_show(const falcon::daemon::rpc::TaskSnapshot& snapshot
             return task_visibility::visible_in_downloading(snapshot.status);
         case DownloadViewMode::Completed:
             return task_visibility::visible_in_completed(snapshot.status);
+        case DownloadViewMode::Sharing:
+            return snapshot.seeding_active || snapshot.upload_active;
     }
     return false;
 }
@@ -903,13 +912,23 @@ void DownloadPage::update_row_texts(int row, const TaskRecord& record)
         size_item->setText(record.size_text);
     }
     if (auto* speed_item = task_table_->item(row, kColSpeed)) {
-        const bool active = snap.status == falcon::TaskStatus::Downloading ||
-                            snap.status == falcon::TaskStatus::Preparing;
-        speed_item->setText(active ? format_speed(snap.speed) : speed_display_text(snap));
-        speed_item->setToolTip(active ? speed_display_text(snap) : speed_display_tooltip(snap));
+        if (view_mode_ == DownloadViewMode::Sharing) {
+            speed_item->setText(format_speed(snap.upload_speed));
+            speed_item->setToolTip(tr("当前上传速度：%1").arg(format_speed(snap.upload_speed)));
+            speed_item->setData(Qt::UserRole,
+                                QVariant::fromValue<qulonglong>(snap.upload_speed));
+        } else {
+            speed_item->setData(Qt::UserRole, QVariant{});
+            const bool active = snap.status == falcon::TaskStatus::Downloading ||
+                                snap.status == falcon::TaskStatus::Preparing;
+            speed_item->setText(active ? format_speed(snap.speed) : speed_display_text(snap));
+            speed_item->setToolTip(active ? speed_display_text(snap) : speed_display_tooltip(snap));
+        }
     }
     if (auto* status_item = task_table_->item(row, 4)) {
-        status_item->setText(record.status_text);
+        status_item->setText(view_mode_ == DownloadViewMode::Sharing
+            ? (snap.seeding_active ? tr("做种中") : tr("P2P 上传中"))
+            : record.status_text);
         // Status may have transitioned between polls; keep the semantic
         // role data and foreground color in lockstep with the text.
         status_item->setData(semantic::kStatusDataRole,
@@ -1434,6 +1453,7 @@ void DownloadPage::update_column_visibility()
         return;
     }
     const bool completed = (view_mode_ == DownloadViewMode::Completed);
+    const bool sharing = (view_mode_ == DownloadViewMode::Sharing);
     // UI-DL-007：已完成视图开放多选/全选（批量删除/彻底删除只作用于选中项），
     // Ctrl+A 原生生效；下载中视图保持单选（启停/取消按单任务语义）
     task_table_->setSelectionMode(completed ? QAbstractItemView::ExtendedSelection
@@ -1441,13 +1461,13 @@ void DownloadPage::update_column_visibility()
     // 已完成视图：进度（恒 100%）与状态（visible_in_completed 只收
     // Completed，状态恒「已完成」）都是无信息量噪音 → 隐藏；
     // 下载中视图：做种列恒空（做种任务只出现在已完成视图）→ 隐藏
-    task_table_->setColumnHidden(kColProgress, completed);
+    task_table_->setColumnHidden(kColProgress, completed || sharing);
     task_table_->setColumnHidden(kColStatus, completed);
-    task_table_->setColumnHidden(kColSeed, !completed);
+    task_table_->setColumnHidden(kColSeed, !(completed || sharing));
     // 速度列两视图都显示，但语义不同：下载中=速度·剩余时间，已完成=完成时刻
     // （todo UI-DL-002/003；旧记录无完成时刻=空单元格）。表头与列宽随视图切换。
     task_table_->setHorizontalHeaderItem(
-        kColSpeed, new QTableWidgetItem(completed ? tr("完成时间") : tr("速度")));
+        kColSpeed, new QTableWidgetItem(completed ? tr("完成时间") : sharing ? tr("上传速度") : tr("速度")));
     // 完成时刻 12-05 07:30（11 字形 ≈92px + item 左右 padding 24px）在旧
     // 104/90px 下被省略（实测截帧），放宽到 128/120 保证短格式完整可见；
     // 完整时刻(含秒)在 tooltip
@@ -1498,6 +1518,9 @@ void DownloadPage::update_empty_state()
         if (view_mode_ == DownloadViewMode::Completed) {
             empty_state_title_->setText(tr("还没有已完成的任务"));
             empty_state_body_->setText(tr("完成的下载会出现在这里，可重新下载或打开文件目录。"));
+        } else if (view_mode_ == DownloadViewMode::Sharing) {
+            empty_state_title_->setText(tr("当前没有分享任务"));
+            empty_state_body_->setText(tr("正在做种或向其他 peer 上传数据的任务会出现在这里。"));
         } else {
             empty_state_title_->setText(tr("还没有任务"));
             empty_state_body_->setText(tr("点击“新建下载”，或在顶部直接粘贴链接开始。"));

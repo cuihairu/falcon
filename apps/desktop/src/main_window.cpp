@@ -1060,6 +1060,13 @@ void MainWindow::create_side_bar()
         }
     });
 
+    connect(side_bar_, &SideBar::sharingTabClicked, this, [this]() {
+        content_stack_->setCurrentIndex(PAGE_DOWNLOAD);
+        if (download_page_) {
+            download_page_->set_view_mode(DownloadViewMode::Sharing);
+        }
+    });
+
     connect(side_bar_, &SideBar::cloudClicked, this, [this]() {
         content_stack_->setCurrentIndex(PAGE_CLOUD);
     });
@@ -1192,7 +1199,7 @@ void MainWindow::create_pages()
     connect(download_page_, &DownloadPage::view_mode_changed, this,
             [this](DownloadViewMode mode) {
                 if (side_bar_) {
-                    side_bar_->set_active_download_tab(mode == DownloadViewMode::Completed);
+                    side_bar_->set_active_download_tab(static_cast<int>(mode));
                 }
             });
 

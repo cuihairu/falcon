@@ -172,6 +172,10 @@
 - [x] UI-SOC-005 [P2] 完成桌面设备身份与分享组密钥轮换链路：为设备生成 X25519/Ed25519 身份并存入 Windows Credential Manager（QtKeychain 禁止不安全回退）；用户主动绑定后以设备公钥生成 request；X25519 + HKDF-SHA256 + AES-256-GCM 包装组密钥，密文绑定 group/version/device，上行只提交包装值；拉取时校验目标设备并解包到系统安全存储。轮换重试复用同一版本本地密钥，只有服务端确认 wraps 覆盖当前接收设备后 UI 才报完成；退出账号时清除内存私钥与操作状态。accountd 的设备列表返回 X25519 公钥，当前密钥读取校验指定设备归属；轮换阶段可幂等恢复，并拒绝不完整/过时接收设备清单。验证：VS2026 Debug `falcon-desktop`、`falcon_desktop_device_tests`、`falcon_desktop_account_tests`、`falcon_desktop_group_key_crypto_tests`、`falcon_desktop_secret_store_tests` 构建成功；X25519/AEAD 5/5、AccountClient 38/38、ShareGroupsCloudPage 8/8、Windows Credential Manager 写读删 1/1、accountd 轮换契约 2/2；当前 Qt 6.12.1 Debug 程序可见启动为 Falcon 窗口，未复现用户截图中的 QString 断言。Qt review lint 与 `git diff --check` 通过。**边界**：跨设备轮换 leader 协调由 UI-SOC-007 完成；组内文件/词库的实际加密传输仍属 UI-SOC-006。
 - [ ] UI-SOC-006 [P2]【blocked：分享组服务与实际传输】接通分享组文件、下载记录和词库共享；授权成员可通过实际传输与同步取得数据。
 - [x] UI-SOC-007 [P2] 服务端串行化跨设备分享组密钥轮换：新增每个 pending epoch 唯一 leader 租约；两台 owner 设备并发时只接受先取得租约者，wrap 上传及版本生效再次校验 leader；撤销原 leader 后允许另一台已绑定 owner 设备接管同一版本并按当前接收设备清单重包。客户端在创建版本和提交 wraps 时发送本机 device_id。验证：VS2026 Debug `falcon_accountd_tests` 48/48、`falcon_desktop_account_tests` 38/38，新增真实并发竞争与撤销接管回归；`falcon-desktop` 与 accountd 测试目标构建成功；`git diff --check` 通过。
+## BitTorrent 分享与上传
+
+- [ ] BT-SHARE-001 [P1] 完成分享中页面与真实上传限速。已完成数据契约：BT 运行快照、daemon JSON-RPC 和 aria2 兼容快照均带实时 `uploadSpeed`/`uploadActive`（提交 `83936bb5`）；已完成“我的下载 → 分享中”导航与页面，涵盖下载未完成时向 peer 上传及已完成做种，并显示真实上传速度。当前页面改动已编译，新增页面回归 1/1 通过。待完成：实现并验证独立全局上传速度限制，确保 daemon/aria2 与 libtorrent BT 引擎都实际执行后，再提供设置项；同时补齐设置页和配置持久化测试。
+
 ## 设备直连验收
 
 - [ ] DDC-006b [P2]【blocked：用户在阿里云为 dev 安全组开放 UDP 入站 44100-44110】完成公网跨 NAT 打洞验收。2026-12-10 复核仍阻塞：seat→dev 公网 EIP 106.14.216.177:44110 定向 UDP 探测（dev 先 bind 44110 收包，seat 自 44100 发出）dev 侧 15s 零到达、dev 本机 44100-44110 端口全空闲；dev 无阿里云 CLI/凭证、ECS metadata 面不可达（region-id 亦取不到），只能控制台改。前置条件：用户在阿里云为 dev 安全组开放一段 UDP 入站端口（例如 `44100-44110/udp`）。之后用两台真设备复测公网候选、直连/中继路径和连接成功率；安全组未开放时保持阻塞，不以同网段结果代替。

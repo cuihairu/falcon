@@ -376,7 +376,7 @@ QString DownloadPage::seed_column_text(
 {
     const QString status = seeding_text(snapshot);
     if (status.isEmpty()) {
-        return QString();
+        return snapshot.upload_active ? QObject::tr("P2P 上传中") : QString();
     }
     QString text = status;
     if (const QString ratio = seed_ratio_text(snapshot); !ratio.isEmpty()) {
