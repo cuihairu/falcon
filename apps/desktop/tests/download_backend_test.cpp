@@ -77,6 +77,7 @@ class SeedingHandler final : public falcon::IProtocolHandler {
 public:
     static constexpr double kActiveSeconds = 125.0;
     static constexpr std::uint64_t kActiveUploaded = 2048;
+    static constexpr std::uint64_t kActiveUploadSpeed = 768;
     static constexpr double kFinalSeconds = 250.0;
     static constexpr std::uint64_t kFinalUploaded = 4096;
 
@@ -101,6 +102,8 @@ public:
     void download(falcon::DownloadTask::Ptr task, falcon::IEventListener*) override {
         falcon::SeedInfo info;
         info.uploaded_bytes = kActiveUploaded;
+        info.upload_speed = kActiveUploadSpeed;
+        info.upload_active = true;
         info.downloaded_bytes = 1000;
         info.total_size = 1000;
         info.seeded_seconds = kActiveSeconds;
@@ -115,6 +118,8 @@ public:
         if (task->stop_seeding_requested() && !task->is_finished()) {
             falcon::SeedInfo final_info = info;
             final_info.uploaded_bytes = kFinalUploaded;
+            final_info.upload_speed = 0;
+            final_info.upload_active = false;
             final_info.seeded_seconds = kFinalSeconds;
             final_info.seeding_active = false;
             // BT 插件同语义：手动停止 → stop_reason="manual"
@@ -443,6 +448,8 @@ TEST_F(DownloadBackendTest, DaemonSeedStatsSnapshotRoundtripAndStopSeeding) {
     }
     ASSERT_TRUE(seeding_snap);
     EXPECT_EQ(seeding_snap->seed_uploaded_bytes, SeedingHandler::kActiveUploaded);
+    EXPECT_EQ(seeding_snap->upload_speed, SeedingHandler::kActiveUploadSpeed);
+    EXPECT_TRUE(seeding_snap->upload_active);
     EXPECT_EQ(seeding_snap->seed_downloaded_bytes, 1000u);
     EXPECT_EQ(seeding_snap->seed_total_size, 1000u);
     EXPECT_DOUBLE_EQ(seeding_snap->seeded_seconds, SeedingHandler::kActiveSeconds);
@@ -470,6 +477,8 @@ TEST_F(DownloadBackendTest, DaemonSeedStatsSnapshotRoundtripAndStopSeeding) {
         }
     }
     ASSERT_TRUE(stopped_snap);
+    EXPECT_EQ(stopped_snap->upload_speed, 0u);
+    EXPECT_FALSE(stopped_snap->upload_active);
     EXPECT_DOUBLE_EQ(stopped_snap->seeded_seconds, SeedingHandler::kFinalSeconds);
     EXPECT_FALSE(stopped_snap->seeding_active);
     EXPECT_EQ(stopped_snap->status, falcon::TaskStatus::Completed);

@@ -30,6 +30,8 @@ struct TaskSnapshot {
 
     // 做种计量快照（Falcon 扩展字段；非 BT 任务/历史记录恒零）
     std::uint64_t seed_uploaded_bytes = 0;
+    std::uint64_t upload_speed = 0;       // 当前 payload 上传速率（字节/秒）
+    bool upload_active = false;           // 当前正在向 peer 提供数据
     std::uint64_t seed_downloaded_bytes = 0;
     std::uint64_t seed_total_size = 0;
     double seeded_seconds = 0.0;

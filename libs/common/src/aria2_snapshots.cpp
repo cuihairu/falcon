@@ -118,6 +118,11 @@ std::optional<TaskSnapshot> snapshot_from_status_json(const nlohmann::json& stat
 
     // Falcon 扩展字段：做种计量快照（BitTorrent；非 BT 任务/旧版 daemon 缺省恒零）
     snap.seed_uploaded_bytes = parse_u64(status, "seedUploadedBytes");
+    snap.upload_speed = parse_u64(status, "uploadSpeed");
+    if (const auto it = status.find("uploadActive");
+        it != status.end() && it->is_boolean()) {
+        snap.upload_active = it->get<bool>();
+    }
     snap.seed_downloaded_bytes = parse_u64(status, "seedDownloadedBytes");
     snap.seed_total_size = parse_u64(status, "seedTotalSize");
     if (const auto it = status.find("seededSeconds");

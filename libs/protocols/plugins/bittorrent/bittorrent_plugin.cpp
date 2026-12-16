@@ -389,9 +389,7 @@ void BitTorrentHandler::download(DownloadTask::Ptr task, IEventListener* listene
             }
 
             // magnet 元数据未到位时 total_wanted==0（0/0 piece，尚无
-            // 内容可下）——此阶段不能当下载完成处理（做种策略面对
-            // 0 字节任务没有可评估的量），必须等元数据到达后真有
-            // 内容；total_wanted>0 同时为该时序提供防御
+            // 内容可下）——不能误判成做种完成。
             const bool finished = st.is_finished && st.total_wanted > 0;
             if (finished && !seeding_observed) {
                 seeding_observed = true;
@@ -400,6 +398,22 @@ void BitTorrentHandler::download(DownloadTask::Ptr task, IEventListener* listene
                                 "(ratio={}, time={} min): {}",
                                 limits.ratio, limits.time_minutes, task->id());
             }
+
+            // 上传快照每个监控周期发布：下载尚未完成时也可能正在向
+            // peer 提供已获得的 piece；只在完成后发布 seeding_active。
+            SeedInfo seed;
+            seed.uploaded_bytes = static_cast<std::uint64_t>(st.total_payload_upload);
+            seed.downloaded_bytes = static_cast<std::uint64_t>(st.total_payload_download);
+            seed.total_size = static_cast<std::uint64_t>(st.total_wanted);
+            seed.upload_speed = static_cast<std::uint64_t>(st.upload_payload_rate);
+            seed.upload_active = st.num_uploads > 0;
+            seed.seeding_active = finished;
+            if (seed.seeding_active) {
+                seed.seeded_seconds = std::chrono::duration_cast<
+                    std::chrono::duration<double>>(
+                        std::chrono::steady_clock::now() - seeding_started).count();
+            }
+            task->update_seed_info(seed);
 
             // 进度上报（update_progress 按 progress_interval_ms 节流下发；
             // magnet 元数据未到时 total_wanted==0，报 0/0 未知总量）
@@ -443,15 +457,8 @@ void BitTorrentHandler::download(DownloadTask::Ptr task, IEventListener* listene
                     ? std::chrono::duration_cast<std::chrono::duration<double>>(
                           std::chrono::steady_clock::now() - seeding_started).count()
                     : 0.0;
-                const SeedStats stats{static_cast<std::uint64_t>(st.total_payload_upload),
-                                      static_cast<std::uint64_t>(st.total_payload_download),
-                                      static_cast<std::uint64_t>(st.total_wanted),
-                                      seeded_seconds};
-                // 做种快照每 tick 发布（UI/RPC 轮询读取，无监听事件）
-                SeedInfo seed;
-                seed.uploaded_bytes = stats.uploaded;
-                seed.downloaded_bytes = stats.downloaded;
-                seed.total_size = stats.total_size;
+                const SeedStats stats{seed.uploaded_bytes, seed.downloaded_bytes,
+                                      seed.total_size, seeded_seconds};
                 seed.seeded_seconds = stats.seeded_seconds;
                 seed.seeding_active = true;
                 task->update_seed_info(seed);
@@ -469,6 +476,8 @@ void BitTorrentHandler::download(DownloadTask::Ptr task, IEventListener* listene
                     // 停止原因（手动请求优先——用户显式动作优先呈现，
                     // 达标与手动同时满足时按手动记录）
                     seed.seeding_active = false;
+                    seed.upload_speed = 0;
+                    seed.upload_active = false;
                     seed.stop_reason = task->stop_seeding_requested()
                                            ? "manual"
                                            : "limit_reached";

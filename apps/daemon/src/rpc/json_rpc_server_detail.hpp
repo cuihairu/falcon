@@ -210,6 +210,8 @@ inline json task_to_status_json(const falcon::DownloadTask& task) {
     // Falcon 扩展字段：做种计量快照（BitTorrent；非 BT 任务恒零）
     const auto seed = task.get_seed_info();
     out["seedUploadedBytes"] = std::to_string(seed.uploaded_bytes);
+    out["uploadSpeed"] = std::to_string(seed.upload_speed);
+    out["uploadActive"] = seed.upload_active;
     out["seedDownloadedBytes"] = std::to_string(seed.downloaded_bytes);
     out["seedTotalSize"] = std::to_string(seed.total_size);
     out["seededSeconds"] = seed.seeded_seconds;

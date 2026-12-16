@@ -45,6 +45,8 @@ falcon::daemon::rpc::TaskSnapshot snapshot_from_download_task(
     snap.priority = task.get_priority();
     const auto seed = task.get_seed_info();
     snap.seed_uploaded_bytes = seed.uploaded_bytes;
+    snap.upload_speed = seed.upload_speed;
+    snap.upload_active = seed.upload_active;
     snap.seed_downloaded_bytes = seed.downloaded_bytes;
     snap.seed_total_size = seed.total_size;
     snap.seeded_seconds = seed.seeded_seconds;

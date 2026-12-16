@@ -214,6 +214,8 @@ TEST(Aria2SnapshotsTest, FallsBackToUrlExtensionWithoutFiles) {
 TEST(Aria2SnapshotsTest, ParsesSeedMetricExtensionFields) {
     auto status = make_status();
     status["seedUploadedBytes"] = "7777";
+    status["uploadSpeed"] = "904";
+    status["uploadActive"] = true;
     status["seedDownloadedBytes"] = "8888";
     status["seedTotalSize"] = "9999";
     status["seededSeconds"] = 12.5;
@@ -222,6 +224,8 @@ TEST(Aria2SnapshotsTest, ParsesSeedMetricExtensionFields) {
     auto snap = snapshot_from_status_json(status);
     ASSERT_TRUE(snap.has_value());
     EXPECT_EQ(snap->seed_uploaded_bytes, 7777u);
+    EXPECT_EQ(snap->upload_speed, 904u);
+    EXPECT_TRUE(snap->upload_active);
     EXPECT_EQ(snap->seed_downloaded_bytes, 8888u);
     EXPECT_EQ(snap->seed_total_size, 9999u);
     EXPECT_EQ(snap->seeded_seconds, 12.5);
@@ -236,11 +240,15 @@ TEST(Aria2SnapshotsTest, SeedMetricFieldsWrongTypesKeepDefaults) {
     status["seededSeconds"] = "not-a-number";
     status["seedingActive"] = 1;
     status["seedStopReason"] = 42;
+    status["uploadSpeed"] = "not-a-number";
+    status["uploadActive"] = 1;
     auto snap = snapshot_from_status_json(status);
     ASSERT_TRUE(snap.has_value());
     EXPECT_EQ(snap->seeded_seconds, 0.0);
     EXPECT_FALSE(snap->seeding_active);
     EXPECT_TRUE(snap->seed_stop_reason.empty());
+    EXPECT_EQ(snap->upload_speed, 0u);
+    EXPECT_FALSE(snap->upload_active);
 }
 
 // Falcon 扩展字段 completedAt：字符串 epoch 秒 → 快照 completed_at
