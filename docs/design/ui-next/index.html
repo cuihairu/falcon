@@ -124,7 +124,7 @@
       <details class="nav-group" data-group="devices" open>
         <summary class="g-title">设备与节点<svg viewBox="0 0 24 24" class="ico"><use href="#i-chevron-right"/></svg></summary>
         <div class="nav-item" data-screen="cross-device"><svg viewBox="0 0 24 24" class="ico"><use href="#i-devices"/></svg>跨设备</div>
-        <div class="nav-item" data-screen="nas-nodes"><svg viewBox="0 0 24 24" class="ico"><use href="#i-server"/></svg>NAS 与路由</div>
+        <div class="nav-item" data-screen="nas-nodes"><svg viewBox="0 0 24 24" class="ico"><use href="#i-server"/></svg>我的设备</div>
         <div class="nav-item" data-screen="nas-web"><svg viewBox="0 0 24 24" class="ico"><use href="#i-server"/></svg>NAS Web 管理</div>
       </details>
       <details class="nav-group" data-group="social" open>
@@ -377,7 +377,7 @@
         </div>
 
         <div class="section-card">
-          <h3>我的设备</h3>
+          <h3>设备配对</h3>
           <div class="node-grid">
             <div class="node-card"><div class="n-top"><div class="n-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-devices"/></svg></div><div><div class="n-name">本机 · Windows</div><div class="n-sub">当前设备 · Falcon 0.1.0</div></div><div class="right"><span class="tag ok">在线</span></div></div><div class="n-foot"><div class="spacer"></div><button class="btn sm" data-go="show-code">展示配对码</button></div></div>
             <div class="node-card"><div class="n-top"><div class="n-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-user"/></svg></div><div><div class="n-name">关联手机端</div><div class="n-sub">iOS / Android</div></div></div><div class="n-foot"><button class="btn sm">下载手机版</button></div></div>
@@ -395,14 +395,15 @@
         </div>
       </section>
 
-      <!-- ===== NAS 与路由（新） ===== -->
+      <!-- ===== 我的设备（新） ===== -->
       <section class="screen" data-screen="nas-nodes">
         <div class="page-head">
-          <div><h1>NAS 与路由</h1></div>
+          <div><h1>我的设备</h1></div>
           <div class="spacer"></div><button class="btn primary" data-go="add-node"><svg viewBox="0 0 24 24" class="ico" style="width:15px;height:15px"><use href="#i-plus"/></svg>添加节点</button>
         </div>
 
         <div class="node-grid">
+          <div class="node-card"><div class="n-top"><div class="n-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-devices"/></svg></div><div><div class="n-name">本机 · Windows</div><div class="n-sub">当前设备 · Falcon 0.1.0</div></div><div class="right"><span class="tag ok">在线</span></div></div><div class="n-foot"><div class="spacer"></div><button class="btn sm" data-go="cross-device">配对与同步</button></div></div>
           <div class="node-card"><div class="n-top"><div class="n-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-server"/></svg></div><div><div class="n-name">飞牛 NAS · 书房</div><div class="n-sub">fnOS · 192.168.1.20</div></div><div class="right"><span class="tag ok">在线</span></div></div><div class="caps"><span class="tag">WebDAV</span><span class="tag gray">SMB3</span><span class="tag gray">原生包</span></div><div class="n-foot"><button class="btn sm" data-go="cloud">浏览文件</button><div class="spacer"></div><span class="muted tiny">可存储文件</span></div></div>
           <div class="node-card"><div class="n-top"><div class="n-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-server"/></svg></div><div><div class="n-name">OpenWrt 路由</div><div class="n-sub">iStoreOS · 192.168.1.1</div></div><div class="right"><span class="tag ok">在线</span></div></div><div class="caps"><span class="tag">Aria2</span><span class="tag gray">Samba</span><span class="tag gray">原生包</span></div><div class="n-foot"><button class="btn sm" data-go="nas-web">打开控制台</button><div class="spacer"></div><span class="muted tiny">可远程下载</span></div></div>
           <div class="node-card"><div class="n-top"><div class="n-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-cloud"/></svg></div><div><div class="n-name">群晖 DS220+</div><div class="n-sub">DSM · 内网穿透</div></div><div class="right"><span class="tag warn">离线</span></div></div><div class="caps"><span class="tag gray">WebDAV</span><span class="tag gray">SFTP</span></div><div class="n-foot"><button class="btn sm">重连</button><div class="spacer"></div><button class="btn sm ghost danger">移到回收站</button></div></div>
@@ -932,7 +933,7 @@
     <button data-status="做种" data-go="seeding" title="查看做种任务"><svg class="ico" viewBox="0 0 24 24"><use href="#i-seed"/></svg>做种 <span id="seedCount"></span></button>
     <span class="spacer"></span>
     <button data-status="分享" data-go="share-management" title="管理有效分享链接"><svg class="ico" viewBox="0 0 24 24"><use href="#i-link"/></svg>分享 0</button>
-    <button data-status="在线设备" data-go="cross-device" title="查看在线设备（含本机）"><svg class="ico" viewBox="0 0 24 24"><use href="#i-devices"/></svg>在线设备 1</button>
+    <button data-status="在线设备" data-go="nas-nodes" title="查看在线设备（含本机）"><svg class="ico" viewBox="0 0 24 24"><use href="#i-devices"/></svg>在线设备 3</button>
     <button data-status="引擎" data-go="settings" data-anchor="connectionSettings" title="打开连接设置"><i class="live-dot"></i><span id="engineMode">Daemon</span></button>
     <button id="statusMore" aria-label="自定义状态栏" popovertarget="statusOptions">•••</button>
     <div id="statusOptions" popover>
