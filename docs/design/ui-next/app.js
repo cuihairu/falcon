@@ -387,8 +387,8 @@
     });
   }
 
-  // 卡片视图与列表视图同属「下载中」，共用同一侧栏锚点
-  var NAV_ALIAS = { "download-table": "download-card" };
+  // 子页面沿用所属侧栏项的高亮状态
+  var NAV_ALIAS = { "download-table": "download-card", "nas-web": "nas-nodes" };
   function navKeyFor(name) { return NAV_ALIAS[name] || name; }
 
   function showScreen(name, fromNav) {
