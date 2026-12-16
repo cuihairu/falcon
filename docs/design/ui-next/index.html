@@ -113,6 +113,7 @@
       <details class="nav-group" data-group="shares" open>
         <summary class="g-title">我的分享<svg viewBox="0 0 24 24" class="ico"><use href="#i-chevron-right"/></svg></summary>
         <div class="nav-item" data-screen="share-management"><svg viewBox="0 0 24 24" class="ico"><use href="#i-link"/></svg>分享管理</div>
+        <div class="nav-item" data-screen="airdrop"><svg viewBox="0 0 24 24" class="ico"><use href="#i-qr"/></svg>隔空传送</div>
         <div class="nav-item" data-screen="share-groups"><svg viewBox="0 0 24 24" class="ico"><use href="#i-users"/></svg>分享组</div>
         <div class="nav-item" data-screen="share-records"><svg viewBox="0 0 24 24" class="ico"><use href="#i-history"/></svg>分享记录</div>
       </details>
@@ -130,7 +131,6 @@
         <summary class="g-title">账号与社交<svg viewBox="0 0 24 24" class="ico"><use href="#i-chevron-right"/></svg></summary>
         <div class="nav-item" data-screen="account"><svg viewBox="0 0 24 24" class="ico"><use href="#i-user"/></svg>我的账号</div>
         <div class="nav-item" data-screen="friends"><svg viewBox="0 0 24 24" class="ico"><use href="#i-users"/></svg>我的好友</div>
-        <div class="nav-item" data-screen="airdrop"><svg viewBox="0 0 24 24" class="ico"><use href="#i-qr"/></svg>隔空传送</div>
       </details>
       </nav>
       <div class="nav-item" data-screen="settings"><svg viewBox="0 0 24 24" class="ico"><use href="#i-settings"/></svg>偏好设置</div>
@@ -466,10 +466,10 @@
         </div>
       </section>
 
-      <!-- ===== 隔空传送（新：账号与分享） ===== -->
+      <!-- ===== 隔空传送（我的分享） ===== -->
       <section class="screen" data-screen="airdrop">
         <div class="page-head">
-          <div><h1>隔空传送</h1></div>
+          <div><h1>隔空传送</h1></div><div class="spacer"></div><button class="btn sm" data-go="share-records">查看分享记录</button>
 
         </div>
         <div class="section-card">
