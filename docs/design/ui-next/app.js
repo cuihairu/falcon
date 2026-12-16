@@ -176,6 +176,7 @@
     const visible = found.filter(t => status === '全部' || status === t.state);
     const running = data.filter(t => t.state === '下载中');
     $('.nav-item .badge').textContent = data.length;
+    $('#speed').textContent = running.reduce((sum,t) => sum+t.speed,0).toFixed(1) + ' MB/s';
     $('#runningCount').textContent = running.length;
     $('#runningSpeed').textContent = formatSpeed(running.reduce((sum,t)=>sum+t.speed,0));
     for (const panel of all('.queue')) {
