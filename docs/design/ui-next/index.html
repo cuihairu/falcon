@@ -263,9 +263,11 @@
           <table class="tbl">
             <thead><tr><th>标题</th><th>大小</th><th>下载来源</th><th>完成时间</th><th>做种</th><th>保存位置</th><th>操作</th></tr></thead>
             <tbody>
-              <tr><td class="fname">debian-12.8.0-amd64-netinst.iso</td><td>672 MB</td><td data-origin="168" data-p2p="504"></td><td>2026-11-25 14:32</td><td><button id="seedLink" class="tag ok" data-go="seeding">做种中</button></td><td class="mono">/home/Downloads</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
-              <tr><td class="fname">Falcon_User_Guide.pdf</td><td>18.4 MB</td><td data-origin="18.4" data-p2p="0"></td><td>2026-11-24 09:15</td><td><span class="tag gray">—</span></td><td class="mono">/home/Downloads</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
-              <tr><td class="fname">dataset-sample.zip</td><td>1.2 GB</td><td data-origin="720" data-p2p="480"></td><td>2026-11-22 20:08</td><td><span class="tag gray">—</span></td><td class="mono">/mnt/nas/share</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
+              <tr><td class="fname">linuxmint-22-cinnamon.iso</td><td>2.7 GB</td><td data-origin="0" data-p2p="2765"></td><td>2026-11-25 16:45</td><td data-seed="mint"></td><td class="mono">/home/Downloads</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
+              <tr><td class="fname">debian-12.8.0-amd64-netinst.iso</td><td>672 MB</td><td data-origin="168" data-p2p="504"></td><td>2026-11-25 14:32</td><td data-seed="debian"></td><td class="mono">/home/Downloads</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
+              <tr><td class="fname">archlinux-x86_64.iso</td><td>1.2 GB</td><td data-origin="0" data-p2p="1225"></td><td>2026-11-25 11:30</td><td data-seed="arch"></td><td class="mono">/home/Downloads</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
+              <tr><td class="fname">Falcon_User_Guide.pdf</td><td>18.4 MB</td><td data-origin="18.4" data-p2p="0"></td><td>2026-11-24 09:15</td><td><span class="tag gray" title="非 BT 任务，无法做种">—</span></td><td class="mono">/home/Downloads</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
+              <tr><td class="fname">dataset-sample.zip</td><td>1.2 GB</td><td data-origin="720" data-p2p="480"></td><td>2026-11-22 20:08</td><td data-seed="dataset"></td><td class="mono">/mnt/nas/share</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
             </tbody>
           </table>
         </div>
@@ -610,7 +612,8 @@
         </div>
         <div class="section-card">
           <h3>种子 (BitTorrent)</h3>
-          <div class="setting-row"><div class="s-label">做种份额比</div><div class="s-ctrl"><input class="input" style="width:90px" value="1.00"></div></div>
+          <div class="setting-row"><div class="s-label">下载完成后自动做种<div class="muted tiny">仅影响新建的 BT 任务。关闭后仍可在「已完成」手动开始。</div></div><div class="s-ctrl"><button type="button" class="switch on" role="switch" aria-checked="true" aria-label="下载完成后自动做种" id="autoSeed" data-sw></button></div></div>
+          <div class="setting-row"><div class="s-label">做种份额比</div><div class="s-ctrl"><input id="seedRatio" class="input" style="width:90px" value="1.00"></div></div>
           <div class="setting-row"><div class="s-label">做种时长</div><div class="s-ctrl"><input class="input" style="width:120px" value="不限时"></div></div>
         </div>
         <div class="section-card" id="connectionSettings"><h3>连接</h3>          <div class="setting-row"><div class="s-label">Daemon 模式 / RPC</div><div class="s-ctrl"><div class="switch on" data-sw></div><input class="input" style="width:160px" value="127.0.0.1:6800"></div></div>

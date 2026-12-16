@@ -3,10 +3,12 @@
   const $ = s => document.querySelector(s);
   const dialog = $('#uploadDialog');
   const resources = [
-    {name:'debian-12.8.0-amd64-netinst.iso', type:'BT', rate:1229, cap:2048, peers:6, mb:1095, size:672, time:'3 小时 12 分', goal:2},
+    {id:'debian', name:'debian-12.8.0-amd64-netinst.iso', type:'BT', rate:1229, cap:2048, peers:6, mb:1095, size:672, time:'3 小时 12 分', goal:2},
     {name:'ubuntu-24.04.3-desktop-amd64.iso', type:'P2SP', rate:768, cap:1024, peers:4, mb:436, time:'28 分', partial:true},
     {name:'fedora-workstation-live.x86_64.iso', type:'BT', rate:384, cap:0, peers:2, mb:185, time:'16 分', partial:true},
-    {name:'dataset-sample.zip', type:'BT', rate:0, cap:512, peers:0, mb:960, size:1200, time:'1 天 5 小时', goal:1.5},
+    {id:'dataset', name:'dataset-sample.zip', type:'BT', rate:0, cap:512, peers:0, mb:960, size:1200, time:'1 天 5 小时', goal:1.5},
+    {id:'mint', name:'linuxmint-22-cinnamon.iso', type:'BT', size:2765, cap:0, result:'未做种'},
+    {id:'arch', name:'archlinux-x86_64.iso', type:'BT', size:1225, cap:0, result:'达到分享率'},
     {name:'blender-4.3-windows-x64.zip', type:'BT', rate:0, cap:0, peers:0, mb:428, size:340, time:'6 小时 20 分', goal:3}
   ];
   const history = [
@@ -56,12 +58,53 @@
     };
     input.select();
   }
+  $('#autoSeed').addEventListener('click',e=>{
+    e.currentTarget.setAttribute('aria-checked',String(e.currentTarget.classList.contains('on')));
+  });
+  function showSeed(row) {
+    const state=pages.find(p=>p.key==='seeding');
+    state.filter='全部';
+    state.query.value='';
+    render();
+    $('.nav-item[data-screen="seeding"]').click();
+    const target=state.page.querySelector('[data-resource="'+row.id+'"]');
+    target.scrollIntoView({block:'nearest'});
+    target.tabIndex=-1;
+    target.focus({preventScroll:true});
+  }
+  function start(row) {
+    const ratio=Number($('#seedRatio').value);
+    const goal=Number.isFinite(ratio)&&ratio>0?ratio:1;
+    open(row.result==='未做种'?'开始做种':'重新做种',`<p>${row.name}</p>
+      <p>使用原种子和本地文件，校验通过后等待其他用户连接。</p>
+      <label>本次目标分享率<input class="input" type="number" min="0.01" step="0.01" required value="${goal.toFixed(2)}"></label>
+      <small>本次从 0 开始计算，达到目标后停止。上传限速为${limit(row.cap)}，可在「做种中」调整。</small>
+      <footer></footer>`);
+    const input=dialog.querySelector('input');
+    dialog.querySelector('footer').append(action('取消',()=>dialog.close()),action('开始做种',()=>{
+      if(!input.reportValidity()) return;
+      Object.assign(row,{goal:input.valueAsNumber,paused:false,rate:0,peers:0,mb:0,time:'0 分',result:null,end:null});
+      dialog.close();
+      showSeed(row);
+    },'btn primary'));
+  }
+  function syncCompleted(row) {
+    const cell=$('[data-seed="'+row.id+'"]');
+    const label=row.result?(row.result==='未做种'?'开始做种':'重新做种'):row.paused?'继续做种':row.live?'做种中':'等待连接';
+    const button=action(label,()=>{
+      if(row.result) return start(row);
+      row.paused=false;
+      showSeed(row);
+    },row.result||row.paused?'btn sm':'tag '+(row.live?'ok':'info'));
+    button.title=row.result|| (row.paused?'恢复上传':'查看做种详情');
+    cell.replaceChildren(button);
+  }
   function stop(row) {
     open('停止做种',`<p>${row.name}</p><p>停止后将断开上传连接，保留本地文件和上传记录。</p><footer></footer>`);
     dialog.querySelector('footer').append(action('取消',()=>dialog.close()),action('停止做种',()=>{
       row.result='手动停止';
       row.end=new Date();
-      history.unshift(row);
+      history.unshift({...row});
       dialog.close();
       render();
     },'btn primary'));
@@ -132,6 +175,7 @@
       <div class="upl-note">${rows.length} 项　·　累计上传 ${volume(total(rows,'mb'))}${past?'':seeds?'　·　达到目标分享率后自动停止':'　·　暂停上传不会暂停下载'}</div>`;
     for(const r of rows){
       const tr=out.querySelector('tbody').insertRow();
+      if(seeds && r.id) tr.dataset.resource=r.id;
       const cell=html=>{const td=tr.insertCell();td.innerHTML=html;return td;};
       const ext=r.name.split('.').pop().toUpperCase();
       const sub=seeds?r.status+' · 已上传 '+volume(r.mb):past?'':r.paused?'已暂停':r.partial?'边下边传':'做种中';
@@ -150,8 +194,8 @@
       cell('').append(action(limit(r.cap),()=>editLimit(r),'upl-limit'));
       if(!seeds){cell(volume(r.mb));cell(r.paused?0:r.peers);}
       const controls=cell('');
+      if(!seeds||r.paused) controls.append(action(r.paused?'继续':'暂停',()=>{r.paused=!r.paused;render();}));
       if(seeds) controls.append(action('停止做种',()=>stop(r)));
-      else controls.append(action(r.paused?'继续':'暂停',()=>{r.paused=!r.paused;render();}));
     }
   }
   function render(){
@@ -168,8 +212,7 @@
     $('#upRate').textContent=speed(total(active,'live'));
     $('#upCount').textContent=active.length;
     $('#seedCount').textContent=seeds.length;
-    $('#seedLink').textContent=resources[0].result?'已停止':resources[0].paused?'已暂停':'做种中';
-    $('#seedLink').dataset.go=resources[0].result?'upload-history':'seeding';
+    for(const r of resources) if(r.id) syncCompleted(r);
     $('#upRate').parentElement.title='上传中 '+active.length+' 项 · 全局限速 '+limit(globalCap);
     for(const state of pages) draw(state,state.key==='uploading'?transfers:state.key==='seeding'?seeds:history);
   }

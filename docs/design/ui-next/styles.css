@@ -1140,7 +1140,12 @@ summary { cursor:pointer; padding:6px 0; font-weight:600; }
 .upl-note { margin:14px 4px; }
 .upl-speed { color:var(--ok); }
 .upl .mini-progress { margin-top:7px; }
-.upl-limit, #seedLink { border:0; font:inherit; cursor:pointer; }
+[data-seed], [data-screen="completed"] .tbl td:nth-child(2) { white-space:nowrap; }
+@media (max-width:1100px) {
+  [data-screen="completed"] .tbl :is(th,td) { padding-inline:9px; }
+}
+.upl tr:focus { background:var(--hover-bg); outline:2px solid var(--accent); outline-offset:-2px; }
+.upl-limit, [data-seed] .tag { border:0; font:inherit; cursor:pointer; }
 .upl-limit { color:var(--accent); background:none; border-bottom:1px dotted currentColor; }
 #uploadDialog { margin:auto; padding:22px; width:min(510px,94vw); background:var(--card); color:var(--text); border:1px solid var(--divider); border-radius:14px; box-shadow:var(--shadow-pop); font-size:14px; }
 #uploadDialog::backdrop { background:rgb(0 0 0 / 30%); }
