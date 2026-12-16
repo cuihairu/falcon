@@ -27,8 +27,10 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QProgressBar>
+#include <QPainter>
 #include <QPushButton>
 #include <QShowEvent>
+#include <QSvgRenderer>
 #include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -56,6 +58,29 @@ QString elide_for_width(const QString& text, const QFontMetrics& fm, int width)
         return text;
     }
     return fm.elidedText(text, Qt::ElideMiddle, qMax(16, width));
+}
+
+QIcon compact_mark_icon(const ThemeTokens& tokens)
+{
+    const QByteArray svg = QStringLiteral(
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 46 52'>"
+        "<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'>"
+        "<stop stop-color='%1'/><stop offset='1' stop-color='%2'/>"
+        "</linearGradient></defs>"
+        "<path fill='url(#g)' d='M11.5 1.6h23L46 26 34.5 50.4h-23L0 26z'/>"
+        "<g transform='translate(7.5 8) scale(.97)'>"
+        "<path fill='#fff' d='M16 3.4c3.6 3.2 5.3 8.1 4.6 13.3l-2.1 4.2h-5L11.4 16.7C10.7 11.5 12.4 6.6 16 3.4Z'/>"
+        "<circle cx='16' cy='12' r='2.4' fill='%3'/>"
+        "<path fill='#fff' d='M11.5 17.2 8.2 20.4l4.2-.9M20.5 17.2l3.3 3.2-4.2-.9M13.4 21.4l2.6 5 2.6-5Z' opacity='.9'/>"
+        "</g></svg>")
+        .arg(tokens.accent.name(), tokens.accent_soft.name(), tokens.accent.name())
+        .toUtf8();
+    QSvgRenderer renderer(svg);
+    QPixmap pixmap(46, 52);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    renderer.render(&painter);
+    return QIcon(pixmap);
 }
 
 } // namespace
@@ -172,8 +197,7 @@ void SpeedFloatWidget::setup_ui()
     compact_button_ = new QToolButton(card_);
     compact_button_->setObjectName("floatCompactButton");
     compact_button_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    compact_button_->setIcon(QIcon(QStringLiteral(":/icons/falcon-mark.svg")));
-    compact_button_->setIconSize(QSize(20, 20));
+    compact_button_->setIconSize(QSize(30, 34));
     compact_button_->setToolTip(tr("展开下载详情"));
     connect(compact_button_, &QToolButton::clicked, this,
             [this]() { setCompact(false); });
@@ -341,6 +365,9 @@ void SpeedFloatWidget::restyle()
 {
     // 家族×主题双参取色(家族切换经 apply_family 重进此处,与 apply_theme 对称)
     const ThemeTokens t = tokens_for(family_, theme_);
+    if (compact_button_) {
+        compact_button_->setIcon(compact_mark_icon(t));
+    }
     // 局部样式表(悬浮窗不进全局 QSS);色值全部取自家族×主题 token 表。
     // 窗体自身透明(影子画布),卡片底/描边/圆角画在子件 speedFloatCard 上
     setStyleSheet(QStringLiteral(

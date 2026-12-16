@@ -40,8 +40,8 @@
   - [ ] C 视觉验收：在相同窗口尺寸和数据状态下核对下载、云盘、设置等主页面，确认是否接受当前界面及剩余差异。
     - [x] 持续核对并修正（2026-12-16）：下载中/云盘/回收站/发现/共享原型页页头统一为紧凑无卡片样式；设置页标题与页头对齐原型；新建下载弹窗收起高级选项并对齐标题、链接分组；匹配码扫码操作与展示码弹窗分别按原型整理。提交：`cd195d38`、`16342613`、`199cd6f3`、`02ec25b9`、`d3271a2f`、`dd65a2a7`。相关测试：新建下载 3/3、二维码配对 7/7 通过，`falcon-desktop` 构建成功。运行时视觉复核仍未完成：本轮 CUA 将调试窗口 AX 树与终端截图错配，故未将源码/构建当作像素验收。
     - [x] 实现侧栏 statsbar 与独立下载统计页：设置可关闭并持久化；侧栏显示实时速度/活跃任务数，点击进入近 7/30 天统计页，含完成量趋势、协议类型和文件分类。统计仅使用任务快照中的完成时间、大小、URL 协议和文件后缀；`falcon-desktop` 构建成功，统计/弹窗相关用例 4/4 通过。
-    - [x] 原型 `tray-windows` 悬浮速度窗交互核对：默认显示带 Falcon 标记和单行速度的胶囊，点击胶囊展开详情；详情卡提供收起按钮及打开主界面的入口；新增 `SpeedFloatWidgetTest.PrototypeCapsuleAndDetailControlsToggleStates`。VS2026 Debug `falcon-desktop`、`falcon_desktop_theme_tests` 构建成功，新增用例 1/1 通过，Qt review lint 0 finding。
-    - [x] 修复 UI 截图沙盒在 Windows 的链接依赖：补齐主程序已有的 OpenSSL、QtKeychain、DWM 库，`falcon-ui-sandbox` Debug 目标现可链接。运行时截图仍待恢复：当前执行返回 Windows `0xC0000135`（DLL 装载失败），未产出截图，也未记作视觉验收通过。
+    - [x] 原型 `tray-windows` 悬浮速度窗核对：默认显示主题色六边形 Falcon 标记与单行速度，点击胶囊展开详情；详情卡提供收起按钮及打开主界面的入口；离屏截图的沙盒此前漏加载正式程序使用的 Noto Sans SC，截图出现方框，现统一字体初始化。新增 `SpeedFloatWidgetTest.PrototypeCapsuleAndDetailControlsToggleStates`；VS2026 Debug `falcon-desktop`、`falcon-ui-sandbox`、`falcon_desktop_theme_tests` 构建成功，主题套件 21/21 通过。双主题 tray-windows 8 张截图已重生并检查，详情与胶囊文本/标记正常，Qt review lint 0 finding。
+    - [x] 修复 Windows UI 截图沙盒运行失败：根因是 vcpkg app-local 扫描将 Qt 6.12.0 Core 与 Qt 6.12.1 的 Widgets/Multimedia 混放；沙盒关闭该自动扫描，外部 Qt 的 `windeployqt` 加 `--force` 更新残留 DLL。复核输出目录 QtCore 为 6.12.1；`falcon-ui-sandbox --tray-windows` 退出码 0 并生成 8 张双主题菜单/图标/浮窗截图。
     - [x] 核对“最小化按钮左侧重复速度”反馈：当前 `TopBar` 实现没有速度控件，窗口控制按钮前只有刷新/视图等图标；全局速度在底部 `StatusBar`、侧栏 statsbar 和可选悬浮窗。原型的主页面也没有在窗口控制区放速度。顶栏源码与原型一致；运行时截图仍受上条沙盒启动问题限制，需待截图工具恢复后做像素复核。
     - [ ] 统计来源精度：当前 RPC/引擎快照不能拆分 BT peer 与 webseed 的实际字节，也没有按原网站统计的字节字段；统计页已如实显示协议分类和限制说明。原型中的“原站 vs P2P 实际来源字节分布”需等底层提供可核对的计量字段后实现，不能用协议推断替代真实来源流量。
     - [x] 添加下载任务弹层在 720 高视口不再裁掉页脚按钮（`45c277f`）：内容改走 `QScrollArea`、弹层按屏高取小，页脚固定可见；新增 `add_download_dialog_test` 三契约回归，720/高屏实测通过。用户视觉验收仍开放。

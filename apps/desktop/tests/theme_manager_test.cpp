@@ -60,6 +60,8 @@ TEST(SpeedFloatWidgetTest, PrototypeCapsuleAndDetailControlsToggleStates)
     ASSERT_NE(collapse, nullptr);
     ASSERT_NE(speed, nullptr);
     ASSERT_NE(open_main, nullptr);
+    EXPECT_FALSE(compact->icon().isNull());
+    EXPECT_EQ(compact->iconSize(), QSize(30, 34));
 
     widget.setCompact(true);
     EXPECT_FALSE(compact->isHidden());

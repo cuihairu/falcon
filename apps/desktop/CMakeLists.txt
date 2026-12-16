@@ -411,8 +411,17 @@ if(FALCON_BUILD_UI_SANDBOX)
   list(REMOVE_ITEM SANDBOX_SOURCES src/main.cpp)
   # resources.qrc 进 sources 交给 AUTORCC(与主程序同源样式/图标;
   # qrc 已不引用构建产物 .qm,无 translations 构建顺序耦合)
+  set(_falcon_saved_vcpkg_applocal_deps "${VCPKG_APPLOCAL_DEPS}")
+  if(_falcon_external_qt)
+    # As with falcon-desktop, prevent vcpkg's automatic scanner from copying
+    # its Qt DLLs over the externally selected Qt runtime in the shared bin.
+    set(VCPKG_APPLOCAL_DEPS OFF)
+  endif()
   add_executable(falcon-ui-sandbox
       ${SANDBOX_SOURCES} ${HEADERS} dev/ui_sandbox.cpp ${RESOURCES})
+  if(_falcon_external_qt)
+    set(VCPKG_APPLOCAL_DEPS "${_falcon_saved_vcpkg_applocal_deps}")
+  endif()
   target_include_directories(falcon-ui-sandbox PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}/src)
   target_link_libraries(falcon-ui-sandbox PRIVATE
@@ -461,6 +470,7 @@ if(NOT APPLE)
       # 构建后自动运行 windeployqt
       add_custom_command(TARGET falcon-desktop POST_BUILD
         COMMAND ${WINDEPLOYQT_EXECUTABLE}
+          --force
           --no-translations
           --no-opengl-sw
           --no-system-d3d-compiler

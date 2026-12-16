@@ -40,6 +40,8 @@
  */
 
 #include <QApplication>
+#include <QFont>
+#include <QFontDatabase>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -622,6 +624,21 @@ int main(int argc, char** argv)
     }
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
+
+    // Match the production app's bundled font setup so offscreen captures
+    // render Chinese text with the same glyphs as the actual desktop UI.
+    const int noto_font_id = QFontDatabase::addApplicationFont(
+        QStringLiteral(":/fonts/NotoSansSC-VF.ttf"));
+    if (noto_font_id >= 0) {
+        const QStringList families = QFontDatabase::applicationFontFamilies(noto_font_id);
+        if (!families.isEmpty()) {
+            QFont ui_font(families.constFirst());
+            ui_font.setStyleHint(QFont::SansSerif);
+            app.setFont(ui_font);
+        }
+    }
+    (void)QFontDatabase::addApplicationFont(
+        QStringLiteral(":/fonts/JetBrainsMono-VF.ttf"));
 
     // --prototype <目录>:主视图设计原型两版;否则全矩阵截图
     bool prototype_mode = false;
