@@ -5,6 +5,8 @@
 
 #include <falcon/pull/transfer_planner.hpp>
 
+#include <optional>
+
 namespace falcon {
 namespace protocols {
 
@@ -280,6 +282,19 @@ public:
                 }
             }
 
+            // A partial file at or beyond the current representation length
+            // cannot form a non-empty Range request. Revalidate from byte 0.
+            if (start_offset > 0 && info.total_size > 0 &&
+                start_offset >= info.total_size) {
+                std::error_code reset_ec;
+                std::filesystem::resize_file(temp_path, 0, reset_ec);
+                if (reset_ec) {
+                    throw FileIOException("Failed to reset oversized partial file: " +
+                                          temp_path);
+                }
+                start_offset = 0;
+            }
+
             // Open file for writing
             std::ofstream file;
             if (start_offset > 0) {
@@ -311,21 +326,33 @@ public:
             progress_data.last_update = std::chrono::steady_clock::now();
             progress_data.last_bytes = start_offset;
 
-            http::StreamReader stream_reader(
-                [&file](const std::uint8_t* data, std::size_t size) {
-                    file.write(reinterpret_cast<const char*>(data),
-                               static_cast<std::streamsize>(size));
-                    return file.good();
-                },
-                [&cancelled, &task] {
-                    const auto status = task->status();
-                    return cancelled.load() || status == TaskStatus::Paused ||
-                           status == TaskStatus::Cancelled;
-                });
+            const auto write_to_file = [&file](const std::uint8_t* data,
+                                               std::size_t size) {
+                file.write(reinterpret_cast<const char*>(data),
+                           static_cast<std::streamsize>(size));
+                return file.good();
+            };
+            http::StreamReader stream_reader(write_to_file);
+            std::optional<http::RangeReader> range_reader;
+            if (start_offset > 0 && info.total_size > start_offset) {
+                range_reader.emplace(
+                    http::ByteRange{static_cast<std::uint64_t>(start_offset),
+                                    static_cast<std::uint64_t>(info.total_size)},
+                    static_cast<std::uint64_t>(info.total_size), write_to_file);
+            }
 
             curl_easy_setopt(curl, CURLOPT_URL, task->url().c_str());
-            curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, stream_reader_callback);
-            curl_easy_setopt(curl, CURLOPT_WRITEDATA, &stream_reader);
+            curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION,
+                             range_reader ? range_reader_callback
+                                          : stream_reader_callback);
+            curl_easy_setopt(curl, CURLOPT_WRITEDATA,
+                             range_reader ? static_cast<void*>(&*range_reader)
+                                          : static_cast<void*>(&stream_reader));
+            if (range_reader) {
+                curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION,
+                                 range_reader_header_callback);
+                curl_easy_setopt(curl, CURLOPT_HEADERDATA, &*range_reader);
+            }
             curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
             // 停滞超时（同上）：慢而健康的传输不受总时长惩罚
             if (options.timeout_seconds > 0) {
@@ -397,17 +424,25 @@ public:
             file.close();
             const bool file_close_failed = !file;
 
-            const bool stream_finished =
-                res == CURLE_OK ? stream_reader.finish() : false;
+            const bool transfer_cancelled =
+                task->status() == TaskStatus::Paused ||
+                task->status() == TaskStatus::Cancelled ||
+                res == CURLE_ABORTED_BY_CALLBACK;
+            const bool stream_finished = !range_reader && res == CURLE_OK
+                ? stream_reader.finish() : false;
+            const bool range_finished = range_reader && !transfer_cancelled
+                ? range_reader->finish() : false;
             const auto status_after_transfer = task->status();
-            if (stream_reader.cancelled() ||
+            if (stream_reader.cancelled() || transfer_cancelled ||
                 status_after_transfer == TaskStatus::Paused ||
                 status_after_transfer == TaskStatus::Cancelled ||
                 res == CURLE_ABORTED_BY_CALLBACK) {
                 curl_easy_cleanup(curl);
                 return;
             }
-            if (stream_reader.failed()) {
+            if (stream_reader.failed() ||
+                (range_reader && range_reader->failure() ==
+                                     http::RangeReadFailure::SinkFailure)) {
                 curl_easy_cleanup(curl);
                 throw FileIOException("Failed to write HTTP response stream: " +
                                       temp_path);
@@ -417,7 +452,7 @@ public:
                 throw FileIOException("Failed to flush HTTP response stream: " +
                                       temp_path);
             }
-            if (res == CURLE_OK && !stream_finished) {
+            if (!range_reader && res == CURLE_OK && !stream_finished) {
                 curl_easy_cleanup(curl);
                 throw NetworkException("HTTP response stream did not reach EOF");
             }
@@ -442,6 +477,18 @@ public:
                     last_error = "HTTP error: " + std::to_string(response_code);
                     if (response_code < 500) {
                         throw NetworkException(last_error);
+                    }
+                } else if (range_reader && !range_finished) {
+                    last_error = "Server returned an invalid or incomplete Range response";
+                    if (range_reader->failure() !=
+                        http::RangeReadFailure::BodyLengthMismatch) {
+                        std::error_code resize_ec;
+                        std::filesystem::resize_file(temp_path, 0, resize_ec);
+                        if (resize_ec) {
+                            throw FileIOException(
+                                "Failed to reset temp file after invalid Range response: " +
+                                temp_path);
+                        }
                     }
                 } else if (start_offset > 0 && response_code != 206) {
                     // 续传请求被以 200 应答（Range 被忽略，服务器把整个
@@ -620,7 +667,8 @@ public:
                                              const std::string& output_path,
                                              std::atomic<bool>& cancelled,
                                              std::atomic<Bytes>& live_progress) -> bool {
-            return download_segment_curl(url, start, end, output_path, seg_options,
+            return download_segment_curl(url, start, end, info.total_size,
+                                         output_path, seg_options,
                                          if_range_validator, cancelled,
                                          live_progress);
         });

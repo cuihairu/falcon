@@ -8,6 +8,7 @@
 #include <falcon/protocols/fs_rename.hpp>
 #include <falcon/pull/segmented_puller.hpp>
 #include <falcon/http/stream_reader.hpp>
+#include <falcon/http/range_reader.hpp>
 #include <falcon/exceptions.hpp>
 #include <falcon/logger.hpp>
 #include <algorithm>
@@ -52,21 +53,28 @@ static std::string get_scheme(const std::string& url) {
 // PUBLIC so every TU including this header agrees.
 #ifdef FALCON_USE_CURL
 
-// CURL callback for writing data
-static size_t write_callback(void* ptr, size_t size, size_t nmemb,
-                              void* userdata) {
-    auto* stream = static_cast<std::ofstream*>(userdata);
-    size_t total = size * nmemb;
-    stream->write(static_cast<const char*>(ptr), static_cast<std::streamsize>(total));
-    return total;
-}
-
 static size_t stream_reader_callback(void* ptr, size_t size, size_t nmemb,
                                      void* userdata) {
     if (size != 0 && nmemb > (std::numeric_limits<size_t>::max)() / size) return 0;
     const auto total = size * nmemb;
     auto* reader = static_cast<http::StreamReader*>(userdata);
     return reader ? reader->consume(ptr, total) : 0;
+}
+
+static size_t range_reader_callback(void* ptr, size_t size, size_t nmemb,
+                                   void* userdata) {
+    if (size != 0 && nmemb > (std::numeric_limits<size_t>::max)() / size) return 0;
+    const auto total = size * nmemb;
+    auto* reader = static_cast<http::RangeReader*>(userdata);
+    return reader ? reader->consume(ptr, total) : 0;
+}
+
+static size_t range_reader_header_callback(char* ptr, size_t size, size_t nmemb,
+                                           void* userdata) {
+    if (size != 0 && nmemb > (std::numeric_limits<size_t>::max)() / size) return 0;
+    const auto total = size * nmemb;
+    auto* reader = static_cast<http::RangeReader*>(userdata);
+    return reader ? reader->consume_header(ptr, total) : 0;
 }
 
 // CURL callback for getting headers
@@ -406,6 +414,7 @@ static bool download_segment_curl(
     const std::string& url,
     Bytes start,
     Bytes end,
+    Bytes total_size,
     const std::string& output_path,
     const DownloadOptions& options,
     const std::string& if_range,
@@ -462,10 +471,33 @@ static bool download_segment_curl(
         return false;
     }
 
+    if (end < start || end == (std::numeric_limits<Bytes>::max)()) {
+        file.close();
+        curl_easy_cleanup(curl);
+        return false;
+    }
+    const http::ByteRange range{static_cast<std::uint64_t>(start),
+                                static_cast<std::uint64_t>(end) + 1};
+    const auto range_spec = range.curl_spec();
+    http::RangeReader range_reader(
+        range, static_cast<std::uint64_t>(total_size),
+        [&file](const std::uint8_t* data, std::size_t count) {
+            file.write(reinterpret_cast<const char*>(data),
+                       static_cast<std::streamsize>(count));
+            return file.good();
+        });
+    if (range_spec.empty()) {
+        file.close();
+        curl_easy_cleanup(curl);
+        return false;
+    }
+
     // Configure CURL
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_callback);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &file);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, range_reader_callback);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &range_reader);
+    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, range_reader_header_callback);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, &range_reader);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     // timeout_seconds 是停滞超时（aria2 --timeout 同语义）：低于
     // 1 B/s 持续该秒数才中止——绝不能映射 CURLOPT_TIMEOUT（整传输
@@ -479,8 +511,7 @@ static bool download_segment_curl(
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
 
     // Set Range header for segmented download
-    std::string range_header = std::to_string(start) + "-" + std::to_string(end);
-    curl_easy_setopt(curl, CURLOPT_RANGE, range_header.c_str());
+    curl_easy_setopt(curl, CURLOPT_RANGE, range_spec.c_str());
 
     CurlHeaderList header_list;
     CurlAuthStrings auth_strings;
@@ -524,10 +555,18 @@ static bool download_segment_curl(
     CURLcode res = curl_easy_perform(curl);
 
     file.close();
+    const bool range_ok = res == CURLE_OK && range_reader.finish();
+    const bool file_close_failed = !file;
 
     long response_code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response_code);
     curl_easy_cleanup(curl);
+
+    if (file_close_failed) {
+        FALCON_LOG_WARN("HTTP segment output flush failed for range {}-{} of {}",
+                        start, end, url);
+        return false;
+    }
 
     if (res == CURLE_OK && response_code >= 400) {
         FALCON_LOG_WARN("HTTP segment failed: status {} for range {}-{} of {}",
@@ -535,17 +574,14 @@ static bool download_segment_curl(
         return false;
     }
 
-    // start > 0 的段请求必须得到 206：服务器忽略 Range 会以 200 回传
-    // 整个文件，追加进已有段文件即静默损坏——截回本次续传起点按失败
-    // 收尾（重试机制接管），绝不把损坏数据留给 merge
-    if (res == CURLE_OK && start > 0 && response_code != 206) {
+    // RangeReader has already withheld bodies for 200, malformed or misaligned
+    // 206 responses. The existing segment prefix is therefore never appended
+    // with bytes from an invalid response.
+    if (res == CURLE_OK && !range_ok) {
         FALCON_LOG_WARN(
-            "HTTP segment range ignored: status {} for range {}-{} of {}",
-            response_code, start, end, url);
-        if (existing_size > 0) {
-            std::error_code resize_ec;
-            std::filesystem::resize_file(output_path, existing_size, resize_ec);
-        }
+            "HTTP segment range rejected: status {} for range {}-{} of {} (reason {})",
+            response_code, start, end, url,
+            static_cast<int>(range_reader.failure()));
         return false;
     }
 
@@ -554,7 +590,7 @@ static bool download_segment_curl(
                         curl_easy_strerror(res), start, end, url);
     }
 
-    return res == CURLE_OK && !cancelled.load();
+    return res == CURLE_OK && range_ok && !cancelled.load();
 }
 
 } // namespace protocols

@@ -136,6 +136,7 @@ add_library(falcon_protocols
     src/pull/segmented_puller.cpp
     src/pull/transfer_planner.cpp
     src/http/stream_reader.cpp
+    src/http/range_reader.cpp
     src/net/device_id.cpp
     src/net/device_signing_key.cpp
     src/net/device_group_recovery.cpp
