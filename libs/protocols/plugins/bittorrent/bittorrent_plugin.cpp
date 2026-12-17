@@ -376,6 +376,8 @@ void BitTorrentHandler::run_libtorrent_session(
     };
     BytesPerSecond applied_limit = current_limit();
     apply_download_limit(applied_limit);
+    Bytes previously_observed_payload =
+        static_cast<Bytes>(handle.status().total_payload_download);
 
     using bt::SeedLimits;
     using bt::SeedStats;
@@ -403,6 +405,13 @@ void BitTorrentHandler::run_libtorrent_session(
         if (status.errc) {
             throw std::runtime_error("BitTorrent error: " + status.errc.message());
         }
+
+        const auto received_payload =
+            static_cast<Bytes>(status.total_payload_download);
+        if (received_payload > previously_observed_payload && callbacks.wire_bytes) {
+            callbacks.wire_bytes(received_payload - previously_observed_payload);
+        }
+        previously_observed_payload = received_payload;
 
         const bool finished = status.is_finished && status.total_wanted > 0;
         if (finished && !seeding_observed) {

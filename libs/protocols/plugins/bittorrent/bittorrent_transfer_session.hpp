@@ -2,6 +2,7 @@
 
 #include <falcon/protocol_handler.hpp>
 
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <stdexcept>
@@ -12,6 +13,9 @@ namespace falcon::protocols {
 /// remains inside the native engine; the core receives aggregate progress.
 struct BitTorrentSessionCallbacks {
     std::function<void(Bytes, Bytes, BytesPerSecond)> piece_progress;
+    /// Wire payload received since the previous native status snapshot.
+    /// Retransmitted payload is charged even though progress stays absolute.
+    std::function<void(Bytes)> wire_bytes;
     std::function<void(const SeedInfo&, const PeerCounts&)> telemetry;
     std::function<bool()> stop_seeding_requested;
 };
@@ -61,6 +65,13 @@ public:
         callbacks.piece_progress = [&events](Bytes downloaded, Bytes total,
                                              BytesPerSecond speed) {
             events.emit(TransferEventKind::Progress, downloaded, total, speed);
+        };
+        callbacks.wire_bytes = [this, &cancelled](Bytes bytes) {
+            if (bytes == 0 || !parameters_.bandwidth_budget) return;
+            if (!parameters_.bandwidth_budget->consume(
+                    bytes, std::chrono::seconds(30), cancelled) && !cancelled()) {
+                throw std::runtime_error("Timed out waiting for BitTorrent bandwidth budget");
+            }
         };
         callbacks.telemetry = [&events](const SeedInfo& seed,
                                         const PeerCounts& peers) {

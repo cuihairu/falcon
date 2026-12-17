@@ -28,6 +28,9 @@ public:
         callbacks.telemetry(seed, peers);  // peer callback
         EXPECT_EQ(parameters.flow_budget->active(), 0u); // idle/native peers do not reserve per-flow leases
         callbacks.piece_progress(4, 8, 10); // first completed piece
+        callbacks.wire_bytes(5);
+        callbacks.wire_bytes(3);
+        callbacks.wire_bytes(0);
         if (cancelled()) return;
         callbacks.piece_progress(8, 8, 20); // second completed piece
     }
@@ -45,6 +48,7 @@ TEST(BitTorrentTransferSessionTest,
     parameters.flow_budget = std::make_shared<DataFlowBudget>(1, 1, 1);
     parameters.rate_limit = 123;
     parameters.rate_limit_provider = [] { return BytesPerSecond{123}; };
+    parameters.bandwidth_budget = std::make_shared<BandwidthBudget>(0, 16);
 
     int creations = 0;
     int runs = 0;
@@ -80,6 +84,7 @@ TEST(BitTorrentTransferSessionTest,
     EXPECT_EQ(events_seen[2].downloaded, 8U);
     EXPECT_EQ(events_seen[3].kind, TransferEventKind::Completed);
     EXPECT_EQ(creations, 1);  // piece callbacks never create more sessions
+    EXPECT_EQ(parameters.bandwidth_budget->consumed_bytes(), 8U);
 }
 
 TEST(BitTorrentTransferSessionTest, SessionRateLimitProviderIsLiveAndSessionScoped) {
