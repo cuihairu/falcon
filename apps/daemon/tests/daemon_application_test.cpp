@@ -6,6 +6,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -94,7 +96,8 @@ TEST(TaskRecoveryServiceTest, RestoresOnlyNonTerminalTasksAndPreservesIds) {
     const auto result = recovery.recover();
 
     EXPECT_EQ(result.stored, 6u);
-    EXPECT_EQ(result.terminal_skipped, 2u);
+    EXPECT_EQ(result.terminal_skipped, 1u);
+    EXPECT_EQ(result.invalid_completed, 1u);
     EXPECT_EQ(result.restored, 3u);
     EXPECT_EQ(result.paused, 1u);
     EXPECT_EQ(result.started, 1u);
@@ -110,8 +113,35 @@ TEST(TaskRecoveryServiceTest, RestoresOnlyNonTerminalTasksAndPreservesIds) {
     ASSERT_NE(pending, nullptr);
     EXPECT_EQ(pending->status(), falcon::TaskStatus::Pending);
     EXPECT_EQ(engine.get_task(12), nullptr);
+    ASSERT_TRUE(storage.get_task(12).has_value());
+    EXPECT_EQ(storage.get_task(12)->status, falcon::TaskStatus::Failed);
     EXPECT_EQ(engine.get_task(14), nullptr);
     EXPECT_EQ(engine.add_task("test://new-task")->id(), 17u);
+}
+
+TEST(TaskRecoveryServiceTest, KeepsCompletedTaskOnlyWhenOutputExistsAndMatchesSize) {
+    falcon::daemon::TaskStorage storage;
+    ASSERT_TRUE(storage.initialize());
+    auto record = task_record(31, falcon::TaskStatus::Completed, "test://done");
+    const auto output = std::filesystem::temp_directory_path() /
+        "falcon_completed_recovery_31.bin";
+    record.output_path = output.string();
+    record.total_bytes = 3;
+    {
+        std::ofstream file(output, std::ios::binary | std::ios::trunc);
+        file << "abc";
+    }
+    ASSERT_EQ(storage.create_task(record), 31u);
+
+    falcon::DownloadEngine engine;
+    falcon::daemon::TaskRecoveryService recovery(engine, storage);
+    const auto result = recovery.recover();
+
+    EXPECT_EQ(result.terminal_skipped, 1u);
+    EXPECT_EQ(result.invalid_completed, 0u);
+    EXPECT_EQ(storage.get_task(31)->status, falcon::TaskStatus::Completed);
+    std::error_code ec;
+    std::filesystem::remove(output, ec);
 }
 
 #endif // FALCON_HAS_SQLITE3

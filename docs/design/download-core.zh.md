@@ -24,7 +24,7 @@
 | 最终发布 | [OutputCommitter](../../libs/core/include/falcon/output_committer.hpp) 同目录来源直接原子改名；其他目录来源先复制到目标侧临时文件。HTTP 单流、单源分段与 P2SP 共用提交器；提交意图在任务完成状态通知后才清除，恢复核对源与原目标的大小/修改时间 | 已接入 HTTP handler 与 P2SP；daemon 对已完成记录清理遗留意图在 DLC-049 完成 |
 | 单源分段 | [SegmentDownloader](../../libs/protocols/src/segment_downloader.cpp) 由[RangePlan](../../libs/protocols/include/falcon/pull/range_plan.hpp)生成连续半开范围，执行层按范围索引分配、单段续传并按索引合并 | 响应可乱序到达；短尾范围不重不漏；重复进度回报按该范围当前字节数覆盖，累计有效进度不超过文件长度。暂停保留可复用分段，合并失败不能报告成功 |
 | 多源拉取 | [SegmentedPuller](../../libs/protocols/src/pull/segmented_puller.cpp) 与单源分段共用 `RangePlan` 范围边界；在同一分片会话中选源、派发范围、失败重派、动态加源、位图恢复和最终 SHA-256 校验。[daemon](../../apps/daemon/src/daemon/swarm_announcer.cpp) 可注入新来源 | [开关](../../libs/core/include/falcon/download_options.hpp)开启、长度已知、预期 SHA-256 已知且去重后至少两源才进入。会话按 task ID 注册，位图以 task ID + SHA-256 隔离；在途范围有唯一 claim，不因加入新源迁移或重复派发，失败后才回到待调度状态。达到[分片阈值](../../libs/protocols/include/falcon/pull/segmented_puller.hpp)才走分片分支，当前默认 8 MiB |
-| 重启 | [TaskRecoveryService](../../apps/daemon/src/daemon/task_recovery_service.cpp) 在 SQLite 构建中读取任务记录并恢复 ID；具体可续传数据由执行路径解释 | 任务存在、临时文件存在、已验证完整是三种不同事实 |
+| 重启 | [TaskRecoveryService](../../apps/daemon/src/daemon/task_recovery_service.cpp) 在 SQLite 构建中读取任务记录并恢复 ID；非终态任务重新入队，`Completed` 记录先对账提交意图、普通文件类型和持久化长度 | 只有数据库元数据但没有匹配成品时修正为失败；任务存在、临时文件存在、已验证完整是三种不同事实 |
 
 现有模块划分适合渐进改造。主要缺口在执行边界。HTTP 处理器同时决定策略和执行方式，单源与多源分别管理断点和收尾。继续把设备调度、定价或新传输协议塞进同一分支，会让暂停、失败回退和完成判定随路径分叉。已有设备直连与多源取数也不能直接证明远端已能接受代下载任务。
 

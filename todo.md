@@ -121,7 +121,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
   - [x] DLC-048-A HTTP 单流、单源分段、P2SP 单源/多源提交统一接入 `OutputCommitter`；提交意图保留到任务完成状态通知后。验证：HTTP 边界与 OutputCommitter 回归 55 项通过；P2SP pick-one 与分片收尾、摘要失败定向回归通过。
   - [x] DLC-048-B HTTP 启动时恢复待提交成品，恢复后复核完整性并标记完成，不再发起 GET。验证：`RecoversCommittedOutputWithoutStartingAnotherGet`、单源分段暂停恢复、P2SP 分片暂停恢复通过。
   - [x] DLC-048-C 为三条执行路径补齐确定性写入失败/磁盘满注入和提交失败矩阵，确认失败不写成功终态且保留源数据。验证：单流、单源分段、P2P 均通过耐久刷新失败测试；单流/分段/P2P 发布冲突覆盖；错误摘要用例均拒绝提交。
-- [ ] DLC-049 [P1] 统一 daemon 重启后的任务状态（前置 048、026）。**验收**　重建 daemon 后任务标识稳定，恢复状态与文件一致，任务库只有元数据时不得误报完成。
+- [x] DLC-049 [P1] 统一 daemon 重启后的任务状态（前置 048、026）。**验收**　重建 daemon 后任务标识稳定，恢复状态与文件一致，任务库只有元数据时不得误报完成。实现：恢复 `Completed` 记录前先处理目标路径的提交意图，再要求输出为普通文件且大小与持久化总长一致；缺失、非普通文件或长度不符会将记录修正为 `Failed`，有效成品才跳过恢复。验证：VS2026 Release `falcon_daemon_application_tests` 构建成功；`TaskRecoveryServiceTest.*` 2/2 通过，覆盖任务 ID 恢复、元数据无输出修正失败和已完成成品保留；`git diff --check` 通过。记录见 `changelog/2026-12.md`。
 
 ### 调度预算与多源评测
 

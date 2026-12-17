@@ -2,7 +2,10 @@
 
 #ifdef FALCON_HAS_SQLITE3
 
+#include <falcon/output_committer.hpp>
+
 #include <exception>
+#include <filesystem>
 
 namespace falcon::daemon {
 
@@ -19,8 +22,31 @@ TaskRecoveryResult TaskRecoveryService::recover() {
     const auto records = storage_.list_tasks();
     result.stored = records.size();
     for (const auto& record : records) {
-        if (record.status == TaskStatus::Completed ||
-            record.status == TaskStatus::Failed ||
+        if (record.status == TaskStatus::Completed) {
+            bool committed = true;
+            const auto intent = record.output_path + ".falcon.commit";
+            std::error_code ec;
+            if (!record.output_path.empty() && std::filesystem::exists(intent, ec)) {
+                std::string error;
+                committed = !ec && OutputCommitter::recover(record.output_path, &error);
+            }
+            const auto status = record.output_path.empty()
+                ? std::filesystem::file_status(std::filesystem::file_type::not_found)
+                : std::filesystem::symlink_status(record.output_path, ec);
+            const bool regular = committed && !ec && std::filesystem::is_regular_file(status);
+            const auto size = regular
+                ? std::filesystem::file_size(record.output_path, ec) : 0;
+            if (!regular || ec || (record.total_bytes > 0 &&
+                                   size != static_cast<std::uint64_t>(record.total_bytes))) {
+                storage_.mark_failed(record.id,
+                    "Completed task output is missing or does not match persisted size");
+                ++result.invalid_completed;
+                continue;
+            }
+            ++result.terminal_skipped;
+            continue;
+        }
+        if (record.status == TaskStatus::Failed ||
             record.status == TaskStatus::Cancelled) {
             ++result.terminal_skipped;
             continue;
