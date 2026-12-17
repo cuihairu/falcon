@@ -193,3 +193,11 @@ target_link_libraries(falcon_segment_store_tests PRIVATE falcon_core GTest::gtes
 add_test_compile_options(falcon_segment_store_tests)
 add_test_includes(falcon_segment_store_tests)
 gtest_discover_tests(falcon_segment_store_tests PROPERTIES LABELS DLC-042)
+
+add_executable(falcon_output_committer_tests
+    unit/output_committer_test.cpp
+)
+target_link_libraries(falcon_output_committer_tests PRIVATE falcon_core GTest::gtest_main)
+add_test_compile_options(falcon_output_committer_tests)
+add_test_includes(falcon_output_committer_tests)
+gtest_discover_tests(falcon_output_committer_tests PROPERTIES LABELS DLC-045)
