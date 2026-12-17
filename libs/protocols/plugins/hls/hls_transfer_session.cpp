@@ -307,6 +307,49 @@ void HlsTransferSession::run(TransferEventEmitter& events,
     if (ec) throw std::runtime_error("Unable to create HLS staging directory: " + ec.message());
     CleanupDirectory cleanup{temp_dir};
 
+    const auto task_key = parameters_.task.node_id + ":" +
+                          std::to_string(parameters_.task.task_id);
+    auto fetch_resource = [&](const std::string& url, const ChunkSink& sink) {
+        std::optional<DataFlowBudget::Lease> flow;
+        if (parameters_.flow_budget) {
+            flow = parameters_.flow_budget->acquire(
+                task_key, origin_of(url), std::chrono::seconds(30), cancelled,
+                parameters_.flow_weight);
+            if (!flow) {
+                if (cancelled()) return;
+                throw std::runtime_error("Timed out waiting for an HLS data-flow slot");
+            }
+        }
+        const ChunkSink budgeted_sink = [&](const std::uint8_t* data, std::size_t size) {
+            std::size_t offset = 0;
+            while (offset < size) {
+                if (cancelled()) return false;
+                std::size_t amount = size - offset;
+                std::optional<PendingWriteBudget::Reservation> reservation;
+                if (parameters_.write_buffer_budget) {
+                    const auto cap = parameters_.write_buffer_budget->limit_bytes();
+                    amount = std::min(amount, std::max<std::size_t>(1, cap));
+                    reservation = parameters_.write_buffer_budget->reserve(
+                        amount, std::chrono::seconds(30), cancelled);
+                    if (!reservation) {
+                        if (cancelled()) return false;
+                        throw std::runtime_error("Timed out waiting for HLS write-buffer capacity");
+                    }
+                }
+                if (parameters_.bandwidth_budget &&
+                    !parameters_.bandwidth_budget->consume(
+                        amount, std::chrono::seconds(30), cancelled)) {
+                    if (cancelled()) return false;
+                    throw std::runtime_error("Timed out waiting for HLS bandwidth budget");
+                }
+                if (!sink(data + offset, amount)) return false;
+                offset += amount;
+            }
+            return true;
+        };
+        fetcher_(url, budgeted_sink, cancelled);
+    };
+
     std::vector<std::filesystem::path> segment_files;
     std::atomic<Bytes> received{0};
     std::set<std::uint64_t> seen_sequences;
@@ -314,11 +357,15 @@ void HlsTransferSession::run(TransferEventEmitter& events,
     bool ended = false;
     while (!cancelled() && !ended) {
         std::string playlist_body;
-        fetcher_(parameters_.url,
+        fetch_resource(parameters_.url,
             [&playlist_body](const std::uint8_t* data, std::size_t size) {
+                constexpr std::size_t max_playlist_bytes = 8 * 1024 * 1024;
+                if (size > max_playlist_bytes - playlist_body.size()) {
+                    throw std::runtime_error("HLS playlist exceeds 8 MiB limit");
+                }
                 playlist_body.append(reinterpret_cast<const char*>(data), size);
                 return true;
-            }, cancelled);
+            });
         if (cancelled()) return;
         auto playlist = parse_hls_playlist(playlist_body, parameters_.url);
         poll_seconds = std::max<std::uint32_t>(1, playlist.target_duration_seconds / 2);
@@ -361,7 +408,7 @@ void HlsTransferSession::run(TransferEventEmitter& events,
                         return;
                     }
                     try {
-                        fetcher_(pending[index].url,
+                        fetch_resource(pending[index].url,
                             [&](const std::uint8_t* data, std::size_t size) {
                                 if (cancelled()) return false;
                                 const bool accepted = writes.write([&] {
@@ -373,7 +420,7 @@ void HlsTransferSession::run(TransferEventEmitter& events,
                                 const auto total = received.fetch_add(size) + size;
                                 events.emit(TransferEventKind::Progress, total, 0);
                                 return true;
-                            }, cancelled);
+                            });
                         file.close();
                         if (!cancelled()) batch_files[index] = path;
                     } catch (const std::exception& exception) {

@@ -38,7 +38,8 @@ public:
         return parameters_;
     }
     [[nodiscard]] Capabilities capabilities() const noexcept override {
-        return {false, false, false};
+        return {static_cast<bool>(parameters_.flow_budget), false,
+                static_cast<bool>(parameters_.write_buffer_budget)};
     }
     void run(TransferEventEmitter& events, TransferWriteBarrier& writes,
              const std::function<bool()>& cancelled) override;

@@ -180,6 +180,70 @@ TEST_F(HLSPluginTest, NativeSessionWritesOutOfOrderResponsesInPlaylistOrder) {
     std::filesystem::remove_all(directory, ec);
 }
 
+TEST_F(HLSPluginTest, MediaSegmentsUseSharedBudgetsExactlyOnce) {
+    const auto directory = std::filesystem::temp_directory_path() /
+        ("falcon-hls-budget-" + std::to_string(std::chrono::steady_clock::now()
+            .time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
+    auto flows = std::make_shared<falcon::DataFlowBudget>(4, 4, 2);
+    auto pending = std::make_shared<falcon::PendingWriteBudget>(8, 4);
+    auto bandwidth = std::make_shared<falcon::BandwidthBudget>(0, 1024);
+    std::atomic<unsigned> first_requests{0};
+    std::atomic<unsigned> second_requests{0};
+    std::atomic<std::size_t> peak_flows{0};
+    HLSHandler handler([&](const std::string& url,
+                           const falcon::protocols::HlsTransferSession::ChunkSink& sink,
+                           const falcon::protocols::HlsTransferSession::Cancelled& cancelled) {
+        if (ends_with(url, "playlist.m3u8")) {
+            constexpr char body[] =
+                "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:5\n#EXTINF:1,a\na.ts\n"
+                "#EXTINF:1,b\nb.ts\n#EXT-X-ENDLIST\n";
+            ASSERT_TRUE(sink(reinterpret_cast<const std::uint8_t*>(body), sizeof(body) - 1));
+            return;
+        }
+        auto observed = peak_flows.load();
+        while (observed < flows->active() &&
+               !peak_flows.compare_exchange_weak(observed, flows->active())) {}
+        const std::string payload = ends_with(url, "a.ts") ? "abc" : "defg";
+        if (ends_with(url, "a.ts")) ++first_requests;
+        else ++second_requests;
+        ASSERT_FALSE(cancelled());
+        ASSERT_TRUE(sink(reinterpret_cast<const std::uint8_t*>(payload.data()), payload.size()));
+    });
+
+    TransferSessionParameters parameters;
+    parameters.task = TaskKey{"hls-test", 4};
+    parameters.generation = 2;
+    parameters.url = "http://localhost/media/playlist.m3u8";
+    parameters.output_path = (directory / "budgeted.ts").string();
+    parameters.max_connections = 2;
+    parameters.flow_budget = flows;
+    parameters.write_buffer_budget = pending;
+    parameters.bandwidth_budget = bandwidth;
+    auto session = handler.create_session(parameters);
+    EXPECT_TRUE(session->capabilities().per_flow_budget);
+    EXPECT_TRUE(session->capabilities().pending_write_backpressure);
+    class Sink final : public TransferEventSink {
+    public:
+        bool publish(const TransferEvent&) override { return true; }
+    } sink;
+    TransferEventEmitter events(parameters.task, parameters.generation, sink);
+    TransferWriteBarrier writes;
+    session->run(events, writes, [] { return false; });
+
+    EXPECT_EQ(first_requests.load(), 1u);
+    EXPECT_EQ(second_requests.load(), 1u);
+    EXPECT_GE(peak_flows.load(), 1u);
+    EXPECT_LE(pending->peak_bytes(), pending->limit_bytes());
+    EXPECT_EQ(flows->active(), 0u);
+    const std::string playlist =
+        "#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:5\n#EXTINF:1,a\na.ts\n"
+        "#EXTINF:1,b\nb.ts\n#EXT-X-ENDLIST\n";
+    EXPECT_EQ(bandwidth->consumed_bytes(), playlist.size() + 7u);
+    std::error_code ec;
+    std::filesystem::remove_all(directory, ec);
+}
+
 TEST_F(HLSPluginTest, DefaultFetcherReadsLocalPlaylistAndSegments) {
     const auto directory = std::filesystem::temp_directory_path() /
         ("falcon-hls-local-" + std::to_string(std::chrono::steady_clock::now()
@@ -230,7 +294,8 @@ TEST_F(HLSPluginTest, CancellingLiveSessionStopsPlaylistPolling) {
     std::atomic<unsigned> playlist_requests{0};
     std::mutex mutex;
     std::condition_variable segment_ready;
-    bool downloaded_segment = false;
+    bool segment_request_started = false;
+    auto flows = std::make_shared<falcon::DataFlowBudget>(2, 2, 2);
     HLSHandler handler([&](const std::string& url,
                            const falcon::protocols::HlsTransferSession::ChunkSink& sink,
                            const falcon::protocols::HlsTransferSession::Cancelled& cancelled) {
@@ -242,14 +307,12 @@ TEST_F(HLSPluginTest, CancellingLiveSessionStopsPlaylistPolling) {
             ASSERT_TRUE(sink(reinterpret_cast<const std::uint8_t*>(body), sizeof(body) - 1));
             return;
         }
-        constexpr char payload[] = "LIVE";
-        ASSERT_FALSE(cancelled());
-        ASSERT_TRUE(sink(reinterpret_cast<const std::uint8_t*>(payload), sizeof(payload) - 1));
         {
             std::lock_guard<std::mutex> lock(mutex);
-            downloaded_segment = true;
+            segment_request_started = true;
         }
         segment_ready.notify_one();
+        while (!cancelled()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
     });
 
     TransferSessionParameters parameters;
@@ -257,6 +320,7 @@ TEST_F(HLSPluginTest, CancellingLiveSessionStopsPlaylistPolling) {
     parameters.generation = 1;
     parameters.url = "http://localhost/live.m3u8";
     parameters.output_path = (directory / "live.ts").string();
+    parameters.flow_budget = flows;
     auto session = handler.create_session(parameters);
     class Sink final : public TransferEventSink {
     public:
@@ -272,12 +336,14 @@ TEST_F(HLSPluginTest, CancellingLiveSessionStopsPlaylistPolling) {
     {
         std::unique_lock<std::mutex> lock(mutex);
         ready = segment_ready.wait_for(lock, std::chrono::seconds(3),
-                                       [&] { return downloaded_segment; });
+                                       [&] { return segment_request_started; });
     }
+    EXPECT_EQ(flows->active(), 1u);
     cancelled.store(true);
     runner.join();
     ASSERT_TRUE(ready);
     EXPECT_EQ(playlist_requests.load(), 1u);
+    EXPECT_EQ(flows->active(), 0u);
     EXPECT_FALSE(std::filesystem::exists(parameters.output_path));
     std::error_code ec;
     std::filesystem::remove_all(directory, ec);
