@@ -185,3 +185,11 @@ target_link_libraries(falcon_positioned_output_tests PRIVATE falcon_core GTest::
 add_test_compile_options(falcon_positioned_output_tests)
 add_test_includes(falcon_positioned_output_tests)
 gtest_discover_tests(falcon_positioned_output_tests PROPERTIES LABELS DLC-041)
+
+add_executable(falcon_segment_store_tests
+    unit/segment_store_test.cpp
+)
+target_link_libraries(falcon_segment_store_tests PRIVATE falcon_core GTest::gtest_main)
+add_test_compile_options(falcon_segment_store_tests)
+add_test_includes(falcon_segment_store_tests)
+gtest_discover_tests(falcon_segment_store_tests PROPERTIES LABELS DLC-042)

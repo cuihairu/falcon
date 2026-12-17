@@ -43,6 +43,7 @@ add_library(falcon_core
     src/download_task.cpp
     src/output_reservation.cpp
     src/positioned_output.cpp
+    src/segment_store.cpp
     src/task_control_service.cpp
     src/task_manager.cpp
     src/thread_pool.cpp

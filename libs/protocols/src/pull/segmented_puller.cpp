@@ -772,12 +772,14 @@ namespace {
 /// short body leaves `written < length` and the session classifies as a
 /// transfer failure (§2).
 struct ShardWriteCtx {
-    std::ofstream* file;
+    SegmentStore* store;
+    Bytes offset = 0;
     SegmentedPuller::SessionScratch* scratch;
     std::atomic<bool>* bad_response;
     std::atomic<bool>* suppress;   // 3xx redirect-hop body: consume, don't write
     std::uint64_t left = 0;        // bytes still expected for this shard
     Bytes written = 0;
+    std::exception_ptr write_error;
 };
 
 size_t shard_write_cb(void* ptr, size_t size, size_t nmemb, void* userdata) {
@@ -791,9 +793,12 @@ size_t shard_write_cb(void* ptr, size_t size, size_t nmemb, void* userdata) {
     const size_t take =
         static_cast<size_t>(std::min<std::uint64_t>(total, ctx->left));
     if (take > 0) {
-        ctx->file->write(static_cast<const char*>(ptr),
-                         static_cast<std::streamsize>(take));
-        if (!ctx->file->good()) return 0;
+        try {
+            ctx->store->write_at(ctx->offset + ctx->written, ptr, take);
+        } catch (...) {
+            ctx->write_error = std::current_exception();
+            return 0;
+        }
         ctx->written += take;
         ctx->left -= take;
         ctx->scratch->written.store(ctx->written, std::memory_order_relaxed);
@@ -869,25 +874,21 @@ size_t shard_header_cb(char* ptr, size_t size, size_t nmemb, void* userdata) {
 
 SegmentedPuller::SessionOutcome SegmentedPuller::run_shard_session(
     const DownloadTask::Ptr& task, const PullSource& source, Bytes offset,
-    Bytes length, const std::string& temp_path, SessionScratch& scratch,
+    Bytes length, const std::string& temp_path,
+    SegmentStore::PersistCompleted persist_completed,
+    SessionScratch& scratch,
     Bytes speed_limit_per_conn, bool* out_fatal, long* out_http_code) const {
 #ifdef FALCON_USE_CURL
     if (out_fatal) *out_fatal = false;
     if (out_http_code) *out_http_code = 0;
 
-    // Multi-fd writes to disjoint regions of one file (POSIX: no locks;
-    // MSVC ofstream shares by default) — the shard plan guarantees
-    // non-overlap. The terminal whole-file sha256 remains the integrity
-    // authority (§4 — V1 has no segment hashes).
-    std::ofstream file(temp_path,
-                       std::ios::binary | std::ios::in | std::ios::out);
-    if (!file.is_open()) {
-        if (out_fatal) *out_fatal = true;
-        return SessionOutcome::Failed;
-    }
-    file.seekp(static_cast<std::streamoff>(offset));
-    if (!file.good()) {
-        file.close();
+    // One store owns the shard's positioned writer and enforces the commit
+    // order: durable file data first, persistent range metadata second.
+    std::unique_ptr<SegmentStore> segment_store;
+    try {
+        segment_store = std::make_unique<SegmentStore>(
+            temp_path, std::move(persist_completed));
+    } catch (...) {
         if (out_fatal) *out_fatal = true;
         return SessionOutcome::Failed;
     }
@@ -895,7 +896,8 @@ SegmentedPuller::SessionOutcome SegmentedPuller::run_shard_session(
     std::atomic<bool> bad_response{false};
     std::atomic<bool> suppress{false};
     ShardWriteCtx wctx;
-    wctx.file = &file;
+    wctx.store = segment_store.get();
+    wctx.offset = offset;
     wctx.scratch = &scratch;
     wctx.bad_response = &bad_response;
     wctx.suppress = &suppress;
@@ -908,7 +910,6 @@ SegmentedPuller::SessionOutcome SegmentedPuller::run_shard_session(
 
     CURL* curl = curl_easy_init();
     if (!curl) {
-        file.close();
         return SessionOutcome::Failed;
     }
 
@@ -948,11 +949,15 @@ SegmentedPuller::SessionOutcome SegmentedPuller::run_shard_session(
     }
 
     const CURLcode res = curl_easy_perform(curl);
-    file.close();
     long code = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
     curl_easy_cleanup(curl);
     if (out_http_code && *out_http_code == 0) *out_http_code = code;
+
+    if (wctx.write_error) {
+        if (out_fatal) *out_fatal = true;
+        return SessionOutcome::Failed;
+    }
 
     if (scratch.abort.load(std::memory_order_relaxed)) {
         return SessionOutcome::Aborted;
@@ -960,9 +965,19 @@ SegmentedPuller::SessionOutcome SegmentedPuller::run_shard_session(
     if (res == CURLE_OK && code == 206 &&
         !bad_response.load(std::memory_order_relaxed)) {
         // Short body = connection-level failure (§2); full body = done.
-        return scratch.written.load(std::memory_order_relaxed) == length
-                   ? SessionOutcome::Done
-                   : SessionOutcome::Failed;
+        if (scratch.written.load(std::memory_order_relaxed) != length) {
+            return SessionOutcome::Failed;
+        }
+        try {
+            if (!segment_store->commit_range(offset, length, source.origin)) {
+                FALCON_LOG_WARN_STREAM(
+                    "[pull] bitmap upsert failed for shard @" << offset);
+            }
+        } catch (...) {
+            if (out_fatal) *out_fatal = true;
+            return SessionOutcome::Failed;
+        }
+        return SessionOutcome::Done;
     }
     // URL-dead class (§2: 4xx ejects immediately) and 5xx transfer
     // failures outrank the degradation latch — a 404 that latched is a
@@ -985,6 +1000,7 @@ SegmentedPuller::SessionOutcome SegmentedPuller::run_shard_session(
     (void)offset;
     (void)length;
     (void)temp_path;
+    (void)persist_completed;
     (void)scratch;
     (void)speed_limit_per_conn;
     (void)out_fatal;
@@ -1293,9 +1309,21 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
             const auto session_start = std::chrono::steady_clock::now();
             bool fatal = false;
             long http_code = 0;
+            SegmentStore::PersistCompleted persist_completed;
+            if (store.upsert_completed) {
+                persist_completed = [store, checkpoint_key](
+                    const SegmentRangeRecord& range) {
+                    PullSegmentRecord row;
+                    row.offset = range.offset;
+                    row.length = range.length;
+                    row.source = range.source;
+                    return store.upsert_completed(checkpoint_key, row);
+                };
+            }
             const SessionOutcome outcome = run_shard_session(
                 task, session_source, cells[claim.shard].offset,
-                cells[claim.shard].length, temp_path, scratch,
+                cells[claim.shard].length, temp_path,
+                std::move(persist_completed), scratch,
                 per_conn_limit, &fatal, &http_code);
             const auto session_ms = static_cast<double>(
                 std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -1382,20 +1410,6 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
                 cv.notify_all();
             }
 
-            // Bitmap upsert outside the scheduler lock (§4: one row per
-            // completed shard; persistence is best-effort — a lost row only
-            // means that shard is re-pulled after a restart).
-            if (outcome == SessionOutcome::Done && store.upsert_completed) {
-                PullSegmentRecord row;
-                row.offset = static_cast<std::uint64_t>(cells[claim.shard].offset);
-                row.length = static_cast<std::uint64_t>(cells[claim.shard].length);
-                row.source = pool[claim.src].origin;
-                if (!store.upsert_completed(checkpoint_key, row)) {
-                    FALCON_LOG_WARN_STREAM(
-                        "[pull] bitmap upsert failed for shard @"
-                        << row.offset);
-                }
-            }
         }
     };
 

@@ -111,7 +111,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 
 - [x] DLC-040 [P1] 实现目标路径独占与临时文件创建（前置 020）。**验收**　两个任务争用同一路径时只有一个写入者，已存在的用户文件保持原内容。实现：新增 `OutputReservation`，在任务创建时检查目标类型/覆盖策略，跨进程预留目标并创建同目录 `.falcon.tmp`；任务移除、回收或引擎关闭后释放预留，临时文件保留给后续恢复。验证：VS2026 Release `falcon_output_reservation_tests` 构建成功，DLC-040 CTest 3/3 通过；`DownloadEngineTest.*` 40/40 通过；`git diff --check` 通过。记录见 `changelog/2026-12.md`。
 - [x] DLC-041 [P1] 实现定位写入与有效区间合并（前置 040）。**验收**　乱序、重叠和重复写入后内容正确，进度只统计唯一区间，预分配长度不计进度。实现：新增 `PositionedOutput`，以文件偏移写入并维护合并后的半开区间，`written_bytes()` 返回唯一覆盖字节数；不推断既有/预分配数据有效。验证：VS2026 Release 构建成功，DLC-041 CTest 2/2 通过，`git diff --check` 通过。HTTP/BT 接线留给后续输出链路项。
-- [ ] DLC-042 [P1] 实现新版 SegmentStore 持久化顺序（前置 041）。**验收**　分别在写入前、数据持久化后和登记范围后注入崩溃，恢复记录不超前于可用数据。
+- [x] DLC-042 [P1] 实现新版 SegmentStore 持久化顺序（前置 041）。**验收**　分别在写入前、数据持久化后和登记范围后注入崩溃，恢复记录不超前于可用数据。实现：新增 core `SegmentStore`，P2SP 分片通过该类写临时文件；完成分片时先 `FlushFileBuffers`/`fsync`，再调用范围持久化回调，内存完成态随后更新。登记失败仅丢失断点记录，不产生超前记录。验证：VS2026 Release 构建成功；DLC-042 CTest 3/3 通过，重新完整构建后的 `SegmentedPuller*.*` 29 项中 28 项通过（`SegmentedPullerGateTest.FlagOnDualSourceEngagesMultiSourcePuller` 在当前环境失败，快照未生成），TaskManager transfer-session 5/5 通过；`git diff --check` 通过。
 - [ ] DLC-043 [P1] 实现重启时断点对账（前置 042、034）。**验收**　注入临时文件缺失、截短、位图越界及版本变化，仅复用可证明有效的范围。
 - [ ] DLC-044 [P1] 统一内容完整性判定（前置 041）。**验收**　缺片不能提交，错误摘要不能发布，无预期摘要时不可标记已验证，正确 SHA-256 才报告校验成功。
 - [ ] DLC-045 [P1] 实现 OutputCommitter 同卷发布（前置 044、042）。**验收**　先持久化提交意图再原子改名，改名失败保留可恢复结果，成功只发布一次。

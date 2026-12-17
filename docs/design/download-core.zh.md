@@ -15,7 +15,7 @@
 | 路径 | 已有实现 | 演进时要保留的行为 |
 |---|---|---|
 | 创建 | [DownloadEngine](../../libs/core/src/download_engine.cpp) 通过注册表选处理器，分配或恢复任务 ID，设置输出路径并持有 `OutputReservation`；预留检查目标冲突并创建同目录 `.falcon.tmp`，再交给任务管理器 | 一个任务持有目标写入权；移除、回收或引擎关闭后释放预留，临时数据可留给恢复流程；最终发布仍由后续统一提交阶段负责 |
-| 定位写入 | [PositionedOutput](../../libs/core/include/falcon/positioned_output.hpp) 对临时文件执行线程安全的 offset 写入，并合并已写区间；`written_bytes()` 只计算唯一字节，不把文件已有长度/预分配空间当作进度 | 协议会话可将乱序分片写入同一临时输出；后续 DLC-048 再把各下载路径接入共同写入和提交链路 |
+| 定位写入与范围登记 | [PositionedOutput](../../libs/core/include/falcon/positioned_output.hpp) 对临时文件执行线程安全的 offset 写入，并合并已写区间；`written_bytes()` 只计算唯一字节，不把文件已有长度/预分配空间当作进度。[SegmentStore](../../libs/core/include/falcon/segment_store.hpp) 将已完成范围的提交固定为“写数据 → 文件 durable flush → 持久化范围记录” | 协议会话可将乱序分片写入同一临时输出；恢复元数据不能领先于数据。已接入 P2SP 多源分片路径；后续 DLC-048 再统一其他下载路径 |
 | 调度 | [TaskManager](../../libs/core/src/task_manager_impl.hpp) 按优先级入队，工作线程调用 [IProtocolHandler](../../libs/core/include/falcon/protocol_handler.hpp) 的 download，事件经监听器上报 | 任务并发与单任务连接数分别控制 |
 | HTTP 选路 | [HttpHandler](../../libs/protocols/plugins/http/http_handler.cpp) 获取文件信息并调用 [TransferPlanner](../../libs/protocols/include/falcon/pull/transfer_planner.hpp)，再选择多源、单源范围或单流 | 默认关闭多源；规划器纯函数返回执行方式和原因，单源分段要求启用续传、服务端支持、长度超过最小分段值且连接数大于 1 |
 | HTTP 连续流 | [StreamReader](../../libs/protocols/include/falcon/http/stream_reader.hpp) 按顺序把传输块交给输出 sink；EOF 结束读取，取消或 sink 错误停止后续回调 | 不要求预先知道 Content-Length；输出端可换成文件或内存实现 |

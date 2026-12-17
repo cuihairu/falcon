@@ -4,10 +4,18 @@
 #include <limits>
 #include <stdexcept>
 
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 namespace falcon {
 
 PositionedOutput::PositionedOutput(const std::filesystem::path& path)
-    : file_(path, std::ios::binary | std::ios::in | std::ios::out) {
+    : path_(path), file_(path, std::ios::binary | std::ios::in | std::ios::out) {
     if (!file_.is_open()) {
         throw std::runtime_error("Unable to open temporary output file: " + path.string());
     }
@@ -33,6 +41,29 @@ void PositionedOutput::write_at(std::uint64_t offset, const void* data, std::siz
     file_.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
     if (!file_) throw std::runtime_error("Unable to write temporary output file");
     record_range(offset, end);
+}
+
+void PositionedOutput::flush_durable() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    file_.flush();
+    if (!file_) throw std::runtime_error("Unable to flush temporary output file");
+#ifdef _WIN32
+    HANDLE handle = CreateFileW(path_.c_str(), GENERIC_READ | GENERIC_WRITE,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        throw std::runtime_error("Unable to open temporary output for durable flush");
+    }
+    const BOOL ok = FlushFileBuffers(handle);
+    CloseHandle(handle);
+    if (!ok) throw std::runtime_error("Unable to durably flush temporary output file");
+#else
+    const int fd = ::open(path_.c_str(), O_RDWR);
+    if (fd < 0) throw std::runtime_error("Unable to open temporary output for durable flush");
+    const int result = ::fsync(fd);
+    ::close(fd);
+    if (result != 0) throw std::runtime_error("Unable to durably flush temporary output file");
+#endif
 }
 
 Bytes PositionedOutput::written_bytes() const {

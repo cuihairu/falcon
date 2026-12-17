@@ -1,5 +1,7 @@
 #pragma once
 
+#include <falcon/segment_store.hpp>
+
 // ============================================================================
 // SegmentedPuller — V1 data-plane multi-source pick-one puller (P2SP-S3-001)
 //
@@ -397,6 +399,7 @@ private:
                                      const PullSource& source,
                                      Bytes offset, Bytes length,
                                      const std::string& temp_path,
+                                     SegmentStore::PersistCompleted persist_completed,
                                      SessionScratch& scratch,
                                      Bytes speed_limit_per_conn,
                                      bool* out_fatal,
