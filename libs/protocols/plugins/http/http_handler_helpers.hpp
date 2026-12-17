@@ -75,6 +75,7 @@ struct BudgetedRangeReaderContext {
     http::RangeReader* reader = nullptr;
     const TransferBudgetContext* budgets = nullptr;
     std::atomic<bool>* cancelled = nullptr;
+    TransferWriteBarrier* writes = nullptr;
 };
 
 static size_t budgeted_range_reader_callback(void* ptr, size_t size,
@@ -106,8 +107,17 @@ static size_t budgeted_range_reader_callback(void* ptr, size_t size,
         if (budgets && budgets->bandwidth_budget &&
             !budgets->bandwidth_budget->consume(
                 chunk, std::chrono::hours(24), is_cancelled)) return 0;
-        if (context->reader->consume(static_cast<const char*>(ptr) + offset,
-                                     chunk) != chunk) return 0;
+        const auto consume = [&] {
+            return context->reader->consume(
+                static_cast<const char*>(ptr) + offset, chunk) == chunk;
+        };
+        if (context->writes) {
+            bool consumed = false;
+            if (!context->writes->write([&] { consumed = consume(); }) || !consumed)
+                return 0;
+        } else if (!consume()) {
+            return 0;
+        }
         offset += chunk;
     }
     return total;
@@ -441,6 +451,10 @@ struct SegmentProgressData {
     // streambuf 落盘时滞影响，正是显示层需要的进度源
     std::atomic<Bytes>* live_progress = nullptr;
     Bytes baseline = 0;
+    CURL* curl = nullptr;
+    std::function<BytesPerSecond()> rate_limit_provider;
+    std::size_t rate_shares = 1;
+    BytesPerSecond applied_rate = 0;
 };
 
 static int segment_progress_callback(void* clientp,
@@ -456,6 +470,16 @@ static int segment_progress_callback(void* clientp,
         data->live_progress->store(
             data->baseline + static_cast<Bytes>(dlnow),
             std::memory_order_relaxed);
+    }
+    if (data && data->curl && data->rate_limit_provider) {
+        const auto total = data->rate_limit_provider();
+        const auto shares = (std::max<std::size_t>)(data->rate_shares, 1);
+        const auto rate = total == 0 ? 0 : (std::max<BytesPerSecond>)(1, total / shares);
+        if (rate != data->applied_rate) {
+            curl_easy_setopt(data->curl, CURLOPT_MAX_RECV_SPEED_LARGE,
+                             static_cast<curl_off_t>(rate));
+            data->applied_rate = rate;
+        }
     }
     return 0;
 }
@@ -488,7 +512,10 @@ static bool download_segment_curl(
     const std::string& if_range,
     std::atomic<bool>& cancelled,
     std::atomic<Bytes>& live_progress,
-    const TransferBudgetContext* budgets = nullptr) {
+    const TransferBudgetContext* budgets = nullptr,
+    TransferWriteBarrier* writes = nullptr,
+    std::function<BytesPerSecond()> rate_limit_provider = {},
+    std::size_t rate_shares = 1) {
 
     std::optional<DataFlowBudget::Lease> flow_lease;
     if (budgets && budgets->flow_budget) {
@@ -572,11 +599,12 @@ static bool download_segment_curl(
 
     // Configure CURL
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    BudgetedRangeReaderContext budgeted_reader{&range_reader, budgets, &cancelled};
+    BudgetedRangeReaderContext budgeted_reader{&range_reader, budgets, &cancelled, writes};
+    const bool budgeted = budgets || writes;
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION,
-                     budgets ? budgeted_range_reader_callback : range_reader_callback);
+                     budgeted ? budgeted_range_reader_callback : range_reader_callback);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA,
-                     budgets ? static_cast<void*>(&budgeted_reader)
+                     budgeted ? static_cast<void*>(&budgeted_reader)
                              : static_cast<void*>(&range_reader));
     curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, range_reader_header_callback);
     curl_easy_setopt(curl, CURLOPT_HEADERDATA, &range_reader);
@@ -618,6 +646,10 @@ static bool download_segment_curl(
     progress_data.cancelled = &cancelled;
     progress_data.live_progress = &live_progress;
     progress_data.baseline = static_cast<Bytes>(existing_size);
+    progress_data.curl = curl;
+    progress_data.rate_limit_provider = std::move(rate_limit_provider);
+    progress_data.rate_shares = rate_shares;
+    progress_data.applied_rate = options.speed_limit;
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, segment_progress_callback);
     curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &progress_data);
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);

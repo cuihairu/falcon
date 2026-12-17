@@ -151,6 +151,46 @@ bool recover_pending_output(DownloadTask::Ptr task, const FileInfo& info)
 #ifdef FALCON_USE_CURL
 namespace {
 
+bool recover_http_output(const TransferSessionParameters& parameters,
+                         TransferEventEmitter& events) {
+    const auto intent = parameters.output_path + ".falcon.commit";
+    std::error_code ec;
+    if (!std::filesystem::exists(intent, ec)) return false;
+    if (ec) throw FileIOException("Cannot inspect output commit intent: " + ec.message());
+    std::string error;
+    if (!OutputCommitter::recover(parameters.output_path, &error, true))
+        throw FileIOException("Cannot recover pending HTTP output: " + error);
+    const auto size = std::filesystem::file_size(parameters.output_path, ec);
+    if (ec) throw FileIOException("Recovered HTTP output is unavailable: " + ec.message());
+    if (parameters.file_info.total_size > 0 &&
+        size != parameters.file_info.total_size)
+        throw DownloadFailedException("Recovered HTTP output size does not match metadata");
+    const auto& expected = parameters.file_info.expected_sha256;
+    if (!expected.empty()) {
+        VerificationInfo verification;
+        verification.algorithm = "sha-256";
+        verification.expected_hash = expected;
+        verification.status = VerificationStatus::InProgress;
+        events.emit(TransferEventKind::Verification, size, size, 0, {}, std::nullopt,
+                    std::nullopt, std::nullopt, verification);
+        const auto hash = FileHasher::verify_streaming(
+            parameters.output_path, expected, HashAlgorithm::SHA256);
+        verification.calculated_hash = hash.calculated;
+        verification.status = hash.valid ? VerificationStatus::Passed
+                                         : VerificationStatus::Failed;
+        events.emit(TransferEventKind::Verification, size, size, 0, {}, std::nullopt,
+                    std::nullopt, std::nullopt, verification);
+        if (!hash.valid)
+            throw DownloadFailedException("Recovered HTTP output SHA-256 verification failed");
+    }
+    events.emit(TransferEventKind::OutputReady, size, size, 0,
+                parameters.output_path);
+    events.emit(TransferEventKind::Progress, size, size, 0);
+    if (events.emit(TransferEventKind::Completed, size, size))
+        (void)OutputCommitter::complete(parameters.output_path);
+    return true;
+}
+
 struct HttpStreamContext {
     const TransferSessionParameters* parameters = nullptr;
     TransferEventEmitter* events = nullptr;
@@ -252,6 +292,7 @@ public:
         if (cancelled()) return;
         if (parameters_.output_path.empty())
             throw FileIOException("HTTP output path is empty");
+        if (recover_http_output(parameters_, events)) return;
         if (parameters_.flow_budget) {
             const auto host = http_budget_host_key(parameters_.url);
             auto lease = parameters_.flow_budget->acquire(
@@ -350,6 +391,157 @@ private:
             (void)OutputCommitter::complete(parameters_.output_path);
     }
 
+    TransferSessionParameters parameters_;
+};
+
+class HttpRangeTransferSession final : public TransferSession {
+public:
+    explicit HttpRangeTransferSession(TransferSessionParameters parameters)
+        : parameters_(std::move(parameters)) {}
+
+    const TransferSessionParameters& parameters() const noexcept override {
+        return parameters_;
+    }
+
+    Capabilities capabilities() const noexcept override {
+        return {true, true, true};
+    }
+
+    void run(TransferEventEmitter& events, TransferWriteBarrier& writes,
+             const std::function<bool()>& cancelled) override {
+        if (cancelled()) return;
+        if (recover_http_output(parameters_, events)) return;
+        if (parameters_.file_info.total_size == 0)
+            throw DownloadFailedException("HTTP Range requires a known resource size");
+
+        const auto segmented_temp = parameters_.output_path + ".falcon.tmp";
+        if (!partial_version_matches(segmented_temp, parameters_.url,
+                                     parameters_.file_info)) {
+            clear_segment_artifacts(parameters_.output_path, segmented_temp);
+        }
+        write_partial_version(segmented_temp, parameters_.url,
+                              parameters_.file_info);
+
+        SegmentConfig config;
+        config.num_connections = parameters_.options.max_connections;
+        config.min_segment_size = parameters_.options.min_segment_size;
+        config.min_file_size = parameters_.options.min_segment_size;
+        config.timeout_seconds = parameters_.options.timeout_seconds;
+        config.max_retries = parameters_.options.max_retries;
+        config.retry_delay_ms = parameters_.options.retry_delay_seconds * 1000;
+        config.adaptive_sizing = parameters_.options.adaptive_segment_sizing;
+        SegmentDownloader downloader(
+            parameters_.file_info.total_size,
+            parameters_.options.resume_enabled,
+            parameters_.options.create_directory,
+            parameters_.url, parameters_.output_path, config,
+            [&](Bytes downloaded, Bytes total, BytesPerSecond speed) {
+                events.emit(TransferEventKind::Progress, downloaded, total, speed);
+            }, segmented_temp);
+
+        TransferBudgetContext budgets;
+        budgets.task_key = parameters_.task.node_id + ":" +
+                           std::to_string(parameters_.task.task_id);
+        budgets.flow_weight = parameters_.flow_weight;
+        budgets.flow_budget = parameters_.flow_budget;
+        budgets.pending_write_budget = parameters_.write_buffer_budget;
+        budgets.bandwidth_budget = parameters_.bandwidth_budget;
+
+        DownloadOptions segment_options = parameters_.options;
+        const auto connections = (std::max<std::size_t>)(
+            1, parameters_.options.max_connections);
+        const auto rate_limit = current_rate_limit(parameters_);
+        segment_options.speed_limit = rate_limit == 0 ? 0 :
+            (std::max<BytesPerSecond>)(1, rate_limit / connections);
+        const auto validator = is_strong_etag(parameters_.file_info.etag)
+            ? parameters_.file_info.etag
+            : parameters_.file_info.last_modified_header;
+
+        std::atomic<bool> stopping{false};
+        std::thread cancellation_watch([&] {
+            while (!stopping.load(std::memory_order_acquire)) {
+                if (cancelled()) {
+                    downloader.cancel_preserve_segments();
+                    return;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+        });
+
+        bool succeeded = false;
+        try {
+            succeeded = downloader.start(
+                [&](const std::string& url, Bytes start, Bytes end,
+                    const std::string& segment_path,
+                    std::atomic<bool>& segment_cancelled,
+                    std::atomic<Bytes>& live_progress) {
+                    return download_segment_curl(
+                        url, start, end, parameters_.file_info.total_size,
+                        segment_path, segment_options, validator,
+                        segment_cancelled, live_progress, &budgets, &writes,
+                        [this] { return current_rate_limit(parameters_); },
+                        connections);
+                });
+        } catch (...) {
+            stopping.store(true, std::memory_order_release);
+            cancellation_watch.join();
+            throw;
+        }
+        stopping.store(true, std::memory_order_release);
+        cancellation_watch.join();
+
+        if (cancelled()) return;
+        if (!succeeded) {
+            const auto message = downloader.failure_message();
+            throw DownloadFailedException(message.empty()
+                ? "HTTP Range download failed" : message);
+        }
+
+        std::error_code ec;
+        const auto actual_size = std::filesystem::file_size(segmented_temp, ec);
+        if (ec) throw FileIOException("Cannot inspect merged HTTP Range output: " + ec.message());
+        if (actual_size != parameters_.file_info.total_size)
+            throw DownloadFailedException("HTTP Range output size does not match metadata");
+
+        const auto& expected = parameters_.file_info.expected_sha256;
+        if (!expected.empty()) {
+            VerificationInfo verification;
+            verification.algorithm = "sha-256";
+            verification.expected_hash = expected;
+            verification.status = VerificationStatus::InProgress;
+            events.emit(TransferEventKind::Verification, actual_size, actual_size, 0,
+                        {}, std::nullopt, std::nullopt, std::nullopt, verification);
+            const auto hash = FileHasher::verify_streaming(
+                segmented_temp, expected, HashAlgorithm::SHA256);
+            verification.calculated_hash = hash.calculated;
+            verification.status = hash.valid ? VerificationStatus::Passed
+                                             : VerificationStatus::Failed;
+            events.emit(TransferEventKind::Verification, actual_size, actual_size, 0,
+                        {}, std::nullopt, std::nullopt, std::nullopt, verification);
+            if (!hash.valid) {
+                clear_segment_artifacts(parameters_.output_path, segmented_temp);
+                throw DownloadFailedException("HTTP Range SHA-256 verification failed");
+            }
+        }
+
+        std::string publish_error;
+        bool committed = false;
+        if (!writes.write([&] {
+                committed = OutputCommitter::commit(
+                    segmented_temp, parameters_.output_path, &publish_error);
+            })) return;
+        if (cancelled()) return;
+        if (!committed)
+            throw FileIOException("Cannot publish HTTP Range output: " + publish_error);
+        std::filesystem::remove(segmented_temp + ".version", ec);
+        events.emit(TransferEventKind::OutputReady, actual_size, actual_size, 0,
+                    parameters_.output_path);
+        events.emit(TransferEventKind::Progress, actual_size, actual_size, 0);
+        if (events.emit(TransferEventKind::Completed, actual_size, actual_size))
+            (void)OutputCommitter::complete(parameters_.output_path);
+    }
+
+private:
     TransferSessionParameters parameters_;
 };
 
@@ -1191,12 +1383,23 @@ std::unique_ptr<TransferSession> HttpHandler::create_session(
     const TransferSessionParameters& parameters) {
 #ifdef FALCON_USE_CURL
     const auto& options = parameters.options;
-    // Keep Range and P2SP execution on their existing validated path until
-    // their schedulers have been moved behind the same native session API.
-    if (options.pull_multi_source || options.max_connections > 1 ||
-        options.resume_enabled) {
-        return {};
+    const auto& info = parameters.file_info;
+    if (!options.pull_multi_source) {
+        const auto plan = TransferPlanner::plan({
+            false, info.total_size > 0, info.supports_resume,
+            SegmentedPuller::is_sha256_hex(info.expected_sha256), 1,
+            options.resume_enabled, static_cast<std::uint64_t>(info.total_size),
+            static_cast<std::uint64_t>(options.min_segment_size),
+            options.max_connections, 8U * 1024U * 1024U});
+        if (plan.execution == TransferExecution::SingleSourceRanges)
+            return std::make_unique<HttpRangeTransferSession>(parameters);
     }
+
+    // The stream session currently owns only no-resume, one-connection work.
+    // Other plans stay on the validated handler path until their scheduler
+    // and checkpoint state are session-native.
+    if (options.pull_multi_source || options.max_connections > 1 ||
+        options.resume_enabled) return {};
     return std::make_unique<HttpStreamTransferSession>(parameters);
 #else
     (void)parameters;

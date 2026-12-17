@@ -59,10 +59,28 @@ SegmentDownloader::SegmentDownloader(DownloadTask::Ptr task,
                                      const SegmentConfig& config,
                                      const std::string& merge_output_path)
     : task_(std::move(task)),
+      file_size_(task_ ? task_->file_info().total_size : 0),
+      resume_enabled_(task_ ? task_->options().resume_enabled : false),
+      create_directory_(task_ ? task_->options().create_directory : false),
       url_(url),
       output_path_(output_path),
       merge_output_path_(merge_output_path),
       config_(config) {
+    stats_.start_time = std::chrono::steady_clock::now();
+    stats_.last_update = stats_.start_time;
+}
+
+SegmentDownloader::SegmentDownloader(Bytes file_size, bool resume_enabled,
+                                     bool create_directory,
+                                     const std::string& url,
+                                     const std::string& output_path,
+                                     const SegmentConfig& config,
+                                     ProgressCallback progress,
+                                     const std::string& merge_output_path)
+    : file_size_(file_size), resume_enabled_(resume_enabled),
+      create_directory_(create_directory), progress_callback_(std::move(progress)),
+      url_(url), output_path_(output_path),
+      merge_output_path_(merge_output_path), config_(config) {
     stats_.start_time = std::chrono::steady_clock::now();
     stats_.last_update = stats_.start_time;
 }
@@ -211,7 +229,7 @@ bool SegmentDownloader::start(SegmentDownloadFunc download_func) {
 
     try {
     // Get file size from task info
-    Bytes file_size = task_->file_info().total_size;
+    Bytes file_size = file_size_;
     if (file_size == 0) {
         throw FileIOException("Unknown file size, cannot perform segmented download");
     }
@@ -236,7 +254,7 @@ bool SegmentDownloader::start(SegmentDownloadFunc download_func) {
     current_speed_.store(0);
 
     // Ensure output directory exists (for segment temp files and final output)
-    if (task_ && task_->options().create_directory) {
+    if (create_directory_) {
         try {
             std::filesystem::path out_path(output_path_);
             auto parent = out_path.parent_path();
@@ -250,7 +268,7 @@ bool SegmentDownloader::start(SegmentDownloadFunc download_func) {
     }
 
     // Resume support: detect existing segment files and continue from where we left off
-    const bool resume_enabled = task_ ? task_->options().resume_enabled : false;
+    const bool resume_enabled = resume_enabled_;
     if (!resume_enabled) {
         cleanup_segment_files();
     } else {
@@ -761,8 +779,6 @@ void SegmentDownloader::monitor_connections() {
 }
 
 void SegmentDownloader::update_progress() {
-    if (!task_) return;
-
     Bytes total_downloaded = 0;
     std::size_t completed = 0;
     {
@@ -783,11 +799,13 @@ void SegmentDownloader::update_progress() {
     stats_.total_downloaded.store(total_downloaded);
     stats_.completed_segments.store(completed);
 
-    task_->update_progress(
-        total_downloaded,
-        stats_.total_size.load(),
-        current_speed_.load()
-    );
+    const auto total = stats_.total_size.load();
+    const auto speed = current_speed_.load();
+    if (task_) task_->update_progress(total_downloaded, total, speed);
+    if (progress_callback_) {
+        try { progress_callback_(total_downloaded, total, speed); }
+        catch (...) { /* progress observation must not terminate scheduler threads */ }
+    }
 }
 
 bool SegmentDownloader::is_active() const noexcept {

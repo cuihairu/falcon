@@ -139,6 +139,9 @@ struct SegmentConfig {
  */
 class SegmentDownloader {
 public:
+    using ProgressCallback = std::function<void(Bytes downloaded, Bytes total,
+                                                BytesPerSecond speed)>;
+
     /// Callback function type for downloading a single segment
     ///
     /// live_progress：段内实时进度接收器（display/speed 专用）。实现方应在
@@ -162,6 +165,16 @@ public:
                       const std::string& url,
                       const std::string& output_path,
                       const SegmentConfig& config = {},
+                      const std::string& merge_output_path = {});
+
+    /// Scheduler-only construction for protocol-owned transfer sessions.
+    /// This form has no DownloadTask dependency; callers receive snapshots
+    /// through the callback and own pause/cancel dispatch.
+    SegmentDownloader(Bytes file_size, bool resume_enabled,
+                      bool create_directory, const std::string& url,
+                      const std::string& output_path,
+                      const SegmentConfig& config,
+                      ProgressCallback progress,
                       const std::string& merge_output_path = {});
 
     /// Destructor
@@ -300,6 +313,10 @@ private:
     };
 
     DownloadTask::Ptr task_;
+    Bytes file_size_ = 0;
+    bool resume_enabled_ = false;
+    bool create_directory_ = false;
+    ProgressCallback progress_callback_;
     std::string url_;
     std::string output_path_;
     std::string merge_output_path_;

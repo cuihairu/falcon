@@ -120,6 +120,83 @@ TEST_F(HttpHandlerEdgesTest, NativeStreamSessionRejectsWrongDigestBeforePublish)
     }));
 }
 
+TEST_F(HttpHandlerEdgesTest, NativeRangeSessionPublishesVerifiedOutput) {
+    TempDir dir;
+    FakeResponse response;
+    response.body = std::string(16 * 1024 * 1024, 'r');
+    response.support_range = true;
+    server().set_response("/native-range-session", response);
+
+    TransferSessionParameters parameters;
+    parameters.task = {"http-range-session-test", 1};
+    parameters.generation = 1;
+    parameters.url = server().url("/native-range-session");
+    parameters.output_path = dir.file("range.bin");
+    parameters.options.resume_enabled = true;
+    parameters.options.max_connections = 4;
+    parameters.options.min_segment_size = 1024 * 1024;
+    parameters.file_info.url = parameters.url;
+    parameters.file_info.total_size = response.body.size();
+    parameters.file_info.supports_resume = true;
+    parameters.file_info.expected_sha256 = FileHasher::calculate(
+        response.body.data(), response.body.size(), HashAlgorithm::SHA256);
+
+    auto session = handler()->create_session(parameters);
+    ASSERT_NE(session, nullptr);
+    std::vector<TransferEvent> events;
+    TransferEventGate gate(parameters.task, parameters.generation,
+        [&](const TransferEvent& event) { events.push_back(event); });
+    TransferEventEmitter emitter(parameters.task, parameters.generation, gate);
+    TransferWriteBarrier writes;
+    session->run(emitter, writes, [] { return false; });
+
+    EXPECT_EQ(readFile(parameters.output_path), response.body);
+    ASSERT_FALSE(events.empty());
+    EXPECT_EQ(events.back().kind, TransferEventKind::Completed);
+    EXPECT_TRUE(std::any_of(events.begin(), events.end(), [](const auto& event) {
+        return event.kind == TransferEventKind::Verification &&
+               event.verification_info &&
+               event.verification_info->status == VerificationStatus::Passed;
+    }));
+}
+
+TEST_F(HttpHandlerEdgesTest, NativeRangeSessionRejectsWrongDigestBeforePublish) {
+    TempDir dir;
+    FakeResponse response;
+    response.body = std::string(2 * 1024 * 1024, 'x');
+    response.support_range = true;
+    server().set_response("/native-range-bad-digest", response);
+
+    TransferSessionParameters parameters;
+    parameters.task = {"http-range-session-test", 2};
+    parameters.generation = 1;
+    parameters.url = server().url("/native-range-bad-digest");
+    parameters.output_path = dir.file("range-bad-digest.bin");
+    parameters.options.resume_enabled = true;
+    parameters.options.max_connections = 4;
+    parameters.options.min_segment_size = 1024 * 1024;
+    parameters.file_info.url = parameters.url;
+    parameters.file_info.total_size = response.body.size();
+    parameters.file_info.supports_resume = true;
+    parameters.file_info.expected_sha256 = std::string(64, '0');
+
+    auto session = handler()->create_session(parameters);
+    ASSERT_NE(session, nullptr);
+    std::vector<TransferEvent> events;
+    TransferEventGate gate(parameters.task, parameters.generation,
+        [&](const TransferEvent& event) { events.push_back(event); });
+    TransferEventEmitter emitter(parameters.task, parameters.generation, gate);
+    TransferWriteBarrier writes;
+    EXPECT_THROW(session->run(emitter, writes, [] { return false; }),
+                 DownloadFailedException);
+    EXPECT_FALSE(std::filesystem::exists(parameters.output_path));
+    EXPECT_TRUE(std::any_of(events.begin(), events.end(), [](const auto& event) {
+        return event.kind == TransferEventKind::Verification &&
+               event.verification_info &&
+               event.verification_info->status == VerificationStatus::Failed;
+    }));
+}
+
 
 //==============================================================================
 // get_file_info：响应头解析与 filename 推导

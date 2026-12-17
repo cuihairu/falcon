@@ -873,18 +873,28 @@ private:
                         return true;
                     });
                 TransferEventEmitter events(parameters.task, generation, gate);
+                // A pause can finish after resume_task has already queued a
+                // fresh attempt. In that window the old generation still sees
+                // pause_requested=true, but Pending belongs to the queued
+                // resume and must not be overwritten by the old worker.
+                const auto pause_still_applies = [task] {
+                    return task->pause_requested() &&
+                           !task->cancellation_requested() &&
+                           task->status() != TaskStatus::Pending &&
+                           !task->is_finished();
+                };
                 try {
                     session->run(events, *writes, [task, writes] {
                         return task->cancellation_requested() || task->pause_requested() ||
                                writes->closed();
                     });
-                    if (task->pause_requested() && !task->is_finished()) {
+                    if (pause_still_applies()) {
                         cleanup.clear();
                         events.emit(TransferEventKind::Paused, task->downloaded_bytes(),
                                     task->total_bytes(), 0);
                     }
                 } catch (const std::exception& e) {
-                    if (task->pause_requested() && !task->cancellation_requested()) {
+                    if (pause_still_applies()) {
                         cleanup.clear();
                         events.emit(TransferEventKind::Paused, task->downloaded_bytes(),
                                     task->total_bytes(), 0);
@@ -893,7 +903,7 @@ private:
                                     task->total_bytes(), 0, e.what());
                     }
                 } catch (...) {
-                    if (task->pause_requested() && !task->cancellation_requested()) {
+                    if (pause_still_applies()) {
                         cleanup.clear();
                         events.emit(TransferEventKind::Paused, task->downloaded_bytes(),
                                     task->total_bytes(), 0);

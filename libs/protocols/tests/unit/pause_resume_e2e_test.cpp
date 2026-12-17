@@ -555,6 +555,32 @@ TEST_F(PauseResumeE2E, SegmentedPauseThenResumeCompletes) {
     }
 }
 
+TEST_F(PauseResumeE2E, SegmentedCancelDoesNotPublishOutput) {
+    const std::size_t kSize = 8 * 1024 * 1024;
+    ASSERT_TRUE(server.start(make_body(kSize)));
+    server.set_slow_send(4 * 1024, 10);
+
+    engine = std::make_unique<DownloadEngine>(engine_config_one_slot());
+    engine->register_handler(protocols::create_http_handler());
+
+    DownloadOptions options;
+    output_dir = temp_output_dir("cancel-range");
+    options.output_directory = output_dir.string();
+    options.output_filename = "cancelled.bin";
+    options.max_connections = 4;
+    std::filesystem::create_directories(options.output_directory);
+
+    auto task = engine->add_task(server.url("/cancelled.bin"), options);
+    ASSERT_NE(task, nullptr);
+    ASSERT_TRUE(engine->start_task(task->id()));
+    ASSERT_TRUE(wait_downloaded_at_least(task.get(), 64 * 1024));
+    ASSERT_TRUE(engine->cancel_task(task->id()));
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds(10)));
+
+    EXPECT_EQ(task->status(), TaskStatus::Cancelled);
+    EXPECT_FALSE(std::filesystem::exists(output_dir / "cancelled.bin"));
+}
+
 /// 多次反复：暂停→继续×3 → 完成 + 逐字节一致（用户验收口径「多次反复」）
 TEST_F(PauseResumeE2E, RepeatedPauseResumeCyclesComplete) {
     const std::size_t kSize = 6 * 1024 * 1024;

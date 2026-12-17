@@ -16,18 +16,18 @@
 |---|---|---|
 | 创建 | [DownloadEngine](../../libs/core/src/download_engine.cpp) 通过注册表选处理器，分配或恢复任务 ID，设置输出路径并持有 `OutputReservation`；预留检查目标冲突并创建同目录 `.falcon.tmp`，再交给任务管理器 | 一个任务持有目标写入权；移除、回收或引擎关闭后释放预留，临时数据可留给恢复流程；最终发布仍由后续统一提交阶段负责 |
 | 定位写入、范围登记与恢复对账 | [PositionedOutput](../../libs/core/include/falcon/positioned_output.hpp) 对临时文件执行线程安全的 offset 写入，并合并已写区间；`written_bytes()` 只计算唯一字节，不把文件已有长度/预分配空间当作进度。[SegmentStore](../../libs/core/include/falcon/segment_store.hpp) 将已完成范围的提交固定为“写数据 → 文件 durable flush → 持久化范围记录”。P2SP 恢复还需同时验证内容版本、范围计划与临时文件长度，任一已登记范围未被文件覆盖就整体清除位图 | 协议会话可将乱序分片写入同一临时输出；恢复元数据不能领先于数据。已接入 P2SP 多源分片路径；后续 DLC-048 再统一其他下载路径 |
-| 调度 | [TaskManager](../../libs/core/src/task_manager_impl.hpp) 按优先级入队，工作线程调用 [IProtocolHandler](../../libs/core/include/falcon/protocol_handler.hpp) 的 download，事件经监听器上报 | 任务并发与单任务连接数分别控制 |
+| 调度 | [TaskManager](../../libs/core/src/task_manager_impl.hpp) 按优先级入队；handler 实现 `ITransferSessionProvider` 时优先创建原生会话，未迁移的执行模式由 provider 返回空会话并暂走 handler 路径；原生会话通过代次事件门和写屏障回报状态 | 任务并发与单任务连接数分别控制；会话暂停收尾不得覆盖已排队的新代次 |
 | HTTP 选路 | [HttpHandler](../../libs/protocols/plugins/http/http_handler.cpp) 获取文件信息并调用 [TransferPlanner](../../libs/protocols/include/falcon/pull/transfer_planner.hpp)，再选择多源、单源范围或单流 | 默认关闭多源；规划器纯函数返回执行方式和原因，单源分段要求启用续传、服务端支持、长度超过最小分段值且连接数大于 1 |
 | HLS 执行 | [HlsTransferSession](../../libs/protocols/plugins/hls/hls_transfer_session.cpp) 下载并轮询播放清单，按媒体序列增量调度片段，允许片段并发返回；结束后按清单顺序合并并通过 `OutputCommitter` 发布 | 直播清单按目标时长轮询；暂停/取消会停止当前请求并阻止下一次清单请求。当前只接 HLS `.m3u8`，DASH、加密密钥、跨重启断点续传仍未实现 |
-| HTTP 连续流 | [StreamReader](../../libs/protocols/include/falcon/http/stream_reader.hpp) 按顺序把传输块交给输出 sink；EOF 结束读取，取消或 sink 错误停止后续回调 | 不要求预先知道 Content-Length；输出端可换成文件或内存实现 |
+| HTTP 连续流 | [StreamReader](../../libs/protocols/include/falcon/http/stream_reader.hpp) 按顺序把传输块交给输出 sink；禁用续传、单连接、非 P2SP 下载由原生 `HttpStreamTransferSession` 执行，并经统一预算、写屏障、完整性验证和 `OutputCommitter` 发布 | 不要求预先知道 Content-Length；Range、多连接和 P2SP 不走该执行器 |
 | HTTP 范围读取 | [RangeReader](../../libs/protocols/include/falcon/http/range_reader.hpp) 将半开区间转成 HTTP Range，并在写入前校验 206、Content-Range 起止与总长及正文长度 | 错位、越界、截断或超长响应不能进入输出；续传收到 200 不追加正文。跨进程复用 HTTP 断点要求同 URL、同长度且匹配强 ETag 或预期 SHA-256；Last-Modified/文件时间不能证明内容身份 |
 | 完整性判定 | [verify_download_integrity](../../libs/protocols/src/file_hash.cpp) 统一检查普通文件、预期长度和摘要，并只在有预期摘要且匹配时发布 Passed 验证快照 | 长度或摘要错误不能发布成品；没有预期摘要时结果可完成但不能标记为已验证，且会清除陈旧验证状态 |
 | 最终发布 | [OutputCommitter](../../libs/core/include/falcon/output_committer.hpp) 同目录来源直接原子改名；其他目录来源先复制到目标侧临时文件。HTTP 单流、单源分段与 P2SP 共用提交器；提交意图在任务完成状态通知后才清除，恢复核对源与原目标的大小/修改时间 | 已接入 HTTP handler 与 P2SP；daemon 对已完成记录清理遗留意图在 DLC-049 完成 |
-| 单源分段 | [SegmentDownloader](../../libs/protocols/src/segment_downloader.cpp) 由[RangePlan](../../libs/protocols/include/falcon/pull/range_plan.hpp)生成连续半开范围，执行层按范围索引分配、单段续传并按索引合并 | 响应可乱序到达；短尾范围不重不漏；重复进度回报按该范围当前字节数覆盖，累计有效进度不超过文件长度。暂停保留可复用分段，合并失败不能报告成功 |
+| 单源分段 | [SegmentDownloader](../../libs/protocols/src/segment_downloader.cpp) 由[RangePlan](../../libs/protocols/include/falcon/pull/range_plan.hpp)生成连续半开范围；`HttpRangeTransferSession` 以无 `DownloadTask` 的调度器构造运行，并通过 HTTP `RangeReader` 回调执行，进度、预算、写屏障、校验与发布接入会话契约 | 响应可乱序到达；短尾范围不重不漏；重复进度回报按该范围当前字节数覆盖，累计有效进度不超过文件长度。暂停保留可复用分段，合并失败不能报告成功；HTTP/P2SP 多源合并仍待 DLC-079d |
 | 多源拉取 | [SegmentedPuller](../../libs/protocols/src/pull/segmented_puller.cpp) 与单源分段共用 `RangePlan` 范围边界；在同一分片会话中选源、派发范围、失败重派、动态加源、位图恢复和最终 SHA-256 校验。[daemon](../../apps/daemon/src/daemon/swarm_announcer.cpp) 可注入新来源 | [开关](../../libs/core/include/falcon/download_options.hpp)开启、长度已知、预期 SHA-256 已知且去重后至少两源才进入。会话按 task ID 注册，位图以 task ID + SHA-256 隔离；在途范围有唯一 claim，不因加入新源迁移或重复派发，失败后才回到待调度状态。达到[分片阈值](../../libs/protocols/include/falcon/pull/segmented_puller.hpp)才走分片分支，当前默认 8 MiB |
 | 重启 | [TaskRecoveryService](../../apps/daemon/src/daemon/task_recovery_service.cpp) 在 SQLite 构建中读取任务记录并恢复 ID；非终态任务重新入队，`Completed` 记录先对账提交意图、普通文件类型和持久化长度 | 只有数据库元数据但没有匹配成品时修正为失败；任务存在、临时文件存在、已验证完整是三种不同事实 |
 
-现有模块划分适合渐进改造。主要缺口在执行边界。HTTP 处理器同时决定策略和执行方式，单源与多源分别管理断点和收尾。继续把设备调度、定价或新传输协议塞进同一分支，会让暂停、失败回退和完成判定随路径分叉。已有设备直连与多源取数也不能直接证明远端已能接受代下载任务。
+现有模块划分适合渐进改造。执行边界正在迁移：HTTP 普通流和单源 Range 已使用原生会话，P2SP 仍走旧 handler/listener 路径。多源断点和收尾尚未纳入统一会话。继续把设备调度、定价或新传输协议塞进同一分支，会让暂停、失败回退和完成判定随路径分叉。已有设备直连与多源取数也不能直接证明远端已能接受代下载任务。
 
 ## 2. 目标分层与依赖方向
 
