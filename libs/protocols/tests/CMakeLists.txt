@@ -207,6 +207,7 @@ add_executable(falcon_http_tests
     unit/pause_resume_e2e_test.cpp
     unit/range_integrity_test.cpp
     unit/segmented_puller_test.cpp
+    unit/transfer_planner_test.cpp
 )
 
 target_link_libraries(falcon_http_tests
@@ -366,7 +367,13 @@ endif()  # CURL_FOUND (integration tests)
 include(GoogleTest)
 gtest_discover_tests(falcon_protocols_tests)
 if(TARGET falcon_http_tests)
-    gtest_discover_tests(falcon_http_tests)
+    gtest_discover_tests(falcon_http_tests
+        TEST_FILTER "*-TransferPlannerTest.*"
+    )
+    gtest_discover_tests(falcon_http_tests
+        TEST_FILTER "TransferPlannerTest.*"
+        PROPERTIES LABELS DLC-031
+    )
 endif()
 
 if(TARGET falcon_ftp_tests)

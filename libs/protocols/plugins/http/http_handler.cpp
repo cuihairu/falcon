@@ -3,6 +3,8 @@
 // header below pulls <curl/curl.h> when it is set.
 #include "http_handler_helpers.hpp"
 
+#include <falcon/pull/transfer_planner.hpp>
+
 namespace falcon {
 namespace protocols {
 
@@ -182,8 +184,10 @@ public:
         // or failed provider query, single source — falls through to the
         // existing single-source paths byte-identical (§7 zero-regression
         // iron rule).
+        std::vector<PullSource> source_pool;
         if (options.pull_multi_source && info.total_size > 0 &&
-            !info.expected_sha256.empty()) {
+            info.supports_resume &&
+            SegmentedPuller::is_sha256_hex(info.expected_sha256)) {
             std::vector<std::string> provider_urls;
             if (auto provider = pull_source_provider_snapshot()) {
                 try {
@@ -198,27 +202,36 @@ public:
             // Provider failures are swallowed host-side (empty vector, §11
             // degradation); a task URL-only pool (pool.size() < 2) must not
             // enter the multi-source path.
-            auto pool = SegmentedPuller::aggregate_sources(task->url(), provider_urls);
-            if (pool.size() >= 2) {
-                protocols::SegmentedPuller::Config puller_config;
-                if (options.pull_probe_timeout_ms > 0) {
-                    puller_config.probe_timeout =
-                        std::chrono::milliseconds(
-                            static_cast<std::int64_t>(options.pull_probe_timeout_ms));
-                }
-                protocols::SegmentedPuller puller(puller_config);
-                puller.download(task, listener, std::move(pool));
-                return;
-            }
+            source_pool = SegmentedPuller::aggregate_sources(task->url(), provider_urls);
         }
 
-        // Check if segmented download is beneficial
-        bool use_segments = options.resume_enabled &&
-                            info.supports_resume &&
-                            info.total_size > static_cast<Bytes>(options.min_segment_size) &&
-                            options.max_connections > 1;
+        const auto plan = TransferPlanner::plan({
+            options.pull_multi_source,
+            info.total_size > 0,
+            info.supports_resume,
+            SegmentedPuller::is_sha256_hex(info.expected_sha256),
+            source_pool.empty() ? 1U : source_pool.size(),
+            options.resume_enabled,
+            static_cast<std::uint64_t>(info.total_size),
+            static_cast<std::uint64_t>(options.min_segment_size),
+            static_cast<std::size_t>(options.max_connections),
+            8U * 1024U * 1024U,
+        });
 
-        if (use_segments) {
+        if (plan.execution == TransferExecution::MultiSourcePickOne ||
+            plan.execution == TransferExecution::MultiSourceShards) {
+            protocols::SegmentedPuller::Config puller_config;
+            if (options.pull_probe_timeout_ms > 0) {
+                puller_config.probe_timeout =
+                    std::chrono::milliseconds(
+                        static_cast<std::int64_t>(options.pull_probe_timeout_ms));
+            }
+            protocols::SegmentedPuller puller(puller_config);
+            puller.download(task, listener, std::move(source_pool));
+            return;
+        }
+
+        if (plan.execution == TransferExecution::SingleSourceRanges) {
             // Use multi-threaded segmented download
             download_segmented(task, listener, info);
         } else {

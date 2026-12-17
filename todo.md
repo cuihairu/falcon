@@ -85,7 +85,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 ### 下载计划与协议执行
 
 - [x] DLC-030 [P1] 提取 SourceProvider 候选来源接口（前置 001）。**验收**　沿用协议层可注入 `PullSourceProviderFn` 候选源接口，验证 task URL、镜像和 swarm URL 汇入同一池并按规范化 URL 去重；来源发现异常（超时失败语义）仍回落原源并完成摘要校验；HTTP 多源探测/分片请求不转发 task 的 Authorization、Cookie 或自定义私有头。VS2026 Release 构建 `falcon_integration_tests` 成功，DLC-030 两项、DLC-001/002 回归共 4/4 通过；记录见 `changelog/2026-12.md`。
-- [ ] DLC-031 [P1] 提取可独立测试的 TransferPlanner（前置 030、002）。**验收**　决策表覆盖长度未知、无 Range、单源、无摘要、关闭多源、满足多源条件及阈值边界，断言执行方式与原因。
+- [x] DLC-031 [P1] 提取可独立测试的 TransferPlanner（前置 030、002）。**验收**　新增纯函数 `TransferPlanner` 并接入 HTTP handler，返回单流、单源范围、多源择一或多源分片及原因；决策表覆盖未知长度、无 Range、单源、无摘要、关闭多源、可执行多源和分片阈值前/等于/后边界。VS2026 Release 构建 `falcon_http_tests` 与 `falcon_integration_tests` 成功，DLC-031 三项及 DLC-001/002/030 回归共 7/7 通过；记录见 `changelog/2026-12.md`。
 - [ ] DLC-032 [P1] 拆出 HTTP 连续流读取器（前置 023、031）。**验收**　未知长度按顺序读取至 EOF，取消后停止回调；只用内存输出即可验证内容。
 - [ ] DLC-033 [P1] 拆出 HTTP 范围读取器（前置 032）。**验收**　半开区间正确转换为 Range；拒绝范围错位、截断和越界的 206，续传收到 200 不追加。
 - [ ] DLC-034 [P1] 按内容版本决定能否复用断点（前置 033）。**验收**　同长度但强 ETag 改变时拒绝旧范围，无法确认多个来源属于同一内容时不混拼。
