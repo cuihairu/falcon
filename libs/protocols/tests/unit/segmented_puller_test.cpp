@@ -844,6 +844,26 @@ TEST(SegmentedPullerShardLoopbackTest, ThreeSourceConcurrentBeatsSingleSource) {
     ASSERT_EQ(multi_task->status(), TaskStatus::Completed);
     EXPECT_EQ(read_file_or_empty((fs::path(dir) / "out.bin").string()),
               fx.body());
+    // The unified range plan is claimed once per shard. Successful requests
+    // must partition the file exactly, with no concurrent duplicate claim;
+    // the small probe range is intentionally outside this 8 MiB plan.
+    std::map<std::string, int> shard_dispatches;
+    for (std::size_t source = 0; source < 3; ++source) {
+        for (const auto& request : fx.server(source).requests()) {
+            if (request.method == "GET" && request.range.rfind("bytes=", 0) == 0 &&
+                request.range != "bytes=0-262143") {
+                ++shard_dispatches[request.range];
+            }
+        }
+    }
+    ASSERT_EQ(shard_dispatches.size(), 8u);
+    for (std::size_t i = 0; i < 8; ++i) {
+        const auto begin = i * kShard;
+        const auto end = begin + kShard - 1;
+        const std::string expected = "bytes=" + std::to_string(begin) +
+                                     "-" + std::to_string(end);
+        EXPECT_EQ(shard_dispatches[expected], 1) << expected;
+    }
     // Acceptance: 3-source sharded pull not slower than the single-source
     // baseline (15% tolerance for probe/scheduling overhead).
     EXPECT_LT(multi_ms, base_ms * 115 / 100)
@@ -1241,8 +1261,9 @@ TEST(SegmentedPullerS3Test, SourceJoinedMidDownloadRaisesThroughput) {
     fs::create_directories(dir);
     auto task = make_task(41, fx.url(0), dir, sha256_hex_of(body),
                           body.size(), true);
-    const std::string key = std::to_string(task->id()) + ":sha256:" +
-                            sha256_hex_of(body);
+    // Live-session APIs are keyed by task id; the persisted bitmap alone is
+    // namespaced by task id + content digest.
+    const std::string key = std::to_string(task->id());
     auto pool = SegmentedPuller::aggregate_sources(fx.url(0), {fx.url(1)});
     ASSERT_EQ(pool.size(), 2u);
 

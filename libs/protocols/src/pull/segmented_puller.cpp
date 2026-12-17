@@ -17,6 +17,7 @@
 #include <falcon/logger.hpp>
 #include <falcon/protocols/file_hash.hpp>
 #include <falcon/protocols/fs_rename.hpp>
+#include <falcon/pull/range_plan.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -206,11 +207,12 @@ std::vector<PullSegmentRecord> SegmentedPuller::split_shards(
     std::vector<PullSegmentRecord> shards;
     if (total == 0) return shards;
     const Bytes size = shard_size > 0 ? shard_size : total;
-    for (Bytes off = 0; off < total; off += size) {
+    const RangePlan plan(total, size);
+    shards.reserve(plan.ranges().size());
+    for (const auto& range : plan.ranges()) {
         PullSegmentRecord rec;
-        rec.offset = static_cast<std::uint64_t>(off);
-        rec.length =
-            static_cast<std::uint64_t>(std::min(size, total - off));
+        rec.offset = static_cast<std::uint64_t>(range.begin);
+        rec.length = static_cast<std::uint64_t>(range.size());
         shards.push_back(std::move(rec));
     }
     return shards;
@@ -1005,7 +1007,11 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
     const std::string checkpoint_key = task_key + ":sha256:" + sha256_hex;
     const PullSegmentStore store = pull_segment_store_snapshot();
 
-    // ---- shard plan (§1.3: 8 MiB fixed, tail = remainder) ----
+    // ---- shared range plan (§1.3: 8 MiB fixed, tail = remainder) ----
+    // RangePlan is the canonical partition also used by the single-source
+    // segment downloader. Scheduler state below remains per range, but no
+    // second component is allowed to invent different byte boundaries.
+    const RangePlan range_plan(total, static_cast<Bytes>(config_.shard_size));
     struct ShardCell {
         Bytes offset = 0;
         Bytes length = 0;
@@ -1013,13 +1019,12 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
         int attempts = 0;           // guarded by sched mutex
         std::string last_source;    // guarded by sched mutex
     };
-    const auto plan = split_shards(total, config_.shard_size);
     std::vector<ShardCell> cells;
-    cells.reserve(plan.size());  // exact capacity: ShardCell is non-movable
-    for (const auto& p : plan) {
+    cells.reserve(range_plan.ranges().size());  // ShardCell is non-movable
+    for (const auto& range : range_plan.ranges()) {
         cells.emplace_back();
-        cells.back().offset = static_cast<Bytes>(p.offset);
-        cells.back().length = static_cast<Bytes>(p.length);
+        cells.back().offset = range.begin;
+        cells.back().length = range.size();
     }
 
     // ---- bitmap resume (§4): rows must exactly partition the current
