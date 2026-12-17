@@ -99,7 +99,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 
 ### 其余处理器逐项切换
 
-- [ ] DLC-063 [P1] 切换 FTP 处理器到新会话（前置 023）。**验收**　本地 FTP 测试源执行传输和取消，终态只上报一次。
+- [x] DLC-063 [P1] 切换 FTP 处理器到新会话（前置 023）。**验收**　本地 FTP 测试源执行传输和取消，终态只上报一次。实现：FTP handler 实现 `ITransferSessionProvider`；数据回调接入共享流租约、待写 reservation、动态任务速率和全局带宽记账；会话使用写入屏障及 `OutputCommitter` 发布，保留 REST 续传与重试，取消退出由 TaskManager 单独收口终态。验证：VS2026 Release `falcon_protocols_tests` 构建成功，FTP 会话 4/4、BT/HLS 会话 14/14；本机 Python FTP 回环源执行实际下载和活动取消 2/2，确认输出与预算回收；TaskManager 取消终态回归 5/5；`git diff --check` 通过。记录见 `changelog/2026-12.md`。
 - [ ] DLC-064 [P1] 切换 SFTP 处理器到新会话（前置 023）。**验收**　模拟认证失败及读取中断，错误分类正确且释放通道。
 - [ ] DLC-065 [P1] 切换 WebDAV 处理器到新会话（前置 023）。**验收**　本地 WebDAV 源读取成功，拒绝访问时不写入目标。
 - [ ] DLC-066 [P1] 切换 Metalink 资源解析（前置 031）。**验收**　固定清单解析出的镜像、长度与摘要进入同一计划，不重复建任务。

@@ -130,6 +130,7 @@ namespace {
 
 struct FtpSessionContext {
     const TransferSessionParameters* parameters = nullptr;
+    BandwidthBudget* task_bandwidth_budget = nullptr;
     TransferEventEmitter* events = nullptr;
     TransferWriteBarrier* writes = nullptr;
     const std::function<bool()>* cancelled = nullptr;
@@ -149,6 +150,36 @@ std::string ftp_origin(const std::string& url) {
     return url.substr(0, authority_end == std::string::npos
                            ? std::string::npos
                            : authority_end);
+}
+
+BytesPerSecond ftp_effective_rate_limit(
+    const TransferSessionParameters& parameters) {
+    const auto task_limit = current_rate_limit(parameters);
+    const auto option_limit = parameters.options.speed_limit;
+    return task_limit == 0 ? option_limit
+        : option_limit == 0 ? task_limit : (std::min)(task_limit, option_limit);
+}
+
+bool charge_task_rate(FtpSessionContext& context, Bytes bytes) {
+    if (!context.task_bandwidth_budget || bytes == 0) return true;
+    auto remaining = bytes;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    const auto charge_cap = (std::min)(context.task_bandwidth_budget->burst(),
+                                       Bytes{64 * 1024});
+    while (remaining > 0) {
+        const auto amount = charge_cap == 0 ? remaining
+                                            : (std::min)(remaining, charge_cap);
+        for (;;) {
+            if ((*context.cancelled)()) return false;
+            context.task_bandwidth_budget->set_rate(
+                ftp_effective_rate_limit(*context.parameters));
+            if (context.task_bandwidth_budget->try_consume(amount)) break;
+            if (std::chrono::steady_clock::now() >= deadline) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        remaining -= amount;
+    }
+    return true;
 }
 
 size_t ftp_session_write(char* data, size_t size, size_t count, void* opaque) {
@@ -174,6 +205,12 @@ size_t ftp_session_write(char* data, size_t size, size_t count, void* opaque) {
                     }
                     return 0;
                 }
+            }
+            if (!charge_task_rate(context, static_cast<Bytes>(amount))) {
+                if (!(*context.cancelled)()) {
+                    context.error = "Timed out waiting for FTP task rate limit";
+                }
+                return 0;
             }
             if (context.parameters->bandwidth_budget &&
                 !context.parameters->bandwidth_budget->consume(
@@ -262,10 +299,8 @@ public:
         }
 
         const auto temp_path = parameters_.output_path + ".falcon.tmp";
-        const auto task_limit = current_rate_limit(parameters_);
-        const auto option_limit = parameters_.options.speed_limit;
-        const auto effective_limit = task_limit == 0 ? option_limit
-            : option_limit == 0 ? task_limit : (std::min)(task_limit, option_limit);
+        BandwidthBudget task_bandwidth_budget(
+            ftp_effective_rate_limit(parameters_), 1024 * 1024);
         Bytes start_offset = 0;
         Bytes received = 0;
         curl_off_t content_length = -1;
@@ -294,6 +329,7 @@ public:
 
             FtpSessionContext context;
             context.parameters = &parameters_;
+            context.task_bandwidth_budget = &task_bandwidth_budget;
             context.events = &events;
             context.writes = &writes;
             context.cancelled = &cancelled;
@@ -307,10 +343,6 @@ public:
             curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &context);
             curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
             apply_common_curl_options(curl, options, /*transfer=*/true);
-            if (effective_limit > 0) {
-                curl_easy_setopt(curl, CURLOPT_MAX_RECV_SPEED_LARGE,
-                                 static_cast<curl_off_t>(effective_limit));
-            }
             if (options.resume_enabled && start_offset > 0) {
                 curl_easy_setopt(curl, CURLOPT_RESUME_FROM_LARGE,
                                  static_cast<curl_off_t>(start_offset));
