@@ -874,3 +874,31 @@ TEST_F(HttpHandlerEdgesTest, SegmentRetryResumesFromPartialSegmentData) {
     ASSERT_EQ(task->status(), TaskStatus::Completed);
     EXPECT_EQ(readFile(out), content);  // 拼接逐字节一致，无洞无重叠
 }
+
+TEST_F(HttpHandlerEdgesTest, RecoversCommittedOutputWithoutStartingAnotherGet) {
+    FakeResponse head;
+    head.headers = {{"Accept-Ranges", "bytes"}};
+    head.body = "committed-before-crash";
+    server().set_head_response("/recovered.bin", head);
+
+    TempDir dir;
+    const std::string out = dir.file("recovered.bin");
+    writeFile(out, head.body);
+    const auto size = fs::file_size(out);
+    const auto modified = fs::last_write_time(out).time_since_epoch().count();
+    const std::string missing_stage = out + ".falcon.tmp";
+    writeFile(out + ".falcon.commit",
+              missing_stage + "\n" + out + "\n" + std::to_string(size) + "\n" +
+                  std::to_string(modified) + "\n0\n0\n0\n");
+
+    const auto task = makeTask(1301, server().url("/recovered.bin"), out);
+    handler()->download(task, nullptr);
+
+    EXPECT_EQ(task->status(), TaskStatus::Completed);
+    EXPECT_EQ(readFile(out), head.body);
+    EXPECT_FALSE(fs::exists(out + ".falcon.commit"));
+    const auto requests = server().requests();
+    EXPECT_EQ(std::count_if(requests.begin(), requests.end(), [](const auto& request) {
+        return request.method == "GET";
+    }), 0);
+}

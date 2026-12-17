@@ -15,8 +15,8 @@
 #include <falcon/event_listener.hpp>
 #include <falcon/exceptions.hpp>
 #include <falcon/logger.hpp>
+#include <falcon/output_committer.hpp>
 #include <falcon/protocols/file_hash.hpp>
-#include <falcon/protocols/fs_rename.hpp>
 #include <falcon/pull/range_plan.hpp>
 
 #include <algorithm>
@@ -687,11 +687,11 @@ void SegmentedPuller::download_pick_one(DownloadTask::Ptr task,
                     result.calculated_digest + ")");
             }
 
-            const auto rr = protocols::detail::rename_with_retry(
-                temp_path, task->output_path());
-            if (!rr.ok) {
+            std::string publish_error;
+            if (!OutputCommitter::commit(temp_path, task->output_path(),
+                                         &publish_error)) {
                 throw FileIOException(
-                    "Failed to move downloaded file to destination: " + rr.error);
+                    "Failed to move downloaded file to destination: " + publish_error);
             }
             std::error_code size_ec;
             const auto final_size =
@@ -700,6 +700,7 @@ void SegmentedPuller::download_pick_one(DownloadTask::Ptr task,
                 task->update_progress(final_size, task->total_bytes(), 0);
             }
             task->set_status(TaskStatus::Completed);
+            (void)OutputCommitter::complete(task->output_path());
             return;
         }
 
@@ -1537,11 +1538,10 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
             result.calculated_digest + ")");
     }
 
-    const auto rr = protocols::detail::rename_with_retry(
-        temp_path, task->output_path());
-    if (!rr.ok) {
+    std::string publish_error;
+    if (!OutputCommitter::commit(temp_path, task->output_path(), &publish_error)) {
         throw FileIOException(
-            "Failed to move downloaded file to destination: " + rr.error);
+            "Failed to move downloaded file to destination: " + publish_error);
     }
     std::error_code size_ec;
     const auto final_size =
@@ -1550,6 +1550,7 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
         task->update_progress(final_size, task->total_bytes(), 0);
     }
     task->set_status(TaskStatus::Completed);
+    (void)OutputCommitter::complete(task->output_path());
     if (store.clear) store.clear(checkpoint_key);
 #else
     (void)task;

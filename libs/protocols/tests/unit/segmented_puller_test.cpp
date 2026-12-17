@@ -415,7 +415,7 @@ TEST(SegmentedPullerLoopbackTest, BadSourceBytesFailTerminalVerification) {
         FAIL() << "corrupted bytes must fail the task";
     } catch (const DownloadFailedException& e) {
         thrown = true;
-        EXPECT_NE(std::string(e.what()).find("sha256"), std::string::npos)
+        EXPECT_NE(std::string(e.what()).find("digest"), std::string::npos)
             << "failure must name the verification: " << e.what();
     }
     EXPECT_TRUE(thrown);
@@ -1201,7 +1201,7 @@ TEST(SegmentedPullerShardLoopbackTest, CorruptShardBytesFailTerminalVerification
         FAIL() << "corrupted shard bytes must fail terminal verification";
     } catch (const DownloadFailedException& e) {
         thrown = true;
-        EXPECT_NE(std::string(e.what()).find("sha256"), std::string::npos);
+        EXPECT_NE(std::string(e.what()).find("digest"), std::string::npos);
     }
     ASSERT_TRUE(thrown);
     EXPECT_FALSE(fs::exists(task->output_path() + ".falcon.tmp"));

@@ -51,6 +51,8 @@ TEST(OutputCommitterTest, WritesIntentThenAtomicallyPublishesAndCleansIntent)
         << error;
     EXPECT_FALSE(fs::exists(source));
     EXPECT_EQ(read(destination), "complete payload");
+    EXPECT_TRUE(fs::exists(destination.string() + ".falcon.commit"));
+    ASSERT_TRUE(falcon::OutputCommitter::complete(destination.string(), &error)) << error;
     EXPECT_FALSE(fs::exists(destination.string() + ".falcon.commit"));
 }
 
@@ -94,6 +96,7 @@ TEST(OutputCommitterTest, CopiesCrossDirectorySourceBeforePublishing)
     EXPECT_FALSE(fs::exists(source));
     EXPECT_EQ(read(destination), "payload");
     EXPECT_FALSE(fs::exists(destination.string() + ".falcon.copy.tmp"));
+    ASSERT_TRUE(falcon::OutputCommitter::complete(destination.string(), &error)) << error;
 }
 
 TEST(OutputCommitterTest, FailedCrossDirectoryPublishKeepsOriginalSource)

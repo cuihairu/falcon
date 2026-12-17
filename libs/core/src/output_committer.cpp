@@ -184,7 +184,7 @@ bool OutputCommitter::commit(const std::string& source_path,
     }
     if (!flush_file(publish_source, error)) return false;
     if (!write_intent(publish_source, destination, error)) return false;
-    if (!recover(final_path, error)) return false;
+    if (!recover(final_path, error, true)) return false;
     if (!same_directory) {
         std::filesystem::remove(original, ec);
         if (ec) {
@@ -196,7 +196,20 @@ bool OutputCommitter::commit(const std::string& source_path,
     return true;
 }
 
-bool OutputCommitter::recover(const std::string& final_path, std::string* error)
+bool OutputCommitter::complete(const std::string& final_path, std::string* error)
+{
+    const auto intent = intent_path(final_path);
+    std::error_code ec;
+    std::filesystem::remove(intent, ec);
+    if (ec) {
+        if (error) *error = "Cannot remove completed output commit intent: " + ec.message();
+        return false;
+    }
+    return flush_directory(intent, error);
+}
+
+bool OutputCommitter::recover(const std::string& final_path, std::string* error,
+                              bool keep_intent)
 {
     const auto intent = intent_path(final_path);
     std::ifstream in(intent, std::ios::binary);
@@ -298,6 +311,7 @@ bool OutputCommitter::recover(const std::string& final_path, std::string* error)
             return false;
         }
     }
+    if (keep_intent) return true;
     std::filesystem::remove(intent, ec);
     if (ec) {
         if (error) *error = "Output published but commit intent cleanup failed: " + ec.message();

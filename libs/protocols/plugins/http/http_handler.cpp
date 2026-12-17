@@ -4,6 +4,7 @@
 #include "http_handler_helpers.hpp"
 
 #include <falcon/file_hash.hpp>
+#include <falcon/output_committer.hpp>
 #include <falcon/pull/transfer_planner.hpp>
 
 #include <iomanip>
@@ -117,6 +118,32 @@ void clear_segment_artifacts(const std::string& output_path,
         std::error_code rm_ec;
         std::filesystem::remove(entry.path(), rm_ec);
     }
+}
+
+bool recover_pending_output(DownloadTask::Ptr task, const FileInfo& info)
+{
+    const auto intent = task->output_path() + ".falcon.commit";
+    std::error_code ec;
+    if (!std::filesystem::exists(intent, ec)) return false;
+    if (ec) throw FileIOException("Cannot inspect output commit intent: " + ec.message());
+    std::string error;
+    if (!OutputCommitter::recover(task->output_path(), &error, true)) {
+        throw FileIOException("Cannot recover pending output commit: " + error);
+    }
+    const auto size = std::filesystem::file_size(task->output_path(), ec);
+    if (ec) throw FileIOException("Recovered output is unavailable: " + ec.message());
+    const auto integrity = verify_download_integrity(
+        task, task->output_path(), size, info.expected_sha256,
+        HashAlgorithm::SHA256);
+    if (!integrity.complete ||
+        (integrity.digest_expected && !integrity.verified)) {
+        throw DownloadFailedException(
+            "Recovered output integrity check failed: " + integrity.error);
+    }
+    task->update_progress(size, size, 0);
+    task->set_status(TaskStatus::Completed);
+    (void)OutputCommitter::complete(task->output_path());
+    return true;
 }
 
 }  // namespace
@@ -250,6 +277,7 @@ public:
             }
         }
         task->set_file_info(info);
+        if (recover_pending_output(task, info)) return;
 
         // Multi-source gate (P2SP S3-1, design p2sp-segmented-pull.md §1.1):
         // engage only when the config flag is on AND the task carries a
@@ -618,12 +646,12 @@ public:
                     // Move temp file to final destination。Windows 杀毒/
                     // 索引对刚写完文件的瞬时句柄占用值得重试而不是直接
                     // 判失败（数据已完整落盘）
-                    const auto rr = protocols::detail::rename_with_retry(
-                        temp_path, task->output_path());
-                    if (!rr.ok) {
+                    std::string publish_error;
+                    if (!OutputCommitter::commit(temp_path, task->output_path(),
+                                                 &publish_error)) {
                         throw FileIOException(
                             "Failed to move downloaded file to destination: " +
-                            rr.error);
+                            publish_error);
                     }
                     std::error_code version_ec;
                     std::filesystem::remove(temp_path + ".version", version_ec);
@@ -639,6 +667,7 @@ public:
                         task->update_progress(final_size, task->total_bytes(), 0);
                     }
                     task->set_status(TaskStatus::Completed);
+                    (void)OutputCommitter::complete(task->output_path());
                     return;
                 }
             }
@@ -810,11 +839,11 @@ public:
                 throw DownloadFailedException(
                     "Segmented download integrity check failed: " + integrity.error);
             }
-            const auto rr = protocols::detail::rename_with_retry(
-                segmented_temp, task->output_path());
-            if (!rr.ok) {
+            std::string publish_error;
+            if (!OutputCommitter::commit(segmented_temp, task->output_path(),
+                                         &publish_error)) {
                 throw FileIOException(
-                    "Failed to publish segmented download: " + rr.error);
+                    "Failed to publish segmented download: " + publish_error);
             }
             std::error_code version_ec;
             std::filesystem::remove(segmented_temp + ".version", version_ec);
@@ -830,6 +859,7 @@ public:
                 task->update_progress(final_size, task->total_bytes(), 0);
             }
             task->set_status(TaskStatus::Completed);
+            (void)OutputCommitter::complete(task->output_path());
         } else if (downloader->was_failed()) {
             // 陈旧失败收口守卫（B11 的镜像）：download() 实际运行在
             // TaskManager 的 download_pool_ 线程（worker 仅出队置
