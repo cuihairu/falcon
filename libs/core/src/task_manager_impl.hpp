@@ -819,6 +819,7 @@ private:
                             event.kind != TransferEventKind::Cancelled) return false;
                         if (task->pause_requested() &&
                             (event.kind == TransferEventKind::Progress ||
+                             event.kind == TransferEventKind::Telemetry ||
                              event.kind == TransferEventKind::OutputReady ||
                              event.kind == TransferEventKind::Completed)) return false;
                         return true;
@@ -867,6 +868,8 @@ private:
 
     static void apply_transfer_event(const DownloadTask::Ptr& task,
                                      const TransferEvent& event) {
+        if (event.seed_info) task->update_seed_info(*event.seed_info);
+        if (event.peer_counts) task->update_peer_counts(*event.peer_counts);
         switch (event.kind) {
             case TransferEventKind::Preparing:
                 task->set_status(event.generation, TaskStatus::Preparing);
@@ -880,6 +883,8 @@ private:
                 break;
             case TransferEventKind::OutputReady:
                 task->set_output_path(event.generation, event.value);
+                break;
+            case TransferEventKind::Telemetry:
                 break;
             case TransferEventKind::Completed:
                 task->set_status(event.generation, TaskStatus::Completed);

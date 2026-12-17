@@ -4,6 +4,7 @@
 #include <falcon/event_listener.hpp>
 #include <falcon/types.hpp>
 #include <falcon/task_state_machine.hpp>
+#include <falcon/task_metrics.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -20,37 +21,6 @@ namespace falcon {
 // Forward declarations
 class IProtocolHandler;
 class TransferWriteBarrier;
-
-/// 做种状态快照（BitTorrent 完成下载后进入做种阶段的计量信息）。
-/// BT 插件按监控周期发布，UI/RPC 轮询读取——无监听事件、纯快照。
-struct SeedInfo {
-    std::uint64_t uploaded_bytes = 0;    ///< 累计上传字节（真实载荷，不含协议开销）
-    std::uint64_t downloaded_bytes = 0;  ///< 累计下载字节
-    std::uint64_t total_size = 0;        ///< torrent 总长
-    double seeded_seconds = 0.0;         ///< 已做种时长（秒）
-    bool seeding_active = false;         ///< 当前是否处于做种阶段
-    std::uint64_t upload_speed = 0;       ///< 当前真实 payload 上传速率（字节/秒）
-    bool upload_active = false;           ///< BT 当前至少向一个 peer 上传
-    /// 做种停止原因（仅 seeding_active==false 且经历过做种时非空）：
-    /// "limit_reached" = 份额/时长达标自动停止；"manual" = 用户手动停止；
-    /// 做种进行中与从未做种的任务恒空串
-    std::string stop_reason;
-};
-
-/// 协议层节点计数快照（todo UI-DL-004）：多源协议（BT）按监控周期
-/// 发布真实节点数；单源协议（HTTP/FTP）与未知来源不发布——两个空
-/// optional 表示「数据缺失」，UI/快照层渲染空值而非 0（0 是真实
-/// 计数）。BT 插件每 tick 与做种快照同路径发布。
-struct PeerCounts {
-    std::optional<std::uint64_t> seeders;     ///< 已知源/做种节点数
-    std::optional<std::uint64_t> connections; ///< 当前连接节点数
-    /// 来源细分计数（todo UI-FIND-002）：按 peer 来源旗标逐桶计数
-    /// （一 peer 命中多旗标则各桶都计）；来源枚举不可得的路径（纯
-    /// C++ 数据面）整体 unset——UI 渲染空值而非 0（0 是真实计数）
-    std::optional<std::uint64_t> dht;      ///< 经 DHT 发现的已连接节点数
-    std::optional<std::uint64_t> tracker;  ///< 经 Tracker 发现的已连接节点数
-    std::optional<std::uint64_t> pex;      ///< 经 PEX 发现的已连接节点数
-};
 
 /// 文件校验状态。协议层在开始校验和校验结束时发布；没有整文件校验
 /// 的协议不发布该状态。

@@ -31,6 +31,16 @@ public:
         if (cancelled()) return;
         events.emit(TransferEventKind::OutputReady, 0, 8, 0, "memory-output.bin");
         events.emit(TransferEventKind::Progress, 8, 8, 8);
+        SeedInfo seed;
+        seed.uploaded_bytes = 3;
+        seed.downloaded_bytes = 8;
+        seed.total_size = 8;
+        seed.seeding_active = true;
+        PeerCounts peers;
+        peers.seeders = 2;
+        peers.connections = 3;
+        events.emit(TransferEventKind::Telemetry, 8, 8, 8, {}, std::nullopt,
+                    seed, peers);
         if (should_throw_) throw std::runtime_error("session failure");
         events.emit(TransferEventKind::Completed, 8, 8);
     }
@@ -112,6 +122,11 @@ public:
             });
         }
 
+        PeerCounts late_peers;
+        late_peers.connections = 99;
+        events.emit(TransferEventKind::Telemetry, 1, 1, 0, {}, std::nullopt,
+                    std::nullopt, late_peers);
+
         if (complete_after_write_) {
             // A cancel requested while the write was blocked must reject this.
             events.emit(TransferEventKind::Completed, 1, 1);
@@ -180,6 +195,10 @@ TEST(TaskManagerTransferSessionTest, OneScheduledWorkRunsOneSessionAndAppliesIts
     EXPECT_EQ(task->status(), TaskStatus::Completed);
     EXPECT_EQ(task->downloaded_bytes(), 8U);
     EXPECT_EQ(task->output_path(), "memory-output.bin");
+    EXPECT_EQ(task->get_seed_info().uploaded_bytes, 3U);
+    EXPECT_TRUE(task->get_seed_info().seeding_active);
+    EXPECT_EQ(task->get_peer_counts().seeders, 2U);
+    EXPECT_EQ(task->get_peer_counts().connections, 3U);
 }
 
 TEST(TaskManagerTransferSessionTest, SessionExceptionUsesTheSameFailureEventPath) {
@@ -232,6 +251,7 @@ TEST(TaskManagerTransferSessionTest, PauseDrainsWritesAndResumeStartsANewGenerat
     ASSERT_TRUE(pause.get());
     ASSERT_TRUE(wait_for_status(task, TaskStatus::Paused));
     EXPECT_EQ(task->generation(), 1U);
+    EXPECT_FALSE(task->get_peer_counts().connections.has_value());
 
     ASSERT_TRUE(manager.resume_task(3));
     ASSERT_TRUE(task->wait_for(std::chrono::seconds{2}));

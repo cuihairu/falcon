@@ -63,6 +63,32 @@ TEST(TransferSessionTest, CancellationIsPassedAsSessionInput) {
     EXPECT_EQ(events, 0);
 }
 
+TEST(TransferSessionTest, TelemetryCarriesPeerAndSeedingSnapshots) {
+    const TaskKey key{"node-a", 11};
+    std::vector<TransferEvent> accepted;
+    TransferEventGate gate(key, 1, [&](const TransferEvent& event) {
+        accepted.push_back(event);
+    });
+    TransferEventEmitter emitter(key, 1, gate);
+
+    SeedInfo seed;
+    seed.uploaded_bytes = 17;
+    seed.seeding_active = true;
+    PeerCounts peers;
+    peers.seeders = 4;
+    peers.connections = 6;
+    EXPECT_TRUE(emitter.emit(TransferEventKind::Telemetry, 8, 12, 3, {},
+                             std::nullopt, seed, peers));
+
+    ASSERT_EQ(accepted.size(), 1U);
+    ASSERT_TRUE(accepted.front().seed_info.has_value());
+    ASSERT_TRUE(accepted.front().peer_counts.has_value());
+    EXPECT_EQ(accepted.front().seed_info->uploaded_bytes, 17U);
+    EXPECT_TRUE(accepted.front().seed_info->seeding_active);
+    EXPECT_EQ(accepted.front().peer_counts->seeders, 4U);
+    EXPECT_EQ(accepted.front().peer_counts->connections, 6U);
+}
+
 TEST(TransferSessionTest, EventGateRejectsAnotherAttemptAndKeepsConcurrentDeliveryOrdered) {
     const TaskKey key{"node-a", 42};
     std::vector<std::uint64_t> delivered;

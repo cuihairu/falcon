@@ -1,6 +1,7 @@
 #pragma once
 
 #include <falcon/download_options.hpp>
+#include <falcon/task_metrics.hpp>
 #include <falcon/types.hpp>
 
 #include <cstdint>
@@ -27,7 +28,8 @@ struct TransferSessionParameters {
 };
 
 enum class TransferEventKind : std::uint8_t {
-    Preparing, Progress, FileInfo, OutputReady, Completed, Failed, Paused, Cancelled
+    Preparing, Progress, FileInfo, OutputReady, Telemetry, Completed, Failed,
+    Paused, Cancelled
 };
 
 /// Events carry absolute counters, so consumers never add repeated byte totals.
@@ -41,6 +43,8 @@ struct TransferEvent {
     BytesPerSecond speed = 0;
     std::string value; // path, error, or protocol-neutral detail
     std::optional<FileInfo> file_info;
+    std::optional<SeedInfo> seed_info;
+    std::optional<PeerCounts> peer_counts;
 };
 
 /// The sole path from a protocol session back to task/application state.
@@ -205,10 +209,14 @@ public:
 
     bool emit(TransferEventKind kind, Bytes downloaded = 0, Bytes total = 0,
               BytesPerSecond speed = 0, std::string value = {},
-              std::optional<FileInfo> info = std::nullopt) {
+              std::optional<FileInfo> info = std::nullopt,
+              std::optional<SeedInfo> seed_info = std::nullopt,
+              std::optional<PeerCounts> peer_counts = std::nullopt) {
         std::lock_guard<std::mutex> lock(mutex_);
         TransferEvent event{task_, generation_, ++next_sequence_,
-                            kind, downloaded, total, speed, std::move(value), std::move(info)};
+                            kind, downloaded, total, speed, std::move(value),
+                            std::move(info), std::move(seed_info),
+                            std::move(peer_counts)};
         return sink_.publish(event);
     }
 
