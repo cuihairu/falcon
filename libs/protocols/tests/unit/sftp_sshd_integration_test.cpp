@@ -13,9 +13,11 @@
 #include <falcon/download_task.hpp>
 #include <falcon/event_listener.hpp>
 #include <falcon/exceptions.hpp>
+#include <falcon/transfer_session.hpp>
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -27,6 +29,9 @@
 #include <vector>
 #include <string>
 #include <thread>
+#include <condition_variable>
+#include <exception>
+#include <mutex>
 
 #if !defined(_WIN32) && defined(FALCON_ENABLE_SFTP_PLUGIN)
 #include <arpa/inet.h>
@@ -37,6 +42,17 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#elif defined(_WIN32) && defined(FALCON_ENABLE_SFTP_PLUGIN)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <Lmcons.h>
 #endif
 
 namespace fs = std::filesystem;
@@ -216,7 +232,7 @@ public:
     }
 
     void teardown() {
-        if (pid_ > 0) ::kill(pid_, SIGTERM);
+        stop();
         // 兜底：按 PidFile 残留清理（进程组）
         if (!base_.empty()) {
             const std::string pid_file = (base_ / "run" / "sshd.pid").string();
@@ -226,6 +242,15 @@ public:
         }
         std::error_code ec;
         fs::remove_all(base_, ec);
+    }
+
+    /// 中断监听器及其 SFTP 子进程，用于验证活动会话的 socket/通道清理。
+    void stop() {
+        if (pid_ > 0) {
+            (void)::kill(-pid_, SIGKILL);
+            (void)::kill(pid_, SIGKILL);
+            pid_ = 0;
+        }
     }
 
     ~SshdFixture() { teardown(); }
@@ -371,6 +396,121 @@ TEST(SftpSshdIntegration, AuthFailureWrongKeyFailsCleanly) {
     std::error_code ec;
     fs::remove(options.client_private_key, ec);
     fs::remove(out, ec);
+}
+
+TEST(SftpSshdIntegration, SessionAuthFailureReleasesFlowAndWriteBudgets) {
+    SshdFixture sshd;
+    if (!sshd.setup())
+        GTEST_SKIP() << "sshd integration unavailable: " << sshd.debug_log();
+
+    DownloadOptions options;
+    options.client_private_key = (fs::temp_directory_path() /
+                                  "falcon_sftp_wrong_session_key").string();
+    {
+        std::ofstream out(options.client_private_key,
+                          std::ios::binary | std::ios::trunc);
+        out << "not-a-real-key";
+    }
+    options.http_username = SshdFixture::user();
+    options.max_retries = 0;
+
+    TransferSessionParameters parameters;
+    parameters.task = {"sftp-session", 1};
+    parameters.generation = 1;
+    parameters.url = "sftp://" + SshdFixture::user() + "@127.0.0.1:" +
+        std::to_string(sshd.port()) + sshd.remote_path();
+    parameters.output_path = (fs::temp_directory_path() /
+                              "falcon_sftp_session_auth_fail.bin").string();
+    parameters.options = options;
+    parameters.flow_budget = std::make_shared<DataFlowBudget>(1, 1, 1);
+    parameters.write_buffer_budget = std::make_shared<PendingWriteBudget>(
+        1024 * 1024, 32 * 1024);
+    SftpHandler handler;
+    auto session = handler.create_session(parameters);
+    ASSERT_NE(session, nullptr);
+
+    TransferEventGate gate(parameters.task, parameters.generation, {});
+    TransferEventEmitter events(parameters.task, parameters.generation, gate);
+    TransferWriteBarrier writes;
+    EXPECT_THROW(session->run(events, writes, [] { return false; }),
+                 NetworkException);
+    EXPECT_EQ(parameters.flow_budget->active(), 0u);
+    EXPECT_EQ(parameters.write_buffer_budget->used_bytes(), 0u);
+}
+
+TEST(SftpSshdIntegration, SessionReadInterruptionReleasesChannelAndBudgets) {
+    SshdFixture sshd;
+    if (!sshd.setup())
+        GTEST_SKIP() << "sshd integration unavailable: " << sshd.debug_log();
+    ASSERT_TRUE(sshd.set_remote_content(std::string(16 * 1024 * 1024, 'R')));
+
+    DownloadOptions options;
+    options.client_private_key = sshd.private_key();
+    options.http_username = SshdFixture::user();
+    options.max_retries = 0;
+    options.timeout_seconds = 2;
+    options.speed_limit = 4 * 1024 * 1024;
+
+    TransferSessionParameters parameters;
+    parameters.task = {"sftp-session", 2};
+    parameters.generation = 1;
+    parameters.url = "sftp://" + SshdFixture::user() + "@127.0.0.1:" +
+        std::to_string(sshd.port()) + sshd.remote_path();
+    parameters.output_path = (fs::temp_directory_path() /
+                              "falcon_sftp_session_interrupted.bin").string();
+    parameters.options = options;
+    parameters.flow_budget = std::make_shared<DataFlowBudget>(1, 1, 1);
+    parameters.write_buffer_budget = std::make_shared<PendingWriteBudget>(
+        1024 * 1024, 32 * 1024);
+    SftpHandler handler;
+    auto session = handler.create_session(parameters);
+    ASSERT_NE(session, nullptr);
+
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool saw_progress = false;
+    TransferEventGate gate(parameters.task, parameters.generation,
+        [&](const TransferEvent& event) {
+            if (event.kind == TransferEventKind::Progress && event.downloaded > 0) {
+                std::lock_guard<std::mutex> lock(mutex);
+                saw_progress = true;
+                changed.notify_all();
+            }
+        });
+    TransferEventEmitter events(parameters.task, parameters.generation, gate);
+    TransferWriteBarrier writes;
+    std::exception_ptr failure;
+    std::thread worker([&] {
+        try {
+            session->run(events, writes, [] { return false; });
+        } catch (...) {
+            failure = std::current_exception();
+        }
+    });
+
+    bool progressed = false;
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        progressed = changed.wait_for(lock, std::chrono::seconds(10),
+                                      [&] { return saw_progress; });
+    }
+    sshd.stop();
+    worker.join();
+    ASSERT_TRUE(progressed) << "SFTP session made no progress before timeout";
+
+    ASSERT_NE(failure, nullptr) << "interrupted SFTP session unexpectedly succeeded";
+    try {
+        std::rethrow_exception(failure);
+    } catch (const NetworkException&) {
+        SUCCEED();
+    } catch (const std::exception& e) {
+        FAIL() << "expected NetworkException, got: " << e.what();
+    }
+    EXPECT_EQ(parameters.flow_budget->active(), 0u);
+    EXPECT_EQ(parameters.write_buffer_budget->used_bytes(), 0u);
+    EXPECT_FALSE(fs::exists(parameters.output_path));
+    std::error_code ec;
+    fs::remove(parameters.output_path + ".falcon.tmp", ec);
 }
 
 // 远端路径不存在：stat 失败（download 与 get_file_info 双路径）。
@@ -685,6 +825,364 @@ TEST(SftpSshdIntegration, CompleteTempFilePublishRenameFails) {
     fs::remove_all(out, ec);
     fs::remove(tmp, ec);
 }
+
+#elif defined(_WIN32) && defined(FALCON_ENABLE_SFTP_PLUGIN)
+
+namespace {
+
+std::string read_file(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in),
+                       std::istreambuf_iterator<char>());
+}
+
+class WindowsSshdFixture {
+public:
+    bool setup() {
+        static std::atomic<unsigned> counter{0};
+        base_ = fs::temp_directory_path() /
+            ("falcon_sftp_windows_" + std::to_string(GetCurrentProcessId()) +
+             "_" + std::to_string(counter.fetch_add(1)));
+        std::error_code ec;
+        fs::remove_all(base_, ec);
+        fs::create_directories(base_);
+        WSADATA data{};
+        if (WSAStartup(MAKEWORD(2, 2), &data) != 0) return false;
+        port_ = allocate_port();
+        if (port_ == 0) return false;
+
+        const auto ssh_dir = fs::path(std::getenv("WINDIR") ?
+            std::getenv("WINDIR") : "C:/Windows") / "System32" / "OpenSSH";
+        const auto sshd = ssh_dir / "sshd.exe";
+        const auto ssh_keygen = ssh_dir / "ssh-keygen.exe";
+        const auto sftp_server = ssh_dir / "sftp-server.exe";
+        if (!fs::exists(sshd) || !fs::exists(ssh_keygen) ||
+            !fs::exists(sftp_server)) return false;
+
+        user_key_ = (base_ / "user_ed25519").string();
+        wrong_key_ = (base_ / "wrong_ed25519").string();
+        const auto host_key = (base_ / "host_ed25519").string();
+        if (!generate_key(ssh_keygen, user_key_) ||
+            !generate_key(ssh_keygen, wrong_key_) ||
+            !generate_key(ssh_keygen, host_key)) return false;
+        fs::copy_file(user_key_ + ".pub", base_ / "authorized_keys",
+                      fs::copy_options::overwrite_existing, ec);
+        if (ec) return false;
+
+        remote_path_ = "/C:" + base_.string().substr(2);
+        std::replace(remote_path_.begin(), remote_path_.end(), '\\', '/');
+        remote_path_ += "/data.bin";
+        content_ = std::string(4096, '\0');
+        for (std::size_t i = 0; i < content_.size(); ++i)
+            content_[i] = static_cast<char>((i * 31 + 7) % 256);
+        if (!set_remote_content(content_)) return false;
+
+        const auto config = base_ / "sshd_config";
+        auto config_path = [](const fs::path& path) {
+            auto value = path.string();
+            std::replace(value.begin(), value.end(), '\\', '/');
+            return value;
+        };
+        {
+            std::ofstream out(config, std::ios::trunc);
+            out << "Port " << port_ << "\n"
+                << "ListenAddress 127.0.0.1\n"
+                << "HostKey " << config_path(host_key) << "\n"
+                << "PidFile " << config_path(base_ / "sshd.pid") << "\n"
+                << "AuthorizedKeysFile " << config_path(base_ / "authorized_keys") << "\n"
+                << "PasswordAuthentication no\n"
+                << "PubkeyAuthentication yes\n"
+                << "StrictModes no\n"
+                << "Subsystem sftp " << config_path(sftp_server) << "\n";
+            if (!out) return false;
+        }
+        return start_server(sshd, config);
+    }
+
+    bool set_remote_content(const std::string& data) {
+        const auto path = remote_path_.empty()
+            ? (base_ / "data.bin") : fs::path(remote_path_);
+        // Win32 OpenSSH maps /C:/... to the corresponding local drive path.
+        const auto native_path = remote_path_.empty()
+            ? path : fs::path(path.string().substr(1));
+        std::ofstream out(native_path, std::ios::binary | std::ios::trunc);
+        if (!out) return false;
+        out.write(data.data(), static_cast<std::streamsize>(data.size()));
+        if (!out.good()) return false;
+        content_ = data;
+        return true;
+    }
+
+    void stop() {
+        if (job_) {
+            (void)TerminateJobObject(job_, 1);
+            CloseHandle(job_);
+            job_ = nullptr;
+        }
+        if (process_.hProcess) {
+            (void)TerminateProcess(process_.hProcess, 1);
+            (void)WaitForSingleObject(process_.hProcess, 3000);
+            CloseHandle(process_.hProcess);
+            process_.hProcess = nullptr;
+        }
+        if (process_.hThread) {
+            CloseHandle(process_.hThread);
+            process_.hThread = nullptr;
+        }
+    }
+
+    ~WindowsSshdFixture() {
+        stop();
+        if (!base_.empty()) {
+            std::error_code ec;
+            fs::remove_all(base_, ec);
+        }
+    }
+
+    std::uint16_t port() const { return port_; }
+    const std::string& private_key() const { return user_key_; }
+    const std::string& wrong_private_key() const { return wrong_key_; }
+    std::string output_path(const std::string& name) const {
+        return (base_ / name).string();
+    }
+    const std::string& remote_path() const { return remote_path_; }
+    const std::string& content() const { return content_; }
+    std::string debug_log() const {
+        return read_file((base_ / "sshd.log").string());
+    }
+
+    static std::string user() {
+        char name[UNLEN + 1]{};
+        DWORD size = static_cast<DWORD>(sizeof(name));
+        if (GetUserNameA(name, &size)) return name;
+        if (const char* env = std::getenv("USERNAME"); env && *env) return env;
+        return "nobody";
+    }
+
+private:
+    static bool generate_key(const fs::path& keygen, const std::string& path) {
+        std::wstring command = L"\"" + keygen.wstring() +
+            L"\" -q -t ed25519 -f \"" + fs::path(path).wstring() + L"\" -N \"\"";
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION process{};
+        if (!CreateProcessW(keygen.c_str(), command.data(), nullptr, nullptr,
+                            FALSE, CREATE_NO_WINDOW, nullptr, nullptr,
+                            &startup, &process)) return false;
+        CloseHandle(process.hThread);
+        const DWORD wait = WaitForSingleObject(process.hProcess, 30000);
+        DWORD exit_code = 1;
+        if (wait == WAIT_OBJECT_0) GetExitCodeProcess(process.hProcess, &exit_code);
+        else TerminateProcess(process.hProcess, 1);
+        CloseHandle(process.hProcess);
+        return wait == WAIT_OBJECT_0 && exit_code == 0;
+    }
+
+    static std::uint16_t allocate_port() {
+        SOCKET fd = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        if (fd == INVALID_SOCKET) return 0;
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = 0;
+        if (::bind(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+            closesocket(fd);
+            return 0;
+        }
+        int length = sizeof(addr);
+        if (::getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &length) != 0) {
+            closesocket(fd);
+            return 0;
+        }
+        const auto port = ntohs(addr.sin_port);
+        closesocket(fd);
+        return port;
+    }
+
+    bool start_server(const fs::path& sshd, const fs::path& config) {
+        const auto log_path = base_ / "sshd.log";
+        SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+        HANDLE log = CreateFileW(log_path.c_str(), FILE_APPEND_DATA,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, &security, OPEN_ALWAYS,
+            FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (log == INVALID_HANDLE_VALUE) return false;
+
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        startup.dwFlags = STARTF_USESTDHANDLES;
+        startup.hStdOutput = log;
+        startup.hStdError = log;
+        startup.hStdInput = CreateFileW(L"NUL", GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE, &security, OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (startup.hStdInput == INVALID_HANDLE_VALUE) {
+            CloseHandle(log);
+            return false;
+        }
+        PROCESS_INFORMATION process{};
+        std::wstring command = L"\"" + sshd.wstring() + L"\" -D -e -f \"" +
+                               config.wstring() + L"\"";
+        const BOOL created = CreateProcessW(sshd.c_str(), command.data(),
+            nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
+            nullptr, base_.c_str(), &startup, &process);
+        CloseHandle(log);
+        CloseHandle(startup.hStdInput);
+        if (!created) return false;
+        process_ = process;
+
+        job_ = CreateJobObjectW(nullptr, nullptr);
+        if (job_) {
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+            limits.BasicLimitInformation.LimitFlags =
+                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            (void)SetInformationJobObject(job_, JobObjectExtendedLimitInformation,
+                                          &limits, sizeof(limits));
+            (void)AssignProcessToJobObject(job_, process_.hProcess);
+        }
+        const auto deadline = std::chrono::steady_clock::now() +
+                              std::chrono::seconds(8);
+        while (std::chrono::steady_clock::now() < deadline) {
+            if (WaitForSingleObject(process_.hProcess, 0) == WAIT_OBJECT_0)
+                return false;
+            SOCKET probe = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+            if (probe != INVALID_SOCKET) {
+                sockaddr_in addr{};
+                addr.sin_family = AF_INET;
+                addr.sin_port = htons(port_);
+                inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+                if (::connect(probe, reinterpret_cast<sockaddr*>(&addr),
+                              sizeof(addr)) == 0) {
+                    closesocket(probe);
+                    return true;
+                }
+                closesocket(probe);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        }
+        return false;
+    }
+
+    fs::path base_;
+    std::uint16_t port_ = 0;
+    std::string user_key_;
+    std::string wrong_key_;
+    std::string remote_path_;
+    std::string content_;
+    HANDLE job_ = nullptr;
+    PROCESS_INFORMATION process_{};
+};
+
+TEST(SftpSshdIntegration, SessionAuthFailureReleasesFlowAndWriteBudgets) {
+    WindowsSshdFixture sshd;
+    if (!sshd.setup())
+        GTEST_SKIP() << "Windows OpenSSH fixture unavailable: " << sshd.debug_log();
+
+    DownloadOptions options;
+    options.client_private_key = sshd.wrong_private_key();
+    options.http_username = WindowsSshdFixture::user();
+    options.max_retries = 0;
+
+    TransferSessionParameters parameters;
+    parameters.task = {"sftp-session", 1};
+    parameters.generation = 1;
+    parameters.url = "sftp://" + WindowsSshdFixture::user() + "@127.0.0.1:" +
+        std::to_string(sshd.port()) + sshd.remote_path();
+    parameters.output_path = sshd.output_path("auth_fail.bin");
+    parameters.options = options;
+    parameters.flow_budget = std::make_shared<DataFlowBudget>(1, 1, 1);
+    parameters.write_buffer_budget = std::make_shared<PendingWriteBudget>(
+        1024 * 1024, 32 * 1024);
+    auto session = SftpHandler{}.create_session(parameters);
+    ASSERT_NE(session, nullptr);
+    TransferEventGate gate(parameters.task, parameters.generation, {});
+    TransferEventEmitter events(parameters.task, parameters.generation, gate);
+    TransferWriteBarrier writes;
+    EXPECT_THROW(session->run(events, writes, [] { return false; }), NetworkException);
+    EXPECT_EQ(parameters.flow_budget->active(), 0u);
+    EXPECT_EQ(parameters.write_buffer_budget->used_bytes(), 0u);
+    EXPECT_FALSE(fs::exists(parameters.output_path));
+}
+
+TEST(SftpSshdIntegration, SessionReadInterruptionReleasesChannelAndBudgets) {
+    WindowsSshdFixture sshd;
+    if (!sshd.setup())
+        GTEST_SKIP() << "Windows OpenSSH fixture unavailable: " << sshd.debug_log();
+    ASSERT_TRUE(sshd.set_remote_content(std::string(16 * 1024 * 1024, 'R')));
+
+    DownloadOptions options;
+    options.client_private_key = sshd.private_key();
+    options.http_username = WindowsSshdFixture::user();
+    options.max_retries = 0;
+    options.timeout_seconds = 3;
+    options.speed_limit = 4 * 1024 * 1024;
+
+    TransferSessionParameters parameters;
+    parameters.task = {"sftp-session", 2};
+    parameters.generation = 1;
+    parameters.url = "sftp://" + WindowsSshdFixture::user() + "@127.0.0.1:" +
+        std::to_string(sshd.port()) + sshd.remote_path();
+    parameters.output_path = sshd.output_path("interrupted.bin");
+    parameters.options = options;
+    parameters.flow_budget = std::make_shared<DataFlowBudget>(1, 1, 1);
+    parameters.write_buffer_budget = std::make_shared<PendingWriteBudget>(
+        1024 * 1024, 32 * 1024);
+    auto session = SftpHandler{}.create_session(parameters);
+    ASSERT_NE(session, nullptr);
+
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool saw_progress = false;
+    TransferEventGate gate(parameters.task, parameters.generation,
+        [&](const TransferEvent& event) {
+            if (event.kind == TransferEventKind::Progress && event.downloaded > 0) {
+                std::lock_guard<std::mutex> lock(mutex);
+                saw_progress = true;
+                changed.notify_all();
+            }
+        });
+    TransferEventEmitter events(parameters.task, parameters.generation, gate);
+    TransferWriteBarrier writes;
+    std::exception_ptr failure;
+    std::thread worker([&] {
+        try { session->run(events, writes, [] { return false; }); }
+        catch (...) { failure = std::current_exception(); }
+    });
+
+    bool progressed = false;
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        progressed = changed.wait_for(lock, std::chrono::seconds(10),
+                                      [&] { return saw_progress; });
+    }
+    sshd.stop();
+    worker.join();
+    if (!progressed && failure) {
+        try {
+            std::rethrow_exception(failure);
+        } catch (const std::exception& e) {
+            ADD_FAILURE() << "session did not reach progress before interruption; error: "
+                          << e.what() << "\nsshd log:\n" << sshd.debug_log();
+            return;
+        }
+    }
+    ASSERT_TRUE(progressed) << "SFTP session made no progress before interruption\n"
+                            << sshd.debug_log();
+    ASSERT_NE(failure, nullptr) << "interrupted SFTP session unexpectedly succeeded";
+    try {
+        std::rethrow_exception(failure);
+    } catch (const NetworkException&) {
+        SUCCEED();
+    } catch (const std::exception& e) {
+        FAIL() << "expected NetworkException, got: " << e.what();
+    }
+    EXPECT_EQ(parameters.flow_budget->active(), 0u);
+    EXPECT_EQ(parameters.write_buffer_budget->used_bytes(), 0u);
+    EXPECT_FALSE(fs::exists(parameters.output_path));
+    std::error_code ec;
+    fs::remove(parameters.output_path + ".falcon.tmp", ec);
+}
+
+} // namespace
 
 #else  // !_WIN32 && FALCON_ENABLE_SFTP_PLUGIN
 

@@ -20,6 +20,7 @@
 #include <falcon/event_listener.hpp>
 #include <falcon/exceptions.hpp>
 #include <falcon/logger.hpp>
+#include <falcon/output_committer.hpp>
 #include <falcon/protocols/fs_rename.hpp>
 
 #include <libssh2.h>
@@ -172,6 +173,7 @@ struct Libssh2GlobalGuard {
 
 /// 连接资源 RAII：socket / SSH 会话 / SFTP 子系统按序清理
 struct SftpConnection {
+    std::unique_ptr<Libssh2GlobalGuard> global_guard;
     socket_t fd = kInvalidSocket;
     LIBSSH2_SESSION* session = nullptr;
     LIBSSH2_SFTP* sftp = nullptr;
@@ -376,8 +378,8 @@ void authenticate(LIBSSH2_SESSION* session,
 std::unique_ptr<SftpConnection>
 open_sftp_connection(const detail::SftpEndpoint& endpoint,
                      const DownloadOptions& options) {
-    Libssh2GlobalGuard global_guard;
     auto conn = std::make_unique<SftpConnection>();
+    conn->global_guard = std::make_unique<Libssh2GlobalGuard>();
     conn->fd = connect_tcp(endpoint.host, endpoint.port, options.timeout_seconds);
 
     conn->session = libssh2_session_init();
@@ -860,7 +862,262 @@ void download_once(DownloadTask::Ptr task, IEventListener* listener,
     task->set_status(TaskStatus::Completed);
 }
 
+BytesPerSecond sftp_session_rate_limit(
+    const TransferSessionParameters& parameters) {
+    const auto task_limit = current_rate_limit(parameters);
+    const auto option_limit = parameters.options.speed_limit;
+    return task_limit == 0 ? option_limit
+        : option_limit == 0 ? task_limit : (std::min)(task_limit, option_limit);
+}
+
+bool sftp_charge_task_rate(BandwidthBudget& budget,
+                           const TransferSessionParameters& parameters,
+                           Bytes bytes,
+                           const std::function<bool()>& cancelled) {
+    auto remaining = bytes;
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::seconds(30);
+    while (remaining > 0) {
+        const auto amount = (std::min)(remaining, Bytes{32 * 1024});
+        for (;;) {
+            if (cancelled()) return false;
+            budget.set_rate(sftp_session_rate_limit(parameters));
+            if (budget.try_consume(amount)) break;
+            if (std::chrono::steady_clock::now() >= deadline) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        remaining -= amount;
+    }
+    return true;
+}
+
+class SftpTransferSession final : public TransferSession {
+public:
+    explicit SftpTransferSession(TransferSessionParameters parameters)
+        : parameters_(std::move(parameters)) {}
+
+    const TransferSessionParameters& parameters() const noexcept override {
+        return parameters_;
+    }
+
+    Capabilities capabilities() const noexcept override {
+        return {static_cast<bool>(parameters_.flow_budget), true,
+                static_cast<bool>(parameters_.write_buffer_budget)};
+    }
+
+    void run(TransferEventEmitter& events, TransferWriteBarrier& writes,
+             const std::function<bool()>& cancelled) override {
+        if (cancelled()) return;
+        const auto endpoint = detail::parse_sftp_url(parameters_.url,
+                                                      parameters_.options);
+        if (endpoint.user.empty()) {
+            throw NetworkException(
+                "SFTP: no username (provide it in the URL or http_username)");
+        }
+        const auto task_key = parameters_.task.node_id + ":" +
+                              std::to_string(parameters_.task.task_id);
+        std::optional<DataFlowBudget::Lease> flow;
+        if (parameters_.flow_budget) {
+            flow = parameters_.flow_budget->acquire(
+                task_key, endpoint.host + ":" + std::to_string(endpoint.port),
+                std::chrono::seconds(30), cancelled, parameters_.flow_weight);
+            if (!flow) {
+                if (cancelled()) return;
+                throw NetworkException("SFTP: timed out waiting for a data-flow slot");
+            }
+        }
+
+        const auto temp_path = parameters_.output_path + ".falcon.tmp";
+        BandwidthBudget task_rate_budget(sftp_session_rate_limit(parameters_),
+                                         1024 * 1024);
+        Bytes last_reported = 0;
+        auto last_update = std::chrono::steady_clock::now();
+        const auto& options = parameters_.options;
+
+        for (std::size_t attempt = 0; attempt <= options.max_retries; ++attempt) {
+            if (cancelled() || writes.closed()) return;
+            try {
+                auto connection = open_sftp_connection(endpoint, options);
+                LIBSSH2_SFTP_ATTRIBUTES attributes {};
+                if (libssh2_sftp_stat(connection->sftp, endpoint.path.c_str(),
+                                      &attributes) != 0) {
+                    throw NetworkException(session_error(
+                        connection->session,
+                        "SFTP: remote stat failed for " + endpoint.path));
+                }
+                if (LIBSSH2_SFTP_S_ISDIR(attributes.permissions)) {
+                    throw NetworkException("SFTP: remote path is a directory: " +
+                                           endpoint.path);
+                }
+                const Bytes total = static_cast<Bytes>(attributes.filesize);
+                FileInfo file_info;
+                file_info.url = parameters_.url;
+                file_info.filename = detail::remote_basename(endpoint.path);
+                file_info.total_size = total;
+                file_info.supports_resume = true;
+                events.emit(TransferEventKind::FileInfo, 0, total, 0, {}, file_info);
+
+                Bytes start_offset = options.resume_enabled
+                    ? file_size_or_zero(temp_path) : 0;
+                if (start_offset > total) start_offset = 0;
+                std::ofstream file;
+                file.open(temp_path, std::ios::binary |
+                    (options.resume_enabled && start_offset > 0
+                        ? std::ios::app : std::ios::trunc));
+                if (!file) {
+                    throw FileIOException("SFTP: failed to open output file: " +
+                                          temp_path);
+                }
+
+                Bytes session_bytes = 0;
+                if (total > 0 && start_offset < total) {
+                    LIBSSH2_SFTP_HANDLE* handle = libssh2_sftp_open(
+                        connection->sftp, endpoint.path.c_str(),
+                        LIBSSH2_FXF_READ, 0);
+                    if (!handle) {
+                        throw NetworkException(session_error(
+                            connection->session,
+                            "SFTP: remote open failed for " + endpoint.path));
+                    }
+                    struct HandleCloser {
+                        LIBSSH2_SFTP_HANDLE* handle;
+                        ~HandleCloser() {
+                            if (handle) libssh2_sftp_close(handle);
+                        }
+                    } handle_closer {handle};
+                    if (start_offset > 0) {
+                        libssh2_sftp_seek64(handle, start_offset);
+                    }
+
+                    char buffer[32768];
+                    for (;;) {
+                        if (cancelled() || writes.closed()) return;
+                        std::size_t request_size = sizeof(buffer);
+                        std::optional<PendingWriteBudget::Reservation> reservation;
+                        if (parameters_.write_buffer_budget) {
+                            const auto cap = parameters_.write_buffer_budget->limit_bytes();
+                            request_size = (std::min)(request_size,
+                                (std::max<std::size_t>)(1, cap));
+                            reservation = parameters_.write_buffer_budget->reserve(
+                                request_size, std::chrono::seconds(30), cancelled);
+                            if (!reservation) {
+                                if (cancelled()) return;
+                                throw NetworkException(
+                                    "SFTP: timed out waiting for write-buffer capacity");
+                            }
+                        }
+                        const auto count = libssh2_sftp_read(handle, buffer,
+                                                             request_size);
+                        if (count == LIBSSH2_ERROR_EAGAIN) continue;
+                        if (count < 0) {
+                            throw NetworkException(session_error(
+                                connection->session,
+                                "SFTP: read failed (code " +
+                                    std::to_string(count) + ")"));
+                        }
+                        if (count == 0) break;
+
+                        const auto bytes = static_cast<Bytes>(count);
+                        if (!sftp_charge_task_rate(task_rate_budget, parameters_,
+                                                   bytes, cancelled)) {
+                            if (cancelled()) return;
+                            throw NetworkException(
+                                "SFTP: timed out waiting for task rate limit");
+                        }
+                        if (parameters_.bandwidth_budget &&
+                            !parameters_.bandwidth_budget->consume(
+                                bytes, std::chrono::seconds(30), cancelled)) {
+                            if (cancelled()) return;
+                            throw NetworkException(
+                                "SFTP: timed out waiting for shared bandwidth budget");
+                        }
+                        if (!writes.write([&] {
+                                file.write(buffer, static_cast<std::streamsize>(count));
+                                if (!file) {
+                                    throw FileIOException(
+                                        "SFTP: disk write failed for " + temp_path);
+                                }
+                            })) return;
+
+                        session_bytes += bytes;
+                        const Bytes downloaded = start_offset + session_bytes;
+                        const auto now = std::chrono::steady_clock::now();
+                        const auto elapsed = std::chrono::duration_cast<
+                            std::chrono::milliseconds>(now - last_update);
+                        if (downloaded > last_reported && elapsed.count() >= 200) {
+                            const auto speed = static_cast<BytesPerSecond>(
+                                (downloaded - last_reported) * 1000 /
+                                static_cast<Bytes>(elapsed.count()));
+                            events.emit(TransferEventKind::Progress, downloaded,
+                                        total, speed);
+                            last_reported = downloaded;
+                            last_update = now;
+                        }
+                    }
+                }
+
+                file.flush();
+                if (!file) throw FileIOException("SFTP: flush failed for " + temp_path);
+                file.close();
+                if (total > 0 && start_offset + session_bytes != total) {
+                    throw NetworkException(
+                        "SFTP: remote file truncated or changed (got " +
+                        std::to_string(start_offset + session_bytes) + " of " +
+                        std::to_string(total) + " bytes)");
+                }
+                if (cancelled() || writes.closed()) return;
+
+                std::string commit_error;
+                bool committed = false;
+                if (!writes.write([&] {
+                        committed = OutputCommitter::commit(
+                            temp_path, parameters_.output_path, &commit_error);
+                    })) return;
+                if (cancelled()) return;
+                if (!committed) {
+                    throw FileIOException("SFTP: output publication failed: " +
+                                          commit_error);
+                }
+
+                const Bytes downloaded = total > 0
+                    ? total : start_offset + session_bytes;
+                events.emit(TransferEventKind::Progress, downloaded, total, 0);
+                events.emit(TransferEventKind::OutputReady, downloaded, total, 0,
+                            parameters_.output_path);
+                if (events.emit(TransferEventKind::Completed, downloaded, total)) {
+                    (void)OutputCommitter::complete(parameters_.output_path);
+                }
+                return;
+            } catch (...) {
+                if (cancelled() || writes.closed()) return;
+                if (attempt >= options.max_retries) throw;
+            }
+
+            auto retry_delay = (std::min<std::uint64_t>(
+                options.retry_delay_seconds, 3600));
+            for (std::size_t retry = 0; retry < attempt && retry_delay < 3600;
+                 ++retry) {
+                retry_delay = (std::min<std::uint64_t>(3600, retry_delay * 2));
+            }
+            const auto deadline = std::chrono::steady_clock::now() +
+                                  std::chrono::seconds(retry_delay);
+            while (!cancelled() && !writes.closed() &&
+                   std::chrono::steady_clock::now() < deadline) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+        }
+    }
+
+private:
+    TransferSessionParameters parameters_;
+};
+
 } // namespace
+
+std::unique_ptr<TransferSession> SftpHandler::create_session(
+    const TransferSessionParameters& parameters) {
+    return std::make_unique<SftpTransferSession>(parameters);
+}
 
 void SftpHandler::download(DownloadTask::Ptr task, IEventListener* listener) {
     if (!task) return;

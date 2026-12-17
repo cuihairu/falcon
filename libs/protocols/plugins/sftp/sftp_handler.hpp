@@ -20,7 +20,7 @@ namespace falcon::protocols {
 /// 离线比对，跳过（跳过列表内条目不构成 mismatch 证据）。
 /// 断点续传：REST/偏移语义 —— `.falcon.tmp` 临时文件尺寸为续传起点，
 /// libssh2_sftp_seek64 定位后追加。
-class SftpHandler : public IProtocolHandler {
+class SftpHandler : public IProtocolHandler, public ITransferSessionProvider {
 public:
     std::string protocol_name() const override;
     std::vector<std::string> supported_schemes() const override;
@@ -28,6 +28,8 @@ public:
     FileInfo get_file_info(const std::string& url,
                            const DownloadOptions& options) override;
     void download(DownloadTask::Ptr task, IEventListener* listener) override;
+    std::unique_ptr<TransferSession> create_session(
+        const TransferSessionParameters& parameters) override;
     void pause(DownloadTask::Ptr task) override;
     void resume(DownloadTask::Ptr task, IEventListener* listener) override;
     void cancel(DownloadTask::Ptr task) override;
