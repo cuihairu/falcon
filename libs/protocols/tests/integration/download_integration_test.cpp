@@ -14,6 +14,7 @@
 #include <future>
 #include <thread>
 #include <chrono>
+#include <atomic>
 #include <cstdlib>
 #include <algorithm>
 #include <climits>
@@ -23,6 +24,7 @@
 #include <sstream>
 #include <unordered_map>
 #include <vector>
+#include <mutex>
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -85,6 +87,8 @@ std::filesystem::path make_unique_test_dir(const char* prefix) {
 
 class LocalHttpServer {
 public:
+    enum class ResponseMode { Normal, DisconnectMidBody, ChangeVersion };
+
     LocalHttpServer() = default;
     ~LocalHttpServer() { stop(); }
 
@@ -96,6 +100,18 @@ public:
             path.insert(path.begin(), '/');
         }
         routes_[std::move(path)] = Route{std::move(data), std::move(content_type)};
+    }
+
+    void set_response_mode(ResponseMode mode) {
+        mode_.store(mode);
+        version_request_count_.store(0);
+    }
+
+    std::size_t request_count() const noexcept { return request_count_.load(); }
+
+    std::vector<std::string> requested_ranges() const {
+        std::lock_guard<std::mutex> lock(request_mutex_);
+        return requested_ranges_;
     }
 
     bool start() {
@@ -182,6 +198,47 @@ public:
 
     std::string base_url() const {
         return "http://127.0.0.1:" + std::to_string(port_);
+    }
+
+    // Direct fixture probe; returns the complete HTTP response including headers.
+    std::string request(const std::string& path, const std::string& range = {}) const {
+        const int fd = static_cast<int>(::socket(AF_INET, SOCK_STREAM, 0));
+        if (fd < 0) return {};
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = htons(port_);
+        if (::connect(
+#ifdef _WIN32
+                static_cast<SOCKET>(fd),
+#else
+                fd,
+#endif
+                reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+            close_socket(fd);
+            return {};
+        }
+        std::string request_line = "GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\n";
+        if (!range.empty()) request_line += "Range: " + range + "\r\n";
+        request_line += "Connection: close\r\n\r\n";
+        if (!send_all(fd, request_line.data(), request_line.size())) {
+            close_socket(fd);
+            return {};
+        }
+        std::string response;
+        char buffer[4096];
+        while (true) {
+#ifdef _WIN32
+            const int count = ::recv(static_cast<SOCKET>(fd), buffer,
+                                     static_cast<int>(sizeof(buffer)), 0);
+#else
+            const auto count = ::recv(fd, buffer, sizeof(buffer), 0);
+#endif
+            if (count <= 0) break;
+            response.append(buffer, static_cast<std::size_t>(count));
+        }
+        close_socket(fd);
+        return response;
     }
 
 private:
@@ -352,6 +409,14 @@ private:
             }
         }
 
+        const auto request_number = ++request_count_;
+        const auto range_header = headers.find("range");
+        {
+            std::lock_guard<std::mutex> lock(request_mutex_);
+            requested_ranges_.push_back(range_header == headers.end()
+                ? std::string{} : range_header->second);
+        }
+
         auto route_it = routes_.find(path);
         if (route_it == routes_.end()) {
             const char* resp = "HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
@@ -362,6 +427,16 @@ private:
 
         const Route& route = route_it->second;
         const std::size_t total = route.data.size();
+        const auto mode = mode_.load();
+        std::vector<std::uint8_t> changed_body;
+        const std::vector<std::uint8_t>* response_body = &route.data;
+        if (mode == ResponseMode::ChangeVersion) {
+            changed_body = route.data;
+            if (!changed_body.empty() && version_request_count_.fetch_add(1) > 0) {
+                changed_body.front() ^= 0x01;
+            }
+            response_body = &changed_body;
+        }
 
         bool has_range = false;
         std::size_t range_start = 0;
@@ -393,14 +468,22 @@ private:
         }
         oss << "Content-Type: " << route.content_type << "\r\n";
         oss << "Accept-Ranges: bytes\r\n";
+        if (mode == ResponseMode::ChangeVersion) {
+            oss << "ETag: \"fixture-v" << request_number << "\"\r\n";
+        } else {
+            oss << "ETag: \"fixture-stable\"\r\n";
+        }
         oss << "Connection: close\r\n\r\n";
 
         std::string header_blob = oss.str();
         (void)send_all(fd, header_blob.data(), header_blob.size());
 
         if (!is_head && total > 0) {
-            const std::uint8_t* begin = route.data.data() + (has_range ? range_start : 0);
+            const std::uint8_t* begin = response_body->data() + (has_range ? range_start : 0);
             std::size_t to_send = has_range ? (range_end - range_start + 1) : total;
+            if (mode == ResponseMode::DisconnectMidBody) {
+                to_send = std::min(to_send, std::max<std::size_t>(1, to_send / 2));
+            }
             (void)send_all(fd, reinterpret_cast<const char*>(begin), to_send);
         }
 
@@ -413,9 +496,66 @@ private:
     std::thread accept_thread_;
     std::vector<std::thread> client_threads_;
     std::unordered_map<std::string, Route> routes_;
+    std::atomic<ResponseMode> mode_{ResponseMode::Normal};
+    std::atomic<std::size_t> request_count_{0};
+    std::atomic<std::size_t> version_request_count_{0};
+    mutable std::mutex request_mutex_;
+    std::vector<std::string> requested_ranges_;
 };
 
 } // namespace
+
+TEST(LocalHttpTestSource, SwitchesResponseModesAndRecordsRangeRequests) {
+    LocalHttpServer server;
+    const std::string payload = "0123456789";
+    server.add_file("/fixed.bin",
+                    std::vector<std::uint8_t>(payload.begin(), payload.end()),
+                    "application/octet-stream");
+    ASSERT_TRUE(server.start());
+
+    const auto body_of = [](const std::string& response) {
+        const auto separator = response.find("\r\n\r\n");
+        return separator == std::string::npos
+            ? std::string{} : response.substr(separator + 4);
+    };
+    const auto header_value = [](const std::string& response,
+                                 const std::string& name) {
+        const auto start = response.find(name + ": ");
+        if (start == std::string::npos) return std::string{};
+        const auto value_start = start + name.size() + 2;
+        const auto end = response.find("\r\n", value_start);
+        return response.substr(value_start, end - value_start);
+    };
+
+    const auto full = server.request("/fixed.bin");
+    EXPECT_NE(full.find("HTTP/1.1 200 OK"), std::string::npos);
+    EXPECT_EQ(body_of(full), payload);
+
+    const auto partial = server.request("/fixed.bin", "bytes=2-5");
+    EXPECT_NE(partial.find("HTTP/1.1 206 Partial Content"), std::string::npos);
+    EXPECT_NE(partial.find("Content-Range: bytes 2-5/10"), std::string::npos);
+    EXPECT_EQ(body_of(partial), "2345");
+
+    server.set_response_mode(LocalHttpServer::ResponseMode::DisconnectMidBody);
+    const auto disconnected = server.request("/fixed.bin");
+    EXPECT_NE(disconnected.find("HTTP/1.1 200 OK"), std::string::npos);
+    const auto declared_length = static_cast<std::size_t>(
+        std::stoull(header_value(disconnected, "Content-Length")));
+    EXPECT_LT(body_of(disconnected).size(), declared_length);
+
+    server.set_response_mode(LocalHttpServer::ResponseMode::ChangeVersion);
+    const auto version_one = server.request("/fixed.bin");
+    const auto version_two = server.request("/fixed.bin");
+    EXPECT_NE(header_value(version_one, "ETag"), header_value(version_two, "ETag"));
+    EXPECT_EQ(body_of(version_one).size(), body_of(version_two).size());
+    EXPECT_NE(body_of(version_one), body_of(version_two));
+
+    EXPECT_EQ(server.request_count(), 5U);
+    const auto ranges = server.requested_ranges();
+    ASSERT_EQ(ranges.size(), 5U);
+    EXPECT_TRUE(ranges[0].empty());
+    EXPECT_EQ(ranges[1], "bytes=2-5");
+}
 
 class DownloadIntegrationTest : public ::testing::Test {
 protected:
