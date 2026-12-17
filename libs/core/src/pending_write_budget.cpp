@@ -90,6 +90,10 @@ std::size_t PendingWriteBudget::used_bytes() const
     std::lock_guard<std::mutex> lock(state_->mutex);
     return state_->used;
 }
+std::size_t PendingWriteBudget::limit_bytes() const
+{
+    return state_->limit;
+}
 std::size_t PendingWriteBudget::peak_bytes() const
 {
     std::lock_guard<std::mutex> lock(state_->mutex);

@@ -39,6 +39,7 @@ public:
         std::size_t bytes, std::chrono::steady_clock::duration timeout,
         const std::function<bool()>& cancelled = {});
     [[nodiscard]] std::size_t used_bytes() const;
+    [[nodiscard]] std::size_t limit_bytes() const;
     [[nodiscard]] std::size_t peak_bytes() const;
     [[nodiscard]] bool reads_paused() const;
 

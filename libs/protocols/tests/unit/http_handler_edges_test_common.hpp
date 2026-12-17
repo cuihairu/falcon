@@ -29,6 +29,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <iomanip>
 #include <memory>
@@ -144,6 +145,23 @@ public:
 private:
     std::vector<ProgressInfo> updates_;
     mutable std::mutex mutex_;
+};
+
+class SharedBudgetListener : public IEventListener {
+public:
+    SharedBudgetListener()
+        : flow_budget(std::make_shared<DataFlowBudget>(2, 1, 2))
+        , pending_write_budget(std::make_shared<PendingWriteBudget>(1024, 512))
+        , bandwidth_budget(std::make_shared<BandwidthBudget>(0, 64 * 1024)) {}
+
+    TransferBudgetContext query_transfer_budgets(TaskId id) override {
+        return {"http-test:" + std::to_string(id), 1,
+                flow_budget, pending_write_budget, bandwidth_budget};
+    }
+
+    std::shared_ptr<DataFlowBudget> flow_budget;
+    std::shared_ptr<PendingWriteBudget> pending_write_budget;
+    std::shared_ptr<BandwidthBudget> bandwidth_budget;
 };
 
 } // namespace

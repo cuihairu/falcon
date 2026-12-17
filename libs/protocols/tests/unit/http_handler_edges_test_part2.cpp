@@ -265,6 +265,65 @@ TEST_F(HttpHandlerEdgesTest, SlowSegmentedTransferSurvivesTimeoutSeconds) {
     EXPECT_GE(elapsed_ms, 2000);
 }
 
+TEST_F(HttpHandlerEdgesTest, ConcurrentSegmentedTasksShareHttpFlowAndByteBudgets) {
+    const std::string content(16 * 1024, 'b');
+    FakeResponse head;
+    head.headers = {{"Accept-Ranges", "bytes"}};
+    head.body = content;
+    head.support_range = true;
+    server().set_response("/budget.bin", head);
+    server().set_slow_body("/budget.bin", 20'000, 512);
+
+    DownloadOptions options;
+    options.max_connections = 4;
+    options.min_segment_size = 4096;
+    options.max_retries = 0;
+    options.retry_delay_seconds = 0;
+    TempDir dir;
+    auto first = makeTask(9301, server().url("/budget.bin"), dir.file("one.bin"), options);
+    auto second = makeTask(9302, server().url("/budget.bin"), dir.file("two.bin"), options);
+    SharedBudgetListener listener;
+    listener.bandwidth_budget = std::make_shared<BandwidthBudget>(32 * 1024, 16 * 1024);
+
+    const auto started = std::chrono::steady_clock::now();
+    auto one = std::async(std::launch::async, [&] { handler()->download(first, &listener); });
+    auto two = std::async(std::launch::async, [&] { handler()->download(second, &listener); });
+    std::size_t peak_flows = 0;
+    std::size_t peak_first_task = 0;
+    std::size_t peak_second_task = 0;
+    const auto host_key = "127.0.0.1:" + std::to_string(server().port());
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while ((one.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready ||
+            two.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) &&
+           std::chrono::steady_clock::now() < deadline) {
+        peak_flows = std::max(peak_flows, listener.flow_budget->active_for_host(host_key));
+        peak_first_task = std::max(peak_first_task,
+            listener.flow_budget->active_for_task("http-test:9301"));
+        peak_second_task = std::max(peak_second_task,
+            listener.flow_budget->active_for_task("http-test:9302"));
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    ASSERT_EQ(one.wait_for(std::chrono::milliseconds(0)), std::future_status::ready);
+    ASSERT_EQ(two.wait_for(std::chrono::milliseconds(0)), std::future_status::ready);
+    one.get();
+    two.get();
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+
+    EXPECT_EQ(first->status(), TaskStatus::Completed);
+    EXPECT_EQ(second->status(), TaskStatus::Completed);
+    EXPECT_EQ(readFile(first->output_path()), content);
+    EXPECT_EQ(readFile(second->output_path()), content);
+    EXPECT_EQ(listener.flow_budget->active(), 0u);
+    EXPECT_EQ(listener.pending_write_budget->used_bytes(), 0u);
+    EXPECT_LE(listener.pending_write_budget->peak_bytes(), 1024u);
+    EXPECT_GT(peak_flows, 0u);
+    EXPECT_LE(peak_flows, 2u);
+    EXPECT_LE(peak_first_task, 1u);
+    EXPECT_LE(peak_second_task, 1u);
+    EXPECT_EQ(listener.bandwidth_budget->consumed_bytes(), content.size() * 2);
+    EXPECT_GE(elapsed, std::chrono::milliseconds(400)); // shared 32 KiB/s bucket throttles aggregate bytes
+}
+
 #if defined(FALCON_FAILURE_INJECTION)
 
 // ============================================================================

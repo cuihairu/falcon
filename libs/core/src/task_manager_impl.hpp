@@ -732,6 +732,19 @@ public:
         return limit;
     }
 
+    TransferBudgetContext query_transfer_budgets(TaskId task_id) override {
+        TransferBudgetContext context;
+        context.task_key = node_id_ + ":" + std::to_string(task_id);
+        context.flow_budget = flow_budget_;
+        context.pending_write_budget = write_budget_;
+        context.bandwidth_budget = bandwidth_budget_;
+        if (auto task = get_task(task_id)) {
+            context.flow_weight = static_cast<std::uint32_t>(
+                1 + std::max(0, static_cast<int>(task->get_priority())));
+        }
+        return context;
+    }
+
 private:
     static NodeId generate_node_id() {
         try {

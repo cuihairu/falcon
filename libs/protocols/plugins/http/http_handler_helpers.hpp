@@ -9,6 +9,7 @@
 #include <falcon/pull/segmented_puller.hpp>
 #include <falcon/http/stream_reader.hpp>
 #include <falcon/http/range_reader.hpp>
+#include <falcon/event_listener.hpp>
 #include <falcon/exceptions.hpp>
 #include <falcon/logger.hpp>
 #include <algorithm>
@@ -23,6 +24,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <unordered_map>
 
@@ -67,6 +69,72 @@ static size_t range_reader_callback(void* ptr, size_t size, size_t nmemb,
     const auto total = size * nmemb;
     auto* reader = static_cast<http::RangeReader*>(userdata);
     return reader ? reader->consume(ptr, total) : 0;
+}
+
+struct BudgetedRangeReaderContext {
+    http::RangeReader* reader = nullptr;
+    const TransferBudgetContext* budgets = nullptr;
+    std::atomic<bool>* cancelled = nullptr;
+};
+
+static size_t budgeted_range_reader_callback(void* ptr, size_t size,
+                                             size_t nmemb, void* userdata) {
+    if (size != 0 && nmemb > (std::numeric_limits<size_t>::max)() / size) return 0;
+    const size_t total = size * nmemb;
+    auto* context = static_cast<BudgetedRangeReaderContext*>(userdata);
+    if (!context || !context->reader) return 0;
+    const auto is_cancelled = [context] {
+        return context->cancelled && context->cancelled->load(std::memory_order_relaxed);
+    };
+    const auto* budgets = context->budgets;
+    size_t offset = 0;
+    while (offset < total) {
+        if (is_cancelled()) return 0;
+        size_t chunk = total - offset;
+        if (budgets && budgets->pending_write_budget)
+            chunk = (std::min)(chunk, budgets->pending_write_budget->limit_bytes());
+        if (budgets && budgets->bandwidth_budget && budgets->bandwidth_budget->rate() > 0)
+            chunk = (std::min<std::size_t>)(chunk, budgets->bandwidth_budget->burst());
+        if (chunk == 0) return 0;
+
+        std::optional<PendingWriteBudget::Reservation> reservation;
+        if (budgets && budgets->pending_write_budget) {
+            reservation = budgets->pending_write_budget->reserve(
+                chunk, std::chrono::hours(24), is_cancelled);
+            if (!reservation) return 0;
+        }
+        if (budgets && budgets->bandwidth_budget &&
+            !budgets->bandwidth_budget->consume(
+                chunk, std::chrono::hours(24), is_cancelled)) return 0;
+        if (context->reader->consume(static_cast<const char*>(ptr) + offset,
+                                     chunk) != chunk) return 0;
+        offset += chunk;
+    }
+    return total;
+}
+
+static std::string http_budget_host_key(const std::string& url) {
+    const auto scheme = url.find("://");
+    const auto begin = scheme == std::string::npos ? 0 : scheme + 3;
+    const auto end = url.find_first_of("/?#", begin);
+    std::string host = url.substr(begin, end == std::string::npos
+        ? std::string::npos : end - begin);
+    const auto credentials = host.rfind('@');
+    if (credentials != std::string::npos) host.erase(0, credentials + 1);
+    std::transform(host.begin(), host.end(), host.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    std::string scheme_name = scheme == std::string::npos
+        ? std::string{} : url.substr(0, scheme);
+    std::transform(scheme_name.begin(), scheme_name.end(), scheme_name.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const bool ipv6 = !host.empty() && host.front() == '[';
+    const auto ipv6_end = ipv6 ? host.find(']') : std::string::npos;
+    const bool has_port = ipv6 ? (ipv6_end != std::string::npos &&
+                                  ipv6_end + 1 < host.size())
+                               : host.find(':') != std::string::npos;
+    if (!has_port && (scheme_name == "http" || scheme_name == "https"))
+        host += scheme_name == "https" ? ":443" : ":80";
+    return host;
 }
 
 static size_t range_reader_header_callback(char* ptr, size_t size, size_t nmemb,
@@ -419,7 +487,17 @@ static bool download_segment_curl(
     const DownloadOptions& options,
     const std::string& if_range,
     std::atomic<bool>& cancelled,
-    std::atomic<Bytes>& live_progress) {
+    std::atomic<Bytes>& live_progress,
+    const TransferBudgetContext* budgets = nullptr) {
+
+    std::optional<DataFlowBudget::Lease> flow_lease;
+    if (budgets && budgets->flow_budget) {
+        flow_lease = budgets->flow_budget->acquire(
+            budgets->task_key, http_budget_host_key(url), std::chrono::hours(24),
+            [&cancelled] { return cancelled.load(std::memory_order_relaxed); },
+            budgets->flow_weight);
+        if (!flow_lease) return false;
+    }
 
     CURL* curl = curl_easy_init();
     if (!curl) {
@@ -494,8 +572,12 @@ static bool download_segment_curl(
 
     // Configure CURL
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, range_reader_callback);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &range_reader);
+    BudgetedRangeReaderContext budgeted_reader{&range_reader, budgets, &cancelled};
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION,
+                     budgets ? budgeted_range_reader_callback : range_reader_callback);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA,
+                     budgets ? static_cast<void*>(&budgeted_reader)
+                             : static_cast<void*>(&range_reader));
     curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, range_reader_header_callback);
     curl_easy_setopt(curl, CURLOPT_HEADERDATA, &range_reader);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);

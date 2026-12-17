@@ -1,7 +1,12 @@
 #pragma once
 
 #include <falcon/types.hpp>
+#include <falcon/bandwidth_budget.hpp>
+#include <falcon/data_flow_budget.hpp>
+#include <falcon/pending_write_budget.hpp>
 
+#include <cstdint>
+#include <memory>
 #include <string>
 
 namespace falcon {
@@ -40,6 +45,14 @@ inline const char* to_string(TaskStatus status) {
 }
 
 /// Event listener interface for download callbacks
+struct TransferBudgetContext {
+    std::string task_key;
+    std::uint32_t flow_weight = 1;
+    std::shared_ptr<DataFlowBudget> flow_budget;
+    std::shared_ptr<PendingWriteBudget> pending_write_budget;
+    std::shared_ptr<BandwidthBudget> bandwidth_budget;
+};
+
 class IEventListener {
 public:
     virtual ~IEventListener() = default;
@@ -68,6 +81,13 @@ public:
     virtual BytesPerSecond query_speed_limit(TaskId task_id) {
         (void)task_id;
         return 0;
+    }
+
+    /// Shared protocol-neutral quotas for handlers that still use the
+    /// task callback API instead of TransferSession.
+    virtual TransferBudgetContext query_transfer_budgets(TaskId task_id) {
+        (void)task_id;
+        return {};
     }
 
     /// Called when an error occurs

@@ -693,6 +693,11 @@ public:
     void download_segmented(DownloadTask::Ptr task, IEventListener* listener, const FileInfo& info) {
 #ifdef FALCON_USE_CURL
         const auto& options = task->options();
+        TransferBudgetContext transfer_budgets;
+        if (listener) transfer_budgets = listener->query_transfer_budgets(task->id());
+        const TransferBudgetContext* budget_context =
+            (transfer_budgets.flow_budget || transfer_budgets.pending_write_budget ||
+             transfer_budgets.bandwidth_budget) ? &transfer_budgets : nullptr;
 
         // Configure segment downloader
         SegmentConfig seg_config;
@@ -819,7 +824,7 @@ public:
             return download_segment_curl(url, start, end, info.total_size,
                                          output_path, seg_options,
                                          if_range_validator, cancelled,
-                                         live_progress);
+                                         live_progress, budget_context);
         });
 
         // 退出归类以 SegmentDownloader 自身的 failed_ 标志为失败权
