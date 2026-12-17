@@ -23,6 +23,7 @@
 #include <cstring>
 #include <chrono>
 #include <sstream>
+#include <stdexcept>
 #include <unordered_map>
 #include <vector>
 #include <mutex>
@@ -117,6 +118,11 @@ public:
     std::vector<std::string> requested_ranges() const {
         std::lock_guard<std::mutex> lock(request_mutex_);
         return requested_ranges_;
+    }
+
+    std::vector<std::unordered_map<std::string, std::string>> received_headers() const {
+        std::lock_guard<std::mutex> lock(request_mutex_);
+        return received_headers_;
     }
 
     bool start() {
@@ -424,6 +430,7 @@ private:
             std::lock_guard<std::mutex> lock(request_mutex_);
             requested_ranges_.push_back(range_header == headers.end()
                 ? std::string{} : range_header->second);
+            received_headers_.push_back(headers);
         }
 
         auto route_it = routes_.find(path);
@@ -513,6 +520,7 @@ private:
     std::atomic<std::size_t> version_request_count_{0};
     mutable std::mutex request_mutex_;
     std::vector<std::string> requested_ranges_;
+    std::vector<std::unordered_map<std::string, std::string>> received_headers_;
 #ifdef _WIN32
     bool winsock_started_ = false;
 #endif
@@ -683,6 +691,43 @@ bool run_download_baseline(const std::string& label,
     return true;
 }
 
+bool run_provider_contract_download(const std::string& url,
+                                   const DownloadOptions& options,
+                                   const std::vector<std::uint8_t>& payload,
+                                   const std::string& expected_hash,
+                                   const std::filesystem::path& output_dir,
+                                   std::string& error) {
+    DownloadEngine engine;
+    engine.register_handler(protocols::create_http_handler());
+    DownloadOptions task_options = options;
+    task_options.output_directory = output_dir.string();
+    task_options.output_filename = "provider-contract.bin";
+    auto task = engine.add_task(url, task_options);
+    if (!task) {
+        error = "engine rejected provider contract source URL";
+        return false;
+    }
+    FileInfo info = task->file_info();
+    info.expected_sha256 = expected_hash;
+    task->set_file_info(info);
+    if (!engine.start_task(task->id()) || !task->wait_for(std::chrono::seconds(30))) {
+        error = "provider contract task did not finish";
+        return false;
+    }
+    if (task->status() != TaskStatus::Completed) {
+        error = "provider contract download failed: " + task->error_message();
+        return false;
+    }
+    std::ifstream input(task->output_path(), std::ios::binary);
+    std::vector<std::uint8_t> output((std::istreambuf_iterator<char>(input)),
+                                     std::istreambuf_iterator<char>());
+    if (output != payload || sha256_hex(output) != expected_hash) {
+        error = "provider contract output differs from the expected bytes";
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 TEST(DownloadBaselineTest, RecordsThreeHttpExecutionPaths) {
@@ -758,6 +803,76 @@ TEST(DownloadBaselineTest, RecordsThreeHttpExecutionPaths) {
     }
     output.close();
     std::cout << "HTTP download baseline saved to " << report.string() << '\n';
+#endif
+}
+
+TEST(SourceProviderContractTest, DiscoveryTimeoutFallsBackToTaskUrl) {
+#ifndef FALCON_ENABLE_OPENSSL
+    GTEST_SKIP() << "Provider fallback test requires SHA-256 integrity verification";
+#else
+    const std::vector<std::uint8_t> payload{'f', 'a', 'l', 'l', 'b', 'a', 'c', 'k'};
+    const auto expected_hash = sha256_hex(payload);
+    ScopedBaselineDirectory output_dir;
+    LocalHttpServer origin;
+    origin.add_file("/file.bin", payload, "application/octet-stream");
+    ASSERT_TRUE(origin.start());
+
+    DownloadOptions options;
+    options.pull_multi_source = true;
+    options.timeout_seconds = 5;
+    falcon::protocols::set_pull_source_provider(
+        [](const std::string&) -> std::vector<std::string> {
+            throw std::runtime_error("simulated source discovery timeout");
+        });
+    std::string error;
+    const bool ok = run_provider_contract_download(
+        origin.base_url() + "/file.bin", options, payload, expected_hash,
+        output_dir.path, error);
+    falcon::protocols::set_pull_source_provider({});
+    ASSERT_TRUE(ok) << error;
+    EXPECT_GT(origin.request_count(), 0U);
+#endif
+}
+
+TEST(SourceProviderContractTest, PrivateTaskHeadersNeverReachDiscoveredMirror) {
+#ifndef FALCON_ENABLE_OPENSSL
+    GTEST_SKIP() << "Provider privacy test requires SHA-256 integrity verification";
+#else
+    const std::vector<std::uint8_t> payload{'p', 'r', 'i', 'v', 'a', 't', 'e'};
+    const auto expected_hash = sha256_hex(payload);
+    ScopedBaselineDirectory output_dir;
+    LocalHttpServer origin;
+    LocalHttpServer mirror;
+    origin.add_file("/file.bin", payload, "application/octet-stream");
+    mirror.add_file("/mirror.bin", payload, "application/octet-stream");
+    ASSERT_TRUE(origin.start());
+    ASSERT_TRUE(mirror.start());
+
+    DownloadOptions options;
+    options.pull_multi_source = true;
+    options.timeout_seconds = 5;
+    options.headers["Authorization"] = "Bearer private-origin-token";
+    options.headers["Cookie"] = "session=private-origin-cookie";
+    options.headers["X-Private-Token"] = "private-origin-header";
+    falcon::protocols::set_pull_source_provider(
+        [&](const std::string& hash) {
+            EXPECT_EQ(hash, expected_hash);
+            return std::vector<std::string>{mirror.base_url() + "/mirror.bin"};
+        });
+    std::string error;
+    const bool ok = run_provider_contract_download(
+        origin.base_url() + "/file.bin", options, payload, expected_hash,
+        output_dir.path, error);
+    falcon::protocols::set_pull_source_provider({});
+    ASSERT_TRUE(ok) << error;
+
+    const auto mirror_headers = mirror.received_headers();
+    ASSERT_FALSE(mirror_headers.empty());  // probe reaches every candidate
+    for (const auto& headers : mirror_headers) {
+        EXPECT_EQ(headers.count("authorization"), 0U);
+        EXPECT_EQ(headers.count("cookie"), 0U);
+        EXPECT_EQ(headers.count("x-private-token"), 0U);
+    }
 #endif
 }
 

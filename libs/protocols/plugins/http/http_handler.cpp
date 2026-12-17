@@ -186,7 +186,14 @@ public:
             !info.expected_sha256.empty()) {
             std::vector<std::string> provider_urls;
             if (auto provider = pull_source_provider_snapshot()) {
-                provider_urls = provider(info.expected_sha256);
+                try {
+                    provider_urls = provider(info.expected_sha256);
+                } catch (...) {
+                    // Discovery is an optimization. A timed-out or failed
+                    // provider must leave the task URL available as the
+                    // ordinary single-source fallback.
+                    provider_urls.clear();
+                }
             }
             // Provider failures are swallowed host-side (empty vector, §11
             // degradation); a task URL-only pool (pool.size() < 2) must not
