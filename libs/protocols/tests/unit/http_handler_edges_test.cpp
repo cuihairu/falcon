@@ -245,6 +245,53 @@ TEST_F(HttpHandlerEdgesTest, TaskManagerRunsNativeHttpP2spSession) {
     manager.stop();
 }
 
+TEST_F(HttpHandlerEdgesTest, TaskManagerRunsNativeHttpP2spShards) {
+    TempDir dir;
+    FakeResponse response;
+    response.body = std::string(9 * 1024 * 1024, 's');
+    response.support_range = true;
+    server().set_response("/p2sp-shard-task", response);
+    server().set_response("/p2sp-shard-mirror", response);
+
+    protocols::set_pull_source_provider([this](const std::string&) {
+        return std::vector<std::string>{server().url("/p2sp-shard-mirror")};
+    });
+    struct ProviderReset {
+        ~ProviderReset() { protocols::set_pull_source_provider(nullptr); }
+    } reset_provider;
+
+    TaskManagerConfig config;
+    config.node_id = "http-p2sp-shard-session-node";
+    config.cleanup_interval = std::chrono::seconds{0};
+    TaskManager manager(config);
+    manager.start();
+
+    DownloadOptions options;
+    options.pull_multi_source = true;
+    options.resume_enabled = true;
+    options.max_connections = 2;
+    auto task = std::make_shared<DownloadTask>(804,
+        server().url("/p2sp-shard-task"), options);
+    task->set_output_path(dir.file("p2sp-shards.bin"));
+    FileInfo info;
+    info.url = task->url();
+    info.total_size = response.body.size();
+    info.supports_resume = true;
+    info.expected_sha256 = FileHasher::calculate(
+        response.body.data(), response.body.size(), HashAlgorithm::SHA256);
+    task->set_file_info(info);
+    task->set_handler(std::make_shared<protocols::HttpHandler>());
+    ASSERT_EQ(manager.add_task(task), 804U);
+    ASSERT_TRUE(manager.start_task(804));
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds{30}));
+
+    EXPECT_EQ(task->status(), TaskStatus::Completed);
+    EXPECT_EQ(readFile(task->output_path()), response.body);
+    ASSERT_TRUE(task->get_verification().has_value());
+    EXPECT_EQ(task->get_verification()->status, VerificationStatus::Passed);
+    manager.stop();
+}
+
 
 //==============================================================================
 // get_file_info：响应头解析与 filename 推导
