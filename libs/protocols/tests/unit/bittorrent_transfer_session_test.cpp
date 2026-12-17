@@ -4,6 +4,8 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <chrono>
+#include <cstdint>
 
 namespace falcon::protocols {
 namespace {
@@ -40,7 +42,7 @@ private:
 };
 
 TEST(BitTorrentTransferSessionTest,
-     OneNativeSessionOwnsPeerAndPieceCallbacksWithoutCorePieceSplitting) {
+     OneNativeSessionOwnsCallbacksAndChargesWireBytesAcrossBurstBoundary) {
     TransferSessionParameters parameters;
     parameters.task = {"bt-node", 91};
     parameters.generation = 4;
@@ -48,7 +50,12 @@ TEST(BitTorrentTransferSessionTest,
     parameters.flow_budget = std::make_shared<DataFlowBudget>(1, 1, 1);
     parameters.rate_limit = 123;
     parameters.rate_limit_provider = [] { return BytesPerSecond{123}; };
-    parameters.bandwidth_budget = std::make_shared<BandwidthBudget>(0, 16);
+    auto budget_time = std::make_shared<std::atomic<std::int64_t>>(0);
+    parameters.bandwidth_budget = std::make_shared<BandwidthBudget>(
+        10, 4, [budget_time] {
+            const auto ticks = budget_time->fetch_add(1);
+            return BandwidthBudget::Clock::time_point(std::chrono::seconds(ticks));
+        });
 
     int creations = 0;
     int runs = 0;
