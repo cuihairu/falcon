@@ -1,6 +1,8 @@
 #include <falcon/output_committer.hpp>
 
 #include <filesystem>
+#include <charconv>
+#include <cstdint>
 #include <fstream>
 #include <system_error>
 
@@ -17,6 +19,17 @@ namespace {
 std::filesystem::path intent_path(const std::filesystem::path& final_path)
 {
     return final_path.string() + ".falcon.commit";
+}
+
+bool file_identity(const std::filesystem::path& path, std::uintmax_t& size,
+                   std::int64_t& modified, std::error_code& ec)
+{
+    size = std::filesystem::file_size(path, ec);
+    if (ec) return false;
+    const auto stamp = std::filesystem::last_write_time(path, ec);
+    if (ec) return false;
+    modified = static_cast<std::int64_t>(stamp.time_since_epoch().count());
+    return true;
 }
 
 bool flush_file(const std::filesystem::path& path, std::string* error)
@@ -94,6 +107,28 @@ bool write_intent(const std::filesystem::path& source,
                   const std::filesystem::path& final_path,
                   std::string* error)
 {
+    std::uintmax_t size = 0;
+    std::int64_t modified = 0;
+    std::error_code metadata_ec;
+    if (!file_identity(source, size, modified, metadata_ec)) {
+        if (error) *error = "Cannot read staged output identity: " + metadata_ec.message();
+        return false;
+    }
+    std::uintmax_t old_size = 0;
+    std::int64_t old_modified = 0;
+    bool destination_existed = false;
+    const auto destination_status = std::filesystem::symlink_status(final_path, metadata_ec);
+    if (!metadata_ec && std::filesystem::exists(destination_status)) {
+        if (!std::filesystem::is_regular_file(destination_status) ||
+            !file_identity(final_path, old_size, old_modified, metadata_ec)) {
+            if (error) *error = "Existing destination is not a regular file";
+            return false;
+        }
+        destination_existed = true;
+    } else if (metadata_ec && metadata_ec != std::errc::no_such_file_or_directory) {
+        if (error) *error = "Cannot inspect existing destination: " + metadata_ec.message();
+        return false;
+    }
     const auto intent = intent_path(final_path);
     const auto staged = intent.string() + ".tmp";
     {
@@ -102,7 +137,10 @@ bool write_intent(const std::filesystem::path& source,
             if (error) *error = "Cannot create output commit intent";
             return false;
         }
-        out << source.string() << '\n' << final_path.string() << '\n';
+        out << source.string() << '\n' << final_path.string() << '\n'
+            << size << '\n' << modified << '\n'
+            << (destination_existed ? 1 : 0) << '\n'
+            << old_size << '\n' << old_modified << '\n';
         out.flush();
         if (!out) {
             if (error) *error = "Cannot write output commit intent";
@@ -168,12 +206,46 @@ bool OutputCommitter::recover(const std::string& final_path, std::string* error)
     }
     std::string source_text;
     std::string destination_text;
+    std::string size_text;
+    std::string modified_text;
+    std::string existed_text;
+    std::string old_size_text;
+    std::string old_modified_text;
     std::string trailing;
     std::getline(in, source_text);
     std::getline(in, destination_text);
+    std::getline(in, size_text);
+    std::getline(in, modified_text);
+    std::getline(in, existed_text);
+    std::getline(in, old_size_text);
+    std::getline(in, old_modified_text);
     const bool has_trailing = static_cast<bool>(std::getline(in, trailing));
     in.close();
-    if (has_trailing || source_text.empty() || destination_text != final_path) {
+    std::uintmax_t expected_size = 0;
+    std::uintmax_t old_size = 0;
+    std::int64_t expected_modified = 0;
+    std::int64_t old_modified = 0;
+    unsigned destination_existed = 0;
+    const auto size_parse = std::from_chars(size_text.data(),
+        size_text.data() + size_text.size(), expected_size);
+    const auto modified_parse = std::from_chars(modified_text.data(),
+        modified_text.data() + modified_text.size(), expected_modified);
+    const auto existed_parse = std::from_chars(existed_text.data(),
+        existed_text.data() + existed_text.size(), destination_existed);
+    const auto old_size_parse = std::from_chars(old_size_text.data(),
+        old_size_text.data() + old_size_text.size(), old_size);
+    const auto old_modified_parse = std::from_chars(old_modified_text.data(),
+        old_modified_text.data() + old_modified_text.size(), old_modified);
+    if (has_trailing || source_text.empty() || destination_text != final_path ||
+        size_parse.ec != std::errc{} || size_parse.ptr != size_text.data() + size_text.size() ||
+        modified_parse.ec != std::errc{} ||
+        modified_parse.ptr != modified_text.data() + modified_text.size() ||
+        existed_parse.ec != std::errc{} ||
+        existed_parse.ptr != existed_text.data() + existed_text.size() ||
+        destination_existed > 1 || old_size_parse.ec != std::errc{} ||
+        old_size_parse.ptr != old_size_text.data() + old_size_text.size() ||
+        old_modified_parse.ec != std::errc{} ||
+        old_modified_parse.ptr != old_modified_text.data() + old_modified_text.size()) {
         if (error) *error = "Invalid output commit intent";
         return false;
     }
@@ -186,11 +258,45 @@ bool OutputCommitter::recover(const std::string& final_path, std::string* error)
             if (error) *error = "Pending output commit source is not a regular file";
             return false;
         }
+        std::uintmax_t source_size = 0;
+        std::int64_t source_modified = 0;
+        if (!file_identity(source, source_size, source_modified, ec) ||
+            source_size != expected_size || source_modified != expected_modified) {
+            if (error) *error = "Pending output commit source changed after intent was written";
+            return false;
+        }
+        const auto destination_status = std::filesystem::symlink_status(destination, ec);
+        const bool destination_now_exists = !ec &&
+            std::filesystem::exists(destination_status);
+        if ((destination_existed == 0 && destination_now_exists) ||
+            (destination_existed == 1 && (!destination_now_exists ||
+             !std::filesystem::is_regular_file(destination_status)))) {
+            if (error) *error = "Destination changed after output commit intent was written";
+            return false;
+        }
+        if (destination_existed == 1) {
+            std::uintmax_t current_size = 0;
+            std::int64_t current_modified = 0;
+            if (!file_identity(destination, current_size, current_modified, ec) ||
+                current_size != old_size || current_modified != old_modified) {
+                if (error) *error = "Destination changed after output commit intent was written";
+                return false;
+            }
+        }
         if (!flush_file(source, error) || !publish(source, destination, error) ||
             !flush_directory(destination, error)) return false;
-    } else if (!std::filesystem::is_regular_file(destination, ec) || ec) {
-        if (error) *error = "Pending output commit source and destination are both unavailable";
-        return false;
+    } else {
+        if (!std::filesystem::is_regular_file(destination, ec) || ec) {
+            if (error) *error = "Pending output commit source and destination are both unavailable";
+            return false;
+        }
+        std::uintmax_t destination_size = 0;
+        std::int64_t destination_modified = 0;
+        if (!file_identity(destination, destination_size, destination_modified, ec) ||
+            destination_size != expected_size || destination_modified != expected_modified) {
+            if (error) *error = "Destination does not match the pending output commit";
+            return false;
+        }
     }
     std::filesystem::remove(intent, ec);
     if (ec) {

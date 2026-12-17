@@ -54,23 +54,30 @@ TEST(OutputCommitterTest, WritesIntentThenAtomicallyPublishesAndCleansIntent)
     EXPECT_FALSE(fs::exists(destination.string() + ".falcon.commit"));
 }
 
-TEST(OutputCommitterTest, FailedRenameKeepsIntentAndCanRecover)
+TEST(OutputCommitterTest, DoesNotOverwriteDestinationChangedAfterIntent)
 {
     TempDir dir;
     const auto source = dir.path / "result.tmp";
     const auto destination = dir.path / "result.bin";
-    fs::create_directory(destination); // blocks replacement on both platforms
     write(source, "complete payload");
+    write(destination, "original destination");
+    const auto source_size = fs::file_size(source);
+    const auto source_modified = fs::last_write_time(source).time_since_epoch().count();
+    const auto old_size = fs::file_size(destination);
+    const auto old_modified = fs::last_write_time(destination).time_since_epoch().count();
+    {
+        std::ofstream intent(destination.string() + ".falcon.commit", std::ios::binary);
+        intent << source.string() << '\n' << destination.string() << '\n'
+               << source_size << '\n' << source_modified << "\n1\n"
+               << old_size << '\n' << old_modified << '\n';
+    }
+    write(destination, "user changed this file");
 
     std::string error;
-    EXPECT_FALSE(falcon::OutputCommitter::commit(source.string(), destination.string(), &error));
-    EXPECT_TRUE(fs::exists(destination.string() + ".falcon.commit"));
+    EXPECT_FALSE(falcon::OutputCommitter::recover(destination.string(), &error));
     EXPECT_EQ(read(source), "complete payload");
-
-    fs::remove(destination);
-    ASSERT_TRUE(falcon::OutputCommitter::recover(destination.string(), &error)) << error;
-    EXPECT_EQ(read(destination), "complete payload");
-    EXPECT_FALSE(fs::exists(destination.string() + ".falcon.commit"));
+    EXPECT_EQ(read(destination), "user changed this file");
+    EXPECT_TRUE(fs::exists(destination.string() + ".falcon.commit"));
 }
 
 TEST(OutputCommitterTest, CopiesCrossDirectorySourceBeforePublishing)
@@ -102,7 +109,44 @@ TEST(OutputCommitterTest, FailedCrossDirectoryPublishKeepsOriginalSource)
     std::string error;
     EXPECT_FALSE(falcon::OutputCommitter::commit(source.string(), destination.string(), &error));
     EXPECT_EQ(read(source), "payload");
-    EXPECT_TRUE(fs::exists(destination.string() + ".falcon.copy.tmp"));
-    EXPECT_TRUE(fs::exists(destination.string() + ".falcon.commit"));
     EXPECT_FALSE(fs::is_regular_file(destination));
+    EXPECT_TRUE(fs::exists(destination.string() + ".falcon.copy.tmp"));
+}
+
+TEST(OutputCommitterTest, RecoversRenameCompletedBeforeIntentCleanup)
+{
+    TempDir dir;
+    const auto staged = dir.path / "result.bin.falcon.copy.tmp";
+    const auto destination = dir.path / "result.bin";
+    write(destination, "published payload"); // crash happened just after rename
+    const auto size = fs::file_size(destination);
+    const auto modified = fs::last_write_time(destination).time_since_epoch().count();
+    {
+        std::ofstream intent(destination.string() + ".falcon.commit", std::ios::binary);
+        intent << staged.string() << '\n' << destination.string() << '\n'
+               << size << '\n' << modified << "\n0\n0\n0\n";
+    }
+
+    std::string error;
+    ASSERT_TRUE(falcon::OutputCommitter::recover(destination.string(), &error)) << error;
+    EXPECT_EQ(read(destination), "published payload");
+    EXPECT_FALSE(fs::exists(destination.string() + ".falcon.commit"));
+}
+
+TEST(OutputCommitterTest, DoesNotTreatUnrelatedDestinationAsCommitted)
+{
+    TempDir dir;
+    const auto staged = dir.path / "result.bin.falcon.copy.tmp";
+    const auto destination = dir.path / "result.bin";
+    write(destination, "unrelated old file");
+    {
+        std::ofstream intent(destination.string() + ".falcon.commit", std::ios::binary);
+        intent << staged.string() << '\n' << destination.string() << '\n'
+               << 12345 << '\n' << 987654321 << "\n0\n0\n0\n";
+    }
+
+    std::string error;
+    EXPECT_FALSE(falcon::OutputCommitter::recover(destination.string(), &error));
+    EXPECT_EQ(read(destination), "unrelated old file");
+    EXPECT_TRUE(fs::exists(destination.string() + ".falcon.commit"));
 }
