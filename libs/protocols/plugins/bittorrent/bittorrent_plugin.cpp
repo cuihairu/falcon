@@ -6,6 +6,7 @@
  */
 
 #include "bittorrent_plugin.hpp"
+#include "bittorrent_transfer_session.hpp"
 #include "seed_policy.hpp"
 #include <falcon/logger.hpp>
 #include <falcon/exceptions.hpp>
@@ -24,6 +25,23 @@
 namespace falcon {
 namespace protocols {
 
+#ifdef FALCON_USE_LIBTORRENT
+class BitTorrentNativeSessionImpl final : public BitTorrentNativeSession {
+public:
+    explicit BitTorrentNativeSessionImpl(BitTorrentHandler& handler)
+        : handler_(handler) {}
+
+    void run(const TransferSessionParameters& parameters,
+             const BitTorrentSessionCallbacks& callbacks,
+             const std::function<bool()>& cancelled) override {
+        handler_.run_libtorrent_session(parameters, callbacks, cancelled);
+    }
+
+private:
+    BitTorrentHandler& handler_;
+};
+#endif
+
 // ============================================================================
 // BitTorrentHandler 实现
 // ============================================================================
@@ -36,6 +54,31 @@ BitTorrentHandler::BitTorrentHandler() {
     if (dhtEnabled_) {
         startDht(dhtPort_);
     }
+#endif
+}
+
+#ifdef FALCON_USE_LIBTORRENT
+std::unique_ptr<TransferSession> BitTorrentHandler::create_session(
+    const TransferSessionParameters& parameters) {
+    const TaskId id = parameters.task.task_id;
+    return std::make_unique<BitTorrentTransferSession>(
+        parameters,
+        [this](const TransferSessionParameters&) {
+            return std::make_unique<BitTorrentNativeSessionImpl>(*this);
+        },
+        [this, id] {
+            std::lock_guard<std::mutex> lock(handlesMutex_);
+            return stopSeedingRequests_.find(id) != stopSeedingRequests_.end();
+        });
+}
+#endif
+
+void BitTorrentHandler::request_stop_seeding(TaskId task_id) {
+#ifdef FALCON_USE_LIBTORRENT
+    std::lock_guard<std::mutex> lock(handlesMutex_);
+    stopSeedingRequests_.insert(task_id);
+#else
+    (void)task_id;
 #endif
 }
 
@@ -268,6 +311,151 @@ FileInfo BitTorrentHandler::get_file_info(const std::string& url,
 
     return info;
 }
+
+#ifdef FALCON_USE_LIBTORRENT
+void BitTorrentHandler::run_libtorrent_session(
+    const TransferSessionParameters& parameters,
+    const BitTorrentSessionCallbacks& callbacks,
+    const std::function<bool()>& cancelled) {
+    const TaskId id = parameters.task.task_id;
+    const auto& url = parameters.url;
+    const auto& options = parameters.options;
+
+    libtorrent::torrent_handle handle;
+    bool reused = false;
+    {
+        std::lock_guard<std::mutex> lock(handlesMutex_);
+        const auto it = torrentHandles_.find(id);
+        if (it != torrentHandles_.end() && it->second.is_valid()) {
+            handle = it->second;
+            reused = true;
+        }
+    }
+
+    if (reused) {
+        handle.resume();
+    } else {
+        libtorrent::add_torrent_params add;
+        if (url.rfind("magnet:", 0) == 0) {
+            add = libtorrent::parse_magnet_uri(url);
+        } else {
+            std::string path = url;
+            if (path.rfind("file://", 0) == 0) path.erase(0, 7);
+            std::ifstream file(path, std::ios::binary);
+            if (!file.is_open()) {
+                throw FileIOException("Failed to open torrent file");
+            }
+            const std::string data((std::istreambuf_iterator<char>(file)),
+                                   std::istreambuf_iterator<char>());
+            libtorrent::error_code ec;
+            libtorrent::load_torrent_limits limits;
+            add.ti = libtorrent::load_torrent_buffer(
+                         {data.data(), static_cast<std::ptrdiff_t>(data.size())},
+                         ec, limits)
+                         .ti;
+            if (ec) {
+                throw FileIOException("Failed to parse torrent: " + ec.message());
+            }
+        }
+
+        add.save_path = options.output_directory.empty()
+                            ? "./downloads"
+                            : options.output_directory;
+        handle = session_.add_torrent(add);
+        {
+            std::lock_guard<std::mutex> lock(handlesMutex_);
+            torrentHandles_[id] = handle;
+        }
+    }
+
+    using bt::SeedLimits;
+    using bt::SeedStats;
+    using bt::seeding_complete;
+    const SeedLimits limits{options.seed_ratio,
+                            static_cast<double>(options.seed_time_minutes)};
+    auto seeding_started = std::chrono::steady_clock::time_point{};
+    bool seeding_observed = false;
+
+    for (;;) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        if (!handle.is_valid()) return;  // cancellation removed the native torrent
+        if (cancelled()) {
+            handle.pause();  // pause/cancel control drains this native session
+            return;
+        }
+
+        const auto status = handle.status();
+        if (status.errc) {
+            throw std::runtime_error("BitTorrent error: " + status.errc.message());
+        }
+
+        const bool finished = status.is_finished && status.total_wanted > 0;
+        if (finished && !seeding_observed) {
+            seeding_observed = true;
+            seeding_started = std::chrono::steady_clock::now();
+        }
+
+        SeedInfo seed;
+        seed.uploaded_bytes = static_cast<std::uint64_t>(status.total_payload_upload);
+        seed.downloaded_bytes = static_cast<std::uint64_t>(status.total_payload_download);
+        seed.total_size = static_cast<std::uint64_t>(status.total_wanted);
+        seed.upload_speed = static_cast<std::uint64_t>(status.upload_payload_rate);
+        seed.upload_active = status.num_uploads > 0;
+        seed.seeding_active = finished;
+        if (finished && seeding_observed) {
+            seed.seeded_seconds = std::chrono::duration<double>(
+                std::chrono::steady_clock::now() - seeding_started).count();
+        }
+
+        PeerCounts peers;
+        peers.seeders = static_cast<std::uint64_t>(status.num_seeds);
+        peers.connections = static_cast<std::uint64_t>(status.num_peers);
+        std::vector<libtorrent::peer_info> peer_rows;
+        handle.get_peer_info(peer_rows);
+        std::uint64_t dht = 0;
+        std::uint64_t tracker = 0;
+        std::uint64_t pex = 0;
+        for (const auto& peer : peer_rows) {
+            if (peer.source & libtorrent::peer_info::dht) ++dht;
+            if (peer.source & libtorrent::peer_info::tracker) ++tracker;
+            if (peer.source & libtorrent::peer_info::pex) ++pex;
+        }
+        peers.dht = dht;
+        peers.tracker = tracker;
+        peers.pex = pex;
+
+        if (callbacks.piece_progress) {
+            callbacks.piece_progress(
+                static_cast<Bytes>(status.total_payload_download),
+                static_cast<Bytes>(status.total_wanted),
+                static_cast<BytesPerSecond>(status.download_payload_rate));
+        }
+        if (callbacks.telemetry) callbacks.telemetry(seed, peers);
+
+        const bool manual_stop = callbacks.stop_seeding_requested &&
+                                 callbacks.stop_seeding_requested();
+        if (!finished || (!manual_stop &&
+                          !seeding_complete(limits,
+                                            SeedStats{seed.uploaded_bytes,
+                                                      seed.downloaded_bytes,
+                                                      seed.total_size,
+                                                      seed.seeded_seconds}))) {
+            continue;
+        }
+
+        remove_torrent(id);
+        if (callbacks.piece_progress) {
+            callbacks.piece_progress(seed.downloaded_bytes, seed.total_size, 0);
+        }
+        seed.seeding_active = false;
+        seed.upload_speed = 0;
+        seed.upload_active = false;
+        seed.stop_reason = manual_stop ? "manual" : "limit_reached";
+        if (callbacks.telemetry) callbacks.telemetry(seed, peers);
+        return;
+    }
+}
+#endif
 
 void BitTorrentHandler::download(DownloadTask::Ptr task, IEventListener* listener) {
 #ifdef FALCON_USE_LIBTORRENT
@@ -633,6 +821,7 @@ void BitTorrentHandler::set_global_upload_speed_limit(BytesPerSecond limit) {
 #ifdef FALCON_USE_LIBTORRENT
 void BitTorrentHandler::remove_torrent(TaskId id) {
     std::lock_guard<std::mutex> handlesLock(handlesMutex_);
+    stopSeedingRequests_.erase(id);
     auto it = torrentHandles_.find(id);
     if (it != torrentHandles_.end()) {
         if (it->second.is_valid()) {

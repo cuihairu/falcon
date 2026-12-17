@@ -13,6 +13,7 @@ namespace falcon::protocols {
 struct BitTorrentSessionCallbacks {
     std::function<void(Bytes, Bytes, BytesPerSecond)> piece_progress;
     std::function<void(const SeedInfo&, const PeerCounts&)> telemetry;
+    std::function<bool()> stop_seeding_requested;
 };
 
 /// One native torrent execution. Implementations own peer discovery, piece
@@ -35,9 +36,11 @@ public:
         const TransferSessionParameters&)>;
 
     BitTorrentTransferSession(TransferSessionParameters parameters,
-                              const Factory& factory)
+                              const Factory& factory,
+                              std::function<bool()> stop_seeding_requested = {})
         : parameters_(std::move(parameters)),
-          native_(factory ? factory(parameters_) : nullptr) {
+          native_(factory ? factory(parameters_) : nullptr),
+          stop_seeding_requested_(std::move(stop_seeding_requested)) {
         if (!native_) throw std::invalid_argument("Native torrent session is null");
     }
 
@@ -58,6 +61,7 @@ public:
                         seed.total_size, seed.upload_speed, {}, std::nullopt,
                         seed, peers);
         };
+        callbacks.stop_seeding_requested = stop_seeding_requested_;
         native_->run(parameters_, callbacks, cancelled);
         if (!cancelled()) {
             events.emit(TransferEventKind::Completed);
@@ -67,6 +71,7 @@ public:
 private:
     const TransferSessionParameters parameters_;
     std::unique_ptr<BitTorrentNativeSession> native_;
+    std::function<bool()> stop_seeding_requested_;
 };
 
 }  // namespace falcon::protocols

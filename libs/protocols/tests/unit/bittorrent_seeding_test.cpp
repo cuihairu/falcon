@@ -28,12 +28,14 @@
 #include <libtorrent/magnet_uri.hpp>
 
 #include <atomic>
+#include <algorithm>
 #include <cstddef>
 #include <chrono>
 #include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <random>
 #include <string>
 #include <thread>
@@ -164,6 +166,51 @@ bool awaitListenPort(BitTorrentHandler& handler, uint16_t& out,
     return false;
 }
 
+void runThroughTransferSession(BitTorrentHandler& handler,
+                               const DownloadTask::Ptr& task) {
+    const TaskGeneration generation = task->begin_attempt();
+    ASSERT_TRUE(task->set_status(generation, TaskStatus::Downloading));
+    TransferSessionParameters parameters;
+    parameters.task = {"bittorrent-session-test", task->id()};
+    parameters.generation = generation;
+    parameters.url = task->url();
+    parameters.options = task->options();
+    parameters.max_connections = static_cast<std::uint32_t>(
+        std::min<std::size_t>(task->options().max_connections,
+                              std::numeric_limits<std::uint32_t>::max()));
+    auto session = handler.create_session(parameters);
+    ASSERT_NE(session, nullptr);
+
+    TransferEventGate gate(parameters.task, generation,
+        [task](const TransferEvent& event) {
+            switch (event.kind) {
+                case TransferEventKind::Progress:
+                    task->update_progress(event.generation, event.downloaded,
+                                          event.total, event.speed);
+                    break;
+                case TransferEventKind::Telemetry:
+                    if (event.seed_info) task->update_seed_info(*event.seed_info);
+                    if (event.peer_counts) task->update_peer_counts(*event.peer_counts);
+                    break;
+                case TransferEventKind::Completed:
+                    task->set_status(event.generation, TaskStatus::Completed);
+                    break;
+                case TransferEventKind::Failed:
+                    task->set_error(event.generation, event.value);
+                    task->set_status(event.generation, TaskStatus::Failed);
+                    break;
+                default:
+                    break;
+            }
+        });
+    TransferEventEmitter events(parameters.task, generation, gate);
+    TransferWriteBarrier writes;
+    session->run(events, writes, [task, &writes] {
+        return task->cancellation_requested() || task->pause_requested() ||
+               task->status() == TaskStatus::Cancelled || writes.closed();
+    });
+}
+
 /// 对已存在数据文件做种的 seed 端（比率上限 100 永不达标，
 /// 由测试显式 cancel 收口）
 struct SeedSession {
@@ -174,6 +221,7 @@ struct SeedSession {
     std::filesystem::path metaPath;
     DownloadTask::Ptr task;
     std::exception_ptr error;
+    std::atomic<bool> done{false};
     std::thread thread;
     TaskId taskId = 0;
 
@@ -199,17 +247,24 @@ struct SeedSession {
         task = std::make_shared<DownloadTask>(taskId, metaPath.string(), opts);
         thread = std::thread([this] {
             try {
-                handler.download(task, nullptr);
+                runThroughTransferSession(handler, task);
             } catch (...) {
                 error = std::current_exception();
             }
+            done = true;
         });
         return magnet;
     }
 
     void stop() {
         if (thread.joinable()) {
-            handler.cancel(task);
+            task->request_stop_seeding();
+            const auto deadline = std::chrono::steady_clock::now() +
+                                  std::chrono::seconds(5);
+            while (!done.load() && std::chrono::steady_clock::now() < deadline) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+            if (!done.load()) handler.cancel(task);
             thread.join();
         }
     }
@@ -238,7 +293,7 @@ struct LeechSession {
         handler.set_listen_interfaces("127.0.0.1:0");
         thread = std::thread([this] {
             try {
-                handler.download(task, nullptr);
+                runThroughTransferSession(handler, task);
             } catch (...) {
                 error = std::current_exception();
             }
@@ -299,6 +354,8 @@ TEST(BitTorrentSeedingE2E, MagnetLeechFromLocalSeedCompletesAndUploads) {
     EXPECT_GE(seed.handler.uploaded_bytes(seed.taskId), kPayloadSize);
 
     seed.stop();
+    EXPECT_EQ(seed.task->status(), TaskStatus::Completed);
+    EXPECT_EQ(seed.task->get_seed_info().stop_reason, "manual");
 }
 
 TEST(BitTorrentSeedingE2E, MeterAccessorsMissReturnsZero) {

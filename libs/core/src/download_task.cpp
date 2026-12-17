@@ -88,11 +88,9 @@ bool DownloadTask::pause() {
     }
     if (barrier) barrier->pause_and_wait();
 
-    const bool session_managed = handler_ &&
-        dynamic_cast<ITransferSessionProvider*>(handler_.get()) != nullptr;
-    if (handler_ && !session_managed) {
+    if (handler_) {
         handler_->pause(shared_from_this());
-    } else if (!session_managed) {
+    } else {
         // No handler, directly set status to paused
         set_status(TaskStatus::Paused);
     }
@@ -136,14 +134,23 @@ bool DownloadTask::cancel() {
     }
     if (barrier) barrier->cancel_and_wait();
 
-    const bool session_managed = handler_ &&
-        dynamic_cast<ITransferSessionProvider*>(handler_.get()) != nullptr;
-    if (handler_ && !session_managed) {
+    if (handler_) {
         handler_->cancel(shared_from_this());
     }
 
     set_status(TaskStatus::Cancelled);
     return true;
+}
+
+void DownloadTask::request_stop_seeding() noexcept {
+    stop_seeding_requested_.store(true);
+    try {
+        if (auto handler = get_handler()) {
+            handler->request_stop_seeding(id_);
+        }
+    } catch (...) {
+        // The local request flag remains authoritative for legacy handlers.
+    }
 }
 
 void DownloadTask::wait() {

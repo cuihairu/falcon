@@ -72,6 +72,10 @@ public:
     void pause(DownloadTask::Ptr) override {}
     void resume(DownloadTask::Ptr, IEventListener*) override {}
     void cancel(DownloadTask::Ptr) override {}
+    void request_stop_seeding(TaskId task_id) override {
+        ++stop_seeding_requests;
+        last_stop_seeding_task = task_id;
+    }
 
     std::unique_ptr<TransferSession> create_session(
         const TransferSessionParameters& parameters) override {
@@ -79,6 +83,8 @@ public:
     }
 
     std::atomic<int> executions{0};
+    std::atomic<int> stop_seeding_requests{0};
+    std::atomic<TaskId> last_stop_seeding_task{0};
 
 private:
     bool should_throw_;
@@ -199,6 +205,18 @@ TEST(TaskManagerTransferSessionTest, OneScheduledWorkRunsOneSessionAndAppliesIts
     EXPECT_TRUE(task->get_seed_info().seeding_active);
     EXPECT_EQ(task->get_peer_counts().seeders, 2U);
     EXPECT_EQ(task->get_peer_counts().connections, 3U);
+}
+
+TEST(TaskManagerTransferSessionTest, StopSeedingRequestReachesProtocolHandler) {
+    auto handler = std::make_shared<SessionHandler>();
+    auto task = std::make_shared<DownloadTask>(19, "memory://seeding", DownloadOptions{});
+    task->set_handler(handler);
+
+    task->request_stop_seeding();
+
+    EXPECT_TRUE(task->stop_seeding_requested());
+    EXPECT_EQ(handler->stop_seeding_requests.load(), 1);
+    EXPECT_EQ(handler->last_stop_seeding_task.load(), 19U);
 }
 
 TEST(TaskManagerTransferSessionTest, SessionExceptionUsesTheSameFailureEventPath) {

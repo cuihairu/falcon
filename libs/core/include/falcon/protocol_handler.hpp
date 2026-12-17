@@ -56,6 +56,10 @@ public:
     /// @param task The download task to cancel
     virtual void cancel(DownloadTask::Ptr task) = 0;
 
+    /// Request that a protocol-native seeding phase stop when safe. Other
+    /// protocols may ignore this command.
+    virtual void request_stop_seeding(TaskId task_id) { (void)task_id; }
+
     /// Set protocol-wide upload cap in bytes/second (0 = unlimited).
     /// Protocols without upload support may keep the default no-op behavior.
     virtual void set_global_upload_speed_limit(BytesPerSecond limit) {

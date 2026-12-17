@@ -191,7 +191,7 @@ public:
 
     /// Request that seeding stop (BitTorrent). 粘性标志：跨 pause/resume
     /// 存活，直到任务移除；BT 监控循环与策略达标走同一收口路径。
-    void request_stop_seeding() noexcept { stop_seeding_requested_.store(true); }
+    void request_stop_seeding() noexcept;
 
     /// Whether stop-seeding was requested
     [[nodiscard]] bool stop_seeding_requested() const noexcept {

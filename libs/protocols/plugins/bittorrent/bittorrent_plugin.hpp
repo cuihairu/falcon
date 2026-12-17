@@ -12,6 +12,8 @@
 #include <vector>
 #include <memory>
 #include <map>
+#include <set>
+#include <functional>
 #include <thread>
 #include <mutex>
 #include <atomic>
@@ -36,6 +38,11 @@
 namespace falcon {
 namespace protocols {
 
+#ifdef FALCON_USE_LIBTORRENT
+class BitTorrentNativeSessionImpl;
+#endif
+struct BitTorrentSessionCallbacks;
+
 /**
  * @class BitTorrentHandler
  * @brief BitTorrent/Magnet 协议处理器
@@ -43,7 +50,11 @@ namespace protocols {
  * 支持 .torrent 文件和 magnet:// 链接下载
  * 基于自定义实现或 libtorrent 库
  */
-class BitTorrentHandler : public IProtocolHandler {
+class BitTorrentHandler : public IProtocolHandler
+#ifdef FALCON_USE_LIBTORRENT
+                          , public ITransferSessionProvider
+#endif
+{
 public:
     /**
      * @brief 构造函数
@@ -77,6 +88,13 @@ public:
 
     void cancel(DownloadTask::Ptr task) override;
 
+    void request_stop_seeding(TaskId task_id) override;
+
+#ifdef FALCON_USE_LIBTORRENT
+    std::unique_ptr<TransferSession> create_session(
+        const TransferSessionParameters& parameters) override;
+#endif
+
     void set_global_upload_speed_limit(BytesPerSecond limit) override;
 
     [[nodiscard]] bool supports_resume() const override { return true; }
@@ -99,6 +117,7 @@ public:
      * DHT 状态；纯 C++ 模式仅当客户端真正绑定并运行时为 true）
      */
 #ifdef FALCON_USE_LIBTORRENT
+    friend class BitTorrentNativeSessionImpl;
     bool isDhtRunning() const { return session_.is_dht_running(); }
 
     /**
@@ -192,7 +211,13 @@ private:
     // libtorrent session 原生承载，产品路径的 peer 自动发现面）
     libtorrent::session session_{make_session_settings()};
     std::map<TaskId, libtorrent::torrent_handle> torrentHandles_;
+    std::set<TaskId> stopSeedingRequests_;
     mutable std::mutex handlesMutex_;
+
+    void run_libtorrent_session(
+        const TransferSessionParameters& parameters,
+        const BitTorrentSessionCallbacks& callbacks,
+        const std::function<bool()>& cancelled);
 
     /**
      * @brief 移除任务 torrent（默认保留磁盘文件）并清出句柄表；

@@ -1,4 +1,5 @@
 #include "bittorrent_transfer_session.hpp"
+#include <falcon/plugins/bittorrent/bittorrent_plugin.hpp>
 
 #include <gtest/gtest.h>
 
@@ -69,6 +70,23 @@ TEST(BitTorrentTransferSessionTest,
     EXPECT_EQ(events_seen[3].kind, TransferEventKind::Completed);
     EXPECT_EQ(creations, 1);  // piece callbacks never create more sessions
 }
+
+#ifdef FALCON_USE_LIBTORRENT
+TEST(BitTorrentTransferSessionTest, LibtorrentHandlerProvidesNativeTransferSession) {
+    BitTorrentHandler handler;
+    TransferSessionParameters parameters;
+    parameters.task = {"bt-provider-node", 92};
+    parameters.generation = 1;
+    parameters.url = "magnet:?xt=urn:btih:0123456789012345678901234567890123456789";
+
+    auto session = handler.create_session(parameters);
+
+    ASSERT_NE(session, nullptr);
+    EXPECT_EQ(session->parameters().task, parameters.task);
+    EXPECT_EQ(session->parameters().generation, parameters.generation);
+    EXPECT_EQ(session->parameters().url, parameters.url);
+}
+#endif
 
 }  // namespace
 }  // namespace falcon::protocols
