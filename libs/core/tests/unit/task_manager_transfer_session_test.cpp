@@ -30,6 +30,7 @@ public:
         ++executions_;
         ASSERT_NE(parameters_.flow_budget, nullptr);
         ASSERT_NE(parameters_.write_buffer_budget, nullptr);
+        ASSERT_NE(parameters_.bandwidth_budget, nullptr);
         if (cancelled()) return;
         EXPECT_GT(parameters_.flow_weight, 0u);
         auto flow = parameters_.flow_budget->acquire(

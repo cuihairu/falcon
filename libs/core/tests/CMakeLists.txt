@@ -222,6 +222,14 @@ add_test_compile_options(falcon_pending_write_budget_tests)
 add_test_includes(falcon_pending_write_budget_tests)
 gtest_discover_tests(falcon_pending_write_budget_tests PROPERTIES LABELS DLC-052)
 
+add_executable(falcon_bandwidth_budget_tests
+    unit/bandwidth_budget_test.cpp
+)
+target_link_libraries(falcon_bandwidth_budget_tests PRIVATE falcon_core GTest::gtest_main)
+add_test_compile_options(falcon_bandwidth_budget_tests)
+add_test_includes(falcon_bandwidth_budget_tests)
+gtest_discover_tests(falcon_bandwidth_budget_tests PROPERTIES LABELS DLC-053)
+
 add_executable(falcon_output_committer_tests
     unit/output_committer_test.cpp
 )

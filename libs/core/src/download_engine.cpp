@@ -13,6 +13,7 @@
 #include <falcon/protocol_registry.hpp>
 #include <falcon/protocol_handler_extension.hpp>
 #include <falcon/output_reservation.hpp>
+#include <falcon/bandwidth_budget.hpp>
 #include <algorithm>
 #include <filesystem>
 
@@ -51,6 +52,8 @@ class DownloadEngine::Impl {
 public:
     explicit Impl(const EngineConfig& config)
         : config_(config)
+        , bandwidth_budget_(std::make_shared<BandwidthBudget>(
+              config.global_speed_limit, std::max<std::size_t>(1, config.global_speed_burst)))
         , task_manager_([&] {
               TaskManagerConfig tm;
               tm.node_id = config_.node_id;
@@ -78,6 +81,7 @@ public:
 
         // 暴露全局限速原子给协议处理器（handler 经 listener 查询限速）
         task_manager_.set_global_speed_source(&global_speed_limiter_);
+        task_manager_.set_bandwidth_budget(bandwidth_budget_);
     }
 
     ~Impl() {
@@ -336,6 +340,7 @@ public:
 
     void set_global_speed_limit(BytesPerSecond bytes_per_second) {
         const auto old_limit = global_speed_limiter_.exchange(bytes_per_second);
+        bandwidth_budget_->set_rate(bytes_per_second);
 
         // 只在值真正改变时记录日志和广播事件
         if (old_limit != bytes_per_second) {
@@ -433,6 +438,7 @@ private:
     EngineConfig config_;
     ProtocolRegistry protocol_registry_;
     EventDispatcher event_dispatcher_;
+    std::shared_ptr<BandwidthBudget> bandwidth_budget_;
     TaskManager task_manager_;
 
     std::atomic<BytesPerSecond> global_speed_limiter_;

@@ -208,6 +208,9 @@ struct EngineConfig {
     /// Global speed limit in bytes/second (0 = unlimited)
     std::size_t global_speed_limit = 0;
 
+    /// Maximum initial token bucket burst for the global receive limit.
+    std::size_t global_speed_burst = 1024 * 1024;
+
     /// Log level: 0=off, 1=error, 2=warn, 3=info, 4=debug, 5=trace
     int log_level = 3;
 };

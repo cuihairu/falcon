@@ -1,6 +1,7 @@
 #pragma once
 
 #include <falcon/download_options.hpp>
+#include <falcon/bandwidth_budget.hpp>
 #include <falcon/data_flow_budget.hpp>
 #include <falcon/pending_write_budget.hpp>
 #include <falcon/task_metrics.hpp>
@@ -30,6 +31,7 @@ struct TransferSessionParameters {
     Bytes max_buffered_bytes = 0;
     std::shared_ptr<DataFlowBudget> flow_budget;
     std::shared_ptr<PendingWriteBudget> write_buffer_budget;
+    std::shared_ptr<BandwidthBudget> bandwidth_budget;
 };
 
 enum class TransferEventKind : std::uint8_t {

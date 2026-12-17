@@ -37,6 +37,7 @@ public:
               std::max<std::size_t>(1, config.max_buffered_write_bytes),
               std::min(config.write_buffer_low_watermark,
                        std::max<std::size_t>(1, config.max_buffered_write_bytes) - 1)))
+        , bandwidth_budget_(std::make_shared<BandwidthBudget>(0, 1024 * 1024))
         , running_(false)
         , state_pool_(1) {}
 
@@ -424,6 +425,10 @@ public:
         global_speed_source_ = source;
     }
 
+    void set_bandwidth_budget(std::shared_ptr<BandwidthBudget> budget) {
+        bandwidth_budget_ = std::move(budget);
+    }
+
     bool adjust_task_priority(TaskId id, TaskPriority priority) {
         auto task = get_task(id);
         if (!task) return false;
@@ -807,6 +812,7 @@ private:
                 parameters.flow_budget = flow_budget_;
                 parameters.max_buffered_bytes = config_.max_buffered_write_bytes;
                 parameters.write_buffer_budget = write_budget_;
+                parameters.bandwidth_budget = bandwidth_budget_;
                 auto session = provider->create_session(parameters);
                 if (!session) throw std::runtime_error("Protocol returned no transfer session");
                 if (session->parameters().task != parameters.task ||
@@ -1015,6 +1021,7 @@ private:
     std::unique_ptr<scheduler::Scheduler> scheduler_;
     std::shared_ptr<DataFlowBudget> flow_budget_;
     std::shared_ptr<PendingWriteBudget> write_budget_;
+    std::shared_ptr<BandwidthBudget> bandwidth_budget_;
 
     // 清理线程唤醒
     mutable std::mutex cleanup_mutex_;

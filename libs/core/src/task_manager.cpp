@@ -113,6 +113,10 @@ void TaskManager::set_global_speed_source(std::atomic<std::uint64_t>* source) {
     impl_->set_global_speed_source(source);
 }
 
+void TaskManager::set_bandwidth_budget(std::shared_ptr<BandwidthBudget> budget) {
+    impl_->set_bandwidth_budget(std::move(budget));
+}
+
 bool TaskManager::adjust_task_priority(TaskId id, TaskPriority priority) {
     return impl_->adjust_task_priority(id, priority);
 }

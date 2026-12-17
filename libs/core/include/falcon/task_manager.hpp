@@ -23,6 +23,7 @@
 #include <falcon/types.hpp>
 #include <falcon/download_task.hpp>
 #include <falcon/event_listener.hpp>
+#include <falcon/bandwidth_budget.hpp>
 
 #include <unordered_map>
 #include <vector>
@@ -264,6 +265,9 @@ public:
      *               nullptr 取消注册
      */
     void set_global_speed_source(std::atomic<std::uint64_t>* source);
+
+    /// Share the engine-wide received-byte token bucket with every transfer session.
+    void set_bandwidth_budget(std::shared_ptr<BandwidthBudget> budget);
 
     /**
      * @brief 调整任务优先级
