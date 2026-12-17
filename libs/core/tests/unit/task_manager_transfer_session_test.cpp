@@ -30,9 +30,10 @@ public:
         ++executions_;
         ASSERT_NE(parameters_.flow_budget, nullptr);
         if (cancelled()) return;
+        EXPECT_GT(parameters_.flow_weight, 0u);
         auto flow = parameters_.flow_budget->acquire(
             parameters_.task.node_id + ":" + std::to_string(parameters_.task.task_id),
-            "memory-origin", std::chrono::milliseconds{50}, cancelled);
+            "memory-origin", std::chrono::milliseconds{500}, {}, 1);
         ASSERT_TRUE(flow);
         (void)flow; // The lease remains alive for the rest of this flow.
         events.emit(TransferEventKind::OutputReady, 0, 8, 0, "memory-output.bin");

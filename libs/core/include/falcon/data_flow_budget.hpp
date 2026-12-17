@@ -3,6 +3,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -40,15 +41,19 @@ public:
                    std::size_t per_host_limit);
 
     /// Waits until a slot is available, timeout expires, or cancellation is
-    /// observed. Returns an empty optional for timeout/cancellation.
+    /// observed. Eligible waiters use weighted virtual-finish ordering. Idle
+    /// capacity is borrowable by any eligible task. Returns empty on timeout
+    /// or cancellation.
     std::optional<Lease> acquire(
         std::string task_key, std::string host_key,
         std::chrono::steady_clock::duration timeout,
-        const std::function<bool()>& cancelled = {});
+        const std::function<bool()>& cancelled = {},
+        std::uint32_t weight = 1);
 
     [[nodiscard]] std::size_t active() const;
     [[nodiscard]] std::size_t active_for_task(const std::string& task_key) const;
     [[nodiscard]] std::size_t active_for_host(const std::string& host_key) const;
+    [[nodiscard]] std::size_t waiting() const;
 
 private:
     std::shared_ptr<State> state_;

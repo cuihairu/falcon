@@ -798,6 +798,8 @@ private:
                 parameters.max_connections = static_cast<std::uint32_t>(
                     std::min<std::size_t>(task->options().max_connections,
                                           std::numeric_limits<std::uint32_t>::max()));
+                parameters.flow_weight = static_cast<std::uint32_t>(
+                    1 + std::max(0, static_cast<int>(task->get_priority())));
                 parameters.flow_budget = flow_budget_;
                 auto session = provider->create_session(parameters);
                 if (!session) throw std::runtime_error("Protocol returned no transfer session");

@@ -6,6 +6,7 @@
 #include <chrono>
 #include <future>
 #include <thread>
+#include <vector>
 
 using namespace std::chrono_literals;
 
@@ -58,4 +59,44 @@ TEST(DataFlowBudgetTest, InvalidKeysAreRejected)
     falcon::DataFlowBudget budget(1, 1, 1);
     EXPECT_FALSE(budget.acquire("", "host", 1ms));
     EXPECT_FALSE(budget.acquire("task", "", 1ms));
+}
+
+TEST(DataFlowBudgetTest, WeightedWaitersUseAvailableCapacityWithoutStarvingOthers)
+{
+    falcon::DataFlowBudget budget(1, 1, 4);
+    auto blocker = budget.acquire("blocker", "host", 10ms);
+    ASSERT_TRUE(blocker);
+    auto normal = std::async(std::launch::async, [&] {
+        return budget.acquire("normal", "host", 2s, {}, 1);
+    });
+    auto high = std::async(std::launch::async, [&] {
+        return budget.acquire("high", "host", 2s, {}, 2);
+    });
+    const auto queued_deadline = std::chrono::steady_clock::now() + 200ms;
+    while (budget.waiting() != 2 && std::chrono::steady_clock::now() < queued_deadline)
+        std::this_thread::yield();
+    ASSERT_EQ(budget.waiting(), 2u);
+    blocker.reset();
+
+    ASSERT_EQ(high.wait_for(200ms), std::future_status::ready);
+    auto high_lease = high.get();
+    ASSERT_TRUE(high_lease);
+    EXPECT_EQ(normal.wait_for(10ms), std::future_status::timeout);
+    high_lease.reset();
+    ASSERT_EQ(normal.wait_for(200ms), std::future_status::ready);
+    auto normal_lease = normal.get();
+    ASSERT_TRUE(normal_lease);
+    normal_lease.reset();
+}
+
+TEST(DataFlowBudgetTest, IdleCapacityCanBeBorrowedByOneTask)
+{
+    falcon::DataFlowBudget budget(4, 4, 4);
+    std::vector<falcon::DataFlowBudget::Lease> leases;
+    for (int i = 0; i < 4; ++i) {
+        auto lease = budget.acquire("active-task", "origin", 10ms);
+        ASSERT_TRUE(lease);
+        leases.push_back(std::move(*lease));
+    }
+    EXPECT_EQ(budget.active_for_task("active-task"), 4u);
 }
