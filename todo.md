@@ -95,7 +95,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [x] DLC-037b [P1] 定义 BT 原生回调到 TransferSession 的适配器（前置 037a）。**验收**　peer 快照与 piece 进度通过统一事件出口发布；一个 TransferSession 只创建一个 native-session 对象，piece 回调不产生通用分段任务。实现：新增私有 `BitTorrentNativeSession`/`BitTorrentTransferSession` 边界，native driver 同步排空回调后返回，piece 调度保持协议内。验证：VS2026 Release `falcon_protocols_tests` 构建成功，模拟 peer + 两个 piece 回调 1/1，通过并确认 native session 构造/运行各一次；`git diff --check` 通过。
 - [ ] DLC-037 [P1] 接入 BT 原生会话（前置 023、031、037a、037b）。**验收**　将现有 libtorrent 生产路径接到 BT 原生适配器；保留进度、peer 与做种快照，以及暂停/取消与断点语义；模拟 peer 与 piece 回调，确认通用执行器不拆 piece。
 - [x] DLC-038 [P1] 接入 HLS 原生会话（前置 023、031）。**验收**　本地播放列表含乱序返回片，按媒体序列输出，直播停止后不再拉取清单。实现：HLS 改为 `ITransferSessionProvider`，以 libcurl 流式读取清单和媒体段；按 `EXT-X-MEDIA-SEQUENCE` 去重并并发下载，完成后依清单顺序合并，通过 `OutputCommitter` 发布。暂停/取消中断请求和清单轮询；只声明实际支持的 HTTP(S)/M3U8，不再把未实现的 DASH 路由到 HLS。验证：启用 `FALCON_ENABLE_HLS=ON` 的 VS2026 Release `falcon_protocols_tests` 构建成功；`HLSPluginTest.*` 11/11 通过，覆盖本地 file:// 清单/片段、乱序到达仍按清单顺序输出、直播取消后不再轮询；`git diff --check` 通过。HLS 共享数据流/待写/带宽预算接入仍由 DLC-056 跟进。
-- [ ] DLC-039 [P1] 清除旧协议执行入口（前置 024、036、037、038、063、064、065、066、067、068、069、048）。**验收**　所有启用的处理器使用新契约，编译全量启用矩阵并检查无旧 download(task, listener) 调用或双重终态上报。
+- [ ] DLC-039 [P1] 清除旧协议执行入口（前置 024、036、037、038、063、064、065、066、067、067b、068、069、079、048）。**验收**　所有启用的处理器使用新契约，编译全量启用矩阵并检查无旧 download(task, listener) 调用或双重终态上报。
 
 ### 其余处理器逐项切换
 
@@ -104,7 +104,8 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [x] DLC-065 [P1] 切换 WebDAV 处理器到新会话（前置 023）。**验收**　本地 WebDAV 源读取成功，拒绝访问时不写入目标。实现：WebDAV handler 实现 `ITransferSessionProvider`；会话统一使用事件发射器、写入屏障、流/待写/带宽预算、动态任务限速和 `OutputCommitter`；4xx 响应清理临时响应体且不发布目标。验证：VS2026 Release `falcon_webdav_tests` 构建成功；完整 WebDAV 测试 36/36 通过，新增会话回环下载发布与 401 拒绝不发布 2/2；`git diff --check` 通过。记录见 `changelog/2026-12.md`。
 - [x] DLC-066 [P1] 切换 Metalink 资源解析（前置 031）。**验收**　固定清单解析出的镜像、长度与摘要进入同一计划，不重复建任务。实现：保留 `MetalinkFile` 作为单一资源计划 DTO（名称、长度、哈希、按优先级排序的镜像），解析后按 URL 去重并保留优先级最高的项；委托复用同一父任务及输出计划。验证：VS2026 Release `falcon_http_tests` 构建成功；新增固定清单验证镜像/大小/SHA-256同计划及重复 URL 单次请求；完整 Metalink handler 回归 23/23 通过；`git diff --check` 通过。记录见 `changelog/2026-12.md`。
 - [x] DLC-067 [P1] 切换私有链接解析与转发（前置 031）。**验收**　对 thunder、qqdl、flashget 分别使用固定向量，解码后复用普通计划，畸形或递归链接明确失败。实现：三类私有链接按解码后的普通 URL 经注册表路由；严格拒绝不能解析成受支持原站 URL 的载荷，并补充嵌套私有链接拒绝断言。验证：启用三个插件的 VS2026 Release `falcon_protocols_tests` 构建成功；Thunder/QQDL/FlashGet 定向回归（含固定向量、本地 HTTP 下载转发、签名参数保真及递归拒绝）45/45 通过；`git diff --check` 通过。底层普通协议执行入口仍由 DLC-039 统一收敛。
-- [ ] DLC-068 [P1] 将 ED2K 原生传输接入 TransferSession（前置 023、068a）。**验收**　有效文件链接由 TaskManager 调度到 ED2K 原生会话；peer、server/Kad 查源和网页源均通过单一事件出口/输出提交路径收口；当前能力不可用时明确返回不支持，不创建空成品；暂停、取消、断点及 MD4 完整性行为有回归覆盖。
+- [ ] DLC-067b [P1] 将私有链接转发切换到 TransferSession（前置 067、079）。**验收**　Thunder/QQDL/FlashGet 解码后直接创建普通协议会话，不创建影子 DownloadTask、不调用旧 download(task, listener)，原任务 TaskKey/代次、选项、输出路径和事件只保留一份；异常、暂停、取消、签名 URL 与递归拒绝有回归覆盖。
+- [ ] DLC-068 [P1] 将 ED2K 原生传输接入 TransferSession（前置 023、068a、079）。**验收**　有效文件链接由 TaskManager 调度到 ED2K 原生会话；peer、server/Kad 查源和网页源均通过单一事件出口/输出提交路径收口；当前能力不可用时明确返回不支持，不创建空成品；暂停、取消、断点及 MD4 完整性行为有回归覆盖。
 - [x] DLC-068a [P1] 保留 ED2K 能力错误并修复 Windows 构建（前置 023）。**验收**　有效但暂不支持的 server/serverlist 链接保留 UnsupportedProtocolException；错误入口不创建空目标；ED2K 插件在 Windows 编译。实现：`get_file_info()` 不再将 UnsupportedProtocolException 改写成 InvalidURLException；ED2K wire 层按平台使用 Winsock 或 POSIX 非阻塞 socket/收发；POSIX 专属 peer loopback fixture 仅在 UNIX 加入目标。验证：VS2026 Release、`FALCON_ENABLE_ED2K=ON` 构建 `falcon_protocols_tests` 成功；ED2K handler/parser 30/30 通过，含能力错误分类、注册路由及不生成空目标；`git diff --check` 通过。原生 peer/server/Kad loopback fixture 仍需由 POSIX CI 验证。
 - [ ] DLC-069 [P1] 替换自定义处理器注册接口（前置 023）。**验收**　独立样例注册内存协议并完成一次传输，未知 scheme 返回明确错误，不要求旧虚表。
 
@@ -149,6 +150,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [ ] DLC-076 [P1] 提取组成员与撤销传播（前置 073）。**验收**　三个无账号节点中首个节点离线后其余两台仍可工作，收到移除记录后旧成员不能重新发起同步。
 - [ ] DLC-077 [P1] 提取能力授权与权限同步（前置 074、076）。**验收**　仅授予传文件时拒绝浏览和任务控制，撤销送达后拒绝后续调用。
 - [ ] DLC-078 [P1] 解除 protocols 对互联实现的编译依赖（前置 075、077）。**验收**　清除重复 net 源文件注册，分别在只装下载、只装互联、两者并存配置中完成链接及无账号烟测。
+- [ ] DLC-079 [P1] 将 HTTP 三条下载路径接入 TransferSession（前置 031、032、033、034、035、036、040、041、044、045、046、047、048、050、052、053、054）。**验收**　HTTP handler 实现 `ITransferSessionProvider`；普通流、单源 Range、多源选择/分片都由新会话承载，保留严格响应校验、版本化断点、预算记账、完整性验证和 `OutputCommitter` 恢复；TaskManager 端到端测试覆盖三路径完成、暂停/取消、失败和单次终态。新入口不得调用旧任务虚表。
 - [ ] DLC-080 [P1] 提供 Falcon::download 默认装配（前置 039、054）。**验收**　外部工程只链接下载入口，无需显式注册 HTTP 即可从本地源下载并校验结果；无需 daemon、账号和互联服务。
 - [ ] DLC-081 [P1] 验证安装包隔离（前置 080、078）。**验收**　在干净前缀分别安装 scheduler、connects、download，三个独立消费工程均可 find_package、编译与运行，无旧包别名依赖。
 - [ ] DLC-082 [P1] 完成应用端切换验收（前置 081、049、027、059）。**验收**　同一固定文件经 CLI、桌面与 daemon 分别下载，摘要一致；停止账号和发现服务后仍可完成。
