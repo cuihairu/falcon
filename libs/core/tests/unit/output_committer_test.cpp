@@ -73,7 +73,7 @@ TEST(OutputCommitterTest, FailedRenameKeepsIntentAndCanRecover)
     EXPECT_FALSE(fs::exists(destination.string() + ".falcon.commit"));
 }
 
-TEST(OutputCommitterTest, RejectsCrossDirectorySource)
+TEST(OutputCommitterTest, CopiesCrossDirectorySourceBeforePublishing)
 {
     TempDir dir;
     const auto other = dir.path / "other";
@@ -81,7 +81,28 @@ TEST(OutputCommitterTest, RejectsCrossDirectorySource)
     const auto source = other / "result.tmp";
     const auto destination = dir.path / "result.bin";
     write(source, "payload");
-    EXPECT_FALSE(falcon::OutputCommitter::commit(source.string(), destination.string()));
-    EXPECT_TRUE(fs::exists(source));
-    EXPECT_FALSE(fs::exists(destination));
+    std::string error;
+    ASSERT_TRUE(falcon::OutputCommitter::commit(source.string(), destination.string(), &error))
+        << error;
+    EXPECT_FALSE(fs::exists(source));
+    EXPECT_EQ(read(destination), "payload");
+    EXPECT_FALSE(fs::exists(destination.string() + ".falcon.copy.tmp"));
+}
+
+TEST(OutputCommitterTest, FailedCrossDirectoryPublishKeepsOriginalSource)
+{
+    TempDir dir;
+    const auto other = dir.path / "other";
+    fs::create_directory(other);
+    const auto source = other / "result.tmp";
+    const auto destination = dir.path / "result.bin";
+    fs::create_directory(destination);
+    write(source, "payload");
+
+    std::string error;
+    EXPECT_FALSE(falcon::OutputCommitter::commit(source.string(), destination.string(), &error));
+    EXPECT_EQ(read(source), "payload");
+    EXPECT_TRUE(fs::exists(destination.string() + ".falcon.copy.tmp"));
+    EXPECT_TRUE(fs::exists(destination.string() + ".falcon.commit"));
+    EXPECT_FALSE(fs::is_regular_file(destination));
 }

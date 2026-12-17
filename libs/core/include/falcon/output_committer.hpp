@@ -4,7 +4,8 @@
 
 namespace falcon {
 
-/// Publishes a completed same-volume temporary file through a durable intent.
+/// Publishes a completed temporary file through a durable intent. Sources in
+/// another directory are copied to a destination-side staging file first.
 /// The intent remains beside the destination if the rename fails, allowing a
 /// later call to recover the publication.
 class OutputCommitter final {

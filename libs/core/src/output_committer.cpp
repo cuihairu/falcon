@@ -119,10 +119,8 @@ bool OutputCommitter::commit(const std::string& source_path,
                              const std::string& final_path,
                              std::string* error)
 {
-    if (source_path.empty() || final_path.empty() ||
-        std::filesystem::path(source_path).parent_path() !=
-            std::filesystem::path(final_path).parent_path()) {
-        if (error) *error = "Output commit requires source and destination on the same directory";
+    if (source_path.empty() || final_path.empty()) {
+        if (error) *error = "Output commit paths must not be empty";
         return false;
     }
     std::error_code ec;
@@ -131,9 +129,33 @@ bool OutputCommitter::commit(const std::string& source_path,
         if (error) *error = "Output commit source is missing or not a regular file";
         return false;
     }
-    if (!flush_file(source_path, error)) return false;
-    if (!write_intent(source_path, final_path, error)) return false;
-    return recover(final_path, error);
+    const std::filesystem::path original(source_path);
+    const std::filesystem::path destination(final_path);
+    const bool same_directory = original.parent_path() == destination.parent_path();
+    std::filesystem::path publish_source = original;
+    if (!same_directory) {
+        publish_source = destination.string() + ".falcon.copy.tmp";
+        if (!std::filesystem::copy_file(original, publish_source,
+                                        std::filesystem::copy_options::overwrite_existing,
+                                        ec) || ec) {
+            std::error_code cleanup_ec;
+            std::filesystem::remove(publish_source, cleanup_ec);
+            if (error) *error = "Cannot stage output on destination volume: " + ec.message();
+            return false;
+        }
+    }
+    if (!flush_file(publish_source, error)) return false;
+    if (!write_intent(publish_source, destination, error)) return false;
+    if (!recover(final_path, error)) return false;
+    if (!same_directory) {
+        std::filesystem::remove(original, ec);
+        if (ec) {
+            if (error) *error = "Output published but source cleanup failed: " + ec.message();
+            return false;
+        }
+        if (!flush_directory(original, error)) return false;
+    }
+    return true;
 }
 
 bool OutputCommitter::recover(const std::string& final_path, std::string* error)
