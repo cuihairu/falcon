@@ -44,6 +44,9 @@ class EventDispatcher;
 struct TaskManagerConfig {
     NodeId node_id;                           ///< Persistent owner ID; empty generates a per-instance ID
     size_t max_concurrent_tasks = 5;        ///< 最大并发任务数
+    size_t max_active_data_flows = 64;      ///< 跨协议活跃数据流总槽位
+    size_t max_data_flows_per_task = 8;     ///< 单任务数据流上限
+    size_t max_data_flows_per_host = 16;    ///< 单主机数据流上限
     size_t max_queue_size = 1000;           ///< 最大队列大小
     bool enable_task_priority = true;       ///< 启用任务优先级
     std::chrono::seconds task_timeout{3600}; ///< 任务超时时间（1小时）

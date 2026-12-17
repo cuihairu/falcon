@@ -39,6 +39,7 @@ find_package(OpenSSL QUIET)
 
 add_library(falcon_core
     src/download_engine.cpp
+    src/data_flow_budget.cpp
     src/logger.cpp
     src/download_task.cpp
     src/output_reservation.cpp

@@ -29,6 +29,10 @@ public:
         , event_dispatcher_(event_dispatcher)
         , node_id_(config.node_id.empty() ? generate_node_id() : config.node_id)
         , max_concurrent_tasks_(std::max<size_t>(1, config.max_concurrent_tasks))
+        , flow_budget_(std::make_shared<DataFlowBudget>(
+              std::max<std::size_t>(1, config.max_active_data_flows),
+              std::max<std::size_t>(1, config.max_data_flows_per_task),
+              std::max<std::size_t>(1, config.max_data_flows_per_host)))
         , running_(false)
         , state_pool_(1) {}
 
@@ -794,6 +798,7 @@ private:
                 parameters.max_connections = static_cast<std::uint32_t>(
                     std::min<std::size_t>(task->options().max_connections,
                                           std::numeric_limits<std::uint32_t>::max()));
+                parameters.flow_budget = flow_budget_;
                 auto session = provider->create_session(parameters);
                 if (!session) throw std::runtime_error("Protocol returned no transfer session");
                 if (session->parameters().task != parameters.task ||
@@ -1000,6 +1005,7 @@ private:
     std::unordered_map<TaskId, QueuedTask> queued_tasks_;
     std::uint64_t queue_sequence_ = 0;
     std::unique_ptr<scheduler::Scheduler> scheduler_;
+    std::shared_ptr<DataFlowBudget> flow_budget_;
 
     // 清理线程唤醒
     mutable std::mutex cleanup_mutex_;
