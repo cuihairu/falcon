@@ -429,4 +429,10 @@ void DownloadTask::update_verification(const VerificationInfo& info) {
     verification_ = info;
 }
 
+void DownloadTask::clear_verification() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    verification_.reset();
+    ++revision_;
+}
+
 }  // namespace falcon

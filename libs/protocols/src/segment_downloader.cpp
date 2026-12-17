@@ -56,10 +56,12 @@ bool remove_segment_file_with_retry(const std::string& path) {
 SegmentDownloader::SegmentDownloader(DownloadTask::Ptr task,
                                      const std::string& url,
                                      const std::string& output_path,
-                                     const SegmentConfig& config)
+                                     const SegmentConfig& config,
+                                     const std::string& merge_output_path)
     : task_(std::move(task)),
       url_(url),
       output_path_(output_path),
+      merge_output_path_(merge_output_path),
       config_(config) {
     stats_.start_time = std::chrono::steady_clock::now();
     stats_.last_update = stats_.start_time;
@@ -610,7 +612,10 @@ void SegmentDownloader::complete_segment(std::shared_ptr<Segment> segment) {
 }
 
 bool SegmentDownloader::merge_segments() {
-    const std::string temp_output = output_path_ + ".falcon.tmp.merge";
+    const std::string publish_output = merge_output_path_.empty()
+        ? output_path_ : merge_output_path_;
+    const std::string temp_output = merge_output_path_.empty()
+        ? output_path_ + ".falcon.tmp.merge" : publish_output + ".merge";
     std::ofstream output_file(temp_output, std::ios::binary | std::ios::trunc);
     if (!output_file.is_open()) {
         throw FileIOException("Failed to create output file: " + temp_output);
@@ -650,7 +655,7 @@ bool SegmentDownloader::merge_segments() {
     // 而不是把几 GB 的合并产物直接删掉（旧实现任何 rename 失败都删除
     // temp_output）；重试耗尽或永久性错误才清理并抛出
     const auto rr =
-        protocols::detail::rename_with_retry(temp_output, output_path_);
+        protocols::detail::rename_with_retry(temp_output, publish_output);
     if (!rr.ok) {
         std::remove(temp_output.c_str());
         throw FileIOException("Failed to move merged file to destination: " + rr.error);

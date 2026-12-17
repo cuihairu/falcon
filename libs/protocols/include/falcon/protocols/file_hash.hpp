@@ -10,6 +10,8 @@
 #pragma once
 
 #include <falcon/types.hpp>
+#include <falcon/download_task.hpp>
+#include <optional>
 #include <string>
 #include <vector>
 #include <memory>
@@ -24,6 +26,19 @@ enum class HashAlgorithm {
     SHA1,
     SHA256,
     SHA512
+};
+
+/// Result of the shared pre-publication integrity gate. A file can be
+/// complete without an expected digest, but is `verified` only when a
+/// non-empty expected digest was actually matched.
+struct FileIntegrityResult {
+    bool complete = false;
+    bool digest_expected = false;
+    bool digest_valid = false;
+    bool verified = false;
+    std::uint64_t actual_size = 0;
+    std::string calculated_digest;
+    std::string error;
 };
 
 /**
@@ -128,6 +143,15 @@ public:
      */
     static std::size_t get_hash_length(HashAlgorithm algorithm);
 };
+
+/// Check output existence/type and known size before hashing. If a digest is
+/// supplied, publish InProgress then Passed/Failed on the task. An empty
+/// digest clears stale verification state and never reports a verified file.
+FileIntegrityResult verify_download_integrity(
+    const DownloadTask::Ptr& task, const std::string& file_path,
+    std::optional<std::uint64_t> expected_size,
+    const std::string& expected_digest,
+    HashAlgorithm algorithm = HashAlgorithm::SHA256);
 
 /**
  * @brief 哈希校验命令（用于下载后验证）

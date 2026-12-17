@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <optional>
 #include <sstream>
 #include <thread>
 #include <utility>
@@ -408,61 +409,50 @@ FileInfo MetalinkHandler::get_file_info(const std::string& url,
 namespace {
 
 /// HashAlgorithm → canonical 算法名（todo UI-DL-005 校验结果快照用）
-const char* algorithm_name(HashAlgorithm algo) {
-    switch (algo) {
-        case HashAlgorithm::MD5: return "md5";
-        case HashAlgorithm::SHA1: return "sha-1";
-        case HashAlgorithm::SHA256: return "sha-256";
-        case HashAlgorithm::SHA512: return "sha-512";
-    }
-    return "unknown";
-}
-
 /// 把 part 文件按 mf.hashes 逐一校验;通过返回 true,失败写 errors 并删
 /// 文件。每次尝试的结果（算法/期望/实际/结论）都发布到任务快照
 /// （todo UI-DL-005），多哈希逐个失败时任务最终携带最后一次尝试。
 bool verify_or_discard(DownloadTask::Ptr task, const MetalinkFile& mf,
                        const std::string& part_path,
                        std::vector<std::string>& errors) {
+    const auto expected_size = mf.size > 0
+        ? std::optional<std::uint64_t>(mf.size)
+        : std::nullopt;
     if (mf.hashes.empty()) {
+        const auto integrity = verify_download_integrity(
+            task, part_path, expected_size, "");
+        if (!integrity.complete) {
+            errors.push_back(integrity.error);
+            std::error_code ec;
+            fs::remove(part_path, ec);
+            return false;
+        }
         FALCON_LOG_WARN_STREAM(
             "[metalink] " << mf.name << " 无整文件哈希,跳过校验");
         return true;
     }
 
 #ifdef FALCON_METALINK_HAS_HASH
-    std::error_code ec;
-    if (!fs::exists(part_path, ec)) {
-        errors.push_back("下载产物缺失");
-        return false;
-    }
     for (const auto& [expected, algo] : mf.hashes) {
-        VerificationInfo info;
-        info.algorithm = algorithm_name(algo);
-        info.expected_hash = expected;
-        info.status = VerificationStatus::InProgress;
-        task->update_verification(info);
-        const auto result = [&]() {
-            try {
-                return FileHasher::verify_streaming(part_path, expected, algo);
-            } catch (...) {
-                info.status = VerificationStatus::Failed;
-                task->update_verification(info);
-                throw;
-            }
-        }();
-        info.calculated_hash = result.calculated;
-        info.status = result.valid ? VerificationStatus::Passed
-                                   : VerificationStatus::Failed;
-        task->update_verification(info);
-        if (result.valid) return true;
+        const auto result = verify_download_integrity(
+            task, part_path, expected_size, expected, algo);
+        if (result.complete && result.verified) return true;
     }
     errors.push_back("哈希校验失败(期望 " + mf.hashes.front().first + ")");
+    std::error_code ec;
     fs::remove(part_path, ec);
     return false;
 #else
     // 无 OpenSSL 构建:哈希能力缺失,降级为跳过校验(可用性优先);
     // 无计算结果可发布,任务校验快照保持缺失(UI 显示空值)
+    const auto integrity = verify_download_integrity(
+        task, part_path, expected_size, "");
+    if (!integrity.complete) {
+        errors.push_back(integrity.error);
+        std::error_code ec;
+        fs::remove(part_path, ec);
+        return false;
+    }
     FALCON_LOG_WARN_STREAM(
         "[metalink] OpenSSL 不可用,跳过哈希校验: " << mf.name);
     return true;

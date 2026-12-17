@@ -102,6 +102,8 @@ void clear_segment_artifacts(const std::string& output_path,
                              const std::string& temp_path) {
     std::error_code ec;
     std::filesystem::remove(temp_path, ec);
+    std::filesystem::remove(temp_path + ".version", ec);
+    std::filesystem::remove(temp_path + ".merge", ec);
     const std::filesystem::path out(output_path);
     const std::string prefix = out.filename().string() + ".falcon.tmp.seg";
     auto dir = out.parent_path();
@@ -550,6 +552,9 @@ public:
             } else {
                 long response_code = 0;
                 curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response_code);
+                curl_off_t response_size = -1;
+                curl_easy_getinfo(curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T,
+                                  &response_size);
                 curl_easy_cleanup(curl);
 
                 if (response_code >= 400) {
@@ -584,6 +589,32 @@ public:
                             temp_path);
                     }
                 } else {
+                    // The HEAD probe can become stale before GET (including
+                    // an If-Range restart after the representation changes).
+                    // For a clean full 200 response, trust that response's
+                    // Content-Length when present.
+                    const auto transferred_size = task->total_bytes();
+                    const auto expected_size = start_offset == 0 &&
+                            response_code == 200 && response_size >= 0
+                        ? std::optional<std::uint64_t>(
+                              static_cast<std::uint64_t>(response_size))
+                        : transferred_size > 0
+                        ? std::optional<std::uint64_t>(transferred_size)
+                        : (info.total_size > 0
+                            ? std::optional<std::uint64_t>(info.total_size)
+                            : std::nullopt);
+                    const auto integrity = verify_download_integrity(
+                        task, temp_path, expected_size, info.expected_sha256,
+                        HashAlgorithm::SHA256);
+                    if (!integrity.complete ||
+                        (integrity.digest_expected && !integrity.verified)) {
+                        std::error_code integrity_ec;
+                        std::filesystem::remove(temp_path, integrity_ec);
+                        std::filesystem::remove(temp_path + ".version", integrity_ec);
+                        throw DownloadFailedException(
+                            "Download integrity check failed: " + integrity.error);
+                    }
+
                     // Move temp file to final destination。Windows 杀毒/
                     // 索引对刚写完文件的瞬时句柄占用值得重试而不是直接
                     // 判失败（数据已完整落盘）
@@ -658,17 +689,21 @@ public:
             }
         }
 
-        // Create segment downloader
+        const std::string segmented_temp = task->output_path() + ".falcon.tmp";
+
+        // Keep the merged output in the reserved temp path until the common
+        // integrity gate succeeds; invalid content must never appear at the
+        // user-visible destination.
         auto downloader = std::make_shared<SegmentDownloader>(
             task,
             task->url(),
             task->output_path(),
-            seg_config
+            seg_config,
+            segmented_temp
         );
 
         downloader->set_event_listener(listener);
 
-        const std::string segmented_temp = task->output_path() + ".falcon.tmp";
         if (!partial_version_matches(segmented_temp, task->url(), info)) {
             clear_segment_artifacts(task->output_path(), segmented_temp);
         }
@@ -763,6 +798,27 @@ public:
         // 时任务已被并发置回 Downloading（B11「点继续后任务立即
         // Failed」根因：按任务状态归类把正常暂停退出误判为失败）
         if (success) {
+            const auto expected_size = info.total_size > 0
+                ? std::optional<std::uint64_t>(info.total_size)
+                : std::nullopt;
+            const auto integrity = verify_download_integrity(
+                task, segmented_temp, expected_size, info.expected_sha256,
+                HashAlgorithm::SHA256);
+            if (!integrity.complete ||
+                (integrity.digest_expected && !integrity.verified)) {
+                clear_segment_artifacts(task->output_path(), segmented_temp);
+                throw DownloadFailedException(
+                    "Segmented download integrity check failed: " + integrity.error);
+            }
+            const auto rr = protocols::detail::rename_with_retry(
+                segmented_temp, task->output_path());
+            if (!rr.ok) {
+                throw FileIOException(
+                    "Failed to publish segmented download: " + rr.error);
+            }
+            std::error_code version_ec;
+            std::filesystem::remove(segmented_temp + ".version", version_ec);
+
             // 终态进度记账（同 download_single：传输中的段级进度经
             // live_progress 汇入监控线程的周期 update_progress，但 1s
             // tick 粒度下最后一窗可能落在终态分支——成品尺寸补记消

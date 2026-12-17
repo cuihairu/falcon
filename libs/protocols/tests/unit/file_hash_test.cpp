@@ -890,3 +890,65 @@ TEST(PieceHashVerifier, PartialFile) {
 
     remove_test_file(path);
 }
+
+TEST(FileIntegrityTest, CorrectSha256AndExpectedSizeAreVerified) {
+    SKIP_NO_OPENSSL();
+    const std::string path = make_unique_temp_path("integrity-correct.bin");
+    create_test_file(path, "integrity payload");
+    auto task = std::make_shared<DownloadTask>(9001, "memory://integrity",
+                                               DownloadOptions{});
+
+    const auto result = verify_download_integrity(
+        task, path, 17, FileHasher::calculate(path, HashAlgorithm::SHA256));
+
+    EXPECT_TRUE(result.complete);
+    EXPECT_TRUE(result.digest_expected);
+    EXPECT_TRUE(result.digest_valid);
+    EXPECT_TRUE(result.verified);
+    ASSERT_TRUE(task->get_verification().has_value());
+    EXPECT_EQ(task->get_verification()->status, VerificationStatus::Passed);
+    remove_test_file(path);
+}
+
+TEST(FileIntegrityTest, WrongDigestOrTruncatedFileCannotPass) {
+    SKIP_NO_OPENSSL();
+    const std::string path = make_unique_temp_path("integrity-invalid.bin");
+    create_test_file(path, "integrity payload");
+    auto task = std::make_shared<DownloadTask>(9002, "memory://integrity",
+                                               DownloadOptions{});
+
+    const auto wrong_digest = verify_download_integrity(
+        task, path, 17, std::string(64, '0'));
+    EXPECT_TRUE(wrong_digest.complete);
+    EXPECT_FALSE(wrong_digest.verified);
+    ASSERT_TRUE(task->get_verification().has_value());
+    EXPECT_EQ(task->get_verification()->status, VerificationStatus::Failed);
+
+    const auto truncated = verify_download_integrity(
+        task, path, 18, FileHasher::calculate(path, HashAlgorithm::SHA256));
+    EXPECT_FALSE(truncated.complete);
+    EXPECT_FALSE(truncated.verified);
+    EXPECT_EQ(task->get_verification()->status, VerificationStatus::Failed);
+    remove_test_file(path);
+}
+
+TEST(FileIntegrityTest, MissingDigestClearsStaleVerifiedState) {
+    const std::string path = make_unique_temp_path("integrity-unverified.bin");
+    create_test_file(path, "integrity payload");
+    auto task = std::make_shared<DownloadTask>(9003, "memory://integrity",
+                                               DownloadOptions{});
+    VerificationInfo stale;
+    stale.algorithm = "sha-256";
+    stale.expected_hash = std::string(64, 'a');
+    stale.calculated_hash = stale.expected_hash;
+    stale.status = VerificationStatus::Passed;
+    task->update_verification(stale);
+
+    const auto result = verify_download_integrity(task, path, 17, "");
+
+    EXPECT_TRUE(result.complete);
+    EXPECT_FALSE(result.digest_expected);
+    EXPECT_FALSE(result.verified);
+    EXPECT_FALSE(task->get_verification().has_value());
+    remove_test_file(path);
+}

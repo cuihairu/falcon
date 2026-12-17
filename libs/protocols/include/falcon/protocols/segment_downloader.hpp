@@ -161,7 +161,8 @@ public:
     SegmentDownloader(DownloadTask::Ptr task,
                       const std::string& url,
                       const std::string& output_path,
-                      const SegmentConfig& config = {});
+                      const SegmentConfig& config = {},
+                      const std::string& merge_output_path = {});
 
     /// Destructor
     ~SegmentDownloader();
@@ -301,6 +302,7 @@ private:
     DownloadTask::Ptr task_;
     std::string url_;
     std::string output_path_;
+    std::string merge_output_path_;
     SegmentConfig config_;
 
     std::unique_ptr<protocols::RangePlan> range_plan_;

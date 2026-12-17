@@ -169,6 +169,8 @@ public:
 
     /// Publish file verification result (协议层校验完成后调用一次)
     void update_verification(const VerificationInfo& info);
+    /// Clear stale verification before an attempt without an expected digest.
+    void clear_verification();
 
     /// Check if task is active (downloading or preparing)
     [[nodiscard]] bool is_active() const noexcept;

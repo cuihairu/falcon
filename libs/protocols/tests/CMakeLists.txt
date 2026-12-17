@@ -369,7 +369,13 @@ endif()  # CURL_FOUND (integration tests)
 # Register with CTest
 # ============================================================================
 include(GoogleTest)
-gtest_discover_tests(falcon_protocols_tests)
+gtest_discover_tests(falcon_protocols_tests
+    TEST_FILTER "*-FileIntegrityTest.*"
+)
+gtest_discover_tests(falcon_protocols_tests
+    TEST_FILTER "FileIntegrityTest.*"
+    PROPERTIES LABELS DLC-044
+)
 if(TARGET falcon_http_tests)
     gtest_discover_tests(falcon_http_tests
         TEST_FILTER "*-TransferPlannerTest.*:HttpStreamReaderTest.*:HttpRangeReaderTest.*:SegmentedPullerShardLoopbackTest.MissingTempDiscardsBitmap:SegmentedPullerShardLoopbackTest.TruncatedTempDiscardsWholeBitmap:SegmentedPullerShardLoopbackTest.InvalidBitmapIsDiscardedAndRepulled:SegmentedPullerShardLoopbackTest.SameSizeNewDigestDoesNotReuseOldBitmap"

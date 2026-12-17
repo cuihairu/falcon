@@ -15,6 +15,7 @@
 #include <cstring>
 #include <functional>
 #include <algorithm>
+#include <filesystem>
 
 // OpenSSL 3.0 使用 EVP API 替代弃用的低级函数
 #if defined(FALCON_USE_OPENSSL) || defined(FALCON_HAS_OPENSSL)
@@ -277,6 +278,75 @@ HashResult FileHasher::verify_streaming(const std::string& file_path,
         );
     }
 
+    return result;
+}
+
+FileIntegrityResult verify_download_integrity(
+    const DownloadTask::Ptr& task, const std::string& file_path,
+    std::optional<std::uint64_t> expected_size,
+    const std::string& expected_digest, HashAlgorithm algorithm) {
+    FileIntegrityResult result;
+    result.digest_expected = !expected_digest.empty();
+    if (task) {
+        if (!result.digest_expected) {
+            task->clear_verification();
+        } else {
+            VerificationInfo info;
+            switch (algorithm) {
+                case HashAlgorithm::MD5: info.algorithm = "md5"; break;
+                case HashAlgorithm::SHA1: info.algorithm = "sha-1"; break;
+                case HashAlgorithm::SHA256: info.algorithm = "sha-256"; break;
+                case HashAlgorithm::SHA512: info.algorithm = "sha-512"; break;
+            }
+            info.expected_hash = expected_digest;
+            info.status = VerificationStatus::InProgress;
+            task->update_verification(info);
+        }
+    }
+
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(file_path, ec) || ec) {
+        result.error = "Output is missing or is not a regular file";
+    } else {
+        const auto size = std::filesystem::file_size(file_path, ec);
+        if (ec) {
+            result.error = "Unable to read output file size";
+        } else {
+            result.actual_size = static_cast<std::uint64_t>(size);
+            result.complete = !expected_size || result.actual_size == *expected_size;
+            if (!result.complete) result.error = "Output size does not match expected size";
+        }
+    }
+
+    if (result.complete && result.digest_expected) {
+        try {
+            const auto hash = FileHasher::verify_streaming(
+                file_path, expected_digest, algorithm);
+            result.calculated_digest = hash.calculated;
+            // An unavailable hash backend or read failure must never turn an
+            // empty expected/calculated pair into a successful verification.
+            result.digest_valid = !hash.calculated.empty() && hash.valid;
+            result.verified = result.digest_valid;
+            if (!result.digest_valid) result.error = "Output digest does not match";
+        } catch (...) {
+            result.error = "Unable to calculate output digest";
+        }
+    }
+
+    if (task && result.digest_expected) {
+        VerificationInfo info;
+        switch (algorithm) {
+            case HashAlgorithm::MD5: info.algorithm = "md5"; break;
+            case HashAlgorithm::SHA1: info.algorithm = "sha-1"; break;
+            case HashAlgorithm::SHA256: info.algorithm = "sha-256"; break;
+            case HashAlgorithm::SHA512: info.algorithm = "sha-512"; break;
+        }
+        info.expected_hash = expected_digest;
+        info.calculated_hash = result.calculated_digest;
+        info.status = result.verified ? VerificationStatus::Passed
+                                     : VerificationStatus::Failed;
+        task->update_verification(info);
+    }
     return result;
 }
 

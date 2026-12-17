@@ -670,40 +670,21 @@ void SegmentedPuller::download_pick_one(DownloadTask::Ptr task,
                     "Failed to reset temp file after ignored Range: " + temp_path);
             }
         } else {
-            // Transfer completed. Zero-change terminal verification (§4:
-            // FileHasher::verify_streaming over the whole temp file),
-            // failure = task failure + half-finished file deleted
-            // (verify_or_discard semantics), then the download_single
-            // publish/complete shape.
-            VerificationInfo info;
-            info.algorithm = "sha-256";
-            info.expected_hash = sha256_hex;
-            info.status = VerificationStatus::InProgress;
-            task->update_verification(info);
-            const auto result = [&]() {
-                try {
-                    return FileHasher::verify_streaming(
-                        temp_path, sha256_hex, HashAlgorithm::SHA256);
-                } catch (...) {
-                    info.status = VerificationStatus::Failed;
-                    task->update_verification(info);
-                    throw;
-                }
-            }();
-            info.calculated_hash = result.calculated;
-            info.status = result.valid ? VerificationStatus::Passed
-                                       : VerificationStatus::Failed;
-            task->update_verification(info);
-
-            if (!result.valid) {
+            const auto expected_size = task->file_info().total_size > 0
+                ? std::optional<std::uint64_t>(task->file_info().total_size)
+                : std::nullopt;
+            const auto result = verify_download_integrity(
+                task, temp_path, expected_size, sha256_hex, HashAlgorithm::SHA256);
+            if (!result.complete || !result.verified) {
                 // Zero-privilege nail (§6.3): wrong bytes from any source
                 // fail the task; the half-finished file is never kept and
                 // never announced (§4 red line).
                 std::error_code rm_ec;
                 std::filesystem::remove(temp_path, rm_ec);
                 throw DownloadFailedException(
-                    "Whole-file sha256 verification failed (expected " +
-                    sha256_hex + ", got " + result.calculated + ")");
+                    "Whole-file integrity check failed: " + result.error +
+                    " (expected " + sha256_hex + ", got " +
+                    result.calculated_digest + ")");
             }
 
             const auto rr = protocols::detail::rename_with_retry(
@@ -1540,27 +1521,10 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
     }
 
     // ---- terminal verification (§4: mandatory whole-file sha256) ----
-    VerificationInfo info;
-    info.algorithm = "sha-256";
-    info.expected_hash = sha256_hex;
-    info.status = VerificationStatus::InProgress;
-    task->update_verification(info);
-    const auto result = [&]() {
-        try {
-            return FileHasher::verify_streaming(temp_path, sha256_hex,
-                                                HashAlgorithm::SHA256);
-        } catch (...) {
-            info.status = VerificationStatus::Failed;
-            task->update_verification(info);
-            throw;
-        }
-    }();
-    info.calculated_hash = result.calculated;
-    info.status = result.valid ? VerificationStatus::Passed
-                               : VerificationStatus::Failed;
-    task->update_verification(info);
-
-    if (!result.valid) {
+    const auto result = verify_download_integrity(
+        task, temp_path, static_cast<std::uint64_t>(total), sha256_hex,
+        HashAlgorithm::SHA256);
+    if (!result.complete || !result.verified) {
         // Zero-privilege nail (§6.3): wrong bytes from any source fail the
         // task; the half-finished file is never kept and never announced,
         // and its bitmap is retired with it.
@@ -1568,8 +1532,9 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
         std::filesystem::remove(temp_path, rm_ec);
         if (store.clear) store.clear(checkpoint_key);
         throw DownloadFailedException(
-            "Whole-file sha256 verification failed (expected " + sha256_hex +
-            ", got " + result.calculated + ")");
+            "Whole-file integrity check failed: " + result.error +
+            " (expected " + sha256_hex + ", got " +
+            result.calculated_digest + ")");
     }
 
     const auto rr = protocols::detail::rename_with_retry(
