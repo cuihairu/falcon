@@ -1,0 +1,8 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(FalconCore CONFIG REQUIRED)
+find_dependency(FalconProtocols CONFIG REQUIRED)
+
+include("${CMAKE_CURRENT_LIST_DIR}/FalconDownloadTargets.cmake")
+check_required_components(FalconDownload)

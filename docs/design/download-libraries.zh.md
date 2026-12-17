@@ -6,10 +6,11 @@
 
 ## 1. 现在可以单独拿走什么
 
-现有下载主链由两个可安装库组成。只想接入自己的协议，可直接用 `Falcon::core`。想传入 HTTPS 地址就开始下载，需要带 HTTP 支持的 `Falcon::protocols` 和显式注册。调度有公开类，但尚无独立的调度库。
+现有下载主链由 `Falcon::core` 与 `Falcon::protocols` 组成，并新增便捷装配目标 `Falcon::download`。应用可通过 `create_download_engine()` 获取已注册构建启用处理器的引擎，无需自己注册 HTTP。当前安装包的依赖闭包仍沿用整体 `Falcon` 包，独立包隔离由 DLC-081 验证和收敛。
 
 | 使用目标 | 现在的最小选择 | 限制 |
 |---|---|---|
+| 直接使用默认下载能力 | `Falcon::download` | 当前依赖 core 与 protocols；协议集合取决于构建选项 |
 | 自己实现协议，复用 Falcon 队列、任务和事件 | Falcon::core | 实现 IProtocolHandler，向引擎注册 |
 | 只用任务队列 | Falcon::core 中的 TaskManager | 接收 DownloadTask，执行时查找任务上的 handler，不能直接提交任意函数 |
 | 使用内置 HTTP 下载 | Falcon::protocols 公开链接 Falcon::core | 需要编入 HTTP 处理器。仅链接不自动注册 |
@@ -22,9 +23,9 @@
 箭头表示左侧目标依赖右侧。图中略去可选第三方依赖和应用私有目标。构建时编入同一库不代表静态链接时每个对象文件都会进入最终程序。
 
 ```text
-CLI ────────────────┬─▶ Falcon::protocols ──▶ Falcon::core
-Desktop、daemon ────┘                           ▲
-                                                │
+CLI ────────────────┬─▶ Falcon::download ──▶ Falcon::protocols ──▶ Falcon::core
+Desktop、daemon ────┘                                                    ▲
+                                                                         │
 Falcon::storage ────────────────────────────────┤
 Falcon::drives ─────────────────────────────────┤
 falcon_task_files ──────────────────────────────┘
@@ -33,6 +34,7 @@ falcon_task_files ────────────────────�
 | 目标和源码 | 编入内容 | 边界 |
 |---|---|---|
 | [Falcon::core](../../libs/core/CMakeLists.txt) | DownloadEngine、DownloadTask、TaskManager、ThreadPool、ProtocolRegistry、EventDispatcher、日志、密码管理、版本 | C++17，依赖 Threads，按平台和配置使用系统库、spdlog、OpenSSL。无需 Qt、daemon 或协议实现 |
+| [Falcon::download](../../libs/download/CMakeLists.txt) | 默认引擎装配和便捷入口 | 依赖 core 与 protocols；工厂注册当前构建启用的内置处理器，不依赖 daemon、账号或 connects |
 | [Falcon::protocols](../../libs/protocols/CMakeLists.txt) | 内置处理器注册、协议插件、单源分段、多源分片、增量下载、文件哈希、设备身份、组同步、打洞和权限 | 公开依赖 core。协议按构建选项启用，HTTP [对象库](../../libs/protocols/plugins/http/CMakeLists.txt)不单独安装 |
 | [Falcon::storage](../../libs/storage/CMakeLists.txt) | 资源浏览、存储预设和相关后端 | 不承担整个下载引擎的落盘和断点职责 |
 | [Falcon::drives](../../libs/drives/CMakeLists.txt) | 网盘插件、链接识别、资源搜索 | 可按应用需要选择 |

@@ -178,6 +178,12 @@ if(FALCON_BUILD_TESTS)
         add_executable(falcon_scheduler_shutdown_tests libs/scheduler/tests/shutdown_test.cpp)
         target_link_libraries(falcon_scheduler_shutdown_tests PRIVATE Falcon::scheduler GTest::gtest_main)
         gtest_discover_tests(falcon_scheduler_shutdown_tests PROPERTIES LABELS DLC-015)
+
+        add_executable(falcon_download_tests libs/download/tests/default_download_test.cpp)
+        target_include_directories(falcon_download_tests PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/libs/protocols/tests/unit)
+        target_link_libraries(falcon_download_tests PRIVATE Falcon::download GTest::gtest_main)
+        gtest_discover_tests(falcon_download_tests PROPERTIES LABELS DLC-080)
     endif()
 endif()
 
@@ -199,6 +205,7 @@ set(FALCON_PACKAGE_NEEDS_SQLITE3 OFF CACHE INTERNAL "consumer needs sqlite3" FOR
 add_subdirectory(libs/scheduler)
 add_subdirectory(libs/core)
 add_subdirectory(libs/protocols)
+add_subdirectory(libs/download)
 add_subdirectory(libs/storage)
 add_subdirectory(libs/drives)
 if(TARGET nlohmann_json::nlohmann_json AND (FALCON_BUILD_DAEMON OR FALCON_BUILD_DESKTOP))
