@@ -29,6 +29,7 @@ public:
              const std::function<bool()>& cancelled) override {
         ++executions_;
         ASSERT_NE(parameters_.flow_budget, nullptr);
+        ASSERT_NE(parameters_.write_buffer_budget, nullptr);
         if (cancelled()) return;
         EXPECT_GT(parameters_.flow_weight, 0u);
         auto flow = parameters_.flow_budget->acquire(
@@ -36,6 +37,10 @@ public:
             "memory-origin", std::chrono::milliseconds{500}, {}, 1);
         ASSERT_TRUE(flow);
         (void)flow; // The lease remains alive for the rest of this flow.
+        auto buffered = parameters_.write_buffer_budget->reserve(
+            8, std::chrono::milliseconds{50});
+        ASSERT_TRUE(buffered);
+        EXPECT_EQ(buffered->bytes(), 8u);
         events.emit(TransferEventKind::OutputReady, 0, 8, 0, "memory-output.bin");
         events.emit(TransferEventKind::Progress, 8, 8, 8);
         SeedInfo seed;

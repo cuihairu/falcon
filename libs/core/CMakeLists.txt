@@ -44,6 +44,7 @@ add_library(falcon_core
     src/download_task.cpp
     src/output_reservation.cpp
     src/output_committer.cpp
+    src/pending_write_budget.cpp
     src/positioned_output.cpp
     src/segment_store.cpp
     src/task_control_service.cpp

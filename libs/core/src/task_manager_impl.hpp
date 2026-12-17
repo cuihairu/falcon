@@ -33,6 +33,10 @@ public:
               std::max<std::size_t>(1, config.max_active_data_flows),
               std::max<std::size_t>(1, config.max_data_flows_per_task),
               std::max<std::size_t>(1, config.max_data_flows_per_host)))
+        , write_budget_(std::make_shared<PendingWriteBudget>(
+              std::max<std::size_t>(1, config.max_buffered_write_bytes),
+              std::min(config.write_buffer_low_watermark,
+                       std::max<std::size_t>(1, config.max_buffered_write_bytes) - 1)))
         , running_(false)
         , state_pool_(1) {}
 
@@ -801,6 +805,8 @@ private:
                 parameters.flow_weight = static_cast<std::uint32_t>(
                     1 + std::max(0, static_cast<int>(task->get_priority())));
                 parameters.flow_budget = flow_budget_;
+                parameters.max_buffered_bytes = config_.max_buffered_write_bytes;
+                parameters.write_buffer_budget = write_budget_;
                 auto session = provider->create_session(parameters);
                 if (!session) throw std::runtime_error("Protocol returned no transfer session");
                 if (session->parameters().task != parameters.task ||
@@ -1008,6 +1014,7 @@ private:
     std::uint64_t queue_sequence_ = 0;
     std::unique_ptr<scheduler::Scheduler> scheduler_;
     std::shared_ptr<DataFlowBudget> flow_budget_;
+    std::shared_ptr<PendingWriteBudget> write_budget_;
 
     // 清理线程唤醒
     mutable std::mutex cleanup_mutex_;
