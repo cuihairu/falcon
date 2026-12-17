@@ -94,7 +94,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [x] DLC-037a [P1] 让 TransferSession 可承载协议遥测（前置 023）。**验收**　通过单一事件出口传递 peer 与做种快照，旧代次、暂停/取消中的迟到遥测和终态后的遥测继续被事件门拒绝；TaskManager 将遥测更新进只读任务快照。实现：新增独立 `task_metrics.hpp` 值类型与 `Telemetry` 事件；协议 session 不依赖 `DownloadTask`。验证：VS2026 Release 构建 `falcon_transfer_session_tests`、`falcon_task_manager_transfer_session_tests` 成功；事件转发 4/4、TaskManager 会话/异常/暂停/取消回归 4/4（含暂停后丢弃迟到 peer 遥测）通过。
 - [x] DLC-037b [P1] 定义 BT 原生回调到 TransferSession 的适配器（前置 037a）。**验收**　peer 快照与 piece 进度通过统一事件出口发布；一个 TransferSession 只创建一个 native-session 对象，piece 回调不产生通用分段任务。实现：新增私有 `BitTorrentNativeSession`/`BitTorrentTransferSession` 边界，native driver 同步排空回调后返回，piece 调度保持协议内。验证：VS2026 Release `falcon_protocols_tests` 构建成功，模拟 peer + 两个 piece 回调 1/1，通过并确认 native session 构造/运行各一次；`git diff --check` 通过。
 - [ ] DLC-037 [P1] 接入 BT 原生会话（前置 023、031、037a、037b）。**验收**　将现有 libtorrent 生产路径接到 BT 原生适配器；保留进度、peer 与做种快照，以及暂停/取消与断点语义；模拟 peer 与 piece 回调，确认通用执行器不拆 piece。
-- [ ] DLC-038 [P1] 接入 HLS 原生会话（前置 023、031）。**验收**　本地播放列表含乱序返回片，按媒体序列输出，直播停止后不再拉取清单。
+- [x] DLC-038 [P1] 接入 HLS 原生会话（前置 023、031）。**验收**　本地播放列表含乱序返回片，按媒体序列输出，直播停止后不再拉取清单。实现：HLS 改为 `ITransferSessionProvider`，以 libcurl 流式读取清单和媒体段；按 `EXT-X-MEDIA-SEQUENCE` 去重并并发下载，完成后依清单顺序合并，通过 `OutputCommitter` 发布。暂停/取消中断请求和清单轮询；只声明实际支持的 HTTP(S)/M3U8，不再把未实现的 DASH 路由到 HLS。验证：启用 `FALCON_ENABLE_HLS=ON` 的 VS2026 Release `falcon_protocols_tests` 构建成功；`HLSPluginTest.*` 11/11 通过，覆盖本地 file:// 清单/片段、乱序到达仍按清单顺序输出、直播取消后不再轮询；`git diff --check` 通过。HLS 共享数据流/待写/带宽预算接入仍由 DLC-056 跟进。
 - [ ] DLC-039 [P1] 清除旧协议执行入口（前置 024、036、037、038、063、064、065、066、067、068、069、048）。**验收**　所有启用的处理器使用新契约，编译全量启用矩阵并检查无旧 download(task, listener) 调用或双重终态上报。
 
 ### 其余处理器逐项切换

@@ -429,9 +429,12 @@ if(FALCON_ENABLE_ED2K)
     target_compile_definitions(falcon_protocols PRIVATE FALCON_ENABLE_ED2K_PLUGIN)
 endif()
 
-# HLS/DASH protocol
+# HLS protocol
 if(FALCON_ENABLE_HLS)
-    target_sources(falcon_protocols PRIVATE plugins/hls/hls_plugin.cpp)
+    target_sources(falcon_protocols PRIVATE
+        plugins/hls/hls_plugin.cpp
+        plugins/hls/hls_transfer_session.cpp
+    )
     target_compile_definitions(falcon_protocols PRIVATE FALCON_ENABLE_HLS_PLUGIN)
     if(NOT nlohmann_json_FOUND)
         target_compile_definitions(falcon_protocols PRIVATE FALCON_HLS_NO_JSON)

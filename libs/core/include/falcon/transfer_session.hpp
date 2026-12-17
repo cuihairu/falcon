@@ -24,6 +24,7 @@ struct TransferSessionParameters {
     TaskKey task;
     TaskGeneration generation = 0;
     std::string url;
+    std::string output_path;
     DownloadOptions options;
     BytesPerSecond rate_limit = 0;
     std::uint32_t max_connections = 1;

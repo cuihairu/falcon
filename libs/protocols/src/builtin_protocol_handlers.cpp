@@ -94,9 +94,9 @@ std::vector<BuiltinProtocolInfo> describe_builtin_protocols() {
 #endif
 
 #ifdef FALCON_ENABLE_HLS_PLUGIN
-    protocols.push_back({"hls", "HLS/DASH", {"hls", "m3u8", "mpd"}, true, false});
+    protocols.push_back({"hls", "HLS", {"m3u8"}, true, false});
 #else
-    protocols.push_back({"hls", "HLS/DASH", {"hls", "m3u8", "mpd"}, false, false});
+    protocols.push_back({"hls", "HLS", {"m3u8"}, false, false});
 #endif
 
 #ifdef FALCON_ENABLE_METALINK_PLUGIN

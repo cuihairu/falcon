@@ -2,7 +2,7 @@
 
 [整体架构](architecture.zh.md) · 跨设备协作由应用层组合下载引擎与 `Falcon::connects`，本机下载无需互联库。
 
-**2026-12-17 · 设计审核稿**　第 1 节记录源码现状，其余章节提出目标与验收条件。文中的新增接口名用于讨论职责，尚未成为公开 API。
+**2026-12-18 · 设计与实现跟踪稿**　本稿区分当前源码实现与 TODO 中的后续工作；已落地接口和能力以源码为准。
 
 要查看当前可独立安装的库、链接依赖和拆库建议，请先读[下载库分层与独立使用](download-libraries.zh.md)。
 
@@ -18,6 +18,7 @@
 | 定位写入、范围登记与恢复对账 | [PositionedOutput](../../libs/core/include/falcon/positioned_output.hpp) 对临时文件执行线程安全的 offset 写入，并合并已写区间；`written_bytes()` 只计算唯一字节，不把文件已有长度/预分配空间当作进度。[SegmentStore](../../libs/core/include/falcon/segment_store.hpp) 将已完成范围的提交固定为“写数据 → 文件 durable flush → 持久化范围记录”。P2SP 恢复还需同时验证内容版本、范围计划与临时文件长度，任一已登记范围未被文件覆盖就整体清除位图 | 协议会话可将乱序分片写入同一临时输出；恢复元数据不能领先于数据。已接入 P2SP 多源分片路径；后续 DLC-048 再统一其他下载路径 |
 | 调度 | [TaskManager](../../libs/core/src/task_manager_impl.hpp) 按优先级入队，工作线程调用 [IProtocolHandler](../../libs/core/include/falcon/protocol_handler.hpp) 的 download，事件经监听器上报 | 任务并发与单任务连接数分别控制 |
 | HTTP 选路 | [HttpHandler](../../libs/protocols/plugins/http/http_handler.cpp) 获取文件信息并调用 [TransferPlanner](../../libs/protocols/include/falcon/pull/transfer_planner.hpp)，再选择多源、单源范围或单流 | 默认关闭多源；规划器纯函数返回执行方式和原因，单源分段要求启用续传、服务端支持、长度超过最小分段值且连接数大于 1 |
+| HLS 执行 | [HlsTransferSession](../../libs/protocols/plugins/hls/hls_transfer_session.cpp) 下载并轮询播放清单，按媒体序列增量调度片段，允许片段并发返回；结束后按清单顺序合并并通过 `OutputCommitter` 发布 | 直播清单按目标时长轮询；暂停/取消会停止当前请求并阻止下一次清单请求。当前只接 HLS `.m3u8`，DASH、加密密钥、跨重启断点续传仍未实现 |
 | HTTP 连续流 | [StreamReader](../../libs/protocols/include/falcon/http/stream_reader.hpp) 按顺序把传输块交给输出 sink；EOF 结束读取，取消或 sink 错误停止后续回调 | 不要求预先知道 Content-Length；输出端可换成文件或内存实现 |
 | HTTP 范围读取 | [RangeReader](../../libs/protocols/include/falcon/http/range_reader.hpp) 将半开区间转成 HTTP Range，并在写入前校验 206、Content-Range 起止与总长及正文长度 | 错位、越界、截断或超长响应不能进入输出；续传收到 200 不追加正文。跨进程复用 HTTP 断点要求同 URL、同长度且匹配强 ETag 或预期 SHA-256；Last-Modified/文件时间不能证明内容身份 |
 | 完整性判定 | [verify_download_integrity](../../libs/protocols/src/file_hash.cpp) 统一检查普通文件、预期长度和摘要，并只在有预期摘要且匹配时发布 Passed 验证快照 | 长度或摘要错误不能发布成品；没有预期摘要时结果可完成但不能标记为已验证，且会清除陈旧验证状态 |
@@ -79,7 +80,7 @@ daemon 使用持久化记录恢复，嵌入式 SDK 可提供自己的存储实�
 | 协议 | 活跃数据流计量 | 协议内部限制 |
 |---|---|---|
 | HTTP | 每个正在接收正文的请求占一个名额，复用连接上的并发流分别计算 | 每主机连接数、复用流上限 |
-| HLS | 每个在途媒体段计一次，底层 HTTP 不重复计数 | 播放窗口、预取深度 |
+| HLS | 由 HLS session 创建的每条媒体段请求；预算租约与带宽记账待 DLC-056 接入（当前尚未计入共享预算） | 播放窗口、预取深度；不再经过 HTTP handler，避免重复计数 |
 | BT | 核心不将 peer 映射成通用活跃流；空闲 peer 不占 `DataFlowBudget` 配额，后端显式报告不支持逐流预算 | libtorrent 按 torrent session 限速，peer 上限、请求窗口由原生实现控制；核心提供动态会话限速 |
 
 协议后端无法逐流控制时，显式报告能力限制，按会话限速与缓冲高水位约束，避免把一整个 BT 会话当作一条等价流。BT 当前映射已声明仅支持会话限速、不支持逐流预算和核心待写背压；启用 libtorrent 的构建通过原生 torrent 限速接口应用任务速率，运行期间也读取最新任务限速。用 HTTP、HLS、BT 混合负载验证无长期饥饿和慢盘下内存有界。

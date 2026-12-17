@@ -815,6 +815,7 @@ private:
                 parameters.task = TaskKey{node_id_, id};
                 parameters.generation = generation;
                 parameters.url = task->url();
+                parameters.output_path = task->output_path();
                 parameters.options = task->options();
                 parameters.rate_limit = query_speed_limit(id);
                 parameters.rate_limit_provider = [this, id] {
