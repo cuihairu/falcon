@@ -385,10 +385,14 @@ if(TARGET falcon_integration_tests)
     # Keep the test-source fixture's acceptance label narrow; the other
     # integration tests remain opt-in through FALCON_RUN_INTEGRATION_TESTS.
     gtest_discover_tests(falcon_integration_tests
-        TEST_FILTER "*-LocalHttpTestSource.*"
+        TEST_FILTER "*-LocalHttpTestSource.*:DownloadBaselineTest.*"
     )
     gtest_discover_tests(falcon_integration_tests
         TEST_FILTER "LocalHttpTestSource.*"
         PROPERTIES LABELS DLC-001
+    )
+    gtest_discover_tests(falcon_integration_tests
+        TEST_FILTER "DownloadBaselineTest.*"
+        PROPERTIES LABELS DLC-002
     )
 endif()

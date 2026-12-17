@@ -3,6 +3,7 @@
 
 #include <falcon/download_engine.hpp>
 #include <falcon/download_options.hpp>
+#include <falcon/pull/segmented_puller.hpp>
 #include <csignal>
 #include <gtest/gtest.h>
 
@@ -25,6 +26,9 @@
 #include <unordered_map>
 #include <vector>
 #include <mutex>
+#ifdef FALCON_ENABLE_OPENSSL
+#include <openssl/evp.h>
+#endif
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -108,6 +112,7 @@ public:
     }
 
     std::size_t request_count() const noexcept { return request_count_.load(); }
+    std::size_t body_bytes_sent() const noexcept { return body_bytes_sent_.load(); }
 
     std::vector<std::string> requested_ranges() const {
         std::lock_guard<std::mutex> lock(request_mutex_);
@@ -122,6 +127,7 @@ public:
         if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
             return false;
         }
+        winsock_started_ = true;
 #endif
 
         listen_fd_ = static_cast<int>(::socket(AF_INET, SOCK_STREAM, 0));
@@ -277,9 +283,12 @@ private:
         return true;
     }
 
-    static void cleanup_winsock() {
+    void cleanup_winsock() {
 #ifdef _WIN32
-        WSACleanup();
+        if (winsock_started_) {
+            WSACleanup();
+            winsock_started_ = false;
+        }
 #endif
     }
 
@@ -484,7 +493,9 @@ private:
             if (mode == ResponseMode::DisconnectMidBody) {
                 to_send = std::min(to_send, std::max<std::size_t>(1, to_send / 2));
             }
-            (void)send_all(fd, reinterpret_cast<const char*>(begin), to_send);
+            if (send_all(fd, reinterpret_cast<const char*>(begin), to_send)) {
+                body_bytes_sent_.fetch_add(to_send);
+            }
         }
 
         close_socket(fd);
@@ -498,9 +509,13 @@ private:
     std::unordered_map<std::string, Route> routes_;
     std::atomic<ResponseMode> mode_{ResponseMode::Normal};
     std::atomic<std::size_t> request_count_{0};
+    std::atomic<std::size_t> body_bytes_sent_{0};
     std::atomic<std::size_t> version_request_count_{0};
     mutable std::mutex request_mutex_;
     std::vector<std::string> requested_ranges_;
+#ifdef _WIN32
+    bool winsock_started_ = false;
+#endif
 };
 
 } // namespace
@@ -555,6 +570,195 @@ TEST(LocalHttpTestSource, SwitchesResponseModesAndRecordsRangeRequests) {
     ASSERT_EQ(ranges.size(), 5U);
     EXPECT_TRUE(ranges[0].empty());
     EXPECT_EQ(ranges[1], "bytes=2-5");
+}
+
+namespace {
+
+std::string sha256_hex(const std::vector<std::uint8_t>& bytes) {
+#ifdef FALCON_ENABLE_OPENSSL
+    EVP_MD_CTX* context = EVP_MD_CTX_new();
+    if (!context) return {};
+    unsigned char digest[EVP_MAX_MD_SIZE]{};
+    unsigned int digest_size = 0;
+    const bool ok = EVP_DigestInit_ex(context, EVP_sha256(), nullptr) == 1 &&
+        EVP_DigestUpdate(context, bytes.data(), bytes.size()) == 1 &&
+        EVP_DigestFinal_ex(context, digest, &digest_size) == 1;
+    EVP_MD_CTX_free(context);
+    if (!ok) return {};
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(digest_size * 2);
+    for (unsigned int i = 0; i < digest_size; ++i) {
+        out.push_back(hex[digest[i] >> 4]);
+        out.push_back(hex[digest[i] & 0x0f]);
+    }
+    return out;
+#else
+    (void)bytes;
+    return {};
+#endif
+}
+
+struct DownloadBaselineRow {
+    std::string path;
+    std::size_t connections = 0;
+    std::size_t minimum_segment_size = 0;
+    bool multi_source = false;
+    std::int64_t elapsed_ms = 0;
+    std::string expected_sha256;
+    std::string output_sha256;
+    std::size_t requests = 0;
+    std::size_t request_body_bytes = 0;
+    std::size_t primary_bytes = 0;
+    std::size_t mirror_bytes = 0;
+};
+
+struct ScopedBaselineDirectory {
+    std::filesystem::path path = make_unique_test_dir("falcon_download_baseline");
+    ScopedBaselineDirectory() { std::filesystem::create_directories(path); }
+    ~ScopedBaselineDirectory() {
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+    }
+};
+
+bool run_download_baseline(const std::string& label,
+                           const DownloadOptions& options,
+                           const std::vector<std::uint8_t>& payload,
+                           const std::string& expected_hash,
+                           const std::filesystem::path& output_dir,
+                           LocalHttpServer& primary,
+                           LocalHttpServer& mirror,
+                           DownloadBaselineRow& row,
+                           std::string& error) {
+    row.path = label;
+    row.connections = options.max_connections;
+    row.minimum_segment_size = options.min_segment_size;
+    row.multi_source = options.pull_multi_source;
+    row.expected_sha256 = expected_hash;
+    const auto request_start = primary.request_count() + mirror.request_count();
+    const auto primary_start = primary.body_bytes_sent();
+    const auto mirror_start = mirror.body_bytes_sent();
+
+    DownloadEngine engine;
+    engine.register_handler(protocols::create_http_handler());
+    DownloadOptions task_options = options;
+    task_options.output_directory = output_dir.string();
+    task_options.output_filename = label + ".bin";
+    auto task = engine.add_task(primary.base_url() + "/file.bin", task_options);
+    if (!task) {
+        error = label + ": engine rejected source URL";
+        return false;
+    }
+    FileInfo file_info = task->file_info();
+    file_info.expected_sha256 = expected_hash;
+    task->set_file_info(file_info);
+
+    const auto start = std::chrono::steady_clock::now();
+    if (!engine.start_task(task->id()) ||
+        !task->wait_for(std::chrono::minutes(2))) {
+        error = label + ": task did not finish";
+        return false;
+    }
+    row.elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - start).count();
+    if (task->status() != TaskStatus::Completed) {
+        error = label + ": download failed: " + task->error_message();
+        return false;
+    }
+
+    std::ifstream input(task->output_path(), std::ios::binary);
+    std::vector<std::uint8_t> output((std::istreambuf_iterator<char>(input)),
+                                     std::istreambuf_iterator<char>());
+    row.output_sha256 = sha256_hex(output);
+    if (output != payload || row.output_sha256 != expected_hash) {
+        error = label + ": output bytes or SHA-256 differ from the fixed source";
+        return false;
+    }
+
+    row.requests = primary.request_count() + mirror.request_count() - request_start;
+    row.primary_bytes = primary.body_bytes_sent() - primary_start;
+    row.mirror_bytes = mirror.body_bytes_sent() - mirror_start;
+    row.request_body_bytes = row.primary_bytes + row.mirror_bytes;
+    return true;
+}
+
+} // namespace
+
+TEST(DownloadBaselineTest, RecordsThreeHttpExecutionPaths) {
+#ifndef FALCON_ENABLE_OPENSSL
+    GTEST_SKIP() << "Baseline integrity comparison requires OpenSSL SHA-256";
+#else
+    constexpr std::size_t payload_size = 17 * 1024 * 1024 + 137;
+    std::vector<std::uint8_t> payload(payload_size);
+    for (std::size_t i = 0; i < payload.size(); ++i) {
+        payload[i] = static_cast<std::uint8_t>((i * 31 + 17) % 251);
+    }
+    const auto expected_hash = sha256_hex(payload);
+    ASSERT_EQ(expected_hash.size(), 64U);
+    ScopedBaselineDirectory output_dir;
+
+    LocalHttpServer primary;
+    LocalHttpServer mirror;
+    primary.add_file("/file.bin", payload, "application/octet-stream");
+    mirror.add_file("/mirror.bin", payload, "application/octet-stream");
+    ASSERT_TRUE(primary.start());
+    ASSERT_TRUE(mirror.start());
+
+    std::vector<DownloadBaselineRow> rows;
+    DownloadOptions single;
+    single.max_connections = 1;
+    single.timeout_seconds = 20;
+    single.min_segment_size = 64 * 1024;
+    DownloadBaselineRow single_row;
+    std::string error;
+    ASSERT_TRUE(run_download_baseline("single_connection", single, payload,
+        expected_hash, output_dir.path, primary, mirror,
+        single_row, error)) << error;
+    rows.push_back(single_row);
+
+    DownloadOptions segmented = single;
+    segmented.max_connections = 4;
+    DownloadBaselineRow segmented_row;
+    ASSERT_TRUE(run_download_baseline("single_source_segmented", segmented,
+        payload, expected_hash, output_dir.path, primary, mirror,
+        segmented_row, error)) << error;
+    rows.push_back(segmented_row);
+
+    DownloadOptions multi = segmented;
+    multi.pull_multi_source = true;
+    falcon::protocols::set_pull_source_provider(
+        [&](const std::string& hash) {
+            return hash == expected_hash
+                ? std::vector<std::string>{mirror.base_url() + "/mirror.bin"}
+                : std::vector<std::string>{};
+        });
+    DownloadBaselineRow multi_row;
+    const bool multi_ok = run_download_baseline("multi_source_sharded", multi,
+        payload, expected_hash, output_dir.path, primary, mirror,
+        multi_row, error);
+    falcon::protocols::set_pull_source_provider({});
+    ASSERT_TRUE(multi_ok) << error;
+    rows.push_back(multi_row);
+
+    const auto report = std::filesystem::current_path() /
+                        "http-download-baseline.csv";
+    std::ofstream output(report, std::ios::trunc);
+    ASSERT_TRUE(output.is_open()) << "cannot write baseline artifact: " << report.string();
+    output << "path,max_connections,min_segment_size,pull_multi_source,elapsed_ms,"
+              "expected_sha256,output_sha256,requests,request_body_bytes,"
+              "primary_bytes,mirror_bytes\n";
+    for (const auto& row : rows) {
+        output << row.path << ',' << row.connections << ','
+               << row.minimum_segment_size << ',' << (row.multi_source ? "true" : "false")
+               << ',' << row.elapsed_ms << ',' << row.expected_sha256 << ','
+               << row.output_sha256 << ',' << row.requests << ','
+               << row.request_body_bytes << ',' << row.primary_bytes << ','
+               << row.mirror_bytes << '\n';
+    }
+    output.close();
+    std::cout << "HTTP download baseline saved to " << report.string() << '\n';
+#endif
 }
 
 class DownloadIntegrationTest : public ::testing::Test {
