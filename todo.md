@@ -103,7 +103,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [x] DLC-064 [P1] 切换 SFTP 处理器到新会话（前置 023）。**验收**　模拟认证失败及读取中断，错误分类正确且释放通道。实现：SFTP handler 实现 `ITransferSessionProvider`；会话持有连接流租约，读取前预留待写额度，接入动态任务速率和共享带宽桶，通过写入屏障及 `OutputCommitter` 发布；连接、SFTP 通道和全局 libssh2 生命周期使用 RAII。验证：启用临时 libssh2 依赖的 VS2026 Release `falcon_sftp_tests` 构建成功；Windows OpenSSH 回环集成认证失败/读取中断 2/2 通过，重复 3 轮均通过；完整 SFTP 测试 29/29 通过，无跳过；`git diff --check` 通过。记录见 `changelog/2026-12.md`。
 - [x] DLC-065 [P1] 切换 WebDAV 处理器到新会话（前置 023）。**验收**　本地 WebDAV 源读取成功，拒绝访问时不写入目标。实现：WebDAV handler 实现 `ITransferSessionProvider`；会话统一使用事件发射器、写入屏障、流/待写/带宽预算、动态任务限速和 `OutputCommitter`；4xx 响应清理临时响应体且不发布目标。验证：VS2026 Release `falcon_webdav_tests` 构建成功；完整 WebDAV 测试 36/36 通过，新增会话回环下载发布与 401 拒绝不发布 2/2；`git diff --check` 通过。记录见 `changelog/2026-12.md`。
 - [x] DLC-066 [P1] 切换 Metalink 资源解析（前置 031）。**验收**　固定清单解析出的镜像、长度与摘要进入同一计划，不重复建任务。实现：保留 `MetalinkFile` 作为单一资源计划 DTO（名称、长度、哈希、按优先级排序的镜像），解析后按 URL 去重并保留优先级最高的项；委托复用同一父任务及输出计划。验证：VS2026 Release `falcon_http_tests` 构建成功；新增固定清单验证镜像/大小/SHA-256同计划及重复 URL 单次请求；完整 Metalink handler 回归 23/23 通过；`git diff --check` 通过。记录见 `changelog/2026-12.md`。
-- [ ] DLC-067 [P1] 切换私有链接解析与转发（前置 031）。**验收**　对 thunder、qqdl、flashget 分别使用固定向量，解码后复用普通计划，畸形或递归链接明确失败。
+- [x] DLC-067 [P1] 切换私有链接解析与转发（前置 031）。**验收**　对 thunder、qqdl、flashget 分别使用固定向量，解码后复用普通计划，畸形或递归链接明确失败。实现：三类私有链接按解码后的普通 URL 经注册表路由；严格拒绝不能解析成受支持原站 URL 的载荷，并补充嵌套私有链接拒绝断言。验证：启用三个插件的 VS2026 Release `falcon_protocols_tests` 构建成功；Thunder/QQDL/FlashGet 定向回归（含固定向量、本地 HTTP 下载转发、签名参数保真及递归拒绝）45/45 通过；`git diff --check` 通过。底层普通协议执行入口仍由 DLC-039 统一收敛。
 - [ ] DLC-068 [P1] 切换 ED2K 处理器入口（前置 023）。**验收**　有效链接进入对应处理器，能力不可用时明确返回不支持，不创建空成品。
 - [ ] DLC-069 [P1] 替换自定义处理器注册接口（前置 023）。**验收**　独立样例注册内存协议并完成一次传输，未知 scheme 返回明确错误，不要求旧虚表。
 

@@ -155,6 +155,15 @@ TEST_F(QQDLPluginTest, GetFileInfoRejectsMalformedUrls) {
     });
 }
 
+TEST_F(QQDLPluginTest, RejectsRecursivePrivateLinkPayload) {
+    const std::string nested =
+        "qqdl://" + base64_encode("http://example.com/file.zip");
+    expect_invalid_url([&] {
+        return handler_.get_file_info(
+            "qqdl://" + base64_encode(nested), DownloadOptions{});
+    });
+}
+
 TEST_F(QQDLPluginTest, PauseAndCancelUnknownTaskAreSafeNoOps) {
     auto task = make_task(987654321u, kQQDLBase64Url);
     EXPECT_NO_THROW(handler_.pause(task));

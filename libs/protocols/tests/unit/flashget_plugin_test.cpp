@@ -209,6 +209,16 @@ TEST_F(FlashGetPluginTest, GetFileInfoRejectsNonUrlPayloads) {
         [&] { return handler_.get_file_info("fg://not-a-url", DownloadOptions{}); });
 }
 
+TEST_F(FlashGetPluginTest, RejectsRecursivePrivateLinkPayload) {
+    const std::string nested =
+        "flashget://" + base64_encode("[FLASHGET]http://example.com/file.zip");
+    expect_invalid_url([&] {
+        return handler_.get_file_info(
+            "flashget://" + base64_encode("[FLASHGET]" + nested),
+            DownloadOptions{});
+    });
+}
+
 TEST_F(FlashGetPluginTest, StripsPairedFlashGetMarkers) {
     // 真实快车格式：base64("[FLASHGET]" + url + "[FLASHGET]")，前后标记
     // 成对剥除（既有 GetFileInfoBase64Form 只覆盖了前缀）

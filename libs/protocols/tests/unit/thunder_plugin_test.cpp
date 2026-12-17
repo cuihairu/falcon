@@ -156,6 +156,22 @@ TEST_F(ThunderPluginTest, GetFileInfoRejectsMalformedUrls) {
     });
 }
 
+TEST_F(ThunderPluginTest, RejectsRecursivePrivateLinkPayload) {
+    const std::string nested =
+        "thunder://" + base64_encode("AAhttp://example.com/file.zipZZ");
+    expect_invalid_url([&] {
+        return handler_.get_file_info(
+            "thunder://" + base64_encode("AA" + nested + "ZZ"),
+            DownloadOptions{});
+    });
+    EXPECT_THROW(
+        [&] {
+            return handler_.get_file_info(
+                "thunderxl://" + base64_encode(nested), DownloadOptions{});
+        }(),
+        UnsupportedProtocolException);
+}
+
 // LINK-002：thunderxl:// 两种载荷语义——内嵌 http/https/ftp/magnet 直链
 // 样例交给对应处理器跑完；复杂私有载荷回明确的「未支持」原因（不被
 // 吞成 Invalid URL）
