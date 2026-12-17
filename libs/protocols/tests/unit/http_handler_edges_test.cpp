@@ -902,3 +902,97 @@ TEST_F(HttpHandlerEdgesTest, RecoversCommittedOutputWithoutStartingAnotherGet) {
         return request.method == "GET";
     }), 0);
 }
+
+TEST_F(HttpHandlerEdgesTest, DiskFullBeforeSingleStreamCommitDoesNotPublish) {
+    FakeResponse response;
+    response.body = "single-stream payload";
+    server().set_response("/disk-full-single.bin", response);
+    TempDir dir;
+    const std::string out = dir.file("disk-full-single.bin");
+    auto task = makeTask(1302, server().url("/disk-full-single.bin"), out);
+
+    {
+        falcon::detail::ScopedInjection inject(
+            falcon::detail::InjectPoint::OutputCommitFlush);
+        EXPECT_THROW(handler()->download(task, nullptr), FileIOException);
+    }
+    EXPECT_NE(task->status(), TaskStatus::Completed);
+    EXPECT_FALSE(fs::exists(out));
+    EXPECT_TRUE(fs::exists(out + ".falcon.tmp"));
+}
+
+TEST_F(HttpHandlerEdgesTest, DiskFullBeforeSegmentedCommitDoesNotPublish) {
+    FakeResponse response;
+    response.support_range = true;
+    response.body = std::string(128, 's');
+    server().set_response("/disk-full-segmented.bin", response);
+    TempDir dir;
+    const std::string out = dir.file("disk-full-segmented.bin");
+    DownloadOptions options;
+    options.max_connections = 3;
+    options.min_segment_size = 1;
+    const auto task = makeTask(1303, server().url("/disk-full-segmented.bin"), out, options);
+
+    {
+        falcon::detail::ScopedInjection inject(
+            falcon::detail::InjectPoint::OutputCommitFlush);
+        EXPECT_THROW(handler()->download(task, nullptr), FileIOException);
+    }
+    EXPECT_NE(task->status(), TaskStatus::Completed);
+    EXPECT_FALSE(fs::exists(out));
+    EXPECT_TRUE(fs::exists(out + ".falcon.tmp"));
+}
+
+TEST_F(HttpHandlerEdgesTest, WrongExpectedDigestCannotPublishSingleStream) {
+    FakeResponse response;
+    response.body = "single-stream digest mismatch";
+    server().set_response("/bad-digest-single.bin", response);
+    TempDir dir;
+    const std::string out = dir.file("bad-digest-single.bin");
+    auto task = makeTask(1304, server().url("/bad-digest-single.bin"), out);
+    FileInfo info;
+    info.expected_sha256 = std::string(64, '0');
+    task->set_file_info(info);
+
+    EXPECT_THROW(handler()->download(task, nullptr), DownloadFailedException);
+    EXPECT_NE(task->status(), TaskStatus::Completed);
+    EXPECT_FALSE(fs::exists(out));
+}
+
+TEST_F(HttpHandlerEdgesTest, WrongExpectedDigestCannotPublishSegmentedDownload) {
+    FakeResponse response;
+    response.support_range = true;
+    response.body = std::string(128, 'd');
+    server().set_response("/bad-digest-segmented.bin", response);
+    TempDir dir;
+    const std::string out = dir.file("bad-digest-segmented.bin");
+    DownloadOptions options;
+    options.max_connections = 3;
+    options.min_segment_size = 1;
+    const auto task = makeTask(1305, server().url("/bad-digest-segmented.bin"), out, options);
+    FileInfo info;
+    info.expected_sha256 = std::string(64, '0');
+    task->set_file_info(info);
+
+    EXPECT_THROW(handler()->download(task, nullptr), DownloadFailedException);
+    EXPECT_NE(task->status(), TaskStatus::Completed);
+    EXPECT_FALSE(fs::exists(out));
+}
+
+TEST_F(HttpHandlerEdgesTest, SegmentedPublishFailureDoesNotReplaceDirectory) {
+    FakeResponse response;
+    response.support_range = true;
+    response.body = std::string(128, 'p');
+    server().set_response("/blocked-segmented.bin", response);
+    TempDir dir;
+    const std::string out = dir.file("blocked-segmented.bin");
+    fs::create_directory(out);
+    DownloadOptions options;
+    options.max_connections = 3;
+    options.min_segment_size = 1;
+    const auto task = makeTask(1306, server().url("/blocked-segmented.bin"), out, options);
+
+    EXPECT_THROW(handler()->download(task, nullptr), FileIOException);
+    EXPECT_NE(task->status(), TaskStatus::Completed);
+    EXPECT_TRUE(fs::is_directory(out));
+}

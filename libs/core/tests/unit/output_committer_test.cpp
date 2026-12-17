@@ -1,4 +1,5 @@
 #include <falcon/output_committer.hpp>
+#include <falcon/detail/injection.hpp>
 
 #include <gtest/gtest.h>
 
@@ -152,4 +153,19 @@ TEST(OutputCommitterTest, DoesNotTreatUnrelatedDestinationAsCommitted)
     EXPECT_FALSE(falcon::OutputCommitter::recover(destination.string(), &error));
     EXPECT_EQ(read(destination), "unrelated old file");
     EXPECT_TRUE(fs::exists(destination.string() + ".falcon.commit"));
+}
+
+TEST(OutputCommitterTest, DurableFlushFailureKeepsSourceAndPublishesNothing)
+{
+    TempDir dir;
+    const auto source = dir.path / "result.tmp";
+    const auto destination = dir.path / "result.bin";
+    write(source, "payload");
+    std::string error;
+    falcon::detail::ScopedInjection inject(
+        falcon::detail::InjectPoint::OutputCommitFlush);
+    EXPECT_FALSE(falcon::OutputCommitter::commit(source.string(), destination.string(), &error));
+    EXPECT_NE(error.find("disk-full"), std::string::npos);
+    EXPECT_EQ(read(source), "payload");
+    EXPECT_FALSE(fs::exists(destination));
 }

@@ -23,6 +23,7 @@
 
 #include <gtest/gtest.h>
 #include <falcon/download_task.hpp>
+#include <falcon/detail/injection.hpp>
 #include <falcon/download_options.hpp>
 #include <falcon/exceptions.hpp>
 #include <falcon/protocols/file_hash.hpp>
@@ -230,6 +231,67 @@ TEST(SegmentedPullerLoopbackTest, DualSourceCompletesThroughMultiSourcePath) {
     EXPECT_EQ(verification->algorithm, "sha-256");
     EXPECT_EQ(verification->expected_hash, fx.sha());
     EXPECT_FALSE(fs::exists((fs::path(dir) / "out.bin").string() + ".falcon.tmp"));
+    fs::remove_all(dir);
+}
+
+TEST(SegmentedPullerLoopbackTest, DurableFlushFailureDoesNotPublishOutput) {
+    DualSourceFixture fx;
+    const std::string dir = "test_data_pull_commit_failure";
+    fs::create_directories(dir);
+    DownloadOptions options;
+    options.output_directory = dir;
+    options.output_filename = "out.bin";
+    options.pull_multi_source = true;
+    auto task = std::make_shared<DownloadTask>(21, fx.mirror_url(), options);
+    FileInfo info;
+    info.url = fx.mirror_url();
+    info.filename = "out.bin";
+    info.total_size = fx.body().size();
+    info.supports_resume = true;
+    info.expected_sha256 = fx.sha();
+    task->set_file_info(info);
+    task->set_output_path((fs::path(dir) / "out.bin").string());
+
+    SegmentedPuller puller;
+    auto pool = SegmentedPuller::aggregate_sources(
+        fx.mirror_url(), {fx.node_url()});
+    {
+        falcon::detail::ScopedInjection inject(
+            falcon::detail::InjectPoint::OutputCommitFlush);
+        EXPECT_THROW(puller.download(task, nullptr, std::move(pool)), FileIOException);
+    }
+    EXPECT_NE(task->status(), TaskStatus::Completed);
+    EXPECT_FALSE(fs::exists(task->output_path()));
+    EXPECT_TRUE(fs::exists(task->output_path() + ".falcon.tmp"));
+    fs::remove_all(dir);
+}
+
+TEST(SegmentedPullerLoopbackTest, PublishFailurePreservesExistingDirectory) {
+    DualSourceFixture fx;
+    const std::string dir = "test_data_pull_publish_failure";
+    fs::create_directories(dir);
+    DownloadOptions options;
+    options.output_directory = dir;
+    options.output_filename = "out.bin";
+    options.pull_multi_source = true;
+    auto task = std::make_shared<DownloadTask>(22, fx.mirror_url(), options);
+    FileInfo info;
+    info.url = fx.mirror_url();
+    info.filename = "out.bin";
+    info.total_size = fx.body().size();
+    info.supports_resume = true;
+    info.expected_sha256 = fx.sha();
+    task->set_file_info(info);
+    task->set_output_path((fs::path(dir) / "out.bin").string());
+    fs::create_directory(task->output_path());
+
+    SegmentedPuller puller;
+    auto pool = SegmentedPuller::aggregate_sources(
+        fx.mirror_url(), {fx.node_url()});
+    EXPECT_THROW(puller.download(task, nullptr, std::move(pool)), FileIOException);
+    EXPECT_NE(task->status(), TaskStatus::Completed);
+    EXPECT_TRUE(fs::is_directory(task->output_path()));
+    EXPECT_TRUE(fs::exists(task->output_path() + ".falcon.tmp"));
     fs::remove_all(dir);
 }
 

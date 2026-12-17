@@ -1,4 +1,5 @@
 #include <falcon/output_committer.hpp>
+#include <falcon/detail/injection.hpp>
 
 #include <filesystem>
 #include <charconv>
@@ -34,6 +35,10 @@ bool file_identity(const std::filesystem::path& path, std::uintmax_t& size,
 
 bool flush_file(const std::filesystem::path& path, std::string* error)
 {
+    if (detail::inject_failure(detail::InjectPoint::OutputCommitFlush)) {
+        if (error) *error = "Simulated disk-full durable flush failure";
+        return false;
+    }
 #ifdef _WIN32
     HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ,
                               nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,

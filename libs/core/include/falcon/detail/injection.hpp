@@ -78,6 +78,8 @@ enum class InjectPoint : uint32_t {
     SwarmSign,
     SwarmVerifyCtxNew,
     SwarmVerify,
+    // OutputCommitter：模拟目标卷耐久刷新失败（磁盘满/设备错误）
+    OutputCommitFlush,
 };
 
 #if FALCON_FAILURE_INJECTION
