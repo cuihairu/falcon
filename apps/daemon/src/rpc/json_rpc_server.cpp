@@ -141,13 +141,13 @@ struct StreamClientState {
 namespace {
 
 /// 通知包含任务 GID 与进度快照。
-static json notification_entry(const falcon::DownloadTask* task) {
+static json notification_entry(const falcon::TaskSnapshot& task) {
     json entry;
-    entry["gid"] = detail::task_id_to_gid(task->id());
-    entry["status"] = detail::rpc_status_from_task(*task);
-    entry["totalLength"] = std::to_string(task->total_bytes());
-    entry["completedLength"] = std::to_string(task->downloaded_bytes());
-    entry["downloadSpeed"] = std::to_string(task->speed());
+    entry["gid"] = detail::task_id_to_gid(task.key.task_id);
+    entry["status"] = detail::rpc_status_from_task(task);
+    entry["totalLength"] = std::to_string(task.total_bytes);
+    entry["completedLength"] = std::to_string(task.downloaded_bytes);
+    entry["downloadSpeed"] = std::to_string(task.speed);
     return entry;
 }
 
@@ -211,7 +211,7 @@ public:
         // 进度快照取自引擎当前内存态；任务可能已被移除（退化为仅 gid）
         json params = json::array();
         if (auto task = engine_->get_task(task_id)) {
-            params.push_back(notification_entry(task.get()));
+            params.push_back(notification_entry(task->snapshot(engine_->node_id())));
         } else {
             params.push_back(json{{"gid", detail::task_id_to_gid(task_id)}});
         }
@@ -242,7 +242,8 @@ public:
         falcon::daemon::rpc::TaskProgressNotification notification;
         notification.task_id = detail::task_id_to_gid(info.task_id);
         if (auto task = engine_->get_task(info.task_id)) {
-            notification.state = detail::rpc_status_from_task(*task);
+            notification.state = detail::rpc_status_from_task(
+                task->snapshot(engine_->node_id()));
         }
         notification.progress = info.progress;
         notification.total_bytes = info.total_bytes;

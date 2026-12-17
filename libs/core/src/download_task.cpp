@@ -386,6 +386,9 @@ TaskSnapshot DownloadTask::snapshot(const NodeId& node_id) const {
     view.output_path = output_path_;
     view.error_message = error_message_;
     view.completed_at_epoch = completed_at_epoch_.load();
+    view.seed_info = seed_info_;
+    view.peer_counts = peer_counts_;
+    view.verification = verification_;
     return view;
 }
 

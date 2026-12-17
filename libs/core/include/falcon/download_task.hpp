@@ -79,6 +79,9 @@ struct TaskSnapshot {
     std::string output_path;
     std::string error_message;
     std::int64_t completed_at_epoch = 0;
+    SeedInfo seed_info;
+    PeerCounts peer_counts;
+    std::optional<VerificationInfo> verification;
 };
 
 /// Download task class representing a single download operation

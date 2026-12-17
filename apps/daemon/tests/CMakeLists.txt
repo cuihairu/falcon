@@ -88,6 +88,37 @@ include(GoogleTest)
 gtest_discover_tests(falcon_daemon_rpc_tests)
 gtest_discover_tests(falcon_daemon_config_tests)
 
+add_executable(falcon_daemon_task_snapshot_tests
+    download_task_snapshot_test.cpp
+)
+target_link_libraries(falcon_daemon_task_snapshot_tests
+    PRIVATE
+        falcon_daemon_rpc
+        falcon_daemon_rpc_client
+        GTest::gtest
+        GTest::gtest_main
+)
+target_include_directories(falcon_daemon_task_snapshot_tests
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+target_compile_features(falcon_daemon_task_snapshot_tests PRIVATE cxx_std_17)
+gtest_discover_tests(falcon_daemon_task_snapshot_tests PROPERTIES LABELS DLC-026)
+
+add_executable(falcon_daemon_task_control_tests
+    download_task_control_test.cpp
+)
+target_link_libraries(falcon_daemon_task_control_tests
+    PRIVATE
+        falcon_daemon_rpc
+        GTest::gtest
+        GTest::gtest_main
+)
+target_include_directories(falcon_daemon_task_control_tests
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+target_compile_features(falcon_daemon_task_control_tests PRIVATE cxx_std_17)
+gtest_discover_tests(falcon_daemon_task_control_tests PROPERTIES LABELS DLC-027)
+
 # 设备组注册中心（DDC-011）：成员表副本 + 授权表落盘重启恢复
 add_executable(falcon_daemon_device_registry_tests
     device_registry_test.cpp

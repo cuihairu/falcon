@@ -58,6 +58,60 @@ bool TaskSnapshot::is_finished() const noexcept {
     }
 }
 
+TaskSnapshot snapshot_from_core_task(const falcon::TaskSnapshot& task) {
+    TaskSnapshot snap;
+    snap.id = task.key.task_id;
+    snap.url = task.url;
+    snap.output_path = task.output_path;
+    snap.status = task.status;
+    snap.progress = static_cast<double>(task.progress);
+    snap.total_bytes = task.total_bytes;
+    snap.downloaded_bytes = task.downloaded_bytes;
+    snap.speed = task.speed;
+    snap.error_message = task.error_message;
+    snap.priority = task.priority;
+
+    const auto& seed = task.seed_info;
+    snap.seed_uploaded_bytes = seed.uploaded_bytes;
+    snap.upload_speed = seed.upload_speed;
+    snap.upload_active = seed.upload_active;
+    snap.seed_downloaded_bytes = seed.downloaded_bytes;
+    snap.seed_total_size = seed.total_size;
+    snap.seeded_seconds = seed.seeded_seconds;
+    snap.seeding_active = seed.seeding_active;
+    snap.seed_stop_reason = seed.stop_reason;
+
+    const auto& peers = task.peer_counts;
+    snap.num_seeders = peers.seeders;
+    snap.num_connections = peers.connections;
+    snap.num_dht = peers.dht;
+    snap.num_tracker = peers.tracker;
+    snap.num_pex = peers.pex;
+
+    if (task.verification) {
+        TaskSnapshot::VerificationSnapshot verification;
+        verification.algorithm = task.verification->algorithm;
+        verification.expected = task.verification->expected_hash;
+        verification.calculated = task.verification->calculated_hash;
+        switch (task.verification->status) {
+            case falcon::VerificationStatus::InProgress:
+                verification.status = TaskSnapshot::VerificationSnapshot::Status::InProgress;
+                break;
+            case falcon::VerificationStatus::Passed:
+                verification.status = TaskSnapshot::VerificationSnapshot::Status::Passed;
+                break;
+            case falcon::VerificationStatus::Failed:
+                verification.status = TaskSnapshot::VerificationSnapshot::Status::Failed;
+                break;
+        }
+        snap.verification = std::move(verification);
+    }
+    if (task.completed_at_epoch > 0) {
+        snap.completed_at = static_cast<std::uint64_t>(task.completed_at_epoch);
+    }
+    return snap;
+}
+
 std::optional<falcon::TaskStatus> task_status_from_rpc_string(const std::string& s) {
     if (s == "active") return falcon::TaskStatus::Downloading;
     if (s == "waiting") return falcon::TaskStatus::Pending;

@@ -161,3 +161,11 @@ add_test_includes(falcon_task_manager_pause_barrier_tests)
 gtest_discover_tests(falcon_task_manager_pause_barrier_tests
     TEST_FILTER "TaskManagerTransferSessionTest.PauseDrainsWritesAndResumeANewGeneration:TaskManagerTransferSessionTest.CancelWaitsForWriteAndRejectsLateCompletion"
     PROPERTIES LABELS DLC-025)
+
+add_executable(falcon_task_control_service_tests
+    unit/task_control_service_test.cpp
+)
+target_link_libraries(falcon_task_control_service_tests PRIVATE falcon_core GTest::gtest_main)
+add_test_compile_options(falcon_task_control_service_tests)
+add_test_includes(falcon_task_control_service_tests)
+gtest_discover_tests(falcon_task_control_service_tests PROPERTIES LABELS DLC-027)

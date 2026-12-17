@@ -1,6 +1,7 @@
 #pragma once
 
 #include <falcon/event_listener.hpp>
+#include <falcon/download_task.hpp>
 #include <falcon/types.hpp>
 #include <rpc/contracts.hpp>
 
@@ -94,6 +95,9 @@ struct GlobalStats {
 
 /// tellStatus 单对象 → 快照；JSON 形状不符返回 nullopt
 std::optional<TaskSnapshot> snapshot_from_status_json(const nlohmann::json& status);
+
+/// Core immutable task view → desktop/RPC client view.
+TaskSnapshot snapshot_from_core_task(const falcon::TaskSnapshot& task);
 
 /// Decode falcon.task.get into the protocol-independent state contract.
 std::optional<TaskState> task_state_from_rpc_json(const nlohmann::json& status);

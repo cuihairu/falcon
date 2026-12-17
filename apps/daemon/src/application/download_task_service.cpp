@@ -11,7 +11,7 @@ namespace falcon::daemon::application {
 
 DownloadTaskService::DownloadTaskService(DownloadEngine& engine,
                                          TaskStorage* storage)
-    : engine_(engine), storage_(storage) {}
+    : engine_(engine), storage_(storage), controls_(engine) {}
 
 CreateTaskOutcome DownloadTaskService::create_task(
     const std::string& url, const DownloadOptions& options) {
@@ -76,18 +76,92 @@ CreateTaskOutcome DownloadTaskService::create_task(
     return task->id();
 }
 
+TaskControlOutcome DownloadTaskService::control_task(
+    TaskId id, TaskCommandKind command) {
+    const auto result = controls_.execute(id, command);
+    if (result == TaskControlResult::NotFound) {
+        return TaskControlError{TaskControlErrorKind::NotFound, "Task not found"};
+    }
+    if (result == TaskControlResult::Unsupported) {
+        return TaskControlError{TaskControlErrorKind::Rejected,
+                                "Unsupported task control command"};
+    }
+    TaskStatus persisted_status = TaskStatus::Pending;
+    const char* rejected_message = "Task control failed";
+    const char* persistence_message = "Task control applied in memory, but persistence failed; restart may recover the previous state";
+    switch (command) {
+        case TaskCommandKind::Pause:
+            rejected_message = "Pause failed";
+            persistence_message = "Task paused in memory, but persistence failed; restart may recover the previous state";
+            persisted_status = TaskStatus::Paused;
+            break;
+        case TaskCommandKind::Resume:
+            rejected_message = "Resume failed";
+            persistence_message = "Task resumed in memory, but persistence failed; restart may recover the previous state";
+            if (const auto task = engine_.get_task(id)) {
+                persisted_status = task->status();
+            }
+            break;
+        case TaskCommandKind::Cancel:
+            rejected_message = "Remove failed";
+            persistence_message = "Task cancelled in memory, but persistence failed; restart may recover the previous state";
+            persisted_status = TaskStatus::Cancelled;
+            break;
+        default:
+            return TaskControlError{TaskControlErrorKind::Rejected,
+                                    "Unsupported task control command"};
+    }
+    if (result != TaskControlResult::Applied) {
+        return TaskControlError{TaskControlErrorKind::Rejected, rejected_message};
+    }
+#ifdef FALCON_HAS_SQLITE3
+    if (storage_ && !storage_->update_status(id, persisted_status)) {
+        return TaskControlError{TaskControlErrorKind::PersistenceFailed,
+                                persistence_message};
+    }
+#endif
+    return id;
+}
+
 TaskQueryService::TaskQueryService(DownloadEngine& engine, TaskStorage* storage)
     : engine_(engine), storage_(storage) {}
 
 TaskLookup TaskQueryService::find(TaskId id) const {
     TaskLookup result;
-    result.live_task = engine_.get_task(id);
+    if (const auto task = engine_.get_task(id)) {
+        result.snapshot = task->snapshot(engine_.node_id());
+        return result;
+    }
 #ifdef FALCON_HAS_SQLITE3
-    if (!result.live_task && storage_) {
-        result.stored_task = storage_->get_task(id);
+    if (storage_) {
+        if (const auto record = storage_->get_task(id)) {
+            result.snapshot = task_snapshot_from_record(*record, engine_.node_id());
+        }
     }
 #endif
     return result;
 }
+
+#ifdef FALCON_HAS_SQLITE3
+TaskSnapshot task_snapshot_from_record(const TaskRecord& record,
+                                      const NodeId& node_id) {
+    TaskSnapshot snapshot;
+    snapshot.key = TaskKey{node_id, record.id};
+    snapshot.url = record.url;
+    snapshot.status = record.status;
+    snapshot.priority = TaskPriority::Normal;
+    snapshot.downloaded_bytes = record.downloaded_bytes;
+    snapshot.total_bytes = record.total_bytes;
+    snapshot.speed = record.speed;
+    snapshot.progress = static_cast<float>(record.progress);
+    snapshot.output_path = record.output_path;
+    snapshot.error_message = record.error_message;
+    if (record.completed_at) {
+        snapshot.completed_at_epoch = std::chrono::duration_cast<
+            std::chrono::seconds>(record.completed_at->time_since_epoch()).count();
+    }
+    return snapshot;
+}
+#endif
 
 } // namespace falcon::daemon::application

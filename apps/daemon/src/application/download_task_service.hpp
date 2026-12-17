@@ -3,6 +3,7 @@
 #include <falcon/download_options.hpp>
 #include <falcon/download_engine.hpp>
 #include <falcon/download_task.hpp>
+#include <falcon/task_control_service.hpp>
 
 #include <optional>
 #include <string>
@@ -31,6 +32,15 @@ struct TaskApplicationError {
 
 using CreateTaskOutcome = std::variant<TaskId, TaskApplicationError>;
 
+enum class TaskControlErrorKind { NotFound, Rejected, PersistenceFailed };
+
+struct TaskControlError {
+    TaskControlErrorKind kind;
+    std::string message;
+};
+
+using TaskControlOutcome = std::variant<TaskId, TaskControlError>;
+
 /// Coordinates task creation across the engine and persistent task storage.
 /// Protocol adapters map its typed outcome to their own error format.
 class DownloadTaskService {
@@ -40,18 +50,24 @@ public:
     CreateTaskOutcome create_task(const std::string& url,
                                   const DownloadOptions& options);
 
+    /// Single application entry for task pause/resume/cancel commands.
+    TaskControlOutcome control_task(TaskId id, TaskCommandKind command);
+
 private:
     DownloadEngine& engine_;
     TaskStorage* storage_;
+    falcon::TaskControlService controls_;
 };
 
 struct TaskLookup {
-    DownloadTask::Ptr live_task;
-#ifdef FALCON_HAS_SQLITE3
-    std::optional<TaskRecord> stored_task;
-#endif
-
+    std::optional<TaskSnapshot> snapshot;
 };
+
+#ifdef FALCON_HAS_SQLITE3
+/// Normalize persisted task history to the same core query value as live tasks.
+TaskSnapshot task_snapshot_from_record(const TaskRecord& record,
+                                      const NodeId& node_id);
+#endif
 
 /// Resolves a task from live engine state first, then persistent history.
 class TaskQueryService {

@@ -124,8 +124,8 @@ inline std::string rpc_status_from_task_status(falcon::TaskStatus status) {
     return "error";
 }
 
-inline std::string rpc_status_from_task(const falcon::DownloadTask& task) {
-    return rpc_status_from_task_status(task.status());
+inline std::string rpc_status_from_task(const falcon::TaskSnapshot& task) {
+    return rpc_status_from_task_status(task.status);
 }
 
 // 任务文件条目（tellStatus.files / getFiles 共用）
@@ -195,20 +195,20 @@ inline json paginate_items(const std::vector<json>& items, int offset, int num) 
     return out;
 }
 
-inline json task_to_status_json(const falcon::DownloadTask& task) {
+inline json task_to_status_json(const falcon::TaskSnapshot& task) {
     json out;
-    out["gid"] = task_id_to_gid(task.id());
+    out["gid"] = task_id_to_gid(task.key.task_id);
     out["status"] = rpc_status_from_task(task);
     // Falcon 扩展字段：桌面客户端用它还原任务列表
-    out["priority"] = static_cast<int>(task.get_priority());
-    out["totalLength"] = std::to_string(task.total_bytes());
-    out["completedLength"] = std::to_string(task.downloaded_bytes());
-    out["downloadSpeed"] = std::to_string(task.speed());
-    out["errorMessage"] = task.error_message();
-    out["files"] = files_json(task.output_path(), task.total_bytes(),
-                              task.downloaded_bytes(), task.url(), false);
+    out["priority"] = static_cast<int>(task.priority);
+    out["totalLength"] = std::to_string(task.total_bytes);
+    out["completedLength"] = std::to_string(task.downloaded_bytes);
+    out["downloadSpeed"] = std::to_string(task.speed);
+    out["errorMessage"] = task.error_message;
+    out["files"] = files_json(task.output_path, task.total_bytes,
+                              task.downloaded_bytes, task.url, false);
     // Falcon 扩展字段：做种计量快照（BitTorrent；非 BT 任务恒零）
-    const auto seed = task.get_seed_info();
+    const auto& seed = task.seed_info;
     out["seedUploadedBytes"] = std::to_string(seed.uploaded_bytes);
     out["uploadSpeed"] = std::to_string(seed.upload_speed);
     out["uploadActive"] = seed.upload_active;
@@ -219,7 +219,7 @@ inline json task_to_status_json(const falcon::DownloadTask& task) {
     out["seedStopReason"] = seed.stop_reason;
     // Falcon 扩展字段：协议层节点计数（todo UI-DL-004）；BT 有值，单源
     // 协议（HTTP/FTP）无发布 → 省略字段，桌面端区分「缺失」与 0
-    const auto peers = task.get_peer_counts();
+    const auto& peers = task.peer_counts;
     if (peers.seeders.has_value()) {
         out["numSeeders"] = std::to_string(*peers.seeders);
     }
@@ -238,11 +238,12 @@ inline json task_to_status_json(const falcon::DownloadTask& task) {
         out["pexNodes"] = std::to_string(*peers.pex);
     }
     // Falcon 扩展字段：完成时刻（todo UI-DL-002；未完成时省略）
-    if (const auto epoch = task.completed_at_epoch(); epoch > 0) {
+    if (task.completed_at_epoch > 0) {
+        const auto epoch = task.completed_at_epoch;
         out["completedAt"] = std::to_string(epoch);
     }
     // Falcon 扩展字段组：整文件校验状态。进行中时不伪造 calculated 值。
-    if (const auto verification = task.get_verification()) {
+    if (const auto& verification = task.verification) {
         out["verificationAlgorithm"] = verification->algorithm;
         out["verificationExpected"] = verification->expected_hash;
         switch (verification->status) {
@@ -263,28 +264,6 @@ inline json task_to_status_json(const falcon::DownloadTask& task) {
 }
 
 #ifdef FALCON_HAS_SQLITE3
-// 引擎内任务（内存态）转状态 JSON；历史记录转状态 JSON
-inline json task_record_to_status_json(const TaskRecord& record) {
-    json out;
-    out["gid"] = task_id_to_gid(record.id);
-    out["status"] = rpc_status_from_task_status(record.status);
-    // storage 未持久化优先级，历史记录回默认 Normal
-    out["priority"] = static_cast<int>(falcon::TaskPriority::Normal);
-    out["totalLength"] = std::to_string(record.total_bytes);
-    out["completedLength"] = std::to_string(record.downloaded_bytes);
-    out["downloadSpeed"] = std::to_string(record.speed);
-    out["errorMessage"] = record.error_message;
-    out["files"] = files_json(record.output_path, record.total_bytes,
-                              record.downloaded_bytes, record.url, false);
-    // Falcon 扩展字段：完成时刻（todo UI-DL-002；旧记录缺省不写字段，UI 显示空值）
-    if (record.completed_at) {
-        out["completedAt"] = std::to_string(
-            std::chrono::duration_cast<std::chrono::seconds>(
-                record.completed_at->time_since_epoch()).count());
-    }
-    return out;
-}
-
 // 收集 storage 中存在、但引擎当前不持有的记录（典型场景：重启后
 // 终态任务只保留在数据库中，引擎恢复时跳过终态）。引擎内任务以
 // 内存状态为准，通过 engine_ids 去重避免同一任务重复出现。

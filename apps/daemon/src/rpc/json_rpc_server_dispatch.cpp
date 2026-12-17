@@ -1017,14 +1017,9 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
             return DispatchFailure{2, "Task not found"};
         }
         const auto lookup = task_query_service_->find(*tid);
-        if (lookup.live_task) {
-            return detail::task_to_status_json(*lookup.live_task);
+        if (lookup.snapshot) {
+            return detail::task_to_status_json(*lookup.snapshot);
         }
-#ifdef FALCON_HAS_SQLITE3
-        if (lookup.stored_task) {
-            return detail::task_record_to_status_json(*lookup.stored_task);
-        }
-#endif
         return DispatchFailure{2, "Task not found"};
     }
 
@@ -1085,53 +1080,23 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         if (!tid) {
             return DispatchFailure{2, "Task not found"};
         }
-        auto task = engine_->get_task(*tid);
-        if (!task) {
-            return DispatchFailure{2, "Task not found"};
-        }
-
-        if (method == "falcon.task.pause") {
-            if (!engine_->pause_task(*tid)) {
-                return DispatchFailure{1, "Pause failed"};
+        const auto command = method == "falcon.task.pause"
+            ? falcon::TaskCommandKind::Pause
+            : method == "falcon.task.resume"
+                ? falcon::TaskCommandKind::Resume
+                : falcon::TaskCommandKind::Cancel;
+        const auto outcome = task_service_->control_task(*tid, command);
+        if (const auto* error = std::get_if<
+                falcon::daemon::application::TaskControlError>(&outcome)) {
+            int code = 1;
+            if (error->kind == falcon::daemon::application::TaskControlErrorKind::NotFound) {
+                code = 2;
+            } else if (error->kind ==
+                       falcon::daemon::application::TaskControlErrorKind::PersistenceFailed) {
+                code = -32000;
             }
-#ifdef FALCON_HAS_SQLITE3
-            // Update storage
-            if (storage_ && !storage_->update_status(*tid, TaskStatus::Paused)) {
-                return DispatchFailure{-32000,
-                    "Task paused in memory, but persistence failed; restart may recover the previous state"};
-            }
-#endif
-            return gid;
+            return DispatchFailure{code, error->message};
         }
-        if (method == "falcon.task.resume") {
-            if (!engine_->resume_task(*tid)) {
-                return DispatchFailure{1, "Resume failed"};
-            }
-#ifdef FALCON_HAS_SQLITE3
-            // Update storage - task will be in Downloading state
-            if (storage_) {
-                auto current_task = engine_->get_task(*tid);
-                if (current_task) {
-                    if (!storage_->update_status(*tid, current_task->status())) {
-                        return DispatchFailure{-32000,
-                            "Task resumed in memory, but persistence failed; restart may recover the previous state"};
-                    }
-                }
-            }
-#endif
-            return gid;
-        }
-        // falcon.task.cancel
-        if (!engine_->cancel_task(*tid)) {
-            return DispatchFailure{1, "Remove failed"};
-        }
-#ifdef FALCON_HAS_SQLITE3
-        // Update storage
-        if (storage_ && !storage_->update_status(*tid, TaskStatus::Cancelled)) {
-            return DispatchFailure{-32000,
-                "Task cancelled in memory, but persistence failed; restart may recover the previous state"};
-        }
-#endif
         return gid;
     }
 
@@ -1139,7 +1104,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         json out = json::array();
         for (const auto& t : engine_->get_active_tasks()) {
             if (!t) continue;
-            out.push_back(detail::task_to_status_json(*t));
+            out.push_back(detail::task_to_status_json(t->snapshot(engine_->node_id())));
         }
         return out;
     }
@@ -1157,7 +1122,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
             if (!t) continue;
             if (t->status() == falcon::TaskStatus::Pending ||
                 t->status() == falcon::TaskStatus::Paused) {
-                items.push_back(detail::task_to_status_json(*t));
+                items.push_back(detail::task_to_status_json(t->snapshot(engine_->node_id())));
             }
         }
 #ifdef FALCON_HAS_SQLITE3
@@ -1165,7 +1130,9 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
             for (const auto& record : detail::storage_extra_records(
                      storage_, tasks,
                      {falcon::TaskStatus::Pending, falcon::TaskStatus::Paused})) {
-                items.push_back(detail::task_record_to_status_json(record));
+                items.push_back(detail::task_to_status_json(
+                    falcon::daemon::application::task_snapshot_from_record(
+                        record, engine_->node_id())));
             }
         }
 #endif
@@ -1186,7 +1153,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
             if (t->status() == falcon::TaskStatus::Completed ||
                 t->status() == falcon::TaskStatus::Failed ||
                 t->status() == falcon::TaskStatus::Cancelled) {
-                items.push_back(detail::task_to_status_json(*t));
+                items.push_back(detail::task_to_status_json(t->snapshot(engine_->node_id())));
             }
         }
 #ifdef FALCON_HAS_SQLITE3
@@ -1195,7 +1162,9 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
                      storage_, tasks,
                      {falcon::TaskStatus::Completed, falcon::TaskStatus::Failed,
                       falcon::TaskStatus::Cancelled})) {
-                items.push_back(detail::task_record_to_status_json(record));
+                items.push_back(detail::task_to_status_json(
+                    falcon::daemon::application::task_snapshot_from_record(
+                        record, engine_->node_id())));
             }
         }
 #endif

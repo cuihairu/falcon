@@ -57,5 +57,50 @@ TEST(TaskSnapshotTest, EmptyConfigurationCreatesDistinctInstanceIDs) {
     EXPECT_NE(first.node_id(), second.node_id());
 }
 
+TEST(TaskSnapshotTest, CopiesAllProtocolMetricsAtOnePointInTime) {
+    DownloadTask task(23, "https://example.test/metrics", DownloadOptions{});
+    task.update_progress(4, 10, 3);
+
+    SeedInfo seed;
+    seed.uploaded_bytes = 71;
+    seed.upload_speed = 8;
+    seed.seeding_active = true;
+    seed.stop_reason = "manual";
+    task.update_seed_info(seed);
+
+    PeerCounts peers;
+    peers.seeders = 5;
+    peers.connections = 2;
+    peers.dht = 1;
+    task.update_peer_counts(peers);
+
+    VerificationInfo verification;
+    verification.algorithm = "sha-256";
+    verification.expected_hash = "expected";
+    verification.calculated_hash = "actual";
+    verification.status = VerificationStatus::Passed;
+    task.update_verification(verification);
+
+    const auto snapshot = task.snapshot("node-metrics");
+    ASSERT_EQ(snapshot.key.node_id, "node-metrics");
+    EXPECT_EQ(snapshot.seed_info.uploaded_bytes, 71U);
+    EXPECT_EQ(snapshot.seed_info.upload_speed, 8U);
+    EXPECT_EQ(snapshot.peer_counts.seeders, 5U);
+    EXPECT_EQ(snapshot.peer_counts.connections, 2U);
+    ASSERT_TRUE(snapshot.verification);
+    EXPECT_EQ(snapshot.verification->algorithm, "sha-256");
+    EXPECT_EQ(snapshot.verification->status, VerificationStatus::Passed);
+
+    seed.uploaded_bytes = 100;
+    peers.seeders = 9;
+    verification.status = VerificationStatus::Failed;
+    task.update_seed_info(seed);
+    task.update_peer_counts(peers);
+    task.update_verification(verification);
+    EXPECT_EQ(snapshot.seed_info.uploaded_bytes, 71U);
+    EXPECT_EQ(snapshot.peer_counts.seeders, 5U);
+    EXPECT_EQ(snapshot.verification->status, VerificationStatus::Passed);
+}
+
 } // namespace
 } // namespace falcon::test

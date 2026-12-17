@@ -10,6 +10,7 @@
 #include <rpc/websocket_rpc_client.hpp>
 
 #include <falcon/download_engine.hpp>
+#include <falcon/task_control_service.hpp>
 #include <falcon/protocols/builtin_handlers.hpp>
 #include <falcon/protocols/fs_rename.hpp>
 
@@ -25,68 +26,6 @@
 namespace falcon::desktop {
 
 namespace {
-
-// ============================================================================
-// DownloadTask → TaskSnapshot（进程内后端专用；RPC 后端走 Falcon JSON 转换）
-// ============================================================================
-
-falcon::daemon::rpc::TaskSnapshot snapshot_from_download_task(
-    const falcon::DownloadTask& task) {
-    falcon::daemon::rpc::TaskSnapshot snap;
-    snap.id = task.id();
-    snap.url = task.url();
-    snap.output_path = task.output_path();
-    snap.status = task.status();
-    snap.progress = static_cast<double>(task.progress());
-    snap.total_bytes = task.total_bytes();
-    snap.downloaded_bytes = task.downloaded_bytes();
-    snap.speed = static_cast<std::uint64_t>(task.speed());
-    snap.error_message = task.error_message();
-    snap.priority = task.get_priority();
-    const auto seed = task.get_seed_info();
-    snap.seed_uploaded_bytes = seed.uploaded_bytes;
-    snap.upload_speed = seed.upload_speed;
-    snap.upload_active = seed.upload_active;
-    snap.seed_downloaded_bytes = seed.downloaded_bytes;
-    snap.seed_total_size = seed.total_size;
-    snap.seeded_seconds = seed.seeded_seconds;
-    snap.seeding_active = seed.seeding_active;
-    snap.seed_stop_reason = seed.stop_reason;
-    // 协议层节点计数（todo UI-DL-004）：多源协议有值，单源 unset
-    // （与 0 区分——0 是真实计数）
-    const auto peers = task.get_peer_counts();
-    snap.num_seeders = peers.seeders;
-    snap.num_connections = peers.connections;
-    // 来源细分计数（todo UI-FIND-002）：协议层可枚举来源时发布
-    snap.num_dht = peers.dht;
-    snap.num_tracker = peers.tracker;
-    snap.num_pex = peers.pex;
-    // 文件校验结果（todo UI-DL-005）：元数据协议（Metalink）发布，
-    // 无校验源协议 unset
-    if (const auto v = task.get_verification()) {
-        falcon::daemon::rpc::TaskSnapshot::VerificationSnapshot snap_v;
-        snap_v.algorithm = v->algorithm;
-        snap_v.expected = v->expected_hash;
-        snap_v.calculated = v->calculated_hash;
-        switch (v->status) {
-            case falcon::VerificationStatus::InProgress:
-                snap_v.status = falcon::daemon::rpc::TaskSnapshot::VerificationSnapshot::Status::InProgress;
-                break;
-            case falcon::VerificationStatus::Passed:
-                snap_v.status = falcon::daemon::rpc::TaskSnapshot::VerificationSnapshot::Status::Passed;
-                break;
-            case falcon::VerificationStatus::Failed:
-                snap_v.status = falcon::daemon::rpc::TaskSnapshot::VerificationSnapshot::Status::Failed;
-                break;
-        }
-        snap.verification = std::move(snap_v);
-    }
-    // Falcon 扩展字段：完成时刻（todo UI-DL-002；未完成 = unset）
-    if (const auto epoch = task.completed_at_epoch(); epoch > 0) {
-        snap.completed_at = static_cast<std::uint64_t>(epoch);
-    }
-    return snap;
-}
 
 // ============================================================================
 // 做种默认值填充（两后端共用）
@@ -162,7 +101,9 @@ std::filesystem::path move_target_path(const std::string& current_path,
 
 class InProcessBackend final : public IDownloadBackend {
 public:
-    InProcessBackend() : engine_(std::make_unique<falcon::DownloadEngine>()) {
+    InProcessBackend()
+        : engine_(std::make_unique<falcon::DownloadEngine>()),
+          task_controls_(*engine_) {
         engine_->register_builtin_handlers(falcon::register_builtin_protocol_handlers);
         // TaskManager 后台清理默认每 60s 擦除终态任务（daemon 有 SQLite
         // 落库不受影响），桌面进程内后端直接读引擎内存——不关掉的话
@@ -189,12 +130,21 @@ public:
         return result;
     }
 
-    bool pause_task(falcon::TaskId id) override { return engine_->pause_task(id); }
-    bool resume_task(falcon::TaskId id) override { return engine_->resume_task(id); }
+    bool pause_task(falcon::TaskId id) override {
+        return task_controls_.execute(id, falcon::TaskCommandKind::Pause) ==
+               falcon::TaskControlResult::Applied;
+    }
+    bool resume_task(falcon::TaskId id) override {
+        return task_controls_.execute(id, falcon::TaskCommandKind::Resume) ==
+               falcon::TaskControlResult::Applied;
+    }
     // 引擎 remove_task 只收终态任务——删除暂停/下载中任务前先 cancel
     // （顺带修复"删除暂停任务静默失败"：TaskManager 的 is_finished
     // 不含 Paused，此前 remove 对 Paused 任务恒返回 false）。
-    bool cancel_task(falcon::TaskId id) override { return engine_->cancel_task(id); }
+    bool cancel_task(falcon::TaskId id) override {
+        return task_controls_.execute(id, falcon::TaskCommandKind::Cancel) ==
+               falcon::TaskControlResult::Applied;
+    }
     bool remove_task(falcon::TaskId id) override { return engine_->remove_task(id); }
 
     std::size_t remove_finished_tasks() override {
@@ -277,7 +227,8 @@ public:
         out.reserve(engine_->get_total_task_count());
         for (const auto& task : engine_->get_all_tasks()) {
             if (task) {
-                out.push_back(snapshot_from_download_task(*task));
+                out.push_back(falcon::daemon::rpc::snapshot_from_core_task(
+                    task->snapshot(engine_->node_id())));
             }
         }
         return out;
@@ -313,6 +264,7 @@ public:
 
 private:
     std::unique_ptr<falcon::DownloadEngine> engine_;
+    falcon::TaskControlService task_controls_;
     double seed_ratio_default_ = 1.0;
     std::size_t seed_time_default_ = 0;
 };
