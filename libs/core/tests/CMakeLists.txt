@@ -101,3 +101,63 @@ add_test_includes(falcon_split_tests)
 include(GoogleTest)
 gtest_discover_tests(falcon_core_tests)
 gtest_discover_tests(falcon_split_tests)
+
+add_executable(falcon_task_manager_scheduler_tests
+    unit/task_manager_scheduler_test.cpp
+)
+target_link_libraries(falcon_task_manager_scheduler_tests
+    PRIVATE falcon_core GTest::gtest_main
+)
+add_test_compile_options(falcon_task_manager_scheduler_tests)
+add_test_includes(falcon_task_manager_scheduler_tests)
+gtest_discover_tests(falcon_task_manager_scheduler_tests PROPERTIES LABELS DLC-016)
+
+add_executable(falcon_task_snapshot_tests
+    unit/task_snapshot_test.cpp
+)
+target_link_libraries(falcon_task_snapshot_tests PRIVATE falcon_core GTest::gtest_main)
+add_test_compile_options(falcon_task_snapshot_tests)
+add_test_includes(falcon_task_snapshot_tests)
+gtest_discover_tests(falcon_task_snapshot_tests PROPERTIES LABELS DLC-020)
+
+add_executable(falcon_task_state_machine_tests
+    unit/task_state_machine_test.cpp
+)
+target_link_libraries(falcon_task_state_machine_tests PRIVATE falcon_core GTest::gtest_main)
+add_test_compile_options(falcon_task_state_machine_tests)
+add_test_includes(falcon_task_state_machine_tests)
+gtest_discover_tests(falcon_task_state_machine_tests PROPERTIES LABELS DLC-021)
+
+add_executable(falcon_task_generation_tests
+    unit/task_generation_test.cpp
+)
+target_link_libraries(falcon_task_generation_tests PRIVATE falcon_core GTest::gtest_main)
+add_test_compile_options(falcon_task_generation_tests)
+add_test_includes(falcon_task_generation_tests)
+gtest_discover_tests(falcon_task_generation_tests PROPERTIES LABELS DLC-022)
+
+add_executable(falcon_transfer_session_tests
+    unit/transfer_session_test.cpp
+)
+target_link_libraries(falcon_transfer_session_tests PRIVATE falcon_core GTest::gtest_main)
+add_test_compile_options(falcon_transfer_session_tests)
+add_test_includes(falcon_transfer_session_tests)
+gtest_discover_tests(falcon_transfer_session_tests PROPERTIES LABELS DLC-023)
+
+add_executable(falcon_task_manager_transfer_session_tests
+    unit/task_manager_transfer_session_test.cpp
+)
+target_link_libraries(falcon_task_manager_transfer_session_tests PRIVATE falcon_core GTest::gtest_main)
+add_test_compile_options(falcon_task_manager_transfer_session_tests)
+add_test_includes(falcon_task_manager_transfer_session_tests)
+gtest_discover_tests(falcon_task_manager_transfer_session_tests PROPERTIES LABELS DLC-024)
+
+add_executable(falcon_task_manager_pause_barrier_tests
+    unit/task_manager_transfer_session_test.cpp
+)
+target_link_libraries(falcon_task_manager_pause_barrier_tests PRIVATE falcon_core GTest::gtest_main)
+add_test_compile_options(falcon_task_manager_pause_barrier_tests)
+add_test_includes(falcon_task_manager_pause_barrier_tests)
+gtest_discover_tests(falcon_task_manager_pause_barrier_tests
+    TEST_FILTER "TaskManagerTransferSessionTest.PauseDrainsWritesAndResumeANewGeneration:TaskManagerTransferSessionTest.CancelWaitsForWriteAndRejectsLateCompletion"
+    PROPERTIES LABELS DLC-025)

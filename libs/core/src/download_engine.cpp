@@ -52,6 +52,7 @@ public:
         : config_(config)
         , task_manager_([&] {
               TaskManagerConfig tm;
+              tm.node_id = config_.node_id;
               tm.max_concurrent_tasks = std::max<std::size_t>(1, config_.max_concurrent_tasks);
               return tm;
           }(),
@@ -214,6 +215,18 @@ public:
 
     DownloadTask::Ptr get_task(TaskId id) const {
         return task_manager_.get_task(id);
+    }
+
+    std::optional<TaskSnapshot> get_task_snapshot(TaskId id) const {
+        return task_manager_.get_task_snapshot(id);
+    }
+
+    std::vector<TaskSnapshot> get_task_snapshots() const {
+        return task_manager_.get_task_snapshots();
+    }
+
+    const NodeId& node_id() const noexcept {
+        return task_manager_.node_id();
     }
 
     std::vector<DownloadTask::Ptr> get_all_tasks() const {
@@ -457,6 +470,18 @@ std::vector<DownloadTask::Ptr> DownloadEngine::add_tasks(
 
 DownloadTask::Ptr DownloadEngine::get_task(TaskId id) const {
     return impl_->get_task(id);
+}
+
+std::optional<TaskSnapshot> DownloadEngine::get_task_snapshot(TaskId id) const {
+    return impl_->get_task_snapshot(id);
+}
+
+std::vector<TaskSnapshot> DownloadEngine::get_task_snapshots() const {
+    return impl_->get_task_snapshots();
+}
+
+const NodeId& DownloadEngine::node_id() const noexcept {
+    return impl_->node_id();
 }
 
 std::vector<DownloadTask::Ptr> DownloadEngine::get_all_tasks() const {

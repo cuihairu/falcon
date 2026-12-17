@@ -35,6 +35,46 @@ struct Scheduler::State {
     std::size_t active_count = 0;
     bool stopping = false;
     std::vector<std::thread> workers;
+
+    void worker_loop() {
+        for (;;) {
+            Entry entry;
+            {
+                std::unique_lock lock(mutex);
+                ready.wait(lock, [this] {
+                    return stopping || (!queue.empty() && active_count < concurrency_limit);
+                });
+                if (stopping && queue.empty()) return;
+                if (queue.empty()) continue;
+                while (!stopping && active_count < concurrency_limit && !queue.empty() &&
+                       queue.top().due > std::chrono::steady_clock::now()) {
+                    ready.wait_until(lock, queue.top().due);
+                }
+                if (stopping && queue.empty()) return;
+                if (queue.empty() || active_count >= concurrency_limit ||
+                    queue.top().due > std::chrono::steady_clock::now()) continue;
+
+                entry = queue.top();
+                queue.pop();
+                if (!entry.cancelled->load()) {
+                    active.push_back(entry.cancelled);
+                    ++active_count;
+                }
+            }
+
+            if (!entry.cancelled->load()) {
+                try { entry.work(CancellationToken(entry.cancelled)); }
+                catch (...) { /* isolate work item failures */ }
+                std::lock_guard lock(mutex);
+                auto it = std::find(active.begin(), active.end(), entry.cancelled);
+                if (it != active.end()) {
+                    active.erase(it);
+                    --active_count;
+                }
+            }
+            ready.notify_all();
+        }
+    }
 };
 
 Scheduler::Scheduler(std::size_t worker_count) : state_(std::make_unique<State>()) {
@@ -42,44 +82,7 @@ Scheduler::Scheduler(std::size_t worker_count) : state_(std::make_unique<State>(
     state_->workers.reserve(worker_count);
     state_->concurrency_limit = worker_count;
     for (std::size_t i = 0; i < worker_count; ++i) {
-        state_->workers.emplace_back([state = state_.get()] {
-            for (;;) {
-                State::Entry entry;
-                {
-                    std::unique_lock lock(state->mutex);
-                    while (!state->stopping &&
-                           (state->queue.empty() || state->active_count >= state->concurrency_limit))
-                        state->ready.wait(lock);
-                    while (!state->stopping && state->active_count < state->concurrency_limit &&
-                           !state->queue.empty() &&
-                           state->queue.top().due > std::chrono::steady_clock::now())
-                        state->ready.wait_until(lock, state->queue.top().due);
-                    if (state->stopping && state->queue.empty()) return;
-                    if (state->queue.empty()) continue;
-                    if (state->active_count >= state->concurrency_limit) continue;
-                    if (state->queue.top().due > std::chrono::steady_clock::now()) continue;
-                    entry = state->queue.top();
-                    state->queue.pop();
-                    if (!entry.cancelled->load()) {
-                        state->active.push_back(entry.cancelled);
-                        ++state->active_count;
-                    }
-                }
-                if (!entry.cancelled->load()) {
-                    try { entry.work(CancellationToken(entry.cancelled)); }
-                    catch (...) { /* isolate work item failures */ }
-                }
-                {
-                    std::lock_guard lock(state->mutex);
-                    auto it = std::find(state->active.begin(), state->active.end(), entry.cancelled);
-                    if (it != state->active.end()) {
-                        state->active.erase(it);
-                        --state->active_count;
-                    }
-                }
-                state->ready.notify_all();
-            }
-        });
+        state_->workers.emplace_back([state = state_.get()] { state->worker_loop(); });
     }
 }
 
@@ -89,37 +92,7 @@ void Scheduler::set_concurrency_limit(std::size_t limit) {
     if (state_->stopping) return;
     state_->concurrency_limit = limit;
     while (state_->workers.size() < limit) {
-        state_->workers.emplace_back([state = state_.get()] {
-            for (;;) {
-                State::Entry entry;
-                {
-                    std::unique_lock lock(state->mutex);
-                    while (!state->stopping &&
-                           (state->queue.empty() || state->active_count >= state->concurrency_limit))
-                        state->ready.wait(lock);
-                    while (!state->stopping && state->active_count < state->concurrency_limit &&
-                           !state->queue.empty() &&
-                           state->queue.top().due > std::chrono::steady_clock::now())
-                        state->ready.wait_until(lock, state->queue.top().due);
-                    if (state->stopping && state->queue.empty()) return;
-                    if (state->queue.empty() || state->active_count >= state->concurrency_limit) continue;
-                    if (state->queue.top().due > std::chrono::steady_clock::now()) continue;
-                    entry = state->queue.top();
-                    state->queue.pop();
-                    if (!entry.cancelled->load()) {
-                        state->active.push_back(entry.cancelled);
-                        ++state->active_count;
-                    }
-                }
-                if (!entry.cancelled->load()) {
-                    try { entry.work(CancellationToken(entry.cancelled)); } catch (...) {}
-                    std::lock_guard lock(state->mutex);
-                    auto it = std::find(state->active.begin(), state->active.end(), entry.cancelled);
-                    if (it != state->active.end()) { state->active.erase(it); --state->active_count; }
-                }
-                state->ready.notify_all();
-            }
-        });
+        state_->workers.emplace_back([state = state_.get()] { state->worker_loop(); });
     }
     state_->ready.notify_all();
 }

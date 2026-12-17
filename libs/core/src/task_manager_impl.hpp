@@ -1,15 +1,19 @@
 #include <falcon/task_manager.hpp>
 #include <falcon/event_dispatcher.hpp>
 #include <falcon/protocol_handler.hpp>
+#include <falcon/transfer_session.hpp>
+#include <falcon/scheduler/scheduler.hpp>
 #include "internal/thread_pool.hpp"
 #include <algorithm>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <sstream>
 #include <thread>
 #include <utility>
 #include <unordered_set>
 #include <unordered_map>
+#include <random>
 
 #include "task_manager_persist_helpers.hpp"
 
@@ -23,10 +27,10 @@ public:
     Impl(const TaskManagerConfig& config, EventDispatcher* event_dispatcher)
         : config_(config)
         , event_dispatcher_(event_dispatcher)
+        , node_id_(config.node_id.empty() ? generate_node_id() : config.node_id)
         , max_concurrent_tasks_(std::max<size_t>(1, config.max_concurrent_tasks))
         , running_(false)
-        , state_pool_(1)
-        , download_pool_(0) {}
+        , state_pool_(1) {}
 
     ~Impl() {
         stop();
@@ -58,11 +62,14 @@ public:
 
     void start() {
         if (running_) return;
-
-        running_ = true;
-
-        // 启动工作线程
-        worker_thread_ = std::thread([this] { worker_loop(); });
+        {
+            std::lock_guard<std::mutex> lock(queue_mutex_);
+            scheduler_ = std::make_unique<scheduler::Scheduler>(max_concurrent_tasks_.load());
+            running_ = true;
+            for (const auto& [id, queued] : queued_tasks_) {
+                schedule_task_locked(id, queued.sequence, queued.priority);
+            }
+        }
 
         // 启动清理线程
         if (config_.cleanup_interval > std::chrono::seconds{0}) {
@@ -73,8 +80,7 @@ public:
     void stop() {
         if (!running_) return;
 
-        // Stop active downloads before tearing down scheduler threads so the
-        // background download pool can drain promptly during shutdown.
+        // Stop active downloads before joining scheduler workers.
         std::vector<DownloadTask::Ptr> to_cancel;
         {
             std::lock_guard<std::mutex> lock(tasks_mutex_);
@@ -89,15 +95,18 @@ public:
         }
 
         running_ = false;
-
-        // 通知工作线程退出
-        cv_.notify_all();
         cleanup_cv_.notify_all();
 
-        // 等待工作线程退出
-        if (worker_thread_.joinable()) {
-            worker_thread_.join();
+        std::unique_ptr<scheduler::Scheduler> scheduler;
+        {
+            std::lock_guard<std::mutex> lock(queue_mutex_);
+            for (auto& [id, queued] : queued_tasks_) {
+                queued.handle.cancel();
+                queued.handle = {};
+            }
+            scheduler = std::move(scheduler_);
         }
+        if (scheduler) scheduler->shutdown();
 
         if (cleanup_thread_.joinable()) {
             cleanup_thread_.join();
@@ -105,7 +114,6 @@ public:
 
         // Flush pending state saves to avoid dangling async work
         state_pool_.wait();
-        download_pool_.wait();
     }
 
     TaskId add_task(DownloadTask::Ptr task, TaskPriority priority) {
@@ -137,6 +145,22 @@ public:
         auto it = tasks_.find(id);
         return it != tasks_.end() ? it->second : nullptr;
     }
+
+    std::optional<TaskSnapshot> get_task_snapshot(TaskId id) const {
+        auto task = get_task(id);
+        if (!task) return std::nullopt;
+        return task->snapshot(node_id_);
+    }
+
+    std::vector<TaskSnapshot> get_task_snapshots() const {
+        auto tasks = get_all_tasks();
+        std::vector<TaskSnapshot> result;
+        result.reserve(tasks.size());
+        for (const auto& task : tasks) result.push_back(task->snapshot(node_id_));
+        return result;
+    }
+
+    const NodeId& node_id() const noexcept { return node_id_; }
 
     std::vector<DownloadTask::Ptr> get_all_tasks() const {
         std::lock_guard<std::mutex> lock(tasks_mutex_);
@@ -227,7 +251,7 @@ public:
         // A task queued for execution is no longer eligible for rollback.
         // Lock order matches start_task's task lookup followed by queue access.
         std::lock_guard<std::mutex> queue_lock(queue_mutex_);
-        if (queued_task_versions_.find(id) != queued_task_versions_.end()) {
+        if (queued_tasks_.find(id) != queued_tasks_.end()) {
             return false;
         }
         tasks_.erase(task_it);
@@ -288,9 +312,6 @@ public:
 
         // 暂停任务
         task->pause();
-
-        // 通知等待队列
-        cv_.notify_one();
 
         return true;
     }
@@ -368,7 +389,7 @@ public:
 
     size_t get_queue_size() const {
         std::lock_guard<std::mutex> lock(queue_mutex_);
-        return queued_task_versions_.size();
+        return queued_tasks_.size();
     }
 
     size_t get_active_task_count() const {
@@ -381,8 +402,10 @@ public:
     }
 
     void set_max_concurrent_tasks(size_t max_tasks) {
-        max_concurrent_tasks_.store(std::max<size_t>(1, max_tasks), std::memory_order_relaxed);
-        cv_.notify_one();
+        const auto limit = std::max<size_t>(1, max_tasks);
+        max_concurrent_tasks_.store(limit, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> lock(queue_mutex_);
+        if (scheduler_) scheduler_->set_concurrency_limit(limit);
     }
 
     void set_global_speed_source(std::atomic<std::uint64_t>* source) {
@@ -529,14 +552,13 @@ public:
         }
         {
             std::lock_guard<std::mutex> lock(queue_mutex_);
-            task_queue_ = std::priority_queue<TaskQueueItem>{};
-            queued_task_versions_.clear();
-            queue_sequence_.store(0, std::memory_order_relaxed);
+            for (auto& [id, queued] : queued_tasks_) queued.handle.cancel();
+            queued_tasks_.clear();
+            queue_sequence_ = 0;
         }
         {
             std::lock_guard<std::mutex> lock(active_mutex_);
             active_tasks_.clear();
-            active_count_.store(0);
         }
 
         // Read task lines
@@ -625,11 +647,9 @@ public:
         if (is_active_status(new_status) && !is_active_status(old_status)) {
             std::lock_guard<std::mutex> lock(active_mutex_);
             active_tasks_.insert(task_id);
-            active_count_.fetch_add(1);
         } else if (!is_active_status(new_status) && is_active_status(old_status)) {
             std::lock_guard<std::mutex> lock(active_mutex_);
             active_tasks_.erase(task_id);
-            active_count_.fetch_sub(1);
         }
 
         // 分发事件
@@ -650,11 +670,6 @@ public:
             }
         }
 
-        // 任务完成后通知等待队列
-        if (new_status == TaskStatus::Completed || new_status == TaskStatus::Failed ||
-            new_status == TaskStatus::Cancelled) {
-            cv_.notify_one();
-        }
     }
 
     void on_progress(const ProgressInfo& progress) {
@@ -701,73 +716,184 @@ public:
     }
 
 private:
-    void worker_loop() {
-        while (running_) {
-            TaskQueueItem item;
-            DownloadTask::Ptr task;
+    static NodeId generate_node_id() {
+        try {
+            std::random_device random;
+            std::ostringstream id;
+            id << std::hex << std::setfill('0');
+            for (int i = 0; i < 4; ++i) {
+                id << std::setw(8) << static_cast<std::uint32_t>(random());
+            }
+            return id.str();
+        } catch (...) {
+            // Keep construction available on platforms without an entropy
+            // provider. This fallback is an instance label, not a credential.
+        }
+        static std::atomic<std::uint64_t> next_id{1};
+        const auto sequence = next_id.fetch_add(1, std::memory_order_relaxed);
+        static const auto process_epoch = std::chrono::system_clock::now()
+                                              .time_since_epoch().count();
+        return "runtime-" + std::to_string(process_epoch) + "-" + std::to_string(sequence);
+    }
 
-            // 等待任务
-            {
-                std::unique_lock<std::mutex> lock(queue_mutex_);
+    struct QueuedTask {
+        std::uint64_t sequence = 0;
+        TaskPriority priority = TaskPriority::Normal;
+        scheduler::WorkHandle handle;
+    };
 
-                // 槽位门双检：wait_for 100ms 超时返回不代表谓词成立——
-                // 谓词里的活动数门可能仍关闭，若照常落队弹出即绕过并发
-                // 上限（max=1 时后续任务每 100ms tick 被照常启动，全局限
-                // 速的均摊假设「并发数不超过槽位数」随之被 N 倍穿透）
-                const bool ready = cv_.wait_for(lock, std::chrono::milliseconds(100), [this] {
-                    return !running_ ||
-                           (!task_queue_.empty() &&
-                            active_count_.load() <
-                                max_concurrent_tasks_.load(std::memory_order_relaxed));
-                });
+    static scheduler::Scheduler::Priority to_scheduler_priority(TaskPriority priority) {
+        return static_cast<scheduler::Scheduler::Priority>(static_cast<int>(priority));
+    }
 
-                if (!running_) break;
+    // Called with queue_mutex_ held. The generation check rejects work that
+    // raced with reprioritization, pause, cancellation, or removal.
+    void schedule_task_locked(TaskId id, std::uint64_t sequence, TaskPriority priority) {
+        if (!scheduler_ || !running_) return;
+        auto handle = scheduler_->submit_cancellable(
+            [this, id, sequence](const scheduler::CancellationToken& token) {
+                if (!token.stop_requested()) run_scheduled_task(id, sequence);
+            }, to_scheduler_priority(priority));
+        auto it = queued_tasks_.find(id);
+        if (it != queued_tasks_.end() && it->second.sequence == sequence) {
+            it->second.handle = std::move(handle);
+        } else {
+            handle.cancel();
+        }
+    }
 
-                // 谓词未成立（槽位满或队列空）或队列已空：回到等待
-                if (!ready || task_queue_.empty()) {
-                    continue;
+    void run_scheduled_task(TaskId id, std::uint64_t sequence) {
+        {
+            std::lock_guard<std::mutex> lock(queue_mutex_);
+            auto it = queued_tasks_.find(id);
+            if (it == queued_tasks_.end() || it->second.sequence != sequence) return;
+            queued_tasks_.erase(it);
+        }
+
+        auto task = get_task(id);
+        if (!task || task->is_finished() || task->is_active() ||
+            task->status() != TaskStatus::Pending) return;
+
+        const auto generation = task->begin_attempt();
+        if (!task->set_status(generation, TaskStatus::Downloading)) return;
+        task->mark_started();
+        try {
+            auto handler = task->get_handler();
+            if (!handler) throw std::runtime_error("No protocol handler available for task");
+            if (auto* provider = dynamic_cast<ITransferSessionProvider*>(handler.get())) {
+                TransferSessionParameters parameters;
+                parameters.task = TaskKey{node_id_, id};
+                parameters.generation = generation;
+                parameters.url = task->url();
+                parameters.options = task->options();
+                parameters.rate_limit = query_speed_limit(id);
+                parameters.max_connections = static_cast<std::uint32_t>(
+                    std::min<std::size_t>(task->options().max_connections,
+                                          std::numeric_limits<std::uint32_t>::max()));
+                auto session = provider->create_session(parameters);
+                if (!session) throw std::runtime_error("Protocol returned no transfer session");
+                if (session->parameters().task != parameters.task ||
+                    session->parameters().generation != generation) {
+                    throw std::runtime_error("Transfer session identity does not match its task attempt");
                 }
 
-                // 获取任务
-                item = task_queue_.top();
-                task_queue_.pop();
-
-                auto it = queued_task_versions_.find(item.task_id);
-                if (it == queued_task_versions_.end() || it->second != item.sequence) {
-                    continue;
+                auto writes = std::make_shared<TransferWriteBarrier>();
+                if (!task->set_write_barrier(generation, writes)) {
+                    throw std::runtime_error("Unable to bind transfer write barrier to task attempt");
                 }
-                queued_task_versions_.erase(it);
-            }
-
-            // 获取任务对象
-            task = get_task(item.task_id);
-            if (!task || task->is_finished() || task->is_active() ||
-                task->status() != TaskStatus::Pending) {
-                continue;
-            }
-
-            // 启动任务
-            task->mark_started();
-            task->set_status(TaskStatus::Downloading);
-
-            try {
-                download_pool_.submit([this, task]() {
-                    try {
-                        auto handler = task->get_handler();
-                        if (handler) {
-                            handler->download(task, this);
-                        } else {
-                            throw std::runtime_error("No protocol handler available for task");
-                        }
-                    } catch (const std::exception& e) {
-                        task->set_error(e.what());
-                        task->set_status(TaskStatus::Failed);
+                struct BarrierCleanup {
+                    DownloadTask::Ptr task;
+                    TaskGeneration generation;
+                    bool active = true;
+                    void clear() {
+                        if (!active) return;
+                        task->clear_write_barrier(generation);
+                        active = false;
                     }
-                });
-            } catch (const std::exception& e) {
-                task->set_error(e.what());
-                task->set_status(TaskStatus::Failed);
+                    ~BarrierCleanup() { clear(); }
+                } cleanup{task, generation};
+                TransferEventGate gate(parameters.task, generation,
+                    [this, task](const TransferEvent& event) { apply_transfer_event(task, event); },
+                    [task](const TransferEvent& event) {
+                        if (task->cancellation_requested() &&
+                            event.kind != TransferEventKind::Cancelled) return false;
+                        if (task->pause_requested() &&
+                            (event.kind == TransferEventKind::Progress ||
+                             event.kind == TransferEventKind::OutputReady ||
+                             event.kind == TransferEventKind::Completed)) return false;
+                        return true;
+                    });
+                TransferEventEmitter events(parameters.task, generation, gate);
+                try {
+                    session->run(events, *writes, [task, writes] {
+                        return task->cancellation_requested() || task->pause_requested() ||
+                               writes->closed();
+                    });
+                    if (task->pause_requested() && !task->is_finished()) {
+                        cleanup.clear();
+                        events.emit(TransferEventKind::Paused, task->downloaded_bytes(),
+                                    task->total_bytes(), 0);
+                    }
+                } catch (const std::exception& e) {
+                    if (task->pause_requested() && !task->cancellation_requested()) {
+                        cleanup.clear();
+                        events.emit(TransferEventKind::Paused, task->downloaded_bytes(),
+                                    task->total_bytes(), 0);
+                    } else if (!task->cancellation_requested()) {
+                        events.emit(TransferEventKind::Failed, task->downloaded_bytes(),
+                                    task->total_bytes(), 0, e.what());
+                    }
+                } catch (...) {
+                    if (task->pause_requested() && !task->cancellation_requested()) {
+                        cleanup.clear();
+                        events.emit(TransferEventKind::Paused, task->downloaded_bytes(),
+                                    task->total_bytes(), 0);
+                    } else if (!task->cancellation_requested()) {
+                        events.emit(TransferEventKind::Failed, task->downloaded_bytes(),
+                                    task->total_bytes(), 0, "Unknown transfer session failure");
+                    }
+                }
+                return;
             }
+            handler->download(task, this);
+        } catch (const std::exception& e) {
+            task->set_error(generation, e.what());
+            task->set_status(generation, TaskStatus::Failed);
+        } catch (...) {
+            task->set_error(generation, "Unknown protocol handler failure");
+            task->set_status(generation, TaskStatus::Failed);
+        }
+    }
+
+    static void apply_transfer_event(const DownloadTask::Ptr& task,
+                                     const TransferEvent& event) {
+        switch (event.kind) {
+            case TransferEventKind::Preparing:
+                task->set_status(event.generation, TaskStatus::Preparing);
+                break;
+            case TransferEventKind::Progress:
+                task->update_progress(event.generation, event.downloaded, event.total,
+                                      event.speed);
+                break;
+            case TransferEventKind::FileInfo:
+                if (event.file_info) task->set_file_info(*event.file_info);
+                break;
+            case TransferEventKind::OutputReady:
+                task->set_output_path(event.generation, event.value);
+                break;
+            case TransferEventKind::Completed:
+                task->set_status(event.generation, TaskStatus::Completed);
+                break;
+            case TransferEventKind::Failed:
+                task->set_error(event.generation, event.value);
+                task->set_status(event.generation, TaskStatus::Failed);
+                break;
+            case TransferEventKind::Paused:
+                task->set_status(event.generation, TaskStatus::Paused);
+                break;
+            case TransferEventKind::Cancelled:
+                task->set_status(event.generation, TaskStatus::Cancelled);
+                break;
         }
     }
 
@@ -821,31 +947,34 @@ private:
     }
 
     void enqueue_task(TaskId id, TaskPriority priority) {
-        {
-            std::lock_guard<std::mutex> lock(queue_mutex_);
-            const auto sequence = ++queue_sequence_;
-            queued_task_versions_[id] = sequence;
-            task_queue_.push(TaskQueueItem{id, priority, std::chrono::steady_clock::now(), sequence});
-        }
-        cv_.notify_one();
+        std::lock_guard<std::mutex> lock(queue_mutex_);
+        const auto sequence = ++queue_sequence_;
+        auto it = queued_tasks_.find(id);
+        if (it != queued_tasks_.end()) it->second.handle.cancel();
+        queued_tasks_.insert_or_assign(id, QueuedTask{sequence, priority, {}});
+        schedule_task_locked(id, sequence, priority);
     }
 
     [[nodiscard]] bool is_task_enqueued(TaskId id) const {
         std::lock_guard<std::mutex> lock(queue_mutex_);
-        return queued_task_versions_.find(id) != queued_task_versions_.end();
+        return queued_tasks_.find(id) != queued_tasks_.end();
     }
 
     void clear_enqueued_task(TaskId id) {
         std::lock_guard<std::mutex> lock(queue_mutex_);
-        queued_task_versions_.erase(id);
+        auto it = queued_tasks_.find(id);
+        if (it != queued_tasks_.end()) {
+            it->second.handle.cancel();
+            queued_tasks_.erase(it);
+        }
     }
 
     TaskManagerConfig config_;
     /// 保护 config_.state_file 的并发读写（set_state_file vs 异步保存）
     mutable std::mutex state_file_mutex_;
     EventDispatcher* event_dispatcher_;
+    NodeId node_id_;
     std::atomic<size_t> max_concurrent_tasks_{1};
-    std::atomic<size_t> active_count_{0};
     /// 引擎全局限速原子（DownloadEngine::Impl 持有，非拥有）
     std::atomic<std::uint64_t>* global_speed_source_ = nullptr;
 
@@ -859,11 +988,9 @@ private:
 
     // 任务队列
     mutable std::mutex queue_mutex_;
-    std::priority_queue<TaskQueueItem> task_queue_;
-    // 记录每个任务当前有效的入队版本，用于跳过旧条目和重复调度
-    std::unordered_map<TaskId, std::uint64_t> queued_task_versions_;
-    std::atomic<std::uint64_t> queue_sequence_{0};
-    std::condition_variable cv_;
+    std::unordered_map<TaskId, QueuedTask> queued_tasks_;
+    std::uint64_t queue_sequence_ = 0;
+    std::unique_ptr<scheduler::Scheduler> scheduler_;
 
     // 清理线程唤醒
     mutable std::mutex cleanup_mutex_;
@@ -877,13 +1004,11 @@ private:
 
     // 工作线程
     std::atomic<bool> running_;
-    std::thread worker_thread_;
     std::thread cleanup_thread_;
 
     // Async state saving (must be destroyed before other members)
     std::atomic<bool> state_save_scheduled_{false};
     internal::ThreadPool state_pool_;
-    internal::ThreadPool download_pool_;
 };
 
 } // namespace falcon

@@ -12,6 +12,7 @@ namespace falcon {
 // Impl 完整类型的翻译单元里显式定义（= default 也要写出），否则消费方
 // 链接时报 undefined reference to TaskManager::~TaskManager()
 TaskManager::TaskManager(const TaskManagerConfig& config, EventDispatcher* event_dispatcher)
+    // Node-scoped identity and attempt generation are normalized by Impl (v3).
     : impl_(std::make_unique<Impl>(config, event_dispatcher)) {}
 
 TaskManager::~TaskManager() = default;
@@ -22,6 +23,18 @@ TaskId TaskManager::add_task(DownloadTask::Ptr task, TaskPriority priority) {
 
 DownloadTask::Ptr TaskManager::get_task(TaskId id) const {
     return impl_->get_task(id);
+}
+
+std::optional<TaskSnapshot> TaskManager::get_task_snapshot(TaskId id) const {
+    return impl_->get_task_snapshot(id);
+}
+
+std::vector<TaskSnapshot> TaskManager::get_task_snapshots() const {
+    return impl_->get_task_snapshots();
+}
+
+const NodeId& TaskManager::node_id() const noexcept {
+    return impl_->node_id();
 }
 
 std::vector<DownloadTask::Ptr> TaskManager::get_all_tasks() const {

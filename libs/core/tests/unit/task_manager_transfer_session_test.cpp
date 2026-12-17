@@ -1,0 +1,282 @@
+#include <falcon/task_manager.hpp>
+#include <falcon/protocol_handler.hpp>
+
+#include <gtest/gtest.h>
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <future>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+namespace falcon {
+namespace {
+
+class Session final : public TransferSession {
+public:
+    Session(TransferSessionParameters parameters, std::atomic<int>& executions,
+            bool should_throw)
+        : parameters_(std::move(parameters)), executions_(executions),
+          should_throw_(should_throw) {}
+
+    const TransferSessionParameters& parameters() const noexcept override {
+        return parameters_;
+    }
+
+    void run(TransferEventEmitter& events, TransferWriteBarrier&,
+             const std::function<bool()>& cancelled) override {
+        ++executions_;
+        if (cancelled()) return;
+        events.emit(TransferEventKind::OutputReady, 0, 8, 0, "memory-output.bin");
+        events.emit(TransferEventKind::Progress, 8, 8, 8);
+        if (should_throw_) throw std::runtime_error("session failure");
+        events.emit(TransferEventKind::Completed, 8, 8);
+    }
+
+private:
+    const TransferSessionParameters parameters_;
+    std::atomic<int>& executions_;
+    bool should_throw_;
+};
+
+class SessionHandler final : public IProtocolHandler, public ITransferSessionProvider {
+public:
+    explicit SessionHandler(bool should_throw = false) : should_throw_(should_throw) {}
+
+    std::string protocol_name() const override { return "memory"; }
+    std::vector<std::string> supported_schemes() const override { return {"memory"}; }
+    bool can_handle(const std::string& url) const override {
+        return url.rfind("memory://", 0) == 0;
+    }
+    FileInfo get_file_info(const std::string& url, const DownloadOptions&) override {
+        FileInfo info;
+        info.url = url;
+        info.total_size = 8;
+        return info;
+    }
+    void download(DownloadTask::Ptr, IEventListener*) override {
+        ADD_FAILURE() << "session capable handler must execute through TransferSession";
+    }
+    void pause(DownloadTask::Ptr) override {}
+    void resume(DownloadTask::Ptr, IEventListener*) override {}
+    void cancel(DownloadTask::Ptr) override {}
+
+    std::unique_ptr<TransferSession> create_session(
+        const TransferSessionParameters& parameters) override {
+        return std::make_unique<Session>(parameters, executions, should_throw_);
+    }
+
+    std::atomic<int> executions{0};
+
+private:
+    bool should_throw_;
+};
+
+struct BlockingWriteState {
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool write_started = false;
+    bool release_write = false;
+    std::atomic<int> executions{0};
+    std::vector<TaskGeneration> generations;
+};
+
+class BlockingWriteSession final : public TransferSession {
+public:
+    BlockingWriteSession(TransferSessionParameters parameters,
+                         std::shared_ptr<BlockingWriteState> state,
+                         bool complete_after_write)
+        : parameters_(std::move(parameters)), state_(std::move(state)),
+          complete_after_write_(complete_after_write) {}
+
+    const TransferSessionParameters& parameters() const noexcept override {
+        return parameters_;
+    }
+
+    void run(TransferEventEmitter& events, TransferWriteBarrier& writes,
+             const std::function<bool()>& cancelled) override {
+        const int run_number = ++state_->executions;
+        {
+            std::lock_guard<std::mutex> lock(state_->mutex);
+            state_->generations.push_back(parameters_.generation);
+        }
+
+        if (run_number == 1) {
+            writes.write([state = state_] {
+                std::unique_lock<std::mutex> lock(state->mutex);
+                state->write_started = true;
+                state->changed.notify_all();
+                state->changed.wait(lock, [&] { return state->release_write; });
+            });
+        }
+
+        if (complete_after_write_) {
+            // A cancel requested while the write was blocked must reject this.
+            events.emit(TransferEventKind::Completed, 1, 1);
+        } else if (!cancelled()) {
+            events.emit(TransferEventKind::Completed, 1, 1);
+        }
+    }
+
+private:
+    const TransferSessionParameters parameters_;
+    std::shared_ptr<BlockingWriteState> state_;
+    bool complete_after_write_;
+};
+
+class BlockingWriteHandler final : public IProtocolHandler,
+                                   public ITransferSessionProvider {
+public:
+    BlockingWriteHandler(std::shared_ptr<BlockingWriteState> state,
+                         bool complete_after_write)
+        : state_(std::move(state)), complete_after_write_(complete_after_write) {}
+
+    std::string protocol_name() const override { return "memory-write"; }
+    std::vector<std::string> supported_schemes() const override { return {"memory"}; }
+    bool can_handle(const std::string&) const override { return true; }
+    FileInfo get_file_info(const std::string& url, const DownloadOptions&) override {
+        FileInfo info; info.url = url; return info;
+    }
+    void download(DownloadTask::Ptr, IEventListener*) override {}
+    void pause(DownloadTask::Ptr) override {}
+    void resume(DownloadTask::Ptr, IEventListener*) override {}
+    void cancel(DownloadTask::Ptr) override {}
+    std::unique_ptr<TransferSession> create_session(
+        const TransferSessionParameters& parameters) override {
+        return std::make_unique<BlockingWriteSession>(parameters, state_, complete_after_write_);
+    }
+
+private:
+    std::shared_ptr<BlockingWriteState> state_;
+    bool complete_after_write_;
+};
+
+bool wait_for_status(const DownloadTask::Ptr& task, TaskStatus status) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (task->status() == status) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds{2});
+    }
+    return task->status() == status;
+}
+
+TEST(TaskManagerTransferSessionTest, OneScheduledWorkRunsOneSessionAndAppliesItsEvents) {
+    TaskManagerConfig config;
+    config.node_id = "session-test-node";
+    config.cleanup_interval = std::chrono::seconds{0};
+    TaskManager manager(config);
+    manager.start();
+
+    auto handler = std::make_shared<SessionHandler>();
+    auto task = std::make_shared<DownloadTask>(1, "memory://file", DownloadOptions{});
+    task->set_handler(handler);
+    ASSERT_EQ(manager.add_task(task), 1U);
+    ASSERT_TRUE(manager.start_task(1));
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds{2}));
+
+    EXPECT_EQ(handler->executions.load(), 1);
+    EXPECT_EQ(task->status(), TaskStatus::Completed);
+    EXPECT_EQ(task->downloaded_bytes(), 8U);
+    EXPECT_EQ(task->output_path(), "memory-output.bin");
+}
+
+TEST(TaskManagerTransferSessionTest, SessionExceptionUsesTheSameFailureEventPath) {
+    TaskManagerConfig config;
+    config.node_id = "session-failure-node";
+    config.cleanup_interval = std::chrono::seconds{0};
+    TaskManager manager(config);
+    manager.start();
+
+    auto handler = std::make_shared<SessionHandler>(true);
+    auto task = std::make_shared<DownloadTask>(2, "memory://failure", DownloadOptions{});
+    task->set_handler(handler);
+    ASSERT_EQ(manager.add_task(task), 2U);
+    ASSERT_TRUE(manager.start_task(2));
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds{2}));
+
+    EXPECT_EQ(handler->executions.load(), 1);
+    EXPECT_EQ(task->status(), TaskStatus::Failed);
+    EXPECT_EQ(task->error_message(), "session failure");
+    EXPECT_EQ(task->downloaded_bytes(), 8U);
+}
+
+TEST(TaskManagerTransferSessionTest, PauseDrainsWritesAndResumeStartsANewGeneration) {
+    TaskManagerConfig config;
+    config.node_id = "session-pause-node";
+    config.cleanup_interval = std::chrono::seconds{0};
+    TaskManager manager(config);
+    manager.start();
+
+    auto state = std::make_shared<BlockingWriteState>();
+    auto handler = std::make_shared<BlockingWriteHandler>(state, false);
+    auto task = std::make_shared<DownloadTask>(3, "memory://pause", DownloadOptions{});
+    task->set_handler(handler);
+    ASSERT_EQ(manager.add_task(task), 3U);
+    ASSERT_TRUE(manager.start_task(3));
+    {
+        std::unique_lock<std::mutex> lock(state->mutex);
+        ASSERT_TRUE(state->changed.wait_for(lock, std::chrono::seconds{2}, [&] {
+            return state->write_started;
+        }));
+    }
+
+    auto pause = std::async(std::launch::async, [&] { return manager.pause_task(3); });
+    EXPECT_EQ(pause.wait_for(std::chrono::milliseconds{50}), std::future_status::timeout);
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        state->release_write = true;
+    }
+    state->changed.notify_all();
+    ASSERT_TRUE(pause.get());
+    ASSERT_TRUE(wait_for_status(task, TaskStatus::Paused));
+    EXPECT_EQ(task->generation(), 1U);
+
+    ASSERT_TRUE(manager.resume_task(3));
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds{2}));
+    EXPECT_EQ(task->generation(), 2U);
+    EXPECT_EQ(task->status(), TaskStatus::Completed);
+    EXPECT_EQ(state->executions.load(), 2);
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        ASSERT_EQ(state->generations.size(), 2U);
+        EXPECT_EQ(state->generations[0], 1U);
+        EXPECT_EQ(state->generations[1], 2U);
+    }
+}
+
+TEST(TaskManagerTransferSessionTest, CancelWaitsForWriteAndRejectsLateCompletion) {
+    TaskManagerConfig config;
+    config.node_id = "session-cancel-node";
+    config.cleanup_interval = std::chrono::seconds{0};
+    TaskManager manager(config);
+    manager.start();
+
+    auto state = std::make_shared<BlockingWriteState>();
+    auto handler = std::make_shared<BlockingWriteHandler>(state, true);
+    auto task = std::make_shared<DownloadTask>(4, "memory://cancel", DownloadOptions{});
+    task->set_handler(handler);
+    ASSERT_EQ(manager.add_task(task), 4U);
+    ASSERT_TRUE(manager.start_task(4));
+    {
+        std::unique_lock<std::mutex> lock(state->mutex);
+        ASSERT_TRUE(state->changed.wait_for(lock, std::chrono::seconds{2}, [&] {
+            return state->write_started;
+        }));
+    }
+
+    auto cancel = std::async(std::launch::async, [&] { return manager.cancel_task(4); });
+    EXPECT_EQ(cancel.wait_for(std::chrono::milliseconds{50}), std::future_status::timeout);
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        state->release_write = true;
+    }
+    state->changed.notify_all();
+    ASSERT_TRUE(cancel.get());
+    EXPECT_EQ(task->status(), TaskStatus::Cancelled);
+    EXPECT_EQ(state->executions.load(), 1);
+}
+
+} // namespace
+} // namespace falcon

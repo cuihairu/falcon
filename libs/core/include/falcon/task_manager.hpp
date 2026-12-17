@@ -32,7 +32,6 @@
 #include <thread>
 #include <atomic>
 #include <cstdint>
-#include <queue>
 
 namespace falcon {
 
@@ -40,29 +39,10 @@ namespace falcon {
 class EventDispatcher;
 
 /**
- * @brief 任务队列项
- */
-struct TaskQueueItem {
-    TaskId task_id;
-    TaskPriority priority;
-    std::chrono::steady_clock::time_point schedule_time;
-    std::uint64_t sequence = 0;
-
-    // 优先级队列比较函数
-    bool operator<(const TaskQueueItem& other) const {
-        // 优先级高的先执行
-        if (priority != other.priority) {
-            return priority < other.priority;
-        }
-        // 相同优先级按时间排序
-        return schedule_time > other.schedule_time;
-    }
-};
-
-/**
  * @brief 任务管理器配置
  */
 struct TaskManagerConfig {
+    NodeId node_id;                           ///< Persistent owner ID; empty generates a per-instance ID
     size_t max_concurrent_tasks = 5;        ///< 最大并发任务数
     size_t max_queue_size = 1000;           ///< 最大队列大小
     bool enable_task_priority = true;       ///< 启用任务优先级
@@ -135,6 +115,15 @@ public:
      * @return 任务指针，如果不存在返回nullptr
      */
     DownloadTask::Ptr get_task(TaskId id) const;
+
+    /// Get an owned point-in-time view with a globally distinguishable key.
+    [[nodiscard]] std::optional<TaskSnapshot> get_task_snapshot(TaskId id) const;
+
+    /// Get point-in-time views of all tasks currently retained by the manager.
+    [[nodiscard]] std::vector<TaskSnapshot> get_task_snapshots() const;
+
+    /// Stable owner ID used by this manager's task keys.
+    [[nodiscard]] const NodeId& node_id() const noexcept;
 
     /**
      * @brief 获取所有任务

@@ -82,6 +82,8 @@ endif()
 target_link_libraries(falcon_core
     PUBLIC
         Threads::Threads
+    PRIVATE
+        Falcon::scheduler
 )
 
 if(WIN32)

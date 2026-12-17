@@ -9,6 +9,23 @@ namespace falcon {
 
 /// Task ID type
 using TaskId = std::uint64_t;
+using TaskGeneration = std::uint64_t;
+
+/// Stable identity of the node that owns a task. Empty only on objects created
+/// outside an engine; engines assign an instance ID unless configured explicitly.
+using NodeId = std::string;
+
+/// A task's globally distinguishable identity. TaskId remains compact and
+/// node-local for persistence and existing protocol callbacks.
+struct TaskKey {
+    NodeId node_id;
+    TaskId task_id = 0;
+
+    friend bool operator==(const TaskKey& a, const TaskKey& b) noexcept {
+        return a.node_id == b.node_id && a.task_id == b.task_id;
+    }
+    friend bool operator!=(const TaskKey& a, const TaskKey& b) noexcept { return !(a == b); }
+};
 
 /// Invalid task ID constant
 constexpr TaskId INVALID_TASK_ID = 0;
@@ -77,6 +94,17 @@ enum class TaskPriority : int {
     Normal = 1,
     High = 2,
     Critical = 3
+};
+
+enum class TaskCommandKind : std::uint8_t { Start, Pause, Resume, Cancel, SetPriority };
+
+/// Value command contract. CommandId allows a later application service to
+/// deduplicate retries without binding the core to a transport or RPC format.
+struct TaskCommand {
+    CommandId command_id = INVALID_COMMAND_ID;
+    TaskKey task;
+    TaskCommandKind kind = TaskCommandKind::Start;
+    TaskPriority priority = TaskPriority::Normal;
 };
 
 /// Convert TaskPriority to string

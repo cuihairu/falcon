@@ -200,6 +200,8 @@ inline std::optional<std::uint64_t> parse_size_with_suffix(const std::string& te
 
 /// Global engine configuration
 struct EngineConfig {
+    /// Stable ID of the owning node. Empty generates an ID for this engine instance.
+    std::string node_id;
     /// Maximum concurrent download tasks
     std::size_t max_concurrent_tasks = 5;
 

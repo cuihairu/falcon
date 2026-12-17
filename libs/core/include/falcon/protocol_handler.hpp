@@ -4,6 +4,7 @@
 #include <falcon/download_task.hpp>
 #include <falcon/event_listener.hpp>
 #include <falcon/types.hpp>
+#include <falcon/transfer_session.hpp>
 
 #include <memory>
 #include <string>
@@ -69,6 +70,16 @@ public:
 
     /// Get handler priority (higher = preferred when multiple handlers match)
     [[nodiscard]] virtual int priority() const { return 0; }
+};
+
+/// Factory seam for protocols migrated to immutable execution sessions.
+/// Kept separate from IProtocolHandler so each built-in protocol can move as
+/// an atomic task; the old entry point is removed after all protocols migrate.
+class ITransferSessionProvider {
+public:
+    virtual ~ITransferSessionProvider() = default;
+    [[nodiscard]] virtual std::unique_ptr<TransferSession> create_session(
+        const TransferSessionParameters& parameters) = 0;
 };
 
 /// Factory function type for creating protocol handlers

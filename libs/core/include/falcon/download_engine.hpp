@@ -69,6 +69,15 @@ public:
     /// @return Task pointer, or nullptr if not found
     [[nodiscard]] DownloadTask::Ptr get_task(TaskId id) const;
 
+    /// Get an owned point-in-time snapshot; its key includes the owning node.
+    [[nodiscard]] std::optional<TaskSnapshot> get_task_snapshot(TaskId id) const;
+
+    /// Get point-in-time snapshots of tasks currently retained by the engine.
+    [[nodiscard]] std::vector<TaskSnapshot> get_task_snapshots() const;
+
+    /// Stable owner ID used by this engine's task keys.
+    [[nodiscard]] const NodeId& node_id() const noexcept;
+
     /// Get all tasks
     [[nodiscard]] std::vector<DownloadTask::Ptr> get_all_tasks() const;
 

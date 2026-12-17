@@ -3,6 +3,7 @@
 #include <falcon/download_options.hpp>
 #include <falcon/event_listener.hpp>
 #include <falcon/types.hpp>
+#include <falcon/task_state_machine.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -18,6 +19,7 @@ namespace falcon {
 
 // Forward declarations
 class IProtocolHandler;
+class TransferWriteBarrier;
 
 /// 做种状态快照（BitTorrent 完成下载后进入做种阶段的计量信息）。
 /// BT 插件按监控周期发布，UI/RPC 轮询读取——无监听事件、纯快照。
@@ -59,6 +61,24 @@ struct VerificationInfo {
     std::string expected_hash;    ///< 元数据期望值（hex）
     std::string calculated_hash;  ///< 下载产物实际计算值（hex）
     VerificationStatus status = VerificationStatus::InProgress;
+};
+
+/// Owned, point-in-time value returned to callers that need to observe a task
+/// without retaining a mutable DownloadTask object.
+struct TaskSnapshot {
+    TaskKey key;
+    TaskGeneration generation = 0;
+    std::uint64_t revision = 0;
+    std::string url;
+    TaskStatus status = TaskStatus::Pending;
+    TaskPriority priority = TaskPriority::Normal;
+    Bytes downloaded_bytes = 0;
+    Bytes total_bytes = 0;
+    BytesPerSecond speed = 0;
+    float progress = 0.0f;
+    std::string output_path;
+    std::string error_message;
+    std::int64_t completed_at_epoch = 0;
 };
 
 /// Download task class representing a single download operation
@@ -171,12 +191,16 @@ public:
 
     /// Check if task is finished (completed, failed, or cancelled)
     [[nodiscard]] bool is_finished() const noexcept;
+    [[nodiscard]] bool cancellation_requested() const noexcept { return cancel_requested_.load(); }
+    [[nodiscard]] bool pause_requested() const noexcept { return pause_requested_.load(); }
+    void request_pause() noexcept { pause_requested_.store(true); }
+    void request_cancel() noexcept { cancel_requested_.store(true); }
 
     /// Get task priority
     [[nodiscard]] TaskPriority get_priority() const noexcept { return priority_.load(); }
 
     /// Set task priority
-    void set_priority(TaskPriority priority) noexcept { priority_.store(priority); }
+    void set_priority(TaskPriority priority);
 
     // === Control Operations ===
 
@@ -223,6 +247,20 @@ public:
     /// Update task status (internal)
     void set_status(TaskStatus new_status);
 
+    /// Start a new execution attempt and return its generation token.
+    [[nodiscard]] TaskGeneration begin_attempt();
+    [[nodiscard]] TaskGeneration generation() const;
+
+    /// Generation-aware callback entry points. Stale attempts return false.
+    bool set_status(TaskGeneration generation, TaskStatus new_status);
+    bool update_progress(TaskGeneration generation, Bytes downloaded, Bytes total,
+                         BytesPerSecond speed);
+    bool set_error(TaskGeneration generation, const std::string& message);
+    bool set_output_path(TaskGeneration generation, const std::string& path);
+    bool set_write_barrier(TaskGeneration generation,
+                           std::shared_ptr<TransferWriteBarrier> barrier);
+    void clear_write_barrier(TaskGeneration generation);
+
     /// Update progress (internal)
     void update_progress(Bytes downloaded, Bytes total, BytesPerSecond speed);
 
@@ -244,6 +282,9 @@ public:
     /// Get progress info structure
     [[nodiscard]] ProgressInfo get_progress_info() const;
 
+    /// Copy a point-in-time task view using the owning node identity.
+    [[nodiscard]] TaskSnapshot snapshot(const NodeId& node_id) const;
+
 private:
     TaskId id_;
     std::string url_;
@@ -256,6 +297,8 @@ private:
     std::atomic<Bytes> downloaded_bytes_{0};
     std::atomic<BytesPerSecond> current_speed_{0};
     std::atomic<TaskPriority> priority_{TaskPriority::Normal};
+    TaskGeneration generation_ = 0; // guarded by mutex_
+    std::uint64_t revision_ = 0;    // guarded by mutex_
 
     std::string output_path_;
     std::string error_message_;
@@ -268,6 +311,7 @@ private:
     TimePoint last_on_progress_{};
 
     std::shared_ptr<IProtocolHandler> handler_;
+    std::shared_ptr<TransferWriteBarrier> write_barrier_;
     IEventListener* listener_ = nullptr;
 
     mutable std::mutex mutex_;

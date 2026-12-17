@@ -1,0 +1,232 @@
+#pragma once
+
+#include <falcon/download_options.hpp>
+#include <falcon/types.hpp>
+
+#include <cstdint>
+#include <functional>
+#include <mutex>
+#include <deque>
+#include <condition_variable>
+#include <optional>
+#include <string>
+#include <utility>
+
+namespace falcon {
+
+/// Immutable-by-convention input copied when a task execution attempt starts.
+/// Protocol code receives no DownloadTask pointer and cannot mutate task state.
+struct TransferSessionParameters {
+    TaskKey task;
+    TaskGeneration generation = 0;
+    std::string url;
+    DownloadOptions options;
+    BytesPerSecond rate_limit = 0;
+    std::uint32_t max_connections = 1;
+    Bytes max_buffered_bytes = 0;
+};
+
+enum class TransferEventKind : std::uint8_t {
+    Preparing, Progress, FileInfo, OutputReady, Completed, Failed, Paused, Cancelled
+};
+
+/// Events carry absolute counters, so consumers never add repeated byte totals.
+struct TransferEvent {
+    TaskKey task;
+    TaskGeneration generation = 0;
+    std::uint64_t sequence = 0;
+    TransferEventKind kind = TransferEventKind::Progress;
+    Bytes downloaded = 0;
+    Bytes total = 0;
+    BytesPerSecond speed = 0;
+    std::string value; // path, error, or protocol-neutral detail
+    std::optional<FileInfo> file_info;
+};
+
+/// The sole path from a protocol session back to task/application state.
+class TransferEventSink {
+public:
+    virtual ~TransferEventSink() = default;
+    /// Returns false for duplicate/out-of-order events or events after terminal.
+    virtual bool publish(const TransferEvent& event) = 0;
+};
+
+/// Serializes event delivery and enforces exactly-once sequence/terminal rules.
+/// Implementations should forward accepted events after releasing their own locks.
+class TransferEventGate final : public TransferEventSink {
+public:
+    using Forward = std::function<void(const TransferEvent&)>;
+    using Accept = std::function<bool(const TransferEvent&)>;
+
+    TransferEventGate(TaskKey task, TaskGeneration generation, Forward forward,
+                      Accept accept = {})
+        : task_(std::move(task)), generation_(generation), forward_(std::move(forward)),
+          accept_(std::move(accept)) {}
+
+    bool publish(const TransferEvent& event) override {
+        bool drain = false;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (event.task != task_ || event.generation != generation_ ||
+                event.sequence <= last_sequence_ || terminal_ ||
+                (accept_ && !accept_(event))) return false;
+            if (event.kind == TransferEventKind::Progress && event.downloaded < last_downloaded_) {
+                return false;
+            }
+            if (event.kind == TransferEventKind::Progress && has_progress_ &&
+                event.downloaded == last_downloaded_ && event.total == last_total_ &&
+                event.speed == last_speed_) return false;
+            last_sequence_ = event.sequence;
+            if (event.kind == TransferEventKind::Progress) {
+                last_downloaded_ = event.downloaded;
+                last_total_ = event.total;
+                last_speed_ = event.speed;
+                has_progress_ = true;
+            }
+            terminal_ = event.kind == TransferEventKind::Completed ||
+                        event.kind == TransferEventKind::Failed ||
+                        event.kind == TransferEventKind::Cancelled;
+            pending_.push_back(event);
+            if (!dispatching_) {
+                dispatching_ = true;
+                drain = true;
+            }
+        }
+        if (!drain) return true;
+
+        for (;;) {
+            TransferEvent next;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (pending_.empty()) {
+                    dispatching_ = false;
+                    break;
+                }
+                next = std::move(pending_.front());
+                pending_.pop_front();
+            }
+            if (accept_ && !accept_(next)) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                const bool is_terminal = next.kind == TransferEventKind::Completed ||
+                                         next.kind == TransferEventKind::Failed ||
+                                         next.kind == TransferEventKind::Cancelled;
+                if (is_terminal && terminal_ && last_sequence_ == next.sequence) {
+                    terminal_ = false;
+                }
+                continue;
+            }
+            try {
+                if (forward_) forward_(next);
+            } catch (...) {
+                std::lock_guard<std::mutex> lock(mutex_);
+                dispatching_ = false;
+                throw;
+            }
+        }
+        return true;
+    }
+
+private:
+    std::mutex mutex_;
+    TaskKey task_;
+    TaskGeneration generation_;
+    Forward forward_;
+    Accept accept_;
+    std::deque<TransferEvent> pending_;
+    bool dispatching_ = false;
+    std::uint64_t last_sequence_ = 0;
+    Bytes last_downloaded_ = 0;
+    Bytes last_total_ = 0;
+    BytesPerSecond last_speed_ = 0;
+    bool has_progress_ = false;
+    bool terminal_ = false;
+};
+
+/// Write barrier owned by one transfer attempt. pause_and_wait() closes the
+/// gate before waiting for writes already inside their commit callback. Once it
+/// returns, no later write callback can start; resumed attempts receive a new barrier.
+class TransferWriteBarrier final {
+public:
+    bool write(const std::function<void()>& commit) {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (closed_ || cancelled_) return false;
+            ++active_writes_;
+        }
+
+        try {
+            if (commit) commit();
+        } catch (...) {
+            finish_write();
+            throw;
+        }
+        finish_write();
+        return true;
+    }
+
+    void pause_and_wait() {
+        std::unique_lock<std::mutex> lock(mutex_);
+        if (!cancelled_) closed_ = true;
+        drained_.wait(lock, [this] { return active_writes_ == 0; });
+    }
+
+    void cancel_and_wait() {
+        std::unique_lock<std::mutex> lock(mutex_);
+        cancelled_ = true;
+        closed_ = true;
+        drained_.wait(lock, [this] { return active_writes_ == 0; });
+    }
+
+    [[nodiscard]] bool closed() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return closed_ || cancelled_;
+    }
+
+private:
+    void finish_write() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (--active_writes_ == 0) drained_.notify_all();
+    }
+
+    mutable std::mutex mutex_;
+    std::condition_variable drained_;
+    std::size_t active_writes_ = 0;
+    bool closed_ = false;
+    bool cancelled_ = false;
+};
+
+/// Session-side event writer. Identity and monotonically increasing sequence
+/// are assigned centrally so protocol implementations cannot double-count by
+/// reusing or forgetting event numbers.
+class TransferEventEmitter final {
+public:
+    TransferEventEmitter(TaskKey task, TaskGeneration generation, TransferEventSink& sink)
+        : task_(std::move(task)), generation_(generation), sink_(sink) {}
+
+    bool emit(TransferEventKind kind, Bytes downloaded = 0, Bytes total = 0,
+              BytesPerSecond speed = 0, std::string value = {},
+              std::optional<FileInfo> info = std::nullopt) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        TransferEvent event{task_, generation_, ++next_sequence_,
+                            kind, downloaded, total, speed, std::move(value), std::move(info)};
+        return sink_.publish(event);
+    }
+
+private:
+    TaskKey task_;
+    TaskGeneration generation_;
+    TransferEventSink& sink_;
+    std::mutex mutex_;
+    std::uint64_t next_sequence_ = 0;
+};
+
+/// A protocol execution bound to one attempt and an event sink.
+class TransferSession {
+public:
+    virtual ~TransferSession() = default;
+    [[nodiscard]] virtual const TransferSessionParameters& parameters() const noexcept = 0;
+    virtual void run(TransferEventEmitter& events, TransferWriteBarrier& writes,
+                     const std::function<bool()>& cancelled) = 0;
+};
+
+} // namespace falcon
