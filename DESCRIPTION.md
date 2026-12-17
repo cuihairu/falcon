@@ -1,1 +1,1 @@
-Universal resource transfer engine in modern C++ — HTTP/HTTPS, FTP, SFTP, WebDAV, BitTorrent/Magnet, Metalink, and P2SP multi-source transfers, plus cloud storage access (S3/OSS/COS/Kodo/Upyun). aria2-compatible daemon and CLI, Qt6 desktop app, browser extension. Windows · macOS · Linux.
+Universal resource transfer engine in modern C++ — HTTP/HTTPS, FTP, SFTP, WebDAV, BitTorrent/Magnet, Metalink, and P2SP multi-source transfers, plus cloud storage access (S3/OSS/COS/Kodo/Upyun). Falcon RPC daemon and CLI, Qt6 desktop app, browser extension. Windows · macOS · Linux.

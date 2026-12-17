@@ -4,7 +4,7 @@
 #
 # Flavors (--flavor nas|relay, default nas):
 #   nas   falcon-daemon NAS image  (apps/daemon/docker/Dockerfile)
-#         smoke: aria2.getVersion over JSON-RPC must answer a version field
+#         smoke: falcon.daemon.version over JSON-RPC must answer a version field
 #         (todo NAS-013 acceptance: amd64 + arm64 images start and pass an
 #         RPC smoke test)
 #   relay falcon-relay swarm rendezvous image (apps/swarmd/docker/Dockerfile)
@@ -125,7 +125,7 @@ smoke_request() {
     case "$FLAVOR" in
         nas)
             curl -fsS --max-time 5 "http://127.0.0.1:$1/jsonrpc" \
-                -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"aria2.getVersion\",\"params\":[\"token:$SECRET\"]}" \
+                -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"falcon.daemon.version\",\"params\":[\"token:$SECRET\"]}" \
                 2>/dev/null
             ;;
         relay)

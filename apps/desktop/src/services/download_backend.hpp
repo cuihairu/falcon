@@ -7,7 +7,7 @@
 
 #pragma once
 
-#include <rpc/aria2_snapshots.hpp>
+#include <rpc/rpc_snapshots.hpp>
 #include <rpc/json_rpc_client.hpp>
 
 #include <falcon/task_files/trash_store.hpp>
@@ -43,7 +43,7 @@ public:
     virtual bool pause_task(falcon::TaskId id) = 0;
     virtual bool resume_task(falcon::TaskId id) = 0;
     /// 取消活动/暂停中的任务（回收到终态，使 remove_task 可以移除）。
-    /// 仅进程内后端支持；默认实现为无操作（daemon 的 aria2.remove
+    /// 仅进程内后端支持；默认实现为无操作（daemon 的 falcon.task.cancel
     /// 本就对活动任务生效，无需此步）。
     virtual bool cancel_task(falcon::TaskId id) {
         (void)id;
@@ -146,7 +146,7 @@ public:
 /// 进程内引擎后端：直接持有 DownloadEngine（原 desktop 行为）
 std::unique_ptr<IDownloadBackend> make_inprocess_backend();
 
-/// daemon RPC 后端：经 aria2 兼容 JSON-RPC 访问 falcon-daemon
+/// daemon RPC 后端：经 Falcon JSON-RPC 访问 falcon-daemon
 std::unique_ptr<IDownloadBackend> make_daemon_rpc_backend(
     falcon::daemon::rpc::JsonRpcClientConfig config);
 

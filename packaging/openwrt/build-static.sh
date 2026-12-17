@@ -189,7 +189,7 @@ echo "=== smoke: falcon-cli --version ===" >> "$LOG"
 	exit 1
 }
 
-echo "=== smoke: daemon aria2.getVersion ===" >> "$LOG"
+echo "=== smoke: daemon falcon.daemon.version ===" >> "$LOG"
 cat > /tmp/d.json <<'EOF'
 { "rpc": { "enabled": true, "host": "127.0.0.1", "port": 16800 },
   "storage": { "task_db_path": "/tmp/tasks.db" } }
@@ -203,7 +203,7 @@ i=0
 while [ "$i" -lt 30 ]; do
 	if curl -sf --max-time 5 http://127.0.0.1:16800/jsonrpc \
 		-H 'Content-Type: application/json' \
-		-d '{"jsonrpc":"2.0","id":"q","method":"aria2.getVersion","params":[]}' \
+		-d '{"jsonrpc":"2.0","id":"q","method":"falcon.daemon.version","params":[]}' \
 		> /tmp/smoke.json 2>> "$LOG"; then
 		SMOKE_OK=1
 		break

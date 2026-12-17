@@ -1,5 +1,7 @@
 # 未完成待办
 
+> **2026-12-17 RPC 更新**　daemon 已改用 [Falcon 原生 JSON-RPC](docs/design/rpc-contracts.md)，HTTP、WebSocket、MCP 和项目内客户端已同步切换。旧任务记录中出现的 aria2 方法名只描述当时的实现。
+
 > 本文件只登记尚未完成的工作。已完成事项及其实现经过保留在 `changelog/`，当前产品状态见 [`README_CURRENT.md`](README_CURRENT.md)；不在这里重复存放完成日志、截图或审计报告。
 >
 > `P0` 为发布阻塞，`P1` 为主要产品能力，`P2/P3` 为后续或按需求触发。带「blocked」的事项须先满足所列外部条件。
@@ -33,6 +35,125 @@
 - [x] RPC-TYPE-003 [P1] 迁移 `aria2.tellStatus`。新增协议无关 `TaskState`，HTTP/WebSocket 客户端均提供类型化单项查询，aria2 适配器拒绝非法状态和计数字符串并保留大整数精度；缺失 peer_count 与真实零值分开表示。活动、等待、历史列表沿用同一 `snapshots_from_status_array` → `TaskSnapshot` 映射。新增测试覆盖单项 HTTP 查询、大整数上限、溢出、缺失/零值和未知状态。VS 2026 Developer PowerShell 构建 `falcon_daemon_rpc_client_tests` 成功，完整目标 84/84 通过。
 - [x] RPC-TYPE-004 [P1] 用显式成功或失败类型替换分发器对 `error` 键的判断。新增 `rpc_dispatch_result.hpp` 的 `RpcDispatchOutcome = variant<json, RpcDispatchFailure>`；目录浏览、配对、设备连接、传输、swarm 开关，以及配对/传输远程帧泵均用显式失败结果。移除 dispatcher 对 JSON `error` 键的兼容判断，MCP 工具包装和聚合查询直接传播失败分支；成功载荷的 `error` 字段保留为数据，pairExchange 协议终态失败仍映射为 JSON-RPC 错误且 pairStatus 保留原因。VS2026 构建 `falcon_daemon_rpc_tests` 与 `falcon-daemon` 成功；相关回归 55/55 通过。SFTP/SMB 不可达分类用例在本机对应插件未加载时无法验证（过滤未运行），此前输出显示插件不可用而非本次类型改动失败；完整 daemon RPC 套件未运行（2026-12-13）。
 - [x] RPC-TYPE-005 [P2] 以 `falcon.onProgress` 为首个类型化通知，逐步覆盖其他任务、设备和 swarm 方法。新增协议无关 `TaskProgressNotification` 与编解码器；客户端保留通用回调并提供类型化进度回调。字段契约记录于 `docs/design/rpc-contracts.md`：progress 为 0–1，长度/速度是十进制字符串（byte、byte/second），status 可省略，未知字段可忽略；未知通知仍走通用回调，不占用 RPC 响应匹配。VS2026 构建 `falcon_daemon_rpc_client_tests`、`falcon_daemon_rpc_tests` 和 `falcon-daemon` 成功；编解码与客户端回环 4/4、服务端进度节流/线协议 1/1 通过（2026-12-13）。
+
+## 下载核心重构
+
+[总体架构](docs/design/architecture.zh.md) · [独立库边界](docs/design/download-libraries.zh.md) · [执行与恢复](docs/design/download-core.zh.md) · [原生 RPC](docs/design/rpc-contracts.md)
+
+首发前可直接替换内部接口、包名和断点格式。全程使用 Falcon 原生 RPC。ARCH-004、RPC-TYPE-001～005、P2SP-S3-001～003 已登记完成，以下只列新增工作。设备代取列为 P2 试验，首版不依赖账号、钱包或激励服务。
+
+**执行方式**　每行一个交付项。前置项中的三位数均指同前缀 DLC 编号，多个前置必须全部通过。编号是稳定标识，按依赖选取任务。可从 DLC-001、DLC-003、DLC-010、DLC-020、DLC-070 分别开始。范围涉及公共接口时，同步更新直接调用方，保持该项合入后可构建。
+
+**单项验收**　实现时为每项新增或复用测试，给相应 CTest 用例登记同名标签（如 `DLC-011`）。标签是待交付内容，当前尚未注册。构建时启用 `FALCON_BUILD_TESTS` 和本项需要的后端。将下列路径、目标和编号替换为本次配置，独立执行该项。
+
+```sh
+cmake --build <build-dir> --target <test-target>
+ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
+```
+
+现有测试入口包括 `falcon_core_tests`、`falcon_protocols_tests`、`falcon_http_tests` 及 daemon RPC 测试。新库自带测试目标。性能项由测试生成报告，按同组条件比较，不以预设提速比例判定。无匹配、跳过、所需后端未启用或缺少报告时保持未勾选。实现及本项测试通过后才改成 `[x]`，在对应变更记录写明编号、平台、命令、结果和证据位置，后续按本文件约定归档。
+
+### 基线与原生入口
+
+- [ ] DLC-001 [P1] 建立本地 HTTP 测试源（无前置）。**验收**　同一固定文件可切换 200、206、断流、版本变化四种响应，记录范围与请求次数。
+- [ ] DLC-002 [P1] 记录三条 HTTP 路径的基线（前置 001）。**验收**　分别强制单连接、单源分段、多源分片，保存配置、输出摘要、耗时与实际请求字节；三份结果与原件一致。
+- [ ] DLC-003 [P1] 增加 Falcon 原生 RPC 契约快照（无前置）。**验收**　对照 system.listMethods 验证仓库客户端用到的任务方法均存在，未知旧方法返回 -32601，清单中无旧别名。
+- [ ] DLC-004 [P1] 补齐桌面端 RPC 构建与调用验收（前置 003）。**验收**　Qt 桌面端链接 rpc_snapshots，在本机 daemon 完成创建、暂停、恢复与查询，GID 始终一致。
+- [ ] DLC-005 [P1] 为浏览器扩展增加 daemon 调用测试（前置 003）。**验收**　模拟请求并断言创建、查询、取消使用原生方法且正确传递认证，失败时不报告接管成功。
+
+### 独立调度库
+
+- [ ] DLC-010 [P1] 创建 Falcon::scheduler 最小库及工作项接口（无前置）。**验收**　独立小程序仅链接调度库，提交一个无 URL 的工作项并恰好执行一次，依赖图中没有 core、Qt、协议库。
+- [ ] DLC-011 [P1] 实现优先级队列与同级 FIFO（前置 010）。**验收**　用暂停的执行器先入队再放行，高优先级先执行，同级按入队序号执行。
+- [ ] DLC-012 [P1] 实现运行槽位上限（前置 011）。**验收**　用屏障阻塞任务，峰值不超过配置值，正常返回与抛异常后槽位均可复用。
+- [ ] DLC-013 [P1] 实现取消排队与运行中的工作项（前置 012）。**验收**　排队取消后执行次数为零，运行取消触发一次取消信号且槽位只释放一次。
+- [ ] DLC-014 [P1] 实现可取消的延迟重试（前置 013）。**验收**　用模拟时钟验证到期前不执行、到期只执行一次、取消后不再入队。
+- [ ] DLC-015 [P1] 实现调度器停机与回收（前置 013）。**验收**　阻塞工作项收到停止信号，停机返回后无工作线程或新回调，提交新工作被拒绝。
+- [ ] DLC-016 [P1] 让任务管理器使用独立调度器（前置 014、015）。**验收**　移除原任务队列和重复派发循环，混合优先级与取消用例只观察到一次派发。
+
+### 任务控制与协议边界
+
+- [ ] DLC-020 [P1] 定义任务命令与只读快照（无前置）。**验收**　同一节点的任务 ID 唯一，不同节点的同号任务可区分，外部持有的快照不随引擎变化。
+- [ ] DLC-021 [P1] 集中处理单任务状态转换（前置 020）。**验收**　表驱动覆盖创建到终态的合法路径，非法转换不改状态，重复终态只发一次通知。
+- [ ] DLC-022 [P1] 为每轮执行分配代次（前置 021）。**验收**　恢复后注入上一轮的进度、失败及完成回调，快照版本、状态和输出均不变。
+- [ ] DLC-023 [P1] 定义 TransferSession 与单一事件出口（前置 022）。**验收**　内存实现仅凭会话参数、预算与取消信号运行，不接触可变 DownloadTask；重复事件不重复累计。
+- [ ] DLC-024 [P1] 接通调度器与执行会话（前置 023、016）。**验收**　一个工作项驱动一次会话，执行异常归入任务失败，事件经同一出口通知订阅方。
+- [ ] DLC-025 [P1] 实现暂停与取消的写入屏障（前置 024）。**验收**　用阻塞写入制造竞争，确认暂停后不再新增写入，恢复另起代次，取消后无完成通知。
+- [ ] DLC-026 [P1] 统一进程内与 daemon 的任务查询结果（前置 021、003）。**验收**　同一组状态在两种入口得到一致的进度、错误和终态，RPC 分发器不自行推断完成。
+- [ ] DLC-027 [P1] 统一任务控制命令的应用服务入口（前置 026）。**验收**　通过进程内、JSON-RPC 和 MCP 对相同初始状态分别取消任务，校验进入同一服务且每次仅执行一次。
+
+### 下载计划与协议执行
+
+- [ ] DLC-030 [P1] 提取 SourceProvider 候选来源接口（前置 001）。**验收**　原源、镜像与 swarm 结果去重，发现超时仍保留可用原源，禁止转发原源私有凭据。
+- [ ] DLC-031 [P1] 提取可独立测试的 TransferPlanner（前置 030、002）。**验收**　决策表覆盖长度未知、无 Range、单源、无摘要、关闭多源、满足多源条件及阈值边界，断言执行方式与原因。
+- [ ] DLC-032 [P1] 拆出 HTTP 连续流读取器（前置 023、031）。**验收**　未知长度按顺序读取至 EOF，取消后停止回调；只用内存输出即可验证内容。
+- [ ] DLC-033 [P1] 拆出 HTTP 范围读取器（前置 032）。**验收**　半开区间正确转换为 Range；拒绝范围错位、截断和越界的 206，续传收到 200 不追加。
+- [ ] DLC-034 [P1] 按内容版本决定能否复用断点（前置 033）。**验收**　同长度但强 ETag 改变时拒绝旧范围，无法确认多个来源属于同一内容时不混拼。
+- [ ] DLC-035 [P1] 将单源分段接入统一范围计划（前置 033）。**验收**　固定文件乱序回传、短尾片与重复片均得到完整不重叠的范围集合，有效进度不超过文件长度。
+- [ ] DLC-036 [P1] 将多源选择与分片执行接入统一会话（前置 035、030）。**验收**　保留现有择优、掉源重派和中途加源能力；复用分片测试验证进行中的范围没有重复派发。
+- [ ] DLC-037 [P1] 接入 BT 原生会话（前置 023、031）。**验收**　模拟 peer 与 piece 回调，确认只创建一个原生会话，通用执行器不再拆分 piece。
+- [ ] DLC-038 [P1] 接入 HLS 原生会话（前置 023、031）。**验收**　本地播放列表含乱序返回片，按媒体序列输出，直播停止后不再拉取清单。
+- [ ] DLC-039 [P1] 清除旧协议执行入口（前置 024、036、037、038、063、064、065、066、067、068、069、048）。**验收**　所有启用的处理器使用新契约，编译全量启用矩阵并检查无旧 download(task, listener) 调用或双重终态上报。
+
+### 其余处理器逐项切换
+
+- [ ] DLC-063 [P1] 切换 FTP 处理器到新会话（前置 023）。**验收**　本地 FTP 测试源执行传输和取消，终态只上报一次。
+- [ ] DLC-064 [P1] 切换 SFTP 处理器到新会话（前置 023）。**验收**　模拟认证失败及读取中断，错误分类正确且释放通道。
+- [ ] DLC-065 [P1] 切换 WebDAV 处理器到新会话（前置 023）。**验收**　本地 WebDAV 源读取成功，拒绝访问时不写入目标。
+- [ ] DLC-066 [P1] 切换 Metalink 资源解析（前置 031）。**验收**　固定清单解析出的镜像、长度与摘要进入同一计划，不重复建任务。
+- [ ] DLC-067 [P1] 切换私有链接解析与转发（前置 031）。**验收**　对 thunder、qqdl、flashget 分别使用固定向量，解码后复用普通计划，畸形或递归链接明确失败。
+- [ ] DLC-068 [P1] 切换 ED2K 处理器入口（前置 023）。**验收**　有效链接进入对应处理器，能力不可用时明确返回不支持，不创建空成品。
+- [ ] DLC-069 [P1] 替换自定义处理器注册接口（前置 023）。**验收**　独立样例注册内存协议并完成一次传输，未知 scheme 返回明确错误，不要求旧虚表。
+
+### 文件输出、断点与提交
+
+- [ ] DLC-040 [P1] 实现目标路径独占与临时文件创建（前置 020）。**验收**　两个任务争用同一路径时只有一个写入者，已存在的用户文件保持原内容。
+- [ ] DLC-041 [P1] 实现定位写入与有效区间合并（前置 040）。**验收**　乱序、重叠和重复写入后内容正确，进度只统计唯一区间，预分配长度不计进度。
+- [ ] DLC-042 [P1] 实现新版 SegmentStore 持久化顺序（前置 041）。**验收**　分别在写入前、数据持久化后和登记范围后注入崩溃，恢复记录不超前于可用数据。
+- [ ] DLC-043 [P1] 实现重启时断点对账（前置 042、034）。**验收**　注入临时文件缺失、截短、位图越界及版本变化，仅复用可证明有效的范围。
+- [ ] DLC-044 [P1] 统一内容完整性判定（前置 041）。**验收**　缺片不能提交，错误摘要不能发布，无预期摘要时不可标记已验证，正确 SHA-256 才报告校验成功。
+- [ ] DLC-045 [P1] 实现 OutputCommitter 同卷发布（前置 044、042）。**验收**　先持久化提交意图再原子改名，改名失败保留可恢复结果，成功只发布一次。
+- [ ] DLC-046 [P1] 补齐跨卷发布（前置 045）。**验收**　模拟跨卷移动，先复制到目标卷临时文件；中途失败不出现半成品且源数据仍可用。
+- [ ] DLC-047 [P1] 恢复中断的最终提交（前置 045、043）。**验收**　分别在改名前和改名后、完成记录写入前崩溃，重启不会重复改名、覆盖其他文件或重发成功。
+- [ ] DLC-048 [P1] 让 HTTP 三条路径共用输出提交与恢复（前置 025、047、046、036）。**验收**　逐路径测试暂停重启、磁盘满、摘要失败和提交失败，最终文件与任务终态一致，清除重复提交逻辑。
+- [ ] DLC-049 [P1] 统一 daemon 重启后的任务状态（前置 048、026）。**验收**　重建 daemon 后任务标识稳定，恢复状态与文件一致，任务库只有元数据时不得误报完成。
+
+### 调度预算与多源评测
+
+- [ ] DLC-050 [P1] 实现跨任务数据流配额（前置 012、023）。**验收**　并发请求全部槽位后拒绝超额申请，超时和取消均归还额度，连接复用不绕过上限。
+- [ ] DLC-051 [P1] 实现加权公平与闲置额度借用（前置 050）。**验收**　固定工作负载和模拟时钟下，各持续活跃任务均能推进，空闲任务恢复后可取回份额。
+- [ ] DLC-052 [P1] 按待写字节限制接收缓冲（前置 041、050）。**验收**　阻塞磁盘后分配量不超过上限，写入或丢弃后释放，低水位恢复读取。
+- [ ] DLC-053 [P1] 统一全局带宽记账（前置 050）。**验收**　模拟时钟下总接收量不超过配置速率及允许突发量，重传消耗带宽但不增加有效进度。
+- [ ] DLC-054 [P1] 将 HTTP 并发纳入预算（前置 036、052、053）。**验收**　两个任务同时分段时检查总流数、单主机连接限制和待写字节，慢盘不再持续增开连接。
+- [ ] DLC-055 [P1] 实现 BT 会话预算映射（前置 037、050）。**验收**　空闲 peer 不占活跃流，不能逐流控制的后端显式上报能力并执行会话限速。
+- [ ] DLC-056 [P1] 实现 HLS 会话预算映射（前置 038、050）。**验收**　每个媒体段请求只计一次，底层 HTTP 不重复扣额，终止直播归还全部额度。
+- [ ] DLC-057 [P1] 建立混合协议压力回归（前置 051、054、055、056）。**验收**　HTTP、BT、HLS 并发且慢盘时记录峰值队列和每任务有效字节，断言预算未超限且各任务推进。
+- [ ] DLC-058 [P1] 接通 daemon 新建任务的多源选项（前置 003、030）。**验收**　RPC 显式指定多源和内容摘要后，两个本地来源均进入候选池；缺省关闭，重启配置一致。
+- [ ] DLC-059 [P1] 接通桌面多源设置（前置 058、004）。**验收**　同一请求分别经桌面进程内与 daemon 创建，比较开关与摘要，关闭时无节点查询。
+- [ ] DLC-060 [P1] 比较单源、择优单源与多源并发收益（前置 002、054、058）。**验收**　固定限速与文件，在共享和独立出口两组条件下多轮对照，记录中位耗时、P95、额外流量及失败率，输出可复查报告。
+
+### 互联独立库与装配
+
+- [ ] DLC-070 [P1] 建立 libs/connects 和 Falcon::connects 独立构建入口（无前置）。**验收**　外部程序仅链接 connects 即可初始化和关闭，依赖图无下载引擎、账号或 Qt。
+- [ ] DLC-071 [P1] 提取设备身份与设备目录（前置 070）。**验收**　同硬件的两个独立配置生成不同密钥，重启复用本机身份，devices 仅作为内部模块。
+- [ ] DLC-072 [P1] 提取设备发现与候选端点管理（前置 071）。**验收**　本地模拟发现重复公告与过期地址，目录去重并移除过期端点，发现不自动建立信任。
+- [ ] DLC-073 [P1] 提取配对与信任建立（前置 072）。**验收**　无账号两端完成邀请，过期、重放和错误口令均失败，不产生多余成员。
+- [ ] DLC-074 [P1] 提取设备通道与直接连接（前置 073）。**验收**　两端回环互传固定负载并验证字节一致，断开后无残留读写回调。
+- [ ] DLC-075 [P1] 提取 NAT 探测与中继回退（前置 074）。**验收**　模拟直连失败后建立中继且消息只送达一次，直连可用时中继不可用不阻断传输。
+- [ ] DLC-076 [P1] 提取组成员与撤销传播（前置 073）。**验收**　三个无账号节点中首个节点离线后其余两台仍可工作，收到移除记录后旧成员不能重新发起同步。
+- [ ] DLC-077 [P1] 提取能力授权与权限同步（前置 074、076）。**验收**　仅授予传文件时拒绝浏览和任务控制，撤销送达后拒绝后续调用。
+- [ ] DLC-078 [P1] 解除 protocols 对互联实现的编译依赖（前置 075、077）。**验收**　清除重复 net 源文件注册，分别在只装下载、只装互联、两者并存配置中完成链接及无账号烟测。
+- [ ] DLC-080 [P1] 提供 Falcon::download 默认装配（前置 039、054）。**验收**　外部工程只链接下载入口，无需显式注册 HTTP 即可从本地源下载并校验结果；无需 daemon、账号和互联服务。
+- [ ] DLC-081 [P1] 验证安装包隔离（前置 080、078）。**验收**　在干净前缀分别安装 scheduler、connects、download，三个独立消费工程均可 find_package、编译与运行，无旧包别名依赖。
+- [ ] DLC-082 [P1] 完成应用端切换验收（前置 081、049、027、059）。**验收**　同一固定文件经 CLI、桌面与 daemon 分别下载，摘要一致；停止账号和发现服务后仍可完成。
+
+### 后续试验（P2，独立于首版交付）
+
+- [ ] DLC-090 [P2] 实现受授权的单区间代取（前置 077、054）。**验收**　仅显式授权的可信助手能领取范围，不携带原始 Cookie、认证头或账号凭据。
+- [ ] DLC-091 [P2] 实现代取租约过期与续期（前置 090、022）。**验收**　模拟时钟验证有效进度下可有限续期，撤权、超时后拒绝旧租约并使用新 ID 重派。
+- [ ] DLC-092 [P2] 实现代取结果去重（前置 091、041）。**验收**　并发提交相同租约、迟到旧租约及越界数据，仅有效范围写入一次且只统计一次。
+- [ ] DLC-093 [P2] 实现目标节点崩溃后的租约失效（前置 092、043）。**验收**　重启更换代次，旧助手无法写回，仅重新派发未持久化区间。
+- [ ] DLC-094 [P2] 评估协作收益与降级（前置 093、060）。**验收**　两台设备分别模拟共享、独立出口及助手断线，记录目标端有效吞吐和回传开销，助手失效后本机独立完成。
 
 ## 桌面界面
 
@@ -93,7 +214,7 @@
   - [x] 机器对照轮发现差异 45：定夺保留生产七个预设动作按钮。它们用于一次性填入表单，用户随后可逐字段修改；不做持续高亮的分段选择，以免手动改值后仍显示过期的预设选中态。保留已实现且真实可用的 SFTP、SMB、Falcon Daemon；通用 S3 预设可覆盖 COS 类服务，不为单一供应商重复增加专用项。连接说明副标题已说明预设与自定义填写方式，不另加重复提示。
   - [x] 机器对照轮发现差异 46：定夺保留自由输入协议字段。协议名由存储后端扩展，`FalconDaemon` 已是原型四段之外的生产协议；封闭分段会遗漏现有能力并限制后续协议接入。输入提示列出常用值，预设会填入已知协议；保存/连接校验仍由存储服务处理，不把 UI 下拉选项伪作协议层的穷举清单。设备页对话框测试二进制当前存在环境性挂起（既有 `AddNodeDialogTest.FooterButtonFormsMatchPrototype` 单独运行同样挂起），本项为架构/设计定夺，没有代码改动。
   - [x] 机器对照轮发现差异 47：已拆分区域与 Bucket 输入及数据模型。`NodeDraft`、`NasNode`、本地 JSON 新增独立 `bucket` 字段；表单分别采集两值，连接测试和节点保存各自传递。旧版 `region,bucket` 记录读取时仍拆分兼容，新记录优先使用显式 Bucket。回归 `NasNodesBrowseTest.S3UsesIndependentRegionAndBucketFields`（字段落盘读回及浏览配置）与 `LegacyS3RegionBucketRecordRemainsReadable` 均通过；VS2026 `falcon_desktop_device_tests` 专项 2/2，通过 `falcon-desktop` 应用构建。
-  - [x] 机器对照轮发现差异 48：定夺沿用同一个 `SpeedFloatWidget` 的紧凑/详情两态，不另造胶囊窗口部件；`setCompact(true)` 已收起文件名、暂停、进度和任务数，只保留实时下载速度，右键菜单提供明确的「展开详情 / 收起为胶囊」切换。暂不展示上传速度：公共 `GlobalStats` 与 aria2 兼容层只提供下载速度，守护进程 `uploadSpeed` 当前固定为 0；将它显示成实时上行会误报。原型的双速与点击展开主窗提示依赖真实上行统计/新的主窗切换交互，当前没有可靠数据或动作契约，先保留生产真实态。依据 `SpeedFloatWidget::Stats`、`GlobalStats`、`stats_from_global_stat_json` 与 daemon `getGlobalStat` 响应。
+  - [x] 机器对照轮发现差异 48：定夺沿用同一个 `SpeedFloatWidget` 的紧凑/详情两态，不另造胶囊窗口部件；`setCompact(true)` 已收起文件名、暂停、进度和任务数，只保留实时下载速度，右键菜单提供明确的「展开详情 / 收起为胶囊」切换。暂不展示上传速度：公共 `GlobalStats` 与 RPC 层只提供下载速度，守护进程 `uploadSpeed` 当前固定为 0；将它显示成实时上行会误报。原型的双速与点击展开主窗提示依赖真实上行统计/新的主窗切换交互，当前没有可靠数据或动作契约，先保留生产真实态。依据 `SpeedFloatWidget::Stats`、`GlobalStats`、`stats_from_global_stat_json` 与 daemon `getGlobalStat` 响应。
   - [x] 机器对照轮发现差异 49：已补托盘菜单实时摘要头（Falcon + 活动任务数/下载速度），通过 `TrayMenuHooks::summary` 在菜单展开时读取最新统计；下载中系统 tooltip 同步显示速度，暂停/完成态不展示速度。改动位于 `tray_menu.*`、`tray_status.*` 与 `MainWindow::on_stats_refreshed`。回归 `TrayMenuTest.ItemListMatchesPrototype`（页头更新、项集顺序）与 `TrayTooltipTest.TooltipCarriesStateLabelAndCounts` 均 1/1；VS2026 `falcon_desktop_page_tests`、`falcon_desktop_device_tests` 与 `falcon-desktop` 构建成功。
   - [x] 差异 49 托盘菜单项补齐（2026-12-16）：新增「继续已暂停任务（N）」入口，并将「全部暂停（N）」改为按最新快照动态计数；无对应任务时置灰。`TrayMenuTest.ItemListMatchesPrototype` 更新项序/计数断言并通过，`falcon-desktop` 与 `falcon_desktop_device_tests` 构建成功。
   - [x] 机器对照轮发现差异 50：托盘菜单快捷键提示——原型「新建任务」带 kbd `Ctrl N`（首项带 kbd `左键单击`）vs 生产无任何 New 绑定（全仓无 Ctrl+N/QKeySequence::New；左键单击切显隐行为已在 `on_tray_activated` 在位）。全局快捷键是行为面改动，需设计定夺：挂主窗 Ctrl+N 还是仅菜单展示提示。 已修复（2026-12-10）：按原型落地真实绑定——主窗挂「新建任务」`QAction`（`QKeySequence::New` → `on_new_task_requested`，与顶栏/托盘同一对话框路径），托盘「新建任务」项文本带 `\tCtrl+N` 提示（QMenu 不渲染 QAction::shortcut 文本）。首项「左键单击」提示不追加（原型是演示脚注，删输入框后与生产项集不对应）。回归 `MainWindowFeatureFlags.NewTaskShortcutOpensAddDialogAndTrayShowsHint`（真实窗口收 Ctrl+N 键事件 → 添加对话框被打开并取消；托盘菜单项尾带 Ctrl+N），负对照（注释 `addAction`）变红；`falcon_desktop_feature_flags_tests` 8/8。
@@ -183,11 +304,11 @@
 ## 可选增强与后续平台
 
 - [ ] vcpkg 阶段 3 [P3]【deferred：触发条件未满足】评估 overlay 端口上游化；默认不排期，按对应设计文档 §6 的触发条件启动。2026-12-10 复核：全仓未见 port-overlay 目录与上游化触发记录，无需求可评估，保持 deferred。
-- [x] P2SP-S3-000 [P1]【立项 2026-12-08 用户令：把「距离完整产品的功能都立项」】分片多源加速总体设计定稿：`docs/design/p2sp-segmented-pull.md`（双语或中文+待英文化）。范围：V1 数据面上的分段拉取器（同一 sha256 多源并发分片下载）、分片粒度与调度（源测速/慢源淘汰/单源兜底）、分片级换源（失败/超时/限速降级，对齐 §10.4 镜像零特权原则——swarm 源与 http mirror 源同池竞争）、与 `by-sha256` 数据服务 Range 面对接（服务端已预留）、分片清单校验（sha256 分段树或整文件终验，复用 §6.3 消费端强制校验）、与 aria2 RPC 后端的关系（进程内后端先行，aria2 后端沿用其自身多连接语义不重复造）。验收：设计含分期切分（S3-1 整文件多源择一→S3-2 真分片并发→S3-3 分片级换源）与每期验收口径，评审后开工。
+- [x] P2SP-S3-000 [P1]【立项 2026-12-08 用户令：把「距离完整产品的功能都立项」】分片多源加速总体设计定稿：`docs/design/p2sp-segmented-pull.md`（双语或中文+待英文化）。范围：V1 数据面上的分段拉取器（同一 sha256 多源并发分片下载）、分片粒度与调度（源测速/慢源淘汰/单源兜底）、分片级换源（失败/超时/限速降级，对齐 §10.4 镜像零特权原则——swarm 源与 http mirror 源同池竞争）、与 `by-sha256` 数据服务 Range 面对接（服务端已预留）、分片清单校验（sha256 分段树或整文件终验，复用 §6.3 消费端强制校验）、与 Falcon RPC 接口的关系（进程内与 daemon 均由 Falcon 引擎执行，aria2 仅为 RPC 兼容层）。验收：设计含分期切分（S3-1 整文件多源择一→S3-2 真分片并发→S3-3 分片级换源）与每期验收口径，评审后开工。
   - 证据：645290c 随本席提交——`docs/design/p2sp-segmented-pull.md` 165 行（现状锚定 http_handler.cpp use_segments 单 URL 事实、S3-1/2/3 分期、8MiB 分片/无哈希树/aria2 不动三拍板、源池零特权、位图 SQLite 格式、测试零回归铁律）；用户评审通过（2026-12-08），主勾选开启。
   - 注：设计初稿已成文于 `docs/design/p2sp-segmented-pull.md`（S3-1/2/3 分期、8MiB 分片拍板、整文件 sha256 终验、位图持久化、测试策略），待评审。
-- [x] P2SP-S3-001 [P1] 分段拉取器 S3-1（多源择一加速）：同一资源聚合多源（ swarm 源 + mirror 源），启动时测速择优、失败切换次优源，仍是单连接语义不改分片。验收：双源 loopback（一台节点 + 一台 mirror）下载成功率与切换行为，现有全部测试零回归。依赖 P2SP-S3-000。   证据：`libs/protocols/src/pull/segmented_puller.cpp`（S3-1 多源择一：源聚合/探测排序/EWMA/中途换源，整文件 sha256 终验不动）+ `apps/daemon/src/daemon/swarm_source_provider.cpp`（SwarmClient→provider seam）；门控 `download_options.pull_multi_source` 默认 **false**（关闭=既有单源路径逐字节不变，零回归）；新测试 18 例（单元 5 + loopback 5：双源完成/探测排序/杀源切换/全源死失败/坏源终验失败 + 门控 4）；亲跑 `falcon_http_tests` 91 测 90 过 1 跳过（0 失败）、`falcon_protocols_tests` 622 测 617 过 5 跳过（0 失败）、`falcon-daemon` 目标编译通过。诚实边界：探测为单轮 latency/first-byte，EWMA 调参留 S3-2；aria2 RPC 后端未动。S3-2（真分片并发）未做。
-- [x] P2SP-S3-002 [P1] 分段拉取器 S3-2（真分片并发）：文件按分片切分多源并行拉取，分片清单 + 消费端整文件 sha256 终验。验收：3 源 loopback 并发拉取同一大文件（≥64MB）成功、掐掉任一源任务不失败、速率不低于单源最快。依赖 P2SP-S3-001。   证据：`libs/protocols/src/pull/segmented_puller.cpp`（8MiB 固定分片计划 + 最快源优先调度 + 每源 2 连接并发 + 慢源 2 连败淘汰 / 4xx 即弃 / 非 206 降级单连接不淘汰 + 分片 5 次重试上限后任务级失败 + 暂停/取消位图语义 + 整文件 sha256 唯一终验）+ `libs/protocols/include/falcon/pull/segmented_puller.hpp`（PullSegmentRecord/PullSegmentStore 接缝）；daemon 侧位图持久化 `apps/daemon/src/storage/task_storage.{hpp,cpp}`（pull_segments 表 + load/upsert/clear）与 `apps/daemon/src/main.cpp`（TaskStorage→PullSegmentStore 接缝反注册，停机先清接缝再排水）；新测试 11 例（纯单元 2：分片边界/位图校验表 + loopback 7：3 源并发提速 / 死源不失败 / 非 206 降级源淘汰 / 断点跳过已完成分片 / 暂停-恢复位图 round-trip / 非法位图丢弃重拉 / 坏字节终验失败 + daemon 存储 4：CRUD 往返 / 任务键独立 / 重开进程读回 / 表被 drop 容错）；亲跑 `falcon_http_tests` 100 测 99 过 1 跳过（0 失败）、`falcon_protocols_tests` 585 测 581 过 4 跳过（0 失败）、`falcon_daemon_storage_tests` 56 测全过、ASan 树 `falcon_http_tests` 通过。诚实边界：慢源淘汰与降级阈值为会话内策略未做跨任务学习；aria2 RPC 后端沿用自身多连接语义不重复造。S3-3（分片级换源 + 动态加入源）未做。
+- [x] P2SP-S3-001 [P1] 分段拉取器 S3-1（多源择一加速）：同一资源聚合多源（ swarm 源 + mirror 源），启动时测速择优、失败切换次优源，仍是单连接语义不改分片。验收：双源 loopback（一台节点 + 一台 mirror）下载成功率与切换行为，现有全部测试零回归。依赖 P2SP-S3-000。   证据：`libs/protocols/src/pull/segmented_puller.cpp`（S3-1 多源择一：源聚合/探测排序/EWMA/中途换源，整文件 sha256 终验不动）+ `apps/daemon/src/daemon/swarm_source_provider.cpp`（SwarmClient→provider seam）；门控 `download_options.pull_multi_source` 默认 **false**（关闭=既有单源路径逐字节不变，零回归）；新测试 18 例（单元 5 + loopback 5：双源完成/探测排序/杀源切换/全源死失败/坏源终验失败 + 门控 4）；亲跑 `falcon_http_tests` 91 测 90 过 1 跳过（0 失败）、`falcon_protocols_tests` 622 测 617 过 5 跳过（0 失败）、`falcon-daemon` 目标编译通过。诚实边界：探测为单轮 latency/first-byte，EWMA 调参留 S3-2；Falcon RPC 接口未动。S3-2（真分片并发）未做。
+- [x] P2SP-S3-002 [P1] 分段拉取器 S3-2（真分片并发）：文件按分片切分多源并行拉取，分片清单 + 消费端整文件 sha256 终验。验收：3 源 loopback 并发拉取同一大文件（≥64MB）成功、掐掉任一源任务不失败、速率不低于单源最快。依赖 P2SP-S3-001。   证据：`libs/protocols/src/pull/segmented_puller.cpp`（8MiB 固定分片计划 + 最快源优先调度 + 每源 2 连接并发 + 慢源 2 连败淘汰 / 4xx 即弃 / 非 206 降级单连接不淘汰 + 分片 5 次重试上限后任务级失败 + 暂停/取消位图语义 + 整文件 sha256 唯一终验）+ `libs/protocols/include/falcon/pull/segmented_puller.hpp`（PullSegmentRecord/PullSegmentStore 接缝）；daemon 侧位图持久化 `apps/daemon/src/storage/task_storage.{hpp,cpp}`（pull_segments 表 + load/upsert/clear）与 `apps/daemon/src/main.cpp`（TaskStorage→PullSegmentStore 接缝反注册，停机先清接缝再排水）；新测试 11 例（纯单元 2：分片边界/位图校验表 + loopback 7：3 源并发提速 / 死源不失败 / 非 206 降级源淘汰 / 断点跳过已完成分片 / 暂停-恢复位图 round-trip / 非法位图丢弃重拉 / 坏字节终验失败 + daemon 存储 4：CRUD 往返 / 任务键独立 / 重开进程读回 / 表被 drop 容错）；亲跑 `falcon_http_tests` 100 测 99 过 1 跳过（0 失败）、`falcon_protocols_tests` 585 测 581 过 4 跳过（0 失败）、`falcon_daemon_storage_tests` 56 测全过、ASan 树 `falcon_http_tests` 通过。诚实边界：慢源淘汰与降级阈值为会话内策略未做跨任务学习；Falcon RPC 接口不承担连接调度。S3-3（分片级换源 + 动态加入源）未做。
 - [x] P2SP-S3-003 [P2] 分段拉取器 S3-3（分片级换源 + 动态加入源）：分片超时/失败即换源重拉、下载中途新公告源动态加入（§12 Stage 3 deferred 的"dynamic mid-download source joining"）。验收：注入式故障测试（分片中途杀源）成功率与无停滞推进；动态加入源后吞吐上升可观测。依赖 P2SP-S3-002。   证据：`libs/protocols/src/pull/segmented_puller.cpp` + `.hpp`（活帧注册表 `registry_`/`add_source`/`running_source_count`/`add_source_for_resource` + RAII 注销 + `finished` 位；入池 EWMA 取池中位数 + `trial` 首轮优先；派片前锁内快照 `session_source` 防池重分配悬垂）；`apps/swarmd/src/client/swarm_client.{hpp,cpp}`（`set_notification_handler` 解析 WS 通知信封 → (method, params)，坏帧静默）；`apps/daemon/src/daemon/swarm_source_injector.{hpp,cpp}`（`falcon.swarm.onResourceAdded` → 复用 `SwarmSourceProvider::parse_sources` §10.5 过滤 → `InjectFn`）；`apps/daemon/src/main.cpp` + `swarm_announcer.{hpp,cpp}`（`make_swarm_source_injector` 在 query plane 建立前挂观察者，须先于 start）；测试：puller 5 例（注入式崩源中途不失败无停滞 / 中途加入源吞吐不降 15% 带 / 未知 task 拒绝 / 非 hex 拒绝 / 同资源双任务各自入池）+ injector 9 例 + swarm client 通知观察者 1 例（loopback 真 onResourceAdded 帧到达）。亲跑 `falcon_http_tests` 106 测 104 过 2 跳过 0 失败、injector 9/9、`falcon_swarm_client_tests` 15/15、`falcon_daemon_swarm_source_provider_tests` 9/9、`falcon_daemon_swarm_announcer_tests` 34/34、`falcon_daemon_main_tests` 42/42。诚实边界：daemon 真收 swarmd 通知 → 拉取池扩容的双机 e2e 未编排（已三段独立验证：客户端观察者收真帧 + 注入器映射 + puller 活帧注册表接受派发）；mirror 源无 WS 通知不追加（§3）；通知丢失不致命（启动已查询一次）。
 - [ ] P2SP-S3-004 [P3] mDNS 局域网发现（Stage 3 deferred：Rendezvous 不可达但同网段场景）。依赖 P2SP-S3-002 且有真实场景需求再启动。
 - [ ] P2SP-S3-005 [P3] 多群组（多圈子隔离发现）。依赖：出现多圈子真实需求。

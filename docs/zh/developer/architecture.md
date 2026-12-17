@@ -129,7 +129,7 @@ Daemon 监听器接受 TCP，解析 HTTP，并服务 `/jsonrpc` 和 WebSocket �
 5. **把长生命周期控制面与一次性客户端分离。** Daemon 启动时恢复任务 ID 和活跃任务（`apps/daemon/src/main.cpp:340`）；CLI 为单次运行构造任务并等待（`apps/cli/src/main.cpp:997`、`apps/cli/src/main.cpp:1050`）。同一门面可服务两者，但不强迫 CLI 拥有数据库。
 6. **让 UI 命令语义在后端切换后保持不变。** `IDownloadBackend` 固定同一新增/控制/查询契约（`apps/desktop/src/services/download_backend.hpp:33`）；MainWindow 只在构造时选择内嵌或 RPC（`apps/desktop/src/main_window.cpp:281`）。因此可以加入 RPC，而不重写每个 Qt 页面。
 7. **让 P2SP 目录权威与下载进程故障隔离。** 集会服务拥有限频和 TTL 清扫（`apps/swarmd/src/rdv/swarm_rdv_state.hpp:3`），每个节点拥有密钥和本地数据服务（`apps/swarmd/src/client/swarm_key_store.cpp:1`、`apps/daemon/src/daemon/swarm_data_service.cpp:193`）。目录故障不会销毁本地下载；节点退出会移除可用性，也不会损坏目录数据库。
-8. **把控制面协议收敛到同一方法分发器。** MCP 将 `tools/call` 委托给 `dispatch_rpc`（`apps/daemon/src/rpc/mcp_server.cpp:476`），aria2、Falcon 扩展和 MCP 不会漂移成三套业务逻辑。
+8. **把控制面协议收敛到同一方法分发器。** MCP 将 `tools/call` 委托给 `dispatch_rpc`（`apps/daemon/src/rpc/mcp_server.cpp:476`），JSON-RPC、Falcon 扩展和 MCP 不会漂移成三套业务逻辑。
 9. **把第三方集成收敛到稳定 C ABI 之后。** `libs/drives` 是无依赖门面；curl / SQLite3 / OpenSSL / nlohmann-json 只存在于 `plugins/drives/*` 的 MODULE 库中。厂商改版或升级 SDK 不必重编门面，闭源插件也能以二进制形式随应用分发。跨边界唯一契约是 `falcon/abi/drive_api.h` 的 C ABI——POD 结构体、函数指针、不透明句柄、宿主分配器与扩展查询。STL 与 C++ ABI 永不跨界，因此用不同工具链 / CRT 编译的第三方插件仍可加载。
 
 ## 插件 ABI 边界

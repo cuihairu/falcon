@@ -15,7 +15,7 @@ const DEFAULT_SETTINGS = Object.freeze({
   sniffMaxItemsPerTab: 80,
   includeCookiesOnSend: false,
   disabledHosts: [],
-  // "desktop" = Falcon 桌面 IPC（/v1/add），"daemon" = aria2 兼容 JSON-RPC
+  // "desktop" = Falcon 桌面 IPC（/v1/add），"daemon" = Falcon JSON-RPC
   sendTarget: "desktop",
   daemonUrl: "http://127.0.0.1:6800",
   daemonSecret: "",
@@ -174,7 +174,7 @@ function rpcTimeoutSignal(ms) {
   return controller.signal;
 }
 
-/** aria2 兼容 JSON-RPC 调用（token 前缀认证，daemon /jsonrpc 端点） */
+/** Falcon JSON-RPC 调用（token 前缀认证，daemon /jsonrpc 端点） */
 async function daemonRpc(daemonUrl, secret, method, params = []) {
   const res = await fetch(`${daemonUrl.replace(/\/+$/, "")}/jsonrpc`, {
     method: "POST",
@@ -194,14 +194,14 @@ async function daemonRpc(daemonUrl, secret, method, params = []) {
   return data ? data.result : null;
 }
 
-/** 发送到 Falcon daemon（aria2.addUri），返回是否成功 */
+/** 发送到 Falcon daemon（falcon.task.create），返回是否成功 */
 async function sendToDaemon(settings, payload) {
   const options = {};
   if (payload.filename) options.out = payload.filename;
   if (payload.referrer) options.referer = payload.referrer;
   if (payload.user_agent) options["user-agent"] = payload.user_agent;
   if (payload.cookies) options.header = `Cookie: ${payload.cookies}`;
-  const gid = await daemonRpc(settings.daemonUrl, settings.daemonSecret, "aria2.addUri", [
+  const gid = await daemonRpc(settings.daemonUrl, settings.daemonSecret, "falcon.task.create", [
     [payload.url],
     options,
   ]);
@@ -238,9 +238,9 @@ function normalizeDaemonTask(g) {
 async function getTaskList(settings) {
   if (settings.sendTarget === "daemon") {
     const [active, waiting, stopped] = await Promise.all([
-      daemonRpc(settings.daemonUrl, settings.daemonSecret, "aria2.tellActive"),
-      daemonRpc(settings.daemonUrl, settings.daemonSecret, "aria2.tellWaiting", [0, 100]),
-      daemonRpc(settings.daemonUrl, settings.daemonSecret, "aria2.tellStopped", [0, 100]),
+      daemonRpc(settings.daemonUrl, settings.daemonSecret, "falcon.task.active"),
+      daemonRpc(settings.daemonUrl, settings.daemonSecret, "falcon.task.waiting", [0, 100]),
+      daemonRpc(settings.daemonUrl, settings.daemonSecret, "falcon.task.stopped", [0, 100]),
     ]);
     return [
       ...(Array.isArray(active) ? active : []),
@@ -643,11 +643,11 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
       const method =
         msg.action === "pause"
-          ? "aria2.forcePause"
+          ? "falcon.task.pause"
           : msg.action === "resume"
-            ? "aria2.unpause"
+            ? "falcon.task.resume"
             : msg.action === "remove"
-              ? "aria2.remove"
+              ? "falcon.task.cancel"
               : "";
       if (!method) {
         sendResponse({ ok: false, error: "Unknown action" });

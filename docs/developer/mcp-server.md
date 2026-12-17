@@ -135,20 +135,20 @@ host, and falcon stays a pure tool surface.
 ## 3. Tool List (Phase 1: Ten + Phase 2 Increment 1: Three + DDC-005c Device Face: Eight = 21, Mapped to the Existing daemon RPC)
 
 Named with the `falcon_` prefix; parameter/return JSON Schemas are all explicit
-(`additionalProperties: false`). The mapping column lists the existing aria2-compatible
+(`additionalProperties: false`). The mapping column lists the native Falcon
 RPC methods; the MCP layer is a **thin adapter** and writes no new business logic.
 
 | Tool | Parameters (key points) | Return key points | Mapping |
 |---|---|---|---|
-| `falcon_add_download` | `urls[]` (required), `output_dir?`, `filename?`, `options?` (a whitelist of aria2 keys such as proxy/limit/retry/seed) | `gid`, `task_id` | `aria2.addUri` |
+| `falcon_add_download` | `urls[]` (required), `output_dir?`, `filename?`, `options?` (a whitelist of Falcon keys such as proxy/limit/retry/seed) | `gid`, `task_id` | `falcon.task.create` |
 | `falcon_list_tasks` | `status?` (active/waiting/stopped/all), `offset?`, `limit?` | Snapshot array (gid/status/progress/speed/size/output path) | `tellActive`+`tellWaiting`+`tellStopped` aggregation |
-| `falcon_get_task` | `gid` (required), `keys?` | Full snapshot of a single task (including BT seeding extension fields) | `aria2.tellStatus` |
-| `falcon_pause_task` | `gid` | `gid` | `aria2.pause` |
-| `falcon_resume_task` | `gid` | `gid` | `aria2.unpause` |
-| `falcon_remove_task` | `gid`, `force?` (default false; force uses `forceRemove`) | `gid` | `aria2.remove`/`forceRemove` |
+| `falcon_get_task` | `gid` (required), `keys?` | Full snapshot of a single task (including BT seeding extension fields) | `falcon.task.get` |
+| `falcon_pause_task` | `gid` | `gid` | `falcon.task.pause` |
+| `falcon_resume_task` | `gid` | `gid` | `falcon.task.resume` |
+| `falcon_remove_task` | gid | gid | falcon.task.cancel |
 | `falcon_pause_all` / `falcon_resume_all` | none | `OK` | `pauseAll`/`unpauseAll` |
-| `falcon_get_global_stats` | none | Active/waiting/paused counts, upload/download speed | `aria2.getGlobalStat` |
-| `falcon_get_task_files` | `gid` | File list (path/length/completed portion) | `aria2.getFiles` |
+| `falcon_get_global_stats` | none | Active/waiting/paused counts, upload/download speed | `falcon.daemon.stats` |
+| `falcon_get_task_files` | `gid` | File list (path/length/completed portion) | `falcon.task.files` |
 
 Phase 2 additions (dependent on Phase 1 stabilizing; not in the first batch):
 
@@ -187,7 +187,7 @@ side does not re-implement UI).
 - **Implementation path**: the daemon's existing `JsonRpcServer` dispatcher is
   reused directly; the MCP layer does three things: ① the `/mcp` route hookup
   (handshake/session/Streamable HTTP framing); ② a static `tools/list` manifest
-  (10 schemas, compile-time constants); ③ a name→aria2-method parameter translation
+  (10 schemas, compile-time constants); ③ a name→Falcon method parameter translation
   table for `tools/call`. **Zero new business logic**.
 - **Robustness implements the FlowDown client trio in reverse** (server-side view):
   the `tools/list` response is cached in memory (static manifest, zero cost); the
@@ -211,7 +211,7 @@ side does not re-implement UI).
 - Default `127.0.0.1` + Bearer token (reusing rpc.secret); when no secret is
   configured, `/mcp` rejects all requests.
 - Minimal tool surface: the first batch of 10 tools excludes
-  `forceShutdown`/`saveSession`/`purgeDownloadResult`; this is unnecessary in
+  `falcon.daemon.shutdown`/`falcon.history.clear`; this is unnecessary in
   AI-driven scenarios and shrinks the mis-operation surface (when needed, the user
   calls them directly over the daemon RPC).
 - Lower bound against prompt injection: tool descriptions concatenate no runtime
@@ -272,10 +272,10 @@ disclosed honestly (everything not listed matches item by item):
   notification stream landed; unknown methods other than GET still get 405.)
 - **Protocol version**: supports `2025-06-18` (default) and `2025-03-26`; a higher
   version declared by the client falls back to the default version.
-- **`falcon_list_tasks` aggregation shape**: `status=waiting|stopped` uses aria2's
+- **`falcon_list_tasks` aggregation shape**: `status=waiting|stopped` uses Falcon's
   native `(offset, limit)` pagination; `all` (default) = `tellActive` (full) +
   `tellWaiting(0,100000)` + `tellStopped(0,100000)`, the three queues merged and
-  then sliced uniformly; aria2's three tell* queues have no unified pagination
+  then sliced uniformly; Falcon's three tell* queues have no unified pagination
   cursor, so the aggregation can only be sliced at the translation layer.
 - **Auth baseline**: with `mcp.enabled` and **no `rpc.secret` configured, `/mcp` is
   403 across the board** (the landing form of §5's "when no secret is configured,

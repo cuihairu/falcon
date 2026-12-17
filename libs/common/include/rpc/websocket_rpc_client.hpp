@@ -6,7 +6,7 @@
  *
  * 与 JsonRpcClient（HTTP，每请求一个连接）不同：本客户端与 daemon 维持
  * 一条 WebSocket 长连接（ws://host:port/jsonrpc，与 HTTP JSON-RPC 同端点），
- * 请求/响应在同一连接上按 id 匹配，服务器通知（aria2.onDownloadStart、
+ * 请求/响应在同一连接上按 id 匹配，服务器通知（falcon.task.started、
  * falcon.onProgress 等）经 notification handler 推送给调用方——桌面端据此
  * 把快照轮询升级为事件驱动。
  */
@@ -91,12 +91,11 @@ public:
     std::optional<nlohmann::json> tell_waiting(JsonRpcError* err = nullptr);
     std::optional<nlohmann::json> tell_stopped(JsonRpcError* err = nullptr);
     std::optional<nlohmann::json> get_global_stat(JsonRpcError* err = nullptr);
-    /// options 为 {"aria2 键": "字符串值"} 对象
+    /// options 为 {"RPC 键": "字符串值"} 对象
     bool change_global_option(const nlohmann::json& options, JsonRpcError* err = nullptr);
-    bool save_session(JsonRpcError* err = nullptr);
     bool purge_download_result(JsonRpcError* err = nullptr);
     bool remove_download_result(const std::string& gid, JsonRpcError* err = nullptr);
-    /// 请求 daemon 正常停机（排水 + 落库），等价 aria2.forceShutdown
+    /// 请求 daemon 正常停机（排水 + 落库），等价 falcon.daemon.shutdown
     bool shutdown(JsonRpcError* err = nullptr);
 
 private:

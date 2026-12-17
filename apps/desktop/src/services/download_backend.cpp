@@ -27,7 +27,7 @@ namespace falcon::desktop {
 namespace {
 
 // ============================================================================
-// DownloadTask → TaskSnapshot（进程内后端专用；RPC 后端走 aria2 JSON 转换）
+// DownloadTask → TaskSnapshot（进程内后端专用；RPC 后端走 Falcon JSON 转换）
 // ============================================================================
 
 falcon::daemon::rpc::TaskSnapshot snapshot_from_download_task(
@@ -342,9 +342,9 @@ TrashEntry trash_entry_from_json(const nlohmann::json& j) {
     return e;
 }
 
-/// DownloadOptions → aria2 addUri options。只填非空项，空字符串值会被
-/// aria2 语义拒绝。
-nlohmann::json options_to_aria2(const falcon::DownloadOptions& options) {
+/// DownloadOptions → falcon.task.create 选项。只填非空项，空字符串值会被
+/// RPC 拒绝。
+nlohmann::json options_to_rpc(const falcon::DownloadOptions& options) {
     nlohmann::json out = nlohmann::json::object();
     if (!options.output_directory.empty()) {
         out["dir"] = options.output_directory;
@@ -353,7 +353,7 @@ nlohmann::json options_to_aria2(const falcon::DownloadOptions& options) {
         out["out"] = options.output_filename;
     }
     if (options.max_connections > 0) {
-        // aria2 的 max-connection-per-server 上限为 16
+        // 当前客户端的 max-connection-per-server 上限为 16
         const auto capped = std::min<std::size_t>(options.max_connections, 16);
         out["max-connection-per-server"] = std::to_string(capped);
         out["split"] = std::to_string(capped);
@@ -366,7 +366,7 @@ nlohmann::json options_to_aria2(const falcon::DownloadOptions& options) {
     }
     out["max-download-limit"] =
         options.speed_limit > 0 ? std::to_string(options.speed_limit) : "0";
-    // 做种策略（Falcon daemon 扩展键；aria2 严格客户端/服务器忽略未知键）
+    // 做种策略（Falcon daemon 扩展键）
     {
         std::ostringstream ratio_stream;
         ratio_stream << options.seed_ratio;
@@ -387,7 +387,7 @@ class DaemonRpcBackend final : public IDownloadBackend {
 public:
     explicit DaemonRpcBackend(falcon::daemon::rpc::JsonRpcClientConfig config)
         : client_(std::move(config)) {
-        // 事件流驱动：daemon 的全部通知（aria2.onDownloadStart/Pause/Complete/
+        // 事件流驱动：daemon 的全部通知（falcon.task.started/Pause/Complete/
         // Error/Stop + falcon.onProgress）都意味着快照有变化，唤醒调用方刷新。
         // 与 set_wake_callback 互斥（client 侧保证），析构时序安全。
         client_.set_notification_handler(
@@ -417,11 +417,11 @@ public:
                            const falcon::DownloadOptions& options,
                            bool start_immediately) override {
         AddTaskResult result;
-        (void)start_immediately;  // aria2.addUri 默认即启动（除非 forcePause 选项）
+        (void)start_immediately;  // falcon.task.create 默认即启动
         falcon::daemon::rpc::JsonRpcError err;
         const auto filled = with_seed_defaults(options, seed_ratio_default_,
                                                seed_time_default_);
-        auto gid = client_.add_uri({url}, options_to_aria2(filled), &err);
+        auto gid = client_.add_uri({url}, options_to_rpc(filled), &err);
         if (!gid) {
             result.error = err.message.empty() ? "addUri failed" : err.message;
             return result;
@@ -452,7 +452,7 @@ public:
     }
 
     std::size_t remove_finished_tasks() override {
-        // aria2 不返回清除数量；快照刷新后列表自然收敛
+        // RPC 不返回清除数量；快照刷新后列表自然收敛
         (void)client_.purge_download_result();
         return 0;
     }

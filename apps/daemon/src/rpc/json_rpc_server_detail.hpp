@@ -1,6 +1,6 @@
 /**
  * @file json_rpc_server_detail.hpp
- * @brief JSON-RPC 服务器 TU 间共享的内部辅助（aria2 方法分发/序列化/鉴权/分页）
+ * @brief JSON-RPC 服务器 TU 间共享的内部辅助（Falcon 方法分发/序列化/鉴权/分页）
  * @author Falcon Team
  * @date 2026-11-22
  */
@@ -47,7 +47,7 @@ inline std::string trim(std::string s) {
     return s;
 }
 
-// per-download 数值选项的字符串/整数双形态解析（aria2 addUri options 惯例）。
+// per-download 数值选项的字符串/整数双形态解析。
 // 缺省语义由调用方以 contains 判定；key 存在但无法解析时返回 nullopt——
 // addUri 必须以 -32602 收口，而非让裸 std::stoull 抛异常被 dispatch 兜底成
 // -32603 Internal error（错误码与 JSON-RPC 参数错误语义不符）。stoull 前缀
@@ -105,7 +105,7 @@ inline std::optional<falcon::TaskId> gid_to_task_id(const std::string& gid) {
     }
 }
 
-inline std::string aria2_status_from_task_status(falcon::TaskStatus status) {
+inline std::string rpc_status_from_task_status(falcon::TaskStatus status) {
     switch (status) {
         case falcon::TaskStatus::Downloading:
         case falcon::TaskStatus::Preparing:
@@ -124,11 +124,11 @@ inline std::string aria2_status_from_task_status(falcon::TaskStatus status) {
     return "error";
 }
 
-inline std::string aria2_status_from_task(const falcon::DownloadTask& task) {
-    return aria2_status_from_task_status(task.status());
+inline std::string rpc_status_from_task(const falcon::DownloadTask& task) {
+    return rpc_status_from_task_status(task.status());
 }
 
-// aria2 风格的文件条目（tellStatus.files / getFiles 共用）
+// 任务文件条目（tellStatus.files / getFiles 共用）
 inline json files_json(const std::string& path, falcon::Bytes total,
                        falcon::Bytes completed, const std::string& url,
                        bool include_selected) {
@@ -144,7 +144,7 @@ inline json files_json(const std::string& path, falcon::Bytes total,
     return json::array({std::move(file)});
 }
 
-// 将任务的下载选项映射回 aria2 选项键（getOption / 便于客户端回显）
+// 将任务的下载选项映射回 RPC 选项键（getOption / 便于客户端回显）
 inline json download_options_to_json(const falcon::DownloadOptions& options) {
     json out;
     out["dir"] = options.output_directory;
@@ -184,7 +184,7 @@ inline json download_options_to_json(const falcon::DownloadOptions& options) {
     return out;
 }
 
-// aria2 tellWaiting/tellStopped 的 offset/num 分页语义
+// 任务列表 的 offset/num 分页语义
 inline json paginate_items(const std::vector<json>& items, int offset, int num) {
     json out = json::array();
     const int start = std::max(0, offset);
@@ -198,8 +198,8 @@ inline json paginate_items(const std::vector<json>& items, int offset, int num) 
 inline json task_to_status_json(const falcon::DownloadTask& task) {
     json out;
     out["gid"] = task_id_to_gid(task.id());
-    out["status"] = aria2_status_from_task(task);
-    // Falcon 扩展字段：aria2 原生没有优先级，桌面客户端用它还原任务列表
+    out["status"] = rpc_status_from_task(task);
+    // Falcon 扩展字段：桌面客户端用它还原任务列表
     out["priority"] = static_cast<int>(task.get_priority());
     out["totalLength"] = std::to_string(task.total_bytes());
     out["completedLength"] = std::to_string(task.downloaded_bytes());
@@ -267,7 +267,7 @@ inline json task_to_status_json(const falcon::DownloadTask& task) {
 inline json task_record_to_status_json(const TaskRecord& record) {
     json out;
     out["gid"] = task_id_to_gid(record.id);
-    out["status"] = aria2_status_from_task_status(record.status);
+    out["status"] = rpc_status_from_task_status(record.status);
     // storage 未持久化优先级，历史记录回默认 Normal
     out["priority"] = static_cast<int>(falcon::TaskPriority::Normal);
     out["totalLength"] = std::to_string(record.total_bytes);

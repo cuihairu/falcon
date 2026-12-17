@@ -20,7 +20,7 @@
 #include <QVector>
 #include <gtest/gtest.h>
 
-#include <rpc/aria2_snapshots.hpp>
+#include <rpc/rpc_snapshots.hpp>
 
 namespace falcon::desktop {
 namespace {

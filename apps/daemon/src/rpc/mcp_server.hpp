@@ -19,7 +19,7 @@ namespace falcon::daemon::rpc {
 /// JsonRpcServer 把 /mcp 路径的原始请求转成 Request，由本类按 MCP 契约
 /// 处理：initialize 建会话（Mcp-Session-Id 响应头）→ 会话校验 →
 /// tools/list / tools/call。业务方法分发经 DispatchFn 回到
-/// JsonRpcServer::dispatch_rpc（aria2 方法面）；业务错误
+/// JsonRpcServer::dispatch_rpc（Falcon 方法面）；业务错误
 /// typed dispatch failure 映射为 MCP result.isError 形状，
 /// 不占用 JSON-RPC 协议错误码。
 ///
@@ -44,7 +44,7 @@ public:
         std::string body;
     };
 
-    /// aria2 方法面分发回调（method, params）→ 显式成功/失败结果。
+    /// Falcon 方法面分发回调（method, params）→ 显式成功/失败结果。
     /// 线程安全要求与 JSON-RPC 主路径一致。
     using DispatchFn =
         std::function<RpcDispatchOutcome(const std::string&, nlohmann::json)>;

@@ -20,7 +20,7 @@
 #include <QMenu>
 #include <QAction>
 
-#include <rpc/aria2_snapshots.hpp>
+#include <rpc/rpc_snapshots.hpp>
 #include "services/device_transfer_types.hpp"
 
 #include <functional>

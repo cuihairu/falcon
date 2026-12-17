@@ -1,5 +1,19 @@
 # Falcon RPC 类型契约设计
 
+## Falcon 原生 JSON-RPC
+
+任务由 Falcon 自行执行。HTTP 与 WebSocket 共用同一套方法，浏览器扩展、桌面 RPC 客户端、MCP 和 Web 控制台都使用 Falcon 方法。认证通过后调用已移除的 aria2.* 方法返回 -32601，不提供兼容别名。
+
+| 命名空间 | 操作 |
+|---|---|
+| falcon.task | create、get、pause、resume、cancel、setPriority、pauseAll、resumeAll、active、waiting、stopped、files、sources、options |
+| falcon.daemon | version、session、stats、options、configure、shutdown |
+| falcon.history | clear、remove |
+
+状态通知为 falcon.task.started、falcon.task.paused、falcon.task.completed、falcon.task.failed 和 falcon.task.cancelled，进度使用 falcon.onProgress。完整清单由 system.listMethods 提供。
+
+[分发器](../../apps/daemon/src/rpc/json_rpc_server_dispatch.cpp)将请求转为[应用命令](../../apps/daemon/src/application/download_task_service.cpp)。进程内调用与 daemon 复用同一套选源、调度、断点与提交逻辑。任务持久化由 daemon 负责，无额外的保存会话调用。
+
 这是 [架构审查](architecture-review.md) 的实施建议。首批覆盖 daemon 的 HTTP 与 WebSocket JSON-RPC。下文 C++ 类型是拟议接口，字段仅列出能说明边界的子集。实施进度见根目录 `todo.md`。
 
 ## 现有代码中容易出错的边界
@@ -7,10 +21,10 @@
 | 位置（相对仓库根目录） | 现状 | 迁移目标 |
 | --- | --- | --- |
 | `libs/common/src/{json_rpc_client,websocket_rpc_client}.cpp` | 两套客户端分别拼方法名和位置参数，查询返回 JSON | 同一方法共用一份参数与结果编解码 |
-| `apps/desktop/src/services/download_backend.cpp` 的 `options_to_aria2` | 桌面端拼键名、转数字字符串，还决定连接数上限 | 后端适配器决定取值，共享编码器决定报文格式 |
-| `apps/daemon/src/rpc/json_rpc_server_dispatch.cpp` 的 `aria2.addUri` | 检查 URI 数组非空后直接取首项为字符串 | 在调用引擎前检查元素类型，参数错误返回 `-32602` |
+| `apps/desktop/src/services/download_backend.cpp` 的 `options_to_rpc` | 桌面端拼键名、转数字字符串，还决定连接数上限 | 后端适配器决定取值，共享编码器决定报文格式 |
+| `apps/daemon/src/rpc/json_rpc_server_dispatch.cpp` 的 `falcon.task.create` | 检查 URI 数组非空后直接取首项为字符串 | 在调用引擎前检查元素类型，参数错误返回 `-32602` |
 | `apps/daemon/src/rpc/json_rpc_server_dispatch.cpp` 与 MCP 翻译层 | 方法结果由 `RpcDispatchOutcome = variant<json, RpcDispatchFailure>` 显式标记；服务回调不再把失败塞进 JSON 的 `error` 字段 | HTTP JSON-RPC、multicall 和 MCP 共用成功/失败分支；成功 JSON 可包含同名业务字段 |
-| `libs/common/include/rpc/aria2_snapshots.hpp` | `TaskSnapshot` 同时服务进程内和远端后端 | 保留 UI 快照，由适配器将远端结果映射到快照 |
+| `libs/common/include/rpc/rpc_snapshots.hpp` | `TaskSnapshot` 同时服务进程内和远端后端 | 保留 UI 快照，由适配器将远端结果映射到快照 |
 
 ## 一个方法绑定一组类型
 
@@ -39,12 +53,12 @@ struct TaskStatusDto {
     std::optional<std::uint64_t> num_seeders;
 };
 struct AddUri {
-    static constexpr std::string_view name = "aria2.addUri";
+    static constexpr std::string_view name = "falcon.task.create";
     using Params = AddUriParams;
     using Result = Gid;
 };
 struct TellStatus {
-    static constexpr std::string_view name = "aria2.tellStatus";
+    static constexpr std::string_view name = "falcon.task.get";
     using Params = TellStatusParams;
     using Result = TaskStatusDto;
 };
@@ -73,7 +87,7 @@ RpcResult<typename Method::Result> invoke(const typename Method::Params& params)
 ### 添加任务
 
 ```json
-{"jsonrpc":"2.0","id":7,"method":"aria2.addUri","params":[["https://example.org/file"],{"out":"file","max-connection-per-server":"4","max-download-limit":"0"}]}
+{"jsonrpc":"2.0","id":7,"method":"falcon.task.create","params":[["https://example.org/file"],{"out":"file","max-connection-per-server":"4","max-download-limit":"0"}]}
 ```
 
 ```json
@@ -85,7 +99,7 @@ RpcResult<typename Method::Result> invoke(const typename Method::Params& params)
 ### 查询任务
 
 ```json
-{"jsonrpc":"2.0","id":"q1","method":"aria2.tellStatus","params":["000000000000002a"]}
+{"jsonrpc":"2.0","id":"q1","method":"falcon.task.get","params":["000000000000002a"]}
 ```
 
 以下成功示例只展示部分字段。
@@ -128,7 +142,7 @@ WebSocket 的 `falcon.onProgress` 是 Falcon 扩展通知，JSON-RPC 通知不�
 | 字段 | 类型 | 含义和兼容行为 |
 | --- | --- | --- |
 | `gid` | string | 任务标识，必填 |
-| `status` | string，可省略 | aria2 兼容状态；任务已移除时服务端可省略 |
+| `status` | string，可省略 | RPC 状态；任务已移除时服务端可省略 |
 | `progress` | number | 已完成比例，范围 `[0, 1]` |
 | `totalLength` | 十进制 string | 总字节数；字符串避免 JSON 数字在 JavaScript 等客户端的精度损失 |
 | `completedLength` | 十进制 string | 已完成字节数，单位 byte |
@@ -138,7 +152,7 @@ WebSocket 的 `falcon.onProgress` 是 Falcon 扩展通知，JSON-RPC 通知不�
 
 ## 迁移与验收
 
-1. RPC-TYPE-001 建立标识符、方法声明和结果类型，保留旧接口适配。先记录现有请求与响应样例。
+1. RPC-TYPE-001 建立标识符、方法声明和结果类型，按支持的 Falcon RPC 契约编写请求与响应样例。内部接口直接更新。
 2. RPC-TYPE-002 和 003 分别迁移添加与查询。HTTP 和 WebSocket 使用同组样例，比较方法名、参数位置、字段类型与返回值，覆盖启用和关闭鉴权两种配置。
 3. RPC-TYPE-004 已迁移服务端成功与失败分支及 MCP 聚合查询；回归覆盖成功对象含 `error`、显式业务失败、无效参数、pairExchange 终态失败、multicall 与远程帧泵。
 4. RPC-TYPE-005 迁移通知及其他方法。每个方法登记请求、结果、错误、可选字段、单位和兼容行为。复用编解码规则，分别定义 daemon、swarmd 和设备交互的业务类型。

@@ -174,7 +174,7 @@ protected:
     /// 添加一个任务并等 daemon 侧进入完成（保证通知链走完）
     void add_task(const std::string& name) {
         falcon::DownloadOptions options;
-        options.output_directory = "/tmp";
+        options.output_directory = ::testing::TempDir();
         auto task = engine_.add_task("test://" + name, options);
         ASSERT_TRUE(task);
         (void)engine_.start_task(task->id());
@@ -197,7 +197,7 @@ TEST_F(WsRpcClientTest, ConnectAndCallRoundtrip) {
     EXPECT_TRUE(client.connect());
 
     JsonRpcError err;
-    auto result = client.call("aria2.tellActive", json::array(), &err);
+    auto result = client.call("falcon.task.active", json::array(), &err);
     ASSERT_TRUE(result) << err.message;
     EXPECT_TRUE(result->is_array());
     EXPECT_FALSE(err.is_error());
@@ -212,7 +212,7 @@ TEST_F(WsRpcClientTest, ConvenienceMethodsMatchHttpClient) {
 
     JsonRpcError err;
     nlohmann::json options = nlohmann::json::object();
-    options["dir"] = "/tmp";
+    options["dir"] = ::testing::TempDir();
     auto gid = client.add_uri({"test://ws-convenience"}, options, &err);
     ASSERT_TRUE(gid) << err.message;
     EXPECT_FALSE(gid->empty());
@@ -232,7 +232,7 @@ TEST_F(WsRpcClientTest, CallWithSecretAuth) {
     WebSocketRpcClient anon(anon_cfg);
     ASSERT_TRUE(anon.connect());
     JsonRpcError err;
-    auto refused = anon.call("aria2.tellActive", json::array(), &err);
+    auto refused = anon.call("falcon.task.active", json::array(), &err);
     ASSERT_FALSE(refused);
     EXPECT_EQ(err.code, -32001);
 }
@@ -255,7 +255,7 @@ TEST_F(WsRpcClientTest, ReceivesNotifications) {
     // 经同一连接 addUri → daemon 引擎事件 → WS 通知回流
     JsonRpcError err;
     nlohmann::json options = nlohmann::json::object();
-    options["dir"] = "/tmp";
+    options["dir"] = ::testing::TempDir();
     auto gid = client.add_uri({"test://ws-notify"}, options, &err);
     ASSERT_TRUE(gid) << err.message;
 
@@ -271,7 +271,7 @@ TEST_F(WsRpcClientTest, ReceivesNotifications) {
         std::lock_guard<std::mutex> lock(m);
         bool saw_state_notification = false;
         for (const auto& [method, params_json] : notifications) {
-            if (method == "aria2.onDownloadStart" || method == "aria2.onDownloadComplete") {
+            if (method == "falcon.task.started" || method == "falcon.task.completed") {
                 saw_state_notification = true;
                 auto params = json::parse(params_json);
                 ASSERT_TRUE(params.is_array());
@@ -398,7 +398,7 @@ TEST_F(WsRpcClientTest, ReconnectAfterDisconnect) {
 
     // call 自动重连（桌面端断线自愈路径）
     JsonRpcError err;
-    auto result = client.call("aria2.getGlobalStat", json::array(), &err);
+    auto result = client.call("falcon.daemon.stats", json::array(), &err);
     ASSERT_TRUE(result) << err.message;
     EXPECT_TRUE(client.is_connected());
 }
@@ -408,14 +408,14 @@ TEST_F(WsRpcClientTest, CallFailsAfterServerStop) {
     ASSERT_TRUE(client.connect());
 
     JsonRpcError err;
-    auto ok = client.call("aria2.getGlobalStat", json::array(), &err);
+    auto ok = client.call("falcon.daemon.stats", json::array(), &err);
     ASSERT_TRUE(ok) << err.message;
 
     server_->stop();
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
     // 服务器关闭订阅连接 → 读线程断开 → call 重连失败（端口已无监听）
-    auto failed = client.call("aria2.getGlobalStat", json::array(), &err);
+    auto failed = client.call("falcon.daemon.stats", json::array(), &err);
     ASSERT_FALSE(failed);
     EXPECT_EQ(err.code, -32000);
 }
@@ -431,7 +431,7 @@ TEST_F(WsRpcClientTest, ConcurrentCallsMatchTheirIds) {
             for (int i = 0; i < 10; ++i) {
                 JsonRpcError err;
                 const char* method =
-                    (t % 2 == 0) ? "aria2.tellActive" : "aria2.getGlobalStat";
+                    (t % 2 == 0) ? "falcon.task.active" : "falcon.daemon.stats";
                 auto r = client.call(method, json::array(), &err);
                 if (r && !err.is_error()) succeeded.fetch_add(1);
             }
@@ -449,18 +449,17 @@ TEST_F(WsRpcClientTest, ConvenienceMethodsFullSuite) {
     raw.on_request = [](const json& req) {
         const std::string method = req.value("method", "");
         json resp = {{"jsonrpc", "2.0"}, {"id", req.value("id", json())}};
-        if (method == "aria2.tellStatus") {
+        if (method == "falcon.task.get") {
             resp["result"] = json{{"gid", "gid-1"}, {"status", "active"}};
-        } else if (method == "aria2.tellActive" || method == "aria2.tellWaiting" ||
-                   method == "aria2.tellStopped") {
+        } else if (method == "falcon.task.active" || method == "falcon.task.waiting" ||
+                   method == "falcon.task.stopped") {
             resp["result"] = json::array();
-        } else if (method == "aria2.getGlobalStat") {
+        } else if (method == "falcon.daemon.stats") {
             resp["result"] = json{{"downloadSpeed", "0"}, {"numActive", "0"}};
-        } else if (method == "aria2.changeGlobalOption" ||
-                   method == "aria2.saveSession" ||
-                   method == "aria2.purgeDownloadResult" ||
-                   method == "aria2.removeDownloadResult" ||
-                   method == "aria2.forceShutdown") {
+        } else if (method == "falcon.daemon.configure" ||
+                   method == "falcon.history.clear" ||
+                   method == "falcon.history.remove" ||
+                   method == "falcon.daemon.shutdown") {
             resp["result"] = "OK";
         } else {
             resp["result"] = "gid-1";  // addUri/pause/unpause/remove/changePriority
@@ -490,7 +489,6 @@ TEST_F(WsRpcClientTest, ConvenienceMethodsFullSuite) {
     EXPECT_EQ((*stat)["downloadSpeed"], "0");
     EXPECT_TRUE(
         client.change_global_option(json{{"max-overall-download-limit", "0"}}, &err));
-    EXPECT_TRUE(client.save_session(&err));
     EXPECT_TRUE(client.purge_download_result(&err));
     EXPECT_TRUE(client.remove_download_result("g9", &err));
     EXPECT_TRUE(client.shutdown(&err));
@@ -503,24 +501,23 @@ TEST_F(WsRpcClientTest, ConvenienceMethodsFullSuite) {
         const json req = json::parse(m.payload);
         by_method[req["method"]] = req["params"];
     }
-    ASSERT_EQ(by_method.size(), 15u);
-    EXPECT_EQ(by_method["aria2.addUri"],
+    ASSERT_EQ(by_method.size(), 14u);
+    EXPECT_EQ(by_method["falcon.task.create"],
               json::array({json::array({"u1", "u2"}), json{{"dir", "/tmp"}}}));
-    EXPECT_EQ(by_method["aria2.pause"], json::array({"g1"}));
-    EXPECT_EQ(by_method["aria2.unpause"], json::array({"g1"}));
-    EXPECT_EQ(by_method["aria2.remove"], json::array({"g1"}));
-    EXPECT_EQ(by_method["aria2.changePriority"], json::array({"g1", 2}));
-    EXPECT_EQ(by_method["aria2.tellStatus"], json::array({"g1"}));
-    EXPECT_EQ(by_method["aria2.tellActive"], json::array());
-    EXPECT_EQ(by_method["aria2.tellWaiting"], json::array({0, 10000}));
-    EXPECT_EQ(by_method["aria2.tellStopped"], json::array({0, 10000}));
-    EXPECT_EQ(by_method["aria2.getGlobalStat"], json::array());
-    EXPECT_EQ(by_method["aria2.changeGlobalOption"],
+    EXPECT_EQ(by_method["falcon.task.pause"], json::array({"g1"}));
+    EXPECT_EQ(by_method["falcon.task.resume"], json::array({"g1"}));
+    EXPECT_EQ(by_method["falcon.task.cancel"], json::array({"g1"}));
+    EXPECT_EQ(by_method["falcon.task.setPriority"], json::array({"g1", 2}));
+    EXPECT_EQ(by_method["falcon.task.get"], json::array({"g1"}));
+    EXPECT_EQ(by_method["falcon.task.active"], json::array());
+    EXPECT_EQ(by_method["falcon.task.waiting"], json::array({0, 10000}));
+    EXPECT_EQ(by_method["falcon.task.stopped"], json::array({0, 10000}));
+    EXPECT_EQ(by_method["falcon.daemon.stats"], json::array());
+    EXPECT_EQ(by_method["falcon.daemon.configure"],
               json::array({json{{"max-overall-download-limit", "0"}}}));
-    EXPECT_EQ(by_method["aria2.saveSession"], json::array());
-    EXPECT_EQ(by_method["aria2.purgeDownloadResult"], json::array());
-    EXPECT_EQ(by_method["aria2.removeDownloadResult"], json::array({"g9"}));
-    EXPECT_EQ(by_method["aria2.forceShutdown"], json::array());
+    EXPECT_EQ(by_method["falcon.history.clear"], json::array());
+    EXPECT_EQ(by_method["falcon.history.remove"], json::array({"g9"}));
+    EXPECT_EQ(by_method["falcon.daemon.shutdown"], json::array());
 }
 
 // add_uri 的 result 非字符串 → -32600（as_gid 防御分支）
@@ -552,7 +549,7 @@ TEST(WsRpcClientEdge, ExpectOkRejectsBadResults) {
         return json{{"jsonrpc", "2.0"}, {"id", req["id"]}, {"result", 1}}.dump();
     };
     JsonRpcError err;
-    EXPECT_FALSE(client.save_session(&err));
+    EXPECT_FALSE(client.purge_download_result(&err));
     EXPECT_EQ(err.code, -32600);
     EXPECT_NE(err.message.find("OK"), std::string::npos);
 
@@ -599,7 +596,7 @@ TEST(WsRpcClientEdge, CallReportsMissingResultAndError) {
     ASSERT_TRUE(client.connect());
 
     JsonRpcError err;
-    auto result = client.call("aria2.tellActive", json::array(), &err);
+    auto result = client.call("falcon.task.active", json::array(), &err);
     EXPECT_FALSE(result);
     EXPECT_EQ(err.code, -32600);
     EXPECT_NE(err.message.find("neither result nor error"), std::string::npos);
@@ -613,7 +610,7 @@ TEST(WsRpcClientEdge, CallTimesOutWithoutResponse) {
 
     const auto t0 = std::chrono::steady_clock::now();
     JsonRpcError err;
-    auto result = client.call("aria2.tellActive", json::array(), &err);
+    auto result = client.call("falcon.task.active", json::array(), &err);
     const auto elapsed = std::chrono::steady_clock::now() - t0;
     EXPECT_FALSE(result);
     EXPECT_EQ(err.code, -32000);
@@ -630,7 +627,7 @@ TEST(WsRpcClientEdge, CallFailsWhenConnectionDropsMidRequest) {
     JsonRpcError err;
     std::optional<nlohmann::json> result;
     std::thread caller([&]() {
-        result = client.call("aria2.getGlobalStat", json::array(), &err);
+        result = client.call("falcon.daemon.stats", json::array(), &err);
     });
     ASSERT_TRUE(raw.wait_for_request(std::chrono::seconds(5)));
     raw.close_all();
@@ -694,7 +691,7 @@ TEST(WsRpcClientEdge, ClientIgnoresPongAndBinaryFrames) {
     ASSERT_TRUE(client.connect());
 
     JsonRpcError err;
-    auto result = client.call("aria2.tellActive", json::array(), &err);
+    auto result = client.call("falcon.task.active", json::array(), &err);
     ASSERT_TRUE(result) << err.message;  // 忽略帧后连接仍可用
     EXPECT_FALSE(err.is_error());
 
@@ -747,7 +744,7 @@ TEST_F(WsRpcClientTest, SetUrlRedirectsToNewServer) {
     WebSocketRpcClient client(client_config());
     ASSERT_TRUE(client.connect());
     JsonRpcError err;
-    ASSERT_TRUE(client.call("aria2.getGlobalStat", json::array(), &err)) << err.message;
+    ASSERT_TRUE(client.call("falcon.daemon.stats", json::array(), &err)) << err.message;
 
     JsonRpcServerConfig cfg2 = cfg_;
     cfg2.listen_port = 0;
@@ -760,7 +757,7 @@ TEST_F(WsRpcClientTest, SetUrlRedirectsToNewServer) {
     EXPECT_FALSE(client.is_connected());  // set_url 断开旧连接
 
     server_->stop();  // 旧端点下线：若仍指向旧端点 call 必然失败
-    auto r = client.call("aria2.getGlobalStat", json::array(), &err);
+    auto r = client.call("falcon.daemon.stats", json::array(), &err);
     ASSERT_TRUE(r) << err.message;
     EXPECT_TRUE(client.is_connected());
 

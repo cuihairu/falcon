@@ -159,7 +159,7 @@
     "message": "Falcon desktop app (local IPC)"
   },
   "sendTargetDaemon": {
-    "message": "Falcon daemon (aria2-compatible RPC)"
+    "message": "Falcon daemon (Falcon RPC)"
   },
   "daemonUrlLabel": {
     "message": "Daemon RPC URL"

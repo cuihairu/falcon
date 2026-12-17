@@ -372,7 +372,7 @@ TEST(McpServerHttpTest, DownloadLifecycleOverTools) {
     ASSERT_FALSE(files.value("isError", false)) << files.dump();
     EXPECT_TRUE(files.at("structuredContent").is_array());
 
-    // remove（活动任务默认路径即 aria2.remove → cancel，成功）→ gid 回显
+    // remove（活动任务默认路径即 falcon.task.cancel → cancel，成功）→ gid 回显
     json removed = call_tool(server->port(), kSecret, sid, "falcon_remove_task",
                              json{{"gid", gid}});
     ASSERT_FALSE(removed.value("isError", false)) << removed.dump();
@@ -650,7 +650,7 @@ TEST(McpServerHttpTest, AddDownloadParamShapeErrorsReturn32602) {
               std::string::npos);
 }
 
-// falcon_remove_task 的 force 参数非布尔 → -32602；force=true 走强拆。
+// falcon_remove_task 的 force 参数已移除，传入时返回 -32602。
 TEST(McpServerHttpTest, RemoveTaskForceNonBooleanReturns32602) {
     falcon::DownloadEngine engine;
     auto server = make_server(engine);
@@ -711,7 +711,7 @@ TEST(McpServerDirectTest, ListTasksNonArrayDispatchYieldsBusinessError) {
 
     // dispatch 对 tellActive 返回非数组 → 容错分支
     auto mock_dispatch = [](const std::string& method, json) -> json {
-        if (method == "aria2.tellActive") return json{{"weird", "object"}};
+        if (method == "falcon.task.active") return json{{"weird", "object"}};
         return json::array();
     };
     Req call;
@@ -749,7 +749,7 @@ TEST(McpServerDirectTest, ListTasksDispatchErrorPropagates) {
 
     auto mock_dispatch = [](const std::string& method, json)
                              -> falcon::daemon::rpc::RpcDispatchOutcome {
-        if (method == "aria2.tellActive")
+        if (method == "falcon.task.active")
             return falcon::daemon::rpc::RpcDispatchFailure{2, "boom"};
         return json::array();
     };
@@ -818,9 +818,9 @@ TEST(McpServerDirectTest, ListTasksAllQueuesMergeAndSlice) {
     const std::string sid = r.headers.at("Mcp-Session-Id");
 
     auto mock_dispatch = [](const std::string& method, json) -> json {
-        if (method == "aria2.tellActive") return json::array({json{{"gid","a"}}});
-        if (method == "aria2.tellWaiting") return json::array({json{{"gid","w"}}});
-        if (method == "aria2.tellStopped") return json::array({json{{"gid","s"}}});
+        if (method == "falcon.task.active") return json::array({json{{"gid","a"}}});
+        if (method == "falcon.task.waiting") return json::array({json{{"gid","w"}}});
+        if (method == "falcon.task.stopped") return json::array({json{{"gid","s"}}});
         return json::array();
     };
     Req call;
@@ -838,38 +838,7 @@ TEST(McpServerDirectTest, ListTasksAllQueuesMergeAndSlice) {
     EXPECT_EQ(res["tasks"].size(), 2u);
 }
 
-// falcon_remove_task force=true：dispatch 路由到 forceRemove。
-TEST(McpServerDirectTest, RemoveTaskForceRoutesToForceRemove) {
-    falcon::daemon::rpc::McpServer server;
-    using Req = falcon::daemon::rpc::McpServer::Request;
-    using Resp = falcon::daemon::rpc::McpServer::Response;
-    const std::string token = "direct-secret";
-
-    Req init;
-    init.method = "POST";
-    init.headers["authorization"] = "Bearer " + token;
-    init.body = R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"direct","version":"0"}}})";
-    Resp r = server.handle_request(init, token,
-        [](const std::string&, json) { return json::object(); });
-    ASSERT_EQ(r.status_code, 200);
-    const std::string sid = r.headers.at("Mcp-Session-Id");
-
-    std::string called_method;
-    auto mock_dispatch = [&called_method](const std::string& method, json) -> json {
-        called_method = method;
-        return json{{"result", "removed"}};
-    };
-    Req call;
-    call.method = "POST";
-    call.headers["authorization"] = "Bearer " + token;
-    call.headers["mcp-session-id"] = sid;
-    call.body = R"({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"falcon_remove_task","arguments":{"gid":"0000000000000001","force":true}}})";
-    r = server.handle_request(call, token, mock_dispatch);
-    ASSERT_EQ(r.status_code, 200);
-    EXPECT_EQ(called_method, "aria2.forceRemove");
-}
-
-// falcon_remove_task force 缺省：dispatch 路由到 remove（非强拆）。
+// falcon_remove_task 经统一取消接口处理。
 TEST(McpServerDirectTest, RemoveTaskDefaultRoutesToRemove) {
     falcon::daemon::rpc::McpServer server;
     using Req = falcon::daemon::rpc::McpServer::Request;
@@ -897,7 +866,7 @@ TEST(McpServerDirectTest, RemoveTaskDefaultRoutesToRemove) {
     call.body = R"({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"falcon_remove_task","arguments":{"gid":"0000000000000001"}}})";
     r = server.handle_request(call, token, mock_dispatch);
     ASSERT_EQ(r.status_code, 200);
-    EXPECT_EQ(called_method, "aria2.remove");
+    EXPECT_EQ(called_method, "falcon.task.cancel");
 }
 
 // falcon_pause_all / falcon_resume_all / falcon_get_global_stats：无参工具
@@ -918,9 +887,9 @@ TEST(McpServerDirectTest, NoArgControlToolsRouteToDispatch) {
     const std::string sid = r.headers.at("Mcp-Session-Id");
 
     const std::vector<std::pair<std::string, std::string>> cases = {
-        {"falcon_pause_all", "aria2.pauseAll"},
-        {"falcon_resume_all", "aria2.unpauseAll"},
-        {"falcon_get_global_stats", "aria2.getGlobalStat"},
+        {"falcon_pause_all", "falcon.task.pauseAll"},
+        {"falcon_resume_all", "falcon.task.resumeAll"},
+        {"falcon_get_global_stats", "falcon.daemon.stats"},
     };
     int64_t id = 100;
     for (const auto& [tool, expected] : cases) {

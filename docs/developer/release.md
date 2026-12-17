@@ -28,7 +28,7 @@ verification):
 
 | Source | Current value | Used by |
 |--------|--------------|---------|
-| `libs/core/include/falcon/version.hpp` `FALCON_VERSION_STRING` | 0.1.0 | core library, desktop About/update-check (`update_checker.cpp`), daemon RPC `aria2.getVersion` |
+| `libs/core/include/falcon/version.hpp` `FALCON_VERSION_STRING` | 0.1.0 | core library, desktop About/update-check (`update_checker.cpp`), daemon RPC `falcon.daemon.version` |
 | root `project(Falcon VERSION ...)` | 0.1.0 | root project scope |
 | `apps/cli/CMakeLists.txt` `project(falcon-cli VERSION ...)` → `FALCON_CLI_VERSION` | **0.2.0** | CLI banner (`Falcon CLI v…`), CLI default user-agent, CLI integration tests |
 | `apps/daemon/CMakeLists.txt` `project(falcon-daemon VERSION ...)` | **0.2.0** | MCP `serverInfo.version` (single source per its comment), OpenWrt ipk `0.2.0` |

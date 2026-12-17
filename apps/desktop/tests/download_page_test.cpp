@@ -15,7 +15,7 @@
 #include "pages/download_page.hpp"
 #include "dialogs/link_favorites_dialog.hpp"
 
-#include <rpc/aria2_snapshots.hpp>
+#include <rpc/rpc_snapshots.hpp>
 
 #include <QAbstractItemView>
 #include <QApplication>

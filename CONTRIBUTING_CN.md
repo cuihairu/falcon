@@ -25,7 +25,7 @@ Falcon 是 CMake Monorepo：
 - `libs/storage` — S3/OSS/COS/Kodo/又拍云对象存储浏览
 - `libs/drives` — 网盘、资源搜索、加密配置管理
 - `apps/cli` — 命令行下载工具
-- `apps/daemon` — RPC 服务（aria2 兼容 JSON-RPC）
+- `apps/daemon` — RPC 服务（Falcon 原生 JSON-RPC）
 - `apps/desktop` — Qt6 桌面应用
 
 依赖方向：`protocols/storage/drives → core`，禁止反向依赖。

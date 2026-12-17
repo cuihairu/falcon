@@ -22,8 +22,8 @@ MV3 扩展：接管浏览器下载并转发给 Falcon（桌面应用或 daemon�
 - **双发送目标**（Options 中选择）：
   - `Falcon 桌面应用`（默认）：本地 IPC `http://127.0.0.1:51337/v1/add`，
     桌面端弹出添加对话框。
-  - `Falcon daemon`：aria2 兼容 JSON-RPC（`http://127.0.0.1:6800/jsonrpc`，
-    `aria2.addUri`，`token:` 认证），任务直接入队不打扰。
+  - `Falcon daemon`：Falcon JSON-RPC（`http://127.0.0.1:6800/jsonrpc`，
+    `falcon.task.create`，`token:` 认证），任务直接入队不打扰。
 - 「跳过下一次下载（此 tab）」与按站点禁用（主机名后缀匹配）。
 - 发送时可附带 Cookies（用于已登录资源，≤ 8KB）。
 - Falcon 不可达时可回落 `falcon://add?url=...` 深链（需系统注册协议处理器）。
@@ -40,7 +40,7 @@ MV3 扩展：接管浏览器下载并转发给 Falcon（桌面应用或 daemon�
   添加对话框（202 立即应答，不阻塞）；`GET /v1/health` 可做无副作用连通性探测；
   `GET /v1/tasks`、`GET /v1/stats` 供任务面板使用。改端口需同时改扩展 Options
   与桌面端配置。
-- **Daemon 模式**：即 falcon-daemon 的 aria2 兼容 RPC（HTTP/WebSocket 同端口，
+- **Daemon 模式**：即 falcon-daemon 的 Falcon RPC（HTTP/WebSocket 同端口，
   默认 6800），在 Options 中填 RPC 地址与 secret（`rpc.secret`）即可。
 - Falcon 未运行时，可回落 `falcon://add?url=...`（需在 OS 层注册 `falcon://`
   协议指向 Falcon 可执行文件）。

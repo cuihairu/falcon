@@ -55,7 +55,7 @@ struct StrongIdentityRig {
     {
         return {{"jsonrpc", "2.0"},
                 {"id", 1},
-                {"method", "aria2.addUri"},
+                {"method", "falcon.task.create"},
                 {"params", json::array({json::array({"test://strong/x"})})}};
     }
 
@@ -125,7 +125,7 @@ TEST(JsonRpcStrongIdentityTest, MissingHeaderAndNonGatedMethodsSkipVerify)
     EXPECT_EQ(rig.verify_calls, 0);
 
     json stat = {{"jsonrpc", "2.0"}, {"id", 2},
-                 {"method", "aria2.getGlobalStat"},
+                 {"method", "falcon.daemon.stats"},
                  {"params", json::array()}};
     json stat_resp = rig.call_with_header(stat, "claim.abc.sig");
     ASSERT_TRUE(stat_resp.contains("result")) << stat_resp.dump();

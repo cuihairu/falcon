@@ -21,7 +21,7 @@ Falcon 今天已有的能力(2026-09 现状):
 | 能力 | 现状 | 与本设计的关联 |
 |------|------|---------------|
 | 多源镜像分段(P2SP) | 此前独立引擎的多源桥接已删除,当前无活跃多源数据面 | **下载数据面只有 V1 libcurl;多源分段当前未启用** |
-| daemon aria2 兼容 RPC | 28 方法,HTTP + WebSocket 同端口,自实现零新依赖 | Rendezvous 与节点控制面的技术底座候选 |
+| daemon Falcon RPC | 28 方法,HTTP + WebSocket 同端口,自实现零新依赖 | Rendezvous 与节点控制面的技术底座候选 |
 | metalink | RFC 5854/Metalink3 双兼容,整文件哈希校验后才发布成品 | "哈希带外已知"的下载形态,天然支持下载中共享 |
 | BT/DHT | libtorrent 数据面 + 自行开发 DhtClient(Kademlia 迭代查找) | 检验过"对等网络"的全部工程约束(见 §4 选型) |
 | 任务持久化 | SQLite,停机恢复 | 节点侧公告状态机的持久化惯例参考 |
@@ -265,7 +265,7 @@ R1 资源以 **SHA-256 hex** 为主键。选 SHA-256 而非 SHA-1:
 
 ### 7.3 API 面(JSON-RPC 2.0,HTTP 与 WS 双承载)
 
-与 daemon 的 aria2.* 方法族并列同族,Rendezvous 侧方法前缀 `falcon.swarm.`:
+与 daemon 的 falcon.task.* 方法族并列同族,Rendezvous 侧方法前缀 `falcon.swarm.`:
 
 ```
 POST /jsonrpc            # 与 daemon 同路径惯例;WS 升级亦在 /jsonrpc
@@ -483,7 +483,7 @@ HTTP GET 健康面:`GET /v1/health`(与桌面 IPC 的 `/v1/health` 惯例一致,
 |----|------|------|
 | CLI | `arg_parser` + `main.cpp` help + `config_loader` 三件套(JSON 读/写/合并) | `--p2sp-share`、`--swarm-server`、`--swarm-fingerprint`、`--p2sp-advertise` |
 | daemon | `daemon/config.hpp` `DownloadConfig` 节 + `config.cpp` 解析 + `main.cpp` apply + SIGHUP 对比重放 | `p2sp.share` / `p2sp.Rendezvous` 等;SIGHUP 可热更公告开关,不可热更监听端口(restart required,对齐既有语义) |
-| RPC | `json_rpc_server.cpp` addUri 键映射(aria2 兼容键位惯例) | per-download `p2sp-share` 覆盖;`falcon.swarm.status`/`falcon.swarm.setShare` 扩展方法(桌面/浏览器扩展经既有 RPC 面控制共享,**UI 零新增协议**) |
+| RPC | `json_rpc_server.cpp` falcon.task.create 选项映射 | per-download `p2sp-share` 覆盖;`falcon.swarm.status`/`falcon.swarm.setShare` 扩展方法(桌面/浏览器扩展经既有 RPC 面控制共享,**UI 零新增协议**) |
 | 密钥 | `~/.config/falcon/swarm_key.pem`(权限 0600) | 首次开启共享时生成,持久化保身份稳定 |
 
 ### 10.2 完成钩子:TaskManager 层,而非引擎层
@@ -727,7 +727,7 @@ payload = method + "\n" + session + "\n" + sha256_hex(canonical_params_without_s
 - 类型错误报错退出(daemonize 前),未知键告警——沿 config 既有分型;`mode` 非法值告警保留 standard。
 - SIGHUP:`share.*` 全部热更(enabled 变 false → 全量 retract);`rendezvous.*` 变化 → "restart required" 告警。
 
-**RPC(阶段 1 增量 4)**:`falcon.swarm.status`(announcer 状态快照:enabled/registered/node_id/session/announced_count/queue_depth)+ `falcon.swarm.setShare`(params {enabled},运行时开关同热更语义);addUri per-download 选项 `p2sp-share`("true"/"false" 字符串,aria2 风格),消费点 = announcer 过滤链,持久化随 TaskStorage options JSON 尾字段。
+**RPC(阶段 1 增量 4)**:`falcon.swarm.status`(announcer 状态快照:enabled/registered/node_id/session/announced_count/queue_depth)+ `falcon.swarm.setShare`(params {enabled},运行时开关同热更语义);addUri per-download 选项 `p2sp-share`("true"/"false" 字符串,RPC 格式),消费点 = announcer 过滤链,持久化随 TaskStorage options JSON 尾字段。
 
 **CLI(阶段 1 增量 4)**:`--p2sp-share` / `--swarm-server host:port` / `--p2sp-advertise addr` 接 config_loader 三件套;`--swarm-fingerprint` 解析但启动 WARN 忽略(阶段 0 client 无 TLS,前向声明);CLI 单发形态**无续租无数据服务**——下载完成后同步哈希(阻塞,CLI 无后台宿主)→ announce 一次 → 退出,announce 失败 WARN 不失败下载;资源可用窗口 = min(TTL, 退出前),如实披露。daemon 是共享的一等形态,CLI 公告属尽力而为。
 

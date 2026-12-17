@@ -67,7 +67,7 @@ int main() {
 
 ### Thunder
 
-- The common `thunder://` format Base64-encodes the original URL wrapped in `AA` / `ZZ`. This classic form is acceptance-verified: wrapped links submitted through the shared entry (CLI argument, daemon `aria2.addUri`, desktop add dialog / `falcon://add` deep link) download the decoded inner URL byte-exact.
+- The common `thunder://` format Base64-encodes the original URL wrapped in `AA` / `ZZ`. This classic form is acceptance-verified: wrapped links submitted through the shared entry (CLI argument, daemon `falcon.task.create`, desktop add dialog / `falcon://add` deep link) download the decoded inner URL byte-exact.
 - The common `thunderxl://` format Base64-encodes the original URL directly; complex private payloads are rejected with a clear "unsupported" error rather than guessed at.
 - Real-world pages sometimes append client fingerprints to the link (`thunder://…==/xxxx/pa00100`, `?xxxx`, or a trailing `/`); the strict Base64 decode currently rejects these suffix forms.
 

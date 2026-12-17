@@ -5,7 +5,7 @@
 #include <QStringList>
 #include <QVector>
 
-#include <rpc/aria2_snapshots.hpp>
+#include <rpc/rpc_snapshots.hpp>
 
 #include "local_store.hpp"
 #include "storage_service.hpp"

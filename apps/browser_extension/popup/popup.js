@@ -224,7 +224,7 @@ async function main() {
   });
 
   //--------------------------------------------------------------------------
-  // 任务面板（desktop → /v1/tasks 快照；daemon → aria2 tell* 聚合）
+  // 任务面板（desktop → /v1/tasks 快照；daemon → Falcon task 聚合）
   //--------------------------------------------------------------------------
 
   const taskListEl = document.getElementById("taskList");

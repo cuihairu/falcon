@@ -67,7 +67,7 @@ int main() {
 
 ### 迅雷
 
-- `thunder://` 常见格式是原始 URL 外包 `AA` / `ZZ` 后再做 Base64。该经典形态已通过验收：经共用入口提交（CLI 参数、daemon `aria2.addUri`、桌面添加对话框 / `falcon://add` 深链）的包装链接会按解码后的内层 URL 逐字节下载。
+- `thunder://` 常见格式是原始 URL 外包 `AA` / `ZZ` 后再做 Base64。该经典形态已通过验收：经共用入口提交（CLI 参数、daemon `falcon.task.create`、桌面添加对话框 / `falcon://add` 深链）的包装链接会按解码后的内层 URL 逐字节下载。
 - `thunderxl://` 常见格式是直接对原始 URL 做 Base64；复杂私有载荷会明确报「不支持」，不做半截猜测解析。
 - 真实网页有时会在链接后附加客户端指纹（`thunder://…==/xxxx/pa00100`、`?xxxx` 或尾部 `/`）；当前严格 Base64 解码会拒收这些后缀形态。
 

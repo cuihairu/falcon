@@ -154,7 +154,7 @@ void DownloadPage::on_more_options_clicked()
         });
 
         // 全部取消：活动/暂停/排队任务移出列表并进回收站（有回收站时
-        // 先取消再移除，可恢复；daemon 路径 aria2.remove 本就对活动
+        // 先取消再移除，可恢复；daemon 路径 falcon.task.cancel 本就对活动
         // 任务生效）。与「清空列表」的差别：不动失败任务。
         auto* cancel_all_action = menu.addAction(tr("全部取消"));
         connect(cancel_all_action, &QAction::triggered, this, [this]() {

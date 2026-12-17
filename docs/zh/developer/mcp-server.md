@@ -104,19 +104,19 @@ FlowDown 的方向：**让 AI 调用外部工具**。falcon 的方向相反：**
 ## 3. 工具清单（阶段 1 十个 + 阶段 2 增量 1 三个 + DDC-005c 设备面八个 = 21 个，映射既有 daemon RPC）
 
 命名 `falcon_` 前缀，参数/返回 JSON Schema 全部显式（`additionalProperties: false`）。
-映射列是既有 aria2 兼容 RPC 方法——MCP 层是**薄适配**，不新写业务逻辑。
+映射列是既有 Falcon RPC 方法——MCP 层是**薄适配**，不新写业务逻辑。
 
 | 工具 | 参数（要点） | 返回要点 | 映射 |
 |---|---|---|---|
-| `falcon_add_download` | `urls[]`（必填）、`output_dir?`、`filename?`、`options?`（proxy/limit/retry/seed 等 aria2 键位白名单） | `gid`、`task_id` | `aria2.addUri` |
+| `falcon_add_download` | `urls[]`（必填）、`output_dir?`、`filename?`、`options?`（proxy/limit/retry/seed 等 Falcon 选项白名单） | `gid`、`task_id` | `falcon.task.create` |
 | `falcon_list_tasks` | `status?`（active/waiting/stopped/all）、`offset?`、`limit?` | 快照数组（gid/状态/进度/速度/尺寸/输出路径） | `tellActive`+`tellWaiting`+`tellStopped` 聚合 |
-| `falcon_get_task` | `gid`（必填）、`keys?` | 单任务全量快照（含 BT 做种扩展字段） | `aria2.tellStatus` |
-| `falcon_pause_task` | `gid` | `gid` | `aria2.pause` |
-| `falcon_resume_task` | `gid` | `gid` | `aria2.unpause` |
-| `falcon_remove_task` | `gid`、`force?`（默认 false；force 走 `forceRemove`） | `gid` | `aria2.remove`/`forceRemove` |
+| `falcon_get_task` | `gid`（必填）、`keys?` | 单任务全量快照（含 BT 做种扩展字段） | `falcon.task.get` |
+| `falcon_pause_task` | `gid` | `gid` | `falcon.task.pause` |
+| `falcon_resume_task` | `gid` | `gid` | `falcon.task.resume` |
+| `falcon_remove_task` | gid | gid | falcon.task.cancel |
 | `falcon_pause_all` / `falcon_resume_all` | 无 | `OK` | `pauseAll`/`unpauseAll` |
-| `falcon_get_global_stats` | 无 | 活跃/等待/暂停计数、上传/下载速度 | `aria2.getGlobalStat` |
-| `falcon_get_task_files` | `gid` | 文件清单（路径/长度/完成片段） | `aria2.getFiles` |
+| `falcon_get_global_stats` | 无 | 活跃/等待/暂停计数、上传/下载速度 | `falcon.daemon.stats` |
+| `falcon_get_task_files` | `gid` | 文件清单（路径/长度/完成片段） | `falcon.task.files` |
 
 阶段 2 追加（依赖阶段 1 稳定，不在首批）：
 
@@ -147,7 +147,7 @@ FlowDown 的方向：**让 AI 调用外部工具**。falcon 的方向相反：**
   暴露无意义。daemon.json 新增 `mcp` 节（`enabled`，默认 false；endpoint 复用 rpc 节端口）。
 - **实现路径**：daemon 既有 `JsonRpcServer` 的分发器直接复用——MCP 层做三件事：
   ① `/mcp` 路由接入（握手/会话/Streamable HTTP 帧）；② `tools/list` 静态清单（10 个 schema，
-  编译期常量）；③ `tools/call` 的 name→aria2 方法参数翻译表。**零新增业务逻辑**。
+  编译期常量）；③ `tools/call` 的 name→Falcon 方法参数翻译表。**零新增业务逻辑**。
 - **健壮性沿 FlowDown 客户端三件套反向落实**（服务端视角）：`tools/list` 响应内存快取
   （静态清单，零成本）；会话表有界 + `Mcp-Session-Id` 失效即 404 清理（防泄漏）；
   单会话请求超时沿用 daemon RPC 既有处理。
@@ -163,7 +163,7 @@ FlowDown 的方向：**让 AI 调用外部工具**。falcon 的方向相反：**
 ## 5. 安全
 
 - 默认 `127.0.0.1` + Bearer token（复用 rpc.secret）；未配 secret 时 `/mcp` 拒绝一切请求。
-- 工具面最小化：首批 10 个工具不含 `forceShutdown`/`saveSession`/`purgeDownloadResult`——
+- 工具面最小化：首批 10 个工具不含 `falcon.daemon.shutdown`/`falcon.history.clear`——
   AI 驱动场景无必要，缩小误操作面（需要时用户在 daemon RPC 直接调用）。
 - 防提示注入的下界：工具描述不拼接任何运行时数据（静态字符串），进度/状态只从
   structuredContent 返回——模型不会把服务器返回内容当工具指令执行（host 侧职责，
@@ -212,9 +212,9 @@ FlowDown 的方向：**让 AI 调用外部工具**。falcon 的方向相反：**
   （405 形态随阶段 2 增量 3 的 SSE 通知流落地而取消——GET 之外的未知方法仍 405。）
 - **协议版本**：支持 `2025-06-18`（默认）与 `2025-03-26`；客户端声明的更高版本
   回退默认版本。
-- **`falcon_list_tasks` 聚合形态**：`status=waiting|stopped` 走 aria2 原生
+- **`falcon_list_tasks` 聚合形态**：`status=waiting|stopped` 走 Falcon
   `(offset, limit)` 分页；`all`（默认）= `tellActive`（全量）+ `tellWaiting(0,100000)`
-  + `tellStopped(0,100000)` 三队列合并后统一切片——aria2 的三个 tell* 队列没有
+  + `tellStopped(0,100000)` 三队列合并后统一切片——Falcon 的三个 tell* 队列没有
   贯通的分页游标，聚合只能在翻译层切。
 - **鉴权基线**：`mcp.enabled` 且**未配 `rpc.secret` 时 `/mcp` 整体 403**（§5
   「未配 secret 拒绝一切请求」的落地形态）；配了 secret 走

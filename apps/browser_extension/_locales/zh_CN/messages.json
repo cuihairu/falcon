@@ -159,7 +159,7 @@
     "message": "Falcon 桌面应用（本地 IPC）"
   },
   "sendTargetDaemon": {
-    "message": "Falcon daemon（aria2 兼容 RPC）"
+    "message": "Falcon daemon（Falcon RPC）"
   },
   "daemonUrlLabel": {
     "message": "Daemon RPC 地址"

@@ -22,8 +22,8 @@
 | 用户配置目录 | User configuration directory | 在平台相关的 Falcon 配置根下保存 daemon、swarm、CLI、engines、任务数据库和 swarm 身份文件。 | `apps/daemon/src/daemon/config.cpp:80` |
 | 命令行装配 | CLI assembly | 解析并合并命令行与文件选项，构建内嵌引擎，挂接进度或 swarm 公告器，然后等待任务。 | `apps/cli/src/main.cpp:864` |
 | 守护进程装配 | Daemon assembly | 恢复持久化任务，装配存储与 P2SP 服务，启动 RPC/MCP，处理信号、热载和优雅排水。 | `apps/daemon/src/main.cpp:300` |
-| ARIA2 RPC 面 | aria2 RPC surface | 自包含 HTTP 监听器，暴露 aria2 兼容 JSON-RPC 方法、token 鉴权、CORS 和 WebSocket 通知。 | `apps/daemon/src/rpc/json_rpc_server.cpp:1086` |
-| MCP 工具面 | MCP tool surface | 通过 Streamable HTTP 和 SSE，把 MCP 工具调用映射到 daemon 共享的 aria2 方法分发器。 | `apps/daemon/src/rpc/mcp_server.cpp:473` |
+| Falcon RPC 面 | Falcon RPC surface | 自包含 HTTP 监听器，暴露 Falcon 原生 JSON-RPC 方法、token 鉴权、CORS 和 WebSocket 通知。 | `apps/daemon/src/rpc/json_rpc_server.cpp:1086` |
+| MCP 工具面 | MCP tool surface | 通过 Streamable HTTP 和 SSE，把 MCP 工具调用映射到 daemon 共享的 Falcon 方法分发器。 | `apps/daemon/src/rpc/mcp_server.cpp:473` |
 | 任务持久化 | Task persistence | 在 WAL SQLite 中保存任务、进度、错误和终态，重启后按原 ID 恢复活跃或暂停任务。 | `apps/daemon/src/storage/task_storage.cpp:25` |
 | 持久化监听 | Persistence listener | 把引擎事件转换为按时间节流的 SQLite 写入，并在终态与暂停转换时冲刷最终进度。 | `apps/daemon/src/storage/task_storage_listener.cpp:14` |
 | P2SP 数据节点 | P2SP data node | 公告已完成资源，并通过独立 HTTP 端点向对端提供本地字节。 | `apps/daemon/src/daemon/swarm_announcer.cpp:1` |

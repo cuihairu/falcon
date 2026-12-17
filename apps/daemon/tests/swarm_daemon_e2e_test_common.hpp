@@ -696,7 +696,7 @@ std::string wait_task_terminal(std::uint16_t port, const std::string& gid,
     std::string status;
     const bool reached = wait_until(
         [&] {
-            auto r = rpc_call(port, "aria2.tellStatus",
+            auto r = rpc_call(port, "falcon.task.get",
                               nlohmann::json::array({gid}));
             if (!r.contains("result")) return false;
             status = r["result"].value("status", std::string());

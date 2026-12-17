@@ -90,7 +90,7 @@ RUN chmod 0755 /usr/local/bin/entrypoint.sh
 # stays as the non-root fallback for `docker run --user falcon` deployments.
 WORKDIR /config
 
-# aria2-compatible JSON-RPC (the NAS integration surface) + task db live under
+# Falcon JSON-RPC (the NAS integration surface) + task db live under
 # the /config volume; downloads under /downloads.
 VOLUME ["/config", "/downloads"]
 EXPOSE 6800

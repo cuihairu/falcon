@@ -25,7 +25,7 @@ Falcon is a CMake monorepo:
 - `libs/storage` — S3/OSS/COS/Kodo/Upyun object storage browsing
 - `libs/drives` — cloud drives, search, encrypted config manager
 - `apps/cli` — command-line downloader
-- `apps/daemon` — RPC service with aria2-compatible JSON-RPC API
+- `apps/daemon` — RPC service with Falcon JSON-RPC API
 - `apps/desktop` — Qt6 desktop application
 
 Dependency direction: `protocols/storage/drives → core`. Reverse dependencies are not allowed.

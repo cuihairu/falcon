@@ -15,7 +15,7 @@
 #include <QTimer>
 #include <QWidget>
 
-#include <rpc/aria2_snapshots.hpp>
+#include <rpc/rpc_snapshots.hpp>
 
 #include <QString>
 #include <QStringList>

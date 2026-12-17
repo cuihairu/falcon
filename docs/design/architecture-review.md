@@ -20,11 +20,11 @@
 
 ### P1：任务操作跨引擎和持久化缺少明确失败语义
 
-`apps/daemon/src/rpc/json_rpc_server_dispatch.cpp` 的任务创建路径先创建引擎任务，再尝试持久化，随后启动任务；存储和启动结果曾没有完整反馈。ARCH-003 已为这些 RPC 路径定义失败语义：持久化创建失败会丢弃尚未入队的引擎任务；启动失败会取消并移除任务，同时删除记录，删除失败时将记录标记为终态以阻止启动恢复重启。暂停、恢复和取消会检查状态落库结果，并在 RPC 错误中说明内存状态已变化、重启可能恢复旧状态。删除及清理先处理并检查持久化，再修改引擎；可补偿时尝试恢复记录。回收站先写清单并暂存成品，后删除引擎和存储记录，失败时尝试恢复回收站条目。`TrashStore::add` 现在报告清单写入失败，并回滚内存条目及文件移动；Windows 清单采用可替换现有文件的原子替换。文件永久删除等不可逆步骤会在错误信息中说明已发生的部分变更。补偿仍失败时，RPC 明确告知记录或回收站条目仍可恢复。除 `aria2.addUri` 外的其余操作仍留在 RPC 分发器，后续逐步迁入应用服务；WSL core 449/449、RPC 存储集成 28/28 通过，VS2026 RPC 目标链接成功，core 测试链接被 GoogleTest 版本符号不匹配阻断。详见 `todo.md` 的 ARCH-003。
+`apps/daemon/src/rpc/json_rpc_server_dispatch.cpp` 的任务创建路径先创建引擎任务，再尝试持久化，随后启动任务；存储和启动结果曾没有完整反馈。ARCH-003 已为这些 RPC 路径定义失败语义：持久化创建失败会丢弃尚未入队的引擎任务；启动失败会取消并移除任务，同时删除记录，删除失败时将记录标记为终态以阻止启动恢复重启。暂停、恢复和取消会检查状态落库结果，并在 RPC 错误中说明内存状态已变化、重启可能恢复旧状态。删除及清理先处理并检查持久化，再修改引擎；可补偿时尝试恢复记录。回收站先写清单并暂存成品，后删除引擎和存储记录，失败时尝试恢复回收站条目。`TrashStore::add` 现在报告清单写入失败，并回滚内存条目及文件移动；Windows 清单采用可替换现有文件的原子替换。文件永久删除等不可逆步骤会在错误信息中说明已发生的部分变更。补偿仍失败时，RPC 明确告知记录或回收站条目仍可恢复。除 `falcon.task.create` 外的其余操作仍留在 RPC 分发器，后续逐步迁入应用服务；WSL core 449/449、RPC 存储集成 28/28 通过，VS2026 RPC 目标链接成功，core 测试链接被 GoogleTest 版本符号不匹配阻断。详见 `todo.md` 的 ARCH-003。
 
 ### P1：RPC 分发器混合协议与业务职责
 
-`json_rpc_server_dispatch.cpp` 同时处理参数解析、任务生命周期、存储、文件判断及回收站流程。ARCH-004 已新增协议无关的 `DownloadTaskService` 与 `TaskQueryService`：`aria2.addUri` 的创建/启动/持久化补偿和 `aria2.tellStatus` 的内存优先、历史回落查询由服务负责，dispatcher 保留参数解析、JSON 转换和错误码映射。MCP 工具仍经共享 dispatcher 调用，因此创建与查询走同一服务逻辑，aria2 GID 和状态 JSON 保持兼容。其余任务控制、列表、回收站与恢复流程待后续逐步迁移到应用服务；`json_rpc_server_dispatch.cpp` 的职责尚未完全收敛。验证：WSL 存储集成 28/28、MCP/RPC 145/145（另有两个需 SFTP/SMB 插件的既有分类用例在该环境失败）；VS2026 RPC 测试目标全量重建链接通过。详见 `todo.md` 的 ARCH-004。
+`json_rpc_server_dispatch.cpp` 同时处理参数解析、任务生命周期、存储、文件判断及回收站流程。ARCH-004 已新增协议无关的 `DownloadTaskService` 与 `TaskQueryService`：`falcon.task.create` 的创建/启动/持久化补偿和 `falcon.task.get` 的内存优先、历史回落查询由服务负责，dispatcher 保留参数解析、JSON 转换和错误码映射。MCP 工具仍经共享 dispatcher 调用，因此创建与查询走同一服务逻辑，GID 和状态由 Falcon RPC 定义。其余任务控制、列表、回收站与恢复流程待后续逐步迁移到应用服务；`json_rpc_server_dispatch.cpp` 的职责尚未完全收敛。验证：WSL 存储集成 28/28、MCP/RPC 145/145（另有两个需 SFTP/SMB 插件的既有分类用例在该环境失败）；VS2026 RPC 测试目标全量重建链接通过。详见 `todo.md` 的 ARCH-004。
 
 ### P1：桌面窗口职责集中，异步方式不统一
 
@@ -48,7 +48,7 @@ ARCH-009 已在中英文架构文档中记录三种扩展模型：协议 handler
 
 | 位置 | 当前职责 | 建议边界与顺序 | 拆分约束 |
 | --- | --- | --- | --- |
-| `apps/daemon/src/rpc/json_rpc_server_dispatch.cpp` | `dispatch_rpc()`（约 1,200 行）同时执行方法路由、aria2 兼容参数/结果映射、任务与存储操作、回收站、设备配对/传输、存储浏览和 swarm 操作；MCP 也复用该入口。 | 先把仍留在分发器的任务命令/查询迁入应用服务，再将各协议族的参数校验及 JSON 映射提为独立 handler；由薄路由器统一 token 处理和 `DispatchOutcome`。优先依照 JSON-RPC 类型契约及已有 `DownloadTaskService`、`TaskQueryService` 逐组迁移。 | 现在将分支切到多个文件仍会让每个 handler 直接依赖同一组 engine/storage/service 成员，无法形成边界；必须先定义 handler 输入依赖和错误结果契约。保留 aria2 method 名、错误码、JSON 形状及 MCP 共用路径作为回归条件。 |
+| `apps/daemon/src/rpc/json_rpc_server_dispatch.cpp` | `dispatch_rpc()`（约 1,200 行）同时执行方法路由、RPC 参数/结果映射、任务与存储操作、回收站、设备配对/传输、存储浏览和 swarm 操作；MCP 也复用该入口。 | 先把仍留在分发器的任务命令/查询迁入应用服务，再将各协议族的参数校验及 JSON 映射提为独立 handler；由薄路由器统一 token 处理和 `DispatchOutcome`。优先依照 JSON-RPC 类型契约及已有 `DownloadTaskService`、`TaskQueryService` 逐组迁移。 | 现在将分支切到多个文件仍会让每个 handler 直接依赖同一组 engine/storage/service 成员，无法形成边界；必须先定义 handler 输入依赖和错误结果契约。验证原生方法、错误码、JSON 形状及 MCP 共用路径。 |
 | `apps/desktop/src/main_window.cpp`、`main_window_runtime.cpp` | 已按初始化/页面构建与运行时回调分为两个编译单元；前者仍混有下载对话框、配对/设备传输、账号操作和导航，后者混有设置、托盘、IPC、下载任务操作及窗口事件。 | 沿用户流程继续抽取窄控制器/服务：设备配对与传输优先（网络/RPC、异步状态已有服务边界），再抽账号会话/资料流程；纯窗口布局、导航和 Qt 生命周期留在 `MainWindow`。运行时文件可按“设置与托盘”“任务与下载”组织，但应先由控制器降低对主窗口私有字段的直接访问。 | `MainWindow` 是 QWidget 且承载大量信号连接、页面指针和 GUI 线程回调；抽取类须明确 parent/RAII 所有权、GUI 线程约束、取消和析构语义。不能把 QWidget 操作迁入后台服务，也不重复拆分已存在的 `main_window_runtime.cpp` 运行时单元。 |
 | `apps/daemon/src/main.cpp` | `main()` 混合 CLI/配置解析、daemonize、引擎和存储组装、恢复、swarm/RPC/MCP 启动、设备接口组装及配置热更新；ARCH-007 已把恢复与停机编排抽出。 | 先抽可纯测试的参数/配置解析；随后将运行时服务组装和热配置协调拆成独立启动协调器，保留 `main()` 做进程入口、日志/信号、配置与依赖注入。启动器按依赖顺序显式组装，不引入通用 service locator。 | 热更新 lambda 共享配置快照、announce 锁和多服务指针，必须保持启停顺序以及失败回滚/重载语义；依赖边界应先通过显式上下文/小接口稳定下来。恢复和关闭已有 `TaskRecoveryService`/`DaemonLifecycle`，不重复抽取。 |
 
@@ -56,7 +56,7 @@ ARCH-009 已在中英文架构文档中记录三种扩展模型：协议 handler
 
 ## 建议目标边界
 
-优先明确 [JSON-RPC 类型契约](rpc-contracts.md)。先用 `aria2.addUri` 和 `aria2.tellStatus` 串起请求、结果、错误及领域类型转换，再按相同规则迁移其他方法。对应根目录 `todo.md` 中的 RPC-TYPE-001 至 005。
+优先明确 [JSON-RPC 类型契约](rpc-contracts.md)。先用 `falcon.task.create` 和 `falcon.task.get` 串起请求、结果、错误及领域类型转换，再按相同规则迁移其他方法。对应根目录 `todo.md` 中的 RPC-TYPE-001 至 005。
 
 ```text
 Desktop / CLI / JSON-RPC / MCP

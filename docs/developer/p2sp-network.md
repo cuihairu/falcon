@@ -22,7 +22,7 @@ Capabilities falcon has today (2026-09 state):
 | Capability | Current State | Relation to This Design |
 |------|------|---------------|
 | Multi-source mirror segmentation (P2SP) | The former engine's multi-source bridge has been removed; no active multi-source data plane | **The download data plane is V1 libcurl only; multi-source segmentation is not enabled today** |
-| daemon aria2-compatible RPC | 28 methods, HTTP + WebSocket on the same port, self-implemented with zero new dependencies | Candidate technical base for the Rendezvous and node control plane |
+| daemon Falcon RPC | 28 methods, HTTP + WebSocket on the same port, self-implemented with zero new dependencies | Candidate technical base for the Rendezvous and node control plane |
 | metalink | RFC 5854/Metalink3 dual compatibility; publish only after whole-file hash verification | A download form where the "hash is known out-of-band", naturally enabling sharing during download |
 | BT/DHT | libtorrent data plane + self-developed DhtClient (Kademlia iterative lookup) | Has validated all the engineering constraints of a peer network (see §4 selection) |
 | Task persistence | SQLite, recovery after shutdown | Reference for the persistence conventions of the node-side announce state machine |
@@ -266,7 +266,7 @@ Rule table:
 
 ### 7.3 API Plane (JSON-RPC 2.0, Dual-Carried over HTTP and WS)
 
-Alongside daemon's aria2.* method family; the Rendezvous-side method prefix is `falcon.swarm.`:
+Alongside daemon's falcon.task.* method family; the Rendezvous-side method prefix is `falcon.swarm.`:
 
 ```
 POST /jsonrpc            # 与 daemon 同路径惯例;WS 升级亦在 /jsonrpc
@@ -484,7 +484,7 @@ New node-side capabilities split into four modules, each with its integration po
 |----|------|------|
 | CLI | `arg_parser` + `main.cpp` help + `config_loader` trio (JSON read/write/merge) | `--p2sp-share`, `--swarm-server`, `--swarm-fingerprint`, `--p2sp-advertise` |
 | daemon | `daemon/config.hpp` `DownloadConfig` section + `config.cpp` parsing + `main.cpp` apply + SIGHUP diff-replay | `p2sp.share` / `p2sp.rendezvous` etc.; the announce switch is SIGHUP-hot-updatable, the listen port is not (restart required, aligned with existing semantics) |
-| RPC | `json_rpc_server.cpp` addUri key mapping (aria2-compatible key convention) | per-download `p2sp-share` override; `falcon.swarm.status`/`falcon.swarm.setShare` extension methods (desktop/browser extension controls sharing via the existing RPC plane, **zero new UI protocol**) |
+| RPC | `json_rpc_server.cpp` falcon.task.create option mapping | per-download `p2sp-share` override; `falcon.swarm.status`/`falcon.swarm.setShare` extension methods (desktop/browser extension controls sharing via the existing RPC plane, **zero new UI protocol**) |
 | Key | `~/.config/falcon/swarm_key.pem` (mode 0600) | Generated on first enabling of sharing, persisted for identity stability |
 
 ### 10.2 Completion Hook: TaskManager Layer, Not the Engine Layer
@@ -728,7 +728,7 @@ New files `apps/daemon/src/daemon/swarm_announcer.{hpp,cpp}`, **compiled into th
 - Type errors exit with an error (before daemonize), unknown keys warn — per the existing config split; an invalid `mode` warns and keeps standard.
 - SIGHUP: all `share.*` hot-reload (enabled → false triggers full retract); `rendezvous.*` changes → "restart required" warning.
 
-**RPC (Stage 1 increment 4)**: `falcon.swarm.status` (announcer state snapshot: enabled/registered/node_id/session/announced_count/queue_depth) + `falcon.swarm.setShare` (params {enabled}; a runtime toggle with the same semantics as hot reload); addUri per-download option `p2sp-share` ("true"/"false" strings, aria2 style); consumption point = the announcer filter chain, persisted as a trailing TaskStorage options JSON field.
+**RPC (Stage 1 increment 4)**: `falcon.swarm.status` (announcer state snapshot: enabled/registered/node_id/session/announced_count/queue_depth) + `falcon.swarm.setShare` (params {enabled}; a runtime toggle with the same semantics as hot reload); addUri per-download option `p2sp-share` ("true"/"false" strings, RPC format); consumption point = the announcer filter chain, persisted as a trailing TaskStorage options JSON field.
 
 **CLI (Stage 1 increment 4)**: `--p2sp-share` / `--swarm-server host:port` / `--p2sp-advertise addr` wired through the config_loader trio; `--swarm-fingerprint` parses but warns and ignores at startup (the Stage 0 client has no TLS; forward declaration); the CLI one-shot form has **no renewal and no data service** — after the download completes it hashes synchronously (blocking; the CLI has no background host) → announce once → exit; announce failure WARNs without failing the download; the resource-availability window = min(TTL, before exit), honestly disclosed. The daemon is the first-class form of sharing; CLI announce is best effort.
 

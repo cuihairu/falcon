@@ -678,7 +678,7 @@ TEST_F(DownloadBackendTest, InProcessBackendBasics) {
 } // namespace
 
 TEST_F(DownloadBackendTest, DaemonAddUriAutoFileRenamingMapped) {
-    // UI-DL-008 重新下载依赖：desktop options_to_aria2 必须把
+    // UI-DL-008 重新下载依赖：desktop options_to_rpc 必须把
     // auto_file_renaming 透传为 auto-file-renaming 键（daemon 侧解析回
     // DownloadOptions），否则「同名不覆盖」在 daemon 模式失守
     falcon::DownloadOptions options;

@@ -59,6 +59,10 @@ target_include_directories(falcon_daemon_rpc_tests
 )
 
 target_compile_features(falcon_daemon_rpc_tests PRIVATE cxx_std_17)
+target_compile_definitions(falcon_daemon_rpc_tests PRIVATE
+    $<$<BOOL:${FALCON_PACKAGE_NEEDS_LIBSSH2}>:FALCON_TEST_SFTP_BROWSER>
+    $<$<BOOL:${FALCON_PACKAGE_NEEDS_LIBSMB2}>:FALCON_TEST_SMB_BROWSER>
+)
 
 # daemon.json 配置文件加载（config.cpp 直接编进测试目标）
 add_executable(falcon_daemon_config_tests
@@ -270,7 +274,7 @@ endif()
 # JSON-RPC 客户端 × 真实服务端回环集成（HTTP + WebSocket 事件流）
 add_executable(falcon_daemon_rpc_client_tests
     json_rpc_client_test.cpp
-    aria2_snapshots_test.cpp
+    rpc_snapshots_test.cpp
     websocket_rpc_client_test.cpp
     websocket_rpc_client_test_part2.cpp
 )

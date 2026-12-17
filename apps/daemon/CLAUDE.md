@@ -19,15 +19,15 @@
 `falcon-daemon` 是 Falcon 下载器的后台守护进程，提供以下能力：
 
 1. **常驻后台**：作为系统服务持续运行（`--daemon` 模式、PID 文件、信号处理）
-2. **aria2 兼容 RPC**：HTTP + JSON-RPC 2.0，`token:<secret>` 认证，
-   aria2 客户端/前端（如 AriaNg）可直接对接
-3. **事件流订阅**：同端口 WebSocket 升级，推送 aria2 兼容状态通知与
+2. **Falcon RPC**：HTTP + JSON-RPC 2.0，`token:<secret>` 认证，
+   使用 Falcon 的原生 RPC 方法
+3. **事件流订阅**：同端口 WebSocket 升级，推送 RPC 状态通知与
    Falcon 扩展进度通知
 4. **任务持久化**：SQLite 状态/进度实时落库，停机保存、重启恢复
 5. **多客户端支持**：无状态 HTTP 请求，天然支持多客户端并发
 6. **MCP 工具面**：同端口 `/mcp` 端点（Model Context Protocol，Streamable
    HTTP，默认关），21 个下载/设备工具暴露给 AI host（Claude Desktop/Code、Cursor
-   等），Bearer 鉴权 + 会话管理，`tools/call` 翻译到既有 aria2 RPC；
+   等），Bearer 鉴权 + 会话管理，`tools/call` 翻译到既有 Falcon RPC；
    另附 stdio 薄壳 `falcon-mcp`（stdin/stdout 行协议转发 `/mcp`，供假设
    stdio 传输的 AI 编码工具接入）；`GET /mcp` SSE 通知流推送任务状态/进度
    （阶段 2 增量 3，见「对外接口」小节）
@@ -51,7 +51,7 @@ apps/daemon/src/
 │   │                         #   优先级 CLI > 文件 > 默认值；~ 路径展开）
 │   └── (daemonize POSIX 细节)
 ├── rpc/
-│   ├── json_rpc_server.hpp/.cpp  # aria2 兼容 JSON-RPC 2.0 服务器（30 个方法）
+│   ├── json_rpc_server.hpp/.cpp  # Falcon JSON-RPC 2.0 服务器（30 个方法）
 │   │                             #   + WebSocket 升级与通知广播（RpcEventBridge）
 │   │                             #   + /mcp 路由（McpServer 委托 + 异常边界）
 │   ├── mcp_server.hpp/.cpp       # MCP Streamable HTTP 端点（initialize 握手/
@@ -64,7 +64,7 @@ apps/daemon/src/
 │   │                             #   falcon_daemon_rpc_client 库供桌面链接）
 │   ├── json_rpc_client.hpp/.cpp  # JSON-RPC 2.0 客户端（libcurl；随
 │   │                             #   falcon_daemon_rpc_client 库供桌面链接）
-│   └── aria2_snapshots.hpp/.cpp  # aria2 JSON → TaskSnapshot/GlobalStats 转换
+│   └── rpc_snapshots.hpp/.cpp  # Falcon JSON → TaskSnapshot/GlobalStats 转换
 └── storage/
     ├── task_storage.hpp/.cpp         # SQLite 持久化（TaskRecord CRUD）
     └── task_storage_listener.hpp/.cpp # IEventListener → 实时落库
@@ -230,7 +230,7 @@ falcon-mcp [OPTIONS]
 
 ## 对外接口
 
-### aria2 兼容 JSON-RPC
+### Falcon JSON-RPC
 
 - 端点：`http://<host>:<port>/jsonrpc`（`/` 同义），仅 POST
 - 认证：params 首位 `token:<secret>`；未配置 secret 时跳过校验
@@ -241,14 +241,14 @@ falcon-mcp [OPTIONS]
 
 | 分组 | 方法 |
 |------|------|
-| 任务控制 | `addUri` `pause` `forcePause` `unpause` `unpauseAll` `pauseAll` `remove` `forceRemove` `changePriority`（Falcon 扩展） |
+| 任务操作 | falcon.task.create / pause / resume / pauseAll / resumeAll / cancel / setPriority |
 | 查询 | `tellStatus`（含 Falcon 扩展字段 `priority`） `tellActive` `tellWaiting` `tellStopped` `getFiles` `getUris` `getOption` `getGlobalStat` |
 | 选项 | `getGlobalOption` `changeGlobalOption`（支持 `max-overall-download-limit`、`max-concurrent-downloads`；`"none"`/`"0"` 取消限制） |
-| 会话与清理 | `getSessionInfo` `saveSession` `purgeDownloadResult` `removeDownloadResult` `forceShutdown` `shutdown`（= forceShutdown 别名） |
+| 会话与清理 | falcon.daemon.session / falcon.daemon.shutdown / falcon.history.clear / falcon.history.remove |
 | P2SP | `falcon.swarm.status`（announcer 快照） `falcon.swarm.setShare`（运行时共享开关，语义同 SIGHUP 热更） |
 | 系统 | `system.listMethods` `system.multicall` |
 
-错误码约定（对齐 aria2）：
+错误码约定：
 
 | 码 | 含义 |
 |----|------|
@@ -277,19 +277,18 @@ falcon-mcp [OPTIONS]
 
 | 通知 | 触发 |
 |------|------|
-| `aria2.onDownloadStart` | 任务进入 Downloading（含 Paused 恢复） |
-| `aria2.onDownloadPause` | 任务暂停 |
-| `aria2.onDownloadComplete` | 下载成功 |
-| `aria2.onDownloadError` | 下载失败 |
-| `aria2.onDownloadStop` | 任务取消 |
+| `falcon.task.started` | 任务进入 Downloading（含 Paused 恢复） |
+| `falcon.task.paused` | 任务暂停 |
+| `falcon.task.completed` | 下载成功 |
+| `falcon.task.failed` | 下载失败 |
+| `falcon.task.cancelled` | 任务取消 |
 | `falcon.onProgress` | 下载中进度更新（Falcon 扩展，每任务默认 1 秒节流） |
 
 - params[0] 均为 `gid` + Falcon 扩展快照（`status`/`totalLength`/
   `completedLength`/`downloadSpeed`；`falcon.onProgress` 另含数值型
-  `progress` 0~1），aria2 严格客户端只读 gid 不受影响
-- 认证：握手不鉴权（对齐 aria2），会话内每条请求需 `token:<secret>`；
+  `progress` 0~1）
+- 认证：握手不鉴权，会话内每条请求需 `token:<secret>`；
   通知广播不受 secret 限制
-- 对接示例（AriaNg：WebSocket 服务地址填同一 `host:port`、路径 `/jsonrpc`）；
   停机时服务器主动关闭全部订阅连接
 
 ### MCP 工具端点（AI host 接入，设计文档 `docs/developer/mcp-server.md`）
@@ -314,21 +313,21 @@ falcon-mcp [OPTIONS]
   不存在等）→ `isError: true` + `content[0].text = "Error(<code>):
   <message>"`；翻译层/分发抛异常 → -32603（异常边界防 terminate）
 - 工具清单（`tools/list` 静态 schema，全部 `additionalProperties:false` +
-  `title` + annotations；`tools/call` 翻译到既有 aria2/falcon RPC，零新增业务
+  `title` + annotations；`tools/call` 翻译到既有 Falcon RPC，零新增业务
   逻辑；成功结果 `structuredContent` 携带与 text 一致的结构体）：
 
 | 工具 | 映射 | annotations 要点 |
 |------|------|------------------|
-| `falcon_add_download` | `aria2.addUri`（`output_dir`/`filename`→`dir`/`out`；`options` 白名单外键报 Unsupported option；同名键冲突报 Conflicting arguments） | `readOnlyHint:false` |
+| `falcon_add_download` | `falcon.task.create`（`output_dir`/`filename`→`dir`/`out`；`options` 白名单外键报 Unsupported option；同名键冲突报 Conflicting arguments） | `readOnlyHint:false` |
 | `falcon_list_tasks` | `tellActive`+`tellWaiting`+`tellStopped` 聚合（`status` 默认 all：三队列合并后按 offset/limit 切片） | `readOnlyHint:true` |
-| `falcon_get_task` | `aria2.tellStatus`（含 BT 做种扩展字段） | `readOnlyHint:true` |
-| `falcon_pause_task` / `falcon_resume_task` | `aria2.pause` / `aria2.unpause` | — |
-| `falcon_remove_task` | `aria2.remove` / `forceRemove`（`force:true`） | `destructiveHint:true` |
-| `falcon_pause_all` / `falcon_resume_all` | `aria2.pauseAll` / `unpauseAll` | `pause_all` 带 `destructiveHint:true` |
-| `falcon_get_global_stats` | `aria2.getGlobalStat` | `readOnlyHint:true` |
-| `falcon_get_task_files` | `aria2.getFiles` | `readOnlyHint:true` |
-| `falcon_get_global_option` | `aria2.getGlobalOption`（全量选项表，aria2 字符串值） | `readOnlyHint:true` |
-| `falcon_set_global_option` | `aria2.changeGlobalOption`（`options` 对象透传；未知键/非法值由 daemon 侧业务错误 code 1 → isError） | — |
+| `falcon_get_task` | `falcon.task.get`（含 BT 做种扩展字段） | `readOnlyHint:true` |
+| `falcon_pause_task` / `falcon_resume_task` | `falcon.task.pause` / `falcon.task.resume` | — |
+| `falcon_remove_task` | falcon.task.cancel | destructiveHint=true |
+| `falcon_pause_all` / `falcon_resume_all` | `falcon.task.pauseAll` / `unpauseAll` | `pause_all` 带 `destructiveHint:true` |
+| `falcon_get_global_stats` | `falcon.daemon.stats` | `readOnlyHint:true` |
+| `falcon_get_task_files` | `falcon.task.files` | `readOnlyHint:true` |
+| `falcon_get_global_option` | `falcon.daemon.options`（全量选项表，字符串值） | `readOnlyHint:true` |
+| `falcon_set_global_option` | `falcon.daemon.configure`（`options` 对象透传；未知键/非法值由 daemon 侧业务错误 code 1 → isError） | — |
 | `falcon_stop_seeding` | `falcon.stopSeeding`（code 1 非做种/code 2 不存在 → isError） | — |
 | `falcon_pair_start` / `falcon_pair_status` / `falcon_pair_enter` | `falcon.pairStart` / `falcon.pairStatus` / `falcon.pairEnter`（DDC-005c：薄直通，业务错误与 JSON-RPC 同码同文案 → isError） | — |
 | `falcon_connection_status` / `falcon_connection_probe` | `falcon.connectionStatus`（可选 `device_id` 过滤）/ `falcon.connectionProbe`（`host`+整数 `port` 1-65535，越界报协议 -32602） | `readOnlyHint:true` |
@@ -352,7 +351,7 @@ falcon-mcp [OPTIONS]
   不关连接（断开感知靠客户端 recv：对端 EOF / 服务器停机 shutdown）
 - 通知：与 WS 订阅同源（同一 `broadcast_notification`，引擎事件经
   RpcEventBridge），每条通知一行 `data: <JSON-RPC 通知信封>\n\n`；
-  通知清单同 WS 表（`aria2.onDownload*` 五种 + `falcon.onProgress`）
+  通知清单同 WS 表（`falcon.task*` 五种 + `falcon.onProgress`）
 - 断开与重连：客户端断开或服务器停机时流拆除；host 侧重连 = 重新 GET
   （会话仍有效时无需重新 initialize；准入仅发生在开流时刻）
 - 阶段 2 三增量全部落地（2026-10-08 收口）：全局选项与做种工具（13 工具）、
@@ -366,7 +365,7 @@ falcon-mcp [OPTIONS]
 
 ### 停机
 
-`aria2.forceShutdown`/`shutdown` 调用 `set_shutdown_handler` 注册的回调
+`falcon.daemon.shutdown`/`shutdown` 调用 `set_shutdown_handler` 注册的回调
 （main.cpp 接线 `DaemonManager::request_stop()`），走正常停机流程：
 暂停全部任务 → 排水等待 → 状态落库（未完成任务以 Paused 入库，重启可恢复）。
 
@@ -413,7 +412,7 @@ RPC 的 `pauseAll`/`unpauseAll`/`removeDownloadResult`/`purgeDownloadResult`
 | 测试目标 | 文件 | 覆盖 |
 |----------|------|------|
 | `falcon_daemon_rpc_tests` | `json_rpc_server_test.cpp` `websocket_test.cpp` `mcp_server_test.cpp` `mcp_stdio_test.cpp` | RPC 基础；WebSocket 帧协议/握手/通知/节流/停机；MCP 握手/会话/鉴权/版本协商/帧语义/工具翻译层；MCP stdio 薄壳桥逻辑（fake 传输 8 用例）+ 真 curl 回环 e2e；MCP SSE 通知流（准入三态/扇出/停机/断开/CORS） |
-| `falcon_daemon_rpc_client_tests` | `json_rpc_client_test.cpp` `aria2_snapshots_test.cpp` `websocket_rpc_client_test.cpp` | 客户端 × 真实服务器回环 + 快照转换 + WS 客户端事件流 |
+| `falcon_daemon_rpc_client_tests` | `json_rpc_client_test.cpp` `rpc_snapshots_test.cpp` `websocket_rpc_client_test.cpp` | 客户端 × 真实服务器回环 + 快照转换 + WS 客户端事件流 |
 | `falcon_daemon_rpc_coverage_tests` | `json_rpc_server_coverage_test.cpp` | HTTP 层 + 全方法 |
 | `falcon_daemon_rpc_storage_tests` | `json_rpc_storage_test.cpp` | RPC × storage 集成（回落/删除联动/批量落库/停机回调） |
 | `falcon_daemon_storage_tests` | `task_storage_test.cpp` `task_storage_listener_test.cpp` | 持久化与监听器 |
@@ -450,20 +449,20 @@ Restart=on-failure
 WantedBy=multi-user.target
 ```
 
-### Q2：如何用 aria2 客户端对接？
+### Q2：如何调用 Falcon RPC？
 
-任意 aria2 JSON-RPC 客户端均可，例如 curl：
+任意 Falcon JSON-RPC 客户端均可，例如 curl：
 
 ```bash
 curl http://127.0.0.1:6800/jsonrpc -d '
-  {"jsonrpc":"2.0","id":"1","method":"aria2.addUri",
+  {"jsonrpc":"2.0","id":"1","method":"falcon.task.create",
    "params":["token:YOUR_TOKEN",["https://example.com/file.bin"]]}'
 ```
 
 ### Q3：如何监控 Daemon 状态？
 
-- 通过 RPC 调用 `aria2.getGlobalStat` / `aria2.tellActive`
-- `aria2.getSessionInfo` 获取本次会话 id
+- 通过 RPC 调用 `falcon.daemon.stats` / `falcon.task.active`
+- `falcon.daemon.session` 获取本次会话 id
 
 ---
 

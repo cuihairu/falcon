@@ -113,7 +113,7 @@ TEST(SwarmDaemonE2E, AnnounceQueryThenDeleteRetracts) {
 
     // 触发下载（HTTP GET → 完成后公告）
     const std::string out_path = dir + "/payload.bin";
-    auto add = rpc_call(daemon_port, "aria2.addUri",
+    auto add = rpc_call(daemon_port, "falcon.task.create",
                         nlohmann::json::array(
                             {nlohmann::json::array({mirror.url()}),
                              nlohmann::json{{"dir", dir},
@@ -265,7 +265,7 @@ TEST(SwarmDaemonE2E, RendezvousKilledMidDownloadIsTransparent) {
 
     // 两端各起下载
     auto start_dl = [&](NodeProc& n, std::uint16_t port) {
-        return rpc_call(port, "aria2.addUri",
+        return rpc_call(port, "falcon.task.create",
                         nlohmann::json::array(
                             {nlohmann::json::array({mirror.url()}),
                              nlohmann::json{{"dir", n.dir},
@@ -281,7 +281,7 @@ TEST(SwarmDaemonE2E, RendezvousKilledMidDownloadIsTransparent) {
     // 下载进行中杀掉 Rendezvous（硬杀，模拟崩溃）
     ASSERT_TRUE(wait_until(
         [&] {
-            auto r = rpc_call(a_port, "aria2.tellActive", nlohmann::json::array());
+            auto r = rpc_call(a_port, "falcon.task.active", nlohmann::json::array());
             return !r.value("result", nlohmann::json::array()).empty();
         },
         15000));
@@ -348,7 +348,7 @@ TEST(SwarmDaemonE2E, DefaultOffAnnouncesNothing) {
 
     // 下载完成后仍无公告（query 命中空）
     const std::string out_path = dir + "/payload.bin";
-    const auto add = rpc_call(daemon_port, "aria2.addUri",
+    const auto add = rpc_call(daemon_port, "falcon.task.create",
                               nlohmann::json::array(
                                   {nlohmann::json::array({mirror.url()}),
                                    nlohmann::json{{"dir", dir},

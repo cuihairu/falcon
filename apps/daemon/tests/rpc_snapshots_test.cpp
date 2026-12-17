@@ -1,6 +1,6 @@
-// aria2 JSON → TaskSnapshot/GlobalStats 转换层单元测试（纯函数，无 IO）
+// Falcon JSON → TaskSnapshot/GlobalStats 转换层单元测试（纯函数，无 IO）
 
-#include "rpc/aria2_snapshots.hpp"
+#include "rpc/rpc_snapshots.hpp"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -10,35 +10,35 @@ namespace {
 using json = nlohmann::json;
 using falcon::daemon::rpc::TaskSnapshot;
 using falcon::daemon::rpc::snapshot_from_status_json;
-using falcon::daemon::rpc::task_state_from_aria2_json;
+using falcon::daemon::rpc::task_state_from_rpc_json;
 using falcon::daemon::rpc::snapshots_from_status_array;
 using falcon::daemon::rpc::stats_from_global_stat_json;
 using falcon::daemon::rpc::task_id_from_gid;
-using falcon::daemon::rpc::task_status_from_aria2_string;
+using falcon::daemon::rpc::task_status_from_rpc_string;
 
-TEST(Aria2TaskStateContract, ParsesLargeCountersAndPreservesMissingVsZero) {
+TEST(RpcTaskStateContract, ParsesLargeCountersAndPreservesMissingVsZero) {
     json status = {{"gid", "0000000000000001"}, {"status", "active"},
                    {"totalLength", "18446744073709551615"},
                    {"completedLength", "0"}, {"downloadSpeed", "17"},
                    {"numSeeders", "0"}};
-    auto state = task_state_from_aria2_json(status);
+    auto state = task_state_from_rpc_json(status);
     ASSERT_TRUE(state);
     EXPECT_EQ(state->total_bytes, UINT64_MAX);
     ASSERT_TRUE(state->peer_count);
     EXPECT_EQ(*state->peer_count, 0u);
     status.erase("numSeeders");
-    state = task_state_from_aria2_json(status);
+    state = task_state_from_rpc_json(status);
     ASSERT_TRUE(state);
     EXPECT_FALSE(state->peer_count);
 }
 
-TEST(Aria2TaskStateContract, RejectsOverflowAndUnknownState) {
+TEST(RpcTaskStateContract, RejectsOverflowAndUnknownState) {
     json status = {{"gid", "1"}, {"status", "active"},
                    {"totalLength", "18446744073709551616"}};
-    EXPECT_FALSE(task_state_from_aria2_json(status));
+    EXPECT_FALSE(task_state_from_rpc_json(status));
     status["totalLength"] = "0";
     status["status"] = "mystery";
-    EXPECT_FALSE(task_state_from_aria2_json(status));
+    EXPECT_FALSE(task_state_from_rpc_json(status));
 }
 
 json make_status() {
@@ -61,7 +61,7 @@ json make_status() {
     };
 }
 
-TEST(Aria2SnapshotsTest, ParsesFullStatusObject) {
+TEST(RpcSnapshotsTest, ParsesFullStatusObject) {
     auto snap = snapshot_from_status_json(make_status());
     ASSERT_TRUE(snap.has_value());
     EXPECT_EQ(snap->id, 42u);
@@ -76,17 +76,17 @@ TEST(Aria2SnapshotsTest, ParsesFullStatusObject) {
     EXPECT_FALSE(snap->is_finished());
 }
 
-TEST(Aria2SnapshotsTest, MapsAllAria2StatusStrings) {
-    EXPECT_EQ(task_status_from_aria2_string("active"), falcon::TaskStatus::Downloading);
-    EXPECT_EQ(task_status_from_aria2_string("waiting"), falcon::TaskStatus::Pending);
-    EXPECT_EQ(task_status_from_aria2_string("paused"), falcon::TaskStatus::Paused);
-    EXPECT_EQ(task_status_from_aria2_string("complete"), falcon::TaskStatus::Completed);
-    EXPECT_EQ(task_status_from_aria2_string("error"), falcon::TaskStatus::Failed);
-    EXPECT_EQ(task_status_from_aria2_string("removed"), falcon::TaskStatus::Cancelled);
-    EXPECT_FALSE(task_status_from_aria2_string("bogus").has_value());
+TEST(RpcSnapshotsTest, MapsAllRpcStatusStrings) {
+    EXPECT_EQ(task_status_from_rpc_string("active"), falcon::TaskStatus::Downloading);
+    EXPECT_EQ(task_status_from_rpc_string("waiting"), falcon::TaskStatus::Pending);
+    EXPECT_EQ(task_status_from_rpc_string("paused"), falcon::TaskStatus::Paused);
+    EXPECT_EQ(task_status_from_rpc_string("complete"), falcon::TaskStatus::Completed);
+    EXPECT_EQ(task_status_from_rpc_string("error"), falcon::TaskStatus::Failed);
+    EXPECT_EQ(task_status_from_rpc_string("removed"), falcon::TaskStatus::Cancelled);
+    EXPECT_FALSE(task_status_from_rpc_string("bogus").has_value());
 }
 
-TEST(Aria2SnapshotsTest, CompletedWithoutProgressDataIsFull) {
+TEST(RpcSnapshotsTest, CompletedWithoutProgressDataIsFull) {
     auto status = make_status();
     status["status"] = "complete";
     status["completedLength"] = "1000";
@@ -103,7 +103,7 @@ TEST(Aria2SnapshotsTest, CompletedWithoutProgressDataIsFull) {
     EXPECT_DOUBLE_EQ(snap->progress, 1.0);
 }
 
-TEST(Aria2SnapshotsTest, ErrorStatusCarriesMessage) {
+TEST(RpcSnapshotsTest, ErrorStatusCarriesMessage) {
     auto status = make_status();
     status["status"] = "error";
     status["errorMessage"] = "host unreachable";
@@ -114,7 +114,7 @@ TEST(Aria2SnapshotsTest, ErrorStatusCarriesMessage) {
     EXPECT_TRUE(snap->is_finished());
 }
 
-TEST(Aria2SnapshotsTest, RejectsMalformedObjects) {
+TEST(RpcSnapshotsTest, RejectsMalformedObjects) {
     EXPECT_FALSE(snapshot_from_status_json(json::array()).has_value());
     EXPECT_FALSE(snapshot_from_status_json(json{{"status", "active"}}).has_value());
     EXPECT_FALSE(snapshot_from_status_json(json{{"gid", "zzzz", "status", "active"}}).has_value());
@@ -124,7 +124,7 @@ TEST(Aria2SnapshotsTest, RejectsMalformedObjects) {
     EXPECT_FALSE(snapshot_from_status_json(bad_status).has_value());
 }
 
-TEST(Aria2SnapshotsTest, ParsesArraysAndSkipsBadEntries) {
+TEST(RpcSnapshotsTest, ParsesArraysAndSkipsBadEntries) {
     auto good = make_status();
     auto arr = json::array({good, json{{"gid", "no-status"}}, "garbage"});
     auto snaps = snapshots_from_status_array(arr);
@@ -135,7 +135,7 @@ TEST(Aria2SnapshotsTest, ParsesArraysAndSkipsBadEntries) {
     EXPECT_TRUE(snapshots_from_status_array(json::object()).empty());
 }
 
-TEST(Aria2SnapshotsTest, ToleratesNumericAndEmptyFields) {
+TEST(RpcSnapshotsTest, ToleratesNumericAndEmptyFields) {
     auto status = make_status();
     status["totalLength"] = 4096;       // 数字而非字符串
     status["completedLength"] = nullptr; // 缺失按 0
@@ -149,7 +149,7 @@ TEST(Aria2SnapshotsTest, ToleratesNumericAndEmptyFields) {
 
 // 字符串字段的非数字形态：完全非数字（stoull 抛 invalid_argument）
 // 按异常回退 0；前导数字后缀垃圾按 stoull 截断语义取前导值
-TEST(Aria2SnapshotsTest, NonNumericStringFieldsFallBackToZero) {
+TEST(RpcSnapshotsTest, NonNumericStringFieldsFallBackToZero) {
     auto status = make_status();
     status["totalLength"] = "abc";
     status["completedLength"] = "12abc";
@@ -161,7 +161,7 @@ TEST(Aria2SnapshotsTest, NonNumericStringFieldsFallBackToZero) {
     EXPECT_EQ(snap->speed, 0u);
 }
 
-TEST(Aria2SnapshotsTest, ParsesGlobalStat) {
+TEST(RpcSnapshotsTest, ParsesGlobalStat) {
     auto stats = stats_from_global_stat_json(json{
         {"downloadSpeed", "2048"},
         {"numActive", "2"},
@@ -183,7 +183,7 @@ TEST(Aria2SnapshotsTest, ParsesGlobalStat) {
     EXPECT_EQ(empty->total_tasks(), 0u);
 }
 
-TEST(Aria2SnapshotsTest, ParsesGidForms) {
+TEST(RpcSnapshotsTest, ParsesGidForms) {
     EXPECT_EQ(task_id_from_gid("00000000000000ff"), falcon::TaskId{255});
     EXPECT_EQ(task_id_from_gid("ff"), falcon::TaskId{255});
     EXPECT_EQ(task_id_from_gid("0xFF"), falcon::TaskId{255});
@@ -195,7 +195,7 @@ TEST(Aria2SnapshotsTest, ParsesGidForms) {
 
 // tellStatus 精简视图可能没有 files/uris——url 从扩展字段回退，
 // output_path 无可回退来源按空串解析（快照其余字段照常生成）
-TEST(Aria2SnapshotsTest, FallsBackToUrlExtensionWithoutFiles) {
+TEST(RpcSnapshotsTest, FallsBackToUrlExtensionWithoutFiles) {
     auto status = make_status();
     status.erase("files");
     status["url"] = "http://example.com/file.bin";
@@ -211,7 +211,7 @@ TEST(Aria2SnapshotsTest, FallsBackToUrlExtensionWithoutFiles) {
 
 // Falcon 扩展做种字段：seededSeconds(数字)/seedingActive(布尔)/
 // seedStopReason(字符串) 原样读入快照（非 BT 缺省为零/空）。
-TEST(Aria2SnapshotsTest, ParsesSeedMetricExtensionFields) {
+TEST(RpcSnapshotsTest, ParsesSeedMetricExtensionFields) {
     auto status = make_status();
     status["seedUploadedBytes"] = "7777";
     status["uploadSpeed"] = "904";
@@ -235,7 +235,7 @@ TEST(Aria2SnapshotsTest, ParsesSeedMetricExtensionFields) {
 
 // 做种字段类型不符：seededSeconds 字符串 / seedingActive 数字 /
 // seedStopReason 非字符串 → 保持默认值（零/空），不抛。
-TEST(Aria2SnapshotsTest, SeedMetricFieldsWrongTypesKeepDefaults) {
+TEST(RpcSnapshotsTest, SeedMetricFieldsWrongTypesKeepDefaults) {
     auto status = make_status();
     status["seededSeconds"] = "not-a-number";
     status["seedingActive"] = 1;
@@ -253,7 +253,7 @@ TEST(Aria2SnapshotsTest, SeedMetricFieldsWrongTypesKeepDefaults) {
 
 // Falcon 扩展字段 completedAt：字符串 epoch 秒 → 快照 completed_at
 // （todo UI-DL-002；桌面「完成时间」列数据源）
-TEST(Aria2SnapshotsTest, CompletedAtParsesFromExtensionField) {
+TEST(RpcSnapshotsTest, CompletedAtParsesFromExtensionField) {
     auto status = make_status();
     status["completedAt"] = "1764730000";
     auto snap = snapshot_from_status_json(status);
@@ -264,7 +264,7 @@ TEST(Aria2SnapshotsTest, CompletedAtParsesFromExtensionField) {
 
 // 旧版 daemon 无 completedAt 字段 → unset（UI 显示空值）；
 // 0 值与非法字符串同样按 unset 收口
-TEST(Aria2SnapshotsTest, CompletedAtAbsentOrInvalidMeansUnset) {
+TEST(RpcSnapshotsTest, CompletedAtAbsentOrInvalidMeansUnset) {
     auto snap = snapshot_from_status_json(make_status());
     ASSERT_TRUE(snap.has_value());
     EXPECT_FALSE(snap->completed_at.has_value());
@@ -284,7 +284,7 @@ TEST(Aria2SnapshotsTest, CompletedAtAbsentOrInvalidMeansUnset) {
 
 // Falcon 扩展节点计数字段（todo UI-DL-004）：numSeeders/connections
 // 字符串形式（与 aria2 数字字符串化约定一致）→ 快照可空计数
-TEST(Aria2SnapshotsTest, PeerCountFieldsParseFromExtensionFields) {
+TEST(RpcSnapshotsTest, PeerCountFieldsParseFromExtensionFields) {
     auto status = make_status();
     status["numSeeders"] = "3";
     status["connections"] = "10";
@@ -299,7 +299,7 @@ TEST(Aria2SnapshotsTest, PeerCountFieldsParseFromExtensionFields) {
 // 来源细分节点计数字段（todo UI-FIND-002）：dhtNodes/trackerNodes/
 // pexNodes 字符串/数字双形态 → 快照可空计数；缺失 = unset（未知来源
 // 显示空值）
-TEST(Aria2SnapshotsTest, PeerSourceFieldsParseAndStayUnsetWhenAbsent) {
+TEST(RpcSnapshotsTest, PeerSourceFieldsParseAndStayUnsetWhenAbsent) {
     auto status = make_status();
     status["dhtNodes"] = "6";
     status["trackerNodes"] = 4;
@@ -328,7 +328,7 @@ TEST(Aria2SnapshotsTest, PeerSourceFieldsParseAndStayUnsetWhenAbsent) {
 }
 
 // 0 是真实计数（已连接但无可用种子）→ 有值，不与缺失混淆
-TEST(Aria2SnapshotsTest, PeerCountZeroIsAPresentCount) {
+TEST(RpcSnapshotsTest, PeerCountZeroIsAPresentCount) {
     auto status = make_status();
     status["numSeeders"] = 0;
     status["connections"] = "0";
@@ -341,7 +341,7 @@ TEST(Aria2SnapshotsTest, PeerCountZeroIsAPresentCount) {
 }
 
 // 缺失（单源协议/旧 daemon）/ 非法字符串 / 负数 → unset（UI 显示空值）
-TEST(Aria2SnapshotsTest, PeerCountFieldsAbsentOrInvalidMeansUnset) {
+TEST(RpcSnapshotsTest, PeerCountFieldsAbsentOrInvalidMeansUnset) {
     auto snap = snapshot_from_status_json(make_status());
     ASSERT_TRUE(snap.has_value());
     EXPECT_FALSE(snap->num_seeders.has_value());
@@ -361,7 +361,7 @@ TEST(Aria2SnapshotsTest, PeerCountFieldsAbsentOrInvalidMeansUnset) {
 }
 
 // Falcon 扩展校验字段组：进行中和终态均可读入，旧 daemon 缺省时保持 unset
-TEST(Aria2SnapshotsTest, VerificationFieldsParseFromExtensionFields) {
+TEST(RpcSnapshotsTest, VerificationFieldsParseFromExtensionFields) {
     auto status = make_status();
     status["verificationAlgorithm"] = "sha-256";
     status["verificationExpected"] = "aa11";
@@ -394,7 +394,7 @@ TEST(Aria2SnapshotsTest, VerificationFieldsParseFromExtensionFields) {
 }
 
 // 缺失（无校验源协议/旧 daemon）或 status 非法 → 整组 unset
-TEST(Aria2SnapshotsTest, VerificationFieldsAbsentOrInvalidMeansUnset) {
+TEST(RpcSnapshotsTest, VerificationFieldsAbsentOrInvalidMeansUnset) {
     auto snap = snapshot_from_status_json(make_status());
     ASSERT_TRUE(snap.has_value());
     EXPECT_FALSE(snap->verification.has_value());
@@ -415,7 +415,7 @@ TEST(Aria2SnapshotsTest, VerificationFieldsAbsentOrInvalidMeansUnset) {
 #include <chrono>
 #include <memory>
 
-TEST(Aria2SnapshotsTest, EngineStatusJsonWritesCompletedAtOnceFinished) {
+TEST(RpcSnapshotsTest, EngineStatusJsonWritesCompletedAtOnceFinished) {
     falcon::DownloadOptions options;
     const auto task = std::make_shared<falcon::DownloadTask>(
         0x2a, "http://example.com/done.bin", options);
@@ -432,7 +432,7 @@ TEST(Aria2SnapshotsTest, EngineStatusJsonWritesCompletedAtOnceFinished) {
     EXPECT_LE(epoch, before + 5);
 }
 
-TEST(Aria2SnapshotsTest, EngineStatusJsonOmitsCompletedAtWhenUnfinished) {
+TEST(RpcSnapshotsTest, EngineStatusJsonOmitsCompletedAtWhenUnfinished) {
     falcon::DownloadOptions options;
     const auto task = std::make_shared<falcon::DownloadTask>(
         0x2b, "http://example.com/active.bin", options);
@@ -443,8 +443,8 @@ TEST(Aria2SnapshotsTest, EngineStatusJsonOmitsCompletedAtWhenUnfinished) {
 }
 
 // 引擎任务已发布节点计数（todo UI-DL-004）→ tellStatus 写出
-// numSeeders/connections（aria2 同名字段，字符串化形式）
-TEST(Aria2SnapshotsTest, EngineStatusJsonWritesPeerCountsWhenPublished) {
+// numSeeders/connections（RPC 同名字段，字符串化形式）
+TEST(RpcSnapshotsTest, EngineStatusJsonWritesPeerCountsWhenPublished) {
     falcon::DownloadOptions options;
     const auto task = std::make_shared<falcon::DownloadTask>(
         0x2c, "magnet:?xt=urn:btih:abc", options);
@@ -463,7 +463,7 @@ TEST(Aria2SnapshotsTest, EngineStatusJsonWritesPeerCountsWhenPublished) {
 }
 
 // 单源协议（HTTP/FTP）从未发布 → 字段整体省略，桌面端区分「缺失」与 0
-TEST(Aria2SnapshotsTest, EngineStatusJsonOmitsPeerCountsWhenUnpublished) {
+TEST(RpcSnapshotsTest, EngineStatusJsonOmitsPeerCountsWhenUnpublished) {
     falcon::DownloadOptions options;
     const auto task = std::make_shared<falcon::DownloadTask>(
         0x2d, "http://example.com/single.bin", options);
@@ -475,7 +475,7 @@ TEST(Aria2SnapshotsTest, EngineStatusJsonOmitsPeerCountsWhenUnpublished) {
 }
 
 // 引擎任务已发布校验结果（todo UI-DL-005）→ tellStatus 写出四字段组
-TEST(Aria2SnapshotsTest, EngineStatusJsonWritesVerificationWhenPublished) {
+TEST(RpcSnapshotsTest, EngineStatusJsonWritesVerificationWhenPublished) {
     falcon::DownloadOptions options;
     const auto task = std::make_shared<falcon::DownloadTask>(
         0x2e, "doc.meta4", options);
@@ -507,7 +507,7 @@ TEST(Aria2SnapshotsTest, EngineStatusJsonWritesVerificationWhenPublished) {
 }
 
 // 未发布校验结果 → 字段组整体省略（无校验源协议，UI 显示空值）
-TEST(Aria2SnapshotsTest, EngineStatusJsonOmitsVerificationWhenUnpublished) {
+TEST(RpcSnapshotsTest, EngineStatusJsonOmitsVerificationWhenUnpublished) {
     falcon::DownloadOptions options;
     const auto task = std::make_shared<falcon::DownloadTask>(
         0x2f, "http://example.com/single.bin", options);

@@ -11,8 +11,7 @@
   跨平台的 C++ 传输引擎,统一承载 HTTP、FTP、SFTP、WebDAV、对象存储与
   P2P 资源的下载与访问,以 CLI、Daemon、桌面端多形态交付。传输底座基于
   开源组件:libcurl、OpenSSL、libtorrent、libssh2 承载各协议数据面;
-  下载统一使用单一 V1 引擎(libcurl 路径),无引擎版本开关,aria2 兼容
-  参数/RPC 参照 aria2 的语义实现。
+  下载统一使用单一 V1 引擎(libcurl 路径),外部控制使用 Falcon 原生 JSON-RPC。
 
   [English](README.md) | [中文](README.zh.md)
 </div>
@@ -54,8 +53,8 @@
   | **资源访问**(默认开) | S3、OSS、COS、Kodo、又拍云 | 对象存储(SigV4)、远程浏览、资源搜索 |
 - **Metalink**:RFC 5854 `.meta4` / Metalink3 `.metalink` 镜像列表,发布前整文件哈希校验;
   多源分段下载当前未启用
-- **守护进程与 RPC 服务** (`falcon-daemon`):aria2 兼容 JSON-RPC,同端口 HTTP +
-  WebSocket(可直接对接 AriaNg),实时事件流(下载开始/暂停/完成/出错/进度),
+- **守护进程与 RPC 服务** (`falcon-daemon`):Falcon 原生 JSON-RPC,同端口 HTTP +
+  WebSocket,实时事件流(下载开始/暂停/完成/出错/进度),
   SQLite 任务持久化与重启恢复,`daemon.json` 配置与 SIGHUP 热重载,
   MCP 工具端点(`/mcp`,供 AI 助手调用)
 - **P2SP 网络** (`falcon-swarmd`):独立部署的会合服务(节点发现:Ed25519 挑战认证、
@@ -149,7 +148,7 @@ background scripts + gecko id）。Firefox 侧仅支持临时加载：
 
 每日构建附带全静态 musl ipk 包（`falcon_*_x86_64.ipk`、`falcon_*_aarch64.ipk`、
 `luci-app-falcon_*_all.ipk`、`app-meta-falcon_*_all.ipk`、`SHA256SUMS`），
-提供 daemon（aria2 兼容 JSON-RPC）、procd init 与 LuCI 传输面板：
+提供 daemon（Falcon 原生 JSON-RPC）、procd init 与 LuCI 传输面板：
 
 ```bash
 # 在路由器上（先校验 SHA256SUMS，再装三个包）
@@ -159,7 +158,7 @@ opkg install falcon_*_x86_64.ipk luci-app-falcon_*_all.ipk app-meta-falcon_*_all
 1. 启用并启动：LuCI「服务 → Falcon」里勾选启用（或 `uci set falcon.falcon.enabled=1 && uci commit falcon`），
    然后 `/etc/init.d/falcon start`。procd init 每次启动时从 UCI 渲染
    `/var/etc/falcon-daemon.json`。
-2. 传输面板：「服务 → Falcon」展示服务状态、活动传输（aria2 `tellActive`）、
+2. 传输面板：「服务 → Falcon」展示服务状态、活动传输（`falcon.task.active`）、
    全局统计与最近日志；经 daemon JSON-RPC 可添加/暂停/继续/删除任务。
 3. `/etc/config/falcon` 与 `/etc/init.d/falcon` 是 conffile——升级保留你的修改。
    RPC 默认监听 `127.0.0.1:6800`（设 `falcon.falcon.rpc_listen_host` 可对局域网开放）。
@@ -401,7 +400,7 @@ HTTP、FTP、BitTorrent、SFTP、WebDAV、Metalink、云存储、资源浏览/�
 - [x] HTTP/HTTPS、FTP/FTPS 插件
 - [x] Metalink 下载（镜像列表 + 整文件哈希校验；多源分段拉取当前未启用）
 - [x] 命令行工具（60+ aria2 兼容参数）
-- [x] Daemon：aria2 兼容 JSON-RPC（HTTP + WebSocket 事件流）、SQLite 持久化、SIGHUP 热重载、MCP 工具端点（13 工具）
+- [x] Daemon：Falcon 原生 JSON-RPC（HTTP + WebSocket 事件流）、SQLite 持久化、SIGHUP 热重载、MCP 工具端点（13 工具）
 - [x] P2SP 阶段 1+2：falcon-swarmd 会合服务，daemon 公告/撤销 + TTL 续期，RPC falcon.swarm.status/setShare，CLI --swarm-server，内置 /by-sha256 数据服务，swarm 源的可发现/公告（NAT 过滤 + 哈希校验；多源镜像拉取当前未启用）
 - [x] 桌面应用（Qt6，Fluent 设计、亮暗主题、云盘浏览）
 - [x] 迅雷经典链接：解析 + 委托下载经共用入口在 CLI/daemon/桌面三入口验收

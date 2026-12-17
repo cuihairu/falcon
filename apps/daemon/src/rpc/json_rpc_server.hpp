@@ -77,7 +77,7 @@ public:
 
     uint16_t port() const noexcept { return config_.listen_port; }
 
-    /// 注册进程级停机回调（aria2.forceShutdown / aria2.shutdown 触发）。
+    /// 注册进程级停机回调（falcon.daemon.shutdown / falcon.daemon.shutdown 触发）。
     /// 回调在 RPC 工作线程上执行，实现方需能从任意线程安全地请求停机。
     void set_shutdown_handler(std::function<void()> handler);
 
@@ -121,7 +121,7 @@ public:
     void set_transfer_transport(RpcTransferTransport* transport);
 
     /// 按设备能力门（todo DDC-008b/008c）：设岗后，任务管理面
-    ///（aria2 任务增删改查 + falcon.moveTask/renameTask/stopSeeding）
+    ///（Falcon 任务增删改查 + falcon.moveTask/renameTask/stopSeeding）
     /// 与存储浏览面（falcon.listDir/listStorages/listStorageDir）在
     /// token 闸门之后再查调用方设备授权。设备身份取 HTTP 头
     /// X-Falcon-Device（调用方自报；通道级强身份随 DDC-002b 接管——
@@ -173,7 +173,7 @@ public:
     /// 对后续到达的请求立即生效，已建立的 WebSocket 会话不受影响。
     void update_auth(std::string secret, bool allow_origin_all);
 
-    /// aria2/system 方法分发（原 handle_jsonrpc 内联 lambda 提取），
+    /// Falcon/system 方法分发（原 handle_jsonrpc 内联 lambda 提取），
     /// MCP tools/call 翻译层复用同一方法面。params 为 JSON-RPC 形状
     ///（token 剥离后原样进入各 handler，形状随方法而定）；返回
     /// result 或 DispatchFailure 形状的业务错误。

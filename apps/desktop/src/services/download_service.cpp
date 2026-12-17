@@ -287,7 +287,7 @@ void DownloadService::remove_task_to_trash(falcon::TaskId id)
         }
 
         // 活动/暂停任务先取消（引擎 remove_task 只收终态；daemon 后端
-        // 无 cancel_task 语义，aria2.remove 本就对活动任务生效）
+        // 无 cancel_task 语义，falcon.task.cancel 本就对活动任务生效）
         if (was_active) {
             (void)backend_->cancel_task(id);
         }

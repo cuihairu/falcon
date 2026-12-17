@@ -86,10 +86,10 @@ TEST_F(MainIntegrationTest, RpcServerServesRequestsAndStopsCleanly) {
     EXPECT_TRUE(contains(*resp, "HTTP/1.1 200")) << *resp;
     EXPECT_TRUE(contains(*resp, "Access-Control-Allow-Origin: *")) << *resp;
     const auto body = http_body(*resp);
-    EXPECT_TRUE(contains(body, "aria2.addUri")) << body;
+    EXPECT_TRUE(contains(body, "falcon.task.create")) << body;
     EXPECT_TRUE(contains(body, "system.multicall")) << body;
 
-    const auto ver = http_post(port, make_rpc_body("aria2.getVersion", "[]"));
+    const auto ver = http_post(port, make_rpc_body("falcon.daemon.version", "[]"));
     ASSERT_TRUE(ver.has_value());
     EXPECT_TRUE(contains(http_body(*ver), "0.1.0")) << *ver;
 
@@ -121,7 +121,7 @@ TEST_F(MainIntegrationTest, RpcSecretEnforcesToken) {
     // Correct token -> success.
     resp = http_post(port, make_rpc_body("system.listMethods", "[\"token:int-test-token\"]"));
     ASSERT_TRUE(resp.has_value());
-    EXPECT_TRUE(contains(http_body(*resp), "aria2.addUri")) << *resp;
+    EXPECT_TRUE(contains(http_body(*resp), "falcon.task.create")) << *resp;
 
     proc_signal(p, SIGTERM);
     EXPECT_TRUE(proc_finish(p, 8000));
@@ -148,7 +148,7 @@ TEST_F(MainIntegrationTest, ConfFileReloadUpdatesSecretOnSighup) {
     // Old secret from the file works.
     auto resp = http_post(port, make_rpc_body("system.listMethods", "[\"token:reload-old-secret\"]"));
     ASSERT_TRUE(resp.has_value());
-    EXPECT_TRUE(contains(http_body(*resp), "aria2.addUri")) << *resp;
+    EXPECT_TRUE(contains(http_body(*resp), "falcon.task.create")) << *resp;
 
     // Rewrite the file with a new secret, then SIGHUP.
     write_conf("reload-new-secret");
@@ -158,7 +158,7 @@ TEST_F(MainIntegrationTest, ConfFileReloadUpdatesSecretOnSighup) {
     bool applied = false;
     for (int i = 0; i < 250 && !applied; ++i) {
         auto probe = http_post(port, make_rpc_body("system.listMethods", "[\"token:reload-new-secret\"]"));
-        applied = probe.has_value() && contains(http_body(*probe), "aria2.addUri");
+        applied = probe.has_value() && contains(http_body(*probe), "falcon.task.create");
         if (!applied) std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
     EXPECT_TRUE(applied) << "new secret never became active after SIGHUP";
@@ -201,7 +201,7 @@ TEST_F(MainIntegrationTest, ConfFileReloadKeepsRunningOnBrokenFile) {
     // Daemon is still alive and still authenticates with the old secret.
     auto resp = http_post(port, make_rpc_body("system.listMethods", "[\"token:survivor-secret\"]"));
     ASSERT_TRUE(resp.has_value()) << "daemon died after reloading a broken config";
-    EXPECT_TRUE(contains(http_body(*resp), "aria2.addUri")) << *resp;
+    EXPECT_TRUE(contains(http_body(*resp), "falcon.task.create")) << *resp;
 
     proc_signal(p, SIGTERM);
     EXPECT_TRUE(proc_finish(p, 8000));
@@ -227,7 +227,7 @@ TEST_F(MainIntegrationTest, DownloadOptionsFromConfigAndSighupReload) {
     ASSERT_TRUE(wait_until([&] { return tcp_connect(port); }, 8000));
 
     const auto body_with = [&](const std::string& params) {
-        return http_post(port, make_rpc_body("aria2.getGlobalOption", params));
+        return http_post(port, make_rpc_body("falcon.daemon.options", params));
     };
 
     // 配置文件的 download 节在启动时生效

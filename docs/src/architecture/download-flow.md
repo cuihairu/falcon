@@ -4,10 +4,15 @@
 
 ## 任务创建
 
-调用方先构造引擎，再添加任务：
+使用内置 HTTPS 处理器时，应用需链接启用 HTTP 支持的 `Falcon::protocols`，并在引擎初始化时注册处理器。只链接 `Falcon::core` 的应用可通过 `register_handler` 注入自己的实现。
 
 ```cpp
+#include <falcon/download_engine.hpp>
+#include <falcon/protocols/builtin_handlers.hpp>
+
+// 在应用初始化函数中执行
 falcon::DownloadEngine engine;
+engine.register_builtin_handlers(falcon::register_builtin_protocol_handlers);
 
 falcon::DownloadOptions options;
 options.max_connections = 5;

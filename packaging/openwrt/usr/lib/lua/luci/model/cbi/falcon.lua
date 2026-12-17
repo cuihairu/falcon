@@ -6,7 +6,7 @@ local sys = require("luci.sys")
 m = Map("falcon", translate("Falcon 下载"))
 m.description = translate(
 	"Falcon 是一个多协议下载引擎（HTTP/FTP/SFTP/WebDAV/Metalink），" ..
-	"提供 aria2 兼容的 JSON-RPC 接口。保存并应用后服务自动重启。")
+	"提供 Falcon JSON-RPC 接口。保存并应用后服务自动重启。")
 
 s = m:section(NamedSection, "falcon", "falcon", translate("服务设置"))
 s.addremove = false
@@ -34,12 +34,12 @@ o.description = translate(
 	"保存时留空则清除已有密钥。")
 
 o = s:option(Flag, "allow_origin_all", translate("允许跨域访问"))
-o.description = translate("允许任意 Origin 的 Web 页面调用 RPC（AriaNg 等前端需要）。")
+o.description = translate("允许任意 Origin 的 Web 页面调用 RPC。")
 
 o = s:option(Value, "download_dir", translate("下载目录"))
 o.default = "/mnt/downloads"
 o.description = translate(
-	"新任务的默认保存目录（按任务传给 aria2.addUri 的 dir 选项，" ..
+	"新任务的默认保存目录（按任务传给 falcon.task.create 的 dir 选项，" ..
 	"目录不存在时会自动创建）。路由器 /var 是内存盘，不要放在那里。")
 
 o = s:option(Value, "task_db_path", translate("任务数据库路径"))

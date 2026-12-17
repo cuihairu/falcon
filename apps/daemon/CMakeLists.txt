@@ -13,7 +13,7 @@ project(falcon-daemon
 # Dependencies
 # ============================================================================
 
-# JSON (required for aria2-compatible JSON-RPC daemon)
+# JSON (required for Falcon JSON-RPC daemon)
 find_package(nlohmann_json QUIET)
 if(NOT nlohmann_json_FOUND)
     message(WARNING "nlohmann_json not found: falcon-daemon targets will be skipped")

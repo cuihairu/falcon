@@ -92,7 +92,7 @@ struct AccountLedgerRig {
 
     json add_task(const std::string& claim)
     {
-        return call("aria2.addUri", claim,
+        return call("falcon.task.create", claim,
                     json::array({json::array({"test://acc006/x"})}));
     }
 };

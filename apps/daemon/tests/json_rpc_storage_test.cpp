@@ -310,7 +310,7 @@ protected:
 TEST_F(JsonRpcStorageTest, TellStatusFallsBackToStorageRecord) {
     seed_record(42, falcon::TaskStatus::Completed, "test://seed-42", 1000);
 
-    json resp = call("aria2.tellStatus", json::array({gid_of(42)}));
+    json resp = call("falcon.task.get", json::array({gid_of(42)}));
     ASSERT_TRUE(resp.contains("result")) << resp.dump();
     EXPECT_EQ(resp["result"]["status"], "complete");
     EXPECT_EQ(resp["result"]["completedLength"], "1000");
@@ -336,7 +336,7 @@ TEST_F(JsonRpcStorageTest, TellStatusReturnsCompletedAtFromRecord) {
     record.completed_at = completed;
     ASSERT_EQ(storage_->create_task(record), falcon::TaskId{43});
 
-    json resp = call("aria2.tellStatus", json::array({gid_of(43)}));
+    json resp = call("falcon.task.get", json::array({gid_of(43)}));
     ASSERT_TRUE(resp.contains("result")) << resp.dump();
     ASSERT_TRUE(resp["result"].contains("completedAt")) << resp.dump();
     EXPECT_EQ(resp["result"]["completedAt"].get<std::string>(), "1764730000");
@@ -346,12 +346,12 @@ TEST_F(JsonRpcStorageTest, TellStatusPrefersEngineState) {
     // 引擎任务与历史记录互不干扰：查询引擎任务返回引擎侧数据
     seed_record(42, falcon::TaskStatus::Completed, "test://seed-42", 1000);
 
-    json add = call("aria2.addUri",
+    json add = call("falcon.task.create",
                     json::array({json::array({"test://live"}),
-                                 json{{"dir", "/tmp"}, {"out", "engine.bin"}}}));
+                                 json{{"dir", ::testing::TempDir()}, {"out", "engine.bin"}}}));
     ASSERT_TRUE(add.contains("result")) << add.dump();
 
-    json resp = call("aria2.tellStatus", json::array({add["result"].get<std::string>()}));
+    json resp = call("falcon.task.get", json::array({add["result"].get<std::string>()}));
     ASSERT_TRUE(resp.contains("result")) << resp.dump();
     EXPECT_NE(resp["result"]["files"][0]["path"].get<std::string>().find("engine.bin"),
               std::string::npos);
@@ -361,9 +361,9 @@ TEST_F(JsonRpcStorageTest, AddUriPersistenceConflictRollsBackEngineTask) {
     seed_record(1, falcon::TaskStatus::Completed, "test://existing-id", 17);
 
     const auto response = call(
-        "aria2.addUri",
+        "falcon.task.create",
         json::array({json::array({"test://persistence-conflict"}),
-                     json{{"dir", "/tmp"}, {"out", "conflict.bin"}}}));
+                     json{{"dir", ::testing::TempDir()}, {"out", "conflict.bin"}}}));
 
     ASSERT_TRUE(response.contains("error")) << response.dump();
     EXPECT_EQ(response["error"]["code"], -32000);
@@ -373,7 +373,7 @@ TEST_F(JsonRpcStorageTest, AddUriPersistenceConflictRollsBackEngineTask) {
 }
 
 TEST_F(JsonRpcStorageTest, TellStatusUnknownGidIsError) {
-    json resp = call("aria2.tellStatus", json::array({"00000000000fffffff"}));
+    json resp = call("falcon.task.get", json::array({"00000000000fffffff"}));
     ASSERT_TRUE(resp.contains("error")) << resp.dump();
     EXPECT_EQ(resp["error"]["code"], 2);
 }
@@ -382,7 +382,7 @@ TEST_F(JsonRpcStorageTest, TellStoppedIncludesStorageHistory) {
     seed_record(42, falcon::TaskStatus::Completed, "test://seed-42", 1000);
     seed_record(43, falcon::TaskStatus::Failed, "test://seed-43", 400);
 
-    json resp = call("aria2.tellStopped", json::array({0, 10}));
+    json resp = call("falcon.task.stopped", json::array({0, 10}));
     ASSERT_TRUE(resp.contains("result")) << resp.dump();
     ASSERT_EQ(resp["result"].size(), 2u);
 
@@ -398,7 +398,7 @@ TEST_F(JsonRpcStorageTest, TellStoppedIncludesStorageHistory) {
 TEST_F(JsonRpcStorageTest, GetGlobalStatCountsStorageHistory) {
     seed_record(42, falcon::TaskStatus::Completed, "test://seed-42", 1000);
 
-    json resp = call("aria2.getGlobalStat", json::array());
+    json resp = call("falcon.daemon.stats", json::array());
     ASSERT_TRUE(resp.contains("result")) << resp.dump();
     EXPECT_EQ(resp["result"]["numStopped"].get<std::string>(), "1");
     EXPECT_EQ(resp["result"]["numActive"].get<std::string>(), "0");
@@ -406,15 +406,15 @@ TEST_F(JsonRpcStorageTest, GetGlobalStatCountsStorageHistory) {
 
 TEST_F(JsonRpcStorageTest, TellWaitingDeduplicatesEngineAndStorage) {
     // 引擎中的暂停任务与 storage 中同 id 的记录只应出现一次
-    json add = call("aria2.addUri",
+    json add = call("falcon.task.create",
                     json::array({json::array({"test://wait-me"}),
-                                 json{{"dir", "/tmp"}}}));
+                                 json{{"dir", ::testing::TempDir()}}}));
     ASSERT_TRUE(add.contains("result")) << add.dump();
 
-    json pause = call("aria2.pause", json::array({add["result"].get<std::string>()}));
+    json pause = call("falcon.task.pause", json::array({add["result"].get<std::string>()}));
     ASSERT_TRUE(pause.contains("result")) << pause.dump();
 
-    json resp = call("aria2.tellWaiting", json::array({0, 10}));
+    json resp = call("falcon.task.waiting", json::array({0, 10}));
     ASSERT_TRUE(resp.contains("result")) << resp.dump();
     EXPECT_EQ(resp["result"].size(), 1u);
     EXPECT_EQ(resp["result"][0]["status"], "paused");
@@ -428,13 +428,13 @@ TEST_F(JsonRpcStorageTest, GetOptionEchoesTaskOptions) {
     // addUri 阶段会真实创建输出目录，用平台临时目录保证各环境可写
     const std::string dir =
         (std::filesystem::temp_directory_path() / "falcon_rpc_getopt").string();
-    json add = call("aria2.addUri",
+    json add = call("falcon.task.create",
                     json::array({json::array({"test://opts"}),
                                  json{{"dir", dir}, {"out", "named.bin"},
                                       {"max-download-limit", "4096"}}}));
     ASSERT_TRUE(add.contains("result")) << add.dump();
 
-    json resp = call("aria2.getOption", json::array({add["result"].get<std::string>()}));
+    json resp = call("falcon.task.options", json::array({add["result"].get<std::string>()}));
     ASSERT_TRUE(resp.contains("result")) << resp.dump();
     EXPECT_EQ(resp["result"]["dir"], dir);
     EXPECT_EQ(resp["result"]["out"], "named.bin");
@@ -444,7 +444,7 @@ TEST_F(JsonRpcStorageTest, GetOptionEchoesTaskOptions) {
 TEST_F(JsonRpcStorageTest, GetFilesFromStorageRecord) {
     seed_record(42, falcon::TaskStatus::Completed, "test://seed-42", 1000);
 
-    json resp = call("aria2.getFiles", json::array({gid_of(42)}));
+    json resp = call("falcon.task.files", json::array({gid_of(42)}));
     ASSERT_TRUE(resp.contains("result")) << resp.dump();
     ASSERT_EQ(resp["result"].size(), 1u);
     EXPECT_EQ(resp["result"][0]["path"], "/downloads/seed_42.bin");
@@ -455,7 +455,7 @@ TEST_F(JsonRpcStorageTest, GetFilesFromStorageRecord) {
 TEST_F(JsonRpcStorageTest, GetUrisReturnsTaskUrl) {
     seed_record(42, falcon::TaskStatus::Completed, "test://seed-42", 1000);
 
-    json resp = call("aria2.getUris", json::array({gid_of(42)}));
+    json resp = call("falcon.task.sources", json::array({gid_of(42)}));
     ASSERT_TRUE(resp.contains("result")) << resp.dump();
     ASSERT_EQ(resp["result"].size(), 1u);
     EXPECT_EQ(resp["result"][0]["uri"], "test://seed-42");
@@ -468,17 +468,17 @@ TEST_F(JsonRpcStorageTest, GetUrisReturnsTaskUrl) {
 TEST_F(JsonRpcStorageTest, RemoveDownloadResultDeletesRecord) {
     seed_record(42, falcon::TaskStatus::Completed, "test://seed-42", 1000);
 
-    json resp = call("aria2.removeDownloadResult", json::array({gid_of(42)}));
+    json resp = call("falcon.history.remove", json::array({gid_of(42)}));
     ASSERT_TRUE(resp.contains("result")) << resp.dump();
     EXPECT_EQ(resp["result"], "OK");
     EXPECT_FALSE(storage_->task_exists(42));
 
-    json gone = call("aria2.tellStatus", json::array({gid_of(42)}));
+    json gone = call("falcon.task.get", json::array({gid_of(42)}));
     EXPECT_TRUE(gone.contains("error"));
 }
 
 TEST_F(JsonRpcStorageTest, RemoveDownloadResultUnknownGidIsError) {
-    json resp = call("aria2.removeDownloadResult", json::array({"00000000000ffffffe"}));
+    json resp = call("falcon.history.remove", json::array({"00000000000ffffffe"}));
     ASSERT_TRUE(resp.contains("error")) << resp.dump();
     EXPECT_EQ(resp["error"]["code"], 2);
 }
@@ -487,17 +487,17 @@ TEST_F(JsonRpcStorageTest, PurgeDownloadResultClearsEngineAndStorage) {
     seed_record(42, falcon::TaskStatus::Completed, "test://seed-42", 1000);
 
     // 制造一个引擎侧任务（阻塞中的非终态任务不会被 purge 波及）
-    json add = call("aria2.addUri",
+    json add = call("falcon.task.create",
                     json::array({json::array({"test://keep-active"}),
-                                 json{{"dir", "/tmp"}}}));
+                                 json{{"dir", ::testing::TempDir()}}}));
     ASSERT_TRUE(add.contains("result")) << add.dump();
 
-    json resp = call("aria2.purgeDownloadResult", json::array());
+    json resp = call("falcon.history.clear", json::array());
     ASSERT_TRUE(resp.contains("result")) << resp.dump();
     EXPECT_EQ(resp["result"], "OK");
 
     // 终态历史全部清除
-    json stopped = call("aria2.tellStopped", json::array({0, 10}));
+    json stopped = call("falcon.task.stopped", json::array({0, 10}));
     ASSERT_TRUE(stopped.contains("result")) << stopped.dump();
     EXPECT_EQ(stopped["result"].size(), 0u);
     EXPECT_EQ(storage_->count_tasks_by_status(falcon::TaskStatus::Completed) +
@@ -510,9 +510,9 @@ TEST_F(JsonRpcStorageTest, PurgeDownloadResultClearsEngineAndStorage) {
 // ---------------------------------------------------------------------------
 
 TEST_F(JsonRpcStorageTest, PauseAllPersistsPausedStatus) {
-    json add = call("aria2.addUri",
+    json add = call("falcon.task.create",
                     json::array({json::array({"test://pause-me"}),
-                                 json{{"dir", "/tmp"}}}));
+                                 json{{"dir", ::testing::TempDir()}}}));
     ASSERT_TRUE(add.contains("result")) << add.dump();
     const auto tid = static_cast<falcon::TaskId>(
         std::stoull(add["result"].get<std::string>(), nullptr, 16));
@@ -520,7 +520,7 @@ TEST_F(JsonRpcStorageTest, PauseAllPersistsPausedStatus) {
     // 等 addUri 的任务真正进入活动态，保证 pauseAll 的"受影响任务"收集到它
     wait_until_active(tid);
 
-    json resp = call("aria2.pauseAll", json::array());
+    json resp = call("falcon.task.pauseAll", json::array());
     ASSERT_TRUE(resp.contains("result")) << resp.dump();
     EXPECT_EQ(resp["result"], "OK");
 
@@ -529,18 +529,18 @@ TEST_F(JsonRpcStorageTest, PauseAllPersistsPausedStatus) {
     EXPECT_EQ(record->status, falcon::TaskStatus::Paused);
 }
 
-TEST_F(JsonRpcStorageTest, ForcePauseAndForceRemoveAlias) {
-    json add = call("aria2.addUri",
+TEST_F(JsonRpcStorageTest, PauseAndCancel) {
+    json add = call("falcon.task.create",
                     json::array({json::array({"test://force"}),
-                                 json{{"dir", "/tmp"}}}));
+                                 json{{"dir", ::testing::TempDir()}}}));
     ASSERT_TRUE(add.contains("result")) << add.dump();
     const std::string gid = add["result"].get<std::string>();
 
-    json fp = call("aria2.forcePause", json::array({gid}));
+    json fp = call("falcon.task.pause", json::array({gid}));
     ASSERT_TRUE(fp.contains("result")) << fp.dump();
     EXPECT_EQ(fp["result"], gid);
 
-    json fr = call("aria2.forceRemove", json::array({gid}));
+    json fr = call("falcon.task.cancel", json::array({gid}));
     ASSERT_TRUE(fr.contains("result")) << fr.dump();
     EXPECT_EQ(fr["result"], gid);
 }
@@ -549,20 +549,17 @@ TEST_F(JsonRpcStorageTest, ForceShutdownTriggersHandler) {
     std::atomic<bool> shutdown_requested{false};
     server_->set_shutdown_handler([&shutdown_requested] { shutdown_requested.store(true); });
 
-    json resp = call("aria2.forceShutdown", json::array());
+    json resp = call("falcon.daemon.shutdown", json::array());
     ASSERT_TRUE(resp.contains("result")) << resp.dump();
     EXPECT_EQ(resp["result"], "OK");
     EXPECT_TRUE(shutdown_requested.load());
 }
 
-TEST_F(JsonRpcStorageTest, SessionInfoAndSaveSession) {
-    json info = call("aria2.getSessionInfo", json::array());
+TEST_F(JsonRpcStorageTest, SessionInfo) {
+    json info = call("falcon.daemon.session", json::array());
     ASSERT_TRUE(info.contains("result")) << info.dump();
     EXPECT_FALSE(info["result"]["sessionId"].get<std::string>().empty());
 
-    json save = call("aria2.saveSession", json::array());
-    ASSERT_TRUE(save.contains("result")) << save.dump();
-    EXPECT_EQ(save["result"], "OK");
 }
 
 // ---------------------------------------------------------------------------
@@ -570,13 +567,13 @@ TEST_F(JsonRpcStorageTest, SessionInfoAndSaveSession) {
 // ---------------------------------------------------------------------------
 
 TEST_F(JsonRpcStorageTest, GlobalOptionRoundTrip) {
-    json change = call("aria2.changeGlobalOption",
+    json change = call("falcon.daemon.configure",
                        json::array({json{{"max-overall-download-limit", "12345"},
                                           {"max-concurrent-downloads", "3"}}}));
     ASSERT_TRUE(change.contains("result")) << change.dump();
     EXPECT_EQ(change["result"], "OK");
 
-    json after = call("aria2.getGlobalOption", json::array());
+    json after = call("falcon.daemon.options", json::array());
     ASSERT_TRUE(after.contains("result")) << after.dump();
     EXPECT_EQ(after["result"]["max-overall-download-limit"], "12345");
     EXPECT_EQ(after["result"]["max-concurrent-downloads"], "3");
@@ -585,33 +582,33 @@ TEST_F(JsonRpcStorageTest, GlobalOptionRoundTrip) {
     EXPECT_EQ(engine_.get_max_concurrent_tasks(), std::size_t{3});
 
     // "none" 表示取消限制
-    json none = call("aria2.changeGlobalOption",
+    json none = call("falcon.daemon.configure",
                      json::array({json{{"max-overall-download-limit", "none"}}}));
     ASSERT_TRUE(none.contains("result")) << none.dump();
     EXPECT_EQ(engine_.get_global_speed_limit(), falcon::BytesPerSecond{0});
 
     // 未知键报错
-    json unknown = call("aria2.changeGlobalOption",
+    json unknown = call("falcon.daemon.configure",
                         json::array({json{{"unsupported-key", "1"}}}));
     EXPECT_TRUE(unknown.contains("error")) << unknown.dump();
 }
 
 TEST_F(JsonRpcStorageTest, UnpauseAllSyncsPausedTasksToStorage) {
-    json add = call("aria2.addUri", json::array({json::array({"test://unpause.bin"})}));
+    json add = call("falcon.task.create", json::array({json::array({"test://unpause.bin"})}));
     ASSERT_TRUE(add.contains("result")) << add.dump();
     const std::string gid = add["result"].get<std::string>();
     const auto id = static_cast<falcon::TaskId>(std::stoull(gid, nullptr, 16));
     wait_until_active(id);
 
     // pause：storage 状态同步为 Paused
-    json paused = call("aria2.pause", json::array({gid}));
+    json paused = call("falcon.task.pause", json::array({gid}));
     ASSERT_TRUE(paused.contains("result")) << paused.dump();
     auto record = storage_->get_task(id);
     ASSERT_TRUE(record.has_value());
     EXPECT_EQ(record->status, falcon::TaskStatus::Paused);
 
     // unpauseAll：收集 Paused 任务 → 恢复 → 按引擎当前状态落库
-    json unpaused = call("aria2.unpauseAll", json::array());
+    json unpaused = call("falcon.task.resumeAll", json::array());
     ASSERT_TRUE(unpaused.contains("result")) << unpaused.dump();
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -626,20 +623,20 @@ TEST_F(JsonRpcStorageTest, UnpauseAllSyncsPausedTasksToStorage) {
 }
 
 TEST_F(JsonRpcStorageTest, UnpauseSyncsResumedTaskToStorage) {
-    json add = call("aria2.addUri", json::array({json::array({"test://unpause-one.bin"})}));
+    json add = call("falcon.task.create", json::array({json::array({"test://unpause-one.bin"})}));
     ASSERT_TRUE(add.contains("result")) << add.dump();
     const std::string gid = add["result"].get<std::string>();
     const auto id = static_cast<falcon::TaskId>(std::stoull(gid, nullptr, 16));
     wait_until_active(id);
 
-    ASSERT_TRUE(call("aria2.pause", json::array({gid})).contains("result"));
+    ASSERT_TRUE(call("falcon.task.pause", json::array({gid})).contains("result"));
     auto record = storage_->get_task(id);
     ASSERT_TRUE(record.has_value());
     EXPECT_EQ(record->status, falcon::TaskStatus::Paused);
 
     // 单任务 unpause：resume 成功后按引擎当前状态落库（区别于 unpauseAll
     // 的批量收集路径）
-    json resumed = call("aria2.unpause", json::array({gid}));
+    json resumed = call("falcon.task.resume", json::array({gid}));
     ASSERT_TRUE(resumed.contains("result")) << resumed.dump();
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -660,7 +657,7 @@ TEST_F(JsonRpcStorageTest, TellWaitingIncludesStorageOnlyRecords) {
     ASSERT_TRUE(task->pause());
     seed_record(3001, falcon::TaskStatus::Pending, "test://storage-only.bin", 100);
 
-    json waiting = call("aria2.tellWaiting", json::array({0, 10}));
+    json waiting = call("falcon.task.waiting", json::array({0, 10}));
     ASSERT_TRUE(waiting.contains("result")) << waiting.dump();
     bool found_engine = false, found_storage = false;
     for (const auto& item : waiting["result"]) {
@@ -709,7 +706,7 @@ TEST_F(JsonRpcStorageTest, RenameTaskOnStorageOnlyRecordUpdatesRecord) {
     ASSERT_TRUE(std::filesystem::exists(dst));
 
     // 记录路径已回写：tellStatus 走 storage 记录分支
-    json resp = call("aria2.tellStatus", json::array({gid_of(44)}));
+    json resp = call("falcon.task.get", json::array({gid_of(44)}));
     ASSERT_TRUE(resp.contains("result")) << resp.dump();
     EXPECT_EQ(resp["result"]["files"][0]["path"], dst);
     // 改路径不动完成时刻（UI-DL-002 的值保持）
@@ -759,7 +756,7 @@ TEST_F(JsonRpcStorageTest, MoveTaskOnStorageOnlyRecordUpdatesRecord) {
     ASSERT_TRUE(std::filesystem::exists(dst));
 
     // 记录路径已回写：tellStatus 走 storage 记录分支
-    json resp = call("aria2.tellStatus", json::array({gid_of(45)}));
+    json resp = call("falcon.task.get", json::array({gid_of(45)}));
     ASSERT_TRUE(resp.contains("result")) << resp.dump();
     EXPECT_EQ(resp["result"]["files"][0]["path"], dst);
     // 移路径不动完成时刻（UI-DL-002 的值保持）
@@ -837,7 +834,7 @@ TEST_F(JsonRpcStorageTest, TrashTaskOnStorageOnlyRecordAndExpirySweep) {
     EXPECT_EQ(trashed["result"].get<std::string>(), gid_of(45));
 
     // 记录已删：tellStatus 的 storage 回落不再命中
-    auto status = call("aria2.tellStatus", json::array({gid_of(45)}));
+    auto status = call("falcon.task.get", json::array({gid_of(45)}));
     ASSERT_TRUE(status.contains("error")) << status.dump();
     EXPECT_FALSE(storage_->task_exists(falcon::TaskId{45}));
 
@@ -878,9 +875,9 @@ TEST_F(JsonRpcStorageTest, TrashTaskCancelsActiveTask) {
     falcon::TrashStore store(tdir);
     server_->set_trash_store(&store);
 
-    json add = call("aria2.addUri",
+    json add = call("falcon.task.create",
                     json::array({json::array({"test://trash-active"}),
-                                 json{{"dir", "/tmp"}}}));
+                                 json{{"dir", ::testing::TempDir()}}}));
     ASSERT_TRUE(add.contains("result")) << add.dump();
     const auto tid = static_cast<falcon::TaskId>(
         std::stoull(add["result"].get<std::string>(), nullptr, 16));
@@ -891,7 +888,7 @@ TEST_F(JsonRpcStorageTest, TrashTaskCancelsActiveTask) {
     ASSERT_TRUE(trashed.contains("result")) << trashed.dump();
 
     // 任务出引擎、记录删除
-    auto gone = call("aria2.tellStatus",
+    auto gone = call("falcon.task.get",
                      json::array({add["result"].get<std::string>()}));
     ASSERT_TRUE(gone.contains("error")) << gone.dump();
     EXPECT_FALSE(storage_->task_exists(tid));
@@ -920,9 +917,9 @@ TEST_F(JsonRpcStorageTest, TrashStoreFailureKeepsTaskAndStorageRecord) {
     falcon::TrashStore store((blocker / "nested").string());
     server_->set_trash_store(&store);
     const auto added = call(
-        "aria2.addUri",
+        "falcon.task.create",
         json::array({json::array({"test://trash-store-unavailable"}),
-                     json{{"dir", "/tmp"}}}));
+                     json{{"dir", ::testing::TempDir()}}}));
     ASSERT_TRUE(added.contains("result")) << added.dump();
     const auto id = static_cast<falcon::TaskId>(
         std::stoull(added["result"].get<std::string>(), nullptr, 16));

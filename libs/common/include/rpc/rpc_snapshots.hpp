@@ -15,7 +15,7 @@ namespace falcon::daemon::rpc {
 
 /// 任务快照：桌面 UI 渲染一行任务所需的全部字段。
 /// 与引擎对象解耦——进程内后端从 DownloadTask 填充，RPC 后端从
-/// aria2 tell* JSON 填充，DownloadPage 只消费快照。
+/// Falcon task JSON 填充，DownloadPage 只消费快照。
 struct TaskSnapshot {
     falcon::TaskId id = 0;
     std::string url;
@@ -44,7 +44,7 @@ struct TaskSnapshot {
     /// （todo UI-DL-002；Falcon 扩展字段 completedAt）
     std::optional<std::uint64_t> completed_at;
 
-    /// 协议层节点计数（todo UI-DL-004；aria2 同名字段 numSeeders/
+    /// 协议层节点计数（todo UI-DL-004；RPC 同名字段 numSeeders/
     /// connections；单源协议/旧版 daemon 缺省 = unset，UI 显示空值。
     /// 与 0 区分：0 是真实计数——已连接但无可用种子）
     std::optional<std::uint64_t> num_seeders;
@@ -90,13 +90,13 @@ struct GlobalStats {
     }
 };
 
-// ---- aria2 JSON → 快照（RPC 后端用） ----
+// ---- Falcon JSON → 快照（RPC 后端用） ----
 
 /// tellStatus 单对象 → 快照；JSON 形状不符返回 nullopt
 std::optional<TaskSnapshot> snapshot_from_status_json(const nlohmann::json& status);
 
-/// Decode aria2 tellStatus into the protocol-independent state contract.
-std::optional<TaskState> task_state_from_aria2_json(const nlohmann::json& status);
+/// Decode falcon.task.get into the protocol-independent state contract.
+std::optional<TaskState> task_state_from_rpc_json(const nlohmann::json& status);
 
 /// tellActive/tellWaiting/tellStopped 的数组 → 快照列表
 std::vector<TaskSnapshot> snapshots_from_status_array(const nlohmann::json& array);
@@ -104,9 +104,9 @@ std::vector<TaskSnapshot> snapshots_from_status_array(const nlohmann::json& arra
 /// getGlobalStat 对象 → 统计快照；无法解析时返回 nullopt
 std::optional<GlobalStats> stats_from_global_stat_json(const nlohmann::json& stat);
 
-/// aria2 状态字符串（"active"/"waiting"/"paused"/"complete"/"error"/"removed"）
+/// RPC 状态字符串（"active"/"waiting"/"paused"/"complete"/"error"/"removed"）
 /// → TaskStatus；无法识别返回 nullopt
-std::optional<falcon::TaskStatus> task_status_from_aria2_string(const std::string& s);
+std::optional<falcon::TaskStatus> task_status_from_rpc_string(const std::string& s);
 
 /// gid 十六进制字符串 → TaskId
 std::optional<falcon::TaskId> task_id_from_gid(const std::string& gid);

@@ -10,10 +10,10 @@
 
 namespace falcon::daemon::rpc {
 
-/// aria2 兼容 JSON-RPC 客户端配置
+/// Falcon JSON-RPC 客户端配置
 struct JsonRpcClientConfig {
     std::string url = "http://127.0.0.1:6800/jsonrpc";
-    /// aria2 风格 token；为空则调用不带鉴权参数
+    /// RPC token；为空则调用不带鉴权参数
     std::string secret;
     long timeout_seconds = 30;
     /// 本机设备 id（DDC-008b/008c 能力门的自报身份）：非空时每次调用
@@ -25,7 +25,7 @@ struct JsonRpcClientConfig {
 
 /// JSON-RPC 调用错误。code 语义与 daemon 服务端一致：
 /// 0 = 成功；负数 = JSON-RPC 协议/传输错误（-32000 为传输层失败，
-/// 其余透传服务端）；正数 = aria2 业务错误（1/2 等）。
+/// 其余透传服务端）；正数 = RPC 业务错误（1/2 等）。
 struct JsonRpcError {
     int code = 0;
     std::string message;
@@ -33,7 +33,7 @@ struct JsonRpcError {
     bool is_error() const noexcept { return code != 0; }
 };
 
-/// aria2 兼容 JSON-RPC 客户端（同步请求，libcurl 实现）。
+/// Falcon JSON-RPC 客户端（同步请求，libcurl 实现）。
 /// 每次调用独立建立连接，可在任意线程调用；桌面端用线程池/QtConcurrent
 /// 将其异步化。
 class JsonRpcClient {
@@ -74,12 +74,11 @@ public:
     std::optional<nlohmann::json> get_global_option(JsonRpcError* err = nullptr);
 
     // ---- 全局与会话 ----
-    /// options 为 {"aria2 键": "字符串值"} 对象
+    /// options 为 {"RPC 键": "字符串值"} 对象
     bool change_global_option(const nlohmann::json& options, JsonRpcError* err = nullptr);
-    bool save_session(JsonRpcError* err = nullptr);
     bool purge_download_result(JsonRpcError* err = nullptr);
     bool remove_download_result(const std::string& gid, JsonRpcError* err = nullptr);
-    /// 请求 daemon 正常停机（排水 + 落库），等价 aria2.forceShutdown
+    /// 请求 daemon 正常停机（排水 + 落库），等价 falcon.daemon.shutdown
     bool shutdown(JsonRpcError* err = nullptr);
 
 private:

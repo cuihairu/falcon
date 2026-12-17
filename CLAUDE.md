@@ -174,7 +174,7 @@ graph TD
 | Qt6 | 桌面应用（可选，base/svg） | 6.2+ |
 | GoogleTest | 单元测试 | 1.12+ |
 
-> 注：daemon 的 RPC 是自实现的 aria2 兼容 JSON-RPC（HTTP + WebSocket），**无 gRPC 依赖**；CLI 参数解析为手写 `arg_parser`，**无 CLI11 依赖**。
+> 注：daemon 的 RPC 是自实现的 Falcon 原生 JSON-RPC（HTTP + WebSocket），**无 gRPC 依赖**；CLI 参数解析为手写 `arg_parser`，**无 CLI11 依赖**。
 
 ### 编译步骤
 
@@ -638,9 +638,9 @@ SIGHUP 重载：`rpc.secret`/`allow_origin_all` 与 `download` 节立即生效�
 ### 🔄 第二阶段（进行中）
 1. **Daemon 服务**
    - ✅ HTTP RPC 服务器
-   - ✅ aria2 兼容 API（26 个方法，含查询回落、批量控制、会话管理）
+   - ✅ Falcon RPC（原生任务管理，含查询回落、批量控制、会话管理）
    - ✅ 任务持久化（SQLite：状态/进度落库、停机保存、重启恢复）
-   - ✅ 事件流订阅（同端口 WebSocket 推送 aria2 兼容通知 + 进度通知）
+   - ✅ 事件流订阅（同端口 WebSocket 推送 Falcon 状态通知 + 进度通知）
    - ✅ 配置文件加载（daemon.json，CLI > 文件 > 默认值）
 
 2. **桌面应用（Qt6）**
@@ -650,7 +650,7 @@ SIGHUP 重载：`rpc.secret`/`allow_origin_all` 与 `download` 节立即生效�
    - ✅ 主题切换（亮色/暗色）
    - ✅ 云存储浏览（S3/OSS/COS）
    - ✅ 资源搜索集成
-   - ✅ Daemon 通信（aria2 兼容 JSON-RPC 后端 + 进程内引擎双后端；
+   - ✅ Daemon 通信（Falcon 原生 JSON-RPC 后端 + 进程内引擎双后端；
      WebSocket 事件流驱动刷新，轮询兜底）
 
 3. **测试与文档**

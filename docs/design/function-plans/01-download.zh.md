@@ -1,5 +1,7 @@
 # 下载桌面功能
 
+底层任务状态、恢复、写入和多设备分片协作见[下载核心架构与演进](../download-core.zh.md)。
+
 [返回方案索引](README.zh.md) · [已完成右键菜单原型](../../public/design/ui-next/screens/warm-light/025-completed-context-menu.png) · [文件详情原型](../../public/design/ui-next/screens/warm-light/024-task-detail.png)
 
 <a id="f01"></a>

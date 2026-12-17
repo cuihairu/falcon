@@ -1,4 +1,4 @@
-#include "rpc/aria2_snapshots.hpp"
+#include "rpc/rpc_snapshots.hpp"
 
 #include <cstdlib>
 
@@ -6,7 +6,7 @@ namespace falcon::daemon::rpc {
 
 namespace {
 
-/// aria2 的字节数字段是十进制字符串；空值/非数字按 0 处理
+/// RPC 的字节数字段是十进制字符串；空值/非数字按 0 处理
 std::uint64_t parse_u64(const nlohmann::json& obj, const char* key) {
     const auto it = obj.find(key);
     if (it == obj.end() || it->is_null()) return 0;
@@ -58,7 +58,7 @@ bool TaskSnapshot::is_finished() const noexcept {
     }
 }
 
-std::optional<falcon::TaskStatus> task_status_from_aria2_string(const std::string& s) {
+std::optional<falcon::TaskStatus> task_status_from_rpc_string(const std::string& s) {
     if (s == "active") return falcon::TaskStatus::Downloading;
     if (s == "waiting") return falcon::TaskStatus::Pending;
     if (s == "paused") return falcon::TaskStatus::Paused;
@@ -92,7 +92,7 @@ std::optional<TaskSnapshot> snapshot_from_status_json(const nlohmann::json& stat
     auto id = task_id_from_gid(status.value("gid", std::string{}));
     if (!id) return std::nullopt;
 
-    auto status_value = task_status_from_aria2_string(status.value("status", std::string{}));
+    auto status_value = task_status_from_rpc_string(status.value("status", std::string{}));
     if (!status_value) return std::nullopt;
 
     TaskSnapshot snap;
@@ -145,7 +145,7 @@ std::optional<TaskSnapshot> snapshot_from_status_json(const nlohmann::json& stat
             snap.completed_at = v;
         }
     }
-    // Falcon 扩展字段：协议层节点计数（todo UI-DL-004；aria2 同名
+    // Falcon 扩展字段：协议层节点计数（todo UI-DL-004；RPC 同名
     // numSeeders/connections；字符串/数字双形态，缺省 = unset。
     // 0 是真实计数照收，只把字段缺席/null 当缺失）
     auto parse_optional_u64 = [](const nlohmann::json& obj, const char* key)
@@ -202,14 +202,14 @@ std::optional<TaskSnapshot> snapshot_from_status_json(const nlohmann::json& stat
     return snap;
 }
 
-std::optional<TaskState> task_state_from_aria2_json(const nlohmann::json& status) {
+std::optional<TaskState> task_state_from_rpc_json(const nlohmann::json& status) {
     if (!status.is_object()) return std::nullopt;
     const auto gid = status.find("gid");
     const auto state = status.find("status");
     if (gid == status.end() || !gid->is_string() ||
         state == status.end() || !state->is_string()) return std::nullopt;
     const auto id = task_id_from_gid(gid->get<std::string>());
-    if (!id || !task_status_from_aria2_string(state->get<std::string>())) {
+    if (!id || !task_status_from_rpc_string(state->get<std::string>())) {
         return std::nullopt;
     }
     auto parse_counter = [&status](const char* key,

@@ -55,7 +55,7 @@ bool parse_bool(const std::string& s, bool default_value) {
 
 void show_help() {
     std::cout
-        << "Falcon Daemon (aria2-compatible JSON-RPC)\n\n"
+        << "Falcon Daemon (Falcon JSON-RPC)\n\n"
         << "Usage:\n"
         << "  falcon-daemon [OPTIONS]\n\n"
         << "Options:\n"
@@ -772,7 +772,7 @@ int main(int argc, char* argv[]) {
             // 配了账号服务地址 + 服务令牌才算是设备表模式。单机本地
             // daemon（没配账号服务、没配对设备）不挂门，否则
             // DevicePermissionStore 是 default-deny（非法/空 peer 直接拒），
-            // 本地 CLI 与集成测试连 aria2.tellStatus 都拿 -32002
+            // 本地 CLI 与集成测试连 falcon.task.get 都拿 -32002
             // "Device unauthorized"。35aa30f 曾无条件挂门，就是这样把
             // MainIntegrationTest.RestoreDownloadingTaskAutoStarts 和
             // ShutdownDrainsActiveDownloadTask 打成红的。
@@ -816,7 +816,7 @@ int main(int argc, char* argv[]) {
                     });
             }
 #endif
-            // aria2.forceShutdown/shutdown → 走正常停机流程（排水 + 落库）
+            // falcon.daemon.shutdown/shutdown → 走正常停机流程（排水 + 落库）
             rpc_server->set_shutdown_handler([&daemon_manager]() { daemon_manager.request_stop(); });
 #ifdef FALCON_HAS_SWARM
             // P2SP swarm RPC（§16.5）。announcer 为空时 status 返回禁用

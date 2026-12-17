@@ -140,12 +140,11 @@ struct StreamClientState {
 
 namespace {
 
-/// 通知 params[0]：gid + Falcon 扩展进度快照（aria2 原生通知只带 gid，
-/// 额外字段对严格客户端是透明超集）
+/// 通知包含任务 GID 与进度快照。
 static json notification_entry(const falcon::DownloadTask* task) {
     json entry;
     entry["gid"] = detail::task_id_to_gid(task->id());
-    entry["status"] = detail::aria2_status_from_task(*task);
+    entry["status"] = detail::rpc_status_from_task(*task);
     entry["totalLength"] = std::to_string(task->total_bytes());
     entry["completedLength"] = std::to_string(task->downloaded_bytes());
     entry["downloadSpeed"] = std::to_string(task->speed());
@@ -189,20 +188,20 @@ public:
                 if (old_status == falcon::TaskStatus::Pending ||
                     old_status == falcon::TaskStatus::Preparing ||
                     old_status == falcon::TaskStatus::Paused) {
-                    method = "aria2.onDownloadStart";
+                    method = "falcon.task.started";
                 }
                 break;
             case falcon::TaskStatus::Paused:
-                method = "aria2.onDownloadPause";
+                method = "falcon.task.paused";
                 break;
             case falcon::TaskStatus::Completed:
-                method = "aria2.onDownloadComplete";
+                method = "falcon.task.completed";
                 break;
             case falcon::TaskStatus::Failed:
-                method = "aria2.onDownloadError";
+                method = "falcon.task.failed";
                 break;
             case falcon::TaskStatus::Cancelled:
-                method = "aria2.onDownloadStop";
+                method = "falcon.task.cancelled";
                 break;
             default:
                 break;
@@ -230,8 +229,7 @@ public:
         {
             std::lock_guard<std::mutex> lock(mutex_);
             if (!server_) return;
-            // Falcon 扩展：进度按任务节流推送（aria2 无此通知，未知 method
-            // 会被兼容客户端忽略）
+            // 进度按任务节流推送。
             auto [it, inserted] =
                 last_progress_push_.try_emplace(info.task_id, now);
             if (!inserted) {
@@ -244,7 +242,7 @@ public:
         falcon::daemon::rpc::TaskProgressNotification notification;
         notification.task_id = detail::task_id_to_gid(info.task_id);
         if (auto task = engine_->get_task(info.task_id)) {
-            notification.state = detail::aria2_status_from_task(*task);
+            notification.state = detail::rpc_status_from_task(*task);
         }
         notification.progress = info.progress;
         notification.total_bytes = info.total_bytes;
@@ -371,16 +369,15 @@ namespace {
 /// swarm/pair/transfer/trash/connection 不在门内。
 std::optional<falcon::net::DeviceCapability> capability_for_method(
     const std::string& method) {
-    static const std::array<const char*, 22> kNasTaskOps = {
-        "aria2.addUri",           "aria2.changePriority",
-        "aria2.forcePause",       "aria2.forceRemove",
-        "aria2.getFiles",         "aria2.getOption",
-        "aria2.getUris",          "aria2.pause",
-        "aria2.pauseAll",         "aria2.purgeDownloadResult",
-        "aria2.remove",           "aria2.removeDownloadResult",
-        "aria2.tellActive",       "aria2.tellStatus",
-        "aria2.tellStopped",      "aria2.tellWaiting",
-        "aria2.unpause",          "aria2.unpauseAll",
+    static const std::array<const char*, 20> kNasTaskOps = {
+        "falcon.task.create",           "falcon.task.setPriority",
+        "falcon.task.files",         "falcon.task.options",
+        "falcon.task.sources",          "falcon.task.pause",
+        "falcon.task.pauseAll",         "falcon.history.clear",
+        "falcon.task.cancel",           "falcon.history.remove",
+        "falcon.task.active",       "falcon.task.get",
+        "falcon.task.stopped",      "falcon.task.waiting",
+        "falcon.task.resume",          "falcon.task.resumeAll",
         "falcon.moveTask",        "falcon.renameTask",
         "falcon.stopSeeding",    "falcon.purgeTask",
     };
@@ -494,7 +491,7 @@ bool JsonRpcServer::start() {
     engine_->add_listener(event_bridge_.get());
 
     accept_thread_ = std::thread([this] { accept_loop(); });
-    // 每次 start() 生成新的会话 id（aria2.getSessionInfo 返回值）
+    // 每次 start() 生成新的会话 id（falcon.daemon.session 返回值）
     {
         std::random_device rd;
         const std::uint64_t value =
@@ -692,7 +689,7 @@ void JsonRpcServer::handle_connection(int client_fd) {
         return;
     }
 
-    // WebSocket 升级：接管连接进入事件流会话循环（aria2 兼容：与 HTTP
+    // WebSocket 升级：接管连接进入事件流会话循环（与 HTTP
     // JSON-RPC 同端口同路径，如 ws://host:6800/jsonrpc）
     if (is_websocket_upgrade(*req)) {
         handle_websocket(fd.fd, *req);
@@ -1076,7 +1073,7 @@ JsonRpcServer::HttpResponse JsonRpcServer::handle_jsonrpc(
             return resp;
         }
 
-        // aria2-style authentication: first param "token:<secret>"
+        // RPC authentication: first param "token:<secret>"
         // falcon.pairExchange 免 token（DDC-004a）：发起侧泵不持有对端
         // 凭据，授权 = 一次性码知识 + 应答侧码窗锁定，且 hex 帧不会
         // 含 ":" 形态冲突；既有 HTTP 测试仍带 token，这里顺手剥掉

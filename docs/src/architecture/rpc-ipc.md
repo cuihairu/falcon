@@ -1,6 +1,6 @@
 # RPC 与 IPC
 
-Falcon 有两类外部控制入口：daemon 的 aria2 兼容 RPC，以及桌面端给浏览器扩展使用的本地 HTTP IPC。二者都只负责接收请求和转换参数，最终下载仍交给 `DownloadEngine`。
+Falcon 有两类外部控制入口：daemon 的 Falcon RPC，以及桌面端给浏览器扩展使用的本地 HTTP IPC。二者都只负责接收请求和转换参数，最终下载仍交给 `DownloadEngine`。
 
 ## Daemon JSON-RPC
 
@@ -10,31 +10,31 @@ Falcon 有两类外部控制入口：daemon 的 aria2 兼容 RPC，以及桌面�
 |------|--------|------|
 | `listen_port` | `6800` | 监听端口 |
 | `bind_address` | `127.0.0.1` | 绑定地址 |
-| `secret` | 空 | aria2 风格 token |
+| `secret` | 空 | RPC 访问令牌 |
 | `allow_origin_all` | `false` | 是否允许跨源 |
 
-认证方式兼容 aria2：如果配置了 `secret`，第一个参数必须是 `token:<secret>`。认证失败时返回 JSON-RPC error `-32001`。
+如果配置了 `secret`，第一个参数必须是 `token:<secret>`。认证失败时返回 JSON-RPC error `-32001`。
 
 ## JSON-RPC 方法
 
-当前 JSON-RPC 支持的方法：
+常用方法如下，完整列表可调用 system.listMethods。
 
 | 方法 | 说明 |
 |------|------|
-| `aria2.addUri` | 添加 URL 并立即启动任务 |
-| `aria2.pause` | 暂停任务 |
-| `aria2.unpause` | 恢复任务 |
-| `aria2.remove` | 取消任务 |
-| `aria2.tellStatus` | 查询单个任务 |
-| `aria2.tellActive` | 查询活跃任务 |
-| `aria2.tellWaiting` | 查询等待或暂停任务 |
-| `aria2.tellStopped` | 查询完成、失败或取消任务 |
-| `aria2.getGlobalStat` | 查询全局统计 |
-| `aria2.getVersion` | 查询版本和启用特性 |
+| `falcon.task.create` | 添加 URL 并立即启动任务 |
+| `falcon.task.pause` | 暂停任务 |
+| `falcon.task.resume` | 恢复任务 |
+| `falcon.task.cancel` | 取消任务 |
+| `falcon.task.get` | 查询单个任务 |
+| `falcon.task.active` | 查询活跃任务 |
+| `falcon.task.waiting` | 查询等待或暂停任务 |
+| `falcon.task.stopped` | 查询完成、失败或取消任务 |
+| `falcon.daemon.stats` | 查询全局统计 |
+| `falcon.daemon.version` | 查询版本和启用特性 |
 | `system.listMethods` | 列出方法 |
 | `system.multicall` | 批量调用 |
 
-`aria2.addUri` 会把 aria2 风格 option 映射到 `DownloadOptions`，例如 `dir`、`out`、`user-agent`、`referer`、`load-cookies`、`all-proxy`、`max-tries`、`retry-wait`、`max-connection-per-server`、`max-download-limit` 和 `header`。
+`falcon.task.create` 会把 任务选项 映射到 `DownloadOptions`，例如 `dir`、`out`、`user-agent`、`referer`、`load-cookies`、`all-proxy`、`max-tries`、`retry-wait`、`max-connection-per-server`、`max-download-limit` 和 `header`。
 
 ## JSON-RPC 响应模型
 
@@ -46,7 +46,7 @@ TaskId 1 -> "0000000000000001"
 
 任务状态映射：
 
-| Falcon 状态 | aria2 状态 |
+| Falcon 状态 | RPC 状态 |
 |-------------|------------|
 | `Preparing` / `Downloading` | `active` |
 | `Pending` | `waiting` |
@@ -56,21 +56,6 @@ TaskId 1 -> "0000000000000001"
 | `Cancelled` | `removed` |
 
 `tellStatus` 返回的核心字段包括 `gid`、`status`、`totalLength`、`completedLength`、`downloadSpeed`、`errorMessage` 和 `files`。
-
-## XML-RPC
-
-仓库中保留 `XMLRPCServer`，同样面向 aria2 兼容接口。当前内置方法包括：
-
-- `aria2.addUri`
-- `aria2.remove`
-- `aria2.pause`
-- `aria2.unpause`
-- `aria2.tellStatus`
-- `aria2.getGlobalStat`
-- `aria2.getVersion`
-- `system.listMethods`
-
-JSON-RPC 是当前 daemon CMake target 中直接编译的主要 RPC 实现。XML-RPC 文档应按兼容层看待，避免假设它与 JSON-RPC 的参数覆盖范围完全一致。
 
 ## WebSocket
 

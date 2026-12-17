@@ -1,6 +1,6 @@
 # falcon-daemon on NAS systems (Docker)
 
-One container runs the headless `falcon-daemon` (aria2-compatible JSON-RPC +
+One container runs the headless `falcon-daemon` (Falcon JSON-RPC +
 MCP endpoint) on every mainstream NAS system:
 
 | NAS system | How to install | Notes |
@@ -29,14 +29,14 @@ echo "FALCON_RPC_SECRET=change-me" > .env
 docker compose -f apps/daemon/docker/docker-compose.yml up -d
 ```
 
-Then point any aria2 client (or the falcon desktop app's daemon RPC mode) at
+Then point a Falcon JSON-RPC client (or the falcon desktop app's daemon RPC mode) at
 `http://<nas-ip>:6800` with `token:change-me`.
 
 ## Multi-arch images (amd64 + arm64)
 
 `build_multiarch.sh` builds each architecture with buildx, proves the image
 is really the requested arch (`uname -m` inside the image), boots it and
-smokes the RPC (`aria2.getVersion` over JSON-RPC with the secret), then
+smokes the RPC (`falcon.daemon.version` over JSON-RPC with the secret), then
 `docker save`s a tarball for air-gapped installs:
 
 ```bash

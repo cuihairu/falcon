@@ -93,23 +93,9 @@
 - `core` 不应新增云厂商、搜索站点、分享链平台的专属类型。
 - 上层应用需要组合 `storage` 或 `drives` 才能获得这些能力。
 
-## ADR-006：RPC 兼容 aria2，但不复制全部 aria2 行为
+## ADR-006：使用 Falcon 原生 JSON-RPC
 
-决策：
-
-Daemon RPC 使用 aria2 风格方法名、GID 和 token，但只实现当前代码能可靠支撑的子集。
-
-原因：
-
-- aria2 兼容性方便接入现有客户端。
-- 完整复刻 aria2 的所有选项和 BT/Metalink 行为成本很高。
-- Falcon 的内部模型与 aria2 并不完全相同。
-
-影响：
-
-- `system.listMethods` 是当前可用方法的权威入口。
-- 文档应明确已支持选项，不应泛称“完整兼容 aria2”。
-- 新增 RPC 方法时要先映射到稳定的 core API。
+HTTP 和 WebSocket 共享 Falcon 方法表、认证和错误语义。任务 ID 通过 GID 表示。客户端用 system.listMethods 获取支持的方法，不能依赖其他下载器的方法名或别名。协议示例见 [RPC 与 IPC](rpc-ipc.md)。
 
 ## ADR-007：构建结果是功能可用性的权威来源
 
@@ -142,7 +128,7 @@ Daemon RPC 使用 aria2 风格方法名、GID 和 token，但只实现当前代�
 | `Falcon::ws_protocol` | RFC 6455 帧编解码（零第三方依赖） |
 | `Falcon::daemon_core` | 守护化、信号、pid 文件、停机排水 |
 
-| `Falcon::rpc_client` | JSON-RPC 客户端、aria2 快照转换、WS 事件流客户端 |
+| `Falcon::rpc_client` | JSON-RPC 客户端、任务快照转换、WS 事件流客户端 |
 
 原因：
 

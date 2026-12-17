@@ -686,11 +686,11 @@ TEST(WsServerTest, DownloadNotificationsOverWebsocket) {
     ASSERT_TRUE(client.connect(h.server->port()));
 
     // 通过 WS 发起下载（顺带覆盖 WS 上的 addUri）
-    json req = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "aria2.addUri"},
+    json req = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "falcon.task.create"},
                 {"params", json::array({json::array({"https://example.com/ws.bin"})})}};
     ASSERT_TRUE(client.send_frame(WS_OP_TEXT, req.dump()));
 
-    auto start = client.read_notification("aria2.onDownloadStart", 5000);
+    auto start = client.read_notification("falcon.task.started", 5000);
     ASSERT_TRUE(start.has_value());
     ASSERT_TRUE(start->contains("params"));
     ASSERT_TRUE((*start)["params"].is_array() && !(*start)["params"].empty());
@@ -700,7 +700,7 @@ TEST(WsServerTest, DownloadNotificationsOverWebsocket) {
 
     handler_ptr->release();
 
-    auto complete = client.read_notification("aria2.onDownloadComplete", 5000);
+    auto complete = client.read_notification("falcon.task.completed", 5000);
     ASSERT_TRUE(complete.has_value());
     EXPECT_EQ((*complete)["params"][0]["gid"], (*start)["params"][0]["gid"]);
 }
@@ -717,11 +717,11 @@ TEST(WsServerTest, ProgressNotificationAndThrottling) {
     WsTestClient client;
     ASSERT_TRUE(client.connect(h.server->port()));
 
-    json req = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "aria2.addUri"},
+    json req = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "falcon.task.create"},
                 {"params", json::array({json::array({"https://example.com/p.bin"})})}};
     ASSERT_TRUE(client.send_frame(WS_OP_TEXT, req.dump()));
 
-    auto start = client.read_notification("aria2.onDownloadStart", 5000);
+    auto start = client.read_notification("falcon.task.started", 5000);
     ASSERT_TRUE(start.has_value());
 
     auto progress = client.read_notification("falcon.onProgress", 5000);
@@ -885,7 +885,7 @@ TEST(WsServerTest, WsBroadcastToRstPeerWhileDispatchSlowShutsSession) {
 
     json req = {{"jsonrpc", "2.0"},
                 {"id", 1},
-                {"method", "aria2.forceShutdown"},
+                {"method", "falcon.daemon.shutdown"},
                 {"params", json::array()}};
     ASSERT_TRUE(client.send_frame(WS_OP_TEXT, req.dump()));
 
@@ -914,12 +914,12 @@ TEST(WsServerTest, WsDownloadStartEmittedFromPreparingTransition) {
 
     json req = {{"jsonrpc", "2.0"},
                 {"id", 1},
-                {"method", "aria2.addUri"},
+                {"method", "falcon.task.create"},
                 {"params", json::array({json::array({"https://example.com/prep.bin"})})}};
     ASSERT_TRUE(client.send_frame(WS_OP_TEXT, req.dump()));
 
     // Preparing→Downloading 同样触发 onDownloadStart
-    auto start = client.read_notification("aria2.onDownloadStart", 5000);
+    auto start = client.read_notification("falcon.task.started", 5000);
     ASSERT_TRUE(start.has_value());
 
     handler_ptr->release();
@@ -939,7 +939,7 @@ TEST(WsServerTest, WsProgressPushResumesAfterThrottleInterval) {
 
     json req = {{"jsonrpc", "2.0"},
                 {"id", 1},
-                {"method", "aria2.addUri"},
+                {"method", "falcon.task.create"},
                 {"params", json::array({json::array({"https://example.com/th.bin"})})}};
     ASSERT_TRUE(client.send_frame(WS_OP_TEXT, req.dump()));
 
@@ -965,15 +965,15 @@ TEST(WsServerTest, WsNotificationAfterEngineRemovalDegradesToGidOnly) {
 
     json req = {{"jsonrpc", "2.0"},
                 {"id", 1},
-                {"method", "aria2.addUri"},
+                {"method", "falcon.task.create"},
                 {"params", json::array({json::array({"https://example.com/two.bin"})})}};
     ASSERT_TRUE(client.send_frame(WS_OP_TEXT, req.dump()));
 
-    ASSERT_TRUE(client.read_notification("aria2.onDownloadStart", 5000).has_value());
+    ASSERT_TRUE(client.read_notification("falcon.task.started", 5000).has_value());
     handler_ptr->go_stage1();
 
     // 第一阶段终点：任务仍在引擎，Complete 通知携带完整进度快照
-    auto complete = client.read_notification("aria2.onDownloadComplete", 5000);
+    auto complete = client.read_notification("falcon.task.completed", 5000);
     ASSERT_TRUE(complete.has_value());
     const std::string gid = (*complete)["params"][0]["gid"];
     EXPECT_TRUE((*complete)["params"][0].contains("status"));
@@ -981,7 +981,7 @@ TEST(WsServerTest, WsNotificationAfterEngineRemovalDegradesToGidOnly) {
 
     handler_ptr->go_stage2();
     // 第二阶段终点：任务已不在引擎，Pause 通知退化为仅 gid
-    auto pause = client.read_notification("aria2.onDownloadPause", 5000);
+    auto pause = client.read_notification("falcon.task.paused", 5000);
     ASSERT_TRUE(pause.has_value());
     EXPECT_EQ((*pause)["params"][0]["gid"], gid);
     EXPECT_FALSE((*pause)["params"][0].contains("status"));

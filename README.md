@@ -12,7 +12,7 @@
   HTTP, FTP, SFTP, WebDAV, object storage, and P2P networks — packaged as a
   CLI, a daemon, and a desktop app. The transfer stack is built on open-source
   components: libcurl, OpenSSL, libtorrent, and libssh2 carry the protocol data
-  planes, with a single V1 libcurl-based download engine and an aria2-compatible
+  planes, with a single V1 libcurl-based download engine and a Falcon
   CLI/RPC surface.
 
   [中文](README.zh.md) | [English](README.md)
@@ -59,8 +59,8 @@ in [docs/design/ui-next/README.zh.md](docs/design/ui-next/README.zh.md).
   | **Resource access** (default on) | S3, OSS, COS, Kodo, Upyun | Object storage with SigV4, remote browsing, resource search |
 - **Metalink**: RFC 5854 `.meta4` / Metalink3 `.metalink` mirror lists with whole-file
   hash verification before publish; multi-source segmented downloading is not enabled today
-- **Daemon & RPC Service** (`falcon-daemon`): aria2-compatible JSON-RPC over HTTP +
-  WebSocket on a single port (works with AriaNg), live event stream (download start /
+- **Daemon & RPC Service** (`falcon-daemon`): Falcon JSON-RPC over HTTP +
+  WebSocket on a single port, live event stream (download start /
   pause / complete / error / progress), SQLite task persistence with restart recovery,
   `daemon.json` config with SIGHUP hot reload, MCP tool endpoint (`/mcp`) for AI hosts
 - **P2SP network** (`falcon-swarmd`): standalone rendezvous service for peer discovery
@@ -170,7 +170,7 @@ To build the extension from a source checkout instead, load the
 
 The nightly release ships statically linked musl ipk packages (`falcon_*_x86_64.ipk`,
 `falcon_*_aarch64.ipk`, `luci-app-falcon_*_all.ipk`, `app-meta-falcon_*_all.ipk`,
-`SHA256SUMS`). They provide the daemon with an aria2-compatible JSON-RPC API, a
+`SHA256SUMS`). They provide the daemon with a Falcon JSON-RPC API, a
 procd init and a LuCI transfer panel:
 
 ```bash
@@ -183,7 +183,7 @@ opkg install falcon_*_x86_64.ipk luci-app-falcon_*_all.ipk app-meta-falcon_*_all
    `/etc/init.d/falcon start`. The procd init renders `/var/etc/falcon-daemon.json`
    from UCI on every start.
 2. Transfer panel: Services → Falcon shows service state, active transfers
-   (aria2 `tellActive`), global stats and recent logs; tasks can be added,
+   (`falcon.task.active`), global stats and recent logs; tasks can be added,
    paused, resumed and removed via the daemon JSON-RPC.
 3. `/etc/config/falcon` and `/etc/init.d/falcon` are conffiles — upgrades keep
    your edits. RPC listens on `127.0.0.1:6800` by default (set
@@ -465,7 +465,7 @@ This project is licensed under the Apache License 2.0 - see the [LICENSE](LICENS
 - [x] HTTP/HTTPS, FTP/FTPS plugins
 - [x] Metalink downloads (mirror lists + whole-file hash verification; multi-source segmented pulling not enabled today)
 - [x] CLI (60+ aria2-compatible options)
-- [x] Daemon: aria2-compatible JSON-RPC (HTTP + WebSocket event stream), SQLite persistence, SIGHUP hot reload, MCP tool endpoint (13 tools)
+- [x] Daemon: Falcon JSON-RPC (HTTP + WebSocket event stream), SQLite persistence, SIGHUP hot reload, MCP tool endpoint (13 tools)
 - [x] P2SP phase 1+2: falcon-swarmd rendezvous service, daemon announce/retract with TTL renewal, RPC falcon.swarm.status/setShare, CLI --swarm-server, inbound /by-sha256 data service, swarm source discovery/announce (NAT-filtered, hash-verified; multi-source mirror pulling not enabled today)
 - [x] Desktop application (Qt6, Fluent design, light/dark themes, cloud drive browsing)
 - [x] Thunder classic links: parsing + delegated download verified through the shared entry on CLI/daemon/desktop

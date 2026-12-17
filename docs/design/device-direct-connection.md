@@ -48,24 +48,17 @@ retries with backoff. Measure the direct-connect rate on Falcon deployments.
 
 ## 3. Hardware Fingerprint and Endpoint Identity
 
-1. **Hardware fingerprint.** Use a reliable TPM 2.0 EK public key where
-   available, falling back to DMI/SMBIOS hardware identifiers. Normalize
-   the selected inputs on-device and keep raw identifiers off the wire.
-   With no reliable hardware input, use a random identifier stored on disk.
-2. **Endpoint key.** Each device generates a separate signing key and keeps it
-   in protected local storage. Enrollment binds its public key to the device
-   record. The hardware fingerprint helps identify the same machine.
-   Authentication requires proof of possession of the endpoint key.
-3. **Device code.** Render the hardware identifier as a short checked display
-   code, such as `FLCN-7K3AB-9QM2X-D4`. Invitations carry separate
-   short-lived credentials for enrollment.
+The [V1 design](core-v1.zh.md) scopes endpoint identity to a local profile.
+Generate a random key pair for each new profile and protect the private key
+locally. Derive the display code from the public key. Pairing requires a
+short-lived invitation and proof of possession. Account login, logout and
+binding leave this identity and the group membership unchanged.
 
-When the hardware and fingerprint source stay the same, reinstalling the OS
-can yield the same device code. Trust continues if the original endpoint key
-remains available. A replacement key requires fresh authorization. This also
-covers VM clones that report an identical fingerprint. The existing `DeviceId`
-module derives a signing key from hardware inputs. Integration needs to
-separate hardware identification from endpoint authentication.
+The current `DeviceId` implementation prefers hardware-derived keys. Pre-release
+formats may change without migration. Require fresh authorization if the
+endpoint key is lost. Never merge profiles
+based on identical hardware. Keep keys out of VM templates and re-enroll full
+clones that copied a key.
 
 ## 4. Implementation stack (C++17, decision)
 
@@ -110,7 +103,7 @@ selected direct and Relay paths.
 
 1. Two Falcons on different LANs exchange device codes → direct UDP path
    established, measured (not assumed) direct/relay split logged.
-2. OS reinstall or disk swap with unchanged hardware input → same device code.
+2. Independent profiles on identical hardware get distinct identities.
    A retained endpoint key reconnects. A replacement key requires authorization.
 3. Blocking the direct path exercises encrypted public Relay fallback.
    A reachable LAN path still works when the Relay is unavailable.

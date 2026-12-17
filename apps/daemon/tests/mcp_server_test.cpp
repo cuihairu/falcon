@@ -618,7 +618,7 @@ TEST(McpServerSseTest, GetSseStreamOpensAndReceivesNotificationFanout) {
 
     // 等连接线程完成注册，再从测试线程广播。
     ASSERT_TRUE(wait_for([&] { return server->sse_client_count() >= 1; }));
-    server->broadcast_notification("aria2.onDownloadStart",
+    server->broadcast_notification("falcon.task.started",
                                    R"([{"gid":"testgid"}])");
     auto line = recv_until(fd.fd, "\n\n", buf);
     ASSERT_TRUE(line.has_value());
@@ -626,7 +626,7 @@ TEST(McpServerSseTest, GetSseStreamOpensAndReceivesNotificationFanout) {
         << "SSE 行必须以 data: 开头: " << *line;
     json notif = json::parse(line->substr(6));
     EXPECT_EQ(notif.at("jsonrpc"), "2.0");
-    EXPECT_EQ(notif.at("method"), "aria2.onDownloadStart");
+    EXPECT_EQ(notif.at("method"), "falcon.task.started");
     EXPECT_EQ(notif.at("params").at(0).at("gid"), "testgid");
 
     // 第二条通知照常到达同一流（进度扩展通知同信封形状）。
@@ -903,7 +903,7 @@ TEST(McpServerHttpTest, BusinessErrorMapsToIsErrorResult) {
     falcon::DownloadEngine engine;
     auto server = make_server(engine);
     std::string sid = open_session(server->port(), kSecret);
-    // 不存在的 gid：aria2 业务错误 code 2（gid 不存在）→ MCP isError
+    // 不存在的 gid：RPC 业务错误 code 2（gid 不存在）→ MCP isError
     json result = call_tool(server->port(), kSecret, sid, "falcon_get_task",
                             json{{"gid", "00000000000000ff"}});
     EXPECT_EQ(result.at("isError"), true);

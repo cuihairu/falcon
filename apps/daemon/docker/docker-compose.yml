@@ -25,7 +25,7 @@ services:
     # drops privileges. A fixed non-root `user:` here cannot write host-owned
     # bind mounts (tasks.db never persisted — todo NAS-003).
     ports:
-      # aria2-compatible JSON-RPC. Do not expose this to the internet without
+      # Falcon JSON-RPC. Do not expose this to the internet without
       # setting RPC_SECRET and firewalling; the secret gate is mandatory for
       # any non-loopback bind.
       - "6800:6800"
@@ -55,7 +55,7 @@ services:
       - "--rpc-secret"
       - "${FALCON_RPC_SECRET}"
     healthcheck:
-      # aria2-compatible RPC answers POST; a TCP probe is enough for "alive".
+      # Falcon RPC answers POST; a TCP probe is enough for "alive".
       # /dev/tcp is a bash feature: dash (Debian /bin/sh) does not support it,
       # so the probe must invoke bash explicitly or it fails on a healthy
       # daemon too (todo NAS-002).

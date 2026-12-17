@@ -33,7 +33,7 @@ ED2K 完成了与 aMule 的互通验收，作为可选功能默认关闭。HLS/D
 | 网盘直链解析（百度/夸克等） | ❌ | ❌ | ❌ 待用户点名目标网盘 |
 | 云存储浏览（S3/OSS/COS/Kodo/Upyun + WebDAV/SMB/SFTP） | ✅ 浏览，S3/WebDAV 支持上传 | ✅ 基础浏览与 S3/WebDAV 上传 | AppImage 运行时插件验收见 APPIMG-PLUGINS-001 |
 | 桌面端（Qt6，任务列表/托盘/主题/云盘页/资源搜索） | ✅ | ✅ 离屏构建和页面走查 | ✅ |
-| Daemon（aria2 兼容 JSON-RPC、Falcon 扩展与 WebSocket 事件流） | ✅ | ✅ SQLite 持久化 + 重启恢复 | ✅ |
+| Daemon（Falcon 原生 JSON-RPC、Falcon 扩展与 WebSocket 事件流） | ✅ | ✅ SQLite 持久化 + 重启恢复 | ✅ |
 | CLI（aria2 风格参数） | ✅ | ✅ | ✅ |
 | 跨设备：配对码 + 设备台账 + RPC 帧泵传输 | ✅ | ✅ DDC-004/005/UI-D2D-001（f7cccd6） | ✅ |
 | 跨设备：打洞直连、DTLS 与中继 | ✅ 连接模块与专项工具 | ✅ 局域网跨设备路径；公网跨 NAT 仍待 DDC-006b | 相关会话和组同步按下方边界分项说明 |

@@ -205,7 +205,7 @@ std::string web_console_html() {
     }
     if (t.status !== 'removed') {
       // 停止态（完成/失败）的历史条目走 removeDownloadResult，活动/等待
-      // 任务走 remove（aria2 语义：remove 不接受已完成任务）
+      // 任务走 remove
       var stopped = (t.status === 'complete' || t.status === 'error') ? '1' : '0';
       row += '<button class="act ghost" data-a="remove" data-stopped="'
           + stopped + '" data-g="' + esc(t.gid) + '">移除</button>';
@@ -221,10 +221,10 @@ std::string web_console_html() {
   }
 
   function refresh() {
-    var stopped = rpc('aria2.tellStopped', [0, 50]);
-    var waiting = rpc('aria2.tellWaiting', [0, 50]);
-    var active = rpc('aria2.tellActive', []);
-    var stat = rpc('aria2.getGlobalStat', []);
+    var stopped = rpc('falcon.task.stopped', [0, 50]);
+    var waiting = rpc('falcon.task.waiting', [0, 50]);
+    var active = rpc('falcon.task.active', []);
+    var stat = rpc('falcon.daemon.stats', []);
     Promise.all([active, waiting, stopped, stat]).then(function (r) {
       var rows = r[0].concat(r[1], r[2]).map(rowOf);
       $('task-body').innerHTML = rows.length
@@ -261,7 +261,7 @@ std::string web_console_html() {
   function connect() {
     token = $('token').value;
     $('login-msg').textContent = '';
-    rpc('aria2.getGlobalStat', []).then(function (s) {
+    rpc('falcon.daemon.stats', []).then(function (s) {
       $('login-card').hidden = true;
       $('app-card').hidden = false;
       $('logout-btn').hidden = false;
@@ -282,7 +282,7 @@ std::string web_console_html() {
     if (!url) { $('add-msg').textContent = 'URL 不能为空'; return; }
     var dir = $('add-dir').value.trim();
     var opts = dir ? { dir: dir } : {};
-    rpc('aria2.addUri', [[url], opts]).then(function (gid) {
+    rpc('falcon.task.create', [[url], opts]).then(function (gid) {
       $('add-msg').textContent = '已添加任务 ' + gid;
       $('add-url').value = '';
       refresh();
@@ -296,16 +296,16 @@ std::string web_console_html() {
     if (!btn) return;
     var action = btn.getAttribute('data-a');
     var gid = btn.getAttribute('data-g');
-    var method = action === 'pause' ? 'aria2.pause'
-        : action === 'unpause' ? 'aria2.unpause'
+    var method = action === 'pause' ? 'falcon.task.pause'
+        : action === 'unpause' ? 'falcon.task.resume'
         : btn.getAttribute('data-stopped') === '1'
-            ? 'aria2.removeDownloadResult' : 'aria2.remove';
+            ? 'falcon.history.remove' : 'falcon.task.cancel';
     var call = rpc(method, [gid]);
-    if (method === 'aria2.remove') {
+    if (method === 'falcon.task.cancel') {
       // remove 只把任务挪进停止态（status=removed 仍占列表），
       // 紧跟 removeDownloadResult 清掉记录，列表上等于「移除即消失」
       call = call.then(function (removedGid) {
-        return rpc('aria2.removeDownloadResult', [removedGid]);
+        return rpc('falcon.history.remove', [removedGid]);
       });
     }
     call.then(refresh).catch(renderError);

@@ -22,8 +22,8 @@ This glossary records runtime responsibilities observed in source, not package n
 | 用户配置目录 | User configuration directory | Holds daemon, swarm, CLI, engines, task database, and swarm identity files under a platform-specific Falcon config root. | `apps/daemon/src/daemon/config.cpp:80` |
 | 命令行装配 | CLI assembly | Parses and merges CLI/file options, builds one embedded engine, attaches progress or swarm announcers, and waits for tasks. | `apps/cli/src/main.cpp:864` |
 | 守护进程装配 | Daemon assembly | Restores persisted tasks, wires storage and P2SP services, starts RPC/MCP, handles signals, reload, and graceful drain. | `apps/daemon/src/main.cpp:300` |
-| ARIA2 RPC 面 | aria2 RPC surface | A self-contained HTTP listener exposing aria2-compatible JSON-RPC methods, token auth, CORS, and WebSocket notifications. | `apps/daemon/src/rpc/json_rpc_server.cpp:1086` |
-| MCP 工具面 | MCP tool surface | Maps MCP tool calls to the daemon's shared aria2 method dispatcher over Streamable HTTP and SSE. | `apps/daemon/src/rpc/mcp_server.cpp:473` |
+| Falcon RPC 面 | Falcon RPC surface | A self-contained HTTP listener exposing Falcon JSON-RPC methods, token auth, CORS, and WebSocket notifications. | `apps/daemon/src/rpc/json_rpc_server.cpp:1086` |
+| MCP 工具面 | MCP tool surface | Maps MCP tool calls to the daemon's shared Falcon method dispatcher over Streamable HTTP and SSE. | `apps/daemon/src/rpc/mcp_server.cpp:473` |
 | 任务持久化 | Task persistence | Stores tasks, progress, errors, and terminal state in WAL-backed SQLite and restores active or paused IDs after restart. | `apps/daemon/src/storage/task_storage.cpp:25` |
 | 持久化监听 | Persistence listener | Converts engine events into throttled SQLite writes, flushing final progress at terminal and pause transitions. | `apps/daemon/src/storage/task_storage_listener.cpp:14` |
 | P2SP 数据节点 | P2SP data node | Announces completed resources and serves local bytes to peers over a dedicated HTTP endpoint. | `apps/daemon/src/daemon/swarm_announcer.cpp:1` |

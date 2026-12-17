@@ -41,31 +41,28 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
 
     if (method == "system.listMethods") {
         return json::array({
-            "aria2.addUri",
-            "aria2.pause",
-            "aria2.pauseAll",
-            "aria2.forcePause",
-            "aria2.unpause",
-            "aria2.unpauseAll",
-            "aria2.remove",
-            "aria2.forceRemove",
-            "aria2.forceShutdown",
-            "aria2.tellStatus",
-            "aria2.tellActive",
-            "aria2.tellWaiting",
-            "aria2.tellStopped",
-            "aria2.getFiles",
-            "aria2.getUris",
-            "aria2.getOption",
-            "aria2.getGlobalOption",
-            "aria2.changeGlobalOption",
-            "aria2.changePriority",
-            "aria2.getGlobalStat",
-            "aria2.getVersion",
-            "aria2.getSessionInfo",
-            "aria2.saveSession",
-            "aria2.purgeDownloadResult",
-            "aria2.removeDownloadResult",
+            "falcon.task.create",
+            "falcon.task.pause",
+            "falcon.task.pauseAll",
+            "falcon.task.resume",
+            "falcon.task.resumeAll",
+            "falcon.task.cancel",
+            "falcon.daemon.shutdown",
+            "falcon.task.get",
+            "falcon.task.active",
+            "falcon.task.waiting",
+            "falcon.task.stopped",
+            "falcon.task.files",
+            "falcon.task.sources",
+            "falcon.task.options",
+            "falcon.daemon.options",
+            "falcon.daemon.configure",
+            "falcon.task.setPriority",
+            "falcon.daemon.stats",
+            "falcon.daemon.version",
+            "falcon.daemon.session",
+            "falcon.history.clear",
+            "falcon.history.remove",
             "falcon.stopSeeding",
             "falcon.renameTask",
             "falcon.moveTask",
@@ -125,30 +122,24 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         return results;
     }
 
-    if (method == "aria2.getVersion") {
+    if (method == "falcon.daemon.version") {
         json out;
         out["version"] = "0.1.0";
         out["enabledFeatures"] = json::array({"jsonrpc", "asyncdns", "https"});
         return out;
     }
 
-    if (method == "aria2.getSessionInfo") {
+    if (method == "falcon.daemon.session") {
         return json{{"sessionId", session_id_}};
     }
 
-    // 会话通过 TaskStorage 持续落库，无需显式快照；
-    // 接受 aria2 的 filePath 参数但忽略
-    if (method == "aria2.saveSession") {
-        return "OK";
-    }
-
-    if (method == "aria2.pauseAll" || method == "aria2.unpauseAll") {
+    if (method == "falcon.task.pauseAll" || method == "falcon.task.resumeAll") {
 #ifdef FALCON_HAS_SQLITE3
         std::vector<falcon::TaskId> affected;
         if (storage_) {
             // pause 对 Downloading 任务经 handler 异步生效，回读有竞态；
-            // 先收集受影响任务，操作后按 aria2 语义直接落目标状态
-            if (method == "aria2.pauseAll") {
+            // 先收集受影响任务，操作后按任务状态直接落目标状态
+            if (method == "falcon.task.pauseAll") {
                 for (const auto& t : engine_->get_active_tasks()) {
                     if (t) affected.push_back(t->id());
                 }
@@ -160,14 +151,14 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
             }
         }
 #endif
-        if (method == "aria2.pauseAll") {
+        if (method == "falcon.task.pauseAll") {
             engine_->pause_all();
         } else {
             engine_->resume_all();
         }
 #ifdef FALCON_HAS_SQLITE3
         if (storage_) {
-            if (method == "aria2.pauseAll") {
+            if (method == "falcon.task.pauseAll") {
                 for (auto id : affected) {
                     if (!storage_->update_status(id, TaskStatus::Paused)) {
                         return DispatchFailure{-32000,
@@ -191,7 +182,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         return "OK";
     }
 
-    if (method == "aria2.forceShutdown" || method == "aria2.shutdown") {
+    if (method == "falcon.daemon.shutdown") {
         FALCON_LOG_WARN_STREAM("Daemon shutdown requested via JSON-RPC (" << method << ")");
         if (shutdown_handler_) {
             shutdown_handler_();
@@ -201,7 +192,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         return "OK";
     }
 
-    if (method == "aria2.purgeDownloadResult") {
+    if (method == "falcon.history.clear") {
         std::lock_guard<std::mutex> lock(task_file_mutex_);
 #ifdef FALCON_HAS_SQLITE3
         if (storage_) {
@@ -220,20 +211,20 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         return "OK";
     }
 
-    if (method == "aria2.getGlobalOption") {
+    if (method == "falcon.daemon.options") {
         json out;
         out["max-overall-download-limit"] = std::to_string(engine_->get_global_speed_limit());
         out["max-overall-upload-limit"] =
             std::to_string(engine_->get_global_upload_speed_limit());
         out["max-concurrent-downloads"] = std::to_string(engine_->get_max_concurrent_tasks());
-        // daemon 没有全局默认下载目录的概念（addUri 逐任务指定），保持 aria2 键位存在
+        // daemon 没有全局默认下载目录的概念（addUri 逐任务指定），保持 RPC 键位存在
         out["dir"] = "";
         return out;
     }
 
-    if (method == "aria2.changePriority") {
+    if (method == "falcon.task.setPriority") {
         // params = [gid, priority]；priority 用 falcon::TaskPriority 的数值
-        // （0=Low 1=Normal 2=High 3=Critical），与 aria2 原生语义不同，
+        // （0=Low 1=Normal 2=High 3=Critical），
         // 这是 Falcon 客户端约定
         if (!params.is_array() || params.size() < 2 || !params[0].is_string() ||
             (!params[1].is_number_integer() && !params[1].is_string())) {
@@ -753,8 +744,8 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         return json{{"accepted", true}};
     }
 
-    if (method == "aria2.changeGlobalOption") {
-        // aria2 签名是 (secret, options)：token 剥离后 options 就在 params[0]
+    if (method == "falcon.daemon.configure") {
+        // RPC 签名是 (secret, options)：token 剥离后 options 就在 params[0]
         if (!params.is_array() || params.empty() || !params[0].is_object()) {
             return DispatchFailure{-32602, "Invalid params"};
         }
@@ -794,7 +785,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         return "OK";
     }
 
-    if (method == "aria2.getGlobalStat") {
+    if (method == "falcon.daemon.stats") {
         auto tasks = engine_->get_all_tasks();
         std::size_t active = 0, waiting = 0, stopped = 0;
         for (const auto& t : tasks) {
@@ -839,7 +830,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         return out;
     }
 
-    if (method == "aria2.addUri") {
+    if (method == "falcon.task.create") {
         if (!params.is_array() || params.empty() || !params[0].is_array() || params[0].empty()) {
             return DispatchFailure{-32602, "Invalid params"};
         }
@@ -889,7 +880,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
                 if (!v) return DispatchFailure{-32602, "Invalid value for option: max-connection-per-server"};
                 options.max_connections = *v;
             }
-            // min-split-size（aria2 同名键）：分段最小段长，接受裸字
+            // min-split-size：分段最小段长，接受裸字
             // 节数与 K/M/G/T 后缀形态（复用核心 parse_size_with_suffix，
             // 永不抛，溢出即 -32602）
             if (o.contains("min-split-size")) {
@@ -931,7 +922,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
                 options.auto_file_renaming = *v;
             }
 
-            // aria2 客户端兼容字段；单一 V1 引擎当前不消费，仅透传到
+            // 任务选项；单一 V1 引擎当前不消费，仅透传到
             // DownloadOptions 并随任务持久化，不再声称有引擎侧门禁
             if (o.contains("file-allocation")) {
                 if (!o["file-allocation"].is_string()) {
@@ -945,7 +936,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
                 options.conditional_get = *v;
             }
 
-            // 做种策略（BitTorrent）：字符串（aria2 风格）与数值双
+            // 做种策略（BitTorrent）：字符串与数值双
             // 形态；负值钳 0（与 CLI --seed-ratio/--seed-time 同语义）
             if (o.contains("seed-ratio")) {
                 double ratio = -1.0;
@@ -978,7 +969,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
             }
 
             // P2SP 共享三态（§16.5）：仅接受 "true"/"false" 字符串
-            //（aria2 风格）；缺省 = ""（回落全局开关），其余值 -32602
+            //；缺省 = ""（回落全局开关），其余值 -32602
             if (o.contains("p2sp-share")) {
                 if (!o["p2sp-share"].is_string() ||
                     (o["p2sp-share"].get<std::string>() != "true" &&
@@ -1017,7 +1008,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         return detail::task_id_to_gid(std::get<falcon::TaskId>(outcome));
     }
 
-    if (method == "aria2.tellStatus") {
+    if (method == "falcon.task.get") {
         if (!params.is_array() || params.empty() || !params[0].is_string()) {
             return DispatchFailure{-32602, "Invalid params"};
         }
@@ -1037,7 +1028,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         return DispatchFailure{2, "Task not found"};
     }
 
-    if (method == "aria2.getFiles" || method == "aria2.getUris" || method == "aria2.getOption") {
+    if (method == "falcon.task.files" || method == "falcon.task.sources" || method == "falcon.task.options") {
         if (!params.is_array() || params.empty() || !params[0].is_string()) {
             return DispatchFailure{-32602, "Invalid params"};
         }
@@ -1055,7 +1046,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         if (!task && !record) {
             return DispatchFailure{2, "Task not found"};
         }
-        if (method == "aria2.getFiles") {
+        if (method == "falcon.task.files") {
             if (task) {
                 return detail::files_json(task->output_path(), task->total_bytes(),
                                   task->downloaded_bytes(), task->url(), true);
@@ -1063,7 +1054,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
             return detail::files_json(record->output_path, record->total_bytes,
                               record->downloaded_bytes, record->url, true);
         }
-        if (method == "aria2.getUris") {
+        if (method == "falcon.task.sources") {
             const std::string& uri = task ? task->url() : record->url;
             return json::array({json{{"uri", uri}, {"status", "used"}}});
         }
@@ -1072,20 +1063,20 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         if (!task) {
             return DispatchFailure{2, "Task not found"};
         }
-        if (method == "aria2.getFiles") {
+        if (method == "falcon.task.files") {
             return detail::files_json(task->output_path(), task->total_bytes(),
                               task->downloaded_bytes(), task->url(), true);
         }
-        if (method == "aria2.getUris") {
+        if (method == "falcon.task.sources") {
             return json::array({json{{"uri", task->url()}, {"status", "used"}}});
         }
         return detail::download_options_to_json(task->options());
 #endif
     }
 
-    if (method == "aria2.pause" || method == "aria2.forcePause" ||
-        method == "aria2.unpause" ||
-        method == "aria2.remove" || method == "aria2.forceRemove") {
+    if (method == "falcon.task.pause" ||
+        method == "falcon.task.resume" ||
+        method == "falcon.task.cancel") {
         if (!params.is_array() || params.empty() || !params[0].is_string()) {
             return DispatchFailure{-32602, "Invalid params"};
         }
@@ -1099,7 +1090,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
             return DispatchFailure{2, "Task not found"};
         }
 
-        if (method == "aria2.pause" || method == "aria2.forcePause") {
+        if (method == "falcon.task.pause") {
             if (!engine_->pause_task(*tid)) {
                 return DispatchFailure{1, "Pause failed"};
             }
@@ -1112,7 +1103,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
 #endif
             return gid;
         }
-        if (method == "aria2.unpause") {
+        if (method == "falcon.task.resume") {
             if (!engine_->resume_task(*tid)) {
                 return DispatchFailure{1, "Resume failed"};
             }
@@ -1130,7 +1121,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
 #endif
             return gid;
         }
-        // aria2.remove / aria2.forceRemove
+        // falcon.task.cancel
         if (!engine_->cancel_task(*tid)) {
             return DispatchFailure{1, "Remove failed"};
         }
@@ -1144,7 +1135,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         return gid;
     }
 
-    if (method == "aria2.tellActive") {
+    if (method == "falcon.task.active") {
         json out = json::array();
         for (const auto& t : engine_->get_active_tasks()) {
             if (!t) continue;
@@ -1153,7 +1144,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         return out;
     }
 
-    if (method == "aria2.tellWaiting") {
+    if (method == "falcon.task.waiting") {
         if (!params.is_array() || params.size() < 2) {
             return DispatchFailure{-32602, "Invalid params"};
         }
@@ -1181,7 +1172,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         return detail::paginate_items(items, offset, num);
     }
 
-    if (method == "aria2.tellStopped") {
+    if (method == "falcon.task.stopped") {
         if (!params.is_array() || params.size() < 2) {
             return DispatchFailure{-32602, "Invalid params"};
         }
@@ -1211,7 +1202,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         return detail::paginate_items(items, offset, num);
     }
 
-    if (method == "aria2.removeDownloadResult") {
+    if (method == "falcon.history.remove") {
         if (!params.is_array() || params.empty() || !params[0].is_string()) {
             return DispatchFailure{-32602, "Invalid params"};
         }

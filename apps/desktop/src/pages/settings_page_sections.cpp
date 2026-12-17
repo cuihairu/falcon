@@ -504,7 +504,7 @@ QWidget* SettingsPage::create_connection_section_widget()
     retry_count_spin_->setValue(3);
     layout->addRow(retry_label, retry_count_spin_);
 
-    // Daemon RPC 模式：经 aria2 兼容 JSON-RPC 连接 falcon-daemon。
+    // Daemon RPC 模式：经 Falcon JSON-RPC 连接 falcon-daemon。
     // 后端在应用启动时创建，切换需重启应用生效。
     auto* daemon_label = new QLabel(tr("Daemon 模式"), this);
     daemon_enabled_checkbox_ = new QCheckBox(

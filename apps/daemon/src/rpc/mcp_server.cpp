@@ -127,9 +127,7 @@ json wrap_tool_result(RpcDispatchOutcome&& outcome) {
     return r;
 }
 
-/// addUri 的 per-download 选项透传白名单（aria2 兼容键位，设计文档 §3）。
-/// index-out 不在列——aria2 的 per-URI 输出名（多文件任务）在 Falcon 无对
-/// 应语义，白名单放行等于广告一个静默无效的键；显式拒绝更诚实
+/// addUri 的 per-download 选项透传白名单（RPC 键位，设计文档 §3）。
 const std::set<std::string>& allowed_add_uri_options() {
     static const std::set<std::string> kAllowed = {
         "dir", "out", "header", "user-agent", "referer",
@@ -140,7 +138,7 @@ const std::set<std::string>& allowed_add_uri_options() {
     return kAllowed;
 }
 
-/// 工具名 → aria2 方法翻译（设计文档 §3 翻译表）。
+/// 工具名 → Falcon 方法翻译（设计文档 §3 翻译表）。
 /// 参数形状错误抛 ProtocolError；语义性参数错误与 dispatch 业务错误
 /// 以 RpcDispatchFailure 返回（调用方包成 result.isError）。
 RpcDispatchOutcome translate_tool_call(const std::string& tool, const json& args,
@@ -184,7 +182,7 @@ RpcDispatchOutcome translate_tool_call(const std::string& tool, const json& args
         json options = extra;
         if (has_dir) options["dir"] = args.at("output_dir");
         if (has_out) options["out"] = args.at("filename");
-        return dispatch("aria2.addUri", json::array({*urls_it, options}));
+        return dispatch("falcon.task.create", json::array({*urls_it, options}));
     }
 
     if (tool == "falcon_list_tasks") {
@@ -225,17 +223,17 @@ RpcDispatchOutcome translate_tool_call(const std::string& tool, const json& args
             for (auto& t : r) tasks.push_back(std::move(t));
         };
         if (status == "active") {
-            append(dispatch("aria2.tellActive", json::array()));
+            append(dispatch("falcon.task.active", json::array()));
         } else if (status == "waiting") {
-            append(dispatch("aria2.tellWaiting", json::array({offset, limit})));
+            append(dispatch("falcon.task.waiting", json::array({offset, limit})));
         } else if (status == "stopped") {
-            append(dispatch("aria2.tellStopped", json::array({offset, limit})));
+            append(dispatch("falcon.task.stopped", json::array({offset, limit})));
         } else {  // all：三队列合并后统一切片
-            append(dispatch("aria2.tellActive", json::array()));
+            append(dispatch("falcon.task.active", json::array()));
             if (!failure)
-                append(dispatch("aria2.tellWaiting", json::array({0, 100000})));
+                append(dispatch("falcon.task.waiting", json::array({0, 100000})));
             if (!failure)
-                append(dispatch("aria2.tellStopped", json::array({0, 100000})));
+                append(dispatch("falcon.task.stopped", json::array({0, 100000})));
         }
         if (failure)
             return std::move(*failure);
@@ -249,45 +247,40 @@ RpcDispatchOutcome translate_tool_call(const std::string& tool, const json& args
     }
 
     if (tool == "falcon_get_task")
-        return dispatch("aria2.tellStatus", json::array({require_string("gid")}));
+        return dispatch("falcon.task.get", json::array({require_string("gid")}));
     if (tool == "falcon_pause_task")
-        return dispatch("aria2.forcePause", json::array({require_string("gid")}));
+        return dispatch("falcon.task.pause", json::array({require_string("gid")}));
     if (tool == "falcon_resume_task")
-        return dispatch("aria2.unpause", json::array({require_string("gid")}));
+        return dispatch("falcon.task.resume", json::array({require_string("gid")}));
     if (tool == "falcon_get_task_files")
-        return dispatch("aria2.getFiles", json::array({require_string("gid")}));
+        return dispatch("falcon.task.files", json::array({require_string("gid")}));
     if (tool == "falcon_pause_all")
-        return dispatch("aria2.pauseAll", json::array());
+        return dispatch("falcon.task.pauseAll", json::array());
     if (tool == "falcon_resume_all")
-        return dispatch("aria2.unpauseAll", json::array());
+        return dispatch("falcon.task.resumeAll", json::array());
     if (tool == "falcon_get_global_stats")
-        return dispatch("aria2.getGlobalStat", json::array());
+        return dispatch("falcon.daemon.stats", json::array());
 
     // 键位白名单不在翻译层重复：changeGlobalOption 对未知键/非法值
     // 自带业务错误（"Option not supported"/"Invalid option value"），
     // 经 wrap_tool_result 映射 isError 即可——薄适配原则。
     if (tool == "falcon_get_global_option")
-        return dispatch("aria2.getGlobalOption", json::array());
+        return dispatch("falcon.daemon.options", json::array());
     if (tool == "falcon_set_global_option") {
         auto o = args.find("options");
         if (o == args.end() || !o->is_object())
             throw_invalid("Invalid params: 'options' (object) is required");
-        return dispatch("aria2.changeGlobalOption", json::array({*o}));
+        return dispatch("falcon.daemon.configure", json::array({*o}));
     }
     if (tool == "falcon_stop_seeding")
         return dispatch("falcon.stopSeeding", json::array({require_string("gid")}));
 
     if (tool == "falcon_remove_task") {
         const std::string gid = require_string("gid");
-        bool force = false;
-        if (auto f = args.find("force"); f != args.end()) {
-            if (!f->is_boolean())
-                throw_invalid("Invalid params: 'force' must be a boolean");
-            force = f->get<bool>();
-        }
-        // force 默认 false：remove 对活动任务拒绝（业务错误），
-        // force=true 才走 forceRemove 强拆。
-        return dispatch(force ? "aria2.forceRemove" : "aria2.remove",
+
+        if (args.contains("force"))
+            throw_invalid("Invalid params: unsupported option 'force'");
+        return dispatch("falcon.task.cancel",
                         json::array({gid}));
     }
 
@@ -588,17 +581,17 @@ nlohmann::json mcp_tools_manifest() {
                     "Download URIs (http/https/ftp/sftp/magnet or any supported scheme).";
                 p["urls"] = std::move(urls);
                 p["output_dir"] =
-                    prop("string", "Directory to save the file to (aria2 dir option).");
-                p["filename"] = prop("string", "File name for the download (aria2 out option).");
+                    prop("string", "Directory to save the file to (dir option).");
+                p["filename"] = prop("string", "File name for the download (out option).");
                 p["options"] = prop(
                     "object",
-                    "Extra per-download options (aria2 key names). Allowed keys: dir, out, "
+                    "Extra per-download options (Falcon RPC keys). Allowed keys: dir, out, "
                     "header, user-agent, referer, max-connection-per-server, "
                     "min-split-size, check-certificate, split, continue, "
                     "max-download-limit, allow-overwrite, auto-file-renaming, "
                     "certificate, private-key, seed-ratio, seed-time, "
-                    "file-allocation, conditional-get (last two are aria2 "
-                    "compatibility fields and are not consumed by V1).");
+                    "file-allocation, conditional-get (last two are "
+                    "stored as task options).");
                 return p;
             }(),
             json::array({"urls"}),
@@ -662,13 +655,10 @@ nlohmann::json mcp_tools_manifest() {
 
         tool(
             "falcon_remove_task",
-            "Remove a task by gid. Completed downloads keep their files; active tasks "
-            "refuse removal unless force is true.",
+            "Cancel a download task by gid.",
             [&] {
                 json p = json::object();
                 p["gid"] = prop("string", "Task id to remove.");
-                p["force"] = prop("boolean",
-                                  "Force removal even if the task is active (default false).");
                 return p;
             }(),
             json::array({"gid"}),
@@ -719,7 +709,7 @@ nlohmann::json mcp_tools_manifest() {
 
         tool(
             "falcon_set_global_option",
-            "Change daemon global options (aria2 key names). Supported keys: "
+            "Change daemon global options (Falcon RPC keys). Supported keys: "
             "max-overall-download-limit and max-overall-upload-limit (string, "
             "bytes per second; \"0\" or "
             "\"none\" = unlimited) and max-concurrent-downloads (integer). "

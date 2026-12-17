@@ -171,7 +171,7 @@ protected:
     /// 添加一个任务并等 daemon 侧进入完成（保证通知链走完）
     void add_task(const std::string& name) {
         falcon::DownloadOptions options;
-        options.output_directory = "/tmp";
+        options.output_directory = ::testing::TempDir();
         auto task = engine_.add_task("test://" + name, options);
         ASSERT_TRUE(task);
         (void)engine_.start_task(task->id());
@@ -196,7 +196,7 @@ TEST_F(WsRpcClientTest, SetUrlParsesIpv6Literal) {
 
     client.set_url(client_config().url);
     JsonRpcError err;
-    auto r = client.call("aria2.tellActive", json::array(), &err);
+    auto r = client.call("falcon.task.active", json::array(), &err);
     ASSERT_TRUE(r) << err.message;
 }
 
@@ -252,7 +252,7 @@ TEST(WsRpcClientEdge, ParseUrlTrailingSlashPathBecomesJsonrpc) {
 
 // 客户端帧必须是掩码帧，且服务端解析器能无损还原
 TEST(WsClientFrameTest, MaskedFrameParserRoundtrip) {
-    const std::string payload = R"({"jsonrpc":"2.0","id":1,"method":"aria2.tellActive"})";
+    const std::string payload = R"({"jsonrpc":"2.0","id":1,"method":"falcon.task.active"})";
     const auto frame = falcon::daemon::rpc::ws_encode_client_frame(WS_OP_TEXT, payload);
 
     ASSERT_GE(frame.size(), payload.size() + 6);
@@ -312,7 +312,7 @@ TEST(WsRpcClientEdge, NonJsonFramesIgnoredAndConnectionStaysUsable) {
                     {"result", json::array()}}.dump();
     };
     JsonRpcError err;
-    auto result = client.call("aria2.tellActive", json::array(), &err);
+    auto result = client.call("falcon.task.active", json::array(), &err);
     ASSERT_TRUE(result) << err.message;
 }
 
@@ -336,7 +336,7 @@ TEST(WsRpcClientEdge, CallFailsWhenSendFrameInjected) {
     ::falcon::detail::ScopedInjection guard(
         ::falcon::detail::InjectPoint::WsClientSendFail);
     JsonRpcError err;
-    EXPECT_FALSE(client.call("aria2.getGlobalStat", json::array(), &err));
+    EXPECT_FALSE(client.call("falcon.daemon.stats", json::array(), &err));
     EXPECT_EQ(err.code, -32000);
     EXPECT_EQ(err.message, "WebSocket send failed");
 }

@@ -245,7 +245,7 @@ TEST(JsonRpcServerTest, ListMethods) {
 
     bool found_add = false;
     for (const auto& m : resp["result"]) {
-        if (m.is_string() && m.get<std::string>() == "aria2.addUri") {
+        if (m.is_string() && m.get<std::string>() == "falcon.task.create") {
             found_add = true;
         }
     }
@@ -453,7 +453,7 @@ TEST(JsonRpcServerWebConsoleTest, ServesEmbeddedConsoleWithoutAuth) {
     auto body = extract_body(*resp);
     ASSERT_TRUE(body.has_value());
     EXPECT_NE(body->find("falcon-web-console"), std::string::npos);
-    EXPECT_NE(body->find("aria2.addUri"), std::string::npos);
+    EXPECT_NE(body->find("falcon.task.create"), std::string::npos);
     // 响应整体不得携带配置口令（页面壳公开的前提）
     EXPECT_EQ(resp->find("web-console-secret"), std::string::npos);
 }
@@ -865,10 +865,14 @@ TEST(JsonRpcServerBrowseTest, ListStorageDirSftpUnreachableClassified) {
     json resp = jsonrpc_call("127.0.0.1", server.port(), req);
     ASSERT_TRUE(resp.contains("error"));
     EXPECT_EQ(resp["error"]["code"], -32000);
+#ifdef FALCON_TEST_SFTP_BROWSER
     EXPECT_NE(std::string(resp["error"]["message"])
                   .find("Storage unreachable"),
               std::string::npos)
         << resp["error"]["message"].dump();
+#else
+    EXPECT_EQ(resp["error"]["message"], "Storage browsing unavailable for type: sftp");
+#endif
 }
 
 TEST(JsonRpcServerBrowseTest, ListStorageDirSmbUnreachableClassified) {
@@ -900,10 +904,14 @@ TEST(JsonRpcServerBrowseTest, ListStorageDirSmbUnreachableClassified) {
     json resp = jsonrpc_call("127.0.0.1", server.port(), req);
     ASSERT_TRUE(resp.contains("error"));
     EXPECT_EQ(resp["error"]["code"], -32000);
+#ifdef FALCON_TEST_SMB_BROWSER
     EXPECT_NE(std::string(resp["error"]["message"])
                   .find("Storage unreachable"),
               std::string::npos)
         << resp["error"]["message"].dump();
+#else
+    EXPECT_EQ(resp["error"]["message"], "Storage browsing unavailable for type: smb");
+#endif
 }
 
 TEST(JsonRpcServerBrowseTest, ListStorageDirViaWebDavMockAndUnknownName) {
@@ -1586,7 +1594,7 @@ TEST(JsonRpcServerPairingTest, PairEnterHttpEndToEndBetweenTwoServers) {
     EXPECT_NE(exempt["error"]["code"], -32001);
     json gated = jsonrpc_call(
         "127.0.0.1", sb.port(),
-        {{"jsonrpc", "2.0"}, {"id", 3}, {"method", "aria2.tellStatus"},
+        {{"jsonrpc", "2.0"}, {"id", 3}, {"method", "falcon.task.get"},
          {"params", json::array({"x"})}});
     ASSERT_TRUE(gated.contains("error"));
     EXPECT_EQ(gated["error"]["code"], -32001);
@@ -3361,7 +3369,7 @@ TEST(JsonRpcServerCapabilityGateTest, UnsetGateKeepsLegacyAcceptWithDeviceHeader
     falcon::daemon::rpc::JsonRpcServer server(&engine, cfg);
     ASSERT_TRUE(server.start());
 
-    json add = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "aria2.addUri"},
+    json add = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "falcon.task.create"},
                 {"params", json::array({"token:t", json::array({"test://gate/legacy"})})}};
     json resp = jsonrpc_call_as_device("127.0.0.1", server.port(), add,
                                        device_id_from_seed("some-dev"));
@@ -3375,7 +3383,7 @@ TEST(JsonRpcServerCapabilityGateTest, GateRefusesMissingHeaderAndForeignDevice) 
     CapabilityGateRig rig(/*grant_nas=*/true, /*grant_browse=*/false);
     ASSERT_TRUE(rig.start());
 
-    json add = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "aria2.addUri"},
+    json add = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "falcon.task.create"},
                 {"params", json::array({"token:t", json::array({"test://gate/deny"})})}};
 
     json no_hdr = jsonrpc_call_as_device("127.0.0.1", rig.port(), add, "");
@@ -3389,7 +3397,7 @@ TEST(JsonRpcServerCapabilityGateTest, GateRefusesMissingHeaderAndForeignDevice) 
 
     EXPECT_TRUE(rig.engine.get_all_tasks().empty());
 
-    json stat = {{"jsonrpc", "2.0"}, {"id", 3}, {"method", "aria2.getGlobalStat"},
+    json stat = {{"jsonrpc", "2.0"}, {"id", 3}, {"method", "falcon.daemon.stats"},
                  {"params", json::array({"token:t"})}};
     json stat_resp = jsonrpc_call_as_device("127.0.0.1", rig.port(), stat, "");
     EXPECT_TRUE(stat_resp.contains("result")) << stat_resp.dump();
@@ -3401,13 +3409,13 @@ TEST(JsonRpcServerCapabilityGateTest, GrantedDeviceAddsAndInspects) {
     ASSERT_TRUE(rig.start());
     const std::string dev = rig.device();
 
-    json add = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "aria2.addUri"},
+    json add = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "falcon.task.create"},
                 {"params", json::array({"token:t", json::array({"test://gate/ok"})})}};
     json resp = jsonrpc_call_as_device("127.0.0.1", rig.port(), add, dev);
     ASSERT_TRUE(resp.contains("result")) << resp.dump();
     const std::string gid = resp["result"].get<std::string>();
 
-    json tell = {{"jsonrpc", "2.0"}, {"id", 2}, {"method", "aria2.tellStatus"},
+    json tell = {{"jsonrpc", "2.0"}, {"id", 2}, {"method", "falcon.task.get"},
                  {"params", json::array({"token:t", gid})}};
     json tell_resp = jsonrpc_call_as_device("127.0.0.1", rig.port(), tell, dev);
     ASSERT_TRUE(tell_resp.contains("result")) << tell_resp.dump();
@@ -3421,7 +3429,7 @@ TEST(JsonRpcServerCapabilityGateTest, RevokeRefusesOpsAndTaskStaysIntact) {
     ASSERT_TRUE(rig.start());
     const std::string dev = rig.device();
 
-    json add = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "aria2.addUri"},
+    json add = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "falcon.task.create"},
                 {"params", json::array({"token:t", json::array({"test://gate/revoke"})})}};
     json resp = jsonrpc_call_as_device("127.0.0.1", rig.port(), add, dev);
     ASSERT_TRUE(resp.contains("result")) << resp.dump();
@@ -3430,7 +3438,7 @@ TEST(JsonRpcServerCapabilityGateTest, RevokeRefusesOpsAndTaskStaysIntact) {
     rig.store.revoke(dev, falcon::net::DeviceCapability::kNasTaskManage,
                      "test-admin");
 
-    json pause = {{"jsonrpc", "2.0"}, {"id", 2}, {"method", "aria2.pause"},
+    json pause = {{"jsonrpc", "2.0"}, {"id", 2}, {"method", "falcon.task.pause"},
                   {"params", json::array({"token:t", gid})}};
     json denied = jsonrpc_call_as_device("127.0.0.1", rig.port(), pause, dev);
     ASSERT_TRUE(denied.contains("error")) << denied.dump();
@@ -3439,7 +3447,7 @@ TEST(JsonRpcServerCapabilityGateTest, RevokeRefusesOpsAndTaskStaysIntact) {
     // 重授（新版本）：任务未被拒绝路径破坏
     rig.store.grant(dev, falcon::net::DeviceCapability::kNasTaskManage,
                     "test-admin");
-    json tell = {{"jsonrpc", "2.0"}, {"id", 3}, {"method", "aria2.tellStatus"},
+    json tell = {{"jsonrpc", "2.0"}, {"id", 3}, {"method", "falcon.task.get"},
                  {"params", json::array({"token:t", gid})}};
     json tell_resp = jsonrpc_call_as_device("127.0.0.1", rig.port(), tell, dev);
     EXPECT_TRUE(tell_resp.contains("result")) << tell_resp.dump();
@@ -3487,7 +3495,7 @@ TEST(JsonRpcServerCapabilityGateTest, BrowseGrantAllowsListDirAndEscapeStillCont
     EXPECT_EQ(resp["result"]["path"], "/");
     ASSERT_EQ(resp["result"]["entries"].size(), 2u);
 
-    json add = {{"jsonrpc", "2.0"}, {"id", 2}, {"method", "aria2.addUri"},
+    json add = {{"jsonrpc", "2.0"}, {"id", 2}, {"method", "falcon.task.create"},
                 {"params", json::array({"token:t", json::array({"test://gate/browse-dev"})})}};
     json add_resp = jsonrpc_call_as_device("127.0.0.1", rig.port(), add, dev);
     ASSERT_TRUE(add_resp.contains("error")) << add_resp.dump();

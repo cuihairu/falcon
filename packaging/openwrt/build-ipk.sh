@@ -122,8 +122,8 @@ SourceDateEpoch: 1794931200
 Maintainer: cuihairu <chuihairu@gmail.com>
 Architecture: $ARCH
 Installed-Size: $SIZE
-Description: Multi-protocol download engine: HTTP/FTP/SFTP/WebDAV/Metalink with an aria2-compatible JSON-RPC daemon. Enabled via UCI falcon.falcon.enabled; the procd init renders /var/etc/falcon-daemon.json on start.
- 多协议下载引擎：HTTP/FTP/SFTP/WebDAV/Metalink，aria2 兼容 JSON-RPC 守护进程。经 UCI falcon.falcon.enabled 启用，procd init 启动时渲染 /var/etc/falcon-daemon.json。
+Description: Multi-protocol download engine: HTTP/FTP/SFTP/WebDAV/Metalink with an Falcon JSON-RPC daemon. Enabled via UCI falcon.falcon.enabled; the procd init renders /var/etc/falcon-daemon.json on start.
+ 多协议下载引擎：HTTP/FTP/SFTP/WebDAV/Metalink，Falcon JSON-RPC 守护进程。经 UCI falcon.falcon.enabled 启用，procd init 启动时渲染 /var/etc/falcon-daemon.json。
 EOF
 
 chmod 755 "$R"/CONTROL/postinst "$R"/CONTROL/prerm

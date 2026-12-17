@@ -24,7 +24,7 @@
 
 #include <vector>
 
-#include <rpc/aria2_snapshots.hpp>
+#include <rpc/rpc_snapshots.hpp>
 
 namespace falcon::desktop {
 

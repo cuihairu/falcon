@@ -1,8 +1,7 @@
 # 设计：V1 数据面分段多源拉取（P2SP-S3-000）
 
-> Status: 设计定稿，待评审（2026-12-08 立项）。评审通过后开工 P2SP-S3-001。
-> 总依据：**2026-12-08 用户令「把距离完整产品的功能都立项 / 立项实现分片加速」**。
-> 上位设计：[../developer/p2sp-network.md](../developer/p2sp-network.md)（下称 P2SP 设计）——
+> 本文记录多源拉取的分期设计。[SegmentedPuller](../../libs/protocols/src/pull/segmented_puller.cpp) 已包含分片并发和位图恢复。与单源执行器、设备代取的边界见[下载核心架构](download-core.zh.md)。
+> 上位设计：[P2SP 网络](../zh/developer/p2sp-network.md)（下称 P2SP 设计）——
 > §6.3 消费端强制校验、§10.3 by-sha256 数据服务（Range 已预留）、§10.4 源零特权、
 > §12 分期里程碑、§13 红线与缓办表。
 > 范围行：todo.md P2SP-S3-000..005。本文与 account-service.md 互不重叠。
@@ -15,7 +14,7 @@
 
 | 项 | 定案 | 依据 |
 |---|---|---|
-| aria2 RPC 后端 | **不改**。自带多连接/多源语义（aria2 原生 `--max-connection-per-server`），在其上叠加自家分片是重复造轮子，且引入后端行为分叉 | todo P2SP-S3-000 行明文「aria2 后端沿用其自身多连接语义不重复造」 |
+| Falcon RPC | 仅转换请求、GID、状态与错误。进程内和 daemon 均由 Falcon 引擎执行 | 协议入口不改变选源、分片、恢复和提交策略。详见 [RPC 契约](rpc-contracts.md) |
 | 分段哈希树 | **V1 不做**。完整性只靠消费端整文件 sha256 终验（P2SP 设计 §6.3 复用） | 分段树要求 announce 面新增 per-segment 哈希字段（§8.3 announce params 结构变更），牵动 swarmd 线协议与全部既有节点——成本远超 V1 收益；见 §4 |
 | 分片大小 | 8 MiB 固定，尾片≤8 MiB；文件 <8 MiB 不启用分片路径 | 太小则分片管理开销占比高、Range 请求数暴涨；太大则换源粒度粗。8 MiB 是 S3-2 起步拍板值，S3-3 落地后可调（配置面，§7） |
 | mDNS / 多群组 | **不属本设计**。S3-004/005 独立触发行，触发条件见 P2SP 设计 §13 缓办表 | 拉取器只消费查询结果，不关心源从哪来 |
@@ -34,13 +33,13 @@ http_handler（libs/protocols/plugins/http/http_handler.cpp）
     │    swarm query + 任务 URL + metalink mirrors → 源池
     ├─ use_multi_source = 源池去重后 ≥2 且 size 已知     ← 判定改造
     ├─ use_multi_source == false
-    │    └─ 既有路径原样：download_single / download_segmented
+    │    └─ 单源计划：顺序或分段执行
     │         （单源语义、SegmentDownloader 多连接，均不动）
     └─ use_multi_source == true
          └─ SegmentedPuller（新，S3-1 起为单连接择优形态）
 ```
 
-- **启用条件**：任务带已知 sha256（P2SP 设计 §6.4 三轨：metalink / sidecar / 完成后派生——前两轨才是「下载中可查」），且查询聚合出 **≥2 个可用源**。单源（含查询为空、查询失败）一律回落既有路径。拍板依据：P2SP 设计 §11「swarm 是增强不是依赖」的退化铁律，本设计是其数据面延伸——保底行为必须字节级等于现状。
+- **启用条件**　开启多源、长度已知、预期 SHA-256 已知且至少两个不同候选源。条件不足或发现失败时用可用原源，独立验证结果与错误语义。
 - **并列不侵入**：`SegmentDownloader` 及其全部测试不动。SegmentedPuller 是新的并列类（落位 `libs/protocols/src/pull/segmented_puller.cpp` + `include/falcon/pull/segmented_puller.hpp`），与 SegmentDownloader 只共享 curl easy 封装与进度回调形态，不共享调度状态。
 - **选源归一**：swarm 节点源 `addr` → `http://<addr>/by-sha256/<hex>`（P2SP 设计 §10.4 既定映射），mirror url 源直接入池。**同池竞争，零特权**（P2SP 设计 §10.4/§6.3：swarm 源与任何 mirror 待遇相同——坏源同命运，见 §4）。`direct:false` 节点源在聚合层即滤除（§5.2 规则 3 既有约定），其 R2 mirror URL 照常入池。
 - URL 去重键 = 规范化（scheme+host+port+path，去 query/fragment——announce 面已做 query/fragment 一刀切过滤，P2SP 设计 §16.1，此处兜底同规则）。
@@ -132,7 +131,7 @@ SegmentedPuller 全程挂 `IEventListener`（TaskManager 层既定集成点，P2
 |---|---|
 | 限速 | 任务级限额均摊：`query_speed_limit(task_id)` / 活跃连接数，逐连接 `CURLOPT_MAX_RECV_SPEED_LARGE`（`download_segmented` 既有均摊形态，http_handler.cpp:415-425 同款）；全局限速由 TaskManager 层既有闸门继续生效 |
 | 暂停/恢复 | 暂停=中止全部连接+位图落库；恢复=按位图续（位图恢复语义见 §4） |
-| 取消 | 中止全部连接+清位图+清临时文件（既有取消语义原样） |
+| 取消 | 中止全部连接+清位图+清临时文件 |
 | 进度聚合 | 每分片 `downloaded` 原子计数 → 汇总 `update_progress`（SegmentDownloader 的 `Segment::downloaded` 同形态，`segment_downloader.hpp:22-27`），节流沿用 200ms 窗 |
 | 失败 | §2 表：分片重试上限→任务级 NetworkException，形态与单源路径完全一致 |
 
@@ -140,7 +139,7 @@ SegmentedPuller 全程挂 `IEventListener`（TaskManager 层既定集成点，P2
 
 ## 7. 测试策略
 
-**零回归铁律**：单源路径（`download_single` / `download_segmented`）与既有全部测试**一个字节不改**。多源路径是并列分支，`use_multi_source=false` 时控制流与现状逐指令同形。验收 = 既有 ctest 全绿 + 多源用例全绿；任何既有用例改动即设计违规。
+**验收依据**　验证文件内容、任务状态、故障恢复和资源消耗。允许重写控制流、数据格式及测试。
 
 | 组 | 用例 | 手段 |
 |---|---|---|
@@ -149,7 +148,7 @@ SegmentedPuller 全程挂 `IEventListener`（TaskManager 层既定集成点，P2
 | loopback S3-2 | 3 源并发拉 64MB 合成文件：全 206 分片到位、位图全 2、整文件 sha256 通过、吞吐 ≥ 单源最快基线；掐掉任一源（kill 数据服务）→ 任务不失败 | 同上 + 基线对照 |
 | 注入 | 分片中途杀源（连接 RST）；源返回错字节（假数据服务）→ 整文件校验失败→任务失败（§6.3 零特权钉子）；Range 被拒（200 应答）→ 源降级单连接 | 假源服务可编程（参考 `metalink_handler_test` 假 mirror 形态） |
 | 动态加入（S3-3） | 任务进行中 WS 通知新源 → 吞吐上升可观测（新源限速放开后聚合速率提升） | 真 swarmd + 通知时序控制 |
-| 退化 | 无 sha256 任务、查询为空、查询失败 → 逐字节走既有路径（控制流断言）；Rendezvous 全程杀死 → 多源任务降级为单源完成 | 对照既有 e2e 铁律 (b)（P2SP 设计 §12 Stage 1） |
+| 退化 | 无 sha256 任务、查询为空、查询失败 → 原源可用时单源完成（结果断言）；Rendezvous 全程杀死 → 多源任务降级为单源完成 | 对照既有 e2e 铁律 (b)（P2SP 设计 §12 Stage 1） |
 
 ASan：新增网络+线程代码全套零告警（仓内既定纪律，P2SP 设计 §12 Stage 2）。
 
@@ -157,9 +156,9 @@ ASan：新增网络+线程代码全套零告警（仓内既定纪律，P2SP 设�
 
 | 期 | todo 行 | 验收口径（与 todo 行文逐条对应） |
 |---|---|---|
-| S3-1 | P2SP-S3-001 | 双源 loopback（一台节点 + 一台 mirror）：启动测速择优（慢源注入下命中快源）；快源失败切换次优；**现有全部测试零回归** |
+| S3-1 | P2SP-S3-001 | 双源 loopback（一台节点 + 一台 mirror）：启动测速择优（慢源注入下命中快源）；快源失败切换次优；单源与多源均通过功能验证 |
 | S3-2 | P2SP-S3-002 | 3 源 loopback 并发拉同一 ≥64MB 文件成功；掐掉任一源任务不失败；速率不低于单源最快；分片位图断点恢复 round-trip |
 | S3-3 | P2SP-S3-003 | 注入式故障（分片中途杀源）成功率钉住、无停滞推进；动态加入源后吞吐上升可观测 |
 | — | P2SP-S3-004/005 | 不在本设计（§0 边界），独立触发 |
 
-每期独立可合并、独立可验收（P2SP 设计 §12 既有节奏）；S3-1 落地后 S3-2 的分片机制以 feature 独立分支演进，任何一期失败回滚不影响已合并期的单源保底。
+**现状与评测**　S3-1、S3-2、S3-3 均已有[实现](../../libs/protocols/src/pull/segmented_puller.cpp)和[测试](../../libs/protocols/tests/unit/segmented_puller_test.cpp)。回环测试不能代替真实网络收益。先验证桌面与 daemon 新建任务能传入多源选项、可信摘要并获取来源，再在测试环境分别强制单源、择优单源、多源并发及动态加源。覆盖相同出口、独立出口、源限速、慢盘和中途掉线。比较端到端耗时、有效吞吐、失败率和额外流量，依据结果决定默认策略。

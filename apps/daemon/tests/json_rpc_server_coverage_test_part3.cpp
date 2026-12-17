@@ -22,18 +22,18 @@ TEST_F(JsonRpcCoverageTest, TruncatedRequestHeadersCloseConnection) {
 TEST_F(JsonRpcCoverageTest, UpdateAuthRotatesSecretAtRuntime) {
     start_server();
     // 初始无 secret：匿名请求可用
-    EXPECT_TRUE(call("aria2.getGlobalStat", json::array()).contains("result"));
+    EXPECT_TRUE(call("falcon.daemon.stats", json::array()).contains("result"));
 
     // 运行时轮换（SIGHUP 热更的编程入口）
     server_->update_auth("rotated-secret", true);
 
-    auto denied = call("aria2.getGlobalStat", json::array());
+    auto denied = call("falcon.daemon.stats", json::array());
     ASSERT_TRUE(denied.contains("error")) << denied.dump();
     EXPECT_EQ(denied["error"]["code"], -32001) << denied.dump();
 
     json with_token = {{"jsonrpc", "2.0"},
                        {"id", 1},
-                       {"method", "aria2.getGlobalStat"},
+                       {"method", "falcon.daemon.stats"},
                        {"params", json::array({"token:rotated-secret"})}};
     auto ok = roundtrip(with_token);
     EXPECT_TRUE(ok.contains("result")) << ok.dump();
@@ -45,12 +45,12 @@ TEST_F(JsonRpcCoverageTest, UpdateAuthRotatesSecretAtRuntime) {
 TEST_F(JsonRpcCoverageTest, ChangePriorityInvalidPriorityValue) {
     start_server();
     // 字符串非数字：stoi 抛
-    auto parsed = call("aria2.changePriority",
+    auto parsed = call("falcon.task.setPriority",
                        json::array({"00000000000000ff", "abc"}));
     EXPECT_EQ(parsed["error"]["code"], -32602) << parsed.dump();
     EXPECT_EQ(parsed["error"]["message"], "Invalid priority") << parsed.dump();
     // 浮点数：非 number_integer，get<std::string> 抛
-    parsed = call("aria2.changePriority",
+    parsed = call("falcon.task.setPriority",
                   json::array({"00000000000000ff", 1.5}));
     EXPECT_EQ(parsed["error"]["code"], -32602) << parsed.dump();
 }
@@ -59,12 +59,12 @@ TEST_F(JsonRpcCoverageTest, ChangePriorityInvalidPriorityValue) {
 ///（"Priority must be 0..3"），与形状错误（-32602）区分
 TEST_F(JsonRpcCoverageTest, ChangePriorityOutOfRangeValue) {
     start_server();
-    auto parsed = call("aria2.changePriority",
+    auto parsed = call("falcon.task.setPriority",
                        json::array({"00000000000000ff", "5"}));
     EXPECT_EQ(parsed["error"]["code"], 1) << parsed.dump();
     EXPECT_EQ(parsed["error"]["message"], "Priority must be 0..3") << parsed.dump();
     // 负数同样越界
-    parsed = call("aria2.changePriority",
+    parsed = call("falcon.task.setPriority",
                   json::array({"00000000000000ff", -1}));
     EXPECT_EQ(parsed["error"]["code"], 1) << parsed.dump();
 }
@@ -73,7 +73,7 @@ TEST_F(JsonRpcCoverageTest, ChangePriorityOutOfRangeValue) {
 ///（max-concurrent-downloads 非数字字符串）→ "Invalid option value"
 TEST_F(JsonRpcCoverageTest, GlobalOptionValueParseExceptionPath) {
     start_server();
-    auto parsed = call("aria2.changeGlobalOption",
+    auto parsed = call("falcon.daemon.configure",
                        json::array({json{{"max-concurrent-downloads", "abc"}}}));
     ASSERT_TRUE(parsed.contains("error")) << parsed.dump();
     EXPECT_EQ(parsed["error"]["code"], 1) << parsed.dump();
@@ -110,7 +110,7 @@ TEST_F(JsonRpcCoverageTest, HeaderValueWhitespaceVariantsTrimmed) {
     http += "X-Empty:\r\n";              // 值为空
     http += "Connection: close\r\n";
     http += "Content-Type: application/json\r\n";
-    json req = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "aria2.getVersion"},
+    json req = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "falcon.daemon.version"},
                 {"params", json::array()}};
     const std::string body = req.dump();
     http += "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n";

@@ -1,5 +1,5 @@
 #include "rpc/json_rpc_client.hpp"
-#include "rpc/aria2_snapshots.hpp"
+#include "rpc/rpc_snapshots.hpp"
 
 #include <falcon/detail/injection.hpp>
 
@@ -179,7 +179,7 @@ std::optional<std::string> JsonRpcClient::add_uri(const std::vector<std::string>
                                                   JsonRpcError* err) {
     nlohmann::json params = nlohmann::json::array({uris});
     if (!options.is_null()) params.push_back(options);
-    return as_gid(call("aria2.addUri", std::move(params), err), err);
+    return as_gid(call("falcon.task.create", std::move(params), err), err);
 }
 
 RpcResult<CreateTaskResult> JsonRpcClient::create_task(
@@ -207,27 +207,27 @@ RpcResult<CreateTaskResult> JsonRpcClient::create_task(
 }
 
 std::optional<std::string> JsonRpcClient::pause(const std::string& gid, JsonRpcError* err) {
-    return as_gid(call("aria2.pause", nlohmann::json::array({gid}), err), err);
+    return as_gid(call("falcon.task.pause", nlohmann::json::array({gid}), err), err);
 }
 
 std::optional<std::string> JsonRpcClient::unpause(const std::string& gid, JsonRpcError* err) {
-    return as_gid(call("aria2.unpause", nlohmann::json::array({gid}), err), err);
+    return as_gid(call("falcon.task.resume", nlohmann::json::array({gid}), err), err);
 }
 
 std::optional<std::string> JsonRpcClient::remove(const std::string& gid, JsonRpcError* err) {
-    return as_gid(call("aria2.remove", nlohmann::json::array({gid}), err), err);
+    return as_gid(call("falcon.task.cancel", nlohmann::json::array({gid}), err), err);
 }
 
 std::optional<std::string> JsonRpcClient::change_priority(const std::string& gid,
                                                           int priority,
                                                           JsonRpcError* err) {
-    return as_gid(call("aria2.changePriority", nlohmann::json::array({gid, priority}), err),
+    return as_gid(call("falcon.task.setPriority", nlohmann::json::array({gid, priority}), err),
                   err);
 }
 
 std::optional<nlohmann::json> JsonRpcClient::tell_status(const std::string& gid,
                                                          JsonRpcError* err) {
-    return call("aria2.tellStatus", nlohmann::json::array({gid}), err);
+    return call("falcon.task.get", nlohmann::json::array({gid}), err);
 }
 
 RpcResult<TaskState> JsonRpcClient::query_task_state(const std::string& task_id) {
@@ -238,54 +238,50 @@ RpcResult<TaskState> JsonRpcClient::query_task_state(const std::string& task_id)
                                                : RpcFailure::Kind::Business,
                           error.code, error.message};
     }
-    auto state = task_state_from_aria2_json(*response);
+    auto state = task_state_from_rpc_json(*response);
     if (!state) {
         return RpcFailure{RpcFailure::Kind::Decode, -32603,
-                          "Invalid aria2 tellStatus result"};
+                          "Invalid falcon.task.get result"};
     }
     return std::move(*state);
 }
 
 std::optional<nlohmann::json> JsonRpcClient::tell_active(JsonRpcError* err) {
-    return call("aria2.tellActive", nlohmann::json::array(), err);
+    return call("falcon.task.active", nlohmann::json::array(), err);
 }
 
 std::optional<nlohmann::json> JsonRpcClient::tell_waiting(JsonRpcError* err) {
-    return call("aria2.tellWaiting", nlohmann::json::array({0, 10000}), err);
+    return call("falcon.task.waiting", nlohmann::json::array({0, 10000}), err);
 }
 
 std::optional<nlohmann::json> JsonRpcClient::tell_stopped(JsonRpcError* err) {
-    return call("aria2.tellStopped", nlohmann::json::array({0, 10000}), err);
+    return call("falcon.task.stopped", nlohmann::json::array({0, 10000}), err);
 }
 
 std::optional<nlohmann::json> JsonRpcClient::get_global_stat(JsonRpcError* err) {
-    return call("aria2.getGlobalStat", nlohmann::json::array(), err);
+    return call("falcon.daemon.stats", nlohmann::json::array(), err);
 }
 
 std::optional<nlohmann::json> JsonRpcClient::get_global_option(JsonRpcError* err) {
-    return call("aria2.getGlobalOption", nlohmann::json::array(), err);
+    return call("falcon.daemon.options", nlohmann::json::array(), err);
 }
 
 bool JsonRpcClient::change_global_option(const nlohmann::json& options, JsonRpcError* err) {
-    return expect_ok(call("aria2.changeGlobalOption", nlohmann::json::array({options}), err),
+    return expect_ok(call("falcon.daemon.configure", nlohmann::json::array({options}), err),
                      err);
 }
 
-bool JsonRpcClient::save_session(JsonRpcError* err) {
-    return expect_ok(call("aria2.saveSession", nlohmann::json::array(), err), err);
-}
-
 bool JsonRpcClient::purge_download_result(JsonRpcError* err) {
-    return expect_ok(call("aria2.purgeDownloadResult", nlohmann::json::array(), err), err);
+    return expect_ok(call("falcon.history.clear", nlohmann::json::array(), err), err);
 }
 
 bool JsonRpcClient::remove_download_result(const std::string& gid, JsonRpcError* err) {
-    return expect_ok(call("aria2.removeDownloadResult", nlohmann::json::array({gid}), err),
+    return expect_ok(call("falcon.history.remove", nlohmann::json::array({gid}), err),
                      err);
 }
 
 bool JsonRpcClient::shutdown(JsonRpcError* err) {
-    return expect_ok(call("aria2.forceShutdown", nlohmann::json::array(), err), err);
+    return expect_ok(call("falcon.daemon.shutdown", nlohmann::json::array(), err), err);
 }
 
 } // namespace falcon::daemon::rpc

@@ -61,7 +61,7 @@ local function rpc_url(uci)
 	return string.format("http://%s:%s/jsonrpc", host, port)
 end
 
--- One JSON-RPC call through the daemon's aria2-compatible HTTP face
+-- One JSON-RPC call through the daemon's Falcon HTTP face
 -- (existing RPC surface only; no new engine-side interface). Token auth
 -- rides in params[0] when a secret is configured. Returns result, nil on
 -- success or nil, error message.
@@ -128,7 +128,7 @@ local function task_row(t, fallback_status)
 end
 
 -- Four-card data source: procd service state, global counters
--- (aria2.getGlobalStat), the transfer list (tellActive + tellWaiting —
+-- (falcon.daemon.stats), the transfer list (tellActive + tellWaiting —
 -- paused/queued jobs must show their 继续 button), and recent daemon log
 -- lines (procd captures the daemon's stdout/stderr into syslog).
 function api_status()
@@ -142,7 +142,7 @@ function api_status()
 	}
 
 	if out.status == "running" then
-		local stat, err = rpc("aria2.getGlobalStat")
+		local stat, err = rpc("falcon.daemon.stats")
 		if err then
 			out.rpc_error = err
 		else
@@ -158,7 +158,7 @@ function api_status()
 		local keys = { "gid", "status", "totalLength", "completedLength",
 			"downloadSpeed", "uploadSpeed", "files", "bittorrent" }
 
-		local active, aerr = rpc("aria2.tellActive", { keys })
+		local active, aerr = rpc("falcon.task.active", { keys })
 		if aerr then
 			out.rpc_error = out.rpc_error or aerr
 		else
@@ -167,7 +167,7 @@ function api_status()
 			end
 		end
 
-		local waiting, werr = rpc("aria2.tellWaiting", { 0, 100, keys })
+		local waiting, werr = rpc("falcon.task.waiting", { 0, 100, keys })
 		if werr then
 			out.rpc_error = out.rpc_error or werr
 		else
@@ -187,7 +187,7 @@ function api_status()
 	luci.http.write_json(out)
 end
 
--- Add a download task (URL -> aria2.addUri). The target directory comes
+-- Add a download task (URL -> falcon.task.create). The target directory comes
 -- from the UCI download_dir and is passed per task as the daemon's "dir"
 -- option (download_dir is not a daemon.json field); created on demand so
 -- a fresh install just works.
@@ -223,7 +223,7 @@ function api_add()
 		end
 	end
 
-	local gid, err = rpc("aria2.addUri", { { url }, opts })
+	local gid, err = rpc("falcon.task.create", { { url }, opts })
 	if err then
 		luci.http.write_json({ ok = false, error = err })
 		return
@@ -251,11 +251,11 @@ function api_control()
 
 	local method
 	if op == "pause" then
-		method = "aria2.pause"
+		method = "falcon.task.pause"
 	elseif op == "unpause" then
-		method = "aria2.unpause"
+		method = "falcon.task.resume"
 	elseif op == "remove" then
-		method = "aria2.remove"
+		method = "falcon.task.cancel"
 	else
 		luci.http.write_json({ ok = false, error = "未知操作" })
 		return

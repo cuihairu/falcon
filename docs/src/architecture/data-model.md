@@ -16,7 +16,7 @@
 | `TimePoint` | `std::chrono::steady_clock` 时间点 |
 | `Duration` | `std::chrono::steady_clock` 持续时间 |
 
-Daemon RPC 为兼容 aria2，会把 `TaskId` 转成 16 位十六进制 GID。这个 GID 是 RPC 表示层，不是 core 内部主键类型。
+Daemon RPC 会把 `TaskId` 转成 16 位十六进制 GID。这个 GID 是 RPC 表示层，不是 core 内部主键类型。
 
 ## 任务状态
 
@@ -32,7 +32,7 @@ Daemon RPC 为兼容 aria2，会把 `TaskId` 转成 16 位十六进制 GID。这
 | `Failed` | 下载失败 |
 | `Cancelled` | 用户取消 |
 
-RPC 层会把这些状态映射为 aria2 风格字符串，例如 `Downloading` 对应 `active`，`Completed` 对应 `complete`，`Cancelled` 对应 `removed`。
+RPC 层会把这些状态映射为 状态字符串，例如 `Downloading` 对应 `active`，`Completed` 对应 `complete`，`Cancelled` 对应 `removed`。
 
 ## `DownloadOptions`
 

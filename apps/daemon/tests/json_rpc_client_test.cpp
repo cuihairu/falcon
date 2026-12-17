@@ -377,7 +377,7 @@ protected:
     // 添加一个阻塞中的下载任务，返回 gid（等待其真正进入活动态）
     std::string add_active_task(const std::string& name) {
         auto gid = client_->add_uri({"test://" + name},
-                                    json{{"dir", "/tmp"}});
+                                    json{{"dir", ::testing::TempDir()}});
         EXPECT_TRUE(gid.has_value());
         if (!gid) return {};
 
@@ -400,14 +400,14 @@ protected:
 
 TEST_F(JsonRpcClientTest, GetVersionAndUnknownGidError) {
     falcon::daemon::rpc::JsonRpcError err;
-    auto version = client_->call("aria2.getVersion", json::array(), &err);
+    auto version = client_->call("falcon.daemon.version", json::array(), &err);
     ASSERT_FALSE(err.is_error()) << err.message;
     ASSERT_TRUE(version.has_value());
     EXPECT_TRUE(version->is_object());
 
     client_->tell_status("0000000000000000", &err);
     EXPECT_TRUE(err.is_error());
-    EXPECT_EQ(err.code, 2); // gid 不存在 → aria2 业务错误透传
+    EXPECT_EQ(err.code, 2); // gid 不存在 → RPC 业务错误透传
 }
 
 TEST_F(JsonRpcClientTest, AddUriAndTellStatusRoundTrip) {
@@ -421,11 +421,11 @@ TEST_F(JsonRpcClientTest, AddUriAndTellStatusRoundTrip) {
     EXPECT_EQ(status->value("status", ""), "active");
 }
 
-TEST_F(JsonRpcClientTest, TypedCreateTaskCommandUsesAria2CompatibilityAdapter) {
+TEST_F(JsonRpcClientTest, TypedCreateTaskCommandUsesNativeRpc) {
     using namespace falcon::daemon::rpc;
     CreateTaskCommand command;
     command.sources = {"test://typed-command"};
-    command.output_directory = "/tmp";
+    command.output_directory = ::testing::TempDir();
     command.output_filename = "typed.bin";
     command.max_connections_per_source = 3;
 
@@ -443,7 +443,7 @@ TEST_F(JsonRpcClientTest, TypedCreateTaskRejectsEmptySources) {
     EXPECT_EQ(std::get<RpcFailure>(result).code, -32602);
 }
 
-TEST_F(JsonRpcClientTest, TypedTaskStateQueryMapsAria2Response) {
+TEST_F(JsonRpcClientTest, TypedTaskStateQueryMapsRpcResponse) {
     const auto gid = add_active_task("typed-state");
     const auto state = client_->query_task_state(gid);
     ASSERT_TRUE(std::holds_alternative<falcon::daemon::rpc::TaskState>(state));
@@ -529,7 +529,7 @@ TEST_F(JsonRpcClientTest, TransportErrorOnConnectionRefused) {
     falcon::daemon::rpc::JsonRpcClient refused(cfg);
 
     falcon::daemon::rpc::JsonRpcError err;
-    auto result = refused.call("aria2.getVersion", json::array(), &err);
+    auto result = refused.call("falcon.daemon.version", json::array(), &err);
     EXPECT_FALSE(result.has_value());
     EXPECT_TRUE(err.is_error());
     EXPECT_EQ(err.code, -32000); // 传输层失败
@@ -543,7 +543,7 @@ TEST_F(JsonRpcClientTest, UnauthorizedWithoutToken) {
     falcon::daemon::rpc::JsonRpcClient anonymous(cfg);
 
     falcon::daemon::rpc::JsonRpcError err;
-    auto result = anonymous.call("aria2.getVersion", json::array(), &err);
+    auto result = anonymous.call("falcon.daemon.version", json::array(), &err);
     EXPECT_FALSE(result.has_value());
     EXPECT_EQ(err.code, -32001);
 }
@@ -561,9 +561,9 @@ TEST_F(JsonRpcClientTest, ShutdownTriggersHandler) {
 // 覆盖率批次 T：零调用便捷方法全簇 + 应答形状边界 + params 归一
 //==============================================================================
 
-// tell_waiting/tell_stopped/get_global_stat/save_session 此前全库零调用
+// tell_waiting/tell_stopped/get_global_stat 此前全库零调用
 // （真实服务器回环：getGlobalStat 回对象含 downloadSpeed/numActive/
-// numWaiting；saveSession 服务端无条件 "OK"，storage=nullptr 也成立）
+// numWaiting）
 TEST_F(JsonRpcClientTest, ConvenienceQueryMethodsSuite) {
     falcon::daemon::rpc::JsonRpcError err;
 
@@ -585,7 +585,6 @@ TEST_F(JsonRpcClientTest, ConvenienceQueryMethodsSuite) {
     EXPECT_TRUE(stat->contains("numActive"));
     EXPECT_TRUE(stat->contains("numWaiting"));
 
-    EXPECT_TRUE(client_->save_session(&err)) << err.message;
 }
 
 // removeDownloadResult：终态任务移除 OK；合法 16 字符 gid（=TaskId 255）
@@ -631,7 +630,7 @@ TEST_F(JsonRpcClientTest, CallRejectsNon200Response) {
     auto scripted = make_scripted_client(server);
 
     falcon::daemon::rpc::JsonRpcError err;
-    auto result = scripted.call("aria2.getVersion", json::array(), &err);
+    auto result = scripted.call("falcon.daemon.version", json::array(), &err);
     EXPECT_FALSE(result.has_value());
     EXPECT_TRUE(err.is_error());
     EXPECT_EQ(err.code, -32000);
@@ -650,7 +649,7 @@ TEST_F(JsonRpcClientTest, CallRejectsMalformedResponseShapes) {
         auto scripted = make_scripted_client(server);
 
         falcon::daemon::rpc::JsonRpcError err;
-        auto result = scripted.call("aria2.getVersion", json::array(), &err);
+        auto result = scripted.call("falcon.daemon.version", json::array(), &err);
         EXPECT_FALSE(result.has_value());
         EXPECT_TRUE(err.is_error());
         EXPECT_EQ(err.code, -32600);
@@ -667,7 +666,7 @@ TEST_F(JsonRpcClientTest, CallRejectsMalformedResponseShapes) {
         auto scripted = make_scripted_client(server);
 
         falcon::daemon::rpc::JsonRpcError err;
-        auto result = scripted.call("aria2.getVersion", json::array(), &err);
+        auto result = scripted.call("falcon.daemon.version", json::array(), &err);
         EXPECT_FALSE(result.has_value());
         EXPECT_TRUE(err.is_error());
         EXPECT_EQ(err.code, -32600);
@@ -695,7 +694,7 @@ TEST_F(JsonRpcClientTest, UnwrapGuardsRejectWrongResultTypes) {
         EXPECT_NE(err.message.find("Expected gid string in response"),
                   std::string::npos);
     }
-    // save_session 收 {"result":"NG"} → "Expected \"OK\" in response"
+    // purge_download_result 收 {"result":"NG"} → "Expected \"OK\" in response"
     {
         ScriptHttpServer server("HTTP/1.1 200 OK\r\n"
                                 "Content-Length: 15\r\n"
@@ -705,7 +704,7 @@ TEST_F(JsonRpcClientTest, UnwrapGuardsRejectWrongResultTypes) {
         auto scripted = make_scripted_client(server);
 
         falcon::daemon::rpc::JsonRpcError err;
-        EXPECT_FALSE(scripted.save_session(&err));
+        EXPECT_FALSE(scripted.purge_download_result(&err));
         EXPECT_TRUE(err.is_error());
         EXPECT_EQ(err.code, -32600);
         EXPECT_NE(err.message.find("Expected \"OK\" in response"),
@@ -720,7 +719,7 @@ TEST_F(JsonRpcClientTest, UnwrapGuardsRejectWrongResultTypes) {
 // 非合法 token 形状 → -32001，两种结果可区分）
 TEST_F(JsonRpcClientTest, CallNormalizesObjectParamsWithSecret) {
     falcon::daemon::rpc::JsonRpcError err;
-    auto version = client_->call("aria2.getVersion", json{{"a", 1}}, &err);
+    auto version = client_->call("falcon.daemon.version", json{{"a", 1}}, &err);
     ASSERT_FALSE(err.is_error()) << err.message;
     ASSERT_TRUE(version.has_value());
     EXPECT_TRUE(version->is_object());
@@ -737,7 +736,7 @@ TEST_F(JsonRpcClientTest, CallRejectsNonJsonResponseBody) {
     auto scripted = make_scripted_client(server);
 
     falcon::daemon::rpc::JsonRpcError err;
-    auto result = scripted.call("aria2.getVersion", json::array(), &err);
+    auto result = scripted.call("falcon.daemon.version", json::array(), &err);
     EXPECT_FALSE(result.has_value());
     EXPECT_TRUE(err.is_error());
     EXPECT_EQ(err.code, -32700);
@@ -785,13 +784,13 @@ TEST_F(JsonRpcClientTest, DeviceHeaderConfigDrivesCapabilityGate) {
 
     // 授准设备：add_uri 成功（头真实上线并被门消费）
     auto granted = gate_client(hex_device("client-dev"));
-    auto gid = granted->add_uri({"test://gate/client"}, json{{"dir", "/tmp"}});
+    auto gid = granted->add_uri({"test://gate/client"}, json{{"dir", ::testing::TempDir()}});
     ASSERT_TRUE(gid.has_value());
 
     // 缺头（device_id 空）：-32002 透传
     auto anon = gate_client("");
     falcon::daemon::rpc::JsonRpcError err;
-    auto denied = anon->add_uri({"test://gate/client"}, json{{"dir", "/tmp"}}, &err);
+    auto denied = anon->add_uri({"test://gate/client"}, json{{"dir", ::testing::TempDir()}}, &err);
     EXPECT_FALSE(denied.has_value());
     EXPECT_EQ(err.code, -32002);
 
@@ -799,7 +798,7 @@ TEST_F(JsonRpcClientTest, DeviceHeaderConfigDrivesCapabilityGate) {
     auto stranger = gate_client(hex_device("stranger"));
     falcon::daemon::rpc::JsonRpcError err2;
     auto denied2 =
-        stranger->add_uri({"test://gate/client"}, json{{"dir", "/tmp"}}, &err2);
+        stranger->add_uri({"test://gate/client"}, json{{"dir", ::testing::TempDir()}}, &err2);
     EXPECT_FALSE(denied2.has_value());
     EXPECT_EQ(err2.code, -32002);
 
@@ -813,7 +812,7 @@ TEST_F(JsonRpcClientTest, CallFailsWhenCurlInitInjected) {
     ::falcon::detail::ScopedInjection guard(
         ::falcon::detail::InjectPoint::CurlEasyInit);
     falcon::daemon::rpc::JsonRpcError err;
-    auto result = client_->call("aria2.getVersion", json::array(), &err);
+    auto result = client_->call("falcon.daemon.version", json::array(), &err);
     EXPECT_FALSE(result.has_value());
     EXPECT_TRUE(err.is_error());
     EXPECT_EQ(err.code, -32000);

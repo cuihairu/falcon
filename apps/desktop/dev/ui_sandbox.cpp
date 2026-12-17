@@ -83,7 +83,7 @@
 #include "widgets/tray_menu.hpp"
 #include "widgets/tray_status.hpp"
 
-#include <rpc/aria2_snapshots.hpp>
+#include <rpc/rpc_snapshots.hpp>
 
 #include <ctime>
 #include <string>
