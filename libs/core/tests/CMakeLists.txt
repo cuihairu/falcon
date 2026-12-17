@@ -177,3 +177,11 @@ target_link_libraries(falcon_output_reservation_tests PRIVATE falcon_core GTest:
 add_test_compile_options(falcon_output_reservation_tests)
 add_test_includes(falcon_output_reservation_tests)
 gtest_discover_tests(falcon_output_reservation_tests PROPERTIES LABELS DLC-040)
+
+add_executable(falcon_positioned_output_tests
+    unit/positioned_output_test.cpp
+)
+target_link_libraries(falcon_positioned_output_tests PRIVATE falcon_core GTest::gtest_main)
+add_test_compile_options(falcon_positioned_output_tests)
+add_test_includes(falcon_positioned_output_tests)
+gtest_discover_tests(falcon_positioned_output_tests PROPERTIES LABELS DLC-041)
