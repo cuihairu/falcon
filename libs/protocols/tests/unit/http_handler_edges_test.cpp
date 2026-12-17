@@ -13,6 +13,7 @@
 // 本文件全部走 V1 curl 数据面。
 
 #include "http_handler_edges_test_common.hpp"
+#include <falcon/event_dispatcher.hpp>
 #include <falcon/task_manager.hpp>
 #include <falcon/pull/segmented_puller.hpp>
 
@@ -216,7 +217,21 @@ TEST_F(HttpHandlerEdgesTest, TaskManagerRunsNativeHttpP2spSession) {
     TaskManagerConfig config;
     config.node_id = "http-p2sp-session-node";
     config.cleanup_interval = std::chrono::seconds{0};
-    TaskManager manager(config);
+    struct TerminalCounter final : IEventListener {
+        std::atomic<int> completed_callbacks{0};
+        std::atomic<int> completed_status_changes{0};
+        void on_completed(TaskId, const std::string&) override {
+            completed_callbacks.fetch_add(1);
+        }
+        void on_status_changed(TaskId, TaskStatus, TaskStatus next) override {
+            if (next == TaskStatus::Completed)
+                completed_status_changes.fetch_add(1);
+        }
+    } terminal_counter;
+    EventDispatcher dispatcher;
+    dispatcher.add_listener(&terminal_counter);
+    dispatcher.start();
+    TaskManager manager(config, &dispatcher);
     manager.start();
 
     DownloadOptions options;
@@ -243,6 +258,9 @@ TEST_F(HttpHandlerEdgesTest, TaskManagerRunsNativeHttpP2spSession) {
     ASSERT_TRUE(task->get_verification().has_value());
     EXPECT_EQ(task->get_verification()->status, VerificationStatus::Passed);
     manager.stop();
+    dispatcher.stop(true);
+    EXPECT_EQ(terminal_counter.completed_callbacks.load(), 1);
+    EXPECT_EQ(terminal_counter.completed_status_changes.load(), 1);
 }
 
 TEST_F(HttpHandlerEdgesTest, TaskManagerRunsNativeHttpP2spShards) {
@@ -289,6 +307,357 @@ TEST_F(HttpHandlerEdgesTest, TaskManagerRunsNativeHttpP2spShards) {
     EXPECT_EQ(readFile(task->output_path()), response.body);
     ASSERT_TRUE(task->get_verification().has_value());
     EXPECT_EQ(task->get_verification()->status, VerificationStatus::Passed);
+    manager.stop();
+}
+
+TEST_F(HttpHandlerEdgesTest, TaskManagerPausesAndResumesNativeP2spBitmap) {
+    TempDir dir;
+    FakeResponse response;
+    response.body = std::string(17 * 1024 * 1024, 'b');
+    response.support_range = true;
+    server().set_response("/p2sp-bitmap-task", response);
+    server().set_response("/p2sp-bitmap-mirror", response);
+    server().set_slow_body("/p2sp-bitmap-task", 5000, 64 * 1024);
+    server().set_slow_body("/p2sp-bitmap-mirror", 5000, 64 * 1024);
+
+    protocols::set_pull_source_provider([this](const std::string&) {
+        return std::vector<std::string>{server().url("/p2sp-bitmap-mirror")};
+    });
+    struct ProviderReset {
+        ~ProviderReset() { protocols::set_pull_source_provider(nullptr); }
+    } reset_provider;
+
+    std::mutex bitmap_mutex;
+    std::vector<protocols::PullSegmentRecord> bitmap;
+    protocols::set_pull_segment_store({
+        [&](const std::string& key) {
+            std::lock_guard<std::mutex> lock(bitmap_mutex);
+            return key == "805:sha256:" + FileHasher::calculate(
+                       response.body.data(), response.body.size(),
+                       HashAlgorithm::SHA256)
+                ? bitmap : std::vector<protocols::PullSegmentRecord>{};
+        },
+        [&](const std::string&, const protocols::PullSegmentRecord& row) {
+            std::lock_guard<std::mutex> lock(bitmap_mutex);
+            bitmap.erase(std::remove_if(bitmap.begin(), bitmap.end(),
+                [&](const auto& item) { return item.offset == row.offset; }),
+                bitmap.end());
+            bitmap.push_back(row);
+            return true;
+        },
+        [&](const std::string&) {
+            std::lock_guard<std::mutex> lock(bitmap_mutex);
+            bitmap.clear();
+            return true;
+        }});
+    struct SegmentStoreReset {
+        ~SegmentStoreReset() { protocols::set_pull_segment_store({}); }
+    } reset_store;
+
+    TaskManagerConfig config;
+    config.node_id = "http-p2sp-bitmap-session-node";
+    config.cleanup_interval = std::chrono::seconds{0};
+    TaskManager manager(config);
+    manager.start();
+
+    DownloadOptions options;
+    options.pull_multi_source = true;
+    options.resume_enabled = true;
+    options.max_connections = 2;
+    auto task = std::make_shared<DownloadTask>(805,
+        server().url("/p2sp-bitmap-task"), options);
+    task->set_output_path(dir.file("p2sp-bitmap.bin"));
+    FileInfo info;
+    info.url = task->url();
+    info.total_size = response.body.size();
+    info.supports_resume = true;
+    info.expected_sha256 = FileHasher::calculate(
+        response.body.data(), response.body.size(), HashAlgorithm::SHA256);
+    task->set_file_info(info);
+    task->set_handler(std::make_shared<protocols::HttpHandler>());
+    ASSERT_EQ(manager.add_task(task), 805U);
+    ASSERT_TRUE(manager.start_task(805));
+
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::seconds(20);
+    for (;;) {
+        bool has_checkpoint = false;
+        {
+            std::lock_guard<std::mutex> lock(bitmap_mutex);
+            has_checkpoint = !bitmap.empty();
+        }
+        if (has_checkpoint &&
+            task->downloaded_bytes() >= 8 * 1024 * 1024 + 128 * 1024) break;
+        if (std::chrono::steady_clock::now() >= deadline ||
+            (task->status() != TaskStatus::Pending &&
+             task->status() != TaskStatus::Preparing &&
+             task->status() != TaskStatus::Downloading)) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    ASSERT_EQ(task->status(), TaskStatus::Downloading);
+    ASSERT_GE(task->downloaded_bytes(), 8 * 1024 * 1024 + 128 * 1024);
+    ASSERT_TRUE(manager.pause_task(805));
+    EXPECT_EQ(task->status(), TaskStatus::Paused);
+    {
+        std::lock_guard<std::mutex> lock(bitmap_mutex);
+        ASSERT_GE(bitmap.size(), 1u);
+    }
+
+    ASSERT_TRUE(manager.resume_task(805));
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds(30)));
+    EXPECT_EQ(task->status(), TaskStatus::Completed);
+    EXPECT_EQ(readFile(task->output_path()), response.body);
+    {
+        std::lock_guard<std::mutex> lock(bitmap_mutex);
+        EXPECT_TRUE(bitmap.empty());
+    }
+    manager.stop();
+}
+
+TEST_F(HttpHandlerEdgesTest, TaskManagerCancelsNativeHttpP2spSession) {
+    TempDir dir;
+    FakeResponse response;
+    response.body = std::string(3 * 1024 * 1024, 'c');
+    response.support_range = true;
+    server().set_response("/p2sp-cancel-task", response);
+    server().set_response("/p2sp-cancel-mirror", response);
+    server().set_slow_body("/p2sp-cancel-task", 10000, 16 * 1024);
+    server().set_slow_body("/p2sp-cancel-mirror", 10000, 16 * 1024);
+
+    protocols::set_pull_source_provider([this](const std::string&) {
+        return std::vector<std::string>{server().url("/p2sp-cancel-mirror")};
+    });
+    struct ProviderReset {
+        ~ProviderReset() { protocols::set_pull_source_provider(nullptr); }
+    } reset_provider;
+
+    TaskManagerConfig config;
+    config.node_id = "http-p2sp-cancel-session-node";
+    config.cleanup_interval = std::chrono::seconds{0};
+    TaskManager manager(config);
+    manager.start();
+
+    DownloadOptions options;
+    options.pull_multi_source = true;
+    options.resume_enabled = true;
+    options.max_connections = 2;
+    auto task = std::make_shared<DownloadTask>(806,
+        server().url("/p2sp-cancel-task"), options);
+    task->set_output_path(dir.file("p2sp-cancel.bin"));
+    FileInfo info;
+    info.url = task->url();
+    info.total_size = response.body.size();
+    info.supports_resume = true;
+    info.expected_sha256 = FileHasher::calculate(
+        response.body.data(), response.body.size(), HashAlgorithm::SHA256);
+    task->set_file_info(info);
+    task->set_handler(std::make_shared<protocols::HttpHandler>());
+    ASSERT_EQ(manager.add_task(task), 806U);
+    ASSERT_TRUE(manager.start_task(806));
+
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::seconds(10);
+    while (task->downloaded_bytes() == 0 &&
+           std::chrono::steady_clock::now() < deadline &&
+           (task->status() == TaskStatus::Pending ||
+            task->status() == TaskStatus::Preparing ||
+            task->status() == TaskStatus::Downloading)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    ASSERT_GT(task->downloaded_bytes(), 0u);
+    ASSERT_TRUE(manager.cancel_task(806));
+    EXPECT_EQ(task->status(), TaskStatus::Cancelled);
+    EXPECT_FALSE(std::filesystem::exists(task->output_path()));
+    manager.stop();
+}
+
+TEST_F(HttpHandlerEdgesTest, TaskManagerFailsOverP2spSourceInSession) {
+    TempDir dir;
+    FakeResponse response;
+    response.body = std::string(2 * 1024 * 1024, 'f');
+    response.support_range = true;
+    FakeResponse failed = response;
+    failed.status = 500;
+    failed.status_text = "Injected Failure";
+    server().set_script("/p2sp-failover-task", {response, failed, failed});
+    server().set_response("/p2sp-failover-mirror", response);
+    server().set_slow_body("/p2sp-failover-mirror", 5000, 16 * 1024);
+
+    protocols::set_pull_source_provider([this](const std::string&) {
+        return std::vector<std::string>{server().url("/p2sp-failover-mirror")};
+    });
+    struct ProviderReset {
+        ~ProviderReset() { protocols::set_pull_source_provider(nullptr); }
+    } reset_provider;
+
+    TaskManagerConfig config;
+    config.node_id = "http-p2sp-failover-session-node";
+    config.cleanup_interval = std::chrono::seconds{0};
+    TaskManager manager(config);
+    manager.start();
+
+    DownloadOptions options;
+    options.pull_multi_source = true;
+    options.resume_enabled = true;
+    options.max_connections = 2;
+    auto task = std::make_shared<DownloadTask>(807,
+        server().url("/p2sp-failover-task"), options);
+    task->set_output_path(dir.file("p2sp-failover.bin"));
+    FileInfo info;
+    info.url = task->url();
+    info.total_size = response.body.size();
+    info.supports_resume = true;
+    info.expected_sha256 = FileHasher::calculate(
+        response.body.data(), response.body.size(), HashAlgorithm::SHA256);
+    task->set_file_info(info);
+    task->set_handler(std::make_shared<protocols::HttpHandler>());
+    ASSERT_EQ(manager.add_task(task), 807U);
+    ASSERT_TRUE(manager.start_task(807));
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds(20)));
+
+    EXPECT_EQ(task->status(), TaskStatus::Completed);
+    EXPECT_EQ(readFile(task->output_path()), response.body);
+    const auto requests = server().requests();
+    const auto failed_source_requests = std::count_if(
+        requests.begin(), requests.end(), [](const auto& request) {
+            return request.path == "/p2sp-failover-task";
+        });
+    const auto mirror_requests = std::count_if(
+        requests.begin(), requests.end(), [](const auto& request) {
+            return request.path == "/p2sp-failover-mirror";
+        });
+    EXPECT_GE(failed_source_requests, 2);
+    EXPECT_GE(mirror_requests, 2);
+    manager.stop();
+}
+
+TEST_F(HttpHandlerEdgesTest, NativeP2spSessionAccountsSharedBudgets) {
+    TempDir dir;
+    FakeResponse response;
+    response.body = std::string(9 * 1024 * 1024, 'q');
+    response.support_range = true;
+    server().set_response("/p2sp-budget-task", response);
+    server().set_response("/p2sp-budget-mirror", response);
+    protocols::set_pull_source_provider([this](const std::string&) {
+        return std::vector<std::string>{server().url("/p2sp-budget-mirror")};
+    });
+    struct ProviderReset {
+        ~ProviderReset() { protocols::set_pull_source_provider(nullptr); }
+    } reset_provider;
+
+    TransferSessionParameters parameters;
+    parameters.task = {"p2sp-budget-node", 808};
+    parameters.generation = 1;
+    parameters.url = server().url("/p2sp-budget-task");
+    parameters.output_path = dir.file("p2sp-budget.bin");
+    parameters.options.pull_multi_source = true;
+    parameters.options.resume_enabled = true;
+    parameters.options.max_connections = 2;
+    parameters.file_info.url = parameters.url;
+    parameters.file_info.total_size = response.body.size();
+    parameters.file_info.supports_resume = true;
+    parameters.file_info.expected_sha256 = FileHasher::calculate(
+        response.body.data(), response.body.size(), HashAlgorithm::SHA256);
+    parameters.flow_budget = std::make_shared<DataFlowBudget>(2, 2, 2);
+    parameters.write_buffer_budget =
+        std::make_shared<PendingWriteBudget>(256 * 1024, 128 * 1024);
+    parameters.bandwidth_budget =
+        std::make_shared<BandwidthBudget>(0, 256 * 1024);
+
+    auto session = handler()->create_session(parameters);
+    ASSERT_NE(session, nullptr);
+    const auto capabilities = session->capabilities();
+    EXPECT_TRUE(capabilities.per_flow_budget);
+    EXPECT_TRUE(capabilities.session_rate_limit);
+    EXPECT_TRUE(capabilities.pending_write_backpressure);
+
+    std::vector<TransferEvent> events;
+    TransferEventGate gate(parameters.task, parameters.generation,
+        [&](const TransferEvent& event) { events.push_back(event); });
+    TransferEventEmitter emitter(parameters.task, parameters.generation, gate);
+    TransferWriteBarrier writes;
+    session->run(emitter, writes, [] { return false; });
+
+    EXPECT_EQ(readFile(parameters.output_path), response.body);
+    EXPECT_EQ(parameters.flow_budget->active(), 0u);
+    EXPECT_EQ(parameters.write_buffer_budget->used_bytes(), 0u);
+    EXPECT_EQ(parameters.bandwidth_budget->consumed_bytes(), response.body.size());
+    EXPECT_EQ(std::count_if(events.begin(), events.end(), [](const auto& event) {
+        return event.kind == TransferEventKind::Completed ||
+               event.kind == TransferEventKind::Failed ||
+               event.kind == TransferEventKind::Cancelled;
+    }), 1);
+    EXPECT_EQ(std::count_if(events.begin(), events.end(), [](const auto& event) {
+        return event.kind == TransferEventKind::Completed;
+    }), 1);
+}
+
+TEST_F(HttpHandlerEdgesTest, TaskManagerJoinsLateSourceIntoNativeP2spSession) {
+    TempDir dir;
+    FakeResponse response;
+    response.body = std::string(17 * 1024 * 1024, 'j');
+    response.support_range = true;
+    server().set_response("/p2sp-join-task", response);
+    server().set_response("/p2sp-join-mirror", response);
+    server().set_response("/p2sp-join-late", response);
+    server().set_slow_body("/p2sp-join-task", 5000, 64 * 1024);
+    server().set_slow_body("/p2sp-join-mirror", 5000, 64 * 1024);
+    server().set_slow_body("/p2sp-join-late", 5000, 64 * 1024);
+    protocols::set_pull_source_provider([this](const std::string&) {
+        return std::vector<std::string>{server().url("/p2sp-join-mirror")};
+    });
+    struct ProviderReset {
+        ~ProviderReset() { protocols::set_pull_source_provider(nullptr); }
+    } reset_provider;
+
+    TaskManagerConfig config;
+    config.node_id = "http-p2sp-join-session-node";
+    config.cleanup_interval = std::chrono::seconds{0};
+    TaskManager manager(config);
+    manager.start();
+    DownloadOptions options;
+    options.pull_multi_source = true;
+    options.resume_enabled = true;
+    options.max_connections = 2;
+    auto task = std::make_shared<DownloadTask>(809,
+        server().url("/p2sp-join-task"), options);
+    task->set_output_path(dir.file("p2sp-join.bin"));
+    FileInfo info;
+    info.url = task->url();
+    info.total_size = response.body.size();
+    info.supports_resume = true;
+    info.expected_sha256 = FileHasher::calculate(
+        response.body.data(), response.body.size(), HashAlgorithm::SHA256);
+    const auto digest = info.expected_sha256;
+    task->set_file_info(info);
+    task->set_handler(std::make_shared<protocols::HttpHandler>());
+    ASSERT_EQ(manager.add_task(task), 809U);
+    ASSERT_TRUE(manager.start_task(809));
+
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::seconds(10);
+    while (task->downloaded_bytes() == 0 &&
+           std::chrono::steady_clock::now() < deadline &&
+           (task->status() == TaskStatus::Pending ||
+            task->status() == TaskStatus::Preparing ||
+            task->status() == TaskStatus::Downloading)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    ASSERT_GT(task->downloaded_bytes(), 0u);
+    protocols::PullSource late;
+    late.kind = protocols::PullSource::Kind::MirrorUrl;
+    late.url = server().url("/p2sp-join-late");
+    late.origin = "late-mirror";
+    late.accept_ranges = true;
+    ASSERT_GE(protocols::SegmentedPuller::add_source_for_resource(digest,
+                                                                  std::move(late)), 1);
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds(40)));
+    EXPECT_EQ(task->status(), TaskStatus::Completed) << task->error_message();
+    EXPECT_TRUE(readFile(task->output_path()) == response.body);
+    const auto requests = server().requests();
+    EXPECT_GE(std::count_if(requests.begin(), requests.end(), [](const auto& request) {
+        return request.path == "/p2sp-join-late";
+    }), 1);
     manager.stop();
 }
 

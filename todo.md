@@ -150,13 +150,15 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [ ] DLC-076 [P1] 提取组成员与撤销传播（前置 073）。**验收**　三个无账号节点中首个节点离线后其余两台仍可工作，收到移除记录后旧成员不能重新发起同步。
 - [ ] DLC-077 [P1] 提取能力授权与权限同步（前置 074、076）。**验收**　仅授予传文件时拒绝浏览和任务控制，撤销送达后拒绝后续调用。
 - [ ] DLC-078 [P1] 解除 protocols 对互联实现的编译依赖（前置 075、077）。**验收**　清除重复 net 源文件注册，分别在只装下载、只装互联、两者并存配置中完成链接及无账号烟测。
-- [ ] DLC-079 [P1] 将 HTTP 三条下载路径接入 TransferSession（前置 031、032、033、034、035、036、040、041、044、045、046、047、048、050、052、053、054）。**验收**　HTTP handler 实现 `ITransferSessionProvider`；普通流、单源 Range、多源选择/分片都由新会话承载，保留严格响应校验、版本化断点、预算记账、完整性验证和 `OutputCommitter` 恢复；TaskManager 端到端测试覆盖三路径完成、暂停/取消、失败和单次终态。新入口不得调用旧任务虚表。
+- [x] DLC-079 [P1] 将 HTTP 三条下载路径接入 TransferSession（前置 031、032、033、034、035、036、040、041、044、045、046、047、048、050、052、053、054）。验收完成：HTTP 普通流、单源 Range、多源择一/分片均由新会话承载；预算、校验、写屏障、断点/位图恢复和 OutputCommitter 路径已接入，HTTP 新入口不调用旧任务执行虚表。相关 TaskManager E2E、P2SP 回归和 `git diff --check` 通过。
   - [x] DLC-079a 补齐会话元数据与校验事件契约：会话参数携带上游 `FileInfo`（保留 Metalink 等来源给出的期望摘要）；验证状态通过值类型事件进入 TaskManager 快照。验证：VS2026 Release 显式重建相关目标；`falcon_transfer_session_tests` 5/5、`falcon_task_manager_transfer_session_tests` 5/5 通过。当前 Ninja/MSVC 本地依赖数据库仍显示 `#deps 0`，后续增量构建需注意头文件可能未触发重编。
   - [x] DLC-079b 将禁用续传、单连接、非 P2SP 的 HTTP 普通流接入原生 TransferSession：统一事件、流量租约、待写/带宽预算、实时限速、响应长度/期望 SHA-256 校验和 OutputCommitter 提交；其它 HTTP 执行模式暂由 provider 显式拒绝并保留原处理路径。TaskManager 支持 provider 返回空会话时走 handler 路径。验证：VS2026 Release 构建；HTTP 新会话直测与 TaskManager 回环 E2E 3/3、TaskManager 会话套件 6/6、续传/Range/P2SP 既有回归 4/4，通过；`git diff --check` 通过。
-  - [x] DLC-079c 将规划器选择的 HTTP 单源 Range 路径接入原生 TransferSession：SegmentDownloader 不再要求 DownloadTask，Range 响应经写屏障、统一流量/待写/带宽预算和动态限速；保留强版本断点校验，完成后校验 SHA-256 并经 OutputCommitter 发布/恢复。修复 TaskManager 旧代次暂停收尾覆盖已排队恢复的竞态。验证：VS2026 Release 显式重建 `falcon_http_tests` 与 `falcon_task_manager_transfer_session_tests`；两批 HTTP 定向用例各 5/5（覆盖 stream、Range 成功/错误摘要、TaskManager Range 暂停/取消/反复恢复）；TaskManager TransferSession 6/6；`git diff --check` 通过。**边界**：P2SP 仍由旧 handler 执行，转入 DLC-079d。
-  - [ ] DLC-079d 将 P2SP 多源择一/分片纳入 TransferSession，移除新入口对旧 `IEventListener`/`DownloadTask` 执行虚表的依赖。验收：TaskManager E2E 覆盖多源择一与分片完成、暂停/取消、失败切源、单次终态、位图恢复和 OutputCommitter 提交；多源逻辑继续支持当前 source provider 注入和动态加源。
+  - [x] DLC-079c 将规划器选择的 HTTP 单源 Range 路径接入原生 TransferSession：SegmentDownloader 不再要求 DownloadTask，Range 响应经写屏障、统一流量/待写/带宽预算和动态限速；保留强版本断点校验，完成后校验 SHA-256 并经 OutputCommitter 发布/恢复。修复 TaskManager 旧代次暂停收尾覆盖已排队恢复的竞态。验证：VS2026 Release 显式重建 `falcon_http_tests` 与 `falcon_task_manager_transfer_session_tests`；两批 HTTP 定向用例各 5/5（覆盖 stream、Range 成功/错误摘要、TaskManager Range 暂停/取消/反复恢复）；TaskManager TransferSession 6/6；`git diff --check` 通过。
+  - [x] DLC-079d 将 P2SP 多源择一/分片纳入 TransferSession，移除新入口对旧 `IEventListener`/`DownloadTask` 执行虚表的依赖。验收：TaskManager E2E 覆盖多源择一与分片完成、暂停/取消、失败切源、单次终态、位图恢复和 OutputCommitter 提交；多源逻辑继续支持当前 source provider 注入和动态加源。
     - [x] DLC-079d-1 提取 `SegmentedPuller` 共用执行逻辑并提供 TransferSession 入口；HTTP provider 对命中 P2SP 规划的任务改为返回会话。验证：VS2026 Release `falcon_http_tests` 构建；TaskManager 多源择一回环 E2E 1/1 通过。
-    - [x] DLC-079d-2 验证新会话驱动多源分片调度、合并校验和 OutputCommitter 提交。验证：9 MiB Range 回环内容走 TaskManager 新会话并完整摘要一致，E2E 1/1；`git diff --check` 通过。**边界**：暂停/取消、失败切源、位图恢复和共享预算仍未验收。
+    - [x] DLC-079d-2 验证新会话驱动多源分片调度、合并校验和 OutputCommitter 提交。验证：9 MiB Range 回环内容走 TaskManager 新会话并完整摘要一致，E2E 1/1。
+    - [x] DLC-079d-3 验证 P2SP 会话的暂停/恢复（已完成分片由位图跳过）、取消不发布输出，以及失败源切换到镜像。验证：TaskManager E2E 分别通过，暂停用例恢复后摘要一致、位图清空；失败切换用例确认任务和镜像请求并完成输出。
+    - [x] DLC-079d-4 接入共享活跃流、待写和带宽预算，以及实时限速；确认来源动态加入和恰好一次终态事件。验证：原生会话预算直测确认租约/保留最终归零、带宽记账与负载字节一致；TaskManager P2SP 7 项回归 E2E 全部通过；完成事件与 Completed 状态事件各一次。
 - [ ] DLC-080 [P1] 提供 Falcon::download 默认装配（前置 039、054）。**验收**　外部工程只链接下载入口，无需显式注册 HTTP 即可从本地源下载并校验结果；无需 daemon、账号和互联服务。
 - [ ] DLC-081 [P1] 验证安装包隔离（前置 080、078）。**验收**　在干净前缀分别安装 scheduler、connects、download，三个独立消费工程均可 find_package、编译与运行，无旧包别名依赖。
 - [ ] DLC-082 [P1] 完成应用端切换验收（前置 081、049、027、059）。**验收**　同一固定文件经 CLI、桌面与 daemon 分别下载，摘要一致；停止账号和发现服务后仍可完成。

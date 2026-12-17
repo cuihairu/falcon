@@ -196,6 +196,9 @@ public:
     struct PullProgress {
         std::function<bool()> cancelled;
         std::function<void(Bytes, Bytes, BytesPerSecond)> update_progress;
+        const TransferSessionParameters* parameters = nullptr;
+        void* curl_handle = nullptr;
+        BytesPerSecond applied_rate = 0;
         Bytes start_offset;
         std::chrono::steady_clock::time_point last_update;
         Bytes last_bytes;

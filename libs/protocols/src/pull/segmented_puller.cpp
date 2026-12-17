@@ -55,6 +55,18 @@ std::string to_lower_copy(std::string s) {
     return s;
 }
 
+std::string budget_host_key(const std::string& url) {
+    const auto scheme = url.find("://");
+    if (scheme == std::string::npos) return "unknown";
+    const auto begin = scheme + 3;
+    const auto end = url.find_first_of("/?#", begin);
+    auto authority = url.substr(begin, end == std::string::npos
+                                         ? std::string::npos : end - begin);
+    const auto at = authority.rfind('@');
+    if (at != std::string::npos) authority.erase(0, at + 1);
+    return to_lower_copy(std::move(authority));
+}
+
 bool iequals_prefix(const std::string& url, const char* prefix) {
     const std::string p = to_lower_copy(prefix);
     if (url.size() < p.size()) return false;
@@ -116,6 +128,44 @@ struct SegmentedPuller::PullExecution {
             return paused && paused() ? TaskStatus::Paused : TaskStatus::Cancelled;
         }
         return TaskStatus::Downloading;
+    }
+    bool has_flow_budget() const {
+        return !legacy_task && static_cast<bool>(parameters.flow_budget);
+    }
+    std::optional<DataFlowBudget::Lease> acquire_flow(
+        const std::string& url) const {
+        if (!has_flow_budget()) return std::nullopt;
+        return parameters.flow_budget->acquire(
+            parameters.task.node_id + ":" +
+                std::to_string(parameters.task.task_id),
+            budget_host_key(url), std::chrono::hours(24), cancelled,
+            parameters.flow_weight);
+    }
+    bool commit_payload(std::size_t bytes,
+                        const std::function<void()>& commit) const {
+        std::optional<PendingWriteBudget::Reservation> reservation;
+        if (!legacy_task && parameters.write_buffer_budget) {
+            reservation = parameters.write_buffer_budget->reserve(
+                bytes, std::chrono::hours(24), cancelled);
+            if (!reservation) return false;
+        }
+        if (!legacy_task && parameters.bandwidth_budget &&
+            !parameters.bandwidth_budget->consume(
+                bytes, std::chrono::hours(24), cancelled)) {
+            return false;
+        }
+        if (writes) return writes->write(commit);
+        commit();
+        return true;
+    }
+    BytesPerSecond session_rate_limit() const {
+        if (legacy_task) return options().speed_limit;
+        auto rate = current_rate_limit(parameters);
+        if (options().speed_limit > 0 &&
+            (rate == 0 || options().speed_limit < rate)) {
+            rate = options().speed_limit;
+        }
+        return rate;
     }
     void update_progress(Bytes downloaded, Bytes total, BytesPerSecond speed) {
         if (legacy_task) {
@@ -516,6 +566,7 @@ namespace {
 struct PullWriteContext {
     std::ofstream* file = nullptr;
     TransferWriteBarrier* writes = nullptr;
+    std::function<bool(std::size_t, const std::function<void()>&)> commit_payload;
 };
 
 size_t pull_write_cb(void* ptr, size_t size, size_t nmemb, void* userdata) {
@@ -527,7 +578,9 @@ size_t pull_write_cb(void* ptr, size_t size, size_t nmemb, void* userdata) {
                              static_cast<std::streamsize>(total));
         wrote = context->file->good();
     };
-    if (context->writes) {
+    if (context->commit_payload) {
+        if (!context->commit_payload(total, write)) return 0;
+    } else if (context->writes) {
         if (!context->writes->write(write)) return 0;
     } else {
         write();
@@ -541,6 +594,18 @@ int pull_progress_cb(void* clientp, curl_off_t dltotal, curl_off_t dlnow,
                      curl_off_t /*ultotal*/, curl_off_t /*ulnow*/) {
     auto* data = static_cast<SegmentedPuller::PullProgress*>(clientp);
     if (data->cancelled && data->cancelled()) return 1;
+
+    if (data->parameters && data->curl_handle) {
+        auto rate = current_rate_limit(*data->parameters);
+        const auto configured = data->parameters->options.speed_limit;
+        if (configured > 0 && (rate == 0 || configured < rate)) rate = configured;
+        if (rate != data->applied_rate) {
+            curl_easy_setopt(static_cast<CURL*>(data->curl_handle),
+                             CURLOPT_MAX_RECV_SPEED_LARGE,
+                             static_cast<curl_off_t>(rate));
+            data->applied_rate = rate;
+        }
+    }
 
     auto now = std::chrono::steady_clock::now();
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -677,6 +742,11 @@ void SegmentedPuller::download_pick_one(PullExecution& execution,
         }
         const std::string source_url = chosen->url;
         const std::string source_origin = chosen->origin;
+        auto flow_lease = execution.acquire_flow(source_url);
+        if (execution.has_flow_budget() && !flow_lease) {
+            if (execution.cancelled && execution.cancelled()) return;
+            throw NetworkException("Timed out waiting for a P2SP flow slot");
+        }
 
         // Resume from the current temp-file byte offset (S3-1 policy,
         // design §4: no segment hashes exist; the bytes already on disk are
@@ -721,9 +791,16 @@ void SegmentedPuller::download_pick_one(PullExecution& execution,
                                      BytesPerSecond speed) {
                             execution.update_progress(downloaded, total, speed);
                         },
+                        execution.legacy_task ? nullptr : &execution.parameters,
+                        curl,
+                        execution.session_rate_limit(),
                         start_offset,
                         std::chrono::steady_clock::now(), start_offset};
-        PullWriteContext write_context{&file, execution.writes};
+        PullWriteContext write_context{
+            &file, execution.writes,
+            [&execution](std::size_t bytes, const std::function<void()>& commit) {
+                return execution.commit_payload(bytes, commit);
+            }};
 
         curl_easy_setopt(curl, CURLOPT_URL, source_url.c_str());
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, pull_write_cb);
@@ -753,9 +830,10 @@ void SegmentedPuller::download_pick_one(PullExecution& execution,
             sent_range = true;
         }
 
-        if (options.speed_limit > 0) {
+        const auto initial_rate_limit = execution.session_rate_limit();
+        if (initial_rate_limit > 0) {
             curl_easy_setopt(curl, CURLOPT_MAX_RECV_SPEED_LARGE,
-                             static_cast<curl_off_t>(options.speed_limit));
+                             static_cast<curl_off_t>(initial_rate_limit));
         }
 
         const CURLcode res = curl_easy_perform(curl);
@@ -890,6 +968,7 @@ namespace {
 struct ShardWriteCtx {
     SegmentStore* store;
     TransferWriteBarrier* writes = nullptr;
+    std::function<bool(std::size_t, const std::function<void()>&)> commit_payload;
     Bytes offset = 0;
     SegmentedPuller::SessionScratch* scratch;
     std::atomic<bool>* bad_response;
@@ -916,7 +995,12 @@ size_t shard_write_cb(void* ptr, size_t size, size_t nmemb, void* userdata) {
                 ctx->store->write_at(ctx->offset + ctx->written, ptr, take);
                 wrote = true;
             };
-            if (ctx->writes) {
+            if (ctx->commit_payload) {
+                if (!ctx->commit_payload(take, write)) {
+                    ctx->scratch->abort.store(true, std::memory_order_relaxed);
+                    return 0;
+                }
+            } else if (ctx->writes) {
                 if (!ctx->writes->write(write)) {
                     ctx->scratch->abort.store(true, std::memory_order_relaxed);
                     return 0;
@@ -948,6 +1032,26 @@ struct ShardHeaderCtx {
     long* out_http_code;
     Bytes expected_start;
 };
+
+struct ShardRateCtx {
+    CURL* curl = nullptr;
+    std::function<bool()> cancelled;
+    std::function<BytesPerSecond()> current_limit;
+    BytesPerSecond applied_rate = 0;
+};
+
+int shard_progress_cb(void* userdata, curl_off_t, curl_off_t,
+                      curl_off_t, curl_off_t) {
+    auto* ctx = static_cast<ShardRateCtx*>(userdata);
+    if (ctx->cancelled && ctx->cancelled()) return 1;
+    const auto rate = ctx->current_limit ? ctx->current_limit() : 0;
+    if (rate != ctx->applied_rate) {
+        curl_easy_setopt(ctx->curl, CURLOPT_MAX_RECV_SPEED_LARGE,
+                         static_cast<curl_off_t>(rate));
+        ctx->applied_rate = rate;
+    }
+    return 0;
+}
 
 size_t shard_header_cb(char* ptr, size_t size, size_t nmemb, void* userdata) {
     auto* ctx = static_cast<ShardHeaderCtx*>(userdata);
@@ -1012,6 +1116,12 @@ SegmentedPuller::SessionOutcome SegmentedPuller::run_shard_session(
     if (out_fatal) *out_fatal = false;
     if (out_http_code) *out_http_code = 0;
 
+    auto flow_lease = execution.acquire_flow(source.url);
+    if (execution.has_flow_budget() && !flow_lease) {
+        return execution.cancelled && execution.cancelled()
+            ? SessionOutcome::Aborted : SessionOutcome::Failed;
+    }
+
     // One store owns the shard's positioned writer and enforces the commit
     // order: durable file data first, persistent range metadata second.
     std::unique_ptr<SegmentStore> segment_store;
@@ -1028,6 +1138,10 @@ SegmentedPuller::SessionOutcome SegmentedPuller::run_shard_session(
     ShardWriteCtx wctx;
     wctx.store = segment_store.get();
     wctx.writes = execution.writes;
+    wctx.commit_payload = [&execution](
+        std::size_t bytes, const std::function<void()>& commit) {
+        return execution.commit_payload(bytes, commit);
+    };
     wctx.offset = offset;
     wctx.scratch = &scratch;
     wctx.bad_response = &bad_response;
@@ -1066,17 +1180,28 @@ SegmentedPuller::SessionOutcome SegmentedPuller::run_shard_session(
                          static_cast<long>(options.timeout_seconds));
     }
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
-    // No per-session xferinfo callback: aborts are checked in the write
-    // callback (per chunk) and progress is aggregated by the monitor
-    // thread from the live scratch counters.
-    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 1L);
+    ShardRateCtx rate_ctx;
+    rate_ctx.curl = curl;
+    rate_ctx.cancelled = execution.cancelled;
+    rate_ctx.current_limit = [&execution, speed_limit_per_conn] {
+        auto rate = execution.session_rate_limit();
+        if (speed_limit_per_conn > 0 &&
+            (rate == 0 || speed_limit_per_conn < rate)) {
+            rate = speed_limit_per_conn;
+        }
+        return rate;
+    };
+    rate_ctx.applied_rate = rate_ctx.current_limit();
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, shard_progress_cb);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &rate_ctx);
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     if (!options.user_agent.empty()) {
         curl_easy_setopt(curl, CURLOPT_USERAGENT, options.user_agent.c_str());
     }
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-    if (speed_limit_per_conn > 0) {
+    if (rate_ctx.applied_rate > 0) {
         curl_easy_setopt(curl, CURLOPT_MAX_RECV_SPEED_LARGE,
-                         static_cast<curl_off_t>(speed_limit_per_conn));
+                         static_cast<curl_off_t>(rate_ctx.applied_rate));
     }
 
     const CURLcode res = curl_easy_perform(curl);

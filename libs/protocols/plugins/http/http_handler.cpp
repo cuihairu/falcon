@@ -556,9 +556,7 @@ public:
     }
 
     Capabilities capabilities() const noexcept override {
-        // SegmentedPuller currently honors the write barrier but does not yet
-        // account its parallel source reads against the shared session budgets.
-        return {};
+        return {true, true, true};
     }
 
     void run(TransferEventEmitter& events, TransferWriteBarrier& writes,
