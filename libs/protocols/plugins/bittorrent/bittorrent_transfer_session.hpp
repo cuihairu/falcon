@@ -2,7 +2,6 @@
 
 #include <falcon/protocol_handler.hpp>
 
-#include <algorithm>
 #include <chrono>
 #include <functional>
 #include <memory>
@@ -69,16 +68,9 @@ public:
         };
         callbacks.wire_bytes = [this, &cancelled](Bytes bytes) {
             if (bytes == 0 || !parameters_.bandwidth_budget) return;
-            const auto burst = parameters_.bandwidth_budget->burst();
-            auto remaining = bytes;
-            while (remaining > 0) {
-                const auto charge = burst > 0 ? std::min(remaining, burst) : remaining;
-                if (!parameters_.bandwidth_budget->consume(
-                        charge, std::chrono::seconds(30), cancelled) && !cancelled()) {
-                    throw std::runtime_error(
-                        "Timed out waiting for BitTorrent bandwidth budget");
-                }
-                remaining -= charge;
+            if (!parameters_.bandwidth_budget->consume(
+                    bytes, std::chrono::seconds(30), cancelled) && !cancelled()) {
+                throw std::runtime_error("Timed out waiting for BitTorrent bandwidth budget");
             }
         };
         callbacks.telemetry = [&events](const SeedInfo& seed,

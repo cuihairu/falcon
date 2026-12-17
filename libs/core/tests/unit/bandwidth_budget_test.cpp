@@ -1,6 +1,9 @@
 #include <falcon/bandwidth_budget.hpp>
 
+#include <atomic>
+#include <cstdint>
 #include <gtest/gtest.h>
+#include <memory>
 
 TEST(BandwidthBudgetTest, EnforcesConfiguredRateAndCapsBurstWithSimulatedClock)
 {
@@ -54,4 +57,16 @@ TEST(BandwidthBudgetTest, UnlimitedRateStillAccountsNetworkBytes)
     falcon::BandwidthBudget budget(0, 1);
     EXPECT_TRUE(budget.try_consume(1024));
     EXPECT_EQ(budget.consumed_bytes(), 1024u);
+}
+
+TEST(BandwidthBudgetTest, BlockingConsumeAcceptsPayloadLargerThanBurst)
+{
+    auto ticks = std::make_shared<std::atomic<std::int64_t>>(0);
+    falcon::BandwidthBudget budget(10, 4, [ticks] {
+        const auto tick = ticks->fetch_add(1);
+        return falcon::BandwidthBudget::Clock::time_point(std::chrono::seconds(tick));
+    });
+
+    EXPECT_TRUE(budget.consume(10, std::chrono::milliseconds(100)));
+    EXPECT_EQ(budget.consumed_bytes(), 10u);
 }

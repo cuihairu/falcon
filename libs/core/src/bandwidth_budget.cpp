@@ -40,12 +40,28 @@ bool BandwidthBudget::try_consume(Bytes bytes) {
 bool BandwidthBudget::consume(Bytes bytes, std::chrono::milliseconds timeout,
                               const std::function<bool()>& cancelled) {
     const auto deadline = Clock::now() + timeout;
-    do {
-        if (cancelled && cancelled()) return false;
-        if (try_consume(bytes)) return true;
-        if (Clock::now() >= deadline) return false;
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    } while (true);
+    if (bytes == 0) return true;
+    // Preserve the unlimited-rate fast path even when the configured burst is
+    // smaller than this payload; unlimited mode is accounting-only.
+    if (try_consume(bytes)) return true;
+
+    Bytes remaining = bytes;
+    while (remaining > 0) {
+        const auto max_chunk = burst();
+        // try_consume is atomic and rejects a charge larger than the bucket's
+        // burst. A blocking consume can charge a larger payload in successive
+        // burst-sized chunks while preserving one overall timeout.
+        const auto chunk = max_chunk == 0 ? remaining
+                                          : std::min(remaining, max_chunk);
+        for (;;) {
+            if (cancelled && cancelled()) return false;
+            if (try_consume(chunk)) break;
+            if (Clock::now() >= deadline) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        remaining -= chunk;
+    }
+    return true;
 }
 
 void BandwidthBudget::set_rate(BytesPerSecond rate) {
