@@ -3,6 +3,8 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+
 namespace falcon::protocols {
 namespace {
 
@@ -10,10 +12,12 @@ class FakeNativeTorrentSession final : public BitTorrentNativeSession {
 public:
     explicit FakeNativeTorrentSession(int& runs) : runs_(runs) {}
 
-    void run(const TransferSessionParameters&,
+    void run(const TransferSessionParameters& parameters,
              const BitTorrentSessionCallbacks& callbacks,
              const std::function<bool()>& cancelled) override {
         ++runs_;
+        EXPECT_EQ(parameters.flow_budget->active(), 0u);
+        EXPECT_EQ(parameters.rate_limit_provider(), 123u);
         PeerCounts peers;
         peers.seeders = 2;
         peers.connections = 3;
@@ -22,6 +26,7 @@ public:
         seed.total_size = 8;
         seed.uploaded_bytes = 5;
         callbacks.telemetry(seed, peers);  // peer callback
+        EXPECT_EQ(parameters.flow_budget->active(), 0u); // idle/native peers do not reserve per-flow leases
         callbacks.piece_progress(4, 8, 10); // first completed piece
         if (cancelled()) return;
         callbacks.piece_progress(8, 8, 20); // second completed piece
@@ -37,6 +42,9 @@ TEST(BitTorrentTransferSessionTest,
     parameters.task = {"bt-node", 91};
     parameters.generation = 4;
     parameters.url = "magnet:?xt=urn:btih:example";
+    parameters.flow_budget = std::make_shared<DataFlowBudget>(1, 1, 1);
+    parameters.rate_limit = 123;
+    parameters.rate_limit_provider = [] { return BytesPerSecond{123}; };
 
     int creations = 0;
     int runs = 0;
@@ -48,6 +56,9 @@ TEST(BitTorrentTransferSessionTest,
             return std::make_unique<FakeNativeTorrentSession>(runs);
         });
     EXPECT_EQ(creations, 1);
+    EXPECT_FALSE(session.capabilities().per_flow_budget);
+    EXPECT_TRUE(session.capabilities().session_rate_limit);
+    EXPECT_FALSE(session.capabilities().pending_write_backpressure);
 
     std::vector<TransferEvent> events_seen;
     TransferEventGate gate(parameters.task, parameters.generation,
@@ -69,6 +80,19 @@ TEST(BitTorrentTransferSessionTest,
     EXPECT_EQ(events_seen[2].downloaded, 8U);
     EXPECT_EQ(events_seen[3].kind, TransferEventKind::Completed);
     EXPECT_EQ(creations, 1);  // piece callbacks never create more sessions
+}
+
+TEST(BitTorrentTransferSessionTest, SessionRateLimitProviderIsLiveAndSessionScoped) {
+    TransferSessionParameters parameters;
+    parameters.rate_limit = 400;
+    std::atomic<BytesPerSecond> live_limit{300};
+    parameters.rate_limit_provider = [&] { return live_limit.load(); };
+
+    EXPECT_EQ(current_rate_limit(parameters), 300u);
+    live_limit.store(900);
+    EXPECT_EQ(current_rate_limit(parameters), 900u);
+    parameters.rate_limit_provider = {};
+    EXPECT_EQ(current_rate_limit(parameters), 400u);
 }
 
 #ifdef FALCON_USE_LIBTORRENT

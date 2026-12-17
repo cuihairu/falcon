@@ -31,6 +31,8 @@ public:
         ASSERT_NE(parameters_.flow_budget, nullptr);
         ASSERT_NE(parameters_.write_buffer_budget, nullptr);
         ASSERT_NE(parameters_.bandwidth_budget, nullptr);
+        ASSERT_TRUE(parameters_.rate_limit_provider);
+        EXPECT_EQ(current_rate_limit(parameters_), parameters_.rate_limit);
         if (cancelled()) return;
         EXPECT_GT(parameters_.flow_weight, 0u);
         auto flow = parameters_.flow_budget->acquire(
@@ -204,7 +206,9 @@ TEST(TaskManagerTransferSessionTest, OneScheduledWorkRunsOneSessionAndAppliesIts
     manager.start();
 
     auto handler = std::make_shared<SessionHandler>();
-    auto task = std::make_shared<DownloadTask>(1, "memory://file", DownloadOptions{});
+    DownloadOptions options;
+    options.speed_limit = 123;
+    auto task = std::make_shared<DownloadTask>(1, "memory://file", options);
     task->set_handler(handler);
     ASSERT_EQ(manager.add_task(task), 1U);
     ASSERT_TRUE(manager.start_task(1));

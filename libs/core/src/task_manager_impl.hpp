@@ -817,6 +817,9 @@ private:
                 parameters.url = task->url();
                 parameters.options = task->options();
                 parameters.rate_limit = query_speed_limit(id);
+                parameters.rate_limit_provider = [this, id] {
+                    return query_speed_limit(id);
+                };
                 parameters.max_connections = static_cast<std::uint32_t>(
                     std::min<std::size_t>(task->options().max_connections,
                                           std::numeric_limits<std::uint32_t>::max()));

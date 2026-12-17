@@ -28,11 +28,19 @@ struct TransferSessionParameters {
     BytesPerSecond rate_limit = 0;
     std::uint32_t max_connections = 1;
     std::uint32_t flow_weight = 2;
+    /// Re-read the current engine/task limit while a native session is active.
+    std::function<BytesPerSecond()> rate_limit_provider;
     Bytes max_buffered_bytes = 0;
     std::shared_ptr<DataFlowBudget> flow_budget;
     std::shared_ptr<PendingWriteBudget> write_buffer_budget;
     std::shared_ptr<BandwidthBudget> bandwidth_budget;
 };
+
+[[nodiscard]] inline BytesPerSecond current_rate_limit(
+    const TransferSessionParameters& parameters) {
+    return parameters.rate_limit_provider ? parameters.rate_limit_provider()
+                                         : parameters.rate_limit;
+}
 
 enum class TransferEventKind : std::uint8_t {
     Preparing, Progress, FileInfo, OutputReady, Telemetry, Completed, Failed,
@@ -238,8 +246,18 @@ private:
 /// A protocol execution bound to one attempt and an event sink.
 class TransferSession {
 public:
+    struct Capabilities {
+        /// The backend individually leases each active payload flow.
+        bool per_flow_budget = false;
+        /// The backend can enforce one limit for its whole task/session.
+        bool session_rate_limit = false;
+        /// The backend can pause reads against the shared pending-write budget.
+        bool pending_write_backpressure = false;
+    };
+
     virtual ~TransferSession() = default;
     [[nodiscard]] virtual const TransferSessionParameters& parameters() const noexcept = 0;
+    [[nodiscard]] virtual Capabilities capabilities() const noexcept { return {}; }
     virtual void run(TransferEventEmitter& events, TransferWriteBarrier& writes,
                      const std::function<bool()>& cancelled) = 0;
 };

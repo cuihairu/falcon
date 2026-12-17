@@ -48,6 +48,13 @@ public:
         return parameters_;
     }
 
+    [[nodiscard]] Capabilities capabilities() const noexcept override {
+        // libtorrent owns peer scheduling as one task session. Peer-level
+        // flow leases and shared write-buffer backpressure are unavailable;
+        // the adapter applies the current rate limit to the torrent handle.
+        return {false, true, false};
+    }
+
     void run(TransferEventEmitter& events, TransferWriteBarrier&,
              const std::function<bool()>& cancelled) override {
         BitTorrentSessionCallbacks callbacks;

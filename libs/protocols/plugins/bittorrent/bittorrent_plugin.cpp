@@ -368,6 +368,15 @@ void BitTorrentHandler::run_libtorrent_session(
         }
     }
 
+    auto current_limit = [&parameters] { return current_rate_limit(parameters); };
+    auto apply_download_limit = [&handle](BytesPerSecond limit) {
+        const auto bounded = std::min<BytesPerSecond>(
+            limit, static_cast<BytesPerSecond>((std::numeric_limits<int>::max)()));
+        handle.set_download_limit(static_cast<int>(bounded));
+    };
+    BytesPerSecond applied_limit = current_limit();
+    apply_download_limit(applied_limit);
+
     using bt::SeedLimits;
     using bt::SeedStats;
     using bt::seeding_complete;
@@ -382,6 +391,12 @@ void BitTorrentHandler::run_libtorrent_session(
         if (cancelled()) {
             handle.pause();  // pause/cancel control drains this native session
             return;
+        }
+
+        const auto latest_limit = current_limit();
+        if (latest_limit != applied_limit) {
+            apply_download_limit(latest_limit);
+            applied_limit = latest_limit;
         }
 
         const auto status = handle.status();
