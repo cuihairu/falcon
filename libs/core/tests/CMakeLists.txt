@@ -169,3 +169,11 @@ target_link_libraries(falcon_task_control_service_tests PRIVATE falcon_core GTes
 add_test_compile_options(falcon_task_control_service_tests)
 add_test_includes(falcon_task_control_service_tests)
 gtest_discover_tests(falcon_task_control_service_tests PROPERTIES LABELS DLC-027)
+
+add_executable(falcon_output_reservation_tests
+    unit/output_reservation_test.cpp
+)
+target_link_libraries(falcon_output_reservation_tests PRIVATE falcon_core GTest::gtest_main)
+add_test_compile_options(falcon_output_reservation_tests)
+add_test_includes(falcon_output_reservation_tests)
+gtest_discover_tests(falcon_output_reservation_tests PROPERTIES LABELS DLC-040)

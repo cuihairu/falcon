@@ -15,8 +15,11 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace falcon {
+
+class OutputReservation;
 
 // Forward declarations
 class IProtocolHandler;
@@ -116,6 +119,14 @@ public:
     /// Get output file path
     [[nodiscard]] const std::string& output_path() const noexcept {
         return output_path_;
+    }
+
+    /// The lifetime guard for this task's final path and resumable temp file.
+    [[nodiscard]] std::shared_ptr<OutputReservation> output_reservation() const noexcept {
+        return std::atomic_load(&output_reservation_);
+    }
+    void set_output_reservation(std::shared_ptr<OutputReservation> reservation) {
+        std::atomic_store(&output_reservation_, std::move(reservation));
     }
 
     /// Get download options
@@ -274,6 +285,7 @@ private:
     std::uint64_t revision_ = 0;    // guarded by mutex_
 
     std::string output_path_;
+    std::shared_ptr<OutputReservation> output_reservation_;
     std::string error_message_;
     FileInfo file_info_;
 

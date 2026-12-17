@@ -41,6 +41,7 @@ add_library(falcon_core
     src/download_engine.cpp
     src/logger.cpp
     src/download_task.cpp
+    src/output_reservation.cpp
     src/task_control_service.cpp
     src/task_manager.cpp
     src/thread_pool.cpp

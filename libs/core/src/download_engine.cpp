@@ -12,6 +12,7 @@
 #include <falcon/event_dispatcher.hpp>
 #include <falcon/protocol_registry.hpp>
 #include <falcon/protocol_handler_extension.hpp>
+#include <falcon/output_reservation.hpp>
 #include <algorithm>
 #include <filesystem>
 
@@ -184,6 +185,8 @@ private:
         }
 
         task->set_output_path(out_path.string());
+        task->set_output_reservation(OutputReservation::acquire(
+            out_path.string(), options.overwrite_existing));
 
         // 添加到任务管理器
         task_manager_.add_task(task, TaskPriority::Normal);

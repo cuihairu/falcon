@@ -2,6 +2,7 @@
 
 #include <falcon/download_engine.hpp>
 #include <falcon/exceptions.hpp>
+#include <falcon/output_reservation.hpp>
 
 #include <gtest/gtest.h>
 
@@ -78,6 +79,26 @@ TEST(DownloadEngineTest, AddTaskBuildsOutputPath) {
     auto task = engine.add_task("test://example.com/path/file.bin", options);
     ASSERT_NE(task, nullptr);
     EXPECT_EQ(normalize_path(task->output_path()), "downloads/out.bin");
+}
+
+TEST(DownloadEngineTest, OutputReservationEndsWithEngineAndTaskLifetime) {
+    std::weak_ptr<falcon::OutputReservation> reservation;
+    const auto directory = std::filesystem::temp_directory_path() /
+                           "falcon-engine-reservation-lifetime";
+    std::filesystem::create_directories(directory);
+    {
+        falcon::DownloadEngine engine;
+        engine.register_handler(std::make_unique<TestProtocolHandler>());
+        falcon::DownloadOptions options;
+        options.output_directory = directory.string();
+        options.output_filename = "lifetime.bin";
+        auto task = engine.add_task("test://example.com/lifetime.bin", options);
+        ASSERT_NE(task, nullptr);
+        reservation = task->output_reservation();
+    }
+    EXPECT_TRUE(reservation.expired());
+    std::error_code ec;
+    std::filesystem::remove_all(directory, ec);
 }
 
 TEST(DownloadEngineTest, AddTaskExtractsFilenameWhenNotProvided) {

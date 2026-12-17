@@ -49,12 +49,13 @@ public:
     /// 解绑所有任务的 listener 回调：宿主保留的 DownloadTask::Ptr 可能活得
     /// 比 TaskManager 久，若 listener_ 仍指向已析构的 Impl，后续
     /// set_status/set_error 会造成悬垂调用。stop() 已 join 全部工作线程并
-    /// 排空线程池，此处不会再有并发回调。
+    /// 排空线程池，此处同时释放所有外部仍持有的输出路径预留。
     void unbind_all_task_listeners() {
         std::lock_guard<std::mutex> lock(listener_registry_mutex_);
         for (auto& weak_task : listener_bound_tasks_) {
             if (auto task = weak_task.lock()) {
                 task->set_listener(nullptr);
+                task->set_output_reservation({});
             }
         }
         listener_bound_tasks_.clear();
@@ -232,6 +233,7 @@ public:
         }
 
         clear_enqueued_task(id);
+        it->second->set_output_reservation({});
         tasks_.erase(it);
 
         // 如果启用了自动保存，保存状态（条件与路径读取在锁内完成）
@@ -254,6 +256,7 @@ public:
         if (queued_tasks_.find(id) != queued_tasks_.end()) {
             return false;
         }
+        task_it->second->set_output_reservation({});
         tasks_.erase(task_it);
         save_state_async();
         return true;
@@ -266,6 +269,7 @@ public:
         for (auto it = tasks_.begin(); it != tasks_.end();) {
             if (it->second->is_finished()) {
                 clear_enqueued_task(it->first);
+                it->second->set_output_reservation({});
                 it = tasks_.erase(it);
                 ++count;
             } else {
