@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include "ed2k_plugin.hpp"
+#include "scripted_http_server.hpp"
 
 #include <falcon/download_task.hpp>
 #include <falcon/exceptions.hpp>
@@ -24,6 +25,7 @@
 
 #include <algorithm>
 #include <array>
+#include <filesystem>
 
 using falcon::DownloadOptions;
 using falcon::DownloadTask;
@@ -64,6 +66,11 @@ std::shared_ptr<DownloadTask> make_task(uint64_t id, const std::string& url) {
 template <typename F>
 void expect_invalid_url(F&& call) {
     EXPECT_THROW(call(), InvalidURLException);
+}
+
+template <typename F>
+void expect_unsupported(F&& call) {
+    EXPECT_THROW(call(), UnsupportedProtocolException);
 }
 
 // 拒绝并核对异常消息含具体原因（拒绝必须可归因，不能只看异常类型）
@@ -141,8 +148,8 @@ TEST_F(ED2KPluginTest, GetFileInfoRejectsMalformedUrls) {
         return handler_.get_file_info("ed2k://file|t.txt|1|ABCD|/",
                                       DownloadOptions{});
     });
-    // server 链接在本上下文不支持（经 get_file_info 归一为 InvalidURLException）
-    expect_invalid_url([&] {
+    // 结构有效但当前上下文不支持的 server 链接保留能力错误类型
+    expect_unsupported([&] {
         return handler_.get_file_info("ed2k://server|192.168.1.1:4661",
                                        DownloadOptions{});
     });
@@ -151,6 +158,32 @@ TEST_F(ED2KPluginTest, GetFileInfoRejectsMalformedUrls) {
         return handler_.get_file_info("http://example.com/file.zip",
                                        DownloadOptions{});
     });
+}
+
+TEST_F(ED2KPluginTest, GetFileInfoPreservesUnsupportedLinkType) {
+    try {
+        (void)handler_.get_file_info(
+            "ed2k://|server|192.168.1.1:4661|/", DownloadOptions{});
+        FAIL() << "expected UnsupportedProtocolException";
+    } catch (const UnsupportedProtocolException& e) {
+        EXPECT_NE(std::string(e.what()).find("server"), std::string::npos);
+    }
+}
+
+TEST_F(ED2KPluginTest, UnsupportedLinkDoesNotCreateEmptyOutput) {
+    using falcon::testscripts::TempDir;
+    TempDir dir;
+    const auto output = dir.path() / "unsupported.bin";
+    DownloadOptions options;
+    options.output_directory = dir.string();
+    options.output_filename = output.filename().string();
+    auto task = std::make_shared<DownloadTask>(
+        987654322u, "ed2k://|server|192.168.1.1:4661|/", options);
+    task->set_output_path(output.string());
+
+    EXPECT_THROW(handler_.download(task, nullptr), UnsupportedProtocolException);
+    EXPECT_EQ(task->status(), falcon::TaskStatus::Failed);
+    EXPECT_FALSE(std::filesystem::exists(output));
 }
 
 //==============================================================================

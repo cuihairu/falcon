@@ -541,6 +541,9 @@ FileInfo ED2KHandler::get_file_info(const std::string& url,
         ED2KFileInfo fileInfo = parseED2KUrl(url);
         info.filename = fileInfo.filename;
         info.total_size = fileInfo.filesize;
+    } catch (const UnsupportedProtocolException&) {
+        // 链接结构有效但类型/功能未实现时保留能力错误，不能伪装成格式错误。
+        throw;
     } catch (const std::exception& e) {
         FALCON_LOG_ERROR("Failed to parse ED2K URL: {}", e.what());
         throw InvalidURLException("Invalid ED2K URL: " + url);

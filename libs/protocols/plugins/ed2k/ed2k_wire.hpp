@@ -290,6 +290,23 @@ private:
     Raw sock_;
 };
 
+inline void close_raw_socket(SocketHandle::Raw sock) {
+    if (sock == SocketHandle::kInvalid) return;
+#ifdef _WIN32
+    ::closesocket(sock);
+#else
+    ::close(sock);
+#endif
+}
+
+inline bool socket_call_interrupted() {
+#ifdef _WIN32
+    return ::WSAGetLastError() == WSAEINTR;
+#else
+    return errno == EINTR;
+#endif
+}
+
 /// 进程级 winsock 初始化（Windows 下一次性；POSIX 无操作）
 struct WsaOnce {
     WsaOnce() {
@@ -329,13 +346,28 @@ inline int connect_with_timeout(const std::string& host, uint16_t port,
         return -1;
     }
 
-    int fd = -1;
+    SocketHandle::Raw fd = SocketHandle::kInvalid;
     for (addrinfo* ai = list; ai != nullptr; ai = ai->ai_next) {
         fd = ::socket(ai->ai_family, ai->ai_socktype, ai->ai_protocol);
-        if (fd < 0) {
+        if (fd == SocketHandle::kInvalid) {
             continue;
         }
         // 非阻塞 connect，select 等可写
+#ifdef _WIN32
+        u_long nonblocking = 1;
+        if (::ioctlsocket(fd, FIONBIO, &nonblocking) != 0) {
+            close_raw_socket(fd);
+            fd = SocketHandle::kInvalid;
+            continue;
+        }
+        if (::connect(fd, ai->ai_addr, static_cast<int>(ai->ai_addrlen)) != 0) {
+            const int error = ::WSAGetLastError();
+            if (error != WSAEINPROGRESS && error != WSAEWOULDBLOCK) {
+                close_raw_socket(fd);
+                fd = SocketHandle::kInvalid;
+                continue;
+            }
+#else
         const int fl = ::fcntl(fd, F_GETFL, 0);
         ::fcntl(fd, F_SETFL, fl | O_NONBLOCK);
         if (::connect(fd, ai->ai_addr, ai->ai_addrlen) != 0) {
@@ -344,33 +376,48 @@ inline int connect_with_timeout(const std::string& host, uint16_t port,
                 fd = -1;
                 continue;
             }
+#endif
             fd_set wfds;
             FD_ZERO(&wfds);
-            FD_SET(static_cast<unsigned>(fd), &wfds);
+            FD_SET(fd, &wfds);
             timeval tv{};
             tv.tv_sec = static_cast<long>(timeout.count() / 1000);
             tv.tv_usec = static_cast<long>((timeout.count() % 1000) * 1000);
+#ifdef _WIN32
+            if (::select(0, nullptr, &wfds, nullptr, &tv) <= 0) {
+#else
             if (::select(fd + 1, nullptr, &wfds, nullptr, &tv) <= 0) {
-                ::close(fd);
-                fd = -1;
+#endif
+                close_raw_socket(fd);
+                fd = SocketHandle::kInvalid;
                 continue;
             }
             int soerr = 0;
+#ifdef _WIN32
+            int slen = sizeof(soerr);
+#else
             socklen_t slen = sizeof(soerr);
+#endif
             if (::getsockopt(fd, SOL_SOCKET, SO_ERROR,
                              reinterpret_cast<char*>(&soerr), &slen) != 0 ||
                 soerr != 0) {
-                ::close(fd);
+                close_raw_socket(fd);
                 fd = -1;
                 continue;
             }
+#ifdef _WIN32
+        }
+        nonblocking = 0;
+        ::ioctlsocket(fd, FIONBIO, &nonblocking);
+#else
         }
         // 恢复阻塞（后续读写用 select 控时）
         ::fcntl(fd, F_SETFL, fl);
+#endif
         break;
     }
     ::freeaddrinfo(list);
-    if (fd < 0) {
+    if (fd == SocketHandle::kInvalid) {
         return -1;
     }
     out.reset(fd);
@@ -389,26 +436,36 @@ inline int64_t recv_full(const SocketHandle& sock, uint8_t* buf, size_t want,
         }
         fd_set rfds;
         FD_ZERO(&rfds);
-        FD_SET(static_cast<unsigned>(sock.raw()), &rfds);
+        FD_SET(sock.raw(), &rfds);
         timeval tv{};
         tv.tv_sec = static_cast<long>(remain / 1000);
         tv.tv_usec = static_cast<long>((remain % 1000) * 1000);
+#ifdef _WIN32
+        const int rc = ::select(0, &rfds,
+#else
         const int rc = ::select(static_cast<int>(sock.raw()) + 1, &rfds,
+#endif
                                 nullptr, nullptr, &tv);
         if (rc == 0) {
             return -1;
         }
         if (rc < 0) {
-            return errno == EINTR ? -1 : -2;
+            return socket_call_interrupted() ? -1 : -2;
         }
+#ifdef _WIN32
+        const int n =
+            ::recv(sock.raw(), reinterpret_cast<char*>(buf + got),
+                   static_cast<int>(want - got), 0);
+#else
         const ssize_t n =
             ::recv(sock.raw(), reinterpret_cast<char*>(buf + got),
                    want - got, 0);
+#endif
         if (n == 0) {
             return static_cast<int64_t>(got);
         }
         if (n < 0) {
-            return errno == EINTR ? -1 : -2;
+            return socket_call_interrupted() ? -1 : -2;
         }
         got += static_cast<size_t>(n);
     }
@@ -422,17 +479,27 @@ inline bool send_all(const SocketHandle& sock, const uint8_t* buf, size_t len,
     while (sent < len) {
         fd_set wfds;
         FD_ZERO(&wfds);
-        FD_SET(static_cast<unsigned>(sock.raw()), &wfds);
+        FD_SET(sock.raw(), &wfds);
         timeval tv{};
         tv.tv_sec = static_cast<long>(timeout.count() / 1000);
         tv.tv_usec = static_cast<long>((timeout.count() % 1000) * 1000);
+#ifdef _WIN32
+        if (::select(0, nullptr, &wfds, nullptr,
+#else
         if (::select(static_cast<int>(sock.raw()) + 1, nullptr, &wfds, nullptr,
+#endif
                      &tv) <= 0) {
             return false;
         }
+#ifdef _WIN32
+        const int n =
+            ::send(sock.raw(), reinterpret_cast<const char*>(buf + sent),
+                   static_cast<int>(len - sent), 0);
+#else
         const ssize_t n =
             ::send(sock.raw(), reinterpret_cast<const char*>(buf + sent),
                    len - sent, 0);
+#endif
         if (n <= 0) {
             return false;
         }

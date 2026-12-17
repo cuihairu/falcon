@@ -111,16 +111,22 @@ int udp_open(const std::string& host, uint16_t port, SocketHandle& out) {
     if (rc != 0 || list == nullptr) {
         return -1;
     }
-    const int fd =
+    const SocketHandle::Raw fd =
         ::socket(list->ai_family, list->ai_socktype, list->ai_protocol);
-    if (fd < 0) {
+    if (fd == SocketHandle::kInvalid) {
         ::freeaddrinfo(list);
         return -1;
     }
     // 连接态数据报：recv 只收本对端（防串包），ICMP 不可达转可读错误
-    if (::connect(fd, list->ai_addr, list->ai_addrlen) != 0) {
+    if (::connect(fd, list->ai_addr,
+#ifdef _WIN32
+                  static_cast<int>(list->ai_addrlen)
+#else
+                  list->ai_addrlen
+#endif
+                  ) != 0) {
         ::freeaddrinfo(list);
-        ::close(fd);
+        wire::close_raw_socket(fd);
         return -1;
     }
     ::freeaddrinfo(list);
@@ -129,10 +135,16 @@ int udp_open(const std::string& host, uint16_t port, SocketHandle& out) {
 }
 
 bool udp_send(const SocketHandle& sock, const std::vector<uint8_t>& frame) {
-    const ssize_t n = ::send(sock.raw(),
-                             reinterpret_cast<const char*>(frame.data()),
-                             frame.size(), 0);
-    return n == static_cast<ssize_t>(frame.size());
+#ifdef _WIN32
+    const int n = ::send(sock.raw(),
+                         reinterpret_cast<const char*>(frame.data()),
+                         static_cast<int>(frame.size()), 0);
+#else
+    const auto n = ::send(sock.raw(),
+                          reinterpret_cast<const char*>(frame.data()),
+                          frame.size(), 0);
+#endif
+    return n == static_cast<decltype(n)>(frame.size());
 }
 
 /// 收一个 datagram（select 控时）；返回字节数；-1 = 超时；-2 = 错误
@@ -145,22 +157,32 @@ int udp_recv(const SocketHandle& sock, uint8_t* buf, size_t cap,
     }
     fd_set rfds;
     FD_ZERO(&rfds);
-    FD_SET(static_cast<unsigned>(sock.raw()), &rfds);
+    FD_SET(sock.raw(), &rfds);
     timeval tv{};
     tv.tv_sec = static_cast<long>(remain / 1000);
     tv.tv_usec = static_cast<long>((remain % 1000) * 1000);
+#ifdef _WIN32
+    const int rc = ::select(0, &rfds, nullptr,
+#else
     const int rc = ::select(static_cast<int>(sock.raw()) + 1, &rfds, nullptr,
+#endif
                             nullptr, &tv);
     if (rc == 0) {
         return -1;
     }
     if (rc < 0) {
-        return errno == EINTR ? -1 : -2;
+        return wire::socket_call_interrupted() ? -1 : -2;
     }
+#ifdef _WIN32
+    const int n =
+        ::recv(sock.raw(), reinterpret_cast<char*>(buf),
+               static_cast<int>(cap), 0);
+#else
     const ssize_t n =
         ::recv(sock.raw(), reinterpret_cast<char*>(buf), cap, 0);
+#endif
     if (n < 0) {
-        return errno == EINTR ? -1 : -2;
+        return wire::socket_call_interrupted() ? -1 : -2;
     }
     return static_cast<int>(n);
 }
