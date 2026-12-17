@@ -1056,9 +1056,24 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
         }
         if (!rows.empty()) {
             std::error_code ec;
-            const bool temp_ok = std::filesystem::is_regular_file(temp_path, ec);
-            if (temp_ok && bitmap_matches_plan(rows, total,
-                                                  static_cast<Bytes>(config_.shard_size))) {
+            bool temp_ok = std::filesystem::is_regular_file(temp_path, ec) && !ec;
+            std::uintmax_t temp_size = 0;
+            if (temp_ok) {
+                temp_size = std::filesystem::file_size(temp_path, ec);
+                temp_ok = !ec;
+            }
+            bool ranges_fit_file = temp_ok;
+            if (ranges_fit_file) {
+                for (const auto& row : rows) {
+                    if (row.offset > temp_size ||
+                        row.length > temp_size - row.offset) {
+                        ranges_fit_file = false;
+                        break;
+                    }
+                }
+            }
+            if (ranges_fit_file && bitmap_matches_plan(
+                    rows, total, static_cast<Bytes>(config_.shard_size))) {
                 for (const auto& r : rows) {
                     for (auto& c : cells) {
                         if (c.state == 0 &&
@@ -1076,8 +1091,8 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
             } else {
                 if (store.clear) store.clear(checkpoint_key);
                 FALCON_LOG_INFO_STREAM(
-                    "[pull] shard bitmap discarded (size mismatch or missing "
-                    "temp file)");
+                    "[pull] shard bitmap discarded (plan mismatch, missing "
+                    "temp file, or temp file shorter than a completed range)");
             }
         }
     }

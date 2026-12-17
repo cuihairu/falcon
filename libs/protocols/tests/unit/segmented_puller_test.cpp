@@ -1107,6 +1107,75 @@ TEST(SegmentedPullerShardLoopbackTest, InvalidBitmapIsDiscardedAndRepulled) {
     fs::remove_all(dir);
 }
 
+TEST(SegmentedPullerShardLoopbackTest, TruncatedTempDiscardsWholeBitmap) {
+    MultiSourceFixture fx(big_body(), 3);
+    MemorySegmentStore store;
+    set_pull_segment_store(store.seam());
+    const std::string dir = "test_data_pull_shard_truncated";
+    fs::create_directories(dir);
+    auto task = make_task(351, fx.url(0), dir, fx.sha(), fx.body().size(), true);
+    const std::string temp = task->output_path() + ".falcon.tmp";
+    const std::string key = std::to_string(task->id()) + ":sha256:" + fx.sha();
+    {
+        std::ofstream file(temp, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(file.is_open());
+        file.write(fx.body().data(), static_cast<std::streamsize>(4 * kShard));
+        ASSERT_TRUE(file.good());
+    }
+    // The first completed range still fits; the second is truncated midway.
+    fs::resize_file(temp, kShard + 64);
+    store.seed(key, {{0, kShard, "old"}, {kShard, kShard, "old"},
+                     {2 * kShard, kShard, "old"},
+                     {3 * kShard, kShard, "old"}});
+
+    auto pool = SegmentedPuller::aggregate_sources(
+        fx.url(0), {fx.url(1), fx.url(2)});
+    SegmentedPuller puller;
+    puller.download(task, nullptr, std::move(pool));
+    ASSERT_EQ(task->status(), TaskStatus::Completed);
+    EXPECT_EQ(read_file_or_empty((fs::path(dir) / "out.bin").string()), fx.body());
+    EXPECT_GE(store.clears(), 1);
+    const std::string first_shard = "bytes=0-" + std::to_string(kShard - 1);
+    bool refetched = false;
+    for (std::size_t i = 0; i < 3 && !refetched; ++i) {
+        for (const auto& request : fx.server(i).requests()) {
+            if (request.range == first_shard) refetched = true;
+        }
+    }
+    EXPECT_TRUE(refetched);
+    set_pull_segment_store({});
+    fs::remove_all(dir);
+}
+
+TEST(SegmentedPullerShardLoopbackTest, MissingTempDiscardsBitmap) {
+    MultiSourceFixture fx(big_body(), 3);
+    MemorySegmentStore store;
+    set_pull_segment_store(store.seam());
+    const std::string dir = "test_data_pull_shard_missing";
+    fs::create_directories(dir);
+    auto task = make_task(352, fx.url(0), dir, fx.sha(), fx.body().size(), true);
+    const std::string key = std::to_string(task->id()) + ":sha256:" + fx.sha();
+    store.seed(key, {{0, kShard, "stale"}});
+
+    auto pool = SegmentedPuller::aggregate_sources(
+        fx.url(0), {fx.url(1), fx.url(2)});
+    SegmentedPuller puller;
+    puller.download(task, nullptr, std::move(pool));
+    ASSERT_EQ(task->status(), TaskStatus::Completed);
+    EXPECT_EQ(read_file_or_empty((fs::path(dir) / "out.bin").string()), fx.body());
+    EXPECT_GE(store.clears(), 1);
+    const std::string first_shard = "bytes=0-" + std::to_string(kShard - 1);
+    bool refetched = false;
+    for (std::size_t i = 0; i < 3 && !refetched; ++i) {
+        for (const auto& request : fx.server(i).requests()) {
+            if (request.range == first_shard) refetched = true;
+        }
+    }
+    EXPECT_TRUE(refetched);
+    set_pull_segment_store({});
+    fs::remove_all(dir);
+}
+
 TEST(SegmentedPullerShardLoopbackTest, CorruptShardBytesFailTerminalVerification) {
     std::string corrupt = big_body();
     corrupt[5 * kShard + 17] =

@@ -372,7 +372,7 @@ include(GoogleTest)
 gtest_discover_tests(falcon_protocols_tests)
 if(TARGET falcon_http_tests)
     gtest_discover_tests(falcon_http_tests
-        TEST_FILTER "*-TransferPlannerTest.*:HttpStreamReaderTest.*:HttpRangeReaderTest.*"
+        TEST_FILTER "*-TransferPlannerTest.*:HttpStreamReaderTest.*:HttpRangeReaderTest.*:SegmentedPullerShardLoopbackTest.MissingTempDiscardsBitmap:SegmentedPullerShardLoopbackTest.TruncatedTempDiscardsWholeBitmap:SegmentedPullerShardLoopbackTest.InvalidBitmapIsDiscardedAndRepulled:SegmentedPullerShardLoopbackTest.SameSizeNewDigestDoesNotReuseOldBitmap"
     )
     gtest_discover_tests(falcon_http_tests
         TEST_FILTER "TransferPlannerTest.*"
@@ -385,6 +385,10 @@ if(TARGET falcon_http_tests)
     gtest_discover_tests(falcon_http_tests
         TEST_FILTER "HttpRangeReaderTest.*"
         PROPERTIES LABELS DLC-033
+    )
+    gtest_discover_tests(falcon_http_tests
+        TEST_FILTER "SegmentedPullerShardLoopbackTest.MissingTempDiscardsBitmap:SegmentedPullerShardLoopbackTest.TruncatedTempDiscardsWholeBitmap:SegmentedPullerShardLoopbackTest.InvalidBitmapIsDiscardedAndRepulled:SegmentedPullerShardLoopbackTest.SameSizeNewDigestDoesNotReuseOldBitmap"
+        PROPERTIES LABELS DLC-043
     )
 endif()
 
