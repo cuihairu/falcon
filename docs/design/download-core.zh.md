@@ -18,9 +18,9 @@
 | 调度 | [TaskManager](../../libs/core/src/task_manager_impl.hpp) 按优先级入队，工作线程调用 [IProtocolHandler](../../libs/core/include/falcon/protocol_handler.hpp) 的 download，事件经监听器上报 | 任务并发与单任务连接数分别控制 |
 | HTTP 选路 | [HttpHandler](../../libs/protocols/plugins/http/http_handler.cpp) 获取文件信息并调用 [TransferPlanner](../../libs/protocols/include/falcon/pull/transfer_planner.hpp)，再选择多源、单源范围或单流 | 默认关闭多源；规划器纯函数返回执行方式和原因，单源分段要求启用续传、服务端支持、长度超过最小分段值且连接数大于 1 |
 | HTTP 连续流 | [StreamReader](../../libs/protocols/include/falcon/http/stream_reader.hpp) 按顺序把传输块交给输出 sink；EOF 结束读取，取消或 sink 错误停止后续回调 | 不要求预先知道 Content-Length；输出端可换成文件或内存实现 |
-| HTTP 范围读取 | [RangeReader](../../libs/protocols/include/falcon/http/range_reader.hpp) 将半开区间转成 HTTP Range，并在写入前校验 206、Content-Range 起止与总长及正文长度 | 错位、越界、截断或超长响应不能进入输出；续传收到 200 不追加正文 |
+| HTTP 范围读取 | [RangeReader](../../libs/protocols/include/falcon/http/range_reader.hpp) 将半开区间转成 HTTP Range，并在写入前校验 206、Content-Range 起止与总长及正文长度 | 错位、越界、截断或超长响应不能进入输出；续传收到 200 不追加正文。跨进程复用 HTTP 断点要求同 URL、同长度且匹配强 ETag 或预期 SHA-256；Last-Modified/文件时间不能证明内容身份 |
 | 单源分段 | [SegmentDownloader](../../libs/protocols/src/segment_downloader.cpp) 拆分、分配、下载并合并分段 | 暂停保留可复用的分段，合并失败不能报告成功 |
-| 多源拉取 | [SegmentedPuller](../../libs/protocols/src/pull/segmented_puller.cpp) 选源、换源、并发分片、位图恢复和最终 SHA-256 校验。[daemon](../../apps/daemon/src/daemon/swarm_announcer.cpp) 可注入新来源 | [开关](../../libs/core/include/falcon/download_options.hpp)开启、长度已知、预期 SHA-256 已知且去重后至少两源才进入。达到[分片阈值](../../libs/protocols/include/falcon/pull/segmented_puller.hpp)才走分片分支，当前默认 8 MiB |
+| 多源拉取 | [SegmentedPuller](../../libs/protocols/src/pull/segmented_puller.cpp) 选源、换源、并发分片、位图恢复和最终 SHA-256 校验。[daemon](../../apps/daemon/src/daemon/swarm_announcer.cpp) 可注入新来源 | [开关](../../libs/core/include/falcon/download_options.hpp)开启、长度已知、预期 SHA-256 已知且去重后至少两源才进入。分片检查点以任务 ID + SHA-256 隔离，换内容摘要时不复用旧位图或临时数据。达到[分片阈值](../../libs/protocols/include/falcon/pull/segmented_puller.hpp)才走分片分支，当前默认 8 MiB |
 | 重启 | [TaskRecoveryService](../../apps/daemon/src/daemon/task_recovery_service.cpp) 在 SQLite 构建中读取任务记录并恢复 ID；具体可续传数据由执行路径解释 | 任务存在、临时文件存在、已验证完整是三种不同事实 |
 
 现有模块划分适合渐进改造。主要缺口在执行边界。HTTP 处理器同时决定策略和执行方式，单源与多源分别管理断点和收尾。继续把设备调度、定价或新传输协议塞进同一分支，会让暂停、失败回退和完成判定随路径分叉。已有设备直连与多源取数也不能直接证明远端已能接受代下载任务。

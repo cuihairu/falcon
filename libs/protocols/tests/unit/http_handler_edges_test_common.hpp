@@ -14,6 +14,7 @@
 #include <falcon/download_task.hpp>
 #include <falcon/event_listener.hpp>
 #include <falcon/exceptions.hpp>
+#include <falcon/file_hash.hpp>
 
 #include <falcon/detail/injection.hpp>
 #include "scripted_http_server.hpp"
@@ -29,6 +30,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iomanip>
 #include <memory>
 #include <mutex>
 #include <random>
@@ -91,6 +93,15 @@ std::string readFile(const std::string& path) {
 void writeFile(const std::string& path, const std::string& content) {
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     out << content;
+}
+
+void writePartialVersion(const std::string& temp_path, const std::string& url,
+                         std::uint64_t size, const std::string& etag) {
+    std::ofstream out(temp_path + ".version", std::ios::binary | std::ios::trunc);
+    const auto scope = FileHasher::calculate(url.data(), url.size(),
+                                             HashAlgorithm::SHA256);
+    out << size << ' ' << std::quoted(scope) << ' '
+        << std::quoted("etag:" + etag) << '\n';
 }
 
 DownloadTask::Ptr makeTask(int id, const std::string& url, const std::string& output_path,

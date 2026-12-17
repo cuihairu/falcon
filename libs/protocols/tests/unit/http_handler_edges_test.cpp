@@ -241,13 +241,14 @@ TEST_F(HttpHandlerEdgesTest, DynamicSpeedLimitHotAppliedMidTransfer) {
 TEST_F(HttpHandlerEdgesTest, DownloadResumeSendsRangeAndAppends) {
     FakeResponse resp;
     resp.support_range = true;
-    resp.headers = {{"Accept-Ranges", "bytes"}};
+    resp.headers = {{"Accept-Ranges", "bytes"}, {"ETag", "\"stable\""}};
     resp.body = "AABBCCDD";
     server().set_response("/resume.bin", resp);
 
     TempDir dir;
     const std::string out = dir.file("resume.bin");
     writeFile(out + ".falcon.tmp", "AA");  // 已落盘 2 字节
+    writePartialVersion(out + ".falcon.tmp", server().url("/resume.bin"), 8, "\"stable\"");
 
     const auto task = makeTask(206, server().url("/resume.bin"), out);
     handler()->download(task, nullptr);
@@ -269,6 +270,7 @@ TEST_F(HttpHandlerEdgesTest, DownloadRangeLyingServerNeverProducesCorruptOutput)
     // → 全新下载拿到完整当前内容（aria2 restart-from-scratch 同语义；
     // 降级重下成功是 range_integrity 注释里明示的合法分支）
     FakeResponse resp;
+    resp.headers = {{"ETag", "\"stable\""}};
     resp.body = "AABBCCDD";  // 无 Accept-Ranges：Range 被无视回 200 全量
     server().set_response("/liar.bin", resp);
 
@@ -279,6 +281,7 @@ TEST_F(HttpHandlerEdgesTest, DownloadRangeLyingServerNeverProducesCorruptOutput)
     TempDir dir;
     const std::string out = dir.file("liar.bin");
     writeFile(out + ".falcon.tmp", "AA");  // 断点 2 字节
+    writePartialVersion(out + ".falcon.tmp", server().url("/liar.bin"), 8, "\"stable\"");
 
     const auto task = makeTask(207, server().url("/liar.bin"), out, options);
     handler()->download(task, nullptr);
@@ -288,7 +291,7 @@ TEST_F(HttpHandlerEdgesTest, DownloadRangeLyingServerNeverProducesCorruptOutput)
     EXPECT_EQ(readFile(out), "AABBCCDD");
     EXPECT_FALSE(fs::exists(out + ".falcon.tmp"));
 
-    // 请求序铁证：首个 GET 带断点 Range + date 形态 If-Range（被 200
+    // 请求序铁证：首个 GET 带断点 Range + 强 ETag If-Range（被 200
     // 拒）→ 干净重启的 GET 无 Range 无 If-Range
     const auto reqs = server().requests();
     std::vector<const RecordedRequest*> gets;
@@ -298,20 +301,14 @@ TEST_F(HttpHandlerEdgesTest, DownloadRangeLyingServerNeverProducesCorruptOutput)
     ASSERT_EQ(gets.size(), 2u);
     EXPECT_EQ(gets[0]->range, "bytes=2-");
     ASSERT_TRUE(gets[0]->headers.count("if-range"));
-    const std::string sent = gets[0]->headers.at("if-range");
-    ASSERT_GE(sent.size(), 4u);
-    EXPECT_EQ(sent.substr(sent.size() - 4), " GMT");  // date 形态
+    EXPECT_EQ(gets[0]->headers.at("if-range"), "\"stable\"");
     EXPECT_EQ(gets[1]->range, "");
     EXPECT_FALSE(gets[1]->headers.count("if-range"));
 }
 
 TEST_F(HttpHandlerEdgesTest, DownloadResumeAttachesIfRangeValidator) {
-    // If-Range（RFC 7233 §3.2）跨会话形态：临时文件属于之前的会话
-    // （旧内容），本次 download() 的 HEAD 探测到的是当前（新）内容的
-    // ETag——发它必然匹配、防护失效（同尺寸替换的污染形态）；续传
-    // GET 必须携带临时文件 mtime 的 HTTP-date（旧内容落盘时刻），让
-    // 服务器按 Last-Modified 判代际。require_if_range 模式 = 服务器
-    // 接受合法 date → 206 照常切片续传
+    // sidecar 已验证旧字节与 HEAD 的强 ETag 相同，续传 GET 使用
+    // If-Range 强 ETag，且服务器照常返回 206。
     FakeResponse head;
     head.headers = {{"Accept-Ranges", "bytes"}, {"ETag", "\"v1\""}};
     head.body = "AABBCCDD";
@@ -319,7 +316,7 @@ TEST_F(HttpHandlerEdgesTest, DownloadResumeAttachesIfRangeValidator) {
 
     FakeResponse resp;
     resp.support_range = true;
-    resp.require_if_range = true;  // 带 If-Range（date）即接受
+    resp.require_if_range = true;
     resp.headers = {{"Accept-Ranges", "bytes"}};
     resp.body = "AABBCCDD";
     server().set_response("/ifrange.bin", resp);
@@ -327,6 +324,7 @@ TEST_F(HttpHandlerEdgesTest, DownloadResumeAttachesIfRangeValidator) {
     TempDir dir;
     const std::string out = dir.file("ifrange.bin");
     writeFile(out + ".falcon.tmp", "AA");  // 已落盘 2 字节
+    writePartialVersion(out + ".falcon.tmp", server().url("/ifrange.bin"), 8, "\"v1\"");
 
     const auto task = makeTask(223, server().url("/ifrange.bin"), out);
     handler()->download(task, nullptr);
@@ -336,19 +334,15 @@ TEST_F(HttpHandlerEdgesTest, DownloadResumeAttachesIfRangeValidator) {
     const auto reqs = server().requests();
     ASSERT_GE(reqs.size(), 1u);
     EXPECT_EQ(reqs.back().range, "bytes=2-");
-    // date 形态（IMF-fixdate 以 GMT 结尾），且绝非 HEAD 探测到的当前
-    // ETag——跨会话的代际错配正是修复点
+    // 跨会话断点已证明属于该强 ETag 版本
     ASSERT_TRUE(reqs.back().headers.count("if-range"));
-    EXPECT_NE(reqs.back().headers.at("if-range"), "\"v1\"");
-    const std::string sent = reqs.back().headers.at("if-range");
-    ASSERT_GE(sent.size(), 4u);
-    EXPECT_EQ(sent.substr(sent.size() - 4), " GMT");
+    EXPECT_EQ(reqs.back().headers.at("if-range"), "\"v1\"");
 }
 
 TEST_F(HttpHandlerEdgesTest, DownloadIfRangeMismatchRestartsCleanWithNewContent) {
     // 资源在传输间隙被同尺寸替换（尺寸校验不可辨的污染形态）：
-    // 临时文件属于旧会话 → 续传 GET 带 mtime HTTP-date 形态 If-Range →
-    // 服务器守卫的当前 ETag 是 "new"（date 恒不匹配）→ 200 全量 +
+    // 临时文件属于旧会话 → 续传 GET 带旧强 ETag If-Range →
+    // 服务器守卫的当前 ETag 是 "new"（强 ETag 不匹配）→ 200 全量 +
     // RESUME_FROM 冲突 = CURLE_RANGE_ERROR → 断点属于旧内容绝不接续：
     // 清空临时文件干净重启，成品 = 新资源（修复前：重试耗尽 FAILED，
     // 或无 If-Range 时代 206 拼接出旧前缀 + 新后缀的静默污染成品）
@@ -370,6 +364,7 @@ TEST_F(HttpHandlerEdgesTest, DownloadIfRangeMismatchRestartsCleanWithNewContent)
     TempDir dir;
     const std::string out = dir.file("changed.bin");
     writeFile(out + ".falcon.tmp", "OL");  // 旧内容断点
+    writePartialVersion(out + ".falcon.tmp", server().url("/changed.bin"), 8, "\"old\"");
 
     const auto task = makeTask(224, server().url("/changed.bin"), out, options);
     handler()->download(task, nullptr);
@@ -378,7 +373,7 @@ TEST_F(HttpHandlerEdgesTest, DownloadIfRangeMismatchRestartsCleanWithNewContent)
     EXPECT_EQ(readFile(out), "NEW-CONTENT");  // 干净重启后成品 = 新内容
     EXPECT_FALSE(fs::exists(out + ".falcon.tmp"));
 
-    // 请求序铁证：首个 GET 带断点 Range + If-Range（date 形态，被 200
+    // 请求序铁证：首个 GET 带断点 Range + 旧强 ETag If-Range（被 200
     // 拒），重启后的 GET 无 Range 无 If-Range（全新下载）
     const auto reqs = server().requests();
     std::vector<const RecordedRequest*> gets;
@@ -388,10 +383,41 @@ TEST_F(HttpHandlerEdgesTest, DownloadIfRangeMismatchRestartsCleanWithNewContent)
     ASSERT_EQ(gets.size(), 2u);
     EXPECT_EQ(gets[0]->range, "bytes=2-");
     ASSERT_TRUE(gets[0]->headers.count("if-range"));
-    EXPECT_NE(gets[0]->headers.at("if-range"), "\"old\"");
+    EXPECT_EQ(gets[0]->headers.at("if-range"), "\"old\"");
     EXPECT_NE(gets[0]->headers.at("if-range"), "\"new\"");
     EXPECT_EQ(gets[1]->range, "");
     EXPECT_FALSE(gets[1]->headers.count("if-range"));
+}
+
+TEST_F(HttpHandlerEdgesTest, SameLengthChangedStrongEtagStartsWithoutOldRange) {
+    FakeResponse head;
+    head.headers = {{"Accept-Ranges", "bytes"}, {"ETag", "\"new\""}};
+    head.body = "NEW-DATA";
+    server().set_head_response("/version.bin", head);
+    FakeResponse response;
+    response.support_range = true;
+    response.headers = {{"Accept-Ranges", "bytes"}, {"ETag", "\"new\""}};
+    response.body = "NEW-DATA";  // same length as the abandoned old version
+    server().set_response("/version.bin", response);
+
+    TempDir dir;
+    const std::string out = dir.file("version.bin");
+    writeFile(out + ".falcon.tmp", "OLD");
+    writePartialVersion(out + ".falcon.tmp", server().url("/version.bin"),
+                        8, "\"old\"");
+    const auto task = makeTask(225, server().url("/version.bin"), out);
+    handler()->download(task, nullptr);
+
+    ASSERT_EQ(task->status(), TaskStatus::Completed);
+    EXPECT_EQ(readFile(out), "NEW-DATA");
+    const auto requests = server().requests();
+    const auto get = std::find_if(requests.begin(), requests.end(),
+                                  [](const RecordedRequest& r) {
+                                      return r.method == "GET";
+                                  });
+    ASSERT_NE(get, requests.end());
+    EXPECT_TRUE(get->range.empty());
+    EXPECT_FALSE(get->headers.count("if-range"));
 }
 
 TEST_F(HttpHandlerEdgesTest, DownloadInSessionRetryUsesHeadEtag) {

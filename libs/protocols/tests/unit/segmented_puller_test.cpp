@@ -926,7 +926,7 @@ TEST(SegmentedPullerShardLoopbackTest, BitmapResumeSkipsCompletedShards) {
         }
         ASSERT_TRUE(f.good());
     }
-    const std::string key = std::to_string(task->id());
+    const std::string key = std::to_string(task->id()) + ":sha256:" + fx.sha();
     std::vector<PullSegmentRecord> seed;
     for (std::size_t i = 0; i < 4; ++i) {
         seed.push_back(PullSegmentRecord{i * kShard, kShard, "before-restart"});
@@ -961,6 +961,48 @@ TEST(SegmentedPullerShardLoopbackTest, BitmapResumeSkipsCompletedShards) {
     fs::remove_all(dir);
 }
 
+TEST(SegmentedPullerShardLoopbackTest, SameSizeNewDigestDoesNotReuseOldBitmap) {
+    std::string replacement = big_body();
+    replacement[kShard / 2] = static_cast<char>(replacement[kShard / 2] ^ 0x01);
+    MultiSourceFixture fx(replacement, 3);
+    MemorySegmentStore store;
+    set_pull_segment_store(store.seam());
+    const std::string dir = "test_data_pull_shard_version";
+    fs::create_directories(dir);
+    auto task = make_task(333, fx.url(0), dir, fx.sha(), fx.body().size(), true);
+    const std::string temp = task->output_path() + ".falcon.tmp";
+    const std::string old_key = std::to_string(task->id()) + ":sha256:" +
+                                sha256_hex_of(big_body());
+    {
+        std::ofstream f(temp, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(f.is_open());
+        const auto old = big_body();
+        f.write(old.data(), static_cast<std::streamsize>(kShard));
+        ASSERT_TRUE(f.good());
+    }
+    store.seed(old_key, {{0, kShard, "previous-content"}});
+
+    auto pool = SegmentedPuller::aggregate_sources(
+        fx.url(0), {fx.url(1), fx.url(2)});
+    SegmentedPuller puller;
+    puller.download(task, nullptr, std::move(pool));
+    ASSERT_EQ(task->status(), TaskStatus::Completed);
+    EXPECT_EQ(read_file_or_empty((fs::path(dir) / "out.bin").string()), replacement);
+    // Old-version rows may remain for retention/cleanup, but are invisible
+    // to the new digest namespace and cannot mark replacement bytes complete.
+    EXPECT_EQ(store.rows(old_key).size(), 1u);
+    const std::string shard0 = "bytes=0-" + std::to_string(kShard - 1);
+    bool shard0_fetched = false;
+    for (std::size_t i = 0; i < 3 && !shard0_fetched; ++i) {
+        for (const auto& request : fx.server(i).requests()) {
+            if (request.range == shard0) shard0_fetched = true;
+        }
+    }
+    EXPECT_TRUE(shard0_fetched);
+    set_pull_segment_store({});
+    fs::remove_all(dir);
+}
+
 TEST(SegmentedPullerShardLoopbackTest, BitmapRoundTripAcrossPauseResume) {
     MultiSourceFixture fx(big_body(), 3);
     // 4KB per ms = 4MB/s per connection: the whole pull takes ~4s with 4
@@ -975,7 +1017,7 @@ TEST(SegmentedPullerShardLoopbackTest, BitmapRoundTripAcrossPauseResume) {
     fs::create_directories(dir);
     auto task = make_task(34, fx.url(0), dir, fx.sha(), fx.body().size(), true);
     const std::string temp = task->output_path() + ".falcon.tmp";
-    const std::string key = std::to_string(task->id());
+    const std::string key = std::to_string(task->id()) + ":sha256:" + fx.sha();
 
     auto pool = SegmentedPuller::aggregate_sources(
         fx.url(0), {fx.url(1), fx.url(2)});
@@ -1014,7 +1056,7 @@ TEST(SegmentedPullerShardLoopbackTest, InvalidBitmapIsDiscardedAndRepulled) {
     const std::string dir = "test_data_pull_shard_bogus";
     fs::create_directories(dir);
     auto task = make_task(35, fx.url(0), dir, fx.sha(), fx.body().size(), true);
-    const std::string key = std::to_string(task->id());
+    const std::string key = std::to_string(task->id()) + ":sha256:" + fx.sha();
     // Rows that do not fit the plan (not a shard boundary): the whole
     // bitmap is discarded and every shard is pulled from scratch (§4 — a
     // size change must never resume across old shards).
@@ -1059,7 +1101,8 @@ TEST(SegmentedPullerShardLoopbackTest, CorruptShardBytesFailTerminalVerification
     // zero-privilege nail) and neither temp nor bitmap may survive.
     auto task = make_task(36, fx.url(0), dir, sha256_hex_of(big_body()),
                           fx.body().size(), true);
-    const std::string key = std::to_string(task->id());
+    const std::string key = std::to_string(task->id()) + ":sha256:" +
+                            sha256_hex_of(big_body());
     auto pool = SegmentedPuller::aggregate_sources(
         fx.url(0), {fx.url(1), fx.url(2)});
     SegmentedPuller puller;
@@ -1115,7 +1158,7 @@ TEST(SegmentedPullerS3Test, MidFlightSourceKillCompletesWithoutStall) {
     const std::string dir = "test_data_pull_shard_s3_kill";
     fs::create_directories(dir);
     auto task = make_task(40, fx.url(0), dir, fx.sha(), fx.body().size(), true);
-    const std::string key = std::to_string(task->id());
+    const std::string key = std::to_string(task->id());  // registry key (not persisted)
     auto pool = SegmentedPuller::aggregate_sources(
         fx.url(0), {fx.url(1), fx.url(2)});
     ASSERT_EQ(pool.size(), 3u);
@@ -1198,7 +1241,8 @@ TEST(SegmentedPullerS3Test, SourceJoinedMidDownloadRaisesThroughput) {
     fs::create_directories(dir);
     auto task = make_task(41, fx.url(0), dir, sha256_hex_of(body),
                           body.size(), true);
-    const std::string key = std::to_string(task->id());
+    const std::string key = std::to_string(task->id()) + ":sha256:" +
+                            sha256_hex_of(body);
     auto pool = SegmentedPuller::aggregate_sources(fx.url(0), {fx.url(1)});
     ASSERT_EQ(pool.size(), 2u);
 

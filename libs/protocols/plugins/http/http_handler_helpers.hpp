@@ -519,16 +519,10 @@ static bool download_segment_curl(
 
     // If-Range：段请求同样附加强验证器（全部段请求——新段与续传段
     // 都必须属于同一内容代际；不匹配时服务器回 200 全量，由下方
-    // 206-required 门禁拒绝，段失败进入重试/换源逻辑，绝不把变更后
-    // 的内容拼接进旧代际的段文件）。验证器按代际选择：续传段（段
-    // 文件已有落盘进度，数据属于之前的会话）用段文件 mtime 的
-    // HTTP-date——HEAD 探测到的是当前（新）内容的验证器，与旧段
-    // 数据不属同一代际；新段（本会话创建）用 HEAD 验证器（ETag 优
-    // 先，上层已拼好回退链）
-    std::string validator = if_range;
-    if (existing_size > 0) {
-        validator = http_date_from_last_write_time(output_path);
-    }
+    // 旧段数据在 HttpHandler 启动执行器前已通过 sidecar 内容版本校验，
+    // 因此 HEAD 的强验证器可绑定旧段与新段，并检测 HEAD 到 GET 间的替换。
+    // 缺失时上层传入 Last-Modified；最终输出仍受整文件 SHA（若已知）约束。
+    const std::string validator = if_range;
     if (!validator.empty()) {
         const std::string if_range_header = "If-Range: " + validator;
         header_list.list =

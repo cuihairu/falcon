@@ -999,6 +999,10 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
     const auto& options = task->options();
     const std::string temp_path = task->output_path() + ".falcon.tmp";
     const std::string task_key = std::to_string(task->id());
+    // Persisted rows identify bytes of a content version, not merely a task.
+    // A same-sized replacement with a different digest must never inherit
+    // completed shards from the prior representation.
+    const std::string checkpoint_key = task_key + ":sha256:" + sha256_hex;
     const PullSegmentStore store = pull_segment_store_snapshot();
 
     // ---- shard plan (§1.3: 8 MiB fixed, tail = remainder) ----
@@ -1024,7 +1028,11 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
     Bytes resumed_bytes = 0;
     bool resumed = false;
     if (store.load_completed) {
-        std::vector<PullSegmentRecord> rows = store.load_completed(task_key);
+        std::vector<PullSegmentRecord> rows = store.load_completed(checkpoint_key);
+        if (rows.empty() && store.clear) {
+            // Retire pre-versioned rows from the old task-id-only namespace.
+            store.clear(task_key);
+        }
         if (!rows.empty()) {
             std::error_code ec;
             const bool temp_ok = std::filesystem::is_regular_file(temp_path, ec);
@@ -1045,7 +1053,7 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
                 FALCON_LOG_INFO_STREAM("[pull] shard bitmap resume: "
                                        << rows.size() << " completed shard(s)");
             } else {
-                if (store.clear) store.clear(task_key);
+                if (store.clear) store.clear(checkpoint_key);
                 FALCON_LOG_INFO_STREAM(
                     "[pull] shard bitmap discarded (size mismatch or missing "
                     "temp file)");
@@ -1377,7 +1385,7 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
                 row.offset = static_cast<std::uint64_t>(cells[claim.shard].offset);
                 row.length = static_cast<std::uint64_t>(cells[claim.shard].length);
                 row.source = pool[claim.src].origin;
-                if (!store.upsert_completed(task_key, row)) {
+                if (!store.upsert_completed(checkpoint_key, row)) {
                     FALCON_LOG_WARN_STREAM(
                         "[pull] bitmap upsert failed for shard @"
                         << row.offset);
@@ -1489,7 +1497,7 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
         // externally-terminal status (cancel et al.) retires it.
         const auto st = task->status();
         if (st != TaskStatus::Paused && store.clear) {
-            store.clear(task_key);
+            store.clear(checkpoint_key);
         }
         return;
     }
@@ -1524,7 +1532,7 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
         // and its bitmap is retired with it.
         std::error_code rm_ec;
         std::filesystem::remove(temp_path, rm_ec);
-        if (store.clear) store.clear(task_key);
+        if (store.clear) store.clear(checkpoint_key);
         throw DownloadFailedException(
             "Whole-file sha256 verification failed (expected " + sha256_hex +
             ", got " + result.calculated + ")");
@@ -1543,7 +1551,7 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
         task->update_progress(final_size, task->total_bytes(), 0);
     }
     task->set_status(TaskStatus::Completed);
-    if (store.clear) store.clear(task_key);
+    if (store.clear) store.clear(checkpoint_key);
 #else
     (void)task;
     (void)pool;

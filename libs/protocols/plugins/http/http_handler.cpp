@@ -3,8 +3,10 @@
 // header below pulls <curl/curl.h> when it is set.
 #include "http_handler_helpers.hpp"
 
+#include <falcon/file_hash.hpp>
 #include <falcon/pull/transfer_planner.hpp>
 
+#include <iomanip>
 #include <optional>
 
 namespace falcon {
@@ -41,6 +43,77 @@ void sweep_orphan_segment_files(const std::string& output_path) {
             std::error_code rm_ec;
             std::filesystem::remove(entry.path(), rm_ec);
         }
+    }
+}
+
+// Cross-session partial bytes are reusable only when the representation has
+// a stable identity. Last-Modified and filesystem mtime are not strong enough
+// to prove that two same-sized responses contain the same bytes.
+bool is_strong_etag(const std::string& etag) {
+    return etag.size() >= 2 && etag.rfind("W/", 0) != 0 &&
+           etag.front() == '"' && etag.back() == '"';
+}
+
+std::string strong_content_version(const FileInfo& info) {
+    if (!info.expected_sha256.empty()) return "sha256:" + info.expected_sha256;
+    if (is_strong_etag(info.etag)) return "etag:" + info.etag;
+    return {};
+}
+
+std::string url_scope_fingerprint(const std::string& url) {
+    // Keep signed URLs and query credentials out of the on-disk sidecar while
+    // making an ETag comparison specific to the request URL.
+    return FileHasher::calculate(url.data(), url.size(), HashAlgorithm::SHA256);
+}
+
+bool partial_version_matches(const std::string& temp_path,
+                             const std::string& url,
+                             const FileInfo& info) {
+    const auto version = strong_content_version(info);
+    const auto url_scope = url_scope_fingerprint(url);
+    if (version.empty() || info.total_size == 0 || url_scope.empty()) return false;
+    std::ifstream in(temp_path + ".version", std::ios::binary);
+    std::string saved_scope, saved_version;
+    std::uint64_t saved_size = 0;
+    if (!(in >> saved_size >> std::quoted(saved_scope) >> std::quoted(saved_version)))
+        return false;
+    return saved_size == info.total_size &&
+           saved_scope == url_scope &&
+           saved_version == version;
+}
+
+void write_partial_version(const std::string& temp_path,
+                           const std::string& url,
+                           const FileInfo& info) {
+    const auto version = strong_content_version(info);
+    const auto sidecar = temp_path + ".version";
+    const auto url_scope = url_scope_fingerprint(url);
+    if (version.empty() || info.total_size == 0 || url_scope.empty()) {
+        std::error_code ec;
+        std::filesystem::remove(sidecar, ec);
+        return;
+    }
+    std::ofstream out(sidecar, std::ios::binary | std::ios::trunc);
+    if (out) out << info.total_size << ' ' << std::quoted(url_scope) << ' '
+                << std::quoted(version) << '\n';
+}
+
+void clear_segment_artifacts(const std::string& output_path,
+                             const std::string& temp_path) {
+    std::error_code ec;
+    std::filesystem::remove(temp_path, ec);
+    const std::filesystem::path out(output_path);
+    const std::string prefix = out.filename().string() + ".falcon.tmp.seg";
+    auto dir = out.parent_path();
+    if (dir.empty()) dir = ".";
+    std::filesystem::directory_iterator it(dir, ec);
+    if (ec) return;
+    for (const auto& entry : it) {
+        if (entry.path().filename().string().rfind(prefix, 0) != 0) continue;
+        std::error_code type_ec;
+        if (!entry.is_regular_file(type_ec)) continue;
+        std::error_code rm_ec;
+        std::filesystem::remove(entry.path(), rm_ec);
     }
 }
 
@@ -282,6 +355,18 @@ public:
                 }
             }
 
+            if (start_offset > 0 &&
+                !partial_version_matches(temp_path, task->url(), info)) {
+                std::error_code reset_ec;
+                std::filesystem::resize_file(temp_path, 0, reset_ec);
+                if (reset_ec) {
+                    throw FileIOException("Failed to reset unverified partial file: " +
+                                          temp_path);
+                }
+                start_offset = 0;
+            }
+            write_partial_version(temp_path, task->url(), info);
+
             // A partial file at or beyond the current representation length
             // cannot form a non-empty Range request. Revalidate from byte 0.
             if (start_offset > 0 && info.total_size > 0 &&
@@ -377,17 +462,11 @@ public:
                 // If-Range（RFC 7233 §3.2）：带断点续传时附加强验证器，
                 // 资源在传输间隙被变更时服务器应回 200 全量而非 206——
                 // 客户端据此重启而非把新内容拼接在旧前缀上（静默污染）。
-                // 验证器按代际选择：attempt 0 的临时文件是之前会话写
-                // 的旧内容，而本次 HEAD 探测到的是当前（新）内容的验
-                // 证器——发它必然匹配，防护失效（走查 W3 实锤形态）；
-                // 必须用临时文件 mtime 的 HTTP-date（旧内容落盘时刻）
-                // 让服务器按 Last-Modified 判代际。attempt ≥ 1 的会话
-                // 内重试窗口恰是 HEAD 保护的对象——ETag 优先（强验证
-                // 器），缺失回落 Last-Modified，再回落 mtime date
+                // 断点已先通过 sidecar 的内容版本比较，因此当前强 ETag
+                // 与旧字节一致，可用 If-Range 同时保护 HEAD 到 GET 间的
+                // 版本变化。缺失强验证器时再用 Last-Modified / 文件时间。
                 std::string validator;
-                if (attempt == 0) {
-                    validator = http_date_from_last_write_time(temp_path);
-                } else if (!info.etag.empty()) {
+                if (is_strong_etag(info.etag)) {
                     validator = info.etag;
                 } else if (!info.last_modified_header.empty()) {
                     validator = info.last_modified_header;
@@ -515,6 +594,8 @@ public:
                             "Failed to move downloaded file to destination: " +
                             rr.error);
                     }
+                    std::error_code version_ec;
+                    std::filesystem::remove(temp_path + ".version", version_ec);
                     // 终态进度记账：快速下载全程落在进度回调 200ms 节流
                     // 窗外时 update_progress 一次都没触发过——按成品尺寸
                     // 补记，避免"已完成 0%"的假进度（终态更新穿透节流）。
@@ -587,6 +668,12 @@ public:
 
         downloader->set_event_listener(listener);
 
+        const std::string segmented_temp = task->output_path() + ".falcon.tmp";
+        if (!partial_version_matches(segmented_temp, task->url(), info)) {
+            clear_segment_artifacts(task->output_path(), segmented_temp);
+        }
+        write_partial_version(segmented_temp, task->url(), info);
+
         // Register for external cancellation (pause/cancel)
         //
         // 注册前有界等待同 id 旧实例退出：pause→resume 抢跑竞态下，
@@ -653,14 +740,12 @@ public:
         }
 
         // Start segmented download
-        // If-Range 验证器捕获（ETag 优先，缺失回落 Last-Modified）：
+        // If-Range 验证器捕获（强 ETag 优先，缺失回落 Last-Modified）：
         // 段下载的多条连接可能跨越传输间隙，全部段请求绑定同一内容
-        // 代际（见 download_segment_curl 的 206-required 门禁）；续传
-        // 段在 download_segment_curl 内改用段文件 mtime 的 HTTP-date
-        // （旧段数据属于之前的会话，HEAD 验证器是当前内容——代际错
-        // 配，发它必然匹配等于无防护）
-        const std::string& if_range_validator =
-            !info.etag.empty() ? info.etag : info.last_modified_header;
+        // 代际（见 download_segment_curl 的 206-required 门禁）；旧段在
+        // 启动前已按 sidecar 版本核对，因此同一验证器可用于续传段。
+        const std::string if_range_validator =
+            is_strong_etag(info.etag) ? info.etag : info.last_modified_header;
         bool success = downloader->start([&](const std::string& url,
                                              Bytes start,
                                              Bytes end,
