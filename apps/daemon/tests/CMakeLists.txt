@@ -360,6 +360,13 @@ target_include_directories(falcon_daemon_rpc_coverage_tests
 target_compile_features(falcon_daemon_rpc_coverage_tests PRIVATE cxx_std_17)
 
 gtest_discover_tests(falcon_daemon_rpc_coverage_tests
+    TEST_FILTER "*-JsonRpcCoverageTest.FalconNativeTaskContractMatchesClientMethods"
+    DISCOVERY_TIMEOUT 30
+)
+
+gtest_discover_tests(falcon_daemon_rpc_coverage_tests
+    TEST_FILTER "JsonRpcCoverageTest.FalconNativeTaskContractMatchesClientMethods"
+    PROPERTIES LABELS DLC-003
     DISCOVERY_TIMEOUT 30
 )
 

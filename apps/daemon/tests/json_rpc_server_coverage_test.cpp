@@ -4,6 +4,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <algorithm>
+#include <vector>
 
 namespace {
 
@@ -341,6 +343,35 @@ TEST_F(JsonRpcCoverageTest, OnlyFalconTaskMethodsAreExposed) {
     for (const char* removed : {"aria2.addUri", "aria2.getVersion", "aria2.saveSession",
                                 "aria2.forcePause", "aria2.tellStatus"}) {
         EXPECT_EQ(call(removed, json::array()).at("error").at("code"), -32601);
+    }
+}
+
+TEST_F(JsonRpcCoverageTest, FalconNativeTaskContractMatchesClientMethods) {
+    start_server();
+    const auto listed = call("system.listMethods", json::array()).at("result");
+    const std::vector<std::string> client_methods{
+        // Desktop, browser extension, MCP, web console and LuCI task flows.
+        "falcon.task.create", "falcon.task.get", "falcon.task.pause",
+        "falcon.task.resume", "falcon.task.cancel", "falcon.task.active",
+        "falcon.task.waiting", "falcon.task.stopped", "falcon.task.files",
+        "falcon.task.sources", "falcon.task.options", "falcon.task.pauseAll",
+        "falcon.task.resumeAll", "falcon.task.setPriority",
+    };
+    for (const auto& method : client_methods) {
+        EXPECT_NE(std::find(listed.begin(), listed.end(), method), listed.end())
+            << "client method missing from system.listMethods: " << method;
+    }
+
+    for (const auto& method : listed) {
+        const auto name = method.get<std::string>();
+        EXPECT_FALSE(name.compare(0, 6, "aria2.") == 0)
+            << "legacy alias exposed: " << name;
+    }
+    for (const char* legacy : {"aria2.addUri", "aria2.tellStatus", "aria2.pause",
+                               "aria2.unpause", "aria2.forcePause", "aria2.remove"}) {
+        const auto response = call(legacy, json::array());
+        ASSERT_TRUE(response.contains("error")) << legacy << ": " << response.dump();
+        EXPECT_EQ(response.at("error").at("code"), -32601) << legacy;
     }
 }
 
