@@ -14,7 +14,9 @@
 #include <fstream>
 #include <future>
 #include <iostream>
+#include <iterator>
 #include <memory>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -368,6 +370,69 @@ TEST(SegmentDownloaderEdges, EqualSizedSegmentsWithRemainder) {
 
     std::error_code ec;
     EXPECT_EQ(std::filesystem::file_size(output_path, ec), file_size);
+    std::remove(output_path.c_str());
+}
+
+TEST(SegmentDownloaderEdges, FixedRangesMergeOutOfOrderAndKeepProgressBounded) {
+    constexpr Bytes file_size = 10;
+    auto task = std::make_shared<MockDownloadTask>(
+        1, "http://test.example.com/ranges.bin", DownloadOptions{});
+    task->set_test_file_info(file_size);
+
+    SegmentConfig config;
+    config.num_connections = 3;
+    config.min_segment_size = 1;
+    config.max_segment_size = 4;
+    config.min_file_size = 1;
+    config.adaptive_sizing = false;
+    config.retry_delay_ms = 0;
+
+    const std::string output_path =
+        make_unique_temp_path("falcon_test_seg_out_of_order.bin");
+    SegmentDownloader downloader(task, "http://test.example.com/ranges.bin",
+                                 output_path, config);
+    std::mutex completion_mutex;
+    std::vector<Bytes> completion_order;
+
+    const bool ok = downloader.start(
+        [&](const std::string&, Bytes start, Bytes end,
+            const std::string& segment_path, std::atomic<bool>& cancelled,
+            std::atomic<Bytes>& live_progress) {
+            // Force the short tail to complete before the earlier ranges.
+            if (start == 0) std::this_thread::sleep_for(std::chrono::milliseconds(35));
+            else if (start == 4) std::this_thread::sleep_for(std::chrono::milliseconds(18));
+            if (cancelled.load()) return false;
+
+            std::ofstream out(segment_path, std::ios::binary | std::ios::app);
+            if (!out) return false;
+            for (Bytes offset = start; offset <= end; ++offset) {
+                out.put(static_cast<char>('a' + offset));
+            }
+            out.close();
+            live_progress.store(end - start + 1);
+            {
+                std::lock_guard<std::mutex> lock(completion_mutex);
+                completion_order.push_back(start);
+            }
+            return out.good();
+        });
+
+    ASSERT_TRUE(ok);
+    EXPECT_EQ(downloader.total_segments(), 3u);
+    ASSERT_EQ(completion_order.size(), 3u);
+    EXPECT_EQ(completion_order[0], 8u);
+    EXPECT_EQ(completion_order[1], 4u);
+    EXPECT_EQ(completion_order[2], 0u);
+    EXPECT_EQ(task->downloaded_bytes(), file_size);
+    EXPECT_LE(task->downloaded_bytes(), file_size);
+
+    std::ifstream in(output_path, std::ios::binary);
+    const std::string contents(std::istreambuf_iterator<char>(in), {});
+    ASSERT_EQ(contents.size(), file_size);
+    for (Bytes i = 0; i < file_size; ++i) {
+        EXPECT_EQ(contents[static_cast<std::size_t>(i)],
+                  static_cast<char>('a' + i));
+    }
     std::remove(output_path.c_str());
 }
 

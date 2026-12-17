@@ -134,6 +134,7 @@ add_library(falcon_protocols
     src/file_hash.cpp
     src/host_api.cpp
     src/pull/segmented_puller.cpp
+    src/pull/range_plan.cpp
     src/pull/transfer_planner.cpp
     src/http/stream_reader.cpp
     src/http/range_reader.cpp

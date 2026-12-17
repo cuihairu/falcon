@@ -125,33 +125,25 @@ void SegmentDownloader::initialize_segments(Bytes file_size) {
     next_segment_ = 0;
 
     std::size_t num_segments = calculate_optimal_segments(file_size, config_);
-
     if (config_.adaptive_sizing) {
-        calculate_adaptive_segments(file_size);
+        range_plan_ = std::make_unique<protocols::RangePlan>(
+            file_size, calculate_adaptive_segment_lengths(file_size));
     } else {
-        // Equal-sized segments
-        Bytes segment_size = file_size / num_segments;
-        Bytes remainder = file_size % num_segments;
-
-        Bytes current_pos = 0;
-        for (std::size_t i = 0; i < num_segments; ++i) {
-            Bytes segment_end = current_pos + segment_size - 1;
-            if (i == num_segments - 1) {
-                // Last segment gets the remainder
-                segment_end += remainder;
-            }
-
-            auto segment = std::make_shared<Segment>(i, current_pos, segment_end);
-            segments_.push_back(segment);
-
-            current_pos = segment_end + 1;
-        }
+        const Bytes range_size = file_size / num_segments +
+                                 (file_size % num_segments == 0 ? 0 : 1);
+        range_plan_ = std::make_unique<protocols::RangePlan>(file_size,
+                                                            range_size);
     }
 
+    for (const auto& range : range_plan_->ranges()) {
+        segments_.push_back(std::make_shared<Segment>(range.index, range.begin,
+                                                     range.end - 1));
+    }
     stats_.total_size = file_size;
 }
 
-void SegmentDownloader::calculate_adaptive_segments(Bytes file_size) {
+std::vector<Bytes> SegmentDownloader::calculate_adaptive_segment_lengths(
+    Bytes file_size) {
     // Adaptive sizing strategy:
     // - Start segments small at the beginning for faster startup
     // - Gradually increase segment size
@@ -160,8 +152,7 @@ void SegmentDownloader::calculate_adaptive_segments(Bytes file_size) {
     std::size_t num_segments = calculate_optimal_segments(file_size, config_);
 
     if (num_segments <= 1) {
-        segments_.push_back(std::make_shared<Segment>(0, 0, file_size - 1));
-        return;
+        return {file_size};
     }
 
     std::vector<Bytes> segment_sizes;
@@ -184,7 +175,8 @@ void SegmentDownloader::calculate_adaptive_segments(Bytes file_size) {
         segment_sizes.push_back(seg_size);
     }
 
-    // Create segments with calculated sizes
+    std::vector<Bytes> lengths;
+    lengths.reserve(num_segments);
     Bytes current_pos = 0;
     for (std::size_t i = 0; i < num_segments; ++i) {
         Bytes remaining_bytes = file_size - current_pos;
@@ -201,13 +193,10 @@ void SegmentDownloader::calculate_adaptive_segments(Bytes file_size) {
             segment_size = std::max<Bytes>(1, segment_size);
         }
 
-        Bytes segment_end = current_pos + segment_size - 1;
-
-        auto segment = std::make_shared<Segment>(i, current_pos, segment_end);
-        segments_.push_back(segment);
-
-        current_pos = segment_end + 1;
+        lengths.push_back(segment_size);
+        current_pos += segment_size;
     }
+    return lengths;
 }
 
 bool SegmentDownloader::start(SegmentDownloadFunc download_func) {
@@ -774,11 +763,16 @@ void SegmentDownloader::update_progress() {
     {
         std::lock_guard<std::mutex> lock(segments_mutex_);
         for (const auto& segment : segments_) {
-            total_downloaded += std::min(segment->downloaded.load(), segment->size());
+            if (range_plan_) {
+                range_plan_->set_progress(
+                    segment->index,
+                    std::min(segment->downloaded.load(), segment->size()));
+            }
             if (segment->completed.load()) {
                 ++completed;
             }
         }
+        if (range_plan_) total_downloaded = range_plan_->effective_progress();
     }
 
     stats_.total_downloaded.store(total_downloaded);

@@ -48,6 +48,7 @@ endfunction()
 add_executable(falcon_protocols_tests
     unit/segment_downloader_test.cpp
     unit/segment_downloader_test_part2.cpp
+    unit/range_plan_test.cpp
     unit/incremental_download_test.cpp
     unit/incremental_download_test_part2.cpp
     unit/incremental_download_test_part3.cpp

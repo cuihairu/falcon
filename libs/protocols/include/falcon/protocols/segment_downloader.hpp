@@ -2,6 +2,7 @@
 
 #include <falcon/download_task.hpp>
 #include <falcon/event_listener.hpp>
+#include <falcon/pull/range_plan.hpp>
 #include <falcon/types.hpp>
 
 #include <atomic>
@@ -287,7 +288,8 @@ private:
     void monitor_connections();
 
     /// Calculate segment sizes adaptively
-    void calculate_adaptive_segments(Bytes file_size);
+    [[nodiscard]] std::vector<Bytes> calculate_adaptive_segment_lengths(
+        Bytes file_size);
 
 private:
     struct FailureState {
@@ -301,6 +303,7 @@ private:
     std::string output_path_;
     SegmentConfig config_;
 
+    std::unique_ptr<protocols::RangePlan> range_plan_;
     std::vector<std::shared_ptr<Segment>> segments_;
     std::vector<std::thread> workers_;
     std::thread monitor_thread_;
