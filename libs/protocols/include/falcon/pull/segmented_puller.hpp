@@ -42,6 +42,7 @@
 
 #include <falcon/download_options.hpp>
 #include <falcon/download_task.hpp>
+#include <falcon/transfer_session.hpp>
 #include <falcon/types.hpp>
 
 #include <atomic>
@@ -193,8 +194,8 @@ public:
     /// Transfer-progress scratch shared with the plain C callbacks (public:
     /// the anonymous-namespace callbacks in the TU reference the type).
     struct PullProgress {
-        DownloadTask::Ptr task;
-        std::atomic<bool>* cancelled;
+        std::function<bool()> cancelled;
+        std::function<void(Bytes, Bytes, BytesPerSecond)> update_progress;
         Bytes start_offset;
         std::chrono::steady_clock::time_point last_update;
         Bytes last_bytes;
@@ -290,6 +291,15 @@ public:
     void download(DownloadTask::Ptr task, IEventListener* listener,
                   std::vector<PullSource> pool) const;
 
+    /// TransferSession entry. This shares the same source planner, shard
+    /// scheduler and bitmap store as the legacy entry while reporting only
+    /// through session events and respecting the attempt write barrier.
+    void download_session(const TransferSessionParameters& parameters,
+                         TransferEventEmitter& events,
+                         TransferWriteBarrier& writes,
+                         const std::function<bool()>& cancelled,
+                         std::vector<PullSource> pool) const;
+
     // ---- P2SP-S3-3 dynamic middle-of-download source joining (design §3) ----
 
     /// Inject a source into a running sharded pull (design §3: a WS
@@ -323,6 +333,11 @@ public:
                                         PullSource source);
 
 private:
+    struct PullExecution;
+
+    void execute(PullExecution& execution,
+                 std::vector<PullSource> pool) const;
+
     /// Probe a single source. Returns measured bytes/s over the performed
     /// window (0.0 on failure). out_206 reports whether the server honored
     /// the Range (false also for probe-level failures).
@@ -395,7 +410,7 @@ private:
     /// filesystem failure (temp file unopenable/unwritable — the caller
     /// fails the task immediately); out_http_code carries the final
     /// response status for ejection classification.
-    SessionOutcome run_shard_session(const DownloadTask::Ptr& task,
+    SessionOutcome run_shard_session(PullExecution& execution,
                                      const PullSource& source,
                                      Bytes offset, Bytes length,
                                      const std::string& temp_path,
@@ -407,12 +422,12 @@ private:
 
     /// S3-1 transfer loop (unchanged semantics; extracted so download() can
     /// branch on the S3-2 sharded form by size/pool).
-    void download_pick_one(DownloadTask::Ptr task, std::vector<PullSource> pool,
+    void download_pick_one(PullExecution& execution, std::vector<PullSource> pool,
                            const std::string& sha256_hex) const;
 
     /// S3-2 sharded engine (design §1.3 scheduler + §2 reassignment + §4
     /// bitmap). total and sha256_hex are gate-guaranteed non-zero/valid.
-    void download_sharded(DownloadTask::Ptr task, std::vector<PullSource> pool,
+    void download_sharded(PullExecution& execution, std::vector<PullSource> pool,
                           Bytes total, const std::string& sha256_hex) const;
 
     Config config_;

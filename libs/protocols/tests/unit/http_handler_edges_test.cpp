@@ -14,6 +14,7 @@
 
 #include "http_handler_edges_test_common.hpp"
 #include <falcon/task_manager.hpp>
+#include <falcon/pull/segmented_puller.hpp>
 
 TEST_F(HttpHandlerEdgesTest, NativeStreamSessionPublishesVerifiedOutput) {
     TempDir dir;
@@ -195,6 +196,53 @@ TEST_F(HttpHandlerEdgesTest, NativeRangeSessionRejectsWrongDigestBeforePublish) 
                event.verification_info &&
                event.verification_info->status == VerificationStatus::Failed;
     }));
+}
+
+TEST_F(HttpHandlerEdgesTest, TaskManagerRunsNativeHttpP2spSession) {
+    TempDir dir;
+    FakeResponse response;
+    response.body = std::string(1024 * 1024, 'p');
+    response.support_range = true;
+    server().set_response("/p2sp-task", response);
+    server().set_response("/p2sp-mirror", response);
+
+    protocols::set_pull_source_provider([this](const std::string&) {
+        return std::vector<std::string>{server().url("/p2sp-mirror")};
+    });
+    struct ProviderReset {
+        ~ProviderReset() { protocols::set_pull_source_provider(nullptr); }
+    } reset_provider;
+
+    TaskManagerConfig config;
+    config.node_id = "http-p2sp-session-node";
+    config.cleanup_interval = std::chrono::seconds{0};
+    TaskManager manager(config);
+    manager.start();
+
+    DownloadOptions options;
+    options.pull_multi_source = true;
+    options.resume_enabled = true;
+    options.max_connections = 2;
+    auto task = std::make_shared<DownloadTask>(803,
+        server().url("/p2sp-task"), options);
+    task->set_output_path(dir.file("p2sp.bin"));
+    FileInfo info;
+    info.url = task->url();
+    info.total_size = response.body.size();
+    info.supports_resume = true;
+    info.expected_sha256 = FileHasher::calculate(
+        response.body.data(), response.body.size(), HashAlgorithm::SHA256);
+    task->set_file_info(info);
+    task->set_handler(std::make_shared<protocols::HttpHandler>());
+    ASSERT_EQ(manager.add_task(task), 803U);
+    ASSERT_TRUE(manager.start_task(803));
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds{10}));
+
+    EXPECT_EQ(task->status(), TaskStatus::Completed);
+    EXPECT_EQ(readFile(task->output_path()), response.body);
+    ASSERT_TRUE(task->get_verification().has_value());
+    EXPECT_EQ(task->get_verification()->status, VerificationStatus::Passed);
+    manager.stop();
 }
 
 

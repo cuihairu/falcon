@@ -89,6 +89,90 @@ PullSegmentStore pull_segment_store_snapshot() {
 
 SegmentedPuller::SegmentedPuller(Config config) : config_(config) {}
 
+struct SegmentedPuller::PullExecution {
+    DownloadTask::Ptr legacy_task;
+    TransferSessionParameters parameters;
+    TransferEventEmitter* events = nullptr;
+    TransferWriteBarrier* writes = nullptr;
+    std::function<bool()> cancelled;
+    std::function<bool()> paused;
+
+    const DownloadOptions& options() const {
+        return legacy_task ? legacy_task->options() : parameters.options;
+    }
+    const FileInfo& file_info() const {
+        return legacy_task ? legacy_task->file_info() : parameters.file_info;
+    }
+    const std::string& output_path() const {
+        return legacy_task ? legacy_task->output_path() : parameters.output_path;
+    }
+    std::string task_key() const {
+        return std::to_string(legacy_task ? legacy_task->id()
+                                          : parameters.task.task_id);
+    }
+    TaskStatus status() const {
+        if (legacy_task) return legacy_task->status();
+        if (cancelled && cancelled()) {
+            return paused && paused() ? TaskStatus::Paused : TaskStatus::Cancelled;
+        }
+        return TaskStatus::Downloading;
+    }
+    void update_progress(Bytes downloaded, Bytes total, BytesPerSecond speed) {
+        if (legacy_task) {
+            legacy_task->update_progress(downloaded, total, speed);
+        } else if (events) {
+            events->emit(TransferEventKind::Progress, downloaded, total, speed);
+        }
+    }
+    FileIntegrityResult verify(const std::string& path,
+                               std::optional<std::uint64_t> expected_size,
+                               const std::string& digest) {
+        if (!legacy_task && events && !digest.empty()) {
+            VerificationInfo info;
+            info.algorithm = "sha-256";
+            info.expected_hash = digest;
+            info.status = VerificationStatus::InProgress;
+            events->emit(TransferEventKind::Verification,
+                         expected_size.value_or(0), expected_size.value_or(0), 0,
+                         {}, std::nullopt, std::nullopt, std::nullopt, info);
+        }
+        auto result = verify_download_integrity(
+            legacy_task, path, expected_size, digest, HashAlgorithm::SHA256);
+        if (!legacy_task && events) {
+            if (digest.empty()) {
+                events->emit(TransferEventKind::Verification);
+            } else {
+                VerificationInfo info;
+                info.algorithm = "sha-256";
+                info.expected_hash = digest;
+                info.calculated_hash = result.calculated_digest;
+                info.status = result.verified ? VerificationStatus::Passed
+                                               : VerificationStatus::Failed;
+                events->emit(TransferEventKind::Verification,
+                             result.actual_size, result.actual_size, 0,
+                             {}, std::nullopt, std::nullopt, std::nullopt, info);
+            }
+        }
+        return result;
+    }
+    void complete(Bytes size) {
+        if (legacy_task) {
+            if (size > 0) {
+                const auto total = file_info().total_size > 0
+                    ? file_info().total_size : size;
+                legacy_task->update_progress(size, total, 0);
+            }
+            legacy_task->set_status(TaskStatus::Completed);
+            return;
+        }
+        if (!events) return;
+        events->emit(TransferEventKind::OutputReady, size, size, 0, output_path());
+        events->emit(TransferEventKind::Progress, size, size, 0);
+        if (events->emit(TransferEventKind::Completed, size, size))
+            (void)OutputCommitter::complete(output_path());
+    }
+};
+
 std::string SegmentedPuller::normalize_url_key(const std::string& url) {
     // Cut query/fragment first (announce plane filters them outright,
     // §16.1; this is the bottom-line equivalent), then lowercase.
@@ -429,12 +513,26 @@ namespace {
 
 #ifdef FALCON_USE_CURL
 /// Transfer write sink (plain function: curl varargs have no type safety).
+struct PullWriteContext {
+    std::ofstream* file = nullptr;
+    TransferWriteBarrier* writes = nullptr;
+};
+
 size_t pull_write_cb(void* ptr, size_t size, size_t nmemb, void* userdata) {
-    auto* stream = static_cast<std::ofstream*>(userdata);
+    auto* context = static_cast<PullWriteContext*>(userdata);
     const size_t total = size * nmemb;
-    stream->write(static_cast<const char*>(ptr),
-                  static_cast<std::streamsize>(total));
-    return total;
+    bool wrote = false;
+    const auto write = [&] {
+        context->file->write(static_cast<const char*>(ptr),
+                             static_cast<std::streamsize>(total));
+        wrote = context->file->good();
+    };
+    if (context->writes) {
+        if (!context->writes->write(write)) return 0;
+    } else {
+        write();
+    }
+    return wrote ? total : 0;
 }
 
 /// Throttled progress pump (plain function; mirrors download_single's
@@ -442,9 +540,7 @@ size_t pull_write_cb(void* ptr, size_t size, size_t nmemb, void* userdata) {
 int pull_progress_cb(void* clientp, curl_off_t dltotal, curl_off_t dlnow,
                      curl_off_t /*ultotal*/, curl_off_t /*ulnow*/) {
     auto* data = static_cast<SegmentedPuller::PullProgress*>(clientp);
-    if (data->cancelled->load()) return 1;
-    const auto st = data->task->status();
-    if (st == TaskStatus::Paused || st == TaskStatus::Cancelled) return 1;
+    if (data->cancelled && data->cancelled()) return 1;
 
     auto now = std::chrono::steady_clock::now();
     const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -458,7 +554,7 @@ int pull_progress_cb(void* clientp, curl_off_t dltotal, curl_off_t dlnow,
             const Bytes delta = current - data->last_bytes;
             speed = (delta * 1000) / static_cast<Bytes>(elapsed);
         }
-        data->task->update_progress(current, total, speed);
+        if (data->update_progress) data->update_progress(current, total, speed);
         data->last_update = now;
         data->last_bytes = current;
     }
@@ -472,40 +568,17 @@ void SegmentedPuller::download(DownloadTask::Ptr task, IEventListener* listener,
                                std::vector<PullSource> pool) const {
 #ifdef FALCON_USE_CURL
     (void)listener;
-
-    const auto& options = task->options();
-
-    // Whole-file sha256 is the multi-source gate precondition (HttpHandler
-    // gates on it before entering); refuse loudly rather than pull
-    // unverifiable bytes — the terminal verification is mandatory (§4).
-    const std::string sha256_hex = to_lower_copy(task->file_info().expected_sha256);
-    if (!is_sha256_hex(sha256_hex)) {
-        throw NetworkException(
-            "Multi-source pull requires a known whole-file sha256");
-    }
-
-    // Rank the pool by measured speed (probe-then-pick). A total probe
-    // failure (every source unreachable) leaves the pool in its original
-    // order and the transfer loop still runs — graceful degradation to the
-    // task-URL-first order, which is today's behavior. S3-2 keeps the same
-    // opening probe: it seeds the EWMA ranking that the shard scheduler
-    // consumes (§1.3); shard sessions accumulate further samples.
-    probe_and_rank(pool, options);
-    if (pool.empty()) {
-        throw NetworkException("Multi-source pool is empty");
-    }
-
-    // S3-2 branch (design §1.3): true sharded concurrency once the file is
-    // at least one full shard and the pool really holds multiple sources;
-    // anything smaller / single-source stays on the S3-1 pick-one form
-    // byte-for-byte (zero-regression iron rule, §7).
-    const Bytes total = task->file_info().total_size;
-    if (config_.shard_size > 0 &&
-        total >= static_cast<Bytes>(config_.shard_size) && pool.size() >= 2) {
-        download_sharded(task, std::move(pool), total, sha256_hex);
-    } else {
-        download_pick_one(task, std::move(pool), sha256_hex);
-    }
+    PullExecution execution;
+    execution.legacy_task = std::move(task);
+    execution.cancelled = [task = execution.legacy_task] {
+        const auto state = task->status();
+        return state == TaskStatus::Paused || state == TaskStatus::Cancelled ||
+               state == TaskStatus::Completed || state == TaskStatus::Failed;
+    };
+    execution.paused = [task = execution.legacy_task] {
+        return task->status() == TaskStatus::Paused;
+    };
+    execute(execution, std::move(pool));
 #else
     (void)task;
     (void)listener;
@@ -515,19 +588,72 @@ void SegmentedPuller::download(DownloadTask::Ptr task, IEventListener* listener,
 #endif
 }
 
-void SegmentedPuller::download_pick_one(DownloadTask::Ptr task,
+void SegmentedPuller::download_session(
+    const TransferSessionParameters& parameters, TransferEventEmitter& events,
+    TransferWriteBarrier& writes, const std::function<bool()>& cancelled,
+    std::vector<PullSource> pool) const {
+#ifdef FALCON_USE_CURL
+    PullExecution execution;
+    execution.parameters = parameters;
+    execution.events = &events;
+    execution.writes = &writes;
+    execution.cancelled = cancelled;
+    execution.paused = parameters.pause_requested_provider;
+    execute(execution, std::move(pool));
+#else
+    (void)parameters;
+    (void)events;
+    (void)writes;
+    (void)cancelled;
+    (void)pool;
+    throw UnsupportedProtocolException(
+        "Multi-source pull requires libcurl (FALCON_USE_CURL=ON)");
+#endif
+}
+
+void SegmentedPuller::execute(PullExecution& execution,
+                              std::vector<PullSource> pool) const {
+#ifdef FALCON_USE_CURL
+    const auto& options = execution.options();
+    const std::string sha256_hex =
+        to_lower_copy(execution.file_info().expected_sha256);
+    if (!is_sha256_hex(sha256_hex)) {
+        throw NetworkException(
+            "Multi-source pull requires a known whole-file sha256");
+    }
+    if (execution.cancelled && execution.cancelled()) return;
+    probe_and_rank(pool, options);
+    if (pool.empty()) {
+        throw NetworkException("Multi-source pool is empty");
+    }
+    const Bytes total = execution.file_info().total_size;
+    if (config_.shard_size > 0 &&
+        total >= static_cast<Bytes>(config_.shard_size) && pool.size() >= 2) {
+        download_sharded(execution, std::move(pool), total, sha256_hex);
+    } else {
+        download_pick_one(execution, std::move(pool), sha256_hex);
+    }
+#else
+    (void)execution;
+    (void)pool;
+    throw UnsupportedProtocolException(
+        "Multi-source pull requires libcurl (FALCON_USE_CURL=ON)");
+#endif
+}
+
+void SegmentedPuller::download_pick_one(PullExecution& execution,
                                         std::vector<PullSource> pool,
                                         const std::string& sha256_hex) const {
 #ifdef FALCON_USE_CURL
-    const auto& options = task->options();
+    const auto& options = execution.options();
 
-    const std::string temp_path = task->output_path() + ".falcon.tmp";
+    const std::string temp_path = execution.output_path() + ".falcon.tmp";
 
     std::string last_error;
     for (int attempt = 0; attempt < config_.max_transfer_attempts; ++attempt) {
         // Paused/Cancelled/terminal: existing silent-exit semantics
         // (download_single same shape — resume does not reset status).
-        const auto attempt_status = task->status();
+        const auto attempt_status = execution.status();
         if (attempt_status == TaskStatus::Paused ||
             attempt_status == TaskStatus::Cancelled ||
             attempt_status == TaskStatus::Completed ||
@@ -587,13 +713,21 @@ void SegmentedPuller::download_pick_one(DownloadTask::Ptr task,
         // Callbacks are plain functions (curl varargs have no type safety:
         // a mismatched callable passes a compiler check but crashes inside
         // perform — segfault lesson pinned by DualSource loopback test).
-        std::atomic<bool> cancelled{false};
-        PullProgress progress_data{task, &cancelled, start_offset,
+        PullProgress progress_data{
+                        [&execution] {
+                            return execution.cancelled && execution.cancelled();
+                        },
+                        [&execution](Bytes downloaded, Bytes total,
+                                     BytesPerSecond speed) {
+                            execution.update_progress(downloaded, total, speed);
+                        },
+                        start_offset,
                         std::chrono::steady_clock::now(), start_offset};
+        PullWriteContext write_context{&file, execution.writes};
 
         curl_easy_setopt(curl, CURLOPT_URL, source_url.c_str());
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, pull_write_cb);
-        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &file);
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &write_context);
         curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
         // Stall watchdog identical to download_single: 1 B/s for
         // timeout_seconds aborts stalled transfers; slow-but-healthy ones
@@ -670,11 +804,11 @@ void SegmentedPuller::download_pick_one(DownloadTask::Ptr task,
                     "Failed to reset temp file after ignored Range: " + temp_path);
             }
         } else {
-            const auto expected_size = task->file_info().total_size > 0
-                ? std::optional<std::uint64_t>(task->file_info().total_size)
+            const auto expected_size = execution.file_info().total_size > 0
+                ? std::optional<std::uint64_t>(execution.file_info().total_size)
                 : std::nullopt;
-            const auto result = verify_download_integrity(
-                task, temp_path, expected_size, sha256_hex, HashAlgorithm::SHA256);
+            const auto result = execution.verify(temp_path, expected_size,
+                                                 sha256_hex);
             if (!result.complete || !result.verified) {
                 // Zero-privilege nail (§6.3): wrong bytes from any source
                 // fail the task; the half-finished file is never kept and
@@ -688,19 +822,19 @@ void SegmentedPuller::download_pick_one(DownloadTask::Ptr task,
             }
 
             std::string publish_error;
-            if (!OutputCommitter::commit(temp_path, task->output_path(),
+            if (!OutputCommitter::commit(temp_path, execution.output_path(),
                                          &publish_error)) {
                 throw FileIOException(
                     "Failed to move downloaded file to destination: " + publish_error);
             }
             std::error_code size_ec;
             const auto final_size =
-                std::filesystem::file_size(task->output_path(), size_ec);
-            if (!size_ec && task->total_bytes() > 0) {
-                task->update_progress(final_size, task->total_bytes(), 0);
+                std::filesystem::file_size(execution.output_path(), size_ec);
+            if (!size_ec) {
+                execution.complete(final_size);
+            } else {
+                execution.complete(0);
             }
-            task->set_status(TaskStatus::Completed);
-            (void)OutputCommitter::complete(task->output_path());
             return;
         }
 
@@ -722,8 +856,8 @@ void SegmentedPuller::download_pick_one(DownloadTask::Ptr task,
         // Backoff between attempts (download_single shape, bounded by the
         // attempt budget; exponent clamped so the shift never overflows).
         if (attempt + 1 < config_.max_transfer_attempts) {
-            if (task->status() == TaskStatus::Paused ||
-                task->status() == TaskStatus::Cancelled) {
+            if (execution.status() == TaskStatus::Paused ||
+                execution.status() == TaskStatus::Cancelled) {
                 return;
             }
             if (options.retry_delay_seconds > 0) {
@@ -738,7 +872,7 @@ void SegmentedPuller::download_pick_one(DownloadTask::Ptr task,
                                ? "Multi-source pull failed"
                                : "Multi-source pull failed: " + last_error);
 #else
-    (void)task;
+    (void)execution;
     (void)pool;
     (void)sha256_hex;
 #endif
@@ -755,6 +889,7 @@ namespace {
 /// transfer failure (§2).
 struct ShardWriteCtx {
     SegmentStore* store;
+    TransferWriteBarrier* writes = nullptr;
     Bytes offset = 0;
     SegmentedPuller::SessionScratch* scratch;
     std::atomic<bool>* bad_response;
@@ -776,7 +911,20 @@ size_t shard_write_cb(void* ptr, size_t size, size_t nmemb, void* userdata) {
         static_cast<size_t>(std::min<std::uint64_t>(total, ctx->left));
     if (take > 0) {
         try {
-            ctx->store->write_at(ctx->offset + ctx->written, ptr, take);
+            bool wrote = false;
+            const auto write = [&] {
+                ctx->store->write_at(ctx->offset + ctx->written, ptr, take);
+                wrote = true;
+            };
+            if (ctx->writes) {
+                if (!ctx->writes->write(write)) {
+                    ctx->scratch->abort.store(true, std::memory_order_relaxed);
+                    return 0;
+                }
+            } else {
+                write();
+            }
+            if (!wrote) return 0;
         } catch (...) {
             ctx->write_error = std::current_exception();
             return 0;
@@ -855,7 +1003,7 @@ size_t shard_header_cb(char* ptr, size_t size, size_t nmemb, void* userdata) {
 #endif  // FALCON_USE_CURL
 
 SegmentedPuller::SessionOutcome SegmentedPuller::run_shard_session(
-    const DownloadTask::Ptr& task, const PullSource& source, Bytes offset,
+    PullExecution& execution, const PullSource& source, Bytes offset,
     Bytes length, const std::string& temp_path,
     SegmentStore::PersistCompleted persist_completed,
     SessionScratch& scratch,
@@ -879,6 +1027,7 @@ SegmentedPuller::SessionOutcome SegmentedPuller::run_shard_session(
     std::atomic<bool> suppress{false};
     ShardWriteCtx wctx;
     wctx.store = segment_store.get();
+    wctx.writes = execution.writes;
     wctx.offset = offset;
     wctx.scratch = &scratch;
     wctx.bad_response = &bad_response;
@@ -910,7 +1059,7 @@ SegmentedPuller::SessionOutcome SegmentedPuller::run_shard_session(
     // Stall watchdog identical to the pick-one path: <1 B/s for
     // timeout_seconds aborts stalled shards (design §2 row: shard timeout
     // = failure path; slow-but-healthy shards are never punished).
-    const auto& options = task->options();
+    const auto& options = execution.options();
     if (options.timeout_seconds > 0) {
         curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
         curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME,
@@ -951,7 +1100,18 @@ SegmentedPuller::SessionOutcome SegmentedPuller::run_shard_session(
             return SessionOutcome::Failed;
         }
         try {
-            if (!segment_store->commit_range(offset, length, source.origin)) {
+            bool committed = false;
+            const auto persist = [&] {
+                committed = segment_store->commit_range(
+                    offset, length, source.origin);
+            };
+            if (execution.writes) {
+                if (!execution.writes->write(persist))
+                    return SessionOutcome::Aborted;
+            } else {
+                persist();
+            }
+            if (!committed) {
                 FALCON_LOG_WARN_STREAM(
                     "[pull] bitmap upsert failed for shard @" << offset);
             }
@@ -977,7 +1137,7 @@ SegmentedPuller::SessionOutcome SegmentedPuller::run_shard_session(
     }
     return SessionOutcome::Failed;  // curl error: connect drop / stall / RST
 #else
-    (void)task;
+    (void)execution;
     (void)source;
     (void)offset;
     (void)length;
@@ -991,14 +1151,14 @@ SegmentedPuller::SessionOutcome SegmentedPuller::run_shard_session(
 #endif
 }
 
-void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
+void SegmentedPuller::download_sharded(PullExecution& execution,
                                        std::vector<PullSource> pool,
                                        Bytes total,
                                        const std::string& sha256_hex) const {
 #ifdef FALCON_USE_CURL
-    const auto& options = task->options();
-    const std::string temp_path = task->output_path() + ".falcon.tmp";
-    const std::string task_key = std::to_string(task->id());
+    const auto& options = execution.options();
+    const std::string temp_path = execution.output_path() + ".falcon.tmp";
+    const std::string task_key = execution.task_key();
     // Persisted rows identify bytes of a content version, not merely a task.
     // A same-sized replacement with a different digest must never inherit
     // completed shards from the prior representation.
@@ -1318,7 +1478,7 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
                 };
             }
             const SessionOutcome outcome = run_shard_session(
-                task, session_source, cells[claim.shard].offset,
+                execution, session_source, cells[claim.shard].offset,
                 cells[claim.shard].length, temp_path,
                 std::move(persist_completed), scratch,
                 per_conn_limit, &fatal, &http_code);
@@ -1450,7 +1610,7 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
                     sum += s->written.load(std::memory_order_relaxed);
                 }
             }
-            const auto st = task->status();
+            const auto st = execution.status();
             if (st == TaskStatus::Paused || st == TaskStatus::Cancelled ||
                 st == TaskStatus::Completed || st == TaskStatus::Failed) {
                 aborted.store(true, std::memory_order_relaxed);
@@ -1475,7 +1635,7 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
                     speed = ((sum - last_bytes) * 1000) /
                             static_cast<Bytes>(ms);
                 }
-                task->update_progress(sum, total, speed);
+                execution.update_progress(sum, total, speed);
                 last = now;
                 last_bytes = sum;
             }
@@ -1511,7 +1671,7 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
         // Silent return on the S3-1 shape. Paused keeps the bitmap (§6:
         // pause = abort every connection + persist the bitmap); every other
         // externally-terminal status (cancel et al.) retires it.
-        const auto st = task->status();
+        const auto st = execution.status();
         if (st != TaskStatus::Paused && store.clear) {
             store.clear(checkpoint_key);
         }
@@ -1522,9 +1682,8 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
     }
 
     // ---- terminal verification (§4: mandatory whole-file sha256) ----
-    const auto result = verify_download_integrity(
-        task, temp_path, static_cast<std::uint64_t>(total), sha256_hex,
-        HashAlgorithm::SHA256);
+    const auto result = execution.verify(
+        temp_path, static_cast<std::uint64_t>(total), sha256_hex);
     if (!result.complete || !result.verified) {
         // Zero-privilege nail (§6.3): wrong bytes from any source fail the
         // task; the half-finished file is never kept and never announced,
@@ -1539,21 +1698,21 @@ void SegmentedPuller::download_sharded(DownloadTask::Ptr task,
     }
 
     std::string publish_error;
-    if (!OutputCommitter::commit(temp_path, task->output_path(), &publish_error)) {
+    if (!OutputCommitter::commit(temp_path, execution.output_path(), &publish_error)) {
         throw FileIOException(
             "Failed to move downloaded file to destination: " + publish_error);
     }
     std::error_code size_ec;
     const auto final_size =
-        std::filesystem::file_size(task->output_path(), size_ec);
-    if (!size_ec && task->total_bytes() > 0) {
-        task->update_progress(final_size, task->total_bytes(), 0);
+        std::filesystem::file_size(execution.output_path(), size_ec);
+    if (!size_ec) {
+        execution.complete(final_size);
+    } else {
+        execution.complete(total);
     }
-    task->set_status(TaskStatus::Completed);
-    (void)OutputCommitter::complete(task->output_path());
     if (store.clear) store.clear(checkpoint_key);
 #else
-    (void)task;
+    (void)execution;
     (void)pool;
     (void)total;
     (void)sha256_hex;

@@ -34,6 +34,10 @@ struct TransferSessionParameters {
     std::uint32_t flow_weight = 2;
     /// Re-read the current engine/task limit while a native session is active.
     std::function<BytesPerSecond()> rate_limit_provider;
+    /// TaskManager pause state is exposed separately from the combined stop
+    /// predicate so protocols with persistent checkpoints can preserve them
+    /// on pause and retire them on cancellation.
+    std::function<bool()> pause_requested_provider;
     Bytes max_buffered_bytes = 0;
     std::shared_ptr<DataFlowBudget> flow_budget;
     std::shared_ptr<PendingWriteBudget> write_buffer_budget;

@@ -545,6 +545,41 @@ private:
     TransferSessionParameters parameters_;
 };
 
+class HttpP2spTransferSession final : public TransferSession {
+public:
+    HttpP2spTransferSession(TransferSessionParameters parameters,
+                           std::vector<PullSource> sources)
+        : parameters_(std::move(parameters)), sources_(std::move(sources)) {}
+
+    const TransferSessionParameters& parameters() const noexcept override {
+        return parameters_;
+    }
+
+    Capabilities capabilities() const noexcept override {
+        // SegmentedPuller currently honors the write barrier but does not yet
+        // account its parallel source reads against the shared session budgets.
+        return {};
+    }
+
+    void run(TransferEventEmitter& events, TransferWriteBarrier& writes,
+             const std::function<bool()>& cancelled) override {
+        if (cancelled()) return;
+        if (recover_http_output(parameters_, events)) return;
+        SegmentedPuller::Config config;
+        if (parameters_.options.pull_probe_timeout_ms > 0) {
+            config.probe_timeout = std::chrono::milliseconds(
+                static_cast<std::int64_t>(
+                    parameters_.options.pull_probe_timeout_ms));
+        }
+        SegmentedPuller puller(config);
+        puller.download_session(parameters_, events, writes, cancelled, sources_);
+    }
+
+private:
+    TransferSessionParameters parameters_;
+    std::vector<PullSource> sources_;
+};
+
 }  // namespace
 #endif
 
@@ -1384,13 +1419,36 @@ std::unique_ptr<TransferSession> HttpHandler::create_session(
 #ifdef FALCON_USE_CURL
     const auto& options = parameters.options;
     const auto& info = parameters.file_info;
+    const bool has_digest =
+        SegmentedPuller::is_sha256_hex(info.expected_sha256);
+    std::vector<PullSource> source_pool;
+    if (options.pull_multi_source && info.total_size > 0 &&
+        info.supports_resume && has_digest) {
+        std::vector<std::string> provider_urls;
+        if (auto provider = pull_source_provider_snapshot()) {
+            try {
+                provider_urls = provider(info.expected_sha256);
+            } catch (...) {
+                provider_urls.clear();
+            }
+        }
+        source_pool = SegmentedPuller::aggregate_sources(
+            parameters.url, provider_urls);
+    }
+    const auto plan = TransferPlanner::plan({
+        options.pull_multi_source, info.total_size > 0,
+        info.supports_resume, has_digest,
+        source_pool.empty() ? 1U : source_pool.size(),
+        options.resume_enabled, static_cast<std::uint64_t>(info.total_size),
+        static_cast<std::uint64_t>(options.min_segment_size),
+        options.max_connections, 8U * 1024U * 1024U});
+
+    if (plan.execution == TransferExecution::MultiSourcePickOne ||
+        plan.execution == TransferExecution::MultiSourceShards) {
+        return std::make_unique<HttpP2spTransferSession>(
+            parameters, std::move(source_pool));
+    }
     if (!options.pull_multi_source) {
-        const auto plan = TransferPlanner::plan({
-            false, info.total_size > 0, info.supports_resume,
-            SegmentedPuller::is_sha256_hex(info.expected_sha256), 1,
-            options.resume_enabled, static_cast<std::uint64_t>(info.total_size),
-            static_cast<std::uint64_t>(options.min_segment_size),
-            options.max_connections, 8U * 1024U * 1024U});
         if (plan.execution == TransferExecution::SingleSourceRanges)
             return std::make_unique<HttpRangeTransferSession>(parameters);
     }

@@ -822,6 +822,9 @@ private:
                 parameters.rate_limit_provider = [this, id] {
                     return query_speed_limit(id);
                 };
+                parameters.pause_requested_provider = [task] {
+                    return task->pause_requested();
+                };
                 parameters.max_connections = static_cast<std::uint32_t>(
                     std::min<std::size_t>(task->options().max_connections,
                                           std::numeric_limits<std::uint32_t>::max()));
