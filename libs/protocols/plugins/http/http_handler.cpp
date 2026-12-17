@@ -311,9 +311,21 @@ public:
             progress_data.last_update = std::chrono::steady_clock::now();
             progress_data.last_bytes = start_offset;
 
+            http::StreamReader stream_reader(
+                [&file](const std::uint8_t* data, std::size_t size) {
+                    file.write(reinterpret_cast<const char*>(data),
+                               static_cast<std::streamsize>(size));
+                    return file.good();
+                },
+                [&cancelled, &task] {
+                    const auto status = task->status();
+                    return cancelled.load() || status == TaskStatus::Paused ||
+                           status == TaskStatus::Cancelled;
+                });
+
             curl_easy_setopt(curl, CURLOPT_URL, task->url().c_str());
-            curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, write_callback);
-            curl_easy_setopt(curl, CURLOPT_WRITEDATA, &file);
+            curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, stream_reader_callback);
+            curl_easy_setopt(curl, CURLOPT_WRITEDATA, &stream_reader);
             curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
             // 停滞超时（同上）：慢而健康的传输不受总时长惩罚
             if (options.timeout_seconds > 0) {
@@ -383,10 +395,31 @@ public:
             CURLcode res = curl_easy_perform(curl);
 
             file.close();
+            const bool file_close_failed = !file;
 
-            if (res == CURLE_ABORTED_BY_CALLBACK) {
+            const bool stream_finished =
+                res == CURLE_OK ? stream_reader.finish() : false;
+            const auto status_after_transfer = task->status();
+            if (stream_reader.cancelled() ||
+                status_after_transfer == TaskStatus::Paused ||
+                status_after_transfer == TaskStatus::Cancelled ||
+                res == CURLE_ABORTED_BY_CALLBACK) {
                 curl_easy_cleanup(curl);
                 return;
+            }
+            if (stream_reader.failed()) {
+                curl_easy_cleanup(curl);
+                throw FileIOException("Failed to write HTTP response stream: " +
+                                      temp_path);
+            }
+            if (file_close_failed) {
+                curl_easy_cleanup(curl);
+                throw FileIOException("Failed to flush HTTP response stream: " +
+                                      temp_path);
+            }
+            if (res == CURLE_OK && !stream_finished) {
+                curl_easy_cleanup(curl);
+                throw NetworkException("HTTP response stream did not reach EOF");
             }
 
             if (res != CURLE_OK) {

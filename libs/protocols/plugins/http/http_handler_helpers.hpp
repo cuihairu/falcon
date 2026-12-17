@@ -7,6 +7,7 @@
 #include <falcon/protocols/segment_downloader.hpp>
 #include <falcon/protocols/fs_rename.hpp>
 #include <falcon/pull/segmented_puller.hpp>
+#include <falcon/http/stream_reader.hpp>
 #include <falcon/exceptions.hpp>
 #include <falcon/logger.hpp>
 #include <algorithm>
@@ -14,6 +15,7 @@
 #include <cstdio>
 #include <ctime>
 #include <iostream>
+#include <limits>
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -57,6 +59,14 @@ static size_t write_callback(void* ptr, size_t size, size_t nmemb,
     size_t total = size * nmemb;
     stream->write(static_cast<const char*>(ptr), static_cast<std::streamsize>(total));
     return total;
+}
+
+static size_t stream_reader_callback(void* ptr, size_t size, size_t nmemb,
+                                     void* userdata) {
+    if (size != 0 && nmemb > (std::numeric_limits<size_t>::max)() / size) return 0;
+    const auto total = size * nmemb;
+    auto* reader = static_cast<http::StreamReader*>(userdata);
+    return reader ? reader->consume(ptr, total) : 0;
 }
 
 // CURL callback for getting headers

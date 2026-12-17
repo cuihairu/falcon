@@ -208,6 +208,7 @@ add_executable(falcon_http_tests
     unit/range_integrity_test.cpp
     unit/segmented_puller_test.cpp
     unit/transfer_planner_test.cpp
+    unit/http_stream_reader_test.cpp
 )
 
 target_link_libraries(falcon_http_tests
@@ -368,11 +369,15 @@ include(GoogleTest)
 gtest_discover_tests(falcon_protocols_tests)
 if(TARGET falcon_http_tests)
     gtest_discover_tests(falcon_http_tests
-        TEST_FILTER "*-TransferPlannerTest.*"
+        TEST_FILTER "*-TransferPlannerTest.*:HttpStreamReaderTest.*"
     )
     gtest_discover_tests(falcon_http_tests
         TEST_FILTER "TransferPlannerTest.*"
         PROPERTIES LABELS DLC-031
+    )
+    gtest_discover_tests(falcon_http_tests
+        TEST_FILTER "HttpStreamReaderTest.*"
+        PROPERTIES LABELS DLC-032
     )
 endif()
 
