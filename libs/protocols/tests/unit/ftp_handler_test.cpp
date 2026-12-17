@@ -15,6 +15,7 @@
 #include <falcon/download_options.hpp>
 #include <falcon/download_task.hpp>
 #include <falcon/exceptions.hpp>
+#include <falcon/transfer_session.hpp>
 
 #include <gtest/gtest.h>
 
@@ -26,6 +27,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <atomic>
 #include <string>
 #include <thread>
 
@@ -196,6 +198,95 @@ TEST_F(FtpHandlerTest, DownloadEndToEnd) {
     // 临时文件已 rename 为成品
     EXPECT_FALSE(fs::exists(out + ".falcon.tmp"));
     EXPECT_TRUE(server.any_command("RETR"));
+    server.stop();
+}
+
+TEST_F(FtpHandlerTest, TransferSessionDownloadsAndPublishesExactlyOneTerminalEvent) {
+    falcon::test::MockFtpServer server;
+    server.start();
+    const std::string content = "FTP transfer session payload";
+    server.set_file_content("/session.bin", content);
+
+    TempDir dir;
+    TransferSessionParameters parameters;
+    parameters.task = {"ftp-session-test", 7001};
+    parameters.generation = 1;
+    parameters.url = ftpUrl(server.port(), "/session.bin");
+    parameters.output_path = dir.file("session.bin");
+    parameters.flow_budget = std::make_shared<DataFlowBudget>(1, 1, 1);
+    parameters.write_buffer_budget = std::make_shared<PendingWriteBudget>(128, 64);
+    parameters.bandwidth_budget = std::make_shared<BandwidthBudget>(0, 128);
+
+    auto session = handler()->create_session(parameters);
+    std::vector<TransferEvent> observed;
+    TransferEventGate gate(parameters.task, parameters.generation,
+        [&](const TransferEvent& event) { observed.push_back(event); });
+    TransferEventEmitter events(parameters.task, parameters.generation, gate);
+    TransferWriteBarrier writes;
+    session->run(events, writes, [] { return false; });
+
+    EXPECT_EQ(readFile(parameters.output_path), content);
+    EXPECT_EQ(parameters.flow_budget->active(), 0u);
+    EXPECT_EQ(parameters.write_buffer_budget->used_bytes(), 0u);
+    EXPECT_EQ(std::count_if(observed.begin(), observed.end(), [](const auto& event) {
+        return event.kind == TransferEventKind::Completed ||
+               event.kind == TransferEventKind::Failed ||
+               event.kind == TransferEventKind::Cancelled;
+    }), 1);
+    ASSERT_FALSE(observed.empty());
+    EXPECT_EQ(observed.back().kind, TransferEventKind::Completed);
+    server.stop();
+}
+
+TEST_F(FtpHandlerTest, TransferSessionCancellationDoesNotPublishDuplicateTerminalEvent) {
+    falcon::test::MockFtpServer server;
+    server.start();
+    server.set_file_content("/slow-session.bin", std::string(32 * 1024, 'f'));
+    server.set_chunk_delay_us(1000, 64);
+
+    TempDir dir;
+    TransferSessionParameters parameters;
+    parameters.task = {"ftp-session-test", 7002};
+    parameters.generation = 1;
+    parameters.url = ftpUrl(server.port(), "/slow-session.bin");
+    parameters.output_path = dir.file("slow-session.bin");
+    parameters.flow_budget = std::make_shared<DataFlowBudget>(1, 1, 1);
+    parameters.write_buffer_budget = std::make_shared<PendingWriteBudget>(128, 64);
+    parameters.bandwidth_budget = std::make_shared<BandwidthBudget>(0, 128);
+
+    auto session = handler()->create_session(parameters);
+    std::vector<TransferEvent> observed;
+    TransferEventGate gate(parameters.task, parameters.generation,
+        [&](const TransferEvent& event) { observed.push_back(event); });
+    TransferEventEmitter events(parameters.task, parameters.generation, gate);
+    TransferWriteBarrier writes;
+    std::atomic<bool> cancelled{false};
+    std::thread worker([&] {
+        session->run(events, writes, [&] { return cancelled.load(); });
+    });
+    for (int i = 0; i < 100 && !server.any_command("RETR"); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    if (!server.any_command("RETR")) {
+        cancelled.store(true);
+        writes.cancel_and_wait();
+        worker.join();
+        server.stop();
+        FAIL() << "FTP transfer session did not start RETR";
+        return;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    cancelled.store(true);
+    writes.cancel_and_wait();
+    worker.join();
+
+    EXPECT_EQ(parameters.flow_budget->active(), 0u);
+    EXPECT_EQ(parameters.write_buffer_budget->used_bytes(), 0u);
+    EXPECT_EQ(std::count_if(observed.begin(), observed.end(), [](const auto& event) {
+        return event.kind == TransferEventKind::Completed ||
+               event.kind == TransferEventKind::Failed ||
+               event.kind == TransferEventKind::Cancelled;
+    }), 0);
     server.stop();
 }
 

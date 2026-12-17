@@ -82,6 +82,13 @@ if(FALCON_ENABLE_BITTORRENT)
                                PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../plugins/bittorrent)
 endif()
 
+if(FALCON_ENABLE_FTP)
+    target_sources(falcon_protocols_tests PRIVATE unit/ftp_transfer_session_test.cpp)
+    target_include_directories(falcon_protocols_tests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../plugins/ftp)
+    target_compile_definitions(falcon_protocols_tests PRIVATE FALCON_ENABLE_FTP_PLUGIN)
+endif()
+
 if(FALCON_ENABLE_ED2K)
     target_sources(falcon_protocols_tests PRIVATE
         unit/ed2k_plugin_test.cpp

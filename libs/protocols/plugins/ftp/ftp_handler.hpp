@@ -8,7 +8,7 @@ namespace falcon {
 namespace protocols {
 
 /// FTP/FTPS protocol handler using libcurl
-class FtpHandler : public IProtocolHandler {
+class FtpHandler : public IProtocolHandler, public ITransferSessionProvider {
 public:
     FtpHandler();
     ~FtpHandler() override;
@@ -28,6 +28,9 @@ public:
                                          const DownloadOptions& options) override;
 
     void download(DownloadTask::Ptr task, IEventListener* listener) override;
+
+    [[nodiscard]] std::unique_ptr<TransferSession> create_session(
+        const TransferSessionParameters& parameters) override;
 
     void pause(DownloadTask::Ptr task) override;
 
