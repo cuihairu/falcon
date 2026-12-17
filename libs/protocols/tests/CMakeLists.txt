@@ -63,6 +63,7 @@ add_executable(falcon_protocols_tests
 # Conditional plugin tests
 if(FALCON_ENABLE_BITTORRENT)
     target_sources(falcon_protocols_tests PRIVATE unit/bittorrent_plugin_test.cpp)
+    target_sources(falcon_protocols_tests PRIVATE unit/bittorrent_transfer_session_test.cpp)
     target_sources(falcon_protocols_tests PRIVATE unit/bittorrent_parse_test.cpp)
     target_sources(falcon_protocols_tests PRIVATE unit/dht_node_test.cpp unit/dht_node_test_part2.cpp)
     target_sources(falcon_protocols_tests PRIVATE unit/pex_protocol_test.cpp)

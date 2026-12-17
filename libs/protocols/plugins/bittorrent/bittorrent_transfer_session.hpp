@@ -1,0 +1,72 @@
+#pragma once
+
+#include <falcon/protocol_handler.hpp>
+
+#include <functional>
+#include <memory>
+#include <stdexcept>
+
+namespace falcon::protocols {
+
+/// Callbacks emitted by a protocol-native torrent session. Piece scheduling
+/// remains inside the native engine; the core receives aggregate progress.
+struct BitTorrentSessionCallbacks {
+    std::function<void(Bytes, Bytes, BytesPerSecond)> piece_progress;
+    std::function<void(const SeedInfo&, const PeerCounts&)> telemetry;
+};
+
+/// One native torrent execution. Implementations own peer discovery, piece
+/// selection, verification and disk state; they never split work in the core.
+class BitTorrentNativeSession {
+public:
+    virtual ~BitTorrentNativeSession() = default;
+    /// Synchronous boundary: return only after peer/piece callbacks have
+    /// drained, and throw on terminal native-engine errors.
+    virtual void run(const TransferSessionParameters& parameters,
+                     const BitTorrentSessionCallbacks& callbacks,
+                     const std::function<bool()>& cancelled) = 0;
+};
+
+/// TransferSession adapter that maps native peer/piece callbacks to the
+/// shared event path. A single adapter owns exactly one native session object.
+class BitTorrentTransferSession final : public TransferSession {
+public:
+    using Factory = std::function<std::unique_ptr<BitTorrentNativeSession>(
+        const TransferSessionParameters&)>;
+
+    BitTorrentTransferSession(TransferSessionParameters parameters,
+                              const Factory& factory)
+        : parameters_(std::move(parameters)),
+          native_(factory ? factory(parameters_) : nullptr) {
+        if (!native_) throw std::invalid_argument("Native torrent session is null");
+    }
+
+    [[nodiscard]] const TransferSessionParameters& parameters() const noexcept override {
+        return parameters_;
+    }
+
+    void run(TransferEventEmitter& events, TransferWriteBarrier&,
+             const std::function<bool()>& cancelled) override {
+        BitTorrentSessionCallbacks callbacks;
+        callbacks.piece_progress = [&events](Bytes downloaded, Bytes total,
+                                             BytesPerSecond speed) {
+            events.emit(TransferEventKind::Progress, downloaded, total, speed);
+        };
+        callbacks.telemetry = [&events](const SeedInfo& seed,
+                                        const PeerCounts& peers) {
+            events.emit(TransferEventKind::Telemetry, seed.downloaded_bytes,
+                        seed.total_size, seed.upload_speed, {}, std::nullopt,
+                        seed, peers);
+        };
+        native_->run(parameters_, callbacks, cancelled);
+        if (!cancelled()) {
+            events.emit(TransferEventKind::Completed);
+        }
+    }
+
+private:
+    const TransferSessionParameters parameters_;
+    std::unique_ptr<BitTorrentNativeSession> native_;
+};
+
+}  // namespace falcon::protocols
