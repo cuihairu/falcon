@@ -82,6 +82,9 @@ public:
 class ITransferSessionProvider {
 public:
     virtual ~ITransferSessionProvider() = default;
+    /// Return null when a specific execution mode is not yet represented by
+    /// a native session. TaskManager then dispatches the handler's ordinary
+    /// path; providers become non-null-only when all modes have migrated.
     [[nodiscard]] virtual std::unique_ptr<TransferSession> create_session(
         const TransferSessionParameters& parameters) = 0;
 };

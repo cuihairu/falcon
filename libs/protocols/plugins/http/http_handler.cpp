@@ -148,6 +148,214 @@ bool recover_pending_output(DownloadTask::Ptr task, const FileInfo& info)
 
 }  // namespace
 
+#ifdef FALCON_USE_CURL
+namespace {
+
+struct HttpStreamContext {
+    const TransferSessionParameters* parameters = nullptr;
+    TransferEventEmitter* events = nullptr;
+    TransferWriteBarrier* writes = nullptr;
+    std::ofstream* output = nullptr;
+    const std::function<bool()>* cancelled = nullptr;
+    Bytes downloaded = 0;
+    Bytes last_reported = 0;
+    std::chrono::steady_clock::time_point last_report =
+        std::chrono::steady_clock::now();
+    CURL* curl = nullptr;
+    BytesPerSecond applied_rate = 0;
+};
+
+size_t http_stream_write_callback(char* data, size_t size, size_t count,
+                                  void* opaque) {
+    if (size != 0 && count > (std::numeric_limits<size_t>::max)() / size) return 0;
+    const auto bytes = size * count;
+    auto* context = static_cast<HttpStreamContext*>(opaque);
+    if (!context || !context->parameters || !context->output ||
+        !context->events || !context->writes || !context->cancelled) return 0;
+    const auto& parameters = *context->parameters;
+    std::size_t offset = 0;
+    while (offset < bytes) {
+        if ((*context->cancelled)()) return 0;
+        auto chunk = bytes - offset;
+        if (chunk > (std::numeric_limits<Bytes>::max)() - context->downloaded)
+            return 0;
+        if (parameters.write_buffer_budget)
+            chunk = (std::min)(chunk, parameters.write_buffer_budget->limit_bytes());
+        if (parameters.bandwidth_budget && parameters.bandwidth_budget->rate() > 0)
+            chunk = (std::min)(chunk, static_cast<std::size_t>(
+                parameters.bandwidth_budget->burst()));
+        if (chunk == 0) return 0;
+        std::optional<PendingWriteBudget::Reservation> reservation;
+        if (parameters.write_buffer_budget) {
+            reservation = parameters.write_buffer_budget->reserve(
+                chunk, std::chrono::hours(24), *context->cancelled);
+            if (!reservation) return 0;
+        }
+        if (parameters.bandwidth_budget &&
+            !parameters.bandwidth_budget->consume(
+                chunk, std::chrono::hours(24), *context->cancelled)) return 0;
+        const bool committed = context->writes->write([&] {
+            context->output->write(data + offset,
+                                   static_cast<std::streamsize>(chunk));
+            if (!*context->output) throw FileIOException("Failed to write HTTP stream");
+        });
+        if (!committed) return 0;
+        offset += chunk;
+        context->downloaded += chunk;
+        const auto now = std::chrono::steady_clock::now();
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            now - context->last_report).count();
+        if (elapsed >= 200 || offset == bytes) {
+            const auto speed = elapsed > 0
+                ? (context->downloaded - context->last_reported) * 1000 /
+                      static_cast<Bytes>(elapsed)
+                : 0;
+            context->events->emit(TransferEventKind::Progress,
+                context->downloaded,
+                parameters.file_info.total_size,
+                speed);
+            context->last_report = now;
+            context->last_reported = context->downloaded;
+        }
+    }
+    return bytes;
+}
+
+int http_stream_progress_callback(void* opaque, curl_off_t, curl_off_t,
+                                  curl_off_t, curl_off_t) {
+    auto* context = static_cast<HttpStreamContext*>(opaque);
+    if (!context || !context->cancelled || (*context->cancelled)()) return 1;
+    const auto rate = current_rate_limit(*context->parameters);
+    if (rate != context->applied_rate) {
+        curl_easy_setopt(context->curl, CURLOPT_MAX_RECV_SPEED_LARGE,
+                         static_cast<curl_off_t>(rate));
+        context->applied_rate = rate;
+    }
+    return 0;
+}
+
+class HttpStreamTransferSession final : public TransferSession {
+public:
+    explicit HttpStreamTransferSession(TransferSessionParameters parameters)
+        : parameters_(std::move(parameters)) {}
+
+    const TransferSessionParameters& parameters() const noexcept override {
+        return parameters_;
+    }
+
+    Capabilities capabilities() const noexcept override {
+        return {true, true, true};
+    }
+
+    void run(TransferEventEmitter& events, TransferWriteBarrier& writes,
+             const std::function<bool()>& cancelled) override {
+        if (cancelled()) return;
+        if (parameters_.output_path.empty())
+            throw FileIOException("HTTP output path is empty");
+        if (parameters_.flow_budget) {
+            const auto host = http_budget_host_key(parameters_.url);
+            auto lease = parameters_.flow_budget->acquire(
+                parameters_.task.node_id + ":" +
+                    std::to_string(parameters_.task.task_id), host,
+                std::chrono::hours(24), cancelled, parameters_.flow_weight);
+            if (!lease) return;
+            run_with_lease(events, writes, cancelled);
+            return;
+        }
+        run_with_lease(events, writes, cancelled);
+    }
+
+private:
+    void run_with_lease(TransferEventEmitter& events, TransferWriteBarrier& writes,
+                        const std::function<bool()>& cancelled) {
+        const auto temp_path = parameters_.output_path + ".falcon.tmp";
+        std::ofstream output(temp_path, std::ios::binary | std::ios::trunc);
+        if (!output) throw FileIOException("Cannot open HTTP temporary output: " + temp_path);
+        CURL* curl = curl_easy_init();
+        if (!curl) throw NetworkException("Failed to initialize CURL");
+        struct CurlCleanup { CURL* value; ~CurlCleanup() { curl_easy_cleanup(value); } } cleanup{curl};
+        CurlHeaderList headers;
+        CurlAuthStrings auth;
+        apply_common_curl_options(curl, parameters_.options, true, headers, auth);
+        HttpStreamContext context;
+        context.parameters = &parameters_;
+        context.events = &events;
+        context.writes = &writes;
+        context.output = &output;
+        context.cancelled = &cancelled;
+        context.curl = curl;
+        context.applied_rate = current_rate_limit(parameters_);
+        curl_easy_setopt(curl, CURLOPT_URL, parameters_.url.c_str());
+        curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+        curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, http_stream_write_callback);
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &context);
+        curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, http_stream_progress_callback);
+        curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &context);
+        curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+        if (parameters_.options.timeout_seconds > 0) {
+            curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
+            curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME,
+                static_cast<long>(parameters_.options.timeout_seconds));
+        }
+        curl_easy_setopt(curl, CURLOPT_MAX_RECV_SPEED_LARGE,
+                         static_cast<curl_off_t>(context.applied_rate));
+        const auto result = curl_easy_perform(curl);
+        output.flush();
+        const bool flush_ok = static_cast<bool>(output);
+        output.close();
+        if (cancelled()) return;
+        if (!flush_ok) throw FileIOException("Failed to flush HTTP temporary output");
+        if (result != CURLE_OK)
+            throw NetworkException(std::string("CURL error: ") + curl_easy_strerror(result));
+        long response_code = 0;
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response_code);
+        if (response_code < 200 || response_code >= 300)
+            throw NetworkException("HTTP error: " + std::to_string(response_code));
+
+        std::error_code ec;
+        const auto actual_size = std::filesystem::file_size(temp_path, ec);
+        if (ec) throw FileIOException("Cannot inspect HTTP temporary output: " + ec.message());
+        curl_off_t response_size = -1;
+        curl_easy_getinfo(curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &response_size);
+        if (response_size >= 0 && actual_size != static_cast<std::uint64_t>(response_size))
+            throw DownloadFailedException("HTTP body size does not match response Content-Length");
+        const auto expected = parameters_.file_info.expected_sha256;
+        if (!expected.empty()) {
+            VerificationInfo verification;
+            verification.algorithm = "sha-256";
+            verification.expected_hash = expected;
+            verification.status = VerificationStatus::InProgress;
+            events.emit(TransferEventKind::Verification, context.downloaded,
+                        parameters_.file_info.total_size, 0, {}, std::nullopt,
+                        std::nullopt, std::nullopt, verification);
+            const auto hash = FileHasher::verify_streaming(
+                temp_path, expected, HashAlgorithm::SHA256);
+            verification.calculated_hash = hash.calculated;
+            verification.status = hash.valid
+                ? VerificationStatus::Passed : VerificationStatus::Failed;
+            events.emit(TransferEventKind::Verification, context.downloaded,
+                        parameters_.file_info.total_size, 0, {}, std::nullopt,
+                        std::nullopt, std::nullopt, verification);
+            if (verification.status != VerificationStatus::Passed)
+                throw DownloadFailedException("HTTP SHA-256 verification failed");
+        }
+        std::string error;
+        if (!OutputCommitter::commit(temp_path, parameters_.output_path, &error))
+            throw FileIOException("Cannot publish HTTP output: " + error);
+        events.emit(TransferEventKind::OutputReady, context.downloaded,
+                    parameters_.file_info.total_size, 0, parameters_.output_path);
+        events.emit(TransferEventKind::Progress, actual_size, actual_size, 0);
+        if (events.emit(TransferEventKind::Completed, actual_size, actual_size))
+            (void)OutputCommitter::complete(parameters_.output_path);
+    }
+
+    TransferSessionParameters parameters_;
+};
+
+}  // namespace
+#endif
+
 class HttpHandler::Impl {
 public:
     Impl() {
@@ -977,6 +1185,23 @@ void HttpHandler::resume(DownloadTask::Ptr task, IEventListener* listener) {
 void HttpHandler::cancel(DownloadTask::Ptr task) {
     if (!task) return;
     impl_->cancel(task);
+}
+
+std::unique_ptr<TransferSession> HttpHandler::create_session(
+    const TransferSessionParameters& parameters) {
+#ifdef FALCON_USE_CURL
+    const auto& options = parameters.options;
+    // Keep Range and P2SP execution on their existing validated path until
+    // their schedulers have been moved behind the same native session API.
+    if (options.pull_multi_source || options.max_connections > 1 ||
+        options.resume_enabled) {
+        return {};
+    }
+    return std::make_unique<HttpStreamTransferSession>(parameters);
+#else
+    (void)parameters;
+    return {};
+#endif
 }
 
 std::unique_ptr<IProtocolHandler> create_http_handler() {

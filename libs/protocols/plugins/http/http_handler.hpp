@@ -8,7 +8,7 @@ namespace falcon {
 namespace protocols {
 
 /// HTTP/HTTPS protocol handler using libcurl
-class HttpHandler : public IProtocolHandler {
+class HttpHandler : public IProtocolHandler, public ITransferSessionProvider {
 public:
     HttpHandler();
     ~HttpHandler() override;
@@ -35,6 +35,9 @@ public:
     void resume(DownloadTask::Ptr task, IEventListener* listener) override;
 
     void cancel(DownloadTask::Ptr task) override;
+
+    [[nodiscard]] std::unique_ptr<TransferSession> create_session(
+        const TransferSessionParameters& parameters) override;
 
     [[nodiscard]] bool supports_resume() const override { return true; }
 

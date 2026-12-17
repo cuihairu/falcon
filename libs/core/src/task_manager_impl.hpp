@@ -832,7 +832,13 @@ private:
                 parameters.write_buffer_budget = write_budget_;
                 parameters.bandwidth_budget = bandwidth_budget_;
                 auto session = provider->create_session(parameters);
-                if (!session) throw std::runtime_error("Protocol returned no transfer session");
+                // A provider may decline a mode whose native scheduler has
+                // not yet migrated; the handler's ordinary path remains the
+                // execution route until that mode is implemented natively.
+                if (!session) {
+                    handler->download(task, this);
+                    return;
+                }
                 if (session->parameters().task != parameters.task ||
                     session->parameters().generation != generation) {
                     throw std::runtime_error("Transfer session identity does not match its task attempt");

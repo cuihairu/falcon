@@ -13,6 +13,112 @@
 // 本文件全部走 V1 curl 数据面。
 
 #include "http_handler_edges_test_common.hpp"
+#include <falcon/task_manager.hpp>
+
+TEST_F(HttpHandlerEdgesTest, NativeStreamSessionPublishesVerifiedOutput) {
+    TempDir dir;
+    FakeResponse response;
+    response.body = "native-session-body";
+    server().set_response("/native-session", response);
+
+    TransferSessionParameters parameters;
+    parameters.task = {"http-session-test", 1};
+    parameters.generation = 1;
+    parameters.url = server().url("/native-session");
+    parameters.output_path = dir.file("native.bin");
+    parameters.options.resume_enabled = false;
+    parameters.options.max_connections = 1;
+    parameters.file_info.url = parameters.url;
+    parameters.file_info.total_size = response.body.size();
+    parameters.file_info.expected_sha256 = FileHasher::calculate(
+        response.body.data(), response.body.size(), HashAlgorithm::SHA256);
+
+    auto session = handler()->create_session(parameters);
+    ASSERT_NE(session, nullptr);
+    std::vector<TransferEvent> events;
+    TransferEventGate gate(parameters.task, parameters.generation,
+        [&](const TransferEvent& event) { events.push_back(event); });
+    TransferEventEmitter emitter(parameters.task, parameters.generation, gate);
+    TransferWriteBarrier writes;
+    session->run(emitter, writes, [] { return false; });
+
+    EXPECT_EQ(readFile(parameters.output_path), response.body);
+    ASSERT_FALSE(events.empty());
+    EXPECT_EQ(events.back().kind, TransferEventKind::Completed);
+    ASSERT_TRUE(std::any_of(events.begin(), events.end(), [](const auto& event) {
+        return event.kind == TransferEventKind::Verification &&
+               event.verification_info &&
+               event.verification_info->status == VerificationStatus::Passed;
+    }));
+}
+
+TEST_F(HttpHandlerEdgesTest, TaskManagerRunsNativeHttpStreamSession) {
+    TempDir dir;
+    FakeResponse response;
+    response.body = "http-session-task-manager";
+    server().set_response("/task-manager-session", response);
+
+    TaskManagerConfig config;
+    config.node_id = "http-session-node";
+    config.cleanup_interval = std::chrono::seconds{0};
+    TaskManager manager(config);
+    manager.start();
+
+    DownloadOptions options;
+    options.resume_enabled = false;
+    options.max_connections = 1;
+    auto task = std::make_shared<DownloadTask>(801,
+        server().url("/task-manager-session"), options);
+    task->set_output_path(dir.file("task-manager.bin"));
+    FileInfo info;
+    info.url = task->url();
+    info.total_size = response.body.size();
+    info.expected_sha256 = FileHasher::calculate(
+        response.body.data(), response.body.size(), HashAlgorithm::SHA256);
+    task->set_file_info(info);
+    task->set_handler(std::make_shared<protocols::HttpHandler>());
+    ASSERT_EQ(manager.add_task(task), 801U);
+    ASSERT_TRUE(manager.start_task(801));
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds{3}));
+
+    EXPECT_EQ(task->status(), TaskStatus::Completed);
+    EXPECT_EQ(readFile(task->output_path()), response.body);
+    ASSERT_TRUE(task->get_verification().has_value());
+    EXPECT_EQ(task->get_verification()->status, VerificationStatus::Passed);
+    manager.stop();
+}
+
+TEST_F(HttpHandlerEdgesTest, NativeStreamSessionRejectsWrongDigestBeforePublish) {
+    TempDir dir;
+    FakeResponse response;
+    response.body = "must-not-be-published";
+    server().set_response("/bad-session-digest", response);
+
+    TransferSessionParameters parameters;
+    parameters.task = {"http-session-test", 2};
+    parameters.generation = 1;
+    parameters.url = server().url("/bad-session-digest");
+    parameters.output_path = dir.file("bad-digest.bin");
+    parameters.options.resume_enabled = false;
+    parameters.options.max_connections = 1;
+    parameters.file_info.expected_sha256 = std::string(64, '0');
+    auto session = handler()->create_session(parameters);
+    ASSERT_NE(session, nullptr);
+
+    std::vector<TransferEvent> events;
+    TransferEventGate gate(parameters.task, parameters.generation,
+        [&](const TransferEvent& event) { events.push_back(event); });
+    TransferEventEmitter emitter(parameters.task, parameters.generation, gate);
+    TransferWriteBarrier writes;
+    EXPECT_THROW(session->run(emitter, writes, [] { return false; }),
+                 DownloadFailedException);
+    EXPECT_FALSE(std::filesystem::exists(parameters.output_path));
+    EXPECT_TRUE(std::any_of(events.begin(), events.end(), [](const auto& event) {
+        return event.kind == TransferEventKind::Verification &&
+               event.verification_info &&
+               event.verification_info->status == VerificationStatus::Failed;
+    }));
+}
 
 
 //==============================================================================

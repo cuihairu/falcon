@@ -81,8 +81,10 @@ private:
 class SessionHandler final : public IProtocolHandler, public ITransferSessionProvider {
 public:
     explicit SessionHandler(bool should_throw = false,
-                            std::string expected_sha256 = {})
-        : should_throw_(should_throw), expected_sha256_(std::move(expected_sha256)) {}
+                            std::string expected_sha256 = {},
+                            bool decline_session = false)
+        : should_throw_(should_throw), expected_sha256_(std::move(expected_sha256)),
+          decline_session_(decline_session) {}
 
     std::string protocol_name() const override { return "memory"; }
     std::vector<std::string> supported_schemes() const override { return {"memory"}; }
@@ -95,8 +97,9 @@ public:
         info.total_size = 8;
         return info;
     }
-    void download(DownloadTask::Ptr, IEventListener*) override {
-        ADD_FAILURE() << "session capable handler must execute through TransferSession";
+    void download(DownloadTask::Ptr task, IEventListener*) override {
+        ++legacy_executions;
+        task->set_status(TaskStatus::Completed);
     }
     void pause(DownloadTask::Ptr) override {}
     void resume(DownloadTask::Ptr, IEventListener*) override {}
@@ -108,16 +111,19 @@ public:
 
     std::unique_ptr<TransferSession> create_session(
         const TransferSessionParameters& parameters) override {
+        if (decline_session_) return {};
         return std::make_unique<Session>(parameters, executions, should_throw_, expected_sha256_);
     }
 
     std::atomic<int> executions{0};
+    std::atomic<int> legacy_executions{0};
     std::atomic<int> stop_seeding_requests{0};
     std::atomic<TaskId> last_stop_seeding_task{0};
 
 private:
     bool should_throw_;
     std::string expected_sha256_;
+    bool decline_session_;
 };
 
 struct BlockingWriteState {
@@ -255,6 +261,24 @@ TEST(TaskManagerTransferSessionTest, StopSeedingRequestReachesProtocolHandler) {
     EXPECT_TRUE(task->stop_seeding_requested());
     EXPECT_EQ(handler->stop_seeding_requests.load(), 1);
     EXPECT_EQ(handler->last_stop_seeding_task.load(), 19U);
+}
+
+TEST(TaskManagerTransferSessionTest, DeclinedSessionUsesHandlerExecutionPath) {
+    TaskManagerConfig config;
+    config.node_id = "session-decline-node";
+    config.cleanup_interval = std::chrono::seconds{0};
+    TaskManager manager(config);
+    manager.start();
+
+    auto handler = std::make_shared<SessionHandler>(false, std::string{}, true);
+    auto task = std::make_shared<DownloadTask>(51, "memory://legacy", DownloadOptions{});
+    task->set_handler(handler);
+    ASSERT_EQ(manager.add_task(task), 51U);
+    ASSERT_TRUE(manager.start_task(51));
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds{2}));
+    EXPECT_EQ(handler->legacy_executions.load(), 1);
+    EXPECT_EQ(handler->executions.load(), 0);
+    manager.stop();
 }
 
 TEST(TaskManagerTransferSessionTest, SessionExceptionUsesTheSameFailureEventPath) {
