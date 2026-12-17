@@ -25,6 +25,7 @@
 #include <fstream>
 #include <functional>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <thread>
 #include <utility>
@@ -263,6 +264,14 @@ std::vector<MetalinkFile> MetalinkFileParser::parse(
         }
 
         sort_urls(mf.urls);
+        // Repeated URLs can appear with multiple locations or accidental
+        // duplicate entries. Keep the best-ranked occurrence so one resource
+        // plan cannot launch the same mirror task more than once.
+        std::set<std::string> seen_urls;
+        mf.urls.erase(std::remove_if(mf.urls.begin(), mf.urls.end(),
+            [&seen_urls](const MetalinkUrl& url) {
+                return !seen_urls.insert(url.url).second;
+            }), mf.urls.end());
 
         if (mf.urls.empty()) {
             throw std::runtime_error("metalink 无可用 HTTP/FTP 镜像: " +

@@ -47,6 +47,7 @@ using falcon::TaskStatus;
 using falcon::VerificationStatus;
 using falcon::protocols::HttpHandler;
 using falcon::protocols::metalink::MetalinkHandler;
+using falcon::protocols::metalink::MetalinkFileParser;
 using falcon::testscripts::FakeResponse;
 using falcon::testscripts::ScriptedHttpServer;
 using falcon::testscripts::TempDir;
@@ -556,6 +557,43 @@ TEST_F(MetalinkHandlerTest, MultiFileDocTakesFirstOnly) {
     EXPECT_EQ(read_file((dir_.path() / "first.bin").string()), kMirror1Body);
     EXPECT_FALSE(fs::exists((dir_.path() / "second.bin").string()));
     EXPECT_EQ(server().count_requests("/second.bin"), 0u);
+}
+
+TEST_F(MetalinkHandlerTest, ResourcePlanKeepsMetadataAndDeduplicatesMirrors) {
+    FakeResponse missing;
+    missing.status = 404;
+    missing.status_text = "Not Found";
+    missing.body = "missing";
+    server().set_response("/duplicate.bin", missing);
+    const auto mirror = server().url("/duplicate.bin");
+    const std::string doc = local_meta4(
+        "<file name=\"payload.bin\">"
+        "<size>22</size>"
+        "<hash type=\"sha-256\">" + std::string(kMirror1Sha256) + "</hash>"
+        "<url priority=\"1\">" + mirror + "</url>"
+        "<url priority=\"2\">" + mirror + "</url>"
+        "</file>");
+
+    const auto plan = MetalinkFileParser::parse(read_file(doc));
+    ASSERT_EQ(plan.size(), 1u);
+    EXPECT_EQ(plan.front().name, "payload.bin");
+    EXPECT_EQ(plan.front().size, 22u);
+    ASSERT_EQ(plan.front().hashes.size(), 1u);
+    EXPECT_EQ(plan.front().hashes.front().first, kMirror1Sha256);
+    EXPECT_EQ(plan.front().hashes.front().second,
+              falcon::HashAlgorithm::SHA256);
+    ASSERT_EQ(plan.front().urls.size(), 1u);
+    EXPECT_EQ(plan.front().urls.front().url, mirror);
+
+    DownloadOptions options;
+    options.max_retries = 0;
+    options.output_directory = dir_.string();
+    auto task = make_task(38, doc, options);
+    task->set_status(TaskStatus::Downloading);
+    EXPECT_THROW(handler_->download(task, nullptr), std::exception);
+    // HTTP HEAD 拒绝即结束该镜像。重复条目仍只规划/发起一次镜像任务。
+    EXPECT_EQ(server().count_requests("/duplicate.bin"), 1u);
+    EXPECT_FALSE(fs::exists((dir_.path() / "payload.bin").string()));
 }
 
 /// file 条目零镜像:解析层即拒绝(不进镜像循环,零网络请求)
