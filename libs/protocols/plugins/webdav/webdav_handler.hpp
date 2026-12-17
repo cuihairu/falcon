@@ -22,7 +22,7 @@ namespace falcon::protocols {
 /// timeout_seconds = 停滞看门狗（LOW_SPEED 语义，0 = 关；绝不映射
 /// CURLOPT_TIMEOUT 总时长硬帽——B6 P0 教训）；HEAD 探测保持总帽。
 /// 纯 http(s):// 的 WebDAV 文件 URL 无需本插件——GET 本就是普通 HTTP。
-class WebdavHandler : public IProtocolHandler {
+class WebdavHandler : public IProtocolHandler, public ITransferSessionProvider {
 public:
     WebdavHandler();
     ~WebdavHandler() override;
@@ -38,6 +38,8 @@ public:
     [[nodiscard]] FileInfo get_file_info(const std::string& url,
                                          const DownloadOptions& options) override;
     void download(DownloadTask::Ptr task, IEventListener* listener) override;
+    std::unique_ptr<TransferSession> create_session(
+        const TransferSessionParameters& parameters) override;
     void pause(DownloadTask::Ptr task) override;
     void resume(DownloadTask::Ptr task, IEventListener* listener) override;
     void cancel(DownloadTask::Ptr task) override;

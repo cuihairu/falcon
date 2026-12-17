@@ -16,6 +16,7 @@
 #include <falcon/download_options.hpp>
 #include <falcon/download_task.hpp>
 #include <falcon/exceptions.hpp>
+#include <falcon/transfer_session.hpp>
 
 #include "scripted_http_server.hpp"
 
@@ -24,6 +25,7 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <thread>
@@ -436,6 +438,80 @@ TEST_F(WebdavHandlerTest, Download4xxFailsWithoutRename) {
     // body 改名成成品。>=400 一律按失败收口，错误页绝不顶最终名
     EXPECT_THROW(handler()->download(task, nullptr), NetworkException);
     EXPECT_FALSE(fs::exists(dir.file("missing.bin")));
+}
+
+TEST_F(WebdavHandlerTest, TransferSessionDownloadsAndPublishesOutput) {
+    ScriptedHttpServer server;
+    server.start();
+    const std::string path = "/dav/session.bin";
+    FakeResponse ok;
+    ok.status = 200;
+    ok.body = "webdav transfer session payload";
+    server.set_response(path, ok);
+
+    DavTempDir dir;
+    TransferSessionParameters parameters;
+    parameters.task = {"webdav-session", 1};
+    parameters.generation = 1;
+    parameters.url = "dav://127.0.0.1:" + std::to_string(server.port()) + path;
+    parameters.output_path = dir.file("session.bin");
+    parameters.options.max_retries = 0;
+    parameters.flow_budget = std::make_shared<DataFlowBudget>(1, 1, 1);
+    parameters.write_buffer_budget = std::make_shared<PendingWriteBudget>(
+        1024 * 1024, 32 * 1024);
+    parameters.bandwidth_budget = std::make_shared<BandwidthBudget>(0, 64);
+
+    auto session = handler()->create_session(parameters);
+    ASSERT_NE(session, nullptr);
+    std::vector<TransferEvent> observed;
+    TransferEventGate gate(parameters.task, parameters.generation,
+        [&](const TransferEvent& event) { observed.push_back(event); });
+    TransferEventEmitter events(parameters.task, parameters.generation, gate);
+    TransferWriteBarrier writes;
+    session->run(events, writes, [] { return false; });
+
+    std::ifstream input(parameters.output_path, std::ios::binary);
+    const std::string actual{std::istreambuf_iterator<char>(input),
+                             std::istreambuf_iterator<char>()};
+    EXPECT_EQ(actual, ok.body);
+    ASSERT_FALSE(observed.empty());
+    EXPECT_EQ(observed.back().kind, TransferEventKind::Completed);
+    EXPECT_EQ(parameters.flow_budget->active(), 0u);
+    EXPECT_EQ(parameters.write_buffer_budget->used_bytes(), 0u);
+}
+
+TEST_F(WebdavHandlerTest, TransferSessionRejectsUnauthorizedWithoutPublishing) {
+    ScriptedHttpServer server;
+    server.start();
+    const std::string path = "/dav/private.bin";
+    FakeResponse denied;
+    denied.status = 401;
+    denied.status_text = "Unauthorized";
+    denied.body = "authentication required";
+    server.set_response(path, denied);
+
+    DavTempDir dir;
+    TransferSessionParameters parameters;
+    parameters.task = {"webdav-session", 2};
+    parameters.generation = 1;
+    parameters.url = "dav://127.0.0.1:" + std::to_string(server.port()) + path;
+    parameters.output_path = dir.file("private.bin");
+    parameters.options.max_retries = 0;
+    parameters.flow_budget = std::make_shared<DataFlowBudget>(1, 1, 1);
+    parameters.write_buffer_budget = std::make_shared<PendingWriteBudget>(
+        1024 * 1024, 32 * 1024);
+
+    auto session = handler()->create_session(parameters);
+    ASSERT_NE(session, nullptr);
+    TransferEventGate gate(parameters.task, parameters.generation, {});
+    TransferEventEmitter events(parameters.task, parameters.generation, gate);
+    TransferWriteBarrier writes;
+    EXPECT_THROW(session->run(events, writes, [] { return false; }),
+                 NetworkException);
+    EXPECT_FALSE(fs::exists(parameters.output_path));
+    EXPECT_FALSE(fs::exists(parameters.output_path + ".falcon.tmp"));
+    EXPECT_EQ(parameters.flow_budget->active(), 0u);
+    EXPECT_EQ(parameters.write_buffer_budget->used_bytes(), 0u);
 }
 
 TEST_F(WebdavHandlerTest, GetFileInfo4xxThrows) {

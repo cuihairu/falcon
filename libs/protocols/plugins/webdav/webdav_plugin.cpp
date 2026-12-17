@@ -21,6 +21,7 @@
 
 #include <falcon/exceptions.hpp>
 #include <falcon/logger.hpp>
+#include <falcon/output_committer.hpp>
 #include <falcon/protocols/fs_rename.hpp>
 
 // Without libcurl the handler still exists as a stub that refuses to
@@ -36,6 +37,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
+#include <filesystem>
+#include <limits>
+#include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -174,10 +179,281 @@ static void apply_dav_curl_options(CURL* curl,
     }
 }
 
+struct WebdavSessionContext {
+    const TransferSessionParameters* parameters = nullptr;
+    TransferEventEmitter* events = nullptr;
+    TransferWriteBarrier* writes = nullptr;
+    std::function<bool()> cancelled;
+    std::ofstream* file = nullptr;
+    BandwidthBudget* task_rate = nullptr;
+    Bytes start_offset = 0;
+    Bytes last_reported = 0;
+    Bytes received = 0;
+    std::chrono::steady_clock::time_point last_update =
+        std::chrono::steady_clock::now();
+    std::exception_ptr failure;
+};
+
+bool webdav_charge_task_rate(BandwidthBudget& budget,
+                             const TransferSessionParameters& parameters,
+                             Bytes bytes,
+                             const std::function<bool()>& cancelled) {
+    Bytes remaining = bytes;
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::seconds(30);
+    while (remaining > 0) {
+        const auto amount = (std::min)(remaining, Bytes{32 * 1024});
+        for (;;) {
+            if (cancelled()) return false;
+            const auto task_limit = current_rate_limit(parameters);
+            const auto option_limit = parameters.options.speed_limit;
+            budget.set_rate(task_limit == 0 ? option_limit
+                : option_limit == 0 ? task_limit : (std::min)(task_limit, option_limit));
+            if (budget.try_consume(amount)) break;
+            if (std::chrono::steady_clock::now() >= deadline) return false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        remaining -= amount;
+    }
+    return true;
+}
+
+size_t webdav_session_write(void* contents, size_t size, size_t nmemb,
+                            void* userp) {
+    auto* context = static_cast<WebdavSessionContext*>(userp);
+    if (!context || !context->parameters || !context->writes || !context->file)
+        return 0;
+    if (size != 0 && nmemb > (std::numeric_limits<size_t>::max)() / size)
+        return 0;
+    const size_t count = size * nmemb;
+    if (count == 0) return 0;
+    try {
+        if (context->cancelled() || context->writes->closed()) return 0;
+        std::optional<PendingWriteBudget::Reservation> reservation;
+        if (context->parameters->write_buffer_budget) {
+            reservation = context->parameters->write_buffer_budget->reserve(
+                count, std::chrono::seconds(30), context->cancelled);
+            if (!reservation) return 0;
+        }
+        const auto bytes = static_cast<Bytes>(count);
+        if (!webdav_charge_task_rate(*context->task_rate,
+                                     *context->parameters, bytes,
+                                     context->cancelled)) return 0;
+        if (context->parameters->bandwidth_budget &&
+            !context->parameters->bandwidth_budget->consume(
+                bytes, std::chrono::seconds(30), context->cancelled)) return 0;
+        if (!context->writes->write([&] {
+                context->file->write(static_cast<const char*>(contents),
+                                     static_cast<std::streamsize>(count));
+                if (!*context->file) {
+                    throw FileIOException("WebDAV: disk write failed");
+                }
+            })) return 0;
+        context->received += bytes;
+        return count;
+    } catch (...) {
+        context->failure = std::current_exception();
+        return 0;
+    }
+}
+
+Bytes webdav_file_size_or_zero(const std::string& path) {
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+    if (!file) return 0;
+    const auto end = file.tellg();
+    return end > 0 ? static_cast<Bytes>(end) : 0;
+}
+
+int webdav_session_progress(void* clientp, curl_off_t dltotal,
+                             curl_off_t dlnow, curl_off_t, curl_off_t) {
+    auto* context = static_cast<WebdavSessionContext*>(clientp);
+    if (!context || !context->parameters || !context->events) return 1;
+    if (context->cancelled() || context->writes->closed()) return 1;
+    const Bytes downloaded = context->start_offset +
+                             static_cast<Bytes>((std::max)(curl_off_t{0}, dlnow));
+    const Bytes total = dltotal > 0
+        ? context->start_offset + static_cast<Bytes>(dltotal) : 0;
+    const auto now = std::chrono::steady_clock::now();
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+        now - context->last_update);
+    if (elapsed.count() >= 200 && downloaded >= context->last_reported) {
+        const auto speed = elapsed.count() > 0
+            ? static_cast<BytesPerSecond>((downloaded - context->last_reported) *
+                1000 / static_cast<Bytes>(elapsed.count())) : 0;
+        context->events->emit(TransferEventKind::Progress, downloaded, total, speed);
+        context->last_reported = downloaded;
+        context->last_update = now;
+    }
+    return 0;
+}
+
+class WebdavTransferSession final : public TransferSession {
+public:
+    explicit WebdavTransferSession(TransferSessionParameters parameters)
+        : parameters_(std::move(parameters)) {}
+
+    const TransferSessionParameters& parameters() const noexcept override {
+        return parameters_;
+    }
+
+    Capabilities capabilities() const noexcept override {
+        return {static_cast<bool>(parameters_.flow_budget), true,
+                static_cast<bool>(parameters_.write_buffer_budget)};
+    }
+
+    void run(TransferEventEmitter& events, TransferWriteBarrier& writes,
+             const std::function<bool()>& cancelled) override {
+        if (cancelled()) return;
+        const auto endpoint = detail::parse_dav_url(parameters_.url,
+                                                     parameters_.options);
+        const std::string http_url = detail::to_http_url(endpoint);
+        const auto task_key = parameters_.task.node_id + ":" +
+                              std::to_string(parameters_.task.task_id);
+        const auto port = endpoint.port != 0 ? endpoint.port
+            : endpoint.secure ? 443 : 80;
+        std::optional<DataFlowBudget::Lease> flow;
+        if (parameters_.flow_budget) {
+            flow = parameters_.flow_budget->acquire(
+                task_key, endpoint.host + ":" + std::to_string(port),
+                std::chrono::seconds(30), cancelled, parameters_.flow_weight);
+            if (!flow) {
+                if (cancelled()) return;
+                throw NetworkException("WebDAV: timed out waiting for a data-flow slot");
+            }
+        }
+
+        const auto temp_path = parameters_.output_path + ".falcon.tmp";
+        BandwidthBudget task_rate(0, 1024 * 1024);
+        const auto& options = parameters_.options;
+        for (std::size_t attempt = 0; attempt <= options.max_retries; ++attempt) {
+            if (cancelled() || writes.closed()) return;
+            const Bytes start_offset = options.resume_enabled
+                ? webdav_file_size_or_zero(temp_path) : 0;
+            std::ofstream file(temp_path, std::ios::binary |
+                (start_offset > 0 ? std::ios::app : std::ios::trunc));
+            if (!file) throw FileIOException("WebDAV: failed to open output: " + temp_path);
+
+            CURL* curl = falcon::detail::inject_failure(
+                falcon::detail::InjectPoint::CurlEasyInit) ? nullptr : curl_easy_init();
+            if (!curl) throw NetworkException("WebDAV: failed to initialize CURL");
+            WebdavSessionContext context;
+            context.parameters = &parameters_;
+            context.events = &events;
+            context.writes = &writes;
+            context.cancelled = cancelled;
+            context.file = &file;
+            context.task_rate = &task_rate;
+            context.start_offset = start_offset;
+            context.last_reported = start_offset;
+
+            curl_easy_setopt(curl, CURLOPT_URL, http_url.c_str());
+            curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, webdav_session_write);
+            curl_easy_setopt(curl, CURLOPT_WRITEDATA, &context);
+            curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, webdav_session_progress);
+            curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &context);
+            curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+            apply_dav_curl_options(curl, options, endpoint);
+            // Session 由共享令牌桶实施可动态更新的任务速率；避免 curl 的
+            // 静态接收限速与同一预算重复叠加。
+            curl_easy_setopt(curl, CURLOPT_MAX_RECV_SPEED_LARGE,
+                             static_cast<curl_off_t>(0));
+            if (start_offset > 0) {
+                curl_easy_setopt(curl, CURLOPT_RESUME_FROM_LARGE,
+                                 static_cast<curl_off_t>(start_offset));
+            }
+            if (options.timeout_seconds > 0) {
+                curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
+                curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME,
+                                 static_cast<long>(options.timeout_seconds));
+            }
+
+            const CURLcode result = curl_easy_perform(curl);
+            long response_code = 0;
+            curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response_code);
+            curl_off_t content_length = -1;
+            curl_easy_getinfo(curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T,
+                              &content_length);
+            curl_easy_cleanup(curl);
+            file.flush();
+            const bool file_ok = static_cast<bool>(file);
+            file.close();
+            if (context.failure) std::rethrow_exception(context.failure);
+            if (cancelled() || writes.closed() ||
+                result == CURLE_ABORTED_BY_CALLBACK) return;
+            if (!file_ok) throw FileIOException("WebDAV: failed to flush output: " + temp_path);
+
+            if (response_code >= 400) {
+                std::error_code ec;
+                std::filesystem::remove(temp_path, ec);
+                if (response_code < 500) {
+                    throw NetworkException("WebDAV: server returned HTTP " +
+                                           std::to_string(response_code));
+                }
+            }
+
+            if (result == CURLE_OK && response_code < 400) {
+                if (content_length >= 0 && context.received !=
+                        static_cast<Bytes>(content_length)) {
+                    throw NetworkException("WebDAV: response length mismatch (received " +
+                        std::to_string(context.received) + " of " +
+                        std::to_string(content_length) + " bytes)");
+                }
+                const Bytes total = content_length >= 0
+                    ? start_offset + static_cast<Bytes>(content_length)
+                    : start_offset + context.received;
+                std::string commit_error;
+                bool committed = false;
+                if (!writes.write([&] {
+                        committed = OutputCommitter::commit(
+                            temp_path, parameters_.output_path, &commit_error);
+                    })) return;
+                if (!committed) {
+                    throw FileIOException("WebDAV: output publication failed: " +
+                                          commit_error);
+                }
+                events.emit(TransferEventKind::Progress, total, total, 0);
+                events.emit(TransferEventKind::OutputReady, total, total, 0,
+                            parameters_.output_path);
+                if (events.emit(TransferEventKind::Completed, total, total))
+                    (void)OutputCommitter::complete(parameters_.output_path);
+                return;
+            }
+
+            if (attempt >= options.max_retries) {
+                if (response_code >= 400) {
+                    throw NetworkException("WebDAV: server returned HTTP " +
+                                           std::to_string(response_code));
+                }
+                throw NetworkException(std::string("WebDAV: ") +
+                                       curl_easy_strerror(result));
+            }
+            auto delay = (std::min<std::uint64_t>(
+                options.retry_delay_seconds, 3600));
+            for (std::size_t retry = 0; retry < attempt && delay < 3600;
+                 ++retry) {
+                delay = delay > 1800 ? 3600 : delay * 2;
+            }
+            const auto deadline = std::chrono::steady_clock::now() +
+                                  std::chrono::seconds(delay);
+            while (!cancelled() && !writes.closed() &&
+                   std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    }
+
+private:
+    TransferSessionParameters parameters_;
+};
+
 } // namespace
 
 WebdavHandler::WebdavHandler() = default;
 WebdavHandler::~WebdavHandler() = default;
+
+std::unique_ptr<TransferSession> WebdavHandler::create_session(
+    const TransferSessionParameters& parameters) {
+    return std::make_unique<WebdavTransferSession>(parameters);
+}
 
 bool WebdavHandler::can_handle(const std::string& url) const {
     return url.rfind("dav://", 0) == 0 || url.rfind("davs://", 0) == 0;
