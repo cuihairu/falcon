@@ -151,6 +151,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [ ] DLC-077 [P1] 提取能力授权与权限同步（前置 074、076）。**验收**　仅授予传文件时拒绝浏览和任务控制，撤销送达后拒绝后续调用。
 - [ ] DLC-078 [P1] 解除 protocols 对互联实现的编译依赖（前置 075、077）。**验收**　清除重复 net 源文件注册，分别在只装下载、只装互联、两者并存配置中完成链接及无账号烟测。
 - [ ] DLC-079 [P1] 将 HTTP 三条下载路径接入 TransferSession（前置 031、032、033、034、035、036、040、041、044、045、046、047、048、050、052、053、054）。**验收**　HTTP handler 实现 `ITransferSessionProvider`；普通流、单源 Range、多源选择/分片都由新会话承载，保留严格响应校验、版本化断点、预算记账、完整性验证和 `OutputCommitter` 恢复；TaskManager 端到端测试覆盖三路径完成、暂停/取消、失败和单次终态。新入口不得调用旧任务虚表。
+  - [x] DLC-079a 补齐会话元数据与校验事件契约：会话参数携带上游 `FileInfo`（保留 Metalink 等来源给出的期望摘要）；验证状态通过值类型事件进入 TaskManager 快照。验证：VS2026 Release 显式重建相关目标；`falcon_transfer_session_tests` 5/5、`falcon_task_manager_transfer_session_tests` 5/5 通过。当前 Ninja/MSVC 本地依赖数据库仍显示 `#deps 0`，后续增量构建需注意头文件可能未触发重编。
 - [ ] DLC-080 [P1] 提供 Falcon::download 默认装配（前置 039、054）。**验收**　外部工程只链接下载入口，无需显式注册 HTTP 即可从本地源下载并校验结果；无需 daemon、账号和互联服务。
 - [ ] DLC-081 [P1] 验证安装包隔离（前置 080、078）。**验收**　在干净前缀分别安装 scheduler、connects、download，三个独立消费工程均可 find_package、编译与运行，无旧包别名依赖。
 - [ ] DLC-082 [P1] 完成应用端切换验收（前置 081、049、027、059）。**验收**　同一固定文件经 CLI、桌面与 daemon 分别下载，摘要一致；停止账号和发现服务后仍可完成。

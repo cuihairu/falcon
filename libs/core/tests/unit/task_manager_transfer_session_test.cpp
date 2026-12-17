@@ -17,9 +17,9 @@ namespace {
 class Session final : public TransferSession {
 public:
     Session(TransferSessionParameters parameters, std::atomic<int>& executions,
-            bool should_throw)
+            bool should_throw, std::string expected_sha256)
         : parameters_(std::move(parameters)), executions_(executions),
-          should_throw_(should_throw) {}
+          should_throw_(should_throw), expected_sha256_(std::move(expected_sha256)) {}
 
     const TransferSessionParameters& parameters() const noexcept override {
         return parameters_;
@@ -33,6 +33,7 @@ public:
         ASSERT_NE(parameters_.bandwidth_budget, nullptr);
         ASSERT_TRUE(parameters_.rate_limit_provider);
         EXPECT_EQ(current_rate_limit(parameters_), parameters_.rate_limit);
+        EXPECT_EQ(parameters_.file_info.expected_sha256, expected_sha256_);
         if (cancelled()) return;
         EXPECT_GT(parameters_.flow_weight, 0u);
         auto flow = parameters_.flow_budget->acquire(
@@ -56,6 +57,16 @@ public:
         peers.connections = 3;
         events.emit(TransferEventKind::Telemetry, 8, 8, 8, {}, std::nullopt,
                     seed, peers);
+        VerificationInfo verification;
+        verification.algorithm = "sha-256";
+        verification.expected_hash = parameters_.file_info.expected_sha256;
+        verification.status = VerificationStatus::InProgress;
+        events.emit(TransferEventKind::Verification, 8, 8, 0, {}, std::nullopt,
+                    std::nullopt, std::nullopt, verification);
+        verification.calculated_hash = "known-digest";
+        verification.status = VerificationStatus::Passed;
+        events.emit(TransferEventKind::Verification, 8, 8, 0, {}, std::nullopt,
+                    std::nullopt, std::nullopt, verification);
         if (should_throw_) throw std::runtime_error("session failure");
         events.emit(TransferEventKind::Completed, 8, 8);
     }
@@ -64,11 +75,14 @@ private:
     const TransferSessionParameters parameters_;
     std::atomic<int>& executions_;
     bool should_throw_;
+    std::string expected_sha256_;
 };
 
 class SessionHandler final : public IProtocolHandler, public ITransferSessionProvider {
 public:
-    explicit SessionHandler(bool should_throw = false) : should_throw_(should_throw) {}
+    explicit SessionHandler(bool should_throw = false,
+                            std::string expected_sha256 = {})
+        : should_throw_(should_throw), expected_sha256_(std::move(expected_sha256)) {}
 
     std::string protocol_name() const override { return "memory"; }
     std::vector<std::string> supported_schemes() const override { return {"memory"}; }
@@ -94,7 +108,7 @@ public:
 
     std::unique_ptr<TransferSession> create_session(
         const TransferSessionParameters& parameters) override {
-        return std::make_unique<Session>(parameters, executions, should_throw_);
+        return std::make_unique<Session>(parameters, executions, should_throw_, expected_sha256_);
     }
 
     std::atomic<int> executions{0};
@@ -103,6 +117,7 @@ public:
 
 private:
     bool should_throw_;
+    std::string expected_sha256_;
 };
 
 struct BlockingWriteState {
@@ -205,10 +220,13 @@ TEST(TaskManagerTransferSessionTest, OneScheduledWorkRunsOneSessionAndAppliesIts
     TaskManager manager(config);
     manager.start();
 
-    auto handler = std::make_shared<SessionHandler>();
+    auto handler = std::make_shared<SessionHandler>(false, "known-digest");
     DownloadOptions options;
     options.speed_limit = 123;
     auto task = std::make_shared<DownloadTask>(1, "memory://file", options);
+    FileInfo known_file_info;
+    known_file_info.expected_sha256 = "known-digest";
+    task->set_file_info(known_file_info);
     task->set_handler(handler);
     ASSERT_EQ(manager.add_task(task), 1U);
     ASSERT_TRUE(manager.start_task(1));
@@ -222,6 +240,9 @@ TEST(TaskManagerTransferSessionTest, OneScheduledWorkRunsOneSessionAndAppliesIts
     EXPECT_TRUE(task->get_seed_info().seeding_active);
     EXPECT_EQ(task->get_peer_counts().seeders, 2U);
     EXPECT_EQ(task->get_peer_counts().connections, 3U);
+    ASSERT_TRUE(task->get_verification().has_value());
+    EXPECT_EQ(task->get_verification()->status, VerificationStatus::Passed);
+    EXPECT_EQ(task->get_verification()->expected_hash, "known-digest");
 }
 
 TEST(TaskManagerTransferSessionTest, StopSeedingRequestReachesProtocolHandler) {

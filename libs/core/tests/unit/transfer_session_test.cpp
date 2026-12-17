@@ -89,6 +89,31 @@ TEST(TransferSessionTest, TelemetryCarriesPeerAndSeedingSnapshots) {
     EXPECT_EQ(accepted.front().peer_counts->connections, 6U);
 }
 
+TEST(TransferSessionTest, VerificationEventCarriesValueSnapshot) {
+    const TaskKey key{"node-a", 12};
+    std::vector<TransferEvent> accepted;
+    TransferEventGate gate(key, 3, [&](const TransferEvent& event) {
+        accepted.push_back(event);
+    });
+    TransferEventEmitter emitter(key, 3, gate);
+
+    VerificationInfo verification;
+    verification.algorithm = "sha-256";
+    verification.expected_hash = "expected";
+    verification.calculated_hash = "calculated";
+    verification.status = VerificationStatus::Failed;
+    EXPECT_TRUE(emitter.emit(TransferEventKind::Verification, 5, 5, 0, {},
+                             std::nullopt, std::nullopt, std::nullopt,
+                             verification));
+
+    ASSERT_EQ(accepted.size(), 1U);
+    ASSERT_TRUE(accepted.front().verification_info.has_value());
+    EXPECT_EQ(accepted.front().verification_info->expected_hash, "expected");
+    EXPECT_EQ(accepted.front().verification_info->calculated_hash, "calculated");
+    EXPECT_EQ(accepted.front().verification_info->status,
+              VerificationStatus::Failed);
+}
+
 TEST(TransferSessionTest, EventGateRejectsAnotherAttemptAndKeepsConcurrentDeliveryOrdered) {
     const TaskKey key{"node-a", 42};
     std::vector<std::uint64_t> delivered;

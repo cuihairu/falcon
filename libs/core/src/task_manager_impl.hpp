@@ -816,6 +816,7 @@ private:
                 parameters.generation = generation;
                 parameters.url = task->url();
                 parameters.output_path = task->output_path();
+                parameters.file_info = task->file_info();
                 parameters.options = task->options();
                 parameters.rate_limit = query_speed_limit(id);
                 parameters.rate_limit_provider = [this, id] {
@@ -860,6 +861,7 @@ private:
                         if (task->pause_requested() &&
                             (event.kind == TransferEventKind::Progress ||
                              event.kind == TransferEventKind::Telemetry ||
+                             event.kind == TransferEventKind::Verification ||
                              event.kind == TransferEventKind::OutputReady ||
                              event.kind == TransferEventKind::Completed)) return false;
                         return true;
@@ -925,6 +927,13 @@ private:
                 task->set_output_path(event.generation, event.value);
                 break;
             case TransferEventKind::Telemetry:
+                break;
+            case TransferEventKind::Verification:
+                if (event.verification_info) {
+                    task->update_verification(*event.verification_info);
+                } else {
+                    task->clear_verification();
+                }
                 break;
             case TransferEventKind::Completed:
                 task->set_status(event.generation, TaskStatus::Completed);

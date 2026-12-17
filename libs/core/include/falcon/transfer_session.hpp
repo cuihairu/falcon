@@ -25,6 +25,9 @@ struct TransferSessionParameters {
     TaskGeneration generation = 0;
     std::string url;
     std::string output_path;
+    /// Metadata attached by an upstream planner (for example a Metalink hash).
+    /// Protocol sessions may refine it and publish the result through FileInfo.
+    FileInfo file_info;
     DownloadOptions options;
     BytesPerSecond rate_limit = 0;
     std::uint32_t max_connections = 1;
@@ -44,7 +47,7 @@ struct TransferSessionParameters {
 }
 
 enum class TransferEventKind : std::uint8_t {
-    Preparing, Progress, FileInfo, OutputReady, Telemetry, Completed, Failed,
+    Preparing, Progress, FileInfo, OutputReady, Telemetry, Verification, Completed, Failed,
     Paused, Cancelled
 };
 
@@ -61,6 +64,7 @@ struct TransferEvent {
     std::optional<FileInfo> file_info;
     std::optional<SeedInfo> seed_info;
     std::optional<PeerCounts> peer_counts;
+    std::optional<VerificationInfo> verification_info;
 };
 
 /// The sole path from a protocol session back to task/application state.
@@ -227,12 +231,14 @@ public:
               BytesPerSecond speed = 0, std::string value = {},
               std::optional<FileInfo> info = std::nullopt,
               std::optional<SeedInfo> seed_info = std::nullopt,
-              std::optional<PeerCounts> peer_counts = std::nullopt) {
+              std::optional<PeerCounts> peer_counts = std::nullopt,
+              std::optional<VerificationInfo> verification_info = std::nullopt) {
         std::lock_guard<std::mutex> lock(mutex_);
         TransferEvent event{task_, generation_, ++next_sequence_,
                             kind, downloaded, total, speed, std::move(value),
                             std::move(info), std::move(seed_info),
-                            std::move(peer_counts)};
+                            std::move(peer_counts),
+                            std::move(verification_info)};
         return sink_.publish(event);
     }
 

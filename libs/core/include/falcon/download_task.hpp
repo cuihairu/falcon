@@ -25,17 +25,6 @@ class OutputReservation;
 class IProtocolHandler;
 class TransferWriteBarrier;
 
-/// 文件校验状态。协议层在开始校验和校验结束时发布；没有整文件校验
-/// 的协议不发布该状态。
-enum class VerificationStatus { InProgress, Passed, Failed };
-
-struct VerificationInfo {
-    std::string algorithm;        ///< 实际采用的算法（canonical 名 "sha-256" 等）
-    std::string expected_hash;    ///< 元数据期望值（hex）
-    std::string calculated_hash;  ///< 下载产物实际计算值（hex）
-    VerificationStatus status = VerificationStatus::InProgress;
-};
-
 /// Owned, point-in-time value returned to callers that need to observe a task
 /// without retaining a mutable DownloadTask object.
 struct TaskSnapshot {

@@ -6,6 +6,18 @@
 
 namespace falcon {
 
+/// Verification state published by a protocol session when it has a trusted
+/// digest to check against. Kept independent of DownloadTask so execution
+/// contracts can carry it without exposing mutable task state.
+enum class VerificationStatus { InProgress, Passed, Failed };
+
+struct VerificationInfo {
+    std::string algorithm;
+    std::string expected_hash;
+    std::string calculated_hash;
+    VerificationStatus status = VerificationStatus::InProgress;
+};
+
 /// Protocol-neutral seeding snapshot surfaced in a task snapshot.
 struct SeedInfo {
     std::uint64_t uploaded_bytes = 0;
