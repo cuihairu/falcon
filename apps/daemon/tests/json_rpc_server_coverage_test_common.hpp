@@ -251,6 +251,9 @@ protected:
     }
 
     void TearDown() override {
+        // Drain tasks created by RPC before detaching the server event bridge;
+        // this keeps completion notifications from racing fixture teardown.
+        engine_.wait_all();
         if (server_) server_->stop();
     }
 

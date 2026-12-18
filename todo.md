@@ -151,7 +151,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [ ] DLC-058 [P1] 接通 daemon 新建任务的多源选项（前置 003、030）。**验收**　RPC 显式指定多源和内容摘要后，两个本地来源均进入候选池；缺省关闭，重启配置一致。
   - [x] DLC-058a 在核心任务选项中保存调用方 SHA-256，并初始化任务内容元数据。验收：新建任务初始 `FileInfo` 保留调用方摘要；旧调用缺省为空。验证：VS2026 Release `falcon_core_tests` 构建成功，`DownloadTaskTest.CallerExpectedSha256SeedsInitialFileInfo` 1/1 通过。
   - [x] DLC-058b 持久化多源开关与内容摘要。验收：daemon 存储读写均保留两个选项，重开数据库后仍一致；旧记录仍按缺省读回。验证：VS2026 Release `falcon_daemon_storage_tests` 构建成功，`OptionsSerialization` 与 `MultiSourceOptionsSurviveStorageReopen` 2/2 通过。
-  - [ ] DLC-058c 接通创建任务 RPC 的严格解析、规范化与选项回读。验收：合法布尔值/64 位十六进制摘要往返；非法类型、长度或字符返回 `-32602`。验证：VS2026 Release 编译成功；非法输入用例通过。合法值用例断言通过，但 Windows RPC 测试 fixture 在 teardown 崩溃，需由 POSIX CI 完整复核。
+  - [x] DLC-058c 接通创建任务 RPC 的严格解析、规范化与选项回读。验收：合法布尔值/64 位十六进制摘要往返；非法类型、长度或字符返回 `-32602`。实现：严格解析并小写规范化 SHA-256，`falcon.task.options` 回读多源开关与摘要。验证：VS2026 Release `falcon_daemon_rpc_coverage_tests` 重建成功；新增有效值往返与缺省值、非法类型/长度/字符用例 2/2 通过；RPC coverage fixture 在 teardown 等待已创建任务后稳定退出。
   - [ ] DLC-058d 验证 RPC 创建的 HTTP 任务将摘要带入 P2SP 源查询，并把原始 URL 与发现到的本地来源纳入候选池。验收：本地双来源完成下载、终验通过；缺省关闭不查询。现有 Provider seam 和 daemon 注入已接通，跨平台端到端验证待完成。
 - [ ] DLC-059 [P1] 接通桌面多源设置（前置 058、004）。**验收**　同一请求分别经桌面进程内与 daemon 创建，比较开关与摘要，关闭时无节点查询。
   - [x] DLC-059a 将桌面 `DownloadOptions` 的多源开关和非空 SHA-256 序列化到 daemon RPC。验证：VS2026/MSVC 按项目 C++17、UTF-8 选项独立编译 `download_backend.cpp` 成功。
