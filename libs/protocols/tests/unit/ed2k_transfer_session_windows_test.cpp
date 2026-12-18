@@ -269,12 +269,7 @@ private:
                 Encoder rank;
                 rank.u16(queue_released_.load() ? 1 : 7);
                 if (!send_packet(client, 0x5C, rank.data())) return;
-                while (!stopping_.load() && !queue_released_.load()) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-                    if (!queue_released_.load() &&
-                        !send_packet(client, 0x5C, rank.data())) return;
-                }
-                if (stopping_.load()) return;
+                if (!queue_released_.load()) continue;
                 if (!send_packet(client, 0x55, {})) return;
             } else if (opcode == 0x47 && payload.size() >= 40) {
                 for (std::size_t i = 0; i < 3; ++i) {

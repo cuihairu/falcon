@@ -136,6 +136,9 @@ SessionOutcome run_peer_session(
         outcome.error = "connect failed: " + host + ":" + std::to_string(port);
         return outcome;
     }
+    const auto stop_requested = [&] {
+        return peer_stop_requested(cancel_flag, config);
+    };
 
     try {
         /* 1) 握手：Hello → HelloAnswer → eMuleInfo（对端以此判握手完成） */
@@ -152,7 +155,12 @@ SessionOutcome run_peer_session(
                 return outcome;
             }
             Packet pkt;
-            const int rc = recv_packet(sock, pkt, io_deadline);
+            const int rc = recv_packet(sock, pkt, io_deadline, stop_requested);
+            if (rc == -3) {
+                outcome.fatal = true;
+                outcome.error = "cancelled during handshake";
+                return outcome;
+            }
             if (rc == -1) {
                 outcome.fatal = true;
                 outcome.error = "handshake: peer did not answer hello in time";
@@ -214,7 +222,12 @@ SessionOutcome run_peer_session(
                 return outcome;
             }
             Packet pkt;
-            const int rc = recv_packet(sock, pkt, io_deadline);
+            const int rc = recv_packet(sock, pkt, io_deadline, stop_requested);
+            if (rc == -3) {
+                outcome.fatal = true;
+                outcome.error = "cancelled during hashset";
+                return outcome;
+            }
             if (rc == -1) {
                 outcome.fatal = true;
                 outcome.error = "hashset: peer did not answer in time";
@@ -328,10 +341,11 @@ SessionOutcome run_peer_session(
             const auto now = std::chrono::steady_clock::now();
             io_deadline = std::min(now + config.io_timeout, slot_deadline);
             Packet pkt;
-            const int rc = recv_packet(sock, pkt, io_deadline);
+            const int rc = recv_packet(sock, pkt, io_deadline, stop_requested);
             if (rc == -1) {
                 continue;  // 超时回总门判定
             }
+            if (rc == -3) continue;  // 返回循环顶部收口 pause/cancel
             if (rc != 0) {
                 outcome.fatal = true;
                 outcome.error = "queue: connection closed by peer";
@@ -398,7 +412,13 @@ SessionOutcome run_peer_session(
                 Packet pkt;
                 io_deadline =
                     std::chrono::steady_clock::now() + config.io_timeout;
-                const int rc = recv_packet(sock, pkt, io_deadline);
+                const int rc = recv_packet(sock, pkt, io_deadline,
+                                           stop_requested);
+                if (rc == -3) {
+                    outcome.fatal = true;
+                    outcome.error = "cancelled during transfer";
+                    return outcome;
+                }
                 if (rc == -1) {
                     outcome.fatal = true;
                     outcome.error = "transfer: peer stalled at " +

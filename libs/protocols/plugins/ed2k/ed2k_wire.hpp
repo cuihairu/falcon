@@ -16,11 +16,13 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -424,10 +426,11 @@ inline int connect_with_timeout(const std::string& host, uint16_t port,
     return 0;
 }
 
-/// select 控时的阻塞 recv（读满 want 或对端关闭/超时）
-/// 返回：读到字节数；0 = 对端有序关闭；-1 = 超时；-2 = 错误
+/// select 控时的阻塞 recv（读满 want 或对端关闭/超时/取消）
+/// 返回：读到字节数；0 = 对端有序关闭；-1 = 超时；-2 = 错误；-3 = stop 请求
 inline int64_t recv_full(const SocketHandle& sock, uint8_t* buf, size_t want,
-                         std::chrono::steady_clock::time_point deadline) {
+                         std::chrono::steady_clock::time_point deadline,
+                         const std::function<bool()>& stop_requested = {}) {
     size_t got = 0;
     while (got < want) {
         const int64_t remain = ms_until(deadline);
@@ -437,9 +440,12 @@ inline int64_t recv_full(const SocketHandle& sock, uint8_t* buf, size_t want,
         fd_set rfds;
         FD_ZERO(&rfds);
         FD_SET(sock.raw(), &rfds);
+        // Poll in short slices so a protocol session can observe pause/cancel
+        // while the peer is silent (notably while queued for an upload slot).
+        const int64_t wait_ms = std::min<int64_t>(remain, 100);
         timeval tv{};
-        tv.tv_sec = static_cast<long>(remain / 1000);
-        tv.tv_usec = static_cast<long>((remain % 1000) * 1000);
+        tv.tv_sec = static_cast<long>(wait_ms / 1000);
+        tv.tv_usec = static_cast<long>((wait_ms % 1000) * 1000);
 #ifdef _WIN32
         const int rc = ::select(0, &rfds,
 #else
@@ -447,7 +453,9 @@ inline int64_t recv_full(const SocketHandle& sock, uint8_t* buf, size_t want,
 #endif
                                 nullptr, nullptr, &tv);
         if (rc == 0) {
-            return -1;
+            if (stop_requested && stop_requested()) return -3;
+            if (ms_until(deadline) <= 0) return -1;
+            continue;
         }
         if (rc < 0) {
             return socket_call_interrupted() ? -1 : -2;
@@ -533,25 +541,29 @@ inline bool send_ed2k_packet(const SocketHandle& sock, uint8_t opcode,
 }
 
 /// 收一包（自动区分 0xE3/0xC5 包封）
-/// 返回 0 = 包就绪；-1 = 超时；-2 = 对端关闭/错误
+/// 返回 0 = 包就绪；-1 = 超时；-2 = 对端关闭/错误；-3 = stop 请求
 inline int recv_packet(const SocketHandle& sock, Packet& out,
-                       std::chrono::steady_clock::time_point deadline) {
+                       std::chrono::steady_clock::time_point deadline,
+                       const std::function<bool()>& stop_requested = {}) {
     uint8_t head[5] = {};
-    const int64_t n = recv_full(sock, head, 1, deadline);
+    const int64_t n = recv_full(sock, head, 1, deadline, stop_requested);
+    if (n == -3) return -3;
     if (n <= 0) {
         return n == 0 ? -2 : -1;
     }
     out.proto = head[0];
     uint32_t length = 0;
     if (out.proto == kProtoEmule) {
-        const int64_t r = recv_full(sock, head, 2, deadline);
+        const int64_t r = recv_full(sock, head, 2, deadline, stop_requested);
+        if (r == -3) return -3;
         if (r < 2) {
             return r < 0 ? -1 : -2;
         }
         ByteReader rd(head, 2);
         length = rd.u16();
     } else if (out.proto == kProtoEdonkey) {
-        const int64_t r = recv_full(sock, head, 4, deadline);
+        const int64_t r = recv_full(sock, head, 4, deadline, stop_requested);
+        if (r == -3) return -3;
         if (r < 4) {
             return r < 0 ? -1 : -2;
         }
@@ -568,7 +580,8 @@ inline int recv_packet(const SocketHandle& sock, Packet& out,
     if (length > kMaxPacketBytes) {
         throw protocol_error("packet too large: " + std::to_string(length));
     }
-    const int64_t r = recv_full(sock, head, 1, deadline);
+    const int64_t r = recv_full(sock, head, 1, deadline, stop_requested);
+    if (r == -3) return -3;
     if (r <= 0) {
         return r < 0 ? -1 : -2;
     }
@@ -577,7 +590,9 @@ inline int recv_packet(const SocketHandle& sock, Packet& out,
     out.payload.assign(body_len, 0);
     if (body_len > 0) {
         const int64_t body =
-            recv_full(sock, out.payload.data(), body_len, deadline);
+            recv_full(sock, out.payload.data(), body_len, deadline,
+                      stop_requested);
+        if (body == -3) return -3;
         if (body < static_cast<int64_t>(body_len)) {
             return body < 0 ? -1 : -2;
         }

@@ -345,15 +345,7 @@ private:
                     return;
                 }
                 if (mode_ == Mode::kStallQueue && !queue_released_.load()) {
-                    // 周期性队列心跳让客户端能及时观察 pause/cancel，
-                    // 同时保持真实队列等待语义。
-                    while (!stop_ && !queue_released_.load()) {
-                        std::this_thread::sleep_for(
-                            std::chrono::milliseconds(50));
-                        if (!queue_released_.load() &&
-                            !send_packet(conn, 0x5C, rank.data())) return;
-                    }
-                    if (stop_) return;
+                    continue;  // 静默排队；接收侧必须能及时观察 pause/cancel
                 }
                 if (!send_packet(conn, 0x55, {})) {
                     return;
