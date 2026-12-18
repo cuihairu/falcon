@@ -15,6 +15,7 @@
 #include <falcon/download_task.hpp>
 
 #include <atomic>
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <memory>
@@ -26,6 +27,10 @@ namespace {
 
 using namespace falcon::desktop;
 using json = nlohmann::json;
+
+std::string test_output_directory() {
+    return std::filesystem::temp_directory_path().string();
+}
 
 // download() 阻塞到任务进入 Paused/终态（同 json_rpc_client_test 的 harness）
 class BlockingHandler final : public falcon::IProtocolHandler {
@@ -305,13 +310,16 @@ protected:
             if (all_done) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
+        // The websocket RPC reader owns a long-lived server-side connection;
+        // disconnect it before stopping the server so its worker can exit.
+        daemon_backend_.reset();
         if (server_) server_->stop();
     }
 
     /// 添加一个活动任务并等待 daemon 侧进入 active
     falcon::TaskId add_active_task(const std::string& name) {
         falcon::DownloadOptions options;
-        options.output_directory = "/tmp";
+        options.output_directory = test_output_directory();
         auto result = daemon_backend_->add_task("test://" + name, options, true);
         EXPECT_TRUE(result.ok) << result.error;
         EXPECT_NE(result.id, 0u);
@@ -348,9 +356,9 @@ TEST_F(DownloadBackendTest, DaemonAddTaskRoundTrip) {
     // daemon 的 tellStatus 路径 = dir + URL 推断文件名；
     // 未传 out 选项时 handler 的 file_info 不参与
     // 拼接口径是 std::filesystem::path（原生分隔符），不能钉死 POSIX 字面量：
-    // Windows 下同一份语义产出 "/tmp\backend-add"
+    // Windows 下同一份语义使用原生路径分隔符。
     const auto expected_output =
-        (std::filesystem::path("/tmp") / "backend-add").string();
+        (std::filesystem::path(test_output_directory()) / "backend-add").string();
     EXPECT_EQ(tasks[0].output_path, expected_output);
     EXPECT_EQ(tasks[0].total_bytes, 0u);
     EXPECT_EQ(tasks[0].priority, falcon::TaskPriority::Normal);
@@ -393,6 +401,67 @@ TEST_F(DownloadBackendTest, DaemonPauseResumePriorityRemove) {
     EXPECT_EQ(daemon_backend_->remove_finished_tasks(), 0u);
 }
 
+TEST_F(DownloadBackendTest, DaemonNativeTaskLifecycleKeepsGid) {
+    const auto gid = add_active_task("native-lifecycle");
+    ASSERT_NE(gid, 0u);
+
+    const auto wait_for_status = [this, gid](falcon::TaskStatus expected) {
+        for (int i = 0; i < 2500; ++i) {
+            for (const auto& snapshot : daemon_backend_->fetch_tasks()) {
+                if (snapshot.id == gid && snapshot.status == expected) return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return false;
+    };
+
+    ASSERT_TRUE(wait_for_status(falcon::TaskStatus::Downloading));
+    ASSERT_TRUE(daemon_backend_->pause_task(gid));
+    ASSERT_TRUE(wait_for_status(falcon::TaskStatus::Paused));
+
+    const auto paused = daemon_backend_->fetch_tasks();
+    ASSERT_EQ(std::count_if(paused.begin(), paused.end(), [gid](const auto& item) {
+                  return item.id == gid;
+              }), 1);
+    const auto paused_task = engine_.get_task(gid);
+    ASSERT_TRUE(paused_task);
+    EXPECT_EQ(paused_task->id(), gid);
+
+    const bool resumed_request = daemon_backend_->resume_task(gid);
+    ASSERT_TRUE(resumed_request)
+        << "task status after rejected resume: "
+        << static_cast<int>(engine_.get_task(gid)->status());
+    ASSERT_TRUE(wait_for_status(falcon::TaskStatus::Downloading));
+    const auto resumed = daemon_backend_->fetch_tasks();
+    ASSERT_EQ(std::count_if(resumed.begin(), resumed.end(), [gid](const auto& item) {
+                  return item.id == gid;
+              }), 1);
+    const auto resumed_task = engine_.get_task(gid);
+    ASSERT_TRUE(resumed_task);
+    EXPECT_EQ(resumed_task->id(), gid);
+}
+
+TEST_F(DownloadBackendTest, DaemonAddUriMultiSourceOptionsRoundTrip) {
+    falcon::DownloadOptions options;
+    options.output_directory = test_output_directory();
+    options.pull_multi_source = true;
+    options.expected_sha256 = std::string(64, 'b');
+
+    const auto result = daemon_backend_->add_task(
+        "test://multi-source-options", options, true);
+    ASSERT_TRUE(result.ok) << result.error;
+    const auto task = engine_.get_task(result.id);
+    ASSERT_TRUE(task);
+    EXPECT_TRUE(task->options().pull_multi_source);
+    EXPECT_EQ(task->options().expected_sha256, options.expected_sha256);
+
+    const auto default_id = add_active_task("multi-source-defaults");
+    const auto default_task = engine_.get_task(default_id);
+    ASSERT_TRUE(default_task);
+    EXPECT_FALSE(default_task->options().pull_multi_source);
+    EXPECT_TRUE(default_task->options().expected_sha256.empty());
+}
+
 TEST_F(DownloadBackendTest, DaemonRejectsUnsupportedUrl) {
     falcon::DownloadOptions options;
     auto result = daemon_backend_->add_task("no-such-scheme://x", options, true);
@@ -426,7 +495,7 @@ TEST_F(DownloadBackendTest, DaemonWakeCallbackOnNotification) {
 
 TEST_F(DownloadBackendTest, DaemonSeedStatsSnapshotRoundtripAndStopSeeding) {
     falcon::DownloadOptions options;
-    options.output_directory = "/tmp";
+    options.output_directory = test_output_directory();
     auto result = daemon_backend_->add_task("seed://roundtrip", options, true);
     ASSERT_TRUE(result.ok) << result.error;
     const auto id = result.id;
@@ -492,7 +561,7 @@ TEST_F(DownloadBackendTest, DaemonSeedStatsSnapshotRoundtripAndStopSeeding) {
 // → daemon tellStatus numSeeders/connections → 桌面快照可空字段
 TEST_F(DownloadBackendTest, DaemonPeerCountsSnapshotRoundtrip) {
     falcon::DownloadOptions options;
-    options.output_directory = "/tmp";
+    options.output_directory = test_output_directory();
     auto result = daemon_backend_->add_task("peers://roundtrip", options, true);
     ASSERT_TRUE(result.ok) << result.error;
     const auto id = result.id;
@@ -550,7 +619,7 @@ TEST_F(DownloadBackendTest, DaemonSingleSourceTaskKeepsExtensionFieldsUnset) {
 // → daemon tellStatus verification* 字段组 → 桌面快照结构体
 TEST_F(DownloadBackendTest, DaemonVerificationSnapshotRoundtrip) {
     falcon::DownloadOptions options;
-    options.output_directory = "/tmp";
+    options.output_directory = test_output_directory();
     auto result = daemon_backend_->add_task("verify://roundtrip", options, true);
     ASSERT_TRUE(result.ok) << result.error;
     const auto id = result.id;
@@ -604,7 +673,7 @@ TEST_F(DownloadBackendTest, DaemonApplySeedDefaultsSentinelAndExplicit) {
 
     // 哨兵路径（IPC/扩展）：seed_ratio < 0 → 全局默认填充（两字段同填）
     falcon::DownloadOptions sentinel;
-    sentinel.output_directory = "/tmp";
+    sentinel.output_directory = test_output_directory();
     sentinel.seed_ratio = -1.0;
     auto r1 = daemon_backend_->add_task("test://seed-sentinel", sentinel, true);
     ASSERT_TRUE(r1.ok) << r1.error;
@@ -615,7 +684,7 @@ TEST_F(DownloadBackendTest, DaemonApplySeedDefaultsSentinelAndExplicit) {
 
     // 显式路径（对话框）：>= 0 两字段原样透传，不被全局默认覆写
     falcon::DownloadOptions explicit_opts;
-    explicit_opts.output_directory = "/tmp";
+    explicit_opts.output_directory = test_output_directory();
     explicit_opts.seed_ratio = 0.5;
     explicit_opts.seed_time_minutes = 30;
     auto r2 = daemon_backend_->add_task("test://seed-explicit", explicit_opts, true);
@@ -637,7 +706,7 @@ TEST_F(DownloadBackendTest, DaemonAddUriSeedOptionStringAndClamp) {
     falcon::daemon::rpc::JsonRpcError err;
     auto gid = client.add_uri(
         {"seed://clamp"},
-        json{{"seed-ratio", "-3.5"}, {"seed-time", "-7"}, {"dir", "/tmp"}},
+        json{{"seed-ratio", "-3.5"}, {"seed-time", "-7"}, {"dir", test_output_directory()}},
         &err);
     ASSERT_TRUE(gid) << (err.message.empty() ? "addUri failed" : err.message);
     const auto id = falcon::daemon::rpc::task_id_from_gid(*gid);
@@ -650,7 +719,7 @@ TEST_F(DownloadBackendTest, DaemonAddUriSeedOptionStringAndClamp) {
     // 数值形态 + 合法值原样接受
     auto gid2 = client.add_uri(
         {"seed://clamp2"},
-        json{{"seed-ratio", 1.5}, {"seed-time", 45}, {"dir", "/tmp"}},
+        json{{"seed-ratio", 1.5}, {"seed-time", 45}, {"dir", test_output_directory()}},
         &err);
     ASSERT_TRUE(gid2) << (err.message.empty() ? "addUri failed" : err.message);
     const auto id2 = falcon::daemon::rpc::task_id_from_gid(*gid2);
@@ -682,7 +751,7 @@ TEST_F(DownloadBackendTest, DaemonAddUriAutoFileRenamingMapped) {
     // auto_file_renaming 透传为 auto-file-renaming 键（daemon 侧解析回
     // DownloadOptions），否则「同名不覆盖」在 daemon 模式失守
     falcon::DownloadOptions options;
-    options.output_directory = "/tmp";
+    options.output_directory = test_output_directory();
     options.auto_file_renaming = true;
     const auto result = daemon_backend_->add_task("test://rename-flag", options, false);
     ASSERT_TRUE(result.ok) << result.error;
