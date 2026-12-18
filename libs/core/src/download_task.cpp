@@ -11,7 +11,10 @@
 namespace falcon {
 
 DownloadTask::DownloadTask(TaskId id, std::string url, DownloadOptions options)
-    : id_(id), url_(std::move(url)), options_(std::move(options)) {}
+    : id_(id), url_(std::move(url)), options_(std::move(options)) {
+    file_info_.url = url_;
+    file_info_.expected_sha256 = options_.expected_sha256;
+}
 
 DownloadTask::~DownloadTask() {
     // Ensure task is cancelled if still active

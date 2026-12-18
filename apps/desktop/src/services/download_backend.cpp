@@ -328,6 +328,10 @@ nlohmann::json options_to_rpc(const falcon::DownloadOptions& options) {
     // 缺省显式写 false 与键缺席同语义（原样透传，无行为变化）
     out["auto-file-renaming"] = options.auto_file_renaming ? "true" : "false";
     out["seed-time"] = std::to_string(options.seed_time_minutes);
+    out["pull-multi-source"] = options.pull_multi_source ? "true" : "false";
+    if (!options.expected_sha256.empty()) {
+        out["expected-sha256"] = options.expected_sha256;
+    }
     const auto cookie = options.headers.find("Cookie");
     if (cookie != options.headers.end() && !cookie->second.empty()) {
         out["header"] = nlohmann::json::array({"Cookie: " + cookie->second});

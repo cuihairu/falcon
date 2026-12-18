@@ -369,6 +369,8 @@ TEST_F(TaskStorageTest, OptionsSerialization) {
     record.options.auto_file_renaming = true;
     record.options.conditional_get = true;
     record.options.file_allocation = "prealloc";
+    record.options.pull_multi_source = true;
+    record.options.expected_sha256 = std::string(64, 'a');
 
     TaskId id = storage_->create_task(record);
 
@@ -386,6 +388,8 @@ TEST_F(TaskStorageTest, OptionsSerialization) {
     EXPECT_TRUE(retrieved->options.auto_file_renaming);
     EXPECT_TRUE(retrieved->options.conditional_get);
     EXPECT_EQ("prealloc", retrieved->options.file_allocation);
+    EXPECT_TRUE(retrieved->options.pull_multi_source);
+    EXPECT_EQ(std::string(64, 'a'), retrieved->options.expected_sha256);
 }
 
 TEST_F(TaskStorageTest, P2spShareOptionRoundTripAndLegacyRows) {

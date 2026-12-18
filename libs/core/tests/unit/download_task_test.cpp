@@ -95,6 +95,16 @@ TEST_F(DownloadTaskTest, FileInfo) {
     EXPECT_EQ(task->total_bytes(), 1024 * 1024);
 }
 
+TEST_F(DownloadTaskTest, CallerExpectedSha256SeedsInitialFileInfo) {
+    options_.expected_sha256 = std::string(64, 'a');
+    auto task = std::make_shared<DownloadTask>(
+        41, "https://example.com/content.bin", options_);
+
+    EXPECT_EQ(task->file_info().url, task->url());
+    EXPECT_EQ(task->file_info().expected_sha256,
+              options_.expected_sha256);
+}
+
 TEST_F(DownloadTaskTest, OutputPath) {
     auto task = std::make_shared<DownloadTask>(6, "https://example.com/file.zip", options_);
 

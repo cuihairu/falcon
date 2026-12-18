@@ -1415,8 +1415,13 @@ void HttpHandler::cancel(DownloadTask::Ptr task) {
 std::unique_ptr<TransferSession> HttpHandler::create_session(
     const TransferSessionParameters& parameters) {
 #ifdef FALCON_USE_CURL
-    const auto& options = parameters.options;
-    const auto& info = parameters.file_info;
+    auto session_parameters = parameters;
+    if (session_parameters.file_info.expected_sha256.empty()) {
+        session_parameters.file_info.expected_sha256 =
+            session_parameters.options.expected_sha256;
+    }
+    const auto& options = session_parameters.options;
+    const auto& info = session_parameters.file_info;
     const bool has_digest =
         SegmentedPuller::is_sha256_hex(info.expected_sha256);
     std::vector<PullSource> source_pool;
@@ -1444,11 +1449,12 @@ std::unique_ptr<TransferSession> HttpHandler::create_session(
     if (plan.execution == TransferExecution::MultiSourcePickOne ||
         plan.execution == TransferExecution::MultiSourceShards) {
         return std::make_unique<HttpP2spTransferSession>(
-            parameters, std::move(source_pool));
+            std::move(session_parameters), std::move(source_pool));
     }
     if (!options.pull_multi_source) {
         if (plan.execution == TransferExecution::SingleSourceRanges)
-            return std::make_unique<HttpRangeTransferSession>(parameters);
+            return std::make_unique<HttpRangeTransferSession>(
+                std::move(session_parameters));
     }
 
     // The stream session currently owns only no-resume, one-connection work.
@@ -1456,7 +1462,8 @@ std::unique_ptr<TransferSession> HttpHandler::create_session(
     // and checkpoint state are session-native.
     if (options.pull_multi_source || options.max_connections > 1 ||
         options.resume_enabled) return {};
-    return std::make_unique<HttpStreamTransferSession>(parameters);
+    return std::make_unique<HttpStreamTransferSession>(
+        std::move(session_parameters));
 #else
     (void)parameters;
     return {};

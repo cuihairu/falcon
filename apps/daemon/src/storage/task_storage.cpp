@@ -994,6 +994,9 @@ public:
         if (opts.pull_multi_source) {
             j["pull_multi_source"] = true;
         }
+        if (!opts.expected_sha256.empty()) {
+            j["expected_sha256"] = opts.expected_sha256;
+        }
         if (opts.pull_probe_timeout_ms != 3000) {
             j["pull_probe_timeout_ms"] = opts.pull_probe_timeout_ms;
         }
@@ -1045,6 +1048,9 @@ public:
         // deserializes byte-identical to pre-upgrade behavior).
         if (j.contains("pull_multi_source") && j["pull_multi_source"].is_boolean()) {
             opts.pull_multi_source = j["pull_multi_source"].get<bool>();
+        }
+        if (j.contains("expected_sha256") && j["expected_sha256"].is_string()) {
+            opts.expected_sha256 = j["expected_sha256"].get<std::string>();
         }
         if (j.contains("pull_probe_timeout_ms") && j["pull_probe_timeout_ms"].is_number()) {
             opts.pull_probe_timeout_ms = j["pull_probe_timeout_ms"];

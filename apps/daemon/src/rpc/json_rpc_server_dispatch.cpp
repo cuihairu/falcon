@@ -20,6 +20,7 @@
 #endif
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <filesystem>
 #include <optional>
@@ -934,6 +935,33 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
                 auto v = detail::parse_bool_option(o["conditional-get"]);
                 if (!v) return DispatchFailure{-32602, "Invalid value for option: conditional-get"};
                 options.conditional_get = *v;
+            }
+
+            if (o.contains("pull-multi-source")) {
+                auto v = detail::parse_bool_option(o["pull-multi-source"]);
+                if (!v) return DispatchFailure{-32602, "Invalid value for option: pull-multi-source"};
+                options.pull_multi_source = *v;
+            }
+            if (o.contains("expected-sha256")) {
+                if (!o["expected-sha256"].is_string()) {
+                    return DispatchFailure{-32602, "Invalid value for option: expected-sha256"};
+                }
+                options.expected_sha256 =
+                    o["expected-sha256"].get<std::string>();
+                const auto& digest = options.expected_sha256;
+                const bool valid_digest = digest.size() == 64 &&
+                    std::all_of(digest.begin(), digest.end(), [](unsigned char c) {
+                        return std::isxdigit(c) != 0;
+                    });
+                if (!valid_digest) {
+                    return DispatchFailure{-32602, "Invalid value for option: expected-sha256"};
+                }
+                std::transform(options.expected_sha256.begin(),
+                               options.expected_sha256.end(),
+                               options.expected_sha256.begin(),
+                               [](unsigned char c) {
+                                   return static_cast<char>(std::tolower(c));
+                               });
             }
 
             // 做种策略（BitTorrent）：字符串与数值双

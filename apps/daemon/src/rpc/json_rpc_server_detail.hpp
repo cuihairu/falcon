@@ -173,6 +173,8 @@ inline json download_options_to_json(const falcon::DownloadOptions& options) {
     out["auto-file-renaming"] = options.auto_file_renaming ? "true" : "false";
     out["file-allocation"] = options.file_allocation;
     out["conditional-get"] = options.conditional_get ? "true" : "false";
+    out["pull-multi-source"] = options.pull_multi_source ? "true" : "false";
+    out["expected-sha256"] = options.expected_sha256;
     out["seed-ratio"] = std::to_string(options.seed_ratio);
     out["seed-time"] = std::to_string(options.seed_time_minutes);
     out["p2sp-share"] = options.p2sp_share;

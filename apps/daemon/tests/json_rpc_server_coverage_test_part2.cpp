@@ -74,6 +74,57 @@ TEST_F(JsonRpcCoverageTest, AddUriP2spShareStrictValues) {
     }
 }
 
+TEST_F(JsonRpcCoverageTest, AddUriMultiSourceAndSha256Options) {
+    start_server();
+
+    const std::string dir = ::testing::TempDir();
+    const std::string uppercase_hash(64, 'A');
+    json opts = {{"dir", dir},
+                 {"out", "falcon-cov-multisource.bin"},
+                 {"pull-multi-source", true},
+                 {"expected-sha256", uppercase_hash}};
+    auto parsed = call("falcon.task.create",
+                       json::array({json::array({"test://local/multisource.bin"}), opts}));
+    ASSERT_TRUE(parsed.contains("result")) << parsed.dump();
+    const std::string gid = parsed["result"].get<std::string>();
+    auto got = call("falcon.task.options", json::array({gid}));
+    ASSERT_TRUE(got.contains("result")) << got.dump();
+    EXPECT_EQ(got["result"]["pull-multi-source"], "true");
+    EXPECT_EQ(got["result"]["expected-sha256"], std::string(64, 'a'));
+
+    // Default remains disabled and digest remains absent for existing clients.
+    parsed = call("falcon.task.create",
+                  json::array({json::array({"test://local/defaults.bin"}),
+                               json::object()}));
+    ASSERT_TRUE(parsed.contains("result")) << parsed.dump();
+    got = call("falcon.task.options",
+               json::array({parsed["result"].get<std::string>()}));
+    ASSERT_TRUE(got.contains("result")) << got.dump();
+    EXPECT_EQ(got["result"]["pull-multi-source"], "false");
+    EXPECT_TRUE(got["result"]["expected-sha256"].get<std::string>().empty());
+}
+
+TEST_F(JsonRpcCoverageTest, AddUriMultiSourceAndSha256RejectInvalidValues) {
+    start_server();
+    const std::string dir = ::testing::TempDir();
+
+    for (const json& bad : {json("yes"), json(1), json(nullptr)}) {
+        json opts = {{"dir", dir}, {"pull-multi-source", bad}};
+        auto parsed = call("falcon.task.create",
+                           json::array({json::array({"test://local/bad-flag.bin"}), opts}));
+        ASSERT_TRUE(parsed.contains("error")) << parsed.dump();
+        EXPECT_EQ(parsed["error"]["code"], -32602);
+    }
+    for (const json& bad : {json(123), json(std::string(63, 'a')),
+                            json(std::string(64, 'g'))}) {
+        json opts = {{"dir", dir}, {"expected-sha256", bad}};
+        auto parsed = call("falcon.task.create",
+                           json::array({json::array({"test://local/bad-digest.bin"}), opts}));
+        ASSERT_TRUE(parsed.contains("error")) << parsed.dump();
+        EXPECT_EQ(parsed["error"]["code"], -32602);
+    }
+}
+
 TEST_F(JsonRpcCoverageTest, AddUriSplitContinueOverwriteRenamingOptions) {
     start_server();
 

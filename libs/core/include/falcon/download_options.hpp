@@ -64,6 +64,11 @@ struct DownloadOptions {
     /// HTTP Referer header value (optional)
     std::string referer;
 
+    /// Optional whole-file SHA-256 supplied by the caller (64 hexadecimal
+    /// digits). Used for content verification and hash-based multi-source
+    /// discovery; an absent value keeps ordinary single-source behavior.
+    std::string expected_sha256;
+
     /// Load cookies from file (libcurl CURLOPT_COOKIEFILE)
     std::string cookie_file;
 
