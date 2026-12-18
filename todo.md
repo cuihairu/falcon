@@ -159,8 +159,11 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
     - [x] DLC-079d-2 验证新会话驱动多源分片调度、合并校验和 OutputCommitter 提交。验证：9 MiB Range 回环内容走 TaskManager 新会话并完整摘要一致，E2E 1/1。
     - [x] DLC-079d-3 验证 P2SP 会话的暂停/恢复（已完成分片由位图跳过）、取消不发布输出，以及失败源切换到镜像。验证：TaskManager E2E 分别通过，暂停用例恢复后摘要一致、位图清空；失败切换用例确认任务和镜像请求并完成输出。
     - [x] DLC-079d-4 接入共享活跃流、待写和带宽预算，以及实时限速；确认来源动态加入和恰好一次终态事件。验证：原生会话预算直测确认租约/保留最终归零、带宽记账与负载字节一致；TaskManager P2SP 7 项回归 E2E 全部通过；完成事件与 Completed 状态事件各一次。
-- [ ] DLC-080 [P1] 提供 Falcon::download 默认装配（前置 039、054）。**验收**　外部工程只链接下载入口，无需显式注册 HTTP 即可从本地源下载并校验结果；无需 daemon、账号和互联服务。默认工厂、安装目标和本地 HTTP 回环测试已实现；VS2026 Release `falcon_download_tests` 通过。外部安装消费工程配置时发现当前整体 `Falcon` 包导出闭包要求未安装的 `libssh2`（同时引入其它非 HTTP 插件依赖），外部工程验收未通过；需在 DLC-081 独立包隔离中收敛后再完成本项。
+- [x] DLC-080 [P1] 提供 Falcon::download 默认装配（前置 039、054）。**验收**　外部工程只链接下载入口，无需显式注册 HTTP 即可从本地源下载并校验结果；无需 daemon、账号和互联服务。`create_download_engine()` 默认装配、本地 HTTP 回环测试及安装消费工程通过。VS2026 Release 下 `falcon_download_tests` 1/1 通过；独立 CMake 消费工程仅链接 `Falcon::download`，在本机回环 HTTP 下载固定内容并逐字节校验通过。安装消费工程使用构建所需的 vcpkg 依赖前缀；无需 daemon、账号或 connects 服务。
 - [ ] DLC-081 [P1] 验证安装包隔离（前置 080、078）。**验收**　在干净前缀分别安装 scheduler、connects、download，三个独立消费工程均可 find_package、编译与运行，无旧包别名依赖。
+  - [x] DLC-081a scheduler 独立包：补齐 `FalconSchedulerConfig.cmake`、版本文件和总包对 scheduler 的依赖，并提供独立 consumer。VS2026 Release 下从独立源码树 configure/build/install，另一个工程只 `find_package(FalconScheduler)`、链接 `Falcon::scheduler` 并运行提交工作验证，通过。
+  - [x] DLC-081b download 独立包：独立 core、protocols、download 安装；外部工程 `find_package(FalconDownload)` 并只链接 `Falcon::download`，从本机 HTTP 下载固定内容并逐字节核验通过。VS2026 Release 下独立 CMake configure/build/runtime 均成功，consumer 可重复运行。
+  - [ ] DLC-081c connects 独立包：前置 DLC-078；为独立安装目标和 consumer 补充验收。
 - [ ] DLC-082 [P1] 完成应用端切换验收（前置 081、049、027、059）。**验收**　同一固定文件经 CLI、桌面与 daemon 分别下载，摘要一致；停止账号和发现服务后仍可完成。
 
 ### 后续试验（P2，独立于首版交付）

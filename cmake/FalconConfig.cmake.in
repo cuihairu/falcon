@@ -2,6 +2,9 @@
 
 include(CMakeFindDependencyMacro)
 
+# Falcon::core is linked to the independently exported scheduler target.
+find_dependency(FalconScheduler CONFIG)
+
 # 查找依赖
 find_dependency(Threads)
 

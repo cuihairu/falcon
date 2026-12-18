@@ -21,6 +21,7 @@
 #include <sstream>
 #include <iomanip>
 #include <array>
+#include <mutex>
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -34,6 +35,18 @@
 #endif
 
 namespace {
+
+#ifdef _WIN32
+bool ensure_winsock_initialized() {
+    static std::once_flag once;
+    static int startup_result = WSASYSNOTREADY;
+    std::call_once(once, [] {
+        WSADATA data{};
+        startup_result = WSAStartup(MAKEWORD(2, 2), &data);
+    });
+    return startup_result == 0;
+}
+#endif
 
 // 跨平台前导零计数
 inline int clzByte(uint8_t byte) {
@@ -425,6 +438,14 @@ void DhtClient::start() {
     if (running_.load()) {
         return;
     }
+
+#ifdef _WIN32
+    if (!ensure_winsock_initialized()) {
+        falcon::detail::log_errorf("Failed to initialize Winsock for DHT: {}",
+                                   WSAGetLastError());
+        return;
+    }
+#endif
 
     // 创建 UDP socket
     socket_ = ::falcon::detail::inject_failure(

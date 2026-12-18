@@ -165,6 +165,11 @@ target_include_directories(falcon_protocols
 )
 
 target_compile_features(falcon_protocols PUBLIC cxx_std_17)
+if(MSVC)
+    # Public headers contain UTF-8 comments and require an explicit consumer
+    # source encoding on MSVC.
+    target_compile_options(falcon_protocols PUBLIC /utf-8)
+endif()
 
 # Prevent Windows.h from defining min/max macros
 if(WIN32)
@@ -508,6 +513,10 @@ if(FALCON_PROTOCOLS_STANDALONE)
     set(FALCON_PROTOCOLS_PACKAGE_NEEDS_SPDLOG OFF)
     if(TARGET spdlog::spdlog)
         set(FALCON_PROTOCOLS_PACKAGE_NEEDS_SPDLOG ON)
+    endif()
+    set(FALCON_PROTOCOLS_PACKAGE_NEEDS_NLOHMANN_JSON OFF)
+    if(TARGET nlohmann_json::nlohmann_json)
+        set(FALCON_PROTOCOLS_PACKAGE_NEEDS_NLOHMANN_JSON ON)
     endif()
     set(FALCON_PROTOCOLS_PACKAGE_NEEDS_CURL OFF)
     if(TARGET CURL::libcurl)

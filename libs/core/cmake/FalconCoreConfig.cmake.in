@@ -1,6 +1,7 @@
 @PACKAGE_INIT@
 
 include(CMakeFindDependencyMacro)
+find_dependency(FalconScheduler CONFIG)
 
 # 闭包与包 CMakeLists 的链接点同源（构建时链接了什么，这里才找什么）。
 # nlohmann_json 不在列：core 构建侧从不链接它（根目录的 QUIET find 是

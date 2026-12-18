@@ -6,11 +6,11 @@
 
 ## 1. 现在可以单独拿走什么
 
-现有下载主链由 `Falcon::core` 与 `Falcon::protocols` 组成，并新增便捷装配目标 `Falcon::download`。应用可通过 `create_download_engine()` 获取已注册构建启用处理器的引擎，无需自己注册 HTTP。当前安装包的依赖闭包仍沿用整体 `Falcon` 包，独立包隔离由 DLC-081 验证和收敛。
+当前下载主链由 `Falcon::core`、`Falcon::protocols` 和默认装配目标 `Falcon::download` 组成。`Falcon::download` 可独立安装为 `FalconDownload` 包；应用通过 `create_download_engine()` 获得已注册构建启用处理器的引擎，无需自己注册 HTTP。包仍需由调用方提供构建时启用协议对应的第三方依赖。
 
 | 使用目标 | 现在的最小选择 | 限制 |
 |---|---|---|
-| 直接使用默认下载能力 | `Falcon::download` | 当前依赖 core 与 protocols；协议集合取决于构建选项 |
+| 直接使用默认下载能力 | `FalconDownload` 包中的 `Falcon::download` | 传输协议集合取决于构建选项；需提供对应第三方依赖 |
 | 自己实现协议，复用 Falcon 队列、任务和事件 | Falcon::core | 实现 IProtocolHandler，向引擎注册 |
 | 只用任务队列 | Falcon::core 中的 TaskManager | 接收 DownloadTask，执行时查找任务上的 handler，不能直接提交任意函数 |
 | 使用内置 HTTP 下载 | Falcon::protocols 公开链接 Falcon::core | 需要编入 HTTP 处理器。仅链接不自动注册 |
@@ -34,6 +34,7 @@ falcon_task_files ────────────────────�
 | 目标和源码 | 编入内容 | 边界 |
 |---|---|---|
 | [Falcon::core](../../libs/core/CMakeLists.txt) | DownloadEngine、DownloadTask、TaskManager、ThreadPool、ProtocolRegistry、EventDispatcher、日志、密码管理、版本 | C++17，依赖 Threads，按平台和配置使用系统库、spdlog、OpenSSL。无需 Qt、daemon 或协议实现 |
+| [Falcon::scheduler](../../libs/scheduler/CMakeLists.txt) | 通用工作调度器 | 独立安装为 `FalconScheduler` 包；core 静态链接依赖 |
 | [Falcon::download](../../libs/download/CMakeLists.txt) | 默认引擎装配和便捷入口 | 依赖 core 与 protocols；工厂注册当前构建启用的内置处理器，不依赖 daemon、账号或 connects |
 | [Falcon::protocols](../../libs/protocols/CMakeLists.txt) | 内置处理器注册、协议插件、单源分段、多源分片、增量下载、文件哈希、设备身份、组同步、打洞和权限 | 公开依赖 core。协议按构建选项启用，HTTP [对象库](../../libs/protocols/plugins/http/CMakeLists.txt)不单独安装 |
 | [Falcon::storage](../../libs/storage/CMakeLists.txt) | 资源浏览、存储预设和相关后端 | 不承担整个下载引擎的落盘和断点职责 |
@@ -72,7 +73,13 @@ target_link_libraries(my_app PRIVATE Falcon::core)
 # 需要内置协议时追加
 find_package(FalconProtocols CONFIG REQUIRED)
 target_link_libraries(my_app PRIVATE Falcon::protocols)
+
+# 默认下载 SDK（独立安装时）
+find_package(FalconDownload CONFIG REQUIRED)
+target_link_libraries(my_app PRIVATE Falcon::download)
 ```
+
+`FalconDownload` 会传递查找 `FalconCore` 与 `FalconProtocols`；这两个包各自传递展开其必要依赖。SDK 不启动 daemon、账号或互联服务。
 
 内置协议示例与 [CLI 注册代码](../../apps/cli/src/main.cpp)一致。调用方必须保持引擎存活至任务结束，并处理任务错误。
 
@@ -93,6 +100,8 @@ bool start_download(falcon::DownloadEngine& engine, const std::string& url) {
 注册应在引擎初始化时执行一次。自有协议只需核心头文件，以 `engine.register_handler(...)` 注入。可用 [describe_builtin_protocols](../../libs/protocols/include/falcon/protocols/builtin_handlers.hpp) 检查当前构建的协议能力。
 
 **本次验证**　Windows、MinGW GCC 15.2、Ninja、Release，单独配置并安装 libs/core，再用另一个 CMake 工程仅查找 FalconCore 和链接 Falcon::core。空注册表添加 HTTPS 任务抛出 UnsupportedProtocolException；注册内存中的 probe 处理器后，启动任务，线程池成功调用其 download。测试未连接外网，未验证协议包下载性能或所有插件组合。
+
+**2026-12-18 · 独立包验证**　Windows、VS2026、Ninja、Release，scheduler、core、protocols、download 分别由独立构建目录配置和安装。外部工程仅 `find_package(FalconDownload)`、链接 `Falcon::download`，从本机 HTTP 服务下载固定内容并逐字节校验成功；另一个外部工程独立消费 `FalconScheduler` 并成功提交、执行工作项。验证未覆盖 connects 包，BitTorrent 等启用协议仍需供应各自第三方依赖。
 
 ## 5. 首发目标边界
 

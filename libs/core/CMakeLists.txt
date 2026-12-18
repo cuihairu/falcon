@@ -33,6 +33,10 @@ find_package(spdlog QUIET)
 find_package(nlohmann_json QUIET)
 find_package(OpenSSL QUIET)
 
+if(NOT TARGET Falcon::scheduler)
+    find_package(FalconScheduler CONFIG REQUIRED)
+endif()
+
 # ============================================================================
 # Core library
 # ============================================================================
@@ -73,6 +77,11 @@ target_include_directories(falcon_core
 )
 
 target_compile_features(falcon_core PUBLIC cxx_std_17)
+if(MSVC)
+    # Public headers contain UTF-8 comments; consumers must parse them with
+    # the same source/execution encoding as this target.
+    target_compile_options(falcon_core PUBLIC /utf-8)
+endif()
 
 if(BUILD_SHARED_LIBS)
     # MSVC 共享库导出接线：FALCON_EXPORTS/FALCON_IMPORTS 宏全库零消费

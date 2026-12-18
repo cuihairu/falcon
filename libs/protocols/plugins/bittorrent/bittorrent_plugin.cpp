@@ -48,13 +48,6 @@ private:
 
 BitTorrentHandler::BitTorrentHandler() {
     FALCON_LOG_INFO("BitTorrent handler initialized");
-
-#ifndef FALCON_USE_LIBTORRENT
-    // 如果启用了 DHT，自动启动
-    if (dhtEnabled_) {
-        startDht(dhtPort_);
-    }
-#endif
 }
 
 #ifdef FALCON_USE_LIBTORRENT

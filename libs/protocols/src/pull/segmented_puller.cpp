@@ -1420,19 +1420,21 @@ void SegmentedPuller::download_sharded(PullExecution& execution,
     std::mutex live_m;
     std::vector<SessionScratch*> live;
 
-    constexpr std::size_t kNone = static_cast<std::size_t>(-1);
     struct Claim {
-        std::size_t shard = kNone;
-        std::size_t src = kNone;
-        // Explicit ctors: MSVC rejects the implicit aggregate default
-        // constructor here ("invalid aggregate initialization", C2512) at
-        // `return {};` below, because the NSDMIs reference a local
-        // constexpr. GCC/Clang accept it, so only the Windows leg sees it.
+        static constexpr std::size_t none() noexcept {
+            return static_cast<std::size_t>(-1);
+        }
+        std::size_t shard = none();
+        std::size_t src = none();
+        // Explicit constructors keep MSVC's local-class handling consistent
+        // with GCC/Clang; the sentinel lives in the class instead of a local
+        // constexpr that cannot be named by a non-static data initializer.
         Claim() = default;
         Claim(std::size_t shard_idx, std::size_t source_idx)
             : shard(shard_idx), src(source_idx) {}
-        bool valid() const { return shard != kNone; }
+        bool valid() const { return shard != none(); }
     };
+    constexpr std::size_t kNone = Claim::none();
 
     const int per_source_cap = std::max(1, config_.per_source_concurrency);
     const int attempt_limit = std::max(1, config_.shard_attempt_limit);

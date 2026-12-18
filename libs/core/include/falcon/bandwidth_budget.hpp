@@ -18,7 +18,9 @@ public:
     using NowFunction = std::function<Clock::time_point()>;
 
     explicit BandwidthBudget(BytesPerSecond rate, Bytes burst,
-                             NowFunction now = [] { return Clock::now(); });
+                             NowFunction now = [] {
+                                 return std::chrono::steady_clock::now();
+                             });
 
     /// Atomically charge bytes if tokens are available. Zero rate is unlimited.
     [[nodiscard]] bool try_consume(Bytes bytes);
