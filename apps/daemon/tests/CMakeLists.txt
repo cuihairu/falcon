@@ -342,11 +342,13 @@ add_executable(falcon_daemon_rpc_coverage_tests
     json_rpc_server_coverage_test_part3.cpp
     json_rpc_server_strong_identity_test.cpp
     account_device_store_test.cpp
+    json_rpc_p2sp_integration_test.cpp
 )
 
 target_link_libraries(falcon_daemon_rpc_coverage_tests
     PRIVATE
         falcon_daemon_rpc
+        Falcon::protocols
         GTest::gtest
         GTest::gtest_main
         Threads::Threads
@@ -355,6 +357,7 @@ target_link_libraries(falcon_daemon_rpc_coverage_tests
 target_include_directories(falcon_daemon_rpc_coverage_tests
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../src
+        ${CMAKE_SOURCE_DIR}/libs/protocols/tests/unit
 )
 
 target_compile_features(falcon_daemon_rpc_coverage_tests PRIVATE cxx_std_17)
