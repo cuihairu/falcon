@@ -381,4 +381,47 @@ TEST(Ed2kTransferSessionWindowsTest,
     EXPECT_EQ(0, std::memcmp(payload.data(), actual.data(), payload.size()));
 }
 
+TEST(Ed2kTransferSessionWindowsTest,
+     CancelWhileQueuedDoesNotPublishOutput) {
+    ASSERT_TRUE(winsock_runtime().ready());
+    const auto payload = make_payload(300000);
+    const auto hash = falcon::protocols::ed2k::md4(payload);
+    QueueControlledPeer peer(payload);
+    ASSERT_TRUE(peer.ready());
+
+    static std::atomic<unsigned> next_id{1000};
+    const auto unique = std::to_string(next_id.fetch_add(1));
+    const auto directory = std::filesystem::temp_directory_path() /
+                          ("falcon-ed2k-winsock-cancel-" + unique);
+    std::filesystem::create_directories(directory);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() { std::error_code ec; std::filesystem::remove_all(path, ec); }
+    } cleanup{directory};
+
+    DownloadOptions options;
+    options.output_directory = directory.string();
+    options.output_filename = "payload.bin";
+    const auto output = directory / options.output_filename;
+    const std::string link = "ed2k://|file|payload.bin|" +
+        std::to_string(payload.size()) + "|" + hash_hex(hash) +
+        "|sources,127.0.0.1:" + std::to_string(peer.port()) + "|/";
+
+    falcon::DownloadEngine engine;
+    engine.register_handler(std::make_unique<ED2KHandler>());
+    const auto task = engine.add_task(link, options);
+    ASSERT_NE(task, nullptr);
+    ASSERT_TRUE(engine.start_task(task->id()));
+    const auto connect_deadline = std::chrono::steady_clock::now() +
+                                  std::chrono::seconds(10);
+    while (peer.connections() == 0 &&
+           std::chrono::steady_clock::now() < connect_deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    ASSERT_GT(peer.connections(), 0u);
+    ASSERT_TRUE(engine.cancel_task(task->id()));
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds(10)));
+    EXPECT_EQ(TaskStatus::Cancelled, task->status());
+    EXPECT_FALSE(std::filesystem::exists(output));
+}
+
 } // namespace
