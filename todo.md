@@ -58,7 +58,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [x] DLC-001 [P1] 建立本地 HTTP 测试源（无前置）。**验收**　集成测试源可对同一固定路径切换标准 200、Range 206、声明长度后断流和 ETag/正文版本变化；记录每个请求的 Range 与请求总数。独立 DLC-001 CTest 用例通过，既有下载集成用例保持 opt-in。
 - [x] DLC-002 [P1] 记录三条 HTTP 路径的基线（前置 001）。**验收**　固定 `17 MiB + 137 bytes` 负载分别运行单连接、单源 Range 分段和启用 SHA-256 的多源分片；保存配置、请求数、各源实际响应体字节、耗时与输出摘要。三路输出均与原件逐字节相同并通过 SHA-256。单轮 Release 回环基线记录于 `docs/design/http-download-baseline.md`，CSV 由 DLC-002 测试写入构建目录；VS2026 DLC-002 1/1 通过。
 - [x] DLC-003 [P1] 增加 Falcon 原生 RPC 契约快照（无前置）。**验收**　独立 DLC-003 测试将桌面、浏览器扩展、MCP、Web Console、LuCI 使用的 14 个任务方法逐一对照 `system.listMethods`；检查清单无 `aria2.*` 别名，并验证六个旧任务方法返回 -32601。VS2026 Release `falcon_daemon_rpc_coverage_tests` 构建成功，DLC-003 1/1 通过；记录见 `changelog/2026-12.md`。
-- [ ] DLC-004 [P1] 补齐桌面端 RPC 构建与调用验收（前置 003）。**验收**　Qt 桌面端链接 rpc_snapshots，在本机 daemon 完成创建、暂停、恢复与查询，GID 始终一致。
+- [ ] DLC-004 [P1] 补齐桌面端 RPC 构建与调用验收（前置 003）。**验收**　Qt 桌面端链接 rpc_snapshots，在本机 daemon 完成创建、暂停、恢复与查询，GID 始终一致。进展：修正 backend 测试对 `DownloadTask::id()` 的调用并改用跨平台临时目录；修复 `JsonRpcServer` 将 WebSocket/SSE fd 重复交给两层 `ScopedFd` 关闭的问题。MSVC 手工构建 backend 测试后，生命周期回环 1/1 通过（创建、暂停、恢复、查询及 GID 一致）；另有 daemon WebSocket stop 回归 2/2 通过。Qt 桌面完整目标尚未构建。
 - [ ] DLC-005 [P1] 为浏览器扩展增加 daemon 调用测试（前置 003）。**验收**　模拟请求并断言创建、查询、取消使用原生方法且正确传递认证，失败时不报告接管成功。
 
 ### 独立调度库
@@ -155,7 +155,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
   - [ ] DLC-058d 验证 RPC 创建的 HTTP 任务将摘要带入 P2SP 源查询，并把原始 URL 与发现到的本地来源纳入候选池。验收：本地双来源完成下载、终验通过；缺省关闭不查询。现有 Provider seam 和 daemon 注入已接通，跨平台端到端验证待完成。
 - [ ] DLC-059 [P1] 接通桌面多源设置（前置 058、004）。**验收**　同一请求分别经桌面进程内与 daemon 创建，比较开关与摘要，关闭时无节点查询。
   - [x] DLC-059a 将桌面 `DownloadOptions` 的多源开关和非空 SHA-256 序列化到 daemon RPC。验证：VS2026/MSVC 按项目 C++17、UTF-8 选项独立编译 `download_backend.cpp` 成功。
-  - [ ] DLC-059b 验证桌面 RPC 回环往返以及进程内任务选项一致。桌面 backend 测试源当前受工作区已有 DLC-004 测试错误阻断：调用不存在的 `DownloadTask::get_id()`；修复和完整回归待处理。
+  - [ ] DLC-059b 验证桌面 RPC 回环往返以及进程内任务选项一致。实现 daemon RPC 多源开关/64 位十六进制摘要往返断言及缺省值断言；MSVC 手工构建后 `DaemonAddUriMultiSourceOptionsRoundTrip` 1/1 通过，生命周期回环 1/1 通过。仍需补进程内后端的选项一致性验收，并在正式桌面 CMake 目标中复核后勾选。
 - [ ] DLC-060 [P1] 比较单源、择优单源与多源并发收益（前置 002、054、058）。**验收**　固定限速与文件，在共享和独立出口两组条件下多轮对照，记录中位耗时、P95、额外流量及失败率，输出可复查报告。
 
 ### 互联独立库与装配
