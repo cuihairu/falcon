@@ -108,6 +108,10 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
   - [x] DLC-067b follow-up：解码目标无注册表/处理器/session provider 或拒绝会话时显式抛出 `UnsupportedProtocolException`，不再返回空会话触发 TaskManager 旧入口回退。Thunder 固定向量单测通过；强制重编插件和测试对象后，三个包装下载 E2E 各至少单独通过一次。QQDL E2E 重复运行时有一次间歇性访问冲突，其余重跑通过；需在后续完整套件稳定性检查中继续观察。
 - [ ] DLC-068 [P1] 将 ED2K 原生传输接入 TransferSession（前置 023、068a、079）。**验收**　有效文件链接由 TaskManager 调度到 ED2K 原生会话；peer、server/Kad 查源和网页源均通过单一事件出口/输出提交路径收口；当前能力不可用时明确返回不支持，不创建空成品；暂停、取消、断点及 MD4 完整性行为有回归覆盖。
   - [ ] DLC-068b [P1] 将显式 peer 数据面迁入 TransferSession（前置 068a、079）。验收：TaskManager 经会话执行 peer-only 链接；分块 MD4、断点 sidecar、暂停/取消、OutputCommitter 发布和单一终态均有 loopback 回归。
+    - [x] DLC-068b1 将 ED2K 显式 peer 链接路由到新会话工厂。验收：handler 实现 `ITransferSessionProvider`，保留 TaskKey/代次/输出路径；会话构造定向测试通过。验证：VS2026 Release 构建 `falcon_protocols_tests`；`ED2KPluginTest.*` 13/13 通过。
+    - [ ] DLC-068b2 验证 TaskManager peer loopback 数据面。验收：通过会话下载真实块数据，检查分块 MD4、文件 MD4、精确文件长度、OutputCommitter 发布和唯一 Completed；POSIX loopback 用例已添加，需在 POSIX CI 运行。
+    - [ ] DLC-068b3 验证 ED2K session 断点 sidecar 恢复。验收：预置已验块及部分文件，重启任务后 peer 不再请求已验范围，最终文件 MD4 正确；POSIX loopback 用例通过。
+    - [ ] DLC-068b4 验证会话暂停与取消的写屏障收口。验收：暂停等待在途文件写入后不再写，恢复后完成；取消不发布成品、不发 Completed；POSIX loopback 用例通过。
   - [ ] DLC-068c [P1] 将 ED2K server/Kad 查源及 peer 重派迁入会话（前置 068b）。验收：无显式源链接经已配置 server/Kad 发现后进入同一 peer 会话；发现失败通过统一事件路径明确失败，不创建空目标。
   - [ ] DLC-068d [P1] 将网页源降级迁入会话（前置 068b）。验收：网页源创建普通协议 TransferSession，不创建影子 DownloadTask；MD4/大小校验通过后再发布，校验失败不产生 Completed。
 - [x] DLC-068a [P1] 保留 ED2K 能力错误并修复 Windows 构建（前置 023）。**验收**　有效但暂不支持的 server/serverlist 链接保留 UnsupportedProtocolException；错误入口不创建空目标；ED2K 插件在 Windows 编译。实现：`get_file_info()` 不再将 UnsupportedProtocolException 改写成 InvalidURLException；ED2K wire 层按平台使用 Winsock 或 POSIX 非阻塞 socket/收发；POSIX 专属 peer loopback fixture 仅在 UNIX 加入目标。验证：VS2026 Release、`FALCON_ENABLE_ED2K=ON` 构建 `falcon_protocols_tests` 成功；ED2K handler/parser 30/30 通过，含能力错误分类、注册路由及不生成空目标；`git diff --check` 通过。原生 peer/server/Kad loopback fixture 仍需由 POSIX CI 验证。

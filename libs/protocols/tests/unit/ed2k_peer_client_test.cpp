@@ -20,11 +20,12 @@
 #include <unistd.h>
 
 #include <algorithm>
-#include <array>
 #include <atomic>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -143,7 +144,7 @@ public:
 
     bool ready() const { return ready_; }
     uint16_t port() const { return port_; }
-    unsigned connections_served() const { return conn_index_; }
+    unsigned connections_served() const { return conn_index_.load(); }
 
     /// 已交付区间（线程在析构 join 后读取；续传测试据此断言「块 0 从未
     /// 被重新请求」）
@@ -421,7 +422,7 @@ private:
     std::vector<std::array<uint8_t, 16>> block_hashes_;
     unsigned corrupt_block0_connections_ = 0;
     int hashset_count_override_ = -1;
-    unsigned conn_index_ = 0;
+    std::atomic<unsigned> conn_index_{0};
     bool stop_ = false;
     int listen_fd_ = -1;
     uint16_t port_ = 0;
@@ -1402,6 +1403,110 @@ TEST(Ed2kTransferSessionTest, ExplicitPeerFileRunsThroughTaskManagerSession)
     ASSERT_EQ(payload.size(), static_cast<size_t>(file.gcount()));
     EXPECT_EQ(0, std::memcmp(have.data(), payload.data(), payload.size()));
     std::remove(output.c_str());
+    std::remove((output + ".falcon.ed2k").c_str());
+}
+
+TEST(Ed2kTransferSessionTest, TaskManagerSessionResumesVerifiedBlock)
+{
+    auto payload = pattern_payload(static_cast<size_t>(kTestPartSize) + 400000);
+    std::vector<std::array<uint8_t, 16>> blocks;
+    blocks.push_back(md4(std::vector<uint8_t>(
+        payload.begin(),
+        payload.begin() + static_cast<std::ptrdiff_t>(kTestPartSize))));
+    blocks.push_back(md4(std::vector<uint8_t>(
+        payload.begin() + static_cast<std::ptrdiff_t>(kTestPartSize),
+        payload.end())));
+    const auto hash = hash_of_hashes(blocks);
+    FakePeer peer(FakePeer::Mode::kServe, hash, payload, blocks);
+    ASSERT_TRUE(peer.ready());
+
+    falcon::DownloadEngine engine;
+    engine.register_handler(std::make_unique<ED2KHandler>());
+    DownloadOptions options;
+    options.output_directory = "/tmp";
+    options.output_filename = "falcon-ed2k-session-resume-" +
+                              std::to_string(::getpid()) + ".bin";
+    const std::string output = "/tmp/" + options.output_filename;
+    const std::string partial = output + ".falcon.tmp";
+    const std::string sidecar = output + ".falcon.ed2k";
+    std::remove(output.c_str());
+    std::remove(partial.c_str());
+    std::remove(sidecar.c_str());
+    {
+        std::ofstream file(partial, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(file);
+        file.write(reinterpret_cast<const char*>(payload.data()),
+                   static_cast<std::streamsize>(kTestPartSize));
+        ASSERT_TRUE(file.good());
+    }
+    {
+        std::ofstream state(sidecar, std::ios::binary | std::ios::trunc);
+        ASSERT_TRUE(state);
+        state << "falcon-ed2k-resume v1\nhash " << to_hex(hash)
+              << "\nsize " << payload.size() << "\npart "
+              << kTestPartSize << "\nverified 0\n";
+        ASSERT_TRUE(state.good());
+    }
+
+    const std::string link =
+        "ed2k://|file|payload.bin|" + std::to_string(payload.size()) + "|" +
+        to_hex(hash) + "|sources,127.0.0.1:" +
+        std::to_string(peer.port()) + "|/";
+    const auto task = engine.add_task(link, options);
+    ASSERT_NE(task, nullptr);
+    ASSERT_TRUE(engine.start_task(task->id()));
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds(60)));
+    ASSERT_EQ(TaskStatus::Completed, task->status()) << task->error_message();
+
+    ASSERT_FALSE(peer.ranges_served().empty());
+    for (const auto& [start, end] : peer.ranges_served()) {
+        (void)end;
+        EXPECT_GE(start, kTestPartSize) << "verified block was requested again";
+    }
+    std::ifstream file(output, std::ios::binary);
+    std::vector<char> have(payload.size());
+    file.read(have.data(), static_cast<std::streamsize>(have.size()));
+    ASSERT_EQ(payload.size(), static_cast<size_t>(file.gcount()));
+    EXPECT_EQ(0, std::memcmp(have.data(), payload.data(), payload.size()));
+    EXPECT_FALSE(std::filesystem::exists(sidecar));
+    std::remove(output.c_str());
+    std::remove(partial.c_str());
+}
+
+TEST(Ed2kTransferSessionTest, CancellationDoesNotPublishPartialOutput)
+{
+    const auto payload = pattern_payload(300000);
+    const auto hash = md4(payload);
+    FakePeer peer(FakePeer::Mode::kStallQueue, hash, payload);
+    ASSERT_TRUE(peer.ready());
+
+    falcon::DownloadEngine engine;
+    engine.register_handler(std::make_unique<ED2KHandler>());
+    DownloadOptions options;
+    options.output_directory = "/tmp";
+    options.output_filename = "falcon-ed2k-session-cancel-" +
+                              std::to_string(::getpid()) + ".bin";
+    const std::string output = "/tmp/" + options.output_filename;
+    std::remove(output.c_str());
+    const std::string link =
+        "ed2k://|file|payload.bin|" + std::to_string(payload.size()) + "|" +
+        to_hex(hash) + "|sources,127.0.0.1:" +
+        std::to_string(peer.port()) + "|/";
+    const auto task = engine.add_task(link, options);
+    ASSERT_NE(task, nullptr);
+    ASSERT_TRUE(engine.start_task(task->id()));
+    const auto connect_deadline = std::chrono::steady_clock::now() +
+                                  std::chrono::seconds(10);
+    while (peer.connections_served() == 0 &&
+           std::chrono::steady_clock::now() < connect_deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    ASSERT_GT(peer.connections_served(), 0u);
+    ASSERT_TRUE(engine.cancel_task(task->id()));
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds(10)));
+    EXPECT_EQ(TaskStatus::Cancelled, task->status());
+    EXPECT_FALSE(std::filesystem::exists(output));
+    std::remove((output + ".falcon.tmp").c_str());
     std::remove((output + ".falcon.ed2k").c_str());
 }
 
