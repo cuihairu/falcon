@@ -31,7 +31,8 @@ namespace protocols {
  * 支持 flashget:// 格式的链接解析和下载
  * FlashGet 链接通常包含 URL 和引用站点信息
  */
-class FlashGetHandler : public IProtocolHandler, public IProtocolHandlerExtension {
+class FlashGetHandler : public IProtocolHandler, public IProtocolHandlerExtension,
+                        public ITransferSessionProvider {
 public:
     /**
      * @brief 构造函数
@@ -58,6 +59,8 @@ public:
                                          const DownloadOptions& options) override;
 
     void download(DownloadTask::Ptr task, IEventListener* listener) override;
+    [[nodiscard]] std::unique_ptr<TransferSession> create_session(
+        const TransferSessionParameters& parameters) override;
 
     void pause(DownloadTask::Ptr task) override;
 

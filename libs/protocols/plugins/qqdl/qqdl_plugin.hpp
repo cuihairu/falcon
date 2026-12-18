@@ -31,7 +31,8 @@ namespace protocols {
  * 支持 qqlink:// 格式的链接解析和下载
  * QQ旋风链接是对原始 URL 经过特定编码和加密后的结果
  */
-class QQDLHandler : public IProtocolHandler, public IProtocolHandlerExtension {
+class QQDLHandler : public IProtocolHandler, public IProtocolHandlerExtension,
+                    public ITransferSessionProvider {
 public:
     /**
      * @brief 构造函数
@@ -58,6 +59,8 @@ public:
                                          const DownloadOptions& options) override;
 
     void download(DownloadTask::Ptr task, IEventListener* listener) override;
+    [[nodiscard]] std::unique_ptr<TransferSession> create_session(
+        const TransferSessionParameters& parameters) override;
 
     void pause(DownloadTask::Ptr task) override;
 

@@ -6,6 +6,7 @@
  */
 
 #include "thunder_plugin.hpp"
+#include "../decoded_link_session.hpp"
 #include <falcon/logger.hpp>
 #include <falcon/exceptions.hpp>
 #include <falcon/protocol_registry.hpp>
@@ -108,6 +109,12 @@ std::vector<std::string> ThunderHandler::supported_schemes() const {
 
 bool ThunderHandler::can_handle(const std::string& url) const {
     return url.find("thunder://") == 0 || url.find("thunderxl://") == 0;
+}
+
+std::unique_ptr<TransferSession> ThunderHandler::create_session(
+    const TransferSessionParameters& parameters) {
+    return detail::create_decoded_link_session(
+        parameters, registry_, [this](const std::string& url) { return parseThunderUrl(url); });
 }
 
 FileInfo ThunderHandler::get_file_info(const std::string& url,

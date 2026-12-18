@@ -6,6 +6,7 @@
  */
 
 #include "qqdl_plugin.hpp"
+#include "../decoded_link_session.hpp"
 #include <falcon/logger.hpp>
 #include <falcon/exceptions.hpp>
 #include <falcon/protocol_registry.hpp>
@@ -128,6 +129,12 @@ std::vector<std::string> QQDLHandler::supported_schemes() const {
 
 bool QQDLHandler::can_handle(const std::string& url) const {
     return url.find("qqlink://") == 0 || url.find("qqdl://") == 0;
+}
+
+std::unique_ptr<TransferSession> QQDLHandler::create_session(
+    const TransferSessionParameters& parameters) {
+    return detail::create_decoded_link_session(
+        parameters, registry_, [this](const std::string& url) { return parseQQUrl(url); });
 }
 
 FileInfo QQDLHandler::get_file_info(const std::string& url,

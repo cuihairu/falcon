@@ -6,6 +6,7 @@
  */
 
 #include "flashget_plugin.hpp"
+#include "../decoded_link_session.hpp"
 #include <falcon/logger.hpp>
 #include <falcon/exceptions.hpp>
 #include <falcon/protocol_registry.hpp>
@@ -136,6 +137,12 @@ std::vector<std::string> FlashGetHandler::supported_schemes() const {
 
 bool FlashGetHandler::can_handle(const std::string& url) const {
     return url.find("flashget://") == 0 || url.find("fg://") == 0;
+}
+
+std::unique_ptr<TransferSession> FlashGetHandler::create_session(
+    const TransferSessionParameters& parameters) {
+    return detail::create_decoded_link_session(
+        parameters, registry_, [this](const std::string& url) { return parseFlashGetUrl(url); });
 }
 
 FileInfo FlashGetHandler::get_file_info(const std::string& url,

@@ -31,7 +31,8 @@ namespace protocols {
  * 支持 thunder:// 和 thunderxl:// 格式的链接解析和下载
  * 迅雷链接是对原始 URL 经过 Base64 编码和特定算法处理后的结果
  */
-class ThunderHandler : public IProtocolHandler, public IProtocolHandlerExtension {
+class ThunderHandler : public IProtocolHandler, public IProtocolHandlerExtension,
+                       public ITransferSessionProvider {
 public:
     /**
      * @brief 构造函数
@@ -58,6 +59,8 @@ public:
                                          const DownloadOptions& options) override;
 
     void download(DownloadTask::Ptr task, IEventListener* listener) override;
+    [[nodiscard]] std::unique_ptr<TransferSession> create_session(
+        const TransferSessionParameters& parameters) override;
 
     void pause(DownloadTask::Ptr task) override;
 
