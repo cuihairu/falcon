@@ -237,6 +237,9 @@ public:
     TransferEventEmitter(TaskKey task, TaskGeneration generation, TransferEventSink& sink)
         : task_(std::move(task)), generation_(generation), sink_(sink) {}
 
+    // Qt defines emit as an empty macro. Preserve it for the including file.
+#pragma push_macro("emit")
+#undef emit
     bool emit(TransferEventKind kind, Bytes downloaded = 0, Bytes total = 0,
               BytesPerSecond speed = 0, std::string value = {},
               std::optional<FileInfo> info = std::nullopt,
@@ -251,6 +254,7 @@ public:
                             std::move(verification_info)};
         return sink_.publish(event);
     }
+#pragma pop_macro("emit")
 
 private:
     TaskKey task_;

@@ -145,6 +145,15 @@ jobs:
           git clone https://github.com/Microsoft/vcpkg.git
           .\vcpkg\bootstrap-vcpkg.bat
 
+      # Nightly 只发布 Release，避免 Qt 的 Debug 构建耗尽时间和磁盘。
+      - name: Build only Release dependencies
+        if: runner.os == 'Windows' || runner.os == 'macOS'
+        shell: pwsh
+        run: |
+          $triplet = 'vcpkg/triplets/${{ matrix.vcpkg-triplet }}.cmake'
+          if (!(Test-Path $triplet)) { throw "Missing triplet $triplet" }
+          Add-Content $triplet "`nset(VCPKG_BUILD_TYPE release)"
+
       - name: Cache vcpkg packages
         uses: actions/cache@v6.1.0
         with:
@@ -152,9 +161,9 @@ jobs:
             ${{ github.workspace }}/vcpkg/installed
             ${{ github.workspace }}/vcpkg/packages
             ${{ github.workspace }}/vcpkg/downloads
-          key: vcpkg-nightly-${{ matrix.vcpkg-triplet }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json') }}
+          key: vcpkg-nightly-v2-${{ matrix.vcpkg-triplet }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json') }}
           restore-keys: |
-            vcpkg-nightly-${{ matrix.vcpkg-triplet }}-
+            vcpkg-nightly-v2-${{ matrix.vcpkg-triplet }}-
 
       - name: Get version string
         id: version
@@ -186,6 +195,7 @@ jobs:
         run: >
           cmake -B build-desktop
           -G "${{ matrix.cmake-generator }}"
+          ${{ runner.os == 'macOS' && '-DVCPKG_INSTALL_OPTIONS=--clean-after-build' || '' }}
           -DCMAKE_BUILD_TYPE=Release
           -DCMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/vcpkg/scripts/buildsystems/vcpkg.cmake
           -DVCPKG_TARGET_TRIPLET=${{ matrix.vcpkg-triplet }}
