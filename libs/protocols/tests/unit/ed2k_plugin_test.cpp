@@ -17,11 +17,8 @@
 #include <gtest/gtest.h>
 
 #include "ed2k_plugin.hpp"
-#include "ed2k_kad_client.hpp"
-#include "ed2k_server_client.hpp"
 #include "scripted_http_server.hpp"
 
-#include <falcon/download_engine.hpp>
 #include <falcon/download_task.hpp>
 #include <falcon/exceptions.hpp>
 #include <falcon/protocol_registry.hpp>
@@ -151,29 +148,22 @@ TEST_F(ED2KPluginTest, ExplicitPeerSourceCreatesAttemptScopedTransferSession) {
     EXPECT_EQ(session->parameters().output_path, parameters.output_path);
 }
 
-TEST_F(ED2KPluginTest, DiscoveryOnlyLinkUsesSessionAndFailsWithoutConfiguredNodes) {
-    falcon::protocols::ed2k::ed2k_set_server_list({});
-    falcon::protocols::ed2k::ed2k_set_kad_node_list({});
-    falcon::DownloadEngine engine;
-    engine.register_handler(std::make_unique<ED2KHandler>());
+TEST_F(ED2KPluginTest, DiscoveryOnlyLinkCreatesAttemptScopedSession) {
+    auto* provider = dynamic_cast<falcon::ITransferSessionProvider*>(&handler_);
+    ASSERT_NE(provider, nullptr);
+    falcon::TransferSessionParameters parameters;
+    parameters.task = {"ed2k-discovery-test", 45};
+    parameters.generation = 4;
+    parameters.url =
+        "ed2k://|file|missing.bin|123|0123456789abcdef0123456789abcdef|/";
+    parameters.output_path = "missing.bin";
 
-    DownloadOptions options;
-    options.output_directory = std::filesystem::temp_directory_path().string();
-    options.output_filename = "falcon-ed2k-no-discovery-config.bin";
-    const auto output =
-        (std::filesystem::temp_directory_path() / options.output_filename).string();
-    std::error_code ec;
-    std::filesystem::remove(output, ec);
-    const auto task = engine.add_task(
-        "ed2k://|file|missing.bin|123|0123456789abcdef0123456789abcdef|/",
-        options);
-    ASSERT_NE(task, nullptr);
-    ASSERT_TRUE(engine.start_task(task->id()));
-    ASSERT_TRUE(task->wait_for(std::chrono::seconds(10)));
-    EXPECT_EQ(falcon::TaskStatus::Failed, task->status());
-    EXPECT_NE(std::string::npos,
-              task->error_message().find("neither an eD2K server nor a Kad node"));
-    EXPECT_FALSE(std::filesystem::exists(output));
+    auto session = provider->create_session(parameters);
+
+    ASSERT_NE(session, nullptr);
+    EXPECT_EQ(session->parameters().task, parameters.task);
+    EXPECT_EQ(session->parameters().generation, parameters.generation);
+    EXPECT_EQ(session->parameters().output_path, parameters.output_path);
 }
 
 TEST_F(ED2KPluginTest, GetFileInfoDecodesFilename) {

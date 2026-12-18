@@ -335,7 +335,8 @@ private:
 bool verify_web_source_content(const std::string& path,
                                uint64_t expected_size,
                                const std::array<uint8_t, 16>& expected_hash,
-                               std::string& detail) {
+                               std::string& detail,
+                               std::array<uint8_t, 16>* calculated_hash = nullptr) {
     std::ifstream in(path, std::ios::binary);
     if (!in) {
         detail = "cannot open downloaded content";
@@ -358,7 +359,9 @@ bool verify_web_source_content(const std::string& path,
                  ", got " + std::to_string(total) + ")";
         return false;
     }
-    if (digest.finish() != expected_hash) {
+    const auto calculated = digest.finish();
+    if (calculated_hash) *calculated_hash = calculated;
+    if (calculated != expected_hash) {
         detail = "MD4 mismatch";
         return false;
     }
@@ -610,11 +613,52 @@ Ed2kSourceDiscoveryResult discover_ed2k_sources(
     return result;
 }
 
+class Ed2kWebSourceEventBridge final : public TransferEventSink {
+public:
+    Ed2kWebSourceEventBridge(TransferEventEmitter& outer, Bytes total)
+        : outer_(outer), total_(total) {}
+
+    bool publish(const TransferEvent& event) override {
+        switch (event.kind) {
+            case TransferEventKind::Progress:
+                outer_.emit(TransferEventKind::Progress,
+                            std::min<Bytes>(event.downloaded, total_), total_,
+                            event.speed);
+                break;
+            case TransferEventKind::Completed:
+                completed_ = true;
+                break;
+            case TransferEventKind::Failed:
+                error_ = event.value;
+                break;
+            case TransferEventKind::Preparing:
+            case TransferEventKind::FileInfo:
+            case TransferEventKind::OutputReady:
+            case TransferEventKind::Telemetry:
+            case TransferEventKind::Verification:
+            case TransferEventKind::Paused:
+            case TransferEventKind::Cancelled:
+                break;
+        }
+        return true;
+    }
+
+    bool completed() const noexcept { return completed_; }
+    const std::string& error() const noexcept { return error_; }
+
+private:
+    TransferEventEmitter& outer_;
+    Bytes total_;
+    bool completed_ = false;
+    std::string error_;
+};
+
 class Ed2kPeerTransferSession final : public TransferSession {
 public:
     Ed2kPeerTransferSession(TransferSessionParameters parameters,
-                            ED2KFileLink link)
-        : parameters_(std::move(parameters)), link_(std::move(link)) {}
+                            ED2KFileLink link, ProtocolRegistry* registry)
+        : parameters_(std::move(parameters)), link_(std::move(link)),
+          registry_(registry) {}
 
     const TransferSessionParameters& parameters() const noexcept override {
         return parameters_;
@@ -628,30 +672,49 @@ public:
              const std::function<bool()>& cancelled) override {
         if (cancelled()) return;
         std::vector<ED2KLinkSource> sources = link_.sources;
+        std::string last_error;
         if (sources.empty()) {
-            const auto discovered = discover_ed2k_sources(
-                link_, [&] { return cancelled() || writes.closed(); });
-            if (cancelled() || writes.closed()) return;
-            if (discovered.sources.empty()) {
-                throw NetworkException(discovered.error);
-            }
-            for (const auto& source : discovered.sources) {
-                const auto separator = source.rfind(':');
-                if (separator == std::string::npos || separator == 0) continue;
-                try {
-                    const auto port = std::stoul(source.substr(separator + 1));
-                    if (port == 0 || port > std::numeric_limits<uint16_t>::max()) {
+            if (!ed2k::ed2k_server_list().empty() ||
+                !ed2k::ed2k_kad_node_list().empty()) {
+                const auto discovered = discover_ed2k_sources(
+                    link_, [&] { return cancelled() || writes.closed(); });
+                if (cancelled() || writes.closed()) return;
+                last_error = discovered.error;
+                for (const auto& source : discovered.sources) {
+                    const auto separator = source.rfind(':');
+                    if (separator == std::string::npos || separator == 0) continue;
+                    try {
+                        const auto port = std::stoul(source.substr(separator + 1));
+                        if (port == 0 || port > std::numeric_limits<uint16_t>::max()) {
+                            continue;
+                        }
+                        sources.push_back({source.substr(0, separator),
+                                           static_cast<uint16_t>(port)});
+                    } catch (const std::exception&) {
                         continue;
                     }
-                    sources.push_back({source.substr(0, separator),
-                                       static_cast<uint16_t>(port)});
-                } catch (const std::exception&) {
-                    continue;
                 }
+                if (sources.empty() && last_error.empty()) {
+                    last_error = "ED2K discovery returned no usable peers";
+                }
+            } else if (link_.web_sources.empty()) {
+                last_error = "No source addresses available and neither an "
+                             "eD2K server nor a Kad node is configured";
             }
-            if (sources.empty()) {
-                throw NetworkException("ED2K discovery returned no usable peers");
-            }
+        }
+        FileInfo file_info = parameters_.file_info;
+        file_info.url = parameters_.url;
+        file_info.filename = link_.filename;
+        file_info.total_size = link_.file_size;
+        file_info.supports_resume = true;
+        events.emit(TransferEventKind::Preparing);
+        events.emit(TransferEventKind::FileInfo, 0, link_.file_size, 0, {}, file_info);
+        events.emit(TransferEventKind::Progress, 0, link_.file_size);
+
+        if (sources.empty() && link_.web_sources.empty()) {
+            throw NetworkException(last_error.empty()
+                                       ? "ED2K source discovery found no sources"
+                                       : last_error);
         }
         const std::string partial_path = parameters_.output_path + ".falcon.tmp";
         const std::string resume_path = parameters_.output_path + ".falcon.ed2k";
@@ -676,21 +739,14 @@ public:
         }
 
         std::fstream output;
-        const auto mode = std::ios::binary | std::ios::in | std::ios::out |
-                          (preverified.empty() ? std::ios::trunc : std::ios::openmode{});
-        output.open(partial_path, mode);
-        if (!output) {
-            throw FileIOException("Cannot open ED2K session output: " + partial_path);
+        if (!sources.empty()) {
+            const auto mode = std::ios::binary | std::ios::in | std::ios::out |
+                              (preverified.empty() ? std::ios::trunc : std::ios::openmode{});
+            output.open(partial_path, mode);
+            if (!output) {
+                throw FileIOException("Cannot open ED2K session output: " + partial_path);
+            }
         }
-
-        FileInfo file_info = parameters_.file_info;
-        file_info.url = parameters_.url;
-        file_info.filename = link_.filename;
-        file_info.total_size = link_.file_size;
-        file_info.supports_resume = true;
-        events.emit(TransferEventKind::Preparing);
-        events.emit(TransferEventKind::FileInfo, 0, link_.file_size, 0, {}, file_info);
-        events.emit(TransferEventKind::Progress, 0, link_.file_size);
 
         resume_state.hash = link_.hash;
         resume_state.file_size = link_.file_size;
@@ -723,7 +779,6 @@ public:
                         link_.file_size);
         };
 
-        std::string last_error;
         for (const auto& source : sources) {
             if (cancelled() || writes.closed()) return;
             const auto result = ed2k_download_from_peer(
@@ -782,14 +837,128 @@ public:
             }
             last_error = result.error.empty() ? "peer session failed" : result.error;
         }
+        if (output.is_open()) {
+            output.flush();
+            output.close();
+        }
+
         if (!cancelled() && !writes.closed()) {
-            throw NetworkException("ED2K peer download failed: " + last_error);
+            for (const auto& url : link_.web_sources) {
+                if (cancelled() || writes.closed()) return;
+                const std::string web_output =
+                    parameters_.output_path + ".falcon.web.tmp";
+                struct WebTempCleanup {
+                    std::string path;
+                    ~WebTempCleanup() {
+                        std::error_code ec;
+                        std::filesystem::remove(path, ec);
+                        std::filesystem::remove(path + ".falcon.tmp", ec);
+                        std::filesystem::remove(path + ".falcon.commit", ec);
+                    }
+                } web_temp_cleanup{web_output};
+                std::error_code cleanup_ec;
+                std::filesystem::remove(web_output, cleanup_ec);
+                std::filesystem::remove(web_output + ".falcon.tmp", cleanup_ec);
+                std::filesystem::remove(web_output + ".falcon.commit", cleanup_ec);
+
+                try {
+                    if (!registry_) {
+                        throw UnsupportedProtocolException(
+                            "ED2K web-source registry is unavailable");
+                    }
+                    auto* handler = registry_->get_handler_for_url(url);
+                    auto* provider = handler
+                        ? dynamic_cast<ITransferSessionProvider*>(handler)
+                        : nullptr;
+                    if (!handler || !provider) {
+                        throw UnsupportedProtocolException(
+                            "ED2K web source has no TransferSession provider: " + url);
+                    }
+
+                    auto delegated = parameters_;
+                    delegated.url = url;
+                    delegated.output_path = web_output;
+                    delegated.options.resume_enabled = false;
+                    delegated.options.pull_multi_source = false;
+                    delegated.options.max_connections = 1;
+                    delegated.max_connections = 1;
+                    delegated.file_info = handler->get_file_info(
+                        url, delegated.options);
+                    delegated.file_info.url = url;
+
+                    auto web_session = provider->create_session(delegated);
+                    if (!web_session) {
+                        throw UnsupportedProtocolException(
+                            "ED2K web source declined TransferSession execution: " + url);
+                    }
+                    Ed2kWebSourceEventBridge bridge(events, link_.file_size);
+                    TransferEventEmitter web_events(parameters_.task,
+                                                    parameters_.generation,
+                                                    bridge);
+                    web_session->run(web_events, writes, cancelled);
+                    if (cancelled() || writes.closed()) return;
+                    if (!bridge.completed()) {
+                        last_error = url + ": " +
+                            (bridge.error().empty() ? "download failed"
+                                                    : bridge.error());
+                        continue;
+                    }
+
+                    std::string detail;
+                    std::array<uint8_t, 16> calculated_hash{};
+                    if (!verify_web_source_content(web_output, link_.file_size,
+                                                   link_.hash, detail,
+                                                   &calculated_hash)) {
+                        last_error = url + ": content mismatch (" + detail + ")";
+                        continue;
+                    }
+
+                    std::string commit_error;
+                    bool committed = false;
+                    if (!writes.write([&] {
+                            committed = OutputCommitter::commit(
+                                web_output, parameters_.output_path,
+                                &commit_error);
+                        })) return;
+                    if (!committed) {
+                        last_error = url + ": unable to publish output: " +
+                                     commit_error;
+                        continue;
+                    }
+
+                    VerificationInfo verification;
+                    verification.algorithm = "eD2K-MD4";
+                    verification.expected_hash = resume_hash_hex(link_.hash);
+                    verification.calculated_hash =
+                        resume_hash_hex(calculated_hash);
+                    verification.status = VerificationStatus::Passed;
+                    events.emit(TransferEventKind::Verification,
+                                link_.file_size, link_.file_size, 0, {},
+                                std::nullopt, std::nullopt, std::nullopt,
+                                verification);
+                    events.emit(TransferEventKind::OutputReady, link_.file_size,
+                                link_.file_size, 0, parameters_.output_path);
+                    if (events.emit(TransferEventKind::Completed, link_.file_size,
+                                    link_.file_size)) {
+                        std::filesystem::remove(resume_path, cleanup_ec);
+                        std::filesystem::remove(partial_path, cleanup_ec);
+                        (void)OutputCommitter::complete(parameters_.output_path);
+                    }
+                    return;
+                } catch (const std::exception& error) {
+                    last_error = url + ": " + error.what();
+                }
+            }
+        }
+        if (!cancelled() && !writes.closed()) {
+            throw NetworkException("ED2K transfer failed: " + last_error);
         }
     }
 
 private:
     TransferSessionParameters parameters_;
     ED2KFileLink link_;
+    ProtocolRegistry* registry_ = nullptr;
 };
 
 } // namespace
@@ -805,10 +974,13 @@ ED2KHandler::ED2KHandler() {
 std::unique_ptr<TransferSession> ED2KHandler::create_session(
     const TransferSessionParameters& parameters) {
     const auto link = parse_ed2k_file_link(parameters.url);
-    // Web-source fallback remains on the legacy path until DLC-068d. Both
-    // explicit peer links and discovery-only links use the native session.
-    if (!link.web_sources.empty()) return {};
-    return std::make_unique<Ed2kPeerTransferSession>(parameters, link);
+    ProtocolRegistry* registry = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(registryMutex_);
+        registry = registry_;
+    }
+    return std::make_unique<Ed2kPeerTransferSession>(parameters, link,
+                                                     registry);
 }
 
 ED2KHandler::~ED2KHandler() {

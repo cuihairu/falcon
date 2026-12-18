@@ -13,7 +13,10 @@
 
 #include "ed2k_plugin.hpp"
 #include "http_handler.hpp"
+#include "md4.hpp"
+#include "scripted_http_server.hpp"
 
+#include <falcon/download_engine.hpp>
 #include <falcon/download_task.hpp>
 #include <falcon/protocol_registry.hpp>
 
@@ -24,6 +27,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <filesystem>
 #include <string>
 #include <thread>
 #include <vector>
@@ -36,6 +40,38 @@ using falcon::ProtocolRegistry;
 using falcon::TaskStatus;
 using falcon::protocols::create_http_handler;
 using falcon::protocols::ED2KHandler;
+
+std::string md4_hex(const std::vector<uint8_t>& bytes) {
+    static constexpr char digits[] = "0123456789abcdef";
+    const auto hash = falcon::protocols::ed2k::md4(bytes);
+    std::string result;
+    result.reserve(hash.size() * 2);
+    for (const auto byte : hash) {
+        result.push_back(digits[byte >> 4]);
+        result.push_back(digits[byte & 0x0f]);
+    }
+    return result;
+}
+
+std::vector<uint8_t> test_payload() {
+    std::vector<uint8_t> bytes(128 * 1024);
+    for (size_t i = 0; i < bytes.size(); ++i) {
+        bytes[i] = static_cast<uint8_t>((i * 29 + (i >> 7)) & 0xff);
+    }
+    return bytes;
+}
+
+void register_http_and_ed2k(falcon::DownloadEngine& engine) {
+    engine.register_handler(create_http_handler());
+    engine.register_handler(std::make_unique<ED2KHandler>());
+}
+
+falcon::DownloadOptions web_task_options(const std::string& name) {
+    falcon::DownloadOptions options;
+    options.output_directory = std::filesystem::temp_directory_path().string();
+    options.output_filename = name;
+    return options;
+}
 
 TEST(Ed2kWebSourceLiveTest, WebSourceThroughRealHttpHandler)
 {
@@ -88,6 +124,103 @@ TEST(Ed2kWebSourceLiveTest, WebSourceThroughRealHttpHandler)
             << "downloaded bytes diverge from shared source";
     }
     std::remove(out.c_str());
+}
+
+TEST(Ed2kWebSourceTransferSessionTest, TaskManagerHttpSessionVerifiesAndPublishes)
+{
+    const auto payload = test_payload();
+    falcon::testscripts::ScriptedHttpServer server;
+    server.start();
+    falcon::testscripts::FakeResponse response;
+    response.body.assign(reinterpret_cast<const char*>(payload.data()),
+                         payload.size());
+    response.headers.emplace_back("Content-Length",
+                                  std::to_string(payload.size()));
+    server.set_response("/payload.bin", response);
+
+    falcon::DownloadEngine engine;
+    register_http_and_ed2k(engine);
+    const auto options = web_task_options("falcon-ed2k-web-session-ok.bin");
+    const auto output = (std::filesystem::temp_directory_path() /
+                         options.output_filename).string();
+    std::error_code ec;
+    std::filesystem::remove(output, ec);
+    const auto url = server.url("/payload.bin");
+    const auto link = "ed2k://|file|payload.bin|" +
+                      std::to_string(payload.size()) + "|" + md4_hex(payload) +
+                      "|s=" + url + "|/";
+    const auto task = engine.add_task(link, options);
+    ASSERT_NE(task, nullptr);
+    ASSERT_TRUE(engine.start_task(task->id()));
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds(30)));
+    ASSERT_EQ(TaskStatus::Completed, task->status()) << task->error_message();
+
+    std::ifstream file(output, std::ios::binary);
+    std::vector<uint8_t> actual((std::istreambuf_iterator<char>(file)), {});
+    EXPECT_EQ(payload, actual);
+    EXPECT_EQ(1u, server.count_requests("/payload.bin", "GET"));
+    std::filesystem::remove(output, ec);
+}
+
+TEST(Ed2kWebSourceTransferSessionTest, Md4MismatchDoesNotPublishOutput)
+{
+    const auto expected = test_payload();
+    auto corrupted = expected;
+    corrupted.back() ^= 0xff;
+    falcon::testscripts::ScriptedHttpServer server;
+    server.start();
+    falcon::testscripts::FakeResponse response;
+    response.body.assign(reinterpret_cast<const char*>(corrupted.data()),
+                         corrupted.size());
+    response.headers.emplace_back("Content-Length",
+                                  std::to_string(corrupted.size()));
+    server.set_response("/payload.bin", response);
+
+    falcon::DownloadEngine engine;
+    register_http_and_ed2k(engine);
+    const auto options = web_task_options("falcon-ed2k-web-session-bad.bin");
+    const auto output = (std::filesystem::temp_directory_path() /
+                         options.output_filename).string();
+    std::error_code ec;
+    std::filesystem::remove(output, ec);
+    const auto url = server.url("/payload.bin");
+    const auto link = "ed2k://|file|payload.bin|" +
+                      std::to_string(expected.size()) + "|" + md4_hex(expected) +
+                      "|s=" + url + "|/";
+    const auto task = engine.add_task(link, options);
+    ASSERT_NE(task, nullptr);
+    ASSERT_TRUE(engine.start_task(task->id()));
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds(30)));
+    EXPECT_EQ(TaskStatus::Failed, task->status());
+    EXPECT_NE(std::string::npos, task->error_message().find("MD4 mismatch"));
+    EXPECT_FALSE(std::filesystem::exists(output));
+    EXPECT_FALSE(std::filesystem::exists(output + ".falcon.web.tmp"));
+    EXPECT_FALSE(std::filesystem::exists(output +
+                                        ".falcon.web.tmp.falcon.tmp"));
+    std::filesystem::remove(output + ".falcon.web.tmp", ec);
+}
+
+TEST(Ed2kWebSourceTransferSessionTest, MissingHttpProviderFailsWithoutOutput)
+{
+    const auto payload = test_payload();
+    falcon::DownloadEngine engine;
+    engine.register_handler(std::make_unique<ED2KHandler>());
+    const auto options = web_task_options("falcon-ed2k-web-session-no-http.bin");
+    const auto output = (std::filesystem::temp_directory_path() /
+                         options.output_filename).string();
+    std::error_code ec;
+    std::filesystem::remove(output, ec);
+    const auto link = "ed2k://|file|payload.bin|" +
+                      std::to_string(payload.size()) + "|" + md4_hex(payload) +
+                      "|s=http://127.0.0.1:1/payload.bin|/";
+    const auto task = engine.add_task(link, options);
+    ASSERT_NE(task, nullptr);
+    ASSERT_TRUE(engine.start_task(task->id()));
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds(10)));
+    EXPECT_EQ(TaskStatus::Failed, task->status());
+    EXPECT_NE(std::string::npos,
+              task->error_message().find("no TransferSession provider"));
+    EXPECT_FALSE(std::filesystem::exists(output));
 }
 
 } // namespace

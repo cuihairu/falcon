@@ -1593,6 +1593,38 @@ TEST(Ed2kTransferSessionTest, NoSourceLinkDiscoversPeerThroughKad)
     std::remove((output + ".falcon.ed2k").c_str());
 }
 
+TEST(Ed2kTransferSessionTest, NoDiscoveryNodesFailsWithoutPublishingOutput)
+{
+    struct DiscoveryListsGuard {
+        ~DiscoveryListsGuard() {
+            ed2k_set_server_list({});
+            ed2k_set_kad_node_list({});
+        }
+    } guard;
+    ed2k_set_server_list({});
+    ed2k_set_kad_node_list({});
+
+    falcon::DownloadEngine engine;
+    engine.register_handler(std::make_unique<ED2KHandler>());
+    DownloadOptions options;
+    options.output_directory = "/tmp";
+    options.output_filename = "falcon-ed2k-session-no-discovery-" +
+                              std::to_string(::getpid()) + ".bin";
+    const std::string output = "/tmp/" + options.output_filename;
+    std::remove(output.c_str());
+    const std::string link =
+        "ed2k://|file|missing.bin|300000|0123456789abcdef0123456789abcdef|/";
+    const auto task = engine.add_task(link, options);
+    ASSERT_NE(task, nullptr);
+    ASSERT_TRUE(engine.start_task(task->id()));
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds(10)));
+    EXPECT_EQ(TaskStatus::Failed, task->status());
+    EXPECT_NE(std::string::npos,
+              task->error_message().find("neither an eD2K server nor a Kad node"));
+    EXPECT_FALSE(std::filesystem::exists(output));
+    std::remove((output + ".falcon.tmp").c_str());
+}
+
 TEST(Ed2kServerDiscoveryChainTest, NoSourceLinkWithoutServerFails)
 {
     ServerListGuard guard;

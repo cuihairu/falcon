@@ -131,6 +131,7 @@ public:
 
     // IProtocolHandlerExtension 接口实现
     void set_protocol_registry(ProtocolRegistry* registry) override {
+        std::lock_guard<std::mutex> lock(registryMutex_);
         registry_ = registry;
     }
 
