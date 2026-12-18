@@ -149,7 +149,12 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [x] DLC-056 [P1] 实现 HLS 会话预算映射（前置 038、050）。**验收**　每个媒体段请求只计一次，底层 HTTP 不重复扣额，终止直播归还全部额度。实现：HLS session 对清单和每个媒体段请求各持有一个 `DataFlowBudget` lease；共享 `PendingWriteBudget` 按接收 chunk 分段预留，写入暂存文件后释放；每个真实响应字节仅由该请求路径扣一次共享 `BandwidthBudget`，不经 HTTP handler。取消/异常退出通过 RAII 释放 lease 与字节 reservation。验证：启用 `FALCON_ENABLE_HLS=ON` 的 VS2026 Release `falcon_protocols_tests` 构建成功；`HLSPluginTest.*` 12/12 通过，验证两片各请求一次、带宽计数等于清单+片段网络字节、待写峰值不超上限、直播请求中的 lease 在取消后归零；`git diff --check` 通过。记录见 `changelog/2026-12.md`。
 - [ ] DLC-057 [P1] 建立混合协议压力回归（前置 051、054、055、056）。**验收**　HTTP、BT、HLS 并发且慢盘时记录峰值队列和每任务有效字节，断言预算未超限且各任务推进。
 - [ ] DLC-058 [P1] 接通 daemon 新建任务的多源选项（前置 003、030）。**验收**　RPC 显式指定多源和内容摘要后，两个本地来源均进入候选池；缺省关闭，重启配置一致。
+  - [x] DLC-058a 在核心任务选项中保存调用方 SHA-256，并初始化任务内容元数据。验收：新建任务初始 `FileInfo` 保留调用方摘要；旧调用缺省为空。验证：VS2026 Release `falcon_core_tests` 构建成功，`DownloadTaskTest.CallerExpectedSha256SeedsInitialFileInfo` 1/1 通过。
+  - [x] DLC-058b 持久化多源开关与内容摘要。验收：daemon 存储读写均保留两个选项，重开数据库后仍一致；旧记录仍按缺省读回。验证：VS2026 Release `falcon_daemon_storage_tests` 构建成功，`OptionsSerialization` 与 `MultiSourceOptionsSurviveStorageReopen` 2/2 通过。
+  - [ ] DLC-058c 接通创建任务 RPC 的严格解析、规范化与选项回读。验收：合法布尔值/64 位十六进制摘要往返；非法类型、长度或字符返回 `-32602`。验证：VS2026 Release 编译成功；非法输入用例通过。合法值用例断言通过，但 Windows RPC 测试 fixture 在 teardown 崩溃，需由 POSIX CI 完整复核。
+  - [ ] DLC-058d 验证 RPC 创建的 HTTP 任务将摘要带入 P2SP 源查询，并把原始 URL 与发现到的本地来源纳入候选池。验收：本地双来源完成下载、终验通过；缺省关闭不查询。现有 Provider seam 和 daemon 注入已接通，跨平台端到端验证待完成。
 - [ ] DLC-059 [P1] 接通桌面多源设置（前置 058、004）。**验收**　同一请求分别经桌面进程内与 daemon 创建，比较开关与摘要，关闭时无节点查询。
+  - [ ] DLC-059a 将桌面 `DownloadOptions` 序列化到 daemon RPC。实现已提交；桌面测试构建和进程内/daemon 对照回归待验证。
 - [ ] DLC-060 [P1] 比较单源、择优单源与多源并发收益（前置 002、054、058）。**验收**　固定限速与文件，在共享和独立出口两组条件下多轮对照，记录中位耗时、P95、额外流量及失败率，输出可复查报告。
 
 ### 互联独立库与装配

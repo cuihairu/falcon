@@ -392,6 +392,37 @@ TEST_F(TaskStorageTest, OptionsSerialization) {
     EXPECT_EQ(std::string(64, 'a'), retrieved->options.expected_sha256);
 }
 
+TEST_F(TaskStorageTest, MultiSourceOptionsSurviveStorageReopen) {
+    const auto db_path = std::filesystem::temp_directory_path() /
+        ("falcon-multisource-reopen-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+         ".db");
+    TaskStorageConfig config;
+    config.db_path = db_path.string();
+    config.enable_wal_mode = false;
+
+    TaskId id = INVALID_TASK_ID;
+    {
+        TaskStorage first(config);
+        ASSERT_TRUE(first.initialize());
+        auto record = create_test_record();
+        record.options.pull_multi_source = true;
+        record.options.expected_sha256 = std::string(64, 'b');
+        id = first.create_task(record);
+        ASSERT_NE(id, INVALID_TASK_ID);
+    }
+    {
+        TaskStorage reopened(config);
+        ASSERT_TRUE(reopened.initialize());
+        const auto restored = reopened.get_task(id);
+        ASSERT_TRUE(restored.has_value());
+        EXPECT_TRUE(restored->options.pull_multi_source);
+        EXPECT_EQ(std::string(64, 'b'), restored->options.expected_sha256);
+    }
+    std::error_code ignored;
+    std::filesystem::remove(db_path, ignored);
+}
+
 TEST_F(TaskStorageTest, P2spShareOptionRoundTripAndLegacyRows) {
     // 显式覆写值往返
     auto record = create_test_record();
