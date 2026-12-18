@@ -113,6 +113,11 @@ struct ScopedFd {
         }
         return *this;
     }
+    int release() noexcept {
+        const int owned_fd = fd;
+        fd = -1;
+        return owned_fd;
+    }
 };
 
 static std::optional<std::size_t> parse_content_length(const std::unordered_map<std::string, std::string>& headers) {
@@ -693,7 +698,7 @@ void JsonRpcServer::handle_connection(int client_fd) {
     // WebSocket 升级：接管连接进入事件流会话循环（与 HTTP
     // JSON-RPC 同端口同路径，如 ws://host:6800/jsonrpc）
     if (is_websocket_upgrade(*req)) {
-        handle_websocket(fd.fd, *req);
+        handle_websocket(fd.release(), *req);
         return;
     }
 
@@ -701,7 +706,7 @@ void JsonRpcServer::handle_connection(int client_fd) {
     // 与 WS 同端口不同路径；准入校验（403/401/404）在 handle_mcp_sse 内
     // 经 McpServer 完成，错误形状照常回发。
     if (config_.mcp_enabled && req->method == "GET" && req->path == "/mcp") {
-        handle_mcp_sse(fd.fd, *req);
+        handle_mcp_sse(fd.release(), *req);
         return;
     }
 
