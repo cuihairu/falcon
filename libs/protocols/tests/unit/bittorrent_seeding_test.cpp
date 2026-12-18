@@ -259,6 +259,10 @@ struct SeedSession {
     void stop() {
         if (thread.joinable()) {
             task->request_stop_seeding();
+            // This fixture drives TransferSession directly, bypassing
+            // TaskManager's task->set_handler() association. Forward the
+            // handler-side stop request explicitly as the production path does.
+            handler.request_stop_seeding(taskId);
             const auto deadline = std::chrono::steady_clock::now() +
                                   std::chrono::seconds(5);
             while (!done.load() && std::chrono::steady_clock::now() < deadline) {
