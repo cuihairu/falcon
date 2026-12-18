@@ -390,7 +390,7 @@ endif()  # CURL_FOUND (integration tests)
 # ============================================================================
 include(GoogleTest)
 gtest_discover_tests(falcon_protocols_tests
-    TEST_FILTER "*-FileIntegrityTest.*"
+    TEST_FILTER "*-FileIntegrityTest.*:Ed2kTransferSessionTest.ExplicitPeerFileRunsThroughTaskManagerSession:Ed2kTransferSessionTest.TaskManagerSessionResumesVerifiedBlock:Ed2kTransferSessionTest.CancellationDoesNotPublishPartialOutput:Ed2kTransferSessionTest.PauseClosesSessionAndResumeContinuesToVerifiedOutput:Ed2kTransferSessionTest.NoSourceLinkDiscoversPeerThroughServer:Ed2kTransferSessionTest.NoSourceLinkDiscoversPeerThroughKad:Ed2kWebSourceChainTest.WebSourceFallsBackAfterPeerFailure"
 )
 gtest_discover_tests(falcon_protocols_tests
     TEST_FILTER "FileIntegrityTest.*"
@@ -415,6 +415,33 @@ if(TARGET falcon_http_tests)
     gtest_discover_tests(falcon_http_tests
         TEST_FILTER "SegmentedPullerShardLoopbackTest.MissingTempDiscardsBitmap:SegmentedPullerShardLoopbackTest.TruncatedTempDiscardsWholeBitmap:SegmentedPullerShardLoopbackTest.InvalidBitmapIsDiscardedAndRepulled:SegmentedPullerShardLoopbackTest.SameSizeNewDigestDoesNotReuseOldBitmap"
         PROPERTIES LABELS DLC-043
+    )
+endif()
+
+if(TARGET falcon_protocols_tests AND UNIX AND FALCON_ENABLE_ED2K)
+    gtest_discover_tests(falcon_protocols_tests
+        TEST_FILTER "Ed2kTransferSessionTest.ExplicitPeerFileRunsThroughTaskManagerSession"
+        PROPERTIES LABELS DLC-068b2
+    )
+    gtest_discover_tests(falcon_protocols_tests
+        TEST_FILTER "Ed2kTransferSessionTest.TaskManagerSessionResumesVerifiedBlock"
+        PROPERTIES LABELS DLC-068b3
+    )
+    gtest_discover_tests(falcon_protocols_tests
+        TEST_FILTER "Ed2kTransferSessionTest.CancellationDoesNotPublishPartialOutput:Ed2kTransferSessionTest.PauseClosesSessionAndResumeContinuesToVerifiedOutput"
+        PROPERTIES LABELS DLC-068b4
+    )
+    gtest_discover_tests(falcon_protocols_tests
+        TEST_FILTER "Ed2kTransferSessionTest.NoSourceLinkDiscoversPeerThroughServer"
+        PROPERTIES LABELS DLC-068c2
+    )
+    gtest_discover_tests(falcon_protocols_tests
+        TEST_FILTER "Ed2kTransferSessionTest.NoSourceLinkDiscoversPeerThroughKad"
+        PROPERTIES LABELS DLC-068c3
+    )
+    gtest_discover_tests(falcon_protocols_tests
+        TEST_FILTER "Ed2kWebSourceChainTest.WebSourceFallsBackAfterPeerFailure"
+        PROPERTIES LABELS DLC-068d2
     )
 endif()
 
