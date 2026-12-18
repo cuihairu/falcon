@@ -5,6 +5,7 @@
 #include <falcon/download_options.hpp>
 #include <falcon/pull/segmented_puller.hpp>
 #include <falcon/transfer_session.hpp>
+#include <falcon/detail/injection.hpp>
 #include <csignal>
 #include <gtest/gtest.h>
 
@@ -646,7 +647,7 @@ private:
 };
 
 TEST(MixedProtocolBudgetIntegrationTest,
-     HttpHlsAndNativeBitTorrentSessionsProgressUnderSharedBudgets) {
+     HttpHlsAndNativeBitTorrentSessionsProgressUnderSharedBudgetsWithSlowDisk) {
     constexpr char http_body[] = "http-shared-budget-payload-12345";
     constexpr char hls_body[] = "hls-shared-budget-payload-123456";
     static_assert(sizeof(http_body) - 1 == 32);
@@ -686,6 +687,9 @@ TEST(MixedProtocolBudgetIntegrationTest,
         std::make_unique<protocols::HLSHandler>(hls_fetcher));
     auto observation = std::make_shared<MixedBudgetObservation>();
     engine.register_handler(std::make_unique<BudgetBtHandler>(observation));
+    const auto write_delays_before = detail::injection_hit_count(
+        detail::InjectPoint::TransferWriteDelay);
+    detail::ScopedInjection slow_disk(detail::InjectPoint::TransferWriteDelay);
 
     const auto output_dir = std::filesystem::temp_directory_path() /
         ("fmx-" + std::to_string(
@@ -752,11 +756,21 @@ TEST(MixedProtocolBudgetIntegrationTest,
     ASSERT_TRUE(pending);
     ASSERT_TRUE(bandwidth);
     EXPECT_LE(peak_flows.load(), 2U);
+    const auto flow_release_deadline = std::chrono::steady_clock::now() +
+        std::chrono::seconds(2);
+    while ((flows->active() != 0 || flows->waiting() != 0 ||
+            pending->used_bytes() != 0) &&
+           std::chrono::steady_clock::now() < flow_release_deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
     EXPECT_EQ(flows->active(), 0U);
     EXPECT_EQ(flows->waiting(), 0U);
     EXPECT_EQ(pending->used_bytes(), 0U);
     EXPECT_LE(pending->peak_bytes(), pending->limit_bytes());
     EXPECT_GT(bandwidth->consumed_bytes(), 96U);
+    EXPECT_GE(detail::injection_hit_count(detail::InjectPoint::TransferWriteDelay) -
+                  write_delays_before,
+              3U);
     std::error_code ec;
     std::filesystem::remove_all(output_dir, ec);
 }

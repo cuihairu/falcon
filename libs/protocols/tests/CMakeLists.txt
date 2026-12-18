@@ -434,7 +434,7 @@ if(TARGET falcon_integration_tests)
     # Keep the test-source fixture's acceptance label narrow; the other
     # integration tests remain opt-in through FALCON_RUN_INTEGRATION_TESTS.
     gtest_discover_tests(falcon_integration_tests
-        TEST_FILTER "*-LocalHttpTestSource.*:DownloadBaselineTest.*:SourceProviderContractTest.*"
+        TEST_FILTER "*-LocalHttpTestSource.*:DownloadBaselineTest.*:SourceProviderContractTest.*:MixedProtocolBudgetIntegrationTest.*"
     )
     gtest_discover_tests(falcon_integration_tests
         TEST_FILTER "LocalHttpTestSource.*"
@@ -447,5 +447,9 @@ if(TARGET falcon_integration_tests)
     gtest_discover_tests(falcon_integration_tests
         TEST_FILTER "SourceProviderContractTest.*"
         PROPERTIES LABELS DLC-030
+    )
+    gtest_discover_tests(falcon_integration_tests
+        TEST_FILTER "MixedProtocolBudgetIntegrationTest.*"
+        PROPERTIES LABELS DLC-057
     )
 endif()

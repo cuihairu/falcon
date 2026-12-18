@@ -80,6 +80,8 @@ enum class InjectPoint : uint32_t {
     SwarmVerify,
     // OutputCommitter：模拟目标卷耐久刷新失败（磁盘满/设备错误）
     OutputCommitFlush,
+    // TransferWriteBarrier：测试时延迟写提交以模拟慢盘
+    TransferWriteDelay,
 };
 
 #if FALCON_FAILURE_INJECTION

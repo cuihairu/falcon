@@ -6,8 +6,10 @@
 #include <falcon/pending_write_budget.hpp>
 #include <falcon/task_metrics.hpp>
 #include <falcon/types.hpp>
+#include <falcon/detail/injection.hpp>
 
 #include <cstdint>
+#include <chrono>
 #include <functional>
 #include <mutex>
 #include <deque>
@@ -15,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <thread>
 
 namespace falcon {
 
@@ -183,6 +186,9 @@ public:
         }
 
         try {
+            if (detail::inject_failure(detail::InjectPoint::TransferWriteDelay)) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
             if (commit) commit();
         } catch (...) {
             finish_write();
