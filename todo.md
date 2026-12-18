@@ -158,7 +158,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [x] DLC-059 [P1] 接通桌面多源设置（前置 058、004）。**验收**　同一组多源开关和 SHA-256 分别经桌面进程内与 daemon 创建；进程内真实 HTTP 下载与 daemon RPC 任务均保留选项，缺省关闭不查询节点。
   - [x] DLC-059a 将桌面 `DownloadOptions` 的多源开关和非空 SHA-256 序列化到 daemon RPC。验证：VS2026/MSVC 按项目 C++17、UTF-8 选项独立编译 `download_backend.cpp` 成功。
   - [x] DLC-059b 验证桌面 RPC 回环往返以及进程内任务选项一致。验证：新增无 Qt 依赖的 `falcon_desktop_backend_headless_tests`，直接编译桌面 `download_backend.cpp` 与 backend 测试源；VS2026 Release 构建成功，完整套件 18/18 通过。覆盖 daemon 多源/摘要 RPC 往返、进程内 HTTP 多源启用后摘要到达 provider 且双来源完成并通过整文件校验、缺省关闭时 provider 调用数为零且普通下载成功。headless target 仅在 `FALCON_BUILD_DESKTOP=OFF` 且 daemon/tests 开启时提供；Qt UI 仍按桌面构建单独验证。
-- [ ] DLC-060 [P1] 比较单源、择优单源与多源并发收益（前置 002、054、058）。**验收**　固定限速与文件，在共享和独立出口两组条件下多轮对照，记录中位耗时、P95、额外流量及失败率，输出可复查报告。
+- [x] DLC-060 [P1] 比较单源、择优单源与多源并发收益（前置 002、054、058）。实现：集成基准以 64 MiB + 137 字节文件比较单连接、单源 4 连接 Range、多源 4 连接分片；另以 4 MiB + 137 字节（低于 8 MiB 分片阈值）比较单连接、单源 Range、多源择一。固定 16 MiB/s 回环限速，分别模拟两源共享出口和独立出口，每种路径/出口组合 3 轮；逐次验文件字节与 SHA-256，报告中位数、P95、额外流量和失败率。结果见 [基准说明](docs/performance/download-baseline-2026-12.md) 与 [原始 CSV](docs/performance/download-baseline-2026-12.csv)。验证：VS2026 Release `falcon_integration_tests` 构建成功；显式运行 `DownloadBaselineTest.RecordsSinglePickOneAndShardedPathsAcrossEgressModes`，36/36 下载成功。64 MiB 多源每轮源站/镜像各传约 32 MiB，额外流量 512 KiB（0.78%）、失败率 0%；共享出口下多源分片/单源分段中位数为 6.513/10.078 秒，独立出口为 5.665/10.438 秒。4 MiB 多源择一分别比单源分段慢约 6%/5%，多出 512 KiB（12.5%）探测流量。默认集成运行快速跳过长时基准，opt-in skip 已验证。每组 P95 仅 3 样本，属本机方向性测量，不代表公网性能。
 
 ### 互联独立库与装配
 
