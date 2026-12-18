@@ -91,13 +91,16 @@ endif()
 
 if(FALCON_ENABLE_ED2K)
     target_sources(falcon_protocols_tests PRIVATE unit/ed2k_plugin_test.cpp)
-    # Peer/server/Kad loopback fixtures currently use poll(2) and POSIX socket
-    # headers. Keep the cross-platform parser/handler suite enabled on Windows;
-    # run the native loopback protocol fixtures on POSIX until their fixture
-    # socket layer is ported to Winsock.
+    # Full peer/server/Kad loopback fixtures currently use poll(2) and POSIX
+    # socket headers. Keep those on POSIX, and provide a focused Winsock
+    # TransferSession loopback test on Windows.
     if(UNIX)
         target_sources(falcon_protocols_tests PRIVATE
             unit/ed2k_peer_client_test.cpp
+        )
+    elseif(WIN32)
+        target_sources(falcon_protocols_tests PRIVATE
+            unit/ed2k_transfer_session_windows_test.cpp
         )
     endif()
     # 插件头是私有的（不在公共 include 目录），直接引用插件源目录
