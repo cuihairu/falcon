@@ -109,6 +109,19 @@ TEST_F(ThunderPluginTest, ProtocolName) {
     EXPECT_EQ(handler_.protocol_name(), "thunder");
 }
 
+TEST_F(ThunderPluginTest, MissingDecodedSessionTargetFailsWithoutLegacyFallback) {
+    falcon::TransferSessionParameters parameters;
+    parameters.task = {"thunder-test", 1};
+    parameters.url = kXLThunderUrl;
+
+    EXPECT_THROW(
+        ([&] {
+            auto session = handler_.create_session(parameters);
+            (void)session;
+        }()),
+        UnsupportedProtocolException);
+}
+
 TEST_F(ThunderPluginTest, SupportedSchemes) {
     auto schemes = handler_.supported_schemes();
     EXPECT_NE(std::find(schemes.begin(), schemes.end(), std::string("thunder")),

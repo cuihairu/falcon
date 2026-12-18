@@ -1,5 +1,6 @@
 #pragma once
 
+#include <falcon/exceptions.hpp>
 #include <falcon/protocol_registry.hpp>
 
 #include <functional>
@@ -36,16 +37,25 @@ private:
 inline std::unique_ptr<TransferSession> create_decoded_link_session(
     const TransferSessionParameters& parameters, ProtocolRegistry* registry,
     const std::function<std::string(const std::string&)>& decode) {
-    if (!registry) return {};
+    if (!registry) {
+        throw UnsupportedProtocolException(
+            "decoded-link registry is unavailable");
+    }
     auto decoded = decode(parameters.url);
     auto* handler = registry->get_handler_for_url(decoded);
     auto* provider = handler ? dynamic_cast<ITransferSessionProvider*>(handler) : nullptr;
-    if (!provider) return {};
+    if (!provider) {
+        throw UnsupportedProtocolException(
+            "decoded-link target has no TransferSession provider");
+    }
 
     auto delegated_parameters = parameters;
     delegated_parameters.url = std::move(decoded);
     auto session = provider->create_session(delegated_parameters);
-    if (!session) return {};
+    if (!session) {
+        throw UnsupportedProtocolException(
+            "decoded-link target declined TransferSession execution");
+    }
     return std::make_unique<DecodedLinkTransferSession>(parameters,
                                                         std::move(session));
 }
