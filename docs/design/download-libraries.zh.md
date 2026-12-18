@@ -11,7 +11,7 @@
 | 使用目标 | 现在的最小选择 | 限制 |
 |---|---|---|
 | 直接使用默认下载能力 | `FalconDownload` 包中的 `Falcon::download` | 传输协议集合取决于构建选项；需提供对应第三方依赖 |
-| 自己实现协议，复用 Falcon 队列、任务和事件 | Falcon::core | 实现 IProtocolHandler，向引擎注册 |
+| 自己实现协议，复用 Falcon 队列、任务和事件 | Falcon::core | 新实现 `ITransferProtocol`，创建 `TransferSession` 后调用 `engine.register_protocol(...)`；已有内置处理器仍有旧接口，逐项迁移见 todo.md |
 | 只用任务队列 | Falcon::core 中的 TaskManager | 接收 DownloadTask，执行时查找任务上的 handler，不能直接提交任意函数 |
 | 使用内置 HTTP 下载 | Falcon::protocols 公开链接 Falcon::core | 需要编入 HTTP 处理器。仅链接不自动注册 |
 | 只用 HTTP 传输，不使用任务模型 | 无独立安装目标 | HTTP 是并入 protocols 的 OBJECT 目标，处理器入口依赖 DownloadTask |
@@ -47,17 +47,15 @@ falcon_task_files ────────────────────�
 ## 3. 为什么调用方向与链接方向不同
 
 ```text
-应用创建 DownloadEngine，注册内置或自定义处理器
+应用创建 DownloadEngine，注册内置或自定义协议
   └─ add_task → ProtocolRegistry 选择处理器 → DownloadTask
       └─ start_task → TaskManager 优先队列 → 线程池
-          └─ IProtocolHandler::download(task, listener)
-              └─ HttpHandler 探测与选路
-                  ├─ download_single      单连接
-                  ├─ SegmentDownloader    单源并发分段
-                  └─ SegmentedPuller      多源换源或并发分片
+          ├─ ITransferSessionProvider → TransferSession::run(events, writes, cancelled)
+          │   └─ 会话拥有单次尝试；事件经代次门进入任务状态
+          └─ 尚未迁移的内置执行模式暂走旧 handler 路径（由 DLC-039 清除）
 ```
 
-[引擎](../../libs/core/src/download_engine.cpp)只认识 [IProtocolHandler](../../libs/core/include/falcon/protocol_handler.hpp)。应用把具体实现注册进去，所以 core 可以调用 HTTP 而无需链接 protocols。管理器从[任务对象](../../libs/core/include/falcon/download_task.hpp)取出处理器并调用，接口仍传递可变任务和事件监听器。
+[引擎](../../libs/core/src/download_engine.cpp)通过注册表路由协议。新的自定义协议实现 [ITransferProtocol](../../libs/core/include/falcon/transfer_protocol.hpp)，只提供协议元数据、文件信息和会话工厂，不需继承旧 task/listener 虚表；`ProtocolRegistry` 内部适配到现有任务路由。内置协议尚未全部迁移，旧 `IProtocolHandler` 路径由 DLC-039 收敛。会话只接收执行代次参数、统一事件出口、写屏障和取消谓词，不持有 `DownloadTask`。
 
 **调度分成两级**。例如队列中有十个文件，每个文件请求四个分段。[TaskManager](../../libs/core/src/task_manager_impl.hpp) 决定哪些文件先运行、同时运行几个；[HTTP 处理器](../../libs/protocols/plugins/http/http_handler.cpp)及分片执行器决定每个文件开几路、每段从哪里取。限制同时下载的文件数不能直接限定所有任务的总连接数。提取任务队列也不会自动获得独立的分片调度器。
 
@@ -97,9 +95,9 @@ bool start_download(falcon::DownloadEngine& engine, const std::string& url) {
 }
 ```
 
-注册应在引擎初始化时执行一次。自有协议只需核心头文件，以 `engine.register_handler(...)` 注入。可用 [describe_builtin_protocols](../../libs/protocols/include/falcon/protocols/builtin_handlers.hpp) 检查当前构建的协议能力。
+注册应在引擎初始化时执行一次。自有 session-native 协议只依赖 core 头文件，以 `engine.register_protocol(std::make_unique<MyProtocol>())` 注入；参见[独立内存协议样例](../../libs/core/tests/unit/transfer_protocol_test.cpp)。内置协议使用 `register_builtin_handlers`，可用 [describe_builtin_protocols](../../libs/protocols/include/falcon/protocols/builtin_handlers.hpp) 检查当前构建的协议能力。
 
-**本次验证**　Windows、MinGW GCC 15.2、Ninja、Release，单独配置并安装 libs/core，再用另一个 CMake 工程仅查找 FalconCore 和链接 Falcon::core。空注册表添加 HTTPS 任务抛出 UnsupportedProtocolException；注册内存中的 probe 处理器后，启动任务，线程池成功调用其 download。测试未连接外网，未验证协议包下载性能或所有插件组合。
+**自定义协议验证**　VS2026 Release，`falcon_core_tests` 构建通过；内存协议经新注册接口由 TaskManager 创建并运行 TransferSession，未知 scheme 明确抛出 `UnsupportedProtocolException`。协议接口与内置协议构建选项无关；测试不连接外网。
 
 **2026-12-18 · 独立包验证**　Windows、VS2026、Ninja、Release，scheduler、core、protocols、download 分别由独立构建目录配置和安装。外部工程仅 `find_package(FalconDownload)`、链接 `Falcon::download`，从本机 HTTP 服务下载固定内容并逐字节校验成功；另一个外部工程独立消费 `FalconScheduler` 并成功提交、执行工作项。验证未覆盖 connects 包，BitTorrent 等启用协议仍需供应各自第三方依赖。
 
