@@ -39,6 +39,14 @@ std::string test_output_directory() {
     return std::filesystem::temp_directory_path().string();
 }
 
+constexpr char kMultiSourceTestBody[] = "in-process-multi-source-options";
+
+std::string multi_source_test_digest() {
+    return falcon::FileHasher::calculate(
+        kMultiSourceTestBody, sizeof(kMultiSourceTestBody) - 1,
+        falcon::HashAlgorithm::SHA256);
+}
+
 // download() 阻塞到任务进入 Paused/终态（同 json_rpc_client_test 的 harness）
 class BlockingHandler final : public falcon::IProtocolHandler {
 public:
@@ -452,7 +460,7 @@ TEST_F(DownloadBackendTest, DaemonAddUriMultiSourceOptionsRoundTrip) {
     falcon::DownloadOptions options;
     options.output_directory = test_output_directory();
     options.pull_multi_source = true;
-    options.expected_sha256 = std::string(64, 'b');
+    options.expected_sha256 = multi_source_test_digest();
 
     const auto result = daemon_backend_->add_task(
         "test://multi-source-options", options, true);
@@ -755,15 +763,13 @@ TEST_F(DownloadBackendTest, InProcessMultiSourceOptionsReachHttpSourceProvider) 
     falcon::testscripts::ScriptedHttpServer http;
     http.start();
     falcon::testscripts::FakeResponse response;
-    response.body = "in-process-multi-source-options";
+    response.body = kMultiSourceTestBody;
     response.support_range = true;
     response.headers.emplace_back("Accept-Ranges", "bytes");
     http.set_response("/origin", response);
     http.set_response("/mirror", response);
 
-    const auto digest = falcon::FileHasher::calculate(
-        response.body.data(), response.body.size(),
-        falcon::HashAlgorithm::SHA256);
+    const auto digest = multi_source_test_digest();
     std::mutex provider_mutex;
     std::vector<std::string> discovered_digests;
     falcon::protocols::set_pull_source_provider(

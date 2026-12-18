@@ -240,6 +240,35 @@ if(FALCON_BUILD_DAEMON)
     add_subdirectory(apps/daemon)
 endif()
 
+# The desktop backend is a pure C++ adapter over Falcon core and daemon RPC.
+# Build its contract tests without the Qt UI stack when desktop dependencies
+# are unavailable (for example, headless builders without QtKeychain).
+if(FALCON_BUILD_TESTS AND NOT FALCON_BUILD_DESKTOP AND
+        TARGET falcon_daemon_rpc AND TARGET GTest::gtest)
+    add_executable(falcon_desktop_backend_headless_tests
+        apps/desktop/tests/download_backend_test.cpp
+        apps/desktop/src/services/download_backend.cpp
+    )
+    target_include_directories(falcon_desktop_backend_headless_tests PRIVATE
+        apps/desktop/src
+        apps/daemon/src
+        libs/protocols/tests/unit
+    )
+    target_link_libraries(falcon_desktop_backend_headless_tests PRIVATE
+        falcon_daemon_rpc
+        falcon_daemon_rpc_client
+        Falcon::protocols
+        Falcon::drives
+        falcon_task_files
+        GTest::gtest
+        GTest::gtest_main
+        Threads::Threads
+    )
+    target_compile_features(falcon_desktop_backend_headless_tests PRIVATE cxx_std_17)
+    include(GoogleTest)
+    gtest_discover_tests(falcon_desktop_backend_headless_tests DISCOVERY_TIMEOUT 30)
+endif()
+
 # Swarm 目录服务器（可选；依赖 daemon 包的 falcon_ws_protocol/falcon_daemon_core）
 if(FALCON_BUILD_DAEMON AND FALCON_BUILD_SWARMD)
     add_subdirectory(apps/swarmd)

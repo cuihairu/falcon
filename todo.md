@@ -153,9 +153,9 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
   - [x] DLC-058b 持久化多源开关与内容摘要。验收：daemon 存储读写均保留两个选项，重开数据库后仍一致；旧记录仍按缺省读回。验证：VS2026 Release `falcon_daemon_storage_tests` 构建成功，`OptionsSerialization` 与 `MultiSourceOptionsSurviveStorageReopen` 2/2 通过。
   - [x] DLC-058c 接通创建任务 RPC 的严格解析、规范化与选项回读。验收：合法布尔值/64 位十六进制摘要往返；非法类型、长度或字符返回 `-32602`。实现：严格解析并小写规范化 SHA-256，`falcon.task.options` 回读多源开关与摘要。验证：VS2026 Release `falcon_daemon_rpc_coverage_tests` 重建成功；新增有效值往返与缺省值、非法类型/长度/字符用例 2/2 通过；RPC coverage fixture 在 teardown 等待已创建任务后稳定退出。
   - [x] DLC-058d 验证 RPC 创建的 HTTP 任务将摘要带入 P2SP 源查询，并把原始 URL 与发现到的本地来源纳入候选池。验收：本地双来源完成下载、终验通过；缺省关闭不查询。实现：HTTP 多源任务的原始 `FileInfo` 缺少长度/Range 时，由 `HttpMetadataPlanningTransferSession` 先 HEAD 并发出统一 `FileInfo` 事件，再按元数据查询来源、规划 P2SP/Range/流式会话；多源无法执行时继续使用原 URL 的原生流式会话。验证：VS2026 Release `falcon_daemon_rpc_coverage_tests` 重建成功；新增 RPC 创建任务 HTTP 双来源端到端用例 5 次重复通过，验证 SHA-256 进入 provider、两个来源参与下载、输出终验通过；现有 RPC 默认选项与 TaskManager 默认关闭用例验证缺省不查询。HTTP P2SP 定向 7/7、Stream/Range 定向 4/4 通过。
-- [ ] DLC-059 [P1] 接通桌面多源设置（前置 058、004）。**验收**　同一请求分别经桌面进程内与 daemon 创建，比较开关与摘要，关闭时无节点查询。
+- [x] DLC-059 [P1] 接通桌面多源设置（前置 058、004）。**验收**　同一组多源开关和 SHA-256 分别经桌面进程内与 daemon 创建；进程内真实 HTTP 下载与 daemon RPC 任务均保留选项，缺省关闭不查询节点。
   - [x] DLC-059a 将桌面 `DownloadOptions` 的多源开关和非空 SHA-256 序列化到 daemon RPC。验证：VS2026/MSVC 按项目 C++17、UTF-8 选项独立编译 `download_backend.cpp` 成功。
-  - [ ] DLC-059b 验证桌面 RPC 回环往返以及进程内任务选项一致。实现 daemon RPC 多源开关/64 位十六进制摘要往返断言及缺省值断言；MSVC 手工构建后 `DaemonAddUriMultiSourceOptionsRoundTrip` 1/1 通过，生命周期回环 1/1 通过。新增进程内后端 HTTP 回环用例，分别覆盖启用时 SHA-256 到达来源 provider、双来源完成并校验通过，以及缺省关闭时不查询 provider；新增测试源用 VS2026 C++17 手工编译通过。正式桌面 target 运行验证待完成：当前机器缺少 `Qt6KeychainConfig.cmake`，Qt6 桌面配置在 CMake 阶段失败。
+  - [x] DLC-059b 验证桌面 RPC 回环往返以及进程内任务选项一致。验证：新增无 Qt 依赖的 `falcon_desktop_backend_headless_tests`，直接编译桌面 `download_backend.cpp` 与 backend 测试源；VS2026 Release 构建成功，完整套件 18/18 通过。覆盖 daemon 多源/摘要 RPC 往返、进程内 HTTP 多源启用后摘要到达 provider 且双来源完成并通过整文件校验、缺省关闭时 provider 调用数为零且普通下载成功。headless target 仅在 `FALCON_BUILD_DESKTOP=OFF` 且 daemon/tests 开启时提供；Qt UI 仍按桌面构建单独验证。
 - [ ] DLC-060 [P1] 比较单源、择优单源与多源并发收益（前置 002、054、058）。**验收**　固定限速与文件，在共享和独立出口两组条件下多轮对照，记录中位耗时、P95、额外流量及失败率，输出可复查报告。
 
 ### 互联独立库与装配
