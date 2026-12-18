@@ -35,6 +35,7 @@ target_link_libraries(falcon_desktop_backend_tests
         falcon_desktop_common_services
         falcon_daemon_rpc
         falcon_daemon_rpc_client
+        Falcon::protocols
         Falcon::drives
         Qt6::Core
         GTest::gtest
@@ -46,6 +47,7 @@ target_include_directories(falcon_desktop_backend_tests
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/..
         ${CMAKE_CURRENT_SOURCE_DIR}/../src
+        ${CMAKE_SOURCE_DIR}/libs/protocols/tests/unit
 )
 
 target_compile_features(falcon_desktop_backend_tests PRIVATE cxx_std_17)

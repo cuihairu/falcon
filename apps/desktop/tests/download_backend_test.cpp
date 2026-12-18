@@ -5,6 +5,7 @@
 // - InProcessBackend × 默认引擎：拒绝不支持 URL、快照/统计查询不崩溃
 
 #include "services/download_backend.hpp"
+#include "scripted_http_server.hpp"
 
 #include "rpc/json_rpc_server.hpp"
 
@@ -13,13 +14,19 @@
 
 #include <falcon/download_engine.hpp>
 #include <falcon/download_task.hpp>
+#include <falcon/file_hash.hpp>
+#include <falcon/pull/segmented_puller.hpp>
 
 #include <atomic>
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
+#include <mutex>
 #include <optional>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -742,6 +749,139 @@ TEST_F(DownloadBackendTest, InProcessBackendBasics) {
     ASSERT_TRUE(stats.has_value());
     EXPECT_EQ(stats->total_tasks(), 0u);
     EXPECT_EQ(stats->download_speed, 0u);
+}
+
+TEST_F(DownloadBackendTest, InProcessMultiSourceOptionsReachHttpSourceProvider) {
+    falcon::testscripts::ScriptedHttpServer http;
+    http.start();
+    falcon::testscripts::FakeResponse response;
+    response.body = "in-process-multi-source-options";
+    response.support_range = true;
+    response.headers.emplace_back("Accept-Ranges", "bytes");
+    http.set_response("/origin", response);
+    http.set_response("/mirror", response);
+
+    const auto digest = falcon::FileHasher::calculate(
+        response.body.data(), response.body.size(),
+        falcon::HashAlgorithm::SHA256);
+    std::mutex provider_mutex;
+    std::vector<std::string> discovered_digests;
+    falcon::protocols::set_pull_source_provider(
+        [&http, &provider_mutex, &discovered_digests](const std::string& value) {
+            std::lock_guard<std::mutex> lock(provider_mutex);
+            discovered_digests.push_back(value);
+            return std::vector<std::string>{http.url("/mirror")};
+        });
+    struct ProviderReset {
+        ~ProviderReset() {
+            falcon::protocols::set_pull_source_provider(nullptr);
+        }
+    } reset_provider;
+
+    // backend is declared after the server/provider and therefore stops its
+    // engine before either callback capture or the local HTTP server is freed.
+    auto backend = make_inprocess_backend();
+    ASSERT_TRUE(backend);
+    const auto run_id = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto output_dir = std::filesystem::path(::testing::TempDir()) /
+                            ("in-process-p2sp-" + std::to_string(run_id));
+    std::filesystem::create_directories(output_dir);
+
+    falcon::DownloadOptions options;
+    options.output_directory = output_dir.string();
+    options.output_filename = "in-process-p2sp.bin";
+    options.resume_enabled = false;
+    options.max_connections = 2;
+    options.pull_multi_source = true;
+    options.expected_sha256 = digest;
+    const auto result = backend->add_task(http.url("/origin"), options, true);
+    ASSERT_TRUE(result.ok) << result.error;
+
+    std::optional<falcon::daemon::rpc::TaskSnapshot> completed;
+    for (int attempt = 0; attempt < 5000 && !completed; ++attempt) {
+        for (const auto& snapshot : backend->fetch_tasks()) {
+            if (snapshot.id == result.id &&
+                snapshot.status == falcon::TaskStatus::Completed) {
+                completed = snapshot;
+                break;
+            }
+        }
+        if (!completed) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    ASSERT_TRUE(completed.has_value());
+    ASSERT_TRUE(completed->verification.has_value());
+    EXPECT_EQ(completed->verification->status,
+              falcon::daemon::rpc::TaskSnapshot::VerificationSnapshot::Status::Passed);
+
+    {
+        std::lock_guard<std::mutex> lock(provider_mutex);
+        ASSERT_FALSE(discovered_digests.empty());
+        EXPECT_TRUE(std::all_of(discovered_digests.begin(),
+                                discovered_digests.end(),
+                                [&digest](const auto& value) {
+                                    return value == digest;
+                                }));
+    }
+    EXPECT_GE(http.count_requests("/origin", "GET"), 1U);
+    EXPECT_GE(http.count_requests("/mirror", "GET"), 1U);
+    std::ifstream output(output_dir / options.output_filename, std::ios::binary);
+    const std::string downloaded{std::istreambuf_iterator<char>(output),
+                                 std::istreambuf_iterator<char>()};
+    EXPECT_EQ(downloaded, response.body);
+}
+
+TEST_F(DownloadBackendTest, InProcessDefaultOptionsDoNotQuerySourceProvider) {
+    falcon::testscripts::ScriptedHttpServer http;
+    http.start();
+    falcon::testscripts::FakeResponse response;
+    response.body = "in-process-default-options";
+    http.set_response("/origin", response);
+
+    std::atomic<std::size_t> provider_calls{0};
+    falcon::protocols::set_pull_source_provider(
+        [&provider_calls](const std::string&) {
+            provider_calls.fetch_add(1);
+            return std::vector<std::string>{};
+        });
+    struct ProviderReset {
+        ~ProviderReset() {
+            falcon::protocols::set_pull_source_provider(nullptr);
+        }
+    } reset_provider;
+
+    auto backend = make_inprocess_backend();
+    ASSERT_TRUE(backend);
+    const auto run_id = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto output_dir = std::filesystem::path(::testing::TempDir()) /
+                            ("in-process-default-" + std::to_string(run_id));
+    std::filesystem::create_directories(output_dir);
+
+    falcon::DownloadOptions options;
+    options.output_directory = output_dir.string();
+    options.output_filename = "in-process-default.bin";
+    options.resume_enabled = false;
+    const auto result = backend->add_task(http.url("/origin"), options, true);
+    ASSERT_TRUE(result.ok) << result.error;
+
+    bool completed = false;
+    for (int attempt = 0; attempt < 5000 && !completed; ++attempt) {
+        for (const auto& snapshot : backend->fetch_tasks()) {
+            if (snapshot.id == result.id &&
+                snapshot.status == falcon::TaskStatus::Completed) {
+                completed = true;
+                break;
+            }
+        }
+        if (!completed) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    ASSERT_TRUE(completed);
+    EXPECT_EQ(provider_calls.load(), 0U);
+    EXPECT_EQ(http.count_requests("/origin", "GET"), 1U);
+    EXPECT_EQ(http.count_requests("/mirror", "GET"), 0U);
+    std::ifstream output(output_dir / options.output_filename, std::ios::binary);
+    const std::string downloaded{std::istreambuf_iterator<char>(output),
+                                 std::istreambuf_iterator<char>()};
+    EXPECT_EQ(downloaded, response.body);
 }
 
 } // namespace

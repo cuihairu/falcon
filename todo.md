@@ -155,7 +155,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
   - [x] DLC-058d 验证 RPC 创建的 HTTP 任务将摘要带入 P2SP 源查询，并把原始 URL 与发现到的本地来源纳入候选池。验收：本地双来源完成下载、终验通过；缺省关闭不查询。实现：HTTP 多源任务的原始 `FileInfo` 缺少长度/Range 时，由 `HttpMetadataPlanningTransferSession` 先 HEAD 并发出统一 `FileInfo` 事件，再按元数据查询来源、规划 P2SP/Range/流式会话；多源无法执行时继续使用原 URL 的原生流式会话。验证：VS2026 Release `falcon_daemon_rpc_coverage_tests` 重建成功；新增 RPC 创建任务 HTTP 双来源端到端用例 5 次重复通过，验证 SHA-256 进入 provider、两个来源参与下载、输出终验通过；现有 RPC 默认选项与 TaskManager 默认关闭用例验证缺省不查询。HTTP P2SP 定向 7/7、Stream/Range 定向 4/4 通过。
 - [ ] DLC-059 [P1] 接通桌面多源设置（前置 058、004）。**验收**　同一请求分别经桌面进程内与 daemon 创建，比较开关与摘要，关闭时无节点查询。
   - [x] DLC-059a 将桌面 `DownloadOptions` 的多源开关和非空 SHA-256 序列化到 daemon RPC。验证：VS2026/MSVC 按项目 C++17、UTF-8 选项独立编译 `download_backend.cpp` 成功。
-  - [ ] DLC-059b 验证桌面 RPC 回环往返以及进程内任务选项一致。实现 daemon RPC 多源开关/64 位十六进制摘要往返断言及缺省值断言；MSVC 手工构建后 `DaemonAddUriMultiSourceOptionsRoundTrip` 1/1 通过，生命周期回环 1/1 通过。仍需补进程内后端的选项一致性验收，并在正式桌面 CMake 目标中复核后勾选。
+  - [ ] DLC-059b 验证桌面 RPC 回环往返以及进程内任务选项一致。实现 daemon RPC 多源开关/64 位十六进制摘要往返断言及缺省值断言；MSVC 手工构建后 `DaemonAddUriMultiSourceOptionsRoundTrip` 1/1 通过，生命周期回环 1/1 通过。新增进程内后端 HTTP 回环用例，分别覆盖启用时 SHA-256 到达来源 provider、双来源完成并校验通过，以及缺省关闭时不查询 provider；新增测试源用 VS2026 C++17 手工编译通过。正式桌面 target 运行验证待完成：当前机器缺少 `Qt6KeychainConfig.cmake`，Qt6 桌面配置在 CMake 阶段失败。
 - [ ] DLC-060 [P1] 比较单源、择优单源与多源并发收益（前置 002、054、058）。**验收**　固定限速与文件，在共享和独立出口两组条件下多轮对照，记录中位耗时、P95、额外流量及失败率，输出可复查报告。
 
 ### 互联独立库与装配
