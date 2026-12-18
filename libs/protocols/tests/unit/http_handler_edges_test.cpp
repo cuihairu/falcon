@@ -263,6 +263,79 @@ TEST_F(HttpHandlerEdgesTest, TaskManagerRunsNativeHttpP2spSession) {
     EXPECT_EQ(terminal_counter.completed_status_changes.load(), 1);
 }
 
+TEST_F(HttpHandlerEdgesTest, TaskManagerProbesMetadataBeforeP2spDiscovery) {
+    TempDir dir;
+    FakeResponse response;
+    response.body = "metadata-probe-download-body";
+    response.support_range = true;
+    response.headers.emplace_back("Accept-Ranges", "bytes");
+    server().set_response("/p2sp-metadata-origin", response);
+    server().set_response("/p2sp-metadata-mirror", response);
+    server().set_response("/p2sp-metadata-default", response);
+    const auto digest = FileHasher::calculate(
+        response.body.data(), response.body.size(), HashAlgorithm::SHA256);
+    std::string requested_digest;
+    int provider_calls = 0;
+    protocols::set_pull_source_provider(
+        [this, &requested_digest, &provider_calls](const std::string& value) {
+            ++provider_calls;
+            requested_digest = value;
+            return std::vector<std::string>{
+                server().url("/p2sp-metadata-mirror")};
+        });
+    struct ProviderReset {
+        ~ProviderReset() { protocols::set_pull_source_provider(nullptr); }
+    } reset_provider;
+
+    TaskManagerConfig config;
+    config.node_id = "http-p2sp-metadata-node";
+    config.cleanup_interval = std::chrono::seconds{0};
+    TaskManager manager(config);
+    manager.start();
+
+    DownloadOptions options;
+    options.pull_multi_source = true;
+    options.expected_sha256 = digest;
+    options.max_connections = 2;
+    auto task = std::make_shared<DownloadTask>(806,
+        server().url("/p2sp-metadata-origin"), options);
+    task->set_output_path(dir.file("p2sp-metadata.bin"));
+    task->set_handler(std::make_shared<protocols::HttpHandler>());
+    ASSERT_EQ(manager.add_task(task), 806U);
+    ASSERT_TRUE(manager.start_task(806));
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds{10}));
+
+    EXPECT_EQ(task->status(), TaskStatus::Completed) << task->error_message();
+    EXPECT_GT(task->file_info().total_size, 0U);
+    EXPECT_TRUE(task->file_info().supports_resume);
+    EXPECT_TRUE(task->options().pull_multi_source);
+    EXPECT_EQ(task->options().expected_sha256, digest);
+    EXPECT_EQ(task->file_info().expected_sha256, digest);
+    EXPECT_EQ(requested_digest, digest);
+    EXPECT_EQ(server().count_requests("/p2sp-metadata-mirror"), 2U);
+    EXPECT_EQ(server().count_requests("/p2sp-metadata-origin"), 2U);
+    EXPECT_EQ(readFile(task->output_path()), response.body);
+    ASSERT_TRUE(task->get_verification().has_value());
+    EXPECT_EQ(task->get_verification()->status, VerificationStatus::Passed);
+
+    DownloadOptions default_options;
+    default_options.max_connections = 1;
+    default_options.resume_enabled = false;
+    auto default_task = std::make_shared<DownloadTask>(807,
+        server().url("/p2sp-metadata-default"), default_options);
+    default_task->set_output_path(dir.file("p2sp-metadata-default.bin"));
+    default_task->set_handler(std::make_shared<protocols::HttpHandler>());
+    ASSERT_EQ(manager.add_task(default_task), 807U);
+    ASSERT_TRUE(manager.start_task(807));
+    ASSERT_TRUE(default_task->wait_for(std::chrono::seconds{10}));
+    EXPECT_EQ(default_task->status(), TaskStatus::Completed)
+        << default_task->error_message();
+    EXPECT_EQ(provider_calls, 1);
+    EXPECT_EQ(server().count_requests("/p2sp-metadata-mirror"), 2U);
+    EXPECT_EQ(readFile(default_task->output_path()), response.body);
+    manager.stop();
+}
+
 TEST_F(HttpHandlerEdgesTest, TaskManagerRunsNativeHttpP2spShards) {
     TempDir dir;
     FakeResponse response;

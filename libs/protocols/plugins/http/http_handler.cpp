@@ -7,6 +7,7 @@
 #include <falcon/output_committer.hpp>
 #include <falcon/pull/transfer_planner.hpp>
 
+#include <functional>
 #include <iomanip>
 #include <optional>
 
@@ -577,6 +578,97 @@ private:
     TransferSessionParameters parameters_;
     std::vector<PullSource> sources_;
 };
+
+class HttpMetadataPlanningTransferSession final : public TransferSession {
+public:
+    using MetadataProbe =
+        std::function<FileInfo(const TransferSessionParameters&)>;
+    using SessionPlanner =
+        std::function<std::unique_ptr<TransferSession>(
+            const TransferSessionParameters&)>;
+
+    HttpMetadataPlanningTransferSession(TransferSessionParameters parameters,
+                                        MetadataProbe probe,
+                                        SessionPlanner planner)
+        : parameters_(std::move(parameters)), probe_(std::move(probe)),
+          planner_(std::move(planner)) {}
+
+    const TransferSessionParameters& parameters() const noexcept override {
+        return parameters_;
+    }
+
+    Capabilities capabilities() const noexcept override { return {true, true, true}; }
+
+    void run(TransferEventEmitter& events, TransferWriteBarrier& writes,
+             const std::function<bool()>& cancelled) override {
+        if (cancelled()) return;
+        auto info = probe_(parameters_);
+        if (info.expected_sha256.empty())
+            info.expected_sha256 = parameters_.options.expected_sha256;
+        parameters_.file_info = std::move(info);
+        if (!events.emit(TransferEventKind::FileInfo, 0,
+                         parameters_.file_info.total_size, 0, {},
+                         parameters_.file_info) || cancelled()) return;
+
+        auto session = planner_(parameters_);
+        if (!session)
+            throw NetworkException("HTTP metadata planning produced no session");
+        if (session->parameters().task != parameters_.task ||
+            session->parameters().generation != parameters_.generation)
+            throw NetworkException("HTTP planned session identity mismatch");
+        session->run(events, writes, cancelled);
+    }
+
+private:
+    TransferSessionParameters parameters_;
+    MetadataProbe probe_;
+    SessionPlanner planner_;
+};
+
+std::unique_ptr<TransferSession> make_http_transfer_session(
+    const TransferSessionParameters& parameters) {
+    auto planned = parameters;
+    if (planned.file_info.expected_sha256.empty())
+        planned.file_info.expected_sha256 = planned.options.expected_sha256;
+    const auto& options = planned.options;
+    const auto& info = planned.file_info;
+    const bool has_digest =
+        SegmentedPuller::is_sha256_hex(info.expected_sha256);
+
+    std::vector<PullSource> sources;
+    if (options.pull_multi_source && info.total_size > 0 &&
+        info.supports_resume && has_digest) {
+        std::vector<std::string> urls;
+        if (auto provider = pull_source_provider_snapshot()) {
+            try { urls = provider(info.expected_sha256); }
+            catch (...) { urls.clear(); }
+        }
+        sources = SegmentedPuller::aggregate_sources(parameters.url, urls);
+    }
+
+    const auto plan = TransferPlanner::plan({
+        options.pull_multi_source, info.total_size > 0,
+        info.supports_resume, has_digest,
+        sources.empty() ? 1U : sources.size(), options.resume_enabled,
+        static_cast<std::uint64_t>(info.total_size),
+        static_cast<std::uint64_t>(options.min_segment_size),
+        options.max_connections, 8U * 1024U * 1024U});
+
+    if (plan.execution == TransferExecution::MultiSourcePickOne ||
+        plan.execution == TransferExecution::MultiSourceShards)
+        return std::make_unique<HttpP2spTransferSession>(
+            std::move(planned), std::move(sources));
+    if (plan.execution == TransferExecution::SingleSourceRanges)
+        return std::make_unique<HttpRangeTransferSession>(std::move(planned));
+    // A multi-source request may safely degrade to the original URL as a
+    // native stream when discovery, digest, size, or Range support is missing.
+    if (options.pull_multi_source)
+        return std::make_unique<HttpStreamTransferSession>(std::move(planned));
+    // Keep unsupported legacy execution modes on their existing path until
+    // their checkpoint scheduler is session-native.
+    if (options.max_connections > 1 || options.resume_enabled) return {};
+    return std::make_unique<HttpStreamTransferSession>(std::move(planned));
+}
 
 }  // namespace
 #endif
@@ -1420,50 +1512,19 @@ std::unique_ptr<TransferSession> HttpHandler::create_session(
         session_parameters.file_info.expected_sha256 =
             session_parameters.options.expected_sha256;
     }
-    const auto& options = session_parameters.options;
-    const auto& info = session_parameters.file_info;
-    const bool has_digest =
-        SegmentedPuller::is_sha256_hex(info.expected_sha256);
-    std::vector<PullSource> source_pool;
-    if (options.pull_multi_source && info.total_size > 0 &&
-        info.supports_resume && has_digest) {
-        std::vector<std::string> provider_urls;
-        if (auto provider = pull_source_provider_snapshot()) {
-            try {
-                provider_urls = provider(info.expected_sha256);
-            } catch (...) {
-                provider_urls.clear();
-            }
-        }
-        source_pool = SegmentedPuller::aggregate_sources(
-            parameters.url, provider_urls);
+    if (session_parameters.options.pull_multi_source &&
+        (session_parameters.file_info.total_size == 0 ||
+         !session_parameters.file_info.supports_resume)) {
+        return std::make_unique<HttpMetadataPlanningTransferSession>(
+            session_parameters,
+            [this](const TransferSessionParameters& requested) {
+                return impl_->get_file_info(requested.url, requested.options);
+            },
+            [](const TransferSessionParameters& prepared) {
+                return make_http_transfer_session(prepared);
+            });
     }
-    const auto plan = TransferPlanner::plan({
-        options.pull_multi_source, info.total_size > 0,
-        info.supports_resume, has_digest,
-        source_pool.empty() ? 1U : source_pool.size(),
-        options.resume_enabled, static_cast<std::uint64_t>(info.total_size),
-        static_cast<std::uint64_t>(options.min_segment_size),
-        options.max_connections, 8U * 1024U * 1024U});
-
-    if (plan.execution == TransferExecution::MultiSourcePickOne ||
-        plan.execution == TransferExecution::MultiSourceShards) {
-        return std::make_unique<HttpP2spTransferSession>(
-            std::move(session_parameters), std::move(source_pool));
-    }
-    if (!options.pull_multi_source) {
-        if (plan.execution == TransferExecution::SingleSourceRanges)
-            return std::make_unique<HttpRangeTransferSession>(
-                std::move(session_parameters));
-    }
-
-    // The stream session currently owns only no-resume, one-connection work.
-    // Other plans stay on the validated handler path until their scheduler
-    // and checkpoint state are session-native.
-    if (options.pull_multi_source || options.max_connections > 1 ||
-        options.resume_enabled) return {};
-    return std::make_unique<HttpStreamTransferSession>(
-        std::move(session_parameters));
+    return make_http_transfer_session(session_parameters);
 #else
     (void)parameters;
     return {};
