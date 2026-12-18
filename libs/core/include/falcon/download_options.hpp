@@ -210,6 +210,13 @@ struct EngineConfig {
     /// Maximum concurrent download tasks
     std::size_t max_concurrent_tasks = 5;
 
+    /// Shared transfer scheduling budgets (also mirrored by TaskManagerConfig)
+    std::size_t max_active_data_flows = 64;
+    std::size_t max_data_flows_per_task = 8;
+    std::size_t max_data_flows_per_host = 16;
+    std::size_t max_buffered_write_bytes = 64 * 1024 * 1024;
+    std::size_t write_buffer_low_watermark = 48 * 1024 * 1024;
+
     /// Global speed limit in bytes/second (0 = unlimited)
     std::size_t global_speed_limit = 0;
 

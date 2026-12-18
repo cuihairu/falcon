@@ -58,6 +58,11 @@ public:
               TaskManagerConfig tm;
               tm.node_id = config_.node_id;
               tm.max_concurrent_tasks = std::max<std::size_t>(1, config_.max_concurrent_tasks);
+              tm.max_active_data_flows = config_.max_active_data_flows;
+              tm.max_data_flows_per_task = config_.max_data_flows_per_task;
+              tm.max_data_flows_per_host = config_.max_data_flows_per_host;
+              tm.max_buffered_write_bytes = config_.max_buffered_write_bytes;
+              tm.write_buffer_low_watermark = config_.write_buffer_low_watermark;
               return tm;
           }(),
           &event_dispatcher_)
