@@ -4,11 +4,16 @@
 #include <falcon/download_engine.hpp>
 #include <falcon/download_options.hpp>
 #include <falcon/pull/segmented_puller.hpp>
+#include <falcon/transfer_session.hpp>
 #include <csignal>
 #include <gtest/gtest.h>
 
 // HTTP handler factory for V1 engine tests
 #include "../../plugins/http/http_handler.hpp"
+#include "../../plugins/bittorrent/bittorrent_transfer_session.hpp"
+#ifdef FALCON_ENABLE_HLS
+#include "../../plugins/hls/hls_plugin.hpp"
+#endif
 
 #include <fstream>
 #include <filesystem>
@@ -527,6 +532,191 @@ private:
 };
 
 } // namespace
+
+#ifdef FALCON_ENABLE_HLS
+namespace {
+
+class BudgetBtNativeSession final : public protocols::BitTorrentNativeSession {
+public:
+    void run(const TransferSessionParameters&,
+             const protocols::BitTorrentSessionCallbacks& callbacks,
+             const std::function<bool()>& cancelled) override {
+        if (cancelled()) return;
+        callbacks.wire_bytes(32);
+        callbacks.piece_progress(32, 32, 0);
+    }
+};
+
+struct MixedBudgetObservation {
+    std::mutex mutex;
+    std::shared_ptr<DataFlowBudget> flows;
+    std::shared_ptr<PendingWriteBudget> pending;
+    std::shared_ptr<BandwidthBudget> bandwidth;
+};
+
+class BudgetBtHandler final : public IProtocolHandler,
+                              public ITransferSessionProvider {
+public:
+    explicit BudgetBtHandler(std::shared_ptr<MixedBudgetObservation> observation)
+        : observation_(std::move(observation)) {}
+
+    std::string protocol_name() const override { return "budget-bittorrent"; }
+    std::vector<std::string> supported_schemes() const override {
+        return {"bt-budget"};
+    }
+    bool can_handle(const std::string& url) const override {
+        return url.rfind("bt-budget://", 0) == 0;
+    }
+    FileInfo get_file_info(const std::string& url,
+                           const DownloadOptions&) override {
+        FileInfo info;
+        info.url = url;
+        info.filename = "native-payload.bin";
+        info.total_size = 32;
+        return info;
+    }
+    void download(DownloadTask::Ptr task, IEventListener*) override {
+        task->set_error("native session expected");
+    }
+    void pause(DownloadTask::Ptr) override {}
+    void resume(DownloadTask::Ptr, IEventListener*) override {}
+    void cancel(DownloadTask::Ptr) override {}
+    std::unique_ptr<TransferSession> create_session(
+        const TransferSessionParameters& parameters) override {
+        {
+            std::lock_guard<std::mutex> lock(observation_->mutex);
+            observation_->flows = parameters.flow_budget;
+            observation_->pending = parameters.write_buffer_budget;
+            observation_->bandwidth = parameters.bandwidth_budget;
+        }
+        return std::make_unique<protocols::BitTorrentTransferSession>(
+            parameters, [](const TransferSessionParameters&) {
+                return std::make_unique<BudgetBtNativeSession>();
+            });
+    }
+
+private:
+    std::shared_ptr<MixedBudgetObservation> observation_;
+};
+
+TEST(MixedProtocolBudgetIntegrationTest,
+     HttpHlsAndNativeBitTorrentSessionsProgressUnderSharedBudgets) {
+    constexpr char http_body[] = "http-shared-budget-payload-12345";
+    constexpr char hls_body[] = "hls-shared-budget-payload-123456";
+    static_assert(sizeof(http_body) - 1 == 32);
+    static_assert(sizeof(hls_body) - 1 == 32);
+
+    LocalHttpServer origin;
+    origin.add_file("/http.bin",
+        std::vector<std::uint8_t>(http_body, http_body + sizeof(http_body) - 1),
+        "application/octet-stream");
+    ASSERT_TRUE(origin.start());
+
+    const std::string playlist =
+        "#EXTM3U\n#EXTINF:1,part\npart.ts\n#EXT-X-ENDLIST\n";
+    auto hls_fetcher = [&](const std::string& url,
+        const protocols::HlsTransferSession::ChunkSink& sink,
+        const protocols::HlsTransferSession::Cancelled& cancelled) {
+        if (cancelled()) return;
+        if (url.find(".m3u8") != std::string::npos) {
+            ASSERT_TRUE(sink(reinterpret_cast<const std::uint8_t*>(playlist.data()),
+                             playlist.size()));
+        } else {
+            ASSERT_TRUE(sink(reinterpret_cast<const std::uint8_t*>(hls_body), 32));
+        }
+    };
+
+    EngineConfig config;
+    config.max_concurrent_tasks = 3;
+    config.max_active_data_flows = 2;
+    config.max_data_flows_per_task = 1;
+    config.max_data_flows_per_host = 2;
+    config.max_buffered_write_bytes = 64;
+    config.write_buffer_low_watermark = 32;
+    config.global_speed_burst = 128;
+    DownloadEngine engine(config);
+    engine.register_handler(protocols::create_http_handler());
+    engine.register_handler(
+        std::make_unique<protocols::HLSHandler>(hls_fetcher));
+    auto observation = std::make_shared<MixedBudgetObservation>();
+    engine.register_handler(std::make_unique<BudgetBtHandler>(observation));
+
+    const auto output_dir = std::filesystem::temp_directory_path() /
+        ("fmx-" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(output_dir);
+    std::vector<DownloadTask::Ptr> tasks;
+    const std::vector<std::string> urls = {
+        origin.base_url() + "/http.bin",
+        origin.base_url() + "/playlist.m3u8",
+        "bt-budget://swarm/file",
+    };
+    std::atomic<bool> observe_budgets{true};
+    std::atomic<std::size_t> peak_flows{0};
+    for (std::size_t i = 0; i < urls.size(); ++i) {
+        DownloadOptions options;
+        options.resume_enabled = false;
+        options.max_connections = i == 1 ? 2 : 1;
+        options.output_directory = output_dir.string();
+        options.output_filename = "mixed-" + std::to_string(i) + ".bin";
+        auto task = engine.add_task(urls[i], options);
+        ASSERT_TRUE(task);
+        ASSERT_TRUE(engine.start_task(task->id()));
+        tasks.push_back(std::move(task));
+    }
+    std::thread budget_observer([&] {
+        while (observe_budgets.load()) {
+            std::shared_ptr<DataFlowBudget> flows;
+            {
+                std::lock_guard<std::mutex> lock(observation->mutex);
+                flows = observation->flows;
+            }
+            if (flows) {
+                auto peak = peak_flows.load();
+                while (peak < flows->active() &&
+                       !peak_flows.compare_exchange_weak(peak, flows->active())) {}
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    });
+
+    bool all_ready = true;
+    for (const auto& task : tasks) {
+        const bool ready = task->wait_for(std::chrono::seconds(30));
+        EXPECT_TRUE(ready);
+        all_ready = all_ready && ready;
+        EXPECT_EQ(task->status(), TaskStatus::Completed) << task->error_message();
+        EXPECT_EQ(task->downloaded_bytes(), 32U);
+    }
+    engine.wait_all();
+    observe_budgets.store(false);
+    budget_observer.join();
+    EXPECT_TRUE(all_ready);
+    EXPECT_EQ(origin.body_bytes_sent(), 32U);
+    std::shared_ptr<DataFlowBudget> flows;
+    std::shared_ptr<PendingWriteBudget> pending;
+    std::shared_ptr<BandwidthBudget> bandwidth;
+    {
+        std::lock_guard<std::mutex> lock(observation->mutex);
+        flows = observation->flows;
+        pending = observation->pending;
+        bandwidth = observation->bandwidth;
+    }
+    ASSERT_TRUE(flows);
+    ASSERT_TRUE(pending);
+    ASSERT_TRUE(bandwidth);
+    EXPECT_LE(peak_flows.load(), 2U);
+    EXPECT_EQ(flows->active(), 0U);
+    EXPECT_EQ(flows->waiting(), 0U);
+    EXPECT_EQ(pending->used_bytes(), 0U);
+    EXPECT_LE(pending->peak_bytes(), pending->limit_bytes());
+    EXPECT_GT(bandwidth->consumed_bytes(), 96U);
+    std::error_code ec;
+    std::filesystem::remove_all(output_dir, ec);
+}
+
+} // namespace
+#endif  // FALCON_ENABLE_HLS
 
 TEST(LocalHttpTestSource, SwitchesResponseModesAndRecordsRangeRequests) {
     LocalHttpServer server;

@@ -364,6 +364,10 @@ if(FALCON_ENABLE_HTTP)
     target_compile_definitions(falcon_integration_tests PRIVATE FALCON_ENABLE_HTTP)
 endif()
 
+if(FALCON_ENABLE_HLS)
+    target_compile_definitions(falcon_integration_tests PRIVATE FALCON_ENABLE_HLS)
+endif()
+
 if(FALCON_ENABLE_FTP)
     target_compile_definitions(falcon_integration_tests PRIVATE FALCON_ENABLE_FTP_PLUGIN)
 endif()
