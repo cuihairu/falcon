@@ -4,6 +4,7 @@
 #include <falcon/download_task.hpp>
 #include <falcon/event_listener.hpp>
 #include <falcon/protocol_handler.hpp>
+#include <falcon/transfer_protocol.hpp>
 #include <falcon/types.hpp>
 
 #include <chrono>
@@ -145,6 +146,9 @@ public:
     /// Register a protocol handler
     /// @param handler Protocol handler instance
     void register_handler(std::unique_ptr<IProtocolHandler> handler);
+
+    /// Register a session-native protocol implementation.
+    void register_protocol(std::unique_ptr<ITransferProtocol> protocol);
 
     /// Register a protocol handler factory
     /// @param factory Factory function

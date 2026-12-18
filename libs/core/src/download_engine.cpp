@@ -305,6 +305,10 @@ public:
         }
     }
 
+    void register_protocol(std::unique_ptr<ITransferProtocol> protocol) {
+        protocol_registry_.register_protocol(std::move(protocol));
+    }
+
     void register_handler_factory(ProtocolHandlerFactory factory) {
         // 立即创建并注册：此前的入队路径只在构造期被消费
         // （load_all_handlers 在构造函数中执行，此时队列恒空），
@@ -555,6 +559,11 @@ void DownloadEngine::wait_all() {
 
 void DownloadEngine::register_handler(std::unique_ptr<IProtocolHandler> handler) {
     impl_->register_handler(std::move(handler));
+}
+
+void DownloadEngine::register_protocol(
+    std::unique_ptr<ITransferProtocol> protocol) {
+    impl_->register_protocol(std::move(protocol));
 }
 
 void DownloadEngine::register_handler_factory(ProtocolHandlerFactory factory) {

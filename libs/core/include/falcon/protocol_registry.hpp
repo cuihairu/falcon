@@ -16,6 +16,7 @@
 #include <utility>
 
 #include <falcon/protocol_handler.hpp>
+#include <falcon/transfer_protocol.hpp>
 
 namespace falcon {
 
@@ -55,6 +56,9 @@ public:
      * @param handler Unique pointer to the handler instance
      */
     void register_handler(std::unique_ptr<IProtocolHandler> handler);
+
+    /// Register a session-native protocol without the legacy handler vtable.
+    void register_protocol(std::unique_ptr<ITransferProtocol> protocol);
 
     /**
      * @brief Get a handler by protocol name

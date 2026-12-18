@@ -108,7 +108,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
   - [x] DLC-067b follow-up：解码目标无注册表/处理器/session provider 或拒绝会话时显式抛出 `UnsupportedProtocolException`，不再返回空会话触发 TaskManager 旧入口回退。Thunder 固定向量单测通过；强制重编插件和测试对象后，三个包装下载 E2E 各至少单独通过一次。QQDL E2E 重复运行时有一次间歇性访问冲突，其余重跑通过；需在后续完整套件稳定性检查中继续观察。
 - [ ] DLC-068 [P1] 将 ED2K 原生传输接入 TransferSession（前置 023、068a、079）。**验收**　有效文件链接由 TaskManager 调度到 ED2K 原生会话；peer、server/Kad 查源和网页源均通过单一事件出口/输出提交路径收口；当前能力不可用时明确返回不支持，不创建空成品；暂停、取消、断点及 MD4 完整性行为有回归覆盖。
 - [x] DLC-068a [P1] 保留 ED2K 能力错误并修复 Windows 构建（前置 023）。**验收**　有效但暂不支持的 server/serverlist 链接保留 UnsupportedProtocolException；错误入口不创建空目标；ED2K 插件在 Windows 编译。实现：`get_file_info()` 不再将 UnsupportedProtocolException 改写成 InvalidURLException；ED2K wire 层按平台使用 Winsock 或 POSIX 非阻塞 socket/收发；POSIX 专属 peer loopback fixture 仅在 UNIX 加入目标。验证：VS2026 Release、`FALCON_ENABLE_ED2K=ON` 构建 `falcon_protocols_tests` 成功；ED2K handler/parser 30/30 通过，含能力错误分类、注册路由及不生成空目标；`git diff --check` 通过。原生 peer/server/Kad loopback fixture 仍需由 POSIX CI 验证。
-- [ ] DLC-069 [P1] 替换自定义处理器注册接口（前置 023）。**验收**　独立样例注册内存协议并完成一次传输，未知 scheme 返回明确错误，不要求旧虚表。
+- [x] DLC-069 [P1] 替换自定义处理器注册接口（前置 023）。**验收**　新增公开 `ITransferProtocol` 和 `DownloadEngine::register_protocol` / `ProtocolRegistry::register_protocol`，外部扩展只需实现协议元数据、文件信息及 TransferSession 工厂；核心内部适配器负责并入现有路由，返回空会话显式失败，避免回退旧下载入口。独立内存协议样例经 DownloadEngine 完成一次 TransferSession；未知 scheme 抛出 `UnsupportedProtocolException`。VS2026 Release `falcon_core_tests` 构建成功，协议样例、注册表和压力项定向回归 21/21 通过；完整核心套件 453 项中 1 项 `HighStressManyTasks` 首跑超过既有 1 秒性能阈值，独立重跑通过。`git diff --check` 通过。
 
 ### 文件输出、断点与提交
 

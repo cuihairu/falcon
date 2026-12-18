@@ -6,10 +6,52 @@
  */
 
 #include <falcon/protocol_registry.hpp>
+#include <falcon/exceptions.hpp>
 #include <algorithm>
 #include <shared_mutex>
+#include <stdexcept>
 
 namespace falcon {
+namespace {
+
+class TransferProtocolAdapter final : public IProtocolHandler,
+                                      public ITransferSessionProvider {
+public:
+    explicit TransferProtocolAdapter(std::unique_ptr<ITransferProtocol> protocol)
+        : protocol_(std::move(protocol)) {}
+
+    std::string protocol_name() const override { return protocol_->protocol_name(); }
+    std::vector<std::string> supported_schemes() const override {
+        return protocol_->supported_schemes();
+    }
+    bool can_handle(const std::string& url) const override {
+        return protocol_->can_handle(url);
+    }
+    FileInfo get_file_info(const std::string& url,
+                           const DownloadOptions& options) override {
+        return protocol_->get_file_info(url, options);
+    }
+    void download(DownloadTask::Ptr, IEventListener*) override {
+        throw std::logic_error("session-native protocol cannot use legacy download entry");
+    }
+    void pause(DownloadTask::Ptr) override {}
+    void resume(DownloadTask::Ptr, IEventListener*) override {}
+    void cancel(DownloadTask::Ptr) override {}
+    std::unique_ptr<TransferSession> create_session(
+        const TransferSessionParameters& parameters) override {
+        auto session = protocol_->create_session(parameters);
+        if (!session) {
+            throw UnsupportedProtocolException(
+                "session-native protocol declined the transfer mode");
+        }
+        return session;
+    }
+
+private:
+    std::unique_ptr<ITransferProtocol> protocol_;
+};
+
+}  // namespace
 
 ProtocolRegistry::ProtocolRegistry() = default;
 
@@ -31,6 +73,12 @@ void ProtocolRegistry::register_handler(std::unique_ptr<IProtocolHandler> handle
     }
 
     handlers_[protocol] = std::move(handler);
+}
+
+void ProtocolRegistry::register_protocol(
+    std::unique_ptr<ITransferProtocol> protocol) {
+    if (!protocol) return;
+    register_handler(std::make_unique<TransferProtocolAdapter>(std::move(protocol)));
 }
 
 IProtocolHandler* ProtocolRegistry::find_handler_unlocked(const std::string& protocol) const {
