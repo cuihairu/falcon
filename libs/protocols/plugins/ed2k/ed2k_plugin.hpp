@@ -88,7 +88,8 @@ ED2KFileLink parse_ed2k_file_link(const std::string& url);
  * 支持 ed2k:// 格式的链接解析和下载
  * ED2K 是 eDonkey2000 网络使用的协议，也被称为电驴协议
  */
-class ED2KHandler : public IProtocolHandler, public IProtocolHandlerExtension {
+class ED2KHandler : public IProtocolHandler, public IProtocolHandlerExtension,
+                    public ITransferSessionProvider {
 public:
     /**
      * @brief 构造函数
@@ -115,6 +116,8 @@ public:
                                          const DownloadOptions& options) override;
 
     void download(DownloadTask::Ptr task, IEventListener* listener) override;
+    [[nodiscard]] std::unique_ptr<TransferSession> create_session(
+        const TransferSessionParameters& parameters) override;
 
     void pause(DownloadTask::Ptr task) override;
 

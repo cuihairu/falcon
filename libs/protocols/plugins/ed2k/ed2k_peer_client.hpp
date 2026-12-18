@@ -72,6 +72,9 @@ struct Ed2kPeerClientConfig {
     /// 条目忽略）。这些块不再请求，直接视为已验——调用方负责保证其数据
     /// 在盘（此前经本回调逐块验过并落盘）
     std::vector<uint32_t> preverified_blocks;
+    /// Additional stop source used by TransferSession adapters. A true result
+    /// interrupts network waits and is combined with cancel_flag.
+    std::function<bool()> stop_requested;
     /// 分块校验通过即回调（块序号；供调用方持久化续传状态，ED2K-007）。
     /// 在会话线程同步调用
     std::function<void(uint32_t)> on_block_verified;

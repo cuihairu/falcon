@@ -38,6 +38,7 @@
 #include "ed2k_plugin.hpp"
 
 #include <falcon/download_task.hpp>
+#include <falcon/download_engine.hpp>
 #include <falcon/event_listener.hpp>
 #include <falcon/protocol_registry.hpp>
 
@@ -1365,6 +1366,43 @@ TEST(Ed2kServerDiscoveryChainTest, NoSourceLinkCompletesViaServerDiscovery)
     EXPECT_EQ(0, std::memcmp(have.data(), payload.data(), payload.size()))
         << "downloaded bytes diverged";
     std::remove(out.c_str());
+}
+
+TEST(Ed2kTransferSessionTest, ExplicitPeerFileRunsThroughTaskManagerSession)
+{
+    const auto payload = pattern_payload(300000);
+    const auto hash = md4(payload);
+    FakePeer peer(FakePeer::Mode::kServe, hash, payload);
+    ASSERT_TRUE(peer.ready());
+
+    falcon::DownloadEngine engine;
+    engine.register_handler(std::make_unique<ED2KHandler>());
+    DownloadOptions options;
+    options.output_directory = "/tmp";
+    options.output_filename = "falcon-ed2k-session-" +
+                              std::to_string(::getpid()) + ".bin";
+    const std::string output = "/tmp/" + options.output_filename;
+    std::remove(output.c_str());
+    std::remove((output + ".falcon.tmp").c_str());
+    std::remove((output + ".falcon.ed2k").c_str());
+
+    const std::string link =
+        "ed2k://|file|payload.bin|" + std::to_string(payload.size()) + "|" +
+        to_hex(hash) + "|sources,127.0.0.1:" +
+        std::to_string(peer.port()) + "|/";
+    const auto task = engine.add_task(link, options);
+    ASSERT_NE(task, nullptr);
+    ASSERT_TRUE(engine.start_task(task->id()));
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds(30)));
+    ASSERT_EQ(TaskStatus::Completed, task->status()) << task->error_message();
+
+    std::ifstream file(output, std::ios::binary);
+    std::vector<char> have(payload.size());
+    file.read(have.data(), static_cast<std::streamsize>(have.size()));
+    ASSERT_EQ(payload.size(), static_cast<size_t>(file.gcount()));
+    EXPECT_EQ(0, std::memcmp(have.data(), payload.data(), payload.size()));
+    std::remove(output.c_str());
+    std::remove((output + ".falcon.ed2k").c_str());
 }
 
 TEST(Ed2kServerDiscoveryChainTest, NoSourceLinkWithoutServerFails)

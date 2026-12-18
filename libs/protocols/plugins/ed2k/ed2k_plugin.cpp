@@ -13,6 +13,7 @@
 #include <falcon/logger.hpp>
 #include <falcon/exceptions.hpp>
 #include <falcon/protocol_registry.hpp>
+#include <falcon/output_committer.hpp>
 #include <falcon/protocols/fs_rename.hpp>
 #include <filesystem>
 #include <fstream>
@@ -479,6 +480,203 @@ bool save_resume_state(const std::string& path,
     return rr.ok;
 }
 
+bool verify_ed2k_file(const std::string& path, uint64_t expected_size,
+                      const std::array<uint8_t, 16>& expected_hash,
+                      std::array<uint8_t, 16>& calculated_hash) {
+    std::error_code size_ec;
+    if (std::filesystem::file_size(path, size_ec) != expected_size || size_ec) {
+        return false;
+    }
+    std::ifstream input(path, std::ios::binary);
+    if (!input) return false;
+    std::vector<uint8_t> part_hashes;
+    std::array<uint8_t, 65536> buffer{};
+    uint64_t remaining = expected_size;
+    std::size_t parts = 0;
+    while (remaining > 0) {
+        const uint64_t part_size = std::min<uint64_t>(remaining, kEd2kPartSize);
+        uint64_t part_remaining = part_size;
+        ed2k::Md4 part_digest;
+        while (part_remaining > 0) {
+            const auto amount = static_cast<std::streamsize>(
+                std::min<uint64_t>(part_remaining, buffer.size()));
+            input.read(reinterpret_cast<char*>(buffer.data()), amount);
+            if (input.gcount() != amount) return false;
+            part_digest.update(buffer.data(), static_cast<std::size_t>(amount));
+            part_remaining -= static_cast<uint64_t>(amount);
+        }
+        const auto part_hash = part_digest.finish();
+        part_hashes.insert(part_hashes.end(), part_hash.begin(), part_hash.end());
+        ++parts;
+        remaining -= part_size;
+    }
+    if (parts == 1) {
+        std::copy_n(part_hashes.begin(), calculated_hash.size(),
+                    calculated_hash.begin());
+    } else {
+        ed2k::Md4 root_digest;
+        root_digest.update(part_hashes.data(), part_hashes.size());
+        calculated_hash = root_digest.finish();
+    }
+    return calculated_hash == expected_hash;
+}
+
+class Ed2kPeerTransferSession final : public TransferSession {
+public:
+    Ed2kPeerTransferSession(TransferSessionParameters parameters,
+                            ED2KFileLink link)
+        : parameters_(std::move(parameters)), link_(std::move(link)) {}
+
+    const TransferSessionParameters& parameters() const noexcept override {
+        return parameters_;
+    }
+
+    Capabilities capabilities() const noexcept override {
+        return {false, true, false};
+    }
+
+    void run(TransferEventEmitter& events, TransferWriteBarrier& writes,
+             const std::function<bool()>& cancelled) override {
+        if (cancelled()) return;
+        const std::string partial_path = parameters_.output_path + ".falcon.tmp";
+        const std::string resume_path = parameters_.output_path + ".falcon.ed2k";
+        Ed2kResumeState resume_state;
+        std::vector<uint32_t> preverified;
+        if (load_resume_state(resume_path, resume_state) &&
+            resume_state.hash == link_.hash &&
+            resume_state.file_size == link_.file_size &&
+            resume_state.part_size == kEd2kPartSize) {
+            uint64_t needed_end = 0;
+            for (const uint32_t block : resume_state.verified) {
+                const uint64_t begin =
+                    static_cast<uint64_t>(block) * kEd2kPartSize;
+                needed_end = std::max(
+                    needed_end, std::min(begin + kEd2kPartSize, link_.file_size));
+            }
+            std::error_code ec;
+            const auto existing = std::filesystem::file_size(partial_path, ec);
+            if (!ec && existing >= needed_end) {
+                preverified = resume_state.verified;
+            }
+        }
+
+        std::fstream output;
+        const auto mode = std::ios::binary | std::ios::in | std::ios::out |
+                          (preverified.empty() ? std::ios::trunc : std::ios::openmode{});
+        output.open(partial_path, mode);
+        if (!output) {
+            throw FileIOException("Cannot open ED2K session output: " + partial_path);
+        }
+
+        FileInfo file_info = parameters_.file_info;
+        file_info.url = parameters_.url;
+        file_info.filename = link_.filename;
+        file_info.total_size = link_.file_size;
+        file_info.supports_resume = true;
+        events.emit(TransferEventKind::Preparing);
+        events.emit(TransferEventKind::FileInfo, 0, link_.file_size, 0, {}, file_info);
+        events.emit(TransferEventKind::Progress, 0, link_.file_size);
+
+        resume_state.hash = link_.hash;
+        resume_state.file_size = link_.file_size;
+        resume_state.part_size = kEd2kPartSize;
+        Ed2kPeerClientConfig config;
+        config.preverified_blocks = preverified;
+        config.stop_requested = [&] { return cancelled() || writes.closed(); };
+        config.on_block_verified = [&](uint32_t block) {
+            output.flush();
+            if (!output) {
+                throw FileIOException("Failed to flush ED2K verified block");
+            }
+            if (std::find(resume_state.verified.begin(),
+                          resume_state.verified.end(), block) ==
+                resume_state.verified.end()) {
+                resume_state.verified.push_back(block);
+            }
+            if (!save_resume_state(resume_path, resume_state)) {
+                throw FileIOException("Failed to persist ED2K resume state");
+            }
+            Bytes verified_bytes = 0;
+            for (const uint32_t verified : resume_state.verified) {
+                const Bytes begin = static_cast<Bytes>(verified) * kEd2kPartSize;
+                if (begin < link_.file_size) {
+                    verified_bytes += std::min<Bytes>(
+                        kEd2kPartSize, link_.file_size - begin);
+                }
+            }
+            events.emit(TransferEventKind::Progress, verified_bytes,
+                        link_.file_size);
+        };
+
+        std::string last_error;
+        for (const auto& source : link_.sources) {
+            if (cancelled() || writes.closed()) return;
+            const auto result = ed2k_download_from_peer(
+                source.address, source.port, link_.hash, link_.file_size,
+                [&](uint64_t offset, const uint8_t* data, size_t length) {
+                    if (cancelled() || writes.closed()) return false;
+                    bool written = false;
+                    if (!writes.write([&] {
+                            output.seekp(static_cast<std::streamoff>(offset));
+                            output.write(reinterpret_cast<const char*>(data),
+                                         static_cast<std::streamsize>(length));
+                            written = output.good();
+                        })) return false;
+                    return written;
+                }, {}, nullptr, config);
+            if (cancelled() || writes.closed()) return;
+            if (result.ok) {
+                output.flush();
+                if (!output) throw FileIOException("Failed to flush ED2K output");
+                output.close();
+                std::array<uint8_t, 16> calculated_hash{};
+                if (!verify_ed2k_file(partial_path, link_.file_size, link_.hash,
+                                      calculated_hash)) {
+                    std::error_code ec;
+                    std::filesystem::remove(resume_path, ec);
+                    throw DownloadFailedException(
+                        "ED2K output failed final MD4 verification");
+                }
+                std::string commit_error;
+                bool committed = false;
+                if (!writes.write([&] {
+                        committed = OutputCommitter::commit(
+                            partial_path, parameters_.output_path, &commit_error);
+                    })) return;
+                if (!committed) {
+                    throw FileIOException("Unable to publish ED2K output: " +
+                                          commit_error);
+                }
+                VerificationInfo verification;
+                verification.algorithm = "eD2K-MD4";
+                verification.expected_hash = resume_hash_hex(link_.hash);
+                verification.calculated_hash = resume_hash_hex(calculated_hash);
+                verification.status = VerificationStatus::Passed;
+                events.emit(TransferEventKind::Verification, link_.file_size,
+                            link_.file_size, 0, {}, std::nullopt, std::nullopt,
+                            std::nullopt, verification);
+                events.emit(TransferEventKind::OutputReady, link_.file_size,
+                            link_.file_size, 0, parameters_.output_path);
+                if (events.emit(TransferEventKind::Completed, link_.file_size,
+                                link_.file_size)) {
+                    std::error_code ec;
+                    std::filesystem::remove(resume_path, ec);
+                    (void)OutputCommitter::complete(parameters_.output_path);
+                }
+                return;
+            }
+            last_error = result.error.empty() ? "peer session failed" : result.error;
+        }
+        if (!cancelled() && !writes.closed()) {
+            throw NetworkException("ED2K peer download failed: " + last_error);
+        }
+    }
+
+private:
+    TransferSessionParameters parameters_;
+    ED2KFileLink link_;
+};
+
 } // namespace
 
 //==============================================================================
@@ -487,6 +685,15 @@ bool save_resume_state(const std::string& path,
 
 ED2KHandler::ED2KHandler() {
     FALCON_LOG_INFO("ED2K handler initialized");
+}
+
+std::unique_ptr<TransferSession> ED2KHandler::create_session(
+    const TransferSessionParameters& parameters) {
+    const auto link = parse_ed2k_file_link(parameters.url);
+    // Source discovery and web-source fallback still use their existing path;
+    // only explicit peer-only files have migrated to the native session here.
+    if (link.sources.empty() || !link.web_sources.empty()) return {};
+    return std::make_unique<Ed2kPeerTransferSession>(parameters, link);
 }
 
 ED2KHandler::~ED2KHandler() {

@@ -129,6 +129,25 @@ TEST_F(ED2KPluginTest, GetFileInfoParsesOfficialLeadingPipeForm) {
     EXPECT_EQ(info.url, kOfficialLinkUrl);
 }
 
+TEST_F(ED2KPluginTest, ExplicitPeerSourceCreatesAttemptScopedTransferSession) {
+    auto* provider = dynamic_cast<falcon::ITransferSessionProvider*>(&handler_);
+    ASSERT_NE(provider, nullptr);
+    falcon::TransferSessionParameters parameters;
+    parameters.task = {"ed2k-session-test", 44};
+    parameters.generation = 3;
+    parameters.url = "ed2k://|file|test.bin|123|" +
+                     std::string(kMd4Hash) +
+                     "|sources,127.0.0.1:4662|/";
+    parameters.output_path = "test.bin";
+
+    auto session = provider->create_session(parameters);
+
+    ASSERT_NE(session, nullptr);
+    EXPECT_EQ(session->parameters().task, parameters.task);
+    EXPECT_EQ(session->parameters().generation, parameters.generation);
+    EXPECT_EQ(session->parameters().output_path, parameters.output_path);
+}
+
 TEST_F(ED2KPluginTest, GetFileInfoDecodesFilename) {
     // 文件名走 URL 解码：%20 → 空格
     const std::string url =

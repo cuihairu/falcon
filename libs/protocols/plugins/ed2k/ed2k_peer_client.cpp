@@ -30,6 +30,12 @@ namespace protocols {
 
 namespace {
 
+bool peer_stop_requested(const std::atomic<bool>* cancel_flag,
+                         const Ed2kPeerClientConfig& config) {
+    return (cancel_flag && cancel_flag->load()) ||
+           (config.stop_requested && config.stop_requested());
+}
+
 /* ---- eD2K peer 会话常量 ---- */
 
 constexpr uint8_t kOpHello = 0x01;
@@ -140,7 +146,7 @@ SessionOutcome run_peer_session(
             std::chrono::steady_clock::now() + config.io_timeout;
         bool hello_answered = false;
         while (!hello_answered) {
-            if (cancel_flag != nullptr && cancel_flag->load()) {
+            if (peer_stop_requested(cancel_flag, config)) {
                 outcome.fatal = true;
                 outcome.error = "cancelled during handshake";
                 return outcome;
@@ -202,7 +208,7 @@ SessionOutcome run_peer_session(
         }
         io_deadline = std::chrono::steady_clock::now() + config.io_timeout;
         while (!hashset_answered) {
-            if (cancel_flag != nullptr && cancel_flag->load()) {
+            if (peer_stop_requested(cancel_flag, config)) {
                 outcome.fatal = true;
                 outcome.error = "cancelled during hashset";
                 return outcome;
@@ -307,7 +313,7 @@ SessionOutcome run_peer_session(
             std::chrono::steady_clock::now() + config.slot_wait_timeout;
         bool slot_granted = false;
         while (!slot_granted) {
-            if (cancel_flag != nullptr && cancel_flag->load()) {
+            if (peer_stop_requested(cancel_flag, config)) {
                 outcome.fatal = true;
                 outcome.error = "cancelled while queued";
                 return outcome;
@@ -355,7 +361,7 @@ SessionOutcome run_peer_session(
             uint64_t next = block_start;
             uint64_t requested_through = block_start;
             while (next < block_end) {
-                if (cancel_flag != nullptr && cancel_flag->load()) {
+                if (peer_stop_requested(cancel_flag, config)) {
                     outcome.fatal = true;
                     outcome.error = "cancelled during transfer";
                     return outcome;
