@@ -1510,6 +1510,89 @@ TEST(Ed2kTransferSessionTest, CancellationDoesNotPublishPartialOutput)
     std::remove((output + ".falcon.ed2k").c_str());
 }
 
+TEST(Ed2kTransferSessionTest, NoSourceLinkDiscoversPeerThroughServer)
+{
+    const auto payload = pattern_payload(300000);
+    const auto hash = md4(payload);
+    FakePeer peer(FakePeer::Mode::kServe, hash, payload);
+    ASSERT_TRUE(peer.ready());
+    FakeServer server(FakeServer::Mode::kServe, hash,
+                      {"127.0.0.1:" + std::to_string(peer.port())});
+    ASSERT_TRUE(server.ready());
+
+    ServerListGuard guard;
+    ed2k_set_server_list(
+        {"127.0.0.1:" + std::to_string(server.port())});
+    falcon::DownloadEngine engine;
+    engine.register_handler(std::make_unique<ED2KHandler>());
+    DownloadOptions options;
+    options.output_directory = "/tmp";
+    options.output_filename = "falcon-ed2k-session-discovery-" +
+                              std::to_string(::getpid()) + ".bin";
+    const std::string output = "/tmp/" + options.output_filename;
+    std::remove(output.c_str());
+
+    const std::string link =
+        "ed2k://|file|payload.bin|" + std::to_string(payload.size()) + "|" +
+        to_hex(hash) + "|/";
+    const auto task = engine.add_task(link, options);
+    ASSERT_NE(task, nullptr);
+    ASSERT_TRUE(engine.start_task(task->id()));
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds(60)));
+    ASSERT_EQ(TaskStatus::Completed, task->status()) << task->error_message();
+    EXPECT_GT(server.connections_served(), 0u);
+    ASSERT_FALSE(peer.ranges_served().empty());
+
+    std::ifstream file(output, std::ios::binary);
+    std::vector<char> have(payload.size());
+    file.read(have.data(), static_cast<std::streamsize>(have.size()));
+    ASSERT_EQ(payload.size(), static_cast<size_t>(file.gcount()));
+    EXPECT_EQ(0, std::memcmp(have.data(), payload.data(), payload.size()));
+    std::remove(output.c_str());
+    std::remove((output + ".falcon.ed2k").c_str());
+}
+
+TEST(Ed2kTransferSessionTest, NoSourceLinkDiscoversPeerThroughKad)
+{
+    const auto payload = pattern_payload(300000);
+    const auto hash = md4(payload);
+    FakePeer peer(FakePeer::Mode::kServe, hash, payload);
+    ASSERT_TRUE(peer.ready());
+    FakeKadNode node(FakeKadNode::Mode::kServe, hash, "127.0.0.1",
+                     peer.port());
+    ASSERT_TRUE(node.ready());
+    struct LocalKadGuard {
+        ~LocalKadGuard() { ed2k_set_kad_node_list({}); }
+    } guard;
+    ed2k_set_kad_node_list({"127.0.0.1:" + std::to_string(node.port())});
+
+    falcon::DownloadEngine engine;
+    engine.register_handler(std::make_unique<ED2KHandler>());
+    DownloadOptions options;
+    options.output_directory = "/tmp";
+    options.output_filename = "falcon-ed2k-session-kad-" +
+                              std::to_string(::getpid()) + ".bin";
+    const std::string output = "/tmp/" + options.output_filename;
+    std::remove(output.c_str());
+    const std::string link =
+        "ed2k://|file|payload.bin|" + std::to_string(payload.size()) + "|" +
+        to_hex(hash) + "|/";
+    const auto task = engine.add_task(link, options);
+    ASSERT_NE(task, nullptr);
+    ASSERT_TRUE(engine.start_task(task->id()));
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds(60)));
+    ASSERT_EQ(TaskStatus::Completed, task->status()) << task->error_message();
+    ASSERT_FALSE(peer.ranges_served().empty());
+
+    std::ifstream file(output, std::ios::binary);
+    std::vector<char> have(payload.size());
+    file.read(have.data(), static_cast<std::streamsize>(have.size()));
+    ASSERT_EQ(payload.size(), static_cast<size_t>(file.gcount()));
+    EXPECT_EQ(0, std::memcmp(have.data(), payload.data(), payload.size()));
+    std::remove(output.c_str());
+    std::remove((output + ".falcon.ed2k").c_str());
+}
+
 TEST(Ed2kServerDiscoveryChainTest, NoSourceLinkWithoutServerFails)
 {
     ServerListGuard guard;

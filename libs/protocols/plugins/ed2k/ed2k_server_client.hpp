@@ -29,6 +29,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -62,6 +63,8 @@ struct Ed2kServerClientConfig {
     uint16_t client_port{4662};
     /// 单台服务器返回的源个数上限
     unsigned max_sources{64};
+    /// Additional stop source used by TransferSession adapters.
+    std::function<bool()> stop_requested;
 };
 
 /**

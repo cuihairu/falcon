@@ -23,6 +23,8 @@
 #include <cctype>
 #include <cstring>
 #include <chrono>
+#include <functional>
+#include <limits>
 
 namespace falcon {
 namespace protocols {
@@ -521,6 +523,93 @@ bool verify_ed2k_file(const std::string& path, uint64_t expected_size,
     return calculated_hash == expected_hash;
 }
 
+struct Ed2kSourceDiscoveryResult {
+    std::vector<std::string> sources;
+    std::string error;
+};
+
+Ed2kSourceDiscoveryResult discover_ed2k_sources(
+    const ED2KFileLink& link, const std::function<bool()>& should_stop) {
+    Ed2kSourceDiscoveryResult result;
+    const auto servers = ed2k::ed2k_server_list();
+    const auto kad_nodes = ed2k::ed2k_kad_node_list();
+    if (servers.empty() && kad_nodes.empty()) {
+        result.error = "No source addresses available and neither an eD2K "
+                       "server nor a Kad node is configured";
+        return result;
+    }
+
+    std::vector<std::string> failures;
+    auto parse_endpoint = [](const std::string& endpoint,
+                             std::string& host, uint16_t& port) {
+        const size_t separator = endpoint.rfind(':');
+        if (separator == std::string::npos || separator == 0 ||
+            separator + 1 == endpoint.size()) return false;
+        try {
+            size_t consumed = 0;
+            const auto parsed = std::stoul(endpoint.substr(separator + 1),
+                                           &consumed);
+            if (consumed != endpoint.size() - separator - 1 || parsed == 0 ||
+                parsed > std::numeric_limits<uint16_t>::max()) return false;
+            host = endpoint.substr(0, separator);
+            port = static_cast<uint16_t>(parsed);
+            return true;
+        } catch (const std::exception&) {
+            return false;
+        }
+    };
+    auto append_unique = [&](const std::vector<std::string>& found) {
+        for (const auto& source : found) {
+            if (std::find(result.sources.begin(), result.sources.end(), source) ==
+                result.sources.end()) result.sources.push_back(source);
+        }
+    };
+
+    for (const auto& server : servers) {
+        if (should_stop() || result.sources.size() >= 4) break;
+        std::string host;
+        uint16_t port = 0;
+        if (!parse_endpoint(server, host, port)) {
+            failures.push_back(server + ": invalid server endpoint");
+            continue;
+        }
+        ed2k::Ed2kServerClientConfig config;
+        config.stop_requested = should_stop;
+        const auto found = ed2k::ed2k_find_sources(
+            host, port, link.hash, link.file_size, config);
+        if (!found.ok) {
+            failures.push_back(server + ": " + found.error);
+            continue;
+        }
+        append_unique(found.sources);
+    }
+
+    for (const auto& node : kad_nodes) {
+        if (should_stop() || result.sources.size() >= 4) break;
+        std::string host;
+        uint16_t port = 0;
+        if (!parse_endpoint(node, host, port)) {
+            failures.push_back(node + ": invalid Kad endpoint");
+            continue;
+        }
+        ed2k::Ed2kKadClientConfig config;
+        config.stop_requested = should_stop;
+        const auto found = ed2k::ed2k_kad_find_sources(
+            host, port, link.hash, link.file_size, config);
+        if (!found.ok) {
+            failures.push_back(node + ": " + found.error);
+            continue;
+        }
+        append_unique(found.sources);
+    }
+
+    if (result.sources.empty()) {
+        result.error = "eD2K source discovery (server + Kad) found no sources";
+        for (const auto& failure : failures) result.error += "; " + failure;
+    }
+    return result;
+}
+
 class Ed2kPeerTransferSession final : public TransferSession {
 public:
     Ed2kPeerTransferSession(TransferSessionParameters parameters,
@@ -538,6 +627,32 @@ public:
     void run(TransferEventEmitter& events, TransferWriteBarrier& writes,
              const std::function<bool()>& cancelled) override {
         if (cancelled()) return;
+        std::vector<ED2KLinkSource> sources = link_.sources;
+        if (sources.empty()) {
+            const auto discovered = discover_ed2k_sources(
+                link_, [&] { return cancelled() || writes.closed(); });
+            if (cancelled() || writes.closed()) return;
+            if (discovered.sources.empty()) {
+                throw NetworkException(discovered.error);
+            }
+            for (const auto& source : discovered.sources) {
+                const auto separator = source.rfind(':');
+                if (separator == std::string::npos || separator == 0) continue;
+                try {
+                    const auto port = std::stoul(source.substr(separator + 1));
+                    if (port == 0 || port > std::numeric_limits<uint16_t>::max()) {
+                        continue;
+                    }
+                    sources.push_back({source.substr(0, separator),
+                                       static_cast<uint16_t>(port)});
+                } catch (const std::exception&) {
+                    continue;
+                }
+            }
+            if (sources.empty()) {
+                throw NetworkException("ED2K discovery returned no usable peers");
+            }
+        }
         const std::string partial_path = parameters_.output_path + ".falcon.tmp";
         const std::string resume_path = parameters_.output_path + ".falcon.ed2k";
         Ed2kResumeState resume_state;
@@ -609,7 +724,7 @@ public:
         };
 
         std::string last_error;
-        for (const auto& source : link_.sources) {
+        for (const auto& source : sources) {
             if (cancelled() || writes.closed()) return;
             const auto result = ed2k_download_from_peer(
                 source.address, source.port, link_.hash, link_.file_size,
@@ -690,9 +805,9 @@ ED2KHandler::ED2KHandler() {
 std::unique_ptr<TransferSession> ED2KHandler::create_session(
     const TransferSessionParameters& parameters) {
     const auto link = parse_ed2k_file_link(parameters.url);
-    // Source discovery and web-source fallback still use their existing path;
-    // only explicit peer-only files have migrated to the native session here.
-    if (link.sources.empty() || !link.web_sources.empty()) return {};
+    // Web-source fallback remains on the legacy path until DLC-068d. Both
+    // explicit peer links and discovery-only links use the native session.
+    if (!link.web_sources.empty()) return {};
     return std::make_unique<Ed2kPeerTransferSession>(parameters, link);
 }
 

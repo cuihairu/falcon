@@ -46,6 +46,12 @@ using wire::protocol_error;
 using wire::recv_packet;
 using wire::send_ed2k_packet;
 
+bool stop_requested(const std::atomic<bool>* cancel_flag,
+                    const Ed2kServerClientConfig& config) {
+    return (cancel_flag && cancel_flag->load()) ||
+           (config.stop_requested && config.stop_requested());
+}
+
 /* eD2K 服务器协议常量（aMule src/include/protocol/ed2k/Client2Server/TCP.h）*/
 constexpr uint8_t kOpLoginRequest = 0x01;
 constexpr uint8_t kOpGetSources = 0x19;
@@ -113,7 +119,7 @@ Ed2kServerQueryResult run_server_session(
         /* 2) 登录回路：等 IdChange，顺路记录 ServerStatus/Message */
         bool logged_in = false;
         while (!logged_in) {
-            if (cancel_flag != nullptr && cancel_flag->load()) {
+            if (stop_requested(cancel_flag, config)) {
                 result.error = "cancelled during login";
                 return result;
             }
@@ -168,7 +174,7 @@ Ed2kServerQueryResult run_server_session(
             std::chrono::steady_clock::now() + config.sources_wait;
         bool answered = false;
         while (wire::ms_until(window_end) > 0) {
-            if (cancel_flag != nullptr && cancel_flag->load()) {
+            if (stop_requested(cancel_flag, config)) {
                 result.error = "cancelled while waiting for sources";
                 return result;
             }

@@ -31,6 +31,12 @@ using wire::ByteWriter;
 using wire::protocol_error;
 using wire::SocketHandle;
 
+bool stop_requested(const std::atomic<bool>* cancel_flag,
+                    const Ed2kKadClientConfig& config) {
+    return (cancel_flag && cancel_flag->load()) ||
+           (config.stop_requested && config.stop_requested());
+}
+
 constexpr uint8_t kProtoKad = 0xE4;  ///< Kad UDP 包封（同 TCP 侧 0xE3 位）
 
 /* Kad2 操作码（aMule src/include/protocol/kad2/Client2Client/UDP.h） */
@@ -408,7 +414,7 @@ Ed2kKadQueryResult ed2k_kad_find_sources(
     bool have_bootstrap = false;
     bool have_hello = false;
     while (wire::ms_until(session_deadline) > 0) {
-        if (cancel_flag != nullptr && cancel_flag->load()) {
+        if (stop_requested(cancel_flag, config)) {
             result.error = "cancelled";
             return result;
         }
@@ -475,7 +481,7 @@ Ed2kKadQueryResult ed2k_kad_find_sources(
     const auto collect_deadline =
         std::chrono::steady_clock::now() + config.sources_wait;
     while (wire::ms_until(collect_deadline) > 0) {
-        if (cancel_flag != nullptr && cancel_flag->load()) {
+        if (stop_requested(cancel_flag, config)) {
             result.error = "cancelled";
             return result;
         }

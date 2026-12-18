@@ -113,6 +113,9 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
     - [ ] DLC-068b3 验证 ED2K session 断点 sidecar 恢复。验收：预置已验块及部分文件，重启任务后 peer 不再请求已验范围，最终文件 MD4 正确；POSIX loopback 用例通过。
     - [ ] DLC-068b4 验证会话暂停与取消的写屏障收口。验收：暂停等待在途文件写入后不再写，恢复后完成；取消不发布成品、不发 Completed；POSIX loopback 用例通过。
   - [ ] DLC-068c [P1] 将 ED2K server/Kad 查源及 peer 重派迁入会话（前置 068b）。验收：无显式源链接经已配置 server/Kad 发现后进入同一 peer 会话；发现失败通过统一事件路径明确失败，不创建空目标。
+    - [x] DLC-068c1 将无显式源链接路由到 TransferSession；未配置发现节点时经会话统一失败且不创建输出。验证：VS2026 Release `falcon_protocols_tests` 构建成功，`ED2KPluginTest.*` 14/14 通过。
+    - [ ] DLC-068c2 验证 server 查源后将 peer 交给同一 TransferSession。验收：POSIX loopback server + peer 端到端下载并校验输出。
+    - [ ] DLC-068c3 验证 Kad 查源后将 peer 交给同一 TransferSession。验收：POSIX loopback Kad + peer 端到端下载并校验输出。
   - [ ] DLC-068d [P1] 将网页源降级迁入会话（前置 068b）。验收：网页源创建普通协议 TransferSession，不创建影子 DownloadTask；MD4/大小校验通过后再发布，校验失败不产生 Completed。
 - [x] DLC-068a [P1] 保留 ED2K 能力错误并修复 Windows 构建（前置 023）。**验收**　有效但暂不支持的 server/serverlist 链接保留 UnsupportedProtocolException；错误入口不创建空目标；ED2K 插件在 Windows 编译。实现：`get_file_info()` 不再将 UnsupportedProtocolException 改写成 InvalidURLException；ED2K wire 层按平台使用 Winsock 或 POSIX 非阻塞 socket/收发；POSIX 专属 peer loopback fixture 仅在 UNIX 加入目标。验证：VS2026 Release、`FALCON_ENABLE_ED2K=ON` 构建 `falcon_protocols_tests` 成功；ED2K handler/parser 30/30 通过，含能力错误分类、注册路由及不生成空目标；`git diff --check` 通过。原生 peer/server/Kad loopback fixture 仍需由 POSIX CI 验证。
 - [x] DLC-069 [P1] 替换自定义处理器注册接口（前置 023）。**验收**　新增公开 `ITransferProtocol` 和 `DownloadEngine::register_protocol` / `ProtocolRegistry::register_protocol`，外部扩展只需实现协议元数据、文件信息及 TransferSession 工厂；核心内部适配器负责并入现有路由，返回空会话显式失败，避免回退旧下载入口。独立内存协议样例经 DownloadEngine 完成一次 TransferSession；未知 scheme 抛出 `UnsupportedProtocolException`。VS2026 Release `falcon_core_tests` 构建成功，协议样例、注册表和压力项定向回归 21/21 通过；完整核心套件 453 项中 1 项 `HighStressManyTasks` 首跑超过既有 1 秒性能阈值，独立重跑通过。`git diff --check` 通过。

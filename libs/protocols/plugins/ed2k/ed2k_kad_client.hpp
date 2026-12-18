@@ -32,6 +32,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -80,6 +81,8 @@ struct Ed2kKadClientConfig {
     uint8_t kad_version{2};
     /// 单节点源个数上限
     unsigned max_sources{64};
+    /// Additional stop source used by TransferSession adapters.
+    std::function<bool()> stop_requested;
 };
 
 /**
