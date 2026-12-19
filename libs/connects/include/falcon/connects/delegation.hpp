@@ -55,6 +55,7 @@ struct FetchLease {
     std::int64_t expires_at_ms = 0;
     std::uint64_t completed_bytes = 0;
     std::uint64_t grant_version = 0;  ///< 领取时的 DLC-077 授权代次
+    std::uint64_t authority_generation = 0;  ///< 签发租约的权威实例代次
     int renewals = 0;
     bool revoked = false;  ///< 一旦观察到授权被撤销即永久失效，重授不能复活旧租约
 };
@@ -94,12 +95,16 @@ public:
     /// 查找租约（含过期/撤销但仍保留的对象）；不存在返回 nullptr。
     const FetchLease* find_lease(std::uint64_t lease_id) const;
 
+    /// 当前权威实例代次；重启后必然不同，旧租约不得写回。
+    std::uint64_t generation() const noexcept { return generation_; }
+
 private:
     static bool valid_scope(const FetchScope& scope);
 
     PermissionHub& permissions_;
     std::chrono::milliseconds ttl_;
     Clock now_;
+    std::uint64_t generation_ = 0;
     std::uint64_t next_lease_id_ = 1;
     // is_authorized 是只读查询，但发现撤权时需要把旧租约永久标记为失效。
     mutable std::vector<FetchLease> leases_;

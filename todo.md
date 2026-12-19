@@ -192,7 +192,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [x] DLC-090 [P2] 实现受授权的单区间代取（前置 077、054）。**验收**　仅显式授权的可信助手能领取范围，不携带原始 Cookie、认证头或账号凭据。实现：`libs/connects` 新增公共 `falcon/connects/delegation.hpp` 与 `src/delegation.cpp`，提供 `FetchScope` / `FetchLease` / `DelegatedFetchAuthority`；仅当 DLC-077 中请求方对助手显式授予传文件能力且双方为在线互认组成员时才可领取区间，同范围活跃租约去重，撤销或过期后 `is_authorized` 立即拒绝。租约只含范围指纹、offset/length 与双方公钥，不携带 URL 原文、Cookie、认证头或账号凭据。验证：VS2026 Debug `falconnects_delegation_tests` 4/4（DLC-090 标签），DLC-070/071/072/073/074/075/076/077 回归 35/35 通过；详见 `changelog/2026-12.md`。
 - [x] DLC-091 [P2] 实现代取租约过期与续期（前置 090、022）。**验收**　模拟时钟验证有效进度下可有限续期，撤权、超时后拒绝旧租约并使用新 ID 重派。实现：`DelegatedFetchAuthority::renew` 基于注入时钟、严格递增且不超过范围的进度做最多 2 次续期并刷新到期时刻；撤权或超时后旧租约永久失效（`FetchLease::revoked` 与过期检查），重新授权/过期后可用新 ID 重派同一范围。验证：VS2026 Debug `falconnects_delegation_renewal_tests` 4/4（DLC-091 标签），DLC-090 4/4，connects 全量回归 43/43 通过；详见 `changelog/2026-12.md`。
 - [x] DLC-092 [P2] 实现代取结果去重（前置 091、041）。**验收**　并发提交相同租约、迟到旧租约及越界数据，仅有效范围写入一次且只统计一次。实现：`libs/connects` 新增公共 `falcon/connects/fetch_result.hpp` 与 `src/fetch_result.cpp`，提供 `DelegatedFetchResultCommitter`；按租约装配片段，重复片段忽略、越界拒绝、迟到/撤权/过期租约拒绝，覆盖完整有效范围时只调用一次写入 sink 且 `commit_count` 只加一次。为识别撤权后重授的旧租约，DLC-077 增加 `permission_version` 授权代次，租约记录领取时代次。验证：VS2026 Debug `falconnects_fetch_result_tests` 5/5（DLC-092 标签），DLC-077/090/091 相关 18/18，connects 全量 48/48 通过；详见 `changelog/2026-12.md`。
-- [ ] DLC-093 [P2] 实现目标节点崩溃后的租约失效（前置 092、043）。**验收**　重启更换代次，旧助手无法写回，仅重新派发未持久化区间。
+- [x] DLC-093 [P2] 实现目标节点崩溃后的租约失效（前置 092、043）。**验收**　重启更换代次，旧助手无法写回，仅重新派发未持久化区间。
 - [ ] DLC-094 [P2] 评估协作收益与降级（前置 093、060）。**验收**　两台设备分别模拟共享、独立出口及助手断线，记录目标端有效吞吐和回传开销，助手失效后本机独立完成。
 
 ## 桌面界面

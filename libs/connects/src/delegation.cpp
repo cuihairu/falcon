@@ -1,6 +1,9 @@
 #include <falcon/connects/delegation.hpp>
 
+#include <openssl/rand.h>
+
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <limits>
 #include <string>
@@ -15,6 +18,18 @@ std::int64_t current_ms(const std::function<std::int64_t()>& now) {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
                std::chrono::system_clock::now().time_since_epoch())
         .count();
+}
+
+std::uint64_t make_generation() {
+    static std::atomic<std::uint64_t> counter{0};
+    std::uint64_t value = 0;
+    if (RAND_bytes(reinterpret_cast<unsigned char*>(&value), sizeof(value)) != 1) {
+        value = static_cast<std::uint64_t>(
+                    std::chrono::steady_clock::now().time_since_epoch().count())
+                ^ counter.fetch_add(1);
+    }
+    const auto sequence = counter.fetch_add(1) + 1;
+    return value == 0 ? sequence : value;
 }
 
 std::string hex_of(const GroupPublicKey& key) {
@@ -40,6 +55,7 @@ std::string describe_lease(const FetchLease& lease) {
            + " expires_at_ms=" + std::to_string(lease.expires_at_ms)
            + " completed_bytes=" + std::to_string(lease.completed_bytes)
            + " grant_version=" + std::to_string(lease.grant_version)
+           + " generation=" + std::to_string(lease.authority_generation)
            + " renewals=" + std::to_string(lease.renewals)
            + " revoked=" + (lease.revoked ? "true" : "false");
 }
@@ -47,7 +63,13 @@ std::string describe_lease(const FetchLease& lease) {
 DelegatedFetchAuthority::DelegatedFetchAuthority(PermissionHub& permissions,
                                                  std::chrono::milliseconds ttl,
                                                  Clock now)
-    : permissions_(permissions), ttl_(ttl), now_(std::move(now)) {}
+    : permissions_(permissions),
+      ttl_(ttl),
+      now_(std::move(now)),
+      generation_(make_generation()) {
+    // 租约 ID 带上实例代次，重启后的新权威不会复用旧 ID。
+    next_lease_id_ = generation_ == 0 ? 1 : generation_;
+}
 
 bool DelegatedFetchAuthority::valid_scope(const FetchScope& scope) {
     if (scope.url_scope_fingerprint.empty() || scope.length == 0) return false;
@@ -97,6 +119,7 @@ ClaimStatus DelegatedFetchAuthority::claim(const GroupPublicKey& requester,
     lease.assistant = assistant;
     lease.scope = scope;
     lease.grant_version = permissions_.permission_version(requester, assistant);
+    lease.authority_generation = generation_;
     lease.expires_at_ms = now + ttl_.count();
     leases_.push_back(lease);
     out = lease;
@@ -117,7 +140,8 @@ RenewStatus DelegatedFetchAuthority::renew(
     if (!permissions_.authorize(it->requester, assistant,
                                 Capability::kFileTransfer)
         || it->grant_version
-               != permissions_.permission_version(it->requester, assistant)) {
+               != permissions_.permission_version(it->requester, assistant)
+        || it->authority_generation != generation_) {
         it->revoked = true;
         return RenewStatus::kNotAuthorized;
     }
@@ -152,7 +176,8 @@ bool DelegatedFetchAuthority::is_authorized(
     if (!permissions_.authorize(it->requester, assistant,
                                 Capability::kFileTransfer)
         || it->grant_version
-               != permissions_.permission_version(it->requester, assistant)) {
+               != permissions_.permission_version(it->requester, assistant)
+        || it->authority_generation != generation_) {
         it->revoked = true;
         return false;
     }

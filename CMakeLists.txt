@@ -237,6 +237,11 @@ if(FALCON_BUILD_TESTS)
         target_link_libraries(falconnects_fetch_result_tests PRIVATE Falcon::connects GTest::gtest_main)
         gtest_discover_tests(falconnects_fetch_result_tests PROPERTIES LABELS DLC-092)
 
+        # DLC-093：崩溃后租约失效与未持久化区间重派。
+        add_executable(falconnects_fetch_recovery_tests libs/connects/tests/fetch_recovery_test.cpp)
+        target_link_libraries(falconnects_fetch_recovery_tests PRIVATE Falcon::connects GTest::gtest_main)
+        gtest_discover_tests(falconnects_fetch_recovery_tests PROPERTIES LABELS DLC-093)
+
         add_executable(falcon_download_tests libs/download/tests/default_download_test.cpp)
         target_include_directories(falcon_download_tests PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/libs/protocols/tests/unit)

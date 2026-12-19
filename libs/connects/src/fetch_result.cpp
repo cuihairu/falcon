@@ -6,8 +6,10 @@
 namespace falcon::connects {
 
 DelegatedFetchResultCommitter::DelegatedFetchResultCommitter(
-    DelegatedFetchAuthority& authority, WriteSink sink)
-    : authority_(authority), sink_(std::move(sink)) {}
+    DelegatedFetchAuthority& authority, WriteSink sink, PersistSink persist)
+    : authority_(authority),
+      sink_(std::move(sink)),
+      persist_(std::move(persist)) {}
 
 SubmitStatus DelegatedFetchResultCommitter::submit(
     const GroupPublicKey& assistant, std::uint64_t lease_id,
@@ -16,7 +18,16 @@ SubmitStatus DelegatedFetchResultCommitter::submit(
     if (!lease || lease->assistant != assistant) {
         return SubmitStatus::kInvalidLease;
     }
-    if (!authority_.is_authorized(assistant, lease_id)) {
+    return submit_lease(*lease, assistant, offset, chunk);
+}
+
+SubmitStatus DelegatedFetchResultCommitter::submit_lease(
+    const FetchLease& lease, const GroupPublicKey& assistant,
+    std::uint64_t offset, const std::vector<std::uint8_t>& chunk) {
+    const std::uint64_t lease_id = lease.lease_id;
+    if (lease.assistant != assistant) return SubmitStatus::kInvalidLease;
+    if (lease.authority_generation != authority_.generation()
+        || !authority_.is_authorized(assistant, lease_id)) {
         return SubmitStatus::kStaleLease;
     }
 
@@ -24,17 +35,18 @@ SubmitStatus DelegatedFetchResultCommitter::submit(
     if (assembly.committed) return SubmitStatus::kCommitted;
     if (chunk.empty()) return SubmitStatus::kOutOfRange;
 
-    const std::uint64_t begin = lease->scope.offset;
-    const std::uint64_t end = begin + lease->scope.length;
+    const std::uint64_t begin = lease.scope.offset;
+    const std::uint64_t end = begin + lease.scope.length;
     if (offset < begin || offset >= end
         || static_cast<std::uint64_t>(chunk.size()) > end - offset) {
         return SubmitStatus::kOutOfRange;
     }
 
     if (assembly.data.empty()) {
-        assembly.data.assign(lease->scope.length, 0);
-        assembly.received.assign(lease->scope.length, false);
+        assembly.data.assign(lease.scope.length, 0);
+        assembly.received.assign(lease.scope.length, false);
     }
+    if (persist_ && !persist_(offset, chunk)) return SubmitStatus::kWriteFailed;
 
     const auto relative = static_cast<std::size_t>(offset - begin);
     for (std::size_t i = 0; i < chunk.size(); ++i) {

@@ -37,14 +37,23 @@ public:
     using WriteSink =
         std::function<bool(std::uint64_t offset,
                            const std::vector<std::uint8_t>& bytes)>;
+    using PersistSink = WriteSink;
 
+    /// persist 可选：每接受一个片段就记录已持久化进度，用于崩溃恢复。
     DelegatedFetchResultCommitter(DelegatedFetchAuthority& authority,
-                                  WriteSink sink);
+                                  WriteSink sink,
+                                  PersistSink persist = {});
 
     SubmitStatus submit(const GroupPublicKey& assistant,
                         std::uint64_t lease_id,
                         std::uint64_t offset,
                         const std::vector<std::uint8_t>& chunk);
+
+    /// 用调用方保留的租约副本提交；重启后旧代次租约直接判为陈旧。
+    SubmitStatus submit_lease(const FetchLease& lease,
+                              const GroupPublicKey& assistant,
+                              std::uint64_t offset,
+                              const std::vector<std::uint8_t>& chunk);
 
     std::size_t commit_count() const noexcept { return commit_count_; }
 
@@ -60,6 +69,7 @@ private:
 
     DelegatedFetchAuthority& authority_;
     WriteSink sink_;
+    PersistSink persist_;
     std::unordered_map<std::uint64_t, Assembly> assemblies_;
     std::size_t commit_count_ = 0;
 };
