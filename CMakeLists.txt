@@ -227,6 +227,11 @@ if(FALCON_BUILD_TESTS)
         target_link_libraries(falconnects_delegation_tests PRIVATE Falcon::connects GTest::gtest_main)
         gtest_discover_tests(falconnects_delegation_tests PROPERTIES LABELS DLC-090)
 
+        # DLC-091：代取租约过期与续期。
+        add_executable(falconnects_delegation_renewal_tests libs/connects/tests/delegation_renewal_test.cpp)
+        target_link_libraries(falconnects_delegation_renewal_tests PRIVATE Falcon::connects GTest::gtest_main)
+        gtest_discover_tests(falconnects_delegation_renewal_tests PROPERTIES LABELS DLC-091)
+
         add_executable(falcon_download_tests libs/download/tests/default_download_test.cpp)
         target_include_directories(falcon_download_tests PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/libs/protocols/tests/unit)

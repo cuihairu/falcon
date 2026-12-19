@@ -1,6 +1,6 @@
 /**
  * @file delegation.hpp
- * @brief 受授权的单区间代取（DLC-090）
+ * @brief 受授权的单区间代取与租约续期（DLC-090/DLC-091）
  *
  * 仅当 DLC-077 中请求方对助手显式授予传文件能力，且双方仍是在线互认的
  * 组成员时，助手才能领取一个离线区间。租约只携带范围指纹与 offset/length，
@@ -22,12 +22,22 @@
 namespace falcon::connects {
 
 inline constexpr std::chrono::milliseconds kDelegatedFetchDefaultTtl{60000};
+inline constexpr int kMaxFetchRenewals = 2;
 
 enum class ClaimStatus {
     kOk = 0,
     kNotAuthorized,
     kInvalidScope,
     kDuplicateScope,
+};
+
+enum class RenewStatus {
+    kOk = 0,
+    kNotFound,
+    kNotAuthorized,
+    kExpired,
+    kInvalidProgress,
+    kRenewalLimitReached,
 };
 
 struct FetchScope {
@@ -43,6 +53,9 @@ struct FetchLease {
     GroupPublicKey assistant{};
     FetchScope scope;
     std::int64_t expires_at_ms = 0;
+    std::uint64_t completed_bytes = 0;
+    int renewals = 0;
+    bool revoked = false;  ///< 一旦观察到授权被撤销即永久失效，重授不能复活旧租约
 };
 
 /// 仅输出租约元数据，用于审计/日志；不含任何凭据字段。
@@ -65,6 +78,12 @@ public:
                       const FetchScope& scope,
                       FetchLease& out);
 
+    /// 有效进度下有限续期；撤权、超时或越界进度均拒绝。
+    RenewStatus renew(const GroupPublicKey& assistant,
+                      std::uint64_t lease_id,
+                      std::uint64_t completed_bytes,
+                      FetchLease& out);
+
     /// 租约未过期、助手匹配，且签发时的授权仍然有效。
     bool is_authorized(const GroupPublicKey& assistant,
                        std::uint64_t lease_id) const;
@@ -78,7 +97,8 @@ private:
     std::chrono::milliseconds ttl_;
     Clock now_;
     std::uint64_t next_lease_id_ = 1;
-    std::vector<FetchLease> leases_;
+    // is_authorized 是只读查询，但发现撤权时需要把旧租约永久标记为失效。
+    mutable std::vector<FetchLease> leases_;
 };
 
 }  // namespace falcon::connects

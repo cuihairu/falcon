@@ -37,7 +37,10 @@ std::string describe_lease(const FetchLease& lease) {
            + " scope=" + lease.scope.url_scope_fingerprint
            + " offset=" + std::to_string(lease.scope.offset)
            + " length=" + std::to_string(lease.scope.length)
-           + " expires_at_ms=" + std::to_string(lease.expires_at_ms);
+           + " expires_at_ms=" + std::to_string(lease.expires_at_ms)
+           + " completed_bytes=" + std::to_string(lease.completed_bytes)
+           + " renewals=" + std::to_string(lease.renewals)
+           + " revoked=" + (lease.revoked ? "true" : "false");
 }
 
 DelegatedFetchAuthority::DelegatedFetchAuthority(PermissionHub& permissions,
@@ -64,7 +67,7 @@ ClaimStatus DelegatedFetchAuthority::claim(const GroupPublicKey& requester,
     const auto now = current_ms(now_);
     const auto duplicate = std::find_if(
         leases_.begin(), leases_.end(), [&](const FetchLease& lease) {
-            return lease.expires_at_ms > now
+            return !lease.revoked && lease.expires_at_ms > now
                    && lease.requester == requester
                    && lease.scope.url_scope_fingerprint
                           == scope.url_scope_fingerprint
@@ -84,16 +87,56 @@ ClaimStatus DelegatedFetchAuthority::claim(const GroupPublicKey& requester,
     return ClaimStatus::kOk;
 }
 
+RenewStatus DelegatedFetchAuthority::renew(
+    const GroupPublicKey& assistant, std::uint64_t lease_id,
+    std::uint64_t completed_bytes, FetchLease& out) {
+    const auto it = std::find_if(
+        leases_.begin(), leases_.end(), [&](const FetchLease& lease) {
+            return lease.lease_id == lease_id;
+        });
+    if (it == leases_.end()) return RenewStatus::kNotFound;
+    if (it->assistant != assistant || it->revoked) {
+        return RenewStatus::kNotAuthorized;
+    }
+    if (!permissions_.authorize(it->requester, assistant,
+                                Capability::kFileTransfer)) {
+        it->revoked = true;
+        return RenewStatus::kNotAuthorized;
+    }
+
+    const auto now = current_ms(now_);
+    if (now > it->expires_at_ms) return RenewStatus::kExpired;
+    if (completed_bytes <= it->completed_bytes
+        || completed_bytes > it->scope.length) {
+        return RenewStatus::kInvalidProgress;
+    }
+    if (it->renewals >= kMaxFetchRenewals) {
+        return RenewStatus::kRenewalLimitReached;
+    }
+
+    it->completed_bytes = completed_bytes;
+    ++it->renewals;
+    it->expires_at_ms = now + ttl_.count();
+    out = *it;
+    return RenewStatus::kOk;
+}
+
 bool DelegatedFetchAuthority::is_authorized(
     const GroupPublicKey& assistant, std::uint64_t lease_id) const {
     const auto it = std::find_if(
         leases_.begin(), leases_.end(), [&](const FetchLease& lease) {
             return lease.lease_id == lease_id;
         });
-    if (it == leases_.end() || it->assistant != assistant) return false;
+    if (it == leases_.end() || it->assistant != assistant || it->revoked) {
+        return false;
+    }
     if (current_ms(now_) > it->expires_at_ms) return false;
-    return permissions_.authorize(it->requester, assistant,
-                                  Capability::kFileTransfer);
+    if (!permissions_.authorize(it->requester, assistant,
+                                Capability::kFileTransfer)) {
+        it->revoked = true;
+        return false;
+    }
+    return true;
 }
 
 std::vector<FetchLease> DelegatedFetchAuthority::active_leases() const {
@@ -101,7 +144,7 @@ std::vector<FetchLease> DelegatedFetchAuthority::active_leases() const {
     std::vector<FetchLease> out;
     out.reserve(leases_.size());
     for (const auto& lease : leases_) {
-        if (lease.expires_at_ms > now) out.push_back(lease);
+        if (!lease.revoked && lease.expires_at_ms > now) out.push_back(lease);
     }
     return out;
 }
