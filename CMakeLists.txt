@@ -180,6 +180,11 @@ if(FALCON_BUILD_TESTS)
         target_link_libraries(falcon_scheduler_shutdown_tests PRIVATE Falcon::scheduler GTest::gtest_main)
         gtest_discover_tests(falcon_scheduler_shutdown_tests PROPERTIES LABELS DLC-015)
 
+        # DLC-070：connects 独立入口生命周期回归。
+        add_executable(falconnects_tests libs/connects/tests/connects_test.cpp)
+        target_link_libraries(falconnects_tests PRIVATE Falcon::connects GTest::gtest_main)
+        gtest_discover_tests(falconnects_tests PROPERTIES LABELS DLC-070)
+
         add_executable(falcon_download_tests libs/download/tests/default_download_test.cpp)
         target_include_directories(falcon_download_tests PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/libs/protocols/tests/unit)
@@ -204,6 +209,7 @@ set(FALCON_PACKAGE_NEEDS_LIBSMB2 OFF CACHE INTERNAL "consumer needs libsmb2" FOR
 set(FALCON_PACKAGE_NEEDS_LIBTORRENT OFF CACHE INTERNAL "consumer needs libtorrent" FORCE)
 set(FALCON_PACKAGE_NEEDS_SQLITE3 OFF CACHE INTERNAL "consumer needs sqlite3" FORCE)
 add_subdirectory(libs/scheduler)
+add_subdirectory(libs/connects)
 add_subdirectory(libs/core)
 add_subdirectory(libs/protocols)
 add_subdirectory(libs/download)

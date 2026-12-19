@@ -162,7 +162,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 
 ### 互联独立库与装配
 
-- [ ] DLC-070 [P1] 建立 libs/connects 和 Falcon::connects 独立构建入口（无前置）。**验收**　外部程序仅链接 connects 即可初始化和关闭，依赖图无下载引擎、账号或 Qt。
+- [x] DLC-070 [P1] 建立 libs/connects 和 Falcon::connects 独立构建入口（无前置）。**验收**　外部程序仅链接 connects 即可初始化和关闭，依赖图无下载引擎、账号或 Qt。新增 `libs/connects`（`falcon_connects` / `Falcon::connects`），生命周期入口 `initialize/shutdown/is_initialized` 幂等；独立包 `FalconConnectsConfig` 仅含 CXX 语言依赖，无链接依赖。外部消费者 `libs/connects/tests/consumer` 仅 `find_package(FalconConnects)` + 链接 `Falcon::connects`，独立配置/构建/运行退出码 0；`falconnects_tests` 2/2（DLC-070 标签）。详见 `changelog/2026-12.md`。
 - [ ] DLC-071 [P1] 提取设备身份与设备目录（前置 070）。**验收**　同硬件的两个独立配置生成不同密钥，重启复用本机身份，devices 仅作为内部模块。
 - [ ] DLC-072 [P1] 提取设备发现与候选端点管理（前置 071）。**验收**　本地模拟发现重复公告与过期地址，目录去重并移除过期端点，发现不自动建立信任。
 - [ ] DLC-073 [P1] 提取配对与信任建立（前置 072）。**验收**　无账号两端完成邀请，过期、重放和错误口令均失败，不产生多余成员。
