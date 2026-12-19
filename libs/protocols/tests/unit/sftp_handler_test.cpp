@@ -27,6 +27,7 @@ namespace {
 
 using namespace falcon;
 using namespace falcon::protocols;
+namespace detail = falcon::protocols::detail;
 
 class SftpHandlerTest : public ::testing::Test {
 protected:
