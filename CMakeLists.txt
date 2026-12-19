@@ -242,6 +242,11 @@ if(FALCON_BUILD_TESTS)
         target_link_libraries(falconnects_fetch_recovery_tests PRIVATE Falcon::connects GTest::gtest_main)
         gtest_discover_tests(falconnects_fetch_recovery_tests PROPERTIES LABELS DLC-093)
 
+        # DLC-094：协作收益与降级评估（计时模型默认 opt-in）。
+        add_executable(falconnects_collaboration_tests libs/connects/tests/collaboration_benchmark_test.cpp)
+        target_link_libraries(falconnects_collaboration_tests PRIVATE Falcon::connects GTest::gtest_main)
+        gtest_discover_tests(falconnects_collaboration_tests PROPERTIES LABELS DLC-094)
+
         add_executable(falcon_download_tests libs/download/tests/default_download_test.cpp)
         target_include_directories(falcon_download_tests PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/libs/protocols/tests/unit)

@@ -1,0 +1,5 @@
+scenario,egress,payload_bytes,local_fetch_bytes,assistant_fetch_bytes,returned_payload_bytes,return_overhead_bytes,return_bytes,chunks,fetch_seconds,return_seconds,total_seconds,effective_throughput_bytes_per_second,completed
+local_only,single,8388608,8388608,0,0,0,0,0,0.500000,0.000000,0.500000,16777216.000000,true
+shared_egress,shared,8388608,4194304,4194304,4194304,2176,4196480,64,0.500000,0.062532,0.562532,14912221.284119,true
+independent_egress,independent,8388608,4194304,4194304,4194304,2176,4196480,64,0.250000,0.062532,0.312532,26840760.608970,true
+assistant_offline,independent+failover,8388608,6291456,2097152,2097152,1152,2098304,32,0.375000,0.031267,0.406267,20648008.746926,true
