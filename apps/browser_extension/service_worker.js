@@ -15,6 +15,9 @@ const DEFAULT_SETTINGS = Object.freeze({
   sniffMaxItemsPerTab: 80,
   includeCookiesOnSend: false,
   disabledHosts: [],
+  // SNIFF-004: 播放器悬浮菜单。按站点隐藏只影响悬浮菜单，不影响扩展弹窗资源列表。
+  playerFloatingMenu: true,
+  playerMenuHiddenHosts: [],
   // "desktop" = Falcon 桌面 IPC（/v1/add），"daemon" = Falcon JSON-RPC
   sendTarget: "desktop",
   daemonUrl: "http://127.0.0.1:6800",
@@ -114,6 +117,9 @@ async function getSettings() {
     ...DEFAULT_SETTINGS,
     ...stored,
     disabledHosts: Array.isArray(stored.disabledHosts) ? stored.disabledHosts : DEFAULT_SETTINGS.disabledHosts,
+    playerMenuHiddenHosts: Array.isArray(stored.playerMenuHiddenHosts)
+      ? stored.playerMenuHiddenHosts
+      : DEFAULT_SETTINGS.playerMenuHiddenHosts,
   };
   // 升级迁移：接管清单为空且用户从未编辑过（interceptTouched）= 旧版默认（空 = 全部接管），
   // 按新的安全白名单处理；用户编辑过则尊重其清单（含有意清空 = 不接管任何下载）。
@@ -772,6 +778,26 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
     if (msg?.type === "clearMediaForTab" && typeof msg.tabId === "number") {
       await clearMediaForTab(msg.tabId);
+      sendResponse({ ok: true });
+      return;
+    }
+    if (msg?.type === "getPlayerMenuSettings") {
+      const settings = await getSettings();
+      sendResponse({
+        ok: true,
+        enabled: settings.enabled !== false &&
+          settings.sniffMedia !== false &&
+          settings.playerFloatingMenu !== false,
+        hiddenHosts: settings.playerMenuHiddenHosts || [],
+      });
+      return;
+    }
+    if (msg?.type === "hidePlayerMenuForHost" && typeof msg.host === "string") {
+      const settings = await getSettings();
+      const host = normalizeHost(msg.host);
+      const hidden = new Set(settings.playerMenuHiddenHosts || []);
+      if (host) hidden.add(host);
+      await storageSet({ playerMenuHiddenHosts: [...hidden] });
       sendResponse({ ok: true });
       return;
     }

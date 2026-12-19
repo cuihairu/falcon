@@ -37,6 +37,7 @@ mv "$work/pkg/manifest.json.new" "$work/pkg/manifest.json"
 rm -rf "$work/verify" && mkdir "$work/verify"
 unzip -q "$out_zip" -d "$work/verify"
 for f in manifest.json api.js service_worker.js \
+         content/player_menu_core.js content/player_menu.js content/player_menu.css \
          _locales/en/messages.json _locales/zh_CN/messages.json \
          batch/batch.html options/options.html popup/popup.html; do
   test -f "$work/verify/$f" || { echo "MISSING $f"; exit 1; }

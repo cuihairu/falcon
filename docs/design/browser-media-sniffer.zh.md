@@ -6,7 +6,7 @@
 
 ## 今天能做什么
 
-在扩展选项中确认已开启媒体嗅探，刷新页面并播放媒体。点击 Falcon 扩展图标，在当前标签页的媒体列表中选择「发送到 Falcon」、浏览器下载或复制地址。普通音视频直链可直接尝试下载。看到 HLS 或 DASH 标签只表明发现了清单。
+在扩展选项中确认已开启媒体嗅探，刷新页面并播放媒体。匹配到播放器时，可直接在播放器右上角打开 Falcon 悬浮菜单选择要发送的播放源；找不到可下载播放源时，点击 Falcon 扩展图标，在当前标签页的媒体列表中选择「发送到 Falcon」、浏览器下载或复制地址。普通音视频直链可直接尝试下载。看到 HLS 或 DASH 标签只表明发现了清单。
 
 以下结论来自源码和提交记录，尚未在真实网站完成端到端验证。媒体嗅探始于 `10188fde`，请求信息转发见 `15db9058`，下载接管与批量收集见 `625c8272`。
 
@@ -16,7 +16,7 @@
 | 音视频识别 | 根据 video/*、audio/* 或后缀识别 MP4、WebM、MKV、MOV、M4V、MP3、M4A、AAC、FLAC、WAV、OGG | 无后缀媒体依赖响应类型。请求阶段只按 URL 识别，可能缺少原请求信息 |
 | 流媒体 | 识别 M3U8、MPD 及对应 MIME；无后缀清单按 Content-Type 归入 HLS/DASH。默认隐藏疑似 TS、M4S 等分片。发送前查询 daemon 能力，HLS 可选画质、DASH 可分别选视频/音频轨 | 请求阶段没有 Content-Type，只能按 URL 预判；DASH 仅支持非 DRM 点播 MPD |
 | 列表管理 | 完整 URL 去重，每个标签页默认 80 条，可清空，关闭标签页清理 | 同一标签页跳转可能残留旧内容。不同签名地址可能重复。分段响应的 Content-Length 可能仅为本次返回长度 |
-| 发送与接管 | [弹窗](../../apps/browser_extension/popup/popup.js) 可发送到桌面 IPC 或 daemon，支持 Referer、User-Agent 和可选 Cookie。另有浏览器下载接管及右键菜单 | Cookie 默认关闭。接收请求、建立任务、文件可播放是三个不同的结果 |
+| 发送与接管 | [弹窗](../../apps/browser_extension/popup/popup.js) 可发送到桌面 IPC 或 daemon，支持 Referer、User-Agent 和可选 Cookie。播放器悬浮菜单支持多播放器选择、全屏与按站点隐藏。另有浏览器下载接管及右键菜单 | Cookie 默认关闭。匹配不到播放器时悬浮菜单不出现，回落到弹窗列表。接收请求、建立任务、文件可播放是三个不同的结果 |
 | 批量收集 | [批量页](../../apps/browser_extension/batch/batch.js) 提取页面超链接，按关键字、扩展名过滤并多选 | 尚无图片、字幕、文档专用嗅探和按播放器分组的交互 |
 
 ### 下载引擎的边界
@@ -26,6 +26,8 @@
 [HLS 会话](../../libs/protocols/plugins/hls/hls_transfer_session.cpp) 负责媒体分片传输及按序拼接，复用 DLC-038、DLC-056 的会话和预算管理。它现在还能解析 `#EXT-X-STREAM-INF` 主清单，按 `auto/best/worst/WxH/序号` 选定变体后再下载媒体清单。无后缀清单由扩展带 `protocol-hint=hls` 提交，daemon 按提示分派，不改写请求 URL。
 
 [DASH 插件](../../libs/protocols/plugins/dash/) 解析 MPD，按 `auto/best/worst/Representation id` 分别选择视频与音频轨；下载初始化段和媒体段后重写 fMP4 轨道 ID，按 `tfdt` 时间线交织音视频 fragment，拒绝绝对 sample offset 的片段，最后一次性发布成品。无后缀 MPD 由扩展带 `protocol-hint=dash` 提交。分片按序写入不能保证得到 MP4；详见[流媒体协议说明](../zh/protocols/streaming.md)。发现清单也无法证明受保护的内容可以导出。
+
+[播放器悬浮菜单](../../apps/browser_extension/content/player_menu.js) 在全屏时把按钮挂到 `fullscreenElement`，用原生按钮与 `Escape` 支持键盘操作；多个播放器按元素和去重后的 URL 列出，用户逐项发送。按站点隐藏只影响悬浮菜单，不改变全局禁用站点，也不影响扩展弹窗里的本页资源列表。
 
 ## 产品取舍
 
@@ -98,7 +100,7 @@
 | P0 | SNIFF-001 | 同页两个播放器分别列出，切页不串内容。重复 Range 请求归为一项，普通文件名含 chunk 仍可识别 |
 | P0 | SNIFF-002 | HLS 主清单可选 720p 或 1080p，无后缀清单能正确分派。关闭插件时明确提示，不能把清单标记为视频下载成功 |
 | P0 | SNIFF-003（已实现） | 非 DRM 的 DASH 点播可选择视频和音轨，生成按 `tfdt` 对齐的 fMP4 文件。缺片、取消或封装失败均不报成功 |
-| P0 | SNIFF-004 | 播放器悬浮按钮支持键盘操作、全屏、按站点隐藏。无法匹配播放器时回到本页列表 |
+| P0 | SNIFF-004（已实现） | 播放器悬浮按钮支持键盘操作、全屏、多播放器选择、按站点隐藏。无法匹配播放器时不显示菜单，回到本页列表 |
 | P1 | SNIFF-005 | 图片、字幕、文档可筛选、预览或查看详情并批量发送。部分失败只重试失败项 |
 | P2 | SNIFF-006 | 分别验证直播录制停止后文件可播放、远端下载不自动带入登录凭据、可选 [yt-dlp](https://github.com/yt-dlp/yt-dlp) 解析器缺失时直链仍能下载 |
 | P3 | SNIFF-007 | 站点抓取遵守用户设定范围，遇到循环链接能结束，支持中途取消 |

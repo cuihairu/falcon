@@ -7,6 +7,8 @@ const DEFAULT_SETTINGS = Object.freeze({
   sniffMaxItemsPerTab: 80,
   includeCookiesOnSend: false,
   disabledHosts: [],
+  playerFloatingMenu: true,
+  playerMenuHiddenHosts: [],
   sendTarget: "desktop",
   daemonUrl: "http://127.0.0.1:6800",
   daemonSecret: "",
@@ -49,6 +51,9 @@ async function loadSettings() {
     ...DEFAULT_SETTINGS,
     ...stored,
     disabledHosts: Array.isArray(stored.disabledHosts) ? stored.disabledHosts : DEFAULT_SETTINGS.disabledHosts,
+    playerMenuHiddenHosts: Array.isArray(stored.playerMenuHiddenHosts)
+      ? stored.playerMenuHiddenHosts
+      : DEFAULT_SETTINGS.playerMenuHiddenHosts,
   };
   // 与 service_worker.js 的迁移同语义：旧版默认空清单（= 全部接管）按新安全白名单展示；
   // 用户编辑过（interceptTouched）则尊重其清单。
@@ -79,6 +84,8 @@ async function main() {
   document.getElementById("enabledLabel").textContent = i18n("enabledLabel");
   document.getElementById("sniffMediaLabel").textContent = i18n("sniffMediaLabel");
   document.getElementById("sniffIncludeSegmentsLabel").textContent = i18n("sniffIncludeSegmentsLabel");
+  document.getElementById("playerFloatingMenuLabel").textContent = i18n("playerFloatingMenuLabel");
+  document.getElementById("playerMenuHiddenHostsLabel").textContent = i18n("playerMenuHiddenHosts");
   document.getElementById("disabledSites").textContent = i18n("disabledSites");
   document.getElementById("apiEndpoint").textContent = i18n("apiEndpoint");
   document.getElementById("launchIfUnavailable").textContent = i18n("launchIfUnavailable");
@@ -99,6 +106,8 @@ async function main() {
   const enabledEl = document.getElementById("enabled");
   const sniffMediaEl = document.getElementById("sniffMedia");
   const sniffIncludeSegmentsEl = document.getElementById("sniffIncludeSegments");
+  const playerFloatingMenuEl = document.getElementById("playerFloatingMenu");
+  const playerMenuHiddenHostsEl = document.getElementById("playerMenuHiddenHosts");
   const apiEl = document.getElementById("apiBaseUrl");
   const launchEl = document.getElementById("launchFalconIfUnavailable");
   const cookiesEl = document.getElementById("includeCookiesOnSend");
@@ -112,6 +121,8 @@ async function main() {
   enabledEl.checked = !!settings.enabled;
   sniffMediaEl.checked = settings.sniffMedia !== false;
   sniffIncludeSegmentsEl.checked = !!settings.sniffIncludeSegments;
+  playerFloatingMenuEl.checked = settings.playerFloatingMenu !== false;
+  playerMenuHiddenHostsEl.value = (settings.playerMenuHiddenHosts || []).join("\n");
   apiEl.value = settings.apiBaseUrl || DEFAULT_SETTINGS.apiBaseUrl;
   launchEl.checked = settings.launchFalconIfUnavailable !== false;
   cookiesEl.checked = !!settings.includeCookiesOnSend;
@@ -132,6 +143,8 @@ async function main() {
       sniffMedia: sniffMediaEl.checked,
       sniffIncludeSegments: sniffIncludeSegmentsEl.checked,
       sniffMaxItemsPerTab: settings.sniffMaxItemsPerTab || DEFAULT_SETTINGS.sniffMaxItemsPerTab,
+      playerFloatingMenu: playerFloatingMenuEl.checked,
+      playerMenuHiddenHosts: toLines(playerMenuHiddenHostsEl.value),
       apiBaseUrl: apiEl.value.trim() || DEFAULT_SETTINGS.apiBaseUrl,
       launchFalconIfUnavailable: launchEl.checked,
       includeCookiesOnSend: cookiesEl.checked,

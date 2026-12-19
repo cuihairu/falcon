@@ -47,6 +47,21 @@
   "dashAudioQualityLabel": {
     "message": "DASH 音频轨"
   },
+  "playerFloatingMenuLabel": {
+    "message": "播放器上显示悬浮下载菜单"
+  },
+  "playerMenuHiddenHosts": {
+    "message": "隐藏悬浮播放器菜单的站点（每行一个域名）"
+  },
+  "playerMenuTitle": {
+    "message": "选择播放器"
+  },
+  "playerMenuNoPlayers": {
+    "message": "没有找到可下载的播放源。请打开 Falcon 弹窗查看本页资源列表。"
+  },
+  "playerMenuHideSite": {
+    "message": "在此站点隐藏菜单"
+  },
   "downloadInBrowser": {
     "message": "浏览器下载"
   },

@@ -47,6 +47,21 @@
   "dashAudioQualityLabel": {
     "message": "DASH audio track"
   },
+  "playerFloatingMenuLabel": {
+    "message": "Floating download menu on players"
+  },
+  "playerMenuHiddenHosts": {
+    "message": "Sites where the floating player menu is hidden (one host per line)"
+  },
+  "playerMenuTitle": {
+    "message": "Choose a player"
+  },
+  "playerMenuNoPlayers": {
+    "message": "No playable source found. Open the Falcon popup to see this page's resources."
+  },
+  "playerMenuHideSite": {
+    "message": "Hide menu on this site"
+  },
   "downloadInBrowser": {
     "message": "Browser download"
   },

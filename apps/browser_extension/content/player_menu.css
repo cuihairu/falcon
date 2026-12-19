@@ -1,0 +1,91 @@
+.falcon-player-menu {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  z-index: 2147483647;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  font: 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #f5f7fa;
+  pointer-events: none;
+}
+
+.falcon-player-menu button {
+  pointer-events: auto;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 6px;
+  background: rgba(20, 24, 32, 0.92);
+  color: #f5f7fa;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.falcon-player-menu button:hover,
+.falcon-player-menu button:focus-visible {
+  background: rgba(38, 92, 210, 0.95);
+  outline: 2px solid #ffd166;
+  outline-offset: 1px;
+}
+
+.falcon-player-menu__button {
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.falcon-player-menu__panel {
+  pointer-events: auto;
+  width: 280px;
+  max-height: 60vh;
+  overflow: auto;
+  display: none;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 8px;
+  background: rgba(16, 20, 28, 0.96);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.falcon-player-menu.is-open .falcon-player-menu__panel {
+  display: flex;
+}
+
+.falcon-player-menu__title {
+  font-weight: 700;
+}
+
+.falcon-player-menu__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.falcon-player-menu__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.falcon-player-menu__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.falcon-player-menu__status {
+  min-height: 1.2em;
+  color: #ffd166;
+  word-break: break-all;
+}
+
+.falcon-player-menu__hide {
+  align-self: flex-start;
+  font-size: 11px;
+  opacity: 0.85;
+}
