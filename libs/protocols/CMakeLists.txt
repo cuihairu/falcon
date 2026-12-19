@@ -96,6 +96,11 @@ endif()
 if(NOT DEFINED FALCON_ENABLE_FAILURE_INJECTION)
     set(FALCON_ENABLE_FAILURE_INJECTION OFF)
 endif()
+# DLC-078：独立安装（下载包）默认不编 legacy 互联实现；monorepo 由根
+# CMakeLists 显式传 ON 保持 daemon/swarmd 既有能力，不在此覆盖。
+if(NOT DEFINED FALCON_ENABLE_PROTOCOLS_NET)
+    set(FALCON_ENABLE_PROTOCOLS_NET OFF)
+endif()
 
 if(NOT TARGET falcon_core)
     find_package(FalconCore CONFIG REQUIRED)
@@ -138,18 +143,26 @@ add_library(falcon_protocols
     src/pull/transfer_planner.cpp
     src/http/stream_reader.cpp
     src/http/range_reader.cpp
-    src/net/device_id.cpp
-    src/net/device_signing_key.cpp
-    src/net/device_group_recovery.cpp
-    src/net/peer_punch.cpp
-    src/net/spake2.cpp
-    src/net/pairing_protocol.cpp
-    src/net/device_group.cpp
-    src/net/device_permission.cpp
-    src/net/group_sync.cpp
-    src/net/group_channel.cpp
-    src/net/permission_sync.cpp
 )
+
+# DLC-078：legacy 互联实现不再无条件注册进下载协议库。只装下载时整组
+# 缺席；monorepo/daemon 组合显式开启。Falcon::connects 一律不依赖这些源。
+if(FALCON_ENABLE_PROTOCOLS_NET)
+    target_sources(falcon_protocols PRIVATE
+        src/net/device_id.cpp
+        src/net/device_signing_key.cpp
+        src/net/device_group_recovery.cpp
+        src/net/peer_punch.cpp
+        src/net/spake2.cpp
+        src/net/pairing_protocol.cpp
+        src/net/device_group.cpp
+        src/net/device_permission.cpp
+        src/net/group_sync.cpp
+        src/net/group_channel.cpp
+        src/net/permission_sync.cpp
+    )
+    target_compile_definitions(falcon_protocols PUBLIC FALCON_ENABLE_PROTOCOLS_NET=1)
+endif()
 
 add_library(Falcon::protocols ALIAS falcon_protocols)
 
@@ -221,7 +234,7 @@ endif()
 # 侥幸编译过；macOS runner 的 nlohmann-json 由 brew 装到 /opt/homebrew/include，
 # 不经系统 include 路径，缺链接即 file not found（run 48076435580 实证）。
 # 链接后 target 的 include 路径自动带入，Ubuntu 侧原兜底行为不受影响。
-if(TARGET nlohmann_json::nlohmann_json)
+if(FALCON_ENABLE_PROTOCOLS_NET AND TARGET nlohmann_json::nlohmann_json)
     target_link_libraries(falcon_protocols PRIVATE nlohmann_json::nlohmann_json)
 endif()
 
@@ -382,27 +395,33 @@ endif()
 # 整块不出库（消费方降级走中继/轮询面），与 NAT 门面同款「优雅缺席」；
 # 依赖 vcpkg port（Windows/macOS）或源码/发行版自装（Linux CI 以
 # checkout+cmake install 前缀提供）。
-if(NOT DEFINED FALCON_ENABLE_DATACHANNEL)
-    set(FALCON_ENABLE_DATACHANNEL ON)
-endif()
-find_package(LibDataChannel CONFIG QUIET)
-if(FALCON_ENABLE_DATACHANNEL AND TARGET LibDataChannel::LibDataChannel)
-    target_sources(falcon_protocols PRIVATE src/net/device_channel.cpp)
-    target_link_libraries(falcon_protocols PRIVATE LibDataChannel::LibDataChannel)
-    target_compile_definitions(falcon_protocols PRIVATE FALCON_ENABLE_DATACHANNEL_PLUGIN)
-    set(FALCON_DATACHANNEL_ENABLED ON)
-    # 导出闭包引用 LibDataChannel 的 imported target（vcpkg 形态为
-    # LibDataChannel::LibDataChannel），消费方由 FalconConfig 重建
-    set(FALCON_PACKAGE_NEEDS_DATACHANNEL ON CACHE INTERNAL "consumer needs libdatachannel" FORCE)
-else()
-    # 缺库（或显式关闭）时出无依赖垫层：group_channel 等模块无条件
-    # 引用 DeviceChannelSession 符号，无垫层则 .so 带未定义引用、
-    # 消费方（falcon-cli 等）链接失败（BUILD-DC-GATE）
-    target_sources(falcon_protocols PRIVATE src/net/device_channel_stub.cpp)
-    if(FALCON_ENABLE_DATACHANNEL)
-        message(WARNING
-            "LibDataChannel not found; device channel (DDC-002b) disabled")
+if(FALCON_ENABLE_PROTOCOLS_NET)
+    if(NOT DEFINED FALCON_ENABLE_DATACHANNEL)
+        set(FALCON_ENABLE_DATACHANNEL ON)
     endif()
+    find_package(LibDataChannel CONFIG QUIET)
+    if(FALCON_ENABLE_DATACHANNEL AND TARGET LibDataChannel::LibDataChannel)
+        target_sources(falcon_protocols PRIVATE src/net/device_channel.cpp)
+        target_link_libraries(falcon_protocols PRIVATE LibDataChannel::LibDataChannel)
+        target_compile_definitions(falcon_protocols PRIVATE FALCON_ENABLE_DATACHANNEL_PLUGIN)
+        set(FALCON_DATACHANNEL_ENABLED ON)
+        # 导出闭包引用 LibDataChannel 的 imported target（vcpkg 形态为
+        # LibDataChannel::LibDataChannel），消费方由 FalconConfig 重建
+        set(FALCON_PACKAGE_NEEDS_DATACHANNEL ON CACHE INTERNAL "consumer needs libdatachannel" FORCE)
+    else()
+        # 缺库（或显式关闭）时出无依赖垫层：group_channel 等模块无条件
+        # 引用 DeviceChannelSession 符号，无垫层则 .so 带未定义引用、
+        # 消费方（falcon-cli 等）链接失败（BUILD-DC-GATE）
+        target_sources(falcon_protocols PRIVATE src/net/device_channel_stub.cpp)
+        if(FALCON_ENABLE_DATACHANNEL)
+            message(WARNING
+                "LibDataChannel not found; device channel (DDC-002b) disabled")
+        endif()
+    endif()
+else()
+    # 显式关闭 legacy 互联实现时清除旧缓存标记，导出闭包不引用该依赖。
+    set(FALCON_PACKAGE_NEEDS_DATACHANNEL OFF CACHE INTERNAL
+        "consumer needs libdatachannel" FORCE)
 endif()
 
 # Thunder protocol
@@ -515,7 +534,7 @@ if(FALCON_PROTOCOLS_STANDALONE)
         set(FALCON_PROTOCOLS_PACKAGE_NEEDS_SPDLOG ON)
     endif()
     set(FALCON_PROTOCOLS_PACKAGE_NEEDS_NLOHMANN_JSON OFF)
-    if(TARGET nlohmann_json::nlohmann_json)
+    if(FALCON_ENABLE_PROTOCOLS_NET AND TARGET nlohmann_json::nlohmann_json)
         set(FALCON_PROTOCOLS_PACKAGE_NEEDS_NLOHMANN_JSON ON)
     endif()
     set(FALCON_PROTOCOLS_PACKAGE_NEEDS_CURL OFF)
