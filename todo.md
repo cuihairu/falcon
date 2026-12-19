@@ -185,7 +185,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
   - [x] DLC-081a scheduler 独立包：补齐 `FalconSchedulerConfig.cmake`、版本文件和总包对 scheduler 的依赖，并提供独立 consumer。VS2026 Release 下从独立源码树 configure/build/install，另一个工程只 `find_package(FalconScheduler)`、链接 `Falcon::scheduler` 并运行提交工作验证，通过。
   - [x] DLC-081b download 独立包：独立 core、protocols、download 安装；外部工程 `find_package(FalconDownload)` 并只链接 `Falcon::download`，从本机 HTTP 下载固定内容并逐字节核验通过。VS2026 Release 下独立 CMake configure/build/runtime 均成功，consumer 可重复运行。
   - [x] DLC-081c connects 独立包：前置 DLC-078；在干净前缀只安装 `FalconConnects`，外部工程 `find_package(FalconConnects)` 并只链接 `Falcon::connects`，`libs/connects/tests/consumer` 完成初始化/幂等初始化/关闭生命周期并退出码 0。VS2026 Release configure/build/install 与 consumer 运行均通过，未引入 core/protocols/download/账号/Qt 依赖。
-- [ ] DLC-082 [P1] 完成应用端切换验收（前置 081、049、027、059）。**验收**　同一固定文件经 CLI、桌面与 daemon 分别下载，摘要一致；停止账号和发现服务后仍可完成。
+- [x] DLC-082 [P1] 完成应用端切换验收（前置 081、049、027、059）。**验收**　同一固定文件经 CLI、桌面与 daemon 分别下载，摘要一致；停止账号和发现服务后仍可完成。实现：`scripts/verify_app_switch.py` 在本机 HTTP 上生成 1 MiB + 137 字节固定文件，分别驱动 CLI 空配置单连接下载、`falcon-daemon --no-conf` JSON-RPC 任务（`p2sp-share=false`）与桌面进程内后端（`pull_multi_source=false`），三路输出独立计算 SHA-256；新增 `apps/desktop/tests/app_switch_consumer.cpp` 作为桌面后端烟测。验证：VS2026 Debug 三路摘要均为 `0918b672cc9f364d5d0f4767e29316c5eec154af73d0dbb9ab8f8e5a764ce890`，与源文件一致；账号服务、accountd 和发现/Rendezvous 服务均未启动，详见 [验收说明](docs/performance/app-switch-acceptance-2026-12.md) 与 [CSV](docs/performance/app-switch-acceptance-2026-12.csv)。
 
 ### 后续试验（P2，独立于首版交付）
 

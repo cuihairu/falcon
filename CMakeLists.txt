@@ -353,6 +353,29 @@ if(FALCON_BUILD_TESTS AND NOT FALCON_BUILD_DESKTOP AND
     gtest_discover_tests(falcon_desktop_backend_headless_tests DISCOVERY_TIMEOUT 30)
 endif()
 
+# DLC-082：桌面进程内后端下载固定文件并验摘要的可执行烟测。与 Qt 桌面
+# 开关解耦，只依赖桌面后端纯 C++ 适配器与 daemon RPC，可在 build-msvc
+# 这类既有依赖前缀中直接构建，避免为新构建目录重复触发 vcpkg install。
+if(FALCON_BUILD_TESTS AND TARGET falcon_daemon_rpc AND TARGET Falcon::protocols)
+    add_executable(falcon_desktop_app_switch_consumer
+        apps/desktop/tests/app_switch_consumer.cpp
+        apps/desktop/src/services/download_backend.cpp
+    )
+    target_include_directories(falcon_desktop_app_switch_consumer PRIVATE
+        apps/desktop/src
+        apps/daemon/src
+    )
+    target_link_libraries(falcon_desktop_app_switch_consumer PRIVATE
+        falcon_daemon_rpc
+        falcon_daemon_rpc_client
+        Falcon::protocols
+        Falcon::drives
+        falcon_task_files
+        Threads::Threads
+    )
+    target_compile_features(falcon_desktop_app_switch_consumer PRIVATE cxx_std_17)
+endif()
+
 # Swarm 目录服务器（可选；依赖 daemon 包的 falcon_ws_protocol/falcon_daemon_core）
 if(FALCON_BUILD_DAEMON AND FALCON_BUILD_SWARMD)
     add_subdirectory(apps/swarmd)
