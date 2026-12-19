@@ -216,7 +216,9 @@ void DiscoveryPage::show_sniff_resources()
             if (max_ok && (size < 0 || size > max)) continue;
             const int row = table->rowCount();
             table->insertRow(row);
-            table->setItem(row, 0, new QTableWidgetItem(name));
+            auto* resource_item = new QTableWidgetItem(name);
+            resource_item->setData(Qt::UserRole, item.value(QStringLiteral("url")).toString());
+            table->setItem(row, 0, resource_item);
             table->setItem(row, 1, new QTableWidgetItem(item.value(QStringLiteral("source")).toString()));
             table->setItem(row, 2, new QTableWidgetItem(kind));
             table->setItem(row, 3, new QTableWidgetItem(size < 0 ? tr("未知") : QString::number(size)));
@@ -228,6 +230,24 @@ void DiscoveryPage::show_sniff_resources()
     connect(min_size, &QLineEdit::textChanged, &dialog, refill);
     connect(max_size, &QLineEdit::textChanged, &dialog, refill);
     refill();
+    auto* actions = new QHBoxLayout;
+    auto* open = new QPushButton(tr("打开资源"), &dialog);
+    auto* clear_history = new QPushButton(tr("清空记录"), &dialog);
+    connect(open, &QPushButton::clicked, &dialog, [=]() {
+        const auto rows = table->selectionModel()->selectedRows();
+        if (rows.isEmpty()) return;
+        const auto url = table->item(rows.first().row(), 0)->data(Qt::UserRole).toString();
+        if (!url.isEmpty()) QDesktopServices::openUrl(QUrl(url));
+    });
+    connect(clear_history, &QPushButton::clicked, &dialog, [&table]() {
+        QSettings settings;
+        settings.remove(QStringLiteral("desktop/sniff_resources"));
+        table->setRowCount(0);
+    });
+    actions->addWidget(open);
+    actions->addWidget(clear_history);
+    actions->addStretch();
+    root->addLayout(actions);
     auto* close = new QPushButton(tr("关闭"), &dialog);
     connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
     root->addWidget(close, 0, Qt::AlignRight);
