@@ -192,6 +192,11 @@ if(FALCON_BUILD_TESTS)
         target_link_libraries(falconnects_identity_tests PRIVATE Falcon::connects GTest::gtest_main)
         gtest_discover_tests(falconnects_identity_tests PROPERTIES LABELS DLC-071)
 
+        # DLC-072：设备发现与候选端点管理。
+        add_executable(falconnects_discovery_tests libs/connects/tests/discovery_test.cpp)
+        target_link_libraries(falconnects_discovery_tests PRIVATE Falcon::connects GTest::gtest_main)
+        gtest_discover_tests(falconnects_discovery_tests PROPERTIES LABELS DLC-072)
+
         add_executable(falcon_download_tests libs/download/tests/default_download_test.cpp)
         target_include_directories(falcon_download_tests PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/libs/protocols/tests/unit)

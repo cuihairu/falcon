@@ -164,7 +164,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 
 - [x] DLC-070 [P1] 建立 libs/connects 和 Falcon::connects 独立构建入口（无前置）。**验收**　外部程序仅链接 connects 即可初始化和关闭，依赖图无下载引擎、账号或 Qt。新增 `libs/connects`（`falcon_connects` / `Falcon::connects`），生命周期入口 `initialize/shutdown/is_initialized` 幂等；独立包 `FalconConnectsConfig` 仅含 CXX 语言依赖，无链接依赖。外部消费者 `libs/connects/tests/consumer` 仅 `find_package(FalconConnects)` + 链接 `Falcon::connects`，独立配置/构建/运行退出码 0；`falconnects_tests` 2/2（DLC-070 标签）。详见 `changelog/2026-12.md`。
 - [x] DLC-071 [P1] 提取设备身份与设备目录（前置 070）。**验收**　同硬件的两个独立配置生成不同密钥，重启复用本机身份，devices 仅作为内部模块。在 connects 新增 `identity`（配置作用域 Ed25519 身份，随机生成、tmp+rename 落盘、公钥持有证明防冒认、损坏轮换）与内部 `detail::DeviceDirectory`（公钥去重、不自动信任）；`falconnects_identity_tests` 5/5（两配置不同密钥、重启复用、损坏轮换、签名验签、设备目录去重/信任）。devices 头文件置于 `src/devices/` 不安装到公共树；依赖仅 OpenSSL，无下载引擎/账号/Qt。详见 `changelog/2026-12.md`。
-- [ ] DLC-072 [P1] 提取设备发现与候选端点管理（前置 071）。**验收**　本地模拟发现重复公告与过期地址，目录去重并移除过期端点，发现不自动建立信任。
+- [x] DLC-072 [P1] 提取设备发现与候选端点管理（前置 071）。**验收**　本地模拟发现重复公告与过期地址，目录去重并移除过期端点，发现不自动建立信任。实现：`libs/connects` 新增公共 `falcon/connects/discovery.hpp`（`CandidateEndpoint` / `CandidateDirectory`）与 `src/discovery.cpp`，以 (设备公钥, 地址) 去重、重复公告刷新时间戳、TTL 隐藏并 prune 过期端点；候选结构不含信任字段，发现不授予权限也不连接。验证：VS2026 Debug `falconnects_discovery_tests` 4/4（DLC-072 标签），DLC-070/071 回归 7/7 通过；详见 `changelog/2026-12.md`。
 - [ ] DLC-073 [P1] 提取配对与信任建立（前置 072）。**验收**　无账号两端完成邀请，过期、重放和错误口令均失败，不产生多余成员。
 - [ ] DLC-074 [P1] 提取设备通道与直接连接（前置 073）。**验收**　两端回环互传固定负载并验证字节一致，断开后无残留读写回调。
 - [ ] DLC-075 [P1] 提取 NAT 探测与中继回退（前置 074）。**验收**　模拟直连失败后建立中继且消息只送达一次，直连可用时中继不可用不阻断传输。

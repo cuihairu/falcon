@@ -10,6 +10,7 @@ find_package(OpenSSL REQUIRED)
 add_library(falcon_connects
     src/connects.cpp
     src/identity.cpp
+    src/discovery.cpp
     src/devices/device_directory.cpp
 )
 add_library(Falcon::connects ALIAS falcon_connects)
