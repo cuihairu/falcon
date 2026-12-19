@@ -1,4 +1,8 @@
 @PACKAGE_INIT@
 
+include(CMakeFindDependencyMacro)
+# 静态归档的 PRIVATE OpenSSL 依赖以 $<LINK_ONLY:> 进入导出闭包，消费方需解析。
+find_dependency(OpenSSL)
+
 include("${CMAKE_CURRENT_LIST_DIR}/FalconConnectsTargets.cmake")
 check_required_components(FalconConnects)

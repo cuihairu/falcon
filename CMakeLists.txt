@@ -185,6 +185,13 @@ if(FALCON_BUILD_TESTS)
         target_link_libraries(falconnects_tests PRIVATE Falcon::connects GTest::gtest_main)
         gtest_discover_tests(falconnects_tests PROPERTIES LABELS DLC-070)
 
+        # DLC-071：设备身份与设备目录（内部模块测试用 PRIVATE include 路径）。
+        add_executable(falconnects_identity_tests libs/connects/tests/identity_test.cpp)
+        target_include_directories(falconnects_identity_tests PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/libs/connects/src)
+        target_link_libraries(falconnects_identity_tests PRIVATE Falcon::connects GTest::gtest_main)
+        gtest_discover_tests(falconnects_identity_tests PROPERTIES LABELS DLC-071)
+
         add_executable(falcon_download_tests libs/download/tests/default_download_test.cpp)
         target_include_directories(falcon_download_tests PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/libs/protocols/tests/unit)

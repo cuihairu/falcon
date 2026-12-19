@@ -1,19 +1,31 @@
 cmake_minimum_required(VERSION 3.15)
 project(libfalconnects VERSION 0.1.0 LANGUAGES CXX)
 
-# Falcon::connects 独立构建入口（DLC-070）。零第三方依赖：不链接下载引擎、
-# 账号或 Qt，也不引入 falcon_core / falcon_protocols。设备身份、发现、通道、
-# 组和权限在 DLC-071～077 迁入时再按需添加依赖。
+# Falcon::connects 独立构建入口（DLC-070）+ 设备身份与设备目录（DLC-071）。
+# 依赖边界：不链接下载引擎、账号或 Qt，也不引入 falcon_core / falcon_protocols。
+# DLC-071 起设备身份使用 OpenSSL Ed25519（仅加密库，非下载/账号/Qt 依赖）。
 
-add_library(falcon_connects src/connects.cpp)
+find_package(OpenSSL REQUIRED)
+
+add_library(falcon_connects
+    src/connects.cpp
+    src/identity.cpp
+    src/devices/device_directory.cpp
+)
 add_library(Falcon::connects ALIAS falcon_connects)
 set_target_properties(falcon_connects PROPERTIES EXPORT_NAME connects)
 
 target_compile_features(falcon_connects PUBLIC cxx_std_17)
-target_include_directories(falcon_connects PUBLIC
-    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>
+target_include_directories(falcon_connects
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:include>
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
+target_link_libraries(falcon_connects PRIVATE OpenSSL::Crypto)
+# 静态库把 OpenSSL 带入导出闭包的引用：用 PRIVATE + 导出集标注供消费方解析。
+set(FALCON_CONNECTS_NEEDS_OPENSSL ON)
 if(MSVC)
     # 公共头含 UTF-8 注释，MSVC 消费方需显式源码编码。
     target_compile_options(falcon_connects PUBLIC /utf-8)
