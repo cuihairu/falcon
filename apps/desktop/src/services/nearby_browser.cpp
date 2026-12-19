@@ -19,6 +19,8 @@ constexpr quint16 mdnsPort = 5353;
 constexpr quint16 localSendPort = 53317;
 constexpr int A = 1, PTR = 12, TXT = 16, AAAA = 28, SRV = 33;
 const QByteArray service = "_falcon._tcp.local";
+const QList<QByteArray> storageServices{
+    "_smb._tcp.local", "_webdav._tcp.local", "_sftp-ssh._tcp.local", "_afpovertcp._tcp.local"};
 const QHostAddress ipv4Group("224.0.0.251");
 const QHostAddress ipv6Group("ff02::fb");
 const QHostAddress localSendGroup("224.0.0.167");
@@ -71,11 +73,27 @@ QByteArray wire(const QByteArray& domain)
 }
 
 const auto serviceName = wire(service);
+const auto storageServiceNames = [] {
+    QList<QByteArray> result;
+    for (const auto& value : storageServices) result.append(wire(value));
+    return result;
+}();
 const auto localSuffix = wire("local");
+
+int service_index(const QByteArray& name)
+{
+    if (name == serviceName) return 0;
+    for (int i = 0; i < storageServiceNames.size(); ++i)
+        if (name == storageServiceNames[i]) return i + 1;
+    return -1;
+}
 
 bool instance_name(const QByteArray& name)
 {
-    return name.size() > serviceName.size() && name.mid(1 + quint8(name.front())) == serviceName;
+    if (name.size() <= serviceName.size()) return false;
+    if (name.endsWith(serviceName)) return true;
+    return std::any_of(storageServiceNames.cbegin(), storageServiceNames.cend(),
+                       [&](const auto& value) { return name.endsWith(value); });
 }
 
 QString display_text(const QByteArray& value)
@@ -138,7 +156,7 @@ bool NearbyCache::ingest(const QByteArray& packet, int index, Time now)
         int cursor = pos;
         pos = end;
         if ((klass & 0x7fff) != 1) continue;
-        if (r.type == PTR && r.owner == serviceName) {
+        if (r.type == PTR && service_index(r.owner) >= 0) {
             if (!read_name(packet, cursor, r.target) || cursor != end) return false;
             if (!instance_name(r.target)) continue;
         } else if (r.type == SRV && instance_name(r.owner)) {
@@ -195,6 +213,7 @@ QList<NearbyDevice> NearbyCache::devices(Time now)
         if (ptr.type != PTR) continue;
         NearbyDevice item;
         item.instance = QString::fromLatin1(ptr.target.toHex());
+        item.channel = service_index(ptr.owner) == 0 ? QStringLiteral("Falcon") : QStringLiteral("网络存储");
         const Record* srv = nullptr;
         for (const auto& record : std::as_const(records_)) {
             if (record.owner != ptr.target) continue;
@@ -248,6 +267,7 @@ QList<QByteArray> NearbyCache::questions(Time now)
         if (!packets.contains(packet)) packets.append(packet);
     };
     ask(serviceName, PTR);
+    for (const auto& storage : storageServiceNames) ask(storage, PTR);
     for (const auto& ptr : std::as_const(records_)) {
         if (ptr.type != PTR) continue;
         QByteArray host;

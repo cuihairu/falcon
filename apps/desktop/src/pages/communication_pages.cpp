@@ -309,7 +309,13 @@ void NearbyPage::refresh()
     ui::clear_layout(devices_);
     const auto found = browser_->devices();
     const auto localsend = browser_->localsend_devices();
-    emit candidates_changed(found);
+    QList<NearbyDevice> falcon_devices;
+    QList<NearbyDevice> storage_devices;
+    for (const auto& item : found) {
+        if (item.channel == QStringLiteral("网络存储")) storage_devices.append(item);
+        else falcon_devices.append(item);
+    }
+    emit candidates_changed(falcon_devices);
     const auto status = browser_->status();
     if (!status.isEmpty() && !browser_->active()) {
         const QSignalBlocker blocker(browse_);
@@ -321,8 +327,9 @@ void NearbyPage::refresh()
     const auto nodes = LocalStore::instance().nas_nodes();
     const int selected = tabs_->checkedId();
     const QStringList labels{tr("全部"), "Falcon", "LocalSend", tr("网络存储")};
-    const QList<int> counts{int(devices.size() + nodes.size() + found.size() + localsend.size()),
-                            int(devices.size() + found.size()), int(localsend.size()), int(nodes.size())};
+    const QList<int> counts{int(devices.size() + nodes.size() + falcon_devices.size() + storage_devices.size() + localsend.size()),
+                            int(devices.size() + falcon_devices.size()), int(localsend.size()),
+                            int(nodes.size() + storage_devices.size())};
     for (int i = 0; i < labels.size(); ++i) tabs_->button(i)->setText(labels[i] + "  " + QString::number(counts[i]));
     const auto group = [this](const QString& title, int count) {
         auto* frame = surface(this);
@@ -351,9 +358,9 @@ void NearbyPage::refresh()
         auto* box = group(tr("已配对"), devices.size());
         for (const auto& item : devices) row(box, item.name, item.platform + " · Falcon", false);
     }
-    if ((selected == 0 || selected == 1) && !found.isEmpty()) {
-        auto* box = group(tr("新发现"), found.size());
-        for (const auto& item : found) {
+    if ((selected == 0 || selected == 1) && !falcon_devices.isEmpty()) {
+        auto* box = group(tr("新发现"), falcon_devices.size());
+        for (const auto& item : falcon_devices) {
             auto* line = new QHBoxLayout;
             line->addWidget(ui::file_mark("LAN", this));
             auto* text = new QVBoxLayout;
@@ -366,6 +373,23 @@ void NearbyPage::refresh()
             text->addWidget(description);
             line->addLayout(text, 1);
             line->addWidget(ui::label(item.compatible ? tr("未验证 · 仅浏览") : tr("版本不支持"), this, "workspaceMeta"));
+            box->addLayout(line);
+        }
+    }
+    if ((selected == 0 || selected == 3) && !storage_devices.isEmpty()) {
+        auto* box = group(tr("发现的存储"), storage_devices.size());
+        for (const auto& item : storage_devices) {
+            auto* line = new QHBoxLayout;
+            line->addWidget(ui::file_mark("NAS", this));
+            auto* text = new QVBoxLayout;
+            auto* title = new ui::ElidedLabel(item.name.isEmpty() ? tr("网络存储") : item.name, this);
+            title->setObjectName("workspaceStrong");
+            text->addWidget(title);
+            text->addWidget(ui::label(item.addresses.join("  ") + tr(" · 尚未认证"), this, "workspaceMeta"));
+            line->addLayout(text, 1);
+            auto* button = ui::button(tr("验证并添加"), this);
+            connect(button, &QPushButton::clicked, this, &NearbyPage::storage_requested);
+            line->addWidget(button);
             box->addLayout(line);
         }
     }
