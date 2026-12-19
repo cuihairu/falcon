@@ -308,6 +308,7 @@ void NearbyPage::refresh()
 {
     ui::clear_layout(devices_);
     const auto found = browser_->devices();
+    emit candidates_changed(found);
     const auto status = browser_->status();
     if (!status.isEmpty() && !browser_->active()) {
         const QSignalBlocker blocker(browse_);

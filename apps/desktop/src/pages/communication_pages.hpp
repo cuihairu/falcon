@@ -7,6 +7,7 @@ class QLabel;
 #include <QWidget>
 #include <QMap>
 #include "services/account_client.hpp"
+#include "services/nearby_browser.hpp"
 
 class QButtonGroup;
 class QVBoxLayout;
@@ -50,6 +51,7 @@ signals:
     void add_node_requested();
     void transfer_requested();
     void storage_requested();
+    void candidates_changed(const QList<NearbyDevice>& candidates);
 private:
     void showEvent(QShowEvent* event) override;
     void hideEvent(QHideEvent* event) override;

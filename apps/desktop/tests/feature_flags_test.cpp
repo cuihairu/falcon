@@ -3,6 +3,7 @@
 #include <QUdpSocket>
 #include "pages/library_page.hpp"
 #include "pages/communication_pages.hpp"
+#include "pages/device_pages.hpp"
 #include <QPlainTextEdit>
 #include <gtest/gtest.h>
 
@@ -622,6 +623,35 @@ TEST(MainWindowFeatureFlags, PersistedFlagsOffHideGroups)
     EXPECT_EQ(nav_button(*sidebar, QStringLiteral("跨设备")), nullptr);
     EXPECT_EQ(nav_button(*sidebar, QStringLiteral("我的账号")), nullptr);
     MainWindowTestPeer::quit(window);
+}
+
+TEST(NearbyTransfer, CandidateStaysUnpairedUntilExplicitPairing)
+{
+    falcon::desktop::proto::AirdropPage page;
+    bool requested = false;
+    QString endpoint;
+    QObject::connect(&page, &falcon::desktop::proto::AirdropPage::pair_candidate_requested,
+                     [&requested, &endpoint](const QString&, const QString& value) {
+                         requested = true;
+                         endpoint = value;
+                     });
+    page.set_nearby_candidates({falcon::desktop::NearbyDevice{
+        QStringLiteral("desk-instance"), QStringLiteral("书房电脑"), QStringLiteral("windows"),
+        {QStringLiteral("192.168.1.10:6800")}, true}});
+    settle(page);
+    QPushButton* pair = nullptr;
+    for (auto* button : page.findChildren<QPushButton*>()) {
+        if (button->text() == QStringLiteral("发起配对")) {
+            pair = button;
+            break;
+        }
+    }
+    ASSERT_NE(pair, nullptr);
+    pair->click();
+    EXPECT_TRUE(requested);
+    EXPECT_EQ(endpoint, QStringLiteral("192.168.1.10:6800"));
+    const auto paired = falcon::desktop::LocalStore::instance().paired_devices();
+    EXPECT_EQ(paired.size(), 0);
 }
 
 int main(int argc, char** argv)

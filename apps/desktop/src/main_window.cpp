@@ -730,9 +730,10 @@ void MainWindow::open_show_code_dialog(const QString& purpose)
     dialog.exec();
 }
 
-void MainWindow::open_pair_code_dialog()
+void MainWindow::open_pair_code_dialog(const QString& endpoint)
 {
     proto::PairCodeDialog dialog(this);
+    dialog.set_peer_endpoint(endpoint);
     connect(&dialog, &proto::PairCodeDialog::connect_requested, this,
             [this](const QString& code, const QString& peer_endpoint) {
                 run_real_pairing(code, peer_endpoint);
@@ -1607,7 +1608,16 @@ void MainWindow::create_pages()
     });
     auto* nearby = new NearbyPage(this);
     content_stack_->addWidget(nearby);
-    connect(nearby, &NearbyPage::pair_requested, this, &MainWindow::open_pair_code_dialog);
+    connect(nearby, &NearbyPage::pair_requested, this,
+            [this] { open_pair_code_dialog(); });
+    if (auto* airdrop = findChild<proto::AirdropPage*>()) {
+        connect(nearby, &NearbyPage::candidates_changed,
+                airdrop, &proto::AirdropPage::set_nearby_candidates);
+    }
+    connect(airdrop_page, &proto::AirdropPage::pair_candidate_requested, this,
+            [this](const QString&, const QString& endpoint) {
+                open_pair_code_dialog(endpoint);
+            });
     connect(nearby, &NearbyPage::add_node_requested, this, &MainWindow::open_add_node_dialog);
     connect(nearby, &NearbyPage::transfer_requested, this, [this] { content_stack_->setCurrentIndex(PAGE_AIRDROP); });
     connect(nearby, &NearbyPage::storage_requested, this, [this] { content_stack_->setCurrentIndex(PAGE_NAS_NODES); });

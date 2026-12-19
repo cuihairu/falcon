@@ -822,6 +822,11 @@ PairCodeDialog::PairCodeDialog(QWidget* parent)
     layout->addWidget(dialog_footer(this, QList<QPushButton*>() << cancel << connect_button));
 }
 
+void PairCodeDialog::set_peer_endpoint(const QString& endpoint)
+{
+    if (peer_endpoint_edit_ && !endpoint.trimmed().isEmpty()) peer_endpoint_edit_->setText(endpoint.trimmed());
+}
+
 void PairCodeDialog::apply_scanned_code(const QString& code)
 {
     set_scan_mode();

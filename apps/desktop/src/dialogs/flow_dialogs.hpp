@@ -144,6 +144,8 @@ class PairCodeDialog : public QDialog
 public:
     explicit PairCodeDialog(QWidget* parent = nullptr);
 
+    void set_peer_endpoint(const QString& endpoint);
+
     /** UI-SEND-007：把扫描得到的码送进与手输相同的流程——两个输入框同填、
      *  切到扫码页；后续校验/落库与手输共用 emit_connect（纯逻辑测试缝）。 */
     void apply_scanned_code(const QString& code);

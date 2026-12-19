@@ -14,6 +14,7 @@
 #include "widgets/proto_page.hpp"
 #include "services/storage_service.hpp"
 #include "services/local_store.hpp"
+#include "services/nearby_browser.hpp"
 
 #include <QMap>
 #include <QStringList>
@@ -95,6 +96,7 @@ public:
 
     void refresh();
     void set_file_sending_available(bool available);
+    void set_nearby_candidates(const QList<NearbyDevice>& candidates);
 
 signals:
     void show_code_requested();
@@ -103,6 +105,7 @@ signals:
     void choose_local_file_requested();
     /** UI-SEND-002：请求打开一次性会话码展示（purpose=session 的码） */
     void session_code_requested();
+    void pair_candidate_requested(const QString& name, const QString& endpoint);
     /** UI-SEND-005：对收到的链接请求新建下载（主窗口接添加下载对话框，
      *  URL 预填、用户确认后下发——可选，不自动建任务） */
     void create_download_requested(const QString& url);
@@ -161,6 +164,7 @@ private:
 
     QString selected_device_id_;      // 当前选中接收设备（空=未选）
     bool file_sending_available_ = false;
+    QList<NearbyDevice> nearby_candidates_;
     QPushButton* send_button_ = nullptr;
     QPushButton* send_link_button_ = nullptr;
     QLineEdit* link_input_ = nullptr;

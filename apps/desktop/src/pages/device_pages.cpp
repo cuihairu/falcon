@@ -524,6 +524,39 @@ void AirdropPage::build_content()
             receivers_layout->addWidget(row);
         }
     }
+    auto* nearby_card = section_card(tr("附近候选 · 尚未配对"), this);
+    auto* nearby_layout = qobject_cast<QVBoxLayout*>(nearby_card->layout());
+    nearby_layout->addWidget(new QLabel(
+        tr("发现结果只代表局域网公告，不能授予信任。请先完成配对，或使用一次性会话。"),
+        nearby_card));
+    if (nearby_candidates_.isEmpty()) {
+        auto* empty = new QLabel(tr("暂无未配对的附近设备。"), nearby_card);
+        empty->setObjectName("summaryCaption");
+        nearby_layout->addWidget(empty);
+    } else {
+        for (const auto& candidate : nearby_candidates_) {
+            auto* row = new QWidget(nearby_card);
+            auto* line = new QHBoxLayout(row);
+            line->setContentsMargins(0, 4, 0, 4);
+            auto* name = new QLabel(candidate.name.isEmpty() ? tr("Falcon 设备") : candidate.name, row);
+            name->setObjectName("rowLabel");
+            line->addWidget(name, 1);
+            line->addWidget(new QLabel(candidate.platform + " · " + candidate.addresses.join("  "), row));
+            auto* pair = new QPushButton(tr("发起配对"), row);
+            pair->setObjectName("downloadBatchButton");
+            pair->setEnabled(candidate.compatible && !candidate.addresses.isEmpty());
+            pair->setProperty("candidateName", candidate.name);
+            pair->setProperty("candidateEndpoint", candidate.addresses.first());
+            connect(pair, &QPushButton::clicked, this, [this, pair] {
+                emit pair_candidate_requested(pair->property("candidateName").toString(),
+                                              pair->property("candidateEndpoint").toString());
+            });
+            line->addWidget(pair);
+            nearby_layout->addWidget(row);
+        }
+    }
+    content->addWidget(nearby_card);
+
     // 一次性会话（UI-SEND-002）：未登录双方经一次性码连接；一码一次、
     // 120 秒内有效；连上即作废，不生成好友或配对关系
     auto* session_card = section_card(tr("一次性会话"), this);
@@ -699,6 +732,12 @@ void AirdropPage::set_file_sending_available(bool available)
 {
     file_sending_available_ = available;
     update_send_enabled();
+}
+
+void AirdropPage::set_nearby_candidates(const QList<NearbyDevice>& candidates)
+{
+    nearby_candidates_ = candidates;
+    refresh();
 }
 
 PairedDevice AirdropPage::selected_device() const
