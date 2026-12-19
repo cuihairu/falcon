@@ -129,25 +129,25 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         // 不能由扩展按“约定”假定。describe_builtin_protocols() 在
         // FALCON_ENABLE_HLS 关闭时也返回 hls 条目，但 compiled_in=false。
         bool hls_compiled = false;
+        bool dash_compiled = false;
         for (const auto& protocol : describe_builtin_protocols()) {
-            if (protocol.protocol == "hls" && protocol.compiled_in) {
-                hls_compiled = true;
-                break;
-            }
+            if (protocol.protocol == "hls" && protocol.compiled_in) hls_compiled = true;
+            if (protocol.protocol == "dash" && protocol.compiled_in) dash_compiled = true;
         }
         json features = json::array({"jsonrpc", "asyncdns", "https"});
         if (hls_compiled) {
             features.push_back("hls-master-playlist");
             features.push_back("extensionless-playlist");
         }
+        if (dash_compiled) features.push_back("dash-track-selection");
         json out;
         out["version"] = "0.1.0";
         out["enabledFeatures"] = std::move(features);
         out["mediaCapabilities"] = {
             {"hlsMasterPlaylist", hls_compiled},
             {"extensionlessHlsPlaylist", hls_compiled},
-            // DASH 选轨属于 SNIFF-003，尚未实现，此处明确为 false。
-            {"dashTrackSelection", false},
+            {"dashTrackSelection", dash_compiled},
+            {"extensionlessDashPlaylist", dash_compiled},
         };
         return out;
     }
@@ -993,7 +993,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
                     return DispatchFailure{-32602, "Invalid value for option: protocol-hint"};
                 }
                 const auto hint = o["protocol-hint"].get<std::string>();
-                if (hint != "hls" && hint != "m3u8") {
+                if (hint != "hls" && hint != "m3u8" && hint != "dash" && hint != "mpd") {
                     return DispatchFailure{-32602, "Unsupported protocol-hint"};
                 }
                 options.protocol_hint = hint;
@@ -1004,6 +1004,18 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
                     return DispatchFailure{-32602, "Invalid value for option: hls-quality"};
                 }
                 options.hls_quality = o["hls-quality"].get<std::string>();
+            }
+            if (o.contains("dash-video")) {
+                if (!o["dash-video"].is_string() || o["dash-video"].get<std::string>().empty()) {
+                    return DispatchFailure{-32602, "Invalid value for option: dash-video"};
+                }
+                options.dash_video_quality = o["dash-video"].get<std::string>();
+            }
+            if (o.contains("dash-audio")) {
+                if (!o["dash-audio"].is_string() || o["dash-audio"].get<std::string>().empty()) {
+                    return DispatchFailure{-32602, "Invalid value for option: dash-audio"};
+                }
+                options.dash_audio_quality = o["dash-audio"].get<std::string>();
             }
 
             // 做种策略（BitTorrent）：字符串与数值双

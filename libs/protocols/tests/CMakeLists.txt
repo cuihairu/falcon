@@ -115,9 +115,14 @@ if(FALCON_ENABLE_FLASHGET)
 endif()
 
 if(FALCON_ENABLE_HLS)
-    target_sources(falcon_protocols_tests PRIVATE unit/hls_plugin_test.cpp)
+    target_sources(falcon_protocols_tests PRIVATE
+        unit/hls_plugin_test.cpp
+        unit/dash_plugin_test.cpp
+    )
     target_include_directories(falcon_protocols_tests
-                               PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../plugins/hls)
+                               PRIVATE
+                               ${CMAKE_CURRENT_SOURCE_DIR}/../plugins/hls
+                               ${CMAKE_CURRENT_SOURCE_DIR}/../plugins/dash)
 endif()
 
 if(FALCON_ENABLE_THUNDER)

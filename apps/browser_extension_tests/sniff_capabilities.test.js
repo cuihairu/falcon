@@ -253,7 +253,7 @@ test("SNIFF-002 未启用 HLS 插件时明确失败，且不创建任务", async
     hlsQuality: "best",
   });
   assert.equal(resp.ok, false);
-  assert.match(resp.error, /未启用 HLS\/DASH 插件/);
+  assert.match(resp.error, /未启用 HLS 插件/);
   assert.equal(
     h.calls.filter((c) => c.body.method === "falcon.task.create").length,
     0,
@@ -287,6 +287,69 @@ test("SNIFF-002 无后缀 HLS 清单带 protocol-hint 与画质发送给 daemon"
   assert.equal(create.body.params[1][0], "https://cdn.example/manifest?id=42");
   assert.equal(create.body.params[2]["protocol-hint"], "hls");
   assert.equal(create.body.params[2]["hls-quality"], "worst");
+});
+
+test("SNIFF-003 查询 DASH 选轨能力并传递视频/音频轨选择", async () => {
+  const h = createHarness({
+    stored: DAEMON_SETTINGS,
+    fetchImpl: async (url, init, body) => {
+      if (body.method === "falcon.daemon.version") {
+        return versionResult({
+          hlsMasterPlaylist: true,
+          extensionlessHlsPlaylist: true,
+          dashTrackSelection: true,
+          extensionlessDashPlaylist: true,
+        });
+      }
+      return rpcResult("gid-dash");
+    },
+  });
+
+  const caps = await h.t.queryDaemonCapabilities(DAEMON_SETTINGS);
+  assert.equal(caps.dash, true);
+  assert.equal(caps.extensionlessDash, true);
+
+  const resp = await sendUrl(h, {
+    url: "https://cdn.example/manifest?id=9",
+    kind: "dash",
+    mime: "application/dash+xml",
+    dashVideo: "worst",
+    dashAudio: "best",
+  });
+  assert.equal(resp.ok, true, JSON.stringify(resp));
+  const create = h.calls.find((c) => c.body.method === "falcon.task.create");
+  assert.equal(create.body.params[2]["protocol-hint"], "dash");
+  assert.equal(create.body.params[2]["dash-video"], "worst");
+  assert.equal(create.body.params[2]["dash-audio"], "best");
+});
+
+test("SNIFF-003 未启用 DASH 插件时明确失败，且不创建任务", async () => {
+  const h = createHarness({
+    stored: DAEMON_SETTINGS,
+    fetchImpl: async (url, init, body) => {
+      if (body.method === "falcon.daemon.version") {
+        return versionResult({
+          hlsMasterPlaylist: true,
+          extensionlessHlsPlaylist: true,
+          dashTrackSelection: false,
+          extensionlessDashPlaylist: false,
+        });
+      }
+      throw new Error("falcon.task.create must not be called");
+    },
+  });
+
+  const resp = await sendUrl(h, {
+    url: "https://cdn.example/video.mpd",
+    kind: "dash",
+    mime: "application/dash+xml",
+  });
+  assert.equal(resp.ok, false);
+  assert.match(resp.error, /未启用 DASH 选轨\/封装插件/);
+  assert.equal(
+    h.calls.filter((c) => c.body.method === "falcon.task.create").length,
+    0,
+  );
 });
 
 test("SNIFF-002 daemon 不支持无后缀清单时给出升级提示，不提交任务", async () => {

@@ -458,8 +458,15 @@ if(FALCON_ENABLE_HLS)
     target_sources(falcon_protocols PRIVATE
         plugins/hls/hls_plugin.cpp
         plugins/hls/hls_transfer_session.cpp
+        plugins/dash/dash_manifest.cpp
+        plugins/dash/mp4_mux.cpp
+        plugins/dash/dash_transfer_session.cpp
+        plugins/dash/dash_plugin.cpp
     )
-    target_compile_definitions(falcon_protocols PRIVATE FALCON_ENABLE_HLS_PLUGIN)
+    target_compile_definitions(falcon_protocols PRIVATE
+        FALCON_ENABLE_HLS_PLUGIN
+        FALCON_ENABLE_DASH_PLUGIN
+    )
     if(NOT nlohmann_json_FOUND)
         target_compile_definitions(falcon_protocols PRIVATE FALCON_HLS_NO_JSON)
     endif()

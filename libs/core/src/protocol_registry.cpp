@@ -100,10 +100,11 @@ IProtocolHandler* ProtocolRegistry::get_handler_for_url(
     // limited to HLS: an extensionless mpegurl must still reach the HLS
     // handler instead of falling through to the generic HTTP handler.
     const bool hint_hls = protocol_hint == "hls" || protocol_hint == "m3u8";
-    if (hint_hls) {
+    const bool hint_dash = protocol_hint == "dash" || protocol_hint == "mpd";
+    if (hint_hls || hint_dash) {
         std::shared_lock<std::shared_mutex> lock(mutex_);
-        auto* hls_handler = find_handler_unlocked("hls");
-        if (hls_handler) return hls_handler;
+        auto* handler = find_handler_unlocked(hint_dash ? "dash" : "hls");
+        if (handler) return handler;
     }
 
     // First, try to extract scheme from URL
@@ -122,13 +123,19 @@ IProtocolHandler* ProtocolRegistry::get_handler_for_url(
                     return metalink_handler;
                 }
             }
-            // Check for HLS streams
-            if (url.find(".m3u8") != std::string::npos ||
-                url.find(".mpd") != std::string::npos) {
+            // Check for HLS/DASH manifests before generic HTTP routing.
+            if (url.find(".m3u8") != std::string::npos) {
                 std::shared_lock<std::shared_mutex> lock(mutex_);
                 auto* hls_handler = find_handler_unlocked("hls");
                 if (hls_handler && hls_handler->can_handle(url)) {
                     return hls_handler;
+                }
+            }
+            if (url.find(".mpd") != std::string::npos) {
+                std::shared_lock<std::shared_mutex> lock(mutex_);
+                auto* dash_handler = find_handler_unlocked("dash");
+                if (dash_handler && dash_handler->can_handle(url)) {
+                    return dash_handler;
                 }
             }
         }

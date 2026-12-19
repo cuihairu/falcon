@@ -138,6 +138,8 @@ async function main() {
 
       // SNIFF-002: HLS 主清单由 daemon 按画质选变体；扩展只传选择，不猜测码率。
       let hlsQuality = "auto";
+      let dashVideo = "auto";
+      let dashAudio = "auto";
       if (item.kind === "hls") {
         const qualityRow = document.createElement("label");
         qualityRow.className = "mediaMeta";
@@ -160,6 +162,32 @@ async function main() {
         container.appendChild(qualityRow);
       }
 
+      // SNIFF-003: DASH 视频/音频轨独立选择；具体 Representation id 由 daemon 解析 MPD。
+      if (item.kind === "dash") {
+        for (const [labelKey, assign] of [
+          ["dashVideoQualityLabel", (v) => { dashVideo = v; }],
+          ["dashAudioQualityLabel", (v) => { dashAudio = v; }],
+        ]) {
+          const row = document.createElement("label");
+          row.className = "mediaMeta";
+          row.textContent = i18n(labelKey);
+          const select = document.createElement("select");
+          for (const [value, optionKey] of [
+            ["auto", "hlsQualityAuto"],
+            ["best", "hlsQualityBest"],
+            ["worst", "hlsQualityWorst"],
+          ]) {
+            const option = document.createElement("option");
+            option.value = value;
+            option.textContent = i18n(optionKey);
+            select.appendChild(option);
+          }
+          select.addEventListener("change", () => assign(select.value));
+          row.appendChild(select);
+          container.appendChild(row);
+        }
+      }
+
       const actions = document.createElement("div");
       actions.className = "mediaActions";
 
@@ -175,6 +203,8 @@ async function main() {
           kind: item.kind || "",
           mime: item.mime || "",
           hlsQuality,
+          dashVideo,
+          dashAudio,
           referrer: item.requestReferrer || tab.url || "",
           filename: item.filename || "",
           userAgent: item.requestUserAgent || ua,

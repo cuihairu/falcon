@@ -475,9 +475,11 @@ TEST_F(JsonRpcCoverageTest, GetVersion) {
     ASSERT_TRUE(media.contains("hlsMasterPlaylist"));
     ASSERT_TRUE(media.contains("extensionlessHlsPlaylist"));
     ASSERT_TRUE(media.contains("dashTrackSelection"));
+    ASSERT_TRUE(media.contains("extensionlessDashPlaylist"));
     EXPECT_TRUE(media["hlsMasterPlaylist"].is_boolean());
     EXPECT_TRUE(media["extensionlessHlsPlaylist"].is_boolean());
-    EXPECT_FALSE(media["dashTrackSelection"].get<bool>());
+    EXPECT_TRUE(media["dashTrackSelection"].is_boolean());
+    EXPECT_TRUE(media["extensionlessDashPlaylist"].is_boolean());
 }
 
 TEST_F(JsonRpcCoverageTest, MulticallInvalidParams) {
@@ -741,6 +743,30 @@ TEST_F(JsonRpcCoverageTest, AddUriReturnsGidAndTellStatusReflectsOptions) {
     EXPECT_EQ(res["completedLength"], "100");
     EXPECT_EQ(res["downloadSpeed"], "0");
     EXPECT_TRUE(res.contains("errorMessage"));
+}
+
+// SNIFF-003: daemon 必须接受 DASH 选轨选项，并在 falcon.task.options 中回显，
+// 扩展才能确认 MPD 任务确实按请求选择视频/音频 Representation。
+TEST_F(JsonRpcCoverageTest, AddUriAcceptsDashOptionsAndTaskOptionsEchoesThem) {
+    start_server();
+
+    const std::string dir = ::testing::TempDir();
+    json opts = {{"dir", dir},
+                 {"out", "falcon-rpc-dash-options.bin"},
+                 {"protocol-hint", "dash"},
+                 {"dash-video", "worst"},
+                 {"dash-audio", "best"}};
+    auto created = call("falcon.task.create",
+                        json::array({json::array({"test://local/dash-options.bin"}), opts}));
+    ASSERT_TRUE(created.contains("result")) << created.dump();
+    ASSERT_TRUE(created["result"].is_string());
+    const std::string gid = created["result"].get<std::string>();
+
+    auto options = call("falcon.task.options", json::array({gid}));
+    ASSERT_TRUE(options.contains("result")) << options.dump();
+    EXPECT_EQ(options["result"]["protocol-hint"], "dash");
+    EXPECT_EQ(options["result"]["dash-video"], "worst");
+    EXPECT_EQ(options["result"]["dash-audio"], "best");
 }
 
 

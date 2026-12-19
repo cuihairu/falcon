@@ -71,7 +71,7 @@ public:
      * @brief Get a handler that can handle the given URL
      * @param url The URL to handle
      * @param protocol_hint Optional explicit protocol from a trusted sniffer
-     *        ("hls" for extensionless manifests). Empty keeps URL inference.
+     *        ("hls"/"dash" for extensionless manifests). Empty keeps URL inference.
      * @return Pointer to the handler, or nullptr if none can handle it
      */
     IProtocolHandler* get_handler_for_url(

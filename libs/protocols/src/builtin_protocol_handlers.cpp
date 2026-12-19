@@ -30,6 +30,9 @@
 #ifdef FALCON_ENABLE_HLS_PLUGIN
 #include "../plugins/hls/hls_plugin.hpp"
 #endif
+#ifdef FALCON_ENABLE_DASH_PLUGIN
+#include "../plugins/dash/dash_plugin.hpp"
+#endif
 #ifdef FALCON_ENABLE_METALINK_PLUGIN
 #include "../plugins/metalink/metalink_handler.hpp"
 #endif
@@ -99,6 +102,12 @@ std::vector<BuiltinProtocolInfo> describe_builtin_protocols() {
     protocols.push_back({"hls", "HLS", {"m3u8"}, false, false});
 #endif
 
+#ifdef FALCON_ENABLE_DASH_PLUGIN
+    protocols.push_back({"dash", "DASH", {"mpd"}, true, false});
+#else
+    protocols.push_back({"dash", "DASH", {"mpd"}, false, false});
+#endif
+
 #ifdef FALCON_ENABLE_METALINK_PLUGIN
     protocols.push_back({"metalink", "Metalink", {"meta4", "metalink"}, true, false});
 #else
@@ -147,6 +156,9 @@ void register_builtin_protocol_handlers([[maybe_unused]] ProtocolRegistry& regis
 
 #ifdef FALCON_ENABLE_HLS_PLUGIN
     registry.register_handler(protocols::create_hls_handler());
+#endif
+#ifdef FALCON_ENABLE_DASH_PLUGIN
+    registry.register_handler(protocols::create_dash_handler());
 #endif
 
 #ifdef FALCON_ENABLE_METALINK_PLUGIN

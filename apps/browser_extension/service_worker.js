@@ -204,6 +204,8 @@ async function sendToDaemon(settings, payload) {
   // SNIFF-002: 无后缀清单不会从 URL 推断出协议，显式把嗅探结果交给 daemon。
   if (payload.protocolHint) options["protocol-hint"] = payload.protocolHint;
   if (payload.hlsQuality) options["hls-quality"] = payload.hlsQuality;
+  if (payload.dashVideo) options["dash-video"] = payload.dashVideo;
+  if (payload.dashAudio) options["dash-audio"] = payload.dashAudio;
   const gid = await daemonRpc(settings.daemonUrl, settings.daemonSecret, "falcon.task.create", [
     [payload.url],
     options,
@@ -226,7 +228,10 @@ async function queryDaemonCapabilities(settings) {
     hls: media?.hlsMasterPlaylist === true || has("hls") || has("hls-master-playlist"),
     extensionlessHls:
       media?.extensionlessHlsPlaylist === true || has("extensionless-playlist"),
-    dash: media?.dashTrackSelection === true || has("dash"),
+    dash: media?.dashTrackSelection === true ||
+      has("dash") || has("dash-track-selection"),
+    extensionlessDash: media?.extensionlessDashPlaylist === true ||
+      has("extensionless-playlist"),
   };
 }
 
@@ -234,13 +239,17 @@ function isHlsManifestUrl(url) {
   return /\.m3u8(?:$|[?#])/i.test(String(url || ""));
 }
 
+function isDashManifestUrl(url) {
+  return /\.mpd(?:$|[?#])/i.test(String(url || ""));
+}
+
 /**
- * 发送前按目标能力收口 HLS 请求：无插件/无分派能力时返回明确错误，
+ * 发送前按目标能力收口 HLS/DASH 请求：无插件/无分派能力时返回明确错误，
  * 不把注定失败的任务静默提交给 daemon。
  */
 async function prepareStreamSubmission(settings, payload) {
   const kind = payload.kind || classifyMediaUrl(payload.url, payload.mime)?.kind || "";
-  if (kind !== "hls") return { ok: true, payload };
+  if (kind !== "hls" && kind !== "dash") return { ok: true, payload };
   const next = { ...payload };
   if (settings.sendTarget === "daemon") {
     let caps;
@@ -252,20 +261,38 @@ async function prepareStreamSubmission(settings, payload) {
         error: `无法查询 Falcon daemon 能力：${String((e && e.message) || e)}`,
       };
     }
-    if (!caps.hls) {
-      return {
-        ok: false,
-        error: "Falcon daemon 未启用 HLS/DASH 插件，无法下载 HLS 清单。请在构建时启用 FALCON_ENABLE_HLS。",
-      };
+    if (kind === "hls") {
+      if (!caps.hls) {
+        return {
+          ok: false,
+          error: "Falcon daemon 未启用 HLS 插件，无法下载 HLS 清单。请在构建时启用 FALCON_ENABLE_HLS。",
+        };
+      }
+      if (!isHlsManifestUrl(next.url) && !caps.extensionlessHls) {
+        return {
+          ok: false,
+          error: "Falcon daemon 不支持无后缀 HLS 清单分派，请升级到支持 protocol-hint 的版本。",
+        };
+      }
+      if (!isHlsManifestUrl(next.url)) next.protocolHint = "hls";
+      next.hlsQuality = next.hlsQuality || "auto";
+    } else {
+      if (!caps.dash) {
+        return {
+          ok: false,
+          error: "Falcon daemon 未启用 DASH 选轨/封装插件，无法下载 MPD。请在构建时启用 FALCON_ENABLE_HLS。",
+        };
+      }
+      if (!isDashManifestUrl(next.url) && !caps.extensionlessDash) {
+        return {
+          ok: false,
+          error: "Falcon daemon 不支持无后缀 DASH 清单分派，请升级到支持 protocol-hint 的版本。",
+        };
+      }
+      if (!isDashManifestUrl(next.url)) next.protocolHint = "dash";
+      next.dashVideo = next.dashVideo || "auto";
+      next.dashAudio = next.dashAudio || "auto";
     }
-    if (!isHlsManifestUrl(next.url) && !caps.extensionlessHls) {
-      return {
-        ok: false,
-        error: "Falcon daemon 不支持无后缀 HLS 清单分派，请升级到支持 protocol-hint 的版本。",
-      };
-    }
-    if (!isHlsManifestUrl(next.url)) next.protocolHint = "hls";
-    next.hlsQuality = next.hlsQuality || "auto";
   }
   return { ok: true, payload: next };
 }
@@ -760,6 +787,8 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           kind: msg.kind || "",
           mime: msg.mime || "",
           hlsQuality: msg.hlsQuality || "",
+          dashVideo: msg.dashVideo || "",
+          dashAudio: msg.dashAudio || "",
           referrer: msg.referrer || "",
           filename: msg.filename || "",
           user_agent: msg.userAgent || "",

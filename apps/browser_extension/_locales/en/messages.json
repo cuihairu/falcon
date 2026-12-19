@@ -41,6 +41,12 @@
   "hlsQualityWorst": {
     "message": "Lowest"
   },
+  "dashVideoQualityLabel": {
+    "message": "DASH video track"
+  },
+  "dashAudioQualityLabel": {
+    "message": "DASH audio track"
+  },
   "downloadInBrowser": {
     "message": "Browser download"
   },

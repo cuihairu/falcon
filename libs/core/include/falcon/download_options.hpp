@@ -80,6 +80,12 @@ struct DownloadOptions {
     /// and a decimal index an explicit variant. Ignored by other protocols.
     std::string hls_quality = "auto";
 
+    /// DASH AdaptationSet track selection. "auto"/"best" pick the highest
+    /// bandwidth Representation, "worst" the lowest, or an explicit id.
+    /// Ignored by non-DASH protocols.
+    std::string dash_video_quality = "auto";
+    std::string dash_audio_quality = "auto";
+
     /// Load cookies from file (libcurl CURLOPT_COOKIEFILE)
     std::string cookie_file;
 

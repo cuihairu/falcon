@@ -177,6 +177,8 @@ inline json download_options_to_json(const falcon::DownloadOptions& options) {
     out["expected-sha256"] = options.expected_sha256;
     out["protocol-hint"] = options.protocol_hint;
     out["hls-quality"] = options.hls_quality;
+    out["dash-video"] = options.dash_video_quality;
+    out["dash-audio"] = options.dash_audio_quality;
     out["seed-ratio"] = std::to_string(options.seed_ratio);
     out["seed-time"] = std::to_string(options.seed_time_minutes);
     out["p2sp-share"] = options.p2sp_share;
