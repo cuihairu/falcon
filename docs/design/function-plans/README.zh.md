@@ -35,7 +35,7 @@
 | F21 | [QQ 旋风与快车](06-protocols.zh.md#f21) | 保留可还原源地址的历史格式。 |
 | F22 | [ED2K](06-protocols.zh.md#f22) | 真实 peer 下载、服务器和 Kad 查源、校验续传。 |
 | F23 | [移动端](07-followups.zh.md#f23) · [Android 实施计划](../mobile-android-plan.zh.md) | Android 伴侣端优先，实现远程管理任务。 |
-| F24 | [附近设备与系统分享](07-followups.zh.md#f24) | LocalSend、同网发现与系统分享的用户入口。 |
+| F24 | [附近设备与系统分享](07-followups.zh.md#f24) | [局域网发现专项方案](../nearby-devices.zh.md)、LocalSend 与系统分享。 |
 | F25 | [P2SP 多来源](07-followups.zh.md#f25) | 动态来源、同组发现与多群组边界。 |
 | F26 | [增量下载与日志](07-followups.zh.md#f26) | 复用旧文件数据、完整性校验、日志轮转。 |
 | F27 | [文档语言与配置示例](07-followups.zh.md#f27) | 语言偏好和可重放的开关演示。 |
