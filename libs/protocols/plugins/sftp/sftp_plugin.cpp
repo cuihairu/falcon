@@ -865,7 +865,7 @@ void download_once(DownloadTask::Ptr task, IEventListener* listener,
 BytesPerSecond sftp_session_rate_limit(
     const TransferSessionParameters& parameters) {
     const auto task_limit = current_rate_limit(parameters);
-    const auto option_limit = parameters.options.speed_limit;
+    const BytesPerSecond option_limit = parameters.options.speed_limit;
     return task_limit == 0 ? option_limit
         : option_limit == 0 ? task_limit : (std::min)(task_limit, option_limit);
 }

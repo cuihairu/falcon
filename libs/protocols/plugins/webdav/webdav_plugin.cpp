@@ -206,7 +206,7 @@ bool webdav_charge_task_rate(BandwidthBudget& budget,
         for (;;) {
             if (cancelled()) return false;
             const auto task_limit = current_rate_limit(parameters);
-            const auto option_limit = parameters.options.speed_limit;
+            const BytesPerSecond option_limit = parameters.options.speed_limit;
             budget.set_rate(task_limit == 0 ? option_limit
                 : option_limit == 0 ? task_limit : (std::min)(task_limit, option_limit));
             if (budget.try_consume(amount)) break;
