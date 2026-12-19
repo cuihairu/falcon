@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1280" height="640" viewBox="0 0 1280 640">
+  <title>Falcon — Connect devices. Share files.</title>
+  <desc>A falcon surrounded by two-way transfer routes linking a laptop, cloud storage, a server and a desktop computer.</desc>
+  <defs>
+  <linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffc06a"/><stop offset="1" stop-color="#ff6a3d"/></linearGradient>
+    <radialGradient id="sky" cx="74%" cy="50%" r="66%">
+      <stop stop-color="#552530"/><stop offset=".46" stop-color="#27151f"/><stop offset="1" stop-color="#140f17"/>
+    </radialGradient>
+    <pattern id="dots" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="14" cy="14" r="1" fill="#ffbd89" opacity=".16"/>
+    </pattern>
+    <linearGradient id="fade"><stop stop-color="white" stop-opacity="0"/><stop offset=".7" stop-color="white"/></linearGradient>
+    <mask id="right"><rect width="1280" height="640" fill="url(#fade)"/></mask>
+    <linearGradient id="node" x2=".25" y2="1"><stop stop-color="#4a2931"/><stop offset="1" stop-color="#20151e"/></linearGradient>
+    <linearGradient id="wire"><stop stop-color="#ff8951" stop-opacity=".24"/><stop offset="1" stop-color="#ffb97c"/></linearGradient>
+    <filter id="glow" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="5"/></filter>
+    <g id="port">
+      <circle r="50" fill="#ff8852" opacity=".065" stroke="none"/>
+      <circle r="41" fill="url(#node)" stroke="#ff9c67" stroke-width="1.8"/>
+    </g>
+    <g id="link" fill="none" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M-164-170 Q-3-301 164-170" stroke="url(#wire)"/>
+      <path d="M-164-170 Q-3-248 164-170" transform="scale(-1 1)" stroke="url(#wire)"/>
+      <path d="M55-237l10 11-14 5M-32-197l-12-6 10-10" stroke="#ffb377"/>
+      <circle cx="-61" cy="-226" r="8" fill="#ff702f" stroke="none" filter="url(#glow)"/>
+      <circle cx="-61" cy="-226" r="4" fill="#ffe0b5" stroke="none"/>
+    </g>
+  </defs>
+  <rect width="1280" height="640" fill="url(#sky)"/>
+  <rect width="1280" height="640" fill="url(#dots)" mask="url(#right)"/>
+  <g transform="translate(937 320)">
+    <g fill="none" stroke="#ff9d68">
+      <circle r="303" opacity=".09"/><circle r="279" opacity=".17" stroke-dasharray="2 9"/>
+      <circle r="178" opacity=".16"/><circle r="151" opacity=".1"/>
+      <path d="M-164-170L164 170M164-170L-164 170" opacity=".38" stroke-dasharray="4 7" stroke-width="2"/>
+    </g>
+    <use xlink:href="#link"/><use xlink:href="#link" transform="rotate(90)"/>
+    <use xlink:href="#link" transform="rotate(180)"/><use xlink:href="#link" transform="rotate(270)"/>
+    <g stroke="#ffddbd" stroke-width="3.3" stroke-linejoin="round" stroke-linecap="round" fill="none">
+      <g transform="translate(-167 -167)">
+        <use xlink:href="#port"/>
+        <rect x="-17" y="-14" width="34" height="23" rx="3"/><path d="M-17 9l-5 6h44l-5-6"/>
+      </g>
+      <g transform="translate(167 -167)">
+        <use xlink:href="#port"/>
+        <path d="M-12 13a10 10 0 0 1-2-20 14 14 0 0 1 27 0 10 10 0 0 1-1 20Z"/>
+      </g>
+      <g transform="translate(167 167)">
+        <use xlink:href="#port"/>
+        <rect x="-18" y="-16" width="36" height="13" rx="3"/><rect x="-18" y="3" width="36" height="13" rx="3"/>
+        <path d="M-11-9.5h2M-11 9.5h2" stroke="#ff965d"/>
+      </g>
+      <g transform="translate(-167 167)">
+        <use xlink:href="#port"/>
+        <rect x="-19" y="-15" width="38" height="25" rx="3"/><path d="M0 10v7m-9 0H9"/>
+      </g>
+    </g>
+    <g transform="translate(-157 -157) scale(.307)">
+  <g transform="translate(1024,0) scale(-1,1)"><path d="M935.338667 381.994667C925.184 339.2 854.485333 294.186667 810.666667 298.666667c3.328-16-68.48-70.826667-82.517334-79.36C653.653333 173.866667 560.853333 128.853333 469.333333 128c-181.333333-1.706667-260.693333 135.338667-298.666666 172.16-23.168 22.485333-58.496 55.466667-85.333334 83.84h85.333334c-22.656 38.186667-93.994667 121.813333-85.333334 213.333333 36.48-48.853333 61.354667-58.666667 91.306667-72.021333C121.386667 691.498667 197.376 853.333333 298.666667 896c-11.989333-53.333333-13.354667-144 0-170.666667 51.328 86.826667 164.48 148.48 213.333333 170.666667 0-90.666667-9.344-203.178667 42.666667-298.666667 33.706667-61.866667 102.656-128 170.666666-128h170.666667c9.344 12.672 21.333333 21.333333 42.666667 42.666667 0-30.677333 2.816-58.154667 2.005333-85.333333a229.973333 229.973333 0 0 0-5.333333-44.672z m-311.338667-36.309334c-36.48 0-62.677333-23.04-69.333333-47.018666-9.173333-10.154667-35.498667-28.330667-42.666667-42.666667 18.346667 17.322667 154.666667 42.666667 170.666667 42.666667 0 22.656-9.344 47.018667-58.666667 47.018666z" fill="url(#g)"/></g>
+    </g>
+  </g>
+  <g font-family="Segoe UI, Arial, sans-serif">
+    <text x="78" y="292" font-size="148" font-weight="700" letter-spacing="-7" fill="#fff9f3">Falcon</text>
+    <text x="88" y="365" font-size="39" font-weight="500" letter-spacing="-.9" fill="#f5e6dd">Connect devices. <tspan fill="#ff9e63">Share files.</tspan></text>
+    <g transform="translate(90 451)" stroke="#ff9058" fill="none" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round">
+      <rect y="-19" width="27" height="21" rx="4"/><path d="M6-13l4 4-4 4m8 0h6"/>
+      <path d="M139-9l5-10h16l5 10m-26 0h26v10h-26zm6 5h1m5 0h1"/>
+      <rect x="323" y="-20" width="28" height="19" rx="3"/><path d="M337-1v5m-7 0h14"/>
+    </g>
+    <g fill="#f7e8df" font-size="23" font-weight="600">
+      <text x="130" y="451">CLI</text><text x="269" y="451">Daemon</text><text x="454" y="451">Desktop</text>
+    </g>
+  </g>
+</svg>

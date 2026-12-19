@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
+  <title>Falcon — Universal Resource Transfer Engine</title>
+  <desc>Falcon's golden orange bird above flowing transfer paths. CLI, daemon and desktop.</desc>
+  <defs>
+  <linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffc06a"/><stop offset="1" stop-color="#ff6a3d"/></linearGradient>
+    <radialGradient id="sky" cx="81%" cy="54%" r="69%">
+      <stop stop-color="#50232a"/><stop offset=".49" stop-color="#25151f"/><stop offset="1" stop-color="#140f17"/>
+    </radialGradient>
+    <linearGradient id="trail">
+      <stop stop-color="#ff773d" stop-opacity="0"/><stop offset=".38" stop-color="#ff773d" stop-opacity=".24"/>
+      <stop offset="1" stop-color="#ffae67" stop-opacity=".56"/>
+    </linearGradient>
+    <pattern id="dots" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="14" cy="14" r="1" fill="#ffbd89" opacity=".16"/>
+    </pattern>
+    <linearGradient id="fade"><stop stop-color="white" stop-opacity="0"/><stop offset=".7" stop-color="white"/></linearGradient>
+    <mask id="right"><rect width="1280" height="640" fill="url(#fade)"/></mask>
+  </defs>
+  <rect width="1280" height="640" fill="url(#sky)"/>
+  <rect width="1280" height="640" fill="url(#dots)" mask="url(#right)"/>
+  <g fill="none" stroke="url(#trail)" stroke-width="1.1">
+    <path d='M394 515 C850 692 952 130 1340 195'/>
+    <path d='M394 523 C850 696 952 122 1340 187'/>
+    <path d='M394 531 C850 700 952 114 1340 179'/>
+    <path d='M394 539 C850 704 952 106 1340 171'/>
+    <path d='M394 547 C850 708 952 98 1340 163'/>
+    <path d='M394 555 C850 712 952 90 1340 155'/>
+    <path d='M394 563 C850 716 952 82 1340 147'/>
+    <path d='M394 571 C850 720 952 74 1340 139'/>
+    <path d='M394 579 C850 724 952 66 1340 131'/>
+    <path d='M394 587 C850 728 952 58 1340 123'/>
+    <path d='M394 595 C850 732 952 50 1340 115'/>
+    <path d='M394 603 C850 736 952 42 1340 107'/>
+    <path d='M394 611 C850 740 952 34 1340 99'/>
+    <path d='M394 619 C850 744 952 26 1340 91'/>
+    <path d='M394 627 C850 748 952 18 1340 83'/>
+    <path d='M394 635 C850 752 952 10 1340 75'/>
+    <path d='M394 643 C850 756 952 2 1340 67'/>
+    <path d='M394 651 C850 760 952 -6 1340 59'/>
+    <path d='M394 659 C850 764 952 -14 1340 51'/>
+    <path d='M394 667 C850 768 952 -22 1340 43'/>
+    <path d='M394 675 C850 772 952 -30 1340 35'/>
+    <path d='M394 683 C850 776 952 -38 1340 27'/>
+    <path d='M394 691 C850 780 952 -46 1340 19'/>
+    <path d='M394 699 C850 784 952 -54 1340 11'/>
+    <path d='M394 707 C850 788 952 -62 1340 3'/>
+    <path d='M394 715 C850 792 952 -70 1340 -5'/>
+    <path d='M394 723 C850 796 952 -78 1340 -13'/>
+    <path d='M394 731 C850 800 952 -86 1340 -21'/>
+    <path d='M394 739 C850 804 952 -94 1340 -29'/>
+  </g>
+  <g transform="translate(728 64) scale(.5)">
+  <g transform="translate(1024,0) scale(-1,1)"><path d="M935.338667 381.994667C925.184 339.2 854.485333 294.186667 810.666667 298.666667c3.328-16-68.48-70.826667-82.517334-79.36C653.653333 173.866667 560.853333 128.853333 469.333333 128c-181.333333-1.706667-260.693333 135.338667-298.666666 172.16-23.168 22.485333-58.496 55.466667-85.333334 83.84h85.333334c-22.656 38.186667-93.994667 121.813333-85.333334 213.333333 36.48-48.853333 61.354667-58.666667 91.306667-72.021333C121.386667 691.498667 197.376 853.333333 298.666667 896c-11.989333-53.333333-13.354667-144 0-170.666667 51.328 86.826667 164.48 148.48 213.333333 170.666667 0-90.666667-9.344-203.178667 42.666667-298.666667 33.706667-61.866667 102.656-128 170.666666-128h170.666667c9.344 12.672 21.333333 21.333333 42.666667 42.666667 0-30.677333 2.816-58.154667 2.005333-85.333333a229.973333 229.973333 0 0 0-5.333333-44.672z m-311.338667-36.309334c-36.48 0-62.677333-23.04-69.333333-47.018666-9.173333-10.154667-35.498667-28.330667-42.666667-42.666667 18.346667 17.322667 154.666667 42.666667 170.666667 42.666667 0 22.656-9.344 47.018667-58.666667 47.018666z" fill="url(#g)"/></g>
+  </g>
+  <g font-family="Segoe UI, Arial, sans-serif">
+    <text x="78" y="298" font-size="146" font-weight="700" letter-spacing="-7" fill="#fff9f3">Falcon</text>
+    <text x="88" y="368" font-size="35" font-weight="500" letter-spacing="-.6" fill="#eedfdc">Universal Resource Transfer Engine</text>
+    <g transform="translate(90 450)" stroke="#ff9058" fill="none" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round">
+      <rect y="-19" width="27" height="21" rx="4"/><path d="M6-13l4 4-4 4m8 0h6"/>
+      <path d="M139-9l5-10h16l5 10m-26 0h26v10h-26zm6 5h1m5 0h1"/>
+      <rect x="323" y="-20" width="28" height="19" rx="3"/><path d="M337-1v5m-7 0h14"/>
+    </g>
+    <g fill="#f7e8df" font-size="23" font-weight="600">
+      <text x="130" y="450">CLI</text><text x="269" y="450">Daemon</text><text x="454" y="450">Desktop</text>
+    </g>
+  </g>
+</svg>
+
