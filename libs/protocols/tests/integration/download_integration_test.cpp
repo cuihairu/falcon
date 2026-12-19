@@ -976,6 +976,9 @@ bool run_provider_contract_download(const std::string& url,
     DownloadOptions task_options = options;
     task_options.output_directory = output_dir.string();
     task_options.output_filename = "provider-contract.bin";
+    // The native TransferSession path carries the caller digest in options
+    // (DLC-058a); the FileInfo assignment below keeps the legacy path too.
+    task_options.expected_sha256 = expected_hash;
     auto task = engine.add_task(url, task_options);
     if (!task) {
         error = "engine rejected provider contract source URL";
@@ -1235,7 +1238,14 @@ TEST(SourceProviderContractTest, PrivateTaskHeadersNeverReachDiscoveredMirror) {
 #ifndef FALCON_ENABLE_OPENSSL
     GTEST_SKIP() << "Provider privacy test requires SHA-256 integrity verification";
 #else
-    const std::vector<std::uint8_t> payload{'p', 'r', 'i', 'v', 'a', 't', 'e'};
+    // Above the default 1 MiB shard threshold so the multi-source plan is
+    // actually engaged and the discovered mirror receives requests; a tiny
+    // 7-byte payload legitimately stays on the single-origin path, which
+    // would make this privacy assertion vacuous.
+    std::vector<std::uint8_t> payload(2 * 1024 * 1024 + 7);
+    for (std::size_t i = 0; i < payload.size(); ++i) {
+        payload[i] = static_cast<std::uint8_t>((i * 31 + 7) % 251);
+    }
     const auto expected_hash = sha256_hex(payload);
     ScopedBaselineDirectory output_dir;
     LocalHttpServer origin;
@@ -1251,8 +1261,10 @@ TEST(SourceProviderContractTest, PrivateTaskHeadersNeverReachDiscoveredMirror) {
     options.headers["Authorization"] = "Bearer private-origin-token";
     options.headers["Cookie"] = "session=private-origin-cookie";
     options.headers["X-Private-Token"] = "private-origin-header";
+    int discovery_calls = 0;
     falcon::protocols::set_pull_source_provider(
         [&](const std::string& hash) {
+            ++discovery_calls;
             EXPECT_EQ(hash, expected_hash);
             return std::vector<std::string>{mirror.base_url() + "/mirror.bin"};
         });
@@ -1262,6 +1274,7 @@ TEST(SourceProviderContractTest, PrivateTaskHeadersNeverReachDiscoveredMirror) {
         output_dir.path, error);
     falcon::protocols::set_pull_source_provider({});
     ASSERT_TRUE(ok) << error;
+    EXPECT_EQ(discovery_calls, 1) << "discovery must see the caller digest";
 
     const auto mirror_headers = mirror.received_headers();
     ASSERT_FALSE(mirror_headers.empty());  // probe reaches every candidate

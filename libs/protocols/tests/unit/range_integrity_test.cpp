@@ -35,6 +35,7 @@
 
 #include <gtest/gtest.h>
 #include <falcon/download_engine.hpp>
+#include <falcon/protocols/file_hash.hpp>
 
 #include "../../plugins/http/http_handler.hpp"
 
@@ -43,6 +44,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iterator>
 #include <string>
 #include <thread>
@@ -195,6 +197,9 @@ private:
                              "Content-Type: application/octet-stream\r\n"
                              "Content-Length: " + std::to_string(body_.size()) + "\r\n"
                              "Accept-Ranges: bytes\r\n"
+                             // DLC-034: a strong ETag is required before the
+                             // pre-seeded partial bytes may be reused at all.
+                             "ETag: \"range-liar-fixture\"\r\n"
                              "Connection: close\r\n\r\n";
         send_all(conn, header.data(), header.size());
         if (!is_head) {
@@ -277,8 +282,20 @@ TEST(RangeIntegrity, SinglePathResumeNeverPublishesCorruptFile) {
         std::ofstream temp(temp_path, std::ios::binary | std::ios::trunc);
         temp.write(body.data(), 512);
     }
+    // DLC-034 requires a content-version sidecar before partial bytes may be
+    // reused. Mirror what a real interrupted session wrote.
+    const auto url = server.url("/single_liar.bin");
+    {
+        const auto scope = falcon::FileHasher::calculate(
+            url.data(), url.size(), falcon::HashAlgorithm::SHA256);
+        std::ofstream sidecar(temp_path.string() + ".version",
+                              std::ios::binary | std::ios::trunc);
+        sidecar << body.size() << ' ' << std::quoted(scope) << ' '
+                << std::quoted(std::string("etag:\"range-liar-fixture\""))
+                << '\n';
+    }
 
-    auto task = engine.add_task(server.url("/single_liar.bin"), options);
+    auto task = engine.add_task(url, options);
     ASSERT_NE(task, nullptr);
     ASSERT_TRUE(engine.start_task(task->id()));
 

@@ -518,7 +518,15 @@ jobs:
           git clone https://github.com/Microsoft/vcpkg.git
           ./vcpkg/bootstrap-vcpkg.sh
 
-          brew install cmake ninja curl expat googletest nlohmann-json openssl@3 sqlite zlib
+          # Homebrew is macOS-only; the Ubuntu branch above installs the
+          # equivalent apt packages. Running brew on the Linux runner made
+          # this step exit 127 (run 50457730542). The macOS packages are
+          # already installed by "Install dependencies (macOS)"; keep the
+          # extra keg-only formulae under an explicit Darwin guard so the
+          # vcpkg manifest still finds them there.
+          if [ "$(uname)" = "Darwin" ]; then
+            brew install cmake ninja curl expat googletest nlohmann-json openssl@3 sqlite zlib
+          fi
 
       - name: Setup vcpkg (Windows)
         if: runner.os == 'Windows'

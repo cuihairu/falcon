@@ -425,7 +425,8 @@ TEST(RpcSnapshotsTest, EngineStatusJsonWritesCompletedAtOnceFinished) {
             .count());
     task->set_status(falcon::TaskStatus::Completed);
 
-    const json out = falcon::daemon::rpc::detail::task_to_status_json(*task);
+    const json out = falcon::daemon::rpc::detail::task_to_status_json(
+        task->snapshot(falcon::NodeId{}));
     ASSERT_TRUE(out.contains("completedAt"));
     const auto epoch = std::stoull(out["completedAt"].get<std::string>());
     EXPECT_GE(epoch, before);
@@ -438,7 +439,8 @@ TEST(RpcSnapshotsTest, EngineStatusJsonOmitsCompletedAtWhenUnfinished) {
         0x2b, "http://example.com/active.bin", options);
     task->set_status(falcon::TaskStatus::Downloading);
 
-    const json out = falcon::daemon::rpc::detail::task_to_status_json(*task);
+    const json out = falcon::daemon::rpc::detail::task_to_status_json(
+        task->snapshot(falcon::NodeId{}));
     EXPECT_FALSE(out.contains("completedAt"));
 }
 
@@ -455,7 +457,8 @@ TEST(RpcSnapshotsTest, EngineStatusJsonWritesPeerCountsWhenPublished) {
     peers.connections = 10;
     task->update_peer_counts(peers);
 
-    const json out = falcon::daemon::rpc::detail::task_to_status_json(*task);
+    const json out = falcon::daemon::rpc::detail::task_to_status_json(
+        task->snapshot(falcon::NodeId{}));
     ASSERT_TRUE(out.contains("numSeeders"));
     EXPECT_EQ(out["numSeeders"].get<std::string>(), "3");
     ASSERT_TRUE(out.contains("connections"));
@@ -469,7 +472,8 @@ TEST(RpcSnapshotsTest, EngineStatusJsonOmitsPeerCountsWhenUnpublished) {
         0x2d, "http://example.com/single.bin", options);
     task->set_status(falcon::TaskStatus::Downloading);
 
-    const json out = falcon::daemon::rpc::detail::task_to_status_json(*task);
+    const json out = falcon::daemon::rpc::detail::task_to_status_json(
+        task->snapshot(falcon::NodeId{}));
     EXPECT_FALSE(out.contains("numSeeders"));
     EXPECT_FALSE(out.contains("connections"));
 }
@@ -486,7 +490,8 @@ TEST(RpcSnapshotsTest, EngineStatusJsonWritesVerificationWhenPublished) {
     info.expected_hash = "aa11";
     info.status = falcon::VerificationStatus::InProgress;
     task->update_verification(info);
-    const json running = falcon::daemon::rpc::detail::task_to_status_json(*task);
+    const json running = falcon::daemon::rpc::detail::task_to_status_json(
+        task->snapshot(falcon::NodeId{}));
     EXPECT_EQ(running["verificationStatus"], "in_progress");
     EXPECT_FALSE(running.contains("verificationCalculated"));
 
@@ -495,7 +500,8 @@ TEST(RpcSnapshotsTest, EngineStatusJsonWritesVerificationWhenPublished) {
     task->update_verification(info);
     task->set_status(falcon::TaskStatus::Completed);
 
-    const json out = falcon::daemon::rpc::detail::task_to_status_json(*task);
+    const json out = falcon::daemon::rpc::detail::task_to_status_json(
+        task->snapshot(falcon::NodeId{}));
     ASSERT_TRUE(out.contains("verificationAlgorithm"));
     EXPECT_EQ(out["verificationAlgorithm"].get<std::string>(), "sha-256");
     ASSERT_TRUE(out.contains("verificationExpected"));
@@ -513,7 +519,8 @@ TEST(RpcSnapshotsTest, EngineStatusJsonOmitsVerificationWhenUnpublished) {
         0x2f, "http://example.com/single.bin", options);
     task->set_status(falcon::TaskStatus::Downloading);
 
-    const json out = falcon::daemon::rpc::detail::task_to_status_json(*task);
+    const json out = falcon::daemon::rpc::detail::task_to_status_json(
+        task->snapshot(falcon::NodeId{}));
     EXPECT_FALSE(out.contains("verificationAlgorithm"));
     EXPECT_FALSE(out.contains("verificationExpected"));
     EXPECT_FALSE(out.contains("verificationCalculated"));

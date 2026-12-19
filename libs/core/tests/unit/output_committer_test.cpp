@@ -65,9 +65,14 @@ TEST(OutputCommitterTest, DoesNotOverwriteDestinationChangedAfterIntent)
     write(source, "complete payload");
     write(destination, "original destination");
     const auto source_size = fs::file_size(source);
-    const auto source_modified = fs::last_write_time(source).time_since_epoch().count();
+    // libc++ reports file_clock::rep as __int128 on macOS; stream the same
+    // std::int64_t that OutputCommitter writes/parses instead of the raw rep
+    // (ambiguous operator<< there).
+    const auto source_modified = static_cast<std::int64_t>(
+        fs::last_write_time(source).time_since_epoch().count());
     const auto old_size = fs::file_size(destination);
-    const auto old_modified = fs::last_write_time(destination).time_since_epoch().count();
+    const auto old_modified = static_cast<std::int64_t>(
+        fs::last_write_time(destination).time_since_epoch().count());
     {
         std::ofstream intent(destination.string() + ".falcon.commit", std::ios::binary);
         intent << source.string() << '\n' << destination.string() << '\n'
@@ -124,7 +129,8 @@ TEST(OutputCommitterTest, RecoversRenameCompletedBeforeIntentCleanup)
     const auto destination = dir.path / "result.bin";
     write(destination, "published payload"); // crash happened just after rename
     const auto size = fs::file_size(destination);
-    const auto modified = fs::last_write_time(destination).time_since_epoch().count();
+    const auto modified = static_cast<std::int64_t>(
+        fs::last_write_time(destination).time_since_epoch().count());
     {
         std::ofstream intent(destination.string() + ".falcon.commit", std::ios::binary);
         intent << staged.string() << '\n' << destination.string() << '\n'

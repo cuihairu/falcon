@@ -247,6 +247,9 @@ private:
                 "Content-Type: application/octet-stream\r\n"
                 "Content-Length: " + std::to_string(body_.size()) + "\r\n"
                 "Accept-Ranges: bytes\r\n"
+                // DLC-034: cross-attempt resume requires a strong content
+                // version; Last-Modified alone is deliberately not enough.
+                "ETag: \"pause-resume-fixture\"\r\n"
                 "Connection: close\r\n\r\n";
             send_all(conn, header.data(), header.size());
             CLOSE_SOCKET(conn);
@@ -301,6 +304,9 @@ private:
                 "Content-Type: application/octet-stream\r\n"
                 "Content-Length: " + std::to_string(body_.size()) + "\r\n"
                 "Accept-Ranges: bytes\r\n"
+                // DLC-034: cross-attempt resume requires a strong content
+                // version; Last-Modified alone is deliberately not enough.
+                "ETag: \"pause-resume-fixture\"\r\n"
                 "Connection: close\r\n\r\n";
             send_all(conn, header.data(), header.size());
             send_slow(conn, body_.data(), body_.size());

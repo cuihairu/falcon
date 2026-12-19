@@ -537,8 +537,12 @@ TEST(SegmentedPullerGateTest, FlagOffTakesExistingPathEvenWithProvider) {
     EXPECT_EQ(task->status(), TaskStatus::Completed);
     EXPECT_EQ(read_file_or_empty((fs::path(dir) / "out.bin").string()),
               std::string(kBody));
-    // Legacy path publishes no verification snapshot (existing semantics).
-    EXPECT_FALSE(task->get_verification().has_value());
+    // Flag-off still uses the legacy single-source path, but DLC-044 made
+    // integrity verification publish a snapshot whenever a caller digest is
+    // known. The gate behaviour is about source selection, not about hiding
+    // the unified verification result.
+    ASSERT_TRUE(task->get_verification().has_value());
+    EXPECT_EQ(task->get_verification()->status, VerificationStatus::Passed);
     fs::remove_all(dir);
 }
 

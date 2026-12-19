@@ -14,7 +14,54 @@
 #include <string>
 #include <thread>
 
+#ifdef _WIN32
+#include <process.h>
+#define FALCON_TEST_PID _getpid()
+#else
+#include <unistd.h>
+#define FALCON_TEST_PID getpid()
+#endif
+
 namespace {
+
+// CTest runs gtest_discover_tests entries as separate processes with the same
+// working directory. OutputReservation uses a cross-process lock file, so the
+// historic default "file.bin" in the build tree made parallel CTest runs
+// race (CI: "Output path is already reserved: file.bin"). Give every test
+// process its own output directory while keeping the derived filenames.
+struct IsolatedOutputDir {
+    std::filesystem::path path;
+
+    IsolatedOutputDir() {
+        path = std::filesystem::temp_directory_path() /
+               ("falcon-download-engine-" + std::to_string(FALCON_TEST_PID) +
+                "-" + std::to_string(
+                    std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::filesystem::create_directories(path);
+    }
+
+    ~IsolatedOutputDir() {
+        std::error_code ec;
+        std::filesystem::remove_all(path, ec);
+    }
+};
+
+const IsolatedOutputDir& isolated_output_dir() {
+    static const IsolatedOutputDir dir;
+    return dir;
+}
+
+falcon::DownloadOptions isolated_options() {
+    falcon::DownloadOptions options{};
+    options.output_directory = isolated_output_dir().path.string();
+    return options;
+}
+
+std::filesystem::path nested_output_dir(const std::string& name) {
+    const auto dir = isolated_output_dir().path / name;
+    std::filesystem::create_directories(dir);
+    return dir;
+}
 
 std::string normalize_path(std::string path) {
     for (char& ch : path) {
@@ -72,24 +119,24 @@ TEST(DownloadEngineTest, AddTaskBuildsOutputPath) {
     falcon::DownloadEngine engine;
     engine.register_handler(std::make_unique<TestProtocolHandler>());
 
-    falcon::DownloadOptions options;
-    options.output_directory = "downloads";
+    auto options = isolated_options();
+    const auto nested = nested_output_dir("downloads");
+    options.output_directory = nested.string();
     options.output_filename = "out.bin";
 
     auto task = engine.add_task("test://example.com/path/file.bin", options);
     ASSERT_NE(task, nullptr);
-    EXPECT_EQ(normalize_path(task->output_path()), "downloads/out.bin");
+    EXPECT_EQ(normalize_path(task->output_path()),
+              normalize_path((nested / "out.bin").string()));
 }
 
 TEST(DownloadEngineTest, OutputReservationEndsWithEngineAndTaskLifetime) {
     std::weak_ptr<falcon::OutputReservation> reservation;
-    const auto directory = std::filesystem::temp_directory_path() /
-                           "falcon-engine-reservation-lifetime";
-    std::filesystem::create_directories(directory);
+    const auto directory = nested_output_dir("reservation_lifetime");
     {
         falcon::DownloadEngine engine;
         engine.register_handler(std::make_unique<TestProtocolHandler>());
-        falcon::DownloadOptions options;
+        auto options = isolated_options();
         options.output_directory = directory.string();
         options.output_filename = "lifetime.bin";
         auto task = engine.add_task("test://example.com/lifetime.bin", options);
@@ -105,32 +152,32 @@ TEST(DownloadEngineTest, AddTaskExtractsFilenameWhenNotProvided) {
     falcon::DownloadEngine engine;
     engine.register_handler(std::make_unique<TestProtocolHandler>());
 
-    falcon::DownloadOptions options;
+    auto options = isolated_options();
     auto task = engine.add_task("test://example.com/path/file.bin", options);
     ASSERT_NE(task, nullptr);
-    EXPECT_EQ(task->output_path(), "file.bin");
+    EXPECT_EQ(std::filesystem::path(task->output_path()).filename(), "file.bin");
 }
 
 TEST(DownloadEngineTest, AddTaskDefaultsWhenNoPathSegment) {
     falcon::DownloadEngine engine;
     engine.register_handler(std::make_unique<TestProtocolHandler>());
 
-    falcon::DownloadOptions options;
+    auto options = isolated_options();
     auto task = engine.add_task("test://example.com/path/", options);
     ASSERT_NE(task, nullptr);
-    EXPECT_EQ(task->output_path(), "download");
+    EXPECT_EQ(std::filesystem::path(task->output_path()).filename(), "download");
 }
 
 TEST(DownloadEngineTest, UnsupportedUrlThrows) {
     falcon::DownloadEngine engine;
-    EXPECT_THROW(static_cast<void>(engine.add_task("noscheme", falcon::DownloadOptions{})), falcon::UnsupportedProtocolException);
+    EXPECT_THROW(static_cast<void>(engine.add_task("noscheme", isolated_options())), falcon::UnsupportedProtocolException);
 }
 
 TEST(DownloadEngineTest, StartTaskCompletesWithTestHandler) {
     falcon::DownloadEngine engine;
     engine.register_handler(std::make_unique<TestProtocolHandler>());
 
-    auto task = engine.add_task("test://example.com/path/file.bin", falcon::DownloadOptions{});
+    auto task = engine.add_task("test://example.com/path/file.bin", isolated_options());
     ASSERT_NE(task, nullptr);
 
     EXPECT_TRUE(engine.start_task(task->id()));
@@ -148,7 +195,7 @@ TEST(DownloadEngineTest, MultipleConcurrentTasks) {
     // 添加多个任务
     for (int i = 0; i < 5; ++i) {
         auto task = engine.add_task("test://example.com/file" + std::to_string(i) + ".bin",
-                                    falcon::DownloadOptions{});
+                                    isolated_options());
         ASSERT_NE(task, nullptr);
         tasks.push_back(task);
     }
@@ -170,7 +217,7 @@ TEST(DownloadEngineTest, PauseTask) {
     falcon::DownloadEngine engine;
     engine.register_handler(std::make_unique<TestProtocolHandler>());
 
-    auto task = engine.add_task("test://example.com/file.bin", falcon::DownloadOptions{});
+    auto task = engine.add_task("test://example.com/file.bin", isolated_options());
     ASSERT_NE(task, nullptr);
 
     EXPECT_TRUE(engine.start_task(task->id()));
@@ -190,7 +237,7 @@ TEST(DownloadEngineTest, ResumeTask) {
     falcon::DownloadEngine engine;
     engine.register_handler(std::make_unique<TestProtocolHandler>());
 
-    auto task = engine.add_task("test://example.com/file.bin", falcon::DownloadOptions{});
+    auto task = engine.add_task("test://example.com/file.bin", isolated_options());
     ASSERT_NE(task, nullptr);
 
     EXPECT_TRUE(engine.start_task(task->id()));
@@ -209,7 +256,7 @@ TEST(DownloadEngineTest, CancelTask) {
     falcon::DownloadEngine engine;
     engine.register_handler(std::make_unique<TestProtocolHandler>());
 
-    auto task = engine.add_task("test://example.com/file.bin", falcon::DownloadOptions{});
+    auto task = engine.add_task("test://example.com/file.bin", isolated_options());
     ASSERT_NE(task, nullptr);
 
     EXPECT_TRUE(engine.start_task(task->id()));
@@ -238,7 +285,7 @@ TEST(DownloadEngineTest, PauseAllTasks) {
     // 添加并启动多个任务
     for (int i = 0; i < 3; ++i) {
         auto task = engine.add_task("test://example.com/file" + std::to_string(i) + ".bin",
-                                    falcon::DownloadOptions{});
+                                    isolated_options());
         ASSERT_NE(task, nullptr);
         EXPECT_TRUE(engine.start_task(task->id()));
         tasks.push_back(task);
@@ -272,7 +319,7 @@ TEST(DownloadEngineTest, ResumeAllTasks) {
     // 添加并暂停多个任务
     for (int i = 0; i < 3; ++i) {
         auto task = engine.add_task("test://example.com/file" + std::to_string(i) + ".bin",
-                                    falcon::DownloadOptions{});
+                                    isolated_options());
         ASSERT_NE(task, nullptr);
         EXPECT_TRUE(engine.start_task(task->id()));
         EXPECT_TRUE(engine.pause_task(task->id()));
@@ -293,7 +340,7 @@ TEST(DownloadEngineTest, GetTaskInfo) {
     falcon::DownloadEngine engine;
     engine.register_handler(std::make_unique<TestProtocolHandler>());
 
-    auto task = engine.add_task("test://example.com/file.bin", falcon::DownloadOptions{});
+    auto task = engine.add_task("test://example.com/file.bin", isolated_options());
     ASSERT_NE(task, nullptr);
 
     // 获取任务
@@ -319,7 +366,7 @@ TEST(DownloadEngineTest, GlobalSpeedLimit) {
     // 设置全局速度限制
     engine.set_global_speed_limit(1024 * 1024);  // 1MB/s
 
-    auto task = engine.add_task("test://example.com/file.bin", falcon::DownloadOptions{});
+    auto task = engine.add_task("test://example.com/file.bin", isolated_options());
     ASSERT_NE(task, nullptr);
 
     EXPECT_TRUE(engine.start_task(task->id()));
@@ -332,7 +379,7 @@ TEST(DownloadEngineTest, RemoveTask) {
     falcon::DownloadEngine engine;
     engine.register_handler(std::make_unique<TestProtocolHandler>());
 
-    auto task = engine.add_task("test://example.com/file.bin", falcon::DownloadOptions{});
+    auto task = engine.add_task("test://example.com/file.bin", isolated_options());
     ASSERT_NE(task, nullptr);
 
     // 启动并等待完成
@@ -360,7 +407,7 @@ TEST(DownloadEngineTest, DiscardUnstartedTaskRollsBackWithoutStatusChange) {
     engine.register_handler(std::make_unique<TestProtocolHandler>());
 
     auto task = engine.add_task("test://example.com/rollback.bin",
-                                falcon::DownloadOptions{});
+                                isolated_options());
     ASSERT_NE(task, nullptr);
     ASSERT_EQ(task->status(), falcon::TaskStatus::Pending);
 
@@ -377,7 +424,7 @@ TEST(DownloadEngineTest, GetAllTasks) {
     // 添加多个任务
     for (int i = 0; i < 5; ++i) {
         auto task = engine.add_task("test://example.com/file" + std::to_string(i) + ".bin",
-                                    falcon::DownloadOptions{});
+                                    isolated_options());
         EXPECT_NE(task, nullptr);
     }
 
@@ -395,14 +442,14 @@ TEST(DownloadEngineTest, GetActiveTasks) {
     // 添加并启动部分任务
     for (int i = 0; i < 3; ++i) {
         auto task = engine.add_task("test://example.com/file" + std::to_string(i) + ".bin",
-                                    falcon::DownloadOptions{});
+                                    isolated_options());
         EXPECT_NE(task, nullptr);
         EXPECT_TRUE(engine.start_task(task->id()));
         tasks.push_back(task);
     }
 
     // 添加但不启动的任务
-    auto pending_task = engine.add_task("test://example.com/pending.bin", falcon::DownloadOptions{});
+    auto pending_task = engine.add_task("test://example.com/pending.bin", isolated_options());
     EXPECT_NE(pending_task, nullptr);
 
     auto active_tasks = engine.get_active_tasks();
@@ -416,8 +463,8 @@ TEST(DownloadEngineTest, GetTasksByStatus) {
     engine.register_handler(std::make_unique<TestProtocolHandler>());
 
     // 添加不同状态的任务
-    auto task1 = engine.add_task("test://example.com/file1.bin", falcon::DownloadOptions{});
-    auto task2 = engine.add_task("test://example.com/file2.bin", falcon::DownloadOptions{});
+    auto task1 = engine.add_task("test://example.com/file1.bin", isolated_options());
+    auto task2 = engine.add_task("test://example.com/file2.bin", isolated_options());
 
     ASSERT_NE(task1, nullptr);
     ASSERT_NE(task2, nullptr);
@@ -443,7 +490,7 @@ TEST(DownloadEngineTest, RegisterDuplicateHandler) {
     // 重复注册应该被忽略或替换
     engine.register_handler(std::make_unique<TestProtocolHandler>());
 
-    auto task = engine.add_task("test://example.com/file.bin", falcon::DownloadOptions{});
+    auto task = engine.add_task("test://example.com/file.bin", isolated_options());
     EXPECT_NE(task, nullptr);
 }
 
@@ -491,8 +538,8 @@ TEST(DownloadEngineTest, RegisterMultipleHandlers) {
     engine.register_handler(std::make_unique<TestProtocolHandler2>());
 
     // 两个协议都应该工作
-    auto task1 = engine.add_task("test://example.com/file1.bin", falcon::DownloadOptions{});
-    auto task2 = engine.add_task("test2://example.com/file2.bin", falcon::DownloadOptions{});
+    auto task1 = engine.add_task("test://example.com/file1.bin", isolated_options());
+    auto task2 = engine.add_task("test2://example.com/file2.bin", isolated_options());
 
     EXPECT_NE(task1, nullptr);
     EXPECT_NE(task2, nullptr);
@@ -503,7 +550,7 @@ TEST(DownloadEngineTest, EmptyUrl) {
     falcon::DownloadEngine engine;
     engine.register_handler(std::make_unique<TestProtocolHandler>());
 
-    EXPECT_THROW(static_cast<void>(engine.add_task("", falcon::DownloadOptions{})), std::exception);
+    EXPECT_THROW(static_cast<void>(engine.add_task("", isolated_options())), std::exception);
 }
 
 // 新增：无效URL协议
@@ -511,7 +558,7 @@ TEST(DownloadEngineTest, InvalidProtocol) {
     falcon::DownloadEngine engine;
     engine.register_handler(std::make_unique<TestProtocolHandler>());
 
-    EXPECT_THROW(static_cast<void>(engine.add_task("invalid://example.com/file.bin", falcon::DownloadOptions{})),
+    EXPECT_THROW(static_cast<void>(engine.add_task("invalid://example.com/file.bin", isolated_options())),
                  falcon::UnsupportedProtocolException);
 }
 
@@ -520,8 +567,8 @@ TEST(DownloadEngineTest, CustomOutputPath) {
     falcon::DownloadEngine engine;
     engine.register_handler(std::make_unique<TestProtocolHandler>());
 
-    falcon::DownloadOptions options;
-    auto temp_dir = std::filesystem::temp_directory_path() / "falcon_custom_output_path";
+    auto options = isolated_options();
+    const auto temp_dir = nested_output_dir("custom_output");
     options.output_directory = temp_dir.string();
     options.output_filename = "custom_name.bin";
 
@@ -537,13 +584,15 @@ TEST(DownloadEngineTest, RelativePathHandling) {
     falcon::DownloadEngine engine;
     engine.register_handler(std::make_unique<TestProtocolHandler>());
 
-    falcon::DownloadOptions options;
-    options.output_directory = "downloads";
+    auto options = isolated_options();
+    const auto nested = nested_output_dir("relative_downloads");
+    options.output_directory = nested.string();
 
     auto task = engine.add_task("test://example.com/file.bin", options);
     ASSERT_NE(task, nullptr);
 
-    EXPECT_EQ(normalize_path(task->output_path()), "downloads/file.bin");
+    EXPECT_EQ(normalize_path(task->output_path()),
+              normalize_path((nested / "file.bin").string()));
 }
 
 // 新增：任务选项传递
@@ -551,7 +600,7 @@ TEST(DownloadEngineTest, TaskOptionsPassed) {
     falcon::DownloadEngine engine;
     engine.register_handler(std::make_unique<TestProtocolHandler>());
 
-    falcon::DownloadOptions options;
+    auto options = isolated_options();
     options.max_connections = 5;
     options.timeout_seconds = 60;
     options.max_retries = 3;
@@ -576,7 +625,7 @@ TEST(DownloadEngineTest, HighStressManyTasks) {
 
     for (int i = 0; i < task_count; ++i) {
         auto task = engine.add_task("test://example.com/file" + std::to_string(i) + ".bin",
-                                    falcon::DownloadOptions{});
+                                    isolated_options());
         EXPECT_NE(task, nullptr);
     }
 
@@ -614,7 +663,7 @@ TEST(DownloadEngineTest, EventListener) {
     TestEventListener listener;
     engine.add_listener(&listener);
 
-    auto task = engine.add_task("test://example.com/file.bin", falcon::DownloadOptions{});
+    auto task = engine.add_task("test://example.com/file.bin", isolated_options());
     ASSERT_NE(task, nullptr);
 
     EXPECT_TRUE(engine.start_task(task->id()));
@@ -637,7 +686,7 @@ TEST(DownloadEngineTest, PerTaskSpeedLimit) {
     falcon::DownloadEngine engine;
     engine.register_handler(std::make_unique<TestProtocolHandler>());
 
-    falcon::DownloadOptions options;
+    auto options = isolated_options();
     options.speed_limit = 512 * 1024;  // 512 KB/s
 
     auto task = engine.add_task("test://example.com/file.bin", options);
@@ -653,7 +702,7 @@ TEST(DownloadEngineTest, UserAgentSetting) {
     falcon::DownloadEngine engine;
     engine.register_handler(std::make_unique<TestProtocolHandler>());
 
-    falcon::DownloadOptions options;
+    auto options = isolated_options();
     options.user_agent = "Falcon-Downloader/1.0";
 
     auto task = engine.add_task("test://example.com/file.bin", options);
@@ -667,7 +716,7 @@ TEST(DownloadEngineTest, CustomHttpHeaders) {
     falcon::DownloadEngine engine;
     engine.register_handler(std::make_unique<TestProtocolHandler>());
 
-    falcon::DownloadOptions options;
+    auto options = isolated_options();
     options.headers["Authorization"] = "Bearer token123";
     options.headers["X-Custom-Header"] = "CustomValue";
 
@@ -690,7 +739,7 @@ TEST(DownloadEngineTest, ConcurrentTaskStart) {
     for (int i = 0; i < 10; ++i) {
         threads.emplace_back([this, &engine, &tasks, i]() {
             auto task = engine.add_task("test://example.com/file" + std::to_string(i) + ".bin",
-                                        falcon::DownloadOptions{});
+                                        isolated_options());
             if (task) {
                 engine.start_task(task->id());
             }
@@ -729,29 +778,29 @@ TEST(DownloadEngineTest, AddTaskAsIdDefenses) {
 
     // 空 URL → InvalidURLException
     EXPECT_THROW(
-        static_cast<void>(engine.add_task_as_id(1, "", falcon::DownloadOptions{})),
+        static_cast<void>(engine.add_task_as_id(1, "", isolated_options())),
         falcon::InvalidURLException);
     // 无 handler 的 URL → UnsupportedProtocolException
     EXPECT_THROW(static_cast<void>(engine.add_task_as_id(
-                     1, "noscheme", falcon::DownloadOptions{})),
+                     1, "noscheme", isolated_options())),
                  falcon::UnsupportedProtocolException);
 
     // id 已被占用 → nullptr（不抛异常）
     auto existing =
-        engine.add_task("test://example.com/file.bin", falcon::DownloadOptions{});
+        engine.add_task("test://example.com/file.bin", isolated_options());
     ASSERT_NE(existing, nullptr);
     auto clash = engine.add_task_as_id(
-        existing->id(), "test://example.com/other.bin", falcon::DownloadOptions{});
+        existing->id(), "test://example.com/other.bin", isolated_options());
     EXPECT_EQ(clash, nullptr);
 
     // 注入 id=100 成功后，自动分配的下一个 id 必然被推到 100 之上
     constexpr falcon::TaskId injected_id = 100;
     auto injected = engine.add_task_as_id(
-        injected_id, "test://example.com/injected.bin", falcon::DownloadOptions{});
+        injected_id, "test://example.com/injected.bin", isolated_options());
     ASSERT_NE(injected, nullptr);
     EXPECT_EQ(injected->id(), injected_id);
 
-    auto next = engine.add_task("test://example.com/next.bin", falcon::DownloadOptions{});
+    auto next = engine.add_task("test://example.com/next.bin", isolated_options());
     ASSERT_NE(next, nullptr);
     EXPECT_GT(next->id(), injected_id);
 }
@@ -763,21 +812,21 @@ TEST(DownloadEngineTest, OutputFilenameVariants) {
     engine.register_handler(std::make_unique<TestProtocolHandler>());
 
     {
-        falcon::DownloadOptions options;
+        auto options = isolated_options();
         options.output_filename = "custom.bin";
         auto task = engine.add_task("test://example.com/path/file.bin", options);
         ASSERT_NE(task, nullptr);
-        EXPECT_EQ(task->output_path(), "custom.bin");
+        EXPECT_EQ(std::filesystem::path(task->output_path()).filename(), "custom.bin");
     }
     {
-        auto task = engine.add_task("test://h/pkg.bin?sig=1", falcon::DownloadOptions{});
+        auto task = engine.add_task("test://h/pkg.bin?sig=1", isolated_options());
         ASSERT_NE(task, nullptr);
-        EXPECT_EQ(task->output_path(), "pkg.bin");
+        EXPECT_EQ(std::filesystem::path(task->output_path()).filename(), "pkg.bin");
     }
     {
-        auto task = engine.add_task("test://h/?q=1", falcon::DownloadOptions{});
+        auto task = engine.add_task("test://h/?q=1", isolated_options());
         ASSERT_NE(task, nullptr);
-        EXPECT_EQ(task->output_path(), "download");
+        EXPECT_EQ(std::filesystem::path(task->output_path()).filename(), "download");
     }
 }
 
@@ -799,7 +848,7 @@ TEST(DownloadEngineTest, CreateDirectoryFailureThrows) {
     }
     ASSERT_TRUE(std::filesystem::is_regular_file(blocker));
 
-    falcon::DownloadOptions options;
+    auto options = isolated_options();
     options.output_directory = blocker.string();
     options.output_filename = "out.bin";
     options.create_directory = true;
@@ -833,7 +882,7 @@ TEST(DownloadEngineTest, CreateDirectoryFailureThrows) {
 //     // 添加一些任务
 //     for (int i = 0; i < 5; ++i) {
 //         engine.add_task("test://example.com/file" + std::to_string(i) + ".bin",
-//                        falcon::DownloadOptions{});
+//                        isolated_options());
 //     }
 //
 //     EXPECT_EQ(engine.get_all_tasks().size(), 5u);
@@ -856,7 +905,7 @@ TEST(DownloadEngineTest, AddTasksSkipsFailedUrlAndContinues) {
         {"test://example.com/first.bin",
          "http://unregistered.example.com/no-handler.bin",
          "test://example.com/second.bin"},
-        falcon::DownloadOptions{});
+        isolated_options());
 
     ASSERT_EQ(tasks.size(), 2u);
     EXPECT_NE(tasks[0], nullptr);
