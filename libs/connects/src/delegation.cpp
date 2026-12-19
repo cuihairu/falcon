@@ -39,6 +39,7 @@ std::string describe_lease(const FetchLease& lease) {
            + " length=" + std::to_string(lease.scope.length)
            + " expires_at_ms=" + std::to_string(lease.expires_at_ms)
            + " completed_bytes=" + std::to_string(lease.completed_bytes)
+           + " grant_version=" + std::to_string(lease.grant_version)
            + " renewals=" + std::to_string(lease.renewals)
            + " revoked=" + (lease.revoked ? "true" : "false");
 }
@@ -64,6 +65,20 @@ ClaimStatus DelegatedFetchAuthority::claim(const GroupPublicKey& requester,
         return ClaimStatus::kNotAuthorized;
     }
 
+    // 新领取前先清理已被撤权的旧租约：否则撤权后立刻重新授权并用同范围
+    // 重派时，旧租约会因“仍活跃”而误判为重复。
+    for (auto& existing : leases_) {
+        if (!existing.revoked
+            && (!permissions_.authorize(existing.requester,
+                                        existing.assistant,
+                                        Capability::kFileTransfer)
+                || existing.grant_version
+                       != permissions_.permission_version(
+                           existing.requester, existing.assistant))) {
+            existing.revoked = true;
+        }
+    }
+
     const auto now = current_ms(now_);
     const auto duplicate = std::find_if(
         leases_.begin(), leases_.end(), [&](const FetchLease& lease) {
@@ -81,6 +96,7 @@ ClaimStatus DelegatedFetchAuthority::claim(const GroupPublicKey& requester,
     lease.requester = requester;
     lease.assistant = assistant;
     lease.scope = scope;
+    lease.grant_version = permissions_.permission_version(requester, assistant);
     lease.expires_at_ms = now + ttl_.count();
     leases_.push_back(lease);
     out = lease;
@@ -99,7 +115,9 @@ RenewStatus DelegatedFetchAuthority::renew(
         return RenewStatus::kNotAuthorized;
     }
     if (!permissions_.authorize(it->requester, assistant,
-                                Capability::kFileTransfer)) {
+                                Capability::kFileTransfer)
+        || it->grant_version
+               != permissions_.permission_version(it->requester, assistant)) {
         it->revoked = true;
         return RenewStatus::kNotAuthorized;
     }
@@ -132,11 +150,22 @@ bool DelegatedFetchAuthority::is_authorized(
     }
     if (current_ms(now_) > it->expires_at_ms) return false;
     if (!permissions_.authorize(it->requester, assistant,
-                                Capability::kFileTransfer)) {
+                                Capability::kFileTransfer)
+        || it->grant_version
+               != permissions_.permission_version(it->requester, assistant)) {
         it->revoked = true;
         return false;
     }
     return true;
+}
+
+const FetchLease* DelegatedFetchAuthority::find_lease(
+    std::uint64_t lease_id) const {
+    const auto it = std::find_if(
+        leases_.begin(), leases_.end(), [&](const FetchLease& lease) {
+            return lease.lease_id == lease_id;
+        });
+    return it == leases_.end() ? nullptr : &*it;
 }
 
 std::vector<FetchLease> DelegatedFetchAuthority::active_leases() const {

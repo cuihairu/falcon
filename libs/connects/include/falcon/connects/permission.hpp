@@ -129,10 +129,15 @@ public:
                    const GroupPublicKey& subject,
                    Capability required) const;
 
+    /// (签发者, 主体) 的授权代次；每次 grant/revoke 递增，用于识别旧租约。
+    std::uint64_t permission_version(const GroupPublicKey& issuer,
+                                     const GroupPublicKey& subject) const;
+
 private:
     struct Node {
         DeviceIdentity identity;
         PermissionStore store;
+        std::unordered_map<std::string, std::uint64_t> versions;
     };
 
     bool issue(const GroupPublicKey& issuer,

@@ -232,6 +232,11 @@ if(FALCON_BUILD_TESTS)
         target_link_libraries(falconnects_delegation_renewal_tests PRIVATE Falcon::connects GTest::gtest_main)
         gtest_discover_tests(falconnects_delegation_renewal_tests PROPERTIES LABELS DLC-091)
 
+        # DLC-092：代取结果去重。
+        add_executable(falconnects_fetch_result_tests libs/connects/tests/fetch_result_test.cpp)
+        target_link_libraries(falconnects_fetch_result_tests PRIVATE Falcon::connects GTest::gtest_main)
+        gtest_discover_tests(falconnects_fetch_result_tests PROPERTIES LABELS DLC-092)
+
         add_executable(falcon_download_tests libs/download/tests/default_download_test.cpp)
         target_include_directories(falcon_download_tests PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/libs/protocols/tests/unit)

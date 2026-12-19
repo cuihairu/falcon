@@ -54,6 +54,7 @@ struct FetchLease {
     FetchScope scope;
     std::int64_t expires_at_ms = 0;
     std::uint64_t completed_bytes = 0;
+    std::uint64_t grant_version = 0;  ///< 领取时的 DLC-077 授权代次
     int renewals = 0;
     bool revoked = false;  ///< 一旦观察到授权被撤销即永久失效，重授不能复活旧租约
 };
@@ -89,6 +90,9 @@ public:
                        std::uint64_t lease_id) const;
 
     std::vector<FetchLease> active_leases() const;
+
+    /// 查找租约（含过期/撤销但仍保留的对象）；不存在返回 nullptr。
+    const FetchLease* find_lease(std::uint64_t lease_id) const;
 
 private:
     static bool valid_scope(const FetchScope& scope);

@@ -139,7 +139,7 @@ PermissionHub::PermissionHub(const std::vector<DeviceIdentity>& identities)
     : group_(identities), next_sequence_(identities.size(), 1) {
     nodes_.reserve(identities.size());
     for (const auto& identity : identities) {
-        nodes_.push_back(Node{identity, PermissionStore{}});
+        nodes_.push_back(Node{identity, PermissionStore{}, {}});
     }
 }
 
@@ -201,15 +201,20 @@ bool PermissionHub::revoke(const GroupPublicKey& issuer,
 bool PermissionHub::apply_record(const GroupPublicKey& target_key,
                                  const PermissionRecord& record) {
     auto* target = find_node(target_key);
+    const std::string key =
+        pair_key(record.issuer_public_key, record.subject_public_key);
     if (!target || !group_.is_online(target_key)
         || !target->store.apply(record, group_.roster(target_key))) {
         return false;
     }
+    ++target->versions[key];
     for (auto& node : nodes_) {
         if (&node == target || !group_.is_online(node.identity.public_key)) {
             continue;
         }
-        node.store.apply(record, group_.roster(node.identity.public_key));
+        if (node.store.apply(record, group_.roster(node.identity.public_key))) {
+            ++node.versions[key];
+        }
     }
     return true;
 }
@@ -221,6 +226,14 @@ bool PermissionHub::authorize(const GroupPublicKey& issuer,
     const auto* node = find_node(issuer);
     return node != nullptr
            && node->store.authorize(issuer, subject, required);
+}
+
+std::uint64_t PermissionHub::permission_version(
+    const GroupPublicKey& issuer, const GroupPublicKey& subject) const {
+    const auto* node = find_node(issuer);
+    if (!node) return 0;
+    const auto it = node->versions.find(pair_key(issuer, subject));
+    return it == node->versions.end() ? 0 : it->second;
 }
 
 }  // namespace falcon::connects
