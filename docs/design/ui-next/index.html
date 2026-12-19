@@ -5,12 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Falcon UI · ui-next 设计原型</title>
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="catalog.css">
+<link rel="stylesheet" href="nearby.css">
 </head>
 <body>
 
 <!-- ============ 图标 sprite ============ -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
 <defs>
+  <g id="i-message" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+    <path d="M7 3.5h10a5 5 0 0 1 5 5v5a5 5 0 0 1-5 5h-6L5 22v-4a5 5 0 0 1-3-4.5v-5a5 5 0 0 1 5-5Z"/>
+    <path d="M8 11h.01M12 11h.01M16 11h.01" stroke-width="2.4" stroke-linecap="round"/>
+  </g>
   <g id="i-upload" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3m-4 4 4-4 4 4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></g>
   <g id="i-seed" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21v-7C12 8 15 4 22 4c0 6-3 10-10 10ZM12 17C5 17 2 14 2 8c6 0 10 3 10 9Z"/></g>
   <g id="i-download" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></g>
@@ -64,7 +70,7 @@
       <button data-mode="system">跟随系统</button>
     </span>
   </div>
-  <select id="screens" aria-label="逐屏预览"></select><label><input type="checkbox" id="emptyDemo"> 空队列</label><a href="review.html" target="_blank">原版对照 ↗</a>
+  <select id="screens" aria-label="逐屏预览"></select><label><input type="checkbox" id="emptyDemo"> 空队列</label><select id="scenario" aria-label="预览场景"><option value="">正常运行</option><option value="offline">引擎断开</option><option value="disk">磁盘不足</option><option value="denied">权限不足</option><option value="sendFailed">设备发送失败</option><option value="done">下载完成</option></select><a href="review.html" target="_blank">原版对照 ↗</a>
   <div class="spacer"></div>
   <span class="scale-note">1120 × 720</span>
 </div>
@@ -75,7 +81,7 @@
 
   <!-- 顶栏 -->
   <div class="topbar">
-    <div class="logo"><span class="mark"><img width="22" height="22" class="brand-icon" src="falcon.svg" alt=""></span>Falcon</div>
+    <button id="navToggle" aria-label="收起侧栏" aria-expanded="true" title="收起侧栏">☰</button><div class="logo"><span class="mark"><img width="22" height="22" class="brand-icon" src="falcon.svg" alt=""></span>Falcon</div>
     <div class="global-search" id="globalSearch">
       <svg viewBox="0 0 24 24" class="ico" style="width:15px;height:15px;flex:0 0 15px"><use href="#i-search"/></svg>
       <input id="searchInput" type="text" placeholder="搜索下载和云盘，或粘贴链接" autocomplete="off">
@@ -89,51 +95,62 @@
 
     <div class="spacer"></div>
 
+    <button id="messagesButton" aria-label="消息" title="消息"><svg class="ico" viewBox="0 0 24 24"><use href="#i-message"/></svg><span id="messageBadge">2</span></button>
+    <button class="profile-link" data-go="account" title="我的账号" aria-label="我的账号"><svg class="ico" viewBox="0 0 24 24"><use href="#i-user"/></svg></button>
     <div class="win-ctl">
       <button class="icon-btn">─</button><button class="icon-btn">□</button><button class="icon-btn">×</button>
     </div>
   </div>
 
+  <div id="condition" role="status" hidden></div>
   <div class="body">
     <!-- 侧栏 -->
     <aside class="sidebar">
       <nav class="side-scroll" aria-label="主导航">
       <details class="nav-group" data-group="downloads" open>
         <summary class="g-title">我的下载<svg viewBox="0 0 24 24" class="ico"><use href="#i-chevron-right"/></svg></summary>
-        <div class="nav-item active" data-screen="download-card"><svg viewBox="0 0 24 24" class="ico"><use href="#i-download"/></svg>下载中<span class="badge">4</span></div>
+        <div class="nav-item active" data-screen="download-card"><svg viewBox="0 0 24 24" class="ico"><use href="#i-download"/></svg>下载任务<span class="badge">4</span></div>
         <div class="nav-item" data-screen="completed"><svg viewBox="0 0 24 24" class="ico"><use href="#i-check"/></svg>已完成</div>
         <div class="nav-item" data-screen="recycle"><svg viewBox="0 0 24 24" class="ico"><use href="#i-trash"/></svg>回收站</div>
       </details>
       <details class="nav-group" data-group="uploads" open>
         <summary class="g-title">我的上传<svg viewBox="0 0 24 24" class="ico"><use href="#i-chevron-right"/></svg></summary>
-        <div class="nav-item" data-screen="uploading"><svg viewBox="0 0 24 24" class="ico"><use href="#i-upload"/></svg>上传中</div>
-        <div class="nav-item" data-screen="seeding"><svg viewBox="0 0 24 24" class="ico"><use href="#i-seed"/></svg>做种中</div>
+        <div class="nav-item" data-screen="uploading"><svg viewBox="0 0 24 24" class="ico"><use href="#i-upload"/></svg>上传任务<span id="uploadBadge" class="badge"></span></div>
         <div class="nav-item" data-screen="upload-history"><svg viewBox="0 0 24 24" class="ico"><use href="#i-history"/></svg>上传历史</div>
       </details>
-      <details class="nav-group" data-group="shares" open>
+      <details class="nav-group" data-group="shares">
         <summary class="g-title">我的分享<svg viewBox="0 0 24 24" class="ico"><use href="#i-chevron-right"/></svg></summary>
         <div class="nav-item" data-screen="share-management"><svg viewBox="0 0 24 24" class="ico"><use href="#i-link"/></svg>分享管理</div>
         <div class="nav-item" data-screen="airdrop"><svg viewBox="0 0 24 24" class="ico"><use href="#i-qr"/></svg>隔空传送</div>
         <div class="nav-item" data-screen="share-groups"><svg viewBox="0 0 24 24" class="ico"><use href="#i-users"/></svg>分享组</div>
         <div class="nav-item" data-screen="share-records"><svg viewBox="0 0 24 24" class="ico"><use href="#i-history"/></svg>分享记录</div>
       </details>
-      <details class="nav-group" data-group="space" open>
+      <details class="nav-group" data-group="space">
         <summary class="g-title">发现与空间<svg viewBox="0 0 24 24" class="ico"><use href="#i-chevron-right"/></svg></summary>
         <div class="nav-item" data-screen="discovery"><svg viewBox="0 0 24 24" class="ico"><use href="#i-compass"/></svg>资源发现</div>
+        <div class="nav-item" data-screen="following"><svg viewBox="0 0 24 24" class="ico"><use href="#i-users"/></svg>我的关注<span class="badge" id="followingCount"></span></div>
+        <div class="nav-item" data-screen="favorites"><svg viewBox="0 0 24 24" class="ico"><use href="#i-star"/></svg>我的收藏<span class="badge" id="favoritesCount"></span></div>
         <div class="nav-item" data-screen="cloud"><svg viewBox="0 0 24 24" class="ico"><use href="#i-cloud"/></svg>云盘空间</div>
       </details>
-      <details class="nav-group" data-group="devices" open>
+      <details class="nav-group" data-group="devices">
         <summary class="g-title">设备与节点<svg viewBox="0 0 24 24" class="ico"><use href="#i-chevron-right"/></svg></summary>
+        <div class="nav-item" data-screen="nearby"><svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M8 8a5.7 5.7 0 0 0 0 8m8-8a5.7 5.7 0 0 1 0 8M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></svg>附近设备</div>
         <div class="nav-item" data-screen="cross-device"><svg viewBox="0 0 24 24" class="ico"><use href="#i-devices"/></svg>跨设备</div>
         <div class="nav-item" data-screen="nas-nodes"><svg viewBox="0 0 24 24" class="ico"><use href="#i-server"/></svg>我的设备</div>
       </details>
-      <details class="nav-group" data-group="social" open>
+      <details class="nav-group" data-group="social">
         <summary class="g-title">账号与社交<svg viewBox="0 0 24 24" class="ico"><use href="#i-chevron-right"/></svg></summary>
+        <div class="nav-item" data-screen="profile"><svg viewBox="0 0 24 24" class="ico"><use href="#i-user"/></svg>我的主页</div>
         <div class="nav-item" data-screen="account"><svg viewBox="0 0 24 24" class="ico"><use href="#i-user"/></svg>我的账号</div>
+        <div class="nav-item" data-screen="messages"><svg viewBox="0 0 24 24" class="ico"><use href="#i-message"/></svg>消息<span class="badge" id="messageNavBadge">2</span></div>
         <div class="nav-item" data-screen="friends"><svg viewBox="0 0 24 24" class="ico"><use href="#i-users"/></svg>我的好友</div>
       </details>
       </nav>
       <div class="nav-item" data-screen="settings"><svg viewBox="0 0 24 24" class="ico"><use href="#i-settings"/></svg>偏好设置</div>
+      <div id="sideRates" role="group" aria-label="实时传输速度">
+        <button id="sideDown"><svg viewBox="0 0 24 24" class="ico"><use href="#i-download"/></svg>下载<b></b></button>
+        <button id="sideUp"><svg viewBox="0 0 24 24" class="ico"><use href="#i-upload"/></svg>上传<b></b></button>
+      </div>
     </aside>
 
     <!-- 内容区 -->
@@ -142,14 +159,14 @@
       <!-- ===== 下载中（卡片） ===== -->
       <section class="screen active" data-screen="download-card">
         <div class="page-head">
-          <h1>下载中</h1><div class="spacer"></div>
+          <h1>下载任务</h1><div class="spacer"></div>
           <input class="input filter" type="search" placeholder="筛选任务名称" aria-label="筛选任务名称">
           <button class="btn sm stats-entry" data-go="download-stats">下载统计</button>
           <div class="segmented"><button data-go="download-card">卡片</button><button data-go="download-table">列表</button></div>
         </div>
         <div class="toolbar">
           <div class="states" aria-label="任务状态"></div><div class="spacer"></div>
-          <button class="btn sm batch"></button>
+          <div class="batch"></div>
         </div>
         <div class="queue" data-view="card"></div>
 
@@ -158,14 +175,14 @@
       <!-- ===== 下载中（表格） ===== -->
       <section class="screen" data-screen="download-table">
         <div class="page-head">
-          <h1>下载中</h1><div class="spacer"></div>
+          <h1>下载任务</h1><div class="spacer"></div>
           <input class="input filter" type="search" placeholder="筛选任务名称" aria-label="筛选任务名称">
           <button class="btn sm stats-entry" data-go="download-stats">下载统计</button>
           <div class="segmented"><button data-go="download-card">卡片</button><button data-go="download-table">列表</button></div>
         </div>
         <div class="toolbar">
           <div class="states" aria-label="任务状态"></div><div class="spacer"></div>
-          <button class="btn sm batch"></button>
+          <div class="batch"></div>
         </div>
         <div class="queue" data-view="table"></div>
 
@@ -275,7 +292,7 @@
       <!-- ===== 资源发现 ===== -->
       <section class="screen" data-screen="discovery">
         <div class="page-head">
-          <h1>资源发现</h1><div class="spacer"></div><button class="btn sm" data-go="settings" data-anchor="engines">管理资源站</button>
+          <h1>资源发现</h1><button class="btn sm" data-go="catalog">公开资源与用户</button><div class="spacer"></div><button class="btn sm" data-go="settings" data-anchor="engines">管理资源站</button>
         </div>
         <div class="section-card">
           <div class="row wrap">
@@ -422,7 +439,7 @@
             <div class="avatar lg">F</div>
             <div class="p-info"><b>Falcon 用户</b><div class="muted tiny">ID: 8f2c…9a1d · 邮箱登录</div></div>
             <div class="spacer"></div>
-            <button class="btn sm" id="editProfileBtn" data-go="edit-profile">编辑资料</button>
+            <button class="btn sm" data-go="profile">我的主页</button><button class="btn sm" id="editProfileBtn" data-go="edit-profile">编辑资料</button>
           </div>
           <div class="profile-stats">
             <div><b>3</b><span>绑定设备</span></div>
@@ -460,9 +477,26 @@
         </div>
         <div class="section-card">
           <div class="row"><div><h3 style="margin:0">我的好友</h3><div class="muted tiny">3 人 · 好友之间可直接隔空传送，无需每次输码</div></div><div class="spacer"></div></div>
-          <div class="friend-row"><div class="avatar">Z</div><div class="f-info"><b>zhang</b><small>2 台设备 · 最近传送 3 天前</small></div><div class="spacer"></div><span class="tag ok">在线</span><button class="btn sm">传送文件</button></div>
-          <div class="friend-row"><div class="avatar">W</div><div class="f-info"><b>wang</b><small>1 台设备 · 最近传送 昨天</small></div><div class="spacer"></div><span class="tag gray">离线</span><button class="btn sm">传送文件</button></div>
-          <div class="friend-row"><div class="avatar">C</div><div class="f-info"><b>chen</b><small>3 台设备 · 在 1 个分享组中</small></div><div class="spacer"></div><span class="tag ok">在线</span><button class="btn sm">传送文件</button></div>
+          <div class="friend-row"><div class="avatar">Z</div><div class="f-info"><b>zhang</b><small>2 台设备 · 最近传送 3 天前</small></div><div class="spacer"></div><span class="tag ok">在线</span><button class="btn sm message-friend">发消息</button><button class="btn sm">传送文件</button></div>
+          <div class="friend-row"><div class="avatar">W</div><div class="f-info"><b>wang</b><small>1 台设备 · 最近传送 昨天</small></div><div class="spacer"></div><span class="tag gray">离线</span><button class="btn sm message-friend">发消息</button><button class="btn sm" disabled>传送文件</button></div>
+          <div class="friend-row"><div class="avatar">C</div><div class="f-info"><b>chen</b><small>3 台设备 · 在 1 个分享组中</small></div><div class="spacer"></div><span class="tag ok">在线</span><button class="btn sm message-friend">发消息</button><button class="btn sm">传送文件</button></div>
+        </div>
+      </section>
+
+      <!-- ===== 好友消息 ===== -->
+      <section class="screen" data-screen="messages">
+        <div class="page-head"><h1>消息</h1><div class="spacer"></div><button id="markAllRead" class="btn sm">全部标为已读</button></div>
+        <div class="messenger">
+          <aside class="message-list">
+            <label class="message-search"><svg class="ico" viewBox="0 0 24 24"><use href="#i-search"/></svg><input aria-label="搜索好友" id="messageSearch" class="input" type="search" placeholder="搜索好友"></label>
+            <div class="message-threads"></div>
+          </aside>
+          <section class="conversation" aria-label="好友对话">
+            <header class="conversation-head"></header>
+            <div class="conversation-body" aria-live="polite"></div>
+            <form class="composer"><textarea class="input" aria-label="输入消息" rows="2" placeholder="输入消息…"></textarea><button class="btn primary" type="submit">发送</button></form>
+            <small class="message-note">仅本次预览可见，不会发给好友</small>
+          </section>
         </div>
       </section>
 
@@ -474,9 +508,13 @@
         </div>
         <div class="section-card">
           <h3>发送文件</h3>
-          <div class="row wrap"><select class="input" id="receiver" aria-label="选择接收方"><option>我的 MacBook</option><option>zhang</option><option disabled>wang（离线）</option><option>chen</option></select>
+          <div class="row wrap"><select class="input" id="receiver" aria-label="选择接收方"><optgroup label="我的设备与好友"><option>我的 MacBook</option><option>zhang</option><option disabled>wang（离线）</option><option>chen</option></optgroup><optgroup id="lanRecipients" label="附近设备"></optgroup></select>
           <input type="file" id="transferFile" aria-label="选择文件"><button class="btn primary" id="prepare">预览发送</button></div>
           <p id="transferStatus" class="muted">仅预览文件与接收方，文件不会离开本机。链接传送暂不可用。</p>
+        </div>
+        <div class="section-card">
+          <div class="row lan-heading"><h3>附近设备</h3><div class="spacer"></div><button class="btn sm ghost" data-go="nearby">查看全部设备 ›</button></div>
+          <div class="row wrap" id="lanPicker"></div>
         </div>
         <div class="section-card">
           <h3>临时传送</h3>
@@ -567,9 +605,9 @@
 
       <section class="screen" data-screen="settings">
         <div class="page-head">
-          <h1>偏好设置</h1><div class="spacer"></div><span class="muted">更改仅在本次预览生效</span>
+          <h1>偏好设置</h1><div class="spacer"></div><span class="muted">仅影响原型预览</span>
         </div>
-        <div class="settings-tabs segmented"></div>
+        <div class="settings-tabs"></div>
         <div class="section-card">
           <h3>外观</h3>
           <div class="setting-row"><div class="s-label">主题色<div class="s-desc">浅色和深色分别适配</div></div><div class="s-ctrl"><div class="theme-picker" role="group" aria-label="主题色"></div><span class="muted tiny" id="themeName">暖橙（默认）</span></div></div>
@@ -578,20 +616,26 @@
             <button data-mode="dark">深色</button>
             <button data-mode="system">跟随系统</button>
           </span></div></div>
-          <div class="setting-row"><div class="s-label" id="statsLabel">显示全局状态栏<div class="s-desc">在窗口底部显示传输和设备状态，右键可选择显示项目</div></div><button class="switch on" role="switch" aria-checked="true" aria-labelledby="statsLabel" id="statsSwitch"></button></div>
+          <div class="setting-row">
+            <div class="s-label" id="statsLabel">状态栏位置<div class="s-desc" id="statusHint">在左侧菜单下方显示实时下载和上传速度</div></div>
+            <div class="status-position" role="group" aria-labelledby="statsLabel">
+              <button data-position="sidebar" aria-pressed="true">侧栏底部</button>
+              <button data-position="bottom" aria-pressed="false">窗口底部</button>
+            </div>
+          </div>
           <div class="setting-row"><div class="s-label">任务列表视图</div><div class="s-ctrl"><div class="segmented"><button class="active">卡片视图（默认）</button><button>列表视图</button></div></div></div>
         </div>
         <div class="section-card">
-          <h3>剪切板监听</h3>
-          <div class="setting-row"><div class="s-label">自动检测剪切板链接<div class="s-desc">自动识别下载链接（HTTP、FTP、磁力链等）</div></div><div class="s-ctrl"><div class="check on" data-ck>✓</div></div></div>
+          <h3>浏览器与剪贴板</h3>
+          <div class="setting-row"><div class="s-label">自动检测剪贴板链接<div class="s-desc">自动识别下载链接（HTTP、FTP、磁力链等）</div></div><div class="s-ctrl"><div class="check on" data-ck>✓</div></div></div>
           <div class="setting-row"><div class="s-label">检测间隔</div><div class="s-ctrl"><input class="input" style="width:110px" value="1000"><span class="muted tiny">ms（避免重复触发）</span></div></div>
         </div>
         <div class="section-card">
           <h3>下载</h3>
           <div class="setting-row"><div class="s-label">默认下载目录</div><div class="s-ctrl"><input class="input" value="/home/cui/Downloads"><button class="btn sm">浏览…</button></div></div>
-          <div class="setting-row"><div class="s-label">最大并发下载数</div><div class="s-ctrl"><input class="input" style="width:80px" value="3"></div></div>
+          <div class="setting-row"><div class="s-label">最大并发下载数</div><div class="s-ctrl"><input id="maxActive" aria-label="最大并发下载数" type="number" min="1" max="99" required class="input" style="width:80px" value="3"></div></div>
           <div class="setting-row">单任务限速<input class="input limit" aria-label="单任务限速" value="1.50 MB/s" data-kb="1536"></div>
-          <div class="setting-row">全局限速<input class="input limit" id="downloadLimit" aria-label="全局限速" value="不限速" data-kb="0"></div>
+          <div class="setting-row">全局下载限速<input class="input limit" id="downloadLimit" aria-label="全局限速" value="不限速" data-kb="0"></div>
           <div class="muted">编辑时输入 KB/s，0 表示不限速。</div>
         </div>
         <div class="section-card" id="engines">
@@ -611,15 +655,17 @@
           <div class="setting-row"><div class="s-label">代理<div class="s-desc">出站代理（可选）</div></div><div class="s-ctrl"><div class="switch" data-sw></div></div></div>
         </div>
         <div class="section-card">
-          <h3>种子 (BitTorrent)</h3>
+          <h3>上传与做种</h3>
           <div class="setting-row"><div class="s-label">下载完成后自动做种<div class="muted tiny">仅影响新建的 BT 任务。关闭后仍可在「已完成」手动开始。</div></div><div class="s-ctrl"><button type="button" class="switch on" role="switch" aria-checked="true" aria-label="下载完成后自动做种" id="autoSeed" data-sw></button></div></div>
           <div class="setting-row"><div class="s-label">做种份额比</div><div class="s-ctrl"><input id="seedRatio" class="input" style="width:90px" value="1.00"></div></div>
           <div class="setting-row"><div class="s-label">做种时长</div><div class="s-ctrl"><input class="input" style="width:120px" value="不限时"></div></div>
         </div>
-        <div class="section-card" id="connectionSettings"><h3>连接</h3>          <div class="setting-row"><div class="s-label">Daemon 模式 / RPC</div><div class="s-ctrl"><div class="switch on" data-sw></div><input class="input" style="width:160px" value="127.0.0.1:6800"></div></div>
-          <p class="muted">切换运行模式后，下次启动生效。</p>
+        <div class="section-card" id="connectionSettings"><h3>网络连接</h3>          <div class="setting-row"><div class="s-label">Daemon 模式 / RPC</div><div class="s-ctrl"><div class="switch on" data-sw></div><input class="input" style="width:160px" value="127.0.0.1:6800"></div></div>
+          <p class="muted">此处仅模拟切换运行模式。</p>
+          <div class="setting-row">自动发现附近设备<button class="switch" role="switch" aria-label="自动发现附近设备" data-lan="scan"></button></div>
+          <div class="setting-row">允许附近设备发现本机<button class="switch" role="switch" aria-label="允许附近设备发现本机" data-lan="visible"></button></div>
         </div>
-        <div class="section-card"><h3>更新</h3>
+        <div class="section-card"><h3>关于与更新</h3>
           <div class="setting-row">自动检查更新<div class="switch on" data-sw></div></div>
           <div class="setting-row">更新渠道<select class="input" aria-label="更新渠道"><option>稳定版 · Release</option><option>开发版 · 每日构建</option></select></div>
           <div class="setting-row">检测周期<select class="input" aria-label="检测周期"><option>每天</option><option>每 3 天</option><option>每周</option></select></div>
@@ -737,7 +783,7 @@
             <div class="center" style="margin-bottom:14px"><div class="avatar lg">F</div><button class="btn sm" style="margin-top:8px">更换头像</button></div>
             <div class="m-group"><div class="g-label">昵称</div><input class="input" style="width:100%" value="Falcon 用户"></div>
             <div class="m-group">Falcon ID　<code>8f2c…9a1d</code></div>
-            <div class="m-foot"><button class="btn" data-go="account">取消</button><button class="btn primary">同步到账号</button></div>
+            <div class="m-foot"><button class="btn" data-go="account">取消</button><button class="btn primary">保存预览</button></div>
           </div>
         </div>
       </section>
@@ -900,16 +946,18 @@
       </section>
 
       <section class="screen upl" data-screen="uploading">
-        <div class="page-head"><h1>上传中</h1><div class="spacer"></div></div>
-        <div class="toolbar"><div class="segmented"></div><div class="spacer"></div>
-          <input class="input" type="search" placeholder="搜索资源名称" aria-label="搜索上传中资源">
-        </div>
-        <div class="upl-results"></div>
-      </section>
-      <section class="screen upl" data-screen="seeding">
-        <div class="page-head"><h1>做种中</h1><div class="spacer"></div></div>
-        <div class="toolbar"><div class="segmented"></div><div class="spacer"></div>
-          <input class="input" type="search" placeholder="搜索资源名称" aria-label="搜索做种中资源">
+        <div class="page-head"><h1>上传任务</h1><div class="spacer"></div></div>
+        <div class="states" role="group" aria-label="上传状态"></div>
+        <div class="toolbar upload-filters">
+          <label>类型<select id="uploadKind" class="input">
+            <option value="">全部类型</option><option>下载时上传</option><option>完成后做种</option><option>主动发送</option>
+          </select></label>
+          <label>协议<select id="uploadProtocol" class="input">
+            <option value="">全部协议</option><option value="BT">BitTorrent</option><option>P2SP</option><option>设备传输</option>
+          </select></label>
+          <button id="clearUploads" class="btn sm ghost" hidden>重置</button>
+          <div class="spacer"></div>
+          <input class="input" type="search" placeholder="搜索资源名称" aria-label="搜索上传任务">
         </div>
         <div class="upl-results"></div>
       </section>
@@ -920,20 +968,38 @@
         </div>
         <div class="upl-results"></div>
       </section>
-      <section class="screen" data-screen="share-management">
-        <div class="page-head"><h1>分享管理</h1></div>
-        <div class="blank"><svg viewBox="0 0 24 24" class="ico"><use href="#i-link"/></svg><strong>暂无分享链接</strong>你创建的分享链接会显示在这里。</div>
+      <section class="screen library" data-screen="share-management"><h1>分享管理</h1></section>
+      <section class="screen library" data-screen="profile"><h1>个人主页</h1></section>
+      <section class="screen library" data-screen="following"><h1>我的关注</h1></section>
+      <section class="screen library" data-screen="favorites"><h1>我的收藏</h1></section>
+      <section class="screen library" data-screen="catalog"><h1>公开资源与用户</h1></section>
+      <section class="screen library" data-screen="resource"><h1>资源详情</h1></section>
+      <section class="screen" data-screen="nearby">
+        <div class="page-head"><h1>附近设备</h1><div class="spacer"></div>
+          <button class="btn sm" data-go="add-node">手动添加</button>
+          <button class="btn sm primary" id="lanRefresh"><svg class="ico" viewBox="0 0 24 24"><use href="#i-refresh"/></svg>刷新</button>
+        </div>
+        <div class="section-card row wrap lan-local">
+          <span class="lan-icon"><svg class="ico" viewBox="0 0 24 24"><use href="#i-devices"/></svg></span>
+          <div><strong>书房电脑 · 本机</strong><small id="lanStatus" aria-live="polite"></small></div>
+          <div class="spacer"></div>
+          <label class="row">自动发现<button class="switch" role="switch" data-lan="scan"></button></label>
+          <label class="row">允许被发现<button class="switch" role="switch" data-lan="visible"></button></label>
+        </div>
+        <div class="row wrap" id="lanFilters" aria-label="按连接方式筛选"></div>
+        <div id="lanResults"></div>
+        <p class="muted tiny">仅显示当前局域网内可发现的设备。临时传送需对方确认，不会自动配对。</p>
       </section>
     </main>
   </div>
-  <footer id="statusBar" aria-label="全局状态栏">
-    <button data-status="下载" id="statusDownload"><svg class="ico" viewBox="0 0 24 24"><use href="#i-download"/></svg><span class="caption">下载</span><b id="runningSpeed"></b>· <span id="runningCount"></span> 项</button>
-    <button data-status="上传" data-go="uploading"><svg class="ico" viewBox="0 0 24 24"><use href="#i-upload"/></svg><span class="caption">上传</span><b id="upRate"></b>· <span id="upCount"></span> 项</button>
-    <button data-status="做种" data-go="seeding" title="查看做种任务"><svg class="ico" viewBox="0 0 24 24"><use href="#i-seed"/></svg>做种 <span id="seedCount"></span></button>
+  <footer hidden id="statusBar" aria-label="全局状态栏">
+    <button data-status="下载" id="statusDownload"><svg class="ico" viewBox="0 0 24 24"><use href="#i-download"/></svg><span class="caption">下载</span><b id="runningSpeed"></b></button><button data-count="下载" title="查看下载任务"><span id="runningCount"></span> 项</button>
+    <button data-status="上传"><svg class="ico" viewBox="0 0 24 24"><use href="#i-upload"/></svg><span class="caption">上传</span><b id="upRate"></b></button><button data-count="上传" title="查看上传任务"><span id="upCount"></span> 项</button>
+    <button data-status="做种" title="查看做种任务"><svg class="ico" viewBox="0 0 24 24"><use href="#i-seed"/></svg>做种 <span id="seedCount"></span></button>
     <span class="spacer"></span>
-    <button data-status="分享" data-go="share-management" title="管理有效分享链接"><svg class="ico" viewBox="0 0 24 24"><use href="#i-link"/></svg>分享 0</button>
+    <button data-status="分享" title="管理有效分享链接"><svg class="ico" viewBox="0 0 24 24"><use href="#i-link"/></svg>分享 0</button>
     <button data-status="在线设备" data-go="nas-nodes" title="查看在线设备（含本机）"><svg class="ico" viewBox="0 0 24 24"><use href="#i-devices"/></svg>在线设备 3</button>
-    <button data-status="引擎" data-go="settings" data-anchor="connectionSettings" title="打开连接设置"><i class="live-dot"></i><span id="engineMode">Daemon</span></button>
+    <button data-status="引擎" data-go="settings" data-anchor="connectionSettings" title="打开连接设置"><i class="live-dot"></i><span id="engineMode">远程引擎</span></button>
     <button id="statusMore" aria-label="自定义状态栏" popovertarget="statusOptions">•••</button>
     <div id="statusOptions" popover>
       <strong>状态栏显示项目</strong>
@@ -962,6 +1028,11 @@
   </form>
 </dialog>
 <dialog id="uploadDialog" aria-labelledby="uploadTitle"></dialog>
+<dialog id="actionBox" aria-labelledby="actionTitle"><header><h2 id="actionTitle"></h2><button class="btn sm ghost" onclick="this.closest('dialog').close()">关闭</button></header><p></p><div class="fields"></div><footer></footer></dialog>
+<dialog id="libraryEditor" class="library" aria-labelledby="editorTitle"></dialog>
+<dialog id="lanDialog" aria-labelledby="lanTitle"></dialog>
+<script src="nearby.js"></script>
+<script src="catalog.js"></script>
 <script src="app.js"></script>
 <script src="uploads.js"></script>
 </body>

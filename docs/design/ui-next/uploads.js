@@ -4,8 +4,8 @@
   const dialog = $('#uploadDialog');
   const resources = [
     {id:'debian', name:'debian-12.8.0-amd64-netinst.iso', type:'BT', rate:1229, cap:2048, peers:6, mb:1095, size:672, time:'3 小时 12 分', goal:2},
-    {name:'ubuntu-24.04.3-desktop-amd64.iso', type:'P2SP', rate:768, cap:1024, peers:4, mb:436, time:'28 分', partial:true},
-    {name:'fedora-workstation-live.x86_64.iso', type:'BT', rate:384, cap:0, peers:2, mb:185, time:'16 分', partial:true},
+    {resourceId:'ubuntu',name:'ubuntu-24.04.3-desktop-amd64.iso', type:'P2SP', rate:768, cap:1024, peers:4, mb:436, time:'28 分', partial:true},
+    {resourceId:'fedora',name:'fedora-workstation-live.x86_64.iso', type:'BT', rate:384, cap:0, peers:2, mb:185, time:'16 分', partial:true},
     {id:'dataset', name:'dataset-sample.zip', type:'BT', rate:0, cap:512, peers:0, mb:960, size:1200, time:'1 天 5 小时', goal:1.5},
     {id:'mint', name:'linuxmint-22-cinnamon.iso', type:'BT', size:2765, cap:0, result:'未做种'},
     {id:'arch', name:'archlinux-x86_64.iso', type:'BT', size:1225, cap:0, result:'达到分享率'},
@@ -39,6 +39,7 @@
     dialog.showModal();
   }
   dialog.onkeydown=e=>e.stopPropagation();
+  $('#capEntry').onclick = $('#upRate').parentElement.onclick = $('#sideUp').onclick = () => editLimit();
   function editLimit(row) {
     open(row?'资源上传限速':'全局上传限速',`
       <p>${row?row.name:'所有 BT 和 P2SP 任务共享此上限'}</p>
@@ -62,12 +63,8 @@
     e.currentTarget.setAttribute('aria-checked',String(e.currentTarget.classList.contains('on')));
   });
   function showSeed(row) {
-    const state=pages.find(p=>p.key==='seeding');
-    state.filter='全部';
-    state.query.value='';
-    render();
-    $('.nav-item[data-screen="seeding"]').click();
-    const target=state.page.querySelector('[data-resource="'+row.id+'"]');
+    navigate('全部',seedKind);
+    const target=current.page.querySelector('[data-resource="'+row.id+'"]');
     target.scrollIntoView({block:'nearest'});
     target.tabIndex=-1;
     target.focus({preventScroll:true});
@@ -78,12 +75,12 @@
     open(row.result==='未做种'?'开始做种':'重新做种',`<p>${row.name}</p>
       <p>使用原种子和本地文件，校验通过后等待其他用户连接。</p>
       <label>本次目标分享率<input class="input" type="number" min="0.01" step="0.01" required value="${goal.toFixed(2)}"></label>
-      <small>本次从 0 开始计算，达到目标后停止。上传限速为${limit(row.cap)}，可在「做种中」调整。</small>
+      <small>本次从 0 开始计算，达到目标后停止。上传限速为${limit(row.cap)}，可在「上传任务」中调整。</small>
       <footer></footer>`);
     const input=dialog.querySelector('input');
     dialog.querySelector('footer').append(action('取消',()=>dialog.close()),action('开始做种',()=>{
       if(!input.reportValidity()) return;
-      Object.assign(row,{goal:input.valueAsNumber,paused:false,rate:0,peers:0,mb:0,time:'0 分',result:null,end:null});
+      Object.assign(row,{goal:input.valueAsNumber,hours:0,paused:false,rate:0,peers:0,mb:0,time:'0 分',result:null,end:null});
       dialog.close();
       showSeed(row);
     },'btn primary'));
@@ -97,6 +94,7 @@
       showSeed(row);
     },row.result||row.paused?'btn sm':'tag '+(row.live?'ok':'info'));
     button.title=row.result|| (row.paused?'恢复上传':'查看做种详情');
+    button.disabled=['offline','denied'].includes($('#scenario').value);
     cell.replaceChildren(button);
   }
   function stop(row) {
@@ -138,87 +136,170 @@
     }
     plot(7);
   }
+  const kind=$('#uploadKind'), protocol=$('#uploadProtocol');
+  const seedKind='完成后做种';
+  const kindOf=r=>r.goal?seedKind:r.partial?'下载时上传':'主动发送';
   const pages = Array.from(document.querySelectorAll('.upl'),page=>{
-    const key=page.dataset.screen;
-    const state={page,key,filter:'全部',query:page.querySelector('input')};
+    const past=page.dataset.screen==='upload-history';
+    const state={page,past,filter:'全部',query:page.querySelector('input')};
     const head=page.querySelector('.page-head');
     head.append(action('上传分析',analysis));
-    if(key!=='upload-history'){
+    if(!past){
       state.cap=action('',()=>editLimit(null));
       head.append(state.cap);
     }
-    const filters=key==='seeding'?['全部','正在上传','等待连接','已暂停']:['全部','BT','P2SP'];
-    for(const f of filters) page.querySelector('.segmented').append(action(f,()=>{state.filter=f;render();},''));
+    const filters=past?['全部','BT','P2SP']:['全部','正在上传','等待连接','已暂停','失败'];
+    for(const f of filters){
+      const b=action(f,()=>{state.filter=f;render();},past?'':'state');
+      b.dataset.filter=f;
+      page.querySelector(past?'.segmented':'.states').append(b);
+    }
     state.query.oninput=render;
     return state;
   });
+  const current=pages.find(s=>!s.past);
+  function reset(filter='全部',type=''){
+    current.filter=filter;
+    current.query.value=protocol.value='';
+    kind.value=type;
+    render();
+  }
+  function navigate(filter,type){
+    $('.nav-item[data-screen="uploading"]').click();
+    reset(filter,type);
+  }
+  document.addEventListener('uploads-opened',()=>reset());
+  $('[data-count="上传"]').onclick=()=>navigate('正在上传');
+  $('[data-status="做种"]').onclick=()=>navigate('全部',seedKind);
+  $('#clearUploads').onclick=()=>reset();
+  kind.onchange=protocol.onchange=render;
+  function peers(r){
+    const count=r.live?r.peers:0;
+    const lines=Array.from({length:count},(_,i)=>'<p>节点 '+(i+1)+' · '+r.type+' · '+speed(Math.floor(r.live/count)+(i<r.live%count?1:0))+'</p>');
+    open('连接节点',lines.join('')||'<p>当前没有活动连接。</p>');
+  }
+  function goals(r){
+    open('做种目标',`<p>${r.name}</p>
+      <form><label>目标分享率<input type="number" min="0.01" step="0.01" value="${r.goal}" required></label>
+      <label>目标时长（小时，0 表示不限）<input type="number" min="0" value="${r.hours||0}" required></label>
+      <small>达到任一目标后停止做种，保留本地文件。</small>
+      <footer><button class="btn primary">保存</button></footer></form>`);
+    const form=dialog.querySelector('form');
+    form.onsubmit=e=>{
+      e.preventDefault();
+      r.goal=form.elements[0].valueAsNumber;
+      r.hours=form.elements[1].valueAsNumber;
+      dialog.close();
+      render();
+    };
+  }
+  function details(r){
+    const location=r.directory||'/home/Downloads';
+    open('上传详情',`<p>${r.name}</p><p>${kindOf(r)} · ${r.type} · ${r.status}</p>
+      <p>已上传 ${volume(r.mb)} · 连接 ${r.live?r.peers:0} 个节点</p>
+      ${r.goal?`<p>分享率 ${(r.mb/r.size).toFixed(2)} / ${r.goal} · 已做种 ${r.time} · ${r.hours?r.hours+' 小时目标':'不限时'}</p>`:''}
+      <p>文件位置 · ${location}</p>
+      <small>${r.partial?'暂停上传不会暂停下载。':r.failed?'接收方已离线，可重试发送。':'仅预览，不会打开本机目录。'}</small><footer></footer>`);
+    const add=(label,fn)=>dialog.querySelector('footer').append(action(label,()=>{dialog.close();fn();}));
+    add('连接节点',()=>peers(r));
+    if(r.goal) add('发布资源',()=>document.dispatchEvent(new CustomEvent('publish-file',{detail:{file:r.name,size:volume(r.size)}})));
+    if(r.partial)add('查看下载任务',()=>document.dispatchEvent(new CustomEvent('open-download',{detail:r.resourceId})));
+    if(r.goal){
+      add('调整做种目标',()=>goals(r));
+      add('停止做种',()=>stop(r));
+    }
+    if(!r.device)add('上传限速',()=>editLimit(r));
+  }
   function draw(state,data) {
-    const {page,key,filter,query}=state;
-    const seeds=key==='seeding', past=key==='upload-history';
-    if(state.cap) state.cap.textContent='全局限速 · '+limit(globalCap);
-    const rows=data.filter(r=>(filter==='全部'||(seeds?r.status:r.type)===filter)
-      && r.name.toLowerCase().includes(query.value.trim().toLowerCase()));
-    for(const b of page.querySelectorAll('.segmented button')){
-      b.classList.toggle('active',b.textContent===filter);
-      b.setAttribute('aria-pressed',b.textContent===filter);
+    const {page,past,filter,query}=state;
+    const seeds=!past&&kind.value===seedKind;
+    if(state.cap)state.cap.textContent='全局限速 · '+limit(globalCap);
+    const base=data.filter(r=>r.name.toLowerCase().includes(query.value.trim().toLowerCase())&&
+      (past||((!kind.value||kindOf(r)===kind.value)&&(!protocol.value||r.type===protocol.value))));
+    const matches=(r,f)=>f==='全部'||(past?r.type:r.status)===f;
+    const rows=base.filter(r=>matches(r,filter));
+    if(!past)$('#clearUploads').hidden=!(kind.value||protocol.value||query.value||filter!=='全部');
+    for(const b of page.querySelectorAll('[data-filter]')){
+      const f=b.dataset.filter;
+      b.classList.toggle('active',f===filter);
+      b.setAttribute('aria-pressed',String(f===filter));
+      if(!past)b.textContent=f+' '+base.filter(r=>matches(r,f)).length;
     }
     const out=page.querySelector('.upl-results');
     if(!rows.length){
-      out.innerHTML=`<div class="blank"><strong>${data.length?'没有匹配的资源':seeds?'暂无做种任务':past?'暂无上传记录':'暂无上传任务'}</strong></div>`;
-      if(data.length) out.firstChild.append(action('清除筛选',()=>{state.filter='全部';query.value='';render();}));
+      out.innerHTML=`<div class="blank"><strong>${data.length?'没有匹配的资源':past?'暂无上传记录':'暂无上传任务'}</strong></div>`;
+      if(data.length) out.firstChild.append(action('清除筛选',()=>{
+        if(!past)return reset();
+        state.filter='全部';query.value='';render();
+      }));
       return;
     }
     const headers=past?['资源名称','方式','已上传','持续时间','结束时间','结束原因']:
-      seeds?['资源名称','分享率 / 目标','做种时长','上传速度','上传限速','操作']:
-      ['资源名称','方式','上传速度','上传限速','已上传','连接数','操作'];
-    out.innerHTML=`<div class="table-wrap"><table class="tbl"><thead><tr>${headers.map(h=>'<th>'+h+'</th>').join('')}</tr></thead><tbody></tbody></table></div>
-      <div class="upl-note">${rows.length} 项　·　累计上传 ${volume(total(rows,'mb'))}${past?'':seeds?'　·　达到目标分享率后自动停止':'　·　暂停上传不会暂停下载'}</div>`;
+      seeds?['资源名称','分享率 / 目标','做种时长','上传速度','连接数','操作']:
+      ['资源名称','上传速度','已上传','连接数','状态','操作'];
+    out.innerHTML=`<div class="table-wrap"><table class="tbl"><thead><tr>${headers.map(h=>'<th>'+h+'</th>').join('')}</tr></thead><tbody></tbody></table></div>`;
     for(const r of rows){
       const tr=out.querySelector('tbody').insertRow();
-      if(seeds && r.id) tr.dataset.resource=r.id;
+      if(r.id&&!past)tr.dataset.resource=r.id;
       const cell=html=>{const td=tr.insertCell();td.innerHTML=html;return td;};
       const ext=r.name.split('.').pop().toUpperCase();
-      const sub=seeds?r.status+' · 已上传 '+volume(r.mb):past?'':r.paused?'已暂停':r.partial?'边下边传':'做种中';
+      const sub=past?'':seeds?r.status+' · 已上传 '+volume(r.mb):r.type+' · '+kindOf(r);
       cell(`<div class="upl-file"><span class="file-${ext}">${ext}</span><div><b title="${r.name}">${r.name}</b><small>${sub}</small></div></div>`);
-      if(!seeds) cell(`<span class="tag ${r.type==='BT'?'info':'ok'}">${r.type}</span>`);
       if(past){
-        cell(volume(r.mb));cell(r.time);cell(stamp(r.end));cell(r.result);
+        cell(r.type);cell(volume(r.mb));cell(r.time);cell(stamp(r.end));cell(r.result);
         continue;
       }
       if(seeds){
         const ratio=r.mb/r.size;
         cell(`${ratio.toFixed(2)} / ${r.goal.toFixed(2)}<div class="mini-progress"><i style="width:${Math.min(100,ratio/r.goal*100)}%"></i></div>`);
-        cell(r.time);
+        cell(r.time+(r.hours?' / '+r.hours+' h':''));
       }
-      cell(r.live?'<b class="upl-speed">'+speed(r.live)+'</b>':r.paused?'已暂停':'0 KB/s');
-      cell('').append(action(limit(r.cap),()=>editLimit(r),'upl-limit'));
-      if(!seeds){cell(volume(r.mb));cell(r.paused?0:r.peers);}
+      const rate=cell(r.live?'<b class="upl-speed">'+speed(r.live)+'</b>':'—');
+      if(!r.device)rate.append(action(r.cap?'上限 '+limit(r.cap):'不限速',()=>editLimit(r),'upl-limit'));
+      if(!seeds)cell(volume(r.mb));
+      cell(r.live?r.peers:0);
+      if(!seeds)cell(`<span class="tag ${r.failed?'err':r.paused?'gray':r.live?'ok':'info'}">${r.status}</span>`);
       const controls=cell('');
-      if(!seeds||r.paused) controls.append(action(r.paused?'继续':'暂停',()=>{r.paused=!r.paused;render();}));
-      if(seeds) controls.append(action('停止做种',()=>stop(r)));
+      controls.append(action(r.failed?'重试':r.paused?'继续':'暂停',()=>{
+        if(r.failed){r.failed=false;r.rate=256;r.peers=1;$('#condition').firstChild.textContent='已重新连接 · 正在发送';} else r.paused=!r.paused;
+        render();
+      }));
+      const more=action('•••',()=>details(r),'btn sm ghost');
+      more.setAttribute('aria-label','详情与更多操作 · '+r.name);
+      controls.append(more);
+      tr.oncontextmenu=e=>{e.preventDefault();details(r);};
     }
   }
+  const device={name:'project-notes.pdf',type:'设备传输',device:true,failed:true,peers:0,rate:0,mb:2};
   function render(){
+    const demo=$('#scenario').value==='sendFailed';
+    if(!demo)Object.assign(device,{failed:true,rate:0,peers:0,paused:false});
+
     const live=resources.filter(r=>!r.result&&!r.removed);
     const seeds=live.filter(r=>r.goal);
-    const transfers=live.filter(r=>r.rate);
     for(const r of live) r.live=r.paused?0:Math.min(r.rate,r.cap||Infinity);
     const scale=Math.min(1,(globalCap||Infinity)/(total(live,'live')||1));
+    for(const r of live) r.live=Math.floor(r.live*scale);
+    if(demo){device.live=device.paused?0:device.rate;live.push(device);}
     for(const r of live){
-      r.live=Math.floor(r.live*scale);
-      r.status=r.paused?'已暂停':r.live?'正在上传':'等待连接';
+      r.status=r.failed?'失败':r.paused?'已暂停':r.live?'正在上传':'等待连接';
     }
     const active=live.filter(r=>r.live);
-    $('#upRate').textContent=speed(total(active,'live'));
+    $('#capEntry').textContent=limit(globalCap);
+    for(const el of [$('#sideUp'),$('#upRate').parentElement]) el.classList.toggle('capped',!!globalCap);
+    const unavailable=['offline','denied'].includes($('#scenario').value);
+    $('#sideUp b').textContent=$('#upRate').textContent=unavailable?'—':speed(total(active,'live'));
+    $('#uploadBadge').textContent=live.length;
     $('#upCount').textContent=active.length;
     $('#seedCount').textContent=seeds.length;
     for(const r of resources) if(r.id) syncCompleted(r);
-    $('#upRate').parentElement.title='上传中 '+active.length+' 项 · 全局限速 '+limit(globalCap);
-    for(const state of pages) draw(state,state.key==='uploading'?transfers:state.key==='seeding'?seeds:history);
+    $('#sideUp').title=$('#upRate').parentElement.title='上传中 '+active.length+' 项 · 全局限速 '+limit(globalCap)+' · 当前资源已上传 '+volume(total(live,'mb'))+' · 点击调整';
+    for(const state of pages) draw(state,state.past?history:live);
   }
   document.addEventListener('queue-change',e=>{
-    for(const r of resources) if(r.partial) r.removed=!e.detail.includes(r.name);
+    for(const r of resources) if(r.partial) r.removed=!e.detail.includes(r.resourceId);
     render();
   });
+  if(new URLSearchParams(location.search).get('screen')==='seeding')kind.value=seedKind;
   render();
 })();
