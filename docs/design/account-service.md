@@ -35,7 +35,7 @@
 | 令牌寿命 | access 15 min；refresh 256 bit 随机、旋转式（每次刷新换新，检测重放即撤销全会话） | access 短效限制泄露窗口；refresh 旋转是 OWASP 既定做法；重放检测的失效半径与「注销即失效」一致 |
 | 邮件 | libcurl SMTP 客户端封装为 `MailSender` 接口；生产配置 `smtps://` URL，测试注入内存假件 | A5；验证码邮件正文模板内置（含「检查垃圾邮件」提示文案，对应 F16 页面提示） |
 | 服务形态 | 单 binary `falcon-accountd`，`apps/accountd/`，配置 `accountd.json`（CLI > 文件 > 默认值，daemon.json 既有约定，p2sp-network.md §10.1） | 职责独立：账号是常驻权威数据面，生命周期与 daemon/桌面解耦（swarmd §7.1 三分离同论证） |
-| CMake 守卫 | `FALCON_BUILD_ACCOUNTD`（默认 ON），缺 Drogon 时 warning + skip（形态同 `apps/swarmd/CMakeLists.txt` 守卫链） | 守卫只保护未装依赖的本地环境；CI 两腿必须真编本目标（§6 M0），守卫不是 CI 豁免 |
+| 构建范围 | 仅 Linux 服务端启用 `-DFALCON_BUILD_ACCOUNTD=ON`，默认 OFF。使用 vcpkg 时另指定 `-DVCPKG_MANIFEST_FEATURES=accountd` | 桌面使用 Qt Network 访问账号接口，daemon 使用 libcurl 进行设备查询。两者均无需安装 Drogon |
 
 **多实例与 RS256（A4 展开）**：单实例自托管用 HS256 也成立，但一旦横向扩实例，或引入第二个验证方（ foresee：ACC-SRV-006 的 daemon 授权门若直接验账号 JWT），HS256 要求共享签名密钥，任何一实例被攻破即全体失守；RS256 下私钥只驻留签发实例，验证方持有公钥即可。两算法同一套 EVP 代码，切换只是配置——成本不构成理由，默认 RS256。
 
@@ -333,7 +333,7 @@ volumes: { pgdata: {} }
 
 | 期 | 内容 | 对应 todo | 验收口径 |
 |---|---|---|---|
-| M0 | vcpkg.json 增 `drogon` 端口；CI Ubuntu 腿增 vcpkg 安装步（apt 无 drogon 包，形态对齐既有「Install libdatachannel (Linux)」步 `.github/workflows/cmake-multi-platform.yml:110`）；`apps/accountd/` 骨架 + `GET /v1/health` | — | CMake Build 矩阵三平台全绿且 accountd 目标**真编**（守卫链不豁免 CI）；既有 ctest 零回归 |
+| M0 | Linux 构建 `falcon-accountd` 并提供 `GET /v1/health`。Ubuntu CI 安装 Drogon，其他平台只构建客户端 | — | Linux 必须生成账号服务目标并通过构建。独立构建客户端时保留登录、会话和设备认证能力 |
 | M1 | 认证核心：code/verify-code、JWT 签发/刷新/旋转、sessions 列表/踢除、限频、防枚举整形 | ACC-SRV-001 | loopback：注册→登录→第二端登录→会话列表→踢除→被踢端 refresh 401 全链；限频注入（超限 429 + Retry-After）；防枚举探针（已知/未知邮箱 code 请求响应逐字节相同）；logout 即失效 |
 | M2 | 设备绑定/确认/解绑 + challenge/attest + 资料面（含换邮箱保留 ID） | ACC-SRV-002、ACC-SRV-006 前置 | loopback：pending→已登录会话 confirm→bound→attest 通过；解绑后 attest 403（失权即验）；换邮箱后 falcon_id/资料/设备不变；avatar 上限与 ETag |
 | M3 | 好友全流 + 分享组成员/权限/密钥轮换 | ACC-SRV-003 | loopback：F17 请求/接受/忽略/撤回/删除全状态机；F18 邀请→active→权限版本递增→密钥轮换只覆盖 active 成员 bound 设备→撤销设备取 current key 403；两组数据不可串用 |

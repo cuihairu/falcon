@@ -119,7 +119,7 @@ jobs:
           sudo apt-get install -y cmake ninja-build libcurl4-openssl-dev libsqlite3-dev libgtest-dev nlohmann-json3-dev libjsoncpp-dev uuid-dev
 
       # libdatachannel（DDC-002b 设备加密通道）：ubuntu-latest 无发行版
-      # 包，源码前缀安装（Windows/macOS 走 vcpkg manifest）。与本地同参
+      # 包，仅在 Linux 从源码安装。与本地同参
       # 静态、去媒体/WebSocket 面，pinned v0.25.0 与本仓模块联测通过
       - name: Install libdatachannel (Linux)
         if: matrix.os == 'ubuntu-latest'
@@ -134,7 +134,7 @@ jobs:
           sudo cmake --install /tmp/libdatachannel/build
 
       # drogon（ACC-SRV-001 账号服务，apps/accountd）：ubuntu-latest 无
-      # 发行版包，源码前缀安装（Windows/macOS 走 vcpkg manifest）。
+      # 发行版包，仅在 Linux 从源码安装。
       # pinned v1.9.11 与本地联测版本同源；只开 sqlite3 ORM 面
       # （PG/MYSQL/REDIS 依赖外部服务端，面收紧装得快）
       - name: Install drogon (Linux)
@@ -155,250 +155,7 @@ jobs:
         if: matrix.os == 'macos-latest'
         timeout-minutes: 10
         run: |
-          # Everything brew-based in ONE install: brew refuses a second
-          # `brew install` while its postinstall holds the process lock, and
-          # the call in the drogon step below then exited 1 (run 48245541268).
-          # googletest: Dependencies.cmake's GTest_DIR hint branch expects the
-          # brew CMake layout; the list never installed it before.
-          # jsoncpp: DrogonConfig's find_dependency(Jsoncpp) is a hard
-          # requirement for consumers (accountd Configure).
-          # openssl / c-ares / brotli / util-linux / sqlite: what drogon
-          # expects when built below (drogon's FindUUID needs util-linux's
-          # libuuid; missing sqlite is fatal with BUILD_SQLITE3=ON, zlib
-          # without it).
-          # zlib: macOS 15 runner images no longer let CMake's FindZLIB
-          # locate the SDK's zlib, and trantor/CMakeLists.txt:506 calls
-          # find_package(ZLIB REQUIRED) — the drogon step below died on
-          # 「Could NOT find ZLIB」 (run 48263199046). Install brew zlib and
-          # pass ZLIB_ROOT from the prefix (keg-only).
-          brew install cmake ninja curl expat googletest nlohmann-json jsoncpp \
-            openssl@3 c-ares brotli util-linux sqlite zlib \
-            || brew upgrade cmake ninja curl expat googletest nlohmann-json jsoncpp
-
-      # drogon (ACC-SRV-001 account service, apps/accountd): the manifest
-      # (vcpkg.json) lists drogon, but this job installs no vcpkg packages on
-      # macOS, so the accountd guard chain skipped and the stamp assertion
-      # below turned red. Build from source instead, same pins as the Linux
-      # step, so the guard chain really falls through on this leg too.
-      # drogon carries its own FindUUID.cmake, and CMake runs that module
-      # from /tmp/drogon/cmake_modules whatever CMAKE_MODULE_PATH says. It
-      # never looks inside the brew prefix, only at hard-coded /usr paths plus
-      # ${UUID_DIR}. util-linux (libuuid) is keg-only, so its uuid/uuid.h sits
-      # in the util-linux Cellar dir; UUID_DIR pins it. UUID can come from
-      # Apple's SDK, but then linked binaries depend on libuuid.1.dylib from
-      # the runner's osxcross tarball -- not present on a stock macOS.
-      # OpenSSL: the default brew openssl here is 4.x, which trantor
-      # (drogon's async layer) v1.9.11 does not compile against even with
-      # -Wno-error (X509_NAME const-qualified return, ASN1_STRING_* deprecated).
-      # Build against the brew openssl@3 prefix and write its xcrun shim so
-      # find_package(OpenSSL) here and in the falcon configure pick 3.x.
-      - name: Install drogon (macOS)
-        if: matrix.os == 'macos-latest'
-        timeout-minutes: 15
-        run: |
-          OPENSSL_PREFIX="$(brew --prefix openssl@3)"
-          UUID_DIR="$(brew --prefix util-linux)"
-          export UUID_DIR
-          # CMake's FindOpenSSL only probes <prefix>/bin/openssl and
-          # /usr/bin with OPENSSL_ROOT_DIR, never the brew libexec dir, so
-          # the shim stays the one place that makes `openssl version` report
-          # and CMake find 3.x here and in the falcon configure below.
-          # Args after the command name, as copyable shell text (the plain
-          # bash slice "${@:2}" cannot go into this YAML verbatim: the runner
-          # would read it as a GitHub Actions expression).
-          FORWARD_ARGS=""
-          i=2
-          while [ "$i" -le "$#" ]; do
-            FORWARD_ARGS="$FORWARD_ARGS ${!i}"
-            i=$((i + 1))
-          done
-          OPENSSL_PREFIX="$OPENSSL_PREFIX" FORWARD_ARGS="$FORWARD_ARGS" python3 - <<'PY'
-          import os, subprocess
-          prefix = os.environ["OPENSSL_PREFIX"]
-          forward = os.environ["FORWARD_ARGS"]
-          sdk = subprocess.check_output(
-              ["xcrun", "--show-sdk-path"], text=True).strip()
-          nested = (sdk + "/usr/bin/xcrun" == subprocess.check_output(
-              ["which", "xcrun"], text=True).strip())
-          with open("/usr/local/bin/xcrun", "w") as f:
-              f.write("#!/bin/bash\n"
-                      f'if [ "$1" = "--show-sdk-path" ]; then\n'
-                      f"  exec {sdk}/usr/bin/xcrun \"$@\"\n"
-                      f"fi\n"
-                      "for f in openssl pkg-config; do\n"
-                      f'  if [ "$1" = "$f" ]; then\n'
-                      f'    exec "{prefix}/bin/$f"{forward}\n'
-                      f"  fi\n"
-                      "done\n"
-                      + (f"exec {sdk}/usr/bin/xcrun \"$@\"\n" if nested
-                         else "echo 'xcrun: no SDK xcrun behind shim' >&2; exit 1\n"))
-          os.chmod("/usr/local/bin/xcrun", 0o755)
-          PY
-          # drogon v1.9.11 links `Jsoncpp_lib`, defined by its cmake_modules
-          # FindJsoncpp on a module-mode hit. The config-mode hit below
-          # (`jsoncpp_FOUND`) skips that module; brew jsoncpp is also built
-          # with meson and never defines `jsoncpp::jsoncpp`. Point both names
-          # at the brew bottle in the replacement config.
-          JSONCPP_PREFIX="$(brew --prefix jsoncpp)"
-          mkdir -p /tmp/jsoncppcmake
-          cat > /tmp/jsoncppcmake/jsoncppConfig.cmake <<JSONCPP
-          # Falcon CI: meson jsoncpp config plus jsoncpp::jsoncpp.
-          set(jsoncpp_FOUND TRUE)
-          if(NOT TARGET jsoncpp::jsoncpp)
-            add_library(jsoncpp::jsoncpp INTERFACE IMPORTED)
-            set_target_properties(jsoncpp::jsoncpp PROPERTIES
-              INTERFACE_INCLUDE_DIRECTORIES "${JSONCPP_PREFIX}/include"
-              INTERFACE_LINK_LIBRARIES "${JSONCPP_PREFIX}/lib/libjsoncpp.dylib")
-          endif()
-          # drogon v1.9.11 links the module-mode name Jsoncpp_lib, not the
-          # config-mode jsoncpp::jsoncpp; without it the exported
-          # Drogon::Drogon carries no jsoncpp include dir and its headers
-          # fail on <json/json.h> (run 48974588700, the earlier patch only
-          # added a DROGON_INCLUDE_DIRS variable that the config overwrites).
-          # No backticks in this unquoted heredoc: bash evaluates them even
-          # on comment lines (Jsoncpp_lib: command not found in run 49047268734).
-          if(NOT TARGET Jsoncpp_lib)
-            add_library(Jsoncpp_lib INTERFACE IMPORTED)
-            set_target_properties(Jsoncpp_lib PROPERTIES
-              INTERFACE_INCLUDE_DIRECTORIES "${JSONCPP_PREFIX}/include"
-              INTERFACE_LINK_LIBRARIES "${JSONCPP_PREFIX}/lib/libjsoncpp.dylib")
-          endif()
-          JSONCPP
-          sudo mkdir -p /usr/local/lib/cmake/jsoncpp
-          sudo cp /tmp/jsoncppcmake/jsoncppConfig.cmake \
-            /usr/local/lib/cmake/jsoncpp/jsoncppConfig.cmake
-          grep -q "add_library(Jsoncpp_lib" \
-            /usr/local/lib/cmake/jsoncpp/jsoncppConfig.cmake \
-            || { echo "::error::jsoncpp config lacks Jsoncpp_lib (drogon's link name)"; exit 1; }
-          git clone --depth 1 --recurse-submodules --shallow-submodules -b v1.9.11 \
-            https://github.com/drogonframework/drogon.git /tmp/drogon
-          # Build-time dependencies resolved in drogon's own configure only
-          # (jsoncpp above, trantor from drogon's own subproject, zlib and
-          # the sqlite dialect on the target). The second pass bakes them into
-          # the Drogon::Drogon interface: the exported target is linked from
-          # libdrogon.a and the config does not put them on consumers (same
-          # scope problem for SQLite3_lib). Include dirs and link dirs only;
-          # drogon already records its own link libraries.
-          # The config is generated into ${binary}/CMakeFiles (drogon's
-          # CMakeLists, run 48738323585), so the generated file is edited
-          # after each pass. configure_package_config_file cannot take a
-          # newline (truncated) and a ';'-joined value makes its ${var}
-          # reference a CMake list (run 48735744575): neither route works.
-          SQLITE_PREFIX="$(brew --prefix sqlite)"
-          TRANTOR_PREFIX="/usr/local"
-          JSONCPP_PREFIX="$(brew --prefix jsoncpp)"
-          patch_config() {
-            python3 - "$SQLITE_PREFIX" "$TRANTOR_PREFIX" \
-              "$(brew --prefix zlib)" "$JSONCPP_PREFIX" <<'PY'
-          import sys
-          sqlite, trantor, zlib, jsoncpp = sys.argv[1:5]
-          path = "/tmp/drogon/build/CMakeFiles/DrogonConfig.cmake"
-          text = open(path).read()
-          # The config's Jsoncpp find_dependency runs in the config's own
-          # scope; a hit there never reaches Drogon::Drogon's include
-          # dirs. The configured jsoncppConfig is not found from the
-          # consumer either, so bake the include dir in as well.
-          ext = ("set(DROGON_INCLUDE_DIRS ${DROGON_INCLUDE_DIRS} %s/include "
-                 "/usr/local/include %s/include %s/include)\n"
-                 "set(DROGON_LIBRARIES ${DROGON_LIBRARIES} %s/lib %s/lib)"
-                 % (sqlite, zlib, jsoncpp, sqlite, trantor))
-          # A newline at the first @PACKAGE_INIT@ splits the expanded
-          # banner's own lines into unparseable CMake (run 48742510433);
-          # the last path line is followed by a blank one. Exit non-zero
-          # when the shape differs, so the step fails loudly instead of
-          # reading the wrong content.
-          lines = text.splitlines(keepends=True)
-          paths = [i for i, line in enumerate(lines)
-                   if "PACKAGE_PREFIX_DIR" in line and "ABSOLUTE" in line]
-          if len(paths) != 1 or lines[paths[0] - 1].strip():
-              sys.exit("unexpected DrogonConfig banner")
-          lines.insert(paths[0], ext + "\n\n")
-          text = "".join(lines)
-          assert text.count("set(DROGON_INCLUDE_DIRS ${DROGON_INCLUDE_DIRS} ") == 1
-          assert ext in text
-          open(path, "w").write(text)
-          PY
-          }
-          # brew sqlite is keg-only and drogon v1.9.11 ships its own LuaDist
-          # FindSQLite3 (plain find_path/find_library, no hints, reads
-          # SQLITE3_INCLUDE_DIRS/SQLITE3_LIBRARIES -- not the CMake module's
-          # singular names, run 48666301135). Without it configure logs
-          # "sqlite3 was not found", the static libdrogon.a carries no sqlite
-          # dialect and every accountd test aborts at run time (runs
-          # 48656237804, 48664340856).
-          DROGON_ARGS=(
-            -DUUID_DIR="$UUID_DIR"
-            -DZLIB_ROOT="$(brew --prefix zlib)"
-            -DOPENSSL_ROOT_DIR="$OPENSSL_PREFIX"
-            -DSQLITE3_INCLUDE_DIRS="$(brew --prefix sqlite)/include"
-            -DSQLITE3_LIBRARIES="$(brew --prefix sqlite)/lib/libsqlite3.dylib"
-            -DJSONCPP_INCLUDE_DIRS="$(brew --prefix jsoncpp)/include"
-            -DJSONCPP_LIBRARIES="$(brew --prefix jsoncpp)/lib/libjsoncpp.dylib"
-            -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF
-            -DBUILD_SQLITE3=ON -DBUILD_POSTGRESQL=OFF -DBUILD_MYSQL=OFF
-            -DBUILD_REDIS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF
-            -DCMAKE_INSTALL_PREFIX=/usr/local
-          )
-          cmake -B /tmp/drogon/build -S /tmp/drogon "${DROGON_ARGS[@]}"
-          grep -E "^SQLITE3_(INCLUDE_DIRS|LIBRARIES):" /tmp/drogon/build/CMakeCache.txt
-          cmake -S /tmp/drogon -B /tmp/drogon/build 2>&1 \
-            | grep -q "Ok! We find sqlite3" \
-            || { echo "::error::drogon build has no sqlite3"; exit 1; }
-          # Only the build: `cmake --build` does not regenerate, whereas any
-          # further configure below would rewrite the config.
-          cmake --build /tmp/drogon/build -j"$(sysctl -n hw.ncpu)"
-          patch_config
-          grep -q "DROGON_INCLUDE_DIRS} .*/sqlite/include /usr/local/include .*/jsoncpp/include" \
-            /tmp/drogon/build/CMakeFiles/DrogonConfig.cmake \
-            || { echo "::error::drogon config lacks the trantor/include dirs"; exit 1; }
-          sudo cmake --install /tmp/drogon/build
-          grep -q "/usr/local/include" /usr/local/lib/cmake/Drogon/DrogonConfig.cmake \
-            || { echo "::error::installed drogon config lacks the trantor include dir"; exit 1; }
-          grep -E "INTERFACE_LINK_LIBRARIES|INTERFACE_INCLUDE_DIRECTORIES" \
-            /usr/local/lib/cmake/Drogon/DrogonTargets.cmake
-          # Link a real drogon program the way CI configures falcon
-          # (CONFIG find_package): the interface must carry drogon +
-          # Trantor + its deps, or the accountd link fails later. Pass the
-          # same root dirs as DROGON_ARGS: by default FindOpenSSL picks the
-          # 4.x keg in /opt/homebrew/lib (trantor v1.9.11 does not link
-          # against it), as in drogon's own configure.
-          mkdir -p /tmp/drogon-probe
-          # Include the headers accountd really uses (<drogon/HttpRequest.h>
-          # pulls <json/json.h> and <trantor/...>) so a missing include dir on
-          # the interface fails here, not in the falcon build.
-          printf '#include <drogon/drogon.h>\n#include <drogon/HttpRequest.h>\n#include <drogon/orm/DbClient.h>\nint main() { auto &a = drogon::app(); return a.getLoop()->isInLoopThread() ? 0 : 1; }\n' \
-            > /tmp/drogon-probe/main.cpp
-          printf 'cmake_minimum_required(VERSION 3.15)\nproject(p CXX)\nfind_package(Drogon CONFIG REQUIRED)\nadd_executable(p main.cpp)\ntarget_link_libraries(p PRIVATE Drogon::Drogon)\n' \
-            > /tmp/drogon-probe/CMakeLists.txt
-          cmake -S /tmp/drogon-probe -B /tmp/drogon-probe/build \
-            -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD=20 \
-            -DOPENSSL_ROOT_DIR="$OPENSSL_PREFIX" \
-            -DZLIB_ROOT="$(brew --prefix zlib)" -DUUID_DIR="$UUID_DIR" \
-            "-DCMAKE_PREFIX_PATH=$(brew --prefix sqlite);$(brew --prefix zlib);$(brew --prefix jsoncpp)"
-          cmake --build /tmp/drogon-probe/build \
-            || { echo "::error::drogon consumer does not link"; exit 1; }
-          # Prove it configured against 3.x, not the runner default 4.x.
-          # OPENSSL_ROOT_DIR above is what actually decides: the xcrun shim
-          # only intercepts openssl/pkg-config calls, while CMake's
-          # FindOpenSSL scans /opt/homebrew/lib and finds the 4.x keg that
-          # the default formula symlinks there (run 48394908670 compiled
-          # trantor against /opt/homebrew/Cellar/openssl@4/4.1.0 and died
-          # on the const-qualified X509_NAME return). Assert, don't just
-          # print: a 4.x resolve must fail this step.
-          # Anchor on "^OPENSSL_" -- an unanchored "OPENSSL_VERSION:" also
-          # matches "_OPENSSL_VERSION:INTERNAL", which FindOpenSSL leaves
-          # holding the last candidate it probed (4.1.0) while the public
-          # OPENSSL_VERSION is the 3.x keg that was actually selected. That
-          # substring match failed the step on a correct 3.5.9 build.
-          SSL_LIB="$(grep -E '^OPENSSL_SSL_LIBRARY:' /tmp/drogon/build/CMakeCache.txt | cut -d= -f2-)"
-          echo "drogon openssl ssl library: $SSL_LIB"
-          case "$SSL_LIB" in
-            "$OPENSSL_PREFIX"/*) echo "::notice::drogon built against openssl@3 ($SSL_LIB)" ;;
-            *) echo "::error::drogon configured against OpenSSL 4.x ($SSL_LIB); trantor v1.9.11 does not build against it"; exit 1 ;;
-          esac
-          # UUID must have resolved to the brew libuuid, not the SDK header.
-          grep -E "^UUID_(LIBRARY|INCLUDE_DIR):" /tmp/drogon/build/CMakeCache.txt \
-            | tee /dev/stderr | grep -q "util-linux"
+          brew install cmake ninja curl expat googletest nlohmann-json openssl@3 sqlite zlib
 
       - name: Setup vcpkg (Windows)
         if: matrix.os == 'windows-latest'
@@ -440,10 +197,6 @@ jobs:
       # FindZLIB (resolves ZLIB_INCLUDE_DIR/ZLIB_LIBRARY from it) and
       # FindSQLite3 (resolves SQLite3_INCLUDE_DIR/SQLite3_LIBRARY from it),
       # and FindEXPAT honors the same variable.
-      #
-      # OPENSSL_ROOT_DIR stays explicit: trantor's trantor/CMakeLists.txt calls
-      # find_package(ZLIB) and needs the version pinned to openssl@3 because
-      # the runner's default 4.x does not build against trantor v1.9.11.
       #
       # SQLite3 is named outright (header dir + dylib) rather than left to
       # CMAKE_PREFIX_PATH: FindSQLite3's find_path(SQLite3_INCLUDE_DIR) and
@@ -497,13 +250,6 @@ jobs:
       - name: Configure CMake (Unix)
         if: matrix.os != 'windows-latest'
         timeout-minutes: 5
-        # drogon's installed FindUUID.cmake only sees UUID_DIR as a shell
-        # variable or $ENV{UUID_DIR}, never as a cache entry. The macOS
-        # drogon step exported UUID_DIR only inside its own step; here
-        # FindUUID fell back to /usr paths, missed the keg-only util-linux
-        # header and killed Configure (run 48552242052). Export it in the
-        # step that configures. Resolved in a folded line inside the same
-        # run block; on Linux brew is absent and the hint stays empty.
         # CURL_NO_CURL_CMAKE: FindCURL accepts brew's CURLConfig.cmake on the
         # back of a version file without a major anchor; its
         # find_dependency(OpenSSL) fails against brew's 4.x, and the
@@ -520,12 +266,11 @@ jobs:
         # an explicit Linux dylib path left CURL::libcurl without an
         # IMPORTED_LOCATION: runs 48651531961, 48653468191).
         run: >
-          UUID_DIR="$(command -v brew >/dev/null 2>&1 && brew --prefix util-linux || echo /usr)"
           cmake -B ${{ steps.strings.outputs.build-output-dir }}
           -DCMAKE_CXX_COMPILER=${{ matrix.cpp_compiler }}
           -DCMAKE_C_COMPILER=${{ matrix.c_compiler }}
           -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
-          -DCMAKE_PREFIX_PATH="$(command -v brew >/dev/null 2>&1 && for p in zlib expat sqlite3 sqlite openssl@3 c-ares brotli util-linux jsoncpp nlohmann-json curl; do pr="$(brew --prefix "$p" 2>/dev/null)" && [ -d "$pr" ] && printf '%s:' "$pr"; done)"
+          -DCMAKE_PREFIX_PATH="$(command -v brew >/dev/null 2>&1 && for p in zlib expat sqlite3 sqlite openssl@3 nlohmann-json curl; do pr="$(brew --prefix "$p" 2>/dev/null)" && [ -d "$pr" ] && printf '%s:' "$pr"; done)"
           -DZLIB_ROOT="$(command -v brew >/dev/null 2>&1 && brew --prefix zlib || echo /usr)"
           -DEXPAT_ROOT="$(command -v brew >/dev/null 2>&1 && brew --prefix expat || echo /usr)"
           -DOPENSSL_ROOT_DIR="$(command -v brew >/dev/null 2>&1 && brew --prefix openssl@3 || echo /usr)"
@@ -533,6 +278,7 @@ jobs:
           ${{ runner.os == 'macOS' && '-DCURL_INCLUDE_DIR=/opt/homebrew/opt/curl/include' || '' }}
           ${{ runner.os == 'macOS' && '-DCURL_LIBRARY=/opt/homebrew/opt/curl/lib/libcurl.dylib' || '' }}
           ${{ steps.sqlite3.outputs.args }}
+          -DFALCON_BUILD_ACCOUNTD=${{ runner.os == 'Linux' && 'ON' || 'OFF' }}
           -DFALCON_BUILD_TESTS=ON
           -DFALCON_BUILD_CLI=OFF
           -DFALCON_BUILD_DESKTOP=OFF
@@ -544,142 +290,6 @@ jobs:
           -DFALCON_BUILD_DAEMON=OFF
           -DFALCON_BUILD_EXAMPLES=OFF
           -S ${{ github.workspace }}
-
-      # Drogon::Drogon is an InterfaceLib importing trantor and jsoncpp: the
-      # exported target carries no link libraries of its own, so accountd
-      # links nothing and dies on ~245 unresolved trantor/ws2_32 symbols
-      # (run 48713909143). Same class as the jsoncpp include dir on macOS:
-      # ask for the concrete libraries (vcpkg names them in its own exports).
-      - name: vcpkg drogon link deps (Windows)
-        if: matrix.os == 'windows-latest'
-        shell: bash
-        timeout-minutes: 120
-        # Heredoc + bash-only syntax below, so this step must name bash
-        # explicitly: the runner's default shell is pwsh, which reads
-        # `<<'PY'` as an input redirection and dies with
-        # "Missing file specification after redirection operator" before a
-        # single line executes (run 48720928362, 40 s in). The sibling
-        # "Assert accountd targets were configured" step does the same and
-        # declares shell: bash for the same reason. Windows runners ship
-        # Git Bash on PATH, as the later "Build" step relies on.
-        run: |
-          # vcpkg installs in manifest mode on the first configure; run that
-          # install here so the export can be patched before any target
-          # resolves Drogon::Drogon.
-          "${{ github.workspace }}/vcpkg/vcpkg.exe" install \
-            --x-manifest-root="${{ github.workspace }}" \
-            --triplet=x64-windows --x-install-root="${{ github.workspace }}/build/vcpkg_installed"
-          # The package tree (CI cache) can hold a build the script cache
-          # lacks, and then nothing is installed into --x-install-root
-          # (run 48783725048).
-          if [ ! -f "${{ github.workspace }}/build/vcpkg_installed/x64-windows/share/drogon/DrogonTargets.cmake" ]; then
-            echo "::error::vcpkg drogon export missing after install"
-            find "${{ github.workspace }}/vcpkg_installed" \
-              "${{ github.workspace }}/vcpkg/packages" -maxdepth 4 -name "Drogon*" \
-              2>/dev/null | head -20
-            exit 1
-          fi
-          # Drogon 1.9.11 exports via install(EXPORT DrogonTargets
-          # NAMESPACE Drogon::) after set_target_properties(... EXPORT_NAME
-          # Drogon), so the emitted line is add_library(Drogon::Drogon STATIC
-          # IMPORTED) (SHARED when BUILD_SHARED_LIBS is ON, INTERFACE for a
-          # header-only target). vcpkg's usage file consumes the bare
-          # target: no find_dependency(Trantor), and every dependency is
-          # PRIVATE, so the exported interface carries no trantor at all
-          # (LNK2001, run 48742607755).
-          f="${{ github.workspace }}/build/vcpkg_installed/x64-windows/share/drogon/DrogonTargets.cmake"
-          VCPKG_INST="${{ github.workspace }}/build/vcpkg_installed/x64-windows"
-          python3 - "$f" "$VCPKG_INST/include" "$VCPKG_INST/lib" <<'PY'
-          import re, sys
-          path, headers, libdir = (sys.argv[1], sys.argv[2].replace("\\", "/"),
-                                   sys.argv[3].replace("\\", "/"))
-          try:
-              text = open(path).read()
-          except FileNotFoundError:
-              sys.exit("missing drogon export: " + path)
-          pattern = re.compile(
-              r"^\s*add_library\(\s*Drogon::Drogon\s+\S+\s+IMPORTED"
-              r"(?:\s+GLOBAL)?\s*\)",
-              re.MULTILINE | re.IGNORECASE)
-          if not pattern.search(text):
-              sys.exit("no Drogon::Drogon add_library in export:\n" + text[:4000])
-          # Release import: plain names, found on the link line via the
-          # vcpkg lib dirs (sqlite3.lib is vcpkg's, kept first). Debug import:
-          # vcpkg's d-suffixed names before the release ones (harmless if
-          # absent; the debug drogon.dll import lib names its runtime deps).
-          release = [
-              "sqlite3", "Trantor::Trantor", "jsoncpp::jsoncpp",
-              "unofficial::sqlite3::sqlite3", "brotlidec", "brotlicommon",
-              "cares", "libssl", "libcrypto", "yaml", "uuid", "ws2_32",
-              "iphlpapi", "crypt32", "advapi32", "rpcrt4", "bcrypt",
-          ]
-          debug = [
-              "dsqlite3", "drogontrun", "trantord", "spdlogd", "fmtd",
-              "brotlidecd", "brotlicommond", "caresd", "libssld", "libcryptod",
-              "yamld", "uuidd",
-          ] + release
-          entries = ["$<$<CONFIG:Debug>:" + x + ">" for x in debug]
-          entries += ["$<$<CONFIG:Release>:" + x + ">" for x in release]
-          # Link entries may name plain libraries (real paths or -l names).
-          # A FindDrogon.cmake module next to the config lets falcon's proxy
-          # (CONFIG miss -> MODULE) pick them up instead: an imported target
-          # is unknown to CMake until generation, so the config cannot link
-          # it until then.
-          module = [
-              "set(Drogon_FOUND TRUE)",
-              "if(NOT TARGET Drogon::Drogon)",
-              "  add_library(Drogon::Drogon INTERFACE IMPORTED)",
-              "  set_property(TARGET Drogon::Drogon PROPERTY "
-              "INTERFACE_LINK_LIBRARIES \"" + ";".join(entries) + "\")",
-              "endif()",
-          ]
-          module_path = path.rsplit("/", 1)[0] + "/FindDrogon.cmake"
-          open(module_path, "w").write("\n".join(module + [""]))
-          link = ("set_property(TARGET Drogon::Drogon PROPERTY "
-                  "INTERFACE_LINK_LIBRARIES \"" + ";".join(release) + "\")")
-          # Append, do not splice in at the add_library line. The export sets
-          # INTERFACE_LINK_LIBRARIES itself in the set_target_properties block
-          # that follows add_library, and CMake's last-write-wins drops any
-          # injection placed before it: verified locally
-          # (FINAL_INTERFACE = [$<LINK_ONLY:trantor>], my Trantor/jsoncpp/ws2_32
-          # gone), which is why run 48750644513 passed this step yet still
-          # failed with 18 trantor::* LNK2001.
-          text = text.rstrip("\n") + "\n\n" + link + "\n"
-          open(path, "w").write(text)
-          # Trantor is listed above but nothing defined its target: the
-          # import block names trantor's BUILD-tree target, and this export
-          # never ran find_dependency(Trantor). Define Trantor::Trantor next
-          # to the config (find_dependency reaches it via the config's own
-          # module path) and prove falcon's Configure can create it.
-          import os
-          drogon_dir = os.path.dirname(path)
-          if not drogon_dir.endswith("/share/drogon"):
-              sys.exit("unexpected drogon config dir: " + drogon_dir)
-          trantor_cfg = os.path.join(
-              drogon_dir[:-len("drogon")] + "trantor", "TrantorConfig.cmake")
-          if not os.path.isfile(trantor_cfg):
-              sys.exit("vcpkg trantor config missing: " + trantor_cfg)
-          g2 = path.rsplit("/", 1)[0] + "/FindTrantor.cmake"
-          open(g2, "w").write("\n".join([
-              "if(NOT TARGET Trantor::Trantor)",
-              "  find_library(_falcon_trantor_import NAMES trantor",
-              "    HINTS \"" + libdir + "\" NO_DEFAULT_PATH)",
-              "  add_library(Trantor::Trantor INTERFACE IMPORTED)",
-              "  set_property(TARGET Trantor::Trantor PROPERTY "
-              "INTERFACE_INCLUDE_DIRECTORIES \"" + headers + "\")",
-              "  if(_falcon_trantor_import)",
-              "    set_property(TARGET Trantor::Trantor PROPERTY "
-              "INTERFACE_LINK_LIBRARIES \"${_falcon_trantor_import}\")",
-              "  endif()",
-              "endif()",
-              "",
-          ]))
-          if not os.path.isfile(g2):
-              sys.exit("trantor module not written: " + g2)
-          PY
-          g="$(dirname "$f")/FindDrogon.cmake"
-          grep -q "CONFIG:Release>:sqlite3>;\$<\$<CONFIG:Release>:Trantor::Trantor" "$g" \
-            || { echo "::error::drogon export still has no link libraries"; exit 1; }
 
       - name: Configure CMake (Windows)
         if: matrix.os == 'windows-latest'
@@ -705,28 +315,6 @@ jobs:
           -DFALCON_BUILD_EXAMPLES=OFF
           -S ${{ github.workspace }}
 
-      # The vcpkg export's Drogon::Drogon lists trantor's BUILD-tree name,
-      # which only the site-generated Trantor::Trantor satisfies (the
-      # sibling drogon step writes it as FindTrantor.cmake). The header
-      # probe target fails at Configure when no Trantor::Trantor exists, so
-      # a successful Configure plus the generated module is the signal that
-      # accountd will link; without it the Build step dies on ~18 trantor
-      # LNK2001 (run 48974588700).
-      - name: Assert trantor module for drogon (Windows)
-        if: matrix.os == 'windows-latest'
-        shell: bash
-        timeout-minutes: 5
-        run: |
-          BUILD="${{ steps.strings.outputs.build-output-dir }}"
-          grep -q '^CMAKE_GENERATOR:' "$BUILD/CMakeCache.txt" \
-            || { echo "::error::configure did not complete"; exit 1; }
-          MODULES="$BUILD/vcpkg_installed/x64-windows/share/drogon"
-          [ -n "$MODULES" ] && [ -f "$MODULES/FindTrantor.cmake" ] \
-            || { echo "::error::FindTrantor.cmake not found next to DrogonConfig"; exit 1; }
-          grep -q 'Trantor::Trantor' "$MODULES/FindTrantor.cmake" \
-            || { echo "::error::FindTrantor.cmake does not define Trantor::Trantor"; exit 1; }
-          echo "trantor module: $MODULES/FindTrantor.cmake"
-
       - name: Build
         # Windows 侧 BT 插件 TU 吞 libtorrent 重头（session.hpp 级），编译
         # 时间上探；Unix 侧走系统包不受影响（抬高只是放帽，不改变实际时长）
@@ -743,16 +331,8 @@ jobs:
         # hang, listener never up) and burned the 15 min budget (run 48241418737).
         run: ctest --build-config ${{ matrix.build_type }} --output-on-failure --timeout 120 --no-tests=error --parallel 4
 
-      # ACC-SRV-007 section 6 M0: prove accountd is really configured on every leg.
-      # The apps/accountd guard chain returns early (targets silently absent)
-      # when Drogon/OpenSSL/nlohmann_json/CURL is missing; Build would then
-      # simply compile one target less and stay green. apps/accountd's
-      # CMakeLists writes falcon_accountd_configured.stamp at the build root
-      # via file(GENERATE) — generator-agnostic, present only when the guard
-      # chain fell through. Assert it here so a skip turns red instead of
-      # being swallowed. One assertion for all three platforms (bash ships on
-      # every GitHub runner).
       - name: Assert accountd targets were configured
+        if: runner.os == 'Linux'
         shell: bash
         timeout-minutes: 5
         run: |
@@ -938,6 +518,8 @@ jobs:
           git clone https://github.com/Microsoft/vcpkg.git
           ./vcpkg/bootstrap-vcpkg.sh
 
+          brew install cmake ninja curl expat googletest nlohmann-json openssl@3 sqlite zlib
+
       - name: Setup vcpkg (Windows)
         if: runner.os == 'Windows'
         timeout-minutes: 10
@@ -999,7 +581,7 @@ jobs:
         timeout-minutes: 30
         # Linux caps the fan-out: ubuntu-latest is 4 vCPU / 16 GB and the
         # unbounded `--parallel` runs 4 concurrent g++ units, each pulling
-        # multi-GB on the drogon/Qt template-heavy TUs (json_rpc_server.cpp
+        # multi-GB on the Qt template-heavy TUs (json_rpc_server.cpp
         # and the desktop QR/quirc units). That OOM-killed the build at 94%
         # in under 3 minutes (run 48394908670, `Terminated` + "wait: No
         # child processes"), never reaching the step timeout. macOS and

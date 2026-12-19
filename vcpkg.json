@@ -25,17 +25,17 @@
     "libdatachannel",
     "libsmb2",
     {
-      "name": "drogon",
-      "features": [
-        "sqlite3"
-      ]
-    },
-    {
       "name": "expat",
       "default-features": false
     }
   ],
   "features": {
+    "accountd": {
+      "description": "Linux account service",
+      "dependencies": [
+        { "name": "drogon", "features": ["sqlite3"], "platform": "linux" }
+      ]
+    },
     "desktop": {
       "description": "Build desktop GUI application",
       "dependencies": [
