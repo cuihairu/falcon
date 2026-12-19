@@ -4,7 +4,8 @@ project(libfalconnects VERSION 0.1.0 LANGUAGES CXX)
 # Falcon::connects 独立构建入口（DLC-070）+ 设备身份与设备目录（DLC-071）
 # + 候选端点发现（DLC-072）+ 配对与信任建立（DLC-073）
 # + 设备通道与直接连接（DLC-074）+ NAT 探测与中继回退（DLC-075）
-# + 组成员与撤销传播（DLC-076）+ 能力授权与权限同步（DLC-077）。
+# + 组成员与撤销传播（DLC-076）+ 能力授权与权限同步（DLC-077）
+# + 受授权的单区间代取（DLC-090）。
 # 依赖边界：不链接下载引擎、账号或 Qt，也不引入 falcon_core / falcon_protocols。
 # DLC-071 起设备身份使用 OpenSSL Ed25519（仅加密库，非下载/账号/Qt 依赖）。
 
@@ -19,6 +20,7 @@ add_library(falcon_connects
     src/nat.cpp
     src/group.cpp
     src/permission.cpp
+    src/delegation.cpp
     src/devices/device_directory.cpp
 )
 add_library(Falcon::connects ALIAS falcon_connects)
