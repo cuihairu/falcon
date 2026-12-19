@@ -49,4 +49,7 @@ MV3 扩展：接管浏览器下载并转发给 Falcon（桌面应用或 daemon�
 
 - 嗅探使用 `webRequest`（observational）+ `<all_urls>` host 权限，仅在
   Options 开启时工作。
-- 加密/DRM 流与 blob: URL 无法嗅探；认证资源建议开启「发送时包含 Cookies」。
+- 媒体嗅探默认开启。播放后打开扩展弹窗查看当前标签页的资源。扩展跳过 `blob:` 地址，仍可能发现播放器发出的独立网络请求。
+- HLS / DASH 标签表示识别到清单。HLS 插件默认关闭，主清单画质选择和完整 DASH 下载仍待实现。无法通过嗅探导出 DRM 保护内容。
+- 「发送时包含 Cookies」默认关闭。开启前确认接收端可信，尤其注意当前选择的远程 daemon。
+- 详见[浏览器资源嗅探与媒体下载](../../docs/design/browser-media-sniffer.zh.md)，包含当前能力、限制与后续验收场景。

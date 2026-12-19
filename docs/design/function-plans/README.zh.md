@@ -39,7 +39,7 @@
 | F25 | [P2SP 多来源](07-followups.zh.md#f25) | 动态来源、同组发现与多群组边界。 |
 | F26 | [增量下载与日志](07-followups.zh.md#f26) | 复用旧文件数据、完整性校验、日志轮转。 |
 | F27 | [文档语言与配置示例](07-followups.zh.md#f27) | 语言偏好和可重放的开关演示。 |
-| F28 | [浏览器扩展与 macOS 菜单栏](07-followups.zh.md#f28) | Firefox 正式分发、Safari 验证和菜单栏能力。 |
+| F28 | [浏览器扩展与 macOS 菜单栏](07-followups.zh.md#f28) | [资源嗅探、媒体下载与网络诊断](../browser-media-sniffer.zh.md)、Firefox 正式分发、Safari 验证和菜单栏能力。 |
 
 ## 需要单独确认的产品决定
 
