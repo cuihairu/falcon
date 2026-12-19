@@ -197,6 +197,11 @@ if(FALCON_BUILD_TESTS)
         target_link_libraries(falconnects_discovery_tests PRIVATE Falcon::connects GTest::gtest_main)
         gtest_discover_tests(falconnects_discovery_tests PROPERTIES LABELS DLC-072)
 
+        # DLC-073：无账号配对与信任建立。
+        add_executable(falconnects_pairing_tests libs/connects/tests/pairing_test.cpp)
+        target_link_libraries(falconnects_pairing_tests PRIVATE Falcon::connects GTest::gtest_main)
+        gtest_discover_tests(falconnects_pairing_tests PROPERTIES LABELS DLC-073)
+
         add_executable(falcon_download_tests libs/download/tests/default_download_test.cpp)
         target_include_directories(falcon_download_tests PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/libs/protocols/tests/unit)
