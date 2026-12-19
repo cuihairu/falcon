@@ -10,6 +10,8 @@
 #include <QHostAddress>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSettings>
+#include <QDateTime>
 
 namespace falcon::desktop {
 
@@ -189,6 +191,19 @@ void HttpIpcServer::handle_socket(QTcpSocket* socket)
     request.referrer = obj.value("referrer").toString();
     request.user_agent = obj.value("user_agent").toString();
     request.cookies = obj.value("cookies").toString();
+
+    // Keep a local, cookie-free history for the desktop resource sniffer page.
+    // It is an observation inbox, not a download record or a remote share.
+    QSettings settings;
+    QVariantList history = settings.value(QStringLiteral("desktop/sniff_resources")).toList();
+    QVariantMap entry;
+    entry.insert(QStringLiteral("url"), request.url);
+    entry.insert(QStringLiteral("filename"), request.filename);
+    entry.insert(QStringLiteral("source"), request.referrer);
+    entry.insert(QStringLiteral("time"), QDateTime::currentDateTime().toString(Qt::ISODate));
+    history.prepend(entry);
+    while (history.size() > 200) history.removeLast();
+    settings.setValue(QStringLiteral("desktop/sniff_resources"), history);
 
     // 先应答再派发：download_requested 是同线程直连，on_download_requested
     // 会弹模态添加对话框并阻塞到用户操作——若先 emit 再应答，202 会被

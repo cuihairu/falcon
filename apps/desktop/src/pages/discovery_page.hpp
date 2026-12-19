@@ -86,6 +86,7 @@ private slots:
 
     // 显示上下文菜单
     void show_context_menu(const QPoint& pos);
+    void show_sniff_resources();
 
     // 添加到下载队列
     void add_to_download_queue();

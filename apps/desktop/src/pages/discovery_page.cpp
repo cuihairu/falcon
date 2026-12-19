@@ -26,6 +26,10 @@
 #include <QApplication>
 #include <QStringList>
 #include <QStyle>
+#include <QDialog>
+#include <QFormLayout>
+#include <QSettings>
+#include <QDateTime>
 
 #include <algorithm>
 #include <QTimer>
@@ -137,6 +141,10 @@ QWidget* DiscoveryPage::create_page_hero()
     catalog->setObjectName("downloadBatchButton");
     connect(catalog, &QPushButton::clicked, this, &DiscoveryPage::catalog_requested);
     layout->insertWidget(1, catalog);
+    auto* sniff = new QPushButton(tr("资源嗅探"), hero);
+    sniff->setObjectName("downloadBatchButton");
+    connect(sniff, &QPushButton::clicked, this, &DiscoveryPage::show_sniff_resources);
+    layout->insertWidget(2, sniff);
     manage->setObjectName("downloadBatchButton");
     manage->setCursor(Qt::PointingHandCursor);
     connect(manage, &QPushButton::clicked, this,
@@ -144,6 +152,71 @@ QWidget* DiscoveryPage::create_page_hero()
     layout->addWidget(manage);
 
     return hero;
+}
+
+void DiscoveryPage::show_sniff_resources()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("资源嗅探"));
+    dialog.resize(860, 520);
+    auto* root = new QVBoxLayout(&dialog);
+    auto* hint = new QLabel(tr("浏览器扩展主动发送到 Falcon 的资源会保存在本机。这里的记录不包含 Cookie，也不代表任务已创建。"), &dialog);
+    hint->setWordWrap(true);
+    root->addWidget(hint);
+    auto* filters = new QHBoxLayout;
+    auto* source = new QLineEdit(&dialog);
+    source->setPlaceholderText(tr("按来源筛选"));
+    auto* type = new QComboBox(&dialog);
+    type->addItems({tr("全部类型"), tr("视频"), tr("音频"), tr("图片"), tr("文档"), tr("其他")});
+    filters->addWidget(source, 1);
+    filters->addWidget(type);
+    root->addLayout(filters);
+    auto* table = new QTableWidget(&dialog);
+    table->setColumnCount(4);
+    table->setHorizontalHeaderLabels({tr("资源"), tr("来源"), tr("类型"), tr("发现时间")});
+    table->horizontalHeader()->setStretchLastSection(true);
+    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    root->addWidget(table, 1);
+    const auto rows = QSettings().value(QStringLiteral("desktop/sniff_resources")).toList();
+    const auto classify = [](const QString& name) {
+        const auto lower = name.toLower();
+        const auto has = [&lower](const QStringList& suffixes) {
+            return std::any_of(suffixes.cbegin(), suffixes.cend(),
+                               [&lower](const QString& suffix) { return lower.endsWith(suffix); });
+        };
+        if (has({".mp4", ".mkv", ".webm", ".m3u8", ".mpd"})) return QObject::tr("视频");
+        if (has({".mp3", ".m4a", ".flac", ".wav"})) return QObject::tr("音频");
+        if (has({".jpg", ".jpeg", ".png", ".gif", ".webp"})) return QObject::tr("图片");
+        if (has({".pdf", ".doc", ".docx", ".txt", ".zip"})) return QObject::tr("文档");
+        return QObject::tr("其他");
+    };
+    const auto refill = [=]() {
+        table->setRowCount(0);
+        for (const auto& value : rows) {
+            const auto item = value.toMap();
+            const auto name = item.value(QStringLiteral("filename")).toString().isEmpty()
+                ? item.value(QStringLiteral("url")).toString() : item.value(QStringLiteral("filename")).toString();
+            const auto kind = classify(name);
+            if (!source->text().trimmed().isEmpty() &&
+                !item.value(QStringLiteral("source")).toString().contains(source->text().trimmed(), Qt::CaseInsensitive)) continue;
+            if (type->currentIndex() > 0 && type->currentText() != kind) continue;
+            const int row = table->rowCount();
+            table->insertRow(row);
+            table->setItem(row, 0, new QTableWidgetItem(name));
+            table->setItem(row, 1, new QTableWidgetItem(item.value(QStringLiteral("source")).toString()));
+            table->setItem(row, 2, new QTableWidgetItem(kind));
+            table->setItem(row, 3, new QTableWidgetItem(item.value(QStringLiteral("time")).toString()));
+        }
+    };
+    connect(source, &QLineEdit::textChanged, &dialog, refill);
+    connect(type, &QComboBox::currentTextChanged, &dialog, refill);
+    refill();
+    auto* close = new QPushButton(tr("关闭"), &dialog);
+    connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
+    root->addWidget(close, 0, Qt::AlignRight);
+    dialog.exec();
 }
 
 QWidget* DiscoveryPage::create_search_bar()
