@@ -120,7 +120,7 @@ private:
     void refresh_display();
     void refresh_name_elide();
     void restyle();
-    QSize size_for_preset(SizePreset preset) const;
+    void sync_layout_size();
 
     ThemeType theme_ = ThemeType::Dark;
     ThemeFamily family_ = ThemeFamily::Warm;

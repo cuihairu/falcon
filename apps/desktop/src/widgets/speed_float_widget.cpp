@@ -128,6 +128,8 @@ void SpeedFloatWidget::setup_ui()
     // 窗体布局只承载透明出血(弹层阴影画布);卡片本体是子件 card_,
     // 既有三行内容全部挂进卡片布局(单元格互斥的 B22 结构不变)。
     auto* canvas = new QVBoxLayout(this);
+    // 窗口始终使用卡片的逻辑尺寸，跨屏时不沿用系统缩放后的窗口高度。
+    canvas->setSizeConstraint(QLayout::SetFixedSize);
     canvas->setContentsMargins(kShadowMargins);
     canvas->setSpacing(0);
 
@@ -255,21 +257,20 @@ void SpeedFloatWidget::set_show_total_progress(bool show)
     refresh_display();
 }
 
-QSize SpeedFloatWidget::size_for_preset(SizePreset preset) const
+void SpeedFloatWidget::sync_layout_size()
 {
-    // 只定宽;高度由布局按内容决定(紧凑横条,构造期 height() 尚无意义)
-    const int index = qBound(0, static_cast<int>(preset), 2);
-    return {kPresetWidths[index], qMax(height(), 74)};
+    card_->layout()->invalidate();
+    card_->layout()->activate();
+    layout()->invalidate();
+    layout()->activate();
+    refresh_name_elide();
 }
 
 void SpeedFloatWidget::set_size_preset(SizePreset preset)
 {
     size_preset_ = preset;
-    const QSize size = size_for_preset(preset);
-    // 档位宽度指卡片本体;窗体加出弹层阴影出血,否则尾影在窗缘被硬切
-    setFixedWidth(size.width() + kShadowMargins.left() + kShadowMargins.right());
-    adjustSize(); // 高度交还布局(内容驱动,改档位只变宽度)
-    refresh_name_elide();
+    card_->setFixedWidth(kPresetWidths[qBound(0, static_cast<int>(preset), 2)]);
+    sync_layout_size();
 }
 
 void SpeedFloatWidget::set_opacity_percent(int percent)
@@ -303,7 +304,7 @@ void SpeedFloatWidget::setCompact(bool compact)
     if (percent_label_) percent_label_->setVisible(!compact && show_total_progress_);
     if (task_count_label_) task_count_label_->setVisible(!compact && show_active_tasks_);
     refresh_display();
-    adjustSize();  // 与 set_size_preset 一致：高度交还布局按内容收缩/展开
+    sync_layout_size();
 }
 
 void SpeedFloatWidget::refresh_display()
@@ -483,8 +484,12 @@ void SpeedFloatWidget::showEvent(QShowEvent* event)
     QWidget::showEvent(event);
     if (windowHandle()) {
         windowHandle()->setFlag(Qt::WindowTransparentForInput, click_through_);
+        // 等 Qt 完成目标屏幕的 DPI 与字体更新后再计算布局。
+        connect(windowHandle(), &QWindow::screenChanged, this,
+                &SpeedFloatWidget::sync_layout_size,
+                Qt::ConnectionType(Qt::QueuedConnection | Qt::UniqueConnection));
     }
-    refresh_name_elide();
+    sync_layout_size();
 }
 
 } // namespace falcon::desktop
