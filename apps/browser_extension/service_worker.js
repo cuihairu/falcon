@@ -284,17 +284,29 @@ function getCookieHeaderForUrl(url) {
 }
 
 function isLikelySegmentUrl(url) {
-  const u = url.toLowerCase();
+  let pathname;
+  try {
+    pathname = new URL(url).pathname;
+  } catch {
+    pathname = String(url).split(/[?#]/)[0];
+  }
+  const u = pathname.toLowerCase();
+  const file = u.split("/").filter(Boolean).pop() || "";
+
+  // 完整媒体文件的扩展名优先：文件名里含 chunk/frag/segment 也仍是完整成品，
+  // 不能被关键词误判为分片（SNIFF-001 分片误判）。
+  const COMPLETE_MEDIA_EXT = /\.(mp4|webm|mkv|mov|m4v|mp3|m4a|aac|flac|wav|ogg|mpd|m3u8)$/;
+  if (COMPLETE_MEDIA_EXT.test(file)) return false;
+
+  // 明确的分片扩展名。
+  if (/\.(m4s|cmfv|cmfa|ts)$/.test(file)) return true;
+
+  // 仅对没有完整媒体后缀的路径用分片目录/编号特征判断。
   return (
-    u.includes(".m4s") ||
-    u.includes(".cmfv") ||
-    u.includes(".cmfa") ||
-    u.endsWith(".ts") ||
-    u.includes(".ts?") ||
     u.includes("segment") ||
-    u.includes("seg-") ||
-    u.includes("chunk") ||
-    u.includes("frag")
+    u.includes("/seg-") ||
+    u.includes("/chunk") ||
+    u.includes("/frag")
   );
 }
 
@@ -343,20 +355,76 @@ function getHostnameSafe(url) {
   }
 }
 
-async function upsertMediaItemForTab(tabId, item, maxItems) {
-  const key = `media.tab.${tabId}`;
-  const stored = await sessionGet([key]);
-  const list = Array.isArray(stored[key]) ? stored[key] : [];
-  const idx = list.findIndex((x) => x?.url === item.url);
-  if (idx >= 0) {
-    list[idx] = { ...list[idx], ...item };
-  } else {
-    list.unshift(item);
-  }
-  if (list.length > maxItems) {
-    list.length = maxItems;
-  }
-  await sessionSet({ [key]: list });
+// SNIFF-001: 同一标签页的 webRequest 事件是并发的，读-改-写 session 存储必须串行化，
+// 否则两个请求同时读到旧列表会互相覆盖，丢失条目。每个标签页一条 Promise 链。
+const mediaWriteChains = new Map();
+// 导航代次：导航开始后递增，迟到的响应携带旧代次，写入前被丢弃，避免切页串内容。
+const tabGenerations = new Map();
+
+function getTabGeneration(tabId) {
+  return tabGenerations.get(tabId) || 0;
+}
+
+function bumpTabGeneration(tabId) {
+  const next = getTabGeneration(tabId) + 1;
+  tabGenerations.set(tabId, next);
+  return next;
+}
+
+function enqueueMediaWrite(tabId, task) {
+  const prev = mediaWriteChains.get(tabId) || Promise.resolve();
+  const next = prev.catch(() => {}).then(task);
+  mediaWriteChains.set(tabId, next);
+  next.finally(() => {
+    if (mediaWriteChains.get(tabId) === next) mediaWriteChains.delete(tabId);
+  });
+  return next;
+}
+
+async function upsertMediaItemForTab(tabId, item, maxItems, expectedGeneration) {
+  return enqueueMediaWrite(tabId, async () => {
+    // 迟到的响应：导航已经换页，本次写入作废。
+    if (typeof expectedGeneration === "number" && expectedGeneration !== getTabGeneration(tabId)) {
+      return false;
+    }
+    const key = `media.tab.${tabId}`;
+    const stored = await sessionGet([key]);
+    const list = Array.isArray(stored[key]) ? stored[key] : [];
+    // 同一 URL 的重复 Range 请求归为一项；请求阶段与响应阶段按同一 URL 合并。
+    const idx = list.findIndex((x) => x?.url === item.url);
+    if (idx >= 0) {
+      list[idx] = { ...list[idx], ...item };
+    } else {
+      list.unshift(item);
+    }
+    if (list.length > maxItems) {
+      list.length = maxItems;
+    }
+    await sessionSet({ [key]: list });
+    return true;
+  });
+}
+
+async function removeMediaItemForTab(tabId, url, expectedGeneration) {
+  return enqueueMediaWrite(tabId, async () => {
+    if (typeof expectedGeneration === "number" && expectedGeneration !== getTabGeneration(tabId)) {
+      return false;
+    }
+    const key = `media.tab.${tabId}`;
+    const stored = await sessionGet([key]);
+    const list = Array.isArray(stored[key]) ? stored[key] : [];
+    await sessionSet({ [key]: list.filter((x) => x?.url !== url) });
+    return true;
+  });
+}
+
+// 206 响应的 Content-Length 只是本次分片长度；总长度在 Content-Range 的 "/" 之后。
+function parseContentRangeTotal(value) {
+  if (!value) return null;
+  const m = /^bytes\s+\d+-\d+\/(\d+|\*)$/i.exec(String(value).trim());
+  if (!m || m[1] === "*") return null;
+  const total = Number(m[1]);
+  return Number.isFinite(total) && total > 0 ? total : null;
 }
 
 async function getMediaForTab(tabId) {
@@ -428,8 +496,21 @@ api.runtime.onInstalled.addListener(async () => {
 });
 
 api.tabs.onRemoved.addListener(async (tabId) => {
+  bumpTabGeneration(tabId);
   await clearMediaForTab(tabId);
 });
+
+// SNIFF-001 导航清理：主框架导航到新地址时递增代次并清空旧页面的候选，
+// 使导航前已发出、导航后才返回的响应（迟到响应）不会串进新页面。
+if (api.tabs?.onUpdated?.addListener) {
+  api.tabs.onUpdated.addListener((tabId, changeInfo) => {
+    if (!changeInfo || typeof changeInfo.url !== "string" || !changeInfo.url) return;
+    // frameId 缺省为主框架；只处理主框架导航，忽略子框架刷新。
+    if (typeof changeInfo.frameId === "number" && changeInfo.frameId !== 0) return;
+    bumpTabGeneration(tabId);
+    clearMediaForTab(tabId);
+  });
+}
 
 if (api.downloads?.onCreated?.addListener) api.downloads.onCreated.addListener(async (item) => {
   if (!item || !item.url || typeof item.id !== "number") return;
@@ -481,6 +562,8 @@ api.webRequest.onHeadersReceived.addListener(
       if (!details || typeof details.tabId !== "number" || details.tabId < 0) return;
       if (!details.url || details.url.startsWith("blob:")) return;
 
+      // 捕获导航代次：await 期间若发生导航，写入前会被丢弃。
+      const generation = getTabGeneration(details.tabId);
       const settings = await getSettings();
       if (!settings.sniffMedia) return;
 
@@ -489,16 +572,25 @@ api.webRequest.onHeadersReceived.addListener(
 
       const contentType = headerValue(details.responseHeaders, "content-type");
       const contentLengthRaw = headerValue(details.responseHeaders, "content-length");
+      const contentRangeRaw = headerValue(details.responseHeaders, "content-range");
       const contentDisposition = headerValue(details.responseHeaders, "content-disposition");
 
       const classification = classifyMediaUrl(details.url, contentType);
-      if (!classification) return;
-
-      if (!settings.sniffIncludeSegments && isLikelySegmentUrl(details.url)) {
+      if (!classification) {
+        // 请求阶段可能已按 URL 预判写入；响应判定为非媒体（如 text/html）时撤掉预判项。
+        await removeMediaItemForTab(details.tabId, details.url, generation);
         return;
       }
 
-      const size = Number.parseInt(contentLengthRaw || "", 10);
+      if (!settings.sniffIncludeSegments && isLikelySegmentUrl(details.url)) {
+        await removeMediaItemForTab(details.tabId, details.url, generation);
+        return;
+      }
+
+      // Range 总大小：优先用 Content-Range 的总长度，退回 Content-Length。
+      const rangeTotal = parseContentRangeTotal(contentRangeRaw);
+      const contentLength = Number.parseInt(contentLengthRaw || "", 10);
+      const size = rangeTotal !== null ? rangeTotal : Number.isFinite(contentLength) ? contentLength : null;
       const filename = getFilenameFromUrl(details.url);
 
       await upsertMediaItemForTab(
@@ -508,13 +600,16 @@ api.webRequest.onHeadersReceived.addListener(
           kind: classification.kind,
           label: classification.label,
           mime: contentType,
-          size: Number.isFinite(size) ? size : null,
+          size,
           filename,
           disposition: contentDisposition,
           seenAt: Date.now(),
           initiator: details.initiator || "",
+          // 请求 ID 关联请求/响应：同一次请求的两阶段写入合为一项。
+          requestId: details.requestId || "",
         },
         Math.max(10, Math.min(400, settings.sniffMaxItemsPerTab || DEFAULT_SETTINGS.sniffMaxItemsPerTab)),
+        generation,
       );
     } catch {
       // Ignore sniffer errors.
@@ -535,6 +630,7 @@ api.webRequest.onBeforeSendHeaders.addListener(
       if (!details || typeof details.tabId !== "number" || details.tabId < 0) return;
       if (!details.url || details.url.startsWith("blob:")) return;
 
+      const generation = getTabGeneration(details.tabId);
       const settings = await getSettings();
       if (!settings.sniffMedia) return;
 
@@ -559,8 +655,10 @@ api.webRequest.onBeforeSendHeaders.addListener(
           requestReferrer: referrer,
           requestUserAgent: userAgent,
           seenAt: Date.now(),
+          requestId: details.requestId || "",
         },
         Math.max(10, Math.min(400, settings.sniffMaxItemsPerTab || DEFAULT_SETTINGS.sniffMaxItemsPerTab)),
+        generation,
       );
     } catch {
       // Ignore sniffer errors.
