@@ -40,6 +40,15 @@
       </div>
 
       <div class="row status" id="snifferEmpty"></div>
+      <div class="row resourceFilters">
+        <select id="mediaFilter" aria-label="Filter detected resources"></select>
+        <input type="search" id="mediaQuery" placeholder="Filter by name or URL" />
+      </div>
+      <div class="row resourceBulk">
+        <button id="sendSelected"></button>
+        <button id="retryFailed"></button>
+        <span class="muted" id="mediaSummary"></span>
+      </div>
       <div class="list" id="mediaList"></div>
 
       <div class="divider"></div>
@@ -55,6 +64,7 @@
     </div>
 
     <script src="../api.js"></script>
+    <script src="resource_panel_core.js"></script>
     <script type="module" src="popup.js"></script>
   </body>
 </html>

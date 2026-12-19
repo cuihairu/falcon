@@ -983,6 +983,7 @@ jobs:
           unzip -q falcon-nightly-extension.zip -d /tmp/ext-verify
           for f in manifest.json api.js service_worker.js \
                    content/player_menu_core.js content/player_menu.js content/player_menu.css \
+                   popup/resource_panel_core.js \
                    _locales/en/messages.json _locales/zh_CN/messages.json \
                    batch/batch.html options/options.html popup/popup.html; do
             test -f "/tmp/ext-verify/$f" || { echo "MISSING $f"; exit 1; }

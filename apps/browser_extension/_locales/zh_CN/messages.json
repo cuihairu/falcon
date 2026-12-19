@@ -62,6 +62,60 @@
   "playerMenuHideSite": {
     "message": "在此站点隐藏菜单"
   },
+  "resourceFilterAll": {
+    "message": "全部"
+  },
+  "resourceFilterVideo": {
+    "message": "视频"
+  },
+  "resourceFilterAudio": {
+    "message": "音频"
+  },
+  "resourceFilterHls": {
+    "message": "HLS"
+  },
+  "resourceFilterDash": {
+    "message": "DASH"
+  },
+  "resourceFilterImage": {
+    "message": "图片"
+  },
+  "resourceFilterSubtitle": {
+    "message": "字幕"
+  },
+  "resourceFilterDocument": {
+    "message": "文档"
+  },
+  "resourceFilterPlaceholder": {
+    "message": "按名称或 URL 筛选"
+  },
+  "resourceNoMatch": {
+    "message": "当前筛选条件下没有资源。"
+  },
+  "resourceSelect": {
+    "message": "选中"
+  },
+  "resourceSelected": {
+    "message": "已选"
+  },
+  "resourceFailed": {
+    "message": "失败"
+  },
+  "resourcePreview": {
+    "message": "打开预览"
+  },
+  "previewLoading": {
+    "message": "正在加载预览…"
+  },
+  "previewUnavailable": {
+    "message": "预览不可用。"
+  },
+  "sendSelected": {
+    "message": "发送选中"
+  },
+  "retryFailed": {
+    "message": "重试失败项"
+  },
   "downloadInBrowser": {
     "message": "浏览器下载"
   },

@@ -424,9 +424,24 @@ function classifyMediaUrl(url, contentType) {
 
   if (ct.startsWith("video/")) return { kind: "video", label: "Video" };
   if (ct.startsWith("audio/")) return { kind: "audio", label: "Audio" };
+  if (ct.startsWith("image/")) return { kind: "image", label: "Image" };
 
   const extMatch = u.match(/\.([a-z0-9]{2,5})(?:$|[?#])/);
   const ext = extMatch ? extMatch[1] : "";
+  // SNIFF-005: 图片按扩展名也识别，避免无 Content-Type 的请求阶段漏掉资源。
+  if (["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "avif"].includes(ext)) {
+    return { kind: "image", label: "Image" };
+  }
+  // SNIFF-005: 字幕与文档先于 text/* 兜底判定，避免 .vtt/.txt 被当成普通文本丢弃。
+  if (["vtt", "srt", "ass", "ssa"].includes(ext) ||
+      ct.includes("vtt") || ct.includes("subrip") || ct.includes("x-subtitle")) {
+    return { kind: "subtitle", label: "Subtitle" };
+  }
+  if (["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "epub", "txt"].includes(ext) ||
+      ct.includes("application/pdf") || ct.includes("msword") ||
+      ct.includes("officedocument") || ct.includes("application/epub")) {
+    return { kind: "document", label: "Document" };
+  }
   // Content-Type 存在且明显是文本/HTML/JSON 时以 Content-Type 为准：URL 带媒体后缀的
   // 接口路由（如 /video/play 返回 text/html、/media.json 返回 application/json）不算媒体。
   if (ct && (ct.startsWith("text/") || ct.includes("application/json"))) return null;

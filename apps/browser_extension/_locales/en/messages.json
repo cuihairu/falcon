@@ -62,6 +62,60 @@
   "playerMenuHideSite": {
     "message": "Hide menu on this site"
   },
+  "resourceFilterAll": {
+    "message": "All"
+  },
+  "resourceFilterVideo": {
+    "message": "Video"
+  },
+  "resourceFilterAudio": {
+    "message": "Audio"
+  },
+  "resourceFilterHls": {
+    "message": "HLS"
+  },
+  "resourceFilterDash": {
+    "message": "DASH"
+  },
+  "resourceFilterImage": {
+    "message": "Image"
+  },
+  "resourceFilterSubtitle": {
+    "message": "Subtitle"
+  },
+  "resourceFilterDocument": {
+    "message": "Document"
+  },
+  "resourceFilterPlaceholder": {
+    "message": "Filter by name or URL"
+  },
+  "resourceNoMatch": {
+    "message": "No resources match the current filter."
+  },
+  "resourceSelect": {
+    "message": "Select"
+  },
+  "resourceSelected": {
+    "message": "selected"
+  },
+  "resourceFailed": {
+    "message": "failed"
+  },
+  "resourcePreview": {
+    "message": "Open preview"
+  },
+  "previewLoading": {
+    "message": "Loading preview…"
+  },
+  "previewUnavailable": {
+    "message": "Preview unavailable."
+  },
+  "sendSelected": {
+    "message": "Send selected"
+  },
+  "retryFailed": {
+    "message": "Retry failed"
+  },
   "downloadInBrowser": {
     "message": "Browser download"
   },
