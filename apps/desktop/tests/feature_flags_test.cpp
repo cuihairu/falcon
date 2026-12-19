@@ -1,4 +1,6 @@
 // Verify the collapsible sections, login boundary, workspace and persistent feature flags.
+#include "services/nearby_browser.hpp"
+#include <QUdpSocket>
 #include "pages/library_page.hpp"
 #include "pages/communication_pages.hpp"
 #include <QPlainTextEdit>
@@ -118,6 +120,159 @@ TEST(SidebarFeatureFlags, GroupsHideIndependently)
     sidebar.set_account_features_visible(true);
     EXPECT_NE(nav_button(sidebar, "消息"), nullptr);
     EXPECT_NE(nav_button(sidebar, "偏好设置"), nullptr);
+}
+
+namespace {
+using namespace std::chrono_literals;
+
+QByteArray dns_name(const QByteArray& text)
+{
+    QByteArray name;
+    for (const auto& part : text.split('.')) name += char(part.size()) + part;
+    return name + char(0);
+}
+
+QByteArray dns_record(QByteArray owner, int type, QByteArray body, int ttl = 8)
+{
+    QByteArray result = owner;
+    result.append(char(0)).append(char(type)).append(char(0)).append(char(1));
+    result.append(3, char(0)).append(char(ttl));
+    result.append(char(body.size() >> 8)).append(char(body.size()));
+    return result + body;
+}
+
+QByteArray reply(const QList<QByteArray>& records)
+{
+    QByteArray data = QByteArray::fromHex("000084000000000000000000");
+    data[7] = char(records.size());
+    for (const auto& record : records) data += record;
+    return data;
+}
+
+const auto service_name = dns_name("_falcon._tcp.local");
+const auto host_name = dns_name("test-pc.local");
+const auto instance_name = dns_name("desk._falcon._tcp.local");
+
+QByteArray lan_fixture(const QByteArray& label = "desk", int ttl = 8)
+{
+    // First record starts at offset 12; compress subsequent owner suffixes.
+    const auto instance = char(label.size()) + label + QByteArray::fromHex("c00c");
+    return reply({dns_record(service_name, 12, instance, ttl),
+                  dns_record(instance, 33, QByteArray::fromHex("000000001f90") + host_name, ttl),
+                  dns_record(instance, 16, QByteArray::fromHex("036f3d31076e616d653d504303763d31"), ttl),
+                  dns_record(host_name, 1, QByteArray::fromHex("c0a8010a"), ttl)});
+}
+} // namespace
+
+TEST(Nearby, BrowseOnlyAndExpireOffline)
+{
+    falcon::desktop::NearbyCache cache;
+    const falcon::desktop::NearbyCache::Time now{};
+    cache.reset(4);
+    const auto questions = cache.questions(now);
+    ASSERT_EQ(questions.size(), 1);
+    EXPECT_EQ(questions.front(), QByteArray::fromHex("000000000001000000000000") +
+                                  service_name + QByteArray::fromHex("000c0001"));
+    EXPECT_FALSE(cache.ingest(questions.front(), 4, now));
+    EXPECT_FALSE(cache.ingest(lan_fixture(), 5, now));
+    ASSERT_TRUE(cache.ingest(lan_fixture(), 4, now));
+    ASSERT_TRUE(cache.ingest(lan_fixture(), 4, now + 4s));
+    auto devices = cache.devices(now + 9s);
+    ASSERT_EQ(devices.size(), 1);
+    EXPECT_EQ(devices.first().name, "PC");
+    EXPECT_EQ(devices.first().addresses, QStringList{"192.168.1.10:8080"});
+    EXPECT_TRUE(cache.devices(now + 12s).isEmpty());
+}
+
+TEST(Nearby, OfflineUdpExchangeDoesNotPairOrAdvertise)
+{
+    // Keep the responder and the browser confined to local ephemeral ports.
+    // No external DNS server, multicast privileges or physical LAN is required.
+    QUdpSocket responder, browser;
+    ASSERT_TRUE(responder.bind(QHostAddress(QHostAddress::LocalHost), 0));
+    ASSERT_TRUE(browser.bind(QHostAddress(QHostAddress::LocalHost), 0));
+    auto& store = falcon::desktop::LocalStore::instance();
+    const auto paired = store.paired_devices().size();
+    falcon::desktop::NearbyCache cache;
+    cache.reset(1);
+    const falcon::desktop::NearbyCache::Time now{};
+    const auto request = cache.questions(now).front();
+    ASSERT_EQ(browser.writeDatagram(request, QHostAddress::LocalHost, responder.localPort()), request.size());
+    ASSERT_TRUE(responder.waitForReadyRead(1000));
+    QByteArray incoming(1500, char(0));
+    const auto received = responder.readDatagram(incoming.data(), incoming.size());
+    ASSERT_EQ(incoming.left(received), request);
+    const auto answer = lan_fixture();
+    ASSERT_EQ(responder.writeDatagram(answer, QHostAddress::LocalHost, browser.localPort()), answer.size());
+    ASSERT_TRUE(browser.waitForReadyRead(1000));
+    const auto size = browser.readDatagram(incoming.data(), incoming.size());
+    ASSERT_TRUE(cache.ingest(incoming.left(size), 1, now));
+    ASSERT_EQ(cache.devices(now).size(), 1);
+    EXPECT_EQ(store.paired_devices().size(), paired);
+    EXPECT_EQ(cache.questions(now), QList<QByteArray>{request});
+}
+
+TEST(Nearby, GoodbyesAndNetworkChangesClearOnlyCandidates)
+{
+    falcon::desktop::NearbyCache cache;
+    const falcon::desktop::NearbyCache::Time now{};
+    cache.reset(4);
+    ASSERT_TRUE(cache.ingest(lan_fixture(), 4, now));
+    ASSERT_TRUE(cache.ingest(lan_fixture("second"), 4, now));
+    EXPECT_EQ(cache.devices(now).size(), 2);
+    ASSERT_TRUE(cache.ingest(reply({dns_record(service_name, 12, instance_name, 0)}), 4, now));
+    EXPECT_EQ(cache.devices(now).size(), 1);
+    cache.reset(5);
+    EXPECT_TRUE(cache.devices(now).isEmpty());
+    EXPECT_FALSE(cache.ingest(lan_fixture(), 4, now));
+    EXPECT_TRUE(cache.devices(now).isEmpty());
+}
+
+TEST(Nearby, FollowUpResolutionAndScopedIpv6)
+{
+    falcon::desktop::NearbyCache cache;
+    const falcon::desktop::NearbyCache::Time now{};
+    cache.reset(7);
+    ASSERT_TRUE(cache.ingest(reply({dns_record(service_name, 12, instance_name)}), 7, now));
+    EXPECT_EQ(cache.questions(now).size(), 3);
+    ASSERT_TRUE(cache.ingest(reply({
+        dns_record(instance_name, 33, QByteArray::fromHex("000000001f90") + host_name),
+        dns_record(instance_name, 16, QByteArray::fromHex("03763d32"))}), 7, now));
+    EXPECT_EQ(cache.questions(now).size(), 3);
+    EXPECT_TRUE(cache.devices(now).isEmpty());
+    ASSERT_TRUE(cache.ingest(reply({dns_record(host_name, 28,
+        QByteArray::fromHex("fe800000000000000000000000000001"), 3)}), 7, now));
+    const auto devices = cache.devices(now);
+    ASSERT_EQ(devices.size(), 1);
+    EXPECT_EQ(devices.first().addresses, QStringList{"[fe80::1%7]:8080"});
+    EXPECT_FALSE(devices.first().compatible);
+    EXPECT_TRUE(cache.devices(now + 3s).isEmpty());
+}
+
+TEST(Nearby, RejectTruncatedAnswersAndCyclicNamesAtomically)
+{
+    falcon::desktop::NearbyCache cache;
+    const falcon::desktop::NearbyCache::Time now{};
+    cache.reset(1);
+    const auto packet = lan_fixture();
+    for (int n = 0; n < packet.size(); ++n) EXPECT_FALSE(cache.ingest(packet.left(n), 1, now));
+    EXPECT_FALSE(cache.ingest(reply({dns_record(QByteArray::fromHex("c00c"), 12, instance_name)}), 1, now));
+    EXPECT_TRUE(cache.devices(now).isEmpty());
+    EXPECT_EQ(cache.questions(now).size(), 1);
+}
+
+TEST(Nearby, NoDiscoveryOrAdvertisingByDefault)
+{
+    falcon::desktop::NearbyPage page;
+    settle(page);
+    auto* option = page.findChild<QCheckBox*>("browseNearby");
+    ASSERT_NE(option, nullptr);
+    EXPECT_FALSE(option->isChecked());
+    auto* browser = page.findChild<falcon::desktop::NearbyBrowser*>();
+    ASSERT_NE(browser, nullptr);
+    EXPECT_FALSE(browser->active());
+    EXPECT_TRUE(browser->devices().isEmpty());
+    EXPECT_TRUE(browser->findChildren<QUdpSocket*>().isEmpty());
 }
 
 TEST(Workspace, MessagesKeepDraftsAndUnreadSeparate)

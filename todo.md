@@ -345,7 +345,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 
 见 [F24 专项方案与分阶段验收](docs/design/nearby-devices.zh.md)。第 4 阶段的同组找源沿用 P2SP-S3-004 的启动条件。
 
-- [ ] LAN-001 [P1] 复用 DLC-072 的候选端点管理，接入 mDNS/DNS-SD 和「设备与节点 → 附近设备」。验收断外网可发现、仅浏览、去重、过期和切网清理。
+- [x] LAN-001 [P1] 复用 DLC-072 的候选端点管理，接入 mDNS/DNS-SD 和「设备与节点 → 附近设备」。验收断外网可发现、仅浏览、去重、过期和切网清理。 已接入所选网卡的 Falcon 浏览，默认关闭，离开页面停止。Windows Release 离线 UDP 和缓存回归 6/6 通过，尚未验证跨物理网卡组播。见 [实现与验证范围](docs/design/nearby-devices.zh.md)。
 - [ ] LAN-002 [P1] 隔空传送复用附近设备列表，区分临时收件与长期配对。验收拒绝、取消、超时和换钥重验，单次接收不增加长期权限。
 - [ ] LAN-003 [P1] 接入 LocalSend 与系统分享。验证兼容客户端双向传送、跨通道身份归并和系统分享取消状态；在 macOS/iOS 验证本地网络权限及 AirDrop 系统分享能力。
 - [ ] LAN-004 [P2] 发现已公告的网络存储。验证认证失败不记为已连接，存储访问不授予任务管理权。

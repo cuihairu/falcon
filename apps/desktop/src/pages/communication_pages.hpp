@@ -1,5 +1,9 @@
 #pragma once
 
+class QCheckBox;
+class QComboBox;
+class QLabel;
+
 #include <QWidget>
 #include <QMap>
 #include "services/account_client.hpp"
@@ -36,6 +40,7 @@ private:
     QString current_;
 };
 
+class NearbyBrowser;
 class NearbyPage final : public QWidget {
     Q_OBJECT
 public:
@@ -47,7 +52,13 @@ signals:
     void storage_requested();
 private:
     void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
+    void reload_interfaces();
     void refresh();
+    NearbyBrowser* browser_;
+    QComboBox* networks_;
+    QCheckBox* browse_;
+    QLabel* status_;
     QVBoxLayout* devices_;
     QButtonGroup* tabs_;
 };

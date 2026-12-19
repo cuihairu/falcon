@@ -2,6 +2,9 @@
 #include "widgets/ui_components.hpp"
 #include "services/local_store.hpp"
 
+#include "services/nearby_browser.hpp"
+#include <QComboBox>
+#include <QSignalBlocker>
 #include <QCheckBox>
 #include <QMenu>
 #include <QPlainTextEdit>
@@ -230,7 +233,12 @@ NearbyPage::NearbyPage(QWidget* parent) : QWidget(parent)
     manual->setMenu(menu);
     header->addWidget(manual);
     auto* reload = ui::button(tr("刷新"), this, "primaryButton");
-    connect(reload, &QPushButton::clicked, this, &NearbyPage::refresh);
+    browser_ = new NearbyBrowser(this);
+    connect(reload, &QPushButton::clicked, this, [this] {
+        reload_interfaces();
+        if (browse_->isChecked()) browser_->refresh();
+        refresh();
+    });
     header->addWidget(reload);
     auto* host = surface(this);
     auto* status = new QHBoxLayout(host);
@@ -238,13 +246,31 @@ NearbyPage::NearbyPage(QWidget* parent) : QWidget(parent)
     status->addWidget(ui::file_mark("PC", host));
     auto* info = new QVBoxLayout;
     info->addWidget(ui::label(QSysInfo::machineHostName() + tr(" · 本机"), host, "workspaceStrong"));
-    info->addWidget(ui::label(tr("仅显示本机已保存的设备，局域网发现服务尚未连接。"), host, "workspaceMeta"));
+    status_ = ui::label({}, host, "workspaceMeta");
+    status_->setWordWrap(true);
+    info->addWidget(status_);
     status->addLayout(info, 1);
-    for (const auto& text : {tr("自动发现"), tr("允许被发现")}) {
-        auto* option = new QCheckBox(text, host);
-        option->setEnabled(false);
-        status->addWidget(option);
-    }
+    networks_ = new QComboBox(host);
+    networks_->setObjectName("workspaceCombo");
+    networks_->setAccessibleName(tr("浏览网络接口"));
+    networks_->setFixedWidth(156);
+    status->addWidget(networks_);
+    browse_ = new QCheckBox(tr("自动发现"), host);
+    browse_->setObjectName("browseNearby");
+    status->addWidget(browse_);
+    auto* advertise = new QCheckBox(tr("允许被发现"), host);
+    advertise->setEnabled(false);
+    advertise->setToolTip(tr("当前仅支持浏览，不会公告本机。"));
+    status->addWidget(advertise);
+    connect(browser_, &NearbyBrowser::changed, this, &NearbyPage::refresh);
+    connect(networks_, &QComboBox::currentIndexChanged, this, [this] {
+        browse_->setChecked(false);
+        browser_->stop();
+    });
+    connect(browse_, &QCheckBox::toggled, this, [this](bool on) {
+        if (!on) browser_->stop();
+        else browser_->start(QNetworkInterface::interfaceFromIndex(networks_->currentData().toInt()));
+    });
     root->addWidget(host);
     tabs_ = new QButtonGroup(this);
     root->addWidget(ui::tabs(tabs_, {tr("全部"), "Falcon", "LocalSend", tr("网络存储")}, this), 0, Qt::AlignLeft);
@@ -255,17 +281,45 @@ NearbyPage::NearbyPage(QWidget* parent) : QWidget(parent)
 void NearbyPage::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
+    reload_interfaces();
     refresh();
+}
+
+void NearbyPage::hideEvent(QHideEvent* event)
+{
+    browse_->setChecked(false);
+    QWidget::hideEvent(event);
+}
+
+void NearbyPage::reload_interfaces()
+{
+    const auto previous = networks_->currentData();
+    const QSignalBlocker blocker(networks_);
+    networks_->clear();
+    for (const auto& net : NearbyBrowser::interfaces())
+        networks_->addItem(net.humanReadableName(), net.index());
+    const int index = networks_->findData(previous);
+    if (index >= 0) networks_->setCurrentIndex(index);
+    else browse_->setChecked(false);
+    browse_->setEnabled(networks_->count() > 0);
 }
 
 void NearbyPage::refresh()
 {
     ui::clear_layout(devices_);
+    const auto found = browser_->devices();
+    const auto status = browser_->status();
+    if (!status.isEmpty() && !browser_->active()) {
+        const QSignalBlocker blocker(browse_);
+        browse_->setChecked(false);
+    }
+    status_->setText(!status.isEmpty() ? status : networks_->count() ?
+        tr("仅浏览所选网络，离开此页时停止发现。") : tr("无可用局域网接口，请连接后刷新。"));
     const auto devices = LocalStore::instance().paired_devices();
     const auto nodes = LocalStore::instance().nas_nodes();
     const int selected = tabs_->checkedId();
     const QStringList labels{tr("全部"), "Falcon", "LocalSend", tr("网络存储")};
-    const QList<int> counts{int(devices.size() + nodes.size()), int(devices.size()), 0, int(nodes.size())};
+    const QList<int> counts{int(devices.size() + nodes.size() + found.size()), int(devices.size() + found.size()), 0, int(nodes.size())};
     for (int i = 0; i < labels.size(); ++i) tabs_->button(i)->setText(labels[i] + "  " + QString::number(counts[i]));
     const auto group = [this](const QString& title, int count) {
         auto* frame = surface(this);
@@ -293,6 +347,24 @@ void NearbyPage::refresh()
     if ((selected == 0 || selected == 1) && !devices.isEmpty()) {
         auto* box = group(tr("已配对"), devices.size());
         for (const auto& item : devices) row(box, item.name, item.platform + " · Falcon", false);
+    }
+    if ((selected == 0 || selected == 1) && !found.isEmpty()) {
+        auto* box = group(tr("新发现"), found.size());
+        for (const auto& item : found) {
+            auto* line = new QHBoxLayout;
+            line->addWidget(ui::file_mark("LAN", this));
+            auto* text = new QVBoxLayout;
+            auto* title = new ui::ElidedLabel(item.name.isEmpty() ? tr("Falcon 设备") : item.name, this);
+            title->setObjectName("workspaceStrong");
+            text->addWidget(title);
+            auto* description = new ui::ElidedLabel((item.platform.isEmpty() ? "Falcon" : item.platform)
+                                                    + " · " + item.addresses.join("  "), this);
+            description->setObjectName("workspaceMeta");
+            text->addWidget(description);
+            line->addLayout(text, 1);
+            line->addWidget(ui::label(item.compatible ? tr("未验证 · 仅浏览") : tr("版本不支持"), this, "workspaceMeta"));
+            box->addLayout(line);
+        }
     }
     if ((selected == 0 || selected == 3) && !nodes.isEmpty()) {
         auto* box = group(tr("网络存储"), nodes.size());
