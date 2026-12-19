@@ -202,6 +202,11 @@ if(FALCON_BUILD_TESTS)
         target_link_libraries(falconnects_pairing_tests PRIVATE Falcon::connects GTest::gtest_main)
         gtest_discover_tests(falconnects_pairing_tests PROPERTIES LABELS DLC-073)
 
+        # DLC-074：设备通道与直接连接回环。
+        add_executable(falconnects_channel_tests libs/connects/tests/channel_test.cpp)
+        target_link_libraries(falconnects_channel_tests PRIVATE Falcon::connects GTest::gtest_main)
+        gtest_discover_tests(falconnects_channel_tests PROPERTIES LABELS DLC-074)
+
         add_executable(falcon_download_tests libs/download/tests/default_download_test.cpp)
         target_include_directories(falcon_download_tests PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/libs/protocols/tests/unit)
