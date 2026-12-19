@@ -602,6 +602,31 @@ jobs:
           # then resolves D:afalconfalcon/build-desktop relative to the cwd.
           cmake --build "${{ github.workspace }}/build-desktop" --config Release $PAR
 
+      # DIAG-002：只把符号入私有 Actions artifact（仓库成员可见），不随
+      # 发布包外发。manifest 记录平台、架构、提交与每模块调试标识，
+      # 错误提交/架构的符号不会匹配安装包产生的转储。
+      - name: Collect private symbol archive
+        shell: bash
+        timeout-minutes: 10
+        run: |
+          PYTHON=python3
+          if ! command -v python3 >/dev/null 2>&1; then PYTHON=python; fi
+          "$PYTHON" scripts/collect_symbols.py \
+            --build-dir "${{ github.workspace }}/build-desktop" \
+            --output-dir "${{ github.workspace }}/build-desktop/symbols" \
+            --platform "${{ runner.os }}" \
+            --arch "${{ matrix.vcpkg-triplet }}" \
+            --commit "${{ github.sha }}"
+
+      - name: Upload private symbol archive
+        uses: actions/upload-artifact@v7
+        timeout-minutes: 5
+        with:
+          name: falcon-symbols-${{ matrix.os }}-${{ matrix.vcpkg-triplet }}-${{ github.sha }}
+          path: ${{ github.workspace }}/build-desktop/symbols/
+          retention-days: 90
+          if-no-files-found: error
+
       - name: Upload artifacts (Unix)
         if: runner.os != 'Windows'
         uses: actions/upload-artifact@v7
