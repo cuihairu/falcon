@@ -17,11 +17,12 @@ struct NearbyDevice {
     QString platform;
     QStringList addresses;
     bool compatible = true;
+    QString channel = QStringLiteral("Falcon");
 
     bool operator==(const NearbyDevice& other) const
     {
         return instance == other.instance && name == other.name && platform == other.platform &&
-               addresses == other.addresses && compatible == other.compatible;
+               addresses == other.addresses && channel == other.channel && compatible == other.compatible;
     }
 };
 
@@ -57,6 +58,7 @@ public:
     void stop();
     void refresh();
     QList<NearbyDevice> devices() const { return devices_; }
+    QList<NearbyDevice> localsend_devices() const { return localsend_devices_; }
     bool active() const { return timer_.isActive(); }
     QString status() const { return status_; }
     static QList<QNetworkInterface> interfaces();
@@ -66,6 +68,7 @@ private:
     void receive(QUdpSocket* socket);
     void tick();
     void update_devices();
+    void update_localsend();
     void send_questions();
     QTimer timer_;
     QNetworkInterface interface_;
@@ -73,6 +76,9 @@ private:
     QList<QUdpSocket*> sockets_;
     NearbyCache cache_;
     QList<NearbyDevice> devices_;
+    QList<NearbyDevice> localsend_devices_;
+    QMap<QString, NearbyCache::Time> localsend_seen_;
+    QUdpSocket* localsend_socket_ = nullptr;
     QString status_;
     NearbyCache::Time last_query_{};
     bool resolve_pending_ = false;

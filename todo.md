@@ -358,7 +358,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 
 - [x] LAN-001 [P1] 复用 DLC-072 的候选端点管理，接入 mDNS/DNS-SD 和「设备与节点 → 附近设备」。验收断外网可发现、仅浏览、去重、过期和切网清理。 已接入所选网卡的 Falcon 浏览，默认关闭，离开页面停止。Windows Release 离线 UDP 和缓存回归 6/6 通过，尚未验证跨物理网卡组播。见 [实现与验证范围](docs/design/nearby-devices.zh.md)。
 - [ ] LAN-002 [P1] 隔空传送复用附近设备列表，区分临时收件与长期配对。验收拒绝、取消、超时和换钥重验，单次接收不增加长期权限。已完成附近候选复用、配对入口和未配对隔离。真实未配对直传待 daemon 提供端点到设备身份的可信传输接口后验收。
-- [ ] LAN-003 [P1] 接入 LocalSend 与系统分享。验证兼容客户端双向传送、跨通道身份归并和系统分享取消状态；在 macOS/iOS 验证本地网络权限及 AirDrop 系统分享能力。
+- [ ] LAN-003 [P1] 接入 LocalSend 与系统分享。已接入 LocalSend UDP 53317 发现监听，解析 HTTP POST 中的公告 JSON，按 fingerprint 去重并在 12 秒无续租后移除，页面的 LocalSend 页签会显示真实候选。当前仍缺 daemon 侧 LocalSend 双向传输与桌面系统分享入口，跨通道身份归并、取消状态及 macOS/iOS 本地网络权限仍待实现和实机验证。
 - [ ] LAN-004 [P2] 发现已公告的网络存储。验证认证失败不记为已连接，存储访问不授予任务管理权。
 - [ ] LAN-005 [P2] 增加局域网资源页，仅列出明确发布且有权访问的资源。验证跨网、离组和撤权，远程任务控制依赖 NAS-014。
 

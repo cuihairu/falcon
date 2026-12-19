@@ -308,6 +308,7 @@ void NearbyPage::refresh()
 {
     ui::clear_layout(devices_);
     const auto found = browser_->devices();
+    const auto localsend = browser_->localsend_devices();
     emit candidates_changed(found);
     const auto status = browser_->status();
     if (!status.isEmpty() && !browser_->active()) {
@@ -320,7 +321,8 @@ void NearbyPage::refresh()
     const auto nodes = LocalStore::instance().nas_nodes();
     const int selected = tabs_->checkedId();
     const QStringList labels{tr("全部"), "Falcon", "LocalSend", tr("网络存储")};
-    const QList<int> counts{int(devices.size() + nodes.size() + found.size()), int(devices.size() + found.size()), 0, int(nodes.size())};
+    const QList<int> counts{int(devices.size() + nodes.size() + found.size() + localsend.size()),
+                            int(devices.size() + found.size()), int(localsend.size()), int(nodes.size())};
     for (int i = 0; i < labels.size(); ++i) tabs_->button(i)->setText(labels[i] + "  " + QString::number(counts[i]));
     const auto group = [this](const QString& title, int count) {
         auto* frame = surface(this);
@@ -371,7 +373,27 @@ void NearbyPage::refresh()
         auto* box = group(tr("网络存储"), nodes.size());
         for (const auto& item : nodes) row(box, item.name, item.protocol, true);
     }
-    if (!devices_->count()) devices_->addWidget(ui::label(selected == 2 ? tr("LocalSend 发现服务尚未连接") :
+    if ((selected == 0 || selected == 2) && !localsend.isEmpty()) {
+        auto* box = group(tr("LocalSend 候选"), localsend.size());
+        for (const auto& item : localsend) {
+            auto* line = new QHBoxLayout;
+            line->addWidget(ui::file_mark("LAN", this));
+            auto* text = new QVBoxLayout;
+            auto* title = new ui::ElidedLabel(item.name, this);
+            title->setObjectName("workspaceStrong");
+            text->addWidget(title);
+            auto* description = new ui::ElidedLabel(
+                (item.platform.isEmpty() ? tr("LocalSend") : item.platform) + " · " + item.addresses.join("  "), this);
+            description->setObjectName("workspaceMeta");
+            text->addWidget(description);
+            line->addLayout(text, 1);
+            auto* state = ui::label(item.compatible ? tr("已发现 · 待传输接口") : tr("版本不支持"), this,
+                                    "workspaceMeta");
+            line->addWidget(state);
+            box->addLayout(line);
+        }
+    }
+    if (!devices_->count()) devices_->addWidget(ui::label(selected == 2 ? tr("尚未发现 LocalSend 设备") :
         tr("暂无设备，可通过「手动添加」配对设备或接入存储。"), this, "workspaceEmpty"));
     devices_->addStretch();
 }

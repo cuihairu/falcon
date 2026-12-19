@@ -2,6 +2,8 @@
 
 #include <falcon/connects/discovery.hpp>
 #include <QNetworkDatagram>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QUdpSocket>
 #include <QVariant>
 #include <QtEndian>
@@ -14,10 +16,12 @@ namespace {
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 constexpr quint16 mdnsPort = 5353;
+constexpr quint16 localSendPort = 53317;
 constexpr int A = 1, PTR = 12, TXT = 16, AAAA = 28, SRV = 33;
 const QByteArray service = "_falcon._tcp.local";
 const QHostAddress ipv4Group("224.0.0.251");
 const QHostAddress ipv6Group("ff02::fb");
+const QHostAddress localSendGroup("224.0.0.167");
 
 quint16 word(const QByteArray& data, int offset)
 {
@@ -291,8 +295,15 @@ void NearbyBrowser::stop()
         socket->deleteLater();
     }
     sockets_.clear();
+    if (localsend_socket_) {
+        localsend_socket_->close();
+        localsend_socket_->deleteLater();
+        localsend_socket_ = nullptr;
+    }
     cache_.reset(0);
     devices_.clear();
+    localsend_devices_.clear();
+    localsend_seen_.clear();
     interface_ = {};
     status_.clear();
     resolve_pending_ = false;
@@ -327,6 +338,19 @@ void NearbyBrowser::start(const QNetworkInterface& net)
         socket->setSocketOption(QAbstractSocket::MulticastTtlOption, 255);
         sockets_.append(socket);
         connect(socket, &QUdpSocket::readyRead, this, [this, socket] { receive(socket); });
+    }
+    // LocalSend announces candidates on a separate IPv4 multicast channel.
+    // It is kept independent from Falcon discovery and never creates a trust
+    // relationship or writes a paired device to LocalStore.
+    auto* local = new QUdpSocket(this);
+    if (local->bind(QHostAddress::AnyIPv4, localSendPort,
+                    QUdpSocket::ShareAddress | QUdpSocket::ReuseAddressHint) &&
+        local->joinMulticastGroup(localSendGroup, net)) {
+        local->setMulticastInterface(net);
+        localsend_socket_ = local;
+        connect(local, &QUdpSocket::readyRead, this, [this] { update_localsend(); });
+    } else {
+        local->deleteLater();
     }
     if (sockets_.isEmpty()) {
         status_ = tr("无法加入 mDNS 组播，请检查网络权限");
@@ -387,6 +411,58 @@ void NearbyBrowser::update_devices()
     emit changed();
 }
 
+void NearbyBrowser::update_localsend()
+{
+    if (!localsend_socket_) return;
+    const auto now = Clock::now();
+    for (int i = 0; i < 32 && localsend_socket_->hasPendingDatagrams(); ++i) {
+        const auto datagram = localsend_socket_->receiveDatagram(4096);
+        if (datagram.senderPort() != localSendPort || datagram.senderAddress().protocol() != QAbstractSocket::IPv4Protocol)
+            continue;
+        // LocalSend sends an HTTP POST to the multicast endpoint. Accept the
+        // JSON body while ignoring the transport headers and any malformed
+        // announcement from another service on the shared multicast group.
+        const auto payload = datagram.data();
+        const auto separator = payload.indexOf("\r\n\r\n");
+        const auto body = separator >= 0 ? payload.mid(separator + 4) : payload;
+        const auto document = QJsonDocument::fromJson(body);
+        if (!document.isObject()) continue;
+        const auto object = document.object();
+        const auto alias = object.value(QStringLiteral("alias")).toString().trimmed();
+        const auto fingerprint = object.value(QStringLiteral("fingerprint")).toString().trimmed();
+        const auto port = object.value(QStringLiteral("port")).toInt();
+        if (alias.isEmpty() || fingerprint.isEmpty() || port < 1 || port > 65535) continue;
+        const auto address = datagram.senderAddress().toString() + ":" + QString::number(port);
+        const auto instance = QStringLiteral("localsend:") + fingerprint;
+        localsend_seen_[instance] = now;
+        auto found = std::find_if(localsend_devices_.begin(), localsend_devices_.end(),
+                                  [&](const NearbyDevice& item) { return item.instance == instance; });
+        NearbyDevice device;
+        device.instance = instance;
+        device.name = alias.left(80);
+        device.platform = object.value(QStringLiteral("deviceModel")).toString().trimmed().left(80);
+        if (device.platform.isEmpty())
+            device.platform = object.value(QStringLiteral("deviceType")).toString().trimmed().left(80);
+        device.addresses = {address};
+        device.channel = QStringLiteral("LocalSend");
+        device.compatible = object.value(QStringLiteral("protocol")).toString().isEmpty() ||
+                            object.value(QStringLiteral("protocol")).toString() == QStringLiteral("2.0");
+        if (found == localsend_devices_.end()) localsend_devices_.append(device);
+        else *found = device;
+    }
+    // LocalSend has no goodbye packet. A short lease prevents stale rows when
+    // a phone leaves Wi-Fi without coupling its temporary fingerprint to Falcon.
+    localsend_devices_.removeIf([this, now](const NearbyDevice& item) {
+        const auto seen = localsend_seen_.value(item.instance);
+        return seen.time_since_epoch().count() == 0 || now - seen > 12s;
+    });
+    for (auto it = localsend_seen_.begin(); it != localsend_seen_.end();) {
+        if (now - it.value() > 12s) it = localsend_seen_.erase(it);
+        else ++it;
+    }
+    emit changed();
+}
+
 void NearbyBrowser::tick()
 {
     const auto net = QNetworkInterface::interfaceFromIndex(interface_.index());
@@ -397,6 +473,7 @@ void NearbyBrowser::tick()
         return;
     }
     update_devices();
+    update_localsend();
     const auto elapsed = Clock::now() - last_query_;
     if (elapsed >= 30s || (resolve_pending_ && elapsed >= 2s)) {
         const bool query = elapsed >= 30s || cache_.questions(Clock::now()).size() > 1;
