@@ -34,11 +34,17 @@ OutputBaseFilename=falcon-desktop-setup-{#AppVersion}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+WizardSizePercent=135,130
+WizardResizable=yes
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 ; 升级时目标程序在跑则先关（/SILENT 下自动执行，不弹窗）
 CloseApplications=yes
+
+[LangOptions]
+DialogFontName=Microsoft YaHei UI
+DialogFontSize=9
 
 [Types]
 Name: "full"; Description: "完整安装"
