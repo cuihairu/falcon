@@ -61,6 +61,7 @@ public:
 
 signals:
     void add_node_requested();
+    void web_requested();
     /// 打开节点远端目录（todo NAS-008）：携带节点换算的云存储配置，
     /// 主窗口切云盘页直连并浏览
     void browse_node_requested(const falcon::desktop::CloudStorageConfig& config);

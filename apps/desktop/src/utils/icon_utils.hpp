@@ -61,6 +61,10 @@ enum class Id {
     QrCode,
     Scan,
     History,
+    Menu,
+    Message,
+    Star,
+    Nearby,
     ChevronRight,
     ChevronDown,
 };
@@ -71,6 +75,7 @@ enum class ColorRole {
     TextSecondary, // 次要文字色
     Accent,        // 品牌强调色
     AccentText,    // accent 底上的文字色
+    Success,
     Danger,        // 危险操作色
     TextDisabled,  // 禁用/装饰性灰（原型 --text-disabled，如 airdrop 卡箭头）
 };

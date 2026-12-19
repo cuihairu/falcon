@@ -50,16 +50,17 @@ QString make_id(const QString& prefix)
     return prefix + QString::number(ms) + QStringLiteral("_") + QString::number(rnd);
 }
 
-LocalStore::LocalStore()
+LocalStore::LocalStore(const QString& initial_directory)
 {
-    const QString base = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+    const QString base = initial_directory.isEmpty()
+        ? QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation) : initial_directory;
     file_path_ = QDir(base).filePath(QString::fromUtf8(kFileName));
     load();
 }
 
-LocalStore& LocalStore::instance()
+LocalStore& LocalStore::instance(const QString& initial_directory)
 {
-    static LocalStore store;
+    static LocalStore store(initial_directory);
     return store;
 }
 

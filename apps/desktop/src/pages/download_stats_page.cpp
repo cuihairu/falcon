@@ -1,3 +1,4 @@
+#include "widgets/ui_components.hpp"
 #include "download_stats_page.hpp"
 
 #include "../utils/format_utils.hpp"
@@ -111,7 +112,7 @@ DownloadStatsPage::DownloadStatsPage(QWidget* parent)
 
     auto* header = new QHBoxLayout();
     auto* back = new QPushButton(tr("‹ 返回下载"), this);
-    back->setObjectName("toolButton");
+    back->setObjectName("downloadBatchButton");
     connect(back, &QPushButton::clicked, this, &DownloadStatsPage::back_requested);
     header->addWidget(back);
     auto* title = new QLabel(tr("下载统计"), this);
@@ -193,10 +194,7 @@ void DownloadStatsPage::rebuild_list(
     const QString& empty_text)
 {
     if (!layout) return;
-    while (QLayoutItem* item = layout->takeAt(0)) {
-        if (item->widget()) item->widget()->deleteLater();
-        delete item;
-    }
+    ui::clear_layout(layout);
     if (rows.empty()) {
         auto* empty = new QLabel(empty_text, this);
         empty->setObjectName("cardInfoLabel");
@@ -209,11 +207,11 @@ void DownloadStatsPage::rebuild_list(
         auto* line = new QHBoxLayout();
         auto* label = new QLabel(row.first, this);
         line->addWidget(label);
-        auto* bar = new QProgressBar(this);
+        auto* bar = new ui::ProgressBar(this);
         bar->setTextVisible(false);
-        bar->setRange(0, 1000);
+        bar->setRange(0, 100);
         bar->setValue(static_cast<int>(
-            static_cast<double>(row.second) / static_cast<double>(maximum) * 1000.0));
+            static_cast<double>(row.second) / static_cast<double>(maximum) * 100.0));
         line->addWidget(bar, 1);
         auto* value = new QLabel(fmt::bytes(row.second), this);
         value->setObjectName("monoLabel");
@@ -227,10 +225,7 @@ void DownloadStatsPage::rebuild_daily_chart(const std::map<QDate, quint64>& dail
                                             const QDate& today)
 {
     if (!daily_chart_layout_) return;
-    while (QLayoutItem* item = daily_chart_layout_->takeAt(0)) {
-        if (item->widget()) item->widget()->deleteLater();
-        delete item;
-    }
+    ui::clear_layout(daily_chart_layout_);
     quint64 maximum = 0;
     for (const auto& item : daily) maximum = std::max(maximum, item.second);
     if (maximum == 0) {

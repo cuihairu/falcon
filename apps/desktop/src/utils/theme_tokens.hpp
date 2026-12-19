@@ -119,9 +119,8 @@ struct ThemeTokens {
     QColor accent_soft;       // {{accent_soft}} accent 低透明软底(徽标/图标盘)
     // ---- 以下为 ui-next 原型 --card-hover/--accent-ring/--track/--logo/
     // --info 逐个搬入的 token(2026-12-05 二次收口)。accent_ring 是
-    // rgba,与 accent_soft 同为 hex-argb 直替;QSS 无 box-shadow,焦点
-    // 环暂时只能以描边色近似,该 token 与阴影三档一样留在结构体内供
-    // 特效/未来消费。logo 在原型六块恒为 #ffa07a(品牌色,不随主题)。
+    // rgba,由 FocusRing 绘制控件外圈，QSS 单独控制边框色。
+    // logo 在原型六块恒为 #ffa07a(品牌色,不随主题)。
     QColor card_hover;        // {{card_hover}} 卡片悬停实底(替代 overlay hack)
     QColor accent_ring;       // {{accent_ring}} 焦点环(accent 低透明)
     QColor track;             // {{track}} 进度槽/滑轨底
@@ -150,6 +149,8 @@ namespace detail {
 inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
 {
     ThemeTokens t;
+    const bool extended = family >= ThemeFamily::Violet;
+    const auto base = extended ? ThemeFamily::Warm : family;
     if (theme == ThemeType::Dark) {
         t.hover_overlay  = QColor(255, 255, 255, 15); // rgba(255,255,255,0.06)
         t.danger         = QColor(0xf8, 0x71, 0x71); // prototype --err dark
@@ -165,7 +166,7 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
         // across families like light mode).
         t.success        = QColor(0x4a, 0xde, 0x80);
         t.warn           = QColor(0xfb, 0xbf, 0x24);
-        switch (family) {
+        switch (base) {
             case ThemeFamily::Warm:
                 t.shadow_card   = QColor(0, 0, 0, 89);   // rgba(0,0,0,0.35)
                 t.shadow_raised = QColor(0, 0, 0, 121);  // card/pop midpoint
@@ -235,6 +236,7 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
                 t.hover_bg        = t.input_bg;
                 t.primary_disabled_bg = t.input_bg;
                 break;
+            default: break; // Extended palettes use the warm base.
         }
     } else {
         t.hover_overlay  = QColor(0, 0, 0, 10); // rgba(0,0,0,0.04)
@@ -248,7 +250,7 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
         // in the third-round screenshot review); popover alpha is per
         // family (warm/cold 0.18, graphite 0.2). Raised condenses the
         // .modal shadow for in-window heroes at a constant 0.16.
-        const QColor shadow_tint = family == ThemeFamily::Warm   ? QColor(41, 37, 36)
+        const QColor shadow_tint = base == ThemeFamily::Warm   ? QColor(41, 37, 36)
                                    : family == ThemeFamily::Cold ? QColor(30, 37, 44)
                                                                  : QColor(27, 35, 31);
         t.shadow_card    = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 27);
@@ -256,7 +258,7 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
         // across families).
         t.success        = QColor(0x15, 0x80, 0x3d);
         t.warn           = QColor(0xb4, 0x53, 0x09);
-        switch (family) {
+        switch (base) {
             case ThemeFamily::Warm:
                 t.shadow_raised  = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 41);
                 t.shadow_pop     = QColor(shadow_tint.red(), shadow_tint.green(), shadow_tint.blue(), 46);
@@ -326,7 +328,45 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
                 t.hover_bg        = QColor(0xee, 0xf2, 0xf0);
                 t.primary_disabled_bg = QColor(0xdc, 0xeb, 0xe3);
                 break;
+            default: break; // Extended palettes use the warm base.
         }
+    }
+    if (extended) {
+        // ui-next styles.css uses color-mix(in srgb, ...) for these palettes.
+        const auto mix = [](QColor a, int percent, QColor b) {
+            auto channel = [percent](int x, int y) {
+                return (x * percent + y * (100 - percent) + 50) / 100;
+            };
+            return QColor(channel(a.red(), b.red()), channel(a.green(), b.green()),
+                          channel(a.blue(), b.blue()));
+        };
+        const bool dark = theme == ThemeType::Dark;
+        constexpr QRgb accents[][2] = {
+            {0x6d38bd, 0xc7a6ff}, {0x006b76, 0x52d9e5},
+            {0xac205d, 0xff96be}, {0x895500, 0xffca63}
+        };
+        const int index = static_cast<int>(family) - static_cast<int>(ThemeFamily::Violet);
+        t.accent = QColor::fromRgb(accents[index][dark]);
+        if (dark) {
+            t.card = mix(t.accent, 6, QColor(25, 25, 29));
+            t.text = QColor(246, 246, 250);
+            t.text_secondary = QColor(193, 193, 204);
+            t.text_disabled = QColor(150, 150, 164);
+            t.accent_text = QColor(19, 19, 26);
+            t.danger = QColor(251, 133, 133);
+            t.shadow_card = QColor(0, 0, 0, 85);
+        }
+        t.window = dark ? mix(t.accent, 4, QColor(16, 16, 20))
+                        : mix(t.accent, 3, QColor(250, 250, 250));
+        t.accent_hover = dark ? mix(t.accent, 80, Qt::white) : mix(t.accent, 84, Qt::black);
+        t.accent_pressed = mix(t.accent, dark ? 85 : 72, Qt::black);
+        t.divider = t.control_border = mix(t.text, 12, t.card);
+        t.card_border = mix(t.text, 21, t.card);
+        t.card_border_hover = mix(t.text, 30, t.card);
+        t.track = t.input_bg = t.primary_disabled_bg = mix(t.text, 8, t.card);
+        t.card_hover = mix(t.accent, 4, t.card);
+        t.hover_bg = mix(t.accent, 7, t.card);
+        t.surface_deep = mix(t.text, 10, t.card);
     }
     // Accent-soft plate: accent rgb at a mode-dependent low alpha
     // (prototype --accent-soft: 0.08 light / 0.14 dark). Derived here so
@@ -348,18 +388,16 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
     // Focus ring: accent rgb at the prototype --accent-ring alpha
     // (0.28 light / 0.34 dark).
     t.accent_ring = QColor(t.accent.red(), t.accent.green(), t.accent.blue(),
-                           theme == ThemeType::Dark ? 87 : 71);
+                           extended ? 77 : (theme == ThemeType::Dark ? 87 : 71));
     // Brand logo color: the prototype pins --logo to #ffa07a in all six
     // token blocks (it never follows family or mode).
     t.logo = QColor(0xff, 0xa0, 0x7a);
-    // checkbox 图标走家族×主题 12 枚 qrc 预生成 SVG 变体
+    // checkbox 图标走家族×主题 28 枚 qrc 预生成 SVG 变体
     // (resources/icons/checkbox-*-<family>-<theme>.svg):几何同形,
     // 着色取本家族色板(checked 底=accent/勾=accent_text,unchecked
     // 底=card/描边环=亮暗各自的中性环色),由 render_qss 经
     // {{checkbox_*}} 占位符写入 QSS 模板的 url() 引用。
-    const char* family_key = family == ThemeFamily::Warm   ? "warm"
-                             : family == ThemeFamily::Cold ? "cold"
-                                                           : "graphite";
+    const char* family_key = theme_family_keys[static_cast<int>(family)];
     const char* theme_key  = theme == ThemeType::Light ? "light" : "dark";
     t.checkbox_checked     = QStringLiteral(":/icons/checkbox-checked-%1-%2.svg")
                                  .arg(QLatin1String(family_key),

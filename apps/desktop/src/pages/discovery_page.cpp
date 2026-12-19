@@ -1,3 +1,4 @@
+#include "widgets/ui_components.hpp"
 /**
  * @file discovery_page.cpp
  * @brief 资源发现与搜索页面实现
@@ -132,7 +133,11 @@ QWidget* DiscoveryPage::create_page_hero()
     layout->addWidget(title);
     layout->addStretch(1);
     auto* manage = new QPushButton(tr("管理资源站"), hero);
-    manage->setObjectName("toolButton");
+    auto* catalog = new QPushButton(tr("公开资源与用户"), hero);
+    catalog->setObjectName("downloadBatchButton");
+    connect(catalog, &QPushButton::clicked, this, &DiscoveryPage::catalog_requested);
+    layout->insertWidget(1, catalog);
+    manage->setObjectName("downloadBatchButton");
     manage->setCursor(Qt::PointingHandCursor);
     connect(manage, &QPushButton::clicked, this,
             &DiscoveryPage::manage_engines_requested);
@@ -151,17 +156,19 @@ QWidget* DiscoveryPage::create_search_bar()
     // 搜索输入框
     search_input_ = new QLineEdit(search_bar);
     search_input_->setPlaceholderText(tr("输入关键词、片名、文件名或资源描述"));
-    search_input_->setMinimumWidth(400);
+    search_input_->setMinimumWidth(150);
+    search_input_->setObjectName("downloadFilter");
+    search_input_->setFixedHeight(32);
     layout->addWidget(search_input_, 1);
 
-    search_button_ = new QPushButton(tr("搜索"), search_bar);
+    search_button_ = new QPushButton(tr("搜索资源站"), search_bar);
     search_button_->setCursor(Qt::PointingHandCursor);
     search_button_->setObjectName("primaryButton");
     layout->addWidget(search_button_);
 
     clear_button_ = new QPushButton(tr("清空"), search_bar);
     clear_button_->setCursor(Qt::PointingHandCursor);
-    clear_button_->setObjectName("toolButton");
+    clear_button_->setObjectName("quietAction");
     layout->addWidget(clear_button_);
 
     // 排序方式：原型 .segmented 为并列分段（非下拉）。model 保留全部 4 项——
@@ -198,7 +205,9 @@ QWidget* DiscoveryPage::create_filter_bar()
 
     min_size_edit_ = new QLineEdit(filter_bar);
     min_size_edit_->setPlaceholderText(tr("最小"));
-    min_size_edit_->setMaximumWidth(80);
+    min_size_edit_->setMaximumWidth(180);
+    min_size_edit_->setFixedHeight(32);
+    min_size_edit_->setObjectName("downloadFilter");
     layout->addWidget(min_size_edit_);
 
     // 原型连接符是长破折号，不是 ASCII 连字符。
@@ -207,7 +216,9 @@ QWidget* DiscoveryPage::create_filter_bar()
 
     max_size_edit_ = new QLineEdit(filter_bar);
     max_size_edit_->setPlaceholderText(tr("最大"));
-    max_size_edit_->setMaximumWidth(80);
+    max_size_edit_->setMaximumWidth(180);
+    max_size_edit_->setFixedHeight(32);
+    max_size_edit_->setObjectName("downloadFilter");
     layout->addWidget(max_size_edit_);
 
     size_filter_ = new QComboBox(filter_bar);
@@ -626,7 +637,11 @@ void DiscoveryPage::create_results_table()
     results_table_->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     results_table_->horizontalHeader()->setStretchLastSection(false);
     results_table_->setContextMenuPolicy(Qt::CustomContextMenu);
-    results_table_->setAlternatingRowColors(true);
+    results_table_->setAlternatingRowColors(false);
+    results_table_->verticalHeader()->hide();
+    results_table_->verticalHeader()->setDefaultSectionSize(48);
+    results_table_->setShowGrid(false);
+    new ui::TableCorners(results_table_);
 
     // 列宽:标题列弹性伸缩跟随窗口,其余列固定内容宽
     results_table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);

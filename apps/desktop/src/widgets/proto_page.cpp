@@ -31,7 +31,7 @@ void ProtoPage::setup_ui()
     // from the main window's right edge. The content layout's horizontal
     // inset moves to the root so both sections share one page gutter.
     root->setContentsMargins(24, 22, 24, 24);
-    root->setSpacing(8);
+    root->setSpacing(14);
 
     header_host_ = new QWidget(this);
     header_host_->setObjectName("protoPageHeader");
@@ -80,11 +80,13 @@ void ProtoPage::set_header(const QString& title, const QString& subtitle,
 
     auto* title_label = new QLabel(title, header_host_);
     title_label->setObjectName("pageTitle");
+    title_label->setMinimumHeight(36);
     header_layout_->addWidget(title_label);
 
     auto* subtitle_label = new QLabel(subtitle, header_host_);
     subtitle_label->setObjectName("heroDescription");
     subtitle_label->setWordWrap(true);
+    subtitle_label->setVisible(!subtitle.isEmpty());
     header_layout_->addWidget(subtitle_label);
 
     if (!badge_text.isEmpty()) {

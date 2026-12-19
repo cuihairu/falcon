@@ -24,6 +24,11 @@ ThemeTokens& current_tokens()
 
 } // namespace
 
+const ThemeTokens& tokens()
+{
+    return current_tokens();
+}
+
 QString status_key(falcon::TaskStatus status)
 {
     switch (status) {

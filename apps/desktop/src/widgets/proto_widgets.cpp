@@ -1,3 +1,4 @@
+#include "widgets/ui_components.hpp"
 /**
  * @file proto_widgets.cpp
  * @brief ui-next 原型通用组件实现
@@ -449,8 +450,11 @@ QTableWidget* data_table(const QStringList& headers,
     table->setHorizontalHeaderLabels(headers);
     table->setRowCount(rows.size());
     table->verticalHeader()->setVisible(false);
-    table->horizontalHeader()->setStretchLastSection(true);
-    table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    table->horizontalHeader()->setStretchLastSection(false);
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    table->setShowGrid(false);
+    table->verticalHeader()->setMinimumSectionSize(48);
+    new ui::TableCorners(table);
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
     table->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -466,12 +470,14 @@ QTableWidget* data_table(const QStringList& headers,
                                  : cell.primary + QStringLiteral("\n") + cell.secondary);
             table->setItem(r, c, item);
 
-            if (cell.kind == DataTableCell::Kind::TitleWithDetail) {
+            if (cell.kind == DataTableCell::Kind::Text) {
+                item->setText(cell.primary);
+            } else if (cell.kind == DataTableCell::Kind::TitleWithDetail) {
                 auto* content = new QWidget(table);
                 auto* layout = new QVBoxLayout(content);
                 layout->setContentsMargins(12, 5, 8, 5);
                 layout->setSpacing(2);
-                auto* title = new QLabel(cell.primary, content);
+                auto* title = new ui::ElidedLabel(cell.primary, content);
                 title->setObjectName("rowLabel");
                 auto* detail = new QLabel(cell.secondary, content);
                 detail->setObjectName("summaryCaption");
@@ -501,6 +507,9 @@ QTableWidget* data_table(const QStringList& headers,
         }
     }
     table->resizeRowsToContents();
+    table->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    table->setFixedHeight(qMin(420, table->horizontalHeader()->sizeHint().height()
+                            + qMax(48, table->verticalHeader()->length()) + 6));
     return table;
 }
 

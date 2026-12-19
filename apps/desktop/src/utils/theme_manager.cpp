@@ -9,6 +9,7 @@
 
 #include "theme_tokens.hpp"
 #include "elevation.hpp"
+#include "focus_ring.hpp"
 #include "status_style.hpp"
 #include "icon_utils.hpp"
 
@@ -68,6 +69,8 @@ QString render_qss(QString qss, const ThemeTokens& t)
     sub("{{primary_disabled_bg}}", t.primary_disabled_bg);
     sub("{{success}}", t.success);
     sub("{{warn}}", t.warn);
+    sub("{{info}}", t.info);
+    qss.replace(QLatin1String("{{info_soft}}"), t.info_soft.name(QColor::HexArgb));
     sub("{{card_hover}}", t.card_hover);
     sub("{{track}}", t.track);
     // rgba token: hex-argb form keeps the alpha channel through QSS.
@@ -151,10 +154,26 @@ ThemeManager::ThemeManager(QObject* parent)
     // 事件过滤器,eventFilter 只在 mode == System 时重解析,否则零开销)。
     if (QApplication* app = qApp) {
         app->installEventFilter(this);
+        connect(app, &QApplication::focusChanged, this,
+                [this](QWidget*, QWidget* current) { update_focus_ring(current); });
     }
 }
 
-ThemeManager::~ThemeManager() = default;
+ThemeManager::~ThemeManager()
+{
+    delete focus_ring_.data();
+}
+
+void ThemeManager::update_focus_ring(QWidget* focused)
+{
+    if (focus_ring_) {
+        focus_ring_->retire();
+        focus_ring_.clear();
+    }
+    if (auto* target = FocusRing::target(focused)) {
+        focus_ring_ = new FocusRing(target, tokens_for(current_family_, current_theme_));
+    }
+}
 
 void ThemeManager::set_theme(ThemeType theme)
 {
@@ -221,6 +240,8 @@ bool ThemeManager::eventFilter(QObject* watched, QEvent* event)
 void ThemeManager::set_family(ThemeFamily family)
 {
     const bool changed = current_family_ != family;
+    if (!changed && !qApp->styleSheet().isEmpty() &&
+        qApp->styleSheet() == stylesheet(current_theme_)) return;
     current_family_ = family;
     // 缓存按主题各存一份,家族切换后必须作废重渲
     light_cache_.clear();
@@ -248,20 +269,23 @@ QString ThemeManager::stylesheet(ThemeType theme) const
 void ThemeManager::apply_stylesheet()
 {
     // Fusion 基座:跨平台一致的控件绘制,未覆盖细节吃 QPalette(token 融合)
-    if (qApp->style()->objectName().compare(QLatin1String("fusion"), Qt::CaseInsensitive) != 0) {
+    // With QSS installed Qt exposes an unnamed QStyleSheetStyle proxy.
+    // Reinstalling Fusion here would repolish every widget twice.
+    if (qApp->styleSheet().isEmpty() &&
+        qApp->style()->objectName().compare(QLatin1String("fusion"), Qt::CaseInsensitive) != 0) {
         qApp->setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
     }
     const ThemeTokens tokens = tokens_for(current_family_, current_theme_);
     icons::set_current_theme(current_theme_);
     icons::set_current_family(current_family_);
     qApp->setPalette(palette_for(tokens));
-    qApp->setStyleSheet(stylesheet(current_theme_));
+    semantic::set_current_tokens(tokens);
+    const auto sheet = stylesheet(current_theme_);
+    if (qApp->styleSheet() != sheet) qApp->setStyleSheet(sheet);
     // Elevation shadows live outside QSS (no box-shadow support); recolor
     // every widget registered via elevation::apply() to the new tokens.
     elevation::sync_all(tokens);
-    // Semantic status colors (table cells / rebuilt grid cards) read the
-    // synced snapshot instead of querying the manager instance.
-    semantic::set_current_tokens(tokens);
+    update_focus_ring(QApplication::focusWidget());
 }
 
 QString ThemeManager::theme_name(ThemeType theme)
@@ -279,11 +303,19 @@ QString ThemeManager::family_name(ThemeFamily family)
 {
     switch (family) {
         case ThemeFamily::Warm:
-            return tr("Warm Console II");
+            return tr("暖橙（默认）");
         case ThemeFamily::Cold:
-            return tr("Cold Utility II");
+            return tr("冷蓝");
         case ThemeFamily::Graphite:
-            return tr("Graphite Emerald");
+            return tr("石墨绿");
+        case ThemeFamily::Violet:
+            return tr("紫罗兰");
+        case ThemeFamily::Teal:
+            return tr("青碧");
+        case ThemeFamily::Rose:
+            return tr("玫红");
+        case ThemeFamily::Amber:
+            return tr("琥珀");
     }
     return QString();
 }

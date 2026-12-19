@@ -1,0 +1,54 @@
+#pragma once
+
+#include <QWidget>
+#include <QMap>
+#include "services/account_client.hpp"
+
+class QButtonGroup;
+class QVBoxLayout;
+class QPlainTextEdit;
+class QLineEdit;
+
+namespace falcon::desktop {
+class MessagesPage final : public QWidget {
+    Q_OBJECT
+public:
+    explicit MessagesPage(QWidget* parent = nullptr);
+    void set_contacts(const QList<FriendUser>& users);
+    void select_contact(const QString& id);
+    void receive(const QString& id, const QString& text);
+    void reset();
+signals:
+    void transfer_requested();
+    void unread_changed(int count);
+private:
+    struct Message { QString text; bool mine; QString time; };
+    void refresh_list();
+    void refresh_thread();
+    void showEvent(QShowEvent* event) override;
+    QVBoxLayout *contacts_, *thread_;
+    QPlainTextEdit* editor_;
+    QLineEdit* search_;
+    QList<FriendUser> users_;
+    QMap<QString, QList<Message>> history_;
+    QMap<QString, int> unread_;
+    QMap<QString, QString> drafts_;
+    QString current_;
+};
+
+class NearbyPage final : public QWidget {
+    Q_OBJECT
+public:
+    explicit NearbyPage(QWidget* parent = nullptr);
+signals:
+    void pair_requested();
+    void add_node_requested();
+    void transfer_requested();
+    void storage_requested();
+private:
+    void showEvent(QShowEvent* event) override;
+    void refresh();
+    QVBoxLayout* devices_;
+    QButtonGroup* tabs_;
+};
+} // namespace falcon::desktop

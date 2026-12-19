@@ -1,3 +1,4 @@
+#include "widgets/ui_components.hpp"
 /**
  * @file trash_page.cpp
  * @brief Trash page implementation
@@ -48,7 +49,10 @@ void TrashPage::setup_ui()
     table_->setSelectionBehavior(QAbstractItemView::SelectRows);
     table_->setSelectionMode(QAbstractItemView::SingleSelection);
     table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    table_->setAlternatingRowColors(true);
+    table_->setAlternatingRowColors(false);
+    table_->setShowGrid(false);
+    table_->verticalHeader()->setDefaultSectionSize(48);
+    new ui::TableCorners(table_);
     table_->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     table_->horizontalHeader()->setStretchLastSection(false);
     table_->verticalHeader()->setVisible(false);
@@ -56,7 +60,7 @@ void TrashPage::setup_ui()
     table_->setColumnWidth(1, 90);
     table_->setColumnWidth(2, 145);
     table_->setColumnWidth(3, 90);
-    table_->setColumnWidth(4, 150);
+    table_->setColumnWidth(4, 170);
     main_layout->addWidget(table_, 1);
 
     // Empty state.
@@ -88,6 +92,7 @@ void TrashPage::setup_ui()
     // Let it absorb the available height instead of splitting it evenly with
     // the compact page hero.
     main_layout->addWidget(empty_state_, 1);
+    main_layout->addStretch(0);
     empty_state_->setVisible(false);
 }
 
@@ -98,7 +103,7 @@ QWidget* TrashPage::create_page_hero()
     // This page hero contains only a title, one line of help text, and an
     // action. Keeping it compact leaves the bulk of the page for the table or
     // empty-state content below.
-    hero->setFixedHeight(42);
+    hero->setFixedHeight(36);
 
     auto* layout = new QHBoxLayout(hero);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -117,11 +122,12 @@ QWidget* TrashPage::create_page_hero()
     text_layout->addWidget(hero_description_);
     hero_description_->hide();
     update_hero_description();
-    layout->addLayout(text_layout, 1);
+    layout->addLayout(text_layout);
 
     count_label_ = new QLabel(hero);
     count_label_->setObjectName("cardInfoLabel");
     layout->addWidget(count_label_);
+    layout->addStretch();
 
     clear_button_ = new QPushButton(tr("清空回收站"), hero);
     // 原型页头按钮是 .btn.sm.danger（卡面底+描边+危险字色），不是中性工具钮。
@@ -189,7 +195,7 @@ void TrashPage::rebuild_table()
         restore_btn->setProperty("entryId", qulonglong{entry.id});
         op_layout->addWidget(restore_btn);
 
-        auto* purge_btn = new QPushButton(tr("彻底删除"), op_widget);
+        auto* purge_btn = new QPushButton(tr("永久删除"), op_widget);
         purge_btn->setObjectName("trashPurgeButton");
         purge_btn->setCursor(Qt::PointingHandCursor);
         purge_btn->setProperty("entryId", qulonglong{entry.id});
@@ -207,11 +213,14 @@ void TrashPage::rebuild_table()
     }
 
     const bool empty = entries_.empty();
+    table_->setMaximumHeight(table_->horizontalHeader()->sizeHint().height()
+                             + table_->verticalHeader()->length() + 2 * table_->frameWidth() + 4);
     table_->setVisible(!empty);
     empty_state_->setVisible(empty);
     clear_button_->setEnabled(!empty);
-    count_label_->setText(empty ? QString()
-                                : tr("共 %1 项").arg(entries_.size()));
+    const int days = QSettings("FalconTeam", "Falcon").value("desktop/trash_retention_days", 7).toInt();
+    count_label_->setText(tr("%1 项 · %2").arg(entries_.size()).arg(
+        days > 0 ? tr("保留 %1 天").arg(days) : tr("手动清理")));
 }
 
 void TrashPage::refresh_empty_icon()

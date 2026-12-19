@@ -1,3 +1,4 @@
+#include <utility>
 /**
  * @file download_page_actions.cpp
  * @brief Download Page Implementation (Xunlei-style)
@@ -81,9 +82,6 @@ void DownloadPage::on_new_task_clicked()
 
 void DownloadPage::on_more_options_clicked()
 {
-    // B16：批量菜单按当前 tab 区分——「下载中」= 启停/取消类，
-    // 「已完成」= 记录管理类（绝无开始/暂停）。菜单每次点击即席构建，
-    // 切 tab 后下一次点击自然换套，无需增量维护。
     QMenu menu(this);
 
     // 选中类条目统一按值捕获（菜单 exec 期间快照表可能被 update_tasks
@@ -129,63 +127,33 @@ void DownloadPage::on_more_options_clicked()
             QDesktopServices::openUrl(QUrl::fromLocalFile(selected_dir));
         });
     } else {
-        // ---- 下载中：全部开始 / 全部暂停 / 全部取消 / 删除任务 / 清空列表 ----
-        auto* start_all_action = menu.addAction(tr("全部开始"));
-        connect(start_all_action, &QAction::triggered, this, [this]() {
-            for (auto it = task_records_.cbegin(); it != task_records_.cend(); ++it) {
-                const auto& snap = it.value().snapshot;
-                if (snap.status == falcon::TaskStatus::Paused ||
-                    snap.status == falcon::TaskStatus::Failed ||
-                    snap.status == falcon::TaskStatus::Pending) {
-                    emit resume_requested(snap.id);
-                }
+        const auto apply = [this](Batch operation, bool active_only) {
+            QList<falcon::TaskId> ids;
+            for (const auto& record : std::as_const(task_records_)) {
+                const auto& task = record.snapshot;
+                if (!should_show(task)) continue;
+                const bool running = task.status == falcon::TaskStatus::Downloading ||
+                                     task.status == falcon::TaskStatus::Preparing;
+                const bool waiting = task.status == falcon::TaskStatus::Paused ||
+                                     task.status == falcon::TaskStatus::Pending;
+                if ((operation == Batch::Pause && running) ||
+                    (operation == Batch::Resume && (waiting || task.status == falcon::TaskStatus::Failed)) ||
+                    (operation == Batch::Remove && (!active_only || running || waiting))) ids.append(task.id);
             }
-        });
-
-        auto* pause_all_action = menu.addAction(tr("全部暂停"));
-        connect(pause_all_action, &QAction::triggered, this, [this]() {
-            for (auto it = task_records_.cbegin(); it != task_records_.cend(); ++it) {
-                const auto& snap = it.value().snapshot;
-                if (snap.status == falcon::TaskStatus::Downloading ||
-                    snap.status == falcon::TaskStatus::Preparing) {
-                    emit pause_requested(snap.id);
-                }
+            if (ids.isEmpty()) return;
+            if (operation == Batch::Remove && QMessageBox::question(this, tr("移到回收站"),
+                    tr("将当前筛选中的 %1 个任务移到回收站？").arg(ids.size())) != QMessageBox::Yes) return;
+            for (auto id : ids) {
+                if (operation == Batch::Pause) emit pause_requested(id);
+                else if (operation == Batch::Resume) emit resume_requested(id);
+                else emit remove_task_requested(id);
             }
-        });
-
-        // 全部取消：活动/暂停/排队任务移出列表并进回收站（有回收站时
-        // 先取消再移除，可恢复；daemon 路径 falcon.task.cancel 本就对活动
-        // 任务生效）。与「清空列表」的差别：不动失败任务。
-        auto* cancel_all_action = menu.addAction(tr("全部取消"));
-        connect(cancel_all_action, &QAction::triggered, this, [this]() {
-            for (auto it = task_records_.cbegin(); it != task_records_.cend(); ++it) {
-                const auto& snap = it.value().snapshot;
-                if (snap.status == falcon::TaskStatus::Pending ||
-                    snap.status == falcon::TaskStatus::Preparing ||
-                    snap.status == falcon::TaskStatus::Downloading ||
-                    snap.status == falcon::TaskStatus::Paused) {
-                    emit remove_task_requested(snap.id);
-                }
-            }
-        });
-
+        };
+        menu.addAction(tr("全部开始"), this, [apply] { apply(Batch::Resume, false); });
+        menu.addAction(tr("全部暂停"), this, [apply] { apply(Batch::Pause, false); });
         menu.addSeparator();
-
-        auto* delete_selected_action = menu.addAction(tr("删除任务"));
-        delete_selected_action->setEnabled(selected_id != 0);
-        connect(delete_selected_action, &QAction::triggered, this, [this, selected_id]() {
-            emit remove_task_requested(static_cast<falcon::TaskId>(selected_id));
-        });
-
-        // 清空列表：下载中视图全部可见任务（含失败）移出列表并回收
-        auto* clear_list_action = menu.addAction(tr("清空列表"));
-        connect(clear_list_action, &QAction::triggered, this, [this]() {
-            for (auto it = task_records_.cbegin(); it != task_records_.cend(); ++it) {
-                if (should_show(it.value().snapshot)) {
-                    emit remove_task_requested(it.value().snapshot.id);
-                }
-            }
-        });
+        menu.addAction(tr("全部取消"), this, [apply] { apply(Batch::Remove, true); });
+        menu.addAction(tr("清空列表"), this, [apply] { apply(Batch::Remove, false); });
     }
 
     // 链接收藏库（todo UI-DL-010）：浏览/移除/再次打开收藏的链接，

@@ -1,3 +1,4 @@
+#include "widgets/ui_components.hpp"
 /**
  * @file cloud_page_aux.cpp
  * @brief 云盘资源浏览页面实现
@@ -54,10 +55,11 @@ void CloudPage::create_empty_state()
     // 实底引导按钮
     empty_state_widget_ = new QWidget(this);
     empty_state_widget_->setObjectName("summaryCard");
-    elevation::apply(empty_state_widget_, elevation::Level::Popover);
+    empty_state_widget_->setAttribute(Qt::WA_StyledBackground);
     auto* layout = new QVBoxLayout(empty_state_widget_);
     layout->setAlignment(Qt::AlignCenter);
-    layout->setSpacing(24);
+    layout->setSpacing(18);
+    layout->addStretch();
 
     // 云盘图标(主题感知 SVG,40px 停在 72px 图标盘上;盘底走 QSS
     // {{accent_soft}} 自动换色;icon pixmap 为渲染快照,与页内既有图标
@@ -245,14 +247,14 @@ void CloudPage::refresh_saved_configs()
 
         auto* identity = new QVBoxLayout();
         identity->setSpacing(2);
-        auto* name = new QLabel(config.name, card);
-        name->setObjectName("sectionTitle");
+        auto* name = new ui::ElidedLabel(config.name, card);
+        name->setObjectName("workspaceStrong");
         identity->addWidget(name);
         const QUrl endpoint_url = QUrl::fromUserInput(config.endpoint);
         const QString endpoint_summary = config.region.isEmpty()
             ? endpoint_url.host()
             : config.region;
-        auto* endpoint = new QLabel(
+        auto* endpoint = new ui::ElidedLabel(
             QStringLiteral("%1 · %2")
                 .arg(config.protocol.toUpper(),
                      endpoint_summary.isEmpty() ? config.endpoint : endpoint_summary),
@@ -267,6 +269,7 @@ void CloudPage::refresh_saved_configs()
             connected ? tr("已连接") : tr("已保存"), card);
         connection_label->setObjectName("cloudConnectionStatus");
         connection_label->setProperty("connected", connected);
+        connection_label->setFixedHeight(22);
         connection_label->setAlignment(Qt::AlignCenter);
         header->addWidget(connection_label);
         card_layout->addLayout(header);
@@ -287,13 +290,13 @@ void CloudPage::refresh_saved_configs()
         auto* actions = new QHBoxLayout();
         auto* open_button = new QPushButton(
             connected ? tr("浏览文件") : tr("连接"), card);
-        open_button->setObjectName("primaryButton");
+        open_button->setObjectName("downloadBatchButton");
         open_button->setCursor(Qt::PointingHandCursor);
         actions->addWidget(open_button);
         if (connected) {
             actions->addStretch(1);
             auto* disconnect_button = new QPushButton(tr("断开"), card);
-            disconnect_button->setObjectName("secondaryButton");
+            disconnect_button->setObjectName("quietAction");
             disconnect_button->setCursor(Qt::PointingHandCursor);
             actions->addWidget(disconnect_button);
             connect(disconnect_button, &QPushButton::clicked, this,

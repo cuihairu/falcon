@@ -1,0 +1,488 @@
+#include "library_page.hpp"
+#include "widgets/ui_components.hpp"
+#include "dialogs/link_favorites_dialog.hpp"
+#include "services/local_store.hpp"
+
+#include <algorithm>
+#include <QFileInfo>
+#include <QPlainTextEdit>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDate>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QInputDialog>
+#include <QScrollArea>
+#include <QSettings>
+#include <QUrl>
+#include <QUuid>
+
+namespace falcon::desktop {
+namespace {
+using Item = QVariantMap;
+
+template<class F>
+void action(QHBoxLayout* row, const QString& title, F callback, const char* style = "downloadBatchButton")
+{
+    auto* button = ui::button(title, nullptr, style);
+    row->addWidget(button);
+    QObject::connect(button, &QPushButton::clicked, button, callback);
+}
+
+QVBoxLayout* panel(QWidget* parent)
+{
+    auto* frame = new QWidget(parent);
+    frame->setObjectName("searchFilterCard");
+    frame->setAttribute(Qt::WA_StyledBackground);
+    auto* box = new QVBoxLayout(frame);
+    box->setContentsMargins(16, 14, 16, 14);
+    box->setSpacing(10);
+    return box;
+}
+
+void caption(QHBoxLayout* line, const QString& title, const QString& subtitle)
+{
+    auto* box = new QVBoxLayout;
+    box->setSpacing(4);
+    for (const auto& text : {title, subtitle}) {
+        auto* label = new ui::ElidedLabel(text);
+        label->setObjectName(box->count() ? "workspaceMeta" : "workspaceStrong");
+        box->addWidget(label);
+    }
+    line->addLayout(box, 1);
+}
+
+QStringList values(const QString& key) { return QSettings().value(key).toStringList(); }
+QStringList categories() { return {QObject::tr("文档"), QObject::tr("开发工具"), QObject::tr("操作系统"),
+                                   QObject::tr("影音"), QObject::tr("其他")}; }
+QString field(const Item& item, const QString& key) { return item.value(key).toString(); }
+QMap<QString, QString> authors(const QString& scope)
+{
+    QMap<QString, QString> names;
+    for (const auto& user : LocalStore::instance().friends()) names.insert(user.id, user.name);
+    for (const auto& id : values(scope + "following")) {
+        if (!names.contains(id)) names.insert(id, id);
+    }
+    for (const auto& value : QSettings().value(scope + "items").toList()) {
+        const auto record = value.toMap();
+        if (record.value("listed").toBool() && !field(record, "author").isEmpty())
+            names.insert(field(record, "author"), field(record, "name"));
+    }
+    return names;
+}
+} // namespace
+
+LibraryPage::LibraryPage(QWidget* parent) : QWidget(parent), root_(new QVBoxLayout(this))
+{
+    root_->setContentsMargins(24, 22, 24, 18);
+    root_->setSpacing(14);
+}
+
+void LibraryPage::set_identity(const QString& id, const QString& name)
+{
+    const auto next = "library/" + (id.isEmpty() ? QString("guest") : QString(id.toUtf8().toHex())) + "/";
+    const bool changed = scope_ != next;
+    scope_ = next;
+    name_ = name;
+    if (!route_.isEmpty() && (changed || isVisible())) open(route_, changed ? QString() : author_);
+    refresh_counts();
+}
+
+void LibraryPage::refresh_counts()
+{
+    emit counts_changed(values(scope_ + "following").size(), values(scope_ + "stars").size()
+                        + values("favorites/paths").size() + LinkFavoritesDialog::load_favorites().size());
+}
+
+void LibraryPage::toggle(const QString& key, const QString& value)
+{
+    auto list = values(key);
+    if (!list.removeAll(value)) list.prepend(value);
+    QSettings().setValue(key, list);
+    refresh_counts();
+    if (list_) render();
+    else open(route_, author_);
+}
+
+void LibraryPage::open(const QString& route, const QString& author, int section)
+{
+    route_ = route;
+    author_ = author;
+    section_ = section;
+    setProperty("route", route);
+    ui::clear_layout(root_);
+    query_ = nullptr;
+    category_ = sort_ = nullptr;
+    const QMap<QString, QString> titles{{"share-management", tr("分享管理")}, {"favorites", tr("我的收藏")},
+        {"following", tr("我的关注")}, {"profile", author.isEmpty() ? tr("我的主页") : tr("用户主页")},
+        {"catalog", tr("公开资源与用户")}};
+    auto* header = ui::page_header(titles.value(route), this);
+    root_->addLayout(header);
+    QStringList tabs;
+    if (route == "catalog" || route == "share-management") {
+        if (route == "catalog") {
+            action(header, tr("我的关注"), [this] { open("following"); });
+            action(header, tr("我的收藏"), [this] { open("favorites"); });
+            tabs = {tr("公开资源"), tr("搜索用户"), tr("关注动态")};
+        } else {
+            tabs = {tr("已发布"), tr("分享链接"), tr("资源合集"), tr("草稿箱"), tr("已撤销")};
+        }
+        action(header, tr("我的主页"), [this] { open("profile"); });
+        if (route == "share-management") {
+            action(header, tr("新建合集"), [this] {
+                const auto title = QInputDialog::getText(this, tr("新建合集"), tr("合集名称")).trimmed();
+                auto groups = values(scope_ + "groups");
+                if (title.isEmpty() || groups.contains(title)) return;
+                groups.append(title);
+                QSettings().setValue(scope_ + "groups", groups);
+                render();
+            });
+        }
+        action(header, tr("发布资源"), [this] { publish({}); }, "primaryButton");
+    } else if (route == "profile") {
+        auto* profile = panel(this);
+        root_->addWidget(profile->parentWidget());
+        auto* line = new QHBoxLayout;
+        profile->addLayout(line);
+        profile->parentWidget()->setMinimumHeight(138);
+        const auto name = author.isEmpty() ? (name_.isEmpty() ? tr("Falcon 用户") : name_) :
+                          authors(scope_).value(author, author);
+        line->addWidget(ui::file_mark(name.left(1), this, 56));
+        caption(line, name, author.isEmpty() ? QSettings().value(scope_ + "bio", tr("还没有填写介绍")).toString() : author);
+        if (author.isEmpty()) {
+            action(line, tr("编辑主页"), [this] {
+                bool ok = false;
+                const auto bio = QInputDialog::getMultiLineText(this, tr("编辑主页"), tr("个人介绍"),
+                                      QSettings().value(scope_ + "bio").toString(), &ok);
+                if (ok) { QSettings().setValue(scope_ + "bio", bio.trimmed()); open("profile"); }
+            });
+            action(line, tr("发布资源"), [this] { publish({}); }, "primaryButton");
+        } else {
+            action(line, values(scope_ + "following").contains(author) ? tr("取消关注") : tr("关注"),
+                   [this, author] { toggle(scope_ + "following", author); open("profile", author); });
+            action(line, tr("返回目录"), [this] { open("catalog"); });
+        }
+        tabs = {tr("资源"), tr("资源合集"), tr("关于")};
+    } else {
+        action(header, route == "favorites" ? tr("浏览公开资源") : tr("发现用户"),
+               [this, route] {
+                   open("catalog", {}, route == "following" ? 1 : 0);
+               });
+        if (route == "following") tabs = {tr("关注的人"), tr("关注动态")};
+    }
+    if (!tabs.isEmpty()) {
+        auto* group = new QButtonGroup;
+        auto* host = ui::tabs(group, tabs, this);
+        group->setParent(host);
+        group->setObjectName("libraryTabs");
+        if (auto* tab = group->button(section_)) tab->setChecked(true);
+        root_->addWidget(host, 0, Qt::AlignLeft);
+        connect(group, &QButtonGroup::idClicked, this, [this](int id) { section_ = id; render(); });
+    }
+    auto* controls = new QHBoxLayout;
+    root_->addLayout(controls);
+    query_ = ui::search_field(route == "following" ? tr("搜索昵称、用户名或 Falcon ID") : tr("搜索资源、标签或用户"), this);
+    controls->addWidget(query_, 1);
+    connect(query_, &QLineEdit::textChanged, this, &LibraryPage::render);
+    if (route != "following") {
+        for (auto** combo : {&category_, &sort_}) {
+            *combo = new QComboBox(this);
+            (*combo)->setObjectName("workspaceCombo");
+            (*combo)->setFixedHeight(32);
+            controls->addWidget(*combo);
+        }
+        category_->addItem(tr("全部分类"));
+        category_->addItems(categories());
+        sort_->addItems({tr("最新发布"), tr("名称排序")});
+        for (auto* combo : {category_, sort_})
+            connect(combo, &QComboBox::currentIndexChanged, this, &LibraryPage::render);
+    }
+    auto* scroll = new QScrollArea(this);
+    scroll->setObjectName("gridScrollArea");
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    auto* body = new QWidget;
+    list_ = new QVBoxLayout(body);
+    list_->setContentsMargins(0, 0, 0, 0);
+    list_->setSpacing(10);
+    scroll->setWidget(body);
+    root_->addWidget(scroll, 1);
+    render();
+    refresh_counts();
+    emit route_changed(route);
+}
+
+void LibraryPage::render()
+{
+    ui::clear_layout(list_);
+    const auto term = query_->text().trimmed();
+    const bool people = (route_ == "following" && section_ == 0) || (route_ == "catalog" && section_ == 1);
+    const bool manage = route_ == "share-management";
+    const bool groups = (manage && section_ == 2) || (route_ == "profile" && section_ == 1);
+    const bool about = route_ == "profile" && section_ == 2;
+    query_->setVisible(!about);
+    if (category_) {
+        category_->setVisible(!people && !about && !groups);
+        sort_->setVisible(!people && !about && !groups);
+    }
+    const auto followed = values(scope_ + "following");
+    if (people) {
+        const auto names = authors(scope_);
+        for (auto it = names.cbegin(); it != names.cend(); ++it) {
+            const auto id = it.key();
+            const bool active = followed.contains(id);
+            if ((!active && route_ == "following") || !(it.value() + id).contains(term, Qt::CaseInsensitive)) continue;
+            auto* box = panel(this);
+            list_->addWidget(box->parentWidget());
+            auto* line = new QHBoxLayout;
+            box->addLayout(line);
+            line->addWidget(ui::file_mark(it.value().left(1), this));
+            caption(line, it.value(), id);
+            action(line, active ? tr("取消关注") : tr("关注"), [this, id] { toggle(scope_ + "following", id); }, "quietAction");
+            action(line, tr("查看主页"), [this, id] { open("profile", id); });
+        }
+    } else if (about) {
+        auto* label = ui::label(author_.isEmpty() ? QSettings().value(scope_ + "bio", tr("还没有填写介绍")).toString()
+                                                 : tr("Falcon ID · %1").arg(author_), this);
+        label->setWordWrap(true);
+        list_->addWidget(label);
+    } else {
+        QList<Item> rows;
+        const auto stars = values(scope_ + "stars");
+        for (const auto& v : QSettings().value(scope_ + "items").toList()) {
+            const auto item = v.toMap();
+            const auto author = field(item, "author");
+            const auto state = field(item, "state");
+            if (manage) {
+                if (!author.isEmpty() || (section_ == 1 && field(item, "url").isEmpty())) continue;
+                if (state != (section_ == 3 ? "draft" : section_ == 4 ? "withdrawn" : "published")) continue;
+            } else if (route_ == "favorites") {
+                if (!stars.contains(field(item, "id"))) continue;
+            } else {
+                if (state != "published" || !item.value("listed").toBool()) continue;
+                if (route_ == "profile" && author != author_) continue;
+                if ((route_ == "following" || (route_ == "catalog" && section_ == 2)) && !followed.contains(author)) continue;
+            }
+            rows.append(item);
+        }
+        if (route_ == "favorites") {
+            for (const auto& link : LinkFavoritesDialog::load_favorites()) {
+                const QUrl url(link);
+                rows.append(Item{{"title", url.fileName().isEmpty() ? url.host() : url.fileName()},
+                                 {"url", link}, {"description", url.host()}, {"key", "favorites/links"}, {"category", tr("其他")}});
+            }
+            for (const auto& path : values("favorites/paths"))
+                rows.append(Item{{"title", QFileInfo(path).fileName()}, {"path", path}, {"description", path},
+                                 {"key", "favorites/paths"}, {"category", tr("其他")}});
+        }
+        if (groups) {
+            QMap<QString, int> counts;
+            if (manage) for (const auto& name : values(scope_ + "groups")) counts.insert(name, 0);
+            for (const auto& item : rows) if (!field(item, "group").isEmpty()) ++counts[field(item, "group")];
+            for (auto it = counts.cbegin(); it != counts.cend(); ++it) {
+                if (!it.key().contains(term, Qt::CaseInsensitive)) continue;
+                auto* box = panel(this);
+                list_->addWidget(box->parentWidget());
+                box->addWidget(ui::label(tr("%1   ·   %2 个资源").arg(it.key()).arg(it.value()), this, "workspaceStrong"));
+                for (const auto& item : rows) if (field(item, "group") == it.key()) box->addWidget(card(item, true));
+            }
+        } else {
+            if (sort_ && sort_->currentIndex() == 1)
+                std::sort(rows.begin(), rows.end(), [](const Item& a, const Item& b) {
+                    return field(a, "title").localeAwareCompare(field(b, "title")) < 0;
+                });
+            QHBoxLayout* line = nullptr;
+            for (const auto& item : rows) {
+                if (category_ && category_->currentIndex() && field(item, "category") != category_->currentText()) continue;
+                if (!(field(item,"title") + field(item,"tags") + field(item,"name") + field(item,"description")).contains(term, Qt::CaseInsensitive)) continue;
+                if (manage) list_->addWidget(card(item, true));
+                else {
+                    if (!line || line->count() == 2) { line = new QHBoxLayout; list_->addLayout(line); }
+                    line->addWidget(card(item, false), 1);
+                }
+            }
+            if (line && line->count() == 1) line->addStretch(1);
+        }
+    }
+    if (!list_->count()) {
+        auto* empty = ui::label(term.isEmpty() ? tr("暂无内容") : tr("没有匹配的结果"), this, "workspaceEmpty");
+        empty->setAlignment(Qt::AlignCenter);
+        empty->setMinimumHeight(112);
+        list_->addWidget(empty);
+    }
+    list_->addWidget(ui::label(tr("本地预览 · 发布和关注仅在此设备生效，未上传文件。"), this, "workspaceMeta"));
+    list_->addStretch();
+}
+
+QWidget* LibraryPage::card(const Item& item, bool compact)
+{
+    auto* box = panel(this);
+    auto* line = new QHBoxLayout;
+    box->addLayout(line);
+    const auto title = field(item, "title");
+    const auto path = field(item, "path");
+    const auto id = field(item, "id");
+    const auto url = field(item, "url");
+    line->addWidget(ui::file_mark(QFileInfo(title).suffix(), this, 44));
+    caption(line, title, field(item, "category") + "  ·  " + (compact ?
+        (item.value("listed").toBool() ? tr("公开") : tr("仅自己")) : field(item, "date")));
+    if (compact && route_ == "share-management") {
+        action(line, tr("编辑"), [this, item] { edit(item); });
+        if (field(item, "state") == "published") action(line, tr("撤销"), [this, item] {
+            auto updated = item;
+            updated["state"] = "withdrawn";
+            updated["listed"] = false;
+            save_record(updated);
+            render();
+        }, "quietAction");
+    } else {
+        auto* description = new ui::ElidedLabel(field(item, "description"), this);
+        description->setMinimumHeight(32);
+        description->setObjectName("bodyText");
+        box->addWidget(description);
+        description->setVisible(!compact);
+        auto* footer = new QHBoxLayout;
+        box->addLayout(footer);
+        if (!compact && !field(item, "name").isEmpty()) {
+            action(footer, field(item, "name").left(12), [this, item] { open("profile", field(item, "author")); }, "quietAction");
+        }
+        if (!compact) action(footer, tr("详情"), [this, item] { detail(item); }, "quietAction");
+        footer->addStretch();
+        const auto key = id.isEmpty() ? field(item, "key") : scope_ + "stars";
+        const auto value = id.isEmpty() ? (url.isEmpty() ? path : url) : id;
+        action(footer, values(key).contains(value) ? tr("★ 取消收藏") : tr("☆ 收藏"),
+               [this, key, value] { toggle(key, value); }, "sourceAction");
+        if (!url.isEmpty()) action(footer, tr("下载"), [this, url] { emit download_requested(url); }, "primaryButton");
+        else if (!path.isEmpty()) action(footer, tr("打开目录"), [this, path] { emit locate_requested(path); });
+    }
+    return box->parentWidget();
+}
+
+void LibraryPage::detail(const Item& item)
+{
+    list_ = nullptr;
+    const auto back = route_;
+    const auto author = author_;
+    ui::clear_layout(root_);
+    auto* header = ui::page_header(tr("资源详情"), this);
+    root_->addLayout(header);
+    action(header, tr("返回"), [this, back, author] { open(back, author); });
+    auto* scroll = new QScrollArea(this);
+    scroll->setObjectName("gridScrollArea");
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    root_->addWidget(scroll, 1);
+    auto* body = new QWidget;
+    scroll->setWidget(body);
+    auto* content = new QVBoxLayout(body);
+    content->setContentsMargins(0, 0, 0, 0);
+    content->setSpacing(14);
+    content->addWidget(card(item, true));
+    auto* box = panel(body);
+    content->addWidget(box->parentWidget());
+    box->addWidget(ui::label(tr("资源介绍"), this, "workspaceStrong"));
+    auto* description = ui::label(field(item, "description"), this);
+    description->setWordWrap(true);
+    box->addWidget(description);
+    box->addWidget(ui::label(field(item, "tags"), this, "workspaceMeta"));
+    auto* line = new QHBoxLayout;
+    box->addLayout(line);
+    if (!field(item, "id").isEmpty())
+        action(line, tr("作者主页"), [this, item] { open("profile", field(item, "author")); });
+    line->addStretch();
+    content->addStretch();
+    emit route_changed("resource");
+}
+
+void LibraryPage::publish(const QString& path)
+{
+    edit({{"path", path}, {"title", QFileInfo(path).fileName()}});
+}
+
+void LibraryPage::save_record(const Item& record)
+{
+    QSettings settings;
+    auto rows = settings.value(scope_ + "items").toList();
+    rows.removeIf([&](const QVariant& v) { return v.toMap().value("id") == record.value("id"); });
+    rows.prepend(record);
+    settings.setValue(scope_ + "items", rows);
+}
+
+void LibraryPage::edit(Item record)
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("发布资源 · 本地预览"));
+    dialog.setMinimumWidth(480);
+    auto* form = new QFormLayout(&dialog);
+    auto* title = new QLineEdit(field(record, "title"));
+    auto* path = new QLineEdit(field(record, "path"));
+    path->setReadOnly(true);
+    auto* file = new QHBoxLayout;
+    file->addWidget(path);
+    action(file, tr("选择文件"), [&] {
+        const auto picked = QFileDialog::getOpenFileName(&dialog);
+        if (picked.isEmpty()) return;
+        path->setText(picked);
+        if (title->text().isEmpty()) title->setText(QFileInfo(picked).fileName());
+    });
+    form->addRow(tr("本地文件"), file);
+    auto* url = new QLineEdit(field(record, "url"));
+    url->setPlaceholderText(tr("可选，填写公开下载链接"));
+    form->addRow(tr("资源链接"), url);
+    form->addRow(tr("标题"), title);
+    auto* description = new QPlainTextEdit(field(record, "description"));
+    description->setMaximumHeight(100);
+    form->addRow(tr("资源介绍"), description);
+    auto* tags = new QLineEdit(field(record, "tags"));
+    form->addRow(tr("标签"), tags);
+    auto* category = new QComboBox;
+    category->addItems(categories());
+    category->setCurrentText(field(record, "category"));
+    form->addRow(tr("分类"), category);
+    auto* group = new QComboBox;
+    group->addItem(tr("不加入合集"));
+    group->addItems(values(scope_ + "groups"));
+    group->setCurrentText(field(record, "group"));
+    form->addRow(tr("资源合集"), group);
+    auto* listed = new QCheckBox(tr("在本机公开目录和个人主页中展示"));
+    listed->setChecked(record.value("listed").toBool());
+    form->addRow(listed);
+    form->addRow(ui::label(tr("仅保存到本机，不会上传文件或创建联网分享链接。"), &dialog, "workspaceMeta"));
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
+    auto* draft = buttons->addButton(tr("保存草稿"), QDialogButtonBox::ActionRole);
+    auto* publish = buttons->addButton(tr("发布预览"), QDialogButtonBox::AcceptRole);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(draft, &QPushButton::clicked, &dialog, [&dialog] { dialog.done(2); });
+    const auto validate = [=] {
+        draft->setEnabled(!title->text().trimmed().isEmpty());
+        const QUrl link(url->text().trimmed());
+        publish->setEnabled(draft->isEnabled() && (link.isEmpty() ? !path->text().isEmpty() :
+            link.isValid() && !link.host().isEmpty() && link.userInfo().isEmpty() &&
+            (link.scheme() == "http" || link.scheme() == "https")));
+    };
+    for (auto* input : {title, path, url}) connect(input, &QLineEdit::textChanged, &dialog, validate);
+    validate();
+    form->addRow(buttons);
+    const auto scope = scope_;
+    const int result = dialog.exec();
+    if (!result || scope_ != scope) return;
+    if (!record.contains("id")) record["id"] = QUuid::createUuid().toString();
+    record["title"] = title->text().trimmed();
+    record["name"] = name_.isEmpty() ? tr("Falcon 用户") : name_;
+    record["description"] = description->toPlainText();
+    record["category"] = category->currentText();
+    record["tags"] = tags->text();
+    record["group"] = group->currentIndex() ? group->currentText() : QString();
+    record["path"] = path->text();
+    record["url"] = url->text().trimmed();
+    record["date"] = QDate::currentDate().toString(Qt::ISODate);
+    record["listed"] = listed->isChecked() && result == 1;
+    record["state"] = result == 1 ? "published" : "draft";
+    save_record(record);
+    open("share-management", {}, result == 1 ? 0 : 3);
+}
+
+} // namespace falcon::desktop

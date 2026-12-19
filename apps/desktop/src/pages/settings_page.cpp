@@ -6,6 +6,8 @@
  */
 
 #include "settings_page.hpp"
+#include "widgets/ui_components.hpp"
+#include <QScrollBar>
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -160,6 +162,11 @@ void SettingsPage::apply_settings()
 // Private Methods
 //==============================================================================
 
+void SettingsPage::show_search_engines()
+{
+    if (engines_category_) engines_category_->click();
+}
+
 void SettingsPage::setup_ui()
 {
     auto* main_layout = new QVBoxLayout(this);
@@ -168,40 +175,79 @@ void SettingsPage::setup_ui()
 
     main_layout->addWidget(create_page_hero());
 
+    auto* columns = new QHBoxLayout;
+    columns->setSpacing(16);
+    main_layout->addLayout(columns, 1);
+    auto* rail = new QWidget(this);
+    rail->setFixedWidth(148);
+    columns->addWidget(rail);
+    auto* nav = new QVBoxLayout(rail);
+    nav->setContentsMargins(0, 0, 0, 0);
+    nav->setSpacing(4);
+    auto* search = ui::search_field(tr("搜索设置"), rail);
+    nav->addWidget(search);
+    auto* group = new QButtonGroup(rail);
     auto* scroll_area = new QScrollArea(this);
+    scroll_area->setObjectName("gridScrollArea");
     scroll_area->setWidgetResizable(true);
     scroll_area->setFrameShape(QFrame::NoFrame);
-
     auto* scroll_content = new QWidget(scroll_area);
     auto* scroll_layout = new QVBoxLayout(scroll_content);
-    scroll_layout->setSpacing(16);
+    scroll_layout->setSpacing(14);
     scroll_layout->setContentsMargins(0, 0, 0, 0);
-
-    // Create setting sections
-    scroll_layout->addWidget(create_appearance_section_widget());
-    // Feature flags gate the sidebar groups, so they sit next to
-    // appearance: both shape what the app looks like rather than how it
-    // downloads.
-    scroll_layout->addWidget(create_feature_flags_section_widget());
-    scroll_layout->addWidget(create_clipboard_section_widget());
-    scroll_layout->addWidget(create_download_section_widget());
-    scroll_layout->addWidget(create_speed_limit_section_widget());
-    scroll_layout->addWidget(create_seeding_section_widget());
-    scroll_layout->addWidget(create_trash_section_widget());
-    scroll_layout->addWidget(create_search_engines_section_widget());
-    scroll_layout->addWidget(create_completion_action_section_widget());
-    scroll_layout->addWidget(create_connection_section_widget());
-    scroll_layout->addWidget(create_notification_section_widget());
-    scroll_layout->addWidget(create_float_widget_section_widget());
-    scroll_layout->addWidget(create_about_section_widget());
-
+    const QList<QPair<QString, QList<QWidget*>>> sections = {
+        {tr("外观"), {create_appearance_section_widget()}},
+        {tr("常规"), {create_feature_flags_section_widget(), create_float_widget_section_widget()}},
+        {tr("下载"), {create_download_section_widget(), create_completion_action_section_widget()}},
+        {tr("上传与做种"), {create_speed_limit_section_widget(), create_seeding_section_widget()}},
+        {tr("网络连接"), {create_connection_section_widget()}},
+        {tr("浏览器与剪贴板"), {create_clipboard_section_widget()}},
+        {tr("资源站"), {create_search_engines_section_widget()}},
+        {tr("存储"), {create_trash_section_widget()}},
+        {tr("通知"), {create_notification_section_widget()}},
+        {tr("关于与更新"), {create_about_section_widget()}}
+    };
+    for (int i = 0; i < sections.size(); ++i) {
+        auto* button = ui::button(sections[i].first, rail, "settingsCategory");
+        button->setCheckable(true);
+        group->addButton(button, i);
+        if (sections[i].first == tr("资源站")) engines_category_ = button;
+        nav->addWidget(button);
+        for (auto* card : sections[i].second) scroll_layout->addWidget(card);
+    }
+    nav->addStretch();
     scroll_layout->addStretch();
-
-    // Action buttons
-    scroll_layout->addLayout(create_action_buttons_layout());
-
+    auto* empty = ui::label(tr("未找到匹配的设置"), scroll_content, "workspaceMeta");
+    scroll_layout->insertWidget(0, empty);
+    const auto filter = [=] {
+        const auto term = search->text().trimmed();
+        bool any = false;
+        for (int i = 0; i < sections.size(); ++i) {
+            bool match = false;
+            for (auto* card : sections[i].second) {
+                bool show = group->checkedId() == i;
+                if (!term.isEmpty()) {
+                    show = sections[i].first.contains(term, Qt::CaseInsensitive);
+                    for (auto* label : card->findChildren<QLabel*>())
+                        show |= label->text().contains(term, Qt::CaseInsensitive);
+                    for (auto* option : card->findChildren<QAbstractButton*>())
+                        show |= option->text().contains(term, Qt::CaseInsensitive);
+                }
+                card->setVisible(show);
+                match |= show;
+            }
+            group->button(i)->setVisible(term.isEmpty() || match);
+            any |= match;
+        }
+        empty->setVisible(!any);
+        scroll_area->verticalScrollBar()->setValue(0);
+    };
+    connect(group, &QButtonGroup::idClicked, this, [=] { search->clear(); filter(); });
+    connect(search, &QLineEdit::textChanged, this, filter);
+    group->button(0)->setChecked(true);
+    filter();
     scroll_area->setWidget(scroll_content);
-    main_layout->addWidget(scroll_area, 1);
+    columns->addWidget(scroll_area, 1);
 }
 
 QWidget* SettingsPage::create_page_hero()
@@ -216,7 +262,7 @@ QWidget* SettingsPage::create_page_hero()
     title->setObjectName("pageTitle");
     layout->addWidget(title);
     layout->addStretch(1);
-
+    layout->addLayout(create_action_buttons_layout());
     return hero;
 }
 
@@ -224,20 +270,20 @@ QLayout* SettingsPage::create_action_buttons_layout()
 {
     auto* layout = new QHBoxLayout();
     layout->setSpacing(12);
-    layout->setContentsMargins(0, 20, 0, 0);
+    layout->setContentsMargins(0, 0, 0, 0);
 
     layout->addStretch();
 
     reset_button_ = new QPushButton(tr("重置"), this);
     reset_button_->setCursor(Qt::PointingHandCursor);
-    reset_button_->setMinimumWidth(100);
-    reset_button_->setObjectName("toolButton");
+    reset_button_->setMinimumWidth(64);
+    reset_button_->setObjectName("quietAction");
     connect(reset_button_, &QPushButton::clicked, this, &SettingsPage::reset_to_defaults);
     layout->addWidget(reset_button_);
 
     apply_button_ = new QPushButton(tr("应用"), this);
     apply_button_->setCursor(Qt::PointingHandCursor);
-    apply_button_->setMinimumWidth(100);
+    apply_button_->setMinimumWidth(64);
     apply_button_->setObjectName("primaryButton");
     connect(apply_button_, &QPushButton::clicked, this, &SettingsPage::apply_settings);
     layout->addWidget(apply_button_);

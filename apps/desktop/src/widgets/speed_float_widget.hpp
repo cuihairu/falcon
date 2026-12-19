@@ -1,20 +1,7 @@
 /**
  * @file speed_float_widget.hpp
- * @brief 悬浮速度窗(紧凑横条,始终置顶可拖动)
- *
- * B21/B22 重构:放弃 168×168 方形水位计画布自绘,改为 QWidget 布局的
- * 紧凑横条——文件名(省略) + 暂停/继续钮 / 任务进度条 + 百分比 /
- * 速度与任务数**分格**两格(布局约束下任何档位/翻译长度都不会叠字)。
- *
- * 右键菜单给常用项:暂停/继续、复制链接、打开所在目录、关闭浮窗
- * (关闭项发 close_requested,由宿主隐藏并持久化关闭状态)。
- *
- * 外观与行为由设置页"悬浮速度窗"节控制(开关/显示内容/大小/透明度/
- * 鼠标穿透);窗口位置由宿主(MainWindow)经 position_changed 信号持久化。
- * 颜色取自 theme_tokens 双主题表,随主题切换刷新。
- *
- * @author Falcon Team
- * @date 2026-10-04
+ * @brief 同一置顶窗口中的迷你速度胶囊和独立详情卡片。
+ * 拖动后由主窗口保存位置。任务操作保留在两个形态共用的右键菜单。
  */
 
 #pragma once
@@ -43,6 +30,7 @@ public:
     /// 一次统计快照(MainWindow 从 GlobalStats + 任务快照装配)
     struct Stats {
         std::uint64_t download_speed = 0;   // 字节/秒
+        std::uint64_t upload_speed = 0;
         int active_tasks = 0;               // 活跃任务数
         double overall_progress = -1.0;     // 0..1;<0 = 无活跃任务/未知
     };
@@ -98,7 +86,7 @@ signals:
     /// 一次拖动结束(位置持久化由宿主负责)
     void position_changed(const QPoint& pos);
 
-    /// 右键菜单/按钮请求切换任务运行态:pause=true 请求暂停,false 请求继续
+    /// 右键菜单请求切换任务运行态:pause=true 请求暂停,false 请求继续
     void pause_resume_requested(std::uint64_t task_id, bool pause);
 
     /// 右键菜单「关闭浮窗」(宿主负责隐藏 + 持久化关闭状态)
@@ -112,13 +100,16 @@ protected:
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
-    void resizeEvent(QResizeEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
     void showEvent(QShowEvent* event) override;
 
 private:
     void setup_ui();
     void refresh_display();
-    void refresh_name_elide();
+    void keep_on_screen();
+    void start_drag(const QPoint& global);
+    void update_drag(const QPoint& global);
+    bool finish_drag();
     void restyle();
     void sync_layout_size();
 
@@ -127,16 +118,13 @@ private:
     Stats stats_;
     TaskPreview preview_;
 
-    QLabel* name_label_ = nullptr;
-    QToolButton* pause_button_ = nullptr;
-    QProgressBar* progress_bar_ = nullptr;
-    QLabel* percent_label_ = nullptr;
-    QLabel* speed_label_ = nullptr;
-    QLabel* task_count_label_ = nullptr;
     QToolButton* compact_button_ = nullptr;
-    QToolButton* collapse_button_ = nullptr;
+    QFrame* card_ = nullptr;
+    QLabel* activity_dot_ = nullptr;
+    QLabel* download_label_ = nullptr;
+    QLabel* upload_label_ = nullptr;
+    QProgressBar* progress_bar_ = nullptr;
     QPushButton* open_main_button_ = nullptr;
-    QFrame* card_ = nullptr;  // 不透明卡片本体(窗体只当透明影子画布)
 
     bool show_active_tasks_ = true;
     bool show_total_progress_ = true;
@@ -144,7 +132,11 @@ private:
     int opacity_percent_ = 90;
     bool click_through_ = false;
     bool compact_ = true;    // 原型默认态：迷你速度胶囊
+    bool pressed_ = false;
     bool dragging_ = false;
+    QPoint press_global_;
+    QPoint compact_position_;
+    bool restore_compact_position_ = false;
     QPoint drag_offset_;
 };
 

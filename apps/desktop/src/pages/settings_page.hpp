@@ -41,6 +41,7 @@ public:
     explicit SettingsPage(QWidget* parent = nullptr);
     ~SettingsPage() override = default;
 
+    void show_search_engines();
     void set_clipboard_monitoring_enabled(bool enabled);
     void set_clipboard_detection_delay(int delay_ms);
     void set_cross_device_feature_enabled(bool enabled);
@@ -291,7 +292,7 @@ private:
     // Feature flags (cross-device and account pages in the sidebar)
     QCheckBox* cross_device_feature_checkbox_ = nullptr;
     QCheckBox* account_feature_checkbox_ = nullptr;
-    QCheckBox* stats_bar_checkbox_ = nullptr;
+    QButtonGroup* status_position_buttons_ = nullptr;
     QSpinBox* clipboard_delay_spin_;
 
     // Download settings
@@ -359,6 +360,7 @@ private:
 
     // Action buttons
     QPushButton* apply_button_;
+    QPushButton* engines_category_ = nullptr;
     QPushButton* reset_button_;
 };
 

@@ -13,11 +13,15 @@
 #pragma once
 
 #include <QObject>
+#include <QPointer>
 #include <QString>
 
 class QEvent;
+class QWidget;
 
 namespace falcon::desktop {
+
+class FocusRing;
 
 /**
  * @brief 主题类型
@@ -28,14 +32,31 @@ enum class ThemeType {
 };
 
 /**
- * @brief 主题家族(整体色相方向):warm 现行暖石底,cold/graphite
- *        为冷中性底变体(强调色分别为克制的蓝与绿)
+ * @brief 主题家族(整体色相方向):顺序与设置页的色板一致
  */
 enum class ThemeFamily {
     Warm,
     Cold,
     Graphite,
+    Violet,
+    Teal,
+    Rose,
+    Amber,
 };
+
+inline constexpr int theme_family_count = static_cast<int>(ThemeFamily::Amber) + 1;
+inline constexpr const char* theme_family_keys[] = {
+    "warm", "cold", "graphite", "violet", "teal", "rose", "amber"
+};
+static_assert(sizeof(theme_family_keys) / sizeof(*theme_family_keys) == theme_family_count);
+
+inline ThemeFamily theme_family_from_key(const QString& key)
+{
+    for (int i = 0; i < theme_family_count; ++i) {
+        if (key == QLatin1String(theme_family_keys[i])) return static_cast<ThemeFamily>(i);
+    }
+    return ThemeFamily::Warm;
+}
 
 /**
  * @brief 主题模式(设置页「主题」三级切换):显式浅色/深色,或跟随系统
@@ -148,6 +169,8 @@ signals:
     void family_changed(ThemeFamily family);
 
 private:
+    void update_focus_ring(QWidget* focused);
+    QPointer<FocusRing> focus_ring_;
     ThemeType current_theme_;
     ThemeFamily current_family_;
     ThemeMode current_mode_;

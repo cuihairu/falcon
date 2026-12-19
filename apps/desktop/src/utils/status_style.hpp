@@ -102,5 +102,7 @@ falcon::TaskStatus status_from_variant(const QVariant& value);
  * consumer paints with the new theme.
  */
 void set_current_tokens(const ThemeTokens& tokens);
+/// Shared by custom-painted widgets. Read at paint time to follow theme changes.
+const ThemeTokens& tokens();
 
 } // namespace falcon::desktop::semantic

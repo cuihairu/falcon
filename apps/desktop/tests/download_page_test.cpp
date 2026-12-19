@@ -1,3 +1,5 @@
+#include <QSettings>
+#include <QTemporaryDir>
 /**
  * @file download_page_test.cpp
  * @brief DownloadPage 多选批量动作回归测试（todo UI-DL-007）
@@ -20,7 +22,10 @@
 #include <QAbstractItemView>
 #include <QApplication>
 #include <QClipboard>
+#include <QFileInfo>
 #include <QFocusEvent>
+#include <QCheckBox>
+#include <QPushButton>
 #include <QHeaderView>
 #include <QItemSelectionModel>
 #include <QLabel>
@@ -138,7 +143,7 @@ TEST_F(DownloadPageTest, GridReflowsOnResizeWithoutReplacingCards)
     // 故先切视图再切显示样式，并用活跃任务填卡。
     page_->set_view_mode(DownloadViewMode::Downloading);
     page_->set_display_style(TaskDisplayStyle::Grid);
-    page_->resize(1020, 600);
+    page_->resize(1600, 600);
     page_->show();
     auto active = snapshots({1, 2, 3, 4});
     for (auto& task : active) {
@@ -150,9 +155,9 @@ TEST_F(DownloadPageTest, GridReflowsOnResizeWithoutReplacingCards)
     const auto cards = page_->findChildren<QWidget*>(QStringLiteral("taskCard"));
     ASSERT_EQ(cards.size(), 4);
     EXPECT_EQ(cards[0]->y(), cards[3]->y());
-    EXPECT_GE(cards[0]->width(), 230);
+    EXPECT_GE(cards[0]->width(), 316);
 
-    page_->resize(750, 600);
+    page_->resize(700, 600);
     QApplication::processEvents();
     EXPECT_EQ(page_->findChildren<QWidget*>(QStringLiteral("taskCard")), cards);
     EXPECT_EQ(cards[0]->y(), cards[1]->y());
@@ -181,7 +186,7 @@ TEST_F(DownloadPageTest, SeedingSummaryIsRepeatedInTooltipWhenColumnTruncates)
     EXPECT_TRUE(seed_cell->toolTip().contains(QStringLiteral("下载")));
 }
 
-TEST_F(DownloadPageTest, CompletedQuickActionOpensFolderWhileActiveActionDeletes)
+TEST_F(DownloadPageTest, QuickActionsMatchTaskAndRefreshWithoutReplacingCard)
 {
     page_->update_tasks(snapshots({77}));
     auto* table = page_->findChild<QTableWidget*>(QStringLiteral("taskTable"));
@@ -193,10 +198,13 @@ TEST_F(DownloadPageTest, CompletedQuickActionOpensFolderWhileActiveActionDeletes
         QStringLiteral("openCompletedButton"));
     ASSERT_NE(open_folder, nullptr);
     EXPECT_EQ(open_folder->toolTip(), QStringLiteral("打开所在文件夹"));
-    const auto completed_row_actions = completed_actions->findChildren<QToolButton*>(
-        QStringLiteral("rowActionButton"));
-    ASSERT_EQ(completed_row_actions.size(), 1);
-    EXPECT_FALSE(completed_row_actions.front()->isVisible());
+    auto* publish = completed_actions->findChild<QPushButton*>("quietAction");
+    ASSERT_NE(publish, nullptr);
+    QString published_file;
+    QObject::connect(page_.get(), &DownloadPage::publish_requested,
+                     [&](const QString& file) { published_file = file; });
+    publish->click();
+    EXPECT_TRUE(published_file.endsWith("file-77.bin"));
 
     page_->set_view_mode(DownloadViewMode::Downloading);
     auto active = make_completed(88);
@@ -205,14 +213,68 @@ TEST_F(DownloadPageTest, CompletedQuickActionOpensFolderWhileActiveActionDeletes
     ASSERT_EQ(table->rowCount(), 1);
     auto* active_actions = table->cellWidget(0, 6);
     ASSERT_NE(active_actions, nullptr);
-    const auto active_row_actions = active_actions->findChildren<QToolButton*>(
-        QStringLiteral("rowActionButton"));
-    ASSERT_EQ(active_row_actions.size(), 2);
-    const auto remove = std::find_if(active_row_actions.cbegin(), active_row_actions.cend(),
-        [](const QToolButton* button) {
-            return button->toolTip() == QStringLiteral("删除");
-        });
-    ASSERT_NE(remove, active_row_actions.cend());
+    ASSERT_NE(active_actions->findChild<QPushButton*>("sourceAction"), nullptr);
+    ASSERT_NE(active_actions->findChild<QToolButton*>("cardActionButton"), nullptr);
+    auto* toggle = active_actions->findChild<QPushButton*>("taskToggle");
+    ASSERT_NE(toggle, nullptr);
+    EXPECT_EQ(toggle->text(), QStringLiteral("暂停"));
+    page_->set_display_style(TaskDisplayStyle::Grid);
+    page_->show();
+    QApplication::processEvents();
+    auto* card = page_->findChild<QWidget*>("taskCard");
+    ASSERT_NE(card, nullptr);
+    auto* check = card->findChild<QCheckBox*>();
+    ASSERT_NE(check, nullptr);
+    check->click();
+    active.status = falcon::TaskStatus::Failed;
+    page_->update_tasks({active});
+    EXPECT_EQ(page_->findChild<QWidget*>("taskCard"), card);
+    EXPECT_TRUE(check->isChecked());
+    EXPECT_EQ(toggle->text(), QStringLiteral("重试"));
+    EXPECT_EQ(card->findChild<QPushButton*>("taskToggle")->text(), QStringLiteral("重试"));
+}
+
+TEST_F(DownloadPageTest, CheckedBatchIsSharedAcrossViewsAndScopedToVisibleTasks)
+{
+    page_->set_view_mode(DownloadViewMode::Downloading);
+    auto tasks = snapshots({1, 2, 3, 4});
+    tasks[0].status = tasks[1].status = falcon::TaskStatus::Downloading;
+    tasks[2].status = falcon::TaskStatus::Paused;
+    tasks[3].status = falcon::TaskStatus::Failed;
+    page_->update_tasks(tasks);
+    page_->show();
+    QApplication::processEvents();
+    auto* table = page_->findChild<QTableWidget*>("taskTable");
+    ASSERT_NE(table, nullptr);
+    table->item(0, 0)->setCheckState(Qt::Checked);
+    QList<falcon::TaskId> paused;
+    QObject::connect(page_.get(), &DownloadPage::pause_requested,
+                     [&](falcon::TaskId id) { paused << id; });
+    const auto find_action = [&](const QString& text) -> QPushButton* {
+        for (auto* b : page_->findChildren<QPushButton*>("downloadBatchButton")) {
+            if (b->isVisible() && b->text() == text) return b;
+        }
+        return nullptr;
+    };
+    ASSERT_NE(find_action("暂停 1"), nullptr);
+    find_action("暂停 1")->click();
+    EXPECT_EQ(paused, QList<falcon::TaskId>({1}));
+    EXPECT_EQ(find_action("继续 1"), nullptr);
+    ASSERT_NE(find_action("移除 1"), nullptr);
+    page_->set_display_style(TaskDisplayStyle::Grid);
+    QApplication::processEvents();
+    auto* first = page_->findChild<QWidget*>("taskCard");
+    ASSERT_NE(first, nullptr);
+    EXPECT_TRUE(first->findChild<QCheckBox*>()->isChecked());
+    page_->set_text_filter("file-2");
+    EXPECT_EQ(find_action("移除 1"), nullptr);
+    ASSERT_NE(find_action("暂停 1"), nullptr);
+    find_action("暂停 1")->click();
+    EXPECT_EQ(paused, QList<falcon::TaskId>({1, 2}));
+    page_->set_text_filter({});
+    EXPECT_NE(find_action("重试 1"), nullptr);
+    EXPECT_NE(find_action("继续 1"), nullptr);
+    EXPECT_NE(find_action("暂停 2"), nullptr);
 }
 
 TEST_F(DownloadPageTest, TableKeepsTitleReadableAndReordersVisualColumnsOnly)
@@ -230,7 +292,7 @@ TEST_F(DownloadPageTest, TableKeepsTitleReadableAndReordersVisualColumnsOnly)
     EXPECT_FALSE(table->horizontalScrollBar()->isVisible());
     EXPECT_EQ(table->horizontalHeader()->logicalIndex(0), 0);
     EXPECT_EQ(table->horizontalHeader()->logicalIndex(1), 2);
-    EXPECT_EQ(table->horizontalHeader()->logicalIndex(3), 1);
+    EXPECT_EQ(table->horizontalHeader()->logicalIndex(2), 1);
     ASSERT_NE(table->item(0, 0), nullptr);
     EXPECT_EQ(table->item(0, 0)->text(), QStringLiteral("file-1.bin"));
 }
@@ -490,7 +552,7 @@ TEST_F(LinkFavoritesTest, AddFavoriteDeduplicates)
 TEST_F(DownloadPageTest, ShortcutsRegisteredForBothViews)
 {
     const auto shortcuts = page_->findChildren<QShortcut*>();
-    ASSERT_EQ(shortcuts.size(), 18);
+    ASSERT_EQ(shortcuts.size(), 22);
 
     int ctrl_p = 0, ctrl_c = 0, ctrl_e = 0, enter = 0;
     for (const auto* sc : shortcuts) {
@@ -504,7 +566,7 @@ TEST_F(DownloadPageTest, ShortcutsRegisteredForBothViews)
     EXPECT_EQ(ctrl_c, 2);
     EXPECT_EQ(ctrl_e, 2);
     EXPECT_EQ(enter, 2);
-    for (const auto* key : {"Ctrl+I", "Ctrl+Y", "Del", "Shift+Del", "F2"}) {
+    for (const auto* key : {"Ctrl+A", "Esc", "Ctrl+I", "Ctrl+Y", "Del", "Shift+Del", "F2"}) {
         const auto matches = std::count_if(shortcuts.begin(), shortcuts.end(), [key](const QShortcut* shortcut) {
             return shortcut->key() == QKeySequence(QString::fromLatin1(key));
         });
@@ -913,7 +975,7 @@ TEST_F(DownloadPageTest, CompletedMenuRedownloadEmitsOriginalUrlAndDir)
     redownload->trigger();
     ASSERT_EQ(requests.size(), 1u);
     EXPECT_EQ(requests[0].first, QString::fromStdString(completed[0].url));
-    EXPECT_EQ(requests[0].second, QStringLiteral("/tmp/falcon-page-test/kept"));
+    EXPECT_EQ(requests[0].second, QFileInfo(QStringLiteral("/tmp/falcon-page-test/kept/file-1.bin")).absolutePath());
     delete menu;
 
     auto active = snapshots({2});
@@ -990,7 +1052,7 @@ TEST_F(DownloadPageTest, MoveMenuUsesLabeledDirsAndCustomPath)
 
     software->trigger();
     ASSERT_EQ(moved.size(), size_t{1});
-    EXPECT_EQ(moved.back(), QStringLiteral("/data/downloads/Software"));
+    EXPECT_EQ(moved.back(), QFileInfo(QStringLiteral("/data/downloads/Software/file.bin")).absolutePath());
 
     picker_result = QStringLiteral("/mnt/custom");
     custom->trigger();
@@ -1120,6 +1182,10 @@ int main(int argc, char** argv)
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
+    QTemporaryDir config;
+    if (!config.isValid()) return 1;
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, config.path());
     QApplication::setOrganizationName(QStringLiteral("falcon"));
     QApplication::setApplicationName(QStringLiteral("falcon-page-test"));
     ::testing::InitGoogleTest(&argc, argv);

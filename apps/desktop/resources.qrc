@@ -43,6 +43,22 @@
         <file alias="checkbox-checked-graphite-dark.svg">resources/icons/checkbox-checked-graphite-dark.svg</file>
         <file alias="checkbox-checked-graphite-light.svg">resources/icons/checkbox-checked-graphite-light.svg</file>
         <file alias="checkbox-checked-warm-dark.svg">resources/icons/checkbox-checked-warm-dark.svg</file>
+        <file alias="checkbox-checked-violet-dark.svg">resources/icons/checkbox-checked-violet-dark.svg</file>
+        <file alias="checkbox-unchecked-violet-dark.svg">resources/icons/checkbox-unchecked-violet-dark.svg</file>
+        <file alias="checkbox-checked-violet-light.svg">resources/icons/checkbox-checked-violet-light.svg</file>
+        <file alias="checkbox-unchecked-violet-light.svg">resources/icons/checkbox-unchecked-violet-light.svg</file>
+        <file alias="checkbox-checked-teal-dark.svg">resources/icons/checkbox-checked-teal-dark.svg</file>
+        <file alias="checkbox-unchecked-teal-dark.svg">resources/icons/checkbox-unchecked-teal-dark.svg</file>
+        <file alias="checkbox-checked-teal-light.svg">resources/icons/checkbox-checked-teal-light.svg</file>
+        <file alias="checkbox-unchecked-teal-light.svg">resources/icons/checkbox-unchecked-teal-light.svg</file>
+        <file alias="checkbox-checked-rose-dark.svg">resources/icons/checkbox-checked-rose-dark.svg</file>
+        <file alias="checkbox-unchecked-rose-dark.svg">resources/icons/checkbox-unchecked-rose-dark.svg</file>
+        <file alias="checkbox-checked-rose-light.svg">resources/icons/checkbox-checked-rose-light.svg</file>
+        <file alias="checkbox-unchecked-rose-light.svg">resources/icons/checkbox-unchecked-rose-light.svg</file>
+        <file alias="checkbox-checked-amber-dark.svg">resources/icons/checkbox-checked-amber-dark.svg</file>
+        <file alias="checkbox-unchecked-amber-dark.svg">resources/icons/checkbox-unchecked-amber-dark.svg</file>
+        <file alias="checkbox-checked-amber-light.svg">resources/icons/checkbox-checked-amber-light.svg</file>
+        <file alias="checkbox-unchecked-amber-light.svg">resources/icons/checkbox-unchecked-amber-light.svg</file>
         <file alias="checkbox-checked-warm-light.svg">resources/icons/checkbox-checked-warm-light.svg</file>
         <file alias="checkbox-unchecked-cold-dark.svg">resources/icons/checkbox-unchecked-cold-dark.svg</file>
         <file alias="checkbox-unchecked-cold-light.svg">resources/icons/checkbox-unchecked-cold-light.svg</file>
@@ -61,6 +77,10 @@
         <file alias="qr-code.svg">resources/icons/qr-code.svg</file>
         <file alias="scan.svg">resources/icons/scan.svg</file>
         <file alias="history.svg">resources/icons/history.svg</file>
+        <file alias="menu.svg">resources/icons/menu.svg</file>
+        <file alias="message.svg">resources/icons/message.svg</file>
+        <file alias="star.svg">resources/icons/star.svg</file>
+        <file alias="nearby.svg">resources/icons/nearby.svg</file>
         <file alias="chevron-right.svg">resources/icons/chevron-right.svg</file>
         <file alias="chevron-down.svg">resources/icons/chevron-down.svg</file>
     </qresource>

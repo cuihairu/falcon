@@ -8,6 +8,9 @@
 #include "status_bar.hpp"
 
 #include <QHBoxLayout>
+#include <QSettings>
+#include <QMenu>
+#include "utils/icon_utils.hpp"
 
 namespace falcon::desktop {
 
@@ -37,16 +40,27 @@ void StatusBar::setup_ui()
 
     main_layout_ = new QHBoxLayout(this);
     main_layout_->setContentsMargins(16, 4, 16, 4);
-    main_layout_->setSpacing(16);
-
-    speed_label_ = new QLabel(tr("速度: 0 B/s"), this);
-    speed_label_->setObjectName("statusBarLabel");
-    main_layout_->addWidget(speed_label_);
-
-    task_count_label_ = new QLabel(tr("任务: 0/0"), this);
-    task_count_label_->setObjectName("statusBarLabel");
-    main_layout_->addWidget(task_count_label_);
-
+    main_layout_->setSpacing(3);
+    const auto item = [this](const QString& key, const QString& label, const QString& page = {}) {
+        auto* button = new QPushButton(label, this);
+        button->setObjectName("statusAction");
+        button->setProperty("section", key);
+        button->setCursor(Qt::PointingHandCursor);
+        if (!page.isEmpty()) connect(button, &QPushButton::clicked, this, [this, page] {
+            emit pageRequested(page);
+        });
+        main_layout_->addWidget(button);
+        return button;
+    };
+    speed_label_ = item("down", tr("下载 0 B/s"));
+    speed_label_->setIcon(icons::themed(icons::Id::Download, icons::ColorRole::Accent));
+    task_count_label_ = item("down", tr("0 项"), "download-card");
+    upload_speed_ = item("up", tr("上传 0 B/s"));
+    upload_speed_->setIcon(icons::themed(icons::Id::Upload, icons::ColorRole::Success));
+    upload_count_ = item("up", tr("0 项"), "active-uploads");
+    seeding_count_ = item("seed", tr("做种 0"), "seeding");
+    connect(speed_label_, &QPushButton::clicked, this, [this] { emit rateClicked(false); });
+    connect(upload_speed_, &QPushButton::clicked, this, [this] { emit rateClicked(true); });
     // 语义状态徽标:常驻消费点,success/warn/danger/accent 在主界面始终
     // 有落点。属性在创建期设定(QSS 属性选择器按 polish 时属性匹配),
     // 零计数徽标隐藏,空会话状态栏保持干净。
@@ -59,16 +73,83 @@ void StatusBar::setup_ui()
     }
 
     main_layout_->addStretch();
+    shares_ = item("shares", tr("分享"), "share-management");
+    shares_->setIcon(icons::themed(icons::Id::Link, icons::ColorRole::TextSecondary));
+    devices_ = item("devices", tr("我的设备"), "nas-nodes");
+    devices_->setIcon(icons::themed(icons::Id::Devices, icons::ColorRole::TextSecondary));
+    engine_ = item("engine", tr("本地引擎"), "settings");
+    auto* more = item({}, "•••");
+    more->setAccessibleName(tr("自定义状态栏"));
+    connect(more, &QPushButton::clicked, this, [this, more] {
+        QMenu menu(this);
+        const QStringList keys = {"down", "up", "seed", "shares", "devices", "engine", "states"};
+        const QStringList labels = {tr("下载"), tr("上传"), tr("做种"), tr("分享"),
+                                    tr("设备"), tr("引擎"), tr("任务状态")};
+        for (int i = 0; i < keys.size(); ++i) {
+            auto* action = menu.addAction(labels.at(i));
+            action->setCheckable(true);
+            const auto key = "desktop/status/" + keys.at(i);
+            action->setChecked(QSettings().value(key, i < 6).toBool());
+            connect(action, &QAction::toggled, this, [this, key](bool enabled) {
+                QSettings().setValue(key, enabled);
+                sync_visibility();
+            });
+        }
+        menu.addSeparator();
+        connect(menu.addAction(tr("恢复默认显示")), &QAction::triggered, this, [this] {
+            QSettings().remove("desktop/status");
+            sync_visibility();
+        });
+        menu.exec(more->mapToGlobal(QPoint(0, 0)));
+    });
+    sync_visibility();
 }
 
 void StatusBar::set_download_speed(uint64_t bytes_per_second)
 {
-    speed_label_->setText(tr("速度: %1").arg(format_speed(bytes_per_second)));
+    speed_label_->setText(tr("下载 %1").arg(format_speed(bytes_per_second)));
 }
 
 void StatusBar::set_task_counts(int downloading, int completed)
 {
-    task_count_label_->setText(tr("任务: %1/%2").arg(downloading).arg(completed));
+    task_count_label_->setText(tr("%1 项").arg(downloading));
+    task_count_label_->setToolTip(tr("下载中 %1 项，已停止 %2 项").arg(downloading).arg(completed));
+}
+
+void StatusBar::set_upload_speed(uint64_t bytes_per_second)
+{
+    upload_speed_->setText(tr("上传 %1").arg(format_speed(bytes_per_second)));
+}
+
+void StatusBar::set_upload_counts(int uploading, int seeding)
+{
+    upload_count_->setText(tr("%1 项").arg(uploading));
+    seeding_count_->setText(tr("做种 %1").arg(seeding));
+}
+
+void StatusBar::set_engine(bool remote)
+{
+    engine_->setText(remote ? tr("远程引擎") : tr("本地引擎"));
+}
+
+void StatusBar::set_groups_enabled(bool devices, bool account)
+{
+    devices_enabled_ = devices;
+    shares_enabled_ = account;
+    sync_visibility();
+}
+
+void StatusBar::sync_visibility()
+{
+    QSettings settings;
+    for (auto* b : findChildren<QPushButton*>("statusAction")) {
+        const auto key = b->property("section").toString();
+        if (key.isEmpty()) continue;
+        b->setVisible((b != devices_ || devices_enabled_) && (b != shares_ || shares_enabled_) &&
+                      settings.value("desktop/status/" + key, true).toBool());
+    }
+    const bool states = settings.value("desktop/status/states", false).toBool();
+    for (auto* chip : status_chips_) chip->setVisible(states && !chip->text().isEmpty());
 }
 
 void StatusBar::set_status_chips(int running, int done, int warn, int failed)
@@ -79,8 +160,9 @@ void StatusBar::set_status_chips(int running, int done, int warn, int failed)
         if (counts[i] > 0) {
             status_chips_[i]->setText(
                 QStringLiteral("● %1 %2").arg(names[i]).arg(counts[i]));
-            status_chips_[i]->show();
+            status_chips_[i]->setVisible(QSettings().value("desktop/status/states", false).toBool());
         } else {
+            status_chips_[i]->clear();
             status_chips_[i]->hide();
         }
     }

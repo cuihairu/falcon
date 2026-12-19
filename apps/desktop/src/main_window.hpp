@@ -41,6 +41,9 @@ class SideBar;
 class TopBar;
 class StatusBar;
 class DownloadPage;
+class LibraryPage;
+class MessagesPage;
+class UploadPage;
 class DownloadStatsPage;
 class DiscoveryPage;
 class TrashPage;
@@ -208,6 +211,10 @@ private:
     void poll_device_transfers();
     void open_login_dialog();
     void ensure_account_client();
+    void sync_account_navigation();
+    void sync_status_position();
+    void edit_rate_limit(bool upload);
+    void open_workspace_page(const QString& key);
     void open_edit_profile_dialog();
     bool add_download_task(const QString& url, bool start_immediately);
     /// 带 output_directory / auto_file_renaming 的变体（todo UI-DL-008
@@ -245,6 +252,10 @@ private:
     // 页面实例
     QSharedPointer<StorageService> storage_service_;  // 全应用共享（云盘页/NAS 节点页/添加节点）
     DownloadPage* download_page_;
+    LibraryPage* library_ = nullptr;
+    MessagesPage* messages_ = nullptr;
+    UploadPage* upload_page_ = nullptr;
+    UploadPage* upload_history_page_ = nullptr;
     DownloadStatsPage* download_stats_page_ = nullptr;
     DiscoveryPage* discovery_page_ = nullptr;
     TrashPage* trash_page_;
@@ -266,7 +277,7 @@ private:
     // 主题管理
     ThemeManager* theme_manager_;
 
-    // 悬浮速度窗（水波纹水位计，置顶可拖动；位置自持久化、外观走设置页）
+    // 悬浮速度窗（迷你胶囊和详情卡，置顶可拖动；位置自持久化、外观走设置页）
     SpeedFloatWidget* speed_float_;
 
     // 下载服务（worker 线程 + 后端抽象）

@@ -1137,26 +1137,21 @@ LoginDialog::LoginDialog(QWidget* parent)
     : QDialog(parent)
 {
     setWindowTitle(tr("欢迎登录 Falcon"));
-    resize(420, 400);
+    resize(460, 414);
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(22, 20, 22, 20);
     layout->setSpacing(12);
 
-    // 原型 .logo 居中：mark 盒（22×22 圆角 6，#ffa07a 品牌底恒定不随主题
-    // ——同 tokens.logo）+ Falcon 标题行
+    // Use the same brand mark as the application toolbar.
     auto* logo_row = new QWidget(this);
     auto* logo_layout = new QHBoxLayout(logo_row);
     logo_layout->setContentsMargins(0, 8, 0, 0);
     logo_layout->addStretch(1);
-    auto* mark = new QLabel(QStringLiteral("F"), logo_row);
+    auto* mark = new QLabel(logo_row);
     mark->setObjectName("loginMark");
-    mark->setAttribute(Qt::WA_StyledBackground, true);
     mark->setFixedSize(22, 22);
-    mark->setAlignment(Qt::AlignCenter);
-    mark->setStyleSheet(QStringLiteral(
-        "background:#ffa07a;border-radius:6px;color:#27140a;"
-        "font-size:13px;font-weight:900;"));
+    mark->setPixmap(QIcon(":/icons/falcon.svg").pixmap(22, 22));
     logo_layout->addWidget(mark);
     logo_layout->addSpacing(8);
     auto* title = new QLabel(tr("Falcon"), logo_row);
@@ -1170,13 +1165,19 @@ LoginDialog::LoginDialog(QWidget* parent)
     sub_->setWordWrap(true);
     layout->addWidget(sub_);
 
+    auto* identity = section_card(QString(), this);
+    auto* identity_box = qobject_cast<QVBoxLayout*>(identity->layout());
+    layout->addWidget(identity);
     identity_label_ = group_label(tr("手机号"), this);
-    layout->addWidget(identity_label_);
+    identity_box->addWidget(identity_label_);
     phone_edit_ = new QLineEdit(this);
     phone_edit_->setPlaceholderText(tr("请输入手机号"));
-    layout->addWidget(phone_edit_);
+    identity_box->addWidget(phone_edit_);
 
-    layout->addWidget(group_label(tr("验证码"), this));
+    auto* verification = section_card(QString(), this);
+    auto* verification_box = qobject_cast<QVBoxLayout*>(verification->layout());
+    layout->addWidget(verification);
+    verification_box->addWidget(group_label(tr("验证码"), this));
     auto* code_row = new QHBoxLayout();
     code_edit_ = new QLineEdit(this);
     code_edit_->setPlaceholderText(tr("请输入 6 位验证码"));
@@ -1185,7 +1186,7 @@ LoginDialog::LoginDialog(QWidget* parent)
     auto* request = new QPushButton(tr("获取验证码"), this);
     connect(request, &QPushButton::clicked, this, &LoginDialog::request_code);
     code_row->addWidget(request);
-    layout->addLayout(code_row);
+    verification_box->addLayout(code_row);
 
     code_hint_ = new QLabel(this);
     code_hint_->setObjectName("summaryCaption");
@@ -1197,6 +1198,10 @@ LoginDialog::LoginDialog(QWidget* parent)
     layout->addWidget(login);
     notice_label_ = notice(tr("云端账号服务需后端接入；此处建立的是本地会话。"), this);
     layout->addWidget(notice_label_);
+    auto* cancel = new QPushButton(tr("取消"), this);
+    cancel->setObjectName("quietAction");
+    connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
+    layout->addWidget(cancel, 0, Qt::AlignCenter);
 }
 
 void LoginDialog::set_account_client(falcon::desktop::AccountClient* client)
@@ -1210,7 +1215,7 @@ void LoginDialog::set_account_client(falcon::desktop::AccountClient* client)
     identity_label_->setText(tr("邮箱"));
     phone_edit_->setPlaceholderText(tr("请输入邮箱（未注册自动创建账号）"));
     code_hint_->clear();
-    sub_->setText(tr("邮箱验证码登录 / 注册：验证码发到邮箱，登录后跨设备同步资料与会话。"));
+    sub_->setText(tr("登录后可管理好友、分享组和已绑定设备。"));
     // notice() 的正文 QLabel 开了 wordWrap（图标标签没开）——按此特征定位
     for (QLabel* label : notice_label_->findChildren<QLabel*>()) {
         if (label->wordWrap()) {
@@ -1288,7 +1293,7 @@ EditProfileDialog::EditProfileDialog(falcon::desktop::AccountClient* account_cli
     , account_client_(account_client)
 {
     setWindowTitle(tr("编辑资料"));
-    resize(420, 340);
+    resize(460, 414);
 
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(22, 20, 22, 20);

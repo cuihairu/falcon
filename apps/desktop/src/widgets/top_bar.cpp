@@ -13,6 +13,7 @@
 #include <QVBoxLayout>
 #include <QFrame>
 #include <QIcon>
+#include <QAction>
 #include <QApplication>
 #include <QLabel>
 #include <QListWidget>
@@ -31,7 +32,7 @@ using icons::Id;
 constexpr int kTopBarHeight = 56;
 constexpr int kToolButtonSize = 36;
 constexpr int kToolIconSize = 18;
-constexpr int kWindowButtonWidth = 40;
+constexpr int kWindowButtonWidth = 30;
 constexpr int kWindowButtonHeight = 30;
 constexpr int kWindowIconSize = 12;
 constexpr int kWindowButtonSpacing = 4;
@@ -69,6 +70,14 @@ void TopBar::setup_ui()
     main_layout->setContentsMargins(18, 10, 12, 10);
     main_layout->setSpacing(14);
 
+    nav_toggle_ = new QPushButton(this);
+    nav_toggle_->setObjectName("toolButton");
+    nav_toggle_->setFixedSize(30, 30);
+    nav_toggle_->setIcon(icons::themed(Id::Menu, ColorRole::TextSecondary));
+    set_sidebar_expanded(true);
+    connect(nav_toggle_, &QPushButton::clicked, this, &TopBar::sidebarToggled);
+    main_layout->addWidget(nav_toggle_);
+
     auto* brand_layout = new QHBoxLayout();
     brand_layout->setSpacing(8);
 
@@ -88,7 +97,7 @@ void TopBar::setup_ui()
 
     // Global search routes keywords to resource search and supported links to download confirmation.
     search_edit_ = new QLineEdit(this);
-    search_edit_->setPlaceholderText(tr("搜索文件或粘贴下载链接"));
+    search_edit_->setPlaceholderText(tr("搜索下载和云盘，或粘贴链接"));
     search_edit_->setObjectName("searchEdit");
     search_edit_->setClearButtonEnabled(true);
     search_edit_->addAction(icons::themed(Id::Search, ColorRole::TextSecondary),
@@ -184,32 +193,15 @@ void TopBar::setup_ui()
             });
     qApp->installEventFilter(this);
 
-    // Keep download-list filtering separate from global keyword search.
-    download_filter_button_ = new QPushButton(this);
-    download_filter_button_->setObjectName("toolButton");
-    download_filter_button_->setIcon(icons::themed(Id::List, ColorRole::TextSecondary));
-    download_filter_button_->setIconSize(QSize(16, 16));
-    download_filter_button_->setFixedSize(34, 34);
-    download_filter_button_->setToolTip(tr("过滤下载列表（仅按文件名筛选）"));
-    download_filter_button_->setAccessibleName(tr("过滤下载列表"));
-    connect(download_filter_button_, &QPushButton::clicked, this, [this]() {
-        emit downloadFilterRequested(search_edit_->text());
-    });
-    main_layout->addWidget(download_filter_button_);
-
-    web_search_button_ = new QPushButton(this);
-    web_search_button_->setObjectName("toolButton");
-    web_search_button_->setIcon(icons::themed(Id::Globe, ColorRole::TextSecondary));
-    web_search_button_->setIconSize(QSize(16, 16));
-    web_search_button_->setFixedSize(34, 34);
-    web_search_button_->setToolTip(tr("在浏览器中全网搜索"));
-    web_search_button_->setAccessibleName(tr("全网搜索"));
-    connect(web_search_button_, &QPushButton::clicked, this, [this]() {
+    auto* web = search_edit_->addAction(icons::themed(Id::Globe, ColorRole::TextSecondary),
+                                        QLineEdit::TrailingPosition);
+    web->setToolTip(tr("搜索资源站"));
+    connect(web, &QAction::triggered, this, [this] {
+        hide_search_popup();
         emit webSearchRequested(search_edit_->text().trimmed());
     });
-    main_layout->addWidget(web_search_button_);
 
-    auto* new_task = new QPushButton(tr("新建"), this);
+    auto* new_task = new QPushButton(tr("新建下载"), this);
     new_task->setObjectName("primaryButton");
     new_task->setIcon(icons::themed(Id::Plus, ColorRole::AccentText));
     new_task->setIconSize(QSize(14, 14));
@@ -218,26 +210,35 @@ void TopBar::setup_ui()
     main_layout->addWidget(new_task);
     main_layout->addStretch(1);
 
-    // 功能按钮(纯图标,Fluent 工具钮)
-    refresh_button_ = new QPushButton(this);
-    refresh_button_->setObjectName("toolButton");
-    refresh_button_->setIcon(icons::themed(Id::Refresh, ColorRole::TextSecondary));
-    refresh_button_->setIconSize(QSize(kToolIconSize, kToolIconSize));
-    refresh_button_->setFixedSize(kToolButtonSize, kToolButtonSize);
-    refresh_button_->setToolTip(tr("立即刷新"));
-    connect(refresh_button_, &QPushButton::clicked, this, &TopBar::refreshClicked);
-    main_layout->addWidget(refresh_button_);
-
-    view_toggle_button_ = new QPushButton(this);
-    view_toggle_button_->setObjectName("toolButton");
-    view_toggle_button_->setIcon(icons::themed(Id::LayoutGrid, ColorRole::TextSecondary));
-    view_toggle_button_->setIconSize(QSize(kToolIconSize, kToolIconSize));
-    view_toggle_button_->setFixedSize(kToolButtonSize, kToolButtonSize);
-    view_toggle_button_->setToolTip(tr("切换列表/网格视图"));
-    connect(view_toggle_button_, &QPushButton::clicked, this, &TopBar::viewToggleClicked);
-    main_layout->addWidget(view_toggle_button_);
-
-    main_layout->addSpacing(8);
+    login_ = new QPushButton(tr("登录"), this);
+    login_->setObjectName("downloadBatchButton");
+    connect(login_, &QPushButton::clicked, this, &TopBar::loginClicked);
+    main_layout->addWidget(login_);
+    const auto tool = [this, main_layout](Id id, const QString& label) {
+        auto* b = new QPushButton(this);
+        b->setObjectName("toolButton");
+        b->setFixedSize(kToolButtonSize, kToolButtonSize);
+        b->setIcon(icons::themed(id, ColorRole::TextSecondary));
+        b->setIconSize(QSize(kToolIconSize, kToolIconSize));
+        b->setAccessibleName(label);
+        b->setToolTip(label);
+        main_layout->addWidget(b);
+        return b;
+    };
+    messages_ = tool(Id::Message, tr("消息"));
+    unread_ = new QLabel(messages_);
+    unread_->setObjectName("messageBadge");
+    unread_->setAlignment(Qt::AlignCenter);
+    unread_->setAttribute(Qt::WA_TransparentForMouseEvents);
+    set_unread_count(0);
+    account_ = tool(Id::User, tr("我的账号"));
+    connect(messages_, &QPushButton::clicked, this, &TopBar::messagesClicked);
+    connect(account_, &QPushButton::clicked, this, &TopBar::accountClicked);
+    set_account_state(true, false);
+    auto* controls = new QHBoxLayout;
+    controls->setSpacing(kWindowButtonSpacing);
+    controls->setSizeConstraint(QLayout::SetFixedSize);
+    main_layout->addLayout(controls);
 
     // 窗口控制按钮组(圆角胶囊按钮,与全局 8px 圆角语言一致;不再贴边直角)
     minimize_button_ = new QPushButton(this);
@@ -246,9 +247,7 @@ void TopBar::setup_ui()
     minimize_button_->setIconSize(QSize(kWindowIconSize, kWindowIconSize));
     minimize_button_->setToolTip(tr("最小化"));
     connect(minimize_button_, &QPushButton::clicked, this, &TopBar::minimizeClicked);
-    main_layout->addWidget(minimize_button_);
-
-    main_layout->addSpacing(kWindowButtonSpacing);
+    controls->addWidget(minimize_button_);
 
     maximize_button_ = new QPushButton(this);
     maximize_button_->setObjectName("windowButton");
@@ -256,9 +255,7 @@ void TopBar::setup_ui()
     maximize_button_->setIconSize(QSize(kWindowIconSize, kWindowIconSize));
     maximize_button_->setToolTip(tr("最大化"));
     connect(maximize_button_, &QPushButton::clicked, this, &TopBar::maximizeClicked);
-    main_layout->addWidget(maximize_button_);
-
-    main_layout->addSpacing(kWindowButtonSpacing);
+    controls->addWidget(maximize_button_);
 
     close_button_ = new QPushButton(this);
     close_button_->setObjectName("closeButton");
@@ -266,7 +263,7 @@ void TopBar::setup_ui()
     close_button_->setIconSize(QSize(kWindowIconSize, kWindowIconSize));
     close_button_->setToolTip(tr("关闭"));
     connect(close_button_, &QPushButton::clicked, this, &TopBar::closeClicked);
-    main_layout->addWidget(close_button_);
+    controls->addWidget(close_button_);
 
     update_window_button_icons();
 }
@@ -280,9 +277,27 @@ void TopBar::set_maximized(bool maximized)
     update_window_button_icons();
 }
 
-void TopBar::set_view_toggle_enabled(bool enabled)
+void TopBar::set_sidebar_expanded(bool expanded)
 {
-    view_toggle_button_->setEnabled(enabled);
+    nav_toggle_->setToolTip(expanded ? tr("收起侧栏") : tr("展开侧栏"));
+    nav_toggle_->setAccessibleName(nav_toggle_->toolTip());
+}
+
+void TopBar::set_account_state(bool enabled, bool signed_in)
+{
+    login_->setVisible(enabled && !signed_in);
+    account_->setVisible(enabled && signed_in);
+    messages_->setVisible(enabled && signed_in);
+    if (!signed_in) set_unread_count(0);
+}
+
+void TopBar::set_unread_count(int count)
+{
+    unread_->setText(count > 99 ? "99+" : QString::number(count));
+    const int width = count > 9 ? 22 : 16;
+    unread_->setGeometry(messages_->width() - width, 0, width, 16);
+    unread_->setVisible(count > 0);
+    messages_->setAccessibleName(count > 0 ? tr("消息，%1 条未读").arg(count) : tr("消息"));
 }
 
 void TopBar::set_search_results(const QList<GlobalSearchResult>& results,

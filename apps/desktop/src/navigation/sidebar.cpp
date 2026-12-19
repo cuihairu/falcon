@@ -9,7 +9,9 @@
 
 #include "../utils/icon_utils.hpp"
 
+#include <QSettings>
 #include <QShowEvent>
+#include <QScrollBar>
 #include <QTimer>
 #include <QHBoxLayout>
 #include <QVBoxLayout>
@@ -21,29 +23,6 @@ namespace falcon::desktop {
 
 namespace {
 constexpr int kSideBarWidth = 196;
-constexpr int kSectionSpacing = 6;
-constexpr int kItemSpacing = 0;
-
-QWidget* create_tagged_section_label(const QString& title, const QString& tag,
-                                     QWidget* parent)
-{
-    auto* header = new QWidget(parent);
-    auto* layout = new QHBoxLayout(header);
-    layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(6);
-
-    auto* title_label = new QLabel(title, header);
-    title_label->setObjectName("sectionLabel");
-    layout->addWidget(title_label);
-
-    auto* tag_label = new QLabel(tag, header);
-    tag_label->setObjectName("sectionTag");
-    tag_label->setAlignment(Qt::AlignCenter);
-    layout->addWidget(tag_label);
-    layout->addStretch(1);
-    return header;
-}
-
 void set_nav_icon(QPushButton* button, icons::Id icon, bool selected)
 {
     const icons::ColorRole role = selected ? icons::ColorRole::Accent
@@ -54,14 +33,7 @@ void set_nav_icon(QPushButton* button, icons::Id icon, bool selected)
 
 SideBar::SideBar(QWidget* parent)
     : QWidget(parent)
-    , main_layout_(nullptr)
     , nav_group_(new QButtonGroup(this))
-    , downloading_tab_(nullptr)
-    , completed_tab_(nullptr)
-    , library_button_(nullptr)
-    , third_party_button_(nullptr)
-    , trash_button_(nullptr)
-    , settings_button_(nullptr)
 {
     nav_group_->setExclusive(true);
     setup_ui();
@@ -96,355 +68,230 @@ SideBar::~SideBar() = default;
 
 void SideBar::setup_ui()
 {
+    using Id = icons::Id;
     setFixedWidth(kSideBarWidth);
     setObjectName("sideBar");
-
-    auto* sidebar_layout = new QVBoxLayout(this);
-    sidebar_layout->setContentsMargins(0, 0, 1, 0);
-    sidebar_layout->setSpacing(0);
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(0, 9, 1, 12);
+    root->setSpacing(6);
     auto* scroll = new QScrollArea(this);
     scroll->setObjectName("sideBarScroll");
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll->setWidgetResizable(true);
-    auto* navigation = new QWidget(scroll);
+    auto* navigation = new QWidget;
     navigation->setObjectName("sideBarNavigation");
-    main_layout_ = new QVBoxLayout(navigation);
-    main_layout_->setContentsMargins(12, 14, 12, 8);
+    sections_ = new QVBoxLayout(navigation);
+    sections_->setContentsMargins(12, 1, 12, 4);
+    sections_->setSpacing(6);
+    sections_->setAlignment(Qt::AlignTop);
     scroll->setWidget(navigation);
-    sidebar_layout->addWidget(scroll, 1);
-    main_layout_->setSpacing(kSectionSpacing);
+    root->addWidget(scroll, 1);
 
-    create_download_section();
-    main_layout_->addSpacing(8);
+    auto* downloads = add_section("downloads", tr("我的下载"), true);
+    add_item(downloads, "download-card", tr("下载任务"), Id::Download, &SideBar::downloadingTabClicked);
+    add_item(downloads, "completed", tr("已完成"), Id::CheckCircle, &SideBar::completedTabClicked);
+    add_item(downloads, "recycle", tr("回收站"), Id::Trash, &SideBar::trashClicked);
+    auto* uploads = add_section("uploads", tr("我的上传"), true);
+    add_item(uploads, "uploading", tr("上传任务"), Id::Upload, &SideBar::sharingTabClicked);
+    add_item(uploads, "upload-history", tr("上传历史"), Id::History);
 
-    transfer_label_ = new QLabel(tr("发现与空间"), this);
-    transfer_label_->setObjectName("sectionLabel");
-    main_layout_->addWidget(transfer_label_);
+    shares_group_ = add_section("shares", tr("我的分享"), false);
+    add_item(shares_group_, "share-management", tr("分享管理"), Id::Link);
+    add_item(shares_group_, "airdrop", tr("隔空传送"), Id::QrCode, &SideBar::airdropClicked);
+    add_item(shares_group_, "share-groups", tr("分享组"), Id::Users, &SideBar::shareGroupsClicked);
+    add_item(shares_group_, "share-records", tr("分享记录"), Id::History, &SideBar::shareRecordsClicked);
 
-    create_space_section();
+    auto* space = add_section("space", tr("发现与空间"), false);
+    add_item(space, "discovery", tr("资源发现"), Id::Compass, &SideBar::discoveryClicked);
+    add_item(space, "following", tr("我的关注"), Id::Users);
+    add_item(space, "favorites", tr("我的收藏"), Id::Star);
+    add_item(space, "cloud", tr("云盘空间"), Id::Cloud, &SideBar::cloudClicked);
 
-    device_group_ = new QWidget(this);
-    device_group_->setObjectName(QStringLiteral("sideBarDeviceGroup"));
-    auto* device_group_layout = new QVBoxLayout(device_group_);
-    device_group_layout->setContentsMargins(0, 0, 0, 0);
-    device_group_layout->setSpacing(0);
-    // Leading spacing lives INSIDE the group so hiding the group collapses
-    // its gap too — no doubled spacing or orphan gaps stay behind.
-    device_group_layout->addSpacing(8);
-    device_group_layout->addWidget(
-        create_tagged_section_label(tr("跨设备与节点"), tr("物"), device_group_));
-    create_device_section(device_group_layout);
-    main_layout_->addWidget(device_group_);
+    device_group_ = add_section("devices", tr("设备与节点"), false);
+    device_group_->setObjectName("sideBarDeviceGroup");
+    add_item(device_group_, "nearby", tr("附近设备"), Id::Nearby);
+    add_item(device_group_, "cross-device", tr("跨设备"), Id::Devices, &SideBar::crossDeviceClicked);
+    add_item(device_group_, "nas-nodes", tr("我的设备"), Id::Server, &SideBar::nasNodesClicked);
 
-    social_group_ = new QWidget(this);
-    social_group_->setObjectName(QStringLiteral("sideBarSocialGroup"));
-    auto* social_group_layout = new QVBoxLayout(social_group_);
-    social_group_layout->setContentsMargins(0, 0, 0, 0);
-    social_group_layout->setSpacing(0);
-    social_group_layout->addSpacing(8);
-    social_group_layout->addWidget(
-        create_tagged_section_label(tr("账号与分享"), tr("人"), social_group_));
-    create_social_section(social_group_layout);
-    main_layout_->addWidget(social_group_);
+    social_group_ = add_section("social", tr("账号与社交"), false);
+    social_group_->setObjectName("sideBarSocialGroup");
+    add_item(social_group_, "profile", tr("我的主页"), Id::User);
+    add_item(social_group_, "account", tr("我的账号"), Id::User, &SideBar::accountClicked);
+    add_item(social_group_, "messages", tr("消息"), Id::Message);
+    add_item(social_group_, "friends", tr("我的好友"), Id::Users, &SideBar::friendsClicked);
+    set_signed_in(false);
 
-    main_layout_->addSpacing(8);
-    auto* system_label = new QLabel(tr("系统"), this);
-    system_label->setObjectName("sectionLabel");
-    main_layout_->addWidget(system_label);
-    settings_button_ = create_nav_button(tr("偏好设置"), icons::Id::Settings);
-    main_layout_->addWidget(settings_button_);
-    connect(settings_button_, &QPushButton::clicked, this,
-            &SideBar::settingsClicked);
-
-    main_layout_->addSpacing(8);
-    auto* web_label = new QLabel(tr("Web 端"), this);
-    web_label->setObjectName("sectionLabel");
-    main_layout_->addWidget(web_label);
-    create_web_section();
-
-    main_layout_->addStretch();
-
-    auto* footer_button = new QPushButton(this);
-    footer_card_ = footer_button;
+    auto* pinned = new QWidget(this);
+    auto* bottom = new QVBoxLayout(pinned);
+    bottom->setContentsMargins(12, 3, 12, 0);
+    bottom->setSpacing(9);
+    add_item(pinned, "settings", tr("偏好设置"), Id::Settings, &SideBar::settingsClicked);
+    footer_card_ = new QWidget(pinned);
     footer_card_->setObjectName("sideBarFooter");
-    footer_button->setFlat(true);
-    footer_button->setCursor(Qt::PointingHandCursor);
-    footer_button->setFocusPolicy(Qt::NoFocus);
-    connect(footer_button, &QPushButton::clicked, this, &SideBar::statsClicked);
-    auto* footer_layout = new QVBoxLayout(footer_card_);
-    footer_layout->setContentsMargins(10, 9, 10, 8);
-    footer_layout->setSpacing(4);
-
-    footer_value_ = new QLabel(tr("0"), footer_card_);
-    footer_value_->setObjectName("sidebarStatValue");
-    footer_layout->addWidget(footer_value_);
-
-    footer_label_ = new QLabel(tr("当前活跃任务"), footer_card_);
-    footer_label_->setObjectName("sidebarStatLabel");
-    footer_layout->addWidget(footer_label_);
-
-    main_layout_->addWidget(footer_card_);
+    auto* rates = new QVBoxLayout(footer_card_);
+    rates->setContentsMargins(0, 7, 0, 0);
+    rates->setSpacing(0);
+    const auto rate = [this, rates](bool upload) {
+        auto* button = new QPushButton(upload ? tr("上传") : tr("下载"), footer_card_);
+        button->setObjectName("transferRate");
+        button->setIcon(icons::themed(upload ? Id::Upload : Id::Download,
+            upload ? icons::ColorRole::Success : icons::ColorRole::Accent));
+        button->setIconSize(QSize(15, 15));
+        button->setToolTip(upload ? tr("调整上传限速") : tr("调整下载限速"));
+        button->setCursor(Qt::PointingHandCursor);
+        auto* row = new QHBoxLayout(button);
+        row->setContentsMargins(0, 0, 8, 0);
+        auto* value = new QLabel("0 B/s", button);
+        value->setObjectName("rateValue");
+        value->setAttribute(Qt::WA_TransparentForMouseEvents);
+        row->addStretch();
+        row->addWidget(value);
+        rates->addWidget(button);
+        connect(button, &QPushButton::clicked, this, [this, upload] { emit rateClicked(upload); });
+        return value;
+    };
+    download_rate_ = rate(false);
+    upload_rate_ = rate(true);
+    bottom->addWidget(footer_card_);
+    root->addWidget(pinned);
+    items_.value("download-card")->setChecked(true);
 }
 
-void SideBar::set_queue_count(int count)
+QWidget* SideBar::add_section(const QString& key, const QString& title, bool open)
 {
-    if (footer_value_) {
-        footer_value_->setText(QString::number(count));
-    }
+    auto* section = new QWidget;
+    auto* layout = new QVBoxLayout(section);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    auto* header = new QPushButton(title, section);
+    header->setObjectName("navSection");
+    header->setCheckable(true);
+    header->setCursor(Qt::PointingHandCursor);
+    const auto pref = QStringLiteral("desktop/nav/") + key;
+    auto* arrow = new QLabel(header);
+    arrow->setAttribute(Qt::WA_TransparentForMouseEvents);
+    auto* row = new QHBoxLayout(header);
+    row->setContentsMargins(0, 0, 10, 0);
+    row->addStretch();
+    row->addWidget(arrow);
+    auto* entries = new QWidget(section);
+    auto* list = new QVBoxLayout(entries);
+    list->setContentsMargins(0, 0, 0, 0);
+    list->setSpacing(0);
+    layout->addWidget(header);
+    layout->addWidget(entries);
+    sections_->addWidget(section);
+    const auto sync = [arrow, entries](bool expanded) {
+        arrow->setText(expanded ? QStringLiteral("⌄") : QStringLiteral("›"));
+        entries->setVisible(expanded);
+    };
+    header->setChecked(QSettings().value(pref, open).toBool());
+    sync(header->isChecked());
+    connect(header, &QPushButton::toggled, entries, sync);
+    connect(header, &QPushButton::clicked, this, [pref](bool expanded) {
+        QSettings().setValue(pref, expanded);
+    });
+    return section;
 }
 
-void SideBar::set_stats_summary(const QString& speed, int active_tasks)
+QPushButton* SideBar::add_item(QWidget* section, const QString& key, const QString& title,
+                              icons::Id icon, void (SideBar::*action)())
 {
-    if (footer_value_) {
-        footer_value_->setText(speed);
-    }
-    if (footer_label_) {
-        footer_label_->setText(tr("%1 个活跃任务").arg(active_tasks));
-    }
-}
-
-void SideBar::set_stats_bar_visible(bool visible)
-{
-    if (footer_card_) {
-        footer_card_->setVisible(visible);
-    }
-}
-
-void SideBar::set_download_count(int count)
-{
-    if (!download_count_badge_) {
-        return;
-    }
-    download_count_badge_->setText(QString::number(std::max(0, count)));
-    download_count_badge_->setVisible(count > 0);
-    update_download_badge_geometry();
-}
-
-void SideBar::update_download_badge_geometry()
-{
-    if (!downloading_tab_ || !download_count_badge_) {
-        return;
-    }
-    download_count_badge_->move(
-        downloading_tab_->width() - download_count_badge_->width() - 8,
-        (downloading_tab_->height() - download_count_badge_->height()) / 2);
-}
-
-bool SideBar::eventFilter(QObject* watched, QEvent* event)
-{
-    if (watched == downloading_tab_ && event->type() == QEvent::Resize) {
-        update_download_badge_geometry();
-    }
-    return QWidget::eventFilter(watched, event);
-}
-
-void SideBar::set_active_download_tab(int mode)
-{
-    if (!downloading_tab_ || !completed_tab_ || !sharing_tab_) {
-        return;
-    }
-    // QSignalBlocker + 双向显式 setChecked：程序化高亮不触发 clicked
-    // （本类两个信号源），不回流 MainWindow；两个都显式设置，不依赖
-    // QButtonGroup 排他行为在信号阻断下的具体实现
-    const QSignalBlocker block_downloading(downloading_tab_);
-    const QSignalBlocker block_completed(completed_tab_);
-    const QSignalBlocker block_sharing(sharing_tab_);
-    downloading_tab_->setChecked(mode == 0);
-    completed_tab_->setChecked(mode == 1);
-    sharing_tab_->setChecked(mode == 2);
-    set_nav_icon(downloading_tab_, icons::Id::Download, mode == 0);
-    set_nav_icon(completed_tab_, icons::Id::CheckCircle, mode == 1);
-    set_nav_icon(sharing_tab_, icons::Id::Upload, mode == 2);
-}
-
-void SideBar::activate_downloading_tab()
-{
-    if (downloading_tab_) {
-        downloading_tab_->click();
-    }
-}
-
-void SideBar::activate_discovery()
-{
-    if (library_button_) {
-        library_button_->click();
-    }
-}
-
-void SideBar::activate_cloud_page()
-{
-    if (third_party_button_) {
-        third_party_button_->click();
-    }
-}
-
-void SideBar::activate_devices_page()
-{
-    if (extra_nav_buttons_.size() > 0) {
-        extra_nav_buttons_.at(0)->click();
-    }
-}
-
-void SideBar::activate_nas_nodes_page()
-{
-    if (extra_nav_buttons_.size() > 1) {
-        extra_nav_buttons_.at(1)->click();
-    }
-}
-
-void SideBar::activate_share_records_page()
-{
-    if (share_records_button_) {
-        share_records_button_->click();
-    }
-}
-
-QPushButton* SideBar::create_nav_button(const QString& text, icons::Id icon,
-                                        QWidget* parent)
-{
-    auto* button = new QPushButton(text, parent != nullptr ? parent : this);
+    auto* header = section->findChild<QPushButton*>("navSection", Qt::FindDirectChildrenOnly);
+    auto* host = header ? section->layout()->itemAt(1)->widget() : section;
+    auto* button = new QPushButton(title, host);
     button->setObjectName("navTab");
+    button->setProperty("screen", key);
     button->setCheckable(true);
+    button->setCursor(Qt::PointingHandCursor);
     button->setIconSize(QSize(17, 17));
     set_nav_icon(button, icon, false);
-    connect(button, &QPushButton::toggled, button, [button, icon](bool selected) {
-        set_nav_icon(button, icon, selected);
+    connect(button, &QPushButton::toggled, button, [button, icon](bool active) {
+        set_nav_icon(button, icon, active);
     });
+    if (key == "download-card" || key == "uploading" || key == "messages" ||
+        key == "following" || key == "favorites") {
+        auto* layout = new QHBoxLayout(button);
+        layout->setContentsMargins(0, 0, 9, 0);
+        auto* badge = new QLabel(button);
+        badge->setObjectName("navBadge");
+        badge->setAlignment(Qt::AlignCenter);
+        badge->setMinimumWidth(20);
+        badge->setFixedHeight(18);
+        badge->setAttribute(Qt::WA_TransparentForMouseEvents);
+        badge->hide();
+        layout->addStretch();
+        layout->addWidget(badge);
+        badges_.insert(key, badge);
+    }
     nav_group_->addButton(button);
+    host->layout()->addWidget(button);
+    items_.insert(key, button);
+    if (action) connect(button, &QPushButton::clicked, this, action);
+    else connect(button, &QPushButton::clicked, this, [this, key] { emit pageRequested(key); });
     return button;
 }
 
-void SideBar::create_download_section()
+void SideBar::select_page(const QString& key)
 {
-    my_download_label_ = new QLabel(tr("我的下载"), this);
-    my_download_label_->setObjectName("sectionLabel");
-    main_layout_->addWidget(my_download_label_);
-
-    auto* tabs_layout = new QVBoxLayout();
-    tabs_layout->setSpacing(kItemSpacing);
-    main_layout_->addLayout(tabs_layout);
-
-    downloading_tab_ = create_nav_button(tr("下载中"), icons::Id::Download);
-    download_count_badge_ = new QLabel(QStringLiteral("0"), downloading_tab_);
-    download_count_badge_->setObjectName("navBadge");
-    download_count_badge_->setAlignment(Qt::AlignCenter);
-    download_count_badge_->setFixedSize(20, 18);
-    download_count_badge_->setAttribute(Qt::WA_TransparentForMouseEvents);
-    downloading_tab_->installEventFilter(this);
-    downloading_tab_->setChecked(true);
-    tabs_layout->addWidget(downloading_tab_);
-    connect(downloading_tab_, &QPushButton::clicked, this, &SideBar::downloadingTabClicked);
-
-    completed_tab_ = create_nav_button(tr("已完成"), icons::Id::CheckCircle);
-    tabs_layout->addWidget(completed_tab_);
-    connect(completed_tab_, &QPushButton::clicked, this, &SideBar::completedTabClicked);
-
-    sharing_tab_ = create_nav_button(tr("分享中"), icons::Id::Upload);
-    tabs_layout->addWidget(sharing_tab_);
-    connect(sharing_tab_, &QPushButton::clicked, this, &SideBar::sharingTabClicked);
-}
-
-void SideBar::create_space_section()
-{
-    auto* tools_layout = new QVBoxLayout();
-    tools_layout->setSpacing(kItemSpacing);
-    main_layout_->addLayout(tools_layout);
-
-    library_button_ = create_nav_button(tr("资源发现"), icons::Id::Compass);
-    tools_layout->addWidget(library_button_);
-    connect(library_button_, &QPushButton::clicked, this, &SideBar::discoveryClicked);
-
-    third_party_button_ = create_nav_button(tr("云盘空间"), icons::Id::Cloud);
-    tools_layout->addWidget(third_party_button_);
-    connect(third_party_button_, &QPushButton::clicked, this, &SideBar::cloudClicked);
-
-    trash_button_ = create_nav_button(tr("回收站"), icons::Id::Trash);
-    tools_layout->addWidget(trash_button_);
-    connect(trash_button_, &QPushButton::clicked, this, &SideBar::trashClicked);
-}
-
-void SideBar::create_device_section(QVBoxLayout* layout)
-{
-    auto* cross = create_nav_button(tr("跨设备"), icons::Id::Devices, device_group_);
-    layout->addWidget(cross);
-    extra_nav_buttons_ << cross;
-    connect(cross, &QPushButton::clicked, this, &SideBar::crossDeviceClicked);
-
-    auto* nas = create_nav_button(tr("NAS 与路由"), icons::Id::Server,
-                                  device_group_);
-    layout->addWidget(nas);
-    extra_nav_buttons_ << nas;
-    connect(nas, &QPushButton::clicked, this, &SideBar::nasNodesClicked);
-}
-
-void SideBar::create_social_section(QVBoxLayout* layout)
-{
-    auto* account = create_nav_button(tr("账号"), icons::Id::User, social_group_);
-    layout->addWidget(account);
-    extra_nav_buttons_ << account;
-    connect(account, &QPushButton::clicked, this, &SideBar::accountClicked);
-
-    auto* friends = create_nav_button(tr("好友"), icons::Id::Users, social_group_);
-    layout->addWidget(friends);
-    extra_nav_buttons_ << friends;
-    connect(friends, &QPushButton::clicked, this, &SideBar::friendsClicked);
-
-    auto* airdrop = create_nav_button(tr("隔空传送"), icons::Id::QrCode,
-                                      social_group_);
-    layout->addWidget(airdrop);
-    extra_nav_buttons_ << airdrop;
-    connect(airdrop, &QPushButton::clicked, this, &SideBar::airdropClicked);
-
-    auto* groups = create_nav_button(tr("分享组"), icons::Id::Users,
-                                      social_group_);
-    layout->addWidget(groups);
-    extra_nav_buttons_ << groups;
-    connect(groups, &QPushButton::clicked, this, &SideBar::shareGroupsClicked);
-
-    share_records_button_ = create_nav_button(tr("分享记录"), icons::Id::History,
-                                              social_group_);
-    layout->addWidget(share_records_button_);
-    extra_nav_buttons_ << share_records_button_;
-    connect(share_records_button_, &QPushButton::clicked, this,
-            &SideBar::shareRecordsClicked);
-}
-
-void SideBar::create_web_section()
-{
-    auto* nas_web = create_nav_button(tr("NAS Web 管理"), icons::Id::Server,
-                                      device_group_);
-    // NAS Web 管理 belongs to the 跨设备与节点 feature group (it opens the
-    // NAS admin surface), so hiding the group hides it too. Reparent the
-    // button into the group container the same way as the sections above.
-    if (device_group_ != nullptr) {
-        if (auto* group_layout = device_group_->layout()) {
-            // QLayout has no addSpacing(); use a concrete QWidget spacer.
-            auto* gap = new QWidget(device_group_);
-            gap->setFixedHeight(8);
-            group_layout->addWidget(gap);
-            group_layout->addWidget(nas_web);
-        }
-    } else {
-        main_layout_->addWidget(nas_web);
+    auto* item = items_.value(key);
+    if (!item) return;
+    if (auto* header = item->parentWidget()->parentWidget()->findChild<QPushButton*>(
+            "navSection", Qt::FindDirectChildrenOnly)) {
+        header->setChecked(true);
     }
-    extra_nav_buttons_ << nas_web;
-    connect(nas_web, &QPushButton::clicked, this, &SideBar::nasWebClicked);
+    item->setChecked(true);
 }
 
-void SideBar::set_cross_device_visible(bool visible)
+void SideBar::activate_page(const QString& key)
 {
-    if (device_group_ != nullptr) {
-        device_group_->setVisible(visible);
-    }
+    auto* item = items_.value(key);
+    if (!item) return;
+    select_page(key);
+    if (item->isVisibleTo(this)) item->click();
 }
 
+void SideBar::set_count(const QString& key, int count)
+{
+    auto* badge = badges_.value(key);
+    if (!badge) return;
+    badge->setText(QString::number(count));
+    badge->setVisible(count > 0);
+}
+
+void SideBar::set_download_count(int count) { set_count("download-card", count); }
+void SideBar::set_upload_count(int count) { set_count("uploading", count); }
+void SideBar::set_unread_count(int count) { set_count("messages", count); }
+
+void SideBar::set_rates(const QString& download, const QString& upload)
+{
+    download_rate_->setText(download);
+    upload_rate_->setText(upload);
+}
+
+void SideBar::set_stats_bar_visible(bool visible) { footer_card_->setVisible(visible); }
+void SideBar::set_active_download_tab(int mode)
+{
+    select_page(mode == 1 ? "completed" : mode == 2 ? "uploading" : "download-card");
+}
+void SideBar::activate_downloading_tab() { activate_page("download-card"); }
+void SideBar::activate_discovery() { activate_page("discovery"); }
+void SideBar::activate_cloud_page() { activate_page("cloud"); }
+void SideBar::activate_devices_page() { activate_page("cross-device"); }
+void SideBar::activate_nas_nodes_page() { activate_page("nas-nodes"); }
+void SideBar::activate_share_records_page() { activate_page("share-records"); }
+void SideBar::set_cross_device_visible(bool visible) { device_group_->setVisible(visible); }
 void SideBar::set_account_features_visible(bool visible)
 {
-    if (social_group_ != nullptr) {
-        social_group_->setVisible(visible);
-    }
+    account_enabled_ = visible;
+    shares_group_->setVisible(visible);
+    social_group_->setVisible(visible && signed_in_);
+}
+void SideBar::set_signed_in(bool signed_in)
+{
+    signed_in_ = signed_in;
+    social_group_->setVisible(account_enabled_ && signed_in_);
 }
 
 } // namespace falcon::desktop

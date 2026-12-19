@@ -1,3 +1,4 @@
+#include "services/group_key_service.hpp"
 /**
  * @file device_pages_test.cpp
  * @brief falcon::desktop::proto::NasNodesPage 节点卡「打开目录」链路回归测试（todo NAS-008）
@@ -42,6 +43,7 @@
 #include <QSet>
 #include <QTableWidget>
 #include <QTemporaryDir>
+#include <QSettings>
 #include <QTimer>
 #include <QVector>
 #include <QWidgetAction>
@@ -830,25 +832,16 @@ TEST_F(CrossDevicePageTest, MachineCardFootIsProductionTruth)
 }
 
 // 好友信息卡文案对齐原型（tag.warn 后续阶段 · foot 好友之间可直接传送）
-TEST_F(AirdropSendTest, FriendsInfoCardMatchesPrototypeText)
+TEST_F(AirdropSendTest, FileAndRecordActionsRemainAccessible)
 {
-    bool saw_subtitle = false;
-    bool saw_phase = false;
-    bool saw_foot = false;
-    for (const QLabel* label : page_->findChildren<QLabel*>()) {
-        if (label->text() == QStringLiteral("可信联系人 · 人")) {
-            saw_subtitle = true;
-        }
-        if (label->text() == QStringLiteral("后续阶段")) {
-            saw_phase = true;
-        }
-        if (label->text() == QStringLiteral("好友之间可直接传送")) {
-            saw_foot = true;
-        }
-    }
-    EXPECT_TRUE(saw_subtitle);
-    EXPECT_TRUE(saw_phase);
-    EXPECT_TRUE(saw_foot);
+    ASSERT_NE(find_button(*page_, QStringLiteral("选择文件和接收设备")), nullptr);
+    auto* records = find_button(*page_, QStringLiteral("查看分享记录"));
+    ASSERT_NE(records, nullptr);
+    int opened = 0;
+    QObject::connect(page_.get(), &proto::AirdropPage::share_records_requested,
+                     [&opened] { ++opened; });
+    records->click();
+    EXPECT_EQ(opened, 1);
 }
 
 TEST_F(AirdropSendTest, LinkSendGoesToSelectedDeviceWithCompleteUrl)
@@ -1170,7 +1163,7 @@ TEST(QrScanTest, LoginDialogMatchesPrototypeForm)
 
     auto* mark = dialog.findChild<QLabel*>(QStringLiteral("loginMark"));
     ASSERT_NE(mark, nullptr);
-    EXPECT_EQ(mark->text(), QStringLiteral("F"));
+    EXPECT_FALSE(mark->pixmap().isNull());
     EXPECT_EQ(mark->width(), 22);
     EXPECT_EQ(mark->height(), 22);
 
@@ -1510,29 +1503,14 @@ TEST_F(AccountPageTest, SecurityHeaderTwoLineAndDeviceRowSuffix)
     EXPECT_TRUE(has_caption);
 }
 
-TEST_F(AccountPageTest, EvolutionStepsAreChipsWithTitleBodySub)
+TEST_F(AccountPageTest, ProfileOpensFromAccountCard)
 {
-    // 原型 .flow .step 描边芯片：3 枚 #flowStep，各含 accent 标题 + 正文 +
-    // 副行；页尾带 syncbond 尾注
-    const auto chips = page_->findChildren<QWidget*>(QStringLiteral("flowStep"));
-    ASSERT_EQ(chips.size(), 3);
-    const auto nums = page_->findChildren<QLabel*>(QStringLiteral("flowStepNum"));
-    ASSERT_EQ(nums.size(), 3);
-    EXPECT_EQ(nums[0]->text(), QStringLiteral("阶段 1"));
-    const auto texts = page_->findChildren<QLabel*>(QStringLiteral("flowStepText"));
-    ASSERT_GE(texts.size(), 3);
-    bool has_sub = false;
-    bool has_footer = false;
-    for (auto* label : page_->findChildren<QLabel*>()) {
-        if (label->text() == QStringLiteral("匹配码 · 无账号")) {
-            has_sub = true;
-        }
-        if (label->text().contains(QStringLiteral("syncbond"))) {
-            has_footer = true;
-        }
+    int opened = 0;
+    QObject::connect(page_.get(), &proto::AccountPage::home_requested, [&opened] { ++opened; });
+    for (auto* button : page_->findChildren<QPushButton*>()) {
+        if (button->text() == QStringLiteral("我的主页")) button->click();
     }
-    EXPECT_TRUE(has_sub);
-    EXPECT_TRUE(has_footer);
+    EXPECT_EQ(opened, 1);
 }
 
 TEST_F(AccountPageTest, RelationsHeaderTwoLineAndEditButtonSmallForm)
@@ -2153,14 +2131,11 @@ TEST_F(FriendsCloudPageTest, CloudSectionRendersAfterLoginAndFetch)
     sign_in();  // set_account_client 已在 SetUp 触发拉取
     ASSERT_TRUE(wait_for_label(QStringLiteral("云端好友（账号服务端）")));
 
-    // 页头徽标切到「云端」
-    bool has_cloud_badge = false;
-    for (auto* label : page_->findChildren<QLabel*>()) {
-        if (label->text() == QStringLiteral("云端")) {
-            has_cloud_badge = true;
-        }
-    }
-    EXPECT_TRUE(has_cloud_badge);
+    // 在线好友提供会话入口，云端来源由分区标题展示。
+    bool has_chat = false;
+    for (auto* button : page_->findChildren<QPushButton*>())
+        has_chat |= button->text() == QStringLiteral("发消息");
+    EXPECT_TRUE(has_chat);
 
     // incoming 来自 1234567 / Alice
     bool has_incoming = false;
@@ -2452,6 +2427,23 @@ TEST_F(ShareGroupsCloudPageTest, RotationRequestDoesNotClaimSuccessForInvalidRec
     sign_in();
     ASSERT_TRUE(wait_for_button_with_id(QStringLiteral("轮换密钥"), QStringLiteral("10")));
     auto* rotate = find_button_with_id(QStringLiteral("轮换密钥"), QStringLiteral("10"));
+    ASSERT_NE(rotate, nullptr);
+
+    // Supply a bound local sender via the same signals as the secret store and
+    // account client. No OS credential storage is read or written by this fixture.
+    auto* secrets = page_->findChild<SecureSecretStore*>();
+    auto* service = page_->findChild<GroupKeyService*>();
+    ASSERT_NE(secrets, nullptr);
+    ASSERT_NE(service, nullptr);
+    emit secrets->secret_read("device/identity-v1", QByteArray("FDI1") + QByteArray(64, 'T'));
+    ASSERT_FALSE(service->x25519_public_key().isEmpty());
+    BoundDevice sender;
+    sender.id = "42";
+    sender.state = "bound";
+    sender.x25519_pub = service->x25519_public_key();
+    emit client_->devices_loaded({sender}, {});
+    ASSERT_EQ(service->device_id(), sender.id);
+    rotate = find_button_with_id(QStringLiteral("轮换密钥"), QStringLiteral("10"));
     ASSERT_NE(rotate, nullptr);
 
     // The fake recipient key is deliberately malformed. Dismiss the resulting
@@ -3189,6 +3181,10 @@ int main(int argc, char** argv)
     QTemporaryDir config_root;
     qputenv("XDG_CONFIG_HOME", config_root.path().toUtf8());
     QApplication app(argc, argv);
+    if (!config_root.isValid()) return 1;
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, config_root.path());
+    falcon::desktop::LocalStore::instance(config_root.path());
     QApplication::setOrganizationName(QStringLiteral("falcon"));
     QApplication::setApplicationName(QStringLiteral("falcon-device-pages-test"));
     ::testing::InitGoogleTest(&argc, argv);

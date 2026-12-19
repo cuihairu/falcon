@@ -63,6 +63,7 @@ signals:
     void direct_download_requested(const QString& url, bool start_immediately);
     /// 「管理资源站」→ 请求宿主切到设置页的资源搜索组
     void manage_engines_requested();
+    void catalog_requested();
 
 private slots:
     // 执行搜索

@@ -10,6 +10,9 @@
 #include <QWidget>
 #include <QTableWidget>
 #include <QPushButton>
+#include <QLineEdit>
+#include <QButtonGroup>
+#include <QSet>
 #include <QLabel>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -96,6 +99,7 @@ public:
     QAction* create_redownload_action(QMenu& menu, const QString& url,
                                       const QString& output_dir);
     void set_view_mode(DownloadViewMode mode);
+    DownloadViewMode view_mode() const { return view_mode_; }
     void set_display_style(TaskDisplayStyle style);
     /// 顶栏搜索框回车 → 按文件名过滤当前视图（空串清除过滤）
     void set_text_filter(const QString& text);
@@ -143,6 +147,8 @@ public:
     void extract_completed_archive(const QString& output_path);
 
 signals:
+    void stats_requested();
+    void publish_requested(const QString& file_path);
     void new_task_requested();
     void remove_task_requested(falcon::TaskId id);
     /// 彻底删除（已完成视图表格/卡片菜单）：永久删除文件与记录，不进回收站
@@ -225,8 +231,6 @@ private:
 
     void setup_ui();
     void create_header_bar();
-    void create_hero_section();
-    void create_summary_cards();
     void create_empty_state();
     void create_task_table();
     void create_task_grid();  // 创建网格视图
@@ -234,7 +238,6 @@ private:
     /// setup_ui 尾部调用一次）
     void install_task_shortcuts();
     void update_header_for_mode();
-    void update_summary_cards();
     void update_column_visibility();
     void fit_task_table();
     void update_empty_state();
@@ -245,7 +248,8 @@ private:
     void sync_task_grid();       // 同步网格内容
     void sync_task_row(const TaskRecord& record);   // 按视图过滤增/删行
     void update_row_texts(int row, const TaskRecord& record);
-    QWidget* create_task_card(const TaskRecord& record);  // 创建任务卡片
+    QWidget* create_task_card(const TaskRecord& record);
+    void update_task_card(QWidget* card, const TaskRecord& record);
     void rebuild_display_positions();  // 由 task_order_+task_records_ 重建排序位置表
     void rebuild_table_rows();         // 清空表格行并按当前排序全量重插
     // 表格拖拽落定：可见子集换位 → 全局 order 重建 → 重排 → 持久化信号
@@ -315,20 +319,9 @@ private:
     // 头部区域
     QHBoxLayout* header_layout_;
     QLabel* page_title_label_ = nullptr;
-    QLabel* status_label_;
-    QLabel* hero_title_label_ = nullptr;
-    QLabel* hero_description_label_ = nullptr;
-    QPushButton* new_task_button_;
     QPushButton* grid_view_button_ = nullptr;
     QPushButton* table_view_button_ = nullptr;
     QPushButton* more_button_;
-    QWidget* summary_container_ = nullptr;
-    // 页头分段切换器(下载中|已完成),与侧栏 tab 双向同步
-    // 两张汇总卡随视图切换 caption+value(下载中:活跃任务/当前速度; 已完成:已完成/总大小)
-    QLabel* summary_value_first_ = nullptr;
-    QLabel* summary_caption_first_ = nullptr;
-    QLabel* summary_value_second_ = nullptr;
-    QLabel* summary_caption_second_ = nullptr;
     TaskDisplayStyle downloading_display_style_ = TaskDisplayStyle::Grid;
     QWidget* empty_state_widget_ = nullptr;
     QLabel* empty_state_icon_ = nullptr;
@@ -341,7 +334,6 @@ private:
     // stretch=1 会随任务出现/清空跳动
     QStackedWidget* content_stack_ = nullptr;
     QWidget* table_page_ = nullptr;
-    bool compact_task_table_ = false;
     QWidget* empty_page_ = nullptr;  // 空态页（卡片垂直居中）
 
     // 任务表格（支持行拖拽排序）
@@ -371,6 +363,30 @@ private:
 
     // 文件名过滤词（顶栏搜索框，空串 = 不过滤）
     QString text_filter_;
+    QLineEdit* filter_edit_ = nullptr;
+    QPushButton* stats_button_ = nullptr;
+    QWidget* state_bar_ = nullptr;
+    QButtonGroup* state_buttons_ = nullptr;
+    QPushButton* select_tasks_ = nullptr;
+    QSet<qulonglong> checked_tasks_;
+    void update_filters();
+    void set_task_checked(qulonglong id, bool checked);
+    enum class Batch { Pause, Resume, Retry, Remove };
+    struct BatchAction {
+        Batch type;
+        QString title;
+        QPushButton* button;
+        QList<falcon::TaskId> ids;
+    };
+    QList<BatchAction> batch_actions_;
+    void run_batch(Batch action);
+    QWidget* task_actions(const TaskRecord& record, QWidget* parent);
+    void show_source(qulonglong id, const QPoint& position);
+    void show_task_menu(qulonglong id, const QPoint& position);
+    static QString source_type(const falcon::daemon::rpc::TaskSnapshot& snapshot);
+    static QString volume_text(const TaskRecord& record);
+    static QString status_text(const TaskRecord& record);
+
 
     // ---- 设备间传输行（todo UI-D2D-001，任务表尾部的合成行） ----
     std::vector<DeviceTransferSnapshot> device_transfers_;

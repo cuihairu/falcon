@@ -12,8 +12,11 @@
 #include "utils/elevation.hpp"
 #include "utils/status_style.hpp"
 #include "widgets/task_table_widget.hpp"
+#include "widgets/ui_components.hpp"
 
 #include <QButtonGroup>
+#include <QSignalBlocker>
+#include <QCheckBox>
 #include <QHeaderView>
 #include <QProgressBar>
 #include <QStyle>
@@ -41,11 +44,7 @@
 namespace falcon::desktop {
 
 namespace {
-constexpr int kRowHeight = 46;
-constexpr int kSummaryCardWidth = 140;
-// 紧凑横条标准（用户 bug 反馈）：hero 与统计卡固定高度，纵向空白不随窗口拉伸
-constexpr int kHeroHeight = 80;
-constexpr int kSummaryCardHeight = 78;
+constexpr int kRowHeight = 56;
 // 空态卡最小展示高度（用户 bug 反馈：自然高度 ~90px 塌缩挤压，给足 ≥200px）
 constexpr int kEmptyStateMinHeight = 232;
 
@@ -54,6 +53,18 @@ constexpr int kEmptyStateMinHeight = 232;
 // （恒 100%/—/已完成，见 update_column_visibility）
 // 追加列 kColExtra：下载中显示「来源」（URL 派生域名），已完成显示「保存位置」，
 // 列名与内容随视图切换；追加在末尾保证原 0-6 列索引不变，拖拽/右键/持久化不受影响。
+enum StateFilter { All, Running, Queued, Paused, Failed, StateCount };
+
+StateFilter state_for(falcon::TaskStatus status)
+{
+    switch (status) {
+    case falcon::TaskStatus::Pending: return Queued;
+    case falcon::TaskStatus::Paused: return Paused;
+    case falcon::TaskStatus::Failed: return Failed;
+    default: return Running;
+    }
+}
+
 constexpr int kColFilename = 0;
 constexpr int kColProgress = 1;
 constexpr int kColSize = 2;
@@ -65,6 +76,7 @@ constexpr int kColExtra = 7;
 // 追加列 kColNodes（todo UI-DL-004）：协议层节点计数（种子/连接），
 // 仅 BT 等多源协议有值——单源协议恒空值；继续追加在末尾保索引稳定
 constexpr int kColNodes = 8;
+constexpr int kColSource = 9;
 
 } // namespace
 
@@ -73,7 +85,6 @@ DownloadPage::DownloadPage(QWidget* parent)
     : QWidget(parent)
     , view_mode_(DownloadViewMode::Downloading)
     , header_layout_(nullptr)
-    , new_task_button_(nullptr)
     , more_button_(nullptr)
     , task_table_(nullptr)
     // 默认卡片视图（B15：首次/无记录进卡片；手动切换经 QSettings 记忆）
@@ -91,15 +102,12 @@ DownloadPage::~DownloadPage() = default;
 void DownloadPage::setup_ui()
 {
     auto* main_layout = new QVBoxLayout(this);
-    main_layout->setContentsMargins(24, 22, 24, 24);
-    main_layout->setSpacing(14);
-
-    create_hero_section();
-
-    create_summary_cards();
+    main_layout->setContentsMargins(24, 23, 24, 24);
+    main_layout->setSpacing(15);
 
     create_header_bar();
     main_layout->addLayout(header_layout_);
+    main_layout->addWidget(state_bar_);
 
     create_empty_state();
     create_task_table();
@@ -127,96 +135,9 @@ void DownloadPage::setup_ui()
     content_stack_->addWidget(grid_container_);
     main_layout->addWidget(content_stack_, 1);
 
+    update_header_for_mode();
+    update_filters();
     update_empty_state();
-}
-
-void DownloadPage::create_hero_section()
-{
-    auto* hero_container = new QWidget(this);
-    hero_container->setObjectName("downloadHero");
-    // 紧凑横条：固定高度，禁止被布局纵向拉伸（用户 bug 反馈）
-    hero_container->setFixedHeight(kHeroHeight);
-    elevation::apply(hero_container, elevation::Level::Card);
-
-    auto* hero_layout = new QHBoxLayout(hero_container);
-    hero_layout->setContentsMargins(18, 16, 18, 16);
-    hero_layout->setSpacing(14);
-
-    auto* text_layout = new QVBoxLayout();
-    text_layout->setSpacing(2);
-
-    hero_title_label_ = new QLabel(tr("下载中"), hero_container);
-    hero_title_label_->setObjectName("heroTitle");
-    text_layout->addWidget(hero_title_label_);
-
-    // Keep the initial hero copy aligned with the ui-next downloading screen;
-    // update_header_for_mode() is only called after the selected view changes.
-    hero_description_label_ = new QLabel(tr("优先关注活跃任务、速度与剩余进度。"), hero_container);
-    hero_description_label_->setObjectName("heroDescription");
-    text_layout->addWidget(hero_description_label_);
-
-    hero_layout->addLayout(text_layout, 1);
-
-    new_task_button_ = new QPushButton(tr("新建下载"), hero_container);
-    new_task_button_->setObjectName("primaryButton");
-    new_task_button_->setIcon(icons::themed(icons::Id::Plus, icons::ColorRole::AccentText));
-    new_task_button_->setIconSize(QSize(15, 15));
-    connect(new_task_button_, &QPushButton::clicked, this, &DownloadPage::on_new_task_clicked);
-    hero_layout->addWidget(new_task_button_);
-
-    auto* root_layout = qobject_cast<QVBoxLayout*>(layout());
-    if (root_layout) {
-        root_layout->addWidget(hero_container);
-    }
-}
-
-void DownloadPage::create_summary_cards()
-{
-    summary_container_ = new QWidget(this);
-    summary_container_->setObjectName("downloadSummary");
-    auto* summary_layout = new QHBoxLayout();
-    summary_layout->setSpacing(12);
-
-    auto create_card = [this, summary_layout](const QString& caption,
-                                               QLabel** value_label,
-                                               QLabel** caption_label) {
-        auto* card = new QWidget(summary_container_);
-        card->setObjectName("summaryCard");
-        card->setMinimumWidth(kSummaryCardWidth);
-        // 紧凑数值卡：固定高度，禁止被布局纵向拉伸（用户 bug 反馈）
-        card->setFixedHeight(kSummaryCardHeight);
-        elevation::apply(card, elevation::Level::Card);
-
-        auto* card_layout = new QVBoxLayout(card);
-        card_layout->setContentsMargins(16, 12, 16, 12);
-        card_layout->setSpacing(2);
-
-        auto* value = new QLabel("0", card);
-        // display 档数值(UI-ELEVATION-001);summaryValue 留给旧字形标签
-        value->setObjectName("statValue");
-        card_layout->addWidget(value);
-
-        auto* label = new QLabel(caption, card);
-        label->setObjectName("summaryCaption");
-        card_layout->addWidget(label);
-
-        *value_label = value;
-        *caption_label = label;
-        summary_layout->addWidget(card);
-    };
-
-    // 两张卡按视图分派 caption+value（update_summary_cards）：
-    // 下载中 = 活跃任务 + 当前速度；已完成 = 已完成 + 总大小。
-    // 初始 caption 对应构造默认视图（Downloading）
-    create_card(tr("活跃任务"), &summary_value_first_, &summary_caption_first_);
-    create_card(tr("当前速度"), &summary_value_second_, &summary_caption_second_);
-    summary_layout->addStretch();
-
-    auto* root_layout = qobject_cast<QVBoxLayout*>(layout());
-    if (root_layout) {
-        summary_container_->setLayout(summary_layout);
-        root_layout->addWidget(summary_container_);
-    }
 }
 
 void DownloadPage::create_empty_state()
@@ -264,8 +185,15 @@ void DownloadPage::create_empty_state()
     empty_state_button_->setObjectName("primaryButton");
     empty_state_button_->setCursor(Qt::PointingHandCursor);
     empty_state_button_->setMinimumWidth(160);
-    connect(empty_state_button_, &QPushButton::clicked,
-            this, &DownloadPage::on_new_task_clicked);
+    connect(empty_state_button_, &QPushButton::clicked, this, [this]() {
+        if (text_filter_.isEmpty() && state_buttons_->checkedId() == All) {
+            on_new_task_clicked();
+            return;
+        }
+        state_buttons_->button(All)->setChecked(true);
+        if (text_filter_.isEmpty()) rerender();
+        else set_text_filter({});
+    });
     layout->addWidget(empty_state_button_, 0, Qt::AlignHCenter);
     layout->addStretch(1);
 }
@@ -282,6 +210,23 @@ void DownloadPage::create_header_bar()
     header_layout_->addWidget(page_title_label_);
     header_layout_->addStretch();
 
+    filter_edit_ = new QLineEdit(this);
+    filter_edit_->setObjectName("downloadFilter");
+    filter_edit_->setPlaceholderText(tr("筛选任务名称"));
+    filter_edit_->setAccessibleName(filter_edit_->placeholderText());
+    filter_edit_->setClearButtonEnabled(true);
+    filter_edit_->setFixedWidth(190);
+    filter_edit_->setFixedHeight(32);
+    connect(filter_edit_, &QLineEdit::textChanged, this, &DownloadPage::set_text_filter);
+    header_layout_->addWidget(filter_edit_);
+    stats_button_ = new QPushButton(tr("下载统计"), this);
+    stats_button_->setObjectName("downloadBatchButton");
+    connect(stats_button_, &QPushButton::clicked, this, &DownloadPage::stats_requested);
+    header_layout_->addWidget(stats_button_);
+    more_button_ = ui::button(tr("文件操作"), this);
+    connect(more_button_, &QPushButton::clicked, this, &DownloadPage::on_more_options_clicked);
+    header_layout_->addWidget(more_button_);
+
     auto* segmented = new QWidget(this);
     segmented->setObjectName("viewSegmented");
     auto* seg_layout = new QHBoxLayout(segmented);
@@ -289,8 +234,8 @@ void DownloadPage::create_header_bar()
     seg_layout->setSpacing(0);
     auto* group = new QButtonGroup(segmented);
 
-    grid_view_button_ = new QPushButton(tr("卡片视图"), segmented);
-    table_view_button_ = new QPushButton(tr("列表视图"), segmented);
+    grid_view_button_ = new QPushButton(tr("卡片"), segmented);
+    table_view_button_ = new QPushButton(tr("列表"), segmented);
     for (auto* button : {grid_view_button_, table_view_button_}) {
         button->setObjectName("viewSegmentButton");
         button->setCheckable(true);
@@ -305,16 +250,51 @@ void DownloadPage::create_header_bar()
             [this]() { set_display_style(TaskDisplayStyle::Table); });
     header_layout_->addWidget(segmented);
 
-    more_button_ = new QPushButton(tr("批量操作"), this);
-    more_button_->setObjectName("downloadBatchButton");
-    connect(more_button_, &QPushButton::clicked, this, &DownloadPage::on_more_options_clicked);
-    header_layout_->addWidget(more_button_);
+    state_bar_ = new QWidget(this);
+    auto* bar = new QHBoxLayout(state_bar_);
+    bar->setContentsMargins(0, 1, 0, 0);
+    bar->setSpacing(4);
+    state_buttons_ = new QButtonGroup(this);
+    for (int i = 0; i < StateCount; ++i) {
+        auto* button = new QPushButton(state_bar_);
+        button->setObjectName("downloadState");
+        button->setCheckable(true);
+        button->setCursor(Qt::PointingHandCursor);
+        state_buttons_->addButton(button, i);
+        bar->addWidget(button);
+    }
+    state_buttons_->button(All)->setChecked(true);
+    connect(state_buttons_, &QButtonGroup::idClicked, this, [this]() { rerender(); });
+    bar->addStretch();
+    select_tasks_ = new QPushButton(tr("全选"), state_bar_);
+    select_tasks_->setObjectName("quietAction");
+    connect(select_tasks_, &QPushButton::clicked, this, [this]() {
+        if (checked_tasks_.isEmpty()) {
+            for (auto id : row_by_task_id_.keys()) checked_tasks_.insert(id);
+        } else {
+            checked_tasks_.clear();
+        }
+        rerender();
+    });
+    bar->addWidget(select_tasks_);
+    const auto add_action = [&](Batch type, const QString& title) {
+        auto* button = ui::button(title, state_bar_);
+        button->setProperty("action", static_cast<int>(type));
+        batch_actions_.append(BatchAction{type, title, button, {}});
+        connect(button, &QPushButton::clicked, this, [this, type] { run_batch(type); });
+        bar->addWidget(button);
+    };
+    add_action(Batch::Pause, tr("暂停"));
+    add_action(Batch::Resume, tr("继续"));
+    add_action(Batch::Retry, tr("重试"));
+    add_action(Batch::Remove, tr("移除"));
 }
 
 void DownloadPage::create_task_table()
 {
     task_table_ = new TaskTableWidget(this);
-    task_table_->setColumnCount(9);
+    new ui::TableCorners(task_table_);
+    task_table_->setColumnCount(10);
     task_table_->setHorizontalHeaderLabels({
         tr("标题"),       // 原型 ui-next 列名（原「文件名」）
         tr("进度"),
@@ -324,7 +304,8 @@ void DownloadPage::create_task_table()
         tr("做种"),
         tr("操作"),
         tr("来源"),       // 追加列，下载中=来源域名，已完成时表头切为「保存位置」
-        tr("节点")        // 追加列，协议层节点计数（种子/连接；单源协议空值）
+        tr("节点"),
+        tr("下载来源")
     });
 
     task_table_->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -364,7 +345,7 @@ void DownloadPage::create_task_table()
 
     // 调整视觉顺序，保留拖拽和任务更新使用的逻辑列索引。
     auto* header = task_table_->horizontalHeader();
-    const int column_order[] = {kColFilename, kColSize, kColSpeed, kColProgress,
+    const int column_order[] = {kColFilename, kColSize, kColProgress, kColSource, kColSpeed,
                                 kColStatus, kColSeed, kColExtra, kColNodes, kColAction};
     for (int visual = 0; visual < task_table_->columnCount(); ++visual) {
         header->moveSection(header->visualIndex(column_order[visual]), visual);
@@ -372,14 +353,10 @@ void DownloadPage::create_task_table()
     header->setMinimumSectionSize(48);
     header->setSectionResizeMode(kColFilename, QHeaderView::Fixed);
     task_table_->viewport()->installEventFilter(this);
-    task_table_->setColumnWidth(kColProgress, 128);
-    task_table_->setColumnWidth(kColSize, 88);
-    task_table_->setColumnWidth(kColStatus, 76);
-    task_table_->setColumnWidth(kColSeed, 150);
-    task_table_->setColumnWidth(kColAction, 76);
-    task_table_->setColumnWidth(kColExtra, 128);
-    task_table_->setColumnWidth(kColNodes, 92);
-
+    connect(task_table_, &QTableWidget::itemChanged, this, [this](QTableWidgetItem* item) {
+        if (item->column() != kColFilename || !item->data(Qt::CheckStateRole).isValid()) return;
+        set_task_checked(item->data(Qt::UserRole).toULongLong(), item->checkState() == Qt::Checked);
+    });
     task_table_->setObjectName("taskTable");
 
     // 初始列显隐(构造默认视图 Downloading → 隐藏做种列)
@@ -396,6 +373,13 @@ void DownloadPage::set_view_mode(DownloadViewMode mode)
         display_style_ = TaskDisplayStyle::Table;
     } else if (view_mode_ != DownloadViewMode::Downloading) {
         display_style_ = downloading_display_style_;
+    }
+    if (changed) {
+        checked_tasks_.clear();
+        state_buttons_->button(All)->setChecked(true);
+        const QSignalBlocker blocker(filter_edit_);
+        filter_edit_->clear();
+        text_filter_.clear();
     }
     view_mode_ = mode;
     grid_view_button_->setChecked(display_style_ == TaskDisplayStyle::Grid);
@@ -420,42 +404,16 @@ void DownloadPage::update_header_for_mode()
     const bool completed = view_mode_ == DownloadViewMode::Completed;
     const bool sharing = view_mode_ == DownloadViewMode::Sharing;
     const bool downloads = view_mode_ == DownloadViewMode::Downloading;
-    if (auto* hero = findChild<QWidget*>(QStringLiteral("downloadHero"))) {
-        hero->hide();
-    }
-    // The downloading view already exposes live speed and task counts in the
-    // application status bar. Keep the summary cards for completed totals only.
-    summary_container_->setVisible(completed);
     grid_view_button_->parentWidget()->setVisible(downloads);
-    new_task_button_->setText(completed ? tr("批量操作") : tr("新建下载"));
-    new_task_button_->setObjectName(downloads ? "primaryButton" : "downloadBatchButton");
-    new_task_button_->setIcon(!downloads
-        ? QIcon{}
-        : icons::themed(icons::Id::Plus, icons::ColorRole::AccentText));
-    new_task_button_->style()->unpolish(new_task_button_);
-    new_task_button_->style()->polish(new_task_button_);
-    // New download is available from the application toolbar. Avoid a second
-    // prominent action in the downloading page header.
-    new_task_button_->setVisible(completed);
-    more_button_->setVisible(downloads);
-    if (page_title_label_) {
-        page_title_label_->setText(completed ? tr("已完成") : sharing ? tr("分享中") : tr("下载中"));
-    }
-
-    switch (view_mode_) {
-        case DownloadViewMode::Downloading:
-            hero_title_label_->setText(tr("下载中"));
-            hero_description_label_->setText(tr("优先关注活跃任务、速度与剩余进度。"));
-            break;
-        case DownloadViewMode::Completed:
-            hero_title_label_->setText(tr("已完成"));
-            hero_description_label_->setText(tr("已下载完成的任务，可继续做种或移到回收站。"));
-            break;
-        case DownloadViewMode::Sharing:
-            hero_title_label_->setText(tr("分享中"));
-            hero_description_label_->setText(tr("正在向其他 peer 提供数据的任务及实时上传速度。"));
-            break;
-    }
+    more_button_->setVisible(completed || downloads);
+    more_button_->setText(completed ? tr("文件操作") : QStringLiteral("⋯"));
+    more_button_->setAccessibleName(completed ? tr("文件操作") : tr("更多任务操作"));
+    more_button_->setToolTip(more_button_->accessibleName());
+    state_bar_->setVisible(downloads);
+    stats_button_->setVisible(downloads);
+    page_title_label_->setText(completed ? tr("已完成") : sharing ? tr("上传任务") : tr("下载任务"));
+    filter_edit_->setPlaceholderText(completed ? tr("筛选已完成文件") : tr("筛选任务名称"));
+    filter_edit_->setAccessibleName(filter_edit_->placeholderText());
 }
 
 QString DownloadPage::filename_for(const falcon::daemon::rpc::TaskSnapshot& snapshot)
@@ -581,7 +539,15 @@ void DownloadPage::rerender()
         }
     }
 
-    update_summary_cards();
+    update_filters();
+    if (view_mode_ == DownloadViewMode::Downloading) {
+        const QSignalBlocker blocker(task_table_);
+        for (auto it = row_by_task_id_.cbegin(); it != row_by_task_id_.cend(); ++it) {
+            auto* item = task_table_->item(it.value(), kColFilename);
+            if (item) item->setCheckState(checked_tasks_.contains(it.key())
+                ? Qt::Checked : Qt::Unchecked);
+        }
+    }
     update_column_visibility();
 
     // 设备间传输行挂在任务表尾部（todo UI-D2D-001；任务行就位后再插，
@@ -659,9 +625,9 @@ void DownloadPage::append_device_transfer_rows()
         const bool visible = view_mode_ == DownloadViewMode::Downloading
             ? active
             : view_mode_ == DownloadViewMode::Completed && !active;
-        if (!visible) {
-            continue;
-        }
+        if (!visible || !row.name.contains(text_filter_, Qt::CaseInsensitive)) continue;
+        if (active && state_buttons_->checkedId() != All &&
+            state_buttons_->checkedId() != (row.status == "queued" ? Queued : Running)) continue;
         const int r = task_table_->rowCount();
         task_table_->insertRow(r);
         task_table_->setRowHeight(r, kRowHeight);
@@ -723,6 +689,77 @@ void DownloadPage::append_device_transfer_rows()
     }
 }
 
+void DownloadPage::update_filters()
+{
+    if (view_mode_ != DownloadViewMode::Downloading) return;
+    int counts[StateCount]{};
+    for (const auto& task : task_records_) {
+        if (!task_visibility::visible_in_downloading(task.snapshot.status) ||
+            !task.filename.contains(text_filter_, Qt::CaseInsensitive)) continue;
+        ++counts[All];
+        ++counts[state_for(task.snapshot.status)];
+    }
+    const QString labels[] = {tr("全部"), tr("下载中"), tr("排队"), tr("已暂停"), tr("失败")};
+    for (int i = 0; i < StateCount; ++i) {
+        auto* button = state_buttons_->button(i);
+        button->setText(labels[i] + " " + QString::number(counts[i]));
+        button->setVisible(i != Queued || counts[i] || button->isChecked());
+    }
+    // Filtered-out tasks must never be targets of subsequent bulk actions.
+    for (auto it = checked_tasks_.begin(); it != checked_tasks_.end();) {
+        if (!row_by_task_id_.contains(*it)) it = checked_tasks_.erase(it);
+        else ++it;
+    }
+    select_tasks_->setVisible(!row_by_task_id_.isEmpty());
+    select_tasks_->setText(checked_tasks_.isEmpty() ? tr("全选")
+        : tr("取消选择 %1").arg(checked_tasks_.size()));
+    for (auto& action : batch_actions_) {
+        action.ids.clear();
+        for (auto it = row_by_task_id_.cbegin(); it != row_by_task_id_.cend(); ++it) {
+            if (!checked_tasks_.isEmpty() && !checked_tasks_.contains(it.key())) continue;
+            const auto* record = record_by_id(it.key());
+            if (!record) continue;
+            const auto status = record->snapshot.status;
+            if ((action.type == Batch::Pause && (status == falcon::TaskStatus::Downloading ||
+                                                status == falcon::TaskStatus::Preparing)) ||
+                (action.type == Batch::Resume && status == falcon::TaskStatus::Paused) ||
+                (action.type == Batch::Retry && status == falcon::TaskStatus::Failed) ||
+                (action.type == Batch::Remove && !checked_tasks_.isEmpty())) {
+                action.ids.append(record->snapshot.id);
+            }
+        }
+        action.button->setText(action.title + " " + QString::number(action.ids.size()));
+        action.button->setVisible(!action.ids.isEmpty());
+    }
+}
+
+void DownloadPage::set_task_checked(qulonglong id, bool checked)
+{
+    if (!row_by_task_id_.contains(id) || checked_tasks_.contains(id) == checked) return;
+    if (checked) checked_tasks_.insert(id);
+    else checked_tasks_.remove(id);
+    update_filters();
+}
+
+void DownloadPage::run_batch(Batch type)
+{
+    if (view_mode_ != DownloadViewMode::Downloading) return;
+    // Each signal can synchronously refresh the task list. Freeze the targets first.
+    QList<falcon::TaskId> ids;
+    for (const auto& action : batch_actions_) {
+        if (action.type == type) ids = action.ids;
+    }
+    if (ids.isEmpty()) return;
+    if (type == Batch::Remove && QMessageBox::question(this, tr("移到回收站"),
+            tr("将勾选的 %1 个任务移到回收站？").arg(ids.size()),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
+    for (const auto id : ids) {
+        if (type == Batch::Remove) emit remove_task_requested(id);
+        else if (type == Batch::Pause) emit pause_requested(id);
+        else emit resume_requested(id);
+    }
+}
+
 bool DownloadPage::should_show(const falcon::daemon::rpc::TaskSnapshot& snapshot) const
 {
     // 顶栏搜索框过滤(单点入口:表格与网格视图共用本谓词)
@@ -735,7 +772,9 @@ bool DownloadPage::should_show(const falcon::daemon::rpc::TaskSnapshot& snapshot
         case DownloadViewMode::Downloading:
             // Failed 归入下载中视图（语义见 services/task_visibility.hpp）：
             // 失败任务可「继续」重试，两个视图都不可见 = 凭空消失
-            return task_visibility::visible_in_downloading(snapshot.status);
+            return task_visibility::visible_in_downloading(snapshot.status) &&
+                   (state_buttons_->checkedId() == All ||
+                    state_buttons_->checkedId() == state_for(snapshot.status));
         case DownloadViewMode::Completed:
             return task_visibility::visible_in_completed(snapshot.status);
         case DownloadViewMode::Sharing:
@@ -780,34 +819,40 @@ void DownloadPage::sync_task_row(const TaskRecord& record)
             it.value() += 1;
         }
     }
-    task_table_->setRowHeight(row, kRowHeight);
+    task_table_->setRowHeight(row, view_mode_ == DownloadViewMode::Completed ? 53 : 56);
     row_by_task_id_.insert(key, row);
 
     // 文件名
     auto* name_item = new QTableWidgetItem(record.filename);
+    if (view_mode_ == DownloadViewMode::Downloading) {
+        name_item->setCheckState(checked_tasks_.contains(key) ? Qt::Checked : Qt::Unchecked);
+        name_item->setFlags(name_item->flags() | Qt::ItemIsUserCheckable);
+    }
     name_item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    auto name_font = name_item->font();
-    name_font.setWeight(QFont::DemiBold);
-    name_item->setFont(name_font);
+
     name_item->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(key));
     task_table_->setItem(row, 0, name_item);
 
-    // 进度列 = 仅进度条(原型 mini-progress 无百分比文字;数值改挂 tooltip)
-    auto* progress_widget = new QWidget(this);
-    auto* progress_layout = new QHBoxLayout(progress_widget);
-    progress_layout->setContentsMargins(12, 0, 10, 0);
-    progress_layout->setSpacing(0);
-
-    auto* progress_bar = new QProgressBar(progress_widget);
-    progress_bar->setRange(0, 100);
-    progress_bar->setValue(0);
-    progress_bar->setTextVisible(false);
-    progress_bar->setObjectName("taskProgressBar");
-    progress_bar->setFixedHeight(5);
-    progress_bar->setToolTip(QStringLiteral("0%"));
-    progress_layout->addWidget(progress_bar, 1);
-
-    task_table_->setCellWidget(row, 1, progress_widget);
+    if (view_mode_ == DownloadViewMode::Downloading) {
+        auto* cell = new QWidget(task_table_);
+        auto* layout = new QVBoxLayout(cell);
+        layout->setContentsMargins(12, 8, 12, 8);
+        layout->setSpacing(4);
+        layout->setAlignment(Qt::AlignVCenter);
+        auto* percent = new QLabel(cell);
+        percent->setObjectName("rowPercent");
+        layout->addWidget(percent);
+        auto* progress = new ui::ProgressBar(cell);
+        progress->setObjectName("taskProgressBar");
+        layout->addWidget(progress);
+        task_table_->setCellWidget(row, kColProgress, cell);
+    } else if (view_mode_ == DownloadViewMode::Completed) {
+        auto* source = ui::button(source_type(record.snapshot), task_table_, "sourceAction");
+        connect(source, &QPushButton::clicked, this, [this, source, key] {
+            show_source(key, source->mapToGlobal(source->rect().bottomLeft()));
+        });
+        task_table_->setCellWidget(row, kColSource, source);
+    }
 
     // 大小
     auto* size_item = new QTableWidgetItem(record.size_text);
@@ -849,67 +894,141 @@ void DownloadPage::sync_task_row(const TaskRecord& record)
     task_table_->setItem(row, kColNodes, nodes_item);
 
     // 操作按钮(图标化;暂停⇄继续按状态切换,click 统一走状态分发)
-    auto* actions_widget = new QWidget(this);
-    auto* actions_layout = new QHBoxLayout(actions_widget);
-    actions_layout->setContentsMargins(4, 0, 4, 0);
-    actions_layout->setSpacing(4);
+    task_table_->setCellWidget(row, kColAction, task_actions(record, task_table_));
+}
 
-    // 暂停⇄继续按状态切换;终态(已完成/已取消)与排队中无暂停语义,按钮隐藏
-    const auto row_status = record.snapshot.status;
-    const bool pausable = row_status == falcon::TaskStatus::Downloading ||
-                          row_status == falcon::TaskStatus::Preparing;
-    const bool resumable = row_status == falcon::TaskStatus::Paused ||
-                           row_status == falcon::TaskStatus::Failed;
-    auto* pause_btn = new QToolButton(actions_widget);
-    pause_btn->setObjectName("rowActionButton");
-    pause_btn->setIcon(icons::themed(resumable ? icons::Id::Play : icons::Id::Pause,
-                                     icons::ColorRole::TextSecondary));
-    pause_btn->setAutoRaise(true);
-    pause_btn->setToolTip(resumable ? tr("继续") : tr("暂停"));
-    pause_btn->setProperty("taskId", QVariant::fromValue<qulonglong>(key));
-    pause_btn->setVisible(pausable || resumable);
-    connect(pause_btn, &QToolButton::clicked, this, &DownloadPage::on_pause_selected);
-    actions_layout->addWidget(pause_btn);
+QString DownloadPage::volume_text(const TaskRecord& record)
+{
+    const auto& snap = record.snapshot;
+    if (!snap.total_bytes) return snap.downloaded_bytes ? format_bytes(snap.downloaded_bytes) : record.size_text;
+    return format_bytes(snap.downloaded_bytes) + " / " + record.size_text;
+}
 
-    auto* quick_action_btn = new QToolButton(actions_widget);
-    quick_action_btn->setObjectName(row_status == falcon::TaskStatus::Completed
-                                        ? "openCompletedButton"
-                                        : "rowActionButton");
-    quick_action_btn->setAutoRaise(true);
-    quick_action_btn->setProperty("taskId", QVariant::fromValue<qulonglong>(key));
-    if (row_status == falcon::TaskStatus::Completed) {
-        quick_action_btn->setIcon(
-            icons::themed(icons::Id::FolderOpen, icons::ColorRole::TextSecondary));
-        quick_action_btn->setToolTip(tr("打开所在文件夹"));
-        connect(quick_action_btn, &QToolButton::clicked, this, [this, key]() {
-            const auto* current = record_by_id(key);
-            if (current) {
-                open_completed_target(current->save_path, true);
+QString DownloadPage::status_text(const TaskRecord& record)
+{
+    if (record.snapshot.status != falcon::TaskStatus::Failed) return record.status_text;
+    const auto detail = record.error_text.simplified();
+    if (detail.contains("timeout", Qt::CaseInsensitive) ||
+        detail.contains("timed out", Qt::CaseInsensitive) || detail.contains(tr("超时")))
+        return tr("连接超时 ⓘ");
+    return detail.isEmpty() ? record.status_text : tr("失败 ⓘ");
+}
+
+QString DownloadPage::source_type(const falcon::daemon::rpc::TaskSnapshot& snap)
+{
+    const QUrl url(QString::fromStdString(snap.url));
+    if (url.scheme() == "magnet" || url.scheme() == "ed2k" || url.scheme() == "bt" ||
+        snap.seed_total_size || snap.seeding_active || snap.num_seeders) return tr("P2P");
+    if (url.scheme() == "p2sp") return QStringLiteral("P2SP");
+    if (url.scheme() == "http" || url.scheme() == "https" || url.scheme() == "ftp" ||
+        url.scheme() == "sftp") return tr("原站");
+    return url.scheme().isEmpty() ? QStringLiteral("—") : url.scheme().toUpper();
+}
+
+void DownloadPage::show_source(qulonglong id, const QPoint& position)
+{
+    const auto* record = record_by_id(id);
+    if (!record) return;
+    const auto snap = record->snapshot;
+    const auto url = QUrl(QString::fromStdString(snap.url));
+    auto* menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    menu->addSection(tr("下载来源"));
+    const auto host = url.host().isEmpty() ? url.scheme() : url.host();
+    menu->addAction(host.isEmpty() ? source_type(snap) : source_type(snap) + " · " + host)->setEnabled(false);
+    const auto nodes = node_column_text(snap);
+    if (!nodes.isEmpty()) menu->addAction(nodes)->setEnabled(false);
+    if (snap.num_dht) menu->addAction(tr("DHT 节点 %1").arg(*snap.num_dht))->setEnabled(false);
+    if (snap.num_tracker) menu->addAction(tr("Tracker 节点 %1").arg(*snap.num_tracker))->setEnabled(false);
+    if (snap.num_pex) menu->addAction(tr("PEX 节点 %1").arg(*snap.num_pex))->setEnabled(false);
+    menu->addSeparator();
+    menu->addAction(tr("复制下载链接"), this, [this, snap] {
+        copy_task_url(QString::fromStdString(snap.url));
+    })->setEnabled(!snap.url.empty());
+    menu->addAction(tr("文件详情"), this, [this, snap] { emit file_details_requested(snap); });
+    menu->popup(position);
+}
+
+void DownloadPage::show_task_menu(qulonglong id, const QPoint& position)
+{
+    const auto* record = record_by_id(id);
+    if (!record) return;
+    QMenu* menu = display_style_ == TaskDisplayStyle::Grid
+        ? build_grid_context_menu(record->snapshot, record->save_path)
+        : build_task_context_menu(row_by_task_id_.value(id, -1));
+    if (!menu) return;
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    menu->popup(position);
+}
+
+QWidget* DownloadPage::task_actions(const TaskRecord& record, QWidget* parent)
+{
+    const auto id = record.snapshot.id;
+    const bool completed = view_mode_ == DownloadViewMode::Completed;
+    auto* host = new QWidget(parent);
+    auto* actions = new QHBoxLayout(host);
+    actions->setContentsMargins(0, 0, 0, 0);
+    actions->setSpacing(4);
+    actions->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    if (completed) {
+        auto* folder = new QToolButton(host);
+        folder->setObjectName("openCompletedButton");
+        folder->setIcon(icons::themed(icons::Id::FolderOpen, icons::ColorRole::TextSecondary));
+        folder->setAutoRaise(true);
+        folder->setToolTip(tr("打开所在文件夹"));
+        connect(folder, &QToolButton::clicked, this, [this, id] {
+            if (const auto* current = record_by_id(id)) open_task_folder(current->save_path);
+        });
+        actions->addWidget(folder);
+        auto* publish = ui::button(tr("发布"), host, "quietAction");
+        publish->setEnabled(!record.save_path.isEmpty());
+        connect(publish, &QPushButton::clicked, this, [this, id] {
+            if (const auto* current = record_by_id(id)) {
+                const auto path = current->save_path;
+                emit publish_requested(path);
             }
         });
-    } else {
-        quick_action_btn->setIcon(
-            icons::themed(icons::Id::Trash, icons::ColorRole::TextSecondary));
-        quick_action_btn->setToolTip(tr("删除"));
-        connect(quick_action_btn, &QToolButton::clicked, this,
-                &DownloadPage::on_delete_selected);
+        actions->addWidget(publish);
+        return host;
     }
-    actions_layout->addWidget(quick_action_btn);
-
-    task_table_->setCellWidget(row, 6, actions_widget);
+    auto* source = ui::button(tr("来源"), host, "sourceAction");
+    connect(source, &QPushButton::clicked, this, [this, id, source] {
+        show_source(id, source->mapToGlobal(source->rect().bottomLeft()));
+    });
+    actions->addWidget(source);
+    auto* toggle = ui::button({}, host, "taskToggle");
+    connect(toggle, &QPushButton::clicked, this, [this, id] {
+        if (const auto* current = record_by_id(id)) pause_or_resume_task(id, current->snapshot.status);
+    });
+    actions->addWidget(toggle);
+    auto* more = new QToolButton(host);
+    more->setObjectName("cardActionButton");
+    more->setIcon(icons::themed(icons::Id::MoreHorizontal, icons::ColorRole::TextSecondary));
+    more->setToolTip(tr("更多操作"));
+    more->setAccessibleName(more->toolTip());
+    more->setFixedSize(26, 26);
+    more->setIconSize(QSize(15, 15));
+    more->setCursor(Qt::PointingHandCursor);
+    connect(more, &QToolButton::clicked, this, [this, id, more] {
+        show_task_menu(id, more->mapToGlobal(more->rect().bottomLeft()));
+    });
+    actions->addWidget(more);
+    return host;
 }
 
 void DownloadPage::update_row_texts(int row, const TaskRecord& record)
 {
     const auto& snap = record.snapshot;
-    const int pct = static_cast<int>(snap.progress * 100.0);
+    const int pct = qBound(0, qRound(snap.progress * 100.0), 100);
 
     if (auto* name_item = task_table_->item(row, 0)) {
         name_item->setText(record.filename);
         name_item->setToolTip(record.filename);
     }
     if (auto* size_item = task_table_->item(row, 2)) {
-        size_item->setText(record.size_text);
+        size_item->setText(view_mode_ == DownloadViewMode::Downloading
+            ? volume_text(record) : record.size_text);
+        size_item->setToolTip(size_item->text());
     }
     if (auto* speed_item = task_table_->item(row, kColSpeed)) {
         if (view_mode_ == DownloadViewMode::Sharing) {
@@ -921,14 +1040,18 @@ void DownloadPage::update_row_texts(int row, const TaskRecord& record)
             speed_item->setData(Qt::UserRole, QVariant{});
             const bool active = snap.status == falcon::TaskStatus::Downloading ||
                                 snap.status == falcon::TaskStatus::Preparing;
-            speed_item->setText(active ? format_speed(snap.speed) : speed_display_text(snap));
+            QString speed = active ? format_speed(snap.speed) : speed_display_text(snap);
+            const auto remaining = remaining_time_text(snap);
+            if (active && !remaining.isEmpty()) speed += "\n" + remaining;
+            speed_item->setText(speed);
             speed_item->setToolTip(active ? speed_display_text(snap) : speed_display_tooltip(snap));
         }
     }
     if (auto* status_item = task_table_->item(row, 4)) {
         status_item->setText(view_mode_ == DownloadViewMode::Sharing
             ? (snap.seeding_active ? tr("做种中") : tr("P2P 上传中"))
-            : record.status_text);
+            : status_text(record));
+        status_item->setToolTip(record.error_text);
         // Status may have transitioned between polls; keep the semantic
         // role data and foreground color in lockstep with the text.
         status_item->setData(semantic::kStatusDataRole,
@@ -948,17 +1071,21 @@ void DownloadPage::update_row_texts(int row, const TaskRecord& record)
     if (auto* nodes_item = task_table_->item(row, kColNodes)) {
         nodes_item->setText(node_column_text(snap));
     }
-    if (auto* widget = task_table_->cellWidget(row, 1)) {
-        if (auto* bar = widget->findChild<QProgressBar*>()) {
-            bar->setValue(std::max(0, std::min(100, pct)));
-            const bool failed = snap.status == falcon::TaskStatus::Failed;
-            if (bar->property("failed").toBool() != failed) {
-                bar->setProperty("failed", failed);
-                bar->style()->unpolish(bar);
-                bar->style()->polish(bar);
-            }
-            // 进度条 tooltip 承载百分比(列内不再铺数字文字,对齐原型)
-            bar->setToolTip(QString::number(pct) + QLatin1Char('%'));
+    if (auto* widget = task_table_->cellWidget(row, kColProgress)) {
+        auto* bar = static_cast<ui::ProgressBar*>(widget->findChild<QProgressBar*>());
+        bar->setValue(pct);
+        bar->set_status(snap.status);
+        bar->setToolTip(QString::number(pct) + QLatin1Char('%'));
+        widget->findChild<QLabel*>("rowPercent")->setText(bar->toolTip());
+    }
+    if (auto* actions = task_table_->cellWidget(row, kColAction)) {
+        if (auto* toggle = actions->findChild<QPushButton*>("taskToggle")) {
+            const bool active = snap.status == falcon::TaskStatus::Downloading ||
+                                snap.status == falcon::TaskStatus::Preparing;
+            toggle->setVisible(active || snap.status == falcon::TaskStatus::Paused ||
+                               snap.status == falcon::TaskStatus::Failed);
+            toggle->setText(active ? tr("暂停") : snap.status == falcon::TaskStatus::Failed
+                                                 ? tr("重试") : tr("继续"));
         }
     }
 }
@@ -1123,7 +1250,7 @@ QList<falcon::TaskId> DownloadPage::selected_task_ids() const
     ids.reserve(selected_rows.size());
     for (const auto& index : selected_rows) {
         auto* item = task_table_->item(index.row(), 0);
-        if (item) {
+        if (item && item->data(Qt::UserRole).isValid()) {
             ids.append(static_cast<falcon::TaskId>(
                 item->data(Qt::UserRole).toULongLong()));
         }
@@ -1192,7 +1319,7 @@ bool DownloadPage::eventFilter(QObject* watched, QEvent* event)
     }
 
     // UI-DL-012: 卡片聚焦跟踪——快捷键的「当前卡片」= 最后聚焦的卡
-    // （ClickFocus 聚焦，QSS #taskCard:focus 出环）；不吞事件
+    // （点击或 Tab 聚焦，FocusRing 绘制外圈）；不吞事件
     if (event->type() == QEvent::FocusIn) {
         if (auto* card = qobject_cast<QWidget*>(watched)) {
             const QVariant task_id_var = card->property("taskId");
@@ -1358,6 +1485,21 @@ void DownloadPage::install_task_shortcuts()
     };
 
     const QList<QPair<const char*, std::function<void()>>> bindings = {
+        {"Ctrl+A", [this]() {
+            if (view_mode_ == DownloadViewMode::Completed) select_all_completed_tasks();
+            else if (view_mode_ == DownloadViewMode::Downloading) {
+                for (auto id : row_by_task_id_.keys()) checked_tasks_.insert(id);
+                rerender();
+            }
+        }},
+        {"Esc", [this]() {
+            if (!checked_tasks_.isEmpty()) {
+                checked_tasks_.clear();
+                rerender();
+            } else {
+                task_table_->clearSelection();
+            }
+        }},
         {"Ctrl+P", run_current_pause},
         {"Ctrl+C", run_current_copy},
         {"Ctrl+E", [run_current_open]() { run_current_open(false); }},
@@ -1376,7 +1518,9 @@ void DownloadPage::install_task_shortcuts()
             }
         }},
         {"Del", [this]() {
-            if (display_style_ == TaskDisplayStyle::Table && !selected_task_ids().isEmpty()) {
+            if (!checked_tasks_.isEmpty()) {
+                run_batch(Batch::Remove);
+            } else if (display_style_ == TaskDisplayStyle::Table && !selected_task_ids().isEmpty()) {
                 remove_selected_to_trash();
             } else if (const auto* record = current_record_for_shortcut()) {
                 emit remove_task_requested(record->snapshot.id);
@@ -1407,46 +1551,6 @@ void DownloadPage::install_task_shortcuts()
     }
 }
 
-void DownloadPage::update_summary_cards()
-{
-    // 两卡按视图分派（用户反馈：下载中视图出现已完成信息、反之亦然）：
-    // - 下载中 = 活跃任务数 + 当前速度合计
-    // - 已完成 = 已完成数 + 总大小合计
-    // 计数口径 = should_show 全集（含 Failed 等 task_visibility 判定 +
-    // 顶栏过滤词），卡数字与列表行数自洽，不再泄漏另一视图的信息
-    int count = 0;
-    uint64_t aggregate = 0;
-    const bool downloading_view = (view_mode_ == DownloadViewMode::Downloading);
-
-    for (auto it = task_records_.cbegin(); it != task_records_.cend(); ++it) {
-        const auto& snap = it.value().snapshot;
-        if (!should_show(snap)) {
-            continue;
-        }
-        ++count;
-        aggregate += downloading_view ? snap.speed : snap.total_bytes;
-    }
-
-    if (summary_value_first_) {
-        summary_value_first_->setText(QString::number(count));
-    }
-    if (summary_value_second_) {
-        summary_value_second_->setText(downloading_view ? format_speed(aggregate)
-                                                        : format_bytes(aggregate));
-    }
-
-    // caption 随视图切换（标签构造期只建一次，文本在此统一更新）
-    if (summary_caption_first_ && summary_caption_second_) {
-        if (downloading_view) {
-            summary_caption_first_->setText(tr("活跃任务"));
-            summary_caption_second_->setText(tr("当前速度"));
-        } else {
-            summary_caption_first_->setText(tr("已完成"));
-            summary_caption_second_->setText(tr("总大小"));
-        }
-    }
-}
-
 void DownloadPage::update_column_visibility()
 {
     if (!task_table_) {
@@ -1464,19 +1568,12 @@ void DownloadPage::update_column_visibility()
     task_table_->setColumnHidden(kColProgress, completed || sharing);
     task_table_->setColumnHidden(kColStatus, completed);
     task_table_->setColumnHidden(kColSeed, !(completed || sharing));
-    // 速度列两视图都显示，但语义不同：下载中=速度·剩余时间，已完成=完成时刻
-    // （todo UI-DL-002/003；旧记录无完成时刻=空单元格）。表头与列宽随视图切换。
-    task_table_->setHorizontalHeaderItem(
-        kColSpeed, new QTableWidgetItem(completed ? tr("完成时间") : sharing ? tr("上传速度") : tr("速度")));
-    // 完成时刻 12-05 07:30（11 字形 ≈92px + item 左右 padding 24px）在旧
-    // 104/90px 下被省略（实测截帧），放宽到 128/120 保证短格式完整可见；
-    // 完整时刻(含秒)在 tooltip
-    task_table_->setColumnWidth(kColSpeed,
-        completed ? (compact_task_table_ ? 120 : 128) : (compact_task_table_ ? 92 : 112));
-    // 追加列两视图都显示，但语义不同：下载中=来源，已完成=保存位置。
-    // 表头切换；内容由 rerender 重插行时按视图生成（set_view_mode 已清行重渲染）。
-    task_table_->setHorizontalHeaderItem(
-        kColExtra, new QTableWidgetItem(completed ? tr("保存位置") : tr("来源")));
+    task_table_->setColumnHidden(kColSource, !completed);
+    task_table_->setColumnHidden(kColExtra, !completed && !sharing);
+    task_table_->horizontalHeaderItem(kColFilename)->setText(completed ? tr("标题") : tr("文件名"));
+    task_table_->horizontalHeaderItem(kColSpeed)->setText(
+        completed ? tr("完成时间") : sharing ? tr("上传速度") : tr("速度"));
+    task_table_->horizontalHeaderItem(kColExtra)->setText(completed ? tr("保存位置") : tr("来源"));
 }
 
 void DownloadPage::fit_task_table()
@@ -1484,22 +1581,23 @@ void DownloadPage::fit_task_table()
     const int width = task_table_->viewport()->width();
     auto* header = task_table_->horizontalHeader();
     const bool compact = width < 820;
-    if (compact != compact_task_table_) {
-        compact_task_table_ = compact;
-        const bool completed = view_mode_ == DownloadViewMode::Completed;
-        task_table_->setColumnWidth(kColProgress, compact ? 106 : 128);
-        task_table_->setColumnWidth(kColSize, compact ? 72 : 88);
-        task_table_->setColumnWidth(kColSpeed,
-            completed ? (compact ? 120 : 128) : (compact ? 92 : 112));
-        task_table_->setColumnWidth(kColStatus, compact ? 64 : 76);
-        task_table_->setColumnWidth(kColSeed, compact ? 114 : 150);
-        task_table_->setColumnWidth(kColAction, compact ? 68 : 76);
-        task_table_->setColumnWidth(kColExtra, compact ? 108 : 128);
-        task_table_->setColumnWidth(kColNodes, compact ? 76 : 92);
-    }
+    const bool completed = view_mode_ == DownloadViewMode::Completed;
+    const auto width_for = [&](int column, int target) {
+        if (!task_table_->isColumnHidden(column) && header->sectionSize(column) != target)
+            task_table_->setColumnWidth(column, target);
+    };
+    width_for(kColProgress, compact ? 78 : 96);
+    width_for(kColSize, completed ? 90 : compact ? 135 : 155);
+    width_for(kColSpeed, completed ? 117 : compact ? 100 : 108);
+    width_for(kColStatus, compact ? 84 : 100);
+    width_for(kColSeed, compact ? 96 : 115);
+    width_for(kColAction, completed ? 100 : 141);
+    width_for(kColExtra, compact ? 96 : 137);
+    width_for(kColNodes, 115);
+    width_for(kColSource, 92);
     const int other_width = header->length() - header->sectionSize(kColFilename);
     constexpr int min_title_width = 160;
-    task_table_->setColumnWidth(kColFilename, std::max(min_title_width, width - other_width));
+    width_for(kColFilename, std::max(min_title_width, width - other_width));
     const int scrollbar_height = header->length() > width
         ? task_table_->horizontalScrollBar()->sizeHint().height() : 0;
     task_table_->setMaximumHeight(header->sizeHint().height() +
@@ -1540,8 +1638,16 @@ void DownloadPage::update_empty_state()
             break;
         }
     }
-    task_table_->setColumnHidden(kColNodes, !has_nodes);
+    task_table_->setColumnHidden(kColNodes, !has_nodes || task_table_->viewport()->width() < 1040);
     fit_task_table();
+    const bool filtered = !text_filter_.isEmpty() ||
+        (view_mode_ == DownloadViewMode::Downloading && state_buttons_->checkedId() != All);
+    empty_state_button_->setVisible(filtered || view_mode_ == DownloadViewMode::Downloading);
+    empty_state_button_->setText(filtered ? tr("清除筛选") : tr("新建下载"));
+    if (!has_rows && filtered) {
+        empty_state_title_->setText(tr("没有匹配的任务"));
+        empty_state_body_->setText(tr("请调整任务名称或状态筛选条件。"));
+    }
     if (!has_rows) {
         content_stack_->setCurrentWidget(empty_page_);
     } else if (display_style_ == TaskDisplayStyle::Grid) {

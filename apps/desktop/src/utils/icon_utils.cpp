@@ -64,6 +64,10 @@ QString icon_path(Id id)
         case Id::QrCode:        return QStringLiteral(":/icons/qr-code.svg");
         case Id::Scan:          return QStringLiteral(":/icons/scan.svg");
         case Id::History:       return QStringLiteral(":/icons/history.svg");
+        case Id::Menu: return QStringLiteral(":/icons/menu.svg");
+        case Id::Message: return QStringLiteral(":/icons/message.svg");
+        case Id::Star: return QStringLiteral(":/icons/star.svg");
+        case Id::Nearby: return QStringLiteral(":/icons/nearby.svg");
         case Id::ChevronRight: return QStringLiteral(":/icons/chevron-right.svg");
         case Id::ChevronDown:  return QStringLiteral(":/icons/chevron-down.svg");
     }
@@ -76,6 +80,7 @@ QColor role_color(ColorRole role)
     switch (role) {
         case ColorRole::Text:          return tokens.text;
         case ColorRole::TextSecondary: return tokens.text_secondary;
+        case ColorRole::Success:       return tokens.success;
         case ColorRole::Accent:        return tokens.accent;
         case ColorRole::AccentText:    return tokens.accent_text;
         case ColorRole::Danger:        return tokens.danger;

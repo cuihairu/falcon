@@ -1,15 +1,7 @@
-// Feature-flag visibility regression tests (todo F-FLAG-001).
-//
-// Pins the contract "a feature group turned off in Settings disappears from
-// the sidebar": SideBar::set_cross_device_visible(false) hides the whole
-// 跨设备与节点 group (header + 跨设备 + NAS 与路由 + NAS Web 管理) and
-// set_account_features_visible(false) hides 账号与分享 (账号/好友/隔空传送/
-// 分享组/分享记录), with the group header included — no orphan labels, and
-// default construction shows everything.
-//
-// SettingsPage side: the two checkboxes exist inside the 功能开关 section and
-// toggle their accessors/signals; set_*(false) round-trips through is_*().
-
+// Verify the collapsible sections, login boundary, workspace and persistent feature flags.
+#include "pages/library_page.hpp"
+#include "pages/communication_pages.hpp"
+#include <QPlainTextEdit>
 #include <gtest/gtest.h>
 
 #include <QAction>
@@ -36,6 +28,7 @@
 #include <memory>
 
 #include "main_window.hpp"
+#include "services/local_store.hpp"
 #include "navigation/sidebar.hpp"
 #include "pages/settings_page.hpp"
 #include "services/search_engine_catalog.hpp"
@@ -84,148 +77,105 @@ int visible_button_count(QWidget& root, const QStringList& texts)
 
 } // namespace
 
-TEST(SidebarFeatureFlags, GroupsVisibleByDefault)
+TEST(SidebarFeatureFlags, SectionsExpandAndSocialRequiresLogin)
 {
     falcon::desktop::SideBar sidebar;
     settle(sidebar);
-
-    EXPECT_NE(nav_button(sidebar, QStringLiteral("跨设备")), nullptr);
-    EXPECT_NE(nav_button(sidebar, QStringLiteral("NAS 与路由")), nullptr);
-    EXPECT_NE(nav_button(sidebar, QStringLiteral("NAS Web 管理")), nullptr);
-    EXPECT_NE(nav_button(sidebar, QStringLiteral("账号")), nullptr);
-    EXPECT_NE(nav_button(sidebar, QStringLiteral("好友")), nullptr);
-    EXPECT_NE(nav_button(sidebar, QStringLiteral("分享记录")), nullptr);
-    // Group headers are labels, checked via text search below.
-    bool device_header = false;
-    bool social_header = false;
-    for (auto* label : sidebar.findChildren<QLabel*>()) {
-        if (label->isVisibleTo(&sidebar)) {
-            if (label->text() == QStringLiteral("跨设备与节点")) {
-                device_header = true;
-            }
-            if (label->text() == QStringLiteral("账号与分享")) {
-                social_header = true;
-            }
-        }
+    EXPECT_EQ(nav_button(sidebar, "账号与社交"), nullptr);
+    sidebar.select_page("nearby");
+    for (const auto& name : {"附近设备", "跨设备", "我的设备"}) EXPECT_NE(nav_button(sidebar, name), nullptr);
+    sidebar.set_signed_in(true);
+    sidebar.select_page("messages");
+    auto* header = nav_button(sidebar, "账号与社交");
+    ASSERT_NE(header, nullptr);
+    for (const auto& name : {"我的主页", "我的账号", "消息", "我的好友"}) {
+        auto* item = nav_button(sidebar, name);
+        ASSERT_NE(item, nullptr);
+        EXPECT_GE(item->mapTo(&sidebar, QPoint()).y(), header->mapTo(&sidebar, QPoint()).y() + header->height());
     }
-    EXPECT_TRUE(device_header);
-    EXPECT_TRUE(social_header);
-
-    const auto* device_group =
-        sidebar.findChild<QWidget*>(QStringLiteral("sideBarDeviceGroup"));
-    const auto* social_group =
-        sidebar.findChild<QWidget*>(QStringLiteral("sideBarSocialGroup"));
-    ASSERT_NE(device_group, nullptr);
-    ASSERT_NE(social_group, nullptr);
-
-    const auto nav_rect = [&sidebar](QWidget* widget) {
-        return QRect(widget->mapTo(&sidebar, QPoint(0, 0)), widget->size());
-    };
-    QLabel* device_header_label = nullptr;
-    QLabel* social_header_label = nullptr;
-    for (auto* label : sidebar.findChildren<QLabel*>()) {
-        if (label->text() == QStringLiteral("跨设备与节点")) {
-            device_header_label = label;
-            EXPECT_EQ(label->parentWidget()->parentWidget(), device_group);
-        } else if (label->text() == QStringLiteral("账号与分享")) {
-            social_header_label = label;
-            EXPECT_EQ(label->parentWidget()->parentWidget(), social_group);
-        }
-    }
-    ASSERT_NE(device_header_label, nullptr);
-    ASSERT_NE(social_header_label, nullptr);
-
-    const QStringList device_items = {
-        QStringLiteral("跨设备"), QStringLiteral("NAS 与路由"),
-        QStringLiteral("NAS Web 管理")};
-    for (const auto& text : device_items) {
-        auto* button = nav_button(sidebar, text);
-        ASSERT_NE(button, nullptr);
-        EXPECT_EQ(button->parentWidget(), device_group);
-        const QRect header_rect = nav_rect(device_header_label->parentWidget());
-        EXPECT_FALSE(header_rect.intersects(nav_rect(button)))
-            << text.toStdString();
-    }
-
-    const QStringList account_items = {
-        QStringLiteral("账号"), QStringLiteral("好友"),
-        QStringLiteral("隔空传送"), QStringLiteral("分享组"),
-        QStringLiteral("分享记录")};
-    for (const auto& text : account_items) {
-        auto* button = nav_button(sidebar, text);
-        ASSERT_NE(button, nullptr);
-        EXPECT_EQ(button->parentWidget(), social_group);
-        const QRect header_rect = nav_rect(social_header_label->parentWidget());
-        EXPECT_FALSE(header_rect.intersects(nav_rect(button)))
-            << text.toStdString();
-    }
+    header->click();
+    EXPECT_EQ(nav_button(sidebar, "消息"), nullptr);
+    sidebar.activate_page("messages");
+    EXPECT_NE(nav_button(sidebar, "消息"), nullptr);
+    sidebar.set_signed_in(false);
+    EXPECT_EQ(nav_button(sidebar, "消息"), nullptr);
+    EXPECT_EQ(nav_button(sidebar, "账号与社交"), nullptr);
 }
 
-TEST(SidebarFeatureFlags, CrossDeviceGroupHidesHeaderAndPages)
+TEST(SidebarFeatureFlags, GroupsHideIndependently)
 {
     falcon::desktop::SideBar sidebar;
     settle(sidebar);
-    sidebar.set_cross_device_visible(false);
-    QApplication::processEvents();
-
-    const QStringList device_texts = {
-        QStringLiteral("跨设备"), QStringLiteral("NAS 与路由"),
-        QStringLiteral("NAS Web 管理")};
-    EXPECT_EQ(visible_button_count(sidebar, device_texts), 0);
-
-    bool device_header = false;
-    for (auto* label : sidebar.findChildren<QLabel*>()) {
-        if (label->text() == QStringLiteral("跨设备与节点")
-            && label->isVisibleTo(&sidebar)) {
-            device_header = true;
-        }
-    }
-    EXPECT_FALSE(device_header) << "隐藏分组后组头不得残留";
-}
-
-TEST(SidebarFeatureFlags, AccountGroupHidesHeaderAndPages)
-{
-    falcon::desktop::SideBar sidebar;
-    settle(sidebar);
+    sidebar.set_signed_in(true);
+    sidebar.select_page("share-records");
+    sidebar.select_page("messages");
+    sidebar.select_page("nearby");
     sidebar.set_account_features_visible(false);
-    QApplication::processEvents();
-
-    const QStringList account_texts = {
-        QStringLiteral("账号"), QStringLiteral("好友"),
-        QStringLiteral("隔空传送"), QStringLiteral("分享组"),
-        QStringLiteral("分享记录")};
-    EXPECT_EQ(visible_button_count(sidebar, account_texts), 0);
-
-    bool social_header = false;
-    for (auto* label : sidebar.findChildren<QLabel*>()) {
-        if (label->text() == QStringLiteral("账号与分享")
-            && label->isVisibleTo(&sidebar)) {
-            social_header = true;
-        }
-    }
-    EXPECT_FALSE(social_header) << "隐藏分组后组头不得残留";
-
-    // The other group must stay visible (independent flags).
-    EXPECT_NE(nav_button(sidebar, QStringLiteral("跨设备")), nullptr);
+    EXPECT_EQ(visible_button_count(sidebar, {"我的分享", "分享记录", "消息", "账号与社交"}), 0);
+    EXPECT_NE(nav_button(sidebar, "附近设备"), nullptr);
+    sidebar.set_cross_device_visible(false);
+    EXPECT_EQ(visible_button_count(sidebar, {"附近设备", "跨设备", "我的设备", "设备与节点"}), 0);
+    sidebar.set_account_features_visible(true);
+    EXPECT_NE(nav_button(sidebar, "消息"), nullptr);
+    EXPECT_NE(nav_button(sidebar, "偏好设置"), nullptr);
 }
 
-TEST(SidebarFeatureFlags, HidingBothCollapsesCompletely)
+TEST(Workspace, MessagesKeepDraftsAndUnreadSeparate)
 {
-    falcon::desktop::SideBar sidebar;
-    settle(sidebar);
-    sidebar.set_cross_device_visible(false);
-    sidebar.set_account_features_visible(false);
-    QApplication::processEvents();
+    falcon::desktop::MessagesPage page;
+    int count = 0;
+    QObject::connect(&page, &falcon::desktop::MessagesPage::unread_changed,
+                     [&count](int n) { count = n; });
+    page.set_contacts({{"first", "Alice", true}, {"second", "Bob", true}});
+    settle(page);
+    auto* editor = page.findChild<QPlainTextEdit*>();
+    ASSERT_NE(editor, nullptr);
+    editor->setPlainText("draft");
+    page.receive("second", "incoming");
+    EXPECT_EQ(count, 1);
+    page.select_contact("second");
+    EXPECT_EQ(count, 0);
+    EXPECT_TRUE(editor->toPlainText().isEmpty());
+    page.select_contact("first");
+    EXPECT_EQ(editor->toPlainText(), "draft");
+    page.reset();
+    EXPECT_TRUE(editor->toPlainText().isEmpty());
+    EXPECT_FALSE(editor->isEnabled());
+}
 
-    const QStringList flagged = {
-        QStringLiteral("跨设备"), QStringLiteral("NAS 与路由"),
-        QStringLiteral("NAS Web 管理"), QStringLiteral("账号"),
-        QStringLiteral("好友"), QStringLiteral("隔空传送"),
-        QStringLiteral("分享组"), QStringLiteral("分享记录")};
-    EXPECT_EQ(visible_button_count(sidebar, flagged), 0);
-    // Regular pages survive.
-    EXPECT_NE(nav_button(sidebar, QStringLiteral("偏好设置")), nullptr);
-    EXPECT_NE(nav_button(sidebar, QStringLiteral("回收站")), nullptr);
+TEST(Workspace, FavoritesRouteAndLegacyDownload)
+{
+    const QString url = "https://example.invalid/one.zip";
+    QSettings().setValue("favorites/links", QStringList{url});
+    falcon::desktop::LibraryPage page;
+    QString selected;
+    QObject::connect(&page, &falcon::desktop::LibraryPage::download_requested,
+                     [&selected](const QString& value) { selected = value; });
+    page.open("favorites");
+    settle(page);
+    auto* download = nav_button(page, "下载");
+    ASSERT_NE(download, nullptr);
+    download->click();
+    EXPECT_EQ(selected, url);
+    auto* remove = nav_button(page, "★ 取消收藏");
+    ASSERT_NE(remove, nullptr);
+    remove->click();
+    EXPECT_TRUE(QSettings().value("favorites/links").toStringList().isEmpty());
+}
+
+TEST(Workspace, SettingsSearchAndDirectNavigation)
+{
+    falcon::desktop::SettingsPage page;
+    settle(page);
+    auto* search = page.findChild<QLineEdit*>("downloadFilter");
+    ASSERT_NE(search, nullptr);
+    search->setText("上传与做种");
+    EXPECT_NE(nav_button(page, "上传与做种"), nullptr);
+    EXPECT_EQ(nav_button(page, "外观"), nullptr);
+    page.show_search_engines();
+    ASSERT_NE(nav_button(page, "资源站"), nullptr);
+    EXPECT_TRUE(nav_button(page, "资源站")->isChecked());
+    EXPECT_TRUE(search->text().isEmpty());
 }
 
 TEST(SettingsFeatureFlags, CheckboxesRoundTripAndEmit)
@@ -454,9 +404,9 @@ TEST(MainWindowFeatureFlags, NewTaskShortcutOpensAddDialogAndTrayShowsHint)
 TEST(MainWindowFeatureFlags, RelaunchKeepsGroupsHiddenAndQuitSaveIsStable)
 {
     const QStringList flagged = {
-        QStringLiteral("跨设备"), QStringLiteral("NAS 与路由"),
-        QStringLiteral("NAS Web 管理"), QStringLiteral("账号"),
-        QStringLiteral("好友"), QStringLiteral("隔空传送"),
+        QStringLiteral("跨设备"), QStringLiteral("我的设备"),
+        QStringLiteral("附近设备"), QStringLiteral("我的账号"),
+        QStringLiteral("我的好友"), QStringLiteral("隔空传送"),
         QStringLiteral("分享组"), QStringLiteral("分享记录")};
     QSettings().remove(QString::fromLatin1(kCrossKey));
     QSettings().remove(QString::fromLatin1(kAccountKey));
@@ -515,7 +465,7 @@ TEST(MainWindowFeatureFlags, PersistedFlagsOffHideGroups)
     falcon::desktop::SideBar* sidebar = find_sidebar_child(&window);
     ASSERT_NE(sidebar, nullptr);
     EXPECT_EQ(nav_button(*sidebar, QStringLiteral("跨设备")), nullptr);
-    EXPECT_EQ(nav_button(*sidebar, QStringLiteral("账号")), nullptr);
+    EXPECT_EQ(nav_button(*sidebar, QStringLiteral("我的账号")), nullptr);
     MainWindowTestPeer::quit(window);
 }
 
@@ -525,6 +475,10 @@ int main(int argc, char** argv)
     QTemporaryDir config_root;
     qputenv("XDG_CONFIG_HOME", config_root.path().toUtf8());
     QApplication app(argc, argv);
+    if (!config_root.isValid()) return 1;
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, config_root.path());
+    falcon::desktop::LocalStore::instance(config_root.path());
     // 与生产 main() 同身份（QSettings 落在隔离的 XDG_CONFIG_HOME 内）
     QApplication::setOrganizationName(QStringLiteral("FalconTeam"));
     QApplication::setApplicationName(QStringLiteral("Falcon"));

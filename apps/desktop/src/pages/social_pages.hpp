@@ -33,6 +33,7 @@ public:
     void set_account_client(falcon::desktop::AccountClient* client);
 
 signals:
+    void home_requested();
     void edit_profile_requested();
     void friends_requested();
     void share_groups_requested();
@@ -84,6 +85,7 @@ public:
 
 signals:
     void pair_code_requested();
+    void chat_requested(const QString& id);
 
 private slots:
     void on_add_friend();

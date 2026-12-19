@@ -13,22 +13,13 @@
 #include <QVBoxLayout>
 #include <QButtonGroup>
 
-#include <QVector>
+#include <QHash>
 
 #include "../utils/icon_utils.hpp"
 
 namespace falcon::desktop {
 
-/**
- * @brief 侧边导航栏
- *
- * 结构：
- * - 我的下载（标签页：下载中/已完成）
- * - 发现与空间（资源发现、云盘空间、回收站、偏好设置）
- *
- * 全部 6 个导航钮同属一个 exclusive QButtonGroup——任意时刻有且仅有
- * 一个高亮,与内容页一一对应。
- */
+// Collapsible sections share one exclusive group. Settings and rates stay pinned.
 class SideBar : public QWidget
 {
     Q_OBJECT
@@ -37,9 +28,13 @@ public:
     explicit SideBar(QWidget* parent = nullptr);
     ~SideBar() override;
 
-    /** 底部统计卡显示当前活跃任务数(DownloadService stats 推送) */
-    void set_queue_count(int count);
-    void set_stats_summary(const QString& speed, int active_tasks);
+    void set_rates(const QString& download, const QString& upload);
+    void set_upload_count(int count);
+    void set_unread_count(int count);
+    void set_signed_in(bool signed_in);
+    void set_count(const QString& key, int count);
+    void select_page(const QString& key);
+    void activate_page(const QString& key);
     void set_download_count(int count);
     void set_stats_bar_visible(bool visible);
 
@@ -68,15 +63,11 @@ public:
      */
     void set_cross_device_visible(bool visible);
 
-    /**
-     * @brief Show or hide the whole account group (header + pages).
-     *
-     * The group covers account, friends, airdrop, share groups and share
-     * records.
-     */
     void set_account_features_visible(bool visible);
 
 signals:
+    void pageRequested(const QString& key);
+    void rateClicked(bool upload);
     void cloudClicked();
     void discoveryClicked();
     void trashClicked();
@@ -103,52 +94,28 @@ protected:
      * 默认零开销
      */
     void showEvent(QShowEvent* event) override;
-    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     void setup_ui();
     void dump_nav_geometry();
-    void update_download_badge_geometry();
     bool nav_dumped_ = false;
-    void create_download_section();
-    void create_space_section();
-    void create_device_section(QVBoxLayout* layout);
-    void create_social_section(QVBoxLayout* layout);
-    void create_web_section();
-    QPushButton* create_nav_button(const QString& text, icons::Id icon,
-                                   QWidget* parent = nullptr);
+    QWidget* add_section(const QString& key, const QString& title, bool open);
+    QPushButton* add_item(QWidget* section, const QString& key, const QString& title,
+                          icons::Id icon, void (SideBar::*action)() = nullptr);
 
-    // 主布局
-    QVBoxLayout* main_layout_;
 
-    // 唯一排他导航组(全部导航钮共用,替代旧的三组互不排他)
-    QButtonGroup* nav_group_;
-
-    QLabel* transfer_label_ = nullptr;
-    QLabel* my_download_label_;
-    QPushButton* downloading_tab_;
-    QLabel* download_count_badge_ = nullptr;
-    QPushButton* completed_tab_;
-    QPushButton* sharing_tab_;
-
-    // 发现与空间区域
-    QPushButton* library_button_;
-    QPushButton* third_party_button_;
-    QPushButton* trash_button_;
-    QPushButton* settings_button_;
-    QPushButton* share_records_button_ = nullptr;
-
-    // ui-next 新增两组导航按钮（按声明顺序对应 crossDeviceClicked..nasWebClicked）
-    QVector<QPushButton*> extra_nav_buttons_;
-
+    QVBoxLayout* sections_ = nullptr;
+    QButtonGroup* nav_group_ = nullptr;
+    QHash<QString, QPushButton*> items_;
+    QHash<QString, QLabel*> badges_;
     QWidget* footer_card_ = nullptr;
-    QLabel* footer_value_ = nullptr;
-    QLabel* footer_label_ = nullptr;
-
-    // Group containers so a feature flag can hide a whole section, header
-    // included, without leaving a bare label behind.
+    QLabel* download_rate_ = nullptr;
+    QLabel* upload_rate_ = nullptr;
     QWidget* device_group_ = nullptr;
     QWidget* social_group_ = nullptr;
+    QWidget* shares_group_ = nullptr;
+    bool signed_in_ = false;
+    bool account_enabled_ = true;
 };
 
 } // namespace falcon::desktop

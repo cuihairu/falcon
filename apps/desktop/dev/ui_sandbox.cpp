@@ -41,7 +41,7 @@
 
 #include <QApplication>
 #include <QFont>
-#include <QFontDatabase>
+#include "utils/ui_fonts.hpp"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -56,6 +56,7 @@
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QSettings>
+#include <QPlainTextEdit>
 #include <QThread>
 #include <QVBoxLayout>
 #include <QVector>
@@ -71,6 +72,11 @@
 #include "pages/social_pages.hpp"
 #include "pages/discovery_page.hpp"
 #include "pages/download_page.hpp"
+#include "pages/upload_page.hpp"
+#include "pages/library_page.hpp"
+#include "pages/communication_pages.hpp"
+#include "pages/download_stats_page.hpp"
+#include <QTemporaryDir>
 #include "pages/settings_page.hpp"
 #include "pages/trash_page.hpp"
 #include "services/local_store.hpp"
@@ -596,20 +602,6 @@ Shell build_shell()
 
 } // namespace
 
-/// 隔离配置根（UI-RD-002 走查夹具）：LocalStore 经 QStandardPaths 解析
-/// AppConfigLocation，而 XDG 规范要求 XDG_CONFIG_HOME 是绝对路径——
-/// 相对值被 QStandardPaths 静默忽略并回落到真实用户配置（d23 回归排查
-/// 实证：相对路径下夹具全部写进了 ~/.config/FalconTeam/Falcon/，截图
-/// 随运行历史漂移）。同时清掉残留 config/ 目录：分享组/记录夹具是纯
-/// 追加（add_share_group/add_share_record 无按 id 去重），复用输出
-/// 目录会跨轮累积。须在首个 LocalStore::instance() 前调用
-static void isolate_config(const QString& out_dir)
-{
-    QDir(out_dir + QStringLiteral("/config")).removeRecursively();
-    qputenv("XDG_CONFIG_HOME",
-            QDir(out_dir).absoluteFilePath(QStringLiteral("config")).toLocal8Bit());
-}
-
 int main(int argc, char** argv)
 {
     // 必须先于 QApplication;无显示环境下纯软件渲染。Qt 的开发构建会优先
@@ -627,18 +619,7 @@ int main(int argc, char** argv)
 
     // Match the production app's bundled font setup so offscreen captures
     // render Chinese text with the same glyphs as the actual desktop UI.
-    const int noto_font_id = QFontDatabase::addApplicationFont(
-        QStringLiteral(":/fonts/NotoSansSC-VF.ttf"));
-    if (noto_font_id >= 0) {
-        const QStringList families = QFontDatabase::applicationFontFamilies(noto_font_id);
-        if (!families.isEmpty()) {
-            QFont ui_font(families.constFirst());
-            ui_font.setStyleHint(QFont::SansSerif);
-            app.setFont(ui_font);
-        }
-    }
-    (void)QFontDatabase::addApplicationFont(
-        QStringLiteral(":/fonts/JetBrainsMono-VF.ttf"));
+    falcon::desktop::install_ui_fonts(app);
 
     // --prototype <目录>:主视图设计原型两版;否则全矩阵截图
     bool prototype_mode = false;
@@ -664,7 +645,10 @@ int main(int argc, char** argv)
     bool share_groups_mode = false;
     bool share_records_mode = false;
     QString out_dir = QStringLiteral("ui_shots");
-    if (argc > 1 && qstrcmp(argv[1], "--prototype") == 0) {
+    const bool ui_next_mode = argc > 1 && qstrcmp(argv[1], "--ui-next") == 0;
+    if (ui_next_mode) {
+        out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2]) : QStringLiteral("ui_next_shots");
+    } else if (argc > 1 && qstrcmp(argv[1], "--prototype") == 0) {
         prototype_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_prototypes");
@@ -726,41 +710,35 @@ int main(int argc, char** argv)
                            : QStringLiteral("ui_airdrop_shots");
         // 隔空传送页设计为零夹具依赖（设备/记录空态）：隔离配置根，
         // 空态渲染不随本机 LocalStore 残留数据漂移
-        isolate_config(out_dir);
     } else if (argc > 1 && qstrcmp(argv[1], "--cross-device") == 0) {
         cross_device_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_cross_device_shots");
         // 跨设备页读 LocalStore sync_settings/paired_devices：隔离配置根，
         // 本机卡 + 空态「暂无已配对设备」渲染不随本机残留数据漂移
-        isolate_config(out_dir);
     } else if (argc > 1 && qstrcmp(argv[1], "--friends") == 0) {
         friends_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_friends_shots");
         // 好友夹具按名去重但好友请求仍会跨轮累积：统一隔离（同 account）
-        isolate_config(out_dir);
     } else if (argc > 1 && qstrcmp(argv[1], "--account") == 0) {
         account_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_account_shots");
         // 资料/设备/好友/组/记录都存 LocalStore.json：配置根指到输出目录，
         // 夹具不落真实用户配置（须在首个 LocalStore::instance() 前设置）
-        isolate_config(out_dir);
     } else if (argc > 1 && qstrcmp(argv[1], "--share-groups") == 0) {
         share_groups_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_share_groups_shots");
         // 分享组存 LocalStore.json：配置根指到输出目录（同 account 模式，
         // 须在首个 LocalStore::instance() 前设置）
-        isolate_config(out_dir);
     } else if (argc > 1 && qstrcmp(argv[1], "--share-records") == 0) {
         share_records_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
                            : QStringLiteral("ui_share_records_shots");
         // 分享记录存 LocalStore.json：配置根指到输出目录（同 share-groups
         // 模式，须在首个 LocalStore::instance() 前设置）
-        isolate_config(out_dir);
     } else if (argc > 1 && qstrcmp(argv[1], "--nas-nodes") == 0) {
         nas_nodes_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
@@ -768,7 +746,6 @@ int main(int argc, char** argv)
         // NAS 节点存 LocalStore.json（AppConfigLocation）：把配置根指到
         // 输出目录，夹具节点不落真实用户配置。须在首个 LocalStore::
         // instance() 调用前设置，本分支在 build_shell 之前完成
-        isolate_config(out_dir);
     } else if (argc > 1 && qstrcmp(argv[1], "--nas-web") == 0) {
         nas_web_mode = true;
         out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
@@ -776,7 +753,6 @@ int main(int argc, char** argv)
         // NAS 节点存 LocalStore.json：配置根指到输出目录，夹具节点不落
         // 真实用户配置。须在首个 LocalStore::instance() 调用前设置，本
         // 分支在 build_shell 之前完成
-        isolate_config(out_dir);
     } else if (argc > 1) {
         out_dir = QString::fromLocal8Bit(argv[1]);
     }
@@ -786,9 +762,12 @@ int main(int argc, char** argv)
         return 1;
     }
 
+    QTemporaryDir config(QDir(out_dir).absoluteFilePath(QStringLiteral(".sandbox-XXXXXX")));
+    if (!config.isValid()) return 1;
+    qputenv("XDG_CONFIG_HOME", config.path().toUtf8());
+    LocalStore::instance(config.path());
     QSettings::setDefaultFormat(QSettings::IniFormat);
-    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope,
-                       out_dir + QStringLiteral("/settings"));
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, config.path());
     app.setOrganizationName(QStringLiteral("FalconTeam"));
     app.setApplicationName(QStringLiteral("Falcon"));
 
@@ -1033,9 +1012,12 @@ int main(int argc, char** argv)
     if (auto* status = shell.root->findChild<StatusBar*>()) {
         status->set_download_speed(15370000);
         status->set_task_counts(2, 1);
+        status->hide();
     }
     if (auto* side = shell.root->findChild<SideBar*>()) {
-        side->set_queue_count(2);
+        side->set_rates("14.7 MB/s", "2.33 MB/s");
+        side->set_upload_count(5);
+
         side->set_download_count(4);
     }
 
@@ -1061,15 +1043,165 @@ int main(int argc, char** argv)
 
     // Navigate through the real sidebar buttons so page signals and checked state stay in sync.
     const auto nav_tabs = shell.root->findChildren<QPushButton*>("navTab");
-    const auto go = [&nav_tabs](const QString& label) {
+    const auto go = [&nav_tabs, &shell](const QString& label) {
         for (auto* button : nav_tabs) {
             if (button->text() == label) {
-                button->click();
+                shell.root->findChild<SideBar*>()->activate_page(button->property("screen").toString());
                 return;
             }
         }
         std::fprintf(stderr, "navigation tab not found: %s\n", qPrintable(label));
     };
+
+    if (ui_next_mode) {
+        auto* side = shell.root->findChild<SideBar*>();
+        auto* top = shell.root->findChild<TopBar*>();
+        auto* uploads = new UploadPage(false);
+        auto* history = new UploadPage(true);
+        auto examples = demo_tasks();
+        examples[0].url = "p2sp://example.invalid/ubuntu.iso";
+        examples[0].upload_active = examples[1].upload_active = true;
+        examples[0].num_connections = 4;
+        examples[0].upload_speed = 786432;
+        examples[1].url = "magnet:?xt=urn:btih:example";
+        examples[1].num_connections = 2;
+        examples[1].upload_speed = 393216;
+        examples[5].upload_active = true;
+        examples[5].upload_speed = 1258291;
+        examples[5].num_connections = 6;
+        examples[6].seed_stop_reason = "limit_reached";
+        for (int i = 0; i < 2; ++i) {
+            auto copy = examples[5];
+            copy.id = 10 + i;
+            copy.output_path = i ? "dataset-sample.zip" : "blender-4.3-windows-x64.zip";
+            copy.upload_active = false;
+            copy.upload_speed = 0;
+            copy.num_connections = 0;
+            examples.push_back(copy);
+        }
+        uploads->set_tasks(examples);
+        history->set_tasks(examples);
+        auto* stats = new DownloadStatsPage;
+        auto historical = examples;
+        for (int i = 0; i < 7; ++i) {
+            auto task = examples[i];
+            task.status = falcon::TaskStatus::Completed;
+            task.completed_at = QDateTime::currentSecsSinceEpoch() - i * 86400;
+            task.total_bytes = quint64(512 + ((i * 853) % 2000)) * 1024 * 1024;
+            historical.push_back(task);
+        }
+        stats->set_tasks(historical);
+        auto* library = new LibraryPage;
+        auto* messages = new MessagesPage;
+        QObject::connect(messages, &MessagesPage::unread_changed, top, &TopBar::set_unread_count);
+        QObject::connect(messages, &MessagesPage::unread_changed, side, &SideBar::set_unread_count);
+        QObject::connect(library, &LibraryPage::counts_changed, side, [side](int following, int favorites) {
+            side->set_count("following", following);
+            side->set_count("favorites", favorites);
+        });
+        QSettings data;
+        const QString base = "library/guest/";
+        data.setValue(base + "following", QStringList{"100101", "100086"});
+        data.setValue(base + "stars", QStringList{"ubuntu", "kit"});
+        data.setValue(base + "bio", "记录常用的开源工具和使用笔记。");
+        QVariantList items;
+        const auto resource = [&items](QString id, QString name, QString author, QString title,
+                                       QString type, QString intro) {
+            items.append(QVariantMap{{"id", id}, {"name", name}, {"author", author}, {"title", title},
+                {"state", "published"}, {"listed", true}, {"description", intro}, {"category", type},
+                {"url", "https://example.invalid/" + id}, {"date", "2026-12-18"}});
+        };
+        resource("ubuntu", "zhang", "100086", "Ubuntu 24.04 LTS 桌面版.iso", "操作系统", "适用于 64 位电脑的长期支持版，包含系统安装说明。");
+        resource("kit", "chen", "100101", "Blender 创作工具.zip", "开发工具", "用于建模、材质和渲染的桌面工具。");
+        resource("debian", "zhang", "100086", "Debian 服务器安装镜像.iso", "操作系统", "精简网络安装镜像，安装过程中需要联网获取软件包。");
+        resource("manual", "Falcon 用户", "", "Falcon 使用手册.pdf", "文档", "包含下载任务、上传限速和局域网传送的操作说明。");
+        data.setValue(base + "items", items);
+        auto& store = LocalStore::instance();
+        auto profile = store.profile();
+        profile.logged_in = true;
+        profile.nickname = "Falcon 用户";
+        store.save_profile(profile);
+        store.add_friend({"100086", "zhang", 2});
+        store.add_friend({"100101", "chen", 1});
+        store.add_friend_request({"100111", "lin", "通过匹配码请求添加"});
+        store.add_share_group({"group1", "家庭共享", {"100086", "100101"}, 3});
+        store.add_share_record({"record1", "项目资料.zip", "zhang", "好友直传", "completed", "156 MB", QDateTime::currentSecsSinceEpoch()});
+        store.add_paired_device({"laptop", "我的 MacBook", "macOS"});
+        store.add_paired_device({"phone", "书房手机", "iOS"});
+        NasNode node;
+        node.id = "test-nas";
+        node.name = "书房 NAS";
+        node.protocol = "WebDAV";
+        node.endpoint = "https://example.invalid";
+        store.add_nas_node(node);
+        const QList<QPair<QString, QWidget*>> pages = {
+            {"catalog", library}, {"resource", library}, {"share-management", library},
+            {"following", library}, {"favorites", library}, {"profile", library},
+            {"messages", messages}, {"nearby", new NearbyPage},
+            {"download-card", shell.download}, {"download-table", shell.download},
+            {"completed", shell.download}, {"recycle", shell.trash}, {"uploading", uploads},
+            {"upload-history", history}, {"download-stats", stats},
+            {"discovery", shell.stack->widget(2)}, {"cloud", shell.cloud},
+            {"settings", shell.stack->widget(4)}, {"cross-device", new proto::CrossDevicePage},
+            {"nas-nodes", new proto::NasNodesPage}, {"nas-web", new proto::NasWebPage},
+            {"airdrop", new proto::AirdropPage}, {"account", new proto::AccountPage},
+            {"friends", new proto::FriendsPage}, {"share-groups", new proto::ShareGroupsPage},
+            {"share-records", new proto::ShareRecordsPage}
+        };
+        for (const auto& page : pages) {
+            if (shell.stack->indexOf(page.second) < 0) shell.stack->addWidget(page.second);
+        }
+        for (auto mode : {ThemeType::Light, ThemeType::Dark}) {
+            const bool light = mode == ThemeType::Light;
+            theme.set_theme(mode);
+            shell.root->resize(light ? QSize(1120, 720) : QSize(960, 640));
+            for (const auto& pair : pages) {
+                const auto& key = pair.first;
+                const bool signed_in = key == "account" || key == "friends" || key == "messages" || key == "profile";
+                top->set_account_state(true, signed_in);
+                side->set_signed_in(signed_in);
+                for (auto* header : side->findChildren<QPushButton*>("navSection")) {
+                    header->setChecked(header->text() == "我的下载" || header->text() == "我的上传");
+                }
+                if (pair.second == library) {
+                    library->open(key == "resource" ? "catalog" : key);
+                    if (key == "resource") {
+                        shell.stack->setCurrentWidget(library);
+                        QApplication::processEvents();
+                        for (auto* button : library->findChildren<QPushButton*>()) {
+                            if (button->text() == "详情" && button->isVisibleTo(library)) { button->click(); break; }
+                        }
+                    }
+                }
+                if (pair.second == messages) {
+                    messages->reset();
+                    messages->set_contacts({{"100086", "zhang", true}, {"100098", "wang", false}, {"100101", "chen", true}});
+                    messages->receive("100086", "你上次提到的镜像找到了吗？");
+                    messages->receive("100101", "分享权限已更新。");
+                }
+                side->select_page(key == "catalog" || key == "resource" ? "discovery" :
+                                  key == "download-table" || key == "download-stats" ? "download-card" :
+                                  key == "nas-web" ? "nas-nodes" : key);
+                if (pair.second == shell.download) {
+                    shell.download->set_view_mode(key == "completed" ? DownloadViewMode::Completed
+                                                                     : DownloadViewMode::Downloading);
+                    shell.download->set_display_style(key == "download-card" ? TaskDisplayStyle::Grid
+                                                                              : TaskDisplayStyle::Table);
+                }
+                shell.stack->setCurrentWidget(pair.second);
+                if (pair.second == messages) {
+                    messages->findChild<QPlainTextEdit*>()->setPlainText("找到了，晚些时候发给你。");
+                    for (auto* button : messages->findChildren<QPushButton*>())
+                        if (button->text() == "发送") button->click();
+                    messages->receive("100086", "晚些时候可以发我那个文件吗？");
+                }
+                if (QApplication::focusWidget()) QApplication::focusWidget()->clearFocus();
+                snap(key + (light ? "" : "-dark"));
+            }
+        }
+        delete shell.root;
+        return 0;
+    }
 
     if (cloud_config_mode) {
         shell.root->resize(1120, 720);
@@ -1407,7 +1539,6 @@ int main(int argc, char** argv)
         // 登录/编辑资料两弹层走查(ui-next login / edit-profile,
         // UI-RD-002):初始态弹层各一张(登录=空输入;编辑资料=隔离配置
         // 默认资料,夹具确定性),亮暗各两。
-        isolate_config(out_dir);
         const ThemeType themes[] = {ThemeType::Light, ThemeType::Dark};
         const char* tags[] = {"light", "dark"};
         const auto pump = [&app](int rounds) {
@@ -1421,7 +1552,9 @@ int main(int argc, char** argv)
             theme.set_theme(themes[t]);
             const QString tag = QString::fromLatin1(tags[t]);
 
+            AccountClient client;
             proto::LoginDialog login;
+            login.set_account_client(&client);
             login.show();
             pump(8);
             login.grab().save(out_dir + "/login_" + tag + ".png");
@@ -1441,7 +1574,6 @@ int main(int argc, char** argv)
         // ① ShowCodeDialog(注入 provider 固定码,免本地码库随机)②
         // PairCodeDialog 扫码档 ③ PairCodeDialog 手输档(点分段第二钮,
         // 同生产 set_manual_mode 路径)。亮暗各三张。
-        isolate_config(out_dir);
         const ThemeType themes[] = {ThemeType::Light, ThemeType::Dark};
         const char* tags[] = {"light", "dark"};
         const auto pump = [&app](int rounds) {
@@ -1491,7 +1623,6 @@ int main(int argc, char** argv)
         // 以显勾形态)② 图标状态四态(widgets/tray_status:空闲/下载中/
         // 暂停/有完成,徽标蓝/琥珀/绿,空闲无徽标)③ 悬浮速度窗两态
         // (setCompact 胶囊 ↔ 详情卡,同 --speed-float 喂数惯例)。亮暗各一套。
-        isolate_config(out_dir);
         const ThemeType themes[] = {ThemeType::Light, ThemeType::Dark};
         const char* tags[] = {"light", "dark"};
         const auto pump = [&app](int rounds) {
@@ -1570,7 +1701,8 @@ int main(int argc, char** argv)
                 float_widget.set_show_active_tasks(true);
                 float_widget.set_show_total_progress(true);
                 SpeedFloatWidget::Stats st;
-                st.download_speed = 14ULL * 1024 * 1024 + 512 * 1024;
+                st.download_speed = compact ? 3880000 : 15310000;
+                st.upload_speed = 1258291;
                 st.active_tasks = 4;
                 st.overall_progress = 0.57;
                 float_widget.update_stats(st);
@@ -2016,7 +2148,7 @@ int main(int argc, char** argv)
     }
 
     const auto shoot_all = [&](const QString& suffix) {
-        go(QStringLiteral("下载中"));
+        go(QStringLiteral("下载任务"));
         shell.download->set_display_style(TaskDisplayStyle::Table);
         snap("download_table_" + suffix);
         shell.download->set_display_style(TaskDisplayStyle::Grid);
@@ -2089,7 +2221,7 @@ int main(int argc, char** argv)
         // Match the prototype viewport and its first-screen downloading table.
         shell.root->resize(1120, 720);
         theme.set_theme(ThemeType::Dark);
-        go(QStringLiteral("下载中"));
+        go(QStringLiteral("下载任务"));
         snap(QStringLiteral("warm-console-dark"));
         // 变体 B:会话内 token 替换,生产主题文件零触碰
         apply_cold_dark_theme(theme.stylesheet(ThemeType::Dark));

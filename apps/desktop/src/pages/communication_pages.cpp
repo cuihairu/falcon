@@ -1,0 +1,305 @@
+#include "communication_pages.hpp"
+#include "widgets/ui_components.hpp"
+#include "services/local_store.hpp"
+
+#include <QCheckBox>
+#include <QMenu>
+#include <QPlainTextEdit>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QSysInfo>
+#include <QTime>
+
+namespace falcon::desktop {
+namespace {
+QVBoxLayout* scrolling(QBoxLayout* parent, int stretch = 1)
+{
+    auto* scroll = new QScrollArea;
+    scroll->setObjectName("gridScrollArea");
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    auto* body = new QWidget;
+    auto* box = new QVBoxLayout(body);
+    box->setContentsMargins(0, 0, 0, 0);
+    box->setSpacing(10);
+    scroll->setWidget(body);
+    parent->addWidget(scroll, stretch);
+    return box;
+}
+
+QWidget* surface(QWidget* parent)
+{
+    auto* frame = new QWidget(parent);
+    frame->setObjectName("searchFilterCard");
+    frame->setAttribute(Qt::WA_StyledBackground);
+    return frame;
+}
+
+QString display_name(const FriendUser& user)
+{
+    return user.nickname.isEmpty() ? user.falcon_id : user.nickname;
+}
+} // namespace
+
+MessagesPage::MessagesPage(QWidget* parent) : QWidget(parent)
+{
+    setProperty("route", "messages");
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(24, 22, 24, 24);
+    root->setSpacing(14);
+    auto* header = ui::page_header(tr("消息"), this);
+    root->addLayout(header);
+    auto* read = ui::button(tr("全部标为已读"), this);
+    header->addWidget(read);
+    connect(read, &QPushButton::clicked, this, [this] { unread_.clear(); refresh_list(); });
+    auto* frame = surface(this);
+    root->addWidget(frame, 1);
+    auto* split = new QHBoxLayout(frame);
+    split->setSpacing(16);
+    split->setContentsMargins(14, 14, 14, 14);
+    auto* sidebar = new QWidget(frame);
+    sidebar->setFixedWidth(230);
+    auto* left = new QVBoxLayout(sidebar);
+    left->setContentsMargins(0, 0, 0, 0);
+    left->setSpacing(12);
+    split->addWidget(sidebar);
+    search_ = ui::search_field(tr("搜索好友"), sidebar);
+    left->addWidget(search_);
+    contacts_ = scrolling(left);
+    connect(search_, &QLineEdit::textChanged, this, &MessagesPage::refresh_list);
+    auto* divider = new QFrame;
+    divider->setFrameShape(QFrame::VLine);
+    split->addWidget(divider);
+    auto* right = new QVBoxLayout;
+    split->addLayout(right, 1);
+    thread_ = new QVBoxLayout;
+    right->addLayout(thread_, 1);
+    auto* composer = new QHBoxLayout;
+    editor_ = new QPlainTextEdit;
+    editor_->setPlaceholderText(tr("输入消息…"));
+    editor_->setFixedHeight(72);
+    composer->addWidget(editor_, 1);
+    auto* send = ui::button(tr("发送"), frame, "primaryButton");
+    composer->addWidget(send);
+    right->addLayout(composer);
+    right->addWidget(ui::label(tr("仅在本次会话预览，不会发送给好友。"), frame, "workspaceMeta"));
+    send->setEnabled(false);
+    connect(editor_, &QPlainTextEdit::textChanged, this, [this, send] {
+        send->setEnabled(!current_.isEmpty() && !editor_->toPlainText().trimmed().isEmpty());
+    });
+    connect(send, &QPushButton::clicked, this, [this] {
+        history_[current_].append(Message{editor_->toPlainText().trimmed(), true, QTime::currentTime().toString("HH:mm")});
+        editor_->clear();
+        refresh_thread();
+        refresh_list();
+    });
+    reset();
+}
+
+void MessagesPage::reset()
+{
+    current_.clear();
+    drafts_.clear();
+    history_.clear();
+    unread_.clear();
+    users_.clear();
+    search_->clear();
+    editor_->clear();
+    refresh_list();
+    refresh_thread();
+}
+
+void MessagesPage::set_contacts(const QList<FriendUser>& users)
+{
+    users_ = users;
+    for (const auto& user : users_) if (user.falcon_id == current_) {
+        refresh_list();
+        refresh_thread();
+        return;
+    }
+    select_contact(users_.isEmpty() ? QString() : users_.first().falcon_id);
+}
+
+void MessagesPage::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    unread_.remove(current_);
+    refresh_list();
+}
+
+void MessagesPage::select_contact(const QString& id)
+{
+    if (!current_.isEmpty()) drafts_[current_] = editor_->toPlainText();
+    current_ = id;
+    editor_->setPlainText(drafts_.value(id));
+    if (isVisible()) unread_.remove(id);
+    refresh_list();
+    refresh_thread();
+}
+
+void MessagesPage::receive(const QString& id, const QString& text)
+{
+    if (id.isEmpty() || text.isEmpty()) return;
+    history_[id].append(Message{text, false, QTime::currentTime().toString("HH:mm")});
+    if (!isVisible() || current_ != id) ++unread_[id];
+    if (current_ == id) refresh_thread();
+    refresh_list();
+}
+
+void MessagesPage::refresh_list()
+{
+    ui::clear_layout(contacts_);
+    int total = 0;
+    for (const int count : unread_) total += count;
+    emit unread_changed(total);
+    for (const auto& user : users_) {
+        const auto id = user.falcon_id;
+        if (!(display_name(user) + id).contains(search_->text().trimmed(), Qt::CaseInsensitive)) continue;
+        const auto& messages = history_[id];
+        const auto preview = messages.isEmpty() ? id : messages.last().text.simplified();
+        auto* line = new QHBoxLayout;
+        line->addWidget(ui::file_mark(display_name(user).left(1), this, 32));
+        auto* button = ui::button(display_name(user).left(16) + "\n" + fontMetrics().elidedText(preview, Qt::ElideRight, 116),
+                                  this, "conversation");
+        button->setCheckable(true);
+        button->setChecked(id == current_);
+        line->addWidget(button, 1);
+        connect(button, &QPushButton::clicked, this, [this, id] { select_contact(id); });
+        if (unread_.value(id)) {
+            auto* badge = ui::label(QString::number(unread_.value(id)), this, "messageCount");
+            badge->setFixedHeight(18);
+            badge->setAlignment(Qt::AlignCenter);
+            line->addWidget(badge, 0, Qt::AlignVCenter);
+        }
+        contacts_->addLayout(line);
+    }
+    if (!contacts_->count()) contacts_->addWidget(ui::label(tr("暂无匹配好友"), this, "workspaceMeta"));
+    contacts_->addStretch();
+}
+
+void MessagesPage::refresh_thread()
+{
+    ui::clear_layout(thread_);
+    editor_->setEnabled(!current_.isEmpty());
+    if (current_.isEmpty()) {
+        auto* empty = ui::label(tr("从左侧选择好友开始会话"), this, "workspaceEmpty");
+        empty->setAlignment(Qt::AlignCenter);
+        thread_->addWidget(empty);
+        return;
+    }
+    auto* header = new QHBoxLayout;
+    thread_->addLayout(header);
+    for (const auto& user : users_) if (user.falcon_id == current_) {
+        header->addWidget(ui::file_mark(display_name(user).left(1), this, 36));
+        auto* name = new ui::ElidedLabel(display_name(user), this);
+        name->setObjectName("workspaceStrong");
+        header->addWidget(name, 1);
+        header->addWidget(ui::label(user.online ? tr("在线") : tr("离线"), this, "workspaceMeta"));
+    }
+    auto* transfer = ui::button(tr("发送文件"), this);
+    header->addWidget(transfer);
+    connect(transfer, &QPushButton::clicked, this, &MessagesPage::transfer_requested);
+    auto* feed = scrolling(thread_);
+    auto* area = qobject_cast<QScrollArea*>(thread_->itemAt(1)->widget());
+    auto* bar = area->verticalScrollBar();
+    connect(bar, &QScrollBar::rangeChanged, bar, [bar](int, int max) { bar->setValue(max); });
+    for (const auto& entry : std::as_const(history_[current_])) {
+        auto* bubble = ui::label(entry.text, this, entry.mine ? "bubbleOutgoing" : "bubbleIncoming");
+        bubble->setWordWrap(true);
+        bubble->setMaximumWidth(320);
+        bubble->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        const auto align = entry.mine ? Qt::AlignRight : Qt::AlignLeft;
+        feed->addWidget(bubble, 0, align);
+        feed->addWidget(ui::label(entry.time, this, "workspaceMeta"), 0, align);
+    }
+    feed->addStretch();
+}
+
+NearbyPage::NearbyPage(QWidget* parent) : QWidget(parent)
+{
+    setProperty("route", "nearby");
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(24, 22, 24, 24);
+    root->setSpacing(14);
+    auto* header = ui::page_header(tr("附近设备"), this);
+    root->addLayout(header);
+    auto* manual = ui::button(tr("手动添加"), this);
+    auto* menu = new QMenu(manual);
+    menu->addAction(tr("输入配对码"), this, &NearbyPage::pair_requested);
+    menu->addAction(tr("添加存储节点"), this, &NearbyPage::add_node_requested);
+    manual->setMenu(menu);
+    header->addWidget(manual);
+    auto* reload = ui::button(tr("刷新"), this, "primaryButton");
+    connect(reload, &QPushButton::clicked, this, &NearbyPage::refresh);
+    header->addWidget(reload);
+    auto* host = surface(this);
+    auto* status = new QHBoxLayout(host);
+    status->setContentsMargins(16, 14, 16, 14);
+    status->addWidget(ui::file_mark("PC", host));
+    auto* info = new QVBoxLayout;
+    info->addWidget(ui::label(QSysInfo::machineHostName() + tr(" · 本机"), host, "workspaceStrong"));
+    info->addWidget(ui::label(tr("仅显示本机已保存的设备，局域网发现服务尚未连接。"), host, "workspaceMeta"));
+    status->addLayout(info, 1);
+    for (const auto& text : {tr("自动发现"), tr("允许被发现")}) {
+        auto* option = new QCheckBox(text, host);
+        option->setEnabled(false);
+        status->addWidget(option);
+    }
+    root->addWidget(host);
+    tabs_ = new QButtonGroup(this);
+    root->addWidget(ui::tabs(tabs_, {tr("全部"), "Falcon", "LocalSend", tr("网络存储")}, this), 0, Qt::AlignLeft);
+    connect(tabs_, &QButtonGroup::idClicked, this, &NearbyPage::refresh);
+    devices_ = scrolling(root);
+}
+
+void NearbyPage::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    refresh();
+}
+
+void NearbyPage::refresh()
+{
+    ui::clear_layout(devices_);
+    const auto devices = LocalStore::instance().paired_devices();
+    const auto nodes = LocalStore::instance().nas_nodes();
+    const int selected = tabs_->checkedId();
+    const QStringList labels{tr("全部"), "Falcon", "LocalSend", tr("网络存储")};
+    const QList<int> counts{int(devices.size() + nodes.size()), int(devices.size()), 0, int(nodes.size())};
+    for (int i = 0; i < labels.size(); ++i) tabs_->button(i)->setText(labels[i] + "  " + QString::number(counts[i]));
+    const auto group = [this](const QString& title, int count) {
+        auto* frame = surface(this);
+        devices_->addWidget(frame);
+        auto* box = new QVBoxLayout(frame);
+        box->setContentsMargins(16, 14, 16, 14);
+        box->setSpacing(12);
+        box->addWidget(ui::label(tr("%1 · %2").arg(title).arg(count), frame, "workspaceMeta"));
+        return box;
+    };
+    const auto row = [this](QVBoxLayout* box, const QString& name, const QString& protocol, bool storage) {
+        auto* line = new QHBoxLayout;
+        line->addWidget(ui::file_mark(storage ? "NAS" : "PC", this));
+        auto* title = new QVBoxLayout;
+        auto* label = new ui::ElidedLabel(name, this);
+        label->setObjectName("workspaceStrong");
+        title->addWidget(label);
+        title->addWidget(ui::label(protocol, this, "workspaceMeta"));
+        line->addLayout(title, 1);
+        auto* button = ui::button(storage ? tr("查看存储") : tr("发送文件"), this);
+        connect(button, &QPushButton::clicked, this, storage ? &NearbyPage::storage_requested : &NearbyPage::transfer_requested);
+        line->addWidget(button);
+        box->addLayout(line);
+    };
+    if ((selected == 0 || selected == 1) && !devices.isEmpty()) {
+        auto* box = group(tr("已配对"), devices.size());
+        for (const auto& item : devices) row(box, item.name, item.platform + " · Falcon", false);
+    }
+    if ((selected == 0 || selected == 3) && !nodes.isEmpty()) {
+        auto* box = group(tr("网络存储"), nodes.size());
+        for (const auto& item : nodes) row(box, item.name, item.protocol, true);
+    }
+    if (!devices_->count()) devices_->addWidget(ui::label(selected == 2 ? tr("LocalSend 发现服务尚未连接") :
+        tr("暂无设备，可通过「手动添加」配对设备或接入存储。"), this, "workspaceEmpty"));
+    devices_->addStretch();
+}
+} // namespace falcon::desktop

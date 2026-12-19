@@ -25,7 +25,7 @@ namespace falcon::desktop {
  *
  * 包含:
  * - 品牌标识 + 搜索框
- * - 功能按钮组(刷新、视图切换)
+ * - 导航、登录、消息和账号
  * - 窗口控制按钮(最小化、最大化/还原、关闭,SVG 图标)
  *
  * 空白区左键拖动移动窗口,双击切换最大化(QLineEdit/QPushButton
@@ -41,8 +41,9 @@ public:
     /** 窗口最大化状态变化时由 MainWindow 同步(切换最大化/还原图标) */
     void set_maximized(bool maximized);
 
-    /** 内容页切换时由 MainWindow 同步(视图切换仅对下载页有意义) */
-    void set_view_toggle_enabled(bool enabled);
+    void set_account_state(bool enabled, bool signed_in);
+    void set_unread_count(int count);
+    void set_sidebar_expanded(bool expanded);
     void set_search_results(const QList<GlobalSearchResult>& results,
                             const QString& empty_message = QString());
     void hide_search_popup();
@@ -60,10 +61,10 @@ signals:
     void searchPreviewRequested(const QString& text, int category);
     void searchResultActivated(const QString& action, const QString& value);
     void webSearchRequested(const QString& text);
-    /// Filter the download list without starting resource search.
-    void downloadFilterRequested(const QString& text);
-    void refreshClicked();
-    void viewToggleClicked();
+    void sidebarToggled();
+    void loginClicked();
+    void accountClicked();
+    void messagesClicked();
     void minimizeClicked();
     void maximizeClicked();
     void closeClicked();
@@ -83,18 +84,17 @@ private:
     QLabel* brand_title_ = nullptr;
     // 搜索相关
     QLineEdit* search_edit_ = nullptr;
-    QPushButton* download_filter_button_ = nullptr;
-    QPushButton* web_search_button_ = nullptr;
+    QPushButton* nav_toggle_ = nullptr;
+    QPushButton* login_ = nullptr;
+    QPushButton* account_ = nullptr;
+    QPushButton* messages_ = nullptr;
+    QLabel* unread_ = nullptr;
     QWidget* search_popup_ = nullptr;
     QListWidget* search_results_ = nullptr;
     QLabel* search_empty_ = nullptr;
     QLabel* search_status_ = nullptr;
     QList<QPushButton*> search_category_buttons_;
     GlobalSearchCategory search_category_ = GlobalSearchCategory::All;
-
-    // 功能按钮
-    QPushButton* refresh_button_ = nullptr;
-    QPushButton* view_toggle_button_ = nullptr;
 
     // 窗口控制
     QPushButton* minimize_button_ = nullptr;

@@ -111,9 +111,8 @@ QWidget* removable_node_card(icons::Id icon, const QString& name,
 CrossDevicePage::CrossDevicePage(QWidget* parent)
     : ProtoPage(parent)
 {
-    set_header(tr("跨设备"),
-               tr("通过匹配码配对设备，逐项同步你的数据。第一期无需账号。"),
-               tr("本机闭环"));
+    set_header(tr("跨设备"), {});
+    connect(add_header_button(tr("连接设备")), &QPushButton::clicked, this, &CrossDevicePage::on_pair_clicked);
     refresh();
 }
 
@@ -127,11 +126,6 @@ void CrossDevicePage::build_content()
 {
     const SyncSettings sync = LocalStore::instance().sync_settings();
     auto* content = content_layout();
-
-    content->addWidget(notice(
-        tr("第一期的同步能力不依赖登录：设备之间用 6 位匹配码建立可信连接。"
-           "本机的开关与配对记录会保存在本地；真正的跨设备中继需后端接入。"),
-        this, true));
 
     auto* sync_card = section_card(tr("同步内容"), this);
     auto* sync_layout = qobject_cast<QVBoxLayout*>(sync_card->layout());
@@ -149,9 +143,9 @@ void CrossDevicePage::build_content()
     for (QCheckBox* box : sync_card->findChildren<QCheckBox*>()) {
         connect(box, &QCheckBox::toggled, this, &CrossDevicePage::on_sync_toggled);
     }
-    content->addWidget(sync_card);
 
-    auto* devices_card = section_card(tr("我的设备"), this);
+
+    auto* devices_card = section_card(tr("设备配对"), this);
     auto* devices_layout = qobject_cast<QVBoxLayout*>(devices_card->layout());
     QVector<QWidget*> device_cards;
 
@@ -180,10 +174,12 @@ void CrossDevicePage::build_content()
         }
     }
     devices_layout->addWidget(card_grid(device_cards, 2, devices_card));
-    devices_layout->addWidget(flow_steps(
-        QStringList() << tr("1 在 A 设备展示匹配码") << tr("2 在 B 设备扫码或输入码")
-                      << tr("3 建立可信连接"), devices_card));
+    auto* show_code = new QPushButton(tr("展示配对码"), devices_card);
+    show_code->setObjectName("downloadBatchButton");
+    connect(show_code, &QPushButton::clicked, this, &CrossDevicePage::on_generate_code);
+    devices_layout->addWidget(show_code, 0, Qt::AlignLeft);
     content->addWidget(devices_card);
+    content->addWidget(sync_card);
 
     auto* airdrop_card = section_card(tr("隔空传送 · 与跨设备共用同一串码"), this);
     auto* airdrop_layout = qobject_cast<QVBoxLayout*>(airdrop_card->layout());
@@ -199,6 +195,7 @@ void CrossDevicePage::build_content()
                                 airdrop_card, this, SLOT(on_pair_clicked())), 0, 1);
     airdrop_layout->addLayout(grid);
     content->addWidget(airdrop_card);
+    content->addWidget(notice(tr("配对记录与同步选项保存在本机，尚未连接跨设备同步服务。"), this));
 }
 
 void CrossDevicePage::on_generate_code() { emit show_code_requested(); }
@@ -242,8 +239,8 @@ NasNodesPage::NasNodesPage(QWidget* parent,
                            ? storage_service
                            : QSharedPointer<StorageService>(new StorageService(this)))
 {
-    set_header(tr("NAS 与路由"),
-               tr("按协议层接入 NAS / 路由；原生安装 Falcon 的设备可作为常驻节点。"));
+    set_header(tr("我的设备"), {});
+    connect(add_header_button(tr("Web 管理")), &QPushButton::clicked, this, &NasNodesPage::web_requested);
     auto* add_button = add_header_button(tr("添加节点"), icons::Id::Plus);
     connect(add_button, &QPushButton::clicked, this, &NasNodesPage::on_add_node_clicked);
     // 真实连接测试回传（NAS-004/005）：结论入 test_results_，卡片状态回显
@@ -261,13 +258,6 @@ void NasNodesPage::refresh()
 void NasNodesPage::build_content()
 {
     auto* content = content_layout();
-    content->addWidget(notice(
-        tr("接入优先级：WebDAV ＞ SMB ＞ SFTP/FTPS ＞ 厂商 API。节点配置保存在本机，"
-           "WebDAV/S3/SFTP/SMB 节点可执行真实连接测试（成功、认证失败、超时分别提示）"
-           "并经「打开目录」进入云盘浏览远端内容；FalconDaemon 协议节点可"
-           "「下发任务」由节点侧 daemon 执行。"),
-        this, true));
-
     auto* nodes_card = section_card(QString(), this);
     auto* nodes_layout = qobject_cast<QVBoxLayout*>(nodes_card->layout());
     const QVector<NasNode> nodes = LocalStore::instance().nas_nodes();
@@ -472,9 +462,10 @@ void NasNodesPage::on_connection_tested(const QString& config_name,
 AirdropPage::AirdropPage(QWidget* parent)
     : ProtoPage(parent)
 {
-    set_header(tr("隔空传送"),
-               tr("用同一串 6 位码，把文件与链接发给我的设备、好友，或临时会话的对方。"),
-               tr("本机闭环"));
+    set_header(tr("隔空传送"), {});
+    auto* records = add_header_button(tr("查看分享记录"));
+    records->setObjectName("downloadBatchButton");
+    connect(records, &QPushButton::clicked, this, &AirdropPage::on_records_clicked);
     refresh();
 }
 
@@ -487,12 +478,7 @@ void AirdropPage::refresh()
 void AirdropPage::build_content()
 {
     auto* content = content_layout();
-    content->addWidget(notice(
-        tr("配对后可通过本机 daemon 发送文件，进度见下载列表中的「设备间传输」。"
-           "一次性会话和链接发送仍是本机演示。"),
-        this, true));
-
-    auto* send_card = section_card(tr("发送 · 两种方向，同一套机制"), this);
+    auto* send_card = section_card(tr("临时传送"), this);
     auto* send_layout = qobject_cast<QVBoxLayout*>(send_card->layout());
     auto* grid = new QGridLayout();
     grid->setSpacing(12);
@@ -503,7 +489,7 @@ void AirdropPage::build_content()
                                 tr("扫二维码更快，或手动输入对方给的 6 位码"),
                                 send_card, this, SLOT(on_pair_clicked())), 0, 1);
     send_layout->addLayout(grid);
-    content->addWidget(send_card);
+
 
     // 接收方：已配对设备逐台列出、单选；传输请求只发给选中的一台
     const QVector<PairedDevice> devices = LocalStore::instance().paired_devices();
@@ -538,16 +524,6 @@ void AirdropPage::build_content()
             receivers_layout->addWidget(row);
         }
     }
-    // 好友方向保留入口位（好友直传 FriendsPage 已可发起）
-    QVector<QWidget*> pending_cards;
-    // 原型好友卡（tag.warn 后续阶段 · foot 好友之间可直接传送）逐字对齐；
-    // 我的设备/一次性会话卡生产以功能面承载（设备单选行/会话节），不重复建
-    pending_cards << node_card(icons::Id::Users, tr("好友"),
-                               tr("可信联系人 · 人"), tr("后续阶段"), false, {},
-                               tr("好友之间可直接传送"), receivers_card);
-    receivers_layout->addWidget(card_grid(pending_cards, 2, receivers_card));
-    content->addWidget(receivers_card);
-
     // 一次性会话（UI-SEND-002）：未登录双方经一次性码连接；一码一次、
     // 120 秒内有效；连上即作废，不生成好友或配对关系
     auto* session_card = section_card(tr("一次性会话"), this);
@@ -572,7 +548,7 @@ void AirdropPage::build_content()
                                         format_timestamp(session.created_at)),
             session_card), 0, Qt::AlignLeft);
     }
-    content->addWidget(session_card);
+
 
     auto* transfer_card = section_card(tr("传送文件"), this);
     auto* transfer_layout = qobject_cast<QVBoxLayout*>(transfer_card->layout());
@@ -580,7 +556,7 @@ void AirdropPage::build_content()
     connect(send_button_, &QPushButton::clicked, this, &AirdropPage::on_send_file_clicked);
     transfer_layout->addWidget(send_button_);
     transfer_layout->addWidget(new QLabel(
-        tr("发送前从 daemon 的配对列表中选择一台在线设备。"), transfer_card), 0, Qt::AlignLeft);
+        tr("发送文件时请选择在线设备。链接和一次性会话仅在本机预览。"), transfer_card), 0, Qt::AlignLeft);
 
     // 链接传送（UI-SEND-005）：完整原链接发给选中设备；收到的链接可新建下载
     auto* link_row = new QHBoxLayout();
@@ -643,6 +619,9 @@ void AirdropPage::build_content()
         }
     }
     content->addWidget(transfer_card);
+    content->addWidget(receivers_card);
+    content->addWidget(send_card);
+    content->addWidget(session_card);
     update_send_enabled();
 
     auto* recent_card = section_card(tr("最近传送"), this);

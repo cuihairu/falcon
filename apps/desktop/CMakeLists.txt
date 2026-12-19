@@ -68,6 +68,9 @@ set(SOURCES
     src/widgets/tray_menu.cpp
     src/navigation/sidebar.cpp
     src/pages/download_page.cpp
+    src/pages/upload_page.cpp
+    src/pages/library_page.cpp
+    src/pages/communication_pages.cpp
     src/pages/download_page_actions.cpp
     src/pages/download_page_grid.cpp
     src/pages/download_stats_page.cpp
@@ -207,6 +210,11 @@ set(HEADERS
     src/widgets/tray_menu.hpp
     src/navigation/sidebar.hpp
     src/pages/download_page.hpp
+    src/pages/upload_page.hpp
+    src/pages/library_page.hpp
+    src/pages/communication_pages.hpp
+    src/widgets/ui_components.hpp
+    src/utils/ui_fonts.hpp
     src/pages/cloud_page.hpp
     src/pages/discovery_page.hpp
     src/pages/trash_page.hpp

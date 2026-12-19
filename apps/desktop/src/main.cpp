@@ -8,7 +8,7 @@
 #include <QApplication>
 #include <QIcon>
 #include <QFont>
-#include <QFontDatabase>
+#include "utils/ui_fonts.hpp"
 #include <QTranslator>
 #include <QLibraryInfo>
 #include <QStandardPaths>
@@ -47,20 +47,7 @@ int main(int argc, char* argv[])
 
     QApplication app(argc, argv);
 
-    const int noto_font_id = QFontDatabase::addApplicationFont(
-        QStringLiteral(":/fonts/NotoSansSC-VF.ttf"));
-    if (noto_font_id >= 0) {
-        const QStringList families = QFontDatabase::applicationFontFamilies(noto_font_id);
-        if (!families.isEmpty()) {
-            QFont ui_font(families.constFirst());
-            // Let Windows DirectWrite choose ClearType/GASP from the active
-            // display and the bundled font instead of forcing grayscale AA.
-            ui_font.setStyleHint(QFont::SansSerif);
-            app.setFont(ui_font);
-        }
-    }
-    (void)QFontDatabase::addApplicationFont(
-        QStringLiteral(":/fonts/JetBrainsMono-VF.ttf"));
+    falcon::desktop::install_ui_fonts(app);
 
     // 在加载任何 Drives 插件之前注入宿主服务表（含协议层 HTTP 能力），
     // 第三方插件经 falcon_plugin_set_host 收到后即可调用内核协议。

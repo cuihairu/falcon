@@ -20,9 +20,16 @@
 #include "utils/status_style.hpp"
 #include "widgets/proto_widgets.hpp"
 #include "widgets/speed_float_widget.hpp"
+#include "utils/ui_fonts.hpp"
+#include <QWindow>
+#include <QScreen>
 
 #include <QApplication>
+#include <QMouseEvent>
+#include <QProgressBar>
+#include <QFrame>
 #include <QGraphicsDropShadowEffect>
+#include <QFile>
 #include <QLabel>
 #include <QFont>
 #include <QPalette>
@@ -49,35 +56,110 @@ QString family_key(ThemeFamily family)
                                         : QStringLiteral("graphite");
 }
 
-TEST(SpeedFloatWidgetTest, PrototypeCapsuleAndDetailControlsToggleStates)
+TEST(SpeedFloatWidgetTest, CapsuleAndDetailHaveIndependentSurfacesAndSizes)
 {
     SpeedFloatWidget widget;
     auto* compact = widget.findChild<QToolButton*>("floatCompactButton");
     auto* collapse = widget.findChild<QToolButton*>("floatCollapseButton");
-    auto* speed = widget.findChild<QLabel*>("floatMetaLabel");
-    auto* open_main = widget.findChild<QPushButton*>("floatOpenMainButton");
-    ASSERT_NE(compact, nullptr);
-    ASSERT_NE(collapse, nullptr);
-    ASSERT_NE(speed, nullptr);
-    ASSERT_NE(open_main, nullptr);
-    EXPECT_FALSE(compact->icon().isNull());
-    EXPECT_EQ(compact->iconSize(), QSize(30, 34));
-
-    widget.setCompact(true);
-    EXPECT_FALSE(compact->isHidden());
-    EXPECT_TRUE(collapse->isHidden());
-    EXPECT_TRUE(speed->isHidden());
-    compact->click();
-    EXPECT_FALSE(widget.is_compact());
-    EXPECT_FALSE(collapse->isHidden());
-    EXPECT_FALSE(open_main->isHidden());
-    bool open_requested = false;
-    QObject::connect(&widget, &SpeedFloatWidget::open_main_requested,
-                     [&open_requested]() { open_requested = true; });
-    open_main->click();
-    EXPECT_TRUE(open_requested);
-    collapse->click();
+    auto* card = widget.findChild<QFrame*>("speedFloatCard");
+    auto* down = widget.findChild<QLabel*>("floatDownload");
+    auto* up = widget.findChild<QLabel*>("floatUpload");
+    auto* progress = widget.findChild<QProgressBar*>("floatProgressBar");
+    auto* open = widget.findChild<QPushButton*>("floatOpenMainButton");
+    ASSERT_TRUE(compact && collapse && card && down && up && progress && open);
+    EXPECT_EQ(compact->parentWidget(), &widget);
+    EXPECT_EQ(card->parentWidget(), &widget);
+    SpeedFloatWidget::Stats stats;
+    stats.download_speed = 3880000;
+    stats.upload_speed = 1258291;
+    stats.active_tasks = 4;
+    stats.overall_progress = 0.57;
+    widget.update_stats(stats);
+    widget.move(30, 30);
+    widget.show();
+    qApp->processEvents();
     EXPECT_TRUE(widget.is_compact());
+    EXPECT_TRUE(compact->isVisible());
+    EXPECT_FALSE(card->isVisible());
+    EXPECT_FALSE(progress->isVisible());
+    EXPECT_EQ(compact->height(), 52);
+    EXPECT_LT(compact->width(), 160);
+    EXPECT_TRUE(compact->accessibleName().contains("3.7 MB/s"));
+    const auto capsule = widget.size();
+    const auto start = widget.pos();
+    compact->click();
+    qApp->processEvents();
+    EXPECT_FALSE(widget.is_compact());
+    EXPECT_FALSE(compact->isVisible());
+    EXPECT_TRUE(card->isVisible());
+    EXPECT_EQ(card->width(), 240);
+    EXPECT_GT(widget.width(), capsule.width());
+    EXPECT_GT(widget.height(), capsule.height());
+    EXPECT_TRUE(down->text().contains("3.7 MB/s"));
+    EXPECT_TRUE(up->text().contains("1.2 MB/s"));
+    EXPECT_TRUE(open->text().contains("4"));
+    EXPECT_TRUE(progress->isVisible());
+    EXPECT_EQ(progress->value(), 57);
+    widget.set_show_total_progress(false);
+    widget.set_show_active_tasks(false);
+    EXPECT_FALSE(progress->isVisible());
+    EXPECT_FALSE(open->text().contains("4"));
+    bool opened = false;
+    QObject::connect(&widget, &SpeedFloatWidget::open_main_requested, [&] { opened = true; });
+    open->click();
+    EXPECT_TRUE(opened);
+    collapse->click();
+    qApp->processEvents();
+    EXPECT_TRUE(widget.is_compact());
+    EXPECT_EQ(widget.size(), capsule);
+    EXPECT_EQ(widget.pos(), start);
+    widget.set_show_total_progress(true);
+    widget.set_show_active_tasks(true);
+    for (const auto preset : {SpeedFloatWidget::SizePreset::Small,
+                              SpeedFloatWidget::SizePreset::Medium,
+                              SpeedFloatWidget::SizePreset::Large}) {
+        widget.set_size_preset(preset);
+        const auto size = widget.size();
+        for (int i = 0; i < 5; ++i) {
+            widget.setCompact(false);
+            ASSERT_TRUE(QMetaObject::invokeMethod(widget.windowHandle(), "screenChanged",
+                        Qt::DirectConnection, Q_ARG(QScreen*, widget.screen())));
+            widget.update_stats(stats);
+            widget.setCompact(true);
+            qApp->processEvents();
+            EXPECT_EQ(widget.size(), size);
+            EXPECT_FALSE(card->isVisible());
+        }
+    }
+}
+
+TEST(SpeedFloatWidgetTest, DraggingCapsuleNeverExpandsIt)
+{
+    SpeedFloatWidget widget;
+    widget.move(50, 50);
+    widget.show();
+    qApp->processEvents();
+    auto* button = widget.findChild<QToolButton*>("floatCompactButton");
+    ASSERT_NE(button, nullptr);
+    int saved = 0;
+    QObject::connect(&widget, &SpeedFloatWidget::position_changed, [&](const QPoint&) { ++saved; });
+    const auto start = button->mapToGlobal(button->rect().center());
+    const auto send = [&](QEvent::Type type, const QPoint& global) {
+        QMouseEvent event(type, button->mapFromGlobal(global), global,
+                          type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                          type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton,
+                          Qt::NoModifier);
+        QApplication::sendEvent(button, &event);
+    };
+    send(QEvent::MouseButtonPress, start);
+    send(QEvent::MouseMove, start + QPoint(48, 45));
+    send(QEvent::MouseButtonRelease, start + QPoint(48, 45));
+    EXPECT_TRUE(widget.is_compact());
+    EXPECT_EQ(saved, 1);
+    send(QEvent::MouseButtonPress, start + QPoint(48, 45));
+    send(QEvent::MouseButtonRelease, start + QPoint(48, 45));
+    EXPECT_FALSE(widget.is_compact());
+    EXPECT_EQ(saved, 1);
 }
 
 class ThemeManagerTest : public ::testing::Test {
@@ -138,6 +220,36 @@ TEST_F(ThemeManagerTest, StylesheetFollowsFamily)
                 << family_key(family).toStdString() << " dark QSS leaks " << family_key(other).toStdString() << " window";
             EXPECT_FALSE(dark.contains(tokens_for(other, ThemeType::Dark).accent.name()))
                 << family_key(family).toStdString() << " dark QSS leaks " << family_key(other).toStdString() << " accent";
+        }
+    }
+}
+
+TEST_F(ThemeManagerTest, PrototypePaletteKeysAndResources)
+{
+    struct Sample { const char* key; const char* light; const char* dark; };
+    const Sample added[] = {
+        {"violet", "#6d38bd", "#c7a6ff"}, {"teal", "#006b76", "#52d9e5"},
+        {"rose", "#ac205d", "#ff96be"}, {"amber", "#895500", "#ffca63"}
+    };
+    EXPECT_EQ(theme_family_count, 7);
+    EXPECT_EQ(theme_family_from_key("unknown"), ThemeFamily::Warm);
+    manager_->set_family(ThemeFamily::Warm);
+    QPointer<QStyle> style = qApp->style();
+    for (const auto& sample : added) {
+        const auto family = theme_family_from_key(QLatin1String(sample.key));
+        EXPECT_STREQ(theme_family_keys[static_cast<int>(family)], sample.key);
+        manager_->set_family(family);
+        for (auto mode : {ThemeType::Light, ThemeType::Dark}) {
+            manager_->set_theme(mode);
+            const auto tokens = tokens_for(family, mode);
+            const QString accent = QString::fromLatin1(
+                mode == ThemeType::Light ? sample.light : sample.dark);
+            EXPECT_EQ(tokens.accent.name(), accent);
+            EXPECT_TRUE(qApp->styleSheet().contains(accent));
+            EXPECT_EQ(qApp->palette().color(QPalette::Highlight).name(), accent);
+            EXPECT_TRUE(QFile::exists(tokens.checkbox_checked));
+            EXPECT_TRUE(QFile::exists(tokens.checkbox_unchecked));
+            EXPECT_EQ(style.data(), qApp->style());
         }
     }
 }
@@ -737,42 +849,24 @@ TEST_F(ThemeManagerTest, StatusBadgesStyledInBothModes)
     }
 }
 
-// Grid card "running" badge (UI-RD-002): the prototype renders the active
-// card's 下载中 as bare .task-meta text (no pill background, text-2 color,
-// 13px/400), while the other states are pills. Render the real badge with
-// the real stylesheet and check the painted result, not just the selector
-// text: detection on a normally painted box is impossible, so add the
-// selector one round later and confirm the hit actually covers the corners.
-TEST_F(ThemeManagerTest, RunningBadgeIsPlainTextInBothModes)
+TEST_F(ThemeManagerTest, ActiveBadgeUsesInfoColorAndEtaUsesSecondaryText)
 {
     for (const ThemeType theme : {ThemeType::Light, ThemeType::Dark}) {
         qApp->setStyleSheet(manager_->stylesheet(theme));
-
         QLabel running(QStringLiteral("下载中"));
         running.setObjectName(QStringLiteral("cardStatusBadge"));
         running.setProperty("taskStatus", QStringLiteral("running"));
-        QLabel done(QStringLiteral("已完成"));
-        done.setObjectName(QStringLiteral("cardStatusBadge"));
-        done.setProperty("taskStatus", QStringLiteral("done"));
+        QLabel eta(QStringLiteral("剩余 3分50秒"));
+        eta.setObjectName(QStringLiteral("cardStatusBadge"));
+        eta.setProperty("taskStatus", QStringLiteral("eta"));
         running.show();
-        done.show();
+        eta.show();
         qApp->processEvents();
-
-        // Corner pixel just inside the 9px pill radius: transparent for
-        // the running text, painted for the done pill.
-        auto corner_alpha = [](QLabel& label) {
-            const QImage image = label.grab().toImage().convertToFormat(
-                QImage::Format_ARGB32);
-            const QColor c = image.pixelColor(1, 1);
-            return c.alpha();
-        };
-        EXPECT_EQ(corner_alpha(running), 0)
-                << "running badge must not paint a pill background";
-        EXPECT_GT(corner_alpha(done), 0)
-                << "done badge must keep its pill background";
-
-        EXPECT_EQ(running.font().pixelSize(), 13);
-        EXPECT_EQ(running.font().weight(), QFont::Normal);
+        const auto tokens = tokens_for(manager_->family(), theme);
+        EXPECT_EQ(running.palette().color(QPalette::WindowText), tokens.info);
+        EXPECT_EQ(eta.palette().color(QPalette::WindowText), tokens.text_secondary);
+        EXPECT_EQ(eta.font().pixelSize(), 12);
+        EXPECT_EQ(eta.font().weight(), QFont::Normal);
     }
 }
 
@@ -829,6 +923,7 @@ int main(int argc, char** argv)
         qputenv("QT_QPA_PLATFORM", "offscreen");
     }
     QApplication app(argc, argv);
+    falcon::desktop::install_ui_fonts(app);
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();
 }

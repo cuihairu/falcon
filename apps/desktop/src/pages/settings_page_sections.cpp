@@ -19,11 +19,44 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLocale>
+#include <QPainter>
+#include <QPushButton>
 #include <QValidator>
 #include <QVBoxLayout>
 
 namespace falcon::desktop {
 namespace {
+
+class ThemeSwatch final : public QPushButton {
+public:
+    ThemeSwatch(QColor color, QWidget* parent) : QPushButton(parent), color_(color)
+    {
+        setFixedSize(28, 28);
+        setCheckable(true);
+        setCursor(Qt::PointingHandCursor);
+    }
+
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        const QPoint center(14, 14);
+        if (isChecked() || hasFocus()) {
+            p.setBrush(palette().color(isChecked() ? QPalette::Text : QPalette::Highlight));
+            p.drawEllipse(center, 14, 14);
+            p.setBrush(palette().color(QPalette::Base));
+            p.drawEllipse(center, 12, 12);
+        }
+        p.setBrush(color_);
+        const int radius = underMouse() && !isChecked() ? 11 : 10;
+        p.drawEllipse(center, radius, radius);
+    }
+
+private:
+    QColor color_;
+};
+
 
 /** Stores the speed limit in KB/s while displaying MB/s for larger values. */
 class SpeedLimitSpinBox final : public QSpinBox
@@ -703,8 +736,8 @@ QWidget* SettingsPage::create_appearance_section_widget()
     theme_family_combo_ = new QComboBox(this);
     theme_mode_combo_ = new QComboBox(this);
     task_view_combo_ = new QComboBox(this);
-    for (auto family : {ThemeFamily::Warm, ThemeFamily::Cold, ThemeFamily::Graphite})
-        theme_family_combo_->addItem(ThemeManager::family_name(family));
+    for (int i = 0; i < theme_family_count; ++i)
+        theme_family_combo_->addItem(ThemeManager::family_name(static_cast<ThemeFamily>(i)));
     for (auto mode : {ThemeMode::Light, ThemeMode::Dark, ThemeMode::System})
         theme_mode_combo_->addItem(ThemeManager::mode_name(mode));
     task_view_combo_->addItem(tr("卡片视图（默认）"), true);
@@ -757,22 +790,19 @@ QWidget* SettingsPage::create_appearance_section_widget()
         return container;
     };
 
-    auto* family_row = make_row(tr("主题色"), tr("默认暖橙，可切换冷蓝或石墨绿"));
+    auto* family_row = make_row(tr("主题色"), tr("浅色和深色分别适配"));
     auto* swatches = new QWidget(this);
     auto* swatch_layout = new QHBoxLayout(swatches);
     swatch_layout->setContentsMargins(0, 0, 0, 0);
-    swatch_layout->setSpacing(8);
+    swatch_layout->setSpacing(0);
     theme_family_buttons_ = new QButtonGroup(swatches);
-    const QStringList colors = {"#c2410c", "#2f6fd0", "#0b7d59"};
-    const QStringList names = {tr("暖橙"), tr("冷蓝"), tr("石墨绿")};
-    for (int i = 0; i < colors.size(); ++i) {
-        auto* button = new QPushButton(swatches);
-        button->setAccessibleName(names.at(i));
-        button->setToolTip(names.at(i));
-        button->setCheckable(true);
-        button->setCursor(Qt::PointingHandCursor);
-        button->setFixedSize(26, 26);
-        button->setStyleSheet(QStringLiteral("QPushButton { background: %1; border: 3px solid transparent; border-radius: 13px; } QPushButton:checked { border: 3px solid palette(text); }").arg(colors.at(i)));
+    constexpr QRgb colors[] = {0xe86529, 0x4789eb, 0x159868, 0x9260ed,
+                               0x10aebb, 0xdf4886, 0xefa921};
+    static_assert(sizeof(colors) / sizeof(*colors) == theme_family_count);
+    for (int i = 0; i < theme_family_count; ++i) {
+        auto* button = new ThemeSwatch(QColor::fromRgb(colors[i]), swatches);
+        button->setAccessibleName(theme_family_combo_->itemText(i));
+        button->setToolTip(theme_family_combo_->itemText(i));
         theme_family_buttons_->addButton(button, i);
         swatch_layout->addWidget(button);
         connect(button, &QPushButton::clicked, this, [this, i]() { theme_family_combo_->setCurrentIndex(i); });
@@ -789,20 +819,19 @@ QWidget* SettingsPage::create_appearance_section_widget()
         {tr("浅色"), tr("深色"), tr("跟随系统")});
     theme_mode_segments->setObjectName("themeModeSegmented");
     mode_row->addWidget(theme_mode_segments);
-    auto* stats_row = make_row(
-        tr("侧栏显示下载统计"),
-        tr("在左侧底部显示下载速度和任务数，点击打开统计页"));
-    stats_bar_checkbox_ = new QCheckBox(this);
-    stats_bar_checkbox_->setAccessibleName(tr("侧栏显示下载统计"));
-    stats_bar_checkbox_->setChecked(true);
-    stats_row->addWidget(stats_bar_checkbox_);
-    connect(stats_bar_checkbox_, &QCheckBox::toggled, this,
-            &SettingsPage::stats_bar_toggled);
+    auto* stats_row = make_row(tr("状态栏位置"), tr("侧栏显示实时速度，窗口底部可查看详细状态"));
+    auto* position = new QComboBox(this);
+    position->addItems({tr("侧栏底部"), tr("窗口底部")});
+    position->hide();
+    stats_row->addWidget(make_segments(status_position_buttons_, position,
+                                      {tr("侧栏底部"), tr("窗口底部")}));
+    connect(status_position_buttons_, &QButtonGroup::idClicked, this,
+            [this](int id) { emit stats_bar_toggled(id == 0); });
     current_theme_label_ = new QLabel(this);
     current_theme_label_->hide();
     auto* view_row = make_row(tr("任务列表视图"), QString());
     view_row->addWidget(make_segments(task_view_buttons_, task_view_combo_,
-                                      {tr("卡片视图（默认）"), tr("列表视图")}));
+                                      {tr("卡片"), tr("列表")}));
     connect(theme_family_combo_, &QComboBox::currentIndexChanged, this,
             [this](int index) { emit theme_family_changed(index); });
     connect(theme_mode_combo_, &QComboBox::currentIndexChanged, this,

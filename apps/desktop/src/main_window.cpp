@@ -1,3 +1,4 @@
+#include <algorithm>
 /**
  * @file main_window.cpp
  * @brief 主窗口实现
@@ -11,6 +12,9 @@
 #include "widgets/speed_float_widget.hpp"
 #include "navigation/sidebar.hpp"
 #include "pages/download_page.hpp"
+#include "pages/upload_page.hpp"
+#include "pages/library_page.hpp"
+#include "pages/communication_pages.hpp"
 #include "pages/download_stats_page.hpp"
 #include "pages/cloud_page.hpp"
 #include "pages/discovery_page.hpp"
@@ -41,6 +45,7 @@
 #include <QWidget>
 #include <QDialog>
 #include <QApplication>
+#include <QInputDialog>
 #include <QEvent>
 #include <QMouseEvent>
 #include <QWindow>
@@ -186,9 +191,7 @@ MainWindow::MainWindow(QWidget* parent)
     const QString mode_str = settings.value("theme_mode",
                                             settings.value("theme", "light")).toString();
     settings.endGroup();
-    theme_manager_->set_family(family_str == "cold" ? ThemeFamily::Cold
-                                : (family_str == "graphite" ? ThemeFamily::Graphite
-                                                            : ThemeFamily::Warm));
+    theme_manager_->set_family(theme_family_from_key(family_str));
     theme_manager_->set_theme_mode(
         mode_str == "system" ? ThemeMode::System
         : (mode_str == "dark" ? ThemeMode::Dark : ThemeMode::Light));
@@ -258,6 +261,11 @@ void MainWindow::setup_ui()
     // 创建底部状态栏
     status_bar_ = new StatusBar(this);
     main_layout->addWidget(status_bar_);
+    connect(status_bar_, &StatusBar::rateClicked, this, &MainWindow::edit_rate_limit);
+    connect(status_bar_, &StatusBar::pageRequested, this, [this](const QString& key) {
+        if (key == "seeding" || key == "active-uploads") open_workspace_page(key);
+        else side_bar_->activate_page(key);
+    });
 
     // 无边框窗口边缘缩放必须监听 qApp 级事件（见 eventFilter 注释）
     qApp->installEventFilter(this);
@@ -353,40 +361,64 @@ void MainWindow::create_top_bar()
     connect(top_bar_, &TopBar::searchResultActivated,
             this, &MainWindow::activate_global_search_result);
     connect(top_bar_, &TopBar::webSearchRequested, this, [this](const QString& text) {
-        const QString query = text.trimmed();
-        if (query.isEmpty()) return;
-        QUrl url(QStringLiteral("https://www.google.com/search"));
-        QUrlQuery parameters;
-        parameters.addQueryItem(QStringLiteral("q"), query);
-        url.setQuery(parameters);
-        QDesktopServices::openUrl(url);
+        side_bar_->activate_discovery();
+        if (!text.trimmed().isEmpty()) discovery_page_->search_keyword(text.trimmed());
     });
-
-    // Keep download-list filtering separate; table and grid views share this filter.
-    connect(top_bar_, &TopBar::downloadFilterRequested, this, [this](const QString& text) {
-        if (download_page_) {
-            side_bar_->activate_downloading_tab();
-            download_page_->set_text_filter(text);
-        }
+    connect(top_bar_, &TopBar::sidebarToggled, this, [this] {
+        side_bar_->setVisible(side_bar_->isHidden());
+        sync_status_position();
     });
-
-    // 视图切换 → 下载页表格/网格互切
-    connect(top_bar_, &TopBar::viewToggleClicked, this, [this]() {
-        if (download_page_) {
-            download_page_->toggle_display_style();
-        }
+    connect(top_bar_, &TopBar::loginClicked, this, &MainWindow::open_login_dialog);
+    connect(top_bar_, &TopBar::accountClicked, this, [this] { side_bar_->activate_page("account"); });
+    connect(top_bar_, &TopBar::messagesClicked, this, [this] { side_bar_->activate_page("messages"); });
+    auto* refresh = new QAction(tr("刷新任务"), this);
+    refresh->setShortcut(QKeySequence::Refresh);
+    connect(refresh, &QAction::triggered, this, [this] {
+        if (download_service_) download_service_->request_refresh();
     });
+    addAction(refresh);
+}
 
-    // 手动刷新:事件驱动下的兜底(用户感知数据陈旧时)
-    connect(top_bar_, &TopBar::refreshClicked, this, [this]() {
-        if (download_service_) {
-            download_service_->request_refresh();
-        }
-    });
+void MainWindow::sync_account_navigation()
+{
+    const bool enabled = settings_page_->is_account_feature_enabled();
+    const bool signed_in = account_client_ && account_client_->is_signed_in();
+    top_bar_->set_account_state(enabled, signed_in);
+    side_bar_->set_account_features_visible(enabled);
+    side_bar_->set_signed_in(signed_in);
+    if (library_) {
+        const auto identity = signed_in ? account_client_->identity() : AccountIdentity{};
+        library_->set_identity(identity.falcon_id, identity.nickname);
+    }
+    if ((!signed_in || !enabled) && (content_stack_->currentWidget() == messages_ ||
+                       content_stack_->currentIndex() == PAGE_ACCOUNT ||
+                       content_stack_->currentIndex() == PAGE_FRIENDS)) {
+        side_bar_->activate_downloading_tab();
+    }
+}
 
-    // 视图切换钮仅对下载页有意义,其他页禁用(避免无效点击)
-    // connect 移至 create_content_area:content_stack_ 在彼处才创建,
-    // 此处传 nullptr 连接从未生效(Qt 报 invalid nullptr parameter)
+void MainWindow::sync_status_position()
+{
+    const bool sidebar = settings_page_->is_stats_bar_enabled() && !side_bar_->isHidden();
+    side_bar_->set_stats_bar_visible(sidebar);
+    status_bar_->set_groups_enabled(settings_page_->is_cross_device_feature_enabled(),
+                                    settings_page_->is_account_feature_enabled());
+    status_bar_->setVisible(!sidebar);
+    top_bar_->set_sidebar_expanded(!side_bar_->isHidden());
+}
+
+void MainWindow::edit_rate_limit(bool upload)
+{
+    bool ok = false;
+    const int current = upload ? settings_page_->get_global_upload_speed_limit()
+                               : settings_page_->get_global_speed_limit();
+    const int limit = QInputDialog::getInt(this, upload ? tr("上传限速") : tr("下载限速"),
+        tr("全局限速（KB/s，0 表示不限速）"), current, 0, 1024 * 1024, 1, &ok);
+    if (!ok) return;
+    if (upload) settings_page_->set_global_upload_speed_limit(limit);
+    else settings_page_->set_global_speed_limit(limit);
+    save_settings();
+    apply_settings_to_runtime();
 }
 
 void MainWindow::update_global_search_results(const QString& query, int raw_category)
@@ -1002,6 +1034,8 @@ void MainWindow::ensure_account_client()
         account_client_->set_server_url(url);
     }
     account_client_->restore_local_session();
+    connect(account_client_, &AccountClient::signed_in, this, &MainWindow::sync_account_navigation);
+    connect(account_client_, &AccountClient::signed_out, this, &MainWindow::sync_account_navigation);
     connect(account_client_, &AccountClient::signed_out, this,
             [this]() { refresh_proto_pages(); });
 }
@@ -1043,6 +1077,8 @@ bool MainWindow::add_download_task(const QString& url, bool start_immediately,
 void MainWindow::create_side_bar()
 {
     side_bar_ = new SideBar(this);
+    connect(side_bar_, &SideBar::rateClicked, this, &MainWindow::edit_rate_limit);
+    connect(side_bar_, &SideBar::pageRequested, this, &MainWindow::open_workspace_page);
 
     // 连接侧边栏信号到页面切换
     // 每个 tab 各自设置视图模式,不再经 downloadClicked 无条件重置
@@ -1061,11 +1097,8 @@ void MainWindow::create_side_bar()
         }
     });
 
-    connect(side_bar_, &SideBar::sharingTabClicked, this, [this]() {
-        content_stack_->setCurrentIndex(PAGE_DOWNLOAD);
-        if (download_page_) {
-            download_page_->set_view_mode(DownloadViewMode::Sharing);
-        }
+    connect(side_bar_, &SideBar::sharingTabClicked, this, [this] {
+        open_workspace_page("uploading");
     });
 
     connect(side_bar_, &SideBar::cloudClicked, this, [this]() {
@@ -1114,16 +1147,46 @@ void MainWindow::create_side_bar()
     });
 }
 
+void MainWindow::open_workspace_page(const QString& key)
+{
+    const auto route = key == "seeding" || key == "active-uploads" ? QStringLiteral("uploading") : key;
+    if (route == "share-management" || route == "catalog" || route == "profile" ||
+        route == "favorites" || route == "following") {
+        library_->open(route);
+        content_stack_->setCurrentWidget(library_);
+        return;
+    }
+    if (route == "messages") {
+        if (!account_client_->is_signed_in()) return;
+        account_client_->fetch_friends();
+    }
+    if (route == "uploading") upload_page_->reset_filters(key == "seeding", key == "active-uploads");
+    for (int i = PAGE_DOWNLOAD_STATS + 1; i < content_stack_->count(); ++i) {
+        auto* page = content_stack_->widget(i);
+        if (page->property("route").toString() == route) {
+            content_stack_->setCurrentWidget(page);
+            side_bar_->select_page(route);
+            return;
+        }
+    }
+}
+
 void MainWindow::create_content_area()
 {
     content_stack_ = new QStackedWidget(this);
+    // Hidden pages must not force a larger minimum size on the whole window.
+    content_stack_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     create_pages();
 
-    // 视图切换钮仅对下载页有意义,其他页禁用(避免无效点击);
-    // 自 create_top_bar 移入——content_stack_ 在此才创建
     connect(content_stack_, &QStackedWidget::currentChanged, this, [this](int index) {
-        if (top_bar_) {
-            top_bar_->set_view_toggle_enabled(index == PAGE_DOWNLOAD);
+        const QStringList routes = {"download-card", "cloud", "discovery", "recycle",
+            "settings", "cross-device", "nas-nodes", "airdrop", "nas-nodes", "account",
+            "friends", "share-groups", "share-records", "download-card"};
+        if (index == PAGE_DOWNLOAD) side_bar_->set_active_download_tab(static_cast<int>(download_page_->view_mode()));
+        else if (index >= 0 && index < routes.size()) side_bar_->select_page(routes.at(index));
+        else if (index >= 0) {
+            const auto route = content_stack_->widget(index)->property("route").toString();
+            side_bar_->select_page(route == "catalog" ? QString("discovery") : route);
         }
     });
 }
@@ -1133,6 +1196,9 @@ void MainWindow::create_pages()
     // 下载页面
     download_page_ = new DownloadPage(this);
     content_stack_->addWidget(download_page_);
+    connect(download_page_, &DownloadPage::stats_requested, this, [this]() {
+        content_stack_->setCurrentIndex(PAGE_DOWNLOAD_STATS);
+    });
     connect(download_page_, &DownloadPage::new_task_requested,
             this, &MainWindow::on_new_task_requested);
     connect(download_page_, &DownloadPage::remove_task_requested,
@@ -1237,7 +1303,10 @@ void MainWindow::create_pages()
     connect(discovery_page_, &DiscoveryPage::direct_download_requested,
             this, &MainWindow::on_direct_download_requested);
     connect(discovery_page_, &DiscoveryPage::manage_engines_requested,
-            this, [this]() { content_stack_->setCurrentIndex(PAGE_SETTINGS); });
+            this, [this]() {
+                content_stack_->setCurrentIndex(PAGE_SETTINGS);
+                settings_page_->show_search_engines();
+            });
 
     // 回收站页面（操作转发 DownloadService，trash_changed 回来后刷新）
     trash_page_ = new TrashPage(this);
@@ -1283,13 +1352,15 @@ void MainWindow::create_pages()
     connect(settings_page_, &SettingsPage::cross_device_feature_toggled, this,
             [this](bool enabled) {
                 side_bar_->set_cross_device_visible(enabled);
+                sync_status_position();
                 QSettings settings;
                 settings.beginGroup("desktop");
                 settings.setValue("cross_device_feature_enabled", enabled);
                 settings.endGroup();
                 if (!enabled) {
                     const int current = content_stack_->currentIndex();
-                    if (current == PAGE_CROSS_DEVICE || current == PAGE_NAS_NODES
+                    if (content_stack_->currentWidget()->property("route") == "nearby" ||
+                        current == PAGE_CROSS_DEVICE || current == PAGE_NAS_NODES
                         || current == PAGE_NAS_WEB) {
                         content_stack_->setCurrentIndex(PAGE_DOWNLOAD);
                     }
@@ -1297,14 +1368,16 @@ void MainWindow::create_pages()
             });
     connect(settings_page_, &SettingsPage::account_feature_toggled, this,
             [this](bool enabled) {
-                side_bar_->set_account_features_visible(enabled);
+                sync_account_navigation();
+                sync_status_position();
                 QSettings settings;
                 settings.beginGroup("desktop");
                 settings.setValue("account_feature_enabled", enabled);
                 settings.endGroup();
                 if (!enabled) {
                     const int current = content_stack_->currentIndex();
-                    if (current == PAGE_ACCOUNT || current == PAGE_FRIENDS
+                    if (content_stack_->currentWidget() == messages_ || content_stack_->currentWidget() == library_ ||
+                        current == PAGE_ACCOUNT || current == PAGE_FRIENDS
                         || current == PAGE_AIRDROP || current == PAGE_SHARE_GROUPS
                         || current == PAGE_SHARE_RECORDS) {
                         content_stack_->setCurrentIndex(PAGE_DOWNLOAD);
@@ -1313,7 +1386,7 @@ void MainWindow::create_pages()
             });
     connect(settings_page_, &SettingsPage::stats_bar_toggled, this,
             [this](bool enabled) {
-                side_bar_->set_stats_bar_visible(enabled);
+                sync_status_position();
                 QSettings settings;
                 settings.beginGroup("desktop");
                 settings.setValue("stats_bar_enabled", enabled);
@@ -1335,7 +1408,7 @@ void MainWindow::create_pages()
     connect(settings_page_, &SettingsPage::settings_changed, this, [this]() {
         save_settings();
         apply_settings_to_runtime();
-        side_bar_->set_stats_bar_visible(settings_page_->is_stats_bar_enabled());
+        sync_status_position();
     });
     // 设置页三级切换：模式（浅色/深色/跟随系统）与家族（三家族）分别
     // 落盘热生效（沿浮窗/双击行为范式，不等「应用」按钮）
@@ -1441,6 +1514,7 @@ void MainWindow::create_pages()
     // 设备节；登录/登出/资料更新经客户端信号刷新本页。
     ensure_account_client();
     account_page->set_account_client(account_client_);
+    connect(account_page, &proto::AccountPage::home_requested, this, [this] { open_workspace_page("profile"); });
     connect(account_page, &proto::AccountPage::edit_profile_requested,
             this, [this]() { open_edit_profile_dialog(); });
     connect(account_page, &proto::AccountPage::change_email_requested, this,
@@ -1476,6 +1550,68 @@ void MainWindow::create_pages()
     content_stack_->addWidget(download_stats_page_);
     connect(download_stats_page_, &DownloadStatsPage::back_requested,
             this, [this]() { content_stack_->setCurrentIndex(PAGE_DOWNLOAD); });
+
+    upload_page_ = new UploadPage(false, this);
+    upload_history_page_ = new UploadPage(true, this);
+    for (auto* page : {upload_page_, upload_history_page_}) {
+        content_stack_->addWidget(page);
+        connect(page, &UploadPage::limit_requested, this, [this] { edit_rate_limit(true); });
+        connect(page, &UploadPage::stop_requested, download_page_, &DownloadPage::stop_seeding_requested);
+        connect(page, &UploadPage::details_requested, download_page_, &DownloadPage::file_details_requested);
+    }
+
+    library_ = new LibraryPage(this);
+    content_stack_->addWidget(library_);
+    connect(library_, &LibraryPage::route_changed, this, [this](const QString& route) {
+        if (content_stack_->currentWidget() == library_)
+            side_bar_->select_page(route == "catalog" || route == "resource" ? QString("discovery") : route);
+    });
+    connect(library_, &LibraryPage::counts_changed, this, [this](int following, int favorites) {
+        side_bar_->set_count("following", following);
+        side_bar_->set_count("favorites", favorites);
+    });
+    connect(library_, &LibraryPage::download_requested, this, [this](const QString& url) {
+        show_add_download_dialog(UrlDetector::parse_url(url), nullptr);
+    });
+    connect(library_, &LibraryPage::locate_requested, download_page_, &DownloadPage::open_task_folder);
+    connect(discovery_page_, &DiscoveryPage::catalog_requested, this, [this] { open_workspace_page("catalog"); });
+    connect(download_page_, &DownloadPage::publish_requested, this, [this](const QString& path) {
+        if (active_daemon_config_ && !daemon_is_loopback()) {
+            QMessageBox::warning(this, tr("发布资源"), tr("请先将远程文件取回本机。"));
+            return;
+        }
+        open_workspace_page("share-management");
+        library_->publish(path);
+    });
+    connect(account_client_, &AccountClient::profile_loaded, this, &MainWindow::sync_account_navigation);
+    messages_ = new MessagesPage(this);
+    content_stack_->addWidget(messages_);
+    connect(messages_, &MessagesPage::unread_changed, side_bar_, &SideBar::set_unread_count);
+    connect(messages_, &MessagesPage::unread_changed, top_bar_, &TopBar::set_unread_count);
+    connect(messages_, &MessagesPage::transfer_requested, this, [this] { content_stack_->setCurrentIndex(PAGE_AIRDROP); });
+    connect(account_client_, &AccountClient::signed_out, messages_, &MessagesPage::reset);
+    connect(account_client_, &AccountClient::friends_loaded, this, [this](qint64, const QList<FriendUser>& users) {
+        if (!account_client_->is_signed_in()) return;
+        auto contacts = users;
+        for (const auto& local : LocalStore::instance().friends()) {
+            const auto found = std::find_if(contacts.cbegin(), contacts.cend(), [&local](const FriendUser& user) {
+                return user.falcon_id == local.id;
+            });
+            if (found == contacts.cend()) contacts.append(FriendUser{local.id, local.name, false});
+        }
+        messages_->set_contacts(contacts);
+    });
+    connect(friends_page, &proto::FriendsPage::chat_requested, this, [this](const QString& id) {
+        open_workspace_page("messages");
+        messages_->select_contact(id);
+    });
+    auto* nearby = new NearbyPage(this);
+    content_stack_->addWidget(nearby);
+    connect(nearby, &NearbyPage::pair_requested, this, &MainWindow::open_pair_code_dialog);
+    connect(nearby, &NearbyPage::add_node_requested, this, &MainWindow::open_add_node_dialog);
+    connect(nearby, &NearbyPage::transfer_requested, this, [this] { content_stack_->setCurrentIndex(PAGE_AIRDROP); });
+    connect(nearby, &NearbyPage::storage_requested, this, [this] { content_stack_->setCurrentIndex(PAGE_NAS_NODES); });
+    connect(nas_nodes_page, &proto::NasNodesPage::web_requested, this, [this] { content_stack_->setCurrentIndex(PAGE_NAS_WEB); });
 
     const auto stage_cloud_upload = [this](const QString& path) {
         if (active_daemon_config_ && !daemon_is_loopback()) {

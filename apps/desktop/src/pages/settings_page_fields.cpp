@@ -47,10 +47,8 @@ void SettingsPage::set_account_feature_enabled(bool enabled)
 
 void SettingsPage::set_stats_bar_enabled(bool enabled)
 {
-    if (stats_bar_checkbox_) {
-        const QSignalBlocker block(*stats_bar_checkbox_);
-        stats_bar_checkbox_->setChecked(enabled);
-    }
+    if (status_position_buttons_)
+        status_position_buttons_->button(enabled ? 0 : 1)->setChecked(true);
 }
 
 void SettingsPage::set_default_download_dir(const QString& path)
@@ -182,20 +180,9 @@ void SettingsPage::set_theme_family_display(int family)
 {
     if (theme_family_buttons_ && theme_family_buttons_->button(family))
         theme_family_buttons_->button(family)->setChecked(true);
-    if (current_theme_family_label_) {
-        switch (family) {
-            case 0:
-                current_theme_family_label_->setText(tr("暖橙（默认）"));
-                break;
-            case 1:
-                current_theme_family_label_->setText(tr("冷蓝"));
-                break;
-            case 2:
-                current_theme_family_label_->setText(tr("石墨绿"));
-                break;
-            default:
-                break;
-        }
+    if (current_theme_family_label_ && theme_family_combo_ &&
+        family >= 0 && family < theme_family_combo_->count()) {
+        current_theme_family_label_->setText(theme_family_combo_->itemText(family));
     }
     if (theme_family_combo_ && family >= 0 &&
         family < theme_family_combo_->count() &&
@@ -267,7 +254,7 @@ bool SettingsPage::is_account_feature_enabled() const
 
 bool SettingsPage::is_stats_bar_enabled() const
 {
-    return stats_bar_checkbox_ && stats_bar_checkbox_->isChecked();
+    return status_position_buttons_ && status_position_buttons_->checkedId() == 0;
 }
 
 int SettingsPage::get_clipboard_detection_delay() const

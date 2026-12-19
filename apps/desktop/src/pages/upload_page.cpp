@@ -1,0 +1,426 @@
+#include "upload_page.hpp"
+
+#include "utils/format_utils.hpp"
+#include "utils/icon_utils.hpp"
+#include "widgets/ui_components.hpp"
+
+#include <QComboBox>
+#include <QDateTime>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFileInfo>
+#include <QHeaderView>
+#include <QMenu>
+#include <QMap>
+#include <QStyle>
+#include <QMessageBox>
+#include <QShowEvent>
+#include <QSignalBlocker>
+#include <QTableWidget>
+#include <QToolButton>
+#include <QUrl>
+#include <algorithm>
+
+namespace falcon::desktop {
+namespace {
+using Snapshot = UploadPage::Snapshot;
+
+enum State { All, Sending, Waiting, Paused, Failed };
+
+State state(const Snapshot& t)
+{
+    if (t.status == falcon::TaskStatus::Failed) return Failed;
+    if (t.status == falcon::TaskStatus::Paused) return Paused;
+    return t.upload_active ? Sending : Waiting;
+}
+
+QString protocol(const Snapshot& t)
+{
+    const auto scheme = QUrl(QString::fromStdString(t.url)).scheme();
+    if (scheme == "p2sp") return QStringLiteral("P2SP");
+    if (scheme == "magnet" || scheme == "bt" || t.seed_total_size ||
+        t.seeding_active || !t.seed_stop_reason.empty()) return QStringLiteral("BT");
+    return scheme.isEmpty() ? QStringLiteral("P2P") : scheme.toUpper();
+}
+
+QString filename(const Snapshot& t)
+{
+    const auto name = QFileInfo(QString::fromStdString(t.output_path)).fileName();
+    if (!name.isEmpty()) return name;
+    const auto remote = QUrl(QString::fromStdString(t.url)).fileName();
+    return remote.isEmpty() ? QObject::tr("任务 %1").arg(t.id) : remote;
+}
+
+QString reason(const Snapshot& t)
+{
+    if (t.seed_stop_reason == "limit_reached") return QObject::tr("达到做种目标");
+    if (t.seed_stop_reason == "manual") return QObject::tr("手动停止");
+    return t.seed_stop_reason.empty() ? QObject::tr("已结束") : QString::fromStdString(t.seed_stop_reason);
+}
+
+QString limit_text(int kb)
+{
+    return kb > 0 ? fmt::speed(static_cast<quint64>(kb) * 1024) : QObject::tr("不限速");
+}
+} // namespace
+
+bool UploadPage::is_upload(const Snapshot& t)
+{
+    return t.upload_active || t.seeding_active ||
+        ((t.status == falcon::TaskStatus::Paused || t.status == falcon::TaskStatus::Failed) &&
+         t.seed_uploaded_bytes > 0 && t.seed_stop_reason.empty());
+}
+
+bool UploadPage::is_history(const Snapshot& t)
+{
+    return !is_upload(t) && (!t.seed_stop_reason.empty() ||
+        (t.status == falcon::TaskStatus::Completed && t.seed_uploaded_bytes > 0));
+}
+
+UploadPage::UploadPage(bool history, QWidget* parent)
+    : QWidget(parent), history_(history)
+{
+    setProperty("route", history ? "upload-history" : "uploading");
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(24, 22, 24, 24);
+    layout->setSpacing(14);
+    auto* header = ui::page_header(history ? tr("上传历史") : tr("上传任务"), this);
+    auto* analysis = ui::button(tr("上传分析"), this);
+    connect(analysis, &QPushButton::clicked, this, &UploadPage::show_analysis);
+    header->addWidget(analysis);
+    if (!history) {
+        limit_ = ui::button({}, this);
+        connect(limit_, &QPushButton::clicked, this, &UploadPage::limit_requested);
+        header->addWidget(limit_);
+        set_limit(0);
+    }
+    layout->addLayout(header);
+    labels_ = history ? QStringList{tr("全部"), "BT", "P2SP"}
+                      : QStringList{tr("全部"), tr("正在上传"), tr("等待连接"), tr("已暂停"), tr("失败")};
+    auto* filters = new QHBoxLayout;
+    tabs_ = new QButtonGroup(this);
+    filters->addWidget(ui::tabs(tabs_, labels_, this, history));
+    connect(tabs_, &QButtonGroup::idClicked, this, &UploadPage::refresh);
+    filters->addStretch();
+    layout->addLayout(filters);
+    if (!history) {
+        filters = new QHBoxLayout;
+        filters->setSpacing(8);
+        layout->addLayout(filters);
+        filters->addWidget(ui::label(tr("类型"), this));
+        kind_ = new QComboBox(this);
+        kind_->setObjectName("workspaceCombo");
+        kind_->addItems({tr("全部类型"), tr("下载时上传"), tr("完成后做种")});
+        connect(kind_, &QComboBox::currentIndexChanged, this, &UploadPage::refresh);
+        filters->addWidget(kind_);
+        filters->addWidget(ui::label(tr("协议"), this));
+        protocol_ = new QComboBox(this);
+        protocol_->setObjectName("workspaceCombo");
+        protocol_->addItems({tr("全部协议"), "BT", "P2SP"});
+        connect(protocol_, &QComboBox::currentIndexChanged, this, &UploadPage::refresh);
+        filters->addWidget(protocol_);
+        clear_ = ui::button(tr("清除筛选"), this, "quietAction");
+        connect(clear_, &QPushButton::clicked, this, [this] { reset_filters(); });
+        filters->addWidget(clear_);
+        filters->addStretch();
+    }
+    query_ = ui::search_field(tr("搜索资源名称"), this);
+    query_->setFixedWidth(190);
+    connect(query_, &QLineEdit::textChanged, this, &UploadPage::refresh);
+    filters->addWidget(query_);
+
+    table_ = new QTableWidget(0, 6, this);
+    table_->setObjectName("taskTable");
+    new ui::TableCorners(table_);
+    table_->setShowGrid(false);
+    table_->setSelectionMode(QAbstractItemView::SingleSelection);
+    table_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table_->setWordWrap(false);
+    table_->verticalHeader()->hide();
+    table_->verticalHeader()->setDefaultSectionSize(history ? 65 : 69);
+    table_->horizontalHeader()->setDefaultAlignment(Qt::AlignVCenter | Qt::AlignLeft);
+    table_->horizontalHeader()->setHighlightSections(false);
+    table_->horizontalHeader()->setMinimumSectionSize(64);
+    table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    table_->setHorizontalHeaderLabels(history
+        ? QStringList{tr("资源名称"), tr("方式"), tr("已上传"), tr("持续时间"), tr("结束时间"), tr("结束原因")}
+        : QStringList{tr("资源名称"), tr("上传速度"), tr("已上传"), tr("连接数"), tr("状态"), tr("操作")});
+    const QList<int> widths = history ? QList<int>{76, 96, 126, 136, 135}
+                                      : QList<int>{126, 94, 80, 108, 126};
+    for (int i = 0; i < widths.size(); ++i) table_->setColumnWidth(i + 1, widths[i]);
+    connect(table_, &QTableWidget::cellDoubleClicked, this, [this](int row, int) {
+        if (const auto* task = find_task(table_->item(row, 0)->data(Qt::UserRole).toULongLong())) {
+            const auto copy = *task;
+            emit details_requested(copy);
+        }
+    });
+    layout->addWidget(table_, 1);
+    empty_ = ui::label({}, this, "workspaceEmpty");
+    empty_->setAlignment(Qt::AlignCenter);
+    empty_->setWordWrap(true);
+    empty_->setMinimumHeight(188);
+    layout->addWidget(empty_);
+    layout->addStretch(0);
+    refresh();
+}
+
+void UploadPage::set_limit(int kb_per_second)
+{
+    limit_kb_ = kb_per_second;
+    if (limit_) limit_->setText(tr("全局限速 · %1").arg(limit_text(limit_kb_)));
+    if (isVisible()) refresh();
+}
+
+void UploadPage::set_tasks(const std::vector<Snapshot>& tasks)
+{
+    auto previous = std::move(tasks_);
+    tasks_.clear();
+    for (const auto& task : tasks) {
+        if (!is_upload(task) && !is_history(task)) continue;
+        tasks_.push_back(task);
+        if (!history_) continue;
+        const auto it = std::find_if(previous.begin(), previous.end(), [&](const auto& old) {
+            return task.id == old.id && task.url == old.url;
+        });
+        if (it == previous.end() || is_upload(task)) observed_stops_.remove(task.id);
+        else if (is_upload(*it) && is_history(task))
+            observed_stops_[task.id] = QDateTime::currentDateTime().toString("MM-dd HH:mm");
+    }
+    if (isVisible()) refresh();
+}
+
+void UploadPage::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    refresh();
+}
+
+void UploadPage::reset_filters(bool seeds_only, bool active_only)
+{
+    tabs_->button(active_only && !history_ ? Sending : All)->setChecked(true);
+    if (kind_) {
+        const QSignalBlocker hold_kind(kind_), hold_protocol(protocol_);
+        kind_->setCurrentIndex(seeds_only ? 2 : 0);
+        protocol_->setCurrentIndex(0);
+    }
+    const QSignalBlocker hold_query(query_);
+    query_->clear();
+    refresh();
+}
+
+const UploadPage::Snapshot* UploadPage::find_task(falcon::TaskId id) const
+{
+    for (const auto& task : tasks_) if (task.id == id) return &task;
+    return nullptr;
+}
+
+void UploadPage::refresh()
+{
+    const auto filter = tabs_->checkedId();
+    const auto search = query_->text().trimmed();
+    int counts[5]{};
+    int row = 0;
+    for (const auto& task : tasks_) {
+        if (history_ != is_history(task) || !filename(task).contains(search, Qt::CaseInsensitive)) continue;
+        if (history_) {
+            if (filter != All && protocol(task) != labels_.at(filter)) continue;
+        } else {
+            if (kind_->currentIndex() && kind_->currentIndex() != (task.seeding_active ? 2 : 1)) continue;
+            if (protocol_->currentIndex() && protocol_->currentText() != protocol(task)) continue;
+            ++counts[All];
+            ++counts[state(task)];
+            if (filter != All && state(task) != filter) continue;
+        }
+        if (row >= table_->rowCount()) table_->insertRow(row);
+        auto* key = table_->item(row, 0);
+        const bool replace = !key || key->data(Qt::UserRole).toULongLong() != task.id ||
+                             key->data(Qt::UserRole + 1).toString() != filename(task) ||
+                             key->data(Qt::UserRole + 2).toBool() != task.seeding_active;
+        fill_row(row++, task, replace);
+    }
+    if (!history_) {
+        for (int i = 0; i < labels_.size(); ++i)
+            tabs_->button(i)->setText(labels_[i] + " " + QString::number(counts[i]));
+        clear_->setVisible(filter != All || !search.isEmpty() ||
+                           kind_->currentIndex() || protocol_->currentIndex());
+    }
+    table_->setRowCount(row);
+    table_->setMaximumHeight(table_->horizontalHeader()->sizeHint().height() +
+                             table_->verticalHeader()->length() + 2 * table_->frameWidth());
+    table_->setVisible(row > 0);
+    empty_->setVisible(row == 0);
+    const bool filtered = !search.isEmpty() || filter != All ||
+                          (kind_ && (kind_->currentIndex() || protocol_->currentIndex()));
+    empty_->setText(filtered ? tr("没有匹配的资源，试试其他筛选条件。")
+             : history_ ? tr("还没有上传记录。做种结束后，可以在这里查看上传量和结束原因。")
+                        : tr("暂无上传任务。下载时向其他节点上传或完成后做种的资源会显示在这里。"));
+}
+
+void UploadPage::fill_row(int row, const Snapshot& t, bool new_row)
+{
+    if (new_row) {
+        auto* key = new QTableWidgetItem;
+        key->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(t.id));
+        key->setData(Qt::UserRole + 1, filename(t));
+        key->setData(Qt::UserRole + 2, t.seeding_active);
+        table_->setItem(row, 0, key);
+        auto* file = new QWidget(table_);
+        auto* line = new QHBoxLayout(file);
+        line->setContentsMargins(2, 0, 2, 0);
+        line->setSpacing(10);
+        line->addWidget(ui::file_mark(QFileInfo(filename(t)).suffix(), file, 36));
+        auto* names = new QVBoxLayout;
+        names->setSpacing(3);
+        names->setAlignment(Qt::AlignVCenter);
+        auto* name = new ui::ElidedLabel(filename(t), file);
+        name->setObjectName("workspaceStrong");
+        names->addWidget(name);
+        if (!history_) {
+            const auto description = protocol(t) + " · " +
+                (t.seeding_active ? tr("完成后做种") : tr("下载时上传"));
+            names->addWidget(ui::label(description, file, "workspaceMeta"));
+        }
+        line->addLayout(names, 1);
+        table_->setCellWidget(row, 0, file);
+        if (!history_) {
+            auto* rate = new QWidget(table_);
+            auto* rate_layout = new QVBoxLayout(rate);
+            rate_layout->setContentsMargins(0, 0, 0, 0);
+            rate_layout->setSpacing(1);
+            rate_layout->setAlignment(Qt::AlignVCenter | Qt::AlignLeft);
+            rate_layout->addWidget(ui::label({}, rate, "uploadRate"));
+            auto* cap = ui::button({}, rate, "uploadLimit");
+            connect(cap, &QPushButton::clicked, this, &UploadPage::limit_requested);
+            rate_layout->addWidget(cap);
+            table_->setCellWidget(row, 1, rate);
+
+            auto* status = new QWidget(table_);
+            auto* badge = new QHBoxLayout(status);
+            badge->setContentsMargins(0, 0, 0, 0);
+            badge->setAlignment(Qt::AlignVCenter | Qt::AlignLeft);
+            badge->addWidget(ui::label({}, status, "cardStatusBadge"));
+            table_->setCellWidget(row, 4, status);
+
+            auto* controls = new QWidget(table_);
+            auto* actions = new QHBoxLayout(controls);
+            actions->setContentsMargins(0, 0, 0, 0);
+            actions->setSpacing(2);
+            actions->setAlignment(Qt::AlignVCenter | Qt::AlignLeft);
+            auto* details = ui::button(tr("详情"), controls);
+            connect(details, &QPushButton::clicked, this, [this, id = t.id] {
+                if (const auto* current = find_task(id)) {
+                    const auto copy = *current;
+                    emit details_requested(copy);
+                }
+            });
+            actions->addWidget(details);
+            auto* more = new QToolButton(controls);
+            more->setObjectName("cardActionButton");
+            more->setIcon(icons::themed(icons::Id::MoreHorizontal, icons::ColorRole::TextSecondary));
+            more->setFixedSize(26, 26);
+            more->setToolTip(tr("更多操作"));
+            connect(more, &QToolButton::clicked, this, [this, id = t.id, more] {
+                show_actions(id, more->mapToGlobal(more->rect().bottomLeft()));
+            });
+            actions->addWidget(more);
+            table_->setCellWidget(row, 5, controls);
+        }
+    }
+    const auto set_value = [&](int column, const QString& text, const QString& hint = QString()) {
+        auto* item = table_->item(row, column);
+        if (!item) {
+            item = new QTableWidgetItem;
+            table_->setItem(row, column, item);
+        }
+        item->setText(text);
+        item->setToolTip(hint.isEmpty() ? text : hint);
+    };
+    set_value(2, fmt::bytes(t.seed_uploaded_bytes));
+    if (history_) {
+        set_value(1, protocol(t));
+        set_value(3, t.seeded_seconds > 0 ? fmt::duration(static_cast<quint64>(t.seeded_seconds)) : tr("—"));
+        set_value(4, observed_stops_.value(t.id, tr("—")),
+                  observed_stops_.contains(t.id) ? tr("本次运行中观察到的停止时间") : tr("引擎未提供结束时间"));
+        set_value(5, reason(t));
+        return;
+    }
+    auto* rate = table_->cellWidget(row, 1);
+    rate->findChild<QLabel*>("uploadRate")->setText(t.upload_active ? fmt::speed(t.upload_speed) : tr("—"));
+    auto* cap = rate->findChild<QPushButton*>("uploadLimit");
+    cap->setText(limit_kb_ > 0 ? tr("全局 %1").arg(limit_text(limit_kb_)) : tr("不限速"));
+    cap->setToolTip(tr("调整全局上传限速"));
+    set_value(3, t.num_connections ? QString::number(*t.num_connections) : tr("—"));
+    auto* badge = table_->cellWidget(row, 4)->findChild<QLabel*>("cardStatusBadge");
+    const auto current = state(t);
+    badge->setText(labels_.at(current));
+    const QString role = current == Sending ? "done" : current == Failed ? "failed" :
+                         current == Waiting ? "running" : "warn";
+    if (badge->property("taskStatus").toString() != role) {
+        badge->setProperty("taskStatus", role);
+        badge->style()->unpolish(badge);
+        badge->style()->polish(badge);
+    }
+}
+
+void UploadPage::show_actions(falcon::TaskId id, const QPoint& pos)
+{
+    const auto* task = find_task(id);
+    if (!task) return;
+    auto* menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    menu->addAction(tr("全局上传限速…"), this, &UploadPage::limit_requested);
+    if (task->seeding_active)
+        menu->addAction(tr("停止做种…"), this, [this, id] { request_stop(id); });
+    menu->popup(pos);
+}
+
+void UploadPage::request_stop(falcon::TaskId id)
+{
+    const auto* task = find_task(id);
+    if (!task || !task->seeding_active) return;
+    const auto name = filename(*task);
+    if (QMessageBox::question(this, tr("停止做种"),
+        tr("停止为“%1”做种？上传连接将断开，本地文件会保留。").arg(name),
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) return;
+    const auto* latest = find_task(id);
+    if (latest && latest->seeding_active && filename(*latest) == name) emit stop_requested(id);
+}
+
+void UploadPage::show_analysis()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("上传分析"));
+    dialog.setMinimumWidth(380);
+    auto* layout = new QVBoxLayout(&dialog);
+    layout->setContentsMargins(22, 18, 22, 18);
+    layout->setSpacing(12);
+    layout->addWidget(ui::label(tr("上传分析"), &dialog, "pageTitle"));
+    quint64 total = 0, speed = 0;
+    int sending = 0;
+    QMap<QString, quint64> by_protocol;
+    for (const auto& task : tasks_) {
+        speed += task.upload_speed;
+        if (task.upload_active) ++sending;
+        total += task.seed_uploaded_bytes;
+        by_protocol[protocol(task)] += task.seed_uploaded_bytes;
+    }
+    layout->addWidget(ui::label(tr("当前上传 %1 · %2 个任务").arg(fmt::speed(speed)).arg(sending),
+                                 &dialog, "workspaceStrong"));
+    layout->addWidget(ui::label(tr("现有任务累计上传 %1").arg(fmt::bytes(total)), &dialog));
+    for (auto it = by_protocol.cbegin(); it != by_protocol.cend(); ++it) {
+        auto* row = new QHBoxLayout;
+        row->addWidget(ui::label(it.key(), &dialog));
+        auto* bar = new ui::ProgressBar(&dialog);
+        bar->setValue(total ? qRound(100.0 * it.value() / total) : 0);
+        row->addWidget(bar, 1);
+        row->addWidget(ui::label(fmt::bytes(it.value()), &dialog));
+        layout->addLayout(row);
+    }
+    auto* close = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    connect(close, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(close);
+    dialog.exec();
+}
+
+} // namespace falcon::desktop

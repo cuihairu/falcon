@@ -12,6 +12,7 @@
 #include "widgets/tray_menu.hpp"
 #include "navigation/sidebar.hpp"
 #include "pages/download_page.hpp"
+#include "pages/upload_page.hpp"
 #include "pages/download_stats_page.hpp"
 #include "pages/cloud_page.hpp"
 #include "pages/discovery_page.hpp"
@@ -225,10 +226,11 @@ void MainWindow::setup_speed_float()
     // 恢复上次位置；无记录默认停靠主屏右下角
     QSettings settings;
     settings.beginGroup("desktop");
+    const bool has_position = settings.contains("float_pos_x") && settings.contains("float_pos_y");
     const int x = settings.value("float_pos_x", -1).toInt();
     const int y = settings.value("float_pos_y", -1).toInt();
     settings.endGroup();
-    if (x >= 0 && y >= 0) {
+    if (has_position && QGuiApplication::screenAt(QPoint(x, y))) {
         speed_float_->move(x, y);
     } else if (const QScreen* screen = QGuiApplication::primaryScreen()) {
         const QRect available = screen->availableGeometry();
@@ -260,10 +262,10 @@ void MainWindow::load_settings()
     settings_page_->set_cross_device_feature_enabled(cross_device_feature);
     settings_page_->set_account_feature_enabled(account_feature);
     side_bar_->set_cross_device_visible(cross_device_feature);
-    side_bar_->set_account_features_visible(account_feature);
+    sync_account_navigation();
     const bool stats_bar_enabled = settings.value("stats_bar_enabled", true).toBool();
     settings_page_->set_stats_bar_enabled(stats_bar_enabled);
-    side_bar_->set_stats_bar_visible(stats_bar_enabled);
+    sync_status_position();
     // 当前停在被关掉的组内页面时兜底跳回下载页（启动态即隐藏时
     // content_stack 默认在下载页，此分支只在用户改开关后重进时命中）
     const int current = content_stack_->currentIndex();
@@ -491,6 +493,7 @@ void MainWindow::apply_settings_to_runtime()
             settings_page_->get_trash_retention_days());
     }
 
+    upload_page_->set_limit(settings_page_->get_global_upload_speed_limit());
     if (speed_float_) {
         speed_float_->setVisible(settings_page_->is_float_widget_enabled());
         speed_float_->set_show_active_tasks(
@@ -796,19 +799,12 @@ void MainWindow::on_theme_family_changed(int family)
     if (!theme_manager_) {
         return;
     }
-    // 下拉索引与 ThemeFamily 枚举对齐(0=Warm 1=Cold 2=Graphite);越界防御
-    if (family < static_cast<int>(ThemeFamily::Warm) ||
-        family > static_cast<int>(ThemeFamily::Graphite)) {
-        return;
-    }
+    if (family < 0 || family >= theme_family_count) return;
     theme_manager_->set_family(static_cast<ThemeFamily>(family));
 
     QSettings settings;
     settings.beginGroup("desktop");
-    const auto f = static_cast<ThemeFamily>(family);
-    settings.setValue("theme_family",
-                      f == ThemeFamily::Cold ? "cold"
-                      : (f == ThemeFamily::Graphite ? "graphite" : "warm"));
+    settings.setValue("theme_family", QString::fromLatin1(theme_family_keys[family]));
     settings.endGroup();
     settings.sync();
 }
@@ -1075,6 +1071,8 @@ void MainWindow::on_tasks_refreshed(const std::vector<falcon::daemon::rpc::TaskS
 {
     // 浏览器扩展 IPC /v1/tasks 的数据源
     latest_task_snapshots_ = tasks;
+    upload_page_->set_tasks(tasks);
+    upload_history_page_->set_tasks(tasks);
     if (download_stats_page_) {
         download_stats_page_->set_tasks(tasks);
     }
@@ -1085,6 +1083,8 @@ void MainWindow::on_tasks_refreshed(const std::vector<falcon::daemon::rpc::TaskS
                 return task_visibility::visible_in_downloading(snapshot.status);
             }));
         side_bar_->set_download_count(download_count);
+        side_bar_->set_upload_count(static_cast<int>(std::count_if(tasks.begin(), tasks.end(),
+            UploadPage::is_upload)));
     }
 
     // 托盘四态跟随任务状态（todo UI-TRAY-001）
@@ -1111,6 +1111,13 @@ void MainWindow::on_tasks_refreshed(const std::vector<falcon::daemon::rpc::TaskS
             }
         }
         status_bar_->set_status_chips(running, done, warn, failed);
+        int uploading = 0, seeding = 0;
+        for (const auto& task : tasks) {
+            if (task.upload_active) ++uploading;
+            if (task.seeding_active) ++seeding;
+        }
+        status_bar_->set_upload_counts(uploading, seeding);
+        status_bar_->set_engine(active_daemon_config_ && !daemon_is_loopback());
     }
 
     // 维护 id → URL 映射，供错误通知显示文件名
@@ -1165,11 +1172,12 @@ void MainWindow::on_stats_refreshed(falcon::daemon::rpc::GlobalStats stats)
                                      static_cast<int>(stats.stopped_tasks));
     }
 
-    // 侧栏 statsbar 展示全局实时速度与活跃任务数。
+    std::uint64_t upload_speed = 0;
+    for (const auto& task : latest_task_snapshots_) upload_speed += task.upload_speed;
+    if (status_bar_) status_bar_->set_upload_speed(upload_speed);
     if (side_bar_) {
-        side_bar_->set_stats_summary(
-            fmt::speed(static_cast<std::uint64_t>(stats.download_speed)),
-            static_cast<int>(stats.active_tasks));
+        side_bar_->set_rates(fmt::speed(static_cast<std::uint64_t>(stats.download_speed)),
+                             fmt::speed(upload_speed));
     }
 
     // 悬浮速度窗:速度/活跃任务数取自统计快照;总进度 = 活跃任务平均进度
@@ -1178,6 +1186,7 @@ void MainWindow::on_stats_refreshed(falcon::daemon::rpc::GlobalStats stats)
         SpeedFloatWidget::Stats fs;
         fs.download_speed = static_cast<std::uint64_t>(stats.download_speed);
         fs.active_tasks = static_cast<int>(stats.active_tasks);
+        fs.upload_speed = upload_speed;
         int downloading = 0;
         double progress_sum = 0.0;
         for (const auto& snap : latest_task_snapshots_) {

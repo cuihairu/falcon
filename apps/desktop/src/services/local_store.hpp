@@ -176,7 +176,9 @@ QString make_id(const QString& prefix);
 class LocalStore
 {
 public:
-    static LocalStore& instance();
+    /// Screenshots and tests supply a private directory on first use. XDG_CONFIG_HOME
+    /// alone does not isolate AppConfigLocation on Windows or macOS.
+    static LocalStore& instance(const QString& initial_directory = {});
 
     LocalStore(const LocalStore&) = delete;
     LocalStore& operator=(const LocalStore&) = delete;
@@ -275,7 +277,7 @@ public:
     QString file_path() const { return file_path_; }
 
 private:
-    LocalStore();
+    explicit LocalStore(const QString& initial_directory);
 
     void load();
     void save() const;

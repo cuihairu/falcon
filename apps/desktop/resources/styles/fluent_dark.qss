@@ -25,7 +25,7 @@ QWidget {
     font-family: "Noto Sans SC", "Noto Sans CJK SC", "Segoe UI Variable Text",
                  "Segoe UI", -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
     font-size: {{font_base}}px;
-    font-weight: 500;
+    font-weight: 400;
 }
 
 QMainWindow, QDialog {
@@ -331,7 +331,7 @@ QPushButton#closeButton {
     background: transparent;
     border: none;
     border-radius: 6px;
-    min-width: 0;
+    min-width: 30px;
     padding: 0;
 }
 
@@ -394,8 +394,9 @@ QTextEdit:disabled {
     border-color: {{card}};
 }
 
-QLineEdit#searchEdit {
-    padding: 7px 12px;
+QLineEdit#searchEdit, QLineEdit#downloadFilter {
+    padding: 4px 8px;
+    font-size: 13px;
     border-radius: {{radius_control}}px;
 }
 
@@ -694,8 +695,8 @@ QTableWidget, QTableView {
 #taskTable {
     background-color: {{surface}};
     border: 1px solid {{card}};
-    border-radius: 11px;
-    font-size: {{font_base}}px;
+    border-radius: 12px;
+    font-size: 12px;
 }
 
 #taskTable::item {
@@ -717,7 +718,7 @@ QTableView::item:hover {
 #taskTable QHeaderView::section {
     background-color: {{card_hover}};
     border-bottom: 1px solid {{card}};
-    padding: 8px 12px;
+    padding: 6px 12px;
     font-size: {{font_caption}}px;
 }
 
@@ -836,26 +837,10 @@ QProgressBar::chunk {
 }
 
 /* 进度条不承载文字(对齐原型 .mini-progress 5px 圆角槽),数值走 tooltip */
-#taskProgressBar {
-    min-height: 6px;
-    border-radius: 3px;
-}
-
-#taskProgressBar::chunk {
-    border-radius: 3px;
-}
-
-#cardProgressBar {
-    border-radius: 3px;
-}
-
-#cardProgressBar::chunk {
-    border-radius: 3px;
-}
-
-#cardProgressBar[failed="true"]::chunk,
-#taskProgressBar[failed="true"]::chunk {
-    background-color: {{danger}};
+#taskProgressBar, #cardProgressBar {
+    background: transparent;
+    min-height: 5px;
+    border: none;
 }
 
 /* ---------- 6. 顶栏 ---------- */
@@ -880,7 +865,7 @@ QProgressBar::chunk {
 
 #sideBar {
     background-color: {{window}};
-    border-right: 1px solid {{card}};
+    border-right: 1px solid {{divider}};
 }
 
 #sideBarScroll,
@@ -889,19 +874,50 @@ QProgressBar::chunk {
     border: none;
 }
 
+QPushButton#navSection, QPushButton#transferRate, QPushButton#statusAction {
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    padding: 0 8px;
+    color: {{text_secondary}};
+    min-height: 29px;
+    font-size: 12px;
+    text-align: left;
+}
+QPushButton#navSection {
+    min-height: 23px;
+    padding-left: 10px;
+    font-weight: 600;
+}
+QPushButton#navSection:hover, QPushButton#navSection:focus,
+QPushButton#transferRate:hover, QPushButton#transferRate:focus,
+QPushButton#statusAction:hover, QPushButton#statusAction:focus {
+    background-color: {{hover_bg}};
+    color: {{accent}};
+}
+QLabel#rateValue { font-size: 12px; font-weight: 600; color: {{text}}; }
+QLabel#messageBadge {
+    border-radius: 8px;
+    background: {{danger}};
+    color: white;
+    font-size: 10px;
+    font-weight: 600;
+}
 QPushButton#navTab {
     background: transparent;
     border: 1px solid transparent;
     border-radius: 8px;
-    min-height: 34px;
-    max-height: 34px;
-    padding: 0 9px;
+    min-height: 26px;
+    max-height: 26px;
+    font-size: 13px;
+    font-weight: 400;
+    padding: 0 10px;
     text-align: left;
     color: {{text_secondary}};
 }
 
 QPushButton#navTab:hover {
-    background-color: {{card_hover}};
+    background-color: {{hover_bg}};
     color: {{text}};
 }
 
@@ -963,23 +979,6 @@ QLabel#sectionTag {
     border-top: 1px solid {{card}};
     text-align: left;
     padding: 0;
-}
-
-QPushButton#sideBarFooter:hover {
-    background: {{hover_bg}};
-}
-
-#sidebarStatValue {
-    background: transparent;
-    color: {{text}};
-    font-size: 16px;
-    font-weight: 600;
-}
-
-#sidebarStatLabel {
-    background: transparent;
-    color: {{text_secondary}};
-    font-size: 12px;
 }
 
 /* ---------- 8. 状态栏 ---------- */
@@ -1072,7 +1071,7 @@ QPushButton#viewSegmentButton {
     background: transparent;
     border: 1px solid transparent;
     border-radius: 6px;
-    padding: 3px 11px;
+    padding: 2px 11px;
     color: {{text_secondary}};
     font-size: 12px;
 }
@@ -1092,20 +1091,20 @@ QWidget#themeModeSegmented QPushButton#viewSegmentButton:checked {
     color: {{accent_text}};
 }
 
-QPushButton#downloadBatchButton {
+QPushButton#taskToggle, QPushButton#downloadBatchButton {
     background-color: {{surface}};
     border: 1px solid {{card}};
     border-radius: 7px;
-    padding: 5px 10px;
+    padding: 4px 9px;
     font-size: 12px;
 }
 
-QPushButton#downloadBatchButton:hover {
+QPushButton#taskToggle:hover, QPushButton#downloadBatchButton:hover {
     background-color: {{card_hover}};
 }
 
 QPushButton#viewSegmentButton:focus,
-QPushButton#downloadBatchButton:focus,
+QPushButton#taskToggle:focus, QPushButton#downloadBatchButton:focus,
 QPushButton#navTab:focus {
     border: 1px solid {{accent}};
 }
@@ -1287,18 +1286,55 @@ QPushButton#navTab:focus {
     border-color: {{divider_weak}};
 }
 
+QPushButton#quietAction, QPushButton#sourceAction {
+    background: transparent;
+    color: {{text_secondary}};
+    font-size: 12px;
+    border: 1px solid transparent;
+    padding: 3px 6px;
+    border-radius: 6px;
+}
+QPushButton#sourceAction { color: {{accent}}; font-size: 13px; }
+QPushButton#quietAction:hover, QPushButton#sourceAction:hover { background: {{accent_soft}}; }
+QPushButton#quietAction:focus, QPushButton#sourceAction:focus { border-color: {{accent}}; }
+QPushButton#downloadState {
+    min-height: 21px;
+    background: transparent;
+    border: none;
+    border-radius: 7px;
+    padding: 6px 8px;
+    color: {{text_secondary}};
+    font-size: 13px;
+}
+QPushButton#downloadState:hover { background: {{hover_bg}}; }
+QPushButton#downloadState:checked {
+    background: {{accent_soft}};
+    color: {{accent}};
+    font-weight: 600;
+}
+QLabel#cardExtension {
+    background: {{accent_soft}};
+    color: {{accent}};
+    font-size: 11px;
+    font-weight: 600;
+    border-radius: 7px;
+    padding: 0 4px;
+}
+QLabel#rowPercent, QLabel#cardPercent { font-size: 12px; font-weight: 600; color: {{text}}; }
+#taskCard[picked="true"],
 #taskCard:focus {
+    background-color: {{accent_soft}};
     border-color: {{accent}};
 }
 
 #cardFileName {
     background: transparent;
     color: {{text}};
-    font-size: {{font_base}}px;
+    font-size: 14px;
     font-weight: 600;
 }
 
-#cardInfoLabel {
+#cardInfoLabel, #cardVolume, #cardSpeed {
     background: transparent;
     color: {{text_secondary}};
     font-size: 12px;
@@ -1316,6 +1352,12 @@ QLabel#cardStatusBadge {
     color: {{text_secondary}};
 }
 
+QLabel#cardStatusBadge[taskStatus="eta"] {
+    background-color: transparent;
+    padding: 0;
+    font-weight: 400;
+}
+
 QLabel#cardStatusBadge[taskStatus="done"] {
     background-color: {{success_soft}};
     color: {{success}};
@@ -1331,14 +1373,9 @@ QLabel#cardStatusBadge[taskStatus="warn"] {
     color: {{text_secondary}};
 }
 
-/* Active transfer: the prototype writes the running tag as bare text
-   inside .task-meta (no pill background, .task-meta text-2 color), unlike
-   the pill bubbles of the other states. */
 QLabel#cardStatusBadge[taskStatus="running"] {
-    background-color: transparent;
-    color: {{text_secondary}};
-    font-size: 13px;
-    font-weight: 400;
+    background-color: {{info_soft}};
+    color: {{info}};
 }
 
 QLabel#cloudConnectionStatus {
@@ -1410,4 +1447,69 @@ QScrollArea#gridScrollArea > QWidget > QWidget {
     background-color: {{card}};
     border: none;
     max-height: 1px;
+}
+
+/* ui-next workspace rows and controls */
+QLabel#bodyText { color: {{text}}; font-size: 13px; }
+QLabel#workspaceStrong { color: {{text}}; font-size: 13px; font-weight: 600; }
+QLabel#workspaceMeta { color: {{text_secondary}}; font-size: 12px; }
+QLabel#workspaceEmpty {
+    background: {{surface}};
+    border: 1px solid {{card}};
+    border-radius: 12px;
+    padding: 20px;
+    color: {{text_secondary}};
+    font-size: 13px;
+}
+QLabel#uploadRate { color: {{success}}; font-size: 13px; font-weight: 600; }
+QPushButton#uploadLimit {
+    color: {{accent}};
+    background: transparent;
+    font-size: 11px;
+    text-align: left;
+    border: none;
+    padding: 0;
+}
+QPushButton#uploadLimit:hover { color: {{accent_hover}}; text-decoration: underline; }
+QComboBox#workspaceCombo {
+    font-size: 13px;
+    padding: 4px 24px 4px 10px;
+    min-height: 22px;
+    background: {{surface}};
+    border: 1px solid {{divider}};
+    border-radius: 8px;
+}
+QComboBox#workspaceCombo:focus { border-color: {{accent}}; }
+
+QPushButton#conversation {
+    text-align: left;
+    background: transparent;
+    border: 1px solid transparent;
+    padding: 9px;
+    border-radius: 8px;
+}
+QPushButton#conversation:hover, QPushButton#conversation:checked { background: {{accent_soft}}; }
+QPushButton#conversation:focus { border-color: {{accent}}; }
+QLabel#bubbleIncoming, QLabel#bubbleOutgoing {
+    background: {{surface}};
+    border: 1px solid {{card}};
+    padding: 10px 12px;
+    border-radius: 12px;
+}
+QLabel#bubbleOutgoing { background: {{accent_soft}}; }
+QLabel#messageCount { background: #ce3535; color: white; border-radius: 8px; padding: 1px 5px; }
+
+QPushButton#settingsCategory {
+    border-radius: 7px;
+    padding: 7px 12px;
+    background: transparent;
+    text-align: left;
+    border: 1px solid transparent;
+}
+QPushButton#settingsCategory:checked { color: {{accent}}; background: {{accent_soft}}; font-weight: 600; }
+QPushButton#settingsCategory:hover { background: {{hover_bg}}; }
+QPushButton#settingsCategory:focus { border-color: {{accent}}; }
+QPushButton#trashRestoreButton, QPushButton#trashPurgeButton, QPushButton#trashClearButton {
+    font-size: 12px;
+    border-radius: 7px;
 }

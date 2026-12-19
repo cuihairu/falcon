@@ -155,6 +155,7 @@ QWidget* group_card(const ShareGroup& group, QObject* receiver, const char* remo
     // g-head：36×36 accent-soft 图标盘（.g-ico，users 图标）+ 名字/副行
     // + 「活跃」tag.ok 徽标
     auto* head = new QWidget(card);
+    head->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     auto* head_layout = new QHBoxLayout(head);
     head_layout->setContentsMargins(0, 0, 0, 0);
     head_layout->setSpacing(10);
@@ -239,13 +240,7 @@ AccountPage::AccountPage(QWidget* parent)
 
 void AccountPage::refresh()
 {
-    const LocalProfile profile = LocalStore::instance().profile();
-    const bool account_signed_in = account_client_ != nullptr
-                                       ? account_client_->is_signed_in()
-                                       : profile.logged_in;
-    set_header(tr("账号"),
-               tr("账号是「人」的域：身份、好友、分享组都归在这里，与「跨设备与节点」的物正交。"),
-               account_signed_in ? tr("已登录") : tr("本地模式"));
+    set_header(tr("账号"), {});
     clear_content();
     build_content();
 }
@@ -258,21 +253,18 @@ void AccountPage::build_content()
                                        : profile.logged_in;
     auto* content = content_layout();
 
-    content->addWidget(notice(
-        account_client_ != nullptr && account_signed_in
-            ? tr("已登录 %1；账号会话由服务端管理。设备与关系页面中的本机数据仍保存在此设备。")
-                  .arg(account_client_->identity().email)
-            : profile.logged_in
-                  ? tr("已登录 %1（本地会话）。资料与关系数据保存在本机。")
-                        .arg(profile.phone)
-                  : tr("第一期不依赖账号：设备间靠匹配码建立可信连接。"
-                       "当前为本地模式，资料保存在本机。"),
-        this));
-
     auto* profile_card = section_card(QString(), this);
     auto* profile_layout = qobject_cast<QVBoxLayout*>(profile_card->layout());
     // 原型 .btn.sm 编辑资料
-    auto* edit = new QPushButton(tr("编辑资料"), profile_card);
+    auto* actions = new QWidget(profile_card);
+    auto* buttons = new QHBoxLayout(actions);
+    buttons->setContentsMargins(0, 0, 0, 0);
+    auto* home = new QPushButton(tr("我的主页"), actions);
+    home->setObjectName("smButton");
+    connect(home, &QPushButton::clicked, this, &AccountPage::home_requested);
+    buttons->addWidget(home);
+    auto* edit = new QPushButton(tr("编辑资料"), actions);
+    buttons->addWidget(edit);
     edit->setObjectName("smButton");
     connect(edit, &QPushButton::clicked, this, &AccountPage::on_edit_profile);
     const falcon::desktop::AccountIdentity cloud_identity =
@@ -293,7 +285,7 @@ void AccountPage::build_content()
                                            ? tr("ID: %1 · 手机号登录").arg(displayed_id)
                                            : tr("ID: %1 · 本地模式").arg(displayed_id);
     profile_layout->addWidget(person_row(avatar_letter(displayed_name), displayed_name,
-                                         profile_desc, edit, profile_card, true,
+                                         profile_desc, actions, profile_card, true,
                                          cloud_avatar_path_));
     profile_layout->addWidget(profile_stats(profile_card));
     content->addWidget(profile_card);
@@ -346,25 +338,7 @@ void AccountPage::build_content()
         content->addWidget(sessions);
     }
 
-    // 原型 .flow 两段内容步（阶段 N accent 粗体 + 副行灰小字）+ 尾注
-    auto* path = section_card(tr("演进路径"), this);
-    auto* path_layout = qobject_cast<QVBoxLayout*>(path->layout());
-    path_layout->addWidget(flow_steps_titled(
-        QStringList() << tr("阶段 1") << tr("阶段 2") << tr("阶段 3"),
-        QStringList() << tr("设备配对") << tr("账号 + 好友") << tr("分享组 + 云同步"),
-        QStringList() << tr("匹配码 · 无账号") << tr("身份与可信联系人") << tr("人与设备组成共享域"),
-        path));
-    auto* path_footer = new QLabel(
-        tr("跨设备与节点（物）和账号与分享（人）是正交的两域；分享组是连接点，"
-           "同一套匹配码底层（syncbond）服务于两种关系。"), path);
-    path_footer->setObjectName("summaryCaption");
-    path_footer->setWordWrap(true);
-    path_layout->addWidget(path_footer);
-    content->addWidget(path);
-
-    // 原型节头「关系能力（后续阶段）」是 roadmap 口径；生产好友/分享组/
-    // 分享记录已是本机真实页面，标题取生产真值，形态仍是两行
-    auto* relations = section_card(tr("关系能力"), this);
+    auto* relations = section_card(tr("本机联系人与分享"), this);
     auto* relations_layout = qobject_cast<QVBoxLayout*>(relations->layout());
     auto* relations_caption = new QLabel(tr("本机数据可用"), relations);
     relations_caption->setObjectName("summaryCaption");
@@ -648,9 +622,7 @@ FriendsPage::FriendsPage(QWidget* parent)
 
 void FriendsPage::refresh()
 {
-    set_header(tr("好友"),
-               tr("用匹配码添加可信联系人。好友是「人」，与「我的设备」分开管理。"),
-               cloud_active() ? tr("云端") : tr("本机"));
+    set_header(tr("好友"), {});
     clear_content();
     build_content();
 }
@@ -664,11 +636,6 @@ void FriendsPage::build_content()
         connect(add, &QPushButton::clicked, this, &FriendsPage::on_add_friend);
         header_button_created_ = true;
     }
-
-    content->addWidget(notice(
-        tr("添加好友复用同一套 6 位匹配码；好友与请求保存在本机，"
-           "真正的跨设备关系同步需后端接入。"),
-        this));
 
     const QVector<FriendRequest> requests = store.friend_requests();
     // 原型节头两行：h3 好友请求 + tiny「1 条待处理」
@@ -736,6 +703,10 @@ void FriendsPage::build_content()
         actions_layout->setSpacing(8);
         auto* transfer = new QPushButton(tr("传送文件"), actions);
         transfer->setObjectName("smButton");
+        auto* chat = new QPushButton(tr("发消息"), actions);
+        chat->setObjectName("smButton");
+        actions_layout->addWidget(chat);
+        connect(chat, &QPushButton::clicked, this, [this, id = friend_item.id] { emit chat_requested(id); });
         transfer->setProperty(kIdProperty, friend_item.id);
         connect(transfer, &QPushButton::clicked, this, &FriendsPage::on_transfer);
         actions_layout->addWidget(transfer);
@@ -864,6 +835,10 @@ QWidget* FriendsPage::build_cloud_section()
         // 直传入口（UI-SOC-002）：文件实际传输属设备数据通道，本类只做入口
         auto* transfer = new QPushButton(tr("传送文件"), actions);
         transfer->setObjectName("smButton");
+        auto* chat = new QPushButton(tr("发消息"), actions);
+        chat->setObjectName("smButton");
+        actions_layout->addWidget(chat);
+        connect(chat, &QPushButton::clicked, this, [this, id = item.falcon_id] { emit chat_requested(id); });
         transfer->setProperty(kIdProperty, item.falcon_id);
         connect(transfer, &QPushButton::clicked, this, &FriendsPage::on_transfer);
         actions_layout->addWidget(transfer);
@@ -1079,9 +1054,7 @@ ShareGroupsPage::ShareGroupsPage(QWidget* parent)
 
 void ShareGroupsPage::refresh()
 {
-    set_header(tr("分享组"),
-               tr("把「我的设备」与「好友的设备」编入同一共享域——这是人与物的连接点。"),
-               cloud_active() ? tr("云端") : tr("本机"));
+    set_header(tr("分享组"), {});
     clear_content();
     build_content();
 }
@@ -1095,10 +1068,6 @@ void ShareGroupsPage::build_content()
         header_button_created_ = true;
     }
     auto* content = content_layout();
-    content->addWidget(notice(
-        tr("组内共享：文件、下载记录、词库。邀请成员用匹配码；每组有独立 key epoch，"
-           "成员移除即轮换密钥。组信息保存在本机。"), this));
-
     const QVector<ShareGroup> groups = store.share_groups();
     auto* groups_card = section_card(tr("我的分享组"), this);
     auto* groups_layout = qobject_cast<QVBoxLayout*>(groups_card->layout());
@@ -1137,12 +1106,12 @@ void ShareGroupsPage::build_content()
         empty->setObjectName("summaryCaption");
         devices_layout->addWidget(empty);
     } else {
-        auto* grid = new QGridLayout();
-        grid->setSpacing(12);
+        auto* devices_grid = new QGridLayout();
+        devices_grid->setSpacing(12);
         for (int i = 0; i < cards.size(); ++i) {
-            grid->addWidget(cards.at(i), i / 3, i % 3);
+            devices_grid->addWidget(cards.at(i), i / 3, i % 3);
         }
-        devices_layout->addLayout(grid);
+        devices_layout->addLayout(devices_grid);
     }
     content->addWidget(devices);
 }
@@ -1583,9 +1552,7 @@ ShareRecordsPage::ShareRecordsPage(QWidget* parent)
 
 void ShareRecordsPage::refresh()
 {
-    set_header(tr("分享记录"),
-               tr("追溯每一次隔空传送与分组分享，一次性码过期后记录仍保留。"),
-               tr("本机"));
+    set_header(tr("分享记录"), {});
     clear_content();
     build_content();
 }
@@ -1612,6 +1579,7 @@ void ShareRecordsPage::build_content()
     auto* records_card = section_card(QString(), this);
     auto* records_layout = qobject_cast<QVBoxLayout*>(records_card->layout());
     auto* head = new QWidget(records_card);
+    head->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     auto* head_layout = new QHBoxLayout(head);
     head_layout->setContentsMargins(0, 0, 0, 0);
     head_layout->setSpacing(10);
@@ -1670,7 +1638,8 @@ void ShareRecordsPage::build_content()
     clear->setObjectName("toolButton");
     connect(clear, &QPushButton::clicked, this, &ShareRecordsPage::on_clear_records);
     records_layout->addWidget(clear, 0, Qt::AlignRight);
-    content->addWidget(records_card);
+    records_card->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    content->addWidget(records_card, 0, Qt::AlignTop);
 
     content->addWidget(notice(
         tr("一次性码传送的记录只保留「发生过」与文件信息，不保留码本身；记录保存在本机。"),

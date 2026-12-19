@@ -1,6 +1,6 @@
 /**
  * @file status_bar.hpp
- * @brief 底部状态栏组件(纯状态展示,无假按钮)
+ * @brief 底部状态栏组件(传输速度、计数和快捷入口)
  * @author Falcon Team
  * @date 2026-04-15
  */
@@ -9,6 +9,7 @@
 
 #include <QWidget>
 #include <QLabel>
+#include <QPushButton>
 #include <QHBoxLayout>
 
 namespace falcon::desktop {
@@ -27,13 +28,20 @@ public:
     explicit StatusBar(QWidget* parent = nullptr);
     ~StatusBar() override;
 
-    // 更新下载统计信息
     void set_download_speed(uint64_t bytes_per_second);
+    void set_upload_speed(uint64_t bytes_per_second);
     void set_task_counts(int downloading, int completed);
+    void set_upload_counts(int uploading, int seeding);
+    void set_engine(bool remote);
+    void set_groups_enabled(bool devices, bool account);
 
     // 语义状态徽标(下载中/已完成/暂停/失败,与 QSS chipStatus 属性
     // 选择器的四键一一对应);计数为 0 的徽标隐藏,空会话状态栏保持干净。
     void set_status_chips(int running, int done, int warn, int failed);
+
+signals:
+    void rateClicked(bool upload);
+    void pageRequested(const QString& key);
 
 private:
     void setup_ui();
@@ -42,8 +50,17 @@ private:
     QHBoxLayout* main_layout_;
 
     // 统计信息标签
-    QLabel* speed_label_;
-    QLabel* task_count_label_;
+    QPushButton* speed_label_ = nullptr;
+    QPushButton* upload_speed_ = nullptr;
+    QPushButton* task_count_label_ = nullptr;
+    QPushButton* upload_count_ = nullptr;
+    QPushButton* seeding_count_ = nullptr;
+    QPushButton* engine_ = nullptr;
+    QPushButton* devices_ = nullptr;
+    QPushButton* shares_ = nullptr;
+    void sync_visibility();
+    bool devices_enabled_ = true;
+    bool shares_enabled_ = true;
 
     // 语义状态徽标(顺序 = set_status_chips 参数序 = fluent_*.qss 键序)
     QLabel* status_chips_[4];
