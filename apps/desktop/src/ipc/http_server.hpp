@@ -21,6 +21,7 @@ struct IncomingDownloadRequest {
     QString referrer;
     QString user_agent;
     QString cookies;
+    qint64 size = -1;
 };
 
 class HttpIpcServer : public QObject

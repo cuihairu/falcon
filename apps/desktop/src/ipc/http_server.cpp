@@ -191,6 +191,8 @@ void HttpIpcServer::handle_socket(QTcpSocket* socket)
     request.referrer = obj.value("referrer").toString();
     request.user_agent = obj.value("user_agent").toString();
     request.cookies = obj.value("cookies").toString();
+    request.size = obj.value("size").toVariant().toLongLong();
+    if (request.size < 0) request.size = -1;
 
     // Keep a local, cookie-free history for the desktop resource sniffer page.
     // It is an observation inbox, not a download record or a remote share.
@@ -200,6 +202,7 @@ void HttpIpcServer::handle_socket(QTcpSocket* socket)
     entry.insert(QStringLiteral("url"), request.url);
     entry.insert(QStringLiteral("filename"), request.filename);
     entry.insert(QStringLiteral("source"), request.referrer);
+    entry.insert(QStringLiteral("size"), request.size);
     entry.insert(QStringLiteral("time"), QDateTime::currentDateTime().toString(Qt::ISODate));
     history.prepend(entry);
     while (history.size() > 200) history.removeLast();

@@ -168,12 +168,18 @@ void DiscoveryPage::show_sniff_resources()
     source->setPlaceholderText(tr("按来源筛选"));
     auto* type = new QComboBox(&dialog);
     type->addItems({tr("全部类型"), tr("视频"), tr("音频"), tr("图片"), tr("文档"), tr("其他")});
+    auto* min_size = new QLineEdit(&dialog);
+    min_size->setPlaceholderText(tr("最小字节数"));
+    auto* max_size = new QLineEdit(&dialog);
+    max_size->setPlaceholderText(tr("最大字节数"));
     filters->addWidget(source, 1);
     filters->addWidget(type);
+    filters->addWidget(min_size);
+    filters->addWidget(max_size);
     root->addLayout(filters);
     auto* table = new QTableWidget(&dialog);
-    table->setColumnCount(4);
-    table->setHorizontalHeaderLabels({tr("资源"), tr("来源"), tr("类型"), tr("发现时间")});
+    table->setColumnCount(5);
+    table->setHorizontalHeaderLabels({tr("资源"), tr("来源"), tr("类型"), tr("大小"), tr("发现时间")});
     table->horizontalHeader()->setStretchLastSection(true);
     table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
@@ -199,19 +205,28 @@ void DiscoveryPage::show_sniff_resources()
             const auto name = item.value(QStringLiteral("filename")).toString().isEmpty()
                 ? item.value(QStringLiteral("url")).toString() : item.value(QStringLiteral("filename")).toString();
             const auto kind = classify(name);
+            const auto size = item.value(QStringLiteral("size")).toLongLong();
             if (!source->text().trimmed().isEmpty() &&
                 !item.value(QStringLiteral("source")).toString().contains(source->text().trimmed(), Qt::CaseInsensitive)) continue;
             if (type->currentIndex() > 0 && type->currentText() != kind) continue;
+            bool min_ok = false, max_ok = false;
+            const auto min = min_size->text().toLongLong(&min_ok);
+            const auto max = max_size->text().toLongLong(&max_ok);
+            if (min_ok && (size < 0 || size < min)) continue;
+            if (max_ok && (size < 0 || size > max)) continue;
             const int row = table->rowCount();
             table->insertRow(row);
             table->setItem(row, 0, new QTableWidgetItem(name));
             table->setItem(row, 1, new QTableWidgetItem(item.value(QStringLiteral("source")).toString()));
             table->setItem(row, 2, new QTableWidgetItem(kind));
-            table->setItem(row, 3, new QTableWidgetItem(item.value(QStringLiteral("time")).toString()));
+            table->setItem(row, 3, new QTableWidgetItem(size < 0 ? tr("未知") : QString::number(size)));
+            table->setItem(row, 4, new QTableWidgetItem(item.value(QStringLiteral("time")).toString()));
         }
     };
     connect(source, &QLineEdit::textChanged, &dialog, refill);
     connect(type, &QComboBox::currentTextChanged, &dialog, refill);
+    connect(min_size, &QLineEdit::textChanged, &dialog, refill);
+    connect(max_size, &QLineEdit::textChanged, &dialog, refill);
     refill();
     auto* close = new QPushButton(tr("关闭"), &dialog);
     connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
