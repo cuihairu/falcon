@@ -9,6 +9,7 @@
 
 #include <falcon/logger.hpp>
 #include <falcon/detail/remove_output_file.hpp>
+#include <falcon/protocols/builtin_handlers.hpp>
 #include <falcon/protocols/fs_rename.hpp>
 
 #include <falcon/task_files/trash_store.hpp>
@@ -124,9 +125,30 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
     }
 
     if (method == "falcon.daemon.version") {
+        // SNIFF-002: 能力必须来自当前二进制实际编译进的协议处理器，
+        // 不能由扩展按“约定”假定。describe_builtin_protocols() 在
+        // FALCON_ENABLE_HLS 关闭时也返回 hls 条目，但 compiled_in=false。
+        bool hls_compiled = false;
+        for (const auto& protocol : describe_builtin_protocols()) {
+            if (protocol.protocol == "hls" && protocol.compiled_in) {
+                hls_compiled = true;
+                break;
+            }
+        }
+        json features = json::array({"jsonrpc", "asyncdns", "https"});
+        if (hls_compiled) {
+            features.push_back("hls-master-playlist");
+            features.push_back("extensionless-playlist");
+        }
         json out;
         out["version"] = "0.1.0";
-        out["enabledFeatures"] = json::array({"jsonrpc", "asyncdns", "https"});
+        out["enabledFeatures"] = std::move(features);
+        out["mediaCapabilities"] = {
+            {"hlsMasterPlaylist", hls_compiled},
+            {"extensionlessHlsPlaylist", hls_compiled},
+            // DASH 选轨属于 SNIFF-003，尚未实现，此处明确为 false。
+            {"dashTrackSelection", false},
+        };
         return out;
     }
 
@@ -962,6 +984,26 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
                                [](unsigned char c) {
                                    return static_cast<char>(std::tolower(c));
                                });
+            }
+
+            // SNIFF-002: 嗅探器对无后缀 mpegurl 清单给出的显式协议提示；
+            // 只接受 HLS 别名，避免调用方借此影响其它协议分派。
+            if (o.contains("protocol-hint")) {
+                if (!o["protocol-hint"].is_string()) {
+                    return DispatchFailure{-32602, "Invalid value for option: protocol-hint"};
+                }
+                const auto hint = o["protocol-hint"].get<std::string>();
+                if (hint != "hls" && hint != "m3u8") {
+                    return DispatchFailure{-32602, "Unsupported protocol-hint"};
+                }
+                options.protocol_hint = hint;
+            }
+            // HLS 主清单画质选择：auto/best/worst/WxH/序号，由 HLS 会话消费。
+            if (o.contains("hls-quality")) {
+                if (!o["hls-quality"].is_string() || o["hls-quality"].get<std::string>().empty()) {
+                    return DispatchFailure{-32602, "Invalid value for option: hls-quality"};
+                }
+                options.hls_quality = o["hls-quality"].get<std::string>();
             }
 
             // 做种策略（BitTorrent）：字符串与数值双

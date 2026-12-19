@@ -467,6 +467,17 @@ TEST_F(JsonRpcCoverageTest, GetVersion) {
         if (f == "jsonrpc") has_jsonrpc = true;
     }
     EXPECT_TRUE(has_jsonrpc);
+
+    // SNIFF-002: 扩展必须能读到与当前二进制一致的媒体能力，而不是
+    // 按 URL/约定假定插件已编译进来。
+    ASSERT_TRUE(parsed["result"].contains("mediaCapabilities"));
+    const auto& media = parsed["result"]["mediaCapabilities"];
+    ASSERT_TRUE(media.contains("hlsMasterPlaylist"));
+    ASSERT_TRUE(media.contains("extensionlessHlsPlaylist"));
+    ASSERT_TRUE(media.contains("dashTrackSelection"));
+    EXPECT_TRUE(media["hlsMasterPlaylist"].is_boolean());
+    EXPECT_TRUE(media["extensionlessHlsPlaylist"].is_boolean());
+    EXPECT_FALSE(media["dashTrackSelection"].get<bool>());
 }
 
 TEST_F(JsonRpcCoverageTest, MulticallInvalidParams) {

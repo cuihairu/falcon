@@ -69,6 +69,17 @@ struct DownloadOptions {
     /// discovery; an absent value keeps ordinary single-source behavior.
     std::string expected_sha256;
 
+    /// Protocol dispatch hint for sniffed resources whose URL does not carry
+    /// a recognizable extension (for example an HLS manifest served from
+    /// /manifest?id=42). Currently only "hls" / "m3u8" force the HLS handler;
+    /// empty keeps URL-based inference. This never changes the requested URL.
+    std::string protocol_hint;
+
+    /// HLS master-playlist variant selection. "auto"/"best" pick the highest
+    /// bandwidth variant, "worst" the lowest, "WxH" an exact resolution,
+    /// and a decimal index an explicit variant. Ignored by other protocols.
+    std::string hls_quality = "auto";
+
     /// Load cookies from file (libcurl CURLOPT_COOKIEFILE)
     std::string cookie_file;
 

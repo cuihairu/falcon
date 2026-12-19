@@ -14,16 +14,18 @@
 |---|---|---|
 | 请求观察 | [MV3 清单](../../apps/browser_extension/manifest.json) 声明 webRequest 和全站权限。[后台脚本](../../apps/browser_extension/service_worker.js) 观察请求头与响应头，嗅探默认开启，支持禁用资源域名 | 按标签页记录，弹窗只展示当前页。跳过 blob: 地址，仍有机会发现播放器另外发出的 HTTP 请求 |
 | 音视频识别 | 根据 video/*、audio/* 或后缀识别 MP4、WebM、MKV、MOV、M4V、MP3、M4A、AAC、FLAC、WAV、OGG | 无后缀媒体依赖响应类型。请求阶段只按 URL 识别，可能缺少原请求信息 |
-| 流媒体 | 识别 M3U8、MPD 及对应 MIME。默认隐藏疑似 TS、M4S 等分片 | 放开过滤仍需通过媒体分类。路径含 chunk、frag 等词可能误伤完整文件 |
+| 流媒体 | 识别 M3U8、MPD 及对应 MIME；无后缀清单按 Content-Type 归入 HLS/DASH。默认隐藏疑似 TS、M4S 等分片 | 请求阶段没有 Content-Type，只能按 URL 预判；DASH 下载与选轨仍待 SNIFF-003 |
 | 列表管理 | 完整 URL 去重，每个标签页默认 80 条，可清空，关闭标签页清理 | 同一标签页跳转可能残留旧内容。不同签名地址可能重复。分段响应的 Content-Length 可能仅为本次返回长度 |
 | 发送与接管 | [弹窗](../../apps/browser_extension/popup/popup.js) 可发送到桌面 IPC 或 daemon，支持 Referer、User-Agent 和可选 Cookie。另有浏览器下载接管及右键菜单 | Cookie 默认关闭。接收请求、建立任务、文件可播放是三个不同的结果 |
 | 批量收集 | [批量页](../../apps/browser_extension/batch/batch.js) 提取页面超链接，按关键字、扩展名过滤并多选 | 尚无图片、字幕、文档专用嗅探和按播放器分组的交互 |
 
 ### 下载引擎的边界
 
-[构建选项](../../CMakeLists.txt) 中 `FALCON_ENABLE_HLS` 默认关闭，实际能力取决于接收任务的客户端或 daemon。已实现的 [HLS 会话](../../libs/protocols/plugins/hls/hls_transfer_session.cpp) 负责媒体分片传输及按序拼接，复用 DLC-038、DLC-056 的会话和预算管理。[HLS 处理器](../../libs/protocols/plugins/hls/hls_plugin.cpp) 按 URL 中的 m3u8 判断，纯 MIME 命中的无后缀清单可能无法正确分派。
+[构建选项](../../CMakeLists.txt) 中 `FALCON_ENABLE_HLS` 默认关闭，实际能力取决于接收任务的客户端或 daemon。daemon 的 `falcon.daemon.version` 现在返回 `mediaCapabilities`，扩展在发送 HLS 前查询该字段；插件未编译进来时直接提示，不创建注定失败的任务。
 
-目前缺少 HLS 主清单的多码率选择、完整 DASH 下载与独立音视频轨道封装。分片按序写入不能保证得到 MP4。详见[流媒体协议说明](../zh/protocols/streaming.md)。发现清单也无法证明受保护的内容可以导出。
+[HLS 会话](../../libs/protocols/plugins/hls/hls_transfer_session.cpp) 负责媒体分片传输及按序拼接，复用 DLC-038、DLC-056 的会话和预算管理。它现在还能解析 `#EXT-X-STREAM-INF` 主清单，按 `auto/best/worst/WxH/序号` 选定变体后再下载媒体清单。无后缀清单由扩展带 `protocol-hint=hls` 提交，daemon 按提示分派，不改写请求 URL。
+
+目前仍缺少完整 DASH 下载与独立音视频轨道封装。分片按序写入不能保证得到 MP4。详见[流媒体协议说明](../zh/protocols/streaming.md)。发现清单也无法证明受保护的内容可以导出。
 
 ## 产品取舍
 

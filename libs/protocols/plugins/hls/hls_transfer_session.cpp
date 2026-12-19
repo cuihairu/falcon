@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <thread>
+#include <utility>
 
 #ifdef FALCON_USE_CURL
 #include <curl/curl.h>
@@ -63,6 +64,82 @@ std::string origin_of(const std::string& url) {
         authority.erase(colon);
     }
     return scheme + "://" + authority;
+}
+
+// EXT-X-STREAM-INF attribute lists may contain quoted values with commas
+// (notably CODECS="avc1...,mp4a..."), so a plain split(',') is not enough.
+std::vector<std::pair<std::string, std::string>> parse_hls_attributes(
+    const std::string& text) {
+    std::vector<std::pair<std::string, std::string>> attributes;
+    std::string token;
+    bool quoted = false;
+    auto push_token = [&] {
+        const auto equals = token.find('=');
+        if (equals == std::string::npos) return;
+        std::string key = token.substr(0, equals);
+        std::string value = token.substr(equals + 1);
+        const auto trim = [](std::string& s) {
+            const auto first = s.find_first_not_of(" \t");
+            if (first == std::string::npos) {
+                s.clear();
+                return;
+            }
+            const auto last = s.find_last_not_of(" \t");
+            s = s.substr(first, last - first + 1);
+        };
+        trim(key);
+        trim(value);
+        if (value.size() >= 2 && value.front() == '"' && value.back() == '"') {
+            value = value.substr(1, value.size() - 2);
+        }
+        if (!key.empty()) attributes.emplace_back(std::move(key), std::move(value));
+        token.clear();
+    };
+    for (char ch : text) {
+        if (ch == '"') {
+            quoted = !quoted;
+            token.push_back(ch);
+        } else if (ch == ',' && !quoted) {
+            push_token();
+        } else {
+            token.push_back(ch);
+        }
+    }
+    push_token();
+    return attributes;
+}
+
+std::string attribute_value(
+    const std::vector<std::pair<std::string, std::string>>& attributes,
+    const std::string& key) {
+    for (const auto& [name, value] : attributes) {
+        if (name == key) return value;
+    }
+    return {};
+}
+
+std::uint64_t parse_bandwidth(const std::string& value) {
+    try {
+        return std::stoull(value);
+    } catch (...) {
+        return 0;
+    }
+}
+
+bool parse_resolution(const std::string& value, std::uint32_t& width,
+                      std::uint32_t& height) {
+    const auto x = value.find('x');
+    if (x == std::string::npos) return false;
+    try {
+        const auto parsed_width = std::stoul(value.substr(0, x));
+        const auto parsed_height = std::stoul(value.substr(x + 1));
+        if (parsed_width == 0 || parsed_height == 0) return false;
+        width = static_cast<std::uint32_t>(parsed_width);
+        height = static_cast<std::uint32_t>(parsed_height);
+        return true;
+    } catch (...) {
+        return false;
+    }
 }
 
 #ifdef FALCON_USE_CURL
@@ -234,12 +311,24 @@ HlsPlaylist parse_hls_playlist(const std::string& body,
     std::string line;
     bool has_header = false;
     bool has_sequence = false;
+    bool pending_variant = false;
+    HlsVariant variant;
     while (std::getline(input, line)) {
         const auto first = line.find_first_not_of(" \t\r\n");
         if (first == std::string::npos) continue;
         line = line.substr(first, line.find_last_not_of(" \t\r\n") - first + 1);
         if (line == "#EXTM3U") {
             has_header = true;
+        } else if (line.rfind("#EXT-X-STREAM-INF:", 0) == 0) {
+            const auto attributes = parse_hls_attributes(line.substr(18));
+            variant = HlsVariant{};
+            variant.bandwidth = parse_bandwidth(attribute_value(attributes, "BANDWIDTH"));
+            (void)parse_resolution(attribute_value(attributes, "RESOLUTION"),
+                                   variant.width, variant.height);
+            variant.codecs = attribute_value(attributes, "CODECS");
+            variant.name = attribute_value(attributes, "NAME");
+            playlist.is_master = true;
+            pending_variant = true;
         } else if (line.rfind("#EXT-X-ENDLIST", 0) == 0) {
             playlist.ended = true;
         } else if (line.rfind("#EXT-X-TARGETDURATION:", 0) == 0) {
@@ -257,6 +346,13 @@ HlsPlaylist parse_hls_playlist(const std::string& body,
                 throw std::runtime_error("Invalid HLS media sequence");
             }
         } else if (line.front() != '#') {
+            if (pending_variant) {
+                variant.url = resolve_url(line, playlist_url);
+                playlist.variants.push_back(std::move(variant));
+                variant = HlsVariant{};
+                pending_variant = false;
+                continue;
+            }
             const auto sequence = playlist.media_sequence + playlist.segments.size();
             playlist.segments.push_back({resolve_url(line, playlist_url),
                                          sequence});
@@ -265,6 +361,55 @@ HlsPlaylist parse_hls_playlist(const std::string& body,
     if (!has_header) throw std::runtime_error("Invalid HLS playlist: missing EXTM3U header");
     if (!has_sequence) playlist.media_sequence = 0;
     return playlist;
+}
+
+std::size_t select_hls_variant_index(const HlsPlaylist& playlist,
+                                     const std::string& quality) {
+    if (playlist.variants.empty()) {
+        throw std::runtime_error("HLS master playlist has no variants");
+    }
+    const std::string selector = quality.empty() ? "auto" : quality;
+    auto better = [](const HlsVariant& lhs, const HlsVariant& rhs) {
+        if (lhs.bandwidth != rhs.bandwidth) return lhs.bandwidth > rhs.bandwidth;
+        if (lhs.width != rhs.width) return lhs.width > rhs.width;
+        return lhs.height > rhs.height;
+    };
+    if (selector == "auto" || selector == "best") {
+        std::size_t best = 0;
+        for (std::size_t i = 1; i < playlist.variants.size(); ++i) {
+            if (better(playlist.variants[i], playlist.variants[best])) best = i;
+        }
+        return best;
+    }
+    if (selector == "worst") {
+        std::size_t worst = 0;
+        for (std::size_t i = 1; i < playlist.variants.size(); ++i) {
+            if (better(playlist.variants[worst], playlist.variants[i])) worst = i;
+        }
+        return worst;
+    }
+    const auto x = selector.find('x');
+    if (x != std::string::npos) {
+        const auto wanted_width = parse_bandwidth(selector.substr(0, x));
+        const auto wanted_height = parse_bandwidth(selector.substr(x + 1));
+        for (std::size_t i = 0; i < playlist.variants.size(); ++i) {
+            if (playlist.variants[i].width == wanted_width &&
+                playlist.variants[i].height == wanted_height) {
+                return i;
+            }
+        }
+        throw std::runtime_error("HLS quality not available: " + selector);
+    }
+    try {
+        const auto index = std::stoull(selector);
+        if (index < playlist.variants.size()) return static_cast<std::size_t>(index);
+    } catch (...) {
+        // Fall through to named variants.
+    }
+    for (std::size_t i = 0; i < playlist.variants.size(); ++i) {
+        if (playlist.variants[i].name == selector) return i;
+    }
+    throw std::runtime_error("Unknown HLS quality: " + selector);
 }
 
 HlsTransferSession::HlsTransferSession(TransferSessionParameters parameters,
@@ -349,6 +494,16 @@ void HlsTransferSession::run(TransferEventEmitter& events,
         };
         fetcher_(url, budgeted_sink, cancelled);
     };
+    const auto fetch_playlist = [&](const std::string& url, std::string& body) {
+        fetch_resource(url, [&body](const std::uint8_t* data, std::size_t size) {
+            constexpr std::size_t max_playlist_bytes = 8 * 1024 * 1024;
+            if (size > max_playlist_bytes - body.size()) {
+                throw std::runtime_error("HLS playlist exceeds 8 MiB limit");
+            }
+            body.append(reinterpret_cast<const char*>(data), size);
+            return true;
+        });
+    };
 
     std::vector<std::filesystem::path> segment_files;
     std::atomic<Bytes> received{0};
@@ -357,17 +512,22 @@ void HlsTransferSession::run(TransferEventEmitter& events,
     bool ended = false;
     while (!cancelled() && !ended) {
         std::string playlist_body;
-        fetch_resource(parameters_.url,
-            [&playlist_body](const std::uint8_t* data, std::size_t size) {
-                constexpr std::size_t max_playlist_bytes = 8 * 1024 * 1024;
-                if (size > max_playlist_bytes - playlist_body.size()) {
-                    throw std::runtime_error("HLS playlist exceeds 8 MiB limit");
-                }
-                playlist_body.append(reinterpret_cast<const char*>(data), size);
-                return true;
-            });
+        fetch_playlist(parameters_.url, playlist_body);
         if (cancelled()) return;
         auto playlist = parse_hls_playlist(playlist_body, parameters_.url);
+        std::string media_playlist_url = parameters_.url;
+        if (playlist.is_master) {
+            const auto index = select_hls_variant_index(
+                playlist, parameters_.options.hls_quality);
+            media_playlist_url = playlist.variants[index].url;
+            playlist_body.clear();
+            fetch_playlist(media_playlist_url, playlist_body);
+            if (cancelled()) return;
+            playlist = parse_hls_playlist(playlist_body, media_playlist_url);
+            if (playlist.is_master) {
+                throw std::runtime_error("Selected HLS variant is another master playlist");
+            }
+        }
         poll_seconds = std::max<std::uint32_t>(1, playlist.target_duration_seconds / 2);
         ended = playlist.ended;
 

@@ -136,6 +136,30 @@ async function main() {
       url.title = item.url || "";
       url.textContent = item.url || "";
 
+      // SNIFF-002: HLS 主清单由 daemon 按画质选变体；扩展只传选择，不猜测码率。
+      let hlsQuality = "auto";
+      if (item.kind === "hls") {
+        const qualityRow = document.createElement("label");
+        qualityRow.className = "mediaMeta";
+        qualityRow.textContent = i18n("hlsQualityLabel");
+        const quality = document.createElement("select");
+        for (const [value, labelKey] of [
+          ["auto", "hlsQualityAuto"],
+          ["best", "hlsQualityBest"],
+          ["worst", "hlsQualityWorst"],
+        ]) {
+          const option = document.createElement("option");
+          option.value = value;
+          option.textContent = i18n(labelKey);
+          quality.appendChild(option);
+        }
+        quality.addEventListener("change", () => {
+          hlsQuality = quality.value;
+        });
+        qualityRow.appendChild(quality);
+        container.appendChild(qualityRow);
+      }
+
       const actions = document.createElement("div");
       actions.className = "mediaActions";
 
@@ -148,11 +172,16 @@ async function main() {
         const ok = await api.runtime.sendMessage({
           type: "sendUrlToFalcon",
           url: item.url,
+          kind: item.kind || "",
+          mime: item.mime || "",
+          hlsQuality,
           referrer: item.requestReferrer || tab.url || "",
           filename: item.filename || "",
           userAgent: item.requestUserAgent || ua,
         });
-        statusEl.textContent = ok?.ok ? i18n("done") : i18n("failed");
+        statusEl.textContent = ok?.ok
+          ? i18n("done")
+          : ok?.error || i18n("failed");
         btnSend.disabled = false;
       });
 

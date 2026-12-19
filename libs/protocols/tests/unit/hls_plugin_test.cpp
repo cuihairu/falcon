@@ -79,6 +79,115 @@ TEST_F(HLSPluginTest, CanHandleMatrix) {
     EXPECT_FALSE(handler_.can_handle("ftp://example.com/file.bin"));
 }
 
+TEST_F(HLSPluginTest, ParsesMasterPlaylistVariantsAndSelectsQuality) {
+    constexpr char body[] =
+        "#EXTM3U\n"
+        "#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,"
+        "CODECS=\"avc1.42e01e,mp4a.40.2\",NAME=low\n"
+        "low/index.m3u8\n"
+        "#EXT-X-STREAM-INF:BANDWIDTH=2400000,RESOLUTION=1280x720,NAME=high\n"
+        "/high/index.m3u8\n";
+    const auto playlist = falcon::protocols::parse_hls_playlist(
+        body, "http://example.com/v/master.m3u8");
+
+    EXPECT_TRUE(playlist.is_master);
+    EXPECT_TRUE(playlist.segments.empty());
+    ASSERT_EQ(playlist.variants.size(), 2u);
+    EXPECT_EQ(playlist.variants[0].url, "http://example.com/v/low/index.m3u8");
+    EXPECT_EQ(playlist.variants[0].bandwidth, 800000u);
+    EXPECT_EQ(playlist.variants[0].width, 640u);
+    EXPECT_EQ(playlist.variants[0].height, 360u);
+    EXPECT_EQ(playlist.variants[0].codecs, "avc1.42e01e,mp4a.40.2");
+    EXPECT_EQ(playlist.variants[1].url, "http://example.com/high/index.m3u8");
+    EXPECT_EQ(playlist.variants[1].name, "high");
+
+    EXPECT_EQ(falcon::protocols::select_hls_variant_index(playlist, "auto"), 1u);
+    EXPECT_EQ(falcon::protocols::select_hls_variant_index(playlist, "best"), 1u);
+    EXPECT_EQ(falcon::protocols::select_hls_variant_index(playlist, "worst"), 0u);
+    EXPECT_EQ(falcon::protocols::select_hls_variant_index(playlist, "640x360"), 0u);
+    EXPECT_EQ(falcon::protocols::select_hls_variant_index(playlist, "1"), 1u);
+    EXPECT_THROW(falcon::protocols::select_hls_variant_index(playlist, "4k"),
+                 std::runtime_error);
+}
+
+TEST_F(HLSPluginTest, ProtocolHintRoutesExtensionlessHlsManifest) {
+    ProtocolRegistry registry;
+    registry.register_handler(std::make_unique<HLSHandler>());
+    const std::string url = "http://example.com/manifest?id=42";
+    EXPECT_EQ(registry.get_handler_for_url(url), nullptr);
+    auto* chosen = registry.get_handler_for_url(url, "hls");
+    ASSERT_NE(chosen, nullptr);
+    EXPECT_EQ(chosen->protocol_name(), "hls");
+}
+
+TEST_F(HLSPluginTest, MasterPlaylistSessionFetchesSelectedVariantMediaPlaylist) {
+    const auto directory = std::filesystem::temp_directory_path() /
+        ("falcon-hls-master-" + std::to_string(std::chrono::steady_clock::now()
+            .time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
+    const auto output = directory / "master.ts";
+    std::atomic<unsigned> master_requests{0};
+    std::atomic<unsigned> low_manifest_requests{0};
+    std::atomic<unsigned> high_manifest_requests{0};
+    HLSHandler handler([&](const std::string& url,
+                           const falcon::protocols::HlsTransferSession::ChunkSink& sink,
+                           const falcon::protocols::HlsTransferSession::Cancelled& cancelled) {
+        ASSERT_FALSE(cancelled());
+        if (ends_with(url, "master.m3u8")) {
+            ++master_requests;
+            constexpr char body[] =
+                "#EXTM3U\n"
+                "#EXT-X-STREAM-INF:BANDWIDTH=2400000,RESOLUTION=1280x720,NAME=high\n"
+                "high.m3u8\n"
+                "#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,NAME=low\n"
+                "low.m3u8\n";
+            ASSERT_TRUE(sink(reinterpret_cast<const std::uint8_t*>(body),
+                             sizeof(body) - 1));
+            return;
+        }
+        if (ends_with(url, "low.m3u8")) {
+            ++low_manifest_requests;
+            constexpr char body[] =
+                "#EXTM3U\n#EXTINF:1,low\nlow.ts\n#EXT-X-ENDLIST\n";
+            ASSERT_TRUE(sink(reinterpret_cast<const std::uint8_t*>(body),
+                             sizeof(body) - 1));
+            return;
+        }
+        if (ends_with(url, "high.m3u8")) {
+            ++high_manifest_requests;
+            return;
+        }
+        ASSERT_TRUE(ends_with(url, "low.ts"));
+        constexpr char payload[] = "LOW";
+        ASSERT_TRUE(sink(reinterpret_cast<const std::uint8_t*>(payload),
+                         sizeof(payload) - 1));
+    });
+
+    TransferSessionParameters parameters;
+    parameters.task = TaskKey{"hls-test", 9};
+    parameters.generation = 3;
+    parameters.url = "http://localhost/v/master.m3u8";
+    parameters.output_path = output.string();
+    parameters.options.hls_quality = "worst";
+    auto session = handler.create_session(parameters);
+    class Sink final : public TransferEventSink {
+    public:
+        bool publish(const TransferEvent&) override { return true; }
+    } sink;
+    TransferEventEmitter events(parameters.task, parameters.generation, sink);
+    TransferWriteBarrier writes;
+    session->run(events, writes, [] { return false; });
+
+    std::ifstream result(output, std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(result)), {});
+    EXPECT_EQ(bytes, "LOW");
+    EXPECT_EQ(master_requests.load(), 1u);
+    EXPECT_EQ(low_manifest_requests.load(), 1u);
+    EXPECT_EQ(high_manifest_requests.load(), 0u);
+    std::error_code ec;
+    std::filesystem::remove_all(directory, ec);
+}
+
 TEST_F(HLSPluginTest, GetFileInfoUsesPlaceholderContract) {
     const std::string url = "http://example.com/video.m3u8";
     auto info = handler_.get_file_info(url, DownloadOptions{});

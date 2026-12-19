@@ -29,6 +29,18 @@
   "sendToFalcon": {
     "message": "发送到 Falcon"
   },
+  "hlsQualityLabel": {
+    "message": "HLS 画质"
+  },
+  "hlsQualityAuto": {
+    "message": "自动（最高）"
+  },
+  "hlsQualityBest": {
+    "message": "最高"
+  },
+  "hlsQualityWorst": {
+    "message": "最低"
+  },
   "downloadInBrowser": {
     "message": "浏览器下载"
   },

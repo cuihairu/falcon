@@ -94,7 +94,18 @@ IProtocolHandler* ProtocolRegistry::get_handler(const std::string& protocol) con
     return find_handler_unlocked(protocol);
 }
 
-IProtocolHandler* ProtocolRegistry::get_handler_for_url(const std::string& url) const {
+IProtocolHandler* ProtocolRegistry::get_handler_for_url(
+    const std::string& url, const std::string& protocol_hint) const {
+    // An explicit sniffer hint wins over URL inference. It is intentionally
+    // limited to HLS: an extensionless mpegurl must still reach the HLS
+    // handler instead of falling through to the generic HTTP handler.
+    const bool hint_hls = protocol_hint == "hls" || protocol_hint == "m3u8";
+    if (hint_hls) {
+        std::shared_lock<std::shared_mutex> lock(mutex_);
+        auto* hls_handler = find_handler_unlocked("hls");
+        if (hls_handler) return hls_handler;
+    }
+
     // First, try to extract scheme from URL
     const size_t scheme_end = url.find("://");
     if (scheme_end != std::string::npos) {

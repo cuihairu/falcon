@@ -27,7 +27,29 @@ falcon-cli "https://example.com/playlist.m3u8" \
   --header "Authorization: Bearer TOKEN"
 ```
 
-> 主播放列表（master.m3u8，多码率变体选择）当前插件未实现，请直接使用媒体播放列表。
+> 主播放列表（master.m3u8）解析与变体选择已实现于 HLS 会话；命令行尚未暴露画质开关，当前示例直接使用媒体播放列表。daemon JSON-RPC 与浏览器扩展可通过 `hls-quality` 选择画质。
+
+## daemon JSON-RPC
+
+发送前可查询目标端真实能力：
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"falcon.daemon.version","params":[]}
+```
+
+返回的 `mediaCapabilities.hlsMasterPlaylist` 与 `extensionlessHlsPlaylist` 由当前二进制实际编译的协议处理器决定；`dashTrackSelection` 在 SNIFF-003 完成前恒为 `false`。创建任务时可传：
+
+```json
+{
+  "jsonrpc":"2.0","id":2,"method":"falcon.task.create",
+  "params":[
+    ["https://example.com/manifest?id=42"],
+    {"protocol-hint":"hls","hls-quality":"worst"}
+  ]
+}
+```
+
+`protocol-hint` 只用于无后缀的 mpegurl 清单分派，不改写请求 URL；`hls-quality` 支持 `auto`、`best`、`worst`、`WxH` 和从 0 开始的变体序号。
 
 ## C++ API
 

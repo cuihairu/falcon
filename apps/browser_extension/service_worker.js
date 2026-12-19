@@ -201,11 +201,73 @@ async function sendToDaemon(settings, payload) {
   if (payload.referrer) options.referer = payload.referrer;
   if (payload.user_agent) options["user-agent"] = payload.user_agent;
   if (payload.cookies) options.header = `Cookie: ${payload.cookies}`;
+  // SNIFF-002: 无后缀清单不会从 URL 推断出协议，显式把嗅探结果交给 daemon。
+  if (payload.protocolHint) options["protocol-hint"] = payload.protocolHint;
+  if (payload.hlsQuality) options["hls-quality"] = payload.hlsQuality;
   const gid = await daemonRpc(settings.daemonUrl, settings.daemonSecret, "falcon.task.create", [
     [payload.url],
     options,
   ]);
   return typeof gid === "string" && gid.length > 0;
+}
+
+/** 查询目标 daemon 实际编译进来的媒体能力（不依赖 URL 约定） */
+async function queryDaemonCapabilities(settings) {
+  const result = await daemonRpc(
+    settings.daemonUrl,
+    settings.daemonSecret,
+    "falcon.daemon.version",
+  );
+  const features = Array.isArray(result?.enabledFeatures) ? result.enabledFeatures : [];
+  const media = result && typeof result === "object" ? result.mediaCapabilities : null;
+  const has = (name) => features.includes(name);
+  return {
+    available: true,
+    hls: media?.hlsMasterPlaylist === true || has("hls") || has("hls-master-playlist"),
+    extensionlessHls:
+      media?.extensionlessHlsPlaylist === true || has("extensionless-playlist"),
+    dash: media?.dashTrackSelection === true || has("dash"),
+  };
+}
+
+function isHlsManifestUrl(url) {
+  return /\.m3u8(?:$|[?#])/i.test(String(url || ""));
+}
+
+/**
+ * 发送前按目标能力收口 HLS 请求：无插件/无分派能力时返回明确错误，
+ * 不把注定失败的任务静默提交给 daemon。
+ */
+async function prepareStreamSubmission(settings, payload) {
+  const kind = payload.kind || classifyMediaUrl(payload.url, payload.mime)?.kind || "";
+  if (kind !== "hls") return { ok: true, payload };
+  const next = { ...payload };
+  if (settings.sendTarget === "daemon") {
+    let caps;
+    try {
+      caps = await queryDaemonCapabilities(settings);
+    } catch (e) {
+      return {
+        ok: false,
+        error: `无法查询 Falcon daemon 能力：${String((e && e.message) || e)}`,
+      };
+    }
+    if (!caps.hls) {
+      return {
+        ok: false,
+        error: "Falcon daemon 未启用 HLS/DASH 插件，无法下载 HLS 清单。请在构建时启用 FALCON_ENABLE_HLS。",
+      };
+    }
+    if (!isHlsManifestUrl(next.url) && !caps.extensionlessHls) {
+      return {
+        ok: false,
+        error: "Falcon daemon 不支持无后缀 HLS 清单分派，请升级到支持 protocol-hint 的版本。",
+      };
+    }
+    if (!isHlsManifestUrl(next.url)) next.protocolHint = "hls";
+    next.hlsQuality = next.hlsQuality || "auto";
+  }
+  return { ok: true, payload: next };
 }
 
 /** 按发送目标设置分发（桌面 IPC 或 daemon RPC） */
@@ -314,6 +376,9 @@ function classifyMediaUrl(url, contentType) {
   const u = url.toLowerCase();
   const ct = (contentType || "").toLowerCase();
 
+  // SNIFF-002: 清单 URL 可以没有 .m3u8/.mpd 后缀（/manifest?id=42），
+  // 此时以 Content-Type 为准；onBeforeSendHeaders 阶段没有 Content-Type，
+  // 仍只能按 URL 预判，响应阶段会补充成 HLS/DASH。
   const isHls =
     u.includes(".m3u8") ||
     ct.includes("application/vnd.apple.mpegurl") ||
@@ -690,13 +755,21 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       let ok = false;
       let error = "";
       try {
-        ok = await sendDownload(settings, {
+        const prepared = await prepareStreamSubmission(settings, {
           url: msg.url,
+          kind: msg.kind || "",
+          mime: msg.mime || "",
+          hlsQuality: msg.hlsQuality || "",
           referrer: msg.referrer || "",
           filename: msg.filename || "",
           user_agent: msg.userAgent || "",
           cookies: cookiesSafe,
         });
+        if (!prepared.ok) {
+          error = prepared.error;
+        } else {
+          ok = await sendDownload(settings, prepared.payload);
+        }
       } catch (e) {
         error = String((e && e.message) || e);
       }
@@ -713,7 +786,15 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       for (const url of msg.urls) {
         if (typeof url !== "string" || !url) continue;
         try {
-          if (await sendDownload(settings, { url, referrer: msg.referrer || "" })) {
+          const prepared = await prepareStreamSubmission(settings, {
+            url,
+            referrer: msg.referrer || "",
+          });
+          if (!prepared.ok) {
+            if (!firstError) firstError = prepared.error;
+            continue;
+          }
+          if (await sendDownload(settings, prepared.payload)) {
             sent++;
           }
         } catch (e) {
@@ -721,6 +802,20 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
       }
       sendResponse({ ok: sent > 0, sent, error: firstError });
+      return;
+    }
+    if (msg?.type === "getDaemonCapabilities") {
+      const settings = await getSettings();
+      if (settings.sendTarget !== "daemon") {
+        sendResponse({ ok: false, error: "Capabilities are only available for the daemon target." });
+        return;
+      }
+      try {
+        const capabilities = await queryDaemonCapabilities(settings);
+        sendResponse({ ok: true, capabilities });
+      } catch (e) {
+        sendResponse({ ok: false, error: String((e && e.message) || e) });
+      }
       return;
     }
     if (msg?.type === "getTasks") {

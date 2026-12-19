@@ -29,6 +29,18 @@
   "sendToFalcon": {
     "message": "Send to Falcon"
   },
+  "hlsQualityLabel": {
+    "message": "HLS quality"
+  },
+  "hlsQualityAuto": {
+    "message": "Auto (highest)"
+  },
+  "hlsQualityBest": {
+    "message": "Highest"
+  },
+  "hlsQualityWorst": {
+    "message": "Lowest"
+  },
   "downloadInBrowser": {
     "message": "Browser download"
   },

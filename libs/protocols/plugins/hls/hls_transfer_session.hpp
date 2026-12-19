@@ -13,8 +13,20 @@ struct HlsMediaSegment {
     std::uint64_t sequence = 0;
 };
 
+/// One #EXT-X-STREAM-INF variant from an HLS master playlist.
+struct HlsVariant {
+    std::string url;
+    std::uint64_t bandwidth = 0;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::string codecs;
+    std::string name;
+};
+
 struct HlsPlaylist {
     std::vector<HlsMediaSegment> segments;
+    std::vector<HlsVariant> variants;
+    bool is_master = false;
     bool ended = false;
     std::uint64_t media_sequence = 0;
     std::uint32_t target_duration_seconds = 6;
@@ -22,6 +34,12 @@ struct HlsPlaylist {
 
 [[nodiscard]] HlsPlaylist parse_hls_playlist(const std::string& body,
                                               const std::string& playlist_url);
+
+/// Resolve a quality selector against a parsed master playlist.
+/// "auto"/"best" = highest bandwidth, "worst" = lowest, "WxH" = exact
+/// resolution, decimal = zero-based variant index. Throws on bad selectors.
+[[nodiscard]] std::size_t select_hls_variant_index(
+    const HlsPlaylist& playlist, const std::string& quality);
 
 /// HLS owns playlist and media-segment scheduling. The fetcher streams chunks
 /// to a sink and must stop when cancelled() becomes true.

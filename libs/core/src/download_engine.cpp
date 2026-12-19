@@ -105,7 +105,7 @@ public:
         }
 
         // 查找协议处理器
-        auto* handler = protocol_registry_.get_handler_for_url(url);
+        auto* handler = protocol_registry_.get_handler_for_url(url, options.protocol_hint);
         if (!handler) {
             throw UnsupportedProtocolException("No handler for URL: " + url);
         }
@@ -122,7 +122,7 @@ public:
             throw InvalidURLException("Empty URL");
         }
 
-        auto* handler = protocol_registry_.get_handler_for_url(url);
+        auto* handler = protocol_registry_.get_handler_for_url(url, options.protocol_hint);
         if (!handler) {
             throw UnsupportedProtocolException("No handler for URL: " + url);
         }
