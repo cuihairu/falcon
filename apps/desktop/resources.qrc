@@ -82,7 +82,6 @@
         <file alias="star.svg">resources/icons/star.svg</file>
         <file alias="nearby.svg">resources/icons/nearby.svg</file>
         <file alias="chevron-right.svg">resources/icons/chevron-right.svg</file>
-        <file alias="chevron-left.svg">resources/icons/chevron-left.svg</file>
         <file alias="chevron-down.svg">resources/icons/chevron-down.svg</file>
     </qresource>
 </RCC>

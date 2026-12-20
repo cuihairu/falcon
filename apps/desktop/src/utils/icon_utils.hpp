@@ -66,7 +66,6 @@ enum class Id {
     Star,
     Nearby,
     ChevronRight,
-    ChevronLeft,
     ChevronDown,
 };
 

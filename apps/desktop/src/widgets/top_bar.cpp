@@ -73,6 +73,7 @@ void TopBar::setup_ui()
     nav_toggle_ = new QPushButton(this);
     nav_toggle_->setObjectName("toolButton");
     nav_toggle_->setFixedSize(30, 30);
+    nav_toggle_->setIcon(icons::themed(Id::Menu, ColorRole::TextSecondary));
     nav_toggle_->setIconSize(QSize(16, 16));
     set_sidebar_expanded(true);
     connect(nav_toggle_, &QPushButton::clicked, this, &TopBar::sidebarToggled);
@@ -279,8 +280,6 @@ void TopBar::set_maximized(bool maximized)
 
 void TopBar::set_sidebar_expanded(bool expanded)
 {
-    nav_toggle_->setIcon(icons::themed(expanded ? Id::ChevronLeft : Id::ChevronRight,
-                                       ColorRole::TextSecondary));
     nav_toggle_->setToolTip(expanded ? tr("收起侧栏") : tr("展开侧栏"));
     nav_toggle_->setAccessibleName(nav_toggle_->toolTip());
 }
