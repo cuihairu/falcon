@@ -5,7 +5,7 @@ namespace {
 TEST_F(JsonRpcCoverageTest, AddUriParsesAllTypedOptions) {
     start_server();
 
-    const std::string dir = ::testing::TempDir();
+    const std::string dir = falcon_test_temp_dir();
     json opts = {
         {"dir", dir},
         {"out", "falcon-cov-a.bin"},
@@ -49,7 +49,7 @@ TEST_F(JsonRpcCoverageTest, AddUriParsesAllTypedOptions) {
 TEST_F(JsonRpcCoverageTest, AddUriP2spShareStrictValues) {
     start_server();
 
-    const std::string dir = ::testing::TempDir();
+    const std::string dir = falcon_test_temp_dir();
     // 合法三态只允许 "true"/"false" 字符串，且经 getOption 原样回显
     for (const char* const val : {"true", "false"}) {
         json opts = {{"dir", dir},
@@ -77,7 +77,7 @@ TEST_F(JsonRpcCoverageTest, AddUriP2spShareStrictValues) {
 TEST_F(JsonRpcCoverageTest, AddUriMultiSourceAndSha256Options) {
     start_server();
 
-    const std::string dir = ::testing::TempDir();
+    const std::string dir = falcon_test_temp_dir();
     const std::string uppercase_hash(64, 'A');
     json opts = {{"dir", dir},
                  {"out", "falcon-cov-multisource.bin"},
@@ -106,7 +106,7 @@ TEST_F(JsonRpcCoverageTest, AddUriMultiSourceAndSha256Options) {
 
 TEST_F(JsonRpcCoverageTest, AddUriMultiSourceAndSha256RejectInvalidValues) {
     start_server();
-    const std::string dir = ::testing::TempDir();
+    const std::string dir = falcon_test_temp_dir();
 
     for (const json& bad : {json("yes"), json(1), json(nullptr)}) {
         json opts = {{"dir", dir}, {"pull-multi-source", bad}};
@@ -128,7 +128,7 @@ TEST_F(JsonRpcCoverageTest, AddUriMultiSourceAndSha256RejectInvalidValues) {
 TEST_F(JsonRpcCoverageTest, AddUriSplitContinueOverwriteRenamingOptions) {
     start_server();
 
-    const std::string dir = ::testing::TempDir();
+    const std::string dir = falcon_test_temp_dir();
     // split/continue/allow-overwrite/auto-file-renaming：addUri 从"白名单
     // 广告但零映射（静默丢弃）"收口为真实映射。数值键接受字符串/整数双
     // 形态，布尔键接受 "true"/"false" 字符串/JSON 布尔双形态；getOption
@@ -193,7 +193,7 @@ TEST_F(JsonRpcCoverageTest, AddUriSplitContinueOverwriteRenamingOptions) {
 TEST_F(JsonRpcCoverageTest, AddUriFileAllocationConditionalGetOptions) {
     start_server();
 
-    const std::string dir = ::testing::TempDir();
+    const std::string dir = falcon_test_temp_dir();
     // file-allocation / conditional-get：与 split/continue 同族的"aria2
     // 客户端长期发送、Falcon 静默忽略"收口。file-allocation 与 CLI 同
     // stance 裸字符串透传（非法值由引擎侧 parse_file_allocation 按 none
@@ -237,7 +237,7 @@ TEST_F(JsonRpcCoverageTest, AddUriFileAllocationConditionalGetOptions) {
 TEST_F(JsonRpcCoverageTest, AddUriMinSplitSizeAndCheckCertificateOptions) {
     start_server();
 
-    const std::string dir = ::testing::TempDir();
+    const std::string dir = falcon_test_temp_dir();
     // min-split-size：RPC 同名键，之前 addUri 零映射（aria2 客户端
     // 长期发送即被静默丢弃）。接受裸字节数与 K/M/G/T 后缀，严格全串
     // 数字形态（无前缀解析、无溢出放行）；check-certificate 收紧为
@@ -292,11 +292,12 @@ TEST_F(JsonRpcCoverageTest, AddUriMinSplitSizeAndCheckCertificateOptions) {
 TEST_F(JsonRpcCoverageTest, AddUriSeedRatioAndSeedTimeParseErrorsClampToZero) {
     start_server();
 
-    const std::string dir = ::testing::TempDir();
+    const std::string dir = falcon_test_temp_dir();
     // 非法字符串：std::stod 抛异常 → catch 置 -1.0 → max(0,-1)=0
+    int bad_index = 0;
     for (const char* const bad : {"not-a-number", "12abc", "abc12"}) {
         json opts = {{"dir", dir},
-                     {"out", "falcon-seed-bad.bin"},
+                     {"out", "falcon-seed-bad-" + std::to_string(bad_index++) + ".bin"},
                      {"seed-ratio", std::string(bad)},
                      {"seed-time", std::string(bad)}};
         auto parsed = call("falcon.task.create",
@@ -305,9 +306,10 @@ TEST_F(JsonRpcCoverageTest, AddUriSeedRatioAndSeedTimeParseErrorsClampToZero) {
     }
 
     // 合法字符串与数字双形态均接受。
+    int ok_index = 0;
     for (const json& ratio : {json("1.5"), json(2.5)}) {
         json opts = {{"dir", dir},
-                     {"out", "falcon-seed-ok.bin"},
+                     {"out", "falcon-seed-ok-" + std::to_string(ok_index++) + ".bin"},
                      {"seed-ratio", ratio},
                      {"seed-time", "30"}};
         auto parsed = call("falcon.task.create",
@@ -918,7 +920,7 @@ TEST_F(JsonRpcCoverageTest, GetOptionEchoesCustomHeaders) {
 
 TEST_F(JsonRpcCoverageTest, AddUriTimeoutOptionRoundTrip) {
     start_server();
-    const std::string dir = ::testing::TempDir();
+    const std::string dir = falcon_test_temp_dir();
     // 字符串与整数双形态解析，经 getOption
     // 回显验证值真实落进 DownloadOptions——此前 timeout 键零解析
     // （2026-09-30 P0 批次遗留：超时走引擎默认，per-download 不可设）

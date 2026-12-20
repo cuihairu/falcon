@@ -711,7 +711,7 @@ TEST_F(JsonRpcCoverageTest, RemoveUnknownGidReturnsNotFound) {
 TEST_F(JsonRpcCoverageTest, AddUriReturnsGidAndTellStatusReflectsOptions) {
     start_server();
 
-    const std::string dir = ::testing::TempDir();
+    const std::string dir = falcon_test_temp_dir();
     json opts = {{"dir", dir}, {"out", "falcon-rpc-cov-out.bin"}};
     auto parsed = call("falcon.task.create",
                        json::array({json::array({"test://local/coverage.bin"}), opts}));
@@ -750,7 +750,7 @@ TEST_F(JsonRpcCoverageTest, AddUriReturnsGidAndTellStatusReflectsOptions) {
 TEST_F(JsonRpcCoverageTest, AddUriAcceptsDashOptionsAndTaskOptionsEchoesThem) {
     start_server();
 
-    const std::string dir = ::testing::TempDir();
+    const std::string dir = falcon_test_temp_dir();
     json opts = {{"dir", dir},
                  {"out", "falcon-rpc-dash-options.bin"},
                  {"protocol-hint", "dash"},
@@ -774,7 +774,7 @@ TEST_F(JsonRpcCoverageTest, AddUriAcceptsDashOptionsAndTaskOptionsEchoesThem) {
 TEST_F(JsonRpcCoverageTest, AddUriAcceptsLiveRecordingOptionAndTaskOptionsEchoesIt) {
     start_server();
 
-    const std::string dir = ::testing::TempDir();
+    const std::string dir = falcon_test_temp_dir();
     json opts = {{"dir", dir},
                  {"out", "falcon-rpc-live-options.bin"},
                  {"protocol-hint", "hls"},
@@ -821,7 +821,7 @@ TEST_F(JsonRpcCoverageTest, RenameTaskInvalidParamsAndUnknownGid) {
 // falcon.renameTask：非法文件名（空/路径分隔符）→ code 1。
 TEST_F(JsonRpcCoverageTest, RenameTaskRejectsInvalidFilename) {
     start_server();
-    const std::string dir = ::testing::TempDir();
+    const std::string dir = falcon_test_temp_dir();
     auto parsed = call("falcon.task.create",
                        json::array({json::array({"test://local/rename-invalid.bin"}),
                                     json{{"dir", dir}, {"out", "falcon-rename-invalid.bin"}}}));
@@ -838,7 +838,7 @@ TEST_F(JsonRpcCoverageTest, RenameTaskRejectsInvalidFilename) {
 // 目标已存在/同名 → code 1 且源文件不动。
 TEST_F(JsonRpcCoverageTest, RenameTaskRenamesFileAndUpdatesPaths) {
     start_server();
-    const std::string dir = ::testing::TempDir();
+    const std::string dir = falcon_test_temp_dir();
     const std::string src = dir + "falcon-rename-src.bin";
     const std::string dst = dir + "falcon-rename-dst.bin";
 
@@ -931,7 +931,7 @@ TEST_F(JsonRpcCoverageTest, MoveTaskInvalidParamsAndUnknownGid) {
 // tellStatus 路径同步、目标已存在（含移回原地）→ code 1 且文件不动。
 TEST_F(JsonRpcCoverageTest, MoveTaskMovesFileAndUpdatesPaths) {
     start_server();
-    const std::string dir = ::testing::TempDir();
+    const std::string dir = falcon_test_temp_dir();
     const std::string src = dir + "falcon-move-src.bin";
     const std::string target_dir = dir + "falcon-move-target";
     const std::string dst =
@@ -1020,7 +1020,7 @@ TEST_F(JsonRpcCoverageTest, TrashMethodsUnavailableAndInvalidParams) {
     }
 
     // 注入后：形状与查找类错误
-    const std::string tdir = ::testing::TempDir() + "falcon-trash-shape";
+    const std::string tdir = falcon_test_temp_dir() + "falcon-trash-shape";
     falcon::TrashStore store(tdir);
     server_->set_trash_store(&store);
 
@@ -1069,7 +1069,7 @@ TEST_F(JsonRpcCoverageTest, TrashMethodsUnavailableAndInvalidParams) {
 // 清空（计数返回）。
 TEST_F(JsonRpcCoverageTest, TrashTaskLifecycleSoftDeleteRestorePurgeClear) {
     start_server();
-    const std::string dir = ::testing::TempDir();
+    const std::string dir = falcon_test_temp_dir();
     const std::string tdir = dir + "falcon-trash-life";
     falcon::TrashStore store(tdir);
     server_->set_trash_store(&store);
@@ -1153,6 +1153,9 @@ TEST_F(JsonRpcCoverageTest, TrashTaskLifecycleSoftDeleteRestorePurgeClear) {
 
     // 无成品文件的任务软删除：只记录不移动（fileInTrash false）
     const std::string gid2 = add_completed("falcon-trash-nofile.bin");
+    // The session-native stub now writes a real 100-byte payload for tasks
+    // with an explicit output path; remove it to model "no finished file".
+    (void)std::filesystem::remove(dir + "falcon-trash-nofile.bin");
     auto trashed2 = call("falcon.trashTask", json::array({gid2}));
     ASSERT_TRUE(trashed2.contains("result")) << trashed2.dump();
     auto listed2 = call("falcon.trashList", json::array());
