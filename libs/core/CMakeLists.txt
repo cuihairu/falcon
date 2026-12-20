@@ -58,6 +58,7 @@ add_library(falcon_core
     src/protocol_registry.cpp
     src/event_dispatcher.cpp
     src/password_manager.cpp
+    src/thread_watchdog.cpp
     src/version.cpp
 )
 
@@ -105,6 +106,8 @@ target_link_libraries(falcon_core
 
 if(WIN32)
     target_link_libraries(falcon_core PUBLIC ws2_32)
+    # DIAG-003: StackWalk64/SymFromAddr need dbghelp for Windows stack samples.
+    target_link_libraries(falcon_core PRIVATE dbghelp)
 endif()
 
 if(spdlog_FOUND)

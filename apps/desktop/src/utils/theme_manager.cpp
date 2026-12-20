@@ -268,6 +268,7 @@ QString ThemeManager::stylesheet(ThemeType theme) const
 
 void ThemeManager::apply_stylesheet()
 {
+    switch_timer_.begin();
     // Fusion 基座:跨平台一致的控件绘制,未覆盖细节吃 QPalette(token 融合)
     // With QSS installed Qt exposes an unnamed QStyleSheetStyle proxy.
     // Reinstalling Fusion here would repolish every widget twice.
@@ -279,13 +280,16 @@ void ThemeManager::apply_stylesheet()
     icons::set_current_theme(current_theme_);
     icons::set_current_family(current_family_);
     qApp->setPalette(palette_for(tokens));
+    switch_timer_.mark_palette_done();
     semantic::set_current_tokens(tokens);
     const auto sheet = stylesheet(current_theme_);
     if (qApp->styleSheet() != sheet) qApp->setStyleSheet(sheet);
+    switch_timer_.mark_stylesheet_done();
     // Elevation shadows live outside QSS (no box-shadow support); recolor
     // every widget registered via elevation::apply() to the new tokens.
     elevation::sync_all(tokens);
     update_focus_ring(QApplication::focusWidget());
+    last_switch_timing_ = switch_timer_.finish();
 }
 
 QString ThemeManager::theme_name(ThemeType theme)

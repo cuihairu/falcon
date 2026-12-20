@@ -759,6 +759,19 @@ TEST_F(ThemeManagerTest, SemanticTokensVaryByMode)
     }
 }
 
+// DIAG-003: each apply_stylesheet() records palette/QSS/total stage timing.
+TEST_F(ThemeManagerTest, ApplyStylesheetRecordsSwitchTiming)
+{
+    manager_->apply_stylesheet();
+    const auto timing = manager_->last_theme_switch_timing();
+    ASSERT_TRUE(timing.has_value());
+    EXPECT_GE(timing->total.count(), 0);
+    EXPECT_GE(timing->palette.count(), 0);
+    EXPECT_GE(timing->stylesheet.count(), 0);
+    EXPECT_GE(timing->total, timing->palette);
+    EXPECT_GE(timing->total, timing->stylesheet);
+}
+
 // semantic::status_key / status_color map TaskStatus to QSS attribute
 // keys and the token colors; apply_stylesheet() (via set_theme) re-syncs
 // the snapshot so painted colors follow theme switches.

@@ -16,6 +16,10 @@
 #include <QPointer>
 #include <QString>
 
+#include <falcon/thread_watchdog.hpp>
+
+#include <optional>
+
 class QEvent;
 class QWidget;
 
@@ -134,6 +138,14 @@ public:
     void apply_stylesheet();
 
     /**
+     * @brief 最近一次主题切换的分阶段耗时（DIAG-003）
+     */
+    std::optional<falcon::ThemeSwitchTiming> last_theme_switch_timing() const
+    {
+        return last_switch_timing_;
+    }
+
+    /**
      * @brief 获取主题名称
      */
     static QString theme_name(ThemeType theme);
@@ -176,6 +188,8 @@ private:
     ThemeMode current_mode_;
     mutable QString light_cache_;
     mutable QString dark_cache_;
+    falcon::ThemeSwitchTimer switch_timer_;
+    std::optional<falcon::ThemeSwitchTiming> last_switch_timing_;
 };
 
 } // namespace falcon::desktop

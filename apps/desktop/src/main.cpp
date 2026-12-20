@@ -6,18 +6,28 @@
  */
 
 #include <QApplication>
+#include <QAbstractNativeEventFilter>
 #include <QIcon>
 #include <QFont>
+#include <QTimer>
 #include "utils/ui_fonts.hpp"
 #include <QTranslator>
 #include <QLibraryInfo>
 #include <QStandardPaths>
 #include <QLocale>
+#include <chrono>
+#include <cstdint>
 #include <cstdio>
 
 #include <falcon/protocols/builtin_handlers.hpp>
 #include <falcon/drives/plugin_loader.hpp>
 #include <falcon/protocols/host_api.hpp>
+#include <falcon/thread_watchdog.hpp>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 
 #include "main_window.hpp"
 #include "utils/deep_link.hpp"
@@ -35,6 +45,39 @@ QString extract_falcon_url_from_argv(const QStringList& args)
     return {};
 }
 
+/// Reset the watchdog baseline when the OS resumes from suspend. Without this
+/// a sleep/wake gap can be mistaken for a main-thread freeze.
+class WatchdogWakeFilter final : public QAbstractNativeEventFilter
+{
+public:
+    explicit WatchdogWakeFilter(falcon::ThreadWatchdog& watchdog)
+        : watchdog_(watchdog)
+    {
+    }
+
+#if defined(_WIN32)
+    bool nativeEventFilter(const QByteArray& eventType, void* message, qintptr*) override
+    {
+        if (eventType == "windows_generic_MSG" || eventType == "windows_dispatcher_MSG") {
+            const auto* msg = static_cast<const MSG*>(message);
+            if (msg && msg->message == WM_POWERBROADCAST &&
+                msg->wParam == PBT_APMRESUMEAUTOMATIC) {
+                watchdog_.reset_baseline();
+            }
+        }
+        return false;
+    }
+#else
+    bool nativeEventFilter(const QByteArray&, void*, qintptr*) override
+    {
+        return false;
+    }
+#endif
+
+private:
+    falcon::ThreadWatchdog& watchdog_;
+};
+
 } // namespace
 
 int main(int argc, char* argv[])
@@ -48,6 +91,43 @@ int main(int argc, char* argv[])
     QApplication app(argc, argv);
 
     falcon::desktop::install_ui_fonts(app);
+
+    // DIAG-003: main-loop heartbeat and off-thread stall sampling. The long
+    // suspend/resume gap is ignored by the watchdog baseline reset.
+    falcon::ThreadWatchdog watchdog(std::chrono::milliseconds(2000),
+                                    std::chrono::milliseconds(5000));
+#ifdef _WIN32
+    const std::uint64_t native_thread_id = static_cast<std::uint64_t>(::GetCurrentThreadId());
+#else
+    const std::uint64_t native_thread_id = 0;
+#endif
+    watchdog.start(native_thread_id);
+    WatchdogWakeFilter wake_filter(watchdog);
+    app.installNativeEventFilter(&wake_filter);
+    QObject::connect(&app, &QGuiApplication::applicationStateChanged, &app,
+                     [&watchdog](Qt::ApplicationState state) {
+                         if (state == Qt::ApplicationSuspended ||
+                             state == Qt::ApplicationActive) {
+                             watchdog.reset_baseline();
+                         }
+                     });
+    QTimer heartbeat;
+    heartbeat.setInterval(100);
+    QObject::connect(&heartbeat, &QTimer::timeout, &app, [&watchdog] {
+        watchdog.heartbeat();
+    });
+    heartbeat.start();
+    QTimer watchdog_drain;
+    watchdog_drain.setInterval(2000);
+    QObject::connect(&watchdog_drain, &QTimer::timeout, &app, [&watchdog] {
+        for (const auto& event : watchdog.take_events()) {
+            std::fprintf(stderr,
+                         "Falcon: main thread stalled %lld ms (stack %s)\n",
+                         static_cast<long long>(event.duration.count()),
+                         event.stack_sampled ? "sampled" : "unavailable");
+        }
+    });
+    watchdog_drain.start();
 
     // 在加载任何 Drives 插件之前注入宿主服务表（含协议层 HTTP 能力），
     // 第三方插件经 falcon_plugin_set_host 收到后即可调用内核协议。
@@ -116,5 +196,7 @@ int main(int argc, char* argv[])
         }, Qt::QueuedConnection);
     }
 
-    return app.exec();
+    const int result = app.exec();
+    watchdog.stop();
+    return result;
 }

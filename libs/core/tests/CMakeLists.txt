@@ -62,6 +62,7 @@ add_executable(falcon_core_tests
     unit/task_manager_edges_test.cpp
     unit/version_test.cpp
     unit/password_manager_test.cpp
+    unit/thread_watchdog_test.cpp
     unit/bug_fix_test.cpp
     unit/url_utils_test.cpp
     unit/common_utils_test.cpp
