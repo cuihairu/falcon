@@ -849,6 +849,55 @@ public:
     bool can_handle(const std::string& url) const override {
         return CloudLinkDetector::detect_platform(url) == CloudPlatform::OneDrive;
     }
+
+    bool authenticate(const std::string& token) override {
+        if (token.empty()) return false;
+        const auto response = HttpClient::get(
+            "https://graph.microsoft.com/v1.0/me?$select=id,displayName,mail,userPrincipalName,drive",
+            {{"Authorization", "Bearer " + token}, {"Accept", "application/json"}});
+        if (response.empty()) return false;
+#ifdef HAVE_NLOHMANN_JSON
+        try {
+            const auto payload = json::parse(response);
+            if (!payload.contains("id")) return false;
+            auth_token_ = token;
+            user_info_.clear();
+            user_info_["id"] = payload.at("id").get<std::string>();
+            if (payload.contains("displayName")) user_info_["display_name"] = payload.at("displayName").get<std::string>();
+            if (payload.contains("mail")) user_info_["email"] = payload.at("mail").get<std::string>();
+            if (payload.contains("userPrincipalName")) user_info_["user_principal_name"] = payload.at("userPrincipalName").get<std::string>();
+            quota_info_.clear();
+            if (payload.contains("drive") && payload.at("drive").contains("quota")) {
+                const auto& quota = payload.at("drive").at("quota");
+                if (quota.contains("used")) quota_info_["used"] = quota.at("used").get<size_t>();
+                if (quota.contains("total")) quota_info_["total"] = quota.at("total").get<size_t>();
+            }
+            return true;
+        } catch (...) {
+            return false;
+        }
+#else
+        return false;
+#endif
+    }
+
+    std::map<std::string, std::string> get_user_info() override {
+        if (user_info_.empty()) return {{"platform", platform_name()}, {"status", "anonymous"}};
+        return user_info_;
+    }
+
+    std::map<std::string, size_t> get_quota_info() override {
+        return quota_info_.empty() ? std::map<std::string, size_t>{{"used", 0}, {"total", 0}} : quota_info_;
+    }
+
+    std::string get_download_url(const std::string& file_id,
+                                 const CloudDownloadOptions& options = {}) override {
+        const std::string token = options.auth_token.empty() ? auth_token_ : options.auth_token;
+        if (!token.empty() && !file_id.empty()) {
+            return "https://graph.microsoft.com/v1.0/me/drive/items/" + file_id + "/content";
+        }
+        return direct_download_url({}, file_id);
+    }
 protected:
     std::string direct_download_url(const std::string& share_url, const std::string&) const override {
         if (share_url.empty()) return {};
@@ -859,6 +908,11 @@ protected:
     std::string resolve_hint() const override {
         return "需要 Microsoft 账号授权或 Graph API 获取下载链接";
     }
+
+private:
+    std::string auth_token_;
+    std::map<std::string, std::string> user_info_;
+    std::map<std::string, size_t> quota_info_;
 };
 
 // Dropbox 插件实现
