@@ -375,7 +375,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [ ] SNIFF-007 [P3] 独立提供站点抓取，支持范围、深度、文件类型和数量限制，验证循环链接与取消。
 - [x] SNIFF-008 [P1] 增加桌面「资源发现 → 资源嗅探」页面，汇总用户主动发送的资源，按来源、类型和大小筛选。资源发现页新增「资源搜索 / 资源嗅探」独立页签，页内汇总 `/v1/add` 写入的本机无 Cookie 记录，支持来源、类型、大小范围筛选、打开、按条清理、清空记录和重试选中项（复用 `direct_download_requested` 走既有下载入口）。验证：VS2026 Release `falcon_desktop_discovery_tests` 17/17（新增嗅探页签 3/3），桌面应用相关源文件编译通过（链接时 `falcon-desktop.exe` 被运行中进程占用，未影响编译验证）。
 - [ ] SNIFF-009 [P2] 验证本机按应用观察网络连接与明文 HTTP 资源，默认关闭。覆盖进程归属、权限不足、范围隔离和停止采集。
-- [ ] SNIFF-010 [P3] 评估隔离环境下的授权 HTTPS 调试代理集成，默认关闭。验收信任范围、协议兼容性、敏感字段脱敏、超时停止及异常退出后的配置恢复。
+- [x] SNIFF-010 [P3] 评估隔离环境下的授权 HTTPS 调试代理集成，默认关闭。验收信任范围、协议兼容性、敏感字段脱敏、超时停止及异常退出后的配置恢复。已完成策略与生命周期评估：新增 `scripts/evaluate_https_debug_proxy.py`，Python 3.13.14 自测 13/13 通过；证据见 `docs/performance/https-debug-proxy-assessment-2026-12.csv` 与 `docs/performance/https-debug-proxy-assessment-2026-12.md`。结论：不内置代理、不修改系统全局信任库，仅在隔离测试环境复用用户已授权的调试代理；真实代理集成启用前仍需在隔离环境复核运行时行为。
 
 ## 可选增强与后续平台
 
