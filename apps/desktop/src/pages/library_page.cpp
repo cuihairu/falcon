@@ -306,14 +306,16 @@ void LibraryPage::render()
             if (line && line->count() == 1) line->addStretch(1);
         }
     }
-    if (!list_->count()) {
+    const bool empty_result = list_->count() == 0;
+    if (empty_result) {
         auto* empty = ui::label(term.isEmpty() ? tr("暂无内容") : tr("没有匹配的结果"), this, "workspaceEmpty");
         empty->setAlignment(Qt::AlignCenter);
         empty->setMinimumHeight(112);
-        list_->addWidget(empty);
+        empty->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        list_->addWidget(empty, 1);
     }
     list_->addWidget(ui::label(tr("本地预览 · 发布和关注仅在此设备生效，未上传文件。"), this, "workspaceMeta"));
-    list_->addStretch();
+    if (!empty_result) list_->addStretch();
 }
 
 QWidget* LibraryPage::card(const Item& item, bool compact)

@@ -507,9 +507,9 @@ QTableWidget* data_table(const QStringList& headers,
         }
     }
     table->resizeRowsToContents();
-    table->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    table->setFixedHeight(qMin(420, table->horizontalHeader()->sizeHint().height()
-                            + qMax(48, table->verticalHeader()->length()) + 6));
+    table->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    table->setMinimumHeight(table->horizontalHeader()->sizeHint().height()
+                            + qMax(48, table->verticalHeader()->length()) + 6);
     return table;
 }
 

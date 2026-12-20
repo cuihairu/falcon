@@ -1631,15 +1631,16 @@ void ShareRecordsPage::build_content()
                      DataTableCell::text(QStringLiteral("—")),
                      DataTableCell::text(QStringLiteral("—"))});
     }
-    records_layout->addWidget(data_table(
+    auto* records_table = data_table(
         QStringList() << tr("内容") << tr("对象") << tr("方式") << tr("时间") << tr("状态"),
-        rows, records_card));
+        rows, records_card);
+    records_layout->addWidget(records_table, 1);
     auto* clear = new QPushButton(tr("清空记录"), records_card);
     clear->setObjectName("toolButton");
     connect(clear, &QPushButton::clicked, this, &ShareRecordsPage::on_clear_records);
     records_layout->addWidget(clear, 0, Qt::AlignRight);
-    records_card->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-    content->addWidget(records_card, 0, Qt::AlignTop);
+    records_card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    content->addWidget(records_card, 1);
 
     content->addWidget(notice(
         tr("一次性码传送的记录只保留「发生过」与文件信息，不保留码本身；记录保存在本机。"),
