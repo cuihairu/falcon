@@ -756,6 +756,52 @@ public:
     bool can_handle(const std::string& url) const override {
         return CloudLinkDetector::detect_platform(url) == CloudPlatform::GoogleDrive;
     }
+
+    bool authenticate(const std::string& token) override {
+        if (token.empty()) return false;
+        const auto response = HttpClient::get(
+            "https://www.googleapis.com/drive/v3/about?fields=user(displayName,emailAddress),storageQuota(usage,limit)",
+            {{"Authorization", "Bearer " + token}, {"Accept", "application/json"}});
+        if (response.empty()) return false;
+#ifdef HAVE_NLOHMANN_JSON
+        try {
+            const auto payload = json::parse(response);
+            if (!payload.contains("user")) return false;
+            auth_token_ = token;
+            user_info_.clear();
+            const auto& user = payload.at("user");
+            if (user.contains("displayName")) user_info_["display_name"] = user.at("displayName").get<std::string>();
+            if (user.contains("emailAddress")) user_info_["email"] = user.at("emailAddress").get<std::string>();
+            quota_info_.clear();
+            const auto& quota = payload.at("storageQuota");
+            if (quota.contains("usage")) quota_info_["used"] = std::stoull(quota.at("usage").get<std::string>());
+            if (quota.contains("limit")) quota_info_["total"] = std::stoull(quota.at("limit").get<std::string>());
+            return true;
+        } catch (...) {
+            return false;
+        }
+#else
+        return false;
+#endif
+    }
+
+    std::map<std::string, std::string> get_user_info() override {
+        if (user_info_.empty()) return {{"platform", platform_name()}, {"status", "anonymous"}};
+        return user_info_;
+    }
+
+    std::map<std::string, size_t> get_quota_info() override {
+        return quota_info_.empty() ? std::map<std::string, size_t>{{"used", 0}, {"total", 0}} : quota_info_;
+    }
+
+    std::string get_download_url(const std::string& file_id,
+                                 const CloudDownloadOptions& options = {}) override {
+        const std::string token = options.auth_token.empty() ? auth_token_ : options.auth_token;
+        if (!token.empty() && !file_id.empty()) {
+            return "https://www.googleapis.com/drive/v3/files/" + file_id + "?alt=media";
+        }
+        return direct_download_url({}, file_id);
+    }
 protected:
     std::string direct_download_url(const std::string&, const std::string& file_id) const override {
         if (file_id.empty()) return {};
@@ -766,6 +812,11 @@ protected:
     std::string resolve_hint() const override {
         return "需要 Google 账号授权或 API Key 调用 Drive API 获取私有文件下载链接";
     }
+
+private:
+    std::string auth_token_;
+    std::map<std::string, std::string> user_info_;
+    std::map<std::string, size_t> quota_info_;
 };
 
 // OneDrive 插件实现
