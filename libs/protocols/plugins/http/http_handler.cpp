@@ -10,6 +10,8 @@
 #include <functional>
 #include <iomanip>
 #include <optional>
+#include <atomic>
+#include <thread>
 
 namespace falcon {
 namespace protocols {
@@ -625,8 +627,127 @@ private:
     SessionPlanner planner_;
 };
 
+/// Compatibility session for HTTP modes whose existing implementation still
+/// owns checkpoint and retry details. TaskManager nevertheless sees one
+/// session provider and one event stream.
+class HttpLegacyTransferSession final : public TransferSession {
+public:
+    HttpLegacyTransferSession(HttpHandler& handler,
+                              TransferSessionParameters parameters)
+        : handler_(handler), parameters_(std::move(parameters)) {}
+
+    const TransferSessionParameters& parameters() const noexcept override {
+        return parameters_;
+    }
+
+    void run(TransferEventEmitter& events, TransferWriteBarrier&,
+             const std::function<bool()>& cancelled) override {
+        if (cancelled()) return;
+        auto task = std::make_shared<DownloadTask>(
+            parameters_.task.task_id, parameters_.url, parameters_.options);
+        task->set_output_path(parameters_.output_path);
+        task->set_status(TaskStatus::Downloading);
+
+        class Listener final : public IEventListener {
+        public:
+            Listener(TransferEventEmitter& events, DownloadTask::Ptr task)
+                : events_(events), task_(std::move(task)) {}
+
+            void on_status_changed(TaskId, TaskStatus, TaskStatus next) override {
+                switch (next) {
+                case TaskStatus::Preparing:
+                    events_.emit(TransferEventKind::Preparing);
+                    break;
+                case TaskStatus::Paused:
+                    events_.emit(TransferEventKind::Paused, task_->downloaded_bytes(),
+                                 task_->total_bytes());
+                    break;
+                case TaskStatus::Cancelled:
+                    events_.emit(TransferEventKind::Cancelled,
+                                 task_->downloaded_bytes(), task_->total_bytes());
+                    break;
+                case TaskStatus::Failed:
+                    events_.emit(TransferEventKind::Failed, task_->downloaded_bytes(),
+                                 task_->total_bytes(), 0, task_->error_message());
+                    break;
+                case TaskStatus::Completed:
+                    events_.emit(TransferEventKind::OutputReady,
+                                 task_->downloaded_bytes(), task_->total_bytes(), 0,
+                                 task_->output_path());
+                    events_.emit(TransferEventKind::Completed,
+                                 task_->downloaded_bytes(), task_->total_bytes());
+                    break;
+                case TaskStatus::Downloading:
+                case TaskStatus::Pending:
+                    break;
+                }
+            }
+
+            void on_progress(const ProgressInfo& info) override {
+                events_.emit(TransferEventKind::Progress, info.downloaded_bytes,
+                             info.total_bytes, info.speed);
+            }
+
+            void on_error(TaskId, const std::string& message) override {
+                events_.emit(TransferEventKind::Failed, task_->downloaded_bytes(),
+                             task_->total_bytes(), 0, message);
+            }
+
+            void on_file_info(TaskId, const FileInfo& info) override {
+                events_.emit(TransferEventKind::FileInfo, task_->downloaded_bytes(),
+                             info.total_size, 0, {}, info);
+            }
+
+        private:
+            TransferEventEmitter& events_;
+            DownloadTask::Ptr task_;
+        } listener(events, task);
+        task->set_listener(&listener);
+
+        std::atomic<bool> finished{false};
+        std::atomic<bool> cancel_sent{false};
+        std::atomic<bool> pause_sent{false};
+        std::thread controller([&] {
+            while (!finished.load(std::memory_order_acquire)) {
+                if (cancelled() && !cancel_sent.exchange(true)) {
+                    handler_.cancel(task);
+                } else if (parameters_.pause_requested_provider &&
+                           parameters_.pause_requested_provider() &&
+                           !pause_sent.exchange(true)) {
+                    handler_.pause(task);
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+        });
+
+        try {
+            handler_.download(task, &listener);
+        } catch (...) {
+            finished.store(true, std::memory_order_release);
+            controller.join();
+            throw;
+        }
+        finished.store(true, std::memory_order_release);
+        controller.join();
+
+        if (cancelled() || task->status() == TaskStatus::Cancelled ||
+            task->status() == TaskStatus::Paused) return;
+        if (task->status() == TaskStatus::Failed) {
+            throw NetworkException(task->error_message().empty()
+                                       ? "HTTP legacy transfer failed"
+                                       : task->error_message());
+        }
+        if (task->status() != TaskStatus::Completed)
+            throw NetworkException("HTTP legacy transfer ended without a terminal status");
+    }
+
+private:
+    HttpHandler& handler_;
+    TransferSessionParameters parameters_;
+};
+
 std::unique_ptr<TransferSession> make_http_transfer_session(
-    const TransferSessionParameters& parameters) {
+    const TransferSessionParameters& parameters, HttpHandler* legacy_handler) {
     auto planned = parameters;
     if (planned.file_info.expected_sha256.empty())
         planned.file_info.expected_sha256 = planned.options.expected_sha256;
@@ -664,8 +785,11 @@ std::unique_ptr<TransferSession> make_http_transfer_session(
     // native stream when discovery, digest, size, or Range support is missing.
     if (options.pull_multi_source)
         return std::make_unique<HttpStreamTransferSession>(std::move(planned));
-    // Keep unsupported legacy execution modes on their existing path until
-    // their checkpoint scheduler is session-native.
+    // Keep the existing checkpoint implementation behind the session
+    // boundary until its internals are migrated to TransferWriteBarrier.
+    if (legacy_handler)
+        return std::make_unique<HttpLegacyTransferSession>(*legacy_handler,
+                                                            std::move(planned));
     if (options.max_connections > 1 || options.resume_enabled) return {};
     return std::make_unique<HttpStreamTransferSession>(std::move(planned));
 }
@@ -1520,11 +1644,11 @@ std::unique_ptr<TransferSession> HttpHandler::create_session(
             [this](const TransferSessionParameters& requested) {
                 return impl_->get_file_info(requested.url, requested.options);
             },
-            [](const TransferSessionParameters& prepared) {
-                return make_http_transfer_session(prepared);
+            [this](const TransferSessionParameters& prepared) {
+                return make_http_transfer_session(prepared, this);
             });
     }
-    return make_http_transfer_session(session_parameters);
+    return make_http_transfer_session(session_parameters, this);
 #else
     (void)parameters;
     return {};

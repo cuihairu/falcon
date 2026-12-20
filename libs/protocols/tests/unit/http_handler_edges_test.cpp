@@ -54,6 +54,18 @@ TEST_F(HttpHandlerEdgesTest, NativeStreamSessionPublishesVerifiedOutput) {
     }));
 }
 
+TEST_F(HttpHandlerEdgesTest, LegacyResumeModeStillUsesSessionProvider) {
+    TransferSessionParameters parameters;
+    parameters.task = {"http-legacy-session-test", 1};
+    parameters.generation = 1;
+    parameters.url = "http://127.0.0.1:1/metadata-required";
+    parameters.output_path = "http-legacy-session-test.bin";
+    parameters.options.resume_enabled = true;
+    parameters.options.max_connections = 4;
+
+    EXPECT_NE(handler()->create_session(parameters), nullptr);
+}
+
 TEST_F(HttpHandlerEdgesTest, TaskManagerRunsNativeHttpStreamSession) {
     TempDir dir;
     FakeResponse response;

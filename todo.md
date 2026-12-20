@@ -97,6 +97,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [x] DLC-038 [P1] 接入 HLS 原生会话（前置 023、031）。**验收**　本地播放列表含乱序返回片，按媒体序列输出，直播停止后不再拉取清单。实现：HLS 改为 `ITransferSessionProvider`，以 libcurl 流式读取清单和媒体段；按 `EXT-X-MEDIA-SEQUENCE` 去重并并发下载，完成后依清单顺序合并，通过 `OutputCommitter` 发布。暂停/取消中断请求和清单轮询；只声明实际支持的 HTTP(S)/M3U8，不再把未实现的 DASH 路由到 HLS。验证：启用 `FALCON_ENABLE_HLS=ON` 的 VS2026 Release `falcon_protocols_tests` 构建成功；`HLSPluginTest.*` 11/11 通过，覆盖本地 file:// 清单/片段、乱序到达仍按清单顺序输出、直播取消后不再轮询；`git diff --check` 通过。HLS 共享数据流/待写/带宽预算接入仍由 DLC-056 跟进。
 - [ ] DLC-039 [P1] 清除旧协议执行入口（前置 024、036、037、038、063、064、065、066、067、067b、068、069、079、048）。**验收**　所有启用的处理器使用新契约，编译全量启用矩阵并检查无旧 download(task, listener) 调用或双重终态上报。
   - [x] DLC-039a Metalink 顶层调度接入 `ITransferSessionProvider`。`MetalinkTransferSession` 将旧处理器回调转换为带任务身份和代次的 `TransferEvent`，并把暂停、取消控制转发给原处理器；新增注册表能力回归。VS2026 Release `falcon_protocols_tests` 构建成功，Metalink 路由与 provider 回归 2/2 通过。Metalink 内部对 HTTP/FTP 镜像的兼容调用仍待对应协议全部迁移后清除。
+  - [x] DLC-039b HTTP 旧续传模式接入 `ITransferSessionProvider`。元数据不足或请求续传/多连接时由 `HttpLegacyTransferSession` 包住现有检查点实现，统一转换事件并转发暂停/取消，TaskManager 不再因 HTTP provider 返回空而回退旧入口。VS2026 Release `falcon_http_tests` 构建成功，新增 `LegacyResumeModeStillUsesSessionProvider` 1/1 通过。旧 HTTP 检查点实现仍需后续拆成原生 session 写屏障，DLC-039 总项保持未完成。
 
 ### 其余处理器逐项切换
 
