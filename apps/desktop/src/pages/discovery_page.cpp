@@ -50,6 +50,37 @@ constexpr int kEngineCardMinWidth = 170;
 // 原型 .engine-detail { padding: 0 14px 14px }：网格左右各让 14px。
 constexpr int kEngineDetailHMargin = 14;
 
+constexpr char kSniffSettingsKey[] = "desktop/sniff_resources";
+
+QString sniff_kind(const QString& name)
+{
+    const auto lower = name.toLower();
+    const auto has = [&lower](const QStringList& suffixes) {
+        return std::any_of(suffixes.cbegin(), suffixes.cend(),
+                           [&lower](const QString& suffix) { return lower.endsWith(suffix); });
+    };
+    if (has({".mp4", ".mkv", ".webm", ".m3u8", ".mpd"})) return QObject::tr("视频");
+    if (has({".mp3", ".m4a", ".flac", ".wav"})) return QObject::tr("音频");
+    if (has({".jpg", ".jpeg", ".png", ".gif", ".webp"})) return QObject::tr("图片");
+    if (has({".pdf", ".doc", ".docx", ".txt", ".zip"})) return QObject::tr("文档");
+    return QObject::tr("其他");
+}
+
+QString sniff_row_key(const QVariantMap& entry)
+{
+    return entry.value(QStringLiteral("url")).toString() + QLatin1Char('|') +
+           entry.value(QStringLiteral("source")).toString() + QLatin1Char('|') +
+           entry.value(QStringLiteral("time")).toString();
+}
+
+QString sniff_row_key(const QTableWidgetItem* item)
+{
+    if (!item) return {};
+    return item->data(Qt::UserRole).toString() + QLatin1Char('|') +
+           item->data(Qt::UserRole + 1).toString() + QLatin1Char('|') +
+           item->data(Qt::UserRole + 2).toString();
+}
+
 } // namespace
 
 DiscoveryPage::DiscoveryPage(QWidget* parent)
@@ -86,13 +117,21 @@ void DiscoveryPage::setup_ui()
     main_layout->setContentsMargins(24, 22, 24, 24);
     main_layout->setSpacing(14);
 
-    main_layout->addWidget(create_page_hero());
+    tabs_ = new QTabWidget(this);
+    tabs_->setObjectName(QStringLiteral("discoveryTabs"));
+
+    auto* search_page = new QWidget(tabs_);
+    auto* search_layout = new QVBoxLayout(search_page);
+    search_layout->setContentsMargins(0, 0, 0, 0);
+    search_layout->setSpacing(14);
+
+    search_layout->addWidget(create_page_hero());
 
     // 搜索输入/排序与大小过滤两行同包在一张卡里（原型 ui-next .section-card：
     // 白底 + 描边 + 卡圆角，两行间距 12px）；控件本身仍分两行构建。
     // 独立 objectName 而非复用 summaryCard：后者带 :hover 提亮，原型
     // section-card 无悬停态，照搬会给整片搜索区制造原型没有的反馈。
-    auto* search_card = new QWidget(this);
+    auto* search_card = new QWidget(search_page);
     search_card->setObjectName("searchFilterCard");
     search_card->setAttribute(Qt::WA_StyledBackground, true);
     // 原型 .section-card 带 var(--shadow)；引擎折叠区同一条规则，两卡一致
@@ -107,19 +146,29 @@ void DiscoveryPage::setup_ui()
     filter_bar_ = create_filter_bar();
     search_card_layout->addWidget(filter_bar_);
 
-    main_layout->addWidget(search_card);
+    search_layout->addWidget(search_card);
 
     // 已启用资源站（默认折叠）：原型 ui-next 的引擎折叠区，展示引擎卡与延迟
     engines_section_ = create_engines_section();
-    main_layout->addWidget(engines_section_);
+    search_layout->addWidget(engines_section_);
 
     // 创建结果表格
     create_results_table();
-    main_layout->addWidget(results_table_);
+    search_layout->addWidget(results_table_);
 
     // 创建状态栏
     auto* status_bar = create_status_bar();
-    main_layout->addWidget(status_bar);
+    search_layout->addWidget(status_bar);
+
+    tabs_->addTab(search_page, tr("资源搜索"));
+    sniff_page_ = create_sniff_resources_page();
+    tabs_->addTab(sniff_page_, tr("资源嗅探"));
+    main_layout->addWidget(tabs_);
+
+    connect(tabs_, &QTabWidget::currentChanged, this,
+            [this](int index) {
+                if (tabs_->widget(index) == sniff_page_) refresh_sniff_resources();
+            });
 }
 
 QWidget* DiscoveryPage::create_page_hero()
@@ -156,102 +205,181 @@ QWidget* DiscoveryPage::create_page_hero()
 
 void DiscoveryPage::show_sniff_resources()
 {
-    QDialog dialog(this);
-    dialog.setWindowTitle(tr("资源嗅探"));
-    dialog.resize(860, 520);
-    auto* root = new QVBoxLayout(&dialog);
-    auto* hint = new QLabel(tr("浏览器扩展主动发送到 Falcon 的资源会保存在本机。这里的记录不包含 Cookie，也不代表任务已创建。"), &dialog);
+    if (!tabs_ || !sniff_page_) return;
+    tabs_->setCurrentWidget(sniff_page_);
+    refresh_sniff_resources();
+}
+
+QWidget* DiscoveryPage::create_sniff_resources_page()
+{
+    auto* page = new QWidget(tabs_);
+    page->setObjectName(QStringLiteral("sniffResourcesPage"));
+    auto* root = new QVBoxLayout(page);
+    root->setContentsMargins(0, 0, 0, 0);
+    root->setSpacing(12);
+
+    auto* hint = new QLabel(tr("浏览器扩展主动发送到 Falcon 的资源会保存在本机。这里的记录不包含 Cookie，也不代表任务已创建。"), page);
+    hint->setObjectName(QStringLiteral("sniffHint"));
     hint->setWordWrap(true);
     root->addWidget(hint);
+
     auto* filters = new QHBoxLayout;
-    auto* source = new QLineEdit(&dialog);
+    auto* source = new QLineEdit(page);
+    source->setObjectName(QStringLiteral("sniffSourceFilter"));
     source->setPlaceholderText(tr("按来源筛选"));
-    auto* type = new QComboBox(&dialog);
+    auto* type = new QComboBox(page);
+    type->setObjectName(QStringLiteral("sniffTypeFilter"));
     type->addItems({tr("全部类型"), tr("视频"), tr("音频"), tr("图片"), tr("文档"), tr("其他")});
-    auto* min_size = new QLineEdit(&dialog);
+    auto* min_size = new QLineEdit(page);
+    min_size->setObjectName(QStringLiteral("sniffMinSize"));
     min_size->setPlaceholderText(tr("最小字节数"));
-    auto* max_size = new QLineEdit(&dialog);
+    auto* max_size = new QLineEdit(page);
+    max_size->setObjectName(QStringLiteral("sniffMaxSize"));
     max_size->setPlaceholderText(tr("最大字节数"));
     filters->addWidget(source, 1);
     filters->addWidget(type);
     filters->addWidget(min_size);
     filters->addWidget(max_size);
     root->addLayout(filters);
-    auto* table = new QTableWidget(&dialog);
+
+    auto* table = new QTableWidget(page);
+    table->setObjectName(QStringLiteral("sniffTable"));
     table->setColumnCount(5);
     table->setHorizontalHeaderLabels({tr("资源"), tr("来源"), tr("类型"), tr("大小"), tr("发现时间")});
     table->horizontalHeader()->setStretchLastSection(true);
     table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setSelectionMode(QAbstractItemView::ExtendedSelection);
     root->addWidget(table, 1);
-    const auto rows = QSettings().value(QStringLiteral("desktop/sniff_resources")).toList();
-    const auto classify = [](const QString& name) {
-        const auto lower = name.toLower();
-        const auto has = [&lower](const QStringList& suffixes) {
-            return std::any_of(suffixes.cbegin(), suffixes.cend(),
-                               [&lower](const QString& suffix) { return lower.endsWith(suffix); });
-        };
-        if (has({".mp4", ".mkv", ".webm", ".m3u8", ".mpd"})) return QObject::tr("视频");
-        if (has({".mp3", ".m4a", ".flac", ".wav"})) return QObject::tr("音频");
-        if (has({".jpg", ".jpeg", ".png", ".gif", ".webp"})) return QObject::tr("图片");
-        if (has({".pdf", ".doc", ".docx", ".txt", ".zip"})) return QObject::tr("文档");
-        return QObject::tr("其他");
-    };
-    const auto refill = [=]() {
-        table->setRowCount(0);
-        for (const auto& value : rows) {
-            const auto item = value.toMap();
-            const auto name = item.value(QStringLiteral("filename")).toString().isEmpty()
-                ? item.value(QStringLiteral("url")).toString() : item.value(QStringLiteral("filename")).toString();
-            const auto kind = classify(name);
-            const auto size = item.value(QStringLiteral("size")).toLongLong();
-            if (!source->text().trimmed().isEmpty() &&
-                !item.value(QStringLiteral("source")).toString().contains(source->text().trimmed(), Qt::CaseInsensitive)) continue;
-            if (type->currentIndex() > 0 && type->currentText() != kind) continue;
-            bool min_ok = false, max_ok = false;
-            const auto min = min_size->text().toLongLong(&min_ok);
-            const auto max = max_size->text().toLongLong(&max_ok);
-            if (min_ok && (size < 0 || size < min)) continue;
-            if (max_ok && (size < 0 || size > max)) continue;
-            const int row = table->rowCount();
-            table->insertRow(row);
-            auto* resource_item = new QTableWidgetItem(name);
-            resource_item->setData(Qt::UserRole, item.value(QStringLiteral("url")).toString());
-            table->setItem(row, 0, resource_item);
-            table->setItem(row, 1, new QTableWidgetItem(item.value(QStringLiteral("source")).toString()));
-            table->setItem(row, 2, new QTableWidgetItem(kind));
-            table->setItem(row, 3, new QTableWidgetItem(size < 0 ? tr("未知") : QString::number(size)));
-            table->setItem(row, 4, new QTableWidgetItem(item.value(QStringLiteral("time")).toString()));
+
+    auto* status = new QLabel(page);
+    status->setObjectName(QStringLiteral("sniffStatus"));
+    root->addWidget(status);
+
+    const auto selected_items = [table]() {
+        QList<QTableWidgetItem*> selected;
+        for (const auto& index : table->selectionModel()->selectedRows(0)) {
+            if (auto* item = table->item(index.row(), 0)) selected.append(item);
         }
+        return selected;
     };
-    connect(source, &QLineEdit::textChanged, &dialog, refill);
-    connect(type, &QComboBox::currentTextChanged, &dialog, refill);
-    connect(min_size, &QLineEdit::textChanged, &dialog, refill);
-    connect(max_size, &QLineEdit::textChanged, &dialog, refill);
-    refill();
+    const auto selected_urls = [selected_items]() {
+        QStringList urls;
+        for (const auto* item : selected_items()) {
+            const auto url = item->data(Qt::UserRole).toString();
+            if (!url.isEmpty()) urls.append(url);
+        }
+        return urls;
+    };
+    const auto selected_keys = [selected_items]() {
+        QStringList keys;
+        for (const auto* item : selected_items()) keys.append(sniff_row_key(item));
+        return keys;
+    };
+
     auto* actions = new QHBoxLayout;
-    auto* open = new QPushButton(tr("打开资源"), &dialog);
-    auto* clear_history = new QPushButton(tr("清空记录"), &dialog);
-    connect(open, &QPushButton::clicked, &dialog, [=]() {
-        const auto rows = table->selectionModel()->selectedRows();
-        if (rows.isEmpty()) return;
-        const auto url = table->item(rows.first().row(), 0)->data(Qt::UserRole).toString();
-        if (!url.isEmpty()) QDesktopServices::openUrl(QUrl(url));
+    auto* open = new QPushButton(tr("打开资源"), page);
+    open->setObjectName(QStringLiteral("sniffOpenButton"));
+    auto* retry = new QPushButton(tr("重试选中项"), page);
+    retry->setObjectName(QStringLiteral("sniffRetryButton"));
+    auto* remove = new QPushButton(tr("清理选中项"), page);
+    remove->setObjectName(QStringLiteral("sniffRemoveButton"));
+    auto* clear_history = new QPushButton(tr("清空记录"), page);
+    clear_history->setObjectName(QStringLiteral("sniffClearButton"));
+    connect(open, &QPushButton::clicked, page, [selected_urls]() {
+        const auto urls = selected_urls();
+        if (!urls.isEmpty()) QDesktopServices::openUrl(QUrl(urls.first()));
     });
-    connect(clear_history, &QPushButton::clicked, &dialog, [&table]() {
+    connect(retry, &QPushButton::clicked, page, [this, selected_urls, status]() {
+        const auto urls = selected_urls();
+        for (const auto& url : urls) emit direct_download_requested(url, true);
+        status->setText(tr("已重新发送 %1 项到下载").arg(urls.size()));
+    });
+    connect(remove, &QPushButton::clicked, page, [this, selected_keys, status]() {
+        const auto keys = selected_keys();
+        if (keys.isEmpty()) return;
         QSettings settings;
-        settings.remove(QStringLiteral("desktop/sniff_resources"));
-        table->setRowCount(0);
+        QVariantList kept;
+        for (const auto& value : settings.value(QLatin1String(kSniffSettingsKey)).toList()) {
+            if (!keys.contains(sniff_row_key(value.toMap()))) kept.append(value);
+        }
+        settings.setValue(QLatin1String(kSniffSettingsKey), kept);
+        status->setText(tr("已清理 %1 条记录").arg(keys.size()));
+        refresh_sniff_resources();
+    });
+    connect(clear_history, &QPushButton::clicked, page, [this, status]() {
+        QSettings().remove(QLatin1String(kSniffSettingsKey));
+        status->setText(tr("已清空资源嗅探记录"));
+        refresh_sniff_resources();
     });
     actions->addWidget(open);
+    actions->addWidget(retry);
+    actions->addWidget(remove);
     actions->addWidget(clear_history);
     actions->addStretch();
     root->addLayout(actions);
-    auto* close = new QPushButton(tr("关闭"), &dialog);
-    connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
-    root->addWidget(close, 0, Qt::AlignRight);
-    dialog.exec();
+
+    connect(source, &QLineEdit::textChanged, this,
+            [this](const QString&) { refresh_sniff_resources(); });
+    connect(type, &QComboBox::currentTextChanged, this,
+            [this](const QString&) { refresh_sniff_resources(); });
+    connect(min_size, &QLineEdit::textChanged, this,
+            [this](const QString&) { refresh_sniff_resources(); });
+    connect(max_size, &QLineEdit::textChanged, this,
+            [this](const QString&) { refresh_sniff_resources(); });
+
+    refresh_sniff_resources();
+    return page;
+}
+
+void DiscoveryPage::refresh_sniff_resources()
+{
+    auto* table = findChild<QTableWidget*>(QStringLiteral("sniffTable"));
+    auto* status = findChild<QLabel*>(QStringLiteral("sniffStatus"));
+    if (!table) return;
+
+    const auto source = findChild<QLineEdit*>(QStringLiteral("sniffSourceFilter"));
+    const auto type = findChild<QComboBox*>(QStringLiteral("sniffTypeFilter"));
+    const auto min_size = findChild<QLineEdit*>(QStringLiteral("sniffMinSize"));
+    const auto max_size = findChild<QLineEdit*>(QStringLiteral("sniffMaxSize"));
+    const auto rows = QSettings().value(QLatin1String(kSniffSettingsKey)).toList();
+    const auto source_text = source ? source->text().trimmed() : QString();
+    const auto type_text = type ? type->currentText() : QString();
+    bool min_ok = false;
+    bool max_ok = false;
+    const auto min = min_size ? min_size->text().toLongLong(&min_ok) : 0;
+    const auto max = max_size ? max_size->text().toLongLong(&max_ok) : 0;
+
+    table->setRowCount(0);
+    for (const auto& value : rows) {
+        const auto entry = value.toMap();
+        const auto url = entry.value(QStringLiteral("url")).toString();
+        const auto name = entry.value(QStringLiteral("filename")).toString().isEmpty()
+            ? url : entry.value(QStringLiteral("filename")).toString();
+        const auto kind = sniff_kind(name);
+        const auto size = entry.value(QStringLiteral("size")).toLongLong();
+        const auto origin = entry.value(QStringLiteral("source")).toString();
+        const auto when = entry.value(QStringLiteral("time")).toString();
+        if (!source_text.isEmpty() && !origin.contains(source_text, Qt::CaseInsensitive)) continue;
+        if (!type_text.isEmpty() && type->currentIndex() > 0 && type_text != kind) continue;
+        if (min_ok && (size < 0 || size < min)) continue;
+        if (max_ok && (size < 0 || size > max)) continue;
+
+        const int row = table->rowCount();
+        table->insertRow(row);
+        auto* resource_item = new QTableWidgetItem(name);
+        resource_item->setData(Qt::UserRole, url);
+        resource_item->setData(Qt::UserRole + 1, origin);
+        resource_item->setData(Qt::UserRole + 2, when);
+        table->setItem(row, 0, resource_item);
+        table->setItem(row, 1, new QTableWidgetItem(origin));
+        table->setItem(row, 2, new QTableWidgetItem(kind));
+        table->setItem(row, 3, new QTableWidgetItem(size < 0 ? tr("未知") : QString::number(size)));
+        table->setItem(row, 4, new QTableWidgetItem(when));
+    }
+    if (status) status->setText(tr("共 %1 条记录，显示 %2 条").arg(rows.size()).arg(table->rowCount()));
 }
 
 QWidget* DiscoveryPage::create_search_bar()

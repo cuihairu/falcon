@@ -44,6 +44,11 @@ public:
     /// 注入演示结果不跑网络搜索）
     void display_results(const QList<SearchResultItem>& results);
 
+    /// Switch to the local resource-sniffer tab (SNIFF-008).
+    void show_sniff_resources();
+    /// Rebuild the sniffer table from the local cookie-free inbox.
+    void refresh_sniff_resources();
+
     /// 原型 `discovery` 屏列序：标题/大小/来源/类型/做种/下载/操作（列序
     /// 写表/读行共用同一组下标，改列序只改此处与表头）
     static constexpr int kResultColumnCount = 7;
@@ -86,7 +91,6 @@ private slots:
 
     // 显示上下文菜单
     void show_context_menu(const QPoint& pos);
-    void show_sniff_resources();
 
     // 添加到下载队列
     void add_to_download_queue();
@@ -99,6 +103,7 @@ private slots:
 private:
     void setup_ui();
     QWidget* create_page_hero();
+    QWidget* create_sniff_resources_page();
     QWidget* create_search_bar();
     QWidget* create_filter_bar();
     // 原型 .segmented 分段控件：外观走 QSS（#viewSegmented / #viewSegmentButton，
@@ -120,6 +125,8 @@ private:
     QString format_number(int num) const;
 
     // 控件
+    QTabWidget* tabs_ = nullptr;
+    QWidget* sniff_page_ = nullptr;
     QWidget* search_bar_;
     QWidget* filter_bar_;
 

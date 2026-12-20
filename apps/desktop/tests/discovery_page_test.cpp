@@ -23,6 +23,8 @@
 #include <QLabel>
 #include <QLayout>
 #include <QPushButton>
+#include <QSettings>
+#include <QTabWidget>
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QThread>
@@ -78,6 +80,29 @@ void write_engines_json(const QTemporaryDir& config_home)
       ]
     })json");
     file.close();
+}
+
+void write_sniff_history()
+{
+    QVariantList rows;
+    QVariantMap first;
+    first.insert(QStringLiteral("url"), QStringLiteral("https://alpha.example/clip.mp4"));
+    first.insert(QStringLiteral("filename"), QStringLiteral("clip.mp4"));
+    first.insert(QStringLiteral("source"), QStringLiteral("alpha.example"));
+    first.insert(QStringLiteral("size"), 2048);
+    first.insert(QStringLiteral("time"), QStringLiteral("2026-12-20T10:00:00"));
+    rows.append(first);
+
+    QVariantMap second;
+    second.insert(QStringLiteral("url"), QStringLiteral("https://beta.example/doc.pdf"));
+    second.insert(QStringLiteral("filename"), QStringLiteral("doc.pdf"));
+    second.insert(QStringLiteral("source"), QStringLiteral("beta.example"));
+    second.insert(QStringLiteral("size"), 4096);
+    second.insert(QStringLiteral("time"), QStringLiteral("2026-12-20T10:01:00"));
+    rows.append(second);
+
+    QSettings settings;
+    settings.setValue(QStringLiteral("desktop/sniff_resources"), rows);
 }
 
 } // namespace
@@ -433,6 +458,101 @@ TEST_F(DiscoveryPageTest, DestroyingSearchServiceDropsLateWorkerResult)
     QApplication::processEvents();
     EXPECT_FALSE(callback_called);
     EXPECT_FALSE(error_emitted);
+}
+
+TEST_F(DiscoveryPageTest, SniffResourcesLiveInIndependentTabWithFilters)
+{
+    write_sniff_history();
+    page_->show_sniff_resources();
+    QApplication::processEvents();
+
+    auto* tabs = page_->findChild<QTabWidget*>(QStringLiteral("discoveryTabs"));
+    ASSERT_NE(tabs, nullptr);
+    ASSERT_EQ(tabs->count(), 2);
+    EXPECT_EQ(tabs->tabText(1), QStringLiteral("资源嗅探"));
+    EXPECT_EQ(tabs->currentIndex(), 1);
+
+    auto* table = page_->findChild<QTableWidget*>(QStringLiteral("sniffTable"));
+    ASSERT_NE(table, nullptr);
+    ASSERT_EQ(table->rowCount(), 2);
+
+    auto* source = page_->findChild<QLineEdit*>(QStringLiteral("sniffSourceFilter"));
+    auto* type = page_->findChild<QComboBox*>(QStringLiteral("sniffTypeFilter"));
+    auto* min_size = page_->findChild<QLineEdit*>(QStringLiteral("sniffMinSize"));
+    ASSERT_NE(source, nullptr);
+    ASSERT_NE(type, nullptr);
+    ASSERT_NE(min_size, nullptr);
+
+    source->setText(QStringLiteral("alpha"));
+    QApplication::processEvents();
+    ASSERT_EQ(table->rowCount(), 1);
+    EXPECT_EQ(table->item(0, 0)->text(), QStringLiteral("clip.mp4"));
+
+    source->clear();
+    type->setCurrentText(QStringLiteral("文档"));
+    QApplication::processEvents();
+    ASSERT_EQ(table->rowCount(), 1);
+    EXPECT_EQ(table->item(0, 0)->text(), QStringLiteral("doc.pdf"));
+
+    type->setCurrentIndex(0);
+    min_size->setText(QStringLiteral("999999"));
+    QApplication::processEvents();
+    EXPECT_EQ(table->rowCount(), 0);
+}
+
+TEST_F(DiscoveryPageTest, SniffResourcesRetryAndRemoveSelectedRows)
+{
+    write_sniff_history();
+    page_->show_sniff_resources();
+    QApplication::processEvents();
+
+    auto* table = page_->findChild<QTableWidget*>(QStringLiteral("sniffTable"));
+    ASSERT_NE(table, nullptr);
+    ASSERT_EQ(table->rowCount(), 2);
+    table->selectRow(0);
+    QApplication::processEvents();
+
+    QString retried;
+    bool started_immediately = false;
+    QObject::connect(page_.get(), &DiscoveryPage::direct_download_requested,
+                     page_.get(),
+                     [&](const QString& url, bool start) {
+                         retried = url;
+                         started_immediately = start;
+                     });
+
+    auto* retry = page_->findChild<QPushButton*>(QStringLiteral("sniffRetryButton"));
+    ASSERT_NE(retry, nullptr);
+    retry->click();
+    QApplication::processEvents();
+    EXPECT_EQ(retried, QStringLiteral("https://alpha.example/clip.mp4"));
+    EXPECT_TRUE(started_immediately);
+
+    auto* remove = page_->findChild<QPushButton*>(QStringLiteral("sniffRemoveButton"));
+    ASSERT_NE(remove, nullptr);
+    remove->click();
+    QApplication::processEvents();
+    EXPECT_EQ(QSettings().value(QStringLiteral("desktop/sniff_resources")).toList().size(), 1);
+    ASSERT_EQ(table->rowCount(), 1);
+    EXPECT_EQ(table->item(0, 0)->text(), QStringLiteral("doc.pdf"));
+}
+
+TEST_F(DiscoveryPageTest, SniffResourcesClearHistoryRemovesAllRows)
+{
+    write_sniff_history();
+    page_->show_sniff_resources();
+    QApplication::processEvents();
+
+    auto* table = page_->findChild<QTableWidget*>(QStringLiteral("sniffTable"));
+    ASSERT_NE(table, nullptr);
+    ASSERT_EQ(table->rowCount(), 2);
+
+    auto* clear = page_->findChild<QPushButton*>(QStringLiteral("sniffClearButton"));
+    ASSERT_NE(clear, nullptr);
+    clear->click();
+    QApplication::processEvents();
+    EXPECT_FALSE(QSettings().contains(QStringLiteral("desktop/sniff_resources")));
+    EXPECT_EQ(table->rowCount(), 0);
 }
 
 } // namespace falcon::desktop
