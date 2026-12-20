@@ -78,20 +78,13 @@ void apply(QWidget* widget, Level level)
     if (widget == nullptr) {
         return;
     }
-    // QGraphicsDropShadowEffect captures the widget's rendered source.  Plain
-    // QWidget instances may otherwise keep the default rectangular backing
-    // store even when their QSS background has rounded corners, which leaves
-    // a square gray fringe below card corners.
+    // QGraphicsDropShadowEffect captures the whole QWidget backing rectangle.
+    // It cannot preserve the QSS rounded-corner mask reliably and produces a
+    // square gray fringe below cards.  Cards already have a themed surface and
+    // border, so use that depth treatment without a raster shadow effect.
     widget->setAttribute(Qt::WA_StyledBackground, true);
     widget->setProperty(kLevelProperty, static_cast<int>(level));
-
-    auto* effect = new QGraphicsDropShadowEffect(widget);
-    const ShadowSpec spec = spec_for(level);
-    effect->setBlurRadius(spec.blur_radius);
-    effect->setXOffset(0);
-    effect->setYOffset(spec.y_offset);
-    effect->setColor(color_for(level, current_tokens()));
-    widget->setGraphicsEffect(effect);
+    widget->setGraphicsEffect(nullptr);
 }
 
 void sync_all(const ThemeTokens& tokens)
