@@ -490,6 +490,8 @@ QComboBox QAbstractItemView {
     background-color: {{surface}};
     color: {{text}};
     border: 1px solid {{card}};
+    border-radius: {{radius_control}}px;
+    padding: 4px;
     selection-background-color: {{accent_soft}};
     selection-color: {{text}};
     outline: none;
@@ -498,6 +500,7 @@ QComboBox QAbstractItemView {
 QComboBox QAbstractItemView::item {
     min-height: 28px;
     padding: 4px 10px;
+    border-radius: {{radius_small}}px;
 }
 
 QComboBox QAbstractItemView::item:hover {
