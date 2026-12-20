@@ -1,0 +1,15 @@
+{
+  "module": "falcon-cli",
+  "platform": "windows",
+  "arch": "x64-windows",
+  "commit": "2a5aaf5c876760a915250418d217106baa60de4a",
+  "debug_id": "75D9F024-71CB-4528-B8BE-2D5F95F97493-1",
+  "frames": [
+    {
+      "function": "falcon::cli::parse_size_bytes",
+      "file": "C:\\Users\\cui\\Workspaces\\falcon\\apps\\cli\\src\\arg_parser.cpp",
+      "line": 37,
+      "offset": "0x249e0"
+    }
+  ]
+}
