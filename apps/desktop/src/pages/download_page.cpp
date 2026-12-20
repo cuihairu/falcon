@@ -405,7 +405,9 @@ void DownloadPage::update_header_for_mode()
     const bool sharing = view_mode_ == DownloadViewMode::Sharing;
     const bool downloads = view_mode_ == DownloadViewMode::Downloading;
     grid_view_button_->parentWidget()->setVisible(downloads);
-    more_button_->setVisible(completed || downloads);
+    // 下载中工具栏与 ui-next 原型保持一致，只保留筛选、统计和视图切换。
+    // 文件操作属于已完成文件的上下文动作，不在下载中状态占用工具栏空间。
+    more_button_->setVisible(completed);
     more_button_->setText(completed ? tr("文件操作") : QStringLiteral("⋯"));
     more_button_->setAccessibleName(completed ? tr("文件操作") : tr("更多任务操作"));
     more_button_->setToolTip(more_button_->accessibleName());

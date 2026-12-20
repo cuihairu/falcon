@@ -11,7 +11,8 @@
      按钮/输入 8px · 卡片/面板(组框/菜单/Hero/任务卡) 12px
      · 小件(工具钮/行内钮/菜单项/提示/导航段) 4px · 条形(进度/滚动)
      高度半圆
-   字体:随应用分发的 Noto Sans SC(OFL-1.1)优先,缺字时回落系统字体。
+   字体:Windows 优先使用 Segoe UI 系统字体,中文缺字时回落系统中文字体;
+   其他平台保留随应用分发的 Noto Sans SC 回落。
    字号刻度(全表仅此六档):
      12 caption · 14 secondary · 15 body · 16 heading · 20 title · 24 display
    与 fluent_light.qss 严格成对:新增/删除规则必须同步两份。
@@ -22,8 +23,9 @@
    明确的表面类控件上给出。 */
 QWidget {
     color: {{text}};
-    font-family: "Noto Sans SC", "Noto Sans CJK SC", "Segoe UI Variable Text",
-                 "Segoe UI", -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei",
+                 "Noto Sans SC", "Noto Sans CJK SC", -apple-system,
+                 "PingFang SC", sans-serif;
     font-size: {{font_base}}px;
     font-weight: 400;
 }
