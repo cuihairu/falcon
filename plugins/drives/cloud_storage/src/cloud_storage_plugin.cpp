@@ -924,6 +924,57 @@ public:
     bool can_handle(const std::string& url) const override {
         return CloudLinkDetector::detect_platform(url) == CloudPlatform::Dropbox;
     }
+
+    bool authenticate(const std::string& token) override {
+        if (token.empty()) return false;
+        const std::map<std::string, std::string> headers = {
+            {"Authorization", "Bearer " + token},
+            {"Content-Type", "application/json"},
+            {"Accept", "application/json"}
+        };
+        const auto account = HttpClient::post(
+            "https://api.dropboxapi.com/2/users/get_current_account", "null", headers);
+        if (account.empty()) return false;
+#ifdef HAVE_NLOHMANN_JSON
+        try {
+            const auto account_payload = json::parse(account);
+            if (!account_payload.contains("account_id")) return false;
+            auth_token_ = token;
+            user_info_.clear();
+            user_info_["account_id"] = account_payload.at("account_id").get<std::string>();
+            if (account_payload.contains("email")) user_info_["email"] = account_payload.at("email").get<std::string>();
+            if (account_payload.contains("name") && account_payload.at("name").contains("display_name")) {
+                user_info_["display_name"] = account_payload.at("name").at("display_name").get<std::string>();
+            }
+
+            const auto space = HttpClient::post(
+                "https://api.dropboxapi.com/2/users/get_space_usage", "null", headers);
+            quota_info_.clear();
+            if (!space.empty()) {
+                const auto space_payload = json::parse(space);
+                if (space_payload.contains("used")) quota_info_["used"] = space_payload.at("used").get<size_t>();
+                if (space_payload.contains("allocation") &&
+                    space_payload.at("allocation").contains("allocated")) {
+                    quota_info_["total"] = space_payload.at("allocation").at("allocated").get<size_t>();
+                }
+            }
+            return true;
+        } catch (...) {
+            return false;
+        }
+#else
+        return false;
+#endif
+    }
+
+    std::map<std::string, std::string> get_user_info() override {
+        if (user_info_.empty()) return {{"platform", platform_name()}, {"status", "anonymous"}};
+        return user_info_;
+    }
+
+    std::map<std::string, size_t> get_quota_info() override {
+        return quota_info_.empty() ? std::map<std::string, size_t>{{"used", 0}, {"total", 0}} : quota_info_;
+    }
 protected:
     std::string direct_download_url(const std::string& share_url, const std::string&) const override {
         if (share_url.empty()) return {};
@@ -940,6 +991,11 @@ protected:
     std::string resolve_hint() const override {
         return "需要 Dropbox OAuth 获取私有文件下载链接";
     }
+
+private:
+    std::string auth_token_;
+    std::map<std::string, std::string> user_info_;
+    std::map<std::string, size_t> quota_info_;
 };
 
 // Yandex Disk 插件实现
