@@ -55,6 +55,24 @@ std::vector<falcon_http_header> to_http_headers(
     return out;
 }
 
+std::string url_encode(const std::string& value) {
+    static constexpr char hex[] = "0123456789ABCDEF";
+    std::string encoded;
+    encoded.reserve(value.size());
+    for (const unsigned char ch : value) {
+        if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+            (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' ||
+            ch == '.' || ch == '~') {
+            encoded.push_back(static_cast<char>(ch));
+        } else {
+            encoded.push_back('%');
+            encoded.push_back(hex[ch >> 4]);
+            encoded.push_back(hex[ch & 0x0F]);
+        }
+    }
+    return encoded;
+}
+
 } // namespace
 
 void set_cloud_host_api(const falcon_host_api* host) {
@@ -760,6 +778,11 @@ public:
         return CloudLinkDetector::detect_platform(url) == CloudPlatform::OneDrive;
     }
 protected:
+    std::string direct_download_url(const std::string& share_url, const std::string&) const override {
+        if (share_url.empty()) return {};
+        return share_url + (share_url.find('?') == std::string::npos ? "?download=1" : "&download=1");
+    }
+
     std::string resolve_hint() const override {
         return "需要 Microsoft 账号授权或 Graph API 获取下载链接";
     }
@@ -802,8 +825,31 @@ public:
         return CloudLinkDetector::detect_platform(url) == CloudPlatform::YandexDisk;
     }
 protected:
+    std::string direct_download_url(const std::string& share_url, const std::string&) const override {
+        if (share_url.empty()) return {};
+        const std::string endpoint =
+            "https://cloud-api.yandex.net/v1/disk/public/resources/download?public_key=" +
+            url_encode(share_url);
+        const std::string body = HttpClient::get(endpoint, {
+            {"Accept", "application/json"},
+            {"User-Agent", "Falcon/1.0"}
+        });
+        if (body.empty()) return {};
+#ifdef HAVE_NLOHMANN_JSON
+        try {
+            const auto response = json::parse(body);
+            if (response.contains("href")) return response.at("href").get<std::string>();
+        } catch (...) {
+            return {};
+        }
+#else
+        (void)body;
+#endif
+        return {};
+    }
+
     std::string resolve_hint() const override {
-        return "可通过将 disk.yandex.ru 直链加 ?dl=1 或调用 Yandex Disk API 获取下载链接";
+        return "需要 Yandex Disk API 返回公开资源下载地址，或使用账号授权访问私有文件";
     }
 };
 
