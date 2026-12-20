@@ -1091,11 +1091,14 @@ TEST(SegmentedPullerShardLoopbackTest, SameSizeNewDigestDoesNotReuseOldBitmap) {
 
 TEST(SegmentedPullerShardLoopbackTest, BitmapRoundTripAcrossPauseResume) {
     MultiSourceFixture fx(big_body(), 3);
-    // 4KB per ms = 4MB/s per connection: the whole pull takes ~4s with 4
-    // connections, leaving a wide window to pause inside after the first
-    // shards land.
+    // Deterministic pause window: let the first two 8 MiB shards finish,
+    // then hold every later shard at the server until the test releases it.
+    // A wall-clock slow-body window made this test timing-dependent (Windows
+    // CI: sources were ejected before two shards reached the bitmap, while
+    // the same test took >100s locally).
     for (std::size_t i = 0; i < 3; ++i) {
-        fx.server(i).set_slow_body("/src", 1000, 4 * 1024);
+        fx.server(i).set_hold_body("/src", 4 * 1024,
+                                   static_cast<long>(2 * kShard));
     }
     MemorySegmentStore store;
     set_pull_segment_store(store.seam());
@@ -1116,6 +1119,13 @@ TEST(SegmentedPullerShardLoopbackTest, BitmapRoundTripAcrossPauseResume) {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     task->set_status(TaskStatus::Paused);
+    // Let the puller's 200ms pause detector abort the held sessions before
+    // the server gate opens; otherwise all shards could finish and retire
+    // the bitmap even though the task is marked paused.
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    for (std::size_t i = 0; i < 3; ++i) {
+        fx.server(i).release_holds();
+    }
     pull_thread.join();
     // §6 pause semantics: silent return, bitmap kept, temp kept.
     ASSERT_GE(store.rows(key).size(), 2u);

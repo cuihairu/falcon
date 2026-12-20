@@ -1215,7 +1215,13 @@ SegmentedPuller::SessionOutcome SegmentedPuller::run_shard_session(
         return SessionOutcome::Failed;
     }
 
-    if (scratch.abort.load(std::memory_order_relaxed)) {
+    // The progress callback can abort curl as soon as it observes a
+    // paused/cancelled task, which may happen before the 200ms monitor
+    // flags this scratch. Treat cancellation itself as an orderly abort:
+    // otherwise a fast pause is counted as a source failure and can fail
+    // the whole pull with an uncaught exception on the worker thread.
+    if (scratch.abort.load(std::memory_order_relaxed) ||
+        (execution.cancelled && execution.cancelled())) {
         return SessionOutcome::Aborted;
     }
     if (res == CURLE_OK && code == 206 &&
@@ -1741,13 +1747,16 @@ void SegmentedPuller::download_sharded(PullExecution& execution,
             if (st == TaskStatus::Paused || st == TaskStatus::Cancelled ||
                 st == TaskStatus::Completed || st == TaskStatus::Failed) {
                 aborted.store(true, std::memory_order_relaxed);
-                std::vector<SessionScratch*> snapshot;
+                // SessionScratch lives on a worker's stack: it must be
+                // flagged while live_m is still held. Copying the live
+                // vector and writing after unlocking lets a session finish
+                // and be destroyed in between, which both misses the abort
+                // flag and writes through a dangling pointer.
                 {
                     std::lock_guard<std::mutex> lk(live_m);
-                    snapshot = live;
-                }
-                for (auto* s : snapshot) {
-                    s->abort.store(true, std::memory_order_relaxed);
+                    for (auto* s : live) {
+                        s->abort.store(true, std::memory_order_relaxed);
+                    }
                 }
                 std::lock_guard<std::mutex> lock(m);
                 cv.notify_all();
