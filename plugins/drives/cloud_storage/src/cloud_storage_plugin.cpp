@@ -1007,6 +1007,62 @@ public:
     bool can_handle(const std::string& url) const override {
         return CloudLinkDetector::detect_platform(url) == CloudPlatform::YandexDisk;
     }
+
+    bool authenticate(const std::string& token) override {
+        if (token.empty()) return false;
+        const auto response = HttpClient::get(
+            "https://cloud-api.yandex.net/v1/disk",
+            {{"Authorization", "OAuth " + token}, {"Accept", "application/json"}});
+        if (response.empty()) return false;
+#ifdef HAVE_NLOHMANN_JSON
+        try {
+            const auto payload = json::parse(response);
+            if (!payload.contains("user")) return false;
+            auth_token_ = token;
+            user_info_.clear();
+            const auto& user = payload.at("user");
+            if (user.contains("login")) user_info_["login"] = user.at("login").get<std::string>();
+            if (user.contains("display_name")) user_info_["display_name"] = user.at("display_name").get<std::string>();
+            quota_info_.clear();
+            if (payload.contains("used_space")) quota_info_["used"] = payload.at("used_space").get<size_t>();
+            if (payload.contains("total_space")) quota_info_["total"] = payload.at("total_space").get<size_t>();
+            return true;
+        } catch (...) {
+            return false;
+        }
+#else
+        return false;
+#endif
+    }
+
+    std::map<std::string, std::string> get_user_info() override {
+        if (user_info_.empty()) return {{"platform", platform_name()}, {"status", "anonymous"}};
+        return user_info_;
+    }
+
+    std::map<std::string, size_t> get_quota_info() override {
+        return quota_info_.empty() ? std::map<std::string, size_t>{{"used", 0}, {"total", 0}} : quota_info_;
+    }
+
+    std::string get_download_url(const std::string& file_id,
+                                 const CloudDownloadOptions& options = {}) override {
+        const std::string token = options.auth_token.empty() ? auth_token_ : options.auth_token;
+        if (token.empty() || file_id.empty()) return direct_download_url({}, file_id);
+        const auto body = HttpClient::get(
+            "https://cloud-api.yandex.net/v1/disk/resources/download?path=" + url_encode(file_id),
+            {{"Authorization", "OAuth " + token}, {"Accept", "application/json"}});
+#ifdef HAVE_NLOHMANN_JSON
+        try {
+            const auto payload = json::parse(body);
+            if (payload.contains("href")) return payload.at("href").get<std::string>();
+        } catch (...) {
+            return {};
+        }
+#else
+        (void)body;
+#endif
+        return {};
+    }
 protected:
     std::string direct_download_url(const std::string& share_url, const std::string&) const override {
         if (share_url.empty()) return {};
@@ -1034,6 +1090,11 @@ protected:
     std::string resolve_hint() const override {
         return "需要 Yandex Disk API 返回公开资源下载地址，或使用账号授权访问私有文件";
     }
+
+private:
+    std::string auth_token_;
+    std::map<std::string, std::string> user_info_;
+    std::map<std::string, size_t> quota_info_;
 };
 
 } // namespace falcon
