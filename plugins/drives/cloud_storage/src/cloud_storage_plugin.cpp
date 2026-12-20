@@ -595,19 +595,20 @@ public:
             }
         }
 
+        file_info.download_url = direct_download_url(normalized_url, file_id);
+
         result.files.push_back(file_info);
-        // 已识别平台并提取基础元数据；但无直接可下载的 URL，故 success=false
-        // 上层可据此区分「识别成功但需进一步处理」与「无法识别」
         result.recognized = true;
-        result.success = false;
-        result.error_message = resolve_hint();
+        result.success = !file_info.download_url.empty();
+        if (!result.success) {
+            result.error_message = resolve_hint();
+        }
         return result;
     }
 
-    std::string get_download_url(const std::string& /*file_id*/,
+    std::string get_download_url(const std::string& file_id,
                                 const CloudDownloadOptions& /*options*/ = {}) override {
-        // 平台 API 限制：默认轻量实现无法直接给出可下载直链
-        return "";
+        return direct_download_url({}, file_id);
     }
 
     bool authenticate(const std::string& token) override {
@@ -626,6 +627,13 @@ public:
     }
 
 protected:
+    virtual std::string direct_download_url(const std::string& share_url,
+                                            const std::string& file_id) const {
+        (void)share_url;
+        (void)file_id;
+        return {};
+    }
+
     /// 平台中文展示名称，用于错误信息
     virtual std::string platform_display_name() const = 0;
     /// 返回需要进一步处理时的提示文本
@@ -731,8 +739,14 @@ public:
         return CloudLinkDetector::detect_platform(url) == CloudPlatform::GoogleDrive;
     }
 protected:
+    std::string direct_download_url(const std::string&, const std::string& file_id) const override {
+        if (file_id.empty()) return {};
+        return "https://drive.usercontent.google.com/download?id=" + file_id +
+               "&export=download&confirm=t";
+    }
+
     std::string resolve_hint() const override {
-        return "需要 Google 账号授权或 API Key 调用 Drive API 获取下载链接";
+        return "需要 Google 账号授权或 API Key 调用 Drive API 获取私有文件下载链接";
     }
 };
 
@@ -761,8 +775,20 @@ public:
         return CloudLinkDetector::detect_platform(url) == CloudPlatform::Dropbox;
     }
 protected:
+    std::string direct_download_url(const std::string& share_url, const std::string&) const override {
+        if (share_url.empty()) return {};
+        std::string url = share_url;
+        const auto query = url.find('?');
+        if (query == std::string::npos) {
+            url += "?dl=1";
+        } else {
+            url += "&dl=1";
+        }
+        return url;
+    }
+
     std::string resolve_hint() const override {
-        return "可通过将 dl.dropboxusercontent.com 替换域名或调用 Dropbox API 获取直链";
+        return "需要 Dropbox OAuth 获取私有文件下载链接";
     }
 };
 
