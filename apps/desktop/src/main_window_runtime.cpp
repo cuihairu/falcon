@@ -31,6 +31,7 @@
 #include "services/autostart.hpp"
 #include "services/download_service.hpp"
 #include "services/download_backend.hpp"
+#include "services/diagnostics_store.hpp"
 #include "services/extraction_service.hpp"
 #include "services/task_order.hpp"
 #include "services/task_visibility.hpp"
@@ -46,6 +47,7 @@
 #include <algorithm>
 #include <QWidget>
 #include <QApplication>
+#include <QCoreApplication>
 #include <QEvent>
 #include <QMouseEvent>
 #include <QWindow>
@@ -334,6 +336,15 @@ void MainWindow::load_settings()
     settings_page_->set_update_interval_days(settings.value("update_interval_days", 1).toInt());
     settings_page_->set_trash_retention_days(
         settings.value("trash_retention_days", 7).toInt());
+    const auto diagnostics = DiagnosticsPolicy::from_settings();
+    settings_page_->set_diagnostics_crash_collection_enabled(
+        diagnostics.crash_collection_enabled);
+    settings_page_->set_diagnostics_stall_monitoring_enabled(
+        diagnostics.stall_monitoring_enabled);
+    settings_page_->set_diagnostics_auto_send_enabled(
+        diagnostics.auto_send_summary_enabled);
+    settings_page_->set_diagnostics_retention_days(diagnostics.retention_days);
+    settings_page_->set_diagnostics_capacity_mb(diagnostics.max_total_mb);
     settings_page_->set_float_widget_enabled(
         settings.value("float_widget_enabled", true).toBool());
     settings_page_->set_float_show_active_tasks(
@@ -408,6 +419,22 @@ void MainWindow::save_settings() const
     settings.setValue("update_interval_days", settings_page_->get_update_interval_days());
     settings.setValue("trash_retention_days",
                       settings_page_->get_trash_retention_days());
+
+    DiagnosticsPolicy diagnostics;
+    diagnostics.crash_collection_enabled =
+        settings_page_->is_diagnostics_crash_collection_enabled();
+    diagnostics.stall_monitoring_enabled =
+        settings_page_->is_diagnostics_stall_monitoring_enabled();
+    diagnostics.auto_send_summary_enabled =
+        settings_page_->is_diagnostics_auto_send_enabled();
+    diagnostics.retention_days = settings_page_->get_diagnostics_retention_days();
+    diagnostics.max_total_mb = settings_page_->get_diagnostics_capacity_mb();
+    diagnostics.to_settings();
+    DiagnosticsStore::apply_retention(DiagnosticsPolicy::default_directory(), diagnostics);
+    if (QCoreApplication::instance()) {
+        QCoreApplication::instance()->setProperty(
+            "falcon_diagnostics_stall_enabled", diagnostics.stall_monitoring_enabled);
+    }
     settings.setValue("float_widget_enabled",
                       settings_page_->is_float_widget_enabled());
     settings.setValue("float_show_active_tasks",

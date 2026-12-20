@@ -19,6 +19,7 @@
 #include <QLabel>
 #include <QScrollArea>
 #include <QButtonGroup>
+#include <QTableWidget>
 
 namespace falcon::desktop {
 
@@ -90,6 +91,20 @@ public:
     void set_check_updates_on_startup_enabled(bool enabled);
     void set_update_channel(int channel);
     void set_update_interval_days(int days);
+
+    /// DIAG-004 本地诊断策略
+    void set_diagnostics_crash_collection_enabled(bool enabled);
+    void set_diagnostics_stall_monitoring_enabled(bool enabled);
+    void set_diagnostics_auto_send_enabled(bool enabled);
+    void set_diagnostics_retention_days(int days);
+    void set_diagnostics_capacity_mb(int mb);
+    bool is_diagnostics_crash_collection_enabled() const;
+    bool is_diagnostics_stall_monitoring_enabled() const;
+    bool is_diagnostics_auto_send_enabled() const;
+    int get_diagnostics_retention_days() const;
+    int get_diagnostics_capacity_mb() const;
+    /// 重建本地诊断报告列表
+    void refresh_diagnostics_reports();
 
     /**
      * @brief Get clipboard monitoring enabled state
@@ -286,7 +301,12 @@ private:
     QWidget* create_float_widget_section_widget();
     QWidget* create_appearance_section_widget();
     QWidget* create_about_section_widget();
+    QWidget* create_diagnostics_section_widget();
     QLayout* create_action_buttons_layout();
+
+    void export_selected_diagnostics();
+    void delete_selected_diagnostics();
+    void clear_diagnostics_reports();
 
     // 资源搜索引擎行容器（engines.json 的只读投影 + 增删改入口）
     QWidget* search_engine_rows_host_ = nullptr;
@@ -357,6 +377,14 @@ private:
     QButtonGroup* theme_family_buttons_ = nullptr;
     QButtonGroup* theme_mode_buttons_ = nullptr;
     QButtonGroup* task_view_buttons_ = nullptr;
+
+    // Privacy & diagnostics (DIAG-004)
+    QCheckBox* diagnostics_crash_checkbox_ = nullptr;
+    QCheckBox* diagnostics_stall_checkbox_ = nullptr;
+    QCheckBox* diagnostics_auto_send_checkbox_ = nullptr;
+    QSpinBox* diagnostics_retention_spin_ = nullptr;
+    QSpinBox* diagnostics_capacity_spin_ = nullptr;
+    QTableWidget* diagnostics_table_ = nullptr;
 
     // About & update settings
     QPushButton* check_updates_button_;

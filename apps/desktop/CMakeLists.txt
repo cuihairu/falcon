@@ -84,6 +84,7 @@ set(SOURCES
     src/pages/settings_page_fields.cpp
     src/pages/settings_page_sections.cpp
     src/pages/settings_page_search_engines.cpp
+    src/pages/settings_page_diagnostics.cpp
     src/pages/device_pages.cpp
     src/pages/social_pages.cpp
     src/dialogs/add_download_dialog.cpp
@@ -107,6 +108,7 @@ set(SOURCES
     src/services/global_search_service.cpp
     src/services/download_backend.cpp
     src/services/download_service.cpp
+    src/services/diagnostics_store.cpp
     src/services/download_request_service.cpp
     src/services/download_request_options.cpp
     src/services/device_transfer_service.cpp

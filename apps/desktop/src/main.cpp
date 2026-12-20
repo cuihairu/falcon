@@ -15,9 +15,12 @@
 #include <QLibraryInfo>
 #include <QStandardPaths>
 #include <QLocale>
+#include <QCoreApplication>
+
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <string>
 
 #include <falcon/protocols/builtin_handlers.hpp>
 #include <falcon/drives/plugin_loader.hpp>
@@ -30,6 +33,7 @@
 #endif
 
 #include "main_window.hpp"
+#include "services/diagnostics_store.hpp"
 #include "utils/deep_link.hpp"
 #include "utils/single_instance.hpp"
 
@@ -89,6 +93,13 @@ int main(int argc, char* argv[])
     }
 
     QApplication app(argc, argv);
+    app.setApplicationName("Falcon");
+    app.setApplicationVersion("0.1.0");
+    app.setOrganizationName("FalconTeam");
+
+    const auto diagnostics_policy = falcon::desktop::DiagnosticsPolicy::from_settings();
+    app.setProperty("falcon_diagnostics_stall_enabled",
+                    diagnostics_policy.stall_monitoring_enabled);
 
     falcon::desktop::install_ui_fonts(app);
 
@@ -120,11 +131,22 @@ int main(int argc, char* argv[])
     QTimer watchdog_drain;
     watchdog_drain.setInterval(2000);
     QObject::connect(&watchdog_drain, &QTimer::timeout, &app, [&watchdog] {
+        const bool report_enabled =
+            QCoreApplication::instance()
+                ->property("falcon_diagnostics_stall_enabled").toBool();
+        auto policy = falcon::desktop::DiagnosticsPolicy::from_settings();
+        policy.stall_monitoring_enabled = report_enabled;
         for (const auto& event : watchdog.take_events()) {
             std::fprintf(stderr,
                          "Falcon: main thread stalled %lld ms (stack %s)\n",
                          static_cast<long long>(event.duration.count()),
                          event.stack_sampled ? "sampled" : "unavailable");
+            if (!report_enabled) continue;
+            const std::string summary =
+                "main thread stalled " + std::to_string(event.duration.count()) + " ms";
+            falcon::desktop::DiagnosticsStore::append_stall_report(
+                falcon::desktop::DiagnosticsPolicy::default_directory(),
+                policy, summary, event.stack_frames);
         }
     });
     watchdog_drain.start();
@@ -132,10 +154,6 @@ int main(int argc, char* argv[])
     // 在加载任何 Drives 插件之前注入宿主服务表（含协议层 HTTP 能力），
     // 第三方插件经 falcon_plugin_set_host 收到后即可调用内核协议。
     falcon::drives::PluginLoader::set_host_api(falcon::protocols::host_api());
-
-    app.setApplicationName("Falcon");
-    app.setApplicationVersion("0.1.0");
-    app.setOrganizationName("FalconTeam");
 
     const QString falcon_arg = extract_falcon_url_from_argv(app.arguments());
     const QString deep_link_url = falcon_arg.isEmpty()

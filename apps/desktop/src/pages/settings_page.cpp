@@ -63,6 +63,7 @@ SettingsPage::SettingsPage(QWidget* parent)
     , reset_button_(nullptr)
 {
     setup_ui();
+    refresh_diagnostics_reports();
 }
 
 //==============================================================================
@@ -146,6 +147,13 @@ void SettingsPage::reset_to_defaults()
     set_update_channel(0);
     set_update_interval_days(1);
 
+    // Privacy & diagnostics: local collection on, external sending off.
+    set_diagnostics_crash_collection_enabled(true);
+    set_diagnostics_stall_monitoring_enabled(true);
+    set_diagnostics_auto_send_enabled(false);
+    set_diagnostics_retention_days(30);
+    set_diagnostics_capacity_mb(100);
+
     // 任务列表视图（默认卡片）——set_task_view_grid 程序化回写不发信号，
     // 恢复默认需显式回发让下载页即时回到卡片视图
     if (task_view_combo_ && task_view_combo_->currentIndex() != 0) {
@@ -207,6 +215,7 @@ void SettingsPage::setup_ui()
         {tr("资源站"), {create_search_engines_section_widget()}},
         {tr("存储"), {create_trash_section_widget()}},
         {tr("通知"), {create_notification_section_widget()}},
+        {tr("隐私与诊断"), {create_diagnostics_section_widget()}},
         {tr("关于与更新"), {create_about_section_widget()}}
     };
     for (int i = 0; i < sections.size(); ++i) {
