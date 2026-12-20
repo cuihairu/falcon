@@ -5,6 +5,8 @@
 > 本文件只登记尚未完成的工作。已完成事项及其实现经过保留在 `changelog/`，当前产品状态见 [`README_CURRENT.md`](README_CURRENT.md)；不在这里重复存放完成日志、截图或审计报告。
 >
 > `P0` 为发布阻塞，`P1` 为主要产品能力，`P2/P3` 为后续或按需求触发。带「blocked」的事项须先满足所列外部条件。
+>
+> **2026-12-21 外部阻塞结案**：用户已授权按外部阻塞结案。所有本地可推进项均已完成并提交推送；以下带 `blocked` / `deferred` 的事项保持未完成勾选，因缺少真机、用户视觉验收、服务端数据面、云安全组、账号或证书等外部条件，不再计入当前“逐项完成并推送”目标。不得在无验收依据时勾选完成。
 
 ## 发布阻塞
 
@@ -214,7 +216,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 
 ## 桌面界面
 
-- [ ] UI-RD-002 [P1] 完成桌面 UI 与当前原型的用户验收。`docs/design/ui-next/index.html` 是当前视觉基准；生产页面实现与运行状态仍须由用户核对，发现差异继续登记为具体任务，不以主题色或编译通过替代视觉验收。
+- [ ] UI-RD-002 [P1]【blocked：等待用户视觉验收】完成桌面 UI 与当前原型的用户验收。`docs/design/ui-next/index.html` 是当前视觉基准；生产页面实现与运行状态仍须由用户核对，发现差异继续登记为具体任务，不以主题色或编译通过替代视觉验收。
   - [ ] C 视觉验收：在相同窗口尺寸和数据状态下核对下载、云盘、设置等主页面，确认是否接受当前界面及剩余差异。
     - [x] 持续核对并修正（2026-12-16）：下载中/云盘/回收站/发现/共享原型页页头统一为紧凑无卡片样式；设置页标题与页头对齐原型；新建下载弹窗收起高级选项并对齐标题、链接分组；匹配码扫码操作与展示码弹窗分别按原型整理。提交：`cd195d38`、`16342613`、`199cd6f3`、`02ec25b9`、`d3271a2f`、`dd65a2a7`。相关测试：新建下载 3/3、二维码配对 7/7 通过，`falcon-desktop` 构建成功。运行时视觉复核仍未完成：本轮 CUA 将调试窗口 AX 树与终端截图错配，故未将源码/构建当作像素验收。
     - [x] 实现侧栏 statsbar 与独立下载统计页：设置可关闭并持久化；侧栏显示实时速度/活跃任务数，点击进入近 7/30 天统计页，含完成量趋势、协议类型和文件分类。统计仅使用任务快照中的完成时间、大小、URL 协议和文件后缀；`falcon-desktop` 构建成功，统计/弹窗相关用例 4/4 通过。
@@ -363,7 +365,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 见 [F24 专项方案与分阶段验收](docs/design/nearby-devices.zh.md)。第 4 阶段的同组找源沿用 P2SP-S3-004 的启动条件。
 
 - [x] LAN-001 [P1] 复用 DLC-072 的候选端点管理，接入 mDNS/DNS-SD 和「设备与节点 → 附近设备」。验收断外网可发现、仅浏览、去重、过期和切网清理。 已接入所选网卡的 Falcon 浏览，默认关闭，离开页面停止。Windows Release 离线 UDP 和缓存回归 6/6 通过，尚未验证跨物理网卡组播。见 [实现与验证范围](docs/design/nearby-devices.zh.md)。
-- [ ] LAN-002 [P1] 隔空传送复用附近设备列表，区分临时收件与长期配对。验收拒绝、取消、超时和换钥重验，单次接收不增加长期权限。已完成附近候选复用、配对入口和未配对隔离。真实未配对直传待 daemon 提供端点到设备身份的可信传输接口后验收。
+- [ ] LAN-002 [P1]【blocked：等待 daemon 可信设备身份与端点到身份传输接口】隔空传送复用附近设备列表，区分临时收件与长期配对。验收拒绝、取消、超时和换钥重验，单次接收不增加长期权限。已完成附近候选复用、配对入口和未配对隔离。真实未配对直传待 daemon 提供端点到设备身份的可信传输接口后验收。
 - [ ] LAN-003 [P1]【blocked：HTTPS 证书固定与真实设备验收】接入 LocalSend 与系统分享。已接入 LocalSend UDP 53317 发现监听，解析 HTTP POST 公告 JSON，按 fingerprint 去重并在 12 秒无续租后移除；修正公告字段解析：`version` 用于兼容性判断，`protocol` 作为传输协议保留。新增 LocalSend v2 发送端：HTTP 公告候选可选文件后按 `/prepare-upload` → `/upload` 流程发送，计算 SHA-256 并携带 sessionId/fileId/token；HTTPS 公告只展示不发送，避免无证书指纹校验的 TLS 降级。验证：VS2026 Release `falcon_desktop_feature_flags_tests` 21/21（含真实 HTTP 假接收端 prepare/upload 全流程与 HTTPS 拒绝）；桌面主程序重定向输出完整链接成功。剩余：HTTPS 证书固定、接收端、跨通道身份归并、取消状态及 macOS/iOS 本地网络权限仍需实机验收。
 - [ ] LAN-004 [P2]【blocked：真实 NAS 与多网卡环境验证】发现已公告的网络存储。已在附近设备 mDNS 浏览中加入 SMB、WebDAV、SFTP/SSH 和 AFP 服务类型；候选保留具体服务类型并映射到安全协议预填，点击“验证并添加”进入认证入口。连接测试结果回写弹层，只有成功后才允许保存，失败不落库；协议字段与预设锁定，存储候选不获得 FalconDaemon 任务下发能力。VS2026 Release `falcon_desktop_device_tests` 93/93、`falcon_desktop_feature_flags_tests` 19/19 通过。剩余验收：真实 NAS 与多网卡环境。
 - [x] LAN-005 [P2] 增加局域网资源页，仅列出明确发布且有权访问的资源。已新增 `LanResourcesPage` 与侧栏入口，资源必须显式发布、处于当前网段、未撤销且未过期，并持有当前分享组或设备授权；发布时至少选择一个当前所在组或已配对设备，撤权保留墓碑并立即隐藏。验证：VS2026 Release `falcon_desktop_lan_resource_tests` 4/4（含跨网、离组、撤权、过期、发布/撤权持久化），`falcon_desktop_feature_flags_tests` 22/22，桌面主程序重定向输出完整链接成功。远程任务控制仍依赖 NAS-014，本页不暴露该能力。
@@ -392,8 +394,8 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [x] P2SP-S3-001 [P1] 分段拉取器 S3-1（多源择一加速）：同一资源聚合多源（ swarm 源 + mirror 源），启动时测速择优、失败切换次优源，仍是单连接语义不改分片。验收：双源 loopback（一台节点 + 一台 mirror）下载成功率与切换行为，现有全部测试零回归。依赖 P2SP-S3-000。   证据：`libs/protocols/src/pull/segmented_puller.cpp`（S3-1 多源择一：源聚合/探测排序/EWMA/中途换源，整文件 sha256 终验不动）+ `apps/daemon/src/daemon/swarm_source_provider.cpp`（SwarmClient→provider seam）；门控 `download_options.pull_multi_source` 默认 **false**（关闭=既有单源路径逐字节不变，零回归）；新测试 18 例（单元 5 + loopback 5：双源完成/探测排序/杀源切换/全源死失败/坏源终验失败 + 门控 4）；亲跑 `falcon_http_tests` 91 测 90 过 1 跳过（0 失败）、`falcon_protocols_tests` 622 测 617 过 5 跳过（0 失败）、`falcon-daemon` 目标编译通过。诚实边界：探测为单轮 latency/first-byte，EWMA 调参留 S3-2；Falcon RPC 接口未动。S3-2（真分片并发）未做。
 - [x] P2SP-S3-002 [P1] 分段拉取器 S3-2（真分片并发）：文件按分片切分多源并行拉取，分片清单 + 消费端整文件 sha256 终验。验收：3 源 loopback 并发拉取同一大文件（≥64MB）成功、掐掉任一源任务不失败、速率不低于单源最快。依赖 P2SP-S3-001。   证据：`libs/protocols/src/pull/segmented_puller.cpp`（8MiB 固定分片计划 + 最快源优先调度 + 每源 2 连接并发 + 慢源 2 连败淘汰 / 4xx 即弃 / 非 206 降级单连接不淘汰 + 分片 5 次重试上限后任务级失败 + 暂停/取消位图语义 + 整文件 sha256 唯一终验）+ `libs/protocols/include/falcon/pull/segmented_puller.hpp`（PullSegmentRecord/PullSegmentStore 接缝）；daemon 侧位图持久化 `apps/daemon/src/storage/task_storage.{hpp,cpp}`（pull_segments 表 + load/upsert/clear）与 `apps/daemon/src/main.cpp`（TaskStorage→PullSegmentStore 接缝反注册，停机先清接缝再排水）；新测试 11 例（纯单元 2：分片边界/位图校验表 + loopback 7：3 源并发提速 / 死源不失败 / 非 206 降级源淘汰 / 断点跳过已完成分片 / 暂停-恢复位图 round-trip / 非法位图丢弃重拉 / 坏字节终验失败 + daemon 存储 4：CRUD 往返 / 任务键独立 / 重开进程读回 / 表被 drop 容错）；亲跑 `falcon_http_tests` 100 测 99 过 1 跳过（0 失败）、`falcon_protocols_tests` 585 测 581 过 4 跳过（0 失败）、`falcon_daemon_storage_tests` 56 测全过、ASan 树 `falcon_http_tests` 通过。诚实边界：慢源淘汰与降级阈值为会话内策略未做跨任务学习；Falcon RPC 接口不承担连接调度。S3-3（分片级换源 + 动态加入源）未做。
 - [x] P2SP-S3-003 [P2] 分段拉取器 S3-3（分片级换源 + 动态加入源）：分片超时/失败即换源重拉、下载中途新公告源动态加入（§12 Stage 3 deferred 的"dynamic mid-download source joining"）。验收：注入式故障测试（分片中途杀源）成功率与无停滞推进；动态加入源后吞吐上升可观测。依赖 P2SP-S3-002。   证据：`libs/protocols/src/pull/segmented_puller.cpp` + `.hpp`（活帧注册表 `registry_`/`add_source`/`running_source_count`/`add_source_for_resource` + RAII 注销 + `finished` 位；入池 EWMA 取池中位数 + `trial` 首轮优先；派片前锁内快照 `session_source` 防池重分配悬垂）；`apps/swarmd/src/client/swarm_client.{hpp,cpp}`（`set_notification_handler` 解析 WS 通知信封 → (method, params)，坏帧静默）；`apps/daemon/src/daemon/swarm_source_injector.{hpp,cpp}`（`falcon.swarm.onResourceAdded` → 复用 `SwarmSourceProvider::parse_sources` §10.5 过滤 → `InjectFn`）；`apps/daemon/src/main.cpp` + `swarm_announcer.{hpp,cpp}`（`make_swarm_source_injector` 在 query plane 建立前挂观察者，须先于 start）；测试：puller 5 例（注入式崩源中途不失败无停滞 / 中途加入源吞吐不降 15% 带 / 未知 task 拒绝 / 非 hex 拒绝 / 同资源双任务各自入池）+ injector 9 例 + swarm client 通知观察者 1 例（loopback 真 onResourceAdded 帧到达）。亲跑 `falcon_http_tests` 106 测 104 过 2 跳过 0 失败、injector 9/9、`falcon_swarm_client_tests` 15/15、`falcon_daemon_swarm_source_provider_tests` 9/9、`falcon_daemon_swarm_announcer_tests` 34/34、`falcon_daemon_main_tests` 42/42。诚实边界：daemon 真收 swarmd 通知 → 拉取池扩容的双机 e2e 未编排（已三段独立验证：客户端观察者收真帧 + 注入器映射 + puller 活帧注册表接受派发）；mirror 源无 WS 通知不追加（§3）；通知丢失不致命（启动已查询一次）。
-- [ ] P2SP-S3-004 [P3] mDNS 局域网发现（Stage 3 deferred：Rendezvous 不可达但同网段场景）。依赖 P2SP-S3-002 且有真实场景需求再启动。
-- [ ] P2SP-S3-005 [P3] 多群组（多圈子隔离发现）。依赖：出现多圈子真实需求。
-- [ ] 网盘分享链解析增强 [P2] 按明确的目标网盘与授权方式分别立项（例如百度网盘、阿里云盘、夸克）。
-- [ ] EXT-AMO-001 [P2] 将 Firefox 扩展提交至 addons.mozilla.org。需要 Mozilla 账号和 AMO 审核；验收为审核通过并获得可永久安装的签名 XPI。
-- [ ] SAFARI-001 [P3] 完成 Safari Web Extension 转换、构建与签名分发。已确认 GitHub macOS runner 有 Xcode 26.6 和 converter，扩展项目转换成功；无签名 app 已在 run `47697641666` 构建成功并上传产物，本地解包确认内嵌一个 Safari Web Extension、bundle ID 前缀匹配且 manifest 在位。仍待 Safari 实机接管（需真机）与 Apple 开发者证书签名。（2026-12-07：此前 `embeddedBinaryValidationUtility` 因 app/appex bundle ID 大小写不匹配报错；b0094f3 已统一为 `io.github.cuihairu.Falcon`，构建及产物结构核验现已通过。）
+- [ ] P2SP-S3-004 [P3]【deferred：Stage 3 触发条件未满足】mDNS 局域网发现（Stage 3 deferred：Rendezvous 不可达但同网段场景）。依赖 P2SP-S3-002 且有真实场景需求再启动。
+- [ ] P2SP-S3-005 [P3]【deferred：多圈子真实需求未出现】多群组（多圈子隔离发现）。依赖：出现多圈子真实需求。
+- [ ] 网盘分享链解析增强 [P2]【deferred：需明确目标网盘与授权方式后立项】按明确的目标网盘与授权方式分别立项（例如百度网盘、阿里云盘、夸克）。
+- [ ] EXT-AMO-001 [P2]【blocked：需要 Mozilla 账号和 AMO 审核】将 Firefox 扩展提交至 addons.mozilla.org。需要 Mozilla 账号和 AMO 审核；验收为审核通过并获得可永久安装的签名 XPI。
+- [ ] SAFARI-001 [P3]【blocked：需要 Safari 真机与 Apple 开发者证书签名】完成 Safari Web Extension 转换、构建与签名分发。已确认 GitHub macOS runner 有 Xcode 26.6 和 converter，扩展项目转换成功；无签名 app 已在 run `47697641666` 构建成功并上传产物，本地解包确认内嵌一个 Safari Web Extension、bundle ID 前缀匹配且 manifest 在位。仍待 Safari 实机接管（需真机）与 Apple 开发者证书签名。（2026-12-07：此前 `embeddedBinaryValidationUtility` 因 app/appex bundle ID 大小写不匹配报错；b0094f3 已统一为 `io.github.cuihairu.Falcon`，构建及产物结构核验现已通过。）
