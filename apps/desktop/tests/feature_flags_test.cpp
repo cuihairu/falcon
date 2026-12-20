@@ -114,7 +114,8 @@ TEST(SidebarFeatureFlags, GroupsHideIndependently)
     sidebar.select_page("messages");
     sidebar.select_page("nearby");
     sidebar.set_account_features_visible(false);
-    EXPECT_EQ(visible_button_count(sidebar, {"我的分享", "分享记录", "消息", "账号与社交"}), 0);
+    EXPECT_EQ(visible_button_count(sidebar, {"我的分享", "分享记录", "消息", "账号与社交",
+                                             "我的关注", "我的收藏"}), 0);
     EXPECT_NE(nav_button(sidebar, "附近设备"), nullptr);
     sidebar.set_cross_device_visible(false);
     EXPECT_EQ(visible_button_count(sidebar, {"附近设备", "跨设备", "我的设备", "设备与节点"}), 0);

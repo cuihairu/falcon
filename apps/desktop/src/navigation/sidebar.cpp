@@ -293,6 +293,10 @@ void SideBar::set_account_features_visible(bool visible)
 {
     account_enabled_ = visible;
     shares_group_->setVisible(visible);
+    // 关注与收藏属于账号关联的数据入口，虽然它们位于「发现与空间」
+    // 分组，也必须跟随账号功能总开关一起隐藏。
+    if (auto* following = items_.value("following")) following->setVisible(visible);
+    if (auto* favorites = items_.value("favorites")) favorites->setVisible(visible);
     social_group_->setVisible(visible && signed_in_);
 }
 void SideBar::set_signed_in(bool signed_in)
