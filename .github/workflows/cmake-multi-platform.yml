@@ -283,6 +283,7 @@ jobs:
           -DFALCON_BUILD_CLI=OFF
           -DFALCON_BUILD_DESKTOP=OFF
           -DFALCON_ENABLE_HTTP=ON
+          -DFALCON_ENABLE_ED2K=${{ runner.os == 'Linux' && 'ON' || 'OFF' }}
           -DFALCON_ENABLE_FTP=OFF
           -DFALCON_ENABLE_CLOUD_STORAGE=OFF
           -DFALCON_ENABLE_RESOURCE_SEARCH=OFF
@@ -330,6 +331,15 @@ jobs:
         # runs left an accountd server Start() spinning at 0% CPU (pre-main
         # hang, listener never up) and burned the 15 min budget (run 48241418737).
         run: ctest --build-config ${{ matrix.build_type }} --output-on-failure --timeout 120 --no-tests=error --parallel 4
+
+      # DLC-068: ensure the POSIX ED2K TransferSession loopback cases are
+      # actually discovered and executed, not merely skipped by an empty
+      # label set. They are registered only when ED2K is enabled on UNIX.
+      - name: Verify ED2K POSIX TransferSession tests
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        working-directory: ${{ steps.strings.outputs.build-output-dir }}
+        run: ctest --build-config ${{ matrix.build_type }} -L 'DLC-068' --output-on-failure --timeout 120 --no-tests=error
 
       - name: Assert accountd targets were configured
         if: runner.os == 'Linux'
