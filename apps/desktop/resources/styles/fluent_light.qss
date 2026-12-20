@@ -492,6 +492,7 @@ QComboBox QAbstractItemView {
     border: 1px solid {{card}};
     border-radius: {{radius_control}}px;
     padding: 4px;
+    min-width: 160px;
     selection-background-color: {{accent_soft}};
     selection-color: {{text}};
     outline: none;
