@@ -128,7 +128,8 @@ private:
  * @brief Metalink 协议处理器
  */
 class MetalinkHandler : public IProtocolHandler,
-                        public IProtocolHandlerExtension {
+                        public IProtocolHandlerExtension,
+                        public ITransferSessionProvider {
 public:
     /// 构造/析构 out-of-line(cpp 里 = default):contexts_ 持
     /// unique_ptr<ActiveContext>,保持头文件零隐式实例化依赖
@@ -152,6 +153,9 @@ public:
         override;
 
     void download(DownloadTask::Ptr task, IEventListener* listener) override;
+
+    [[nodiscard]] std::unique_ptr<TransferSession> create_session(
+        const TransferSessionParameters& parameters) override;
 
     void pause(DownloadTask::Ptr task) override;
 

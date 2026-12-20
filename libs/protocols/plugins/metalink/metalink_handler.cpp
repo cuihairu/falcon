@@ -29,6 +29,7 @@
 #include <sstream>
 #include <thread>
 #include <utility>
+#include <atomic>
 
 #if defined(FALCON_USE_OPENSSL) || defined(FALCON_HAS_OPENSSL)
 #define FALCON_METALINK_HAS_HASH 1
@@ -39,6 +40,134 @@ namespace fs = std::filesystem;
 namespace falcon::protocols::metalink {
 
 namespace {
+
+class MetalinkSessionListener final : public IEventListener {
+public:
+    MetalinkSessionListener(TransferEventEmitter& events,
+                            const DownloadTask::Ptr& task)
+        : events_(events), task_(task) {}
+
+    void on_status_changed(TaskId, TaskStatus, TaskStatus next) override {
+        switch (next) {
+        case TaskStatus::Preparing:
+            events_.emit(TransferEventKind::Preparing);
+            break;
+        case TaskStatus::Downloading:
+            events_.emit(TransferEventKind::Preparing);
+            break;
+        case TaskStatus::Paused:
+            events_.emit(TransferEventKind::Paused, task_->downloaded_bytes(),
+                         task_->total_bytes());
+            break;
+        case TaskStatus::Cancelled:
+            events_.emit(TransferEventKind::Cancelled, task_->downloaded_bytes(),
+                         task_->total_bytes());
+            break;
+        case TaskStatus::Failed:
+            events_.emit(TransferEventKind::Failed, task_->downloaded_bytes(),
+                         task_->total_bytes(), 0, task_->error_message());
+            break;
+        case TaskStatus::Completed:
+            events_.emit(TransferEventKind::OutputReady,
+                         task_->downloaded_bytes(), task_->total_bytes(), 0,
+                         task_->output_path());
+            events_.emit(TransferEventKind::Completed, task_->downloaded_bytes(),
+                         task_->total_bytes());
+            break;
+        case TaskStatus::Pending:
+            break;
+        }
+    }
+
+    void on_progress(const ProgressInfo& info) override {
+        events_.emit(TransferEventKind::Progress, info.downloaded_bytes,
+                     info.total_bytes, info.speed);
+    }
+
+    void on_error(TaskId, const std::string& message) override {
+        events_.emit(TransferEventKind::Failed, task_->downloaded_bytes(),
+                     task_->total_bytes(), 0, message);
+    }
+
+    void on_file_info(TaskId, const FileInfo& info) override {
+        events_.emit(TransferEventKind::FileInfo, task_->downloaded_bytes(),
+                     info.total_size, 0, {}, info);
+    }
+
+private:
+    TransferEventEmitter& events_;
+    DownloadTask::Ptr task_;
+};
+
+class MetalinkTransferSession final : public TransferSession {
+public:
+    MetalinkTransferSession(MetalinkHandler& handler,
+                            TransferSessionParameters parameters)
+        : handler_(handler), parameters_(std::move(parameters)) {}
+
+    [[nodiscard]] const TransferSessionParameters& parameters() const noexcept override {
+        return parameters_;
+    }
+
+    [[nodiscard]] Capabilities capabilities() const noexcept override {
+        return {false, false, false};
+    }
+
+    void run(TransferEventEmitter& events, TransferWriteBarrier&,
+             const std::function<bool()>& cancelled) override {
+        if (cancelled()) return;
+
+        auto task = std::make_shared<DownloadTask>(
+            parameters_.task.task_id, parameters_.url, parameters_.options);
+        task->set_output_path(parameters_.output_path);
+        task->set_status(TaskStatus::Downloading);
+        MetalinkSessionListener listener(events, task);
+        task->set_listener(&listener);
+
+        std::atomic<bool> finished{false};
+        std::atomic<bool> cancel_sent{false};
+        std::atomic<bool> pause_sent{false};
+        std::thread controller([&] {
+            while (!finished.load(std::memory_order_acquire)) {
+                if (cancelled() && !cancel_sent.exchange(true)) {
+                    handler_.cancel(task);
+                } else if (parameters_.pause_requested_provider &&
+                           parameters_.pause_requested_provider() &&
+                           !pause_sent.exchange(true)) {
+                    handler_.pause(task);
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+        });
+
+        try {
+            handler_.download(task, &listener);
+        } catch (...) {
+            finished.store(true, std::memory_order_release);
+            controller.join();
+            throw;
+        }
+        finished.store(true, std::memory_order_release);
+        controller.join();
+
+        if (cancelled() || task->status() == TaskStatus::Cancelled ||
+            task->status() == TaskStatus::Paused) {
+            return;
+        }
+        if (task->status() == TaskStatus::Failed) {
+            throw DownloadFailedException(task->error_message().empty()
+                                              ? "Metalink transfer failed"
+                                              : task->error_message());
+        }
+        if (task->status() != TaskStatus::Completed) {
+            throw DownloadFailedException("Metalink transfer ended without a terminal status");
+        }
+    }
+
+private:
+    MetalinkHandler& handler_;
+    TransferSessionParameters parameters_;
+};
 
 //------------------------------------------------------------------------------
 // 小工具
@@ -682,6 +811,11 @@ void MetalinkHandler::cancel(DownloadTask::Ptr task) {
     if (context->shadow && context->active_target) {
         context->active_target->cancel(context->shadow);
     }
+}
+
+std::unique_ptr<TransferSession> MetalinkHandler::create_session(
+    const TransferSessionParameters& parameters) {
+    return std::make_unique<MetalinkTransferSession>(*this, parameters);
 }
 
 std::unique_ptr<IProtocolHandler> create_metalink_handler() {

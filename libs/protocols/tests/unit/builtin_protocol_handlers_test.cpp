@@ -2,6 +2,7 @@
 // protocol handlers when falcon_protocols is linked.
 
 #include <falcon/protocols/builtin_handlers.hpp>
+#include <falcon/protocol_handler.hpp>
 
 #include <gtest/gtest.h>
 
@@ -153,6 +154,19 @@ TEST(BuiltinProtocolHandlersTest, MetalinkUrlRoutesBeforeGenericHttp) {
 #else
     EXPECT_EQ(plain, nullptr);
 #endif
+#else
+    GTEST_SKIP() << "Metalink handler not enabled";
+#endif
+}
+
+TEST(BuiltinProtocolHandlersTest, MetalinkUsesTransferSessionProvider) {
+#ifdef FALCON_ENABLE_METALINK_PLUGIN
+    falcon::ProtocolRegistry registry;
+    falcon::register_builtin_protocol_handlers(registry);
+
+    auto* handler = registry.get_handler("metalink");
+    ASSERT_NE(handler, nullptr);
+    EXPECT_NE(dynamic_cast<falcon::ITransferSessionProvider*>(handler), nullptr);
 #else
     GTEST_SKIP() << "Metalink handler not enabled";
 #endif
