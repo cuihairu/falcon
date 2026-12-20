@@ -178,6 +178,27 @@ service table is used. Failures are collected in `PluginLoader::errors()` instea
 terminating the process; the facade then degrades to "custom plugins only" (cloud),
 "no engines" (search), or "not initialized" (config).
 
+### Dynamic distribution and plugin marketplace
+
+The `plugins/drives` C ABI is the boundary for independently distributed cloud-drive
+and resource-search plugins. `libs/storage/plugins` and `libs/protocols/plugins`
+remain in-tree C++ implementations and must not be downloaded as marketplace
+binaries because their interfaces depend on the host C++ ABI and linked libraries.
+
+A future marketplace uses a signed manifest and a separate updater. Falcon fetches
+the index over HTTPS, verifies the publisher signature and package hash, checks the
+ABI, Falcon version, platform, architecture, license and declared permissions, then
+downloads into a temporary directory. The updater atomically stages the package for
+the next start and retains the previous version for rollback. The running process
+does not load a newly downloaded native library immediately.
+
+The manifest must identify the plugin, publisher, version, ABI range, platform
+artifacts, license, permissions, SHA-256 and signature. A hash proves integrity but
+does not prove who published the package, so the marketplace needs an embedded
+publisher key, key rotation and revocation handling. The UI must show publisher,
+version, license, permissions and load failures, and support install, update,
+disable, uninstall and rollback.
+
 ### Stability rules
 
 - Cross-boundary data uses only fixed-width integers, pointers, and `falcon_str` /
