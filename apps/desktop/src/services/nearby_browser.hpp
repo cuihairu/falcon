@@ -22,9 +22,8 @@ struct NearbyDevice {
     // DNS-SD service types behind this candidate. A storage candidate is not
     // paired identity and never grants task dispatch capability.
     QSet<QString> service_types;
-    // LocalSend v2 announcement fields. `localsend_protocol` is intentionally
-    // retained so the sender can reject HTTPS candidates without a verified
-    // certificate fingerprint instead of falling back to insecure TLS.
+    // LocalSend v2 announcement fields. The sender uses the announced scheme
+    // and leaves HTTPS verification to QNetworkAccessManager.
     QString localsend_protocol;
     QString localsend_fingerprint;
 

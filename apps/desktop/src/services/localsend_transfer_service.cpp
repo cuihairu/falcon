@@ -53,9 +53,8 @@ bool LocalSendTransferService::supported(const NearbyDevice& device) {
         return false;
     }
     const QString protocol = device.localsend_protocol.trimmed();
-    // Empty protocol means an older announcement; LocalSend v2 defaults to
-    // HTTPS, which we cannot verify without a certificate fingerprint.
-    return protocol.compare(QStringLiteral("http"), Qt::CaseInsensitive) == 0;
+    return protocol.compare(QStringLiteral("http"), Qt::CaseInsensitive) == 0 ||
+           protocol.compare(QStringLiteral("https"), Qt::CaseInsensitive) == 0;
 }
 
 void LocalSendTransferService::send_file(
@@ -112,7 +111,8 @@ void LocalSendTransferService::send_file(
     files.insert(file_id, file_meta);
     prepare.insert(QStringLiteral("files"), files);
 
-    const QUrl base(QStringLiteral("http://") + device.addresses.first());
+    const QString protocol = device.localsend_protocol.trimmed().toLower();
+    const QUrl base(protocol + QStringLiteral("://") + device.addresses.first());
     QUrl prepare_url = base;
     prepare_url.setPath(kApiPrefix + QStringLiteral("prepare-upload"));
 
@@ -155,14 +155,11 @@ void LocalSendTransferService::send_file(
             return;
         }
 
-        QFile upload(file_path);
-        if (!upload.open(QIODevice::ReadOnly)) {
-            finish(false, upload.errorString(), session);
-            return;
-        }
-        const QByteArray payload = upload.readAll();
-        if (payload.size() != file_size) {
-            finish(false, QStringLiteral("读取待发送文件失败"), session);
+        auto* upload = new QFile(file_path, this);
+        if (!upload->open(QIODevice::ReadOnly)) {
+            const QString upload_error = upload->errorString();
+            upload->deleteLater();
+            finish(false, upload_error, session);
             return;
         }
 
@@ -177,15 +174,16 @@ void LocalSendTransferService::send_file(
         QNetworkRequest upload_request(upload_url);
         upload_request.setHeader(QNetworkRequest::ContentTypeHeader,
                                  QStringLiteral("application/octet-stream"));
-        upload_request.setHeader(QNetworkRequest::ContentLengthHeader, payload.size());
+        upload_request.setHeader(QNetworkRequest::ContentLengthHeader, file_size);
         upload_request.setTransferTimeout(kRequestTimeoutMs);
-        QNetworkReply* upload_reply = nam_->post(upload_request, payload);
+        QNetworkReply* upload_reply = nam_->post(upload_request, upload);
         connect(upload_reply, &QNetworkReply::finished, this,
-                [upload_reply, finish, session]() {
+                [upload_reply, upload, finish, session]() {
                     const bool upload_ok = status_ok(upload_reply);
                     const QString upload_error =
                         upload_ok ? QString() : error_text(upload_reply);
                     upload_reply->deleteLater();
+                    upload->deleteLater();
                     finish(upload_ok, upload_error, session);
                 });
     });

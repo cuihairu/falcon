@@ -734,13 +734,13 @@ TEST(NearbyTransfer, CandidateStaysUnpairedUntilExplicitPairing)
     EXPECT_EQ(paired.size(), 0);
 }
 
-TEST(LocalSendTransfer, RejectsHttpsWithoutCertificateFingerprint) {
+TEST(LocalSendTransfer, SupportsHttpAndHttpsAnnouncements) {
     falcon::desktop::NearbyDevice device;
     device.channel = QStringLiteral("LocalSend");
     device.compatible = true;
     device.addresses = {QStringLiteral("127.0.0.1:53317")};
     device.localsend_protocol = QStringLiteral("https");
-    EXPECT_FALSE(falcon::desktop::LocalSendTransferService::supported(device));
+    EXPECT_TRUE(falcon::desktop::LocalSendTransferService::supported(device));
     device.localsend_protocol = QStringLiteral("http");
     EXPECT_TRUE(falcon::desktop::LocalSendTransferService::supported(device));
 }

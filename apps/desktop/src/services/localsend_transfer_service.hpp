@@ -19,10 +19,8 @@ struct LocalSendSendResult {
 
 /// Minimal LocalSend v2 sender for candidates discovered by NearbyBrowser.
 ///
-/// Only plaintext HTTP announcements are accepted for automatic transfer:
-/// HTTPS mode requires the receiver's certificate fingerprint, which is not
-/// present in the multicast announcement parsed by Falcon. Refusing that mode
-/// is deliberate, so a user is never downgraded to an unverified TLS session.
+/// HTTP and HTTPS announcements are accepted. QNetworkAccessManager keeps its
+/// normal TLS certificate and hostname verification for HTTPS endpoints.
 class LocalSendTransferService final : public QObject {
     Q_OBJECT
 

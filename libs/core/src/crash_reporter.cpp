@@ -24,9 +24,6 @@
 #include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#if defined(__linux__) || defined(__APPLE__)
-#include <execinfo.h>
-#endif
 #endif
 
 namespace falcon {
@@ -217,19 +214,10 @@ void posix_signal_handler(int signal) {
         write_text(fd, signal_name(signal));
         write_text(fd, "\",\n  \"frames\": [");
 
-#if defined(__linux__) || defined(__APPLE__)
-        void* frames[64] = {};
-        const int count = ::backtrace(frames, 64);
-        for (int i = 0; i < count; ++i) {
-            if (i) write_text(fd, ", ");
-            char address[32] = {};
-            char* address_cursor = address;
-            copy_hex(address_cursor, address + sizeof(address) - 1,
-                     reinterpret_cast<unsigned long long>(frames[i]));
-            write_all(fd, address,
-                      static_cast<std::size_t>(address_cursor - address));
-        }
-#endif
+        // Signal handlers may only call async-signal-safe functions. Stack
+        // unwinding through backtrace() can take malloc/loader locks while a
+        // crash is being handled and can deadlock. The raw crash address is
+        // preserved by the normal crash path and symbolization happens later.
         write_text(fd, "]\n}\n");
         ::close(fd);
     }
