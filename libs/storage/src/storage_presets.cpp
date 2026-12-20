@@ -52,6 +52,10 @@ std::vector<StoragePreset> storage_presets() {
          "官方 WebDAV 端点；密码用「安全选项 → 添加应用密码」生成的应用密码",
          "https://dav.jianguoyun.com/dav", "", "登录邮箱 + 应用密码",
          "https://www.jianguoyun.com/s/downloads"},
+        {"nextcloud", "Nextcloud（原生 WebDAV）", "webdav", "webdav",
+         "Nextcloud 文件 WebDAV；使用账号密码或应用密码，路径包含 /remote.php/dav/files/<username>",
+         "https://<host>/remote.php/dav/files/<username>", "", "用户名 + 应用密码",
+         "https://docs.nextcloud.com/server/stable/developer_manual/client_apis/WebDAV/basic.html"},
 
         // ---------------- 网盘（ALIST 聚合） ----------------
         {"alist", "Alist（聚合网盘）", "webdav", "webdav",

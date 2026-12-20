@@ -42,6 +42,12 @@ pCloud API 按方法名调用，支持 HTTP/JSON。上传接口支持 multipart/
 
 Nextcloud 是最适合做通用协议适配的服务。WebDAV 的目录和文件操作使用稳定的 HTTP 方法，应用密码可以替代账号密码。它还支持公共分享的 WebDAV 地址。Falcon 可以复用现有 HTTP 传输、认证、断点和输出提交逻辑，新增目录枚举和 XML `207 Multi-Status` 解析。
 
+Falcon 已有 WebDAV 浏览器，因此 Nextcloud 直连预设已接入。连接地址格式为：
+
+`https://<host>/remote.php/dav/files/<username>`
+
+用户名和应用密码通过 WebDAV 鉴权传递，密码不应写入 URL。
+
 ## 不建议直接用 curl 的服务
 
 - MEGA 的端到端加密、密钥树和节点模型由官方 SDK 处理。自行拼接接口会重复实现加密协议，后续兼容性和安全审计成本很高。
