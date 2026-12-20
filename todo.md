@@ -98,6 +98,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [ ] DLC-039 [P1] 清除旧协议执行入口（前置 024、036、037、038、063、064、065、066、067、067b、068、069、079、048）。**验收**　所有启用的处理器使用新契约，编译全量启用矩阵并检查无旧 download(task, listener) 调用或双重终态上报。
   - [x] DLC-039a Metalink 顶层调度接入 `ITransferSessionProvider`。`MetalinkTransferSession` 将旧处理器回调转换为带任务身份和代次的 `TransferEvent`，并把暂停、取消控制转发给原处理器；新增注册表能力回归。VS2026 Release `falcon_protocols_tests` 构建成功，Metalink 路由与 provider 回归 2/2 通过。Metalink 内部对 HTTP/FTP 镜像的兼容调用仍待对应协议全部迁移后清除。
   - [x] DLC-039b HTTP 旧续传模式接入 `ITransferSessionProvider`。元数据不足或请求续传/多连接时由 `HttpLegacyTransferSession` 包住现有检查点实现，统一转换事件并转发暂停/取消，TaskManager 不再因 HTTP provider 返回空而回退旧入口。VS2026 Release `falcon_http_tests` 构建成功，新增 `LegacyResumeModeStillUsesSessionProvider` 1/1 通过。旧 HTTP 检查点实现仍需后续拆成原生 session 写屏障，DLC-039 总项保持未完成。
+  - [x] DLC-039c 禁止已接入 provider 的处理器回退旧入口。TaskManager 对 provider 返回空 session 明确失败，不再调用 `handler->download(task, listener)`；当前启用矩阵的 provider 均已返回非空 session。未实现 provider 的外部处理器兼容分支仍保留，需完成全量插件契约收口后才能勾选 DLC-039。
 
 ### 其余处理器逐项切换
 

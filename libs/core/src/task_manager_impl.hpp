@@ -835,12 +835,9 @@ private:
                 parameters.write_buffer_budget = write_budget_;
                 parameters.bandwidth_budget = bandwidth_budget_;
                 auto session = provider->create_session(parameters);
-                // A provider may decline a mode whose native scheduler has
-                // not yet migrated; the handler's ordinary path remains the
-                // execution route until that mode is implemented natively.
                 if (!session) {
-                    handler->download(task, this);
-                    return;
+                    throw std::logic_error(
+                        "Protocol handler declined a TransferSession mode");
                 }
                 if (session->parameters().task != parameters.task ||
                     session->parameters().generation != generation) {
