@@ -467,6 +467,90 @@ bool LocalStore::clear_share_records()
     return true;
 }
 
+// ============================================================
+// 局域网资源公告（LAN-005）
+// ============================================================
+QVector<LanResource> LocalStore::lan_resources() const
+{
+    QMutexLocker locker(&mutex_);
+    QVector<LanResource> out;
+    for (const QJsonValue& value : read_array(QStringLiteral("lan_resources"))) {
+        const QJsonObject obj = value.toObject();
+        LanResource resource;
+        resource.id = json_string(obj, "id");
+        resource.title = json_string(obj, "title");
+        resource.path = json_string(obj, "path");
+        resource.url = json_string(obj, "url");
+        resource.owner = json_string(obj, "owner");
+        resource.network_id = json_string(obj, "network_id");
+        resource.allowed_groups = json_to_string_list(obj.value(QStringLiteral("allowed_groups")));
+        resource.allowed_devices = json_to_string_list(obj.value(QStringLiteral("allowed_devices")));
+        resource.explicitly_published = obj.value(QStringLiteral("explicitly_published")).toBool(false);
+        resource.revoked = obj.value(QStringLiteral("revoked")).toBool(false);
+        resource.expires_at = json_epoch(obj, "expires_at");
+        resource.created_at = json_epoch(obj, "created_at");
+        out.append(resource);
+    }
+    return out;
+}
+
+bool LocalStore::upsert_lan_resource(const LanResource& resource)
+{
+    QMutexLocker locker(&mutex_);
+    QJsonArray resources = read_array(QStringLiteral("lan_resources"));
+    const QString id = resource.id.isEmpty() ? make_id(QStringLiteral("lan_")) : resource.id;
+    int target_index = -1;
+    for (int i = 0; i < resources.size(); ++i) {
+        if (resources.at(i).toObject().value(QStringLiteral("id")).toString() == id) {
+            target_index = i;
+            break;
+        }
+    }
+    if (target_index < 0) {
+        QJsonObject obj;
+        obj[QStringLiteral("id")] = id;
+        resources.append(obj);
+        target_index = resources.size() - 1;
+    }
+
+    // QJsonArray::operator[] 返回 QJsonValueRef，先拷贝再整体写回。
+    QJsonObject saved = resources.at(target_index).toObject();
+    saved[QStringLiteral("id")] = id;
+    saved[QStringLiteral("title")] = resource.title;
+    saved[QStringLiteral("path")] = resource.path;
+    saved[QStringLiteral("url")] = resource.url;
+    saved[QStringLiteral("owner")] = resource.owner;
+    saved[QStringLiteral("network_id")] = resource.network_id;
+    saved[QStringLiteral("allowed_groups")] = string_list_to_json(resource.allowed_groups);
+    saved[QStringLiteral("allowed_devices")] = string_list_to_json(resource.allowed_devices);
+    saved[QStringLiteral("explicitly_published")] = resource.explicitly_published;
+    saved[QStringLiteral("revoked")] = resource.revoked;
+    saved[QStringLiteral("expires_at")] = static_cast<double>(resource.expires_at);
+    saved[QStringLiteral("created_at")] = static_cast<double>(
+        resource.created_at > 0 ? resource.created_at : QDateTime::currentSecsSinceEpoch());
+    resources[target_index] = saved;
+    write_array(QStringLiteral("lan_resources"), resources);
+    return true;
+}
+
+bool LocalStore::revoke_lan_resource(const QString& id)
+{
+    QMutexLocker locker(&mutex_);
+    QJsonArray resources = read_array(QStringLiteral("lan_resources"));
+    bool hit = false;
+    for (QJsonValueRef value : resources) {
+        QJsonObject obj = value.toObject();
+        if (obj.value(QStringLiteral("id")).toString() != id) continue;
+        // 保留 explicit_published 原值，策略以 revoked 优先给出明确拒绝原因。
+        obj[QStringLiteral("revoked")] = true;
+        value = obj;
+        hit = true;
+        break;
+    }
+    if (hit) write_array(QStringLiteral("lan_resources"), resources);
+    return hit;
+}
+
 QString share_status_label(const QString& status)
 {
     if (status == QLatin1String(share_status::kSending)) {

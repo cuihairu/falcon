@@ -112,6 +112,7 @@ void SideBar::setup_ui()
     device_group_ = add_section("devices", tr("设备与节点"), false);
     device_group_->setObjectName("sideBarDeviceGroup");
     add_item(device_group_, "nearby", tr("附近设备"), Id::Nearby);
+    add_item(device_group_, "lan-resources", tr("局域网资源"), Id::Server);
     add_item(device_group_, "cross-device", tr("跨设备"), Id::Devices, &SideBar::crossDeviceClicked);
     add_item(device_group_, "nas-nodes", tr("我的设备"), Id::Server, &SideBar::nasNodesClicked);
 

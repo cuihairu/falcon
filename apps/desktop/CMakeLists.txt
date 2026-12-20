@@ -72,6 +72,7 @@ set(SOURCES
     src/pages/upload_page.cpp
     src/pages/library_page.cpp
     src/pages/communication_pages.cpp
+    src/pages/lan_resources_page.cpp
     src/services/nearby_browser.cpp
     src/pages/download_page_actions.cpp
     src/pages/download_page_grid.cpp
@@ -135,6 +136,8 @@ add_library(falcon_desktop_sync_services STATIC
     src/services/file_transfer.hpp
     src/services/local_store.cpp
     src/services/local_store.hpp
+    src/services/lan_resource_policy.cpp
+    src/services/lan_resource_policy.hpp
     src/services/local_store_social.cpp
     src/services/clipboard_sync.cpp
     src/services/clipboard_sync.hpp
@@ -225,7 +228,9 @@ set(HEADERS
     src/pages/upload_page.hpp
     src/pages/library_page.hpp
     src/pages/communication_pages.hpp
+    src/pages/lan_resources_page.hpp
     src/services/nearby_browser.hpp
+    src/services/lan_resource_policy.hpp
     src/widgets/ui_components.hpp
     src/utils/ui_fonts.hpp
     src/pages/cloud_page.hpp

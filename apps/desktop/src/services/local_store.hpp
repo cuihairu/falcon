@@ -22,6 +22,8 @@
 #include <QStringList>
 #include <QVector>
 
+#include "services/lan_resource_policy.hpp"
+
 #include <cstdint>
 
 namespace falcon::desktop {
@@ -228,6 +230,14 @@ public:
     bool update_share_record_status(const QString& record_id,
                                     const QString& status);
     bool clear_share_records();
+
+    // ---- 局域网资源（LAN-005）----
+    /** 完整资源公告（含未发布/已撤权记录），可见性判定在 lan_resource_policy。 */
+    QVector<LanResource> lan_resources() const;
+    /** 新增或按 id 覆盖一条资源公告；id 为空时生成。 */
+    bool upsert_lan_resource(const LanResource& resource);
+    /** 撤权保留墓碑：旧公告不得在后续刷新中重新出现。 */
+    bool revoke_lan_resource(const QString& id);
 
     // ---- 一次性码 ----
     /** 生成 6 位码（xxx xxx 形式），ttl 秒后失效 */

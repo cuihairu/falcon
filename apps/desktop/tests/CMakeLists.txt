@@ -798,6 +798,24 @@ gtest_discover_tests(falcon_desktop_phrase_sync_tests
     DISCOVERY_TIMEOUT 30
 )
 
+# LAN-005：局域网资源可见性策略与本地发布/撤权持久化。
+# 复用真实 LocalStore（XDG_CONFIG_HOME 隔离到临时目录），不接远程任务控制。
+add_executable(falcon_desktop_lan_resource_tests
+    lan_resource_policy_test.cpp
+)
+target_link_libraries(falcon_desktop_lan_resource_tests
+    PRIVATE
+        falcon_desktop_sync_services
+        Qt6::Core
+        GTest::gtest
+        Threads::Threads
+)
+target_include_directories(falcon_desktop_lan_resource_tests
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+target_compile_features(falcon_desktop_lan_resource_tests PRIVATE cxx_std_17)
+gtest_discover_tests(falcon_desktop_lan_resource_tests DISCOVERY_TIMEOUT 30)
+
 target_compile_features(falcon_desktop_archive_tests PRIVATE cxx_std_17)
 
 gtest_discover_tests(falcon_desktop_archive_tests

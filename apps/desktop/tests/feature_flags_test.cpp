@@ -4,6 +4,7 @@
 #include <QUdpSocket>
 #include "pages/library_page.hpp"
 #include "pages/communication_pages.hpp"
+#include "pages/lan_resources_page.hpp"
 #include "pages/device_pages.hpp"
 #include <QPlainTextEdit>
 #include <gtest/gtest.h>
@@ -115,6 +116,17 @@ TEST(SidebarFeatureFlags, SectionsExpandAndSocialRequiresLogin)
     sidebar.set_signed_in(false);
     EXPECT_EQ(nav_button(sidebar, "消息"), nullptr);
     EXPECT_EQ(nav_button(sidebar, "账号与社交"), nullptr);
+}
+
+TEST(SidebarFeatureFlags, LanResourcesEntryIsAvailable)
+{
+    falcon::desktop::SideBar sidebar;
+    settle(sidebar);
+    sidebar.select_page(QStringLiteral("lan-resources"));
+    EXPECT_NE(nav_button(sidebar, QStringLiteral("局域网资源")), nullptr);
+
+    falcon::desktop::LanResourcesPage page;
+    EXPECT_EQ(page.property("route").toString(), QStringLiteral("lan-resources"));
 }
 
 TEST(SidebarFeatureFlags, GroupsHideIndependently)

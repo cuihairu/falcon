@@ -15,6 +15,7 @@
 #include "pages/upload_page.hpp"
 #include "pages/library_page.hpp"
 #include "pages/communication_pages.hpp"
+#include "pages/lan_resources_page.hpp"
 #include "pages/download_stats_page.hpp"
 #include "pages/cloud_page.hpp"
 #include "pages/discovery_page.hpp"
@@ -1717,6 +1718,12 @@ void MainWindow::create_pages()
                         }
                     });
             });
+    auto* lan_resources = new LanResourcesPage(this);
+    content_stack_->addWidget(lan_resources);
+    connect(lan_resources, &LanResourcesPage::download_requested, this,
+            [this](const QString& url) { show_add_download_dialog(UrlDetector::parse_url(url), nullptr); });
+    connect(lan_resources, &LanResourcesPage::locate_requested, download_page_,
+            &DownloadPage::open_task_folder);
     connect(nas_nodes_page, &proto::NasNodesPage::web_requested, this, [this] { content_stack_->setCurrentIndex(PAGE_NAS_WEB); });
 
     const auto stage_cloud_upload = [this](const QString& path) {

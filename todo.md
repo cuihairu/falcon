@@ -366,7 +366,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [ ] LAN-002 [P1] 隔空传送复用附近设备列表，区分临时收件与长期配对。验收拒绝、取消、超时和换钥重验，单次接收不增加长期权限。已完成附近候选复用、配对入口和未配对隔离。真实未配对直传待 daemon 提供端点到设备身份的可信传输接口后验收。
 - [ ] LAN-003 [P1]【blocked：HTTPS 证书固定与真实设备验收】接入 LocalSend 与系统分享。已接入 LocalSend UDP 53317 发现监听，解析 HTTP POST 公告 JSON，按 fingerprint 去重并在 12 秒无续租后移除；修正公告字段解析：`version` 用于兼容性判断，`protocol` 作为传输协议保留。新增 LocalSend v2 发送端：HTTP 公告候选可选文件后按 `/prepare-upload` → `/upload` 流程发送，计算 SHA-256 并携带 sessionId/fileId/token；HTTPS 公告只展示不发送，避免无证书指纹校验的 TLS 降级。验证：VS2026 Release `falcon_desktop_feature_flags_tests` 21/21（含真实 HTTP 假接收端 prepare/upload 全流程与 HTTPS 拒绝）；桌面主程序重定向输出完整链接成功。剩余：HTTPS 证书固定、接收端、跨通道身份归并、取消状态及 macOS/iOS 本地网络权限仍需实机验收。
 - [ ] LAN-004 [P2]【blocked：真实 NAS 与多网卡环境验证】发现已公告的网络存储。已在附近设备 mDNS 浏览中加入 SMB、WebDAV、SFTP/SSH 和 AFP 服务类型；候选保留具体服务类型并映射到安全协议预填，点击“验证并添加”进入认证入口。连接测试结果回写弹层，只有成功后才允许保存，失败不落库；协议字段与预设锁定，存储候选不获得 FalconDaemon 任务下发能力。VS2026 Release `falcon_desktop_device_tests` 93/93、`falcon_desktop_feature_flags_tests` 19/19 通过。剩余验收：真实 NAS 与多网卡环境。
-- [ ] LAN-005 [P2] 增加局域网资源页，仅列出明确发布且有权访问的资源。验证跨网、离组和撤权，远程任务控制依赖 NAS-014。
+- [x] LAN-005 [P2] 增加局域网资源页，仅列出明确发布且有权访问的资源。已新增 `LanResourcesPage` 与侧栏入口，资源必须显式发布、处于当前网段、未撤销且未过期，并持有当前分享组或设备授权；发布时至少选择一个当前所在组或已配对设备，撤权保留墓碑并立即隐藏。验证：VS2026 Release `falcon_desktop_lan_resource_tests` 4/4（含跨网、离组、撤权、过期、发布/撤权持久化），`falcon_desktop_feature_flags_tests` 22/22，桌面主程序重定向输出完整链接成功。远程任务控制仍依赖 NAS-014，本页不暴露该能力。
 
 ## 资源嗅探、媒体下载与网络诊断
 
