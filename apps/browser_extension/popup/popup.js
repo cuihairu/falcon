@@ -255,6 +255,20 @@ async function main() {
         });
         qualityRow.appendChild(quality);
         container.appendChild(qualityRow);
+
+        // SNIFF-006: 显式录制开关。未开启时停止直播会话仍不落盘，避免误改既有语义。
+        const liveRow = document.createElement("label");
+        liveRow.className = "mediaMeta";
+        liveRow.textContent = i18n("liveRecordingLabel");
+        const liveBox = document.createElement("input");
+        liveBox.type = "checkbox";
+        liveBox.checked = options.liveRecording === true;
+        liveBox.addEventListener("change", () => {
+          options.liveRecording = liveBox.checked;
+          itemOptions.set(key, options);
+        });
+        liveRow.appendChild(liveBox);
+        container.appendChild(liveRow);
       }
 
       if (item.kind === "dash") {
@@ -337,6 +351,7 @@ async function main() {
         kind: item.kind || "",
         mime: item.mime || "",
         hlsQuality: options.hlsQuality || "auto",
+        liveRecording: options.liveRecording === true,
         dashVideo: options.dashVideo || "auto",
         dashAudio: options.dashAudio || "auto",
         referrer: item.requestReferrer || tab.url || "",

@@ -41,6 +41,9 @@
   "hlsQualityWorst": {
     "message": "最低"
   },
+  "liveRecordingLabel": {
+    "message": "录制直播（停止后保存）"
+  },
   "dashVideoQualityLabel": {
     "message": "DASH 视频轨"
   },

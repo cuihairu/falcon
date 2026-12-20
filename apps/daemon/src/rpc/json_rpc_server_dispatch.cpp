@@ -1005,6 +1005,14 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
                 }
                 options.hls_quality = o["hls-quality"].get<std::string>();
             }
+            // SNIFF-006: opt-in live recording. Stopping a live HLS task
+            // publishes the segments collected so far when this is enabled.
+            if (o.contains("live-recording")) {
+                if (!o["live-recording"].is_boolean()) {
+                    return DispatchFailure{-32602, "Invalid value for option: live-recording"};
+                }
+                options.hls_live_recording = o["live-recording"].get<bool>();
+            }
             if (o.contains("dash-video")) {
                 if (!o["dash-video"].is_string() || o["dash-video"].get<std::string>().empty()) {
                     return DispatchFailure{-32602, "Invalid value for option: dash-video"};

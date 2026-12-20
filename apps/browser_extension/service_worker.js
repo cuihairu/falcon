@@ -210,6 +210,8 @@ async function sendToDaemon(settings, payload) {
   // SNIFF-002: 无后缀清单不会从 URL 推断出协议，显式把嗅探结果交给 daemon。
   if (payload.protocolHint) options["protocol-hint"] = payload.protocolHint;
   if (payload.hlsQuality) options["hls-quality"] = payload.hlsQuality;
+  // SNIFF-006: live recording is opt-in; HLS consumes it and other protocols ignore it.
+  if (payload.liveRecording === true) options["live-recording"] = true;
   if (payload.dashVideo) options["dash-video"] = payload.dashVideo;
   if (payload.dashAudio) options["dash-audio"] = payload.dashAudio;
   const gid = await daemonRpc(settings.daemonUrl, settings.daemonSecret, "falcon.task.create", [
@@ -828,6 +830,7 @@ api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           kind: msg.kind || "",
           mime: msg.mime || "",
           hlsQuality: msg.hlsQuality || "",
+          liveRecording: msg.liveRecording === true,
           dashVideo: msg.dashVideo || "",
           dashAudio: msg.dashAudio || "",
           referrer: msg.referrer || "",

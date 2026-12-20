@@ -304,6 +304,22 @@ struct CleanupDirectory {
 
 }  // namespace
 
+DownloadOptions hls_options_for_url(const std::string& url,
+                                    const std::string& source_origin,
+                                    const DownloadOptions& options) {
+    if (origin_of(url) == source_origin) return options;
+    auto scoped = options;
+    scoped.headers.clear();
+    scoped.http_username.clear();
+    scoped.http_password.clear();
+    scoped.referer.clear();
+    scoped.cookie_file.clear();
+    scoped.cookie_jar.clear();
+    scoped.client_certificate.clear();
+    scoped.client_private_key.clear();
+    return scoped;
+}
+
 HlsPlaylist parse_hls_playlist(const std::string& body,
                               const std::string& playlist_url) {
     HlsPlaylist playlist;
@@ -420,18 +436,8 @@ HlsTransferSession::HlsTransferSession(TransferSessionParameters parameters,
         const auto source_origin = origin_of(parameters_.url);
         fetcher_ = [options, source_origin](const std::string& url, const ChunkSink& sink,
                              const Cancelled& cancelled) {
-            auto scoped_options = options;
-            if (origin_of(url) != source_origin) {
-                scoped_options.headers.clear();
-                scoped_options.http_username.clear();
-                scoped_options.http_password.clear();
-                scoped_options.referer.clear();
-                scoped_options.cookie_file.clear();
-                scoped_options.cookie_jar.clear();
-                scoped_options.client_certificate.clear();
-                scoped_options.client_private_key.clear();
-            }
-            fetch_http(url, scoped_options, sink, cancelled);
+            fetch_http(url, hls_options_for_url(url, source_origin, options),
+                       sink, cancelled);
         };
     }
 }
@@ -510,10 +516,57 @@ void HlsTransferSession::run(TransferEventEmitter& events,
     std::set<std::uint64_t> seen_sequences;
     std::uint32_t poll_seconds = 3;
     bool ended = false;
+    bool live_seen = false;
+    const bool recording_enabled = parameters_.options.hls_live_recording;
+
+    auto merge_and_commit = [&]() -> bool {
+        auto merged_path = temp_dir / "complete.part";
+        std::ofstream merged(merged_path, std::ios::binary | std::ios::trunc);
+        if (!merged) throw std::runtime_error("Unable to create HLS output");
+        std::vector<char> buffer(64 * 1024);
+        for (const auto& segment_path : segment_files) {
+            std::ifstream segment(segment_path, std::ios::binary);
+            if (!segment) throw std::runtime_error("Missing downloaded HLS segment");
+            while (segment) {
+                segment.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+                const auto count = segment.gcount();
+                if (count <= 0) break;
+                if (!writes.write([&] {
+                        merged.write(buffer.data(), count);
+                        if (!merged) throw std::runtime_error("Unable to merge HLS segments");
+                    })) return false;
+            }
+        }
+        merged.close();
+        std::string commit_error;
+        bool committed = false;
+        if (!writes.write([&] {
+                committed = OutputCommitter::commit(merged_path.string(),
+                                                    parameters_.output_path,
+                                                    &commit_error);
+            })) return false;
+        if (!committed) {
+            throw std::runtime_error("Unable to publish HLS output: " + commit_error);
+        }
+        return true;
+    };
+
+    // Live recording publishes what was collected when the user stops the
+    // task. Ordinary VOD cancellation still discards staging files.
+    auto finish_on_stop = [&]() {
+        if (!recording_enabled || !live_seen || segment_files.empty()) return;
+        if (!merge_and_commit()) return;
+        const auto total = received.load();
+        events.emit(TransferEventKind::OutputReady, total, total, 0,
+                    parameters_.output_path);
+    };
     while (!cancelled() && !ended) {
         std::string playlist_body;
         fetch_playlist(parameters_.url, playlist_body);
-        if (cancelled()) return;
+        if (cancelled()) {
+            finish_on_stop();
+            return;
+        }
         auto playlist = parse_hls_playlist(playlist_body, parameters_.url);
         std::string media_playlist_url = parameters_.url;
         if (playlist.is_master) {
@@ -522,7 +575,10 @@ void HlsTransferSession::run(TransferEventEmitter& events,
             media_playlist_url = playlist.variants[index].url;
             playlist_body.clear();
             fetch_playlist(media_playlist_url, playlist_body);
-            if (cancelled()) return;
+            if (cancelled()) {
+                finish_on_stop();
+                return;
+            }
             playlist = parse_hls_playlist(playlist_body, media_playlist_url);
             if (playlist.is_master) {
                 throw std::runtime_error("Selected HLS variant is another master playlist");
@@ -530,6 +586,7 @@ void HlsTransferSession::run(TransferEventEmitter& events,
         }
         poll_seconds = std::max<std::uint32_t>(1, playlist.target_duration_seconds / 2);
         ended = playlist.ended;
+        live_seen = live_seen || !ended;
 
         std::vector<HlsMediaSegment> pending;
         for (auto& segment : playlist.segments) {
@@ -593,7 +650,10 @@ void HlsTransferSession::run(TransferEventEmitter& events,
             });
         }
         for (auto& thread : threads) thread.join();
-        if (cancelled()) return;
+        if (cancelled()) {
+            finish_on_stop();
+            return;
+        }
         if (failed.load()) throw std::runtime_error(error);
         segment_files.insert(segment_files.end(), batch_files.begin(), batch_files.end());
 
@@ -605,39 +665,11 @@ void HlsTransferSession::run(TransferEventEmitter& events,
             }
         }
     }
-    if (cancelled()) return;
-
-    auto merged_path = temp_dir / "complete.part";
-    std::ofstream merged(merged_path, std::ios::binary | std::ios::trunc);
-    if (!merged) throw std::runtime_error("Unable to create merged HLS output");
-    std::vector<char> buffer(64 * 1024);
-    for (const auto& segment_path : segment_files) {
-        std::ifstream segment(segment_path, std::ios::binary);
-        if (!segment) throw std::runtime_error("Missing downloaded HLS segment");
-        while (segment && !cancelled()) {
-            segment.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-            const auto count = segment.gcount();
-            if (count <= 0) break;
-            if (!writes.write([&] {
-                    merged.write(buffer.data(), count);
-                    if (!merged) throw std::runtime_error("Unable to merge HLS segments");
-                })) return;
-        }
-        if (cancelled()) return;
+    if (cancelled()) {
+        finish_on_stop();
+        return;
     }
-    merged.close();
-    std::string commit_error;
-    bool committed = false;
-    if (!writes.write([&] {
-            if (cancelled()) return;
-            committed = OutputCommitter::commit(merged_path.string(),
-                                                parameters_.output_path,
-                                                &commit_error);
-        })) return;
-    if (cancelled()) return;
-    if (!committed) {
-        throw std::runtime_error("Unable to publish HLS output: " + commit_error);
-    }
+    if (!merge_and_commit()) return;
     events.emit(TransferEventKind::OutputReady, received.load(), received.load(), 0,
                 parameters_.output_path);
     if (events.emit(TransferEventKind::Completed, received.load(), received.load())) {

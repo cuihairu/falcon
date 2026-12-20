@@ -208,6 +208,35 @@ test("DLC-005 创建走 falcon.task.create，映射选项并携带 token 认证"
   assert.equal(c.body.params[2].header, "Cookie: k=v");
 });
 
+test("SNIFF-006 sendToDaemon 传递直播录制开关", async () => {
+  const h = createHarness({
+    fetchImpl: async () => ({ ok: true, json: async () => ({ result: "gid-live" }) }),
+  });
+
+  const ok = await h.t.sendToDaemon(DAEMON_SETTINGS, {
+    url: "https://example.com/live.m3u8",
+    protocolHint: "hls",
+    hlsQuality: "worst",
+    liveRecording: true,
+  });
+
+  assert.equal(ok, true);
+  assert.equal(h.calls.length, 1);
+  const options = h.calls[0].body.params[2];
+  assert.equal(options["protocol-hint"], "hls");
+  assert.equal(options["hls-quality"], "worst");
+  assert.equal(options["live-recording"], true);
+
+  const h2 = createHarness({
+    fetchImpl: async () => ({ ok: true, json: async () => ({ result: "gid-plain" }) }),
+  });
+  await h2.t.sendToDaemon(DAEMON_SETTINGS, {
+    url: "https://example.com/live.m3u8",
+    liveRecording: false,
+  });
+  assert.equal(h2.calls[0].body.params[2]["live-recording"], undefined);
+});
+
 test("DLC-005 daemonSecret 为空时不注入 token 参数", async () => {
   const h = createHarness();
   await h.t.daemonRpc("http://x", "", "falcon.ping", [1, 2]);

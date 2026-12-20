@@ -253,3 +253,86 @@ test("SNIFF-005 弹窗提供图片预览、筛选、多选与失败重试", asyn
   assert.equal(findElement(byId.mediaList, (el) => el.className === "mediaItem is-failed"), null);
   assert.equal(byId.retryFailed.disabled, true);
 });
+
+test("SNIFF-006 HLS 项提供直播录制开关并在发送时带上", async () => {
+  const ids = [
+    "title", "enabledLabel", "siteLabel", "skipOnce", "openOptions", "snifferTitle",
+    "snifferClear", "tasksTitle", "tasksRefresh", "collectLinks", "status", "enabled",
+    "compatNotice", "toggleSite", "snifferEmpty", "mediaList", "mediaFilter", "mediaQuery",
+    "sendSelected", "retryFailed", "mediaSummary", "tasksStatus", "taskList", "siteHost",
+  ];
+  const byId = {};
+  for (const id of ids) byId[id] = makeDomElement("div");
+  byId.mediaFilter.tagName = "SELECT";
+  byId.mediaQuery.tagName = "INPUT";
+
+  const messages = [];
+  const items = [
+    { url: "https://cdn/live.m3u8", kind: "hls", label: "HLS",
+      filename: "live.m3u8", mime: "application/vnd.apple.mpegurl" },
+  ];
+  const api = {
+    storage: {
+      sync: { get(keys, cb) { cb({}); }, set(values, cb) { if (cb) cb(); } },
+    },
+    runtime: {
+      getURL(p) { return p; },
+      openOptionsPage() {},
+      sendMessage(message, cb) {
+        messages.push(message);
+        let result = { ok: true };
+        if (message.type === "getMediaForTab") result = { ok: true, items };
+        else if (message.type === "getTasks") result = { ok: true, tasks: [], target: "desktop" };
+        if (cb) cb(result);
+        return Promise.resolve(result);
+      },
+    },
+    tabs: {
+      query(query, cb) {
+        const result = [{ id: 7, url: "https://video.example/watch" }];
+        if (typeof cb === "function") cb(result);
+        return Promise.resolve(result);
+      },
+      create(opts, cb) { if (cb) cb({ id: 8 }); return Promise.resolve({ id: 8 }); },
+    },
+    downloads: { onCreated: { addListener() {} } },
+    i18n: { getMessage: (key) => key },
+  };
+  const sandbox = {
+    browser: api,
+    console, URL, Set, Map, Math, JSON, Object, Array, String, Number, Promise, Date,
+    document: { getElementById: (id) => byId[id], createElement: makeDomElement },
+    navigator: { userAgent: "test-agent", clipboard: { writeText: async () => {} } },
+    fetch: async () => ({ ok: true, text: async () => "" }),
+    setTimeout, clearTimeout,
+    window: { close() {} },
+  };
+  sandbox.globalThis = sandbox;
+  const ctx = vm.createContext(sandbox);
+  vm.runInContext(API_JS, ctx, { filename: "api.js" });
+  vm.runInContext(CORE_JS, ctx, { filename: "resource_panel_core.js" });
+  vm.runInContext(POPUP_JS, ctx, { filename: "popup.js" });
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  await flush();
+  await flush();
+
+  const liveLabel = findElement(byId.mediaList, (el) => el.textContent === "liveRecordingLabel");
+  assert.ok(liveLabel, "HLS 项显示直播录制开关");
+  const liveBox = findElement(liveLabel, (el) => el.tagName === "INPUT" && el.type === "checkbox");
+  assert.ok(liveBox, "录制开关是原生复选框");
+  liveBox.checked = true;
+  liveBox.fire("change");
+
+  const sendBtn = findElement(
+    byId.mediaList,
+    (el) => el.tagName === "BUTTON" && el.textContent === "sendToFalcon"
+  );
+  assert.ok(sendBtn, "HLS 项保留发送按钮");
+  sendBtn.fire("click");
+  await flush();
+  await flush();
+
+  const sent = messages.find((message) => message.type === "sendUrlToFalcon");
+  assert.ok(sent, "点击发送产生 sendUrlToFalcon 消息");
+  assert.equal(sent.liveRecording, true);
+});

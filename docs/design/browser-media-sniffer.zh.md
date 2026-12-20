@@ -14,7 +14,7 @@
 |---|---|---|
 | 请求观察 | [MV3 清单](../../apps/browser_extension/manifest.json) 声明 webRequest 和全站权限。[后台脚本](../../apps/browser_extension/service_worker.js) 观察请求头与响应头，嗅探默认开启，支持禁用资源域名 | 按标签页记录，弹窗只展示当前页。跳过 blob: 地址，仍有机会发现播放器另外发出的 HTTP 请求 |
 | 音视频识别 | 根据 video/*、audio/* 或后缀识别 MP4、WebM、MKV、MOV、M4V、MP3、M4A、AAC、FLAC、WAV、OGG | 无后缀媒体依赖响应类型。请求阶段只按 URL 识别，可能缺少原请求信息 |
-| 流媒体 | 识别 M3U8、MPD 及对应 MIME；无后缀清单按 Content-Type 归入 HLS/DASH。默认隐藏疑似 TS、M4S 等分片。发送前查询 daemon 能力，HLS 可选画质、DASH 可分别选视频/音频轨 | 请求阶段没有 Content-Type，只能按 URL 预判；DASH 仅支持非 DRM 点播 MPD |
+| 流媒体 | 识别 M3U8、MPD 及对应 MIME；无后缀清单按 Content-Type 归入 HLS/DASH。默认隐藏疑似 TS、M4S 等分片。发送前查询 daemon 能力，HLS 可选画质与是否录制直播，DASH 可分别选视频/音频轨 | 请求阶段没有 Content-Type，只能按 URL 预判；DASH 仅支持非 DRM 点播 MPD；直播录制需要显式开启且停止后只保存已收到的分片 |
 | 列表管理 | 完整 URL 去重，每个标签页默认 80 条，可清空，关闭标签页清理 | 同一标签页跳转可能残留旧内容。不同签名地址可能重复。分段响应的 Content-Length 可能仅为本次返回长度 |
 | 发送与接管 | [弹窗](../../apps/browser_extension/popup/popup.js) 可发送到桌面 IPC 或 daemon，支持 Referer、User-Agent 和可选 Cookie。播放器悬浮菜单支持多播放器选择、全屏与按站点隐藏。另有浏览器下载接管及右键菜单 | Cookie 默认关闭。匹配不到播放器时悬浮菜单不出现，回落到弹窗列表。接收请求、建立任务、文件可播放是三个不同的结果 |
 | 批量收集 | [批量页](../../apps/browser_extension/batch/batch.js) 提取当前页面超链接，也可按站点、深度、文件类型和数量上限做独立抓取；按关键字、扩展名过滤并多选。弹窗资源面板已支持图片、字幕、文档，按类型/名称筛选、多选与失败项重试 | 站点抓取只处理可访问的非二进制页面，不绕过登录或站点限制；仍无按播放器分组的资源面板交互 |
@@ -24,6 +24,10 @@
 [构建选项](../../CMakeLists.txt) 中 `FALCON_ENABLE_HLS` 默认关闭，实际能力取决于接收任务的客户端或 daemon；HLS 与 DASH 插件共用该开关。daemon 的 `falcon.daemon.version` 现在返回 `mediaCapabilities`，扩展在发送 HLS/DASH 前查询该字段；插件未编译进来或 daemon 不支持无后缀分派时直接提示，不创建注定失败的任务。
 
 [HLS 会话](../../libs/protocols/plugins/hls/hls_transfer_session.cpp) 负责媒体分片传输及按序拼接，复用 DLC-038、DLC-056 的会话和预算管理。它现在还能解析 `#EXT-X-STREAM-INF` 主清单，按 `auto/best/worst/WxH/序号` 选定变体后再下载媒体清单。无后缀清单由扩展带 `protocol-hint=hls` 提交，daemon 按提示分派，不改写请求 URL。
+
+直播清单（没有 `#EXT-X-ENDLIST`）会持续轮询。扩展的「录制直播（停止后保存）」开关映射为 daemon 的 `live-recording`，只有显式开启时，停止任务才会把已下载分片合并发布为可播放的部分文件；未开启时停止直播仍丢弃暂存文件。跨源分片请求会清除清单来源的 Authorization、Cookie、Referer、认证头和客户端证书，避免把凭据带到 CDN 或其他主机；跨设备与 NAS 目标沿用既有任务提交路径，不自动转发凭据。
+
+yt-dlp 等站点解析器只作为外部备选：首版不内置、不自动调用外部进程，也不绕过站点条款或 DRM。用户可先用外部工具解析出直链，再按普通链接交给 Falcon；这样解析器的更新频率和运行时依赖不会进入安装包。
 
 [DASH 插件](../../libs/protocols/plugins/dash/) 解析 MPD，按 `auto/best/worst/Representation id` 分别选择视频与音频轨；下载初始化段和媒体段后重写 fMP4 轨道 ID，按 `tfdt` 时间线交织音视频 fragment，拒绝绝对 sample offset 的片段，最后一次性发布成品。无后缀 MPD 由扩展带 `protocol-hint=dash` 提交。分片按序写入不能保证得到 MP4；详见[流媒体协议说明](../zh/protocols/streaming.md)。发现清单也无法证明受保护的内容可以导出。
 
@@ -108,7 +112,7 @@ SNIFF-010 已完成评估：默认关闭，不内置代理，不修改系统全�
 | P0 | SNIFF-003（已实现） | 非 DRM 的 DASH 点播可选择视频和音轨，生成按 `tfdt` 对齐的 fMP4 文件。缺片、取消或封装失败均不报成功 |
 | P0 | SNIFF-004（已实现） | 播放器悬浮按钮支持键盘操作、全屏、多播放器选择、按站点隐藏。无法匹配播放器时不显示菜单，回到本页列表 |
 | P1 | SNIFF-005（已实现） | 图片、字幕、文档可筛选、预览或查看详情并批量发送。部分失败只重试失败项 |
-| P2 | SNIFF-006 | 分别验证直播录制停止后文件可播放、远端下载不自动带入登录凭据、可选 [yt-dlp](https://github.com/yt-dlp/yt-dlp) 解析器缺失时直链仍能下载 |
+| P2 | SNIFF-006（已实现） | 直播录制显式开启后停止会保存已收分片并发出 `OutputReady`；跨源分片不携带清单来源的凭据；yt-dlp 仅作外部备选，不内置也不影响直链下载 |
 | P3 | SNIFF-007（已实现） | 站点抓取按同协议、主机/子域与路径前缀限制范围，遵守深度、类型和数量上限；循环链接只访问一次，中途取消保留已收集链接 |
 | P1 | SNIFF-008（已实现） | 桌面端按来源、类型和大小筛选用户发送的候选，提供打开、清理和重试；关闭网络诊断后，浏览器仍可独立发送资源 |
 | P2 | SNIFF-009 | 两个本机应用同时传输，仅展示选定应用。明文 HTTP 样例可产生候选，只有加密流量时不虚构文件名和下载地址 |

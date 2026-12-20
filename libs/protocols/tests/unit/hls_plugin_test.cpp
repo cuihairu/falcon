@@ -24,6 +24,7 @@
 #include <fstream>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 using falcon::DownloadOptions;
 using falcon::DownloadTask;
@@ -454,6 +455,105 @@ TEST_F(HLSPluginTest, CancellingLiveSessionStopsPlaylistPolling) {
     EXPECT_EQ(playlist_requests.load(), 1u);
     EXPECT_EQ(flows->active(), 0u);
     EXPECT_FALSE(std::filesystem::exists(parameters.output_path));
+    std::error_code ec;
+    std::filesystem::remove_all(directory, ec);
+}
+
+TEST(HlsOptionsForUrl, DropsCredentialsAcrossOrigins) {
+    DownloadOptions options;
+    options.headers["Authorization"] = "Bearer secret";
+    options.http_username = "user";
+    options.http_password = "pass";
+    options.referer = "https://origin.example/page";
+    options.cookie_file = "cookies.txt";
+    options.cookie_jar = "jar.txt";
+    options.client_certificate = "cert.pem";
+    options.client_private_key = "key.pem";
+
+    const std::string source_origin = "https://origin.example";
+    const auto same = falcon::protocols::hls_options_for_url(
+        "https://origin.example/seg.ts", source_origin, options);
+    EXPECT_EQ(same.headers.size(), 1u);
+    EXPECT_EQ(same.http_username, "user");
+    EXPECT_EQ(same.cookie_file, "cookies.txt");
+
+    const auto cross = falcon::protocols::hls_options_for_url(
+        "https://cdn.other.example/seg.ts", source_origin, options);
+    EXPECT_TRUE(cross.headers.empty());
+    EXPECT_TRUE(cross.http_username.empty());
+    EXPECT_TRUE(cross.http_password.empty());
+    EXPECT_TRUE(cross.referer.empty());
+    EXPECT_TRUE(cross.cookie_file.empty());
+    EXPECT_TRUE(cross.cookie_jar.empty());
+    EXPECT_TRUE(cross.client_certificate.empty());
+    EXPECT_TRUE(cross.client_private_key.empty());
+    EXPECT_EQ(cross.hls_quality, options.hls_quality);
+}
+
+TEST_F(HLSPluginTest, LiveRecordingSavesSegmentsWhenStopped) {
+    const auto directory = std::filesystem::temp_directory_path() /
+        ("falcon-hls-record-" + std::to_string(std::chrono::steady_clock::now()
+            .time_since_epoch().count()));
+    std::filesystem::create_directories(directory);
+    std::atomic<unsigned> playlist_requests{0};
+    std::mutex mutex;
+    std::condition_variable second_request;
+    HLSHandler handler([&](const std::string& url,
+                           const falcon::protocols::HlsTransferSession::ChunkSink& sink,
+                           const falcon::protocols::HlsTransferSession::Cancelled&) {
+        if (url.find(".m3u8") != std::string::npos) {
+            constexpr char body[] =
+                "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MEDIA-SEQUENCE:42\n"
+                "part-42.ts\n";
+            EXPECT_TRUE(sink(reinterpret_cast<const std::uint8_t*>(body), sizeof(body) - 1));
+            const auto count = ++playlist_requests;
+            if (count >= 2) second_request.notify_all();
+            return;
+        }
+        constexpr char segment[] = "LIVE";
+        EXPECT_TRUE(sink(reinterpret_cast<const std::uint8_t*>(segment),
+                         sizeof(segment) - 1));
+    });
+
+    TransferSessionParameters parameters;
+    parameters.task = TaskKey{"hls-test", 3};
+    parameters.generation = 1;
+    parameters.url = "http://localhost/live.m3u8";
+    parameters.output_path = (directory / "live.ts").string();
+    parameters.options.hls_live_recording = true;
+    auto session = handler.create_session(parameters);
+    class Sink final : public TransferEventSink {
+    public:
+        bool publish(const TransferEvent& event) override {
+            events.push_back(event.kind);
+            return true;
+        }
+        std::vector<TransferEventKind> events;
+    } sink;
+    TransferEventEmitter events(parameters.task, parameters.generation, sink);
+    TransferWriteBarrier writes;
+    std::atomic<bool> cancelled{false};
+    std::thread runner([&] {
+        session->run(events, writes, [&] { return cancelled.load(); });
+    });
+    bool polled_again = false;
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        polled_again = second_request.wait_for(lock, std::chrono::seconds(5),
+                                              [&] { return playlist_requests.load() >= 2; });
+    }
+    cancelled.store(true);
+    runner.join();
+
+    ASSERT_TRUE(polled_again);
+    ASSERT_TRUE(std::filesystem::exists(parameters.output_path));
+    std::ifstream result(parameters.output_path, std::ios::binary);
+    const std::string body((std::istreambuf_iterator<char>(result)), {});
+    EXPECT_EQ(body, "LIVE");
+    EXPECT_NE(std::find(sink.events.begin(), sink.events.end(),
+                        TransferEventKind::OutputReady), sink.events.end());
+    EXPECT_EQ(std::find(sink.events.begin(), sink.events.end(),
+                        TransferEventKind::Completed), sink.events.end());
     std::error_code ec;
     std::filesystem::remove_all(directory, ec);
 }

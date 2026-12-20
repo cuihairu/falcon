@@ -41,6 +41,9 @@
   "hlsQualityWorst": {
     "message": "Lowest"
   },
+  "liveRecordingLabel": {
+    "message": "Record live stream (save on stop)"
+  },
   "dashVideoQualityLabel": {
     "message": "DASH video track"
   },

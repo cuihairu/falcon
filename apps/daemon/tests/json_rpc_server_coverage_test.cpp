@@ -769,6 +769,35 @@ TEST_F(JsonRpcCoverageTest, AddUriAcceptsDashOptionsAndTaskOptionsEchoesThem) {
     EXPECT_EQ(options["result"]["dash-audio"], "best");
 }
 
+// SNIFF-006: 直播录制开关必须能被 daemon 接受并在 falcon.task.options 回显，
+// 扩展才能在提交前确认该 HLS 任务已启用停止保存。
+TEST_F(JsonRpcCoverageTest, AddUriAcceptsLiveRecordingOptionAndTaskOptionsEchoesIt) {
+    start_server();
+
+    const std::string dir = ::testing::TempDir();
+    json opts = {{"dir", dir},
+                 {"out", "falcon-rpc-live-options.bin"},
+                 {"protocol-hint", "hls"},
+                 {"hls-quality", "worst"},
+                 {"live-recording", true}};
+    auto created = call("falcon.task.create",
+                        json::array({json::array({"test://local/live-options.bin"}), opts}));
+    ASSERT_TRUE(created.contains("result")) << created.dump();
+    const std::string gid = created["result"].get<std::string>();
+
+    auto options = call("falcon.task.options", json::array({gid}));
+    ASSERT_TRUE(options.contains("result")) << options.dump();
+    EXPECT_EQ(options["result"]["hls-quality"], "worst");
+    EXPECT_EQ(options["result"]["live-recording"], "true");
+
+    json invalid = opts;
+    invalid["live-recording"] = "yes";
+    auto rejected = call("falcon.task.create",
+                         json::array({json::array({"test://local/live-options.bin"}), invalid}));
+    ASSERT_TRUE(rejected.contains("error")) << rejected.dump();
+    EXPECT_EQ(rejected["error"]["code"], -32602);
+}
+
 
 } // namespace
 

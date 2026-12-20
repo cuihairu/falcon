@@ -41,6 +41,13 @@ struct HlsPlaylist {
 [[nodiscard]] std::size_t select_hls_variant_index(
     const HlsPlaylist& playlist, const std::string& quality);
 
+/// Return the request options for a playlist or segment URL. Credentials and
+/// cookies from the original manifest request are dropped when the target
+/// origin differs, so a live stream cannot redirect them to another host.
+[[nodiscard]] DownloadOptions hls_options_for_url(
+    const std::string& url, const std::string& source_origin,
+    const DownloadOptions& options);
+
 /// HLS owns playlist and media-segment scheduling. The fetcher streams chunks
 /// to a sink and must stop when cancelled() becomes true.
 class HlsTransferSession final : public TransferSession {

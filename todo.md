@@ -371,7 +371,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [x] SNIFF-003 [P0] 支持 DASH 点播选轨与音视频封装，验证成品可播放、音画同步及失败状态。
 - [x] SNIFF-004 [P0] 增加播放器悬浮下载菜单，支持按站点隐藏、全屏和多播放器选择。
 - [x] SNIFF-005 [P1] 扩展资源面板增加图片、字幕和文档，支持预览、筛选、多选与失败项重试。
-- [ ] SNIFF-006 [P2] 补齐直播录制入口与停止保存，支持跨设备及 NAS 下载并限制凭据转发，评估可选 yt-dlp 站点解析器。
+- [x] SNIFF-006 [P2] 补齐直播录制入口与停止保存，支持跨设备及 NAS 下载并限制凭据转发，评估可选 yt-dlp 站点解析器。扩展 HLS 项新增「录制直播（停止后保存）」开关，`DownloadOptions` 新增默认关闭的 `hls_live_recording`，daemon RPC 以 `live-recording` 接受并回显；HLS 会话在无 `#EXT-X-ENDLIST` 的直播轮询中停止时，把已下载分片合并发布为可播放的部分文件，并只发 `OutputReady` 不发 `Completed`，普通 VOD 取消语义不变。跨源分片请求复用 `hls_options_for_url` 清除 Authorization/Cookie/认证头/客户端证书，跨设备与 NAS 仍走既有任务目标选择，不新增凭据自动转发。yt-dlp 评估结论：不内置、不自动调用外部进程，用户可先用外部工具解析出直链再交给 Falcon。验证：Node 扩展测试 41/41（新增 2/2），HLS C++ 17/17（新增直播停止保存与跨源凭据隔离 2/2），daemon RPC 目标用例 2/2，locale JSON 与包结构检查通过。
 - [x] SNIFF-007 [P3] 独立提供站点抓取，支持范围、深度、文件类型和数量限制，验证循环链接与取消。批量页新增站点抓取工具条：起始站点、深度、文件类型、数量上限、开始与取消；新增 `apps/browser_extension/batch/site_crawler_core.js`，由调用方注入 fetch 与 AbortSignal，按同协议/主机或子域/路径前缀限制范围，按深度与扩展名筛选，visited/queued 去重破坏循环链接，取消时保留已收集结果并合并到批量列表。验证：Node 扩展测试 39/39（新增 4/4），覆盖范围/深度/类型/上限、循环链接、子域路径前缀、中途取消与批量页接线；`node --check`、locale JSON 与包结构自检清单通过。
 - [x] SNIFF-008 [P1] 增加桌面「资源发现 → 资源嗅探」页面，汇总用户主动发送的资源，按来源、类型和大小筛选。资源发现页新增「资源搜索 / 资源嗅探」独立页签，页内汇总 `/v1/add` 写入的本机无 Cookie 记录，支持来源、类型、大小范围筛选、打开、按条清理、清空记录和重试选中项（复用 `direct_download_requested` 走既有下载入口）。验证：VS2026 Release `falcon_desktop_discovery_tests` 17/17（新增嗅探页签 3/3），桌面应用相关源文件编译通过（链接时 `falcon-desktop.exe` 被运行中进程占用，未影响编译验证）。
 - [ ] SNIFF-009 [P2] 验证本机按应用观察网络连接与明文 HTTP 资源，默认关闭。覆盖进程归属、权限不足、范围隔离和停止采集。

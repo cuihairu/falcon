@@ -80,6 +80,13 @@ struct DownloadOptions {
     /// and a decimal index an explicit variant. Ignored by other protocols.
     std::string hls_quality = "auto";
 
+    /// HLS live recording. When true, an unfinished (no #EXT-X-ENDLIST)
+    /// playlist is polled until the task is stopped, and the segments
+    /// collected so far are published as a playable partial file. The
+    /// default false keeps the existing behavior: stopping a live session
+    /// discards its staging files. Ignored by other protocols.
+    bool hls_live_recording = false;
+
     /// DASH AdaptationSet track selection. "auto"/"best" pick the highest
     /// bandwidth Representation, "worst" the lowest, or an explicit id.
     /// Ignored by non-DASH protocols.
