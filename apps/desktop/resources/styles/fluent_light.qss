@@ -937,6 +937,13 @@ QPushButton#navTab:checked {
     font-weight: 600;
 }
 
+/* 侧栏导航的选中态按原型只保留 accent-soft 底色。点击后不叠加
+   通用 QPushButton 焦点边框，避免主菜单出现额外的外围色圈。 */
+QPushButton#navTab:focus,
+QPushButton#navTab:checked:focus {
+    border-color: transparent;
+}
+
 QLabel#navBadge {
     background-color: {{accent_soft}};
     border-radius: 9px;

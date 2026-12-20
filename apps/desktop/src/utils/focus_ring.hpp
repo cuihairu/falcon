@@ -35,7 +35,7 @@ public:
             return w;
         const auto name = w->objectName();
         return name == "taskCard" || name == "viewSegmentButton" ||
-               name == "navTab" || name == "downloadBatchButton" ? w : nullptr;
+               name == "downloadBatchButton" ? w : nullptr;
     }
 
     FocusRing(QWidget* control, const ThemeTokens& tokens)
