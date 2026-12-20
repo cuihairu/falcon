@@ -171,3 +171,15 @@ TEST(BuiltinProtocolHandlersTest, MetalinkUsesTransferSessionProvider) {
     GTEST_SKIP() << "Metalink handler not enabled";
 #endif
 }
+
+TEST(BuiltinProtocolHandlersTest, AllRegisteredHandlersUseTransferSessions) {
+    falcon::ProtocolRegistry registry;
+    falcon::register_builtin_protocol_handlers(registry);
+
+    for (const auto& protocol : registry.supported_protocols()) {
+        auto* handler = registry.get_handler(protocol);
+        ASSERT_NE(handler, nullptr) << protocol;
+        EXPECT_NE(dynamic_cast<falcon::ITransferSessionProvider*>(handler), nullptr)
+            << protocol;
+    }
+}
