@@ -16,8 +16,6 @@ bool is_zero(const std::array<std::uint8_t, N>& bytes) {
 
 }  // namespace
 
-struct DeviceChannel::Impl;
-
 struct DeviceChannel::Link {
     Impl* endpoints[2] = {nullptr, nullptr};
     bool closed = false;
