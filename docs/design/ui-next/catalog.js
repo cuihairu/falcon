@@ -402,5 +402,5 @@ function setupCatalog({screen,showScreen,message,download}) {
     showScreen('account');
   };
   updateCounts();
-  return {enter,profile};
+  return {enter,profile,isPublicProfile:()=>internal && owner!=='me'};
 }

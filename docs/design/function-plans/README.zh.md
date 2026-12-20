@@ -2,6 +2,8 @@
 
 **架构入口**　[整体架构、独立库与服务边界](../architecture.zh.md)
 
+**稳定性**　[Crashpad 崩溃采集、主线程卡顿与隐私设置](../crash-diagnostics.zh.md)
+
 **下载核心**　[现有库与独立拆分](../download-libraries.zh.md) · [运行流程与重构计划](../download-core.zh.md) · [多源分片专项](../p2sp-segmented-pull.md)
 
 **首版基线**　[设备互联、可选账号与好友](../core-v1.zh.md)规定用户流程与权限边界。F09–F12 无需账号，F16–F18 使用[账号服务](../account-service.md)。[激励与结算](../incentives-future.zh.md)留待未来独立审核。
