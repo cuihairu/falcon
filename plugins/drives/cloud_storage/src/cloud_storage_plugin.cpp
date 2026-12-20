@@ -73,6 +73,27 @@ std::string url_encode(const std::string& value) {
     return encoded;
 }
 
+std::string base64url_encode(const std::string& value) {
+    static constexpr char alphabet[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string encoded;
+    for (size_t index = 0; index < value.size(); index += 3) {
+        const uint32_t a = static_cast<unsigned char>(value[index]);
+        const uint32_t b = index + 1 < value.size() ? static_cast<unsigned char>(value[index + 1]) : 0;
+        const uint32_t c = index + 2 < value.size() ? static_cast<unsigned char>(value[index + 2]) : 0;
+        const uint32_t block = (a << 16) | (b << 8) | c;
+        encoded.push_back(alphabet[(block >> 18) & 0x3F]);
+        encoded.push_back(alphabet[(block >> 12) & 0x3F]);
+        if (index + 1 < value.size()) encoded.push_back(alphabet[(block >> 6) & 0x3F]);
+        if (index + 2 < value.size()) encoded.push_back(alphabet[block & 0x3F]);
+    }
+    for (char& ch : encoded) {
+        if (ch == '+') ch = '-';
+        if (ch == '/') ch = '_';
+    }
+    return encoded;
+}
+
 } // namespace
 
 void set_cloud_host_api(const falcon_host_api* host) {
@@ -831,7 +852,8 @@ public:
 protected:
     std::string direct_download_url(const std::string& share_url, const std::string&) const override {
         if (share_url.empty()) return {};
-        return share_url + (share_url.find('?') == std::string::npos ? "?download=1" : "&download=1");
+        return "https://api.onedrive.com/v1.0/shares/u!" + base64url_encode(share_url) +
+               "/root/content";
     }
 
     std::string resolve_hint() const override {
