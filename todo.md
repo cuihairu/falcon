@@ -101,6 +101,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
   - [x] DLC-039c 禁止已接入 provider 的处理器回退旧入口。TaskManager 对 provider 返回空 session 明确失败，不再调用 `handler->download(task, listener)`；当前启用矩阵的 provider 均已返回非空 session。未实现 provider 的外部处理器兼容分支仍保留，需完成全量插件契约收口后才能勾选 DLC-039。
   - [x] DLC-039d 增加内建协议矩阵守卫。注册表回归逐个检查当前启用的内建处理器均实现 `ITransferSessionProvider`，避免新增协议重新进入 TaskManager 旧入口。VS2026 Release `falcon_protocols_tests` 构建并通过该回归。
   - [x] DLC-039e Metalink 镜像与文档抓取委托改走 `ITransferSessionProvider`。新增事件桥接到影子任务，保留暂停、取消和失败收口，移除生产路径中的 `target->download(shadow, listener)`。WSL POSIX `falcon_protocols_tests` Metalink/ED2K 定向回归 87/87 通过。
+  - [x] DLC-039f Thunder、FlashGet、QQDL 以及 ED2K 网页源委托共用 `LegacySessionEventSink`，目标处理器通过 `ITransferSessionProvider` 创建会话后再桥接到兼容影子任务。包装协议和 ED2K/Metalink 定向回归 111/111 通过。
 
 ### 其余处理器逐项切换
 

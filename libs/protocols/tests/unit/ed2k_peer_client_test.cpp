@@ -2419,7 +2419,8 @@ TEST(Ed2kKadClientTest, LiveKadDiscoveryThenRealPeerDownload)
 
 /// 网页源替身处理器：被注册表路由后把载荷写落到影子任务输出路径并置
 /// Completed（真 HTTP 处理器的最小行为面：download 同步、终态自驱动）
-class FakeWebHandler final : public falcon::IProtocolHandler {
+class FakeWebHandler final : public falcon::IProtocolHandler,
+                             public falcon::ITransferSessionProvider {
 public:
     explicit FakeWebHandler(std::vector<uint8_t> content,
                             bool serve_ok = true)
@@ -2465,6 +2466,54 @@ public:
             return;
         }
         task->set_status(TaskStatus::Completed);
+    }
+
+    std::unique_ptr<falcon::TransferSession> create_session(
+        const falcon::TransferSessionParameters& parameters) override {
+        class Session final : public falcon::TransferSession {
+        public:
+            Session(falcon::TransferSessionParameters parameters,
+                    FakeWebHandler& owner)
+                : parameters_(std::move(parameters)), owner_(owner) {}
+
+            const falcon::TransferSessionParameters& parameters() const noexcept override {
+                return parameters_;
+            }
+
+            void run(falcon::TransferEventEmitter& events,
+                     falcon::TransferWriteBarrier& writes,
+                     const std::function<bool()>& cancelled) override {
+                if (cancelled()) return;
+                ++owner_.calls;
+                owner_.last_url = parameters_.url;
+                if (!owner_.serve_ok_) {
+                    events.emit(falcon::TransferEventKind::Failed, 0, 0, 0,
+                                "web source unreachable");
+                    return;
+                }
+                std::ofstream file(parameters_.output_path,
+                                   std::ios::binary | std::ios::trunc);
+                const bool written = writes.write([&] {
+                    file.write(reinterpret_cast<const char*>(owner_.content_.data()),
+                               static_cast<std::streamsize>(owner_.content_.size()));
+                    file.close();
+                });
+                if (!written || !file) {
+                    events.emit(falcon::TransferEventKind::Failed, 0, 0, 0,
+                                "fake web write failed");
+                    return;
+                }
+                events.emit(falcon::TransferEventKind::Progress,
+                            owner_.content_.size(), owner_.content_.size());
+                events.emit(falcon::TransferEventKind::Completed,
+                            owner_.content_.size(), owner_.content_.size());
+            }
+
+        private:
+            falcon::TransferSessionParameters parameters_;
+            FakeWebHandler& owner_;
+        };
+        return std::make_unique<Session>(parameters, *this);
     }
 
     void pause(falcon::DownloadTask::Ptr) override {}

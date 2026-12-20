@@ -6,6 +6,7 @@
  */
 
 #include "ed2k_plugin.hpp"
+#include "../legacy_session_bridge.hpp"
 #include "ed2k_kad_client.hpp"
 #include "ed2k_peer_client.hpp"
 #include "ed2k_server_client.hpp"
@@ -1621,7 +1622,7 @@ void ED2KHandler::downloadFromWebSources(std::shared_ptr<TaskContext> ctx) {
         }
 
         try {
-            targetHandler->download(shadow, &firewall);
+            detail::run_legacy_session(targetHandler, shadow);
         } catch (const std::exception& e) {
             FALCON_LOG_ERROR("ED2K web source download threw: {}", e.what());
             failures += url + ": " + e.what() + "; ";

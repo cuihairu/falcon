@@ -6,6 +6,7 @@
  */
 
 #include "flashget_plugin.hpp"
+#include "../legacy_session_bridge.hpp"
 #include "../decoded_link_session.hpp"
 #include <falcon/logger.hpp>
 #include <falcon/exceptions.hpp>
@@ -432,7 +433,7 @@ void FlashGetHandler::delegateDownload(std::shared_ptr<TaskContext> ctx) {
     }
 
     try {
-        targetHandler->download(shadow, &firewall);
+        detail::run_legacy_session(targetHandler, shadow);
     } catch (const std::exception& e) {
         FALCON_LOG_ERROR("Delegated download failed: {}", e.what());
         ctx->task->set_error(e.what());
