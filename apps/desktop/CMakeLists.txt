@@ -59,6 +59,7 @@ set(SOURCES
     src/main_window.cpp
     src/main_window_runtime.cpp
     src/services/autostart.cpp
+    src/services/xunlei_launcher.cpp
     src/widgets/top_bar.cpp
     src/widgets/status_bar.cpp
     src/widgets/speed_float_widget.cpp

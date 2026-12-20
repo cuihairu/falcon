@@ -46,6 +46,7 @@ public:
     void set_clipboard_detection_delay(int delay_ms);
     void set_cross_device_feature_enabled(bool enabled);
     void set_account_feature_enabled(bool enabled);
+    void set_xunlei_feature_enabled(bool enabled);
     void set_stats_bar_enabled(bool enabled);
     void set_default_download_dir(const QString& path);
     void set_max_concurrent_downloads(int count);
@@ -96,6 +97,7 @@ public:
     bool is_clipboard_monitoring_enabled() const;
     bool is_cross_device_feature_enabled() const;
     bool is_account_feature_enabled() const;
+    bool is_xunlei_feature_enabled() const;
     bool is_stats_bar_enabled() const;
 
     /**
@@ -211,6 +213,7 @@ signals:
      * @param enabled true if account / share pages should be shown
      */
     void account_feature_toggled(bool enabled);
+    void xunlei_feature_toggled(bool enabled);
     void stats_bar_toggled(bool enabled);
 
     /**
@@ -292,6 +295,7 @@ private:
     // Feature flags (cross-device and account pages in the sidebar)
     QCheckBox* cross_device_feature_checkbox_ = nullptr;
     QCheckBox* account_feature_checkbox_ = nullptr;
+    QCheckBox* xunlei_feature_checkbox_ = nullptr;
     QButtonGroup* status_position_buttons_ = nullptr;
     QSpinBox* clipboard_delay_spin_;
 
