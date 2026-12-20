@@ -1,5 +1,6 @@
 // Falcon Daemon - Main Entry Point
 
+#include <falcon/crash_reporter.hpp>
 #include <falcon/download_engine.hpp>
 #include <falcon/logger.hpp>
 #include <falcon/event_listener.hpp>
@@ -34,6 +35,7 @@
 #endif
 
 #include <atomic>
+#include <cstdlib>
 #include <system_error>
 #include <chrono>
 #include <cstring>
@@ -43,6 +45,11 @@
 #include <mutex>
 #include <string>
 #include <thread>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -92,6 +99,34 @@ void show_help() {
 } // namespace
 
 int main(int argc, char* argv[]) {
+    // DIAG-001: daemon uses the same local crash handler layout as desktop.
+    // A missing handler must never prevent startup.
+    {
+        falcon::CrashReporterConfig crash_config;
+        std::filesystem::path exe(argv[0]);
+        crash_config.handler_path = exe.parent_path() / "falcon-crash-handler.exe";
+        if (const char* configured = std::getenv("FALCON_DIAGNOSTICS_DIR")) {
+            crash_config.report_directory = configured;
+        } else {
+            crash_config.report_directory =
+                std::filesystem::temp_directory_path() / "falcon" / "diagnostics";
+        }
+        crash_config.process_name = "falcon-daemon";
+        (void)falcon::install_crash_reporter(crash_config);
+    }
+
+    // Hidden DIAG-001 self-test: trigger a real SEH exception immediately
+    // after the reporter is installed so release builds can verify a readable
+    // local dump from the daemon process itself.
+    for (int i = 1; i < argc; ++i) {
+        if (std::string(argv[i]) == "--crash-test") {
+#ifdef _WIN32
+            ::RaiseException(EXCEPTION_ACCESS_VIOLATION, 0, 0, nullptr);
+#endif
+            std::abort();
+        }
+    }
+
     bool enable_rpc = false;
     bool run_as_daemon = false;
     std::string task_db_path;

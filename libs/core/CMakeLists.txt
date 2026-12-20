@@ -59,6 +59,7 @@ add_library(falcon_core
     src/event_dispatcher.cpp
     src/password_manager.cpp
     src/thread_watchdog.cpp
+    src/crash_reporter.cpp
     src/version.cpp
 )
 

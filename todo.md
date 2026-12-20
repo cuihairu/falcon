@@ -205,7 +205,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 
 见 [Crashpad 与卡顿诊断方案](docs/design/crash-diagnostics.zh.md)。先交付可离线使用的本地诊断，远程上报独立验收。
 
-- [ ] DIAG-001 [P1] 接入 Crashpad，先覆盖 Windows Desktop 和 daemon，随 MSI 安装、升级和卸载 handler。验收两进程分别触发测试崩溃能生成可读取的本地报告，断网可用，handler 缺失不阻塞启动。
+- [x] DIAG-001 [P1] 接入 Crashpad，先覆盖 Windows Desktop 和 daemon，随 MSI 安装、升级和卸载 handler。验收两进程分别触发测试崩溃能生成可读取的本地报告，断网可用，handler 缺失不阻塞启动。实现：`falcon_core` 本地崩溃采集 API + 独立 `falcon-crash-handler`，Desktop/daemon 启动早期安装、退出收口；handler 随 CMake install 进入 `bin`，缺文件只返回错误不阻塞。验证：VS2026 Release `CrashReporterTest` 2/2 连续 3 轮通过，桌面与 daemon 进程名分别生成单个 `MDMP` 转储并校验魔数；真实 daemon 与隔离桌面进程 `--crash-test` 均生成 `MDMP`。详见 `changelog/2026-12.md`。
 - [x] DIAG-002 [P1] CI 按平台、架构及模块调试标识私有归档发布符号。验收用安装包产生的测试转储还原函数与源码行，错误版本的符号不得匹配。
 - [x] DIAG-003 [P1] 增加桌面主线程 Watchdog 和主题切换耗时记录。验收注入阻塞时捕获阻塞期间的栈，恢复后记录持续时间，连续卡顿限频，休眠唤醒不误报。
 - [x] DIAG-004 [P1] 在「设置 → 隐私与诊断」管理本地采集、查看、导出、删除、保存期限和容量。验收关闭采集后不再产生新报告，默认无诊断外发，导出原始转储前提示敏感信息风险。

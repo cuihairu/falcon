@@ -20,12 +20,14 @@
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <string>
 
 #include <falcon/protocols/builtin_handlers.hpp>
 #include <falcon/drives/plugin_loader.hpp>
 #include <falcon/protocols/host_api.hpp>
 #include <falcon/thread_watchdog.hpp>
+#include <falcon/crash_reporter.hpp>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -96,6 +98,28 @@ int main(int argc, char* argv[])
     app.setApplicationName("Falcon");
     app.setApplicationVersion("0.1.0");
     app.setOrganizationName("FalconTeam");
+
+    // DIAG-001: install the local crash handler before protocol/plugin work.
+    // A missing handler is non-fatal by design.
+    falcon::CrashReporterConfig crash_config;
+    crash_config.report_directory = falcon::desktop::DiagnosticsPolicy::default_directory();
+    crash_config.handler_path =
+        std::filesystem::path(app.applicationDirPath().toStdString()) /
+        "falcon-crash-handler.exe";
+    crash_config.process_name = "falcon-desktop";
+    std::string crash_error;
+    (void)falcon::install_crash_reporter(crash_config, &crash_error);
+
+    // Hidden DIAG-001 self-test: verify the real desktop process can write a
+    // readable local crash report without touching the running user session.
+    for (int i = 1; i < argc; ++i) {
+        if (std::string(argv[i]) == "--crash-test") {
+#ifdef _WIN32
+            ::RaiseException(EXCEPTION_ACCESS_VIOLATION, 0, 0, nullptr);
+#endif
+            std::abort();
+        }
+    }
 
     const auto diagnostics_policy = falcon::desktop::DiagnosticsPolicy::from_settings();
     app.setProperty("falcon_diagnostics_stall_enabled",
@@ -216,5 +240,6 @@ int main(int argc, char* argv[])
 
     const int result = app.exec();
     watchdog.stop();
+    falcon::shutdown_crash_reporter();
     return result;
 }

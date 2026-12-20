@@ -314,6 +314,32 @@ target_link_libraries(falcon
         falcon_drives
 )
 
+# Local crash handler (DIAG-001): separate process so the crashing process
+# only needs to spawn it. It has no engine/Qt/account dependencies.
+add_executable(falcon-crash-handler apps/crash_handler/main.cpp)
+target_compile_features(falcon-crash-handler PRIVATE cxx_std_17)
+if(WIN32)
+    target_link_libraries(falcon-crash-handler PRIVATE dbghelp)
+endif()
+install(TARGETS falcon-crash-handler RUNTIME DESTINATION bin)
+
+if(FALCON_BUILD_TESTS)
+    add_executable(falcon_crash_probe apps/crash_handler/crash_probe.cpp)
+    target_link_libraries(falcon_crash_probe PRIVATE falcon_core)
+    target_compile_features(falcon_crash_probe PRIVATE cxx_std_17)
+
+    # libs/core/tests is configured before these targets exist. Inject the
+    # probe/handler paths here so the crash reporter integration test can
+    # spawn the real binaries.
+    if(TARGET falcon_core_tests)
+        add_dependencies(falcon_core_tests falcon_crash_probe falcon-crash-handler)
+        target_compile_definitions(falcon_core_tests PRIVATE
+            FALCON_CRASH_PROBE_PATH="$<TARGET_FILE:falcon_crash_probe>"
+            FALCON_CRASH_HANDLER_PATH="$<TARGET_FILE:falcon-crash-handler>"
+        )
+    endif()
+endif()
+
 # CLI 工具（可选）
 if(FALCON_BUILD_CLI)
     add_subdirectory(apps/cli)
