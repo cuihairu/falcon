@@ -314,7 +314,7 @@ void DownloadPage::create_task_table()
     task_table_->setShowGrid(false);
     task_table_->setAlternatingRowColors(false);
     task_table_->setWordWrap(false);
-    task_table_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    task_table_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     task_table_->verticalHeader()->setVisible(false);
     task_table_->horizontalHeader()->setStretchLastSection(false);
     task_table_->horizontalHeader()->setHighlightSections(false);
@@ -1600,10 +1600,6 @@ void DownloadPage::fit_task_table()
     const int other_width = header->length() - header->sectionSize(kColFilename);
     constexpr int min_title_width = 160;
     width_for(kColFilename, std::max(min_title_width, width - other_width));
-    const int scrollbar_height = header->length() > width
-        ? task_table_->horizontalScrollBar()->sizeHint().height() : 0;
-    task_table_->setMaximumHeight(header->sizeHint().height() +
-        task_table_->verticalHeader()->length() + 2 * task_table_->frameWidth() + scrollbar_height);
 }
 
 void DownloadPage::update_empty_state()

@@ -160,7 +160,8 @@ UploadPage::UploadPage(bool history, QWidget* parent)
     empty_->setAlignment(Qt::AlignCenter);
     empty_->setWordWrap(true);
     empty_->setMinimumHeight(188);
-    layout->addWidget(empty_);
+    empty_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    layout->addWidget(empty_, 1);
     layout->addStretch(0);
     refresh();
 }
@@ -246,8 +247,6 @@ void UploadPage::refresh()
                            kind_->currentIndex() || protocol_->currentIndex());
     }
     table_->setRowCount(row);
-    table_->setMaximumHeight(table_->horizontalHeader()->sizeHint().height() +
-                             table_->verticalHeader()->length() + 2 * table_->frameWidth());
     table_->setVisible(row > 0);
     empty_->setVisible(row == 0);
     const bool filtered = !search.isEmpty() || filter != All ||

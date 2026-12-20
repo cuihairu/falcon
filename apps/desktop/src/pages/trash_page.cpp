@@ -213,8 +213,6 @@ void TrashPage::rebuild_table()
     }
 
     const bool empty = entries_.empty();
-    table_->setMaximumHeight(table_->horizontalHeader()->sizeHint().height()
-                             + table_->verticalHeader()->length() + 2 * table_->frameWidth() + 4);
     table_->setVisible(!empty);
     empty_state_->setVisible(empty);
     clear_button_->setEnabled(!empty);
