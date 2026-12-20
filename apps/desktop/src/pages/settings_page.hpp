@@ -96,11 +96,13 @@ public:
     void set_diagnostics_crash_collection_enabled(bool enabled);
     void set_diagnostics_stall_monitoring_enabled(bool enabled);
     void set_diagnostics_auto_send_enabled(bool enabled);
+    void set_diagnostics_upload_endpoint(const QString& endpoint);
     void set_diagnostics_retention_days(int days);
     void set_diagnostics_capacity_mb(int mb);
     bool is_diagnostics_crash_collection_enabled() const;
     bool is_diagnostics_stall_monitoring_enabled() const;
     bool is_diagnostics_auto_send_enabled() const;
+    QString get_diagnostics_upload_endpoint() const;
     int get_diagnostics_retention_days() const;
     int get_diagnostics_capacity_mb() const;
     /// 重建本地诊断报告列表
@@ -212,6 +214,7 @@ signals:
      * @brief Signal emitted when settings are changed
      */
     void settings_changed();
+    void diagnostics_withdraw_requested();
 
     /**
      * @brief Signal emitted when clipboard monitoring setting is toggled
@@ -382,6 +385,7 @@ private:
     QCheckBox* diagnostics_crash_checkbox_ = nullptr;
     QCheckBox* diagnostics_stall_checkbox_ = nullptr;
     QCheckBox* diagnostics_auto_send_checkbox_ = nullptr;
+    QLineEdit* diagnostics_endpoint_edit_ = nullptr;
     QSpinBox* diagnostics_retention_spin_ = nullptr;
     QSpinBox* diagnostics_capacity_spin_ = nullptr;
     QTableWidget* diagnostics_table_ = nullptr;

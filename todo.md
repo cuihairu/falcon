@@ -210,7 +210,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [x] DIAG-003 [P1] 增加桌面主线程 Watchdog 和主题切换耗时记录。验收注入阻塞时捕获阻塞期间的栈，恢复后记录持续时间，连续卡顿限频，休眠唤醒不误报。
 - [x] DIAG-004 [P1] 在「设置 → 隐私与诊断」管理本地采集、查看、导出、删除、保存期限和容量。验收关闭采集后不再产生新报告，默认无诊断外发，导出原始转储前提示敏感信息风险。
 - [x] DIAG-005 [P1] 将本地采集和符号还原扩展到 macOS、Linux 的 Desktop 与 daemon。验收各平台正式包的离线崩溃、权限、符号匹配、更新和清理流程。实现：`falcon_core` 在 POSIX 安装 SIGABRT/SIGSEGV/SIGILL/SIGFPE/SIGBUS 处理器，崩溃时写 0600 JSON 报告（仅进程/信号/时间/原始栈地址），报告目录 0700，不需要外部 handler 或网络；Desktop/daemon 启动即按诊断策略清理过期与超限报告。新增 `scripts/symbolize_crash_report.py` 校验 manifest 的 platform/arch/commit/debug id 并用 llvm-symbolizer/addr2line 离线还原，`scripts/verify_posix_crash_report.py` 端到端生成真实崩溃报告并解析栈。验证：脚本自测通过；VS2026 Release `CrashReporterTest` 3/3（Windows minidump + MDMP + 保留/容量清理）；GCC `-fsyntax-only` 检查 POSIX 分支；CMake CI 在 Linux/macOS 运行 `CrashReporterTest` 与符号脚本自测，Linux 额外运行真实崩溃报告符号还原。详见 `changelog/2026-12.md`。
-- [ ] DIAG-006 [P2] 在本地诊断验收后接入可选上报和 Linux 服务端。验收用户授权、撤回、离线重试、服务端符号解析、相同堆栈聚合与到期删除，原始转储不参与自动发送。
+- [x] DIAG-006 [P2] 在本地诊断验收后接入可选上报和 Linux 服务端。验收用户授权、撤回、离线重试、服务端符号解析、相同堆栈聚合与到期删除，原始转储不参与自动发送。实现：桌面「隐私与诊断」新增可编辑服务地址与「撤回已上报」按钮，自动发送默认关闭且需显式授权；`DiagnosticsUploader` 只发送白名单摘要，按报告 ID 去重，失败有界重试并在重启后继续，撤回状态持久化到服务端确认。Linux 服务端 `scripts/diagnostics_server/falcon_diagnostics_server.py` 提供 `/healthz`、`/v1/groups`、`/v1/reports`、`/v1/withdraw`，支持可选 llvm-symbolizer/addr2line、归一化堆栈聚合与到期删除。验证：服务端自检 14/14；VS2026 Release `falcon_desktop_diagnostics_tests` 7/7；桌面主程序重定向输出完整链接成功。详见 `changelog/2026-12.md`。
 
 ## 桌面界面
 

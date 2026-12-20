@@ -32,4 +32,4 @@ Windows MSI 随应用部署匹配版本的 handler，验证升级后路径和卸
 
 CI 在剥离符号前归档 Windows PDB、macOS dSYM 和 Linux 调试符号，以模块调试标识、架构和构建版本关联。符号库限制访问，使用已发布二进制验证已知调用栈可还原。找不到匹配符号时明确标为未解析。POSIX 报告先用 `scripts/symbolize_crash_report.py` 校验 manifest 的 platform/arch/commit/debug id，再用 `llvm-symbolizer` 或 `addr2line` 解析原始地址；报告本身不含源码路径或下载地址。
 
-后续 Linux 服务端对已获授权的报告执行接收、符号解析和聚合。按异常类型与归一化应用栈分组，按版本查看影响范围。上报失败采用有界重试和报告 ID 去重。服务端对原始转储设置独立访问权限、审计与保留期限，到期清理原件和关联副本。
+Linux 服务端 `scripts/diagnostics_server/falcon_diagnostics_server.py` 对已获授权的报告执行接收、符号解析和聚合。按异常类型与归一化应用栈分组，按版本查看影响范围。上报失败采用有界重试和报告 ID 去重；客户端重试状态与撤回请求持久化，直到服务端确认。原始转储不参与自动发送，服务端拒绝原始字段，并对本地原件设置独立访问权限、审计与保留期限，到期清理原件和关联副本。

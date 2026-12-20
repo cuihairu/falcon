@@ -3,6 +3,7 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QString>
+#include <QUuid>
 
 #include <algorithm>
 #include <chrono>
@@ -125,6 +126,14 @@ DiagnosticsPolicy DiagnosticsPolicy::from_settings() {
         settings.value(QStringLiteral("retention_days"), 30).toInt(), 0, 365);
     policy.max_total_mb = std::clamp(
         settings.value(QStringLiteral("max_total_mb"), 100).toInt(), 1, 1024);
+    policy.upload_endpoint =
+        settings.value(QStringLiteral("upload_endpoint"),
+                       QStringLiteral("http://127.0.0.1:8790")).toString();
+    policy.install_id = settings.value(QStringLiteral("install_id")).toString();
+    if (policy.install_id.isEmpty()) {
+        policy.install_id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        settings.setValue(QStringLiteral("install_id"), policy.install_id);
+    }
     return policy;
 }
 
@@ -137,6 +146,8 @@ void DiagnosticsPolicy::to_settings() const {
     settings.setValue(QStringLiteral("auto_send_summary_enabled"), auto_send_summary_enabled);
     settings.setValue(QStringLiteral("retention_days"), retention_days);
     settings.setValue(QStringLiteral("max_total_mb"), max_total_mb);
+    settings.setValue(QStringLiteral("upload_endpoint"), upload_endpoint);
+    settings.setValue(QStringLiteral("install_id"), install_id);
 }
 
 fs::path DiagnosticsPolicy::default_directory() {

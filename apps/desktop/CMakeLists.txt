@@ -109,6 +109,7 @@ set(SOURCES
     src/services/download_backend.cpp
     src/services/download_service.cpp
     src/services/diagnostics_store.cpp
+    src/services/diagnostics_uploader.cpp
     src/services/download_request_service.cpp
     src/services/download_request_options.cpp
     src/services/device_transfer_service.cpp

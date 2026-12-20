@@ -9,8 +9,10 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTableWidgetItem>
 #include <QVBoxLayout>
@@ -30,6 +32,13 @@ void SettingsPage::set_diagnostics_stall_monitoring_enabled(bool enabled)
 void SettingsPage::set_diagnostics_auto_send_enabled(bool enabled)
 {
     if (diagnostics_auto_send_checkbox_) diagnostics_auto_send_checkbox_->setChecked(enabled);
+}
+
+void SettingsPage::set_diagnostics_upload_endpoint(const QString& endpoint)
+{
+    if (!diagnostics_endpoint_edit_) return;
+    const QSignalBlocker blocker(diagnostics_endpoint_edit_);
+    diagnostics_endpoint_edit_->setText(endpoint);
 }
 
 void SettingsPage::set_diagnostics_retention_days(int days)
@@ -55,6 +64,12 @@ bool SettingsPage::is_diagnostics_stall_monitoring_enabled() const
 bool SettingsPage::is_diagnostics_auto_send_enabled() const
 {
     return diagnostics_auto_send_checkbox_ && diagnostics_auto_send_checkbox_->isChecked();
+}
+
+QString SettingsPage::get_diagnostics_upload_endpoint() const
+{
+    return diagnostics_endpoint_edit_ ? diagnostics_endpoint_edit_->text().trimmed()
+                                      : QString();
 }
 
 int SettingsPage::get_diagnostics_retention_days() const
@@ -156,7 +171,7 @@ QWidget* SettingsPage::create_diagnostics_section_widget()
     layout->setContentsMargins(16, 8, 16, 16);
 
     auto* hint = new QLabel(
-        tr("诊断报告只保存在本机，默认不向任何服务发送。转储可能包含敏感内存，导出原始转储需单独确认。"),
+        tr("诊断报告默认只保存在本机。只有在您勾选授权并填写服务地址后，才会发送脱敏摘要；原始转储永不自动发送，导出需单独确认。"),
         group);
     hint->setObjectName(QStringLiteral("cardInfoLabel"));
     hint->setWordWrap(true);
@@ -191,8 +206,29 @@ QWidget* SettingsPage::create_diagnostics_section_widget()
         "diagnosticsStallMonitoring");
     diagnostics_auto_send_checkbox_ = add_toggle(
         tr("自动发送摘要（可选）"),
-        tr("默认关闭。当前版本不连接任何诊断服务；启用仅保存用户选择。"),
+        tr("默认关闭。勾选即表示授权向下方服务发送脱敏摘要；原始转储不参与自动发送，可随时撤回。"),
         "diagnosticsAutoSend");
+
+    auto* endpoint_row = new QHBoxLayout();
+    auto* endpoint_text = new QVBoxLayout();
+    endpoint_text->setSpacing(3);
+    endpoint_text->addWidget(new QLabel(tr("诊断服务地址"), group));
+    auto* endpoint_detail = new QLabel(
+        tr("仅上报类型、时间、摘要和采样栈；地址留空或开关关闭时不会外发。"), group);
+    endpoint_detail->setObjectName(QStringLiteral("cardInfoLabel"));
+    endpoint_detail->setWordWrap(true);
+    endpoint_text->addWidget(endpoint_detail);
+    endpoint_row->addLayout(endpoint_text, 1);
+    diagnostics_endpoint_edit_ = new QLineEdit(group);
+    diagnostics_endpoint_edit_->setObjectName(
+        QStringLiteral("diagnosticsEndpoint"));
+    diagnostics_endpoint_edit_->setPlaceholderText(
+        QStringLiteral("http://127.0.0.1:8790"));
+    diagnostics_endpoint_edit_->setClearButtonEnabled(true);
+    connect(diagnostics_endpoint_edit_, &QLineEdit::textChanged, this,
+            &SettingsPage::settings_changed);
+    endpoint_row->addWidget(diagnostics_endpoint_edit_);
+    layout->addLayout(endpoint_row);
 
     auto* limits = new QHBoxLayout();
     auto* retention = new QVBoxLayout();
@@ -245,10 +281,16 @@ QWidget* SettingsPage::create_diagnostics_section_widget()
     clear_button->setObjectName(QStringLiteral("diagnosticsClear"));
     connect(clear_button, &QPushButton::clicked, this,
             &SettingsPage::clear_diagnostics_reports);
+    auto* withdraw_button = new QPushButton(tr("撤回已上报"), group);
+    withdraw_button->setObjectName(QStringLiteral("diagnosticsWithdraw"));
+    withdraw_button->setToolTip(tr("按本机安装标识请求服务端删除已上报摘要。"));
+    connect(withdraw_button, &QPushButton::clicked, this,
+            &SettingsPage::diagnostics_withdraw_requested);
     actions->addWidget(refresh);
     actions->addWidget(export_button);
     actions->addWidget(remove_button);
     actions->addWidget(clear_button);
+    actions->addWidget(withdraw_button);
     actions->addStretch(1);
     layout->addLayout(actions);
 
@@ -257,6 +299,7 @@ QWidget* SettingsPage::create_diagnostics_section_widget()
     diagnostics_crash_checkbox_->setChecked(true);
     diagnostics_stall_checkbox_->setChecked(true);
     diagnostics_auto_send_checkbox_->setChecked(false);
+    set_diagnostics_upload_endpoint(QStringLiteral("http://127.0.0.1:8790"));
     diagnostics_retention_spin_->setValue(30);
     diagnostics_capacity_spin_->setValue(100);
 

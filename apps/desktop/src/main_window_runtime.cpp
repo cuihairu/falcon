@@ -32,6 +32,7 @@
 #include "services/download_service.hpp"
 #include "services/download_backend.hpp"
 #include "services/diagnostics_store.hpp"
+#include "services/diagnostics_uploader.hpp"
 #include "services/extraction_service.hpp"
 #include "services/task_order.hpp"
 #include "services/task_visibility.hpp"
@@ -343,6 +344,7 @@ void MainWindow::load_settings()
         diagnostics.stall_monitoring_enabled);
     settings_page_->set_diagnostics_auto_send_enabled(
         diagnostics.auto_send_summary_enabled);
+    settings_page_->set_diagnostics_upload_endpoint(diagnostics.upload_endpoint);
     settings_page_->set_diagnostics_retention_days(diagnostics.retention_days);
     settings_page_->set_diagnostics_capacity_mb(diagnostics.max_total_mb);
     settings_page_->set_float_widget_enabled(
@@ -429,11 +431,25 @@ void MainWindow::save_settings() const
         settings_page_->is_diagnostics_auto_send_enabled();
     diagnostics.retention_days = settings_page_->get_diagnostics_retention_days();
     diagnostics.max_total_mb = settings_page_->get_diagnostics_capacity_mb();
+    diagnostics.upload_endpoint = settings_page_->get_diagnostics_upload_endpoint();
+    {
+        const auto previous = DiagnosticsPolicy::from_settings();
+        diagnostics.install_id = previous.install_id;
+    }
     diagnostics.to_settings();
     DiagnosticsStore::apply_retention(DiagnosticsPolicy::default_directory(), diagnostics);
     if (QCoreApplication::instance()) {
-        QCoreApplication::instance()->setProperty(
-            "falcon_diagnostics_stall_enabled", diagnostics.stall_monitoring_enabled);
+        auto* app = QCoreApplication::instance();
+        app->setProperty("falcon_diagnostics_stall_enabled",
+                         diagnostics.stall_monitoring_enabled);
+        if (auto* uploader = qobject_cast<DiagnosticsUploader*>(
+                app->property("falcon_diagnostics_uploader").value<QObject*>())) {
+            DiagnosticsUploadConfig config;
+            config.enabled = diagnostics.auto_send_summary_enabled;
+            config.endpoint = diagnostics.upload_endpoint;
+            config.install_id = diagnostics.install_id;
+            uploader->configure(config);
+        }
     }
     settings.setValue("float_widget_enabled",
                       settings_page_->is_float_widget_enabled());

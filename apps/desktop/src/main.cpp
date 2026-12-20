@@ -16,6 +16,7 @@
 #include <QStandardPaths>
 #include <QLocale>
 #include <QCoreApplication>
+#include <QVariant>
 
 #include <chrono>
 #include <cstdint>
@@ -36,6 +37,7 @@
 
 #include "main_window.hpp"
 #include "services/diagnostics_store.hpp"
+#include "services/diagnostics_uploader.hpp"
 #include "utils/deep_link.hpp"
 #include "utils/single_instance.hpp"
 
@@ -131,6 +133,18 @@ int main(int argc, char* argv[])
     app.setProperty("falcon_diagnostics_stall_enabled",
                     diagnostics_policy.stall_monitoring_enabled);
 
+    // DIAG-006: opt-in summary uploader. It stays inert unless the persisted
+    // policy has an explicit authorization and a valid service endpoint.
+    auto* diagnostics_uploader = new falcon::desktop::DiagnosticsUploader(
+        nullptr, falcon::desktop::DiagnosticsPolicy::default_directory(), &app);
+    falcon::desktop::DiagnosticsUploadConfig upload_config;
+    upload_config.enabled = diagnostics_policy.auto_send_summary_enabled;
+    upload_config.endpoint = diagnostics_policy.upload_endpoint;
+    upload_config.install_id = diagnostics_policy.install_id;
+    diagnostics_uploader->configure(upload_config);
+    app.setProperty("falcon_diagnostics_uploader",
+                    QVariant::fromValue<QObject*>(diagnostics_uploader));
+
     falcon::desktop::install_ui_fonts(app);
 
     // DIAG-003: main-loop heartbeat and off-thread stall sampling. The long
@@ -160,7 +174,8 @@ int main(int argc, char* argv[])
     heartbeat.start();
     QTimer watchdog_drain;
     watchdog_drain.setInterval(2000);
-    QObject::connect(&watchdog_drain, &QTimer::timeout, &app, [&watchdog] {
+    QObject::connect(&watchdog_drain, &QTimer::timeout, &app,
+                     [&watchdog, diagnostics_uploader] {
         const bool report_enabled =
             QCoreApplication::instance()
                 ->property("falcon_diagnostics_stall_enabled").toBool();
@@ -174,9 +189,14 @@ int main(int argc, char* argv[])
             if (!report_enabled) continue;
             const std::string summary =
                 "main thread stalled " + std::to_string(event.duration.count()) + " ms";
-            falcon::desktop::DiagnosticsStore::append_stall_report(
-                falcon::desktop::DiagnosticsPolicy::default_directory(),
-                policy, summary, event.stack_frames);
+            const auto report_id =
+                falcon::desktop::DiagnosticsStore::append_stall_report(
+                    falcon::desktop::DiagnosticsPolicy::default_directory(),
+                    policy, summary, event.stack_frames);
+            if (!report_id.empty()) {
+                diagnostics_uploader->enqueue_report(
+                    QString::fromStdString(report_id));
+            }
         }
     });
     watchdog_drain.start();

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QString>
+
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -7,15 +9,17 @@
 
 namespace falcon::desktop {
 
-/// Local-only diagnostics policy. Nothing in this struct enables network
-/// upload: auto_send_summary_enabled is a user-controlled future opt-in and
-/// defaults to false.
+/// Diagnostics policy. Upload is opt-in only: auto_send_summary_enabled
+/// defaults to false and the endpoint/install id are persisted separately so
+/// a user can review and revoke the authorization at any time.
 struct DiagnosticsPolicy {
     bool crash_collection_enabled = true;
     bool stall_monitoring_enabled = true;
     bool auto_send_summary_enabled = false;
     int retention_days = 30;
     int max_total_mb = 100;
+    QString upload_endpoint = QStringLiteral("http://127.0.0.1:8790");
+    QString install_id;
 
     static DiagnosticsPolicy from_settings();
     void to_settings() const;

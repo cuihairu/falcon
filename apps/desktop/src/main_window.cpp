@@ -40,6 +40,8 @@
 #include "services/local_store.hpp"
 #include "services/update_checker.hpp"
 #include "services/account_client.hpp"
+#include "services/diagnostics_store.hpp"
+#include "services/diagnostics_uploader.hpp"
 #include "utils/icon_utils.hpp"
 
 #include <QHBoxLayout>
@@ -1463,6 +1465,20 @@ void MainWindow::create_pages()
         save_settings();
         apply_settings_to_runtime();
         sync_status_position();
+    });
+    connect(settings_page_, &SettingsPage::diagnostics_withdraw_requested, this, []() {
+        auto* app = QCoreApplication::instance();
+        if (!app) return;
+        auto* uploader = qobject_cast<DiagnosticsUploader*>(
+            app->property("falcon_diagnostics_uploader").value<QObject*>());
+        if (!uploader) return;
+        const auto policy = DiagnosticsPolicy::from_settings();
+        DiagnosticsUploadConfig config;
+        config.enabled = policy.auto_send_summary_enabled;
+        config.endpoint = policy.upload_endpoint;
+        config.install_id = policy.install_id;
+        uploader->configure(config);
+        uploader->withdraw_all();
     });
     // 设置页三级切换：模式（浅色/深色/跟随系统）与家族（三家族）分别
     // 落盘热生效（沿浮窗/双击行为范式，不等「应用」按钮）

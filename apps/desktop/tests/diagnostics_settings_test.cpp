@@ -1,19 +1,35 @@
 #include "pages/settings_page.hpp"
 #include "services/diagnostics_store.hpp"
+#include "services/diagnostics_uploader.hpp"
 
 #include <gtest/gtest.h>
 
 #include <QApplication>
 #include <QCheckBox>
 #include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QFile>
+#include <QHostAddress>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLineEdit>
+#include <QNetworkAccessManager>
+#include <QPushButton>
 #include <QSettings>
 #include <QSpinBox>
 #include <QStandardPaths>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTableWidget>
+#include <QThread>
+#include <QTimer>
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <string>
 
 namespace {
@@ -23,6 +39,109 @@ namespace fs = std::filesystem;
 void reset_policy() {
     falcon::desktop::DiagnosticsPolicy policy;
     policy.to_settings();
+}
+
+class FakeDiagnosticsServer final : public QTcpServer {
+public:
+    QStringList paths;
+    QList<QByteArray> bodies;
+
+    void clear() {
+        paths.clear();
+        bodies.clear();
+    }
+};
+
+void pump_events(int duration_ms) {
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < duration_ms) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(5);
+    }
+}
+
+bool wait_until(const std::function<bool()>& predicate, int timeout_ms = 4000) {
+    QElapsedTimer timer;
+    timer.start();
+    while (!predicate() && timer.elapsed() < timeout_ms) {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(5);
+    }
+    return predicate();
+}
+
+void accept_diagnostics_connection(FakeDiagnosticsServer& server, bool fail = false) {
+    QTcpSocket* socket = server.nextPendingConnection();
+    if (!socket) return;
+    auto* buffer = new QByteArray();
+    QObject::connect(socket, &QTcpSocket::readyRead, socket, [socket, buffer, &server, fail] {
+        *buffer += socket->readAll();
+        const int header_end = buffer->indexOf("\r\n\r\n");
+        if (header_end < 0) return;
+
+        int content_length = 0;
+        const QList<QByteArray> lines = buffer->left(header_end).split('\n');
+        for (const QByteArray& line : lines) {
+            if (line.startsWith("Content-Length:")) {
+                content_length = line.mid(15).trimmed().toInt();
+            }
+        }
+        const int body_start = header_end + 4;
+        if (buffer->size() < body_start + content_length) return;
+
+        const QByteArray body = buffer->mid(body_start, content_length);
+        const QByteArray request_line = lines.value(0).trimmed();
+        const QByteArray path = request_line.split(' ').value(1);
+        server.paths.append(QString::fromLatin1(path));
+        server.bodies.append(body);
+
+        if (fail) {
+            socket->disconnectFromHost();
+            return;
+        }
+        const QByteArray response =
+            "HTTP/1.1 201 Created\r\n"
+            "Content-Type: application/json\r\n"
+            "Content-Length: 2\r\n"
+            "Connection: close\r\n\r\n{}";
+        socket->write(response);
+        socket->flush();
+        socket->disconnectFromHost();
+        QTimer::singleShot(0, socket, &QObject::deleteLater);
+    });
+    QObject::connect(socket, &QTcpSocket::disconnected, socket, [socket, buffer] {
+        delete buffer;
+        socket->deleteLater();
+    });
+}
+
+QJsonObject write_report(const fs::path& dir, const QString& id) {
+    QJsonObject report;
+    report.insert(QStringLiteral("id"), id);
+    report.insert(QStringLiteral("kind"), QStringLiteral("stall"));
+    report.insert(QStringLiteral("created_at"), QStringLiteral("2026-12-20T10:00:00"));
+    report.insert(QStringLiteral("summary"), QStringLiteral("main thread stalled 220 ms"));
+    QJsonArray frames;
+    frames.append(QStringLiteral("falcon::tick at 0x249e0"));
+    report.insert(QStringLiteral("frames"), frames);
+    const QByteArray json = QJsonDocument(report).toJson(QJsonDocument::Compact);
+    const QString path = QString::fromStdString((dir / (id.toStdString() + ".json")).string());
+    QFile file(path);
+    if (file.open(QIODevice::WriteOnly)) file.write(json);
+    return report;
+}
+
+falcon::desktop::DiagnosticsUploadConfig config_for(FakeDiagnosticsServer& server,
+                                                    const QString& install_id) {
+    falcon::desktop::DiagnosticsUploadConfig config;
+    config.enabled = true;
+    config.endpoint = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+    config.install_id = install_id;
+    config.max_attempts = 3;
+    config.retry_interval_ms = 100;
+    config.sweep_interval_ms = 100000;
+    return config;
 }
 
 }  // namespace
@@ -140,12 +259,16 @@ TEST(SettingsPageDiagnostics, ControlsAndReportListRoundTrip) {
     auto* crash = page.findChild<QCheckBox*>(QStringLiteral("diagnosticsCrashCollection"));
     auto* stall = page.findChild<QCheckBox*>(QStringLiteral("diagnosticsStallMonitoring"));
     auto* send = page.findChild<QCheckBox*>(QStringLiteral("diagnosticsAutoSend"));
+    auto* endpoint = page.findChild<QLineEdit*>(QStringLiteral("diagnosticsEndpoint"));
+    auto* withdraw = page.findChild<QPushButton*>(QStringLiteral("diagnosticsWithdraw"));
     auto* retention = page.findChild<QSpinBox*>(QStringLiteral("diagnosticsRetentionDays"));
     auto* capacity = page.findChild<QSpinBox*>(QStringLiteral("diagnosticsCapacityMb"));
     auto* table = page.findChild<QTableWidget*>(QStringLiteral("diagnosticsTable"));
     ASSERT_NE(crash, nullptr);
     ASSERT_NE(stall, nullptr);
     ASSERT_NE(send, nullptr);
+    ASSERT_NE(endpoint, nullptr);
+    ASSERT_NE(withdraw, nullptr);
     ASSERT_NE(retention, nullptr);
     ASSERT_NE(capacity, nullptr);
     ASSERT_NE(table, nullptr);
@@ -157,11 +280,13 @@ TEST(SettingsPageDiagnostics, ControlsAndReportListRoundTrip) {
     page.set_diagnostics_crash_collection_enabled(false);
     page.set_diagnostics_stall_monitoring_enabled(false);
     page.set_diagnostics_auto_send_enabled(true);
+    page.set_diagnostics_upload_endpoint(QStringLiteral("http://127.0.0.1:8791"));
     page.set_diagnostics_retention_days(7);
     page.set_diagnostics_capacity_mb(25);
     EXPECT_FALSE(page.is_diagnostics_crash_collection_enabled());
     EXPECT_FALSE(page.is_diagnostics_stall_monitoring_enabled());
     EXPECT_TRUE(page.is_diagnostics_auto_send_enabled());
+    EXPECT_EQ(page.get_diagnostics_upload_endpoint(), QStringLiteral("http://127.0.0.1:8791"));
     EXPECT_EQ(page.get_diagnostics_retention_days(), 7);
     EXPECT_EQ(page.get_diagnostics_capacity_mb(), 25);
 
@@ -181,6 +306,101 @@ TEST(SettingsPageDiagnostics, ControlsAndReportListRoundTrip) {
     EXPECT_EQ(table->item(0, 0)->data(Qt::UserRole).toString().toStdString(), id);
     falcon::desktop::DiagnosticsStore::clear_reports(dir);
     reset_policy();
+}
+
+TEST(DiagnosticsUploader, SanitizerRejectsRawFieldsAndKeepsSummary) {
+    QJsonObject report;
+    report.insert(QStringLiteral("id"), QStringLiteral("stall-sanitize"));
+    report.insert(QStringLiteral("kind"), QStringLiteral("stall"));
+    report.insert(QStringLiteral("created_at"), QStringLiteral("2026-12-20T10:00:00"));
+    report.insert(QStringLiteral("summary"), QStringLiteral("main thread stalled 220 ms"));
+    report.insert(QStringLiteral("raw_dump"), QStringLiteral("must not upload"));
+    const QByteArray json = QJsonDocument(report).toJson(QJsonDocument::Compact);
+
+    QString error;
+    EXPECT_TRUE(falcon::desktop::DiagnosticsUploader::sanitize_summary(
+                    json, QStringLiteral("install-1"), &error).isEmpty());
+    EXPECT_FALSE(error.isEmpty());
+
+    report.remove(QStringLiteral("raw_dump"));
+    const QJsonObject clean = falcon::desktop::DiagnosticsUploader::sanitize_summary(
+        QJsonDocument(report).toJson(QJsonDocument::Compact),
+        QStringLiteral("install-1"), &error);
+    EXPECT_TRUE(error.isEmpty());
+    EXPECT_EQ(clean.value(QStringLiteral("id")).toString(), QStringLiteral("stall-sanitize"));
+    EXPECT_EQ(clean.value(QStringLiteral("install_id")).toString(),
+              QStringLiteral("install-1"));
+    EXPECT_FALSE(clean.contains(QStringLiteral("raw_dump")));
+    EXPECT_FALSE(clean.contains(QStringLiteral("path")));
+}
+
+TEST(DiagnosticsUploader, OptInUploadsOnceAndWithdrawClearsLedger) {
+    QTemporaryDir root;
+    ASSERT_TRUE(root.isValid());
+    const fs::path dir = root.path().toStdString();
+
+    FakeDiagnosticsServer server;
+    ASSERT_TRUE(server.listen(QHostAddress::LocalHost, 0));
+    QObject::connect(&server, &QTcpServer::newConnection, &server,
+                     [&server] { accept_diagnostics_connection(server); });
+
+    write_report(dir, QStringLiteral("stall-upload"));
+    falcon::desktop::DiagnosticsUploader uploader(nullptr, dir);
+    uploader.configure(config_for(server, QStringLiteral("install-upload")));
+
+    ASSERT_TRUE(wait_until([&] { return uploader.sent_count() == 1; }));
+    ASSERT_EQ(server.bodies.size(), 1);
+    EXPECT_EQ(server.paths.value(0), QStringLiteral("/v1/reports"));
+    const QJsonObject sent =
+        QJsonDocument::fromJson(server.bodies.value(0)).object();
+    EXPECT_EQ(sent.value(QStringLiteral("id")).toString(), QStringLiteral("stall-upload"));
+    EXPECT_EQ(sent.value(QStringLiteral("install_id")).toString(),
+              QStringLiteral("install-upload"));
+    EXPECT_FALSE(sent.contains(QStringLiteral("raw")));
+
+    uploader.enqueue_report(QStringLiteral("stall-upload"));
+    pump_events(200);
+    EXPECT_EQ(server.bodies.size(), 1);
+
+    uploader.withdraw_all();
+    ASSERT_TRUE(wait_until([&] { return !uploader.withdraw_pending(); }));
+    ASSERT_EQ(server.bodies.size(), 2);
+    EXPECT_EQ(server.paths.value(1), QStringLiteral("/v1/withdraw"));
+    const QJsonObject withdraw =
+        QJsonDocument::fromJson(server.bodies.value(1)).object();
+    EXPECT_EQ(withdraw.value(QStringLiteral("install_id")).toString(),
+              QStringLiteral("install-upload"));
+    EXPECT_EQ(uploader.sent_count(), 0);
+}
+
+TEST(DiagnosticsUploader, FailedUploadRetriesWhenServiceReturns) {
+    QTemporaryDir root;
+    ASSERT_TRUE(root.isValid());
+    const fs::path dir = root.path().toStdString();
+
+    FakeDiagnosticsServer server;
+    ASSERT_TRUE(server.listen(QHostAddress::LocalHost, 0));
+    const quint16 port = server.serverPort();
+    server.close();
+
+    write_report(dir, QStringLiteral("stall-retry"));
+    falcon::desktop::DiagnosticsUploader uploader(nullptr, dir);
+    auto config = config_for(server, QStringLiteral("install-retry"));
+    config.endpoint = QStringLiteral("http://127.0.0.1:%1").arg(port);
+    uploader.configure(config);
+
+    // Keep the endpoint offline past the first failing attempt.
+    pump_events(350);
+    EXPECT_EQ(uploader.sent_count(), 0);
+    ASSERT_TRUE(server.listen(QHostAddress::LocalHost, port));
+    QObject::connect(&server, &QTcpServer::newConnection, &server,
+                     [&server] { accept_diagnostics_connection(server); });
+
+    ASSERT_TRUE(wait_until([&] { return uploader.sent_count() == 1; }));
+    ASSERT_EQ(server.bodies.size(), 1);
+    const QJsonObject sent =
+        QJsonDocument::fromJson(server.bodies.value(0)).object();
+    EXPECT_EQ(sent.value(QStringLiteral("id")).toString(), QStringLiteral("stall-retry"));
 }
 
 int main(int argc, char** argv) {
