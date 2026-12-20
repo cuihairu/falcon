@@ -54,6 +54,15 @@ the install path for NAS boxes without a registry:
 docker load -i falcon-daemon-nightly-amd64.tar
 ```
 
+Nightly builds also publish the registry image. The amd64 default tag is
+ready for ordinary Docker hosts, while architecture-specific tags are
+available for explicit pulls:
+
+```bash
+docker pull ghcr.io/cuihairu/falcon-daemon:nightly
+docker pull ghcr.io/cuihairu/falcon-daemon:nightly-arm64
+```
+
 ## Security notes
 
 - The RPC port must never be exposed raw to the internet; `--rpc-secret` is

@@ -218,6 +218,11 @@ one machine (the intranet validation shape). Multi-arch tarballs
 with the nightly release — `docker load -i`, same as the NAS daemon image.
 Details: `apps/swarmd/docker/README.md`.
 
+Nightly server images are also published to GitHub Container Registry. The
+account service is available as `ghcr.io/cuihairu/falcon-accountd:nightly`,
+the NAS daemon as `ghcr.io/cuihairu/falcon-daemon:nightly`, and the relay as
+`ghcr.io/cuihairu/falcon-relay:nightly`.
+
 ### Build from Source
 
 ```bash

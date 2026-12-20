@@ -1,0 +1,24 @@
+name: falcon-accountd
+
+services:
+  falcon-accountd:
+    image: ghcr.io/cuihairu/falcon-accountd:nightly
+    build:
+      context: ../../../
+      dockerfile: apps/accountd/docker/Dockerfile
+    container_name: falcon-accountd
+    restart: unless-stopped
+    ports:
+      - "8340:8340"
+    environment:
+      FALCON_JWT_HS256_SECRET: ${FALCON_JWT_HS256_SECRET:?set FALCON_JWT_HS256_SECRET in .env}
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+    volumes:
+      - ./config:/config
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "2", "http://127.0.0.1:8340/v1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

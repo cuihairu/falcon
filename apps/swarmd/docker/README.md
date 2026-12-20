@@ -71,6 +71,13 @@ leg) and attaches the tarballs to the nightly release:
 docker load -i falcon-relay-nightly-amd64.tar
 ```
 
+Nightly builds also publish the registry image:
+
+```bash
+docker pull ghcr.io/cuihairu/falcon-relay:nightly
+docker pull ghcr.io/cuihairu/falcon-relay:nightly-arm64
+```
+
 ## Security notes
 
 - The swarm port must never run tokenless on a public host; `--server-token`

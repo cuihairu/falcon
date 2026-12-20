@@ -2,12 +2,14 @@
 # Build a falcon server image for multiple CPU architectures and prove each
 # one boots and answers its service probe.
 #
-# Flavors (--flavor nas|relay, default nas):
+# Flavors (--flavor nas|relay|accountd, default nas):
 #   nas   falcon-daemon NAS image  (apps/daemon/docker/Dockerfile)
 #         smoke: falcon.daemon.version over JSON-RPC must answer a version field
 #         (todo NAS-013 acceptance: amd64 + arm64 images start and pass an
 #         RPC smoke test)
 #   relay falcon-relay swarm rendezvous image (apps/swarmd/docker/Dockerfile)
+#         smoke: GET /v1/health must answer "status":"ok"
+#   accountd falcon-accountd account service (apps/accountd/docker/Dockerfile)
 #         smoke: GET /v1/health must answer "status":"ok"
 #
 # Per platform:
@@ -18,13 +20,18 @@
 #   4. docker save the image into OUT_DIR for air-gapped installs
 #
 # Usage (from anywhere; paths resolve relative to this script):
-#   apps/daemon/docker/build_multiarch.sh [--flavor nas|relay] [output-dir]
+#   apps/daemon/docker/build_multiarch.sh [--flavor nas|relay|accountd] [output-dir]
 # Env overrides:
 #   FALCON_IMAGE_FLAVOR (default nas; --flavor wins)
 #   nas:   FALCON_NAS_IMAGE / FALCON_NAS_TAG / FALCON_NAS_PLATFORMS /
 #          FALCON_NAS_SMOKE_SECRET
 #   relay: FALCON_RELAY_IMAGE / FALCON_RELAY_TAG / FALCON_RELAY_PLATFORMS /
 #          FALCON_RELAY_SMOKE_SECRET
+#   accountd: FALCON_ACCOUNTD_IMAGE / FALCON_ACCOUNTD_TAG /
+#             FALCON_ACCOUNTD_PLATFORMS / FALCON_ACCOUNTD_SMOKE_SECRET
+#   FALCON_PUSH=1 pushes each architecture tag after its smoke test.
+#   FALCON_PUSH_PRIMARY=1 also publishes the unqualified flavor tag from the
+#   amd64 job, for example ghcr.io/cuihairu/falcon-daemon:nightly.
 #
 # CI note: arm64 runs under qemu — expect the build (not the smoke) to take
 # tens of minutes. The nightly workflow mirrors the OpenWrt leg pattern:
@@ -63,6 +70,7 @@ case "$FLAVOR" in
         TAR_PREFIX="falcon-daemon"
         SMOKE_NAME_PREFIX="falcon-nas-smoke"
         RUN_ARGS=(--rpc-secret "$SECRET")
+        RUN_ENV_ARGS=()
         # 冒烟用 getVersion（getGlobalStat 响应没有 version 字段）。
         SMOKE_GREP='"version"'
         ;;
@@ -79,10 +87,26 @@ case "$FLAVOR" in
         SMOKE_NAME_PREFIX="falcon-relay-smoke"
         # /v1/health 无鉴权，但带上 token 顺带证明 entrypoint 参数透传可用。
         RUN_ARGS=(--server-token "$SECRET")
+        RUN_ENV_ARGS=()
+        SMOKE_GREP='"status":"ok"'
+        ;;
+    accountd)
+        IMAGE="${FALCON_ACCOUNTD_IMAGE:-falcon-accountd}"
+        TAG_BASE="${FALCON_ACCOUNTD_TAG:-multiarch}"
+        SECRET="${FALCON_ACCOUNTD_SMOKE_SECRET:-falcon-accountd-smoke-secret-0123456789}"
+        PLATFORMS="${FALCON_ACCOUNTD_PLATFORMS:-linux/amd64 linux/arm64}"
+        DOCKERFILE="$ROOT/apps/accountd/docker/Dockerfile"
+        DEFAULT_OUT_DIR="$ROOT/build-accountd-images"
+        CONTAINER_PORT=8340
+        SMOKE_PORT_BASE=16830
+        TAR_PREFIX="falcon-accountd"
+        SMOKE_NAME_PREFIX="falcon-accountd-smoke"
+        RUN_ARGS=()
+        RUN_ENV_ARGS=(-e "FALCON_JWT_HS256_SECRET=$SECRET")
         SMOKE_GREP='"status":"ok"'
         ;;
     *)
-        echo "unknown flavor '$FLAVOR' (expected nas|relay)" >&2
+        echo "unknown flavor '$FLAVOR' (expected nas|relay|accountd)" >&2
         exit 2 ;;
 esac
 OUT_DIR="${OUT_DIR_ARG:-$DEFAULT_OUT_DIR}"
@@ -159,6 +183,7 @@ smoke_one() {
     echo "== [$platform] boot + service smoke (port $port) =="
     docker run -d --platform "$platform" \
         -p "127.0.0.1:$port:$CONTAINER_PORT" --name "$name" \
+        "${RUN_ENV_ARGS[@]}" \
         "$tag" "${RUN_ARGS[@]}" >/dev/null
     SMOKE_CONTAINERS+=("$name")
 
@@ -189,6 +214,14 @@ smoke_one() {
     echo "== [$platform] save tarball =="
     docker save -o "$OUT_DIR/$TAR_PREFIX-$TAG_BASE-$arch.tar" "$tag"
     echo "saved $OUT_DIR/$TAR_PREFIX-$TAG_BASE-$arch.tar"
+
+    if [ "${FALCON_PUSH:-0}" = "1" ]; then
+        docker push "$tag"
+        if [ "${FALCON_PUSH_PRIMARY:-0}" = "1" ]; then
+            docker tag "$tag" "$IMAGE:$TAG_BASE"
+            docker push "$IMAGE:$TAG_BASE"
+        fi
+    fi
 }
 
 overall=0
