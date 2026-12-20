@@ -468,8 +468,15 @@ void NearbyBrowser::update_localsend()
             device.platform = object.value(QStringLiteral("deviceType")).toString().trimmed().left(80);
         device.addresses = {address};
         device.channel = QStringLiteral("LocalSend");
-        device.compatible = object.value(QStringLiteral("protocol")).toString().isEmpty() ||
-                            object.value(QStringLiteral("protocol")).toString() == QStringLiteral("2.0");
+        // LocalSend announces version ("2.0") and transport protocol
+        // ("http"/"https") separately. Keep both: version gates compatibility,
+        // transport protocol gates whether Falcon can verify the endpoint.
+        const auto version = object.value(QStringLiteral("version")).toString().trimmed();
+        device.compatible = version.isEmpty() || version == QStringLiteral("2.0") ||
+                            version.startsWith(QStringLiteral("2."));
+        device.localsend_protocol =
+            object.value(QStringLiteral("protocol")).toString().trimmed().left(16);
+        device.localsend_fingerprint = fingerprint.left(160);
         if (found == localsend_devices_.end()) localsend_devices_.append(device);
         else *found = device;
     }

@@ -22,12 +22,19 @@ struct NearbyDevice {
     // DNS-SD service types behind this candidate. A storage candidate is not
     // paired identity and never grants task dispatch capability.
     QSet<QString> service_types;
+    // LocalSend v2 announcement fields. `localsend_protocol` is intentionally
+    // retained so the sender can reject HTTPS candidates without a verified
+    // certificate fingerprint instead of falling back to insecure TLS.
+    QString localsend_protocol;
+    QString localsend_fingerprint;
 
     bool operator==(const NearbyDevice& other) const
     {
         return instance == other.instance && name == other.name && platform == other.platform &&
                addresses == other.addresses && channel == other.channel && compatible == other.compatible &&
-               service_types == other.service_types;
+               service_types == other.service_types &&
+               localsend_protocol == other.localsend_protocol &&
+               localsend_fingerprint == other.localsend_fingerprint;
     }
 };
 

@@ -3,6 +3,7 @@
 #include "services/local_store.hpp"
 
 #include "services/nearby_browser.hpp"
+#include "services/localsend_transfer_service.hpp"
 #include <QComboBox>
 #include <QSignalBlocker>
 #include <QCheckBox>
@@ -412,9 +413,16 @@ void NearbyPage::refresh()
             description->setObjectName("workspaceMeta");
             text->addWidget(description);
             line->addLayout(text, 1);
-            auto* state = ui::label(item.compatible ? tr("已发现 · 待传输接口") : tr("版本不支持"), this,
-                                    "workspaceMeta");
-            line->addWidget(state);
+            if (item.compatible && LocalSendTransferService::supported(item)) {
+                auto* button = ui::button(tr("发送文件"), this);
+                connect(button, &QPushButton::clicked, this,
+                        [this, item] { emit localsend_send_requested(item); });
+                line->addWidget(button);
+            } else {
+                line->addWidget(ui::label(
+                    item.compatible ? tr("HTTPS · 需证书固定") : tr("版本不支持"), this,
+                    "workspaceMeta"));
+            }
             box->addLayout(line);
         }
     }

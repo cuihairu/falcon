@@ -54,6 +54,7 @@ signals:
     /// A discovered storage candidate carries its announced service type and
     /// endpoint into the authentication dialog. Nothing is persisted here.
     void storage_candidate_requested(const NearbyDevice& candidate);
+    void localsend_send_requested(const NearbyDevice& candidate);
     void candidates_changed(const QList<NearbyDevice>& candidates);
 private:
     void showEvent(QShowEvent* event) override;

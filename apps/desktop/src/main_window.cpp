@@ -42,6 +42,7 @@
 #include "services/account_client.hpp"
 #include "services/diagnostics_store.hpp"
 #include "services/diagnostics_uploader.hpp"
+#include "services/localsend_transfer_service.hpp"
 #include "utils/icon_utils.hpp"
 
 #include <QHBoxLayout>
@@ -1692,6 +1693,30 @@ void MainWindow::create_pages()
     connect(nearby, &NearbyPage::storage_requested, this, [this] { content_stack_->setCurrentIndex(PAGE_NAS_NODES); });
     connect(nearby, &NearbyPage::storage_candidate_requested, this,
             [this](const NearbyDevice& candidate) { open_add_node_dialog(&candidate); });
+    connect(nearby, &NearbyPage::localsend_send_requested, this,
+            [this](const NearbyDevice& candidate) {
+                const QString path = QFileDialog::getOpenFileName(
+                    this, tr("通过 LocalSend 发送文件"));
+                if (path.isEmpty()) return;
+                auto* app = QCoreApplication::instance();
+                auto* service = app ? qobject_cast<LocalSendTransferService*>(
+                    app->property("falcon_localsend_transfer").value<QObject*>())
+                                    : nullptr;
+                if (!service) {
+                    QMessageBox::warning(this, tr("LocalSend"),
+                                         tr("传输服务尚未初始化。"));
+                    return;
+                }
+                service->send_file(candidate, path,
+                    [this](const LocalSendSendResult& result) {
+                        if (result.ok) {
+                            QMessageBox::information(this, tr("LocalSend"),
+                                                     tr("文件已发送。"));
+                        } else {
+                            QMessageBox::warning(this, tr("LocalSend"), result.error);
+                        }
+                    });
+            });
     connect(nas_nodes_page, &proto::NasNodesPage::web_requested, this, [this] { content_stack_->setCurrentIndex(PAGE_NAS_WEB); });
 
     const auto stage_cloud_upload = [this](const QString& path) {

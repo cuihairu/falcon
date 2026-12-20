@@ -1,5 +1,6 @@
 // Verify the collapsible sections, login boundary, workspace and persistent feature flags.
 #include "services/nearby_browser.hpp"
+#include "services/localsend_transfer_service.hpp"
 #include <QUdpSocket>
 #include "pages/library_page.hpp"
 #include "pages/communication_pages.hpp"
@@ -10,7 +11,13 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QElapsedTimer>
 #include <QEvent>
+#include <QEventLoop>
+#include <QFile>
+#include <QHostAddress>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -21,7 +28,12 @@
 #include <QMenu>
 #include <QSettings>
 #include <QSpinBox>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QThread>
 #include <QTimer>
+#include <QUrl>
+#include <QUrlQuery>
 #include <QSystemTrayIcon>
 #include <QStringList>
 #include <QTemporaryDir>
@@ -708,6 +720,127 @@ TEST(NearbyTransfer, CandidateStaysUnpairedUntilExplicitPairing)
     EXPECT_EQ(endpoint, QStringLiteral("192.168.1.10:6800"));
     const auto paired = falcon::desktop::LocalStore::instance().paired_devices();
     EXPECT_EQ(paired.size(), 0);
+}
+
+TEST(LocalSendTransfer, RejectsHttpsWithoutCertificateFingerprint) {
+    falcon::desktop::NearbyDevice device;
+    device.channel = QStringLiteral("LocalSend");
+    device.compatible = true;
+    device.addresses = {QStringLiteral("127.0.0.1:53317")};
+    device.localsend_protocol = QStringLiteral("https");
+    EXPECT_FALSE(falcon::desktop::LocalSendTransferService::supported(device));
+    device.localsend_protocol = QStringLiteral("http");
+    EXPECT_TRUE(falcon::desktop::LocalSendTransferService::supported(device));
+}
+
+TEST(LocalSendTransfer, HttpPrepareAndUploadFlow) {
+    QTcpServer server;
+    ASSERT_TRUE(server.listen(QHostAddress::LocalHost, 0));
+    QStringList paths;
+    QList<QByteArray> bodies;
+
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+        while (server.hasPendingConnections()) {
+            QTcpSocket* socket = server.nextPendingConnection();
+            auto* buffer = new QByteArray();
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [&, socket, buffer] {
+                *buffer += socket->readAll();
+                const int header_end = buffer->indexOf("\r\n\r\n");
+                if (header_end < 0) return;
+                const QList<QByteArray> lines = buffer->left(header_end).split('\n');
+                int content_length = 0;
+                for (const QByteArray& line : lines) {
+                    if (line.startsWith("Content-Length:")) {
+                        content_length = line.mid(15).trimmed().toInt();
+                    }
+                }
+                const int body_start = header_end + 4;
+                if (buffer->size() < body_start + content_length) return;
+
+                const QByteArray request_line = lines.value(0).trimmed();
+                const QByteArray path = request_line.split(' ').value(1);
+                const QByteArray body = buffer->mid(body_start, content_length);
+                paths.append(QString::fromLatin1(path));
+                bodies.append(body);
+
+                QByteArray response;
+                if (path.startsWith("/api/localsend/v2/prepare-upload")) {
+                    const auto prepare = QJsonDocument::fromJson(body).object();
+                    const auto files = prepare.value(QStringLiteral("files")).toObject();
+                    if (files.isEmpty()) {
+                        response = "HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    } else {
+                        const QString file_id = files.keys().first();
+                        const QJsonObject prepared{
+                            {QStringLiteral("sessionId"), QStringLiteral("session-1")},
+                            {QStringLiteral("files"), QJsonObject{{file_id, QStringLiteral("token-1")}}},
+                        };
+                        const auto payload = QJsonDocument(prepared).toJson(QJsonDocument::Compact);
+                        response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                                   + QByteArray::number(payload.size())
+                                   + "\r\nConnection: close\r\n\r\n" + payload;
+                    }
+                } else {
+                    response = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                }
+                socket->write(response);
+                socket->flush();
+                socket->disconnectFromHost();
+                QTimer::singleShot(0, socket, &QObject::deleteLater);
+            });
+            QObject::connect(socket, &QTcpSocket::disconnected, socket, [socket, buffer] {
+                delete buffer;
+                socket->deleteLater();
+            });
+        }
+    });
+
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const QString file_path = dir.filePath(QStringLiteral("localsend.bin"));
+    const QByteArray payload("falcon-localsend-payload");
+    QFile file(file_path);
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+    ASSERT_EQ(file.write(payload), payload.size());
+    file.close();
+
+    falcon::desktop::NearbyDevice device;
+    device.channel = QStringLiteral("LocalSend");
+    device.compatible = true;
+    device.name = QStringLiteral("Phone");
+    device.addresses = {QStringLiteral("127.0.0.1:%1").arg(server.serverPort())};
+    device.localsend_protocol = QStringLiteral("http");
+
+    falcon::desktop::LocalSendTransferService service;
+    bool finished = false;
+    falcon::desktop::LocalSendSendResult result;
+    service.send_file(device, file_path,
+                      [&](const falcon::desktop::LocalSendSendResult& value) {
+                          result = value;
+                          finished = true;
+                      });
+
+    QElapsedTimer timer;
+    timer.start();
+    while (!finished && timer.elapsed() < 5000) {
+        QApplication::processEvents(QEventLoop::AllEvents, 20);
+        QThread::msleep(5);
+    }
+    ASSERT_TRUE(finished);
+    EXPECT_TRUE(result.ok) << result.error.toStdString();
+    EXPECT_EQ(result.session_id, QStringLiteral("session-1"));
+    ASSERT_EQ(paths.size(), 2);
+    EXPECT_TRUE(paths.value(0).startsWith("/api/localsend/v2/prepare-upload"));
+    EXPECT_TRUE(paths.value(1).startsWith("/api/localsend/v2/upload"));
+
+    const QUrlQuery query(QUrl(paths.value(1)).query());
+    EXPECT_EQ(query.queryItemValue(QStringLiteral("sessionId")), QStringLiteral("session-1"));
+    EXPECT_EQ(query.queryItemValue(QStringLiteral("token")), QStringLiteral("token-1"));
+    const auto prepare = QJsonDocument::fromJson(bodies.value(0)).object();
+    const auto info = prepare.value(QStringLiteral("info")).toObject();
+    EXPECT_EQ(info.value(QStringLiteral("version")).toString(), QStringLiteral("2.0"));
+    EXPECT_EQ(info.value(QStringLiteral("protocol")).toString(), QStringLiteral("http"));
+    EXPECT_EQ(bodies.value(1), payload);
 }
 
 int main(int argc, char** argv)

@@ -38,6 +38,7 @@
 #include "main_window.hpp"
 #include "services/diagnostics_store.hpp"
 #include "services/diagnostics_uploader.hpp"
+#include "services/localsend_transfer_service.hpp"
 #include "utils/deep_link.hpp"
 #include "utils/single_instance.hpp"
 
@@ -144,6 +145,12 @@ int main(int argc, char* argv[])
     diagnostics_uploader->configure(upload_config);
     app.setProperty("falcon_diagnostics_uploader",
                     QVariant::fromValue<QObject*>(diagnostics_uploader));
+
+    // LAN-003: LocalSend v2 sender. HTTPS announcements are displayed but not
+    // used until their certificate fingerprint can be verified.
+    auto* localsend_transfer = new falcon::desktop::LocalSendTransferService(nullptr, &app);
+    app.setProperty("falcon_localsend_transfer",
+                    QVariant::fromValue<QObject*>(localsend_transfer));
 
     falcon::desktop::install_ui_fonts(app);
 
