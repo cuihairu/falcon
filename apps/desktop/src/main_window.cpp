@@ -20,6 +20,7 @@
 #include "pages/discovery_page.hpp"
 #include "pages/trash_page.hpp"
 #include "pages/settings_page.hpp"
+#include "platform/file_manager_entry.hpp"
 #include "pages/device_pages.hpp"
 #include "pages/social_pages.hpp"
 #include "dialogs/add_download_dialog.hpp"
@@ -1385,6 +1386,18 @@ void MainWindow::create_pages()
                     }
                 }
             });
+    connect(settings_page_, &SettingsPage::file_manager_entry_toggled, this,
+            [this](bool enabled) {
+                const bool applied = platform::set_file_manager_entry_enabled(enabled);
+                if (!applied) {
+                    settings_page_->set_file_manager_entry_enabled(false);
+                    return;
+                }
+                QSettings settings;
+                settings.beginGroup("desktop");
+                settings.setValue("file_manager_entry_enabled", enabled);
+                settings.endGroup();
+            });
     connect(settings_page_, &SettingsPage::stats_bar_toggled, this,
             [this](bool enabled) {
                 sync_status_position();
@@ -1404,6 +1417,19 @@ void MainWindow::create_pages()
                 QSettings settings;
                 settings.beginGroup("desktop");
                 settings.setValue("float_widget_enabled", enabled);
+                settings.endGroup();
+            });
+    connect(settings_page_, &SettingsPage::float_shape_changed, this,
+            [this](bool compact) {
+                if (speed_float_) speed_float_->setCompact(compact);
+            });
+    connect(speed_float_, &SpeedFloatWidget::compact_changed, this,
+            [this](bool compact) {
+                if (settings_page_) settings_page_->set_float_shape_compact(compact);
+                QSettings settings;
+                settings.beginGroup("desktop");
+                settings.setValue("float_shape", compact ? QStringLiteral("compact")
+                                                          : QStringLiteral("detail"));
                 settings.endGroup();
             });
     connect(settings_page_, &SettingsPage::settings_changed, this, [this]() {

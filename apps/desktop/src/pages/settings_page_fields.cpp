@@ -45,6 +45,14 @@ void SettingsPage::set_account_feature_enabled(bool enabled)
     }
 }
 
+void SettingsPage::set_file_manager_entry_enabled(bool enabled)
+{
+    if (file_manager_entry_checkbox_) {
+        const QSignalBlocker block(*file_manager_entry_checkbox_);
+        file_manager_entry_checkbox_->setChecked(enabled);
+    }
+}
+
 void SettingsPage::set_stats_bar_enabled(bool enabled)
 {
     if (status_position_buttons_)
@@ -94,6 +102,13 @@ void SettingsPage::set_float_show_total_progress(bool show)
 void SettingsPage::set_float_size_preset(int preset)
 {
     float_size_combo_->setCurrentIndex(qBound(0, preset, 2));
+}
+
+void SettingsPage::set_float_shape_compact(bool compact)
+{
+    if (!float_shape_combo_) return;
+    const QSignalBlocker block(*float_shape_combo_);
+    float_shape_combo_->setCurrentIndex(compact ? 0 : 1);
 }
 
 void SettingsPage::set_float_opacity_percent(int percent)
@@ -247,6 +262,11 @@ bool SettingsPage::is_cross_device_feature_enabled() const
            cross_device_feature_checkbox_->isChecked();
 }
 
+bool SettingsPage::is_file_manager_entry_enabled() const
+{
+    return file_manager_entry_checkbox_ && file_manager_entry_checkbox_->isChecked();
+}
+
 bool SettingsPage::is_account_feature_enabled() const
 {
     return account_feature_checkbox_ && account_feature_checkbox_->isChecked();
@@ -325,6 +345,11 @@ bool SettingsPage::is_float_show_total_progress() const
 int SettingsPage::get_float_size_preset() const
 {
     return float_size_combo_->currentIndex();
+}
+
+bool SettingsPage::is_float_shape_compact() const
+{
+    return !float_shape_combo_ || float_shape_combo_->currentIndex() == 0;
 }
 
 int SettingsPage::get_float_opacity_percent() const

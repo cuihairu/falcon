@@ -934,6 +934,7 @@ hr.soft { border: 0; border-top: 1px solid var(--divider); margin: 14px 0; }
   clip-path: polygon(25% 3%, 75% 3%, 100% 50%, 75% 97%, 25% 97%, 0 50%);
 }
 .fs-hex svg { width: 30px; height: 30px; }
+.fs-hex img { width: 24px; height: 24px; border-radius: 5px; object-fit: cover; }
 .fs-pill {
   display: inline-flex; align-items: baseline; gap: 3px; height: 30px; padding: 0 10px;
   margin-left: -5px; border: 1.5px solid var(--accent); border-radius: 7px;

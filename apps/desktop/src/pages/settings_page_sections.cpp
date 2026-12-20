@@ -183,6 +183,15 @@ QWidget* SettingsPage::create_feature_flags_section_widget()
     connect(account_feature_checkbox_, &QCheckBox::toggled, this,
             [this](bool checked) { emit account_feature_toggled(checked); });
 
+#ifdef Q_OS_WIN
+    file_manager_entry_checkbox_ = add_flag_row(
+        tr("在“此电脑”中显示 Falcon"),
+        tr("显示 Falcon 文件管理图标，点击后打开主界面。仅 Windows 可用，默认关闭。"));
+    file_manager_entry_checkbox_->setChecked(false);
+    connect(file_manager_entry_checkbox_, &QCheckBox::toggled, this,
+            [this](bool checked) { emit file_manager_entry_toggled(checked); });
+#endif
+
     return group;
 }
 
@@ -611,6 +620,18 @@ QWidget* SettingsPage::create_float_widget_section_widget()
     size_row->addWidget(float_size_combo_);
     size_row->addStretch();
     layout->addLayout(size_row);
+
+    auto* shape_row = new QHBoxLayout();
+    shape_row->addWidget(new QLabel(tr("形态"), this));
+    float_shape_combo_ = new QComboBox(this);
+    float_shape_combo_->addItem(tr("六边形紧凑形态"));
+    float_shape_combo_->addItem(tr("长方形详情形态"));
+    float_shape_combo_->setCurrentIndex(0);
+    connect(float_shape_combo_, &QComboBox::currentIndexChanged, this,
+            [this](int index) { emit float_shape_changed(index == 0); });
+    shape_row->addWidget(float_shape_combo_);
+    shape_row->addStretch();
+    layout->addLayout(shape_row);
 
     auto* opacity_row = new QHBoxLayout();
     opacity_row->addWidget(new QLabel(tr("透明度"), this));

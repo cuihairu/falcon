@@ -46,6 +46,7 @@ public:
     void set_clipboard_detection_delay(int delay_ms);
     void set_cross_device_feature_enabled(bool enabled);
     void set_account_feature_enabled(bool enabled);
+    void set_file_manager_entry_enabled(bool enabled);
     void set_stats_bar_enabled(bool enabled);
     void set_default_download_dir(const QString& path);
     void set_max_concurrent_downloads(int count);
@@ -80,6 +81,7 @@ public:
     void set_float_show_active_tasks(bool show);
     void set_float_show_total_progress(bool show);
     void set_float_size_preset(int preset);
+    void set_float_shape_compact(bool compact);
     void set_float_opacity_percent(int percent);
     void set_float_click_through(bool enable);
     void set_daemon_mode_enabled(bool enabled);
@@ -96,6 +98,7 @@ public:
     bool is_clipboard_monitoring_enabled() const;
     bool is_cross_device_feature_enabled() const;
     bool is_account_feature_enabled() const;
+    bool is_file_manager_entry_enabled() const;
     bool is_stats_bar_enabled() const;
 
     /**
@@ -182,6 +185,7 @@ public:
     bool is_float_show_active_tasks() const;
     bool is_float_show_total_progress() const;
     int get_float_size_preset() const;
+    bool is_float_shape_compact() const;
     int get_float_opacity_percent() const;
     bool is_float_click_through() const;
 
@@ -211,6 +215,7 @@ signals:
      * @param enabled true if account / share pages should be shown
      */
     void account_feature_toggled(bool enabled);
+    void file_manager_entry_toggled(bool enabled);
     void stats_bar_toggled(bool enabled);
 
     /**
@@ -218,6 +223,7 @@ signals:
      * @param enabled true if the float window should be shown
      */
     void float_widget_toggled(bool enabled);
+    void float_shape_changed(bool compact);
 
     /**
      * @brief Signal emitted when the theme mode is selected
@@ -292,6 +298,7 @@ private:
     // Feature flags (cross-device and account pages in the sidebar)
     QCheckBox* cross_device_feature_checkbox_ = nullptr;
     QCheckBox* account_feature_checkbox_ = nullptr;
+    QCheckBox* file_manager_entry_checkbox_ = nullptr;
     QButtonGroup* status_position_buttons_ = nullptr;
     QSpinBox* clipboard_delay_spin_;
 
@@ -337,6 +344,7 @@ private:
     QCheckBox* float_show_active_checkbox_;
     QCheckBox* float_show_progress_checkbox_;
     QComboBox* float_size_combo_;
+    QComboBox* float_shape_combo_ = nullptr;
     QSpinBox* float_opacity_spin_;
     QCheckBox* float_click_through_checkbox_;
 

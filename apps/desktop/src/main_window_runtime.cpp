@@ -6,6 +6,7 @@
  */
 
 #include "main_window.hpp"
+#include "platform/file_manager_entry.hpp"
 #include "widgets/top_bar.hpp"
 #include "widgets/status_bar.hpp"
 #include "widgets/speed_float_widget.hpp"
@@ -259,8 +260,12 @@ void MainWindow::load_settings()
         settings.value("cross_device_feature_enabled", true).toBool();
     const bool account_feature =
         settings.value("account_feature_enabled", true).toBool();
+    const bool file_manager_entry =
+        settings.value("file_manager_entry_enabled",
+                       platform::file_manager_entry_enabled()).toBool();
     settings_page_->set_cross_device_feature_enabled(cross_device_feature);
     settings_page_->set_account_feature_enabled(account_feature);
+    settings_page_->set_file_manager_entry_enabled(file_manager_entry);
     side_bar_->set_cross_device_visible(cross_device_feature);
     sync_account_navigation();
     const bool stats_bar_enabled = settings.value("stats_bar_enabled", true).toBool();
@@ -337,6 +342,11 @@ void MainWindow::load_settings()
         settings.value("float_show_total_progress", true).toBool());
     settings_page_->set_float_size_preset(
         settings.value("float_size_preset", 0).toInt()); // B21①: 默认紧凑档
+    const bool float_shape_compact =
+        settings.value("float_shape", QStringLiteral("compact")).toString() !=
+        QStringLiteral("detail");
+    settings_page_->set_float_shape_compact(float_shape_compact);
+    if (speed_float_) speed_float_->setCompact(float_shape_compact);
     settings_page_->set_float_opacity_percent(
         settings.value("float_opacity_percent", 90).toInt());
     settings_page_->set_float_click_through(
@@ -370,6 +380,8 @@ void MainWindow::save_settings() const
     QSettings settings;
     settings.beginGroup("desktop");
     settings.setValue("clipboard_monitoring_enabled", settings_page_->is_clipboard_monitoring_enabled());
+    settings.setValue("file_manager_entry_enabled",
+                      settings_page_->is_file_manager_entry_enabled());
     settings.setValue("clipboard_detection_delay_ms", settings_page_->get_clipboard_detection_delay());
     settings.setValue("default_download_dir", settings_page_->get_default_download_dir());
     settings.setValue("max_concurrent_downloads", settings_page_->get_max_concurrent_downloads());
@@ -404,6 +416,9 @@ void MainWindow::save_settings() const
                       settings_page_->is_float_show_total_progress());
     settings.setValue("float_size_preset",
                       settings_page_->get_float_size_preset());
+    settings.setValue("float_shape", settings_page_->is_float_shape_compact()
+                                      ? QStringLiteral("compact")
+                                      : QStringLiteral("detail"));
     settings.setValue("float_opacity_percent",
                       settings_page_->get_float_opacity_percent());
     settings.setValue("float_click_through",

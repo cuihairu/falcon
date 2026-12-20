@@ -891,6 +891,11 @@ QPushButton#navSection {
     padding-left: 10px;
     font-weight: 600;
 }
+QToolButton#navSectionArrow {
+    background: transparent;
+    border: none;
+    padding: 0;
+}
 QPushButton#navSection:hover, QPushButton#navSection:focus,
 QPushButton#transferRate:hover, QPushButton#transferRate:focus,
 QPushButton#statusAction:hover, QPushButton#statusAction:focus {

@@ -33,14 +33,16 @@ light / dark / system modes and table & card task views. The screenshots below
 are exported from that prototype:
 
 <p align="center">
-  <img src="docs/public/design/ui-next/screens/warm-dark/023-download-table.png" alt="Downloads · table view (warm dark)" width="49%"/>
-  <img src="docs/public/design/ui-next/screens/warm-light/001-download-table.png" alt="Downloads · table view (warm light)" width="49%"/>
+  <img src="docs/public/design/ui-next/screens/warm-dark/048-settings-current.png" alt="Falcon settings · current warm dark prototype" width="49%"/>
+  <img src="docs/public/design/ui-next/screens/warm-light/026-settings-current.png" alt="Falcon settings · current warm light prototype" width="49%"/>
 </p>
 
-The full gallery (25 screens × three themes × light/dark, 150 shots) lives in
+The full gallery (25 core screens × three themes × light/dark, 150 shots) lives in
 [`docs/public/design/ui-next/screens/`](docs/public/design/ui-next/screens/) and on the
 [docs site](https://cuihairu.github.io/falcon/). The design notes and decisions are
-in [docs/design/ui-next/README.zh.md](docs/design/ui-next/README.zh.md).
+in [docs/design/ui-next/README.zh.md](docs/design/ui-next/README.zh.md). The two
+current warm settings references above are maintained alongside that historical
+gallery.
 
 ## Features
 

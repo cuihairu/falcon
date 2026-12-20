@@ -46,14 +46,8 @@ public:
     void set_colors(const ThemeTokens& colors)
     {
         colors_ = colors;
-        // Use the same vector silhouette and coordinates as .fs-hex.
-        const auto svg = QStringLiteral(
-            "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'>"
-            "<path fill='#fff' d='M16 3.4c3.6 3.2 5.3 8.1 4.6 13.3l-2.1 4.2h-5L11.4 16.7C10.7 11.5 12.4 6.6 16 3.4Z'/>"
-            "<circle cx='16' cy='12' r='2.4' fill='%1'/>"
-            "<path fill='#fff' d='M11.5 17.2 8.2 20.4l4.2-.9M20.5 17.2l3.3 3.2-4.2-.9M13.4 21.4l2.6 5 2.6-5Z' opacity='.85'/>"
-            "</svg>").arg(colors.accent.name());
-        rocket_.load(svg.toUtf8());
+        // Use the same Falcon application mark as the title bar and tray.
+        rocket_.load(QStringLiteral(":/icons/falcon.svg"));
         update();
     }
 
@@ -96,7 +90,7 @@ protected:
         p.setBrush(wash);
         p.drawPolygon(QPolygonF{{11.5, 1.56}, {34.5, 1.56}, {46, 26},
                                 {34.5, 50.44}, {11.5, 50.44}, {0, 26}});
-        rocket_.render(&p, QRectF(8, 11, 30, 30));
+        rocket_.render(&p, QRectF(10, 14, 24, 24));
 
         p.setPen(accent);
         p.setFont(number_font_);
@@ -327,6 +321,7 @@ void SpeedFloatWidget::set_click_through(bool enable)
 
 void SpeedFloatWidget::setCompact(bool compact)
 {
+    if (compact_ == compact && compact_button_->isVisible() == compact) return;
     if (!compact && compact_ && isVisible()) {
         compact_position_ = pos();
         restore_compact_position_ = true;
@@ -341,6 +336,7 @@ void SpeedFloatWidget::setCompact(bool compact)
         restore_compact_position_ = false;
     }
     sync_layout_size();
+    emit compact_changed(compact_);
 }
 
 void SpeedFloatWidget::refresh_display()

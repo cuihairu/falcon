@@ -18,6 +18,7 @@
 #include <QScrollArea>
 #include <QButtonGroup>
 #include <QFrame>
+#include <QToolButton>
 
 namespace falcon::desktop {
 
@@ -169,8 +170,12 @@ QWidget* SideBar::add_section(const QString& key, const QString& title, bool ope
     header->setCheckable(true);
     header->setCursor(Qt::PointingHandCursor);
     const auto pref = QStringLiteral("desktop/nav/") + key;
-    auto* arrow = new QLabel(header);
+    auto* arrow = new QToolButton(header);
+    arrow->setObjectName("navSectionArrow");
     arrow->setAttribute(Qt::WA_TransparentForMouseEvents);
+    arrow->setAutoRaise(true);
+    arrow->setFixedSize(20, 20);
+    arrow->setIconSize(QSize(14, 14));
     auto* row = new QHBoxLayout(header);
     row->setContentsMargins(0, 0, 10, 0);
     row->addStretch();
@@ -183,7 +188,9 @@ QWidget* SideBar::add_section(const QString& key, const QString& title, bool ope
     layout->addWidget(entries);
     sections_->addWidget(section);
     const auto sync = [arrow, entries](bool expanded) {
-        arrow->setText(expanded ? QStringLiteral("⌄") : QStringLiteral("›"));
+        arrow->setIcon(icons::themed(expanded ? icons::Id::ChevronDown
+                                              : icons::Id::ChevronRight,
+                                     icons::ColorRole::TextSecondary));
         entries->setVisible(expanded);
     };
     header->setChecked(QSettings().value(pref, open).toBool());

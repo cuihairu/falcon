@@ -95,8 +95,9 @@
 
     <div class="spacer"></div>
 
-    <button id="messagesButton" aria-label="消息" title="消息"><svg class="ico" viewBox="0 0 24 24"><use href="#i-message"/></svg><span id="messageBadge">2</span></button>
-    <button class="profile-link" data-go="account" title="我的账号" aria-label="我的账号"><svg class="ico" viewBox="0 0 24 24"><use href="#i-user"/></svg></button>
+    <button id="messagesButton" hidden aria-label="消息" title="消息"><svg class="ico" viewBox="0 0 24 24"><use href="#i-message"/></svg><span id="messageBadge">2</span></button>
+    <button class="profile-link" hidden data-go="account" title="我的账号" aria-label="我的账号"><svg class="ico" viewBox="0 0 24 24"><use href="#i-user"/></svg></button>
+    <button class="btn sm" id="signInEntry" data-go="login">登录</button>
     <div class="win-ctl">
       <button class="icon-btn">─</button><button class="icon-btn">□</button><button class="icon-btn">×</button>
     </div>
@@ -138,7 +139,7 @@
         <div class="nav-item" data-screen="cross-device"><svg viewBox="0 0 24 24" class="ico"><use href="#i-devices"/></svg>跨设备</div>
         <div class="nav-item" data-screen="nas-nodes"><svg viewBox="0 0 24 24" class="ico"><use href="#i-server"/></svg>我的设备</div>
       </details>
-      <details class="nav-group" data-group="social">
+      <details class="nav-group" data-group="social" hidden>
         <summary class="g-title">账号与社交<svg viewBox="0 0 24 24" class="ico"><use href="#i-chevron-right"/></svg></summary>
         <div class="nav-item" data-screen="profile"><svg viewBox="0 0 24 24" class="ico"><use href="#i-user"/></svg>我的主页</div>
         <div class="nav-item" data-screen="account"><svg viewBox="0 0 24 24" class="ico"><use href="#i-user"/></svg>我的账号</div>
@@ -431,7 +432,7 @@
       <section class="screen" data-screen="account">
         <div class="page-head">
           <div><h1>账号</h1></div>
-          <div class="spacer"></div><button class="btn sm" data-go="login">切换账号</button>
+          <div class="spacer"></div><button class="btn sm" data-go="login">切换账号</button><button class="btn sm ghost" id="signOut">退出登录</button>
         </div>
 
         <div class="section-card">
@@ -767,7 +768,8 @@
             <div class="m-group"><label class="g-label" for="loginEmail" style="display:block">邮箱</label><input class="input" id="loginEmail" type="email" autocomplete="email" style="width:100%" placeholder="请输入邮箱"></div>
             <div class="m-group"><label class="g-label" for="loginCode" style="display:block">验证码</label><div class="row"><input class="input" id="loginCode" inputmode="numeric" autocomplete="one-time-code" style="flex:1" placeholder="请输入邮件验证码"><button class="btn">发送验证码</button></div></div>
             <button class="btn primary" style="width:100%;justify-content:center">登录 / 注册</button>
-            <div class="center muted tiny" style="margin-top:12px">没收到邮件？请检查垃圾邮件文件夹。</div>
+            <div class="center muted tiny" style="margin-top:12px">原型演示，无需填写真实邮箱或验证码。</div>
+            <div class="row" style="justify-content:center;margin-top:12px"><button class="btn sm ghost" data-back>取消</button><button class="btn sm" id="demoLogin">使用示例账号</button></div>
           </div>
         </div>
       </section>
@@ -851,36 +853,34 @@
               <div class="muted tiny" style="margin-top:10px">常驻、状态一眼可见、不打断当前工作。</div>
             </div>
             <div class="section-card">
-              <h3>悬浮速度窗 · 两态</h3>
-              <div class="fs-demo">
-                <div class="fs-state">
-                  <div class="muted tiny" style="margin-bottom:8px">① 默认：迷你胶囊</div>
-                  <div class="fs-mini" data-fs-toggle title="点击展开详情">
-                    <div class="fs-hex">
-                      <svg viewBox="0 0 32 32" aria-hidden="true">
-                        <path fill="currentColor" d="M16 3.4c3.6 3.2 5.3 8.1 4.6 13.3l-2.1 4.2h-5L11.4 16.7C10.7 11.5 12.4 6.6 16 3.4Z"/>
-                        <circle cx="16" cy="12" r="2.4" fill="var(--accent)"/>
-                        <path fill="currentColor" d="M11.5 17.2 8.2 20.4l4.2-.9M20.5 17.2l3.3 3.2-4.2-.9M13.4 21.4l2.6 5 2.6-5Z" opacity=".85"/>
-                      </svg>
-                    </div>
-                    <div class="fs-pill"><b>3.7</b><span>MB/s</span><i class="fs-up">↑</i></div>
-                  </div>
-                  <div class="muted tiny" style="margin-top:8px">六边形图标 + 单行速度，置顶且不遮挡内容；在托盘菜单里开关。</div>
-                </div>
-                <div class="fs-state">
-                  <div class="muted tiny" style="margin-bottom:8px">② 点击胶囊展开：详细卡片</div>
-                  <div class="fly-speed">
-                    <div class="fs-head">Falcon <span class="fs-dot"></span><span class="right fs-collapse" data-fs-collapse>−</span></div>
-                    <div class="fs-speed"><span>↓ 14.6 MB/s</span><span>↑ 1.2 MB/s</span></div>
-                    <div class="mini-progress"><i style="width:57%"></i></div>
-                    <div class="fs-foot">4 个任务 · 点击展开主界面</div>
-                  </div>
+              <h3>悬浮速度窗 · 六边形紧凑形态</h3>
+              <div class="fs-state fs-active">
+                <div class="fs-mini" title="点击展开详情">
+                  <div class="fs-hex"><img src="falcon.svg" alt="Falcon"></div>
+                  <div class="fs-pill"><b>3.7</b><span>MB/s</span><i class="fs-up">↑</i></div>
                 </div>
               </div>
-              <div class="muted tiny" style="margin-top:10px">两态共用同一窗口：默认收起为胶囊，点击展开为详细卡片并记住位置；始终置顶、可拖动。</div>
+              <div class="muted tiny" style="margin-top:10px">六边形 Falcon 图标 + 单行速度。启用悬浮窗后只显示这一种形态，点击可切换到详情形态。</div>
             </div>
             <div class="notice"><span class="ni"><svg viewBox="0 0 24 24" class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>macOS 不走 Windows 托盘：改为菜单栏图标 + 下拉菜单，遵循 macOS 状态栏规范；此版本只标注差异，不出 macOS 图。</div></div>
           </div>
+        </div>
+      </section>
+
+      <!-- ===== Windows 悬浮速度窗详情形态（仅 Windows） ===== -->
+      <section class="screen" data-screen="float-detail">
+        <div class="page-head"><div><h1>Windows 悬浮速度窗 · 长方形详情形态</h1></div><div class="spacer"></div><span class="tag gray">Windows only</span></div>
+        <div class="section-card" style="max-width:360px">
+          <h3>长方形详情形态</h3>
+          <div class="fs-state fs-active">
+            <div class="fly-speed">
+              <div class="fs-head">Falcon <span class="fs-dot"></span><span class="right fs-collapse">−</span></div>
+              <div class="fs-speed"><span>↓ 14.6 MB/s</span><span>↑ 1.2 MB/s</span></div>
+              <div class="mini-progress"><i style="width:57%"></i></div>
+              <div class="fs-foot">4 个任务 · 点击展开主界面</div>
+            </div>
+          </div>
+          <div class="muted tiny" style="margin-top:10px">显示上下行速度、总进度和主界面入口。它与六边形紧凑形态互斥显示，可在设置中切换。</div>
         </div>
       </section>
 

@@ -50,7 +50,7 @@ pnpm docs:build
 
 当前唯一维护的桌面设计是 [`../design/ui-next/`](../design/ui-next/)：一个 25 屏静态交互原型。导出图位于 [`../public/design/ui-next/screens/`](../public/design/ui-next/screens/)：3 主题色 × 亮暗 × 25 屏 = 150 张 PNG，文档中的设计图统一引用这里。
 
-![Falcon 下载中 · 列表视图（暖橙默认）](../public/design/ui-next/screens/warm-light/001-download-table.png)
+![Falcon 设置 · 当前暖橙原型](../public/design/ui-next/screens/warm-light/026-settings-current.png)
 
 原型的审查说明与设计决策见 [`../design/ui-next/README.zh.md`](../design/ui-next/README.zh.md)。
 

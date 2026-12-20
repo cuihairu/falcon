@@ -559,6 +559,29 @@
   /* ---------- 界面导航 ---------- */
   var screens = Array.prototype.slice.call(document.querySelectorAll(".screen"));
   var navItems = Array.prototype.slice.call(document.querySelectorAll(".nav-item"));
+  const social = $('.nav-group[data-group="social"]');
+  const privateScreens = new Set(all('.nav-item',social).map(item=>item.dataset.screen));
+  privateScreens.add('edit-profile');
+  let signedIn=false;
+  try { signedIn=localStorage.getItem('falcon.demo.signedIn')==='yes'; } catch {}
+  function updateAccountUI() {
+    social.hidden = $('#messagesButton').hidden = $('.profile-link').hidden = !signedIn;
+    $('#signInEntry').hidden = signedIn;
+    for (const option of picker.options) option.hidden=!signedIn && privateScreens.has(option.value);
+  }
+  function setSignedIn(value) {
+    signedIn=value;
+    try { localStorage.setItem('falcon.demo.signedIn',value?'yes':'no'); } catch {}
+    $('#loginEmail').value=$('#loginCode').value='';
+    updateAccountUI();
+    showScreen(value?'account':view,true);
+  }
+  $('#signOut').onclick=()=>setSignedIn(false);
+  $('#demoLogin').onclick=$('.primary',screen('login')).onclick=()=>setSignedIn(true);
+  $('#loginCode').nextElementSibling.onclick=()=>{
+    $('#loginCode').value='123456';
+    $('#loginCode').focus();
+  };
   for (const group of all('.side-scroll .nav-group')) {
     const key = 'falcon.nav.' + group.dataset.group;
     try { const saved=localStorage.getItem(key); if(saved) group.open=saved==='open'; } catch {}
@@ -572,6 +595,9 @@
   function navKeyFor(name) { return NAV_ALIAS[name] || name; }
 
   function showScreen(name, fromNav) {
+    if (!signedIn && privateScreens.has(name) && !(name==='profile' && catalog.isPublicProfile())) {
+      name='login';
+    }
     var target = screens.filter(function (s) { return s.getAttribute("data-screen") === name; })[0];
     if (!target) return;
     closeSearch();
@@ -692,7 +718,7 @@
     section.innerHTML='<h3>'+name+'</h3>'+content;
     return section;
   }
-  const general=category('常规','<div class="setting-row">启动时打开<select class="input" aria-label="启动页面"><option>下载任务</option><option>上次页面</option></select></div><div class="setting-row">关闭时最小化到托盘<button class="switch on" data-sw aria-label="关闭时最小化到托盘"></button></div>');
+  const general=category('常规','<div class="setting-row">启动时打开<select class="input" aria-label="启动页面"><option>下载任务</option><option>上次页面</option></select></div><div class="setting-row">关闭时最小化到托盘<button class="switch on" data-sw aria-label="关闭时最小化到托盘"></button></div><div class="setting-row"><span>在“此电脑”中显示 Falcon <small class="muted">仅 Windows</small></span><button class="switch" data-sw aria-label="在此电脑中显示 Falcon"></button></div>');
   const storage=category('存储','<div class="setting-row">管理存储节点<button class="btn sm" data-go="nas-nodes">设备与节点</button></div>');
   const folder=$('.setting-row',original[2]);
   $('h3',storage).after(folder);
@@ -1149,7 +1175,7 @@
   }
 
 
-  // 悬浮速度窗：迷你胶囊 ↔ 详细卡片，点击时标注当前态
+  // 悬浮速度窗：原型分别展示两种互斥形态，产品通过设置切换默认形态
   document.querySelectorAll("[data-fs-toggle], [data-fs-collapse]").forEach(function (el) {
     el.addEventListener("click", function () {
       var demo = el.closest(".fs-demo");
@@ -1165,7 +1191,9 @@
     if (e.target.matches('input, textarea, select') || $('dialog[open]')) return;
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     var current = screens.findIndex(function (s) { return s.classList.contains("active"); });
-    var next = e.key === "ArrowRight" ? current + 1 : current - 1;
+    const step = e.key === "ArrowRight" ? 1 : -1;
+    var next = current + step;
+    while (screens[next] && picker.options[next].hidden) next+=step;
     if (next < 0 || next >= screens.length) return;
     var name = screens[next].getAttribute("data-screen");
     showScreen(name);
@@ -1190,6 +1218,7 @@
     }
   });
   setupNearby(showScreen);
+  updateAccountUI();
   var initialScreen = params.get("screen");
   showScreen(initialScreen==='seeding'?'uploading':initialScreen || view);
   scenario.onchange();

@@ -91,6 +91,7 @@ signals:
 
     /// 右键菜单「关闭浮窗」(宿主负责隐藏 + 持久化关闭状态)
     void close_requested();
+    void compact_changed(bool compact);
 
     /// 詳情卡片底部点击请求显示主窗口
     void open_main_requested();

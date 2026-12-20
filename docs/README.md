@@ -51,7 +51,7 @@ The build output is written to `docs/.vitepress/dist/`.
 
 The only maintained desktop design is [`design/ui-next/`](design/ui-next/): a static interactive prototype with 25 screens. Exported screenshots live in [`public/design/ui-next/screens/`](public/design/ui-next/screens/) — 3 accent themes × light/dark × 25 screens = 150 PNGs; all design images in the docs reference this folder.
 
-![Falcon downloading · table view (warm, default)](public/design/ui-next/screens/warm-light/001-download-table.png)
+![Falcon settings · current warm prototype](public/design/ui-next/screens/warm-light/026-settings-current.png)
 
 The prototype's authoring notes and design decisions are in [`design/ui-next/README.zh.md`](design/ui-next/README.zh.md).
 

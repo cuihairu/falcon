@@ -59,6 +59,7 @@ set(SOURCES
     src/main_window.cpp
     src/main_window_runtime.cpp
     src/services/autostart.cpp
+    src/platform/file_manager_entry.hpp
     src/widgets/top_bar.cpp
     src/widgets/status_bar.cpp
     src/widgets/speed_float_widget.cpp
@@ -116,6 +117,12 @@ set(SOURCES
     src/services/group_key_service.cpp
     src/ipc/http_server.cpp
 )
+
+if(WIN32)
+    list(APPEND SOURCES src/platform/windows/file_manager_entry.cpp)
+else()
+    list(APPEND SOURCES src/platform/portable/file_manager_entry.cpp)
+endif()
 
 # 设备传输与同步服务是生产程序和多组回归测试共用的实现。
 # 单独编译为内部库，避免每个测试目标重新编译同一批 QObject/存储代码。

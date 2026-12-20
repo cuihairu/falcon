@@ -93,6 +93,8 @@ void SettingsPage::reset_to_defaults()
     // user opts out of a group instead of opting back in to it.
     set_cross_device_feature_enabled(true);
     set_account_feature_enabled(true);
+    set_file_manager_entry_enabled(false);
+    if (file_manager_entry_checkbox_) emit file_manager_entry_toggled(false);
     set_stats_bar_enabled(true);
 
 
