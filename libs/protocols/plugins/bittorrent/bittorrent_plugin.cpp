@@ -827,12 +827,23 @@ void BitTorrentHandler::cancel(DownloadTask::Ptr task) {
 
 void BitTorrentHandler::set_global_upload_speed_limit(BytesPerSecond limit) {
 #ifdef FALCON_USE_LIBTORRENT
-    libtorrent::settings_pack settings;
     const auto bounded = std::min<BytesPerSecond>(
         limit, static_cast<BytesPerSecond>(std::numeric_limits<int>::max()));
+
+    libtorrent::settings_pack settings;
     settings.set_int(libtorrent::settings_pack::upload_rate_limit,
                      static_cast<int>(bounded));
     session_.apply_settings(std::move(settings));
+
+    // libtorrent intentionally exempts local peers from the session-global
+    // rate limiter. Falcon's global upload limit is a product-wide limit, so
+    // keep the built-in local peer class in sync with the same cap. Setting
+    // only upload_limit leaves local downloads unchanged.
+    auto local_peer = session_.get_peer_class(
+        libtorrent::session::local_peer_class_id);
+    local_peer.upload_limit = static_cast<int>(bounded);
+    session_.set_peer_class(libtorrent::session::local_peer_class_id,
+                            local_peer);
 #else
     (void)limit;
 #endif

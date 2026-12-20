@@ -225,13 +225,15 @@ struct SeedSession {
     std::thread thread;
     TaskId taskId = 0;
 
-    std::string start(std::size_t payloadSize, const std::string& fileName) {
+    std::string start(std::size_t payloadSize, const std::string& fileName,
+                      BytesPerSecond uploadLimit = 0) {
         payload = makeRandomPayload(payloadSize);
         dataFile = dir.path() / fileName;
         writeFile(dataFile, payload);
         metaPath = dir.path() / (fileName + ".torrent");
         std::string magnet = createTorrentFile(dataFile, metaPath);
 
+        handler.set_global_upload_speed_limit(uploadLimit);
         handler.configure_private_mode();
         handler.set_listen_interfaces("127.0.0.1:0");
         uint16_t port = 0;
@@ -360,6 +362,34 @@ TEST(BitTorrentSeedingE2E, MagnetLeechFromLocalSeedCompletesAndUploads) {
     seed.stop();
     EXPECT_EQ(seed.task->status(), TaskStatus::Completed);
     EXPECT_EQ(seed.task->get_seed_info().stop_reason, "manual");
+}
+
+TEST(BitTorrentSeedingE2E, GlobalUploadLimitAppliesToLocalPeer) {
+    SeedSession seed;
+    constexpr BytesPerSecond kUploadLimit = 16 * 1024;
+    constexpr std::size_t kPayloadSize = 256 * 1024;
+    const auto started = std::chrono::steady_clock::now();
+    const std::string magnet = seed.start(kPayloadSize, "falcon_seed_limit.bin",
+                                          kUploadLimit);
+    ASSERT_FALSE(magnet.empty()) << "seed 启动失败（监听端口未就绪）";
+
+    LeechSession leech;
+    leech.start(magnet + "&x.pe=127.0.0.1:" +
+                std::to_string(seed.handler.listen_port()));
+    ASSERT_TRUE(leech.wait(std::chrono::seconds(45)))
+        << "限速场景 leech 未在超时窗口内完成";
+
+    assertLeechResult(leech, seed, seed.dir.path() / "falcon_seed_limit.bin");
+    const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::steady_clock::now() - started);
+    // 256 KiB at 16 KiB/s needs materially longer than an unlimited loopback
+    // transfer. Keep margin for the limiter's initial burst and CI jitter.
+    EXPECT_GE(elapsed.count(), 4)
+        << "局域网 peer 似乎绕过了全局上传限速，耗时 " << elapsed.count()
+        << " 秒";
+
+    seed.stop();
+    EXPECT_EQ(seed.task->status(), TaskStatus::Completed);
 }
 
 TEST(BitTorrentSeedingE2E, MeterAccessorsMissReturnsZero) {
