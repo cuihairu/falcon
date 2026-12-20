@@ -213,7 +213,10 @@ QList<NearbyDevice> NearbyCache::devices(Time now)
         if (ptr.type != PTR) continue;
         NearbyDevice item;
         item.instance = QString::fromLatin1(ptr.target.toHex());
-        item.channel = service_index(ptr.owner) == 0 ? QStringLiteral("Falcon") : QStringLiteral("网络存储");
+        const int announced_service = service_index(ptr.owner);
+        item.channel = announced_service == 0 ? QStringLiteral("Falcon") : QStringLiteral("网络存储");
+        if (announced_service > 0 && announced_service <= storageServices.size())
+            item.service_types.insert(QString::fromLatin1(storageServices[announced_service - 1]));
         const Record* srv = nullptr;
         for (const auto& record : std::as_const(records_)) {
             if (record.owner != ptr.target) continue;

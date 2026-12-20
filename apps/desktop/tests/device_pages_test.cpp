@@ -17,6 +17,7 @@
 #include "dialogs/flow_dialogs.hpp"
 #include "services/account_client.hpp"
 #include "services/local_store.hpp"
+#include "services/nearby_browser.hpp"
 #include "services/storage_service.hpp"
 #include "support/fake_accountd.hpp"
 #include "utils/qr_code.hpp"
@@ -3082,6 +3083,75 @@ TEST_F(AddNodeDialogTest, FooterButtonFormsMatchPrototype)
     // 页脚三钮可见且落在弹层可见区内（同 add 弹层判据）
     const QPoint test_bottom = test_button->mapTo(&dialog, QPoint(0, test_button->height()));
     EXPECT_LE(test_bottom.y(), dialog.height());
+}
+
+// LAN-004: a discovered storage candidate is only persisted after the real
+// connection test succeeds. Clicking save before authentication emits nothing.
+TEST_F(AddNodeDialogTest, DiscoveredStorageRequiresAuthenticationBeforeSave)
+{
+    falcon::desktop::NearbyDevice candidate;
+    candidate.name = QStringLiteral("书房 NAS");
+    candidate.channel = QStringLiteral("网络存储");
+    candidate.addresses = {QStringLiteral("192.168.1.20:445")};
+    candidate.service_types.insert(QStringLiteral("_smb._tcp.local"));
+
+    falcon::desktop::proto::AddNodeDialog dialog;
+    dialog.apply_discovered_storage(candidate);
+
+    bool saved = false;
+    falcon::desktop::proto::NodeDraft saved_draft;
+    QObject::connect(&dialog, &falcon::desktop::proto::AddNodeDialog::save_requested,
+                     [&saved, &saved_draft](const falcon::desktop::proto::NodeDraft& draft) {
+                         saved = true;
+                         saved_draft = draft;
+                     });
+
+    QPushButton* save = nullptr;
+    for (auto* button : dialog.findChildren<QPushButton*>()) {
+        if (button->text() == QStringLiteral("保存配置")) save = button;
+    }
+    ASSERT_NE(save, nullptr);
+    EXPECT_FALSE(save->isEnabled());
+    save->click();
+    EXPECT_FALSE(saved);
+
+    dialog.set_connection_verified(true);
+    EXPECT_TRUE(save->isEnabled());
+    save->click();
+    EXPECT_TRUE(saved);
+    EXPECT_EQ(saved_draft.protocol, QStringLiteral("SMB"));
+    EXPECT_EQ(saved_draft.endpoint, QStringLiteral("smb://192.168.1.20:445"));
+}
+
+// LAN-004: discovery cannot turn a NAS candidate into a task-capable
+// FalconDaemon node, either through the protocol field or the preset buttons.
+TEST_F(AddNodeDialogTest, DiscoveredStorageCannotSwitchToTaskNodePreset)
+{
+    falcon::desktop::NearbyDevice candidate;
+    candidate.name = QStringLiteral("书房 NAS");
+    candidate.channel = QStringLiteral("网络存储");
+    candidate.addresses = {QStringLiteral("192.168.1.20:445")};
+    candidate.service_types.insert(QStringLiteral("_smb._tcp.local"));
+
+    falcon::desktop::proto::AddNodeDialog dialog;
+    dialog.apply_discovered_storage(candidate);
+
+    QLineEdit* protocol = nullptr;
+    for (auto* edit : dialog.findChildren<QLineEdit*>()) {
+        if (edit->text() == QStringLiteral("SMB")) protocol = edit;
+    }
+    ASSERT_NE(protocol, nullptr);
+    EXPECT_TRUE(protocol->isReadOnly());
+    EXPECT_FALSE(protocol->isEnabled());
+
+    QPushButton* daemon_preset = nullptr;
+    for (auto* button : dialog.findChildren<QPushButton*>()) {
+        if (button->text() == QStringLiteral("Falcon Daemon")) daemon_preset = button;
+    }
+    ASSERT_NE(daemon_preset, nullptr);
+    EXPECT_FALSE(daemon_preset->isEnabled());
+    daemon_preset->click();
+    EXPECT_EQ(protocol->text(), QStringLiteral("SMB"));
 }
 
 // 托盘右键菜单装配（原型 ui-next tray-windows 屏）：项集/顺序/文案逐项

@@ -36,6 +36,7 @@ namespace falcon::desktop {
 // 前向声明
 enum class DownloadViewMode : int;
 struct NasNode;
+struct NearbyDevice;
 
 class SideBar;
 class TopBar;
@@ -189,7 +190,7 @@ private:
     // ui-next 弹层入口（本地闭环：数据落 LocalStore）
     void open_show_code_dialog(const QString& purpose = QStringLiteral("airdrop"));
     void open_pair_code_dialog(const QString& endpoint = QString());
-    void open_add_node_dialog();
+    void open_add_node_dialog(const NearbyDevice* candidate = nullptr);
     /// 向 Falcon Daemon 节点下发任务（todo NAS-009）：弹 DispatchTaskDialog
     /// 收 URL/保存目录，经 Falcon JSON-RPC 提交节点执行
     void open_dispatch_task_dialog(const NasNode& node);

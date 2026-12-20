@@ -31,6 +31,7 @@ namespace falcon {
 namespace desktop {
 class ExtractionService;
 class AccountClient;
+struct NearbyDevice;
 }
 }
 
@@ -190,6 +191,14 @@ class AddNodeDialog : public QDialog
 public:
     explicit AddNodeDialog(QWidget* parent = nullptr);
 
+    /// LAN-004: pre-fill from a discovered mDNS storage candidate. Protocol is
+    /// locked to the announced storage service and cannot become a task-capable
+    /// FalconDaemon node. Saving stays disabled until authentication succeeds.
+    void apply_discovered_storage(const falcon::desktop::NearbyDevice& device);
+    void set_connection_verified(bool verified);
+    bool connection_verified() const { return connection_verified_; }
+    bool discovered_storage_mode() const { return discovered_storage_; }
+
 signals:
     void test_connection_requested(const NodeDraft& draft);
     void save_requested(const NodeDraft& draft);
@@ -207,6 +216,10 @@ private:
     QLineEdit* secret_key_edit_ = nullptr;
     QLineEdit* region_edit_ = nullptr;
     QLineEdit* bucket_edit_ = nullptr;
+    QPushButton* save_button_ = nullptr;
+    QList<QPushButton*> preset_buttons_;
+    bool discovered_storage_ = false;
+    bool connection_verified_ = false;
 
     NodeDraft draft() const;
 };

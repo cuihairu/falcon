@@ -954,44 +954,68 @@ void MainWindow::poll_device_transfers()
     }));
 }
 
-void MainWindow::open_add_node_dialog()
+void MainWindow::open_add_node_dialog(const NearbyDevice* candidate)
 {
     proto::AddNodeDialog dialog(this);
+    const bool discovered = candidate != nullptr;
+    if (discovered) dialog.apply_discovered_storage(*candidate);
+
+    QString pending_test_name;
+    connect(storage_service_.get(), &StorageService::connection_tested, &dialog,
+            [this, &dialog, &pending_test_name](const QString& name, const QString& status,
+                                                const QString& message) {
+                if (name != pending_test_name) return;
+                pending_test_name.clear();
+                const bool ok = status == QStringLiteral("connected");
+                // LAN-004: auth result is written back to the dialog; a failed
+                // test leaves the discovered candidate unsaved.
+                dialog.set_connection_verified(ok);
+                if (ok) {
+                    QMessageBox::information(this, tr("测试连接"), tr("连接成功。"));
+                } else {
+                    QMessageBox::warning(this, tr("测试连接"),
+                                         tr("测试结论：%1").arg(message));
+                }
+            });
+
     connect(&dialog, &proto::AddNodeDialog::test_connection_requested, this,
-            [this](const proto::NodeDraft& draft) {
-                // 真实连接探活（NAS-004/005）：结果经 connection_tested 异步回传
+            [this, &dialog, &pending_test_name, discovered](const proto::NodeDraft& draft) {
                 const QString status_key = draft.protocol.toLower();
                 if (!storage_service_->test_connection_supported(status_key)) {
+                    pending_test_name.clear();
+                    dialog.set_connection_verified(false);
                     QMessageBox::warning(this, tr("测试连接"),
                                          tr("该协议暂不支持真实连接测试（当前支持 WebDAV/S3/SFTP/SMB）。"));
                     return;
                 }
+                pending_test_name = discovered ? QStringLiteral("lan-storage-test")
+                                               : QStringLiteral("node-test");
                 CloudStorageConfig config;
-                config.name = QStringLiteral("node-test");
+                config.name = pending_test_name;
                 config.protocol = status_key;
                 config.endpoint = draft.endpoint;
                 config.access_key = draft.access_key;
                 config.secret_key = draft.secret_key;
                 config.region = draft.region;
                 config.bucket = status_key == QStringLiteral("s3") ? draft.bucket : QString();
-                // 一次性回执（对话框可反复打开，避免连接累积）
-                connect(storage_service_.get(), &StorageService::connection_tested,
-                        this,
-                        [this](const QString&, const QString& status, const QString& message) {
-                            if (status == QStringLiteral("connected")) {
-                                QMessageBox::information(this, tr("测试连接"),
-                                                         tr("连接成功。"));
-                            } else {
-                                QMessageBox::warning(this, tr("测试连接"),
-                                                     tr("测试结论：%1").arg(message));
-                            }
-                        },
-                        static_cast<Qt::ConnectionType>(Qt::AutoConnection
-                                                        | Qt::SingleShotConnection));
                 storage_service_->test_connection(config);
             });
+
     connect(&dialog, &proto::AddNodeDialog::save_requested, this,
-            [this](const proto::NodeDraft& draft) {
+            [this, &dialog, discovered](const proto::NodeDraft& draft) {
+                if (discovered) {
+                    if (!dialog.connection_verified()) {
+                        QMessageBox::warning(this, tr("保存配置"),
+                                             tr("未通过认证的存储候选不会保存。"));
+                        return;
+                    }
+                    if (draft.protocol.compare(QStringLiteral("FalconDaemon"),
+                                               Qt::CaseInsensitive) == 0) {
+                        QMessageBox::warning(this, tr("保存配置"),
+                                             tr("发现的存储不能保存为可执行任务的节点。"));
+                        return;
+                    }
+                }
                 NasNode node;
                 node.name = draft.name;
                 node.protocol = draft.protocol;
@@ -1000,7 +1024,10 @@ void MainWindow::open_add_node_dialog()
                 node.secret_key = draft.secret_key;
                 node.region = draft.region;
                 node.bucket = draft.bucket;
-                node.capabilities = QStringList() << draft.protocol;
+                // Discovery never grants task dispatch capability.
+                node.capabilities = discovered
+                    ? (QStringList() << QStringLiteral("storage"))
+                    : (QStringList() << draft.protocol);
                 LocalStore::instance().add_nas_node(node);
                 refresh_proto_pages();
                 QMessageBox::information(this, tr("保存配置"),
@@ -1644,9 +1671,11 @@ void MainWindow::create_pages()
             [this](const QString&, const QString& endpoint) {
                 open_pair_code_dialog(endpoint);
             });
-    connect(nearby, &NearbyPage::add_node_requested, this, &MainWindow::open_add_node_dialog);
+    connect(nearby, &NearbyPage::add_node_requested, this, [this] { open_add_node_dialog(); });
     connect(nearby, &NearbyPage::transfer_requested, this, [this] { content_stack_->setCurrentIndex(PAGE_AIRDROP); });
     connect(nearby, &NearbyPage::storage_requested, this, [this] { content_stack_->setCurrentIndex(PAGE_NAS_NODES); });
+    connect(nearby, &NearbyPage::storage_candidate_requested, this,
+            [this](const NearbyDevice& candidate) { open_add_node_dialog(&candidate); });
     connect(nas_nodes_page, &proto::NasNodesPage::web_requested, this, [this] { content_stack_->setCurrentIndex(PAGE_NAS_WEB); });
 
     const auto stage_cloud_upload = [this](const QString& path) {

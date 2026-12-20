@@ -164,6 +164,21 @@ QByteArray lan_fixture(const QByteArray& label = "desk", int ttl = 8)
                   dns_record(instance, 16, QByteArray::fromHex("036f3d31076e616d653d504303763d31"), ttl),
                   dns_record(host_name, 1, QByteArray::fromHex("c0a8010a"), ttl)});
 }
+
+QByteArray storage_fixture(const QByteArray& service, const QByteArray& label, quint16 port)
+{
+    const auto service_wire = dns_name(service);
+    const auto instance = char(label.size()) + label + QByteArray::fromHex("c00c");
+    const auto host = dns_name("nas.local");
+    QByteArray srv(4, char(0));
+    srv.append(char(port >> 8)).append(char(port & 0xff)).append(host);
+    QByteArray txt(1, char(8));
+    txt += "name=NAS";
+    return reply({dns_record(service_wire, 12, instance),
+                  dns_record(instance, 33, srv),
+                  dns_record(instance, 16, txt),
+                  dns_record(host, 1, QByteArray::fromHex("c0a80114"))});
+}
 } // namespace
 
 TEST(Nearby, BrowseOnlyAndExpireOffline)
@@ -172,7 +187,8 @@ TEST(Nearby, BrowseOnlyAndExpireOffline)
     const falcon::desktop::NearbyCache::Time now{};
     cache.reset(4);
     const auto questions = cache.questions(now);
-    ASSERT_EQ(questions.size(), 1);
+    // Falcon plus the four announced storage service types.
+    ASSERT_EQ(questions.size(), 5);
     EXPECT_EQ(questions.front(), QByteArray::fromHex("000000000001000000000000") +
                                   service_name + QByteArray::fromHex("000c0001"));
     EXPECT_FALSE(cache.ingest(questions.front(), 4, now));
@@ -184,6 +200,42 @@ TEST(Nearby, BrowseOnlyAndExpireOffline)
     EXPECT_EQ(devices.first().name, "PC");
     EXPECT_EQ(devices.first().addresses, QStringList{"192.168.1.10:8080"});
     EXPECT_TRUE(cache.devices(now + 12s).isEmpty());
+}
+
+TEST(Nearby, StorageServicesKeepTypeAndMapToSafeStorageProtocol)
+{
+    struct Case {
+        QByteArray service;
+        QString protocol;
+        QString scheme;
+    };
+    const QList<Case> cases{
+        {QByteArray("_smb._tcp.local"), QStringLiteral("SMB"), QStringLiteral("smb://")},
+        {QByteArray("_webdav._tcp.local"), QStringLiteral("WebDAV"), QStringLiteral("http://")},
+        {QByteArray("_sftp-ssh._tcp.local"), QStringLiteral("SFTP"), QStringLiteral("sftp://")},
+        {QByteArray("_afpovertcp._tcp.local"), QStringLiteral("AFP"), QStringLiteral("afp://")},
+    };
+
+    for (int i = 0; i < cases.size(); ++i) {
+        falcon::desktop::NearbyCache cache;
+        const int interface_index = 20 + i;
+        const auto now = falcon::desktop::NearbyCache::Time{} + std::chrono::seconds(i);
+        cache.reset(interface_index);
+        ASSERT_TRUE(cache.ingest(storage_fixture(cases[i].service, "nas", 8080),
+                                 interface_index, now));
+        const auto devices = cache.devices(now);
+        ASSERT_EQ(devices.size(), 1) << cases[i].service.constData();
+        EXPECT_EQ(devices.first().channel, QStringLiteral("网络存储"));
+        EXPECT_TRUE(devices.first().service_types.contains(QString::fromUtf8(cases[i].service)));
+
+        const auto draft = falcon::desktop::discovered_storage_draft(devices.first());
+        EXPECT_EQ(draft.name, QStringLiteral("NAS"));
+        EXPECT_EQ(draft.protocol, cases[i].protocol);
+        EXPECT_TRUE(draft.endpoint.startsWith(cases[i].scheme));
+        EXPECT_EQ(draft.endpoint, cases[i].scheme + QStringLiteral("192.168.1.20:8080"));
+        EXPECT_TRUE(falcon::desktop::is_discovered_storage_protocol(cases[i].protocol));
+    }
+    EXPECT_FALSE(falcon::desktop::is_discovered_storage_protocol(QStringLiteral("FalconDaemon")));
 }
 
 TEST(Nearby, OfflineUdpExchangeDoesNotPairOrAdvertise)
@@ -211,7 +263,10 @@ TEST(Nearby, OfflineUdpExchangeDoesNotPairOrAdvertise)
     ASSERT_TRUE(cache.ingest(incoming.left(size), 1, now));
     ASSERT_EQ(cache.devices(now).size(), 1);
     EXPECT_EQ(store.paired_devices().size(), paired);
-    EXPECT_EQ(cache.questions(now), QList<QByteArray>{request});
+    const auto followups = cache.questions(now);
+    // No follow-up records beyond the five service-type queries.
+    ASSERT_EQ(followups.size(), 5);
+    EXPECT_EQ(followups.front(), request);
 }
 
 TEST(Nearby, GoodbyesAndNetworkChangesClearOnlyCandidates)
@@ -236,11 +291,11 @@ TEST(Nearby, FollowUpResolutionAndScopedIpv6)
     const falcon::desktop::NearbyCache::Time now{};
     cache.reset(7);
     ASSERT_TRUE(cache.ingest(reply({dns_record(service_name, 12, instance_name)}), 7, now));
-    EXPECT_EQ(cache.questions(now).size(), 3);
+    EXPECT_EQ(cache.questions(now).size(), 7);
     ASSERT_TRUE(cache.ingest(reply({
         dns_record(instance_name, 33, QByteArray::fromHex("000000001f90") + host_name),
         dns_record(instance_name, 16, QByteArray::fromHex("03763d32"))}), 7, now));
-    EXPECT_EQ(cache.questions(now).size(), 3);
+    EXPECT_EQ(cache.questions(now).size(), 7);
     EXPECT_TRUE(cache.devices(now).isEmpty());
     ASSERT_TRUE(cache.ingest(reply({dns_record(host_name, 28,
         QByteArray::fromHex("fe800000000000000000000000000001"), 3)}), 7, now));
@@ -260,7 +315,7 @@ TEST(Nearby, RejectTruncatedAnswersAndCyclicNamesAtomically)
     for (int n = 0; n < packet.size(); ++n) EXPECT_FALSE(cache.ingest(packet.left(n), 1, now));
     EXPECT_FALSE(cache.ingest(reply({dns_record(QByteArray::fromHex("c00c"), 12, instance_name)}), 1, now));
     EXPECT_TRUE(cache.devices(now).isEmpty());
-    EXPECT_EQ(cache.questions(now).size(), 1);
+    EXPECT_EQ(cache.questions(now).size(), 5);
 }
 
 TEST(Nearby, NoDiscoveryOrAdvertisingByDefault)

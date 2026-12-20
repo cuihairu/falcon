@@ -4,6 +4,7 @@
 #include <QHostAddress>
 #include <QMap>
 #include <QNetworkInterface>
+#include <QSet>
 #include <QTimer>
 #include <chrono>
 
@@ -18,13 +19,69 @@ struct NearbyDevice {
     QStringList addresses;
     bool compatible = true;
     QString channel = QStringLiteral("Falcon");
+    // DNS-SD service types behind this candidate. A storage candidate is not
+    // paired identity and never grants task dispatch capability.
+    QSet<QString> service_types;
 
     bool operator==(const NearbyDevice& other) const
     {
         return instance == other.instance && name == other.name && platform == other.platform &&
-               addresses == other.addresses && channel == other.channel && compatible == other.compatible;
+               addresses == other.addresses && channel == other.channel && compatible == other.compatible &&
+               service_types == other.service_types;
     }
 };
+
+/// Storage form values derived from an announced mDNS service. Empty protocol
+/// means the candidate cannot be authenticated by the current storage stack.
+struct DiscoveredStorageDraft {
+    QString name;
+    QString protocol;
+    QString endpoint;
+    QString service_type;
+};
+
+inline const QMap<QString, QPair<QString, QString>>& discovered_storage_protocol_map()
+{
+    static const QMap<QString, QPair<QString, QString>> map{
+        {QStringLiteral("_smb._tcp.local"), {QStringLiteral("SMB"), QStringLiteral("smb://")}},
+        {QStringLiteral("_webdav._tcp.local"), {QStringLiteral("WebDAV"), QStringLiteral("http://")}},
+        {QStringLiteral("_sftp-ssh._tcp.local"), {QStringLiteral("SFTP"), QStringLiteral("sftp://")}},
+        {QStringLiteral("_afpovertcp._tcp.local"), {QStringLiteral("AFP"), QStringLiteral("afp://")}},
+    };
+    return map;
+}
+
+inline DiscoveredStorageDraft discovered_storage_draft(const NearbyDevice& device)
+{
+    DiscoveredStorageDraft out;
+    if (device.channel != QStringLiteral("网络存储")) return out;
+
+    const auto& protocols = discovered_storage_protocol_map();
+    for (const auto& service_type : device.service_types) {
+        if (protocols.contains(service_type)) {
+            out.service_type = service_type;
+            break;
+        }
+    }
+    if (out.service_type.isEmpty()) return out;
+
+    const auto spec = protocols.value(out.service_type);
+    out.name = device.name.isEmpty() ? QStringLiteral("网络存储") : device.name;
+    out.protocol = spec.first;
+    if (!device.addresses.isEmpty()) out.endpoint = spec.second + device.addresses.first();
+    return out;
+}
+
+/// Storage protocols that may be pre-filled from discovery. FalconDaemon is
+/// deliberately excluded: discovery must not create task dispatch capability.
+inline bool is_discovered_storage_protocol(const QString& protocol)
+{
+    const auto& protocols = discovered_storage_protocol_map();
+    for (auto it = protocols.cbegin(); it != protocols.cend(); ++it) {
+        if (protocol.compare(it.value().first, Qt::CaseInsensitive) == 0) return true;
+    }
+    return false;
+}
 
 // An interface-local DNS-SD cache. A service instance is not an authenticated
 // peer. No account, pairing or persistent identity is read or written here.

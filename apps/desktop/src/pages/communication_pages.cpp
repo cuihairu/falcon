@@ -388,7 +388,8 @@ void NearbyPage::refresh()
             text->addWidget(ui::label(item.addresses.join("  ") + tr(" · 尚未认证"), this, "workspaceMeta"));
             line->addLayout(text, 1);
             auto* button = ui::button(tr("验证并添加"), this);
-            connect(button, &QPushButton::clicked, this, &NearbyPage::storage_requested);
+            connect(button, &QPushButton::clicked, this,
+                    [this, item] { emit storage_candidate_requested(item); });
             line->addWidget(button);
             box->addLayout(line);
         }

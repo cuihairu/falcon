@@ -9,6 +9,7 @@
 #include "../services/account_client.hpp"
 #include "../services/extraction_service.hpp"
 #include "../services/local_store.hpp"
+#include "../services/nearby_browser.hpp"
 #include "../widgets/proto_widgets.hpp"
 #include "../utils/format_utils.hpp"
 #include "../utils/icon_utils.hpp"
@@ -961,6 +962,7 @@ AddNodeDialog::AddNodeDialog(QWidget* parent)
     for (const QString& text : preset_names) {
         auto* button = new QPushButton(text, presets);
         connect(button, &QPushButton::clicked, this, [this, text]() { apply_preset(text); });
+        preset_buttons_.append(button);
         preset_row->addWidget(button);
     }
     preset_row->addStretch(1);
@@ -988,20 +990,61 @@ AddNodeDialog::AddNodeDialog(QWidget* parent)
     params_layout->addLayout(form);
     layout->addWidget(params);
 
+    // Discovery-backed drafts are only saveable after a successful test of the
+    // exact current form. Any edit invalidates that result.
+    const auto invalidate_verification = [this] {
+        if (discovered_storage_) set_connection_verified(false);
+    };
+    for (auto* edit : {name_edit_, protocol_edit_, endpoint_edit_, access_key_edit_,
+                       secret_key_edit_, region_edit_, bucket_edit_}) {
+        connect(edit, &QLineEdit::textEdited, this, invalidate_verification);
+    }
+
     // 原型 .btn.ghost:透明底无边框 text-2 字(同 trash 页 ghost danger 钮)
     auto* test = new QPushButton(tr("测试连接"), this);
     test->setObjectName("toolButton");
     connect(test, &QPushButton::clicked, this, &AddNodeDialog::emit_test);
-    auto* save = new QPushButton(tr("保存配置"), this);
-    save->setObjectName("primaryButton");
-    connect(save, &QPushButton::clicked, this, &AddNodeDialog::emit_save);
+    save_button_ = new QPushButton(tr("保存配置"), this);
+    save_button_->setObjectName("primaryButton");
+    connect(save_button_, &QPushButton::clicked, this, &AddNodeDialog::emit_save);
     auto* cancel = new QPushButton(tr("取消"), this);
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
-    layout->addWidget(dialog_footer(this, QList<QPushButton*>() << cancel << test << save));
+    layout->addWidget(dialog_footer(this, QList<QPushButton*>() << cancel << test << save_button_));
+}
+
+void AddNodeDialog::apply_discovered_storage(const NearbyDevice& device)
+{
+    const auto draft = discovered_storage_draft(device);
+    if (draft.protocol.isEmpty() || draft.endpoint.isEmpty()) return;
+
+    discovered_storage_ = true;
+    name_edit_->setText(draft.name);
+    protocol_edit_->setText(draft.protocol);
+    // The announced service type is a storage protocol. Locking this field
+    // prevents a discovered NAS candidate from becoming a FalconDaemon task
+    // dispatch node through the same dialog.
+    protocol_edit_->setReadOnly(true);
+    protocol_edit_->setEnabled(false);
+    for (auto* button : preset_buttons_) button->setEnabled(false);
+    endpoint_edit_->setText(draft.endpoint);
+    access_key_edit_->clear();
+    secret_key_edit_->clear();
+    region_edit_->clear();
+    bucket_edit_->clear();
+    set_connection_verified(false);
+}
+
+void AddNodeDialog::set_connection_verified(bool verified)
+{
+    connection_verified_ = verified;
+    if (save_button_) save_button_->setEnabled(!discovered_storage_ || verified);
 }
 
 void AddNodeDialog::apply_preset(const QString& preset)
 {
+    // A discovered storage candidate must not be switched to a preset with
+    // task dispatch capability (Falcon Daemon) or another announced service.
+    if (discovered_storage_) return;
     if (preset == tr("飞牛 NAS")) {
         protocol_edit_->setText(QStringLiteral("WebDAV"));
         endpoint_edit_->setText(QStringLiteral("https://192.168.1.20:5006"));
@@ -1056,6 +1099,12 @@ void AddNodeDialog::emit_test()
         QMessageBox::warning(this, tr("测试连接"), tr("协议与 Endpoint 不能为空。"));
         return;
     }
+    if (discovered_storage_ && !is_discovered_storage_protocol(d.protocol)) {
+        QMessageBox::warning(this, tr("测试连接"),
+                             tr("发现的存储只能使用公告的存储协议，不能切换为任务节点协议。"));
+        return;
+    }
+    set_connection_verified(false);
     emit test_connection_requested(d);
 }
 
@@ -1065,6 +1114,18 @@ void AddNodeDialog::emit_save()
     if (d.name.isEmpty() || d.protocol.isEmpty() || d.endpoint.isEmpty()) {
         QMessageBox::warning(this, tr("保存配置"), tr("名称、协议与 Endpoint 不能为空。"));
         return;
+    }
+    if (discovered_storage_) {
+        if (!is_discovered_storage_protocol(d.protocol)) {
+            QMessageBox::warning(this, tr("保存配置"),
+                                 tr("发现的存储不能保存为可执行任务的节点协议。"));
+            return;
+        }
+        if (!connection_verified_) {
+            QMessageBox::warning(this, tr("保存配置"),
+                                 tr("请先通过测试连接完成认证，未认证的存储不会保存。"));
+            return;
+        }
     }
     emit save_requested(d);
     accept();
