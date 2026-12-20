@@ -92,9 +92,6 @@ void SideBar::setup_ui()
     add_item(downloads, "download-card", tr("下载任务"), Id::Download, &SideBar::downloadingTabClicked);
     add_item(downloads, "completed", tr("已完成"), Id::CheckCircle, &SideBar::completedTabClicked);
     add_item(downloads, "recycle", tr("回收站"), Id::Trash, &SideBar::trashClicked);
-    auto* xunlei = add_item(downloads, "xunlei", tr("迅雷"), Id::Download, &SideBar::xunleiClicked);
-    xunlei->setToolTip(tr("打开迅雷主界面"));
-    xunlei->setVisible(false);
     auto* uploads = add_section("uploads", tr("我的上传"), true);
     add_item(uploads, "uploading", tr("上传任务"), Id::Upload, &SideBar::sharingTabClicked);
     add_item(uploads, "upload-history", tr("上传历史"), Id::History);
@@ -290,10 +287,6 @@ void SideBar::set_account_features_visible(bool visible)
     account_enabled_ = visible;
     shares_group_->setVisible(visible);
     social_group_->setVisible(visible && signed_in_);
-}
-void SideBar::set_xunlei_visible(bool visible)
-{
-    if (auto* item = items_.value(QStringLiteral("xunlei"))) item->setVisible(visible);
 }
 void SideBar::set_signed_in(bool signed_in)
 {

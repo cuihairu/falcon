@@ -34,7 +34,6 @@
 #include "services/task_order.hpp"
 #include "services/task_visibility.hpp"
 #include "services/update_checker.hpp"
-#include "services/xunlei_launcher.hpp"
 #include "utils/icon_utils.hpp"
 #include "utils/format_utils.hpp"
 
@@ -260,13 +259,9 @@ void MainWindow::load_settings()
         settings.value("cross_device_feature_enabled", true).toBool();
     const bool account_feature =
         settings.value("account_feature_enabled", true).toBool();
-    const bool xunlei_feature =
-        settings.value("xunlei_feature_enabled", false).toBool();
     settings_page_->set_cross_device_feature_enabled(cross_device_feature);
     settings_page_->set_account_feature_enabled(account_feature);
-    settings_page_->set_xunlei_feature_enabled(xunlei_feature);
     side_bar_->set_cross_device_visible(cross_device_feature);
-    side_bar_->set_xunlei_visible(xunlei_feature && !find_xunlei_executable().isEmpty());
     sync_account_navigation();
     const bool stats_bar_enabled = settings.value("stats_bar_enabled", true).toBool();
     settings_page_->set_stats_bar_enabled(stats_bar_enabled);
@@ -420,8 +415,6 @@ void MainWindow::save_settings() const
                       settings_page_->is_cross_device_feature_enabled());
     settings.setValue("account_feature_enabled",
                       settings_page_->is_account_feature_enabled());
-    settings.setValue("xunlei_feature_enabled",
-                      settings_page_->is_xunlei_feature_enabled());
     settings.setValue("stats_bar_enabled", settings_page_->is_stats_bar_enabled());
     settings.endGroup();
     settings.sync();

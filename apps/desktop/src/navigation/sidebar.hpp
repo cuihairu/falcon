@@ -64,7 +64,6 @@ public:
     void set_cross_device_visible(bool visible);
 
     void set_account_features_visible(bool visible);
-    void set_xunlei_visible(bool visible);
 
 signals:
     void pageRequested(const QString& key);
@@ -87,7 +86,6 @@ signals:
     void shareRecordsClicked();
     void nasWebClicked();
     void statsClicked();
-    void xunleiClicked();
 
 protected:
     /**

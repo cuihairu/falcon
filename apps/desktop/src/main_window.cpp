@@ -38,7 +38,6 @@
 #include "services/task_order.hpp"
 #include "services/local_store.hpp"
 #include "services/update_checker.hpp"
-#include "services/xunlei_launcher.hpp"
 #include "services/account_client.hpp"
 #include "utils/icon_utils.hpp"
 
@@ -1118,12 +1117,6 @@ void MainWindow::create_side_bar()
     connect(side_bar_, &SideBar::settingsClicked, this, [this]() {
         content_stack_->setCurrentIndex(PAGE_SETTINGS);
     });
-    connect(side_bar_, &SideBar::xunleiClicked, this, [this]() {
-        if (!launch_xunlei()) {
-            QMessageBox::information(this, tr("迅雷"),
-                                     tr("未找到可启动的迅雷安装程序。"));
-        }
-    });
     connect(side_bar_, &SideBar::statsClicked, this, [this]() {
         content_stack_->setCurrentIndex(PAGE_DOWNLOAD_STATS);
     });
@@ -1391,15 +1384,6 @@ void MainWindow::create_pages()
                         content_stack_->setCurrentIndex(PAGE_DOWNLOAD);
                     }
                 }
-            });
-    connect(settings_page_, &SettingsPage::xunlei_feature_toggled, this,
-            [this](bool enabled) {
-                const bool available = !find_xunlei_executable().isEmpty();
-                side_bar_->set_xunlei_visible(enabled && available);
-                QSettings settings;
-                settings.beginGroup("desktop");
-                settings.setValue("xunlei_feature_enabled", enabled);
-                settings.endGroup();
             });
     connect(settings_page_, &SettingsPage::stats_bar_toggled, this,
             [this](bool enabled) {

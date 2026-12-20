@@ -183,13 +183,6 @@ QWidget* SettingsPage::create_feature_flags_section_widget()
     connect(account_feature_checkbox_, &QCheckBox::toggled, this,
             [this](bool checked) { emit account_feature_toggled(checked); });
 
-    xunlei_feature_checkbox_ = add_flag_row(
-        tr("迅雷快捷入口"),
-        tr("开启后在我的下载中显示迅雷图标，仅在检测到本机已安装迅雷时显示。"));
-    xunlei_feature_checkbox_->setChecked(false);
-    connect(xunlei_feature_checkbox_, &QCheckBox::toggled, this,
-            [this](bool checked) { emit xunlei_feature_toggled(checked); });
-
     return group;
 }
 

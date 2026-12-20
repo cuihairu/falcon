@@ -45,19 +45,6 @@ void SettingsPage::set_account_feature_enabled(bool enabled)
     }
 }
 
-void SettingsPage::set_xunlei_feature_enabled(bool enabled)
-{
-    if (xunlei_feature_checkbox_) {
-        const QSignalBlocker block(*xunlei_feature_checkbox_);
-        xunlei_feature_checkbox_->setChecked(enabled);
-    }
-}
-
-bool SettingsPage::is_xunlei_feature_enabled() const
-{
-    return xunlei_feature_checkbox_ && xunlei_feature_checkbox_->isChecked();
-}
-
 void SettingsPage::set_stats_bar_enabled(bool enabled)
 {
     if (status_position_buttons_)
