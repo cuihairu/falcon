@@ -99,6 +99,77 @@ private:
     DownloadTask::Ptr task_;
 };
 
+class MetalinkDelegateEventSink final : public TransferEventSink {
+public:
+    explicit MetalinkDelegateEventSink(const DownloadTask::Ptr& task)
+        : task_(task) {}
+
+    bool publish(const TransferEvent& event) override {
+        switch (event.kind) {
+        case TransferEventKind::Preparing:
+            task_->set_status(TaskStatus::Preparing);
+            break;
+        case TransferEventKind::Progress:
+            task_->update_progress(event.downloaded, event.total, event.speed);
+            break;
+        case TransferEventKind::FileInfo:
+            if (event.file_info) task_->set_file_info(*event.file_info);
+            break;
+        case TransferEventKind::OutputReady:
+            if (!event.value.empty()) task_->set_output_path(event.value);
+            break;
+        case TransferEventKind::Completed:
+            task_->set_status(TaskStatus::Completed);
+            break;
+        case TransferEventKind::Failed:
+            task_->set_error(event.value);
+            task_->set_status(TaskStatus::Failed);
+            break;
+        case TransferEventKind::Paused:
+            task_->set_status(TaskStatus::Paused);
+            break;
+        case TransferEventKind::Cancelled:
+            task_->set_status(TaskStatus::Cancelled);
+            break;
+        case TransferEventKind::Telemetry:
+        case TransferEventKind::Verification:
+            break;
+        }
+        return true;
+    }
+
+private:
+    DownloadTask::Ptr task_;
+};
+
+void run_delegate_session(IProtocolHandler* target,
+                          const DownloadTask::Ptr& task) {
+    auto* provider = dynamic_cast<ITransferSessionProvider*>(target);
+    if (!provider) {
+        throw UnsupportedProtocolException(
+            "Metalink mirror target has no TransferSession provider");
+    }
+
+    TransferSessionParameters parameters;
+    parameters.task = TaskKey{"", task->id()};
+    parameters.url = task->url();
+    parameters.output_path = task->output_path();
+    parameters.options = task->options();
+    auto session = provider->create_session(parameters);
+    if (!session) {
+        throw UnsupportedProtocolException(
+            "Metalink mirror target declined TransferSession execution");
+    }
+
+    MetalinkDelegateEventSink sink(task);
+    TransferEventEmitter events(parameters.task, parameters.generation, sink);
+    TransferWriteBarrier writes;
+    session->run(events, writes, [&task] {
+        return task->status() == TaskStatus::Cancelled ||
+               task->status() == TaskStatus::Paused;
+    });
+}
+
 class MetalinkTransferSession final : public TransferSession {
 public:
     MetalinkTransferSession(MetalinkHandler& handler,
@@ -506,7 +577,7 @@ std::string MetalinkHandler::fetch_metalink_document(
         context->active_target = http;
     }
     shadow->set_listener(firewall.get());
-    http->download(shadow, firewall.get());
+    run_delegate_session(http, shadow);
     if (context) {
         std::lock_guard<std::mutex> lock(context->shadow_mutex);
         context->shadow.reset();
@@ -764,7 +835,7 @@ bool MetalinkHandler::run_mirror(ActiveContext* context,
         }
     } shadow_guard{context};
 
-    target->download(shadow, firewall.get()); // 同步阻塞;异常=该镜像失败
+    run_delegate_session(target, shadow); // 同步阻塞;异常=该镜像失败
 
     const auto status = shadow->status();
     if (status == TaskStatus::Completed) return true;
