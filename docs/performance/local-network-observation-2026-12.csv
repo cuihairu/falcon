@@ -1,0 +1,13 @@
+scenario,result,detail
+default-off,pass,real sampling requires --enable; no connection table is read by default
+parse-netstat,pass,"netstat TCP rows parse into endpoint, state and owning PID"
+process-attribution,pass,tasklist CSV resolves the owning process name
+permission-failure,pass,"protected or inaccessible process is reported unknown, never guessed"
+scope-pid,pass,allowed PID filter excludes other applications
+scope-host,pass,allowed host filter excludes unlisted endpoints
+loopback-excluded,pass,loopback connections are excluded unless explicitly enabled
+cleartext-http-only,pass,only remote port 80 becomes a cleartext HTTP clue; TLS port 443 stays generic
+no-url-fabrication,pass,"an endpoint never becomes a URL, file name, or download candidate"
+deadline-stop,pass,session stops at the configured deadline
+cancel-stop,pass,explicit stop returns before reading the connection table
+report-privacy,pass,candidate records contain no credentials or request headers
