@@ -1606,183 +1606,6 @@ TEST(Ed2kTransferSessionTest, NoSourceLinkDiscoversPeerThroughServer)
     std::remove((output + ".falcon.ed2k").c_str());
 }
 
-TEST(Ed2kTransferSessionTest, NoSourceLinkDiscoversPeerThroughKad)
-{
-    const auto payload = pattern_payload(300000);
-    const auto hash = md4(payload);
-    FakePeer peer(FakePeer::Mode::kServe, hash, payload);
-    ASSERT_TRUE(peer.ready());
-    FakeKadNode node(FakeKadNode::Mode::kServe, hash, "127.0.0.1",
-                     peer.port());
-    ASSERT_TRUE(node.ready());
-    struct LocalKadGuard {
-        ~LocalKadGuard() { ed2k_set_kad_node_list({}); }
-    } guard;
-    ed2k_set_kad_node_list({"127.0.0.1:" + std::to_string(node.port())});
-
-    falcon::DownloadEngine engine;
-    engine.register_handler(std::make_unique<ED2KHandler>());
-    DownloadOptions options;
-    options.output_directory = "/tmp";
-    options.output_filename = "falcon-ed2k-session-kad-" +
-                              std::to_string(::getpid()) + ".bin";
-    const std::string output = "/tmp/" + options.output_filename;
-    std::remove(output.c_str());
-    const std::string link =
-        "ed2k://|file|payload.bin|" + std::to_string(payload.size()) + "|" +
-        to_hex(hash) + "|/";
-    const auto task = engine.add_task(link, options);
-    ASSERT_NE(task, nullptr);
-    ASSERT_TRUE(engine.start_task(task->id()));
-    ASSERT_TRUE(task->wait_for(std::chrono::seconds(60)));
-    ASSERT_EQ(TaskStatus::Completed, task->status()) << task->error_message();
-    ASSERT_FALSE(peer.ranges_served().empty());
-
-    std::ifstream file(output, std::ios::binary);
-    std::vector<char> have(payload.size());
-    file.read(have.data(), static_cast<std::streamsize>(have.size()));
-    ASSERT_EQ(payload.size(), static_cast<size_t>(file.gcount()));
-    EXPECT_EQ(0, std::memcmp(have.data(), payload.data(), payload.size()));
-    std::remove(output.c_str());
-    std::remove((output + ".falcon.ed2k").c_str());
-}
-
-TEST(Ed2kTransferSessionTest, NoDiscoveryNodesFailsWithoutPublishingOutput)
-{
-    struct DiscoveryListsGuard {
-        ~DiscoveryListsGuard() {
-            ed2k_set_server_list({});
-            ed2k_set_kad_node_list({});
-        }
-    } guard;
-    ed2k_set_server_list({});
-    ed2k_set_kad_node_list({});
-
-    falcon::DownloadEngine engine;
-    engine.register_handler(std::make_unique<ED2KHandler>());
-    DownloadOptions options;
-    options.output_directory = "/tmp";
-    options.output_filename = "falcon-ed2k-session-no-discovery-" +
-                              std::to_string(::getpid()) + ".bin";
-    const std::string output = "/tmp/" + options.output_filename;
-    std::remove(output.c_str());
-    const std::string link =
-        "ed2k://|file|missing.bin|300000|0123456789abcdef0123456789abcdef|/";
-    const auto task = engine.add_task(link, options);
-    ASSERT_NE(task, nullptr);
-    ASSERT_TRUE(engine.start_task(task->id()));
-    ASSERT_TRUE(task->wait_for(std::chrono::seconds(10)));
-    EXPECT_EQ(TaskStatus::Failed, task->status());
-    EXPECT_NE(std::string::npos,
-              task->error_message().find("neither an eD2K server nor a Kad node"));
-    EXPECT_FALSE(std::filesystem::exists(output));
-    std::remove((output + ".falcon.tmp").c_str());
-}
-
-TEST(Ed2kServerDiscoveryChainTest, NoSourceLinkWithoutServerFails)
-{
-    ServerListGuard guard;
-    ed2k_set_server_list({});
-
-    ED2KHandler handler;
-    const std::string link =
-        "ed2k://|file|gone.bin|1024|0123456789abcdef0123456789abcdef|/";
-    auto task =
-        std::make_shared<DownloadTask>(9100002u, link, DownloadOptions{});
-    const std::string out =
-        "/tmp/falcon-ed2k-chain-fail-" + std::to_string(::getpid()) + ".out";
-    task->set_output_path(out);
-
-    handler.download(task, nullptr);
-    ASSERT_TRUE(wait_terminal(*task, std::chrono::milliseconds(10000)))
-        << "task did not reach terminal state";
-    ASSERT_EQ(TaskStatus::Failed, task->status());
-    EXPECT_NE(std::string::npos,
-              task->error_message().find("No source addresses available"))
-        << task->error_message();
-    std::remove(out.c_str());
-}
-
-/// 真节点会合走查（环境变量门控）：假服务器以真 amuled 节点地址应答
-/// FoundSources，被测端从登录/查源一路走到真节点整档下载（真 eD2K 服务器
-/// 公网存活面不稳，混合走查：应答面假、数据面真；假服务器由本测试自起
-/// 环回实例，规格只描述节点侧）：
-///   FALCON_ED2K_LIVE_SERVER="<hash_hex> <size> <peer_host> <peer_port>"
-///   FALCON_ED2K_LIVE_OUT=<输出路径，可选>
-///   FALCON_ED2K_LIVE_SRC=<源文件路径，可选取证字节比对>
-TEST(Ed2kServerClientTest, LiveServerDiscoveryThenRealPeerDownload)
-{
-    const char* spec = std::getenv("FALCON_ED2K_LIVE_SERVER");
-    if (spec == nullptr) {
-        GTEST_SKIP() << "no live eD2K server configured";
-    }
-    std::string hash_hex;
-    long long size = 0;
-    std::string peer_host;
-    int peer_port = 0;
-    {
-        std::istringstream is(spec);
-        if (!(is >> hash_hex >> size >> peer_host >> peer_port) ||
-            hash_hex.size() != 32) {
-            GTEST_SKIP() << "bad FALCON_ED2K_LIVE_SERVER spec";
-        }
-    }
-    std::array<uint8_t, 16> hash{};
-    for (size_t i = 0; i < hash.size(); ++i) {
-        hash[i] = static_cast<uint8_t>(
-            std::stoul(hash_hex.substr(i * 2, 2), nullptr, 16));
-    }
-
-    FakeServer server(FakeServer::Mode::kServe, hash,
-                      {peer_host + ":" + std::to_string(peer_port)});
-    ASSERT_TRUE(server.ready());
-
-    Ed2kServerClientConfig config;
-    config.io_timeout = std::chrono::milliseconds(10000);
-    config.sources_wait = std::chrono::milliseconds(5000);
-    const Ed2kServerQueryResult found = ed2k_find_sources(
-        "127.0.0.1", server.port(), hash, static_cast<uint64_t>(size),
-        config);
-    ASSERT_TRUE(found.ok) << found.error;
-    ASSERT_EQ(1u, found.sources.size());
-    EXPECT_EQ(peer_host + ":" + std::to_string(peer_port), found.sources[0]);
-    // kServe 应答附带的低 id 条目被丢弃计数（环回真源高 id 保留）
-    EXPECT_EQ(1u, found.low_id_dropped);
-
-    Ed2kPeerClientConfig peer_config;
-    peer_config.io_timeout = std::chrono::milliseconds(10000);
-    peer_config.slot_wait_timeout = std::chrono::milliseconds(60000);
-
-    const char* out_path = std::getenv("FALCON_ED2K_LIVE_OUT");
-    const std::string out =
-        out_path != nullptr ? out_path : "/tmp/falcon-ed2k-live-srv.out";
-    std::ofstream file(out, std::ios::binary | std::ios::trunc);
-    const Ed2kPeerDownloadResult result = ed2k_download_from_peer(
-        peer_host, static_cast<uint16_t>(peer_port), hash,
-        static_cast<uint64_t>(size),
-        [&](uint64_t offset, const uint8_t* data, size_t len) {
-            file.seekp(static_cast<std::streamoff>(offset));
-            file.write(reinterpret_cast<const char*>(data),
-                       static_cast<std::streamsize>(len));
-            return file.good();
-        }, {}, nullptr, peer_config);
-    file.close();
-    ASSERT_TRUE(result.ok) << result.error;
-
-    const char* src_path = std::getenv("FALCON_ED2K_LIVE_SRC");
-    if (src_path != nullptr) {
-        std::ifstream src(src_path, std::ios::binary);
-        std::vector<char> want(static_cast<size_t>(size));
-        src.read(want.data(), size);
-        std::ifstream got(out, std::ios::binary);
-        std::vector<char> have(static_cast<size_t>(size));
-        got.read(have.data(), size);
-        ASSERT_EQ(0, std::memcmp(want.data(), have.data(),
-                                 static_cast<size_t>(size)))
-            << "downloaded bytes diverge from shared source";
-    }
-}
-
 /* ==================== Kad 查源客户端（ED2K-005） ==================== */
 
 /// Kad 线编码器：Kad 标签形制（u8 类型 + u16 名长 + 名 + 值）与
@@ -1859,6 +1682,7 @@ public:
 private:
     std::vector<uint8_t> b_;
 };
+
 
 /// 假 Kad 节点（ED2K-005）：单 socket UDP 环回替身——收引导（回
 /// BootstrapRes：本替身 id/端口/版本 8 + 1 联系人）、收问候（回
@@ -2090,6 +1914,184 @@ private:
     sockaddr_in client_{};
     socklen_t client_len_ = 0;
 };
+
+
+TEST(Ed2kTransferSessionTest, NoSourceLinkDiscoversPeerThroughKad)
+{
+    const auto payload = pattern_payload(300000);
+    const auto hash = md4(payload);
+    FakePeer peer(FakePeer::Mode::kServe, hash, payload);
+    ASSERT_TRUE(peer.ready());
+    FakeKadNode node(FakeKadNode::Mode::kServe, hash, "127.0.0.1",
+                     peer.port());
+    ASSERT_TRUE(node.ready());
+    struct LocalKadGuard {
+        ~LocalKadGuard() { ed2k_set_kad_node_list({}); }
+    } guard;
+    ed2k_set_kad_node_list({"127.0.0.1:" + std::to_string(node.port())});
+
+    falcon::DownloadEngine engine;
+    engine.register_handler(std::make_unique<ED2KHandler>());
+    DownloadOptions options;
+    options.output_directory = "/tmp";
+    options.output_filename = "falcon-ed2k-session-kad-" +
+                              std::to_string(::getpid()) + ".bin";
+    const std::string output = "/tmp/" + options.output_filename;
+    std::remove(output.c_str());
+    const std::string link =
+        "ed2k://|file|payload.bin|" + std::to_string(payload.size()) + "|" +
+        to_hex(hash) + "|/";
+    const auto task = engine.add_task(link, options);
+    ASSERT_NE(task, nullptr);
+    ASSERT_TRUE(engine.start_task(task->id()));
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds(60)));
+    ASSERT_EQ(TaskStatus::Completed, task->status()) << task->error_message();
+    ASSERT_FALSE(peer.ranges_served().empty());
+
+    std::ifstream file(output, std::ios::binary);
+    std::vector<char> have(payload.size());
+    file.read(have.data(), static_cast<std::streamsize>(have.size()));
+    ASSERT_EQ(payload.size(), static_cast<size_t>(file.gcount()));
+    EXPECT_EQ(0, std::memcmp(have.data(), payload.data(), payload.size()));
+    std::remove(output.c_str());
+    std::remove((output + ".falcon.ed2k").c_str());
+}
+
+TEST(Ed2kTransferSessionTest, NoDiscoveryNodesFailsWithoutPublishingOutput)
+{
+    struct DiscoveryListsGuard {
+        ~DiscoveryListsGuard() {
+            ed2k_set_server_list({});
+            ed2k_set_kad_node_list({});
+        }
+    } guard;
+    ed2k_set_server_list({});
+    ed2k_set_kad_node_list({});
+
+    falcon::DownloadEngine engine;
+    engine.register_handler(std::make_unique<ED2KHandler>());
+    DownloadOptions options;
+    options.output_directory = "/tmp";
+    options.output_filename = "falcon-ed2k-session-no-discovery-" +
+                              std::to_string(::getpid()) + ".bin";
+    const std::string output = "/tmp/" + options.output_filename;
+    std::remove(output.c_str());
+    const std::string link =
+        "ed2k://|file|missing.bin|300000|0123456789abcdef0123456789abcdef|/";
+    const auto task = engine.add_task(link, options);
+    ASSERT_NE(task, nullptr);
+    ASSERT_TRUE(engine.start_task(task->id()));
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds(10)));
+    EXPECT_EQ(TaskStatus::Failed, task->status());
+    EXPECT_NE(std::string::npos,
+              task->error_message().find("neither an eD2K server nor a Kad node"));
+    EXPECT_FALSE(std::filesystem::exists(output));
+    std::remove((output + ".falcon.tmp").c_str());
+}
+
+TEST(Ed2kServerDiscoveryChainTest, NoSourceLinkWithoutServerFails)
+{
+    ServerListGuard guard;
+    ed2k_set_server_list({});
+
+    ED2KHandler handler;
+    const std::string link =
+        "ed2k://|file|gone.bin|1024|0123456789abcdef0123456789abcdef|/";
+    auto task =
+        std::make_shared<DownloadTask>(9100002u, link, DownloadOptions{});
+    const std::string out =
+        "/tmp/falcon-ed2k-chain-fail-" + std::to_string(::getpid()) + ".out";
+    task->set_output_path(out);
+
+    handler.download(task, nullptr);
+    ASSERT_TRUE(wait_terminal(*task, std::chrono::milliseconds(10000)))
+        << "task did not reach terminal state";
+    ASSERT_EQ(TaskStatus::Failed, task->status());
+    EXPECT_NE(std::string::npos,
+              task->error_message().find("No source addresses available"))
+        << task->error_message();
+    std::remove(out.c_str());
+}
+
+/// 真节点会合走查（环境变量门控）：假服务器以真 amuled 节点地址应答
+/// FoundSources，被测端从登录/查源一路走到真节点整档下载（真 eD2K 服务器
+/// 公网存活面不稳，混合走查：应答面假、数据面真；假服务器由本测试自起
+/// 环回实例，规格只描述节点侧）：
+///   FALCON_ED2K_LIVE_SERVER="<hash_hex> <size> <peer_host> <peer_port>"
+///   FALCON_ED2K_LIVE_OUT=<输出路径，可选>
+///   FALCON_ED2K_LIVE_SRC=<源文件路径，可选取证字节比对>
+TEST(Ed2kServerClientTest, LiveServerDiscoveryThenRealPeerDownload)
+{
+    const char* spec = std::getenv("FALCON_ED2K_LIVE_SERVER");
+    if (spec == nullptr) {
+        GTEST_SKIP() << "no live eD2K server configured";
+    }
+    std::string hash_hex;
+    long long size = 0;
+    std::string peer_host;
+    int peer_port = 0;
+    {
+        std::istringstream is(spec);
+        if (!(is >> hash_hex >> size >> peer_host >> peer_port) ||
+            hash_hex.size() != 32) {
+            GTEST_SKIP() << "bad FALCON_ED2K_LIVE_SERVER spec";
+        }
+    }
+    std::array<uint8_t, 16> hash{};
+    for (size_t i = 0; i < hash.size(); ++i) {
+        hash[i] = static_cast<uint8_t>(
+            std::stoul(hash_hex.substr(i * 2, 2), nullptr, 16));
+    }
+
+    FakeServer server(FakeServer::Mode::kServe, hash,
+                      {peer_host + ":" + std::to_string(peer_port)});
+    ASSERT_TRUE(server.ready());
+
+    Ed2kServerClientConfig config;
+    config.io_timeout = std::chrono::milliseconds(10000);
+    config.sources_wait = std::chrono::milliseconds(5000);
+    const Ed2kServerQueryResult found = ed2k_find_sources(
+        "127.0.0.1", server.port(), hash, static_cast<uint64_t>(size),
+        config);
+    ASSERT_TRUE(found.ok) << found.error;
+    ASSERT_EQ(1u, found.sources.size());
+    EXPECT_EQ(peer_host + ":" + std::to_string(peer_port), found.sources[0]);
+    // kServe 应答附带的低 id 条目被丢弃计数（环回真源高 id 保留）
+    EXPECT_EQ(1u, found.low_id_dropped);
+
+    Ed2kPeerClientConfig peer_config;
+    peer_config.io_timeout = std::chrono::milliseconds(10000);
+    peer_config.slot_wait_timeout = std::chrono::milliseconds(60000);
+
+    const char* out_path = std::getenv("FALCON_ED2K_LIVE_OUT");
+    const std::string out =
+        out_path != nullptr ? out_path : "/tmp/falcon-ed2k-live-srv.out";
+    std::ofstream file(out, std::ios::binary | std::ios::trunc);
+    const Ed2kPeerDownloadResult result = ed2k_download_from_peer(
+        peer_host, static_cast<uint16_t>(peer_port), hash,
+        static_cast<uint64_t>(size),
+        [&](uint64_t offset, const uint8_t* data, size_t len) {
+            file.seekp(static_cast<std::streamoff>(offset));
+            file.write(reinterpret_cast<const char*>(data),
+                       static_cast<std::streamsize>(len));
+            return file.good();
+        }, {}, nullptr, peer_config);
+    file.close();
+    ASSERT_TRUE(result.ok) << result.error;
+
+    const char* src_path = std::getenv("FALCON_ED2K_LIVE_SRC");
+    if (src_path != nullptr) {
+        std::ifstream src(src_path, std::ios::binary);
+        std::vector<char> want(static_cast<size_t>(size));
+        src.read(want.data(), size);
+        std::ifstream got(out, std::ios::binary);
+        std::vector<char> have(static_cast<size_t>(size));
+        got.read(have.data(), size);
+        ASSERT_EQ(0, std::memcmp(want.data(), have.data(),
+                                 static_cast<size_t>(size)))
+            << "downloaded bytes diverge from shared source";
+    }
+}
 
 /// 进程级 Kad 节点表清退（同 ServerListGuard 惯例）
 struct KadListGuard {

@@ -1564,7 +1564,10 @@ void ED2KHandler::downloadFromSources(std::shared_ptr<TaskContext> ctx) {
                         last_error);
     }
     // 取消收口：任务状态已由取消路径落 Cancelled，不得翻成 Failed
-    if (!last_error.empty() && !ctx->cancelled.load()) {
+    // 网页源是 peer 失败后的兜底路径，不能先把父任务置为 Failed，
+    // 否则后续成功的网页委托无法把终态恢复为 Completed。
+    if (!last_error.empty() && !ctx->cancelled.load() &&
+        fileInfo.web_sources.empty()) {
         ctx->task->set_status(TaskStatus::Failed);
         ctx->task->set_error("ED2K peer download failed: " + last_error);
     }

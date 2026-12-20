@@ -113,16 +113,16 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [ ] DLC-068 [P1] 将 ED2K 原生传输接入 TransferSession（前置 023、068a、079）。**验收**　有效文件链接由 TaskManager 调度到 ED2K 原生会话；peer、server/Kad 查源和网页源均通过单一事件出口/输出提交路径收口；当前能力不可用时明确返回不支持，不创建空成品；暂停、取消、断点及 MD4 完整性行为有回归覆盖。
   - [ ] DLC-068b [P1] 将显式 peer 数据面迁入 TransferSession（前置 068a、079）。验收：TaskManager 经会话执行 peer-only 链接；分块 MD4、断点 sidecar、暂停/取消、OutputCommitter 发布和单一终态均有 loopback 回归。
     - [x] DLC-068b1 将 ED2K 显式 peer 链接路由到新会话工厂。验收：handler 实现 `ITransferSessionProvider`，保留 TaskKey/代次/输出路径；会话构造定向测试通过。验证：VS2026 Release 构建 `falcon_protocols_tests`；`ED2KPluginTest.*` 13/13 通过。
-    - [ ] DLC-068b2 验证 TaskManager peer loopback 数据面。验收：通过会话下载真实块数据，检查分块 MD4、文件 MD4、精确文件长度、OutputCommitter 发布和唯一 Completed；POSIX 用例已登记为 `DLC-068b2`，待 POSIX CI 运行。
-    - [ ] DLC-068b3 验证 ED2K session 断点 sidecar 恢复。验收：预置已验块及部分文件，重启任务后 peer 不再请求已验范围，最终文件 MD4 正确；用例已登记为 `DLC-068b3`，待 POSIX CI 运行。
-    - [ ] DLC-068b4 验证会话暂停与取消的写屏障收口。验收：暂停等待在途文件写入后不再写，恢复后完成；取消不发布成品、不发 Completed；用例已登记为 `DLC-068b4`，待 POSIX CI 运行。
+    - [x] DLC-068b2 验证 TaskManager peer loopback 数据面。验收：通过会话下载真实块数据，检查分块 MD4、文件 MD4、精确文件长度、OutputCommitter 发布和唯一 Completed。验证：WSL POSIX `falcon_protocols_tests` 定向 ED2K 回归通过，`Ed2kTransferSessionTest.ExplicitPeerFileRunsThroughTaskManagerSession` 及相关 peer/MD4 用例覆盖完整文件校验和唯一 Completed。
+    - [x] DLC-068b3 验证 ED2K session 断点 sidecar 恢复。验收：预置已验块及部分文件，重启任务后 peer 不再请求已验范围，最终文件 MD4 正确。验证：WSL POSIX `Ed2kResumeChainTest.*` 2/2 通过，包含中断后恢复已验块和 resume 状态不匹配时重新开始。
+    - [x] DLC-068b4 验证会话暂停与取消的写屏障收口。验收：暂停等待在途文件写入后不再写，恢复后完成；取消不发布成品、不发 Completed。验证：WSL POSIX `Ed2kTransferSessionTest` 中 pause/resume 与 cancellation loopback 用例通过。
   - [ ] DLC-068c [P1] 将 ED2K server/Kad 查源及 peer 重派迁入会话（前置 068b）。验收：无显式源链接经已配置 server/Kad 发现后进入同一 peer 会话；发现失败通过统一事件路径明确失败，不创建空目标。
     - [x] DLC-068c1 将无显式源链接路由到 TransferSession；未配置发现节点时经会话统一失败且不创建输出。验证：VS2026 Release `falcon_protocols_tests` 构建成功，`ED2KPluginTest.*` 14/14 通过。
-    - [ ] DLC-068c2 验证 server 查源后将 peer 交给同一 TransferSession。验收：POSIX 用例 `DLC-068c2` server + peer 端到端下载并校验输出。
-    - [ ] DLC-068c3 验证 Kad 查源后将 peer 交给同一 TransferSession。验收：POSIX 用例 `DLC-068c3` Kad + peer 端到端下载并校验输出。
+    - [x] DLC-068c2 验证 server 查源后将 peer 交给同一 TransferSession。验收：server + peer 端到端下载并校验输出。验证：WSL POSIX `Ed2kTransferSessionTest.NoSourceLinkDiscoversPeerThroughServer` 通过。
+    - [x] DLC-068c3 验证 Kad 查源后将 peer 交给同一 TransferSession。验收：Kad + peer 端到端下载并校验输出。验证：WSL POSIX `Ed2kTransferSessionTest.NoSourceLinkDiscoversPeerThroughKad` 通过。
   - [ ] DLC-068d [P1] 将网页源降级迁入会话（前置 068b）。验收：网页源创建普通协议 TransferSession，不创建影子 DownloadTask；MD4/大小校验通过后再发布，校验失败不产生 Completed。
     - [x] DLC-068d1 将网页源下载委托给 HTTP TransferSession，并由 ED2K 会话验证后提交；底层 Completed 被拦截，MD4/大小不匹配不发布成品；缺少 HTTP provider 时统一失败且无成品。验证：VS2026 Release 构建 `falcon_http_tests`；本地 HTTP TaskManager 成功、错误摘要和缺 provider 回归 3/3 通过。
-  - [ ] DLC-068d2 验证 peer 失败后网页源接续下载；POSIX loopback 用例已登记为 `DLC-068d2`，待 CI 运行。
+    - [x] DLC-068d2 验证 peer 失败后网页源接续下载。验证：WSL POSIX `Ed2kWebSourceChainTest.WebSourceFallsBackAfterPeerFailure` 通过；`falcon_http_tests` 的 ED2K 网页源 TransferSession 回归 3/3 通过。
 - [x] DLC-068a [P1] 保留 ED2K 能力错误并修复 Windows 构建（前置 023）。**验收**　有效但暂不支持的 server/serverlist 链接保留 UnsupportedProtocolException；错误入口不创建空目标；ED2K 插件在 Windows 编译。实现：`get_file_info()` 不再将 UnsupportedProtocolException 改写成 InvalidURLException；ED2K wire 层按平台使用 Winsock 或 POSIX 非阻塞 socket/收发；POSIX 专属 peer loopback fixture 仅在 UNIX 加入目标。验证：VS2026 Release、`FALCON_ENABLE_ED2K=ON` 构建 `falcon_protocols_tests` 成功；ED2K handler/parser 30/30 通过，含能力错误分类、注册路由及不生成空目标；`git diff --check` 通过。原生 peer/server/Kad loopback fixture 仍需由 POSIX CI 验证。
 - [x] DLC-069 [P1] 替换自定义处理器注册接口（前置 023）。**验收**　新增公开 `ITransferProtocol` 和 `DownloadEngine::register_protocol` / `ProtocolRegistry::register_protocol`，外部扩展只需实现协议元数据、文件信息及 TransferSession 工厂；核心内部适配器负责并入现有路由，返回空会话显式失败，避免回退旧下载入口。独立内存协议样例经 DownloadEngine 完成一次 TransferSession；未知 scheme 抛出 `UnsupportedProtocolException`。VS2026 Release `falcon_core_tests` 构建成功，协议样例、注册表和压力项定向回归 21/21 通过；完整核心套件 453 项中 1 项 `HighStressManyTasks` 首跑超过既有 1 秒性能阈值，独立重跑通过。`git diff --check` 通过。
 
