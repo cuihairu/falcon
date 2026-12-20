@@ -1,6 +1,7 @@
 #include <falcon/task_manager.hpp>
 #include <falcon/event_dispatcher.hpp>
 #include <falcon/protocol_handler.hpp>
+#include <falcon/exceptions.hpp>
 #include <falcon/transfer_session.hpp>
 #include <falcon/scheduler/scheduler.hpp>
 #include "internal/thread_pool.hpp"
@@ -10,6 +11,7 @@
 #include <limits>
 #include <sstream>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <unordered_set>
 #include <unordered_map>
@@ -76,8 +78,14 @@ public:
             std::lock_guard<std::mutex> lock(queue_mutex_);
             scheduler_ = std::make_unique<scheduler::Scheduler>(max_concurrent_tasks_.load());
             running_ = true;
+            std::vector<std::tuple<std::uint64_t, TaskId, TaskPriority>> pending;
+            pending.reserve(queued_tasks_.size());
             for (const auto& [id, queued] : queued_tasks_) {
-                schedule_task_locked(id, queued.sequence, queued.priority);
+                pending.emplace_back(queued.sequence, id, queued.priority);
+            }
+            std::sort(pending.begin(), pending.end());
+            for (const auto& [sequence, id, priority] : pending) {
+                schedule_task_locked(id, sequence, priority);
             }
         }
 
@@ -914,7 +922,8 @@ private:
                 }
                 return;
             }
-            handler->download(task, this);
+            throw UnsupportedProtocolException(
+                "Protocol handler does not provide a TransferSession");
         } catch (const std::exception& e) {
             task->set_error(generation, e.what());
             task->set_status(generation, TaskStatus::Failed);

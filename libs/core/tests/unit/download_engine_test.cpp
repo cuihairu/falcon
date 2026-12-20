@@ -1,6 +1,7 @@
 // Falcon Download Engine Unit Tests
 
 #include <falcon/download_engine.hpp>
+#include "legacy_test_session.hpp"
 #include <falcon/exceptions.hpp>
 #include <falcon/output_reservation.hpp>
 
@@ -72,7 +73,8 @@ std::string normalize_path(std::string path) {
     return path;
 }
 
-class TestProtocolHandler final : public falcon::IProtocolHandler {
+class TestProtocolHandler final : public falcon::IProtocolHandler,
+                                  public falcon::ITransferSessionProvider {
 public:
     [[nodiscard]] std::string protocol_name() const override { return "test"; }
     [[nodiscard]] std::vector<std::string> supported_schemes() const override { return {"test"}; }
@@ -90,6 +92,11 @@ public:
         info.supports_resume = true;
         info.content_type = "application/octet-stream";
         return info;
+    }
+
+    std::unique_ptr<falcon::TransferSession> create_session(
+        const falcon::TransferSessionParameters& parameters) override {
+        return falcon::test::make_legacy_test_session(*this, parameters);
     }
 
     void download(falcon::DownloadTask::Ptr task, falcon::IEventListener*) override {
@@ -501,7 +508,8 @@ TEST(DownloadEngineTest, RegisterMultipleHandlers) {
     // 注册不同协议的处理器
     engine.register_handler(std::make_unique<TestProtocolHandler>());
 
-    class TestProtocolHandler2 final : public falcon::IProtocolHandler {
+    class TestProtocolHandler2 final : public falcon::IProtocolHandler,
+                                       public falcon::ITransferSessionProvider {
     public:
         [[nodiscard]] std::string protocol_name() const override { return "test2"; }
         [[nodiscard]] std::vector<std::string> supported_schemes() const override { return {"test2"}; }
@@ -519,6 +527,11 @@ TEST(DownloadEngineTest, RegisterMultipleHandlers) {
             info.supports_resume = false;
             info.content_type = "application/octet-stream";
             return info;
+        }
+
+        std::unique_ptr<falcon::TransferSession> create_session(
+            const falcon::TransferSessionParameters& parameters) override {
+            return falcon::test::make_legacy_test_session(*this, parameters);
         }
 
         void download(falcon::DownloadTask::Ptr task, falcon::IEventListener*) override {

@@ -5,6 +5,7 @@
 #include <falcon/download_task.hpp>
 #include <falcon/event_dispatcher.hpp>
 #include <falcon/protocol_handler.hpp>
+#include "legacy_test_session.hpp"
 
 #include <gtest/gtest.h>
 
@@ -16,7 +17,8 @@ using namespace falcon;
 
 namespace {
 
-class BlockingProtocolHandler final : public IProtocolHandler {
+class BlockingProtocolHandler final : public IProtocolHandler,
+                                      public ITransferSessionProvider {
 public:
     std::string protocol_name() const override { return "blocking"; }
 
@@ -35,6 +37,11 @@ public:
         info.total_size = 1;
         info.supports_resume = false;
         return info;
+    }
+
+    std::unique_ptr<TransferSession> create_session(
+        const TransferSessionParameters& parameters) override {
+        return test::make_legacy_test_session(*this, parameters);
     }
 
     void download(DownloadTask::Ptr task, IEventListener* /*listener*/) override {

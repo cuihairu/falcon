@@ -14,6 +14,7 @@
 #include <falcon/task_manager.hpp>
 #include <falcon/event_dispatcher.hpp>
 #include <falcon/protocol_handler.hpp>
+#include "legacy_test_session.hpp"
 #include <falcon/download_task.hpp>
 
 #include <gtest/gtest.h>
@@ -35,12 +36,15 @@ using falcon::EventDispatcher;
 using falcon::FileInfo;
 using falcon::IEventListener;
 using falcon::IProtocolHandler;
+using falcon::ITransferSessionProvider;
 using falcon::ProgressInfo;
 using falcon::TaskId;
 using falcon::TaskManager;
 using falcon::TaskManagerConfig;
 using falcon::TaskPriority;
 using falcon::TaskStatus;
+using falcon::TransferSession;
+using falcon::TransferSessionParameters;
 
 std::filesystem::path unique_temp_file(const std::string& prefix) {
     static std::atomic<unsigned> counter{0};
@@ -261,7 +265,8 @@ TEST(TaskManagerEdgesTest, WorkerFailsTaskWithoutHandler) {
 }
 
 TEST(TaskManagerEdgesTest, StopCancelsActiveDownloads) {
-    class BlockUntilCancelledHandler final : public IProtocolHandler {
+    class BlockUntilCancelledHandler final : public IProtocolHandler,
+                                             public ITransferSessionProvider {
     public:
         std::string protocol_name() const override { return "block_until_cancelled"; }
         std::vector<std::string> supported_schemes() const override { return {"https"}; }
@@ -283,6 +288,11 @@ TEST(TaskManagerEdgesTest, StopCancelsActiveDownloads) {
             FileInfo info;
             info.url = url;
             return info;
+        }
+
+        std::unique_ptr<TransferSession> create_session(
+            const TransferSessionParameters& parameters) override {
+            return falcon::test::make_legacy_test_session(*this, parameters);
         }
 
         void pause(DownloadTask::Ptr task) override {
@@ -333,7 +343,8 @@ TEST(TaskManagerEdgesTest, StopCancelsActiveDownloads) {
 /// 时后续任务每 100ms tick 被照常弹出，四个任务齐跑且全局限速被
 /// N 倍穿透——均摊式 query_speed_limit 假设并发数不超过槽位数。）
 TEST(TaskManagerEdgesTest, SlotGateHoldsQueuedTasksWhileActive) {
-    class LatchedHandler final : public IProtocolHandler {
+    class LatchedHandler final : public IProtocolHandler,
+                                 public ITransferSessionProvider {
     public:
         std::string protocol_name() const override { return "latched"; }
         std::vector<std::string> supported_schemes() const override { return {"https"}; }
@@ -353,6 +364,11 @@ TEST(TaskManagerEdgesTest, SlotGateHoldsQueuedTasksWhileActive) {
             FileInfo info;
             info.url = url;
             return info;
+        }
+
+        std::unique_ptr<TransferSession> create_session(
+            const TransferSessionParameters& parameters) override {
+            return falcon::test::make_legacy_test_session(*this, parameters);
         }
         void pause(DownloadTask::Ptr task) override {
             task->set_status(TaskStatus::Paused);
@@ -425,7 +441,8 @@ TEST(TaskManagerEdgesTest, SlotGateHoldsQueuedTasksWhileActive) {
 /// handler->download 抛异常：worker 内层 catch 收口 set_error + Failed
 ///（与"无 handler"同一路径，但异常源是 handler 本身）
 TEST(TaskManagerEdgesTest, WorkerCatchesHandlerExceptionAndFails) {
-    class ThrowingHandler final : public IProtocolHandler {
+    class ThrowingHandler final : public IProtocolHandler,
+                                  public ITransferSessionProvider {
     public:
         std::string protocol_name() const override { return "throwing"; }
         std::vector<std::string> supported_schemes() const override { return {"https"}; }
@@ -440,6 +457,11 @@ TEST(TaskManagerEdgesTest, WorkerCatchesHandlerExceptionAndFails) {
             FileInfo info;
             info.url = url;
             return info;
+        }
+
+        std::unique_ptr<TransferSession> create_session(
+            const TransferSessionParameters& parameters) override {
+            return falcon::test::make_legacy_test_session(*this, parameters);
         }
         void pause(DownloadTask::Ptr task) override {
             task->set_status(TaskStatus::Paused);

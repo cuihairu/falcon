@@ -50,11 +50,8 @@ struct BitTorrentSessionCallbacks;
  * 支持 .torrent 文件和 magnet:// 链接下载
  * 基于自定义实现或 libtorrent 库
  */
-class BitTorrentHandler : public IProtocolHandler
-#ifdef FALCON_USE_LIBTORRENT
-                          , public ITransferSessionProvider
-#endif
-{
+class BitTorrentHandler : public IProtocolHandler,
+                          public ITransferSessionProvider {
 public:
     /**
      * @brief 构造函数
@@ -90,10 +87,8 @@ public:
 
     void request_stop_seeding(TaskId task_id) override;
 
-#ifdef FALCON_USE_LIBTORRENT
     std::unique_ptr<TransferSession> create_session(
         const TransferSessionParameters& parameters) override;
-#endif
 
     void set_global_upload_speed_limit(BytesPerSecond limit) override;
 

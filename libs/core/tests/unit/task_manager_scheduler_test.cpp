@@ -1,6 +1,7 @@
 #include <falcon/task_manager.hpp>
 #include <falcon/event_dispatcher.hpp>
 #include <falcon/protocol_handler.hpp>
+#include "legacy_test_session.hpp"
 
 #include <gtest/gtest.h>
 
@@ -11,7 +12,8 @@
 namespace falcon::test {
 namespace {
 
-class OrderedHandler final : public IProtocolHandler {
+class OrderedHandler final : public IProtocolHandler,
+                             public ITransferSessionProvider {
 public:
     std::string protocol_name() const override { return "scheduler-test"; }
     std::vector<std::string> supported_schemes() const override { return {"test"}; }
@@ -22,6 +24,11 @@ public:
         info.filename = "scheduler-test.bin";
         info.total_size = 1;
         return info;
+    }
+
+    std::unique_ptr<TransferSession> create_session(
+        const TransferSessionParameters& parameters) override {
+        return make_legacy_test_session(*this, parameters);
     }
 
     void download(DownloadTask::Ptr task, IEventListener*) override {

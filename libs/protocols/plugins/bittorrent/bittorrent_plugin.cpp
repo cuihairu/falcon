@@ -7,6 +7,7 @@
 
 #include "bittorrent_plugin.hpp"
 #include "bittorrent_transfer_session.hpp"
+#include "../legacy_session_bridge.hpp"
 #include "seed_policy.hpp"
 #include <falcon/logger.hpp>
 #include <falcon/exceptions.hpp>
@@ -50,9 +51,9 @@ BitTorrentHandler::BitTorrentHandler() {
     FALCON_LOG_INFO("BitTorrent handler initialized");
 }
 
-#ifdef FALCON_USE_LIBTORRENT
 std::unique_ptr<TransferSession> BitTorrentHandler::create_session(
     const TransferSessionParameters& parameters) {
+#ifdef FALCON_USE_LIBTORRENT
     const TaskId id = parameters.task.task_id;
     return std::make_unique<BitTorrentTransferSession>(
         parameters,
@@ -63,8 +64,10 @@ std::unique_ptr<TransferSession> BitTorrentHandler::create_session(
             std::lock_guard<std::mutex> lock(handlesMutex_);
             return stopSeedingRequests_.find(id) != stopSeedingRequests_.end();
         });
-}
+#else
+    return detail::make_legacy_provider_session(*this, parameters);
 #endif
+}
 
 void BitTorrentHandler::request_stop_seeding(TaskId task_id) {
 #ifdef FALCON_USE_LIBTORRENT

@@ -8,6 +8,7 @@
 #include <falcon/exceptions.hpp>
 #include <falcon/protocol_handler.hpp>
 #include <falcon/task_manager.hpp>
+#include "legacy_test_session.hpp"
 
 #include <gtest/gtest.h>
 
@@ -40,7 +41,8 @@ DownloadTask::Ptr make_task_with_handler(TaskId id, const std::string& url,
 }
 
 // Handler that blocks until released, recording execution order
-class OrderedBlockingHandler final : public IProtocolHandler {
+class OrderedBlockingHandler final : public IProtocolHandler,
+                                    public ITransferSessionProvider {
 public:
     std::string protocol_name() const override { return "ordered_blocking"; }
 
@@ -59,6 +61,11 @@ public:
         info.total_size = 1;
         info.supports_resume = false;
         return info;
+    }
+
+    std::unique_ptr<TransferSession> create_session(
+        const TransferSessionParameters& parameters) override {
+        return test::make_legacy_test_session(*this, parameters);
     }
 
     void download(DownloadTask::Ptr task, IEventListener* /*listener*/) override {

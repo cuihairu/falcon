@@ -7,6 +7,7 @@
 // - is_url_supported / get_supported_protocols
 
 #include <falcon/download_engine.hpp>
+#include "legacy_test_session.hpp"
 #include <falcon/exceptions.hpp>
 
 #include <gtest/gtest.h>
@@ -23,7 +24,8 @@
 
 namespace {
 
-class QuickHandler final : public falcon::IProtocolHandler {
+class QuickHandler final : public falcon::IProtocolHandler,
+                           public falcon::ITransferSessionProvider {
 public:
     explicit QuickHandler(std::string proto = "quick")
         : proto_(std::move(proto)) {}
@@ -43,6 +45,10 @@ public:
         info.total_size = 100;
         info.supports_resume = true;
         return info;
+    }
+    std::unique_ptr<falcon::TransferSession> create_session(
+        const falcon::TransferSessionParameters& parameters) override {
+        return falcon::test::make_legacy_test_session(*this, parameters);
     }
     void download(falcon::DownloadTask::Ptr task, falcon::IEventListener*) override {
         if (!task) return;
@@ -66,7 +72,8 @@ private:
     std::atomic<falcon::BytesPerSecond> upload_limit_{0};
 };
 
-class OrderedBlockingHandler final : public falcon::IProtocolHandler {
+class OrderedBlockingHandler final : public falcon::IProtocolHandler,
+                                    public falcon::ITransferSessionProvider {
 public:
     [[nodiscard]] std::string protocol_name() const override { return "ordered"; }
     [[nodiscard]] std::vector<std::string> supported_schemes() const override {
@@ -82,6 +89,10 @@ public:
         info.filename = "file.bin";
         info.total_size = 1;
         return info;
+    }
+    std::unique_ptr<falcon::TransferSession> create_session(
+        const falcon::TransferSessionParameters& parameters) override {
+        return falcon::test::make_legacy_test_session(*this, parameters);
     }
     void download(falcon::DownloadTask::Ptr task, falcon::IEventListener*) override {
         {
