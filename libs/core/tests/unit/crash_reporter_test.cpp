@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -13,6 +14,10 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 #ifndef FALCON_CRASH_PROBE_PATH
@@ -30,7 +35,9 @@ std::vector<fs::path> dumps_in(const fs::path& dir) {
     std::vector<fs::path> dumps;
     if (!fs::is_directory(dir)) return dumps;
     for (const auto& entry : fs::directory_iterator(dir)) {
-        if (entry.is_regular_file() && entry.path().extension() == ".dmp") {
+        if (!entry.is_regular_file()) continue;
+        const auto extension = entry.path().extension();
+        if (extension == ".dmp" || extension == ".json") {
             dumps.push_back(entry.path());
         }
     }
@@ -45,8 +52,14 @@ TEST(CrashReporterTest, MissingHandlerDoesNotBlockStartup) {
     config.handler_path = fs::temp_directory_path() / "falcon-missing-handler.exe";
     config.report_directory = fs::temp_directory_path() / "falcon-missing-handler-reports";
     config.process_name = "missing-handler-probe";
+#ifdef _WIN32
     EXPECT_FALSE(falcon::install_crash_reporter(config, &error));
     EXPECT_FALSE(error.empty());
+#else
+    // POSIX reports are written in-process, so an external handler is not
+    // required and a missing handler path must still allow startup.
+    EXPECT_TRUE(falcon::install_crash_reporter(config, &error));
+#endif
     falcon::shutdown_crash_reporter();
 }
 
@@ -98,6 +111,101 @@ TEST(CrashReporterTest, SeparateHandlerWritesLocalDump) {
         fs::remove_all(dir, ec);
     }
 #else
-    GTEST_SKIP() << "local crash handler is Windows-only";
+    const fs::path probe = fs::path(FALCON_CRASH_PROBE_PATH).make_preferred();
+    ASSERT_TRUE(fs::exists(probe)) << probe;
+
+    const std::string process_names[] = {"falcon-desktop-test", "falcon-daemon-test"};
+    for (const std::string& process_name : process_names) {
+        const auto unique_id =
+            std::chrono::steady_clock::now().time_since_epoch().count();
+        const auto dir = fs::temp_directory_path() /
+            ("falcon-crash-reporter-test-" + process_name + "-" +
+             std::to_string(unique_id));
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+
+        const pid_t child = ::fork();
+        if (child == 0) {
+            ::execl(probe.c_str(), probe.c_str(), "--dir", dir.c_str(),
+                    "--process", process_name.c_str(), nullptr);
+            ::_exit(127);
+        }
+        ASSERT_GT(child, 0);
+        int status = 0;
+        ASSERT_EQ(::waitpid(child, &status, 0), child);
+        ASSERT_TRUE(WIFEXITED(status));
+        EXPECT_GE(WEXITSTATUS(status), 128);
+
+        for (int i = 0; i < 50; ++i) {
+            if (!dumps_in(dir).empty()) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+        const auto reports = dumps_in(dir);
+        ASSERT_EQ(reports.size(), 1u) << process_name;
+
+        std::ifstream report(reports.front());
+        ASSERT_TRUE(report.good());
+        std::ostringstream body;
+        body << report.rdbuf();
+        const std::string text = body.str();
+        EXPECT_NE(text.find("\"schema\": \"falcon-posix-crash/1\""), std::string::npos);
+        EXPECT_NE(text.find("\"process\": \"" + process_name + "\""), std::string::npos);
+        EXPECT_NE(text.find("\"signal_name\": \"SIGABRT\""), std::string::npos);
+        EXPECT_NE(text.find("\"frames\": [0x"), std::string::npos);
+
+        struct stat info {};
+        ASSERT_EQ(::stat(dir.c_str(), &info), 0);
+        EXPECT_EQ(info.st_mode & 0777, 0700);
+        ASSERT_EQ(::stat(reports.front().c_str(), &info), 0);
+        EXPECT_EQ(info.st_mode & 0777, 0600);
+
+        fs::remove_all(dir, ec);
+    }
 #endif
+}
+
+TEST(CrashReporterTest, CleanupAppliesRetentionAndCapacity) {
+    const auto dir = fs::temp_directory_path() /
+        ("falcon-crash-cleanup-test-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    ASSERT_TRUE(fs::is_directory(dir));
+
+    const auto old_report = dir / "falcon-old.json";
+    const auto fresh_report = dir / "falcon-fresh.json";
+    const auto large_report = dir / "falcon-large.json";
+    const auto unrelated = dir / "notes.json";
+    const std::string schema = "{\n  \"schema\": \"falcon-posix-crash/1\"\n}\n";
+    {
+        std::ofstream out(old_report);
+        out << schema;
+    }
+    {
+        std::ofstream out(fresh_report);
+        out << schema;
+    }
+    {
+        std::ofstream out(large_report);
+        out << schema << std::string(1024 * 1024 + 16, 'x');
+    }
+    {
+        std::ofstream out(unrelated);
+        out << "{\"notes\": true}\n";
+    }
+
+    const auto now = fs::last_write_time(fresh_report);
+    fs::last_write_time(old_report, now - std::chrono::hours(24 * 10), ec);
+    ASSERT_FALSE(ec);
+    fs::last_write_time(large_report, now - std::chrono::hours(1), ec);
+    ASSERT_FALSE(ec);
+
+    std::string error;
+    ASSERT_TRUE(falcon::cleanup_crash_reports(dir, 1, 1, &error)) << error;
+    EXPECT_FALSE(fs::exists(old_report));
+    EXPECT_FALSE(fs::exists(large_report));
+    EXPECT_TRUE(fs::exists(fresh_report));
+    EXPECT_TRUE(fs::exists(unrelated));
+
+    fs::remove_all(dir, ec);
 }

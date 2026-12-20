@@ -341,6 +341,25 @@ jobs:
         working-directory: ${{ steps.strings.outputs.build-output-dir }}
         run: ctest --build-config ${{ matrix.build_type }} -L 'DLC-068' --output-on-failure --timeout 120 --no-tests=error
 
+      # DIAG-005: make sure POSIX crash reports are actually generated and
+      # symbolized, not merely compiled on Linux/macOS runners.
+      - name: Verify POSIX local crash reports
+        if: runner.os != 'Windows'
+        timeout-minutes: 5
+        working-directory: ${{ github.workspace }}
+        run: |
+          python3 scripts/symbolize_crash_report.py --self-test
+          ctest --test-dir "${{ steps.strings.outputs.build-output-dir }}" --build-config ${{ matrix.build_type }} -R 'CrashReporterTest' --output-on-failure --timeout 120 --no-tests=error
+
+      - name: Verify Linux crash report symbolization
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        working-directory: ${{ github.workspace }}
+        run: |
+          python3 scripts/verify_posix_crash_report.py \
+            --probe "${{ steps.strings.outputs.build-output-dir }}/bin/falcon_crash_probe" \
+            --arch x64 --commit "${{ github.sha }}"
+
       - name: Assert accountd targets were configured
         if: runner.os == 'Linux'
         shell: bash

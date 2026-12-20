@@ -122,6 +122,12 @@ int main(int argc, char* argv[])
     }
 
     const auto diagnostics_policy = falcon::desktop::DiagnosticsPolicy::from_settings();
+    std::string cleanup_error;
+    (void)falcon::cleanup_crash_reports(
+        crash_config.report_directory,
+        diagnostics_policy.retention_days,
+        diagnostics_policy.max_total_mb,
+        &cleanup_error);
     app.setProperty("falcon_diagnostics_stall_enabled",
                     diagnostics_policy.stall_monitoring_enabled);
 

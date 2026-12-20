@@ -13,11 +13,21 @@ struct CrashReporterConfig {
 
 /// Install the platform crash reporter. On Windows this forwards the crashed
 /// process to a separate falcon-crash-handler.exe which writes a local
-/// minidump. Returns false when the handler is unavailable or the platform
-/// has no implementation; callers must continue startup regardless.
+/// minidump. On POSIX the signal handler writes a permission-restricted JSON
+/// report with raw stack addresses for offline symbolization. Returns false
+/// when the handler is unavailable or setup fails; callers must continue
+/// startup regardless.
 bool install_crash_reporter(const CrashReporterConfig& config,
                             std::string* error = nullptr);
 
 void shutdown_crash_reporter();
+
+/// Remove crash reports older than retention_days and trim the oldest files
+/// until the directory fits max_total_mb. Non-positive limits disable that
+/// part of the policy. Returns false when the directory cannot be inspected.
+bool cleanup_crash_reports(const std::filesystem::path& directory,
+                           int retention_days,
+                           int max_total_mb,
+                           std::string* error = nullptr);
 
 }  // namespace falcon

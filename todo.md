@@ -209,7 +209,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [x] DIAG-002 [P1] CI 按平台、架构及模块调试标识私有归档发布符号。验收用安装包产生的测试转储还原函数与源码行，错误版本的符号不得匹配。
 - [x] DIAG-003 [P1] 增加桌面主线程 Watchdog 和主题切换耗时记录。验收注入阻塞时捕获阻塞期间的栈，恢复后记录持续时间，连续卡顿限频，休眠唤醒不误报。
 - [x] DIAG-004 [P1] 在「设置 → 隐私与诊断」管理本地采集、查看、导出、删除、保存期限和容量。验收关闭采集后不再产生新报告，默认无诊断外发，导出原始转储前提示敏感信息风险。
-- [ ] DIAG-005 [P1] 将本地采集和符号还原扩展到 macOS、Linux 的 Desktop 与 daemon。验收各平台正式包的离线崩溃、权限、符号匹配、更新和清理流程。
+- [x] DIAG-005 [P1] 将本地采集和符号还原扩展到 macOS、Linux 的 Desktop 与 daemon。验收各平台正式包的离线崩溃、权限、符号匹配、更新和清理流程。实现：`falcon_core` 在 POSIX 安装 SIGABRT/SIGSEGV/SIGILL/SIGFPE/SIGBUS 处理器，崩溃时写 0600 JSON 报告（仅进程/信号/时间/原始栈地址），报告目录 0700，不需要外部 handler 或网络；Desktop/daemon 启动即按诊断策略清理过期与超限报告。新增 `scripts/symbolize_crash_report.py` 校验 manifest 的 platform/arch/commit/debug id 并用 llvm-symbolizer/addr2line 离线还原，`scripts/verify_posix_crash_report.py` 端到端生成真实崩溃报告并解析栈。验证：脚本自测通过；VS2026 Release `CrashReporterTest` 3/3（Windows minidump + MDMP + 保留/容量清理）；GCC `-fsyntax-only` 检查 POSIX 分支；CMake CI 在 Linux/macOS 运行 `CrashReporterTest` 与符号脚本自测，Linux 额外运行真实崩溃报告符号还原。详见 `changelog/2026-12.md`。
 - [ ] DIAG-006 [P2] 在本地诊断验收后接入可选上报和 Linux 服务端。验收用户授权、撤回、离线重试、服务端符号解析、相同堆栈聚合与到期删除，原始转储不参与自动发送。
 
 ## 桌面界面

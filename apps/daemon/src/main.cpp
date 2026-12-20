@@ -113,6 +113,9 @@ int main(int argc, char* argv[]) {
         }
         crash_config.process_name = "falcon-daemon";
         (void)falcon::install_crash_reporter(crash_config);
+        std::string cleanup_error;
+        (void)falcon::cleanup_crash_reports(crash_config.report_directory,
+                                            30, 100, &cleanup_error);
     }
 
     // Hidden DIAG-001 self-test: trigger a real SEH exception immediately

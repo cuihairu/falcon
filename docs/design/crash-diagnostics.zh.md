@@ -1,12 +1,12 @@
 # Crashpad 崩溃采集与主线程卡顿诊断
 
-状态为规划中。实施顺序与验收清单见 [根目录待办](../../todo.md#崩溃采集与主线程卡顿诊断)。首版优先支持 Windows，本地诊断无需账号或网络。
+状态为分平台实施中。实施顺序与验收清单见 [根目录待办](../../todo.md#崩溃采集与主线程卡顿诊断)。本地诊断无需账号或网络。Windows 使用独立 handler 写 minidump；macOS/Linux 使用进程内信号处理器写受限 JSON 报告，离线再用 `scripts/symbolize_crash_report.py` 还原符号。
 
 ## 发生问题时记录什么
 
 | 场景 | 记录方式 | 用户能看到什么 |
 |---|---|---|
-| Desktop 或 daemon 异常退出 | 各进程在启动早期初始化 Crashpad，由独立 handler 写入本地 minidump | 下次启动时显示进程、版本、发生时间和报告大小 |
+| Desktop 或 daemon 异常退出 | Windows 启动早期安装独立 handler 写本地 minidump；macOS/Linux 安装 SIGABRT/SIGSEGV/SIGILL/SIGFPE/SIGBUS 处理器，写权限为 0600 的 JSON 报告（目录 0700），仅含原始栈地址 | 下次启动时显示进程、版本、发生时间和报告大小 |
 | 界面长时间无响应 | 独立 Watchdog 检查 Qt 主线程心跳，超时后在阻塞期间采样主线程栈 | 卡顿起点、持续时间、操作类别和采样结果 |
 | 切换主题色后短暂停顿 | 分段计时记录调色板更新、样式表应用和下一次界面绘制 | 本次切换总耗时与各阶段耗时，便于定位未达到卡顿阈值的延迟 |
 
@@ -30,6 +30,6 @@ Watchdog 使用单调时钟，每次仅保留一个待响应的心跳。连续�
 
 Windows MSI 随应用部署匹配版本的 handler，验证升级后路径和卸载残留。macOS 验证应用包内辅助进程签名和启动权限，Linux 验证安装路径、执行权限和服务用户隔离。各平台用独立测试进程触发崩溃，避免影响真实任务。
 
-CI 在剥离符号前归档 Windows PDB、macOS dSYM 和 Linux 调试符号，以模块调试标识、架构和构建版本关联。符号库限制访问，使用已发布二进制验证已知调用栈可还原。找不到匹配符号时明确标为未解析。
+CI 在剥离符号前归档 Windows PDB、macOS dSYM 和 Linux 调试符号，以模块调试标识、架构和构建版本关联。符号库限制访问，使用已发布二进制验证已知调用栈可还原。找不到匹配符号时明确标为未解析。POSIX 报告先用 `scripts/symbolize_crash_report.py` 校验 manifest 的 platform/arch/commit/debug id，再用 `llvm-symbolizer` 或 `addr2line` 解析原始地址；报告本身不含源码路径或下载地址。
 
 后续 Linux 服务端对已获授权的报告执行接收、符号解析和聚合。按异常类型与归一化应用栈分组，按版本查看影响范围。上报失败采用有界重试和报告 ID 去重。服务端对原始转储设置独立访问权限、审计与保留期限，到期清理原件和关联副本。
