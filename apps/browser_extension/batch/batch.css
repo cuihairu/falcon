@@ -61,6 +61,22 @@ body {
   flex: 1;
 }
 
+.crawl-toolbar input[type="text"] {
+  flex: 1;
+  min-width: 140px;
+}
+
+.crawl-toolbar input[type="number"] {
+  flex: none;
+  width: 64px;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 7px;
+  font-size: 13px;
+}
+
 .muted {
   color: var(--muted);
 }

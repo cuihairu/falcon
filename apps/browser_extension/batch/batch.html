@@ -21,6 +21,19 @@
         <span class="muted" id="countInfo"></span>
       </div>
 
+      <div class="toolbar crawl-toolbar">
+        <span class="muted" id="crawlScopeLabel"></span>
+        <input type="text" id="crawlScope" spellcheck="false" />
+        <span class="muted" id="crawlDepthLabel"></span>
+        <input type="number" id="crawlDepth" min="0" max="8" value="2" />
+        <span class="muted" id="crawlMaxLabel"></span>
+        <input type="number" id="crawlMax" min="1" max="1000" value="100" />
+        <span class="muted" id="crawlTypesLabel"></span>
+        <input type="text" id="crawlTypes" value="mp4,m3u8,mpd,pdf" />
+        <button id="crawlStart"></button>
+        <button id="crawlCancel" disabled></button>
+      </div>
+
       <div class="list" id="linkList"></div>
       <div class="status" id="statusText"></div>
 
@@ -32,6 +45,7 @@
     </div>
 
     <script src="../api.js"></script>
+    <script src="site_crawler_core.js"></script>
     <script type="module" src="batch.js"></script>
   </body>
 </html>

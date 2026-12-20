@@ -239,6 +239,36 @@
   "batchNoneSelected": {
     "message": "Select at least one link"
   },
+  "crawlScopeLabel": {
+    "message": "Site"
+  },
+  "crawlDepthLabel": {
+    "message": "Depth"
+  },
+  "crawlMaxLabel": {
+    "message": "Max"
+  },
+  "crawlTypesLabel": {
+    "message": "Types"
+  },
+  "crawlStart": {
+    "message": "Crawl site"
+  },
+  "crawlCancel": {
+    "message": "Cancel"
+  },
+  "crawlRunning": {
+    "message": "Crawling this site…"
+  },
+  "crawlDone": {
+    "message": "Crawled {count} new links"
+  },
+  "crawlCancelled": {
+    "message": "Crawl cancelled; collected links were kept"
+  },
+  "crawlInvalid": {
+    "message": "Enter an absolute http(s) site URL"
+  },
   "sendTargetLabel": {
     "message": "Send target"
   },

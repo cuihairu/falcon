@@ -1,5 +1,8 @@
-function i18n(key) {
-  return api.i18n.getMessage(key) || key;
+function i18n(key, vars) {
+  const message = api.i18n.getMessage(key) || key;
+  return message.replace(/\{(\w+)\}/g, (token, name) =>
+    vars && Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : token
+  );
 }
 
 const MAX_LINKS = 500;
@@ -7,6 +10,7 @@ const MAX_LINKS = 500;
 let allLinks = [];
 let sourceTabId = null;
 let sourceTabUrl = "";
+let crawlController = null;
 
 /** 从目标 tab 提取全部 http(s) 链接（去重，附链接文本） */
 async function collectLinks(tabId) {
@@ -97,6 +101,70 @@ function setAll(checked) {
   applyFilter();
 }
 
+function crawlEligibleUrl(value) {
+  try {
+    const url = new URL(String(value || "").trim());
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function crawlOptions() {
+  const types = document.getElementById("crawlTypes").value;
+  return {
+    maxDepth: Number(document.getElementById("crawlDepth").value),
+    maxCount: Number(document.getElementById("crawlMax").value),
+    types: types.split(/[\s,]+/).map((item) => item.trim().toLowerCase().replace(/^\./, "")).filter(Boolean),
+  };
+}
+
+async function startCrawl() {
+  const scopeInput = document.getElementById("crawlScope");
+  const scope = scopeInput.value.trim() || sourceTabUrl;
+  if (!crawlEligibleUrl(scope)) {
+    document.getElementById("statusText").textContent = i18n("crawlInvalid");
+    return;
+  }
+
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  crawlController = controller;
+  const startBtn = document.getElementById("crawlStart");
+  const cancelBtn = document.getElementById("crawlCancel");
+  startBtn.disabled = true;
+  cancelBtn.disabled = !controller;
+  document.getElementById("statusText").textContent = i18n("crawlRunning");
+
+  try {
+    const result = await FalconSiteCrawlerCore.crawlSite(scope, {
+      ...crawlOptions(),
+      signal: controller ? controller.signal : undefined,
+    }, { fetch: (url, init) => fetch(url, init) });
+
+    const existing = new Set(allLinks.map((link) => link.url));
+    const added = result.results
+      .map((item) => ({ url: item.url, text: item.text || item.url, checked: false }))
+      .filter((item) => !existing.has(item.url));
+    allLinks = allLinks.concat(added);
+    applyFilter();
+    if (allLinks.length > 0) document.getElementById("send").disabled = false;
+    document.getElementById("statusText").textContent = result.cancelled
+      ? i18n("crawlCancelled")
+      : i18n("crawlDone", { count: String(added.length) });
+  } catch (e) {
+    document.getElementById("statusText").textContent =
+      `${i18n("failed")}: ${String((e && e.message) || e)}`;
+  } finally {
+    crawlController = null;
+    startBtn.disabled = false;
+    cancelBtn.disabled = true;
+  }
+}
+
+function cancelCrawl() {
+  if (crawlController) crawlController.abort();
+}
+
 async function main() {
   document.getElementById("title").textContent = i18n("batchTitle");
   document.getElementById("filter").placeholder = i18n("batchFilterPlaceholder");
@@ -113,6 +181,15 @@ async function main() {
   const sendStatusEl = document.getElementById("sendStatus");
   const sendBtn = document.getElementById("send");
 
+  document.getElementById("crawlScopeLabel").textContent = i18n("crawlScopeLabel");
+  document.getElementById("crawlDepthLabel").textContent = i18n("crawlDepthLabel");
+  document.getElementById("crawlMaxLabel").textContent = i18n("crawlMaxLabel");
+  document.getElementById("crawlTypesLabel").textContent = i18n("crawlTypesLabel");
+  document.getElementById("crawlStart").textContent = i18n("crawlStart");
+  document.getElementById("crawlCancel").textContent = i18n("crawlCancel");
+  document.getElementById("crawlStart").addEventListener("click", () => { void startCrawl(); });
+  document.getElementById("crawlCancel").addEventListener("click", cancelCrawl);
+
   if (sourceTabId === null || !Number.isFinite(sourceTabId)) {
     statusEl.textContent = i18n("batchEmpty");
     sendBtn.disabled = true;
@@ -127,6 +204,7 @@ async function main() {
     // Tab may be gone; proceed with empty referrer.
   }
   document.getElementById("sourceTab").textContent = sourceTabUrl || "-";
+  document.getElementById("crawlScope").value = sourceTabUrl;
 
   statusEl.textContent = i18n("batchLoading");
   try {

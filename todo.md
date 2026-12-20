@@ -372,7 +372,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [x] SNIFF-004 [P0] 增加播放器悬浮下载菜单，支持按站点隐藏、全屏和多播放器选择。
 - [x] SNIFF-005 [P1] 扩展资源面板增加图片、字幕和文档，支持预览、筛选、多选与失败项重试。
 - [ ] SNIFF-006 [P2] 补齐直播录制入口与停止保存，支持跨设备及 NAS 下载并限制凭据转发，评估可选 yt-dlp 站点解析器。
-- [ ] SNIFF-007 [P3] 独立提供站点抓取，支持范围、深度、文件类型和数量限制，验证循环链接与取消。
+- [x] SNIFF-007 [P3] 独立提供站点抓取，支持范围、深度、文件类型和数量限制，验证循环链接与取消。批量页新增站点抓取工具条：起始站点、深度、文件类型、数量上限、开始与取消；新增 `apps/browser_extension/batch/site_crawler_core.js`，由调用方注入 fetch 与 AbortSignal，按同协议/主机或子域/路径前缀限制范围，按深度与扩展名筛选，visited/queued 去重破坏循环链接，取消时保留已收集结果并合并到批量列表。验证：Node 扩展测试 39/39（新增 4/4），覆盖范围/深度/类型/上限、循环链接、子域路径前缀、中途取消与批量页接线；`node --check`、locale JSON 与包结构自检清单通过。
 - [x] SNIFF-008 [P1] 增加桌面「资源发现 → 资源嗅探」页面，汇总用户主动发送的资源，按来源、类型和大小筛选。资源发现页新增「资源搜索 / 资源嗅探」独立页签，页内汇总 `/v1/add` 写入的本机无 Cookie 记录，支持来源、类型、大小范围筛选、打开、按条清理、清空记录和重试选中项（复用 `direct_download_requested` 走既有下载入口）。验证：VS2026 Release `falcon_desktop_discovery_tests` 17/17（新增嗅探页签 3/3），桌面应用相关源文件编译通过（链接时 `falcon-desktop.exe` 被运行中进程占用，未影响编译验证）。
 - [ ] SNIFF-009 [P2] 验证本机按应用观察网络连接与明文 HTTP 资源，默认关闭。覆盖进程归属、权限不足、范围隔离和停止采集。
 - [x] SNIFF-010 [P3] 评估隔离环境下的授权 HTTPS 调试代理集成，默认关闭。验收信任范围、协议兼容性、敏感字段脱敏、超时停止及异常退出后的配置恢复。已完成策略与生命周期评估：新增 `scripts/evaluate_https_debug_proxy.py`，Python 3.13.14 自测 13/13 通过；证据见 `docs/performance/https-debug-proxy-assessment-2026-12.csv` 与 `docs/performance/https-debug-proxy-assessment-2026-12.md`。结论：不内置代理、不修改系统全局信任库，仅在隔离测试环境复用用户已授权的调试代理；真实代理集成启用前仍需在隔离环境复核运行时行为。

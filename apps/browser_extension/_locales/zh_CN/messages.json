@@ -239,6 +239,36 @@
   "batchNoneSelected": {
     "message": "请至少选择一个链接"
   },
+  "crawlScopeLabel": {
+    "message": "站点"
+  },
+  "crawlDepthLabel": {
+    "message": "深度"
+  },
+  "crawlMaxLabel": {
+    "message": "上限"
+  },
+  "crawlTypesLabel": {
+    "message": "类型"
+  },
+  "crawlStart": {
+    "message": "抓取站点"
+  },
+  "crawlCancel": {
+    "message": "取消"
+  },
+  "crawlRunning": {
+    "message": "正在抓取站点…"
+  },
+  "crawlDone": {
+    "message": "新增 {count} 个链接"
+  },
+  "crawlCancelled": {
+    "message": "已取消抓取，已收集的链接已保留"
+  },
+  "crawlInvalid": {
+    "message": "请填写完整的 http(s) 站点地址"
+  },
   "sendTargetLabel": {
     "message": "发送目标"
   },
