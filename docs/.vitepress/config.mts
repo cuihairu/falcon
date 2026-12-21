@@ -11,6 +11,7 @@ const base =
 const englishNav = [
   { text: "Guide", link: "/guide/", activeMatch: "/guide/" },
   { text: "Protocols", link: "/protocols/", activeMatch: "/protocols/" },
+  { text: "Cloud Drives", link: "/drives/", activeMatch: "/drives/" },
   { text: "API Reference", link: "/api/", activeMatch: "/api/" },
   { text: "Developer", link: "/developer/", activeMatch: "/developer/" },
   { text: "FAQ", link: "/faq", activeMatch: "^/faq" },
@@ -19,6 +20,7 @@ const englishNav = [
 const chineseNav = [
   { text: "指南", link: "/zh/guide/", activeMatch: "/zh/guide/" },
   { text: "协议", link: "/zh/protocols/", activeMatch: "/zh/protocols/" },
+  { text: "网盘插件", link: "/zh/drives/", activeMatch: "/zh/drives/" },
   { text: "API 参考", link: "/zh/api/", activeMatch: "/zh/api/" },
   { text: "开发者", link: "/zh/developer/", activeMatch: "/zh/developer/" },
   { text: "常见问题", link: "/zh/faq", activeMatch: "^/zh/faq" },
@@ -47,6 +49,21 @@ const englishSidebar = {
         { text: "BitTorrent", link: "/protocols/bittorrent" },
         { text: "Private Protocols", link: "/protocols/private" },
         { text: "Streaming", link: "/protocols/streaming" },
+      ],
+    },
+  ],
+  "/drives/": [
+    {
+      text: "Cloud Drive Plugins",
+      items: [
+        { text: "Overview", link: "/drives/" },
+        { text: "Google Drive", link: "/drives/google-drive" },
+        { text: "OneDrive and SharePoint", link: "/drives/onedrive" },
+        { text: "Dropbox", link: "/drives/dropbox" },
+        { text: "Yandex Disk", link: "/drives/yandex-disk" },
+        { text: "MEGA", link: "/drives/mega" },
+        { text: "pCloud", link: "/drives/pcloud" },
+        { text: "Nextcloud", link: "/drives/nextcloud" },
       ],
     },
   ],
@@ -105,6 +122,21 @@ const chineseSidebar = {
         { text: "BitTorrent", link: "/zh/protocols/bittorrent" },
         { text: "私有协议", link: "/zh/protocols/private" },
         { text: "流媒体", link: "/zh/protocols/streaming" },
+      ],
+    },
+  ],
+  "/zh/drives/": [
+    {
+      text: "网盘插件",
+      items: [
+        { text: "概览", link: "/zh/drives/" },
+        { text: "Google Drive", link: "/zh/drives/google-drive" },
+        { text: "OneDrive 与 SharePoint", link: "/zh/drives/onedrive" },
+        { text: "Dropbox", link: "/zh/drives/dropbox" },
+        { text: "Yandex Disk", link: "/zh/drives/yandex-disk" },
+        { text: "MEGA", link: "/zh/drives/mega" },
+        { text: "pCloud", link: "/zh/drives/pcloud" },
+        { text: "Nextcloud", link: "/zh/drives/nextcloud" },
       ],
     },
   ],
