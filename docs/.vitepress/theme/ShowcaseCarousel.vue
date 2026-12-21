@@ -17,46 +17,52 @@ import { onMounted, onUnmounted, ref, computed } from "vue";
 const shot = (path) => `${import.meta.env.BASE_URL}design/ui-next/screens/${path}`;
 const slides = [
   {
-    src: shot("warm-dark/023-download-table.png"),
-    tag: "Design Theme",
-    caption: "Warm orange (default) - downloading table view, dark mode",
-    alt: "Falcon downloading table in warm orange theme",
+    src: shot("warm-light/026-settings-current.png"),
+    tag: "Current UI",
+    caption: "Current settings screen from the ui-next prototype",
+    alt: "Falcon current settings screen",
   },
   {
-    src: shot("cold-dark/067-download-table.png"),
-    tag: "Design Theme",
-    caption: "Cold blue (switchable) - same screen and layout, different accent",
-    alt: "Falcon downloading table in cold blue theme",
+    src: shot("warm-light/024-task-detail.png"),
+    tag: "Current UI",
+    caption: "Task details and transfer information",
+    alt: "Falcon task details screen",
+  },
+  {
+    src: shot("warm-light/025-completed-context-menu.png"),
+    tag: "Current UI",
+    caption: "Completed task context menu",
+    alt: "Falcon completed task context menu",
+  },
+  {
+    src: shot("warm-light/021-nas-web.png"),
+    tag: "Current UI",
+    caption: "NAS web management screen",
+    alt: "Falcon NAS web management screen",
+  },
+  {
+    src: shot("warm-light/022-tray-windows.png"),
+    tag: "Current UI",
+    caption: "Windows tray and file manager integration",
+    alt: "Falcon Windows tray integration",
+  },
+  {
+    src: shot("warm-light/020-edit-profile.png"),
+    tag: "Current UI",
+    caption: "Profile editing and social account settings",
+    alt: "Falcon profile editing screen",
+  },
+  {
+    src: shot("warm-light/027-float-detail.png"),
+    tag: "Current UI",
+    caption: "Floating transfer detail window",
+    alt: "Falcon floating transfer detail window",
   },
   {
     src: shot("warm-light/001-download-table.png"),
-    tag: "UI Design",
-    caption: "Downloading - task table view (light theme)",
+    tag: "Current UI",
+    caption: "Downloading task table view",
     alt: "Falcon downloading page task table view",
-  },
-  {
-    src: shot("warm-dark/025-completed.png"),
-    tag: "UI Design",
-    caption: "Completed - finished tasks and seeding state",
-    alt: "Falcon completed tasks view",
-  },
-  {
-    src: shot("warm-dark/039-show-code.png"),
-    tag: "UI Design",
-    caption: "Air transfer - QR code and one-time matching code",
-    alt: "Falcon air transfer matching code",
-  },
-  {
-    src: shot("warm-dark/027-cloud.png"),
-    tag: "UI Design",
-    caption: "Cloud storage - S3 / COS and NAS connections",
-    alt: "Falcon cloud storage page",
-  },
-  {
-    src: shot("warm-dark/036-settings.png"),
-    tag: "UI Design",
-    caption: "Preferences - appearance, transfer, and download settings",
-    alt: "Falcon settings page",
   },
 ];
 
