@@ -263,7 +263,11 @@ bool configure_posix_reporter(const CrashReporterConfig& config, std::string* er
 
     struct sigaction action {};
     action.sa_handler = posix_signal_handler;
-    ::sigemptyset(&action.sa_mask);
+    // sigemptyset may be a function-like macro on some platforms (macOS
+    // defines it as `(*(set) = 0, 0)`), so it must not be called with a
+    // `::` global-scope qualifier — the macro would expand to an
+    // expression that cannot follow `::` and fail to compile.
+    sigemptyset(&action.sa_mask);
     for (std::size_t i = 0; i < kSignalCount; ++i) {
         if (::sigaction(kSignals[i], &action, &g_previous_actions[i]) != 0) {
             if (error) *error = "cannot install signal handler: " + std::string(std::strerror(errno));
