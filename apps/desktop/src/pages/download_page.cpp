@@ -174,22 +174,18 @@ void DownloadPage::create_empty_state()
     empty_state_title_->setAlignment(Qt::AlignCenter);
     layout->addWidget(empty_state_title_);
 
-    empty_state_body_ = new QLabel(tr("点击“新建下载”，或在顶部直接粘贴链接开始。"), empty_state_widget_);
+    empty_state_body_ = new QLabel(tr("点击顶部的“新建下载”，或在搜索框中粘贴下载链接。"), empty_state_widget_);
     empty_state_body_->setObjectName("emptyStateBody");
     empty_state_body_->setAlignment(Qt::AlignCenter);
     empty_state_body_->setWordWrap(true);
     layout->addWidget(empty_state_body_);
 
-    // 引导主按钮（accent 实底，与页头新建下载同槽）
-    empty_state_button_ = new QPushButton(tr("新建下载"), empty_state_widget_);
+    empty_state_button_ = new QPushButton(tr("清除筛选"), empty_state_widget_);
+    empty_state_button_->hide();
     empty_state_button_->setObjectName("primaryButton");
     empty_state_button_->setCursor(Qt::PointingHandCursor);
     empty_state_button_->setMinimumWidth(160);
     connect(empty_state_button_, &QPushButton::clicked, this, [this]() {
-        if (text_filter_.isEmpty() && state_buttons_->checkedId() == All) {
-            on_new_task_clicked();
-            return;
-        }
         state_buttons_->button(All)->setChecked(true);
         if (text_filter_.isEmpty()) rerender();
         else set_text_filter({});
@@ -1619,7 +1615,7 @@ void DownloadPage::update_empty_state()
             empty_state_body_->setText(tr("正在做种或向其他 peer 上传数据的任务会出现在这里。"));
         } else {
             empty_state_title_->setText(tr("还没有任务"));
-            empty_state_body_->setText(tr("点击“新建下载”，或在顶部直接粘贴链接开始。"));
+            empty_state_body_->setText(tr("点击顶部的“新建下载”，或在搜索框中粘贴下载链接。"));
         }
     }
 
@@ -1640,8 +1636,7 @@ void DownloadPage::update_empty_state()
     fit_task_table();
     const bool filtered = !text_filter_.isEmpty() ||
         (view_mode_ == DownloadViewMode::Downloading && state_buttons_->checkedId() != All);
-    empty_state_button_->setVisible(filtered || view_mode_ == DownloadViewMode::Downloading);
-    empty_state_button_->setText(filtered ? tr("清除筛选") : tr("新建下载"));
+    empty_state_button_->setVisible(filtered);
     if (!has_rows && filtered) {
         empty_state_title_->setText(tr("没有匹配的任务"));
         empty_state_body_->setText(tr("请调整任务名称或状态筛选条件。"));

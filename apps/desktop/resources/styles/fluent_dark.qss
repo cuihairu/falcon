@@ -23,7 +23,7 @@
    明确的表面类控件上给出。 */
 QWidget {
     color: {{text}};
-    font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei",
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI Variable Text", "Segoe UI",
                  "Noto Sans SC", "Noto Sans CJK SC", -apple-system,
                  "PingFang SC", sans-serif;
     font-size: {{font_base}}px;
@@ -53,8 +53,8 @@ QLabel#totalValue,
 QLabel#btValue,
 QLabel#directValue,
 QLineEdit#profileIdEdit {
-    font-family: "JetBrains Mono", "Noto Sans SC", "Segoe UI Variable Text",
-                 "Segoe UI", "PingFang SC", "Microsoft YaHei", monospace;
+    font-family: "JetBrains Mono", "Microsoft YaHei UI", "Microsoft YaHei",
+                 "Noto Sans SC", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", monospace;
 }
 
 /* ---------- 1. 控件通用 ---------- */
@@ -398,7 +398,7 @@ QTextEdit:disabled {
 
 QLineEdit#searchEdit, QLineEdit#downloadFilter {
     padding: 4px 8px;
-    font-size: 13px;
+    font-size: 14px;
     border-radius: {{radius_control}}px;
 }
 
@@ -607,6 +607,25 @@ QGroupBox::title {
     color: {{text}};
     font-size: 14px;
     font-weight: 700;
+}
+
+QGroupBox#appearanceGroup {
+    padding-top: 44px;
+    font-size: 18px;
+    font-weight: 600;
+}
+QGroupBox#appearanceGroup::title {
+    top: 16px;
+    font-size: 18px;
+    font-weight: 600;
+}
+QGroupBox#appearanceGroup QLabel#settingsRowTitle {
+    font-size: 15px;
+    font-weight: 600;
+}
+QGroupBox QLabel#cardInfoLabel {
+    font-size: 14px;
+    color: {{text_secondary}};
 }
 
 QFrame#settingsRowSeparator {
@@ -890,10 +909,16 @@ QPushButton#navSection, QPushButton#transferRate, QPushButton#statusAction {
     font-size: 12px;
     text-align: left;
 }
+QPushButton#navTab {
+    font-size: 15px;
+    color: {{text}};
+}
 QPushButton#navSection {
-    min-height: 23px;
-    padding-left: 10px;
+    min-height: 30px;
+    padding: 4px 8px 0 6px;
+    font-size: 14px;
     font-weight: 600;
+    color: {{text_secondary}};
 }
 QToolButton#navSectionArrow {
     background: transparent;
@@ -907,6 +932,16 @@ QPushButton#statusAction:hover, QPushButton#statusAction:focus {
     color: {{accent}};
 }
 QLabel#rateValue { font-size: 12px; font-weight: 600; color: {{text}}; }
+QPushButton#accountAvatar {
+    border: none;
+    border-radius: 18px;
+    background: {{accent_soft}};
+    color: {{accent}};
+    font-weight: 600;
+    padding: 0;
+}
+QPushButton#accountAvatar:hover { border: 1px solid {{accent}}; }
+QWidget#topBar QPushButton#toolButton { padding: 0; }
 QLabel#messageBadge {
     border-radius: 8px;
     background: {{danger}};
@@ -918,13 +953,13 @@ QPushButton#navTab {
     background: transparent;
     border: 1px solid transparent;
     border-radius: 8px;
-    min-height: 26px;
-    max-height: 26px;
-    font-size: 13px;
-    font-weight: 400;
+    min-height: 30px;
     padding: 0 10px;
     text-align: left;
-    color: {{text_secondary}};
+}
+
+#sideBarNavigation QPushButton#navTab {
+    padding-left: 20px;
 }
 
 QPushButton#navTab:hover {
@@ -1058,8 +1093,8 @@ QLabel#statusChip[chipStatus="failed"] {
 QLabel#pageTitle {
     background: transparent;
     color: {{text}};
-    font-size: {{font_title}}px;
-    font-weight: 700;
+    font-size: {{font_display}}px;
+    font-weight: 600;
 }
 
 #heroTitle {
@@ -1073,7 +1108,6 @@ QLabel#pageTitle {
     background: transparent;
     color: {{text_secondary}};
     font-size: {{font_secondary}}px;
-    font-weight: 400;
 }
 
 #downloadToolbar {
@@ -1091,7 +1125,7 @@ QPushButton#viewSegmentButton {
     border-radius: 6px;
     padding: 2px 11px;
     color: {{text_secondary}};
-    font-size: 12px;
+    font-size: 14px;
 }
 
 QPushButton#viewSegmentButton:hover {
@@ -1319,14 +1353,14 @@ QPushButton#downloadState {
     min-height: 21px;
     background: transparent;
     border: none;
-    border-radius: 7px;
-    padding: 6px 8px;
+    border-bottom: 2px solid transparent;
+    padding: 6px 12px;
     color: {{text_secondary}};
-    font-size: 13px;
+    font-size: 14px;
 }
 QPushButton#downloadState:hover { background: {{hover_bg}}; }
 QPushButton#downloadState:checked {
-    background: {{accent_soft}};
+    border-bottom-color: {{accent}};
     color: {{accent}};
     font-weight: 600;
 }
@@ -1373,7 +1407,7 @@ QLabel#cardStatusBadge {
 QLabel#cardStatusBadge[taskStatus="eta"] {
     background-color: transparent;
     padding: 0;
-    font-weight: 400;
+    font-weight: 600;
 }
 
 QLabel#cardStatusBadge[taskStatus="done"] {
@@ -1433,14 +1467,14 @@ QScrollArea#gridScrollArea > QWidget > QWidget {
 #emptyStateTitle {
     background: transparent;
     color: {{text}};
-    font-size: 20px;
+    font-size: 18px;
     font-weight: 600;
 }
 
 #emptyStateBody {
     background: transparent;
     color: {{text_secondary}};
-    font-size: 13px;
+    font-size: 14px;
 }
 
 /* 空态图标盘(UI-ELEVATION-001):accent-soft 软底圆角盘 */
@@ -1518,6 +1552,8 @@ QLabel#bubbleOutgoing { background: {{accent_soft}}; }
 QLabel#messageCount { background: #ce3535; color: white; border-radius: 8px; padding: 1px 5px; }
 
 QPushButton#settingsCategory {
+    font-size: 15px;
+    color: {{text_secondary}};
     border-radius: 7px;
     padding: 7px 12px;
     background: transparent;

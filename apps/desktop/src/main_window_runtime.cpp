@@ -13,6 +13,7 @@
 #include "widgets/tray_menu.hpp"
 #include "navigation/sidebar.hpp"
 #include "pages/download_page.hpp"
+#include "pages/communication_pages.hpp"
 #include "pages/upload_page.hpp"
 #include "pages/download_stats_page.hpp"
 #include "pages/cloud_page.hpp"
@@ -1262,35 +1263,34 @@ void MainWindow::on_stats_refreshed(falcon::daemon::rpc::GlobalStats stats)
 
 void MainWindow::on_task_add_failed(const QString& url, const QString& reason)
 {
+    const QString name = QUrl(url).fileName();
+    messages_->record_download_error(name.isEmpty() ? tr("新建下载") : name, reason);
     QMessageBox::warning(this, tr("Download"),
                          tr("Failed to add download task:\n%1\n\n%2").arg(url, reason));
 }
 
 void MainWindow::on_task_failed(falcon::TaskId id, const QString& error_message)
 {
+    QString name;
+    for (const auto& task : latest_task_snapshots_) {
+        if (task.id == id) {
+            name = QFileInfo(QString::fromStdString(task.output_path)).fileName();
+            break;
+        }
+    }
+    if (name.isEmpty()) name = QUrl(task_url_by_id_.value(id)).fileName();
+    if (name.isEmpty()) name = tr("任务 #%1").arg(static_cast<qulonglong>(id));
+    messages_->record_download_error(name, error_message);
     // 如果通知未启用，直接返回
     if (!settings_page_ || !settings_page_->is_notifications_enabled()) {
         return;
-    }
-
-    // 从最近快照提取文件名用于显示
-    QString task_name = tr("Task #%1").arg(static_cast<qulonglong>(id));
-    const auto it = task_url_by_id_.constFind(static_cast<qulonglong>(id));
-    if (it != task_url_by_id_.constEnd() && !it.value().isEmpty()) {
-        const QString& url = it.value();
-        const int last_slash = url.lastIndexOf('/');
-        if (last_slash >= 0 && last_slash < url.length() - 1) {
-            task_name = url.mid(last_slash + 1);
-        } else {
-            task_name = url;
-        }
     }
 
     // 使用系统托盘显示错误通知
     if (system_tray_ && system_tray_->isVisible()) {
         system_tray_->showMessage(
             tr("Download Error"),
-            tr("%1\nError: %2").arg(task_name, error_message),
+            tr("%1\nError: %2").arg(name, error_message),
             QSystemTrayIcon::Critical,
             5000  // 显示 5 秒
         );
@@ -1299,6 +1299,8 @@ void MainWindow::on_task_failed(falcon::TaskId id, const QString& error_message)
 
 void MainWindow::on_task_completed(falcon::TaskId id, const QString& output_path)
 {
+    const auto name = QFileInfo(output_path).fileName();
+    messages_->record_event(tr("下载完成"), name.isEmpty() ? tr("任务 #%1").arg(static_cast<qulonglong>(id)) : name);
     // F-DL-EXTRACT: 自动解压判定与「完成时动作」设置无关，先行处理
     maybe_auto_extract(id, output_path);
 

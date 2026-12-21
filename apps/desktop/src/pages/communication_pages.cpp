@@ -1,10 +1,14 @@
 #include "communication_pages.hpp"
 #include "widgets/ui_components.hpp"
+#include "utils/icon_utils.hpp"
 #include "services/local_store.hpp"
 
 #include "services/nearby_browser.hpp"
 #include "services/localsend_transfer_service.hpp"
 #include <QComboBox>
+#include <QDateTime>
+#include <QSettings>
+#include <QRegularExpression>
 #include <QSignalBlocker>
 #include <QCheckBox>
 #include <QMenu>
@@ -51,12 +55,38 @@ MessagesPage::MessagesPage(QWidget* parent) : QWidget(parent)
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(24, 22, 24, 24);
     root->setSpacing(14);
-    auto* header = ui::page_header(tr("消息"), this);
+    auto* header = ui::page_header(tr("消息中心"), this);
     root->addLayout(header);
-    auto* read = ui::button(tr("全部标为已读"), this);
-    header->addWidget(read);
-    connect(read, &QPushButton::clicked, this, [this] { unread_.clear(); refresh_list(); });
-    auto* frame = surface(this);
+    read_all_ = ui::button(tr("全部标为已读"), this);
+    header->addWidget(read_all_);
+    tabs_ = new QButtonGroup(this);
+    root->addWidget(ui::tabs(tabs_, {tr("系统消息"), tr("好友消息")}, this), 0, Qt::AlignLeft);
+    events_ = QSettings().value("desktop/systemMessages").toList();
+    events_frame_ = surface(this);
+    root->addWidget(events_frame_, 1);
+    auto* events_layout = new QVBoxLayout(events_frame_);
+    events_layout->setContentsMargins(18, 12, 18, 12);
+    event_rows_ = scrolling(events_layout);
+    connect(read_all_, &QPushButton::clicked, this, [this] {
+        for (auto& entry : events_) {
+            auto item = entry.toMap();
+            item["unread"] = false;
+            entry = item;
+        }
+        unread_.clear();
+        save_events();
+        refresh_list();
+    });
+    connect(tabs_, &QButtonGroup::idClicked, this, [this](int index) {
+        if (index == 0) show_system();
+        else if (signed_in_) show_friends();
+        else {
+            show_system();
+            emit login_requested();
+        }
+    });
+    auto* frame = friends_frame_ = surface(this);
+    frame->hide();
     root->addWidget(frame, 1);
     auto* split = new QHBoxLayout(frame);
     split->setSpacing(16);
@@ -100,6 +130,117 @@ MessagesPage::MessagesPage(QWidget* parent) : QWidget(parent)
     reset();
 }
 
+void MessagesPage::set_account_state(bool enabled, bool signed_in)
+{
+    signed_in_ = enabled && signed_in;
+    tabs_->button(1)->setVisible(enabled);
+    tabs_->button(1)->setToolTip(signed_in_ ? QString() : tr("登录后查看好友消息"));
+    if (!signed_in_) show_system();
+    update_unread();
+}
+
+void MessagesPage::show_system()
+{
+    tabs_->button(0)->setChecked(true);
+    friends_frame_->hide();
+    events_frame_->show();
+    if (isVisible()) refresh_events();
+}
+
+void MessagesPage::show_friends()
+{
+    if (!signed_in_) return;
+    tabs_->button(1)->setChecked(true);
+    events_frame_->hide();
+    friends_frame_->show();
+    emit friends_requested();
+    if (isVisible()) unread_.remove(current_);
+    refresh_list();
+}
+
+void MessagesPage::record_event(const QString& title, const QString& detail, bool error)
+{
+    events_.prepend(QVariantMap{{"title", title}, {"detail", detail}, {"error", error},
+                                {"time", QDateTime::currentDateTimeUtc()}, {"unread", true}});
+    if (events_.size() > 100) events_.removeLast();
+    save_events();
+}
+
+void MessagesPage::record_download_error(const QString& name, const QString& reason)
+{
+    static const QRegularExpression full(
+        QStringLiteral("ENOSPC|ERROR_(HANDLE_)?DISK_FULL|Windows error (39|112)\\b|disk[ -](is )?full|no space left|"
+                       "(not enough|insufficient) (free )?(disk )?space|磁盘空间不足|磁盘已满|磁盘空间不够|磁盘上没有足够的空间"),
+        QRegularExpression::CaseInsensitiveOption);
+    if (full.match(reason).hasMatch()) {
+        record_event(tr("磁盘空间不足"), tr("%1 · 请释放空间或更改下载目录后重试。").arg(name), true);
+    } else {
+        const bool write = reason.contains("writ", Qt::CaseInsensitive) || reason.contains("写入");
+        record_event(tr("下载失败"), write ? tr("%1 · 请检查磁盘空间和目录写入权限。").arg(name)
+                                           : tr("%1 · 请在下载任务中查看失败原因。").arg(name), true);
+    }
+}
+
+void MessagesPage::save_events()
+{
+    QSettings().setValue("desktop/systemMessages", events_);
+    update_unread();
+    if (events_frame_->isVisible()) refresh_events();
+}
+
+void MessagesPage::update_unread()
+{
+    int system = 0, friends = 0;
+    for (const auto& entry : events_) system += entry.toMap().value("unread").toBool();
+    for (const int count : unread_) friends += count;
+    tabs_->button(0)->setText(system ? tr("系统消息  %1").arg(system) : tr("系统消息"));
+    tabs_->button(1)->setText(friends ? tr("好友消息  %1").arg(friends) : tr("好友消息"));
+    const int total = system + (tabs_->button(1)->isHidden() ? 0 : friends);
+    read_all_->setEnabled(total > 0);
+    emit unread_changed(total);
+}
+
+void MessagesPage::refresh_events()
+{
+    ui::clear_layout(event_rows_);
+    if (events_.isEmpty()) {
+        event_rows_->addStretch();
+        event_rows_->addWidget(ui::label(tr("暂无系统消息"), this, "emptyStateTitle"), 0, Qt::AlignCenter);
+        event_rows_->addWidget(ui::label(tr("下载完成、下载失败和磁盘空间不足等通知会显示在这里。"),
+                                         this, "emptyStateBody"), 0, Qt::AlignCenter);
+    }
+    for (int i = 0; i < events_.size(); ++i) {
+        const auto item = events_.at(i).toMap();
+        const bool unread = item.value("unread").toBool();
+        auto* row = new QHBoxLayout;
+        row->setContentsMargins(4, 6, 4, 6);
+        auto* icon = ui::label({}, this);
+        const bool error = item.value("error").toBool();
+        icon->setPixmap(icons::themed(error ? icons::Id::AlertCircle : icons::Id::CheckCircle,
+            error ? icons::ColorRole::Danger : icons::ColorRole::Success).pixmap(20, 20));
+        row->addWidget(icon);
+        auto* labels = new QVBoxLayout;
+        labels->addWidget(ui::label(item.value("title").toString(), this, unread ? "workspaceStrong" : "bodyText"));
+        auto* detail = ui::label(item.value("detail").toString(), this, "emptyStateBody");
+        detail->setWordWrap(true);
+        labels->addWidget(detail);
+        row->addLayout(labels, 1);
+        row->addWidget(ui::label(item.value("time").toDateTime().toLocalTime().toString("MM-dd HH:mm"), this, "workspaceMeta"));
+        if (unread) {
+            auto* read = ui::button(tr("标为已读"), this, "sourceAction");
+            connect(read, &QPushButton::clicked, this, [this, i] {
+                auto entry = events_.at(i).toMap();
+                entry["unread"] = false;
+                events_[i] = entry;
+                save_events();
+            });
+            row->addWidget(read);
+        }
+        event_rows_->addLayout(row);
+    }
+    event_rows_->addStretch();
+}
+
 void MessagesPage::reset()
 {
     current_.clear();
@@ -121,13 +262,20 @@ void MessagesPage::set_contacts(const QList<FriendUser>& users)
         refresh_thread();
         return;
     }
-    select_contact(users_.isEmpty() ? QString() : users_.first().falcon_id);
+    if (events_frame_->isVisible()) {
+        current_.clear();
+        refresh_list();
+        refresh_thread();
+    } else {
+        select_contact(users_.isEmpty() ? QString() : users_.first().falcon_id);
+    }
 }
 
 void MessagesPage::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
-    unread_.remove(current_);
+    if (friends_frame_->isVisible()) unread_.remove(current_);
+    else refresh_events();
     refresh_list();
 }
 
@@ -145,7 +293,7 @@ void MessagesPage::receive(const QString& id, const QString& text)
 {
     if (id.isEmpty() || text.isEmpty()) return;
     history_[id].append(Message{text, false, QTime::currentTime().toString("HH:mm")});
-    if (!isVisible() || current_ != id) ++unread_[id];
+    if (!friends_frame_->isVisible() || current_ != id) ++unread_[id];
     if (current_ == id) refresh_thread();
     refresh_list();
 }
@@ -153,9 +301,7 @@ void MessagesPage::receive(const QString& id, const QString& text)
 void MessagesPage::refresh_list()
 {
     ui::clear_layout(contacts_);
-    int total = 0;
-    for (const int count : unread_) total += count;
-    emit unread_changed(total);
+    update_unread();
     for (const auto& user : users_) {
         const auto id = user.falcon_id;
         if (!(display_name(user) + id).contains(search_->text().trimmed(), Qt::CaseInsensitive)) continue;

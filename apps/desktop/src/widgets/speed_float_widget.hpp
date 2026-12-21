@@ -69,7 +69,7 @@ public:
     void set_opacity_percent(int percent);
     /// 鼠标穿透:开启后悬浮窗对点击完全透明(经设置页开关关闭)
     void set_click_through(bool enable);
-    /// 原型 ui-next 两态：true=迷你胶囊(只显示速度)，false=详情卡片
+    /// true=水位六边形（点击展开速度条），false=详情卡片
     void setCompact(bool compact);
 
     bool is_compact() const { return compact_; }

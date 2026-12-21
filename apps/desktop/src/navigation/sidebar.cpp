@@ -244,6 +244,12 @@ QPushButton* SideBar::add_item(QWidget* section, const QString& key, const QStri
 void SideBar::select_page(const QString& key)
 {
     auto* item = items_.value(key);
+    if (key == "plugins" || (key == "messages" && (!account_enabled_ || !signed_in_))) {
+        nav_group_->setExclusive(false);
+        if (auto* checked = nav_group_->checkedButton()) checked->setChecked(false);
+        nav_group_->setExclusive(true);
+        return;
+    }
     if (!item) return;
     if (auto* header = item->parentWidget()->parentWidget()->findChild<QPushButton*>(
             "navSection", Qt::FindDirectChildrenOnly)) {

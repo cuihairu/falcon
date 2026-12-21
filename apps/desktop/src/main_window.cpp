@@ -15,6 +15,7 @@
 #include "pages/upload_page.hpp"
 #include "pages/library_page.hpp"
 #include "pages/communication_pages.hpp"
+#include "pages/plugin_market.hpp"
 #include "pages/lan_resources_page.hpp"
 #include "pages/download_stats_page.hpp"
 #include "pages/cloud_page.hpp"
@@ -375,9 +376,13 @@ void MainWindow::create_top_bar()
     });
     connect(top_bar_, &TopBar::loginClicked, this, &MainWindow::open_login_dialog);
     connect(top_bar_, &TopBar::accountClicked, this, [this] { side_bar_->activate_page("account"); });
-    connect(top_bar_, &TopBar::messagesClicked, this, [this] { side_bar_->activate_page("messages"); });
+    connect(top_bar_, &TopBar::messagesClicked, this, [this] {
+        messages_->show_system();
+        content_stack_->setCurrentWidget(messages_);
+    });
     auto* refresh = new QAction(tr("刷新任务"), this);
     refresh->setShortcut(QKeySequence::Refresh);
+    connect(top_bar_, &TopBar::refreshRequested, refresh, &QAction::trigger);
     connect(refresh, &QAction::triggered, this, [this] {
         if (download_service_) download_service_->request_refresh();
     });
@@ -389,14 +394,21 @@ void MainWindow::sync_account_navigation()
     const bool enabled = settings_page_->is_account_feature_enabled();
     const bool signed_in = account_client_ && account_client_->is_signed_in();
     top_bar_->set_account_state(enabled, signed_in);
+    if (messages_) messages_->set_account_state(enabled, signed_in);
+    if (signed_in) {
+        const auto identity = account_client_->identity();
+        const auto name = identity.nickname.isEmpty() ? identity.falcon_id : identity.nickname;
+        top_bar_->set_avatar(name, identity.avatar_url.isEmpty() ? QString() : avatar_path_);
+    } else {
+        avatar_path_.clear();
+    }
     side_bar_->set_account_features_visible(enabled);
     side_bar_->set_signed_in(signed_in);
     if (library_) {
         const auto identity = signed_in ? account_client_->identity() : AccountIdentity{};
         library_->set_identity(identity.falcon_id, identity.nickname);
     }
-    if ((!signed_in || !enabled) && (content_stack_->currentWidget() == messages_ ||
-                       content_stack_->currentIndex() == PAGE_ACCOUNT ||
+    if ((!signed_in || !enabled) && (content_stack_->currentIndex() == PAGE_ACCOUNT ||
                        content_stack_->currentIndex() == PAGE_FRIENDS)) {
         side_bar_->activate_downloading_tab();
     }
@@ -409,7 +421,7 @@ void MainWindow::sync_status_position()
     status_bar_->set_groups_enabled(settings_page_->is_cross_device_feature_enabled(),
                                     settings_page_->is_account_feature_enabled());
     status_bar_->setVisible(!sidebar);
-    top_bar_->set_sidebar_expanded(!side_bar_->isHidden());
+    top_bar_->set_sidebar_width(side_bar_->isHidden() ? 0 : side_bar_->width());
 }
 
 void MainWindow::edit_rate_limit(bool upload)
@@ -521,10 +533,15 @@ void MainWindow::ensure_download_service()
     connect(extraction_service_, &ExtractionService::job_finished, this,
             [this](int job_id, const QString& archive_path,
                    falcon::desktop::ArchiveError error, const QString& dest_dir) {
+                const QString name = QFileInfo(archive_path).fileName();
+                if (error == ArchiveError::DiskFull) {
+                    messages_->record_event(tr("磁盘空间不足"), tr("%1 · 请释放空间或更换解压目录后重试。").arg(name), true);
+                } else if (error != ArchiveError::None && error != ArchiveError::Cancelled) {
+                    messages_->record_event(tr("解压失败"), name, true);
+                }
                 if (!system_tray_ || !system_tray_->isVisible()) {
                     return;
                 }
-                const QString name = QFileInfo(archive_path).fileName();
                 if (error == falcon::desktop::ArchiveError::None) {
                     system_tray_->showMessage(
                         tr("Extraction Finished"),
@@ -1110,6 +1127,7 @@ bool MainWindow::add_download_task(const QString& url, bool start_immediately,
 void MainWindow::create_side_bar()
 {
     side_bar_ = new SideBar(this);
+    top_bar_->set_sidebar_width(side_bar_->width());
     connect(side_bar_, &SideBar::rateClicked, this, &MainWindow::edit_rate_limit);
     connect(side_bar_, &SideBar::pageRequested, this, &MainWindow::open_workspace_page);
 
@@ -1190,8 +1208,8 @@ void MainWindow::open_workspace_page(const QString& key)
         return;
     }
     if (route == "messages") {
-        if (!account_client_->is_signed_in()) return;
-        account_client_->fetch_friends();
+        if (!settings_page_->is_account_feature_enabled() || !account_client_->is_signed_in()) return;
+        messages_->show_friends();
     }
     if (route == "uploading") upload_page_->reset_filters(key == "seeding", key == "active-uploads");
     for (int i = PAGE_DOWNLOAD_STATS + 1; i < content_stack_->count(); ++i) {
@@ -1409,7 +1427,7 @@ void MainWindow::create_pages()
                 settings.endGroup();
                 if (!enabled) {
                     const int current = content_stack_->currentIndex();
-                    if (content_stack_->currentWidget() == messages_ || content_stack_->currentWidget() == library_ ||
+                    if (content_stack_->currentWidget() == library_ ||
                         current == PAGE_ACCOUNT || current == PAGE_FRIENDS
                         || current == PAGE_AIRDROP || current == PAGE_SHARE_GROUPS
                         || current == PAGE_SHARE_RECORDS) {
@@ -1658,6 +1676,23 @@ void MainWindow::create_pages()
     connect(account_client_, &AccountClient::profile_loaded, this, &MainWindow::sync_account_navigation);
     messages_ = new MessagesPage(this);
     content_stack_->addWidget(messages_);
+    auto* plugins = new PluginMarket([this](const QString& id) {
+        content_stack_->setCurrentWidget(cloud_page_);
+        cloud_page_->open_preset(id);
+    }, content_stack_);
+    content_stack_->addWidget(plugins);
+    connect(top_bar_, &TopBar::pluginsClicked, this, [this, plugins] {
+        content_stack_->setCurrentWidget(plugins);
+    });
+    connect(messages_, &MessagesPage::login_requested, this, &MainWindow::open_login_dialog);
+    connect(messages_, &MessagesPage::friends_requested, this, [this] {
+        if (account_client_->is_signed_in()) account_client_->fetch_friends();
+    });
+    connect(account_client_, &AccountClient::avatar_saved, this, [this](const QString& path) {
+        if (!account_client_->is_signed_in()) return;
+        avatar_path_ = path;
+        sync_account_navigation();
+    });
     connect(messages_, &MessagesPage::unread_changed, side_bar_, &SideBar::set_unread_count);
     connect(messages_, &MessagesPage::unread_changed, top_bar_, &TopBar::set_unread_count);
     connect(messages_, &MessagesPage::transfer_requested, this, [this] { content_stack_->setCurrentIndex(PAGE_AIRDROP); });

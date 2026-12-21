@@ -88,6 +88,13 @@ TEST(SpeedFloatWidgetTest, CapsuleAndDetailHaveIndependentSurfacesAndSizes)
     const auto capsule = widget.size();
     const auto start = widget.pos();
     compact->click();
+    const QPoint speed(compact->width() - 20, compact->height() / 2);
+    for (auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+        QMouseEvent event(type, speed, compact->mapToGlobal(speed), Qt::LeftButton,
+                          type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton,
+                          Qt::NoModifier);
+        QApplication::sendEvent(compact, &event);
+    }
     qApp->processEvents();
     EXPECT_FALSE(widget.is_compact());
     EXPECT_FALSE(compact->isVisible());
@@ -158,7 +165,7 @@ TEST(SpeedFloatWidgetTest, DraggingCapsuleNeverExpandsIt)
     EXPECT_EQ(saved, 1);
     send(QEvent::MouseButtonPress, start + QPoint(48, 45));
     send(QEvent::MouseButtonRelease, start + QPoint(48, 45));
-    EXPECT_FALSE(widget.is_compact());
+    EXPECT_TRUE(button->isChecked());
     EXPECT_EQ(saved, 1);
 }
 

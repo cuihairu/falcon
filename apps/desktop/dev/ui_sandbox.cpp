@@ -552,6 +552,7 @@ Shell build_shell()
     body->setContentsMargins(0, 0, 0, 0);
     body->setSpacing(0);
     auto* side_bar = new SideBar;
+    top_bar->set_sidebar_width(side_bar->width());
     body->addWidget(side_bar);
 
     auto* stack = new QStackedWidget;

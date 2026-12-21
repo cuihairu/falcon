@@ -747,6 +747,7 @@ QWidget* SettingsPage::create_about_section_widget()
 QWidget* SettingsPage::create_appearance_section_widget()
 {
     auto* group = new QGroupBox(tr("外观"), this);
+    group->setObjectName("appearanceGroup");
 
     auto* layout = new QVBoxLayout(group);
     layout->setSpacing(0);
@@ -769,17 +770,19 @@ QWidget* SettingsPage::create_appearance_section_widget()
 
     auto make_row = [this, layout](const QString& title, const QString& description) {
         if (layout->count() > 0) {
-            layout->addSpacing(9);
+            layout->addSpacing(16);
             auto* separator = new QFrame(this);
             separator->setObjectName("settingsRowSeparator");
             separator->setFixedHeight(1);
             layout->addWidget(separator);
-            layout->addSpacing(9);
+            layout->addSpacing(16);
         }
         auto* row = new QHBoxLayout();
         auto* labels = new QVBoxLayout();
-        labels->setSpacing(3);
-        labels->addWidget(new QLabel(title, this));
+        labels->setSpacing(5);
+        auto* name = new QLabel(title, this);
+        name->setObjectName("settingsRowTitle");
+        labels->addWidget(name);
         if (!description.isEmpty()) {
             auto* hint = new QLabel(description, this);
             hint->setObjectName("cardInfoLabel");

@@ -181,12 +181,12 @@ void SettingsPage::setup_ui()
 {
     auto* main_layout = new QVBoxLayout(this);
     main_layout->setContentsMargins(24, 22, 24, 24);
-    main_layout->setSpacing(8);
+    main_layout->setSpacing(20);
 
     main_layout->addWidget(create_page_hero());
 
     auto* columns = new QHBoxLayout;
-    columns->setSpacing(16);
+    columns->setSpacing(24);
     main_layout->addLayout(columns, 1);
     auto* rail = new QWidget(this);
     rail->setFixedWidth(148);
@@ -196,6 +196,7 @@ void SettingsPage::setup_ui()
     nav->setSpacing(4);
     auto* search = ui::search_field(tr("搜索设置"), rail);
     nav->addWidget(search);
+    nav->addSpacing(8);
     auto* group = new QButtonGroup(rail);
     auto* scroll_area = new QScrollArea(this);
     scroll_area->setObjectName("gridScrollArea");

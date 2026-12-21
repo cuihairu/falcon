@@ -7,6 +7,7 @@
 #include <QClipboard>
 #include <QContextMenuEvent>
 #include <QDesktopServices>
+#include <QFile>
 #include <QFrame>
 #include <QGraphicsDropShadowEffect>
 #include <QHBoxLayout>
@@ -14,11 +15,14 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScreen>
 #include <QShowEvent>
 #include <QSvgRenderer>
+#include <QTimer>
+#include <QtMath>
 #include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -31,31 +35,41 @@ constexpr int kDetailWidths[] = {240, 280, 320};
 constexpr int kCapsuleHeights[] = {52, 60, 68};
 constexpr int kShadowPadding = 12;
 
-// The capsule is a complete button. Its background follows the hexagon and
-// the small pill only. The transparent space around them stays unpainted.
+// Checked means the speed strip is visible. The detail card is a separate view.
 class SpeedCapsule final : public QToolButton {
 public:
     explicit SpeedCapsule(QWidget* parent) : QToolButton(parent)
     {
         setObjectName("floatCompactButton");
         setCursor(Qt::PointingHandCursor);
-        setToolTip(tr("点击展开详情，拖动移动位置"));
+        setCheckable(true);
         setAutoRaise(true);
+        wave_.setInterval(50);
+        connect(&wave_, &QTimer::timeout, this, [this] {
+            phase_ = (phase_ + 1) % 64;
+            update();
+        });
     }
 
     void set_colors(const ThemeTokens& colors)
     {
         colors_ = colors;
-        // Use the same Falcon application mark as the title bar and tray.
-        rocket_.load(QStringLiteral(":/icons/falcon.svg"));
+        QFile glyph(QStringLiteral(":/icons/falcon-glyph.svg"));
+        if (glyph.open(QIODevice::ReadOnly)) {
+            falcon_.load(glyph.readAll().replace("currentColor", colors_.accent.name().toLatin1()));
+        }
         update();
     }
 
-    void set_speed(const QString& speed, int preset)
+    void set_speed(const QString& speed, int preset, double progress)
     {
         number_ = speed.section(' ', 0, 0);
         unit_ = speed.section(' ', 1);
-        setAccessibleName(tr("下载速度 %1，点击展开详情").arg(speed));
+        progress_ = qBound(0.0, progress, 1.0);
+        sync_wave();
+        const auto hint = isChecked() ? tr("点击六边形收起，点击速度查看详情") : tr("点击显示速度，拖动移动位置");
+        setToolTip(hint);
+        setAccessibleName(tr("下载速度 %1，%2").arg(speed, hint));
         number_font_ = unit_font_ = font();
         number_font_.setWeight(QFont::ExtraBold);
         number_font_.setPixelSize(17);
@@ -66,11 +80,34 @@ public:
                                  QFontMetricsF(unit_font_).horizontalAdvance(unit_);
         const int height = kCapsuleHeights[preset];
         scale_ = height / 52.0;
-        setFixedSize(qCeil(qMax(130.0, 78.0 + text_width) * scale_), height);
+        setFixedSize(qCeil((isChecked() ? qMax(130.0, 82.0 + text_width) : 46.0) * scale_), height);
         update();
     }
 
 protected:
+    void showEvent(QShowEvent* event) override
+    {
+        QToolButton::showEvent(event);
+        sync_wave();
+    }
+
+    void hideEvent(QHideEvent* event) override
+    {
+        wave_.stop();
+        QToolButton::hideEvent(event);
+    }
+
+    void mouseReleaseEvent(QMouseEvent* event) override
+    {
+        if (isChecked() && isDown() && event->button() == Qt::LeftButton &&
+            event->position().x() >= 45 * scale_ && rect().contains(event->pos())) {
+            setDown(false);
+            static_cast<SpeedFloatWidget*>(parentWidget())->setCompact(false);
+            return;
+        }
+        QToolButton::mouseReleaseEvent(event);
+    }
+
     void paintEvent(QPaintEvent*) override
     {
         QPainter p(this);
@@ -79,22 +116,58 @@ protected:
         const qreal end = width() / scale_ - 1;
         const auto accent = isDown() ? colors_.accent_pressed :
                             underMouse() ? colors_.accent_hover : colors_.accent;
-        p.setBrush(colors_.card);
-        p.setPen(QPen(accent, 1.3));
-        p.drawRoundedRect(QRectF(41.5, 11.5, end - 41.5, 29), 7, 7);
+        // The hexagon's right edge is the full height of the speed strip.
+        // Trace only the outside so the join has neither a seam nor a shadow.
+        QPainterPath outline;
+        outline.moveTo(23, 1);
+        outline.lineTo(45, 13.5);
+        if (isChecked()) {
+            outline.lineTo(end - 6, 13.5);
+            outline.quadTo(end, 13.5, end, 19.5);
+            outline.lineTo(end, 32.5);
+            outline.quadTo(end, 38.5, end - 6, 38.5);
+        }
+        outline.lineTo(45, 38.5);
+        outline.lineTo(23, 51);
+        outline.lineTo(1, 38.5);
+        outline.lineTo(1, 13.5);
+        outline.closeSubpath();
 
-        QLinearGradient wash(9, 0, 37, 52);
-        wash.setColorAt(0, accent);
-        wash.setColorAt(1, colors_.accent_soft);
-        p.setPen(Qt::NoPen);
-        p.setBrush(wash);
-        p.drawPolygon(QPolygonF{{11.5, 1.56}, {34.5, 1.56}, {46, 26},
-                                {34.5, 50.44}, {11.5, 50.44}, {0, 26}});
-        rocket_.render(&p, QRectF(10, 14, 24, 24));
+        p.fillPath(outline, colors_.card);
+        QLinearGradient tint(32, 0, 54, 0);
+        tint.setColorAt(0, colors_.accent_soft);
+        tint.setColorAt(1, Qt::transparent);
+        p.fillPath(outline, tint);
+        if (progress_ > 0) {
+            // Keep the water lighter than the solid theme-colored mark.
+            const qreal level = 51 - 50 * progress_;
+            const qreal amplitude = qMin(1.8, qMin(level - 1, 51 - level));
+            QPainterPath water;
+            water.moveTo(0, 52);
+            for (int x = 0; x <= 54; ++x)
+                water.lineTo(x, level + amplitude * qSin(0.14 * x + phase_ * 2 * M_PI / 64));
+            water.lineTo(54, 52);
+            water.closeSubpath();
+            p.save();
+            p.setClipPath(outline);
+            p.setClipPath(water, Qt::IntersectClip);
+            QLinearGradient wash(31, 0, 54, 0);
+            QColor liquid = accent;
+            liquid.setAlphaF(0.26f);
+            wash.setColorAt(0, liquid);
+            wash.setColorAt(1, isChecked() ? QColor(Qt::transparent) : liquid);
+            p.fillRect(QRectF(0, 0, 54, 52), wash);
+            p.restore();
+        }
+        falcon_.render(&p, QRectF(6, 9, 34, 34));
+        p.setPen(QPen(accent, 1.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(outline);
+        if (!isChecked()) return;
 
         p.setPen(accent);
         p.setFont(number_font_);
-        const qreal x = 52;
+        const qreal x = 55;
         const qreal baseline = 32;
         p.drawText(QPointF(x, baseline), number_);
         const qreal units_x = x + QFontMetricsF(number_font_).horizontalAdvance(number_) + 3;
@@ -107,7 +180,17 @@ protected:
     }
 
 private:
-    QSvgRenderer rocket_;
+    void sync_wave()
+    {
+        const bool animate = isVisible() && progress_ > 0 && progress_ < 1;
+        if (animate && !wave_.isActive()) wave_.start();
+        if (!animate) wave_.stop();
+    }
+
+    QTimer wave_;
+    int phase_ = 0;
+    qreal progress_ = 0;
+    QSvgRenderer falcon_;
     ThemeTokens colors_;
     QFont number_font_, unit_font_;
     QString number_, unit_;
@@ -163,7 +246,7 @@ void SpeedFloatWidget::setup_ui()
     compact_button_ = new SpeedCapsule(this);
     compact_button_->installEventFilter(this);
     add_shadow(compact_button_, 9);
-    connect(compact_button_, &QToolButton::clicked, this, [this] { setCompact(false); });
+    connect(compact_button_, &QToolButton::toggled, this, [this] { refresh_display(); });
     canvas->addWidget(compact_button_);
 
     card_ = new QFrame(this);
@@ -187,7 +270,7 @@ void SpeedFloatWidget::setup_ui()
     auto* collapse = new QToolButton(card_);
     collapse->setObjectName("floatCollapseButton");
     collapse->setText(QStringLiteral("−"));
-    collapse->setToolTip(tr("收起为速度胶囊"));
+    collapse->setToolTip(tr("收起为六边形"));
     collapse->setAccessibleName(collapse->toolTip());
     collapse->setCursor(Qt::PointingHandCursor);
     collapse->setFixedSize(22, 20);
@@ -250,7 +333,7 @@ void SpeedFloatWidget::contextMenuEvent(QContextMenuEvent* event)
     menu.addSeparator();
     menu.addAction(tr("打开主界面"), this, &SpeedFloatWidget::open_main_requested);
     QAction* compact_action = menu.addAction(
-        compact_ ? tr("展开详情") : tr("收起为胶囊"));
+        compact_ ? tr("展开详情") : tr("收起为六边形"));
     connect(compact_action, &QAction::triggered, this, [this]() {
         setCompact(!compact_);
     });
@@ -327,6 +410,7 @@ void SpeedFloatWidget::setCompact(bool compact)
         restore_compact_position_ = true;
     }
     compact_ = compact;
+    if (compact) compact_button_->setChecked(false);
     // The two siblings have separate size hints. The hidden surface never
     // contributes its minimum width, padding, or shadow to the active one.
     card_->setVisible(!compact);
@@ -344,7 +428,7 @@ void SpeedFloatWidget::refresh_display()
     const int preset = static_cast<int>(size_preset_);
     auto* capsule = static_cast<SpeedCapsule*>(compact_button_);
     const auto speed = format_speed(stats_.download_speed);
-    capsule->set_speed(speed, preset);
+    capsule->set_speed(speed, preset, stats_.overall_progress);
     download_label_->setText(tr("↓ %1").arg(speed));
     upload_label_->setText(tr("↑ %1").arg(format_speed(stats_.upload_speed)));
     download_label_->setAccessibleName(tr("下载速度 %1").arg(speed));

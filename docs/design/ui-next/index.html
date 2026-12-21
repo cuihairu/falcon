@@ -12,6 +12,7 @@
 
 <!-- ============ 图标 sprite ============ -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <g id="i-falcon"><g transform="translate(1024,0) scale(-1,1)"><path d="M935.338667 381.994667C925.184 339.2 854.485333 294.186667 810.666667 298.666667c3.328-16-68.48-70.826667-82.517334-79.36C653.653333 173.866667 560.853333 128.853333 469.333333 128c-181.333333-1.706667-260.693333 135.338667-298.666666 172.16-23.168 22.485333-58.496 55.466667-85.333334 83.84h85.333334c-22.656 38.186667-93.994667 121.813333-85.333334 213.333333 36.48-48.853333 61.354667-58.666667 91.306667-72.021333C121.386667 691.498667 197.376 853.333333 298.666667 896c-11.989333-53.333333-13.354667-144 0-170.666667 51.328 86.826667 164.48 148.48 213.333333 170.666667 0-90.666667-9.344-203.178667 42.666667-298.666667 33.706667-61.866667 102.656-128 170.666666-128h170.666667c9.344 12.672 21.333333 21.333333 42.666667 42.666667 0-30.677333 2.816-58.154667 2.005333-85.333333a229.973333 229.973333 0 0 0-5.333333-44.672z m-311.338667-36.309334c-36.48 0-62.677333-23.04-69.333333-47.018666-9.173333-10.154667-35.498667-28.330667-42.666667-42.666667 18.346667 17.322667 154.666667 42.666667 170.666667 42.666667 0 22.656-9.344 47.018667-58.666667 47.018666z" fill="currentColor"/></g></g>
 <defs>
   <g id="i-message" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
     <path d="M7 3.5h10a5 5 0 0 1 5 5v5a5 5 0 0 1-5 5h-6L5 22v-4a5 5 0 0 1-3-4.5v-5a5 5 0 0 1 5-5Z"/>
@@ -81,7 +82,11 @@
 
   <!-- 顶栏 -->
   <div class="topbar">
-    <button id="navToggle" aria-label="收起侧栏" aria-expanded="true" title="收起侧栏">☰</button><div class="logo"><span class="mark"><img width="22" height="22" class="brand-icon" src="falcon.svg" alt=""></span>Falcon</div>
+    <div class="brand-area">
+    <div class="logo"><span class="mark"><svg class="brand-icon" viewBox="0 0 1024 1024" aria-hidden="true"><use href="#i-falcon"/></svg></span>Falcon</div>
+    <button id="navToggle" aria-label="收起侧栏" aria-expanded="true" title="收起侧栏">☰</button>
+    </div>
+    <button id="refreshTasks" aria-label="刷新任务" title="刷新任务"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-refresh"/></svg></button>
     <div class="global-search" id="globalSearch">
       <svg viewBox="0 0 24 24" class="ico" style="width:15px;height:15px;flex:0 0 15px"><use href="#i-search"/></svg>
       <input id="searchInput" type="text" placeholder="搜索下载和云盘，或粘贴链接" autocomplete="off">
@@ -95,9 +100,10 @@
 
     <div class="spacer"></div>
 
-    <button id="messagesButton" hidden aria-label="消息" title="消息"><svg class="ico" viewBox="0 0 24 24"><use href="#i-message"/></svg><span id="messageBadge">2</span></button>
-    <button class="profile-link" hidden data-go="account" title="我的账号" aria-label="我的账号"><svg class="ico" viewBox="0 0 24 24"><use href="#i-user"/></svg></button>
-    <button class="btn sm" id="signInEntry" data-go="login">登录</button>
+    <button class="utility-icon" data-go="plugins" title="插件市场" aria-label="插件市场"><svg class="ico" viewBox="0 0 24 24"><use href="#i-grid"/></svg></button>
+    <button id="messagesButton" aria-label="消息中心" title="消息中心"><svg class="ico" viewBox="0 0 24 24"><use href="#i-message"/></svg><span id="messageBadge"></span></button>
+    <button class="profile-link" hidden data-go="account" title="我的账号" aria-label="我的账号">F</button>
+    <button class="utility-icon" id="signInEntry" data-go="login" title="登录" aria-label="登录"><svg class="ico" viewBox="0 0 24 24"><use href="#i-user"/></svg></button>
     <div class="win-ctl">
       <button class="icon-btn">─</button><button class="icon-btn">□</button><button class="icon-btn">×</button>
     </div>
@@ -485,8 +491,28 @@
       </section>
 
       <!-- ===== 好友消息 ===== -->
+      <section class="screen" data-screen="plugins">
+        <div class="page-head"><h1>插件市场</h1><div class="spacer"></div><input class="input" id="pluginSearch" type="search" placeholder="搜索插件和存储服务"></div>
+        <div class="utility-tabs" id="pluginTabs"><button aria-pressed="true">网盘</button><button>对象存储</button><button>第三方插件</button></div>
+        <div id="pluginRows">
+          <div class="section-card" data-kind="0"><b>坚果云</b><p class="muted">通过 WebDAV 连接网盘</p><button class="btn sm" data-go="cloud">配置</button></div>
+          <div class="section-card" data-kind="0"><b>Alist</b><p class="muted">通过 WebDAV 连接聚合存储</p><button class="btn sm" data-go="cloud">配置</button></div>
+          <div class="section-card" data-kind="1" hidden><b>Amazon S3</b><p class="muted">连接 S3 存储桶</p><button class="btn sm" data-go="cloud">配置</button></div>
+          <div class="section-card" data-kind="1" hidden><b>Cloudflare R2</b><p class="muted">通过 S3 兼容接口连接对象存储</p><button class="btn sm" data-go="cloud">配置</button></div>
+          <p class="muted" id="noPlugins" hidden></p>
+        </div>
+      </section>
+      <section class="screen" data-screen="inbox">
+        <div class="page-head"><h1>消息中心</h1><div class="spacer"></div><button id="readInbox" class="btn sm">全部标为已读</button></div>
+        <div class="utility-tabs"><button aria-pressed="true">系统消息</button><button data-go="messages">好友消息</button></div>
+        <div class="section-card" id="systemEvents">
+          <div class="event-row"><div><b>磁盘空间不足</b><p class="muted">系统镜像.iso · 请释放空间或更改下载目录后重试。</p></div><time>今天 10:42</time><button class="btn sm">标为已读</button></div>
+          <div class="event-row"><div><b>下载完成</b><p class="muted">设计素材.zip</p></div><time>今天 09:18</time><button class="btn sm">标为已读</button></div>
+        </div>
+      </section>
       <section class="screen" data-screen="messages">
-        <div class="page-head"><h1>消息</h1><div class="spacer"></div><button id="markAllRead" class="btn sm">全部标为已读</button></div>
+        <div class="page-head"><h1>消息中心</h1><div class="spacer"></div><button id="markAllRead" class="btn sm">全部标为已读</button></div>
+        <div class="utility-tabs"><button data-go="inbox">系统消息</button><button aria-pressed="true">好友消息</button></div>
         <div class="messenger">
           <aside class="message-list">
             <label class="message-search"><svg class="ico" viewBox="0 0 24 24"><use href="#i-search"/></svg><input aria-label="搜索好友" id="messageSearch" class="input" type="search" placeholder="搜索好友"></label>
@@ -763,7 +789,7 @@
         <div class="modal-demo">
           <div class="modal-backdrop"></div>
           <div class="modal">
-            <div class="center" style="padding:8px 0 14px"><div class="logo" style="justify-content:center;font-size:18px"><span class="mark"><img width="22" height="22" class="brand-icon" src="falcon.svg" alt=""></span>Falcon</div></div>
+            <div class="center" style="padding:8px 0 14px"><div class="logo" style="justify-content:center;font-size:18px"><span class="mark"><svg class="brand-icon" viewBox="0 0 1024 1024" aria-hidden="true"><use href="#i-falcon"/></svg></span>Falcon</div></div>
             <div class="center sub">登录后可管理账号资料和绑定设备。</div>
             <div class="m-group"><label class="g-label" for="loginEmail" style="display:block">邮箱</label><input class="input" id="loginEmail" type="email" autocomplete="email" style="width:100%" placeholder="请输入邮箱"></div>
             <div class="m-group"><label class="g-label" for="loginCode" style="display:block">验证码</label><div class="row"><input class="input" id="loginCode" inputmode="numeric" autocomplete="one-time-code" style="flex:1" placeholder="请输入邮件验证码"><button class="btn">发送验证码</button></div></div>
@@ -796,7 +822,7 @@
         <div class="modal-demo" style="min-height:0;padding:0;background:transparent">
           <div style="width:100%;border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--card);box-shadow:var(--shadow)">
             <div style="height:42px;display:flex;align-items:center;gap:12px;padding:0 14px;border-bottom:1px solid var(--divider)">
-              <div class="logo" style="font-size:14px"><span class="mark" style="width:18px;height:18px;font-size:11px"><img width="22" height="22" class="brand-icon" src="falcon.svg" alt=""></span>Falcon</div>
+              <div class="logo" style="font-size:14px"><span class="mark" style="width:18px;height:18px;font-size:11px"><svg class="brand-icon" viewBox="0 0 1024 1024" aria-hidden="true"><use href="#i-falcon"/></svg></span>Falcon</div>
               <div class="segmented" style="margin-left:10px"><button class="active">任务</button><button>存储</button><button>配对</button></div>
               <div class="spacer"></div><span class="tag ok">局域网</span>
             </div>
@@ -855,12 +881,33 @@
             <div class="section-card">
               <h3>悬浮速度窗 · 六边形紧凑形态</h3>
               <div class="fs-state fs-active">
-                <div class="fs-mini" title="点击展开详情">
-                  <div class="fs-hex"><img src="falcon.svg" alt="Falcon"></div>
-                  <div class="fs-pill"><b>3.7</b><span>MB/s</span><i class="fs-up">↑</i></div>
+                <div class="fs-mini">
+                  <button type="button" class="fs-toggle" aria-label="显示或收起下载速度" aria-expanded="false">
+                  <svg class="fs-hex" viewBox="0 0 54 52" role="img" aria-label="Falcon">
+                    <defs>
+                      <linearGradient id="fs-wash" gradientUnits="userSpaceOnUse" x1="31" x2="54">
+                        <stop stop-color="var(--accent)"/>
+                        <stop class="fs-end" offset="1" stop-color="var(--accent)"/>
+                      </linearGradient>
+                      <clipPath id="fs-clip"><path class="fs-outline" d="M45 13.5 23 1 1 13.5V38.5L23 51 45 38.5Z"/></clipPath>
+                    </defs>
+                    <g clip-path="url(#fs-clip)">
+                    <rect width="54" height="52" fill="var(--card)"/>
+                    <rect width="54" height="52" fill="url(#fs-wash)" opacity=".1"/>
+                    <svg x="6" y="9" width="34" height="34" viewBox="0 0 1024 1024">
+                      <use href="#i-falcon"/>
+                    </svg>
+                    <g fill="url(#fs-wash)" opacity=".26">
+                      <path class="fs-wave" d="M-44 28 Q-33 24-22 28T0 28T22 28T44 28T66 28V52H-44Z"/>
+                    </g>
+                    </g>
+                    <path class="fs-outline" d="M45 13.5 23 1 1 13.5V38.5L23 51 45 38.5Z" fill="none" stroke="var(--accent)" stroke-width="1.2" stroke-linejoin="round"/>
+                  </svg>
+                  </button>
+                  <button type="button" class="fs-pill" data-go="float-detail" title="查看详情"><b>3.7</b><span>MB/s</span><i class="fs-up">↑</i></button>
                 </div>
               </div>
-              <div class="muted tiny" style="margin-top:10px">六边形 Falcon 图标 + 单行速度。启用悬浮窗后只显示这一种形态，点击可切换到详情形态。</div>
+              <div class="muted tiny" style="margin-top:10px">水位表示下载进度。点击六边形显示或收起速度，点击速度查看详情。</div>
             </div>
             <div class="notice"><span class="ni"><svg viewBox="0 0 24 24" class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>macOS 不走 Windows 托盘：改为菜单栏图标 + 下拉菜单，遵循 macOS 状态栏规范；此版本只标注差异，不出 macOS 图。</div></div>
           </div>

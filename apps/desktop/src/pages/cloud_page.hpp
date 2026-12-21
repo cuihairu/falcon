@@ -55,6 +55,7 @@ public:
     /// 入口）。面板字段按配置回填（用户所见即本次连接所用），连接成功
     /// 后由 on_storage_connected 切浏览器面板并加载根目录。
     void open_storage_config(const CloudStorageConfig& config);
+    void open_preset(const QString& id);
 
     // 连接状态变化回调
     void on_storage_connected(const QString& config_name);

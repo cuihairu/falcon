@@ -42,8 +42,9 @@ public:
     void set_maximized(bool maximized);
 
     void set_account_state(bool enabled, bool signed_in);
+    void set_avatar(const QString& name, const QString& path = {});
     void set_unread_count(int count);
-    void set_sidebar_expanded(bool expanded);
+    void set_sidebar_width(int width);
     void set_search_results(const QList<GlobalSearchResult>& results,
                             const QString& empty_message = QString());
     void hide_search_popup();
@@ -62,9 +63,11 @@ signals:
     void searchResultActivated(const QString& action, const QString& value);
     void webSearchRequested(const QString& text);
     void sidebarToggled();
+    void refreshRequested();
     void loginClicked();
     void accountClicked();
     void messagesClicked();
+    void pluginsClicked();
     void minimizeClicked();
     void maximizeClicked();
     void closeClicked();
@@ -80,6 +83,7 @@ private:
     void show_search_popup();
     void update_search_popup_position();
 
+    QWidget* brand_area_ = nullptr;
     QLabel* brand_mark_ = nullptr;
     QLabel* brand_title_ = nullptr;
     // 搜索相关

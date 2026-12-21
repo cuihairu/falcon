@@ -382,6 +382,18 @@ void CloudPage::create_storage_selector()
     apply_preset(preset_combo_->currentIndex());
 }
 
+void CloudPage::open_preset(const QString& id)
+{
+    const int index = preset_combo_->findData(id);
+    if (index < 0) return;
+    if (index != preset_combo_->currentIndex()) {
+        access_key_edit_->clear();
+        secret_key_edit_->clear();
+        preset_combo_->setCurrentIndex(index);
+    }
+    show_config_panel();
+}
+
 void CloudPage::apply_preset(int index)
 {
     const QString preset_id = preset_combo_->itemData(index).toString();

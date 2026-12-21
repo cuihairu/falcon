@@ -255,6 +255,7 @@ private:
     DownloadPage* download_page_;
     LibraryPage* library_ = nullptr;
     MessagesPage* messages_ = nullptr;
+    QString avatar_path_;
     UploadPage* upload_page_ = nullptr;
     UploadPage* upload_history_page_ = nullptr;
     DownloadStatsPage* download_stats_page_ = nullptr;

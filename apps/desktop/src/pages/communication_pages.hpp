@@ -6,6 +6,7 @@ class QLabel;
 
 #include <QWidget>
 #include <QMap>
+#include <QVariant>
 #include "services/account_client.hpp"
 #include "services/nearby_browser.hpp"
 
@@ -13,6 +14,7 @@ class QButtonGroup;
 class QVBoxLayout;
 class QPlainTextEdit;
 class QLineEdit;
+class QPushButton;
 
 namespace falcon::desktop {
 class MessagesPage final : public QWidget {
@@ -22,11 +24,27 @@ public:
     void set_contacts(const QList<FriendUser>& users);
     void select_contact(const QString& id);
     void receive(const QString& id, const QString& text);
+    void set_account_state(bool enabled, bool signed_in);
+    void show_system();
+    void show_friends();
+    void record_event(const QString& title, const QString& detail, bool error = false);
+    void record_download_error(const QString& name, const QString& reason);
     void reset();
 signals:
     void transfer_requested();
     void unread_changed(int count);
+    void login_requested();
+    void friends_requested();
 private:
+    void refresh_events();
+    void update_unread();
+    void save_events();
+    QButtonGroup* tabs_;
+    QWidget *events_frame_, *friends_frame_;
+    QVBoxLayout* event_rows_;
+    QPushButton* read_all_;
+    QVariantList events_;
+    bool signed_in_ = false;
     struct Message { QString text; bool mine; QString time; };
     void refresh_list();
     void refresh_thread();

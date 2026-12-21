@@ -565,7 +565,8 @@
   let signedIn=false;
   try { signedIn=localStorage.getItem('falcon.demo.signedIn')==='yes'; } catch {}
   function updateAccountUI() {
-    social.hidden = $('#messagesButton').hidden = $('.profile-link').hidden = !signedIn;
+    social.hidden = $('.profile-link').hidden = !signedIn;
+    renderMessages();
     $('#signInEntry').hidden = signedIn;
     for (const option of picker.options) option.hidden=!signedIn && privateScreens.has(option.value);
   }
@@ -768,6 +769,7 @@
     bar.hidden=!hidden&&!sideRates.hidden;
   }
   navToggle.onclick=()=>compactNav(!$('.sidebar').hidden);
+  $('#refreshTasks').onclick=renderQueue;
   const scrollNav=$('.side-scroll');
   function fadeNav(){
     scrollNav.classList.toggle('has-more',scrollNav.scrollHeight-scrollNav.scrollTop>scrollNav.clientHeight+2);
@@ -889,8 +891,8 @@
       list.append(item);
     }
     if(!list.children.length)list.textContent='没有匹配的好友';
-    const total=unreadTotal();
-    $('#markAllRead').disabled=!total;
+    const total=(signedIn ? unreadTotal() : 0)+all('#systemEvents button:not([hidden])').length;
+    $('#readInbox').disabled=$('#markAllRead').disabled=!total;
     $('#messagesButton').setAttribute('aria-label',total?'消息，未读 '+total+' 条':'消息');
     for(const badge of [$('#messageBadge'),$('#messageNavBadge')]){
       badge.textContent=total;
@@ -936,8 +938,24 @@
     messageQuery=e.target.value;
     renderMessages();
   };
-  $('#messagesButton').onclick=()=>showScreen('messages',true);
-  $('#markAllRead').onclick=()=>{threads.forEach(t=>t.unread=0);renderMessages();};
+  $('#messagesButton').onclick=()=>showScreen('inbox',true);
+  all('#systemEvents button').forEach(b=>b.onclick=()=>{b.hidden=true;renderMessages();});
+  $('#readInbox').onclick=$('#markAllRead').onclick=()=>{
+    if(signedIn) threads.forEach(t=>t.unread=0);
+    all('#systemEvents button').forEach(b=>b.hidden=true);
+    renderMessages();
+  };
+  const pluginTabs=all('#pluginTabs button');
+  function filterPlugins(index){
+    const query=$('#pluginSearch').value.trim().toLowerCase();
+    pluginTabs.forEach((tab,i)=>tab.setAttribute('aria-pressed',String(i===index)));
+    const rows=all('#pluginRows [data-kind]');
+    rows.forEach(row=>row.hidden=Number(row.dataset.kind)!==index||!row.textContent.toLowerCase().includes(query));
+    $('#noPlugins').hidden=rows.some(row=>!row.hidden);
+    $('#noPlugins').textContent=index===2?'本机暂无已加载的第三方插件':'没有匹配的结果';
+  }
+  pluginTabs.forEach((tab,i)=>tab.onclick=()=>filterPlugins(i));
+  $('#pluginSearch').oninput=()=>filterPlugins(pluginTabs.findIndex(t=>t.getAttribute('aria-pressed')==='true'));
   $('.composer',messagesScreen).onsubmit=e=>{
     e.preventDefault();
     const input=$('.composer textarea',messagesScreen),value=input.value.trim();
@@ -1175,7 +1193,11 @@
   }
 
 
-  // 悬浮速度窗：原型分别展示两种互斥形态，产品通过设置切换默认形态
+  document.querySelectorAll(".fs-toggle").forEach(function (button) {
+    button.addEventListener("click", function () {
+      button.setAttribute("aria-expanded", String(button.getAttribute("aria-expanded") !== "true"));
+    });
+  });
   document.querySelectorAll("[data-fs-toggle], [data-fs-collapse]").forEach(function (el) {
     el.addEventListener("click", function () {
       var demo = el.closest(".fs-demo");

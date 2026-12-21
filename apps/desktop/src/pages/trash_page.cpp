@@ -77,7 +77,7 @@ void TrashPage::setup_ui()
     empty_icon_->setFixedSize(54, 54);
     empty_icon_->setAlignment(Qt::AlignCenter);
     refresh_empty_icon();
-    empty_layout->addWidget(empty_icon_);
+    empty_layout->addWidget(empty_icon_, 0, Qt::AlignHCenter);
     auto* empty_title = new QLabel(tr("回收站是空的"), empty_state_);
     empty_title->setObjectName("emptyStateTitle");
     empty_title->setAlignment(Qt::AlignCenter);

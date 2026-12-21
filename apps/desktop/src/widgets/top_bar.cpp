@@ -19,6 +19,8 @@
 #include <QListWidget>
 #include <QListWidgetItem>
 #include <QMouseEvent>
+#include <QPainter>
+#include <QPainterPath>
 #include <QKeyEvent>
 #include <QWindow>
 #include <QGuiApplication>
@@ -38,6 +40,21 @@ constexpr int kWindowIconSize = 12;
 constexpr int kWindowButtonSpacing = 4;
 constexpr int kSearchPopupWidth = 560;
 constexpr int kSearchPopupMaxHeight = 420;
+
+class BrandMark final : public QLabel {
+public:
+    using QLabel::QLabel;
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        icon_.paint(&painter, rect());
+    }
+
+private:
+    const QIcon icon_ = icons::themed(Id::FalconGlyph, ColorRole::Accent);
+};
 
 const QList<QString>& search_category_labels()
 {
@@ -67,34 +84,44 @@ void TopBar::setup_ui()
     setObjectName("topBar");
 
     auto* main_layout = new QHBoxLayout(this);
-    main_layout->setContentsMargins(18, 10, 12, 10);
+    main_layout->setContentsMargins(0, 10, 12, 10);
     main_layout->setSpacing(14);
 
-    nav_toggle_ = new QPushButton(this);
+    brand_area_ = new QWidget(this);
+    auto* brand_layout = new QHBoxLayout(brand_area_);
+    brand_layout->setContentsMargins(18, 0, 12, 0);
+    brand_layout->setSpacing(8);
+    main_layout->addWidget(brand_area_);
+
+    nav_toggle_ = new QPushButton(brand_area_);
     nav_toggle_->setObjectName("toolButton");
     nav_toggle_->setFixedSize(30, 30);
     nav_toggle_->setIcon(icons::themed(Id::Menu, ColorRole::TextSecondary));
     nav_toggle_->setIconSize(QSize(16, 16));
-    set_sidebar_expanded(true);
     connect(nav_toggle_, &QPushButton::clicked, this, &TopBar::sidebarToggled);
-    main_layout->addWidget(nav_toggle_);
-
-    auto* brand_layout = new QHBoxLayout();
-    brand_layout->setSpacing(8);
 
     // Use the Falcon bird mark in the application title bar.
-    brand_mark_ = new QLabel(this);
+    brand_mark_ = new BrandMark(brand_area_);
     brand_mark_->setObjectName("brandMark");
-    brand_mark_->setAlignment(Qt::AlignCenter);
-    brand_mark_->setFixedSize(22, 22);
-    brand_mark_->setPixmap(QIcon(":/icons/falcon.svg").pixmap(22, 22));
+    brand_mark_->setFixedSize(26, 26);
     brand_layout->addWidget(brand_mark_);
 
-    brand_title_ = new QLabel(tr("Falcon"), this);
+    brand_title_ = new QLabel(tr("Falcon"), brand_area_);
     brand_title_->setObjectName("brandTitle");
     brand_layout->addWidget(brand_title_);
 
-    main_layout->addLayout(brand_layout);
+    brand_layout->addStretch();
+    brand_layout->addWidget(nav_toggle_);
+
+    auto* refresh = new QPushButton(this);
+    refresh->setObjectName("toolButton");
+    refresh->setFixedSize(kToolButtonSize, kToolButtonSize);
+    refresh->setIcon(icons::themed(Id::Refresh, ColorRole::TextSecondary));
+    refresh->setIconSize(QSize(kToolIconSize, kToolIconSize));
+    refresh->setAccessibleName(tr("刷新任务"));
+    refresh->setToolTip(tr("刷新任务（F5）"));
+    connect(refresh, &QPushButton::clicked, this, &TopBar::refreshRequested);
+    main_layout->addWidget(refresh);
 
     // Global search routes keywords to resource search and supported links to download confirmation.
     search_edit_ = new QLineEdit(this);
@@ -211,10 +238,6 @@ void TopBar::setup_ui()
     main_layout->addWidget(new_task);
     main_layout->addStretch(1);
 
-    login_ = new QPushButton(tr("登录"), this);
-    login_->setObjectName("downloadBatchButton");
-    connect(login_, &QPushButton::clicked, this, &TopBar::loginClicked);
-    main_layout->addWidget(login_);
     const auto tool = [this, main_layout](Id id, const QString& label) {
         auto* b = new QPushButton(this);
         b->setObjectName("toolButton");
@@ -226,13 +249,19 @@ void TopBar::setup_ui()
         main_layout->addWidget(b);
         return b;
     };
-    messages_ = tool(Id::Message, tr("消息"));
+    auto* plugins = tool(Id::LayoutGrid, tr("插件市场"));
+    connect(plugins, &QPushButton::clicked, this, &TopBar::pluginsClicked);
+    messages_ = tool(Id::Message, tr("消息中心"));
     unread_ = new QLabel(messages_);
     unread_->setObjectName("messageBadge");
     unread_->setAlignment(Qt::AlignCenter);
     unread_->setAttribute(Qt::WA_TransparentForMouseEvents);
     set_unread_count(0);
+    login_ = tool(Id::User, tr("登录"));
+    connect(login_, &QPushButton::clicked, this, &TopBar::loginClicked);
     account_ = tool(Id::User, tr("我的账号"));
+    account_->setObjectName("accountAvatar");
+    account_->setIconSize(QSize(30, 30));
     connect(messages_, &QPushButton::clicked, this, &TopBar::messagesClicked);
     connect(account_, &QPushButton::clicked, this, &TopBar::accountClicked);
     set_account_state(true, false);
@@ -278,8 +307,10 @@ void TopBar::set_maximized(bool maximized)
     update_window_button_icons();
 }
 
-void TopBar::set_sidebar_expanded(bool expanded)
+void TopBar::set_sidebar_width(int width)
 {
+    const bool expanded = width > 0;
+    brand_area_->setFixedWidth(expanded ? width : brand_area_->sizeHint().width());
     nav_toggle_->setToolTip(expanded ? tr("收起侧栏") : tr("展开侧栏"));
     nav_toggle_->setAccessibleName(nav_toggle_->toolTip());
 }
@@ -288,8 +319,30 @@ void TopBar::set_account_state(bool enabled, bool signed_in)
 {
     login_->setVisible(enabled && !signed_in);
     account_->setVisible(enabled && signed_in);
-    messages_->setVisible(enabled && signed_in);
-    if (!signed_in) set_unread_count(0);
+    if (!signed_in) set_avatar({});
+}
+
+void TopBar::set_avatar(const QString& name, const QString& path)
+{
+    const QPixmap image = path.isEmpty() ? QPixmap() : QPixmap(path);
+    account_->setText(image.isNull() ? name.left(1).toUpper() : QString());
+    account_->setToolTip(name.isEmpty() ? tr("我的账号") : name);
+    if (image.isNull()) {
+        account_->setIcon(name.isEmpty() ? icons::themed(Id::User, ColorRole::Accent) : QIcon());
+        return;
+    }
+    QPixmap circle(90, 90);
+    circle.fill(Qt::transparent);
+    QPainter painter(&circle);
+    painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+    QPainterPath mask;
+    mask.addEllipse(QRectF(circle.rect()));
+    painter.setClipPath(mask);
+    const int side = qMin(image.width(), image.height());
+    painter.drawPixmap(circle.rect(), image, QRect((image.width()-side)/2, (image.height()-side)/2, side, side));
+    painter.end();
+    circle.setDevicePixelRatio(3);
+    account_->setIcon(QIcon(circle));
 }
 
 void TopBar::set_unread_count(int count)
