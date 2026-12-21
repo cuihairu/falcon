@@ -17,3 +17,13 @@ Falcon keeps each cloud drive integration in its own plugin document. The plugin
 Every provider document records authentication, account and quota APIs, directory and file operations, download and upload behavior, pause and resume support, sharing, test coverage, and release status. A public share link parser is recorded separately from a completed native provider implementation.
 
 The implementation target is tracked by `CLOUD-PLUGIN-ALL-001` in the repository root `todo.md`.
+## Domestic providers
+
+- [Baidu Netdisk](./baidu-netdisk)
+- [Lanzou Cloud](./lanzou-cloud)
+- [Aliyun Drive](./aliyun-drive)
+- [Tencent Weiyun](./tencent-weiyun)
+- [115 Cloud](./cloud-115)
+- [Quark Drive](./quark-drive)
+- [Tianyi Cloud](./tianyi-cloud)
+- [PikPak](./pikpak)

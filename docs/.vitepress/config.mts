@@ -66,6 +66,19 @@ const englishSidebar = {
         { text: "Nextcloud", link: "/drives/nextcloud" },
       ],
     },
+    {
+      text: "Domestic Providers",
+      items: [
+        { text: "Baidu Netdisk", link: "/drives/baidu-netdisk" },
+        { text: "Lanzou Cloud", link: "/drives/lanzou-cloud" },
+        { text: "Aliyun Drive", link: "/drives/aliyun-drive" },
+        { text: "Tencent Weiyun", link: "/drives/tencent-weiyun" },
+        { text: "115 Cloud", link: "/drives/cloud-115" },
+        { text: "Quark Drive", link: "/drives/quark-drive" },
+        { text: "Tianyi Cloud", link: "/drives/tianyi-cloud" },
+        { text: "PikPak", link: "/drives/pikpak" },
+      ],
+    },
   ],
   "/developer/": [
     {
@@ -137,6 +150,19 @@ const chineseSidebar = {
         { text: "MEGA", link: "/zh/drives/mega" },
         { text: "pCloud", link: "/zh/drives/pcloud" },
         { text: "Nextcloud", link: "/zh/drives/nextcloud" },
+      ],
+    },
+    {
+      text: "国内网盘",
+      items: [
+        { text: "百度网盘", link: "/zh/drives/baidu-netdisk" },
+        { text: "蓝奏云", link: "/zh/drives/lanzou-cloud" },
+        { text: "阿里云盘", link: "/zh/drives/aliyun-drive" },
+        { text: "腾讯微云", link: "/zh/drives/tencent-weiyun" },
+        { text: "115 网盘", link: "/zh/drives/cloud-115" },
+        { text: "夸克网盘", link: "/zh/drives/quark-drive" },
+        { text: "天翼云盘", link: "/zh/drives/tianyi-cloud" },
+        { text: "PikPak", link: "/zh/drives/pikpak" },
       ],
     },
   ],
