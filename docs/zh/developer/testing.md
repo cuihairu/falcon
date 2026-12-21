@@ -74,6 +74,25 @@ sudo apt-get install libgtest-dev
 
 安装完成后，重新执行上面的 CMake 配置与构建命令。
 
+## Windows MSVC 构建环境
+
+MSVC 依赖 Visual Studio 开发环境提供标准头文件和 Windows SDK 的 include 路径。如果构建报错找不到 `stdbool.h` 或其他标准头文件，应先检查当前 shell 环境：
+
+```powershell
+$env:INCLUDE
+Test-Path 'C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Tools\MSVC\14.51.36231\include\stdbool.h'
+```
+
+如果 `INCLUDE` 为空，说明当前 PowerShell 没有初始化 Visual Studio 开发环境。请打开 **Developer PowerShell for VS 2026**，或者在当前 shell 中执行：
+
+```powershell
+& 'C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\Tools\Launch-VsDevShell.ps1' -Arch amd64
+cmake -B build-msvc -S .
+cmake --build build-msvc --config Release
+```
+
+Visual Studio 版本、安装版本或架构不同时，按本机实际路径调整。初始化环境后，应重新配置已有的构建目录，让 CMake 记录正确的编译器环境。
+
 ## 编写测试时的接口基线
 
 当前公开接口应以这些符号为准：

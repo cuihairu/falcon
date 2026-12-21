@@ -76,6 +76,25 @@ sudo apt-get install libgtest-dev
 
 After installation, rerun the CMake configuration and build commands above.
 
+## Windows MSVC environment
+
+The MSVC compiler depends on the Visual Studio developer environment for the standard headers and Windows SDK include paths. If a build reports that `stdbool.h` or another standard header cannot be found, check the shell before changing source code:
+
+```powershell
+$env:INCLUDE
+Test-Path 'C:\Program Files\Microsoft Visual Studio\18\Enterprise\VC\Tools\MSVC\14.51.36231\include\stdbool.h'
+```
+
+An empty `INCLUDE` value means that the current PowerShell session is not initialized. Open **Developer PowerShell for VS 2026**, or initialize the existing shell before configuring CMake:
+
+```powershell
+& 'C:\Program Files\Microsoft Visual Studio\18\Enterprise\Common7\Tools\Launch-VsDevShell.ps1' -Arch amd64
+cmake -B build-msvc -S .
+cmake --build build-msvc --config Release
+```
+
+Use the installed Visual Studio edition and architecture when the path differs. Reconfigure an existing build directory after initializing the shell so CMake records the correct compiler environment.
+
 ## Interface baseline for tests
 
 New tests should target these public symbols:
