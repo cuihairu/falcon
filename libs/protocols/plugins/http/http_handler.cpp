@@ -650,8 +650,30 @@ public:
 
         class Listener final : public IEventListener {
         public:
-            Listener(TransferEventEmitter& events, DownloadTask::Ptr task)
-                : events_(events), task_(std::move(task)) {}
+            Listener(TransferEventEmitter& events, DownloadTask::Ptr task,
+                     const TransferSessionParameters& parameters)
+                : events_(events), task_(std::move(task)),
+                  parameters_(parameters) {}
+
+            // The legacy download path reads limits/budgets through the
+            // listener. Without these overrides it would see the default
+            // zero limit and lose engine-global/task speed limits plus the
+            // shared transfer budgets entirely.
+            [[nodiscard]] BytesPerSecond query_speed_limit(TaskId) override {
+                return current_rate_limit(parameters_);
+            }
+
+            [[nodiscard]] TransferBudgetContext query_transfer_budgets(
+                TaskId) override {
+                TransferBudgetContext context;
+                context.task_key = parameters_.task.node_id + ":" +
+                                   std::to_string(parameters_.task.task_id);
+                context.flow_weight = parameters_.flow_weight;
+                context.flow_budget = parameters_.flow_budget;
+                context.pending_write_budget = parameters_.write_buffer_budget;
+                context.bandwidth_budget = parameters_.bandwidth_budget;
+                return context;
+            }
 
             void on_status_changed(TaskId, TaskStatus, TaskStatus next) override {
                 switch (next) {
@@ -673,7 +695,9 @@ public:
                 case TaskStatus::Completed:
                     events_.emit(TransferEventKind::OutputReady,
                                  task_->downloaded_bytes(), task_->total_bytes(), 0,
-                                 task_->output_path());
+                                 parameters_.output_path.empty()
+                                     ? task_->output_path()
+                                     : parameters_.output_path);
                     events_.emit(TransferEventKind::Completed,
                                  task_->downloaded_bytes(), task_->total_bytes());
                     break;
@@ -701,7 +725,8 @@ public:
         private:
             TransferEventEmitter& events_;
             DownloadTask::Ptr task_;
-        } listener(events, task);
+            const TransferSessionParameters& parameters_;
+        } listener(events, task, parameters_);
         task->set_listener(&listener);
 
         std::atomic<bool> finished{false};
@@ -709,12 +734,16 @@ public:
         std::atomic<bool> pause_sent{false};
         std::thread controller([&] {
             while (!finished.load(std::memory_order_acquire)) {
-                if (cancelled() && !cancel_sent.exchange(true)) {
+                // The combined stop predicate includes pause_requested, so
+                // pause MUST be checked before cancellation — otherwise a
+                // pause is misread as a cancel and the shadow task emits a
+                // Cancelled event that overwrites the real task's Paused
+                // status (resume then fails).
+                if (parameters_.pause_requested_provider &&
+                    parameters_.pause_requested_provider()) {
+                    if (!pause_sent.exchange(true)) handler_.pause(task);
+                } else if (cancelled() && !cancel_sent.exchange(true)) {
                     handler_.cancel(task);
-                } else if (parameters_.pause_requested_provider &&
-                           parameters_.pause_requested_provider() &&
-                           !pause_sent.exchange(true)) {
-                    handler_.pause(task);
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
             }
@@ -787,10 +816,17 @@ std::unique_ptr<TransferSession> make_http_transfer_session(
         return std::make_unique<HttpStreamTransferSession>(std::move(planned));
     // Keep the existing checkpoint implementation behind the session
     // boundary until its internals are migrated to TransferWriteBarrier.
-    if (legacy_handler)
-        return std::make_unique<HttpLegacyTransferSession>(*legacy_handler,
-                                                            std::move(planned));
-    if (options.max_connections > 1 || options.resume_enabled) return {};
+    // Only fall back to the legacy session when the request actually needs
+    // checkpoint/resume or multi-connection behaviour the native stream
+    // does not yet provide.  Single-stream requests with resume disabled
+    // must stay on the native path so they emit Verification and
+    // OutputReady/Completed events directly.
+    if (options.max_connections > 1 || options.resume_enabled) {
+        if (legacy_handler)
+            return std::make_unique<HttpLegacyTransferSession>(*legacy_handler,
+                                                                std::move(planned));
+        return {};
+    }
     return std::make_unique<HttpStreamTransferSession>(std::move(planned));
 }
 
