@@ -135,6 +135,50 @@ TEST_F(HttpHandlerEdgesTest, DefaultEngineProbesMetadataBeforeRangePlanning) {
     }
 }
 
+TEST_F(HttpHandlerEdgesTest, MetadataProbeFallsBackToStreamUnlessAuthenticationFails) {
+    TempDir dir;
+    DownloadEngine engine;
+    engine.register_handler(std::make_unique<protocols::HttpHandler>());
+    struct Case { int head_status; bool unknown_length; bool ranges; };
+    const Case cases[] = {{405, false, false}, {501, false, false},
+                          {200, true, true}, {200, false, false},
+                          {401, false, false}, {403, false, false}};
+    int index = 0;
+    for (const auto& entry : cases) {
+        const auto path = "/probe-fallback-" + std::to_string(index++);
+        SCOPED_TRACE(path);
+        FakeResponse response;
+        response.body = "stream-without-usable-head-metadata";
+        response.support_range = entry.ranges;
+        response.no_length = entry.unknown_length;
+        if (entry.ranges) response.headers.emplace_back("Accept-Ranges", "bytes");
+        server().set_response(path, response);
+        auto head = response;
+        head.status = entry.head_status;
+        server().set_head_response(path, head);
+
+        DownloadOptions options;
+        options.output_directory = dir.file("");
+        options.output_filename = path.substr(1) + ".bin";
+        auto task = engine.add_task(server().url(path), options);
+        ASSERT_NE(task, nullptr);
+        ASSERT_TRUE(engine.start_task(task->id()));
+        ASSERT_TRUE(task->wait_for(std::chrono::seconds(10)));
+        if (entry.head_status == 401 || entry.head_status == 403) {
+            EXPECT_EQ(task->status(), TaskStatus::Failed);
+            EXPECT_NE(task->error_message().find(std::to_string(entry.head_status)),
+                      std::string::npos);
+            EXPECT_EQ(server().count_requests(path, "GET"), 0U);
+            EXPECT_FALSE(std::filesystem::exists(task->output_path()));
+        } else {
+            EXPECT_EQ(task->status(), TaskStatus::Completed) << task->error_message();
+            EXPECT_EQ(readFile(task->output_path()), response.body);
+            EXPECT_EQ(server().count_requests(path, "GET"), 1U);
+        }
+        EXPECT_EQ(server().count_requests(path, "HEAD"), 1U);
+    }
+}
+
 TEST_F(HttpHandlerEdgesTest, NativeStreamSessionPublishesVerifiedOutput) {
     TempDir dir;
     FakeResponse response;

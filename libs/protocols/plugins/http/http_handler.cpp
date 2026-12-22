@@ -786,7 +786,8 @@ private:
 };
 
 std::unique_ptr<TransferSession> make_http_transfer_session(
-    const TransferSessionParameters& parameters, HttpHandler* legacy_handler) {
+    const TransferSessionParameters& parameters, HttpHandler* legacy_handler,
+    bool metadata_probed = false) {
     auto planned = parameters;
     if (planned.file_info.expected_sha256.empty())
         planned.file_info.expected_sha256 = planned.options.expected_sha256;
@@ -833,7 +834,8 @@ std::unique_ptr<TransferSession> make_http_transfer_session(
         return std::make_unique<HttpRangeTransferSession>(std::move(planned));
     // A multi-source request may safely degrade to the original URL as a
     // native stream when discovery, digest, size, or Range support is missing.
-    if (options.pull_multi_source)
+    if (options.pull_multi_source || (metadata_probed &&
+        (info.total_size == 0 || !info.supports_resume)))
         return std::make_unique<HttpStreamTransferSession>(std::move(planned));
     // Keep the existing checkpoint implementation behind the session
     // boundary until its internals are migrated to TransferWriteBarrier.
@@ -874,7 +876,8 @@ public:
     }
 
     [[nodiscard]] FileInfo get_file_info(const std::string& url,
-                                          const DownloadOptions& options) {
+                                          const DownloadOptions& options,
+                                          bool allow_unsupported_head = false) {
         if (!can_handle(url)) {
             throw NetworkException("Invalid URL: " + url);
         }
@@ -918,6 +921,9 @@ public:
 
         curl_easy_cleanup(curl);
 
+        if (allow_unsupported_head && (response_code == 405 || response_code == 501)) {
+            return info;
+        }
         if (response_code >= 400) {
             throw NetworkException("HTTP error: " + std::to_string(response_code));
         }
@@ -1702,10 +1708,10 @@ std::unique_ptr<TransferSession> HttpHandler::create_session(
         return std::make_unique<HttpMetadataPlanningTransferSession>(
             session_parameters,
             [this](const TransferSessionParameters& requested) {
-                return impl_->get_file_info(requested.url, requested.options);
+                return impl_->get_file_info(requested.url, requested.options, true);
             },
             [this](const TransferSessionParameters& prepared) {
-                return make_http_transfer_session(prepared, this);
+                return make_http_transfer_session(prepared, this, true);
             });
     }
     return make_http_transfer_session(session_parameters, this);
