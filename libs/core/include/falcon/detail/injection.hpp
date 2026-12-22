@@ -91,6 +91,7 @@ enum class InjectPoint : uint32_t {
 enum class PublishTestPoint {
     BeforeBarrier,
     InsideBarrier,
+    AfterCommitBeforeTerminalEvent,
     /// 多源择一/分片的「校验完成、发布开始」缝（DLC-103d/103e）：
     /// 此处已持有整文件摘要，可精确断言「取消后禁止发布」而不必依赖
     /// 响应侧的分块慢发把取消夹在校验与发布之间。

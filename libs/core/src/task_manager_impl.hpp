@@ -357,9 +357,7 @@ public:
         }
 
         // 取消任务
-        task->cancel();
-
-        return true;
+        return task->cancel();
     }
 
     void pause_all() {

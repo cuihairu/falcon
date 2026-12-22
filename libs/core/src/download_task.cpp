@@ -128,14 +128,17 @@ bool DownloadTask::cancel() {
         return false;
     }
 
-    request_cancel();
-
     std::shared_ptr<TransferWriteBarrier> barrier;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         barrier = write_barrier_;
     }
     if (barrier) barrier->cancel_and_wait();
+
+    // A publication already inside the attempt barrier owns the result. Let
+    // its terminal events finish before making cancellation observable.
+    if (is_finished()) return false;
+    request_cancel();
 
     if (handler_) {
         handler_->cancel(shared_from_this());

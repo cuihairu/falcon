@@ -537,6 +537,64 @@ TEST_F(HttpHandlerEdgesTest, StreamFinalPublishUsesAttemptWriteBarrier) {
     }
 }
 
+TEST_F(HttpHandlerEdgesTest, CancelAfterCommitWaitsForTerminalEvents) {
+    TempDir dir;
+    FakeResponse response;
+    response.body = "committed-output-wins-cancel-race";
+    server().set_response("/commit-event-race", response);
+    DownloadOptions options;
+    options.output_directory = dir.file("");
+    options.output_filename = "commit-race.bin";
+    options.resume_enabled = false;
+    options.max_connections = 1;
+
+    DownloadEngine engine;
+    engine.register_handler(std::make_unique<protocols::HttpHandler>());
+    auto task = engine.add_task(server().url("/commit-event-race"), options);
+    ASSERT_NE(task, nullptr);
+
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool committed = false;
+    bool release = false;
+    falcon::detail::set_publish_test_callback([&](auto point) {
+        if (point != falcon::detail::PublishTestPoint::AfterCommitBeforeTerminalEvent)
+            return;
+        std::unique_lock<std::mutex> lock(mutex);
+        committed = true;
+        changed.notify_all();
+        changed.wait(lock, [&] { return release; });
+    });
+    struct Reset {
+        ~Reset() { falcon::detail::set_publish_test_callback({}); }
+    } reset;
+
+    ASSERT_TRUE(engine.start_task(task->id()));
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        ASSERT_TRUE(changed.wait_for(lock, std::chrono::seconds(10),
+                                     [&] { return committed; }));
+    }
+    std::atomic<bool> cancel_returned{false};
+    std::atomic<bool> cancel_result{true};
+    std::thread canceler([&] {
+        cancel_result.store(engine.cancel_task(task->id()));
+        cancel_returned.store(true);
+    });
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        EXPECT_FALSE(changed.wait_for(lock, std::chrono::milliseconds(100),
+                                      [&] { return cancel_returned.load(); }));
+        release = true;
+        changed.notify_all();
+    }
+    canceler.join();
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds(10)));
+    EXPECT_FALSE(cancel_result.load());
+    EXPECT_EQ(task->status(), TaskStatus::Completed);
+    EXPECT_EQ(readFile(task->output_path()), response.body);
+}
+
 TEST_F(HttpHandlerEdgesTest, RangePublishTestPointsCanBeHeldIndependently) {
     TempDir dir;
     FakeResponse response;

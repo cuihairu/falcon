@@ -568,13 +568,14 @@ private:
                 if (!OutputCommitter::commit(temp_path, parameters_.output_path, &error))
                     throw FileIOException("Cannot publish HTTP output: " + error);
                 std::filesystem::remove(checkpoint_path, checkpoint_error);
+                falcon::detail::visit_publish_test_point(
+                    falcon::detail::PublishTestPoint::AfterCommitBeforeTerminalEvent);
+                events.emit(TransferEventKind::OutputReady, context.downloaded,
+                            parameters_.file_info.total_size, 0, parameters_.output_path);
+                events.emit(TransferEventKind::Progress, actual_size, actual_size, 0);
+                if (events.emit(TransferEventKind::Completed, actual_size, actual_size))
+                    (void)OutputCommitter::complete(parameters_.output_path);
             })) return;
-        if (cancelled()) return;
-        events.emit(TransferEventKind::OutputReady, context.downloaded,
-                    parameters_.file_info.total_size, 0, parameters_.output_path);
-        events.emit(TransferEventKind::Progress, actual_size, actual_size, 0);
-        if (events.emit(TransferEventKind::Completed, actual_size, actual_size))
-            (void)OutputCommitter::complete(parameters_.output_path);
     }
 
     TransferSessionParameters parameters_;
@@ -719,16 +720,19 @@ public:
                 falcon::detail::visit_publish_test_point(falcon::detail::PublishTestPoint::InsideBarrier);
                 committed = OutputCommitter::commit(
                     segmented_temp, parameters_.output_path, &publish_error);
+                if (committed) {
+                    falcon::detail::visit_publish_test_point(
+                        falcon::detail::PublishTestPoint::AfterCommitBeforeTerminalEvent);
+                    std::filesystem::remove(segmented_temp + ".version", ec);
+                    events.emit(TransferEventKind::OutputReady, actual_size,
+                                actual_size, 0, parameters_.output_path);
+                    events.emit(TransferEventKind::Progress, actual_size, actual_size, 0);
+                    if (events.emit(TransferEventKind::Completed, actual_size, actual_size))
+                        (void)OutputCommitter::complete(parameters_.output_path);
+                }
             })) return;
-        if (cancelled()) return;
         if (!committed)
             throw FileIOException("Cannot publish HTTP Range output: " + publish_error);
-        std::filesystem::remove(segmented_temp + ".version", ec);
-        events.emit(TransferEventKind::OutputReady, actual_size, actual_size, 0,
-                    parameters_.output_path);
-        events.emit(TransferEventKind::Progress, actual_size, actual_size, 0);
-        if (events.emit(TransferEventKind::Completed, actual_size, actual_size))
-            (void)OutputCommitter::complete(parameters_.output_path);
     }
 
 private:

@@ -458,6 +458,10 @@ if(TARGET falcon_http_tests)
         PROPERTIES LABELS DLC-103e
     )
     gtest_discover_tests(falcon_http_tests
+        TEST_FILTER "HttpHandlerEdgesTest.CancelAfterCommitWaitsForTerminalEvents"
+        PROPERTIES LABELS DLC-103f
+    )
+    gtest_discover_tests(falcon_http_tests
         TEST_FILTER "TransferPlannerTest.*"
         PROPERTIES LABELS DLC-031
     )
