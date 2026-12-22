@@ -694,8 +694,10 @@ void SegmentedPuller::execute(PullExecution& execution,
     const Bytes total = execution.file_info().total_size;
     if (config_.shard_size > 0 &&
         total >= static_cast<Bytes>(config_.shard_size) && pool.size() >= 2) {
+        FALCON_LOG_INFO_STREAM("HTTP execution task=" << execution.task_key() << " mode=shards");
         download_sharded(execution, std::move(pool), total, sha256_hex);
     } else {
+        FALCON_LOG_INFO_STREAM("HTTP execution task=" << execution.task_key() << " mode=pick-one");
         download_pick_one(execution, std::move(pool), sha256_hex);
     }
 #else

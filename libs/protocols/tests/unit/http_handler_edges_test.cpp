@@ -15,7 +15,87 @@
 #include "http_handler_edges_test_common.hpp"
 #include <falcon/event_dispatcher.hpp>
 #include <falcon/task_manager.hpp>
+#include <falcon/download_engine.hpp>
+#include <falcon/logger.hpp>
 #include <falcon/pull/segmented_puller.hpp>
+
+TEST_F(HttpHandlerEdgesTest, EngineReportsActualHttpExecutionPaths) {
+    TempDir dir;
+    const auto previous_level = get_log_level();
+    set_log_level(LogLevel::Info);
+    struct Reset {
+        LogLevel level;
+        ~Reset() {
+            set_log_level(level);
+            protocols::set_pull_source_provider(nullptr);
+        }
+    } reset{previous_level};
+
+    struct Case {
+        const char* planned;
+        const char* actual;
+        std::size_t size;
+        bool resume;
+        bool metadata;
+        bool multi_source;
+    };
+    const Case cases[] = {
+        {"stream", "stream", 4096, false, false, false},
+        {"stream", "legacy", 4096, true, false, false},
+        {"ranges", "ranges", 2 * 1024 * 1024, true, true, false},
+        {"pick-one", "pick-one", 4096, true, true, true},
+        {"shards", "shards", 9 * 1024 * 1024, true, true, true},
+    };
+    for (const auto& entry : cases) {
+        SCOPED_TRACE(entry.actual);
+        FakeResponse response;
+        response.body = std::string(entry.size, 'd');
+        response.support_range = true;
+        response.headers.emplace_back("Accept-Ranges", "bytes");
+        server().set_response("/execution-origin", response);
+        server().set_response("/execution-mirror", response);
+        protocols::set_pull_source_provider([this](const std::string&) {
+            return std::vector<std::string>{server().url("/execution-mirror")};
+        });
+
+        DownloadOptions options;
+        options.output_directory = dir.file("");
+        options.output_filename = std::string(entry.actual) + ".bin";
+        options.resume_enabled = entry.resume;
+        options.max_connections = entry.resume ? 4 : 1;
+        options.pull_multi_source = entry.multi_source;
+        const auto digest = FileHasher::calculate(
+            response.body.data(), response.body.size(), HashAlgorithm::SHA256);
+        if (entry.multi_source) options.expected_sha256 = digest;
+
+        testing::internal::CaptureStdout();
+        {
+            DownloadEngine engine;
+            engine.register_handler(std::make_unique<protocols::HttpHandler>());
+            auto task = engine.add_task(server().url("/execution-origin"), options);
+            EXPECT_NE(task, nullptr);
+            if (task) {
+                if (entry.metadata) {
+                    FileInfo info;
+                    info.url = task->url();
+                    info.total_size = response.body.size();
+                    info.supports_resume = true;
+                    if (entry.multi_source) info.expected_sha256 = digest;
+                    task->set_file_info(info);
+                }
+                EXPECT_TRUE(engine.start_task(task->id()));
+                EXPECT_TRUE(task->wait_for(std::chrono::seconds(30)));
+                EXPECT_EQ(task->status(), TaskStatus::Completed);
+                EXPECT_EQ(readFile(task->output_path()), response.body);
+            }
+        }
+        const auto log = testing::internal::GetCapturedStdout();
+        EXPECT_NE(log.find(std::string("HTTP plan task=1 mode=") + entry.planned),
+                  std::string::npos) << log;
+        EXPECT_NE(log.find(std::string("HTTP execution task=1 mode=") + entry.actual),
+                  std::string::npos) << log;
+    }
+}
 
 TEST_F(HttpHandlerEdgesTest, NativeStreamSessionPublishesVerifiedOutput) {
     TempDir dir;

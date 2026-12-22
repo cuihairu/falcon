@@ -293,6 +293,8 @@ public:
     void run(TransferEventEmitter& events, TransferWriteBarrier& writes,
              const std::function<bool()>& cancelled) override {
         if (cancelled()) return;
+        FALCON_LOG_INFO_STREAM("HTTP execution task=" << parameters_.task.task_id
+                              << " mode=stream");
         if (parameters_.output_path.empty())
             throw FileIOException("HTTP output path is empty");
         if (recover_http_output(parameters_, events)) return;
@@ -413,6 +415,8 @@ public:
     void run(TransferEventEmitter& events, TransferWriteBarrier& writes,
              const std::function<bool()>& cancelled) override {
         if (cancelled()) return;
+        FALCON_LOG_INFO_STREAM("HTTP execution task=" << parameters_.task.task_id
+                              << " mode=ranges");
         if (recover_http_output(parameters_, events)) return;
         if (parameters_.file_info.total_size == 0)
             throw DownloadFailedException("HTTP Range requires a known resource size");
@@ -643,6 +647,8 @@ public:
     void run(TransferEventEmitter& events, TransferWriteBarrier&,
              const std::function<bool()>& cancelled) override {
         if (cancelled()) return;
+        FALCON_LOG_INFO_STREAM("HTTP execution task=" << parameters_.task.task_id
+                              << " mode=legacy");
         auto task = std::make_shared<DownloadTask>(
             parameters_.task.task_id, parameters_.url, parameters_.options);
         task->set_output_path(parameters_.output_path);
@@ -805,6 +811,17 @@ std::unique_ptr<TransferSession> make_http_transfer_session(
         static_cast<std::uint64_t>(info.total_size),
         static_cast<std::uint64_t>(options.min_segment_size),
         options.max_connections, 8U * 1024U * 1024U});
+
+    const char* planned_mode = "stream";
+    switch (plan.execution) {
+    case TransferExecution::SingleStream: break;
+    case TransferExecution::SingleSourceRanges: planned_mode = "ranges"; break;
+    case TransferExecution::MultiSourcePickOne: planned_mode = "pick-one"; break;
+    case TransferExecution::MultiSourceShards: planned_mode = "shards"; break;
+    }
+    FALCON_LOG_INFO_STREAM("HTTP plan task=" << planned.task.task_id
+                          << " mode=" << planned_mode
+                          << " reason=" << static_cast<int>(plan.reason));
 
     if (plan.execution == TransferExecution::MultiSourcePickOne ||
         plan.execution == TransferExecution::MultiSourceShards)

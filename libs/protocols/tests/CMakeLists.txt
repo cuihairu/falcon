@@ -407,7 +407,11 @@ gtest_discover_tests(falcon_protocols_tests
 )
 if(TARGET falcon_http_tests)
     gtest_discover_tests(falcon_http_tests
-        TEST_FILTER "*-TransferPlannerTest.*:HttpStreamReaderTest.*:HttpRangeReaderTest.*:SegmentedPullerShardLoopbackTest.MissingTempDiscardsBitmap:SegmentedPullerShardLoopbackTest.TruncatedTempDiscardsWholeBitmap:SegmentedPullerShardLoopbackTest.InvalidBitmapIsDiscardedAndRepulled:SegmentedPullerShardLoopbackTest.SameSizeNewDigestDoesNotReuseOldBitmap"
+        TEST_FILTER "*-HttpHandlerEdgesTest.EngineReportsActualHttpExecutionPaths:TransferPlannerTest.*:HttpStreamReaderTest.*:HttpRangeReaderTest.*:SegmentedPullerShardLoopbackTest.MissingTempDiscardsBitmap:SegmentedPullerShardLoopbackTest.TruncatedTempDiscardsWholeBitmap:SegmentedPullerShardLoopbackTest.InvalidBitmapIsDiscardedAndRepulled:SegmentedPullerShardLoopbackTest.SameSizeNewDigestDoesNotReuseOldBitmap"
+    )
+    gtest_discover_tests(falcon_http_tests
+        TEST_FILTER "HttpHandlerEdgesTest.EngineReportsActualHttpExecutionPaths"
+        PROPERTIES LABELS DLC-100a
     )
     gtest_discover_tests(falcon_http_tests
         TEST_FILTER "TransferPlannerTest.*"
