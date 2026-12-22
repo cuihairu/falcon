@@ -931,32 +931,39 @@
               <h3>悬浮速度窗 · 六边形紧凑形态</h3>
               <div class="fs-state fs-active">
                 <div class="fs-mini">
-                  <button type="button" class="fs-toggle" aria-label="显示或收起下载速度" aria-expanded="false">
-                  <svg class="fs-hex" viewBox="0 0 54 52" role="img" aria-label="Falcon">
+                  <!-- 单体胶囊：六边形与速度条共用一条外轮廓（与 Qt SpeedCapsule
+                       的 paintEvent 同几何），展开/收起只是同一路径的两种形态，
+                       没有接缝、没有第二块背景。 -->
+                  <button type="button" class="fs-capsule" data-go="float-compact" aria-label="显示或收起下载速度" aria-expanded="false" title="点击查看六边形紧凑形态">
+                  <svg class="fs-hex" viewBox="0 0 46 52" width="46" height="52" role="img" aria-label="Falcon">
                     <defs>
-                      <linearGradient id="fs-wash" gradientUnits="userSpaceOnUse" x1="31" x2="54">
-                        <stop stop-color="var(--accent)"/>
-                        <stop class="fs-end" offset="1" stop-color="var(--accent)"/>
+                      <linearGradient id="fs-tint" gradientUnits="userSpaceOnUse" x1="32" y1="0" x2="54" y2="0">
+                        <stop stop-color="var(--accent-soft)"/>
+                        <stop offset="1" stop-color="var(--accent-soft)" stop-opacity="0"/>
                       </linearGradient>
-                      <clipPath id="fs-clip"><path class="fs-outline" d="M45 13.5 23 1 1 13.5V38.5L23 51 45 38.5Z"/></clipPath>
+                      <linearGradient id="fs-wash" gradientUnits="userSpaceOnUse" x1="31" y1="0" x2="54" y2="0">
+                        <stop stop-color="var(--accent)" stop-opacity=".26"/>
+                        <stop class="fs-wash-end" offset="1" stop-color="var(--accent)" stop-opacity=".26"/>
+                      </linearGradient>
+                      <clipPath id="fs-clip"><path class="fs-clip-path" d="M23 1 45 13.5 45 38.5 23 51 1 38.5 1 13.5Z"/></clipPath>
                     </defs>
+                    <path class="fs-fill" d="M23 1 45 13.5 45 38.5 23 51 1 38.5 1 13.5Z" fill="var(--card)"/>
+                    <path class="fs-tint" d="M23 1 45 13.5 45 38.5 23 51 1 38.5 1 13.5Z" fill="url(#fs-tint)"/>
                     <g clip-path="url(#fs-clip)">
-                    <rect width="54" height="52" fill="var(--card)"/>
-                    <rect width="54" height="52" fill="url(#fs-wash)" opacity=".1"/>
-                    <svg x="6" y="9" width="34" height="34" viewBox="0 0 1024 1024">
+                      <path class="fs-wave" fill="url(#fs-wash)" d="M0 52 54 52Z"/>
+                    </g>
+                    <svg x="6" y="9" width="34" height="34" viewBox="0 0 1024 1024" style="color:var(--accent)">
                       <use href="#i-falcon"/>
                     </svg>
-                    <g fill="url(#fs-wash)" opacity=".26">
-                      <path class="fs-wave" d="M-44 28 Q-33 24-22 28T0 28T22 28T44 28T66 28V52H-44Z"/>
-                    </g>
-                    </g>
-                    <path class="fs-outline" d="M45 13.5 23 1 1 13.5V38.5L23 51 45 38.5Z" fill="none" stroke="var(--accent)" stroke-width="1.2" stroke-linejoin="round"/>
+                    <path class="fs-outline" d="M23 1 45 13.5 45 38.5 23 51 1 38.5 1 13.5Z" fill="none" stroke="var(--accent)" stroke-width="1.2" stroke-linejoin="round"/>
+                    <text class="fs-num" x="55" y="32">3.7</text>
+                    <text class="fs-unit" y="32">MB/s</text>
+                    <path class="fs-chev" d="" fill="none" stroke="var(--text-2)" stroke-width="1.1" stroke-linecap="round"/>
                   </svg>
                   </button>
-                  <button type="button" class="fs-pill" data-go="float-detail" title="查看详情"><b>3.7</b><span>MB/s</span><i class="fs-up">↑</i></button>
                 </div>
               </div>
-              <div class="muted tiny" style="margin-top:10px">水位表示下载进度。点击六边形显示或收起速度，点击速度查看详情。</div>
+              <div class="muted tiny" style="margin-top:10px">水位表示下载进度。六边形紧凑形态的收起/展开两种状态在<a href="javascript:void 0" data-go="float-compact">独立页面</a>查看；点击胶囊同样进入。</div>
             </div>
             <div class="notice"><span class="ni"><svg viewBox="0 0 24 24" class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>macOS 不走 Windows 托盘：改为菜单栏图标 + 下拉菜单，遵循 macOS 状态栏规范；此版本只标注差异，不出 macOS 图。</div></div>
           </div>
@@ -978,6 +985,84 @@
           </div>
           <div class="muted tiny" style="margin-top:10px">显示上下行速度、总进度和主界面入口。它与六边形紧凑形态互斥显示，可在设置中切换。</div>
         </div>
+      </section>
+
+      <!-- ===== Windows 悬浮速度窗 · 六边形紧凑形态（仅 Windows） ===== -->
+      <section class="screen" data-screen="float-compact">
+        <div class="page-head"><div><h1>Windows 悬浮速度窗 · 六边形紧凑形态</h1></div><div class="spacer"></div><span class="tag gray">Windows only</span></div>
+        <div class="tray-layout">
+          <div class="section-card">
+            <h3>收起态 · 仅六边形（46×52）</h3>
+            <div class="fs-state fs-active">
+              <div class="fs-mini">
+                <button type="button" class="fs-capsule" aria-label="显示下载速度" aria-expanded="false" title="点击显示速度，拖动移动位置">
+                <svg class="fs-hex" viewBox="0 0 46 52" width="46" height="52" role="img" aria-label="Falcon">
+                  <defs>
+                    <linearGradient id="fs-tint-c" gradientUnits="userSpaceOnUse" x1="32" y1="0" x2="54" y2="0">
+                      <stop stop-color="var(--accent-soft)"/>
+                      <stop offset="1" stop-color="var(--accent-soft)" stop-opacity="0"/>
+                    </linearGradient>
+                    <linearGradient id="fs-wash-c" gradientUnits="userSpaceOnUse" x1="31" y1="0" x2="54" y2="0">
+                      <stop stop-color="var(--accent)" stop-opacity=".26"/>
+                      <stop class="fs-wash-end" offset="1" stop-color="var(--accent)" stop-opacity=".26"/>
+                    </linearGradient>
+                    <clipPath id="fs-clip-c"><path class="fs-clip-path" d="M23 1 45 13.5 45 38.5 23 51 1 38.5 1 13.5Z"/></clipPath>
+                  </defs>
+                  <path class="fs-fill" d="M23 1 45 13.5 45 38.5 23 51 1 38.5 1 13.5Z" fill="var(--card)"/>
+                  <path class="fs-tint" d="M23 1 45 13.5 45 38.5 23 51 1 38.5 1 13.5Z" fill="url(#fs-tint-c)"/>
+                  <g clip-path="url(#fs-clip-c)">
+                    <path class="fs-wave" fill="url(#fs-wash-c)" d="M0 52 54 52Z"/>
+                  </g>
+                  <svg x="6" y="9" width="34" height="34" viewBox="0 0 1024 1024" style="color:var(--accent)">
+                    <use href="#i-falcon"/>
+                  </svg>
+                  <path class="fs-outline" d="M23 1 45 13.5 45 38.5 23 51 1 38.5 1 13.5Z" fill="none" stroke="var(--accent)" stroke-width="1.2" stroke-linejoin="round"/>
+                  <text class="fs-num" x="55" y="32">3.7</text>
+                  <text class="fs-unit" y="32">MB/s</text>
+                  <path class="fs-chev" d="" fill="none" stroke="var(--text-2)" stroke-width="1.1" stroke-linecap="round"/>
+                </svg>
+                </button>
+              </div>
+            </div>
+            <div class="muted tiny" style="margin-top:10px">默认形态：只有六边形，透明底鹰标恒可见；水位 = 下载中任务平均进度（51−50p 正弦波）。点击六边形显示速度，拖动移动位置。</div>
+          </div>
+          <div class="section-card">
+            <h3>展开态 · 六边形 + 速度条（同一条外轮廓）</h3>
+            <div class="fs-state fs-active">
+              <div class="fs-mini">
+                <button type="button" class="fs-capsule" aria-label="收起下载速度" aria-expanded="true" title="点击六边形收起，点击速度查看详情">
+                <svg class="fs-hex" viewBox="0 0 140 52" width="140" height="52" role="img" aria-label="Falcon">
+                  <defs>
+                    <linearGradient id="fs-tint-e" gradientUnits="userSpaceOnUse" x1="32" y1="0" x2="54" y2="0">
+                      <stop stop-color="var(--accent-soft)"/>
+                      <stop offset="1" stop-color="var(--accent-soft)" stop-opacity="0"/>
+                    </linearGradient>
+                    <linearGradient id="fs-wash-e" gradientUnits="userSpaceOnUse" x1="31" y1="0" x2="54" y2="0">
+                      <stop stop-color="var(--accent)" stop-opacity=".26"/>
+                      <stop class="fs-wash-end" offset="1" stop-color="var(--accent)" stop-opacity=".26"/>
+                    </linearGradient>
+                    <clipPath id="fs-clip-e"><path class="fs-clip-path" d="M23 1 45 13.5 133 13.5Q139 13.5 139 19.5 139 32.5Q139 38.5 133 38.5 45 38.5 23 51 1 38.5 1 13.5Z"/></clipPath>
+                  </defs>
+                  <path class="fs-fill" d="M23 1 45 13.5 133 13.5Q139 13.5 139 19.5 139 32.5Q139 38.5 133 38.5 45 38.5 23 51 1 38.5 1 13.5Z" fill="var(--card)"/>
+                  <path class="fs-tint" d="M23 1 45 13.5 133 13.5Q139 13.5 139 19.5 139 32.5Q139 38.5 133 38.5 45 38.5 23 51 1 38.5 1 13.5Z" fill="url(#fs-tint-e)"/>
+                  <g clip-path="url(#fs-clip-e)">
+                    <path class="fs-wave" fill="url(#fs-wash-e)" d="M0 52 54 52Z"/>
+                  </g>
+                  <svg x="6" y="9" width="34" height="34" viewBox="0 0 1024 1024" style="color:var(--accent)">
+                    <use href="#i-falcon"/>
+                  </svg>
+                  <path class="fs-outline" d="M23 1 45 13.5 133 13.5Q139 13.5 139 19.5 139 32.5Q139 38.5 133 38.5 45 38.5 23 51 1 38.5 1 13.5Z" fill="none" stroke="var(--accent)" stroke-width="1.2" stroke-linejoin="round"/>
+                  <text class="fs-num" x="55" y="32">3.7</text>
+                  <text class="fs-unit" y="32">MB/s</text>
+                  <path class="fs-chev" d="" fill="none" stroke="var(--text-2)" stroke-width="1.1" stroke-linecap="round"/>
+                </svg>
+                </button>
+              </div>
+            </div>
+            <div class="muted tiny" style="margin-top:10px">速度条与六边形共用一条外轮廓（对齐 Qt <code>SpeedCapsule::paintEvent</code>）：展开宽 max(130, 82+文本宽)，右端圆角 6、条高 25 与六边形右缘同高——不是两个拼接元素，没有接缝或背景断层。数字 17px/800、单位 11px/650，右端 chevron 提示可收起。点击六边形收起，点击速度进入长方形详情。</div>
+          </div>
+        </div>
+        <div class="notice"><span class="ni"><svg viewBox="0 0 24 24" class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>紧凑形态与长方形详情形态互斥，由设置「悬浮速度窗」选择；本页两个展品均可点击互演，三档尺寸预设（52/60/68 高）在设置中演示。仅 Windows。</div></div>
       </section>
 
       <!-- ===== 已完成右键菜单 ===== -->

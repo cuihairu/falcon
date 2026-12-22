@@ -1297,11 +1297,82 @@
   }
 
 
-  document.querySelectorAll(".fs-toggle").forEach(function (button) {
-    button.addEventListener("click", function () {
-      button.setAttribute("aria-expanded", String(button.getAttribute("aria-expanded") !== "true"));
+  /* ---------- 紧凑悬浮窗：与 Qt SpeedCapsule 同几何的单体胶囊 ----------
+     六边形与速度条共用一条外轮廓；水位 = 51-50p 的正弦波（50ms 相位
+     步进 2π/64，与 Qt wave_ 定时器一致）；展开宽 max(130, 82+文本宽)。
+     点击六边形区收起/展开速度，点击速度区（x≥45）查看详情。 */
+  (function () {
+    var FS_PROGRESS = 0.57; // 演示进度
+    function hexD() { return "M23 1 45 13.5 45 38.5 23 51 1 38.5 1 13.5Z"; }
+    function capsuleD(end) {
+      return "M23 1 45 13.5 " + (end - 6) + " 13.5Q" + end + " 13.5 " + end + " 19.5 " +
+             end + " 32.5Q" + end + " 38.5 " + (end - 6) + " 38.5 45 38.5 23 51 1 38.5 1 13.5Z";
+    }
+    function waveD(phase) {
+      var level = 51 - 50 * FS_PROGRESS;
+      var amp = Math.min(1.8, Math.min(level - 1, 51 - level));
+      var d = "M0 52";
+      for (var x = 0; x <= 54; x += 2) {
+        d += " " + x + " " + (level + amp * Math.sin(0.14 * x + phase)).toFixed(2);
+      }
+      return d + " 54 52Z";
+    }
+    function measure(text, size, weight, spacing) {
+      var ctx = measure.ctx || (measure.ctx = document.createElement("canvas").getContext("2d"));
+      ctx.font = weight + " " + size + "px " + getComputedStyle(document.body).fontFamily;
+      return ctx.measureText(text).width + spacing * Math.max(0, text.length - 1);
+    }
+
+    document.querySelectorAll(".fs-capsule").forEach(function (button) {
+      var svg = button.querySelector(".fs-hex");
+      var num = button.querySelector(".fs-num");
+      var unit = button.querySelector(".fs-unit");
+      var wave = button.querySelector(".fs-wave");
+      var chev = button.querySelector(".fs-chev");
+      var paths = button.querySelectorAll(".fs-fill, .fs-tint, .fs-outline, .fs-clip-path");
+      var phase = 0;
+
+      var numW = measure(num.textContent, 17, 800, -0.5);
+      var unitW = measure(unit.textContent, 11, 650, 0);
+      var wide = Math.ceil(Math.max(130, 82 + numW + unitW));
+
+      function render() {
+        var open = button.getAttribute("aria-expanded") === "true";
+        var w = open ? wide : 46;
+        var end = w - 1;
+        var d = open ? capsuleD(end) : hexD();
+        svg.setAttribute("viewBox", "0 0 " + w + " 52");
+        svg.setAttribute("width", w);
+        paths.forEach(function (p) { p.setAttribute("d", d); });
+        unit.setAttribute("x", String(55 + numW + 3));
+        chev.setAttribute("d", open
+          ? "M" + (end - 12) + " 31V24M" + (end - 14) + " 26 " + (end - 12) + " 24 " + (end - 10) + " 26"
+          : "");
+        button.title = open ? "点击六边形收起，点击速度查看详情" : "点击显示速度，拖动移动位置";
+      }
+
+      button.addEventListener("click", function (e) {
+        var rect = button.getBoundingClientRect();
+        if (button.getAttribute("aria-expanded") === "true" &&
+            e.clientX - rect.left >= 45) {
+          showScreen("float-detail");
+          return;
+        }
+        button.setAttribute("aria-expanded", String(button.getAttribute("aria-expanded") !== "true"));
+        render();
+      });
+
+      render();
+      wave.setAttribute("d", waveD(0));
+      if (window.matchMedia("(prefers-reduced-motion: no-preference)").matches) {
+        setInterval(function () {
+          if (!button.isConnected) return;
+          phase = (phase + 2 * Math.PI / 64) % (2 * Math.PI);
+          wave.setAttribute("d", waveD(phase));
+        }, 50);
+      }
     });
-  });
+  })();
   document.querySelectorAll("[data-fs-toggle], [data-fs-collapse]").forEach(function (el) {
     el.addEventListener("click", function () {
       var demo = el.closest(".fs-demo");

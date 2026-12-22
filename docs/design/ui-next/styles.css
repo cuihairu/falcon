@@ -933,26 +933,23 @@ hr.soft { border: 0; border-top: 1px solid var(--divider); margin: 14px 0; }
 .fs-state.fs-active { border-style: solid; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-ring); }
 .fs-demo { display: flex; flex-direction: column; gap: 14px; margin-top: 10px; }
 .fs-state { padding: 10px; border: 1px dashed var(--border); border-radius: 9px; background: var(--control-bg); }
-.fs-mini { display: inline-flex; align-items: center; gap: 0; cursor: pointer; filter: drop-shadow(0 2px 6px rgba(0,0,0,.18)); }
-.fs-mini .fs-toggle { width: 46px; height: 52px; border: 0; padding: 0; background: transparent; cursor: pointer; }
-.fs-mini .fs-hex { display: block; width: 54px; height: 52px; color: var(--accent); }
-.fs-toggle[aria-expanded="false"] + .fs-pill { display: none; }
-.fs-toggle[aria-expanded="true"] { width: 54px; }
-.fs-toggle[aria-expanded="true"] .fs-outline { d: path("M54 13.5H45L23 1 1 13.5V38.5L23 51 45 38.5H54"); }
-.fs-toggle[aria-expanded="true"] .fs-end { stop-opacity: 0; }
-@media (prefers-reduced-motion: no-preference) {
-  .fs-wave { animation: fs-wave 3.2s linear infinite; }
-  @keyframes fs-wave { to { transform: translateX(44px); } }
-}
-.fs-pill {
-  display: inline-flex; align-items: baseline; gap: 3px; box-sizing: border-box; cursor: pointer;
-  height: 26px; min-width: 76px; padding: 0 9px 0 1px; line-height: 24px;
-  border: 1px solid var(--accent); border-left: 0; border-radius: 0 6px 6px 0;
-  background: var(--card); color: var(--accent); font-size: 12px;
-}
-.fs-pill b { font-size: 17px; font-weight: 800; letter-spacing: -.5px; }
-.fs-pill span { font-size: 11px; font-weight: 650; }
-.fs-pill .fs-up { font-style: normal; font-size: 10px; margin-left: auto; padding-left: 4px; color: var(--text-2); }
+.fs-mini { display: inline-flex; align-items: center; cursor: pointer; filter: drop-shadow(0 2px 6px rgba(0,0,0,.18)); }
+/* 紧凑悬浮窗 = 一个按钮一条轮廓（对齐 Qt SpeedCapsule）：
+   收起 46×52；展开宽 max(130, 82+文本宽)，右侧条高 25 与六边形右缘同高 */
+.fs-capsule { display: block; border: 0; padding: 0; background: transparent; cursor: pointer; height: 52px; width: 46px; }
+.fs-capsule .fs-hex { display: block; }
+.fs-capsule .fs-num { fill: var(--accent); font-size: 17px; font-weight: 800; letter-spacing: -.5px; }
+.fs-capsule .fs-unit { fill: var(--accent); font-size: 11px; font-weight: 650; }
+.fs-capsule .fs-num, .fs-capsule .fs-unit, .fs-capsule .fs-chev { opacity: 0; }
+.fs-capsule[aria-expanded="true"] .fs-num,
+.fs-capsule[aria-expanded="true"] .fs-unit,
+.fs-capsule[aria-expanded="true"] .fs-chev { opacity: 1; }
+/* hover/press 时描边与文字走 accent-hover/pressed（Qt underMouse/isDown 同色） */
+.fs-capsule:hover .fs-outline { stroke: var(--accent-hover); }
+.fs-capsule:hover .fs-num, .fs-capsule:hover .fs-unit { fill: var(--accent-hover); }
+.fs-capsule:active .fs-outline { stroke: var(--accent-pressed); }
+.fs-capsule:active .fs-num, .fs-capsule:active .fs-unit { fill: var(--accent-pressed); }
+.fs-capsule[aria-expanded="true"] .fs-wash-end { stop-opacity: 0; }
 .fs-collapse { cursor: pointer; font-size: 14px; line-height: 1; }
 .fly-speed { width: 240px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); box-shadow: var(--shadow-pop); padding: 10px 12px; }
 .fs-head { display: flex; gap: 6px; align-items: center; font-size: 12px; font-weight: 700; }
