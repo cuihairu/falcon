@@ -31,6 +31,7 @@
 #include <fstream>
 #include <future>
 #include <iostream>
+#include <cstdint>
 #include <iomanip>
 #include <memory>
 #include <mutex>

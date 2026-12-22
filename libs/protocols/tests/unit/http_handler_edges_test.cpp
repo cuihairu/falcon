@@ -1628,7 +1628,7 @@ TEST_F(HttpHandlerEdgesTest, RecoversCommittedOutputWithoutStartingAnotherGet) {
     const std::string missing_stage = out + ".falcon.tmp";
     writeFile(out + ".falcon.commit",
               missing_stage + "\n" + out + "\n" + std::to_string(size) + "\n" +
-                  std::to_string(modified) + "\n0\n0\n0\n");
+                  std::to_string(static_cast<std::int64_t>(modified)) + "\n0\n0\n0\n");
 
     const auto task = makeTask(1301, server().url("/recovered.bin"), out);
     handler()->download(task, nullptr);
