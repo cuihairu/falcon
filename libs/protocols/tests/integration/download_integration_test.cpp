@@ -26,6 +26,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <algorithm>
+#include <cerrno>
 #include <climits>
 #include <cstdint>
 #include <cstring>
@@ -45,7 +46,9 @@
 #include <ws2tcpip.h>
 #else
 #include <netinet/in.h>
+#include <sys/select.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 #endif
 
@@ -234,10 +237,13 @@ public:
         running_.store(false);
 
         if (listen_fd_ >= 0) {
+            // On POSIX, shutdown() on the listening socket does not wake a
+            // blocked accept() on macOS, so accept_loop() selects() with a
+            // timeout instead; only close the fd after the thread joined.
+            // Windows closesocket() does wake accept().
 #ifdef _WIN32
             close_socket(listen_fd_);
 #else
-            // Closing a descriptor on another thread need not wake accept().
             ::shutdown(listen_fd_, SHUT_RDWR);
 #endif
         }
@@ -250,6 +256,9 @@ public:
 #endif
         listen_fd_ = -1;
 
+        // accept_thread_ is already joined above, so accept_loop() can no
+        // longer emplace into client_threads_ and the join loop below is
+        // safe without extra synchronization.
         for (auto& t : client_threads_) {
             if (t.joinable()) {
                 t.join();
@@ -352,6 +361,26 @@ private:
 
     void accept_loop() {
         while (running_.load()) {
+#ifndef _WIN32
+            // select() with a short timeout instead of a bare accept():
+            // shutdown() on a listening socket does not wake accept() on
+            // macOS (it returns ENOTCONN and leaves the thread parked), so
+            // stop() would join forever — the 120 s ctest timeouts seen for
+            // LocalHttpTestSource / SourceProviderContractTest on macOS.
+            // The timeout re-checks running_ so stop() returns promptly.
+            fd_set read_fds;
+            FD_ZERO(&read_fds);
+            FD_SET(listen_fd_, &read_fds);
+            timeval timeout{};
+            timeout.tv_usec = 100 * 1000;
+            const int ready = ::select(listen_fd_ + 1, &read_fds, nullptr,
+                                       nullptr, &timeout);
+            if (ready < 0) {
+                if (errno == EINTR) continue;
+                break;
+            }
+            if (ready == 0) continue;
+#endif
             sockaddr_in client{};
             socklen_t len = sizeof(client);
             int fd = static_cast<int>(::accept(listen_fd_, reinterpret_cast<sockaddr*>(&client), &len));
@@ -364,9 +393,7 @@ private:
 
             client_threads_.emplace_back([this, fd] { handle_client(fd); });
         }
-    }
-
-    static bool recv_until(int fd, std::string& out, const char* needle, std::size_t max_bytes) {
+    }    static bool recv_until(int fd, std::string& out, const char* needle, std::size_t max_bytes) {
         out.clear();
         while (out.size() < max_bytes) {
             char buf[2048];

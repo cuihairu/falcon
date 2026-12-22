@@ -156,6 +156,11 @@ bool ThreadWatchdog::should_report(Clock::time_point now) {
         if (stalled_ && !events_.empty()) events_.pop_back();
         last_heartbeat_ = now;
         stalled_ = false;
+        // Restart the cooldown for this observed suspend window. Without it a
+        // report can land in the (threshold, 4x threshold] tail of the same
+        // gap — after this reset but before the next one — and survive until
+        // the next heartbeat, misreporting the sleep as a UI stall.
+        last_event_at_ = now;
         return false;
     }
     if (now - last_event_at_ < cooldown_) return false;

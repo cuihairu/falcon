@@ -532,7 +532,7 @@ jobs:
         if: runner.os == 'macOS'
         timeout-minutes: 5
         run: |
-          brew install cmake ninja curl autoconf autoconf-archive automake libtool 2>/dev/null || brew upgrade cmake ninja curl autoconf autoconf-archive automake libtool 2>/dev/null || true
+          brew install cmake ninja curl autoconf autoconf-archive automake libtool qt qtkeychain 2>/dev/null || brew upgrade cmake ninja curl autoconf autoconf-archive automake libtool qt qtkeychain 2>/dev/null || true
 
       - name: Install dependencies (Windows)
         if: matrix.os == 'windows-latest'
@@ -578,27 +578,13 @@ jobs:
 
       - name: Configure CMake (Unix)
         if: runner.os != 'Windows'
-        timeout-minutes: 240
+        timeout-minutes: 330
         run: >
-          cmake -B ${{ github.workspace }}/build-desktop
-          -G "${{ matrix.cmake-generator }}"
-          -DCMAKE_BUILD_TYPE=Release
-          -DCMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/vcpkg/scripts/buildsystems/vcpkg.cmake
-          -DVCPKG_TARGET_TRIPLET=${{ matrix.vcpkg-triplet }}
-          -DVCPKG_MANIFEST_FEATURES=desktop
-          -DFALCON_BUILD_TESTS=OFF
-          -DFALCON_BUILD_CLI=OFF
-          -DFALCON_BUILD_DESKTOP=ON
-          -DFALCON_BUILD_DAEMON=ON
-          -DFALCON_BUILD_EXAMPLES=OFF
-          -DFALCON_ENABLE_HTTP=ON
-          -DFALCON_ENABLE_FTP=ON
-          -DFALCON_BUILD_UI_SANDBOX=ON
-          -S ${{ github.workspace }}
+          cmake -B ${{ github.workspace }}/build-desktop -G "${{ matrix.cmake-generator }}" -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/vcpkg/scripts/buildsystems/vcpkg.cmake -DVCPKG_TARGET_TRIPLET=${{ matrix.vcpkg-triplet }} -DVCPKG_MANIFEST_FEATURES=${{ runner.os == 'macOS' && '' || 'desktop' }} -DCMAKE_PREFIX_PATH=${{ runner.os == 'macOS' && '/opt/homebrew' || '' }} -DFALCON_BUILD_TESTS=OFF -DFALCON_BUILD_CLI=OFF -DFALCON_BUILD_DESKTOP=ON -DFALCON_BUILD_DAEMON=ON -DFALCON_BUILD_EXAMPLES=OFF -DFALCON_ENABLE_HTTP=ON -DFALCON_ENABLE_FTP=ON -DFALCON_BUILD_UI_SANDBOX=ON -S ${{ github.workspace }}
 
       - name: Configure CMake (Windows)
         if: runner.os == 'Windows'
-        timeout-minutes: 240
+        timeout-minutes: 330
         run: >
           cmake -B ${{ github.workspace }}/build-desktop
           -DCMAKE_BUILD_TYPE=Release

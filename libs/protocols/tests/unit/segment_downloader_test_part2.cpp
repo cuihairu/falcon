@@ -7,8 +7,10 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -392,15 +394,30 @@ TEST(SegmentDownloaderEdges, FixedRangesMergeOutOfOrderAndKeepProgressBounded) {
     SegmentDownloader downloader(task, "http://test.example.com/ranges.bin",
                                  output_path, config);
     std::mutex completion_mutex;
+    std::condition_variable completion_cv;
     std::vector<Bytes> completion_order;
+
+    // Force a deterministic completion order (8 → 4 → 0) with a chain of
+    // waits instead of fixed sleeps: worker threads are spawned in order
+    // but each picks its segment under a mutex, so start-up jitter on a
+    // loaded CI runner (macOS run 50932580901 delivered 0 before 4)
+    // reorders sleeps that are only 17 ms apart. Bounded waits turn a real
+    // stall into a failed download instead of a ctest timeout.
+    const auto wait_for_completion = [&](Bytes target) {
+        std::unique_lock<std::mutex> lock(completion_mutex);
+        return completion_cv.wait_for(lock, std::chrono::seconds(10), [&] {
+            return std::find(completion_order.begin(), completion_order.end(),
+                             target) != completion_order.end();
+        });
+    };
 
     const bool ok = downloader.start(
         [&](const std::string&, Bytes start, Bytes end,
             const std::string& segment_path, std::atomic<bool>& cancelled,
             std::atomic<Bytes>& live_progress) {
-            // Force the short tail to complete before the earlier ranges.
-            if (start == 0) std::this_thread::sleep_for(std::chrono::milliseconds(35));
-            else if (start == 4) std::this_thread::sleep_for(std::chrono::milliseconds(18));
+            // The short tail (8) runs first, then range 4, then range 0.
+            if (start == 4 && !wait_for_completion(8)) return false;
+            if (start == 0 && !wait_for_completion(4)) return false;
             if (cancelled.load()) return false;
 
             std::ofstream out(segment_path, std::ios::binary | std::ios::app);
@@ -414,6 +431,7 @@ TEST(SegmentDownloaderEdges, FixedRangesMergeOutOfOrderAndKeepProgressBounded) {
                 std::lock_guard<std::mutex> lock(completion_mutex);
                 completion_order.push_back(start);
             }
+            completion_cv.notify_all();
             return out.good();
         });
 
