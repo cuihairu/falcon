@@ -15,6 +15,7 @@
 #include <QSpinBox>
 #include <QLineEdit>
 #include <QComboBox>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QLabel>
 #include <QScrollArea>
@@ -107,6 +108,15 @@ public:
     int get_diagnostics_capacity_mb() const;
     /// 重建本地诊断报告列表
     void refresh_diagnostics_reports();
+
+    /// AI 与 MCP（mcp.enabled 补丁写 daemon.json，重启 falcon-daemon 生效；
+    /// 状态/配置预览的公共读面，供测试与外部联动）
+    bool is_mcp_enabled() const;
+    void set_mcp_enabled(bool enabled);
+    QString get_mcp_endpoint() const;
+    QString get_mcp_status_text() const;
+    /// 写 daemon.json 的 mcp.enabled（apply_settings 同路径），失败返回 false
+    bool apply_mcp_settings(QString* error);
 
     /**
      * @brief Get clipboard monitoring enabled state
@@ -300,6 +310,9 @@ private:
     void on_add_search_engine();
     QWidget* create_completion_action_section_widget();
     QWidget* create_connection_section_widget();
+    /// AI 与 MCP（todo 见 docs/developer/mcp-server.md）：Falcon 作为 MCP
+    /// server 暴露给外部 AI 客户端，本区只做接入与配置，不做内嵌 AI 聊天。
+    QWidget* create_ai_mcp_section_widget();
     QWidget* create_notification_section_widget();
     QWidget* create_float_widget_section_widget();
     QWidget* create_appearance_section_widget();
@@ -338,6 +351,26 @@ private:
     QCheckBox* daemon_enabled_checkbox_;
     QLineEdit* daemon_url_edit_;
     QLineEdit* daemon_secret_edit_;
+
+    // AI 与 MCP（状态来自 daemon.json 的 mcp.enabled + 现有 daemon 连接参数；
+    // 「调用记录」在原型中仅演示数据，生产无审计接口，不做）
+    QCheckBox* mcp_enabled_checkbox_ = nullptr;
+    QLabel* mcp_status_label_ = nullptr;
+    QLineEdit* mcp_endpoint_edit_ = nullptr;
+    QLineEdit* mcp_secret_echo_ = nullptr;
+    QComboBox* mcp_client_combo_ = nullptr;
+    QPlainTextEdit* mcp_config_preview_ = nullptr;
+    QPushButton* mcp_test_button_ = nullptr;
+    QLabel* mcp_test_result_ = nullptr;
+    /// 由 daemon RPC URL 推导 MCP 端点（去 /jsonrpc 尾，接 /mcp）
+    QString mcp_endpoint() const;
+    /// 按当前选中的客户端刷新接入配置预览
+    void update_mcp_config_preview();
+    /// 刷新状态行与密钥回显（daemon 复选框/输入变更时联动）
+    void refresh_ai_mcp_status();
+    void on_mcp_test_connection();
+    /// 把 MCP 启用态补丁写入 daemon.json（apply_settings 调用；失败返回 false）
+    bool apply_ai_mcp_settings(QString* error);
 
     // Speed limit settings
     QSpinBox* task_speed_limit_spin_;

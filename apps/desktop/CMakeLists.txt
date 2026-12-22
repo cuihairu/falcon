@@ -86,6 +86,7 @@ set(SOURCES
     src/pages/settings_page_sections.cpp
     src/pages/settings_page_search_engines.cpp
     src/pages/settings_page_diagnostics.cpp
+    src/pages/settings_page_ai_mcp.cpp
     src/pages/device_pages.cpp
     src/pages/social_pages.cpp
     src/dialogs/add_download_dialog.cpp
@@ -368,6 +369,9 @@ if(NOT TARGET falcon_daemon_rpc_client)
         "Keep FALCON_BUILD_DAEMON=ON or install the missing dependencies.")
 endif()
 target_link_libraries(falcon-desktop PRIVATE falcon_daemon_rpc_client falcon_task_files)
+# settings_page_ai_mcp.cpp 读 daemon.json 需要 falcon::daemon::get_default_config_dir()，
+# 符号在 libs/common 的 falcon_daemon_core（alias Falcon::daemon_core）里。
+target_link_libraries(falcon-desktop PRIVATE Falcon::daemon_core)
 
 if(WIN32)
   target_link_libraries(falcon-desktop PRIVATE dwmapi)
@@ -409,6 +413,7 @@ if(FALCON_BUILD_TESTS)
         Falcon::drives
         falcon_task_files
         falcon_daemon_rpc_client
+        Falcon::daemon_core
     )
     # 仅测试构建暴露 friend 测试入口；主程序不含
     target_compile_definitions(falcon_desktop_window_lib PRIVATE

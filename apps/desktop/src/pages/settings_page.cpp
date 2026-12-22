@@ -15,6 +15,7 @@
 #include <QFrame>
 #include <QLabel>
 #include <QFileDialog>
+#include <QMessageBox>
 #include <QDir>
 
 namespace falcon::desktop {
@@ -127,6 +128,8 @@ void SettingsPage::reset_to_defaults()
 
     // Daemon RPC settings（默认进程内引擎）
     daemon_enabled_checkbox_->setChecked(false);
+    // AI 与 MCP：默认不启用（与 daemon 缺省一致；落盘在下次「应用」时）
+    if (mcp_enabled_checkbox_) mcp_enabled_checkbox_->setChecked(false);
     daemon_url_edit_->setText("http://127.0.0.1:6800/jsonrpc");
     daemon_secret_edit_->setText("");
 
@@ -164,6 +167,13 @@ void SettingsPage::reset_to_defaults()
 
 void SettingsPage::apply_settings()
 {
+    // AI 与 MCP：启用态落 daemon.json（启动期配置，重启 daemon 后生效）。
+    // 写失败不阻断其余设置保存，但如实告知。
+    QString mcp_error;
+    if (!apply_ai_mcp_settings(&mcp_error)) {
+        QMessageBox::warning(this, tr("AI 与 MCP"),
+                             tr("MCP 配置保存失败：%1").arg(mcp_error));
+    }
     emit settings_changed();
     emit clipboard_monitoring_toggled(clipboard_monitoring_checkbox_->isChecked());
 }
@@ -217,6 +227,7 @@ void SettingsPage::setup_ui()
         {tr("存储"), {create_trash_section_widget()}},
         {tr("通知"), {create_notification_section_widget()}},
         {tr("隐私与诊断"), {create_diagnostics_section_widget()}},
+        {tr("AI 与 MCP"), {create_ai_mcp_section_widget()}},
         {tr("关于与更新"), {create_about_section_widget()}}
     };
     for (int i = 0; i < sections.size(); ++i) {
