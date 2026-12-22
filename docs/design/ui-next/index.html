@@ -270,8 +270,10 @@
               <div><span class="muted tiny">下载链接</span><b class="mono">https://example.com/UGitSetup.exe</b></div>
               <div><span class="muted tiny">原始节点数</span><b>1</b></div>
               <div><span class="muted tiny">校验</span><b class="mono">SHA-256 · 校验中</b></div>
+              <div><span class="muted tiny">创建渠道</span><b><span class="tag ai">AI · Claude Desktop</span></b></div>
+              <div><span class="muted tiny">创建时间</span><b>今天 22:18 · MCP</b></div>
             </div>
-            <div class="m-foot"><button class="btn" disabled title="下载完成后可上传">添加到云盘</button><button class="btn" data-back>关闭</button></div>
+            <div class="m-foot"><button class="btn" data-go="mcp-activity">查看 AI 调用记录</button><button class="btn" disabled title="下载完成后可上传">添加到云盘</button><button class="btn" data-back>关闭</button></div>
           </div>
         </div>
       </section>
@@ -289,7 +291,7 @@
               <tr><td class="fname">linuxmint-22-cinnamon.iso</td><td>2.7 GB</td><td data-origin="0" data-p2p="2765"></td><td>2026-11-25 16:45</td><td data-seed="mint"></td><td class="mono">/home/Downloads</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
               <tr><td class="fname">debian-12.8.0-amd64-netinst.iso</td><td>672 MB</td><td data-origin="168" data-p2p="504"></td><td>2026-11-25 14:32</td><td data-seed="debian"></td><td class="mono">/home/Downloads</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
               <tr><td class="fname">archlinux-x86_64.iso</td><td>1.2 GB</td><td data-origin="0" data-p2p="1225"></td><td>2026-11-25 11:30</td><td data-seed="arch"></td><td class="mono">/home/Downloads</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
-              <tr><td class="fname">Falcon_User_Guide.pdf</td><td>18.4 MB</td><td data-origin="18.4" data-p2p="0"></td><td>2026-11-24 09:15</td><td><span class="tag gray" title="非 BT 任务，无法做种">—</span></td><td class="mono">/home/Downloads</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
+              <tr><td class="fname">Falcon_User_Guide.pdf <span class="tag ai" title="由 Claude Desktop 通过 MCP 创建">AI · Claude</span></td><td>18.4 MB</td><td data-origin="18.4" data-p2p="0"></td><td>2026-11-24 09:15</td><td><span class="tag gray" title="非 BT 任务，无法做种">—</span></td><td class="mono">/home/Downloads</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
               <tr><td class="fname">dataset-sample.zip</td><td>1.2 GB</td><td data-origin="720" data-p2p="480"></td><td>2026-11-22 20:08</td><td data-seed="dataset"></td><td class="mono">/mnt/nas/share</td><td><button class="icon-btn"><svg viewBox="0 0 24 24" class="ico" style="width:13px;height:13px"><use href="#i-folder"/></svg></button></td></tr>
             </tbody>
           </table>
@@ -492,13 +494,15 @@
 
       <!-- ===== 好友消息 ===== -->
       <section class="screen" data-screen="plugins">
-        <div class="page-head"><h1>插件市场</h1><div class="spacer"></div><input class="input" id="pluginSearch" type="search" placeholder="搜索插件和存储服务"></div>
-        <div class="utility-tabs" id="pluginTabs"><button aria-pressed="true">网盘</button><button>对象存储</button><button>第三方插件</button></div>
+        <div class="page-head"><h1>插件市场</h1><div class="spacer"></div><input class="input" id="pluginSearch" type="search" placeholder="搜索插件、浏览器或存储服务"></div>
+        <div class="utility-tabs" id="pluginTabs"><button aria-pressed="true">网盘</button><button>对象存储</button><button>官方浏览器扩展</button><button>第三方插件</button></div>
         <div id="pluginRows">
           <div class="section-card" data-kind="0"><b>坚果云</b><p class="muted">通过 WebDAV 连接网盘</p><button class="btn sm" data-go="cloud">配置</button></div>
           <div class="section-card" data-kind="0"><b>Alist</b><p class="muted">通过 WebDAV 连接聚合存储</p><button class="btn sm" data-go="cloud">配置</button></div>
           <div class="section-card" data-kind="1" hidden><b>Amazon S3</b><p class="muted">连接 S3 存储桶</p><button class="btn sm" data-go="cloud">配置</button></div>
           <div class="section-card" data-kind="1" hidden><b>Cloudflare R2</b><p class="muted">通过 S3 兼容接口连接对象存储</p><button class="btn sm" data-go="cloud">配置</button></div>
+          <div class="section-card" data-kind="2" hidden><b>Falcon · Chrome、Edge 和 Brave</b><p class="muted">解压后打开浏览器的扩展管理页，开启开发者模式，选择「加载已解压的扩展程序」，再选中解压目录。</p><button class="btn sm" type="button" title="原型演示：https://github.com/cuihairu/falcon/releases/download/nightly/falcon-nightly-extension.zip">下载 Nightly ZIP</button></div>
+          <div class="section-card" data-kind="2" hidden><b>Falcon · Firefox</b><p class="muted">解压后打开 about:debugging#/runtime/this-firefox，点击「临时载入附加组件」，选择 manifest.json。重启 Firefox 后需重新载入。</p><button class="btn sm" type="button" title="原型演示：https://github.com/cuihairu/falcon/releases/download/nightly/falcon-nightly-extension-firefox.zip">下载 Nightly ZIP</button></div>
           <p class="muted" id="noPlugins" hidden></p>
         </div>
       </section>
@@ -506,8 +510,9 @@
         <div class="page-head"><h1>消息中心</h1><div class="spacer"></div><button id="readInbox" class="btn sm">全部标为已读</button></div>
         <div class="utility-tabs"><button aria-pressed="true">系统消息</button><button data-go="messages">好友消息</button></div>
         <div class="section-card" id="systemEvents">
-          <div class="event-row"><div><b>磁盘空间不足</b><p class="muted">系统镜像.iso · 请释放空间或更改下载目录后重试。</p></div><time>今天 10:42</time><button class="btn sm">标为已读</button></div>
-          <div class="event-row"><div><b>下载完成</b><p class="muted">设计素材.zip</p></div><time>今天 09:18</time><button class="btn sm">标为已读</button></div>
+          <div class="event-row ai-event"><div><b><span class="tag ai">AI</span> 已通过 MCP 新建下载</b><p class="muted">Claude Desktop · source-code.tar.gz · 保存到 /home/Downloads</p><button class="btn sm" data-go="mcp-activity">查看调用记录</button></div><time>今天 22:18</time><button class="btn sm" data-read-event>标为已读</button></div>
+          <div class="event-row"><div><b>磁盘空间不足</b><p class="muted">系统镜像.iso · 请释放空间或更改下载目录后重试。</p></div><time>今天 10:42</time><button class="btn sm" data-read-event>标为已读</button></div>
+          <div class="event-row"><div><b>下载完成</b><p class="muted">设计素材.zip</p></div><time>今天 09:18</time><button class="btn sm" data-read-event>标为已读</button></div>
         </div>
       </section>
       <section class="screen" data-screen="messages">
@@ -692,10 +697,54 @@
           <div class="setting-row">自动发现附近设备<button class="switch" role="switch" aria-label="自动发现附近设备" data-lan="scan"></button></div>
           <div class="setting-row">允许附近设备发现本机<button class="switch" role="switch" aria-label="允许附近设备发现本机" data-lan="visible"></button></div>
         </div>
+        <div class="section-card ai-mcp" id="aiMcpSettings">
+          <div class="ai-title-row">
+            <div><h3>AI 与 MCP</h3><p class="muted">让 Claude Desktop、Claude Code、Cursor 等外部 AI 客户端管理 Falcon；不在 Falcon 内嵌聊天窗口。</p></div>
+            <button type="button" class="switch on" id="mcpEnabled" role="switch" aria-checked="true" aria-label="启用 MCP"></button>
+          </div>
+          <label class="mcp-preview-row">预览状态<select class="input" id="mcpPreviewState" aria-label="MCP 原型预览状态"><option value="running">运行中</option><option value="disabled">未启用</option><option value="pending">配置已修改，待重启</option><option value="no-daemon">Daemon 未连接</option><option value="no-secret">访问令牌未配置</option></select></label>
+          <div class="ai-status ok" id="mcpStatus" role="status">
+            <span class="status-dot" aria-hidden="true"></span><div><b id="mcpStatusText">服务运行中</b><p id="mcpStatusMeta">Streamable HTTP · 21 个工具 · 2 个活动会话（示例）</p></div><button type="button" class="btn sm" id="mcpTest">测试连接</button>
+          </div>
+          <div class="ai-notice" id="mcpStateNotice" hidden></div>
+          <div class="setting-row"><div class="s-label">MCP 地址<div class="s-desc">与 Daemon RPC 共用端口</div></div><div class="s-ctrl"><input class="input mono" id="mcpEndpoint" readonly value="http://127.0.0.1:6800/mcp" aria-label="MCP 地址"><button type="button" class="btn sm" id="copyMcpEndpoint">复制</button></div></div>
+          <div class="setting-row"><div class="s-label">访问令牌<div class="s-desc">复用 Daemon RPC 密钥；MCP 未配置密钥时拒绝连接</div></div><div class="s-ctrl"><input class="input mono" id="mcpSecret" type="password" readonly value="prototype-only" aria-label="访问令牌，原型演示"><span class="tag gray">原型遮蔽</span></div></div>
+          <div class="mcp-access">
+            <div class="mcp-access-head"><b>接入 AI 客户端</b><span class="muted tiny" id="mcpLastCheck">尚未执行本次自检</span></div>
+            <div class="mcp-hosts" role="tablist" aria-label="AI 客户端类型"><button type="button" data-mcp-host="desktop" aria-pressed="true">Claude Desktop</button><button type="button" data-mcp-host="code" aria-pressed="false">Claude Code</button><button type="button" data-mcp-host="cursor" aria-pressed="false">Cursor</button><button type="button" data-mcp-host="http" aria-pressed="false">通用 MCP</button></div>
+            <pre class="mcp-config" id="mcpConfig" tabindex="0" aria-label="MCP 示例接入配置"></pre>
+            <div class="mcp-config-actions"><span class="muted tiny">示例使用占位符，不包含真实密钥；测试连接不会发起网络请求</span><button type="button" class="btn sm primary" id="copyMcpConfig">复制示例配置</button></div>
+            <p id="mcpTestResult" class="mcp-test-result" aria-live="polite"></p>
+          </div>
+          <div class="setting-row"><div class="s-label">AI 可执行的操作<div class="s-desc">工具确认由外部 AI 客户端负责</div></div><button type="button" class="btn sm" data-go="mcp-activity">查看调用记录</button></div>
+          <div class="mcp-capabilities"><span>查询与下载</span><span>暂停与恢复</span><span>设备传送</span><span>全局限速</span></div>
+          <details class="mcp-tool-details"><summary>查看 21 个工具的范围</summary><div><span>任务与下载 <b>10</b></span><span>全局设置与做种 <b>3</b></span><span>设备与传送 <b>8</b></span></div><p class="muted tiny">删除任务、暂停全部等高风险工具带有 destructiveHint，由 AI 客户端请求用户确认。</p></details>
+        </div>
         <div class="section-card"><h3>关于与更新</h3>
           <div class="setting-row">自动检查更新<div class="switch on" data-sw></div></div>
           <div class="setting-row">更新渠道<select class="input" aria-label="更新渠道"><option>稳定版 · Release</option><option>开发版 · 每日构建</option></select></div>
           <div class="setting-row">检测周期<select class="input" aria-label="检测周期"><option>每天</option><option>每 3 天</option><option>每周</option></select></div>
+        </div>
+      </section>
+
+      <!-- ===== 弹层：MCP 调用记录（AI 操作审计） ===== -->
+      <section class="screen" data-screen="mcp-activity">
+        <div class="page-head"><div><h1>MCP 调用记录</h1></div></div>
+        <div class="modal-demo">
+          <div class="modal-backdrop"></div>
+          <div class="modal wide activity-modal">
+            <h3>AI 调用记录</h3>
+            <div class="sub">记录外部 AI 客户端对 Falcon 的工具调用 · 原型示例，不保存令牌或完整敏感参数</div>
+            <div class="utility-tabs" id="mcpActivityFilters" aria-label="调用记录筛选"><button type="button" data-activity-filter="all" aria-pressed="true">全部 4</button><button type="button" data-activity-filter="download" aria-pressed="false">下载与查询</button><button type="button" data-activity-filter="control" aria-pressed="false">任务控制</button><button type="button" data-activity-filter="error" aria-pressed="false">失败 1</button></div>
+            <div class="activity-list" id="mcpActivityList">
+              <article class="activity-row" data-kind="download"><time>22:18:42</time><div><b>新建下载 <span class="tag ok">成功</span></b><p>Claude Desktop · <span class="mono">falcon_add_download</span></p><small>source-code.tar.gz → /home/Downloads</small></div></article>
+              <article class="activity-row" data-kind="download"><time>22:19:03</time><div><b>查询任务进度 <span class="tag ok">成功</span></b><p>Claude Desktop · <span class="mono">falcon_get_task</span></p><small>source-code.tar.gz · 72% · 已暂停</small></div></article>
+              <article class="activity-row" data-kind="control"><time>22:21:16</time><div><b>暂停任务 <span class="tag ok">成功</span></b><p>Cursor · <span class="mono">falcon_pause_task</span></p><small>fedora-workstation-live.x86_64.iso</small></div></article>
+              <article class="activity-row" data-kind="error"><time>22:22:08</time><div><b>移除任务 <span class="tag err">失败</span></b><p>Claude Code · <span class="mono">falcon_remove_task</span></p><small>目标 GID 不存在 · 未执行删除</small></div></article>
+            </div>
+            <p class="no-results" id="mcpActivityEmpty" hidden>当前筛选下没有调用记录</p>
+            <div class="m-foot"><button type="button" class="btn" data-back>返回</button></div>
+          </div>
         </div>
       </section>
 

@@ -83,7 +83,7 @@
   const tasks = [
     {name:'ubuntu-24.04.3-desktop-amd64.iso', size:'5.7 GB', speed:10.7, progress:57, origin:1949.4, p2p:1299.6, state:'下载中'},
     {name:'fedora-workstation-live.x86_64.iso', size:'2.7 GB', speed:3.9, progress:35, origin:189, p2p:756, state:'下载中'},
-    {name:'source-code.tar.gz', size:'463.5 MB', speed:0, progress:72, origin:333.72, p2p:0, state:'已暂停'},
+    {name:'source-code.tar.gz', size:'463.5 MB', speed:0, progress:72, origin:333.72, p2p:0, state:'已暂停', ai:'Claude Desktop'},
     {name:'season-01.m3u8', size:'743.9 MB', speed:0, progress:12, origin:89.268, p2p:0, state:'失败'}
   ];
   let view = 'download-card';
@@ -318,7 +318,7 @@
       slots--;
     }
     const found = data.filter(t => matches(t.name, filter));
-    const visible = found.filter(t => status === '全部' || status === t.state);
+    const visible = found.filter(t => status === '全部' || (status === 'AI 创建' ? !!t.ai : status === t.state));
     const running = data.filter(t => t.state === '下载中');
     $('.nav-item[data-screen="download-card"] .badge').textContent = data.length;
     for(const t of selected) if(!visible.includes(t)) selected.delete(t);
@@ -339,8 +339,8 @@
       all('.segmented button',page).forEach(b => b.classList.toggle('active',b.dataset.go === page.dataset.screen));
       const states = $('.states',page);
       states.replaceChildren();
-      for (const key of ['全部','下载中',...(data.some(t=>t.state==='排队')||status==='排队'?['排队']:[]),'已暂停','失败']) {
-        const count = found.filter(t => key === '全部' || t.state === key).length;
+      for (const key of ['全部','下载中',...(data.some(t=>t.state==='排队')||status==='排队'?['排队']:[]),'已暂停','失败',...(data.some(t=>t.ai)?['AI 创建']:[])]) {
+        const count = found.filter(t => key === '全部' || (key === 'AI 创建' ? !!t.ai : t.state === key)).length;
         const tab = button(key+' '+count, () => { status = key; renderQueue(); }, 'state');
         tab.setAttribute('aria-pressed', key === status);
         states.append(tab);
@@ -364,16 +364,18 @@
         const progress = '<div class="progress"><i style="width:'+t.progress+'%"></i></div>';
         const label = t.state === '失败' ? '连接超时' : t.state;
         const badge = '<span class="tag '+(t.state==='失败'?'err':t.state==='已暂停'?'gray':'info')+'">'+label+'</span>';
+        const aiBadge = t.ai ? '<span class="tag ai" title="由 '+t.ai+' 通过 MCP 创建">AI · '+t.ai+'</span>' : '';
         if (cards) {
           item.className = 'task-card';
           item.innerHTML = '<div class="file-line"><span class="ext"></span><strong></strong></div>'+
             '<div class="task-meta"><b>'+t.progress+'%</b><span>'+volume+'</span><span>'+speed+'</span></div>'+
-            progress+'<div class="task-foot">'+badge+'<div class="spacer"></div></div>';
+            progress+'<div class="task-foot">'+badge+aiBadge+'<div class="spacer"></div></div>';
           $('.ext',item).textContent = t.name.split('.').pop().slice(0,4).toUpperCase();
           $('strong',item).textContent = t.name;
         } else {
           item.innerHTML = '<td class="fname"></td><td>'+volume+'</td><td>'+t.progress+'%'+progress+'</td><td>'+speed+'<br><small>'+remaining+'</small></td><td>'+badge+'</td><td></td>';
           item.cells[0].textContent = t.name;
+          if (t.ai) item.cells[0].insertAdjacentHTML('beforeend',aiBadge);
         }
         const actions = cards ? $('.task-foot',item) : item.cells[5];
         const check=document.createElement('input');
@@ -592,7 +594,7 @@
   }
 
   // 子页面沿用所属侧栏项的高亮状态
-  var NAV_ALIAS = { "catalog":"discovery", "resource":"discovery", "download-table": "download-card", "nas-web": "nas-nodes" };
+  var NAV_ALIAS = { "catalog":"discovery", "resource":"discovery", "download-table": "download-card", "nas-web": "nas-nodes", "mcp-activity": "settings" };
   function navKeyFor(name) { return NAV_ALIAS[name] || name; }
 
   function showScreen(name, fromNav) {
@@ -729,7 +731,8 @@
   capRow.className='setting-row';
   capRow.innerHTML='全局上传限速<button id="capEntry" class="btn sm">不限速</button>';
   $('h3',original[4]).after(capRow);
-  const groups=[original[0],general,original[2],original[4],original[5],original[1],original[3],storage,notification,advanced,original[6]];
+  const aiMcp=$('#aiMcpSettings',settings);
+  const groups=[original[0],general,original[2],original[4],original[5],original[1],original[3],storage,notification,aiMcp,advanced,original[7]];
   pane.append(...groups,noSettings);
   function selectGroup(group,keepSearch=false) {
     if(!keepSearch){
@@ -743,7 +746,7 @@
       tabs.children[i].setAttribute('aria-pressed',String(!g.hidden));
     });
   }
-  groups.forEach(g => tabs.append(button($('h3',g).textContent.split(/[（ (]/)[0],()=>selectGroup(g,true),'')));
+  groups.forEach(g => tabs.append(button(g===aiMcp?'AI 与 MCP':$('h3',g).textContent.split(/[（ (]/)[0],()=>selectGroup(g,true),'')));
   searchSettings.oninput=()=>{
     const hits=groups.filter((g,i)=>{
       const match=matches(g.textContent,searchSettings.value);
@@ -891,7 +894,7 @@
       list.append(item);
     }
     if(!list.children.length)list.textContent='没有匹配的好友';
-    const total=(signedIn ? unreadTotal() : 0)+all('#systemEvents button:not([hidden])').length;
+    const total=(signedIn ? unreadTotal() : 0)+all('#systemEvents button[data-read-event]:not([hidden])').length;
     $('#readInbox').disabled=$('#markAllRead').disabled=!total;
     $('#messagesButton').setAttribute('aria-label',total?'消息，未读 '+total+' 条':'消息');
     for(const badge of [$('#messageBadge'),$('#messageNavBadge')]){
@@ -939,10 +942,10 @@
     renderMessages();
   };
   $('#messagesButton').onclick=()=>showScreen('inbox',true);
-  all('#systemEvents button').forEach(b=>b.onclick=()=>{b.hidden=true;renderMessages();});
+  all('#systemEvents button[data-read-event]').forEach(b=>b.onclick=()=>{b.hidden=true;renderMessages();});
   $('#readInbox').onclick=$('#markAllRead').onclick=()=>{
     if(signedIn) threads.forEach(t=>t.unread=0);
-    all('#systemEvents button').forEach(b=>b.hidden=true);
+    all('#systemEvents button[data-read-event]').forEach(b=>b.hidden=true);
     renderMessages();
   };
   const pluginTabs=all('#pluginTabs button');
@@ -952,7 +955,7 @@
     const rows=all('#pluginRows [data-kind]');
     rows.forEach(row=>row.hidden=Number(row.dataset.kind)!==index||!row.textContent.toLowerCase().includes(query));
     $('#noPlugins').hidden=rows.some(row=>!row.hidden);
-    $('#noPlugins').textContent=index===2?'本机暂无已加载的第三方插件':'没有匹配的结果';
+    $('#noPlugins').textContent=index===3?'本机暂无已加载的第三方插件':'没有匹配的结果';
   }
   pluginTabs.forEach((tab,i)=>tab.onclick=()=>filterPlugins(i));
   $('#pluginSearch').oninput=()=>filterPlugins(pluginTabs.findIndex(t=>t.getAttribute('aria-pressed')==='true'));
@@ -1016,6 +1019,7 @@
       var anchor = el.getAttribute("data-anchor");
       if (anchor === "engines") selectGroup($("#engines"));
       else if (anchor === 'connectionSettings') selectGroup($('#connectionSettings'));
+      else if (anchor === 'aiMcpSettings') selectGroup(aiMcp);
       else if (anchor) {
         var target = document.getElementById(anchor);
         var content = document.getElementById("content");
@@ -1042,6 +1046,106 @@
   daemonMode.addEventListener('click', () => {
     scenario.onchange();
   });
+
+  /* ---------- AI 与 MCP（纯原型演示，不访问真实 daemon） ---------- */
+  const mcpPreview=$('#mcpPreviewState');
+  const mcpEnabled=$('#mcpEnabled');
+  const mcpStatus=$('#mcpStatus');
+  const mcpNotice=$('#mcpStateNotice');
+  const mcpTestResult=$('#mcpTestResult');
+  let mcpDesired=true;
+  let mcpActive=true;
+  let mcpDaemon=true;
+  let mcpSecret=true;
+  let mcpHost='desktop';
+  const mcpHostConfigs={
+    desktop:'{\n  "mcpServers": {\n    "falcon": {\n      "command": "falcon-mcp",\n      "args": ["--rpc-url", "http://127.0.0.1:6800", "--secret", "<你的 RPC 密钥>"]\n    }\n  }\n}',
+    code:'claude mcp add --transport stdio falcon -- falcon-mcp --rpc-url http://127.0.0.1:6800 --secret "<你的 RPC 密钥>"',
+    cursor:'{\n  "mcpServers": {\n    "falcon": {\n      "command": "falcon-mcp",\n      "args": ["--rpc-url", "http://127.0.0.1:6800", "--secret", "<你的 RPC 密钥>"]\n    }\n  }\n}',
+    http:'{\n  "name": "falcon",\n  "transport": "streamable-http",\n  "url": "http://127.0.0.1:6800/mcp",\n  "headers": {\n    "Authorization": "Bearer <你的 RPC 密钥>"\n  }\n}'
+  };
+  function renderMcpConfig(){
+    $('#mcpConfig').textContent=mcpHostConfigs[mcpHost];
+    all('[data-mcp-host]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mcpHost===mcpHost)));
+  }
+  all('[data-mcp-host]').forEach(b=>b.onclick=()=>{mcpHost=b.dataset.mcpHost;renderMcpConfig();});
+  function renderMcpState(){
+    mcpEnabled.classList.toggle('on',mcpDesired);
+    mcpEnabled.setAttribute('aria-checked',String(mcpDesired));
+    mcpEnabled.disabled=!mcpDaemon;
+    $('#mcpSecret').value=mcpSecret?'prototype-only':'';
+    $('#mcpSecret').placeholder=mcpSecret?'':'未配置 RPC 密钥';
+    let tone='ok';
+    let title='服务运行中';
+    let meta='Streamable HTTP · 21 个工具 · 2 个活动会话（示例）';
+    let notice='';
+    if(!mcpDaemon){
+      tone='warn';title='Daemon 未连接';meta='MCP 仅由常驻 falcon-daemon 提供，进程内引擎不暴露端点';
+      notice='请先在「网络连接」启用并连接 Daemon。当前页面仅展示配置结构。';
+    }else if(mcpDesired!==mcpActive){
+      tone='warn';title='配置已保存 · 待重启';meta='目标：'+(mcpDesired?'开启':'关闭')+' · 当前：'+(mcpActive?'运行中':'未运行');
+      notice=mcpDesired?'重启 falcon-daemon 后才会接受 /mcp 连接；当前仍未开启。':'重启 falcon-daemon 后停止 MCP；当前已有连接仍按运行中状态展示。';
+    }else if(!mcpDesired){
+      tone='neutral';title='MCP 未启用';meta='开启后，外部 AI 客户端才能通过 Falcon MCP 工具面连接';
+    }else if(!mcpSecret){
+      tone='err';title='已启用，但无法接入';meta='未配置 RPC 密钥时，/mcp 会拒绝所有请求';
+      notice='先在「网络连接」配置 Daemon RPC 密钥，再复制接入配置。';
+    }
+    mcpStatus.className='ai-status '+tone;
+    $('#mcpStatusText').textContent=title;
+    $('#mcpStatusMeta').textContent=meta;
+    mcpNotice.hidden=!notice;
+    mcpNotice.textContent=notice;
+    $('#mcpTest').disabled=!mcpDaemon||!mcpActive;
+    $('#copyMcpEndpoint').disabled=!mcpDaemon;
+  }
+  function resetMcpFeedback(){
+    mcpTestResult.textContent='';
+    mcpTestResult.className='mcp-test-result';
+    $('#mcpLastCheck').textContent='尚未执行本次自检';
+  }
+  mcpPreview.onchange=()=>{
+    const states={
+      running:[true,true,true,true],disabled:[false,false,true,true],pending:[true,false,true,true],
+      'no-daemon':[false,false,false,true],'no-secret':[true,true,true,false]
+    };
+    [mcpDesired,mcpActive,mcpDaemon,mcpSecret]=states[mcpPreview.value];
+    daemonMode.classList.toggle('on',mcpDaemon);
+    daemonMode.setAttribute('aria-checked',String(mcpDaemon));
+    resetMcpFeedback();renderMcpState();scenario.onchange();
+  };
+  mcpEnabled.onclick=()=>{
+    mcpDesired=!mcpDesired;
+    mcpPreview.value=mcpDesired===mcpActive?(mcpDesired?'running':'disabled'):'pending';
+    resetMcpFeedback();renderMcpState();
+  };
+  daemonMode.addEventListener('click',()=>{
+    mcpDaemon=daemonMode.classList.contains('on');
+    if(!mcpDaemon)mcpActive=false;
+    mcpPreview.value=mcpDaemon?(mcpDesired===mcpActive?(mcpDesired?'running':'disabled'):'pending'):'no-daemon';
+    resetMcpFeedback();renderMcpState();
+  });
+  $('#mcpTest').onclick=()=>{
+    const ok=mcpSecret;
+    mcpTestResult.textContent=ok?'自检通过：initialize、tools/list、ping 正常（原型演示）':'自检失败：未配置访问令牌，服务返回 403（原型演示）';
+    mcpTestResult.className='mcp-test-result '+(ok?'ok':'err');
+    $('#mcpLastCheck').textContent=ok?'刚刚自检通过 · 演示':'刚刚自检失败 · 演示';
+  };
+  async function copyMcpText(text,btn,success){
+    try{await navigator.clipboard.writeText(text);btn.textContent=success;}
+    catch{btn.textContent='复制不可用，请手动复制';}
+  }
+  $('#copyMcpEndpoint').onclick=()=>copyMcpText($('#mcpEndpoint').value,$('#copyMcpEndpoint'),'已复制');
+  $('#copyMcpConfig').onclick=()=>copyMcpText(mcpHostConfigs[mcpHost],$('#copyMcpConfig'),'已复制示例');
+  all('#mcpActivityFilters button').forEach(b=>b.onclick=()=>{
+    const kind=b.dataset.activityFilter;
+    all('#mcpActivityFilters button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
+    const rows=all('.activity-row',$('#mcpActivityList'));
+    rows.forEach(row=>row.hidden=kind!=='all'&&row.dataset.kind!==kind);
+    $('#mcpActivityEmpty').hidden=rows.some(row=>!row.hidden);
+  });
+  renderMcpConfig();
+  renderMcpState();
   // 复选
   document.querySelectorAll("[data-ck]").forEach(function (ck) {
     ck.addEventListener("click", function () {
@@ -1243,5 +1347,6 @@
   updateAccountUI();
   var initialScreen = params.get("screen");
   showScreen(initialScreen==='seeding'?'uploading':initialScreen || view);
+  if(params.get('anchor')==='aiMcpSettings')selectGroup(aiMcp);
   scenario.onchange();
 })();
