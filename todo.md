@@ -48,7 +48,7 @@
 
 **执行方式**　每行一个交付项。前置项中的三位数均指同前缀 DLC 编号，多个前置必须全部通过。编号是稳定标识，按依赖选取任务。可从 DLC-001、DLC-003、DLC-010、DLC-020、DLC-070 分别开始。范围涉及公共接口时，同步更新直接调用方，保持该项合入后可构建。
 
-**单项验收**　实现时为每项新增或复用测试，给相应 CTest 用例登记同名标签（如 `DLC-011`）。标签是待交付内容，当前尚未注册。构建时启用 `FALCON_BUILD_TESTS` 和本项需要的后端。将下列路径、目标和编号替换为本次配置，独立执行该项。
+**单项验收**　实现时为每项新增或复用测试，给相应 CTest 用例登记同名标签（如 `DLC-011`）。新增任务可使用带字母后缀的编号（如 `DLC-100a`），前置项须保留完整后缀。构建时启用 `FALCON_BUILD_TESTS` 和本项需要的后端。将下列路径、目标和编号替换为本次配置，独立执行该项。
 
 ```sh
 cmake --build <build-dir> --target <test-target>
@@ -99,7 +99,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [x] DLC-037b [P1] 定义 BT 原生回调到 TransferSession 的适配器（前置 037a）。**验收**　peer 快照与 piece 进度通过统一事件出口发布；一个 TransferSession 只创建一个 native-session 对象，piece 回调不产生通用分段任务。实现：新增私有 `BitTorrentNativeSession`/`BitTorrentTransferSession` 边界，native driver 同步排空回调后返回，piece 调度保持协议内。验证：VS2026 Release `falcon_protocols_tests` 构建成功，模拟 peer + 两个 piece 回调 1/1，通过并确认 native session 构造/运行各一次；`git diff --check` 通过。
 - [x] DLC-037 [P1] 接入 BT 原生会话（前置 023、031、037a、037b）。**验收**　将现有 libtorrent 生产路径接到 BT 原生适配器；保留进度、peer 与做种快照，以及暂停/取消与断点语义；模拟 peer 与 piece 回调，确认通用执行器不拆 piece。实现：`BitTorrentHandler::create_session` 连接现有 libtorrent 会话驱动，回调通过统一事件出口传递进度、peer、做种遥测和终态，BT piece 调度仍由 libtorrent 自己管理；直接驱动 TransferSession 的做种测试显式向 handler 发送停止请求，模拟 TaskManager 绑定 handler 后的生产行为。验证：VS2026 Release、`FALCON_USE_LIBTORRENT=ON` 下构建 `falcon_protocols_tests` 成功；`BitTorrentTransferSessionTest.*:BitTorrentSeedingE2E.*` 5/5 通过（包含本机磁力下载/做种上传与人工停止）；`git diff --check` 通过。
 - [x] DLC-038 [P1] 接入 HLS 原生会话（前置 023、031）。**验收**　本地播放列表含乱序返回片，按媒体序列输出，直播停止后不再拉取清单。实现：HLS 改为 `ITransferSessionProvider`，以 libcurl 流式读取清单和媒体段；按 `EXT-X-MEDIA-SEQUENCE` 去重并并发下载，完成后依清单顺序合并，通过 `OutputCommitter` 发布。暂停/取消中断请求和清单轮询；只声明实际支持的 HTTP(S)/M3U8，不再把未实现的 DASH 路由到 HLS。验证：启用 `FALCON_ENABLE_HLS=ON` 的 VS2026 Release `falcon_protocols_tests` 构建成功；`HLSPluginTest.*` 11/11 通过，覆盖本地 file:// 清单/片段、乱序到达仍按清单顺序输出、直播取消后不再轮询；`git diff --check` 通过。HLS 共享数据流/待写/带宽预算接入仍由 DLC-056 跟进。
-- [x] DLC-039 [P1] 清除旧协议执行入口（前置 024、036、037、038、063、064、065、066、067、068、069、079、048）。**验收**　所有启用的处理器使用新契约，编译全量启用矩阵并检查无旧 download(task, listener) 调用或双重终态上报。TaskManager 对缺少 `ITransferSessionProvider` 的处理器明确失败，内建处理器矩阵全部通过。生产代码旧入口扫描无命中，核心全量 460/460、协议矩阵及包装协议回归 112/112 通过。
+- [ ] DLC-039 [P1] 清除旧协议执行入口（前置 024、036、037、038、063、064、065、066、067、068、069、079、048、104k、104l）。**验收**　启用的内置处理器只通过原生会话执行，生产代码中没有旧下载虚表调用或影子任务，单次执行仅上报一次终态。此前核心 460/460、协议及包装回归 112/112 为阶段记录；下列接入和桥接记录不代表旧入口已删除。
   - [x] DLC-039a Metalink 顶层调度接入 `ITransferSessionProvider`。`MetalinkTransferSession` 将旧处理器回调转换为带任务身份和代次的 `TransferEvent`，并把暂停、取消控制转发给原处理器；新增注册表能力回归。VS2026 Release `falcon_protocols_tests` 构建成功，Metalink 路由与 provider 回归 2/2 通过。Metalink 内部对 HTTP/FTP 镜像的兼容调用仍待对应协议全部迁移后清除。
   - [x] DLC-039b HTTP 旧续传模式接入 `ITransferSessionProvider`。元数据不足或请求续传/多连接时由 `HttpLegacyTransferSession` 包住现有检查点实现，统一转换事件并转发暂停/取消，TaskManager 不再因 HTTP provider 返回空而回退旧入口。VS2026 Release `falcon_http_tests` 构建成功，新增 `LegacyResumeModeStillUsesSessionProvider` 1/1 通过。旧 HTTP 检查点实现仍需后续拆成原生 session 写屏障，DLC-039 总项保持未完成。
   - [x] DLC-039c 禁止已接入 provider 的处理器回退旧入口。TaskManager 对 provider 返回空 session 明确失败，不再调用 `handler->download(task, listener)`；当前启用矩阵的 provider 均已返回非空 session。未实现 provider 的外部处理器兼容分支仍保留，需完成全量插件契约收口后才能勾选 DLC-039。
@@ -115,7 +115,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [x] DLC-066 [P1] 切换 Metalink 资源解析（前置 031）。**验收**　固定清单解析出的镜像、长度与摘要进入同一计划，不重复建任务。实现：保留 `MetalinkFile` 作为单一资源计划 DTO（名称、长度、哈希、按优先级排序的镜像），解析后按 URL 去重并保留优先级最高的项；委托复用同一父任务及输出计划。验证：VS2026 Release `falcon_http_tests` 构建成功；新增固定清单验证镜像/大小/SHA-256同计划及重复 URL 单次请求；完整 Metalink handler 回归 23/23 通过；`git diff --check` 通过。记录见 `changelog/2026-12.md`。
 - [x] DLC-067 [P1] 切换私有链接解析与转发（前置 031）。**验收**　对 thunder、qqdl、flashget 分别使用固定向量，解码后复用普通计划，畸形或递归链接明确失败。实现：三类私有链接按解码后的普通 URL 经注册表路由；严格拒绝不能解析成受支持原站 URL 的载荷，并补充嵌套私有链接拒绝断言。验证：启用三个插件的 VS2026 Release `falcon_protocols_tests` 构建成功；Thunder/QQDL/FlashGet 定向回归（含固定向量、本地 HTTP 下载转发、签名参数保真及递归拒绝）45/45 通过；`git diff --check` 通过。底层普通协议执行入口仍由 DLC-039 统一收敛。
 - [x] DLC-067b [P1] 将私有链接转发切换到 TransferSession（前置 067、079）。**验收**　Thunder/QQDL/FlashGet provider 解码后直接创建普通协议会话，不创建影子 DownloadTask；包装会话保留原任务参数与身份，并把事件出口/写屏障直接交给底层会话，TaskManager 新路径不调用旧 download(task, listener)。实现：新增共享 `DecodedLinkTransferSession` 工厂，三个插件均通过注册表解析原站处理器并委托其 `ITransferSessionProvider`；旧虚表实现留待 DLC-039 一并移除。验证：VS2026 Release `falcon_protocols_tests` 构建成功；三个包装链接经 DownloadEngine 到本地 HTTP 的完整任务回归 3/3，通过并验证原始内容及签名查询参数；`git diff --check` 通过。单独运行三个完整插件套件时测试进程在首项后异常退出，故本次只记录通过的定向端到端用例，完整套件待定位该测试运行器异常后重跑。
-  - [x] DLC-067b follow-up：解码目标无注册表/处理器/session provider 或拒绝会话时显式抛出 `UnsupportedProtocolException`，不再返回空会话触发 TaskManager 旧入口回退。Thunder 固定向量单测通过；强制重编插件和测试对象后，三个包装下载 E2E 各至少单独通过一次。QQDL E2E 重复运行时有一次间歇性访问冲突，其余重跑通过；需在后续完整套件稳定性检查中继续观察。
+  - DLC-067b 补充验证：解码目标无注册表/处理器/session provider 或拒绝会话时显式抛出 `UnsupportedProtocolException`，不再返回空会话触发 TaskManager 旧入口回退。Thunder 固定向量单测通过；强制重编插件和测试对象后，三个包装下载 E2E 各至少单独通过一次。QQDL E2E 重复运行时有一次间歇性访问冲突，其余重跑通过；需在后续完整套件稳定性检查中继续观察。
 - [x] DLC-068 [P1] 将 ED2K 原生传输接入 TransferSession（前置 023、068a、079）。**验收**　有效文件链接由 TaskManager 调度到 ED2K 原生会话；peer、server/Kad 查源和网页源均通过单一事件出口/输出提交路径收口；当前能力不可用时明确返回不支持，不创建空成品；暂停、取消、断点及 MD4 完整性行为有回归覆盖。WSL POSIX 定向回归已覆盖 peer、server/Kad、网页源、断点和控制收口。
   - [x] DLC-068b [P1] 将显式 peer 数据面迁入 TransferSession（前置 068a、079）。验收：TaskManager 经会话执行 peer-only 链接；分块 MD4、断点 sidecar、暂停/取消、OutputCommitter 发布和单一终态均有 loopback 回归。WSL POSIX peer、断点、暂停/取消定向回归通过。
     - [x] DLC-068b1 将 ED2K 显式 peer 链接路由到新会话工厂。验收：handler 实现 `ITransferSessionProvider`，保留 TaskKey/代次/输出路径；会话构造定向测试通过。验证：VS2026 Release 构建 `falcon_protocols_tests`；`ED2KPluginTest.*` 13/13 通过。
@@ -181,7 +181,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [x] DLC-076 [P1] 提取组成员与撤销传播（前置 073）。**验收**　三个无账号节点中首个节点离线后其余两台仍可工作，收到移除记录后旧成员不能重新发起同步。实现：`libs/connects` 新增公共 `falcon/connects/group.hpp` 与 `src/group.cpp`，提供 `GroupRecord`（Ed25519 签名 + 每签发者序号）、`GroupRoster`、`GroupMembershipHub`；成员记录需当前成员签发且序号递增，篡改/重放被拒；撤销记录同步给在线节点，离线节点不接收。验证：VS2026 Debug `falconnects_group_tests` 4/4（DLC-076 标签），DLC-070/071/072/073/074/075 回归 26/26 通过；覆盖三节点离线后双向工作、撤销后旧成员恢复在线仍不能发起同步、篡改与重放拒绝；详见 `changelog/2026-12.md`。
 - [x] DLC-077 [P1] 提取能力授权与权限同步（前置 074、076）。**验收**　仅授予传文件时拒绝浏览和任务控制，撤销送达后拒绝后续调用。实现：`libs/connects` 新增公共 `falcon/connects/permission.hpp` 与 `src/permission.cpp`，提供按位 `Capability`、签名+序号的 `PermissionRecord`、`PermissionStore` 与复用 DLC-076 成员关系的 `PermissionHub`；授权按精确能力位判定，仅传文件不隐含浏览/任务控制；撤销同步到在线节点并保留序号，旧授权重放与篡改记录均拒绝，组成员移除后调用同样拒绝。验证：VS2026 Debug `falconnects_permission_tests` 5/5（DLC-077 标签），DLC-070/071/072/073/074/075/076 回归 30/30 通过；详见 `changelog/2026-12.md`。
 - [x] DLC-078 [P1] 解除 protocols 对互联实现的编译依赖（前置 075、077）。**验收**　清除重复 net 源文件注册，分别在只装下载、只装互联、两者并存配置中完成链接及无账号烟测。实现：根 CMake 新增 `FALCON_ENABLE_PROTOCOLS_NET`（monorepo 默认 ON、独立 protocols 包默认 OFF），legacy net 源从 `falcon_protocols` 基础源列表移出，按门控注册；关闭时同步关闭 daemon/swarmd、相关测试源与 nlohmann_json/datachannel 导出闭包标记。新增 `libs/download/tests/consumer_smoke` 与 `libs/connects/tests/consumer_both` 两个无账号外部消费工程。验证：VS2026 Release 三套独立前缀 configure/build/install 与外部 consumer 运行均退出码 0——只装下载（net OFF，仅链接 `Falcon::download`）、只装互联（仅链接 `Falcon::connects`）、两者并存（net ON，同时链接两个目标）；monorepo 默认 ON 下 `falcon_protocols_tests` 重新构建成功，互联相关回归 65/67（另两项为本机既有 Debug 异常，未由本次改动引入）。详见 `changelog/2026-12.md`。
-- [x] DLC-079 [P1] 将 HTTP 三条下载路径接入 TransferSession（前置 031、032、033、034、035、036、040、041、044、045、046、047、048、050、052、053、054）。验收完成：HTTP 普通流、单源 Range、多源择一/分片均由新会话承载；预算、校验、写屏障、断点/位图恢复和 OutputCommitter 路径已接入，HTTP 新入口不调用旧任务执行虚表。相关 TaskManager E2E、P2SP 回归和 `git diff --check` 通过。
+- [ ] DLC-079 [P1] 将 HTTP 三条下载路径接入 TransferSession（前置 031、032、033、034、035、036、040、041、044、045、046、047、048、050、052、053、054、102c、103f）。**验收**　从默认参数、元数据未知的普通新任务开始，逐条验证连续流、单源 Range、多源择一与分片的原生执行路径、预算、断点、校验和提交。任何路径回调旧下载虚表均不通过。以下分项保留当时的验证范围。
   - [x] DLC-079a 补齐会话元数据与校验事件契约：会话参数携带上游 `FileInfo`（保留 Metalink 等来源给出的期望摘要）；验证状态通过值类型事件进入 TaskManager 快照。验证：VS2026 Release 显式重建相关目标；`falcon_transfer_session_tests` 5/5、`falcon_task_manager_transfer_session_tests` 5/5 通过。当前 Ninja/MSVC 本地依赖数据库仍显示 `#deps 0`，后续增量构建需注意头文件可能未触发重编。
   - [x] DLC-079b 将禁用续传、单连接、非 P2SP 的 HTTP 普通流接入原生 TransferSession：统一事件、流量租约、待写/带宽预算、实时限速、响应长度/期望 SHA-256 校验和 OutputCommitter 提交；其它 HTTP 执行模式暂由 provider 显式拒绝并保留原处理路径。TaskManager 支持 provider 返回空会话时走 handler 路径。验证：VS2026 Release 构建；HTTP 新会话直测与 TaskManager 回环 E2E 3/3、TaskManager 会话套件 6/6、续传/Range/P2SP 既有回归 4/4，通过；`git diff --check` 通过。
   - [x] DLC-079c 将规划器选择的 HTTP 单源 Range 路径接入原生 TransferSession：SegmentDownloader 不再要求 DownloadTask，Range 响应经写屏障、统一流量/待写/带宽预算和动态限速；保留强版本断点校验，完成后校验 SHA-256 并经 OutputCommitter 发布/恢复。修复 TaskManager 旧代次暂停收尾覆盖已排队恢复的竞态。验证：VS2026 Release 显式重建 `falcon_http_tests` 与 `falcon_task_manager_transfer_session_tests`；两批 HTTP 定向用例各 5/5（覆盖 stream、Range 成功/错误摘要、TaskManager Range 暂停/取消/反复恢复）；TaskManager TransferSession 6/6；`git diff --check` 通过。
@@ -196,6 +196,95 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
   - [x] DLC-081b download 独立包：独立 core、protocols、download 安装；外部工程 `find_package(FalconDownload)` 并只链接 `Falcon::download`，从本机 HTTP 下载固定内容并逐字节核验通过。VS2026 Release 下独立 CMake configure/build/runtime 均成功，consumer 可重复运行。
   - [x] DLC-081c connects 独立包：前置 DLC-078；在干净前缀只安装 `FalconConnects`，外部工程 `find_package(FalconConnects)` 并只链接 `Falcon::connects`，`libs/connects/tests/consumer` 完成初始化/幂等初始化/关闭生命周期并退出码 0。VS2026 Release configure/build/install 与 consumer 运行均通过，未引入 core/protocols/download/账号/Qt 依赖。
 - [x] DLC-082 [P1] 完成应用端切换验收（前置 081、049、027、059）。**验收**　同一固定文件经 CLI、桌面与 daemon 分别下载，摘要一致；停止账号和发现服务后仍可完成。实现：`scripts/verify_app_switch.py` 在本机 HTTP 上生成 1 MiB + 137 字节固定文件，分别驱动 CLI 空配置单连接下载、`falcon-daemon --no-conf` JSON-RPC 任务（`p2sp-share=false`）与桌面进程内后端（`pull_multi_source=false`），三路输出独立计算 SHA-256；新增 `apps/desktop/tests/app_switch_consumer.cpp` 作为桌面后端烟测。验证：VS2026 Debug 三路摘要均为 `0918b672cc9f364d5d0f4767e29316c5eec154af73d0dbb9ab8f8e5a764ce890`，与源文件一致；账号服务、accountd 和发现/Rendezvous 服务均未启动，详见 [验收说明](docs/performance/app-switch-acceptance-2026-12.md) 与 [CSV](docs/performance/app-switch-acceptance-2026-12.csv)。
+
+### 新架构收尾（2026-12-22）
+
+以 [目标架构图](docs/design/architecture.zh.md#2-目标架构总图) 和 [统一执行模型](docs/design/download-libraries.zh.md#6-一套执行模型) 为准。基线 `2f1c9513`。039、079 重新开放最终验收，已通过的分项保留历史记录。以下每行可单独提交和复测，沿用本节的同名 CTest 标签与证据要求。可先并行开展 100a、103a、104a、105a、107a。
+
+#### DLC-100 · HTTP 元数据与执行计划
+
+- [ ] DLC-100a [P0] 增加 HTTP 实际执行路径观测（无前置）。**验收**　用本地源经 `DownloadEngine` 下载，记录规划结果与真正执行的会话，能区分原生流、单源 Range、多源择一、分片及旧桥接。只检查工厂返回非空不算通过。
+- [ ] DLC-100b [P0] 让普通单源任务按需探测元数据（前置 100a）。**验收**　默认选项下，大文件支持 Range 时进入原生分段会话；已有完整可信元数据时不重复探测。
+- [ ] DLC-100c [P0] 定义探测失败时的流式回退（前置 100b）。**验收**　HEAD 返回 405、长度未知或不支持 Range 时，GET 可用即可完成下载；认证失败仍上报原始错误。
+
+#### DLC-101 · 原生连续流续传
+
+- [ ] DLC-101a [P0] 在原生流会话中保存可恢复的连续前缀（前置 100a）。**验收**　暂停并重新创建会话后，断点只包含已落盘字节和对应资源版本，未落盘尾部不计入进度。
+- [ ] DLC-101b [P0] 按有效断点发起单连接续传（前置 101a）。**验收**　同一强 ETag 下从首个缺失字节请求 Range，校验 206 和 Content-Range，成品摘要正确且不重传前缀。
+- [ ] DLC-101c [P0] 处理不可复用的续传响应（前置 101b）。**验收**　版本变化、服务器忽略 Range 或返回错误区间时，拒绝拼接旧数据；如重新下载则从零开始，错误内容不得发布。
+- [ ] DLC-101d [P0] 补齐原生流的中断重试（前置 101c）。**验收**　回环源中途断开后按重试上限恢复；退避期间取消不再发请求，重试耗尽只上报一次失败。
+
+#### DLC-102 · HTTP 旧执行路径退出
+
+- [ ] DLC-102a [P0] 将普通 HTTP 的剩余执行分支切到原生会话（前置 100c、101d、103b）。**验收**　覆盖单连接与默认四连接、续传开关、分段阈值上下界；每种组合都校验实际路径、摘要和终态次数，旧入口调用次数为零。
+- [ ] DLC-102b [P0] 删除 `HttpLegacyTransferSession` 及其影子任务（前置 102a）。**验收**　HTTP 会话工厂不再接收旧 handler 作为回退参数；缺少必要能力时给出明确错误，已有 P2SP 回退测试通过。
+- [ ] DLC-102c [P0] 迁移直接调用 HTTP 旧入口的测试（前置 102b）。**验收**　通过引擎或原生会话复测断点、限速、Range 欺骗和磁盘故障，保留原有断言；确认无生产调用后移除旧 HTTP 执行体。
+
+#### DLC-103 · 写屏障与最终发布
+
+- [ ] DLC-103a [P0] 为最终发布增加可控的测试停顿点（无前置）。**验收**　测试能精确停在校验结束后、发布开始前，并能等待提交已进入屏障；不依赖固定睡眠时间制造竞态。
+- [ ] DLC-103b [P0] 将原生 HTTP 连续流的最终提交纳入本代写屏障（前置 103a）。**验收**　校验期间暂停或取消后不得开始发布；已进入屏障的提交结束前，暂停或取消不得提前返回。
+- [ ] DLC-103c [P0] 验证单源 Range 的提交与暂停互斥（前置 103a）。**验收**　关闭屏障后拒绝新提交，恢复使用新代次，旧回调不能改写成品或覆盖新状态。
+- [ ] DLC-103d [P0] 验证多源择一的最终提交边界（前置 103a）。**验收**　首选源失败、备用源校验后取消，禁止发布及完成通知；正常切源仅发布一次。
+- [ ] DLC-103e [P0] 验证多源分片的最终提交边界（前置 103a）。**验收**　最后一片落盘后暂停，不发布成品；恢复后复用有效分片，迟到的旧分片不能触发第二次发布。
+- [ ] DLC-103f [P0] 对齐提交成功与终态事件的竞态处理（前置 103b、103c、103d、103e）。**验收**　提交已成功但完成事件尚未消费时发起取消，磁盘结果、任务快照和重启对账结果一致，终态通知恰好一次。
+
+#### DLC-104 · 协议执行契约
+
+- [ ] DLC-104a [P0] 核对现有 `DecodedLinkTransferSession` 的委托契约（无前置）。**验收**　子会话继承父任务标识、代次、取消信号、预算和写屏障；子会话的结束事件不得直接终结父任务。
+- [ ] DLC-104b [P0] 删除 Thunder 的旧影子任务转发分支，保留现有原生委托（前置 104a）。**验收**　解码后的目标由子会话执行，取消传递到目标，生产路径不创建影子任务。
+- [ ] DLC-104c [P0] 删除 QQDL 的旧影子任务转发分支，保留现有原生委托（前置 104a）。**验收**　有效链接只创建一次目标会话，无效链接不发请求，生产路径不创建影子任务。
+- [ ] DLC-104d [P0] 删除 FlashGet 的旧影子任务转发分支，保留现有原生委托（前置 104a）。**验收**　目标失败时父会话保留错误原因且只上报一次，生产路径不创建影子任务。
+- [ ] DLC-104e [P0] 删除 ED2K Web 源 的旧影子任务转发分支，保留现有原生委托（前置 104a）。**验收**　Web 源执行不创建影子任务，MD4 不匹配不发布，显式 peer 路径仍可独立完成。
+- [ ] DLC-104f [P0] 迁移 Metalink 清单获取（前置 104a）。**验收**　远程清单由子会话获取，取消后不再创建镜像请求，清单完成不触发父任务完成。
+- [ ] DLC-104g [P0] 迁移 Metalink 镜像执行（前置 104f）。**验收**　首镜像校验失败后可切换，最终只发布一次；移除对旧 `handler_.download` 的调用和影子任务。
+- [ ] DLC-104h [P0] 移除未启用 libtorrent 时的 BT 旧桥接（无前置）。**验收**　关闭后端时按能力契约明确报告不可用；启用时仍通过原生会话完成遥测和停止做种。
+- [ ] DLC-104i [P0] 让暂停和取消只通过执行代次控制会话（前置 102b、104b、104c、104d、104e、104g、104h）。**验收**　运行中及排队中的任务均可停止；不再同时调用旧 handler 控制接口，快速恢复不受旧回调影响。
+- [ ] DLC-104j [P0] 将内置协议注册切换到原生工厂（前置 104i）。**验收**　注册表按协议元数据和会话工厂路由，无需将 `ITransferProtocol` 转回旧虚表；自定义协议可直接注册并完成下载。
+- [ ] DLC-104k [P0] 清除生产目标的旧执行接口和桥接头（前置 102c、104j）。**验收**　移除已无调用方的旧虚表和 `legacy_session_bridge.hpp`，测试专用适配器不进入安装头文件；启用和禁用可选协议均可构建。
+- [ ] DLC-104l [P0] 定位 DLC-067b 记录的包装协议整套运行异常（前置 104b、104c、104d）。**验收**　同一进程连续执行 Thunder、QQDL、FlashGet 完整套件并重复运行，记录次数和退出码；无访问冲突、崩溃或跨用例状态残留。
+
+#### DLC-105 · 断点与恢复
+
+- [ ] DLC-105a [P1] 明确单源和多源共用的区间恢复契约（无前置）。**验收**　同一组乱序、重复、截断及版本变化样例产生一致的有效区间与待补区间；分别保留已写入、已验证语义。
+- [ ] DLC-105b [P1] 让单源分段按共用契约恢复（前置 105a）。**验收**　重启后仅重取缺失或失效区间；段文件短于记录时不高估进度。
+- [ ] DLC-105c [P1] 让多源位图按共用契约恢复（前置 105a）。**验收**　位图与临时文件不一致时重新对账，重复片不重复记账，最终摘要正确。
+- [ ] DLC-105d [P1] 验证 daemon 恢复中断的最终提交（前置 105b、105c、103f）。**验收**　在发布前、发布后尚未更新任务库两个位置分别中断进程，重启后不覆盖无关文件，不重复下载已发布的成品。
+
+#### DLC-106 · 下载 SDK 与应用装配
+
+- [ ] DLC-106a [P1] 让 `Falcon::download` 默认工厂接收引擎配置（前置 080）。**验收**　外部消费者只链接下载 SDK 即可设置并发与预算，默认构造仍可离线访问本地测试源。
+- [ ] DLC-106b [P1] 将来源提供者改为按引擎注入（前置 106a）。**验收**　同一进程两个引擎使用不同镜像集合，销毁其中一个不影响另一个，私有请求头不泄露给镜像。
+- [ ] DLC-106c [P1] 将分片存储改为按引擎注入（前置 106a）。**验收**　两个引擎使用相同任务编号时仍各自恢复，释放一个存储实例不清空另一个。
+- [ ] DLC-106d [P1] 为下载 SDK 提供可替换的输出实现（前置 106a）。**验收**　外部消费者可注入故障输出，写入失败不报告完成；默认文件输出仍可恢复和发布。
+- [ ] DLC-106e [P1] CLI 改用下载 SDK 默认工厂（前置 106a）。**验收**　删除 CLI 重复的内置协议注册，空配置下载固定文件的摘要与源文件一致。
+- [ ] DLC-106f [P1] Desktop 进程内后端改用下载 SDK（前置 106a）。**验收**　移除重复注册，进程内下载、暂停和恢复通过，切到 daemon 模式不创建重复任务。
+- [ ] DLC-106g [P1] daemon 改用下载 SDK（前置 106b、106c）。**验收**　删除重复注册及进程级来源、分片存储设置，原生 RPC 创建、恢复和关闭流程通过。
+- [ ] DLC-106h [P1] 复验三端下载一致性（前置 106e、106f、106g）。**验收**　运行 `scripts/verify_app_switch.py`，未启动账号和发现服务时，CLI、Desktop、daemon 的输出摘要均匹配测试源。
+
+#### DLC-107 · 互联模块与下载模块解耦
+
+- [ ] DLC-107a [P1] 将设备身份与签名密钥调用方迁至 connects（无前置）。**验收**　同一设备重启后身份稳定，下载 SDK 不包含设备密钥实现。
+- [ ] DLC-107b [P1] 将配对协议调用方迁至 connects（前置 107a）。**验收**　无账号、无下载引擎时可完成配对，错误配对码被拒绝。
+- [ ] DLC-107c [P1] 将打洞与中继回退调用方迁至 connects（前置 107a）。**验收**　模拟直连失败后能切换中继，取消连接不遗留活动通道。
+- [ ] DLC-107d [P1] 将设备组同步与恢复迁至 connects（前置 107b）。**验收**　重启可恢复组成员，已移除设备不能通过旧组通道重新加入。
+- [ ] DLC-107e [P1] 将设备权限同步迁至 connects（前置 107d）。**验收**　撤权后对端拒绝后续未授权命令，下载模块不维护第二份授权状态。
+- [ ] DLC-107f [P1] 解除 daemon 对旧 protocols/net 构建开关的依赖（前置 107c、107e）。**验收**　关闭旧网络实现仍可构建并启动 daemon，通过本地 RPC 下载文件。
+- [ ] DLC-107g [P1] 解除 swarmd 对旧 protocols/net 构建开关的依赖（前置 107c、107e）。**验收**　关闭旧网络实现仍生成 swarmd，局域网发现回环测试通过。
+- [ ] DLC-107h [P1] 删除 protocols 中重复的互联实现及旧开关（前置 107f、107g）。**验收**　默认构建不再编译旧互联源，下载、互联各自独立安装及共同安装的外部消费测试通过。
+
+#### DLC-108 · 架构回归检查
+
+- [ ] DLC-108a [P1] 为生产代码增加旧执行入口检查（前置 039）。**验收**　CI 用反例验证能拦截直接调用旧下载虚表和通过包装器创建影子任务，测试夹具不触发误报。
+- [ ] DLC-108b [P1] 为 SDK 增加依赖方向检查（前置 106h、107h）。**验收**　检查实际构建及安装导出的传递依赖，下载与互联 SDK 不相互依赖，调度器不引入任务、协议或 Qt；注入反向依赖时检查失败。
+- [ ] DLC-108c [P1] 将协议注册检查扩展为真实执行检查（前置 039）。**验收**　对每个启用的处理器运行最小本地会话，验证代次、取消与单次终态；缺少约定后端或只返回非空工厂不得算通过。
+
+#### DLC-109 · 最终验收
+
+- [ ] DLC-109a [P1] 复测混合协议资源预算（前置 103f、104k）。**验收**　HTTP、HLS、BT 在慢盘下均能推进，峰值不超过声明的配额，结束后租约和待写额度归零；记录后端不支持的预算类型。
+- [ ] DLC-109b [P1] 对照重构前基线复测 HTTP 性能（前置 079、105d）。**验收**　固定文件、网络、磁盘条件，分别记录普通流、单源分段、多源择一和多源分片的耗时、有效吞吐、重复字节与摘要，解释回退原因。
+- [ ] DLC-109c [P1] 将架构验收接入跨平台 CI（前置 108a、108b、108c、109a、109b、106d）。**验收**　Windows、Linux、macOS 分别输出构建配置、实际运行的 DLC 用例和失败日志；必测项零匹配或被跳过时不能通过。
+- [ ] DLC-109d [P1] 按最终源码更新架构图与验收记录（前置 109c）。**验收**　核对应用装配、执行路径、写入恢复及 SDK 依赖方向，附三平台通过的提交号和报告链接；未来试验能力与已交付能力分开标注。
 
 ### 后续试验（P2，独立于首版交付）
 
