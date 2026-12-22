@@ -16,6 +16,7 @@
 #include <nlohmann/json.hpp>
 
 #include <falcon/download_engine.hpp>
+#include <falcon/legacy_test_session.hpp>
 #include <falcon/download_task.hpp>
 
 #ifdef _WIN32
@@ -164,7 +165,8 @@ static std::string gid_of(falcon::TaskId id) {
 
 // download() 会阻塞到 release/取消或任务进入 Paused/终态，让测试可以
 // 确定性地构造"正在下载"的任务；pause/resume/cancel 同步改状态。
-class BlockingHandler final : public falcon::IProtocolHandler {
+class BlockingHandler final : public falcon::IProtocolHandler,
+                             public falcon::test::LegacyTestHandlerMixin<BlockingHandler> {
 public:
     std::string protocol_name() const override { return "test"; }
 

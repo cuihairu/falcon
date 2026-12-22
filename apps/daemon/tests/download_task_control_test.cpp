@@ -1,11 +1,13 @@
 #include "../src/application/download_task_service.hpp"
 
 #include <falcon/protocol_handler.hpp>
+#include <falcon/legacy_test_session.hpp>
 #include <gtest/gtest.h>
 
 namespace {
 
-class CancelCountingHandler final : public falcon::IProtocolHandler {
+class CancelCountingHandler final : public falcon::IProtocolHandler,
+                             public falcon::test::LegacyTestHandlerMixin<CancelCountingHandler> {
 public:
     std::string protocol_name() const override { return "test"; }
     std::vector<std::string> supported_schemes() const override { return {"control"}; }

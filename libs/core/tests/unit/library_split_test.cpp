@@ -2,6 +2,7 @@
 // Links against all four libraries via the compatibility target.
 
 #include <falcon/download_engine.hpp>
+#include <falcon/legacy_test_session.hpp>
 #include <falcon/download_task.hpp>
 #include <falcon/event_listener.hpp>
 #include <falcon/exceptions.hpp>
@@ -79,7 +80,8 @@ TEST(LibrarySplitTest, EngineConfigWorks) {
 // ---------------------------------------------------------------------------
 
 namespace {
-class SplitTestHandler final : public falcon::IProtocolHandler {
+class SplitTestHandler final : public falcon::IProtocolHandler,
+                             public falcon::test::LegacyTestHandlerMixin<SplitTestHandler> {
 public:
     [[nodiscard]] std::string protocol_name() const override { return "split-test"; }
     [[nodiscard]] std::vector<std::string> supported_schemes() const override {

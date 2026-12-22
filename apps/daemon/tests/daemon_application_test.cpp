@@ -2,6 +2,7 @@
 #include "daemon/task_recovery_service.hpp"
 
 #include <falcon/exceptions.hpp>
+#include <falcon/legacy_test_session.hpp>
 #include <gtest/gtest.h>
 
 #include <atomic>
@@ -35,7 +36,8 @@ TEST(DaemonLifecycleTest, ShutdownRunsHooksInDependencyOrderOnlyOnce) {
 
 #ifdef FALCON_HAS_SQLITE3
 
-class TestProtocolHandler final : public falcon::IProtocolHandler {
+class TestProtocolHandler final : public falcon::IProtocolHandler,
+                             public falcon::test::LegacyTestHandlerMixin<TestProtocolHandler> {
 public:
     std::string protocol_name() const override { return "recovery-test"; }
     std::vector<std::string> supported_schemes() const override { return {"test"}; }

@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 
 #include <falcon/download_engine.hpp>
+#include <falcon/legacy_test_session.hpp>
 #include <falcon/download_task.hpp>
 
 #include <falcon/protocols/net/device_permission.hpp>  // DDC-008b/008c 能力门
@@ -71,7 +72,8 @@ const SigpipeImmunity falcon_test_sigpipe_immunity;
 using json = nlohmann::json;
 
 // download() 阻塞到 release/取消或任务进入 Paused/终态
-class BlockingHandler final : public falcon::IProtocolHandler {
+class BlockingHandler final : public falcon::IProtocolHandler,
+                             public falcon::test::LegacyTestHandlerMixin<BlockingHandler> {
 public:
     std::string protocol_name() const override { return "test"; }
 

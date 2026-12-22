@@ -11,6 +11,7 @@
 
 #include <falcon/detail/injection.hpp>
 #include <falcon/download_engine.hpp>
+#include <falcon/legacy_test_session.hpp>
 #include <falcon/download_task.hpp>
 
 #include <csignal>
@@ -86,7 +87,8 @@ using falcon::daemon::rpc::WS_OP_TEXT;
 using falcon::daemon::rpc::WsFrameParser;
 
 // 任务开始后立即完成：产生 onDownloadStart → onDownloadComplete 通知链
-class AutoCompleteHandler final : public falcon::IProtocolHandler {
+class AutoCompleteHandler final : public falcon::IProtocolHandler,
+                             public falcon::test::LegacyTestHandlerMixin<AutoCompleteHandler> {
 public:
     std::string protocol_name() const override { return "test"; }
     std::vector<std::string> supported_schemes() const override { return {"test"}; }

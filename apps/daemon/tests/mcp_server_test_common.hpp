@@ -6,6 +6,7 @@
 
 #include <falcon/download_task.hpp>
 #include <falcon/protocol_handler.hpp>
+#include <falcon/legacy_test_session.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -18,7 +19,8 @@
 /// 调用 falcon::register_builtin_protocol_handlers 就注册 0 个 handler，
 /// 任何 http:// URL 都抛 UnsupportedProtocolException——注册自定义
 /// handler 既有确定性又不依赖构建宏。download 阻塞至任务终态/暂停。
-class BlockingTestHandler final : public falcon::IProtocolHandler {
+class BlockingTestHandler final : public falcon::IProtocolHandler,
+                             public falcon::test::LegacyTestHandlerMixin<BlockingTestHandler> {
 public:
     std::string protocol_name() const override { return "test"; }
     std::vector<std::string> supported_schemes() const override { return {"test"}; }

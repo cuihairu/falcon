@@ -15,6 +15,7 @@
 #include <falcon/download_engine.hpp>
 #include <falcon/download_task.hpp>
 #include <falcon/file_hash.hpp>
+#include <falcon/legacy_test_session.hpp>
 #include <falcon/pull/segmented_puller.hpp>
 
 #include <atomic>
@@ -48,7 +49,8 @@ std::string multi_source_test_digest() {
 }
 
 // download() 阻塞到任务进入 Paused/终态（同 json_rpc_client_test 的 harness）
-class BlockingHandler final : public falcon::IProtocolHandler {
+class BlockingHandler final : public falcon::IProtocolHandler,
+                             public falcon::test::LegacyTestHandlerMixin<BlockingHandler> {
 public:
     std::string protocol_name() const override { return "test"; }
 
@@ -93,7 +95,8 @@ public:
 // true），随后等待暂停/终态/停止做种请求——收到停止请求后发布终态做种
 // 快照（数值与做种中可区分）并置 Completed（BT 插件同语义：终态由
 // handler 落定，worker 只兜异常）
-class SeedingHandler final : public falcon::IProtocolHandler {
+class SeedingHandler final : public falcon::IProtocolHandler,
+                            public falcon::test::LegacyTestHandlerMixin<SeedingHandler> {
 public:
     static constexpr double kActiveSeconds = 125.0;
     static constexpr std::uint64_t kActiveUploaded = 2048;
@@ -166,7 +169,8 @@ public:
 
 /// 多源协议节点计数 mock（todo UI-DL-004）：发布一次节点计数后挂起，
 /// 模拟 BT 下载期的监控周期发布；单源协议（BlockingHandler）则从不发布
-class PeerCountsHandler final : public falcon::IProtocolHandler {
+class PeerCountsHandler final : public falcon::IProtocolHandler,
+                              public falcon::test::LegacyTestHandlerMixin<PeerCountsHandler> {
 public:
     static constexpr std::uint64_t kSeeders = 3;
     static constexpr std::uint64_t kConnections = 10;
@@ -224,7 +228,8 @@ public:
 
 /// 整文件校验 mock（todo UI-DL-005）：发布一次校验结果后挂起，模拟
 /// Metalink 校验完成后发布；期望与实际不一致走失败结论路径
-class VerificationHandler final : public falcon::IProtocolHandler {
+class VerificationHandler final : public falcon::IProtocolHandler,
+                                 public falcon::test::LegacyTestHandlerMixin<VerificationHandler> {
 public:
     static constexpr const char* kAlgorithm = "sha-256";
     static constexpr const char* kExpected = "aa11";

@@ -833,6 +833,9 @@ private:
                 parameters.pause_requested_provider = [task] {
                     return task->pause_requested();
                 };
+                parameters.stop_seeding_requested_provider = [task] {
+                    return task->stop_seeding_requested();
+                };
                 parameters.max_connections = static_cast<std::uint32_t>(
                     std::min<std::size_t>(task->options().max_connections,
                                           std::numeric_limits<std::uint32_t>::max()));

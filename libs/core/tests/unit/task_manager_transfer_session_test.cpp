@@ -263,7 +263,10 @@ TEST(TaskManagerTransferSessionTest, StopSeedingRequestReachesProtocolHandler) {
     EXPECT_EQ(handler->last_stop_seeding_task.load(), 19U);
 }
 
-TEST(TaskManagerTransferSessionTest, DeclinedSessionUsesHandlerExecutionPath) {
+// fa63e6fc removed the session→handler fallback dispatch: a provider that
+// declines the requested mode must be a programming error surfaced as a
+// Failed task, never a silent re-route to the legacy handler entry point.
+TEST(TaskManagerTransferSessionTest, DeclinedSessionFailsTaskWithoutLegacyDispatch) {
     TaskManagerConfig config;
     config.node_id = "session-decline-node";
     config.cleanup_interval = std::chrono::seconds{0};
@@ -276,7 +279,10 @@ TEST(TaskManagerTransferSessionTest, DeclinedSessionUsesHandlerExecutionPath) {
     ASSERT_EQ(manager.add_task(task), 51U);
     ASSERT_TRUE(manager.start_task(51));
     ASSERT_TRUE(task->wait_for(std::chrono::seconds{2}));
-    EXPECT_EQ(handler->legacy_executions.load(), 1);
+    EXPECT_EQ(task->status(), TaskStatus::Failed);
+    EXPECT_NE(task->error_message().find("declined a TransferSession"),
+              std::string::npos);
+    EXPECT_EQ(handler->legacy_executions.load(), 0);
     EXPECT_EQ(handler->executions.load(), 0);
     manager.stop();
 }

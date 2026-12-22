@@ -56,7 +56,8 @@ struct StrongIdentityRig {
         return {{"jsonrpc", "2.0"},
                 {"id", 1},
                 {"method", "falcon.task.create"},
-                {"params", json::array({json::array({"test://strong/x"})})}};
+                {"params", json::array({json::array({"test://strong/x"}),
+                                  json{{"dir", falcon_test_temp_dir()}}})}};
     }
 
     json call_with_header(const json& req, const std::string& device_header)

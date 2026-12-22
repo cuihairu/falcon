@@ -41,6 +41,11 @@ struct TransferSessionParameters {
     /// predicate so protocols with persistent checkpoints can preserve them
     /// on pause and retire them on cancellation.
     std::function<bool()> pause_requested_provider;
+    /// Live stop-seeding request flag from the real task.  Handlers that
+    /// observe `DownloadTask::stop_seeding_requested()` on a shadow task
+    /// need this forwarded — the RPC entry point only sets it on the real
+    /// task instance.
+    std::function<bool()> stop_seeding_requested_provider;
     Bytes max_buffered_bytes = 0;
     std::shared_ptr<DataFlowBudget> flow_budget;
     std::shared_ptr<PendingWriteBudget> write_buffer_budget;

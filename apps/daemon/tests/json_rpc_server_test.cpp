@@ -6,7 +6,8 @@
 #include "rpc/transfer_service.hpp"           // 设备传送（todo DDC-005b）
 #include "rpc/web_console_assets.hpp"
 
-#include <falcon/protocols/file_hash.hpp>  // FileHasher（终验哈希对账）
+#include <falcon/protocols/file_hash.hpp>
+#include <falcon/legacy_test_session.hpp>  // FileHasher（终验哈希对账）
 #include <falcon/protocols/net/device_permission.hpp>  // DDC-008a 授权表门
 
 #include <csignal>
@@ -3281,7 +3282,8 @@ namespace {
 
 /// 门测试专用协议处理器（与覆盖测试 StubHandler 同形）：test:// 即刻
 /// 完成，addUri 成功路径离线可复现
-class GateProbeHandler final : public falcon::IProtocolHandler {
+class GateProbeHandler final : public falcon::IProtocolHandler,
+                             public falcon::test::LegacyTestHandlerMixin<GateProbeHandler> {
 public:
     std::string protocol_name() const override { return "test"; }
 

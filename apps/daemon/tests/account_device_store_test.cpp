@@ -93,7 +93,8 @@ struct AccountLedgerRig {
     json add_task(const std::string& claim)
     {
         return call("falcon.task.create", claim,
-                    json::array({json::array({"test://acc006/x"})}));
+                    json::array({json::array({"test://acc006/x"}),
+                                  json{{"dir", falcon_test_temp_dir()}}}));
     }
 };
 

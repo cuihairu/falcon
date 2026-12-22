@@ -7,6 +7,7 @@
 #include "rpc/websocket_frame.hpp"
 
 #include <falcon/download_engine.hpp>
+#include <falcon/legacy_test_session.hpp>
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -310,7 +311,8 @@ private:
 
 // 阻塞式协议处理器：download() 进入即置 Downloading、可发进度事件，
 // 阻塞直到 release()，随后置 Completed —— 用于驱动真实引擎事件链
-class BlockingHandler final : public IProtocolHandler {
+class BlockingHandler final : public IProtocolHandler,
+                  public falcon::test::LegacyTestHandlerMixin<BlockingHandler> {
 public:
     struct ProgressStep {
         float progress;
@@ -355,7 +357,7 @@ public:
         }
         {
             std::unique_lock<std::mutex> lock(mutex_);
-            // 有界等待（TwoStageHandler 同款防御）：测试断言失败会提前
+            // 有界等待：测试断言失败会提前
             // 返回、漏掉 release()，无界等待把一次普通 flake 拖成析构
             // join 永久卡死（负载下曾实测挂死 2 小时）
             cv_.wait_for(lock, std::chrono::seconds(30),
@@ -421,67 +423,21 @@ bool wait_registered(falcon::daemon::rpc::JsonRpcServer* server, std::size_t n) 
     return server->websocket_client_count() == n;
 }
 
-// 两阶段 handler：第一阶段完成后停在 stage2 门等测试放行，随后以 Paused
-// 收尾——测试在两阶段间隙把任务从引擎移除，驱动「任务已不存在时的通知
-// 退化为仅 gid」分支
-class TwoStageHandler final : public IProtocolHandler {
+// 先于 RPC 桥接器接收完成事件，在桥接器查询快照前清理任务。
+// 不向已结束的传输会话注入第二个终态事件。
+class RemoveOnCompletion final : public IEventListener {
 public:
-    std::string protocol_name() const override { return "ws_twostage"; }
-    std::vector<std::string> supported_schemes() const override { return {"https"}; }
-    bool can_handle(const std::string& url) const override {
-        return url.rfind("https://", 0) == 0;
+    explicit RemoveOnCompletion(DownloadEngine& engine) : engine_(engine) {
+        engine_.add_listener(this);
     }
-    FileInfo get_file_info(const std::string& url, const DownloadOptions&) override {
-        FileInfo info;
-        info.url = url;
-        info.filename = "twostage.bin";
-        info.total_size = 1000;
-        info.supports_resume = false;
-        return info;
-    }
+    ~RemoveOnCompletion() override { engine_.remove_listener(this); }
 
-    void download(DownloadTask::Ptr task, IEventListener*) override {
-        task->set_status(TaskStatus::Downloading);
-        {
-            std::unique_lock<std::mutex> lock(mutex_);
-            stage1_.wait_for(lock, std::chrono::seconds(10),
-                             [this] { return stage1_go_.load(); });
-        }
-        // 第一阶段终点：Complete 通知（此时任务仍在引擎）
-        task->set_status(TaskStatus::Completed);
-        {
-            std::unique_lock<std::mutex> lock(mutex_);
-            stage2_.wait_for(lock, std::chrono::seconds(10),
-                             [this] { return stage2_go_.load(); });
-        }
-        // 第二阶段终点：Pause 通知（此时任务已被引擎移除——
-        // set_status 无终态守卫，保留的 Ptr 仍可触发状态变化）
-        task->set_status(TaskStatus::Paused);
-    }
-
-    void pause(DownloadTask::Ptr task) override { task->set_status(TaskStatus::Paused); }
-    void resume(DownloadTask::Ptr task, IEventListener*) override {
-        task->set_status(TaskStatus::Downloading);
-    }
-    void cancel(DownloadTask::Ptr task) override { task->set_status(TaskStatus::Cancelled); }
-
-    bool supports_resume() const override { return false; }
-
-    void go_stage1() {
-        stage1_go_.store(true);
-        stage1_.notify_all();
-    }
-    void go_stage2() {
-        stage2_go_.store(true);
-        stage2_.notify_all();
+    void on_status_changed(TaskId, TaskStatus, TaskStatus next) override {
+        if (next == TaskStatus::Completed) engine_.remove_finished_tasks();
     }
 
 private:
-    std::mutex mutex_;
-    std::condition_variable stage1_;
-    std::condition_variable stage2_;
-    std::atomic<bool> stage1_go_{false};
-    std::atomic<bool> stage2_go_{false};
+    DownloadEngine& engine_;
 };
 
 } // namespace
@@ -928,11 +884,13 @@ TEST(WsServerTest, WsDownloadStartEmittedFromPreparingTransition) {
 TEST(WsServerTest, WsProgressPushResumesAfterThrottleInterval) {
     auto handler = std::make_unique<BlockingHandler>();
     auto* handler_ptr = handler.get();
-    // 节流 50ms：第一步推送后睡 120ms（>50ms），第二步应再次推送
+    // 桥接节流 50ms；但 session 进度要穿过真实任务的
+    // progress_interval_ms（默认 500ms）节流才轮到桥接，两步间隔必须
+    // 同时大于两者，否则第二条在 DownloadTask::update_progress 就被丢掉
     ServerHarness h("", std::chrono::milliseconds{50});
     h.engine.register_handler(std::move(handler));
 
-    handler_ptr->set_progress_steps({{0.25f, 250, 120}, {0.50f, 500, 0}});
+    handler_ptr->set_progress_steps({{0.25f, 250, 600}, {0.50f, 500, 0}});
 
     WsTestClient client;
     ASSERT_TRUE(client.connect(h.server->port()));
@@ -955,13 +913,19 @@ TEST(WsServerTest, WsProgressPushResumesAfterThrottleInterval) {
 }
 
 TEST(WsServerTest, WsNotificationAfterEngineRemovalDegradesToGidOnly) {
-    auto handler = std::make_unique<TwoStageHandler>();
+    DownloadEngine engine;
+    RemoveOnCompletion cleanup(engine);
+    falcon::daemon::rpc::JsonRpcServerConfig cfg;
+    cfg.listen_port = 0;
+    cfg.bind_address = "127.0.0.1";
+    falcon::daemon::rpc::JsonRpcServer server(&engine, cfg);
+    auto handler = std::make_unique<BlockingHandler>();
     auto* handler_ptr = handler.get();
-    ServerHarness h;
-    h.engine.register_handler(std::move(handler));
+    engine.register_handler(std::move(handler));
+    server.start();
 
     WsTestClient client;
-    ASSERT_TRUE(client.connect(h.server->port()));
+    ASSERT_TRUE(client.connect(server.port()));
 
     json req = {{"jsonrpc", "2.0"},
                 {"id", 1},
@@ -969,20 +933,12 @@ TEST(WsServerTest, WsNotificationAfterEngineRemovalDegradesToGidOnly) {
                 {"params", json::array({json::array({"https://example.com/two.bin"})})}};
     ASSERT_TRUE(client.send_frame(WS_OP_TEXT, req.dump()));
 
-    ASSERT_TRUE(client.read_notification("falcon.task.started", 5000).has_value());
-    handler_ptr->go_stage1();
-
-    // 第一阶段终点：任务仍在引擎，Complete 通知携带完整进度快照
+    auto started = client.read_notification("falcon.task.started", 5000);
+    handler_ptr->release();
+    ASSERT_TRUE(started.has_value());
+    EXPECT_TRUE((*started)["params"][0].contains("status"));
     auto complete = client.read_notification("falcon.task.completed", 5000);
     ASSERT_TRUE(complete.has_value());
-    const std::string gid = (*complete)["params"][0]["gid"];
-    EXPECT_TRUE((*complete)["params"][0].contains("status"));
-    EXPECT_EQ(h.engine.remove_finished_tasks(), std::size_t{1});
-
-    handler_ptr->go_stage2();
-    // 第二阶段终点：任务已不在引擎，Pause 通知退化为仅 gid
-    auto pause = client.read_notification("falcon.task.paused", 5000);
-    ASSERT_TRUE(pause.has_value());
-    EXPECT_EQ((*pause)["params"][0]["gid"], gid);
-    EXPECT_FALSE((*pause)["params"][0].contains("status"));
+    EXPECT_EQ((*complete)["params"][0]["gid"], (*started)["params"][0]["gid"]);
+    EXPECT_FALSE((*complete)["params"][0].contains("status"));
 }

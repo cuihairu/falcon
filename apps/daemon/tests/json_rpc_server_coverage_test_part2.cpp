@@ -1,4 +1,5 @@
 #include "json_rpc_server_coverage_test_common.hpp"
+#include <falcon/legacy_test_session.hpp>
 
 namespace {
 
@@ -439,7 +440,8 @@ TEST_F(JsonRpcCoverageTest, StatusMappingForAllTaskStates) {
     };
 
     for (const auto& c : cases) {
-        auto task = engine_.add_task("test://local/state");
+        auto task = engine_.add_task("test://local/state-" +
+                                     std::to_string(static_cast<int>(c.status)));
         ASSERT_TRUE(task);
         task->set_status(c.status);
         auto parsed = call("falcon.task.get", json::array({gid_of(task->id())}));
@@ -730,7 +732,8 @@ TEST_F(JsonRpcCoverageTest, RemoveDownloadResultUnknownGidIsError) {
 
 // A handler whose download() blocks until the test releases it, so the task
 // stays Downloading (active) for the duration of an RPC call.
-class HangingHandler final : public falcon::IProtocolHandler {
+class HangingHandler final : public falcon::IProtocolHandler,
+                             public falcon::test::LegacyTestHandlerMixin<HangingHandler> {
 public:
     std::string protocol_name() const override { return "hang"; }
 
