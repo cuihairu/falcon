@@ -234,13 +234,21 @@ public:
         running_.store(false);
 
         if (listen_fd_ >= 0) {
+#ifdef _WIN32
             close_socket(listen_fd_);
-            listen_fd_ = -1;
+#else
+            // Closing a descriptor on another thread need not wake accept().
+            ::shutdown(listen_fd_, SHUT_RDWR);
+#endif
         }
 
         if (accept_thread_.joinable()) {
             accept_thread_.join();
         }
+#ifndef _WIN32
+        if (listen_fd_ >= 0) close_socket(listen_fd_);
+#endif
+        listen_fd_ = -1;
 
         for (auto& t : client_threads_) {
             if (t.joinable()) {

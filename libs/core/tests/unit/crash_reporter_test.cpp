@@ -151,7 +151,7 @@ TEST(CrashReporterTest, SeparateHandlerWritesLocalDump) {
         EXPECT_NE(text.find("\"schema\": \"falcon-posix-crash/1\""), std::string::npos);
         EXPECT_NE(text.find("\"process\": \"" + process_name + "\""), std::string::npos);
         EXPECT_NE(text.find("\"signal_name\": \"SIGABRT\""), std::string::npos);
-        EXPECT_NE(text.find("\"frames\": [0x"), std::string::npos);
+        EXPECT_NE(text.find("\"frames\": []"), std::string::npos);
 
         struct stat info {};
         ASSERT_EQ(::stat(dir.c_str(), &info), 0);

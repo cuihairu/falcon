@@ -776,10 +776,13 @@ TEST_F(CloudStorageCovLocalTest, LightweightPluginsRecognizeAndParseTitle) {
         auto result = manager.handle_share_link(entry.first);
         EXPECT_EQ(result.platform_name, entry.second.first) << "URL: " << entry.first;
         EXPECT_TRUE(result.recognized) << "URL: " << entry.first;
-        EXPECT_FALSE(result.success) << "URL: " << entry.first;
+        const bool direct = entry.first == gdrive_ || entry.first == onedrive_ ||
+                            entry.first == dropbox_;
+        EXPECT_EQ(result.success, direct) << "URL: " << entry.first;
         ASSERT_EQ(result.files.size(), 1u) << "URL: " << entry.first;
         EXPECT_EQ(result.files[0].name, entry.second.second) << "URL: " << entry.first;
-        EXPECT_FALSE(result.error_message.empty()) << "URL: " << entry.first;
+        EXPECT_EQ(result.error_message.empty(), direct) << "URL: " << entry.first;
+        if (direct) EXPECT_FALSE(result.files[0].download_url.empty()) << entry.first;
     }
 }
 

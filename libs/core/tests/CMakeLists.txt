@@ -103,7 +103,8 @@ add_test_includes(falcon_split_tests)
 # Register with CTest
 # ============================================================================
 include(GoogleTest)
-gtest_discover_tests(falcon_core_tests)
+# Engine fixtures reserve common output names in the test working directory.
+gtest_discover_tests(falcon_core_tests PROPERTIES RESOURCE_LOCK core_test_outputs)
 gtest_discover_tests(falcon_split_tests)
 
 add_executable(falcon_task_manager_scheduler_tests

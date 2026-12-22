@@ -131,7 +131,7 @@ std::string read_file(const std::string& path) {
 /// 自托管 sshd 夹具：起停系统 sshd（非 root、高位端口、临时目录）。
 class SshdFixture {
 public:
-    bool setup() {
+    bool setup(bool track_subsystem = false) {
         const std::string sshd = find_executable("sshd");
         const std::string sftp_server = find_executable("sftp-server");
         if (sshd.empty() || sftp_server.empty()) return false;
@@ -143,7 +143,7 @@ public:
                     ("falcon_sftp_sshd_" +
                      std::to_string(::getpid()) + "_" +
                      std::to_string(counter.fetch_add(1)));
-            if (try_setup_once(sshd, sftp_server)) return true;
+            if (try_setup_once(sshd, sftp_server, track_subsystem)) return true;
             teardown();
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
@@ -151,7 +151,7 @@ public:
     }
 
     bool try_setup_once(const std::string& sshd,
-                        const std::string& sftp_server) {
+                        const std::string& sftp_server, bool track_subsystem) {
         pid_ = 0;
         last_log_.clear();
         std::error_code ec0;
@@ -192,6 +192,18 @@ public:
             std::ofstream out(remote_path_, std::ios::binary | std::ios::trunc);
             out.write(content_.data(), static_cast<std::streamsize>(content_.size()));
         }
+        // OpenSSH can put the active subsystem in its own process group.
+        // Track the exec'd server for the interruption test only.
+        std::string subsystem = sftp_server;
+        if (track_subsystem) {
+            subsystem = (base_ / "run" / "start-sftp").string();
+            std::ofstream script(subsystem);
+            script << "#!/bin/sh\n"
+                   << "echo $$ > \"$(dirname \"$0\")/sftp.pid\"\n"
+                   << "exec \"" << sftp_server << "\"\n";
+            script.close();
+            if (!script || chmod(subsystem.c_str(), 0700) != 0) return false;
+        }
         chmod(auth_keys.c_str(), 0600);
         chmod((base_ / "home" / ".ssh").c_str(), 0700);
         chmod((base_ / "home").c_str(), 0700);
@@ -210,7 +222,7 @@ public:
                 << "PermitRootLogin no\n"
                 << "UsePAM no\n"
                 << "StrictModes no\n"
-                << "Subsystem sftp " << sftp_server << "\n";
+                << "Subsystem sftp " << subsystem << "\n";
         }
 
         const std::string pid_file = (base_ / "run" / "sshd.pid").string();
@@ -251,6 +263,12 @@ public:
             (void)::kill(pid_, SIGKILL);
             pid_ = 0;
         }
+    }
+
+    bool interrupt_subsystem() const {
+        std::ifstream input(base_ / "run" / "sftp.pid");
+        pid_t pid = 0;
+        return (input >> pid) && pid > 1 && ::kill(pid, SIGKILL) == 0;
     }
 
     ~SshdFixture() { teardown(); }
@@ -440,7 +458,7 @@ TEST(SftpSshdIntegration, SessionAuthFailureReleasesFlowAndWriteBudgets) {
 
 TEST(SftpSshdIntegration, SessionReadInterruptionReleasesChannelAndBudgets) {
     SshdFixture sshd;
-    if (!sshd.setup())
+    if (!sshd.setup(/*track_subsystem=*/true))
         GTEST_SKIP() << "sshd integration unavailable: " << sshd.debug_log();
     ASSERT_TRUE(sshd.set_remote_content(std::string(16 * 1024 * 1024, 'R')));
 
@@ -494,6 +512,7 @@ TEST(SftpSshdIntegration, SessionReadInterruptionReleasesChannelAndBudgets) {
         progressed = changed.wait_for(lock, std::chrono::seconds(10),
                                       [&] { return saw_progress; });
     }
+    if (progressed) EXPECT_TRUE(sshd.interrupt_subsystem());
     sshd.stop();
     worker.join();
     ASSERT_TRUE(progressed) << "SFTP session made no progress before timeout";
