@@ -101,8 +101,8 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         # apt 镜像偶发慢（run 46752783646 的 clang job：同步骤 gcc 通过、
         # clang 5 分钟贴帽被杀，纯传输抖动非构建慢），5 分钟零余量；
-        # 放宽到 10 分钟吸收镜像窗口，正常路径仍 <1 分钟不受影响
-        timeout-minutes: 10
+        # 镜像持续低速时给安装留出 20 分钟，避免大包下载中途超时
+        timeout-minutes: 20
         run: |
           sudo apt-get update
           # libgtest-dev：GTest 缺席时 Dependencies.cmake 会静默跳过全部
@@ -602,6 +602,8 @@ jobs:
         run: >
           cmake -B ${{ github.workspace }}/build-desktop
           -DCMAKE_BUILD_TYPE=Release
+          "-DCMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /Zi"
+          "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/DEBUG:FULL /OPT:REF /OPT:ICF /INCREMENTAL:NO"
           -DCMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/vcpkg/scripts/buildsystems/vcpkg.cmake
           -DVCPKG_TARGET_TRIPLET=${{ matrix.vcpkg-triplet }}
           -DVCPKG_MANIFEST_FEATURES=desktop
