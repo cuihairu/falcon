@@ -582,6 +582,144 @@ TEST_F(HttpHandlerEdgesTest, RangePublishTestPointsCanBeHeldIndependently) {
     EXPECT_EQ(failure, nullptr);
     EXPECT_EQ(readFile(parameters.output_path), response.body);
 }
+
+TEST_F(HttpHandlerEdgesTest, RangeFinalPublishIsMutuallyExclusiveWithPauseCancel) {
+    TempDir dir;
+    FakeResponse response;
+    response.body = std::string(2 * 1024 * 1024, 'q');
+    response.support_range = true;
+    server().set_response("/range-final-barrier", response);
+    const auto expected_sha = FileHasher::calculate(
+        response.body.data(), response.body.size(), HashAlgorithm::SHA256);
+
+    for (bool cancel : {false, true}) {
+        for (bool inside : {false, true}) {
+            SCOPED_TRACE(cancel);
+            SCOPED_TRACE(inside);
+            const std::string tag = std::string(cancel ? "c" : "p") +
+                                    (inside ? "-inside" : "-before");
+            TransferSessionParameters parameters;
+            parameters.task = {"range-final-publish", 1};
+            parameters.generation = 1;
+            parameters.url = server().url("/range-final-barrier");
+            parameters.output_path = dir.file(tag + ".bin");
+            parameters.options.resume_enabled = true;
+            parameters.options.max_connections = 4;
+            parameters.options.min_segment_size = 1024 * 1024;
+            parameters.file_info.url = parameters.url;
+            parameters.file_info.total_size = response.body.size();
+            parameters.file_info.supports_resume = true;
+            parameters.file_info.expected_sha256 = expected_sha;
+
+            auto session = handler()->create_session(parameters);
+            ASSERT_NE(session, nullptr);
+
+            std::mutex mutex;
+            std::condition_variable changed;
+            bool reached = false, release = false;
+            const auto target = inside ? falcon::detail::PublishTestPoint::InsideBarrier
+                                       : falcon::detail::PublishTestPoint::BeforeBarrier;
+            falcon::detail::set_publish_test_callback([&](auto point) {
+                if (point != target) return;
+                std::unique_lock<std::mutex> lock(mutex);
+                reached = true;
+                changed.notify_all();
+                changed.wait(lock, [&] { return release; });
+            });
+            struct Reset {
+                ~Reset() { falcon::detail::set_publish_test_callback({}); }
+            } reset;
+
+            TransferEventGate gate(parameters.task, parameters.generation,
+                                   [](const TransferEvent&) {});
+            TransferEventEmitter emitter(parameters.task, parameters.generation, gate);
+            TransferWriteBarrier writes;
+            std::atomic<bool> stopped{false}, returned{false};
+            std::exception_ptr failure;
+            std::thread worker([&] {
+                try { session->run(emitter, writes, [&] { return stopped.load(); }); }
+                catch (...) { failure = std::current_exception(); }
+            });
+            {
+                std::unique_lock<std::mutex> lock(mutex);
+                EXPECT_TRUE(changed.wait_for(lock, std::chrono::seconds(30),
+                                             [&] { return reached; }));
+            }
+            std::thread stopper([&] {
+                stopped.store(true);
+                if (cancel) writes.cancel_and_wait();
+                else writes.pause_and_wait();
+                returned.store(true);
+            });
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+            while (!writes.closed() && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::yield();
+            EXPECT_TRUE(writes.closed());
+            EXPECT_FALSE(std::filesystem::exists(parameters.output_path));
+            if (inside) EXPECT_FALSE(returned.load());
+
+            // 屏障已关闭：旧会话的提交回调必须被整体拒绝，回调体不得执行。
+            bool late_commit = false;
+            EXPECT_FALSE(writes.write([&] { late_commit = true; }));
+            EXPECT_FALSE(late_commit);
+
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                release = true;
+                changed.notify_all();
+            }
+            stopper.join();
+            worker.join();
+            EXPECT_TRUE(returned.load());
+            EXPECT_EQ(failure, nullptr);
+            // before：提交在入口被拒，成品从未出现；inside：提交先入屏障，正常落地。
+            EXPECT_EQ(std::filesystem::exists(parameters.output_path), inside);
+            if (inside) EXPECT_EQ(readFile(parameters.output_path), response.body);
+
+            // 恢复走新代次：新鲜屏障 + 新事件门，端到端只发布一次。
+            TransferSessionParameters resumed = parameters;
+            resumed.generation = parameters.generation + 1;
+            resumed.output_path = dir.file(tag + "-resumed.bin");
+            auto resumed_session = handler()->create_session(resumed);
+            ASSERT_NE(resumed_session, nullptr);
+            std::vector<TransferEvent> resumed_events;
+            TransferEventGate resumed_gate(resumed.task, resumed.generation,
+                [&](const TransferEvent& event) { resumed_events.push_back(event); });
+            // 旧代次的事件进不了新代次的门。
+            TransferEvent stale;
+            stale.task = parameters.task;
+            stale.generation = parameters.generation;
+            stale.sequence = 1;
+            stale.kind = TransferEventKind::Progress;
+            stale.downloaded = 1;
+            stale.total = response.body.size();
+            EXPECT_FALSE(resumed_gate.publish(stale));
+
+            TransferEventEmitter resumed_emitter(resumed.task, resumed.generation,
+                                                resumed_gate);
+            TransferWriteBarrier fresh_writes;
+            resumed_session->run(resumed_emitter, fresh_writes, [] { return false; });
+
+            EXPECT_EQ(readFile(resumed.output_path), response.body);
+            ASSERT_FALSE(resumed_events.empty());
+            EXPECT_EQ(resumed_events.back().kind, TransferEventKind::Completed);
+            EXPECT_EQ(resumed_events.back().generation, resumed.generation);
+            EXPECT_EQ(std::count_if(resumed_events.begin(), resumed_events.end(),
+                                    [](const TransferEvent& event) {
+                                        return event.kind == TransferEventKind::Completed;
+                                    }),
+                      1);
+
+            // 旧回调此时既不能改写新代次成品，也不能覆盖新状态。
+            bool zombie_commit = false;
+            EXPECT_FALSE(writes.write([&] { zombie_commit = true; }));
+            EXPECT_FALSE(zombie_commit);
+            EXPECT_EQ(readFile(resumed.output_path), response.body);
+            if (inside) EXPECT_EQ(readFile(parameters.output_path), response.body);
+            else EXPECT_FALSE(std::filesystem::exists(parameters.output_path));
+        }
+    }
+}
 #endif
 
 TEST_F(HttpHandlerEdgesTest, NativeStreamSessionPublishesVerifiedOutput) {
