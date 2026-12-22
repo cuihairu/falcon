@@ -455,6 +455,82 @@ TEST_F(HttpHandlerEdgesTest, NativeStreamRetriesAndCancelsBackoff) {
 }
 
 #if FALCON_FAILURE_INJECTION
+TEST_F(HttpHandlerEdgesTest, StreamFinalPublishUsesAttemptWriteBarrier) {
+    TempDir dir;
+    FakeResponse response;
+    response.body = "validated-stream-output";
+    server().set_response("/stream-publish-barrier", response);
+    for (bool cancel : {false, true}) {
+        for (bool inside : {false, true}) {
+            SCOPED_TRACE(cancel);
+            SCOPED_TRACE(inside);
+            TransferSessionParameters parameters;
+            parameters.task = {"stream-publish", 1};
+            parameters.generation = 1;
+            parameters.url = server().url("/stream-publish-barrier");
+            parameters.output_path = dir.file(std::to_string(cancel) + "-" +
+                                              std::to_string(inside) + ".bin");
+            parameters.options.resume_enabled = false;
+            parameters.options.max_connections = 1;
+            parameters.file_info.expected_sha256 = FileHasher::calculate(
+                response.body.data(), response.body.size(), HashAlgorithm::SHA256);
+            auto session = handler()->create_session(parameters);
+            ASSERT_NE(session, nullptr);
+            TransferWriteBarrier writes;
+            std::atomic<bool> stopped{false}, returned{false};
+            std::mutex mutex;
+            std::condition_variable changed;
+            bool reached = false, release = false;
+            const auto target = inside ? falcon::detail::PublishTestPoint::InsideBarrier
+                                       : falcon::detail::PublishTestPoint::BeforeBarrier;
+            falcon::detail::set_publish_test_callback([&](auto point) {
+                if (point != target) return;
+                std::unique_lock<std::mutex> lock(mutex);
+                reached = true;
+                changed.notify_all();
+                changed.wait(lock, [&] { return release; });
+            });
+            struct Reset {
+                ~Reset() { falcon::detail::set_publish_test_callback({}); }
+            } reset;
+            TransferEventGate gate(parameters.task, parameters.generation, [](const auto&) {});
+            TransferEventEmitter emitter(parameters.task, parameters.generation, gate);
+            std::exception_ptr failure;
+            std::thread worker([&] {
+                try { session->run(emitter, writes, [&] { return stopped.load(); }); }
+                catch (...) { failure = std::current_exception(); }
+            });
+            {
+                std::unique_lock<std::mutex> lock(mutex);
+                EXPECT_TRUE(changed.wait_for(lock, std::chrono::seconds(10),
+                                             [&] { return reached; }));
+            }
+            std::thread stopper([&] {
+                stopped.store(true);
+                if (cancel) writes.cancel_and_wait();
+                else writes.pause_and_wait();
+                returned.store(true);
+            });
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+            while (!writes.closed() && std::chrono::steady_clock::now() < deadline)
+                std::this_thread::yield();
+            EXPECT_TRUE(writes.closed());
+            EXPECT_FALSE(std::filesystem::exists(parameters.output_path));
+            if (inside) EXPECT_FALSE(returned.load());
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                release = true;
+                changed.notify_all();
+            }
+            stopper.join();
+            worker.join();
+            EXPECT_TRUE(returned.load());
+            EXPECT_EQ(failure, nullptr);
+            EXPECT_EQ(std::filesystem::exists(parameters.output_path), inside);
+        }
+    }
+}
+
 TEST_F(HttpHandlerEdgesTest, RangePublishTestPointsCanBeHeldIndependently) {
     TempDir dir;
     FakeResponse response;

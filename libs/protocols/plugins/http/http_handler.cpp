@@ -562,9 +562,14 @@ private:
         }
         std::string error;
         falcon::detail::visit_publish_test_point(falcon::detail::PublishTestPoint::BeforeBarrier);
-        if (!OutputCommitter::commit(temp_path, parameters_.output_path, &error))
-            throw FileIOException("Cannot publish HTTP output: " + error);
-        std::filesystem::remove(checkpoint_path, checkpoint_error);
+        if (cancelled()) return;
+        if (!writes.write([&] {
+                falcon::detail::visit_publish_test_point(falcon::detail::PublishTestPoint::InsideBarrier);
+                if (!OutputCommitter::commit(temp_path, parameters_.output_path, &error))
+                    throw FileIOException("Cannot publish HTTP output: " + error);
+                std::filesystem::remove(checkpoint_path, checkpoint_error);
+            })) return;
+        if (cancelled()) return;
         events.emit(TransferEventKind::OutputReady, context.downloaded,
                     parameters_.file_info.total_size, 0, parameters_.output_path);
         events.emit(TransferEventKind::Progress, actual_size, actual_size, 0);
