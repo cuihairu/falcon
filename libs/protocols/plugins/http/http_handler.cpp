@@ -754,10 +754,12 @@ public:
         } catch (...) {
             finished.store(true, std::memory_order_release);
             controller.join();
+            task->set_listener(nullptr);
             throw;
         }
         finished.store(true, std::memory_order_release);
         controller.join();
+        task->set_listener(nullptr);
 
         if (cancelled() || task->status() == TaskStatus::Cancelled ||
             task->status() == TaskStatus::Paused) return;
