@@ -214,7 +214,11 @@ HttpStreamCheckpoint read_http_stream_checkpoint(
     const auto size = std::filesystem::file_size(temp, ec);
     if (!in.eof() || !is_strong_etag(record.etag) || record.prefix == 0 ||
         record.prefix >= record.total || ec || size < record.prefix ||
-        scope != url_scope_fingerprint(parameters.url)) return {};
+        scope != url_scope_fingerprint(parameters.url) ||
+        (parameters.file_info.total_size != 0 &&
+         parameters.file_info.total_size != record.total) ||
+        (is_strong_etag(parameters.file_info.etag) &&
+         parameters.file_info.etag != record.etag)) return {};
     return record;
 }
 
@@ -228,6 +232,7 @@ struct HttpStreamContext {
     Bytes checkpointed = 0;
     HttpStreamCheckpoint resume;
     http::RangeReader* range_reader = nullptr;
+    bool resume_version_changed = false;
     const std::function<bool()>* cancelled = nullptr;
     Bytes downloaded = 0;
     Bytes last_reported = 0;
@@ -424,7 +429,10 @@ private:
             range_spec = requested.curl_spec();
             range_reader.emplace(requested, resume.total,
                 [&](const std::uint8_t* data, std::size_t length) {
-                    if (context.response_headers.etag != resume.etag) return false;
+                    if (context.response_headers.etag != resume.etag) {
+                        context.resume_version_changed = true;
+                        return false;
+                    }
                     return http_stream_write_callback(
                         reinterpret_cast<char*>(const_cast<std::uint8_t*>(data)),
                         1, length, &context) == length;
@@ -463,12 +471,29 @@ private:
         }
         output->flush_durable();
         output.reset();
-        if (range_reader && !range_reader->finish())
-            throw NetworkException("HTTP stream resume range rejected");
-        if (result != CURLE_OK)
-            throw NetworkException(std::string("CURL error: ") + curl_easy_strerror(result));
         long response_code = 0;
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response_code);
+        if (range_reader && !range_reader->finish()) {
+            const auto failure = range_reader->failure();
+            const bool incompatible = context.resume_version_changed ||
+                response_code == 200 || response_code == 416 ||
+                failure == http::RangeReadFailure::MissingContentRange ||
+                failure == http::RangeReadFailure::MalformedContentRange ||
+                failure == http::RangeReadFailure::RangeMismatch ||
+                failure == http::RangeReadFailure::TotalMismatch ||
+                (result == CURLE_OK && failure == http::RangeReadFailure::BodyLengthMismatch);
+            if (incompatible && !writes.write([&] {
+                    std::filesystem::remove(checkpoint_path);
+                    std::filesystem::resize_file(temp_path, 0);
+                })) return;
+            if (response_code >= 400 && response_code != 416)
+                throw NetworkException("HTTP error: " + std::to_string(response_code));
+            throw NetworkException("HTTP stream resume range rejected");
+        }
+        if (result != CURLE_OK)
+            throw NetworkException(std::string("CURL error: ") + curl_easy_strerror(result));
+        if (!resume.prefix && response_code == 206)
+            throw DownloadFailedException("Unexpected partial response to full HTTP stream");
         if (response_code < 200 || response_code >= 300)
             throw NetworkException("HTTP error: " + std::to_string(response_code));
 

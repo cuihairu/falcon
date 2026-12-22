@@ -288,6 +288,68 @@ TEST_F(HttpHandlerEdgesTest, NativeStreamResumesOnlyMissingSuffix) {
     EXPECT_FALSE(std::filesystem::exists(temp + ".stream-checkpoint"));
 }
 
+TEST_F(HttpHandlerEdgesTest, NativeStreamRejectsIncompatibleResumeBeforePublishing) {
+    TempDir dir;
+    const std::string body = std::string(4096, 'n');
+    for (int mode = 0; mode < 3; ++mode) {
+        SCOPED_TRACE(mode);
+        const auto path = "/invalid-resume-" + std::to_string(mode);
+        FakeResponse response;
+        response.body = body;
+        response.headers.emplace_back("ETag", mode == 0 ? "\"new\"" : "\"old\"");
+        response.support_range = mode == 0;
+        if (mode == 2) {
+            response.status = 206;
+            response.body = body.substr(1024);
+            response.headers.emplace_back("Content-Range", "bytes 0-3071/4096");
+        }
+        server().set_response(path, response);
+        TransferSessionParameters parameters;
+        parameters.task = {"invalid-resume", static_cast<TaskId>(mode + 1)};
+        parameters.generation = 1;
+        parameters.url = server().url(path);
+        parameters.output_path = dir.file("invalid-" + std::to_string(mode) + ".bin");
+        parameters.options.resume_enabled = true;
+        parameters.options.pull_multi_source = true;
+        parameters.options.max_connections = 1;
+        parameters.file_info.total_size = body.size();
+        parameters.file_info.supports_resume = true;
+        const auto temp = parameters.output_path + ".falcon.tmp";
+        writeFile(temp, std::string(1024, 'o'));
+        {
+            std::ofstream record(temp + ".stream-checkpoint");
+            record << 1024 << ' ' << body.size() << ' '
+                   << std::quoted(FileHasher::calculate(parameters.url.data(), parameters.url.size(),
+                                                        HashAlgorithm::SHA256))
+                   << ' ' << std::quoted(std::string("\"old\"")) << '\n';
+        }
+        auto session = handler()->create_session(parameters);
+        ASSERT_NE(session, nullptr);
+        TransferWriteBarrier writes;
+        TransferEventGate gate(parameters.task, parameters.generation, [](const auto&) {});
+        TransferEventEmitter emitter(parameters.task, parameters.generation, gate);
+        EXPECT_THROW(session->run(emitter, writes, [] { return false; }), NetworkException);
+        EXPECT_FALSE(std::filesystem::exists(parameters.output_path));
+        EXPECT_FALSE(std::filesystem::exists(temp + ".stream-checkpoint"));
+        EXPECT_EQ(std::filesystem::file_size(temp), 0U);
+
+        response.status = 200;
+        response.body = body;
+        response.headers = {{"ETag", "\"new\""}};
+        server().set_response(path, response);
+        ++parameters.generation;
+        session = handler()->create_session(parameters);
+        TransferWriteBarrier retry_writes;
+        TransferEventGate retry_gate(parameters.task, parameters.generation, [](const auto&) {});
+        TransferEventEmitter retry_events(parameters.task, parameters.generation, retry_gate);
+        ASSERT_NO_THROW(session->run(retry_events, retry_writes, [] { return false; }));
+        EXPECT_EQ(readFile(parameters.output_path), body);
+        auto requests = server().requests();
+        ASSERT_FALSE(requests.empty());
+        EXPECT_EQ(requests.back().headers.count("range"), 0U);
+    }
+}
+
 TEST_F(HttpHandlerEdgesTest, NativeStreamSessionPublishesVerifiedOutput) {
     TempDir dir;
     FakeResponse response;
