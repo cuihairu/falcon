@@ -310,6 +310,7 @@ TEST_F(HttpHandlerEdgesTest, NativeStreamRejectsIncompatibleResumeBeforePublishi
         parameters.url = server().url(path);
         parameters.output_path = dir.file("invalid-" + std::to_string(mode) + ".bin");
         parameters.options.resume_enabled = true;
+        parameters.options.max_retries = 0;
         parameters.options.pull_multi_source = true;
         parameters.options.max_connections = 1;
         parameters.file_info.total_size = body.size();
@@ -348,6 +349,109 @@ TEST_F(HttpHandlerEdgesTest, NativeStreamRejectsIncompatibleResumeBeforePublishi
         ASSERT_FALSE(requests.empty());
         EXPECT_EQ(requests.back().headers.count("range"), 0U);
     }
+}
+
+TEST_F(HttpHandlerEdgesTest, NativeStreamRetriesAndCancelsBackoff) {
+    TempDir dir;
+    FakeResponse response;
+    response.body = std::string(3 * 1024 * 1024, 'z');
+    response.support_range = true;
+    response.headers.emplace_back("ETag", "\"retry-v1\"");
+    response.headers.emplace_back("Accept-Ranges", "bytes");
+    response.if_range_guard = "\"retry-v1\"";
+    server().set_response("/native-retry", response);
+    server().set_abort_after("/native-retry", 2 * 1024 * 1024);
+    TransferSessionParameters parameters;
+    parameters.task = {"retry-node", 1};
+    parameters.generation = 1;
+    parameters.url = server().url("/native-retry");
+    parameters.output_path = dir.file("retry.bin");
+    parameters.options.resume_enabled = true;
+    parameters.options.pull_multi_source = true;
+    parameters.options.max_connections = 1;
+    parameters.options.max_retries = 1;
+    parameters.options.retry_delay_seconds = 0;
+    parameters.file_info.total_size = response.body.size();
+    parameters.file_info.supports_resume = true;
+    auto session = handler()->create_session(parameters);
+    ASSERT_NE(session, nullptr);
+    int completed = 0;
+    TransferEventGate gate(parameters.task, parameters.generation,
+        [&](const TransferEvent& event) {
+            if (event.kind == TransferEventKind::Completed) ++completed;
+        });
+    TransferEventEmitter emitter(parameters.task, parameters.generation, gate);
+    TransferWriteBarrier writes;
+    ASSERT_NO_THROW(session->run(emitter, writes, [] { return false; }));
+    EXPECT_EQ(readFile(parameters.output_path), response.body);
+    EXPECT_EQ(completed, 1);
+    EXPECT_EQ(server().count_requests("/native-retry", "GET"), 2U);
+
+    FakeResponse failure;
+    failure.status = 503;
+    server().set_response("/native-unavailable", failure);
+    parameters.url = server().url("/native-unavailable");
+    parameters.output_path = dir.file("unavailable.bin");
+    parameters.options.retry_delay_seconds = 0;
+    session = handler()->create_session(parameters);
+    TransferEventGate fail_gate(parameters.task, parameters.generation, [](const auto&) {});
+    TransferEventEmitter fail_events(parameters.task, parameters.generation, fail_gate);
+    TransferWriteBarrier fail_writes;
+    EXPECT_THROW(session->run(fail_events, fail_writes, [] { return false; }), NetworkException);
+    EXPECT_EQ(server().count_requests("/native-unavailable", "GET"), 2U);
+    EXPECT_FALSE(std::filesystem::exists(parameters.output_path));
+
+    server().set_response("/native-engine-failure", failure);
+    struct FailedCounter final : IEventListener {
+        std::atomic<int> failed{0};
+        void on_status_changed(TaskId, TaskStatus, TaskStatus next) override {
+            if (next == TaskStatus::Failed) ++failed;
+        }
+    } counter;
+    {
+        DownloadEngine engine;
+        engine.add_listener(&counter);
+        engine.register_handler(std::make_unique<protocols::HttpHandler>());
+        DownloadOptions options;
+        options.resume_enabled = false;
+        options.max_connections = 1;
+        options.max_retries = 1;
+        options.retry_delay_seconds = 0;
+        options.output_directory = dir.file("");
+        options.output_filename = "engine-failure.bin";
+        auto task = engine.add_task(server().url("/native-engine-failure"), options);
+        ASSERT_NE(task, nullptr);
+        ASSERT_TRUE(engine.start_task(task->id()));
+        ASSERT_TRUE(task->wait_for(std::chrono::seconds(10)));
+        EXPECT_EQ(task->status(), TaskStatus::Failed);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (counter.failed.load() == 0 && std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_EQ(counter.failed.load(), 1);
+    EXPECT_EQ(server().count_requests("/native-engine-failure", "GET"), 2U);
+
+    server().set_response("/native-cancel-backoff", failure);
+    parameters.url = server().url("/native-cancel-backoff");
+    parameters.output_path = dir.file("cancel-backoff.bin");
+    parameters.options.retry_delay_seconds = 10;
+    session = handler()->create_session(parameters);
+    TransferEventGate cancel_gate(parameters.task, parameters.generation, [](const auto&) {});
+    TransferEventEmitter cancel_events(parameters.task, parameters.generation, cancel_gate);
+    TransferWriteBarrier cancel_writes;
+    std::atomic<bool> cancelled{false};
+    std::thread canceller([&] {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        while (server().count_requests("/native-cancel-backoff", "GET") == 0 &&
+               std::chrono::steady_clock::now() < deadline)
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        cancelled.store(true);
+    });
+    EXPECT_NO_THROW(session->run(cancel_events, cancel_writes, [&] { return cancelled.load(); }));
+    canceller.join();
+    EXPECT_EQ(server().count_requests("/native-cancel-backoff", "GET"), 1U);
+    EXPECT_FALSE(std::filesystem::exists(parameters.output_path));
 }
 
 TEST_F(HttpHandlerEdgesTest, NativeStreamSessionPublishesVerifiedOutput) {

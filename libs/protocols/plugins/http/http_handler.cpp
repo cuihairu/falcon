@@ -195,6 +195,11 @@ bool recover_http_output(const TransferSessionParameters& parameters,
     return true;
 }
 
+class RetryableHttpStreamError final : public NetworkException {
+public:
+    using NetworkException::NetworkException;
+};
+
 struct HttpStreamCheckpoint {
     Bytes prefix = 0;
     Bytes total = 0;
@@ -233,6 +238,7 @@ struct HttpStreamContext {
     HttpStreamCheckpoint resume;
     http::RangeReader* range_reader = nullptr;
     bool resume_version_changed = false;
+    std::exception_ptr write_failure;
     const std::function<bool()>* cancelled = nullptr;
     Bytes downloaded = 0;
     Bytes last_reported = 0;
@@ -306,11 +312,15 @@ size_t http_stream_write_callback(char* data, size_t size, size_t count,
         if (parameters.bandwidth_budget &&
             !parameters.bandwidth_budget->consume(
                 chunk, std::chrono::hours(24), *context->cancelled)) return 0;
-        const bool committed = context->writes->write([&] {
-            context->output->write_at(context->downloaded, data + offset, chunk);
-            checkpoint_http_stream(*context, context->downloaded + chunk);
-        });
-        if (!committed) return 0;
+        try {
+            if (!context->writes->write([&] {
+                    context->output->write_at(context->downloaded, data + offset, chunk);
+                    checkpoint_http_stream(*context, context->downloaded + chunk);
+                })) return 0;
+        } catch (...) {
+            context->write_failure = std::current_exception();
+            return 0;
+        }
         offset += chunk;
         context->downloaded += chunk;
         const auto now = std::chrono::steady_clock::now();
@@ -380,13 +390,30 @@ public:
                     std::to_string(parameters_.task.task_id), host,
                 std::chrono::hours(24), cancelled, parameters_.flow_weight);
             if (!lease) return;
-            run_with_lease(events, writes, cancelled);
+            run_with_retries(events, writes, cancelled);
             return;
         }
-        run_with_lease(events, writes, cancelled);
+        run_with_retries(events, writes, cancelled);
     }
 
 private:
+    void run_with_retries(TransferEventEmitter& events, TransferWriteBarrier& writes,
+                          const std::function<bool()>& cancelled) {
+        for (std::size_t attempt = 0; !cancelled(); ++attempt) {
+            try {
+                run_with_lease(events, writes, cancelled);
+                return;
+            } catch (const RetryableHttpStreamError&) {
+                if (cancelled()) return;
+                if (attempt >= parameters_.options.max_retries) throw;
+                const auto delay = std::chrono::seconds(parameters_.options.retry_delay_seconds);
+                const auto deadline = std::chrono::steady_clock::now() + delay;
+                while (!cancelled() && std::chrono::steady_clock::now() < deadline)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+        }
+    }
+
     void run_with_lease(TransferEventEmitter& events, TransferWriteBarrier& writes,
                         const std::function<bool()>& cancelled) {
         const auto temp_path = parameters_.output_path + ".falcon.tmp";
@@ -469,6 +496,7 @@ private:
             output.reset();
             return;
         }
+        if (context.write_failure) std::rethrow_exception(context.write_failure);
         output->flush_durable();
         output.reset();
         long response_code = 0;
@@ -486,14 +514,22 @@ private:
                     std::filesystem::remove(checkpoint_path);
                     std::filesystem::resize_file(temp_path, 0);
                 })) return;
+            if (response_code >= 500)
+                throw RetryableHttpStreamError("HTTP error: " + std::to_string(response_code));
             if (response_code >= 400 && response_code != 416)
                 throw NetworkException("HTTP error: " + std::to_string(response_code));
-            throw NetworkException("HTTP stream resume range rejected");
+            throw RetryableHttpStreamError("HTTP stream resume range rejected");
         }
+        if (result == CURLE_PARTIAL_FILE || result == CURLE_RECV_ERROR ||
+            result == CURLE_SEND_ERROR || result == CURLE_OPERATION_TIMEDOUT ||
+            result == CURLE_COULDNT_CONNECT)
+            throw RetryableHttpStreamError(std::string("CURL error: ") + curl_easy_strerror(result));
         if (result != CURLE_OK)
             throw NetworkException(std::string("CURL error: ") + curl_easy_strerror(result));
         if (!resume.prefix && response_code == 206)
             throw DownloadFailedException("Unexpected partial response to full HTTP stream");
+        if (response_code >= 500)
+            throw RetryableHttpStreamError("HTTP error: " + std::to_string(response_code));
         if (response_code < 200 || response_code >= 300)
             throw NetworkException("HTTP error: " + std::to_string(response_code));
 
