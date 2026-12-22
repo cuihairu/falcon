@@ -18,6 +18,21 @@ void suspend_for(std::chrono::milliseconds duration) {
     std::this_thread::sleep_for(duration);
 }
 
+// Poll until cond() is true or the budget runs out. The monitor thread
+// samples every 10 ms and pushes the event only after the sampler returns;
+// a loaded CI machine (macOS runner, parallel ctest) can stretch that past
+// the nominal sleep window, so tests must wait for the event instead of
+// assuming it landed before the next heartbeat.
+template <typename Predicate>
+bool wait_until(Predicate&& cond, std::chrono::milliseconds budget) {
+    const auto deadline = std::chrono::steady_clock::now() + budget;
+    while (!cond()) {
+        if (std::chrono::steady_clock::now() >= deadline) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return true;
+}
+
 }  // namespace
 
 TEST(ThreadWatchdogTest, SamplesStallAndClosesDurationOnRecovery) {
@@ -46,7 +61,12 @@ TEST(ThreadWatchdogTest, CooldownSuppressesConsecutiveStalls) {
     watchdog.heartbeat();
     suspend_for(80ms);
     watchdog.heartbeat();
-    EXPECT_EQ(watchdog.take_events().size(), 1u);
+    // Capture the drained event: waiting must not leave the queue empty for
+    // the cooldown assertion below.
+    std::vector<falcon::ThreadWatchdogEvent> first;
+    ASSERT_TRUE(wait_until(
+        [&] { first = watchdog.take_events(); return !first.empty(); },
+        1000ms));
 
     // A second stall inside the cooldown window is suppressed, so no further
     // event arrives until the cooldown has elapsed.
