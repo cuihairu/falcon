@@ -479,6 +479,7 @@ if(FALCON_BUILD_UI_SANDBOX)
       Falcon::drives
       falcon_task_files
       falcon_daemon_rpc_client
+      Falcon::daemon_core
   )
   if(WIN32)
     target_link_libraries(falcon-ui-sandbox PRIVATE dwmapi)

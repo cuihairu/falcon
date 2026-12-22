@@ -58,6 +58,7 @@
 #include <QSettings>
 #include <QPlainTextEdit>
 #include <QThread>
+#include <QToolButton>
 #include <QVBoxLayout>
 #include <QVector>
 #include <cstdio>
@@ -831,6 +832,19 @@ int main(int argc, char** argv)
                     + "_" + speed_case.tag + ".png";
                 float_widget.grab().save(prefix);
                 std::printf("saved %s\n", qPrintable(prefix));
+                // 同档再抓展开态（速度条可见），供 ui-next 原型对齐走查
+                if (auto* capsule = float_widget.findChild<QToolButton*>(
+                        QStringLiteral("floatCompactButton"))) {
+                    capsule->setChecked(true);
+                    pump(8);
+                    const QString exp = out_dir + "/"
+                        + (theme_type == ThemeType::Light ? "light" : "dark")
+                        + "_" + speed_case.tag + "_expanded.png";
+                    float_widget.grab().save(exp);
+                    std::printf("saved %s\n", qPrintable(exp));
+                    capsule->setChecked(false);
+                    pump(4);
+                }
             }
         }
         return 0;

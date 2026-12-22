@@ -1305,8 +1305,10 @@
     var FS_PROGRESS = 0.57; // 演示进度
     function hexD() { return "M23 1 45 13.5 45 38.5 23 51 1 38.5 1 13.5Z"; }
     function capsuleD(end) {
-      return "M23 1 45 13.5 " + (end - 6) + " 13.5Q" + end + " 13.5 " + end + " 19.5 " +
-             end + " 32.5Q" + end + " 38.5 " + (end - 6) + " 38.5 45 38.5 23 51 1 38.5 1 13.5Z";
+      // 注意：quadTo 之后必须写显式 L——隐式坐标在 Q 之后会被解析为
+      // 隐式 Q（参数不足 → 路径在首个错误处截断，只渲染顶部一段）
+      return "M23 1 45 13.5 " + (end - 6) + " 13.5Q" + end + " 13.5 " + end + " 19.5L" +
+             end + " 32.5Q" + end + " 38.5 " + (end - 6) + " 38.5L45 38.5 23 51 1 38.5 1 13.5Z";
     }
     function waveD(phase) {
       var level = 51 - 50 * FS_PROGRESS;

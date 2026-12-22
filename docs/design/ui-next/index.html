@@ -990,10 +990,10 @@
       <!-- ===== Windows 悬浮速度窗 · 六边形紧凑形态（仅 Windows） ===== -->
       <section class="screen" data-screen="float-compact">
         <div class="page-head"><div><h1>Windows 悬浮速度窗 · 六边形紧凑形态</h1></div><div class="spacer"></div><span class="tag gray">Windows only</span></div>
-        <div class="tray-layout">
+        <div>
           <div class="section-card">
             <h3>收起态 · 仅六边形（46×52）</h3>
-            <div class="fs-state fs-active">
+            <div class="fs-state fs-active" style="display:flex;justify-content:center;padding:26px 12px">
               <div class="fs-mini">
                 <button type="button" class="fs-capsule" aria-label="显示下载速度" aria-expanded="false" title="点击显示速度，拖动移动位置">
                 <svg class="fs-hex" viewBox="0 0 46 52" width="46" height="52" role="img" aria-label="Falcon">
@@ -1028,7 +1028,7 @@
           </div>
           <div class="section-card">
             <h3>展开态 · 六边形 + 速度条（同一条外轮廓）</h3>
-            <div class="fs-state fs-active">
+            <div class="fs-state fs-active" style="display:flex;justify-content:center;padding:26px 12px">
               <div class="fs-mini">
                 <button type="button" class="fs-capsule" aria-label="收起下载速度" aria-expanded="true" title="点击六边形收起，点击速度查看详情">
                 <svg class="fs-hex" viewBox="0 0 140 52" width="140" height="52" role="img" aria-label="Falcon">
@@ -1041,17 +1041,17 @@
                       <stop stop-color="var(--accent)" stop-opacity=".26"/>
                       <stop class="fs-wash-end" offset="1" stop-color="var(--accent)" stop-opacity=".26"/>
                     </linearGradient>
-                    <clipPath id="fs-clip-e"><path class="fs-clip-path" d="M23 1 45 13.5 133 13.5Q139 13.5 139 19.5 139 32.5Q139 38.5 133 38.5 45 38.5 23 51 1 38.5 1 13.5Z"/></clipPath>
+                    <clipPath id="fs-clip-e"><path class="fs-clip-path" d="M23 1 45 13.5 133 13.5Q139 13.5 139 19.5L139 32.5Q139 38.5 133 38.5L45 38.5 23 51 1 38.5 1 13.5Z"/></clipPath>
                   </defs>
-                  <path class="fs-fill" d="M23 1 45 13.5 133 13.5Q139 13.5 139 19.5 139 32.5Q139 38.5 133 38.5 45 38.5 23 51 1 38.5 1 13.5Z" fill="var(--card)"/>
-                  <path class="fs-tint" d="M23 1 45 13.5 133 13.5Q139 13.5 139 19.5 139 32.5Q139 38.5 133 38.5 45 38.5 23 51 1 38.5 1 13.5Z" fill="url(#fs-tint-e)"/>
+                  <path class="fs-fill" d="M23 1 45 13.5 133 13.5Q139 13.5 139 19.5L139 32.5Q139 38.5 133 38.5L45 38.5 23 51 1 38.5 1 13.5Z" fill="var(--card)"/>
+                  <path class="fs-tint" d="M23 1 45 13.5 133 13.5Q139 13.5 139 19.5L139 32.5Q139 38.5 133 38.5L45 38.5 23 51 1 38.5 1 13.5Z" fill="url(#fs-tint-e)"/>
                   <g clip-path="url(#fs-clip-e)">
                     <path class="fs-wave" fill="url(#fs-wash-e)" d="M0 52 54 52Z"/>
                   </g>
                   <svg x="6" y="9" width="34" height="34" viewBox="0 0 1024 1024" style="color:var(--accent)">
                     <use href="#i-falcon"/>
                   </svg>
-                  <path class="fs-outline" d="M23 1 45 13.5 133 13.5Q139 13.5 139 19.5 139 32.5Q139 38.5 133 38.5 45 38.5 23 51 1 38.5 1 13.5Z" fill="none" stroke="var(--accent)" stroke-width="1.2" stroke-linejoin="round"/>
+                  <path class="fs-outline" d="M23 1 45 13.5 133 13.5Q139 13.5 139 19.5L139 32.5Q139 38.5 133 38.5L45 38.5 23 51 1 38.5 1 13.5Z" fill="none" stroke="var(--accent)" stroke-width="1.2" stroke-linejoin="round"/>
                   <text class="fs-num" x="55" y="32">3.7</text>
                   <text class="fs-unit" y="32">MB/s</text>
                   <path class="fs-chev" d="" fill="none" stroke="var(--text-2)" stroke-width="1.1" stroke-linecap="round"/>
