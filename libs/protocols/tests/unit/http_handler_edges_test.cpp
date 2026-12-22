@@ -97,6 +97,44 @@ TEST_F(HttpHandlerEdgesTest, EngineReportsActualHttpExecutionPaths) {
     }
 }
 
+TEST_F(HttpHandlerEdgesTest, DefaultEngineProbesMetadataBeforeRangePlanning) {
+    TempDir dir;
+    FakeResponse response;
+    response.body = std::string(3 * 1024 * 1024, 'r');
+    response.support_range = true;
+    response.headers.emplace_back("Accept-Ranges", "bytes");
+    server().set_response("/range-probe", response);
+    server().set_response("/range-known", response);
+
+    DownloadEngine engine;
+    engine.register_handler(std::make_unique<protocols::HttpHandler>());
+    for (const bool known : {false, true}) {
+        const auto path = known ? "/range-known" : "/range-probe";
+        DownloadOptions options;
+        options.output_directory = dir.file("");
+        options.output_filename = known ? "known.bin" : "probe.bin";
+        auto task = engine.add_task(server().url(path), options);
+        ASSERT_NE(task, nullptr);
+        if (known) {
+            FileInfo info;
+            info.url = task->url();
+            info.total_size = response.body.size();
+            info.supports_resume = true;
+            task->set_file_info(info);
+        }
+        testing::internal::CaptureStdout();
+        const bool started = engine.start_task(task->id());
+        const bool finished = started && task->wait_for(std::chrono::seconds(20));
+        const auto log = testing::internal::GetCapturedStdout();
+        ASSERT_TRUE(finished);
+        EXPECT_EQ(task->status(), TaskStatus::Completed) << task->error_message();
+        EXPECT_EQ(readFile(task->output_path()), response.body);
+        EXPECT_NE(log.find(" mode=ranges"), std::string::npos) << log;
+        EXPECT_EQ(log.find(" mode=legacy"), std::string::npos) << log;
+        EXPECT_EQ(server().count_requests(path, "HEAD"), known ? 0U : 1U);
+    }
+}
+
 TEST_F(HttpHandlerEdgesTest, NativeStreamSessionPublishesVerifiedOutput) {
     TempDir dir;
     FakeResponse response;

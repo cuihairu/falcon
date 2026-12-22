@@ -610,7 +610,9 @@ public:
         if (cancelled()) return;
         auto info = probe_(parameters_);
         if (info.expected_sha256.empty())
-            info.expected_sha256 = parameters_.options.expected_sha256;
+            info.expected_sha256 = parameters_.file_info.expected_sha256.empty()
+                ? parameters_.options.expected_sha256
+                : parameters_.file_info.expected_sha256;
         parameters_.file_info = std::move(info);
         if (!events.emit(TransferEventKind::FileInfo, 0,
                          parameters_.file_info.total_size, 0, {},
@@ -1691,7 +1693,10 @@ std::unique_ptr<TransferSession> HttpHandler::create_session(
         session_parameters.file_info.expected_sha256 =
             session_parameters.options.expected_sha256;
     }
-    if (session_parameters.options.pull_multi_source &&
+    const auto& options = session_parameters.options;
+    const bool needs_range_plan = options.pull_multi_source ||
+        (options.resume_enabled && options.max_connections > 1);
+    if (needs_range_plan &&
         (session_parameters.file_info.total_size == 0 ||
          !session_parameters.file_info.supports_resume)) {
         return std::make_unique<HttpMetadataPlanningTransferSession>(
