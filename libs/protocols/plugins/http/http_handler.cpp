@@ -971,6 +971,7 @@ private:
 std::unique_ptr<TransferSession> make_http_transfer_session(
     const TransferSessionParameters& parameters, HttpHandler* legacy_handler,
     bool metadata_probed = false) {
+    (void)legacy_handler; // Removed with HttpLegacyTransferSession in DLC-102b.
     auto planned = parameters;
     if (planned.file_info.expected_sha256.empty())
         planned.file_info.expected_sha256 = planned.options.expected_sha256;
@@ -1020,19 +1021,8 @@ std::unique_ptr<TransferSession> make_http_transfer_session(
     if (options.pull_multi_source || (metadata_probed &&
         (info.total_size == 0 || !info.supports_resume)))
         return std::make_unique<HttpStreamTransferSession>(std::move(planned));
-    // Keep the existing checkpoint implementation behind the session
-    // boundary until its internals are migrated to TransferWriteBarrier.
-    // Only fall back to the legacy session when the request actually needs
-    // checkpoint/resume or multi-connection behaviour the native stream
-    // does not yet provide.  Single-stream requests with resume disabled
-    // must stay on the native path so they emit Verification and
-    // OutputReady/Completed events directly.
-    if (options.max_connections > 1 || options.resume_enabled) {
-        if (legacy_handler)
-            return std::make_unique<HttpLegacyTransferSession>(*legacy_handler,
-                                                                std::move(planned));
-        return {};
-    }
+    // All ordinary single-source transfers use the native stream session.
+    // Range and multi-source plans have already returned above.
     return std::make_unique<HttpStreamTransferSession>(std::move(planned));
 }
 

@@ -41,7 +41,9 @@ TEST_F(HttpHandlerEdgesTest, EngineReportsActualHttpExecutionPaths) {
     };
     const Case cases[] = {
         {"stream", "stream", 4096, false, false, false},
-        {"stream", "legacy", 4096, true, false, false},
+        {"stream", "stream", 4096, true, false, false},
+        {"stream", "stream", 1024 * 1024, true, true, false},
+        {"ranges", "ranges", 1024 * 1024 + 1, true, true, false},
         {"ranges", "ranges", 2 * 1024 * 1024, true, true, false},
         {"pick-one", "pick-one", 4096, true, true, true},
         {"shards", "shards", 9 * 1024 * 1024, true, true, true},
@@ -60,7 +62,8 @@ TEST_F(HttpHandlerEdgesTest, EngineReportsActualHttpExecutionPaths) {
 
         DownloadOptions options;
         options.output_directory = dir.file("");
-        options.output_filename = std::string(entry.actual) + ".bin";
+        options.output_filename = std::string(entry.actual) + "-" +
+            std::to_string(entry.size) + (entry.resume ? "-resume.bin" : "-fresh.bin");
         options.resume_enabled = entry.resume;
         options.max_connections = entry.resume ? 4 : 1;
         options.pull_multi_source = entry.multi_source;
@@ -87,6 +90,9 @@ TEST_F(HttpHandlerEdgesTest, EngineReportsActualHttpExecutionPaths) {
                 EXPECT_TRUE(task->wait_for(std::chrono::seconds(30)));
                 EXPECT_EQ(task->status(), TaskStatus::Completed);
                 EXPECT_EQ(readFile(task->output_path()), response.body);
+                if (entry.multi_source)
+                    EXPECT_EQ(FileHasher::calculate(task->output_path(),
+                                                    HashAlgorithm::SHA256), digest);
             }
         }
         const auto log = testing::internal::GetCapturedStdout();
