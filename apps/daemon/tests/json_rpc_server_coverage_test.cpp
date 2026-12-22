@@ -692,7 +692,8 @@ TEST_F(JsonRpcCoverageTest, StopSeedingUnknownGidReturnsNotFound) {
 TEST_F(JsonRpcCoverageTest, StopSeedingNonSeedingTaskReturnsError) {
     start_server();
     auto parsed = call("falcon.task.create",
-                       json::array({json::array({"test://local/nonseed.bin"})}));
+                       json::array({json::array({"test://local/nonseed.bin"}),
+                                    json{{"dir", falcon_test_temp_dir()}}}));
     ASSERT_TRUE(parsed.contains("result")) << parsed.dump();
     const std::string gid = parsed["result"].get<std::string>();
     auto stop = call("falcon.stopSeeding", json::array({gid}));
@@ -827,6 +828,10 @@ TEST_F(JsonRpcCoverageTest, RenameTaskRejectsInvalidFilename) {
                                     json{{"dir", dir}, {"out", "falcon-rename-invalid.bin"}}}));
     ASSERT_TRUE(parsed.contains("result")) << parsed.dump();
     const std::string gid = parsed["result"].get<std::string>();
+    const auto task = engine_.get_task(std::stoull(gid, nullptr, 16));
+    ASSERT_NE(task, nullptr);
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds(5)));
+    ASSERT_EQ(task->status(), falcon::TaskStatus::Completed);
     for (const char* bad : {"", "a/b", "a\\b", ".."}) {
         auto renamed = call("falcon.renameTask", json::array({gid, bad}));
         ASSERT_TRUE(renamed.contains("error")) << renamed.dump();

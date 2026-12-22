@@ -96,7 +96,7 @@ TEST_F(JsonRpcCoverageTest, AddUriMultiSourceAndSha256Options) {
     // Default remains disabled and digest remains absent for existing clients.
     parsed = call("falcon.task.create",
                   json::array({json::array({"test://local/defaults.bin"}),
-                               json::object()}));
+                               json{{"dir", dir}}}));
     ASSERT_TRUE(parsed.contains("result")) << parsed.dump();
     got = call("falcon.task.options",
                json::array({parsed["result"].get<std::string>()}));
@@ -397,7 +397,9 @@ TEST_F(JsonRpcCoverageTest, UnpauseNotPausedTaskFails) {
 
 TEST_F(JsonRpcCoverageTest, UnpausePausedTaskSucceeds) {
     start_server();
-    auto task = engine_.add_task("test://local/resumeme");
+    falcon::DownloadOptions options;
+    options.output_directory = falcon_test_temp_dir();
+    auto task = engine_.add_task("test://local/resumeme", options);
     ASSERT_TRUE(task);
     ASSERT_TRUE(engine_.pause_task(task->id()));
     const std::string gid = gid_of(task->id());
@@ -877,7 +879,9 @@ TEST_F(JsonRpcCoverageTest, RemoveDownloadResultParameterAndNeverExisted) {
 
 TEST_F(JsonRpcCoverageTest, RemoveDownloadResultCompletedTaskRemoved) {
     start_server();
-    auto task = engine_.add_task("test://remove-me.bin");
+    falcon::DownloadOptions options;
+    options.output_directory = falcon_test_temp_dir();
+    auto task = engine_.add_task("test://remove-me.bin", options);
     ASSERT_NE(task, nullptr);
     ASSERT_TRUE(engine_.start_task(task->id()));
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
