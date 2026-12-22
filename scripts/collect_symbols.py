@@ -15,6 +15,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
 
 
 PDB_MAGIC = b"Microsoft C/C++ MSF 7.00\r\n\x1aDS\0\0\0"
@@ -122,6 +123,28 @@ def walk_candidates(root: Path, suffix: str):
                 yield Path(current) / name
 
 
+def copy_retried(source: Path, target: Path, attempts: int = 10,
+                delay: float = 2.0) -> None:
+    """Copy a file that a sibling build process may still hold open.
+
+    On Windows MSBuild/vctip keep .pdb handles for a few seconds after the
+    build step exits, so the first CopyFile2 fails with WinError 32. Retrying
+    keeps the symbol archive complete instead of failing the whole job.
+    """
+    last_error: Exception | None = None
+    for attempt in range(attempts):
+        try:
+            shutil.copy2(source, target)
+            return
+        except PermissionError as error:
+            last_error = error
+            time.sleep(delay)
+    raise RuntimeError(
+        f"cannot copy {source}: still locked by another process "
+        f"({last_error})"
+    ) from last_error
+
+
 def collect_windows(root: Path, out: Path, platform: str, arch: str, commit: str):
     entries = []
     for source in walk_candidates(root, ".pdb"):
@@ -129,7 +152,7 @@ def collect_windows(root: Path, out: Path, platform: str, arch: str, commit: str
         target_dir = out / "pdb"
         target_dir.mkdir(parents=True, exist_ok=True)
         target = target_dir / source.name
-        shutil.copy2(source, target)
+        copy_retried(source, target)
         entries.append({
             "module": module,
             "platform": platform,
