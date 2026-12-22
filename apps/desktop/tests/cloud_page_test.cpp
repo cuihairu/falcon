@@ -18,6 +18,7 @@
  */
 
 #include "pages/cloud_page.hpp"
+#include "pages/plugin_market.hpp"
 #include "services/storage_service.hpp"
 #include "mock_http_server.hpp"
 #include "utils/theme_manager.hpp"
@@ -49,6 +50,37 @@
 
 namespace falcon::desktop {
 namespace {
+
+TEST(PluginMarketTest, OfficialExtensionsFilterByBrowserAndUseSeparatePackages)
+{
+    PluginMarket page([](const QString&) { ADD_FAILURE(); }, nullptr);
+    page.show();
+    auto* tabs = page.findChild<QButtonGroup*>();
+    auto* search = page.findChild<QLineEdit*>();
+    ASSERT_NE(tabs, nullptr);
+    ASSERT_NE(search, nullptr);
+    ASSERT_NE(tabs->button(2), nullptr);
+    tabs->button(2)->click();
+    auto downloads = [&] {
+        QApplication::processEvents();
+        QStringList urls;
+        for (auto* button : page.findChildren<QPushButton*>()) {
+            if (button->isVisible() && button->toolTip().endsWith(".zip"))
+                urls.append(button->toolTip());
+        }
+        return urls;
+    };
+    EXPECT_EQ(downloads().size(), 2);
+    const QString base = "https://github.com/cuihairu/falcon/releases/download/nightly/";
+    search->setText("firefox");
+    EXPECT_EQ(downloads(), QStringList{base + "falcon-nightly-extension-firefox.zip"});
+    search->setText("EDGE");
+    EXPECT_EQ(downloads(), QStringList{base + "falcon-nightly-extension.zip"});
+    search->setText("unknown-browser");
+    EXPECT_TRUE(downloads().isEmpty());
+    search->clear();
+    EXPECT_EQ(downloads().size(), 2);
+}
 
 // 事件循环自旋等待（storage_service_test 同口径：processEvents 驱动）
 bool spin_until(const std::function<bool()>& pred, int timeout_ms = 5000)

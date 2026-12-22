@@ -4,6 +4,9 @@
 #include "utils/icon_utils.hpp"
 #include <falcon/drives/plugin_loader.hpp>
 #include <falcon/storage/storage_presets.hpp>
+#include <QDesktopServices>
+#include <QMessageBox>
+#include <QUrl>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <functional>
@@ -20,12 +23,13 @@ public:
         root->setContentsMargins(24, 22, 24, 24);
         root->setSpacing(14);
         auto* header = ui::page_header(tr("插件市场"), this);
-        search_ = ui::search_field(tr("搜索插件和存储服务"), this);
+        search_ = ui::search_field(tr("搜索插件、浏览器或存储服务"), this);
         search_->setMaximumWidth(260);
         header->addWidget(search_);
         root->addLayout(header);
         tabs_ = new QButtonGroup(this);
-        root->addWidget(ui::tabs(tabs_, {tr("网盘"), tr("对象存储"), tr("第三方插件")}, this),
+        root->addWidget(ui::tabs(tabs_, {tr("网盘"), tr("对象存储"),
+                                        tr("官方浏览器扩展"), tr("第三方插件")}, this),
                         0, Qt::AlignLeft);
         scroll_ = new QScrollArea(this);
         scroll_->setObjectName("gridScrollArea");
@@ -49,19 +53,35 @@ protected:
     }
 
 private:
+    enum Tab { Drives, ObjectStorage, Browsers, ThirdParty };
+
     void refresh()
     {
         ui::clear_layout(rows_);
         const auto query = search_->text().trimmed();
         const int tab = tabs_->checkedId();
-        if (tab == 2) {
+        if (tab == ThirdParty) {
             for (const auto& plugin : falcon::drives::PluginLoader::instance().loaded_plugins()) {
                 const QString name = QString::fromStdString(plugin);
                 if (name.contains(query, Qt::CaseInsensitive)) add_row(name, tr("本机已加载"), {});
             }
+        } else if (tab == Browsers) {
+            const auto extension = [this, &query](const QString& name, const QString& instructions,
+                                                  const QString& filename) {
+                if (!(tr("Falcon 官方浏览器扩展") + name + instructions).contains(query, Qt::CaseInsensitive))
+                    return;
+                const QUrl url(QStringLiteral("https://github.com/cuihairu/falcon/releases/download/nightly/") + filename);
+                add_row(name, instructions, {}, url);
+            };
+            extension(tr("Falcon · Chrome、Edge 和 Brave"),
+                      tr("解压后打开浏览器的扩展管理页，开启开发者模式，选择“加载已解压的扩展程序”，再选中解压目录。"),
+                      QStringLiteral("falcon-nightly-extension.zip"));
+            extension(tr("Falcon · Firefox"),
+                      tr("解压后打开 about:debugging#/runtime/this-firefox，点击“临时载入附加组件”，选择 manifest.json。重启 Firefox 后需重新载入。"),
+                      QStringLiteral("falcon-nightly-extension-firefox.zip"));
         } else {
             for (const auto& preset : presets_) {
-                if ((preset.category == "s3") != (tab == 1)) continue;
+                if ((preset.category == "s3") != (tab == ObjectStorage)) continue;
                 const auto name = QString::fromStdString(preset.display_name);
                 const auto description = QString::fromStdString(preset.description);
                 if ((name + description).contains(query, Qt::CaseInsensitive))
@@ -70,7 +90,7 @@ private:
         }
         if (!rows_->count()) {
             rows_->addStretch();
-            rows_->addWidget(ui::label(query.isEmpty() && tab == 2 ? tr("本机暂无已加载的第三方插件")
+            rows_->addWidget(ui::label(query.isEmpty() && tab == ThirdParty ? tr("本机暂无已加载的第三方插件")
                                                                     : tr("没有匹配的结果"),
                                        this, "emptyStateBody"), 0, Qt::AlignCenter);
         }
@@ -78,7 +98,8 @@ private:
         scroll_->verticalScrollBar()->setValue(0);
     }
 
-    void add_row(const QString& name, const QString& description, const QString& id)
+    void add_row(const QString& name, const QString& description, const QString& id,
+                 const QUrl& download = {})
     {
         auto* card = new QFrame;
         card->setObjectName("searchFilterCard");
@@ -86,8 +107,9 @@ private:
         row->setContentsMargins(18, 14, 18, 14);
         row->setSpacing(14);
         auto* mark = ui::label({}, card);
-        mark->setPixmap(icons::themed(id.isEmpty() ? icons::Id::LayoutGrid : icons::Id::Cloud,
-                                      icons::ColorRole::Accent).pixmap(24, 24));
+        const auto icon = !download.isEmpty() ? icons::Id::Globe
+                        : id.isEmpty() ? icons::Id::LayoutGrid : icons::Id::Cloud;
+        mark->setPixmap(icons::themed(icon, icons::ColorRole::Accent).pixmap(24, 24));
         row->addWidget(mark);
         auto* labels = new QVBoxLayout;
         labels->addWidget(ui::label(name, card, "sectionTitle"));
@@ -95,7 +117,17 @@ private:
         info->setWordWrap(true);
         labels->addWidget(info);
         row->addLayout(labels, 1);
-        if (!id.isEmpty()) {
+        if (!download.isEmpty()) {
+            auto* button = ui::button(tr("下载 Nightly ZIP"), card);
+            button->setToolTip(download.toDisplayString());
+            button->setAccessibleName(tr("下载 %1 扩展").arg(name));
+            connect(button, &QPushButton::clicked, this, [this, download] {
+                if (!QDesktopServices::openUrl(download))
+                    QMessageBox::warning(this, tr("无法打开浏览器"),
+                                         tr("请复制链接到浏览器下载：%1").arg(download.toDisplayString()));
+            });
+            row->addWidget(button);
+        } else if (!id.isEmpty()) {
             auto* button = ui::button(tr("配置"), card);
             connect(button, &QPushButton::clicked, this, [this, id] { configure_(id); });
             row->addWidget(button);

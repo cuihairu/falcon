@@ -873,6 +873,7 @@ add_executable(falcon_desktop_cloud_page_tests
 
 target_link_libraries(falcon_desktop_cloud_page_tests
     PRIVATE
+        Falcon::drives
         falcon_desktop_ui_utilities
         Qt6::Core
         Qt6::Gui
