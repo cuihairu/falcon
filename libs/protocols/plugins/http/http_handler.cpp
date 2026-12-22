@@ -5,6 +5,7 @@
 
 #include <falcon/file_hash.hpp>
 #include <falcon/output_committer.hpp>
+#include <falcon/positioned_output.hpp>
 #include <falcon/pull/transfer_planner.hpp>
 
 #include <functional>
@@ -198,7 +199,10 @@ struct HttpStreamContext {
     const TransferSessionParameters* parameters = nullptr;
     TransferEventEmitter* events = nullptr;
     TransferWriteBarrier* writes = nullptr;
-    std::ofstream* output = nullptr;
+    PositionedOutput* output = nullptr;
+    HeaderData response_headers;
+    std::string checkpoint_path;
+    Bytes checkpointed = 0;
     const std::function<bool()>* cancelled = nullptr;
     Bytes downloaded = 0;
     Bytes last_reported = 0;
@@ -207,6 +211,37 @@ struct HttpStreamContext {
     CURL* curl = nullptr;
     BytesPerSecond applied_rate = 0;
 };
+
+size_t http_stream_header_callback(char* data, size_t size, size_t count,
+                                   void* opaque) {
+    auto* context = static_cast<HttpStreamContext*>(opaque);
+    const std::string line(data, size * count);
+    if (line.rfind("HTTP/", 0) == 0) context->response_headers = {};
+    return header_callback(data, size, count, &context->response_headers);
+}
+
+// Record a prefix only after the data is durable. An interrupted metadata
+// write is treated as an unusable checkpoint by the resume reader.
+void checkpoint_http_stream(HttpStreamContext& context, Bytes prefix) {
+    const auto& headers = context.response_headers;
+    if (context.checkpoint_path.empty() || !is_strong_etag(headers.etag) ||
+        headers.content_length == 0 || prefix > headers.content_length) return;
+    constexpr Bytes checkpoint_interval = 1024 * 1024;
+    if (context.checkpointed != 0 &&
+        prefix - context.checkpointed < checkpoint_interval &&
+        prefix != headers.content_length) return;
+    long status = 0;
+    curl_easy_getinfo(context.curl, CURLINFO_RESPONSE_CODE, &status);
+    if (status != 200) return;
+    context.output->flush_durable();
+    std::ofstream record(context.checkpoint_path, std::ios::binary | std::ios::trunc);
+    record << prefix << ' ' << headers.content_length << ' '
+           << std::quoted(url_scope_fingerprint(context.parameters->url)) << ' '
+           << std::quoted(headers.etag) << '\n';
+    record.flush();
+    if (!record) throw FileIOException("Cannot persist HTTP stream checkpoint");
+    context.checkpointed = prefix;
+}
 
 size_t http_stream_write_callback(char* data, size_t size, size_t count,
                                   void* opaque) {
@@ -238,9 +273,8 @@ size_t http_stream_write_callback(char* data, size_t size, size_t count,
             !parameters.bandwidth_budget->consume(
                 chunk, std::chrono::hours(24), *context->cancelled)) return 0;
         const bool committed = context->writes->write([&] {
-            context->output->write(data + offset,
-                                   static_cast<std::streamsize>(chunk));
-            if (!*context->output) throw FileIOException("Failed to write HTTP stream");
+            context->output->write_at(context->downloaded, data + offset, chunk);
+            checkpoint_http_stream(*context, context->downloaded + chunk);
         });
         if (!committed) return 0;
         offset += chunk;
@@ -315,8 +349,15 @@ private:
     void run_with_lease(TransferEventEmitter& events, TransferWriteBarrier& writes,
                         const std::function<bool()>& cancelled) {
         const auto temp_path = parameters_.output_path + ".falcon.tmp";
-        std::ofstream output(temp_path, std::ios::binary | std::ios::trunc);
-        if (!output) throw FileIOException("Cannot open HTTP temporary output: " + temp_path);
+        const auto checkpoint_path = temp_path + ".stream-checkpoint";
+        std::error_code checkpoint_error;
+        if (!writes.write([&] {
+                std::filesystem::remove(checkpoint_path, checkpoint_error);
+                if (checkpoint_error) throw FileIOException("Cannot retire HTTP stream checkpoint");
+                std::ofstream reset(temp_path, std::ios::binary | std::ios::trunc);
+                if (!reset) throw FileIOException("Cannot open HTTP temporary output: " + temp_path);
+            })) return;
+        auto output = std::make_unique<PositionedOutput>(temp_path);
         CURL* curl = curl_easy_init();
         if (!curl) throw NetworkException("Failed to initialize CURL");
         struct CurlCleanup { CURL* value; ~CurlCleanup() { curl_easy_cleanup(value); } } cleanup{curl};
@@ -327,7 +368,8 @@ private:
         context.parameters = &parameters_;
         context.events = &events;
         context.writes = &writes;
-        context.output = &output;
+        context.output = output.get();
+        if (parameters_.options.resume_enabled) context.checkpoint_path = checkpoint_path;
         context.cancelled = &cancelled;
         context.curl = curl;
         context.applied_rate = current_rate_limit(parameters_);
@@ -336,6 +378,8 @@ private:
         curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
         curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, http_stream_write_callback);
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &context);
+        curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, http_stream_header_callback);
+        curl_easy_setopt(curl, CURLOPT_HEADERDATA, &context);
         curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, http_stream_progress_callback);
         curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &context);
         curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
@@ -347,11 +391,12 @@ private:
         curl_easy_setopt(curl, CURLOPT_MAX_RECV_SPEED_LARGE,
                          static_cast<curl_off_t>(context.applied_rate));
         const auto result = curl_easy_perform(curl);
-        output.flush();
-        const bool flush_ok = static_cast<bool>(output);
-        output.close();
-        if (cancelled()) return;
-        if (!flush_ok) throw FileIOException("Failed to flush HTTP temporary output");
+        if (cancelled()) {
+            output.reset();
+            return;
+        }
+        output->flush_durable();
+        output.reset();
         if (result != CURLE_OK)
             throw NetworkException(std::string("CURL error: ") + curl_easy_strerror(result));
         long response_code = 0;
@@ -389,6 +434,7 @@ private:
         std::string error;
         if (!OutputCommitter::commit(temp_path, parameters_.output_path, &error))
             throw FileIOException("Cannot publish HTTP output: " + error);
+        std::filesystem::remove(checkpoint_path, checkpoint_error);
         events.emit(TransferEventKind::OutputReady, context.downloaded,
                     parameters_.file_info.total_size, 0, parameters_.output_path);
         events.emit(TransferEventKind::Progress, actual_size, actual_size, 0);

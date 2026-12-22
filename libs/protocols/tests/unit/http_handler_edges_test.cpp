@@ -179,6 +179,65 @@ TEST_F(HttpHandlerEdgesTest, MetadataProbeFallsBackToStreamUnlessAuthenticationF
     }
 }
 
+TEST_F(HttpHandlerEdgesTest, NativeStreamCheckpointRecordsOnlyDurablePrefix) {
+    TempDir dir;
+    FakeResponse response;
+    response.body = std::string(4 * 1024 * 1024, 'v');
+    response.headers.emplace_back("ETag", "\"prefix-v1\"");
+    response.headers.emplace_back("Accept-Ranges", "bytes");
+    response.support_range = true;
+    server().set_response("/checkpoint", response);
+
+    TransferSessionParameters parameters;
+    parameters.task = {"checkpoint-node", 1};
+    parameters.generation = 1;
+    parameters.url = server().url("/checkpoint");
+    parameters.output_path = dir.file("checkpoint.bin");
+    parameters.options.pull_multi_source = true;
+    parameters.options.resume_enabled = true;
+    parameters.options.max_connections = 1;
+    parameters.file_info.url = parameters.url;
+    parameters.file_info.total_size = response.body.size();
+    parameters.file_info.supports_resume = true;
+    TransferWriteBarrier writes;
+    bool paused = false;
+    TransferEventGate gate(parameters.task, parameters.generation,
+        [&](const TransferEvent& event) {
+            if (event.kind == TransferEventKind::Progress &&
+                event.downloaded >= 2 * 1024 * 1024) {
+                paused = true;
+                writes.pause_and_wait();
+            }
+        });
+    TransferEventEmitter emitter(parameters.task, parameters.generation, gate);
+    auto session = handler()->create_session(parameters);
+    ASSERT_NE(session, nullptr);
+    session->run(emitter, writes, [&] { return paused; });
+    ASSERT_TRUE(paused);
+    session.reset();
+
+    const auto temp = parameters.output_path + ".falcon.tmp";
+    const auto sidecar = temp + ".stream-checkpoint";
+    Bytes prefix = 0, total = 0;
+    std::string scope, etag;
+    std::ifstream record(sidecar);
+    ASSERT_TRUE(record >> prefix >> total >> std::quoted(scope) >> std::quoted(etag));
+    EXPECT_GT(prefix, 0U);
+    EXPECT_LT(prefix, total);
+    EXPECT_EQ(total, response.body.size());
+    EXPECT_EQ(etag, "\"prefix-v1\"");
+    EXPECT_EQ(scope, FileHasher::calculate(parameters.url.data(), parameters.url.size(),
+                                           HashAlgorithm::SHA256));
+    const auto saved = readFile(temp);
+    ASSERT_GE(saved.size(), prefix);
+    EXPECT_EQ(saved.substr(0, prefix), response.body.substr(0, prefix));
+    EXPECT_FALSE(std::filesystem::exists(parameters.output_path));
+    const auto checkpoint = readFile(sidecar);
+    ++parameters.generation;
+    ASSERT_NE(handler()->create_session(parameters), nullptr);
+    EXPECT_EQ(readFile(sidecar), checkpoint);
+}
+
 TEST_F(HttpHandlerEdgesTest, NativeStreamSessionPublishesVerifiedOutput) {
     TempDir dir;
     FakeResponse response;
