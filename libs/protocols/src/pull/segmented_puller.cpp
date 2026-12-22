@@ -901,12 +901,39 @@ void SegmentedPuller::download_pick_one(PullExecution& execution,
                     result.calculated_digest + ")");
             }
 
+            // Whole-file verification just passed: exactly one clean window
+            // to observe cancel/pause before the commit window opens.
+            falcon::detail::visit_publish_test_point(falcon::detail::PublishTestPoint::PrePublish);
+
+            // Publication of a verified multi-source pull goes through the
+            // attempt write barrier when this attempt owns one: pause/cancel
+            // must be able to exclude a commit that has not started yet
+            // (DLC-103d), while a commit already inside the barrier runs to
+            // completion before pause_and_wait()/cancel_and_wait() return.
+            // The legacy download() entry carries no barrier — commit inline.
             std::string publish_error;
-            if (!OutputCommitter::commit(temp_path, execution.output_path(),
-                                         &publish_error)) {
+            bool committed = false;
+            falcon::detail::visit_publish_test_point(falcon::detail::PublishTestPoint::BeforeBarrier);
+            const auto do_commit = [&] {
+                falcon::detail::visit_publish_test_point(falcon::detail::PublishTestPoint::InsideBarrier);
+                committed = OutputCommitter::commit(
+                    temp_path, execution.output_path(), &publish_error);
+            };
+            if (execution.writes) {
+                if (!execution.writes->write(do_commit)) {
+                    return;  // barrier closed: refused — never publish, never complete
+                }
+            } else {
+                do_commit();
+            }
+            if (!committed) {
                 throw FileIOException(
                     "Failed to move downloaded file to destination: " + publish_error);
             }
+            // Same shape as the native stream session: a cancel that arrived
+            // while the commit was inside the barrier keeps the published
+            // bytes but suppresses the completion notification.
+            if (execution.cancelled && execution.cancelled()) return;
             std::error_code size_ec;
             const auto final_size =
                 std::filesystem::file_size(execution.output_path(), size_ec);

@@ -720,6 +720,122 @@ TEST_F(HttpHandlerEdgesTest, RangeFinalPublishIsMutuallyExclusiveWithPauseCancel
         }
     }
 }
+
+TEST_F(HttpHandlerEdgesTest, PickOneFinalPublishExcludesCancelAndPublishesOnceOnFailover) {
+    TempDir dir;
+    FakeResponse response;
+    response.body = std::string(2 * 1024 * 1024, 'u');
+    response.support_range = true;
+    server().set_response("/pick-one-task", response);
+    server().set_response("/pick-one-mirror", response);
+
+    TransferSessionParameters parameters;
+    parameters.task = {"pick-one-final", 1};
+    parameters.generation = 1;
+    parameters.url = server().url("/pick-one-task");
+    parameters.output_path = dir.file("pick.bin");
+    parameters.options.resume_enabled = true;
+    parameters.options.pull_multi_source = true;
+    parameters.options.max_connections = 2;
+    parameters.options.min_segment_size = 1024 * 1024;
+    parameters.options.retry_delay_seconds = 0;
+    parameters.file_info.url = parameters.url;
+    parameters.file_info.total_size = response.body.size();
+    parameters.file_info.supports_resume = true;
+    parameters.file_info.expected_sha256 = FileHasher::calculate(
+        response.body.data(), response.body.size(), HashAlgorithm::SHA256);
+
+    protocols::set_pull_source_provider([this](const std::string&) {
+        return std::vector<std::string>{server().url("/pick-one-mirror")};
+    });
+    struct ProviderReset {
+        ~ProviderReset() { protocols::set_pull_source_provider(nullptr); }
+    } reset_provider;
+
+    // 首选源（任务 URL）失败：脚本首个 GET 返回 500，之后恢复 200；
+    // HEAD 探测恒取剧本末位，故探测期首选源仍是健康应答、排在池首。
+    FakeResponse failed = response;
+    failed.status = 500;
+    failed.status_text = "Injected Failure";
+    server().set_script("/pick-one-task", {failed, response});
+
+    // 校验完成、发布开始前的唯一确定窗口：首个 PrePublish 钉住测试线程，
+    // 之后的 PrePublish（第二阶段）直接放行。
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool reached = false, release = false;
+    std::atomic<bool> armed{true}, cancel{false};
+    falcon::detail::set_publish_test_callback([&](falcon::detail::PublishTestPoint point) {
+        if (point != falcon::detail::PublishTestPoint::PrePublish) return;
+        if (!armed.exchange(false)) return;  // second phase: pass through
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            reached = true;
+            changed.notify_all();
+        }
+        std::unique_lock<std::mutex> lock(mutex);
+        changed.wait(lock, [&] { return release; });
+        cancel.store(true);
+    });
+    struct Reset {
+        ~Reset() { falcon::detail::set_publish_test_callback({}); }
+    } reset;
+
+    // ---- 阶段 A：首选源失败、备用源校验后取消 → 禁止发布与完成通知 ----
+    auto session = handler()->create_session(parameters);
+    ASSERT_NE(session, nullptr);
+    TransferEventGate gate(parameters.task, parameters.generation,
+                           [](const TransferEvent&) {});
+    TransferEventEmitter emitter(parameters.task, parameters.generation, gate);
+    TransferWriteBarrier writes;
+    std::exception_ptr failure;
+    std::thread worker([&] {
+        try {
+            session->run(emitter, writes, [&] { return cancel.load(); });
+        } catch (...) {
+            failure = std::current_exception();
+        }
+    });
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        EXPECT_TRUE(changed.wait_for(lock, std::chrono::seconds(30),
+                                     [&] { return reached; }));
+    }
+    writes.cancel_and_wait();
+    EXPECT_FALSE(std::filesystem::exists(parameters.output_path));
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        release = true;
+        changed.notify_all();
+    }
+    worker.join();
+    EXPECT_EQ(failure, nullptr);
+    // 屏障关闭后提交被拒绝：备用源只被探测过一次，从未真正拉取。
+    EXPECT_EQ(server().count_requests("/pick-one-mirror", "GET"), 1u);
+    EXPECT_FALSE(std::filesystem::exists(parameters.output_path));
+
+    // ---- 阶段 B：正常切源（无取消）→ 备用源校验后仅发布一次 ----
+    cancel.store(false);
+    auto normal = handler()->create_session(parameters);
+    ASSERT_NE(normal, nullptr);
+    std::vector<TransferEvent> events;
+    TransferEventGate normal_gate(parameters.task, parameters.generation,
+        [&](const TransferEvent& event) { events.push_back(event); });
+    TransferEventEmitter normal_emitter(parameters.task, parameters.generation,
+                                       normal_gate);
+    TransferWriteBarrier fresh;
+    normal->run(normal_emitter, fresh, [] { return false; });
+
+    EXPECT_EQ(readFile(parameters.output_path), response.body);
+    EXPECT_GE(server().count_requests("/pick-one-mirror", "GET"), 2u);
+    ASSERT_FALSE(events.empty());
+    EXPECT_EQ(events.back().kind, TransferEventKind::Completed);
+    EXPECT_EQ(std::count_if(events.begin(), events.end(),
+                            [](const TransferEvent& event) {
+                                return event.kind == TransferEventKind::Completed;
+                            }),
+              1);
+}
 #endif
 
 TEST_F(HttpHandlerEdgesTest, NativeStreamSessionPublishesVerifiedOutput) {
