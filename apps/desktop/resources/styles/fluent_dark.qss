@@ -487,6 +487,14 @@ QComboBox::drop-down {
     width: 24px;
 }
 
+/* 关键：::drop-down 一旦带样式，未声明的 ::down-arrow 会被整个吞掉
+   （下拉箭头消失）。图标为按家族×主题预着色的 SVG，着色同 text_secondary。 */
+QComboBox::down-arrow {
+    image: url({{combo_arrow}});
+    width: 12px;
+    height: 12px;
+}
+
 QComboBox QAbstractItemView {
     background-color: {{surface}};
     color: {{text}};
@@ -1471,7 +1479,9 @@ QScrollArea#gridScrollArea > QWidget > QWidget {
     font-weight: 600;
 }
 
-#emptyStateBody {
+#emptyStateBody,
+#mcpStatus,
+#mcpTestResult {
     background: transparent;
     color: {{text_secondary}};
     font-size: 14px;

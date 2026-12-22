@@ -129,6 +129,7 @@ struct ThemeTokens {
     QColor info_soft;         // 徽标软底(info 低 alpha,表格状态徽标用)
     QString checkbox_checked;   // {{checkbox_checked}} 勾选态图标 qrc 路径(家族×主题变体)
     QString checkbox_unchecked; // {{checkbox_unchecked}} 未勾选态图标 qrc 路径
+    QString combo_arrow;        // {{combo_arrow}} 下拉箭头图标 qrc 路径(家族×主题变体)
     ThemeShape shape;         // 控件圆角三档(卡片 12/控件 8/小件 4)
     ThemeTypography type;     // 排版六档(原型 styles.css 逐值搬运)
     ThemeSpacing spacing;     // 间距/内边距刻度(原型高频值)
@@ -403,6 +404,13 @@ inline ThemeTokens make_tokens(ThemeFamily family, ThemeType theme)
                                  .arg(QLatin1String(family_key),
                                       QLatin1String(theme_key));
     t.checkbox_unchecked   = QStringLiteral(":/icons/checkbox-unchecked-%1-%2.svg")
+                                 .arg(QLatin1String(family_key),
+                                      QLatin1String(theme_key));
+    // QComboBox 下拉箭头:与 checkbox 同法的预着色 SVG 变体(着色取本家族
+    // text_secondary,几何为 lucide chevron-down)。QSS 一旦给
+    // ::drop-down 上了样式而未声明 ::down-arrow,箭头会被整个吞掉——
+    // 该 token 是箭头的唯一绘制来源。
+    t.combo_arrow          = QStringLiteral(":/icons/combo-arrow-%1-%2.svg")
                                  .arg(QLatin1String(family_key),
                                       QLatin1String(theme_key));
     return t;

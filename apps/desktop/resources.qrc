@@ -84,5 +84,19 @@
         <file alias="nearby.svg">resources/icons/nearby.svg</file>
         <file alias="chevron-right.svg">resources/icons/chevron-right.svg</file>
         <file alias="chevron-down.svg">resources/icons/chevron-down.svg</file>
+        <file alias="combo-arrow-warm-light.svg">resources/icons/combo-arrow-warm-light.svg</file>
+        <file alias="combo-arrow-warm-dark.svg">resources/icons/combo-arrow-warm-dark.svg</file>
+        <file alias="combo-arrow-cold-light.svg">resources/icons/combo-arrow-cold-light.svg</file>
+        <file alias="combo-arrow-cold-dark.svg">resources/icons/combo-arrow-cold-dark.svg</file>
+        <file alias="combo-arrow-graphite-light.svg">resources/icons/combo-arrow-graphite-light.svg</file>
+        <file alias="combo-arrow-graphite-dark.svg">resources/icons/combo-arrow-graphite-dark.svg</file>
+        <file alias="combo-arrow-violet-light.svg">resources/icons/combo-arrow-violet-light.svg</file>
+        <file alias="combo-arrow-violet-dark.svg">resources/icons/combo-arrow-violet-dark.svg</file>
+        <file alias="combo-arrow-teal-light.svg">resources/icons/combo-arrow-teal-light.svg</file>
+        <file alias="combo-arrow-teal-dark.svg">resources/icons/combo-arrow-teal-dark.svg</file>
+        <file alias="combo-arrow-rose-light.svg">resources/icons/combo-arrow-rose-light.svg</file>
+        <file alias="combo-arrow-rose-dark.svg">resources/icons/combo-arrow-rose-dark.svg</file>
+        <file alias="combo-arrow-amber-light.svg">resources/icons/combo-arrow-amber-light.svg</file>
+        <file alias="combo-arrow-amber-dark.svg">resources/icons/combo-arrow-amber-dark.svg</file>
     </qresource>
 </RCC>

@@ -101,6 +101,7 @@ QString render_qss(QString qss, const ThemeTokens& t)
     // 变体(12 枚;几何同形,着色走家族色板)。
     qss.replace(QLatin1String("{{checkbox_checked}}"), t.checkbox_checked);
     qss.replace(QLatin1String("{{checkbox_unchecked}}"), t.checkbox_unchecked);
+    qss.replace(QLatin1String("{{combo_arrow}}"), t.combo_arrow);
     return qss;
 }
 
