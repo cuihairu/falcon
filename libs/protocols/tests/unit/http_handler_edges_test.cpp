@@ -836,6 +836,232 @@ TEST_F(HttpHandlerEdgesTest, PickOneFinalPublishExcludesCancelAndPublishesOnceOn
                             }),
               1);
 }
+
+// DLC-103e：多源分片的最终提交边界。最后一片落盘后暂停 → 不发布成品；
+// 恢复走新代次，bitmap 复用已落盘分片（未完成分片重新拉取），旧屏障的
+// 迟到提交被拒绝，端到端只发布一次。
+TEST_F(HttpHandlerEdgesTest, ShardedFinalPublishPauseNoPublishResumePublishesOnce) {
+    TempDir dir;
+    FakeResponse response;
+    response.body = std::string(16 * 1024 * 1024, 'k');
+    response.support_range = true;
+    server().set_response("/shard-final-task", response);
+    server().set_response("/shard-final-mirror", response);
+    // 所有分片 GET 慢速分块：阶段 A 里测试线程能在「最后一片落盘、校验
+    // 还没跑完」的窗口内从容关屏障（否则秒级完成的回环传输会让缝跑掉）。
+    server().set_slow_body("/shard-final-task", 30000, 64 * 1024);
+    server().set_slow_body("/shard-final-mirror", 30000, 64 * 1024);
+    const auto expected_sha = FileHasher::calculate(
+        response.body.data(), response.body.size(), HashAlgorithm::SHA256);
+
+    protocols::set_pull_source_provider([this](const std::string&) {
+        return std::vector<std::string>{server().url("/shard-final-mirror")};
+    });
+    struct ProviderReset {
+        ~ProviderReset() { protocols::set_pull_source_provider(nullptr); }
+    } reset_provider;
+
+    // bitmap 台账：阶段 A 结束时必须留下暂停时已落盘的那一片；阶段 B
+    // 恢复只补拉未完成的分片。
+    std::mutex bitmap_mutex;
+    std::vector<protocols::PullSegmentRecord> bitmap;
+    const std::string checkpoint_key =
+        "810:sha256:" + expected_sha;
+    protocols::set_pull_segment_store({
+        [&](const std::string& key) {
+            std::lock_guard<std::mutex> lock(bitmap_mutex);
+            return key == checkpoint_key ? bitmap
+                                         : std::vector<protocols::PullSegmentRecord>{};
+        },
+        [&](const std::string&, const protocols::PullSegmentRecord& row) {
+            std::lock_guard<std::mutex> lock(bitmap_mutex);
+            bitmap.erase(std::remove_if(bitmap.begin(), bitmap.end(),
+                                        [&](const auto& item) {
+                                            return item.offset == row.offset;
+                                        }),
+                         bitmap.end());
+            bitmap.push_back(row);
+            return true;
+        },
+        [&](const std::string&) {
+            std::lock_guard<std::mutex> lock(bitmap_mutex);
+            bitmap.clear();
+            return true;
+        }});
+    struct SegmentStoreReset {
+        ~SegmentStoreReset() { protocols::set_pull_segment_store({}); }
+    } reset_store;
+
+    TransferSessionParameters parameters;
+    parameters.task = {"shard-final-publish", 810};
+    parameters.generation = 1;
+    parameters.url = server().url("/shard-final-task");
+    parameters.output_path = dir.file("shard-final.bin");
+    parameters.options.resume_enabled = true;
+    parameters.options.pull_multi_source = true;
+    parameters.options.max_connections = 2;
+    parameters.options.retry_delay_seconds = 0;
+    parameters.file_info.url = parameters.url;
+    parameters.file_info.total_size = response.body.size();
+    parameters.file_info.supports_resume = true;
+    parameters.file_info.expected_sha256 = expected_sha;
+
+    // ---- 阶段 A：最后一片落盘后暂停 → 不发布、不发完成通知 ----
+    std::mutex mutex;
+    std::condition_variable changed;
+    bool reached = false, release = false;
+    std::atomic<bool> armed{true};
+    falcon::detail::set_publish_test_callback([&](falcon::detail::PublishTestPoint point) {
+        if (point != falcon::detail::PublishTestPoint::PrePublish) return;
+        if (!armed.exchange(false)) return;  // 恢复/重试：直接放行
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            reached = true;
+            changed.notify_all();
+        }
+        std::unique_lock<std::mutex> lock(mutex);
+        changed.wait(lock, [&] { return release; });
+    });
+    struct Reset {
+        ~Reset() { falcon::detail::set_publish_test_callback({}); }
+    } reset;
+
+    auto session = handler()->create_session(parameters);
+    ASSERT_NE(session, nullptr);
+    std::mutex events_mutex;
+    std::vector<TransferEvent> events;
+    TransferEventGate gate(parameters.task, parameters.generation,
+                           [&](const TransferEvent& event) {
+                               std::lock_guard<std::mutex> lock(events_mutex);
+                               events.push_back(event);
+                           });
+    TransferEventEmitter emitter(parameters.task, parameters.generation, gate);
+    TransferWriteBarrier writes;
+    std::exception_ptr failure;
+    std::thread worker([&] {
+        try {
+            session->run(emitter, writes, [] { return false; });
+        } catch (...) {
+            failure = std::current_exception();
+        }
+    });
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        EXPECT_TRUE(changed.wait_for(lock, std::chrono::seconds(60),
+                                     [&] { return reached; }));
+    }
+    // 暂停要被会话观察到：闭屏障 + 暂停标志（生产顺序同 DownloadTask::pause）。
+    writes.pause_and_wait();
+    parameters.pause_requested_provider = [] { return true; };
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        release = true;
+        changed.notify_all();
+    }
+    worker.join();
+    EXPECT_EQ(failure, nullptr);
+    // 暂停生效后：成品未落地、没有完成通知、分片台账保留了已落盘的分片。
+    EXPECT_FALSE(std::filesystem::exists(parameters.output_path));
+    {
+        std::lock_guard<std::mutex> lock(events_mutex);
+        EXPECT_EQ(std::count_if(events.begin(), events.end(),
+                                [](const TransferEvent& event) {
+                                    return event.kind == TransferEventKind::Completed;
+                                }),
+                  0);
+    }
+    std::size_t rows_before_resume = 0;
+    {
+        std::lock_guard<std::mutex> lock(bitmap_mutex);
+        rows_before_resume = bitmap.size();
+    }
+    // 16 MiB ÷ 8 MiB 分片 = 2 片，2 个 worker 并行拉完最后一片后才进入
+    // 校验与发布窗口 —— 暂停落在这里，两片都已落盘并留在 bitmap 里。
+    EXPECT_EQ(rows_before_resume, 2u);
+    // 屏障已关闭：旧会话的迟到提交必须被整体拒绝，回调体不得执行。
+    bool zombie_commit = false;
+    EXPECT_FALSE(writes.write([&] { zombie_commit = true; }));
+    EXPECT_FALSE(zombie_commit);
+
+    // 暂停前的分片请求数（2 片 + 各源探测窗之外的纯分片 GET）。
+    const auto shard_gets = [&](const std::string& path) {
+        std::size_t n = 0;
+        for (const auto& request : server().requests()) {
+            if (request.method == "GET" && request.path == path &&
+                request.range.rfind("bytes=", 0) == 0 &&
+                request.range != "bytes=0-262143") {
+                ++n;
+            }
+        }
+        return n;
+    };
+    const auto shard_gets_total = [&] {
+        return shard_gets("/shard-final-task") + shard_gets("/shard-final-mirror");
+    };
+    const std::size_t shard_gets_at_pause = shard_gets_total();
+
+    // ---- 阶段 B：同代次恢复（新屏障 + 暂停标志已清除）→ 正常发布一次 ----
+    parameters.pause_requested_provider = [] { return false; };
+    auto resumed_session = handler()->create_session(parameters);
+    ASSERT_NE(resumed_session, nullptr);
+    TransferEventGate resume_gate(parameters.task, parameters.generation,
+                                  [&](const TransferEvent& event) {
+                                      std::lock_guard<std::mutex> lock(events_mutex);
+                                      events.push_back(event);
+                                  });
+    TransferEventEmitter resume_emitter(parameters.task, parameters.generation,
+                                        resume_gate);
+    TransferWriteBarrier fresh_writes;
+    resumed_session->run(resume_emitter, fresh_writes, [] { return false; });
+
+    EXPECT_EQ(readFile(parameters.output_path), response.body);
+    {
+        std::lock_guard<std::mutex> lock(events_mutex);
+        EXPECT_EQ(std::count_if(events.begin(), events.end(),
+                                [](const TransferEvent& event) {
+                                    return event.kind == TransferEventKind::Completed;
+                                }),
+                  1);
+    }
+    // 迟到的旧分片回调既不能改写新成品，也不能触发第二次发布。
+    bool zombie_commit_after_resume = false;
+    EXPECT_FALSE(writes.write([&] { zombie_commit_after_resume = true; }));
+    EXPECT_FALSE(zombie_commit_after_resume);
+    EXPECT_EQ(readFile(parameters.output_path), response.body);
+    {
+        std::lock_guard<std::mutex> lock(bitmap_mutex);
+        EXPECT_TRUE(bitmap.empty());
+    }
+    // 复用有效分片：恢复阶段只补拉暂停时未落盘的分片，不会重拉已入库的。
+    EXPECT_EQ(shard_gets_total(), shard_gets_at_pause);
+
+    // ---- 阶段 C：新代次重新全量拉取（旧屏障仍闭着）→ 端到端只发布一次 ----
+    TransferSessionParameters next = parameters;
+    next.generation = parameters.generation + 1;
+    auto next_session = handler()->create_session(next);
+    ASSERT_NE(next_session, nullptr);
+    std::vector<TransferEvent> next_events;
+    TransferEventGate next_gate(next.task, next.generation,
+                                [&](const TransferEvent& event) {
+                                    next_events.push_back(event);
+                                });
+    TransferEventEmitter next_emitter(next.task, next.generation, next_gate);
+    TransferWriteBarrier next_writes;
+    next_session->run(next_emitter, next_writes, [] { return false; });
+
+    EXPECT_EQ(readFile(parameters.output_path), response.body);
+    ASSERT_FALSE(next_events.empty());
+    EXPECT_EQ(next_events.back().kind, TransferEventKind::Completed);
+    EXPECT_EQ(std::count_if(next_events.begin(), next_events.end(),
+                            [](const TransferEvent& event) {
+                                return event.kind == TransferEventKind::Completed;
+                            }),
+              1);
+    // 新代次成品落地后，旧屏障的迟到提交仍然被拒。
+    EXPECT_FALSE(writes.write([&] { zombie_commit_after_resume = true; }));
+    EXPECT_FALSE(zombie_commit_after_resume);
+    EXPECT_EQ(readFile(parameters.output_path), response.body);
+}
 #endif
 
 TEST_F(HttpHandlerEdgesTest, NativeStreamSessionPublishesVerifiedOutput) {

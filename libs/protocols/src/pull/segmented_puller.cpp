@@ -1862,11 +1862,44 @@ void SegmentedPuller::download_sharded(PullExecution& execution,
             result.calculated_digest + ")");
     }
 
+    // Whole-file verification just passed: exactly one clean window to
+    // observe pause/cancel before the commit window opens (the monitor
+    // flagged the abort a moment earlier, so this check is authoritative).
+    falcon::detail::visit_publish_test_point(falcon::detail::PublishTestPoint::PrePublish);
+    if (execution.cancelled && execution.cancelled()) {
+        // Pause/cancel that arrived while the terminal verification was
+        // still hashing: the bitmap and the temp file stay (§6 pause
+        // semantics; §6.3 keeps the half-finished file only behind the
+        // resume path) — but no publish, no completion announcement.
+        return;
+    }
     std::string publish_error;
-    if (!OutputCommitter::commit(temp_path, execution.output_path(), &publish_error)) {
+    bool committed = false;
+    falcon::detail::visit_publish_test_point(falcon::detail::PublishTestPoint::BeforeBarrier);
+    const auto do_commit = [&] {
+        falcon::detail::visit_publish_test_point(falcon::detail::PublishTestPoint::InsideBarrier);
+        committed = OutputCommitter::commit(temp_path, execution.output_path(), &publish_error);
+    };
+    if (execution.writes) {
+        // Session path: the final commit runs inside the attempt write
+        // barrier — pause_and_wait()/cancel_and_wait() close the barrier
+        // first and then wait out any in-flight commit, so a pause that
+        // lands before this window refuses the publish outright, and one
+        // that lands while the commit is running cannot return before
+        // the move finishes (same shape as the native stream session).
+        if (!execution.writes->write(do_commit)) {
+            return;  // barrier closed: refused — never publish, never complete
+        }
+    } else {
+        do_commit();  // legacy DownloadTask path keeps inline semantics
+    }
+    if (!committed) {
         throw FileIOException(
             "Failed to move downloaded file to destination: " + publish_error);
     }
+    // A cancel that arrived while the commit was inside the barrier keeps
+    // the published bytes but suppresses the completion notification.
+    if (execution.cancelled && execution.cancelled()) return;
     std::error_code size_ec;
     const auto final_size =
         std::filesystem::file_size(execution.output_path(), size_ec);
