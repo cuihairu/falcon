@@ -561,6 +561,7 @@ private:
                 throw DownloadFailedException("HTTP SHA-256 verification failed");
         }
         std::string error;
+        falcon::detail::visit_publish_test_point(falcon::detail::PublishTestPoint::BeforeBarrier);
         if (!OutputCommitter::commit(temp_path, parameters_.output_path, &error))
             throw FileIOException("Cannot publish HTTP output: " + error);
         std::filesystem::remove(checkpoint_path, checkpoint_error);
@@ -708,7 +709,9 @@ public:
 
         std::string publish_error;
         bool committed = false;
+        falcon::detail::visit_publish_test_point(falcon::detail::PublishTestPoint::BeforeBarrier);
         if (!writes.write([&] {
+                falcon::detail::visit_publish_test_point(falcon::detail::PublishTestPoint::InsideBarrier);
                 committed = OutputCommitter::commit(
                     segmented_temp, parameters_.output_path, &publish_error);
             })) return;

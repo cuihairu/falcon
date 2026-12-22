@@ -454,6 +454,60 @@ TEST_F(HttpHandlerEdgesTest, NativeStreamRetriesAndCancelsBackoff) {
     EXPECT_FALSE(std::filesystem::exists(parameters.output_path));
 }
 
+#if FALCON_FAILURE_INJECTION
+TEST_F(HttpHandlerEdgesTest, RangePublishTestPointsCanBeHeldIndependently) {
+    TempDir dir;
+    FakeResponse response;
+    response.body = std::string(2 * 1024 * 1024, 'p');
+    response.support_range = true;
+    server().set_response("/publish-test-points", response);
+    TransferSessionParameters parameters;
+    parameters.task = {"publish-points", 1};
+    parameters.generation = 1;
+    parameters.url = server().url("/publish-test-points");
+    parameters.output_path = dir.file("publish.bin");
+    parameters.file_info.total_size = response.body.size();
+    parameters.file_info.supports_resume = true;
+    parameters.options.max_connections = 2;
+    auto session = handler()->create_session(parameters);
+    ASSERT_NE(session, nullptr);
+
+    std::mutex mutex;
+    std::condition_variable changed;
+    int arrived = 0, released = 0;
+    falcon::detail::set_publish_test_callback([&](falcon::detail::PublishTestPoint point) {
+        std::unique_lock<std::mutex> lock(mutex);
+        const auto stage = point == falcon::detail::PublishTestPoint::BeforeBarrier ? 1 : 2;
+        arrived = stage;
+        changed.notify_all();
+        changed.wait(lock, [&] { return released >= stage; });
+    });
+    struct Reset {
+        ~Reset() { falcon::detail::set_publish_test_callback({}); }
+    } reset;
+    TransferWriteBarrier writes;
+    TransferEventGate gate(parameters.task, parameters.generation, [](const auto&) {});
+    TransferEventEmitter emitter(parameters.task, parameters.generation, gate);
+    std::exception_ptr failure;
+    std::thread worker([&] {
+        try { session->run(emitter, writes, [] { return false; }); }
+        catch (...) { failure = std::current_exception(); }
+    });
+    for (int stage : {1, 2}) {
+        std::unique_lock<std::mutex> lock(mutex);
+        const bool reached = changed.wait_for(lock, std::chrono::seconds(15),
+                                              [&] { return arrived >= stage; });
+        EXPECT_TRUE(reached) << stage;
+        EXPECT_FALSE(std::filesystem::exists(parameters.output_path));
+        released = stage;
+        changed.notify_all();
+    }
+    worker.join();
+    EXPECT_EQ(failure, nullptr);
+    EXPECT_EQ(readFile(parameters.output_path), response.body);
+}
+#endif
+
 TEST_F(HttpHandlerEdgesTest, NativeStreamSessionPublishesVerifiedOutput) {
     TempDir dir;
     FakeResponse response;

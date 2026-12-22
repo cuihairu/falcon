@@ -13,6 +13,10 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#if FALCON_FAILURE_INJECTION
+#include <functional>
+#include <mutex>
+#endif
 
 namespace falcon::detail {
 
@@ -83,6 +87,33 @@ enum class InjectPoint : uint32_t {
     // TransferWriteBarrier：测试时延迟写提交以模拟慢盘
     TransferWriteDelay,
 };
+
+enum class PublishTestPoint { BeforeBarrier, InsideBarrier };
+
+#if FALCON_FAILURE_INJECTION
+inline std::mutex& publish_test_mutex() {
+    static std::mutex mutex;
+    return mutex;
+}
+inline std::function<void(PublishTestPoint)>& publish_test_callback() {
+    static std::function<void(PublishTestPoint)> callback;
+    return callback;
+}
+inline void set_publish_test_callback(std::function<void(PublishTestPoint)> callback) {
+    std::lock_guard<std::mutex> lock(publish_test_mutex());
+    publish_test_callback() = std::move(callback);
+}
+inline void visit_publish_test_point(PublishTestPoint point) {
+    std::function<void(PublishTestPoint)> callback;
+    {
+        std::lock_guard<std::mutex> lock(publish_test_mutex());
+        callback = publish_test_callback();
+    }
+    if (callback) callback(point);
+}
+#else
+inline constexpr void visit_publish_test_point(PublishTestPoint) {}
+#endif
 
 #if FALCON_FAILURE_INJECTION
 
