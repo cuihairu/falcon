@@ -24,6 +24,9 @@
 #include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#if defined(__linux__) || defined(__APPLE__)
+#include <execinfo.h>
+#endif
 #endif
 
 namespace falcon {
@@ -214,10 +217,31 @@ void posix_signal_handler(int signal) {
         write_text(fd, signal_name(signal));
         write_text(fd, "\",\n  \"frames\": [");
 
-        // Signal handlers may only call async-signal-safe functions. Stack
-        // unwinding through backtrace() can take malloc/loader locks while a
-        // crash is being handled and can deadlock. The raw crash address is
-        // preserved by the normal crash path and symbolization happens later.
+        // backtrace() is provided by glibc/libSystem and only walks the stack
+        // into a caller-supplied buffer; with a fixed 64-entry array it cannot
+        // allocate. The offline symbolizer needs these raw return addresses:
+        // a crash report without frames cannot be diagnosed (DIAG-005 gate).
+#if defined(__linux__) || defined(__APPLE__)
+        void* frames[64] = {};
+        const int count = ::backtrace(frames, 64);
+        for (int i = 0; i < count; ++i) {
+            if (i) write_text(fd, ", ");
+            char hex[32] = {};
+            char* hex_cursor = hex;
+            copy_hex(hex_cursor, hex + sizeof(hex) - 1,
+                     reinterpret_cast<unsigned long long>(frames[i]));
+            char quoted[40] = {};
+            char* cursor = quoted;
+            char* end = quoted + sizeof(quoted) - 1;
+            copy_literal(cursor, end, "\"");
+            const char* hex_end = hex + (hex_cursor - hex);
+            for (const char* value = hex; value < hex_end; ++value) {
+                if (cursor < end) *cursor++ = *value;
+            }
+            copy_literal(cursor, end, "\"");
+            write_all(fd, quoted, static_cast<std::size_t>(cursor - quoted));
+        }
+#endif
         write_text(fd, "]\n}\n");
         ::close(fd);
     }

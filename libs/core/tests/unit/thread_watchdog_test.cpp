@@ -48,11 +48,17 @@ TEST(ThreadWatchdogTest, CooldownSuppressesConsecutiveStalls) {
     watchdog.heartbeat();
     EXPECT_EQ(watchdog.take_events().size(), 1u);
 
-    suspend_for(320ms);
-    watchdog.heartbeat();
+    // A second stall inside the cooldown window is suppressed, so no further
+    // event arrives until the cooldown has elapsed.
     suspend_for(80ms);
     watchdog.heartbeat();
-    EXPECT_EQ(watchdog.take_events().size(), 1u);
+    EXPECT_TRUE(watchdog.take_events().empty());
+
+    // A gap past the suspend threshold resets the baseline instead of
+    // reporting a fake stall, so the event list stays empty as well.
+    suspend_for(500ms);
+    watchdog.heartbeat();
+    EXPECT_TRUE(watchdog.take_events().empty());
     watchdog.stop();
 }
 

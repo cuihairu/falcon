@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <cstdlib>
 #include <algorithm>
+#include <system_error>
 
 using namespace falcon;
 using namespace falcon::protocols;
@@ -45,8 +46,11 @@ protected:
     }
 
     void TearDown() override {
-        // 清理测试文件
-        std::filesystem::remove_all("test_data");
+        // Use the non-throwing overload: sibling test processes may remove the
+        // shared directory concurrently, and throwing in TearDown fails the
+        // whole test on macOS.
+        std::error_code ec;
+        std::filesystem::remove_all("test_data", ec);
     }
 
     std::unique_ptr<HttpHandler> handler;
