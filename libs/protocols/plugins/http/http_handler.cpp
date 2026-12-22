@@ -816,162 +816,9 @@ private:
     SessionPlanner planner_;
 };
 
-/// Compatibility session for HTTP modes whose existing implementation still
-/// owns checkpoint and retry details. TaskManager nevertheless sees one
-/// session provider and one event stream.
-class HttpLegacyTransferSession final : public TransferSession {
-public:
-    HttpLegacyTransferSession(HttpHandler& handler,
-                              TransferSessionParameters parameters)
-        : handler_(handler), parameters_(std::move(parameters)) {}
-
-    const TransferSessionParameters& parameters() const noexcept override {
-        return parameters_;
-    }
-
-    void run(TransferEventEmitter& events, TransferWriteBarrier&,
-             const std::function<bool()>& cancelled) override {
-        if (cancelled()) return;
-        FALCON_LOG_INFO_STREAM("HTTP execution task=" << parameters_.task.task_id
-                              << " mode=legacy");
-        auto task = std::make_shared<DownloadTask>(
-            parameters_.task.task_id, parameters_.url, parameters_.options);
-        task->set_output_path(parameters_.output_path);
-        task->set_status(TaskStatus::Downloading);
-
-        class Listener final : public IEventListener {
-        public:
-            Listener(TransferEventEmitter& events, DownloadTask::Ptr task,
-                     const TransferSessionParameters& parameters)
-                : events_(events), task_(std::move(task)),
-                  parameters_(parameters) {}
-
-            // The legacy download path reads limits/budgets through the
-            // listener. Without these overrides it would see the default
-            // zero limit and lose engine-global/task speed limits plus the
-            // shared transfer budgets entirely.
-            [[nodiscard]] BytesPerSecond query_speed_limit(TaskId) override {
-                return current_rate_limit(parameters_);
-            }
-
-            [[nodiscard]] TransferBudgetContext query_transfer_budgets(
-                TaskId) override {
-                TransferBudgetContext context;
-                context.task_key = parameters_.task.node_id + ":" +
-                                   std::to_string(parameters_.task.task_id);
-                context.flow_weight = parameters_.flow_weight;
-                context.flow_budget = parameters_.flow_budget;
-                context.pending_write_budget = parameters_.write_buffer_budget;
-                context.bandwidth_budget = parameters_.bandwidth_budget;
-                return context;
-            }
-
-            void on_status_changed(TaskId, TaskStatus, TaskStatus next) override {
-                switch (next) {
-                case TaskStatus::Preparing:
-                    events_.emit(TransferEventKind::Preparing);
-                    break;
-                case TaskStatus::Paused:
-                    events_.emit(TransferEventKind::Paused, task_->downloaded_bytes(),
-                                 task_->total_bytes());
-                    break;
-                case TaskStatus::Cancelled:
-                    events_.emit(TransferEventKind::Cancelled,
-                                 task_->downloaded_bytes(), task_->total_bytes());
-                    break;
-                case TaskStatus::Failed:
-                    events_.emit(TransferEventKind::Failed, task_->downloaded_bytes(),
-                                 task_->total_bytes(), 0, task_->error_message());
-                    break;
-                case TaskStatus::Completed:
-                    events_.emit(TransferEventKind::OutputReady,
-                                 task_->downloaded_bytes(), task_->total_bytes(), 0,
-                                 parameters_.output_path.empty()
-                                     ? task_->output_path()
-                                     : parameters_.output_path);
-                    events_.emit(TransferEventKind::Completed,
-                                 task_->downloaded_bytes(), task_->total_bytes());
-                    break;
-                case TaskStatus::Downloading:
-                case TaskStatus::Pending:
-                    break;
-                }
-            }
-
-            void on_progress(const ProgressInfo& info) override {
-                events_.emit(TransferEventKind::Progress, info.downloaded_bytes,
-                             info.total_bytes, info.speed);
-            }
-
-            void on_error(TaskId, const std::string& message) override {
-                events_.emit(TransferEventKind::Failed, task_->downloaded_bytes(),
-                             task_->total_bytes(), 0, message);
-            }
-
-            void on_file_info(TaskId, const FileInfo& info) override {
-                events_.emit(TransferEventKind::FileInfo, task_->downloaded_bytes(),
-                             info.total_size, 0, {}, info);
-            }
-
-        private:
-            TransferEventEmitter& events_;
-            DownloadTask::Ptr task_;
-            const TransferSessionParameters& parameters_;
-        } listener(events, task, parameters_);
-        task->set_listener(&listener);
-
-        std::atomic<bool> finished{false};
-        std::atomic<bool> cancel_sent{false};
-        std::atomic<bool> pause_sent{false};
-        std::thread controller([&] {
-            while (!finished.load(std::memory_order_acquire)) {
-                // The combined stop predicate includes pause_requested, so
-                // pause MUST be checked before cancellation — otherwise a
-                // pause is misread as a cancel and the shadow task emits a
-                // Cancelled event that overwrites the real task's Paused
-                // status (resume then fails).
-                if (parameters_.pause_requested_provider &&
-                    parameters_.pause_requested_provider()) {
-                    if (!pause_sent.exchange(true)) handler_.pause(task);
-                } else if (cancelled() && !cancel_sent.exchange(true)) {
-                    handler_.cancel(task);
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
-        });
-
-        try {
-            handler_.download(task, &listener);
-        } catch (...) {
-            finished.store(true, std::memory_order_release);
-            controller.join();
-            task->set_listener(nullptr);
-            throw;
-        }
-        finished.store(true, std::memory_order_release);
-        controller.join();
-        task->set_listener(nullptr);
-
-        if (cancelled() || task->status() == TaskStatus::Cancelled ||
-            task->status() == TaskStatus::Paused) return;
-        if (task->status() == TaskStatus::Failed) {
-            throw NetworkException(task->error_message().empty()
-                                       ? "HTTP legacy transfer failed"
-                                       : task->error_message());
-        }
-        if (task->status() != TaskStatus::Completed)
-            throw NetworkException("HTTP legacy transfer ended without a terminal status");
-    }
-
-private:
-    HttpHandler& handler_;
-    TransferSessionParameters parameters_;
-};
-
 std::unique_ptr<TransferSession> make_http_transfer_session(
-    const TransferSessionParameters& parameters, HttpHandler* legacy_handler,
+    const TransferSessionParameters& parameters,
     bool metadata_probed = false) {
-    (void)legacy_handler; // Removed with HttpLegacyTransferSession in DLC-102b.
     auto planned = parameters;
     if (planned.file_info.expected_sha256.empty())
         planned.file_info.expected_sha256 = planned.options.expected_sha256;
@@ -1884,10 +1731,10 @@ std::unique_ptr<TransferSession> HttpHandler::create_session(
                 return impl_->get_file_info(requested.url, requested.options, true);
             },
             [this](const TransferSessionParameters& prepared) {
-                return make_http_transfer_session(prepared, this, true);
+                return make_http_transfer_session(prepared, true);
             });
     }
-    return make_http_transfer_session(session_parameters, this);
+    return make_http_transfer_session(session_parameters);
 #else
     (void)parameters;
     return {};

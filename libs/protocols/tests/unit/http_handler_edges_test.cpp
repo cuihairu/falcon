@@ -1107,7 +1107,7 @@ TEST_F(HttpHandlerEdgesTest, NativeStreamSessionPublishesVerifiedOutput) {
     }));
 }
 
-TEST_F(HttpHandlerEdgesTest, LegacyResumeModeStillUsesSessionProvider) {
+TEST_F(HttpHandlerEdgesTest, ResumeModeUsesNativeSessionProvider) {
     TransferSessionParameters parameters;
     parameters.task = {"http-legacy-session-test", 1};
     parameters.generation = 1;
