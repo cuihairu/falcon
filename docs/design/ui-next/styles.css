@@ -1297,6 +1297,11 @@ summary { cursor:pointer; padding:6px 0; font-weight:600; }
 .utility-tabs { display:flex; gap:6px; margin-bottom:16px; }
 .utility-tabs button { background:none; border:0; color:var(--text-2); padding:8px 12px; cursor:pointer; }
 .utility-tabs button[aria-pressed=true] { color:var(--accent); border-bottom:2px solid currentColor; font-weight:600; }
+/* 二级页签（插件市场 · 浏览器扩展内 Chromium/Firefox）：比主 tab 小一档，紧凑间距 */
+.utility-tabs.sub { margin:-8px 0 12px 2px; }
+.utility-tabs.sub button { font-size:12px; padding:4px 10px; }
+/* 插件卡片标题旁的来源标签（官方/内置） */
+#pluginRows .section-card b .tag { margin-left:6px; vertical-align:2px; }
 .event-row { display:flex; align-items:center; gap:18px; padding:14px 0; }
 .event-row + .event-row { border-top:1px solid var(--divider); }
 .event-row div { flex:1; }

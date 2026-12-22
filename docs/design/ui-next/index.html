@@ -496,13 +496,16 @@
       <section class="screen" data-screen="plugins">
         <div class="page-head"><h1>插件市场</h1><div class="spacer"></div><input class="input" id="pluginSearch" type="search" placeholder="搜索插件、浏览器或存储服务"></div>
         <div class="utility-tabs" id="pluginTabs"><button aria-pressed="true">网盘</button><button>对象存储</button><button>官方浏览器扩展</button><button>第三方插件</button></div>
+        <div class="utility-tabs sub" id="pluginBrowserTabs" hidden><button aria-pressed="true">Chromium</button><button>Firefox</button></div>
         <div id="pluginRows">
-          <div class="section-card" data-kind="0"><b>坚果云</b><p class="muted">通过 WebDAV 连接网盘</p><button class="btn sm" data-go="cloud">配置</button></div>
-          <div class="section-card" data-kind="0"><b>Alist</b><p class="muted">通过 WebDAV 连接聚合存储</p><button class="btn sm" data-go="cloud">配置</button></div>
-          <div class="section-card" data-kind="1" hidden><b>Amazon S3</b><p class="muted">连接 S3 存储桶</p><button class="btn sm" data-go="cloud">配置</button></div>
-          <div class="section-card" data-kind="1" hidden><b>Cloudflare R2</b><p class="muted">通过 S3 兼容接口连接对象存储</p><button class="btn sm" data-go="cloud">配置</button></div>
-          <div class="section-card" data-kind="2" hidden><b>Falcon · Chrome、Edge 和 Brave</b><p class="muted">解压后打开浏览器的扩展管理页，开启开发者模式，选择「加载已解压的扩展程序」，再选中解压目录。</p><button class="btn sm" type="button" title="原型演示：https://github.com/cuihairu/falcon/releases/download/nightly/falcon-nightly-extension.zip">下载 Nightly ZIP</button></div>
-          <div class="section-card" data-kind="2" hidden><b>Falcon · Firefox</b><p class="muted">解压后打开 about:debugging#/runtime/this-firefox，点击「临时载入附加组件」，选择 manifest.json。重启 Firefox 后需重新载入。</p><button class="btn sm" type="button" title="原型演示：https://github.com/cuihairu/falcon/releases/download/nightly/falcon-nightly-extension-firefox.zip">下载 Nightly ZIP</button></div>
+          <div class="section-card" data-kind="0"><b>坚果云 <span class="tag info">内置</span></b><p class="muted">通过 WebDAV 连接网盘</p><button class="btn sm" data-go="cloud">配置</button></div>
+          <div class="section-card" data-kind="0"><b>Alist <span class="tag info">内置</span></b><p class="muted">通过 WebDAV 连接聚合存储</p><button class="btn sm" data-go="cloud">配置</button></div>
+          <div class="section-card" data-kind="1" hidden><b>Amazon S3 <span class="tag info">内置</span></b><p class="muted">连接 S3 存储桶</p><button class="btn sm" data-go="cloud">配置</button></div>
+          <div class="section-card" data-kind="1" hidden><b>Cloudflare R2 <span class="tag info">内置</span></b><p class="muted">通过 S3 兼容接口连接对象存储</p><button class="btn sm" data-go="cloud">配置</button></div>
+          <div class="section-card" data-kind="2" data-sub="chromium" hidden><b>Falcon · Chrome <span class="tag">官方</span></b><p class="muted">解压后打开 chrome://extensions，开启「开发者模式」，点「加载已解压的扩展程序」，选中解压目录。</p><button class="btn sm" type="button" title="原型演示：https://github.com/cuihairu/falcon/releases/download/nightly/falcon-nightly-extension.zip">下载 Nightly ZIP</button></div>
+          <div class="section-card" data-kind="2" data-sub="chromium" hidden><b>Falcon · Edge <span class="tag">官方</span></b><p class="muted">解压后打开 edge://extensions，开启「开发人员模式」，点「加载解压缩的扩展」，选中解压目录。</p><button class="btn sm" type="button" title="原型演示：https://github.com/cuihairu/falcon/releases/download/nightly/falcon-nightly-extension.zip">下载 Nightly ZIP</button></div>
+          <div class="section-card" data-kind="2" data-sub="chromium" hidden><b>Falcon · Brave <span class="tag">官方</span></b><p class="muted">解压后打开 brave://extensions，开启「开发者模式」，点「加载已解压的扩展程序」，选中解压目录。</p><button class="btn sm" type="button" title="原型演示：https://github.com/cuihairu/falcon/releases/download/nightly/falcon-nightly-extension.zip">下载 Nightly ZIP</button></div>
+          <div class="section-card" data-kind="2" data-sub="firefox" hidden><b>Falcon · Firefox <span class="tag">官方</span></b><p class="muted">解压后打开 about:debugging#/runtime/this-firefox，点击「临时载入附加组件」，选择 manifest.json。重启 Firefox 后需重新载入。</p><button class="btn sm" type="button" title="原型演示：https://github.com/cuihairu/falcon/releases/download/nightly/falcon-nightly-extension-firefox.zip">下载 Nightly ZIP</button></div>
           <p class="muted" id="noPlugins" hidden></p>
         </div>
       </section>
