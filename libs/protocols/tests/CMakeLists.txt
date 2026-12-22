@@ -407,7 +407,7 @@ gtest_discover_tests(falcon_protocols_tests
 )
 if(TARGET falcon_http_tests)
     gtest_discover_tests(falcon_http_tests
-        TEST_FILTER "*-HttpHandlerEdgesTest.NativeStreamCheckpointRecordsOnlyDurablePrefix:HttpHandlerEdgesTest.MetadataProbeFallsBackToStreamUnlessAuthenticationFails:HttpHandlerEdgesTest.DefaultEngineProbesMetadataBeforeRangePlanning:HttpHandlerEdgesTest.EngineReportsActualHttpExecutionPaths:TransferPlannerTest.*:HttpStreamReaderTest.*:HttpRangeReaderTest.*:SegmentedPullerShardLoopbackTest.MissingTempDiscardsBitmap:SegmentedPullerShardLoopbackTest.TruncatedTempDiscardsWholeBitmap:SegmentedPullerShardLoopbackTest.InvalidBitmapIsDiscardedAndRepulled:SegmentedPullerShardLoopbackTest.SameSizeNewDigestDoesNotReuseOldBitmap"
+        TEST_FILTER "*-HttpHandlerEdgesTest.NativeStreamResumesOnlyMissingSuffix:HttpHandlerEdgesTest.NativeStreamCheckpointRecordsOnlyDurablePrefix:HttpHandlerEdgesTest.MetadataProbeFallsBackToStreamUnlessAuthenticationFails:HttpHandlerEdgesTest.DefaultEngineProbesMetadataBeforeRangePlanning:HttpHandlerEdgesTest.EngineReportsActualHttpExecutionPaths:TransferPlannerTest.*:HttpStreamReaderTest.*:HttpRangeReaderTest.*:SegmentedPullerShardLoopbackTest.MissingTempDiscardsBitmap:SegmentedPullerShardLoopbackTest.TruncatedTempDiscardsWholeBitmap:SegmentedPullerShardLoopbackTest.InvalidBitmapIsDiscardedAndRepulled:SegmentedPullerShardLoopbackTest.SameSizeNewDigestDoesNotReuseOldBitmap"
     )
     gtest_discover_tests(falcon_http_tests
         TEST_FILTER "HttpHandlerEdgesTest.EngineReportsActualHttpExecutionPaths"
@@ -424,6 +424,10 @@ if(TARGET falcon_http_tests)
     gtest_discover_tests(falcon_http_tests
         TEST_FILTER "HttpHandlerEdgesTest.NativeStreamCheckpointRecordsOnlyDurablePrefix"
         PROPERTIES LABELS DLC-101a
+    )
+    gtest_discover_tests(falcon_http_tests
+        TEST_FILTER "HttpHandlerEdgesTest.NativeStreamResumesOnlyMissingSuffix"
+        PROPERTIES LABELS DLC-101b
     )
     gtest_discover_tests(falcon_http_tests
         TEST_FILTER "TransferPlannerTest.*"

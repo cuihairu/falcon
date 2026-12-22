@@ -195,6 +195,29 @@ bool recover_http_output(const TransferSessionParameters& parameters,
     return true;
 }
 
+struct HttpStreamCheckpoint {
+    Bytes prefix = 0;
+    Bytes total = 0;
+    std::string etag;
+};
+
+HttpStreamCheckpoint read_http_stream_checkpoint(
+    const std::string& temp, const TransferSessionParameters& parameters) {
+    if (!parameters.options.resume_enabled) return {};
+    HttpStreamCheckpoint record;
+    std::string scope;
+    std::ifstream in(temp + ".stream-checkpoint", std::ios::binary);
+    if (!(in >> record.prefix >> record.total >> std::quoted(scope) >>
+          std::quoted(record.etag))) return {};
+    in >> std::ws;
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(temp, ec);
+    if (!in.eof() || !is_strong_etag(record.etag) || record.prefix == 0 ||
+        record.prefix >= record.total || ec || size < record.prefix ||
+        scope != url_scope_fingerprint(parameters.url)) return {};
+    return record;
+}
+
 struct HttpStreamContext {
     const TransferSessionParameters* parameters = nullptr;
     TransferEventEmitter* events = nullptr;
@@ -203,6 +226,8 @@ struct HttpStreamContext {
     HeaderData response_headers;
     std::string checkpoint_path;
     Bytes checkpointed = 0;
+    HttpStreamCheckpoint resume;
+    http::RangeReader* range_reader = nullptr;
     const std::function<bool()>* cancelled = nullptr;
     Bytes downloaded = 0;
     Bytes last_reported = 0;
@@ -217,25 +242,29 @@ size_t http_stream_header_callback(char* data, size_t size, size_t count,
     auto* context = static_cast<HttpStreamContext*>(opaque);
     const std::string line(data, size * count);
     if (line.rfind("HTTP/", 0) == 0) context->response_headers = {};
-    return header_callback(data, size, count, &context->response_headers);
+    const auto consumed = header_callback(data, size, count, &context->response_headers);
+    if (context->range_reader && consumed == size * count)
+        return context->range_reader->consume_header(data, consumed);
+    return consumed;
 }
 
 // Record a prefix only after the data is durable. An interrupted metadata
 // write is treated as an unusable checkpoint by the resume reader.
 void checkpoint_http_stream(HttpStreamContext& context, Bytes prefix) {
     const auto& headers = context.response_headers;
+    const auto total = context.resume.prefix ? context.resume.total : headers.content_length;
     if (context.checkpoint_path.empty() || !is_strong_etag(headers.etag) ||
-        headers.content_length == 0 || prefix > headers.content_length) return;
+        total == 0 || prefix > total) return;
     constexpr Bytes checkpoint_interval = 1024 * 1024;
     if (context.checkpointed != 0 &&
         prefix - context.checkpointed < checkpoint_interval &&
-        prefix != headers.content_length) return;
+        prefix != total) return;
     long status = 0;
     curl_easy_getinfo(context.curl, CURLINFO_RESPONSE_CODE, &status);
-    if (status != 200) return;
+    if (status != (context.resume.prefix ? 206 : 200)) return;
     context.output->flush_durable();
     std::ofstream record(context.checkpoint_path, std::ios::binary | std::ios::trunc);
-    record << prefix << ' ' << headers.content_length << ' '
+    record << prefix << ' ' << total << ' '
            << std::quoted(url_scope_fingerprint(context.parameters->url)) << ' '
            << std::quoted(headers.etag) << '\n';
     record.flush();
@@ -298,6 +327,13 @@ size_t http_stream_write_callback(char* data, size_t size, size_t count,
     return bytes;
 }
 
+size_t http_stream_range_callback(char* data, size_t size, size_t count,
+                                  void* opaque) {
+    auto* context = static_cast<HttpStreamContext*>(opaque);
+    if (size != 0 && count > (std::numeric_limits<size_t>::max)() / size) return 0;
+    return context->range_reader->consume(data, size * count);
+}
+
 int http_stream_progress_callback(void* opaque, curl_off_t, curl_off_t,
                                   curl_off_t, curl_off_t) {
     auto* context = static_cast<HttpStreamContext*>(opaque);
@@ -351,7 +387,12 @@ private:
         const auto temp_path = parameters_.output_path + ".falcon.tmp";
         const auto checkpoint_path = temp_path + ".stream-checkpoint";
         std::error_code checkpoint_error;
+        const auto resume = read_http_stream_checkpoint(temp_path, parameters_);
         if (!writes.write([&] {
+                if (resume.prefix) {
+                    std::filesystem::resize_file(temp_path, resume.prefix);
+                    return;
+                }
                 std::filesystem::remove(checkpoint_path, checkpoint_error);
                 if (checkpoint_error) throw FileIOException("Cannot retire HTTP stream checkpoint");
                 std::ofstream reset(temp_path, std::ios::binary | std::ios::trunc);
@@ -372,11 +413,36 @@ private:
         if (parameters_.options.resume_enabled) context.checkpoint_path = checkpoint_path;
         context.cancelled = &cancelled;
         context.curl = curl;
+        context.resume = resume;
+        context.downloaded = resume.prefix;
+        context.last_reported = resume.prefix;
+        context.checkpointed = resume.prefix;
+        std::optional<http::RangeReader> range_reader;
+        std::string range_spec;
+        if (resume.prefix) {
+            const http::ByteRange requested{resume.prefix, resume.total};
+            range_spec = requested.curl_spec();
+            range_reader.emplace(requested, resume.total,
+                [&](const std::uint8_t* data, std::size_t length) {
+                    if (context.response_headers.etag != resume.etag) return false;
+                    return http_stream_write_callback(
+                        reinterpret_cast<char*>(const_cast<std::uint8_t*>(data)),
+                        1, length, &context) == length;
+                });
+            context.range_reader = &*range_reader;
+            const auto if_range = "If-Range: " + resume.etag;
+            auto* appended = curl_slist_append(headers.list, if_range.c_str());
+            if (!appended) throw NetworkException("Cannot allocate HTTP If-Range header");
+            headers.list = appended;
+            curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers.list);
+            curl_easy_setopt(curl, CURLOPT_RANGE, range_spec.c_str());
+        }
         context.applied_rate = current_rate_limit(parameters_);
         curl_easy_setopt(curl, CURLOPT_URL, parameters_.url.c_str());
         curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
         curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
-        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, http_stream_write_callback);
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, resume.prefix
+                         ? http_stream_range_callback : http_stream_write_callback);
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &context);
         curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, http_stream_header_callback);
         curl_easy_setopt(curl, CURLOPT_HEADERDATA, &context);
@@ -397,6 +463,8 @@ private:
         }
         output->flush_durable();
         output.reset();
+        if (range_reader && !range_reader->finish())
+            throw NetworkException("HTTP stream resume range rejected");
         if (result != CURLE_OK)
             throw NetworkException(std::string("CURL error: ") + curl_easy_strerror(result));
         long response_code = 0;
@@ -409,7 +477,7 @@ private:
         if (ec) throw FileIOException("Cannot inspect HTTP temporary output: " + ec.message());
         curl_off_t response_size = -1;
         curl_easy_getinfo(curl, CURLINFO_CONTENT_LENGTH_DOWNLOAD_T, &response_size);
-        if (response_size >= 0 && actual_size != static_cast<std::uint64_t>(response_size))
+        if (response_size >= 0 && actual_size != resume.prefix + static_cast<std::uint64_t>(response_size))
             throw DownloadFailedException("HTTP body size does not match response Content-Length");
         const auto expected = parameters_.file_info.expected_sha256;
         if (!expected.empty()) {

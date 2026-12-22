@@ -238,6 +238,56 @@ TEST_F(HttpHandlerEdgesTest, NativeStreamCheckpointRecordsOnlyDurablePrefix) {
     EXPECT_EQ(readFile(sidecar), checkpoint);
 }
 
+TEST_F(HttpHandlerEdgesTest, NativeStreamResumesOnlyMissingSuffix) {
+    TempDir dir;
+    FakeResponse response;
+    response.body = std::string(2 * 1024 * 1024, 'a') + std::string(1024 * 1024, 'b');
+    response.support_range = true;
+    response.headers.emplace_back("ETag", "\"resume-v1\"");
+    response.headers.emplace_back("Accept-Ranges", "bytes");
+    response.if_range_guard = "\"resume-v1\"";
+    server().set_response("/resume-native", response);
+    const Bytes prefix = 1024 * 1024;
+    TransferSessionParameters parameters;
+    parameters.task = {"resume-node", 2};
+    parameters.generation = 2;
+    parameters.url = server().url("/resume-native");
+    parameters.output_path = dir.file("resume-native.bin");
+    parameters.options.resume_enabled = true;
+    parameters.options.pull_multi_source = true;
+    parameters.options.max_connections = 1;
+    parameters.file_info.url = parameters.url;
+    parameters.file_info.total_size = response.body.size();
+    parameters.file_info.supports_resume = true;
+    const auto temp = parameters.output_path + ".falcon.tmp";
+    writeFile(temp, response.body.substr(0, prefix) + "uncommitted-tail");
+    {
+        std::ofstream record(temp + ".stream-checkpoint");
+        record << prefix << ' ' << response.body.size() << ' '
+               << std::quoted(FileHasher::calculate(parameters.url.data(), parameters.url.size(),
+                                                    HashAlgorithm::SHA256))
+               << ' ' << std::quoted(response.if_range_guard) << '\n';
+    }
+    auto session = handler()->create_session(parameters);
+    ASSERT_NE(session, nullptr);
+    TransferWriteBarrier writes;
+    int completed = 0;
+    TransferEventGate gate(parameters.task, parameters.generation,
+        [&](const TransferEvent& event) {
+            if (event.kind == TransferEventKind::Completed) ++completed;
+        });
+    TransferEventEmitter emitter(parameters.task, parameters.generation, gate);
+    session->run(emitter, writes, [] { return false; });
+    EXPECT_EQ(completed, 1);
+    EXPECT_EQ(readFile(parameters.output_path), response.body);
+    const auto requests = server().requests();
+    ASSERT_EQ(requests.size(), 1U);
+    EXPECT_EQ(requests[0].headers.at("range"),
+              "bytes=" + std::to_string(prefix) + "-" + std::to_string(response.body.size() - 1));
+    EXPECT_EQ(requests[0].headers.at("if-range"), response.if_range_guard);
+    EXPECT_FALSE(std::filesystem::exists(temp + ".stream-checkpoint"));
+}
+
 TEST_F(HttpHandlerEdgesTest, NativeStreamSessionPublishesVerifiedOutput) {
     TempDir dir;
     FakeResponse response;
