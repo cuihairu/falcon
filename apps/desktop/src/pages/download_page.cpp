@@ -78,7 +78,53 @@ constexpr int kColExtra = 7;
 constexpr int kColNodes = 8;
 constexpr int kColSource = 9;
 
+/// 边下边播可播类型（视频/音频后缀，与我的资源页分类同口径）
+bool stream_playable(const QString& path)
+{
+    const auto suffix = QFileInfo(path).suffix().toLower();
+    static const QSet<QString> media = {
+        QStringLiteral("mp4"), QStringLiteral("mkv"), QStringLiteral("avi"),
+        QStringLiteral("mov"), QStringLiteral("wmv"), QStringLiteral("flv"),
+        QStringLiteral("ts"), QStringLiteral("m3u8"), QStringLiteral("webm"),
+        QStringLiteral("rmvb"), QStringLiteral("mpg"), QStringLiteral("m4v"),
+        QStringLiteral("mp3"), QStringLiteral("flac"), QStringLiteral("aac"),
+        QStringLiteral("wav"), QStringLiteral("ogg"), QStringLiteral("m4a"),
+        QStringLiteral("ape"), QStringLiteral("wma"),
+    };
+    return media.contains(suffix);
+}
+
 } // namespace
+
+QString conn_info_text(const falcon::daemon::rpc::TaskSnapshot& snap)
+{
+    if (snap.status != falcon::TaskStatus::Downloading
+        && snap.status != falcon::TaskStatus::Preparing) {
+        return {};
+    }
+    QString text;
+    if (snap.num_connections.has_value()) {
+        text = QObject::tr("%1 连接").arg(*snap.num_connections);
+    }
+    QStringList breakdown;
+    if (snap.num_tracker.has_value()) {
+        breakdown << QObject::tr("Tracker %1").arg(*snap.num_tracker);
+    }
+    if (snap.num_seeders.has_value()) {
+        breakdown << QObject::tr("Peer %1").arg(*snap.num_seeders);
+    }
+    if (snap.num_dht.has_value()) {
+        breakdown << QObject::tr("DHT %1").arg(*snap.num_dht);
+    }
+    if (snap.num_pex.has_value()) {
+        breakdown << QObject::tr("PEX %1").arg(*snap.num_pex);
+    }
+    if (!breakdown.isEmpty()) {
+        if (!text.isEmpty()) text += QStringLiteral(" · ");
+        text += breakdown.join(QStringLiteral(" / "));
+    }
+    return text;
+}
 
 
 DownloadPage::DownloadPage(QWidget* parent)
@@ -994,6 +1040,27 @@ QWidget* DownloadPage::task_actions(const TaskRecord& record, QWidget* parent)
         show_source(id, source->mapToGlobal(source->rect().bottomLeft()));
     });
     actions->addWidget(source);
+    // ui-next 边下边播：下载中的音视频任务行内「播放」（受设置页
+    // 「播放 · 边下边播」开关约束；半成品文件交给外部播放器）
+    const bool active = record.snapshot.status == falcon::TaskStatus::Downloading
+                        || record.snapshot.status == falcon::TaskStatus::Preparing;
+    if (active
+        && QSettings().value(QStringLiteral("playback/stream_enabled"), true).toBool()
+        && stream_playable(QString::fromStdString(record.snapshot.output_path))) {
+        auto* play = new QToolButton(host);
+        play->setObjectName("taskPlayButton");
+        play->setIcon(icons::themed(icons::Id::Play, icons::ColorRole::Accent));
+        play->setAutoRaise(true);
+        play->setToolTip(tr("边下边播"));
+        play->setAccessibleName(play->toolTip());
+        play->setCursor(Qt::PointingHandCursor);
+        connect(play, &QToolButton::clicked, this, [this, id] {
+            if (const auto* current = record_by_id(id)) {
+                emit play_requested(QString::fromStdString(current->snapshot.output_path));
+            }
+        });
+        actions->addWidget(play);
+    }
     auto* toggle = ui::button({}, host, "taskToggle");
     connect(toggle, &QPushButton::clicked, this, [this, id] {
         if (const auto* current = record_by_id(id)) pause_or_resume_task(id, current->snapshot.status);
@@ -1041,6 +1108,12 @@ void DownloadPage::update_row_texts(int row, const TaskRecord& record)
             QString speed = active ? format_speed(snap.speed) : speed_display_text(snap);
             const auto remaining = remaining_time_text(snap);
             if (active && !remaining.isEmpty()) speed += "\n" + remaining;
+            // ui-next 表格速度单元格副行：连接来源（N 连接 · Tracker/Peer/DHT/PEX）
+            if (active) {
+                if (const QString conn = conn_info_text(snap); !conn.isEmpty()) {
+                    speed += "\n" + conn;
+                }
+            }
             speed_item->setText(speed);
             speed_item->setToolTip(active ? speed_display_text(snap) : speed_display_tooltip(snap));
         }

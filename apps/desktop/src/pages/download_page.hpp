@@ -50,6 +50,10 @@ enum class TaskDisplayStyle {
     Grid           // 网格/卡片视图
 };
 
+/// 下载中行内连接来源（ui-next srcInfo：N 连接 · Tracker X / Peer Y / DHT Z）；
+/// 全部计数未知时返回空串。表格速度副行与卡片 meta 行共用（download_page.cpp）
+QString conn_info_text(const falcon::daemon::rpc::TaskSnapshot& snap);
+
 /**
  * @brief 下载管理页面（迅雷风格）
  *
@@ -180,6 +184,9 @@ signals:
     void view_mode_changed(DownloadViewMode mode);
     /// 右键「文件详情」→ MainWindow 弹 TaskDetailDialog（真实快照数据）
     void file_details_requested(const falcon::daemon::rpc::TaskSnapshot& snapshot);
+    /// 任务行「播放」（ui-next 边下边播，下载中的音视频任务）→
+    /// MainWindow 按设置页「播放」组拉起播放器；@param file_path 半成品文件
+    void play_requested(const QString& file_path);
     /// 右键「添加到云盘」（todo UI-CLOUD-004）→ MainWindow 切云盘页并
     /// 携带已完成文件进入云盘上传；@param file_path 成品文件绝对路径
     void add_to_cloud_requested(const QString& file_path);

@@ -14,6 +14,7 @@
 #include "pages/download_page.hpp"
 #include "pages/upload_page.hpp"
 #include "pages/library_page.hpp"
+#include "pages/my_library_page.hpp"
 #include "pages/communication_pages.hpp"
 #include "pages/plugin_market.hpp"
 #include "pages/lan_resources_page.hpp"
@@ -57,6 +58,7 @@
 #include <QWindow>
 #include <QDir>
 #include <QDesktopServices>
+#include <QProcess>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHostAddress>
@@ -208,6 +210,7 @@ MainWindow::MainWindow(QWidget* parent)
     setup_system_tray();
     load_settings();
     apply_settings_to_runtime();
+    apply_proxy_settings();
     setup_ipc_server();
     ensure_download_service();
     check_for_updates_on_startup();
@@ -491,6 +494,39 @@ void MainWindow::open_url(const QString& url)
     on_url_detected(url_info);
 }
 
+void MainWindow::open_page_route(const QString& route)
+{
+    if (isMinimized() || !isVisible()) {
+        showNormal();
+    }
+    raise();
+    activateWindow();
+    open_workspace_page(route);
+}
+
+/// 按设置页「播放」组解析播放器并拉起；系统默认走文件关联
+void MainWindow::play_media_file(const QString& path)
+{
+    const QSettings settings;
+    const int player = settings.value(QStringLiteral("playback/player"), 0).toInt();
+    QString program;
+    switch (player) {
+    case 1: program = QStringLiteral("mpv"); break;
+    case 2: program = QStringLiteral("PotPlayerMini64"); break;
+    case 3: program = QStringLiteral("vlc"); break;
+    case 4: program = settings.value(QStringLiteral("playback/custom_path")).toString(); break;
+    default: break;
+    }
+    if (program.isEmpty()) {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+        return;
+    }
+    if (!QProcess::startDetached(program, {QDir::toNativeSeparators(path)})) {
+        // 播放器启动失败（未安装/路径失效）回退系统默认，不静默吞掉
+        QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+    }
+}
+
 void MainWindow::ensure_download_service()
 {
     if (download_service_) {
@@ -522,13 +558,9 @@ void MainWindow::ensure_download_service()
     connect(extraction_service_, &ExtractionService::job_started, this,
             [this](int job_id, const QString& archive_path, const QString&) {
                 Q_UNUSED(job_id);
-                if (system_tray_ && system_tray_->isVisible()) {
-                    system_tray_->showMessage(
-                        tr("Extracting"),
-                        tr("%1\nExtracting archive...").arg(
-                            QFileInfo(archive_path).fileName()),
-                        QSystemTrayIcon::Information, 2000);
-                }
+                notify_user(tr("解压中"),
+                            tr("%1\n正在解压压缩包…").arg(
+                                QFileInfo(archive_path).fileName()));
             });
     connect(extraction_service_, &ExtractionService::job_finished, this,
             [this](int job_id, const QString& archive_path,
@@ -539,22 +571,16 @@ void MainWindow::ensure_download_service()
                 } else if (error != ArchiveError::None && error != ArchiveError::Cancelled) {
                     messages_->record_event(tr("解压失败"), name, true);
                 }
-                if (!system_tray_ || !system_tray_->isVisible()) {
-                    return;
-                }
                 if (error == falcon::desktop::ArchiveError::None) {
-                    system_tray_->showMessage(
-                        tr("Extraction Finished"),
-                        tr("%1\nExtracted to %2").arg(name, dest_dir),
-                        QSystemTrayIcon::Information, 3000);
+                    notify_user(tr("解压完成"),
+                                tr("%1\n已解压到 %2").arg(name, dest_dir));
                 } else if (error
                            != falcon::desktop::ArchiveError::Cancelled) {
-                    system_tray_->showMessage(
-                        tr("Extraction Failed"),
-                        tr("%1\nError: %2").arg(
-                            name,
-                            QString::number(static_cast<int>(error))),
-                        QSystemTrayIcon::Critical, 5000);
+                    notify_user(tr("解压失败"),
+                                tr("%1\n错误码：%2").arg(
+                                    name,
+                                    QString::number(static_cast<int>(error))),
+                                true);
                 }
                 Q_UNUSED(job_id);
             });
@@ -562,6 +588,11 @@ void MainWindow::ensure_download_service()
     download_service_ = new DownloadService(std::move(backend), std::move(trash_dir), this);
     connect(download_service_, &DownloadService::tasks_refreshed,
             this, &MainWindow::on_tasks_refreshed);
+    // 我的资源页消费同一份快照（内部筛 Completed）
+    if (my_library_page_) {
+        connect(download_service_, &DownloadService::tasks_refreshed,
+                my_library_page_, &proto::MyLibraryPage::update_tasks);
+    }
     connect(download_service_, &DownloadService::stats_refreshed,
             this, &MainWindow::on_stats_refreshed);
     connect(download_service_, &DownloadService::task_add_failed,
@@ -583,27 +614,19 @@ void MainWindow::ensure_download_service()
     connect(download_service_, &DownloadService::task_failed,
             this, &MainWindow::on_task_failed);
     connect(download_service_, &DownloadService::seeding_stopped,
-            this, [this](falcon::TaskId id, const QString& output_path,
+            this,             [this](falcon::TaskId id, const QString& output_path,
                         const QString& stop_reason) {
                 Q_UNUSED(id);
-                if (!settings_page_ || !settings_page_->is_notifications_enabled()) {
-                    return;
+                QString reason_text;
+                if (stop_reason == QLatin1String("manual")) {
+                    reason_text = tr("做种已手动停止。");
+                } else if (stop_reason == QLatin1String("limit_reached")) {
+                    reason_text = tr("做种已达份额/时长上限，自动停止。");
+                } else {
+                    reason_text = tr("做种已结束（达标或手动停止）。");
                 }
-                if (system_tray_ && system_tray_->isVisible()) {
-                    QString reason_text;
-                    if (stop_reason == QLatin1String("manual")) {
-                        reason_text = tr("做种已手动停止。");
-                    } else if (stop_reason == QLatin1String("limit_reached")) {
-                        reason_text = tr("做种已达份额/时长上限，自动停止。");
-                    } else {
-                        reason_text = tr("做种已结束（达标或手动停止）。");
-                    }
-                    system_tray_->showMessage(
-                        tr("做种已停止"),
-                        tr("%1\n%2").arg(output_path, reason_text),
-                        QSystemTrayIcon::Information,
-                        3000);
-                }
+                notify_user(tr("做种已停止"),
+                            tr("%1\n%2").arg(output_path, reason_text));
             });
     // 回收站内容变化（入站/恢复/清理）→ 全量重拉并刷新回收站页
     connect(download_service_, &DownloadService::trash_changed,
@@ -1460,14 +1483,21 @@ void MainWindow::create_pages()
     // 处理器统一收口：回写复选框 → toggled → 显隐 + 落盘）
     connect(settings_page_, &SettingsPage::float_widget_toggled, this,
             [this](bool enabled) {
-                if (speed_float_) {
-                    speed_float_->setVisible(enabled);
-                }
+                Q_UNUSED(enabled);
+                // 三态策略下显隐由 sync_float_visibility 统一裁决
+                // （策略 2 时 enabled=true 但无活动任务仍隐藏）
+                sync_float_visibility();
                 QSettings settings;
                 settings.beginGroup("desktop");
                 settings.setValue("float_widget_enabled", enabled);
                 settings.endGroup();
             });
+    // ui-next 三态策略切换：即时重估显隐（键由设置页自持久化）
+    connect(settings_page_, &SettingsPage::float_policy_changed, this,
+            [this](int) { sync_float_visibility(); });
+    // 全局代理变更：立即重建应用层 QNetworkProxy
+    connect(settings_page_, &SettingsPage::proxy_settings_changed, this,
+            [this]() { apply_proxy_settings(); });
     connect(settings_page_, &SettingsPage::float_shape_changed, this,
             [this](bool compact) {
                 if (speed_float_) speed_float_->setCompact(compact);
@@ -1652,6 +1682,15 @@ void MainWindow::create_pages()
 
     library_ = new LibraryPage(this);
     content_stack_->addWidget(library_);
+
+    // ui-next 屏6：我的资源（内置资源管理器）——与「已完成」同批文件的资源视角
+    my_library_page_ = new proto::MyLibraryPage(this);
+    content_stack_->addWidget(my_library_page_);
+    connect(my_library_page_, &proto::MyLibraryPage::play_requested,
+            this, &MainWindow::play_media_file);
+    connect(top_bar_, &TopBar::libraryClicked, this, [this] {
+        open_workspace_page(QStringLiteral("my-library"));
+    });
     connect(library_, &LibraryPage::route_changed, this, [this](const QString& route) {
         if (content_stack_->currentWidget() == library_)
             side_bar_->select_page(route == "catalog" || route == "resource" ? QString("discovery") : route);
@@ -1685,6 +1724,8 @@ void MainWindow::create_pages()
         content_stack_->setCurrentWidget(plugins);
     });
     connect(messages_, &MessagesPage::login_requested, this, &MainWindow::open_login_dialog);
+    connect(messages_, &MessagesPage::cross_device_requested, this,
+            [this] { open_workspace_page(QStringLiteral("cross-device")); });
     connect(messages_, &MessagesPage::friends_requested, this, [this] {
         if (account_client_->is_signed_in()) account_client_->fetch_friends();
     });
@@ -1781,6 +1822,13 @@ void MainWindow::create_pages()
                 dialog.exec();
             });
     connect(download_page_, &DownloadPage::add_to_cloud_requested, this, stage_cloud_upload);
+    // ui-next 边下边播：任务行「播放」→ 按设置页「播放」组拉起播放器
+    connect(download_page_, &DownloadPage::play_requested, this,
+            [this](const QString& path) {
+                if (QSettings().value(QStringLiteral("playback/stream_enabled"), true).toBool()) {
+                    play_media_file(path);
+                }
+            });
 
     // F-DL-EXTRACT: 右键「解压到…」→ 同包不忙则起作业；「自动解压」子菜单
     // 选择 → 落 QSettings 每任务覆盖（always/never/清除）

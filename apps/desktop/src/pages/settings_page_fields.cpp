@@ -86,7 +86,9 @@ void SettingsPage::set_sound_notifications_enabled(bool enabled)
 
 void SettingsPage::set_float_widget_enabled(bool enabled)
 {
-    float_enabled_checkbox_->setChecked(enabled);
+    // 兼容层：布尔开关映射到三态策略（true=总显示 / false=永久关闭）。
+    // 精确三态请用 set_float_policy()。
+    set_float_policy(enabled ? 1 : 0);
 }
 
 void SettingsPage::set_float_show_active_tasks(bool show)
@@ -329,7 +331,8 @@ bool SettingsPage::is_sound_notifications_enabled() const
 
 bool SettingsPage::is_float_widget_enabled() const
 {
-    return float_enabled_checkbox_->isChecked();
+    // 兼容层：策略 0=永久关闭 之外都视为"启用"（1=总显示 / 2=仅下载时显示）
+    return float_policy() != 0;
 }
 
 bool SettingsPage::is_float_show_active_tasks() const
@@ -474,6 +477,100 @@ bool SettingsPage::is_task_view_grid() const
         return true;  // 默认卡片视图
     }
     return task_view_combo_->currentData().toBool();
+}
+
+//==============================================================================
+// ui-next 悬浮速度窗组：三态策略 / 悬停明细 / 贴边收起
+//==============================================================================
+
+int SettingsPage::float_policy() const
+{
+    return float_policy_combo_ ? float_policy_combo_->currentIndex() : 1;
+}
+
+void SettingsPage::set_float_policy(int policy)
+{
+    if (!float_policy_combo_) {
+        return;
+    }
+    const int clamped = qBound(0, policy, float_policy_combo_->count() - 1);
+    // 不阻断信号：托盘「关闭浮窗」/悬浮窗右键等程序化入口需要走
+    // currentIndexChanged → 自持久化 + float_widget_toggled 统一收口
+    // （主窗处理器只刷显隐/落盘，不回写本控件，无回环）
+    float_policy_combo_->setCurrentIndex(clamped);
+}
+
+bool SettingsPage::is_float_hover_detail_enabled() const
+{
+    return !float_hover_detail_checkbox_ || float_hover_detail_checkbox_->isChecked();
+}
+
+void SettingsPage::set_float_hover_detail_enabled(bool enabled)
+{
+    if (float_hover_detail_checkbox_) {
+        float_hover_detail_checkbox_->setChecked(enabled);
+    }
+}
+
+bool SettingsPage::is_float_edge_dock_enabled() const
+{
+    return !float_edge_dock_checkbox_ || float_edge_dock_checkbox_->isChecked();
+}
+
+void SettingsPage::set_float_edge_dock_enabled(bool enabled)
+{
+    if (float_edge_dock_checkbox_) {
+        float_edge_dock_checkbox_->setChecked(enabled);
+    }
+}
+
+//==============================================================================
+// 通知组补充（ui-next 两层模型）
+//==============================================================================
+
+bool SettingsPage::is_notify_error_enabled() const
+{
+    return !notify_error_checkbox_ || notify_error_checkbox_->isChecked();
+}
+
+bool SettingsPage::is_notify_foreground_inapp_enabled() const
+{
+    return notify_foreground_inapp_checkbox_ &&
+           notify_foreground_inapp_checkbox_->isChecked();
+}
+
+//==============================================================================
+// 全局代理（网络连接组）
+//==============================================================================
+
+int SettingsPage::proxy_mode() const
+{
+    return proxy_mode_combo_ ? proxy_mode_combo_->currentIndex() : 0;
+}
+
+int SettingsPage::proxy_type() const
+{
+    return proxy_type_combo_ ? proxy_type_combo_->currentIndex() : 0;
+}
+
+QString SettingsPage::proxy_host() const
+{
+    return proxy_host_edit_ ? proxy_host_edit_->text().trimmed() : QString();
+}
+
+int SettingsPage::proxy_port() const
+{
+    return proxy_port_spin_ ? proxy_port_spin_->value() : 0;
+}
+
+QString SettingsPage::proxy_user() const
+{
+    return proxy_user_edit_ ? proxy_user_edit_->text() : QString();
+}
+
+QString SettingsPage::proxy_password() const
+{
+    return proxy_password_edit_ ? proxy_password_edit_->text() : QString();
 }
 
 }

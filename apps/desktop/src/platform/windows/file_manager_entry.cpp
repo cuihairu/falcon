@@ -44,6 +44,13 @@ std::wstring executable_command(const QString& executable_path)
     return QStringLiteral("\"%1\"").arg(QDir::toNativeSeparators(path)).toStdWString();
 }
 
+/// 「此电脑」入口的打开目标：带 --page 参数直达内置资源管理器「我的资源」
+/// （原型决策：从此入口进来的意图是看文件，不是看任务——不开主界面默认页）
+std::wstring open_command(const QString& executable_path)
+{
+    return executable_command(executable_path) + L" --page my-library";
+}
+
 } // namespace
 
 bool file_manager_entry_supported() { return true; }
@@ -83,7 +90,7 @@ bool set_file_manager_entry_enabled(bool enabled, const QString& executable_path
 
     HKEY shell = nullptr;
     if (ok && create_key(clsid, L"shell\\open\\command", &shell)) {
-        ok = set_string(shell, nullptr, executable_command(executable_path));
+        ok = set_string(shell, nullptr, open_command(executable_path));
         RegCloseKey(shell);
     } else {
         ok = false;

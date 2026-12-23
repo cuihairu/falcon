@@ -55,6 +55,7 @@ class ClipboardMonitor;
 class HttpIpcServer;
 class ThemeManager;
 class SpeedFloatWidget;
+class ToastHost;
 class DownloadService;
 class ExtractionService;
 class AccountClient;
@@ -71,6 +72,7 @@ class FriendsPage;
 class ShareGroupsPage;
 class ShareRecordsPage;
 class NasWebPage;
+class MyLibraryPage;
 }
 
 /**
@@ -95,6 +97,9 @@ public:
 protected:
     void showEvent(QShowEvent* event) override;
 
+    /** 主窗尺寸变化时重定位应用内 toast（底部居中） */
+    void resizeEvent(QResizeEvent* event) override;
+
     /** 窗口最大化状态变化时同步顶栏按钮图标(最大化/还原) */
     void changeEvent(QEvent* event) override;
 
@@ -110,6 +115,12 @@ protected:
 
 public slots:
     void open_url(const QString& url);
+    /// 「此电脑」入口等外部唤起：按路由打开工作区页面（如 my-library）
+    void open_page_route(const QString& route);
+
+private:
+    /// 「我的资源」/任务行「播放」：按设置页「播放」组拉起播放器
+    void play_media_file(const QString& path);
 
 private slots:
     /**
@@ -227,6 +238,12 @@ private:
     /// 托盘「退出 Falcon」(测试入口见 MainWindowTestPeer)
     void on_tray_quit_clicked();
     void apply_settings_to_runtime();
+    /// 悬浮速度窗三态策略生效：0=永久关闭 / 1=总显示 / 2=仅下载时显示
+    /// （策略 2 按 latest_task_snapshots_ 中的活动任务数判定，任务刷新时重估）
+    void sync_float_visibility();
+    /// 全局代理生效（设置页「网络连接」组；QNetworkProxy 应用层代理，
+    /// 局域网发现与 daemon RPC 不经过 Qt 网络栈、始终直连）
+    void apply_proxy_settings();
 
     /** 启动静默检查更新（设置开启才检查；仅托盘通知，不打扰其余场景） */
     void check_for_updates_on_startup();
@@ -254,6 +271,7 @@ private:
     QSharedPointer<StorageService> storage_service_;  // 全应用共享（云盘页/NAS 节点页/添加节点）
     DownloadPage* download_page_;
     LibraryPage* library_ = nullptr;
+    proto::MyLibraryPage* my_library_page_ = nullptr;
     MessagesPage* messages_ = nullptr;
     QString avatar_path_;
     UploadPage* upload_page_ = nullptr;
@@ -281,6 +299,11 @@ private:
 
     // 悬浮速度窗（迷你胶囊和详情卡，置顶可拖动；位置自持久化、外观走设置页）
     SpeedFloatWidget* speed_float_;
+    // 应用内 toast（ui-next 两层通知模型：前台仅应用内提醒；宿主主窗底部浮层）
+    ToastHost* toast_host_ = nullptr;
+    /// 两层通知裁决：前台 + 「仅应用内提醒」→ toast；否则系统通知。
+    /// error=true 时另受「错误提醒」开关约束
+    void notify_user(const QString& title, const QString& message, bool error = false);
 
     // 下载服务（worker 线程 + 后端抽象）
     DownloadService* download_service_;

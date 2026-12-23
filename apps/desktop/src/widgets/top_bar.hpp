@@ -68,6 +68,8 @@ signals:
     void accountClicked();
     void messagesClicked();
     void pluginsClicked();
+    /// 顶栏文件夹图标：直达「我的资源」（内置资源管理器），位于插件市场前
+    void libraryClicked();
     void minimizeClicked();
     void maximizeClicked();
     void closeClicked();

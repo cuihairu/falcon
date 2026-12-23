@@ -1,5 +1,6 @@
 #include "communication_pages.hpp"
 #include "widgets/ui_components.hpp"
+#include "widgets/proto_widgets.hpp"
 #include "utils/icon_utils.hpp"
 #include "services/local_store.hpp"
 
@@ -85,6 +86,16 @@ MessagesPage::MessagesPage(QWidget* parent) : QWidget(parent)
             emit login_requested();
         }
     });
+    // ui-next 好友消息：无服务器端到端同步提示条（仅好友 tab 显示）
+    sync_notice_ = proto::notice(
+        tr("聊天内容不经过服务器，也不在服务器保存；仅在你账号授权的设备节点间端到端同步。"),
+        this);
+    auto* manage_sync = ui::button(tr("管理同步设备"), sync_notice_, "sourceAction");
+    connect(manage_sync, &QPushButton::clicked, this,
+            [this] { emit cross_device_requested(); });
+    sync_notice_->layout()->addWidget(manage_sync);
+    sync_notice_->hide();
+    root->addWidget(sync_notice_);
     auto* frame = friends_frame_ = surface(this);
     frame->hide();
     root->addWidget(frame, 1);
@@ -143,6 +154,7 @@ void MessagesPage::show_system()
 {
     tabs_->button(0)->setChecked(true);
     friends_frame_->hide();
+    sync_notice_->hide();
     events_frame_->show();
     if (isVisible()) refresh_events();
 }
@@ -153,6 +165,7 @@ void MessagesPage::show_friends()
     tabs_->button(1)->setChecked(true);
     events_frame_->hide();
     friends_frame_->show();
+    sync_notice_->show();
     emit friends_requested();
     if (isVisible()) unread_.remove(current_);
     refresh_list();

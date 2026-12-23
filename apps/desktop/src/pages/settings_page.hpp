@@ -216,6 +216,26 @@ public:
     int get_float_opacity_percent() const;
     bool is_float_click_through() const;
 
+    /// ui-next 悬浮速度窗组：显示策略三态（0=永久关闭 1=总显示 2=仅下载时显示，默认 1）
+    int float_policy() const;
+    void set_float_policy(int policy);
+    bool is_float_hover_detail_enabled() const;
+    void set_float_hover_detail_enabled(bool enabled);
+    bool is_float_edge_dock_enabled() const;
+    void set_float_edge_dock_enabled(bool enabled);
+
+    /// 通知组补充（ui-next 两层模型）
+    bool is_notify_error_enabled() const;
+    bool is_notify_foreground_inapp_enabled() const;
+
+    /// 全局代理（网络连接组）：0=不使用 1=系统代理 2=手动配置
+    int proxy_mode() const;
+    int proxy_type() const;  // 0=HTTP 1=SOCKS5
+    QString proxy_host() const;
+    int proxy_port() const;
+    QString proxy_user() const;
+    QString proxy_password() const;
+
     /// 当前任务列表视图是否为卡片（默认 true）
     bool is_task_view_grid() const;
 
@@ -245,6 +265,10 @@ signals:
     void account_feature_toggled(bool enabled);
     void file_manager_entry_toggled(bool enabled);
     void stats_bar_toggled(bool enabled);
+    /// 悬浮速度窗显示策略变化（0=永久关闭 1=总显示 2=仅下载时显示）
+    void float_policy_changed(int policy);
+    /// 全局代理设置变化（MainWindow 立即重建应用级 QNetworkProxy）
+    void proxy_settings_changed();
 
     /**
      * @brief Signal emitted when float widget visibility setting is toggled
@@ -318,6 +342,9 @@ private:
     QWidget* create_appearance_section_widget();
     QWidget* create_about_section_widget();
     QWidget* create_diagnostics_section_widget();
+    /// ui-next 独立组：播放 / 高级
+    QWidget* create_playback_section_widget();
+    QWidget* create_advanced_section_widget();
     QLayout* create_action_buttons_layout();
 
     void export_selected_diagnostics();
@@ -403,6 +430,27 @@ private:
     QComboBox* float_shape_combo_ = nullptr;
     QSpinBox* float_opacity_spin_;
     QCheckBox* float_click_through_checkbox_;
+    // ui-next 悬浮速度窗组：三态策略 / 悬停任务明细 / 贴边自动收起
+    QComboBox* float_policy_combo_ = nullptr;
+    QCheckBox* float_hover_detail_checkbox_ = nullptr;
+    QCheckBox* float_edge_dock_checkbox_ = nullptr;
+    // 通知组补充
+    QCheckBox* notify_error_checkbox_ = nullptr;
+    QCheckBox* notify_foreground_inapp_checkbox_ = nullptr;
+    // 全局代理（网络连接组）
+    QComboBox* proxy_mode_combo_ = nullptr;
+    QComboBox* proxy_type_combo_ = nullptr;
+    QLineEdit* proxy_host_edit_ = nullptr;
+    QSpinBox* proxy_port_spin_ = nullptr;
+    QLineEdit* proxy_user_edit_ = nullptr;
+    QLineEdit* proxy_password_edit_ = nullptr;
+    // 播放组（ui-next：播放器/边下边播/缓冲阈值）
+    QComboBox* playback_player_combo_ = nullptr;
+    QLineEdit* playback_custom_path_edit_ = nullptr;
+    QCheckBox* playback_stream_checkbox_ = nullptr;
+    QSpinBox* playback_buffer_spin_ = nullptr;
+    // 高级组
+    QComboBox* log_level_combo_ = nullptr;
 
     // Appearance settings
     QLabel* current_theme_label_;

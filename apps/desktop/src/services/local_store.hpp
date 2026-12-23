@@ -37,13 +37,15 @@ struct LocalProfile {
     qint64 updated_at = 0;
 };
 
-/** 五项跨设备同步开关 */
+/** 六项跨设备同步开关 */
 struct SyncSettings {
     bool clipboard = true;
     bool dictionary = true;
     bool phrases = true;
     bool download_history = false;
     bool airdrop = true;
+    /// 好友消息（ui-next：端到端同步、不经过服务器，默认关）
+    bool friend_messages = false;
 };
 
 /** 已配对设备 */

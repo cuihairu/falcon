@@ -139,6 +139,9 @@ void CrossDevicePage::build_content()
                                     sync.download_history, QStringLiteral("download_history"), sync_card));
     sync_layout->addWidget(sync_row(tr("隔空传送"), tr("在设备间快速传文件与链接"),
                                     sync.airdrop, QStringLiteral("airdrop"), sync_card));
+    // ui-next 同步内容首行：好友消息（端到端，不经过服务器；默认关）
+    sync_layout->addWidget(sync_row(tr("好友消息"), tr("端到端同步，不经过服务器"),
+                                    sync.friend_messages, QStringLiteral("friend_messages"), sync_card));
     // 统一连接同步开关（用 property 区分，避免五个重复槽）
     for (QCheckBox* box : sync_card->findChildren<QCheckBox*>()) {
         connect(box, &QCheckBox::toggled, this, &CrossDevicePage::on_sync_toggled);

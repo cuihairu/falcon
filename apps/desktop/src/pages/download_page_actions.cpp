@@ -604,7 +604,7 @@ QMenu* DownloadPage::build_task_context_menu(int row)
         emit file_details_requested(snapshot_for_menu);
     });
 
-    auto* favorite_action = menu->addAction(tr("收藏至收藏夹"));
+    auto* favorite_action = menu->addAction(tr("收藏至我的收藏"));
     connect(favorite_action, &QAction::triggered, this, [this, snapshot_for_menu]() {
         toggle_favorite(QString::fromStdString(snapshot_for_menu.output_path));
     });

@@ -216,18 +216,22 @@ void SettingsPage::setup_ui()
     auto* scroll_layout = new QVBoxLayout(scroll_content);
     scroll_layout->setSpacing(14);
     scroll_layout->setContentsMargins(0, 0, 0, 0);
+    // ui-next 14 组顺序：外观 / 常规 / 悬浮速度窗 / 下载 / 播放 / 上传与做种 /
+    // 网络连接 / 浏览器与剪贴板 / 资源站 / 存储 / 通知 / AI 与 MCP / 高级 / 关于与更新
     const QList<QPair<QString, QList<QWidget*>>> sections = {
         {tr("外观"), {create_appearance_section_widget()}},
-        {tr("常规"), {create_feature_flags_section_widget(), create_float_widget_section_widget()}},
+        {tr("常规"), {create_feature_flags_section_widget()}},
+        {tr("悬浮速度窗"), {create_float_widget_section_widget()}},
         {tr("下载"), {create_download_section_widget(), create_completion_action_section_widget()}},
+        {tr("播放"), {create_playback_section_widget()}},
         {tr("上传与做种"), {create_speed_limit_section_widget(), create_seeding_section_widget()}},
         {tr("网络连接"), {create_connection_section_widget()}},
         {tr("浏览器与剪贴板"), {create_clipboard_section_widget()}},
         {tr("资源站"), {create_search_engines_section_widget()}},
         {tr("存储"), {create_trash_section_widget()}},
         {tr("通知"), {create_notification_section_widget()}},
-        {tr("隐私与诊断"), {create_diagnostics_section_widget()}},
         {tr("AI 与 MCP"), {create_ai_mcp_section_widget()}},
+        {tr("高级"), {create_advanced_section_widget(), create_diagnostics_section_widget()}},
         {tr("关于与更新"), {create_about_section_widget()}}
     };
     for (int i = 0; i < sections.size(); ++i) {

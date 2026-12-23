@@ -12,6 +12,7 @@
 #include "widgets/tray_menu.hpp"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QCoreApplication>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -112,12 +113,33 @@ QMenu* build_tray_menu(QWidget* parent, const TrayMenuHooks& hooks,
 
     menu->addSeparator();
 
-    // 悬浮速度窗开关（checkable）：走设置页 setter → 既有显隐/落盘接线
-    auto* float_action = menu->addAction(QObject::tr("悬浮速度窗"));
-    float_action->setCheckable(true);
-    float_action->setChecked(float_enabled);
-    if (hooks.set_float_enabled) {
-        QObject::connect(float_action, &QAction::toggled, hooks.set_float_enabled);
+    // 悬浮速度窗：提供三态策略钩子时升级为子菜单（ui-next 三态：
+    // 永久关闭 / 总显示 / 仅下载时显示），否则保留旧布尔勾选项
+    if (hooks.set_float_policy) {
+        auto* float_menu = new QMenu(QObject::tr("悬浮速度窗"), menu);
+        auto* policy_group = new QActionGroup(float_menu);
+        policy_group->setExclusive(true);
+        const int current = hooks.float_policy ? hooks.float_policy()
+                                               : (float_enabled ? 1 : 0);
+        const QStringList labels = {QObject::tr("永久关闭"), QObject::tr("总显示"),
+                                    QObject::tr("仅下载时显示")};
+        for (int i = 0; i < labels.size(); ++i) {
+            QAction* action = float_menu->addAction(labels.at(i));
+            action->setCheckable(true);
+            action->setChecked(i == current);
+            policy_group->addAction(action);
+            QObject::connect(action, &QAction::triggered, menu,
+                             [hooks, i] { hooks.set_float_policy(i); });
+        }
+        menu->addMenu(float_menu);
+    } else {
+        // 悬浮速度窗开关（checkable）：走设置页 setter → 既有显隐/落盘接线
+        auto* float_action = menu->addAction(QObject::tr("悬浮速度窗"));
+        float_action->setCheckable(true);
+        float_action->setChecked(float_enabled);
+        if (hooks.set_float_enabled) {
+            QObject::connect(float_action, &QAction::toggled, hooks.set_float_enabled);
+        }
     }
 
     // 开机自动启动开关（todo UI-TRAY-002）：平台注册本体即持久化，

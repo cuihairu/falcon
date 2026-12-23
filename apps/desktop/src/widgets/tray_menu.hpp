@@ -33,7 +33,11 @@ struct TrayMenuHooks {
     std::function<void()> resume_paused;             ///< 继续已暂停任务
     std::function<QPair<int, int>()> task_action_counts; ///< 可暂停数/可继续数
     std::function<void()> show_code;                 ///< 展示传送码
-    std::function<void(bool)> set_float_enabled;     ///< 悬浮速度窗开关
+    std::function<void(bool)> set_float_enabled;     ///< 悬浮速度窗开关（旧布尔语义）
+    /// 悬浮速度窗三态策略（0=永久关闭 1=总显示 2=仅下载时显示）：
+    /// 设置后托盘项升级为子菜单三选一；float_policy 为构建时当前值读取
+    std::function<void(int)> set_float_policy;
+    std::function<int()> float_policy;
     /// 开机自动启动开关（false 时 error 写原因，装配方负责回翻勾选）
     std::function<bool(bool, QString*)> set_autostart;
     std::function<void()> open_settings;             ///< 设置

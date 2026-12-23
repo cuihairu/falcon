@@ -284,7 +284,7 @@ QMenu* DownloadPage::build_grid_context_menu(const falcon::daemon::rpc::TaskSnap
         emit file_details_requested(snapshot_for_menu);
     });
 
-    auto* favorite_action = menu.addAction(tr("收藏至收藏夹"));
+    auto* favorite_action = menu.addAction(tr("收藏至我的收藏"));
     connect(favorite_action, &QAction::triggered, this, [this, save_path_for_open]() {
         toggle_favorite(save_path_for_open);
     });
@@ -515,6 +515,11 @@ QWidget* DownloadPage::create_task_card(const TaskRecord& record)
     auto* speed = new QLabel(card);
     speed->setObjectName("cardSpeed");
     info->addWidget(speed);
+    // ui-next 卡片 meta：连接来源（N 连接 · Tracker/Peer/DHT/PEX），下载中才有值
+    auto* conn = new QLabel(card);
+    conn->setObjectName("cardConn");
+    conn->setTextFormat(Qt::PlainText);
+    info->addWidget(conn);
     layout->addLayout(info);
     auto* progress = new ui::ProgressBar(card);
     progress->setObjectName("cardProgressBar");
@@ -554,6 +559,12 @@ void DownloadPage::update_task_card(QWidget* card, const TaskRecord& record)
     auto* speed = card->findChild<QLabel*>("cardSpeed");
     speed->setText(active ? format_speed(snap.speed) : speed_display_text(snap));
     speed->setToolTip(speed_display_text(snap));
+    if (auto* conn = card->findChild<QLabel*>("cardConn")) {
+        const QString conn_text = active ? conn_info_text(snap) : QString();
+        conn->setText(conn_text);
+        conn->setToolTip(conn_text);
+        conn->setVisible(!conn_text.isEmpty());
+    }
 
     auto* status = card->findChild<QLabel*>("cardStatusBadge");
     const auto remaining = active ? remaining_time_text(snap) : QString();

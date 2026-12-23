@@ -1,0 +1,60 @@
+/**
+ * @file my_library_page.hpp
+ * @brief 我的资源（内置资源管理器）：已完成任务按类型自动分类
+ *
+ * 对应 ui-next 屏6「我的资源」：片库 / 软件库 / 音乐 / 资料 / 图片
+ * 类目标签筛选 + 搜索；片库/音乐行带「播放」按钮（复用设置页「播放」组
+ * 的播放器选择），星标写入 favorites/paths 与「我的收藏」同源。
+ * 与 LibraryPage（社交公开目录）无关——本页只读下载引擎的完成记录。
+ *
+ * @author Falcon Team
+ * @date 2026-12-23
+ */
+
+#pragma once
+
+#include "../widgets/proto_page.hpp"
+
+#include <rpc/rpc_snapshots.hpp>
+
+#include <QButtonGroup>
+
+#include <vector>
+
+class QLineEdit;
+class QVBoxLayout;
+
+namespace falcon::desktop::proto {
+
+/// 资源分类（与 ui-next 类目标签一致；索引即筛选 id）
+enum class LibraryCategory { All = 0, Video, Software, Music, Docs, Image };
+
+/// 按扩展名归类（后缀小写、不带点）
+LibraryCategory library_category_of(const QString& suffix);
+QString library_category_name(LibraryCategory category);
+
+class MyLibraryPage final : public ProtoPage
+{
+    Q_OBJECT
+public:
+    explicit MyLibraryPage(QWidget* parent = nullptr);
+
+    /// 全量任务快照（GUI 线程；内部筛 Completed 并重建列表）
+    void update_tasks(const std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks);
+
+signals:
+    /// 点击「播放」：由 MainWindow 按设置页「播放」组解析播放器并拉起
+    void play_requested(const QString& path);
+
+private:
+    void rebuild();
+    QWidget* make_row(const falcon::daemon::rpc::TaskSnapshot& task);
+
+    std::vector<falcon::daemon::rpc::TaskSnapshot> completed_;
+    QButtonGroup* tabs_ = nullptr;
+    QLineEdit* query_ = nullptr;
+    QVBoxLayout* list_ = nullptr;
+    int category_ = 0;
+};
+
+} // namespace falcon::desktop::proto

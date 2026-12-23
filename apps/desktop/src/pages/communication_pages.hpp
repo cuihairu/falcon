@@ -35,12 +35,14 @@ signals:
     void unread_changed(int count);
     void login_requested();
     void friends_requested();
+    /// 好友消息提示条「管理同步设备」→ 跨设备页
+    void cross_device_requested();
 private:
     void refresh_events();
     void update_unread();
     void save_events();
     QButtonGroup* tabs_;
-    QWidget *events_frame_, *friends_frame_;
+    QWidget *events_frame_, *friends_frame_, *sync_notice_ = nullptr;
     QVBoxLayout* event_rows_;
     QPushButton* read_all_;
     QVariantList events_;

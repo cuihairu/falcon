@@ -7,10 +7,12 @@
 #include <QClipboard>
 #include <QContextMenuEvent>
 #include <QDesktopServices>
+#include <QEnterEvent>
 #include <QFile>
 #include <QFrame>
 #include <QGraphicsDropShadowEffect>
 #include <QHBoxLayout>
+#include <QHideEvent>
 #include <QLabel>
 #include <QMenu>
 #include <QMouseEvent>
@@ -34,6 +36,12 @@ namespace {
 constexpr int kDetailWidths[] = {240, 280, 320};
 constexpr int kCapsuleHeights[] = {52, 60, 68};
 constexpr int kShadowPadding = 12;
+// 贴边收起：可见窄条宽度（不含阴影留白），悬停/拖动即展开
+constexpr int kDockSliverWidth = 18;
+// 拖放落点距屏幕边缘多少像素内判定为「贴边」
+constexpr int kDockSnapDistance = 8;
+// 悬停明细最多展示的任务条数
+constexpr int kHoverDetailMaxTasks = 5;
 
 // Checked means the speed strip is visible. The detail card is a separate view.
 class SpeedCapsule final : public QToolButton {
@@ -402,6 +410,35 @@ void SpeedFloatWidget::set_click_through(bool enable)
     setCursor(enable ? Qt::ArrowCursor : Qt::SizeAllCursor);
 }
 
+void SpeedFloatWidget::set_hover_detail_enabled(bool enable)
+{
+    hover_detail_enabled_ = enable;
+    if (!enable) hide_hover_detail();
+}
+
+void SpeedFloatWidget::set_edge_dock_enabled(bool enable)
+{
+    edge_dock_enabled_ = enable;
+    if (!enable && dock_side_ != 0) {
+        expand_from_dock();
+    } else if (enable && isVisible() && compact_) {
+        update_dock_state();
+    }
+}
+
+void SpeedFloatWidget::update_task_list(const QVector<TaskDetail>& tasks)
+{
+    task_list_ = tasks;
+    // 明细弹层正在显示时同步重建行（任务完成/新增即时反映）
+    if (hover_popup_ && hover_popup_->isVisible()) {
+        if (task_list_.isEmpty()) {
+            hide_hover_detail();
+        } else {
+            show_hover_detail();
+        }
+    }
+}
+
 void SpeedFloatWidget::setCompact(bool compact)
 {
     if (compact_ == compact && compact_button_->isVisible() == compact) return;
@@ -479,7 +516,9 @@ void SpeedFloatWidget::keep_on_screen()
 void SpeedFloatWidget::restyle()
 {
     const auto t = tokens_for(family_, theme_);
+    tokens_ = t;
     static_cast<SpeedCapsule*>(compact_button_)->set_colors(t);
+    restyle_hover_popup();
     setStyleSheet(QStringLiteral(
         "#speedFloat, #floatCompactButton { background: transparent; border: none; padding: 0; }"
         "#speedFloatCard { background: %1; border: 1px solid %2; border-radius: 10px; }"
@@ -501,6 +540,9 @@ void SpeedFloatWidget::restyle()
 
 void SpeedFloatWidget::start_drag(const QPoint& global)
 {
+    hide_hover_detail();
+    // 贴边窄条被点中时先展开为完整胶囊再进入拖动（右停靠保持右缘）
+    expand_from_dock();
     pressed_ = true;
     dragging_ = false;
     press_global_ = global;
@@ -523,9 +565,154 @@ bool SpeedFloatWidget::finish_drag()
     dragging_ = pressed_ = false;
     if (moved) {
         keep_on_screen();
+        // 贴边自动收起：落点贴近屏幕边缘时收缩为窄条胶囊
+        update_dock_state();
         emit position_changed(pos());
     }
     return moved;
+}
+
+void SpeedFloatWidget::update_dock_state()
+{
+    if (pressed_ || underMouse() || !isVisible()) {
+        return;  // 拖动/悬停中不收缩，避免光标下几何突变
+    }
+    if (!edge_dock_enabled_ || !compact_) {
+        if (dock_side_ != 0) expand_from_dock();
+        return;
+    }
+    auto* screen = QGuiApplication::screenAt(frameGeometry().center());
+    if (!screen) screen = QGuiApplication::primaryScreen();
+    if (!screen) return;
+    const auto area = screen->availableGeometry();
+    int side = 0;
+    if (x() - area.left() <= kDockSnapDistance) {
+        side = 1;
+    } else if (area.right() - (x() + width()) + 1 <= kDockSnapDistance) {
+        side = 2;
+    }
+    if (side == dock_side_) return;
+    auto* canvas = qobject_cast<QVBoxLayout*>(layout());
+    if (side == 0) {
+        expand_from_dock();
+        return;
+    }
+    dock_side_ = side;
+    // 窄条宽 = 阴影留白 + 可见一截胶囊；左停靠看六边形，右停靠看条尾
+    const int dock_w = kDockSliverWidth + 2 * kShadowPadding;
+    if (canvas) canvas->setAlignment(compact_button_,
+                                     side == 2 ? Qt::AlignRight : Qt::AlignLeft);
+    setFixedWidth(dock_w);
+    move(side == 1 ? area.left() : area.right() - dock_w + 1, y());
+}
+
+void SpeedFloatWidget::expand_from_dock()
+{
+    if (dock_side_ == 0) return;
+    const int side = dock_side_;
+    const int right_edge = x() + width();
+    dock_side_ = 0;
+    if (auto* canvas = qobject_cast<QVBoxLayout*>(layout())) {
+        canvas->setAlignment(compact_button_, Qt::AlignLeft);
+    }
+    setMinimumWidth(0);
+    setMaximumWidth(QWIDGETSIZE_MAX);
+    layout()->activate();
+    adjustSize();
+    // 右停靠展开时保持右缘不动（向左生长），左停靠 x 不变
+    if (side == 2) move(right_edge - width(), y());
+}
+
+void SpeedFloatWidget::show_hover_detail()
+{
+    if (!hover_detail_enabled_ || task_list_.isEmpty() || click_through_) return;
+    if (!hover_popup_) {
+        hover_popup_ = new QWidget(nullptr, Qt::ToolTip | Qt::FramelessWindowHint);
+        hover_popup_->setAttribute(Qt::WA_ShowWithoutActivating);
+        hover_popup_->setObjectName("speedFloatHoverPopup");
+        auto* outer = new QVBoxLayout(hover_popup_);
+        outer->setContentsMargins(0, 0, 0, 0);
+        auto* card = new QFrame(hover_popup_);
+        card->setObjectName("speedFloatCard");
+        add_shadow(card, 12);
+        outer->addWidget(card);
+        hover_rows_ = new QVBoxLayout(card);
+        hover_rows_->setContentsMargins(12, 8, 12, 9);
+        hover_rows_->setSpacing(6);
+        restyle_hover_popup();
+    }
+    // 重建任务行（最多 kHoverDetailMaxTasks 条：文件名 + 进度条 + 速度）
+    QLayoutItem* item;
+    while ((item = hover_rows_->takeAt(0)) != nullptr) {
+        delete item->widget();
+        delete item;
+    }
+    const int count = qMin(task_list_.size(), kHoverDetailMaxTasks);
+    QFontMetrics metrics(font());
+    const int row_width = kDetailWidths[static_cast<int>(size_preset_)] - 24;
+    for (int i = 0; i < count; ++i) {
+        const auto& task = task_list_.at(i);
+        auto* row = new QVBoxLayout;
+        row->setSpacing(2);
+        auto* top = new QHBoxLayout;
+        auto* name = new QLabel(
+            metrics.elidedText(task.file_name, Qt::ElideMiddle, row_width - 90),
+            hover_popup_);
+        name->setObjectName("floatDownload");
+        top->addWidget(name, 1);
+        auto* speed = new QLabel(format_speed(task.speed), hover_popup_);
+        speed->setObjectName("floatUpload");
+        top->addWidget(speed);
+        row->addLayout(top);
+        auto* bar = new QProgressBar(hover_popup_);
+        bar->setObjectName("floatProgressBar");
+        bar->setRange(0, 100);
+        bar->setTextVisible(false);
+        bar->setFixedHeight(4);
+        bar->setValue(qRound(qBound(0.0, task.progress, 1.0) * 100.0));
+        row->addWidget(bar);
+        hover_rows_->addLayout(row);
+    }
+    if (task_list_.size() > kHoverDetailMaxTasks) {
+        auto* more = new QLabel(tr("… 另 %1 个任务").arg(task_list_.size() - kHoverDetailMaxTasks),
+                                hover_popup_);
+        more->setObjectName("floatHoverMore");
+        hover_rows_->addWidget(more);
+    }
+    hover_popup_->adjustSize();
+    // 弹层贴胶囊下缘（或上缘——贴近屏幕底部时翻转到上方）
+    auto* screen = QGuiApplication::screenAt(frameGeometry().center());
+    const auto area = screen ? screen->availableGeometry()
+                             : QGuiApplication::primaryScreen()->availableGeometry();
+    QPoint anchor = mapToGlobal(QPoint(0, height() + 2));
+    if (anchor.y() + hover_popup_->height() > area.bottom()) {
+        anchor = mapToGlobal(QPoint(0, -hover_popup_->height() - 2));
+    }
+    const int px = qBound(area.left(), anchor.x(),
+                          qMax(area.left(), area.right() - hover_popup_->width() + 1));
+    hover_popup_->move(px, anchor.y());
+    hover_popup_->show();
+}
+
+void SpeedFloatWidget::hide_hover_detail()
+{
+    if (hover_popup_) hover_popup_->hide();
+}
+
+void SpeedFloatWidget::restyle_hover_popup()
+{
+    if (!hover_popup_) return;
+    hover_popup_->setStyleSheet(QStringLiteral(
+        "#speedFloatHoverPopup { background: transparent; }"
+        "#speedFloatCard { background: %1; border: 1px solid %2; border-radius: 10px; }"
+        "#floatDownload, #floatUpload { color: %3; font-size: 12px; font-weight: 600; }"
+        "#floatHoverMore { color: %4; font-size: 11px; }"
+        "#floatProgressBar { background: %5; border: none; border-radius: 2px;"
+        "  min-height: 4px; max-height: 4px; }"
+        "#floatProgressBar::chunk { background: %6; border-radius: 2px; }")
+        .arg(tokens_.card.name(), tokens_.divider.name(), tokens_.text.name(),
+             tokens_.text_secondary.name(), tokens_.track.name(),
+             tokens_.accent.name()));
 }
 
 bool SpeedFloatWidget::eventFilter(QObject* watched, QEvent* event)
@@ -581,6 +768,30 @@ void SpeedFloatWidget::mouseReleaseEvent(QMouseEvent* event)
     QWidget::mouseReleaseEvent(event);
 }
 
+void SpeedFloatWidget::enterEvent(QEnterEvent* event)
+{
+    QWidget::enterEvent(event);
+    // 贴边窄条悬停展开为完整胶囊；随后按设置弹出任务明细
+    expand_from_dock();
+    if (compact_) show_hover_detail();
+}
+
+void SpeedFloatWidget::leaveEvent(QEvent* event)
+{
+    QWidget::leaveEvent(event);
+    hide_hover_detail();
+    // 离开后延迟重新判定贴边（光标可能短暂穿过阴影留白）
+    QTimer::singleShot(250, this, [this] {
+        if (!underMouse() && !pressed_) update_dock_state();
+    });
+}
+
+void SpeedFloatWidget::hideEvent(QHideEvent* event)
+{
+    hide_hover_detail();
+    QWidget::hideEvent(event);
+}
+
 void SpeedFloatWidget::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
@@ -591,6 +802,8 @@ void SpeedFloatWidget::showEvent(QShowEvent* event)
                 Qt::ConnectionType(Qt::QueuedConnection | Qt::UniqueConnection));
     }
     sync_layout_size();
+    // 恢复上次的贴边位（位置由宿主在启动时还原，此处补停靠形态）
+    QTimer::singleShot(0, this, &SpeedFloatWidget::update_dock_state);
 }
 
 } // namespace falcon::desktop

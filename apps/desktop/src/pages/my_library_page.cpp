@@ -1,0 +1,202 @@
+/**
+ * @file my_library_page.cpp
+ * @brief 我的资源（内置资源管理器）实现
+ */
+
+#include "my_library_page.hpp"
+
+#include "../utils/format_utils.hpp"
+#include "../widgets/proto_widgets.hpp"
+#include "../widgets/ui_components.hpp"
+
+#include <QDateTime>
+#include <QDesktopServices>
+#include <QFileInfo>
+#include <QHBoxLayout>
+#include <QPushButton>
+#include <QSettings>
+#include <QUrl>
+#include <QVBoxLayout>
+
+namespace falcon::desktop::proto {
+
+namespace {
+
+/// 星标与「我的收藏」同源（library_page 的 favorites/paths 键）
+constexpr const char* kFavoritePathsKey = "favorites/paths";
+
+QStringList favorite_paths()
+{
+    return QSettings().value(QLatin1String(kFavoritePathsKey)).toStringList();
+}
+
+void set_favorite(const QString& path, bool on)
+{
+    auto list = favorite_paths();
+    if (on && !list.contains(path)) list.append(path);
+    if (!on) list.removeAll(path);
+    QSettings().setValue(QLatin1String(kFavoritePathsKey), list);
+}
+
+QString source_host(const std::string& url)
+{
+    const QString host = QUrl(QString::fromStdString(url)).host();
+    return host.isEmpty() ? QObject::tr("本地") : host;
+}
+
+} // namespace
+
+LibraryCategory library_category_of(const QString& suffix)
+{
+    static const QSet<QString> video{
+        "mp4", "mkv", "avi", "mov", "wmv", "flv", "ts", "m3u8", "webm", "rmvb", "mpg", "m4v"};
+    static const QSet<QString> software{
+        "exe", "msi", "dmg", "pkg", "deb", "rpm", "apk", "appimage"};
+    static const QSet<QString> music{
+        "mp3", "flac", "aac", "wav", "ogg", "m4a", "ape", "wma"};
+    static const QSet<QString> image{
+        "jpg", "jpeg", "png", "gif", "webp", "psd", "svg", "bmp", "heic", "tiff"};
+    if (video.contains(suffix)) return LibraryCategory::Video;
+    if (software.contains(suffix)) return LibraryCategory::Software;
+    if (music.contains(suffix)) return LibraryCategory::Music;
+    if (image.contains(suffix)) return LibraryCategory::Image;
+    return LibraryCategory::Docs;
+}
+
+QString library_category_name(LibraryCategory category)
+{
+    switch (category) {
+    case LibraryCategory::Video: return QObject::tr("片库");
+    case LibraryCategory::Software: return QObject::tr("软件库");
+    case LibraryCategory::Music: return QObject::tr("音乐");
+    case LibraryCategory::Docs: return QObject::tr("资料");
+    case LibraryCategory::Image: return QObject::tr("图片");
+    default: return QObject::tr("全部");
+    }
+}
+
+MyLibraryPage::MyLibraryPage(QWidget* parent)
+    : ProtoPage(parent)
+{
+    setProperty("route", "my-library");
+    set_header(tr("我的资源"), tr("已完成任务按类型自动分类 · 与「已完成」是同一批文件的资源视角"));
+    auto* header = add_header_small_button(tr("刷新"), icons::Id::Refresh);
+    connect(header, &QPushButton::clicked, this, [this] { rebuild(); });
+
+    query_ = ui::search_field(tr("搜索我的资源"), this);
+    query_->setMaximumWidth(280);
+    content_layout()->addWidget(query_);
+
+    tabs_ = new QButtonGroup(this);
+    content_layout()->addWidget(
+        ui::tabs(tabs_, {tr("全部"), tr("片库"), tr("软件库"), tr("音乐"), tr("资料"), tr("图片")},
+                 this, true));
+    connect(tabs_, &QButtonGroup::idClicked, this, [this](int id) {
+        category_ = id;
+        rebuild();
+    });
+    connect(query_, &QLineEdit::textChanged, this, [this](const QString&) { rebuild(); });
+
+    auto* host = new QWidget(this);
+    list_ = new QVBoxLayout(host);
+    list_->setContentsMargins(0, 0, 0, 0);
+    list_->setSpacing(8);
+    content_layout()->addWidget(host);
+    content_layout()->addStretch(1);
+
+    rebuild();
+}
+
+void MyLibraryPage::update_tasks(const std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks)
+{
+    completed_.clear();
+    for (const auto& task : tasks) {
+        if (task.status == falcon::TaskStatus::Completed && !task.output_path.empty()) {
+            completed_.push_back(task);
+        }
+    }
+    rebuild();
+}
+
+QWidget* MyLibraryPage::make_row(const falcon::daemon::rpc::TaskSnapshot& task)
+{
+    const QString path = QString::fromStdString(task.output_path);
+    const QFileInfo info(path);
+    const QString suffix = info.suffix().toLower();
+    const auto category = library_category_of(suffix);
+
+    auto* row = new QFrame(this);
+    row->setObjectName("searchFilterCard");
+    auto* layout = new QHBoxLayout(row);
+    layout->setContentsMargins(14, 10, 14, 10);
+    layout->setSpacing(12);
+
+    layout->addWidget(ui::file_mark(suffix, row, 36));
+
+    auto* text = new QVBoxLayout;
+    text->setSpacing(2);
+    auto* name = ui::label(info.fileName(), row, "sectionTitle");
+    text->addWidget(name);
+    QString meta = fmt::bytes(task.total_bytes) + QStringLiteral(" · ")
+        + library_category_name(category) + QStringLiteral(" · ") + source_host(task.url);
+    if (task.completed_at) {
+        meta += tr(" · %1 完成").arg(
+            QDateTime::fromSecsSinceEpoch(static_cast<qint64>(*task.completed_at))
+                .toString("MM-dd HH:mm"));
+    }
+    auto* meta_label = ui::label(meta, row, "workspaceMeta");
+    text->addWidget(meta_label);
+    layout->addLayout(text, 1);
+
+    // 片库/音乐带播放按钮（复用设置页「播放」组的播放器选择）
+    if (category == LibraryCategory::Video || category == LibraryCategory::Music) {
+        auto* play = ui::button(tr("播放"), row, "smButton");
+        play->setToolTip(tr("用设置的播放器播放"));
+        connect(play, &QPushButton::clicked, this, [this, path] { emit play_requested(path); });
+        layout->addWidget(play);
+    }
+
+    auto* locate = ui::button(tr("打开文件夹"), row, "smButton");
+    connect(locate, &QPushButton::clicked, this, [path] {
+        // QDesktopServices 打开所在目录（Explorer/Finder 选中由平台决定）
+        QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+    });
+    layout->addWidget(locate);
+
+    auto* star = ui::button(favorite_paths().contains(path) ? tr("★") : tr("☆"), row, "smButton");
+    star->setToolTip(tr("收藏到我的收藏"));
+    connect(star, &QPushButton::clicked, this, [this, star, path] {
+        const bool on = !favorite_paths().contains(path);
+        set_favorite(path, on);
+        star->setText(on ? tr("★") : tr("☆"));
+    });
+    layout->addWidget(star);
+    return row;
+}
+
+void MyLibraryPage::rebuild()
+{
+    if (!list_) return;
+    ui::clear_layout(list_);
+    const QString term = query_ ? query_->text().trimmed() : QString();
+    const auto favorites = favorite_paths();
+    int shown = 0;
+    for (const auto& task : completed_) {
+        const QFileInfo info(QString::fromStdString(task.output_path));
+        const auto category = library_category_of(info.suffix().toLower());
+        if (category_ != 0 && static_cast<int>(category) != category_) continue;
+        if (!term.isEmpty() && !info.fileName().contains(term, Qt::CaseInsensitive)) continue;
+        list_->addWidget(make_row(task));
+        ++shown;
+    }
+    if (!shown) {
+        auto* empty = ui::label(term.isEmpty() && category_ == 0
+            ? tr("暂无已完成任务。完成的下载会按类型自动归入片库 / 软件库 / 音乐 / 资料 / 图片。")
+            : tr("没有匹配的资源"),
+            this, "emptyStateBody");
+        empty->setWordWrap(true);
+        list_->addWidget(empty, 0, Qt::AlignCenter);
+    }
+}
+
+} // namespace falcon::desktop::proto

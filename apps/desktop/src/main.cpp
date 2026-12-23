@@ -54,6 +54,17 @@ QString extract_falcon_url_from_argv(const QStringList& args)
     return {};
 }
 
+/// 「此电脑」Falcon 入口等外部唤起携带的 `--page <route>` 参数
+QString extract_page_route_from_argv(const QStringList& args)
+{
+    for (int i = 0; i + 1 < args.size(); ++i) {
+        if (args.at(i) == QStringLiteral("--page")) {
+            return args.at(i + 1);
+        }
+    }
+    return {};
+}
+
 /// Reset the watchdog baseline when the OS resumes from suspend. Without this
 /// a sleep/wake gap can be mistaken for a main-thread freeze.
 class WatchdogWakeFilter final : public QAbstractNativeEventFilter
@@ -216,6 +227,7 @@ int main(int argc, char* argv[])
     const QString deep_link_url = falcon_arg.isEmpty()
         ? QString()
         : falcon::desktop::falcon_deep_link_url(falcon_arg);
+    const QString page_route = extract_page_route_from_argv(app.arguments());
     falcon::desktop::SingleInstance single_instance(
         QStringLiteral("falcon-desktop"),
         QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation));
@@ -226,7 +238,11 @@ int main(int argc, char* argv[])
         return 1;
     }
     if (!single_instance.is_primary()) {
-        if (single_instance.forward_to_primary(deep_link_url)) {
+        // 「此电脑」入口等 --page 唤起：转发页面路由标记给主实例
+        const QString message = !page_route.isEmpty()
+            ? QStringLiteral("falcon-page:") + page_route
+            : deep_link_url;
+        if (single_instance.forward_to_primary(message)) {
             return 0;
         }
         std::fprintf(stderr,
@@ -258,11 +274,20 @@ int main(int argc, char* argv[])
         }
         window.raise();
         window.activateWindow();
-        if (!url.isEmpty()) {
+        if (url.startsWith(QStringLiteral("falcon-page:"))) {
+            window.open_page_route(url.mid(QStringLiteral("falcon-page:").size()));
+        } else if (!url.isEmpty()) {
             window.open_url(url);
         }
     });
     window.show();
+
+    // 主实例启动即携带 --page（如「此电脑」入口）：首帧后打开目标页
+    if (!page_route.isEmpty()) {
+        QMetaObject::invokeMethod(&window, [&window, page_route]() {
+            window.open_page_route(page_route);
+        }, Qt::QueuedConnection);
+    }
 
     // Optional: handle `falcon://add?url=...` deep-link
     if (!deep_link_url.isEmpty()) {

@@ -249,6 +249,9 @@ void TopBar::setup_ui()
         main_layout->addWidget(b);
         return b;
     };
+    // ui-next：插件市场前的文件夹图标直达「我的资源」（内置资源管理器）
+    auto* library = tool(Id::Folder, tr("我的资源"));
+    connect(library, &QPushButton::clicked, this, &TopBar::libraryClicked);
     auto* plugins = tool(Id::LayoutGrid, tr("插件市场"));
     connect(plugins, &QPushButton::clicked, this, &TopBar::pluginsClicked);
     messages_ = tool(Id::Message, tr("消息中心"));

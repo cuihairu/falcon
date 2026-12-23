@@ -10,6 +10,7 @@
 #include "widgets/top_bar.hpp"
 #include "widgets/status_bar.hpp"
 #include "widgets/speed_float_widget.hpp"
+#include "widgets/toast_host.hpp"
 #include "widgets/tray_menu.hpp"
 #include "navigation/sidebar.hpp"
 #include "pages/download_page.hpp"
@@ -45,6 +46,7 @@
 
 #include <QHBoxLayout>
 #include <QDateTime>
+#include <QNetworkProxy>
 
 #include <algorithm>
 #include <QWidget>
@@ -52,6 +54,7 @@
 #include <QCoreApplication>
 #include <QEvent>
 #include <QMouseEvent>
+#include <QResizeEvent>
 #include <QWindow>
 #include <QDir>
 #include <QDesktopServices>
@@ -348,8 +351,8 @@ void MainWindow::load_settings()
     settings_page_->set_diagnostics_upload_endpoint(diagnostics.upload_endpoint);
     settings_page_->set_diagnostics_retention_days(diagnostics.retention_days);
     settings_page_->set_diagnostics_capacity_mb(diagnostics.max_total_mb);
-    settings_page_->set_float_widget_enabled(
-        settings.value("float_widget_enabled", true).toBool());
+    // 悬浮速度窗显示策略：三态键 float_policy 由设置页构造函数自恢复
+    // （含旧布尔键 desktop/float_widget_enabled 的迁移映射），此处不再回写
     settings_page_->set_float_show_active_tasks(
         settings.value("float_show_active_tasks", true).toBool());
     settings_page_->set_float_show_total_progress(
@@ -554,7 +557,7 @@ void MainWindow::apply_settings_to_runtime()
 
     upload_page_->set_limit(settings_page_->get_global_upload_speed_limit());
     if (speed_float_) {
-        speed_float_->setVisible(settings_page_->is_float_widget_enabled());
+        sync_float_visibility();
         speed_float_->set_show_active_tasks(
             settings_page_->is_float_show_active_tasks());
         speed_float_->set_show_total_progress(
@@ -567,6 +570,66 @@ void MainWindow::apply_settings_to_runtime()
         speed_float_->set_click_through(
             settings_page_->is_float_click_through());
     }
+}
+
+void MainWindow::sync_float_visibility()
+{
+    if (!speed_float_) {
+        return;
+    }
+    // 三态策略（ui-next 悬浮速度窗组）：0=永久关闭 / 1=总显示 /
+    // 2=仅下载时显示。策略键自持久化在顶层 QSettings（float_policy），
+    // 兼容旧布尔键由设置页恢复时迁移。
+    const QSettings settings;
+    const int policy = settings.value(QStringLiteral("float_policy"), 1).toInt();
+    bool visible = policy != 0;
+    if (policy == 2) {
+        visible = std::any_of(
+            latest_task_snapshots_.begin(), latest_task_snapshots_.end(),
+            [](const auto& snap) {
+                return snap.status == falcon::TaskStatus::Downloading
+                       || snap.status == falcon::TaskStatus::Preparing;
+            });
+    }
+    speed_float_->setVisible(visible);
+}
+
+void MainWindow::apply_proxy_settings()
+{
+    // 全局代理（ui-next 网络连接组）：应用层 QNetworkProxy。
+    // 硬规则——局域网发现与 daemon RPC 走 httplib/socket 不经 Qt 网络栈，
+    // 始终直连；Qt 侧（更新检查、云盘/账号 API 等）按此代理出网。
+    const QSettings settings;
+    const int mode = settings.value(QStringLiteral("proxy/mode"), 0).toInt();
+    if (mode == 1) {
+        // 系统代理：Qt 按平台设置解析
+        QNetworkProxyFactory::setUseSystemConfiguration(true);
+        return;
+    }
+    QNetworkProxyFactory::setUseSystemConfiguration(false);
+    if (mode != 2) {
+        QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
+        return;
+    }
+    QNetworkProxy proxy;
+    proxy.setType(settings.value(QStringLiteral("proxy/type"), 0).toInt() == 1
+                      ? QNetworkProxy::Socks5Proxy
+                      : QNetworkProxy::HttpProxy);
+    proxy.setHostName(settings.value(QStringLiteral("proxy/host")).toString());
+    proxy.setPort(static_cast<quint16>(
+        settings.value(QStringLiteral("proxy/port"), 0).toInt()));
+    const QString user = settings.value(QStringLiteral("proxy/user")).toString();
+    if (!user.isEmpty()) {
+        proxy.setUser(user);
+        proxy.setPassword(
+            settings.value(QStringLiteral("proxy/password")).toString());
+    }
+    if (proxy.hostName().isEmpty()) {
+        // 手动模式但未填主机：视为不代理，避免全部请求黑洞
+        QNetworkProxy::setApplicationProxy(QNetworkProxy::NoProxy);
+        return;
+    }
+    QNetworkProxy::setApplicationProxy(proxy);
 }
 
 void MainWindow::setup_ipc_server()
@@ -718,14 +781,18 @@ void MainWindow::setup_system_tray()
     };
     // 原型 ui-next 屏24：展示传送码（复用已本地闭环的 ShowCodeDialog）
     hooks.show_code = [this]() { open_show_code_dialog(); };  // 菜单入口=配对码（默认 airdrop）
-    // 悬浮速度窗开关（checkable）：走设置页 setter → 既有显隐/落盘接线
-    hooks.set_float_enabled = [this](bool enabled) {
+    // 悬浮速度窗三态策略子菜单（ui-next）：走设置页 setter →
+    // currentIndexChanged 自持久化 + 信号统一收口显隐
+    hooks.set_float_policy = [this](int policy) {
         if (settings_page_) {
-            settings_page_->set_float_widget_enabled(enabled);
+            settings_page_->set_float_policy(policy);
+        } else {
+            QSettings().setValue(QStringLiteral("float_policy"), policy);
+            sync_float_visibility();
         }
-        if (speed_float_) {
-            speed_float_->setVisible(enabled);
-        }
+    };
+    hooks.float_policy = [] {
+        return QSettings().value(QStringLiteral("float_policy"), 1).toInt();
     };
     // 开机自动启动开关（todo UI-TRAY-002）：平台注册本体即持久化，
     // 勾选态按实际注册回填，不另落 QSettings
@@ -1016,6 +1083,38 @@ void MainWindow::on_priority_changed(falcon::TaskId id, falcon::TaskPriority pri
 // 无边框窗口:边缘缩放 + 最大化状态同步
 //==============================================================================
 
+void MainWindow::resizeEvent(QResizeEvent* event)
+{
+    QMainWindow::resizeEvent(event);
+    if (toast_host_) toast_host_->reposition();
+}
+
+void MainWindow::notify_user(const QString& title, const QString& message, bool error)
+{
+    if (!settings_page_ || !settings_page_->is_notifications_enabled()) {
+        return;
+    }
+    // 「错误提醒」开关只约束错误类通知
+    if (error && !settings_page_->is_notify_error_enabled()) {
+        return;
+    }
+    // 两层模型：前台 + 「前台时仅应用内提醒」→ toast；后台/托盘 → 系统通知
+    const bool foreground = isVisible() && !isMinimized();
+    if (foreground && settings_page_->is_notify_foreground_inapp_enabled()) {
+        if (!toast_host_) {
+            toast_host_ = new ToastHost(this);
+        }
+        toast_host_->show_toast(title, message, error);
+        return;
+    }
+    if (system_tray_ && system_tray_->isVisible()) {
+        system_tray_->showMessage(
+            title, message,
+            error ? QSystemTrayIcon::Critical : QSystemTrayIcon::Information,
+            error ? 5000 : 3000);
+    }
+}
+
 void MainWindow::changeEvent(QEvent* event)
 {
     if (event->type() == QEvent::WindowStateChange && top_bar_) {
@@ -1149,6 +1248,9 @@ void MainWindow::on_tasks_refreshed(const std::vector<falcon::daemon::rpc::TaskS
     // 托盘四态跟随任务状态（todo UI-TRAY-001）
     update_tray_activity(tasks);
 
+    // 悬浮速度窗「仅下载时显示」策略：活动任务数变化时重估显隐
+    sync_float_visibility();
+
     // 状态栏语义徽标:按 semantic::status_key 同一映射分组计数(下载中/
     // 已完成/暂停+取消/失败),与表格状态列着色一一对应(UI-ELEVATION-001
     // 三轮:success/warn/danger 语义色在主界面的常驻消费点)。
@@ -1212,6 +1314,26 @@ void MainWindow::on_tasks_refreshed(const std::vector<falcon::daemon::rpc::TaskS
             break;
         }
         speed_float_->update_task_preview(preview);
+
+        // 悬停任务明细（ui-next）：全部下载中任务的进度与速度；
+        // 悬停/贴边开关自持久化，此处顺带热应用（设置页改完即时生效）
+        const QSettings float_settings;
+        speed_float_->set_hover_detail_enabled(
+            float_settings.value(QStringLiteral("float_hover_detail"), true).toBool());
+        speed_float_->set_edge_dock_enabled(
+            float_settings.value(QStringLiteral("float_edge_dock"), true).toBool());
+        QVector<SpeedFloatWidget::TaskDetail> details;
+        for (const auto& snap : tasks) {
+            if (snap.status != falcon::TaskStatus::Downloading) {
+                continue;
+            }
+            SpeedFloatWidget::TaskDetail detail;
+            detail.file_name = QFileInfo(QString::fromStdString(snap.output_path)).fileName();
+            detail.progress = snap.progress;
+            detail.speed = static_cast<std::uint64_t>(snap.speed);
+            details.append(detail);
+        }
+        speed_float_->update_task_list(details);
     }
 }
 
@@ -1281,20 +1403,8 @@ void MainWindow::on_task_failed(falcon::TaskId id, const QString& error_message)
     if (name.isEmpty()) name = QUrl(task_url_by_id_.value(id)).fileName();
     if (name.isEmpty()) name = tr("任务 #%1").arg(static_cast<qulonglong>(id));
     messages_->record_download_error(name, error_message);
-    // 如果通知未启用，直接返回
-    if (!settings_page_ || !settings_page_->is_notifications_enabled()) {
-        return;
-    }
-
-    // 使用系统托盘显示错误通知
-    if (system_tray_ && system_tray_->isVisible()) {
-        system_tray_->showMessage(
-            tr("Download Error"),
-            tr("%1\nError: %2").arg(name, error_message),
-            QSystemTrayIcon::Critical,
-            5000  // 显示 5 秒
-        );
-    }
+    // 两层通知模型：前台 toast / 后台系统通知（含开关裁决）
+    notify_user(tr("下载失败"), tr("%1\n%2").arg(name, error_message), true);
 }
 
 void MainWindow::on_task_completed(falcon::TaskId id, const QString& output_path)
@@ -1329,14 +1439,8 @@ void MainWindow::on_task_completed(falcon::TaskId id, const QString& output_path
 
         case 3:  // Show notification only
         {
-            if (system_tray_ && settings_page_->is_notifications_enabled()) {
-                system_tray_->showMessage(
-                    tr("Download Completed"),
-                    tr("A download has finished successfully."),
-                    QSystemTrayIcon::Information,
-                    3000
-                );
-            }
+            notify_user(tr("下载完成"),
+                        name.isEmpty() ? tr("一个下载任务已完成。") : name);
             break;
         }
     }

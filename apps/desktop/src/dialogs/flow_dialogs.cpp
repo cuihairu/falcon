@@ -254,7 +254,8 @@ TaskDetailDialog::TaskDetailDialog(const falcon::daemon::rpc::TaskSnapshot& snap
     add_cell(0, 1, tr("已下载"), downloaded_text);
     add_cell(1, 0, tr("保存路径"), QString::fromStdString(snapshot.output_path));
     add_cell(1, 1, tr("下载链接"), QString::fromStdString(snapshot.url));
-    add_cell(2, 0, tr("原始节点数"), peers_cell_text(snapshot));
+    // ui-next 文件详情「连接来源」块：种子/连接/DHT/Tracker/PEX 分项计数
+    add_cell(2, 0, tr("连接来源"), peers_cell_text(snapshot));
     add_cell(2, 1, tr("校验"), verification_cell_text(snapshot));
     layout->addLayout(grid);
 

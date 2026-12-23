@@ -13,6 +13,7 @@
 
 #include <QButtonGroup>
 #include <QDir>
+#include <QFileDialog>
 #include <QFormLayout>
 #include <QFrame>
 #include <QGroupBox>
@@ -21,6 +22,7 @@
 #include <QLocale>
 #include <QPainter>
 #include <QPushButton>
+#include <QSettings>
 #include <QValidator>
 #include <QVBoxLayout>
 
@@ -564,6 +566,94 @@ QWidget* SettingsPage::create_connection_section_widget()
     daemon_secret_edit_->setPlaceholderText(tr("token 密钥（可选）"));
     layout->addRow(daemon_secret_label, daemon_secret_edit_);
 
+    // ---- 全局代理（ui-next：不使用 / 系统代理 / 手动配置） ----
+    // 硬规则：局域网发现与 daemon RPC 始终直连；UDP tracker / DHT 不走
+    // HTTP 代理，BT 代理需 SOCKS5。应用层代理由 MainWindow 立即重建。
+    const auto persist_proxy = [this] {
+        QSettings settings;
+        settings.setValue(QStringLiteral("proxy/mode"), proxy_mode_combo_->currentIndex());
+        settings.setValue(QStringLiteral("proxy/type"), proxy_type_combo_->currentIndex());
+        settings.setValue(QStringLiteral("proxy/host"), proxy_host_edit_->text().trimmed());
+        settings.setValue(QStringLiteral("proxy/port"), proxy_port_spin_->value());
+        settings.setValue(QStringLiteral("proxy/user"), proxy_user_edit_->text().trimmed());
+        settings.setValue(QStringLiteral("proxy/password"), proxy_password_edit_->text());
+        emit proxy_settings_changed();
+    };
+
+    proxy_mode_combo_ = new QComboBox(this);
+    proxy_mode_combo_->addItem(tr("不使用"));
+    proxy_mode_combo_->addItem(tr("系统代理"));
+    proxy_mode_combo_->addItem(tr("手动配置"));
+    layout->addRow(new QLabel(tr("全局代理"), this), proxy_mode_combo_);
+
+    proxy_type_combo_ = new QComboBox(this);
+    proxy_type_combo_->addItem(QStringLiteral("HTTP"));
+    proxy_type_combo_->addItem(QStringLiteral("SOCKS5"));
+    layout->addRow(new QLabel(tr("代理类型"), this), proxy_type_combo_);
+
+    auto* addr_row = new QHBoxLayout;
+    proxy_host_edit_ = new QLineEdit(this);
+    proxy_host_edit_->setPlaceholderText(tr("主机，如 127.0.0.1"));
+    addr_row->addWidget(proxy_host_edit_, 1);
+    proxy_port_spin_ = new QSpinBox(this);
+    proxy_port_spin_->setRange(0, 65535);
+    proxy_port_spin_->setSpecialValueText(tr("端口"));
+    proxy_port_spin_->setMaximumWidth(110);
+    addr_row->addWidget(proxy_port_spin_);
+    layout->addRow(new QLabel(tr("代理地址"), this), addr_row);
+
+    auto* auth_row = new QHBoxLayout;
+    proxy_user_edit_ = new QLineEdit(this);
+    proxy_user_edit_->setPlaceholderText(tr("用户名（可选）"));
+    auth_row->addWidget(proxy_user_edit_, 1);
+    proxy_password_edit_ = new QLineEdit(this);
+    proxy_password_edit_->setEchoMode(QLineEdit::Password);
+    proxy_password_edit_->setPlaceholderText(tr("密码（可选）"));
+    auth_row->addWidget(proxy_password_edit_, 1);
+    layout->addRow(new QLabel(tr("代理认证"), this), auth_row);
+
+    // 初始恢复（自持久化键空间 proxy/*；阻断信号避免恢复即回写）
+    {
+        const QSettings settings;
+        const QSignalBlocker block(*proxy_mode_combo_);
+        proxy_mode_combo_->setCurrentIndex(
+            qBound(0, settings.value(QStringLiteral("proxy/mode"), 0).toInt(),
+                   proxy_mode_combo_->count() - 1));
+        proxy_type_combo_->setCurrentIndex(
+            qBound(0, settings.value(QStringLiteral("proxy/type"), 0).toInt(),
+                   proxy_type_combo_->count() - 1));
+        proxy_host_edit_->setText(
+            settings.value(QStringLiteral("proxy/host")).toString());
+        proxy_port_spin_->setValue(
+            settings.value(QStringLiteral("proxy/port"), 7890).toInt());
+        proxy_user_edit_->setText(
+            settings.value(QStringLiteral("proxy/user")).toString());
+        proxy_password_edit_->setText(
+            settings.value(QStringLiteral("proxy/password")).toString());
+    }
+
+    // 初始可见性：手动配置时才展开类型/地址/认证行
+    const auto sync_proxy_fields = [this] {
+        const bool manual = proxy_mode_combo_->currentIndex() == 2;
+        proxy_type_combo_->setEnabled(manual);
+        proxy_host_edit_->setEnabled(manual);
+        proxy_port_spin_->setEnabled(manual);
+        proxy_user_edit_->setEnabled(manual);
+        proxy_password_edit_->setEnabled(manual);
+    };
+    sync_proxy_fields();
+    connect(proxy_mode_combo_, &QComboBox::currentIndexChanged, this,
+            [this, sync_proxy_fields, persist_proxy](int) {
+                sync_proxy_fields();
+                persist_proxy();
+            });
+    connect(proxy_type_combo_, &QComboBox::currentIndexChanged, this,
+            [persist_proxy](int) { persist_proxy(); });
+    connect(proxy_host_edit_, &QLineEdit::editingFinished, this, persist_proxy);
+    connect(proxy_port_spin_, &QSpinBox::editingFinished, this, persist_proxy);
+    connect(proxy_user_edit_, &QLineEdit::editingFinished, this, persist_proxy);
+    connect(proxy_password_edit_, &QLineEdit::editingFinished, this, persist_proxy);
+
     return group;
 }
 
@@ -582,6 +672,33 @@ QWidget* SettingsPage::create_notification_section_widget()
     sound_notification_checkbox_ = new QCheckBox(tr("提示音"), this);
     layout->addWidget(sound_notification_checkbox_);
 
+    // ui-next 通知组补充项（即时生效、自持久化 + 初始恢复）
+    const QSettings notify_settings;
+    notify_error_checkbox_ = new QCheckBox(tr("错误提醒"), this);
+    notify_error_checkbox_->setChecked(
+        notify_settings.value(QStringLiteral("notify_error_enabled"), true).toBool());
+    connect(notify_error_checkbox_, &QCheckBox::toggled, this, [](bool on) {
+        QSettings().setValue(QStringLiteral("notify_error_enabled"), on);
+    });
+    layout->addWidget(notify_error_checkbox_);
+
+    // 两层模型互斥规则：前台 → 仅应用内 toast；后台/托盘 → 系统通知
+    notify_foreground_inapp_checkbox_ = new QCheckBox(
+        tr("前台时仅应用内提醒（不弹系统通知）"), this);
+    notify_foreground_inapp_checkbox_->setChecked(
+        notify_settings.value(QStringLiteral("notify_foreground_inapp"), true).toBool());
+    connect(notify_foreground_inapp_checkbox_, &QCheckBox::toggled, this, [](bool on) {
+        QSettings().setValue(QStringLiteral("notify_foreground_inapp"), on);
+    });
+    layout->addWidget(notify_foreground_inapp_checkbox_);
+
+    auto* note = new QLabel(
+        tr("应用在前台不打扰；后台或最小化到托盘时走系统通知"
+           "（Windows 右下角 / macOS 通知中心 / Linux 由桌面环境决定）。"), this);
+    note->setObjectName("summaryCaption");
+    note->setWordWrap(true);
+    layout->addWidget(note);
+
     return group;
 }
 
@@ -593,14 +710,53 @@ QWidget* SettingsPage::create_float_widget_section_widget()
     layout->setSpacing(16);
     layout->setContentsMargins(16, 8, 16, 16);
 
+    // ui-next 三态显示策略（替代单一开关）：永久关闭 / 总显示 / 仅下载时显示。
+    // 默认值「总显示」；float_enabled_checkbox_ 语义由策略映射（policy != 0）
+    auto* policy_row = new QHBoxLayout();
+    policy_row->addWidget(new QLabel(tr("显示策略"), this));
+    float_policy_combo_ = new QComboBox(this);
+    float_policy_combo_->addItem(tr("永久关闭"));
+    float_policy_combo_->addItem(tr("总显示"));
+    float_policy_combo_->addItem(tr("仅下载时显示"));
+    // 初始恢复（旧键 desktop/float_widget_enabled 迁移：有布尔记录且无
+    // 三态记录时映射 true→总显示 / false→永久关闭）
+    {
+        const QSettings settings;
+        int policy = 1;
+        if (settings.contains(QStringLiteral("float_policy"))) {
+            policy = settings.value(QStringLiteral("float_policy"), 1).toInt();
+        } else {
+            policy = settings.value(
+                         QStringLiteral("desktop/float_widget_enabled"), true)
+                         .toBool()
+                         ? 1
+                         : 0;
+        }
+        const QSignalBlocker block(*float_policy_combo_);
+        float_policy_combo_->setCurrentIndex(qBound(0, policy, 2));
+    }
+    connect(float_policy_combo_, &QComboBox::currentIndexChanged, this,
+            [this](int index) {
+                QSettings().setValue(QStringLiteral("float_policy"), index);
+                emit float_widget_toggled(index != 0);
+                emit float_policy_changed(index);
+            });
+    policy_row->addWidget(float_policy_combo_);
+    policy_row->addStretch();
+    layout->addLayout(policy_row);
+
+    // 兼容旧 API：bool 语义 = 策略非「永久关闭」（不独立显示勾选框）
     float_enabled_checkbox_ = new QCheckBox(
         tr("显示悬浮速度窗（始终置顶，可拖动到任意位置）"), this);
     float_enabled_checkbox_->setChecked(true);
-    // 勾选即时生效（沿剪切板监听范式）：不经「应用」按钮立即显隐；
-    // 持久化与显隐由 MainWindow 的 toggled 处理器收口（B21③）
+    float_enabled_checkbox_->setVisible(false);
     connect(float_enabled_checkbox_, &QCheckBox::toggled, this,
-            [this](bool checked) { emit float_widget_toggled(checked); });
-    layout->addWidget(float_enabled_checkbox_);
+            [this](bool checked) {
+                if (float_policy_combo_) {
+                    const QSignalBlocker block(*float_policy_combo_);
+                    float_policy_combo_->setCurrentIndex(checked ? 1 : 0);
+                }
+            });
 
     float_show_active_checkbox_ = new QCheckBox(tr("显示活跃任务数"), this);
     float_show_active_checkbox_->setChecked(true);
@@ -609,6 +765,26 @@ QWidget* SettingsPage::create_float_widget_section_widget()
     float_show_progress_checkbox_ = new QCheckBox(tr("显示总进度"), this);
     float_show_progress_checkbox_->setChecked(true);
     layout->addWidget(float_show_progress_checkbox_);
+
+    // ui-next：悬停任务明细（胶囊下方弹出每个下载中任务的进度/速度/进度条）
+    float_hover_detail_checkbox_ = new QCheckBox(
+        tr("悬停任务明细（鼠标悬停时弹出每个下载任务的进度与速度）"), this);
+    float_hover_detail_checkbox_->setChecked(
+        QSettings().value(QStringLiteral("float_hover_detail"), true).toBool());
+    connect(float_hover_detail_checkbox_, &QCheckBox::toggled, this, [](bool on) {
+        QSettings().setValue(QStringLiteral("float_hover_detail"), on);
+    });
+    layout->addWidget(float_hover_detail_checkbox_);
+
+    // ui-next：拖到屏幕边缘自动收缩为窄条胶囊，悬停/点击展开
+    float_edge_dock_checkbox_ = new QCheckBox(
+        tr("贴边自动收起（拖到屏幕边缘收缩为胶囊）"), this);
+    float_edge_dock_checkbox_->setChecked(
+        QSettings().value(QStringLiteral("float_edge_dock"), true).toBool());
+    connect(float_edge_dock_checkbox_, &QCheckBox::toggled, this, [](bool on) {
+        QSettings().setValue(QStringLiteral("float_edge_dock"), on);
+    });
+    layout->addWidget(float_edge_dock_checkbox_);
 
     auto* size_row = new QHBoxLayout();
     size_row->addWidget(new QLabel(tr("大小"), this));
@@ -862,6 +1038,115 @@ QWidget* SettingsPage::create_appearance_section_widget()
             [this](int index) { emit theme_mode_changed(index); });
     connect(task_view_combo_, &QComboBox::currentIndexChanged, this,
             [this](int) { emit task_view_grid_changed(is_task_view_grid()); });
+
+    return group;
+}
+
+QWidget* SettingsPage::create_playback_section_widget()
+{
+    auto* group = new QGroupBox(tr("播放"), this);
+    auto* layout = new QFormLayout(group);
+    layout->setSpacing(16);
+    layout->setContentsMargins(16, 8, 16, 16);
+    layout->setLabelAlignment(Qt::AlignRight);
+
+    playback_player_combo_ = new QComboBox(this);
+    playback_player_combo_->addItem(tr("系统默认（按文件关联）"));
+    playback_player_combo_->addItem(QStringLiteral("mpv"));
+    playback_player_combo_->addItem(QStringLiteral("PotPlayer"));
+    playback_player_combo_->addItem(QStringLiteral("VLC"));
+    playback_player_combo_->addItem(tr("自定义路径…"));
+    layout->addRow(new QLabel(tr("播放器"), this), playback_player_combo_);
+
+    auto* custom_row = new QHBoxLayout;
+    playback_custom_path_edit_ = new QLineEdit(this);
+    playback_custom_path_edit_->setPlaceholderText(QStringLiteral("/usr/bin/mpv"));
+    custom_row->addWidget(playback_custom_path_edit_, 1);
+    auto* browse = new QPushButton(tr("浏览…"), this);
+    connect(browse, &QPushButton::clicked, this, [this] {
+        const QString path = QFileDialog::getOpenFileName(
+            this, tr("选择播放器程序"));
+        if (!path.isEmpty()) playback_custom_path_edit_->setText(path);
+    });
+    custom_row->addWidget(browse);
+    layout->addRow(new QLabel(tr("自定义播放器"), this), custom_row);
+
+    playback_stream_checkbox_ = new QCheckBox(
+        tr("边下边播（下载中的视频任务显示播放按钮）"), this);
+    playback_stream_checkbox_->setChecked(true);
+    layout->addRow(new QLabel(tr("边下边播"), this), playback_stream_checkbox_);
+
+    playback_buffer_spin_ = new QSpinBox(this);
+    playback_buffer_spin_->setRange(1, 60);
+    playback_buffer_spin_->setValue(5);
+    playback_buffer_spin_->setSuffix(tr(" 秒"));
+    layout->addRow(new QLabel(tr("可播放缓冲阈值"), this), playback_buffer_spin_);
+
+    auto* note = new QLabel(
+        tr("支持 MP4（faststart / fragmented）、MKV、TS / m3u8；播放走所选播放器。"
+           "moov 在尾的 MP4 需更多缓冲。点击任务行的播放按钮即调起此处选择的播放器。"), this);
+    note->setObjectName("summaryCaption");
+    note->setWordWrap(true);
+    layout->addRow(note);
+
+    // 自持久化（playback/*；MainWindow 播放时直接读）
+    const auto persist = [this] {
+        QSettings settings;
+        settings.setValue(QStringLiteral("playback/player"), playback_player_combo_->currentIndex());
+        settings.setValue(QStringLiteral("playback/custom_path"),
+                          playback_custom_path_edit_->text().trimmed());
+        settings.setValue(QStringLiteral("playback/stream_enabled"),
+                          playback_stream_checkbox_->isChecked());
+        settings.setValue(QStringLiteral("playback/buffer_seconds"),
+                          playback_buffer_spin_->value());
+    };
+    connect(playback_player_combo_, &QComboBox::currentIndexChanged, this,
+            [this, persist](int index) {
+                playback_custom_path_edit_->setEnabled(index == 4);
+                persist();
+            });
+    connect(playback_custom_path_edit_, &QLineEdit::editingFinished, this, persist);
+    connect(playback_stream_checkbox_, &QCheckBox::toggled, this, [persist](bool) { persist(); });
+    connect(playback_buffer_spin_, &QSpinBox::valueChanged, this, [persist](int) { persist(); });
+
+    // 初始值回显
+    const QSettings settings;
+    playback_player_combo_->setCurrentIndex(
+        qBound(0, settings.value(QStringLiteral("playback/player"), 0).toInt(), 4));
+    playback_custom_path_edit_->setText(
+        settings.value(QStringLiteral("playback/custom_path")).toString());
+    playback_custom_path_edit_->setEnabled(playback_player_combo_->currentIndex() == 4);
+    playback_stream_checkbox_->setChecked(
+        settings.value(QStringLiteral("playback/stream_enabled"), true).toBool());
+    playback_buffer_spin_->setValue(
+        settings.value(QStringLiteral("playback/buffer_seconds"), 5).toInt());
+
+    return group;
+}
+
+QWidget* SettingsPage::create_advanced_section_widget()
+{
+    auto* group = new QGroupBox(tr("高级"), this);
+    auto* layout = new QFormLayout(group);
+    layout->setSpacing(16);
+    layout->setContentsMargins(16, 8, 16, 16);
+    layout->setLabelAlignment(Qt::AlignRight);
+
+    log_level_combo_ = new QComboBox(this);
+    log_level_combo_->addItem(tr("标准"));
+    log_level_combo_->addItem(tr("详细"));
+    const QSettings settings;
+    log_level_combo_->setCurrentIndex(
+        qBound(0, settings.value(QStringLiteral("desktop/log_level"), 0).toInt(), 1));
+    connect(log_level_combo_, &QComboBox::currentIndexChanged, this, [](int index) {
+        QSettings().setValue(QStringLiteral("desktop/log_level"), index);
+    });
+    layout->addRow(new QLabel(tr("日志级别"), this), log_level_combo_);
+
+    auto* note = new QLabel(tr("详细日志仅用于排查问题。"), this);
+    note->setObjectName("summaryCaption");
+    note->setWordWrap(true);
+    layout->addRow(note);
 
     return group;
 }

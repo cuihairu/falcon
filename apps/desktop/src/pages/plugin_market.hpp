@@ -28,7 +28,8 @@ public:
         header->addWidget(search_);
         root->addLayout(header);
         tabs_ = new QButtonGroup(this);
-        root->addWidget(ui::tabs(tabs_, {tr("网盘"), tr("对象存储"),
+        // ui-next：「已安装」为首 tab（管理优先，VS Code 式）
+        root->addWidget(ui::tabs(tabs_, {tr("已安装"), tr("网盘"), tr("对象存储"),
                                         tr("官方浏览器扩展"), tr("第三方插件")}, this),
                         0, Qt::AlignLeft);
         scroll_ = new QScrollArea(this);
@@ -53,14 +54,31 @@ protected:
     }
 
 private:
-    enum Tab { Drives, ObjectStorage, Browsers, ThirdParty };
+    enum Tab { Installed, Drives, ObjectStorage, Browsers, ThirdParty };
 
     void refresh()
     {
         ui::clear_layout(rows_);
         const auto query = search_->text().trimmed();
         const int tab = tabs_->checkedId();
-        if (tab == ThirdParty) {
+        if (tab == Installed) {
+            // 已安装 = 内置能力（不可卸载）+ 本机已加载的第三方插件。
+            // 引擎暂无插件停用/卸载接口，故仅展示来源徽标与加载状态。
+            const auto installed = [this, &query](const QString& name,
+                                                  const QString& description,
+                                                  const QString& badge) {
+                if ((name + description).contains(query, Qt::CaseInsensitive))
+                    add_row(name, description, {}, {}, badge);
+            };
+            installed(tr("HTTP / HTTPS / FTP 下载"), tr("内置协议支持，随核心引擎提供。"), tr("内置"));
+            installed(tr("BitTorrent / 磁力链接"), tr("内置 BT 引擎，支持做种与 DHT。"), tr("内置"));
+            installed(tr("网盘与对象存储"), tr("内置存储预设（网盘 / S3 兼容），在对应标签页配置。"), tr("内置"));
+            for (const auto& plugin : falcon::drives::PluginLoader::instance().loaded_plugins()) {
+                const QString name = QString::fromStdString(plugin);
+                if (name.contains(query, Qt::CaseInsensitive))
+                    add_row(name, tr("已加载"), {}, {}, tr("第三方"));
+            }
+        } else if (tab == ThirdParty) {
             for (const auto& plugin : falcon::drives::PluginLoader::instance().loaded_plugins()) {
                 const QString name = QString::fromStdString(plugin);
                 if (name.contains(query, Qt::CaseInsensitive)) add_row(name, tr("本机已加载"), {});
@@ -90,8 +108,9 @@ private:
         }
         if (!rows_->count()) {
             rows_->addStretch();
-            rows_->addWidget(ui::label(query.isEmpty() && tab == ThirdParty ? tr("本机暂无已加载的第三方插件")
-                                                                    : tr("没有匹配的结果"),
+            rows_->addWidget(ui::label(query.isEmpty() && tab == ThirdParty
+                                           ? tr("本机暂无已加载的第三方插件，已加载的插件会出现在「已安装」标签页")
+                                           : tr("没有匹配的结果"),
                                        this, "emptyStateBody"), 0, Qt::AlignCenter);
         }
         rows_->addStretch();
@@ -99,7 +118,7 @@ private:
     }
 
     void add_row(const QString& name, const QString& description, const QString& id,
-                 const QUrl& download = {})
+                 const QUrl& download = {}, const QString& badge = {})
     {
         auto* card = new QFrame;
         card->setObjectName("searchFilterCard");
@@ -112,7 +131,16 @@ private:
         mark->setPixmap(icons::themed(icon, icons::ColorRole::Accent).pixmap(24, 24));
         row->addWidget(mark);
         auto* labels = new QVBoxLayout;
-        labels->addWidget(ui::label(name, card, "sectionTitle"));
+        auto* title_row = new QHBoxLayout;
+        title_row->setSpacing(8);
+        title_row->addWidget(ui::label(name, card, "sectionTitle"));
+        if (!badge.isEmpty()) {
+            // 来源徽标（内置 / 第三方）
+            auto* chip = ui::label(QStringLiteral("〔%1〕").arg(badge), card, "workspaceMeta");
+            title_row->addWidget(chip);
+        }
+        title_row->addStretch();
+        labels->addLayout(title_row);
         auto* info = ui::label(description, card, "emptyStateBody");
         info->setWordWrap(true);
         labels->addWidget(info);

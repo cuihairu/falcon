@@ -7,15 +7,18 @@
 #pragma once
 
 #include <QPoint>
+#include <QVector>
 #include <QWidget>
 
 #include "utils/theme_manager.hpp"
+#include "utils/theme_tokens.hpp"
 
 class QFrame;
 class QLabel;
 class QProgressBar;
 class QPushButton;
 class QToolButton;
+class QVBoxLayout;
 
 namespace falcon::desktop {
 
@@ -47,6 +50,14 @@ public:
         double progress = 0.0;              // 0..1
     };
 
+    /// 悬停任务明细中的一条下载任务（ui-next：胶囊下方弹出每个下载中
+    /// 任务的进度与速度；宿主在任务快照回调装配，最多展示前 5 条）
+    struct TaskDetail {
+        QString file_name;
+        double progress = 0.0;              // 0..1
+        std::uint64_t speed = 0;            // 字节/秒
+    };
+
     explicit SpeedFloatWidget(QWidget* parent = nullptr);
     ~SpeedFloatWidget() override;
 
@@ -72,12 +83,21 @@ public:
     /// true=水位六边形（点击展开速度条），false=详情卡片
     void setCompact(bool compact);
 
+    /// ui-next：悬停任务明细（鼠标悬停弹出每个下载任务的进度与速度）
+    void set_hover_detail_enabled(bool enable);
+    /// ui-next：贴边自动收起（拖到屏幕边缘收缩为窄条胶囊，悬停展开）
+    void set_edge_dock_enabled(bool enable);
+    /// 喂入悬停明细的任务列表（与 update_task_preview 同一回调装配）
+    void update_task_list(const QVector<TaskDetail>& tasks);
+
     bool is_compact() const { return compact_; }
     bool shows_active_tasks() const { return show_active_tasks_; }
     bool shows_total_progress() const { return show_total_progress_; }
     SizePreset size_preset() const { return size_preset_; }
     int opacity_percent() const { return opacity_percent_; }
     bool click_through() const { return click_through_; }
+    bool hover_detail_enabled() const { return hover_detail_enabled_; }
+    bool edge_dock_enabled() const { return edge_dock_enabled_; }
 
     /// 速度文本(与 StatusBar::format_speed 同风格 "1.5 MB/s")
     static QString format_speed(std::uint64_t bytes_per_second);
@@ -101,6 +121,9 @@ protected:
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
+    void enterEvent(QEnterEvent* event) override;
+    void leaveEvent(QEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
     void showEvent(QShowEvent* event) override;
 
@@ -113,6 +136,14 @@ private:
     bool finish_drag();
     void restyle();
     void sync_layout_size();
+    /// 贴边收起：按当前位置判定/应用停靠（0=不贴边 1=左 2=右）
+    void update_dock_state();
+    /// 从贴边窄条展开为完整胶囊（悬停/拖动开始时；side 保持传入值）
+    void expand_from_dock();
+    /// 悬停任务明细弹层
+    void show_hover_detail();
+    void hide_hover_detail();
+    void restyle_hover_popup();
 
     ThemeType theme_ = ThemeType::Dark;
     ThemeFamily family_ = ThemeFamily::Warm;
@@ -133,6 +164,14 @@ private:
     int opacity_percent_ = 90;
     bool click_through_ = false;
     bool compact_ = true;    // 原型默认态：迷你速度胶囊
+    // ui-next：悬停任务明细 / 贴边自动收起（默认开，设置页可关）
+    bool hover_detail_enabled_ = true;
+    bool edge_dock_enabled_ = true;
+    int dock_side_ = 0;      // 0=未停靠 1=左缘 2=右缘
+    QWidget* hover_popup_ = nullptr;
+    QVBoxLayout* hover_rows_ = nullptr;
+    QVector<TaskDetail> task_list_;
+    ThemeTokens tokens_;
     bool pressed_ = false;
     bool dragging_ = false;
     QPoint press_global_;

@@ -92,6 +92,8 @@ void SideBar::setup_ui()
     auto* downloads = add_section("downloads", tr("我的下载"), true);
     add_item(downloads, "download-card", tr("下载任务"), Id::Download, &SideBar::downloadingTabClicked);
     add_item(downloads, "completed", tr("已完成"), Id::CheckCircle, &SideBar::completedTabClicked);
+    // ui-next 屏6：内置资源管理器，与「已完成」同批文件的资源视角
+    add_item(downloads, "my-library", tr("我的资源"), Id::Folder);
     add_item(downloads, "recycle", tr("回收站"), Id::Trash, &SideBar::trashClicked);
     auto* uploads = add_section("uploads", tr("我的上传"), true);
     add_item(uploads, "uploading", tr("上传任务"), Id::Upload, &SideBar::sharingTabClicked);
@@ -105,8 +107,6 @@ void SideBar::setup_ui()
 
     auto* space = add_section("space", tr("发现与空间"), false);
     add_item(space, "discovery", tr("资源发现"), Id::Compass, &SideBar::discoveryClicked);
-    add_item(space, "following", tr("我的关注"), Id::Users);
-    add_item(space, "favorites", tr("我的收藏"), Id::Star);
     add_item(space, "cloud", tr("云盘空间"), Id::Cloud, &SideBar::cloudClicked);
 
     device_group_ = add_section("devices", tr("设备与节点"), false);
@@ -116,10 +116,13 @@ void SideBar::setup_ui()
     add_item(device_group_, "cross-device", tr("跨设备"), Id::Devices, &SideBar::crossDeviceClicked);
     add_item(device_group_, "nas-nodes", tr("我的设备"), Id::Server, &SideBar::nasNodesClicked);
 
+    // ui-next 分组顺序：我的账号 → 我的主页 → 我的关注 → 我的收藏 → 消息 → 我的好友
     social_group_ = add_section("social", tr("账号与社交"), false);
     social_group_->setObjectName("sideBarSocialGroup");
-    add_item(social_group_, "profile", tr("我的主页"), Id::User);
     add_item(social_group_, "account", tr("我的账号"), Id::User, &SideBar::accountClicked);
+    add_item(social_group_, "profile", tr("我的主页"), Id::User);
+    add_item(social_group_, "following", tr("我的关注"), Id::Users);
+    add_item(social_group_, "favorites", tr("我的收藏"), Id::Star);
     add_item(social_group_, "messages", tr("消息"), Id::Message);
     add_item(social_group_, "friends", tr("我的好友"), Id::Users, &SideBar::friendsClicked);
     set_signed_in(false);
@@ -300,8 +303,8 @@ void SideBar::set_account_features_visible(bool visible)
 {
     account_enabled_ = visible;
     shares_group_->setVisible(visible);
-    // 关注与收藏属于账号关联的数据入口，虽然它们位于「发现与空间」
-    // 分组，也必须跟随账号功能总开关一起隐藏。
+    // 关注与收藏位于「账号与社交」分组（组随登录态整体显隐），此处仅需
+    // 在账号功能关闭但已登录的边界情形下兜底隐藏。
     if (auto* following = items_.value("following")) following->setVisible(visible);
     if (auto* favorites = items_.value("favorites")) favorites->setVisible(visible);
     social_group_->setVisible(visible && signed_in_);

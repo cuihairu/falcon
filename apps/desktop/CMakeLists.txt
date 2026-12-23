@@ -71,6 +71,7 @@ set(SOURCES
     src/pages/download_page.cpp
     src/pages/upload_page.cpp
     src/pages/library_page.cpp
+    src/pages/my_library_page.cpp
     src/pages/communication_pages.cpp
     src/pages/lan_resources_page.cpp
     src/services/nearby_browser.cpp
