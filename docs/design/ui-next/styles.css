@@ -968,6 +968,24 @@ hr.soft { border: 0; border-top: 1px solid var(--divider); margin: 14px 0; }
 .fs-head .right { font-size: 11px; color: var(--text-disabled); font-weight: 400; }
 .fs-speed { display: flex; justify-content: space-between; margin: 9px 0 7px; font-size: 12.5px; font-weight: 650; }
 .fs-foot { font-size: 10.5px; color: var(--text-2); margin-top: 7px; }
+/* 应用内通知 toast：右下角滑入，6s 自动消失，悬停暂停倒计时 */
+.toast { position: relative; display: flex; gap: 10px; width: 340px; padding: 12px 30px 12px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); box-shadow: var(--shadow-pop); overflow: hidden; }
+.toast .t-ico { flex: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; }
+.toast .t-ico .ico { width: 14px; height: 14px; }
+.toast .t-ico.ok { color: var(--accent); background: var(--accent-soft); }
+.toast .t-ico.err { color: var(--err); background: color-mix(in srgb, var(--err) 14%, transparent); }
+.toast .t-main { flex: 1; min-width: 0; }
+.toast .t-main b { font-size: 13px; }
+.toast .t-main small { display: block; margin: 2px 0 8px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.toast .t-actions { display: flex; gap: 6px; }
+.toast .t-close { position: absolute; top: 8px; right: 10px; border: 0; background: none; color: var(--text-2); cursor: pointer; font-size: 13px; line-height: 1; padding: 2px; }
+.toast .t-life { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--accent); transform-origin: left; animation: t-life 6s linear forwards; }
+.toast:hover .t-life { animation-play-state: paused; }
+@keyframes t-life { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+.toast-stack { display: flex; flex-direction: column; gap: 10px; }
+#toastHost { position: fixed; right: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 10px; z-index: 80; }
+#toastHost .toast { animation: t-in .25s ease-out; }
+@keyframes t-in { from { opacity: 0; transform: translateX(24px); } to { opacity: 1; transform: none; } }
 
 /* 截图导出模式：隐藏审查工具条，让模拟窗口铺满视口 */
 body.export-clean { background: var(--window); }

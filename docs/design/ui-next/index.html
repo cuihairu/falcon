@@ -698,6 +698,14 @@
           <div class="setting-row"><div class="s-label">做种份额比</div><div class="s-ctrl"><input id="seedRatio" class="input" style="width:90px" value="1.00"></div></div>
           <div class="setting-row"><div class="s-label">做种时长</div><div class="s-ctrl"><input class="input" style="width:120px" value="不限时"></div></div>
         </div>
+        <div class="section-card" id="notificationSettings">
+          <h3>通知</h3>
+          <div class="setting-row"><div class="s-label">启用通知<div class="s-desc">下载完成、失败与批量任务提醒</div></div><div class="s-ctrl"><div class="switch on" data-sw></div></div></div>
+          <div class="setting-row"><div class="s-label">提示音<div class="s-desc">完成或失败时播放系统提示音</div></div><div class="s-ctrl"><div class="switch" data-sw></div></div></div>
+          <div class="setting-row"><div class="s-label">下载完成后动作<div class="s-desc">多文件任务始终仅显示通知</div></div><div class="s-ctrl"><select class="input" style="width:160px"><option>仅显示通知</option><option>打开文件</option><option>打开所在文件夹</option></select></div></div>
+          <div class="setting-row"><div class="s-label">前台时仅应用内提醒<div class="s-desc">应用在前台不打扰；后台或最小化到托盘时改走系统通知（Windows 右下角 toast / macOS 通知中心 / Linux 由桌面环境决定）</div></div><div class="s-ctrl"><div class="switch on" data-sw></div></div></div>
+          <p class="muted tiny">通知样式见「通知（Toast）」屏，可从选屏器进入。</p>
+        </div>
         <div class="section-card" id="connectionSettings"><h3>网络连接</h3>          <div class="setting-row"><div class="s-label">Daemon 模式 / RPC</div><div class="s-ctrl"><div class="switch on" data-sw></div><input class="input" style="width:160px" value="127.0.0.1:6800"></div></div>
           <p class="muted">此处仅模拟切换运行模式。</p>
           <div class="setting-row">自动发现附近设备<button class="switch" role="switch" aria-label="自动发现附近设备" data-lan="scan"></button></div>
@@ -1186,6 +1194,52 @@
             <h3>安全边界</h3>
             <div class="muted tiny" style="margin-top:10px;line-height:1.8">「永久删除」需要二次确认；「重新下载」沿用原链接与保存目录，不自动覆盖未确认的同名文件。</div>
           </div>
+        </div>
+      </section>
+
+      <!-- ===== 通知（Toast） ===== -->
+      <section class="screen" data-screen="notifications">
+        <div class="page-head"><div><h1>通知（Toast）</h1></div><div class="spacer"></div><button class="btn sm primary" id="toastDemo">演示滑入</button></div>
+        <div class="section-card" style="max-width:420px">
+          <h3>单条 · 下载完成</h3>
+          <div class="toast">
+            <span class="t-ico ok"><svg viewBox="0 0 24 24" class="ico"><use href="#i-check"/></svg></span>
+            <div class="t-main"><b>下载完成</b><small>ubuntu-24.04.3-desktop-amd64.iso · 5.7 GB</small>
+              <div class="t-actions"><button class="btn sm">打开文件</button><button class="btn sm ghost">打开文件夹</button></div>
+            </div>
+            <button class="t-close" aria-label="关闭">×</button>
+          </div>
+          <div class="muted tiny" style="margin-top:10px">应用内 toast：右下角滑入，6 秒自动消失（悬停暂停倒计时），可手动关闭；底部细条为剩余时间。点击动作按钮执行后消失。</div>
+        </div>
+        <div class="section-card" style="max-width:420px">
+          <h3>堆叠 · 队列与聚合</h3>
+          <div class="toast-stack">
+            <div class="toast">
+              <span class="t-ico err"><svg viewBox="0 0 24 24" class="ico"><use href="#i-info"/></svg></span>
+              <div class="t-main"><b>下载失败 · 连接超时</b><small>season-01.m3u8</small>
+                <div class="t-actions"><button class="btn sm">重试</button><button class="btn sm ghost">查看</button></div>
+              </div>
+              <button class="t-close" aria-label="关闭">×</button>
+            </div>
+            <div class="toast">
+              <span class="t-ico ok"><svg viewBox="0 0 24 24" class="ico"><use href="#i-check"/></svg></span>
+              <div class="t-main"><b>5 个任务已完成</b><small>共 12.4 GB · 批量完成时聚合为一条</small>
+                <div class="t-actions"><button class="btn sm">查看已完成</button></div>
+              </div>
+              <button class="t-close" aria-label="关闭">×</button>
+            </div>
+          </div>
+          <div class="muted tiny" style="margin-top:10px">同屏最多 3 条，新通知顶掉最旧；短时间批量完成聚合为「N 个任务已完成 · 共 X」，不刷屏。</div>
+        </div>
+        <div class="section-card">
+          <h3>两层模型与平台差异</h3>
+          <div class="tbl-wrap"><table class="tbl"><thead><tr><th>层</th><th>触发场景</th><th>位置与样式</th></tr></thead><tbody>
+            <tr><td>应用内 toast（本屏样式）</td><td>应用在前台；或系统通知权限被拒时兜底</td><td>主窗口内右下角，跨平台一致</td></tr>
+            <tr><td>系统通知 · Windows</td><td>应用后台 / 最小化托盘</td><td>系统右下角滑入并进操作中心，位置样式系统决定</td></tr>
+            <tr><td>系统通知 · macOS</td><td>同上</td><td>系统右上角横幅（UNUserNotificationCenter），应用不可控位置</td></tr>
+            <tr><td>系统通知 · Linux</td><td>同上</td><td>freedesktop 通知（D-Bus），位置由桌面环境决定</td></tr>
+          </tbody></table></div>
+          <div class="muted tiny" style="margin-top:10px">互斥规则：前台只发应用内 toast，后台只发系统通知（设置「前台时仅应用内提醒」可关）。两层共用设置里的「启用通知 / 提示音 / 完成后动作」。</div>
         </div>
       </section>
 
