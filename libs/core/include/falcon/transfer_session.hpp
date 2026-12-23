@@ -221,6 +221,17 @@ public:
         return closed_ || cancelled_;
     }
 
+    /// True once cancel_and_wait() has claimed this barrier and no write
+    /// is in flight: the drain finished, so the cancel owns the attempt's
+    /// outcome. A terminal event a drained session emits afterwards must
+    /// be rejected by the event gate; events emitted while a write is
+    /// still inside the barrier are that publication finishing and pass
+    /// through (the cancel is waiting for exactly those) (DLC-103f).
+    [[nodiscard]] bool cancelled_and_drained() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return cancelled_ && active_writes_ == 0;
+    }
+
 private:
     void finish_write() {
         std::lock_guard<std::mutex> lock(mutex_);

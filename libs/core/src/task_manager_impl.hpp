@@ -870,7 +870,19 @@ private:
                 } cleanup{task, generation};
                 TransferEventGate gate(parameters.task, generation,
                     [this, task](const TransferEvent& event) { apply_transfer_event(task, event); },
-                    [task](const TransferEvent& event) {
+                    [task, writes](const TransferEvent& event) {
+                        // DLC-103f: once cancel_and_wait() has drained the
+                        // attempt barrier, the cancel owns the outcome — a
+                        // terminal event the session emits afterwards is
+                        // late and must not overwrite it. Events emitted
+                        // while a write is still inside the barrier are the
+                        // publication the cancel is draining, so they pass
+                        // (that is how a commit that finished first keeps
+                        // its Completed status).
+                        if ((event.kind == TransferEventKind::Completed ||
+                             event.kind == TransferEventKind::Failed) &&
+                            writes->cancelled_and_drained())
+                            return false;
                         if (task->cancellation_requested() &&
                             event.kind != TransferEventKind::Cancelled) return false;
                         if (task->pause_requested() &&

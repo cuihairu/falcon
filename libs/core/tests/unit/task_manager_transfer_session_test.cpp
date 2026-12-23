@@ -170,7 +170,11 @@ public:
                     std::nullopt, late_peers);
 
         if (complete_after_write_) {
-            // A cancel requested while the write was blocked must reject this.
+            // Emit unconditionally: a cancel that drained this write lets
+            // this publication own the outcome, so the event gate must
+            // consume this Completed exactly once and keep the task
+            // Completed (DLC-103f). The gate, not the session, filters
+            // terminal events that arrive after the drain finished.
             events.emit(TransferEventKind::Completed, 1, 1);
         } else if (!cancelled()) {
             events.emit(TransferEventKind::Completed, 1, 1);
