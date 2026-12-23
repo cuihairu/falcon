@@ -121,6 +121,7 @@
 | DHT | 适合做 BitTorrent 的底层 peer 发现（提升资源结果的 peer 数与可信度），不适合做关键词资源站，也不建议第一期自建 DHT 发现 Falcon 节点。 | 结果里可显示「DHT 节点数 / 来源：DHT + Tracker + PEX」，不加新页面 |
 
 - [附近设备方案](../nearby-devices.zh.md)规划以「设备与节点 → 附近设备」为主入口，「隔空传送」复用设备列表。全局搜索可在「其他设备」分类提供快捷入口，资源站列表不收录设备。
+- [分布式能力设计](../distributed-capabilities.zh.md)整合三块：好友消息多节点同步（另见[消息同步专项](../messages-sync.zh.md)）、下载任务连接与来源可视、软件源镜像加速可行性。
 - 现成库评估：LocalSend 优先用 Qt 原生（`QUdpSocket` + `QNetworkAccessManager` + `QSslCertificate::digest()`），无第三方依赖；DHT 可选 `mainline`（Rust, MIT）或 `libtorrent-rasterbar`（C++/BSD）；不引入 AWDL 逆向库。
 
 ### 平台差异
