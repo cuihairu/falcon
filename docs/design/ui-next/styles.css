@@ -970,6 +970,12 @@ hr.soft { border: 0; border-top: 1px solid var(--divider); margin: 14px 0; }
 .fs-head .right { font-size: 11px; color: var(--text-disabled); font-weight: 400; }
 .fs-speed { display: flex; justify-content: space-between; margin: 9px 0 7px; font-size: 12.5px; font-weight: 650; }
 .fs-foot { font-size: 10.5px; color: var(--text-2); margin-top: 7px; }
+/* 悬浮窗贴边收起：拖到屏幕边缘收缩为窄条胶囊，悬停/点击展开回完整形态 */
+.edge-stage { position: relative; height: 132px; border: 1px dashed var(--border); border-radius: 10px; background: var(--control-bg); overflow: hidden; }
+.edge-stage .edge-tag { position: absolute; top: 8px; left: 10px; font-size: 11px; color: var(--text-disabled); }
+.edge-pill { position: absolute; right: 0; top: 36px; height: 56px; width: 18px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border: 1px solid var(--border); border-right: 0; border-radius: 9px 0 0 9px; background: var(--card); box-shadow: var(--shadow); cursor: pointer; }
+.edge-pill .fs-dot { width: 5px; height: 5px; }
+.edge-pill b { writing-mode: vertical-rl; font-size: 10px; font-weight: 700; color: var(--accent); letter-spacing: -.5px; }
 /* 应用内通知 toast：右下角滑入，6s 自动消失，悬停暂停倒计时 */
 .toast { position: relative; display: flex; gap: 10px; width: 340px; padding: 12px 30px 12px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); box-shadow: var(--shadow-pop); overflow: hidden; }
 .toast .t-ico { flex: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; }

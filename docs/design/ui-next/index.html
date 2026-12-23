@@ -711,6 +711,7 @@
           <div class="setting-row"><div class="s-label">显示策略<div class="s-desc">与托盘菜单「悬浮速度窗」子菜单联动；仅下载时显示 = 无下载中任务自动隐藏，新任务开始自动出现</div></div><div class="s-ctrl"><div class="segmented"><button>永久关闭</button><button class="active">总显示</button><button>仅下载时显示</button></div></div></div>
           <div class="setting-row"><div class="s-label">形态<div class="s-desc">六边形紧凑与长方形详情互斥，样式见悬浮窗两屏</div></div><div class="s-ctrl"><div class="segmented"><button class="active">六边形紧凑</button><button>长方形详情</button></div></div></div>
           <div class="setting-row"><div class="s-label">显示任务明细<div class="s-desc">鼠标悬停悬浮窗时在下方弹出每个下载中任务的进度与速度</div></div><div class="s-ctrl"><div class="switch on" data-sw></div></div></div>
+          <div class="setting-row"><div class="s-label">贴边自动收起<div class="s-desc">拖到屏幕边缘时收缩为窄条胶囊，悬停或点击展开回完整形态；贴边状态不计入显示策略（总显示时贴边也算显示）</div></div><div class="s-ctrl"><div class="switch on" data-sw></div></div></div>
         </div>
         <div class="section-card" id="connectionSettings"><h3>网络连接</h3>          <div class="setting-row"><div class="s-label">Daemon 模式 / RPC</div><div class="s-ctrl"><div class="switch on" data-sw></div><input class="input" style="width:160px" value="127.0.0.1:6800"></div></div>
           <p class="muted">此处仅模拟切换运行模式。</p>
@@ -1142,6 +1143,14 @@
               </div>
             </div>
             <div class="muted tiny" style="margin-top:10px">鼠标悬停在胶囊上（收起/展开态一致）时在<b>下方</b>弹出任务明细：每个下载中任务一行，含文件名、进度%、实时速度和进度条，底部合计行汇总速度与任务数；移出即收起。本展品常开仅为审查用。</div>
+          </div>
+          <div class="section-card">
+            <h3>贴边收起态 · 拖到屏幕边缘自动收缩</h3>
+            <div class="edge-stage">
+              <span class="edge-tag">屏幕右边缘 →</span>
+              <div class="edge-pill" title="悬停或点击展开完整形态"><span class="fs-dot"></span><b>↓3.7</b></div>
+            </div>
+            <div class="muted tiny" style="margin-top:10px">把悬浮窗拖到屏幕任意边缘时收缩为 18×56 的窄条胶囊：竖排速度与状态点保持可读，本体滑出屏幕外。鼠标悬停或点击窄条展开回完整形态，拖离边缘恢复正常。六边形紧凑与长方形详情共用同一贴边胶囊。可在设置「悬浮速度窗 → 贴边自动收起」关闭。</div>
           </div>
         </div>
         <div class="notice"><span class="ni"><svg viewBox="0 0 24 24" class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>紧凑形态与长方形详情形态互斥，由设置「悬浮速度窗」选择；本页展品均可点击互演，悬停胶囊弹出任务明细（第三个展品常开展示该弹出层），三档尺寸预设（52/60/68 高）在设置中演示。仅 Windows。</div></div>
