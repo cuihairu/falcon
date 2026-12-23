@@ -619,7 +619,7 @@
     picker.value = name;
     if (name === 'download-card' || name === 'download-table') {
       view = name;
-      all('.setting-row .segmented button',settings).forEach((b,i)=>b.classList.toggle('active',i===Number(view==='download-table')));
+      all('#viewModeSeg button',settings).forEach((b,i)=>b.classList.toggle('active',i===Number(view==='download-table')));
     }
     if (name==='add-task' && current!=='add-task') updateLink();
     if(name==='settings' && current!=='settings')selectGroup(groups[0]);
@@ -828,7 +828,7 @@
     $('#engineMode').textContent=scenario.value==='offline'?'已断开':scenario.value==='denied'?'只读':daemonMode.classList.contains('on')?'远程引擎':'本机引擎';
     renderQueue();
   };
-  all('.setting-row .segmented button',settings).forEach((b,i)=>b.onclick=()=>{ view = i?'download-table':'download-card'; });
+  all('#viewModeSeg button',settings).forEach((b,i)=>b.onclick=()=>{ view = i?'download-table':'download-card'; });
   all('.limit').forEach(input => {
     input.onfocus = () => { input.value = input.dataset.kb; input.select(); };
     input.onblur = () => {
