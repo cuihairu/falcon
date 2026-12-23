@@ -100,7 +100,7 @@
 
     <div class="spacer"></div>
 
-    <button class="utility-icon" id="openDownloads" title="打开下载目录" aria-label="打开下载目录"><svg class="ico" viewBox="0 0 24 24"><use href="#i-folder"/></svg></button>
+    <button class="utility-icon" data-go="my-library" title="我的资源（内置资源管理器）" aria-label="我的资源"><svg class="ico" viewBox="0 0 24 24"><use href="#i-folder"/></svg></button>
     <button class="utility-icon" data-go="plugins" title="插件市场" aria-label="插件市场"><svg class="ico" viewBox="0 0 24 24"><use href="#i-grid"/></svg></button>
     <button id="messagesButton" aria-label="消息中心" title="消息中心"><svg class="ico" viewBox="0 0 24 24"><use href="#i-message"/></svg><span id="messageBadge"></span></button>
     <button class="profile-link" hidden data-go="account" title="我的账号" aria-label="我的账号">F</button>
@@ -119,6 +119,7 @@
         <summary class="g-title">我的下载<svg viewBox="0 0 24 24" class="ico"><use href="#i-chevron-right"/></svg></summary>
         <div class="nav-item active" data-screen="download-card"><svg viewBox="0 0 24 24" class="ico"><use href="#i-download"/></svg>下载任务<span class="badge">5</span></div>
         <div class="nav-item" data-screen="completed"><svg viewBox="0 0 24 24" class="ico"><use href="#i-check"/></svg>已完成</div>
+        <div class="nav-item" data-screen="my-library"><svg viewBox="0 0 24 24" class="ico"><use href="#i-folder"/></svg>我的资源</div>
         <div class="nav-item" data-screen="recycle"><svg viewBox="0 0 24 24" class="ico"><use href="#i-trash"/></svg>回收站</div>
       </details>
       <details class="nav-group" data-group="uploads" open>
@@ -298,6 +299,35 @@
             </tbody>
           </table>
         </div>
+      </section>
+
+      <!-- ===== 我的资源（内置资源管理器，按类型自动分类） ===== -->
+      <section class="screen" data-screen="my-library">
+        <div class="page-head">
+          <div><h1>我的资源</h1></div>
+          <div class="spacer"></div><input class="input" type="search" placeholder="搜索资源" aria-label="搜索资源" id="libSearch">
+        </div>
+        <div class="states" id="libCats" aria-label="按类型筛选">
+          <button class="state" aria-pressed="true">全部 8</button>
+          <button class="state" aria-pressed="false">片库 2</button>
+          <button class="state" aria-pressed="false">软件库 2</button>
+          <button class="state" aria-pressed="false">音乐 1</button>
+          <button class="state" aria-pressed="false">资料 2</button>
+          <button class="state" aria-pressed="false">图片 1</button>
+        </div>
+        <div class="section-card">
+          <div id="libRows">
+            <div class="row lib-row" data-cat="片库"><span class="ext">MKV</span><div><b>movie-2026.mkv</b><div class="muted tiny">4.2 GB · 片库 · example.com · 今天 22:31 完成</div></div><div class="spacer"></div><button class="btn sm play-btn"><svg viewBox="0 0 24 24" class="ico" style="width:14px;height:14px"><use href="#i-play"/></svg>播放</button><button class="btn sm ghost">打开文件夹</button><button class="btn sm ghost lib-star" aria-pressed="false" title="收藏">☆</button></div>
+            <div class="row lib-row" data-cat="片库"><span class="ext">MP4</span><div><b>nature-4k-s01e03.mp4</b><div class="muted tiny">1.8 GB · 片库 · 磁力链接 · 昨天 21:07 完成</div></div><div class="spacer"></div><button class="btn sm play-btn"><svg viewBox="0 0 24 24" class="ico" style="width:14px;height:14px"><use href="#i-play"/></svg>播放</button><button class="btn sm ghost">打开文件夹</button><button class="btn sm ghost lib-star" aria-pressed="true" title="取消收藏">★</button></div>
+            <div class="row lib-row" data-cat="软件库"><span class="ext">EXE</span><div><b>UGitSetup(1).exe</b><div class="muted tiny">380.9 MB · 软件库 · example.com · 今天 22:18 完成</div></div><div class="spacer"></div><button class="btn sm ghost">打开文件夹</button><button class="btn sm ghost lib-star" aria-pressed="false" title="收藏">☆</button></div>
+            <div class="row lib-row" data-cat="软件库"><span class="ext">MSI</span><div><b>node-v22.12.0-x64.msi</b><div class="muted tiny">31.2 MB · 软件库 · nodejs.org · 昨天 09:42 完成</div></div><div class="spacer"></div><button class="btn sm ghost">打开文件夹</button><button class="btn sm ghost lib-star" aria-pressed="false" title="收藏">☆</button></div>
+            <div class="row lib-row" data-cat="音乐"><span class="ext">FLAC</span><div><b>民谣现场合集-2025.flac</b><div class="muted tiny">412 MB · 音乐 · 资源站 · 3 天前完成</div></div><div class="spacer"></div><button class="btn sm play-btn"><svg viewBox="0 0 24 24" class="ico" style="width:14px;height:14px"><use href="#i-play"/></svg>播放</button><button class="btn sm ghost">打开文件夹</button><button class="btn sm ghost lib-star" aria-pressed="false" title="收藏">☆</button></div>
+            <div class="row lib-row" data-cat="资料"><span class="ext">PDF</span><div><b>Falcon_User_Guide.pdf</b><div class="muted tiny">18.4 MB · 资料 · AI · Claude 创建 · 2026-11-24 完成</div></div><div class="spacer"></div><button class="btn sm ghost">打开文件夹</button><button class="btn sm ghost lib-star" aria-pressed="false" title="收藏">☆</button></div>
+            <div class="row lib-row" data-cat="资料"><span class="ext">ZIP</span><div><b>dataset-sample.zip</b><div class="muted tiny">1.2 GB · 资料 · 资源站 · 2026-11-22 完成</div></div><div class="spacer"></div><button class="btn sm ghost">打开文件夹</button><button class="btn sm ghost lib-star" aria-pressed="false" title="收藏">☆</button></div>
+            <div class="row lib-row" data-cat="图片"><span class="ext">PSD</span><div><b>hero-banner-v3.psd</b><div class="muted tiny">96 MB · 图片 · 云盘转存 · 2026-11-20 完成</div></div><div class="spacer"></div><button class="btn sm ghost">打开文件夹</button><button class="btn sm ghost lib-star" aria-pressed="false" title="收藏">☆</button></div>
+          </div>
+        </div>
+        <div class="notice"><span class="ni"><svg viewBox="0 0 24 24" class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>与「已完成」是同一批文件的两种视图：已完成按任务记录，我的资源按类型自动分类（片库 / 软件库 / 音乐 / 资料 / 图片，按扩展名与内容探测，规则后续可在设置中自定义）。片库与音乐可直接播放（复用播放器设置）；星标进入「我的收藏」（本地文件类收藏）。</div></div>
       </section>
 
       <!-- ===== 资源发现 ===== -->
@@ -986,10 +1016,10 @@
                   <div class="xpl-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-devices"/></svg>本地磁盘 (C:)</div>
                   <div class="xpl-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-folder"/></svg>下载</div>
                   <div class="xpl-group">其他</div>
-                  <button class="xpl-item xpl-falcon" data-go="download-card" title="双击打开主界面"><img width="16" height="16" class="brand-icon" src="falcon.svg" alt="">Falcon<span class="xpl-hint">双击打开主界面</span></button>
+                  <button class="xpl-item xpl-falcon" data-go="my-library" title="双击打开我的资源"><img width="16" height="16" class="brand-icon" src="falcon.svg" alt="">Falcon<span class="xpl-hint">双击打开我的资源</span></button>
                 </div>
               </div>
-              <div class="muted tiny" style="margin-top:10px">正式名称是 <b>Shell 命名空间扩展</b>（Namespace Extension）：注册到「此电脑」的入口图标，双击打开主界面（本展品点击即跳下载任务页演示）。与右键菜单项（Shell 上下文菜单扩展）、桌面快捷方式是三个不同东西。由「偏好设置 → 常规 → 在"此电脑"中显示 Falcon」控制，仅 Windows。</div>
+              <div class="muted tiny" style="margin-top:10px">正式名称是 <b>Shell 命名空间扩展</b>（Namespace Extension）：注册到「此电脑」的入口图标，双击打开 Falcon 的<b>内置资源管理器「我的资源」</b>（本展品点击即跳该屏演示）——用户从这里点 Falcon 的意图是看文件，不是看任务。与右键菜单项（Shell 上下文菜单扩展）、桌面快捷方式是三个不同东西。由「偏好设置 → 常规 → 在"此电脑"中显示 Falcon」控制，仅 Windows。</div>
             </div>
             <div class="notice"><span class="ni"><svg viewBox="0 0 24 24" class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>macOS 不走 Windows 托盘：改为菜单栏图标 + 下拉菜单，遵循 macOS 状态栏规范；此版本只标注差异，不出 macOS 图。</div></div>
           </div>

@@ -1434,10 +1434,40 @@
       '<span class="t-ico ok"><svg viewBox="0 0 24 24" class="ico"><use href="#i-check"/></svg></span>'+
       '<div class="t-main"><b>下载完成</b><small>ubuntu-24.04.3-desktop-amd64.iso · 5.7 GB</small>'+
       '<div class="t-actions"><button class="btn sm">打开文件</button><button class="btn sm ghost">打开文件夹</button></div></div>');
-    const openDl = $('#openDownloads');
-    if (openDl) openDl.onclick = () => showToast(
-      '<span class="t-ico ok"><svg viewBox="0 0 24 24" class="ico"><use href="#i-folder"/></svg></span>'+
-      '<div class="t-main"><b>打开下载目录</b><small>/home/cui/Downloads · 原型演示，真实应用会调起系统文件管理器</small></div>');
+  })();
+
+  /* ---------- 我的资源：类型筛选 + 搜索 + 播放/收藏 ---------- */
+  (function () {
+    const page = screen('my-library');
+    if (!page) return;
+    const cats = $('#libCats', page), search = $('#libSearch', page);
+    const rows = all('.lib-row', page);
+    function apply() {
+      const key = (cats.querySelector('[aria-pressed="true"]') || {}).textContent || '全部';
+      const cat = key.replace(/\s*\d+\s*$/, '');
+      const q = search.value.trim().toLowerCase();
+      rows.forEach(r => {
+        const matchCat = cat === '全部' || r.dataset.cat === cat;
+        const matchQ = !q || r.textContent.toLowerCase().includes(q);
+        r.hidden = !(matchCat && matchQ);
+      });
+    }
+    all('button', cats).forEach(b => b.onclick = () => {
+      all('button', cats).forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+      apply();
+    });
+    search.oninput = apply;
+    rows.forEach(r => {
+      const play = $('.play-btn', r);
+      if (play) play.onclick = () => window.demoToast && window.demoToast('<span class="t-ico ok"><svg viewBox="0 0 24 24" class="ico"><use href="#i-play"/></svg></span><div class="t-main"><b>本地播放</b><small>' + $('b', r).textContent + ' · 调用系统默认播放器（原型演示）</small></div>');
+      const star = $('.lib-star', r);
+      if (star) star.onclick = () => {
+        const on = star.getAttribute('aria-pressed') !== 'true';
+        star.setAttribute('aria-pressed', String(on));
+        star.textContent = on ? '★' : '☆';
+        star.title = on ? '取消收藏' : '收藏';
+      };
+    });
   })();
 
   /* ---------- 键盘快捷键：← → 逐屏审查 ---------- */

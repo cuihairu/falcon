@@ -970,6 +970,12 @@ hr.soft { border: 0; border-top: 1px solid var(--divider); margin: 14px 0; }
 .fs-head .right { font-size: 11px; color: var(--text-disabled); font-weight: 400; }
 .fs-speed { display: flex; justify-content: space-between; margin: 9px 0 7px; font-size: 12.5px; font-weight: 650; }
 .fs-foot { font-size: 10.5px; color: var(--text-2); margin-top: 7px; }
+/* 我的资源（内置资源管理器） */
+.lib-row { gap: 12px; padding: 10px 4px; border-bottom: 1px solid var(--divider); }
+.lib-row:last-child { border-bottom: 0; }
+.lib-row > div { min-width: 0; }
+.lib-row .muted { margin-top: 2px; }
+.lib-star[aria-pressed="true"] { color: var(--accent); }
 /* 资源管理器入口（Shell 命名空间扩展）示意 */
 .xpl { border: 1px solid var(--border); border-radius: 10px; background: var(--card); overflow: hidden; font-size: 12.5px; }
 .xpl-bar { padding: 7px 12px; border-bottom: 1px solid var(--border); background: var(--control-bg); font-weight: 600; }
