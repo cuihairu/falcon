@@ -1400,30 +1400,35 @@
     });
   });
 
-  /* ---------- 应用内通知 toast 演示 ---------- */
+  /* ---------- 应用内通知 toast（演示触发 + 顶栏打开下载目录） ---------- */
   (function () {
     const host = document.createElement('div');
     host.id = 'toastHost';
     host.setAttribute('aria-live', 'polite');
     document.body.append(host);
-    const demo = $('#toastDemo');
-    if (!demo) return;
-    demo.onclick = () => {
+    function showToast(inner) {
       while (host.children.length >= 3) host.firstElementChild.remove();
       const t = document.createElement('div');
       t.className = 'toast';
-      t.innerHTML = '<span class="t-ico ok"><svg viewBox="0 0 24 24" class="ico"><use href="#i-check"/></svg></span>'+
-        '<div class="t-main"><b>下载完成</b><small>ubuntu-24.04.3-desktop-amd64.iso · 5.7 GB</small>'+
-        '<div class="t-actions"><button class="btn sm">打开文件</button><button class="btn sm ghost">打开文件夹</button></div></div>'+
-        '<button class="t-close" aria-label="关闭">×</button><i class="t-life"></i>';
+      t.innerHTML = inner + '<button class="t-close" aria-label="关闭">×</button><i class="t-life"></i>';
       const done = () => { if (t.isConnected) t.remove(); };
       t.querySelector('.t-close').onclick = done;
-      t.querySelector('.t-actions').onclick = done;
+      const actions = t.querySelector('.t-actions');
+      if (actions) actions.onclick = done;
       let kill = setTimeout(done, 6000);
       t.onmouseenter = () => clearTimeout(kill);
       t.onmouseleave = () => { kill = setTimeout(done, 3000); };
       host.append(t);
-    };
+    }
+    const demo = $('#toastDemo');
+    if (demo) demo.onclick = () => showToast(
+      '<span class="t-ico ok"><svg viewBox="0 0 24 24" class="ico"><use href="#i-check"/></svg></span>'+
+      '<div class="t-main"><b>下载完成</b><small>ubuntu-24.04.3-desktop-amd64.iso · 5.7 GB</small>'+
+      '<div class="t-actions"><button class="btn sm">打开文件</button><button class="btn sm ghost">打开文件夹</button></div></div>');
+    const openDl = $('#openDownloads');
+    if (openDl) openDl.onclick = () => showToast(
+      '<span class="t-ico ok"><svg viewBox="0 0 24 24" class="ico"><use href="#i-folder"/></svg></span>'+
+      '<div class="t-main"><b>打开下载目录</b><small>/home/cui/Downloads · 原型演示，真实应用会调起系统文件管理器</small></div>');
   })();
 
   /* ---------- 键盘快捷键：← → 逐屏审查 ---------- */
