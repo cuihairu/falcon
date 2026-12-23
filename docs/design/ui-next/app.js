@@ -81,8 +81,8 @@
   const picker = $('#screens');
   const emptyDemo = $('#emptyDemo');
   const tasks = [
-    {name:'ubuntu-24.04.3-desktop-amd64.iso', size:'5.7 GB', speed:10.7, progress:57, origin:1949.4, p2p:1299.6, state:'下载中'},
-    {name:'fedora-workstation-live.x86_64.iso', size:'2.7 GB', speed:3.9, progress:35, origin:189, p2p:756, state:'下载中'},
+    {name:'ubuntu-24.04.3-desktop-amd64.iso', size:'5.7 GB', speed:10.7, progress:57, origin:1949.4, p2p:1299.6, state:'下载中', src:{mirror:3,peer:7,dht:2}},
+    {name:'fedora-workstation-live.x86_64.iso', size:'2.7 GB', speed:3.9, progress:35, origin:189, p2p:756, state:'下载中', src:{mirror:1,peer:4,dht:1}},
     {name:'source-code.tar.gz', size:'463.5 MB', speed:0, progress:72, origin:333.72, p2p:0, state:'已暂停', ai:'Claude Desktop'},
     {name:'season-01.m3u8', size:'743.9 MB', speed:0, progress:12, origin:89.268, p2p:0, state:'失败'}
   ];
@@ -365,15 +365,16 @@
         const label = t.state === '失败' ? '连接超时' : t.state;
         const badge = '<span class="tag '+(t.state==='失败'?'err':t.state==='已暂停'?'gray':'info')+'">'+label+'</span>';
         const aiBadge = t.ai ? '<span class="tag ai" title="由 '+t.ai+' 通过 MCP 创建">AI · '+t.ai+'</span>' : '';
+        const srcInfo = t.state==='下载中'&&!blocked()&&t.live&&t.src ? (t.src.mirror+t.src.peer+t.src.dht)+' 连接 · 镜像 '+t.src.mirror+' / Peer '+t.src.peer+' / DHT '+t.src.dht : '';
         if (cards) {
           item.className = 'task-card';
           item.innerHTML = '<div class="file-line"><span class="ext"></span><strong></strong></div>'+
-            '<div class="task-meta"><b>'+t.progress+'%</b><span>'+volume+'</span><span>'+speed+'</span></div>'+
+            '<div class="task-meta"><b>'+t.progress+'%</b><span>'+volume+'</span><span>'+speed+'</span>'+(srcInfo?'<span class="conn">'+srcInfo+'</span>':'')+'</div>'+
             progress+'<div class="task-foot">'+badge+aiBadge+'<div class="spacer"></div></div>';
           $('.ext',item).textContent = t.name.split('.').pop().slice(0,4).toUpperCase();
           $('strong',item).textContent = t.name;
         } else {
-          item.innerHTML = '<td class="fname"></td><td>'+volume+'</td><td>'+t.progress+'%'+progress+'</td><td>'+speed+'<br><small>'+remaining+'</small></td><td>'+badge+'</td><td></td>';
+          item.innerHTML = '<td class="fname"></td><td>'+volume+'</td><td>'+t.progress+'%'+progress+'</td><td>'+speed+'<br><small>'+remaining+(srcInfo?(remaining?' · ':'')+srcInfo:'')+'</small></td><td>'+badge+'</td><td></td>';
           item.cells[0].textContent = t.name;
           if (t.ai) item.cells[0].insertAdjacentHTML('beforeend',aiBadge);
         }
@@ -865,9 +866,9 @@
   });
   const messagesScreen=screen('messages');
   const threads=[
-    {id:'zhang',name:'zhang',avatar:'Z',online:true,unread:1,preview:'晚些时候可以发我那个文件吗？',time:'10:42',messages:[{from:'them',text:'你上次提到的镜像找到了吗？',time:'10:35'},{from:'me',text:'找到了，晚些时候发你。',time:'10:38'},{from:'them',text:'晚些时候可以发我那个文件吗？',time:'10:42'}]},
-    {id:'wang',name:'wang',avatar:'W',online:false,unread:0,preview:'好的，我明天再试。',time:'昨天',messages:[{from:'me',text:'传送任务目前需要双方在线。',time:'昨天'},{from:'them',text:'好的，我明天再试。',time:'昨天'}]},
-    {id:'chen',name:'chen',avatar:'C',online:true,unread:1,preview:'分享组权限已更新。',time:'09:18',messages:[{from:'them',text:'分享组权限已更新。',time:'09:18'}]}
+    {id:'zhang',name:'zhang',avatar:'Z',online:true,synced:2,unread:1,preview:'晚些时候可以发我那个文件吗？',time:'10:42',messages:[{from:'them',text:'你上次提到的镜像找到了吗？',time:'10:35'},{from:'me',text:'找到了，晚些时候发你。',time:'10:38'},{from:'them',text:'晚些时候可以发我那个文件吗？',time:'10:42'}]},
+    {id:'wang',name:'wang',avatar:'W',online:false,synced:1,unread:0,preview:'好的，我明天再试。',time:'昨天',messages:[{from:'me',text:'传送任务目前需要双方在线。',time:'昨天'},{from:'them',text:'好的，我明天再试。',time:'昨天'}]},
+    {id:'chen',name:'chen',avatar:'C',online:true,synced:2,unread:1,preview:'分享组权限已更新。',time:'09:18',messages:[{from:'them',text:'分享组权限已更新。',time:'09:18'}]}
   ];
   let activeThread='zhang';
   let messageQuery='';
@@ -912,7 +913,7 @@
     avatar.title='查看 '+t.name+' 的主页';
     avatar.onclick=()=>catalog.profile(t.id);
     avatar.onkeydown=e=>{if(e.key==='Enter'||e.key===' ')avatar.click();};
-    $('small',head).textContent=t.online?'在线':'离线 · 可查看历史消息';
+    $('small',head).textContent=(t.online?'在线':'离线 · 可查看历史消息')+(t.synced?' · 已同步至 '+t.synced+' 台设备':'');
     $('[data-thread-send]',head).disabled=!t.online;
     $('[data-thread-send]',head).onclick=()=>{$('#receiver').value=t.name;showScreen('airdrop');};
     const body=$('.conversation-body',messagesScreen);

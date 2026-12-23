@@ -269,6 +269,7 @@
               <div><span class="muted tiny">保存路径</span><b class="mono">/Downloads/UGitSetup(1).exe</b></div>
               <div><span class="muted tiny">下载链接</span><b class="mono">https://example.com/UGitSetup.exe</b></div>
               <div><span class="muted tiny">原始节点数</span><b>1</b></div>
+              <div><span class="muted tiny">连接来源</span><b>12 连接 · 镜像 3 / Peer 7 / DHT 2</b></div>
               <div><span class="muted tiny">校验</span><b class="mono">SHA-256 · 校验中</b></div>
               <div><span class="muted tiny">创建渠道</span><b><span class="tag ai">AI · Claude Desktop</span></b></div>
               <div><span class="muted tiny">创建时间</span><b>今天 22:18 · MCP</b></div>
@@ -410,8 +411,9 @@
 
         </div>
         <div class="section-card">
-          <h3>同步内容</h3>
-          <div class="setting-row">下载记录<div class="switch on" data-sw></div></div>
+        <h3>同步内容</h3>
+        <div class="setting-row">好友消息<div class="switch" data-sw title="端到端同步，不经过服务器"></div></div>
+        <div class="setting-row">下载记录<div class="switch on" data-sw></div></div>
           <div class="setting-row">跨设备剪贴板<div class="switch" data-sw></div></div>
           <details><summary>其他同步选项</summary>
             <div class="setting-row">个人词库<div class="switch" data-sw></div></div>
@@ -521,6 +523,7 @@
       <section class="screen" data-screen="messages">
         <div class="page-head"><h1>消息中心</h1><div class="spacer"></div><button id="markAllRead" class="btn sm">全部标为已读</button></div>
         <div class="utility-tabs"><button data-go="inbox">系统消息</button><button aria-pressed="true">好友消息</button></div>
+        <div class="notice" style="margin:0 0 12px"><span class="ni"><svg viewBox="0 0 24 24" class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>聊天内容不经过服务器，也不在服务器保存；仅在你账号授权的设备节点间端到端同步。</div><div class="spacer"></div><button class="btn sm ghost" data-go="cross-device">管理同步设备</button></div>
         <div class="messenger">
           <aside class="message-list">
             <label class="message-search"><svg class="ico" viewBox="0 0 24 24"><use href="#i-search"/></svg><input aria-label="搜索好友" id="messageSearch" class="input" type="search" placeholder="搜索好友"></label>
