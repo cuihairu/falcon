@@ -936,7 +936,9 @@ hr.soft { border: 0; border-top: 1px solid var(--divider); margin: 14px 0; }
 .fs-mini { position: relative; display: inline-flex; align-items: center; cursor: pointer; filter: drop-shadow(0 2px 6px rgba(0,0,0,.18)); }
 /* 悬浮任务明细：鼠标悬停六边形胶囊时在下方弹出，列出每个下载中任务的进度与速度 */
 .fs-hover { position: absolute; top: calc(100% + 8px); left: 50%; width: 264px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); box-shadow: var(--shadow-pop); text-align: left; cursor: default; opacity: 0; visibility: hidden; transform: translate(-50%, -4px); transition: opacity .15s, transform .15s, visibility .15s; z-index: 6; }
-.fs-mini:hover .fs-hover, .fs-hover.fs-hover-show { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
+.fs-mini:hover .fs-hover, .fly-wrap:hover .fs-hover, .fs-hover.fs-hover-show { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
+/* 长方形详情形态同样悬停弹出任务明细 */
+.fly-wrap { position: relative; display: inline-block; }
 .fs-hover .fh-row + .fh-row { margin-top: 8px; }
 .fs-hover .fh-line { display: flex; gap: 8px; font-size: 12px; }
 .fs-hover .fh-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
