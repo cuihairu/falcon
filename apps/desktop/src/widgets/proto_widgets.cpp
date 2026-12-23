@@ -545,6 +545,8 @@ QWidget* segmented_control(QComboBox* model, const QStringList& labels,
 {
     auto* container = new QWidget(parent);
     container->setObjectName("viewSegmented");
+    // 普通 QWidget 不绘制样式表背景，打开 WA_StyledBackground 才有底纹
+    container->setAttribute(Qt::WA_StyledBackground, true);
     auto* box = new QHBoxLayout(container);
     box->setContentsMargins(3, 3, 3, 3);
     box->setSpacing(0);

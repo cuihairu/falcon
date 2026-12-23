@@ -49,6 +49,8 @@ public:
     void set_cross_device_feature_enabled(bool enabled);
     void set_account_feature_enabled(bool enabled);
     void set_file_manager_entry_enabled(bool enabled);
+    void set_startup_page(int page);
+    void set_close_to_tray_enabled(bool enabled);
     void set_stats_bar_enabled(bool enabled);
     void set_default_download_dir(const QString& path);
     void set_max_concurrent_downloads(int count);
@@ -126,6 +128,8 @@ public:
     bool is_cross_device_feature_enabled() const;
     bool is_account_feature_enabled() const;
     bool is_file_manager_entry_enabled() const;
+    int startup_page() const;
+    bool is_close_to_tray_enabled() const;
     bool is_stats_bar_enabled() const;
 
     /**
@@ -321,6 +325,7 @@ private:
     void setup_ui();
     QWidget* create_page_hero();
     QWidget* create_clipboard_section_widget();
+    QWidget* create_general_section_widget();
     QWidget* create_feature_flags_section_widget();
     QWidget* create_download_section_widget();
     QWidget* create_speed_limit_section_widget();
@@ -362,6 +367,8 @@ private:
     QCheckBox* cross_device_feature_checkbox_ = nullptr;
     QCheckBox* account_feature_checkbox_ = nullptr;
     QCheckBox* file_manager_entry_checkbox_ = nullptr;
+    QComboBox* startup_page_combo_ = nullptr;
+    QCheckBox* close_to_tray_checkbox_ = nullptr;
     QButtonGroup* status_position_buttons_ = nullptr;
     QSpinBox* clipboard_delay_spin_;
 
@@ -431,7 +438,10 @@ private:
     QSpinBox* float_opacity_spin_;
     QCheckBox* float_click_through_checkbox_;
     // ui-next 悬浮速度窗组：三态策略 / 悬停任务明细 / 贴边自动收起
+    // （显示策略与形态用分段选择器，隐藏 combo 作数据模型与既有存取面）
     QComboBox* float_policy_combo_ = nullptr;
+    QButtonGroup* float_policy_buttons_ = nullptr;
+    QButtonGroup* float_shape_buttons_ = nullptr;
     QCheckBox* float_hover_detail_checkbox_ = nullptr;
     QCheckBox* float_edge_dock_checkbox_ = nullptr;
     // 通知组补充

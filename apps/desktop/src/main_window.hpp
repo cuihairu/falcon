@@ -248,6 +248,10 @@ private:
     /** 启动静默检查更新（设置开启才检查；仅托盘通知，不打扰其余场景） */
     void check_for_updates_on_startup();
 
+    /** 常规设置「启动时打开」：恢复上次页面（startup_page=1 时按
+        general/last_page_index 回到退出前所在页） */
+    void restore_startup_page();
+
     /** 命中窗口边缘 6px 缩放带时返回对应边(无边框窗口 resize 光标与拖拽判定) */
     Qt::Edges resize_edge_for(const QPoint& global_pos) const;
 
@@ -332,6 +336,8 @@ private:
 
     // 边缘缩放光标当前是否由本类设置(true 才在离开边缘带时恢复箭头)
     bool resize_cursor_active_ = false;
+    /// 上次页面索引回写闸门：启动恢复完成前不持久化，避免覆盖已存索引
+    bool startup_restore_done_ = false;
     QWidget* modal_scrim_ = nullptr;
 
     // 页面索引（须与 create_pages 中 addWidget 顺序一致）

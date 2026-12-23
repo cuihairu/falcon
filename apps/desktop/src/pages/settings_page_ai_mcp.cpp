@@ -18,6 +18,7 @@
  */
 
 #include "settings_page.hpp"
+#include "../widgets/ui_components.hpp"
 
 #include <daemon/daemon.hpp>
 #include <rpc/json_rpc_client.hpp>
@@ -266,7 +267,7 @@ QWidget* SettingsPage::create_ai_mcp_section_widget()
     layout->addLayout(form);
 
     // 启动期配置：写 daemon.json，重启 falcon-daemon 后生效（无热切换接口）
-    mcp_enabled_checkbox_ = new QCheckBox(
+    mcp_enabled_checkbox_ = new ui::SwitchButton(
         tr("启用 MCP（重启 falcon-daemon 后生效）"), group);
     mcp_enabled_checkbox_->setObjectName("mcpEnabled");
     form->addRow(new QLabel(tr("MCP 服务"), group), mcp_enabled_checkbox_);

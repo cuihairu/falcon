@@ -4,6 +4,7 @@
 
 #include <QAbstractScrollArea>
 #include <QButtonGroup>
+#include <QCheckBox>
 #include <QHBoxLayout>
 #include <QLineEdit>
 #include <QEvent>
@@ -14,6 +15,82 @@
 #include <QPushButton>
 
 namespace falcon::desktop::ui {
+
+/**
+ * @brief iOS 风格胶囊开关（原型 .switch），是 QCheckBox 的直接替换：
+ * 成员类型/信号/isChecked/setChecked 全部兼容，仅外观改为
+ * 「轨道 + 圆形拨钮」。颜色取自 widget 调色板（应用主题映射
+ * Highlight=accent、HighlightedText=accent_text、Mid=divider），
+ * 主题切换经 PaletteChange 自动重绘。
+ */
+class SwitchButton final : public QCheckBox {
+public:
+    explicit SwitchButton(const QString& text = {}, QWidget* parent = nullptr)
+        : QCheckBox(text, parent)
+    {
+        setCursor(Qt::PointingHandCursor);
+    }
+
+    explicit SwitchButton(QWidget* parent)
+        : QCheckBox(parent)
+    {
+        setCursor(Qt::PointingHandCursor);
+    }
+
+    QSize sizeHint() const override
+    {
+        const int text_w = text().isEmpty()
+            ? 0
+            : fontMetrics().horizontalAdvance(text()) + 8;
+        return {kTrackW + text_w, qMax(kTrackH, fontMetrics().height())};
+    }
+
+    QSize minimumSizeHint() const override { return sizeHint(); }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const qreal top = (height() - kTrackH) / 2.0;
+        const QRectF track(0, top, kTrackW, kTrackH);
+        const auto accent = palette().color(QPalette::Highlight);
+        const auto accent_text = palette().color(QPalette::HighlightedText);
+        const auto off_track = palette().color(QPalette::Mid);
+        const auto off_knob = palette().color(QPalette::Base);
+        // 轨道
+        p.setPen(Qt::NoPen);
+        QColor track_color = isChecked() ? accent : off_track;
+        if (!isEnabled()) track_color.setAlphaF(0.45f);
+        p.setBrush(track_color);
+        p.drawRoundedRect(track, kTrackH / 2.0, kTrackH / 2.0);
+        // 拨钮（右 = 开，左 = 关）
+        const qreal d = kTrackH - 4;
+        const qreal x = isChecked() ? track.right() - d - 2 : track.left() + 2;
+        QColor knob_color = isChecked() ? accent_text : off_knob;
+        if (!isEnabled()) knob_color.setAlphaF(0.7f);
+        p.setBrush(knob_color);
+        p.drawEllipse(QRectF(x, top + 2, d, d));
+        // 焦点框（键盘可达性）
+        if (hasFocus()) {
+            p.setPen(QPen(palette().color(QPalette::Highlight), 1));
+            p.setBrush(Qt::NoBrush);
+            p.drawRoundedRect(track.adjusted(-2, -2, 2, 2),
+                              kTrackH / 2.0 + 2, kTrackH / 2.0 + 2);
+        }
+        // 文本
+        if (!text().isEmpty()) {
+            p.setPen(palette().color(isEnabled() ? QPalette::WindowText
+                                                 : QPalette::PlaceholderText));
+            p.drawText(QRect(kTrackW + 8, 0, width() - kTrackW - 8, height()),
+                       Qt::AlignVCenter | Qt::AlignLeft, text());
+        }
+    }
+
+private:
+    static constexpr int kTrackW = 38;
+    static constexpr int kTrackH = 20;
+};
 
 class ElidedLabel final : public QLabel {
 public:
@@ -166,6 +243,9 @@ inline QWidget* tabs(QButtonGroup* group, const QStringList& labels, QWidget* pa
     layout->setSpacing(4);
     if (segmented) {
         host->setObjectName("viewSegmented");
+        // 普通 QWidget 不绘制样式表背景，必须显式打开 WA_StyledBackground
+        // （否则分段选择器没有底纹，只剩几个透明按钮）
+        host->setAttribute(Qt::WA_StyledBackground, true);
         layout->setContentsMargins(3, 3, 3, 3);
         layout->setSpacing(0);
     }

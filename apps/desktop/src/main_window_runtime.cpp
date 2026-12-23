@@ -482,6 +482,22 @@ void MainWindow::save_settings() const
     settings.sync();
 }
 
+void MainWindow::restore_startup_page()
+{
+    // 常规设置「启动时打开」：0=下载任务（默认），1=上次页面
+    const QSettings settings;
+    const int startup_page =
+        settings.value(QStringLiteral("general/startup_page"), 0).toInt();
+    if (startup_page == 1 && content_stack_) {
+        const int last =
+            settings.value(QStringLiteral("general/last_page_index"), 0).toInt();
+        if (last >= 0 && last < content_stack_->count()) {
+            content_stack_->setCurrentIndex(last);
+        }
+    }
+    startup_restore_done_ = true;
+}
+
 void MainWindow::check_for_updates_on_startup()
 {
     if (!update_check_timer_) {
@@ -1213,8 +1229,11 @@ void MainWindow::on_maximize_requested()
 
 void MainWindow::on_close_requested()
 {
-    // 如果系统托盘可用，最小化到托盘而不是关闭
-    if (system_tray_ && system_tray_->isVisible()) {
+    // 常规设置：关闭时最小化到托盘（默认开；关闭则直接退出）
+    const QSettings settings;
+    const bool close_to_tray =
+        settings.value(QStringLiteral("general/close_to_tray"), true).toBool();
+    if (close_to_tray && system_tray_ && system_tray_->isVisible()) {
         hide();
     } else {
         close();

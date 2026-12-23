@@ -53,6 +53,23 @@ void SettingsPage::set_file_manager_entry_enabled(bool enabled)
     }
 }
 
+void SettingsPage::set_startup_page(int page)
+{
+    if (startup_page_combo_) {
+        const QSignalBlocker block(*startup_page_combo_);
+        startup_page_combo_->setCurrentIndex(
+            qBound(0, page, startup_page_combo_->count() - 1));
+    }
+}
+
+void SettingsPage::set_close_to_tray_enabled(bool enabled)
+{
+    if (close_to_tray_checkbox_) {
+        const QSignalBlocker block(*close_to_tray_checkbox_);
+        close_to_tray_checkbox_->setChecked(enabled);
+    }
+}
+
 void SettingsPage::set_stats_bar_enabled(bool enabled)
 {
     if (status_position_buttons_)
@@ -267,6 +284,17 @@ bool SettingsPage::is_cross_device_feature_enabled() const
 bool SettingsPage::is_file_manager_entry_enabled() const
 {
     return file_manager_entry_checkbox_ && file_manager_entry_checkbox_->isChecked();
+}
+
+int SettingsPage::startup_page() const
+{
+    return startup_page_combo_ ? startup_page_combo_->currentIndex() : 0;
+}
+
+bool SettingsPage::is_close_to_tray_enabled() const
+{
+    // 默认开启：控件未创建（非 Windows 以外场景除外）时按开启处理
+    return !close_to_tray_checkbox_ || close_to_tray_checkbox_->isChecked();
 }
 
 bool SettingsPage::is_account_feature_enabled() const

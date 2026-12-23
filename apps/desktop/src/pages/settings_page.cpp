@@ -220,7 +220,8 @@ void SettingsPage::setup_ui()
     // 网络连接 / 浏览器与剪贴板 / 资源站 / 存储 / 通知 / AI 与 MCP / 高级 / 关于与更新
     const QList<QPair<QString, QList<QWidget*>>> sections = {
         {tr("外观"), {create_appearance_section_widget()}},
-        {tr("常规"), {create_feature_flags_section_widget()}},
+        {tr("常规"), {create_general_section_widget()}},
+        {tr("功能开关"), {create_feature_flags_section_widget()}},
         {tr("悬浮速度窗"), {create_float_widget_section_widget()}},
         {tr("下载"), {create_download_section_widget(), create_completion_action_section_widget()}},
         {tr("播放"), {create_playback_section_widget()}},

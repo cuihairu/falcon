@@ -214,6 +214,7 @@ MainWindow::MainWindow(QWidget* parent)
     setup_ipc_server();
     ensure_download_service();
     check_for_updates_on_startup();
+    restore_startup_page();
 }
 
 MainWindow::~MainWindow()
@@ -1261,6 +1262,11 @@ void MainWindow::create_content_area()
         else if (index >= 0) {
             const auto route = content_stack_->widget(index)->property("route").toString();
             side_bar_->select_page(route == "catalog" ? QString("discovery") : route);
+        }
+        // 「启动时打开 = 上次页面」的数据源：恢复完成前的构造期切换不回写
+        if (startup_restore_done_ && index >= 0) {
+            QSettings settings;
+            settings.setValue(QStringLiteral("general/last_page_index"), index);
         }
     });
 }

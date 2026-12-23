@@ -10,6 +10,7 @@
 #include "../services/extraction_service.hpp"
 #include "../services/update_checker.hpp"
 #include "../utils/theme_manager.hpp"
+#include "../widgets/ui_components.hpp"
 
 #include <QButtonGroup>
 #include <QDir>
@@ -143,6 +144,83 @@ protected:
 
 } // namespace
 
+QWidget* SettingsPage::create_general_section_widget()
+{
+    // 对齐 ui-next「常规」分组：启动时打开 / 关闭时最小化到托盘 / 此电脑入口。
+    auto* group = new QGroupBox(tr("常规"), this);
+
+    auto* layout = new QVBoxLayout(group);
+    layout->setSpacing(16);
+    layout->setContentsMargins(16, 8, 16, 16);
+
+    // 启动时打开（0=下载任务，1=上次页面）
+    auto* startup_row = new QHBoxLayout();
+    auto* startup_text = new QVBoxLayout();
+    startup_text->setSpacing(3);
+    startup_text->addWidget(new QLabel(tr("启动时打开"), this));
+    startup_row->addLayout(startup_text, 1);
+    startup_page_combo_ = new QComboBox(this);
+    startup_page_combo_->addItem(tr("下载任务"));
+    startup_page_combo_->addItem(tr("上次页面"));
+    startup_page_combo_->setAccessibleName(tr("启动页面"));
+    startup_row->addWidget(startup_page_combo_);
+    layout->addLayout(startup_row);
+
+    // 关闭时最小化到托盘（默认开）
+    auto* tray_row = new QHBoxLayout();
+    auto* tray_text = new QVBoxLayout();
+    tray_text->setSpacing(3);
+    tray_text->addWidget(new QLabel(tr("关闭时最小化到托盘"), this));
+    tray_row->addLayout(tray_text, 1);
+    close_to_tray_checkbox_ = new ui::SwitchButton(this);
+    close_to_tray_checkbox_->setAccessibleName(tr("关闭时最小化到托盘"));
+    tray_row->addWidget(close_to_tray_checkbox_);
+    layout->addLayout(tray_row);
+
+#ifdef Q_OS_WIN
+    // 在“此电脑”中显示 Falcon（命名空间扩展，仅 Windows）
+    auto* entry_row = new QHBoxLayout();
+    auto* entry_text = new QVBoxLayout();
+    entry_text->setSpacing(3);
+    auto* entry_title = new QLabel(tr("在“此电脑”中显示 Falcon"), this);
+    entry_text->addWidget(entry_title);
+    auto* entry_hint = new QLabel(tr("仅 Windows · 命名空间扩展"), this);
+    entry_hint->setObjectName("cardInfoLabel");
+    entry_hint->setWordWrap(true);
+    entry_text->addWidget(entry_hint);
+    entry_row->addLayout(entry_text, 1);
+    file_manager_entry_checkbox_ = new ui::SwitchButton(this);
+    file_manager_entry_checkbox_->setAccessibleName(tr("在此电脑中显示 Falcon"));
+    entry_row->addWidget(file_manager_entry_checkbox_);
+    layout->addLayout(entry_row);
+    connect(file_manager_entry_checkbox_, &QCheckBox::toggled, this,
+            [this](bool checked) { emit file_manager_entry_toggled(checked); });
+#endif
+
+    // 初始恢复（自持久化键空间 general/*；阻断信号避免恢复即回写）
+    {
+        const QSettings settings;
+        const QSignalBlocker block_combo(*startup_page_combo_);
+        const QSignalBlocker block_tray(*close_to_tray_checkbox_);
+        startup_page_combo_->setCurrentIndex(
+            qBound(0, settings.value(QStringLiteral("general/startup_page"), 0).toInt(),
+                   startup_page_combo_->count() - 1));
+        close_to_tray_checkbox_->setChecked(
+            settings.value(QStringLiteral("general/close_to_tray"), true).toBool());
+    }
+
+    connect(startup_page_combo_, &QComboBox::currentIndexChanged, this, [](int index) {
+        QSettings settings;
+        settings.setValue(QStringLiteral("general/startup_page"), index);
+    });
+    connect(close_to_tray_checkbox_, &QCheckBox::toggled, this, [](bool checked) {
+        QSettings settings;
+        settings.setValue(QStringLiteral("general/close_to_tray"), checked);
+    });
+
+    return group;
+}
+
 QWidget* SettingsPage::create_feature_flags_section_widget()
 {
     auto* group = new QGroupBox(tr("功能开关"), this);
@@ -164,7 +242,7 @@ QWidget* SettingsPage::create_feature_flags_section_widget()
         hint->setWordWrap(true);
         text->addWidget(hint);
         row->addLayout(text, 1);
-        auto* check = new QCheckBox(this);
+        auto* check = new ui::SwitchButton(this);
         check->setAccessibleName(title);
         row->addWidget(check);
         layout->addLayout(row);
@@ -184,15 +262,6 @@ QWidget* SettingsPage::create_feature_flags_section_widget()
     account_feature_checkbox_->setChecked(true);
     connect(account_feature_checkbox_, &QCheckBox::toggled, this,
             [this](bool checked) { emit account_feature_toggled(checked); });
-
-#ifdef Q_OS_WIN
-    file_manager_entry_checkbox_ = add_flag_row(
-        tr("在“此电脑”中显示 Falcon"),
-        tr("显示 Falcon 文件管理图标，点击后打开主界面。仅 Windows 可用，默认关闭。"));
-    file_manager_entry_checkbox_->setChecked(false);
-    connect(file_manager_entry_checkbox_, &QCheckBox::toggled, this,
-            [this](bool checked) { emit file_manager_entry_toggled(checked); });
-#endif
 
     return group;
 }
@@ -214,7 +283,7 @@ QWidget* SettingsPage::create_clipboard_section_widget()
     desc_label->setObjectName("cardInfoLabel");
     monitoring_text->addWidget(desc_label);
     monitoring_row->addLayout(monitoring_text, 1);
-    clipboard_monitoring_checkbox_ = new QCheckBox(this);
+    clipboard_monitoring_checkbox_ = new ui::SwitchButton(this);
     clipboard_monitoring_checkbox_->setAccessibleName(tr("自动检测剪切板链接"));
     connect(clipboard_monitoring_checkbox_, &QCheckBox::toggled, this,
             [this](bool checked) { emit clipboard_monitoring_toggled(checked); });
@@ -502,7 +571,7 @@ QWidget* SettingsPage::create_completion_action_section_widget()
     // 下载完成即自动解压；单任务可在下载页右键「自动解压」覆盖（总是/
     // 从不）。持久化与语义判定都在 ExtractionService（键 extraction/），
     // 页面即时写入，无需另存 desktop 组键
-    auto_extract_checkbox_ = new QCheckBox(tr("压缩包下载完成后自动解压（默认关）"), this);
+    auto_extract_checkbox_ = new ui::SwitchButton(tr("压缩包下载完成后自动解压（默认关）"), this);
     auto_extract_checkbox_->setChecked(
         ExtractionService::auto_extract_enabled());
     layout->addWidget(auto_extract_checkbox_);
@@ -551,7 +620,7 @@ QWidget* SettingsPage::create_connection_section_widget()
     // Daemon RPC 模式：经 Falcon JSON-RPC 连接 falcon-daemon。
     // 后端在应用启动时创建，切换需重启应用生效。
     auto* daemon_label = new QLabel(tr("Daemon 模式"), this);
-    daemon_enabled_checkbox_ = new QCheckBox(
+    daemon_enabled_checkbox_ = new ui::SwitchButton(
         tr("连接 falcon-daemon（重启后生效）"), this);
     layout->addRow(daemon_label, daemon_enabled_checkbox_);
 
@@ -665,16 +734,16 @@ QWidget* SettingsPage::create_notification_section_widget()
     layout->setSpacing(16);
     layout->setContentsMargins(16, 8, 16, 16);
 
-    notifications_checkbox_ = new QCheckBox(tr("启用通知"), this);
+    notifications_checkbox_ = new ui::SwitchButton(tr("启用通知"), this);
     notifications_checkbox_->setChecked(true);
     layout->addWidget(notifications_checkbox_);
 
-    sound_notification_checkbox_ = new QCheckBox(tr("提示音"), this);
+    sound_notification_checkbox_ = new ui::SwitchButton(tr("提示音"), this);
     layout->addWidget(sound_notification_checkbox_);
 
     // ui-next 通知组补充项（即时生效、自持久化 + 初始恢复）
     const QSettings notify_settings;
-    notify_error_checkbox_ = new QCheckBox(tr("错误提醒"), this);
+    notify_error_checkbox_ = new ui::SwitchButton(tr("错误提醒"), this);
     notify_error_checkbox_->setChecked(
         notify_settings.value(QStringLiteral("notify_error_enabled"), true).toBool());
     connect(notify_error_checkbox_, &QCheckBox::toggled, this, [](bool on) {
@@ -683,7 +752,7 @@ QWidget* SettingsPage::create_notification_section_widget()
     layout->addWidget(notify_error_checkbox_);
 
     // 两层模型互斥规则：前台 → 仅应用内 toast；后台/托盘 → 系统通知
-    notify_foreground_inapp_checkbox_ = new QCheckBox(
+    notify_foreground_inapp_checkbox_ = new ui::SwitchButton(
         tr("前台时仅应用内提醒（不弹系统通知）"), this);
     notify_foreground_inapp_checkbox_->setChecked(
         notify_settings.value(QStringLiteral("notify_foreground_inapp"), true).toBool());
@@ -710,10 +779,40 @@ QWidget* SettingsPage::create_float_widget_section_widget()
     layout->setSpacing(16);
     layout->setContentsMargins(16, 8, 16, 16);
 
+    // ui-next 同款分段选择器（与外观组 viewSegmented 同样式）：隐藏 combo
+    // 作数据模型（既有存取面/信号/持久化不变），分段按钮驱动它
+    const auto make_segments = [this](QButtonGroup*& buttons, QComboBox* model,
+                                      const QStringList& labels) {
+        auto* container = new QWidget(this);
+        container->setObjectName("viewSegmented");
+        // 同外观组：普通 QWidget 必须 WA_StyledBackground 才绘制底纹
+        container->setAttribute(Qt::WA_StyledBackground, true);
+        auto* box = new QHBoxLayout(container);
+        box->setContentsMargins(3, 3, 3, 3);
+        box->setSpacing(0);
+        buttons = new QButtonGroup(container);
+        for (int i = 0; i < labels.size(); ++i) {
+            auto* button = new QPushButton(labels.at(i), container);
+            button->setObjectName("viewSegmentButton");
+            button->setCheckable(true);
+            button->setCursor(Qt::PointingHandCursor);
+            buttons->addButton(button, i);
+            box->addWidget(button);
+            connect(button, &QPushButton::clicked, this,
+                    [model, i]() { model->setCurrentIndex(i); });
+        }
+        // combo → 分段按钮回同步（程序化 setter / 启动恢复）
+        connect(model, &QComboBox::currentIndexChanged, container,
+                [buttons](int index) {
+                    if (auto* b = buttons->button(index)) b->setChecked(true);
+                });
+        buttons->button(model->currentIndex() >= 0 ? model->currentIndex() : 0)
+            ->setChecked(true);
+        return container;
+    };
+
     // ui-next 三态显示策略（替代单一开关）：永久关闭 / 总显示 / 仅下载时显示。
     // 默认值「总显示」；float_enabled_checkbox_ 语义由策略映射（policy != 0）
-    auto* policy_row = new QHBoxLayout();
-    policy_row->addWidget(new QLabel(tr("显示策略"), this));
     float_policy_combo_ = new QComboBox(this);
     float_policy_combo_->addItem(tr("永久关闭"));
     float_policy_combo_->addItem(tr("总显示"));
@@ -741,12 +840,16 @@ QWidget* SettingsPage::create_float_widget_section_widget()
                 emit float_widget_toggled(index != 0);
                 emit float_policy_changed(index);
             });
-    policy_row->addWidget(float_policy_combo_);
+    auto* policy_row = new QHBoxLayout();
+    policy_row->addWidget(new QLabel(tr("显示策略"), this));
+    policy_row->addWidget(make_segments(float_policy_buttons_, float_policy_combo_,
+                                        {tr("永久关闭"), tr("总显示"),
+                                         tr("仅下载时显示")}));
     policy_row->addStretch();
     layout->addLayout(policy_row);
 
     // 兼容旧 API：bool 语义 = 策略非「永久关闭」（不独立显示勾选框）
-    float_enabled_checkbox_ = new QCheckBox(
+    float_enabled_checkbox_ = new ui::SwitchButton(
         tr("显示悬浮速度窗（始终置顶，可拖动到任意位置）"), this);
     float_enabled_checkbox_->setChecked(true);
     float_enabled_checkbox_->setVisible(false);
@@ -758,17 +861,23 @@ QWidget* SettingsPage::create_float_widget_section_widget()
                 }
             });
 
-    float_show_active_checkbox_ = new QCheckBox(tr("显示活跃任务数"), this);
-    float_show_active_checkbox_->setChecked(true);
-    layout->addWidget(float_show_active_checkbox_);
-
-    float_show_progress_checkbox_ = new QCheckBox(tr("显示总进度"), this);
-    float_show_progress_checkbox_->setChecked(true);
-    layout->addWidget(float_show_progress_checkbox_);
+    // ui-next 形态分段（六边形紧凑 / 长方形详情），combo 作数据模型
+    float_shape_combo_ = new QComboBox(this);
+    float_shape_combo_->addItem(tr("六边形紧凑"));
+    float_shape_combo_->addItem(tr("长方形详情"));
+    float_shape_combo_->setCurrentIndex(0);
+    connect(float_shape_combo_, &QComboBox::currentIndexChanged, this,
+            [this](int index) { emit float_shape_changed(index == 0); });
+    auto* shape_row = new QHBoxLayout();
+    shape_row->addWidget(new QLabel(tr("形态"), this));
+    shape_row->addWidget(make_segments(float_shape_buttons_, float_shape_combo_,
+                                       {tr("六边形紧凑"), tr("长方形详情")}));
+    shape_row->addStretch();
+    layout->addLayout(shape_row);
 
     // ui-next：悬停任务明细（胶囊下方弹出每个下载中任务的进度/速度/进度条）
-    float_hover_detail_checkbox_ = new QCheckBox(
-        tr("悬停任务明细（鼠标悬停时弹出每个下载任务的进度与速度）"), this);
+    float_hover_detail_checkbox_ = new ui::SwitchButton(
+        tr("悬停显示任务明细"), this);
     float_hover_detail_checkbox_->setChecked(
         QSettings().value(QStringLiteral("float_hover_detail"), true).toBool());
     connect(float_hover_detail_checkbox_, &QCheckBox::toggled, this, [](bool on) {
@@ -777,14 +886,33 @@ QWidget* SettingsPage::create_float_widget_section_widget()
     layout->addWidget(float_hover_detail_checkbox_);
 
     // ui-next：拖到屏幕边缘自动收缩为窄条胶囊，悬停/点击展开
-    float_edge_dock_checkbox_ = new QCheckBox(
-        tr("贴边自动收起（拖到屏幕边缘收缩为胶囊）"), this);
+    float_edge_dock_checkbox_ = new ui::SwitchButton(tr("贴边自动收起"), this);
     float_edge_dock_checkbox_->setChecked(
         QSettings().value(QStringLiteral("float_edge_dock"), true).toBool());
     connect(float_edge_dock_checkbox_, &QCheckBox::toggled, this, [](bool on) {
         QSettings().setValue(QStringLiteral("float_edge_dock"), on);
     });
     layout->addWidget(float_edge_dock_checkbox_);
+
+    auto* note = new QLabel(
+        tr("显示策略与托盘菜单联动；仅下载时显示 = 无下载中任务自动隐藏，新任务开始自动出现。"
+           "贴边后收缩为窄条胶囊，悬停或点击展开回完整形态。"), this);
+    note->setObjectName("summaryCaption");
+    note->setWordWrap(true);
+    layout->addWidget(note);
+
+    // ---- 以下为 Qt 扩展项（原型之外，见 qt-parity.zh.md「Qt 超前于原型」） ----
+    auto* extras = new QLabel(tr("扩展项"), this);
+    extras->setObjectName("sectionLabel");
+    layout->addWidget(extras);
+
+    float_show_active_checkbox_ = new ui::SwitchButton(tr("显示活跃任务数"), this);
+    float_show_active_checkbox_->setChecked(true);
+    layout->addWidget(float_show_active_checkbox_);
+
+    float_show_progress_checkbox_ = new ui::SwitchButton(tr("显示总进度"), this);
+    float_show_progress_checkbox_->setChecked(true);
+    layout->addWidget(float_show_progress_checkbox_);
 
     auto* size_row = new QHBoxLayout();
     size_row->addWidget(new QLabel(tr("大小"), this));
@@ -797,18 +925,6 @@ QWidget* SettingsPage::create_float_widget_section_widget()
     size_row->addStretch();
     layout->addLayout(size_row);
 
-    auto* shape_row = new QHBoxLayout();
-    shape_row->addWidget(new QLabel(tr("形态"), this));
-    float_shape_combo_ = new QComboBox(this);
-    float_shape_combo_->addItem(tr("六边形紧凑形态"));
-    float_shape_combo_->addItem(tr("长方形详情形态"));
-    float_shape_combo_->setCurrentIndex(0);
-    connect(float_shape_combo_, &QComboBox::currentIndexChanged, this,
-            [this](int index) { emit float_shape_changed(index == 0); });
-    shape_row->addWidget(float_shape_combo_);
-    shape_row->addStretch();
-    layout->addLayout(shape_row);
-
     auto* opacity_row = new QHBoxLayout();
     opacity_row->addWidget(new QLabel(tr("透明度"), this));
     float_opacity_spin_ = new QSpinBox(this);
@@ -819,7 +935,7 @@ QWidget* SettingsPage::create_float_widget_section_widget()
     opacity_row->addStretch();
     layout->addLayout(opacity_row);
 
-    float_click_through_checkbox_ = new QCheckBox(
+    float_click_through_checkbox_ = new ui::SwitchButton(
         tr("鼠标穿透（开启后点击会穿过悬浮窗，需回到此处关闭）"), this);
     layout->addWidget(float_click_through_checkbox_);
 
@@ -860,7 +976,7 @@ QWidget* SettingsPage::create_about_section_widget()
     update_result_label_->setOpenExternalLinks(true);
     layout->addWidget(update_result_label_);
 
-    check_updates_on_startup_checkbox_ = new QCheckBox(tr("自动检查更新"), this);
+    check_updates_on_startup_checkbox_ = new ui::SwitchButton(tr("自动检查更新"), this);
     check_updates_on_startup_checkbox_->setChecked(true);
     layout->addWidget(check_updates_on_startup_checkbox_);
 
@@ -973,6 +1089,9 @@ QWidget* SettingsPage::create_appearance_section_widget()
                                 const QStringList& labels) {
         auto* container = new QWidget(this);
         container->setObjectName("viewSegmented");
+        // 普通 QWidget 不绘制样式表背景：打开 WA_StyledBackground
+        // 才有分段选择器的底纹（input_bg 圆角条）
+        container->setAttribute(Qt::WA_StyledBackground, true);
         auto* box = new QHBoxLayout(container);
         box->setContentsMargins(3, 3, 3, 3);
         box->setSpacing(0);
@@ -1071,7 +1190,7 @@ QWidget* SettingsPage::create_playback_section_widget()
     custom_row->addWidget(browse);
     layout->addRow(new QLabel(tr("自定义播放器"), this), custom_row);
 
-    playback_stream_checkbox_ = new QCheckBox(
+    playback_stream_checkbox_ = new ui::SwitchButton(
         tr("边下边播（下载中的视频任务显示播放按钮）"), this);
     playback_stream_checkbox_->setChecked(true);
     layout->addRow(new QLabel(tr("边下边播"), this), playback_stream_checkbox_);

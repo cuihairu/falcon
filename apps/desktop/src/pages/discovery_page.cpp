@@ -472,6 +472,8 @@ QWidget* DiscoveryPage::make_segmented(QComboBox* model, const QStringList& labe
 {
     auto* container = new QWidget(this);
     container->setObjectName("viewSegmented");
+    // 普通 QWidget 不绘制样式表背景，打开 WA_StyledBackground 才有底纹
+    container->setAttribute(Qt::WA_StyledBackground, true);
     auto* box = new QHBoxLayout(container);
     box->setContentsMargins(3, 3, 3, 3);
     box->setSpacing(0);
