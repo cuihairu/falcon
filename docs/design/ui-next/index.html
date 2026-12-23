@@ -731,6 +731,10 @@
         </div>
         <div class="section-card" id="connectionSettings"><h3>网络连接</h3>          <div class="setting-row"><div class="s-label">Daemon 模式 / RPC</div><div class="s-ctrl"><div class="switch on" data-sw></div><input class="input" style="width:160px" value="127.0.0.1:6800"></div></div>
           <p class="muted">此处仅模拟切换运行模式。</p>
+          <div class="setting-row"><div class="s-label">代理<div class="s-desc">系统代理读取自操作系统（Windows 注册表 / macOS 系统设置 / Linux 环境变量）；本机发现（附近设备、隔空传送）与 daemon RPC 始终直连不走代理</div></div><div class="s-ctrl"><div class="segmented"><button class="active">不使用</button><button>系统代理</button><button>手动配置</button></div></div></div>
+          <div class="setting-row"><div class="s-label">手动代理地址</div><div class="s-ctrl"><select class="input" style="width:96px" aria-label="代理类型"><option>HTTP</option><option>SOCKS5</option></select><input class="input" style="width:130px" placeholder="127.0.0.1" aria-label="代理主机"><input class="input" style="width:70px" placeholder="7890" aria-label="代理端口"></div></div>
+          <div class="setting-row"><div class="s-label">代理认证<div class="s-desc">可选</div></div><div class="s-ctrl"><input class="input" style="width:110px" placeholder="用户名" aria-label="代理用户名"><input class="input" style="width:110px" type="password" placeholder="密码" aria-label="代理密码"></div></div>
+          <p class="muted tiny">UDP tracker 与 DHT 不经过 HTTP 代理，BT 代理需 SOCKS5；系统代理模式下 BT 流量默认直连。引擎层已支持单任务 proxy（http/https/socks4/socks5 + 认证），此处为全局默认。</p>
           <div class="setting-row">自动发现附近设备<button class="switch" role="switch" aria-label="自动发现附近设备" data-lan="scan"></button></div>
           <div class="setting-row">允许附近设备发现本机<button class="switch" role="switch" aria-label="允许附近设备发现本机" data-lan="visible"></button></div>
         </div>
