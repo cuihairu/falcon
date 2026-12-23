@@ -919,6 +919,8 @@ hr.soft { border: 0; border-top: 1px solid var(--divider); margin: 14px 0; }
 .tm-item kbd { margin-left: auto; font-size: 10.5px; color: var(--text-disabled); font-family: inherit; }
 .tm-item.checked::after { content: "✓"; margin-left: auto; color: var(--accent); }
 .tm-sep { height: 1px; background: var(--divider); margin: 5px 4px; }
+.tm-parent .tm-arrow { margin-left: auto; color: var(--text-disabled); font-size: 12px; }
+.tm-sub { margin: 1px 0 2px 22px; padding-left: 8px; border-left: 1px solid var(--divider); }
 .tray-side { display: flex; flex-direction: column; gap: 14px; }
 .tray-states { display: grid; grid-template-columns: repeat(4,1fr); gap: 8px; text-align: center; }
 .tray-states span { font-size: 11px; color: var(--text-2); }

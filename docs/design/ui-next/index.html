@@ -706,6 +706,12 @@
           <div class="setting-row"><div class="s-label">前台时仅应用内提醒<div class="s-desc">应用在前台不打扰；后台或最小化到托盘时改走系统通知（Windows 右下角 toast / macOS 通知中心 / Linux 由桌面环境决定）</div></div><div class="s-ctrl"><div class="switch on" data-sw></div></div></div>
           <p class="muted tiny">通知样式见「通知（Toast）」屏，可从选屏器进入。</p>
         </div>
+        <div class="section-card" id="floatWindowSettings">
+          <h3>悬浮速度窗</h3>
+          <div class="setting-row"><div class="s-label">显示策略<div class="s-desc">与托盘菜单「悬浮速度窗」子菜单联动；仅下载时显示 = 无下载中任务自动隐藏，新任务开始自动出现</div></div><div class="s-ctrl"><div class="segmented"><button>永久关闭</button><button class="active">总显示</button><button>仅下载时显示</button></div></div></div>
+          <div class="setting-row"><div class="s-label">形态<div class="s-desc">六边形紧凑与长方形详情互斥，样式见悬浮窗两屏</div></div><div class="s-ctrl"><div class="segmented"><button class="active">六边形紧凑</button><button>长方形详情</button></div></div></div>
+          <div class="setting-row"><div class="s-label">显示任务明细<div class="s-desc">鼠标悬停悬浮窗时在下方弹出每个下载中任务的进度与速度</div></div><div class="s-ctrl"><div class="switch on" data-sw></div></div></div>
+        </div>
         <div class="section-card" id="connectionSettings"><h3>网络连接</h3>          <div class="setting-row"><div class="s-label">Daemon 模式 / RPC</div><div class="s-ctrl"><div class="switch on" data-sw></div><input class="input" style="width:160px" value="127.0.0.1:6800"></div></div>
           <p class="muted">此处仅模拟切换运行模式。</p>
           <div class="setting-row">自动发现附近设备<button class="switch" role="switch" aria-label="自动发现附近设备" data-lan="scan"></button></div>
@@ -918,7 +924,12 @@
                     <div class="tm-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-play"/></svg>继续已暂停任务（1）</div>
                     <div class="tm-sep"></div>
                     <div class="tm-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-qr"/></svg>展示传送码</div>
-                    <div class="tm-item checked"><svg viewBox="0 0 24 24" class="ico"><use href="#i-bolt"/></svg>悬浮速度窗</div>
+                    <div class="tm-item tm-parent"><svg viewBox="0 0 24 24" class="ico"><use href="#i-bolt"/></svg>悬浮速度窗<span class="tm-arrow">›</span></div>
+                    <div class="tm-sub">
+                      <div class="tm-item">永久关闭</div>
+                      <div class="tm-item checked">总显示</div>
+                      <div class="tm-item">仅下载时显示</div>
+                    </div>
                     <div class="tm-item checked"><svg viewBox="0 0 24 24" class="ico"><use href="#i-check"/></svg>开机自动启动</div>
                     <div class="tm-sep"></div>
                     <div class="tm-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-settings"/></svg>设置</div>
@@ -927,7 +938,7 @@
                 </div>
               </div>
             </div>
-            <div class="muted tiny" style="margin-top:10px">左键单击显示 / 隐藏主界面，右键展开菜单；下载中图标显示进度环与速度角标，完成时仅角标提示、不弹窗。</div>
+            <div class="muted tiny" style="margin-top:10px">左键单击显示 / 隐藏主界面，右键展开菜单；下载中图标显示进度环与速度角标，完成时仅角标提示、不弹窗。「悬浮速度窗」为三态子菜单：永久关闭 / 总显示 / 仅下载时显示，与「偏好设置 → 悬浮速度窗」联动（默认总显示；仅下载时显示 = 无下载中任务时自动隐藏，新任务开始自动出现）。</div>
           </div>
 
           <div class="tray-side">
