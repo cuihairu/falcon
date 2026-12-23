@@ -1028,9 +1028,14 @@
                   <path class="fs-chev" d="" fill="none" stroke="var(--text-2)" stroke-width="1.1" stroke-linecap="round"/>
                 </svg>
                 </button>
+                <div class="fs-hover" role="tooltip">
+                  <div class="fh-row"><div class="fh-line"><span class="fh-name">ubuntu-24.04.3-desktop-amd64.iso</span><span class="fh-meta">57% · 10.7 MB/s</span></div><div class="progress"><i style="width:57%"></i></div></div>
+                  <div class="fh-row"><div class="fh-line"><span class="fh-name">fedora-workstation-live.x86_64.iso</span><span class="fh-meta">35% · 3.9 MB/s</span></div><div class="progress"><i style="width:35%"></i></div></div>
+                  <div class="fh-total">合计 14.6 MB/s · 2 个下载中任务</div>
+                </div>
               </div>
             </div>
-            <div class="muted tiny" style="margin-top:10px">默认形态：只有六边形，透明底鹰标恒可见；水位 = 下载中任务平均进度（51−50p 正弦波）。点击六边形显示速度，拖动移动位置。</div>
+            <div class="muted tiny" style="margin-top:10px">默认形态：只有六边形，透明底鹰标恒可见；水位 = 下载中任务平均进度（51−50p 正弦波）。点击六边形显示速度，拖动移动位置。<b>鼠标悬停在下方弹出任务明细</b>（每个下载中任务的进度、速度与进度条）。</div>
           </div>
           <div class="section-card">
             <h3>展开态 · 六边形 + 速度条（同一条外轮廓）</h3>
@@ -1063,12 +1068,57 @@
                   <path class="fs-chev" d="" fill="none" stroke="var(--text-2)" stroke-width="1.1" stroke-linecap="round"/>
                 </svg>
                 </button>
+                <div class="fs-hover" role="tooltip">
+                  <div class="fh-row"><div class="fh-line"><span class="fh-name">ubuntu-24.04.3-desktop-amd64.iso</span><span class="fh-meta">57% · 10.7 MB/s</span></div><div class="progress"><i style="width:57%"></i></div></div>
+                  <div class="fh-row"><div class="fh-line"><span class="fh-name">fedora-workstation-live.x86_64.iso</span><span class="fh-meta">35% · 3.9 MB/s</span></div><div class="progress"><i style="width:35%"></i></div></div>
+                  <div class="fh-total">合计 14.6 MB/s · 2 个下载中任务</div>
+                </div>
               </div>
             </div>
-            <div class="muted tiny" style="margin-top:10px">速度条与六边形共用一条外轮廓（对齐 Qt <code>SpeedCapsule::paintEvent</code>）：展开宽 max(130, 82+文本宽)，右端圆角 6、条高 25 与六边形右缘同高——不是两个拼接元素，没有接缝或背景断层。数字 17px/800、单位 11px/650，右端 chevron 提示可收起。点击六边形收起，点击速度进入长方形详情。</div>
+            <div class="muted tiny" style="margin-top:10px">速度条与六边形共用一条外轮廓（对齐 Qt <code>SpeedCapsule::paintEvent</code>）：展开宽 max(130, 82+文本宽)，右端圆角 6、条高 25 与六边形右缘同高——不是两个拼接元素，没有接缝或背景断层。数字 17px/800、单位 11px/650，右端 chevron 提示可收起。点击六边形收起，点击速度进入长方形详情。悬停同样在下方弹出任务明细。</div>
+          </div>
+          <div class="section-card">
+            <h3>悬浮态 · 任务明细弹出（悬停触发）</h3>
+            <div class="fs-state fs-active" style="display:flex;justify-content:center;padding:26px 12px 96px">
+              <div class="fs-mini">
+                <button type="button" class="fs-capsule" aria-label="显示下载速度" aria-expanded="false" title="点击显示速度，拖动移动位置">
+                <svg class="fs-hex" viewBox="0 0 46 52" width="46" height="52" role="img" aria-label="Falcon">
+                  <defs>
+                    <linearGradient id="fs-tint-h" gradientUnits="userSpaceOnUse" x1="32" y1="0" x2="54" y2="0">
+                      <stop stop-color="var(--accent-soft)"/>
+                      <stop offset="1" stop-color="var(--accent-soft)" stop-opacity="0"/>
+                    </linearGradient>
+                    <linearGradient id="fs-wash-h" gradientUnits="userSpaceOnUse" x1="31" y1="0" x2="54" y2="0">
+                      <stop stop-color="var(--accent)" stop-opacity=".26"/>
+                      <stop class="fs-wash-end" offset="1" stop-color="var(--accent)" stop-opacity=".26"/>
+                    </linearGradient>
+                    <clipPath id="fs-clip-h"><path class="fs-clip-path" d="M23 1 45 13.5 45 38.5 23 51 1 38.5 1 13.5Z"/></clipPath>
+                  </defs>
+                  <path class="fs-fill" d="M23 1 45 13.5 45 38.5 23 51 1 38.5 1 13.5Z" fill="var(--card)"/>
+                  <path class="fs-tint" d="M23 1 45 13.5 45 38.5 23 51 1 38.5 1 13.5Z" fill="url(#fs-tint-h)"/>
+                  <g clip-path="url(#fs-clip-h)">
+                    <path class="fs-wave" fill="url(#fs-wash-h)" d="M0 52 54 52Z"/>
+                  </g>
+                  <svg x="6" y="9" width="34" height="34" viewBox="0 0 1024 1024" style="color:var(--accent)">
+                    <use href="#i-falcon"/>
+                  </svg>
+                  <path class="fs-outline" d="M23 1 45 13.5 45 38.5 23 51 1 38.5 1 13.5Z" fill="none" stroke="var(--accent)" stroke-width="1.2" stroke-linejoin="round"/>
+                  <text class="fs-num" x="55" y="32">3.7</text>
+                  <text class="fs-unit" y="32">MB/s</text>
+                  <path class="fs-chev" d="" fill="none" stroke="var(--text-2)" stroke-width="1.1" stroke-linecap="round"/>
+                </svg>
+                </button>
+                <div class="fs-hover fs-hover-show" role="tooltip">
+                  <div class="fh-row"><div class="fh-line"><span class="fh-name">ubuntu-24.04.3-desktop-amd64.iso</span><span class="fh-meta">57% · 10.7 MB/s</span></div><div class="progress"><i style="width:57%"></i></div></div>
+                  <div class="fh-row"><div class="fh-line"><span class="fh-name">fedora-workstation-live.x86_64.iso</span><span class="fh-meta">35% · 3.9 MB/s</span></div><div class="progress"><i style="width:35%"></i></div></div>
+                  <div class="fh-total">合计 14.6 MB/s · 2 个下载中任务</div>
+                </div>
+              </div>
+            </div>
+            <div class="muted tiny" style="margin-top:10px">鼠标悬停在胶囊上（收起/展开态一致）时在<b>下方</b>弹出任务明细：每个下载中任务一行，含文件名、进度%、实时速度和进度条，底部合计行汇总速度与任务数；移出即收起。本展品常开仅为审查用。</div>
           </div>
         </div>
-        <div class="notice"><span class="ni"><svg viewBox="0 0 24 24" class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>紧凑形态与长方形详情形态互斥，由设置「悬浮速度窗」选择；本页两个展品均可点击互演，三档尺寸预设（52/60/68 高）在设置中演示。仅 Windows。</div></div>
+        <div class="notice"><span class="ni"><svg viewBox="0 0 24 24" class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>紧凑形态与长方形详情形态互斥，由设置「悬浮速度窗」选择；本页展品均可点击互演，悬停胶囊弹出任务明细（第三个展品常开展示该弹出层），三档尺寸预设（52/60/68 高）在设置中演示。仅 Windows。</div></div>
       </section>
 
       <!-- ===== 已完成右键菜单 ===== -->

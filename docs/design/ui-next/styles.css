@@ -933,7 +933,16 @@ hr.soft { border: 0; border-top: 1px solid var(--divider); margin: 14px 0; }
 .fs-state.fs-active { border-style: solid; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-ring); }
 .fs-demo { display: flex; flex-direction: column; gap: 14px; margin-top: 10px; }
 .fs-state { padding: 10px; border: 1px dashed var(--border); border-radius: 9px; background: var(--control-bg); }
-.fs-mini { display: inline-flex; align-items: center; cursor: pointer; filter: drop-shadow(0 2px 6px rgba(0,0,0,.18)); }
+.fs-mini { position: relative; display: inline-flex; align-items: center; cursor: pointer; filter: drop-shadow(0 2px 6px rgba(0,0,0,.18)); }
+/* 悬浮任务明细：鼠标悬停六边形胶囊时在下方弹出，列出每个下载中任务的进度与速度 */
+.fs-hover { position: absolute; top: calc(100% + 8px); left: 50%; width: 264px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); box-shadow: var(--shadow-pop); text-align: left; cursor: default; opacity: 0; visibility: hidden; transform: translate(-50%, -4px); transition: opacity .15s, transform .15s, visibility .15s; z-index: 6; }
+.fs-mini:hover .fs-hover, .fs-hover.fs-hover-show { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
+.fs-hover .fh-row + .fh-row { margin-top: 8px; }
+.fs-hover .fh-line { display: flex; gap: 8px; font-size: 12px; }
+.fs-hover .fh-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.fs-hover .fh-meta { white-space: nowrap; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.fs-hover .progress { margin: 5px 0 2px; height: 4px; }
+.fs-hover .fh-total { margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--border); font-size: 11px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 /* 紧凑悬浮窗 = 一个按钮一条轮廓（对齐 Qt SpeedCapsule）：
    收起 46×52；展开宽 max(130, 82+文本宽)，右侧条高 25 与六边形右缘同高 */
 .fs-capsule { display: block; border: 0; padding: 0; background: transparent; cursor: pointer; height: 52px; width: 46px; }
