@@ -964,22 +964,27 @@
   function filterPlugins(index){
     const query=$('#pluginSearch').value.trim().toLowerCase();
     pluginTabs.forEach((tab,i)=>tab.setAttribute('aria-pressed',String(i===index)));
-    // 浏览器扩展 tab 才有二级页签（Chromium/Firefox）
-    $('#pluginBrowserTabs').hidden=index!==2;
+    // 浏览器扩展 tab（索引 3）才有二级页签（Chromium/Firefox）
+    $('#pluginBrowserTabs').hidden=index!==3;
     const rows=all('#pluginRows [data-kind]');
     rows.forEach(row=>{
       let show=Number(row.dataset.kind)===index;
-      if(show&&index===2)show=row.dataset.sub===(pluginBrowserSub===0?'chromium':'firefox');
+      if(show&&index===3)show=row.dataset.sub===(pluginBrowserSub===0?'chromium':'firefox');
       row.hidden=show?!row.textContent.toLowerCase().includes(query):true;
     });
     $('#noPlugins').hidden=rows.some(row=>!row.hidden);
-    $('#noPlugins').textContent=index===3?'本机暂无已加载的第三方插件':'没有匹配的结果';
+    $('#noPlugins').textContent=index===4?'暂无可安装的第三方插件，已安装的第三方插件见「已安装」页签':'没有匹配的结果';
   }
   pluginTabs.forEach((tab,i)=>tab.onclick=()=>filterPlugins(i));
   pluginBrowserTabs.forEach((tab,i)=>tab.onclick=()=>{
     pluginBrowserSub=i;
     pluginBrowserTabs.forEach((t,j)=>t.setAttribute('aria-pressed',String(j===i)));
-    filterPlugins(2);
+    filterPlugins(3);
+  });
+  // 已安装插件：更新 / 卸载（原型演示，仅提示）
+  all('#pluginRows button[data-pact]').forEach(btn=>btn.onclick=()=>{
+    const name=btn.closest('.section-card').querySelector('b').childNodes[0].textContent.trim();
+    if(window.demoToast)demoToast('<b>'+(btn.dataset.pact==='update'?'更新完成':'已卸载')+'</b><div class="muted">'+name+' · 原型演示，未执行真实操作</div>');
   });
   $('#pluginSearch').oninput=()=>filterPlugins(pluginTabs.findIndex(t=>t.getAttribute('aria-pressed')==='true'));
   $('.composer',messagesScreen).onsubmit=e=>{
