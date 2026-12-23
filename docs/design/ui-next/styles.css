@@ -1002,6 +1002,7 @@ body.export-clean * { transition-duration: 0s !important; }
 .ext { display:grid; place-items:center; height:38px; min-width:38px; border-radius:9px; background:var(--accent-soft); color:var(--accent); font:bold 12px monospace; }
 .task-meta { font-size:13px; font-variant-numeric:tabular-nums; gap:14px; }
 .task-meta b { color:var(--text); }
+.task-meta .conn { color:var(--text-2); }
 .task-meta span:last-child { margin-left:auto; }
 .task-foot { align-items:center; margin-top:15px; }
 .task-foot .spacer { flex:1; }
