@@ -83,6 +83,7 @@
   const tasks = [
     {name:'ubuntu-24.04.3-desktop-amd64.iso', size:'5.7 GB', speed:10.7, progress:57, origin:1949.4, p2p:1299.6, state:'下载中', src:{mirror:3,peer:7,dht:2}},
     {name:'fedora-workstation-live.x86_64.iso', size:'2.7 GB', speed:3.9, progress:35, origin:189, p2p:756, state:'下载中', src:{mirror:1,peer:4,dht:1}},
+    {name:'movie-2026.mkv', size:'4.2 GB', speed:8.2, progress:41, origin:1200, p2p:522, state:'下载中', src:{mirror:2,peer:5,dht:1}, playable:'38:12'},
     {name:'source-code.tar.gz', size:'463.5 MB', speed:0, progress:72, origin:333.72, p2p:0, state:'已暂停', ai:'Claude Desktop'},
     {name:'season-01.m3u8', size:'743.9 MB', speed:0, progress:12, origin:89.268, p2p:0, state:'失败'}
   ];
@@ -332,6 +333,9 @@
     document.dispatchEvent(new CustomEvent('queue-change',{detail:data.map(t=>t.resourceId).filter(Boolean)}));
     $('#runningCount').textContent = running.length;
     $('#sideDown b').textContent = $('#runningSpeed').textContent = blocked()?'—':formatSpeed(totalRate*ratio);
+    function playStream(t) {
+      if (window.demoToast) window.demoToast('<span class="t-ico ok"><svg viewBox="0 0 24 24" class="ico"><use href="#i-play"/></svg></span><div class="t-main"><b>边下边播</b><small>'+t.name+' · 已缓冲到 '+t.playable+' · 正在调用系统默认播放器（原型演示）</small></div>');
+    }
     for (const panel of all('.queue')) {
       const page = panel.closest('.screen');
       const cards = panel.dataset.view === 'card';
@@ -366,19 +370,22 @@
         const badge = '<span class="tag '+(t.state==='失败'?'err':t.state==='已暂停'?'gray':'info')+'">'+label+'</span>';
         const aiBadge = t.ai ? '<span class="tag ai" title="由 '+t.ai+' 通过 MCP 创建">AI · '+t.ai+'</span>' : '';
         const srcInfo = t.state==='下载中'&&!blocked()&&t.live&&t.src ? (t.src.mirror+t.src.peer+t.src.dht)+' 连接 · 镜像 '+t.src.mirror+' / Peer '+t.src.peer+' / DHT '+t.src.dht : '';
+        const playBtn = t.playable ? '<button type="button" class="btn sm play-btn" title="边下边播 · 已缓冲到 '+t.playable+'"><svg viewBox="0 0 24 24" class="ico" style="width:14px;height:14px"><use href="#i-play"/></svg>播放</button>' : '';
         if (cards) {
           item.className = 'task-card';
           item.innerHTML = '<div class="file-line"><span class="ext"></span><strong></strong></div>'+
             '<div class="task-meta"><b>'+t.progress+'%</b><span>'+volume+'</span><span>'+speed+'</span>'+(srcInfo?'<span class="conn">'+srcInfo+'</span>':'')+'</div>'+
-            progress+'<div class="task-foot">'+badge+aiBadge+'<div class="spacer"></div></div>';
+            progress+'<div class="task-foot">'+badge+aiBadge+playBtn+'<div class="spacer"></div></div>';
           $('.ext',item).textContent = t.name.split('.').pop().slice(0,4).toUpperCase();
           $('strong',item).textContent = t.name;
         } else {
-          item.innerHTML = '<td class="fname"></td><td>'+volume+'</td><td>'+t.progress+'%'+progress+'</td><td>'+speed+'<br><small>'+remaining+(srcInfo?(remaining?' · ':'')+srcInfo:'')+'</small></td><td>'+badge+'</td><td></td>';
+          item.innerHTML = '<td class="fname"></td><td>'+volume+'</td><td>'+t.progress+'%'+progress+'</td><td>'+speed+'<br><small>'+remaining+(srcInfo?(remaining?' · ':'')+srcInfo:'')+'</small></td><td>'+badge+'</td><td>'+playBtn+'</td>';
           item.cells[0].textContent = t.name;
           if (t.ai) item.cells[0].insertAdjacentHTML('beforeend',aiBadge);
         }
         const actions = cards ? $('.task-foot',item) : item.cells[5];
+        const pb=$('.play-btn',item);
+        if(pb)pb.onclick=e=>{e.stopPropagation();playStream(t);};
         const check=document.createElement('input');
         check.type='checkbox';
         check.checked=selected.has(t);
@@ -727,6 +734,7 @@
   const folder=$('.setting-row',original[2]);
   $('h3',storage).after(folder);
   const notification=category('通知','<div class="setting-row">下载完成提醒<button id="notifyDone" data-sw class="switch on" aria-label="下载完成提醒"></button></div><div class="setting-row">错误提醒<button class="switch on" data-sw aria-label="错误提醒"></button></div><div class="setting-row">提示音<button class="switch" data-sw aria-label="提示音"></button></div><div class="setting-row">下载完成后动作<select class="input" aria-label="下载完成后动作"><option>仅显示通知</option><option>打开文件</option><option>打开所在文件夹</option></select></div><div class="setting-row">前台时仅应用内提醒<button class="switch on" data-sw aria-label="前台时仅应用内提醒"></button></div><p class="muted">应用在前台不打扰；后台或最小化到托盘时走系统通知（Windows 右下角 / macOS 通知中心 / Linux 由桌面环境决定）。样式见「通知（Toast）」屏。</p>');
+  const playTab=category('播放','<div class="setting-row">播放器<select class="input" aria-label="播放器"><option>系统默认（按文件关联）</option><option>mpv</option><option>PotPlayer</option><option>VLC</option><option>自定义路径…</option></select></div><div class="setting-row">自定义播放器<input class="input" style="width:200px" placeholder="/usr/bin/mpv" aria-label="自定义播放器路径"><button class="btn sm">浏览…</button></div><div class="setting-row">边下边播<button class="switch on" data-sw aria-label="边下边播"></button></div><div class="setting-row">可播放缓冲阈值<input class="input" style="width:70px" value="5" aria-label="可播放缓冲阈值"><span class="muted tiny">秒</span></div><p class="muted">支持 MP4（faststart / fragmented）、MKV、TS / m3u8；moov 在尾的 MP4 会优先抓取索引。播放走本机 127.0.0.1 流式服务；支持的任务在下载中显示播放按钮，点击调起所选播放器。</p>');
   const floatWin=category('悬浮速度窗','<div class="setting-row">显示策略<div class="segmented"><button>永久关闭</button><button class="active">总显示</button><button>仅下载时显示</button></div></div><div class="setting-row">形态<div class="segmented"><button class="active">六边形紧凑</button><button>长方形详情</button></div></div><div class="setting-row">悬停显示任务明细<button class="switch on" data-sw aria-label="悬停显示任务明细"></button></div><div class="setting-row">贴边自动收起<button class="switch on" data-sw aria-label="贴边自动收起"></button></div><p class="muted">显示策略与托盘菜单联动；仅下载时显示 = 无下载中任务自动隐藏，新任务开始自动出现。贴边后收缩为窄条胶囊，悬停或点击展开回完整形态。</p>');
   const advanced=category('高级','<div class="setting-row">日志级别<select class="input" aria-label="日志级别"><option>标准</option><option>详细</option></select></div><p class="muted">详细日志仅用于排查问题。</p>');
   const capRow=document.createElement('div');
@@ -734,7 +742,7 @@
   capRow.innerHTML='全局上传限速<button id="capEntry" class="btn sm">不限速</button>';
   $('h3',original[4]).after(capRow);
   const aiMcp=$('#aiMcpSettings',settings);
-  const groups=[original[0],general,floatWin,original[2],original[4],original[5],original[1],original[3],storage,notification,aiMcp,advanced,original[7]];
+  const groups=[original[0],general,floatWin,original[2],playTab,original[4],original[5],original[1],original[3],storage,notification,aiMcp,advanced,original[7]];
   pane.append(...groups,noSettings);
   function selectGroup(group,keepSearch=false) {
     if(!keepSearch){
@@ -1420,6 +1428,7 @@
       t.onmouseleave = () => { kill = setTimeout(done, 3000); };
       host.append(t);
     }
+    window.demoToast = showToast;
     const demo = $('#toastDemo');
     if (demo) demo.onclick = () => showToast(
       '<span class="t-ico ok"><svg viewBox="0 0 24 24" class="ico"><use href="#i-check"/></svg></span>'+
