@@ -698,21 +698,6 @@
           <div class="setting-row"><div class="s-label">做种份额比</div><div class="s-ctrl"><input id="seedRatio" class="input" style="width:90px" value="1.00"></div></div>
           <div class="setting-row"><div class="s-label">做种时长</div><div class="s-ctrl"><input class="input" style="width:120px" value="不限时"></div></div>
         </div>
-        <div class="section-card" id="notificationSettings">
-          <h3>通知</h3>
-          <div class="setting-row"><div class="s-label">启用通知<div class="s-desc">下载完成、失败与批量任务提醒</div></div><div class="s-ctrl"><div class="switch on" data-sw></div></div></div>
-          <div class="setting-row"><div class="s-label">提示音<div class="s-desc">完成或失败时播放系统提示音</div></div><div class="s-ctrl"><div class="switch" data-sw></div></div></div>
-          <div class="setting-row"><div class="s-label">下载完成后动作<div class="s-desc">多文件任务始终仅显示通知</div></div><div class="s-ctrl"><select class="input" style="width:160px"><option>仅显示通知</option><option>打开文件</option><option>打开所在文件夹</option></select></div></div>
-          <div class="setting-row"><div class="s-label">前台时仅应用内提醒<div class="s-desc">应用在前台不打扰；后台或最小化到托盘时改走系统通知（Windows 右下角 toast / macOS 通知中心 / Linux 由桌面环境决定）</div></div><div class="s-ctrl"><div class="switch on" data-sw></div></div></div>
-          <p class="muted tiny">通知样式见「通知（Toast）」屏，可从选屏器进入。</p>
-        </div>
-        <div class="section-card" id="floatWindowSettings">
-          <h3>悬浮速度窗</h3>
-          <div class="setting-row"><div class="s-label">显示策略<div class="s-desc">与托盘菜单「悬浮速度窗」子菜单联动；仅下载时显示 = 无下载中任务自动隐藏，新任务开始自动出现</div></div><div class="s-ctrl"><div class="segmented"><button>永久关闭</button><button class="active">总显示</button><button>仅下载时显示</button></div></div></div>
-          <div class="setting-row"><div class="s-label">形态<div class="s-desc">六边形紧凑与长方形详情互斥，样式见悬浮窗两屏</div></div><div class="s-ctrl"><div class="segmented"><button class="active">六边形紧凑</button><button>长方形详情</button></div></div></div>
-          <div class="setting-row"><div class="s-label">显示任务明细<div class="s-desc">鼠标悬停悬浮窗时在下方弹出每个下载中任务的进度与速度</div></div><div class="s-ctrl"><div class="switch on" data-sw></div></div></div>
-          <div class="setting-row"><div class="s-label">贴边自动收起<div class="s-desc">拖到屏幕边缘时收缩为窄条胶囊，悬停或点击展开回完整形态；贴边状态不计入显示策略（总显示时贴边也算显示）</div></div><div class="s-ctrl"><div class="switch on" data-sw></div></div></div>
-        </div>
         <div class="section-card" id="connectionSettings"><h3>网络连接</h3>          <div class="setting-row"><div class="s-label">Daemon 模式 / RPC</div><div class="s-ctrl"><div class="switch on" data-sw></div><input class="input" style="width:160px" value="127.0.0.1:6800"></div></div>
           <p class="muted">此处仅模拟切换运行模式。</p>
           <div class="setting-row">自动发现附近设备<button class="switch" role="switch" aria-label="自动发现附近设备" data-lan="scan"></button></div>

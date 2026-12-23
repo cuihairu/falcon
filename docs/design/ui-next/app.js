@@ -726,14 +726,15 @@
   const storage=category('存储','<div class="setting-row">管理存储节点<button class="btn sm" data-go="nas-nodes">设备与节点</button></div>');
   const folder=$('.setting-row',original[2]);
   $('h3',storage).after(folder);
-  const notification=category('通知','<div class="setting-row">下载完成提醒<button id="notifyDone" data-sw class="switch on" aria-label="下载完成提醒"></button></div><div class="setting-row">错误提醒<button class="switch on" data-sw aria-label="错误提醒"></button></div>');
+  const notification=category('通知','<div class="setting-row">下载完成提醒<button id="notifyDone" data-sw class="switch on" aria-label="下载完成提醒"></button></div><div class="setting-row">错误提醒<button class="switch on" data-sw aria-label="错误提醒"></button></div><div class="setting-row">提示音<button class="switch" data-sw aria-label="提示音"></button></div><div class="setting-row">下载完成后动作<select class="input" aria-label="下载完成后动作"><option>仅显示通知</option><option>打开文件</option><option>打开所在文件夹</option></select></div><div class="setting-row">前台时仅应用内提醒<button class="switch on" data-sw aria-label="前台时仅应用内提醒"></button></div><p class="muted">应用在前台不打扰；后台或最小化到托盘时走系统通知（Windows 右下角 / macOS 通知中心 / Linux 由桌面环境决定）。样式见「通知（Toast）」屏。</p>');
+  const floatWin=category('悬浮速度窗','<div class="setting-row">显示策略<div class="segmented"><button>永久关闭</button><button class="active">总显示</button><button>仅下载时显示</button></div></div><div class="setting-row">形态<div class="segmented"><button class="active">六边形紧凑</button><button>长方形详情</button></div></div><div class="setting-row">悬停显示任务明细<button class="switch on" data-sw aria-label="悬停显示任务明细"></button></div><div class="setting-row">贴边自动收起<button class="switch on" data-sw aria-label="贴边自动收起"></button></div><p class="muted">显示策略与托盘菜单联动；仅下载时显示 = 无下载中任务自动隐藏，新任务开始自动出现。贴边后收缩为窄条胶囊，悬停或点击展开回完整形态。</p>');
   const advanced=category('高级','<div class="setting-row">日志级别<select class="input" aria-label="日志级别"><option>标准</option><option>详细</option></select></div><p class="muted">详细日志仅用于排查问题。</p>');
   const capRow=document.createElement('div');
   capRow.className='setting-row';
   capRow.innerHTML='全局上传限速<button id="capEntry" class="btn sm">不限速</button>';
   $('h3',original[4]).after(capRow);
   const aiMcp=$('#aiMcpSettings',settings);
-  const groups=[original[0],general,original[2],original[4],original[5],original[1],original[3],storage,notification,aiMcp,advanced,original[7]];
+  const groups=[original[0],general,floatWin,original[2],original[4],original[5],original[1],original[3],storage,notification,aiMcp,advanced,original[7]];
   pane.append(...groups,noSettings);
   function selectGroup(group,keepSearch=false) {
     if(!keepSearch){
