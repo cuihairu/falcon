@@ -6,6 +6,8 @@ function setupNearby(showScreen) {
     {name:'飞牛 NAS · 书房', os:'fnOS', icon:'server', channel:'Falcon', paired:true, browse:true},
     {name:'客厅 iPhone', os:'iOS', icon:'phone', channel:'Falcon', send:true},
     {name:'小米平板', os:'Android', icon:'tablet', channel:'LocalSend', send:true},
+    {name:'iPhone 15 Pro', os:'iOS', icon:'phone', channel:'LocalSend', send:true},
+    {name:'小米 14', os:'Android · 澎湃OS', icon:'phone', channel:'小米互传', send:true, experimental:true},
     {name:'家庭存储', os:'WebDAV', icon:'server', channel:'网络存储', endpoint:'https://192.168.1.32:5006'}
   ];
   const paths = {
@@ -63,7 +65,7 @@ function setupNearby(showScreen) {
     const el=document.createElement('div');
     el.className='row wrap lan-device';
     el.innerHTML=`<span class="lan-icon">${icon(d)}</span><div><strong>${d.name}</strong>
-      <small>${d.os} · ${d.channel}${d.channel==='LocalSend'?' · 仅临时传送':''}</small></div><div class="spacer"></div>`;
+      <small>${d.os} · ${d.channel}${d.channel==='LocalSend'?' · 仅临时传送':''}${d.experimental?' · 实验性插件':''}</small></div><div class="spacer"></div>`;
     function action(text,fn,style='') {
       const b=document.createElement('button');
       b.className='btn sm '+style;
@@ -102,7 +104,7 @@ function setupNearby(showScreen) {
       return;
     }
     const matching = key => devices.filter(d=>key==='全部'||d.channel===key);
-    for (const key of ['全部','Falcon','LocalSend','网络存储']) {
+    for (const key of ['全部','Falcon','LocalSend','小米互传','网络存储']) {
       const b=document.createElement('button');
       b.className='btn sm ghost';
       b.textContent=key+' '+matching(key).length;
