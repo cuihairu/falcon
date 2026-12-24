@@ -6,6 +6,7 @@
 #include "pages/download_page.hpp"
 #include "pages/upload_page.hpp"
 #include "pages/social_pages.hpp"
+#include "dialogs/flow_dialogs.hpp"
 #include "utils/format_utils.hpp"
 #include <QComboBox>
 #include <QDateEdit>
@@ -886,6 +887,10 @@ public:
     {
         window.settings_page_->set_account_feature_enabled(enabled);
         window.sync_account_navigation();
+    }
+    static void open_pair_dialog(falcon::desktop::MainWindow& window, const QString& ep)
+    {
+        window.open_pair_code_dialog(ep);
     }
     static void complete_task(falcon::desktop::MainWindow& window, falcon::TaskId id,
                               const QString& path, int action_code)
@@ -1891,6 +1896,53 @@ TEST(MessagesThreadHeader, OfflineKnownContactsLockComposerButLocalUnknownPresen
     EXPECT_TRUE(send->isEnabled());
     ASSERT_NE(transfer_btn(), nullptr);
     EXPECT_TRUE(transfer_btn()->isEnabled());
+}
+
+TEST(MainWindowFeatureFlags, PairDialogKeepsOpenOnDaemonOffErrorUntilCancel)
+{
+    QSettings().setValue(QStringLiteral("desktop/account_feature_enabled"), true);
+    QSettings().setValue(QStringLiteral("desktop/daemon_mode_enabled"), false);
+    {
+        falcon::desktop::MainWindow window;
+        window.show();
+        settle(window);
+        QSettings().setValue(QStringLiteral("desktop/daemon_mode_enabled"), false);
+
+        int stage = 0;
+        bool still_open_after_error = false;
+        QString error_text;
+        QTimer timer;
+        timer.setInterval(20);
+        QObject::connect(&timer, &QTimer::timeout, &window, [&]() {
+            auto* dlg = qobject_cast<falcon::desktop::proto::PairCodeDialog*>(
+                QApplication::activeModalWidget());
+            if (!dlg) return;
+            if (stage == 0) {
+                stage = 1;
+                dlg->apply_scanned_code(QStringLiteral("135790"));
+                for (auto* b : dlg->findChildren<QPushButton*>()) {
+                    if (b->text() == QStringLiteral("连接")) { b->click(); break; }
+                }
+            } else if (stage == 1) {
+                // 若 MainWindow 错误仍走独立 QMessageBox 或提前关窗，这里就不会拿到原 PairCodeDialog 可见态
+                stage = 2;
+                auto* status = dlg->findChild<QLabel*>(QStringLiteral("pairStatusLabel"));
+                error_text = status ? status->text() : QString();
+                still_open_after_error = dlg->isVisible() && dlg->result() != QDialog::Accepted;
+                for (auto* b : dlg->findChildren<QPushButton*>()) {
+                    if (b->text() == QStringLiteral("取消")) { b->click(); break; }
+                }
+            }
+        });
+        timer.start();
+        MainWindowTestPeer::open_pair_dialog(window, QStringLiteral("127.0.0.1:6800"));
+        timer.stop();
+
+        EXPECT_EQ(stage, 2);
+        EXPECT_TRUE(still_open_after_error) << "未开 daemon 失败原因应留在原弹窗内，弹窗不自动关";
+        EXPECT_TRUE(error_text.contains(QStringLiteral("daemon 模式"))) << error_text.toStdString();
+        MainWindowTestPeer::quit(window);
+    }
 }
 
 int main(int argc, char** argv)

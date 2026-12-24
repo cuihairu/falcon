@@ -1124,7 +1124,8 @@ TEST(QrScanTest, ScannedCodeFollowsManualPairingFlow)
     ASSERT_NE(endpoint_edit, nullptr);
     EXPECT_EQ(endpoint_edit->text(), QStringLiteral("127.0.0.1:6800"));
     EXPECT_EQ(requested_endpoint, endpoint_edit->text());
-    EXPECT_EQ(dialog.result(), QDialog::Accepted);
+    EXPECT_NE(dialog.result(), QDialog::Accepted) << "点连接后须等异步结果，不立即关窗";
+    EXPECT_TRUE(dialog.isVisible());
 }
 
 /// DDC-004a 展示码码源缝：注入 provider 后走真实取码（pairStart），
@@ -1248,6 +1249,48 @@ TEST(QrScanTest, PairTabsUseSegmentedControl)
 
 /// 登录弹层结构：原型 .logo 居中（22×22 mark 盒 + Falcon 标题）、手机号/
 /// 验证码两行（码行 = 输入 + 获取验证码钮）、登录 / 注册 primary 全宽
+TEST(QrScanTest, PairConnectStaysOpenShowsErrorAndCancelCloses)
+{
+    proto::PairCodeDialog dialog;
+    dialog.show();
+    dialog.apply_scanned_code(QStringLiteral("482913"));
+    QPushButton* connect_btn = nullptr;
+    QPushButton* cancel_btn = nullptr;
+    for (auto* b : dialog.findChildren<QPushButton*>()) {
+        if (b->text() == QStringLiteral("连接")) connect_btn = b;
+        if (b->text() == QStringLiteral("取消")) cancel_btn = b;
+    }
+    ASSERT_NE(connect_btn, nullptr);
+    ASSERT_NE(cancel_btn, nullptr);
+    auto* status = dialog.findChild<QLabel*>(QStringLiteral("pairStatusLabel"));
+    ASSERT_NE(status, nullptr);
+
+    int signal_count = 0;
+    QObject::connect(&dialog, &proto::PairCodeDialog::connect_requested,
+                     [&](const QString&, const QString&) { ++signal_count; });
+    connect_btn->click();
+    EXPECT_EQ(signal_count, 1);
+    EXPECT_TRUE(dialog.isVisible()) << "点连接后弹窗必须保持可见";
+    EXPECT_NE(dialog.result(), QDialog::Accepted);
+
+    dialog.set_connecting(true);
+    EXPECT_FALSE(connect_btn->isEnabled()) << "连接进行中连接钮禁用防重复提交";
+
+    // 驱动失败回调：show_pair_error 后原弹窗仍可见、错误文案在位、连接钮恢复可重试
+    dialog.set_connecting(false);
+    dialog.show_pair_error(QStringLiteral("配对失败：配对码错误或已过期"));
+    EXPECT_TRUE(dialog.isVisible());
+    EXPECT_TRUE(status->isVisibleTo(&dialog));
+    EXPECT_TRUE(status->text().contains(QStringLiteral("配对码错误或已过期")));
+    EXPECT_TRUE(connect_btn->isEnabled());
+
+    // 「取消」始终可关
+    cancel_btn->click();
+    QApplication::processEvents();
+    EXPECT_EQ(dialog.result(), QDialog::Rejected);
+    EXPECT_FALSE(dialog.isVisible());
+}
+
 TEST(QrScanTest, LoginDialogMatchesPrototypeForm)
 {
     proto::LoginDialog dialog;

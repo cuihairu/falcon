@@ -148,6 +148,10 @@ public:
     explicit PairCodeDialog(QWidget* parent = nullptr);
 
     void set_peer_endpoint(const QString& endpoint);
+    /// 连接进行态：禁用/恢复「连接」钮并刷新状态行（UIP-029）
+    void set_connecting(bool connecting);
+    /// 在原弹窗内展示配对失败原因（不关闭弹窗，供重试或取消；UIP-029）
+    void show_pair_error(const QString& reason);
 
     /** UI-SEND-007：把扫描得到的码送进与手输相同的流程——两个输入框同填、
      *  切到扫码页；后续校验/落库与手输共用 emit_connect（纯逻辑测试缝）。 */
@@ -173,6 +177,8 @@ private:
     QLineEdit* scan_code_edit_;
     QLineEdit* peer_endpoint_edit_;  ///< 对端 daemon RPC 端点（两模式共用）
     QComboBox* mode_model_;  ///< 扫码/手输分段 model（segmented_control 惯例）
+    QPushButton* connect_button_ = nullptr;
+    QLabel* pair_status_label_ = nullptr;
 };
 
 /** 添加 NAS 节点表单数据 */

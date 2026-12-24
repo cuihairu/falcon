@@ -12,6 +12,7 @@
 #include <QString>
 #include <QTimer>
 #include <memory>
+#include <QPointer>
 #include <functional>
 #include <optional>
 #include <QStackedWidget>
@@ -76,6 +77,7 @@ class ShareGroupsPage;
 class ShareRecordsPage;
 class NasWebPage;
 class MyLibraryPage;
+class PairCodeDialog;
 }
 
 /**
@@ -215,7 +217,8 @@ private:
                            const QString& directory);
     /// DDC-004a 真实配对（PairCodeDialog 连接确认后调用）：本端 daemon
     /// falcon.pairEnter 经对端 RPC 码窗完成 SPAKE2 链，双向入册真实设备
-    void run_real_pairing(const QString& code, const QString& peer_endpoint);
+    void run_real_pairing(const QString& code, const QString& peer_endpoint,
+                          QPointer<proto::PairCodeDialog> dialog);
     /// 「发送到其他设备」（todo UI-D2D-001）：daemon 模式拉配对台账 +
     /// 逐台在线探针（falcon.connectionStatus / connectionCheck）弹
     /// DevicePickerDialog，确认后 falcon.transferSubmit 下发

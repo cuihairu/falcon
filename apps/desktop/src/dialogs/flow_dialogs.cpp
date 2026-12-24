@@ -851,12 +851,19 @@ PairCodeDialog::PairCodeDialog(QWidget* parent)
                 }
             });
 
+    pair_status_label_ = new QLabel(this);
+    pair_status_label_->setObjectName(QStringLiteral("pairStatusLabel"));
+    pair_status_label_->setProperty("class", "workspaceMeta");
+    pair_status_label_->setWordWrap(true);
+    pair_status_label_->setVisible(true);
+    layout->addWidget(pair_status_label_);
+
     auto* cancel = new QPushButton(tr("取消"), this);
     connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
-    auto* connect_button = new QPushButton(tr("连接"), this);
-    connect_button->setObjectName("primaryButton");
-    connect(connect_button, &QPushButton::clicked, this, &PairCodeDialog::emit_connect);
-    layout->addWidget(dialog_footer(this, QList<QPushButton*>() << cancel << connect_button));
+    connect_button_ = new QPushButton(tr("连接"), this);
+    connect_button_->setObjectName("primaryButton");
+    connect(connect_button_, &QPushButton::clicked, this, &PairCodeDialog::emit_connect);
+    layout->addWidget(dialog_footer(this, QList<QPushButton*>() << cancel << connect_button_));
 }
 
 void PairCodeDialog::set_peer_endpoint(const QString& endpoint)
@@ -965,8 +972,29 @@ void PairCodeDialog::emit_connect()
     }
     // DDC-004a：码的真实性由对端 daemon 码窗裁决（错误/过期/重放均在
     // 对端失败并回可读原因），本地只做非空粗检
+    // UIP-029：不立即关窗，异步配对成功由 MainWindow 调 accept()；
+    // 失败在原弹窗内 show_pair_error 展示原因，「取消」始终可关。
     emit connect_requested(code, endpoint);
-    accept();
+}
+
+void PairCodeDialog::set_connecting(bool connecting)
+{
+    if (connect_button_) connect_button_->setEnabled(!connecting);
+    if (pair_status_label_) {
+        pair_status_label_->setText(connecting ? tr("正在连接并配对，请稍候…") : QString());
+        pair_status_label_->setStyleSheet(connecting ? QStringLiteral("color: #78716c;") : QString());
+        pair_status_label_->setVisible(true);
+    }
+}
+
+void PairCodeDialog::show_pair_error(const QString& reason)
+{
+    if (connect_button_) connect_button_->setEnabled(true);
+    if (pair_status_label_) {
+        pair_status_label_->setText(reason);
+        pair_status_label_->setStyleSheet(QStringLiteral("color: #dc2626;"));
+        pair_status_label_->setVisible(true);
+    }
 }
 
 // ============================================================

@@ -796,23 +796,30 @@ void MainWindow::open_show_code_dialog(const QString& purpose)
 void MainWindow::open_pair_code_dialog(const QString& endpoint)
 {
     proto::PairCodeDialog dialog(this);
+    QPointer<proto::PairCodeDialog> guard = &dialog;
     dialog.set_peer_endpoint(endpoint);
     connect(&dialog, &proto::PairCodeDialog::connect_requested, this,
-            [this](const QString& code, const QString& peer_endpoint) {
-                run_real_pairing(code, peer_endpoint);
+            [this, guard](const QString& code, const QString& peer_endpoint) {
+                if (!guard.isNull()) guard->set_connecting(true);
+                run_real_pairing(code, peer_endpoint, guard);
             });
     dialog.exec();
 }
 
-void MainWindow::run_real_pairing(const QString& code, const QString& peer_endpoint)
+void MainWindow::run_real_pairing(const QString& code, const QString& peer_endpoint,
+                                 QPointer<proto::PairCodeDialog> dialog)
 {
     namespace rpc = falcon::daemon::rpc;
 
-    // 真实配对依赖 daemon（码窗/身份/台账都在 daemon 侧）；本地演示链
-    // 已下线，如实相告而非落一条假设备
+    // UIP-029：未开 daemon / 超时 / 错码均在原弹窗内显示原因，不关弹窗；「取消」始终可关
     if (!settings_page_ || !settings_page_->is_daemon_mode_enabled()) {
-        QMessageBox::warning(this, tr("匹配码配对"),
-                             tr("需要 daemon 模式：请在「设置 → Daemon」启用后重启应用再配对。"));
+        const QString reason = tr("需要 daemon 模式：请在「设置 → Daemon」启用后重启应用再配对。");
+        if (!dialog.isNull()) {
+            dialog->set_connecting(false);
+            dialog->show_pair_error(reason);
+        } else {
+            QMessageBox::warning(this, tr("匹配码配对"), reason);
+        }
         return;
     }
     rpc::JsonRpcClientConfig config;
@@ -827,13 +834,16 @@ void MainWindow::run_real_pairing(const QString& code, const QString& peer_endpo
     watcher->setProperty("timedOut", false);
     auto* wait_timer = new QTimer(watcher);
     wait_timer->setSingleShot(true);
-    connect(wait_timer, &QTimer::timeout, watcher, [this, watcher]() {
+    connect(wait_timer, &QTimer::timeout, watcher, [this, watcher, dialog]() {
         watcher->setProperty("timedOut", true);
-        QMessageBox::warning(this, tr("匹配码配对"),
-                             tr("配对超时（45s），请确认对方端点可达后重试。"));
+        const QString reason = tr("配对超时（45s），请确认对方端点可达后重试。");
+        if (!dialog.isNull()) {
+            dialog->set_connecting(false);
+            dialog->show_pair_error(reason);
+        }
     });
     connect(watcher, &QFutureWatcher<PairResult>::finished, watcher,
-            [this, watcher, wait_timer]() {
+            [this, watcher, wait_timer, dialog]() {
                 wait_timer->stop();
                 wait_timer->deleteLater();
                 if (watcher->property("timedOut").toBool()) {
@@ -844,21 +854,16 @@ void MainWindow::run_real_pairing(const QString& code, const QString& peer_endpo
                 watcher->deleteLater();
                 if (result.first && result.first->value("state", "") == "completed") {
                     refresh_proto_pages();
-                    const std::string name = result.first->contains("device")
-                        ? result.first->at("device").value("name", "")
-                        : std::string();
-                    QMessageBox::information(
-                        this, tr("匹配码配对"),
-                        tr("配对成功：%1 已加入「跨设备 → 我的设备」。")
-                            .arg(name.empty() ? QStringLiteral("对方设备")
-                                              : QString::fromStdString(name)));
+                    if (!dialog.isNull()) dialog->accept();
                     return;
                 }
                 const QString reason = result.second.message.empty()
                     ? tr("无法连接 daemon")
-                    : QString::fromStdString(result.second.message);
-                QMessageBox::warning(this, tr("匹配码配对"),
-                                     tr("配对失败：%1").arg(reason));
+                    : tr("配对失败：%1").arg(QString::fromStdString(result.second.message));
+                if (!dialog.isNull()) {
+                    dialog->set_connecting(false);
+                    dialog->show_pair_error(reason);
+                }
             });
 
     const std::string code_utf8 = code.toStdString();
