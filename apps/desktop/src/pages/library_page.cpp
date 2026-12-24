@@ -14,6 +14,7 @@
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QInputDialog>
+#include <QMessageBox>
 #include <QScrollArea>
 #include <QSettings>
 #include <QUrl>
@@ -260,7 +261,8 @@ void LibraryPage::render()
                 if (!author.isEmpty() || (section_ == 1 && field(item, "url").isEmpty())) continue;
                 if (state != (section_ == 3 ? "draft" : section_ == 4 ? "withdrawn" : "published")) continue;
             } else if (route_ == "favorites") {
-                if (!stars.contains(field(item, "id"))) continue;
+                // UIP-058：收藏页只展示仍处 published 状态的分享，撤销项不残留
+                if (!stars.contains(field(item, "id")) || state != "published") continue;
             } else {
                 if (state != "published" || !item.value("listed").toBool()) continue;
                 if (route_ == "profile" && author != author_) continue;
@@ -337,12 +339,21 @@ QWidget* LibraryPage::card(const Item& item, bool compact)
     caption(line, title, field(item, "category") + "  ·  " + (compact ?
         (item.value("listed").toBool() ? tr("公开") : tr("仅自己")) : field(item, "date")));
     if (compact && route_ == "share-management") {
+        // UIP-058：分享管理紧凑卡补「详情」入口；撤销先确认并同步清理收藏
+        action(line, tr("详情"), [this, item] { detail(item); }, "quietAction");
         action(line, tr("编辑"), [this, item] { edit(item); });
         if (field(item, "state") == "published") action(line, tr("撤销"), [this, item] {
+            const QString prompt = tr("确定撤销分享「%1」吗？撤销后分享链接将立即失效，"
+                                      "他人无法再访问，相关收藏也会移除。").arg(field(item, "title"));
+            if (!confirm_withdraw(prompt)) return;
             auto updated = item;
             updated["state"] = "withdrawn";
             updated["listed"] = false;
             save_record(updated);
+            auto stars = values(scope_ + "stars");
+            stars.removeAll(field(item, "id"));
+            QSettings().setValue(scope_ + "stars", stars);
+            refresh_counts();
             render();
         }, "quietAction");
     } else {
@@ -440,6 +451,19 @@ void LibraryPage::detail(const Item& item)
     line->addStretch();
     content->addStretch();
     emit route_changed("resource");
+}
+
+void LibraryPage::set_confirm_withdraw_for_test(std::function<bool(const QString& prompt)> handler)
+{
+    confirm_withdraw_handler_ = std::move(handler);
+}
+
+bool LibraryPage::confirm_withdraw(const QString& prompt)
+{
+    if (confirm_withdraw_handler_) return confirm_withdraw_handler_(prompt);
+    return QMessageBox::warning(this, tr("确认撤销分享"), prompt,
+                                QMessageBox::Yes | QMessageBox::No,
+                                QMessageBox::No) == QMessageBox::Yes;
 }
 
 void LibraryPage::publish(const QString& path)

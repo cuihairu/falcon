@@ -1,7 +1,9 @@
 #pragma once
 
+#include <functional>
 #include <QWidget>
 #include <QVariantMap>
+#include <functional>
 
 class QComboBox;
 class QLineEdit;
@@ -17,6 +19,8 @@ public:
     void open(const QString& route, const QString& author = {}, int section = 0);
     void publish(const QString& path);
     void refresh_counts();
+    /// 注入「撤销分享」二次确认桩（UIP-058 测试用；默认 QMessageBox::warning 默认 No）
+    void set_confirm_withdraw_for_test(std::function<bool(const QString& prompt)> handler);
 
 signals:
     void download_requested(const QString& url);
@@ -30,6 +34,7 @@ private:
     void detail(const QVariantMap& record);
     void toggle(const QString& key, const QString& value);
     void save_record(const QVariantMap& record);
+    bool confirm_withdraw(const QString& prompt);
     QWidget* card(const QVariantMap& item, bool compact);
     QString scope_ = "library/guest/";
     QString name_, author_, route_;
@@ -37,6 +42,7 @@ private:
     QLineEdit* query_ = nullptr;
     QComboBox *category_ = nullptr, *sort_ = nullptr;
     int section_ = 0;
+    std::function<bool(const QString&)> confirm_withdraw_handler_;
 };
 
 } // namespace falcon::desktop

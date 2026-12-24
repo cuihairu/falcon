@@ -471,6 +471,113 @@ TEST(Workspace, LibraryDetailPreservesBackContextAndStarInPlace)
     QSettings().remove(QStringLiteral("library/guest/stars"));
 }
 
+TEST(Workspace, ShareManagementWithdrawConfirmAndFavoritesCleanup)
+{
+    const QString items_key = QStringLiteral("library/guest/items");
+    const QString stars_key = QStringLiteral("library/guest/stars");
+    QSettings().remove(QStringLiteral("favorites/links"));
+    QSettings().remove(QStringLiteral("favorites/paths"));
+
+    const auto make_item = [](const QString& id, const QString& title, const QString& state) {
+        QVariantMap m;
+        m.insert(QStringLiteral("id"), id);
+        m.insert(QStringLiteral("title"), title);
+        m.insert(QStringLiteral("state"), state);
+        m.insert(QStringLiteral("listed"), state == QStringLiteral("published"));
+        m.insert(QStringLiteral("url"), QStringLiteral("https://example.invalid/") + id + QStringLiteral(".zip"));
+        return m;
+    };
+    QSettings().setValue(items_key, QVariantList{
+        make_item(QStringLiteral("it-a"), QStringLiteral("链接包甲.zip"), QStringLiteral("published")),
+        make_item(QStringLiteral("it-b"), QStringLiteral("链接包乙.zip"), QStringLiteral("published")),
+        make_item(QStringLiteral("it-c"), QStringLiteral("已撤丙.zip"), QStringLiteral("withdrawn"))
+    });
+    QSettings().setValue(stars_key, QStringList{
+        QStringLiteral("it-a"), QStringLiteral("it-b"), QStringLiteral("it-c")});
+
+    bool allow = false;
+    QString last_prompt;
+    falcon::desktop::LibraryPage page;
+    page.set_confirm_withdraw_for_test([&](const QString& prompt) {
+        last_prompt = prompt;
+        return allow;
+    });
+    page.open(QStringLiteral("share-management"), {}, 0);
+    settle(page);
+
+    // compact 卡新增「详情」入口，可进详情
+    auto* detail_btn = nav_button(page, QStringLiteral("详情"));
+    ASSERT_NE(detail_btn, nullptr);
+    detail_btn->click();
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    EXPECT_EQ(page.property("route").toString(), QStringLiteral("resource"));
+    auto* back = nav_button(page, QStringLiteral("返回"));
+    ASSERT_NE(back, nullptr);
+    back->click();
+    QApplication::processEvents();
+
+    QList<QPushButton*> withdraw_buttons;
+    for (auto* b : page.findChildren<QPushButton*>()) {
+        if (b->text() == QStringLiteral("撤销") && b->isVisibleTo(&page)) withdraw_buttons.append(b);
+    }
+    ASSERT_FALSE(withdraw_buttons.isEmpty());
+
+    // No：状态与收藏都不变
+    allow = false;
+    withdraw_buttons.first()->click();
+    EXPECT_FALSE(last_prompt.isEmpty());
+    EXPECT_TRUE(last_prompt.contains(QStringLiteral("失效")));
+    auto items = QSettings().value(items_key).toList();
+    bool still_published_a = false;
+    for (const auto& v : items) {
+        const auto m = v.toMap();
+        if (m.value(QStringLiteral("id")).toString() == QStringLiteral("it-a")) {
+            still_published_a = m.value(QStringLiteral("state")).toString() == QStringLiteral("published");
+        }
+    }
+    EXPECT_TRUE(still_published_a);
+    EXPECT_TRUE(QSettings().value(stars_key).toStringList().contains(QStringLiteral("it-a")));
+
+    // 对 it-a 所在卡的「撤销」点 Yes（找到按钮所在行/卡含「链接包甲」或直接按条目逐个找：
+    // 通过 handler 提示内容匹配「链接包甲」来只放行甲）
+    allow = true;
+    bool withdraw_done = false;
+    page.set_confirm_withdraw_for_test([&](const QString& prompt) {
+        last_prompt = prompt;
+        return prompt.contains(QStringLiteral("链接包甲"));
+    });
+    for (auto* btn : withdraw_buttons) {
+        btn->click();
+        QApplication::processEvents();
+        for (const auto& v : QSettings().value(items_key).toList()) {
+            const auto m = v.toMap();
+            if (m.value(QStringLiteral("id")).toString() == QStringLiteral("it-a")
+                && m.value(QStringLiteral("state")).toString() == QStringLiteral("withdrawn")) {
+                withdraw_done = true;
+            }
+        }
+        if (withdraw_done) break;
+    }
+    EXPECT_TRUE(withdraw_done);
+    EXPECT_FALSE(QSettings().value(stars_key).toStringList().contains(QStringLiteral("it-a")));
+
+    // favorites 只显示 published 且仍在 stars 的项：it-c 虽在 stars 但已 withdrawn 不得出现
+    page.open(QStringLiteral("favorites"));
+    settle(page);
+    bool withdrawn_visible = false;
+    bool published_visible = false;
+    for (const auto* label : page.findChildren<QLabel*>()) {
+        if (!label->isVisibleTo(&page)) continue;
+        if (label->text() == QStringLiteral("已撤丙.zip")) withdrawn_visible = true;
+        if (label->text() == QStringLiteral("链接包乙.zip")) published_visible = true;
+    }
+    EXPECT_FALSE(withdrawn_visible) << "已撤销项不得在「我的收藏」残留";
+    EXPECT_TRUE(published_visible);
+
+    QSettings().remove(items_key);
+    QSettings().remove(stars_key);
+}
+
 TEST(Workspace, SettingsSearchAndDirectNavigation)
 {
     falcon::desktop::SettingsPage page;
