@@ -683,8 +683,8 @@ private:
 
 TEST(MixedProtocolBudgetIntegrationTest,
      HttpHlsAndNativeBitTorrentSessionsProgressUnderSharedBudgetsWithSlowDisk) {
-    constexpr char http_body[] = "http-shared-budget-payload-12345";
-    constexpr char hls_body[] = "hls-shared-budget-payload-123456";
+    constexpr char http_body[] = "http-109a-budget-payload-0123456";
+    constexpr char hls_body[] = "hls-109a-budget-payload-01234567";
     static_assert(sizeof(http_body) - 1 == 32);
     static_assert(sizeof(hls_body) - 1 == 32);
 
@@ -808,6 +808,185 @@ TEST(MixedProtocolBudgetIntegrationTest,
               3U);
     std::error_code ec;
     std::filesystem::remove_all(output_dir, ec);
+}
+
+
+TEST(MixedProtocolBudget109aTest, SlowDiskSharedBudgetsAndBackendCapabilityReport) {
+    constexpr char http_body[] = "http-109a-budget-payload-0123456";
+    constexpr char hls_body[] = "hls-109a-budget-payload-01234567";
+    static_assert(sizeof(http_body) - 1 == 32);
+    static_assert(sizeof(hls_body) - 1 == 32);
+
+    LocalHttpServer origin;
+    origin.add_file("/http109a.bin",
+        std::vector<std::uint8_t>(http_body, http_body + sizeof(http_body) - 1),
+        "application/octet-stream");
+    ASSERT_TRUE(origin.start());
+
+    const std::string playlist = "#EXTM3U\n#EXTINF:1,p\np.ts\n#EXT-X-ENDLIST\n";
+    auto hls_fetcher = [&](const std::string& url,
+        const protocols::HlsTransferSession::ChunkSink& sink,
+        const protocols::HlsTransferSession::Cancelled& cancelled) {
+        if (cancelled()) return;
+        const std::string data = url.find(".m3u8") != std::string::npos ? playlist : std::string(hls_body, 32);
+        ASSERT_TRUE(sink(reinterpret_cast<const std::uint8_t*>(data.data()), data.size()));
+    };
+
+    EngineConfig config;
+    config.max_concurrent_tasks = 3;
+    config.max_active_data_flows = 2;
+    config.max_data_flows_per_task = 1;
+    config.max_data_flows_per_host = 2;
+    config.max_buffered_write_bytes = 64;
+    config.write_buffer_low_watermark = 32;
+    config.global_speed_burst = 128;
+    DownloadEngine engine(config);
+    engine.register_handler(protocols::create_http_handler());
+    engine.register_handler(std::make_unique<protocols::HLSHandler>(hls_fetcher));
+    auto observation = std::make_shared<MixedBudgetObservation>();
+    engine.register_handler(std::make_unique<BudgetBtHandler>(observation));
+
+    const auto write_hits_before =
+        detail::injection_hit_count(detail::InjectPoint::TransferWriteDelay);
+    detail::ScopedInjection slow_disk(detail::InjectPoint::TransferWriteDelay);
+
+    const auto out_dir = std::filesystem::temp_directory_path() /
+        ("fmx109a-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(out_dir);
+    std::vector<DownloadTask::Ptr> tasks;
+    const std::vector<std::string> urls = {
+        origin.base_url() + "/http109a.bin",
+        origin.base_url() + "/playlist.m3u8",
+        "bt-budget://swarm/file109a",
+    };
+    std::atomic<bool> watching{true};
+    std::atomic<size_t> peak_flows{0};
+    std::atomic<size_t> peak_pending{0};
+    for (size_t i = 0; i < urls.size(); ++i) {
+        DownloadOptions options;
+        options.resume_enabled = false;
+        options.max_connections = 1;
+        options.output_directory = out_dir.string();
+        options.output_filename = "t" + std::to_string(i) + ".bin";
+        auto task = engine.add_task(urls[i], options);
+        ASSERT_NE(task, nullptr);
+        ASSERT_TRUE(engine.start_task(task->id()));
+        tasks.push_back(task);
+    }
+    std::thread watcher([&] {
+        while (watching.load()) {
+            std::shared_ptr<DataFlowBudget> fl;
+            std::shared_ptr<PendingWriteBudget> pe;
+            {
+                std::lock_guard<std::mutex> lk(observation->mutex);
+                fl = observation->flows; pe = observation->pending;
+            }
+            if (fl) {
+                auto p = peak_flows.load();
+                while (p < fl->active() && !peak_flows.compare_exchange_weak(p, fl->active())) {}
+            }
+            if (pe) {
+                auto p = peak_pending.load();
+                while (p < pe->used_bytes() && !peak_pending.compare_exchange_weak(p, pe->used_bytes())) {}
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    });
+    for (const auto& t : tasks) {
+        ASSERT_TRUE(t->wait_for(std::chrono::seconds(30)));
+        ASSERT_EQ(t->status(), TaskStatus::Completed) << t->error_message();
+        EXPECT_EQ(t->downloaded_bytes(), 32u);
+    }
+    engine.wait_all();
+    watching.store(false);
+    watcher.join();
+
+    std::shared_ptr<DataFlowBudget> flows;
+    std::shared_ptr<PendingWriteBudget> pending;
+    std::shared_ptr<BandwidthBudget> bandwidth;
+    {
+        std::lock_guard<std::mutex> lk(observation->mutex);
+        flows = observation->flows; pending = observation->pending; bandwidth = observation->bandwidth;
+    }
+    ASSERT_TRUE(flows && pending && bandwidth);
+    EXPECT_LE(peak_flows.load(), 2u);
+    EXPECT_LE(pending->peak_bytes(), pending->limit_bytes());
+    EXPECT_LE(peak_pending.load(), pending->limit_bytes());
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while ((flows->active() != 0 || flows->waiting() != 0 || pending->used_bytes() != 0) &&
+           std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_EQ(flows->active(), 0u);
+    EXPECT_EQ(flows->waiting(), 0u);
+    EXPECT_EQ(pending->used_bytes(), 0u);
+    EXPECT_GT(bandwidth->consumed_bytes(), 0u);
+    EXPECT_GE(detail::injection_hit_count(detail::InjectPoint::TransferWriteDelay) - write_hits_before, 3u);
+
+    // 记录三种后端在 TransferSession 层声明的预算能力（不支持项显式记录）
+    protocols::HttpHandler http_h;
+    TransferSessionParameters hp;
+    hp.task = {"cap-http", 1}; hp.generation = 1;
+    hp.url = origin.base_url() + "/http109a.bin";
+    hp.options.resume_enabled = false;
+    auto http_s = http_h.create_session(hp);
+    protocols::HLSHandler hls_h(hls_fetcher);
+    TransferSessionParameters sp = hp;
+    sp.task = {"cap-hls", 2}; sp.url = origin.base_url() + "/playlist.m3u8";
+    auto hls_s = hls_h.create_session(sp);
+    TransferSessionParameters bp = hp;
+    bp.task = {"cap-bt", 3};
+    protocols::BitTorrentTransferSession bt_s(bp, [](const TransferSessionParameters&) {
+        return std::make_unique<BudgetBtNativeSession>();
+    });
+    ASSERT_NE(http_s, nullptr);
+    ASSERT_NE(hls_s, nullptr);
+    const auto hc = http_s->capabilities();
+    const auto sc = hls_s->capabilities();
+    const auto bc = bt_s.capabilities();
+    EXPECT_FALSE(bc.per_flow_budget);
+    EXPECT_FALSE(bc.pending_write_backpressure);
+    EXPECT_TRUE(bc.session_rate_limit);
+
+    if (const char* report_env = std::getenv("FALCON_WRITE_BUDGET_REPORT")) {
+        std::ofstream out(report_env, std::ios::binary | std::ios::trunc);
+        auto bstr = [](bool v) { return v ? "true" : "false"; };
+        out << "{\n"
+            << "  \"item\": \"DLC-109a\",\n"
+            << "  \"platform\": \"Windows x64 MSVC Debug\",\n"
+            << "  \"shared_limits\": {\n"
+            << "    \"max_active_data_flows\": " << config.max_active_data_flows << ",\n"
+            << "    \"max_data_flows_per_task\": " << config.max_data_flows_per_task << ",\n"
+            << "    \"max_buffered_write_bytes\": " << config.max_buffered_write_bytes << ",\n"
+            << "    \"global_speed_burst\": " << config.global_speed_burst << "\n  },\n"
+            << "  \"observed\": {\n"
+            << "    \"peak_flows\": " << peak_flows.load() << ",\n"
+            << "    \"flow_active_end\": " << flows->active() << ",\n"
+            << "    \"flow_waiting_end\": " << flows->waiting() << ",\n"
+            << "    \"pending_peak_bytes\": " << pending->peak_bytes() << ",\n"
+            << "    \"pending_peak_observed_bytes\": " << peak_pending.load() << ",\n"
+            << "    \"pending_used_end\": " << pending->used_bytes() << ",\n"
+            << "    \"bandwidth_consumed_bytes\": " << bandwidth->consumed_bytes() << "\n  },\n"
+            << "  \"budget_support\": {\n"
+            << "    \"http\": {\"per_flow_budget\": " << bstr(hc.per_flow_budget)
+            << ", \"session_rate_limit\": " << bstr(hc.session_rate_limit)
+            << ", \"pending_write_backpressure\": " << bstr(hc.pending_write_backpressure) << "},\n"
+            << "    \"hls\": {\"per_flow_budget\": " << bstr(sc.per_flow_budget)
+            << ", \"session_rate_limit\": " << bstr(sc.session_rate_limit)
+            << ", \"pending_write_backpressure\": " << bstr(sc.pending_write_backpressure) << "},\n"
+            << "    \"bittorrent\": {\"per_flow_budget\": " << bstr(bc.per_flow_budget)
+            << ", \"session_rate_limit\": " << bstr(bc.session_rate_limit)
+            << ", \"pending_write_backpressure\": " << bstr(bc.pending_write_backpressure) << "}\n"
+            << "  },\n"
+            << "  \"unsupported_notes\": [\n"
+            << "    \"BitTorrent per-flow flow lease and core pending-write backpressure are unsupported by design (libtorrent native piece scheduling); session rate limit and wire-byte global bandwidth accounting are supported.\",\n"
+            << "    \"BitTorrent native engine in this budget stress fixture is driven via BitTorrentTransferSession adapter (native fake driver), while HTTP and HLS use real handler sessions.\"\n"
+            << "  ]\n"
+            << "}\n";
+    }
+
+    std::error_code ec;
+    std::filesystem::remove_all(out_dir, ec);
 }
 
 } // namespace

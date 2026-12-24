@@ -281,7 +281,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 
 #### DLC-109 · 最终验收
 
-- [ ] DLC-109a [P1] 复测混合协议资源预算（前置 103f、104k）。**验收**　HTTP、HLS、BT 在慢盘下均能推进，峰值不超过声明的配额，结束后租约和待写额度归零；记录后端不支持的预算类型。
+- [x] DLC-109a [P1] 复测混合协议资源预算（前置 103f、104k）。**验收**　HTTP、HLS、BT 在慢盘下均能推进，峰值不超过声明的配额，结束后租约和待写额度归零；记录后端不支持的预算类型。验证：新增 `MixedProtocolBudget109aTest.SlowDiskSharedBudgetsAndBackendCapabilityReport`（CTest label `DLC-109a`，挂 `falcon_integration_tests`）：经 `ScopedInjection(TransferWriteDelay)` 注入慢写，引擎级配置并发 3、全局活跃流上限 2、单任务流上限 1、待写缓冲上限 64 B、低水位 32 B、带宽突发 128 B，HTTP（真 handler 会话）、HLS（真 handler 会话）与 BT（`BitTorrentTransferSession` 适配器驱动 native 夹具）三任务并发全部推进到 `Completed` 且各 32 B 成品正确，慢写注入命中 ≥3 次；实测流峰值 2（≤2）、待写峰值 40 B（≤64 B）、带宽消耗 136 B，结束后流 active/waiting 均 0、待写 `used_bytes()` 为 0。能力记录从三个会话实际 `capabilities()` 读取：HTTP `{per_flow:true, rate:true, write_bp:true}`、HLS `{false,false,false}`（HLS 内部仍自管租约/预留但声明位为 false，如实记录）、BT `{per_flow:false, rate:true, write_bp:false}`（不支持逐流租约与核心待写背压，支持会话限速与 wire 字节全局带宽扣减），连同观测峰值写入 [报告 JSON](docs/performance/mixed-budget-109a-report.json)。CTest 2 项（含重复登记项）全过。
 - [ ] DLC-109b [P1] 对照重构前基线复测 HTTP 性能（前置 079、105d）。**验收**　固定文件、网络、磁盘条件，分别记录普通流、单源分段、多源择一和多源分片的耗时、有效吞吐、重复字节与摘要，解释回退原因。
 - [ ] DLC-109c [P1] 将架构验收接入跨平台 CI（前置 108a、108b、108c、109a、109b、106d）。**验收**　Windows、Linux、macOS 分别输出构建配置、实际运行的 DLC 用例和失败日志；必测项零匹配或被跳过时不能通过。
 - [ ] DLC-109d [P1] 按最终源码更新架构图与验收记录（前置 109c）。**验收**　核对应用装配、执行路径、写入恢复及 SDK 依赖方向，附三平台通过的提交号和报告链接；未来试验能力与已交付能力分开标注。

@@ -1,0 +1,28 @@
+{
+  "item": "DLC-109a",
+  "platform": "Windows x64 MSVC Debug",
+  "shared_limits": {
+    "max_active_data_flows": 2,
+    "max_data_flows_per_task": 1,
+    "max_buffered_write_bytes": 64,
+    "global_speed_burst": 128
+  },
+  "observed": {
+    "peak_flows": 2,
+    "flow_active_end": 0,
+    "flow_waiting_end": 0,
+    "pending_peak_bytes": 40,
+    "pending_peak_observed_bytes": 32,
+    "pending_used_end": 0,
+    "bandwidth_consumed_bytes": 136
+  },
+  "budget_support": {
+    "http": {"per_flow_budget": true, "session_rate_limit": true, "pending_write_backpressure": true},
+    "hls": {"per_flow_budget": false, "session_rate_limit": false, "pending_write_backpressure": false},
+    "bittorrent": {"per_flow_budget": false, "session_rate_limit": true, "pending_write_backpressure": false}
+  },
+  "unsupported_notes": [
+    "BitTorrent per-flow flow lease and core pending-write backpressure are unsupported by design (libtorrent native piece scheduling); session rate limit and wire-byte global bandwidth accounting are supported.",
+    "BitTorrent native engine in this budget stress fixture is driven via BitTorrentTransferSession adapter (native fake driver), while HTTP and HLS use real handler sessions."
+  ]
+}

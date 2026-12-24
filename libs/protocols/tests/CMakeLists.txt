@@ -571,6 +571,10 @@ if(TARGET falcon_integration_tests)
         TEST_FILTER "MixedProtocolBudgetIntegrationTest.*"
         PROPERTIES LABELS DLC-057
     )
+    gtest_discover_tests(falcon_integration_tests
+        TEST_FILTER "MixedProtocolBudget109aTest.*"
+        PROPERTIES LABELS DLC-109a
+    )
 endif()
 
 if(TARGET falcon_http_tests AND FALCON_ENABLE_ED2K AND FALCON_ENABLE_HTTP AND CURL_FOUND)
