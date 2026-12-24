@@ -7,6 +7,7 @@ class QLabel;
 #include <QWidget>
 #include <QMap>
 #include <QVariant>
+#include <QSet>
 #include "services/account_client.hpp"
 #include "services/nearby_browser.hpp"
 
@@ -22,6 +23,8 @@ class MessagesPage final : public QWidget {
 public:
     explicit MessagesPage(QWidget* parent = nullptr);
     void set_contacts(const QList<FriendUser>& users);
+    /// 设置云端 friends_loaded 明确返回的离线好友集合（本地好友 online=false 不进入）
+    QList<FriendUser> contacts() const { return users_; }
     void select_contact(const QString& id);
     void receive(const QString& id, const QString& text);
     void set_account_state(bool enabled, bool signed_in);
@@ -55,6 +58,7 @@ private:
     QPlainTextEdit* editor_;
     QLineEdit* search_;
     QList<FriendUser> users_;
+    QSet<QString> offline_known_;
     QMap<QString, QList<Message>> history_;
     QMap<QString, int> unread_;
     QMap<QString, QString> drafts_;

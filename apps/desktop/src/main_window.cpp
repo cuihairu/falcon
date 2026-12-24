@@ -1809,6 +1809,14 @@ void MainWindow::create_pages()
         messages_->set_contacts(contacts);
     });
     connect(friends_page, &proto::FriendsPage::chat_requested, this, [this](const QString& id) {
+        // UIP-050：云端好友未返回前先同步填本地好友（合并已缓存云端联系人）再选会话
+        QList<FriendUser> contacts = messages_->contacts();
+        for (const auto& local : LocalStore::instance().friends()) {
+            bool found = false;
+            for (const auto& c : contacts) if (c.falcon_id == local.id) { found = true; break; }
+            if (!found) contacts.append(FriendUser{local.id, local.name, false});
+        }
+        messages_->set_contacts(contacts);
         open_workspace_page("messages");
         messages_->select_contact(id);
     });

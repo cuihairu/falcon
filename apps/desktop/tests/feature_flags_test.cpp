@@ -1,9 +1,11 @@
 // Verify the collapsible sections, login boundary, workspace and persistent feature flags.
 #include "services/nearby_browser.hpp"
 #include "widgets/toast_host.hpp"
+#include "widgets/ui_components.hpp"
 #include "widgets/top_bar.hpp"
 #include "pages/download_page.hpp"
 #include "pages/upload_page.hpp"
+#include "pages/social_pages.hpp"
 #include "utils/format_utils.hpp"
 #include <QComboBox>
 #include <QDateEdit>
@@ -1748,6 +1750,75 @@ TEST(UploadPageSeedColumns, KindSwitchChangesHeadersVisibilityAndRatioProgress)
     EXPECT_EQ(visible_headers(), normal_headers);
     EXPECT_TRUE(table->isColumnHidden(6));
     EXPECT_TRUE(table->isColumnHidden(7));
+}
+
+TEST(MessagesThreadHeader, ContactSelectedBeforeCloudFriendsHaveHeaderFallback)
+{
+    // 单元层：users_ 为空时直接 select_contact 也有昵称标签兜底
+    {
+        falcon::desktop::MessagesPage page;
+        page.resize(960, 640);
+        page.set_account_state(true, true);
+        settle(page);
+        page.select_contact(QStringLiteral("pending-fid-9"));
+        bool fallback_found = false;
+        for (const auto* w : page.findChildren<QWidget*>()) {
+            if (w->objectName() == QStringLiteral("workspaceStrong")
+                && (w->accessibleName() == QStringLiteral("pending-fid-9")
+                    || w->property("text").toString() == QStringLiteral("pending-fid-9"))) {
+                fallback_found = true;
+            }
+        }
+        EXPECT_TRUE(fallback_found) << "users_ 未命中时应以 current_ 渲染昵称标签";
+    }
+
+    // 页面集成：本地好友在 LocalStore，云端 friends_loaded 尚未返回 → 点「发消息」后立即有昵称
+    const QString fid = QStringLiteral("local-friend-uip050");
+    falcon::desktop::LocalStore::instance().remove_friend(fid);
+    falcon::desktop::Friend item;
+    item.id = fid;
+    item.name = QStringLiteral("本地好友小周");
+    item.device_count = 1;
+    ASSERT_TRUE(falcon::desktop::LocalStore::instance().add_friend(item));
+
+    QTemporaryDir store_dir;
+    const QString store_path = store_dir.filePath(QStringLiteral("account.json"));
+    {
+        QJsonObject obj;
+        obj.insert(QStringLiteral("falcon_id"), QStringLiteral("self-fid"));
+        obj.insert(QStringLiteral("refresh_token"), QStringLiteral("rt-self"));
+        QFile f(store_path);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(QJsonDocument(obj).toJson());
+    }
+    QSettings().setValue(QStringLiteral("desktop/account_feature_enabled"), true);
+    {
+        falcon::desktop::MainWindow window;
+        window.show();
+        settle(window);
+        MainWindowTestPeer::set_account_feature(window, true);
+        MainWindowTestPeer::inject_account_store(window, store_path);
+        ASSERT_TRUE(MainWindowTestPeer::account_signed_in(window));
+
+        auto* friends_page = window.findChild<falcon::desktop::proto::FriendsPage*>();
+        ASSERT_NE(friends_page, nullptr);
+        bool ok = QMetaObject::invokeMethod(friends_page, "chat_requested",
+                                            Qt::DirectConnection, Q_ARG(QString, fid));
+        ASSERT_TRUE(ok);
+        QApplication::processEvents();
+
+        bool nick_found = false;
+        for (const auto* w : window.findChildren<QWidget*>()) {
+            if (!w->isVisibleTo(&window)) continue;
+            if (w->objectName() == QStringLiteral("workspaceStrong")
+                && w->accessibleName() == QStringLiteral("本地好友小周")) {
+                nick_found = true;
+            }
+        }
+        EXPECT_TRUE(nick_found) << "云端好友未返回前会话头必须已显示本地好友昵称";
+        MainWindowTestPeer::quit(window);
+    }
+    falcon::desktop::LocalStore::instance().remove_friend(fid);
 }
 
 int main(int argc, char** argv)

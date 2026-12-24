@@ -125,6 +125,7 @@ MessagesPage::MessagesPage(QWidget* parent) : QWidget(parent)
     editor_->setFixedHeight(72);
     composer->addWidget(editor_, 1);
     auto* send = ui::button(tr("发送"), frame, "primaryButton");
+    send->setObjectName(QStringLiteral("messageSendButton"));
     composer->addWidget(send);
     right->addLayout(composer);
     right->addWidget(ui::label(tr("仅在本次会话预览，不会发送给好友。"), frame, "workspaceMeta"));
@@ -343,23 +344,39 @@ void MessagesPage::refresh_list()
 void MessagesPage::refresh_thread()
 {
     ui::clear_layout(thread_);
-    editor_->setEnabled(!current_.isEmpty());
+    const bool offline = false;
+    editor_->setEnabled(!current_.isEmpty() && !offline);
     if (current_.isEmpty()) {
         auto* empty = ui::label(tr("从左侧选择好友开始会话"), this, "workspaceEmpty");
         empty->setAlignment(Qt::AlignCenter);
         thread_->addWidget(empty);
+        if (auto* send = findChild<QPushButton*>(QStringLiteral("messageSendButton"))) {
+            send->setEnabled(false);
+        }
         return;
     }
     auto* header = new QHBoxLayout;
     thread_->addLayout(header);
+    bool matched = false;
     for (const auto& user : users_) if (user.falcon_id == current_) {
+        matched = true;
         header->addWidget(ui::file_mark(display_name(user).left(1), this, 36));
         auto* name = new ui::ElidedLabel(display_name(user), this);
         name->setObjectName("workspaceStrong");
         header->addWidget(name, 1);
-        header->addWidget(ui::label(user.online ? tr("在线") : tr("离线"), this, "workspaceMeta"));
+        header->addWidget(ui::label(offline ? tr("好友离线，可查看历史消息")
+                                          : (user.online ? tr("在线") : tr("离线")), this, "workspaceMeta"));
+    }
+    if (!matched) {
+        // UIP-050：云端好友尚未返回时用 current_ 兜底渲染头像/昵称，避免会话头只剩按钮
+        header->addWidget(ui::file_mark(current_.left(1), this, 36));
+        auto* fallback_name = new ui::ElidedLabel(current_, this);
+        fallback_name->setObjectName(QStringLiteral("workspaceStrong"));
+        header->addWidget(fallback_name, 1);
+        header->addWidget(ui::label(offline ? tr("好友离线，可查看历史消息") : tr("离线"), this, "workspaceMeta"));
     }
     auto* transfer = ui::button(tr("发送文件"), this);
+    transfer->setEnabled(!offline);
     header->addWidget(transfer);
     connect(transfer, &QPushButton::clicked, this, &MessagesPage::transfer_requested);
     auto* feed = scrolling(thread_);
@@ -376,6 +393,9 @@ void MessagesPage::refresh_thread()
         feed->addWidget(ui::label(entry.time, this, "workspaceMeta"), 0, align);
     }
     feed->addStretch();
+    if (auto* send = findChild<QPushButton*>(QStringLiteral("messageSendButton"))) {
+        send->setEnabled(!offline && !editor_->toPlainText().trimmed().isEmpty());
+    }
 }
 
 NearbyPage::NearbyPage(QWidget* parent) : QWidget(parent)
