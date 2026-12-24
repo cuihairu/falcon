@@ -298,7 +298,14 @@ void SideBar::activate_cloud_page() { activate_page("cloud"); }
 void SideBar::activate_devices_page() { activate_page("cross-device"); }
 void SideBar::activate_nas_nodes_page() { activate_page("nas-nodes"); }
 void SideBar::activate_share_records_page() { activate_page("share-records"); }
-void SideBar::set_cross_device_visible(bool visible) { device_group_->setVisible(visible); }
+void SideBar::set_cross_device_visible(bool visible)
+{
+    // UIP-001：对齐原型 featDevices（app.js wireFeature 只隐 cross-device / nas-nodes），
+    // 附近设备、局域网资源与组头保持可见（组容器不隐藏）
+    device_group_->setVisible(true);
+    if (auto* cross = items_.value("cross-device")) cross->setVisible(visible);
+    if (auto* nas = items_.value("nas-nodes")) nas->setVisible(visible);
+}
 void SideBar::set_account_features_visible(bool visible)
 {
     account_enabled_ = visible;

@@ -142,7 +142,12 @@ TEST(SidebarFeatureFlags, GroupsHideIndependently)
                                              "我的关注", "我的收藏"}), 0);
     EXPECT_NE(nav_button(sidebar, "附近设备"), nullptr);
     sidebar.set_cross_device_visible(false);
-    EXPECT_EQ(visible_button_count(sidebar, {"附近设备", "跨设备", "我的设备", "设备与节点"}), 0);
+    // UIP-001：原型 featDevices 只隐 cross-device / nas-nodes；附近设备与组头保留
+    EXPECT_EQ(visible_button_count(sidebar, {"跨设备", "我的设备"}), 0);
+    EXPECT_NE(nav_button(sidebar, "附近设备"), nullptr);
+    EXPECT_EQ(visible_button_count(sidebar, {"设备与节点"}), 1);
+    sidebar.select_page("lan-resources");
+    EXPECT_NE(nav_button(sidebar, "局域网资源"), nullptr);
     sidebar.set_account_features_visible(true);
     EXPECT_NE(nav_button(sidebar, "消息"), nullptr);
     EXPECT_NE(nav_button(sidebar, "偏好设置"), nullptr);

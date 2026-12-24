@@ -1429,8 +1429,8 @@ void MainWindow::create_pages()
         settings.endGroup();
     });
     // Feature flags（todo F-FLAG-001）：「跨设备与节点」/「账号与分享」开关
-    // 即时生效 + 即时落盘（沿 clipboard 范式）。关闭即隐藏整组侧栏入口；
-    // 若当前正停在组内页面，跳回下载页，避免停在不可再进入的孤儿页。
+    // 即时生效 + 即时落盘（沿 clipboard 范式）。关闭只隐藏「跨设备」「我的设备」两项，
+    // 附近设备与局域网资源保留（UIP-001）；若当前正停在上述隐藏页，跳回下载页。
     connect(settings_page_, &SettingsPage::cross_device_feature_toggled, this,
             [this](bool enabled) {
                 side_bar_->set_cross_device_visible(enabled);
@@ -1441,8 +1441,7 @@ void MainWindow::create_pages()
                 settings.endGroup();
                 if (!enabled) {
                     const int current = content_stack_->currentIndex();
-                    if (content_stack_->currentWidget()->property("route") == "nearby" ||
-                        current == PAGE_CROSS_DEVICE || current == PAGE_NAS_NODES
+                    if (current == PAGE_CROSS_DEVICE || current == PAGE_NAS_NODES
                         || current == PAGE_NAS_WEB) {
                         content_stack_->setCurrentIndex(PAGE_DOWNLOAD);
                     }
