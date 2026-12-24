@@ -63,7 +63,6 @@ public:
 
     [[nodiscard]] bool supports_resume() const override { return false; }
 
-    [[nodiscard]] bool supports_segments() const override { return true; }
 
     [[nodiscard]] int priority() const override { return 45; }
 

@@ -7,7 +7,7 @@
 #include "rpc/websocket_frame.hpp"
 
 #include <falcon/download_engine.hpp>
-#include <falcon/legacy_test_session.hpp>
+#include "legacy_test_session.hpp"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>

@@ -15,7 +15,7 @@
 #include <falcon/download_engine.hpp>
 #include <falcon/download_task.hpp>
 #include <falcon/file_hash.hpp>
-#include <falcon/legacy_test_session.hpp>
+#include "legacy_test_session.hpp"
 #include <falcon/pull/segmented_puller.hpp>
 
 #include <atomic>

@@ -1,7 +1,7 @@
 #include "../src/application/download_task_service.hpp"
 
 #include <falcon/protocol_handler.hpp>
-#include <falcon/legacy_test_session.hpp>
+#include "legacy_test_session.hpp"
 #include <gtest/gtest.h>
 
 namespace {
@@ -41,12 +41,14 @@ TEST(DownloadTaskControlTest, ApplicationServiceCancelsExactlyOnce) {
     const auto first = service.control_task(task->id(), falcon::TaskCommandKind::Cancel);
     EXPECT_TRUE(std::holds_alternative<falcon::TaskId>(first));
     EXPECT_EQ(task->status(), falcon::TaskStatus::Cancelled);
-    EXPECT_EQ(handler_observer->cancel_calls, 1);
+    // DLC-104i：原生会话任务的取消只走代次谓词，不再调用旧 handler->cancel
+    EXPECT_EQ(handler_observer->cancel_calls, 0);
 
     const auto repeated = service.control_task(task->id(), falcon::TaskCommandKind::Cancel);
     EXPECT_TRUE(std::holds_alternative<
         falcon::daemon::application::TaskControlError>(repeated));
-    EXPECT_EQ(handler_observer->cancel_calls, 1);
+    // DLC-104i：原生会话任务的取消只走代次谓词，不再调用旧 handler->cancel
+    EXPECT_EQ(handler_observer->cancel_calls, 0);
 }
 
 } // namespace

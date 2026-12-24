@@ -2,7 +2,7 @@
 #include "daemon/task_recovery_service.hpp"
 
 #include <falcon/exceptions.hpp>
-#include <falcon/legacy_test_session.hpp>
+#include "legacy_test_session.hpp"
 #include <gtest/gtest.h>
 
 #include <atomic>

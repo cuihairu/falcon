@@ -1,5 +1,5 @@
 #include "json_rpc_server_coverage_test_common.hpp"
-#include <falcon/legacy_test_session.hpp>
+#include "legacy_test_session.hpp"
 
 namespace {
 

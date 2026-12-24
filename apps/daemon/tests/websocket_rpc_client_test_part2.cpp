@@ -9,7 +9,7 @@
 
 #include <falcon/detail/injection.hpp>
 #include <falcon/download_engine.hpp>
-#include <falcon/legacy_test_session.hpp>
+#include "legacy_test_session.hpp"
 #include <falcon/download_task.hpp>
 
 #include <csignal>

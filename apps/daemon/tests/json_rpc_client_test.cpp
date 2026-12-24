@@ -13,7 +13,7 @@
 #include <nlohmann/json.hpp>
 
 #include <falcon/download_engine.hpp>
-#include <falcon/legacy_test_session.hpp>
+#include "legacy_test_session.hpp"
 #include <falcon/download_task.hpp>
 
 #include <falcon/protocols/net/device_permission.hpp>  // DDC-008b/008c 能力门

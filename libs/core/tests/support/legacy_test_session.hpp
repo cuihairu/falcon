@@ -1,5 +1,7 @@
 #pragma once
 
+// Test-only support header (lives in libs/core/tests/support, never installed).
+
 // Shared test harness bridge: wraps a legacy IProtocolHandler (download/
 // pause/resume/cancel callbacks) in the TransferSession contract TaskManager
 // now requires.  Production code never includes this header — it exists so

@@ -36,7 +36,8 @@ public:
     [[nodiscard]] virtual FileInfo get_file_info(const std::string& url,
                                                   const DownloadOptions& options) = 0;
 
-    /// Start downloading a file
+    /// Legacy task/listener download entry. Not called by production TaskManager
+    /// (native TransferSession execution only); kept for external legacy handlers.
     /// @param task The download task
     /// @param listener Event listener for callbacks
     /// @throws NetworkException on network error
@@ -70,7 +71,6 @@ public:
     [[nodiscard]] virtual bool supports_resume() const { return false; }
 
     /// Check if protocol supports segmented download
-    [[nodiscard]] virtual bool supports_segments() const { return false; }
 
     /// Get handler priority (higher = preferred when multiple handlers match)
     [[nodiscard]] virtual int priority() const { return 0; }
@@ -82,9 +82,8 @@ public:
 class ITransferSessionProvider {
 public:
     virtual ~ITransferSessionProvider() = default;
-    /// Return null when a specific execution mode is not yet represented by
-    /// a native session. TaskManager then dispatches the handler's ordinary
-    /// path; providers become non-null-only when all modes have migrated.
+    /// Return a native session for the requested mode. Null or exception fails
+    /// the task explicitly; TaskManager never falls back to legacy download().
     [[nodiscard]] virtual std::unique_ptr<TransferSession> create_session(
         const TransferSessionParameters& parameters) = 0;
 };

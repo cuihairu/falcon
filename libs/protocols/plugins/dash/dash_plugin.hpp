@@ -30,7 +30,6 @@ public:
     [[nodiscard]] std::unique_ptr<TransferSession> create_session(
         const TransferSessionParameters& parameters) override;
     [[nodiscard]] bool supports_resume() const override { return false; }
-    [[nodiscard]] bool supports_segments() const override { return true; }
     [[nodiscard]] int priority() const override { return 46; }
 
 private:

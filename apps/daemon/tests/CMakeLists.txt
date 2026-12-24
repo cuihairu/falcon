@@ -455,3 +455,9 @@ if(NOT WIN32)
         DISCOVERY_TIMEOUT 30
     )
 endif()
+
+# DLC-104k: test-only legacy session harness lives outside installed headers
+get_property(_test_include_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(_tt IN LISTS _test_include_targets)
+    target_include_directories(${_tt} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/core/tests/support")
+endforeach()

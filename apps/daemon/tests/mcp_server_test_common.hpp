@@ -6,7 +6,7 @@
 
 #include <falcon/download_task.hpp>
 #include <falcon/protocol_handler.hpp>
-#include <falcon/legacy_test_session.hpp>
+#include "legacy_test_session.hpp"
 
 #include <atomic>
 #include <chrono>

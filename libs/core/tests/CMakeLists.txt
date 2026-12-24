@@ -39,6 +39,7 @@ function(add_test_includes target_name)
         PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/../src
             ${CMAKE_CURRENT_SOURCE_DIR}/..
+            ${CMAKE_CURRENT_SOURCE_DIR}/support
     )
 endfunction()
 
@@ -249,3 +250,17 @@ gtest_discover_tests(falcon_output_committer_tests PROPERTIES LABELS DLC-045)
 gtest_discover_tests(falcon_core_tests
     TEST_FILTER "NativeRegistryFactory104jTest.*"
     PROPERTIES LABELS DLC-104j)
+
+# DLC-104k: all core test targets can include test-only support headers (not installed)
+get_property(_core_support_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(_ct IN LISTS _core_support_targets)
+    target_include_directories(${_ct} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/support")
+endforeach()
+
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME DLC104k.LegacyBridgeAndInstallCheck
+        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_dlc104k.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../../.." "${CMAKE_CURRENT_BINARY_DIR}/.." "${CMAKE_COMMAND}")
+    set_tests_properties(DLC104k.LegacyBridgeAndInstallCheck PROPERTIES LABELS DLC-104k)
+endif()

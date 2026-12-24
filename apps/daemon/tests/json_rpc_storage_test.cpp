@@ -16,7 +16,7 @@
 #include <nlohmann/json.hpp>
 
 #include <falcon/download_engine.hpp>
-#include <falcon/legacy_test_session.hpp>
+#include "legacy_test_session.hpp"
 #include <falcon/download_task.hpp>
 
 #ifdef _WIN32

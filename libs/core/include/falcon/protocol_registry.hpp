@@ -71,7 +71,7 @@ public:
      */
     void register_handler(std::unique_ptr<IProtocolHandler> handler);
 
-    /// Register a session-native protocol without the legacy handler vtable.
+    /// Register a session-native protocol directly into the native factory table.
     void register_protocol(std::unique_ptr<ITransferProtocol> protocol);
 
     /// Register a native session factory directly (metadata + session factory).

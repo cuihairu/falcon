@@ -2,7 +2,7 @@
 // Links against all four libraries via the compatibility target.
 
 #include <falcon/download_engine.hpp>
-#include <falcon/legacy_test_session.hpp>
+#include "legacy_test_session.hpp"
 #include <falcon/download_task.hpp>
 #include <falcon/event_listener.hpp>
 #include <falcon/exceptions.hpp>
