@@ -1062,14 +1062,19 @@ QWidget* SettingsPage::create_playback_section_widget()
 
     auto buffer = add_settings_row(this, layout, tr("可播放缓冲阈值"));
     playback_buffer_spin_ = new QSpinBox(this);
+    playback_buffer_spin_->setObjectName(QStringLiteral("playbackBufferSpin"));
     playback_buffer_spin_->setRange(1, 60);
     playback_buffer_spin_->setValue(5);
     playback_buffer_spin_->setSuffix(tr(" 秒"));
+    // UIP-016：全仓只写不读，禁用并如实注明未生效（不伪装生效）
+    playback_buffer_spin_->setEnabled(false);
+    playback_buffer_spin_->setToolTip(tr("当前直接调起外部播放器，缓冲阈值暂未生效"));
     buffer.row->addWidget(playback_buffer_spin_);
 
     auto* note = new QLabel(
         tr("支持 MP4（faststart / fragmented）、MKV、TS / m3u8；播放走所选播放器。"
-           "moov 在尾的 MP4 需更多缓冲。点击任务行的播放按钮即调起此处选择的播放器。"), this);
+           "moov 在尾的 MP4 需更多缓冲。点击任务行的播放按钮即调起此处选择的播放器。"
+           "当前直接调起外部播放器，缓冲阈值暂未生效。"), this);
     note->setObjectName("summaryCaption");
     note->setWordWrap(true);
     layout->addSpacing(16);

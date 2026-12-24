@@ -1051,7 +1051,8 @@ QWidget* DownloadPage::task_actions(const TaskRecord& record, QWidget* parent)
         play->setObjectName("taskPlayButton");
         play->setIcon(icons::themed(icons::Id::Play, icons::ColorRole::Accent));
         play->setAutoRaise(true);
-        play->setToolTip(tr("边下边播"));
+        play->setToolTip(tr("边下边播 · 已下载 %1%")
+                             .arg(qBound(0, qRound(record.snapshot.progress * 100.0), 100)));
         play->setAccessibleName(play->toolTip());
         play->setCursor(Qt::PointingHandCursor);
         connect(play, &QToolButton::clicked, this, [this, id] {

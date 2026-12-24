@@ -1,4 +1,5 @@
 #include "pages/settings_page.hpp"
+#include "pages/download_page.hpp"
 #include "services/diagnostics_store.hpp"
 #include "services/diagnostics_uploader.hpp"
 
@@ -401,6 +402,40 @@ TEST(DiagnosticsUploader, FailedUploadRetriesWhenServiceReturns) {
     const QJsonObject sent =
         QJsonDocument::fromJson(server.bodies.value(0)).object();
     EXPECT_EQ(sent.value(QStringLiteral("id")).toString(), QStringLiteral("stall-retry"));
+}
+
+TEST(DiagnosticsSettingsPage, PlaybackBufferSpinHonestAndPlayTooltipShowsProgress) {
+    QSettings().setValue(QStringLiteral("playback/stream_enabled"), true);
+    {
+        falcon::desktop::SettingsPage page;
+        auto* spin = page.findChild<QSpinBox*>(QStringLiteral("playbackBufferSpin"));
+        ASSERT_NE(spin, nullptr);
+        EXPECT_FALSE(spin->isEnabled()) << "未生效的缓冲阈值必须禁用";
+        EXPECT_TRUE(spin->toolTip().contains(QString::fromUtf8("缓冲阈值暂未生效")));
+        bool note_found = false;
+        for (const auto* label : page.findChildren<QLabel*>()) {
+            if (label->text().contains(QString::fromUtf8("当前直接调起外部播放器，缓冲阈值暂未生效"))) {
+                note_found = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(note_found);
+    }
+
+    falcon::desktop::DownloadPage page;
+    falcon::daemon::rpc::TaskSnapshot snap;
+    snap.id = 42;
+    snap.url = "https://example.com/movie.mp4";
+    snap.output_path = "C:/downloads/movie.mp4";
+    snap.status = falcon::TaskStatus::Downloading;
+    snap.total_bytes = 1000;
+    snap.downloaded_bytes = 420;
+    snap.progress = 0.42;
+    page.update_tasks({snap});
+    const auto buttons = page.findChildren<QAbstractButton*>(QStringLiteral("taskPlayButton"));
+    ASSERT_FALSE(buttons.isEmpty());
+    EXPECT_TRUE(buttons.first()->toolTip().contains(QString::fromUtf8("边下边播 · 已下载 42%")))
+        << buttons.first()->toolTip().toStdString();
 }
 
 int main(int argc, char** argv) {
