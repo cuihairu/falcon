@@ -116,7 +116,7 @@ void SettingsPage::reset_to_defaults()
     // Trash defaults（保留 7 天自动清理）
     trash_retention_spin_->setValue(7);
 
-    // Completion action default (3 = 仅显示通知)
+    // Completion action default (3 = notify only)
     completion_action_combo_->setCurrentIndex(
         qMax(0, completion_action_combo_->findData(3)));
 
@@ -166,12 +166,12 @@ void SettingsPage::reset_to_defaults()
         emit task_view_grid_changed(true);
     }
 
-    // UIP-017：补齐重置断层——静默 setter 不驱动外部/分段，显式恢复默认并回发信号
+    // UIP-017: close reset gaps - silent setters do not drive external/segmented state, explicitly restore defaults and emit signals
     set_startup_page(0);
     set_close_to_tray_enabled(true);
     if (float_policy_combo_) {
-        // 不阻断 currentIndexChanged：同步自持久化 float_policy=1、分段高亮与 float_widget_toggled
-        float_policy_combo_->setCurrentIndex(1);  // 默认「总显示」
+        // do not block currentIndexChanged: self-persist float_policy=1, segmented highlight and float_widget_toggled
+        float_policy_combo_->setCurrentIndex(1);  // default always-show
     }
 
     {
@@ -180,7 +180,7 @@ void SettingsPage::reset_to_defaults()
         settings.setValue(QStringLiteral("general/close_to_tray"), true);
         settings.setValue(QStringLiteral("desktop/file_manager_entry_enabled"), false);
         settings.setValue(QStringLiteral("float_policy"), 1);
-        // 播放组默认：系统默认播放器（index 0）、自定义路径空、边下边播开、缓冲阈值 5s
+        // playback defaults: system default player (index 0), empty custom path, stream while downloading on, buffer threshold 5s
         settings.setValue(QStringLiteral("playback/player"), 0);
         settings.setValue(QStringLiteral("playback/custom_path"), QString());
         settings.setValue(QStringLiteral("playback/stream_enabled"), true);
@@ -195,7 +195,7 @@ void SettingsPage::reset_to_defaults()
     emit account_feature_toggled(true);
     emit stats_bar_toggled(true);
 
-    // 末尾走 apply_settings 落盘（settings_changed → MainWindow save_settings/apply 等）
+    // end by calling apply_settings to persist (settings_changed -> MainWindow save_settings/apply etc.)
     apply_settings();
 }
 

@@ -56,7 +56,7 @@ public:
     [[nodiscard]] FileInfo get_file_info(const std::string& url,
                                          const DownloadOptions& options) override;
 
-    /// DLC-104d：旧影子任务分支已删除；生产执行只经 create_session 原生委托。
+    /// DLC-104d: legacy shadow task branch removed; production execution only via native create_session delegation.
     void download(DownloadTask::Ptr task, IEventListener* listener) override;
     [[nodiscard]] std::unique_ptr<TransferSession> create_session(
         const TransferSessionParameters& parameters) override;
@@ -97,7 +97,7 @@ private:
      */
     std::string base64_decode(const std::string& encoded);
 
-    // ProtocolRegistry 用于原生会话委托
+    // ProtocolRegistry used for native session delegation
     ProtocolRegistry* registry_ = nullptr;
 };
 

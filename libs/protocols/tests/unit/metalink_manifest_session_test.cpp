@@ -1,6 +1,6 @@
 /**
  * @file metalink_manifest_session_test.cpp
- * @brief DLC-104f：Metalink 清单获取原生会话契约测试
+ * @brief DLC-104f: Metalink manifest fetch native session contract tests
  */
 
 #include "metalink_handler.hpp"
@@ -256,7 +256,7 @@ TEST(MetalinkManifestSessionTest, CancelDuringManifestFetchCreatesNoMirrorSessio
 
 namespace {
 
-/// 包装真实 HttpHandler：原生子会话原样转发，旧 download 计数必须为 0。
+/// Wraps real HttpHandler: forwards native child session as-is; legacy download count must be 0.
 class NativeMirrorHttpWrapper final : public falcon::IProtocolHandler,
                                       public falcon::ITransferSessionProvider {
 public:
@@ -306,7 +306,7 @@ TEST(MetalinkMirrorSessionTest, FirstMirrorHashMismatchSwitchesAndPublishesOnceW
     good.headers.emplace_back("Content-Length", std::to_string(good_body.size()));
     server.set_response("/good.bin", good);
 
-    // 本地 meta4 文档：镜像 1 排在前面但 sha-256 不符，镜像 2 正确
+    // local meta4 doc: mirror 1 listed first with wrong sha-256, mirror 2 correct
     const auto doc_path = std::filesystem::temp_directory_path() /
                           "falcon-104g-failover.meta4";
     {

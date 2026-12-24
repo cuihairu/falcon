@@ -24,7 +24,7 @@ void expect_partition(const ResumeIntervalPlan& p, Bytes total) {
     for (size_t i = 1; i < p.verified.size(); ++i) {
         EXPECT_GT(p.verified[i].begin, p.verified[i - 1].end);
     }
-    // verified 与 written_only 两两不交
+    // verified and written_only are pairwise disjoint
     for (const auto& v : p.verified) {
         for (const auto& w : p.written_only) {
             EXPECT_TRUE(v.end <= w.begin || w.end <= v.begin);
@@ -62,8 +62,8 @@ TEST(ResumeIntervalContract105aTest, OutOfOrderDuplicatesAndOverlapsProduceCanon
 TEST(ResumeIntervalContract105aTest, TruncatedFileNeverCreditsBytesBeyondDiskSize) {
     auto p = reconcile_resume_intervals(
         1000, 300, "v1", "v1",
-        {{0, 400}, {500, 800}},   // [0,400) 截断到 [0,300)，[500,800) 完全超盘丢弃
-        {{100, 250}, {320, 450}}); // verified 中 [320,450) 超盘丢弃
+        {{0, 400}, {500, 800}},   // [0,400) truncated to [0,300), [500,800) entirely beyond EOF discarded
+        {{100, 250}, {320, 450}}); // verified [320,450) beyond EOF discarded
     EXPECT_TRUE(p.version_valid);
     EXPECT_EQ(p.verified, (std::vector<ByteInterval>{{100, 250}}));
     EXPECT_EQ(p.written_only, (std::vector<ByteInterval>{{0, 100}, {250, 300}}));
@@ -87,7 +87,7 @@ TEST(ResumeIntervalContract105aTest, RandomizedSamplesRespectPartitionAndInvaria
     std::mt19937 rng(105);
     for (int iter = 0; iter < 300; ++iter) {
         const Bytes total = 1 + (rng() % 5000);
-        const Bytes disk = rng() % 6000;  // 含截断短于 total、等于、长于
+        const Bytes disk = rng() % 6000;  // shorter than total, equal to, and longer than
         std::vector<ByteInterval> w, v;
         for (int k = 0, n = rng() % 25; k < n; ++k) {
             Bytes a = rng() % 7000, b = rng() % 7000;

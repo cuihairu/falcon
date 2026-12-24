@@ -1278,7 +1278,7 @@ TEST(SegmentedPullerShardLoopbackTest, TruncatedTempDiscardsWholeBitmap) {
         file.write(fx.body().data(), static_cast<std::streamsize>(4 * kShard));
         ASSERT_TRUE(file.good());
     }
-    // DLC-105c 行级重新对账：第 0 片完整保留不重拉；第 1 片截断及后续行剔除重拉。
+    // DLC-105c row-level re-reconciliation: shard 0 kept without re-pull; truncated shard 1 and later rows dropped and re-pulled.
     fs::resize_file(temp, kShard + 64);
     store.seed(key, {{0, kShard, "old"}, {kShard, kShard, "old"},
                      {2 * kShard, kShard, "old"},
@@ -1319,7 +1319,7 @@ TEST(ShardBitmapContract105cTest, DuplicateRowsAreNotDoubleCountedAndShardSkippe
         std::ofstream file(temp, std::ios::binary | std::ios::trunc);
         file.write(fx.body().data(), static_cast<std::streamsize>(kShard));
     }
-    // 同一分片重复 3 行：归并后只算 1 片，绝不会把 3*kShard 当已完成进度
+    // 3 duplicate rows for same shard: merged count is 1 shard, never 3*kShard as completed progress
     store.seed(key, {{0, kShard, "a"}, {0, kShard, "b"}, {0, kShard, "c"}});
 
     auto pool = SegmentedPuller::aggregate_sources(fx.url(0), {fx.url(1), fx.url(2)});
@@ -1346,17 +1346,17 @@ TEST(ShardBitmapContract105cTest, MixedInvalidAndOutOfOrderRowsReconcileToValidS
     auto task = make_task(354, fx.url(0), dir, fx.sha(), fx.body().size(), true);
     const std::string temp = task->output_path() + ".falcon.tmp";
     const std::string key = std::to_string(task->id()) + ":sha256:" + fx.sha();
-    // 临时文件有前 2 个分片的真实字节（长度 2*kShard）
+    // temp file holds real bytes of first 2 shards (length 2*kShard)
     {
         std::ofstream file(temp, std::ios::binary | std::ios::trunc);
         file.write(fx.body().data(), static_cast<std::streamsize>(2 * kShard));
     }
-    // 乱序 + 重复 + 非规范边界 + 超出临时文件末尾的行混合
+    // mix of out-of-order, duplicate, non-canonical boundary and beyond-temp-EOF rows
     store.seed(key, {
         {kShard, kShard, "ok"}, {0, kShard, "ok"}, {0, kShard, "dup"},
         {100, 50, "bad-shape"}, {3 * kShard, kShard, "past-eof"},
         {2 * kShard, kShard, "exact-end"}});
-    // 第 2 片起点恰在 EOF、长度超盘，第 3 片超盘：仅 shard0/shard1 有效
+    // shard 2 starts at EOF (beyond disk), shard 3 beyond disk: only shard0/shard1 valid
     auto pool = SegmentedPuller::aggregate_sources(fx.url(0), {fx.url(1), fx.url(2)});
     SegmentedPuller puller;
     puller.download(task, nullptr, std::move(pool));

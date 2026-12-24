@@ -1203,8 +1203,8 @@ void ED2KHandler::downloadThreadMain(std::shared_ptr<TaskContext> ctx) {
     }
 
     // 链接无任何显式源（ED2K-004/005）：经进程级服务器表与 Kad 节点表
-    // 按文件哈希查源，发现节点后接显式源下载路径。DLC-104e：网页源不再
-    // 经旧线程影子任务执行，只由原生 Ed2kPeerTransferSession 承担。
+    // look up sources by file hash, then explicit source download path on peer discovery. DLC-104e: web sources no longer
+    // executed by old thread shadow tasks; now handled solely by native Ed2kPeerTransferSession.
     if (fileInfo.sources.empty() &&
         !ctx->cancelled.load() &&
         ctx->task->status() != TaskStatus::Completed) {

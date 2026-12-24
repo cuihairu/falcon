@@ -1,6 +1,6 @@
 /**
  * @file builtin_native_only_039_test.cpp
- * @brief DLC-039 最终验收：内置处理器经引擎只走原生会话、零影子任务、单次终态
+ * @brief DLC-039 final acceptance: builtin handlers use native sessions only via engine, no shadow tasks, one terminal
  */
 
 #include <falcon/download_engine.hpp>

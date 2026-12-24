@@ -95,7 +95,7 @@ public:
     explicit AirdropPage(QWidget* parent = nullptr);
 
     void refresh();
-    /// 预选已配对接收设备（id 不在已配对台账时清空选中；UIP-035）
+    /// Preselect paired receiver device (clears selection when id is not in paired ledger; UIP-035)
     void select_device(const QString& id);
     QString selected_device_id() const { return selected_device_id_; }
     void set_file_sending_available(bool available);
@@ -105,7 +105,7 @@ signals:
     void show_code_requested();
     void pair_code_requested();
     void share_records_requested();
-    /// 点击发送本机文件：携带页面当前选中的接收设备 id（可为空；UIP-041）
+    /// Click send local file: carries currently selected receiver device id (may be empty; UIP-041)
     void choose_local_file_requested(const QString& preferred_device_id);
     /** UI-SEND-002：请求打开一次性会话码展示（purpose=session 的码） */
     void session_code_requested();

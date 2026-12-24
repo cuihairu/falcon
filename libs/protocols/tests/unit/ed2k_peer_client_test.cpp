@@ -2674,7 +2674,7 @@ TEST(Ed2kWebSourceChainTest, PeerSourceCompletesWithoutTouchingWebSource)
 TEST(Ed2kWebSourceChainTest, WebSourceWithoutRegistryFails)
 {
     const auto payload = pattern_payload(4096);
-    ED2KHandler handler;  // 不注入注册表
+    ED2KHandler handler;  // do not inject registry
     const std::string link =
         "ed2k://|file|payload.bin|" + std::to_string(payload.size()) + "|" +
         to_hex(md4(payload)) + "|s=http://web.invalid/payload.bin|/";
@@ -2691,7 +2691,7 @@ TEST(Ed2kWebSourceChainTest, WebSourceWithoutRegistryFails)
 TEST(Ed2kWebSourceChainTest, WebSourceWithoutHttpHandlerFails)
 {
     const auto payload = pattern_payload(4096);
-    falcon::ProtocolRegistry registry;  // 空注册表
+    falcon::ProtocolRegistry registry;  // empty registry
     ED2KHandler handler;
     handler.set_protocol_registry(&registry);
     const std::string link =

@@ -41,13 +41,13 @@ TEST(DownloadTaskControlTest, ApplicationServiceCancelsExactlyOnce) {
     const auto first = service.control_task(task->id(), falcon::TaskCommandKind::Cancel);
     EXPECT_TRUE(std::holds_alternative<falcon::TaskId>(first));
     EXPECT_EQ(task->status(), falcon::TaskStatus::Cancelled);
-    // DLC-104i：原生会话任务的取消只走代次谓词，不再调用旧 handler->cancel
+    // DLC-104i: cancel of native session tasks only goes through generation predicate, no legacy handler->cancel
     EXPECT_EQ(handler_observer->cancel_calls, 0);
 
     const auto repeated = service.control_task(task->id(), falcon::TaskCommandKind::Cancel);
     EXPECT_TRUE(std::holds_alternative<
         falcon::daemon::application::TaskControlError>(repeated));
-    // DLC-104i：原生会话任务的取消只走代次谓词，不再调用旧 handler->cancel
+    // DLC-104i: cancel of native session tasks only goes through generation predicate, no legacy handler->cancel
     EXPECT_EQ(handler_observer->cancel_calls, 0);
 }
 

@@ -613,7 +613,7 @@ TEST_F(CloudPageExternalUploadTest, FileTableFormatsSizeAndDownloadActionColumn)
     EXPECT_EQ(btn->text(), QStringLiteral("下载回本地"));
     EXPECT_EQ(btn->objectName(), QStringLiteral("smButton"));
 
-    // 预选第 0 行：点击第 1 行按钮应切选第 1 行并进入 download_file() 的保存对话框
+    // preselect row 0: clicking row 1 button should switch selection to row 1 and enter download_file() save dialog
     table->selectRow(0);
     bool dialog_seen = false;
     QTimer timer;

@@ -1174,8 +1174,8 @@ TEST_F(DownloadPageTest, CompletedBatchMenuOffersClearSelection)
     delete menu;
 }
 
-// UIP-068：右键「删除」尊重勾选集且先确认（No 零信号、Yes 发目标集）；
-// 右键行不在勾选集时清旧勾选仅对该行；删除选中批量菜单也走同一确认壳
+// UIP-068: context menu Delete honors checked set and confirms first (No = no signals, Yes = target set);
+// when row outside checked set, clear old checks and confirm only that row; batch Delete selected menu uses same confirm shell
 TEST_F(DownloadPageTest, ContextDeleteUsesCheckedSetWithConfirmation)
 {
     page_->set_view_mode(DownloadViewMode::Completed);
@@ -1199,11 +1199,11 @@ TEST_F(DownloadPageTest, ContextDeleteUsesCheckedSetWithConfirmation)
     QObject::connect(page_.get(), &DownloadPage::remove_task_requested,
                      [&](falcon::TaskId id) { emitted.append(id); });
 
-    // 勾选 2 和 3（走表格 checkbox itemChanged 公共模型路径）
+    // check shards 2 and 3 via table checkbox itemChanged public model path
     table->item(row_of_id(*page_, 2), 0)->setCheckState(Qt::Checked);
     table->item(row_of_id(*page_, 3), 0)->setCheckState(Qt::Checked);
 
-    // 右键命中勾选集内行 2：作用于 {2,3}
+    // right-click target inside checked set on row 2: applies to {2,3}
     auto* menu_in = page_->build_task_context_menu(row_of_id(*page_, 2));
     auto* del_in = action_with_text(*menu_in, QStringLiteral("删除"));
     ASSERT_NE(del_in, nullptr);
@@ -1222,7 +1222,7 @@ TEST_F(DownloadPageTest, ContextDeleteUsesCheckedSetWithConfirmation)
     EXPECT_TRUE(emitted.contains(3));
     delete menu_in;
 
-    // 右键未在勾选集的行 1：清旧勾选，仅对 1 确认一次
+    // right-click target outside checked set on row 1: clear old checks, confirm only row 1
     emitted.clear();
     auto* menu_out = page_->build_task_context_menu(row_of_id(*page_, 1));
     auto* del_out = action_with_text(*menu_out, QStringLiteral("删除"));
@@ -1232,7 +1232,7 @@ TEST_F(DownloadPageTest, ContextDeleteUsesCheckedSetWithConfirmation)
     EXPECT_EQ(emitted.first(), 1);
     delete menu_out;
 
-    // 旧勾选已清：再右键行 2 只作用于 2（不残留 {2,3} 勾选）
+    // old checks cleared: right-click row 2 again only targets 2 (no leftover {2,3} checks)
     emitted.clear();
     auto* menu_two = page_->build_task_context_menu(row_of_id(*page_, 2));
     action_with_text(*menu_two, QStringLiteral("删除"))->trigger();
@@ -1240,7 +1240,7 @@ TEST_F(DownloadPageTest, ContextDeleteUsesCheckedSetWithConfirmation)
     EXPECT_EQ(emitted.first(), 2);
     delete menu_two;
 
-    // 多选批量菜单「删除选中（2 项）」同样先确认
+    // multi-select batch menu Delete selected (2 items) also confirms first
     emitted.clear();
     confirm_calls = 0;
     select_id(1);

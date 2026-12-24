@@ -39,7 +39,7 @@ struct LocalProfile {
 
 /** 六项跨设备同步开关 */
 struct SyncSettings {
-    // UIP-037：默认值对齐原型（下载记录默认开，剪贴板/词库/常用语默认关）
+    // UIP-037: defaults aligned with prototype (download history on by default; clipboard/dictionary/phrases off)
     bool clipboard = false;
     bool dictionary = false;
     bool phrases = false;

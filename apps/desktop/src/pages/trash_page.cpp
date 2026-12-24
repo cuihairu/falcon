@@ -136,7 +136,7 @@ QWidget* TrashPage::create_page_hero()
     clear_button_->setCursor(Qt::PointingHandCursor);
     clear_button_->setEnabled(false);
     connect(clear_button_, &QPushButton::clicked, this, [this]() {
-        // UIP-078：永久删除/清空不可还原，发射信号前先二次确认（默认 No）
+        // UIP-078: permanent delete / clear cannot be undone; confirm (default No) before emitting signals
         if (entries_.empty()) return;
         const QString prompt = tr("确定要清空回收站吗？共 %1 项。此操作无法还原。").arg(entries_.size());
         if (confirm_permanent(prompt)) emit clear_requested();
@@ -246,7 +246,7 @@ void TrashPage::rebuild_table()
     empty_state_->setVisible(empty);
     clear_button_->setEnabled(!empty);
     const int days = QSettings("FalconTeam", "Falcon").value("desktop/trash_retention_days", 7).toInt();
-    // 差异 18 / UIP-078：空列表隐藏计数标签
+    // Diff 18 / UIP-078: hide count label on empty list
     count_label_->setVisible(!empty);
     count_label_->setText(tr("%1 项 · %2").arg(entries_.size()).arg(
         days > 0 ? tr("保留 %1 天").arg(days) : tr("手动清理")));

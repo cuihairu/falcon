@@ -273,8 +273,8 @@ bool SegmentDownloader::start(SegmentDownloadFunc download_func) {
     if (!resume_enabled) {
         cleanup_segment_files();
     } else {
-        // DLC-105b：按共用区间恢复契约汇总已写区间（以段文件真实长度为准），
-        // 版本不匹配或损坏段不继承进度，written 与 verified 语义分离。
+        // DLC-105b: aggregate written intervals under shared resume interval contract (by real segment file lengths),
+        // version-mismatched or corrupt segments do not inherit progress; written and verified semantics separated.
         std::vector<ByteInterval> written;
         for (auto& segment : segments_) {
             const std::string segment_path = get_segment_path(segment->index);
@@ -299,8 +299,8 @@ bool SegmentDownloader::start(SegmentDownloadFunc download_func) {
             std::ifstream vf(output_path_ + ".falcon.tmp.segver");
             std::getline(vf, sidecar_version);
         }
-        // 无 .segver 边车说明版本已由调用方（如 HTTP Range 的 .version）核验；
-        // 仅当存在明确记录且与当前版本键不符时判版本失效。
+        // missing .segver sidecar means version already verified by caller (e.g. HTTP Range .version);
+        // Only an explicit existing record that mismatches current version key invalidates version.
         const std::string effective_recorded = sidecar_version.empty()
             ? config_.resume_version_key : sidecar_version;
         auto plan = reconcile_resume_intervals(

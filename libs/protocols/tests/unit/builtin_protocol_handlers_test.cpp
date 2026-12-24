@@ -208,7 +208,7 @@ TEST(BuiltinNativeFactoryRouteTest, FactoryOnlyHttpDownloadRunsThroughTaskManage
 
     auto http = std::make_shared<falcon::protocols::HttpHandler>();
     falcon::ProtocolRegistry registry;
-    // 只登记原生会话工厂，不向旧虚表 handlers_ 注册任何 IProtocolHandler
+    // register only native session factory, no IProtocolHandler in legacy handlers_ table
     falcon::NativeProtocolRegistration reg;
     reg.protocol_name = "http";
     reg.supported_schemes = {"http", "https"};

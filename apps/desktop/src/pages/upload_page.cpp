@@ -146,7 +146,7 @@ UploadPage::UploadPage(bool history, QWidget* parent)
     table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     table_->setHorizontalHeaderLabels(history
         ? QStringList{tr("资源名称"), tr("方式"), tr("已上传"), tr("持续时间"), tr("结束时间"), tr("结束原因")}
-        // 非历史物理 8 列：前 6 列普通模式，6/7 列为做种模式的分享率与做种时长（互斥显隐）
+        // non-history physical 8 columns: first 6 for normal mode, columns 6/7 for seeding ratio and seed duration (mutually exclusive visibility)
         : QStringList{tr("资源名称"), tr("上传速度"), tr("已上传"), tr("连接数"), tr("状态"), tr("操作"),
                       tr("分享率·目标"), tr("做种时长")});
     const QList<int> widths = history ? QList<int>{76, 96, 126, 136, 135}
@@ -182,8 +182,8 @@ void UploadPage::set_seed_ratio_target(double target)
 void UploadPage::apply_column_layout()
 {
     if (history_ || !table_) return;
-    // UIP-066：选「完成后做种」(kind index 2) 切做种 6 列，否则普通 6 列；
-    // 物理列固定数据映射，用 setColumnHidden + moveSection 切可见列与顺序
+    // UIP-066: select seeding mode (kind index 2) for the 6 seeding columns, otherwise normal 6 columns;
+    // fixed data mapping on physical columns; switch visible columns and order via setColumnHidden + moveSection
     const bool seed_mode = kind_ && kind_->currentIndex() == 2;
     const QList<int> desired = seed_mode ? QList<int>{0, 6, 7, 1, 3, 5}
                                         : QList<int>{0, 1, 2, 3, 4, 5};
@@ -359,7 +359,7 @@ void UploadPage::fill_row(int row, const Snapshot& t, bool new_row)
             actions->addWidget(more);
             table_->setCellWidget(row, 5, controls);
 
-            // 做种模式第 6 列：分享率数值 + mini 目标进度条 + 已上传字节副行
+            // Seeding mode 6th column: ratio value + mini target progress bar + uploaded bytes subtitle
             auto* ratio_host = new QWidget(table_);
             auto* ratio_layout = new QVBoxLayout(ratio_host);
             ratio_layout->setContentsMargins(0, 2, 0, 2);

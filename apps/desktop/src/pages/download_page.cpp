@@ -1340,8 +1340,8 @@ void DownloadPage::set_remove_to_trash_confirm_for_test(
 
 void DownloadPage::context_remove_to_trash(qulonglong menu_task_id)
 {
-    // UIP-068：右键目标在勾选集内且勾选数>1 → 作用于整个勾选集；
-    // 右键行不在勾选集（或勾选数<=1）→ 清旧勾选，仅对右键行确认执行
+    // UIP-068: when context target is in checked set with count > 1 -> apply to whole checked set;
+    // when row outside checked set (or checked count <= 1) -> clear old checks and confirm only right-click row
     QList<falcon::TaskId> ids;
     if (checked_tasks_.size() > 1 && checked_tasks_.contains(menu_task_id)) {
         for (const auto id : checked_tasks_) ids.append(static_cast<falcon::TaskId>(id));

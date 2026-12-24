@@ -275,7 +275,7 @@ TEST_F(DiscoveryPageTest, EnginesExpandShowsOneCardPerEnabledEngine)
     EXPECT_TRUE(joined.contains(QStringLiteral("请求间隔 2500ms")));
     EXPECT_FALSE(joined.contains(QStringLiteral("延迟")));
 
-    // 权重固定 1 位小数（UIP-009：与原型 1.0 一致，Alpha=1.0 / BetaSite=0.8）
+    // weight fixed to 1 decimal place (UIP-009: matches prototype 1.0; Alpha=1.0 / BetaSite=0.8)
     QStringList weights;
     for (QWidget* card : cards) {
         if (const auto* w = card->findChild<QLabel*>(QStringLiteral("engineCardWeight"))) {

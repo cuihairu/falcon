@@ -594,7 +594,7 @@ TEST(TaskSessionGenerationControl104iTest, LateOldGenerationCallbacksIgnoredAfte
     }
     ASSERT_TRUE(gen1_started.load());
 
-    // 暂停（会话 1 尚未退出）后立刻恢复，新代次 2 先启动
+    // pause (session 1 not yet exited) followed immediately by resume: new generation 2 starts first
     ASSERT_TRUE(manager.pause_task(9201));
     ASSERT_TRUE(manager.resume_task(9201));
     const auto d2 = std::chrono::steady_clock::now() + std::chrono::seconds{2};
@@ -610,7 +610,7 @@ TEST(TaskSessionGenerationControl104iTest, LateOldGenerationCallbacksIgnoredAfte
         << " old_emitted=" << old_emitted.load()
         << " status_text=" << to_string(task->status());
 
-    // 放行旧代次发迟到回调，随后新代次完成
+    // let old generation emit late callback, then new generation completes
     release_gen1.store(true);
     ASSERT_TRUE(task->wait_for(std::chrono::seconds{2}));
     EXPECT_EQ(task->status(), TaskStatus::Completed);

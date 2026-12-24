@@ -495,8 +495,8 @@ void CloudPage::create_file_browser()
     file_table_->setColumnWidth(kFileColumnName, 300);      // 文件名
     file_table_->setColumnWidth(kFileColumnSize, 100);      // 大小
     file_table_->setColumnWidth(kFileColumnLocation, 180);  // 存储位置
-    file_table_->setColumnWidth(kFileColumnModified, 150);  // 上传时间
-    file_table_->setColumnWidth(kFileColumnAction, 120);    // 操作
+    file_table_->setColumnWidth(kFileColumnModified, 150);  // Upload time
+    file_table_->setColumnWidth(kFileColumnAction, 120);    // Action
 
     layout->addWidget(file_table_);
 
@@ -669,7 +669,7 @@ void CloudPage::update_file_list_with_data(const QList<RemoteResourceInfo>& reso
         }
         file_table_->setItem(row, kFileColumnName, name_item);
 
-        // 大小：非目录按人类可读字节格式化
+        // size: non-directory rows formatted in human-readable bytes
         QString size_str = resource.type == "directory"
             ? QStringLiteral("-")
             : fmt::bytes(static_cast<std::uint64_t>(qMax<qint64>(0, resource.size)));
@@ -683,7 +683,7 @@ void CloudPage::update_file_list_with_data(const QList<RemoteResourceInfo>& reso
         // 上传时间（远端文件时间戳；原型「上传时间」无需 tooltip 兜类型——类型在文件名格数据位）
         file_table_->setItem(row, kFileColumnModified, new QTableWidgetItem(resource.modified_time));
 
-        // 操作列（UIP-007）：非目录行放「下载回本地」smButton，点击选中该行并走现有下载流程
+        // action column (UIP-007): non-directory row gets Download to local smButton; click selects row and runs existing download flow
         if (resource.type != "directory") {
             auto* cell = new QWidget(file_table_);
             auto* cell_layout = new QHBoxLayout(cell);

@@ -155,14 +155,14 @@ TEST(SidebarFeatureFlags, GroupsHideIndependently)
     sidebar.select_page("messages");
     sidebar.select_page("nearby");
     sidebar.set_account_features_visible(false);
-    // UIP-002：原型 featAccount 只隐隔空传送/分享组/分享记录，「我的分享」组与「分享管理」保留
+    // UIP-002: prototype featAccount hides only airdrop/share-groups/share-records; My Shares group and Share Management stay
     EXPECT_EQ(visible_button_count(sidebar, {"分享记录", "消息", "账号与社交",
                                              "我的关注", "我的收藏", "隔空传送", "分享组"}), 0);
     EXPECT_NE(nav_button(sidebar, "分享管理"), nullptr);
     EXPECT_EQ(visible_button_count(sidebar, {"我的分享"}), 1);
     EXPECT_NE(nav_button(sidebar, "附近设备"), nullptr);
     sidebar.set_cross_device_visible(false);
-    // UIP-001：原型 featDevices 只隐 cross-device / nas-nodes；附近设备与组头保留
+    // UIP-001: prototype featDevices hides only cross-device / nas-nodes; nearby devices and group header stay
     EXPECT_EQ(visible_button_count(sidebar, {"跨设备", "我的设备"}), 0);
     EXPECT_NE(nav_button(sidebar, "附近设备"), nullptr);
     EXPECT_EQ(visible_button_count(sidebar, {"设备与节点"}), 1);
@@ -458,7 +458,7 @@ TEST(Workspace, LibraryDetailPreservesBackContextAndStarInPlace)
     EXPECT_EQ(last_route, QStringLiteral("resource"));
     EXPECT_EQ(nav_button(page, QStringLiteral("详情")), nullptr) << "详情页不应残留列表卡片的详情按钮";
 
-    // 详情内点收藏：就地更新存储与文案，不踢回列表
+    // star inside detail: toggle storage and text in place, do not kick back to list
     auto* star = nav_button(page, QStringLiteral("☆ 收藏"));
     ASSERT_NE(star, nullptr);
     star->click();
@@ -467,7 +467,7 @@ TEST(Workspace, LibraryDetailPreservesBackContextAndStarInPlace)
     EXPECT_TRUE(QSettings().value(QStringLiteral("library/guest/stars")).toStringList()
                     .contains(QStringLiteral("item-1")));
 
-    // 返回：恢复原 route 与搜索词，并同步 route_changed
+    // Back: restore original route and search query, and emit route_changed
     auto* back = nav_button(page, QStringLiteral("返回"));
     ASSERT_NE(back, nullptr);
     back->click();
@@ -518,7 +518,7 @@ TEST(Workspace, ShareManagementWithdrawConfirmAndFavoritesCleanup)
     page.open(QStringLiteral("share-management"), {}, 0);
     settle(page);
 
-    // compact 卡新增「详情」入口，可进详情
+    // compact card adds Detail entry to open detail view
     auto* detail_btn = nav_button(page, QStringLiteral("详情"));
     ASSERT_NE(detail_btn, nullptr);
     detail_btn->click();
@@ -535,7 +535,7 @@ TEST(Workspace, ShareManagementWithdrawConfirmAndFavoritesCleanup)
     }
     ASSERT_FALSE(withdraw_buttons.isEmpty());
 
-    // No：状态与收藏都不变
+    // No: state and favorites unchanged
     allow = false;
     withdraw_buttons.first()->click();
     EXPECT_FALSE(last_prompt.isEmpty());
@@ -551,8 +551,8 @@ TEST(Workspace, ShareManagementWithdrawConfirmAndFavoritesCleanup)
     EXPECT_TRUE(still_published_a);
     EXPECT_TRUE(QSettings().value(stars_key).toStringList().contains(QStringLiteral("it-a")));
 
-    // 对 it-a 所在卡的「撤销」点 Yes（找到按钮所在行/卡含「链接包甲」或直接按条目逐个找：
-    // 通过 handler 提示内容匹配「链接包甲」来只放行甲）
+    // click Withdraw on the card for it-a (find button in row/card containing title or iterate by entry:
+    // allow only matching prompt containing target title
     allow = true;
     bool withdraw_done = false;
     page.set_confirm_withdraw_for_test([&](const QString& prompt) {
@@ -574,7 +574,7 @@ TEST(Workspace, ShareManagementWithdrawConfirmAndFavoritesCleanup)
     EXPECT_TRUE(withdraw_done);
     EXPECT_FALSE(QSettings().value(stars_key).toStringList().contains(QStringLiteral("it-a")));
 
-    // favorites 只显示 published 且仍在 stars 的项：it-c 虽在 stars 但已 withdrawn 不得出现
+    // favorites only show published items still in stars: it-c is in stars but withdrawn and must not appear
     page.open(QStringLiteral("favorites"));
     settle(page);
     bool withdrawn_visible = false;
@@ -651,7 +651,7 @@ TEST(Workspace, ShareManagementScopeUntilAndTabs)
     settle(page);
     EXPECT_NE(nav_button(page, QStringLiteral("已撤销或过期")), nullptr);
 
-    // 编辑表单：可见范围 + 有效期至 持久化与跳转对应 tab
+    // edit form: visibility scope + expiry date persisted and jumps to matching tab
     QVariantMap form_item = item(QStringLiteral("f-1"), QStringLiteral("表单源.bin"), QStringLiteral("published"),
                                  QStringLiteral("private"), {}, false);
     form_item.insert(QStringLiteral("path"), QStringLiteral("/tmp/form-src.bin"));
@@ -707,7 +707,7 @@ TEST(Workspace, ShareManagementScopeUntilAndTabs)
     }
     EXPECT_TRUE(link_tab_checked) << "scope=link 发布预览后应跳到「分享链接」页签";
 
-    // 无 until（永久）默认态也覆盖：勾回永久后直到期限空串
+    // also cover permanent case (empty until): re-checking permanent clears until string
     QSettings().remove(items_key);
 }
 
@@ -1011,8 +1011,8 @@ TEST(MainWindowFeatureFlags, NewTaskShortcutOpensAddDialogAndTrayShowsHint)
     QApplication::sendEvent(&window, &press);
     QKeyEvent release(QEvent::KeyRelease, key, Qt::ControlModifier);
     QApplication::sendEvent(&window, &release);
-    // 局部 QTimer 持有上下文（不用无 context 的 singleShot 捕获栈引用——
-    // 测试提前结束时 3s 超时定时器会在后续用例里触发悬垂栈写）
+    // local QTimer with context (no contextless singleShot capturing stack refs -
+    // if test exits early, the 3s timeout timer fires inside a later test with dangling stack references)
     QTimer safety;
     QObject::connect(&safety, &QTimer::timeout, &safety, [&]() {
         done = true;
@@ -1315,23 +1315,23 @@ TEST(MainWindowFeatureFlags, CompletionAndErrorNotificationsAreIndependentAndPer
         ASSERT_NE(sound_box, nullptr);
         EXPECT_EQ(complete_box->text(), QString());
 
-        // 关闭「下载完成提醒」即写 desktop/notifications_enabled，完成通知不发
+        // turning off Download complete reminder writes desktop/notifications_enabled, completion notifications not sent
         complete_box->setChecked(false);
         EXPECT_FALSE(QSettings().value(QStringLiteral("desktop/notifications_enabled")).toBool());
         MainWindowTestPeer::notify(window, QStringLiteral("完成不应出现"), QStringLiteral("m"), false);
         EXPECT_TRUE(MainWindowTestPeer::current_toast_title(window).isEmpty());
 
-        // 错误通知不受「下载完成提醒」关闭影响，仍发
+        // error notifications are unaffected by Download complete reminder being off and still fire
         MainWindowTestPeer::notify(window, QStringLiteral("错误仍提醒"), QStringLiteral("e"), true);
         EXPECT_EQ(MainWindowTestPeer::current_toast_title(window), QStringLiteral("错误仍提醒"));
 
-        // 关「错误提醒」也即时写 desktop/notify_error_enabled，错误通知随之拦截
+        // turning off Error reminder also writes desktop/notify_error_enabled immediately and suppresses error notifications
         error_box->setChecked(false);
         EXPECT_FALSE(QSettings().value(QStringLiteral("desktop/notify_error_enabled")).toBool());
         MainWindowTestPeer::notify(window, QStringLiteral("错误被关"), QStringLiteral("e"), true);
         EXPECT_EQ(MainWindowTestPeer::current_toast_title(window), QStringLiteral("错误仍提醒"));
 
-        // 提示音开关即时写 desktop/sound_notifications_enabled
+        // sound switch writes desktop/sound_notifications_enabled immediately
         sound_box->setChecked(true);
         EXPECT_TRUE(QSettings().value(QStringLiteral("desktop/sound_notifications_enabled")).toBool());
 
@@ -1366,7 +1366,7 @@ TEST(MainWindowFeatureFlags, NotificationSoundToggleAndKindGating)
         ASSERT_NE(error_box, nullptr);
         ASSERT_NE(sound_box, nullptr);
 
-        // 提示音关：完成/错误通知放行也不发声
+        // sound off: completion/error notifications that pass gates emit no sound
         sound_box->setChecked(false);
         complete_box->setChecked(true);
         error_box->setChecked(true);
@@ -1374,7 +1374,7 @@ TEST(MainWindowFeatureFlags, NotificationSoundToggleAndKindGating)
         MainWindowTestPeer::notify(window, QStringLiteral("e"), QStringLiteral("m"), true);
         EXPECT_EQ(beeps, 0);
 
-        // 提示音开：完成与错误各自按对应开关放行时发声
+        // sound on: completion and error sound independently per their own switches
         sound_box->setChecked(true);
         MainWindowTestPeer::notify(window, QStringLiteral("c"), QStringLiteral("m"), false);
         EXPECT_EQ(beeps, 1);
@@ -1418,7 +1418,7 @@ TEST(MainWindowFeatureFlags, CompletionActionLivesInNotificationAndNotifiesByDef
             page.set_action_when_completed(code);
             EXPECT_EQ(page.get_action_when_completed(), code);
         }
-        // 非法值回退默认 3
+        // invalid value falls back to default 3
         page.set_action_when_completed(99);
         EXPECT_EQ(page.get_action_when_completed(), 3);
     }
@@ -1434,14 +1434,14 @@ TEST(MainWindowFeatureFlags, CompletionActionLivesInNotificationAndNotifiesByDef
             if (box->accessibleName() == QStringLiteral("前台时仅应用内提醒")) box->setChecked(true);
             if (box->accessibleName() == QStringLiteral("下载完成提醒")) box->setChecked(true);
         }
-        // data=3（新默认）与旧存档 data=0 均发完成通知
+        // data=3 (new default) and legacy data=0 both emit completion notification
         MainWindowTestPeer::complete_task(window, 777001, QStringLiteral("/tmp/a.bin"), 3);
         EXPECT_EQ(MainWindowTestPeer::current_toast_title(window), QStringLiteral("下载完成"));
         MainWindowTestPeer::notify(window, QStringLiteral("其他标题"), QStringLiteral("x"), true);
         MainWindowTestPeer::complete_task(window, 777002, QStringLiteral("/tmp/b.bin"), 0);
         EXPECT_EQ(MainWindowTestPeer::current_toast_title(window), QStringLiteral("下载完成"));
 
-        // 关掉「下载完成提醒」则完成通知不发
+        // turning off Download complete reminder suppresses completion notifications
         MainWindowTestPeer::notify(window, QStringLiteral("哨兵"), QStringLiteral("x"), true);
         for (auto* box : window.findChildren<QCheckBox*>()) {
             if (box->accessibleName() == QStringLiteral("下载完成提醒")) box->setChecked(false);
@@ -1487,7 +1487,7 @@ TEST(MyLibraryPageFingerprint, IdenticalSnapshotsDoNotRebuildRowWidgets)
         QObject::connect(row, &QObject::destroyed, &page, [&destroyed_count]() { ++destroyed_count; });
     }
 
-    // 第二次快照只改了速度/下载进度（指纹外字段），行 widget 指针必须完全不变且不销毁
+    // second snapshot only changes speed/downloaded progress (non-fingerprint fields) -> row widget pointers unchanged and not destroyed
     auto t1_poll = t1;
     t1_poll.speed = 999999;
     t1_poll.downloaded_bytes = 1024;
@@ -1497,7 +1497,7 @@ TEST(MyLibraryPageFingerprint, IdenticalSnapshotsDoNotRebuildRowWidgets)
     EXPECT_EQ(destroyed_count, 0);
     EXPECT_EQ(rows_of(), before);
 
-    // 第三次快照可见项大小变化 → 触发一次重建
+    // third snapshot changes visible item size -> triggers one rebuild
     auto t1_resized = t1;
     t1_resized.total_bytes = 8192;
     page.update_tasks({t1_resized, t2});
@@ -1505,7 +1505,7 @@ TEST(MyLibraryPageFingerprint, IdenticalSnapshotsDoNotRebuildRowWidgets)
     EXPECT_GT(destroyed_count, 0);
     EXPECT_NE(rows_of(), before);
 
-    // 清行并冲刷 DeferredDelete，保证上面的栈引用 lambda 在栈变量销毁前完成解绑
+    // clear rows and flush DeferredDelete so stack-ref lambda above is disconnected before stack var is destroyed
     page.update_tasks({});
     QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 }
@@ -1529,7 +1529,7 @@ TEST(MainWindowFeatureFlags, TopBarMessagesVisibilityAndGuardFollowSignIn)
     EXPECT_NE(MainWindowTestPeer::current_stack_widget(window),
               MainWindowTestPeer::messages_page(window));
 
-    // 未登录强制触发按钮（如快捷键/程序触发）：弹登录框而不进消息页，不把弹窗当真登录
+    // force button click when signed out (e.g. shortcut/programmatic): opens login dialog without entering messages page or fake login
     bool login_dialog_shown = false;
     QTimer closer;
     closer.setInterval(20);
@@ -1547,7 +1547,7 @@ TEST(MainWindowFeatureFlags, TopBarMessagesVisibilityAndGuardFollowSignIn)
     EXPECT_NE(MainWindowTestPeer::current_stack_widget(window),
               MainWindowTestPeer::messages_page(window));
 
-    // 写入测试登录态 store 并恢复会话：已登录时消息钮可见
+    // write test login store and restore session: messages button visible when signed in
     QJsonObject obj;
     obj.insert(QStringLiteral("falcon_id"), QStringLiteral("fid-uip046"));
     obj.insert(QStringLiteral("refresh_token"), QStringLiteral("rt-uip046"));
@@ -1561,11 +1561,11 @@ TEST(MainWindowFeatureFlags, TopBarMessagesVisibilityAndGuardFollowSignIn)
     ASSERT_TRUE(MainWindowTestPeer::account_signed_in(window));
     EXPECT_FALSE(msg_btn->isHidden()) << "已登录且账号开关开启时消息钮须可见";
 
-    // 账号功能关闭时即便已登录也不可见，且点击守卫回登录框
+    // even when signed in, account feature off hides button and click guard shows login dialog
     MainWindowTestPeer::set_account_feature(window, false);
     EXPECT_TRUE(msg_btn->isHidden());
 
-    // 账号功能重新开启（已登录）点击消息钮直达消息页、不弹登录框
+    // re-enable account feature (signed in): clicking messages button goes straight to messages page without login dialog
     MainWindowTestPeer::set_account_feature(window, true);
     EXPECT_FALSE(msg_btn->isHidden());
     login_dialog_shown = false;
@@ -1583,7 +1583,7 @@ TEST(MainWindowFeatureFlags, TopBarMessagesVisibilityAndGuardFollowSignIn)
 
 TEST(MainWindowFeatureFlags, PrivateLibraryRoutesGuardedAndLogoutReturnsToDownload)
 {
-    // 独立 LibraryPage：页头跨路由按钮发 navigate_requested 而不本地切页
+    // standalone LibraryPage: header cross-route buttons emit navigate_requested instead of local page switch
     {
         falcon::desktop::LibraryPage lp;
         QString sig_route, sig_author;
@@ -1638,7 +1638,7 @@ TEST(MainWindowFeatureFlags, PrivateLibraryRoutesGuardedAndLogoutReturnsToDownlo
         timer.stop();
     };
 
-    // 未登录：本人私人路由全拒绝并弹登录框，栈页保持不变
+    // signed out: all own private routes rejected with login dialog and stack page unchanged
     for (const auto& route : {QStringLiteral("favorites"), QStringLiteral("following"), QStringLiteral("profile")}) {
         QWidget* before = MainWindowTestPeer::current_stack_widget(window);
         bool login_shown = false;
@@ -1647,7 +1647,7 @@ TEST(MainWindowFeatureFlags, PrivateLibraryRoutesGuardedAndLogoutReturnsToDownlo
         EXPECT_EQ(MainWindowTestPeer::current_stack_widget(window), before);
     }
 
-    // 未登录：他人带 author 公开主页放行
+    // signed out: other-author public profile allowed
     bool login_shown = false;
     run_with_login_watch([&]() {
         MainWindowTestPeer::open_ws(window, QStringLiteral("profile"), QStringLiteral("other-id"), 0);
@@ -1655,7 +1655,7 @@ TEST(MainWindowFeatureFlags, PrivateLibraryRoutesGuardedAndLogoutReturnsToDownlo
     EXPECT_FALSE(login_shown) << "他人公开主页不弹登录框";
     EXPECT_EQ(MainWindowTestPeer::current_stack_widget(window), MainWindowTestPeer::library_page(window));
 
-    // 登录后打开私人收藏页，再登出 → 自动退回下载页
+    // after login open private favorites page, then sign out -> automatically return to download page
     MainWindowTestPeer::inject_account_store(window, store_path);
     ASSERT_TRUE(MainWindowTestPeer::account_signed_in(window));
     run_with_login_watch([&]() {
@@ -1667,13 +1667,13 @@ TEST(MainWindowFeatureFlags, PrivateLibraryRoutesGuardedAndLogoutReturnsToDownlo
     MainWindowTestPeer::sign_out_account(window);
     EXPECT_EQ(MainWindowTestPeer::current_stack_widget(window), MainWindowTestPeer::download_page(window));
 
-    // 登录后进消息页，关账号功能开关 → 退回下载页
+    // after login enter messages page, turn off account feature -> return to download page
     MainWindowTestPeer::inject_account_store(window, store_path);
     MainWindowTestPeer::switch_stack_to(window, MainWindowTestPeer::messages_page(window));
     MainWindowTestPeer::set_account_feature(window, false);
     EXPECT_EQ(MainWindowTestPeer::current_stack_widget(window), MainWindowTestPeer::download_page(window));
 
-    // 他人公开主页在登出/关开关时不被踢回
+    // public other-author profile not kicked back on sign-out
     MainWindowTestPeer::set_account_feature(window, true);
     MainWindowTestPeer::open_ws(window, QStringLiteral("profile"), QStringLiteral("other-id"), 0);
     EXPECT_EQ(MainWindowTestPeer::current_stack_widget(window), MainWindowTestPeer::library_page(window));
@@ -1735,7 +1735,7 @@ TEST(UploadPageSeedColumns, KindSwitchChangesHeadersVisibilityAndRatioProgress)
         if (c->count() == 3 && c->itemText(2) == QStringLiteral("完成后做种")) kind = c;
     }
     ASSERT_NE(kind, nullptr);
-    kind->setCurrentIndex(2);  // 切「完成后做种」
+    kind->setCurrentIndex(2);  // switch to seed after completion
 
     EXPECT_EQ(visible_headers(), seed_headers);
     ASSERT_GE(table->rowCount(), 1);
@@ -1752,7 +1752,7 @@ TEST(UploadPageSeedColumns, KindSwitchChangesHeadersVisibilityAndRatioProgress)
     ASSERT_NE(table->item(0, 7), nullptr);
     EXPECT_EQ(table->item(0, 7)->text(), falcon::desktop::fmt::duration(125));
 
-    // 目标调小到 0.25 → ratio/target = 2.0 → 进度条 clamp 100%
+    // lower target to 0.25 -> ratio/target = 2.0 -> progress bar clamped to 100%
     page.set_seed_ratio_target(0.25);
     EXPECT_EQ(bar->value(), 100);
     EXPECT_NEAR(bar->property("ratio").toDouble(), 0.5, 1e-6);
@@ -1765,7 +1765,7 @@ TEST(UploadPageSeedColumns, KindSwitchChangesHeadersVisibilityAndRatioProgress)
 
 TEST(MessagesThreadHeader, ContactSelectedBeforeCloudFriendsHaveHeaderFallback)
 {
-    // 单元层：users_ 为空时直接 select_contact 也有昵称标签兜底
+    // unit level: empty users_ still renders current_ nickname fallback on direct select_contact
     {
         falcon::desktop::MessagesPage page;
         page.resize(960, 640);
@@ -1783,7 +1783,7 @@ TEST(MessagesThreadHeader, ContactSelectedBeforeCloudFriendsHaveHeaderFallback)
         EXPECT_TRUE(fallback_found) << "users_ 未命中时应以 current_ 渲染昵称标签";
     }
 
-    // 页面集成：本地好友在 LocalStore，云端 friends_loaded 尚未返回 → 点「发消息」后立即有昵称
+    // page integration: local friend in LocalStore, cloud friends_loaded not yet returned -> clicking Message shows nickname immediately
     const QString fid = QStringLiteral("local-friend-uip050");
     falcon::desktop::LocalStore::instance().remove_friend(fid);
     falcon::desktop::Friend item;
@@ -1863,7 +1863,7 @@ TEST(MessagesThreadHeader, OfflineKnownContactsLockComposerButLocalUnknownPresen
         return count;
     };
 
-    // 在线联系人：输入、发送与发送文件均可用
+    // online contact: input, send and send-file all enabled
     page.select_contact(QStringLiteral("on-1"));
     QApplication::processEvents();
     EXPECT_TRUE(editor->isEnabled());
@@ -1872,7 +1872,7 @@ TEST(MessagesThreadHeader, OfflineKnownContactsLockComposerButLocalUnknownPresen
     ASSERT_NE(transfer_btn(), nullptr);
     EXPECT_TRUE(transfer_btn()->isEnabled());
 
-    // 已知离线：禁输入、禁发送、禁发送文件、placeholder 与副行提示，强制 click 不产消息
+    // known offline: input, send and send-file disabled, placeholder and subtitle hints, forced click emits no message
     page.select_contact(QStringLiteral("off-1"));
     QApplication::processEvents();
     EXPECT_FALSE(editor->isEnabled());
@@ -1894,7 +1894,7 @@ TEST(MessagesThreadHeader, OfflineKnownContactsLockComposerButLocalUnknownPresen
     send->click();
     EXPECT_EQ(outgoing_bubbles(), before) << "离线会话不得向 history 追加假已发消息";
 
-    // 本地好友 online=false 属未知 presence：不被误锁
+    // local friend online=false is unknown presence: must not lock composer
     page.select_contact(QStringLiteral("local-1"));
     QApplication::processEvents();
     EXPECT_TRUE(editor->isEnabled());
@@ -1930,7 +1930,7 @@ TEST(MainWindowFeatureFlags, PairDialogKeepsOpenOnDaemonOffErrorUntilCancel)
                     if (b->text() == QStringLiteral("连接")) { b->click(); break; }
                 }
             } else if (stage == 1) {
-                // 若 MainWindow 错误仍走独立 QMessageBox 或提前关窗，这里就不会拿到原 PairCodeDialog 可见态
+                // if MainWindow error still used a separate QMessageBox or closed early, we would not get original PairCodeDialog here
                 stage = 2;
                 auto* status = dlg->findChild<QLabel*>(QStringLiteral("pairStatusLabel"));
                 error_text = status ? status->text() : QString();
@@ -1968,7 +1968,7 @@ TEST(NearbyRowActions, PairAndTransferSignalsCarryEndpointAndDeviceIdAndWireToMa
     discovered.compatible = true;
     discovered.channel = QStringLiteral("Falcon");
 
-    // 单元：falcon::desktop::NearbyPage 按钮参数信号
+    // unit: button payload signals of NearbyPage
     {
         falcon::desktop::NearbyPage page;
         page.findChild<falcon::desktop::NearbyBrowser*>()->set_devices_for_test({discovered});
@@ -1993,7 +1993,7 @@ TEST(NearbyRowActions, PairAndTransferSignalsCarryEndpointAndDeviceIdAndWireToMa
         EXPECT_EQ(got_dev_id, QStringLiteral("dev-near-p1"));
     }
 
-    // 集成：MainWindow 接 transfer_to_requested 切 Airdrop 并 select_device；pair_endpoint 传 endpoint 开弹窗
+    // integration: MainWindow handles transfer_to_requested by switching to Airdrop and select_device; pair_endpoint opens dialog with endpoint
     {
         falcon::desktop::MainWindow window;
         window.show();
@@ -2008,7 +2008,7 @@ TEST(NearbyRowActions, PairAndTransferSignalsCarryEndpointAndDeviceIdAndWireToMa
         EXPECT_EQ(airdrop->selected_device_id(), QStringLiteral("dev-near-p1"));
         EXPECT_EQ(airdrop, MainWindowTestPeer::current_stack_widget(window));
 
-        // pair_endpoint_requested → open_pair_code_dialog(address)（弹窗 endpoint 预填并自动取消）
+        // pair_endpoint_requested -> open_pair_code_dialog(address) (dialog endpoint prefilled and auto-cancelled)
         bool endpoint_filled = false;
         QTimer timer;
         timer.setInterval(20);
@@ -2065,7 +2065,7 @@ TEST(MainWindowFeatureFlags, FriendTransferSignalSelectsPairedReceiverByIdOrName
         auto* friends_page = window.findChild<falcon::desktop::proto::FriendsPage*>();
         ASSERT_NE(friends_page, nullptr);
 
-        // 云端好友 id 与本地台账不同，但昵称与台账 name 匹配 → 按 name 命中预选
+        // cloud friend id differs from local ledger id, but nickname matches ledger name -> match by name and preselect
         ASSERT_TRUE(QMetaObject::invokeMethod(
             friends_page, "transfer_to_friend_requested", Qt::DirectConnection,
             Q_ARG(QString, QStringLiteral("cloud-fid-xyz")),
@@ -2076,7 +2076,7 @@ TEST(MainWindowFeatureFlags, FriendTransferSignalSelectsPairedReceiverByIdOrName
         EXPECT_EQ(airdrop->selected_device_id(), QStringLiteral("dev-friend-mw-1"));
         EXPECT_EQ(airdrop, MainWindowTestPeer::current_stack_widget(window));
 
-        // 完全匹配不到：保持未选并在状态栏给出提示
+        // completely unmatched: keep unselected and show hint in status bar
         ASSERT_TRUE(QMetaObject::invokeMethod(
             friends_page, "transfer_to_friend_requested", Qt::DirectConnection,
             Q_ARG(QString, QStringLiteral("no-such-id")),

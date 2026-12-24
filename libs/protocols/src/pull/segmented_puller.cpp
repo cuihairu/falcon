@@ -1324,7 +1324,7 @@ void SegmentedPuller::download_sharded(PullExecution& execution,
     // A same-sized replacement with a different digest must never inherit
     // completed shards from the prior representation.
     const std::string checkpoint_key = task_key + ":sha256:" + sha256_hex;
-    // DLC-106c：优先使用按引擎/会话注入的分片存储；未注入才回退旧全局快照。
+    // DLC-106c: prefer per-engine/session injected segment store; fall back to legacy global snapshot only when not injected.
     const PullSegmentStore store = [&]() -> PullSegmentStore {
         const auto& bs = execution.parameters.segment_bitmap_store;
         if (!bs.load_completed && !bs.upsert_completed && !bs.clear) {
@@ -1394,8 +1394,8 @@ void SegmentedPuller::download_sharded(PullExecution& execution,
             std::uintmax_t temp_size = temp_ok ? std::filesystem::file_size(temp_path, ec) : 0;
             if (ec) temp_size = 0;
 
-            // DLC-105c：重新对账——仅规范分片且完整落在临时文件长度内的行
-            // 进入候选已验证区间；重复、越界、超盘与截断中行由共用契约归并剔除。
+            // DLC-105c: re-reconcile - only canonical shard rows fully inside temp file length
+            // enter candidate verified intervals; duplicates, out-of-range, beyond-disk and truncated rows merged and filtered by shared contract.
             std::vector<ByteInterval> verified_candidates;
             for (const auto& r : rows) {
                 if (bitmap_matches_plan({r}, total,
@@ -1430,7 +1430,7 @@ void SegmentedPuller::download_sharded(PullExecution& execution,
                 }
             }
 
-            // 回写对账后的位图（去重且剔除失效行），保证存储与磁盘一致。
+            // write reconciled bitmap back (deduped and invalid rows removed) so store matches disk.
             if (store.clear) store.clear(checkpoint_key);
             if (store.upsert_completed) {
                 for (size_t ci = 0; ci < cells.size(); ++ci) {

@@ -7,7 +7,7 @@
 #include "rpc/web_console_assets.hpp"
 
 #include <falcon/protocols/file_hash.hpp>
-#include "legacy_test_session.hpp"  // FileHasher（终验哈希对账）
+#include "legacy_test_session.hpp"  // FileHasher (final hash reconciliation)
 #include <falcon/protocols/net/device_permission.hpp>  // DDC-008a 授权表门
 
 #include <csignal>

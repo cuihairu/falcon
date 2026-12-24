@@ -112,7 +112,7 @@ void FlashGetHandler::pause(DownloadTask::Ptr task) {
 }
 
 void FlashGetHandler::resume(DownloadTask::Ptr, IEventListener*) {
-    // 会话按代次重建恢复（见 104i 收口控制面）
+    // session rebuilt and resumed per generation (see 104i control-plane closeout)
 }
 
 void FlashGetHandler::cancel(DownloadTask::Ptr task) {

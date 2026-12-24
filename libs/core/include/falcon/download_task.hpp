@@ -169,9 +169,9 @@ public:
     [[nodiscard]] bool cancellation_requested() const noexcept { return cancel_requested_.load(); }
     [[nodiscard]] bool pause_requested() const noexcept { return pause_requested_.load(); }
     void request_pause() noexcept { pause_requested_.store(true); }
-    /// 原子完成「仍请求暂停且代次未变 → 置 Paused」（DLC-104i 防旧代次覆盖新 Pending）
+    /// Atomically performs still-pause-requested and generation unchanged -> set Paused (DLC-104i guard against old generation overwriting new Pending)
     bool apply_pause_if_requested(TaskGeneration generation);
-    /// 原子完成「Paused → Pending 且清除 pause_requested」（DLC-104i 快速恢复）
+    /// Atomically performs Paused -> Pending and clears pause_requested (DLC-104i fast resume)
     bool prepare_restart_from_pause();
     void request_cancel() noexcept { cancel_requested_.store(true); }
 

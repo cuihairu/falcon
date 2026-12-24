@@ -23,7 +23,7 @@ class MessagesPage final : public QWidget {
 public:
     explicit MessagesPage(QWidget* parent = nullptr);
     void set_contacts(const QList<FriendUser>& users);
-    /// 设置云端 friends_loaded 明确返回的离线好友集合（本地好友 online=false 不进入）
+    /// Set explicitly offline friends returned by cloud friends_loaded (local friends with online=false excluded)
     void set_offline_known_ids(const QSet<QString>& ids);
     QList<FriendUser> contacts() const { return users_; }
     void select_contact(const QString& id);
@@ -73,9 +73,9 @@ public:
     explicit NearbyPage(QWidget* parent = nullptr);
 signals:
     void pair_requested();
-    /// 未配对 compatible 行「配对」：带对端 RPC 端点地址（UIP-035）
+    /// Unpaired compatible row Pair button: carries peer RPC endpoint address (UIP-035)
     void pair_endpoint_requested(const QString& address);
-    /// 已配对行「发送文件」：带已配对设备 id（UIP-035）
+    /// Paired row Send file: carries device id (UIP-035)
     void transfer_to_requested(const QString& device_id);
     void add_node_requested();
     void transfer_requested();

@@ -167,8 +167,8 @@ std::shared_ptr<OutputReservation> OutputReservation::acquire(
     }
 #endif
 
-    // DLC-105d：有未完成提交意图（.falcon.commit）时，源临时文件可能已随改名移走，
-    // 预创建 0 字节同名临时文件会让后续 recover 误判源被替换；跳过预创建交由 recover 裁决。
+    // DLC-105d: with pending commit intent (.falcon.commit), source temp file may already have been renamed away;
+    // pre-creating 0-byte temp file makes later recover misjudge source as replaced; skip precreate and let recover decide.
     std::error_code intent_ec;
     const bool has_commit_intent = std::filesystem::exists(
         impl->final_path + ".falcon.commit", intent_ec);

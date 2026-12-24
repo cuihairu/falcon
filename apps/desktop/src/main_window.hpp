@@ -224,7 +224,7 @@ private:
     /// 逐台在线探针（falcon.connectionStatus / connectionCheck）弹
     /// DevicePickerDialog，确认后 falcon.transferSubmit 下发
     void start_device_transfer(const QString& file_path, const QString& preferred_device_id = {});
-    /// 在线候选中匹配 preferred_device_id 返回其 id（直接发不再弹 picker）；未匹配/离线返回空回落 picker
+    /// Return its id when matched in online candidates (send directly without picker); empty to fall back to picker when unmatched/offline
     static QString resolve_preferred_transfer_target(const QVector<DevicePickRow>& rows,
                                                      const QString& preferred_device_id);
     void setup_device_transfers();
@@ -320,7 +320,7 @@ private:
     /// 两层通知裁决：前台 + 「仅应用内提醒」→ toast；否则系统通知。
     /// error=true 时另受「错误提醒」开关约束
     void notify_user(const QString& title, const QString& message, bool error = false);
-    /// 通知提示音（UIP-014：默认 QApplication::beep()，测试可注入钩子）
+    /// Notification sound (UIP-014: QApplication::beep() by default, hook injectable for tests)
     void play_notification_sound();
     static std::function<void()> notification_sound_hook_;
 

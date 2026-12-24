@@ -75,7 +75,7 @@ public:
 
     /// 全量替换任务快照并刷新显示（DownloadService 每个轮询周期调用）
     void update_tasks(const std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks);
-    /// 注入右键「移到回收站」确认桩（UIP-068 测试用；默认弹 QMessageBox::warning 默认 No）
+    /// Inject right-click Move-to-Trash confirm stub (for UIP-068 tests; default QMessageBox::warning with default No)
     static void set_remove_to_trash_confirm_for_test(
         std::function<bool(const QString& prompt, int count)> hook);
     /// 设备间传输行全量替换（todo UI-D2D-001；MainWindow ~1s 轮询

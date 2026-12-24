@@ -38,7 +38,7 @@ void ProtocolRegistry::register_handler(std::unique_ptr<IProtocolHandler> handle
 void ProtocolRegistry::register_protocol(
     std::unique_ptr<ITransferProtocol> protocol) {
     if (!protocol) return;
-    // DLC-104j：直接按元数据与会话工厂注册，不再转回 IProtocolHandler 旧虚表。
+    // DLC-104j: register directly by metadata and session factory instead of legacy IProtocolHandler table.
     auto keep = std::shared_ptr<ITransferProtocol>(std::move(protocol));
     NativeProtocolRegistration entry;
     entry.protocol_name = keep->protocol_name();

@@ -1,10 +1,10 @@
 /**
  * @file http_native_paths_079_test.cpp
- * @brief DLC-079：HTTP 三条下载路径（连续流、单源 Range、多源择一/分片）
- *        从默认参数、未知元数据起全部经原生 TransferSession 执行
+ * @brief DLC-079: three HTTP download paths (stream, single-range, multi-source pick-one/shards)
+ * run minimal native TransferSessions from default params and unknown metadata
  *
- * 验收点：原生执行路径、共享预算回收、断点恢复只取缺失区间、SHA-256 校验、
- * OutputCommitter 提交清理，且生产旧 `HttpHandler::download` 虚表回调为 0。
+ * acceptance points: native execution path, shared budget reclamation, resume fetching missing ranges only, SHA-256 check,
+ * OutputCommitter cleanup, with 0 calls to the legacy HttpHandler::download virtual in production.
  */
 
 #include "plugins/http/http_handler.hpp"
@@ -175,7 +175,7 @@ TEST(HttpNativePathsContract079Test, FourPathsFromDefaultOptionsUnknownMetadataR
                           std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
         std::filesystem::create_directories(dir);
 
-        DownloadOptions options;  // 默认参数起步（max_connections=4, resume=true, min_segment=1MiB）
+        DownloadOptions options;  // start from default params (max_connections=4, resume=true, min_segment=1MiB)
         options.output_directory = dir.string();
         options.output_filename = "out.bin";
         if (c.multi) {
@@ -308,7 +308,7 @@ TEST(HttpNativePathsContract079Test, RangePauseResumeFetchesMissingSuffixOnlyAnd
     resp.headers.emplace_back("Accept-Ranges", "bytes");
     resp.headers.emplace_back("ETag", "\"resume-etag\"");
     server.set_response(path, resp);
-    // 32 KiB 每 20ms 慢发 ≈ 1.6 MiB/s，留出充足暂停窗口
+    // 32 KiB every 20ms ~ 1.6 MiB/s, leaving ample pause window
     server.set_slow_body(path, 20000, 32 * 1024);
 
     const auto dir = std::filesystem::temp_directory_path() /
@@ -317,7 +317,7 @@ TEST(HttpNativePathsContract079Test, RangePauseResumeFetchesMissingSuffixOnlyAnd
     std::filesystem::create_directories(dir);
     const std::string out_file = (dir / "resume-out.bin").string();
 
-    DownloadOptions options;  // 默认 max_connections=4, resume=true
+    DownloadOptions options;  // default max_connections=4, resume=true
     options.output_directory = dir.string();
     options.output_filename = "resume-out.bin";
     options.expected_sha256 = sha256_of(body);
@@ -347,7 +347,7 @@ TEST(HttpNativePathsContract079Test, RangePauseResumeFetchesMissingSuffixOnlyAnd
         }
         ASSERT_EQ(task->status(), TaskStatus::Paused);
 
-        // 清掉慢发限速，恢复后应只补缺失区间快速完成
+        // clear slow egress limit; after resume only missing ranges re-fetched and completes quickly
         server.clear_slow_body(path);
         ASSERT_TRUE(engine.resume_task(task->id()));
         ASSERT_TRUE(task->wait_for(std::chrono::seconds(30)));

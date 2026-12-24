@@ -638,7 +638,7 @@ TEST_F(AirdropSendTest, SendFileRequestCarriesSelectedDeviceId)
     ASSERT_TRUE(QMetaObject::invokeMethod(page_.get(), "on_send_file_clicked", Qt::DirectConnection));
     EXPECT_EQ(got_preferred, QStringLiteral("dev-send-1"));
 
-    page_->select_device(QString());  // 未选设备时携带空串
+    page_->select_device(QString());  // when no device selected, carries empty string
     got_preferred = QStringLiteral("unset");
     ASSERT_TRUE(QMetaObject::invokeMethod(page_.get(), "on_send_file_clicked", Qt::DirectConnection));
     EXPECT_TRUE(got_preferred.isEmpty());
@@ -1092,7 +1092,7 @@ TEST(QrScanTest, ScanCodeEditIsVisibleAndEditableAfterPasteOrScan)
     EXPECT_TRUE(scan_edit->isVisibleTo(&dialog));
     EXPECT_EQ(scan_edit->text(), QStringLiteral("111 222"));
 
-    // 用户在可见框中修改后点连接，提交的是用户改后的码
+    // after user edits code in visible box and clicks connect, submits the edited code
     scan_edit->setText(QStringLiteral("333444"));
     QString got_code;
     QObject::connect(&dialog, &proto::PairCodeDialog::connect_requested,
@@ -1164,7 +1164,7 @@ TEST(QrScanTest, ShowCodeStartsAt120AndExpiresWithoutCopy)
         if (l->text() == QStringLiteral("482913")) code_label = l;
         if (l->width() >= 150 && l->height() >= 150 && !l->text().contains(QStringLiteral("传送码"))) qr_label = l;
     }
-    // 更稳的定位：倒计时有 objectName sectionLabel 且文字含秒
+    // more stable lookup: countdown has objectName sectionLabel and text containing seconds
     if (!countdown_label) {
         for (auto* l : labels) if (l->text().contains(QStringLiteral("秒后"))) countdown_label = l;
     }
@@ -1295,7 +1295,7 @@ TEST(QrScanTest, PairConnectStaysOpenShowsErrorAndCancelCloses)
     dialog.set_connecting(true);
     EXPECT_FALSE(connect_btn->isEnabled()) << "连接进行中连接钮禁用防重复提交";
 
-    // 驱动失败回调：show_pair_error 后原弹窗仍可见、错误文案在位、连接钮恢复可重试
+    // drive failure callback: after show_pair_error original dialog stays visible with error text in place and retry enabled
     dialog.set_connecting(false);
     dialog.show_pair_error(QStringLiteral("配对失败：配对码错误或已过期"));
     EXPECT_TRUE(dialog.isVisible());
@@ -1303,7 +1303,7 @@ TEST(QrScanTest, PairConnectStaysOpenShowsErrorAndCancelCloses)
     EXPECT_TRUE(status->text().contains(QStringLiteral("配对码错误或已过期")));
     EXPECT_TRUE(connect_btn->isEnabled());
 
-    // 「取消」始终可关
+    // Cancel always closes
     cancel_btn->click();
     QApplication::processEvents();
     EXPECT_EQ(dialog.result(), QDialog::Rejected);
@@ -1468,7 +1468,7 @@ TEST_F(FriendsPageTest, LocalTransferEmitsSignalWithoutFakeShareRecord)
     EXPECT_TRUE(transfer->isEnabled()) << "本地好友 presence 未知不强制禁用";
     const int records_before = LocalStore::instance().share_records().size();
 
-    // 行内按钮顺序：「发消息」→「传送文件」
+    // inline button order: Message then Send file
     QWidget* actions = transfer->parentWidget();
     ASSERT_NE(actions, nullptr);
     QStringList order;
@@ -1692,7 +1692,7 @@ TEST_F(AccountPageTest, DeviceManageViewScrollsOrSignalsInsteadOfFriends)
         if (b->property("deviceManageView").toBool()) view_btn = b;
     }
     ASSERT_NE(view_btn, nullptr);
-    // 未登录/无会话卡：发 device_management_requested，不再误发 friends_requested
+    // unsigned / no session card: emit device_management_requested, no longer emit friends_requested
     view_btn->click();
     EXPECT_EQ(friends, 0);
     EXPECT_EQ(device_req, 1);
@@ -3391,7 +3391,7 @@ TEST_F(CrossDevicePageTest, SyncTogglesAreSwitchButtonsAndPersistChanges)
         EXPECT_NE(dynamic_cast<ui::SwitchButton*>(box), nullptr) << box->property("falcon_sync_key").toString().toStdString();
     }
 
-    // 写盘验证：切换「跨设备复制粘贴」开关应同步 LocalStore 持久值并恢复
+    // persistence check: toggling cross-device copy-paste switch syncs LocalStore persisted value and restores it
     QCheckBox* clipboard_box = nullptr;
     for (auto* box : sync_boxes) {
         if (box->property("falcon_sync_key").toString() == QStringLiteral("clipboard")) {
@@ -3684,10 +3684,10 @@ TEST(TrayMenuTest, ItemListMatchesPrototype)
         actual << action->text();
     }
     EXPECT_EQ(actual, expected);
-    EXPECT_EQ(separators, 2);  // 继续已暂停之后 / 设置之前
+    EXPECT_EQ(separators, 2);  // after Resume paused / before Settings
 
-    // 首项为 QWidgetAction 头；分隔线索引 5/9（传送码与自启同组，设置与退出同组），
-    // 悬浮速度窗(7)、开机自动启动(8) checkable 且按传入初值勾选；其余动作不可勾选
+    // first item is QWidgetAction header; separators at indices 5/9 (pair code and autostart grouped, settings and quit grouped),
+    // float widget (7) and autostart (8) checkable with initial checked value from args; other actions not checkable
     const QList<QAction*> items = menu->actions();
     EXPECT_NE(qobject_cast<QWidgetAction*>(items.at(0)), nullptr);
     EXPECT_TRUE(items.at(5)->isSeparator());

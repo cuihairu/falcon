@@ -2,10 +2,10 @@
  * @file metalink_handler.hpp
  * @brief Metalink(.meta4/.metalink,RFC 5854)协议处理器
  *
- * 原生会话委托模型：远程清单经 HTTP 子会话获取；每个镜像经目标协议的
- * 原生 TransferSession 子会话下载到临时 part 路径，整文件大小与哈希校验
- * 通过后才经 OutputCommitter 发布并只上报一次 Completed。不创建影子
- * DownloadTask，不调用旧 handler->download 虚表。
+ * native session delegation model: remote manifest fetched via HTTP child session; each mirror via target protocol
+ * native TransferSession child sessions download to temp part paths; whole-file size and hash verification
+ * only after passing is it published via OutputCommitter and a single Completed reported. No shadow tasks
+ * DownloadTask and never calls the legacy handler->download virtual table.
  */
 #pragma once
 
@@ -126,15 +126,15 @@ public:
 
 
 public:
-    /// 内部接口：供 MetalinkTransferSession 转调的原生会话执行体。
+    /// Internal entry: native session execution body invoked by MetalinkTransferSession.
     void run_transfer_session(
         const TransferSessionParameters& parameters,
         TransferEventEmitter& events, TransferWriteBarrier& writes,
         const std::function<bool()>& cancelled);
 
 private:
-    /// 获取 metalink 文档：本地直接读；http(s) 经 HTTP 原生 TransferSession
-    /// 子会话抓取到临时文件。子会话终态只进局部桥，listener 仅收进度。
+    /// Fetch metalink document: read local file directly; fetch http(s) via native HTTP TransferSession
+    /// Child session fetches to temp file. Child terminal goes only to local bridge; listener receives progress only.
     std::string fetch_metalink_document_session(
         const std::string& url,
         const TransferSessionParameters& base_parameters,
@@ -143,8 +143,8 @@ private:
         IEventListener* listener = nullptr,
         TaskId listener_task_id = 0);
 
-    /// 通过目标协议原生会话下载单个镜像到 part_path；成功且子会话完成返回
-    /// true；父方取消/暂停返回 false；其余失败抛异常供换下一镜像。
+    /// Download one mirror to part_path via target protocol native session; returns true only when successful and child completed
+    /// true; returns false on parent cancel/pause; throws on other failures so next mirror is tried.
     bool run_mirror_session(
         IProtocolHandler* target,
         const TransferSessionParameters& parent_parameters,

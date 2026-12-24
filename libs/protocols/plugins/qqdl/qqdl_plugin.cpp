@@ -98,8 +98,8 @@ FileInfo QQDLHandler::get_file_info(const std::string& url,
 
 void QQDLHandler::download(DownloadTask::Ptr task, IEventListener* listener) {
     (void)listener;
-    // 无效链接先在解析阶段拒绝并把原因落到任务错误（无效链接不发请求）；
-    // 有效链接也不走旧影子任务执行体，显式指向 create_session。
+    // invalid links rejected at parse stage with reason set on task error (invalid links issue no requests);
+    // valid links also avoid legacy shadow task body, explicitly pointing to create_session.
     try {
         (void)parseQQUrl(task->url());
     } catch (const std::exception& e) {
@@ -118,7 +118,7 @@ void QQDLHandler::pause(DownloadTask::Ptr task) {
 }
 
 void QQDLHandler::resume(DownloadTask::Ptr, IEventListener*) {
-    // 会话按代次重建恢复（见 104i 收口控制面）
+    // session rebuilt and resumed per generation (see 104i control-plane closeout)
 }
 
 void QQDLHandler::cancel(DownloadTask::Ptr task) {

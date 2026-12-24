@@ -905,11 +905,11 @@ private:
                 TransferEventGate gate(parameters.task, generation,
                     [this, task](const TransferEvent& event) { apply_transfer_event(task, event); },
                     [task, writes, generation](const TransferEvent& event) {
-                        // DLC-104i：代次已推进时旧会话的事件一律拒绝（含迟到 Paused），
-                        // 防止快速恢复后旧代次回调把新任务打回暂停。
+                        // DLC-104i: reject all events from old generations once generation advanced (including late Paused),
+                        // prevent late callbacks from old generation resetting a quickly resumed new task back to paused.
                         if (task->generation() != generation) return false;
-                        // DLC-104i：任务处于 Pending（尚未进入新一代 session->run）时，
-                        // 只可能是上一代会话的迟到回调；本代会话在 run 前已置 Downloading。
+                        // DLC-104i: when task is Pending (not yet in new generation session->run),
+                        // can only be a late callback from previous generation session; current generation already set Downloading before run.
                         if (task->status() == TaskStatus::Pending &&
                             event.kind != TransferEventKind::Cancelled) return false;
                         // DLC-103f: once cancel_and_wait() has drained the

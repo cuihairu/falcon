@@ -242,7 +242,7 @@ TaskDetailDialog::TaskDetailDialog(const falcon::daemon::rpc::TaskSnapshot& snap
     add_cell(0, 0, tr("文件大小"), snapshot.total_bytes > 0
                                        ? fmt::bytes(snapshot.total_bytes)
                                        : QStringLiteral("—"));
-    // UIP-071：总大小已知时 0 字节已下载显示「0 B（0%）」，仅总大小未知且已下载 0 才用「—」
+    // UIP-071: when total size known show 0 B (0%) for 0 bytes downloaded; use dash only when total unknown and 0 downloaded
     QString downloaded_text = (snapshot.total_bytes > 0 || snapshot.downloaded_bytes > 0)
                                   ? fmt::bytes(snapshot.downloaded_bytes)
                                   : QStringLiteral("—");
@@ -283,7 +283,7 @@ TaskDetailDialog::TaskDetailDialog(const falcon::daemon::rpc::TaskSnapshot& snap
         cloud->setToolTip(tr("下载完成后可上传"));
     }
     // 携带成品文件（todo UI-CLOUD-004）：信号-信号直连带不了参数，
-    // lambda 从快照取 output_path；仅已完成任务放行（UIP-070）
+    // lambda reads output_path from snapshot; only completed tasks allowed (UIP-070)
     connect(cloud, &QPushButton::clicked, this, [this]() {
         if (snapshot_.status != falcon::TaskStatus::Completed) {
             return;
@@ -617,13 +617,13 @@ void ShowCodeDialog::refresh_code()
     timer_->start();
     if (code_label_) code_label_->setText(code_);
     update_qr();
-    // UIP-030：首帧渲染当前剩余秒数（120），不自减
+    // UIP-030: first frame renders current remaining seconds (120) without self-decrement
     render_countdown();
 }
 
 void ShowCodeDialog::copy_code()
 {
-    // 过期、取码失败或空码绝不写剪贴板
+    // expired, fetch-failed or empty code never writes clipboard
     if (code_.isEmpty() || remaining_seconds_ <= 0) return;
     QApplication::clipboard()->setText(code_);
 }
@@ -811,7 +811,7 @@ PairCodeDialog::PairCodeDialog(QWidget* parent)
             this, &PairCodeDialog::pick_from_screen);
     scan_box_layout->addWidget(screen_button, 0, Qt::AlignHCenter);
     scan_layout->addWidget(scan_box);
-    // UIP-028：解码/剪贴板得到的配对码在「连接」前可见可改，不再写入隐藏输入框
+    // UIP-028: scanned/pasted pair code visible and editable before Connect, no longer written to a hidden input
     auto* recognized_label = new QLabel(tr("识别/粘贴到的配对码"), scan_pane_);
     recognized_label->setObjectName("cardInfoLabel");
     scan_layout->addWidget(recognized_label);
@@ -972,8 +972,8 @@ void PairCodeDialog::emit_connect()
     }
     // DDC-004a：码的真实性由对端 daemon 码窗裁决（错误/过期/重放均在
     // 对端失败并回可读原因），本地只做非空粗检
-    // UIP-029：不立即关窗，异步配对成功由 MainWindow 调 accept()；
-    // 失败在原弹窗内 show_pair_error 展示原因，「取消」始终可关。
+    // UIP-029: do not close immediately; MainWindow calls accept() when async pairing succeeds;
+    // failure reason shown via show_pair_error inside original dialog, Cancel always closes.
     emit connect_requested(code, endpoint);
 }
 
@@ -1051,7 +1051,7 @@ AddNodeDialog::AddNodeDialog(QWidget* parent)
     add_field(2, tr("Endpoint"), endpoint_edit_, tr("https://192.168.1.20:5006"));
     add_field(3, tr("Access Key"), access_key_edit_, tr("用户名 / AK"));
     add_field(4, tr("Secret Key"), secret_key_edit_, tr("密码 / SK"));
-    // UIP-044：密码 / Secret Key / RPC token 默认遮蔽，与原型 type=password 一致
+    // UIP-044: password / Secret Key / RPC token masked by default, matching prototype type=password
     secret_key_edit_->setEchoMode(QLineEdit::Password);
     add_field(5, tr("区域"), region_edit_, tr("区域（例如 us-east-1）"));
     add_field(6, tr("Bucket"), bucket_edit_, tr("S3 存储桶名称"));
@@ -1114,7 +1114,7 @@ void AddNodeDialog::apply_preset(const QString& preset)
     // task dispatch capability (Falcon Daemon) or another announced service.
     if (discovered_storage_) return;
     if (preset == tr("自定义")) {
-        // UIP-045：切回自定义手动填写时清空预设模板字段，协议回落 WebDAV
+        // UIP-045: switching back to custom manual entry clears preset template fields and resets protocol to WebDAV
         name_edit_->clear();
         protocol_edit_->setText(QStringLiteral("WebDAV"));
         endpoint_edit_->clear();

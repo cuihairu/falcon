@@ -433,7 +433,7 @@ QWidget* SettingsPage::create_completion_action_section_widget()
     layout->setSpacing(0);
     layout->setContentsMargins(16, 8, 16, 16);
 
-    // UIP-015：「下载完成后动作」行已移入上方「通知」分组；此处保留已完成双击与自动解压
+    // UIP-015: completion-action row moved into Notification group above; keep double-click and auto-extract here
     // B18: 已完成任务双击行为（默认打开文件，可切换为打开所在文件夹）
     auto dbl = add_settings_row(this, layout, tr("已完成双击"));
     completed_double_click_combo_ = new QComboBox(this);
@@ -616,8 +616,8 @@ QWidget* SettingsPage::create_notification_section_widget()
     layout->setSpacing(0);
     layout->setContentsMargins(16, 8, 16, 16);
 
-    // UIP-013：「下载完成提醒」只管完成类通知，不再一刀切屏蔽错误提醒；
-    // 三个通知开关统一 toggled 即时写 desktop/* 键（与 load/save_settings 同组）
+    // UIP-013: Download complete reminder only governs completion notifications and no longer blocks errors;
+    // all three notification switches persist immediately on toggled to desktop/* keys (same group as load/save_settings)
     const QSettings notify_settings;
     notifications_checkbox_ = add_switch_row(this, layout, tr("下载完成提醒"));
     notifications_checkbox_->setChecked(
@@ -650,8 +650,8 @@ QWidget* SettingsPage::create_notification_section_widget()
         QSettings().setValue(QStringLiteral("notify_foreground_inapp"), on);
     });
 
-    // UIP-015：原型 app.js 通知组「下载完成后动作」（itemData 保持旧 0..3 编码兼容旧存档，
-    // 默认 data=3 仅显示通知置首项）
+    // UIP-015: prototype app.js notification group completion action (itemData keeps legacy 0..3 encoding for saved configs,
+    // default data=3 (notify only) placed as first item)
     auto action = add_settings_row(this, layout, tr("完成后动作"));
     completion_action_combo_ = new QComboBox(this);
     completion_action_combo_->setObjectName(QStringLiteral("actionWhenCompletedCombo"));
@@ -1082,7 +1082,7 @@ QWidget* SettingsPage::create_playback_section_widget()
     playback_buffer_spin_->setRange(1, 60);
     playback_buffer_spin_->setValue(5);
     playback_buffer_spin_->setSuffix(tr(" 秒"));
-    // UIP-016：全仓只写不读，禁用并如实注明未生效（不伪装生效）
+    // UIP-016: write-only with zero readers across repo; disable and state honestly not in effect (no fake effect)
     playback_buffer_spin_->setEnabled(false);
     playback_buffer_spin_->setToolTip(tr("当前直接调起外部播放器，缓冲阈值暂未生效"));
     buffer.row->addWidget(playback_buffer_spin_);

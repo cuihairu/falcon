@@ -22,9 +22,9 @@
 namespace falcon {
 
 /**
- * @brief 原生会话工厂注册项：元数据（名称、scheme、URL 匹配）+ 会话工厂。
+ * @brief Native session factory registration entry: metadata (name, scheme, URL match) + session factory.
  *
- * 不继承也不包装为旧 IProtocolHandler 虚表；注册表按元数据路由会话创建。
+ * Does not inherit or wrap the legacy IProtocolHandler virtual table; registry routes by metadata.
  */
 struct NativeProtocolRegistration {
     std::string protocol_name;
@@ -143,7 +143,7 @@ private:
     std::shared_ptr<NativeProtocolRegistration> find_native_entry_unlocked(
         const std::string& url, const std::string& protocol_hint) const;
 
-    /// 原生协议/工厂表（与 handlers_ 同锁保护；共享指针拷贝出锁后调用工厂）
+    /// Native protocol/factory table (protected by same mutex as handlers_; shared_ptr copied out of lock before calling factory)
     std::vector<std::shared_ptr<NativeProtocolRegistration>> native_entries_;
 };
 

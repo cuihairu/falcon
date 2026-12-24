@@ -1,6 +1,6 @@
 /**
  * @file per_engine_provider_test.cpp
- * @brief DLC-106b：来源提供者按引擎注入，互不串扰，私有请求头不泄露给镜像
+ * @brief DLC-106b: per-engine source provider injection, isolation and private header non-leakage
  */
 
 #include <falcon/download.hpp>
@@ -66,7 +66,7 @@ TEST(PullSourcePerEngine106bTest, TwoEnginesUseOwnMirrorsAndDestroyIndependently
     using falcon::testscripts::FakeResponse;
     using falcon::testscripts::ScriptedHttpServer;
 
-    // 设置一个全局 provider 指向 global-mirror，用于证明引擎级注入不被全局串扰
+    // set global provider pointing to global-mirror to prove engine-level injection is not crossed by global one
     ScriptedHttpServer global_probe;
     const std::string global_mirror = "http://127.0.0.1:1/global-mirror.bin";
     falcon::protocols::set_pull_source_provider([global_mirror](const std::string&) {
@@ -138,7 +138,7 @@ TEST(PullSourcePerEngine106bTest, TwoEnginesUseOwnMirrorsAndDestroyIndependently
         EXPECT_EQ(count_path_prefix(server, "/mirrorA.bin"), a_mirror_after_a)
             << "engine B contacted engine A mirror";
 
-        // 销毁 engine A 后 engine B 仍可继续独立完成下载
+        // after destroying engine A, engine B still completes download independently
         engine_a.reset();
         run_one(*engine_b, (dir_b / "b2.bin").string());
     }

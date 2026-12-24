@@ -923,7 +923,7 @@ TEST(MixedProtocolBudget109aTest, SlowDiskSharedBudgetsAndBackendCapabilityRepor
     EXPECT_GT(bandwidth->consumed_bytes(), 0u);
     EXPECT_GE(detail::injection_hit_count(detail::InjectPoint::TransferWriteDelay) - write_hits_before, 3u);
 
-    // 记录三种后端在 TransferSession 层声明的预算能力（不支持项显式记录）
+    // record budget capabilities declared at TransferSession layer for the three backends (unsupported items recorded explicitly)
     protocols::HttpHandler http_h;
     TransferSessionParameters hp;
     hp.task = {"cap-http", 1}; hp.generation = 1;

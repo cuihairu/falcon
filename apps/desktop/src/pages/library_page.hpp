@@ -19,7 +19,7 @@ public:
     void open(const QString& route, const QString& author = {}, int section = 0);
     void publish(const QString& path);
     void refresh_counts();
-    /// 注入「撤销分享」二次确认桩（UIP-058 测试用；默认 QMessageBox::warning 默认 No）
+    /// Inject share-withdraw confirm stub (for UIP-058 tests; default QMessageBox::warning with default No)
     void set_confirm_withdraw_for_test(std::function<bool(const QString& prompt)> handler);
 
 signals:
@@ -27,7 +27,7 @@ signals:
     void locate_requested(const QString& path);
     void counts_changed(int following, int favorites);
     void route_changed(const QString& route);
-    /// 页头跨路由请求（UIP-047：交 MainWindow::open_workspace_page 统一裁决登录守卫）
+    /// Header cross-route request (UIP-047: routed to MainWindow::open_workspace_page for unified login guard)
     void navigate_requested(const QString& route, const QString& author, int section);
 
 private:

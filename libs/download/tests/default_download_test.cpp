@@ -104,7 +104,7 @@ TEST(DownloadConfiguredFactory106aTest, EngineConfigConcurrencyAndBudgetsApplied
     EXPECT_EQ(engine->config().global_speed_limit, 200u * 1024u * 1024u);
 
     TempOutputDirectory output;
-    // 默认 DownloadOptions 直接创建多个并发任务，验证自定义并发配置下引擎仍可正常下载
+    // default DownloadOptions creating multiple concurrent tasks verifies engine downloads normally under custom concurrency config
     std::vector<falcon::DownloadTask::Ptr> tasks;
     for (int i = 0; i < 3; ++i) {
         falcon::DownloadOptions options;

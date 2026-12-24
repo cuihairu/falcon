@@ -36,7 +36,7 @@ signals:
     void home_requested();
     void edit_profile_requested();
     void friends_requested();
-    /// 「登录设备管理 → 查看」在未登录/无会话卡时请求跳设备页（UIP-048）
+    /// Requests jumping to device page when Login Device Management -> View is clicked while signed out / no session card (UIP-048)
     void device_management_requested();
     void share_groups_requested();
     void share_records_requested();
@@ -88,7 +88,7 @@ public:
 signals:
     void pair_code_requested();
     void chat_requested(const QString& id);
-    /// 好友行「传送文件」：请求跳隔空传送并预选接收方（id/name，不再落假记录；UIP-049）
+    /// Friend row Send file: request jumping to Airdrop with preselected receiver (id/name, no fake record written; UIP-049)
     void transfer_to_friend_requested(const QString& id, const QString& name);
 
 private slots:

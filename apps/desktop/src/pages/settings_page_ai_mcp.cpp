@@ -328,7 +328,7 @@ QWidget* SettingsPage::create_ai_mcp_section_widget()
     test_layout->addWidget(mcp_test_result_, 1);
     form->addRow(QString(), test_row);
 
-    // UIP-012：拨开关即写 daemon.json（不再等点「应用」）；写失败回滚勾选并提示
+    // UIP-012: toggling switch writes daemon.json immediately (no waiting for Apply); rollback and warn on write failure
     connect(mcp_enabled_checkbox_, &QCheckBox::toggled,
             this, [this](bool checked) {
                 QString error;

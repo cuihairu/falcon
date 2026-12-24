@@ -52,7 +52,7 @@ TEST(SegmentResumeContract105bTest, RestartFetchesOnlyMissingIntervalsWithoutOve
     const std::string seg_base = base.string();
     const std::string merged = (base.parent_path() / (base.filename().string() + ".merged")).string();
 
-    // 预置段文件：seg0 完整，seg1 只写了 60 KiB（短于段长 256 KiB），seg2 缺失，seg3 超尺寸损坏
+    // pre-fill segment files: seg0 complete, seg1 only 60 KiB written (shorter than 256 KiB segment), seg2 missing, seg3 oversized corrupt
     auto cfg = make_cfg();
     write_file(seg_base + ".falcon.tmp.seg0", body.substr(0, kSeg));
     write_file(seg_base + ".falcon.tmp.seg1", body.substr(kSeg, 60 * 1024));
@@ -77,7 +77,7 @@ TEST(SegmentResumeContract105bTest, RestartFetchesOnlyMissingIntervalsWithoutOve
             std::lock_guard<std::mutex> lk(m);
             requested.emplace_back(start, end);
         }
-        // end 为包含端点：从 body 切出 [start, end] 追加写入段文件
+        // end is inclusive: slice [start, end] from body and append to segment file
         const auto slice = body.substr(start, end - start + 1);
         std::ofstream f(out, std::ios::binary | std::ios::app);
         f.write(slice.data(), static_cast<std::streamsize>(slice.size()));

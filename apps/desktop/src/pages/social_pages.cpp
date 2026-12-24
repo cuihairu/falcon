@@ -323,7 +323,7 @@ void AccountPage::build_content()
     auto* view = new QPushButton(tr("查看"), security);
     view->setObjectName("toolButton");
     view->setProperty("deviceManageView", true);
-    // UIP-048：有本页登录会话卡时滚动定位到该卡；未登录/无会话区时发明确信号由 MainWindow 跳设备区
+    // UIP-048: with a sessions card on this page scroll to it; when signed out/no sessions area emit explicit signal for MainWindow to switch to devices area
     connect(view, &QPushButton::clicked, this, [this]() {
         if (auto* card = findChild<QWidget*>(QStringLiteral("accountSessionsCard"))) {
             for (QWidget* p = card->parentWidget(); p; p = p->parentWidget()) {
@@ -728,7 +728,7 @@ void FriendsPage::build_content()
         connect(chat, &QPushButton::clicked, this, [this, id = friend_item.id] { emit chat_requested(id); });
         transfer->setProperty(kIdProperty, friend_item.id);
         transfer->setProperty("friendName", friend_item.name);
-        transfer->setEnabled(true);  // 本地好友 presence 未知不强制禁用
+        transfer->setEnabled(true);  // local friend presence unknown is not force-disabled
         connect(transfer, &QPushButton::clicked, this, &FriendsPage::on_transfer);
         actions_layout->addWidget(transfer);
         auto* remove = new QPushButton(tr("删除"), actions);
@@ -862,7 +862,7 @@ QWidget* FriendsPage::build_cloud_section()
         connect(chat, &QPushButton::clicked, this, [this, id = item.falcon_id] { emit chat_requested(id); });
         transfer->setProperty(kIdProperty, item.falcon_id);
         transfer->setProperty("friendName", item.nickname.isEmpty() ? item.falcon_id : item.nickname);
-        // UIP-049：云端明确离线好友禁传送；按钮顺序保持「发消息」→「传送文件」
+        // UIP-049: explicitly offline cloud friends cannot transfer; button order kept as Message then Send file
         transfer->setEnabled(item.online);
         if (!item.online) transfer->setToolTip(tr("好友离线，暂不可传送文件"));
         connect(transfer, &QPushButton::clicked, this, &FriendsPage::on_transfer);
@@ -938,7 +938,7 @@ void FriendsPage::on_transfer()
     if (!button) {
         return;
     }
-    // UIP-049：不再写「本机演示」假分享记录，改发信号由 MainWindow 跳 Airdrop 并预选接收方
+    // UIP-049: no longer write fake demo share records; emit signal for MainWindow to open Airdrop and preselect receiver
     const QString friend_id = button->property(kIdProperty).toString();
     QString friend_name = button->property("friendName").toString();
     if (friend_name.isEmpty()) {

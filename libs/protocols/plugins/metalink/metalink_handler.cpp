@@ -42,8 +42,8 @@ namespace falcon::protocols::metalink {
 
 namespace {
 
-/// 子会话事件桥：吞掉子会话所有终态/提交事件并恒返回 true（让子会话完成
-/// 自身提交清理），只按需透传进度/文件信息给 listener 或父会话 events。
+/// Child session event bridge: swallows all child terminal/commit events and always returns true (lets child finish
+/// cleanup on its own), forwarding progress/file info to listener or parent session events only as needed.
 class ChildSessionBridge final : public TransferEventSink {
 public:
     ChildSessionBridge(IEventListener* listener, TaskId listener_task_id,
@@ -88,7 +88,7 @@ public:
                 break;
             default:
                 // OutputReady/Verification/Telemetry/Preparing/Paused/Cancelled
-                // 属子会话局部语义，不上抛父任务
+                // child-session-local semantics, never propagate to parent task
                 break;
         }
         return true;
@@ -414,7 +414,7 @@ bool MetalinkHandler::can_handle(const std::string& url) const {
     return ends_with_ci(path, ".meta4") || ends_with_ci(path, ".metalink");
 }
 
-// metalink 文档获取(本地读文件 / 远程经 HTTP 原生子会话抓取)
+// metalink document fetch (local file read / remote via native HTTP child session)
 //------------------------------------------------------------------------------
 
 namespace {
@@ -588,8 +588,8 @@ bool verify_or_discard(DownloadTask::Ptr task, const MetalinkFile& mf,
 
 void MetalinkHandler::download(DownloadTask::Ptr task,
                                IEventListener* listener) {
-    // 旧 IProtocolHandler::download 虚表兼容入口（生产 TaskManager 只走
-    // create_session；本函数内部同样不建影子任务，全部经原生子会话执行）。
+    // legacy IProtocolHandler::download virtual compatibility entry (production TaskManager only uses
+    // create_session; this function also builds no shadow tasks internally and runs only through native child sessions).
     const std::function<bool()> cancelled = [task] {
         const auto s = task->status();
         return s == TaskStatus::Cancelled || s == TaskStatus::Paused;
@@ -755,7 +755,7 @@ void MetalinkHandler::run_transfer_session(
     const std::function<bool()>& cancelled) {
     if (cancelled()) return;
 
-    // 远程清单由原生 HTTP 子会话获取；子会话终态只进局部桥，绝不触达父 events。
+    // remote manifest fetched by native HTTP child session; child terminal goes only to local bridge, never touches parent events.
     std::string xml;
     try {
         xml = fetch_metalink_document_session(parameters.url, parameters,
@@ -831,7 +831,7 @@ void MetalinkHandler::run_transfer_session(
                         "Metalink mirror target declined TransferSession execution");
                 }
 
-                // 进度单调钳制到已完成前缀以上，避免切源重置触发事件门拒绝
+                // clamp progress monotonically above completed prefix to avoid event-gate rejection on source switch reset
                 struct ProgressForwarder final : TransferEventSink {
                     TransferEventEmitter& out;
                     std::uint64_t hint;
@@ -886,7 +886,7 @@ void MetalinkHandler::run_transfer_session(
                 continue;
             }
 
-            // 镜像内容校验（原生会话路径：经 Verification 值事件发布，不操作 DownloadTask）
+            // mirror content verification (native session path: published via Verification value events, never touches DownloadTask)
             const auto expected_size = mf.size > 0
                 ? std::optional<std::uint64_t>(mf.size)
                 : std::nullopt;
@@ -930,7 +930,7 @@ void MetalinkHandler::run_transfer_session(
                 continue;
             }
 
-            // 校验通过才发布，且全生命周期只走到这里一次
+            // publish only after verification passes, and only once in entire lifetime
             std::string commit_error;
             bool committed = false;
             if (!writes.write([&] {

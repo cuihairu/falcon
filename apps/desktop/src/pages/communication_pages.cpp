@@ -135,7 +135,7 @@ MessagesPage::MessagesPage(QWidget* parent) : QWidget(parent)
                          && !editor_->toPlainText().trimmed().isEmpty());
     });
     connect(send, &QPushButton::clicked, this, [this] {
-        // UIP-051：已知离线好友禁止假发送（兜底拦截程序触发）
+        // UIP-051: block fake sending to known offline friends (defense-in-depth against programmatic trigger)
         if (current_.isEmpty() || offline_known_.contains(current_)) return;
         history_[current_].append(Message{editor_->toPlainText().trimmed(), true, QTime::currentTime().toString("HH:mm")});
         editor_->clear();
@@ -379,7 +379,7 @@ void MessagesPage::refresh_thread()
                                           : (user.online ? tr("在线") : tr("离线")), this, "workspaceMeta"));
     }
     if (!matched) {
-        // UIP-050：云端好友尚未返回时用 current_ 兜底渲染头像/昵称，避免会话头只剩按钮
+        // UIP-050: fallback to current_ avatar/nickname when cloud friends have not returned, avoiding a header with buttons only
         header->addWidget(ui::file_mark(current_.left(1), this, 36));
         auto* fallback_name = new ui::ElidedLabel(current_, this);
         fallback_name->setObjectName(QStringLiteral("workspaceStrong"));
@@ -547,7 +547,7 @@ void NearbyPage::refresh()
         if (storage) {
             connect(button, &QPushButton::clicked, this, &NearbyPage::storage_requested);
         } else {
-            // UIP-035：已配对行「发送文件」携带 device_id 预选目标
+            // UIP-035: paired row Send file carries device_id to preselect target
             button->setProperty("peerDeviceId", device_id);
             connect(button, &QPushButton::clicked, this, [this, device_id]() {
                 emit transfer_to_requested(device_id);
@@ -575,7 +575,7 @@ void NearbyPage::refresh()
             text->addWidget(description);
             line->addLayout(text, 1);
             if (item.compatible) {
-                // UIP-035：未配对 compatible 行提供「配对」入口并带 endpoint
+                // UIP-035: unpaired compatible row provides Pair entry carrying endpoint
                 const QString address = item.addresses.value(0);
                 auto* pair_btn = ui::button(tr("配对"), this);
                 pair_btn->setProperty("pairEndpoint", address);

@@ -513,7 +513,7 @@ TEST(FlashGetNativeDelegationTest, InvalidPayloadRejectedBeforeTargetSession) {
     TransferSessionParameters params;
     params.task = falcon::TaskKey{"node-bad", 1};
     params.generation = 1;
-    params.url = "flashget://aGVsbG8=";  // base64("hello")：非原站 URL
+    params.url = "flashget://aGVsbG8=";  // base64("hello"): not an origin URL
     EXPECT_THROW(fg.create_session(params), std::exception);
     EXPECT_EQ(raw->create_calls, 0);
     EXPECT_EQ(raw->run_calls, 0);

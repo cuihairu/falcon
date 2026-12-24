@@ -1,6 +1,6 @@
 /**
  * @file segment_bitmap_store_test.cpp
- * @brief DLC-106c：分片位图存储按引擎注入，同任务编号各自恢复、互不清理
+ * @brief DLC-106c: per-engine segment bitmap store injection, independent resume and cleanup
  */
 
 #include <falcon/download.hpp>
@@ -106,7 +106,7 @@ TEST(SegmentBitmapStore106cTest, SameTaskIdResumesIndependentlyAndOneStoreClearL
     const std::string sha = falcon::FileHasher::calculate(
         body.data(), body.size(), falcon::HashAlgorithm::SHA256);
 
-    // 步骤 1：跑一次真实分片下载，收集拉取器写入的规范分片行与 checkpoint_key
+    // Step 1: run one real sharded download to collect canonical shard rows written by puller and checkpoint_key
     auto seed_backend = std::make_shared<Backend>();
     std::vector<falcon::SegmentRangeRecord> history;
     std::string checkpoint_key;
@@ -128,7 +128,7 @@ TEST(SegmentBitmapStore106cTest, SameTaskIdResumesIndependentlyAndOneStoreClearL
         ASSERT_TRUE(seeder->start_task(t->id()));
         ASSERT_TRUE(t->wait_for(std::chrono::seconds(30)));
         ASSERT_EQ(t->status(), falcon::TaskStatus::Completed) << t->error_message();
-        // 从 seed_backend 反查 checkpoint_key（map key 即 checkpoint_key）
+        // reverse-lookup checkpoint_key from seed_backend (map key is checkpoint_key)
         for (const auto& [k, v] : seed_backend->rows) {
             if (k.find(":sha256:") != std::string::npos && k.rfind("1:", 0) == 0) {
                 checkpoint_key = k;
@@ -143,7 +143,7 @@ TEST(SegmentBitmapStore106cTest, SameTaskIdResumesIndependentlyAndOneStoreClearL
     }
     ASSERT_FALSE(checkpoint_key.empty()) << "seeder produced no bitmap rows";
 
-    // 去重排序历史行，取覆盖前缀（不超过总大小 80%）的连续分片行
+    // dedupe and sort history rows, take contiguous shard rows covering a prefix (up to 80% of total size)
     std::sort(history.begin(), history.end(), [](const auto& a, const auto& b) { return a.offset < b.offset; });
     std::vector<falcon::SegmentRangeRecord> prefix_rows;
     std::uint64_t prefix_end = 0;
@@ -157,7 +157,7 @@ TEST(SegmentBitmapStore106cTest, SameTaskIdResumesIndependentlyAndOneStoreClearL
     ASSERT_LT(prefix_end, body.size());
     (void)history;
 
-    // 步骤 2：两个引擎配置各自独立的存储实例
+    // Step 2: configure two engines with independent store instances
     auto backend_a = std::make_shared<Backend>();
     auto backend_b = std::make_shared<Backend>();
     {
@@ -194,7 +194,7 @@ TEST(SegmentBitmapStore106cTest, SameTaskIdResumesIndependentlyAndOneStoreClearL
     ASSERT_EQ(task_a->id(), task_b->id())
         << "预期两个引擎产生相同任务编号以验证隔离";
 
-    // 预置仅含已完成前缀字节的 .falcon.tmp（段数据与真实 body 前缀逐字节一致）
+    // pre-fill .falcon.tmp with only completed prefix bytes (segment data byte-identical to real body prefix)
     const std::string tmp_a = task_a->output_path() + ".falcon.tmp";
     const std::string tmp_b = task_b->output_path() + ".falcon.tmp";
     {
@@ -204,7 +204,7 @@ TEST(SegmentBitmapStore106cTest, SameTaskIdResumesIndependentlyAndOneStoreClearL
         fb.write(body.data(), static_cast<std::streamsize>(prefix_end));
     }
 
-    // 先跑引擎 A 到完成（完成时它会清理 A 存储里的位图行）
+    // run engine A to completion first (it cleans A's bitmap rows on completion)
     ASSERT_TRUE(engine_a->start_task(task_a->id()));
     ASSERT_TRUE(task_a->wait_for(std::chrono::seconds(30)));
     ASSERT_EQ(task_a->status(), falcon::TaskStatus::Completed) << task_a->error_message();
@@ -218,10 +218,10 @@ TEST(SegmentBitmapStore106cTest, SameTaskIdResumesIndependentlyAndOneStoreClearL
     }
     EXPECT_GT(backend_a->clear_calls, 0);
 
-    // 释放引擎 A 实例（及其存储引用），验证 B 存储仍然完整
+    // release engine A instance (and its store reference), verify B store still intact
     engine_a.reset();
 
-    // 记录 B 恢复前网络请求位置
+    // record network request position before B recovery
     const size_t req_before_b = server.requests().size();
     const int b_load_before = backend_b->load_calls;
 

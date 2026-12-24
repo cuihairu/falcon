@@ -383,7 +383,7 @@ void MainWindow::create_top_bar()
     connect(top_bar_, &TopBar::loginClicked, this, &MainWindow::open_login_dialog);
     connect(top_bar_, &TopBar::accountClicked, this, [this] { side_bar_->activate_page("account"); });
     connect(top_bar_, &TopBar::messagesClicked, this, [this] {
-        // UIP-046：守卫消息中心直达——未开账号功能或未登录时弹登录框而非直接进页
+        // UIP-046: guard direct jump to messages - show login dialog when account feature off or signed out instead of entering page
         if (!settings_page_ || !settings_page_->is_account_feature_enabled()
             || !account_client_ || !account_client_->is_signed_in()) {
             open_login_dialog();
@@ -421,8 +421,8 @@ void MainWindow::sync_account_navigation()
         library_->set_identity(identity.falcon_id, identity.nickname);
     }
     if ((!signed_in || !enabled) && content_stack_) {
-        // UIP-047：登出或关账号开关时，停在私人 library 路由或消息页也一并退回下载页；
-        // 他人带 author 的公开主页与公开目录放行
+        // UIP-047: on sign-out or account switch off, if on private library route or messages also return to download page;
+        // public pages with other author and public catalog allowed
         const int idx = content_stack_->currentIndex();
         const QString lib_route = library_ ? library_->property("route").toString() : QString();
         const QString lib_author = library_ ? library_->property("author").toString() : QString();
@@ -813,7 +813,7 @@ void MainWindow::run_real_pairing(const QString& code, const QString& peer_endpo
 {
     namespace rpc = falcon::daemon::rpc;
 
-    // UIP-029：未开 daemon / 超时 / 错码均在原弹窗内显示原因，不关弹窗；「取消」始终可关
+    // UIP-029: daemon off / timeout / wrong code all show reason inside original dialog without closing; Cancel always closes
     if (!settings_page_ || !settings_page_->is_daemon_mode_enabled()) {
         const QString reason = tr("需要 daemon 模式：请在「设置 → Daemon」启用后重启应用再配对。");
         if (!dialog.isNull()) {
@@ -941,7 +941,7 @@ void MainWindow::start_device_transfer(const QString& file_path,
                 const PickRows rows = watcher->result();
                 watcher->deleteLater();
 
-                // UIP-041：页面预选接收方在在线候选中直接作为目标，不二次弹选择器；否则回落 picker
+                // UIP-041: page-preselected receiver in online candidates used directly without re-popping picker; otherwise fall back to picker
                 QString device_id = resolve_preferred_transfer_target(rows, preferred_device_id);
                 if (device_id.isEmpty()) {
                     falcon::desktop::DevicePickerDialog dialog(this);
@@ -1274,7 +1274,7 @@ void MainWindow::open_workspace_page(const QString& key, const QString& author, 
     const auto route = key == "seeding" || key == "active-uploads" ? QStringLiteral("uploading") : key;
     if (route == "share-management" || route == "catalog" || route == "profile" ||
         route == "favorites" || route == "following") {
-        // UIP-047：本人 profile（author 空）/following/favorites 为私人路由，须已登录且开账号功能
+        // UIP-047: own profile (empty author) / following / favorites are private routes and require login plus account feature
         const bool private_route = (route == QLatin1String("following")
                                     || route == QLatin1String("favorites")
                                     || (route == QLatin1String("profile") && author.isEmpty()));
@@ -1485,8 +1485,8 @@ void MainWindow::create_pages()
         settings.endGroup();
     });
     // Feature flags（todo F-FLAG-001）：「跨设备与节点」/「账号与分享」开关
-    // 即时生效 + 即时落盘（沿 clipboard 范式）。关闭只隐藏「跨设备」「我的设备」两项，
-    // 附近设备与局域网资源保留（UIP-001）；若当前正停在上述隐藏页，跳回下载页。
+    // immediate effect + immediate persistence (clipboard pattern). Turning off hides only Cross-device and My Devices,
+    // nearby devices and LAN resources kept (UIP-001); if on one of the above hidden pages, jump back to download page.
     connect(settings_page_, &SettingsPage::cross_device_feature_toggled, this,
             [this](bool enabled) {
                 side_bar_->set_cross_device_visible(enabled);
@@ -1513,7 +1513,7 @@ void MainWindow::create_pages()
                 settings.endGroup();
                 if (!enabled) {
                     const int current = content_stack_->currentIndex();
-                    // UIP-002：share-management 路由（同在 library_ 承载）不属 featAccount，不跳页
+                    // UIP-002: share-management route (also hosted by library_) is not featAccount, do not jump
                     const bool on_account_library =
                         content_stack_->currentWidget() == library_ &&
                         library_->property("route").toString() != QStringLiteral("share-management");
@@ -1714,7 +1714,7 @@ void MainWindow::create_pages()
                 dialog.exec();
             });
     connect(account_page, &proto::AccountPage::device_management_requested, this, [this] {
-        // UIP-048：未登录无会话区时跳跨设备设备区（不跳好友页）
+        // UIP-048: when signed out and no sessions area jump to cross-device devices area (not friends page)
         content_stack_->setCurrentIndex(PAGE_CROSS_DEVICE);
         side_bar_->select_page("cross-device");
     });
@@ -1837,7 +1837,7 @@ void MainWindow::create_pages()
     });
     connect(friends_page, &proto::FriendsPage::transfer_to_friend_requested, this,
             [this](const QString& id, const QString& name) {
-                // UIP-049：跳隔空传送，按 id/name 匹配已配对设备预选；未匹配保持未选并在状态栏提示
+                // UIP-049: jump to Airdrop and match paired devices by id/name; if unmatched keep unselected and show status bar hint
                 content_stack_->setCurrentIndex(PAGE_AIRDROP);
                 if (auto* airdrop = findChild<proto::AirdropPage*>()) {
                     QString matched_id;
@@ -1857,7 +1857,7 @@ void MainWindow::create_pages()
                 }
             });
     connect(friends_page, &proto::FriendsPage::chat_requested, this, [this](const QString& id) {
-        // UIP-050：云端好友未返回前先同步填本地好友（合并已缓存云端联系人）再选会话
+        // UIP-050: synchronously prefill local friends (merging cached cloud contacts) before selecting contact when cloud list has not returned
         QList<FriendUser> contacts = messages_->contacts();
         for (const auto& local : LocalStore::instance().friends()) {
             bool found = false;
@@ -1941,7 +1941,7 @@ void MainWindow::create_pages()
                 proto::TaskDetailDialog dialog(snapshot, extraction_service_, this);
                 connect(&dialog, &proto::TaskDetailDialog::add_to_cloud_requested,
                         this, [&dialog, snapshot, stage_cloud_upload](const QString& file_path) {
-                            // UIP-070：半成品禁止上传兜底（不关闭弹窗、不跳云盘）
+                            // UIP-070: defense against uploading partial downloads (do not close dialog or jump to cloud page)
                             if (snapshot.status != falcon::TaskStatus::Completed) {
                                 return;
                             }

@@ -207,7 +207,7 @@ TEST(AiMcpSettingsPage, TogglingSwitchWritesDaemonJsonImmediatelyAndRollsBackOnE
     ASSERT_NE(box, nullptr);
     ASSERT_FALSE(page.is_mcp_enabled());
 
-    // 不点「应用」，只拨开关即落盘且保留其它键
+    // no Apply click needed: toggling the switch alone writes to disk while preserving other keys
     box->click();
     EXPECT_TRUE(page.is_mcp_enabled());
     const std::string on_json = read_daemon_json();
@@ -223,7 +223,7 @@ TEST(AiMcpSettingsPage, TogglingSwitchWritesDaemonJsonImmediatelyAndRollsBackOnE
     EXPECT_TRUE(page.get_mcp_status_text().contains(
         QString::fromUtf8("目标配置：未启用")));
 
-    // 损坏 JSON 使补丁解析失败：开关回滚并弹警告（自动关掉模态框）
+    // corrupted JSON makes patch parse fail: switch rolls back and warns (auto-close modal box)
     write_daemon_json("{bad-json");
     {
         falcon::desktop::SettingsPage broken_page;

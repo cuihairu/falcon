@@ -105,7 +105,7 @@ QMenu* build_tray_menu(QWidget* parent, const TrayMenuHooks& hooks,
         resume_action->setEnabled(counts.second > 0);
     });
 
-    // UIP-034：第一根分隔线在「继续已暂停任务」之后、「展示传送码」之前（原型 tm-sep）
+    // UIP-034: first separator after Resume paused tasks and before Show pair code (prototype tm-sep)
     menu->addSeparator();
 
     auto* show_code_action = menu->addAction(QObject::tr("展示传送码"));
@@ -134,7 +134,7 @@ QMenu* build_tray_menu(QWidget* parent, const TrayMenuHooks& hooks,
             QObject::connect(action, &QAction::triggered, menu,
                              [hooks, i] { hooks.set_float_policy(i); });
         }
-        // UIP-031：设置页或其它入口改策略后，再展开菜单时同步最新勾选态
+        // UIP-031: after policy changed in settings or elsewhere, sync latest check state when menu is expanded again
         auto sync_policy = [hooks, float_enabled, policy_actions]() {
             const int cur = hooks.float_policy ? hooks.float_policy()
                                               : (float_enabled ? 1 : 0);
@@ -176,7 +176,7 @@ QMenu* build_tray_menu(QWidget* parent, const TrayMenuHooks& hooks,
                 });
     }
 
-    // UIP-034：第二根分隔线在「开机自动启动」之后、「设置」之前
+    // UIP-034: second separator after Launch at startup and before Settings
     menu->addSeparator();
 
     auto* settings_action = menu->addAction(QObject::tr("设置"));

@@ -75,9 +75,9 @@ inline std::vector<ByteInterval> subtract_byte_intervals(
 /// (or [0,total_size) entirely inside `missing` when version changed).
 struct ResumeIntervalPlan {
     bool version_valid = true;
-    std::vector<ByteInterval> verified;      ///< 已验证（摘要/哈希块验证过）区间
-    std::vector<ByteInterval> written_only;  ///< 已写入但未验证区间（不含 verified）
-    std::vector<ByteInterval> missing;       ///< 待补区间 = 扣除 (verified ∪ written_only)
+    std::vector<ByteInterval> verified;      ///< Verified (digest/hash verified) intervals
+    std::vector<ByteInterval> written_only;  ///< Written but unverified intervals (excluding verified)
+    std::vector<ByteInterval> missing;       ///< Missing intervals = full minus (verified U written_only)
 
     [[nodiscard]] Bytes sum(const std::vector<ByteInterval>& list) const {
         Bytes total = 0;

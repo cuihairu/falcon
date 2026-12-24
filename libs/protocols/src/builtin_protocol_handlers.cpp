@@ -191,8 +191,8 @@ void register_builtin_protocol_handlers(ProtocolRegistry& registry) {
     handlers.push_back(protocols::metalink::create_metalink_handler());
 #endif
 
-    // DLC-104j：内置协议同时登记原生会话工厂路由，TaskManager 按元数据与
-    // 原生工厂表创建会话；handlers_ 保留至 104k 清理旧虚表。
+    // DLC-104j: builtin protocols also register native session factory routes; TaskManager uses metadata and
+    // native factory table creates sessions; handlers_ kept until 104k removes legacy table.
     for (auto& handler : handlers) {
         if (!handler) continue;
         const std::string name = handler->protocol_name();

@@ -1111,7 +1111,7 @@ void MainWindow::notify_user(const QString& title, const QString& message, bool 
     if (!settings_page_) {
         return;
     }
-    // UIP-013：完成提醒与错误提醒独立裁决（完成提醒关闭不再误屏蔽错误通知）
+    // UIP-013: completion and error reminders are judged independently (disabling completion reminder no longer mutes errors)
     if (error) {
         if (!settings_page_->is_notify_error_enabled()) {
             return;
@@ -1119,7 +1119,7 @@ void MainWindow::notify_user(const QString& title, const QString& message, bool 
     } else if (!settings_page_->is_notifications_enabled()) {
         return;
     }
-    // UIP-014：已通过完成/错误门控的通知，在「提示音」开启时发声（前台 toast 与后台系统通知一致）
+    // UIP-014: notifications passing completion/error gates play sound when Sound is enabled (foreground toast and background system notification alike)
     if (settings_page_->is_sound_notifications_enabled()) {
         play_notification_sound();
     }
@@ -1249,13 +1249,13 @@ void MainWindow::on_maximize_requested()
 
 void MainWindow::on_close_requested()
 {
-    // UIP-003：标题栏关闭与 Alt+F4/系统关闭统一走 close() → closeEvent
+    // UIP-003: title bar close and Alt+F4/system close unify through close() -> closeEvent
     close();
 }
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
-    // 常规设置：关闭时最小化到托盘（默认开且托盘可见）；否则保存 Apply 型设置后退出
+    // General settings: minimize to tray on close (default on and tray visible); otherwise save Apply-type settings and exit
     const QSettings settings;
     const bool close_to_tray =
         settings.value(QStringLiteral("general/close_to_tray"), true).toBool();
@@ -1467,8 +1467,8 @@ void MainWindow::on_task_completed(falcon::TaskId id, const QString& output_path
 
     const int action = settings_page_->get_action_when_completed();
 
-    // UIP-015：「下载完成提醒」开启时统一发一次完成通知（notify_user 内裁决），
-    // 动作分支只追加副作用；旧存档 0 与默认 3 都保证有完成通知
+    // UIP-015: emit one completion notification when Download complete reminder is on (gated inside notify_user),
+    // action branches only append side effects; legacy default 0 and new default 3 both have completion notification
     notify_user(tr("下载完成"),
                 name.isEmpty() ? tr("一个下载任务已完成。") : name);
 
@@ -1486,7 +1486,7 @@ void MainWindow::on_task_completed(falcon::TaskId id, const QString& output_path
             break;
         }
 
-        case 0:  // 兼容旧存档「无操作」：仅发通知
+        case 0:  // legacy config no-action: notification only
         case 3:  // Show notification only
         default:
             break;

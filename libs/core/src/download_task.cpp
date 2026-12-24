@@ -93,8 +93,8 @@ bool DownloadTask::pause() {
     }
     if (barrier) barrier->pause_and_wait();
 
-    // DLC-104i：原生 TransferSession 只经执行代次谓词（pause_requested_）与
-    // 写屏障控制，绝不同时调用旧 handler->pause 控制接口。
+    // DLC-104i: native TransferSession only consults execution generation predicate (pause_requested_) and
+    // write barrier control; never call legacy handler->pause control API.
     if (handler && dynamic_cast<ITransferSessionProvider*>(handler.get())) {
         apply_pause_if_requested(generation());
     } else if (handler) {
@@ -151,8 +151,8 @@ bool DownloadTask::cancel() {
         std::lock_guard<std::mutex> lock(mutex_);
         handler = handler_;
     }
-    // DLC-104i：原生会话取消只走代次取消谓词（cancellation_requested_）与
-    // 已排空的写屏障，不再调用旧 handler->cancel。
+    // DLC-104i: native session cancel only via generation cancel predicate (cancellation_requested_) and
+    // drained write barrier; no longer calls legacy handler->cancel.
     if (handler && !dynamic_cast<ITransferSessionProvider*>(handler.get())) {
         handler->cancel(shared_from_this());
     }

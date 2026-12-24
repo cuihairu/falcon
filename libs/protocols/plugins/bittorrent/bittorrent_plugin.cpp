@@ -64,8 +64,8 @@ std::unique_ptr<TransferSession> BitTorrentHandler::create_session(
             return stopSeedingRequests_.find(id) != stopSeedingRequests_.end();
         });
 #else
-    // DLC-104h：移除未启用 libtorrent 时的 BT 旧桥接。原生 BT 会话后端未编入
-    // 本构建时按能力契约明确报告不可用，绝不回落旧 download 虚表。
+    // DLC-104h: remove legacy BT bridge when libtorrent is not enabled. Native BT session backend is not
+    // in this build report unavailability per capability contract and never fall back to legacy download virtual table.
     (void)parameters;
     throw UnsupportedProtocolException(
         "BitTorrent native session backend (libtorrent) is disabled in this build");

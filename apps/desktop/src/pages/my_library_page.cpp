@@ -118,8 +118,8 @@ void MyLibraryPage::update_tasks(const std::vector<falcon::daemon::rpc::TaskSnap
         }
     }
 
-    // UIP-075：轮询快照先算可见行轻量指纹 + 收藏态版本；一致则只同步数据不重建行控件，
-    // 避免每 500ms 重建导致悬停/焦点丢失与 mousePress/Release 之间吞点击。
+    // UIP-075: compute lightweight fingerprint of visible rows + favorites version on poll; if identical only sync data and skip rebuild,
+    // avoid rebuilding row widgets every 500ms causing hover/focus loss and dropped clicks between mousePress and Release.
     const QString term = query_ ? query_->text().trimmed() : QString();
     QStringList sig;
     for (const auto& task : next) {

@@ -209,7 +209,7 @@ TEST_F(TrashPageTest, PurgeAndClearConfirmBeforeEmittingAndCountLabelFollowsEmpt
     QObject::connect(page_.get(), &TrashPage::clear_requested,
                      [&cleared]() { ++cleared; });
 
-    // 空态：计数标签隐藏且清空按钮禁用
+    // empty state: count label hidden and clear button disabled
     page_->set_entries({});
     QApplication::processEvents();
     auto* count_label = page_->findChild<QLabel*>(QStringLiteral("cardInfoLabel"));
@@ -229,7 +229,7 @@ TEST_F(TrashPageTest, PurgeAndClearConfirmBeforeEmittingAndCountLabelFollowsEmpt
         QStringLiteral("trashPurgeButton"));
     ASSERT_NE(purge_btn, nullptr);
 
-    // No：不发信号
+    // No: do not emit signal
     allow = false;
     purge_btn->click();
     EXPECT_EQ(purged, 0);
@@ -239,7 +239,7 @@ TEST_F(TrashPageTest, PurgeAndClearConfirmBeforeEmittingAndCountLabelFollowsEmpt
     EXPECT_EQ(cleared, 0);
     EXPECT_NE(last_prompt.find("此操作无法还原"), std::string::npos);
 
-    // Yes：发出对应信号，清空提示带项数
+    // Yes: emit corresponding signal; clear prompt includes item count
     allow = true;
     purge_btn->click();
     EXPECT_EQ(purged, 1);

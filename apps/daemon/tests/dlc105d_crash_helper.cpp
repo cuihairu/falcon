@@ -1,10 +1,10 @@
 /**
  * @file dlc105d_crash_helper.cpp
- * @brief DLC-105d 子进程夹具：在真实下载的两个精确位置用 _Exit 中断进程
+ * @brief DLC-105d child fixture: _Exit hard-abort at two exact points in a real download
  *
- * before_publish：HTTP 下载完成进入发布写屏障前（OutputCommitter 未改名）中断。
- * after_commit：OutputCommitter::commit 已把成品改名落盘、终态事件尚未发出前
- *               中断——任务库保持非终态 Downloading，.falcon.commit 意图留存。
+ * before_publish: HTTP download finished and enters publish write barrier (before OutputCommitter rename) abort.
+ * after_commit: OutputCommitter::commit has renamed the file into place, terminal event not yet emitted
+ * aborting - task DB stays non-terminal Downloading and .falcon.commit intent remains.
  */
 
 #include "storage/task_storage.hpp"

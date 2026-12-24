@@ -36,7 +36,7 @@ public:
 
     /// 全量替换回收站条目并刷新显示
     void set_entries(const std::vector<TrashEntry>& entries);
-    /// 注入二次确认桩（UIP-078 测试用；默认弹 QMessageBox::warning，默认 No）
+    /// Inject second-confirm stub (for UIP-078 tests; default QMessageBox::warning with default No)
     void set_confirm_action_for_test(std::function<bool(const QString& prompt)> handler);
 
 signals:

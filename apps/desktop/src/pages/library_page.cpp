@@ -28,7 +28,7 @@ using Item = QVariantMap;
 template<class F>
 void action(QHBoxLayout* row, const QString& title, F callback, const char* style = "downloadBatchButton")
 {
-    // 以布局所属控件为父创建（避免 nullptr 先建顶层窗口再重设父导致控件隐藏）
+    // create with parent owned by layout to avoid parentless top-level window reparented and hidden
     auto* button = ui::button(title, row ? row->parentWidget() : nullptr, style);
     row->addWidget(button);
     QObject::connect(button, &QPushButton::clicked, button, callback);
@@ -262,8 +262,8 @@ void LibraryPage::render()
             const auto state = field(item, "state");
             if (manage) {
                 if (!author.isEmpty()) continue;
-                // UIP-056：按 scope 与有效期过滤前 5 个 tab（与原型 catalog.js 对齐）；
-                // 旧记录无 scope 时按现有 listed 映射 public/private 兼容
+                // UIP-056: filter first 5 tabs by scope and expiry (aligned with prototype catalog.js);
+                // legacy records without scope map to public/private per existing listed flag for compatibility
                 const QString item_scope = field(item, "scope").isEmpty()
                     ? (item.value("listed").toBool() ? QStringLiteral("public")
                                                      : QStringLiteral("private"))
@@ -286,7 +286,7 @@ void LibraryPage::render()
                     if (state != QLatin1String("published") || !date_valid) continue;
                 }
             } else if (route_ == "favorites") {
-                // UIP-058：收藏页只展示仍处 published 状态的分享，撤销项不残留
+                // UIP-058: favorites page only shows items still in published state; withdrawn items never linger
                 if (!stars.contains(field(item, "id")) || state != "published") continue;
             } else {
                 if (state != "published" || !item.value("listed").toBool()) continue;
@@ -364,7 +364,7 @@ QWidget* LibraryPage::card(const Item& item, bool compact)
     caption(line, title, field(item, "category") + "  ·  " + (compact ?
         (item.value("listed").toBool() ? tr("公开") : tr("仅自己")) : field(item, "date")));
     if (compact && route_ == "share-management") {
-        // UIP-058：分享管理紧凑卡补「详情」入口；撤销先确认并同步清理收藏
+        // UIP-058: compact share-management card gets Detail entry; withdraw requires confirm and cleans favorites
         action(line, tr("详情"), [this, item] { detail(item); }, "quietAction");
         action(line, tr("编辑"), [this, item] { edit(item); });
         if (field(item, "state") == "published") action(line, tr("撤销"), [this, item] {
@@ -404,7 +404,7 @@ QWidget* LibraryPage::card(const Item& item, bool compact)
             if (list_) {
                 toggle(key, value);
             } else {
-                // UIP-059：详情态就地切换收藏存储与按钮文案，不走 toggle() 重建路由跳回列表
+                // UIP-059: in detail state toggle favorite storage and button text in place instead of toggle() rebuilding route back to list
                 auto list = values(key);
                 if (!list.removeAll(value)) list.prepend(value);
                 QSettings().setValue(key, list);
@@ -421,7 +421,7 @@ QWidget* LibraryPage::card(const Item& item, bool compact)
 void LibraryPage::detail(const Item& item)
 {
     list_ = nullptr;
-    // UIP-059：记录返回上下文（route/author/section/搜索词）并同步 route 属性
+    // UIP-059: record back context (route/author/section/search query) and sync route property
     const auto back = route_;
     const auto author = author_;
     const int back_section = section_;
@@ -439,8 +439,8 @@ void LibraryPage::detail(const Item& item)
         if (!back_query.isEmpty() && query_) query_->setText(back_query);
         emit route_changed(back);
     });
-    // 动态重建后布局新加子项不会自动置 WA_WState_Visible（已在 visible 的 root_ 下），
-    // 逐层显式 setVisible(true) 保证详情页控件真实可见（不触碰卡片内主动隐藏的说明行）
+    // new child items added to an already-visible root_ layout do not get WA_WState_Visible automatically;
+    // explicitly setVisible(true) per layer so detail page controls are truly visible (do not touch description rows intentionally hidden)
     for (int i = 0; i < header->count(); ++i) {
         if (auto* w = header->itemAt(i)->widget()) w->setVisible(true);
     }
@@ -456,8 +456,8 @@ void LibraryPage::detail(const Item& item)
     auto* content = new QVBoxLayout(body);
     content->setContentsMargins(0, 0, 0, 0);
     content->setSpacing(14);
-    // card() 内部以 panel(this) 先挂到页面，再 addWidget 进滚动区 body 时 Qt 重设父会置为隐藏，
-    // 须显式 show 让详情页顶部资源卡（含就地收藏按钮）真实可见
+    // card() creates panel(this) under page first; adding into scroll area body reparents and Qt hides it,
+    // must show explicitly so detail page top resource card (with in-place star button) is truly visible
     if (auto* item_card = card(item, true)) {
         content->addWidget(item_card);
         item_card->setVisible(true);
@@ -545,7 +545,7 @@ void LibraryPage::edit(Item record)
     listed->setChecked(record.value("listed").toBool());
     form->addRow(listed);
 
-    // UIP-056：可见范围（默认 private）与有效期至（默认永久）
+    // UIP-056: visibility scope (default private) and expiry date (default permanent)
     auto* scope_combo = new QComboBox(&dialog);
     scope_combo->setObjectName(QStringLiteral("editScopeCombo"));
     scope_combo->addItem(tr("仅自己"), QStringLiteral("private"));
@@ -556,7 +556,7 @@ void LibraryPage::edit(Item record)
         : field(record, "scope");
     {
         int idx = scope_combo->findData(initial_scope);
-        // 新记录（无 scope 且无 listed）默认 private
+        // new record (no scope and no listed) defaults to private
         if (!record.contains(QStringLiteral("scope")) && !record.contains(QStringLiteral("listed"))) {
             idx = scope_combo->findData(QStringLiteral("private"));
         }

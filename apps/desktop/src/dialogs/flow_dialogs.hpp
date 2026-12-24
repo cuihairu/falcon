@@ -148,9 +148,9 @@ public:
     explicit PairCodeDialog(QWidget* parent = nullptr);
 
     void set_peer_endpoint(const QString& endpoint);
-    /// 连接进行态：禁用/恢复「连接」钮并刷新状态行（UIP-029）
+    /// Connecting state: disable/re-enable Connect button and refresh status row (UIP-029)
     void set_connecting(bool connecting);
-    /// 在原弹窗内展示配对失败原因（不关闭弹窗，供重试或取消；UIP-029）
+    /// Show pairing failure reason inside original dialog (does not close dialog, allows retry or cancel; UIP-029)
     void show_pair_error(const QString& reason);
 
     /** UI-SEND-007：把扫描得到的码送进与手输相同的流程——两个输入框同填、

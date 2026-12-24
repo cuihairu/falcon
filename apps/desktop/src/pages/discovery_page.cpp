@@ -831,7 +831,7 @@ QWidget* DiscoveryPage::create_engine_card(const CatalogEngine& engine)
     meta_layout->addStretch(1);
     card_layout->addWidget(meta);
 
-    // 底部：防封禁请求间隔 + 配置钮（UIP-009：delay_ms 非网络延迟）
+    // bottom: anti-ban request interval + config button (UIP-009: delay_ms is not network latency)
     auto* foot = new QWidget(card);
     auto* foot_layout = new QHBoxLayout(foot);
     foot_layout->setContentsMargins(0, 0, 0, 0);

@@ -21,7 +21,7 @@ public:
     explicit UploadPage(bool history, QWidget* parent = nullptr);
     void set_tasks(const std::vector<Snapshot>& tasks);
     void set_limit(int kb_per_second);
-    /// 做种分享率目标份额比（UIP-066；默认 1.0）
+    /// Target share ratio for seeding ratio progress (UIP-066; default 1.0)
     void set_seed_ratio_target(double target);
     void reset_filters(bool seeds_only = false, bool active_only = false);
     static bool is_upload(const Snapshot& task);

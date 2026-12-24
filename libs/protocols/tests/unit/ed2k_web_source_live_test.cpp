@@ -217,8 +217,8 @@ TEST(Ed2kWebSourceTransferSessionTest, MissingHttpProviderFailsWithoutOutput)
 
 namespace {
 
-/// 包装真 HTTP 处理器：统计旧虚表 download 调用与子会话创建次数，
-/// 验证 ED2K 网页源只经子会话执行、零旧入口零影子。
+/// Wraps real HTTP handler: counts legacy virtual download calls and child session creations,
+/// Verify ED2K web sources run only via child sessions with zero legacy entries and zero shadow tasks.
 class CountingHttpProvider final : public falcon::IProtocolHandler,
                                    public falcon::ITransferSessionProvider {
 public:
