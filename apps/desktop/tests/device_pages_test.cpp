@@ -3007,6 +3007,21 @@ TEST(TaskDetailDialogTest, DetailCellsUseHumanReadableSizes)
     EXPECT_GE(dashes, 2);
 }
 
+TEST(TaskDetailDialogTest, ZeroDownloadedWithKnownTotalShowsZeroBytesNotDash)
+{
+    auto snapshot = detail_snapshot();
+    snapshot.total_bytes = 10 * 1024 * 1024;
+    snapshot.downloaded_bytes = 0;
+    proto::TaskDetailDialog dialog(snapshot, nullptr);
+    bool saw_zero = false, saw_bad = false;
+    for (const QLabel* label : dialog.findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("0 B（0%）")) saw_zero = true;
+        if (label->text().contains(QStringLiteral("—（"))) saw_bad = true;
+    }
+    EXPECT_TRUE(saw_zero);
+    EXPECT_FALSE(saw_bad);
+}
+
 TEST(TaskDetailDialogTest, VerificationCellShowsInProgressProtocolState)
 {
     auto snapshot = detail_snapshot();
@@ -3087,6 +3102,22 @@ TEST_F(AddNodeDialogTest, FooterButtonFormsMatchPrototype)
 
 // LAN-004: a discovered storage candidate is only persisted after the real
 // connection test succeeds. Clicking save before authentication emits nothing.
+TEST_F(AddNodeDialogTest, SecretKeyEchoModeIsPassword)
+{
+    falcon::desktop::proto::AddNodeDialog dialog;
+    QLineEdit* secret_edit = nullptr;
+    for (auto* edit : dialog.findChildren<QLineEdit*>()) {
+        if (edit->placeholderText() == QStringLiteral("密码 / SK")) {
+            secret_edit = edit;
+            break;
+        }
+    }
+    ASSERT_NE(secret_edit, nullptr);
+    EXPECT_EQ(secret_edit->echoMode(), QLineEdit::Password);
+    secret_edit->setText(QStringLiteral("top-secret-token"));
+    EXPECT_EQ(secret_edit->echoMode(), QLineEdit::Password);
+}
+
 TEST_F(AddNodeDialogTest, DiscoveredStorageRequiresAuthenticationBeforeSave)
 {
     falcon::desktop::NearbyDevice candidate;

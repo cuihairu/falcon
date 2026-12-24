@@ -242,7 +242,8 @@ TaskDetailDialog::TaskDetailDialog(const falcon::daemon::rpc::TaskSnapshot& snap
     add_cell(0, 0, tr("文件大小"), snapshot.total_bytes > 0
                                        ? fmt::bytes(snapshot.total_bytes)
                                        : QStringLiteral("—"));
-    QString downloaded_text = snapshot.downloaded_bytes > 0
+    // UIP-071：总大小已知时 0 字节已下载显示「0 B（0%）」，仅总大小未知且已下载 0 才用「—」
+    QString downloaded_text = (snapshot.total_bytes > 0 || snapshot.downloaded_bytes > 0)
                                   ? fmt::bytes(snapshot.downloaded_bytes)
                                   : QStringLiteral("—");
     if (snapshot.total_bytes > 0) {
@@ -986,6 +987,8 @@ AddNodeDialog::AddNodeDialog(QWidget* parent)
     add_field(2, tr("Endpoint"), endpoint_edit_, tr("https://192.168.1.20:5006"));
     add_field(3, tr("Access Key"), access_key_edit_, tr("用户名 / AK"));
     add_field(4, tr("Secret Key"), secret_key_edit_, tr("密码 / SK"));
+    // UIP-044：密码 / Secret Key / RPC token 默认遮蔽，与原型 type=password 一致
+    secret_key_edit_->setEchoMode(QLineEdit::Password);
     add_field(5, tr("区域"), region_edit_, tr("区域（例如 us-east-1）"));
     add_field(6, tr("Bucket"), bucket_edit_, tr("S3 存储桶名称"));
     params_layout->addLayout(form);
