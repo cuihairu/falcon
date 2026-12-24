@@ -536,7 +536,9 @@ ShowCodeDialog::ShowCodeDialog(QWidget* parent, const QString& purpose)
     code_panel->addWidget(privacy);
 
     auto* code_actions = new QHBoxLayout();
-    auto* copy = new QPushButton(tr("复制码"), this);
+    copy_button_ = new QPushButton(tr("复制码"), this);
+    copy_button_->setObjectName("showCodeCopyButton");
+    auto* copy = copy_button_;
     connect(copy, &QPushButton::clicked, this, &ShowCodeDialog::copy_code);
     auto* refresh = new QPushButton(tr("刷新码"), this);
     connect(refresh, &QPushButton::clicked, this, &ShowCodeDialog::refresh_code);
@@ -558,7 +560,7 @@ ShowCodeDialog::ShowCodeDialog(QWidget* parent, const QString& purpose)
     connect(timer_, &QTimer::timeout, this, &ShowCodeDialog::tick_countdown);
     timer_->start();
     update_qr();
-    tick_countdown();
+    render_countdown();
 }
 
 void ShowCodeDialog::set_code_provider(CodeProvider provider)
@@ -603,31 +605,50 @@ void ShowCodeDialog::update_qr()
 void ShowCodeDialog::refresh_code()
 {
     regenerate();
+    timer_->start();
     if (code_label_) code_label_->setText(code_);
     update_qr();
-    tick_countdown();
+    // UIP-030：首帧渲染当前剩余秒数（120），不自减
+    render_countdown();
 }
 
 void ShowCodeDialog::copy_code()
 {
+    // 过期、取码失败或空码绝不写剪贴板
+    if (code_.isEmpty() || remaining_seconds_ <= 0) return;
     QApplication::clipboard()->setText(code_);
 }
 
 void ShowCodeDialog::tick_countdown()
 {
+    if (!code_.isEmpty() && remaining_seconds_ > 0) {
+        --remaining_seconds_;
+    }
+    render_countdown();
+}
+
+void ShowCodeDialog::render_countdown()
+{
     if (code_.isEmpty()) {
-        // 取码失败：停摆倒计时，错误留在原地（刷新码可重试）
         if (countdown_label_) {
-            countdown_label_->setText(fetch_error_);
+            countdown_label_->setText(fetch_error_.isEmpty()
+                ? tr("配对码不可用") : fetch_error_);
         }
+        if (copy_button_) copy_button_->setEnabled(false);
         return;
     }
-    if (remaining_seconds_ > 0) {
-        --remaining_seconds_;
+    if (remaining_seconds_ <= 0) {
+        timer_->stop();
+        if (countdown_label_) countdown_label_->setText(tr("已失效 · 请刷新"));
+        if (code_label_) code_label_->setText(tr("已过期"));
+        if (qr_label_) qr_label_->clear();
+        if (copy_button_) copy_button_->setEnabled(false);
+        return;
     }
     if (countdown_label_) {
         countdown_label_->setText(tr("%1 秒后失效").arg(remaining_seconds_));
     }
+    if (copy_button_) copy_button_->setEnabled(true);
 }
 
 // ============================================================

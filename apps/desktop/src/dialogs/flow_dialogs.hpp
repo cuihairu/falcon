@@ -99,10 +99,12 @@ private:
     void regenerate();
 
     void update_qr();
+    void render_countdown();
 
     QLabel* qr_label_;
     QLabel* code_label_;
     QLabel* countdown_label_;
+    QPushButton* copy_button_ = nullptr;
     QTimer* timer_;
     int remaining_seconds_ = 120;
     QString code_;

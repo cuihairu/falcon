@@ -1,3 +1,4 @@
+#include <QClipboard>
 #include "services/group_key_service.hpp"
 /**
  * @file device_pages_test.cpp
@@ -1091,6 +1092,58 @@ TEST(QrScanTest, ScannedCodeFollowsManualPairingFlow)
 
 /// DDC-004a 展示码码源缝：注入 provider 后走真实取码（pairStart），
 /// 失败置空码 + 错误文案（不落假码）
+TEST(QrScanTest, ShowCodeStartsAt120AndExpiresWithoutCopy)
+{
+    proto::ShowCodeDialog dialog;
+    dialog.set_code_provider([](QString*) { return QStringLiteral("482913"); });
+    dialog.refresh_code();
+
+    auto labels = dialog.findChildren<QLabel*>();
+    QLabel* countdown_label = nullptr;
+    QLabel* code_label = nullptr;
+    QLabel* qr_label = nullptr;
+    for (auto* l : labels) {
+        if (l->text().contains(QStringLiteral("秒后失效"))) countdown_label = l;
+        if (l->text() == QStringLiteral("482913")) code_label = l;
+        if (l->width() >= 150 && l->height() >= 150 && !l->text().contains(QStringLiteral("传送码"))) qr_label = l;
+    }
+    // 更稳的定位：倒计时有 objectName sectionLabel 且文字含秒
+    if (!countdown_label) {
+        for (auto* l : labels) if (l->text().contains(QStringLiteral("秒后"))) countdown_label = l;
+    }
+    ASSERT_NE(countdown_label, nullptr);
+    EXPECT_EQ(countdown_label->text(), QStringLiteral("120 秒后失效"));
+
+    EXPECT_TRUE(QMetaObject::invokeMethod(&dialog, "tick_countdown", Qt::DirectConnection));
+    EXPECT_EQ(countdown_label->text(), QStringLiteral("119 秒后失效"));
+    for (int i = 1; i < 120; ++i) {
+        QMetaObject::invokeMethod(&dialog, "tick_countdown", Qt::DirectConnection);
+    }
+
+    EXPECT_EQ(countdown_label->text(), QStringLiteral("已失效 · 请刷新"));
+    bool saw_expired = false;
+    for (auto* l : dialog.findChildren<QLabel*>()) {
+        if (l->text() == QStringLiteral("已过期")) saw_expired = true;
+    }
+    EXPECT_TRUE(saw_expired);
+
+    auto* copy_btn = dialog.findChild<QPushButton*>("showCodeCopyButton");
+    ASSERT_NE(copy_btn, nullptr);
+    EXPECT_FALSE(copy_btn->isEnabled());
+
+    QClipboard* clip = QApplication::clipboard();
+    const QString old_clip = clip->text();
+    clip->setText(QStringLiteral("KEEP-CLIP-SENTINEL"));
+    EXPECT_TRUE(QMetaObject::invokeMethod(&dialog, "copy_code", Qt::DirectConnection));
+    EXPECT_EQ(clip->text(), QStringLiteral("KEEP-CLIP-SENTINEL"));
+    clip->setText(old_clip);
+
+    dialog.refresh_code();
+    EXPECT_TRUE(copy_btn->isEnabled());
+    EXPECT_EQ(countdown_label->text(), QStringLiteral("120 秒后失效"));
+    EXPECT_EQ(dialog.current_code(), QStringLiteral("482913"));
+}
+
 TEST(QrScanTest, ShowCodeDialogProviderInjection)
 {
     proto::ShowCodeDialog dialog;
