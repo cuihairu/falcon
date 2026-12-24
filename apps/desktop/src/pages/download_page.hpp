@@ -75,6 +75,9 @@ public:
 
     /// 全量替换任务快照并刷新显示（DownloadService 每个轮询周期调用）
     void update_tasks(const std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks);
+    /// 注入右键「移到回收站」确认桩（UIP-068 测试用；默认弹 QMessageBox::warning 默认 No）
+    static void set_remove_to_trash_confirm_for_test(
+        std::function<bool(const QString& prompt, int count)> hook);
     /// 设备间传输行全量替换（todo UI-D2D-001；MainWindow ~1s 轮询
     /// falcon.transferStatus 后调用）。行合入任务表：活动（queued/sending）
     /// 归「下载中」视图、终态归「已完成」视图，状态列带发送/接收方向，
@@ -278,6 +281,9 @@ private:
     void toggle_favorite(const QString& save_path);
     void request_task_rename(falcon::TaskId id, const QString& current_name);
     void confirm_task_purge(const QList<falcon::TaskId>& ids);
+    void context_remove_to_trash(qulonglong menu_task_id);
+    void confirm_remove_to_trash(const QList<falcon::TaskId>& ids);
+    static std::function<bool(const QString&, int)> remove_to_trash_confirm_hook_;
     // 「移动文件到」子菜单（表格/卡片菜单共用，UI-RD-002 差异 43）：原型
     // 标签目录项「默认目录 / 软件 / 系统镜像」+「自定义路径…」，当前目录项
     // 勾选置灰（同目录移动无意义）。自定义路径经 custom_dir_picker_ 取目标

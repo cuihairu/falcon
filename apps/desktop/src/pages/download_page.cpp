@@ -1330,6 +1330,47 @@ QList<falcon::TaskId> DownloadPage::selected_task_ids() const
     return ids;
 }
 
+std::function<bool(const QString&, int)> DownloadPage::remove_to_trash_confirm_hook_;
+
+void DownloadPage::set_remove_to_trash_confirm_for_test(
+    std::function<bool(const QString& prompt, int count)> hook)
+{
+    remove_to_trash_confirm_hook_ = std::move(hook);
+}
+
+void DownloadPage::context_remove_to_trash(qulonglong menu_task_id)
+{
+    // UIP-068：右键目标在勾选集内且勾选数>1 → 作用于整个勾选集；
+    // 右键行不在勾选集（或勾选数<=1）→ 清旧勾选，仅对右键行确认执行
+    QList<falcon::TaskId> ids;
+    if (checked_tasks_.size() > 1 && checked_tasks_.contains(menu_task_id)) {
+        for (const auto id : checked_tasks_) ids.append(static_cast<falcon::TaskId>(id));
+    } else {
+        if (!checked_tasks_.isEmpty()) {
+            checked_tasks_.clear();
+            update_filters();
+        }
+        ids.append(static_cast<falcon::TaskId>(menu_task_id));
+    }
+    confirm_remove_to_trash(ids);
+}
+
+void DownloadPage::confirm_remove_to_trash(const QList<falcon::TaskId>& ids)
+{
+    if (ids.isEmpty()) return;
+    const QString prompt = tr("移到回收站（%1 项，7 天内可还原）").arg(ids.size());
+    bool confirmed = false;
+    if (remove_to_trash_confirm_hook_) {
+        confirmed = remove_to_trash_confirm_hook_(prompt, ids.size());
+    } else {
+        confirmed = QMessageBox::warning(this, tr("移到回收站"), prompt,
+                                         QMessageBox::Yes | QMessageBox::No,
+                                         QMessageBox::No) == QMessageBox::Yes;
+    }
+    if (!confirmed) return;
+    for (const auto id : ids) emit remove_task_requested(id);
+}
+
 void DownloadPage::remove_selected_to_trash()
 {
     // 每个选中 id 单独发一次信号：与单选删除同链路（MainWindow 落

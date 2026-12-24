@@ -107,7 +107,7 @@ void DownloadPage::on_more_options_clicked()
         auto* delete_selected_action = menu.addAction(tr("删除选中"));
         delete_selected_action->setEnabled(selected_id != 0);
         connect(delete_selected_action, &QAction::triggered, this,
-                [this]() { remove_selected_to_trash(); });
+                [this]() { confirm_remove_to_trash(selected_task_ids()); });
 
         // UI-DL-007：全选（已完成表格视图支持多选；网格卡片无选中模型置灰）
         auto* select_all_action = menu.addAction(tr("全选"));
@@ -461,7 +461,7 @@ QMenu* DownloadPage::build_task_context_menu(int row)
         auto* delete_action = menu->addAction(
             tr("删除选中（%1 项）").arg(batch_ids.size()));
         connect(delete_action, &QAction::triggered, this,
-                [this]() { remove_selected_to_trash(); });
+                [this]() { confirm_remove_to_trash(selected_task_ids()); });
         auto* purge_action = menu->addAction(
             tr("彻底删除选中（%1 项）").arg(batch_ids.size()));
         connect(purge_action, &QAction::triggered, this,
@@ -699,7 +699,7 @@ QMenu* DownloadPage::build_task_context_menu(int row)
     auto* delete_action = menu->addAction(tr("删除"));
     delete_action->setShortcut(QKeySequence(QStringLiteral("Del")));
     connect(delete_action, &QAction::triggered, this,
-            [this, menu_task_id]() { emit remove_task_requested(menu_task_id); });
+            [this, menu_task_id]() { context_remove_to_trash(static_cast<qulonglong>(menu_task_id)); });
 
     // 复用 UI-DL-007 批量分支的判定：已完成表格多选且当前行在选中集
     // 走批量菜单（含取消全选），故此处只对「多选但右键行未选中」补

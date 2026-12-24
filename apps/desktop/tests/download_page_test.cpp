@@ -1174,6 +1174,93 @@ TEST_F(DownloadPageTest, CompletedBatchMenuOffersClearSelection)
     delete menu;
 }
 
+// UIP-068：右键「删除」尊重勾选集且先确认（No 零信号、Yes 发目标集）；
+// 右键行不在勾选集时清旧勾选仅对该行；删除选中批量菜单也走同一确认壳
+TEST_F(DownloadPageTest, ContextDeleteUsesCheckedSetWithConfirmation)
+{
+    page_->set_view_mode(DownloadViewMode::Completed);
+    page_->set_display_style(TaskDisplayStyle::Table);
+    page_->update_tasks(snapshots({1, 2, 3}));
+    auto* table = page_->findChild<QTableWidget*>(QStringLiteral("taskTable"));
+    ASSERT_NE(table, nullptr);
+
+    bool allow = false;
+    int confirm_calls = 0;
+    int last_count = 0;
+    QString last_prompt;
+    QList<falcon::TaskId> emitted;
+    DownloadPage::set_remove_to_trash_confirm_for_test(
+        [&](const QString& prompt, int count) {
+            ++confirm_calls;
+            last_prompt = prompt;
+            last_count = count;
+            return allow;
+        });
+    QObject::connect(page_.get(), &DownloadPage::remove_task_requested,
+                     [&](falcon::TaskId id) { emitted.append(id); });
+
+    // 勾选 2 和 3（走表格 checkbox itemChanged 公共模型路径）
+    table->item(row_of_id(*page_, 2), 0)->setCheckState(Qt::Checked);
+    table->item(row_of_id(*page_, 3), 0)->setCheckState(Qt::Checked);
+
+    // 右键命中勾选集内行 2：作用于 {2,3}
+    auto* menu_in = page_->build_task_context_menu(row_of_id(*page_, 2));
+    auto* del_in = action_with_text(*menu_in, QStringLiteral("删除"));
+    ASSERT_NE(del_in, nullptr);
+    allow = false;
+    del_in->trigger();
+    EXPECT_EQ(confirm_calls, 1);
+    EXPECT_TRUE(emitted.isEmpty()) << "确认 No 时不发任何删除信号";
+    EXPECT_EQ(last_count, 2);
+    EXPECT_TRUE(last_prompt.contains(QStringLiteral("移到回收站（2 项，7 天内可还原）")))
+        << last_prompt.toStdString();
+
+    allow = true;
+    del_in->trigger();
+    EXPECT_EQ(emitted.size(), 2);
+    EXPECT_TRUE(emitted.contains(2));
+    EXPECT_TRUE(emitted.contains(3));
+    delete menu_in;
+
+    // 右键未在勾选集的行 1：清旧勾选，仅对 1 确认一次
+    emitted.clear();
+    auto* menu_out = page_->build_task_context_menu(row_of_id(*page_, 1));
+    auto* del_out = action_with_text(*menu_out, QStringLiteral("删除"));
+    ASSERT_NE(del_out, nullptr);
+    del_out->trigger();
+    ASSERT_EQ(emitted.size(), 1);
+    EXPECT_EQ(emitted.first(), 1);
+    delete menu_out;
+
+    // 旧勾选已清：再右键行 2 只作用于 2（不残留 {2,3} 勾选）
+    emitted.clear();
+    auto* menu_two = page_->build_task_context_menu(row_of_id(*page_, 2));
+    action_with_text(*menu_two, QStringLiteral("删除"))->trigger();
+    ASSERT_EQ(emitted.size(), 1);
+    EXPECT_EQ(emitted.first(), 2);
+    delete menu_two;
+
+    // 多选批量菜单「删除选中（2 项）」同样先确认
+    emitted.clear();
+    confirm_calls = 0;
+    select_id(1);
+    select_id(3);
+    auto* batch_menu = page_->build_task_context_menu(row_of_id(*page_, 1));
+    auto* del_sel = action_with_text(*batch_menu, QStringLiteral("删除选中（2 项）"));
+    ASSERT_NE(del_sel, nullptr);
+    allow = false;
+    del_sel->trigger();
+    EXPECT_EQ(confirm_calls, 1);
+    EXPECT_TRUE(emitted.isEmpty());
+    allow = true;
+    del_sel->trigger();
+    EXPECT_EQ(emitted.size(), 2);
+    EXPECT_TRUE(emitted.contains(1) && emitted.contains(3));
+    delete batch_menu;
+
+    DownloadPage::set_remove_to_trash_confirm_for_test(nullptr);
+}
+
 } // namespace
 } // namespace falcon::desktop
 

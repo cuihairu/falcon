@@ -358,7 +358,7 @@ QMenu* DownloadPage::build_grid_context_menu(const falcon::daemon::rpc::TaskSnap
     auto* delete_action = menu.addAction(tr("删除"));
     delete_action->setShortcut(QKeySequence(QStringLiteral("Del")));
     connect(delete_action, &QAction::triggered, this, [this, id = snapshot.id]() {
-        emit remove_task_requested(id);
+        context_remove_to_trash(static_cast<qulonglong>(id));
     });
 
     return menu_ptr;
