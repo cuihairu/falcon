@@ -573,3 +573,13 @@ if(TARGET falcon_http_tests AND FALCON_ENABLE_ED2K AND FALCON_ENABLE_HTTP AND CU
         PROPERTIES LABELS DLC-104e
     )
 endif()
+
+if(TARGET falcon_protocols_tests AND FALCON_ENABLE_THUNDER AND FALCON_ENABLE_QQDL AND FALCON_ENABLE_FLASHGET)
+    # DLC-104l：同一进程连续执行三个包装插件完整套件并重复（进程内 --gtest_repeat=10）
+    add_test(NAME DLC104l.WrapperSuitesInProcessRepeat
+        COMMAND falcon_protocols_tests
+            --gtest_filter=ThunderPluginTest.*:ThunderNativeDelegationTest.*:QQDLPluginTest.*:QQDLNativeDelegationTest.*:FlashGetPluginTest.*:FlashGetNativeDelegationTest.*
+            --gtest_repeat=10
+    )
+    set_tests_properties(DLC104l.WrapperSuitesInProcessRepeat PROPERTIES LABELS DLC-104l)
+endif()

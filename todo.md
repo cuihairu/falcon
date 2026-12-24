@@ -242,7 +242,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [ ] DLC-104i [P0] 让暂停和取消只通过执行代次控制会话（前置 102b、104b、104c、104d、104e、104g、104h）。**验收**　运行中及排队中的任务均可停止；不再同时调用旧 handler 控制接口，快速恢复不受旧回调影响。
 - [ ] DLC-104j [P0] 将内置协议注册切换到原生工厂（前置 104i）。**验收**　注册表按协议元数据和会话工厂路由，无需将 `ITransferProtocol` 转回旧虚表；自定义协议可直接注册并完成下载。
 - [ ] DLC-104k [P0] 清除生产目标的旧执行接口和桥接头（前置 102c、104j）。**验收**　移除已无调用方的旧虚表和 `legacy_session_bridge.hpp`，测试专用适配器不进入安装头文件；启用和禁用可选协议均可构建。
-- [ ] DLC-104l [P0] 定位 DLC-067b 记录的包装协议整套运行异常（前置 104b、104c、104d）。**验收**　同一进程连续执行 Thunder、QQDL、FlashGet 完整套件并重复运行，记录次数和退出码；无访问冲突、崩溃或跨用例状态残留。
+- [x] DLC-104l [P0] 定位 DLC-067b 记录的包装协议整套运行异常（前置 104b、104c、104d）。**验收**　同一进程连续执行 Thunder、QQDL、FlashGet 完整套件并重复运行，记录次数和退出码；无访问冲突、崩溃或跨用例状态残留。根因：① `build-verify` 的 MSVC/Ninja 对象 `#deps 0` 不追踪头文件依赖，`decoded_link_session.hpp` 内联契约检查改动后增量构建混链旧 `.obj`（旧代码无 `registry==nullptr` 判空）导致 AV（102c 记录前的 `MissingDecodedSessionTargetFailsWithoutLegacyFallback` 单跑即复现 AV，clean 全量重建后立即转绿）；② 旧 `download` 影子任务线程（已在 104b/104c/104d 删除）与 `run_legacy_session` 影子面在多次构建产物混跑时的生命周期竞争。验证（clean 全量重建后的 Debug 二进制，内建 6 套件共 55 个唯一用例）：同一进程连续执行 6 套件 `--gtest_repeat=20` 20 轮内部重复（1100 次用例执行）退出码 0、20/20 轮 `[ PASSED ]`；另起 20 个进程各跑完整 6 套件退出码 0、20/20 通过，5 轮 `--gtest_shuffle` 与 `--gtest_shuffle --gtest_repeat=5` 均退出码 0。新增 CTest 入口 `DLC104l.WrapperSuitesInProcessRepeat`（进程内 `--gtest_repeat=10`，标签 `DLC-104l`），`ctest -L "^DLC-104l$"` 1/1 通过（11.9s）。
 
 #### DLC-105 · 断点与恢复
 
