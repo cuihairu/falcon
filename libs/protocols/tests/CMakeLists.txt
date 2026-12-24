@@ -281,6 +281,8 @@ target_include_directories(falcon_http_tests PRIVATE
 # Metalink handler e2e:复用共享可编程 HTTP 服务器基建与 HttpHandler
 if(FALCON_ENABLE_METALINK)
     target_sources(falcon_http_tests PRIVATE unit/metalink_handler_test.cpp)
+    target_sources(falcon_http_tests PRIVATE unit/metalink_manifest_session_test.cpp)
+    target_include_directories(falcon_http_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../plugins/metalink)
     target_include_directories(falcon_http_tests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../plugins/metalink
     )
@@ -582,4 +584,11 @@ if(TARGET falcon_protocols_tests AND FALCON_ENABLE_THUNDER AND FALCON_ENABLE_QQD
             --gtest_repeat=10
     )
     set_tests_properties(DLC104l.WrapperSuitesInProcessRepeat PROPERTIES LABELS DLC-104l)
+endif()
+
+if(TARGET falcon_http_tests AND FALCON_ENABLE_METALINK)
+    gtest_discover_tests(falcon_http_tests
+        TEST_FILTER "MetalinkManifestSessionTest.*"
+        PROPERTIES LABELS DLC-104f
+    )
 endif()

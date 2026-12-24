@@ -27,6 +27,7 @@
 #include <falcon/protocols/file_hash.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -173,6 +174,14 @@ public:
         registry_ = registry;
     }
 
+
+public:
+    /// 内部接口：供 MetalinkTransferSession 转调的原生会话执行体。
+    void run_transfer_session(
+        const TransferSessionParameters& parameters,
+        TransferEventEmitter& events, TransferWriteBarrier& writes,
+        const std::function<bool()>& cancelled);
+
 private:
     /// 委托期间的活跃上下文(pause/cancel 转发到底层的锚点)。
     /// 必须在此完整定义:contexts_ 的 unique_ptr 在头文件 inline
@@ -200,6 +209,13 @@ private:
                     const DownloadTask::Ptr& parent,
                     IEventListener* listener, const std::string& mirror_url,
                     const std::string& part_path);
+
+    /// DLC-104f：经 HTTP 原生 TransferSession 子会话抓取远程清单；
+    /// 子会话终态由局部桥接记录，不向父事件出口转发 Completed。
+    std::string fetch_metalink_document_session(
+        const TransferSessionParameters& parent_parameters,
+        TransferWriteBarrier& writes,
+        const std::function<bool()>& cancelled);
 
     ProtocolRegistry* registry_ = nullptr;
 

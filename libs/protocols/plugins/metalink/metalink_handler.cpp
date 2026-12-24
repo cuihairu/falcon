@@ -184,55 +184,9 @@ public:
         return {false, false, false};
     }
 
-    void run(TransferEventEmitter& events, TransferWriteBarrier&,
+    void run(TransferEventEmitter& events, TransferWriteBarrier& writes,
              const std::function<bool()>& cancelled) override {
-        if (cancelled()) return;
-
-        auto task = std::make_shared<DownloadTask>(
-            parameters_.task.task_id, parameters_.url, parameters_.options);
-        task->set_output_path(parameters_.output_path);
-        task->set_status(TaskStatus::Downloading);
-        MetalinkSessionListener listener(events, task);
-        task->set_listener(&listener);
-
-        std::atomic<bool> finished{false};
-        std::atomic<bool> cancel_sent{false};
-        std::atomic<bool> pause_sent{false};
-        std::thread controller([&] {
-            while (!finished.load(std::memory_order_acquire)) {
-                if (cancelled() && !cancel_sent.exchange(true)) {
-                    handler_.cancel(task);
-                } else if (parameters_.pause_requested_provider &&
-                           parameters_.pause_requested_provider() &&
-                           !pause_sent.exchange(true)) {
-                    handler_.pause(task);
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            }
-        });
-
-        try {
-            handler_.download(task, &listener);
-        } catch (...) {
-            finished.store(true, std::memory_order_release);
-            controller.join();
-            throw;
-        }
-        finished.store(true, std::memory_order_release);
-        controller.join();
-
-        if (cancelled() || task->status() == TaskStatus::Cancelled ||
-            task->status() == TaskStatus::Paused) {
-            return;
-        }
-        if (task->status() == TaskStatus::Failed) {
-            throw DownloadFailedException(task->error_message().empty()
-                                              ? "Metalink transfer failed"
-                                              : task->error_message());
-        }
-        if (task->status() != TaskStatus::Completed) {
-            throw DownloadFailedException("Metalink transfer ended without a terminal status");
-        }
+        handler_.run_transfer_session(parameters_, events, writes, cancelled);
     }
 
 private:
@@ -597,6 +551,111 @@ std::string MetalinkHandler::fetch_metalink_document(
     return content;
 }
 
+namespace {
+
+class ManifestFetchSink final : public TransferEventSink {
+public:
+    bool publish(const TransferEvent& event) override {
+        switch (event.kind) {
+            case TransferEventKind::Completed:
+                completed_ = true;
+                break;
+            case TransferEventKind::Failed:
+                error_ = event.value;
+                break;
+            default:
+                break;
+        }
+        // 恒返回 true 让子会话完成内部提交收尾，但从不向父事件门转发。
+        return true;
+    }
+    bool completed() const noexcept { return completed_; }
+    const std::string& error() const noexcept { return error_; }
+
+private:
+    bool completed_ = false;
+    std::string error_;
+};
+
+struct ManifestTempGuard {
+    fs::path path;
+    ~ManifestTempGuard() {
+        std::error_code ec;
+        fs::remove(path, ec);
+        fs::remove(path.string() + ".falcon.tmp", ec);
+        fs::remove(path.string() + ".falcon.commit", ec);
+    }
+};
+
+} // namespace
+
+std::string MetalinkHandler::fetch_metalink_document_session(
+    const TransferSessionParameters& parent_parameters,
+    TransferWriteBarrier& writes,
+    const std::function<bool()>& cancelled) {
+    const std::string& url = parent_parameters.url;
+    std::string local_path;
+    if (local_path_from_url(url, local_path)) {
+        if (cancelled()) return {};
+        return read_file_content(local_path);
+    }
+
+    const std::string scheme = scheme_of(url);
+    if (scheme != "http" && scheme != "https") {
+        throw std::runtime_error("不支持的 metalink 获取方式: " + url);
+    }
+    IProtocolHandler* http =
+        registry_ ? registry_->get_handler("http") : nullptr;
+    auto* provider = http
+        ? dynamic_cast<ITransferSessionProvider*>(http)
+        : nullptr;
+    if (!http || !provider) {
+        throw std::runtime_error(
+            "HTTP handler 未提供 TransferSession,无法抓取远程 metalink");
+    }
+
+    static std::atomic<std::uint64_t> fetch_counter{0};
+    const std::size_t url_hash =
+        static_cast<std::size_t>(std::hash<std::string>{}(url));
+    const fs::path tmp = fs::temp_directory_path() /
+        (".falcon-meta4-" + std::to_string(parent_parameters.task.task_id) +
+         "-" + std::to_string(url_hash) + "-" +
+         std::to_string(fetch_counter.fetch_add(1)) + ".tmp");
+    ManifestTempGuard guard{tmp};
+    std::error_code ec;
+    fs::remove(tmp, ec);
+
+    TransferSessionParameters child_params = parent_parameters;
+    child_params.url = url;
+    child_params.output_path = tmp.string();
+    child_params.options.output_directory = tmp.parent_path().string();
+    child_params.options.output_filename = tmp.filename().string();
+    child_params.options.resume_enabled = false;
+    child_params.options.pull_multi_source = false;
+    child_params.options.max_connections = 1;
+    child_params.max_connections = 1;
+    child_params.file_info = FileInfo{};
+    child_params.file_info.url = url;
+
+    auto session = provider->create_session(child_params);
+    if (!session) {
+        throw UnsupportedProtocolException(
+            "HTTP handler 拒绝为远程 metalink 创建原生会话");
+    }
+
+    ManifestFetchSink bridge;
+    TransferEventEmitter child_events(child_params.task,
+                                      child_params.generation, bridge);
+    session->run(child_events, writes, cancelled);
+    if (cancelled()) return {};
+    if (!bridge.completed()) {
+        throw DownloadFailedException("抓取远程 metalink 失败: " +
+            (bridge.error().empty() ? std::string("子会话未完成")
+                                    : bridge.error()));
+    }
+    return read_file_content(tmp.string());
+}
+
 FileInfo MetalinkHandler::get_file_info(const std::string& url,
                                         const DownloadOptions& options) {
     const std::string xml =
@@ -887,6 +946,147 @@ void MetalinkHandler::cancel(DownloadTask::Ptr task) {
 std::unique_ptr<TransferSession> MetalinkHandler::create_session(
     const TransferSessionParameters& parameters) {
     return std::make_unique<MetalinkTransferSession>(*this, parameters);
+}
+
+void MetalinkHandler::run_transfer_session(
+    const TransferSessionParameters& parameters,
+    TransferEventEmitter& events, TransferWriteBarrier& writes,
+    const std::function<bool()>& cancelled) {
+    if (cancelled()) return;
+
+    // DLC-104f：远程清单由原生 HTTP 子会话获取；子会话的 Completed
+    // 只进局部桥，绝不触达父 events。取消后不再进入镜像循环。
+    std::string xml;
+    try {
+        xml = fetch_metalink_document_session(parameters, writes, cancelled);
+    } catch (...) {
+        if (cancelled()) return;
+        throw;
+    }
+    if (cancelled()) return;
+
+    const auto files = MetalinkFileParser::parse(xml);
+    if (files.empty()) {
+        throw DownloadFailedException("metalink 文档不含 file 元素");
+    }
+    if (files.size() > 1) {
+        FALCON_LOG_WARN_STREAM("[metalink] 文档含 " << files.size()
+                              << " 个 file,仅取第一个");
+    }
+    const MetalinkFile& mf = files.front();
+
+    const std::string final_path =
+        parameters.output_path.empty()
+            ? (fs::path(parameters.options.output_directory.empty()
+                    ? fs::current_path().string()
+                    : parameters.options.output_directory) /
+               (parameters.options.output_filename.empty()
+                    ? mf.name
+                    : parameters.options.output_filename)).string()
+            : parameters.output_path;
+    const std::string part_path = final_path + ".metalink-part";
+    std::error_code ec;
+    const auto parent_dir = fs::path(final_path).parent_path();
+    if (!parent_dir.empty()) fs::create_directories(parent_dir, ec);
+
+    // 镜像循环（镜像侧原生子会话化在 DLC-104g 完成）：不调用旧
+    // handler_.download，不注册进旧 contexts_ 映射，取消谓词直接来自父方。
+    auto mirror_task = std::make_shared<DownloadTask>(
+        parameters.task.task_id, parameters.url, parameters.options);
+    mirror_task->set_output_path(final_path);
+    mirror_task->set_status(TaskStatus::Downloading);
+    MetalinkSessionListener listener(events, mirror_task);
+    mirror_task->set_listener(&listener);
+
+    ActiveContext session_context;
+    std::atomic<bool> finished{false};
+    std::thread stop_watcher([&] {
+        while (!finished.load(std::memory_order_acquire)) {
+            if (cancelled() &&
+                mirror_task->status() != TaskStatus::Cancelled) {
+                mirror_task->set_status(TaskStatus::Cancelled);
+            } else if (parameters.pause_requested_provider &&
+                       parameters.pause_requested_provider() &&
+                       mirror_task->status() != TaskStatus::Paused) {
+                mirror_task->set_status(TaskStatus::Paused);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    });
+    struct WatcherJoin {
+        std::atomic<bool>& done;
+        std::thread& t;
+        ~WatcherJoin() {
+            done.store(true, std::memory_order_release);
+            if (t.joinable()) t.join();
+        }
+    } watcher_guard{finished, stop_watcher};
+
+    auto paused_or_cancelled = [&] {
+        if (cancelled()) return true;
+        const auto s = mirror_task->status();
+        return s == TaskStatus::Paused || s == TaskStatus::Cancelled;
+    };
+
+    try {
+        std::vector<std::string> errors;
+        bool published = false;
+        for (const auto& mirror : mf.urls) {
+            if (paused_or_cancelled()) return;
+
+            IProtocolHandler* target =
+                registry_ ? registry_->get_handler_for_url(mirror.url)
+                          : nullptr;
+            if (!target ||
+                target == static_cast<IProtocolHandler*>(this)) {
+                errors.push_back(mirror.url + ": 无可用协议处理器");
+                continue;
+            }
+
+            try {
+                if (!run_mirror(&session_context, target, mirror_task,
+                                &listener, mirror.url, part_path)) {
+                    if (paused_or_cancelled()) return;
+                }
+            } catch (const std::exception& e) {
+                errors.push_back(mirror.url + ": " + e.what());
+                std::error_code rm_ec;
+                fs::remove(part_path, rm_ec);
+                continue;
+            }
+            if (paused_or_cancelled()) return;
+
+            if (verify_or_discard(mirror_task, mf, part_path, errors)) {
+                const auto rr =
+                    protocols::detail::rename_with_retry(part_path, final_path);
+                if (!rr.ok) {
+                    throw FileIOException("[metalink] 发布改名失败: " +
+                                          part_path + " (" + rr.error + ")");
+                }
+                events.emit(TransferEventKind::OutputReady,
+                            mirror_task->downloaded_bytes(), mf.size, 0,
+                            final_path);
+                events.emit(TransferEventKind::Completed,
+                            mf.size > 0 ? mf.size
+                                        : mirror_task->downloaded_bytes(),
+                            mf.size, 0);
+                published = true;
+                break;
+            }
+        }
+
+        if (!published) {
+            throw DownloadFailedException(
+                errors.empty()
+                    ? std::string("所有镜像均失败")
+                    : "所有镜像均失败: " + join_errors(errors));
+        }
+    } catch (...) {
+        std::error_code rm_ec;
+        fs::remove(part_path, rm_ec);
+        if (cancelled()) return;
+        throw;
+    }
 }
 
 std::unique_ptr<IProtocolHandler> create_metalink_handler() {
