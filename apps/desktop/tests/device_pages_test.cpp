@@ -3309,6 +3309,16 @@ TEST_F(AddNodeDialogTest, DiscoveredStorageCannotSwitchToTaskNodePreset)
 
 // 托盘右键菜单装配（原型 ui-next tray-windows 屏）：项集/顺序/文案逐项
 // 钉住，两个勾选项（悬浮速度窗/开机自动启动）默认态与 checkable 语义在位
+TEST(SyncSettingsDefaultsTest, MatchesPrototypePrototypeTogglesDefaults)
+{
+    const falcon::desktop::SyncSettings d{};
+    EXPECT_FALSE(d.friend_messages);
+    EXPECT_TRUE(d.download_history);
+    EXPECT_FALSE(d.clipboard);
+    EXPECT_FALSE(d.dictionary);
+    EXPECT_FALSE(d.phrases);
+}
+
 TEST(TrayMenuTest, FloatPolicyChecksSyncOnMenuAboutToShow)
 {
     int current_policy = 1;

@@ -39,10 +39,11 @@ struct LocalProfile {
 
 /** 六项跨设备同步开关 */
 struct SyncSettings {
-    bool clipboard = true;
-    bool dictionary = true;
-    bool phrases = true;
-    bool download_history = false;
+    // UIP-037：默认值对齐原型（下载记录默认开，剪贴板/词库/常用语默认关）
+    bool clipboard = false;
+    bool dictionary = false;
+    bool phrases = false;
+    bool download_history = true;
     bool airdrop = true;
     /// 好友消息（ui-next：端到端同步、不经过服务器，默认关）
     bool friend_messages = false;

@@ -169,13 +169,14 @@ SyncSettings LocalStore::sync_settings() const
 {
     QMutexLocker locker(&mutex_);
     const QJsonObject obj = root_.value(QStringLiteral("sync")).toObject();
-    SyncSettings s;
-    s.clipboard = obj.value(QStringLiteral("clipboard")).toBool(true);
-    s.dictionary = obj.value(QStringLiteral("dictionary")).toBool(true);
-    s.phrases = obj.value(QStringLiteral("phrases")).toBool(true);
-    s.download_history = obj.value(QStringLiteral("download_history")).toBool(false);
-    s.airdrop = obj.value(QStringLiteral("airdrop")).toBool(true);
-    s.friend_messages = obj.value(QStringLiteral("friend_messages")).toBool(false);
+    const SyncSettings defaults;
+    SyncSettings s = defaults;
+    s.clipboard = obj.value(QStringLiteral("clipboard")).toBool(defaults.clipboard);
+    s.dictionary = obj.value(QStringLiteral("dictionary")).toBool(defaults.dictionary);
+    s.phrases = obj.value(QStringLiteral("phrases")).toBool(defaults.phrases);
+    s.download_history = obj.value(QStringLiteral("download_history")).toBool(defaults.download_history);
+    s.airdrop = obj.value(QStringLiteral("airdrop")).toBool(defaults.airdrop);
+    s.friend_messages = obj.value(QStringLiteral("friend_messages")).toBool(defaults.friend_messages);
     return s;
 }
 
