@@ -42,6 +42,7 @@ namespace falcon::desktop {
 enum class DownloadViewMode : int;
 struct NasNode;
 struct PairedDevice;
+struct ToastAction;
 struct DevicePickRow;
 struct NearbyDevice;
 
@@ -101,6 +102,11 @@ class MainWindow : public QMainWindow
 public:
     /// Pull daemon paired ledger (falcon.connectionStatus) and push to pages; LocalStore fallback off daemon (UIP-026)
     void refresh_paired_devices_from_daemon();
+    /// Set completion toast batching window in ms (default 1500; test helper)
+    void set_toast_batch_interval_for_test(int ms)
+    {
+        setProperty("toastBatchIntervalMs", qMax(20, ms));
+    }
     /// Push a paired device snapshot to CrossDevice/Airdrop/Nearby/NasWeb pages (also test seam)
     void apply_paired_devices_snapshot(const QVector<PairedDevice>& devices);
     explicit MainWindow(QWidget* parent = nullptr);
@@ -323,11 +329,21 @@ private:
     SpeedFloatWidget* speed_float_;
     // 应用内 toast（ui-next 两层通知模型：前台仅应用内提醒；宿主主窗底部浮层）
     ToastHost* toast_host_ = nullptr;
+    struct PendingCompletionToast { QString name; QString path; quint64 bytes = 0; };
+    QTimer* toast_batch_timer_ = nullptr;
+    QVector<PendingCompletionToast> pending_completion_toasts_;
     /// 两层通知裁决：前台 + 「仅应用内提醒」→ toast；否则系统通知。
     /// error=true 时另受「错误提醒」开关约束
     void notify_user(const QString& title, const QString& message, bool error = false);
     /// Notification sound (UIP-014: QApplication::beep() by default, hook injectable for tests)
     void play_notification_sound();
+    /// Flush aggregated completion batch into a single toast card (UIP-083)
+    void flush_completion_toasts();
+    /// Show toast with optional actions on foreground layer, or fall back to notify_user
+    void show_toast_with_actions(const QString& title, const QString& message, bool error,
+                                 const QVector<ToastAction>& actions);
+    /// Open task detail dialog for failed toast View action (records lastDetailOpenedTaskId)
+    void open_task_detail_snapshot(const falcon::daemon::rpc::TaskSnapshot& snap);
     static std::function<void()> notification_sound_hook_;
 
     // 下载服务（worker 线程 + 后端抽象）

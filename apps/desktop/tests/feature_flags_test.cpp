@@ -902,6 +902,27 @@ public:
     {
         window.open_pair_code_dialog(ep);
     }
+    static void flush_completions(falcon::desktop::MainWindow& window)
+    {
+        window.flush_completion_toasts();
+    }
+    static int toast_cards(falcon::desktop::MainWindow& window)
+    {
+        return window.toast_host_ ? window.toast_host_->card_count() : 0;
+    }
+    static QWidget* toast_card_at(falcon::desktop::MainWindow& window, int index)
+    {
+        return window.toast_host_ ? window.toast_host_->card_at(index) : nullptr;
+    }
+    static void seed_snapshots(falcon::desktop::MainWindow& window,
+                               const std::vector<falcon::daemon::rpc::TaskSnapshot>& s)
+    {
+        window.latest_task_snapshots_ = s;
+    }
+    static void fail_task(falcon::desktop::MainWindow& window, falcon::TaskId id, const QString& err)
+    {
+        window.on_task_failed(id, err);
+    }
     static void complete_task(falcon::desktop::MainWindow& window, falcon::TaskId id,
                               const QString& path, int action_code)
     {
@@ -1441,11 +1462,13 @@ TEST(MainWindowFeatureFlags, CompletionActionLivesInNotificationAndNotifiesByDef
             if (box->accessibleName() == QStringLiteral("前台时仅应用内提醒")) box->setChecked(true);
             if (box->accessibleName() == QStringLiteral("下载完成提醒")) box->setChecked(true);
         }
-        // data=3 (new default) and legacy data=0 both emit completion notification
+        // data=3 (new default) and legacy data=0 both emit completion notification after batch flush
         MainWindowTestPeer::complete_task(window, 777001, QStringLiteral("/tmp/a.bin"), 3);
+        MainWindowTestPeer::flush_completions(window);
         EXPECT_EQ(MainWindowTestPeer::current_toast_title(window), QStringLiteral("下载完成"));
         MainWindowTestPeer::notify(window, QStringLiteral("其他标题"), QStringLiteral("x"), true);
         MainWindowTestPeer::complete_task(window, 777002, QStringLiteral("/tmp/b.bin"), 0);
+        MainWindowTestPeer::flush_completions(window);
         EXPECT_EQ(MainWindowTestPeer::current_toast_title(window), QStringLiteral("下载完成"));
 
         // turning off Download complete reminder suppresses completion notifications
@@ -1454,6 +1477,7 @@ TEST(MainWindowFeatureFlags, CompletionActionLivesInNotificationAndNotifiesByDef
             if (box->accessibleName() == QStringLiteral("下载完成提醒")) box->setChecked(false);
         }
         MainWindowTestPeer::complete_task(window, 777003, QStringLiteral("/tmp/c.bin"), 3);
+        MainWindowTestPeer::flush_completions(window);
         EXPECT_EQ(MainWindowTestPeer::current_toast_title(window), QStringLiteral("哨兵"));
 
         MainWindowTestPeer::quit(window);
@@ -2501,6 +2525,151 @@ TEST(ToastHostStack, UsesThemeCardTokensAndRepositionsBottomRight)
     EXPECT_EQ(child_host.x(), parent.width() - child_host.width() - 24);
     EXPECT_EQ(child_host.y(), parent.height() - child_host.height() - 24);
 }
+
+TEST(ToastHostActions, ActionButtonRunsCallbackAndClosesOnlyItsCard)
+{
+    falcon::desktop::ToastHost host(nullptr);
+    host.resize(700, 600);
+    host.show();
+    host.set_timeout_ms_for_test(60000);
+
+    int ran = 0;
+    host.show_toast(QStringLiteral("keep"), QStringLiteral("body"));
+    host.show_toast(QStringLiteral("act"), QStringLiteral("body2"), false,
+                    {falcon::desktop::ToastAction{QStringLiteral("Run"), [&ran]() { ++ran; }}});
+    ASSERT_EQ(host.card_count(), 2);
+    auto* btn = host.card_at(1)->findChild<QPushButton*>(QStringLiteral("toastActionButton"));
+    ASSERT_NE(btn, nullptr);
+    EXPECT_EQ(btn->text(), QStringLiteral("Run"));
+    btn->click();
+    EXPECT_EQ(ran, 1);
+    EXPECT_EQ(host.card_count(), 1);
+    EXPECT_EQ(host.card_at(0)->findChild<QLabel*>(QStringLiteral("toastTitleLabel"))->text(), QStringLiteral("keep"));
+}
+
+TEST(MainWindowToastActions, CompletionAggregatesBatchAndFailureHasViewAction)
+{
+    QSettings().setValue(QStringLiteral("desktop/notifications_enabled"), true);
+    QSettings().setValue(QStringLiteral("desktop/notify_error_enabled"), true);
+    QSettings().setValue(QStringLiteral("notify_foreground_inapp"), true);
+    {
+        falcon::desktop::MainWindow window;
+        window.show();
+        settle(window);
+        window.set_toast_batch_interval_for_test(150);
+        for (auto* b : window.findChildren<QCheckBox*>()) {
+            if (b->accessibleName() == QStringLiteral("前台时仅应用内提醒")) b->setChecked(true);
+            if (b->accessibleName() == QStringLiteral("下载完成提醒")) b->setChecked(true);
+            if (b->accessibleName() == QStringLiteral("错误提醒")) b->setChecked(true);
+        }
+
+        // Seed snapshots so bytes total can be summed
+        auto mk_snap = [](falcon::TaskId id, const std::string& p, quint64 bytes) {
+            falcon::daemon::rpc::TaskSnapshot s;
+            s.id = id;
+            s.output_path = p;
+            s.total_bytes = bytes;
+            s.status = falcon::TaskStatus::Completed;
+            return s;
+        };
+        MainWindowTestPeer::seed_snapshots(window, {
+            mk_snap(8801, "/tmp/one.iso", 2048),
+            mk_snap(8802, "/tmp/two.iso", 2048),
+            mk_snap(8803, "/tmp/three.iso", 2048),
+            mk_snap(8804, "/tmp/fail.iso", 512)
+        });
+
+        // Single completion: not emitted immediately; after ~150ms window emits 1 card with 2 action buttons
+        MainWindowTestPeer::complete_task(window, 8801, QStringLiteral("/tmp/one.iso"), 3);
+        EXPECT_EQ(MainWindowTestPeer::toast_cards(window), 0) << "Completion must wait for batch window";
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < 2000 && MainWindowTestPeer::toast_cards(window) == 0) {
+            QApplication::processEvents(QEventLoop::AllEvents, 20);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        ASSERT_EQ(MainWindowTestPeer::toast_cards(window), 1);
+        QWidget* card = MainWindowTestPeer::toast_card_at(window, 0);
+        QStringList labels;
+        for (auto* b : card->findChildren<QPushButton*>(QStringLiteral("toastActionButton"))) labels << b->text();
+        EXPECT_TRUE(labels.contains(QStringLiteral("打开文件"))) << labels.join(",").toStdString();
+        EXPECT_TRUE(labels.contains(QStringLiteral("打开文件夹")));
+
+        // Close single card via its x button
+        card->findChild<QPushButton*>(QStringLiteral("toastCloseButton"))->click();
+        QApplication::processEvents();
+        EXPECT_EQ(MainWindowTestPeer::toast_cards(window), 0);
+
+        // Batch completion of 3 tasks -> 1 aggregated card with total size and View Completed action
+        window.set_toast_batch_interval_for_test(120);
+        MainWindowTestPeer::complete_task(window, 8801, QStringLiteral("/tmp/one.iso"), 3);
+        MainWindowTestPeer::complete_task(window, 8802, QStringLiteral("/tmp/two.iso"), 3);
+        MainWindowTestPeer::complete_task(window, 8803, QStringLiteral("/tmp/three.iso"), 3);
+        t.restart();
+        while (t.elapsed() < 2000 && MainWindowTestPeer::toast_cards(window) == 0) {
+            QApplication::processEvents(QEventLoop::AllEvents, 20);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        ASSERT_EQ(MainWindowTestPeer::toast_cards(window), 1);
+        card = MainWindowTestPeer::toast_card_at(window, 0);
+        auto* title_label = card->findChild<QLabel*>(QStringLiteral("toastTitleLabel"));
+        ASSERT_NE(title_label, nullptr);
+        EXPECT_TRUE(title_label->text().contains(QStringLiteral("3 个任务已完成"))) << title_label->text().toStdString();
+        EXPECT_TRUE(title_label->text().contains(falcon::desktop::fmt::bytes(6144)))
+            << title_label->text().toStdString();
+        QPushButton* view_done = nullptr;
+        for (auto* b : card->findChildren<QPushButton*>(QStringLiteral("toastActionButton"))) {
+            if (b->text() == QStringLiteral("查看已完成")) view_done = b;
+        }
+        ASSERT_NE(view_done, nullptr);
+        view_done->click();
+        QApplication::processEvents();
+        EXPECT_EQ(MainWindowTestPeer::toast_cards(window), 0) << "Action closes its toast card";
+        EXPECT_EQ(MainWindowTestPeer::current_stack_widget(window), MainWindowTestPeer::download_page(window));
+        EXPECT_EQ(window.findChild<falcon::desktop::DownloadPage*>()->view_mode(),
+                  falcon::desktop::DownloadViewMode::Completed);
+
+        // Failure toast has View action -> opens task detail for failed task and closes card
+        MainWindowTestPeer::fail_task(window, 8804, QStringLiteral("disk full"));
+        QApplication::processEvents();
+        int fail_cards = MainWindowTestPeer::toast_cards(window);
+        ASSERT_GE(fail_cards, 1);
+        // Find card with a View (查看) action button
+        QPushButton* view_btn = nullptr;
+        QWidget* fail_card = nullptr;
+        for (int i = 0; i < MainWindowTestPeer::toast_cards(window); ++i) {
+            QWidget* c = MainWindowTestPeer::toast_card_at(window, i);
+            for (auto* b : c->findChildren<QPushButton*>(QStringLiteral("toastActionButton"))) {
+                if (b->text() == QStringLiteral("查看")) { view_btn = b; fail_card = c; }
+            }
+        }
+        ASSERT_NE(view_btn, nullptr);
+        bool dialog_closed = false;
+        QTimer closer;
+        closer.setInterval(20);
+        QObject::connect(&closer, &QTimer::timeout, &window, [&]() {
+            if (auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+                dialog_closed = true;
+                dlg->reject();
+            }
+        });
+        closer.start();
+        view_btn->click();
+        closer.stop();
+        EXPECT_TRUE(dialog_closed) << "View action opens task detail dialog";
+        EXPECT_EQ(window.property("lastDetailOpenedTaskId").toULongLong(), 8804ull);
+        QApplication::processEvents();
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        bool fail_card_gone = true;
+        for (int i = 0; i < MainWindowTestPeer::toast_cards(window); ++i) {
+            if (MainWindowTestPeer::toast_card_at(window, i) == fail_card) fail_card_gone = false;
+        }
+        EXPECT_TRUE(fail_card_gone) << "View action closes its failure toast card";
+
+        ::MainWindowTestPeer::quit(window);
+    }
+}
+
 int main(int argc, char** argv)
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");

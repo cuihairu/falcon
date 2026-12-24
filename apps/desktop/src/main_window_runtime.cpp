@@ -1441,6 +1441,64 @@ void MainWindow::on_task_add_failed(const QString& url, const QString& reason)
                          tr("Failed to add download task:\n%1\n\n%2").arg(url, reason));
 }
 
+
+void MainWindow::show_toast_with_actions(const QString& title, const QString& message, bool error,
+                                         const QVector<ToastAction>& actions)
+{
+    if (!settings_page_) return;
+    if (error && !settings_page_->is_notify_error_enabled()) return;
+    const bool foreground = isVisible() && !isMinimized();
+    if (foreground && settings_page_->is_notify_foreground_inapp_enabled()) {
+        if (settings_page_->is_sound_notifications_enabled()) play_notification_sound();
+        if (!toast_host_) {
+            toast_host_ = new ToastHost(this);
+            if (theme_manager_) {
+                toast_host_->set_theme_tokens(tokens_for(theme_manager_->family(), theme_manager_->current_theme()));
+            }
+        }
+        toast_host_->show_toast(title, message, error, actions);
+        return;
+    }
+    notify_user(title, message, error);
+}
+
+void MainWindow::flush_completion_toasts()
+{
+    if (toast_batch_timer_) toast_batch_timer_->stop();
+    const auto batch = pending_completion_toasts_;
+    pending_completion_toasts_.clear();
+    if (batch.isEmpty() || !settings_page_) return;
+    if (!settings_page_->is_notifications_enabled()) return;
+
+    QPointer<MainWindow> self(this);
+    if (batch.size() == 1) {
+        const QString path = batch.first().path;
+        const QString dir = QFileInfo(path).absolutePath();
+        show_toast_with_actions(
+            tr("下载完成"), batch.first().name, false,
+            {ToastAction{tr("打开文件"), [path]() { QDesktopServices::openUrl(QUrl::fromLocalFile(path)); }},
+             ToastAction{tr("打开文件夹"), [dir]() { QDesktopServices::openUrl(QUrl::fromLocalFile(dir)); }}});
+    } else {
+        quint64 total = 0;
+        for (const auto& item : batch) total += item.bytes;
+        show_toast_with_actions(
+            tr("%1 个任务已完成 · 共 %2").arg(batch.size()).arg(fmt::bytes(total)),
+            tr("已合并短时间内的完成任务，点击查看已完成列表。"), false,
+            {ToastAction{tr("查看已完成"), [self]() {
+                if (!self) return;
+                self->download_page_->set_view_mode(DownloadViewMode::Completed);
+                self->content_stack_->setCurrentIndex(PAGE_DOWNLOAD);
+            }}});
+    }
+}
+
+void MainWindow::open_task_detail_snapshot(const falcon::daemon::rpc::TaskSnapshot& snap)
+{
+    setProperty("lastDetailOpenedTaskId", QVariant::fromValue<qulonglong>(static_cast<qulonglong>(snap.id)));
+    proto::TaskDetailDialog dialog(snap, extraction_service_, this);
+    dialog.exec();
+}
+
 void MainWindow::on_task_failed(falcon::TaskId id, const QString& error_message)
 {
     QString name;
@@ -1453,8 +1511,25 @@ void MainWindow::on_task_failed(falcon::TaskId id, const QString& error_message)
     if (name.isEmpty()) name = QUrl(task_url_by_id_.value(id)).fileName();
     if (name.isEmpty()) name = tr("任务 #%1").arg(static_cast<qulonglong>(id));
     messages_->record_download_error(name, error_message);
-    // 两层通知模型：前台 toast / 后台系统通知（含开关裁决）
-    notify_user(tr("下载失败"), tr("%1\n%2").arg(name, error_message), true);
+    // UIP-083: failure toast carries View action jumping to task detail; capture snapshot by value
+    // so late clicks work even after subsequent snapshot refreshes rotate latest_task_snapshots_.
+    falcon::daemon::rpc::TaskSnapshot snap;
+    bool have_snap = false;
+    for (const auto& task : latest_task_snapshots_) {
+        if (task.id == id) { snap = task; have_snap = true; break; }
+    }
+    if (!have_snap) {
+        snap.id = id;
+        snap.status = falcon::TaskStatus::Failed;
+        snap.url = task_url_by_id_.value(id).toStdString();
+        snap.output_path = name.toStdString();
+        snap.error_message = error_message.toStdString();
+    }
+    QPointer<MainWindow> self(this);
+    show_toast_with_actions(tr("下载失败"), tr("%1\n%2").arg(name, error_message), true,
+                            {ToastAction{tr("查看"), [self, snap]() {
+                                if (self) self->open_task_detail_snapshot(snap);
+                            }}});
 }
 
 void MainWindow::on_task_completed(falcon::TaskId id, const QString& output_path)
@@ -1470,10 +1545,27 @@ void MainWindow::on_task_completed(falcon::TaskId id, const QString& output_path
 
     const int action = settings_page_->get_action_when_completed();
 
-    // UIP-015: emit one completion notification when Download complete reminder is on (gated inside notify_user),
-    // action branches only append side effects; legacy default 0 and new default 3 both have completion notification
-    notify_user(tr("下载完成"),
-                name.isEmpty() ? tr("一个下载任务已完成。") : name);
+    // UIP-083: aggregate completions within ~1.5s window into one toast with actions.
+    quint64 total_bytes = 0;
+    for (const auto& snap : latest_task_snapshots_) {
+        if (snap.id == id) {
+            total_bytes = snap.total_bytes;
+            break;
+        }
+    }
+    if (total_bytes == 0) total_bytes = qMax<qint64>(0, QFileInfo(output_path).size());
+    pending_completion_toasts_.push_back(
+        PendingCompletionToast{name.isEmpty() ? tr("task") : name, output_path, total_bytes});
+    if (!toast_batch_timer_) {
+        toast_batch_timer_ = new QTimer(this);
+        toast_batch_timer_->setSingleShot(true);
+        connect(toast_batch_timer_, &QTimer::timeout, this, &MainWindow::flush_completion_toasts);
+    }
+    if (!toast_batch_timer_->isActive()) {
+        const int window_ms = property("toastBatchIntervalMs").isValid()
+            ? property("toastBatchIntervalMs").toInt() : 1500;
+        toast_batch_timer_->start(qMax(20, window_ms));
+    }
 
     switch (action) {
         case 1:  // Open file
