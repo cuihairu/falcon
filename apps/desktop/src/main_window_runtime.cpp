@@ -51,6 +51,7 @@
 #include <algorithm>
 #include <QWidget>
 #include <QApplication>
+#include <QCloseEvent>
 #include <QCoreApplication>
 #include <QEvent>
 #include <QMouseEvent>
@@ -1229,15 +1230,23 @@ void MainWindow::on_maximize_requested()
 
 void MainWindow::on_close_requested()
 {
-    // 常规设置：关闭时最小化到托盘（默认开；关闭则直接退出）
+    // UIP-003：标题栏关闭与 Alt+F4/系统关闭统一走 close() → closeEvent
+    close();
+}
+
+void MainWindow::closeEvent(QCloseEvent* event)
+{
+    // 常规设置：关闭时最小化到托盘（默认开且托盘可见）；否则保存 Apply 型设置后退出
     const QSettings settings;
     const bool close_to_tray =
         settings.value(QStringLiteral("general/close_to_tray"), true).toBool();
     if (close_to_tray && system_tray_ && system_tray_->isVisible()) {
+        if (event) event->ignore();
         hide();
-    } else {
-        close();
+        return;
     }
+    save_settings();
+    if (event) event->accept();
 }
 
 //==============================================================================

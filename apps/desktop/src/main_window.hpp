@@ -31,6 +31,8 @@ class QAction;
 class MainWindowTestPeer;
 #endif
 
+class QCloseEvent;
+
 namespace falcon::desktop {
 
 // 前向声明
@@ -177,6 +179,7 @@ private:
     // ::MainWindowTestPeer 拿不到访问权。
     friend class ::MainWindowTestPeer;
 #endif
+    void closeEvent(QCloseEvent* event) override;
     void setup_ui();
     void create_top_bar();
     void create_side_bar();

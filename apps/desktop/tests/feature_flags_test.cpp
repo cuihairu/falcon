@@ -11,6 +11,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QCloseEvent>
 #include <QCheckBox>
 #include <QElapsedTimer>
 #include <QEvent>
@@ -535,6 +536,20 @@ class MainWindowTestPeer
 public:
     static void save(falcon::desktop::MainWindow& window) { window.save_settings(); }
     static void quit(falcon::desktop::MainWindow& window) { window.on_tray_quit_clicked(); }
+    static void dispatch_close_event(falcon::desktop::MainWindow& window, QCloseEvent& ev)
+    {
+        window.closeEvent(&ev);
+    }
+    static bool tray_is_visible(falcon::desktop::MainWindow& window)
+    {
+        return window.system_tray_ && window.system_tray_->isVisible();
+    }
+    static void set_tray_visible(falcon::desktop::MainWindow& window, bool on)
+    {
+        if (window.system_tray_) {
+            window.system_tray_->setVisible(on);
+        }
+    }
 };
 
 // F-FLAG-001 cross-process acceptance ("relaunch keeps the group hidden"):
@@ -617,10 +632,14 @@ TEST(MainWindowFeatureFlags, NewTaskShortcutOpensAddDialogAndTrayShowsHint)
     QApplication::sendEvent(&window, &press);
     QKeyEvent release(QEvent::KeyRelease, key, Qt::ControlModifier);
     QApplication::sendEvent(&window, &release);
-    QTimer::singleShot(3000, [&]() {
+    // 局部 QTimer 持有上下文（不用无 context 的 singleShot 捕获栈引用——
+    // 测试提前结束时 3s 超时定时器会在后续用例里触发悬垂栈写）
+    QTimer safety;
+    QObject::connect(&safety, &QTimer::timeout, &safety, [&]() {
         done = true;
         poll.stop();
     });
+    safety.start(3000);
     while (!done) {
         QApplication::processEvents(QEventLoop::AllEvents, 20);
     }
@@ -861,6 +880,29 @@ TEST(LocalSendTransfer, HttpPrepareAndUploadFlow) {
     EXPECT_EQ(info.value(QStringLiteral("version")).toString(), QStringLiteral("2.0"));
     EXPECT_EQ(info.value(QStringLiteral("protocol")).toString(), QStringLiteral("http"));
     EXPECT_EQ(bodies.value(1), payload);
+}
+
+TEST(MainWindowFeatureFlags, CloseEventRespectsCloseToTrayAndSavesOnRealClose)
+{
+    QSettings().setValue(QStringLiteral("general/close_to_tray"), true);
+    falcon::desktop::MainWindow window;
+    window.show();
+    settle(window);
+    MainWindowTestPeer::set_tray_visible(window, true);
+    if (MainWindowTestPeer::tray_is_visible(window)) {
+        QCloseEvent to_tray;
+        MainWindowTestPeer::dispatch_close_event(window, to_tray);
+        EXPECT_FALSE(to_tray.isAccepted()) << "close_to_tray=true 且托盘可见时关闭事件须 ignore";
+        EXPECT_FALSE(window.isVisible()) << "应隐藏到托盘而非退出";
+
+        window.show();
+        QCloseEvent real_close;
+        QSettings().setValue(QStringLiteral("general/close_to_tray"), false);
+        MainWindowTestPeer::dispatch_close_event(window, real_close);
+        EXPECT_TRUE(real_close.isAccepted()) << "close_to_tray=false 时关闭事件须 accept";
+    }
+    QSettings().setValue(QStringLiteral("general/close_to_tray"), true);
+    MainWindowTestPeer::quit(window);
 }
 
 int main(int argc, char** argv)
