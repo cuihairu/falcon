@@ -17,9 +17,12 @@
 #include "scripted_http_server.hpp"
 
 #include <falcon/download_engine.hpp>
+#include <falcon/exceptions.hpp>
+#include <falcon/transfer_session.hpp>
 #include <falcon/download_task.hpp>
 #include <falcon/protocol_registry.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -73,7 +76,7 @@ falcon::DownloadOptions web_task_options(const std::string& name) {
     return options;
 }
 
-TEST(Ed2kWebSourceLiveTest, WebSourceThroughRealHttpHandler)
+TEST(Ed2kWebSourceTransferSessionTest, WebSourceThroughRealHttpHandler)
 {
     const char* url = std::getenv("FALCON_ED2K_LIVE_WEB_URL");
     const char* size = std::getenv("FALCON_ED2K_LIVE_WEB_SIZE");
@@ -84,31 +87,20 @@ TEST(Ed2kWebSourceLiveTest, WebSourceThroughRealHttpHandler)
 
     const std::string link = "ed2k://|file|web-live.bin|" + std::string(size) +
                              "|" + std::string(md4hex) + "|s=" + url + "|/";
-
-    ProtocolRegistry registry;
-    registry.register_handler(create_http_handler());
-    ED2KHandler handler;
-    handler.set_protocol_registry(&registry);
-
-    auto task = std::make_shared<DownloadTask>(9201001u, link,
-                                               DownloadOptions{});
-    const std::string out = "/tmp/falcon-ed2k-web-live.out";
-    task->set_output_path(out);
+    falcon::DownloadEngine engine;
+    register_http_and_ed2k(engine);
+    const std::string out = (std::filesystem::temp_directory_path() /
+                             "falcon-ed2k-web-live.out").string();
     std::remove(out.c_str());
+    auto options = web_task_options("falcon-ed2k-web-live.out");
+    options.output_filename = "falcon-ed2k-web-live.out";
+    auto task = engine.add_task(link, options);
+    ASSERT_NE(task, nullptr);
+    task->set_output_path(out);
+    ASSERT_TRUE(engine.start_task(task->id()));
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds(60)));
+    ASSERT_EQ(TaskStatus::Completed, task->status()) << task->error_message();
 
-    handler.download(task, nullptr);
-    const auto deadline = std::chrono::steady_clock::now() +
-                          std::chrono::seconds(60);
-    while (task->status() != TaskStatus::Completed &&
-           task->status() != TaskStatus::Failed &&
-           task->status() != TaskStatus::Cancelled &&
-           std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    }
-    ASSERT_EQ(TaskStatus::Completed, task->status())
-        << task->error_message();
-
-    // 链接声明的字节数 + MD4 已由插件校验通过；此处再对种子逐字节比对
     const char* src_path = std::getenv("FALCON_ED2K_LIVE_WEB_SRC");
     if (src_path != nullptr) {
         std::ifstream src(src_path, std::ios::binary);
@@ -120,8 +112,7 @@ TEST(Ed2kWebSourceLiveTest, WebSourceThroughRealHttpHandler)
         std::vector<char> have{std::istreambuf_iterator<char>(got),
                                std::istreambuf_iterator<char>()};
         ASSERT_EQ(want.size(), have.size()) << "size diverged";
-        EXPECT_EQ(0, std::memcmp(want.data(), have.data(), want.size()))
-            << "downloaded bytes diverge from shared source";
+        EXPECT_EQ(0, std::memcmp(want.data(), have.data(), want.size()));
     }
     std::remove(out.c_str());
 }
@@ -221,6 +212,121 @@ TEST(Ed2kWebSourceTransferSessionTest, MissingHttpProviderFailsWithoutOutput)
     EXPECT_NE(std::string::npos,
               task->error_message().find("no TransferSession provider"));
     EXPECT_FALSE(std::filesystem::exists(output));
+}
+
+
+namespace {
+
+/// 包装真 HTTP 处理器：统计旧虚表 download 调用与子会话创建次数，
+/// 验证 ED2K 网页源只经子会话执行、零旧入口零影子。
+class CountingHttpProvider final : public falcon::IProtocolHandler,
+                                   public falcon::ITransferSessionProvider {
+public:
+    CountingHttpProvider()
+        : inner_(create_http_handler()),
+          inner_provider_(dynamic_cast<falcon::ITransferSessionProvider*>(inner_.get())) {}
+
+    std::string protocol_name() const override { return inner_->protocol_name(); }
+    std::vector<std::string> supported_schemes() const override { return inner_->supported_schemes(); }
+    bool can_handle(const std::string& url) const override { return inner_->can_handle(url); }
+    falcon::FileInfo get_file_info(const std::string& url, const DownloadOptions& o) override {
+        return inner_->get_file_info(url, o);
+    }
+    void download(falcon::DownloadTask::Ptr, falcon::IEventListener*) override {
+        ++legacy_download_calls;
+    }
+    void pause(falcon::DownloadTask::Ptr t) override { inner_->pause(t); }
+    void resume(falcon::DownloadTask::Ptr t, falcon::IEventListener* l) override { inner_->resume(t, l); }
+    void cancel(falcon::DownloadTask::Ptr t) override { inner_->cancel(t); }
+
+    std::unique_ptr<falcon::TransferSession> create_session(
+        const falcon::TransferSessionParameters& p) override {
+        ++session_creations;
+        last_session_url = p.url;
+        return inner_provider_->create_session(p);
+    }
+
+    std::unique_ptr<falcon::IProtocolHandler> inner_;
+    falcon::ITransferSessionProvider* inner_provider_ = nullptr;
+    std::atomic<int> legacy_download_calls{0};
+    std::atomic<int> session_creations{0};
+    std::string last_session_url;
+};
+
+}  // namespace
+
+TEST(Ed2kWebSourceContract104eTest, WebSourceRunsInChildSessionWithoutLegacyDownload) {
+    const auto payload = test_payload();
+    falcon::testscripts::ScriptedHttpServer server;
+    server.start();
+    falcon::testscripts::FakeResponse response;
+    response.body.assign(reinterpret_cast<const char*>(payload.data()), payload.size());
+    response.headers.emplace_back("Content-Length", std::to_string(payload.size()));
+    server.set_response("/src.bin", response);
+
+    ProtocolRegistry registry;
+    auto provider = std::make_unique<CountingHttpProvider>();
+    auto* raw_provider = provider.get();
+    registry.register_handler(std::move(provider));
+    auto ed2k = std::make_unique<ED2KHandler>();
+    ed2k->set_protocol_registry(&registry);
+    registry.register_handler(std::move(ed2k));
+
+    const std::string out = (std::filesystem::temp_directory_path() /
+                             "falcon-ed2k-web-104e-ok.bin").string();
+    std::error_code ec;
+    std::filesystem::remove(out, ec);
+
+    falcon::TransferSessionParameters params;
+    params.task = falcon::TaskKey{"node-ed2k-104e", 1};
+    params.generation = 1;
+    params.url = "ed2k://|file|payload.bin|" + std::to_string(payload.size()) +
+                 "|" + md4_hex(payload) + "|s=" + server.url("/src.bin") + "|/";
+    params.output_path = out;
+    params.options.max_connections = 1;
+    params.options.resume_enabled = false;
+
+    ED2KHandler direct;
+    direct.set_protocol_registry(&registry);
+    auto session = direct.create_session(params);
+    ASSERT_NE(session, nullptr);
+    int completed_count = 0;
+    falcon::TransferEventGate gate(
+        params.task, params.generation,
+        [&](const falcon::TransferEvent& e) {
+            if (e.kind == falcon::TransferEventKind::Completed) ++completed_count;
+            return true;
+        });
+    falcon::TransferEventEmitter emitter(params.task, params.generation, gate);
+    falcon::TransferWriteBarrier barrier;
+    session->run(emitter, barrier, [] { return false; });
+
+    EXPECT_EQ(completed_count, 1);
+    EXPECT_EQ(raw_provider->session_creations.load(), 1);
+    EXPECT_EQ(raw_provider->last_session_url, server.url("/src.bin"));
+    EXPECT_EQ(raw_provider->legacy_download_calls.load(), 0);
+
+    std::ifstream file(out, std::ios::binary);
+    std::vector<uint8_t> actual((std::istreambuf_iterator<char>(file)), {});
+    EXPECT_EQ(payload, actual);
+    std::filesystem::remove(out, ec);
+    server.stop();
+}
+
+TEST(Ed2kWebSourceContract104eTest, LegacyWebOnlyEntryRejectedWithoutShadowTask) {
+    ProtocolRegistry registry;
+    auto provider = std::make_unique<CountingHttpProvider>();
+    auto* raw_provider = provider.get();
+    registry.register_handler(std::move(provider));
+
+    ED2KHandler ed2k;
+    ed2k.set_protocol_registry(&registry);
+    const std::string link = "ed2k://|file|x.bin|10|" + std::string(32, 'a') +
+                             "|s=http://127.0.0.1:1/x.bin|/";
+    auto task = std::make_shared<DownloadTask>(9104055u, link, DownloadOptions{});
+    EXPECT_THROW(ed2k.download(task, nullptr), falcon::UnsupportedProtocolException);
+    EXPECT_EQ(raw_provider->session_creations.load(), 0);
+    EXPECT_EQ(raw_provider->legacy_download_calls.load(), 0);
 }
 
 } // namespace

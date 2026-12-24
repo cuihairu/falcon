@@ -566,3 +566,10 @@ if(TARGET falcon_integration_tests)
         PROPERTIES LABELS DLC-057
     )
 endif()
+
+if(TARGET falcon_http_tests AND FALCON_ENABLE_ED2K AND FALCON_ENABLE_HTTP AND CURL_FOUND)
+    gtest_discover_tests(falcon_http_tests
+        TEST_FILTER "Ed2kWebSourceContract104eTest.*"
+        PROPERTIES LABELS DLC-104e
+    )
+endif()
