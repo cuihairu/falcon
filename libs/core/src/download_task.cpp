@@ -85,14 +85,20 @@ bool DownloadTask::pause() {
     request_pause();
 
     std::shared_ptr<TransferWriteBarrier> barrier;
+    std::shared_ptr<IProtocolHandler> handler;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         barrier = write_barrier_;
+        handler = handler_;
     }
     if (barrier) barrier->pause_and_wait();
 
-    if (handler_) {
-        handler_->pause(shared_from_this());
+    // DLC-104i：原生 TransferSession 只经执行代次谓词（pause_requested_）与
+    // 写屏障控制，绝不同时调用旧 handler->pause 控制接口。
+    if (handler && dynamic_cast<ITransferSessionProvider*>(handler.get())) {
+        apply_pause_if_requested(generation());
+    } else if (handler) {
+        handler->pause(shared_from_this());
     } else {
         // No handler, directly set status to paused
         set_status(TaskStatus::Paused);
@@ -140,8 +146,15 @@ bool DownloadTask::cancel() {
     if (is_finished()) return false;
     request_cancel();
 
-    if (handler_) {
-        handler_->cancel(shared_from_this());
+    std::shared_ptr<IProtocolHandler> handler;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        handler = handler_;
+    }
+    // DLC-104i：原生会话取消只走代次取消谓词（cancellation_requested_）与
+    // 已排空的写屏障，不再调用旧 handler->cancel。
+    if (handler && !dynamic_cast<ITransferSessionProvider*>(handler.get())) {
+        handler->cancel(shared_from_this());
     }
 
     set_status(TaskStatus::Cancelled);
@@ -318,6 +331,44 @@ bool DownloadTask::set_error(TaskGeneration generation, const std::string& messa
         listener = listener_;
     }
     if (listener) listener->on_error(id_, message);
+    return true;
+}
+
+bool DownloadTask::apply_pause_if_requested(TaskGeneration generation) {
+    TaskStatus old_status;
+    IEventListener* listener = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (generation != generation_ || !pause_requested_.load() ||
+            is_finished()) return false;
+        old_status = status_.load();
+        if (!TaskStateMachine::can_transition(old_status, TaskStatus::Paused)) {
+            return false;
+        }
+        status_.store(TaskStatus::Paused);
+        ++revision_;
+        listener = listener_;
+    }
+    if (listener) listener->on_status_changed(id_, old_status, TaskStatus::Paused);
+    return true;
+}
+
+bool DownloadTask::prepare_restart_from_pause() {
+    TaskStatus old_status;
+    IEventListener* listener = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (status_.load() != TaskStatus::Paused) return false;
+        if (!TaskStateMachine::can_transition(status_.load(), TaskStatus::Pending)) {
+            return false;
+        }
+        pause_requested_.store(false);
+        old_status = status_.load();
+        status_.store(TaskStatus::Pending);
+        ++revision_;
+        listener = listener_;
+    }
+    if (listener) listener->on_status_changed(id_, old_status, TaskStatus::Pending);
     return true;
 }
 

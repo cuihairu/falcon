@@ -388,5 +388,237 @@ TEST(TaskManagerTransferSessionTest, CancelWaitsForWriteAndRejectsLateCompletion
     EXPECT_EQ(state->executions.load(), 1);
 }
 
+
+using SessionHook = std::function<void(const TransferSessionParameters&,
+                                       TransferEventEmitter&,
+                                       TransferWriteBarrier&,
+                                       const std::function<bool()>&)>;
+
+class GenControlSession final : public TransferSession {
+public:
+    GenControlSession(TransferSessionParameters p, SessionHook hook)
+        : p_(std::move(p)), hook_(std::move(hook)) {}
+    const TransferSessionParameters& parameters() const noexcept override { return p_; }
+    void run(TransferEventEmitter& events, TransferWriteBarrier& writes,
+             const std::function<bool()>& cancelled) override {
+        hook_(p_, events, writes, cancelled);
+    }
+private:
+    TransferSessionParameters p_;
+    SessionHook hook_;
+};
+
+class CountingSessionProvider final : public IProtocolHandler,
+                                      public ITransferSessionProvider {
+public:
+    std::string protocol_name() const override { return "mem-ctrl"; }
+    std::vector<std::string> supported_schemes() const override { return {"memctrl"}; }
+    bool can_handle(const std::string& url) const override {
+        return url.rfind("memctrl://", 0) == 0;
+    }
+    FileInfo get_file_info(const std::string& url, const DownloadOptions&) override {
+        FileInfo f; f.url = url; return f;
+    }
+    void download(DownloadTask::Ptr, IEventListener*) override { ++legacy_download_calls; }
+    void pause(DownloadTask::Ptr) override { ++legacy_pause_calls; }
+    void resume(DownloadTask::Ptr, IEventListener*) override { ++legacy_resume_calls; }
+    void cancel(DownloadTask::Ptr) override { ++legacy_cancel_calls; }
+
+    std::unique_ptr<TransferSession> create_session(
+        const TransferSessionParameters& p) override {
+        ++session_creations;
+        return std::make_unique<GenControlSession>(p, hook);
+    }
+
+    std::atomic<int> legacy_download_calls{0};
+    std::atomic<int> legacy_pause_calls{0};
+    std::atomic<int> legacy_resume_calls{0};
+    std::atomic<int> legacy_cancel_calls{0};
+    std::atomic<int> session_creations{0};
+    SessionHook hook = [](const TransferSessionParameters&,
+                          TransferEventEmitter&, TransferWriteBarrier&,
+                          const std::function<bool()>& cancelled) {
+        while (!cancelled()) std::this_thread::sleep_for(std::chrono::milliseconds{2});
+    };
+};
+
+TEST(TaskSessionGenerationControl104iTest, RunningPauseResumeCancelNeverCallLegacyHandlerControls) {
+    TaskManagerConfig config;
+    config.node_id = "gen-ctrl-1";
+    config.cleanup_interval = std::chrono::seconds{0};
+    TaskManager manager(config);
+    manager.start();
+
+    auto provider = std::make_shared<CountingSessionProvider>();
+    std::atomic<int> runs{0};
+    provider->hook = [&](const TransferSessionParameters&,
+                         TransferEventEmitter&, TransferWriteBarrier&,
+                         const std::function<bool()>& cancelled) {
+        ++runs;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+        while (!cancelled() && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{2});
+        }
+    };
+
+    auto task = std::make_shared<DownloadTask>(9001, "memctrl://run", DownloadOptions{});
+    task->set_handler(provider);
+    ASSERT_EQ(manager.add_task(task), 9001U);
+    ASSERT_TRUE(manager.start_task(9001));
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+    while (runs.load() < 1 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{2});
+    }
+    ASSERT_EQ(runs.load(), 1);
+
+    ASSERT_TRUE(manager.pause_task(9001));
+    ASSERT_TRUE(wait_for_status(task, TaskStatus::Paused));
+    EXPECT_EQ(provider->legacy_pause_calls.load(), 0);
+
+    ASSERT_TRUE(manager.resume_task(9001));
+    const auto deadline2 = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+    while (runs.load() < 2 && std::chrono::steady_clock::now() < deadline2) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{2});
+    }
+    ASSERT_EQ(runs.load(), 2);
+    EXPECT_EQ(task->generation(), 2U);
+
+    ASSERT_TRUE(manager.cancel_task(9001));
+    EXPECT_EQ(task->status(), TaskStatus::Cancelled);
+    EXPECT_EQ(provider->legacy_cancel_calls.load(), 0);
+    EXPECT_EQ(provider->legacy_resume_calls.load(), 0);
+    EXPECT_EQ(provider->legacy_download_calls.load(), 0);
+    manager.stop();
+}
+
+TEST(TaskSessionGenerationControl104iTest, QueuedTasksPauseAndCancelBeforeSessionCreation) {
+    TaskManagerConfig config;
+    config.node_id = "gen-ctrl-queue";
+    config.max_concurrent_tasks = 1;
+    config.cleanup_interval = std::chrono::seconds{0};
+    TaskManager manager(config);
+    manager.start();
+
+    auto provider = std::make_shared<CountingSessionProvider>();
+    std::atomic<int> running{0};
+    provider->hook = [&](const TransferSessionParameters&,
+                         TransferEventEmitter&, TransferWriteBarrier&,
+                         const std::function<bool()>& cancelled) {
+        ++running;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{5};
+        while (!cancelled() && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{2});
+        }
+    };
+
+    auto t1 = std::make_shared<DownloadTask>(9101, "memctrl://q1", DownloadOptions{});
+    auto t2 = std::make_shared<DownloadTask>(9102, "memctrl://q2", DownloadOptions{});
+    auto t3 = std::make_shared<DownloadTask>(9103, "memctrl://q3", DownloadOptions{});
+    t1->set_handler(provider);
+    t2->set_handler(provider);
+    t3->set_handler(provider);
+    manager.add_task(t1);
+    manager.add_task(t2);
+    manager.add_task(t3);
+    ASSERT_TRUE(manager.start_task(9101));
+    ASSERT_TRUE(manager.start_task(9102));
+    ASSERT_TRUE(manager.start_task(9103));
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+    while (running.load() < 1 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{2});
+    }
+    ASSERT_EQ(running.load(), 1);
+
+    const int creations_before = provider->session_creations.load();
+    EXPECT_EQ(t2->status(), TaskStatus::Pending);
+    EXPECT_EQ(t3->status(), TaskStatus::Pending);
+
+    ASSERT_TRUE(manager.pause_task(9102));
+    EXPECT_EQ(t2->status(), TaskStatus::Paused);
+    ASSERT_TRUE(manager.cancel_task(9103));
+    EXPECT_EQ(t3->status(), TaskStatus::Cancelled);
+    EXPECT_EQ(provider->session_creations.load(), creations_before)
+        << "queued stop must not create a TransferSession";
+
+    ASSERT_TRUE(manager.cancel_task(9101));
+    EXPECT_EQ(t1->status(), TaskStatus::Cancelled);
+    EXPECT_EQ(provider->legacy_pause_calls.load(), 0);
+    EXPECT_EQ(provider->legacy_cancel_calls.load(), 0);
+    manager.stop();
+}
+
+TEST(TaskSessionGenerationControl104iTest, LateOldGenerationCallbacksIgnoredAfterFastResume) {
+    TaskManagerConfig config;
+    config.node_id = "gen-ctrl-late";
+    config.cleanup_interval = std::chrono::seconds{0};
+    TaskManager manager(config);
+    manager.start();
+
+    auto provider = std::make_shared<CountingSessionProvider>();
+    std::atomic<bool> gen1_started{false};
+    std::atomic<bool> gen2_started{false};
+    std::atomic<bool> release_gen1{false};
+    std::atomic<bool> old_emitted{false};
+    provider->hook = [&](const TransferSessionParameters& p,
+                         TransferEventEmitter& events, TransferWriteBarrier&,
+                         const std::function<bool()>& cancelled) {
+        if (p.generation == 1) {
+            gen1_started.store(true);
+            while (!release_gen1.load() && !cancelled()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            }
+            events.emit(TransferEventKind::Progress, 555, 1000, 555);
+            events.emit(TransferEventKind::Completed, 1000, 1000, 0);
+            old_emitted.store(true);
+        } else {
+            gen2_started.store(true);
+            while (!old_emitted.load() && !cancelled()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds{1});
+            }
+            if (cancelled()) return;
+            events.emit(TransferEventKind::Progress, 10, 10, 10);
+            events.emit(TransferEventKind::Completed, 10, 10, 0);
+        }
+    };
+
+    auto task = std::make_shared<DownloadTask>(9201, "memctrl://late", DownloadOptions{});
+    task->set_handler(provider);
+    manager.add_task(task);
+    ASSERT_TRUE(manager.start_task(9201));
+
+    const auto d1 = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+    while (!gen1_started.load() && std::chrono::steady_clock::now() < d1) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{2});
+    }
+    ASSERT_TRUE(gen1_started.load());
+
+    // 暂停（会话 1 尚未退出）后立刻恢复，新代次 2 先启动
+    ASSERT_TRUE(manager.pause_task(9201));
+    ASSERT_TRUE(manager.resume_task(9201));
+    const auto d2 = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+    while (!gen2_started.load() && std::chrono::steady_clock::now() < d2) {
+        std::this_thread::sleep_for(std::chrono::milliseconds{2});
+    }
+    ASSERT_TRUE(gen2_started.load())
+        << "status=" << static_cast<int>(task->status())
+        << " gen=" << task->generation()
+        << " pause_req=" << task->pause_requested()
+        << " cancel_req=" << task->cancellation_requested()
+        << " creations=" << provider->session_creations.load()
+        << " old_emitted=" << old_emitted.load()
+        << " status_text=" << to_string(task->status());
+
+    // 放行旧代次发迟到回调，随后新代次完成
+    release_gen1.store(true);
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds{2}));
+    EXPECT_EQ(task->status(), TaskStatus::Completed);
+    EXPECT_EQ(task->downloaded_bytes(), 10U);
+    EXPECT_EQ(task->generation(), 2U);
+    EXPECT_EQ(provider->legacy_pause_calls.load(), 0);
+    manager.stop();
+}
+
 } // namespace
 } // namespace falcon

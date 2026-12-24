@@ -228,7 +228,7 @@ public:
         }
 
         if (task->status() == TaskStatus::Paused) {
-            task->set_status(TaskStatus::Pending);
+            if (!task->prepare_restart_from_pause()) return false;
         }
 
         task->set_priority(priority);
@@ -870,7 +870,14 @@ private:
                 } cleanup{task, generation};
                 TransferEventGate gate(parameters.task, generation,
                     [this, task](const TransferEvent& event) { apply_transfer_event(task, event); },
-                    [task, writes](const TransferEvent& event) {
+                    [task, writes, generation](const TransferEvent& event) {
+                        // DLC-104i：代次已推进时旧会话的事件一律拒绝（含迟到 Paused），
+                        // 防止快速恢复后旧代次回调把新任务打回暂停。
+                        if (task->generation() != generation) return false;
+                        // DLC-104i：任务处于 Pending（尚未进入新一代 session->run）时，
+                        // 只可能是上一代会话的迟到回调；本代会话在 run 前已置 Downloading。
+                        if (task->status() == TaskStatus::Pending &&
+                            event.kind != TransferEventKind::Cancelled) return false;
                         // DLC-103f: once cancel_and_wait() has drained the
                         // attempt barrier, the cancel owns the outcome — a
                         // terminal event the session emits afterwards is
@@ -898,8 +905,9 @@ private:
                 // fresh attempt. In that window the old generation still sees
                 // pause_requested=true, but Pending belongs to the queued
                 // resume and must not be overwritten by the old worker.
-                const auto pause_still_applies = [task] {
-                    return task->pause_requested() &&
+                const auto pause_still_applies = [task, generation] {
+                    return task->generation() == generation &&
+                           task->pause_requested() &&
                            !task->cancellation_requested() &&
                            task->status() != TaskStatus::Pending &&
                            !task->is_finished();
@@ -980,8 +988,9 @@ private:
                 task->set_error(event.generation, event.value);
                 task->set_status(event.generation, TaskStatus::Failed);
                 break;
-            case TransferEventKind::Paused:
-                task->set_status(event.generation, TaskStatus::Paused);
+                            case TransferEventKind::Paused:
+                    task->apply_pause_if_requested(event.generation);
+                    break;
                 break;
             case TransferEventKind::Cancelled:
                 task->set_status(event.generation, TaskStatus::Cancelled);
