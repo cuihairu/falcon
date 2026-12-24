@@ -56,6 +56,7 @@ add_executable(falcon_protocols_tests
     unit/file_hash_test_part2.cpp
     unit/cloud_protocols_test.cpp
     unit/builtin_protocol_handlers_test.cpp
+    unit/builtin_native_only_039_test.cpp
     unit/fs_rename_test.cpp
     unit/coverage_supplement_test.cpp
     # DLC-104a：DecodedLinkTransferSession 委托契约核对
@@ -620,5 +621,18 @@ if(TARGET falcon_http_tests)
     gtest_discover_tests(falcon_http_tests
         TEST_FILTER "HttpNativePathsContract079Test.*"
         PROPERTIES LABELS DLC-079
+    )
+endif()
+
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME DLC039.ProductionNoLegacyDownloadOrShadow
+        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_dlc039_native_only.py" "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
+    set_tests_properties(DLC039.ProductionNoLegacyDownloadOrShadow PROPERTIES LABELS DLC-039)
+endif()
+if(TARGET falcon_protocols_tests)
+    gtest_discover_tests(falcon_protocols_tests
+        TEST_FILTER "BuiltInNativeOnly039Test.*"
+        PROPERTIES LABELS DLC-039
     )
 endif()
