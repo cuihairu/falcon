@@ -1046,6 +1046,42 @@ TEST(QrScanTest, DecodeReturnsEmptyWithoutQr)
     EXPECT_TRUE(decode_qr_image(QImage()).isEmpty());
 }
 
+TEST(QrScanTest, ScanCodeEditIsVisibleAndEditableAfterPasteOrScan)
+{
+    proto::PairCodeDialog dialog;
+    dialog.show();
+    dialog.apply_scanned_code(QStringLiteral("482913"));
+    auto* scan_edit = dialog.findChild<QLineEdit*>(QStringLiteral("scanCodeEdit"));
+    ASSERT_NE(scan_edit, nullptr);
+    EXPECT_FALSE(scan_edit->isHidden());
+    EXPECT_TRUE(scan_edit->isVisibleTo(&dialog));
+    EXPECT_EQ(scan_edit->text(), QStringLiteral("482913"));
+
+    QClipboard* clip = QApplication::clipboard();
+    const QString old_clip = clip->text();
+    clip->setText(QStringLiteral("111 222"));
+    QPushButton* paste_btn = nullptr;
+    QPushButton* connect_btn = nullptr;
+    for (auto* b : dialog.findChildren<QPushButton*>()) {
+        if (b->text() == QStringLiteral("从剪贴板粘贴配对码")) paste_btn = b;
+        if (b->text() == QStringLiteral("连接")) connect_btn = b;
+    }
+    ASSERT_NE(paste_btn, nullptr);
+    ASSERT_NE(connect_btn, nullptr);
+    paste_btn->click();
+    EXPECT_TRUE(scan_edit->isVisibleTo(&dialog));
+    EXPECT_EQ(scan_edit->text(), QStringLiteral("111 222"));
+
+    // 用户在可见框中修改后点连接，提交的是用户改后的码
+    scan_edit->setText(QStringLiteral("333444"));
+    QString got_code;
+    QObject::connect(&dialog, &proto::PairCodeDialog::connect_requested,
+                     [&](const QString& c, const QString&) { got_code = c; });
+    connect_btn->click();
+    EXPECT_EQ(got_code, QStringLiteral("333444"));
+    clip->setText(old_clip);
+}
+
 TEST(QrScanTest, ScannedCodeFollowsManualPairingFlow)
 {
     const QString code = LocalStore::instance().issue_code(

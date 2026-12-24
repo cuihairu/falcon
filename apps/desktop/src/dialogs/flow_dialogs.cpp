@@ -778,7 +778,6 @@ PairCodeDialog::PairCodeDialog(QWidget* parent)
     scan_code_edit_->setObjectName(QStringLiteral("scanCodeEdit"));
     scan_code_edit_->setPlaceholderText(tr("粘贴扫码得到的配对码"));
     scan_code_edit_->setMaxLength(24);
-    scan_code_edit_->hide();
 
     auto* scan_box = new QFrame(scan_pane_);
     scan_box->setObjectName(QStringLiteral("pairScanBox"));
@@ -803,6 +802,11 @@ PairCodeDialog::PairCodeDialog(QWidget* parent)
             this, &PairCodeDialog::pick_from_screen);
     scan_box_layout->addWidget(screen_button, 0, Qt::AlignHCenter);
     scan_layout->addWidget(scan_box);
+    // UIP-028：解码/剪贴板得到的配对码在「连接」前可见可改，不再写入隐藏输入框
+    auto* recognized_label = new QLabel(tr("识别/粘贴到的配对码"), scan_pane_);
+    recognized_label->setObjectName("cardInfoLabel");
+    scan_layout->addWidget(recognized_label);
+    scan_layout->addWidget(scan_code_edit_);
     auto* paste_button = new QPushButton(tr("从剪贴板粘贴配对码"), scan_pane_);
     paste_button->setObjectName("toolButton");
     paste_button->setCursor(Qt::PointingHandCursor);
@@ -860,6 +864,7 @@ void PairCodeDialog::apply_scanned_code(const QString& code)
     if (code_edit_) {
         code_edit_->setText(code);  // 两框同填：任一模式下走同一 emit_connect
     }
+    if (scan_code_edit_) scan_code_edit_->setFocus();
 }
 
 void PairCodeDialog::pick_from_screen()
@@ -928,6 +933,7 @@ void PairCodeDialog::paste_from_clipboard()
     if (code_edit_) {
         code_edit_->setText(text);
     }
+    if (scan_code_edit_) scan_code_edit_->setFocus();
 }
 
 void PairCodeDialog::emit_connect()
