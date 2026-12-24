@@ -178,7 +178,9 @@ void SettingsPage::set_open_file_when_completed(bool enabled)
 void SettingsPage::set_action_when_completed(int action)
 {
     if (completion_action_combo_) {
-        completion_action_combo_->setCurrentIndex(action);
+        int index = completion_action_combo_->findData(action);
+        if (index < 0) index = completion_action_combo_->findData(3);
+        completion_action_combo_->setCurrentIndex(index);
     }
 }
 
@@ -425,12 +427,12 @@ int SettingsPage::get_trash_retention_days() const
 
 bool SettingsPage::is_open_file_when_completed() const
 {
-    return completion_action_combo_ ? completion_action_combo_->currentIndex() == 1 : false;
+    return completion_action_combo_ ? completion_action_combo_->currentData().toInt() == 1 : false;
 }
 
 int SettingsPage::get_action_when_completed() const
 {
-    return completion_action_combo_ ? completion_action_combo_->currentIndex() : 0;
+    return completion_action_combo_ ? completion_action_combo_->currentData().toInt() : 3;
 }
 
 int SettingsPage::get_completed_double_click_action() const

@@ -433,14 +433,7 @@ QWidget* SettingsPage::create_completion_action_section_widget()
     layout->setSpacing(0);
     layout->setContentsMargins(16, 8, 16, 16);
 
-    auto action = add_settings_row(this, layout, tr("完成后动作"));
-    completion_action_combo_ = new QComboBox(this);
-    completion_action_combo_->addItem(tr("无操作"));
-    completion_action_combo_->addItem(tr("打开文件"));
-    completion_action_combo_->addItem(tr("打开文件夹"));
-    completion_action_combo_->addItem(tr("仅显示通知"));
-    action.row->addWidget(completion_action_combo_);
-
+    // UIP-015：「下载完成后动作」行已移入上方「通知」分组；此处保留已完成双击与自动解压
     // B18: 已完成任务双击行为（默认打开文件，可切换为打开所在文件夹）
     auto dbl = add_settings_row(this, layout, tr("已完成双击"));
     completed_double_click_combo_ = new QComboBox(this);
@@ -656,6 +649,18 @@ QWidget* SettingsPage::create_notification_section_widget()
     connect(notify_foreground_inapp_checkbox_, &QCheckBox::toggled, this, [](bool on) {
         QSettings().setValue(QStringLiteral("notify_foreground_inapp"), on);
     });
+
+    // UIP-015：原型 app.js 通知组「下载完成后动作」（itemData 保持旧 0..3 编码兼容旧存档，
+    // 默认 data=3 仅显示通知置首项）
+    auto action = add_settings_row(this, layout, tr("完成后动作"));
+    completion_action_combo_ = new QComboBox(this);
+    completion_action_combo_->setObjectName(QStringLiteral("actionWhenCompletedCombo"));
+    completion_action_combo_->addItem(tr("仅显示通知"), 3);
+    completion_action_combo_->addItem(tr("打开文件"), 1);
+    completion_action_combo_->addItem(tr("打开所在文件夹"), 2);
+    completion_action_combo_->addItem(tr("无操作"), 0);
+    completion_action_combo_->setCurrentIndex(0);
+    action.row->addWidget(completion_action_combo_);
 
     layout->addSpacing(16);
 

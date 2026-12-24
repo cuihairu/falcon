@@ -115,8 +115,9 @@ void SettingsPage::reset_to_defaults()
     // Trash defaults（保留 7 天自动清理）
     trash_retention_spin_->setValue(7);
 
-    // Completion action settings (0 = do nothing)
-    completion_action_combo_->setCurrentIndex(0);
+    // Completion action default (3 = 仅显示通知)
+    completion_action_combo_->setCurrentIndex(
+        qMax(0, completion_action_combo_->findData(3)));
 
     // B18: 已完成双击行为（默认打开文件）
     completed_double_click_combo_->setCurrentIndex(0);

@@ -319,7 +319,7 @@ void MainWindow::load_settings()
     settings_page_->set_seed_time_minutes(
         settings.value("seed_time_minutes", 0).toInt());
     settings_page_->set_action_when_completed(
-        settings.value("action_when_completed", 0).toInt());
+        settings.value("action_when_completed", 3).toInt());
     settings_page_->set_completed_double_click_action(
         settings.value("completed_double_click_action", 0).toInt());
     // 自动解压全局开关（todo F-DL-EXTRACT）：持久化与读取都在
@@ -1467,10 +1467,12 @@ void MainWindow::on_task_completed(falcon::TaskId id, const QString& output_path
 
     const int action = settings_page_->get_action_when_completed();
 
-    switch (action) {
-        case 0:  // Do nothing
-            break;
+    // UIP-015：「下载完成提醒」开启时统一发一次完成通知（notify_user 内裁决），
+    // 动作分支只追加副作用；旧存档 0 与默认 3 都保证有完成通知
+    notify_user(tr("下载完成"),
+                name.isEmpty() ? tr("一个下载任务已完成。") : name);
 
+    switch (action) {
         case 1:  // Open file
         {
             QDesktopServices::openUrl(QUrl::fromLocalFile(output_path));
@@ -1484,12 +1486,10 @@ void MainWindow::on_task_completed(falcon::TaskId id, const QString& output_path
             break;
         }
 
+        case 0:  // 兼容旧存档「无操作」：仅发通知
         case 3:  // Show notification only
-        {
-            notify_user(tr("下载完成"),
-                        name.isEmpty() ? tr("一个下载任务已完成。") : name);
+        default:
             break;
-        }
     }
 }
 

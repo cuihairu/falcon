@@ -1,6 +1,8 @@
 // Verify the collapsible sections, login boundary, workspace and persistent feature flags.
 #include "services/nearby_browser.hpp"
 #include "widgets/toast_host.hpp"
+#include <QComboBox>
+#include <QGroupBox>
 #include "services/localsend_transfer_service.hpp"
 #include <QUdpSocket>
 #include "pages/library_page.hpp"
@@ -541,6 +543,12 @@ public:
     {
         window.notify_user(title, message, error);
     }
+    static void complete_task(falcon::desktop::MainWindow& window, falcon::TaskId id,
+                              const QString& path, int action_code)
+    {
+        window.settings_page_->set_action_when_completed(action_code);
+        window.on_task_completed(id, path);
+    }
     static void set_sound_hook(std::function<void()> hook)
     {
         falcon::desktop::MainWindow::notification_sound_hook_ = std::move(hook);
@@ -1030,6 +1038,64 @@ TEST(MainWindowFeatureFlags, NotificationSoundToggleAndKindGating)
         MainWindowTestPeer::quit(window);
     }
     MainWindowTestPeer::set_sound_hook(nullptr);
+}
+
+TEST(MainWindowFeatureFlags, CompletionActionLivesInNotificationAndNotifiesByDefault)
+{
+    {
+        falcon::desktop::SettingsPage page;
+        auto* combo = page.findChild<QComboBox*>(QStringLiteral("actionWhenCompletedCombo"));
+        ASSERT_NE(combo, nullptr);
+        QWidget* w = combo;
+        QGroupBox* group = nullptr;
+        while (w && !(group = qobject_cast<QGroupBox*>(w))) w = w->parentWidget();
+        ASSERT_NE(group, nullptr);
+        EXPECT_EQ(group->title(), QStringLiteral("通知")) << "完成后动作行须移入「通知」组";
+
+        EXPECT_EQ(combo->itemText(0), QStringLiteral("仅显示通知"));
+        EXPECT_EQ(combo->itemData(0).toInt(), 3);
+        EXPECT_EQ(combo->itemText(combo->count() - 1), QStringLiteral("无操作"));
+        EXPECT_EQ(combo->itemData(combo->count() - 1).toInt(), 0);
+        EXPECT_NE(combo->findText(QStringLiteral("打开所在文件夹")), -1);
+        EXPECT_EQ(page.get_action_when_completed(), 3) << "默认应为仅显示通知(3)";
+
+        for (int code : {0, 1, 2, 3}) {
+            page.set_action_when_completed(code);
+            EXPECT_EQ(page.get_action_when_completed(), code);
+        }
+        // 非法值回退默认 3
+        page.set_action_when_completed(99);
+        EXPECT_EQ(page.get_action_when_completed(), 3);
+    }
+
+    QSettings().setValue(QStringLiteral("desktop/notifications_enabled"), true);
+    QSettings().setValue(QStringLiteral("notify_foreground_inapp"), true);
+    QSettings().setValue(QStringLiteral("desktop/action_when_completed"), 3);
+    {
+        falcon::desktop::MainWindow window;
+        window.show();
+        settle(window);
+        for (auto* box : window.findChildren<QCheckBox*>()) {
+            if (box->accessibleName() == QStringLiteral("前台时仅应用内提醒")) box->setChecked(true);
+            if (box->accessibleName() == QStringLiteral("下载完成提醒")) box->setChecked(true);
+        }
+        // data=3（新默认）与旧存档 data=0 均发完成通知
+        MainWindowTestPeer::complete_task(window, 777001, QStringLiteral("/tmp/a.bin"), 3);
+        EXPECT_EQ(MainWindowTestPeer::current_toast_title(window), QStringLiteral("下载完成"));
+        MainWindowTestPeer::notify(window, QStringLiteral("其他标题"), QStringLiteral("x"), true);
+        MainWindowTestPeer::complete_task(window, 777002, QStringLiteral("/tmp/b.bin"), 0);
+        EXPECT_EQ(MainWindowTestPeer::current_toast_title(window), QStringLiteral("下载完成"));
+
+        // 关掉「下载完成提醒」则完成通知不发
+        MainWindowTestPeer::notify(window, QStringLiteral("哨兵"), QStringLiteral("x"), true);
+        for (auto* box : window.findChildren<QCheckBox*>()) {
+            if (box->accessibleName() == QStringLiteral("下载完成提醒")) box->setChecked(false);
+        }
+        MainWindowTestPeer::complete_task(window, 777003, QStringLiteral("/tmp/c.bin"), 3);
+        EXPECT_EQ(MainWindowTestPeer::current_toast_title(window), QStringLiteral("哨兵"));
+
+        MainWindowTestPeer::quit(window);
+    }
 }
 
 int main(int argc, char** argv)
