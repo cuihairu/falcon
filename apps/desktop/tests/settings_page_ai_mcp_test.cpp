@@ -28,6 +28,8 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSettings>
+#include <QMessageBox>
+#include <QTimer>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 
@@ -195,6 +197,55 @@ TEST(AiMcpSettingsPage, DaemonOffDisablesTestAndStatesIt) {
     page.set_daemon_rpc_secret(QString());
     EXPECT_TRUE(page.get_mcp_status_text().contains(
         QString::fromUtf8("未配置 RPC 密钥")));
+}
+
+TEST(AiMcpSettingsPage, TogglingSwitchWritesDaemonJsonImmediatelyAndRollsBackOnError) {
+    write_daemon_json(R"({"rpc":{"port":6801,"secret":"keep"},"mcp":{"enabled":false}})");
+    falcon::desktop::SettingsPage page;
+    page.set_daemon_mode_enabled(true);
+    auto* box = page.findChild<QCheckBox*>(QStringLiteral("mcpEnabled"));
+    ASSERT_NE(box, nullptr);
+    ASSERT_FALSE(page.is_mcp_enabled());
+
+    // 不点「应用」，只拨开关即落盘且保留其它键
+    box->click();
+    EXPECT_TRUE(page.is_mcp_enabled());
+    const std::string on_json = read_daemon_json();
+    EXPECT_NE(on_json.find("\"enabled\": true"), std::string::npos);
+    EXPECT_NE(on_json.find("6801"), std::string::npos);
+    EXPECT_NE(on_json.find("keep"), std::string::npos);
+    EXPECT_TRUE(page.get_mcp_status_text().contains(
+        QString::fromUtf8("目标配置：已启用")));
+
+    box->click();
+    EXPECT_FALSE(page.is_mcp_enabled());
+    EXPECT_NE(read_daemon_json().find("\"enabled\": false"), std::string::npos);
+    EXPECT_TRUE(page.get_mcp_status_text().contains(
+        QString::fromUtf8("目标配置：未启用")));
+
+    // 损坏 JSON 使补丁解析失败：开关回滚并弹警告（自动关掉模态框）
+    write_daemon_json("{bad-json");
+    {
+        falcon::desktop::SettingsPage broken_page;
+        broken_page.set_daemon_mode_enabled(true);
+        auto* broken_box = broken_page.findChild<QCheckBox*>(QStringLiteral("mcpEnabled"));
+        ASSERT_NE(broken_box, nullptr);
+        bool warning_closed = false;
+        QTimer timer;
+        timer.setInterval(20);
+        QObject::connect(&timer, &QTimer::timeout, &broken_page, [&]() {
+            if (auto* modal = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                modal->reject();
+                warning_closed = true;
+            }
+        });
+        timer.start();
+        broken_box->click();
+        timer.stop();
+        EXPECT_TRUE(warning_closed);
+        EXPECT_FALSE(broken_box->isChecked()) << "写盘失败后勾选态必须回滚";
+        EXPECT_FALSE(broken_page.is_mcp_enabled());
+    }
 }
 
 int main(int argc, char** argv) {

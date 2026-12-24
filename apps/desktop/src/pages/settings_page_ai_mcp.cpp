@@ -36,6 +36,7 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrent>
 
@@ -128,8 +129,8 @@ void SettingsPage::refresh_ai_mcp_status()
                       "请先在「网络连接」中启用并配置 Daemon 连接。");
         } else {
             text = configured
-                ? tr("配置：已启用（重启 falcon-daemon 后生效）")
-                : tr("配置：未启用");
+                ? tr("目标配置：已启用（重启 falcon-daemon 后生效）")
+                : tr("目标配置：未启用（重启 falcon-daemon 后生效）");
             if (daemon_secret_edit_ && daemon_secret_edit_->text().isEmpty())
                 text += tr("；未配置 RPC 密钥，/mcp 将拒绝所有请求");
         }
@@ -327,8 +328,20 @@ QWidget* SettingsPage::create_ai_mcp_section_widget()
     test_layout->addWidget(mcp_test_result_, 1);
     form->addRow(QString(), test_row);
 
+    // UIP-012：拨开关即写 daemon.json（不再等点「应用」）；写失败回滚勾选并提示
     connect(mcp_enabled_checkbox_, &QCheckBox::toggled,
-            this, [this](bool) { refresh_ai_mcp_status(); });
+            this, [this](bool checked) {
+                QString error;
+                if (!apply_ai_mcp_settings(&error)) {
+                    const QSignalBlocker blocker(mcp_enabled_checkbox_);
+                    mcp_enabled_checkbox_->setChecked(!checked);
+                    refresh_ai_mcp_status();
+                    QMessageBox::warning(this, tr("AI 与 MCP"),
+                                         tr("写入 daemon.json 失败：%1").arg(error));
+                    return;
+                }
+                refresh_ai_mcp_status();
+            });
     connect(mcp_client_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, [this](int) { update_mcp_config_preview(); });
     connect(copy_button, &QPushButton::clicked, this, [this, copy_button] {
