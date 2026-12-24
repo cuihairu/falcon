@@ -48,6 +48,7 @@ endfunction()
 # ============================================================================
 add_executable(falcon_core_tests
     unit/download_options_test.cpp
+    unit/resume_interval_contract_test.cpp
     unit/download_task_test.cpp
     unit/task_manager_test.cpp
     unit/task_manager_persistence_test.cpp
@@ -273,3 +274,7 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/../../../scripts/check_legacy_execution_guard.py" --repo "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
     set_tests_properties(DLC108a.RepositoryProductionClean PROPERTIES LABELS DLC-108a)
 endif()
+
+gtest_discover_tests(falcon_core_tests
+    TEST_FILTER "ResumeIntervalContract105aTest.*"
+    PROPERTIES LABELS DLC-105a)

@@ -246,7 +246,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 
 #### DLC-105 · 断点与恢复
 
-- [ ] DLC-105a [P1] 明确单源和多源共用的区间恢复契约（无前置）。**验收**　同一组乱序、重复、截断及版本变化样例产生一致的有效区间与待补区间；分别保留已写入、已验证语义。
+- [x] DLC-105a [P1] 明确单源和多源共用的区间恢复契约（无前置）。**验收**　同一组乱序、重复、截断及版本变化样例产生一致的有效区间与待补区间；分别保留已写入、已验证语义。实现：新增 core 纯头 `libs/core/include/falcon/resume_interval_contract.hpp`：`ByteInterval` 半开区间、`merge_byte_intervals`（按 `cap=min(total,file_size)` 截断裁剪、去重、排序、合并相邻/重叠）、`subtract_byte_intervals`、`ResumeIntervalPlan{version_valid, verified, written_only, missing}` 与纯函数 `reconcile_resume_intervals`（版本串非空且不一致→`version_valid=false` 全量 `missing`；否则 `verified`、`written_only=written-verified`、`missing=total-(written∪verified)` 三组区间两两不交且精确铺满 `[0,total)`，同时保留 `unverified_intervals` 供只信已验证区间的多源模式使用）。验证：新增 `resume_interval_contract_test.cpp`（CTest label `DLC-105a`）4 例：乱序+重复+重叠与规范输入结果完全一致；截断到磁盘大小不越盘记账；版本变化全量重取；300 组固定种子随机样本验证区间不交、精确铺满与 `unverified==written_only+missing` 恒等式（首轮性质测试还抓出并修复了 `verified` 含未列于 `written` 的段时 `missing` 重复计算该段的定义边界 bug）。VS2026 clean 重编后全过。
 - [ ] DLC-105b [P1] 让单源分段按共用契约恢复（前置 105a）。**验收**　重启后仅重取缺失或失效区间；段文件短于记录时不高估进度。
 - [ ] DLC-105c [P1] 让多源位图按共用契约恢复（前置 105a）。**验收**　位图与临时文件不一致时重新对账，重复片不重复记账，最终摘要正确。
 - [ ] DLC-105d [P1] 验证 daemon 恢复中断的最终提交（前置 105b、105c、103f）。**验收**　在发布前、发布后尚未更新任务库两个位置分别中断进程，重启后不覆盖无关文件，不重复下载已发布的成品。
