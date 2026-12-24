@@ -8,6 +8,7 @@
 #include "../services/account_client.hpp"
 #include "../services/local_store.hpp"
 #include "../widgets/proto_widgets.hpp"
+#include "../widgets/ui_components.hpp"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -325,7 +326,7 @@ void AccountPage::build_content()
                                            tr("%1 台设备已配对 · 移除后需重新配对")
                                                .arg(LocalStore::instance().paired_devices().size()),
                                            view, security));
-    auto* two_factor = new QCheckBox(security);
+    auto* two_factor = new ui::SwitchButton(security);
     two_factor->setEnabled(false);
     security_layout->addWidget(setting_row(tr("两步验证"), tr("需账号后端接入后启用"), two_factor, security));
     content->addWidget(security);

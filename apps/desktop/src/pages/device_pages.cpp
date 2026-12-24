@@ -7,6 +7,7 @@
 
 #include "../services/local_store.hpp"
 #include "../widgets/proto_widgets.hpp"
+#include "../widgets/ui_components.hpp"
 
 #include <QCheckBox>
 #include <QDesktopServices>
@@ -58,7 +59,7 @@ CloudStorageConfig nas_node_to_config(const NasNode& node)
 QWidget* sync_row(const QString& title, const QString& desc, bool on,
                   const QString& key, QWidget* parent)
 {
-    auto* toggle = new QCheckBox(parent);
+    auto* toggle = new ui::SwitchButton(parent);
     toggle->setChecked(on);
     toggle->setProperty(kSyncKeyProperty, key);
     return setting_row(title, desc, toggle, parent);

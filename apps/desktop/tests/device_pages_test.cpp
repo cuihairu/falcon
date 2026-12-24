@@ -29,6 +29,7 @@
 
 #include <QApplication>
 #include <QCheckBox>
+#include "../src/widgets/ui_components.hpp"
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
@@ -3149,6 +3150,46 @@ TEST(TaskDetailDialogTest, FooterPrimaryIsDone)
         }
     }
     EXPECT_TRUE(cloud_is_plain);
+}
+
+TEST_F(CrossDevicePageTest, SyncTogglesAreSwitchButtonsAndPersistChanges)
+{
+    const QList<QCheckBox*> all_boxes = page_->findChildren<QCheckBox*>();
+    QList<QCheckBox*> sync_boxes;
+    for (auto* box : all_boxes) {
+        if (!box->property("falcon_sync_key").toString().isEmpty()) {
+            sync_boxes << box;
+        }
+    }
+    EXPECT_EQ(sync_boxes.size(), 6);
+    for (auto* box : sync_boxes) {
+        EXPECT_NE(dynamic_cast<ui::SwitchButton*>(box), nullptr) << box->property("falcon_sync_key").toString().toStdString();
+    }
+
+    // 写盘验证：切换「跨设备复制粘贴」开关应同步 LocalStore 持久值并恢复
+    QCheckBox* clipboard_box = nullptr;
+    for (auto* box : sync_boxes) {
+        if (box->property("falcon_sync_key").toString() == QStringLiteral("clipboard")) {
+            clipboard_box = box;
+        }
+    }
+    ASSERT_NE(clipboard_box, nullptr);
+    const bool original = LocalStore::instance().sync_settings().clipboard;
+    clipboard_box->setChecked(!original);
+    EXPECT_EQ(LocalStore::instance().sync_settings().clipboard, !original);
+    clipboard_box->setChecked(original);
+    EXPECT_EQ(LocalStore::instance().sync_settings().clipboard, original);
+}
+
+TEST_F(AccountPageTest, TwoFactorToggleIsSwitchButton)
+{
+    bool found = false;
+    for (auto* box : page_->findChildren<QCheckBox*>()) {
+        if (!box->isEnabled()) {
+            found = found || (dynamic_cast<ui::SwitchButton*>(box) != nullptr);
+        }
+    }
+    EXPECT_TRUE(found) << "账号安全「两步验证」应为禁用的 SwitchButton 拨杆";
 }
 
 } // namespace falcon::desktop
