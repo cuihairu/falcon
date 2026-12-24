@@ -1819,6 +1819,9 @@ void MainWindow::create_pages()
     connect(nas_nodes_page, &proto::NasNodesPage::web_requested, this, [this] { content_stack_->setCurrentIndex(PAGE_NAS_WEB); });
 
     const auto stage_cloud_upload = [this](const QString& path) {
+        if (path.trimmed().isEmpty()) {
+            return;
+        }
         if (active_daemon_config_ && !daemon_is_loopback()) {
             QMessageBox::warning(this, tr("添加到云盘"),
                 tr("文件位于远程下载节点。请先取回本机，再从云盘页上传。"));
@@ -1831,7 +1834,11 @@ void MainWindow::create_pages()
             [this, stage_cloud_upload](const falcon::daemon::rpc::TaskSnapshot& snapshot) {
                 proto::TaskDetailDialog dialog(snapshot, extraction_service_, this);
                 connect(&dialog, &proto::TaskDetailDialog::add_to_cloud_requested,
-                        this, [&dialog, stage_cloud_upload](const QString& file_path) {
+                        this, [&dialog, snapshot, stage_cloud_upload](const QString& file_path) {
+                            // UIP-070：半成品禁止上传兜底（不关闭弹窗、不跳云盘）
+                            if (snapshot.status != falcon::TaskStatus::Completed) {
+                                return;
+                            }
                             dialog.accept();
                             stage_cloud_upload(file_path);
                         });

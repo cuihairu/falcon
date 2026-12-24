@@ -276,9 +276,18 @@ TaskDetailDialog::TaskDetailDialog(const falcon::daemon::rpc::TaskSnapshot& snap
     // 朴素样式。原型里更左的「返回」是 demo 页面导航，产品语义由窗口
     // 关闭承担，不复刻。
     auto* cloud = new QPushButton(tr("添加到云盘"), this);
+    cloud->setObjectName(QStringLiteral("taskDetailCloudButton"));
+    const bool cloud_ready = (snapshot.status == falcon::TaskStatus::Completed);
+    cloud->setEnabled(cloud_ready);
+    if (!cloud_ready) {
+        cloud->setToolTip(tr("下载完成后可上传"));
+    }
     // 携带成品文件（todo UI-CLOUD-004）：信号-信号直连带不了参数，
-    // lambda 从快照取 output_path
+    // lambda 从快照取 output_path；仅已完成任务放行（UIP-070）
     connect(cloud, &QPushButton::clicked, this, [this]() {
+        if (snapshot_.status != falcon::TaskStatus::Completed) {
+            return;
+        }
         emit add_to_cloud_requested(QString::fromStdString(snapshot_.output_path));
     });
     auto* close = new QPushButton(tr("完成"), this);

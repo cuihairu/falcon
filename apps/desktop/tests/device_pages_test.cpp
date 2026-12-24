@@ -3152,6 +3152,34 @@ TEST(TaskDetailDialogTest, FooterPrimaryIsDone)
     EXPECT_TRUE(cloud_is_plain);
 }
 
+TEST(TaskDetailDialogTest, CloudUploadButtonGatedByCompletionStatus)
+{
+    auto snapshot = detail_snapshot();
+    snapshot.status = falcon::TaskStatus::Downloading;
+    proto::TaskDetailDialog incomplete_dialog(snapshot, nullptr);
+    auto* cloud = incomplete_dialog.findChild<QPushButton*>(QStringLiteral("taskDetailCloudButton"));
+    ASSERT_NE(cloud, nullptr);
+    EXPECT_FALSE(cloud->isEnabled());
+    EXPECT_EQ(cloud->toolTip(), QStringLiteral("下载完成后可上传"));
+    int emitted = 0;
+    QObject::connect(&incomplete_dialog, &proto::TaskDetailDialog::add_to_cloud_requested,
+                     [&emitted](const QString&) { ++emitted; });
+    cloud->click();
+    EXPECT_EQ(emitted, 0);
+
+    snapshot.status = falcon::TaskStatus::Completed;
+    proto::TaskDetailDialog complete_dialog(snapshot, nullptr);
+    auto* ready_cloud = complete_dialog.findChild<QPushButton*>(QStringLiteral("taskDetailCloudButton"));
+    ASSERT_NE(ready_cloud, nullptr);
+    EXPECT_TRUE(ready_cloud->isEnabled());
+    EXPECT_TRUE(ready_cloud->toolTip().isEmpty());
+    QString requested_path;
+    QObject::connect(&complete_dialog, &proto::TaskDetailDialog::add_to_cloud_requested,
+                     [&requested_path](const QString& path) { requested_path = path; });
+    ready_cloud->click();
+    EXPECT_EQ(requested_path, QString::fromStdString(snapshot.output_path));
+}
+
 TEST_F(CrossDevicePageTest, SyncTogglesAreSwitchButtonsAndPersistChanges)
 {
     const QList<QCheckBox*> all_boxes = page_->findChildren<QCheckBox*>();
