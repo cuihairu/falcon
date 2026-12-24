@@ -123,14 +123,26 @@ QMenu* build_tray_menu(QWidget* parent, const TrayMenuHooks& hooks,
                                                : (float_enabled ? 1 : 0);
         const QStringList labels = {QObject::tr("永久关闭"), QObject::tr("总显示"),
                                     QObject::tr("仅下载时显示")};
+        QVector<QAction*> policy_actions;
         for (int i = 0; i < labels.size(); ++i) {
             QAction* action = float_menu->addAction(labels.at(i));
             action->setCheckable(true);
             action->setChecked(i == current);
             policy_group->addAction(action);
+            policy_actions.push_back(action);
             QObject::connect(action, &QAction::triggered, menu,
                              [hooks, i] { hooks.set_float_policy(i); });
         }
+        // UIP-031：设置页或其它入口改策略后，再展开菜单时同步最新勾选态
+        auto sync_policy = [hooks, float_enabled, policy_actions]() {
+            const int cur = hooks.float_policy ? hooks.float_policy()
+                                              : (float_enabled ? 1 : 0);
+            for (int i = 0; i < policy_actions.size(); ++i) {
+                policy_actions.at(i)->setChecked(i == cur);
+            }
+        };
+        QObject::connect(float_menu, &QMenu::aboutToShow, float_menu, sync_policy);
+        QObject::connect(menu, &QMenu::aboutToShow, menu, sync_policy);
         menu->addMenu(float_menu);
     } else {
         // 悬浮速度窗开关（checkable）：走设置页 setter → 既有显隐/落盘接线

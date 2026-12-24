@@ -3309,6 +3309,36 @@ TEST_F(AddNodeDialogTest, DiscoveredStorageCannotSwitchToTaskNodePreset)
 
 // 托盘右键菜单装配（原型 ui-next tray-windows 屏）：项集/顺序/文案逐项
 // 钉住，两个勾选项（悬浮速度窗/开机自动启动）默认态与 checkable 语义在位
+TEST(TrayMenuTest, FloatPolicyChecksSyncOnMenuAboutToShow)
+{
+    int current_policy = 1;
+    falcon::desktop::TrayMenuHooks hooks;
+    hooks.float_policy = [&]() { return current_policy; };
+    hooks.set_float_policy = [](int) {};
+    QMenu* menu = falcon::desktop::build_tray_menu(nullptr, hooks, true, true);
+    ASSERT_NE(menu, nullptr);
+
+    QMenu* float_menu = nullptr;
+    for (QAction* a : menu->actions()) {
+        if (a->menu() && a->text() == QStringLiteral("悬浮速度窗")) float_menu = a->menu();
+    }
+    ASSERT_NE(float_menu, nullptr);
+    ASSERT_EQ(float_menu->actions().size(), 3);
+
+    current_policy = 0;
+    QMetaObject::invokeMethod(menu, "aboutToShow", Qt::DirectConnection);
+    EXPECT_TRUE(float_menu->actions()[0]->isChecked());
+    EXPECT_FALSE(float_menu->actions()[1]->isChecked());
+    EXPECT_FALSE(float_menu->actions()[2]->isChecked());
+
+    current_policy = 2;
+    QMetaObject::invokeMethod(float_menu, "aboutToShow", Qt::DirectConnection);
+    EXPECT_FALSE(float_menu->actions()[0]->isChecked());
+    EXPECT_FALSE(float_menu->actions()[1]->isChecked());
+    EXPECT_TRUE(float_menu->actions()[2]->isChecked());
+    menu->deleteLater();
+}
+
 TEST(TrayMenuTest, ItemListMatchesPrototype)
 {
     falcon::desktop::TrayMenuHooks hooks;
