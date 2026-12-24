@@ -105,13 +105,14 @@ QMenu* build_tray_menu(QWidget* parent, const TrayMenuHooks& hooks,
         resume_action->setEnabled(counts.second > 0);
     });
 
+    // UIP-034：第一根分隔线在「继续已暂停任务」之后、「展示传送码」之前（原型 tm-sep）
+    menu->addSeparator();
+
     auto* show_code_action = menu->addAction(QObject::tr("展示传送码"));
     show_code_action->setIcon(icons::themed(icons::Id::QrCode));
     if (hooks.show_code) {
         QObject::connect(show_code_action, &QAction::triggered, hooks.show_code);
     }
-
-    menu->addSeparator();
 
     // 悬浮速度窗：提供三态策略钩子时升级为子菜单（ui-next 三态：
     // 永久关闭 / 总显示 / 仅下载时显示），否则保留旧布尔勾选项
@@ -175,13 +176,14 @@ QMenu* build_tray_menu(QWidget* parent, const TrayMenuHooks& hooks,
                 });
     }
 
+    // UIP-034：第二根分隔线在「开机自动启动」之后、「设置」之前
+    menu->addSeparator();
+
     auto* settings_action = menu->addAction(QObject::tr("设置"));
     settings_action->setIcon(icons::themed(icons::Id::Settings));
     if (hooks.open_settings) {
         QObject::connect(settings_action, &QAction::triggered, hooks.open_settings);
     }
-
-    menu->addSeparator();
 
     auto* quit_action = menu->addAction(QCoreApplication::translate("falcon::desktop", kTrayQuitActionText));
     quit_action->setIcon(icons::themed(icons::Id::X));

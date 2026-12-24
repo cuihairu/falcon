@@ -3381,19 +3381,19 @@ TEST(TrayMenuTest, ItemListMatchesPrototype)
         actual << action->text();
     }
     EXPECT_EQ(actual, expected);
-    EXPECT_EQ(separators, 2);  // 展示传送码之后 / 设置之前
+    EXPECT_EQ(separators, 2);  // 继续已暂停之后 / 设置之前
 
-    // 首项为 QWidgetAction 头；分隔线索引 6/10，悬浮速度窗(7)、
-    // 开机自动启动(8) checkable 且按传入初值勾选；其余动作不可勾选
+    // 首项为 QWidgetAction 头；分隔线索引 5/9（传送码与自启同组，设置与退出同组），
+    // 悬浮速度窗(7)、开机自动启动(8) checkable 且按传入初值勾选；其余动作不可勾选
     const QList<QAction*> items = menu->actions();
     EXPECT_NE(qobject_cast<QWidgetAction*>(items.at(0)), nullptr);
-    EXPECT_TRUE(items.at(6)->isSeparator());
-    EXPECT_TRUE(items.at(10)->isSeparator());
+    EXPECT_TRUE(items.at(5)->isSeparator());
+    EXPECT_TRUE(items.at(9)->isSeparator());
     EXPECT_TRUE(items.at(7)->isCheckable());
     EXPECT_TRUE(items.at(7)->isChecked());
     EXPECT_TRUE(items.at(8)->isCheckable());
     EXPECT_TRUE(items.at(8)->isChecked());
-    for (int i : {1, 2, 3, 4, 5, 9, 11}) {
+    for (int i : {1, 2, 3, 4, 6, 10, 11}) {
         EXPECT_FALSE(items.at(i)->isCheckable()) << i;
     }
 
@@ -3402,8 +3402,8 @@ TEST(TrayMenuTest, ItemListMatchesPrototype)
     EXPECT_FALSE(items.at(2)->icon().isNull());
     EXPECT_FALSE(items.at(3)->icon().isNull());
     EXPECT_FALSE(items.at(4)->icon().isNull());
-    EXPECT_FALSE(items.at(5)->icon().isNull());
-    EXPECT_FALSE(items.at(9)->icon().isNull());
+    EXPECT_FALSE(items.at(6)->icon().isNull());
+    EXPECT_FALSE(items.at(10)->icon().isNull());
     EXPECT_FALSE(items.at(11)->icon().isNull());
     delete menu;
 }
