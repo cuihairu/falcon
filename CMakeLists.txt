@@ -379,6 +379,7 @@ if(FALCON_BUILD_TESTS AND NOT FALCON_BUILD_DESKTOP AND
         libs/protocols/tests/unit
     )
     target_link_libraries(falcon_desktop_backend_headless_tests PRIVATE
+        Falcon::download
         falcon_daemon_rpc
         falcon_daemon_rpc_client
         Falcon::protocols
@@ -406,6 +407,7 @@ if(FALCON_BUILD_TESTS AND TARGET falcon_daemon_rpc AND TARGET Falcon::protocols)
         apps/daemon/src
     )
     target_link_libraries(falcon_desktop_app_switch_consumer PRIVATE
+        Falcon::download
         falcon_daemon_rpc
         falcon_daemon_rpc_client
         Falcon::protocols
@@ -414,6 +416,13 @@ if(FALCON_BUILD_TESTS AND TARGET falcon_daemon_rpc AND TARGET Falcon::protocols)
         Threads::Threads
     )
     target_compile_features(falcon_desktop_app_switch_consumer PRIVATE cxx_std_17)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME DLC106f.DesktopInProcessSdkDownload
+            COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/apps/desktop/tests/desktop_inprocess_sdk_test.py"
+                    "$<TARGET_FILE:falcon_desktop_app_switch_consumer>")
+        set_tests_properties(DLC106f.DesktopInProcessSdkDownload PROPERTIES LABELS DLC-106f)
+    endif()
 endif()
 
 # Swarm 目录服务器（可选；依赖 daemon 包的 falcon_ws_protocol/falcon_daemon_core）

@@ -32,6 +32,7 @@ add_executable(falcon_desktop_backend_tests
 # download_service.cpp 是 QObject（Q_OBJECT，AUTOMOC 处理）：补 Qt6::Core
 target_link_libraries(falcon_desktop_backend_tests
     PRIVATE
+    Falcon::download
         falcon_desktop_common_services
         falcon_daemon_rpc
         falcon_daemon_rpc_client
@@ -1062,3 +1063,7 @@ get_property(_test_include_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(_tt IN LISTS _test_include_targets)
     target_include_directories(${_tt} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/core/tests/support")
 endforeach()
+
+add_test(NAME DLC106f.DownloadBackendContractSuite
+    COMMAND falcon_desktop_backend_tests --gtest_filter=DownloadBackendTest.*)
+set_tests_properties(DLC106f.DownloadBackendContractSuite PROPERTIES LABELS DLC-106f RUN_SERIAL TRUE)

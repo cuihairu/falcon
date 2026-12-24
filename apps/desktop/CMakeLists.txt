@@ -341,6 +341,7 @@ target_link_libraries(falcon-desktop PRIVATE
     Qt6::Concurrent
     Qt6::Svg
     Qt6::Multimedia
+    Falcon::download
     Falcon::core
     Falcon::protocols
     OpenSSL::Crypto
@@ -408,6 +409,7 @@ if(FALCON_BUILD_TESTS)
         Qt6::Concurrent
         Qt6::Svg
         Qt6::Multimedia
+        Falcon::download
         Falcon::core
         Falcon::protocols
         Falcon::storage
@@ -472,6 +474,7 @@ if(FALCON_BUILD_UI_SANDBOX)
       # file_preview.cpp uses QVideoFrame/QMediaPlayer unconditionally, so the
       # sandbox (same SOURCES as the main target) needs Multimedia too
       Qt6::Multimedia
+      Falcon::download
       Falcon::core
       Falcon::protocols
       OpenSSL::Crypto
