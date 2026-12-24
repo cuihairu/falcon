@@ -23,6 +23,7 @@
 #include <QLocale>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QPixmap>
 #include <QStandardPaths>
 #include <QTimer>
@@ -321,11 +322,27 @@ void AccountPage::build_content()
     }
     auto* view = new QPushButton(tr("查看"), security);
     view->setObjectName("toolButton");
-    connect(view, &QPushButton::clicked, this, &AccountPage::on_friends);
-    security_layout->addWidget(setting_row(tr("设备管理"),
-                                           tr("%1 台设备已配对 · 移除后需重新配对")
-                                               .arg(LocalStore::instance().paired_devices().size()),
-                                           view, security));
+    view->setProperty("deviceManageView", true);
+    // UIP-048：有本页登录会话卡时滚动定位到该卡；未登录/无会话区时发明确信号由 MainWindow 跳设备区
+    connect(view, &QPushButton::clicked, this, [this]() {
+        if (auto* card = findChild<QWidget*>(QStringLiteral("accountSessionsCard"))) {
+            for (QWidget* p = card->parentWidget(); p; p = p->parentWidget()) {
+                if (auto* sa = qobject_cast<QScrollArea*>(p)) {
+                    sa->ensureWidgetVisible(card, 0, 60);
+                    break;
+                }
+            }
+            card->setProperty("scrollTargetRequested", true);
+            card->setFocus(Qt::OtherFocusReason);
+        } else {
+            emit device_management_requested();
+        }
+    });
+    const bool dev_signed_in = account_client_ && account_client_->is_signed_in();
+    const QString device_sub = dev_signed_in
+        ? tr("%1 个登录会话 · 可注销其他会话").arg(sessions_.size())
+        : tr("%1 台设备已配对 · 移除后需重新配对").arg(LocalStore::instance().paired_devices().size());
+    security_layout->addWidget(setting_row(tr("登录设备管理"), device_sub, view, security));
     auto* two_factor = new ui::SwitchButton(security);
     two_factor->setEnabled(false);
     security_layout->addWidget(setting_row(tr("两步验证"), tr("需账号后端接入后启用"), two_factor, security));
@@ -474,6 +491,7 @@ QWidget* AccountPage::build_sessions_section()
     }
 
     auto* card = section_card(tr("登录会话"), this);
+    card->setObjectName(QStringLiteral("accountSessionsCard"));
     auto* layout = qobject_cast<QVBoxLayout*>(card->layout());
     auto* caption = new QLabel(
         tr("查看此账号的登录设备；注销其他会话后，该设备需要重新登录。"), card);

@@ -36,6 +36,8 @@ signals:
     void home_requested();
     void edit_profile_requested();
     void friends_requested();
+    /// 「登录设备管理 → 查看」在未登录/无会话卡时请求跳设备页（UIP-048）
+    void device_management_requested();
     void share_groups_requested();
     void share_records_requested();
     void login_requested();

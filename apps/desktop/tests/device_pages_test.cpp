@@ -1574,6 +1574,28 @@ TEST_F(AccountPageTest, ProfileRowCarriesIdAndLoginMethod)
     EXPECT_TRUE(found);
 }
 
+TEST_F(AccountPageTest, DeviceManageViewScrollsOrSignalsInsteadOfFriends)
+{
+    int friends = 0, device_req = 0;
+    QObject::connect(page_.get(), &proto::AccountPage::friends_requested, [&friends]() { ++friends; });
+    QObject::connect(page_.get(), &proto::AccountPage::device_management_requested,
+                     [&device_req]() { ++device_req; });
+    bool title_found = false;
+    for (auto* label : page_->findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("登录设备管理")) title_found = true;
+    }
+    EXPECT_TRUE(title_found);
+    QPushButton* view_btn = nullptr;
+    for (auto* b : page_->findChildren<QPushButton*>()) {
+        if (b->property("deviceManageView").toBool()) view_btn = b;
+    }
+    ASSERT_NE(view_btn, nullptr);
+    // 未登录/无会话卡：发 device_management_requested，不再误发 friends_requested
+    view_btn->click();
+    EXPECT_EQ(friends, 0);
+    EXPECT_EQ(device_req, 1);
+}
+
 TEST_F(AccountPageTest, SecurityHeaderTwoLineAndDeviceRowSuffix)
 {
     // 节头两行化：「账号安全」标题 +「登录方式与可信设备管理」副行；
@@ -1929,6 +1951,34 @@ TEST_F(AccountPageServerTest, LoginSessionsShowCurrentAndRemoteDevices)
                   QStringLiteral("revokeSessionButton")).size(),
               1);
     EXPECT_NE(find_button(QStringLiteral("退出")), nullptr);
+}
+
+TEST_F(AccountPageServerTest, SignedInDeviceManageViewScrollsToSessionsCard)
+{
+    sign_in();
+    seed_sessions();
+    int friends = 0, device_req = 0;
+    QObject::connect(page_.get(), &proto::AccountPage::friends_requested, [&friends]() { ++friends; });
+    QObject::connect(page_.get(), &proto::AccountPage::device_management_requested,
+                     [&device_req]() { ++device_req; });
+    auto* card = page_->findChild<QWidget*>(QStringLiteral("accountSessionsCard"));
+    ASSERT_NE(card, nullptr);
+
+    bool session_sub = false;
+    for (auto* label : page_->findChildren<QLabel*>()) {
+        if (label->text().contains(QStringLiteral("个登录会话"))) session_sub = true;
+    }
+    EXPECT_TRUE(session_sub) << "已登录副行须用会话数";
+
+    QPushButton* view_btn = nullptr;
+    for (auto* b : page_->findChildren<QPushButton*>()) {
+        if (b->property("deviceManageView").toBool()) view_btn = b;
+    }
+    ASSERT_NE(view_btn, nullptr);
+    view_btn->click();
+    EXPECT_EQ(friends, 0);
+    EXPECT_EQ(device_req, 0) << "有本页会话卡时只滚动定位不跳页";
+    EXPECT_TRUE(card->property("scrollTargetRequested").toBool());
 }
 
 TEST_F(AccountPageServerTest, RevokingRemoteSessionDeletesItAndRefreshesTheList)

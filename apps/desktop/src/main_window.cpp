@@ -1689,6 +1689,11 @@ void MainWindow::create_pages()
                 proto::ChangeEmailDialog dialog(account_client_, this);
                 dialog.exec();
             });
+    connect(account_page, &proto::AccountPage::device_management_requested, this, [this] {
+        // UIP-048：未登录无会话区时跳跨设备设备区（不跳好友页）
+        content_stack_->setCurrentIndex(PAGE_CROSS_DEVICE);
+        side_bar_->select_page("cross-device");
+    });
     connect(account_page, &proto::AccountPage::friends_requested,
             this, [this]() { content_stack_->setCurrentIndex(PAGE_FRIENDS); });
     connect(account_page, &proto::AccountPage::share_groups_requested,
