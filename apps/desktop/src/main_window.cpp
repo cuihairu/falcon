@@ -28,6 +28,7 @@
 #include "pages/social_pages.hpp"
 #include "dialogs/add_download_dialog.hpp"
 #include "dialogs/device_picker_dialog.hpp"
+#include "services/device_transfer_types.hpp"
 #include "dialogs/flow_dialogs.hpp"
 #include "dialogs/link_favorites_dialog.hpp"
 #include "utils/clipboard_monitor.hpp"
@@ -891,7 +892,20 @@ bool MainWindow::daemon_is_loopback() const
                              QHostAddress(host).isLoopback());
 }
 
-void MainWindow::start_device_transfer(const QString& file_path)
+QString MainWindow::resolve_preferred_transfer_target(
+    const QVector<DevicePickRow>& rows, const QString& preferred_device_id)
+{
+    if (preferred_device_id.isEmpty()) return {};
+    for (const auto& row : rows) {
+        if (row.id == preferred_device_id) {
+            return row.online ? row.id : QString();
+        }
+    }
+    return {};
+}
+
+void MainWindow::start_device_transfer(const QString& file_path,
+                                       const QString& preferred_device_id)
 {
     // 传输面依赖 daemon（配对台账 + 帧泵在 daemon 侧）；进程内引擎无对端
     if (!active_daemon_config_) {
@@ -916,7 +930,7 @@ void MainWindow::start_device_transfer(const QString& file_path)
                              tr("获取设备状态超时，请确认 daemon 可达后重试。"));
     });
     connect(watcher, &QFutureWatcher<PickRows>::finished, watcher,
-            [this, watcher, wait_timer, config, file_path]() {
+            [this, watcher, wait_timer, config, file_path, preferred_device_id]() {
                 wait_timer->stop();
                 wait_timer->deleteLater();
                 if (watcher->property("timedOut").toBool()) {
@@ -926,14 +940,18 @@ void MainWindow::start_device_transfer(const QString& file_path)
                 const PickRows rows = watcher->result();
                 watcher->deleteLater();
 
-                falcon::desktop::DevicePickerDialog dialog(this);
-                dialog.populate(rows);
-                if (dialog.exec() != QDialog::Accepted) {
-                    return;
-                }
-                const QString device_id = dialog.selected_device_id();
+                // UIP-041：页面预选接收方在在线候选中直接作为目标，不二次弹选择器；否则回落 picker
+                QString device_id = resolve_preferred_transfer_target(rows, preferred_device_id);
                 if (device_id.isEmpty()) {
-                    return;
+                    falcon::desktop::DevicePickerDialog dialog(this);
+                    dialog.populate(rows);
+                    if (dialog.exec() != QDialog::Accepted) {
+                        return;
+                    }
+                    device_id = dialog.selected_device_id();
+                    if (device_id.isEmpty()) {
+                        return;
+                    }
                 }
 
                 const std::string device_utf8 = device_id.toStdString();
@@ -982,7 +1000,7 @@ void MainWindow::setup_device_transfers()
     }
     download_page_->set_device_transfer_enabled(true);
     connect(download_page_, &DownloadPage::send_to_device_requested,
-            this, &MainWindow::start_device_transfer);
+            this, [this](const QString& path) { start_device_transfer(path); });
     connect(download_page_, &DownloadPage::cancel_device_transfer_requested, this,
             [config = *active_daemon_config_](const QString& transfer_id) {
                 const auto id = transfer_id.toStdString();
@@ -1650,14 +1668,14 @@ void MainWindow::create_pages()
     auto* airdrop_page = new proto::AirdropPage(this);
     airdrop_page->setProperty("route", "airdrop");
     content_stack_->addWidget(airdrop_page);
-    connect(airdrop_page, &proto::AirdropPage::choose_local_file_requested, this, [this]() {
+    connect(airdrop_page, &proto::AirdropPage::choose_local_file_requested, this, [this](const QString& preferred_device_id) {
         if (!daemon_is_loopback()) {
             QMessageBox::warning(this, tr("隔空传送"), tr("发送本机文件需要在本机运行 daemon。"));
             return;
         }
         const QString path = QFileDialog::getOpenFileName(this, tr("选择要传送的文件"));
         if (!path.isEmpty()) {
-            start_device_transfer(path);
+            start_device_transfer(path, preferred_device_id);
         }
     });
     connect(airdrop_page, &proto::AirdropPage::show_code_requested,

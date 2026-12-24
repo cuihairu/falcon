@@ -40,6 +40,7 @@ namespace falcon::desktop {
 // 前向声明
 enum class DownloadViewMode : int;
 struct NasNode;
+struct DevicePickRow;
 struct NearbyDevice;
 
 class SideBar;
@@ -222,7 +223,10 @@ private:
     /// 「发送到其他设备」（todo UI-D2D-001）：daemon 模式拉配对台账 +
     /// 逐台在线探针（falcon.connectionStatus / connectionCheck）弹
     /// DevicePickerDialog，确认后 falcon.transferSubmit 下发
-    void start_device_transfer(const QString& file_path);
+    void start_device_transfer(const QString& file_path, const QString& preferred_device_id = {});
+    /// 在线候选中匹配 preferred_device_id 返回其 id（直接发不再弹 picker）；未匹配/离线返回空回落 picker
+    static QString resolve_preferred_transfer_target(const QVector<DevicePickRow>& rows,
+                                                     const QString& preferred_device_id);
     void setup_device_transfers();
     bool daemon_is_loopback() const;
     /// 设备间传输轮询（~1s QTimer，daemon 模式）：falcon.transferStatus

@@ -624,6 +624,25 @@ TEST_F(AirdropSendTest, FileSendOpensTheLivePickerOnlyWhenAvailable)
     EXPECT_TRUE(LocalStore::instance().share_records().isEmpty());
 }
 
+TEST_F(AirdropSendTest, SendFileRequestCarriesSelectedDeviceId)
+{
+    ASSERT_TRUE(LocalStore::instance().add_paired_device(
+        make_device("dev-send-1", QStringLiteral("书房台式机"), QStringLiteral("Linux"))));
+    page_->refresh();
+    page_->select_device(QStringLiteral("dev-send-1"));
+    page_->set_file_sending_available(true);
+
+    QString got_preferred = QStringLiteral("unset");
+    QObject::connect(page_.get(), &proto::AirdropPage::choose_local_file_requested,
+                     [&got_preferred](const QString& pref) { got_preferred = pref; });
+    ASSERT_TRUE(QMetaObject::invokeMethod(page_.get(), "on_send_file_clicked", Qt::DirectConnection));
+    EXPECT_EQ(got_preferred, QStringLiteral("dev-send-1"));
+
+    page_->select_device(QString());  // 未选设备时携带空串
+    got_preferred = QStringLiteral("unset");
+    ASSERT_TRUE(QMetaObject::invokeMethod(page_.get(), "on_send_file_clicked", Qt::DirectConnection));
+    EXPECT_TRUE(got_preferred.isEmpty());
+}
 TEST_F(AirdropSendTest, SwitchingSelectionRetargetsRequest)
 {
     ASSERT_TRUE(LocalStore::instance().add_paired_device(

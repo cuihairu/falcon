@@ -105,7 +105,8 @@ signals:
     void show_code_requested();
     void pair_code_requested();
     void share_records_requested();
-    void choose_local_file_requested();
+    /// 点击发送本机文件：携带页面当前选中的接收设备 id（可为空；UIP-041）
+    void choose_local_file_requested(const QString& preferred_device_id);
     /** UI-SEND-002：请求打开一次性会话码展示（purpose=session 的码） */
     void session_code_requested();
     void pair_candidate_requested(const QString& name, const QString& endpoint);

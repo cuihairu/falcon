@@ -5,6 +5,7 @@
 #include "widgets/top_bar.hpp"
 #include "pages/download_page.hpp"
 #include "pages/upload_page.hpp"
+#include "services/device_transfer_types.hpp"
 #include "pages/social_pages.hpp"
 #include "dialogs/flow_dialogs.hpp"
 #include "utils/format_utils.hpp"
@@ -887,6 +888,10 @@ public:
     {
         window.settings_page_->set_account_feature_enabled(enabled);
         window.sync_account_navigation();
+    }
+    static QString resolve_target(const QVector<falcon::desktop::DevicePickRow>& rows, const QString& pref)
+    {
+        return falcon::desktop::MainWindow::resolve_preferred_transfer_target(rows, pref);
     }
     static void open_pair_dialog(falcon::desktop::MainWindow& window, const QString& ep)
     {
@@ -2026,6 +2031,22 @@ TEST(NearbyRowActions, PairAndTransferSignalsCarryEndpointAndDeviceIdAndWireToMa
         MainWindowTestPeer::quit(window);
     }
     falcon::desktop::LocalStore::instance().remove_paired_device(QStringLiteral("dev-near-p1"));
+}
+
+TEST(DeviceTransferPreferredTarget, OnlineMatchSkipsPickerOfflineOrMissingFallsBack)
+{
+    const QVector<falcon::desktop::DevicePickRow> rows = {
+        {QStringLiteral("dev-online"), QStringLiteral("在线电脑"), true, {}},
+        {QStringLiteral("dev-offline"), QStringLiteral("离线电脑"), false, QStringLiteral("timeout")},
+    };
+    EXPECT_EQ(MainWindowTestPeer::resolve_target(
+                  rows, QStringLiteral("dev-online")), QStringLiteral("dev-online"));
+    EXPECT_TRUE(MainWindowTestPeer::resolve_target(
+                    rows, QStringLiteral("dev-offline")).isEmpty()) << "离线设备必须回落 picker";
+    EXPECT_TRUE(MainWindowTestPeer::resolve_target(
+                    rows, QStringLiteral("dev-missing")).isEmpty());
+    EXPECT_TRUE(MainWindowTestPeer::resolve_target(
+                    rows, QString()).isEmpty());
 }
 
 int main(int argc, char** argv)

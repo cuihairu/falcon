@@ -955,7 +955,7 @@ void AirdropPage::on_connect_session_clicked()
 void AirdropPage::on_send_file_clicked()
 {
     if (file_sending_available_) {
-        emit choose_local_file_requested();
+        emit choose_local_file_requested(selected_device_id_);
     }
 }
 
