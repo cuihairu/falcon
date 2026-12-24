@@ -264,3 +264,12 @@ if(Python3_Interpreter_FOUND)
                 "${CMAKE_CURRENT_SOURCE_DIR}/../../.." "${CMAKE_CURRENT_BINARY_DIR}/.." "${CMAKE_COMMAND}")
     set_tests_properties(DLC104k.LegacyBridgeAndInstallCheck PROPERTIES LABELS DLC-104k)
 endif()
+
+if(Python3_Interpreter_FOUND)
+    add_test(NAME DLC108a.LegacyEntryGuardSelfTest
+        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/../../../scripts/check_legacy_execution_guard.py" --self-test)
+    set_tests_properties(DLC108a.LegacyEntryGuardSelfTest PROPERTIES LABELS DLC-108a)
+    add_test(NAME DLC108a.RepositoryProductionClean
+        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/../../../scripts/check_legacy_execution_guard.py" --repo "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
+    set_tests_properties(DLC108a.RepositoryProductionClean PROPERTIES LABELS DLC-108a)
+endif()

@@ -275,7 +275,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 
 #### DLC-108 · 架构回归检查
 
-- [ ] DLC-108a [P1] 为生产代码增加旧执行入口检查（前置 039）。**验收**　CI 用反例验证能拦截直接调用旧下载虚表和通过包装器创建影子任务，测试夹具不触发误报。
+- [x] DLC-108a [P1] 为生产代码增加旧执行入口检查（前置 039）。**验收**　CI 用反例验证能拦截直接调用旧下载虚表和通过包装器创建影子任务，测试夹具不触发误报。实现：新增独立守卫脚本 `scripts/check_legacy_execution_guard.py`（`--repo` 扫 10 个生产目录；支持目录/文件参数；`--self-test` 在临时目录跑内置反例与正例），规则覆盖 `(->|.)download(` 旧下载虚表调用、`make_shared/make_unique<DownloadTask>`/`new DownloadTask` 影子任务创建（仅白名单 `download_engine.cpp`/`task_manager_impl.hpp`/`task_manager_persist_helpers.hpp` 主任务构造放行）及 `legacy_session_bridge`/`run_legacy_session` 等桥接符号。反例自测（3 个负面对照）：① `handler->download(task,l)` 被精确拦截；② 包装器 `make_shared<DownloadTask>` 影子 + `target->download(shadow)` 被同时报出两类违规；③ 引用 `legacy_session_bridge.hpp` 被拦截；测试目录（`tests/`）与 `*_test.cpp` 中同类代码、以及原生 `provider->create_session` 写法全部零误报。CTest 注册 `DLC108a.LegacyEntryGuardSelfTest` 与 `DLC108a.RepositoryProductionClean`（label `DLC-108a`，`ctest -L "^DLC-108a$"` 2/2 通过），并在 `.github/workflows/cmake-multi-platform.yml` 三平台矩阵 `Test` 后新增 `Verify native execution guard (DLC-108a)` 步骤（`-L 'DLC-108a' --no-tests=error` 防空标签假绿）。
 - [ ] DLC-108b [P1] 为 SDK 增加依赖方向检查（前置 106h、107h）。**验收**　检查实际构建及安装导出的传递依赖，下载与互联 SDK 不相互依赖，调度器不引入任务、协议或 Qt；注入反向依赖时检查失败。
 - [ ] DLC-108c [P1] 将协议注册检查扩展为真实执行检查（前置 039）。**验收**　对每个启用的处理器运行最小本地会话，验证代次、取消与单次终态；缺少约定后端或只返回非空工厂不得算通过。
 

@@ -341,6 +341,13 @@ jobs:
         working-directory: ${{ steps.strings.outputs.build-output-dir }}
         run: ctest --build-config ${{ matrix.build_type }} -L 'DLC-068' --output-on-failure --timeout 120 --no-tests=error
 
+      # DLC-108a: ensure legacy execution guard and its negative-control
+      # self-test actually run in CI and cannot regress to an empty label.
+      - name: Verify native execution guard (DLC-108a)
+        timeout-minutes: 5
+        working-directory: ${{ steps.strings.outputs.build-output-dir }}
+        run: ctest --build-config ${{ matrix.build_type }} -L 'DLC-108a' --output-on-failure --timeout 60 --no-tests=error
+
       # DIAG-005: make sure POSIX crash reports are actually generated and
       # symbolized, not merely compiled on Linux/macOS runners.
       - name: Verify POSIX local crash reports
