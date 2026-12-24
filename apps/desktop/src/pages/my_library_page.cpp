@@ -14,6 +14,7 @@
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QPushButton>
+#include <QCryptographicHash>
 #include <QSettings>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -109,12 +110,40 @@ MyLibraryPage::MyLibraryPage(QWidget* parent)
 
 void MyLibraryPage::update_tasks(const std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks)
 {
-    completed_.clear();
+    std::vector<falcon::daemon::rpc::TaskSnapshot> next;
+    next.reserve(tasks.size());
     for (const auto& task : tasks) {
         if (task.status == falcon::TaskStatus::Completed && !task.output_path.empty()) {
-            completed_.push_back(task);
+            next.push_back(task);
         }
     }
+
+    // UIP-075：轮询快照先算可见行轻量指纹 + 收藏态版本；一致则只同步数据不重建行控件，
+    // 避免每 500ms 重建导致悬停/焦点丢失与 mousePress/Release 之间吞点击。
+    const QString term = query_ ? query_->text().trimmed() : QString();
+    QStringList sig;
+    for (const auto& task : next) {
+        const QFileInfo info(QString::fromStdString(task.output_path));
+        const auto category = library_category_of(info.suffix().toLower());
+        if (category_ != 0 && static_cast<int>(category) != category_) continue;
+        if (!term.isEmpty() && !info.fileName().contains(term, Qt::CaseInsensitive)) continue;
+        sig << QStringLiteral("%1|%2|%3|%4|%5")
+                   .arg(qulonglong(task.id))
+                   .arg(QString::fromStdString(task.output_path))
+                   .arg(qulonglong(task.total_bytes))
+                   .arg(task.completed_at ? static_cast<qlonglong>(*task.completed_at) : 0)
+                   .arg(static_cast<int>(task.status));
+    }
+    const QByteArray raw = (sig.join(QLatin1Char('\n')) + QLatin1String("\n--fav--\n")
+                            + favorite_paths().join(QLatin1Char('\n'))).toUtf8();
+    const QString fingerprint = QString::fromLatin1(
+        QCryptographicHash::hash(raw, QCryptographicHash::Sha1).toHex());
+    const bool unchanged = (property("fingerprint").toString() == fingerprint);
+    completed_ = std::move(next);
+    if (unchanged) {
+        return;
+    }
+    setProperty("fingerprint", fingerprint);
     rebuild();
 }
 

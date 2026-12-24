@@ -6,6 +6,7 @@
 #include "services/localsend_transfer_service.hpp"
 #include <QUdpSocket>
 #include "pages/library_page.hpp"
+#include "pages/my_library_page.hpp"
 #include "pages/communication_pages.hpp"
 #include "pages/lan_resources_page.hpp"
 #include "pages/device_pages.hpp"
@@ -1096,6 +1097,63 @@ TEST(MainWindowFeatureFlags, CompletionActionLivesInNotificationAndNotifiesByDef
 
         MainWindowTestPeer::quit(window);
     }
+}
+
+TEST(MyLibraryPageFingerprint, IdenticalSnapshotsDoNotRebuildRowWidgets)
+{
+    QSettings().remove(QStringLiteral("favorites/paths"));
+    falcon::desktop::proto::MyLibraryPage page;
+    page.resize(960, 640);
+
+    falcon::daemon::rpc::TaskSnapshot t1;
+    t1.id = 1001;
+    t1.url = "https://example.com/movie.mp4";
+    t1.output_path = "/downloads/movie.mp4";
+    t1.status = falcon::TaskStatus::Completed;
+    t1.total_bytes = 4096;
+    t1.completed_at = 1766600000;
+
+    auto t2 = t1;
+    t2.id = 1002;
+    t2.output_path = "/downloads/setup.exe";
+
+    page.update_tasks({t1, t2});
+    const auto rows_of = [&]() {
+        QList<QWidget*> out;
+        for (auto* frame : page.findChildren<QFrame*>(QStringLiteral("searchFilterCard"))) {
+            out.append(frame);
+        }
+        return out;
+    };
+    const QList<QWidget*> before = rows_of();
+    ASSERT_EQ(before.size(), 2);
+
+    int destroyed_count = 0;
+    for (auto* row : before) {
+        QObject::connect(row, &QObject::destroyed, &page, [&destroyed_count]() { ++destroyed_count; });
+    }
+
+    // 第二次快照只改了速度/下载进度（指纹外字段），行 widget 指针必须完全不变且不销毁
+    auto t1_poll = t1;
+    t1_poll.speed = 999999;
+    t1_poll.downloaded_bytes = 1024;
+    t1_poll.progress = 0.25;
+    page.update_tasks({t1_poll, t2});
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    EXPECT_EQ(destroyed_count, 0);
+    EXPECT_EQ(rows_of(), before);
+
+    // 第三次快照可见项大小变化 → 触发一次重建
+    auto t1_resized = t1;
+    t1_resized.total_bytes = 8192;
+    page.update_tasks({t1_resized, t2});
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    EXPECT_GT(destroyed_count, 0);
+    EXPECT_NE(rows_of(), before);
+
+    // 清行并冲刷 DeferredDelete，保证上面的栈引用 lambda 在栈变量销毁前完成解绑
+    page.update_tasks({});
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 }
 
 int main(int argc, char** argv)
