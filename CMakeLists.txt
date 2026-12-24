@@ -425,6 +425,16 @@ if(FALCON_BUILD_TESTS AND TARGET falcon_daemon_rpc AND TARGET Falcon::protocols)
     endif()
 endif()
 
+if(Python3_Interpreter_FOUND AND TARGET falcon-cli AND TARGET falcon-daemon)
+    add_test(NAME DLC106h.AppSwitchConsistency
+        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_app_switch.py"
+                --cli "$<TARGET_FILE:falcon-cli>"
+                --daemon "$<TARGET_FILE:falcon-daemon>"
+                --desktop-consumer "$<TARGET_FILE:falcon_desktop_app_switch_consumer>"
+                --work-dir "${CMAKE_CURRENT_BINARY_DIR}/dlc106h_app_switch")
+    set_tests_properties(DLC106h.AppSwitchConsistency PROPERTIES LABELS DLC-106h RUN_SERIAL TRUE)
+endif()
+
 # Swarm 目录服务器（可选；依赖 daemon 包的 falcon_ws_protocol/falcon_daemon_core）
 if(FALCON_BUILD_DAEMON AND FALCON_BUILD_SWARMD)
     add_subdirectory(apps/swarmd)
