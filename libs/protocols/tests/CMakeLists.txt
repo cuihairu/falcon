@@ -48,6 +48,7 @@ endfunction()
 add_executable(falcon_protocols_tests
     unit/segment_downloader_test.cpp
     unit/segment_downloader_test_part2.cpp
+    unit/segment_resume_105b_test.cpp
     unit/range_plan_test.cpp
     unit/incremental_download_test.cpp
     unit/incremental_download_test_part2.cpp
@@ -636,3 +637,7 @@ if(TARGET falcon_protocols_tests)
         PROPERTIES LABELS DLC-039
     )
 endif()
+
+gtest_discover_tests(falcon_protocols_tests
+    TEST_FILTER "SegmentResumeContract105bTest.*"
+    PROPERTIES LABELS DLC-105b)

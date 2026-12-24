@@ -566,6 +566,11 @@ public:
         config.max_retries = parameters_.options.max_retries;
         config.retry_delay_ms = parameters_.options.retry_delay_seconds * 1000;
         config.adaptive_sizing = parameters_.options.adaptive_segment_sizing;
+        config.resume_version_key = is_strong_etag(parameters_.file_info.etag)
+            ? parameters_.file_info.etag
+            : (parameters_.file_info.expected_sha256.empty()
+                ? std::string("url:") + parameters_.url
+                : parameters_.file_info.expected_sha256);
         SegmentDownloader downloader(
             parameters_.file_info.total_size,
             parameters_.options.resume_enabled,

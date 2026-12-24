@@ -105,6 +105,9 @@ struct SegmentConfig {
     /// Minimum file size to enable segmented download (0 = always enabled)
     std::size_t min_file_size = 5 * 1024 * 1024;  // 5 MB
 
+    /// Optional strong version key binding .seg checkpoint files (DLC-105b).
+    std::string resume_version_key;
+
     /// Connection timeout per segment
     std::size_t timeout_seconds = 30;
 

@@ -2,6 +2,7 @@
 // Copyright (c) 2025 Falcon Project
 
 #include <falcon/protocols/segment_downloader.hpp>
+#include <falcon/resume_interval_contract.hpp>
 
 #include <falcon/exceptions.hpp>
 #include <falcon/protocols/fs_rename.hpp>
@@ -272,13 +273,11 @@ bool SegmentDownloader::start(SegmentDownloadFunc download_func) {
     if (!resume_enabled) {
         cleanup_segment_files();
     } else {
+        // DLC-105b：按共用区间恢复契约汇总已写区间（以段文件真实长度为准），
+        // 版本不匹配或损坏段不继承进度，written 与 verified 语义分离。
+        std::vector<ByteInterval> written;
         for (auto& segment : segments_) {
             const std::string segment_path = get_segment_path(segment->index);
-            // 只有普通文件才可能是断点段文件：路径被目录占用时 ifstream
-            // 打开目录同样成功、tellg() 返回目录 st_size（文件系统相关，
-            // CI 的 /tmp 上可远大于段大小）——继续往下走会把"目录占用"
-            // 误判为"超尺寸损坏段"并把空目录删掉，下载照常进行。非普通
-            // 文件一律不视为断点也不删除，交给段下载以打开失败收口
             std::error_code reg_ec;
             if (!std::filesystem::is_regular_file(segment_path, reg_ec)) continue;
             std::ifstream file(segment_path, std::ios::binary | std::ios::ate);
@@ -287,17 +286,48 @@ bool SegmentDownloader::start(SegmentDownloadFunc download_func) {
             if (sz <= 0) continue;
             Bytes downloaded = static_cast<Bytes>(sz);
             if (downloaded > segment->size()) {
-                // 超尺寸段不可信（Range 被服务器忽略、旧版缺陷遗留的损坏
-                // 段文件）：删除整段重下，绝不带着可疑数据进 merge。
-                // 删除失败不在此处卡死：段下载的恢复检测会再次发现超长
-                // 并以诚实错误信息收口（见 download_segment 同款守卫）
                 file.close();
                 remove_segment_file_with_retry(segment_path);
                 continue;
             }
-            segment->downloaded.store(downloaded);
-            if (downloaded >= segment->size()) {
-                segment->completed.store(true);
+            written.push_back({segment->start,
+                               segment->start + std::min<Bytes>(downloaded, segment->size())});
+        }
+
+        std::string sidecar_version;
+        {
+            std::ifstream vf(output_path_ + ".falcon.tmp.segver");
+            std::getline(vf, sidecar_version);
+        }
+        // 无 .segver 边车说明版本已由调用方（如 HTTP Range 的 .version）核验；
+        // 仅当存在明确记录且与当前版本键不符时判版本失效。
+        const std::string effective_recorded = sidecar_version.empty()
+            ? config_.resume_version_key : sidecar_version;
+        auto plan = reconcile_resume_intervals(
+            file_size_, file_size_, config_.resume_version_key, effective_recorded,
+            written, {});
+        if (!plan.version_valid) {
+            cleanup_segment_files();
+        } else {
+            auto valid_ranges = plan.written_only;
+            valid_ranges.insert(valid_ranges.end(), plan.verified.begin(), plan.verified.end());
+            for (auto& segment : segments_) {
+                const Bytes b0 = segment->start;
+                const Bytes e0 = segment->start + segment->size();
+                Bytes covered = 0;
+                for (const auto& iv : valid_ranges) {
+                    const Bytes l = (std::max)(b0, iv.begin);
+                    const Bytes r = (std::min)(e0, iv.end);
+                    if (r > l) covered += (r - l);
+                }
+                segment->downloaded.store(covered);
+                if (covered >= segment->size()) {
+                    segment->completed.store(true);
+                }
+            }
+            if (!config_.resume_version_key.empty()) {
+                std::ofstream vf(output_path_ + ".falcon.tmp.segver", std::ios::trunc);
+                vf << config_.resume_version_key << '\n';
             }
         }
     }
@@ -882,6 +912,11 @@ void SegmentDownloader::cleanup_segment_files() {
         if (std::filesystem::is_regular_file(resume_path, res_ec)) {
             std::remove(resume_path.c_str());
         }
+    }
+    const std::string ver_path = output_path_ + ".falcon.tmp.segver";
+    std::error_code ver_ec;
+    if (std::filesystem::is_regular_file(ver_path, ver_ec)) {
+        std::remove(ver_path.c_str());
     }
 }
 
