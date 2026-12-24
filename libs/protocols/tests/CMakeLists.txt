@@ -641,3 +641,9 @@ endif()
 gtest_discover_tests(falcon_protocols_tests
     TEST_FILTER "SegmentResumeContract105bTest.*"
     PROPERTIES LABELS DLC-105b)
+
+if(TARGET falcon_http_tests)
+    gtest_discover_tests(falcon_http_tests
+        TEST_FILTER "ShardBitmapContract105cTest.*"
+        PROPERTIES LABELS DLC-105c)
+endif()

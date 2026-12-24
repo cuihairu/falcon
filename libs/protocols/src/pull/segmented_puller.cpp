@@ -9,6 +9,7 @@
  * terminal verification (§4 — the existing FileHasher chain, zero change).
  */
 
+#include <falcon/resume_interval_contract.hpp>
 #include <falcon/pull/segmented_puller.hpp>
 
 #include <falcon/download_task.hpp>
@@ -1385,45 +1386,76 @@ void SegmentedPuller::download_sharded(PullExecution& execution,
     if (store.load_completed) {
         std::vector<PullSegmentRecord> rows = store.load_completed(checkpoint_key);
         if (rows.empty() && store.clear) {
-            // Retire pre-versioned rows from the old task-id-only namespace.
             store.clear(task_key);
         }
         if (!rows.empty()) {
             std::error_code ec;
             bool temp_ok = std::filesystem::is_regular_file(temp_path, ec) && !ec;
-            std::uintmax_t temp_size = 0;
-            if (temp_ok) {
-                temp_size = std::filesystem::file_size(temp_path, ec);
-                temp_ok = !ec;
-            }
-            bool ranges_fit_file = temp_ok;
-            if (ranges_fit_file) {
-                for (const auto& row : rows) {
-                    if (row.offset > temp_size ||
-                        row.length > temp_size - row.offset) {
-                        ranges_fit_file = false;
-                        break;
-                    }
+            std::uintmax_t temp_size = temp_ok ? std::filesystem::file_size(temp_path, ec) : 0;
+            if (ec) temp_size = 0;
+
+            // DLC-105c：重新对账——仅规范分片且完整落在临时文件长度内的行
+            // 进入候选已验证区间；重复、越界、超盘与截断中行由共用契约归并剔除。
+            std::vector<ByteInterval> verified_candidates;
+            for (const auto& r : rows) {
+                if (bitmap_matches_plan({r}, total,
+                                        static_cast<Bytes>(config_.shard_size)) &&
+                    temp_ok && r.length > 0 && r.offset <= temp_size &&
+                    r.length <= temp_size - r.offset) {
+                    verified_candidates.push_back(
+                        {static_cast<Bytes>(r.offset),
+                         static_cast<Bytes>(r.offset + r.length)});
                 }
             }
-            if (ranges_fit_file && bitmap_matches_plan(
-                    rows, total, static_cast<Bytes>(config_.shard_size))) {
-                for (const auto& r : rows) {
-                    for (auto& c : cells) {
-                        if (c.state == 0 &&
-                            c.offset == static_cast<Bytes>(r.offset) &&
-                            c.length == static_cast<Bytes>(r.length)) {
-                            c.state = 2;
-                            resumed_bytes += c.length;
-                            break;
-                        }
-                    }
+            const auto cap = static_cast<Bytes>(temp_size < total ? temp_size : total);
+            auto reconciled = reconcile_resume_intervals(
+                total, cap, sha256_hex, sha256_hex, {}, verified_candidates);
+
+            std::vector<bool> covered(cells.size(), false);
+            Bytes reconciled_bytes = 0;
+            size_t covered_count = 0;
+            for (size_t ci = 0; ci < cells.size(); ++ci) {
+                const Bytes cb = cells[ci].offset;
+                const Bytes ce = cells[ci].offset + cells[ci].length;
+                Bytes covered_part = 0;
+                for (const auto& iv : reconciled.verified) {
+                    const Bytes l = (std::max)(cb, iv.begin);
+                    const Bytes r = (std::min)(ce, iv.end);
+                    if (r > l) covered_part += (r - l);
                 }
+                if (covered_part == cells[ci].length) {
+                    covered[ci] = true;
+                    reconciled_bytes += cells[ci].length;
+                    ++covered_count;
+                }
+            }
+
+            // 回写对账后的位图（去重且剔除失效行），保证存储与磁盘一致。
+            if (store.clear) store.clear(checkpoint_key);
+            if (store.upsert_completed) {
+                for (size_t ci = 0; ci < cells.size(); ++ci) {
+                    if (!covered[ci]) continue;
+                    std::string src = "reconciled";
+                    for (const auto& r : rows) {
+                        if (r.offset == cells[ci].offset) { src = r.source; break; }
+                    }
+                    PullSegmentRecord out_row;
+                    out_row.offset = cells[ci].offset;
+                    out_row.length = cells[ci].length;
+                    out_row.source = std::move(src);
+                    store.upsert_completed(checkpoint_key, out_row);
+                }
+            }
+
+            for (size_t ci = 0; ci < cells.size(); ++ci) {
+                if (covered[ci]) cells[ci].state = 2;
+            }
+            if (reconciled_bytes > 0) {
+                resumed_bytes = reconciled_bytes;
                 resumed = true;
                 FALCON_LOG_INFO_STREAM("[pull] shard bitmap resume: "
-                                       << rows.size() << " completed shard(s)");
+                                       << covered_count << " completed shard(s)");
             } else {
-                if (store.clear) store.clear(checkpoint_key);
                 FALCON_LOG_INFO_STREAM(
                     "[pull] shard bitmap discarded (plan mismatch, missing "
                     "temp file, or temp file shorter than a completed range)");

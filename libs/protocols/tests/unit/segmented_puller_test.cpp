@@ -1278,7 +1278,7 @@ TEST(SegmentedPullerShardLoopbackTest, TruncatedTempDiscardsWholeBitmap) {
         file.write(fx.body().data(), static_cast<std::streamsize>(4 * kShard));
         ASSERT_TRUE(file.good());
     }
-    // The first completed range still fits; the second is truncated midway.
+    // DLC-105c 行级重新对账：第 0 片完整保留不重拉；第 1 片截断及后续行剔除重拉。
     fs::resize_file(temp, kShard + 64);
     store.seed(key, {{0, kShard, "old"}, {kShard, kShard, "old"},
                      {2 * kShard, kShard, "old"},
@@ -1292,13 +1292,91 @@ TEST(SegmentedPullerShardLoopbackTest, TruncatedTempDiscardsWholeBitmap) {
     EXPECT_EQ(read_file_or_empty((fs::path(dir) / "out.bin").string()), fx.body());
     EXPECT_GE(store.clears(), 1);
     const std::string first_shard = "bytes=0-" + std::to_string(kShard - 1);
-    bool refetched = false;
-    for (std::size_t i = 0; i < 3 && !refetched; ++i) {
+    bool shard0_refetched = false, shard1_refetched = false;
+    const std::string shard1_prefix = "bytes=" + std::to_string(kShard) + "-";
+    for (std::size_t i = 0; i < 3; ++i) {
         for (const auto& request : fx.server(i).requests()) {
-            if (request.range == first_shard) refetched = true;
+            if (request.range == first_shard) shard0_refetched = true;
+            if (request.range.rfind(shard1_prefix, 0) == 0) shard1_refetched = true;
         }
     }
-    EXPECT_TRUE(refetched);
+    EXPECT_FALSE(shard0_refetched);
+    EXPECT_TRUE(shard1_refetched);
+    set_pull_segment_store({});
+    fs::remove_all(dir);
+}
+
+TEST(ShardBitmapContract105cTest, DuplicateRowsAreNotDoubleCountedAndShardSkippedOnce) {
+    MultiSourceFixture fx(big_body(), 3);
+    MemorySegmentStore store;
+    set_pull_segment_store(store.seam());
+    const std::string dir = "test_data_pull_105c_dup";
+    fs::create_directories(dir);
+    auto task = make_task(353, fx.url(0), dir, fx.sha(), fx.body().size(), true);
+    const std::string temp = task->output_path() + ".falcon.tmp";
+    const std::string key = std::to_string(task->id()) + ":sha256:" + fx.sha();
+    {
+        std::ofstream file(temp, std::ios::binary | std::ios::trunc);
+        file.write(fx.body().data(), static_cast<std::streamsize>(kShard));
+    }
+    // 同一分片重复 3 行：归并后只算 1 片，绝不会把 3*kShard 当已完成进度
+    store.seed(key, {{0, kShard, "a"}, {0, kShard, "b"}, {0, kShard, "c"}});
+
+    auto pool = SegmentedPuller::aggregate_sources(fx.url(0), {fx.url(1), fx.url(2)});
+    SegmentedPuller puller;
+    puller.download(task, nullptr, std::move(pool));
+    ASSERT_EQ(task->status(), TaskStatus::Completed);
+    EXPECT_EQ(read_file_or_empty((fs::path(dir) / "out.bin").string()), fx.body());
+    const std::string shard0_range = "bytes=0-" + std::to_string(kShard - 1);
+    for (std::size_t i = 0; i < 3; ++i) {
+        for (const auto& r : fx.server(i).requests()) {
+            EXPECT_NE(r.range, shard0_range);
+        }
+    }
+    set_pull_segment_store({});
+    fs::remove_all(dir);
+}
+
+TEST(ShardBitmapContract105cTest, MixedInvalidAndOutOfOrderRowsReconcileToValidSubset) {
+    MultiSourceFixture fx(big_body(), 3);
+    MemorySegmentStore store;
+    set_pull_segment_store(store.seam());
+    const std::string dir = "test_data_pull_105c_mix";
+    fs::create_directories(dir);
+    auto task = make_task(354, fx.url(0), dir, fx.sha(), fx.body().size(), true);
+    const std::string temp = task->output_path() + ".falcon.tmp";
+    const std::string key = std::to_string(task->id()) + ":sha256:" + fx.sha();
+    // 临时文件有前 2 个分片的真实字节（长度 2*kShard）
+    {
+        std::ofstream file(temp, std::ios::binary | std::ios::trunc);
+        file.write(fx.body().data(), static_cast<std::streamsize>(2 * kShard));
+    }
+    // 乱序 + 重复 + 非规范边界 + 超出临时文件末尾的行混合
+    store.seed(key, {
+        {kShard, kShard, "ok"}, {0, kShard, "ok"}, {0, kShard, "dup"},
+        {100, 50, "bad-shape"}, {3 * kShard, kShard, "past-eof"},
+        {2 * kShard, kShard, "exact-end"}});
+    // 第 2 片起点恰在 EOF、长度超盘，第 3 片超盘：仅 shard0/shard1 有效
+    auto pool = SegmentedPuller::aggregate_sources(fx.url(0), {fx.url(1), fx.url(2)});
+    SegmentedPuller puller;
+    puller.download(task, nullptr, std::move(pool));
+    ASSERT_EQ(task->status(), TaskStatus::Completed);
+    EXPECT_EQ(read_file_or_empty((fs::path(dir) / "out.bin").string()), fx.body());
+
+    const std::string s0 = "bytes=0-" + std::to_string(kShard - 1);
+    const std::string s1 = "bytes=" + std::to_string(kShard) + "-" + std::to_string(2 * kShard - 1);
+    bool saw_s0 = false, saw_s1 = false, saw_s2 = false;
+    const std::string s2_prefix = "bytes=" + std::to_string(2 * kShard) + "-";
+    for (std::size_t i = 0; i < 3; ++i) {
+        for (const auto& r : fx.server(i).requests()) {
+            if (r.range == s0) saw_s0 = true;
+            if (r.range == s1) saw_s1 = true;
+            if (r.range.rfind(s2_prefix, 0) == 0) saw_s2 = true;
+        }
+    }
+    EXPECT_FALSE(saw_s0);
+    EXPECT_FALSE(saw_s1);
+    EXPECT_TRUE(saw_s2);
     set_pull_segment_store({});
     fs::remove_all(dir);
 }
