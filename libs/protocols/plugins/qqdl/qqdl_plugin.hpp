@@ -12,8 +12,6 @@
 #include <string>
 #include <vector>
 #include <memory>
-#include <map>
-#include <thread>
 #include <mutex>
 #include <atomic>
 
@@ -58,6 +56,7 @@ public:
     [[nodiscard]] FileInfo get_file_info(const std::string& url,
                                          const DownloadOptions& options) override;
 
+    /// DLC-104c：旧影子任务分支已删除；生产执行只经 create_session 原生委托。
     void download(DownloadTask::Ptr task, IEventListener* listener) override;
     [[nodiscard]] std::unique_ptr<TransferSession> create_session(
         const TransferSessionParameters& parameters) override;
@@ -79,28 +78,6 @@ public:
 
 private:
     /**
-     * @brief 任务上下文
-     */
-    struct TaskContext {
-        DownloadTask::Ptr task;
-        IEventListener* listener = nullptr;
-        std::string decodedUrl;
-        std::atomic<bool> running{false};
-        std::atomic<bool> paused{false};
-        std::atomic<bool> cancelled{false};
-        std::thread downloadThread;
-        std::mutex mutex;
-        uint64_t downloadedBytes = 0;
-
-        /// 承接内层 URL 的影子任务与其底层处理器（同 id/同 options，
-        /// 仅 URL 换为解码结果）：pause/cancel 据此转发底层数据流。
-        /// 下载线程与主线程同时读写，由 shadowMutex 守护
-        std::shared_ptr<DownloadTask> shadow;
-        IProtocolHandler* target = nullptr;
-        std::mutex shadowMutex;
-    };
-
-    /**
      * @brief 解析QQ旋风链接
      */
     std::string parseQQUrl(const std::string& qqUrl);
@@ -115,23 +92,8 @@ private:
      */
     static std::string base64_decode(const std::string& encoded);
 
-    /**
-     * @brief 下载线程主函数
-     */
-    void downloadThreadMain(std::shared_ptr<TaskContext> ctx);
-
-    /**
-     * @brief 委托给实际协议处理器下载
-     */
-    void delegateDownload(std::shared_ptr<TaskContext> ctx);
-
-    // 活动任务管理
-    std::map<TaskId, std::shared_ptr<TaskContext>> activeTasks_;
-    std::mutex tasksMutex_;
-
-    // ProtocolRegistry 用于委托下载
+    // ProtocolRegistry 用于原生会话委托
     ProtocolRegistry* registry_ = nullptr;
-    std::mutex registryMutex_;
 };
 
 /// Factory function to create QQDL handler

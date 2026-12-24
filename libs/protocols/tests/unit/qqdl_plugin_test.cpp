@@ -12,11 +12,13 @@
 
 #include <gtest/gtest.h>
 
+#include <functional>
+#include <vector>
+
 #include "qqdl_plugin.hpp"
 #include "scripted_http_server.hpp"
 
 #include <falcon/download_engine.hpp>
-#include <falcon/download_task.hpp>
 #include <falcon/exceptions.hpp>
 #include <falcon/protocols/builtin_handlers.hpp>
 
@@ -32,6 +34,13 @@ using falcon::InvalidURLException;
 using falcon::ProtocolRegistry;
 using falcon::UnsupportedProtocolException;
 using falcon::protocols::QQDLHandler;
+using falcon::TransferEventEmitter;
+using falcon::TransferEventGate;
+using falcon::TransferEventKind;
+using falcon::TransferSession;
+using falcon::TransferSessionParameters;
+using falcon::TransferWriteBarrier;
+using falcon::ITransferSessionProvider;
 
 namespace {
 
@@ -286,4 +295,129 @@ TEST_F(QQDLPluginTest, WrappedLinkDownloadsThroughSharedEntry) {
     EXPECT_GE(server.count_requests("/wrapped.bin"), 1u);
 
     server.stop();
+}
+
+namespace {
+
+class QQDLStubTarget final : public falcon::IProtocolHandler,
+                             public ITransferSessionProvider {
+public:
+    std::string protocol_name() const override { return "stub-http"; }
+    std::vector<std::string> supported_schemes() const override { return {"http"}; }
+    bool can_handle(const std::string& url) const override {
+        return url.rfind("http://", 0) == 0;
+    }
+    falcon::FileInfo get_file_info(const std::string& url,
+                                   const DownloadOptions&) override {
+        falcon::FileInfo i;
+        i.url = url;
+        return i;
+    }
+    void download(falcon::DownloadTask::Ptr, falcon::IEventListener*) override {
+        ++legacy_download_calls;
+    }
+    void pause(falcon::DownloadTask::Ptr) override {}
+    void resume(falcon::DownloadTask::Ptr, falcon::IEventListener*) override {}
+    void cancel(falcon::DownloadTask::Ptr) override {}
+
+    std::unique_ptr<TransferSession> create_session(
+        const TransferSessionParameters& p) override {
+        ++create_calls;
+        last_url = p.url;
+        last_task = p.task;
+        last_generation = p.generation;
+        return std::make_unique<Child>(p, *this);
+    }
+
+    struct Child final : TransferSession {
+        Child(TransferSessionParameters p, QQDLStubTarget& o) : p_(std::move(p)), o_(o) {}
+        const TransferSessionParameters& parameters() const noexcept override { return p_; }
+        void run(TransferEventEmitter& events, TransferWriteBarrier&,
+                 const std::function<bool()>&) override {
+            ++o_.run_calls;
+            events.emit(TransferEventKind::Completed, 10, 10, 0);
+        }
+        TransferSessionParameters p_;
+        QQDLStubTarget& o_;
+    };
+
+    int create_calls = 0;
+    int run_calls = 0;
+    int legacy_download_calls = 0;
+    std::string last_url;
+    falcon::TaskKey last_task;
+    int last_generation = 0;
+};
+
+}  // namespace
+
+TEST(QQDLNativeDelegationTest, ValidLinkCreatesTargetSessionOnceAndRunsOnce) {
+    ProtocolRegistry registry;
+    auto target = std::make_unique<QQDLStubTarget>();
+    auto* raw = target.get();
+    registry.register_handler(std::move(target));
+
+    QQDLHandler qqdl;
+    qqdl.set_protocol_registry(&registry);
+
+    TransferSessionParameters params;
+    params.task = falcon::TaskKey{"node-q", 9};
+    params.generation = 2;
+    params.url = kQQDLBase64Url;
+
+    auto session = qqdl.create_session(params);
+    ASSERT_NE(session, nullptr);
+    EXPECT_EQ(raw->create_calls, 1);
+    EXPECT_EQ(raw->last_url, "http://example.com/file.zip");
+    EXPECT_EQ(raw->last_task, params.task);
+    EXPECT_EQ(raw->last_generation, params.generation);
+    EXPECT_EQ(session->parameters().url, params.url);
+
+    falcon::TransferEventGate gate(
+        params.task, params.generation,
+        [](const falcon::TransferEvent&) { return true; });
+    TransferEventEmitter emitter(params.task, params.generation, gate);
+    TransferWriteBarrier barrier;
+    session->run(emitter, barrier, [] { return false; });
+
+    EXPECT_EQ(raw->create_calls, 1);
+    EXPECT_EQ(raw->run_calls, 1);
+    EXPECT_EQ(raw->legacy_download_calls, 0);
+}
+
+TEST(QQDLNativeDelegationTest, InvalidLinkCreatesNoTargetSessionAndNoRequest) {
+    ProtocolRegistry registry;
+    auto target = std::make_unique<QQDLStubTarget>();
+    auto* raw = target.get();
+    registry.register_handler(std::move(target));
+
+    QQDLHandler qqdl;
+    qqdl.set_protocol_registry(&registry);
+
+    TransferSessionParameters params;
+    params.task = falcon::TaskKey{"node-bad", 1};
+    params.generation = 1;
+    params.url = kQQDLNonUrlPayload;
+    EXPECT_THROW(qqdl.create_session(params), std::exception);
+
+    params.url = "qqlink://gid123|movie.rar|1048576|0";
+    EXPECT_THROW(qqdl.create_session(params), std::exception);
+
+    EXPECT_EQ(raw->create_calls, 0);
+    EXPECT_EQ(raw->run_calls, 0);
+    EXPECT_EQ(raw->legacy_download_calls, 0);
+}
+
+TEST(QQDLNativeDelegationTest, LegacyDownloadNeverDelegatesOrCreatesShadow) {
+    ProtocolRegistry registry;
+    auto target = std::make_unique<QQDLStubTarget>();
+    auto* raw = target.get();
+    registry.register_handler(std::move(target));
+
+    QQDLHandler qqdl;
+    qqdl.set_protocol_registry(&registry);
+    auto task = make_task(55, kQQDLBase64Url);
+    EXPECT_THROW(qqdl.download(task, nullptr), UnsupportedProtocolException);
+    EXPECT_EQ(raw->create_calls, 0);
+    EXPECT_EQ(raw->legacy_download_calls, 0);
 }
