@@ -271,8 +271,20 @@ TEST_F(DiscoveryPageTest, EnginesExpandShowsOneCardPerEnabledEngine)
     EXPECT_TRUE(joined.contains(QStringLiteral("https://beta.example")));
     EXPECT_FALSE(joined.contains(QStringLiteral("Gamma"))) << "停用的引擎不应出现在卡上";
     EXPECT_TRUE(joined.contains(QStringLiteral("已启用")));
-    EXPECT_TRUE(joined.contains(QStringLiteral("延迟 1200ms")));
-    EXPECT_TRUE(joined.contains(QStringLiteral("延迟 2500ms")));
+    EXPECT_TRUE(joined.contains(QStringLiteral("请求间隔 1200ms")));
+    EXPECT_TRUE(joined.contains(QStringLiteral("请求间隔 2500ms")));
+    EXPECT_FALSE(joined.contains(QStringLiteral("延迟")));
+
+    // 权重固定 1 位小数（UIP-009：与原型 1.0 一致，Alpha=1.0 / BetaSite=0.8）
+    QStringList weights;
+    for (QWidget* card : cards) {
+        if (const auto* w = card->findChild<QLabel*>(QStringLiteral("engineCardWeight"))) {
+            weights << w->text();
+        }
+    }
+    EXPECT_TRUE(weights.contains(QStringLiteral("权重 1.0")));
+    EXPECT_TRUE(weights.contains(QStringLiteral("权重 0.8")));
+    EXPECT_FALSE(weights.contains(QStringLiteral("权重 1.00")));
 }
 
 TEST_F(DiscoveryPageTest, EngineCardBadgesUseCenteredSquareMark)

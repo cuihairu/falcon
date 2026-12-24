@@ -825,18 +825,18 @@ QWidget* DiscoveryPage::create_engine_card(const CatalogEngine& engine)
     auto* tag = new QLabel(tr("已启用"), meta);
     tag->setObjectName("engineCardTag");
     meta_layout->addWidget(tag);
-    auto* weight = new QLabel(tr("权重 %1").arg(engine.weight, 0, 'f', 2), meta);
+    auto* weight = new QLabel(tr("权重 %1").arg(engine.weight, 0, 'f', 1), meta);
     weight->setObjectName("engineCardWeight");
     meta_layout->addWidget(weight);
     meta_layout->addStretch(1);
     card_layout->addWidget(meta);
 
-    // 底部：延迟 + 配置钮
+    // 底部：防封禁请求间隔 + 配置钮（UIP-009：delay_ms 非网络延迟）
     auto* foot = new QWidget(card);
     auto* foot_layout = new QHBoxLayout(foot);
     foot_layout->setContentsMargins(0, 0, 0, 0);
     foot_layout->setSpacing(6);
-    auto* delay = new QLabel(tr("延迟 %1ms").arg(engine.delay_ms), foot);
+    auto* delay = new QLabel(tr("请求间隔 %1ms").arg(engine.delay_ms), foot);
     delay->setObjectName("engineCardDelay");
     foot_layout->addWidget(delay);
     foot_layout->addStretch(1);
