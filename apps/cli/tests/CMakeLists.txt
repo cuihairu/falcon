@@ -98,3 +98,12 @@ if(NOT WIN32 AND NOT CMAKE_CROSSCOMPILING)
         PROPERTIES TIMEOUT 120
     )
 endif()
+
+# DLC-106e: CLI uses download SDK factory with empty config and downloads exact bytes
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME DLC106e.CLIUsesDownloadSDKFactory
+        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/cli_sdk_factory_test.py"
+                "$<TARGET_FILE:falcon-cli>")
+    set_tests_properties(DLC106e.CLIUsesDownloadSDKFactory PROPERTIES LABELS DLC-106e)
+endif()

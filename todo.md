@@ -257,7 +257,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [ ] DLC-106b [P1] 将来源提供者改为按引擎注入（前置 106a）。**验收**　同一进程两个引擎使用不同镜像集合，销毁其中一个不影响另一个，私有请求头不泄露给镜像。
 - [ ] DLC-106c [P1] 将分片存储改为按引擎注入（前置 106a）。**验收**　两个引擎使用相同任务编号时仍各自恢复，释放一个存储实例不清空另一个。
 - [ ] DLC-106d [P1] 为下载 SDK 提供可替换的输出实现（前置 106a）。**验收**　外部消费者可注入故障输出，写入失败不报告完成；默认文件输出仍可恢复和发布。
-- [ ] DLC-106e [P1] CLI 改用下载 SDK 默认工厂（前置 106a）。**验收**　删除 CLI 重复的内置协议注册，空配置下载固定文件的摘要与源文件一致。
+- [x] DLC-106e [P1] CLI 改用下载 SDK 默认工厂（前置 106a）。**验收**　删除 CLI 重复的内置协议注册，空配置下载固定文件的摘要与源文件一致。实现：`apps/cli/src/main.cpp` 删除手工 `DownloadEngine(engine_config)` + `register_builtin_handlers` 重复装配（移除 `builtin_handlers.hpp` 引用改引 `<falcon/download.hpp>`），改用 `auto engine_owner = falcon::create_download_engine(engine_config);`（`g_engine` 指向同一生命周期内引擎）；`apps/cli/CMakeLists.txt` 链接 `Falcon::download`（`libs/download` 在根 CMake 子目录顺序上先于 `apps/cli`）。验证：新增 CTest `DLC106e.CLIUsesDownloadSDKFactory`（label `DLC-106e`），脚本 `apps/cli/tests/cli_sdk_factory_test.py` 起本机 `ThreadingHTTPServer`（支持 HEAD/Range）供 2 MiB+321 固定字节，跑真实 `falcon-cli` 二进制 `--config <空{}文件>` 并隔离 `HOME`/`USERPROFILE` 下载，断言退出码 0 且成品逐字节与 SHA-256 均与源一致。VS2026 构建 `falcon-cli` 通过，`DLC-106e` 1/1 通过，既有 CLI 单测全过。
 - [ ] DLC-106f [P1] Desktop 进程内后端改用下载 SDK（前置 106a）。**验收**　移除重复注册，进程内下载、暂停和恢复通过，切到 daemon 模式不创建重复任务。
 - [ ] DLC-106g [P1] daemon 改用下载 SDK（前置 106b、106c）。**验收**　删除重复注册及进程级来源、分片存储设置，原生 RPC 创建、恢复和关闭流程通过。
 - [ ] DLC-106h [P1] 复验三端下载一致性（前置 106e、106f、106g）。**验收**　运行 `scripts/verify_app_switch.py`，未启动账号和发现服务时，CLI、Desktop、daemon 的输出摘要均匹配测试源。
