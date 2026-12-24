@@ -31,8 +31,9 @@ class CrossDevicePage : public ProtoPage
 public:
     explicit CrossDevicePage(QWidget* parent = nullptr);
 
-    /** 从 LocalStore 重建内容（同步开关 / 已配对设备） */
     void refresh();
+    /// Inject paired device ledger (daemon mode uses daemon truth; UIP-026)
+    void set_paired_devices(const QVector<PairedDevice>& devices);
 
 signals:
     void show_code_requested();
@@ -47,6 +48,9 @@ private slots:
 
 private:
     void build_content();
+    QVector<PairedDevice> effective_paired_devices() const;
+    QVector<PairedDevice> paired_devices_;
+    bool paired_devices_injected_ = false;
     QString sync_key_for(QObject* sender) const;
 };
 
@@ -95,6 +99,8 @@ public:
     explicit AirdropPage(QWidget* parent = nullptr);
 
     void refresh();
+    /// Inject paired device ledger for receiver rows and selection checks (UIP-026)
+    void set_paired_devices(const QVector<PairedDevice>& devices);
     /// Preselect paired receiver device (clears selection when id is not in paired ledger; UIP-035)
     void select_device(const QString& id);
     QString selected_device_id() const { return selected_device_id_; }
@@ -166,7 +172,10 @@ private:
     /** 选中设备仍在配对表则返回该设备，否则返回空 id 的设备 */
     PairedDevice selected_device() const;
 
-    QString selected_device_id_;      // 当前选中接收设备（空=未选）
+    QString selected_device_id_;
+    QVector<PairedDevice> effective_paired_devices() const;
+    QVector<PairedDevice> paired_devices_;
+    bool paired_devices_injected_ = false;
     bool file_sending_available_ = false;
     QList<NearbyDevice> nearby_candidates_;
     QPushButton* send_button_ = nullptr;
@@ -187,9 +196,14 @@ public:
     explicit NasWebPage(QWidget* parent = nullptr);
 
     void refresh();
+    /// Inject paired device count source for NAS Web overview (UIP-026)
+    void set_paired_devices(const QVector<PairedDevice>& devices);
 
 private:
     void build_content();
+    QVector<PairedDevice> effective_paired_devices() const;
+    QVector<PairedDevice> paired_devices_;
+    bool paired_devices_injected_ = false;
 };
 
 } // namespace falcon::desktop::proto

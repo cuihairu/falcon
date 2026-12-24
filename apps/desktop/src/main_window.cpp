@@ -750,6 +750,66 @@ void MainWindow::show_add_download_dialog(UrlInfo url_info, const IncomingDownlo
 // ============================================================
 // ui-next 弹层入口（本地闭环：数据落 LocalStore）
 // ============================================================
+void MainWindow::apply_paired_devices_snapshot(const QVector<PairedDevice>& devices)
+{
+    if (auto* p = findChild<proto::CrossDevicePage*>()) p->set_paired_devices(devices);
+    if (auto* p = findChild<proto::AirdropPage*>()) p->set_paired_devices(devices);
+    if (auto* p = findChild<NearbyPage*>()) p->set_paired_devices(devices);
+    if (auto* p = findChild<proto::NasWebPage*>()) p->set_paired_devices(devices);
+}
+
+void MainWindow::refresh_paired_devices_from_daemon()
+{
+    // Off daemon mode pages fall back to LocalStore directly (no override).
+    if (!settings_page_ || !settings_page_->is_daemon_mode_enabled()) return;
+    if (property("pairedLedgerFetchInFlight").toBool()) return;
+    setProperty("pairedLedgerFetchInFlight", true);
+
+    falcon::daemon::rpc::JsonRpcClientConfig config;
+    config.url = settings_page_->get_daemon_rpc_url().toStdString();
+    config.secret = settings_page_->get_daemon_rpc_secret().toStdString();
+    config.timeout_seconds = 8;
+
+    using LedgerResult = std::pair<bool, QVector<PairedDevice>>;
+    auto* watcher = new QFutureWatcher<LedgerResult>(this);
+    connect(watcher, &QFutureWatcher<LedgerResult>::finished, this, [this, watcher]() {
+        setProperty("pairedLedgerFetchInFlight", false);
+        const LedgerResult res = watcher->result();
+        watcher->deleteLater();
+        if (res.first) apply_paired_devices_snapshot(res.second);
+    });
+    watcher->setFuture(QtConcurrent::run([config]() -> LedgerResult {
+        falcon::daemon::rpc::JsonRpcClient client(config);
+        falcon::daemon::rpc::JsonRpcError error;
+        const auto status = client.call("falcon.connectionStatus",
+                                        nlohmann::json::array(), &error);
+        QVector<PairedDevice> out;
+        if (!status || !status->contains("devices") || !status->at("devices").is_array()) {
+            return {false, out};
+        }
+        for (const auto& d : status->at("devices")) {
+            if (!d.is_object()) continue;
+            PairedDevice item;
+            auto str_of = [&d](const char* k) -> QString {
+                auto it = d.find(k);
+                return (it != d.end() && it->is_string())
+                    ? QString::fromStdString(it->get<std::string>()) : QString();
+            };
+            item.id = str_of("id");
+            if (item.id.isEmpty()) continue;
+            item.name = str_of("name");
+            if (item.name.isEmpty()) item.name = item.id;
+            item.platform = str_of("platform");
+            if (item.platform.isEmpty()) item.platform = QStringLiteral("Falcon");
+            item.online = (str_of("state") == QStringLiteral("online"));
+            auto ls = d.find("last_seen");
+            if (ls != d.end() && ls->is_number_integer()) item.paired_at = ls->get<qint64>();
+            out.push_back(item);
+        }
+        return {true, out};
+    }));
+}
+
 void MainWindow::refresh_proto_pages()
 {
     // 通过 findChild 按类型刷新，避免在头文件新增 8 个成员指针
@@ -856,6 +916,7 @@ void MainWindow::run_real_pairing(const QString& code, const QString& peer_endpo
                 watcher->deleteLater();
                 if (result.first && result.first->value("state", "") == "completed") {
                     refresh_proto_pages();
+                    refresh_paired_devices_from_daemon();
                     if (!dialog.isNull()) dialog->accept();
                     return;
                 }
@@ -1325,6 +1386,15 @@ void MainWindow::create_content_area()
         if (startup_restore_done_ && index >= 0) {
             QSettings settings;
             settings.setValue(QStringLiteral("general/last_page_index"), index);
+        }
+        if (index >= 0) {
+            QWidget* w = content_stack_->widget(index);
+            if (w == findChild<proto::CrossDevicePage*>() ||
+                w == findChild<proto::AirdropPage*>() ||
+                w == findChild<NearbyPage*>() ||
+                w == findChild<proto::NasWebPage*>()) {
+                refresh_paired_devices_from_daemon();
+            }
         }
     });
 }

@@ -2091,6 +2091,124 @@ TEST(MainWindowFeatureFlags, FriendTransferSignalSelectsPairedReceiverByIdOrName
     falcon::desktop::LocalStore::instance().remove_paired_device(QStringLiteral("dev-friend-mw-1"));
 }
 
+namespace {
+void flush_deferred_delete()
+{
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+}
+
+bool any_label_text(const QWidget* root, const QString& text)
+{
+    flush_deferred_delete();
+    for (const auto* l : root->findChildren<QLabel*>()) {
+        if (l->text() == text || l->accessibleName() == text) return true;
+    }
+    return false;
+}
+
+int device_row_count(const QWidget* root)
+{
+    flush_deferred_delete();
+    return root->findChildren<QPushButton*>(QStringLiteral("deviceRow")).size();
+}
+}
+
+TEST(PairedDeviceLedger, SetPairedDevicesDrivesAllFourPagesAndEmptyStates)
+{
+    falcon::desktop::PairedDevice a;
+    a.id = QStringLiteral("stub-pd-a");
+    a.name = QStringLiteral("StubLedgerAlpha");
+    a.platform = QStringLiteral("linux");
+    a.online = true;
+    falcon::desktop::PairedDevice b = a;
+    b.id = QStringLiteral("stub-pd-b");
+    b.name = QStringLiteral("StubLedgerBeta");
+
+    {
+        falcon::desktop::proto::CrossDevicePage page;
+        page.set_paired_devices({a, b});
+        EXPECT_TRUE(any_label_text(&page, a.name));
+        EXPECT_TRUE(any_label_text(&page, b.name));
+        page.set_paired_devices({});
+        EXPECT_FALSE(any_label_text(&page, a.name));
+        EXPECT_FALSE(any_label_text(&page, b.name));
+    }
+    {
+        falcon::desktop::proto::AirdropPage page;
+        page.set_paired_devices({a, b});
+        EXPECT_EQ(device_row_count(&page), 2);
+        page.select_device(a.id);
+        EXPECT_EQ(page.selected_device_id(), a.id);
+        page.set_paired_devices({});
+        EXPECT_EQ(device_row_count(&page), 0);
+    }
+    {
+        falcon::desktop::NearbyPage page;
+        page.set_paired_devices({a, b});
+        EXPECT_TRUE(any_label_text(&page, a.name));
+        EXPECT_TRUE(any_label_text(&page, b.name));
+        page.set_paired_devices({});
+        EXPECT_FALSE(any_label_text(&page, a.name));
+        EXPECT_FALSE(any_label_text(&page, b.name));
+    }
+    {
+        falcon::desktop::proto::NasWebPage page;
+        page.set_paired_devices({a, b});
+        EXPECT_TRUE(any_label_text(&page, QStringLiteral("2")));
+        page.set_paired_devices({});
+        EXPECT_TRUE(any_label_text(&page, QStringLiteral("0")));
+    }
+}
+
+TEST(PairedDeviceLedger, MainWindowPushesSnapshotAndFallsBackToLocalStoreOffDaemon)
+{
+    falcon::desktop::LocalStore::instance().remove_paired_device(QStringLiteral("local-fallback-pd"));
+    falcon::desktop::PairedDevice loc;
+    loc.id = QStringLiteral("local-fallback-pd");
+    loc.name = QStringLiteral("LocalFallbackDevice");
+    loc.platform = QStringLiteral("windows");
+    falcon::desktop::LocalStore::instance().add_paired_device(loc);
+
+    falcon::desktop::PairedDevice d1;
+    d1.id = QStringLiteral("mw-stub-1");
+    d1.name = QStringLiteral("MwStubDeviceOne");
+    d1.platform = QStringLiteral("macOS");
+    falcon::desktop::PairedDevice d2 = d1;
+    d2.id = QStringLiteral("mw-stub-2");
+    d2.name = QStringLiteral("MwStubDeviceTwo");
+
+    QSettings().setValue(QStringLiteral("desktop/daemon_mode_enabled"), false);
+    {
+        falcon::desktop::MainWindow window;
+        window.show();
+        settle(window);
+        auto* cross = window.findChild<falcon::desktop::proto::CrossDevicePage*>();
+        auto* air = window.findChild<falcon::desktop::proto::AirdropPage*>();
+        auto* near = window.findChild<falcon::desktop::NearbyPage*>();
+        auto* nas = window.findChild<falcon::desktop::proto::NasWebPage*>();
+        ASSERT_NE(cross, nullptr);
+        ASSERT_NE(air, nullptr);
+        ASSERT_NE(near, nullptr);
+        ASSERT_NE(nas, nullptr);
+        EXPECT_TRUE(any_label_text(cross, loc.name)) << "off daemon fallback reads LocalStore";
+
+        window.apply_paired_devices_snapshot({d1, d2});
+        EXPECT_TRUE(any_label_text(cross, d1.name));
+        EXPECT_TRUE(any_label_text(cross, d2.name));
+        EXPECT_EQ(device_row_count(air), 2);
+        EXPECT_TRUE(any_label_text(near, d1.name));
+        EXPECT_TRUE(any_label_text(nas, QStringLiteral("2")));
+
+        window.apply_paired_devices_snapshot({});
+        EXPECT_FALSE(any_label_text(cross, d1.name));
+        EXPECT_EQ(device_row_count(air), 0);
+        EXPECT_FALSE(any_label_text(near, d1.name));
+        EXPECT_TRUE(any_label_text(nas, QStringLiteral("0")));
+
+        ::MainWindowTestPeer::quit(window);
+    }
+    falcon::desktop::LocalStore::instance().remove_paired_device(QStringLiteral("local-fallback-pd"));
+}
 int main(int argc, char** argv)
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");

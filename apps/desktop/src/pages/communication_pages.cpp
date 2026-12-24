@@ -496,6 +496,18 @@ void NearbyPage::reload_interfaces()
     browse_->setEnabled(networks_->count() > 0);
 }
 
+void NearbyPage::set_paired_devices(const QVector<PairedDevice>& devices)
+{
+    paired_devices_ = devices;
+    paired_devices_injected_ = true;
+    refresh();
+}
+
+QVector<PairedDevice> NearbyPage::effective_paired_devices() const
+{
+    return paired_devices_injected_ ? paired_devices_ : LocalStore::instance().paired_devices();
+}
+
 void NearbyPage::refresh()
 {
     ui::clear_layout(devices_);
@@ -515,7 +527,7 @@ void NearbyPage::refresh()
     }
     status_->setText(!status.isEmpty() ? status : networks_->count() ?
         tr("仅浏览所选网络，离开此页时停止发现。") : tr("无可用局域网接口，请连接后刷新。"));
-    const auto devices = LocalStore::instance().paired_devices();
+    const auto devices = effective_paired_devices();
     const auto nodes = LocalStore::instance().nas_nodes();
     const int selected = tabs_->checkedId();
     const QStringList labels{tr("全部"), "Falcon", "LocalSend", tr("网络存储")};

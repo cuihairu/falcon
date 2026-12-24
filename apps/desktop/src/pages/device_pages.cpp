@@ -123,6 +123,18 @@ void CrossDevicePage::refresh()
     build_content();
 }
 
+void CrossDevicePage::set_paired_devices(const QVector<PairedDevice>& devices)
+{
+    paired_devices_ = devices;
+    paired_devices_injected_ = true;
+    refresh();
+}
+
+QVector<PairedDevice> CrossDevicePage::effective_paired_devices() const
+{
+    return paired_devices_injected_ ? paired_devices_ : LocalStore::instance().paired_devices();
+}
+
 void CrossDevicePage::build_content()
 {
     const SyncSettings sync = LocalStore::instance().sync_settings();
@@ -162,7 +174,7 @@ void CrossDevicePage::build_content()
                               tr("当前设备 · Falcon 0.1.0"), tr("在线"), true, {},
                               tr("匹配码在「展示传送码」中生成"), devices_card);
 
-    const QVector<PairedDevice> devices = LocalStore::instance().paired_devices();
+    const QVector<PairedDevice> devices = effective_paired_devices();
     if (devices.isEmpty()) {
         auto* empty = new QLabel(tr("暂无已配对设备，点击页头「匹配码配对」添加。"), devices_card);
         empty->setObjectName("summaryCaption");
@@ -496,7 +508,7 @@ void AirdropPage::build_content()
 
 
     // 接收方：已配对设备逐台列出、单选；传输请求只发给选中的一台
-    const QVector<PairedDevice> devices = LocalStore::instance().paired_devices();
+    const QVector<PairedDevice> devices = effective_paired_devices();
     auto* receivers_card = section_card(tr("接收方 · 已配对设备"), this);
     auto* receivers_layout = qobject_cast<QVBoxLayout*>(receivers_card->layout());
     if (devices.isEmpty()) {
@@ -703,11 +715,23 @@ void AirdropPage::on_generate_code() { emit show_code_requested(); }
 void AirdropPage::on_pair_clicked() { emit pair_code_requested(); }
 void AirdropPage::on_records_clicked() { emit share_records_requested(); }
 
+void AirdropPage::set_paired_devices(const QVector<PairedDevice>& devices)
+{
+    paired_devices_ = devices;
+    paired_devices_injected_ = true;
+    refresh();
+}
+
+QVector<PairedDevice> AirdropPage::effective_paired_devices() const
+{
+    return paired_devices_injected_ ? paired_devices_ : LocalStore::instance().paired_devices();
+}
+
 void AirdropPage::select_device(const QString& id)
 {
     selected_device_id_.clear();
     if (!id.isEmpty()) {
-        for (const auto& device : LocalStore::instance().paired_devices()) {
+        for (const auto& device : effective_paired_devices()) {
             if (device.id == id) {
                 selected_device_id_ = id;
                 break;
@@ -760,7 +784,7 @@ void AirdropPage::set_nearby_candidates(const QList<NearbyDevice>& candidates)
 
 PairedDevice AirdropPage::selected_device() const
 {
-    for (const PairedDevice& device : LocalStore::instance().paired_devices()) {
+    for (const PairedDevice& device : effective_paired_devices()) {
         if (device.id == selected_device_id_) {
             return device;
         }
@@ -977,6 +1001,18 @@ void NasWebPage::refresh()
     build_content();
 }
 
+void NasWebPage::set_paired_devices(const QVector<PairedDevice>& devices)
+{
+    paired_devices_ = devices;
+    paired_devices_injected_ = true;
+    refresh();
+}
+
+QVector<PairedDevice> NasWebPage::effective_paired_devices() const
+{
+    return paired_devices_injected_ ? paired_devices_ : LocalStore::instance().paired_devices();
+}
+
 void NasWebPage::build_content()
 {
     auto* content = content_layout();
@@ -989,7 +1025,7 @@ void NasWebPage::build_content()
     auto* stats_layout = new QHBoxLayout(stats);
     stats_layout->setSpacing(12);
     stats_layout->addWidget(stat_card(QString::number(nodes.size()), tr("存储节点"), stats), 1);
-    stats_layout->addWidget(stat_card(QString::number(LocalStore::instance().paired_devices().size()),
+    stats_layout->addWidget(stat_card(QString::number(effective_paired_devices().size()),
                                       tr("已配对设备"), stats), 1);
     stats_layout->addWidget(stat_card(tr("局域网"), tr("监听范围"), stats), 1);
     content->addWidget(stats);

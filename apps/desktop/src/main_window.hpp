@@ -9,6 +9,7 @@
 
 #include <QMainWindow>
 #include <QHash>
+#include <QVector>
 #include <QString>
 #include <QTimer>
 #include <memory>
@@ -40,6 +41,7 @@ namespace falcon::desktop {
 // 前向声明
 enum class DownloadViewMode : int;
 struct NasNode;
+struct PairedDevice;
 struct DevicePickRow;
 struct NearbyDevice;
 
@@ -97,6 +99,10 @@ class MainWindow : public QMainWindow
     // 允许取私有槽地址）。
 
 public:
+    /// Pull daemon paired ledger (falcon.connectionStatus) and push to pages; LocalStore fallback off daemon (UIP-026)
+    void refresh_paired_devices_from_daemon();
+    /// Push a paired device snapshot to CrossDevice/Airdrop/Nearby/NasWeb pages (also test seam)
+    void apply_paired_devices_snapshot(const QVector<PairedDevice>& devices);
     explicit MainWindow(QWidget* parent = nullptr);
     ~MainWindow() override;
 

@@ -10,6 +10,8 @@ class QLabel;
 #include <QSet>
 #include "services/account_client.hpp"
 #include "services/nearby_browser.hpp"
+#include "services/local_store.hpp"
+#include <QVector>
 
 class QButtonGroup;
 class QVBoxLayout;
@@ -71,6 +73,8 @@ class NearbyPage final : public QWidget {
     Q_OBJECT
 public:
     explicit NearbyPage(QWidget* parent = nullptr);
+    /// Inject paired device list (daemon ledger when available; UIP-026)
+    void set_paired_devices(const QVector<PairedDevice>& devices);
 signals:
     void pair_requested();
     /// Unpaired compatible row Pair button: carries peer RPC endpoint address (UIP-035)
@@ -90,6 +94,9 @@ private:
     void hideEvent(QHideEvent* event) override;
     void reload_interfaces();
     void refresh();
+    QVector<PairedDevice> paired_devices_;
+    bool paired_devices_injected_ = false;
+    QVector<PairedDevice> effective_paired_devices() const;
     NearbyBrowser* browser_;
     QComboBox* networks_;
     QCheckBox* browse_;
