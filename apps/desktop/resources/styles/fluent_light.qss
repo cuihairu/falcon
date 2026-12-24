@@ -1121,7 +1121,7 @@ QLabel#pageTitle {
     background: transparent;
 }
 
-#viewSegmented {
+#viewSegmented, #themeModeSegmented {
     background-color: {{input_bg}};
     border-radius: 8px;
 }

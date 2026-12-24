@@ -59,6 +59,8 @@ private:
     void refresh()
     {
         ui::clear_layout(rows_);
+        list_card_ = nullptr;
+        list_layout_ = nullptr;
         const auto query = search_->text().trimmed();
         const int tab = tabs_->checkedId();
         if (tab == Installed) {
@@ -120,33 +122,62 @@ private:
     void add_row(const QString& name, const QString& description, const QString& id,
                  const QUrl& download = {}, const QString& badge = {})
     {
-        auto* card = new QFrame;
-        card->setObjectName("searchFilterCard");
-        auto* row = new QHBoxLayout(card);
-        row->setContentsMargins(18, 14, 18, 14);
+        // 功能开关同款：单卡片承载全部行，行间 1px 分隔线；
+        // 标题+小字说明在左，操作（开关/按钮）靠右
+        if (!list_card_) {
+            list_card_ = new QFrame;
+            list_card_->setObjectName("searchFilterCard");
+            list_layout_ = new QVBoxLayout(list_card_);
+            list_layout_->setContentsMargins(18, 6, 18, 6);
+            list_layout_->setSpacing(0);
+            rows_->addWidget(list_card_);
+        }
+        if (list_layout_->count() > 0) {
+            list_layout_->addSpacing(12);
+            auto* sep = new QFrame(list_card_);
+            sep->setObjectName("settingsRowSeparator");
+            sep->setFixedHeight(1);
+            list_layout_->addWidget(sep);
+            list_layout_->addSpacing(12);
+        }
+        auto* row_widget = new QWidget(list_card_);
+        auto* row = new QHBoxLayout(row_widget);
+        row->setContentsMargins(0, 6, 0, 6);
         row->setSpacing(14);
-        auto* mark = ui::label({}, card);
+        auto* mark = ui::label({}, row_widget);
         const auto icon = !download.isEmpty() ? icons::Id::Globe
                         : id.isEmpty() ? icons::Id::LayoutGrid : icons::Id::Cloud;
         mark->setPixmap(icons::themed(icon, icons::ColorRole::Accent).pixmap(24, 24));
-        row->addWidget(mark);
+        row->addWidget(mark, 0, Qt::AlignTop);
         auto* labels = new QVBoxLayout;
+        labels->setSpacing(4);
         auto* title_row = new QHBoxLayout;
         title_row->setSpacing(8);
-        title_row->addWidget(ui::label(name, card, "sectionTitle"));
+        title_row->addWidget(ui::label(name, row_widget, "sectionTitle"));
         if (!badge.isEmpty()) {
             // 来源徽标（内置 / 第三方）
-            auto* chip = ui::label(QStringLiteral("〔%1〕").arg(badge), card, "workspaceMeta");
+            auto* chip = ui::label(QStringLiteral("〔%1〕").arg(badge), row_widget, "workspaceMeta");
             title_row->addWidget(chip);
         }
         title_row->addStretch();
         labels->addLayout(title_row);
-        auto* info = ui::label(description, card, "emptyStateBody");
+        auto* info = ui::label(description, row_widget, "emptyStateBody");
         info->setWordWrap(true);
         labels->addWidget(info);
         row->addLayout(labels, 1);
-        if (!download.isEmpty()) {
-            auto* button = ui::button(tr("下载 Nightly ZIP"), card);
+        if (!badge.isEmpty()) {
+            // 已安装列表：启停开关。引擎尚无停用/卸载接口——内置组件不可
+            // 停用，第三方插件的启停待引擎接口落地后开放（qt-parity 遗留项）
+            auto* sw = new ui::SwitchButton(row_widget);
+            sw->setChecked(true);
+            sw->setEnabled(false);
+            sw->setToolTip(badge == tr("内置")
+                               ? tr("内置组件，不可停用")
+                               : tr("引擎暂不支持停用插件（待引擎接口）"));
+            sw->setAccessibleName(tr("启用 %1").arg(name));
+            row->addWidget(sw, 0, Qt::AlignVCenter);
+        } else if (!download.isEmpty()) {
+            auto* button = ui::button(tr("下载 Nightly ZIP"), row_widget);
             button->setToolTip(download.toDisplayString());
             button->setAccessibleName(tr("下载 %1 扩展").arg(name));
             connect(button, &QPushButton::clicked, this, [this, download] {
@@ -156,12 +187,15 @@ private:
             });
             row->addWidget(button);
         } else if (!id.isEmpty()) {
-            auto* button = ui::button(tr("配置"), card);
+            auto* button = ui::button(tr("配置"), row_widget);
             connect(button, &QPushButton::clicked, this, [this, id] { configure_(id); });
             row->addWidget(button);
         }
-        rows_->addWidget(card);
+        list_layout_->addWidget(row_widget);
     }
+
+    QFrame* list_card_ = nullptr;
+    QVBoxLayout* list_layout_ = nullptr;
 
     const std::vector<falcon::StoragePreset> presets_ = falcon::storage_presets();
     std::function<void(const QString&)> configure_;

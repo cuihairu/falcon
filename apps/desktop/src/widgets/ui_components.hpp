@@ -5,6 +5,7 @@
 #include <QAbstractScrollArea>
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QHeaderView>
 #include <QHBoxLayout>
 #include <QLineEdit>
 #include <QEvent>
@@ -13,6 +14,7 @@
 #include <QPainterPath>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QTableView>
 
 namespace falcon::desktop::ui {
 
@@ -189,6 +191,23 @@ protected:
             QPainterPath path;
             path.addRoundedRect(QRectF(table->rect()), 12, 12);
             table->setMask(QRegion(path.toFillPolygon().toPolygon()));
+            // 表头会以自己的矩形背景盖住表格上方的圆角（实测：上两角呈直角、
+            // 下两角正常），给水平表头单独套「仅上方两角圆角」的遮罩
+            if (auto* view = qobject_cast<QTableView*>(object)) {
+                if (auto* header = view->horizontalHeader()) {
+                    constexpr qreal r = 12;
+                    const QRectF hr(header->rect());
+                    QPainterPath hp;
+                    hp.moveTo(hr.left(), hr.bottom());
+                    hp.lineTo(hr.left(), hr.top() + r);
+                    hp.arcTo(hr.left(), hr.top(), 2 * r, 2 * r, 180, -90);
+                    hp.lineTo(hr.right() - r, hr.top());
+                    hp.arcTo(hr.right() - 2 * r, hr.top(), 2 * r, 2 * r, 90, -90);
+                    hp.lineTo(hr.right(), hr.bottom());
+                    hp.closeSubpath();
+                    header->setMask(QRegion(hp.toFillPolygon().toPolygon()));
+                }
+            }
         }
         return false;
     }

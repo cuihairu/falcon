@@ -730,7 +730,7 @@
     return section;
   }
   const general=category('常规','<div class="setting-row">启动时打开<select class="input" aria-label="启动页面"><option>下载任务</option><option>上次页面</option></select></div><div class="setting-row">关闭时最小化到托盘<button class="switch on" data-sw aria-label="关闭时最小化到托盘"></button></div><div class="setting-row"><span>在“此电脑”中显示 Falcon <small class="muted">仅 Windows · 命名空间扩展</small></span><button class="switch" data-sw aria-label="在此电脑中显示 Falcon"></button></div>');
-  const features=category('功能开关','<div class="setting-row"><span>跨设备与节点 <small class="muted">关闭后侧栏不再显示跨设备、我的设备（NAS 与路由）与 NAS Web 管理</small></span><button id="featDevices" class="switch on" data-sw aria-label="跨设备与节点"></button></div><div class="setting-row"><span>账号与分享 <small class="muted">关闭后侧栏不再显示账号、好友、隔空传送、分享组与分享记录</small></span><button id="featAccount" class="switch on" data-sw aria-label="账号与分享"></button></div>');
+  const features=category('功能开关','<div class="setting-row"><div class="s-label">跨设备与节点<div class="s-desc">关闭后侧栏不再显示跨设备、我的设备（NAS 与路由）与 NAS Web 管理</div></div><button id="featDevices" class="switch on" data-sw aria-label="跨设备与节点"></button></div><div class="setting-row"><div class="s-label">账号与分享<div class="s-desc">关闭后侧栏不再显示账号、好友、隔空传送、分享组与分享记录</div></div><button id="featAccount" class="switch on" data-sw aria-label="账号与分享"></button></div>');
   const storage=category('存储','<div class="setting-row">管理存储节点<button class="btn sm" data-go="nas-nodes">设备与节点</button></div>');
   const folder=$('.setting-row',original[2]);
   $('h3',storage).after(folder);

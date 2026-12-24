@@ -616,7 +616,11 @@ int main(int argc, char** argv)
                 .filePath(QStringLiteral("platforms"));
         qputenv("QT_QPA_PLATFORM_PLUGIN_PATH", plugin_path.toLocal8Bit());
     }
-    qputenv("QT_QPA_PLATFORM", "offscreen");
+    // 尊重调用者覆盖：Qt 安装未附带 qoffscreen 时（仅 qwindows），可用
+    // QT_QPA_PLATFORM=windows 在真机桌面上截图。
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+    }
     QApplication app(argc, argv);
 
     // Match the production app's bundled font setup so offscreen captures
@@ -971,6 +975,28 @@ int main(int argc, char** argv)
     }
 
     ThemeManager theme;
+
+    // --settings-shots <目录>：逐个设置分组截图（行式布局/分隔线/分段器底纹验收）
+    if (argc > 1 && qstrcmp(argv[1], "--settings-shots") == 0) {
+        const QString out_dir = argc > 2 ? QString::fromLocal8Bit(argv[2])
+                                         : QStringLiteral("settings_shots");
+        QDir().mkpath(out_dir);
+        theme.set_theme(ThemeType::Light);
+        auto* page = new SettingsPage;
+        page->resize(1120, 720);
+        page->show();
+        qApp->processEvents();
+        int index = 0;
+        const auto nav_buttons = page->findChildren<QPushButton*>();
+        for (auto* b : nav_buttons) {
+            if (!b->isCheckable()) continue;
+            b->click();
+            qApp->processEvents();
+            page->grab().save(out_dir + QStringLiteral("/%1_%2.png")
+                                  .arg(index++, 2, 10, QLatin1Char('0')).arg(b->text()));
+        }
+        return 0;
+    }
 
     Shell shell = build_shell();
     // Size matrix: the 1120x720 prototype viewport and the 960x640 minimum.

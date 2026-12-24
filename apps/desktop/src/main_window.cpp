@@ -1236,7 +1236,9 @@ void MainWindow::open_workspace_page(const QString& key)
         messages_->show_friends();
     }
     if (route == "uploading") upload_page_->reset_filters(key == "seeding", key == "active-uploads");
-    for (int i = PAGE_DOWNLOAD_STATS + 1; i < content_stack_->count(); ++i) {
+    // 全栈扫描：proto 页面（跨设备/好友/分享组/分享记录等）位于固定索引区，
+    // 自 PAGE_DOWNLOAD_STATS+1 起扫会漏掉它们，导致 --page 路由静默落空
+    for (int i = 0; i < content_stack_->count(); ++i) {
         auto* page = content_stack_->widget(i);
         if (page->property("route").toString() == route) {
             content_stack_->setCurrentWidget(page);
@@ -1580,6 +1582,7 @@ void MainWindow::create_pages()
     // ui-next 新增页面（addWidget 顺序须与 PageIndex 枚举一致）
     // ============================================================
     auto* cross_device_page = new proto::CrossDevicePage(this);
+    cross_device_page->setProperty("route", "cross-device");
     content_stack_->addWidget(cross_device_page);
     connect(cross_device_page, &proto::CrossDevicePage::show_code_requested,
             this, [this]() { open_show_code_dialog(); });
@@ -1589,6 +1592,7 @@ void MainWindow::create_pages()
             this, [this]() { content_stack_->setCurrentIndex(PAGE_AIRDROP); });
 
     auto* nas_nodes_page = new proto::NasNodesPage(this, storage_service_);
+    nas_nodes_page->setProperty("route", "nas-nodes");
     content_stack_->addWidget(nas_nodes_page);
     connect(nas_nodes_page, &proto::NasNodesPage::add_node_requested,
             this, [this]() { open_add_node_dialog(); });
@@ -1605,6 +1609,7 @@ void MainWindow::create_pages()
             });
 
     auto* airdrop_page = new proto::AirdropPage(this);
+    airdrop_page->setProperty("route", "airdrop");
     content_stack_->addWidget(airdrop_page);
     connect(airdrop_page, &proto::AirdropPage::choose_local_file_requested, this, [this]() {
         if (!daemon_is_loopback()) {
@@ -1632,9 +1637,11 @@ void MainWindow::create_pages()
             });
 
     auto* nas_web_page = new proto::NasWebPage(this);
+    nas_web_page->setProperty("route", "nas-web");
     content_stack_->addWidget(nas_web_page);
 
     auto* account_page = new proto::AccountPage(this);
+    account_page->setProperty("route", "account");
     content_stack_->addWidget(account_page);
     // ACC-SRV-004：账号页接账号服务端客户端——已登录态恢复时直接渲染云端
     // 设备节；登录/登出/资料更新经客户端信号刷新本页。
@@ -1658,6 +1665,7 @@ void MainWindow::create_pages()
             this, [this]() { open_login_dialog(); });
 
     auto* friends_page = new proto::FriendsPage(this);
+    friends_page->setProperty("route", "friends");
     content_stack_->addWidget(friends_page);
     // ACC-SRV-005：好友/分享组页接账号服务端客户端——已登录态渲染云端
     // 关系与组、动作走服务端；未登录维持本地原型口径
@@ -1666,10 +1674,12 @@ void MainWindow::create_pages()
             this, [this]() { open_pair_code_dialog(); });
 
     auto* share_groups_page = new proto::ShareGroupsPage(this);
+    share_groups_page->setProperty("route", "share-groups");
     content_stack_->addWidget(share_groups_page);
     share_groups_page->set_account_client(account_client_);
 
     auto* share_records_page = new proto::ShareRecordsPage(this);
+    share_records_page->setProperty("route", "share-records");
     content_stack_->addWidget(share_records_page);
 
     download_stats_page_ = new DownloadStatsPage(this);
