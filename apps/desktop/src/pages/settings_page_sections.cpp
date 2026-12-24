@@ -671,7 +671,7 @@ QWidget* SettingsPage::create_float_widget_section_widget()
     const auto make_segments = [this](QButtonGroup*& buttons, QComboBox* model,
                                       const QStringList& labels) {
         auto* container = new QWidget(this);
-        container->setObjectName("viewSegmented");
+        container->setObjectName("settingsSegmented");
         // 同外观组：普通 QWidget 必须 WA_StyledBackground 才绘制底纹
         container->setAttribute(Qt::WA_StyledBackground, true);
         auto* box = new QHBoxLayout(container);
@@ -953,7 +953,7 @@ QWidget* SettingsPage::create_appearance_section_widget()
     auto make_segments = [this](QButtonGroup*& buttons, QComboBox* model,
                                 const QStringList& labels) {
         auto* container = new QWidget(this);
-        container->setObjectName("viewSegmented");
+        container->setObjectName("settingsSegmented");
         // 普通 QWidget 不绘制样式表背景：打开 WA_StyledBackground
         // 才有分段选择器的底纹（input_bg 圆角条）
         container->setAttribute(Qt::WA_StyledBackground, true);

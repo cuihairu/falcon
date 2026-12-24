@@ -1121,7 +1121,7 @@ QLabel#pageTitle {
     background: transparent;
 }
 
-#viewSegmented, #themeModeSegmented {
+#viewSegmented, #themeModeSegmented, #settingsSegmented {
     background-color: {{input_bg}};
     border-radius: 8px;
 }
@@ -1145,7 +1145,8 @@ QPushButton#viewSegmentButton:checked {
     font-weight: 600;
 }
 
-QWidget#themeModeSegmented QPushButton#viewSegmentButton:checked {
+QWidget#themeModeSegmented QPushButton#viewSegmentButton:checked,
+QWidget#settingsSegmented QPushButton#viewSegmentButton:checked {
     background-color: {{accent}};
     color: {{accent_text}};
 }
