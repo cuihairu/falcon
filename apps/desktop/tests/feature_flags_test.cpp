@@ -2,6 +2,7 @@
 #include "services/nearby_browser.hpp"
 #include "widgets/toast_host.hpp"
 #include "widgets/top_bar.hpp"
+#include "pages/download_page.hpp"
 #include <QComboBox>
 #include <QGroupBox>
 #include "services/localsend_transfer_service.hpp"
@@ -742,6 +743,17 @@ public:
     {
         return window.messages_;
     }
+    static void open_ws(falcon::desktop::MainWindow& window, const QString& key,
+                        const QString& author, int section)
+    {
+        window.open_workspace_page(key, author, section);
+    }
+    static QWidget* library_page(falcon::desktop::MainWindow& window) { return window.library_; }
+    static QWidget* download_page(falcon::desktop::MainWindow& window) { return window.download_page_; }
+    static void switch_stack_to(falcon::desktop::MainWindow& window, QWidget* w)
+    {
+        window.content_stack_->setCurrentWidget(w);
+    }
     static void set_account_feature(falcon::desktop::MainWindow& window, bool enabled)
     {
         window.settings_page_->set_account_feature_enabled(enabled);
@@ -1427,6 +1439,109 @@ TEST(MainWindowFeatureFlags, TopBarMessagesVisibilityAndGuardFollowSignIn)
 
     MainWindowTestPeer::sign_out_account(window);
     EXPECT_TRUE(msg_btn->isHidden());
+    MainWindowTestPeer::quit(window);
+}
+
+TEST(MainWindowFeatureFlags, PrivateLibraryRoutesGuardedAndLogoutReturnsToDownload)
+{
+    // 独立 LibraryPage：页头跨路由按钮发 navigate_requested 而不本地切页
+    {
+        falcon::desktop::LibraryPage lp;
+        QString sig_route, sig_author;
+        int sig_section = -1;
+        QObject::connect(&lp, &falcon::desktop::LibraryPage::navigate_requested,
+                         [&sig_route, &sig_author, &sig_section](const QString& r, const QString& a, int s) {
+                             sig_route = r; sig_author = a; sig_section = s;
+                         });
+        lp.open(QStringLiteral("catalog"));
+        settle(lp);
+        auto* fav = nav_button(lp, QStringLiteral("我的收藏"));
+        ASSERT_NE(fav, nullptr);
+        fav->click();
+        EXPECT_EQ(sig_route, QStringLiteral("favorites"));
+        EXPECT_EQ(sig_section, 0);
+        EXPECT_EQ(lp.property("route").toString(), QStringLiteral("catalog")) << "页头按钮不再本地绕守卫切页";
+    }
+
+    QSettings().setValue(QStringLiteral("desktop/account_feature_enabled"), true);
+    QTemporaryDir store_dir;
+    ASSERT_TRUE(store_dir.isValid());
+    const QString store_path = store_dir.filePath(QStringLiteral("account.json"));
+    {
+        QJsonObject obj;
+        obj.insert(QStringLiteral("falcon_id"), QStringLiteral("fid-uip047"));
+        obj.insert(QStringLiteral("refresh_token"), QStringLiteral("rt-uip047"));
+        QJsonObject pub = obj;
+        QFile f(store_path);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(QJsonDocument(pub).toJson());
+    }
+
+    falcon::desktop::MainWindow window;
+    window.show();
+    settle(window);
+    MainWindowTestPeer::set_account_feature(window, true);
+    MainWindowTestPeer::sign_out_account(window);
+
+    auto run_with_login_watch = [&window](const std::function<void()>& fn, bool* login_shown) {
+        *login_shown = false;
+        QTimer timer;
+        timer.setInterval(15);
+        QObject::connect(&timer, &QTimer::timeout, &window, [&, login_shown]() {
+            if (auto* modal = QApplication::activeModalWidget()) {
+                *login_shown = true;
+                if (auto* dlg = qobject_cast<QDialog*>(modal)) dlg->reject();
+                else modal->close();
+            }
+        });
+        timer.start();
+        fn();
+        timer.stop();
+    };
+
+    // 未登录：本人私人路由全拒绝并弹登录框，栈页保持不变
+    for (const auto& route : {QStringLiteral("favorites"), QStringLiteral("following"), QStringLiteral("profile")}) {
+        QWidget* before = MainWindowTestPeer::current_stack_widget(window);
+        bool login_shown = false;
+        run_with_login_watch([&]() { MainWindowTestPeer::open_ws(window, route, QString(), 0); }, &login_shown);
+        EXPECT_TRUE(login_shown) << route.toStdString() << " 未登录须弹登录框";
+        EXPECT_EQ(MainWindowTestPeer::current_stack_widget(window), before);
+    }
+
+    // 未登录：他人带 author 公开主页放行
+    bool login_shown = false;
+    run_with_login_watch([&]() {
+        MainWindowTestPeer::open_ws(window, QStringLiteral("profile"), QStringLiteral("other-id"), 0);
+    }, &login_shown);
+    EXPECT_FALSE(login_shown) << "他人公开主页不弹登录框";
+    EXPECT_EQ(MainWindowTestPeer::current_stack_widget(window), MainWindowTestPeer::library_page(window));
+
+    // 登录后打开私人收藏页，再登出 → 自动退回下载页
+    MainWindowTestPeer::inject_account_store(window, store_path);
+    ASSERT_TRUE(MainWindowTestPeer::account_signed_in(window));
+    run_with_login_watch([&]() {
+        MainWindowTestPeer::open_ws(window, QStringLiteral("favorites"), QString(), 0);
+    }, &login_shown);
+    EXPECT_FALSE(login_shown);
+    EXPECT_EQ(MainWindowTestPeer::current_stack_widget(window), MainWindowTestPeer::library_page(window));
+
+    MainWindowTestPeer::sign_out_account(window);
+    EXPECT_EQ(MainWindowTestPeer::current_stack_widget(window), MainWindowTestPeer::download_page(window));
+
+    // 登录后进消息页，关账号功能开关 → 退回下载页
+    MainWindowTestPeer::inject_account_store(window, store_path);
+    MainWindowTestPeer::switch_stack_to(window, MainWindowTestPeer::messages_page(window));
+    MainWindowTestPeer::set_account_feature(window, false);
+    EXPECT_EQ(MainWindowTestPeer::current_stack_widget(window), MainWindowTestPeer::download_page(window));
+
+    // 他人公开主页在登出/关开关时不被踢回
+    MainWindowTestPeer::set_account_feature(window, true);
+    MainWindowTestPeer::open_ws(window, QStringLiteral("profile"), QStringLiteral("other-id"), 0);
+    EXPECT_EQ(MainWindowTestPeer::current_stack_widget(window), MainWindowTestPeer::library_page(window));
+    MainWindowTestPeer::sign_out_account(window);
+    EXPECT_EQ(MainWindowTestPeer::current_stack_widget(window), MainWindowTestPeer::library_page(window))
+        << "他人公开主页在登出后保留";
+
     MainWindowTestPeer::quit(window);
 }
 

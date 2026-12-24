@@ -231,6 +231,7 @@ private:
     void sync_status_position();
     void edit_rate_limit(bool upload);
     void open_workspace_page(const QString& key);
+    void open_workspace_page(const QString& key, const QString& author, int section);
     void open_edit_profile_dialog();
     bool add_download_task(const QString& url, bool start_immediately);
     /// 带 output_directory / auto_file_renaming 的变体（todo UI-DL-008

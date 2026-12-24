@@ -114,6 +114,7 @@ void LibraryPage::open(const QString& route, const QString& author, int section)
     author_ = author;
     section_ = section;
     setProperty("route", route);
+    setProperty("author", author);
     ui::clear_layout(root_);
     query_ = nullptr;
     category_ = sort_ = nullptr;
@@ -125,13 +126,13 @@ void LibraryPage::open(const QString& route, const QString& author, int section)
     QStringList tabs;
     if (route == "catalog" || route == "share-management") {
         if (route == "catalog") {
-            action(header, tr("我的关注"), [this] { open("following"); });
-            action(header, tr("我的收藏"), [this] { open("favorites"); });
+            action(header, tr("我的关注"), [this] { emit navigate_requested(QStringLiteral("following"), {}, 0); });
+            action(header, tr("我的收藏"), [this] { emit navigate_requested(QStringLiteral("favorites"), {}, 0); });
             tabs = {tr("公开资源"), tr("搜索用户"), tr("关注动态")};
         } else {
             tabs = {tr("已发布"), tr("分享链接"), tr("资源合集"), tr("草稿箱"), tr("已撤销")};
         }
-        action(header, tr("我的主页"), [this] { open("profile"); });
+        action(header, tr("我的主页"), [this] { emit navigate_requested(QStringLiteral("profile"), {}, 0); });
         if (route == "share-management") {
             action(header, tr("新建合集"), [this] {
                 const auto title = QInputDialog::getText(this, tr("新建合集"), tr("合集名称")).trimmed();
@@ -170,7 +171,8 @@ void LibraryPage::open(const QString& route, const QString& author, int section)
     } else {
         action(header, route == "favorites" ? tr("浏览公开资源") : tr("发现用户"),
                [this, route] {
-                   open("catalog", {}, route == "following" ? 1 : 0);
+                   emit navigate_requested(QStringLiteral("catalog"), {},
+                                           route == "following" ? 1 : 0);
                });
         if (route == "following") tabs = {tr("关注的人"), tr("关注动态")};
     }

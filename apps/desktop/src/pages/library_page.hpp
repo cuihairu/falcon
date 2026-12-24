@@ -27,6 +27,8 @@ signals:
     void locate_requested(const QString& path);
     void counts_changed(int following, int favorites);
     void route_changed(const QString& route);
+    /// 页头跨路由请求（UIP-047：交 MainWindow::open_workspace_page 统一裁决登录守卫）
+    void navigate_requested(const QString& route, const QString& author, int section);
 
 private:
     void render();

@@ -418,9 +418,20 @@ void MainWindow::sync_account_navigation()
         const auto identity = signed_in ? account_client_->identity() : AccountIdentity{};
         library_->set_identity(identity.falcon_id, identity.nickname);
     }
-    if ((!signed_in || !enabled) && (content_stack_->currentIndex() == PAGE_ACCOUNT ||
-                       content_stack_->currentIndex() == PAGE_FRIENDS)) {
-        side_bar_->activate_downloading_tab();
+    if ((!signed_in || !enabled) && content_stack_) {
+        // UIP-047：登出或关账号开关时，停在私人 library 路由或消息页也一并退回下载页；
+        // 他人带 author 的公开主页与公开目录放行
+        const int idx = content_stack_->currentIndex();
+        const QString lib_route = library_ ? library_->property("route").toString() : QString();
+        const QString lib_author = library_ ? library_->property("author").toString() : QString();
+        const bool private_library = (content_stack_->currentWidget() == library_)
+            && (lib_route == QLatin1String("following") || lib_route == QLatin1String("favorites")
+                || (lib_route == QLatin1String("profile") && lib_author.isEmpty()));
+        if (idx == PAGE_ACCOUNT || idx == PAGE_FRIENDS || private_library
+            || content_stack_->currentWidget() == messages_) {
+            content_stack_->setCurrentIndex(PAGE_DOWNLOAD);
+            side_bar_->activate_downloading_tab();
+        }
     }
 }
 
@@ -1159,7 +1170,8 @@ void MainWindow::create_side_bar()
     side_bar_ = new SideBar(this);
     top_bar_->set_sidebar_width(side_bar_->width());
     connect(side_bar_, &SideBar::rateClicked, this, &MainWindow::edit_rate_limit);
-    connect(side_bar_, &SideBar::pageRequested, this, &MainWindow::open_workspace_page);
+    connect(side_bar_, &SideBar::pageRequested, this,
+            [this](const QString& key) { open_workspace_page(key); });
 
     // 连接侧边栏信号到页面切换
     // 每个 tab 各自设置视图模式,不再经 downloadClicked 无条件重置
@@ -1230,10 +1242,24 @@ void MainWindow::create_side_bar()
 
 void MainWindow::open_workspace_page(const QString& key)
 {
+    open_workspace_page(key, {}, 0);
+}
+
+void MainWindow::open_workspace_page(const QString& key, const QString& author, int section)
+{
     const auto route = key == "seeding" || key == "active-uploads" ? QStringLiteral("uploading") : key;
     if (route == "share-management" || route == "catalog" || route == "profile" ||
         route == "favorites" || route == "following") {
-        library_->open(route);
+        // UIP-047：本人 profile（author 空）/following/favorites 为私人路由，须已登录且开账号功能
+        const bool private_route = (route == QLatin1String("following")
+                                    || route == QLatin1String("favorites")
+                                    || (route == QLatin1String("profile") && author.isEmpty()));
+        if (private_route && (!settings_page_ || !settings_page_->is_account_feature_enabled()
+                              || !account_client_ || !account_client_->is_signed_in())) {
+            open_login_dialog();
+            return;
+        }
+        library_->open(route, author, section);
         content_stack_->setCurrentWidget(library_);
         return;
     }
@@ -1715,6 +1741,10 @@ void MainWindow::create_pages()
     connect(top_bar_, &TopBar::libraryClicked, this, [this] {
         open_workspace_page(QStringLiteral("my-library"));
     });
+    connect(library_, &LibraryPage::navigate_requested, this,
+            [this](const QString& route, const QString& author, int section) {
+                open_workspace_page(route, author, section);
+            });
     connect(library_, &LibraryPage::route_changed, this, [this](const QString& route) {
         if (content_stack_->currentWidget() == library_)
             side_bar_->select_page(route == "catalog" || route == "resource" ? QString("discovery") : route);
