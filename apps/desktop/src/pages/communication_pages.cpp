@@ -532,7 +532,8 @@ void NearbyPage::refresh()
         box->addWidget(ui::label(tr("%1 · %2").arg(title).arg(count), frame, "workspaceMeta"));
         return box;
     };
-    const auto row = [this](QVBoxLayout* box, const QString& name, const QString& protocol, bool storage) {
+    const auto row = [this](QVBoxLayout* box, const QString& name, const QString& protocol,
+                            bool storage, const QString& device_id = QString()) {
         auto* line = new QHBoxLayout;
         line->addWidget(ui::file_mark(storage ? "NAS" : "PC", this));
         auto* title = new QVBoxLayout;
@@ -542,13 +543,22 @@ void NearbyPage::refresh()
         title->addWidget(ui::label(protocol, this, "workspaceMeta"));
         line->addLayout(title, 1);
         auto* button = ui::button(storage ? tr("查看存储") : tr("发送文件"), this);
-        connect(button, &QPushButton::clicked, this, storage ? &NearbyPage::storage_requested : &NearbyPage::transfer_requested);
+        button->setVisible(true);
+        if (storage) {
+            connect(button, &QPushButton::clicked, this, &NearbyPage::storage_requested);
+        } else {
+            // UIP-035：已配对行「发送文件」携带 device_id 预选目标
+            button->setProperty("peerDeviceId", device_id);
+            connect(button, &QPushButton::clicked, this, [this, device_id]() {
+                emit transfer_to_requested(device_id);
+            });
+        }
         line->addWidget(button);
         box->addLayout(line);
     };
     if ((selected == 0 || selected == 1) && !devices.isEmpty()) {
         auto* box = group(tr("已配对"), devices.size());
-        for (const auto& item : devices) row(box, item.name, item.platform + " · Falcon", false);
+        for (const auto& item : devices) row(box, item.name, item.platform + " · Falcon", false, item.id);
     }
     if ((selected == 0 || selected == 1) && !falcon_devices.isEmpty()) {
         auto* box = group(tr("新发现"), falcon_devices.size());
@@ -564,7 +574,19 @@ void NearbyPage::refresh()
             description->setObjectName("workspaceMeta");
             text->addWidget(description);
             line->addLayout(text, 1);
-            line->addWidget(ui::label(item.compatible ? tr("未验证 · 仅浏览") : tr("版本不支持"), this, "workspaceMeta"));
+            if (item.compatible) {
+                // UIP-035：未配对 compatible 行提供「配对」入口并带 endpoint
+                const QString address = item.addresses.value(0);
+                auto* pair_btn = ui::button(tr("配对"), this);
+                pair_btn->setProperty("pairEndpoint", address);
+                pair_btn->setVisible(true);
+                connect(pair_btn, &QPushButton::clicked, this, [this, address]() {
+                    emit pair_endpoint_requested(address);
+                });
+                line->addWidget(pair_btn);
+            } else {
+                line->addWidget(ui::label(tr("版本不支持"), this, "workspaceMeta"));
+            }
             box->addLayout(line);
         }
     }

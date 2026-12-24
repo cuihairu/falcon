@@ -1945,6 +1945,89 @@ TEST(MainWindowFeatureFlags, PairDialogKeepsOpenOnDaemonOffErrorUntilCancel)
     }
 }
 
+TEST(NearbyRowActions, PairAndTransferSignalsCarryEndpointAndDeviceIdAndWireToMainWindow)
+{
+    falcon::desktop::LocalStore::instance().remove_paired_device(QStringLiteral("dev-near-p1"));
+    falcon::desktop::PairedDevice pd;
+    pd.id = QStringLiteral("dev-near-p1");
+    pd.name = QStringLiteral("已配对主机");
+    pd.platform = QStringLiteral("windows");
+    falcon::desktop::LocalStore::instance().add_paired_device(pd);
+
+    falcon::desktop::NearbyDevice discovered;
+    discovered.instance = QStringLiteral("inst-near-1");
+    discovered.name = QStringLiteral("书房新电脑");
+    discovered.platform = QStringLiteral("windows");
+    discovered.addresses = {QStringLiteral("192.168.50.20:6800")};
+    discovered.compatible = true;
+    discovered.channel = QStringLiteral("Falcon");
+
+    // 单元：falcon::desktop::NearbyPage 按钮参数信号
+    {
+        falcon::desktop::NearbyPage page;
+        page.findChild<falcon::desktop::NearbyBrowser*>()->set_devices_for_test({discovered});
+        settle(page);
+        QString got_endpoint, got_dev_id;
+        QObject::connect(&page, &falcon::desktop::NearbyPage::pair_endpoint_requested,
+                         [&got_endpoint](const QString& a) { got_endpoint = a; });
+        QObject::connect(&page, &falcon::desktop::NearbyPage::transfer_to_requested,
+                         [&got_dev_id](const QString& id) { got_dev_id = id; });
+        QPushButton* pair_btn = nullptr;
+        QPushButton* send_btn = nullptr;
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        for (auto* b : page.findChildren<QPushButton*>()) {
+            if (b->property("pairEndpoint").isValid()) pair_btn = b;
+            if (b->property("peerDeviceId").isValid()) send_btn = b;
+        }
+        ASSERT_NE(pair_btn, nullptr) << "未配对 compatible 行须出「配对」按钮";
+        ASSERT_NE(send_btn, nullptr) << "已配对行须出携带 device_id 的发送按钮";
+        pair_btn->click();
+        send_btn->click();
+        EXPECT_EQ(got_endpoint, QStringLiteral("192.168.50.20:6800"));
+        EXPECT_EQ(got_dev_id, QStringLiteral("dev-near-p1"));
+    }
+
+    // 集成：MainWindow 接 transfer_to_requested 切 Airdrop 并 select_device；pair_endpoint 传 endpoint 开弹窗
+    {
+        falcon::desktop::MainWindow window;
+        window.show();
+        settle(window);
+        auto* nearby = window.findChild<falcon::desktop::NearbyPage*>();
+        ASSERT_NE(nearby, nullptr);
+        ASSERT_TRUE(QMetaObject::invokeMethod(nearby, "transfer_to_requested",
+                                              Qt::DirectConnection, Q_ARG(QString, QStringLiteral("dev-near-p1"))));
+        QApplication::processEvents();
+        auto* airdrop = window.findChild<falcon::desktop::proto::AirdropPage*>();
+        ASSERT_NE(airdrop, nullptr);
+        EXPECT_EQ(airdrop->selected_device_id(), QStringLiteral("dev-near-p1"));
+        EXPECT_EQ(airdrop, MainWindowTestPeer::current_stack_widget(window));
+
+        // pair_endpoint_requested → open_pair_code_dialog(address)（弹窗 endpoint 预填并自动取消）
+        bool endpoint_filled = false;
+        QTimer timer;
+        timer.setInterval(20);
+        QObject::connect(&timer, &QTimer::timeout, &window, [&]() {
+            auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dlg) return;
+            for (auto* edit : dlg->findChildren<QLineEdit*>()) {
+                if (edit->objectName() == QStringLiteral("peerEndpointEdit")
+                    && edit->text() == QStringLiteral("192.168.50.20:6800")) {
+                    endpoint_filled = true;
+                }
+            }
+            dlg->reject();
+        });
+        timer.start();
+        ASSERT_TRUE(QMetaObject::invokeMethod(nearby, "pair_endpoint_requested",
+                                              Qt::DirectConnection,
+                                              Q_ARG(QString, QStringLiteral("192.168.50.20:6800"))));
+        timer.stop();
+        EXPECT_TRUE(endpoint_filled);
+        MainWindowTestPeer::quit(window);
+    }
+    falcon::desktop::LocalStore::instance().remove_paired_device(QStringLiteral("dev-near-p1"));
+}
+
 int main(int argc, char** argv)
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");

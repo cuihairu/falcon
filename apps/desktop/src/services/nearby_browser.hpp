@@ -121,6 +121,8 @@ public:
     void stop();
     void refresh();
     QList<NearbyDevice> devices() const { return devices_; }
+    /// 测试注入发现设备并触发刷新（UIP-035 用例用，不入网）
+    void set_devices_for_test(const QList<NearbyDevice>& devices) { devices_ = devices; emit changed(); }
     QList<NearbyDevice> localsend_devices() const { return localsend_devices_; }
     bool active() const { return timer_.isActive(); }
     QString status() const { return status_; }

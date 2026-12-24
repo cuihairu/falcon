@@ -95,6 +95,9 @@ public:
     explicit AirdropPage(QWidget* parent = nullptr);
 
     void refresh();
+    /// 预选已配对接收设备（id 不在已配对台账时清空选中；UIP-035）
+    void select_device(const QString& id);
+    QString selected_device_id() const { return selected_device_id_; }
     void set_file_sending_available(bool available);
     void set_nearby_candidates(const QList<NearbyDevice>& candidates);
 

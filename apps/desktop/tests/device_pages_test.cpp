@@ -3471,6 +3471,33 @@ TEST_F(AddNodeDialogTest, DiscoveredStorageCannotSwitchToTaskNodePreset)
 
 // 托盘右键菜单装配（原型 ui-next tray-windows 屏）：项集/顺序/文案逐项
 // 钉住，两个勾选项（悬浮速度窗/开机自动启动）默认态与 checkable 语义在位
+TEST(AirdropSelectDeviceTest, SelectDeviceChecksMatchingPairedRowOrClears)
+{
+    falcon::desktop::LocalStore& store = falcon::desktop::LocalStore::instance();
+    for (const auto& d : store.paired_devices()) store.remove_paired_device(d.id);
+    falcon::desktop::PairedDevice a; a.id = QStringLiteral("dev-sel-a"); a.name = QStringLiteral("甲电脑");
+    falcon::desktop::PairedDevice b; b.id = QStringLiteral("dev-sel-b"); b.name = QStringLiteral("乙电脑");
+    store.add_paired_device(a);
+    store.add_paired_device(b);
+    {
+        falcon::desktop::proto::AirdropPage page;
+        page.select_device(QStringLiteral("dev-sel-b"));
+        EXPECT_EQ(page.selected_device_id(), QStringLiteral("dev-sel-b"));
+        bool checked_b = false;
+        for (auto* row : page.findChildren<QPushButton*>(QStringLiteral("deviceRow"))) {
+            if (row->property("falcon_item_id").toString() == QStringLiteral("dev-sel-b")) {
+                checked_b = row->isChecked();
+            }
+        }
+        EXPECT_TRUE(checked_b);
+
+        page.select_device(QStringLiteral("not-paired-id"));
+        EXPECT_TRUE(page.selected_device_id().isEmpty()) << "不在已配对台账的 id 保持未选";
+    }
+    store.remove_paired_device(a.id);
+    store.remove_paired_device(b.id);
+}
+
 TEST(SyncSettingsDefaultsTest, MatchesPrototypePrototypeTogglesDefaults)
 {
     const falcon::desktop::SyncSettings d{};

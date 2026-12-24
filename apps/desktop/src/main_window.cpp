@@ -1842,6 +1842,13 @@ void MainWindow::create_pages()
             });
     connect(nearby, &NearbyPage::add_node_requested, this, [this] { open_add_node_dialog(); });
     connect(nearby, &NearbyPage::transfer_requested, this, [this] { content_stack_->setCurrentIndex(PAGE_AIRDROP); });
+    connect(nearby, &NearbyPage::pair_endpoint_requested, this,
+            [this](const QString& address) { open_pair_code_dialog(address); });
+    connect(nearby, &NearbyPage::transfer_to_requested, this,
+            [this](const QString& device_id) {
+                content_stack_->setCurrentIndex(PAGE_AIRDROP);
+                if (auto* airdrop = findChild<proto::AirdropPage*>()) airdrop->select_device(device_id);
+            });
     connect(nearby, &NearbyPage::storage_requested, this, [this] { content_stack_->setCurrentIndex(PAGE_NAS_NODES); });
     connect(nearby, &NearbyPage::storage_candidate_requested, this,
             [this](const NearbyDevice& candidate) { open_add_node_dialog(&candidate); });

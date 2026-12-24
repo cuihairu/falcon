@@ -73,6 +73,10 @@ public:
     explicit NearbyPage(QWidget* parent = nullptr);
 signals:
     void pair_requested();
+    /// 未配对 compatible 行「配对」：带对端 RPC 端点地址（UIP-035）
+    void pair_endpoint_requested(const QString& address);
+    /// 已配对行「发送文件」：带已配对设备 id（UIP-035）
+    void transfer_to_requested(const QString& device_id);
     void add_node_requested();
     void transfer_requested();
     void storage_requested();

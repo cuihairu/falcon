@@ -703,6 +703,20 @@ void AirdropPage::on_generate_code() { emit show_code_requested(); }
 void AirdropPage::on_pair_clicked() { emit pair_code_requested(); }
 void AirdropPage::on_records_clicked() { emit share_records_requested(); }
 
+void AirdropPage::select_device(const QString& id)
+{
+    selected_device_id_.clear();
+    if (!id.isEmpty()) {
+        for (const auto& device : LocalStore::instance().paired_devices()) {
+            if (device.id == id) {
+                selected_device_id_ = id;
+                break;
+            }
+        }
+    }
+    refresh();
+}
+
 void AirdropPage::on_device_selected()
 {
     // 单选语义：点击的设备成为唯一选中（重复点击不取消）
