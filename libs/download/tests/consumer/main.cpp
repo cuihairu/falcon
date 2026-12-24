@@ -30,7 +30,11 @@ int main(int argc, char** argv) {
         options.output_filename = "result.bin";
         options.resume_enabled = false;
 
-        auto engine = falcon::create_download_engine();
+        falcon::EngineConfig config;
+        config.max_concurrent_tasks = 2;
+        config.max_active_data_flows = 8;
+        auto engine = falcon::create_download_engine(config);
+        if (engine->config().max_concurrent_tasks != 2) return 3;
         if (!engine->is_url_supported(argv[1])) {
             std::cerr << "default download engine does not support URL: " << argv[1] << '\n';
             return 4;

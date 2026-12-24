@@ -5,7 +5,11 @@
 namespace falcon {
 
 std::unique_ptr<DownloadEngine> create_download_engine() {
-    auto engine = std::make_unique<DownloadEngine>();
+    return create_download_engine(EngineConfig{});
+}
+
+std::unique_ptr<DownloadEngine> create_download_engine(const EngineConfig& config) {
+    auto engine = std::make_unique<DownloadEngine>(config);
     engine->register_builtin_handlers(register_builtin_protocol_handlers);
     return engine;
 }

@@ -253,7 +253,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 
 #### DLC-106 · 下载 SDK 与应用装配
 
-- [ ] DLC-106a [P1] 让 `Falcon::download` 默认工厂接收引擎配置（前置 080）。**验收**　外部消费者只链接下载 SDK 即可设置并发与预算，默认构造仍可离线访问本地测试源。
+- [x] DLC-106a [P1] 让 `Falcon::download` 默认工厂接收引擎配置（前置 080）。**验收**　外部消费者只链接下载 SDK 即可设置并发与预算，默认构造仍可离线访问本地测试源。实现：`libs/download` 新增 `create_download_engine(const EngineConfig&)` 重载（内部 `DownloadEngine(config)` + `register_builtin_handlers`），原无参 `create_download_engine()` 委托 `create_download_engine(EngineConfig{})` 保持源码兼容；外部消费样例 `libs/download/tests/consumer/main.cpp` 同步改调配置重载并校验回读值。验证：新增 `DownloadConfiguredFactory106aTest` 2 例（label `DLC-106a`）：① 自定义并发（2）与流/写缓冲/限速预算字段全部回读一致，默认 `DownloadOptions` 3 并发任务在 Range 源全部 Completed 且成品字节正确；② 无参默认工厂在本机回环源离线（无账号/无发现服务）下载字节一致。VS2026 干净全量重建后 CTest `DLC-106a` 2/2、`falcon_download_tests` 全量 3/3 通过。
 - [ ] DLC-106b [P1] 将来源提供者改为按引擎注入（前置 106a）。**验收**　同一进程两个引擎使用不同镜像集合，销毁其中一个不影响另一个，私有请求头不泄露给镜像。
 - [ ] DLC-106c [P1] 将分片存储改为按引擎注入（前置 106a）。**验收**　两个引擎使用相同任务编号时仍各自恢复，释放一个存储实例不清空另一个。
 - [ ] DLC-106d [P1] 为下载 SDK 提供可替换的输出实现（前置 106a）。**验收**　外部消费者可注入故障输出，写入失败不报告完成；默认文件输出仍可恢复和发布。

@@ -10,4 +10,9 @@ namespace falcon {
 /// Applications can register or replace additional handlers after creation.
 [[nodiscard]] std::unique_ptr<DownloadEngine> create_download_engine();
 
+/// Create a DownloadEngine with caller-supplied concurrency/budget EngineConfig
+/// and all built-in handlers enabled by this build.
+[[nodiscard]] std::unique_ptr<DownloadEngine> create_download_engine(
+    const EngineConfig& config);
+
 } // namespace falcon

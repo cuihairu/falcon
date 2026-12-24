@@ -266,7 +266,12 @@ if(FALCON_BUILD_TESTS)
         target_include_directories(falcon_download_tests PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/libs/protocols/tests/unit)
         target_link_libraries(falcon_download_tests PRIVATE Falcon::download GTest::gtest_main)
-        gtest_discover_tests(falcon_download_tests PROPERTIES LABELS DLC-080)
+        gtest_discover_tests(falcon_download_tests
+            TEST_FILTER "*-DownloadConfiguredFactory106aTest.*"
+            PROPERTIES LABELS DLC-080)
+        gtest_discover_tests(falcon_download_tests
+            TEST_FILTER "DownloadConfiguredFactory106aTest.*"
+            PROPERTIES LABELS DLC-106a)
     endif()
 endif()
 

@@ -65,3 +65,81 @@ TEST(DownloadFacade, DownloadsHttpWithoutManualHandlerRegistration) {
 }
 
 } // namespace
+
+namespace {
+
+std::string read_all_file(const std::filesystem::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return std::string((std::istreambuf_iterator<char>(in)), {});
+}
+
+} // namespace
+
+TEST(DownloadConfiguredFactory106aTest, EngineConfigConcurrencyAndBudgetsApplied) {
+    falcon::testscripts::ScriptedHttpServer server;
+    server.start();
+    const std::string body(1024 * 1024 + 77, 'm');
+    falcon::testscripts::FakeResponse resp;
+    resp.body = body;
+    resp.support_range = true;
+    resp.headers.emplace_back("Accept-Ranges", "bytes");
+    server.set_response("/cfg.bin", resp);
+
+    falcon::EngineConfig config;
+    config.max_concurrent_tasks = 2;
+    config.max_active_data_flows = 4;
+    config.max_data_flows_per_task = 2;
+    config.max_data_flows_per_host = 4;
+    config.max_buffered_write_bytes = 256 * 1024;
+    config.write_buffer_low_watermark = 128 * 1024;
+    config.global_speed_limit = 200 * 1024 * 1024;
+    config.global_speed_burst = 1024 * 1024;
+
+    auto engine = falcon::create_download_engine(config);
+    EXPECT_EQ(engine->config().max_concurrent_tasks, 2u);
+    EXPECT_EQ(engine->config().max_active_data_flows, 4u);
+    EXPECT_EQ(engine->config().max_data_flows_per_task, 2u);
+    EXPECT_EQ(engine->config().max_buffered_write_bytes, 256u * 1024u);
+    EXPECT_EQ(engine->config().write_buffer_low_watermark, 128u * 1024u);
+    EXPECT_EQ(engine->config().global_speed_limit, 200u * 1024u * 1024u);
+
+    TempOutputDirectory output;
+    // 默认 DownloadOptions 直接创建多个并发任务，验证自定义并发配置下引擎仍可正常下载
+    std::vector<falcon::DownloadTask::Ptr> tasks;
+    for (int i = 0; i < 3; ++i) {
+        falcon::DownloadOptions options;
+        options.output_directory = output.string();
+        options.output_filename = "cfg-" + std::to_string(i) + ".bin";
+        auto t = engine->add_task(server.url("/cfg.bin"), options);
+        ASSERT_NE(t, nullptr);
+        ASSERT_TRUE(engine->start_task(t->id()));
+        tasks.push_back(t);
+    }
+    for (const auto& t : tasks) {
+        ASSERT_TRUE(t->wait_for(std::chrono::seconds(20)));
+        ASSERT_EQ(t->status(), falcon::TaskStatus::Completed) << t->error_message();
+    }
+    EXPECT_EQ(read_all_file(output.file("cfg-0.bin")), body);
+    EXPECT_EQ(read_all_file(output.file("cfg-2.bin")), body);
+    server.stop();
+}
+
+TEST(DownloadConfiguredFactory106aTest, DefaultFactoryStillDownloadsOffline) {
+    falcon::testscripts::ScriptedHttpServer server;
+    server.start();
+    falcon::testscripts::FakeResponse resp;
+    resp.body = "default-factory-offline-ok";
+    server.set_response("/def.bin", resp);
+    TempOutputDirectory output;
+    auto engine = falcon::create_download_engine();
+    falcon::DownloadOptions options;
+    options.output_directory = output.string();
+    options.output_filename = "def.bin";
+    auto t = engine->add_task(server.url("/def.bin"), options);
+    ASSERT_NE(t, nullptr);
+    ASSERT_TRUE(engine->start_task(t->id()));
+    ASSERT_TRUE(t->wait_for(std::chrono::seconds(10)));
+    EXPECT_EQ(t->status(), falcon::TaskStatus::Completed);
+    EXPECT_EQ(read_all_file(output.file("def.bin")), std::string("default-factory-offline-ok"));
+    server.stop();
+}
