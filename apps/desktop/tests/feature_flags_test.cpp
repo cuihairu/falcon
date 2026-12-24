@@ -138,8 +138,11 @@ TEST(SidebarFeatureFlags, GroupsHideIndependently)
     sidebar.select_page("messages");
     sidebar.select_page("nearby");
     sidebar.set_account_features_visible(false);
-    EXPECT_EQ(visible_button_count(sidebar, {"我的分享", "分享记录", "消息", "账号与社交",
-                                             "我的关注", "我的收藏"}), 0);
+    // UIP-002：原型 featAccount 只隐隔空传送/分享组/分享记录，「我的分享」组与「分享管理」保留
+    EXPECT_EQ(visible_button_count(sidebar, {"分享记录", "消息", "账号与社交",
+                                             "我的关注", "我的收藏", "隔空传送", "分享组"}), 0);
+    EXPECT_NE(nav_button(sidebar, "分享管理"), nullptr);
+    EXPECT_EQ(visible_button_count(sidebar, {"我的分享"}), 1);
     EXPECT_NE(nav_button(sidebar, "附近设备"), nullptr);
     sidebar.set_cross_device_visible(false);
     // UIP-001：原型 featDevices 只隐 cross-device / nas-nodes；附近设备与组头保留

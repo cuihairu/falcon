@@ -309,7 +309,12 @@ void SideBar::set_cross_device_visible(bool visible)
 void SideBar::set_account_features_visible(bool visible)
 {
     account_enabled_ = visible;
-    shares_group_->setVisible(visible);
+    // UIP-002：对齐原型 featAccount（app.js wireFeature），「我的分享」组与「分享管理」保留，
+    // 只切隔空传送 / 分享组 / 分享记录三项
+    shares_group_->setVisible(true);
+    if (auto* airdrop = items_.value("airdrop")) airdrop->setVisible(visible);
+    if (auto* groups = items_.value("share-groups")) groups->setVisible(visible);
+    if (auto* records = items_.value("share-records")) records->setVisible(visible);
     // 关注与收藏位于「账号与社交」分组（组随登录态整体显隐），此处仅需
     // 在账号功能关闭但已登录的边界情形下兜底隐藏。
     if (auto* following = items_.value("following")) following->setVisible(visible);

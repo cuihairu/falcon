@@ -1457,8 +1457,11 @@ void MainWindow::create_pages()
                 settings.endGroup();
                 if (!enabled) {
                     const int current = content_stack_->currentIndex();
-                    if (content_stack_->currentWidget() == library_ ||
-                        current == PAGE_ACCOUNT || current == PAGE_FRIENDS
+                    // UIP-002：share-management 路由（同在 library_ 承载）不属 featAccount，不跳页
+                    const bool on_account_library =
+                        content_stack_->currentWidget() == library_ &&
+                        library_->property("route").toString() != QStringLiteral("share-management");
+                    if (on_account_library || current == PAGE_ACCOUNT || current == PAGE_FRIENDS
                         || current == PAGE_AIRDROP || current == PAGE_SHARE_GROUPS
                         || current == PAGE_SHARE_RECORDS) {
                         content_stack_->setCurrentIndex(PAGE_DOWNLOAD);
