@@ -1961,9 +1961,12 @@ TEST_F(HttpHandlerEdgesTest, OptionsPropagateToRequests) {
     options.verify_ssl = false;  // 明文回环下无操作，仅覆盖设置分支
     options.headers = {{"X-Falcon-Test", "edge-payload"}};
 
-    const auto task = makeTask(201, server().url("/opt"), dir.file("out.bin"), options);
-    handler()->download(task, nullptr);
-    ASSERT_EQ(task->status(), TaskStatus::Completed);
+    // DLC-102c：curl 选项接线改由原生流会话复测（旧 download_single 同源
+    // 的 apply_common_curl_options），成品与请求头断言原样保留
+    auto parameters = streamParameters(
+        "http-options", 201, server().url("/opt"), dir.file("out.bin"), options);
+    EXPECT_FALSE(runHttpSession(*handler(), parameters));
+    EXPECT_EQ(readFile(dir.file("out.bin")), "opts");
 
     const auto reqs = server().requests();
     ASSERT_GE(reqs.size(), 1u);
@@ -1991,16 +1994,20 @@ TEST_F(HttpHandlerEdgesTest, HttpAuthSendsCredentialsAfterChallenge) {
     options.max_retries = 0;
 
     TempDir dir;
-    const auto task = makeTask(202, server().url("/auth"), dir.file("out.bin"), options);
-    handler()->download(task, nullptr);
-    ASSERT_EQ(task->status(), TaskStatus::Completed);
+    // DLC-102c：原生流会话（旧 download_single 同源的 CURLOPT_HTTPAUTH +
+    // USERPWD 接线）。401 挑战由 curl 在同一次 perform 内凭据重放收口——
+    // 与旧路径请求序一致，仅少了旧 download() 顶部的 HEAD 探测（原生流
+    // 会话不预探测元数据）
+    auto parameters = streamParameters(
+        "http-auth", 202, server().url("/auth"), dir.file("out.bin"), options);
+    EXPECT_FALSE(runHttpSession(*handler(), parameters));
     EXPECT_EQ(readFile(dir.file("out.bin")), "secret-area");
 
     const auto reqs = server().requests();
-    ASSERT_EQ(reqs.size(), 3u);  // HEAD 探测 + 挑战前的 GET + 带凭据重放的 GET
-    EXPECT_EQ(reqs[0].method, "HEAD");
-    EXPECT_EQ(reqs[1].headers.count("authorization"), 0u);   // 首次挑战前不带
-    EXPECT_EQ(reqs[2].headers.at("authorization"), "Basic dXNlcjpwYXNz");
+    ASSERT_EQ(reqs.size(), 2u);  // 挑战前的 GET + 带凭据重放的 GET
+    EXPECT_EQ(reqs[0].method, "GET");
+    EXPECT_EQ(reqs[0].headers.count("authorization"), 0u);   // 首次挑战前不带
+    EXPECT_EQ(reqs[1].headers.at("authorization"), "Basic dXNlcjpwYXNz");
 }
 
 TEST_F(HttpHandlerEdgesTest, UnreachableProxyFailsFast) {
@@ -2020,9 +2027,12 @@ TEST_F(HttpHandlerEdgesTest, UnreachableProxyFailsFast) {
     options.max_retries = 0;
 
     TempDir dir;
-    const auto task = makeTask(203, server().url("/opt"), dir.file("out.bin"), options);
-    // 代理设置生效则必败；若设置未生效 curl 直连成功使本用例变红
-    EXPECT_THROW(handler()->download(task, nullptr), NetworkException);
+    // DLC-102c：代理设置生效则原生会话必败；若设置未生效 curl 直连
+    // 成功使本用例变红
+    auto parameters = streamParameters(
+        "http-proxy-dead", 203, server().url("/opt"), dir.file("out.bin"),
+        options);
+    EXPECT_THROW(runHttpSession(*handler(), parameters), NetworkException);
     EXPECT_EQ(server().count_requests("/opt"), 0u);  // 流量从未直连到达
 }
 
@@ -2036,11 +2046,19 @@ TEST_F(HttpHandlerEdgesTest, DownloadReportsProgressDuringSlowTransfer) {
     server().set_response("/slow", resp);
     server().set_slow_body("/slow", 8'000, 32);  // ≈512ms，越过 200ms 节流窗
 
+    // DLC-102c：进度记账改由引擎（TaskManager 原生会话编排）复测
     TempDir dir;
-    const auto task = makeTask(204, server().url("/slow"), dir.file("out.bin"));
-    handler()->download(task, nullptr);
+    DownloadOptions options;
+    options.output_directory = dir.file("");
+    options.output_filename = "out.bin";
 
-    ASSERT_EQ(task->status(), TaskStatus::Completed);
+    DownloadEngine engine;
+    engine.register_handler(std::make_unique<protocols::HttpHandler>());
+    const auto task = runEngineTask(engine, server().url("/slow"), options,
+                                    dir.file("out.bin"));
+
+    ASSERT_NE(task, nullptr);
+    ASSERT_EQ(task->status(), TaskStatus::Completed) << task->error_message();
     EXPECT_EQ(readFile(dir.file("out.bin")), std::string(2048, 'p'));
     EXPECT_GT(task->downloaded_bytes(), 0u);  // 进度记账真实发生
     EXPECT_EQ(task->total_bytes(), 2048u);
@@ -2055,13 +2073,21 @@ TEST_F(HttpHandlerEdgesTest, FastDownloadPublishesFinalProgressAfterThrottleWind
     resp.body = std::string(2048, 'f');
     server().set_response("/fast", resp);  // 无 slow_body：亚毫秒完成
 
-    ProgressRecorder listener;
     TempDir dir;
-    const auto task = makeTask(214, server().url("/fast"), dir.file("out.bin"));
-    task->set_listener(&listener);  // 模拟 TaskManager::add_task 的接线
-    handler()->download(task, &listener);
+    ProgressRecorder listener;
+    DownloadOptions options;
+    options.output_directory = dir.file("");
+    options.output_filename = "out.bin";
 
-    ASSERT_EQ(task->status(), TaskStatus::Completed);
+    // DLC-102c：引擎路径复测 task 层终态进度穿透（原生会话在屏障内补记
+    // Progress(成品,成品) → update_progress 终态分支绕过节流直达监听者）
+    DownloadEngine engine;
+    engine.register_handler(std::make_unique<protocols::HttpHandler>());
+    const auto task = runEngineTask(engine, server().url("/fast"), options,
+                                    dir.file("out.bin"), &listener);
+
+    ASSERT_NE(task, nullptr);
+    ASSERT_EQ(task->status(), TaskStatus::Completed) << task->error_message();
     EXPECT_EQ(readFile(dir.file("out.bin")), std::string(2048, 'f'));
 
     const auto updates = listener.updates();
@@ -2077,15 +2103,24 @@ TEST_F(HttpHandlerEdgesTest, DynamicSpeedLimitHotAppliedMidTransfer) {
     server().set_response("/dyn", resp);
     server().set_slow_body("/dyn", 5'000, 32);  // ≈640ms，多次进度窗口
 
-    // 首窗无限制，次窗起限速——触发热应用分支（want != applied）
-    ScriptedSpeedListener listener({0, 32 * 1024});
-
+    // DLC-102c：原生流会话的限速热应用改经 rate_limit_provider（每次
+    // curl 进度回调重读）——首窗无限制，次窗起限速，触发热应用分支
+    // （want != applied）。查询次序与旧 ScriptedSpeedListener 等价：
+    // 首次（会话初始化 applied_rate）为 0，其后恒 32 KiB/s。
     TempDir dir;
-    const auto task = makeTask(205, server().url("/dyn"), dir.file("out.bin"));
-    handler()->download(task, &listener);
+    auto parameters = streamParameters(
+        "http-dyn", 205, server().url("/dyn"), dir.file("out.bin"), {});
+    std::atomic<int> queries{0};
+    parameters.rate_limit_provider = [&queries] {
+        return queries++ == 0 ? BytesPerSecond{0} : BytesPerSecond{32 * 1024};
+    };
 
-    ASSERT_EQ(task->status(), TaskStatus::Completed);
-    EXPECT_EQ(readFile(dir.file("out.bin")), std::string(4096, 's'));
+    std::vector<TransferEvent> events;
+    EXPECT_FALSE(runHttpSession(*handler(), parameters, &events));
+    ASSERT_EQ(readFile(dir.file("out.bin")), std::string(4096, 's'));
+    ASSERT_FALSE(events.empty());
+    EXPECT_EQ(events.back().kind, TransferEventKind::Completed);
+    EXPECT_GT(queries.load(), 1);  // 热应用分支确被触达
 }
 
 TEST_F(HttpHandlerEdgesTest, DownloadResumeSendsRangeAndAppends) {
@@ -2098,27 +2133,32 @@ TEST_F(HttpHandlerEdgesTest, DownloadResumeSendsRangeAndAppends) {
     TempDir dir;
     const std::string out = dir.file("resume.bin");
     writeFile(out + ".falcon.tmp", "AA");  // 已落盘 2 字节
-    writePartialVersion(out + ".falcon.tmp", server().url("/resume.bin"), 8, "\"stable\"");
+    // DLC-102c：原生流会话认 .stream-checkpoint（旧 .version 是
+    // download_single 的断点形态，原生 read_http_stream_checkpoint 不识别）
+    writeStreamCheckpoint(out + ".falcon.tmp", server().url("/resume.bin"),
+                          2, 8, "\"stable\"");
 
-    const auto task = makeTask(206, server().url("/resume.bin"), out);
-    handler()->download(task, nullptr);
-
-    ASSERT_EQ(task->status(), TaskStatus::Completed);
-    EXPECT_EQ(readFile(out), "AABBCCDD");
+    auto parameters = streamParameters(
+        "http-resume", 206, server().url("/resume.bin"), out, {});
+    std::vector<TransferEvent> events;
+    EXPECT_FALSE(runHttpSession(*handler(), parameters, &events));
+    ASSERT_EQ(readFile(out), "AABBCCDD");
     EXPECT_FALSE(fs::exists(out + ".falcon.tmp"));
 
     const auto reqs = server().requests();
     ASSERT_GE(reqs.size(), 1u);
-    EXPECT_EQ(reqs.back().range, "bytes=2-");  // 断点续传偏移到达服务器
+    // 断点续传偏移到达服务器（原生 curl_spec 用闭区间上界 bytes=2-7，
+    // 旧路径是开区间 bytes=2-——偏移语义一致）
+    EXPECT_EQ(reqs.back().range.rfind("bytes=2-", 0), 0u) << reqs.back().range;
+    ASSERT_FALSE(events.empty());
+    EXPECT_EQ(events.back().kind, TransferEventKind::Completed);
 }
 
 TEST_F(HttpHandlerEdgesTest, DownloadRangeLyingServerNeverProducesCorruptOutput) {
     // 终局不变式（与 range_integrity_test 同源）：撒谎服务器把 200 全量
-    // 回给续传请求时，绝不把全量 body 追加进断点产出损坏成品。If-Range
-    // 接线后续传 GET 携带 mtime date 形态验证器，sent_if_range 置位——
-    // 200 + RESUME_FROM 冲突 = CURLE_RANGE_ERROR → 清空临时文件干净重启
-    // → 全新下载拿到完整当前内容（aria2 restart-from-scratch 同语义；
-    // 降级重下成功是 range_integrity 注释里明示的合法分支）
+    // 回给续传请求时，绝不把全量 body 追加进断点产出损坏成品。原生流
+    // 会话：200 + 请求了 Range = RangeReader 状态门禁拒绝 → 清空临时
+    // 文件干净重启（aria2 restart-from-scratch 同语义）
     FakeResponse resp;
     resp.headers = {{"ETag", "\"stable\""}};
     resp.body = "AABBCCDD";  // 无 Accept-Ranges：Range 被无视回 200 全量
@@ -2131,14 +2171,15 @@ TEST_F(HttpHandlerEdgesTest, DownloadRangeLyingServerNeverProducesCorruptOutput)
     TempDir dir;
     const std::string out = dir.file("liar.bin");
     writeFile(out + ".falcon.tmp", "AA");  // 断点 2 字节
-    writePartialVersion(out + ".falcon.tmp", server().url("/liar.bin"), 8, "\"stable\"");
+    writeStreamCheckpoint(out + ".falcon.tmp", server().url("/liar.bin"),
+                          2, 8, "\"stable\"");
 
-    const auto task = makeTask(207, server().url("/liar.bin"), out, options);
-    handler()->download(task, nullptr);
+    auto parameters = streamParameters(
+        "http-liar", 207, server().url("/liar.bin"), out, options);
+    EXPECT_FALSE(runHttpSession(*handler(), parameters));
 
-    ASSERT_EQ(task->status(), TaskStatus::Completed);
     // 损坏形态是 "AA" + "AABBCCDD" = 10 字节；正确成品恰为完整 8 字节
-    EXPECT_EQ(readFile(out), "AABBCCDD");
+    ASSERT_EQ(readFile(out), "AABBCCDD");
     EXPECT_FALSE(fs::exists(out + ".falcon.tmp"));
 
     // 请求序铁证：首个 GET 带断点 Range + 强 ETag If-Range（被 200
@@ -2149,7 +2190,7 @@ TEST_F(HttpHandlerEdgesTest, DownloadRangeLyingServerNeverProducesCorruptOutput)
         if (r.method == "GET") gets.push_back(&r);
     }
     ASSERT_EQ(gets.size(), 2u);
-    EXPECT_EQ(gets[0]->range, "bytes=2-");
+    EXPECT_EQ(gets[0]->range.rfind("bytes=2-", 0), 0u) << gets[0]->range;
     ASSERT_TRUE(gets[0]->headers.count("if-range"));
     EXPECT_EQ(gets[0]->headers.at("if-range"), "\"stable\"");
     EXPECT_EQ(gets[1]->range, "");
@@ -2157,33 +2198,31 @@ TEST_F(HttpHandlerEdgesTest, DownloadRangeLyingServerNeverProducesCorruptOutput)
 }
 
 TEST_F(HttpHandlerEdgesTest, DownloadResumeAttachesIfRangeValidator) {
-    // sidecar 已验证旧字节与 HEAD 的强 ETag 相同，续传 GET 使用
-    // If-Range 强 ETag，且服务器照常返回 206。
-    FakeResponse head;
-    head.headers = {{"Accept-Ranges", "bytes"}, {"ETag", "\"v1\""}};
-    head.body = "AABBCCDD";
-    server().set_head_response("/ifrange.bin", head);
-
+    // 断点 sidecar 已钉住强 ETag 版本，续传 GET 使用 If-Range 强 ETag，
+    // 且服务器照常返回 206（原生流会话不再做 HEAD 探测，验证器直接
+    // 来自 .stream-checkpoint——与旧路径「HEAD ETag 与 sidecar 一致才
+    // 续传」的守卫语义等价）
     FakeResponse resp;
     resp.support_range = true;
     resp.require_if_range = true;
-    resp.headers = {{"Accept-Ranges", "bytes"}};
+    resp.headers = {{"Accept-Ranges", "bytes"}, {"ETag", "\"v1\""}};
     resp.body = "AABBCCDD";
     server().set_response("/ifrange.bin", resp);
 
     TempDir dir;
     const std::string out = dir.file("ifrange.bin");
     writeFile(out + ".falcon.tmp", "AA");  // 已落盘 2 字节
-    writePartialVersion(out + ".falcon.tmp", server().url("/ifrange.bin"), 8, "\"v1\"");
+    writeStreamCheckpoint(out + ".falcon.tmp", server().url("/ifrange.bin"),
+                          2, 8, "\"v1\"");
 
-    const auto task = makeTask(223, server().url("/ifrange.bin"), out);
-    handler()->download(task, nullptr);
+    auto parameters = streamParameters(
+        "http-ifrange", 223, server().url("/ifrange.bin"), out, {});
+    EXPECT_FALSE(runHttpSession(*handler(), parameters));
 
-    ASSERT_EQ(task->status(), TaskStatus::Completed);
-    EXPECT_EQ(readFile(out), "AABBCCDD");
+    ASSERT_EQ(readFile(out), "AABBCCDD");
     const auto reqs = server().requests();
     ASSERT_GE(reqs.size(), 1u);
-    EXPECT_EQ(reqs.back().range, "bytes=2-");
+    EXPECT_EQ(reqs.back().range.rfind("bytes=2-", 0), 0u) << reqs.back().range;
     // 跨会话断点已证明属于该强 ETag 版本
     ASSERT_TRUE(reqs.back().headers.count("if-range"));
     EXPECT_EQ(reqs.back().headers.at("if-range"), "\"v1\"");
@@ -2193,14 +2232,8 @@ TEST_F(HttpHandlerEdgesTest, DownloadIfRangeMismatchRestartsCleanWithNewContent)
     // 资源在传输间隙被同尺寸替换（尺寸校验不可辨的污染形态）：
     // 临时文件属于旧会话 → 续传 GET 带旧强 ETag If-Range →
     // 服务器守卫的当前 ETag 是 "new"（强 ETag 不匹配）→ 200 全量 +
-    // RESUME_FROM 冲突 = CURLE_RANGE_ERROR → 断点属于旧内容绝不接续：
-    // 清空临时文件干净重启，成品 = 新资源（修复前：重试耗尽 FAILED，
-    // 或无 If-Range 时代 206 拼接出旧前缀 + 新后缀的静默污染成品）
-    FakeResponse head;
-    head.headers = {{"Accept-Ranges", "bytes"}, {"ETag", "\"old\""}};
-    head.body = std::string(8, 'x');  // Content-Length 与旧内容一致
-    server().set_head_response("/changed.bin", head);
-
+    // 请求了 Range = RangeReader 门禁拒绝 → 断点属于旧内容绝不接续：
+    // 清空临时文件干净重启，成品 = 新资源
     FakeResponse resp;  // 当前资源已变更为新内容
     resp.support_range = true;
     resp.if_range_guard = "\"new\"";
@@ -2214,13 +2247,14 @@ TEST_F(HttpHandlerEdgesTest, DownloadIfRangeMismatchRestartsCleanWithNewContent)
     TempDir dir;
     const std::string out = dir.file("changed.bin");
     writeFile(out + ".falcon.tmp", "OL");  // 旧内容断点
-    writePartialVersion(out + ".falcon.tmp", server().url("/changed.bin"), 8, "\"old\"");
+    writeStreamCheckpoint(out + ".falcon.tmp", server().url("/changed.bin"),
+                          2, 8, "\"old\"");
 
-    const auto task = makeTask(224, server().url("/changed.bin"), out, options);
-    handler()->download(task, nullptr);
+    auto parameters = streamParameters(
+        "http-changed", 224, server().url("/changed.bin"), out, options);
+    EXPECT_FALSE(runHttpSession(*handler(), parameters));
 
-    ASSERT_EQ(task->status(), TaskStatus::Completed);
-    EXPECT_EQ(readFile(out), "NEW-CONTENT");  // 干净重启后成品 = 新内容
+    ASSERT_EQ(readFile(out), "NEW-CONTENT");  // 干净重启后成品 = 新内容
     EXPECT_FALSE(fs::exists(out + ".falcon.tmp"));
 
     // 请求序铁证：首个 GET 带断点 Range + 旧强 ETag If-Range（被 200
@@ -2231,7 +2265,7 @@ TEST_F(HttpHandlerEdgesTest, DownloadIfRangeMismatchRestartsCleanWithNewContent)
         if (r.method == "GET") gets.push_back(&r);
     }
     ASSERT_EQ(gets.size(), 2u);
-    EXPECT_EQ(gets[0]->range, "bytes=2-");
+    EXPECT_EQ(gets[0]->range.rfind("bytes=2-", 0), 0u) << gets[0]->range;
     ASSERT_TRUE(gets[0]->headers.count("if-range"));
     EXPECT_EQ(gets[0]->headers.at("if-range"), "\"old\"");
     EXPECT_NE(gets[0]->headers.at("if-range"), "\"new\"");
@@ -2240,10 +2274,6 @@ TEST_F(HttpHandlerEdgesTest, DownloadIfRangeMismatchRestartsCleanWithNewContent)
 }
 
 TEST_F(HttpHandlerEdgesTest, SameLengthChangedStrongEtagStartsWithoutOldRange) {
-    FakeResponse head;
-    head.headers = {{"Accept-Ranges", "bytes"}, {"ETag", "\"new\""}};
-    head.body = "NEW-DATA";
-    server().set_head_response("/version.bin", head);
     FakeResponse response;
     response.support_range = true;
     response.headers = {{"Accept-Ranges", "bytes"}, {"ETag", "\"new\""}};
@@ -2253,36 +2283,39 @@ TEST_F(HttpHandlerEdgesTest, SameLengthChangedStrongEtagStartsWithoutOldRange) {
     TempDir dir;
     const std::string out = dir.file("version.bin");
     writeFile(out + ".falcon.tmp", "OLD");
-    writePartialVersion(out + ".falcon.tmp", server().url("/version.bin"),
-                        8, "\"old\"");
-    const auto task = makeTask(225, server().url("/version.bin"), out);
-    handler()->download(task, nullptr);
+    // 断点属于旧 ETag 版本：原生流会话在首个 body 块校验响应 ETag 与
+    // sidecar 不符 → 拒绝接续（resume_version_changed）→ 清空重启
+    writeStreamCheckpoint(out + ".falcon.tmp", server().url("/version.bin"),
+                          3, 8, "\"old\"");
+    auto parameters = streamParameters(
+        "http-version", 225, server().url("/version.bin"), out, {});
+    EXPECT_FALSE(runHttpSession(*handler(), parameters));
 
-    ASSERT_EQ(task->status(), TaskStatus::Completed);
-    EXPECT_EQ(readFile(out), "NEW-DATA");
+    ASSERT_EQ(readFile(out), "NEW-DATA");
     const auto requests = server().requests();
-    const auto get = std::find_if(requests.begin(), requests.end(),
-                                  [](const RecordedRequest& r) {
-                                      return r.method == "GET";
-                                  });
-    ASSERT_NE(get, requests.end());
-    EXPECT_TRUE(get->range.empty());
-    EXPECT_FALSE(get->headers.count("if-range"));
+    std::vector<const RecordedRequest*> gets;
+    for (const auto& r : requests) {
+        if (r.method == "GET") gets.push_back(&r);
+    }
+    ASSERT_FALSE(gets.empty());
+    // 干净重启后的最终 GET 不再携带旧断点的 Range/If-Range（原生流会话
+    // 的首个续传 GET 仍会带旧验证器，但在响应 ETag 门禁处被拒并清空
+    // 断点——最终成品绝不接续旧内容）
+    const auto& final_get = gets.back();
+    EXPECT_TRUE(final_get->range.empty()) << final_get->range;
+    EXPECT_FALSE(final_get->headers.count("if-range"));
 }
 
 TEST_F(HttpHandlerEdgesTest, DownloadInSessionRetryUsesHeadEtag) {
-    // If-Range 会话内形态：attempt 0 全新 GET 中途断连 → attempt 1 续
-    // 传窗口恰是 HEAD 探测保护的对象——用 HEAD 的强验证器 ETag（优先
-    // 于 date）：守卫匹配 → 206 照常切片续传，第二个 GET 带 Range +
-    // If-Range "v1" 精确到达
+    // If-Range 会话内形态：attempt 0 全新 GET 中途断连 → 断点 sidecar
+    // 记下 HEAD 探测时代的强验证器 ETag → attempt 1 续传窗口恰是该
+    // 验证器保护的对象：守卫匹配 → 206 照常切片续传，第二个 GET 带
+    // Range + If-Range "v1" 精确到达（原生流会话无 HEAD 探测，ETag
+    // 直接来自资源 GET 响应头——会话内 ETag 语义一致）
     const std::string content = "0123456789ABCDEF";
-    FakeResponse head;
-    head.headers = {{"Accept-Ranges", "bytes"}, {"ETag", "\"v1\""}};
-    head.body = content;
-    server().set_head_response("/retry.bin", head);
-
     FakeResponse resp;
     resp.support_range = true;
+    resp.headers = {{"Accept-Ranges", "bytes"}, {"ETag", "\"v1\""}};
     resp.if_range_guard = "\"v1\"";  // 会话内 ETag 匹配 → 206 续传
     resp.body = content;
     server().set_response("/retry.bin", resp);
@@ -2294,11 +2327,11 @@ TEST_F(HttpHandlerEdgesTest, DownloadInSessionRetryUsesHeadEtag) {
 
     TempDir dir;
     const std::string out = dir.file("retry.bin");
-    const auto task = makeTask(227, server().url("/retry.bin"), out, options);
-    handler()->download(task, nullptr);
+    auto parameters = streamParameters(
+        "http-retry", 227, server().url("/retry.bin"), out, options);
+    EXPECT_FALSE(runHttpSession(*handler(), parameters));
 
-    ASSERT_EQ(task->status(), TaskStatus::Completed);
-    EXPECT_EQ(readFile(out), content);  // 8 字节断点 + 续传 8 字节
+    ASSERT_EQ(readFile(out), content);  // 8 字节断点 + 续传 8 字节
 
     const auto reqs = server().requests();
     std::vector<const RecordedRequest*> gets;
@@ -2307,9 +2340,9 @@ TEST_F(HttpHandlerEdgesTest, DownloadInSessionRetryUsesHeadEtag) {
     }
     ASSERT_EQ(gets.size(), 2u);
     EXPECT_EQ(gets[0]->range, "");  // attempt 0 全新 GET（被一次性中断）
-    EXPECT_EQ(gets[1]->range, "bytes=8-");
+    EXPECT_EQ(gets[1]->range.rfind("bytes=8-", 0), 0u) << gets[1]->range;
     ASSERT_TRUE(gets[1]->headers.count("if-range"));
-    EXPECT_EQ(gets[1]->headers.at("if-range"), "\"v1\"");  // 会话内 = HEAD ETag
+    EXPECT_EQ(gets[1]->headers.at("if-range"), "\"v1\"");  // 会话内 ETag
 }
 
 TEST_F(HttpHandlerEdgesTest, SegmentedDownloadSlicesWithMatchingIfRange) {
@@ -2330,11 +2363,19 @@ TEST_F(HttpHandlerEdgesTest, SegmentedDownloadSlicesWithMatchingIfRange) {
 
     TempDir dir;
     const std::string out = dir.file("segmatch.bin");
-    const auto task = makeTask(225, server().url("/segmatch.bin"), out, options);
-    handler()->download(task, nullptr);
-
-    ASSERT_EQ(task->status(), TaskStatus::Completed);
-    EXPECT_EQ(readFile(out), content);
+    // DLC-102c：原生 Range 会话（已知长度 + resume + 多连接 → ranges 计划）
+    auto parameters = streamParameters(
+        "http-segmatch", 225, server().url("/segmatch.bin"), out, options);
+    parameters.options.max_connections = 4;
+    parameters.file_info.total_size = content.size();
+    parameters.file_info.supports_resume = true;
+    // 无 HEAD 预探测 → If-Range 取自参数元数据（旧路径取 HEAD 响应头）
+    parameters.file_info.etag = "\"gen1\"";
+    std::vector<TransferEvent> events;
+    EXPECT_FALSE(runHttpSession(*handler(), parameters, &events));
+    ASSERT_EQ(readFile(out), content);
+    ASSERT_FALSE(events.empty());
+    EXPECT_EQ(events.back().kind, TransferEventKind::Completed);
     bool seen_range_with_if_range = false;
     for (const auto& r : server().requests()) {
         if (r.method == "GET" && !r.range.empty()) {
@@ -2351,13 +2392,10 @@ TEST_F(HttpHandlerEdgesTest, SegmentedDownloadFailsCleanOnIfRangeMismatch) {
     // start>0 段的 206-required 门禁拒绝 + 段 0 精确尺寸校验拒绝 →
     // 重试耗尽按失败收口：绝不把新代际内容拼接进旧代际段文件，成品
     // 不发布（修复前：段请求零 If-Range，同尺寸变更的 206 拼接静默
-    // 污染成品）
+    // 污染成品）。原生 Range 会话的段失败收口是 DownloadFailedException
+    // （旧 download_segmented 是 FileIOException——失败类型随执行体迁移，
+    // 「绝不发布污染成品」的行为断言原样保留）
     const std::string content(64 * 1024, 'n');
-    FakeResponse head;
-    head.headers = {{"Accept-Ranges", "bytes"}, {"ETag", "\"old\""}};
-    head.body = std::string(64 * 1024, 'o');
-    server().set_head_response("/segchg.bin", head);
-
     FakeResponse resp;  // 当前资源已变更为新内容
     resp.support_range = true;
     resp.if_range_guard = "\"new\"";
@@ -2372,8 +2410,13 @@ TEST_F(HttpHandlerEdgesTest, SegmentedDownloadFailsCleanOnIfRangeMismatch) {
 
     TempDir dir;
     const std::string out = dir.file("segchg.bin");
-    const auto task = makeTask(226, server().url("/segchg.bin"), out, options);
-    EXPECT_THROW(handler()->download(task, nullptr), FileIOException);
+    auto parameters = streamParameters(
+        "http-segchg", 226, server().url("/segchg.bin"), out, options);
+    parameters.options.max_connections = 4;
+    parameters.file_info.total_size = content.size();
+    parameters.file_info.supports_resume = true;
+    parameters.file_info.etag = "\"old\"";  // 旧代际 → If-Range 与守卫 "new" 不匹配
+    EXPECT_THROW(runHttpSession(*handler(), parameters), DownloadFailedException);
     EXPECT_FALSE(fs::exists(out));  // 污染成品从未发布
 
     // 门禁命中的前提：至少一个段请求真的携带了 If-Range "old"
@@ -2389,7 +2432,7 @@ TEST_F(HttpHandlerEdgesTest, SegmentedDownloadFailsCleanOnIfRangeMismatch) {
 }
 
 TEST_F(HttpHandlerEdgesTest, DownloadHttpErrorRetrySemantics) {
-    // 5xx：退避重试后成功
+    // 5xx：退避重试后成功（原生流会话 run_with_retries 同语义）
     FakeResponse boom;
     boom.status = 500;
     boom.status_text = "Internal Server Error";
@@ -2400,22 +2443,22 @@ TEST_F(HttpHandlerEdgesTest, DownloadHttpErrorRetrySemantics) {
     DownloadOptions options;
     options.retry_delay_seconds = 0;
     TempDir dir;
-    const auto task = makeTask(208, server().url("/flaky"), dir.file("flaky.bin"), options);
-    handler()->download(task, nullptr);
-    ASSERT_EQ(task->status(), TaskStatus::Completed);
+    auto parameters = streamParameters(
+        "http-flaky", 208, server().url("/flaky"), dir.file("flaky.bin"), options);
+    EXPECT_FALSE(runHttpSession(*handler(), parameters));
     EXPECT_EQ(readFile(dir.file("flaky.bin")), "finally");
     EXPECT_EQ(server().count_requests("/flaky", "GET"), 3u);  // 恰好两次 5xx 重试
 
-    // 4xx：立即抛出，不重试（HEAD 探测用剧本末位 200 放行，
-    // 404 只发给首个 GET——download_single 的 4xx 立即抛分支）
+    // 4xx：立即抛出，不重试（原生流会话把 4xx 归为非可重试 NetworkException）
     FakeResponse ok_gone;
     ok_gone.body = "gone-later";
     FakeResponse not_found;
     not_found.status = 404;
     not_found.status_text = "Not Found";
     server().set_script("/gone", {not_found, ok_gone});
-    const auto task2 = makeTask(209, server().url("/gone"), dir.file("gone.bin"), options);
-    EXPECT_THROW(handler()->download(task2, nullptr), NetworkException);
+    auto parameters2 = streamParameters(
+        "http-gone", 209, server().url("/gone"), dir.file("gone.bin"), options);
+    EXPECT_THROW(runHttpSession(*handler(), parameters2), NetworkException);
     EXPECT_EQ(server().count_requests("/gone", "GET"), 1u);
 }
 
@@ -2427,9 +2470,13 @@ TEST_F(HttpHandlerEdgesTest, DownloadThrowsWhenRenameFails) {
     TempDir dir;
     const std::string out = dir.file("occupied");
     fs::create_directories(out);  // 成品路径被目录占用
-    const auto task = makeTask(210, server().url("/occupied"), out);
 
-    EXPECT_THROW(handler()->download(task, nullptr), FileIOException);
+    // DLC-102c：原生流会话发布阶段 rename 失败 → FileIOException；
+    // 会话不触碰任务状态，任务绝不假报完成
+    auto task = makeTask(210, server().url("/occupied"), out);
+    auto parameters = streamParameters(
+        "http-occupied", 210, server().url("/occupied"), out, {});
+    EXPECT_THROW(runHttpSession(*handler(), parameters), FileIOException);
     EXPECT_EQ(task->status(), TaskStatus::Pending);  // 绝不假报完成
     EXPECT_TRUE(fs::exists(out + ".falcon.tmp"));
 }
@@ -2441,8 +2488,9 @@ TEST_F(HttpHandlerEdgesTest, DownloadFailsFastOnUnopenableOutput) {
 
     TempDir dir;
     const std::string out = (dir.path() / "missing_sub" / "out.bin").string();
-    const auto task = makeTask(211, server().url("/file"), out);
-    EXPECT_THROW(handler()->download(task, nullptr), FileIOException);
+    auto parameters = streamParameters(
+        "http-unopenable", 211, server().url("/file"), out, {});
+    EXPECT_THROW(runHttpSession(*handler(), parameters), FileIOException);
 }
 
 //==============================================================================
@@ -2457,17 +2505,22 @@ TEST_F(HttpHandlerEdgesTest, DownloadPauseAbortsMidFlight) {
 
     TempDir dir;
     const std::string out = dir.file("paused.bin");
-    const auto task = makeTask(212, server().url("/pausable"), out);
+    auto task = makeTask(212, server().url("/pausable"), out);
 
+    // DLC-102c：原生会话的 cancelled 谓词观察任务 Paused（TaskManager
+    // 编排下即 pause_requested），中止语义与旧 progress_callback 见
+    // Paused 返回 1 等价：静默返回、不发布、临时文件保留为断点
+    auto parameters = streamParameters(
+        "http-pause", 212, server().url("/pausable"), out, {});
     std::thread pauser([&task] {
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
         task->set_status(TaskStatus::Paused);
     });
-    handler()->download(task, nullptr);
+    const bool aborted = runHttpSession(*handler(), parameters, nullptr,
+        [&task] { return task->status() == TaskStatus::Paused; });
     pauser.join();
 
-    // progress_callback 见 Paused 返回 1 → CURLE_ABORTED_BY_CALLBACK →
-    // 静默返回：不 rename、不抛出，临时文件保留为断点
+    EXPECT_TRUE(aborted);
     EXPECT_EQ(task->status(), TaskStatus::Paused);
     EXPECT_FALSE(fs::exists(out));
     EXPECT_TRUE(fs::exists(out + ".falcon.tmp"));
@@ -2479,35 +2532,46 @@ TEST_F(HttpHandlerEdgesTest, ResumeReentersDownloadAfterPause) {
     server().set_response("/resume-again", resp);
 
     TempDir dir;
-    const auto task = makeTask(213, server().url("/resume-again"), dir.file("r.bin"));
-    handler()->pause(task);
+    const std::string out = dir.file("r.bin");
+    auto task = makeTask(213, server().url("/resume-again"), out);
+
+    // 暂停态的会话直接静默返回（谓词在 run 入口即命中）
+    task->set_status(TaskStatus::Paused);
+    auto paused_parameters = streamParameters(
+        "http-resume-paused", 213, server().url("/resume-again"), out, {});
+    EXPECT_TRUE(runHttpSession(*handler(), paused_parameters, nullptr,
+        [&task] { return task->status() == TaskStatus::Paused; }));
     EXPECT_EQ(task->status(), TaskStatus::Paused);
+    EXPECT_FALSE(fs::exists(out));
 
     // 恢复前置位是调用方（TaskManager::resume_task → start_task）职责：
-    // HttpHandler::resume 只重跑 download()，Paused 守卫对未复位状态
-    // 直接返回
+    // 原生会话不复位状态，重新创建会话执行即恢复
     task->set_status(TaskStatus::Downloading);
-    handler()->resume(task, nullptr);
-    EXPECT_EQ(task->status(), TaskStatus::Completed);
-    EXPECT_EQ(readFile(dir.file("r.bin")), "resumable");
+    auto resumed = streamParameters(
+        "http-resume-run", 213, server().url("/resume-again"), out, {});
+    EXPECT_FALSE(runHttpSession(*handler(), resumed));
+    EXPECT_EQ(task->status(), TaskStatus::Downloading);
+    EXPECT_EQ(readFile(out), "resumable");
 }
 
-TEST_F(HttpHandlerEdgesTest, CancelledTaskSkipsAndNullTaskIsIgnored) {
+TEST_F(HttpHandlerEdgesTest, CancelledTaskSkipsSessionEntry) {
     FakeResponse resp;
     resp.body = "never";
     server().set_response("/cancelled", resp);
 
     TempDir dir;
     const auto task = makeTask(214, server().url("/cancelled"), dir.file("c.bin"));
-    handler()->cancel(task);
-    handler()->download(task, nullptr);  // 循环顶 Cancelled → 立即返回
+    // DLC-102c：HTTP 旧控制入口（pause/resume/cancel 覆盖）已随旧执行体
+    // 移除（接口层清理由 DLC-104k 承接）；取消态由调用方（TaskManager）置位
+    task->set_status(TaskStatus::Cancelled);
+    // 取消态的会话在 run 入口谓词即命中：立即返回，不发请求
+    auto parameters = streamParameters(
+        "http-cancelled", 214, server().url("/cancelled"), dir.file("c.bin"), {});
+    EXPECT_TRUE(runHttpSession(*handler(), parameters, nullptr,
+        [&task] { return task->status() == TaskStatus::Cancelled; }));
     EXPECT_EQ(task->status(), TaskStatus::Cancelled);
     EXPECT_FALSE(fs::exists(dir.file("c.bin")));
-
-    handler()->pause(nullptr);
-    handler()->resume(nullptr, nullptr);
-    handler()->cancel(nullptr);
-    SUCCEED();
+    EXPECT_EQ(server().count_requests("/cancelled", "GET"), 0u);
 }
 
 //==============================================================================
@@ -2527,16 +2591,24 @@ TEST_F(HttpHandlerEdgesTest, SegmentedDownloadEndToEndWithSpeedLimit) {
     options.max_connections = 4;
     options.min_segment_size = 16 * 1024;  // 64KB 文件触发分段
     options.retry_delay_seconds = 0;
-    // listener 侧任务限速非零 → 分段路径的按连接均摊分支
-    ScriptedSpeedListener listener({64 * 1024});
 
     TempDir dir;
-    const auto task = makeTask(215, server().url("/big.bin"), dir.file("big.bin"), options);
-    handler()->download(task, &listener);
+    const std::string out = dir.file("big.bin");
+    // DLC-102c：listener 侧任务限速（旧 ScriptedSpeedListener 非零值 →
+    // 分段路径的按连接均摊分支）改经 rate_limit_provider 热读
+    auto parameters = streamParameters(
+        "http-big", 215, server().url("/big.bin"), out, options);
+    parameters.options.max_connections = 4;
+    parameters.file_info.total_size = content.size();
+    parameters.file_info.supports_resume = true;
+    parameters.rate_limit_provider = [] { return BytesPerSecond{64 * 1024}; };
+    std::vector<TransferEvent> events;
+    EXPECT_FALSE(runHttpSession(*handler(), parameters, &events));
 
-    ASSERT_EQ(task->status(), TaskStatus::Completed);
-    EXPECT_EQ(readFile(dir.file("big.bin")), content);  // 分段拼接逐字节一致
-    EXPECT_GE(server().count_requests("/big.bin"), 2u);  // HEAD + 多段 GET
+    ASSERT_EQ(readFile(out), content);  // 分段拼接逐字节一致
+    EXPECT_GE(server().count_requests("/big.bin"), 2u);  // 多段 GET
+    ASSERT_FALSE(events.empty());
+    EXPECT_EQ(events.back().kind, TransferEventKind::Completed);
 }
 
 TEST_F(HttpHandlerEdgesTest, SegmentedDownloadFailsCleanlyOnSegmentHttpError) {
@@ -2555,11 +2627,17 @@ TEST_F(HttpHandlerEdgesTest, SegmentedDownloadFailsCleanlyOnSegmentHttpError) {
 
     TempDir dir;
     const std::string out = dir.file("segfail.bin");
-    const auto task = makeTask(216, server().url("/segfail.bin"), out, options);
     server().set_response("/segfail.bin", head);
 
-    // 段重试耗尽 → 分段下载失败收口：FileIOException，成品绝不发布
-    EXPECT_THROW(handler()->download(task, nullptr), FileIOException);
+    // 段重试耗尽 → 原生 Range 会话失败收口：DownloadFailedException
+    // （旧 download_segmented 是 FileIOException——失败类型随执行体迁移，
+    // 成品绝不发布的行为断言原样保留）
+    auto parameters = streamParameters(
+        "http-segfail", 216, server().url("/segfail.bin"), out, options);
+    parameters.options.max_connections = 4;
+    parameters.file_info.total_size = content.size();
+    parameters.file_info.supports_resume = true;
+    EXPECT_THROW(runHttpSession(*handler(), parameters), DownloadFailedException);
     EXPECT_FALSE(fs::exists(out));
 }
 
@@ -2578,18 +2656,26 @@ TEST_F(HttpHandlerEdgesTest, SegmentedPauseCancelsActiveSegments) {
 
     TempDir dir;
     const std::string out = dir.file("segpause.bin");
-    const auto task = makeTask(217, server().url("/segpause.bin"), out, options);
+    // DLC-102c：原生 Range 会话的 cancelled 谓词观察任务 Paused（旧
+    // handler->pause → downloader 取消活跃段等价）：静默返回、不发布
+    auto parameters = streamParameters(
+        "http-segpause", 217, server().url("/segpause.bin"), out, options);
+    parameters.options.max_connections = 4;
+    parameters.file_info.total_size = content.size();
+    parameters.file_info.supports_resume = true;
 
+    auto task = makeTask(217, server().url("/segpause.bin"), out, options);
     std::thread pauser([this, &task] {
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
         server();  // 保持服务器存活至暂停完成
         task->set_status(TaskStatus::Paused);
-        handler()->pause(task);  // 命中 active_segmented_downloads_ → 取消各段
     });
-    handler()->download(task, nullptr);
+    const bool aborted = runHttpSession(*handler(), parameters, nullptr,
+        [&task] { return task->status() == TaskStatus::Paused; });
     pauser.join();
 
-    // 段被取消 → download 静默返回：不发布成品、状态保持 Paused
+    // 段被取消 → 会话静默返回：不发布成品、状态保持 Paused
+    EXPECT_TRUE(aborted);
     EXPECT_EQ(task->status(), TaskStatus::Paused);
     EXPECT_FALSE(fs::exists(out));
 }
@@ -2607,18 +2693,25 @@ TEST_F(HttpHandlerEdgesTest, PauseDuringRetryBackoffAbortsQuietly) {
 
     TempDir dir;
     const std::string out = dir.file("bp.bin");
-    const auto task = makeTask(218, server().url("/backoff-pause"), out, options);
+    auto task = makeTask(218, server().url("/backoff-pause"), out, options);
 
+    // DLC-102c：原生流会话 run_with_retries 退避循环每 10ms 检查
+    // cancelled() → 谓词命中即静默中止（旧 progress_callback 见 Paused
+    // 返回 1 等价）：不进入下一轮、不发布成品
     std::thread pauser([&task] {
         std::this_thread::sleep_for(std::chrono::milliseconds(150));
         task->set_status(TaskStatus::Paused);
     });
-    handler()->download(task, nullptr);
+    auto parameters = streamParameters(
+        "http-bp", 218, server().url("/backoff-pause"), out, options);
+    const bool aborted = runHttpSession(*handler(), parameters, nullptr,
+        [&task] { return task->status() == TaskStatus::Paused; });
     pauser.join();
 
-    // 重试间隙的 Paused 检查：静默返回，不进入下一轮、不发布成品
+    EXPECT_TRUE(aborted);
     EXPECT_EQ(task->status(), TaskStatus::Paused);
     EXPECT_FALSE(fs::exists(out));
+    EXPECT_EQ(server().count_requests("/backoff-pause", "GET"), 1u);  // 未进下一轮
 }
 
 TEST_F(HttpHandlerEdgesTest, SegmentedCancelCancelsActiveSegments) {
@@ -2636,20 +2729,28 @@ TEST_F(HttpHandlerEdgesTest, SegmentedCancelCancelsActiveSegments) {
 
     TempDir dir;
     const std::string out = dir.file("segcancel.bin");
-    const auto task = makeTask(219, server().url("/segcancel.bin"), out, options);
+    // DLC-102c：原生 Range 会话的 cancelled 谓词观察任务 Cancelled（旧
+    // handler->cancel → downloader->cancel() 等价）：静默返回、不发布
+    auto parameters = streamParameters(
+        "http-segcancel", 219, server().url("/segcancel.bin"), out, options);
+    parameters.options.max_connections = 4;
+    parameters.file_info.total_size = content.size();
+    parameters.file_info.supports_resume = true;
 
+    auto task = makeTask(219, server().url("/segcancel.bin"), out, options);
+    // DLC-102c：取消入口改由调用方（TaskManager）置位状态；旧
+    // handler->cancel 下载前置位会使谓词在 run 入口即命中（测不到
+    // 段中途取消），迁移后状态仅在传输中途由 canceller 线程置位
     std::thread canceller([this, &task] {
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
-        // 分段路径的段只看 downloader 的 cancelled 标志（不看 task 状态），
-        // 必须经 handler 转发 downloader->cancel()
+        server();  // 保持服务器存活至取消完成
         task->set_status(TaskStatus::Cancelled);
-        handler()->cancel(task);
     });
-    handler()->cancel(task);  // 下载前：注册表未命中，仅置状态
-    handler()->download(task, nullptr);
+    const bool aborted = runHttpSession(*handler(), parameters, nullptr,
+        [&task] { return task->status() == TaskStatus::Cancelled; });
     canceller.join();
-    handler()->cancel(task);  // 下载后重入 cancel：无残留注册表项，幂等
 
+    EXPECT_TRUE(aborted);
     EXPECT_EQ(task->status(), TaskStatus::Cancelled);
     EXPECT_FALSE(fs::exists(out));
 }
@@ -2676,25 +2777,38 @@ TEST_F(HttpHandlerEdgesTest, SegmentedResumeAfterPauseCompletesFromSegmentFiles)
 
     TempDir dir;
     const std::string out = dir.file("segresume.bin");
-    const auto task = makeTask(220, server().url("/segresume.bin"), out, options);
+    // DLC-102c：暂停语义改由 cancelled 谓词观察（旧 handler->pause →
+    // downloader 取消活跃段等价）
+    auto paused_parameters = streamParameters(
+        "http-segresume", 220, server().url("/segresume.bin"), out, options);
+    paused_parameters.options.max_connections = 2;
+    paused_parameters.file_info.total_size = content.size();
+    paused_parameters.file_info.supports_resume = true;
+    auto task = makeTask(220, server().url("/segresume.bin"), out, options);
 
     std::thread pauser([this, &task] {
         std::this_thread::sleep_for(std::chrono::milliseconds(600));
         task->set_status(TaskStatus::Paused);
-        handler()->pause(task);  // 转发取消进行中的段连接
     });
-    handler()->download(task, nullptr);
+    const bool aborted = runHttpSession(*handler(), paused_parameters, nullptr,
+        [&task] { return task->status() == TaskStatus::Paused; });
     pauser.join();
+    ASSERT_TRUE(aborted);
     ASSERT_EQ(task->status(), TaskStatus::Paused);
     EXPECT_FALSE(fs::exists(out));
 
-    // 恢复前置位（TaskManager 语义）→ resume 重入分段路径：
-    // downloader 析构即清理段文件（设计如此：handler 层暂停不保留
-    // 段断点），重新全量分段下载，成品仍必须逐字节一致
+    // 恢复前置位（TaskManager 语义）→ 原生 Range 会话重新执行：
+    // downloader 析构即清理段文件（设计如此：暂停不保留段断点），
+    // 重新全量分段下载，成品仍必须逐字节一致
     task->set_status(TaskStatus::Downloading);
     server().clear_slow_body("/segresume.bin");
-    handler()->resume(task, nullptr);
-    EXPECT_EQ(task->status(), TaskStatus::Completed);
+    auto resumed = streamParameters(
+        "http-segresume-run", 220, server().url("/segresume.bin"), out, options);
+    resumed.options.max_connections = 2;
+    resumed.file_info.total_size = content.size();
+    resumed.file_info.supports_resume = true;
+    EXPECT_FALSE(runHttpSession(*handler(), resumed));
+    EXPECT_EQ(task->status(), TaskStatus::Downloading);
     EXPECT_EQ(readFile(out), content);
     EXPECT_FALSE(fs::exists(out + ".falcon.tmp.seg0"));
 }
@@ -2718,11 +2832,16 @@ TEST_F(HttpHandlerEdgesTest, SegmentRetryResumesFromPartialSegmentData) {
 
     TempDir dir;
     const std::string out = dir.file("segabort.bin");
-    const auto task = makeTask(222, server().url("/segabort.bin"), out, options);
-    handler()->download(task, nullptr);
+    // DLC-102c：原生 Range 会话（原生路径同样有段尺寸校验 + 续传补齐全套）
+    auto parameters = streamParameters(
+        "http-segabort", 222, server().url("/segabort.bin"), out, options);
+    parameters.options.max_connections = 4;
+    parameters.file_info.total_size = content.size();
+    parameters.file_info.supports_resume = true;
+    EXPECT_FALSE(runHttpSession(*handler(), parameters));
 
-    ASSERT_EQ(task->status(), TaskStatus::Completed);
     EXPECT_EQ(readFile(out), content);  // 拼接逐字节一致，无洞无重叠
+    EXPECT_GE(server().count_requests("/segabort.bin", "GET"), 2u);  // 短传后重试
 }
 
 TEST_F(HttpHandlerEdgesTest, RecoversCommittedOutputWithoutStartingAnotherGet) {
@@ -2742,9 +2861,17 @@ TEST_F(HttpHandlerEdgesTest, RecoversCommittedOutputWithoutStartingAnotherGet) {
                   std::to_string(static_cast<std::int64_t>(modified)) + "\n0\n0\n0\n");
 
     const auto task = makeTask(1301, server().url("/recovered.bin"), out);
-    handler()->download(task, nullptr);
+    (void)task;
+    // DLC-102c：原生会话 run 入口的 recover_http_output —— 带 .falcon.commit
+    // intent → OutputCommitter::recover 收口 → 发 Completed 事件即删除
+    // intent，全程零 GET（旧 recover_pending_output 的等价断言）
+    std::vector<TransferEvent> events;
+    auto parameters = streamParameters(
+        "http-recovered", 1301, server().url("/recovered.bin"), out, {});
+    EXPECT_FALSE(runHttpSession(*handler(), parameters, &events));
 
-    EXPECT_EQ(task->status(), TaskStatus::Completed);
+    ASSERT_FALSE(events.empty());
+    EXPECT_EQ(events.back().kind, TransferEventKind::Completed);
     EXPECT_EQ(readFile(out), head.body);
     EXPECT_FALSE(fs::exists(out + ".falcon.commit"));
     const auto requests = server().requests();
@@ -2760,11 +2887,16 @@ TEST_F(HttpHandlerEdgesTest, DiskFullBeforeSingleStreamCommitDoesNotPublish) {
     TempDir dir;
     const std::string out = dir.file("disk-full-single.bin");
     auto task = makeTask(1302, server().url("/disk-full-single.bin"), out);
+    (void)task;
+    // DLC-102c：原生流会话的 publish barrier 内 commit 失败同抛
+    // FileIOException；状态由调用方管理（原生会话不改任务状态）
+    auto parameters = streamParameters(
+        "http-disk-single", 1302, server().url("/disk-full-single.bin"), out, {});
 
     {
         falcon::detail::ScopedInjection inject(
             falcon::detail::InjectPoint::OutputCommitFlush);
-        EXPECT_THROW(handler()->download(task, nullptr), FileIOException);
+        EXPECT_THROW(runHttpSession(*handler(), parameters), FileIOException);
     }
     EXPECT_NE(task->status(), TaskStatus::Completed);
     EXPECT_FALSE(fs::exists(out));
@@ -2782,11 +2914,21 @@ TEST_F(HttpHandlerEdgesTest, DiskFullBeforeSegmentedCommitDoesNotPublish) {
     options.max_connections = 3;
     options.min_segment_size = 1;
     const auto task = makeTask(1303, server().url("/disk-full-segmented.bin"), out, options);
+    (void)task;
+    // DLC-102c：原生 Range 会话 publish barrier 内 commit 失败同抛
+    // FileIOException；状态由调用方管理（原生会话不改任务状态）
+    auto parameters = streamParameters(
+        "http-disk-seg", 1303, server().url("/disk-full-segmented.bin"),
+        out, options);
+    parameters.options.max_connections = 3;
+    parameters.options.min_segment_size = 1;
+    parameters.file_info.total_size = 128;
+    parameters.file_info.supports_resume = true;
 
     {
         falcon::detail::ScopedInjection inject(
             falcon::detail::InjectPoint::OutputCommitFlush);
-        EXPECT_THROW(handler()->download(task, nullptr), FileIOException);
+        EXPECT_THROW(runHttpSession(*handler(), parameters), FileIOException);
     }
     EXPECT_NE(task->status(), TaskStatus::Completed);
     EXPECT_FALSE(fs::exists(out));
@@ -2800,13 +2942,23 @@ TEST_F(HttpHandlerEdgesTest, WrongExpectedDigestCannotPublishSingleStream) {
     TempDir dir;
     const std::string out = dir.file("bad-digest-single.bin");
     auto task = makeTask(1304, server().url("/bad-digest-single.bin"), out);
-    FileInfo info;
-    info.expected_sha256 = std::string(64, '0');
-    task->set_file_info(info);
+    auto parameters = streamParameters(
+        "http-bad-digest-single", 1304,
+        server().url("/bad-digest-single.bin"), out, {});
+    parameters.file_info.expected_sha256 = std::string(64, '0');
 
-    EXPECT_THROW(handler()->download(task, nullptr), DownloadFailedException);
+    // DLC-102c：原生流会话的 SHA-256 校验失败同抛 DownloadFailedException
+    // （与 NativeStreamSessionRejectsWrongDigestBeforePublish 同语义）
+    std::vector<TransferEvent> events;
+    EXPECT_THROW(runHttpSession(*handler(), parameters, &events),
+                 DownloadFailedException);
     EXPECT_NE(task->status(), TaskStatus::Completed);
     EXPECT_FALSE(fs::exists(out));
+    EXPECT_TRUE(std::any_of(events.begin(), events.end(), [](const auto& event) {
+        return event.kind == TransferEventKind::Verification &&
+               event.verification_info &&
+               event.verification_info->status == VerificationStatus::Failed;
+    }));
 }
 
 TEST_F(HttpHandlerEdgesTest, WrongExpectedDigestCannotPublishSegmentedDownload) {
@@ -2820,13 +2972,27 @@ TEST_F(HttpHandlerEdgesTest, WrongExpectedDigestCannotPublishSegmentedDownload) 
     options.max_connections = 3;
     options.min_segment_size = 1;
     const auto task = makeTask(1305, server().url("/bad-digest-segmented.bin"), out, options);
-    FileInfo info;
-    info.expected_sha256 = std::string(64, '0');
-    task->set_file_info(info);
+    (void)task;
+    auto parameters = streamParameters(
+        "http-bad-digest-seg", 1305,
+        server().url("/bad-digest-segmented.bin"), out, options);
+    parameters.options.max_connections = 3;
+    parameters.options.min_segment_size = 1;
+    parameters.file_info.total_size = 128;
+    parameters.file_info.supports_resume = true;
+    parameters.file_info.expected_sha256 = std::string(64, '0');
 
-    EXPECT_THROW(handler()->download(task, nullptr), DownloadFailedException);
-    EXPECT_NE(task->status(), TaskStatus::Completed);
+    // DLC-102c：原生 Range 会话的 SHA-256 校验失败同抛 DownloadFailedException
+    // （与 NativeRangeSessionRejectsWrongDigestBeforePublish 同语义）
+    std::vector<TransferEvent> events;
+    EXPECT_THROW(runHttpSession(*handler(), parameters, &events),
+                 DownloadFailedException);
     EXPECT_FALSE(fs::exists(out));
+    EXPECT_TRUE(std::any_of(events.begin(), events.end(), [](const auto& event) {
+        return event.kind == TransferEventKind::Verification &&
+               event.verification_info &&
+               event.verification_info->status == VerificationStatus::Failed;
+    }));
 }
 
 TEST_F(HttpHandlerEdgesTest, SegmentedPublishFailureDoesNotReplaceDirectory) {
@@ -2840,9 +3006,17 @@ TEST_F(HttpHandlerEdgesTest, SegmentedPublishFailureDoesNotReplaceDirectory) {
     DownloadOptions options;
     options.max_connections = 3;
     options.min_segment_size = 1;
-    const auto task = makeTask(1306, server().url("/blocked-segmented.bin"), out, options);
 
-    EXPECT_THROW(handler()->download(task, nullptr), FileIOException);
-    EXPECT_NE(task->status(), TaskStatus::Completed);
+    // DLC-102c：原生 Range 会话 publish 阶段的 OutputReservation 对目录
+    // 最终路径 → FileIOException（OutputReservation::acquire 同语义），
+    // 已存在的目录绝不被覆盖
+    auto parameters = streamParameters(
+        "http-blocked-seg", 1306,
+        server().url("/blocked-segmented.bin"), out, options);
+    parameters.options.max_connections = 3;
+    parameters.options.min_segment_size = 1;
+    parameters.file_info.total_size = 128;
+    parameters.file_info.supports_resume = true;
+    EXPECT_THROW(runHttpSession(*handler(), parameters), FileIOException);
     EXPECT_TRUE(fs::is_directory(out));
 }

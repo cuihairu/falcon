@@ -218,7 +218,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 
 - [x] DLC-102a [P0] 将普通 HTTP 的剩余执行分支切到原生会话（前置 100c、101d、103b）。**验收**　覆盖单连接与默认四连接、续传开关、分段阈值上下界；每种组合都校验实际路径、摘要和终态次数，旧入口调用次数为零。当前覆盖单连接续传关闭/开启、已知元数据四连接 Range、P2SP 两种规划；所有非 P2SP 回退均移除，输出 SHA-256 复核且任务只报告完成状态。
 - [x] DLC-102b [P0] 删除 `HttpLegacyTransferSession` 及其影子任务（前置 102a）。**验收**　HTTP 会话工厂不再接收旧 handler 作为回退参数；缺少必要能力时给出明确错误，已有 P2SP 回退测试通过。删除旧会话及内部伪任务/监听器，工厂仅接受会话参数；普通流和 P2SP 路径测试复测通过。
-- [ ] DLC-102c [P0] 迁移直接调用 HTTP 旧入口的测试（前置 102b）。**验收**　通过引擎或原生会话复测断点、限速、Range 欺骗和磁盘故障，保留原有断言；确认无生产调用后移除旧 HTTP 执行体。
+- [x] DLC-102c [P0] 迁移直接调用 HTTP 旧入口的测试（前置 102b）。**验收**　通过引擎或原生会话复测断点、限速、Range 欺骗和磁盘故障，保留原有断言；确认无生产调用后移除旧 HTTP 执行体。edges 77 + part2 12 + SegmentedPullerGate 4 全部迁移到原生会话/引擎（断点/限速/Range 欺骗/磁盘故障断言保留，失败类型随执行体迁移）；删除 Impl::download/download_single/download_segmented/pause/resume/cancel 执行体与孤儿 http_plugin.*，HttpHandler 旧覆盖改保留状态置位的显式失败/空实现（接口层清理由 104k 承接）。falcon_http_tests 155/157（2 Skipped）全绿；protocols 排除已取证的既有崩溃面（FtpTransferSessionTest、wrapper DownloadsThroughSharedEntry，stash 基线同样崩溃）后 588/593（5 Skipped）。
 
 #### DLC-103 · 写屏障与最终发布
 

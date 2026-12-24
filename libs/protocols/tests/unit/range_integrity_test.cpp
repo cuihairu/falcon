@@ -283,16 +283,19 @@ TEST(RangeIntegrity, SinglePathResumeNeverPublishesCorruptFile) {
         temp.write(body.data(), 512);
     }
     // DLC-034 requires a content-version sidecar before partial bytes may be
-    // reused. Mirror what a real interrupted session wrote.
+    // reused. Mirror what a real interrupted session wrote. Native stream
+    // sessions persist a `.stream-checkpoint` (prefix total "scope" "etag",
+    // strong-ETag quoted) instead of the legacy `.version` sidecar — the old
+    // format is invisible to read_http_stream_checkpoint, so the resume
+    // prefix would be discarded and no Range request would ever leave.
     const auto url = server.url("/single_liar.bin");
     {
         const auto scope = falcon::FileHasher::calculate(
             url.data(), url.size(), falcon::HashAlgorithm::SHA256);
-        std::ofstream sidecar(temp_path.string() + ".version",
+        std::ofstream sidecar(temp_path.string() + ".stream-checkpoint",
                               std::ios::binary | std::ios::trunc);
-        sidecar << body.size() << ' ' << std::quoted(scope) << ' '
-                << std::quoted(std::string("etag:\"range-liar-fixture\""))
-                << '\n';
+        sidecar << 512 << ' ' << body.size() << ' ' << std::quoted(scope) << ' '
+                << std::quoted(std::string("\"range-liar-fixture\"")) << '\n';
     }
 
     auto task = engine.add_task(url, options);

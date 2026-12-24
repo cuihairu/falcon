@@ -495,6 +495,57 @@ TEST(SegmentedPullerLoopbackTest, BadSourceBytesFailTerminalVerification) {
 // ---------------------------------------------------------------------------
 
 #include "../../plugins/http/http_handler.hpp"
+#include <falcon/transfer_session.hpp>
+
+namespace {
+
+/// DLC-102c：原生会话执行辅助（edges common.hpp 同款语义的本地版）：
+/// create_session → Gate（收集+可选 FileInfo 锚）→ Emitter → run；
+/// run 抛出的异常原样上抛（EXPECT_THROW 用）。
+void runGateSession(HttpHandler& handler,
+                    const TransferSessionParameters& parameters,
+                    std::vector<TransferEvent>* collected,
+                    const std::function<void()>& on_file_info = {}) {
+    auto session = handler.create_session(parameters);
+    if (!session) throw std::logic_error("HTTP create_session returned null");
+    TransferEventGate gate(parameters.task, parameters.generation,
+        [&](const TransferEvent& event) {
+            if (collected) collected->push_back(event);
+            if (on_file_info && event.kind == TransferEventKind::FileInfo)
+                on_file_info();
+        });
+    TransferEventEmitter emitter(parameters.task, parameters.generation, gate);
+    TransferWriteBarrier writes;
+    const auto never = [] { return false; };
+    session->run(emitter, writes, std::function<bool()>(never));
+}
+
+/// 组装最小原生会话参数：单连接流式，URL/输出/选项来自测试形态。
+TransferSessionParameters gateParameters(const std::string& name,
+                                         TaskId id,
+                                         const std::string& url,
+                                         const std::string& output_path,
+                                         const DownloadOptions& options) {
+    TransferSessionParameters parameters;
+    parameters.task = TaskKey{name, id};
+    parameters.generation = 1;
+    parameters.url = url;
+    parameters.output_path = output_path;
+    parameters.options = options;
+    parameters.options.max_connections = 1;  // 强制单连接流式路径
+    parameters.file_info.url = url;
+    return parameters;
+}
+
+bool hasVerificationPassed(const std::vector<TransferEvent>& events) {
+    return std::any_of(events.begin(), events.end(), [](const auto& event) {
+        return event.kind == TransferEventKind::Verification &&
+               event.verification_info &&
+               event.verification_info->status == VerificationStatus::Passed;
+    });
+}
+
+}  // namespace
 
 TEST(SegmentedPullerGateTest, FlagOffTakesExistingPathEvenWithProvider) {
     falcon::testscripts::ScriptedHttpServer server;
@@ -522,27 +573,38 @@ TEST(SegmentedPullerGateTest, FlagOffTakesExistingPathEvenWithProvider) {
     options.output_filename = "out.bin";
     options.pull_multi_source = false;  // default off
     options.timeout_seconds = 10;
-    auto task = std::make_shared<DownloadTask>(11, server.url("/mirror.bin"),
-                                               options);
+    const std::string out = (fs::path(dir) / "out.bin").string();
+
+    // DLC-102c：原生单连接会话（原生路径同样只看 pull_multi_source 门禁；
+    // 无 HEAD 预探测，元数据由参数给出）。门禁关闭 → provider 全程被
+    // 忽略 → 单源路径字节级不变
     FileInfo info;
     info.url = server.url("/mirror.bin");
-    info.filename = "out.bin";
     info.total_size = std::string(kBody).size();
     info.supports_resume = true;
     info.expected_sha256 = sha256_hex_of(kBody);
-    task->set_file_info(info);
-    task->set_output_path((fs::path(dir) / "out.bin").string());
+    auto parameters = gateParameters(
+        "pull-gate-off", 11, server.url("/mirror.bin"), out, options);
+    parameters.file_info = info;
 
-    handler.download(task, nullptr);
-    EXPECT_EQ(task->status(), TaskStatus::Completed);
-    EXPECT_EQ(read_file_or_empty((fs::path(dir) / "out.bin").string()),
-              std::string(kBody));
-    // Flag-off still uses the legacy single-source path, but DLC-044 made
-    // integrity verification publish a snapshot whenever a caller digest is
-    // known. The gate behaviour is about source selection, not about hiding
-    // the unified verification result.
-    ASSERT_TRUE(task->get_verification().has_value());
-    EXPECT_EQ(task->get_verification()->status, VerificationStatus::Passed);
+    std::vector<TransferEvent> events;
+    runGateSession(handler, parameters, &events);
+
+    EXPECT_EQ(read_file_or_empty(out), std::string(kBody));
+    ASSERT_FALSE(events.empty());
+    EXPECT_EQ(events.back().kind, TransferEventKind::Completed);
+    // 门禁关闭 → create_session 直接给单连接流会话：不发 metadata
+    // planning 的 FileInfo 探测事件（provider 全程未被消费）
+    const bool saw_file_info = std::any_of(
+        events.begin(), events.end(), [](const auto& event) {
+            return event.kind == TransferEventKind::FileInfo;
+        });
+    EXPECT_FALSE(saw_file_info)
+        << "flag-off must take the direct single-source session path";
+    // 门禁关闭时 provider 不被消费：单源路径照常发统一验证快照
+    // （DLC-044：caller digest 已知 → 验证通过事件）
+    EXPECT_TRUE(hasVerificationPassed(events))
+        << "caller digest verification must publish through the single-source path";
     fs::remove_all(dir);
 }
 
@@ -570,21 +632,26 @@ TEST(SegmentedPullerGateTest, FlagOnWithoutHashTakesExistingPath) {
     options.output_filename = "out.bin";
     options.pull_multi_source = true;  // on, but no known sha256
     options.timeout_seconds = 10;
-    auto task = std::make_shared<DownloadTask>(12, server.url("/mirror.bin"),
-                                               options);
+    const std::string out = (fs::path(dir) / "out.bin").string();
+
+    // 无已知 sha256（§6.4 rule 3）→ 门禁必须走既有单源路径：
+    // 原生会话的 p2sp 分支要求 pull_multi_source + total_size>0 +
+    // supports_resume + sha256 十六进制齐备，缺 digest 即落单源
     FileInfo info;
     info.url = server.url("/mirror.bin");
-    info.filename = "out.bin";
     info.total_size = std::string(kBody).size();
     info.supports_resume = true;
-    info.expected_sha256.clear();  // unknown during download (§6.4 rule 3)
-    task->set_file_info(info);
-    task->set_output_path((fs::path(dir) / "out.bin").string());
+    info.expected_sha256.clear();
+    auto parameters = gateParameters(
+        "pull-gate-nohash", 12, server.url("/mirror.bin"), out, options);
+    parameters.file_info = info;
 
-    handler.download(task, nullptr);
-    EXPECT_EQ(task->status(), TaskStatus::Completed);
-    EXPECT_EQ(read_file_or_empty((fs::path(dir) / "out.bin").string()),
-              std::string(kBody));
+    std::vector<TransferEvent> events;
+    runGateSession(handler, parameters, &events);
+
+    EXPECT_EQ(read_file_or_empty(out), std::string(kBody));
+    ASSERT_FALSE(events.empty());
+    EXPECT_EQ(events.back().kind, TransferEventKind::Completed);
     fs::remove_all(dir);
 }
 
@@ -612,21 +679,26 @@ TEST(SegmentedPullerGateTest, FlagOnSingleSourceTakesExistingPath) {
     options.output_filename = "out.bin";
     options.pull_multi_source = true;
     options.timeout_seconds = 10;
-    auto task = std::make_shared<DownloadTask>(13, server.url("/mirror.bin"),
-                                               options);
+    const std::string out = (fs::path(dir) / "out.bin").string();
+
+    // provider 空 → 聚合后池只剩任务 URL → 单源路径：
+    // create_session 的 p2sp 分支要求 sources 非空（聚合后仍为空 →
+    // make_http_transfer_session 落回单源会话）
     FileInfo info;
     info.url = server.url("/mirror.bin");
-    info.filename = "out.bin";
     info.total_size = std::string(kBody).size();
     info.supports_resume = true;
     info.expected_sha256 = sha256_hex_of(kBody);
-    task->set_file_info(info);
-    task->set_output_path((fs::path(dir) / "out.bin").string());
+    auto parameters = gateParameters(
+        "pull-gate-single", 13, server.url("/mirror.bin"), out, options);
+    parameters.file_info = info;
 
-    handler.download(task, nullptr);
-    EXPECT_EQ(task->status(), TaskStatus::Completed);
-    EXPECT_EQ(read_file_or_empty((fs::path(dir) / "out.bin").string()),
-              std::string(kBody));
+    std::vector<TransferEvent> events;
+    runGateSession(handler, parameters, &events);
+
+    EXPECT_EQ(read_file_or_empty(out), std::string(kBody));
+    ASSERT_FALSE(events.empty());
+    EXPECT_EQ(events.back().kind, TransferEventKind::Completed);
     fs::remove_all(dir);
 }
 
@@ -660,29 +732,37 @@ TEST(SegmentedPullerGateTest, FlagOnDualSourceEngagesMultiSourcePuller) {
     options.pull_multi_source = true;
     options.timeout_seconds = 10;
     options.retry_delay_seconds = 0;
-    auto task = std::make_shared<DownloadTask>(14, server.url("/mirror.bin"),
-                                               options);
+    const std::string out = (fs::path(dir) / "out.bin").string();
+
+    // 门禁开启 + 双源（任务 URL + provider）→ create_session 走
+    // HttpMetadataPlanningTransferSession（HEAD 探测 → FileInfo）→
+    // planner 按聚合池（2 源）plan 出 pick-one 会话 → SegmentedPuller
+    // probe & rank（对每个源发 Range 探测 GET）→ 死源（127.0.0.1:1）
+    // 探测失败退场，健康任务 URL 源被选中，传输完成并发布验证快照
     FileInfo info;
     info.url = server.url("/mirror.bin");
-    info.filename = "out.bin";
     info.total_size = std::string(kBody).size();
     info.supports_resume = true;
     info.expected_sha256 = sha;
-    task->set_file_info(info);
-    task->set_output_path((fs::path(dir) / "out.bin").string());
+    auto parameters = gateParameters(
+        "pull-gate-dual", 14, server.url("/mirror.bin"), out, options);
+    parameters.file_info = info;
 
-    handler.download(task, nullptr);
-    // The provider source (127.0.0.1:1) is unreachable: probe fails, the
-    // transfer picks the healthy task-URL source, and the puller publishes
-    // the verification snapshot (multi-source path marker the legacy path
-    // never emits).
-    ASSERT_EQ(task->status(), TaskStatus::Completed);
-    EXPECT_EQ(read_file_or_empty((fs::path(dir) / "out.bin").string()),
-              std::string(kBody));
-    const auto verification = task->get_verification();
-    ASSERT_TRUE(verification.has_value())
+    std::vector<TransferEvent> events;
+    runGateSession(handler, parameters, &events);
+
+    EXPECT_EQ(read_file_or_empty(out), std::string(kBody));
+    ASSERT_FALSE(events.empty());
+    EXPECT_EQ(events.back().kind, TransferEventKind::Completed);
+    // 多源路径标记：puller 发布统一验证快照（单源流式路径之外的
+    // pick-one 完成通道同样以 Verification Passed 收口）
+    EXPECT_TRUE(hasVerificationPassed(events))
         << "verification snapshot = multi-source path was taken";
-    EXPECT_EQ(verification->status, VerificationStatus::Passed);
+    // 门禁命中的决定性观测：metadata planning 的 HEAD 探测 + puller 的
+    // Range 探测 GET + 传输 GET → 任务 URL 至少 2 次 GET（单源流式
+    // 路径只有 1 次传输 GET，无探测）
+    EXPECT_GE(server.count_requests("/mirror.bin", "GET"), 2u)
+        << "pick-one probe GET must precede the transfer GET";
     fs::remove_all(dir);
 }
 

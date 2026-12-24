@@ -10,11 +10,13 @@
 
 #include "plugins/http/http_handler.hpp"
 
+#include <falcon/download_engine.hpp>
 #include <falcon/download_options.hpp>
 #include <falcon/download_task.hpp>
 #include <falcon/event_listener.hpp>
 #include <falcon/exceptions.hpp>
 #include <falcon/file_hash.hpp>
+#include <falcon/transfer_session.hpp>
 
 #include <falcon/detail/injection.hpp>
 #include "scripted_http_server.hpp"
@@ -24,11 +26,13 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <iostream>
 #include <cstdint>
@@ -36,6 +40,7 @@
 #include <memory>
 #include <mutex>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <vector>
 namespace {
@@ -164,6 +169,85 @@ public:
     std::shared_ptr<PendingWriteBudget> pending_write_budget;
     std::shared_ptr<BandwidthBudget> bandwidth_budget;
 };
+
+//==============================================================================
+// DLC-102c 迁移辅助：HTTP 旧执行入口（download/pause/resume/cancel）退出后，
+// 边缘用例改走原生 TransferSession 或 DownloadEngine（内部 TaskManager
+// 原生会话编排）。断言语义与旧入口一一对齐。
+//==============================================================================
+
+/// 原生流断点 sidecar（<out>.falcon.tmp.stream-checkpoint）：格式为
+/// `prefix total "scope" "etag"`，scope = URL 范围指纹，etag 必须是带引号
+/// 的强 ETag（read_http_stream_checkpoint 全项校验）。
+void writeStreamCheckpoint(const std::string& temp_path, const std::string& url,
+                           std::uint64_t prefix, std::uint64_t total,
+                           const std::string& etag) {
+    std::ofstream out(temp_path + ".stream-checkpoint", std::ios::binary |
+                                                         std::ios::trunc);
+    out << prefix << ' ' << total << ' '
+        << std::quoted(FileHasher::calculate(url.data(), url.size(),
+                                             HashAlgorithm::SHA256))
+        << ' ' << std::quoted(etag) << '\n';
+}
+
+/// 以原生会话参数跑一次 HTTP 会话；run 抛出的异常原样上抛（EXPECT_THROW
+/// 用），成功返回 false，cancelled 谓词为 true 时返回 true（静默返回）。
+bool runHttpSession(protocols::HttpHandler& handler,
+                    const TransferSessionParameters& parameters,
+                    std::vector<TransferEvent>* collected = nullptr,
+                    const std::function<bool()>& cancelled = {}) {
+    auto session = handler.create_session(parameters);
+    if (!session) throw std::logic_error("HTTP create_session returned null");
+    TransferEventGate gate(
+        parameters.task, parameters.generation,
+        [&](const TransferEvent& event) {
+            if (collected) collected->push_back(event);
+        });
+    TransferEventEmitter emitter(parameters.task, parameters.generation, gate);
+    TransferWriteBarrier writes;
+    // 空谓词不能直接传给 run——会话入口无条件调用 cancelled()，
+    // 空 std::function 会抛 bad_function_call
+    const auto never = [] { return false; };
+    session->run(emitter, writes,
+                 cancelled ? cancelled : std::function<bool()>(never));
+    return cancelled && cancelled();
+}
+
+/// 组装最小原生会话参数：单连接流式，URL/输出/选项来自任务形态。
+TransferSessionParameters streamParameters(const std::string& task_name,
+                                           TaskId id, const std::string& url,
+                                           const std::string& output_path,
+                                           const DownloadOptions& options,
+                                           TaskGeneration generation = 1) {
+    TransferSessionParameters parameters;
+    parameters.task = TaskKey{task_name, id};
+    parameters.generation = generation;
+    parameters.url = url;
+    parameters.output_path = output_path;
+    parameters.options = options;
+    parameters.options.max_connections = 1;
+    parameters.file_info.url = url;
+    return parameters;
+}
+
+/// 引擎内同步执行一次任务：add_task → start → wait，返回任务指针（失败时
+/// 状态仍为 Failed，断言交由调用方）。engine 须已 register_handler。
+/// listener 可选挂接（引擎内部状态变化经它同步回调；进度事件经引擎异步
+/// 分发器到达）。
+DownloadTask::Ptr runEngineTask(DownloadEngine& engine, const std::string& url,
+                                const DownloadOptions& options,
+                                const std::string& output_path,
+                                IEventListener* listener = nullptr,
+                                std::chrono::seconds timeout =
+                                    std::chrono::seconds(30)) {
+    auto task = engine.add_task(url, options);
+    if (!task) return nullptr;
+    task->set_output_path(output_path);
+    if (listener) task->set_listener(listener);
+    if (!engine.start_task(task->id())) return task;
+    task->wait_for(timeout);
+    return task;
+}
 
 } // namespace
 
