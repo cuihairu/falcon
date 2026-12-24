@@ -21,6 +21,8 @@ public:
     explicit UploadPage(bool history, QWidget* parent = nullptr);
     void set_tasks(const std::vector<Snapshot>& tasks);
     void set_limit(int kb_per_second);
+    /// 做种分享率目标份额比（UIP-066；默认 1.0）
+    void set_seed_ratio_target(double target);
     void reset_filters(bool seeds_only = false, bool active_only = false);
     static bool is_upload(const Snapshot& task);
     static bool is_history(const Snapshot& task);
@@ -35,6 +37,7 @@ protected:
 
 private:
     void refresh();
+    void apply_column_layout();
     void show_analysis();
     void fill_row(int row, const Snapshot& task, bool new_row);
     void show_actions(falcon::TaskId id, const QPoint& pos);

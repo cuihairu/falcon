@@ -11,6 +11,7 @@
 #include <QFileInfo>
 #include <QHeaderView>
 #include <QMenu>
+#include <QProgressBar>
 #include <QMap>
 #include <QStyle>
 #include <QMessageBox>
@@ -129,7 +130,7 @@ UploadPage::UploadPage(bool history, QWidget* parent)
     connect(query_, &QLineEdit::textChanged, this, &UploadPage::refresh);
     filters->addWidget(query_);
 
-    table_ = new QTableWidget(0, 6, this);
+    table_ = new QTableWidget(0, history ? 6 : 8, this);
     table_->setObjectName("taskTable");
     new ui::TableCorners(table_);
     table_->setShowGrid(false);
@@ -145,10 +146,16 @@ UploadPage::UploadPage(bool history, QWidget* parent)
     table_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     table_->setHorizontalHeaderLabels(history
         ? QStringList{tr("资源名称"), tr("方式"), tr("已上传"), tr("持续时间"), tr("结束时间"), tr("结束原因")}
-        : QStringList{tr("资源名称"), tr("上传速度"), tr("已上传"), tr("连接数"), tr("状态"), tr("操作")});
+        // 非历史物理 8 列：前 6 列普通模式，6/7 列为做种模式的分享率与做种时长（互斥显隐）
+        : QStringList{tr("资源名称"), tr("上传速度"), tr("已上传"), tr("连接数"), tr("状态"), tr("操作"),
+                      tr("分享率·目标"), tr("做种时长")});
     const QList<int> widths = history ? QList<int>{76, 96, 126, 136, 135}
                                       : QList<int>{126, 94, 80, 108, 126};
     for (int i = 0; i < widths.size(); ++i) table_->setColumnWidth(i + 1, widths[i]);
+    if (!history) {
+        table_->setColumnWidth(6, 160);
+        table_->setColumnWidth(7, 110);
+    }
     connect(table_, &QTableWidget::cellDoubleClicked, this, [this](int row, int) {
         if (const auto* task = find_task(table_->item(row, 0)->data(Qt::UserRole).toULongLong())) {
             const auto copy = *task;
@@ -164,6 +171,32 @@ UploadPage::UploadPage(bool history, QWidget* parent)
     layout->addWidget(empty_, 1);
     layout->addStretch(0);
     refresh();
+}
+
+void UploadPage::set_seed_ratio_target(double target)
+{
+    setProperty("seed_ratio_target", qMax(0.01, target));
+    refresh();
+}
+
+void UploadPage::apply_column_layout()
+{
+    if (history_ || !table_) return;
+    // UIP-066：选「完成后做种」(kind index 2) 切做种 6 列，否则普通 6 列；
+    // 物理列固定数据映射，用 setColumnHidden + moveSection 切可见列与顺序
+    const bool seed_mode = kind_ && kind_->currentIndex() == 2;
+    const QList<int> desired = seed_mode ? QList<int>{0, 6, 7, 1, 3, 5}
+                                        : QList<int>{0, 1, 2, 3, 4, 5};
+    auto* header = table_->horizontalHeader();
+    for (int col = 0; col < table_->columnCount(); ++col) {
+        table_->setColumnHidden(col, !desired.contains(col));
+    }
+    int pos = 0;
+    for (const int col : desired) {
+        const int from = header->visualIndex(col);
+        if (from != pos) header->moveSection(from, pos);
+        ++pos;
+    }
 }
 
 void UploadPage::set_limit(int kb_per_second)
@@ -218,6 +251,7 @@ const UploadPage::Snapshot* UploadPage::find_task(falcon::TaskId id) const
 
 void UploadPage::refresh()
 {
+    apply_column_layout();
     const auto filter = tabs_->checkedId();
     const auto search = query_->text().trimmed();
     int counts[5]{};
@@ -324,6 +358,26 @@ void UploadPage::fill_row(int row, const Snapshot& t, bool new_row)
             });
             actions->addWidget(more);
             table_->setCellWidget(row, 5, controls);
+
+            // 做种模式第 6 列：分享率数值 + mini 目标进度条 + 已上传字节副行
+            auto* ratio_host = new QWidget(table_);
+            auto* ratio_layout = new QVBoxLayout(ratio_host);
+            ratio_layout->setContentsMargins(0, 2, 0, 2);
+            ratio_layout->setSpacing(2);
+            ratio_layout->setAlignment(Qt::AlignVCenter | Qt::AlignLeft);
+            auto* ratio_label = ui::label({}, ratio_host, "seedRatioLabel");
+            ratio_label->setObjectName(QStringLiteral("seedRatioLabel"));
+            ratio_layout->addWidget(ratio_label);
+            auto* ratio_bar = new QProgressBar(ratio_host);
+            ratio_bar->setObjectName(QStringLiteral("seedRatioBar"));
+            ratio_bar->setRange(0, 100);
+            ratio_bar->setTextVisible(false);
+            ratio_bar->setFixedHeight(4);
+            ratio_layout->addWidget(ratio_bar);
+            auto* uploaded_label = ui::label({}, ratio_host, "workspaceMeta");
+            uploaded_label->setObjectName(QStringLiteral("seedUploadedMeta"));
+            ratio_layout->addWidget(uploaded_label);
+            table_->setCellWidget(row, 6, ratio_host);
         }
     }
     const auto set_value = [&](int column, const QString& text, const QString& hint = QString()) {
@@ -350,6 +404,27 @@ void UploadPage::fill_row(int row, const Snapshot& t, bool new_row)
     cap->setText(limit_kb_ > 0 ? tr("全局 %1").arg(limit_text(limit_kb_)) : tr("不限速"));
     cap->setToolTip(tr("调整全局上传限速"));
     set_value(3, t.num_connections ? QString::number(*t.num_connections) : tr("—"));
+    if (auto* ratio_host = table_->cellWidget(row, 6)) {
+        const double ratio = t.seed_downloaded_bytes > 0
+            ? static_cast<double>(t.seed_uploaded_bytes) / static_cast<double>(t.seed_downloaded_bytes)
+            : 0.0;
+        double target = property("seed_ratio_target").isValid()
+            ? property("seed_ratio_target").toDouble() : 1.0;
+        if (target <= 0.0) target = 1.0;
+        if (auto* rl = ratio_host->findChild<QLabel*>(QStringLiteral("seedRatioLabel"))) {
+            rl->setText(QString::number(ratio, 'f', 2));
+            rl->setToolTip(tr("当前分享率 %1 · 目标 %2").arg(ratio, 0, 'f', 2).arg(target, 0, 'f', 2));
+        }
+        if (auto* bar = ratio_host->findChild<QProgressBar*>(QStringLiteral("seedRatioBar"))) {
+            bar->setProperty("ratio", ratio);
+            bar->setProperty("target", target);
+            bar->setValue(qBound(0, qRound(ratio / target * 100.0), 100));
+        }
+        if (auto* ul = ratio_host->findChild<QLabel*>(QStringLiteral("seedUploadedMeta"))) {
+            ul->setText(tr("已上传 %1").arg(fmt::bytes(t.seed_uploaded_bytes)));
+        }
+    }
+    set_value(7, fmt::duration(static_cast<quint64>(qMax(0.0, t.seeded_seconds))));
     auto* badge = table_->cellWidget(row, 4)->findChild<QLabel*>("cardStatusBadge");
     const auto current = state(t);
     badge->setText(labels_.at(current));

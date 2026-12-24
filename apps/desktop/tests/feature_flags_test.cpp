@@ -3,8 +3,13 @@
 #include "widgets/toast_host.hpp"
 #include "widgets/top_bar.hpp"
 #include "pages/download_page.hpp"
+#include "pages/upload_page.hpp"
+#include "utils/format_utils.hpp"
 #include <QComboBox>
 #include <QDateEdit>
+#include <QProgressBar>
+#include <QHeaderView>
+#include <algorithm>
 #include <QGroupBox>
 #include "services/localsend_transfer_service.hpp"
 #include <QUdpSocket>
@@ -1664,6 +1669,85 @@ TEST(MainWindowFeatureFlags, PrivateLibraryRoutesGuardedAndLogoutReturnsToDownlo
         << "他人公开主页在登出后保留";
 
     MainWindowTestPeer::quit(window);
+}
+
+TEST(UploadPageSeedColumns, KindSwitchChangesHeadersVisibilityAndRatioProgress)
+{
+    falcon::desktop::UploadPage page(false);
+    page.resize(1000, 600);
+
+    falcon::desktop::UploadPage::Snapshot snap;
+    snap.id = 909001;
+    snap.url = "magnet:?xt=urn:btih:uip066";
+    snap.output_path = "/downloads/seeding.iso";
+    snap.status = falcon::TaskStatus::Completed;
+    snap.seeding_active = true;
+    snap.upload_active = true;
+    snap.upload_speed = 4096;
+    snap.seed_uploaded_bytes = 500;
+    snap.seed_downloaded_bytes = 1000;
+    snap.seeded_seconds = 125.0;
+
+    page.set_tasks({snap});
+    settle(page);
+
+    auto* table = page.findChild<QTableWidget*>(QStringLiteral("taskTable"));
+    ASSERT_NE(table, nullptr);
+    EXPECT_EQ(table->columnCount(), 8);
+
+    const auto visible_headers = [&]() {
+        QList<QPair<int, QString>> entries;
+        auto* header = table->horizontalHeader();
+        for (int col = 0; col < table->columnCount(); ++col) {
+            if (!table->isColumnHidden(col)) {
+                entries.append(QPair<int, QString>(header->visualIndex(col), table->horizontalHeaderItem(col)->text()));
+            }
+        }
+        std::sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        QStringList out;
+        for (const auto& e : entries) out << e.second;
+        return out;
+    };
+
+    const QStringList normal_headers{
+        QStringLiteral("资源名称"), QStringLiteral("上传速度"), QStringLiteral("已上传"),
+        QStringLiteral("连接数"), QStringLiteral("状态"), QStringLiteral("操作")};
+    const QStringList seed_headers{
+        QStringLiteral("资源名称"), QStringLiteral("分享率·目标"), QStringLiteral("做种时长"),
+        QStringLiteral("上传速度"), QStringLiteral("连接数"), QStringLiteral("操作")};
+    EXPECT_EQ(visible_headers(), normal_headers);
+
+    QComboBox* kind = nullptr;
+    for (auto* c : page.findChildren<QComboBox*>()) {
+        if (c->count() == 3 && c->itemText(2) == QStringLiteral("完成后做种")) kind = c;
+    }
+    ASSERT_NE(kind, nullptr);
+    kind->setCurrentIndex(2);  // 切「完成后做种」
+
+    EXPECT_EQ(visible_headers(), seed_headers);
+    ASSERT_GE(table->rowCount(), 1);
+    auto* ratio_host = table->cellWidget(0, 6);
+    ASSERT_NE(ratio_host, nullptr);
+    auto* bar = ratio_host->findChild<QProgressBar*>(QStringLiteral("seedRatioBar"));
+    ASSERT_NE(bar, nullptr);
+    EXPECT_EQ(bar->value(), 50);  // ratio 0.5 / target 1.0 = 50%
+    auto* rl = ratio_host->findChild<QLabel*>(QStringLiteral("seedRatioLabel"));
+    ASSERT_NE(rl, nullptr);
+    EXPECT_EQ(rl->text(), QStringLiteral("0.50"));
+    EXPECT_TRUE(ratio_host->findChild<QLabel*>(QStringLiteral("seedUploadedMeta"))->text()
+                    .contains(falcon::desktop::fmt::bytes(500)));
+    ASSERT_NE(table->item(0, 7), nullptr);
+    EXPECT_EQ(table->item(0, 7)->text(), falcon::desktop::fmt::duration(125));
+
+    // 目标调小到 0.25 → ratio/target = 2.0 → 进度条 clamp 100%
+    page.set_seed_ratio_target(0.25);
+    EXPECT_EQ(bar->value(), 100);
+    EXPECT_NEAR(bar->property("ratio").toDouble(), 0.5, 1e-6);
+
+    kind->setCurrentIndex(0);
+    EXPECT_EQ(visible_headers(), normal_headers);
+    EXPECT_TRUE(table->isColumnHidden(6));
+    EXPECT_TRUE(table->isColumnHidden(7));
 }
 
 int main(int argc, char** argv)
