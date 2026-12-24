@@ -264,13 +264,17 @@ if(FALCON_BUILD_TESTS)
 
         add_executable(falcon_download_tests
             libs/download/tests/default_download_test.cpp
-            libs/download/tests/per_engine_provider_test.cpp)
+            libs/download/tests/per_engine_provider_test.cpp
+            libs/download/tests/segment_bitmap_store_test.cpp)
         target_include_directories(falcon_download_tests PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/libs/protocols/tests/unit)
         target_link_libraries(falcon_download_tests PRIVATE Falcon::download GTest::gtest_main)
         gtest_discover_tests(falcon_download_tests
-            TEST_FILTER "*-DownloadConfiguredFactory106aTest.*-PullSourcePerEngine106bTest.*"
+            TEST_FILTER "*-DownloadConfiguredFactory106aTest.*:PullSourcePerEngine106bTest.*:SegmentBitmapStore106cTest.*"
             PROPERTIES LABELS DLC-080)
+        gtest_discover_tests(falcon_download_tests
+            TEST_FILTER "SegmentBitmapStore106cTest.*"
+            PROPERTIES LABELS DLC-106c)
         gtest_discover_tests(falcon_download_tests
             TEST_FILTER "PullSourcePerEngine106bTest.*"
             PROPERTIES LABELS DLC-106b)

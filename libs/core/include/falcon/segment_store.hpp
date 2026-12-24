@@ -16,6 +16,14 @@ struct SegmentRangeRecord {
     std::string source;
 };
 
+/// Per-engine shard bitmap persistence callbacks (injected via EngineConfig).
+/// Keys are opaque checkpoint keys chosen by the puller (task + sha256 scope).
+struct SegmentBitmapStore {
+    std::function<std::vector<SegmentRangeRecord>(const std::string&)> load_completed;
+    std::function<bool(const std::string&, const SegmentRangeRecord&)> upsert_completed;
+    std::function<bool(const std::string&)> clear;
+};
+
 enum class SegmentCommitPoint {
     BeforeDataWrite,
     AfterDataPersisted,

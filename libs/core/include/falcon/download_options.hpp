@@ -1,5 +1,6 @@
 #pragma once
 
+#include <falcon/segment_store.hpp>
 #include <chrono>
 #include <cstdint>
 #include <limits>
@@ -251,6 +252,9 @@ struct EngineConfig {
     /// Per-engine P2SP source provider: (content sha256) -> mirror URLs.
     /// Injected into native transfer sessions created by this engine.
     std::function<std::vector<std::string>(const std::string&)> pull_source_provider;
+
+    /// Per-engine shard bitmap store callbacks; empty = none.
+    SegmentBitmapStore segment_bitmap_store;
 
     /// Log level: 0=off, 1=error, 2=warn, 3=info, 4=debug, 5=trace
     int log_level = 3;

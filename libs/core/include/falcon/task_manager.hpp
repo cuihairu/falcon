@@ -20,6 +20,7 @@
     #endif
 #endif
 
+#include <falcon/segment_store.hpp>
 #include <falcon/types.hpp>
 #include <falcon/download_task.hpp>
 #include <falcon/event_listener.hpp>
@@ -60,6 +61,7 @@ struct TaskManagerConfig {
     std::string state_file;                 ///< 状态文件路径
     /// Per-engine source provider (content sha256 -> mirror URLs); empty = none.
     std::function<std::vector<std::string>(const std::string&)> pull_source_provider;
+    SegmentBitmapStore segment_bitmap_store;
 };
 
 /**

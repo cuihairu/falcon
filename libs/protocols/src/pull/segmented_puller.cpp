@@ -1323,7 +1323,39 @@ void SegmentedPuller::download_sharded(PullExecution& execution,
     // A same-sized replacement with a different digest must never inherit
     // completed shards from the prior representation.
     const std::string checkpoint_key = task_key + ":sha256:" + sha256_hex;
-    const PullSegmentStore store = pull_segment_store_snapshot();
+    // DLC-106c：优先使用按引擎/会话注入的分片存储；未注入才回退旧全局快照。
+    const PullSegmentStore store = [&]() -> PullSegmentStore {
+        const auto& bs = execution.parameters.segment_bitmap_store;
+        if (!bs.load_completed && !bs.upsert_completed && !bs.clear) {
+            return pull_segment_store_snapshot();
+        }
+        PullSegmentStore ps;
+        if (bs.load_completed) {
+            ps.load_completed = [fn = bs.load_completed](const std::string& k) {
+                std::vector<PullSegmentRecord> out;
+                for (const auto& r : fn(k)) {
+                    PullSegmentRecord row;
+                    row.offset = r.offset;
+                    row.length = r.length;
+                    row.source = r.source;
+                    out.push_back(std::move(row));
+                }
+                return out;
+            };
+        }
+        if (bs.upsert_completed) {
+            ps.upsert_completed = [fn = bs.upsert_completed](
+                const std::string& k, const PullSegmentRecord& r) {
+                SegmentRangeRecord rec;
+                rec.offset = r.offset;
+                rec.length = r.length;
+                rec.source = r.source;
+                return fn(k, rec);
+            };
+        }
+        ps.clear = bs.clear;
+        return ps;
+    }();
 
     // ---- shared range plan (§1.3: 8 MiB fixed, tail = remainder) ----
     // RangePlan is the canonical partition also used by the single-source
