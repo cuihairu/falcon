@@ -262,13 +262,18 @@ if(FALCON_BUILD_TESTS)
         target_link_libraries(falconnects_collaboration_tests PRIVATE Falcon::connects GTest::gtest_main)
         gtest_discover_tests(falconnects_collaboration_tests PROPERTIES LABELS DLC-094)
 
-        add_executable(falcon_download_tests libs/download/tests/default_download_test.cpp)
+        add_executable(falcon_download_tests
+            libs/download/tests/default_download_test.cpp
+            libs/download/tests/per_engine_provider_test.cpp)
         target_include_directories(falcon_download_tests PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/libs/protocols/tests/unit)
         target_link_libraries(falcon_download_tests PRIVATE Falcon::download GTest::gtest_main)
         gtest_discover_tests(falcon_download_tests
-            TEST_FILTER "*-DownloadConfiguredFactory106aTest.*"
+            TEST_FILTER "*-DownloadConfiguredFactory106aTest.*-PullSourcePerEngine106bTest.*"
             PROPERTIES LABELS DLC-080)
+        gtest_discover_tests(falcon_download_tests
+            TEST_FILTER "PullSourcePerEngine106bTest.*"
+            PROPERTIES LABELS DLC-106b)
         gtest_discover_tests(falcon_download_tests
             TEST_FILTER "DownloadConfiguredFactory106aTest.*"
             PROPERTIES LABELS DLC-106a)

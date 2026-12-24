@@ -782,7 +782,10 @@ std::unique_ptr<TransferSession> make_http_transfer_session(
     if (options.pull_multi_source && info.total_size > 0 &&
         info.supports_resume && has_digest) {
         std::vector<std::string> urls;
-        if (auto provider = pull_source_provider_snapshot()) {
+        auto provider = parameters.pull_source_provider
+            ? parameters.pull_source_provider
+            : pull_source_provider_snapshot();
+        if (provider) {
             try { urls = provider(info.expected_sha256); }
             catch (...) { urls.clear(); }
         }

@@ -58,6 +58,8 @@ struct TaskManagerConfig {
     std::chrono::seconds cleanup_interval{60}; ///< 清理间隔
     bool auto_save_state = true;            ///< 自动保存任务状态
     std::string state_file;                 ///< 状态文件路径
+    /// Per-engine source provider (content sha256 -> mirror URLs); empty = none.
+    std::function<std::vector<std::string>(const std::string&)> pull_source_provider;
 };
 
 /**

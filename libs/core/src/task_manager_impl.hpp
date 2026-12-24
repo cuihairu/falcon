@@ -840,6 +840,7 @@ private:
                 parameters.output_path = task->output_path();
                 parameters.file_info = task->file_info();
                 parameters.options = task->options();
+                parameters.pull_source_provider = config_.pull_source_provider;
                 parameters.rate_limit = query_speed_limit(id);
                 parameters.rate_limit_provider = [this, id] {
                     return query_speed_limit(id);

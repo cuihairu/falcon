@@ -61,6 +61,7 @@ public:
               tm.max_active_data_flows = config_.max_active_data_flows;
               tm.max_data_flows_per_task = config_.max_data_flows_per_task;
               tm.max_data_flows_per_host = config_.max_data_flows_per_host;
+              tm.pull_source_provider = config_.pull_source_provider;
               tm.max_buffered_write_bytes = config_.max_buffered_write_bytes;
               tm.write_buffer_low_watermark = config_.write_buffer_low_watermark;
               return tm;

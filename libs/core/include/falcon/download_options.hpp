@@ -5,6 +5,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <functional>
 #include <string>
 
 namespace falcon {
@@ -246,6 +247,10 @@ struct EngineConfig {
 
     /// Maximum initial token bucket burst for the global receive limit.
     std::size_t global_speed_burst = 1024 * 1024;
+
+    /// Per-engine P2SP source provider: (content sha256) -> mirror URLs.
+    /// Injected into native transfer sessions created by this engine.
+    std::function<std::vector<std::string>(const std::string&)> pull_source_provider;
 
     /// Log level: 0=off, 1=error, 2=warn, 3=info, 4=debug, 5=trace
     int log_level = 3;

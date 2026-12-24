@@ -47,6 +47,8 @@ struct TransferSessionParameters {
     /// task instance.
     std::function<bool()> stop_seeding_requested_provider;
     Bytes max_buffered_bytes = 0;
+    /// Per-engine source provider injected by TaskManager (content sha256 -> URLs).
+    std::function<std::vector<std::string>(const std::string&)> pull_source_provider;
     std::shared_ptr<DataFlowBudget> flow_budget;
     std::shared_ptr<PendingWriteBudget> write_buffer_budget;
     std::shared_ptr<BandwidthBudget> bandwidth_budget;
