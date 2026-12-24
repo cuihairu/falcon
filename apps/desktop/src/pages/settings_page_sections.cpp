@@ -623,18 +623,29 @@ QWidget* SettingsPage::create_notification_section_widget()
     layout->setSpacing(0);
     layout->setContentsMargins(16, 8, 16, 16);
 
-    notifications_checkbox_ = add_switch_row(this, layout, tr("启用通知"));
-    notifications_checkbox_->setChecked(true);
+    // UIP-013：「下载完成提醒」只管完成类通知，不再一刀切屏蔽错误提醒；
+    // 三个通知开关统一 toggled 即时写 desktop/* 键（与 load/save_settings 同组）
+    const QSettings notify_settings;
+    notifications_checkbox_ = add_switch_row(this, layout, tr("下载完成提醒"));
+    notifications_checkbox_->setChecked(
+        notify_settings.value(QStringLiteral("desktop/notifications_enabled"), true).toBool());
+    connect(notifications_checkbox_, &QCheckBox::toggled, this, [](bool on) {
+        QSettings().setValue(QStringLiteral("desktop/notifications_enabled"), on);
+    });
 
     sound_notification_checkbox_ = add_switch_row(this, layout, tr("提示音"));
+    sound_notification_checkbox_->setChecked(
+        notify_settings.value(QStringLiteral("desktop/sound_notifications_enabled"), false).toBool());
+    connect(sound_notification_checkbox_, &QCheckBox::toggled, this, [](bool on) {
+        QSettings().setValue(QStringLiteral("desktop/sound_notifications_enabled"), on);
+    });
 
-    // ui-next 通知组补充项（即时生效、自持久化 + 初始恢复）
-    const QSettings notify_settings;
     notify_error_checkbox_ = add_switch_row(this, layout, tr("错误提醒"));
     notify_error_checkbox_->setChecked(
-        notify_settings.value(QStringLiteral("notify_error_enabled"), true).toBool());
+        notify_settings.value(QStringLiteral("desktop/notify_error_enabled"),
+                              notify_settings.value(QStringLiteral("notify_error_enabled"), true)).toBool());
     connect(notify_error_checkbox_, &QCheckBox::toggled, this, [](bool on) {
-        QSettings().setValue(QStringLiteral("notify_error_enabled"), on);
+        QSettings().setValue(QStringLiteral("desktop/notify_error_enabled"), on);
     });
 
     // 两层模型互斥规则：前台 → 仅应用内 toast；后台/托盘 → 系统通知

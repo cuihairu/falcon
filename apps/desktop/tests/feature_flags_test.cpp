@@ -1,5 +1,6 @@
 // Verify the collapsible sections, login boundary, workspace and persistent feature flags.
 #include "services/nearby_browser.hpp"
+#include "widgets/toast_host.hpp"
 #include "services/localsend_transfer_service.hpp"
 #include <QUdpSocket>
 #include "pages/library_page.hpp"
@@ -535,6 +536,17 @@ class MainWindowTestPeer
 {
 public:
     static void save(falcon::desktop::MainWindow& window) { window.save_settings(); }
+    static void notify(falcon::desktop::MainWindow& window, const QString& title,
+                       const QString& message, bool error)
+    {
+        window.notify_user(title, message, error);
+    }
+    static QString current_toast_title(falcon::desktop::MainWindow& window)
+    {
+        if (!window.toast_host_ || !window.toast_host_->isVisible()) return QString();
+        const auto labels = window.toast_host_->findChildren<QLabel*>();
+        return labels.isEmpty() ? QString() : labels.first()->text();
+    }
     static void quit(falcon::desktop::MainWindow& window) { window.on_tray_quit_clicked(); }
     static void dispatch_close_event(falcon::desktop::MainWindow& window, QCloseEvent& ev)
     {
@@ -903,6 +915,64 @@ TEST(MainWindowFeatureFlags, CloseEventRespectsCloseToTrayAndSavesOnRealClose)
     }
     QSettings().setValue(QStringLiteral("general/close_to_tray"), true);
     MainWindowTestPeer::quit(window);
+}
+
+TEST(MainWindowFeatureFlags, CompletionAndErrorNotificationsAreIndependentAndPersisted)
+{
+    QSettings().setValue(QStringLiteral("desktop/notifications_enabled"), true);
+    QSettings().setValue(QStringLiteral("desktop/sound_notifications_enabled"), false);
+    QSettings().setValue(QStringLiteral("desktop/notify_error_enabled"), true);
+    QSettings().setValue(QStringLiteral("notify_foreground_inapp"), true);
+    {
+        falcon::desktop::MainWindow window;
+        window.show();
+        settle(window);
+        QSettings().setValue(QStringLiteral("notify_foreground_inapp"), true);
+        for (auto* box : window.findChildren<QCheckBox*>()) {
+            if (box->accessibleName() == QStringLiteral("前台时仅应用内提醒")) {
+                box->setChecked(true);
+            }
+        }
+
+        QCheckBox* complete_box = nullptr;
+        QCheckBox* error_box = nullptr;
+        QCheckBox* sound_box = nullptr;
+        for (auto* box : window.findChildren<QCheckBox*>()) {
+            const QString name = box->accessibleName();
+            if (name == QStringLiteral("下载完成提醒")) complete_box = box;
+            else if (name == QStringLiteral("错误提醒")) error_box = box;
+            else if (name == QStringLiteral("提示音")) sound_box = box;
+        }
+        ASSERT_NE(complete_box, nullptr);
+        ASSERT_NE(error_box, nullptr);
+        ASSERT_NE(sound_box, nullptr);
+        EXPECT_EQ(complete_box->text(), QString());
+
+        // 关闭「下载完成提醒」即写 desktop/notifications_enabled，完成通知不发
+        complete_box->setChecked(false);
+        EXPECT_FALSE(QSettings().value(QStringLiteral("desktop/notifications_enabled")).toBool());
+        MainWindowTestPeer::notify(window, QStringLiteral("完成不应出现"), QStringLiteral("m"), false);
+        EXPECT_TRUE(MainWindowTestPeer::current_toast_title(window).isEmpty());
+
+        // 错误通知不受「下载完成提醒」关闭影响，仍发
+        MainWindowTestPeer::notify(window, QStringLiteral("错误仍提醒"), QStringLiteral("e"), true);
+        EXPECT_EQ(MainWindowTestPeer::current_toast_title(window), QStringLiteral("错误仍提醒"));
+
+        // 关「错误提醒」也即时写 desktop/notify_error_enabled，错误通知随之拦截
+        error_box->setChecked(false);
+        EXPECT_FALSE(QSettings().value(QStringLiteral("desktop/notify_error_enabled")).toBool());
+        MainWindowTestPeer::notify(window, QStringLiteral("错误被关"), QStringLiteral("e"), true);
+        EXPECT_EQ(MainWindowTestPeer::current_toast_title(window), QStringLiteral("错误仍提醒"));
+
+        // 提示音开关即时写 desktop/sound_notifications_enabled
+        sound_box->setChecked(true);
+        EXPECT_TRUE(QSettings().value(QStringLiteral("desktop/sound_notifications_enabled")).toBool());
+
+        error_box->setChecked(true);
+        complete_box->setChecked(true);
+        sound_box->setChecked(false);
+        MainWindowTestPeer::quit(window);
+    }
 }
 
 int main(int argc, char** argv)

@@ -1108,11 +1108,15 @@ void MainWindow::resizeEvent(QResizeEvent* event)
 
 void MainWindow::notify_user(const QString& title, const QString& message, bool error)
 {
-    if (!settings_page_ || !settings_page_->is_notifications_enabled()) {
+    if (!settings_page_) {
         return;
     }
-    // 「错误提醒」开关只约束错误类通知
-    if (error && !settings_page_->is_notify_error_enabled()) {
+    // UIP-013：完成提醒与错误提醒独立裁决（完成提醒关闭不再误屏蔽错误通知）
+    if (error) {
+        if (!settings_page_->is_notify_error_enabled()) {
+            return;
+        }
+    } else if (!settings_page_->is_notifications_enabled()) {
         return;
     }
     // 两层模型：前台 + 「前台时仅应用内提醒」→ toast；后台/托盘 → 系统通知
