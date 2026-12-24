@@ -24,6 +24,7 @@ public:
     explicit MessagesPage(QWidget* parent = nullptr);
     void set_contacts(const QList<FriendUser>& users);
     /// 设置云端 friends_loaded 明确返回的离线好友集合（本地好友 online=false 不进入）
+    void set_offline_known_ids(const QSet<QString>& ids);
     QList<FriendUser> contacts() const { return users_; }
     void select_contact(const QString& id);
     void receive(const QString& id, const QString& text);

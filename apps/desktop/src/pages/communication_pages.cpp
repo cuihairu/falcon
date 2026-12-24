@@ -131,9 +131,12 @@ MessagesPage::MessagesPage(QWidget* parent) : QWidget(parent)
     right->addWidget(ui::label(tr("仅在本次会话预览，不会发送给好友。"), frame, "workspaceMeta"));
     send->setEnabled(false);
     connect(editor_, &QPlainTextEdit::textChanged, this, [this, send] {
-        send->setEnabled(!current_.isEmpty() && !editor_->toPlainText().trimmed().isEmpty());
+        send->setEnabled(!current_.isEmpty() && !offline_known_.contains(current_)
+                         && !editor_->toPlainText().trimmed().isEmpty());
     });
     connect(send, &QPushButton::clicked, this, [this] {
+        // UIP-051：已知离线好友禁止假发送（兜底拦截程序触发）
+        if (current_.isEmpty() || offline_known_.contains(current_)) return;
         history_[current_].append(Message{editor_->toPlainText().trimmed(), true, QTime::currentTime().toString("HH:mm")});
         editor_->clear();
         refresh_thread();
@@ -258,6 +261,7 @@ void MessagesPage::refresh_events()
 void MessagesPage::reset()
 {
     current_.clear();
+    offline_known_.clear();
     drafts_.clear();
     history_.clear();
     unread_.clear();
@@ -265,6 +269,12 @@ void MessagesPage::reset()
     search_->clear();
     editor_->clear();
     refresh_list();
+    refresh_thread();
+}
+
+void MessagesPage::set_offline_known_ids(const QSet<QString>& ids)
+{
+    offline_known_ = ids;
     refresh_thread();
 }
 
@@ -344,8 +354,9 @@ void MessagesPage::refresh_list()
 void MessagesPage::refresh_thread()
 {
     ui::clear_layout(thread_);
-    const bool offline = false;
+    const bool offline = !current_.isEmpty() && offline_known_.contains(current_);
     editor_->setEnabled(!current_.isEmpty() && !offline);
+    editor_->setPlaceholderText(offline ? tr("好友离线，可查看历史消息") : tr("输入消息…"));
     if (current_.isEmpty()) {
         auto* empty = ui::label(tr("从左侧选择好友开始会话"), this, "workspaceEmpty");
         empty->setAlignment(Qt::AlignCenter);
@@ -377,6 +388,7 @@ void MessagesPage::refresh_thread()
     }
     auto* transfer = ui::button(tr("发送文件"), this);
     transfer->setEnabled(!offline);
+    transfer->setVisible(true);
     header->addWidget(transfer);
     connect(transfer, &QPushButton::clicked, this, &MessagesPage::transfer_requested);
     auto* feed = scrolling(thread_);

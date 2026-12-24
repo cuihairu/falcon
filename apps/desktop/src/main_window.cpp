@@ -1806,6 +1806,9 @@ void MainWindow::create_pages()
             });
             if (found == contacts.cend()) contacts.append(FriendUser{local.id, local.name, false});
         }
+        QSet<QString> offline_ids;
+        for (const auto& u : users) if (!u.online) offline_ids.insert(u.falcon_id);
+        messages_->set_offline_known_ids(offline_ids);
         messages_->set_contacts(contacts);
     });
     connect(friends_page, &proto::FriendsPage::chat_requested, this, [this](const QString& id) {

@@ -1821,6 +1821,78 @@ TEST(MessagesThreadHeader, ContactSelectedBeforeCloudFriendsHaveHeaderFallback)
     falcon::desktop::LocalStore::instance().remove_friend(fid);
 }
 
+TEST(MessagesThreadHeader, OfflineKnownContactsLockComposerButLocalUnknownPresenceStaysEditable)
+{
+    falcon::desktop::MessagesPage page;
+    page.resize(960, 640);
+    page.set_account_state(true, true);
+    page.show_friends();
+    page.set_offline_known_ids({QStringLiteral("off-1")});
+    page.set_contacts({{"on-1", "在线好友", true},
+                       {"off-1", "离线好友", false},
+                       {"local-1", "本地好友", false}});
+    settle(page);
+
+    auto* editor = page.findChild<QPlainTextEdit*>();
+    auto* send = page.findChild<QPushButton*>(QStringLiteral("messageSendButton"));
+    ASSERT_NE(editor, nullptr);
+    ASSERT_NE(send, nullptr);
+    const auto transfer_btn = [&]() -> QPushButton* {
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        for (auto* b : page.findChildren<QPushButton*>()) {
+            if (b->text() == QStringLiteral("发送文件")) return b;
+        }
+        return nullptr;
+    };
+    const auto outgoing_bubbles = [&]() {
+        int count = 0;
+        for (const auto* l : page.findChildren<QLabel*>()) {
+            if (l->objectName() == QStringLiteral("bubbleOutgoing")) ++count;
+        }
+        return count;
+    };
+
+    // 在线联系人：输入、发送与发送文件均可用
+    page.select_contact(QStringLiteral("on-1"));
+    QApplication::processEvents();
+    EXPECT_TRUE(editor->isEnabled());
+    editor->setPlainText(QStringLiteral("hi online"));
+    EXPECT_TRUE(send->isEnabled());
+    ASSERT_NE(transfer_btn(), nullptr);
+    EXPECT_TRUE(transfer_btn()->isEnabled());
+
+    // 已知离线：禁输入、禁发送、禁发送文件、placeholder 与副行提示，强制 click 不产消息
+    page.select_contact(QStringLiteral("off-1"));
+    QApplication::processEvents();
+    EXPECT_FALSE(editor->isEnabled());
+    EXPECT_EQ(editor->placeholderText(), QStringLiteral("好友离线，可查看历史消息"));
+    EXPECT_FALSE(send->isEnabled());
+    ASSERT_NE(transfer_btn(), nullptr);
+    EXPECT_FALSE(transfer_btn()->isEnabled());
+    bool offline_sub_visible = false;
+    for (const auto* l : page.findChildren<QLabel*>()) {
+        if (l->text() == QStringLiteral("好友离线，可查看历史消息") && l->isVisibleTo(&page)) {
+            offline_sub_visible = true;
+        }
+    }
+    EXPECT_TRUE(offline_sub_visible);
+
+    const int before = outgoing_bubbles();
+    editor->setPlainText(QStringLiteral("fake send attempt"));
+    EXPECT_FALSE(send->isEnabled());
+    send->click();
+    EXPECT_EQ(outgoing_bubbles(), before) << "离线会话不得向 history 追加假已发消息";
+
+    // 本地好友 online=false 属未知 presence：不被误锁
+    page.select_contact(QStringLiteral("local-1"));
+    QApplication::processEvents();
+    EXPECT_TRUE(editor->isEnabled());
+    editor->setPlainText(QStringLiteral("hi local"));
+    EXPECT_TRUE(send->isEnabled());
+    ASSERT_NE(transfer_btn(), nullptr);
+    EXPECT_TRUE(transfer_btn()->isEnabled());
+}
+
 int main(int argc, char** argv)
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");
