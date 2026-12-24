@@ -88,6 +88,8 @@ public:
 signals:
     void pair_code_requested();
     void chat_requested(const QString& id);
+    /// 好友行「传送文件」：请求跳隔空传送并预选接收方（id/name，不再落假记录；UIP-049）
+    void transfer_to_friend_requested(const QString& id, const QString& name);
 
 private slots:
     void on_add_friend();

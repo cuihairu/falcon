@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <QStatusBar>
 /**
  * @file main_window.cpp
  * @brief 主窗口实现
@@ -1834,6 +1835,27 @@ void MainWindow::create_pages()
         messages_->set_offline_known_ids(offline_ids);
         messages_->set_contacts(contacts);
     });
+    connect(friends_page, &proto::FriendsPage::transfer_to_friend_requested, this,
+            [this](const QString& id, const QString& name) {
+                // UIP-049：跳隔空传送，按 id/name 匹配已配对设备预选；未匹配保持未选并在状态栏提示
+                content_stack_->setCurrentIndex(PAGE_AIRDROP);
+                if (auto* airdrop = findChild<proto::AirdropPage*>()) {
+                    QString matched_id;
+                    for (const auto& d : LocalStore::instance().paired_devices()) {
+                        if ((!id.isEmpty() && d.id == id)
+                            || (!name.isEmpty() && d.name == name)) {
+                            matched_id = d.id;
+                            break;
+                        }
+                    }
+                    airdrop->select_device(matched_id);
+                    if (matched_id.isEmpty() && statusBar()) {
+                        statusBar()->showMessage(
+                            tr("未找到好友「%1」对应的已配对设备，请先完成配对。")
+                                .arg(name.isEmpty() ? id : name), 8000);
+                    }
+                }
+            });
     connect(friends_page, &proto::FriendsPage::chat_requested, this, [this](const QString& id) {
         // UIP-050：云端好友未返回前先同步填本地好友（合并已缓存云端联系人）再选会话
         QList<FriendUser> contacts = messages_->contacts();

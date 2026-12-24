@@ -1449,6 +1449,46 @@ protected:
     std::unique_ptr<falcon::desktop::proto::FriendsPage> page_;
 };
 
+TEST_F(FriendsPageTest, LocalTransferEmitsSignalWithoutFakeShareRecord)
+{
+    int transfer_sig = 0;
+    QString got_id, got_name;
+    QObject::connect(page_.get(), &proto::FriendsPage::transfer_to_friend_requested,
+                     [&](const QString& id, const QString& name) {
+                         ++transfer_sig; got_id = id; got_name = name;
+                     });
+    QPushButton* transfer = nullptr;
+    for (auto* b : page_->findChildren<QPushButton*>()) {
+        if (b->text() == QStringLiteral("传送文件")
+            && b->property("falcon_item_id").toString() == QStringLiteral("fr-zhang")) {
+            transfer = b;
+        }
+    }
+    ASSERT_NE(transfer, nullptr);
+    EXPECT_TRUE(transfer->isEnabled()) << "本地好友 presence 未知不强制禁用";
+    const int records_before = LocalStore::instance().share_records().size();
+
+    // 行内按钮顺序：「发消息」→「传送文件」
+    QWidget* actions = transfer->parentWidget();
+    ASSERT_NE(actions, nullptr);
+    QStringList order;
+    for (int i = 0; i < actions->layout()->count(); ++i) {
+        if (auto* w = actions->layout()->itemAt(i)->widget()) {
+            if (auto* b = qobject_cast<QPushButton*>(w)) order << b->text();
+        }
+    }
+    ASSERT_GE(order.size(), 2);
+    EXPECT_EQ(order.at(0), QStringLiteral("发消息"));
+    EXPECT_EQ(order.at(1), QStringLiteral("传送文件"));
+
+    transfer->click();
+    EXPECT_EQ(transfer_sig, 1);
+    EXPECT_EQ(got_id, QStringLiteral("fr-zhang"));
+    EXPECT_EQ(got_name, QStringLiteral("zhang"));
+    EXPECT_EQ(LocalStore::instance().share_records().size(), records_before)
+        << "点传送文件不再写「本机演示」假分享记录";
+}
+
 TEST_F(FriendsPageTest, AvatarPlatesUseFirstLetterRoundForm)
 {
     const auto plates = page_->findChildren<QLabel*>(QStringLiteral("avatarPlate"));
@@ -2321,6 +2361,51 @@ protected:
 
     std::unique_ptr<proto::FriendsPage> page_;
 };
+
+TEST_F(FriendsCloudPageTest, OfflineCloudFriendTransferDisabledAndNoFakeRecord)
+{
+    sign_in();
+    ASSERT_TRUE(wait_for_label(QStringLiteral("云端好友（账号服务端）")));
+
+    int sig_count = 0;
+    QString got_id, got_name;
+    QObject::connect(page_.get(), &proto::FriendsPage::transfer_to_friend_requested,
+                     [&](const QString& id, const QString& name) {
+                         ++sig_count; got_id = id; got_name = name;
+                     });
+    QPushButton* bob = nullptr;
+    QPushButton* carol = nullptr;
+    for (auto* b : page_->findChildren<QPushButton*>()) {
+        if (b->text() != QStringLiteral("传送文件")) continue;
+        const QString fid = b->property("falcon_item_id").toString();
+        if (fid == QStringLiteral("7654321")) bob = b;
+        if (fid == QStringLiteral("1111222")) carol = b;
+    }
+    ASSERT_NE(bob, nullptr);
+    ASSERT_NE(carol, nullptr);
+    EXPECT_TRUE(bob->isEnabled());
+    EXPECT_FALSE(carol->isEnabled()) << "云端离线好友「传送文件」必须禁用";
+
+    const int before_records = LocalStore::instance().share_records().size();
+    carol->click();
+    EXPECT_EQ(sig_count, 0);
+    bob->click();
+    EXPECT_EQ(sig_count, 1);
+    EXPECT_EQ(got_id, QStringLiteral("7654321"));
+    EXPECT_EQ(got_name, QStringLiteral("Bob"));
+    EXPECT_EQ(LocalStore::instance().share_records().size(), before_records);
+
+    QWidget* actions = bob->parentWidget();
+    QStringList order;
+    for (int i = 0; i < actions->layout()->count(); ++i) {
+        if (auto* w = actions->layout()->itemAt(i)->widget()) {
+            if (auto* b = qobject_cast<QPushButton*>(w)) order << b->text();
+        }
+    }
+    ASSERT_GE(order.size(), 2);
+    EXPECT_EQ(order.at(0), QStringLiteral("发消息"));
+    EXPECT_EQ(order.at(1), QStringLiteral("传送文件"));
+}
 
 TEST_F(FriendsCloudPageTest, CloudSectionHiddenBeforeLogin)
 {

@@ -727,6 +727,8 @@ void FriendsPage::build_content()
         actions_layout->addWidget(chat);
         connect(chat, &QPushButton::clicked, this, [this, id = friend_item.id] { emit chat_requested(id); });
         transfer->setProperty(kIdProperty, friend_item.id);
+        transfer->setProperty("friendName", friend_item.name);
+        transfer->setEnabled(true);  // 本地好友 presence 未知不强制禁用
         connect(transfer, &QPushButton::clicked, this, &FriendsPage::on_transfer);
         actions_layout->addWidget(transfer);
         auto* remove = new QPushButton(tr("删除"), actions);
@@ -859,6 +861,10 @@ QWidget* FriendsPage::build_cloud_section()
         actions_layout->addWidget(chat);
         connect(chat, &QPushButton::clicked, this, [this, id = item.falcon_id] { emit chat_requested(id); });
         transfer->setProperty(kIdProperty, item.falcon_id);
+        transfer->setProperty("friendName", item.nickname.isEmpty() ? item.falcon_id : item.nickname);
+        // UIP-049：云端明确离线好友禁传送；按钮顺序保持「发消息」→「传送文件」
+        transfer->setEnabled(item.online);
+        if (!item.online) transfer->setToolTip(tr("好友离线，暂不可传送文件"));
         connect(transfer, &QPushButton::clicked, this, &FriendsPage::on_transfer);
         actions_layout->addWidget(transfer);
         auto* remove = new QPushButton(tr("删除"), actions);
@@ -932,38 +938,16 @@ void FriendsPage::on_transfer()
     if (!button) {
         return;
     }
+    // UIP-049：不再写「本机演示」假分享记录，改发信号由 MainWindow 跳 Airdrop 并预选接收方
     const QString friend_id = button->property(kIdProperty).toString();
-    QString friend_name;
-    for (const Friend& f : LocalStore::instance().friends()) {
-        if (f.id == friend_id) {
-            friend_name = f.name;
-            break;
-        }
-    }
-    // 云端好友行的 property 是 falcon_id（非本地 id）：按云端快照取名
+    QString friend_name = button->property("friendName").toString();
     if (friend_name.isEmpty()) {
-        for (const auto& f : cloud_friends_) {
-            if (f.falcon_id == friend_id) {
-                friend_name = f.nickname.isEmpty() ? f.falcon_id : f.nickname;
-                break;
-            }
+        for (const Friend& f : LocalStore::instance().friends()) {
+            if (f.id == friend_id) { friend_name = f.name; break; }
         }
     }
-    const QString path = QFileDialog::getOpenFileName(this, tr("选择要传送的文件"));
-    if (path.isEmpty()) {
-        return;
-    }
-    const QFileInfo info(path);
-    ShareRecord record;
-    record.content = info.fileName();
-    record.size = QLocale::c().formattedDataSize(info.size());
-    record.target = friend_name;
-    record.method = tr("好友直传");
-    record.status = tr("本机演示");
-    LocalStore::instance().add_share_record(record);
-    QMessageBox::information(this, tr("传送文件"),
-                             tr("已为 %1 生成传送记录（%2）。文件实际传输需后端接入。")
-                                 .arg(friend_name, record.content));
+    if (friend_name.isEmpty()) friend_name = friend_id;
+    emit transfer_to_friend_requested(friend_id, friend_name);
 }
 
 bool FriendsPage::cloud_active() const

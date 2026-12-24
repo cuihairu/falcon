@@ -13,6 +13,7 @@
 #include <QDateEdit>
 #include <QProgressBar>
 #include <QHeaderView>
+#include <QStatusBar>
 #include <algorithm>
 #include <QGroupBox>
 #include "services/localsend_transfer_service.hpp"
@@ -2047,6 +2048,47 @@ TEST(DeviceTransferPreferredTarget, OnlineMatchSkipsPickerOfflineOrMissingFallsB
                     rows, QStringLiteral("dev-missing")).isEmpty());
     EXPECT_TRUE(MainWindowTestPeer::resolve_target(
                     rows, QString()).isEmpty());
+}
+
+TEST(MainWindowFeatureFlags, FriendTransferSignalSelectsPairedReceiverByIdOrName)
+{
+    falcon::desktop::LocalStore::instance().remove_paired_device(QStringLiteral("dev-friend-mw-1"));
+    falcon::desktop::PairedDevice d;
+    d.id = QStringLiteral("dev-friend-mw-1");
+    d.name = QStringLiteral("好友桌面机");
+    d.platform = QStringLiteral("windows");
+    falcon::desktop::LocalStore::instance().add_paired_device(d);
+    {
+        falcon::desktop::MainWindow window;
+        window.show();
+        settle(window);
+        auto* friends_page = window.findChild<falcon::desktop::proto::FriendsPage*>();
+        ASSERT_NE(friends_page, nullptr);
+
+        // 云端好友 id 与本地台账不同，但昵称与台账 name 匹配 → 按 name 命中预选
+        ASSERT_TRUE(QMetaObject::invokeMethod(
+            friends_page, "transfer_to_friend_requested", Qt::DirectConnection,
+            Q_ARG(QString, QStringLiteral("cloud-fid-xyz")),
+            Q_ARG(QString, QStringLiteral("好友桌面机"))));
+        QApplication::processEvents();
+        auto* airdrop = window.findChild<falcon::desktop::proto::AirdropPage*>();
+        ASSERT_NE(airdrop, nullptr);
+        EXPECT_EQ(airdrop->selected_device_id(), QStringLiteral("dev-friend-mw-1"));
+        EXPECT_EQ(airdrop, MainWindowTestPeer::current_stack_widget(window));
+
+        // 完全匹配不到：保持未选并在状态栏给出提示
+        ASSERT_TRUE(QMetaObject::invokeMethod(
+            friends_page, "transfer_to_friend_requested", Qt::DirectConnection,
+            Q_ARG(QString, QStringLiteral("no-such-id")),
+            Q_ARG(QString, QStringLiteral("不存在的好友"))));
+        QApplication::processEvents();
+        EXPECT_TRUE(airdrop->selected_device_id().isEmpty());
+        EXPECT_TRUE(window.statusBar()->currentMessage().contains(QStringLiteral("请先完成配对")))
+            << window.statusBar()->currentMessage().toStdString();
+
+        MainWindowTestPeer::quit(window);
+    }
+    falcon::desktop::LocalStore::instance().remove_paired_device(QStringLiteral("dev-friend-mw-1"));
 }
 
 int main(int argc, char** argv)
