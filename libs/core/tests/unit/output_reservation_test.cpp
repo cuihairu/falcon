@@ -94,5 +94,15 @@ TEST_F(OutputReservationTest, ReleasingReservationAllowsLaterTaskToAcquire) {
     EXPECT_NO_THROW(OutputReservation::acquire(final_path, false));
 }
 
+
+TEST_F(OutputReservationTest, SkipsTempPrecreateWhenCommitIntentPending) {
+    const std::string target = (directory_ / "recover-target.bin").string();
+    std::ofstream(target + ".falcon.commit") << "pending-intent\n";
+    {
+        auto r = OutputReservation::acquire(target, true);
+        EXPECT_FALSE(std::filesystem::exists(target + ".falcon.tmp"));
+    }
+    EXPECT_FALSE(std::filesystem::exists(target + ".falcon.tmp"));
+}
 }  // namespace
 }  // namespace falcon

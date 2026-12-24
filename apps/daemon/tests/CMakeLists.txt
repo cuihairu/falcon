@@ -470,3 +470,31 @@ if(Python3_Interpreter_FOUND AND TARGET falcon-daemon)
                 "$<TARGET_FILE:falcon-daemon>" "${CMAKE_CURRENT_SOURCE_DIR}/../src/main.cpp")
     set_tests_properties(DLC106g.DaemonSdkCreateRecoverShutdown PROPERTIES LABELS DLC-106g)
 endif()
+
+# DLC-105d: real process interruption before publish / after commit before DB update
+if(TARGET falcon-daemon AND TARGET falcon_daemon_storage AND TARGET Python3::Interpreter)
+    add_executable(dlc105d_crash_helper dlc105d_crash_helper.cpp)
+    target_link_libraries(dlc105d_crash_helper PRIVATE falcon_daemon_storage Falcon::core Falcon::protocols)
+    target_include_directories(dlc105d_crash_helper PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/protocols)
+    target_compile_features(dlc105d_crash_helper PRIVATE cxx_std_17)
+    add_test(NAME DLC105d.DaemonInterruptedCommitRecovery
+        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/daemon_interrupted_commit_test.py"
+                "$<TARGET_FILE:falcon-daemon>" "$<TARGET_FILE:dlc105d_crash_helper>")
+    set_tests_properties(DLC105d.DaemonInterruptedCommitRecovery PROPERTIES LABELS DLC-105d RUN_SERIAL TRUE TIMEOUT 240)
+elseif(TARGET falcon-daemon AND TARGET falcon_daemon_storage)
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_executable(dlc105d_crash_helper dlc105d_crash_helper.cpp)
+        target_link_libraries(dlc105d_crash_helper PRIVATE falcon_daemon_storage Falcon::core Falcon::protocols)
+        target_include_directories(dlc105d_crash_helper PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/../src
+            ${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/protocols)
+        target_compile_features(dlc105d_crash_helper PRIVATE cxx_std_17)
+        add_test(NAME DLC105d.DaemonInterruptedCommitRecovery
+            COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/daemon_interrupted_commit_test.py"
+                    "$<TARGET_FILE:falcon-daemon>" "$<TARGET_FILE:dlc105d_crash_helper>")
+        set_tests_properties(DLC105d.DaemonInterruptedCommitRecovery PROPERTIES LABELS DLC-105d RUN_SERIAL TRUE TIMEOUT 240)
+    endif()
+endif()
