@@ -13,6 +13,9 @@
 
 #include <gtest/gtest.h>
 
+#include <functional>
+#include <vector>
+
 #include "flashget_plugin.hpp"
 #include "scripted_http_server.hpp"
 
@@ -32,6 +35,14 @@ using falcon::DownloadTask;
 using falcon::InvalidURLException;
 using falcon::ProtocolRegistry;
 using falcon::protocols::FlashGetHandler;
+using falcon::UnsupportedProtocolException;
+using falcon::TransferEventEmitter;
+using falcon::TransferEventGate;
+using falcon::TransferEventKind;
+using falcon::TransferSession;
+using falcon::TransferSessionParameters;
+using falcon::TransferWriteBarrier;
+using falcon::ITransferSessionProvider;
 
 namespace {
 
@@ -393,4 +404,131 @@ TEST_F(FlashGetPluginTest, WrappedLinkPreservesPlusInQuery) {
               "/plus.bin" + query);
 
     server.stop();
+}
+
+namespace {
+
+class FGStubTarget final : public falcon::IProtocolHandler,
+                           public ITransferSessionProvider {
+public:
+    std::string protocol_name() const override { return "stub-http"; }
+    std::vector<std::string> supported_schemes() const override { return {"http"}; }
+    bool can_handle(const std::string& url) const override {
+        return url.rfind("http://", 0) == 0;
+    }
+    falcon::FileInfo get_file_info(const std::string& url,
+                                   const DownloadOptions&) override {
+        falcon::FileInfo i;
+        i.url = url;
+        return i;
+    }
+    void download(falcon::DownloadTask::Ptr, falcon::IEventListener*) override {
+        ++legacy_download_calls;
+    }
+    void pause(falcon::DownloadTask::Ptr) override {}
+    void resume(falcon::DownloadTask::Ptr, falcon::IEventListener*) override {}
+    void cancel(falcon::DownloadTask::Ptr) override {}
+
+    std::unique_ptr<TransferSession> create_session(
+        const TransferSessionParameters& p) override {
+        ++create_calls;
+        last_url = p.url;
+        return std::make_unique<Child>(p, *this);
+    }
+
+    struct Child final : TransferSession {
+        Child(TransferSessionParameters p, FGStubTarget& o) : p_(std::move(p)), o_(o) {}
+        const TransferSessionParameters& parameters() const noexcept override { return p_; }
+        void run(TransferEventEmitter& events, TransferWriteBarrier&,
+                 const std::function<bool()>&) override {
+            ++o_.run_calls;
+            if (o_.fail_in_child) {
+                events.emit(TransferEventKind::Progress, 30, 100, 0);
+                throw std::runtime_error("flashget child failure detail");
+            }
+            events.emit(TransferEventKind::Completed, 100, 100, 0);
+        }
+        TransferSessionParameters p_;
+        FGStubTarget& o_;
+    };
+
+    int create_calls = 0;
+    int run_calls = 0;
+    int legacy_download_calls = 0;
+    bool fail_in_child = false;
+    std::string last_url;
+};
+
+}  // namespace
+
+TEST(FlashGetNativeDelegationTest, TargetFailureKeepsReasonAndWrapperEmitsNoDuplicateFailed) {
+    ProtocolRegistry registry;
+    auto target = std::make_unique<FGStubTarget>();
+    target->fail_in_child = true;
+    auto* raw = target.get();
+    registry.register_handler(std::move(target));
+
+    falcon::protocols::FlashGetHandler fg;
+    fg.set_protocol_registry(&registry);
+
+    TransferSessionParameters params;
+    params.task = falcon::TaskKey{"node-fg", 12};
+    params.generation = 1;
+    params.url = kFlashGetBase64Url;
+    auto session = fg.create_session(params);
+    ASSERT_NE(session, nullptr);
+
+    std::vector<falcon::TransferEventKind> kinds;
+    falcon::TransferEventGate gate(
+        params.task, params.generation,
+        [&kinds](const falcon::TransferEvent& e) {
+            kinds.push_back(e.kind);
+            return true;
+        });
+    TransferEventEmitter emitter(params.task, params.generation, gate);
+    TransferWriteBarrier barrier;
+
+    std::string caught;
+    try {
+        session->run(emitter, barrier, [] { return false; });
+    } catch (const std::exception& e) {
+        caught = e.what();
+    }
+    EXPECT_EQ(caught, "flashget child failure detail");
+    ASSERT_EQ(kinds.size(), 1u);
+    EXPECT_EQ(kinds[0], TransferEventKind::Progress);
+    EXPECT_EQ(raw->create_calls, 1);
+    EXPECT_EQ(raw->run_calls, 1);
+    EXPECT_EQ(raw->legacy_download_calls, 0);
+}
+
+TEST(FlashGetNativeDelegationTest, InvalidPayloadRejectedBeforeTargetSession) {
+    ProtocolRegistry registry;
+    auto target = std::make_unique<FGStubTarget>();
+    auto* raw = target.get();
+    registry.register_handler(std::move(target));
+
+    falcon::protocols::FlashGetHandler fg;
+    fg.set_protocol_registry(&registry);
+    TransferSessionParameters params;
+    params.task = falcon::TaskKey{"node-bad", 1};
+    params.generation = 1;
+    params.url = "flashget://aGVsbG8=";  // base64("hello")：非原站 URL
+    EXPECT_THROW(fg.create_session(params), std::exception);
+    EXPECT_EQ(raw->create_calls, 0);
+    EXPECT_EQ(raw->run_calls, 0);
+}
+
+TEST(FlashGetNativeDelegationTest, LegacyDownloadThrowsWithoutShadowOrDelegation) {
+    ProtocolRegistry registry;
+    auto target = std::make_unique<FGStubTarget>();
+    auto* raw = target.get();
+    registry.register_handler(std::move(target));
+
+    falcon::protocols::FlashGetHandler fg;
+    fg.set_protocol_registry(&registry);
+    auto task = make_task(77, kFlashGetBase64Url);
+    EXPECT_THROW(fg.download(task, nullptr), UnsupportedProtocolException);
+    EXPECT_EQ(raw->create_calls, 0);
+    EXPECT_EQ(raw->legacy_download_calls, 0);
 }

@@ -424,6 +424,12 @@ if(FALCON_ENABLE_QQDL)
         PROPERTIES LABELS DLC-104c
     )
 endif()
+if(FALCON_ENABLE_FLASHGET)
+    gtest_discover_tests(falcon_protocols_tests
+        TEST_FILTER "FlashGetNativeDelegationTest.*"
+        PROPERTIES LABELS DLC-104d
+    )
+endif()
 if(TARGET falcon_http_tests)
     gtest_discover_tests(falcon_http_tests
         TEST_FILTER "HttpHandlerEdgesTest.StreamFinalPublishUsesAttemptWriteBarrier:HttpHandlerEdgesTest.RangeFinalPublishIsMutuallyExclusiveWithPauseCancel:HttpHandlerEdgesTest.PickOneFinalPublishExcludesCancelAndPublishesOnceOnFailover:HttpHandlerEdgesTest.ShardedFinalPublishPauseNoPublishResumePublishesOnce:HttpHandlerEdgesTest.RangePublishTestPointsCanBeHeldIndependently:HttpHandlerEdgesTest.NativeStreamRetriesAndCancelsBackoff:HttpHandlerEdgesTest.NativeStreamRejectsIncompatibleResumeBeforePublishing:HttpHandlerEdgesTest.NativeStreamResumesOnlyMissingSuffix:HttpHandlerEdgesTest.NativeStreamCheckpointRecordsOnlyDurablePrefix:HttpHandlerEdgesTest.MetadataProbeFallsBackToStreamUnlessAuthenticationFails:HttpHandlerEdgesTest.DefaultEngineProbesMetadataBeforeRangePlanning:HttpHandlerEdgesTest.EngineReportsActualHttpExecutionPaths:TransferPlannerTest.*:HttpStreamReaderTest.*:HttpRangeReaderTest.*:SegmentedPullerShardLoopbackTest.MissingTempDiscardsBitmap:SegmentedPullerShardLoopbackTest.TruncatedTempDiscardsWholeBitmap:SegmentedPullerShardLoopbackTest.InvalidBitmapIsDiscardedAndRepulled:SegmentedPullerShardLoopbackTest.SameSizeNewDigestDoesNotReuseOldBitmap"

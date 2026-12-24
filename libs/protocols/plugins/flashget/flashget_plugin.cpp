@@ -6,7 +6,6 @@
  */
 
 #include "flashget_plugin.hpp"
-#include "../legacy_session_bridge.hpp"
 #include "../decoded_link_session.hpp"
 #include <falcon/logger.hpp>
 #include <falcon/exceptions.hpp>
@@ -28,41 +27,6 @@ namespace falcon {
 namespace protocols {
 
 namespace {
-
-/**
- * @class FlashGetDelegateListener
- * @brief 事件防火墙：屏蔽影子任务状态、透传其余事件
- *
- * 影子任务（承载解码后内层 URL 的同 id 替身）不会进 TaskManager，其状态
- * 变化不得污染真任务的状态机——真任务终态只由 FlashGetHandler 收口后
- * 统一驱动；进度/文件信息/错误透传给上层监听者（影子 id = 真任务 id，
- * task_id 无需重写）。与 thunder/metalink 插件同名机制同构。
- */
-class FlashGetDelegateListener final : public IEventListener {
-public:
-    FlashGetDelegateListener(TaskId task_id, IEventListener* upstream)
-        : task_id_(task_id), upstream_(upstream) {}
-
-    void on_status_changed(TaskId, TaskStatus, TaskStatus) override {
-        // 吞掉：影子状态与真任务无关
-    }
-    void on_progress(const ProgressInfo& info) override {
-        if (upstream_) upstream_->on_progress(info);
-    }
-    void on_error(TaskId, const std::string& message) override {
-        if (upstream_) upstream_->on_error(task_id_, message);
-    }
-    void on_file_info(TaskId, const FileInfo& info) override {
-        if (upstream_) upstream_->on_file_info(task_id_, info);
-    }
-    BytesPerSecond query_speed_limit(TaskId) override {
-        return upstream_ ? upstream_->query_speed_limit(task_id_) : 0;
-    }
-
-private:
-    TaskId task_id_;
-    IEventListener* upstream_;
-};
 
 /// 解码产物必须是可本地下载的原站 URL（http/https/ftp），其余明确拒绝
 std::string require_supported_url(const std::string& url) {
@@ -103,34 +67,7 @@ FlashGetHandler::FlashGetHandler() {
     FALCON_LOG_INFO("FlashGet handler initialized");
 }
 
-FlashGetHandler::~FlashGetHandler() {
-    // 停止所有活动任务。join 一律放到锁外：下载线程退出前还要抢
-    // tasksMutex_ 摘除自身，持锁等待即互等死锁。
-    std::vector<std::shared_ptr<TaskContext>> pending;
-    {
-        std::lock_guard<std::mutex> lock(tasksMutex_);
-        for (auto& pair : activeTasks_) {
-            if (pair.second->running.load()) {
-                pair.second->cancelled.store(true);
-                pair.second->running.store(false);
-                pending.push_back(pair.second);
-            }
-        }
-        activeTasks_.clear();
-    }
-    for (auto& ctx : pending) {
-        // 转发取消到底层，否则 join 会一直等到下载自己跑完
-        {
-            std::lock_guard<std::mutex> slock(ctx->shadowMutex);
-            if (ctx->target && ctx->shadow) {
-                ctx->target->cancel(ctx->shadow);
-            }
-        }
-        if (ctx->downloadThread.joinable()) {
-            ctx->downloadThread.join();
-        }
-    }
-}
+FlashGetHandler::~FlashGetHandler() = default;
 
 std::vector<std::string> FlashGetHandler::supported_schemes() const {
     return {"flashget", "fg"};
@@ -164,104 +101,23 @@ FileInfo FlashGetHandler::get_file_info(const std::string& url,
     return info;
 }
 
-void FlashGetHandler::download(DownloadTask::Ptr task, IEventListener* listener) {
-    try {
-        std::string originalUrl = parseFlashGetUrl(task->url());
-
-        FALCON_LOG_INFO("Starting FlashGet download, resolved to: {}", originalUrl);
-
-        auto ctx = std::make_shared<TaskContext>();
-        ctx->task = task;
-        ctx->listener = listener;
-        ctx->decodedUrl = originalUrl;
-        ctx->running.store(true);
-        ctx->downloadedBytes = 0;
-
-        {
-            std::lock_guard<std::mutex> lock(tasksMutex_);
-            activeTasks_[task->id()] = ctx;
-        }
-
-        ctx->downloadThread = std::thread([this, ctx]() {
-            downloadThreadMain(ctx);
-        });
-
-        task->mark_started();
-
-    } catch (const std::exception& e) {
-        FALCON_LOG_ERROR("Failed to start FlashGet download: {}", e.what());
-        task->set_error(e.what());
-        throw;
-    }
+void FlashGetHandler::download(DownloadTask::Ptr, IEventListener*) {
+    throw UnsupportedProtocolException(
+        "FlashGet legacy download entry removed; use create_session");
 }
 
 void FlashGetHandler::pause(DownloadTask::Ptr task) {
-    std::shared_ptr<DownloadTask> shadow;
-    IProtocolHandler* target = nullptr;
-    {
-        std::lock_guard<std::mutex> lock(tasksMutex_);
-        auto it = activeTasks_.find(task->id());
-        if (it == activeTasks_.end()) return;
-        it->second->paused.store(true);
-        // 加锁序：tasksMutex_ → shadowMutex_（全插件保持一致）
-        std::lock_guard<std::mutex> slock(it->second->shadowMutex);
-        shadow = it->second->shadow;
-        target = it->second->target;
-    }
-    // 暂停必须落到底层数据流上，否则包装任务「暂停」而内层仍在跑
-    if (target && shadow) {
-        target->pause(shadow);
-    }
-    FALCON_LOG_DEBUG("FlashGet download paused: {}", task->id());
+    if (!task) return;
+    task->set_status(TaskStatus::Paused);
 }
 
-void FlashGetHandler::resume(DownloadTask::Ptr task, IEventListener* listener) {
-    std::shared_ptr<DownloadTask> shadow;
-    IProtocolHandler* target = nullptr;
-    {
-        std::lock_guard<std::mutex> lock(tasksMutex_);
-        auto it = activeTasks_.find(task->id());
-        if (it == activeTasks_.end()) return;
-        it->second->paused.store(false);
-        it->second->listener = listener;
-        std::lock_guard<std::mutex> slock(it->second->shadowMutex);
-        shadow = it->second->shadow;
-        target = it->second->target;
-    }
-    if (target && shadow) {
-        target->resume(shadow, listener);
-    }
-    FALCON_LOG_DEBUG("FlashGet download resumed: {}", task->id());
+void FlashGetHandler::resume(DownloadTask::Ptr, IEventListener*) {
+    // 会话按代次重建恢复（见 104i 收口控制面）
 }
 
 void FlashGetHandler::cancel(DownloadTask::Ptr task) {
-    std::shared_ptr<TaskContext> ctx;
-    std::shared_ptr<DownloadTask> shadow;
-    IProtocolHandler* target = nullptr;
-    {
-        std::lock_guard<std::mutex> lock(tasksMutex_);
-        auto it = activeTasks_.find(task->id());
-        if (it == activeTasks_.end()) return;
-        it->second->cancelled.store(true);
-        it->second->running.store(false);
-        ctx = it->second;
-        // 先摘除再 join：线程退出时也会摘除自身，找不到即无害
-        activeTasks_.erase(it);
-        std::lock_guard<std::mutex> slock(ctx->shadowMutex);
-        shadow = ctx->shadow;
-        target = ctx->target;
-    }
-
-    // 转发取消：内层下载不摘掉，委托线程会一直阻塞到它自己跑完
-    if (target && shadow) {
-        target->cancel(shadow);
-    }
-
-    // join 在锁外：线程退出前还要抢 tasksMutex_，持锁等待即互等死锁
-    if (ctx->downloadThread.joinable()) {
-        ctx->downloadThread.join();
-    }
-    FALCON_LOG_INFO("FlashGet download cancelled: {}", task->id());
+    if (!task) return;
+    task->set_status(TaskStatus::Cancelled);
 }
 
 //==============================================================================
@@ -369,106 +225,6 @@ std::string FlashGetHandler::base64_decode(const std::string& encoded) {
 
     decoded.resize(static_cast<size_t>(actual_len));
     return decoded;
-}
-
-void FlashGetHandler::downloadThreadMain(std::shared_ptr<TaskContext> ctx) {
-    FALCON_LOG_DEBUG("FlashGet download thread started for: {}", ctx->decodedUrl);
-
-    // 委托给实际协议处理器下载
-    delegateDownload(ctx);
-
-    // 收口：本线程无人 join（正常完成路径），TaskContext 析构时销毁
-    // joinable 的 std::thread 会触发 std::terminate——退出前先 detach。
-    // 放在抢锁之前：摘除自身要 tasksMutex_，而 cancel()/析构若在持锁时
-    // join 本线程就会互等。
-    if (ctx->downloadThread.joinable()) {
-        ctx->downloadThread.detach();
-    }
-
-    // 清理
-    {
-        std::lock_guard<std::mutex> lock(tasksMutex_);
-        activeTasks_.erase(ctx->task->id());
-    }
-
-    FALCON_LOG_DEBUG("FlashGet download thread ended");
-}
-
-void FlashGetHandler::delegateDownload(std::shared_ptr<TaskContext> ctx) {
-    IProtocolHandler* targetHandler = nullptr;
-    {
-        std::lock_guard<std::mutex> lock(registryMutex_);
-        if (!registry_) {
-            FALCON_LOG_ERROR("ProtocolRegistry not set for FlashGet handler");
-            ctx->task->set_error("ProtocolRegistry not available");
-            return;
-        }
-        targetHandler = registry_->get_handler_for_url(ctx->decodedUrl);
-    }
-
-    if (!targetHandler) {
-        FALCON_LOG_ERROR("No handler found for decoded URL: {}", ctx->decodedUrl);
-        ctx->task->set_error("No handler for decoded URL: " + ctx->decodedUrl);
-        return;
-    }
-
-    FALCON_LOG_INFO("Delegating FlashGet download to {} handler for: {}",
-                   targetHandler->protocol_name(), ctx->decodedUrl);
-
-    // 影子任务：同一任务 id / 同一 options / 同一落盘路径，仅 URL 换成解码后的
-    // 内层直链。底层处理器一律读 task->url()，把包装链接原样递下去只会得到
-    // "Invalid URL: flashget://..."；thunder/metalink 的委托走的就是这套形态。
-    auto shadow = std::make_shared<DownloadTask>(
-        ctx->task->id(), ctx->decodedUrl, ctx->task->options());
-    shadow->set_output_path(ctx->task->output_path());
-
-    // 防火墙：内层 on_status_changed 属内层语义，不能打到包装任务上；
-    // 进度/错误/文件信息按原 task id 转发给上层监听者。
-    FlashGetDelegateListener firewall(ctx->task->id(), ctx->listener);
-    shadow->set_listener(&firewall);
-    {
-        std::lock_guard<std::mutex> lock(ctx->shadowMutex);
-        ctx->shadow = shadow;
-        ctx->target = targetHandler;
-    }
-
-    try {
-        detail::run_legacy_session(targetHandler, shadow);
-    } catch (const std::exception& e) {
-        FALCON_LOG_ERROR("Delegated download failed: {}", e.what());
-        ctx->task->set_error(e.what());
-        ctx->task->set_status(TaskStatus::Failed);
-    }
-
-    const auto shadowStatus = shadow->status();
-    {
-        std::lock_guard<std::mutex> lock(ctx->shadowMutex);
-        ctx->shadow.reset();
-        ctx->target = nullptr;
-    }
-
-    // pause/cancel 可能在下载期间翻转了父任务状态：不覆盖终态
-    if (ctx->task->status() == TaskStatus::Paused ||
-        ctx->task->status() == TaskStatus::Cancelled) {
-        return;
-    }
-    if (shadowStatus == TaskStatus::Completed) {
-        if (ctx->task->status() != TaskStatus::Completed) {
-            ctx->task->set_status(TaskStatus::Completed);
-        }
-        return;
-    }
-    if (shadowStatus == TaskStatus::Failed ||
-        shadowStatus == TaskStatus::Cancelled) {
-        if (ctx->task->error_message().empty() &&
-            !shadow->error_message().empty()) {
-            ctx->task->set_error(shadow->error_message());
-        }
-        if (ctx->task->status() != TaskStatus::Failed &&
-            ctx->task->status() != TaskStatus::Cancelled) {
-            ctx->task->set_status(TaskStatus::Failed);
-        }
-    }
 }
 
 //==============================================================================
