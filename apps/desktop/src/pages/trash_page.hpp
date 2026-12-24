@@ -15,6 +15,7 @@
 #include <QWidget>
 
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 namespace falcon::desktop {
@@ -35,6 +36,8 @@ public:
 
     /// 全量替换回收站条目并刷新显示
     void set_entries(const std::vector<TrashEntry>& entries);
+    /// 注入二次确认桩（UIP-078 测试用；默认弹 QMessageBox::warning，默认 No）
+    void set_confirm_action_for_test(std::function<bool(const QString& prompt)> handler);
 
 signals:
     void restore_requested(std::uint64_t id);
@@ -45,6 +48,7 @@ private:
     void setup_ui();
     QWidget* create_page_hero();
     void update_hero_description();
+    bool confirm_permanent(const QString& prompt);
     void rebuild_table();
     void refresh_empty_icon();
     static QString format_bytes(std::uint64_t bytes);
@@ -64,6 +68,7 @@ private:
     QPushButton* clear_button_ = nullptr;
 
     std::vector<TrashEntry> entries_;
+    std::function<bool(const QString&)> confirm_action_handler_;
 };
 
 } // namespace falcon::desktop

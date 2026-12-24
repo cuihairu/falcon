@@ -15,6 +15,7 @@
 #include <QEvent>
 #include <QFont>
 #include <QHBoxLayout>
+#include <QMessageBox>
 #include <QHeaderView>
 #include <QSettings>
 #include <QVBoxLayout>
@@ -134,10 +135,30 @@ QWidget* TrashPage::create_page_hero()
     clear_button_->setObjectName("trashClearButton");
     clear_button_->setCursor(Qt::PointingHandCursor);
     clear_button_->setEnabled(false);
-    connect(clear_button_, &QPushButton::clicked, this, &TrashPage::clear_requested);
+    connect(clear_button_, &QPushButton::clicked, this, [this]() {
+        // UIP-078：永久删除/清空不可还原，发射信号前先二次确认（默认 No）
+        if (entries_.empty()) return;
+        const QString prompt = tr("确定要清空回收站吗？共 %1 项。此操作无法还原。").arg(entries_.size());
+        if (confirm_permanent(prompt)) emit clear_requested();
+    });
     layout->addWidget(clear_button_);
 
     return hero;
+}
+
+void TrashPage::set_confirm_action_for_test(std::function<bool(const QString& prompt)> handler)
+{
+    confirm_action_handler_ = std::move(handler);
+}
+
+bool TrashPage::confirm_permanent(const QString& prompt)
+{
+    if (confirm_action_handler_) {
+        return confirm_action_handler_(prompt);
+    }
+    return QMessageBox::warning(this, tr("确认永久删除"), prompt,
+                                QMessageBox::Yes | QMessageBox::No,
+                                QMessageBox::No) == QMessageBox::Yes;
 }
 
 void TrashPage::set_entries(const std::vector<TrashEntry>& entries)
@@ -208,7 +229,15 @@ void TrashPage::rebuild_table()
             emit restore_requested(restore_btn->property("entryId").toULongLong());
         });
         connect(purge_btn, &QPushButton::clicked, this, [this, purge_btn] {
-            emit purge_requested(purge_btn->property("entryId").toULongLong());
+            const auto id = purge_btn->property("entryId").toULongLong();
+            QString name;
+            for (const auto& entry : entries_) {
+                if (entry.id == id) { name = QString::fromStdString(entry.file_name); break; }
+            }
+            const QString prompt = name.isEmpty()
+                ? tr("确定要永久删除该任务吗？此操作无法还原。")
+                : tr("确定要永久删除「%1」吗？此操作无法还原。").arg(name);
+            if (confirm_permanent(prompt)) emit purge_requested(id);
         });
     }
 
@@ -217,6 +246,8 @@ void TrashPage::rebuild_table()
     empty_state_->setVisible(empty);
     clear_button_->setEnabled(!empty);
     const int days = QSettings("FalconTeam", "Falcon").value("desktop/trash_retention_days", 7).toInt();
+    // 差异 18 / UIP-078：空列表隐藏计数标签
+    count_label_->setVisible(!empty);
     count_label_->setText(tr("%1 项 · %2").arg(entries_.size()).arg(
         days > 0 ? tr("保留 %1 天").arg(days) : tr("手动清理")));
 }

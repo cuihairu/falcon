@@ -171,6 +171,7 @@ TEST_F(TrashPageTest, RowButtonsCarryEntryIdAndEmitSignals)
                      [&](std::uint64_t id) { restored_id = id; });
     QObject::connect(page_.get(), &TrashPage::purge_requested,
                      [&](std::uint64_t id) { purged_id = id; });
+    page_->set_confirm_action_for_test([](const QString&) { return true; });
     page_->set_entries({make_entry(42, "a.zip", 0)});
     QApplication::processEvents();
 
@@ -191,6 +192,61 @@ TEST_F(TrashPageTest, RowButtonsCarryEntryIdAndEmitSignals)
     purge->click();
     EXPECT_EQ(restored_id, 42u);
     EXPECT_EQ(purged_id, 42u);
+}
+
+TEST_F(TrashPageTest, PurgeAndClearConfirmBeforeEmittingAndCountLabelFollowsEmpty)
+{
+    int purged = 0;
+    int cleared = 0;
+    std::string last_prompt;
+    bool allow = false;
+    page_->set_confirm_action_for_test([&](const QString& prompt) {
+        last_prompt = prompt.toStdString();
+        return allow;
+    });
+    QObject::connect(page_.get(), &TrashPage::purge_requested,
+                     [&purged](std::uint64_t) { ++purged; });
+    QObject::connect(page_.get(), &TrashPage::clear_requested,
+                     [&cleared]() { ++cleared; });
+
+    // 空态：计数标签隐藏且清空按钮禁用
+    page_->set_entries({});
+    QApplication::processEvents();
+    auto* count_label = page_->findChild<QLabel*>(QStringLiteral("cardInfoLabel"));
+    ASSERT_NE(count_label, nullptr);
+    EXPECT_FALSE(count_label->isVisibleTo(page_.get()));
+    auto* clear_btn = page_->findChild<QPushButton*>(QStringLiteral("trashClearButton"));
+    ASSERT_NE(clear_btn, nullptr);
+    EXPECT_FALSE(clear_btn->isEnabled());
+
+    page_->set_entries({make_entry(7, "movie.mkv", 0), make_entry(8, "doc.pdf", 0)});
+    QApplication::processEvents();
+    EXPECT_TRUE(count_label->isVisibleTo(page_.get()));
+    EXPECT_TRUE(clear_btn->isEnabled());
+
+    auto* table = page_->findChild<QTableWidget*>(QStringLiteral("taskTable"));
+    auto* purge_btn = table->cellWidget(0, 4)->findChild<QPushButton*>(
+        QStringLiteral("trashPurgeButton"));
+    ASSERT_NE(purge_btn, nullptr);
+
+    // No：不发信号
+    allow = false;
+    purge_btn->click();
+    EXPECT_EQ(purged, 0);
+    EXPECT_NE(last_prompt.find("movie.mkv"), std::string::npos);
+    EXPECT_NE(last_prompt.find("此操作无法还原"), std::string::npos);
+    clear_btn->click();
+    EXPECT_EQ(cleared, 0);
+    EXPECT_NE(last_prompt.find("此操作无法还原"), std::string::npos);
+
+    // Yes：发出对应信号，清空提示带项数
+    allow = true;
+    purge_btn->click();
+    EXPECT_EQ(purged, 1);
+    clear_btn->click();
+    EXPECT_EQ(cleared, 1);
+    EXPECT_NE(last_prompt.find("2"), std::string::npos);
+    EXPECT_NE(last_prompt.find("此操作无法还原"), std::string::npos);
 }
 
 } // namespace falcon::desktop
