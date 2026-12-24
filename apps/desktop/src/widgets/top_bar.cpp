@@ -322,6 +322,8 @@ void TopBar::set_account_state(bool enabled, bool signed_in)
 {
     login_->setVisible(enabled && !signed_in);
     account_->setVisible(enabled && signed_in);
+    // UIP-046：顶栏消息钮与账号入口同规则（账号功能开启且已登录才可见）
+    messages_->setVisible(enabled && signed_in);
     if (!signed_in) set_avatar({});
 }
 

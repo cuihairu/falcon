@@ -1,6 +1,7 @@
 // Verify the collapsible sections, login boundary, workspace and persistent feature flags.
 #include "services/nearby_browser.hpp"
 #include "widgets/toast_host.hpp"
+#include "widgets/top_bar.hpp"
 #include <QComboBox>
 #include <QGroupBox>
 #include "services/localsend_transfer_service.hpp"
@@ -710,6 +711,42 @@ public:
     {
         window.notify_user(title, message, error);
     }
+    static QPushButton* topbar_messages(falcon::desktop::MainWindow& window)
+    {
+        if (!window.top_bar_) return nullptr;
+        for (auto* b : window.top_bar_->findChildren<QPushButton*>()) {
+            if (b->toolTip() == QStringLiteral("消息中心")) return b;
+        }
+        return nullptr;
+    }
+    static void inject_account_store(falcon::desktop::MainWindow& window, const QString& path)
+    {
+        window.account_client_->set_store_path(path);
+        window.account_client_->restore_local_session();
+        window.sync_account_navigation();
+    }
+    static bool account_signed_in(falcon::desktop::MainWindow& window)
+    {
+        return window.account_client_ && window.account_client_->is_signed_in();
+    }
+    static void sign_out_account(falcon::desktop::MainWindow& window)
+    {
+        window.account_client_->sign_out_local();
+        window.sync_account_navigation();
+    }
+    static QWidget* current_stack_widget(falcon::desktop::MainWindow& window)
+    {
+        return window.content_stack_->currentWidget();
+    }
+    static QWidget* messages_page(falcon::desktop::MainWindow& window)
+    {
+        return window.messages_;
+    }
+    static void set_account_feature(falcon::desktop::MainWindow& window, bool enabled)
+    {
+        window.settings_page_->set_account_feature_enabled(enabled);
+        window.sync_account_navigation();
+    }
     static void complete_task(falcon::desktop::MainWindow& window, falcon::TaskId id,
                               const QString& path, int action_code)
     {
@@ -1320,6 +1357,77 @@ TEST(MyLibraryPageFingerprint, IdenticalSnapshotsDoNotRebuildRowWidgets)
     // 清行并冲刷 DeferredDelete，保证上面的栈引用 lambda 在栈变量销毁前完成解绑
     page.update_tasks({});
     QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+}
+
+TEST(MainWindowFeatureFlags, TopBarMessagesVisibilityAndGuardFollowSignIn)
+{
+    QSettings().setValue(QStringLiteral("desktop/account_feature_enabled"), true);
+    QTemporaryDir store_dir;
+    ASSERT_TRUE(store_dir.isValid());
+    const QString store_path = store_dir.filePath(QStringLiteral("account.json"));
+
+    falcon::desktop::MainWindow window;
+    window.show();
+    settle(window);
+    MainWindowTestPeer::set_account_feature(window, true);
+    MainWindowTestPeer::sign_out_account(window);
+
+    auto* msg_btn = MainWindowTestPeer::topbar_messages(window);
+    ASSERT_NE(msg_btn, nullptr);
+    EXPECT_TRUE(msg_btn->isHidden()) << "未登录时顶栏消息钮须隐藏";
+    EXPECT_NE(MainWindowTestPeer::current_stack_widget(window),
+              MainWindowTestPeer::messages_page(window));
+
+    // 未登录强制触发按钮（如快捷键/程序触发）：弹登录框而不进消息页，不把弹窗当真登录
+    bool login_dialog_shown = false;
+    QTimer closer;
+    closer.setInterval(20);
+    QObject::connect(&closer, &QTimer::timeout, &window, [&]() {
+        if (auto* modal = QApplication::activeModalWidget()) {
+            login_dialog_shown = true;
+            if (auto* dlg = qobject_cast<QDialog*>(modal)) dlg->reject();
+            else modal->close();
+        }
+    });
+    closer.start();
+    msg_btn->click();
+    closer.stop();
+    EXPECT_TRUE(login_dialog_shown) << "未登录触发消息入口须弹登录框";
+    EXPECT_NE(MainWindowTestPeer::current_stack_widget(window),
+              MainWindowTestPeer::messages_page(window));
+
+    // 写入测试登录态 store 并恢复会话：已登录时消息钮可见
+    QJsonObject obj;
+    obj.insert(QStringLiteral("falcon_id"), QStringLiteral("fid-uip046"));
+    obj.insert(QStringLiteral("refresh_token"), QStringLiteral("rt-uip046"));
+    obj.insert(QStringLiteral("access_token"), QStringLiteral("at-uip046"));
+    {
+        QFile f(store_path);
+        ASSERT_TRUE(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write(QJsonDocument(obj).toJson());
+    }
+    MainWindowTestPeer::inject_account_store(window, store_path);
+    ASSERT_TRUE(MainWindowTestPeer::account_signed_in(window));
+    EXPECT_FALSE(msg_btn->isHidden()) << "已登录且账号开关开启时消息钮须可见";
+
+    // 账号功能关闭时即便已登录也不可见，且点击守卫回登录框
+    MainWindowTestPeer::set_account_feature(window, false);
+    EXPECT_TRUE(msg_btn->isHidden());
+
+    // 账号功能重新开启（已登录）点击消息钮直达消息页、不弹登录框
+    MainWindowTestPeer::set_account_feature(window, true);
+    EXPECT_FALSE(msg_btn->isHidden());
+    login_dialog_shown = false;
+    closer.start();
+    msg_btn->click();
+    closer.stop();
+    EXPECT_FALSE(login_dialog_shown);
+    EXPECT_EQ(MainWindowTestPeer::current_stack_widget(window),
+              MainWindowTestPeer::messages_page(window));
+
+    MainWindowTestPeer::sign_out_account(window);
+    EXPECT_TRUE(msg_btn->isHidden());
+    MainWindowTestPeer::quit(window);
 }
 
 int main(int argc, char** argv)

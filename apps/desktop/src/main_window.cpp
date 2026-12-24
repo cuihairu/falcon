@@ -381,6 +381,12 @@ void MainWindow::create_top_bar()
     connect(top_bar_, &TopBar::loginClicked, this, &MainWindow::open_login_dialog);
     connect(top_bar_, &TopBar::accountClicked, this, [this] { side_bar_->activate_page("account"); });
     connect(top_bar_, &TopBar::messagesClicked, this, [this] {
+        // UIP-046：守卫消息中心直达——未开账号功能或未登录时弹登录框而非直接进页
+        if (!settings_page_ || !settings_page_->is_account_feature_enabled()
+            || !account_client_ || !account_client_->is_signed_in()) {
+            open_login_dialog();
+            return;
+        }
         messages_->show_system();
         content_stack_->setCurrentWidget(messages_);
     });
