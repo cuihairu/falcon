@@ -1049,7 +1049,16 @@ void AddNodeDialog::apply_preset(const QString& preset)
     // A discovered storage candidate must not be switched to a preset with
     // task dispatch capability (Falcon Daemon) or another announced service.
     if (discovered_storage_) return;
-    if (preset == tr("飞牛 NAS")) {
+    if (preset == tr("自定义")) {
+        // UIP-045：切回自定义手动填写时清空预设模板字段，协议回落 WebDAV
+        name_edit_->clear();
+        protocol_edit_->setText(QStringLiteral("WebDAV"));
+        endpoint_edit_->clear();
+        access_key_edit_->clear();
+        secret_key_edit_->clear();
+        region_edit_->clear();
+        bucket_edit_->clear();
+    } else if (preset == tr("飞牛 NAS")) {
         protocol_edit_->setText(QStringLiteral("WebDAV"));
         endpoint_edit_->setText(QStringLiteral("https://192.168.1.20:5006"));
         name_edit_->setText(QStringLiteral("飞牛 NAS"));

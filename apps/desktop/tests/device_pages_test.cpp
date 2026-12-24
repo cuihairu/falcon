@@ -35,6 +35,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QLabel>
+#include <QHash>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMessageBox>
@@ -3102,6 +3103,38 @@ TEST_F(AddNodeDialogTest, FooterButtonFormsMatchPrototype)
 
 // LAN-004: a discovered storage candidate is only persisted after the real
 // connection test succeeds. Clicking save before authentication emits nothing.
+TEST_F(AddNodeDialogTest, CustomPresetClearsPreviousTemplateFields)
+{
+    falcon::desktop::proto::AddNodeDialog dialog;
+    QPushButton* tpl_btn = nullptr;
+    QPushButton* custom_btn = nullptr;
+    QHash<QString, QLineEdit*> by_ph;
+    for (auto* w : dialog.findChildren<QWidget*>()) {
+        if (auto* b = qobject_cast<QPushButton*>(w)) {
+            if (b->text() == QStringLiteral("飞牛 NAS")) tpl_btn = b;
+            if (b->text() == QStringLiteral("自定义")) custom_btn = b;
+        } else if (auto* e = qobject_cast<QLineEdit*>(w)) {
+            by_ph.insert(e->placeholderText(), e);
+        }
+    }
+    ASSERT_NE(tpl_btn, nullptr);
+    ASSERT_NE(custom_btn, nullptr);
+    tpl_btn->click();
+    const QString name_ph = QStringLiteral("例：书房 NAS");
+    const QString ep_ph = QStringLiteral("https://192.168.1.20:5006");
+    const QString proto_ph = QStringLiteral("WebDAV / SMB / SFTP / S3 / FalconDaemon");
+    ASSERT_TRUE(by_ph.contains(name_ph) && by_ph.contains(ep_ph) && by_ph.contains(proto_ph));
+    EXPECT_FALSE(by_ph.value(name_ph)->text().isEmpty());
+    custom_btn->click();
+    EXPECT_TRUE(by_ph.value(name_ph)->text().isEmpty());
+    EXPECT_TRUE(by_ph.value(ep_ph)->text().isEmpty());
+    EXPECT_TRUE(by_ph.value(QStringLiteral("用户名 / AK"))->text().isEmpty());
+    EXPECT_TRUE(by_ph.value(QStringLiteral("密码 / SK"))->text().isEmpty());
+    EXPECT_TRUE(by_ph.value(QStringLiteral("区域（例如 us-east-1）"))->text().isEmpty());
+    EXPECT_TRUE(by_ph.value(QStringLiteral("S3 存储桶名称"))->text().isEmpty());
+    EXPECT_EQ(by_ph.value(proto_ph)->text(), QStringLiteral("WebDAV"));
+}
+
 TEST_F(AddNodeDialogTest, SecretKeyEchoModeIsPassword)
 {
     falcon::desktop::proto::AddNodeDialog dialog;
