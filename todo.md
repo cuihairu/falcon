@@ -231,8 +231,8 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 
 #### DLC-104 · 协议执行契约
 
-- [ ] DLC-104a [P0] 核对现有 `DecodedLinkTransferSession` 的委托契约（无前置）。**验收**　子会话继承父任务标识、代次、取消信号、预算和写屏障；子会话的结束事件不得直接终结父任务。
-- [ ] DLC-104b [P0] 删除 Thunder 的旧影子任务转发分支，保留现有原生委托（前置 104a）。**验收**　解码后的目标由子会话执行，取消传递到目标，生产路径不创建影子任务。
+- [x] DLC-104a [P0] 核对现有 `DecodedLinkTransferSession` 的委托契约（无前置）。**验收**　子会话继承父任务标识、代次、取消信号、预算和写屏障；子会话的结束事件不得直接终结父任务。验证：新增 `decoded_link_session_test.cpp` 5 例（CTest label `DLC-104a`），VS2026 Release 干净重建 `falcon_protocols_tests` 后 5/5 通过；提交 `8cb7a4ff`。
+- [x] DLC-104b [P0] 删除 Thunder 的旧影子任务转发分支，保留现有原生委托（前置 104a）。**验收**　解码后的目标由子会话执行，取消传递到目标，生产路径不创建影子任务。实现：删除 `TaskContext`/`activeTasks_`/`downloadThreadMain`/`delegateDownload`/`ThunderDelegateListener` 及 `shadow` 成员与 `legacy_session_bridge.hpp` 引用；`download` 显式抛 `UnsupportedProtocolException`，`pause/cancel` 仅置状态位（与 HTTP 102c 口径一致）。验证：VS2026 Release **clean 后全量重建** `falcon_protocols_tests`（本树 MSVC/Ninja 不追踪头依赖 `#deps 0`，增量构建会混链旧对象导致假崩溃），新增 `ThunderNativeDelegationTest` 3 例（子会话参数继承+无影子委托、取消谓词穿透、旧入口抛错零委托）及 `ThunderPluginTest.*`+`DLC-104a` 直跑 25/25 通过；`ctest -L "^DLC-104b$"` 通过（同 target 多次 `gtest_discover_tests` 致重复登记，6 条对应 3 个唯一用例）。
 - [ ] DLC-104c [P0] 删除 QQDL 的旧影子任务转发分支，保留现有原生委托（前置 104a）。**验收**　有效链接只创建一次目标会话，无效链接不发请求，生产路径不创建影子任务。
 - [ ] DLC-104d [P0] 删除 FlashGet 的旧影子任务转发分支，保留现有原生委托（前置 104a）。**验收**　目标失败时父会话保留错误原因且只上报一次，生产路径不创建影子任务。
 - [ ] DLC-104e [P0] 删除 ED2K Web 源 的旧影子任务转发分支，保留现有原生委托（前置 104a）。**验收**　Web 源执行不创建影子任务，MD4 不匹配不发布，显式 peer 路径仍可独立完成。

@@ -19,6 +19,12 @@
 #include <falcon/exceptions.hpp>
 #include <falcon/protocol_registry.hpp>
 #include <falcon/protocols/builtin_handlers.hpp>
+#include <falcon/transfer_session.hpp>
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <thread>
+#include <vector>
 
 #include <algorithm>
 #include <chrono>
@@ -32,6 +38,13 @@ using falcon::DownloadTask;
 using falcon::InvalidURLException;
 using falcon::ProtocolRegistry;
 using falcon::UnsupportedProtocolException;
+using falcon::TransferEventEmitter;
+using falcon::TransferEventGate;
+using falcon::TransferEventKind;
+using falcon::TransferSession;
+using falcon::TransferSessionParameters;
+using falcon::TransferWriteBarrier;
+using falcon::ITransferSessionProvider;
 using falcon::protocols::ThunderHandler;
 
 namespace {
@@ -209,14 +222,10 @@ TEST_F(ThunderPluginTest, XLComplexPayloadReportsExplicitUnsupported) {
     EXPECT_EQ(reason.find("Invalid thunder URL"), std::string::npos)
         << "unsupported payload must not read as a malformed link: " << reason;
 
-    // download 路径：同样保型，且原因文本进任务错误
+    // DLC-104b：旧 download 入口已移除影子任务分支，调用显式失败且不进入执行态
     auto task = make_task(1, "thunderxl://QUFB");
-    try {
-        handler_.download(task, nullptr);
-        FAIL() << "expected UnsupportedProtocolException";
-    } catch (const UnsupportedProtocolException& e) {
-        EXPECT_EQ(task->error_message(), std::string(e.what()));
-    }
+    EXPECT_THROW(handler_.download(task, nullptr), UnsupportedProtocolException);
+    EXPECT_NE(task->status(), falcon::TaskStatus::Downloading);
 }
 
 TEST_F(ThunderPluginTest, XLDirectLinkDownloadsThroughSharedEntry) {
@@ -542,4 +551,163 @@ TEST_F(ThunderPluginTest, SharedEntryRoutesWrappedSchemeWithoutAllowlist) {
     if (plain != nullptr) {
         EXPECT_EQ(plain->protocol_name(), "http");
     }
+}
+
+namespace {
+
+/// DLC-104b：原生目标会话桩，记录子会话收到的参数与取消观察。
+class StubNativeTarget final : public falcon::IProtocolHandler,
+                               public ITransferSessionProvider {
+public:
+    enum class Mode { EmitCompleted, WaitForCancel };
+
+    explicit StubNativeTarget(Mode mode = Mode::EmitCompleted) : mode_(mode) {}
+
+    std::string protocol_name() const override { return "stub-http"; }
+    std::vector<std::string> supported_schemes() const override { return {"http"}; }
+    bool can_handle(const std::string& url) const override {
+        return url.rfind("http://", 0) == 0;
+    }
+    falcon::FileInfo get_file_info(const std::string& url,
+                                   const DownloadOptions&) override {
+        falcon::FileInfo info;
+        info.url = url;
+        return info;
+    }
+    void download(falcon::DownloadTask::Ptr, falcon::IEventListener*) override {
+        ++legacy_download_calls;
+    }
+    void pause(falcon::DownloadTask::Ptr) override { ++legacy_pause_calls; }
+    void resume(falcon::DownloadTask::Ptr, falcon::IEventListener*) override {}
+    void cancel(falcon::DownloadTask::Ptr) override { ++legacy_cancel_calls; }
+
+    std::unique_ptr<TransferSession> create_session(
+        const TransferSessionParameters& parameters) override {
+        ++create_session_calls;
+        last_parameters = parameters;
+        return std::make_unique<ChildSession>(parameters, *this);
+    }
+
+    struct ChildSession final : TransferSession {
+        ChildSession(TransferSessionParameters p, StubNativeTarget& owner)
+            : params(std::move(p)), owner(owner) {}
+        const TransferSessionParameters& parameters() const noexcept override {
+            return params;
+        }
+        void run(TransferEventEmitter& events, TransferWriteBarrier&,
+                 const std::function<bool()>& cancelled) override {
+            if (owner.mode_ == Mode::EmitCompleted) {
+                if (cancelled && cancelled()) owner.child_saw_cancelled.store(true);
+                events.emit(TransferEventKind::Completed, 100, 100, 0);
+                return;
+            }
+            for (int i = 0; i < 2000; ++i) {
+                if (cancelled && cancelled()) {
+                    owner.child_saw_cancelled.store(true);
+                    return;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+        }
+        TransferSessionParameters params;
+        StubNativeTarget& owner;
+    };
+
+    int create_session_calls = 0;
+    int legacy_download_calls = 0;
+    int legacy_pause_calls = 0;
+    int legacy_cancel_calls = 0;
+    std::atomic<bool> child_saw_cancelled{false};
+    TransferSessionParameters last_parameters;
+
+private:
+    Mode mode_;
+};
+
+}  // namespace
+
+TEST(ThunderNativeDelegationTest, DecodedTargetRunsInChildSessionWithoutShadowTask) {
+    ProtocolRegistry registry;
+    auto target = std::make_unique<StubNativeTarget>();
+    auto* target_raw = target.get();
+    registry.register_handler(std::move(target));
+
+    ThunderHandler thunder;
+    thunder.set_protocol_registry(&registry);
+
+    TransferSessionParameters params;
+    params.task = falcon::TaskKey{"node-1", 77};
+    params.generation = 3;
+    params.url = kClassicThunderUrl;
+    params.output_path = "/tmp/dlc104b-thunder.bin";
+    params.flow_budget = std::make_shared<falcon::DataFlowBudget>(8, 4, 4);
+
+    auto session = thunder.create_session(params);
+    ASSERT_NE(session, nullptr);
+    EXPECT_EQ(session->parameters().url, params.url);
+    EXPECT_EQ(target_raw->create_session_calls, 1);
+    EXPECT_EQ(target_raw->last_parameters.url, "http://example.com/file.zip");
+    EXPECT_EQ(target_raw->last_parameters.task, params.task);
+    EXPECT_EQ(target_raw->last_parameters.generation, params.generation);
+    EXPECT_EQ(target_raw->last_parameters.output_path, params.output_path);
+    EXPECT_EQ(target_raw->last_parameters.flow_budget, params.flow_budget);
+
+    falcon::TransferEventGate gate(
+        params.task, params.generation,
+        [](const falcon::TransferEvent&) { return true; });
+    TransferEventEmitter emitter(params.task, params.generation, gate);
+    TransferWriteBarrier barrier;
+    session->run(emitter, barrier, [] { return false; });
+
+    EXPECT_EQ(target_raw->legacy_download_calls, 0);
+    EXPECT_EQ(target_raw->legacy_pause_calls, 0);
+    EXPECT_EQ(target_raw->legacy_cancel_calls, 0);
+}
+
+TEST(ThunderNativeDelegationTest, CancellationPredicateReachesTargetSession) {
+    ProtocolRegistry registry;
+    auto target = std::make_unique<StubNativeTarget>(
+        StubNativeTarget::Mode::WaitForCancel);
+    auto* target_raw = target.get();
+    registry.register_handler(std::move(target));
+
+    ThunderHandler thunder;
+    thunder.set_protocol_registry(&registry);
+
+    TransferSessionParameters params;
+    params.task = falcon::TaskKey{"node-cancel", 5};
+    params.generation = 1;
+    params.url = kClassicThunderUrl;
+    auto session = thunder.create_session(params);
+    ASSERT_NE(session, nullptr);
+
+    falcon::TransferEventGate gate(
+        params.task, params.generation,
+        [](const falcon::TransferEvent&) { return true; });
+    TransferEventEmitter emitter(params.task, params.generation, gate);
+    TransferWriteBarrier barrier;
+    std::atomic<bool> cancelled{false};
+    std::thread runner([&] {
+        session->run(emitter, barrier, [&] { return cancelled.load(); });
+    });
+    // 等待子会话已进入 run（create_session 同步完成，进入轮询仅需极短调度）
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    cancelled.store(true);
+    runner.join();
+    EXPECT_TRUE(target_raw->child_saw_cancelled.load());
+}
+
+TEST(ThunderNativeDelegationTest, LegacyDownloadThrowsWithoutDelegatingOrShadow) {
+    ProtocolRegistry registry;
+    auto target = std::make_unique<StubNativeTarget>();
+    auto* raw = target.get();
+    registry.register_handler(std::move(target));
+
+    ThunderHandler thunder;
+    thunder.set_protocol_registry(&registry);
+    auto task = make_task(42, kClassicThunderUrl);
+    EXPECT_THROW(thunder.download(task, nullptr), UnsupportedProtocolException);
+    EXPECT_EQ(raw->create_session_calls, 0);
+    EXPECT_EQ(raw->legacy_download_calls, 0);
+    EXPECT_NE(task->status(), falcon::TaskStatus::Downloading);
 }
