@@ -15,6 +15,7 @@
 #include <QFormLayout>
 #include <QInputDialog>
 #include <QMessageBox>
+#include <QDateEdit>
 #include <QScrollArea>
 #include <QSettings>
 #include <QUrl>
@@ -130,7 +131,7 @@ void LibraryPage::open(const QString& route, const QString& author, int section)
             action(header, tr("我的收藏"), [this] { emit navigate_requested(QStringLiteral("favorites"), {}, 0); });
             tabs = {tr("公开资源"), tr("搜索用户"), tr("关注动态")};
         } else {
-            tabs = {tr("已发布"), tr("分享链接"), tr("资源合集"), tr("草稿箱"), tr("已撤销")};
+            tabs = {tr("已发布"), tr("分享链接"), tr("资源合集"), tr("草稿箱"), tr("已撤销或过期")};
         }
         action(header, tr("我的主页"), [this] { emit navigate_requested(QStringLiteral("profile"), {}, 0); });
         if (route == "share-management") {
@@ -260,8 +261,30 @@ void LibraryPage::render()
             const auto author = field(item, "author");
             const auto state = field(item, "state");
             if (manage) {
-                if (!author.isEmpty() || (section_ == 1 && field(item, "url").isEmpty())) continue;
-                if (state != (section_ == 3 ? "draft" : section_ == 4 ? "withdrawn" : "published")) continue;
+                if (!author.isEmpty()) continue;
+                // UIP-056：按 scope 与有效期过滤前 5 个 tab（与原型 catalog.js 对齐）；
+                // 旧记录无 scope 时按现有 listed 映射 public/private 兼容
+                const QString item_scope = field(item, "scope").isEmpty()
+                    ? (item.value("listed").toBool() ? QStringLiteral("public")
+                                                     : QStringLiteral("private"))
+                    : field(item, "scope");
+                const QString until = field(item, "until");
+                const QString today = QDate::currentDate().toString(Qt::ISODate);
+                const bool date_valid = until.isEmpty() || until >= today;
+                if (section_ == 3) {
+                    if (state != QLatin1String("draft")) continue;
+                } else if (section_ == 1) {
+                    if (state != QLatin1String("published") || !date_valid
+                        || item_scope != QLatin1String("link")) continue;
+                } else if (section_ == 4) {
+                    const bool expired = state == QLatin1String("published") && !date_valid;
+                    if (state != QLatin1String("withdrawn") && !expired) continue;
+                } else if (section_ == 0) {
+                    if (state != QLatin1String("published") || !date_valid
+                        || item_scope == QLatin1String("link")) continue;
+                } else {
+                    if (state != QLatin1String("published") || !date_valid) continue;
+                }
             } else if (route_ == "favorites") {
                 // UIP-058：收藏页只展示仍处 published 状态的分享，撤销项不残留
                 if (!stars.contains(field(item, "id")) || state != "published") continue;
@@ -521,6 +544,59 @@ void LibraryPage::edit(Item record)
     auto* listed = new QCheckBox(tr("在本机公开目录和个人主页中展示"));
     listed->setChecked(record.value("listed").toBool());
     form->addRow(listed);
+
+    // UIP-056：可见范围（默认 private）与有效期至（默认永久）
+    auto* scope_combo = new QComboBox(&dialog);
+    scope_combo->setObjectName(QStringLiteral("editScopeCombo"));
+    scope_combo->addItem(tr("仅自己"), QStringLiteral("private"));
+    scope_combo->addItem(tr("公开"), QStringLiteral("public"));
+    scope_combo->addItem(tr("仅链接"), QStringLiteral("link"));
+    const QString initial_scope = field(record, "scope").isEmpty()
+        ? (record.value("listed").toBool() ? QStringLiteral("public") : QStringLiteral("private"))
+        : field(record, "scope");
+    {
+        int idx = scope_combo->findData(initial_scope);
+        // 新记录（无 scope 且无 listed）默认 private
+        if (!record.contains(QStringLiteral("scope")) && !record.contains(QStringLiteral("listed"))) {
+            idx = scope_combo->findData(QStringLiteral("private"));
+        }
+        scope_combo->setCurrentIndex(qMax(0, idx));
+    }
+    form->addRow(tr("可见范围"), scope_combo);
+
+    auto* until_row = new QHBoxLayout;
+    auto* permanent = new QCheckBox(tr("永久"), &dialog);
+    permanent->setObjectName(QStringLiteral("editUntilPermanent"));
+    permanent->setChecked(field(record, "until").isEmpty());
+    auto* until_date = new QDateEdit(&dialog);
+    until_date->setObjectName(QStringLiteral("editUntilDate"));
+    until_date->setCalendarPopup(true);
+    until_date->setDisplayFormat(QStringLiteral("yyyy-MM-dd"));
+    const QDate initial_date = field(record, "until").isEmpty()
+        ? QDate::currentDate().addDays(7)
+        : QDate::fromString(field(record, "until"), Qt::ISODate);
+    until_date->setDate(initial_date.isValid() ? initial_date : QDate::currentDate().addDays(7));
+    until_date->setMinimumDate(QDate::currentDate());
+    until_date->setEnabled(!permanent->isChecked());
+    until_row->addWidget(permanent);
+    until_row->addWidget(until_date, 1);
+    form->addRow(tr("有效期至"), until_row);
+
+    const auto sync_scope_listed = [listed, scope_combo]() {
+        const QString s = scope_combo->currentData().toString();
+        if (s == QLatin1String("private") || s == QLatin1String("link")) {
+            listed->setChecked(false);
+            listed->setEnabled(false);
+        } else {
+            listed->setEnabled(true);
+        }
+    };
+    QObject::connect(scope_combo, &QComboBox::currentIndexChanged, &dialog,
+                     [sync_scope_listed](int) { sync_scope_listed(); });
+    sync_scope_listed();
+    QObject::connect(permanent, &QCheckBox::toggled, &dialog, [until_date](bool on) {
+        until_date->setEnabled(!on);
+    });
     form->addRow(ui::label(tr("仅保存到本机，不会上传文件或创建联网分享链接。"), &dialog, "workspaceMeta"));
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
     auto* draft = buttons->addButton(tr("保存草稿"), QDialogButtonBox::ActionRole);
@@ -551,10 +627,16 @@ void LibraryPage::edit(Item record)
     record["path"] = path->text();
     record["url"] = url->text().trimmed();
     record["date"] = QDate::currentDate().toString(Qt::ISODate);
-    record["listed"] = listed->isChecked() && result == 1;
+    record["scope"] = scope_combo->currentData().toString();
+    record["until"] = permanent->isChecked() ? QString()
+                                              : until_date->date().toString(Qt::ISODate);
+    record["listed"] = (record["scope"].toString() == QLatin1String("public")
+                        && listed->isChecked()) && result == 1;
     record["state"] = result == 1 ? "published" : "draft";
     save_record(record);
-    open("share-management", {}, result == 1 ? 0 : 3);
+    const int next_tab = result != 1 ? 3
+        : (record["scope"].toString() == QLatin1String("link") ? 1 : 0);
+    open("share-management", {}, next_tab);
 }
 
 } // namespace falcon::desktop

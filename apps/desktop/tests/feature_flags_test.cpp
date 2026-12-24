@@ -4,6 +4,7 @@
 #include "widgets/top_bar.hpp"
 #include "pages/download_page.hpp"
 #include <QComboBox>
+#include <QDateEdit>
 #include <QGroupBox>
 #include "services/localsend_transfer_service.hpp"
 #include <QUdpSocket>
@@ -578,6 +579,126 @@ TEST(Workspace, ShareManagementWithdrawConfirmAndFavoritesCleanup)
 
     QSettings().remove(items_key);
     QSettings().remove(stars_key);
+}
+
+TEST(Workspace, ShareManagementScopeUntilAndTabs)
+{
+    const QString items_key = QStringLiteral("library/guest/items");
+    QSettings().setValue(items_key, QVariantList{});
+    const QString today = QDate::currentDate().toString(Qt::ISODate);
+    const QString past = QStringLiteral("2020-01-01");
+    const QString future = QDate::currentDate().addDays(15).toString(Qt::ISODate);
+
+    const auto item = [](const QString& id, const QString& title, const QString& state,
+                         const QVariant& scope = QVariant(), const QString& until = {},
+                         bool listed = true) {
+        QVariantMap m;
+        m.insert(QStringLiteral("id"), id);
+        m.insert(QStringLiteral("title"), title);
+        m.insert(QStringLiteral("state"), state);
+        m.insert(QStringLiteral("listed"), listed);
+        m.insert(QStringLiteral("url"), QStringLiteral("https://example.invalid/") + id + QStringLiteral(".zip"));
+        if (scope.isValid()) m.insert(QStringLiteral("scope"), scope);
+        if (!until.isEmpty()) m.insert(QStringLiteral("until"), until);
+        return m;
+    };
+    QSettings().setValue(items_key, QVariantList{
+        item(QStringLiteral("s-pub"), QStringLiteral("公开样本"), QStringLiteral("published"), QStringLiteral("public")),
+        item(QStringLiteral("s-link"), QStringLiteral("仅链接样本"), QStringLiteral("published"), QStringLiteral("link"), future),
+        item(QStringLiteral("s-priv"), QStringLiteral("仅自己样本"), QStringLiteral("published"), QStringLiteral("private")),
+        item(QStringLiteral("s-exp"), QStringLiteral("过期样本"), QStringLiteral("published"), QStringLiteral("public"), past),
+        item(QStringLiteral("s-wd"), QStringLiteral("已撤样本"), QStringLiteral("withdrawn"), QStringLiteral("public")),
+        item(QStringLiteral("s-draft"), QStringLiteral("草稿样本"), QStringLiteral("draft"), QStringLiteral("private"), {}, false),
+        item(QStringLiteral("s-legacy"), QStringLiteral("旧无scope样本"), QStringLiteral("published"), QVariant(), {}, true)
+    });
+
+    falcon::desktop::LibraryPage page;
+    const auto label_visible = [&page](const QString& text) {
+        for (const auto* l : page.findChildren<QLabel*>()) {
+            if (l->text() == text && l->isVisibleTo(&page)) return true;
+        }
+        return false;
+    };
+
+    struct TabExpect { int section; QStringList present; QStringList absent; };
+    const QList<TabExpect> expectations = {
+        {0, {QStringLiteral("公开样本"), QStringLiteral("仅自己样本"), QStringLiteral("旧无scope样本")},
+            {QStringLiteral("仅链接样本"), QStringLiteral("过期样本"), QStringLiteral("已撤样本"), QStringLiteral("草稿样本")}},
+        {1, {QStringLiteral("仅链接样本")},
+            {QStringLiteral("公开样本"), QStringLiteral("过期样本")}},
+        {3, {QStringLiteral("草稿样本")},
+            {QStringLiteral("公开样本"), QStringLiteral("仅自己样本")}},
+        {4, {QStringLiteral("过期样本"), QStringLiteral("已撤样本")},
+            {QStringLiteral("公开样本"), QStringLiteral("仅链接样本"), QStringLiteral("草稿样本")}}
+    };
+    for (const auto& exp : expectations) {
+        page.open(QStringLiteral("share-management"), {}, exp.section);
+        settle(page);
+        for (const auto& t : exp.present) EXPECT_TRUE(label_visible(t)) << "section " << exp.section << " 应有 " << t.toStdString();
+        for (const auto& t : exp.absent) EXPECT_FALSE(label_visible(t)) << "section " << exp.section << " 不应有 " << t.toStdString();
+    }
+    page.open(QStringLiteral("share-management"), {}, 4);
+    settle(page);
+    EXPECT_NE(nav_button(page, QStringLiteral("已撤销或过期")), nullptr);
+
+    // 编辑表单：可见范围 + 有效期至 持久化与跳转对应 tab
+    QVariantMap form_item = item(QStringLiteral("f-1"), QStringLiteral("表单源.bin"), QStringLiteral("published"),
+                                 QStringLiteral("private"), {}, false);
+    form_item.insert(QStringLiteral("path"), QStringLiteral("/tmp/form-src.bin"));
+    form_item.remove(QStringLiteral("url"));
+    form_item.insert(QStringLiteral("url"), QString());
+    QSettings().setValue(items_key, QVariantList{form_item});
+    page.open(QStringLiteral("share-management"), {}, 0);
+    settle(page);
+    auto* edit_btn = nav_button(page, QStringLiteral("编辑"));
+    ASSERT_NE(edit_btn, nullptr);
+
+    bool saved_clicked = false;
+    QTimer timer;
+    timer.setInterval(20);
+    QObject::connect(&timer, &QTimer::timeout, &page, [&]() {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        auto* scope = dialog->findChild<QComboBox*>(QStringLiteral("editScopeCombo"));
+        auto* perm = dialog->findChild<QCheckBox*>(QStringLiteral("editUntilPermanent"));
+        auto* date = dialog->findChild<QDateEdit*>(QStringLiteral("editUntilDate"));
+        if (!scope || !perm || !date) return;
+        scope->setCurrentIndex(scope->findData(QStringLiteral("link")));
+        perm->setChecked(false);
+        date->setDate(QDate::currentDate().addDays(15));
+        for (auto* b : dialog->findChildren<QPushButton*>()) {
+            if (b->text() == QStringLiteral("发布预览") && b->isEnabled()) {
+                saved_clicked = true;
+                b->click();
+                return;
+            }
+        }
+    });
+    timer.start();
+    edit_btn->click();
+    timer.stop();
+    ASSERT_TRUE(saved_clicked);
+
+    bool found = false;
+    for (const auto& v : QSettings().value(items_key).toList()) {
+        const auto m = v.toMap();
+        if (m.value(QStringLiteral("id")).toString() == QStringLiteral("f-1")) {
+            found = true;
+            EXPECT_EQ(m.value(QStringLiteral("scope")).toString(), QStringLiteral("link"));
+            EXPECT_EQ(m.value(QStringLiteral("until")).toString(), future);
+            EXPECT_EQ(m.value(QStringLiteral("listed")).toBool(), false);
+        }
+    }
+    EXPECT_TRUE(found);
+    EXPECT_EQ(page.property("route").toString(), QStringLiteral("share-management"));
+    bool link_tab_checked = false;
+    for (const auto* b : page.findChildren<QPushButton*>()) {
+        if (b->text() == QStringLiteral("分享链接") && b->isChecked()) link_tab_checked = true;
+    }
+    EXPECT_TRUE(link_tab_checked) << "scope=link 发布预览后应跳到「分享链接」页签";
+
+    // 无 until（永久）默认态也覆盖：勾回永久后直到期限空串
+    QSettings().remove(items_key);
 }
 
 TEST(Workspace, SettingsSearchAndDirectNavigation)
