@@ -58,6 +58,7 @@ add_executable(falcon_protocols_tests
     unit/cloud_protocols_test.cpp
     unit/builtin_protocol_handlers_test.cpp
     unit/builtin_native_only_039_test.cpp
+    unit/builtin_execution_108c_test.cpp
     unit/fs_rename_test.cpp
     unit/coverage_supplement_test.cpp
     # DLC-104a：DecodedLinkTransferSession 委托契约核对
@@ -407,7 +408,7 @@ endif()  # CURL_FOUND (integration tests)
 # ============================================================================
 include(GoogleTest)
 gtest_discover_tests(falcon_protocols_tests
-    TEST_FILTER "*-FileIntegrityTest.*:Ed2kTransferSessionTest.ExplicitPeerFileRunsThroughTaskManagerSession:Ed2kTransferSessionTest.TaskManagerSessionResumesVerifiedBlock:Ed2kTransferSessionTest.CancellationDoesNotPublishPartialOutput:Ed2kTransferSessionTest.PauseClosesSessionAndResumeContinuesToVerifiedOutput:Ed2kTransferSessionTest.NoSourceLinkDiscoversPeerThroughServer:Ed2kTransferSessionTest.NoSourceLinkDiscoversPeerThroughKad:Ed2kWebSourceChainTest.WebSourceFallsBackAfterPeerFailure"
+    TEST_FILTER "*-BuiltinExecution108cTest.*:FileIntegrityTest.*:Ed2kTransferSessionTest.ExplicitPeerFileRunsThroughTaskManagerSession:Ed2kTransferSessionTest.TaskManagerSessionResumesVerifiedBlock:Ed2kTransferSessionTest.CancellationDoesNotPublishPartialOutput:Ed2kTransferSessionTest.PauseClosesSessionAndResumeContinuesToVerifiedOutput:Ed2kTransferSessionTest.NoSourceLinkDiscoversPeerThroughServer:Ed2kTransferSessionTest.NoSourceLinkDiscoversPeerThroughKad:Ed2kWebSourceChainTest.WebSourceFallsBackAfterPeerFailure"
 )
 gtest_discover_tests(falcon_protocols_tests
     TEST_FILTER "FileIntegrityTest.*"
@@ -417,6 +418,12 @@ gtest_discover_tests(falcon_protocols_tests
 gtest_discover_tests(falcon_protocols_tests
     TEST_FILTER "DecodedLinkSessionContractTest.*"
     PROPERTIES LABELS DLC-104a
+)
+# DLC-108c：启用处理器真实原生会话执行检查（代次/取消/单次终态 + 反例自证）
+gtest_discover_tests(falcon_protocols_tests
+    TEST_FILTER "BuiltinExecution108cTest.*"
+    DISCOVERY_TIMEOUT 30
+    PROPERTIES LABELS DLC-108c
 )
 if(FALCON_ENABLE_THUNDER)
     gtest_discover_tests(falcon_protocols_tests
