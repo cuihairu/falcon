@@ -599,3 +599,10 @@ if(TARGET falcon_http_tests AND FALCON_ENABLE_METALINK)
         PROPERTIES LABELS DLC-104g
     )
 endif()
+
+if(TARGET falcon_protocols_tests AND FALCON_ENABLE_BITTORRENT)
+    gtest_discover_tests(falcon_protocols_tests
+        TEST_FILTER "BitTorrentBackendContract104hTest.*"
+        PROPERTIES LABELS DLC-104h
+    )
+endif()

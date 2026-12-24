@@ -7,7 +7,6 @@
 
 #include "bittorrent_plugin.hpp"
 #include "bittorrent_transfer_session.hpp"
-#include "../legacy_session_bridge.hpp"
 #include "seed_policy.hpp"
 #include <falcon/logger.hpp>
 #include <falcon/exceptions.hpp>
@@ -65,7 +64,11 @@ std::unique_ptr<TransferSession> BitTorrentHandler::create_session(
             return stopSeedingRequests_.find(id) != stopSeedingRequests_.end();
         });
 #else
-    return detail::make_legacy_provider_session(*this, parameters);
+    // DLC-104h：移除未启用 libtorrent 时的 BT 旧桥接。原生 BT 会话后端未编入
+    // 本构建时按能力契约明确报告不可用，绝不回落旧 download 虚表。
+    (void)parameters;
+    throw UnsupportedProtocolException(
+        "BitTorrent native session backend (libtorrent) is disabled in this build");
 #endif
 }
 

@@ -1,11 +1,17 @@
 #include "bittorrent_transfer_session.hpp"
 #include <falcon/plugins/bittorrent/bittorrent_plugin.hpp>
+#include <falcon/download_engine.hpp>
+#include <falcon/download_task.hpp>
+#include <falcon/exceptions.hpp>
 
 #include <gtest/gtest.h>
 
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <vector>
 
 namespace falcon::protocols {
 namespace {
@@ -121,6 +127,130 @@ TEST(BitTorrentTransferSessionTest, LibtorrentHandlerProvidesNativeTransferSessi
     EXPECT_EQ(session->parameters().task, parameters.task);
     EXPECT_EQ(session->parameters().generation, parameters.generation);
     EXPECT_EQ(session->parameters().url, parameters.url);
+}
+#endif
+
+}  // namespace
+}  // namespace falcon::protocols
+
+namespace falcon::protocols {
+namespace {
+
+#ifdef FALCON_USE_LIBTORRENT
+
+class StopSeedProbeNative final : public BitTorrentNativeSession {
+public:
+    explicit StopSeedProbeNative(std::shared_ptr<std::atomic<bool>> stop_flag)
+        : stop_flag_(std::move(stop_flag)) {}
+
+    void run(const TransferSessionParameters&,
+             const BitTorrentSessionCallbacks& cb,
+             const std::function<bool()>&) override {
+        observed_stop_initial = cb.stop_seeding_requested
+            ? cb.stop_seeding_requested() : false;
+        stop_flag_->store(true);
+        observed_stop_after = cb.stop_seeding_requested
+            ? cb.stop_seeding_requested() : false;
+        SeedInfo seed;
+        seed.uploaded_bytes = 4096;
+        PeerCounts peers;
+        peers.seeders = 4;
+        peers.connections = 6;
+        cb.telemetry(seed, peers);
+    }
+
+    std::shared_ptr<std::atomic<bool>> stop_flag_;
+    bool observed_stop_initial = true;
+    bool observed_stop_after = false;
+};
+
+class SharedProbeNative final : public BitTorrentNativeSession {
+public:
+    explicit SharedProbeNative(std::shared_ptr<StopSeedProbeNative> p)
+        : p_(std::move(p)) {}
+    void run(const TransferSessionParameters& params,
+             const BitTorrentSessionCallbacks& cb,
+             const std::function<bool()>& c) override {
+        p_->run(params, cb, c);
+    }
+private:
+    std::shared_ptr<StopSeedProbeNative> p_;
+};
+
+TEST(BitTorrentBackendContract104hTest, NativeSessionDeliversTelemetryAndStopSeedingCallback) {
+    TransferSessionParameters parameters;
+    parameters.task = {"bt-104h", 7};
+    parameters.generation = 2;
+    parameters.url = "magnet:?xt=urn:btih:0123456789012345678901234567890123456789";
+
+    auto stop_flag = std::make_shared<std::atomic<bool>>(false);
+    auto probe = std::make_shared<StopSeedProbeNative>(stop_flag);
+
+    BitTorrentTransferSession session(
+        parameters,
+        [probe](const TransferSessionParameters&) {
+            return std::make_unique<SharedProbeNative>(probe);
+        },
+        [stop_flag] { return stop_flag->load(); });
+
+    std::vector<TransferEvent> seen;
+    TransferEventGate gate(parameters.task, parameters.generation,
+                           [&](const TransferEvent& e) { seen.push_back(e); });
+    TransferEventEmitter events(parameters.task, parameters.generation, gate);
+    TransferWriteBarrier writes;
+    session.run(events, writes, [] { return false; });
+
+    EXPECT_FALSE(probe->observed_stop_initial);
+    EXPECT_TRUE(probe->observed_stop_after);
+    bool saw_telemetry = false;
+    int completed = 0;
+    for (const auto& e : seen) {
+        if (e.kind == TransferEventKind::Telemetry) {
+            saw_telemetry = true;
+            ASSERT_TRUE(e.seed_info.has_value());
+            EXPECT_EQ(e.seed_info->uploaded_bytes, 4096u);
+            ASSERT_TRUE(e.peer_counts.has_value());
+            EXPECT_EQ(e.peer_counts->seeders, 4u);
+        }
+        if (e.kind == TransferEventKind::Completed) ++completed;
+    }
+    EXPECT_TRUE(saw_telemetry);
+    EXPECT_EQ(completed, 1);
+}
+#else
+TEST(BitTorrentBackendContract104hTest, DisabledBackendCreateSessionThrowsExplicitUnsupported) {
+    BitTorrentHandler handler;
+    TransferSessionParameters parameters;
+    parameters.task = {"bt-nolt", 1};
+    parameters.generation = 1;
+    parameters.url = "magnet:?xt=urn:btih:0123456789012345678901234567890123456789";
+
+    std::string message;
+    try {
+        auto s = handler.create_session(parameters);
+        (void)s;
+    } catch (const UnsupportedProtocolException& e) {
+        message = e.what();
+    }
+    EXPECT_FALSE(message.empty());
+    EXPECT_NE(message.find("libtorrent"), std::string::npos) << message;
+}
+
+TEST(BitTorrentBackendContract104hTest, DisabledBackendTaskFailsWithBackendReasonNoLegacyFallback) {
+    DownloadEngine engine;
+    engine.register_handler(std::make_unique<BitTorrentHandler>());
+
+    DownloadOptions options;
+    options.output_directory = std::filesystem::temp_directory_path().string();
+    options.output_filename = "bt-nolt-out.bin";
+    auto task = engine.add_task(
+        "magnet:?xt=urn:btih:0123456789012345678901234567890123456789", options);
+    ASSERT_NE(task, nullptr);
+    ASSERT_TRUE(engine.start_task(task->id()));
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds(10)));
+    EXPECT_EQ(task->status(), TaskStatus::Failed);
+    EXPECT_NE(task->error_message().find("libtorrent"), std::string::npos)
+        << task->error_message();
 }
 #endif
 
