@@ -1128,6 +1128,9 @@ void MainWindow::notify_user(const QString& title, const QString& message, bool 
     if (foreground && settings_page_->is_notify_foreground_inapp_enabled()) {
         if (!toast_host_) {
             toast_host_ = new ToastHost(this);
+            if (theme_manager_) {
+                toast_host_->set_theme_tokens(tokens_for(theme_manager_->family(), theme_manager_->current_theme()));
+            }
         }
         toast_host_->show_toast(title, message, error);
         return;

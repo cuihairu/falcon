@@ -1,94 +1,86 @@
 /**
  * @file toast_host.hpp
- * @brief 应用内 toast（ui-next 两层通知模型的前台层）
+ * @brief In-app toast stack (ui-next two-tier notification foreground layer)
  *
- * 前台 → 仅应用内 toast（主窗底部居中浮层，自动消隐）；
- * 后台 / 托盘 → 系统通知（MainWindow 按设置裁决后调用本组件）。
- * 中性深色卡片 + 语义色侧条，两主题下都可读，不随主题令牌重渲。
- *
- * @author Falcon Team
- * @date 2026-12-23
+ * Token-styled card container docked at parent bottom-right: at most 3 cards
+ * (oldest evicted first), 22x22 soft icon plate, top-right close button,
+ * unified 6s lifetime with hover pause/resume and a 2px bottom progress bar.
+ * Only close button, action button, or timeout closes a card (body clicks do not).
  */
 
 #pragma once
 
+#include "../utils/theme_tokens.hpp"
+
+#include <QElapsedTimer>
 #include <QFrame>
-#include <QHBoxLayout>
 #include <QLabel>
-#include <QMouseEvent>
+#include <QProgressBar>
 #include <QTimer>
-#include <QVBoxLayout>
+#include <QVector>
 #include <QWidget>
 
+#include <functional>
+#include <memory>
+#include <vector>
+
 namespace falcon::desktop {
+
+struct ToastAction {
+    QString label;
+    std::function<void()> callback;
+};
 
 class ToastHost final : public QWidget
 {
 public:
-    explicit ToastHost(QWidget* parent)
-        : QWidget(parent)
-    {
-        setObjectName("toastHost");
-        setAttribute(Qt::WA_StyledBackground, true);
-        setCursor(Qt::PointingHandCursor);
-        auto* row = new QHBoxLayout(this);
-        row->setContentsMargins(12, 10, 16, 10);
-        row->setSpacing(10);
-        bar_ = new QFrame(this);
-        bar_->setFixedSize(3, 30);
-        row->addWidget(bar_, 0, Qt::AlignVCenter);
-        auto* labels = new QVBoxLayout;
-        labels->setSpacing(2);
-        title_ = new QLabel(this);
-        title_->setStyleSheet(QStringLiteral(
-            "color: #f5f5f4; font-size: 12px; font-weight: 700; background: transparent;"));
-        message_ = new QLabel(this);
-        message_->setStyleSheet(QStringLiteral(
-            "color: #d6d3d1; font-size: 12px; background: transparent;"));
-        message_->setWordWrap(true);
-        labels->addWidget(title_);
-        labels->addWidget(message_);
-        row->addLayout(labels, 1);
-        hide_timer_.setSingleShot(true);
-        connect(&hide_timer_, &QTimer::timeout, this, &QWidget::hide);
-        hide();
-    }
+    explicit ToastHost(QWidget* parent);
+    ~ToastHost() override;
 
-    /// 弹出一条 toast（底部居中；新消息替换旧消息并重计消隐时间）
-    void show_toast(const QString& title, const QString& message, bool error = false)
-    {
-        title_->setText(title);
-        message_->setText(message);
-        bar_->setStyleSheet(QStringLiteral("background: %1; border-radius: 1px;")
-                                .arg(error ? QStringLiteral("#e5484d")
-                                           : QStringLiteral("#46a758")));
-        setStyleSheet(QStringLiteral(
-            "#toastHost { background: rgba(38, 38, 38, 242); border: 1px solid rgba(255,255,255,28);"
-            "  border-radius: 10px; }"));
-        adjustSize();
-        setFixedWidth(qMin(qMax(width(), 260), 420));
-        reposition();
-        show();
-        raise();
-        hide_timer_.start(error ? 6000 : 3500);
-    }
+    /// Push one card (max 3 cards; oldest evicted when exceeding limit).
+    void show_toast(const QString& title, const QString& message, bool error = false,
+                    const QVector<ToastAction>& actions = {});
 
-    /// 父窗口尺寸变化时重定位（MainWindow::resizeEvent 调用）
-    void reposition()
-    {
-        if (!parentWidget()) return;
-        move((parentWidget()->width() - width()) / 2,
-             parentWidget()->height() - height() - 64);
-    }
+    /// Re-position container at parent bottom-right corner.
+    void reposition();
+
+    /// Apply semantic theme tokens (card/card_border/text/etc.) to all cards.
+    void set_theme_tokens(const ThemeTokens& tokens);
+    void apply_theme(ThemeType theme, ThemeFamily family);
+
+    // Test/inspection helpers
+    int card_count() const { return static_cast<int>(cards_.size()); }
+    QWidget* card_at(int index) const;
+    void set_timeout_ms_for_test(int ms) { timeout_ms_ = qMax(50, ms); }
+    int timeout_ms() const { return timeout_ms_; }
 
 protected:
-    void mousePressEvent(QMouseEvent*) override { hide(); }  // 点击即消隐
+    void resizeEvent(QResizeEvent* event) override;
+    void changeEvent(QEvent* event) override;
 
 private:
-    QFrame* bar_ = nullptr;
-    QLabel* title_ = nullptr;
-    QLabel* message_ = nullptr;
-    QTimer hide_timer_;
+    struct CardState {
+        QFrame* frame = nullptr;
+        QLabel* title_label = nullptr;
+        QProgressBar* progress = nullptr;
+        QTimer* ticker = nullptr;
+        QElapsedTimer running_elapsed;
+        int duration_ms = 6000;
+        int remaining_ms = 6000;
+        bool hovered = false;
+    };
+
+    void remove_card_at(int index);
+    void remove_card(QWidget* frame);
+    void relayout_cards();
+    void apply_styles_to(CardState& state);
+    int current_elapsed_of(const CardState& state) const;
+    void pause_card(CardState& state);
+    void resume_card(CardState& state);
+
+    std::vector<std::shared_ptr<CardState>> cards_;
+    ThemeTokens tokens_;
+    int timeout_ms_ = 6000;
 };
 
 } // namespace falcon::desktop

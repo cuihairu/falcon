@@ -14,6 +14,9 @@
 #include <QProgressBar>
 #include <QHeaderView>
 #include <QStatusBar>
+#include <QEnterEvent>
+#include <QColor>
+#include <QMouseEvent>
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <QGroupBox>
@@ -912,8 +915,11 @@ public:
     static QString current_toast_title(falcon::desktop::MainWindow& window)
     {
         if (!window.toast_host_ || !window.toast_host_->isVisible()) return QString();
-        const auto labels = window.toast_host_->findChildren<QLabel*>();
-        return labels.isEmpty() ? QString() : labels.first()->text();
+        QString last;
+        for (auto* l : window.toast_host_->findChildren<QLabel*>(QStringLiteral("toastTitleLabel"))) {
+            if (!l->isHidden()) last = l->text();
+        }
+        return last;
     }
     static void quit(falcon::desktop::MainWindow& window) { window.on_tray_quit_clicked(); }
     static void dispatch_close_event(falcon::desktop::MainWindow& window, QCloseEvent& ev)
@@ -2397,6 +2403,104 @@ TEST(CrossDeviceRemoveLedger, MainWindowNonDaemonDeletesLocalAndDaemonCallsPairR
     falcon::desktop::LocalStore::instance().remove_paired_device(QStringLiteral("rem-daemon-9"));
 }
 
+
+namespace {
+void send_enter(QWidget* w)
+{
+    QEnterEvent ev(QPointF(2, 2), QPointF(2, 2), QPointF(2, 2));
+    QApplication::sendEvent(w, &ev);
+}
+void send_leave(QWidget* w)
+{
+    QEvent ev(QEvent::Leave);
+    QApplication::sendEvent(w, &ev);
+}
+}
+
+TEST(ToastHostStack, MaxThreeFifoQueueAndBodyClickDoesNotCloseAndCloseButtonCloses)
+{
+    falcon::desktop::ToastHost host(nullptr);
+    host.resize(600, 600);
+    host.show();
+    host.set_timeout_ms_for_test(60000);
+
+    host.show_toast(QStringLiteral("t1"), QStringLiteral("m1"));
+    host.show_toast(QStringLiteral("t2"), QStringLiteral("m2"));
+    host.show_toast(QStringLiteral("t3"), QStringLiteral("m3"));
+    host.show_toast(QStringLiteral("t4"), QStringLiteral("m4"));
+    ASSERT_EQ(host.card_count(), 3) << "Queue is capped at 3 cards";
+    // Oldest t1 evicted, newest t4 present
+    QWidget* first = host.card_at(0);
+    ASSERT_NE(first, nullptr);
+    EXPECT_EQ(first->findChild<QLabel*>(QStringLiteral("toastTitleLabel"))->text(), QStringLiteral("t2"));
+    EXPECT_EQ(host.card_at(2)->findChild<QLabel*>(QStringLiteral("toastTitleLabel"))->text(), QStringLiteral("t4"));
+
+    // Clicking card body (label area) must NOT close the card
+    QLabel* body_label = first->findChild<QLabel*>(QStringLiteral("toastMessageLabel"));
+    ASSERT_NE(body_label, nullptr);
+    QMouseEvent press(QEvent::MouseButtonPress, QPointF(2, 2), QPointF(2, 2), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(body_label, &press);
+    EXPECT_EQ(host.card_count(), 3) << "Body click must not close toast card";
+
+    // Clicking x button closes just that card
+    auto* close_btn = first->findChild<QPushButton*>(QStringLiteral("toastCloseButton"));
+    ASSERT_NE(close_btn, nullptr);
+    close_btn->click();
+    EXPECT_EQ(host.card_count(), 2);
+}
+
+TEST(ToastHostStack, HoverPausesAndLeaveResumesCountdown)
+{
+    falcon::desktop::ToastHost host(nullptr);
+    host.resize(600, 600);
+    host.show();
+    host.set_timeout_ms_for_test(600);  // 600ms lifetime for fast deterministic test
+
+    host.show_toast(QStringLiteral("hover-me"), QStringLiteral("body"));
+    ASSERT_EQ(host.card_count(), 1);
+    QWidget* card = host.card_at(0);
+    ASSERT_NE(card, nullptr);
+
+    // Enter hover before timeout, hold well past original timeout
+    send_enter(card);
+    QEventLoop loop;
+    QTimer::singleShot(900, &loop, &QEventLoop::quit);
+    loop.exec();
+    EXPECT_EQ(host.card_count(), 1) << "Card must stay visible while hovered past timeout";
+
+    // Leave resumes remaining time -> closes shortly afterwards
+    send_leave(card);
+    QEventLoop loop2;
+    QTimer::singleShot(700, &loop2, &QEventLoop::quit);
+    loop2.exec();
+    EXPECT_EQ(host.card_count(), 0) << "After leave, remaining timer resumes and expires card";
+}
+
+TEST(ToastHostStack, UsesThemeCardTokensAndRepositionsBottomRight)
+{
+    falcon::desktop::ToastHost host(nullptr);
+    host.resize(700, 500);
+    falcon::desktop::ThemeTokens custom = falcon::desktop::tokens_for(falcon::desktop::ThemeFamily::Warm, falcon::desktop::ThemeType::Dark);
+    custom.card = QColor(0x12, 0x34, 0x56);
+    custom.card_border = QColor(0x65, 0x43, 0x21);
+    host.set_theme_tokens(custom);
+    host.show_toast(QStringLiteral("style"), QStringLiteral("body"));
+    ASSERT_EQ(host.card_count(), 1);
+    QWidget* card = host.card_at(0);
+    EXPECT_TRUE(card->styleSheet().contains(QStringLiteral("#123456")) || card->styleSheet().contains(QStringLiteral("rgba(82, 52, 86")));
+    ASSERT_NE(card->findChild<QLabel*>(QStringLiteral("toastIconPlate")), nullptr);
+    EXPECT_EQ(card->findChild<QLabel*>(QStringLiteral("toastIconPlate"))->size(), QSize(22, 22));
+    ASSERT_NE(card->findChild<QProgressBar*>(QStringLiteral("toastCountdownBar")), nullptr);
+    EXPECT_EQ(card->findChild<QProgressBar*>(QStringLiteral("toastCountdownBar"))->height(), 2);
+    // Positioned near parent bottom-right (host itself is parent-less window here; check reposition math with real parent)
+    QWidget parent;
+    parent.resize(900, 700);
+    falcon::desktop::ToastHost child_host(&parent);
+    child_host.show_toast(QStringLiteral("dock"), QStringLiteral("bottom-right"));
+    child_host.reposition();
+    EXPECT_EQ(child_host.x(), parent.width() - child_host.width() - 24);
+    EXPECT_EQ(child_host.y(), parent.height() - child_host.height() - 24);
+}
 int main(int argc, char** argv)
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");

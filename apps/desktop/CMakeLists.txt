@@ -65,6 +65,7 @@ set(SOURCES
     src/widgets/speed_float_widget.cpp
     src/widgets/task_table_widget.cpp
     src/widgets/proto_page.cpp
+    src/widgets/toast_host.cpp
     src/widgets/tray_status.cpp
     src/widgets/tray_menu.cpp
     src/navigation/sidebar.cpp

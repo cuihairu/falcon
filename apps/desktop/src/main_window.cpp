@@ -9,6 +9,7 @@
 
 #include "main_window.hpp"
 #include "widgets/top_bar.hpp"
+#include "widgets/toast_host.hpp"
 #include "widgets/status_bar.hpp"
 #include "widgets/speed_float_widget.hpp"
 #include "navigation/sidebar.hpp"
@@ -1699,6 +1700,12 @@ void MainWindow::create_pages()
         });
         // 家族切换回写设置页下拉（模式下拉不随 theme_changed 移动——
         // 模式反映用户选择，跟随系统下解析出的亮暗不动下拉位置）
+        connect(theme_manager_, &ThemeManager::theme_changed, this, [this](ThemeType) {
+            if (toast_host_ && theme_manager_) toast_host_->apply_theme(theme_manager_->current_theme(), theme_manager_->family());
+        });
+        connect(theme_manager_, &ThemeManager::family_changed, this, [this](ThemeFamily) {
+            if (toast_host_ && theme_manager_) toast_host_->apply_theme(theme_manager_->current_theme(), theme_manager_->family());
+        });
         connect(theme_manager_, &ThemeManager::family_changed, settings_page_, [this](ThemeFamily family) {
             if (settings_page_) {
                 settings_page_->set_theme_family_display(static_cast<int>(family));
