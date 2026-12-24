@@ -23,10 +23,12 @@
 #include "mock_http_server.hpp"
 #include "utils/theme_manager.hpp"
 #include "utils/theme_tokens.hpp"
+#include "utils/format_utils.hpp"
 
 #include <gtest/gtest.h>
 
 #include <QApplication>
+#include <QDialog>
 #include <QElapsedTimer>
 #include <QHeaderView>
 #include <QImage>
@@ -571,6 +573,68 @@ TEST_F(CloudPageExternalUploadTest, FileTableCardSurfaceRendersAsTaskTable)
         EXPECT_EQ(bands[3].color, c.surface) << "卡体应为表面白";
         EXPECT_EQ(bands.back().color, c.border) << "卡底边应为描边色";
     }
+}
+
+TEST_F(CloudPageExternalUploadTest, FileTableFormatsSizeAndDownloadActionColumn)
+{
+    const QString config_name = QStringLiteral("测试云盘");
+    page_->on_storage_connected(config_name);
+
+    RemoteResourceInfo dir;
+    dir.name = QStringLiteral("文件夹A");
+    dir.type = QStringLiteral("directory");
+    dir.size = 4096;
+    dir.modified_time = QStringLiteral("2026-12-25 10:00:00");
+
+    RemoteResourceInfo file;
+    file.name = QStringLiteral("movie.bin");
+    file.type = QStringLiteral("file");
+    file.size = 2048;
+    file.modified_time = QStringLiteral("2026-12-25 11:00:00");
+
+    page_->on_directory_loaded(config_name, QStringLiteral("/"), {dir, file});
+
+    auto* table = page_->findChild<QTableWidget*>();
+    ASSERT_NE(table, nullptr);
+    EXPECT_GE(table->columnWidth(CloudPage::kFileColumnModified), 140);
+
+    ASSERT_NE(table->item(0, CloudPage::kFileColumnSize), nullptr);
+    EXPECT_EQ(table->item(0, CloudPage::kFileColumnSize)->text(), QStringLiteral("-"));
+    EXPECT_EQ(table->cellWidget(0, CloudPage::kFileColumnAction), nullptr);
+
+    ASSERT_NE(table->item(1, CloudPage::kFileColumnSize), nullptr);
+    EXPECT_EQ(table->item(1, CloudPage::kFileColumnSize)->text(), fmt::bytes(2048));
+    EXPECT_EQ(table->item(1, CloudPage::kFileColumnSize)->text(), QStringLiteral("2.0 KB"));
+
+    auto* action_cell = table->cellWidget(1, CloudPage::kFileColumnAction);
+    ASSERT_NE(action_cell, nullptr);
+    auto* btn = action_cell->findChild<QPushButton*>();
+    ASSERT_NE(btn, nullptr);
+    EXPECT_EQ(btn->text(), QStringLiteral("下载回本地"));
+    EXPECT_EQ(btn->objectName(), QStringLiteral("smButton"));
+
+    // 预选第 0 行：点击第 1 行按钮应切选第 1 行并进入 download_file() 的保存对话框
+    table->selectRow(0);
+    bool dialog_seen = false;
+    QTimer timer;
+    timer.setInterval(20);
+    QObject::connect(&timer, &QTimer::timeout, page_.get(), [&]() {
+        if (auto* modal = QApplication::activeModalWidget()) {
+            dialog_seen = true;
+            if (auto* dlg = qobject_cast<QDialog*>(modal)) {
+                dlg->reject();
+            } else {
+                modal->close();
+            }
+        }
+    });
+    timer.start();
+    btn->click();
+    timer.stop();
+    EXPECT_TRUE(dialog_seen);
+    ASSERT_NE(table->item(table->currentRow(), CloudPage::kFileColumnName), nullptr);
+    EXPECT_EQ(table->item(table->currentRow(), CloudPage::kFileColumnName)->text(),
+              QStringLiteral("movie.bin"));
 }
 
 } // namespace

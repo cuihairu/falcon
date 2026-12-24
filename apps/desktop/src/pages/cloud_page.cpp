@@ -9,6 +9,8 @@
 #include "../services/storage_service.hpp"
 #include "../utils/elevation.hpp"
 #include "../utils/icon_utils.hpp"
+#include "../utils/format_utils.hpp"
+#include "../widgets/ui_components.hpp"
 #include <falcon/storage/resource_browser.hpp>
 #include <falcon/storage/storage_presets.hpp>
 
@@ -493,8 +495,8 @@ void CloudPage::create_file_browser()
     file_table_->setColumnWidth(kFileColumnName, 300);      // 文件名
     file_table_->setColumnWidth(kFileColumnSize, 100);      // 大小
     file_table_->setColumnWidth(kFileColumnLocation, 180);  // 存储位置
-    file_table_->setColumnWidth(kFileColumnModified, 100);  // 上传时间
-    file_table_->setColumnWidth(kFileColumnAction, 100);    // 操作
+    file_table_->setColumnWidth(kFileColumnModified, 150);  // 上传时间
+    file_table_->setColumnWidth(kFileColumnAction, 120);    // 操作
 
     layout->addWidget(file_table_);
 
@@ -667,9 +669,10 @@ void CloudPage::update_file_list_with_data(const QList<RemoteResourceInfo>& reso
         }
         file_table_->setItem(row, kFileColumnName, name_item);
 
-        // 大小
-        QString size_str = resource.type == "directory" ? "-" :
-                          (resource.size > 0 ? QString::number(resource.size) : "-");
+        // 大小：非目录按人类可读字节格式化
+        QString size_str = resource.type == "directory"
+            ? QStringLiteral("-")
+            : fmt::bytes(static_cast<std::uint64_t>(qMax<qint64>(0, resource.size)));
         file_table_->setItem(row, kFileColumnSize, new QTableWidgetItem(size_str));
 
         // 存储位置：当前连接的配置名（真实数据）
@@ -679,6 +682,20 @@ void CloudPage::update_file_list_with_data(const QList<RemoteResourceInfo>& reso
 
         // 上传时间（远端文件时间戳；原型「上传时间」无需 tooltip 兜类型——类型在文件名格数据位）
         file_table_->setItem(row, kFileColumnModified, new QTableWidgetItem(resource.modified_time));
+
+        // 操作列（UIP-007）：非目录行放「下载回本地」smButton，点击选中该行并走现有下载流程
+        if (resource.type != "directory") {
+            auto* cell = new QWidget(file_table_);
+            auto* cell_layout = new QHBoxLayout(cell);
+            cell_layout->setContentsMargins(4, 2, 4, 2);
+            auto* download_btn = ui::button(tr("下载回本地"), cell, "smButton");
+            cell_layout->addWidget(download_btn);
+            file_table_->setCellWidget(row, kFileColumnAction, cell);
+            connect(download_btn, &QPushButton::clicked, this, [this, row]() {
+                file_table_->selectRow(row);
+                download_file();
+            });
+        }
     }
 
     status_label_->setText(tr("共 %1 项。").arg(resources.size()));
