@@ -58,6 +58,8 @@ add_executable(falcon_protocols_tests
     unit/builtin_protocol_handlers_test.cpp
     unit/fs_rename_test.cpp
     unit/coverage_supplement_test.cpp
+    # DLC-104a：DecodedLinkTransferSession 委托契约核对
+    unit/decoded_link_session_test.cpp
 )
 
 # Conditional plugin tests
@@ -404,6 +406,11 @@ gtest_discover_tests(falcon_protocols_tests
 gtest_discover_tests(falcon_protocols_tests
     TEST_FILTER "FileIntegrityTest.*"
     PROPERTIES LABELS DLC-044
+)
+# DLC-104a：DecodedLinkTransferSession 委托契约核对
+gtest_discover_tests(falcon_protocols_tests
+    TEST_FILTER "DecodedLinkSessionContractTest.*"
+    PROPERTIES LABELS DLC-104a
 )
 if(TARGET falcon_http_tests)
     gtest_discover_tests(falcon_http_tests
