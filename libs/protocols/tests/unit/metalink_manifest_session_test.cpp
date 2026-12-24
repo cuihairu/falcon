@@ -4,6 +4,8 @@
  */
 
 #include "metalink_handler.hpp"
+#include "http_handler.hpp"
+#include "scripted_http_server.hpp"
 
 #include <falcon/exceptions.hpp>
 #include <falcon/protocol_registry.hpp>
@@ -250,4 +252,125 @@ TEST(MetalinkManifestSessionTest, CancelDuringManifestFetchCreatesNoMirrorSessio
     EXPECT_EQ(mirror_raw->create_calls.load(), 0);
     EXPECT_EQ(mirror_raw->run_calls.load(), 0);
     EXPECT_EQ(mirror_raw->legacy_download_calls.load(), 0);
+}
+
+namespace {
+
+/// 包装真实 HttpHandler：原生子会话原样转发，旧 download 计数必须为 0。
+class NativeMirrorHttpWrapper final : public falcon::IProtocolHandler,
+                                      public falcon::ITransferSessionProvider {
+public:
+    NativeMirrorHttpWrapper()
+        : inner_(std::make_unique<falcon::protocols::HttpHandler>()),
+          provider_(dynamic_cast<ITransferSessionProvider*>(inner_.get())) {}
+
+    std::string protocol_name() const override { return inner_->protocol_name(); }
+    std::vector<std::string> supported_schemes() const override { return inner_->supported_schemes(); }
+    bool can_handle(const std::string& url) const override { return inner_->can_handle(url); }
+    falcon::FileInfo get_file_info(const std::string& url, const falcon::DownloadOptions& o) override {
+        return inner_->get_file_info(url, o);
+    }
+    void download(falcon::DownloadTask::Ptr, falcon::IEventListener*) override {
+        ++legacy_download_calls;
+    }
+    void pause(falcon::DownloadTask::Ptr t) override { inner_->pause(t); }
+    void resume(falcon::DownloadTask::Ptr t, falcon::IEventListener* l) override { inner_->resume(t, l); }
+    void cancel(falcon::DownloadTask::Ptr t) override { inner_->cancel(t); }
+
+    std::unique_ptr<TransferSession> create_session(
+        const TransferSessionParameters& p) override {
+        ++session_creations;
+        return provider_->create_session(p);
+    }
+
+    std::unique_ptr<falcon::IProtocolHandler> inner_;
+    falcon::ITransferSessionProvider* provider_ = nullptr;
+    std::atomic<int> legacy_download_calls{0};
+    std::atomic<int> session_creations{0};
+};
+
+} // namespace
+
+TEST(MetalinkMirrorSessionTest, FirstMirrorHashMismatchSwitchesAndPublishesOnceWithoutLegacyDownload) {
+    const std::string bad_body = "corrupted mirror one";
+    const std::string good_body(kMirrorBody);
+
+    falcon::testscripts::ScriptedHttpServer server;
+    server.start();
+    falcon::testscripts::FakeResponse bad;
+    bad.body = bad_body;
+    bad.headers.emplace_back("Content-Length", std::to_string(bad_body.size()));
+    server.set_response("/bad.bin", bad);
+    falcon::testscripts::FakeResponse good;
+    good.body = good_body;
+    good.headers.emplace_back("Content-Length", std::to_string(good_body.size()));
+    server.set_response("/good.bin", good);
+
+    // 本地 meta4 文档：镜像 1 排在前面但 sha-256 不符，镜像 2 正确
+    const auto doc_path = std::filesystem::temp_directory_path() /
+                          "falcon-104g-failover.meta4";
+    {
+        std::ofstream doc(doc_path, std::ios::binary | std::ios::trunc);
+        doc << "<?xml version=\"1.0\"?>"
+               "<metalink xmlns=\"urn:ietf:params:xml:ns:metalink\">"
+               "<file name=\"out.bin\"><size>22</size>"
+               "<hash type=\"sha-256\">" << kMirrorSha256 << "</hash>"
+               "<url priority=\"1\">" << server.url("/bad.bin") << "</url>"
+               "<url priority=\"2\">" << server.url("/good.bin") << "</url>"
+               "</file></metalink>";
+    }
+
+    ProtocolRegistry registry;
+    auto http_wrap = std::make_unique<NativeMirrorHttpWrapper>();
+    auto* http_raw = http_wrap.get();
+    registry.register_handler(std::move(http_wrap));
+
+    MetalinkHandler handler;
+    handler.set_protocol_registry(&registry);
+
+    const auto out = temp_out("failover");
+    std::error_code ec;
+    std::filesystem::remove(out, ec);
+
+    TransferSessionParameters params;
+    params.task = falcon::TaskKey{"ml-failover", 404};
+    params.generation = 1;
+    params.url = "file://" + doc_path.string();
+    params.output_path = out.string();
+    params.options.max_connections = 1;
+    params.options.resume_enabled = false;
+    params.options.max_retries = 0;
+
+    auto session = handler.create_session(params);
+    ASSERT_NE(session, nullptr);
+    std::vector<TransferEventKind> kinds;
+    TransferEventGate gate(
+        params.task, params.generation,
+        [&](const TransferEvent& e) {
+            kinds.push_back(e.kind);
+            return true;
+        });
+    TransferEventEmitter emitter(params.task, params.generation, gate);
+    TransferWriteBarrier writes;
+    session->run(emitter, writes, [] { return false; });
+
+    int completed_events = 0;
+    for (const auto k : kinds) {
+        if (k == TransferEventKind::Completed) ++completed_events;
+    }
+    EXPECT_EQ(completed_events, 1);
+    EXPECT_EQ(http_raw->legacy_download_calls.load(), 0);
+    EXPECT_EQ(http_raw->session_creations.load(), 2);
+    EXPECT_GE(server.count_requests("/bad.bin", "GET"), 1u);
+    EXPECT_GE(server.count_requests("/good.bin", "GET"), 1u);
+
+    std::ifstream got(out, std::ios::binary);
+    std::string content((std::istreambuf_iterator<char>(got)), {});
+    EXPECT_EQ(content, good_body);
+    EXPECT_FALSE(std::filesystem::exists(out.string() + ".metalink-part"));
+    EXPECT_FALSE(std::filesystem::exists(out.string() + ".metalink-part.falcon.tmp"));
+
+    std::filesystem::remove(out, ec);
+    std::filesystem::remove(doc_path, ec);
+    server.stop();
 }

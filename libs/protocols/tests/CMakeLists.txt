@@ -592,3 +592,10 @@ if(TARGET falcon_http_tests AND FALCON_ENABLE_METALINK)
         PROPERTIES LABELS DLC-104f
     )
 endif()
+
+if(TARGET falcon_http_tests AND FALCON_ENABLE_METALINK)
+    gtest_discover_tests(falcon_http_tests
+        TEST_FILTER "MetalinkMirrorSessionTest.*"
+        PROPERTIES LABELS DLC-104g
+    )
+endif()

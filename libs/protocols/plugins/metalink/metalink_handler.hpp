@@ -1,24 +1,11 @@
 /**
  * @file metalink_handler.hpp
  * @brief Metalink(.meta4/.metalink,RFC 5854)协议处理器
- * @author Falcon Team
- * @date 2026-09-18
  *
- * 阶段1 架构(委托模式,thunder 蓝本):
- *   解析 .meta4 → 镜像按优先级排序 → 逐个委托 HTTP/FTP handler
- *   (继承 V1 分段/续传/限速能力)→ 成功后流式哈希校验 → 校验通过
- *   才 rename 发布并置 Completed;失败换下一镜像,全灭才 FAILED。
- *
- * 事件语义(影子子任务 + 防火墙):委托时自建的影子 DownloadTask
- * 不进 TaskManager(无监听者),挂 MetalinkDelegateListener 吞掉
- * on_status_changed、透传进度/文件信息/错误到 parent 的监听链——
- * parent 的事件序列恒为「一次 Downloading → 一次 Completed/Failed」,
- * 与普通 HTTP 任务无异。影子 id 取 parent id(同一时刻每个 parent
- * 至多一个活跃镜像,天然唯一,防火墙因此无需重写 task_id)。
- *
- * 完成不变式:rename 先于 parent->set_status(Completed)——监听者
- * 看到完成时成品必然已就位且哈希校验通过(「完成=可信」)。校验
- * 失败的数据绝不 rename,删除半成品后换下一镜像。
+ * 原生会话委托模型：远程清单经 HTTP 子会话获取；每个镜像经目标协议的
+ * 原生 TransferSession 子会话下载到临时 part 路径，整文件大小与哈希校验
+ * 通过后才经 OutputCommitter 发布并只上报一次 Completed。不创建影子
+ * DownloadTask，不调用旧 handler->download 虚表。
  */
 #pragma once
 
@@ -90,41 +77,6 @@ public:
 };
 
 /**
- * @class MetalinkDelegateListener
- * @brief 事件防火墙:屏蔽影子任务状态变化,透传其余事件
- *
- * on_status_changed 吞掉(影子任务进终态不得污染 parent 的状态机,
- * parent 终态只由 MetalinkHandler 在校验/收口后统一驱动);
- * on_progress/on_file_info/on_error 透传给 parent 监听者。
- * 影子 id = parent id,task_id 无需重写。
- */
-class MetalinkDelegateListener final : public IEventListener {
-public:
-    MetalinkDelegateListener(TaskId task_id, IEventListener* upstream)
-        : task_id_(task_id), upstream_(upstream) {}
-
-    void on_status_changed(TaskId, TaskStatus, TaskStatus) override {
-        // 吞掉:影子任务的状态变化与 parent 无关
-    }
-    void on_progress(const ProgressInfo& info) override {
-        if (upstream_) upstream_->on_progress(info);
-    }
-    void on_error(TaskId, const std::string& message) override {
-        if (upstream_) upstream_->on_error(task_id_, message);
-    }
-    void on_file_info(TaskId, const FileInfo& info) override {
-        if (upstream_) upstream_->on_file_info(task_id_, info);
-    }
-    BytesPerSecond query_speed_limit(TaskId) override {
-        return upstream_ ? upstream_->query_speed_limit(task_id_) : 0;
-    }
-
-private:
-    TaskId task_id_;
-    IEventListener* upstream_;
-};
-
-/**
  * @class MetalinkHandler
  * @brief Metalink 协议处理器
  */
@@ -132,8 +84,6 @@ class MetalinkHandler : public IProtocolHandler,
                         public IProtocolHandlerExtension,
                         public ITransferSessionProvider {
 public:
-    /// 构造/析构 out-of-line(cpp 里 = default):contexts_ 持
-    /// unique_ptr<ActiveContext>,保持头文件零隐式实例化依赖
     MetalinkHandler();
     ~MetalinkHandler() override;
 
@@ -183,44 +133,27 @@ public:
         const std::function<bool()>& cancelled);
 
 private:
-    /// 委托期间的活跃上下文(pause/cancel 转发到底层的锚点)。
-    /// 必须在此完整定义:contexts_ 的 unique_ptr 在头文件 inline
-    /// 构造/清理路径(EH)需要完整类型,仅前置声明会炸消费 TU
-    struct ActiveContext {
-        std::mutex shadow_mutex;    // 保护 shadow / active_target
-        std::shared_ptr<DownloadTask> shadow;  // 当前受托影子任务
-        IProtocolHandler* active_target = nullptr;
-    };
-
-    /// 取活动上下文(不存在返回 nullptr)
-    ActiveContext* find_context(TaskId task_id);
-
-    /// 获取 metalink 文档内容:本地直接读,http(s) 经 HTTP handler 抓取;
-    /// context 非空时把抓取影子注册进上下文(pause/cancel 可转发中止)
-    std::string fetch_metalink_document(const std::string& url,
-                                        const DownloadOptions& options,
-                                        TaskId task_id,
-                                        IEventListener* listener,
-                                        ActiveContext* context);
-
-    /// 委托单个镜像到 target handler(同步阻塞);成功 true,被暂停/
-    /// 取消 false;其余失败抛异常换下一镜像
-    bool run_mirror(ActiveContext* context, IProtocolHandler* target,
-                    const DownloadTask::Ptr& parent,
-                    IEventListener* listener, const std::string& mirror_url,
-                    const std::string& part_path);
-
-    /// DLC-104f：经 HTTP 原生 TransferSession 子会话抓取远程清单；
-    /// 子会话终态由局部桥接记录，不向父事件出口转发 Completed。
+    /// 获取 metalink 文档：本地直接读；http(s) 经 HTTP 原生 TransferSession
+    /// 子会话抓取到临时文件。子会话终态只进局部桥，listener 仅收进度。
     std::string fetch_metalink_document_session(
+        const std::string& url,
+        const TransferSessionParameters& base_parameters,
+        TransferWriteBarrier& writes,
+        const std::function<bool()>& cancelled,
+        IEventListener* listener = nullptr,
+        TaskId listener_task_id = 0);
+
+    /// 通过目标协议原生会话下载单个镜像到 part_path；成功且子会话完成返回
+    /// true；父方取消/暂停返回 false；其余失败抛异常供换下一镜像。
+    bool run_mirror_session(
+        IProtocolHandler* target,
         const TransferSessionParameters& parent_parameters,
+        const std::string& mirror_url, const std::string& part_path,
+        IEventListener* listener, TaskId listener_task_id,
         TransferWriteBarrier& writes,
         const std::function<bool()>& cancelled);
 
     ProtocolRegistry* registry_ = nullptr;
-
-    std::mutex mutex_;
-    std::map<TaskId, std::unique_ptr<ActiveContext>> contexts_;
 };
 
 /// Factory(与其他内置插件同款注册形态)

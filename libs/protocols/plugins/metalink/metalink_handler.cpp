@@ -16,6 +16,7 @@
 #include <falcon/logger.hpp>
 #include <falcon/protocol_registry.hpp>
 #include <falcon/protocols/fs_rename.hpp>
+#include <falcon/output_committer.hpp>
 
 #include <algorithm>
 #include <cctype>
@@ -41,133 +42,85 @@ namespace falcon::protocols::metalink {
 
 namespace {
 
-class MetalinkSessionListener final : public IEventListener {
+/// 子会话事件桥：吞掉子会话所有终态/提交事件并恒返回 true（让子会话完成
+/// 自身提交清理），只按需透传进度/文件信息给 listener 或父会话 events。
+class ChildSessionBridge final : public TransferEventSink {
 public:
-    MetalinkSessionListener(TransferEventEmitter& events,
-                            const DownloadTask::Ptr& task)
-        : events_(events), task_(task) {}
-
-    void on_status_changed(TaskId, TaskStatus, TaskStatus next) override {
-        switch (next) {
-        case TaskStatus::Preparing:
-            events_.emit(TransferEventKind::Preparing);
-            break;
-        case TaskStatus::Downloading:
-            events_.emit(TransferEventKind::Preparing);
-            break;
-        case TaskStatus::Paused:
-            events_.emit(TransferEventKind::Paused, task_->downloaded_bytes(),
-                         task_->total_bytes());
-            break;
-        case TaskStatus::Cancelled:
-            events_.emit(TransferEventKind::Cancelled, task_->downloaded_bytes(),
-                         task_->total_bytes());
-            break;
-        case TaskStatus::Failed:
-            events_.emit(TransferEventKind::Failed, task_->downloaded_bytes(),
-                         task_->total_bytes(), 0, task_->error_message());
-            break;
-        case TaskStatus::Completed:
-            events_.emit(TransferEventKind::OutputReady,
-                         task_->downloaded_bytes(), task_->total_bytes(), 0,
-                         task_->output_path());
-            events_.emit(TransferEventKind::Completed, task_->downloaded_bytes(),
-                         task_->total_bytes());
-            break;
-        case TaskStatus::Pending:
-            break;
-        }
-    }
-
-    void on_progress(const ProgressInfo& info) override {
-        events_.emit(TransferEventKind::Progress, info.downloaded_bytes,
-                     info.total_bytes, info.speed);
-    }
-
-    void on_error(TaskId, const std::string& message) override {
-        events_.emit(TransferEventKind::Failed, task_->downloaded_bytes(),
-                     task_->total_bytes(), 0, message);
-    }
-
-    void on_file_info(TaskId, const FileInfo& info) override {
-        events_.emit(TransferEventKind::FileInfo, task_->downloaded_bytes(),
-                     info.total_size, 0, {}, info);
-    }
-
-private:
-    TransferEventEmitter& events_;
-    DownloadTask::Ptr task_;
-};
-
-class MetalinkDelegateEventSink final : public TransferEventSink {
-public:
-    explicit MetalinkDelegateEventSink(const DownloadTask::Ptr& task)
-        : task_(task) {}
+    ChildSessionBridge(IEventListener* listener, TaskId listener_task_id,
+                       TransferEventEmitter* parent_events,
+                       std::uint64_t progress_total_hint = 0)
+        : listener_(listener), listener_task_id_(listener_task_id),
+          parent_events_(parent_events),
+          progress_total_hint_(progress_total_hint) {}
 
     bool publish(const TransferEvent& event) override {
         switch (event.kind) {
-        case TransferEventKind::Preparing:
-            task_->set_status(TaskStatus::Preparing);
-            break;
-        case TransferEventKind::Progress:
-            task_->update_progress(event.downloaded, event.total, event.speed);
-            break;
-        case TransferEventKind::FileInfo:
-            if (event.file_info) task_->set_file_info(*event.file_info);
-            break;
-        case TransferEventKind::OutputReady:
-            if (!event.value.empty()) task_->set_output_path(event.value);
-            break;
-        case TransferEventKind::Completed:
-            task_->set_status(TaskStatus::Completed);
-            break;
-        case TransferEventKind::Failed:
-            task_->set_error(event.value);
-            task_->set_status(TaskStatus::Failed);
-            break;
-        case TransferEventKind::Paused:
-            task_->set_status(TaskStatus::Paused);
-            break;
-        case TransferEventKind::Cancelled:
-            task_->set_status(TaskStatus::Cancelled);
-            break;
-        case TransferEventKind::Telemetry:
-        case TransferEventKind::Verification:
-            break;
+            case TransferEventKind::Completed:
+                completed_ = true;
+                break;
+            case TransferEventKind::Failed:
+                error_ = event.value;
+                break;
+            case TransferEventKind::Progress: {
+                const std::uint64_t total =
+                    progress_total_hint_ > 0 ? progress_total_hint_ : event.total;
+                if (listener_) {
+                    ProgressInfo info;
+                    info.task_id = listener_task_id_;
+                    info.downloaded_bytes = event.downloaded;
+                    info.total_bytes = total;
+                    info.speed = event.speed;
+                    info.progress = total > 0
+                        ? static_cast<float>(event.downloaded) / total
+                        : 0.0f;
+                    listener_->on_progress(info);
+                }
+                if (parent_events_) {
+                    parent_events_->emit(TransferEventKind::Progress,
+                                         event.downloaded, total, event.speed);
+                }
+                break;
+            }
+            case TransferEventKind::FileInfo:
+                if (listener_ && event.file_info) {
+                    listener_->on_file_info(listener_task_id_, *event.file_info);
+                }
+                break;
+            default:
+                // OutputReady/Verification/Telemetry/Preparing/Paused/Cancelled
+                // 属子会话局部语义，不上抛父任务
+                break;
         }
         return true;
     }
 
+    bool completed() const noexcept { return completed_; }
+    const std::string& error() const noexcept { return error_; }
+
 private:
-    DownloadTask::Ptr task_;
+    IEventListener* listener_ = nullptr;
+    TaskId listener_task_id_ = 0;
+    TransferEventEmitter* parent_events_ = nullptr;
+    std::uint64_t progress_total_hint_ = 0;
+    bool completed_ = false;
+    std::string error_;
 };
 
-void run_delegate_session(IProtocolHandler* target,
-                          const DownloadTask::Ptr& task) {
-    auto* provider = dynamic_cast<ITransferSessionProvider*>(target);
-    if (!provider) {
-        throw UnsupportedProtocolException(
-            "Metalink mirror target has no TransferSession provider");
+const char* hash_algo_label(HashAlgorithm algorithm) {
+    switch (algorithm) {
+        case HashAlgorithm::MD5: return "md5";
+        case HashAlgorithm::SHA1: return "sha-1";
+        case HashAlgorithm::SHA256: return "sha-256";
+        case HashAlgorithm::SHA512: return "sha-512";
     }
+    return "sha-256";
+}
 
-    TransferSessionParameters parameters;
-    parameters.task = TaskKey{"", task->id()};
-    parameters.url = task->url();
-    parameters.output_path = task->output_path();
-    parameters.options = task->options();
-    auto session = provider->create_session(parameters);
-    if (!session) {
-        throw UnsupportedProtocolException(
-            "Metalink mirror target declined TransferSession execution");
-    }
-
-    MetalinkDelegateEventSink sink(task);
-    TransferEventEmitter events(parameters.task, parameters.generation, sink);
-    TransferWriteBarrier writes;
-    session->run(events, writes, [&task] {
-        return task->status() == TaskStatus::Cancelled ||
-               task->status() == TaskStatus::Paused;
-    });
+void clear_stage_files(const std::string& path) {
+    std::error_code ec;
+    fs::remove(path, ec);
+    fs::remove(path + ".falcon.tmp", ec);
+    fs::remove(path + ".falcon.commit", ec);
 }
 
 class MetalinkTransferSession final : public TransferSession {
@@ -452,12 +405,6 @@ std::vector<MetalinkFile> MetalinkFileParser::parse(
 MetalinkHandler::MetalinkHandler() = default;
 MetalinkHandler::~MetalinkHandler() = default;
 
-MetalinkHandler::ActiveContext* MetalinkHandler::find_context(TaskId id) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    const auto it = contexts_.find(id);
-    return it == contexts_.end() ? nullptr : it->second.get();
-}
-
 std::vector<std::string> MetalinkHandler::supported_schemes() const {
     return {"meta4", "metalink"};
 }
@@ -467,8 +414,7 @@ bool MetalinkHandler::can_handle(const std::string& url) const {
     return ends_with_ci(path, ".meta4") || ends_with_ci(path, ".metalink");
 }
 
-//------------------------------------------------------------------------------
-// metalink 文档获取(本地读文件 / 远程经 HTTP handler 抓取)
+// metalink 文档获取(本地读文件 / 远程经 HTTP 原生子会话抓取)
 //------------------------------------------------------------------------------
 
 namespace {
@@ -485,115 +431,20 @@ std::string read_file_content(const std::string& path) {
     return oss.str();
 }
 
-} // namespace
-
-std::string MetalinkHandler::fetch_metalink_document(
-    const std::string& url, const DownloadOptions& options, TaskId task_id,
-    IEventListener* listener, ActiveContext* context) {
-    std::string local_path;
-    if (local_path_from_url(url, local_path)) {
-        return read_file_content(local_path);
-    }
-
-    // 远程:必须经 HTTP handler 抓取(不用 get_handler_for_url——
-    // 路由特判会指回 metalink 自己造成递归)
-    const std::string scheme = scheme_of(url);
-    if (scheme != "http" && scheme != "https") {
-        throw std::runtime_error("不支持的 metalink 获取方式: " + url);
-    }
-    IProtocolHandler* http = registry_
-                                 ? registry_->get_handler("http")
-                                 : nullptr;
-    if (!http) {
-        throw std::runtime_error(
-            "HTTP handler 未注册,无法抓取远程 metalink");
-    }
-
-    // 临时文件:meta4 文档小,放临时目录即可;URL 哈希避免同 URL 并发互踩
-    const std::size_t url_hash =
-        static_cast<std::size_t>(std::hash<std::string>{}(url));
-    fs::path tmp = fs::temp_directory_path() /
-                   (".falcon-meta4-" + std::to_string(task_id) + "-" +
-                    std::to_string(url_hash) + ".tmp");
-
-    DownloadOptions fetch_options = options;
-    fetch_options.output_filename.clear();
-
-    auto shadow = std::make_shared<DownloadTask>(task_id, url, fetch_options);
-    shadow->set_output_path(tmp.string());
-    auto firewall = std::make_shared<MetalinkDelegateListener>(task_id,
-                                                                listener);
-
-    // 抓取阶段的影子也注册进上下文,让 pause/cancel 转发能中止数据流
-    if (context) {
-        std::lock_guard<std::mutex> lock(context->shadow_mutex);
-        context->shadow = shadow;
-        context->active_target = http;
-    }
-    shadow->set_listener(firewall.get());
-    run_delegate_session(http, shadow);
-    if (context) {
-        std::lock_guard<std::mutex> lock(context->shadow_mutex);
-        context->shadow.reset();
-        context->active_target = nullptr;
-    }
-
-    if (shadow->status() != TaskStatus::Completed) {
-        const std::string detail =
-            shadow->error_message().empty() ? "未知错误"
-                                            : shadow->error_message();
-        throw std::runtime_error("抓取远程 metalink 失败: " + detail);
-    }
-
-    std::string content = read_file_content(tmp.string());
-    std::error_code ec;
-    fs::remove(tmp, ec);
-    return content;
-}
-
-namespace {
-
-class ManifestFetchSink final : public TransferEventSink {
-public:
-    bool publish(const TransferEvent& event) override {
-        switch (event.kind) {
-            case TransferEventKind::Completed:
-                completed_ = true;
-                break;
-            case TransferEventKind::Failed:
-                error_ = event.value;
-                break;
-            default:
-                break;
-        }
-        // 恒返回 true 让子会话完成内部提交收尾，但从不向父事件门转发。
-        return true;
-    }
-    bool completed() const noexcept { return completed_; }
-    const std::string& error() const noexcept { return error_; }
-
-private:
-    bool completed_ = false;
-    std::string error_;
-};
-
 struct ManifestTempGuard {
     fs::path path;
-    ~ManifestTempGuard() {
-        std::error_code ec;
-        fs::remove(path, ec);
-        fs::remove(path.string() + ".falcon.tmp", ec);
-        fs::remove(path.string() + ".falcon.commit", ec);
-    }
+    ~ManifestTempGuard() { clear_stage_files(path.string()); }
 };
 
 } // namespace
 
 std::string MetalinkHandler::fetch_metalink_document_session(
-    const TransferSessionParameters& parent_parameters,
+    const std::string& url,
+    const TransferSessionParameters& base_parameters,
     TransferWriteBarrier& writes,
-    const std::function<bool()>& cancelled) {
-    const std::string& url = parent_parameters.url;
+    const std::function<bool()>& cancelled,
+    IEventListener* listener,
+    TaskId listener_task_id) {
     std::string local_path;
     if (local_path_from_url(url, local_path)) {
         if (cancelled()) return {};
@@ -611,21 +462,20 @@ std::string MetalinkHandler::fetch_metalink_document_session(
         : nullptr;
     if (!http || !provider) {
         throw std::runtime_error(
-            "HTTP handler 未提供 TransferSession,无法抓取远程 metalink");
+            "HTTP handler 未注册或缺少 TransferSession,无法抓取远程 metalink");
     }
 
     static std::atomic<std::uint64_t> fetch_counter{0};
     const std::size_t url_hash =
         static_cast<std::size_t>(std::hash<std::string>{}(url));
     const fs::path tmp = fs::temp_directory_path() /
-        (".falcon-meta4-" + std::to_string(parent_parameters.task.task_id) +
+        (".falcon-meta4-" + std::to_string(base_parameters.task.task_id) +
          "-" + std::to_string(url_hash) + "-" +
          std::to_string(fetch_counter.fetch_add(1)) + ".tmp");
     ManifestTempGuard guard{tmp};
-    std::error_code ec;
-    fs::remove(tmp, ec);
+    clear_stage_files(tmp.string());
 
-    TransferSessionParameters child_params = parent_parameters;
+    TransferSessionParameters child_params = base_parameters;
     child_params.url = url;
     child_params.output_path = tmp.string();
     child_params.options.output_directory = tmp.parent_path().string();
@@ -643,7 +493,7 @@ std::string MetalinkHandler::fetch_metalink_document_session(
             "HTTP handler 拒绝为远程 metalink 创建原生会话");
     }
 
-    ManifestFetchSink bridge;
+    ChildSessionBridge bridge(listener, listener_task_id, nullptr, 0);
     TransferEventEmitter child_events(child_params.task,
                                       child_params.generation, bridge);
     session->run(child_events, writes, cancelled);
@@ -656,10 +506,17 @@ std::string MetalinkHandler::fetch_metalink_document_session(
     return read_file_content(tmp.string());
 }
 
+//------------------------------------------------------------------------------
+
 FileInfo MetalinkHandler::get_file_info(const std::string& url,
                                         const DownloadOptions& options) {
-    const std::string xml =
-        fetch_metalink_document(url, options, 0, nullptr, nullptr);
+    TransferSessionParameters base;
+    base.url = url;
+    base.options = options;
+    base.task = TaskKey{"metalink-info", 0};
+    TransferWriteBarrier writes;
+    const std::string xml = fetch_metalink_document_session(
+        url, base, writes, [] { return false; });
     const auto files = MetalinkFileParser::parse(xml);
 
     FileInfo info;
@@ -731,39 +588,26 @@ bool verify_or_discard(DownloadTask::Ptr task, const MetalinkFile& mf,
 
 void MetalinkHandler::download(DownloadTask::Ptr task,
                                IEventListener* listener) {
-    const TaskId task_id = task->id();
-
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        contexts_[task_id] = std::make_unique<ActiveContext>();
-    }
-    ActiveContext* context = find_context(task_id);
-    // 上下文清理守卫:所有退出路径都会摘除
-    struct ContextGuard {
-        MetalinkHandler* self;
-        TaskId id;
-        ~ContextGuard() {
-            std::lock_guard<std::mutex> lock(self->mutex_);
-            self->contexts_.erase(id);
-        }
-    } context_guard{this, task_id};
-
-    // 暂停/取消收口:parent 状态是权威(TaskManager 先置状态再调
-    // handler->pause/cancel,与 HTTP handler 同约定),此路径必须正常
-    // 返回——worker 的 catch 对一切异常置 Failed,抛异常会把 Paused
-    // 覆盖成 Failed
-    auto paused_or_cancelled = [&task] {
+    // 旧 IProtocolHandler::download 虚表兼容入口（生产 TaskManager 只走
+    // create_session；本函数内部同样不建影子任务，全部经原生子会话执行）。
+    const std::function<bool()> cancelled = [task] {
         const auto s = task->status();
-        return s == TaskStatus::Paused || s == TaskStatus::Cancelled;
+        return s == TaskStatus::Cancelled || s == TaskStatus::Paused;
     };
 
-    std::string part_path;  // 全程窄字符串;Windows 的 fs::path 隐式转换是
-                            // wstring,传 const std::string& 形参 MSVC 拒绝
+    TransferSessionParameters base;
+    base.url = task->url();
+    base.options = task->options();
+    base.task = TaskKey{"", task->id()};
+    base.output_path = task->output_path();
+
+    std::string part_path;
     try {
-        const std::string xml =
-            fetch_metalink_document(task->url(), task->options(), task_id,
-                                    listener, context);
-        if (paused_or_cancelled()) return;
+        TransferWriteBarrier fetch_writes;
+        const std::string xml = fetch_metalink_document_session(
+            task->url(), base, fetch_writes, cancelled,
+            listener, task->id());
+        if (cancelled()) return;
         const auto files = MetalinkFileParser::parse(xml);
         if (files.size() > 1) {
             FALCON_LOG_WARN_STREAM("[metalink] 文档含 " << files.size()
@@ -771,7 +615,6 @@ void MetalinkHandler::download(DownloadTask::Ptr task,
         }
         const MetalinkFile& mf = files.front();
 
-        // 输出路径:options.output_filename 优先,否则用文档内 name
         const std::string final_name =
             task->options().output_filename.empty()
                 ? mf.name
@@ -781,18 +624,15 @@ void MetalinkHandler::download(DownloadTask::Ptr task,
                 ? fs::current_path()
                 : fs::path(task->options().output_directory);
         std::error_code ec;
-        fs::create_directories(dir, ec); // 已存在时 no-op
+        fs::create_directories(dir, ec);
         const fs::path final_path = dir / final_name;
         part_path = final_path.string() + ".metalink-part";
         task->set_output_path(final_path.string());
 
-        // 逐镜像委托;失败记录换下一个,全灭才 FAILED
         std::vector<std::string> errors;
         bool published = false;
-
         for (const auto& mirror : mf.urls) {
-            if (paused_or_cancelled()) return;
-
+            if (cancelled()) return;
             IProtocolHandler* target =
                 registry_ ? registry_->get_handler_for_url(mirror.url)
                           : nullptr;
@@ -802,145 +642,106 @@ void MetalinkHandler::download(DownloadTask::Ptr task,
                 continue;
             }
 
-            bool mirror_ok = false;
             try {
-                mirror_ok = run_mirror(context, target, task, listener,
-                                       mirror.url, part_path);
+                if (!run_mirror_session(target, base, mirror.url, part_path,
+                                        listener,
+                                        task->id(), fetch_writes, cancelled)) {
+                    if (cancelled()) return;
+                }
             } catch (const std::exception& e) {
                 errors.push_back(mirror.url + ": " + e.what());
                 FALCON_LOG_WARN_STREAM(
                     "[metalink] 镜像失败,尝试下一个: " << e.what());
-                std::error_code rm_ec;
-                fs::remove(part_path, rm_ec);
+                clear_stage_files(part_path);
                 continue;
             }
-            if (paused_or_cancelled()) return;
-            // run_mirror 返回 false ⇒ parent 已暂停/取消(其内部仅有
-            // 两处 false 出口,均以 parent 状态为前提),上方检查点已按
-            // 暂停语义收口——不存在"非暂停的 false",无需再分支
-            (void)mirror_ok;
+            if (cancelled()) return;
 
             if (verify_or_discard(task, mf, part_path, errors)) {
-                // 发布:rename 先于 Completed(完成=可信)。校验过的产物
-                // 遇到 Windows 杀毒/索引的瞬时句柄占用,重试吞掉窗口而
-                // 不是把这一个镜像直接判失败换下一家重下
-                const auto rr =
-                    protocols::detail::rename_with_retry(part_path,
-                                                         final_path);
-                if (!rr.ok) {
-                    throw FileIOException("[metalink] 发布改名失败: " +
-                                          part_path + " -> " +
+                std::string commit_error;
+                bool committed = false;
+                committed = OutputCommitter::commit(
+                    part_path, final_path.string(), &commit_error);
+                if (!committed) {
+                    throw FileIOException("[metalink] 发布失败: " +
                                           final_path.string() + " (" +
-                                          rr.error + ")");
+                                          commit_error + ")");
                 }
                 task->set_status(TaskStatus::Completed);
+                (void)OutputCommitter::complete(final_path.string());
                 published = true;
                 break;
             }
-            FALCON_LOG_WARN_STREAM(
-                "[metalink] 哈希校验失败,尝试下一个镜像");
+            clear_stage_files(part_path);
         }
 
         if (!published) {
-            if (errors.empty()) {
-                throw DownloadFailedException("所有镜像均失败");
-            }
-            throw DownloadFailedException("所有镜像均失败: " +
-                                          join_errors(errors));
+            throw DownloadFailedException(
+                errors.empty()
+                    ? std::string("所有镜像均失败")
+                    : "所有镜像均失败: " + join_errors(errors));
         }
     } catch (const std::exception&) {
-        std::error_code rm_ec;
-        if (!part_path.empty()) fs::remove(part_path, rm_ec);
-        // 暂停/取消途中的一切失败均按暂停语义收口(正常返回),
-        // 不得把 TaskManager 已置的 Paused/Cancelled 改写成 Failed
-        if (paused_or_cancelled()) return;
-        throw; // worker 统一 set_error + Failed
+        if (!part_path.empty()) clear_stage_files(part_path);
+        if (cancelled()) return;
+        throw;
     }
 }
 
-bool MetalinkHandler::run_mirror(ActiveContext* context,
-                                 IProtocolHandler* target,
-                                 const DownloadTask::Ptr& parent,
-                                 IEventListener* listener,
-                                 const std::string& mirror_url,
-                                 const std::string& part_path) {
-    // 影子任务:id=parent id(同一时刻每个 parent 至多一个活跃镜像),
-    // options 继承,仅 output_path 换成 part 文件
-    auto shadow =
-        std::make_shared<DownloadTask>(parent->id(), mirror_url,
-                                       parent->options());
-    shadow->set_output_path(part_path);
-    auto firewall =
-        std::make_shared<MetalinkDelegateListener>(parent->id(), listener);
-    shadow->set_listener(firewall.get());
-
-    {
-        std::lock_guard<std::mutex> lock(context->shadow_mutex);
-        const auto s = parent->status();
-        if (s == TaskStatus::Paused || s == TaskStatus::Cancelled) {
-            return false;
-        }
-        context->shadow = shadow;
-        context->active_target = target;
+bool MetalinkHandler::run_mirror_session(
+    IProtocolHandler* target,
+    const TransferSessionParameters& parent_parameters,
+    const std::string& mirror_url, const std::string& part_path,
+    IEventListener* listener, TaskId listener_task_id,
+    TransferWriteBarrier& writes,
+    const std::function<bool()>& cancelled) {
+    if (cancelled()) return false;
+    auto* provider =
+        target ? dynamic_cast<ITransferSessionProvider*>(target) : nullptr;
+    if (!provider) {
+        throw UnsupportedProtocolException(
+            "Metalink mirror target has no TransferSession provider");
     }
 
-    // 影子/防火墙与同步调用同栈存活;析构时摘除注册
-    struct ShadowGuard {
-        ActiveContext* ctx;
-        ~ShadowGuard() {
-            std::lock_guard<std::mutex> lock(ctx->shadow_mutex);
-            ctx->shadow.reset();
-            ctx->active_target = nullptr;
-        }
-    } shadow_guard{context};
+    clear_stage_files(part_path);
+    TransferSessionParameters child_params = parent_parameters;
+    child_params.url = mirror_url;
+    child_params.output_path = part_path;
+    child_params.options.output_directory = fs::path(part_path).parent_path().string();
+    child_params.options.output_filename = fs::path(part_path).filename().string();
+    child_params.options.expected_sha256.clear();
+    child_params.options.pull_multi_source = false;
+    child_params.file_info = FileInfo{};
+    child_params.file_info.url = mirror_url;
 
-    run_delegate_session(target, shadow); // 同步阻塞;异常=该镜像失败
+    auto session = provider->create_session(child_params);
+    if (!session) {
+        throw UnsupportedProtocolException(
+            "Metalink mirror target declined TransferSession execution");
+    }
 
-    const auto status = shadow->status();
-    if (status == TaskStatus::Completed) return true;
-    // parent 已暂停/取消 → false,由 download 层查 parent 状态正常收口
-    const auto s = parent->status();
-    if (s == TaskStatus::Paused || s == TaskStatus::Cancelled) return false;
-    throw DownloadFailedException("镜像下载未完成(状态 " +
-                                  std::string(to_string(status)) + ")");
+    ChildSessionBridge bridge(listener, listener_task_id, nullptr, 0);
+    TransferEventEmitter child_events(child_params.task,
+                                      child_params.generation, bridge);
+    session->run(child_events, writes, cancelled);
+    if (bridge.completed()) return true;
+    if (cancelled()) return false;
+    throw DownloadFailedException(
+        bridge.error().empty() ? "镜像下载未完成" : bridge.error());
 }
-
-//------------------------------------------------------------------------------
-// pause / resume / cancel
-//------------------------------------------------------------------------------
 
 void MetalinkHandler::pause(DownloadTask::Ptr task) {
-    // parent 状态在此置位(HTTP handler 同约定;TaskManager 不代置),
-    // download 各检查点看到 Paused 后正常返回,worker 不再改写状态
+    if (!task) return;
     task->set_status(TaskStatus::Paused);
-
-    ActiveContext* context = find_context(task->id());
-    if (!context) return;
-
-    std::lock_guard<std::mutex> lock(context->shadow_mutex);
-    if (context->shadow && context->active_target) {
-        // 转发底层:中止当前镜像的数据流(半成品由外层统一清理)
-        context->active_target->pause(context->shadow);
-    }
 }
 
-void MetalinkHandler::resume(DownloadTask::Ptr task,
-                             IEventListener* listener) {
-    // TaskManager 的 resume = Paused→Pending 重排队后重新调 download(),
-    // part 文件在,续传由底层 http handler 的临时文件检测承担
+void MetalinkHandler::resume(DownloadTask::Ptr task, IEventListener* listener) {
     download(std::move(task), listener);
 }
 
 void MetalinkHandler::cancel(DownloadTask::Ptr task) {
+    if (!task) return;
     task->set_status(TaskStatus::Cancelled);
-
-    ActiveContext* context = find_context(task->id());
-    if (!context) return;
-
-    std::lock_guard<std::mutex> lock(context->shadow_mutex);
-    if (context->shadow && context->active_target) {
-        context->active_target->cancel(context->shadow);
-    }
 }
 
 std::unique_ptr<TransferSession> MetalinkHandler::create_session(
@@ -954,11 +755,11 @@ void MetalinkHandler::run_transfer_session(
     const std::function<bool()>& cancelled) {
     if (cancelled()) return;
 
-    // DLC-104f：远程清单由原生 HTTP 子会话获取；子会话的 Completed
-    // 只进局部桥，绝不触达父 events。取消后不再进入镜像循环。
+    // 远程清单由原生 HTTP 子会话获取；子会话终态只进局部桥，绝不触达父 events。
     std::string xml;
     try {
-        xml = fetch_metalink_document_session(parameters, writes, cancelled);
+        xml = fetch_metalink_document_session(parameters.url, parameters,
+                                              writes, cancelled);
     } catch (...) {
         if (cancelled()) return;
         throw;
@@ -989,50 +790,11 @@ void MetalinkHandler::run_transfer_session(
     const auto parent_dir = fs::path(final_path).parent_path();
     if (!parent_dir.empty()) fs::create_directories(parent_dir, ec);
 
-    // 镜像循环（镜像侧原生子会话化在 DLC-104g 完成）：不调用旧
-    // handler_.download，不注册进旧 contexts_ 映射，取消谓词直接来自父方。
-    auto mirror_task = std::make_shared<DownloadTask>(
-        parameters.task.task_id, parameters.url, parameters.options);
-    mirror_task->set_output_path(final_path);
-    mirror_task->set_status(TaskStatus::Downloading);
-    MetalinkSessionListener listener(events, mirror_task);
-    mirror_task->set_listener(&listener);
-
-    ActiveContext session_context;
-    std::atomic<bool> finished{false};
-    std::thread stop_watcher([&] {
-        while (!finished.load(std::memory_order_acquire)) {
-            if (cancelled() &&
-                mirror_task->status() != TaskStatus::Cancelled) {
-                mirror_task->set_status(TaskStatus::Cancelled);
-            } else if (parameters.pause_requested_provider &&
-                       parameters.pause_requested_provider() &&
-                       mirror_task->status() != TaskStatus::Paused) {
-                mirror_task->set_status(TaskStatus::Paused);
-            }
-            std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        }
-    });
-    struct WatcherJoin {
-        std::atomic<bool>& done;
-        std::thread& t;
-        ~WatcherJoin() {
-            done.store(true, std::memory_order_release);
-            if (t.joinable()) t.join();
-        }
-    } watcher_guard{finished, stop_watcher};
-
-    auto paused_or_cancelled = [&] {
-        if (cancelled()) return true;
-        const auto s = mirror_task->status();
-        return s == TaskStatus::Paused || s == TaskStatus::Cancelled;
-    };
-
     try {
         std::vector<std::string> errors;
         bool published = false;
         for (const auto& mirror : mf.urls) {
-            if (paused_or_cancelled()) return;
+            if (cancelled() || writes.closed()) return;
 
             IProtocolHandler* target =
                 registry_ ? registry_->get_handler_for_url(mirror.url)
@@ -1043,36 +805,155 @@ void MetalinkHandler::run_transfer_session(
                 continue;
             }
 
+            bool mirror_done = false;
             try {
-                if (!run_mirror(&session_context, target, mirror_task,
-                                &listener, mirror.url, part_path)) {
-                    if (paused_or_cancelled()) return;
+                clear_stage_files(part_path);
+                auto* provider = dynamic_cast<ITransferSessionProvider*>(target);
+                if (!provider) {
+                    throw UnsupportedProtocolException(
+                        "Metalink mirror target has no TransferSession provider");
+                }
+
+                TransferSessionParameters child_params = parameters;
+                child_params.url = mirror.url;
+                child_params.output_path = part_path;
+                child_params.options.output_directory = parent_dir.string();
+                child_params.options.output_filename =
+                    fs::path(part_path).filename().string();
+                child_params.options.expected_sha256.clear();
+                child_params.options.pull_multi_source = false;
+                child_params.file_info = FileInfo{};
+                child_params.file_info.url = mirror.url;
+
+                auto child = provider->create_session(child_params);
+                if (!child) {
+                    throw UnsupportedProtocolException(
+                        "Metalink mirror target declined TransferSession execution");
+                }
+
+                // 进度单调钳制到已完成前缀以上，避免切源重置触发事件门拒绝
+                struct ProgressForwarder final : TransferEventSink {
+                    TransferEventEmitter& out;
+                    std::uint64_t hint;
+                    std::uint64_t last_dl = 0;
+                    bool has_last = false;
+                    bool done = false;
+                    std::string err;
+                    ProgressForwarder(TransferEventEmitter& o, std::uint64_t h)
+                        : out(o), hint(h) {}
+                    bool publish(const TransferEvent& ev) override {
+                        switch (ev.kind) {
+                            case TransferEventKind::Completed: done = true; break;
+                            case TransferEventKind::Failed: err = ev.value; break;
+                            case TransferEventKind::Progress: {
+                                if (!has_last || ev.downloaded >= last_dl) {
+                                    last_dl = ev.downloaded;
+                                    has_last = true;
+                                    out.emit(TransferEventKind::Progress,
+                                             ev.downloaded, hint > 0 ? hint : ev.total,
+                                             ev.speed);
+                                }
+                                break;
+                            }
+                            default: break;
+                        }
+                        return true;
+                    }
+                } fwd(events, mf.size);
+                (void)mirror_done;
+
+                TransferEventEmitter child_events(child_params.task,
+                                                  child_params.generation, fwd);
+                child->run(child_events, writes, cancelled);
+                if (cancelled() || writes.closed()) return;
+                if (fwd.done) {
+                    mirror_done = true;
+                } else {
+                    errors.push_back(mirror.url + ": " +
+                                     (fwd.err.empty() ? "镜像下载未完成" : fwd.err));
+                    clear_stage_files(part_path);
+                    continue;
                 }
             } catch (const std::exception& e) {
+                if (cancelled() || writes.closed()) return;
                 errors.push_back(mirror.url + ": " + e.what());
-                std::error_code rm_ec;
-                fs::remove(part_path, rm_ec);
+                clear_stage_files(part_path);
                 continue;
             }
-            if (paused_or_cancelled()) return;
-
-            if (verify_or_discard(mirror_task, mf, part_path, errors)) {
-                const auto rr =
-                    protocols::detail::rename_with_retry(part_path, final_path);
-                if (!rr.ok) {
-                    throw FileIOException("[metalink] 发布改名失败: " +
-                                          part_path + " (" + rr.error + ")");
-                }
-                events.emit(TransferEventKind::OutputReady,
-                            mirror_task->downloaded_bytes(), mf.size, 0,
-                            final_path);
-                events.emit(TransferEventKind::Completed,
-                            mf.size > 0 ? mf.size
-                                        : mirror_task->downloaded_bytes(),
-                            mf.size, 0);
-                published = true;
-                break;
+            if (!mirror_done || cancelled() || writes.closed()) {
+                if (cancelled() || writes.closed()) return;
+                clear_stage_files(part_path);
+                continue;
             }
+
+            // 镜像内容校验（原生会话路径：经 Verification 值事件发布，不操作 DownloadTask）
+            const auto expected_size = mf.size > 0
+                ? std::optional<std::uint64_t>(mf.size)
+                : std::nullopt;
+            bool verified_ok = false;
+            if (mf.hashes.empty()) {
+                const auto integrity = verify_download_integrity(
+                    nullptr, part_path, expected_size, "");
+                verified_ok = integrity.complete;
+                if (!verified_ok) errors.push_back(integrity.error);
+            } else {
+#ifdef FALCON_METALINK_HAS_HASH
+                for (const auto& [expected, algo] : mf.hashes) {
+                    const auto integrity = verify_download_integrity(
+                        nullptr, part_path, expected_size, expected, algo);
+                    VerificationInfo vi;
+                    vi.algorithm = hash_algo_label(algo);
+                    vi.expected_hash = expected;
+                    vi.calculated_hash = integrity.calculated_digest;
+                    vi.status = integrity.verified
+                        ? VerificationStatus::Passed
+                        : VerificationStatus::Failed;
+                    events.emit(TransferEventKind::Verification,
+                                integrity.actual_size,
+                                mf.size > 0 ? mf.size : integrity.actual_size,
+                                0, {}, std::nullopt, std::nullopt, std::nullopt, vi);
+                    if (integrity.verified) {
+                        verified_ok = true;
+                        break;
+                    }
+                    errors.push_back("哈希校验失败(期望 " + expected + ")");
+                }
+#else
+                const auto integrity = verify_download_integrity(
+                    nullptr, part_path, expected_size, "");
+                verified_ok = integrity.complete;
+                if (!verified_ok) errors.push_back(integrity.error);
+#endif
+            }
+            if (!verified_ok) {
+                clear_stage_files(part_path);
+                continue;
+            }
+
+            // 校验通过才发布，且全生命周期只走到这里一次
+            std::string commit_error;
+            bool committed = false;
+            if (!writes.write([&] {
+                    committed = OutputCommitter::commit(
+                        part_path, final_path, &commit_error);
+                })) {
+                clear_stage_files(part_path);
+                return;
+            }
+            if (!committed) {
+                throw FileIOException("[metalink] 发布失败: " + final_path +
+                                      " (" + commit_error + ")");
+            }
+            const auto final_bytes = fs::is_regular_file(final_path, ec)
+                ? fs::file_size(final_path, ec) : 0;
+            events.emit(TransferEventKind::OutputReady, final_bytes,
+                        mf.size > 0 ? mf.size : final_bytes, 0, final_path);
+            if (events.emit(TransferEventKind::Completed, final_bytes,
+                            mf.size > 0 ? mf.size : final_bytes, 0)) {
+                (void)OutputCommitter::complete(final_path);
+            }
+            published = true;
+            break;
         }
 
         if (!published) {
@@ -1082,9 +963,8 @@ void MetalinkHandler::run_transfer_session(
                     : "所有镜像均失败: " + join_errors(errors));
         }
     } catch (...) {
-        std::error_code rm_ec;
-        fs::remove(part_path, rm_ec);
-        if (cancelled()) return;
+        clear_stage_files(part_path);
+        if (cancelled() || writes.closed()) return;
         throw;
     }
 }
