@@ -575,6 +575,12 @@ if(TARGET falcon_integration_tests)
         TEST_FILTER "MixedProtocolBudget109aTest.*"
         PROPERTIES LABELS DLC-109a
     )
+    # DLC-109b：耗时基准 opt-in，显式 FALCON_RUN_DOWNLOAD_BENCHMARK=1 运行时执行并落 CSV
+    add_test(NAME DLC109b.HttpPerfVsPreRefactorBaseline
+        COMMAND falcon_integration_tests
+            --gtest_filter=DownloadBaselineTest.RecordsSinglePickOneAndShardedPathsAcrossEgressModes)
+    set_tests_properties(DLC109b.HttpPerfVsPreRefactorBaseline PROPERTIES
+        LABELS DLC-109b TIMEOUT 900 RUN_SERIAL TRUE)
 endif()
 
 if(TARGET falcon_http_tests AND FALCON_ENABLE_ED2K AND FALCON_ENABLE_HTTP AND CURL_FOUND)
