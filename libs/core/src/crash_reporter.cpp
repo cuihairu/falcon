@@ -24,7 +24,10 @@
 #include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#if defined(__linux__) || defined(__APPLE__)
+#if defined(__APPLE__) || (defined(__linux__) && __has_include(<execinfo.h>))
+// musl (OpenWrt/alpine ipk) has no <execinfo.h>; gate on availability so the
+// static musl build compiles, and fall back to a frames-less crash report.
+#define FALCON_HAS_EXECINFO 1
 #include <execinfo.h>
 #endif
 #endif
@@ -221,7 +224,7 @@ void posix_signal_handler(int signal) {
         // into a caller-supplied buffer; with a fixed 64-entry array it cannot
         // allocate. The offline symbolizer needs these raw return addresses:
         // a crash report without frames cannot be diagnosed (DIAG-005 gate).
-#if defined(__linux__) || defined(__APPLE__)
+#ifdef FALCON_HAS_EXECINFO
         void* frames[64] = {};
         const int count = ::backtrace(frames, 64);
         for (int i = 0; i < count; ++i) {
