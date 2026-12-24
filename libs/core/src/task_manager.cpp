@@ -121,6 +121,15 @@ void TaskManager::set_protocol_registry(ProtocolRegistry* registry) {
     impl_->set_protocol_registry(registry);
 }
 
+void TaskManager::set_pull_source_provider(
+    std::function<std::vector<std::string>(const std::string&)> provider) {
+    impl_->set_pull_source_provider(std::move(provider));
+}
+
+void TaskManager::set_segment_bitmap_store(SegmentBitmapStore store) {
+    impl_->set_segment_bitmap_store(std::move(store));
+}
+
 bool TaskManager::adjust_task_priority(TaskId id, TaskPriority priority) {
     return impl_->adjust_task_priority(id, priority);
 }

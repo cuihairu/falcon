@@ -461,3 +461,12 @@ get_property(_test_include_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(_tt IN LISTS _test_include_targets)
     target_include_directories(${_tt} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/core/tests/support")
 endforeach()
+
+# DLC-106g: daemon uses download SDK, per-engine source/store; RPC create/recover/shutdown
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND AND TARGET falcon-daemon)
+    add_test(NAME DLC106g.DaemonSdkCreateRecoverShutdown
+        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/daemon_sdk_lifecycle_test.py"
+                "$<TARGET_FILE:falcon-daemon>" "${CMAKE_CURRENT_SOURCE_DIR}/../src/main.cpp")
+    set_tests_properties(DLC106g.DaemonSdkCreateRecoverShutdown PROPERTIES LABELS DLC-106g)
+endif()

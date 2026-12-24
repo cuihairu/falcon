@@ -198,6 +198,11 @@ public:
     /// @param max_tasks Maximum number
     void set_max_concurrent_tasks(std::size_t max_tasks);
 
+    /// Per-engine source provider and shard bitmap store injection (SDK seam).
+    void set_pull_source_provider(
+        std::function<std::vector<std::string>(const std::string&)> provider);
+    void set_segment_bitmap_store(SegmentBitmapStore store);
+
     /// Get maximum concurrent tasks
     /// @return Maximum number of concurrent tasks
     [[nodiscard]] std::size_t get_max_concurrent_tasks() const;

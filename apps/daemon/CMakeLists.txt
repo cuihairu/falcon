@@ -171,6 +171,7 @@ if(nlohmann_json_FOUND)
 
     target_link_libraries(falcon-daemon
         PRIVATE
+            Falcon::download
             falcon_daemon_rpc
             falcon_daemon_application
             # daemon.cpp 拆出后不再经 falcon_daemon_rpc 携带，显式链接

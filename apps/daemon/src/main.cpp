@@ -2,6 +2,7 @@
 
 #include <falcon/crash_reporter.hpp>
 #include <falcon/download_engine.hpp>
+#include <falcon/download.hpp>
 #include <falcon/logger.hpp>
 #include <falcon/event_listener.hpp>
 #include <falcon/pull/segmented_puller.hpp>
@@ -354,8 +355,8 @@ int main(int argc, char* argv[]) {
         }
 
         // Create download engine
-        falcon::DownloadEngine engine;
-        engine.register_builtin_handlers(falcon::register_builtin_protocol_handlers);
+        auto engine_owner = falcon::create_download_engine();
+        falcon::DownloadEngine& engine = *engine_owner;
 
         // 应用配置文件的下载参数（引擎运行时可调，SIGHUP 重载同样走这里）
         if (download_config.max_concurrent_tasks) {
@@ -400,14 +401,14 @@ int main(int argc, char* argv[]) {
             // TaskStorage。任务键 = 数值 TaskId 的字符串形态（恢复的任务保留
             // 原 id，跨重启仍是同一位图）。停机回调先清空接缝再排水
             // （在途拉取持 shared_ptr 式的接缝快照，排空后不再有回调）。
-            falcon::protocols::PullSegmentStore segment_store;
+            falcon::SegmentBitmapStore segment_store;
             segment_store.load_completed =
                 [storage = task_storage.get()](const std::string& task_key) {
                     const auto rows = storage->load_pull_segments(task_key);
-                    std::vector<falcon::protocols::PullSegmentRecord> out;
+                    std::vector<falcon::SegmentRangeRecord> out;
                     out.reserve(rows.size());
                     for (const auto& row : rows) {
-                        falcon::protocols::PullSegmentRecord rec;
+                        falcon::SegmentRangeRecord rec;
                         rec.offset = row.offset;
                         rec.length = row.length;
                         rec.source = row.source;
@@ -418,7 +419,7 @@ int main(int argc, char* argv[]) {
             segment_store.upsert_completed =
                 [storage = task_storage.get()](
                     const std::string& task_key,
-                    const falcon::protocols::PullSegmentRecord& rec) {
+                    const falcon::SegmentRangeRecord& rec) {
                     return storage->upsert_pull_segment(task_key, rec.offset,
                                                         rec.length, rec.source);
                 };
@@ -426,7 +427,7 @@ int main(int argc, char* argv[]) {
                 [storage = task_storage.get()](const std::string& task_key) {
                     return storage->clear_pull_segments(task_key);
                 };
-            falcon::protocols::set_pull_segment_store(std::move(segment_store));
+            engine.set_segment_bitmap_store(std::move(segment_store));
 
             falcon::daemon::TaskRecoveryService recovery(engine, *task_storage);
             const auto result = recovery.recover();
@@ -492,7 +493,7 @@ int main(int argc, char* argv[]) {
         std::shared_ptr<falcon::swarm::SwarmClient> swarm_client;
 
         // P2SP query plane (P2SP-S3-001, p2sp-network.md 10.4): SwarmClient ->
-        // SwarmSourceProvider -> set_pull_source_provider seam. Built when share
+        // SwarmSourceProvider -> per-engine source provider seam. Built when share
         // is on (query and announce share one client session; the query plane is
         // independent of announce success/failure -- a failure only warns, the
         // seam stays empty = no query plane = existing single-source behaviour).
@@ -518,7 +519,7 @@ int main(int argc, char* argv[]) {
             swarm_source_provider =
                 falcon::daemon::make_swarm_source_provider(swarm_client);
             if (!swarm_source_provider) return false;
-            falcon::protocols::set_pull_source_provider(
+            engine.set_pull_source_provider(
                 [swarm_source_provider](const std::string& sha256_hex) {
                     return swarm_source_provider->sources_for(sha256_hex);
                 });
@@ -922,8 +923,8 @@ int main(int argc, char* argv[]) {
         falcon::daemon::DaemonLifecycle lifecycle({
             // Disable new swarm work before draining workers that may still
             // hold snapshots of these providers.
-            [] { falcon::protocols::set_pull_source_provider(nullptr); },
-            [] { falcon::protocols::set_pull_segment_store({}); },
+            [&engine] { engine.set_pull_source_provider({}); },
+            [&engine] { engine.set_segment_bitmap_store({}); },
             [&rpc_server] { if (rpc_server) rpc_server->stop(); },
             [&sync_data_service] { sync_data_service(false); },
             drain_engine,

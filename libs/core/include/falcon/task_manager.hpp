@@ -278,6 +278,11 @@ public:
     /// Set non-owning registry for native session-factory routing (set before start).
     void set_protocol_registry(ProtocolRegistry* registry);
 
+    /// Runtime per-engine source/bitmap store injection (thread-safe).
+    void set_pull_source_provider(
+        std::function<std::vector<std::string>(const std::string&)> provider);
+    void set_segment_bitmap_store(SegmentBitmapStore store);
+
     /**
      * @brief 调整任务优先级
      * @param id 任务ID

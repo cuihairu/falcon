@@ -376,6 +376,15 @@ public:
         task_manager_.set_max_concurrent_tasks(max_tasks);
     }
 
+    void set_pull_source_provider(
+        std::function<std::vector<std::string>(const std::string&)> provider) {
+        task_manager_.set_pull_source_provider(std::move(provider));
+    }
+
+    void set_segment_bitmap_store(SegmentBitmapStore store) {
+        task_manager_.set_segment_bitmap_store(std::move(store));
+    }
+
     BytesPerSecond get_global_speed_limit() const {
         return global_speed_limiter_.load();
     }
@@ -606,6 +615,15 @@ void DownloadEngine::set_global_speed_limit(BytesPerSecond bytes_per_second) {
 
 void DownloadEngine::set_max_concurrent_tasks(std::size_t max_tasks) {
     impl_->set_max_concurrent_tasks(max_tasks);
+}
+
+void DownloadEngine::set_pull_source_provider(
+    std::function<std::vector<std::string>(const std::string&)> provider) {
+    impl_->set_pull_source_provider(std::move(provider));
+}
+
+void DownloadEngine::set_segment_bitmap_store(SegmentBitmapStore store) {
+    impl_->set_segment_bitmap_store(std::move(store));
 }
 
 BytesPerSecond DownloadEngine::get_global_speed_limit() const {

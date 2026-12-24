@@ -440,6 +440,17 @@ public:
         protocol_registry_ = registry;
     }
 
+    void set_pull_source_provider(
+        std::function<std::vector<std::string>(const std::string&)> provider) {
+        std::lock_guard<std::mutex> lock(session_dep_mutex_);
+        config_.pull_source_provider = std::move(provider);
+    }
+
+    void set_segment_bitmap_store(SegmentBitmapStore store) {
+        std::lock_guard<std::mutex> lock(session_dep_mutex_);
+        config_.segment_bitmap_store = std::move(store);
+    }
+
     bool adjust_task_priority(TaskId id, TaskPriority priority) {
         auto task = get_task(id);
         if (!task) return false;
@@ -840,8 +851,11 @@ private:
                 parameters.output_path = task->output_path();
                 parameters.file_info = task->file_info();
                 parameters.options = task->options();
-                parameters.pull_source_provider = config_.pull_source_provider;
-                parameters.segment_bitmap_store = config_.segment_bitmap_store;
+                {
+                    std::lock_guard<std::mutex> lk(session_dep_mutex_);
+                    parameters.pull_source_provider = config_.pull_source_provider;
+                    parameters.segment_bitmap_store = config_.segment_bitmap_store;
+                }
                 parameters.rate_limit = query_speed_limit(id);
                 parameters.rate_limit_provider = [this, id] {
                     return query_speed_limit(id);
@@ -1114,6 +1128,7 @@ private:
     std::shared_ptr<PendingWriteBudget> write_budget_;
     std::shared_ptr<BandwidthBudget> bandwidth_budget_;
     ProtocolRegistry* protocol_registry_ = nullptr;
+    std::mutex session_dep_mutex_;
 
     // 清理线程唤醒
     mutable std::mutex cleanup_mutex_;
