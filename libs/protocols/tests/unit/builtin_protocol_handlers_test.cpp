@@ -183,3 +183,72 @@ TEST(BuiltinProtocolHandlersTest, AllRegisteredHandlersUseTransferSessions) {
             << protocol;
     }
 }
+
+
+#if defined(FALCON_ENABLE_HTTP) || defined(FALCON_ENABLE_HTTP_PLUGIN)
+#include "plugins/http/http_handler.hpp"
+#include "scripted_http_server.hpp"
+#include <falcon/download_task.hpp>
+#include <falcon/task_manager.hpp>
+#include <falcon/protocol_registry.hpp>
+
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+
+TEST(BuiltinNativeFactoryRouteTest, FactoryOnlyHttpDownloadRunsThroughTaskManager) {
+    using falcon::testscripts::FakeResponse;
+    using falcon::testscripts::ScriptedHttpServer;
+    ScriptedHttpServer server;
+    server.start();
+    const std::string body = "builtin native factory payload\n";
+    server.set_response("/native.bin",
+                        FakeResponse{200, "OK", {}, body, false, {}, false, false, 0, {}});
+
+    auto http = std::make_shared<falcon::protocols::HttpHandler>();
+    falcon::ProtocolRegistry registry;
+    // 只登记原生会话工厂，不向旧虚表 handlers_ 注册任何 IProtocolHandler
+    falcon::NativeProtocolRegistration reg;
+    reg.protocol_name = "http";
+    reg.supported_schemes = {"http", "https"};
+    reg.can_handle = [http](const std::string& url) { return http->can_handle(url); };
+    reg.create_session = [http](const falcon::TransferSessionParameters& p) {
+        return http->create_session(p);
+    };
+    registry.register_session_factory(std::move(reg));
+
+    EXPECT_EQ(registry.get_handler_for_url(server.url("/native.bin")), nullptr);
+    ASSERT_TRUE(registry.has_native_protocol_for_url(server.url("/native.bin")));
+
+    falcon::TaskManagerConfig cfg;
+    cfg.node_id = "native-factory-http";
+    cfg.cleanup_interval = std::chrono::seconds{0};
+    falcon::TaskManager manager(cfg);
+    manager.set_protocol_registry(&registry);
+    manager.start();
+
+    const auto out = std::filesystem::temp_directory_path() / "falcon-104j-native-route.bin";
+    std::error_code ec;
+    std::filesystem::remove(out, ec);
+
+    auto task = std::make_shared<falcon::DownloadTask>(6301, server.url("/native.bin"),
+                                                       falcon::DownloadOptions{});
+    falcon::DownloadOptions opts;
+    opts.max_connections = 1;
+    opts.resume_enabled = false;
+    task = std::make_shared<falcon::DownloadTask>(6301, server.url("/native.bin"), opts);
+    task->set_output_path(out.string());
+    manager.add_task(task);
+    ASSERT_TRUE(manager.start_task(6301));
+    ASSERT_TRUE(task->wait_for(std::chrono::seconds(20)));
+    EXPECT_EQ(task->status(), falcon::TaskStatus::Completed) << task->error_message();
+
+    std::ifstream got(out, std::ios::binary);
+    std::string content((std::istreambuf_iterator<char>(got)), {});
+    EXPECT_EQ(content, body);
+    std::filesystem::remove(out, ec);
+    manager.stop();
+    server.stop();
+}
+#endif

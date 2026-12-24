@@ -7,52 +7,12 @@
 
 #include <falcon/protocol_registry.hpp>
 #include <falcon/exceptions.hpp>
+#include <cctype>
 #include <algorithm>
 #include <shared_mutex>
 #include <stdexcept>
 
 namespace falcon {
-namespace {
-
-class TransferProtocolAdapter final : public IProtocolHandler,
-                                      public ITransferSessionProvider {
-public:
-    explicit TransferProtocolAdapter(std::unique_ptr<ITransferProtocol> protocol)
-        : protocol_(std::move(protocol)) {}
-
-    std::string protocol_name() const override { return protocol_->protocol_name(); }
-    std::vector<std::string> supported_schemes() const override {
-        return protocol_->supported_schemes();
-    }
-    bool can_handle(const std::string& url) const override {
-        return protocol_->can_handle(url);
-    }
-    FileInfo get_file_info(const std::string& url,
-                           const DownloadOptions& options) override {
-        return protocol_->get_file_info(url, options);
-    }
-    void download(DownloadTask::Ptr, IEventListener*) override {
-        throw std::logic_error("session-native protocol cannot use legacy download entry");
-    }
-    void pause(DownloadTask::Ptr) override {}
-    void resume(DownloadTask::Ptr, IEventListener*) override {}
-    void cancel(DownloadTask::Ptr) override {}
-    std::unique_ptr<TransferSession> create_session(
-        const TransferSessionParameters& parameters) override {
-        auto session = protocol_->create_session(parameters);
-        if (!session) {
-            throw UnsupportedProtocolException(
-                "session-native protocol declined the transfer mode");
-        }
-        return session;
-    }
-
-private:
-    std::unique_ptr<ITransferProtocol> protocol_;
-};
-
-}  // namespace
-
 ProtocolRegistry::ProtocolRegistry() = default;
 
 ProtocolRegistry::~ProtocolRegistry() = default;
@@ -78,7 +38,131 @@ void ProtocolRegistry::register_handler(std::unique_ptr<IProtocolHandler> handle
 void ProtocolRegistry::register_protocol(
     std::unique_ptr<ITransferProtocol> protocol) {
     if (!protocol) return;
-    register_handler(std::make_unique<TransferProtocolAdapter>(std::move(protocol)));
+    // DLC-104j：直接按元数据与会话工厂注册，不再转回 IProtocolHandler 旧虚表。
+    auto keep = std::shared_ptr<ITransferProtocol>(std::move(protocol));
+    NativeProtocolRegistration entry;
+    entry.protocol_name = keep->protocol_name();
+    entry.supported_schemes = keep->supported_schemes();
+    entry.can_handle = [keep](const std::string& url) {
+        return keep->can_handle(url);
+    };
+    entry.create_session = [keep](const TransferSessionParameters& params) {
+        return keep->create_session(params);
+    };
+    register_session_factory(std::move(entry));
+}
+
+namespace {
+
+bool contains_scheme(const std::vector<std::string>& schemes,
+                     const std::string& target) {
+    for (const auto& s : schemes) {
+        if (s == target) return true;
+    }
+    return false;
+}
+
+std::string lower_scheme_of(const std::string& url) {
+    const auto pos = url.find("://");
+    if (pos == std::string::npos) return {};
+    std::string scheme = url.substr(0, pos);
+    for (auto& ch : scheme) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+    return scheme;
+}
+
+} // namespace
+
+void ProtocolRegistry::register_session_factory(
+    NativeProtocolRegistration registration) {
+    if (registration.protocol_name.empty() || !registration.create_session) {
+        return;
+    }
+    std::unique_lock<std::shared_mutex> lock(mutex_);
+    for (auto& existing : native_entries_) {
+        if (existing->protocol_name == registration.protocol_name) {
+            existing = std::make_shared<NativeProtocolRegistration>(
+                std::move(registration));
+            return;
+        }
+    }
+    native_entries_.push_back(std::make_shared<NativeProtocolRegistration>(
+        std::move(registration)));
+}
+
+std::shared_ptr<NativeProtocolRegistration>
+ProtocolRegistry::find_native_entry_unlocked(
+    const std::string& url, const std::string& protocol_hint) const {
+    auto matches = [](const std::shared_ptr<NativeProtocolRegistration>& e,
+                      const std::string& u) {
+        return e->can_handle ? e->can_handle(u) : true;
+    };
+    auto find_named = [&](const std::string& name)
+        -> std::shared_ptr<NativeProtocolRegistration> {
+        for (const auto& e : native_entries_) {
+            if (e->protocol_name == name && matches(e, url)) return e;
+        }
+        return nullptr;
+    };
+
+    if (protocol_hint == "hls" || protocol_hint == "m3u8") {
+        if (auto e = find_named("hls")) return e;
+    } else if (protocol_hint == "dash" || protocol_hint == "mpd") {
+        if (auto e = find_named("dash")) return e;
+    }
+
+    const std::string scheme = lower_scheme_of(url);
+    if (!scheme.empty()) {
+        if (scheme == "http" || scheme == "https") {
+            if (url.find(".meta4") != std::string::npos ||
+                url.find(".metalink") != std::string::npos) {
+                if (auto e = find_named("metalink")) return e;
+            }
+            if (url.find(".m3u8") != std::string::npos) {
+                if (auto e = find_named("hls")) return e;
+            }
+            if (url.find(".mpd") != std::string::npos) {
+                if (auto e = find_named("dash")) return e;
+            }
+        }
+        for (const auto& e : native_entries_) {
+            if (e->protocol_name == scheme) return e;
+        }
+        for (const auto& e : native_entries_) {
+            if (contains_scheme(e->supported_schemes, scheme)) return e;
+        }
+    }
+    for (const auto& e : native_entries_) {
+        if (matches(e, url)) return e;
+    }
+    return nullptr;
+}
+
+bool ProtocolRegistry::has_native_protocol_for_url(
+    const std::string& url, const std::string& protocol_hint) const {
+    std::shared_lock<std::shared_mutex> lock(mutex_);
+    return find_native_entry_unlocked(url, protocol_hint) != nullptr;
+}
+
+std::unique_ptr<TransferSession> ProtocolRegistry::create_native_session(
+    const std::string& url, const TransferSessionParameters& parameters,
+    const std::string& protocol_hint) const {
+    std::shared_ptr<NativeProtocolRegistration> entry;
+    {
+        std::shared_lock<std::shared_mutex> lock(mutex_);
+        entry = find_native_entry_unlocked(url, protocol_hint);
+    }
+    if (!entry) {
+        throw UnsupportedProtocolException(
+            "No native session factory for URL: " + url);
+    }
+    auto session = entry->create_session(parameters);
+    if (!session) {
+        throw UnsupportedProtocolException(
+            "Native session factory declined URL: " + url);
+    }
+    return session;
 }
 
 IProtocolHandler* ProtocolRegistry::find_handler_unlocked(const std::string& protocol) const {
@@ -165,9 +249,14 @@ std::vector<std::string> ProtocolRegistry::supported_protocols() const {
 
     {
         std::shared_lock<std::shared_mutex> lock(mutex_);
-        protocols.reserve(handlers_.size());
+        protocols.reserve(handlers_.size() + native_entries_.size());
         for (const auto& pair : handlers_) {
             protocols.push_back(pair.first);
+        }
+        for (const auto& e : native_entries_) {
+            if (handlers_.find(e->protocol_name) == handlers_.end()) {
+                protocols.push_back(e->protocol_name);
+            }
         }
     }
 
@@ -186,6 +275,10 @@ std::vector<std::string> ProtocolRegistry::supported_schemes() const {
                           handler_schemes.begin(),
                           handler_schemes.end());
         }
+        for (const auto& e : native_entries_) {
+            schemes.insert(schemes.end(), e->supported_schemes.begin(),
+                          e->supported_schemes.end());
+        }
     }
 
     // Sort and deduplicate
@@ -197,12 +290,17 @@ std::vector<std::string> ProtocolRegistry::supported_schemes() const {
 }
 
 bool ProtocolRegistry::supports_url(const std::string& url) const {
-    return get_handler_for_url(url) != nullptr;
+    if (get_handler_for_url(url) != nullptr) return true;
+    return has_native_protocol_for_url(url);
 }
 
 size_t ProtocolRegistry::handler_count() const {
     std::shared_lock<std::shared_mutex> lock(mutex_);
-    return handlers_.size();
+    size_t count = handlers_.size();
+    for (const auto& e : native_entries_) {
+        if (handlers_.find(e->protocol_name) == handlers_.end()) ++count;
+    }
+    return count;
 }
 
 } // namespace falcon

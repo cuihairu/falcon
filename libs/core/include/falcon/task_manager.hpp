@@ -36,6 +36,8 @@
 
 namespace falcon {
 
+class ProtocolRegistry;
+
 // Forward declarations
 class EventDispatcher;
 
@@ -268,6 +270,9 @@ public:
 
     /// Share the engine-wide received-byte token bucket with every transfer session.
     void set_bandwidth_budget(std::shared_ptr<BandwidthBudget> budget);
+
+    /// Set non-owning registry for native session-factory routing (set before start).
+    void set_protocol_registry(ProtocolRegistry* registry);
 
     /**
      * @brief 调整任务优先级

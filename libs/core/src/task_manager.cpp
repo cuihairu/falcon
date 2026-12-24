@@ -117,6 +117,10 @@ void TaskManager::set_bandwidth_budget(std::shared_ptr<BandwidthBudget> budget) 
     impl_->set_bandwidth_budget(std::move(budget));
 }
 
+void TaskManager::set_protocol_registry(ProtocolRegistry* registry) {
+    impl_->set_protocol_registry(registry);
+}
+
 bool TaskManager::adjust_task_priority(TaskId id, TaskPriority priority) {
     return impl_->adjust_task_priority(id, priority);
 }

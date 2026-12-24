@@ -1,4 +1,7 @@
 #include <falcon/protocols/builtin_handlers.hpp>
+#include <falcon/exceptions.hpp>
+
+#include <vector>
 
 #if defined(FALCON_ENABLE_HTTP_PLUGIN) || defined(FALCON_ENABLE_HTTP)
 #include "../plugins/http/http_handler.hpp"
@@ -117,53 +120,86 @@ std::vector<BuiltinProtocolInfo> describe_builtin_protocols() {
     return protocols;
 }
 
-void register_builtin_protocol_handlers([[maybe_unused]] ProtocolRegistry& registry) {
+namespace {
+
+void register_native_session_route(ProtocolRegistry& registry,
+                                   const std::string& name,
+                                   std::vector<std::string> schemes) {
+    NativeProtocolRegistration entry;
+    entry.protocol_name = name;
+    entry.supported_schemes = std::move(schemes);
+    entry.can_handle = [name, &registry](const std::string& url) {
+        auto* h = registry.get_handler(name);
+        return h && h->can_handle(url);
+    };
+    entry.create_session = [name, &registry](const TransferSessionParameters& p) {
+        auto* h = registry.get_handler(name);
+        auto* provider = h
+            ? dynamic_cast<ITransferSessionProvider*>(h) : nullptr;
+        if (!provider) {
+            throw UnsupportedProtocolException(
+                "Built-in protocol has no native session provider: " + name);
+        }
+        auto session = provider->create_session(p);
+        if (!session) {
+            throw UnsupportedProtocolException(
+                "Built-in protocol declined native session: " + name);
+        }
+        return session;
+    };
+    registry.register_session_factory(std::move(entry));
+}
+
+} // namespace
+
+void register_builtin_protocol_handlers(ProtocolRegistry& registry) {
+    std::vector<std::unique_ptr<IProtocolHandler>> handlers;
 #if defined(FALCON_ENABLE_HTTP_PLUGIN) || defined(FALCON_ENABLE_HTTP)
-    registry.register_handler(protocols::create_http_handler());
+    handlers.push_back(protocols::create_http_handler());
 #endif
-
 #ifdef FALCON_ENABLE_FTP_PLUGIN
-    registry.register_handler(protocols::create_ftp_handler());
+    handlers.push_back(protocols::create_ftp_handler());
 #endif
-
 #ifdef FALCON_ENABLE_BT_PLUGIN
-    registry.register_handler(protocols::create_bittorrent_handler());
+    handlers.push_back(protocols::create_bittorrent_handler());
 #endif
-
 #ifdef FALCON_ENABLE_SFTP_PLUGIN
-    registry.register_handler(protocols::create_sftp_handler());
+    handlers.push_back(protocols::create_sftp_handler());
 #endif
-
 #ifdef FALCON_ENABLE_WEBDAV_PLUGIN
-    registry.register_handler(protocols::create_webdav_handler());
+    handlers.push_back(protocols::create_webdav_handler());
 #endif
-
 #ifdef FALCON_ENABLE_ED2K_PLUGIN
-    registry.register_handler(protocols::create_ed2k_handler());
+    handlers.push_back(protocols::create_ed2k_handler());
 #endif
-
 #ifdef FALCON_ENABLE_THUNDER_PLUGIN
-    registry.register_handler(protocols::create_thunder_handler());
+    handlers.push_back(protocols::create_thunder_handler());
 #endif
-
 #ifdef FALCON_ENABLE_QQDL_PLUGIN
-    registry.register_handler(protocols::create_qqdl_handler());
+    handlers.push_back(protocols::create_qqdl_handler());
 #endif
-
 #ifdef FALCON_ENABLE_FLASHGET_PLUGIN
-    registry.register_handler(protocols::create_flashget_handler());
+    handlers.push_back(protocols::create_flashget_handler());
 #endif
-
 #ifdef FALCON_ENABLE_HLS_PLUGIN
-    registry.register_handler(protocols::create_hls_handler());
+    handlers.push_back(protocols::create_hls_handler());
 #endif
 #ifdef FALCON_ENABLE_DASH_PLUGIN
-    registry.register_handler(protocols::create_dash_handler());
+    handlers.push_back(protocols::create_dash_handler());
+#endif
+#ifdef FALCON_ENABLE_METALINK_PLUGIN
+    handlers.push_back(protocols::metalink::create_metalink_handler());
 #endif
 
-#ifdef FALCON_ENABLE_METALINK_PLUGIN
-    registry.register_handler(protocols::metalink::create_metalink_handler());
-#endif
+    // DLC-104j：内置协议同时登记原生会话工厂路由，TaskManager 按元数据与
+    // 原生工厂表创建会话；handlers_ 保留至 104k 清理旧虚表。
+    for (auto& handler : handlers) {
+        if (!handler) continue;
+        const std::string name = handler->protocol_name();
+        const auto schemes = handler->supported_schemes();
+        registry.register_handler(std::move(handler));
+        register_native_session_route(registry, name, schemes);
+    }
 }
 
 } // namespace falcon

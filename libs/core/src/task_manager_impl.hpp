@@ -1,3 +1,4 @@
+#include <falcon/protocol_registry.hpp>
 #include <falcon/task_manager.hpp>
 #include <falcon/event_dispatcher.hpp>
 #include <falcon/protocol_handler.hpp>
@@ -435,6 +436,10 @@ public:
         bandwidth_budget_ = std::move(budget);
     }
 
+    void set_protocol_registry(ProtocolRegistry* registry) {
+        protocol_registry_ = registry;
+    }
+
     bool adjust_task_priority(TaskId id, TaskPriority priority) {
         auto task = get_task(id);
         if (!task) return false;
@@ -815,8 +820,19 @@ private:
         task->mark_started();
         try {
             auto handler = task->get_handler();
-            if (!handler) throw std::runtime_error("No protocol handler available for task");
-            if (auto* provider = dynamic_cast<ITransferSessionProvider*>(handler.get())) {
+            const std::string protocol_hint = task->options().protocol_hint;
+            const bool native_route = protocol_registry_ &&
+                protocol_registry_->has_native_protocol_for_url(task->url(), protocol_hint);
+            if (!handler && !native_route) throw std::runtime_error("No protocol handler available for task");
+            ITransferSessionProvider* provider = nullptr;
+            if (!native_route) {
+                provider = dynamic_cast<ITransferSessionProvider*>(handler.get());
+                if (!provider) {
+                    throw UnsupportedProtocolException(
+                        "Protocol handler does not provide a TransferSession");
+                }
+            }
+            {
                 TransferSessionParameters parameters;
                 parameters.task = TaskKey{node_id_, id};
                 parameters.generation = generation;
@@ -843,7 +859,9 @@ private:
                 parameters.max_buffered_bytes = config_.max_buffered_write_bytes;
                 parameters.write_buffer_budget = write_budget_;
                 parameters.bandwidth_budget = bandwidth_budget_;
-                auto session = provider->create_session(parameters);
+                auto session = native_route
+                    ? protocol_registry_->create_native_session(task->url(), parameters, protocol_hint)
+                    : provider->create_session(parameters);
                 if (!session) {
                     throw std::logic_error(
                         "Protocol handler declined a TransferSession mode");
@@ -943,8 +961,6 @@ private:
                 }
                 return;
             }
-            throw UnsupportedProtocolException(
-                "Protocol handler does not provide a TransferSession");
         } catch (const std::exception& e) {
             task->set_error(generation, e.what());
             task->set_status(generation, TaskStatus::Failed);
@@ -1095,6 +1111,7 @@ private:
     std::shared_ptr<DataFlowBudget> flow_budget_;
     std::shared_ptr<PendingWriteBudget> write_budget_;
     std::shared_ptr<BandwidthBudget> bandwidth_budget_;
+    ProtocolRegistry* protocol_registry_ = nullptr;
 
     // 清理线程唤醒
     mutable std::mutex cleanup_mutex_;

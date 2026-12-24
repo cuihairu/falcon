@@ -245,3 +245,7 @@ target_link_libraries(falcon_output_committer_tests PRIVATE falcon_core GTest::g
 add_test_compile_options(falcon_output_committer_tests)
 add_test_includes(falcon_output_committer_tests)
 gtest_discover_tests(falcon_output_committer_tests PROPERTIES LABELS DLC-045)
+
+gtest_discover_tests(falcon_core_tests
+    TEST_FILTER "NativeRegistryFactory104jTest.*"
+    PROPERTIES LABELS DLC-104j)

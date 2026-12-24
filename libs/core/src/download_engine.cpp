@@ -82,6 +82,7 @@ public:
         event_dispatcher_.start();
 
         // 启动任务管理器
+        task_manager_.set_protocol_registry(&protocol_registry_);
         task_manager_.start();
 
         // 暴露全局限速原子给协议处理器（handler 经 listener 查询限速）
@@ -106,7 +107,7 @@ public:
 
         // 查找协议处理器
         auto* handler = protocol_registry_.get_handler_for_url(url, options.protocol_hint);
-        if (!handler) {
+        if (!handler && !protocol_registry_.has_native_protocol_for_url(url, options.protocol_hint)) {
             throw UnsupportedProtocolException("No handler for URL: " + url);
         }
 
@@ -123,7 +124,7 @@ public:
         }
 
         auto* handler = protocol_registry_.get_handler_for_url(url, options.protocol_hint);
-        if (!handler) {
+        if (!handler && !protocol_registry_.has_native_protocol_for_url(url, options.protocol_hint)) {
             throw UnsupportedProtocolException("No handler for URL: " + url);
         }
 
@@ -148,7 +149,9 @@ private:
         auto task = std::make_shared<DownloadTask>(id, url, options);
 
         // 设置协议处理器
-        task->set_handler(std::shared_ptr<IProtocolHandler>(handler, [](IProtocolHandler*) {}));
+        task->set_handler(handler
+            ? std::shared_ptr<IProtocolHandler>(handler, [](IProtocolHandler*) {})
+            : nullptr);
 
         // 生成输出路径
         const bool has_custom_dir =

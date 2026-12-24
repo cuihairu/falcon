@@ -606,3 +606,10 @@ if(TARGET falcon_protocols_tests AND FALCON_ENABLE_BITTORRENT)
         PROPERTIES LABELS DLC-104h
     )
 endif()
+
+if(TARGET falcon_protocols_tests AND (FALCON_ENABLE_HTTP OR FALCON_ENABLE_HTTP_PLUGIN))
+    gtest_discover_tests(falcon_protocols_tests
+        TEST_FILTER "BuiltinNativeFactoryRouteTest.*"
+        PROPERTIES LABELS DLC-104j
+    )
+endif()

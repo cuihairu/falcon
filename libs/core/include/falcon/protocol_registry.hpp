@@ -14,11 +14,25 @@
 #include <shared_mutex>
 #include <vector>
 #include <utility>
+#include <functional>
 
 #include <falcon/protocol_handler.hpp>
 #include <falcon/transfer_protocol.hpp>
 
 namespace falcon {
+
+/**
+ * @brief 原生会话工厂注册项：元数据（名称、scheme、URL 匹配）+ 会话工厂。
+ *
+ * 不继承也不包装为旧 IProtocolHandler 虚表；注册表按元数据路由会话创建。
+ */
+struct NativeProtocolRegistration {
+    std::string protocol_name;
+    std::vector<std::string> supported_schemes;
+    std::function<bool(const std::string&)> can_handle;
+    std::function<std::unique_ptr<TransferSession>(
+        const TransferSessionParameters&)> create_session;
+};
 
 /**
  * @class ProtocolRegistry
@@ -59,6 +73,18 @@ public:
 
     /// Register a session-native protocol without the legacy handler vtable.
     void register_protocol(std::unique_ptr<ITransferProtocol> protocol);
+
+    /// Register a native session factory directly (metadata + session factory).
+    void register_session_factory(NativeProtocolRegistration registration);
+
+    /// Whether a native session factory entry routes this URL.
+    bool has_native_protocol_for_url(
+        const std::string& url, const std::string& protocol_hint = {}) const;
+
+    /// Create a session through the native factory route for this URL.
+    std::unique_ptr<TransferSession> create_native_session(
+        const std::string& url, const TransferSessionParameters& parameters,
+        const std::string& protocol_hint = {}) const;
 
     /**
      * @brief Get a handler by protocol name
@@ -113,6 +139,12 @@ private:
 
     /// 无锁查找：要求调用方已持有 mutex_（共享或独占）
     IProtocolHandler* find_handler_unlocked(const std::string& protocol) const;
+
+    std::shared_ptr<NativeProtocolRegistration> find_native_entry_unlocked(
+        const std::string& url, const std::string& protocol_hint) const;
+
+    /// 原生协议/工厂表（与 handlers_ 同锁保护；共享指针拷贝出锁后调用工厂）
+    std::vector<std::shared_ptr<NativeProtocolRegistration>> native_entries_;
 };
 
 } // namespace falcon
