@@ -240,6 +240,8 @@ add_executable(falcon_http_tests
     unit/http_stream_reader_test.cpp
     unit/http_range_reader_test.cpp
 )
+target_sources(falcon_http_tests PRIVATE unit/http_native_paths_079_test.cpp)
+
 
 target_link_libraries(falcon_http_tests
     PRIVATE
@@ -611,5 +613,12 @@ if(TARGET falcon_protocols_tests AND (FALCON_ENABLE_HTTP OR FALCON_ENABLE_HTTP_P
     gtest_discover_tests(falcon_protocols_tests
         TEST_FILTER "BuiltinNativeFactoryRouteTest.*"
         PROPERTIES LABELS DLC-104j
+    )
+endif()
+
+if(TARGET falcon_http_tests)
+    gtest_discover_tests(falcon_http_tests
+        TEST_FILTER "HttpNativePathsContract079Test.*"
+        PROPERTIES LABELS DLC-079
     )
 endif()
