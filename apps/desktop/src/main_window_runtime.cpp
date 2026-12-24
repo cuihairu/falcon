@@ -1119,6 +1119,10 @@ void MainWindow::notify_user(const QString& title, const QString& message, bool 
     } else if (!settings_page_->is_notifications_enabled()) {
         return;
     }
+    // UIP-014：已通过完成/错误门控的通知，在「提示音」开启时发声（前台 toast 与后台系统通知一致）
+    if (settings_page_->is_sound_notifications_enabled()) {
+        play_notification_sound();
+    }
     // 两层模型：前台 + 「前台时仅应用内提醒」→ toast；后台/托盘 → 系统通知
     const bool foreground = isVisible() && !isMinimized();
     if (foreground && settings_page_->is_notify_foreground_inapp_enabled()) {
@@ -1134,6 +1138,17 @@ void MainWindow::notify_user(const QString& title, const QString& message, bool 
             error ? QSystemTrayIcon::Critical : QSystemTrayIcon::Information,
             error ? 5000 : 3000);
     }
+}
+
+std::function<void()> MainWindow::notification_sound_hook_;
+
+void MainWindow::play_notification_sound()
+{
+    if (notification_sound_hook_) {
+        notification_sound_hook_();
+        return;
+    }
+    QApplication::beep();
 }
 
 void MainWindow::changeEvent(QEvent* event)

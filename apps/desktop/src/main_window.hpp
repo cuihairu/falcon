@@ -12,6 +12,7 @@
 #include <QString>
 #include <QTimer>
 #include <memory>
+#include <functional>
 #include <optional>
 #include <QStackedWidget>
 #include <QSystemTrayIcon>
@@ -311,6 +312,9 @@ private:
     /// 两层通知裁决：前台 + 「仅应用内提醒」→ toast；否则系统通知。
     /// error=true 时另受「错误提醒」开关约束
     void notify_user(const QString& title, const QString& message, bool error = false);
+    /// 通知提示音（UIP-014：默认 QApplication::beep()，测试可注入钩子）
+    void play_notification_sound();
+    static std::function<void()> notification_sound_hook_;
 
     // 下载服务（worker 线程 + 后端抽象）
     DownloadService* download_service_;

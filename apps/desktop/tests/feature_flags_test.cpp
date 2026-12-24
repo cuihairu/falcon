@@ -541,6 +541,10 @@ public:
     {
         window.notify_user(title, message, error);
     }
+    static void set_sound_hook(std::function<void()> hook)
+    {
+        falcon::desktop::MainWindow::notification_sound_hook_ = std::move(hook);
+    }
     static QString current_toast_title(falcon::desktop::MainWindow& window)
     {
         if (!window.toast_host_ || !window.toast_host_->isVisible()) return QString();
@@ -973,6 +977,59 @@ TEST(MainWindowFeatureFlags, CompletionAndErrorNotificationsAreIndependentAndPer
         sound_box->setChecked(false);
         MainWindowTestPeer::quit(window);
     }
+}
+
+TEST(MainWindowFeatureFlags, NotificationSoundToggleAndKindGating)
+{
+    QSettings().setValue(QStringLiteral("desktop/notifications_enabled"), true);
+    QSettings().setValue(QStringLiteral("desktop/sound_notifications_enabled"), false);
+    QSettings().setValue(QStringLiteral("desktop/notify_error_enabled"), true);
+    int beeps = 0;
+    MainWindowTestPeer::set_sound_hook([&]() { ++beeps; });
+    {
+        falcon::desktop::MainWindow window;
+        window.show();
+        settle(window);
+        QCheckBox* complete_box = nullptr;
+        QCheckBox* error_box = nullptr;
+        QCheckBox* sound_box = nullptr;
+        for (auto* box : window.findChildren<QCheckBox*>()) {
+            const QString name = box->accessibleName();
+            if (name == QStringLiteral("下载完成提醒")) complete_box = box;
+            else if (name == QStringLiteral("错误提醒")) error_box = box;
+            else if (name == QStringLiteral("提示音")) sound_box = box;
+        }
+        ASSERT_NE(complete_box, nullptr);
+        ASSERT_NE(error_box, nullptr);
+        ASSERT_NE(sound_box, nullptr);
+
+        // 提示音关：完成/错误通知放行也不发声
+        sound_box->setChecked(false);
+        complete_box->setChecked(true);
+        error_box->setChecked(true);
+        MainWindowTestPeer::notify(window, QStringLiteral("c"), QStringLiteral("m"), false);
+        MainWindowTestPeer::notify(window, QStringLiteral("e"), QStringLiteral("m"), true);
+        EXPECT_EQ(beeps, 0);
+
+        // 提示音开：完成与错误各自按对应开关放行时发声
+        sound_box->setChecked(true);
+        MainWindowTestPeer::notify(window, QStringLiteral("c"), QStringLiteral("m"), false);
+        EXPECT_EQ(beeps, 1);
+        error_box->setChecked(false);
+        MainWindowTestPeer::notify(window, QStringLiteral("e"), QStringLiteral("m"), true);
+        EXPECT_EQ(beeps, 1) << "错误提醒关闭时不应发声";
+        complete_box->setChecked(false);
+        MainWindowTestPeer::notify(window, QStringLiteral("c"), QStringLiteral("m"), false);
+        EXPECT_EQ(beeps, 1) << "完成提醒关闭时不应发声";
+        error_box->setChecked(true);
+        MainWindowTestPeer::notify(window, QStringLiteral("e"), QStringLiteral("m"), true);
+        EXPECT_EQ(beeps, 2);
+
+        complete_box->setChecked(true);
+        sound_box->setChecked(false);
+        MainWindowTestPeer::quit(window);
+    }
+    MainWindowTestPeer::set_sound_hook(nullptr);
 }
 
 int main(int argc, char** argv)
