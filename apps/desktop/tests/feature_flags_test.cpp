@@ -45,7 +45,6 @@
 #include <QTemporaryDir>
 #include <QVBoxLayout>
 
-#include <cstdio>
 #include <memory>
 
 #include "main_window.hpp"
@@ -410,6 +409,66 @@ TEST(Workspace, FavoritesRouteAndLegacyDownload)
     ASSERT_NE(remove, nullptr);
     remove->click();
     EXPECT_TRUE(QSettings().value("favorites/links").toStringList().isEmpty());
+}
+
+TEST(Workspace, LibraryDetailPreservesBackContextAndStarInPlace)
+{
+    QVariantMap item;
+    item.insert(QStringLiteral("id"), QStringLiteral("item-1"));
+    item.insert(QStringLiteral("title"), QStringLiteral("测试电影包.zip"));
+    item.insert(QStringLiteral("description"), QStringLiteral("详情描述文本"));
+    item.insert(QStringLiteral("state"), QStringLiteral("published"));
+    item.insert(QStringLiteral("listed"), true);
+    item.insert(QStringLiteral("url"), QStringLiteral("https://example.invalid/movie.zip"));
+    item.insert(QStringLiteral("category"), QStringLiteral("软件"));
+    QSettings().setValue(QStringLiteral("library/guest/items"), QVariantList{item});
+    QSettings().remove(QStringLiteral("library/guest/stars"));
+
+    falcon::desktop::LibraryPage page;
+    QString last_route;
+    QObject::connect(&page, &falcon::desktop::LibraryPage::route_changed,
+                     [&last_route](const QString& r) { last_route = r; });
+
+    page.open(QStringLiteral("catalog"), {}, 0);
+    settle(page);
+    auto* search = page.findChild<QLineEdit*>();
+    ASSERT_NE(search, nullptr);
+    search->setText(QStringLiteral("测试电影"));
+    QApplication::processEvents();
+
+    auto* detail_btn = nav_button(page, QStringLiteral("详情"));
+    ASSERT_NE(detail_btn, nullptr);
+    detail_btn->click();
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+    EXPECT_EQ(page.property("route").toString(), QStringLiteral("resource"));
+    EXPECT_EQ(last_route, QStringLiteral("resource"));
+    EXPECT_EQ(nav_button(page, QStringLiteral("详情")), nullptr) << "详情页不应残留列表卡片的详情按钮";
+
+    // 详情内点收藏：就地更新存储与文案，不踢回列表
+    auto* star = nav_button(page, QStringLiteral("☆ 收藏"));
+    ASSERT_NE(star, nullptr);
+    star->click();
+    EXPECT_EQ(page.property("route").toString(), QStringLiteral("resource"));
+    EXPECT_NE(nav_button(page, QStringLiteral("★ 取消收藏")), nullptr);
+    EXPECT_TRUE(QSettings().value(QStringLiteral("library/guest/stars")).toStringList()
+                    .contains(QStringLiteral("item-1")));
+
+    // 返回：恢复原 route 与搜索词，并同步 route_changed
+    auto* back = nav_button(page, QStringLiteral("返回"));
+    ASSERT_NE(back, nullptr);
+    back->click();
+    QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QApplication::processEvents();
+    EXPECT_EQ(page.property("route").toString(), QStringLiteral("catalog"));
+    EXPECT_EQ(last_route, QStringLiteral("catalog"));
+    search = page.findChild<QLineEdit*>();
+    ASSERT_NE(search, nullptr);
+    EXPECT_EQ(search->text(), QStringLiteral("测试电影"));
+    EXPECT_NE(nav_button(page, QStringLiteral("详情")), nullptr);
+
+    QSettings().remove(QStringLiteral("library/guest/items"));
+    QSettings().remove(QStringLiteral("library/guest/stars"));
 }
 
 TEST(Workspace, SettingsSearchAndDirectNavigation)

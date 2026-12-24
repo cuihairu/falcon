@@ -26,7 +26,8 @@ using Item = QVariantMap;
 template<class F>
 void action(QHBoxLayout* row, const QString& title, F callback, const char* style = "downloadBatchButton")
 {
-    auto* button = ui::button(title, nullptr, style);
+    // 以布局所属控件为父创建（避免 nullptr 先建顶层窗口再重设父导致控件隐藏）
+    auto* button = ui::button(title, row ? row->parentWidget() : nullptr, style);
     row->addWidget(button);
     QObject::connect(button, &QPushButton::clicked, button, callback);
 }
@@ -297,10 +298,15 @@ void LibraryPage::render()
             for (const auto& item : rows) {
                 if (category_ && category_->currentIndex() && field(item, "category") != category_->currentText()) continue;
                 if (!(field(item,"title") + field(item,"tags") + field(item,"name") + field(item,"description")).contains(term, Qt::CaseInsensitive)) continue;
-                if (manage) list_->addWidget(card(item, true));
-                else {
+                if (manage) {
+                    auto* c = card(item, true);
+                    list_->addWidget(c);
+                    c->setVisible(true);
+                } else {
                     if (!line || line->count() == 2) { line = new QHBoxLayout; list_->addLayout(line); }
-                    line->addWidget(card(item, false), 1);
+                    auto* c = card(item, false);
+                    line->addWidget(c, 1);
+                    c->setVisible(true);
                 }
             }
             if (line && line->count() == 1) line->addStretch(1);
@@ -354,8 +360,22 @@ QWidget* LibraryPage::card(const Item& item, bool compact)
         footer->addStretch();
         const auto key = id.isEmpty() ? field(item, "key") : scope_ + "stars";
         const auto value = id.isEmpty() ? (url.isEmpty() ? path : url) : id;
-        action(footer, values(key).contains(value) ? tr("★ 取消收藏") : tr("☆ 收藏"),
-               [this, key, value] { toggle(key, value); }, "sourceAction");
+        const bool starred = values(key).contains(value);
+        auto* star_btn = ui::button(starred ? tr("★ 取消收藏") : tr("☆ 收藏"), box->parentWidget(), "sourceAction");
+        star_btn->setVisible(true);
+        footer->addWidget(star_btn);
+        connect(star_btn, &QPushButton::clicked, star_btn, [this, key, value, star_btn]() {
+            if (list_) {
+                toggle(key, value);
+            } else {
+                // UIP-059：详情态就地切换收藏存储与按钮文案，不走 toggle() 重建路由跳回列表
+                auto list = values(key);
+                if (!list.removeAll(value)) list.prepend(value);
+                QSettings().setValue(key, list);
+                refresh_counts();
+                star_btn->setText(values(key).contains(value) ? tr("★ 取消收藏") : tr("☆ 收藏"));
+            }
+        });
         if (!url.isEmpty()) action(footer, tr("下载"), [this, url] { emit download_requested(url); }, "primaryButton");
         else if (!path.isEmpty()) action(footer, tr("打开目录"), [this, path] { emit locate_requested(path); });
     }
@@ -365,23 +385,47 @@ QWidget* LibraryPage::card(const Item& item, bool compact)
 void LibraryPage::detail(const Item& item)
 {
     list_ = nullptr;
+    // UIP-059：记录返回上下文（route/author/section/搜索词）并同步 route 属性
     const auto back = route_;
     const auto author = author_;
+    const int back_section = section_;
+    const auto back_query = query_ ? query_->text() : QString();
+    setProperty("back_route", back);
+    setProperty("back_author", author);
+    setProperty("back_section", back_section);
+    setProperty("back_query", back_query);
+    setProperty("route", QStringLiteral("resource"));
     ui::clear_layout(root_);
     auto* header = ui::page_header(tr("资源详情"), this);
     root_->addLayout(header);
-    action(header, tr("返回"), [this, back, author] { open(back, author); });
+    action(header, tr("返回"), [this, back, author, back_section, back_query] {
+        open(back, author, back_section);
+        if (!back_query.isEmpty() && query_) query_->setText(back_query);
+        emit route_changed(back);
+    });
+    // 动态重建后布局新加子项不会自动置 WA_WState_Visible（已在 visible 的 root_ 下），
+    // 逐层显式 setVisible(true) 保证详情页控件真实可见（不触碰卡片内主动隐藏的说明行）
+    for (int i = 0; i < header->count(); ++i) {
+        if (auto* w = header->itemAt(i)->widget()) w->setVisible(true);
+    }
     auto* scroll = new QScrollArea(this);
     scroll->setObjectName("gridScrollArea");
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     root_->addWidget(scroll, 1);
+    scroll->setVisible(true);
     auto* body = new QWidget;
     scroll->setWidget(body);
+    body->setVisible(true);
     auto* content = new QVBoxLayout(body);
     content->setContentsMargins(0, 0, 0, 0);
     content->setSpacing(14);
-    content->addWidget(card(item, true));
+    // card() 内部以 panel(this) 先挂到页面，再 addWidget 进滚动区 body 时 Qt 重设父会置为隐藏，
+    // 须显式 show 让详情页顶部资源卡（含就地收藏按钮）真实可见
+    if (auto* item_card = card(item, true)) {
+        content->addWidget(item_card);
+        item_card->setVisible(true);
+    }
     auto* box = panel(body);
     content->addWidget(box->parentWidget());
     box->addWidget(ui::label(tr("资源介绍"), this, "workspaceStrong"));
