@@ -235,7 +235,14 @@ void CrossDevicePage::on_remove_device()
     if (!button) {
         return;
     }
-    LocalStore::instance().remove_paired_device(button->property(kIdProperty).toString());
+    const QString id = button->property(kIdProperty).toString();
+    // UIP-027: delegate to MainWindow when external handler enabled so daemon
+    // mode calls falcon.pairRemoveDevice instead of local-only fake removal.
+    if (property("externalRemoveHandler").toBool()) {
+        emit remove_device_requested(id);
+    } else {
+        LocalStore::instance().remove_paired_device(id);
+    }
     refresh();
 }
 

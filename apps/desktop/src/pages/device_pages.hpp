@@ -34,11 +34,18 @@ public:
     void refresh();
     /// Inject paired device ledger (daemon mode uses daemon truth; UIP-026)
     void set_paired_devices(const QVector<PairedDevice>& devices);
+    /// Enable external removal delegation via remove_device_requested (UIP-027)
+    void set_external_remove_handler(bool enabled)
+    {
+        setProperty("externalRemoveHandler", enabled);
+    }
 
 signals:
     void show_code_requested();
     void pair_code_requested();
     void airdrop_requested();
+    /// Remove paired device request carrying device id (UIP-027)
+    void remove_device_requested(const QString& device_id);
 
 private slots:
     void on_generate_code();

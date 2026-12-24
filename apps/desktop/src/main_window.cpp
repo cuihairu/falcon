@@ -1712,6 +1712,51 @@ void MainWindow::create_pages()
     auto* cross_device_page = new proto::CrossDevicePage(this);
     cross_device_page->setProperty("route", "cross-device");
     content_stack_->addWidget(cross_device_page);
+    cross_device_page->set_external_remove_handler(true);
+    connect(cross_device_page, &proto::CrossDevicePage::remove_device_requested, this,
+            [this](const QString& id) {
+                if (id.isEmpty()) return;
+                // UIP-027: non-daemon keeps LocalStore removal; daemon calls pairRemoveDevice then re-pulls ledger.
+                if (!settings_page_ || !settings_page_->is_daemon_mode_enabled()) {
+                    LocalStore::instance().remove_paired_device(id);
+                    refresh_proto_pages();
+                    return;
+                }
+                falcon::daemon::rpc::JsonRpcClientConfig config;
+                config.url = settings_page_->get_daemon_rpc_url().toStdString();
+                config.secret = settings_page_->get_daemon_rpc_secret().toStdString();
+                config.timeout_seconds = 10;
+                auto* watcher = new QFutureWatcher<std::pair<bool, QString>>(this);
+                connect(watcher, &QFutureWatcher<std::pair<bool, QString>>::finished, this,
+                        [this, id, watcher]() {
+                            const auto res = watcher->result();
+                            watcher->deleteLater();
+                            if (res.first) {
+                                LocalStore::instance().remove_paired_device(id);
+                                refresh_proto_pages();
+                                refresh_paired_devices_from_daemon();
+                            } else {
+                                if (statusBar()) {
+                                    statusBar()->showMessage(
+                                        tr("Remove device failed: %1").arg(res.second), 8000);
+                                }
+                                refresh_paired_devices_from_daemon();
+                            }
+                        });
+                watcher->setFuture(QtConcurrent::run([config, id]() -> std::pair<bool, QString> {
+                    falcon::daemon::rpc::JsonRpcClient client(config);
+                    falcon::daemon::rpc::JsonRpcError error;
+                    const auto resp = client.call("falcon.pairRemoveDevice",
+                                                  nlohmann::json::array({id.toStdString()}), &error);
+                    if (!resp) {
+                        return {false, error.message.empty() ? tr("unreachable daemon") : QString::fromStdString(error.message)};
+                    }
+                    if (resp->is_object() && resp->contains("removed") && !resp->at("removed").get<bool>()) {
+                        return {false, tr("daemon reported device not removed")};
+                    }
+                    return {true, {}};
+                }));
+            });
     connect(cross_device_page, &proto::CrossDevicePage::show_code_requested,
             this, [this]() { open_show_code_dialog(); });
     connect(cross_device_page, &proto::CrossDevicePage::pair_code_requested,

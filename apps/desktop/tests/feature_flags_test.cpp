@@ -14,6 +14,7 @@
 #include <QProgressBar>
 #include <QHeaderView>
 #include <QStatusBar>
+#include <nlohmann/json.hpp>
 #include <algorithm>
 #include <QGroupBox>
 #include "services/localsend_transfer_service.hpp"
@@ -2209,6 +2210,193 @@ TEST(PairedDeviceLedger, MainWindowPushesSnapshotAndFallsBackToLocalStoreOffDaem
     }
     falcon::desktop::LocalStore::instance().remove_paired_device(QStringLiteral("local-fallback-pd"));
 }
+
+namespace {
+class PairRpcStub108c final : public QTcpServer {
+public:
+    QStringList removed_ids;
+    int status_calls = 0;
+    bool saw_connection_status_after_remove = false;
+
+    bool start() {
+        connect(this, &QTcpServer::newConnection, this, [this]() {
+            while (QTcpSocket* s = nextPendingConnection()) {
+                auto buf = std::make_shared<QByteArray>();
+                connect(s, &QTcpSocket::readyRead, s, [this, s, buf]() {
+                    if (s->property("handled").toBool()) return;
+                    buf->append(s->readAll());
+                    const int hdr = buf->indexOf("\r\n\r\n");
+                    if (hdr < 0) return;
+                    int clen = 0;
+                    for (const QByteArray& line : buf->left(hdr).split('\n')) {
+                        if (line.toLower().startsWith("content-length:")) {
+                            clen = line.mid(15).trimmed().toInt();
+                        }
+                    }
+                    if (buf->size() < hdr + 4 + clen) return;
+                    s->setProperty("handled", true);
+                    const QByteArray body = buf->mid(hdr + 4, clen);
+                    const auto req = nlohmann::json::parse(
+                        body.constData(), body.constData() + body.size(), nullptr, false);
+                    const std::string method = (req.is_object() && req.value("method", std::string()).size())
+                        ? req.value("method", std::string()) : std::string();
+                    const nlohmann::json id = req.is_object() && req.contains("id") ? req["id"] : nlohmann::json(1);
+                    nlohmann::json result = nlohmann::json::object();
+                    if (method == "falcon.pairRemoveDevice") {
+                        if (req.contains("params") && req["params"].is_array() && !req["params"].empty()) {
+                            removed_ids.append(QString::fromStdString(req["params"][0].get<std::string>()));
+                        }
+                        result = {{"removed", true}, {"devices", nlohmann::json::array()}};
+                    } else if (method == "falcon.connectionStatus") {
+                        ++status_calls;
+                        if (!removed_ids.isEmpty()) saw_connection_status_after_remove = true;
+                        result = {{"devices", nlohmann::json::array()}, {"summary", nlohmann::json::object()}};
+                    }
+                    const nlohmann::json resp = {{"jsonrpc", "2.0"}, {"id", id}, {"result", result}};
+                    const std::string out_body = resp.dump();
+                    QByteArray http = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                        + QByteArray::number(static_cast<qulonglong>(out_body.size()))
+                        + "\r\nConnection: close\r\n\r\n" + QByteArray(out_body.data(), static_cast<int>(out_body.size()));
+                    s->write(http);
+                    s->flush();
+                    s->disconnectFromHost();
+                });
+            }
+        });
+        return listen(QHostAddress::LocalHost, 0);
+    }
+    int port() const { return serverPort(); }
+};
+
+QPushButton* find_remove_button(QWidget* root, const QString& id)
+{
+    flush_deferred_delete();
+    for (auto* b : root->findChildren<QPushButton*>()) {
+        if (b->property("falcon_item_id").toString() == id) return b;
+    }
+    return nullptr;
+}
+}
+
+TEST(CrossDeviceRemoveLedger, SignalCarriesIdWithoutLocalDeleteWhenExternalHandlerEnabled)
+{
+    falcon::desktop::LocalStore::instance().remove_paired_device(QStringLiteral("rem-ext-1"));
+    falcon::desktop::PairedDevice d;
+    d.id = QStringLiteral("rem-ext-1");
+    d.name = QStringLiteral("ExternalTarget");
+    falcon::desktop::LocalStore::instance().add_paired_device(d);
+
+    {
+        falcon::desktop::proto::CrossDevicePage page;
+        page.set_external_remove_handler(true);
+        QString got_id;
+        QObject::connect(&page, &falcon::desktop::proto::CrossDevicePage::remove_device_requested,
+                         [&got_id](const QString& id) { got_id = id; });
+        auto* btn = find_remove_button(&page, QStringLiteral("rem-ext-1"));
+        ASSERT_NE(btn, nullptr);
+        btn->click();
+        EXPECT_EQ(got_id, QStringLiteral("rem-ext-1")) << "stub callback receives exact device id";
+        bool still_local = false;
+        for (const auto& pd : falcon::desktop::LocalStore::instance().paired_devices()) {
+            if (pd.id == d.id) still_local = true;
+        }
+        EXPECT_TRUE(still_local) << "external handler active: page does not fake-delete LocalStore itself";
+    }
+    falcon::desktop::LocalStore::instance().remove_paired_device(QStringLiteral("rem-ext-1"));
+}
+
+TEST(CrossDeviceRemoveLedger, MainWindowNonDaemonDeletesLocalAndDaemonCallsPairRemoveThenRefetches)
+{
+    // Non-daemon path: MainWindow handles signal and removes from LocalStore.
+    falcon::desktop::LocalStore::instance().remove_paired_device(QStringLiteral("rem-local-1"));
+    {
+        falcon::desktop::PairedDevice d;
+        d.id = QStringLiteral("rem-local-1");
+        d.name = QStringLiteral("LocalOnlyDevice");
+        falcon::desktop::LocalStore::instance().add_paired_device(d);
+    }
+    QSettings().setValue(QStringLiteral("desktop/daemon_mode_enabled"), false);
+    {
+        falcon::desktop::MainWindow window;
+        window.show();
+        settle(window);
+        auto* settings = window.findChild<falcon::desktop::SettingsPage*>();
+        ASSERT_NE(settings, nullptr);
+        settings->set_daemon_mode_enabled(false);
+        auto* cross = window.findChild<falcon::desktop::proto::CrossDevicePage*>();
+        ASSERT_NE(cross, nullptr);
+        cross->refresh();
+        auto* btn = find_remove_button(cross, QStringLiteral("rem-local-1"));
+        ASSERT_NE(btn, nullptr);
+        btn->click();
+        bool still_local = false;
+        for (const auto& pd : falcon::desktop::LocalStore::instance().paired_devices()) {
+            if (pd.id == QStringLiteral("rem-local-1")) still_local = true;
+        }
+        EXPECT_FALSE(still_local) << "non-daemon mode removes LocalStore record";
+        ::MainWindowTestPeer::quit(window);
+    }
+
+    // Daemon path: stub JSON-RPC server records falcon.pairRemoveDevice id and serves empty ledger on refetch.
+    PairRpcStub108c rpc;
+    ASSERT_TRUE(rpc.start());
+    falcon::desktop::LocalStore::instance().remove_paired_device(QStringLiteral("rem-daemon-9"));
+    {
+        falcon::desktop::PairedDevice mirror;
+        mirror.id = QStringLiteral("rem-daemon-9");
+        mirror.name = QStringLiteral("DaemonTargetDevice");
+        falcon::desktop::LocalStore::instance().add_paired_device(mirror);
+    }
+    QSettings().setValue(QStringLiteral("desktop/daemon_mode_enabled"), true);
+    {
+        falcon::desktop::MainWindow window;
+        window.show();
+        settle(window);
+        auto* settings = window.findChild<falcon::desktop::SettingsPage*>();
+        ASSERT_NE(settings, nullptr);
+        settings->set_daemon_mode_enabled(true);
+        settings->set_daemon_rpc_url(QStringLiteral("http://127.0.0.1:%1/jsonrpc").arg(rpc.port()));
+
+        falcon::desktop::PairedDevice pd;
+        pd.id = QStringLiteral("rem-daemon-9");
+        pd.name = QStringLiteral("DaemonTargetDevice");
+        window.apply_paired_devices_snapshot({pd});
+
+        auto* cross = window.findChild<falcon::desktop::proto::CrossDevicePage*>();
+        ASSERT_NE(cross, nullptr);
+        auto* btn = find_remove_button(cross, QStringLiteral("rem-daemon-9"));
+        ASSERT_NE(btn, nullptr);
+        btn->click();
+
+        QElapsedTimer timer;
+        timer.start();
+        while (timer.elapsed() < 8000 &&
+               !(rpc.removed_ids.contains(QStringLiteral("rem-daemon-9"))
+                 && rpc.saw_connection_status_after_remove
+                 && find_remove_button(cross, QStringLiteral("rem-daemon-9")) == nullptr)) {
+            QApplication::processEvents(QEventLoop::AllEvents, 20);
+            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        }
+        flush_deferred_delete();
+        EXPECT_TRUE(rpc.removed_ids.contains(QStringLiteral("rem-daemon-9")))
+            << "daemon mode called falcon.pairRemoveDevice with exact device id";
+        EXPECT_TRUE(rpc.saw_connection_status_after_remove)
+            << "after pairRemoveDevice, ledger is re-fetched via connectionStatus";
+        bool still_mirror = false;
+        for (const auto& p : falcon::desktop::LocalStore::instance().paired_devices()) {
+            if (p.id == QStringLiteral("rem-daemon-9")) still_mirror = true;
+        }
+        EXPECT_FALSE(still_mirror) << "local mirror removed after daemon pairRemoveDevice success";
+        EXPECT_EQ(find_remove_button(cross, QStringLiteral("rem-daemon-9")), nullptr)
+            << "re-pulled empty daemon ledger updates page cards";
+
+        settings->set_daemon_mode_enabled(false);
+        QSettings().setValue(QStringLiteral("desktop/daemon_mode_enabled"), false);
+        ::MainWindowTestPeer::quit(window);
+    }
+    falcon::desktop::LocalStore::instance().remove_paired_device(QStringLiteral("rem-daemon-9"));
+}
+
 int main(int argc, char** argv)
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");
