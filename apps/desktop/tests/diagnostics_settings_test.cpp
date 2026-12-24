@@ -438,6 +438,61 @@ TEST(DiagnosticsSettingsPage, PlaybackBufferSpinHonestAndPlayTooltipShowsProgres
         << buttons.first()->toolTip().toStdString();
 }
 
+TEST(DiagnosticsSettingsPage, ResetToDefaultsEmitsSignalsAndPersistsGeneralAndPlayback) {
+    QSettings settings;
+    settings.setValue(QStringLiteral("general/startup_page"), 1);
+    settings.setValue(QStringLiteral("general/close_to_tray"), false);
+    settings.setValue(QStringLiteral("desktop/file_manager_entry_enabled"), true);
+    settings.setValue(QStringLiteral("playback/player"), 3);
+    settings.setValue(QStringLiteral("playback/custom_path"), QStringLiteral("C:/custom/player.exe"));
+    settings.setValue(QStringLiteral("playback/stream_enabled"), false);
+    settings.setValue(QStringLiteral("playback/buffer_seconds"), 42);
+    settings.setValue(QStringLiteral("float_policy"), 0);
+
+    falcon::desktop::SettingsPage page;
+    page.set_cross_device_feature_enabled(false);
+    page.set_account_feature_enabled(false);
+    page.set_stats_bar_enabled(false);
+    page.set_startup_page(1);
+    page.set_close_to_tray_enabled(false);
+    page.set_float_policy(0);
+    page.set_action_when_completed(1);
+
+    int cross_sig = -1, account_sig = -1, stats_sig = -1;
+    int changed_count = 0;
+    QObject::connect(&page, &falcon::desktop::SettingsPage::cross_device_feature_toggled,
+                     [&cross_sig](bool on) { cross_sig = on ? 1 : 0; });
+    QObject::connect(&page, &falcon::desktop::SettingsPage::account_feature_toggled,
+                     [&account_sig](bool on) { account_sig = on ? 1 : 0; });
+    QObject::connect(&page, &falcon::desktop::SettingsPage::stats_bar_toggled,
+                     [&stats_sig](bool on) { stats_sig = on ? 1 : 0; });
+    QObject::connect(&page, &falcon::desktop::SettingsPage::settings_changed,
+                     [&changed_count]() { ++changed_count; });
+
+    ASSERT_TRUE(QMetaObject::invokeMethod(&page, "reset_to_defaults", Qt::DirectConnection));
+
+    EXPECT_EQ(cross_sig, 1);
+    EXPECT_EQ(account_sig, 1);
+    EXPECT_EQ(stats_sig, 1);
+    EXPECT_GE(changed_count, 1) << "重置末尾须调 apply_settings 触发 settings_changed";
+    EXPECT_TRUE(page.is_cross_device_feature_enabled());
+    EXPECT_TRUE(page.is_account_feature_enabled());
+    EXPECT_EQ(page.startup_page(), 0);
+    EXPECT_TRUE(page.is_close_to_tray_enabled());
+    EXPECT_EQ(page.float_policy(), 1);
+    EXPECT_EQ(page.get_action_when_completed(), 3);
+
+    QSettings reloaded;
+    EXPECT_EQ(reloaded.value(QStringLiteral("general/startup_page")).toInt(), 0);
+    EXPECT_TRUE(reloaded.value(QStringLiteral("general/close_to_tray")).toBool());
+    EXPECT_FALSE(reloaded.value(QStringLiteral("desktop/file_manager_entry_enabled")).toBool());
+    EXPECT_EQ(reloaded.value(QStringLiteral("playback/player")).toInt(), 0);
+    EXPECT_EQ(reloaded.value(QStringLiteral("playback/custom_path")).toString(), QString());
+    EXPECT_TRUE(reloaded.value(QStringLiteral("playback/stream_enabled")).toBool());
+    EXPECT_EQ(reloaded.value(QStringLiteral("playback/buffer_seconds")).toInt(), 5);
+    EXPECT_EQ(reloaded.value(QStringLiteral("float_policy")).toInt(), 1);
+}
+
 int main(int argc, char** argv) {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QTemporaryDir config_root;
