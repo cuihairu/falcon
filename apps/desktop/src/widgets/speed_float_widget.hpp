@@ -22,6 +22,8 @@ class QVBoxLayout;
 
 namespace falcon::desktop {
 
+class SpeedFloatDockPill;
+
 class SpeedFloatWidget : public QWidget
 {
     Q_OBJECT
@@ -66,6 +68,12 @@ public:
 
     /// 家族切换时刷新配色(tokens_for 按家族色板取值,与 apply_theme 对称)
     void apply_family(ThemeFamily family);
+    /// Dock side (0 = undocked, 1 = left screen edge, 2 = right screen edge)
+    int dock_side() const { return dock_side_; }
+    /// The 18x56 self-painted dock pill widget (or nullptr before init)
+    QWidget* dock_pill_widget() const;
+    /// Public wrapper to evaluate edge dock immediately (also used by tests)
+    void refresh_edge_dock() { update_dock_state(); }
 
     /// 喂入新统计(数据由 MainWindow 在 stats 快照回调装配)
     void update_stats(const Stats& stats);
@@ -140,6 +148,7 @@ private:
     void update_dock_state();
     /// 从贴边窄条展开为完整胶囊（悬停/拖动开始时；side 保持传入值）
     void expand_from_dock();
+    void update_dock_pill_content();
     /// 悬停任务明细弹层
     void show_hover_detail();
     void hide_hover_detail();
@@ -167,7 +176,11 @@ private:
     // ui-next：悬停任务明细 / 贴边自动收起（默认开，设置页可关）
     bool hover_detail_enabled_ = true;
     bool edge_dock_enabled_ = true;
-    int dock_side_ = 0;      // 0=未停靠 1=左缘 2=右缘
+    int dock_side_ = 0;      // 0 = undocked, 1 = left edge, 2 = right edge
+    SpeedFloatDockPill* dock_pill_ = nullptr;
+    bool pre_dock_compact_ = true;
+    QRect pre_dock_geometry_;
+    bool has_pre_dock_geometry_ = false;
     QWidget* hover_popup_ = nullptr;
     QVBoxLayout* hover_rows_ = nullptr;
     QVector<TaskDetail> task_list_;

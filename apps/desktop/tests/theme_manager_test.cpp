@@ -25,6 +25,9 @@
 #include <QScreen>
 
 #include <QApplication>
+#include <QEnterEvent>
+#include <QCursor>
+#include <QGuiApplication>
 #include <QMouseEvent>
 #include <QProgressBar>
 #include <QFrame>
@@ -931,6 +934,88 @@ TEST_F(ThemeManagerTest, SectionTitleAndRowLabelHierarchy)
 
 } // namespace
 } // namespace falcon::desktop
+
+TEST(SpeedFloatWidgetTest, CompactAndDetailBothDockToFlush18x56PillAndRestoreOnExpand)
+{
+    auto* screen = QGuiApplication::primaryScreen();
+    ASSERT_NE(screen, nullptr);
+    const QRect area = screen->availableGeometry();
+
+    falcon::desktop::SpeedFloatWidget widget;
+    // Keep edge docking off until the widget is placed, so the deferred
+    // show-time dock evaluation cannot dock before we record geometry.
+    widget.set_edge_dock_enabled(false);
+    widget.set_hover_detail_enabled(false);
+    falcon::desktop::SpeedFloatWidget::Stats stats;
+    stats.download_speed = 1500000;
+    stats.active_tasks = 2;
+    widget.update_stats(stats);
+
+    // Case 1: compact form left dock
+    widget.setCompact(true);
+    widget.show();
+    widget.resize(widget.sizeHint());
+    const int y_target = qMin(area.top() + 140, area.bottom() - 100);
+    widget.move(area.left() + 2, y_target);
+    QApplication::processEvents();
+    widget.move(area.left() + 2, y_target);
+    QApplication::processEvents();
+    ASSERT_EQ(widget.dock_side(), 0);
+    const QRect compact_before = widget.geometry();
+    EXPECT_GT(compact_before.width(), 18);
+
+    // Keep the synthetic cursor off the widget: underMouse() intentionally
+    // blocks dock geometry changes while the pointer hovers the surface.
+    QCursor::setPos(area.center());
+    QApplication::processEvents();
+    widget.set_edge_dock_enabled(true);
+    EXPECT_EQ(widget.dock_side(), 1);
+    EXPECT_EQ(widget.size(), QSize(18, 56));
+    EXPECT_EQ(widget.x(), area.left()) << "Left pill must be flush with screen edge (zero horizontal shadow gap)";
+    ASSERT_NE(widget.dock_pill_widget(), nullptr);
+    EXPECT_TRUE(widget.dock_pill_widget()->isVisible());
+    EXPECT_FALSE(widget.findChild<QToolButton*>("floatCompactButton")->isVisible());
+
+    // Hover Enter on dock pill expands and restores original compact geometry
+    QEnterEvent enter_ev(QPointF(2, 2), QPointF(2, 2), QPointF(2, 2));
+    QApplication::sendEvent(widget.dock_pill_widget(), &enter_ev);
+    EXPECT_EQ(widget.dock_side(), 0);
+    EXPECT_TRUE(widget.is_compact());
+    EXPECT_EQ(widget.geometry(), compact_before) << "Expand must restore exact pre-dock geometry";
+
+    // Case 2: detail form right dock and click expand
+    widget.set_edge_dock_enabled(false);
+    widget.setCompact(false);
+    widget.resize(widget.sizeHint());
+    QApplication::processEvents();
+    widget.move(area.right() - widget.width() + 1 - 2, qMin(area.top() + 160, area.bottom() - 100));
+    QApplication::processEvents();
+    widget.move(area.right() - widget.width() + 1 - 2, qMin(area.top() + 160, area.bottom() - 100));
+    QApplication::processEvents();
+    ASSERT_EQ(widget.dock_side(), 0);
+    const QRect detail_before = widget.geometry();
+    EXPECT_GT(detail_before.width(), 18);
+
+    QCursor::setPos(area.center());
+    QApplication::processEvents();
+    widget.set_edge_dock_enabled(true);
+    EXPECT_EQ(widget.dock_side(), 2);
+    EXPECT_EQ(widget.size(), QSize(18, 56));
+    EXPECT_EQ(widget.x() + widget.width() - 1, area.right()) << "Right pill flush with right screen edge";
+    EXPECT_TRUE(widget.dock_pill_widget()->isVisible());
+
+    QMouseEvent click_ev(QEvent::MouseButtonPress, QPointF(5, 20), QPointF(5, 20),
+                         widget.dock_pill_widget()->mapToGlobal(QPoint(5, 20)),
+                         Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(widget.dock_pill_widget(), &click_ev);
+    EXPECT_EQ(widget.dock_side(), 0);
+    EXPECT_FALSE(widget.is_compact()) << "Detail form preserved after dock-expand cycle";
+    auto* detail_card = widget.findChild<QFrame*>("speedFloatCard");
+    ASSERT_NE(detail_card, nullptr);
+    EXPECT_TRUE(detail_card->isVisible());
+    EXPECT_EQ(widget.geometry(), detail_before);
+    widget.close();
+}
 
 int main(int argc, char** argv)
 {

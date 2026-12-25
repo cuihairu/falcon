@@ -16,6 +16,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QMouseEvent>
+#include <QCursor>
 #include <QPainter>
 #include <QPainterPath>
 #include <QProgressBar>
@@ -216,6 +217,60 @@ void add_shadow(QWidget* surface, int blur)
 
 } // namespace
 
+// Self-painted 18x56 edge dock pill: status dot + vertical speed text, no horizontal shadow margin.
+class SpeedFloatDockPill final : public QWidget
+{
+public:
+    explicit SpeedFloatDockPill(QWidget* parent = nullptr) : QWidget(parent)
+    {
+        setFixedSize(18, 56);
+        setAttribute(Qt::WA_StyledBackground, false);
+        setToolTip(tr("Expand speed float"));
+    }
+
+    void set_data(const QString& speed_text, bool active, const ThemeTokens& tokens)
+    {
+        speed_text_ = speed_text;
+        active_ = active;
+        tokens_ = tokens;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const QRectF rect(0.5, 0.5, width() - 1.0, height() - 1.0);
+        p.setBrush(tokens_.card);
+        p.setPen(QPen(tokens_.card_border, 1.0));
+        p.drawRoundedRect(rect, 9, 9);
+
+        // Status dot near top center (18x56 pill center x = 9)
+        p.setPen(Qt::NoPen);
+        p.setBrush(active_ ? tokens_.success : tokens_.accent);
+        p.drawEllipse(QPointF(9.0, 9.0), 3.5, 3.5);
+
+        // Vertical speed text (rotated 90 deg to run down the pill)
+        p.save();
+        QFont f = p.font();
+        f.setPixelSize(9);
+        p.setFont(f);
+        p.setPen(tokens_.text);
+        p.translate(13.0, 18.0);
+        p.rotate(90.0);
+        p.drawText(QRectF(0, -8, height() - 24.0, 14.0),
+                   Qt::AlignLeft | Qt::AlignVCenter, speed_text_);
+        p.restore();
+    }
+
+private:
+    QString speed_text_{QStringLiteral("0")};
+    bool active_ = false;
+    ThemeTokens tokens_ = tokens_for(ThemeFamily::Warm, ThemeType::Light);
+};
+
+
 SpeedFloatWidget::SpeedFloatWidget(QWidget* parent)
     : QWidget(parent, Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint)
 {
@@ -254,6 +309,9 @@ void SpeedFloatWidget::setup_ui()
     compact_button_ = new SpeedCapsule(this);
     compact_button_->installEventFilter(this);
     add_shadow(compact_button_, 9);
+    dock_pill_ = new SpeedFloatDockPill(this);
+    dock_pill_->installEventFilter(this);
+    dock_pill_->hide();
     connect(compact_button_, &QToolButton::toggled, this, [this] { refresh_display(); });
     canvas->addWidget(compact_button_);
 
@@ -355,6 +413,7 @@ void SpeedFloatWidget::contextMenuEvent(QContextMenuEvent* event)
 }
 
 
+
 void SpeedFloatWidget::apply_theme(ThemeType theme)
 {
     theme_ = theme;
@@ -421,7 +480,7 @@ void SpeedFloatWidget::set_edge_dock_enabled(bool enable)
     edge_dock_enabled_ = enable;
     if (!enable && dock_side_ != 0) {
         expand_from_dock();
-    } else if (enable && isVisible() && compact_) {
+    } else if (enable && isVisible()) {
         update_dock_state();
     }
 }
@@ -441,6 +500,7 @@ void SpeedFloatWidget::update_task_list(const QVector<TaskDetail>& tasks)
 
 void SpeedFloatWidget::setCompact(bool compact)
 {
+    if (dock_side_ != 0) expand_from_dock();
     if (compact_ == compact && compact_button_->isVisible() == compact) return;
     if (!compact && compact_ && isVisible()) {
         compact_position_ = pos();
@@ -518,6 +578,7 @@ void SpeedFloatWidget::restyle()
     const auto t = tokens_for(family_, theme_);
     tokens_ = t;
     static_cast<SpeedCapsule*>(compact_button_)->set_colors(t);
+    if (dock_pill_) update_dock_pill_content();
     restyle_hover_popup();
     setStyleSheet(QStringLiteral(
         "#speedFloat, #floatCompactButton { background: transparent; border: none; padding: 0; }"
@@ -572,12 +633,31 @@ bool SpeedFloatWidget::finish_drag()
     return moved;
 }
 
+
+QWidget* SpeedFloatWidget::dock_pill_widget() const
+{
+    return dock_pill_;
+}
+
+void SpeedFloatWidget::update_dock_pill_content()
+{
+    if (!dock_pill_) return;
+    QString text = format_speed(stats_.download_speed);
+    text.remove(QLatin1Char(' '));
+    const bool active = stats_.active_tasks > 0 || stats_.upload_speed > 0;
+    dock_pill_->set_data(text, active, tokens_);
+}
+
 void SpeedFloatWidget::update_dock_state()
 {
-    if (pressed_ || underMouse() || !isVisible()) {
-        return;  // 拖动/悬停中不收缩，避免光标下几何突变
+    // Positional hover test instead of QWidget::underMouse(): the latter is a
+    // cached flag that stays stale after programmatic moves on some platforms
+    // (offscreen/QPA), while the pill must follow the pointer's real location.
+    const bool pointer_on_widget = frameGeometry().contains(QCursor::pos());
+    if (pressed_ || pointer_on_widget || !isVisible()) {
+        return;  // do not change geometry under drag or cursor
     }
-    if (!edge_dock_enabled_ || !compact_) {
+    if (!edge_dock_enabled_) {
         if (dock_side_ != 0) expand_from_dock();
         return;
     }
@@ -585,42 +665,79 @@ void SpeedFloatWidget::update_dock_state()
     if (!screen) screen = QGuiApplication::primaryScreen();
     if (!screen) return;
     const auto area = screen->availableGeometry();
+
     int side = 0;
-    if (x() - area.left() <= kDockSnapDistance) {
-        side = 1;
-    } else if (area.right() - (x() + width()) + 1 <= kDockSnapDistance) {
-        side = 2;
+    if (dock_side_ != 0) {
+        // Already docked: keep current side unless window moved away from that edge
+        if (dock_side_ == 1 && x() - area.left() <= kDockSnapDistance) side = 1;
+        else if (dock_side_ == 2 && area.right() - (x() + width()) + 1 <= kDockSnapDistance) side = 2;
+        else side = 0;
+    } else {
+        // UIP-032: both compact and detail forms dock into 18x56 pill
+        if (x() - area.left() <= kDockSnapDistance) side = 1;
+        else if (area.right() - (x() + width()) + 1 <= kDockSnapDistance) side = 2;
     }
-    if (side == dock_side_) return;
-    auto* canvas = qobject_cast<QVBoxLayout*>(layout());
     if (side == 0) {
-        expand_from_dock();
+        if (dock_side_ != 0) expand_from_dock();
         return;
     }
+
+    update_dock_pill_content();
+    auto* canvas = qobject_cast<QVBoxLayout*>(layout());
+    if (dock_side_ == 0) {
+        // Record original form and geometry before docking
+        pre_dock_compact_ = compact_;
+        pre_dock_geometry_ = geometry();
+        has_pre_dock_geometry_ = true;
+    }
     dock_side_ = side;
-    // 窄条宽 = 阴影留白 + 可见一截胶囊；左停靠看六边形，右停靠看条尾
-    const int dock_w = kDockSliverWidth + 2 * kShadowPadding;
-    if (canvas) canvas->setAlignment(compact_button_,
-                                     side == 2 ? Qt::AlignRight : Qt::AlignLeft);
-    setFixedWidth(dock_w);
-    move(side == 1 ? area.left() : area.right() - dock_w + 1, y());
+
+    if (compact_button_) compact_button_->hide();
+    if (card_) card_->hide();
+    if (dock_pill_) {
+        dock_pill_->setFixedSize(18, 56);
+        if (canvas) {
+            canvas->setContentsMargins(0, 0, 0, 0);
+            canvas->setSpacing(0);
+            canvas->addWidget(dock_pill_, 0, Qt::AlignLeft | Qt::AlignTop);
+        }
+        dock_pill_->show();
+        dock_pill_->raise();
+    }
+    setMinimumSize(18, 56);
+    setMaximumSize(18, 56);
+    resize(18, 56);
+    const int target_y = qBound(area.top(), y(), qMax(area.top(), area.bottom() - 56 + 1));
+    move(side == 1 ? area.left() : area.right() - 18 + 1, target_y);
 }
 
 void SpeedFloatWidget::expand_from_dock()
 {
     if (dock_side_ == 0) return;
-    const int side = dock_side_;
-    const int right_edge = x() + width();
     dock_side_ = 0;
+    const bool pre_compact = pre_dock_compact_;
+    const QRect pre_geom = pre_dock_geometry_;
+    const bool have_geom = has_pre_dock_geometry_;
+    has_pre_dock_geometry_ = false;
+
+    if (dock_pill_) dock_pill_->hide();
     if (auto* canvas = qobject_cast<QVBoxLayout*>(layout())) {
-        canvas->setAlignment(compact_button_, Qt::AlignLeft);
+        canvas->setContentsMargins(kShadowPadding, kShadowPadding, kShadowPadding, kShadowPadding);
+        canvas->setAlignment(Qt::Alignment());
     }
-    setMinimumWidth(0);
-    setMaximumWidth(QWIDGETSIZE_MAX);
-    layout()->activate();
+    setMinimumSize(0, 0);
+    setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+    compact_ = pre_compact;
+    if (card_) card_->setVisible(!pre_compact);
+    if (compact_button_) compact_button_->setVisible(pre_compact);
+    if (layout()) layout()->activate();
     adjustSize();
-    // 右停靠展开时保持右缘不动（向左生长），左停靠 x 不变
-    if (side == 2) move(right_edge - width(), y());
+    if (have_geom) {
+        resize(pre_geom.size());
+        move(pre_geom.topLeft());
+    } else {
+        refresh_display();
+    }
 }
 
 void SpeedFloatWidget::show_hover_detail()
@@ -717,6 +834,12 @@ void SpeedFloatWidget::restyle_hover_popup()
 
 bool SpeedFloatWidget::eventFilter(QObject* watched, QEvent* event)
 {
+    if (watched == dock_pill_ && dock_pill_) {
+        if (event->type() == QEvent::Enter || event->type() == QEvent::MouseButtonPress) {
+            expand_from_dock();
+            return true;
+        }
+    }
     if (watched == compact_button_) {
         if (event->type() == QEvent::MouseButtonPress) {
             auto* mouse = static_cast<QMouseEvent*>(event);
@@ -782,7 +905,7 @@ void SpeedFloatWidget::leaveEvent(QEvent* event)
     hide_hover_detail();
     // 离开后延迟重新判定贴边（光标可能短暂穿过阴影留白）
     QTimer::singleShot(250, this, [this] {
-        if (!underMouse() && !pressed_) update_dock_state();
+        if (!pressed_) update_dock_state();
     });
 }
 
