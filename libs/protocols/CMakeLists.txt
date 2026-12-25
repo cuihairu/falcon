@@ -142,10 +142,11 @@ endif()
 target_link_libraries(falcon_protocols
     PUBLIC
         falcon_core
-        # DLC-107f/h: pairing/display helpers and the device wire types
-        # live in connects now.
-        Falcon::connects
 )
+# DLC-108b: protocols must not link Falcon::connects. The pairing/display
+# helpers live in connects and are consumed by the daemon directly; keeping
+# the edge here would make Falcon::download depend on the interconnect SDK
+# transitively.
 
 if(CURL_FOUND)
     target_link_libraries(falcon_protocols PUBLIC CURL::libcurl)

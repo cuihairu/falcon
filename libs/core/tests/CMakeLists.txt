@@ -275,6 +275,15 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(DLC108a.RepositoryProductionClean PROPERTIES LABELS DLC-108a)
 endif()
 
+if(Python3_Interpreter_FOUND)
+    add_test(NAME DLC108b.SdkDependencyDirectionSelfTest
+        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/../../../scripts/check_sdk_dependency_direction.py" --self-test)
+    set_tests_properties(DLC108b.SdkDependencyDirectionSelfTest PROPERTIES LABELS DLC-108b)
+    add_test(NAME DLC108b.RepositorySdkDirectionClean
+        COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/../../../scripts/check_sdk_dependency_direction.py" --repo "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
+    set_tests_properties(DLC108b.RepositorySdkDirectionClean PROPERTIES LABELS DLC-108b)
+endif()
+
 gtest_discover_tests(falcon_core_tests
     TEST_FILTER "ResumeIntervalContract105aTest.*"
     PROPERTIES LABELS DLC-105a)

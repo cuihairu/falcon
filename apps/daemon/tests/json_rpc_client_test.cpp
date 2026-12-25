@@ -17,6 +17,7 @@
 #include <falcon/download_task.hpp>
 
 #include <falcon/connects/device_types.hpp>  // DDC-008b/008c 能力门
+#include "rpc/connects_permission_store.hpp"
 #include <falcon/detail/injection.hpp>
 
 #include <algorithm>
@@ -759,7 +760,7 @@ TEST_F(JsonRpcClientTest, DeviceHeaderConfigDrivesCapabilityGate) {
         return id;
     };
 
-    falcon::net::DevicePermissionStore store;
+    falcon::daemon::rpc::ConnectsPermissionStore store;
     store.grant(hex_device("client-dev"),
                 falcon::net::DeviceCapability::kNasTaskManage, "test-admin");
 
