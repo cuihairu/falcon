@@ -2930,6 +2930,40 @@ TEST(NearbyPageState, DiscoveryOffHidesTabsDisablesRefreshAndShowsEnableCard)
     EXPECT_TRUE(reload->isEnabled()) << "开启时刷新钮还原";
 }
 
+// UIP-038：同步项前三行原型顺序，其余项默认折叠在「其他同步选项」
+TEST(CrossDeviceSyncLayout, FirstThreeLabelsOrderedAndOthersCollapsible)
+{
+    falcon::desktop::proto::CrossDevicePage page;
+    page.show();
+    settle(page);
+
+    auto* toggle = page.findChild<QPushButton*>(QStringLiteral("syncOtherOptionsToggle"));
+    ASSERT_NE(toggle, nullptr) << "应有「其他同步选项」折叠标题";
+    auto* body = page.findChild<QWidget*>(QStringLiteral("syncOtherOptionsBody"));
+    ASSERT_NE(body, nullptr);
+    EXPECT_FALSE(body->isVisible()) << "默认折叠";
+    toggle->click();
+    QApplication::processEvents();
+    EXPECT_TRUE(body->isVisible()) << "点击展开";
+    EXPECT_EQ(toggle->text(), QStringLiteral("其他同步选项 ▾"));
+    toggle->click();
+    QApplication::processEvents();
+    EXPECT_FALSE(body->isVisible()) << "再点收起";
+
+    QStringList texts;
+    for (auto* label : page.findChildren<QLabel*>()) {
+        const QString text = label->text();
+        if (text == QStringLiteral("好友消息") || text == QStringLiteral("下载记录")
+            || text == QStringLiteral("跨设备剪贴板") || text == QStringLiteral("个人词库")
+            || text == QStringLiteral("常用语") || text == QStringLiteral("隔空传送"))
+            texts.append(text);
+    }
+    ASSERT_GE(texts.size(), 3) << texts.join(",").toStdString();
+    EXPECT_EQ(texts.value(0), QStringLiteral("好友消息"));
+    EXPECT_EQ(texts.value(1), QStringLiteral("下载记录"));
+    EXPECT_EQ(texts.value(2), QStringLiteral("跨设备剪贴板"));
+}
+
 TEST(MainWindowFeatureFlags, GlobalSearchFocusShowsEmptyHintAndLinkActionsAndBottomRow)
 {
     falcon::desktop::MainWindow window;
