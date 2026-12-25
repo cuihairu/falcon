@@ -945,6 +945,26 @@ TEST_F(ThemeManagerTest, StatusBarQssUsesTintedBackgroundAndDividerTopBorder)
     }
 }
 
+TEST_F(ThemeManagerTest, SettingsRowsUsePrototypeFontHierarchy)
+{
+    for (const auto theme : {falcon::desktop::ThemeType::Light, falcon::desktop::ThemeType::Dark}) {
+        QString qss = manager_->stylesheet(theme);
+        qss.remove(QLatin1Char('\r'));
+        // Row label 13px / row description 12px (prototype .s-label/.s-desc).
+        EXPECT_TRUE(qss.contains(QStringLiteral("QGroupBox QLabel#settingsRowTitle {\n    font-size: 13px;")))
+            << "设置行标题应为 13px";
+        EXPECT_TRUE(qss.contains(QStringLiteral("QGroupBox QLabel#settingsRowDesc {\n    font-size: 12px;")))
+            << "设置行说明应为 12px";
+        // The 18px appearance specialisation and the 15px title exception are gone.
+        EXPECT_FALSE(qss.contains(QStringLiteral("QLabel#settingsRowTitle {\n    font-size: 15px;")))
+            << "外观组 15px 标题例外应已移除";
+        EXPECT_FALSE(qss.contains(QStringLiteral("#appearanceGroup {\n    padding-top: 44px;\n    font-size: 18px;")))
+            << "外观组不应再特设 18px";
+        EXPECT_FALSE(qss.contains(QStringLiteral("#appearanceGroup::title {\n    top: 16px;\n    font-size: 18px;")))
+            << "外观组标题不应再特设 18px";
+    }
+}
+
 
 } // namespace falcon::desktop
 

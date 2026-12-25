@@ -618,17 +618,18 @@ QGroupBox::title {
 
 QGroupBox#appearanceGroup {
     padding-top: 44px;
-    font-size: 18px;
-    font-weight: 600;
 }
 QGroupBox#appearanceGroup::title {
     top: 16px;
-    font-size: 18px;
-    font-weight: 600;
 }
-QGroupBox#appearanceGroup QLabel#settingsRowTitle {
-    font-size: 15px;
-    font-weight: 600;
+/* Settings rows: 13px label + 12px description, prototype .s-label/.s-desc */
+QGroupBox QLabel#settingsRowTitle {
+    font-size: 13px;
+    color: {{text}};
+}
+QGroupBox QLabel#settingsRowDesc {
+    font-size: 12px;
+    color: {{text_secondary}};
 }
 QGroupBox QLabel#cardInfoLabel {
     font-size: 14px;

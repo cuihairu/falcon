@@ -168,7 +168,7 @@ SettingsRow add_settings_row(QWidget* parent, QVBoxLayout* layout,
     labels->addWidget(name);
     if (!description.isEmpty()) {
         auto* hint = new QLabel(description, parent);
-        hint->setObjectName(QStringLiteral("cardInfoLabel"));
+        hint->setObjectName(QStringLiteral("settingsRowDesc"));
         hint->setWordWrap(true);
         labels->addWidget(hint);
     }
@@ -992,7 +992,7 @@ QWidget* SettingsPage::create_appearance_section_widget()
         labels->addWidget(name);
         if (!description.isEmpty()) {
             auto* hint = new QLabel(description, this);
-            hint->setObjectName("cardInfoLabel");
+            hint->setObjectName("settingsRowDesc");
             hint->setWordWrap(true);
             labels->addWidget(hint);
         }
