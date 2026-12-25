@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Falcon Desktop Windows Installer (WiX Toolset v5)
+
+  Builds: falcon-desktop-<AppVersion>-x64.msi
+  Usage:  pwsh packaging/windows/wix/build-msi.ps1 -AppVersion nightly -MsiVersion 0.1.0 -StageDir <abs>\falcon-desktop -OutDir <abs>
+
+  Notes:
+    - Coexists cleanly as an enterprise alternative to the Inno Setup (.exe)
+      installer; users should install ONE of the two (both install to
+      %ProgramFiles%\Falcon but maintain separate uninstall entries).
+    - Product Version MUST be numeric major.minor.build (e.g. 0.1.123).
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+
+  <Package Name="Falcon Desktop"
+           Manufacturer="Falcon Project"
+           Version="$(var.MsiVersion)"
+           UpgradeCode="A9C2D4E6-7B13-4F28-9E5A-3C8D1F6E2B04"
+           Language="2052"
+           Codepage="936"
+           Scope="perMachine"
+           InstallerVersion="500"
+           Compressed="yes">
+
+    <SummaryInformation Description="Falcon Desktop Installer ($(var.AppVersion))"
+                        Manufacturer="Falcon Project"
+                        Keywords="Falcon,Downloader,Installer" />
+
+    <MajorUpgrade DowngradeErrorMessage="系统中已安装更新版本的 Falcon Desktop，请先卸载后再继续。"
+                  AllowSameVersionUpgrades="yes" />
+
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <!-- 品牌图标与「应用和功能」元数据 -->
+    <Icon Id="FalconIcon" SourceFile="..\..\..\apps\desktop\resources\windows\falcon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="FalconIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/cuihairu/falcon" />
+    <Property Id="ARPURLUPDATEINFO" Value="https://github.com/cuihairu/falcon/releases" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/cuihairu/falcon/issues" />
+    <Property Id="ARPCOMMENTS" Value="现代多协议资源传输引擎与下载管理器" />
+
+    <!-- 商业化 UI 视觉与许可协议 -->
+    <WixVariable Id="WixUIBannerBmp" Value="assets\banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="assets\dialog.bmp" />
+    <WixVariable Id="WixUILicenseRtf" Value="license-zh.rtf" />
+
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+
+    <!-- 安装完成页可选启动 Falcon -->
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="立即启动 Falcon Desktop" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <Property Id="WixShellExecTarget" Value="[#FalconDesktopExeFile]" />
+    <CustomAction Id="LaunchApplication"
+                  DllEntry="WixShellExec"
+                  Impersonate="yes"
+                  BinaryRef="Wix4UtilCA_X86" />
+    <UI>
+      <Publish Dialog="ExitDialog"
+               Control="Finish"
+               Event="DoAction"
+               Value="LaunchApplication"
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 and NOT Installed" />
+    </UI>
+
+    <!-- 目标目录结构 -->
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="INSTALLFOLDER" Name="Falcon" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ProgramMenuFalconFolder" Name="Falcon" />
+    </StandardDirectory>
+
+    <!-- 主程序组件（单独声明以挂载开始菜单快捷方式，避免 <Files> 重复采集） -->
+    <ComponentGroup Id="FalconMainExe" Directory="INSTALLFOLDER">
+      <Component Id="FalconDesktopExeComponent" Guid="7E4B2F91-6A38-4D15-8C72-5B0A9E3D4F12">
+        <File Id="FalconDesktopExeFile"
+              Source="$(var.StageDir)\falcon-desktop.exe"
+              KeyPath="yes">
+          <Shortcut Id="StartMenuFalconShortcut"
+                    Directory="ProgramMenuFalconFolder"
+                    Name="Falcon Desktop"
+                    Description="Falcon 多协议下载管理器"
+                    WorkingDirectory="INSTALLFOLDER"
+                    Icon="FalconIcon"
+                    Advertise="no" />
+        </File>
+        <RemoveFolder Id="RemoveProgramMenuFalconFolder"
+                      Directory="ProgramMenuFalconFolder"
+                      On="uninstall" />
+      </Component>
+    </ComponentGroup>
+
+    <!-- 其余全部运行时文件（DLL / qt.conf / plugins / CRT / CLI / daemon） -->
+    <ComponentGroup Id="FalconRuntimeFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(var.StageDir)\**">
+        <Exclude Files="$(var.StageDir)\falcon-desktop.exe" />
+      </Files>
+    </ComponentGroup>
+
+    <Feature Id="ProductFeature"
+             Title="Falcon Desktop"
+             Description="Falcon 桌面客户端（含 CLI 与后台 Daemon）"
+             Level="1"
+             AllowAbsent="no">
+      <ComponentGroupRef Id="FalconMainExe" />
+      <ComponentGroupRef Id="FalconRuntimeFiles" />
+    </Feature>
+
+  </Package>
+</Wix>

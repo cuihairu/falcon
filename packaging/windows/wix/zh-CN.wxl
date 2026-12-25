@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  WiX v5 简体中文本地化与高 DPI 字体调优。
+  使用 Microsoft YaHei UI 8pt（正文）/ 9pt 粗体（标题）/ 11pt 粗体（欢迎页标题），
+  在 100%–200% DPI 下避免 Windows Installer 默认对话框裁切中文文本。
+-->
+<WixLocalization xmlns="http://wixtoolset.org/schemas/v4/wxl" Culture="zh-CN">
+
+  <!-- 通用按钮（精简文字防窄按钮截断） -->
+  <String Id="WixUIBack" Value="&lt; 上一步(&amp;B)" />
+  <String Id="WixUINext" Value="下一步(&amp;N) &gt;" />
+  <String Id="WixUICancel" Value="取消" />
+  <String Id="WixUIFinish" Value="完成(&amp;F)" />
+  <String Id="WixUIOK" Value="确定" />
+  <String Id="WixUIYes" Value="是(&amp;Y)" />
+  <String Id="WixUINo" Value="否(&amp;N)" />
+  <String Id="WixUIIgnore" Value="忽略(&amp;I)" />
+  <String Id="WixUIRetry" Value="重试(&amp;R)" />
+
+  <!-- 欢迎页 -->
+  <String Id="WelcomeDlgTitle" Value="{\WixUI_Font_Bigger}欢迎使用 [ProductName] 安装向导" />
+  <String Id="WelcomeDlgDescription" Value="安装向导将在您的计算机上安装 [ProductName]。请点击“下一步”继续，或点击“取消”退出。" />
+
+  <!-- 许可协议页 -->
+  <String Id="LicenseAgreementDlgTitle" Value="{\WixUI_Font_Title}最终用户许可协议" />
+  <String Id="LicenseAgreementDlgDescription" Value="请仔细阅读以下许可协议。" />
+  <String Id="LicenseAgreementDlgLicenseAcceptedCheckBox" Value="我接受许可协议中的条款(&amp;A)" />
+
+  <!-- 目录选择页 -->
+  <String Id="InstallDirDlgTitle" Value="{\WixUI_Font_Title}选择安装位置" />
+  <String Id="InstallDirDlgDescription" Value="点击“下一步”安装到默认文件夹，或点击“浏览”更改位置。" />
+  <String Id="InstallDirDlgFolderLabel" Value="安装 [ProductName] 到：" />
+  <String Id="InstallDirDlgChange" Value="浏览(&amp;C)..." />
+
+  <!-- 确认安装页 -->
+  <String Id="VerifyReadyDlgInstallTitle" Value="{\WixUI_Font_Title}准备安装 [ProductName]" />
+  <String Id="VerifyReadyDlgInstallText" Value="点击“安装”开始安装。点击“上一步”可查看或修改设置。" />
+  <String Id="VerifyReadyDlgInstall" Value="安装(&amp;I)" />
+  <String Id="VerifyReadyDlgChangeTitle" Value="{\WixUI_Font_Title}准备更改 [ProductName]" />
+  <String Id="VerifyReadyDlgChangeText" Value="点击“更改”应用设置，或点击“上一步”返回。" />
+  <String Id="VerifyReadyDlgChange" Value="更改(&amp;C)" />
+  <String Id="VerifyReadyDlgRepairTitle" Value="{\WixUI_Font_Title}准备修复 [ProductName]" />
+  <String Id="VerifyReadyDlgRepairText" Value="点击“修复”修复当前安装。" />
+  <String Id="VerifyReadyDlgRepair" Value="修复(&amp;R)" />
+  <String Id="VerifyReadyDlgRemoveTitle" Value="{\WixUI_Font_Title}准备卸载 [ProductName]" />
+  <String Id="VerifyReadyDlgRemoveText" Value="点击“卸载”从计算机中移除 [ProductName]。" />
+  <String Id="VerifyReadyDlgRemove" Value="卸载(&amp;R)" />
+
+  <!-- 进度页 -->
+  <String Id="ProgressDlgTitleInstalling" Value="{\WixUI_Font_Title}正在安装 [ProductName]" />
+  <String Id="ProgressDlgTextInstalling" Value="请稍候，正在将 [ProductName] 安装到您的计算机..." />
+  <String Id="ProgressDlgTitleChanging" Value="{\WixUI_Font_Title}正在更改 [ProductName]" />
+  <String Id="ProgressDlgTextChanging" Value="请稍候，正在应用更改..." />
+  <String Id="ProgressDlgTitleRepairing" Value="{\WixUI_Font_Title}正在修复 [ProductName]" />
+  <String Id="ProgressDlgTextRepairing" Value="请稍候，正在修复 [ProductName]..." />
+  <String Id="ProgressDlgTitleRemoving" Value="{\WixUI_Font_Title}正在卸载 [ProductName]" />
+  <String Id="ProgressDlgTextRemoving" Value="请稍候，正在移除 [ProductName]..." />
+  <String Id="ProgressDlgStatusLabel" Value="状态：" />
+
+  <!-- 完成 / 取消 / 失败页 -->
+  <String Id="ExitDialogTitle" Value="{\WixUI_Font_Bigger}[ProductName] 安装完成" />
+  <String Id="ExitDialogDescription" Value="点击“完成”按钮退出安装向导。" />
+  <String Id="UserExitTitle" Value="{\WixUI_Font_Bigger}[ProductName] 安装已取消" />
+  <String Id="UserExitDescription1" Value="安装程序被中断，系统未被修改。您可稍后重新运行此安装程序。" />
+  <String Id="UserExitDescription2" Value="点击“完成”按钮退出安装向导。" />
+  <String Id="FatalErrorTitle" Value="{\WixUI_Font_Bigger}[ProductName] 安装未完成" />
+  <String Id="FatalErrorDescription1" Value="安装过程中发生错误，系统未被修改。请稍后重试。" />
+  <String Id="FatalErrorDescription2" Value="点击“完成”按钮退出安装向导。" />
+
+  <!-- 取消确认框 -->
+  <String Id="CancelDlgText" Value="确定要取消 [ProductName] 安装吗？" />
+
+  <!-- 维护模式页 -->
+  <String Id="MaintenanceWelcomeDlgTitle" Value="{\WixUI_Font_Bigger}欢迎使用 [ProductName] 维护向导" />
+  <String Id="MaintenanceWelcomeDlgDescription" Value="您可以在此修复或卸载 [ProductName]。请点击“下一步”继续。" />
+  <String Id="MaintenanceTypeDlgTitle" Value="{\WixUI_Font_Title}更改、修复或卸载" />
+  <String Id="MaintenanceTypeDlgDescription" Value="请选择要执行的操作。" />
+  <String Id="MaintenanceTypeDlgChangeButton" Value="更改(&amp;C)" />
+  <String Id="MaintenanceTypeDlgChangeText" Value="更改已安装的组件。" />
+  <String Id="MaintenanceTypeDlgRepairButton" Value="修复(&amp;P)" />
+  <String Id="MaintenanceTypeDlgRepairText" Value="修复缺失或损坏的文件。" />
+  <String Id="MaintenanceTypeDlgRemoveButton" Value="卸载(&amp;R)" />
+  <String Id="MaintenanceTypeDlgRemoveText" Value="从计算机移除 [ProductName]。" />
+
+</WixLocalization>
