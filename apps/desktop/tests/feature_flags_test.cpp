@@ -3062,6 +3062,102 @@ TEST(MainWindowFeatureFlags, MessagesSendFilePreselectsContactReceiver)
 
 // UIP-053：他人个人主页有 primary「发消息」并携带作者 id
 // UIP-057：分享管理 compact 卡带范围/状态副行与「复制链接」
+namespace {
+QVariantMap make_library_item(const QString& id, const QString& title,
+                              const QString& author, const QString& url = {})
+{
+    QVariantMap item;
+    item.insert(QStringLiteral("id"), id);
+    item.insert(QStringLiteral("title"), title);
+    item.insert(QStringLiteral("category"), QStringLiteral("开发工具"));
+    item.insert(QStringLiteral("date"), QStringLiteral("2026-12-25"));
+    item.insert(QStringLiteral("state"), QStringLiteral("published"));
+    item.insert(QStringLiteral("listed"), true);
+    item.insert(QStringLiteral("author"), author);
+    item.insert(QStringLiteral("description"), title + QStringLiteral(" 说明"));
+    item.insert(QStringLiteral("tags"), QStringLiteral("zip,tool"));
+    item.insert(QStringLiteral("url"), url);
+    return item;
+}
+
+QPushButton* find_text_button(QWidget* root, const QString& text)
+{
+    for (auto* button : root->findChildren<QPushButton*>()) {
+        if (button->text() == text) return button;
+    }
+    return nullptr;
+}
+} // namespace
+
+// UIP-060：资源详情本人/他人分支与信息架构区块
+TEST(LibraryResourceDetail, OwnAndOtherBranchesAndSections)
+{
+    // Own entry: edit action, no star toggle.
+    {
+        QSettings settings;
+        settings.setValue(QStringLiteral("library/guest/items"),
+                          QVariantList{make_library_item(QStringLiteral("own-1"),
+                                                         QStringLiteral("mine.zip"), {})});
+        falcon::desktop::LibraryPage page;
+        page.show();
+        settle(page);
+        page.open(QStringLiteral("catalog"));
+        QApplication::processEvents();
+        auto* detail_button = find_text_button(&page, QStringLiteral("详情"));
+        ASSERT_NE(detail_button, nullptr);
+        detail_button->click();
+        QApplication::processEvents();
+        EXPECT_NE(find_text_button(&page, QStringLiteral("编辑发布")), nullptr)
+            << "本人条目应有「编辑发布」";
+        EXPECT_EQ(find_text_button(&page, QStringLiteral("收藏")), nullptr)
+            << "本人条目不出现收藏";
+        bool saw_source = false;
+        bool saw_others = false;
+        bool saw_muted_chip = false;
+        for (auto* label : page.findChildren<QLabel*>()) {
+            if (label->text() == QStringLiteral("文件与来源")) saw_source = true;
+            if (label->text() == QStringLiteral("发布者的其他资源")) saw_others = true;
+            if (label->objectName() == QStringLiteral("nodeTag")
+                && label->property("tagRole").toString() == QStringLiteral("cap-muted"))
+                saw_muted_chip = true;
+        }
+        EXPECT_TRUE(saw_source) << "应有「文件与来源」卡";
+        EXPECT_TRUE(saw_others) << "应有「发布者的其他资源」区";
+        EXPECT_TRUE(saw_muted_chip) << "标签应为 muted chip";
+    }
+    // Other's entry: star toggle, no edit; URL offers a primary download.
+    {
+        QSettings settings;
+        settings.setValue(QStringLiteral("library/guest/items"),
+                          QVariantList{
+                              make_library_item(QStringLiteral("other-1"),
+                                                QStringLiteral("theirs.zip"),
+                                                QStringLiteral("author-x"),
+                                                QStringLiteral("https://example.com/theirs.zip")),
+                              make_library_item(QStringLiteral("other-2"),
+                                                QStringLiteral("extra.zip"),
+                                                QStringLiteral("author-x"))});
+        falcon::desktop::LibraryPage page;
+        page.show();
+        settle(page);
+        page.open(QStringLiteral("catalog"));
+        QApplication::processEvents();
+        auto* detail_button = find_text_button(&page, QStringLiteral("详情"));
+        ASSERT_NE(detail_button, nullptr);
+        detail_button->click();
+        QApplication::processEvents();
+        EXPECT_NE(find_text_button(&page, QStringLiteral("收藏")), nullptr)
+            << "他人条目应有收藏切换";
+        EXPECT_EQ(find_text_button(&page, QStringLiteral("编辑发布")), nullptr)
+            << "他人条目不出现编辑发布";
+        EXPECT_NE(find_text_button(&page, QStringLiteral("新建下载")), nullptr)
+            << "有 url 应给 primary「新建下载」";
+        auto* other_row = page.findChild<QLabel*>(QStringLiteral("shareOtherResource"));
+        ASSERT_NE(other_row, nullptr) << "应列出同作者其他资源";
+        EXPECT_EQ(other_row->text(), QStringLiteral("extra.zip"));
+    }
+}
+
 TEST(LibraryShareManagement, ScopeLineAndCopyLinkButton)
 {
     QSettings settings;

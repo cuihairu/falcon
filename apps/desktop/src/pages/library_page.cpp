@@ -2,6 +2,7 @@
 #include "widgets/ui_components.hpp"
 #include "dialogs/link_favorites_dialog.hpp"
 #include "services/local_store.hpp"
+#include "utils/format_utils.hpp"
 
 #include <algorithm>
 #include <QFileInfo>
@@ -500,12 +501,83 @@ void LibraryPage::detail(const Item& item)
     auto* description = ui::label(field(item, "description"), this);
     description->setWordWrap(true);
     box->addWidget(description);
-    box->addWidget(ui::label(field(item, "tags"), this, "workspaceMeta"));
+    // Tags as muted chips, prototype catalog.js tag row.
+    if (!field(item, "tags").isEmpty()) {
+        auto* tag_row = new QHBoxLayout;
+        box->addLayout(tag_row);
+        const auto tags = field(item, "tags").split(
+            QStringLiteral(","), Qt::SkipEmptyParts);
+        for (const QString& tag : tags) {
+            auto* chip = ui::label(tag.trimmed(), this, "nodeTag");
+            chip->setProperty("tagRole", QStringLiteral("cap-muted"));
+            tag_row->addWidget(chip);
+        }
+        tag_row->addStretch();
+    }
+    // Actions: own entries can be edited in place, others get a star toggle;
+    // a filled URL offers the primary download action.
+    const bool own_item = field(item, "author").isEmpty();
+    auto* actions = new QHBoxLayout;
+    box->addLayout(actions);
+    if (own_item) {
+        action(actions, tr("编辑发布"), [this, item] { edit(item); }, "primaryButton");
+    } else {
+        const bool starred = values(scope_ + "stars").contains(field(item, "id"));
+        action(actions, starred ? tr("取消收藏") : tr("收藏"),
+               [this, item] {
+                   toggle(scope_ + "stars", field(item, "id"));
+                   refresh_counts();
+                   render();
+               });
+    }
+    if (!field(item, "url").isEmpty()) {
+        action(actions, tr("新建下载"),
+               [this, item] { emit download_requested(field(item, "url")); }, "primaryButton");
+    }
     auto* line = new QHBoxLayout;
     box->addLayout(line);
     if (!field(item, "id").isEmpty())
         action(line, tr("作者主页"), [this, item] { open("profile", field(item, "author")); });
     line->addStretch();
+
+    // File & source card: file name with a readable size, or the URL source.
+    auto* source_box = panel(body);
+    content->addWidget(source_box->parentWidget());
+    source_box->addWidget(ui::label(tr("文件与来源"), this, "workspaceStrong"));
+    if (!field(item, "path").isEmpty()) {
+        const QFileInfo info(field(item, "path"));
+        const QString size_text = info.exists() ? falcon::desktop::fmt::bytes(static_cast<std::uint64_t>(qMax<qint64>(0, info.size())))
+                                                : tr("本地未找到该文件");
+        auto* file_line = ui::label(
+            tr("%1 · %2").arg(info.fileName(), size_text), this);
+        file_line->setObjectName("shareFileLine");
+        source_box->addWidget(file_line);
+    }
+    if (!field(item, "url").isEmpty()) {
+        auto* source_line = ui::label(tr("来源链接：%1").arg(field(item, "url")), this);
+        source_line->setObjectName("shareSourceLine");
+        source_box->addWidget(source_line);
+    }
+
+    // Other published public resources from the same author.
+    auto* others_box = panel(body);
+    content->addWidget(others_box->parentWidget());
+    others_box->addWidget(ui::label(tr("发布者的其他资源"), this, "workspaceStrong"));
+    int others = 0;
+    for (const auto& v : QSettings().value(scope_ + "items").toList()) {
+        const auto other = v.toMap();
+        if (field(other, "author") != field(item, "author")) continue;
+        if (field(other, "id") == field(item, "id")) continue;
+        if (field(other, "state") != QLatin1String("published")) continue;
+        if (!other.value("listed").toBool()) continue;
+        if (++others > 6) break;
+        auto* other_row = ui::label(field(other, "title"), this);
+        other_row->setObjectName("shareOtherResource");
+        others_box->addWidget(other_row);
+    }
+    if (others == 0) {
+        others_box->addWidget(ui::label(tr("暂无其他资源"), this, "workspaceMeta"));
+    }
     content->addStretch();
     emit route_changed("resource");
 }

@@ -218,6 +218,10 @@ QLabel#nodeTag[tagRole="ok"] {
     color: {{success}};
 }
 
+QLabel#nodeTag[tagRole="cap-muted"] {
+    background-color: {{hover_bg}};
+    color: {{text_secondary}};
+}
 QLabel#nodeTag[tagRole="warn"] {
     background-color: {{warn_soft}};
     color: {{warn}};
