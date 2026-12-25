@@ -251,6 +251,47 @@ TEST(TaskHistorySyncTest, ReceiverMergesIntoStoreWithoutDupes)
     }
 }
 
+// UI-SOC-004: the shared-group `downloads` permission gate. A peer the
+// authorizer refuses must not merge records even with the local toggle on,
+// and the refusal is observable; an approved peer merges normally.
+TEST(TaskHistorySyncTest, GroupPermissionAuthorizerBlocksUnapprovedPeer)
+{
+    LocalStore::instance().save_synced_downloads({});  // isolate the store
+    PipeTransport channel;
+    DownloadHistorySyncService receiver;
+    receiver.bind(&channel);
+    set_history_switch(true);
+
+    QString rejected_device;
+    QObject::connect(&receiver, &DownloadHistorySyncService::merge_rejected,
+                     [&rejected_device](const QString& device) {
+                         rejected_device = device;
+                     });
+
+    receiver.set_merge_authorizer([](const QString& peer) {
+        return peer == QStringLiteral("trusted");
+    });
+
+    const QByteArray from_stranger = make_task_sync_frame(
+        QStringLiteral("stranger"),
+        {make_record(QStringLiteral("t1"), QStringLiteral("stranger"),
+                     QStringLiteral("active"), 100)});
+    channel.deliver(from_stranger);
+    EXPECT_EQ(rejected_device, QStringLiteral("stranger"));
+    EXPECT_TRUE(LocalStore::instance().synced_downloads().isEmpty());
+
+    rejected_device.clear();
+    const QByteArray from_trusted = make_task_sync_frame(
+        QStringLiteral("trusted"),
+        {make_record(QStringLiteral("t1"), QStringLiteral("trusted"),
+                     QStringLiteral("active"), 100)});
+    channel.deliver(from_trusted);
+    EXPECT_TRUE(rejected_device.isEmpty());
+    ASSERT_EQ(LocalStore::instance().synced_downloads().size(), 1);
+    EXPECT_EQ(LocalStore::instance().synced_downloads().front().task_id,
+              QStringLiteral("t1"));
+}
+
 } // namespace falcon::desktop
 
 #include "task_history_sync_test.moc"

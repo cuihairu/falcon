@@ -1,5 +1,7 @@
 #include "services/task_history_sync.hpp"
 
+#include <utility>
+
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -154,6 +156,12 @@ void DownloadHistorySyncService::push_records(
     }
 }
 
+void DownloadHistorySyncService::set_merge_authorizer(
+    MergeAuthorizer authorizer)
+{
+    authorizer_ = std::move(authorizer);
+}
+
 void DownloadHistorySyncService::on_frame(const QByteArray& frame)
 {
     QString device;
@@ -162,6 +170,12 @@ void DownloadHistorySyncService::on_frame(const QByteArray& frame)
         return;  // 开关关 = 不收也不合并（停止传播）
     }
     if (!parse_task_sync_frame(frame, device, records)) {
+        return;
+    }
+    // Group-permission gate (UI-SOC-004): a peer without the shared-group
+    // `downloads` grant must not merge records, even with the local toggle on.
+    if (authorizer_ && !authorizer_(device)) {
+        emit merge_rejected(device);
         return;
     }
     LocalStore& store = LocalStore::instance();

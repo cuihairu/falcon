@@ -40,6 +40,30 @@
 - [x] RPC-TYPE-004 [P1] 用显式成功或失败类型替换分发器对 `error` 键的判断。新增 `rpc_dispatch_result.hpp` 的 `RpcDispatchOutcome = variant<json, RpcDispatchFailure>`；目录浏览、配对、设备连接、传输、swarm 开关，以及配对/传输远程帧泵均用显式失败结果。移除 dispatcher 对 JSON `error` 键的兼容判断，MCP 工具包装和聚合查询直接传播失败分支；成功载荷的 `error` 字段保留为数据，pairExchange 协议终态失败仍映射为 JSON-RPC 错误且 pairStatus 保留原因。VS2026 构建 `falcon_daemon_rpc_tests` 与 `falcon-daemon` 成功；相关回归 55/55 通过。SFTP/SMB 不可达分类用例在本机对应插件未加载时无法验证（过滤未运行），此前输出显示插件不可用而非本次类型改动失败；完整 daemon RPC 套件未运行（2026-12-13）。
 - [x] RPC-TYPE-005 [P2] 以 `falcon.onProgress` 为首个类型化通知，逐步覆盖其他任务、设备和 swarm 方法。新增协议无关 `TaskProgressNotification` 与编解码器；客户端保留通用回调并提供类型化进度回调。字段契约记录于 `docs/design/rpc-contracts.md`：progress 为 0–1，长度/速度是十进制字符串（byte、byte/second），status 可省略，未知字段可忽略；未知通知仍走通用回调，不占用 RPC 响应匹配。VS2026 构建 `falcon_daemon_rpc_client_tests`、`falcon_daemon_rpc_tests` 和 `falcon-daemon` 成功；编解码与客户端回环 4/4、服务端进度节流/线协议 1/1 通过（2026-12-13）。
 
+## C++ 大文件拆分验收
+
+> 基线为 `aaff3819`。以下 14 个 C++ 文件原先超过 1600 行，工作区已拆分，复扫最大 1576 行。仅涉及 C++ 实现、测试及必要的 CMake 接线。下列复选框记录剩余验收，编译通过后还需核对行为。每项要求原文件和拆出的文件均不超过 1600 行。
+
+### 下载引擎与协议
+
+- [ ] CPP-SPLIT-01 [P1] `libs/protocols/src/pull/segmented_puller.cpp`（1987 行）拆出 `pull_execution.hpp`、`segmented_puller_shards.cpp`。验证择一切源、分片并发、位图恢复和取消发布，检查启用及禁用 CURL 的构建。
+- [ ] CPP-SPLIT-02 [P1] `libs/protocols/tests/unit/http_handler_edges_test.cpp`（3022 行）拆出 `http_native_sessions_test.cpp`、`http_publish_barrier_test.cpp`。已核对 65 个用例名称且 HTTP 目标已链接，待直接运行对应套件，核对原生续传和发布屏障结果。
+- [ ] CPP-SPLIT-03 [P1] `libs/protocols/tests/unit/segmented_puller_test.cpp`（1720 行）拆出 `segmented_puller_http_tests.inc`。运行多源回环及分片恢复用例，确认共享夹具与原测试注册一致。
+- [ ] CPP-SPLIT-04 [P1] `libs/protocols/tests/integration/download_integration_test.cpp`（1814 行）拆出 `download_baseline_tests.inc`。构建集成测试，显式启用性能基准并核对各下载模式的结果行。
+- [ ] CPP-SPLIT-05 [P1] `libs/protocols/tests/unit/ed2k_peer_client_test.cpp`（2917 行）拆出 `ed2k_discovery_tests.inc`、`ed2k_web_resume_tests.inc`。在启用 ED2K 的 POSIX 构建中验证服务器发现、Kad、Web 源和续传，Windows 目标不编译此文件。
+
+### 守护进程与桌面端
+
+- [ ] CPP-SPLIT-06 [P1] `apps/daemon/tests/json_rpc_server_test.cpp`（3463 行）按配对、传输、授权拆为 `json_rpc_pairing_tests.inc`、`json_rpc_transfer_tests.inc`、`json_rpc_authorization_tests.inc`。运行 RPC 套件，核对成功与拒绝路径。
+- [ ] CPP-SPLIT-07 [P2] `apps/desktop/src/main_window.cpp`（2219 行）拆出 `main_window_pages.cpp`。验证主窗口创建、侧栏导航和页面切换。
+- [ ] CPP-SPLIT-08 [P2] `apps/desktop/src/main_window_runtime.cpp`（1662 行）拆出 `main_window_settings.cpp`。验证设置保存、重启恢复、代理与启动页应用。
+- [ ] CPP-SPLIT-09 [P2] `apps/desktop/src/pages/download_page.cpp`（1775 行）拆出 `download_page_selection.cpp`。验证表格和网格选择、拖动排序、快捷键与删除确认。
+- [ ] CPP-SPLIT-10 [P2] `apps/desktop/src/pages/social_pages.cpp`（1697 行）拆出 `share_records_page.cpp`。验证分享记录筛选、空态和清空操作。
+- [ ] CPP-SPLIT-11 [P2] `apps/desktop/src/dialogs/flow_dialogs.cpp`（1712 行）拆出 `task_detail_dialog.cpp`、`dialog_footer.hpp`。验证任务详情、归档操作和共用按钮栏。
+- [ ] CPP-SPLIT-12 [P2] `apps/desktop/dev/ui_sandbox.cpp`（2282 行）拆出 `sandbox_shell.hpp`、`sandbox_previews.hpp/.cpp`。构建沙盒，验证主窗口、速度悬浮窗与文件预览截图模式。
+- [ ] CPP-SPLIT-13 [P2] `apps/desktop/tests/device_pages_test.cpp`（3748 行）拆出 `device_pages_social_cloud_tests.inc`、`device_pages_sharing_dialog_tests.inc`、`device_pages_shell_tests.inc`。设备测试目标已链接，待离屏运行并核对用例注册及结果。
+- [ ] CPP-SPLIT-14 [P2] `apps/desktop/tests/feature_flags_test.cpp`（3778 行）拆出 `feature_flags_window_tests.inc`、`feature_flags_device_tests.inc`。离屏运行功能开关套件，核对主窗口重启和设备页面可见性。
+
 ## 下载核心重构
 
 [总体架构](docs/design/architecture.zh.md) · [独立库边界](docs/design/download-libraries.zh.md) · [执行与恢复](docs/design/download-core.zh.md) · [原生 RPC](docs/design/rpc-contracts.md)
@@ -527,7 +551,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 - [x] UI-SOC-001 [P2] 好友请求改由 Falcon ID 的账号身份投递；云端好友页可发送/接受/忽略/撤回/删除，登录后自动拉取，并在好友页可见期间每 30 秒同步请求、关系版本和在线状态。presence 由 accountd 根据最近 5 分钟有效会话活动计算，未登录仍保留本地设备配对流程。验证：VS2026 Release accountd 46/46、`falcon_desktop_account_tests` 36/36；`falcon-desktop`、`falcon_desktop_device_tests` 编译/链接成功；`FriendsCloudPageTest` 6/6（设置 `QT_QPA_PLATFORM=offscreen` 与 `QT_QPA_PLATFORM_PLUGIN_PATH=C:\Qt\plugins\platforms`）；Qt review lint 0 finding，`git diff --check` 通过（2026-12-14）。
 - [x] UI-SOC-002 [P2] 接通好友直传（前置账号好友服务 ACC-SRV-005 + 设备传送服务 DDC-005b 已交付）：好友行「传送文件」→ 接收方解析（`match_paired_receiver`，设备 id 优先、显示名仅作回落，顺带修复旧单遍循环在名字先命中时可能选错设备的隐患）→ 隔空传送页预选 → `DeviceTransferService::submit`（falcon.transferSubmit 真实设备数据通道）→ daemon 传送台账 → 下载列表「设备间传输」记录与进度。未匹配好友给「请先完成配对」提示，不猜目标。验证：`falcon_desktop_friend_transfer_tests` 5/5（id 优先于名字、名字回落、未匹配/空输入不猜、空列表安全）、既有 FriendsPage 传送信号用例与设备传送引擎 12 例（双引擎 TCP 回环逐字节校验）、daemon 侧 transferSubmit/Status/Cancel 契约测试。真机双设备验收属环境依赖项。
 - [x] UI-SOC-003 [P2] 分享组 `GET /groups` 现在返回本人邀请/加入状态；owner 与 active 成员可读取成员 Falcon ID、角色、邀请状态及成员的已绑定设备。云端页显示并接受待处理邀请、移除成员和查看其设备，页面可见期间每 30 秒同步；服务端通过账号好友关系限制邀请。验证：VS2026 Release `falcon-desktop` 构建成功；accountd 全套 47/47、桌面账户契约 36/36，`FriendsCloudPageTest` 6/6、`ShareGroupsCloudPageTest` 8/8；页面测试需设置 `QT_QPA_PLATFORM=offscreen` 与 `QT_QPA_PLATFORM_PLUGIN_PATH=C:\Qt\plugins\platforms`。Qt review lint 0 finding（2026-12-14）。
-- [ ] UI-SOC-004 [P2]【blocked：组文件/下载记录数据面尚不存在】`GET /groups` 已为 owner/active 成员返回当前权限，云端组页可据此显示准确勾选状态；剩余验收是将 `files/downloads/dictionary` 权限强制接入真实组文件与同步请求，当前没有可接入的数据面。不可将“能配置权限”视为访问控制完成。 进度（2026-12-26）：词库同步方向的强制接缝已落地——`DictionarySyncService` 新增 `set_merge_authorizer`（入向帧按对端设备查共享组 `dictionary` 授权，拒绝则丢弃并 `merge_rejected(device)` 可观测；未设缝隙保持既有本地开关行为），新用例 `GroupPermissionAuthorizerBlocksUnapprovedPeer` 钉住「未授权对端不合并、已授权正常合并」（词库同步 6/6）。剩余：files/downloads 两类权限仍无真实组文件与下载记录数据面可挂，且宿主侧授权回调需在同步页接线账号组权限缓存之后才生效，故保持未勾选。
+- [ ] UI-SOC-004 [P2]【blocked：组文件/下载记录数据面尚不存在】`GET /groups` 已为 owner/active 成员返回当前权限，云端组页可据此显示准确勾选状态；剩余验收是将 `files/downloads/dictionary` 权限强制接入真实组文件与同步请求，当前没有可接入的数据面。不可将“能配置权限”视为访问控制完成。 进度（2026-12-26）：词库同步方向的强制接缝已落地——`DictionarySyncService` 新增 `set_merge_authorizer`（入向帧按对端设备查共享组 `dictionary` 授权，拒绝则丢弃并 `merge_rejected(device)` 可观测；未设缝隙保持既有本地开关行为），新用例 `GroupPermissionAuthorizerBlocksUnapprovedPeer` 钉住「未授权对端不合并、已授权正常合并」（词库同步 6/6）。同日补 `downloads` 方向：`DownloadHistorySyncService::set_merge_authorizer`（入向 TASKSYNC 帧查共享组 `downloads` 授权，拒绝丢弃且可观测），下载记录同步 7/7。剩余：files 权限仍无真实组文件数据面可挂，且宿主侧授权回调需在同步页接线账号组权限缓存之后才生效，故保持未勾选。
 - [x] UI-SOC-005 [P2] 完成桌面设备身份与分享组密钥轮换链路：为设备生成 X25519/Ed25519 身份并存入 Windows Credential Manager（QtKeychain 禁止不安全回退）；用户主动绑定后以设备公钥生成 request；X25519 + HKDF-SHA256 + AES-256-GCM 包装组密钥，密文绑定 group/version/device，上行只提交包装值；拉取时校验目标设备并解包到系统安全存储。轮换重试复用同一版本本地密钥，只有服务端确认 wraps 覆盖当前接收设备后 UI 才报完成；退出账号时清除内存私钥与操作状态。accountd 的设备列表返回 X25519 公钥，当前密钥读取校验指定设备归属；轮换阶段可幂等恢复，并拒绝不完整/过时接收设备清单。验证：VS2026 Debug `falcon-desktop`、`falcon_desktop_device_tests`、`falcon_desktop_account_tests`、`falcon_desktop_group_key_crypto_tests`、`falcon_desktop_secret_store_tests` 构建成功；X25519/AEAD 5/5、AccountClient 38/38、ShareGroupsCloudPage 8/8、Windows Credential Manager 写读删 1/1、accountd 轮换契约 2/2；当前 Qt 6.12.1 Debug 程序可见启动为 Falcon 窗口，未复现用户截图中的 QString 断言。Qt review lint 与 `git diff --check` 通过。**边界**：跨设备轮换 leader 协调由 UI-SOC-007 完成；组内文件/词库的实际加密传输仍属 UI-SOC-006。
 - [ ] UI-SOC-006 [P2]【blocked：分享组服务与实际传输】接通分享组文件、下载记录和词库共享；授权成员可通过实际传输与同步取得数据。
 - [x] UI-SOC-007 [P2] 服务端串行化跨设备分享组密钥轮换：新增每个 pending epoch 唯一 leader 租约；两台 owner 设备并发时只接受先取得租约者，wrap 上传及版本生效再次校验 leader；撤销原 leader 后允许另一台已绑定 owner 设备接管同一版本并按当前接收设备清单重包。客户端在创建版本和提交 wraps 时发送本机 device_id。验证：VS2026 Debug `falcon_accountd_tests` 48/48、`falcon_desktop_account_tests` 38/38，新增真实并发竞争与撤销接管回归；`falcon-desktop` 与 accountd 测试目标构建成功；`git diff --check` 通过。
