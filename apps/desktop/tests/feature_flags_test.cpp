@@ -997,6 +997,15 @@ TEST(SettingsFeatureFlags, SearchEngineGlobalSettingsControlsPersist)
     ASSERT_NE(concurrency, nullptr);
     ASSERT_NE(timeout, nullptr);
     ASSERT_NE(proxy_check, nullptr);
+
+    // UIP-023: card renamed and its rows use the left title/sub-description
+    // shape; the proxy switch carries no inline text.
+    auto* engines_card = find_settings_card(page, QStringLiteral("并发请求数"));
+    ASSERT_NE(engines_card, nullptr);
+    EXPECT_EQ(engines_card->title(), QStringLiteral("资源站（发现引擎）"));
+    EXPECT_NE(find_settings_card(page, QStringLiteral("出站代理")), nullptr);
+    EXPECT_EQ(proxy_check->text(), QString());
+    EXPECT_EQ(proxy_check->accessibleName(), QStringLiteral("启用出站代理"));
     ASSERT_NE(proxy_host, nullptr);
     ASSERT_NE(proxy_port, nullptr);
 

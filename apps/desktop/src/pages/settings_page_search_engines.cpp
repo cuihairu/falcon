@@ -9,9 +9,9 @@
 
 #include "../dialogs/search_engine_dialog.hpp"
 #include "../services/search_engine_catalog.hpp"
+#include "../widgets/ui_components.hpp"
 
 #include <QFontMetrics>
-#include <QFormLayout>
 #include <QFrame>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -23,11 +23,19 @@ namespace falcon::desktop {
 
 QWidget* SettingsPage::create_search_engines_section_widget()
 {
-    auto* group = new QGroupBox(tr("资源搜索"), this);
+    auto* group = new QGroupBox(tr("资源站（发现引擎）"), this);
 
     auto* layout = new QVBoxLayout(group);
     layout->setSpacing(12);
     layout->setContentsMargins(16, 8, 16, 16);
+
+    // Card-top note: where this card is managed from and when edits apply.
+    auto* top_note = new QLabel(
+        tr("管理发现页使用的搜索引擎；增删改与勾选即时写盘，下一次搜索生效。"),
+        this);
+    top_note->setObjectName("settingsRowDesc");
+    top_note->setWordWrap(true);
+    layout->addWidget(top_note);
 
     // 首次使用生成全 disabled 示例模板（已有配置绝不覆盖）
     search_config_path_ = SearchEngineCatalog::default_path();
@@ -58,43 +66,52 @@ QWidget* SettingsPage::create_search_engines_section_widget()
     separator->setObjectName("settingsSeparator");
     layout->addWidget(separator);
 
-    auto* global_form = new QFormLayout;
-    global_form->setSpacing(12);
-    global_form->setContentsMargins(0, 0, 0, 0);
-    global_form->setLabelAlignment(Qt::AlignRight);
+    // Left title + sub-description rows (same shape as the settings rows in
+    // the other cards), control on the right.
+    const auto add_global_row = [this, layout](const QString& title,
+                                               const QString& description) {
+        auto* row = new QHBoxLayout();
+        row->setSpacing(14);
+        auto* labels = new QVBoxLayout();
+        labels->setSpacing(5);
+        auto* name = new QLabel(title, this);
+        name->setObjectName(QStringLiteral("settingsRowTitle"));
+        labels->addWidget(name);
+        auto* hint = new QLabel(description, this);
+        hint->setObjectName(QStringLiteral("settingsRowDesc"));
+        hint->setWordWrap(true);
+        labels->addWidget(hint);
+        row->addLayout(labels, 1);
+        layout->addLayout(row);
+        return row;
+    };
 
-    auto* concurrency_row = new QHBoxLayout;
-    concurrency_row->setSpacing(8);
+    auto* concurrency_row = add_global_row(
+        tr("并发请求数"), tr("同时向几个站点发起搜索；超出的站点排队等待"));
     auto* concurrency_spin = new QSpinBox(this);
     concurrency_spin->setObjectName("searchConcurrencySpin");
     concurrency_spin->setRange(1, 16);
     concurrency_spin->setValue(settings.parallel_requests);
     concurrency_spin->setMaximumWidth(90);
-    concurrency_spin->setToolTip(
-        tr("同时向几个站点发起搜索；超出的站点排队等待"));
-    concurrency_row->addWidget(concurrency_spin);
-    concurrency_row->addStretch();
-    global_form->addRow(tr("并发请求数"), concurrency_row);
+    concurrency_row->addWidget(concurrency_spin, 0, Qt::AlignVCenter);
 
-    auto* timeout_row = new QHBoxLayout;
-    timeout_row->setSpacing(8);
+    auto* timeout_row = add_global_row(
+        tr("超时时间"), tr("单个站点请求的超时时间"));
     auto* timeout_spin = new QSpinBox(this);
     timeout_spin->setObjectName("searchTimeoutSpin");
     timeout_spin->setRange(1, 300);
     timeout_spin->setSuffix(tr(" 秒"));
     timeout_spin->setValue(settings.timeout_seconds);
     timeout_spin->setMaximumWidth(110);
-    timeout_spin->setToolTip(tr("单个站点请求的超时时间"));
-    timeout_row->addWidget(timeout_spin);
-    timeout_row->addStretch();
-    global_form->addRow(tr("超时时间"), timeout_row);
+    timeout_row->addWidget(timeout_spin, 0, Qt::AlignVCenter);
 
-    auto* proxy_row = new QHBoxLayout;
-    proxy_row->setSpacing(8);
-    auto* proxy_check = new QCheckBox(tr("启用"), this);
+    auto* proxy_row = add_global_row(
+        tr("出站代理"), tr("启用后经指定 HTTP 代理访问资源站"));
+    auto* proxy_check = new ui::SwitchButton(this);
     proxy_check->setObjectName("searchProxyCheck");
+    proxy_check->setAccessibleName(tr("启用出站代理"));
     proxy_check->setChecked(settings.proxy_enabled);
-    proxy_row->addWidget(proxy_check);
+    proxy_row->addWidget(proxy_check, 0, Qt::AlignVCenter);
 
     auto* proxy_host = new QLineEdit(this);
     proxy_host->setObjectName("searchProxyHostEdit");
@@ -110,10 +127,7 @@ QWidget* SettingsPage::create_search_engines_section_widget()
     proxy_port->setMaximumWidth(110);
     proxy_port->setValue(settings.proxy_port);
     proxy_port->setEnabled(settings.proxy_enabled);
-    proxy_row->addWidget(proxy_port);
-    global_form->addRow(tr("出站代理"), proxy_row);
-
-    layout->addLayout(global_form);
+    proxy_row->addWidget(proxy_port, 0, Qt::AlignVCenter);
 
     const auto persist_global = [this, concurrency_spin, timeout_spin,
                                  proxy_check, proxy_host, proxy_port]() {

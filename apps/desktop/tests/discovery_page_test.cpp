@@ -586,6 +586,46 @@ TEST_F(DiscoveryPageTest, SniffResourcesClearHistoryRemovesAllRows)
     EXPECT_EQ(table->rowCount(), 0);
 }
 
+// UIP-023：资源站设置卡改名后，发现页空态指引应指向「资源站」页签
+TEST_F(DiscoveryPageTest, EnginesEmptyStatePointsAtSettingsResourceTab)
+{
+    const QString path = QString::fromStdString(
+        falcon::desktop::SearchEngineCatalog::default_path());
+    QFile original_file(path);
+    ASSERT_TRUE(original_file.open(QIODevice::ReadOnly));
+    const QByteArray original = original_file.readAll();
+    original_file.close();
+
+    QFile file(path);
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text));
+    file.write(R"json({"search_engines": [
+      {"name": "Alpha", "base_url": "https://alpha.example", "search_path": "/s",
+       "response_format": "json", "enabled": false, "delay_ms": 1200, "weight": 1.0,
+       "params": {}, "selectors": {}, "headers": {}}]})json");
+    file.close();
+
+    {
+        falcon::desktop::DiscoveryPage page;
+        page.show();
+        QApplication::processEvents();
+        auto* summary = page.findChild<QPushButton*>(QStringLiteral("engineSummary"));
+        ASSERT_NE(summary, nullptr);
+        summary->click();
+        QApplication::processEvents();
+        auto* empty = page.findChild<QLabel*>(QStringLiteral("engineEmptyState"));
+        ASSERT_NE(empty, nullptr);
+        EXPECT_TRUE(empty->isVisible());
+        EXPECT_TRUE(empty->text().contains(QStringLiteral("「资源站」页签")))
+            << empty->text().toStdString();
+    }
+
+    // Restore the shared fixture so later tests still see two enabled engines.
+    QFile restore(path);
+    ASSERT_TRUE(restore.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text));
+    restore.write(original);
+    restore.close();
+}
+
 } // namespace falcon::desktop
 
 int main(int argc, char** argv)

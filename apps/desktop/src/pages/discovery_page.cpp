@@ -743,7 +743,7 @@ void DiscoveryPage::refresh_engines_section()
     if (!loaded || enabled == 0) {
         if (engines_grid_) engines_grid_->hide();
         if (engines_empty_) {
-            engines_empty_->setText(tr("未启用任何资源站。请在设置页「资源搜索」组添加并启用搜索引擎。"));
+            engines_empty_->setText(tr("未启用任何资源站。请在设置页「资源站」页签添加并启用搜索引擎。"));
             engines_empty_->show();
         }
         return;
@@ -930,7 +930,7 @@ void DiscoveryPage::perform_search()
         results_table_->setRowCount(0);
         current_results_.clear();
         status_label_->setText(
-            tr("未启用任何搜索引擎，请在设置页「资源搜索」组启用（engines.json）。"));
+            tr("未启用任何搜索引擎，请在设置页「资源站」页签启用（engines.json）。"));
         result_count_label_->clear();
         return;
     }
