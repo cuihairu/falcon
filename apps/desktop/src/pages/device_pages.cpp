@@ -549,41 +549,22 @@ void AirdropPage::build_content()
     send_layout->addLayout(grid);
 
 
-    // 接收方：已配对设备逐台列出、单选；传输请求只发给选中的一台
-    const QVector<PairedDevice> devices = effective_paired_devices();
-    auto* receivers_card = section_card(tr("接收方 · 已配对设备"), this);
-    auto* receivers_layout = qobject_cast<QVBoxLayout*>(receivers_card->layout());
-    if (devices.isEmpty()) {
-        auto* empty = new QLabel(tr("暂无已配对设备——去「跨设备」页生成传送码，"
-                                    "或在另一台设备上扫码配对。"), receivers_card);
-        empty->setObjectName("summaryCaption");
-        empty->setWordWrap(true);
-        receivers_layout->addWidget(empty);
-    } else {
-        // 刷新后选中仍有效：选中的设备已被移除则清空选中
-        bool selected_alive = false;
-        for (const PairedDevice& device : devices) {
-            if (device.id == selected_device_id_) {
-                selected_alive = true;
-            }
-        }
-        if (!selected_alive) {
-            selected_device_id_.clear();
-        }
-        for (const PairedDevice& device : devices) {
-            auto* row = new QPushButton(receivers_card);
-            row->setCheckable(true);
-            row->setChecked(device.id == selected_device_id_);
-            row->setText(QStringLiteral("▣  %1 · %2").arg(device.name, device.platform)
-                         + (device.online ? tr("　在线") : tr("　离线")));
-            row->setObjectName("deviceRow");
-            row->setProperty(kIdProperty, device.id);
-            connect(row, &QPushButton::clicked, this, &AirdropPage::on_device_selected);
-            receivers_layout->addWidget(row);
-        }
-    }
-    auto* nearby_card = section_card(tr("附近候选 · 尚未配对"), this);
+    // 附近候选卡头右侧带「查看全部设备 ›」ghost 入口（原型跳 nearby 页）
+    auto* nearby_card = section_card({}, this);
     auto* nearby_layout = qobject_cast<QVBoxLayout*>(nearby_card->layout());
+    auto* nearby_header = new QHBoxLayout();
+    auto* nearby_title = new QLabel(tr("附近候选 · 尚未配对"), nearby_card);
+    nearby_title->setObjectName("sectionTitle");
+    nearby_header->addWidget(nearby_title, 1);
+    auto* view_all = new QPushButton(tr("查看全部设备 ›"), nearby_card);
+    view_all->setObjectName("viewAllDevicesButton");
+    view_all->setCursor(Qt::PointingHandCursor);
+    view_all->setFlat(true);
+    connect(view_all, &QPushButton::clicked, this, [this] {
+        emit view_all_devices_requested();
+    });
+    nearby_header->addWidget(view_all);
+    nearby_layout->addLayout(nearby_header);
     nearby_layout->addWidget(new QLabel(
         tr("发现结果只代表局域网公告，不能授予信任。请先完成配对，或使用一次性会话。"),
         nearby_card));
@@ -641,8 +622,39 @@ void AirdropPage::build_content()
     }
 
 
-    auto* transfer_card = section_card(tr("传送文件"), this);
+    // 发送文件：接收方单选行与发送钮同卡（原型 index.html 主发送区）
+    auto* transfer_card = section_card(tr("发送文件"), this);
     auto* transfer_layout = qobject_cast<QVBoxLayout*>(transfer_card->layout());
+    const QVector<PairedDevice> devices = effective_paired_devices();
+    if (devices.isEmpty()) {
+        auto* empty = new QLabel(tr("暂无已配对设备——去「跨设备」页生成传送码，"
+                                    "或在另一台设备上扫码配对。"), transfer_card);
+        empty->setObjectName("summaryCaption");
+        empty->setWordWrap(true);
+        transfer_layout->addWidget(empty);
+    } else {
+        // 刷新后选中仍有效：选中的设备已被移除则清空选中
+        bool selected_alive = false;
+        for (const PairedDevice& device : devices) {
+            if (device.id == selected_device_id_) {
+                selected_alive = true;
+            }
+        }
+        if (!selected_alive) {
+            selected_device_id_.clear();
+        }
+        for (const PairedDevice& device : devices) {
+            auto* row = new QPushButton(transfer_card);
+            row->setCheckable(true);
+            row->setChecked(device.id == selected_device_id_);
+            row->setText(QStringLiteral("▣  %1 · %2").arg(device.name, device.platform)
+                         + (device.online ? tr("　在线") : tr("　离线")));
+            row->setObjectName("deviceRow");
+            row->setProperty(kIdProperty, device.id);
+            connect(row, &QPushButton::clicked, this, &AirdropPage::on_device_selected);
+            transfer_layout->addWidget(row);
+        }
+    }
     send_button_ = new QPushButton(tr("选择文件和接收设备"), transfer_card);
     connect(send_button_, &QPushButton::clicked, this, &AirdropPage::on_send_file_clicked);
     transfer_layout->addWidget(send_button_);
@@ -710,7 +722,6 @@ void AirdropPage::build_content()
         }
     }
     content->addWidget(transfer_card);
-    content->addWidget(receivers_card);
     content->addWidget(send_card);
     content->addWidget(session_card);
     update_send_enabled();

@@ -2998,6 +2998,59 @@ TEST(CrossDeviceSyncLayout, FriendMessageSyncRequiresSignIn)
         QStringLiteral("friend_messages"), false);
 }
 
+// UIP-042：附近设备卡头「查看全部设备 ›」导航到 nearby 页
+// UIP-042：接收方单选行与发送钮合并在同一张「发送文件」卡
+TEST(AirdropSendArea, ReceiverRowsAndSendButtonShareOneCard)
+{
+    falcon::desktop::proto::AirdropPage page;
+    falcon::desktop::PairedDevice pd;
+    pd.id = QStringLiteral("p1");
+    pd.name = QStringLiteral("主机A");
+    pd.platform = QStringLiteral("windows");
+    pd.online = true;
+    page.set_paired_devices({pd});
+    page.show();
+    QApplication::processEvents();
+
+    QWidget* send_card = nullptr;
+    for (auto* label : page.findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("发送文件")) send_card = label->parentWidget();
+    }
+    ASSERT_NE(send_card, nullptr) << "应有「发送文件」卡";
+    const auto rows = send_card->findChildren<QPushButton*>(QStringLiteral("deviceRow"));
+    ASSERT_EQ(rows.size(), 1) << "接收方单选行应在发送文件卡内";
+    QPushButton* send = nullptr;
+    for (auto* button : send_card->findChildren<QPushButton*>()) {
+        if (button->text() == QStringLiteral("选择文件和接收设备")) send = button;
+    }
+    ASSERT_NE(send, nullptr) << "发送钮应在同一张卡内";
+}
+
+TEST(MainWindowFeatureFlags, AirdropViewAllDevicesNavigatesToNearby)
+{
+    falcon::desktop::MainWindow window;
+    window.show();
+    settle(window);
+    auto* airdrop = window.findChild<falcon::desktop::proto::AirdropPage*>();
+    ASSERT_NE(airdrop, nullptr);
+    auto* button = airdrop->findChild<QPushButton*>(QStringLiteral("viewAllDevicesButton"));
+    ASSERT_NE(button, nullptr) << "附近候选卡头应有「查看全部设备 ›」入口";
+    int emits = 0;
+    QObject::connect(airdrop, &falcon::desktop::proto::AirdropPage::view_all_devices_requested,
+                     [&emits] { ++emits; });
+    button->click();
+    QApplication::processEvents();
+    EXPECT_EQ(emits, 1);
+    bool nearby_visible = false;
+    for (auto* widget : window.findChildren<QWidget*>()) {
+        if (widget->property("route").toString() == QStringLiteral("nearby")
+            && widget->isVisible())
+            nearby_visible = true;
+    }
+    EXPECT_TRUE(nearby_visible) << "点击后应导航到 nearby 页";
+    ::MainWindowTestPeer::quit(window);
+}
+
 TEST(MainWindowFeatureFlags, GlobalSearchFocusShowsEmptyHintAndLinkActionsAndBottomRow)
 {
     falcon::desktop::MainWindow window;

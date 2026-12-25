@@ -1839,6 +1839,8 @@ void MainWindow::create_pages()
     auto* airdrop_page = new proto::AirdropPage(this);
     airdrop_page->setProperty("route", "airdrop");
     content_stack_->addWidget(airdrop_page);
+    connect(airdrop_page, &proto::AirdropPage::view_all_devices_requested,
+            this, [this]() { open_workspace_page(QStringLiteral("nearby")); });
     connect(airdrop_page, &proto::AirdropPage::choose_local_file_requested, this, [this](const QString& preferred_device_id) {
         if (!daemon_is_loopback()) {
             QMessageBox::warning(this, tr("隔空传送"), tr("发送本机文件需要在本机运行 daemon。"));

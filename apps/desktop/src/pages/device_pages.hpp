@@ -130,6 +130,8 @@ signals:
     /** UI-SEND-002：请求打开一次性会话码展示（purpose=session 的码） */
     void session_code_requested();
     void pair_candidate_requested(const QString& name, const QString& endpoint);
+    /// Nearby card header entry: jump to the nearby page (UIP-042)
+    void view_all_devices_requested();
     /** UI-SEND-005：对收到的链接请求新建下载（主窗口接添加下载对话框，
      *  URL 预填、用户确认后下发——可选，不自动建任务） */
     void create_download_requested(const QString& url);
