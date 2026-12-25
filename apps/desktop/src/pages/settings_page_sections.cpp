@@ -1065,7 +1065,7 @@ QWidget* SettingsPage::create_appearance_section_widget()
     current_theme_label_->hide();
     auto* view_row = make_row(tr("任务列表视图"), QString());
     view_row->addWidget(make_segments(task_view_buttons_, task_view_combo_,
-                                      {tr("卡片"), tr("列表")}));
+                                      {tr("卡片视图（默认）"), tr("列表视图")}));
     connect(theme_family_combo_, &QComboBox::currentIndexChanged, this,
             [this](int index) { emit theme_family_changed(index); });
     connect(theme_mode_combo_, &QComboBox::currentIndexChanged, this,

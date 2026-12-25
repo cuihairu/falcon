@@ -840,6 +840,26 @@ TEST(SettingsFeatureFlags, StorageCardOwnsDownloadDirAndNodeEntry)
     EXPECT_EQ(node_emits, 1) << "入口点击应发出 storage_nodes_requested";
 }
 
+// 分段文案回归（差异 67 已修后又被 93f68ce3 回退）：任务列表视图分段保留后缀
+TEST(SettingsFeatureFlags, ViewSegmentedKeepsPrototypeLabels)
+{
+    falcon::desktop::SettingsPage page;
+    settle(page);
+
+    const auto groups = page.findChildren<QGroupBox*>();
+    const auto view_it = std::find_if(groups.begin(), groups.end(), [](QGroupBox* group) {
+        return group->title() == QStringLiteral("外观");
+    });
+    ASSERT_NE(view_it, groups.end());
+    const auto view_buttons = (*view_it)->findChildren<QPushButton*>();
+    const auto labels = std::find_if(view_buttons.begin(), view_buttons.end(),
+        [](QPushButton* button) { return button->text() == QStringLiteral("卡片视图（默认）"); });
+    ASSERT_NE(labels, view_buttons.end()) << "卡片视图分段应保留（默认）后缀";
+    const auto alt = std::find_if(view_buttons.begin(), view_buttons.end(),
+        [](QPushButton* button) { return button->text() == QStringLiteral("列表视图"); });
+    ASSERT_NE(alt, view_buttons.end());
+}
+
 TEST(SettingsFeatureFlags, CheckboxesRoundTripAndEmit)
 {
     falcon::desktop::SettingsPage page;
