@@ -1686,6 +1686,46 @@ TEST(MainWindowFeatureFlags, CompletionActionLivesInNotificationAndNotifiesByDef
     }
 }
 
+// UIP-077：磁力来源文案、单卡行与星标收藏态切换
+TEST(MyLibraryPageHeader, MagnetSourceSharedCardAndStarToggle)
+{
+    QSettings().remove(QStringLiteral("favorites/paths"));
+    falcon::desktop::proto::MyLibraryPage page;
+    page.resize(960, 640);
+    falcon::daemon::rpc::TaskSnapshot magnet;
+    magnet.id = 3001;
+    magnet.url = "magnet:?xt=urn:btih:abc";
+    magnet.output_path = "/downloads/movie.mp4";
+    magnet.status = falcon::TaskStatus::Completed;
+    magnet.total_bytes = 4096;
+    falcon::daemon::rpc::TaskSnapshot exe = magnet;
+    exe.id = 3002;
+    exe.url = "https://example.com/setup.exe";
+    exe.output_path = "/downloads/setup.exe";
+    page.update_tasks({magnet, exe});
+    settle(page);
+
+    bool saw_magnet = false;
+    for (auto* label : page.findChildren<QLabel*>()) {
+        if (label->text().contains(QStringLiteral("磁力链接"))) saw_magnet = true;
+    }
+    EXPECT_TRUE(saw_magnet) << "磁力来源应显示「磁力链接」";
+    EXPECT_EQ(page.findChildren<QFrame*>(QStringLiteral("searchFilterCard")).size(), 1)
+        << "所有行应同包一张卡";
+    EXPECT_EQ(page.findChildren<QFrame*>(QStringLiteral("settingsRowSeparator")).size(), 1)
+        << "两行之间一条分隔线，末行不加";
+
+    auto* star = page.findChild<QPushButton*>(QStringLiteral("libraryStarButton"));
+    ASSERT_NE(star, nullptr);
+    EXPECT_FALSE(star->property("favorited").toBool());
+    EXPECT_EQ(star->toolTip(), QStringLiteral("收藏"));
+    star->click();
+    QApplication::processEvents();
+    EXPECT_TRUE(star->property("favorited").toBool());
+    EXPECT_EQ(star->toolTip(), QStringLiteral("取消收藏"));
+    QSettings().remove(QStringLiteral("favorites/paths"));
+}
+
 // UIP-076：我的资源页头搜索 + 无刷新钮 + 带计数分类药丸
 TEST(MyLibraryPageHeader, HeaderSearchAndCountedCategoryPills)
 {
@@ -1751,8 +1791,8 @@ TEST(MyLibraryPageFingerprint, IdenticalSnapshotsDoNotRebuildRowWidgets)
     page.update_tasks({t1, t2});
     const auto rows_of = [&]() {
         QList<QWidget*> out;
-        for (auto* frame : page.findChildren<QFrame*>(QStringLiteral("searchFilterCard"))) {
-            out.append(frame);
+        for (auto* row : page.findChildren<QWidget*>(QStringLiteral("libraryRow"))) {
+            out.append(row);
         }
         return out;
     };

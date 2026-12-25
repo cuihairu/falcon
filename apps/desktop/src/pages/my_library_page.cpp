@@ -13,6 +13,7 @@
 #include <QDesktopServices>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QStyle>
 #include <QPushButton>
 #include <QCryptographicHash>
 #include <QSettings>
@@ -41,7 +42,11 @@ void set_favorite(const QString& path, bool on)
 
 QString source_host(const std::string& url)
 {
-    const QString host = QUrl(QString::fromStdString(url)).host();
+    const QUrl parsed(QString::fromStdString(url));
+    // Magnet links have no host; the prototype labels the source explicitly.
+    if (parsed.scheme().compare(QStringLiteral("magnet"), Qt::CaseInsensitive) == 0)
+        return QObject::tr("磁力链接");
+    const QString host = parsed.host();
     return host.isEmpty() ? QObject::tr("本地") : host;
 }
 
@@ -169,8 +174,8 @@ QWidget* MyLibraryPage::make_row(const falcon::daemon::rpc::TaskSnapshot& task)
     const QString suffix = info.suffix().toLower();
     const auto category = library_category_of(suffix);
 
-    auto* row = new QFrame(this);
-    row->setObjectName("searchFilterCard");
+    auto* row = new QWidget(this);
+    row->setObjectName("libraryRow");
     auto* layout = new QHBoxLayout(row);
     layout->setContentsMargins(14, 10, 14, 10);
     layout->setSpacing(12);
@@ -200,19 +205,26 @@ QWidget* MyLibraryPage::make_row(const falcon::daemon::rpc::TaskSnapshot& task)
         layout->addWidget(play);
     }
 
-    auto* locate = ui::button(tr("打开文件夹"), row, "smButton");
+    auto* locate = ui::button(tr("打开文件夹"), row, "libraryGhostAction");
     connect(locate, &QPushButton::clicked, this, [path] {
         // QDesktopServices 打开所在目录（Explorer/Finder 选中由平台决定）
         QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
     });
     layout->addWidget(locate);
 
-    auto* star = ui::button(favorite_paths().contains(path) ? tr("★") : tr("☆"), row, "smButton");
-    star->setToolTip(tr("收藏到我的收藏"));
+    const bool favorited = favorite_paths().contains(path);
+    auto* star = ui::button(favorited ? tr("★") : tr("☆"), row, "libraryStarButton");
+    star->setProperty("favorited", favorited);
+    star->setToolTip(favorited ? tr("取消收藏") : tr("收藏"));
     connect(star, &QPushButton::clicked, this, [this, star, path] {
         const bool on = !favorite_paths().contains(path);
         set_favorite(path, on);
         star->setText(on ? tr("★") : tr("☆"));
+        star->setProperty("favorited", on);
+        star->setToolTip(on ? tr("取消收藏") : tr("收藏"));
+        // Property-based QSS needs a re-polish to repaint the accent colour.
+        star->style()->unpolish(star);
+        star->style()->polish(star);
     });
     layout->addWidget(star);
     return row;
@@ -246,13 +258,33 @@ void MyLibraryPage::rebuild()
     const QString term = query_ ? query_->text().trimmed() : QString();
     const auto favorites = favorite_paths();
     int shown = 0;
+    std::vector<falcon::daemon::rpc::TaskSnapshot> rows;
     for (const auto& task : completed_) {
         const QFileInfo info(QString::fromStdString(task.output_path));
         const auto category = library_category_of(info.suffix().toLower());
         if (category_ != 0 && static_cast<int>(category) != category_) continue;
         if (!term.isEmpty() && !info.fileName().contains(term, Qt::CaseInsensitive)) continue;
-        list_->addWidget(make_row(task));
-        ++shown;
+        rows.push_back(task);
+    }
+    if (!rows.empty()) {
+        // One shared section card; a divider separates rows but never trails
+        // the last one (prototype .section-card rows).
+        auto* card = new QFrame(this);
+        card->setObjectName("searchFilterCard");
+        auto* card_layout = new QVBoxLayout(card);
+        card_layout->setContentsMargins(0, 0, 0, 0);
+        card_layout->setSpacing(0);
+        for (size_t i = 0; i < rows.size(); ++i) {
+            if (i > 0) {
+                auto* divider = new QFrame(card);
+                divider->setObjectName("settingsRowSeparator");
+                divider->setFixedHeight(1);
+                card_layout->addWidget(divider);
+            }
+            card_layout->addWidget(make_row(rows[i]));
+            ++shown;
+        }
+        list_->addWidget(card);
     }
     if (!shown) {
         auto* empty = ui::label(term.isEmpty() && category_ == 0

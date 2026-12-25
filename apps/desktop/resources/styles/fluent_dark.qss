@@ -1389,6 +1389,20 @@ QPushButton#quietAction, QPushButton#sourceAction {
 }
 QPushButton#sourceAction { color: {{accent}}; font-size: 13px; }
 QPushButton#quietAction:hover, QPushButton#sourceAction:hover { background: {{accent_soft}}; }
+
+/* My-library rows: transparent ghost actions and accent star state */
+QPushButton#libraryGhostAction, QPushButton#libraryStarButton {
+    background: transparent;
+    border: none;
+    padding: 4px 8px;
+    color: {{text_secondary}};
+}
+QPushButton#libraryGhostAction:hover, QPushButton#libraryStarButton:hover {
+    background: {{hover_bg}};
+}
+QPushButton#libraryStarButton[favorited="true"] {
+    color: {{accent}};
+}
 QPushButton#quietAction:focus, QPushButton#sourceAction:focus { border-color: {{accent}}; }
 QPushButton#downloadState {
     min-height: 21px;
