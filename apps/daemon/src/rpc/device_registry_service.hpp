@@ -26,7 +26,7 @@
  * @date 2026-12-05
  */
 
-#include "falcon/protocols/net/device_group.hpp"
+#include "rpc/connects_group_store.hpp"
 #include "falcon/protocols/net/device_permission.hpp"
 
 #include <cstdint>
@@ -107,7 +107,7 @@ private:
 
     std::string store_path_;
     std::function<std::int64_t()> now_;
-    falcon::net::DeviceGroupStore groups_;
+    ConnectsGroupStore groups_;
     falcon::net::DevicePermissionStore permissions_;
     mutable std::mutex file_mutex_;  ///< mutable：groups() 快照入口不落盘，仅串行化落盘/重读
 };

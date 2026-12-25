@@ -296,6 +296,44 @@ TEST_F(DeviceRegistryTest, RemoteApplyPersistsAppliedOnly)
 }
 
 /* ------------------------------------------------------------------ */
+/* DLC-107d：移除设备不能经旧组通道记录重新加入（connects 序号门）        */
+/* ------------------------------------------------------------------ */
+
+TEST_F(DeviceRegistryTest, RemovedDeviceCannotRejoinViaOldChannelRecord)
+{
+    DeviceRegistryService registry(path_, fixed_clock());
+    const auto home = registry.create_group("home", alice_, "Alice");
+    falcon::net::GroupMember bob;
+    bob.device_id = bob_;
+    bob.name = "Bob";
+    const auto add_bob = registry.add_member(home.group_id, bob, alice_);
+    registry.remove_member(home.group_id, bob_, alice_);
+    falcon::net::DeviceGroupState after;
+    ASSERT_TRUE(registry.group_snapshot(home.group_id, after));
+    ASSERT_EQ(1u, after.members.size());
+
+    // Replaying the original add record (old version) is rejected.
+    falcon::net::GroupChange replay = add_bob;
+    EXPECT_EQ(falcon::net::ApplyChangeStatus::kDuplicate,
+              registry.apply_group_change(replay));
+    ASSERT_TRUE(registry.group_snapshot(home.group_id, after));
+    EXPECT_EQ(1u, after.members.size()) << "removed device must not rejoin via replay";
+
+    // A fresh record at the current version re-adds Bob honestly.
+    falcon::net::GroupChange readd = add_bob;
+    readd.version = after.version + 1;
+    EXPECT_EQ(falcon::net::ApplyChangeStatus::kApplied,
+              registry.apply_group_change(readd));
+    ASSERT_TRUE(registry.group_snapshot(home.group_id, after));
+    EXPECT_EQ(2u, after.members.size());
+
+    // 重启恢复：成员表副本落盘恢复
+    DeviceRegistryService restarted(path_, fixed_clock());
+    ASSERT_EQ(1u, restarted.groups().size());
+    EXPECT_EQ(2u, restarted.groups()[0].members.size());
+}
+
+/* ------------------------------------------------------------------ */
 /* 能力串四门往返                                                        */
 /* ------------------------------------------------------------------ */
 

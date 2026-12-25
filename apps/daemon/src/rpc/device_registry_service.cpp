@@ -161,6 +161,12 @@ DeviceRegistryService::DeviceRegistryService(std::string store_path,
     , groups_(now_)
     , permissions_(now_)
 {
+    // DLC-107d: signing identity for locally issued group records (connects).
+    falcon::connects::IdentityLoadResult identity_result;
+    if (falcon::connects::load_or_create_identity(store_path_ + ".identity",
+                                                  identity_result)) {
+        groups_.set_identity(identity_result.identity);
+    }
     load();
 }
 
