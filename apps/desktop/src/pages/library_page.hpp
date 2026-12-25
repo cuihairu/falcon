@@ -29,6 +29,8 @@ signals:
     void route_changed(const QString& route);
     /// Header cross-route request (UIP-047: routed to MainWindow::open_workspace_page for unified login guard)
     void navigate_requested(const QString& route, const QString& author, int section);
+    /// Other's profile "message" entry carries the author id (UIP-053)
+    void chat_requested(const QString& author_id);
 
 private:
     void render();

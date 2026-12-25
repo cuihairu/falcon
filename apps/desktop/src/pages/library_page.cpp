@@ -164,6 +164,8 @@ void LibraryPage::open(const QString& route, const QString& author, int section)
             });
             action(line, tr("发布资源"), [this] { publish({}); }, "primaryButton");
         } else {
+            // Other's profile: primary "message" action, prototype catalog.js.
+            action(line, tr("发消息"), [this, author] { emit chat_requested(author); }, "primaryButton");
             action(line, values(scope_ + "following").contains(author) ? tr("取消关注") : tr("关注"),
                    [this, author] { toggle(scope_ + "following", author); open("profile", author); });
             action(line, tr("返回目录"), [this] { open("catalog"); });

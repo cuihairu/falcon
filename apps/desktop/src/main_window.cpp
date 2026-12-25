@@ -1948,6 +1948,25 @@ void MainWindow::create_pages()
             [this](const QString& route, const QString& author, int section) {
                 open_workspace_page(route, author, section);
             });
+    connect(library_, &LibraryPage::chat_requested, this,
+            [this](const QString& author_id) {
+                // UIP-053: messaging is an account feature; signed-out users get
+                // the login dialog, otherwise the contact is selected directly.
+                if (!settings_page_ || !settings_page_->is_account_feature_enabled()
+                    || !account_client_ || !account_client_->is_signed_in()) {
+                    open_login_dialog();
+                    return;
+                }
+                QList<FriendUser> contacts = messages_->contacts();
+                for (const auto& local : LocalStore::instance().friends()) {
+                    bool found = false;
+                    for (const auto& c : contacts) if (c.falcon_id == local.id) { found = true; break; }
+                    if (!found) contacts.append(FriendUser{local.id, local.name, false});
+                }
+                messages_->set_contacts(contacts);
+                open_workspace_page("messages");
+                messages_->select_contact(author_id);
+            });
     connect(library_, &LibraryPage::route_changed, this, [this](const QString& route) {
         if (content_stack_->currentWidget() == library_)
             side_bar_->select_page(route == "catalog" || route == "resource" ? QString("discovery") : route);

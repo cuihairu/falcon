@@ -3059,6 +3059,27 @@ TEST(MainWindowFeatureFlags, MessagesSendFilePreselectsContactReceiver)
     falcon::desktop::LocalStore::instance().remove_paired_device(QStringLiteral("dev-msg-1"));
 }
 
+// UIP-053：他人个人主页有 primary「发消息」并携带作者 id
+TEST(LibraryProfilePage, OtherProfileHasPrimaryMessageButtonEmittingAuthor)
+{
+    falcon::desktop::LibraryPage page;
+    page.show();
+    settle(page);
+    page.open(QStringLiteral("profile"), QStringLiteral("author-1"));
+    QApplication::processEvents();
+    QPushButton* chat = nullptr;
+    for (auto* button : page.findChildren<QPushButton*>()) {
+        if (button->text() == QStringLiteral("发消息")) chat = button;
+    }
+    ASSERT_NE(chat, nullptr) << "他人主页应有「发消息」";
+    EXPECT_EQ(chat->objectName(), QStringLiteral("primaryButton"));
+    QString got;
+    QObject::connect(&page, &falcon::desktop::LibraryPage::chat_requested,
+                     [&got](const QString& id) { got = id; });
+    chat->click();
+    EXPECT_EQ(got, QStringLiteral("author-1"));
+}
+
 TEST(MainWindowFeatureFlags, AirdropViewAllDevicesNavigatesToNearby)
 {
     falcon::desktop::MainWindow window;
