@@ -317,6 +317,9 @@ void SpeedFloatWidget::setup_ui()
 
     card_ = new QFrame(this);
     card_->setObjectName("speedFloatCard");
+    // Detail form is exactly this card, so hover must be tracked on it (the
+    // top-level Enter/Leave alone is unreliable across child widgets).
+    card_->installEventFilter(this);
     add_shadow(card_, 12);
     canvas->addWidget(card_);
     auto* body = new QVBoxLayout(card_);
@@ -777,7 +780,12 @@ void SpeedFloatWidget::show_hover_detail()
             hover_popup_);
         name->setObjectName("floatDownload");
         top->addWidget(name, 1);
-        auto* speed = new QLabel(format_speed(task.speed), hover_popup_);
+        // Prototype prints "57% . 10.7 MB/s" on the row's right side.
+        auto* speed = new QLabel(
+            QStringLiteral("%1% · %2")
+                .arg(qRound(qBound(0.0, task.progress, 1.0) * 100.0))
+                .arg(format_speed(task.speed)),
+            hover_popup_);
         speed->setObjectName("floatUpload");
         top->addWidget(speed);
         row->addLayout(top);
@@ -790,6 +798,20 @@ void SpeedFloatWidget::show_hover_detail()
         row->addWidget(bar);
         hover_rows_->addLayout(row);
     }
+    // Bottom divider and the aggregate row (total speed . active tasks).
+    auto* divider = new QFrame(hover_popup_);
+    divider->setObjectName("floatHoverDivider");
+    divider->setFixedHeight(1);
+    hover_rows_->addWidget(divider);
+    std::uint64_t total_speed = 0;
+    for (const auto& task : task_list_) total_speed += task.speed;
+    auto* total = new QLabel(
+        tr("合计 %1 · %2 个下载中任务")
+            .arg(format_speed(total_speed))
+            .arg(task_list_.size()),
+        hover_popup_);
+    total->setObjectName("floatHoverTotal");
+    hover_rows_->addWidget(total);
     if (task_list_.size() > kHoverDetailMaxTasks) {
         auto* more = new QLabel(tr("… 另 %1 个任务").arg(task_list_.size() - kHoverDetailMaxTasks),
                                 hover_popup_);
@@ -824,6 +846,8 @@ void SpeedFloatWidget::restyle_hover_popup()
         "#speedFloatCard { background: %1; border: 1px solid %2; border-radius: 10px; }"
         "#floatDownload, #floatUpload { color: %3; font-size: 12px; font-weight: 600; }"
         "#floatHoverMore { color: %4; font-size: 11px; }"
+        "#floatHoverTotal { color: %4; font-size: 11px; }"
+        "#floatHoverDivider { background: %2; border: none; }"
         "#floatProgressBar { background: %5; border: none; border-radius: 2px;"
         "  min-height: 4px; max-height: 4px; }"
         "#floatProgressBar::chunk { background: %6; border-radius: 2px; }")
@@ -838,6 +862,16 @@ bool SpeedFloatWidget::eventFilter(QObject* watched, QEvent* event)
         if (event->type() == QEvent::Enter || event->type() == QEvent::MouseButtonPress) {
             expand_from_dock();
             return true;
+        }
+    }
+    if (watched == card_ && card_) {
+        if (event->type() == QEvent::Enter) {
+            show_hover_detail();
+        } else if (event->type() == QEvent::Leave) {
+            // Moving onto a child widget also sends Leave; hide only when the
+            // pointer really left the card area.
+            if (!card_->rect().contains(card_->mapFromGlobal(QCursor::pos())))
+                hide_hover_detail();
         }
     }
     if (watched == compact_button_) {
@@ -896,7 +930,7 @@ void SpeedFloatWidget::enterEvent(QEnterEvent* event)
     QWidget::enterEvent(event);
     // 贴边窄条悬停展开为完整胶囊；随后按设置弹出任务明细
     expand_from_dock();
-    if (compact_) show_hover_detail();
+    show_hover_detail();
 }
 
 void SpeedFloatWidget::leaveEvent(QEvent* event)

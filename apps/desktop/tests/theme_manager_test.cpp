@@ -143,6 +143,50 @@ TEST(SpeedFloatWidgetTest, CapsuleAndDetailHaveIndependentSurfacesAndSizes)
     }
 }
 
+// UIP-033: detail form pops the same hover detail; rows carry percent and a
+// total row.
+TEST(SpeedFloatWidgetTest, HoverDetailShowsPercentAndTotalRowInDetailForm)
+{
+    falcon::desktop::SpeedFloatWidget widget;
+    widget.set_hover_detail_enabled(true);
+    widget.setCompact(false);
+    falcon::desktop::SpeedFloatWidget::TaskDetail first;
+    first.file_name = QStringLiteral("ubuntu-24.04.iso");
+    first.progress = 0.57;
+    first.speed = 11200000;
+    falcon::desktop::SpeedFloatWidget::TaskDetail second;
+    second.file_name = QStringLiteral("movie.mkv");
+    second.progress = 0.30;
+    second.speed = 3000000;
+    widget.update_task_list({first, second});
+    widget.move(40, 40);
+    widget.show();
+    QApplication::processEvents();
+
+    QEnterEvent enter(QPointF(5, 5), QPointF(5, 5), QPointF(45, 45));
+    QApplication::sendEvent(&widget, &enter);
+    QApplication::processEvents();
+
+    QWidget* popup = nullptr;
+    for (auto* candidate : QApplication::topLevelWidgets()) {
+        if (candidate->objectName() == QStringLiteral("speedFloatHoverPopup"))
+            popup = candidate;
+    }
+    ASSERT_NE(popup, nullptr) << "详情态也应弹出悬停明细";
+    EXPECT_TRUE(popup->isVisible());
+    const auto right_labels = popup->findChildren<QLabel*>(QStringLiteral("floatUpload"));
+    ASSERT_EQ(right_labels.size(), 2);
+    EXPECT_TRUE(right_labels.at(0)->text().startsWith(QStringLiteral("57% · ")))
+        << right_labels.at(0)->text().toStdString();
+    EXPECT_TRUE(right_labels.at(0)->text().endsWith(QStringLiteral("MB/s")))
+        << right_labels.at(0)->text().toStdString();
+    auto* total = popup->findChild<QLabel*>(QStringLiteral("floatHoverTotal"));
+    ASSERT_NE(total, nullptr);
+    EXPECT_TRUE(total->text().contains(QStringLiteral("合计"))) << total->text().toStdString();
+    EXPECT_TRUE(total->text().contains(QStringLiteral("2 个下载中任务")))
+        << total->text().toStdString();
+}
+
 TEST(SpeedFloatWidgetTest, DraggingCapsuleNeverExpandsIt)
 {
     SpeedFloatWidget widget;
