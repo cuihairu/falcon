@@ -155,8 +155,11 @@ private:
         title_row->setSpacing(8);
         title_row->addWidget(ui::label(name, row_widget, "sectionTitle"));
         if (!badge.isEmpty()) {
-            // 来源徽标（内置 / 第三方）
-            auto* chip = ui::label(QStringLiteral("〔%1〕").arg(badge), row_widget, "workspaceMeta");
+            // Source capsule, the prototype's <span class="tag info"> chip.
+            auto* chip = ui::label(badge, row_widget, "pluginTag");
+            chip->setProperty("tagRole",
+                               badge == tr("内置") ? "info"
+                               : badge == tr("官方") ? "accent" : "default");
             title_row->addWidget(chip);
         }
         title_row->addStretch();

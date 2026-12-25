@@ -792,6 +792,29 @@ QLabel#tableBadge[badgeRole="muted"] {
     color: {{text_secondary}};
 }
 
+/* 插件市场来源胶囊（原型 .tag）：软底 + 同色字，复用既有软底 token */
+QLabel#pluginTag {
+    border-radius: 10px;
+    font-size: {{font_caption}}px;
+    font-weight: 600;
+    padding: 2px 9px;
+}
+
+QLabel#pluginTag[tagRole="info"] {
+    background-color: {{info_soft}};
+    color: {{info}};
+}
+
+QLabel#pluginTag[tagRole="accent"] {
+    background-color: {{accent_soft}};
+    color: {{accent}};
+}
+
+QLabel#pluginTag[tagRole="default"] {
+    background-color: {{hover_bg}};
+    color: {{text_secondary}};
+}
+
 QHeaderView {
     background: transparent;
     border: none;

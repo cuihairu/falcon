@@ -84,6 +84,26 @@ TEST(PluginMarketTest, OfficialExtensionsFilterByBrowserAndUseSeparatePackages)
     EXPECT_EQ(downloads().size(), 2);
 }
 
+// 来源徽标是原型同款软底胶囊（UIP-011），不再是「〔内置〕」灰字
+TEST(PluginMarketTest, InstalledRowsUseSoftCapsuleSourceTags)
+{
+    PluginMarket page([](const QString&) { ADD_FAILURE(); }, nullptr);
+    page.show();
+    QApplication::processEvents();
+
+    const auto capsules = page.findChildren<QLabel*>(QStringLiteral("pluginTag"));
+    ASSERT_FALSE(capsules.isEmpty()) << "已安装行应有来源胶囊徽标";
+    EXPECT_EQ(capsules.first()->text(), QStringLiteral("内置"));
+    EXPECT_EQ(capsules.first()->property("tagRole").toString(), QStringLiteral("info"));
+
+    bool bracketed = false;
+    for (auto* label : page.findChildren<QLabel*>()) {
+        if (label->text().contains(QLatin1Char('〔')))
+            bracketed = true;
+    }
+    EXPECT_FALSE(bracketed) << "〔〕灰字徽标应已移除";
+}
+
 // 事件循环自旋等待（storage_service_test 同口径：processEvents 驱动）
 bool spin_until(const std::function<bool()>& pred, int timeout_ms = 5000)
 {
