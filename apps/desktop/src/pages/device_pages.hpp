@@ -87,12 +87,16 @@ signals:
     /// 向 Falcon Daemon 节点下发任务（todo NAS-009）：主窗口弹
     /// DispatchTaskDialog 收 URL/保存目录后经 RPC 提交节点执行
     void dispatch_task_requested(const falcon::desktop::NasNode& node);
+    /// 打开节点任务面板（todo NAS-014）：主窗口弹 NasTasksDialog，
+    /// 每次请求携带本机设备签名声明，远端能力门决定是否放行
+    void open_tasks_requested(const falcon::desktop::NasNode& node);
 
 private slots:
     void on_add_node_clicked();
     void on_remove_node();
     void on_browse_node();
     void on_dispatch_node();
+    void on_open_tasks_node();
     void on_test_node_connection();
     void on_connection_tested(const QString& config_name, const QString& status,
                               const QString& message);

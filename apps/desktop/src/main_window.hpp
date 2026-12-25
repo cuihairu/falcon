@@ -226,6 +226,8 @@ private:
     /// 向 Falcon Daemon 节点下发任务（todo NAS-009）：弹 DispatchTaskDialog
     /// 收 URL/保存目录，经 Falcon JSON-RPC 提交节点执行
     void open_dispatch_task_dialog(const NasNode& node);
+    /// 打开节点任务面板（todo NAS-014）：NasTasksDialog + 签名声明客户端
+    void open_nas_tasks_panel(const NasNode& node);
     /// 执行下发（open_dispatch_task_dialog 确认后调用）：节点 RPC addUri，
     /// 结果弹窗回显（gid / 错误）
     void run_node_dispatch(const NasNode& node, const QString& url,

@@ -98,6 +98,7 @@ set(SOURCES
     src/dialogs/link_favorites_dialog.cpp
     src/dialogs/file_preview.cpp
     src/dialogs/plugin_permission_dialog.cpp
+    src/dialogs/nas_tasks_dialog.cpp
     src/utils/deep_link.cpp
     src/utils/clipboard_monitor.cpp
     src/utils/theme_manager.cpp
@@ -125,6 +126,8 @@ set(SOURCES
     src/services/secure_secret_store.cpp
     src/services/group_key_service.cpp
     src/services/market_install_service.cpp
+    src/services/nas_claim_signer.cpp
+    src/services/nas_task_client.cpp
     src/ipc/http_server.cpp
 )
 

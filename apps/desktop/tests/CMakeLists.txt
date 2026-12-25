@@ -726,6 +726,43 @@ gtest_discover_tests(falcon_desktop_market_tests
     DISCOVERY_TIMEOUT 30
 )
 
+# NAS 任务面板与设备签名声明回归测试（todo NAS-014）：声明线协议
+#（Ed25519/sha256/单次 nonce，按 daemon 强身份门语义本地验证）+
+# 任务面板行为（INasTaskClient 假替身：列表/暂停带 gid/拒绝文案/空态）。
+# 自定义 main（QApplication + offscreen 回落）。
+find_package(OpenSSL REQUIRED)
+add_executable(falcon_desktop_nas_tests
+    nas_claim_signer_test.cpp
+    nas_tasks_dialog_test.cpp
+    ../src/services/nas_claim_signer.cpp
+    ../src/services/nas_task_client.cpp
+    ../src/dialogs/nas_tasks_dialog.cpp
+)
+
+target_link_libraries(falcon_desktop_nas_tests
+    PRIVATE
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Widgets
+        Qt6::Concurrent
+        falcon_daemon_rpc_client
+        OpenSSL::Crypto
+        GTest::gtest
+        Threads::Threads
+)
+
+target_include_directories(falcon_desktop_nas_tests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/..
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+
+target_compile_features(falcon_desktop_nas_tests PRIVATE cxx_std_17)
+
+gtest_discover_tests(falcon_desktop_nas_tests
+    DISCOVERY_TIMEOUT 30
+)
+
 # 解压引擎测试（archive_extract）：不依赖页面层；libarchive 未接入时
 # 引擎代码照常编译，用例按 available() 自跳过
 add_executable(falcon_desktop_archive_tests

@@ -161,6 +161,14 @@ private:
     bool header_button_created_ = false;
     falcon::desktop::AccountClient* account_client_ = nullptr;
     falcon::desktop::SecureSecretStore* secret_store_ = nullptr;
+public:
+    /// The page-owned device identity/key service (NAS-014 reads the device
+    /// signing seed from it when opening a NAS task panel).
+    falcon::desktop::GroupKeyService* group_key_service() const {
+        return group_key_service_;
+    }
+
+private:
     falcon::desktop::GroupKeyService* group_key_service_ = nullptr;
     QTimer* cloud_sync_timer_ = nullptr;
     // 最近一次云端快照（refresh 重建控件后仍能展示）

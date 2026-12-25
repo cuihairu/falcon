@@ -32,6 +32,14 @@ public:
     QString device_id() const { return device_id_; }
     QString x25519_public_key() const { return x25519_public_b64_; }
 
+    /// 32-byte Ed25519 device signing seed (NAS-014 claim signer). Empty
+    /// until the device identity has been loaded from the secure store, and
+    /// cleared again on sign-out. The bytes are a process-local secret:
+    /// callers must treat the copy as sensitive and zero it after use.
+    std::vector<std::uint8_t> device_signing_seed() const {
+        return signing_private_key_;
+    }
+
 signals:
     void device_binding_pending(const QString& request_id,
                                 const QString& display_code);

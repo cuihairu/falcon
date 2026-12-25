@@ -1835,6 +1835,11 @@ void MainWindow::create_pages()
             this, [this](const NasNode& node) {
                 open_dispatch_task_dialog(node);
             });
+    // 打开节点任务面板（NAS-014）：任务查看/暂停/继续/移除
+    connect(nas_nodes_page, &proto::NasNodesPage::open_tasks_requested,
+            this, [this](const NasNode& node) {
+                open_nas_tasks_panel(node);
+            });
 
     auto* airdrop_page = new proto::AirdropPage(this);
     airdrop_page->setProperty("route", "airdrop");

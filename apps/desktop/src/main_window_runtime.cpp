@@ -25,6 +25,9 @@
 #include "pages/social_pages.hpp"
 #include "dialogs/add_download_dialog.hpp"
 #include "dialogs/flow_dialogs.hpp"
+#include "dialogs/nas_tasks_dialog.hpp"
+#include "services/nas_claim_signer.hpp"
+#include "services/group_key_service.hpp"
 #include "utils/clipboard_monitor.hpp"
 #include "utils/url_detector.hpp"
 #include "utils/theme_manager.hpp"
@@ -675,6 +678,45 @@ void MainWindow::open_dispatch_task_dialog(const NasNode& node)
                 dialog.accept();
                 run_node_dispatch(node, url, directory);
             });
+    dialog.exec();
+}
+
+void MainWindow::open_nas_tasks_panel(const NasNode& node)
+{
+    if (node.endpoint.isEmpty()) {
+        QMessageBox::warning(this, tr("任务面板"),
+                             tr("节点 %1 缺少 RPC Endpoint。").arg(node.name));
+        return;
+    }
+
+    // 设备签名身份在分享组页持有的 GroupKeyService 里（UI-SOC-005 从
+    // 安全存储载入）；未登录/未绑定时为空，面板同样给出明确提示。
+    auto* share_groups_page = findChild<proto::ShareGroupsPage*>();
+    auto* key_service =
+        share_groups_page ? share_groups_page->group_key_service() : nullptr;
+    std::vector<std::uint8_t> seed =
+        key_service ? key_service->device_signing_seed()
+                    : std::vector<std::uint8_t>{};
+    if (seed.empty()) {
+        QMessageBox::warning(
+            this, tr("任务面板"),
+            tr("本机设备身份不可用；请先在账号页完成登录与设备绑定。"));
+        return;
+    }
+
+    NasClaimSigner signer(std::move(seed));
+    if (!signer.ready()) {
+        QMessageBox::warning(this, tr("任务面板"),
+                             tr("设备签名身份无效，无法访问节点任务。"));
+        return;
+    }
+
+    NasTaskClient client(node.endpoint, node.secret_key, &signer);
+    NasTasksDialog dialog(node.name, &client,
+                          [](std::function<void()> body) {
+                              QtConcurrent::run(std::move(body));
+                          },
+                          this);
     dialog.exec();
 }
 

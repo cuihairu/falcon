@@ -382,6 +382,15 @@ void NasNodesPage::build_content()
                 dispatch->setToolTip(tr("向该节点下发下载任务（URL + 保存目录），"
                                         "由节点侧 daemon 执行，桌面退出不中断"));
                 actions->addWidget(dispatch);
+                auto* tasks = new QPushButton(tr("任务面板"), actions_row);
+                tasks->setObjectName("nodeFootButton");
+                tasks->setProperty(kIdProperty, node.id);
+                connect(tasks, &QPushButton::clicked,
+                        this, &NasNodesPage::on_open_tasks_node);
+                tasks->setToolTip(tr("查看/暂停/继续/移除该节点上的任务；"
+                                     "每次请求携带本机设备签名声明，"
+                                     "未授权设备将被远端拒绝"));
+                actions->addWidget(tasks);
                 auto* console = new QPushButton(tr("打开控制台"), actions_row);
                 console->setObjectName("nodeFootButton");
                 console->setProperty(kIdProperty, node.id);
@@ -501,6 +510,22 @@ void NasNodesPage::on_dispatch_node()
         if (entry.id == id) {
             // 主窗口弹下发对话框并经 RPC 提交该节点 daemon（NAS-009）
             emit dispatch_task_requested(entry);
+            return;
+        }
+    }
+}
+
+void NasNodesPage::on_open_tasks_node()
+{
+    auto* button = qobject_cast<QPushButton*>(sender());
+    if (button == nullptr) {
+        return;
+    }
+    const QString id = button->property(kIdProperty).toString();
+    for (const NasNode& entry : LocalStore::instance().nas_nodes()) {
+        if (entry.id == id) {
+            // 主窗口打开节点任务面板（NAS-014）
+            emit open_tasks_requested(entry);
             return;
         }
     }
