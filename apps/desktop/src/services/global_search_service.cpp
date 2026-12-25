@@ -134,8 +134,11 @@ GlobalSearchResponse GlobalSearchService::search(
     case GlobalSearchCategory::All: {
         const UrlInfo url_info = UrlDetector::parse_url(needle);
         if (url_info.is_valid) {
+            // UIP-006: link hit offers both New download and Copy link rows.
             append(translated("添加下载链接"), url_info.original_url,
                    QStringLiteral("link"), url_info.original_url);
+            append(translated("复制链接"), url_info.original_url,
+                   QStringLiteral("copylink"), url_info.original_url);
         }
         append_downloads(2);
         append_cloud(2);

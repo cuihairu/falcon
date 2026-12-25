@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <QClipboard>
 #include <QStatusBar>
 /**
  * @file main_window.cpp
@@ -339,6 +340,7 @@ void MainWindow::create_top_bar()
         if (url_info.is_valid) {
             top_bar_->hide_search_popup();
             show_add_download_dialog(url_info, nullptr);
+            top_bar_->clear_search();
             return;
         }
 
@@ -493,9 +495,17 @@ void MainWindow::update_global_search_results(const QString& query, int raw_cate
 
 void MainWindow::activate_global_search_result(const QString& action, const QString& value)
 {
+    if (action == QLatin1String("copylink")) {
+        copy_text_to_clipboard(value);
+        return;
+    }
     if (action == QLatin1String("link")) {
         const UrlInfo url_info = UrlDetector::parse_url(value);
-        if (url_info.is_valid) show_add_download_dialog(url_info, nullptr);
+        if (url_info.is_valid) {
+            show_add_download_dialog(url_info, nullptr);
+            // UIP-006: clear the search box once a link has become a task dialog.
+            top_bar_->clear_search();
+        }
     } else if (action == QLatin1String("download")) {
         side_bar_->activate_downloading_tab();
         download_page_->set_text_filter(value);
@@ -508,6 +518,25 @@ void MainWindow::activate_global_search_result(const QString& action, const QStr
         side_bar_->activate_nas_nodes_page();
     } else if (action == QLatin1String("share")) {
         side_bar_->activate_share_records_page();
+    }
+}
+
+void MainWindow::copy_text_to_clipboard(const QString& text)
+{
+    // The clipboard monitor polls with a timer, and Qt waits for the clipboard
+    // inside a nested event loop while writing. Left unsuspended, the poll can
+    // fire mid-write, read the clipboard and deadlock both calls (the whole UI
+    // freezes on "copy link" whenever clipboard monitoring is enabled).
+    const bool monitor_owned = clipboard_monitor_ != nullptr;
+    if (monitor_owned) {
+        clipboard_monitor_->set_suspended(true);
+    }
+    QGuiApplication::clipboard()->setText(text);
+    if (monitor_owned) {
+        clipboard_monitor_->set_suspended(false);
+        // A self-write is not user-pasted content; adopt it as the baseline so
+        // the monitor does not offer to download the link we just copied.
+        clipboard_monitor_->note_self_written_text(text);
     }
 }
 

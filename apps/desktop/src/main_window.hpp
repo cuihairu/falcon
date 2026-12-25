@@ -210,6 +210,8 @@ private:
     void ensure_download_service();
     void update_global_search_results(const QString& query, int category);
     void activate_global_search_result(const QString& action, const QString& value);
+    /// Clipboard write that stays clear of the clipboard monitor's polled read
+    void copy_text_to_clipboard(const QString& text);
     void show_add_download_dialog(UrlInfo url_info, const IncomingDownloadRequest* request_context);
     /// 重新下载对话框（差异 42）：预填原文件名 + 原保存目录，确认后沿用
     /// 同一 redownload 路径（原目录 + 同名不覆盖），取消不建任务

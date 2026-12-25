@@ -10,6 +10,8 @@
 #include "dialogs/flow_dialogs.hpp"
 #include "utils/format_utils.hpp"
 #include <QComboBox>
+#include <QListWidget>
+#include <QClipboard>
 #include <QDateEdit>
 #include <QProgressBar>
 #include <QHeaderView>
@@ -2711,6 +2713,68 @@ TEST(MainWindowFeatureFlags, SidebarRateFooterRightClickLandsOnAppearanceWithFoc
     EXPECT_TRUE(focused_checked);
     ::MainWindowTestPeer::quit(window);
 }
+
+TEST(MainWindowFeatureFlags, GlobalSearchFocusShowsEmptyHintAndLinkActionsAndBottomRow)
+{
+    falcon::desktop::MainWindow window;
+    window.show();
+    settle(window);
+    auto* edit = window.findChild<QLineEdit*>(QStringLiteral("searchEdit"));
+    ASSERT_NE(edit, nullptr);
+    auto* popup = window.findChild<QFrame*>(QStringLiteral("globalSearchPopup"));
+    ASSERT_NE(popup, nullptr);
+    auto* empty_label = window.findChild<QLabel*>(QStringLiteral("searchEmptyState"));
+    ASSERT_NE(empty_label, nullptr);
+    auto* web_row = window.findChild<QPushButton*>(QStringLiteral("webSearchAction"));
+    ASSERT_NE(web_row, nullptr);
+    EXPECT_EQ(web_row->text(), QStringLiteral("在资源站搜索…"));
+
+    // Focusing an empty box already opens the panel with the paste hint.
+    edit->setFocus(Qt::OtherFocusReason);
+    QApplication::processEvents();
+    EXPECT_TRUE(popup->isVisible());
+    EXPECT_TRUE(empty_label->text().contains(QStringLiteral("粘贴链接按回车新建下载")))
+        << empty_label->text().toStdString();
+
+    edit->setText(QStringLiteral("https://example.com/asset.zip"));
+    ASSERT_TRUE(QMetaObject::invokeMethod(edit, "textEdited",
+        Qt::DirectConnection, Q_ARG(QString, QStringLiteral("https://example.com/asset.zip"))));
+    QApplication::processEvents();
+    auto* results = window.findChild<QListWidget*>(QStringLiteral("globalSearchResults"));
+    ASSERT_NE(results, nullptr);
+    EXPECT_FALSE(results->isHidden());
+    QListWidgetItem* copy_item = nullptr;
+    QListWidgetItem* link_item = nullptr;
+    for (int i = 0; i < results->count(); ++i) {
+        auto* item = results->item(i);
+        if (item->text().contains(QStringLiteral("复制链接"))) copy_item = item;
+        if (item->text().contains(QStringLiteral("添加下载链接"))) link_item = item;
+    }
+    ASSERT_NE(copy_item, nullptr);
+    ASSERT_NE(link_item, nullptr);
+
+    QString web_text;
+    auto* top_bar = window.findChild<falcon::desktop::TopBar*>();
+    ASSERT_NE(top_bar, nullptr);
+    QObject::connect(top_bar, &falcon::desktop::TopBar::webSearchRequested,
+                     [&web_text](const QString& text) { web_text = text; });
+    web_row->click();
+    EXPECT_EQ(web_text, QStringLiteral("https://example.com/asset.zip"));
+    EXPECT_FALSE(popup->isVisible()) << "web search row closes popup";
+
+    // The copy row must reach the clipboard without deadlocking against the
+    // clipboard monitor's polled read.
+    QGuiApplication::clipboard()->clear();
+    results->setCurrentItem(copy_item);
+    ASSERT_TRUE(QMetaObject::invokeMethod(results, "itemClicked",
+        Qt::DirectConnection, Q_ARG(QListWidgetItem*, copy_item)));
+    EXPECT_EQ(QGuiApplication::clipboard()->text(),
+              QStringLiteral("https://example.com/asset.zip"));
+    EXPECT_FALSE(popup->isVisible()) << "copy row closes the panel like the other rows";
+
+    ::MainWindowTestPeer::quit(window);
+}
+
 
 int main(int argc, char** argv)
 {

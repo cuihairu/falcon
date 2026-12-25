@@ -20,6 +20,7 @@ ClipboardMonitor::ClipboardMonitor(QClipboard* clipboard, QObject* parent)
     , clipboard_(clipboard)
     , check_timer_(new QTimer(this))
     , is_monitoring_(false)
+    , suspended_(false)
     , detection_delay_(1000) // Default 1 second delay
 {
     // Connect timer to check slot
@@ -76,7 +77,9 @@ void ClipboardMonitor::set_enabled(bool enabled)
 
 void ClipboardMonitor::check_clipboard()
 {
-    if (!is_monitoring_ || !clipboard_) {
+    // A read here would deadlock against an in-flight clipboard write issued by
+    // the main thread (see set_suspended()).
+    if (!is_monitoring_ || suspended_ || !clipboard_) {
         return;
     }
 

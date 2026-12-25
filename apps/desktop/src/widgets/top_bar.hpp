@@ -48,6 +48,8 @@ public:
     void set_search_results(const QList<GlobalSearchResult>& results,
                             const QString& empty_message = QString());
     void hide_search_popup();
+    /// Clear search input and close popup (UIP-006)
+    void clear_search();
     void reopen_search_popup();
     bool activate_first_search_result();
     QString search_text() const;
@@ -98,6 +100,7 @@ private:
     QWidget* search_popup_ = nullptr;
     QListWidget* search_results_ = nullptr;
     QLabel* search_empty_ = nullptr;
+    QPushButton* web_search_action_ = nullptr;
     QLabel* search_status_ = nullptr;
     QList<QPushButton*> search_category_buttons_;
     GlobalSearchCategory search_category_ = GlobalSearchCategory::All;

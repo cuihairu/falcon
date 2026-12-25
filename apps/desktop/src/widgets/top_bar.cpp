@@ -140,6 +140,7 @@ void TopBar::setup_ui()
         show_search_popup();
         emit searchPreviewRequested(text, static_cast<int>(search_category_));
     });
+    search_edit_->installEventFilter(this);
     main_layout->addWidget(search_edit_, 5);
 
     auto* popup = new QFrame(this, Qt::Tool | Qt::FramelessWindowHint |
@@ -209,6 +210,16 @@ void TopBar::setup_ui()
     search_status_->setWordWrap(true);
     popup_layout->addWidget(search_status_);
     search_status_->hide();
+    // UIP-006: fixed bottom action row mirroring the prototype's
+    // "在资源站搜索…" row, reusing the existing webSearchRequested path.
+    web_search_action_ = new QPushButton(tr("在资源站搜索…"), popup);
+    web_search_action_->setObjectName("webSearchAction");
+    web_search_action_->setCursor(Qt::PointingHandCursor);
+    connect(web_search_action_, &QPushButton::clicked, this, [this] {
+        hide_search_popup();
+        emit webSearchRequested(search_edit_->text().trimmed());
+    });
+    popup_layout->addWidget(web_search_action_);
     search_popup_ = popup;
     search_results_->hide();
     connect(qApp, &QApplication::focusChanged, this,
@@ -399,6 +410,13 @@ void TopBar::hide_search_popup()
     }
 }
 
+void TopBar::clear_search()
+{
+    if (search_edit_) search_edit_->clear();
+    set_search_status(QString());
+    hide_search_popup();
+}
+
 void TopBar::reopen_search_popup()
 {
     show_search_popup();
@@ -425,7 +443,16 @@ void TopBar::set_search_status(const QString& message)
 
 bool TopBar::eventFilter(QObject* watched, QEvent* event)
 {
-    Q_UNUSED(watched);
+    if (watched == search_edit_ && event->type() == QEvent::FocusIn) {
+        // UIP-006: focusing the empty search box immediately shows the popup
+        // with the prototype empty-state hint instead of staying closed.
+        if (search_edit_->text().isEmpty()) {
+            set_search_results({},
+                tr("搜索下载和云盘，或粘贴链接按回车新建下载"));
+            show_search_popup();
+        }
+        return false;
+    }
     if (search_popup_ && search_popup_->isVisible() &&
         event->type() == QEvent::MouseButtonPress) {
         auto* mouse = static_cast<QMouseEvent*>(event);
