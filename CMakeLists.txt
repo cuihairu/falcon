@@ -71,14 +71,11 @@ option(FALCON_ENABLE_HLS "Enable HLS/DASH protocol plugin" OFF)
 # 保持 daemon/swarmd 既有行为，显式 OFF 时关闭依赖这些符号的服务。
 option(FALCON_ENABLE_PROTOCOLS_NET
     "Compile legacy interconnect implementations in falcon_protocols" ON)
-if(NOT FALCON_ENABLE_PROTOCOLS_NET)
-    # DLC-107f: the daemon no longer needs the legacy interconnect sources
-    # (identity/pairing/NAT/groups/permissions moved to Falcon::connects).
-    if(FALCON_BUILD_SWARMD)
-        message(STATUS "Legacy protocols net sources are disabled; skipping swarmd")
-        set(FALCON_BUILD_SWARMD OFF CACHE BOOL "Build swarm rendezvous service" FORCE)
-    endif()
-endif()
+# DLC-107f/g: neither the daemon nor falcon-swarmd needs the legacy
+# interconnect sources any more (identity/pairing/NAT/groups/permissions moved
+# to Falcon::connects); the switch now only gates the legacy protocol sources
+# and the acceptance drivers that exercise them.
+
 
 # Storage/Drives 功能开关
 option(FALCON_ENABLE_RESOURCE_BROWSER "Enable resource browser functionality" ON)

@@ -55,8 +55,13 @@ set(FALCON_SWARM_LOOPBACK_RELAY_SOURCES "")
 if(TARGET falcon_swarm_client)
     list(APPEND FALCON_SWARM_LOOPBACK_RELAY_SOURCES
         swarm_relay_loopback_test.cpp
-        relay_signaling_test.cpp
     )
+    # DLC-107g: the signalling-seam test exercises the legacy net channel.
+    if(FALCON_ENABLE_PROTOCOLS_NET)
+        list(APPEND FALCON_SWARM_LOOPBACK_RELAY_SOURCES
+            relay_signaling_test.cpp
+        )
+    endif()
 endif()
 
 # 受认证信令缝 × 真数据通道集成腿（DDC-003a × DDC-002b）：falcon_protocols
@@ -65,7 +70,7 @@ endif()
 find_package(LibDataChannel CONFIG QUIET)
 set(FALCON_SWARM_LOOPBACK_RELAY_E2E_SOURCES "")
 if(TARGET falcon_swarm_client AND TARGET falcon_protocols
-        AND TARGET LibDataChannel::LibDataChannel)
+        AND TARGET LibDataChannel::LibDataChannel AND FALCON_ENABLE_PROTOCOLS_NET)
     list(APPEND FALCON_SWARM_LOOPBACK_RELAY_E2E_SOURCES
         relay_signaling_channel_e2e_test.cpp
     )

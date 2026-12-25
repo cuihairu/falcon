@@ -141,7 +141,8 @@ if(TARGET CURL::libcurl)
     # 受认证信令缝（DDC-003a）：falcon::net::ISignalingChannel 的 relay
     # 背书实现——只依赖 protocols 的公共头（device_channel.hpp，无
     # libdatachannel 符号），protocols 包缺席时整体不进库
-    if(TARGET falcon_protocols)
+    # DLC-107g: the relay signalling seam depends on the legacy net sources.
+    if(TARGET falcon_protocols AND FALCON_ENABLE_PROTOCOLS_NET)
         target_sources(falcon_swarm_client PRIVATE
             src/client/relay_signaling_channel.cpp
             src/client/relay_signaling_channel.hpp
@@ -158,7 +159,7 @@ endif()
 # 信令互换候选 + PunchSession 真 UDP 打洞。依赖 client（含信令缝）与
 # protocols（peer_punch）——两者缺席即不编（与 client 同守卫链）。
 # ============================================================================
-if(TARGET falcon_swarm_client AND TARGET falcon_protocols)
+if(TARGET falcon_swarm_client AND TARGET falcon_protocols AND FALCON_ENABLE_PROTOCOLS_NET)
     # The acceptance peers/drivers below use POSIX signal/poll primitives and
     # are exercised by the Linux two-machine acceptance workflow. Keep them
     # out of MSVC builds.
