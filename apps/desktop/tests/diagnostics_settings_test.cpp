@@ -450,8 +450,15 @@ TEST(DiagnosticsSettingsPage, PlaybackBufferSpinHonestAndPlayTooltipShowsProgres
     snap.downloaded_bytes = 420;
     snap.progress = 0.42;
     page.update_tasks({snap});
-    const auto buttons = page.findChildren<QAbstractButton*>(QStringLiteral("taskPlayButton"));
+    QAbstractButton* play_button = nullptr;
+    for (auto* button : page.findChildren<QAbstractButton*>()) {
+        if (button->text() == QStringLiteral("播放")) play_button = button;
+    }
+    const auto buttons = play_button ? QList<QAbstractButton*>{play_button}
+                                     : QList<QAbstractButton*>{};
     ASSERT_FALSE(buttons.isEmpty());
+    EXPECT_EQ(buttons.first()->text(), QStringLiteral("播放")) << "播放钮应带文字";
+    EXPECT_FALSE(buttons.first()->icon().isNull()) << "播放钮应带图标";
     EXPECT_TRUE(buttons.first()->toolTip().contains(QString::fromUtf8("边下边播 · 已下载 42%")))
         << buttons.first()->toolTip().toStdString();
 }

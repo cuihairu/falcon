@@ -1047,15 +1047,14 @@ QWidget* DownloadPage::task_actions(const TaskRecord& record, QWidget* parent)
     if (active
         && QSettings().value(QStringLiteral("playback/stream_enabled"), true).toBool()
         && stream_playable(QString::fromStdString(record.snapshot.output_path))) {
-        auto* play = new QToolButton(host);
-        play->setObjectName("taskPlayButton");
-        play->setIcon(icons::themed(icons::Id::Play, icons::ColorRole::Accent));
-        play->setAutoRaise(true);
+        // Prototype .btn.sm.play-btn: 14px icon plus the word 播放.
+        auto* play = ui::button(tr("播放"), host, "smButton");
+        play->setIcon(icons::themed(icons::Id::Play, icons::ColorRole::AccentText));
+        play->setIconSize(QSize(14, 14));
         play->setToolTip(tr("边下边播 · 已下载 %1%")
                              .arg(qBound(0, qRound(record.snapshot.progress * 100.0), 100)));
         play->setAccessibleName(play->toolTip());
-        play->setCursor(Qt::PointingHandCursor);
-        connect(play, &QToolButton::clicked, this, [this, id] {
+        connect(play, &QPushButton::clicked, this, [this, id] {
             if (const auto* current = record_by_id(id)) {
                 emit play_requested(QString::fromStdString(current->snapshot.output_path));
             }
