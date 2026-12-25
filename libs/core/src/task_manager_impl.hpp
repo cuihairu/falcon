@@ -440,6 +440,11 @@ public:
         protocol_registry_ = registry;
     }
 
+    void set_output_factory(DownloadOutputFactory factory) {
+        std::lock_guard<std::mutex> lock(session_dep_mutex_);
+        config_.output_factory = std::move(factory);
+    }
+
     void set_pull_source_provider(
         std::function<std::vector<std::string>(const std::string&)> provider) {
         std::lock_guard<std::mutex> lock(session_dep_mutex_);
@@ -853,6 +858,7 @@ private:
                 parameters.options = task->options();
                 {
                     std::lock_guard<std::mutex> lk(session_dep_mutex_);
+                    parameters.output_factory = config_.output_factory;
                     parameters.pull_source_provider = config_.pull_source_provider;
                     parameters.segment_bitmap_store = config_.segment_bitmap_store;
                 }

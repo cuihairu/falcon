@@ -121,6 +121,10 @@ void TaskManager::set_protocol_registry(ProtocolRegistry* registry) {
     impl_->set_protocol_registry(registry);
 }
 
+void TaskManager::set_output_factory(DownloadOutputFactory factory) {
+    impl_->set_output_factory(std::move(factory));
+}
+
 void TaskManager::set_pull_source_provider(
     std::function<std::vector<std::string>(const std::string&)> provider) {
     impl_->set_pull_source_provider(std::move(provider));

@@ -20,6 +20,7 @@
     #endif
 #endif
 
+#include <falcon/download_output.hpp>
 #include <falcon/segment_store.hpp>
 #include <falcon/types.hpp>
 #include <falcon/download_task.hpp>
@@ -59,6 +60,8 @@ struct TaskManagerConfig {
     std::chrono::seconds cleanup_interval{60}; ///< 清理间隔
     bool auto_save_state = true;            ///< 自动保存任务状态
     std::string state_file;                 ///< 状态文件路径
+    /// Per-engine output factory (DLC-106d); empty = default file output.
+    DownloadOutputFactory output_factory;
     /// Per-engine source provider (content sha256 -> mirror URLs); empty = none.
     std::function<std::vector<std::string>(const std::string&)> pull_source_provider;
     SegmentBitmapStore segment_bitmap_store;
@@ -279,6 +282,8 @@ public:
     void set_protocol_registry(ProtocolRegistry* registry);
 
     /// Runtime per-engine source/bitmap store injection (thread-safe).
+    /// Replace the per-engine transfer output factory (DLC-106d).
+    void set_output_factory(DownloadOutputFactory factory);
     void set_pull_source_provider(
         std::function<std::vector<std::string>(const std::string&)> provider);
     void set_segment_bitmap_store(SegmentBitmapStore store);

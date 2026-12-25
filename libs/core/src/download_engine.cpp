@@ -61,6 +61,7 @@ public:
               tm.max_active_data_flows = config_.max_active_data_flows;
               tm.max_data_flows_per_task = config_.max_data_flows_per_task;
               tm.max_data_flows_per_host = config_.max_data_flows_per_host;
+              tm.output_factory = config_.output_factory;
               tm.pull_source_provider = config_.pull_source_provider;
               tm.segment_bitmap_store = config_.segment_bitmap_store;
               tm.max_buffered_write_bytes = config_.max_buffered_write_bytes;
@@ -376,6 +377,10 @@ public:
         task_manager_.set_max_concurrent_tasks(max_tasks);
     }
 
+    void set_output_factory(DownloadOutputFactory factory) {
+        task_manager_.set_output_factory(std::move(factory));
+    }
+
     void set_pull_source_provider(
         std::function<std::vector<std::string>(const std::string&)> provider) {
         task_manager_.set_pull_source_provider(std::move(provider));
@@ -615,6 +620,10 @@ void DownloadEngine::set_global_speed_limit(BytesPerSecond bytes_per_second) {
 
 void DownloadEngine::set_max_concurrent_tasks(std::size_t max_tasks) {
     impl_->set_max_concurrent_tasks(max_tasks);
+}
+
+void DownloadEngine::set_output_factory(DownloadOutputFactory factory) {
+    impl_->set_output_factory(std::move(factory));
 }
 
 void DownloadEngine::set_pull_source_provider(

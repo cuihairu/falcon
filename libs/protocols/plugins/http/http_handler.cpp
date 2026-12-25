@@ -5,6 +5,7 @@
 
 #include <falcon/file_hash.hpp>
 #include <falcon/output_committer.hpp>
+#include <falcon/download_output.hpp>
 #include <falcon/positioned_output.hpp>
 #include <falcon/pull/transfer_planner.hpp>
 
@@ -173,7 +174,7 @@ struct HttpStreamContext {
     const TransferSessionParameters* parameters = nullptr;
     TransferEventEmitter* events = nullptr;
     TransferWriteBarrier* writes = nullptr;
-    PositionedOutput* output = nullptr;
+    IDownloadOutput* output = nullptr;
     HeaderData response_headers;
     std::string checkpoint_path;
     Bytes checkpointed = 0;
@@ -372,7 +373,11 @@ private:
                 std::ofstream reset(temp_path, std::ios::binary | std::ios::trunc);
                 if (!reset) throw FileIOException("Cannot open HTTP temporary output: " + temp_path);
             })) return;
-        auto output = std::make_unique<PositionedOutput>(temp_path);
+        // DLC-106d: honour an injected output factory; the default is the
+        // on-disk positioned output with resume support.
+        auto output = parameters_.output_factory
+            ? parameters_.output_factory(temp_path)
+            : make_file_output(temp_path);
         // 注入命中时短路真实调用，避免已创建句柄在 throw 路径泄漏
         // （与 get_file_info / download_single 的 CurlEasyInit 注入点同款）
         CURL* curl = falcon::detail::inject_failure(

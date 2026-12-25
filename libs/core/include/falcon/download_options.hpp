@@ -1,5 +1,6 @@
 #pragma once
 
+#include <falcon/download_output.hpp>
 #include <falcon/segment_store.hpp>
 #include <chrono>
 #include <cstdint>
@@ -248,6 +249,9 @@ struct EngineConfig {
 
     /// Maximum initial token bucket burst for the global receive limit.
     std::size_t global_speed_burst = 1024 * 1024;
+
+    /// Per-engine output factory (DLC-106d); empty = the default file output.
+    DownloadOutputFactory output_factory;
 
     /// Per-engine P2SP source provider: (content sha256) -> mirror URLs.
     /// Injected into native transfer sessions created by this engine.

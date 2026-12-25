@@ -6,6 +6,7 @@
 #include <falcon/pending_write_budget.hpp>
 #include <falcon/segment_store.hpp>
 #include <falcon/task_metrics.hpp>
+#include <falcon/download_output.hpp>
 #include <falcon/types.hpp>
 #include <falcon/detail/injection.hpp>
 
@@ -48,6 +49,8 @@ struct TransferSessionParameters {
     /// task instance.
     std::function<bool()> stop_seeding_requested_provider;
     Bytes max_buffered_bytes = 0;
+    /// Per-engine output factory injected by TaskManager (DLC-106d).
+    DownloadOutputFactory output_factory;
     /// Per-engine source provider injected by TaskManager (content sha256 -> URLs).
     std::function<std::vector<std::string>(const std::string&)> pull_source_provider;
     SegmentBitmapStore segment_bitmap_store;

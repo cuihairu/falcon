@@ -1,6 +1,7 @@
 #pragma once
 
 #include <falcon/download_engine.hpp>
+#include <falcon/download_output.hpp>
 
 #include <memory>
 

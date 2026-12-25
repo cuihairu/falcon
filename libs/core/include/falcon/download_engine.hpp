@@ -199,6 +199,8 @@ public:
     void set_max_concurrent_tasks(std::size_t max_tasks);
 
     /// Per-engine source provider and shard bitmap store injection (SDK seam).
+    /// Replace the per-engine transfer output factory (DLC-106d).
+    void set_output_factory(DownloadOutputFactory factory);
     void set_pull_source_provider(
         std::function<std::vector<std::string>(const std::string&)> provider);
     void set_segment_bitmap_store(SegmentBitmapStore store);
