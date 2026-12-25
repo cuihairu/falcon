@@ -136,7 +136,7 @@ bool grant_from_json(const json& item, DeviceGrant& out)
     return true;
 }
 
-json permission_snapshot_to_json(const DevicePermissionStore::Snapshot& snap)
+json permission_snapshot_to_json(const ConnectsPermissionStore::Snapshot& snap)
 {
     json item;
     item["version"] = snap.version;
@@ -166,6 +166,7 @@ DeviceRegistryService::DeviceRegistryService(std::string store_path,
     if (falcon::connects::load_or_create_identity(store_path_ + ".identity",
                                                   identity_result)) {
         groups_.set_identity(identity_result.identity);
+        permissions_.set_identity(identity_result.identity);
     }
     load();
 }
@@ -303,7 +304,7 @@ void DeviceRegistryService::load()
     }
     if (doc.contains("permissions") && doc["permissions"].is_object()) {
         const json& perms = doc["permissions"];
-        DevicePermissionStore::Snapshot snap;
+        ConnectsPermissionStore::Snapshot snap;
         snap.version = perms.value("version", std::int64_t{0});
         if (perms.contains("grants") && perms["grants"].is_array()) {
             for (const auto& item : perms["grants"]) {

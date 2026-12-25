@@ -28,12 +28,18 @@ enum class Capability : std::uint32_t {
     kBrowse = 1u << 0,
     kFileTransfer = 1u << 1,
     kTaskControl = 1u << 2,
+    /// Member/state synchronisation (legacy mapping; DLC-107e)
+    kSync = 1u << 3,
+    /// Storage browsing (legacy mapping; DLC-107e)
+    kStorageBrowse = 1u << 4,
 };
 
 inline constexpr Capability kKnownCapabilities =
     static_cast<Capability>(static_cast<std::uint32_t>(Capability::kBrowse)
                             | static_cast<std::uint32_t>(Capability::kFileTransfer)
-                            | static_cast<std::uint32_t>(Capability::kTaskControl));
+                            | static_cast<std::uint32_t>(Capability::kTaskControl)
+                            | static_cast<std::uint32_t>(Capability::kSync)
+                            | static_cast<std::uint32_t>(Capability::kStorageBrowse));
 
 constexpr Capability operator|(Capability lhs, Capability rhs) {
     return static_cast<Capability>(static_cast<std::uint32_t>(lhs)

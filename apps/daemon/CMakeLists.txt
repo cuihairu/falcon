@@ -53,6 +53,7 @@ if(nlohmann_json_FOUND)
         src/rpc/pairing_service.hpp
         src/rpc/device_registry_service.cpp
         src/rpc/connects_group_store.cpp
+        src/rpc/connects_permission_store.cpp
         src/rpc/device_registry_service.hpp
         src/rpc/device_connection_service.cpp
         src/rpc/device_connection_service.hpp

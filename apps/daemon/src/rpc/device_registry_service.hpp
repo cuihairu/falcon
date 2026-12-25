@@ -27,6 +27,7 @@
  */
 
 #include "rpc/connects_group_store.hpp"
+#include "rpc/connects_permission_store.hpp"
 #include "falcon/protocols/net/device_permission.hpp"
 
 #include <cstdint>
@@ -108,7 +109,7 @@ private:
     std::string store_path_;
     std::function<std::int64_t()> now_;
     ConnectsGroupStore groups_;
-    falcon::net::DevicePermissionStore permissions_;
+    ConnectsPermissionStore permissions_;
     mutable std::mutex file_mutex_;  ///< mutable：groups() 快照入口不落盘，仅串行化落盘/重读
 };
 
