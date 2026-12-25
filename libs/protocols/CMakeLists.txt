@@ -75,9 +75,6 @@ endif()
 if(NOT DEFINED FALCON_ENABLE_METALINK)
     set(FALCON_ENABLE_METALINK ON)
 endif()
-if(NOT DEFINED FALCON_ENABLE_NAT)
-    set(FALCON_ENABLE_NAT ON)
-endif()
 if(NOT DEFINED FALCON_ENABLE_THUNDER)
     set(FALCON_ENABLE_THUNDER OFF)
 endif()
@@ -96,41 +93,6 @@ endif()
 if(NOT DEFINED FALCON_ENABLE_FAILURE_INJECTION)
     set(FALCON_ENABLE_FAILURE_INJECTION OFF)
 endif()
-# DLC-078：独立安装（下载包）默认不编 legacy 互联实现；monorepo 由根
-# CMakeLists 显式传 ON 保持 daemon/swarmd 既有能力，不在此覆盖。
-if(NOT DEFINED FALCON_ENABLE_PROTOCOLS_NET)
-    set(FALCON_ENABLE_PROTOCOLS_NET OFF)
-endif()
-
-if(NOT TARGET falcon_core)
-    find_package(FalconCore CONFIG REQUIRED)
-    # 本包与插件的既有链接点全部裸写 falcon_core——独立 configure 下以
-    # 别名对齐 Falcon::core（目录级即可：消费方全在本目录子树内）
-    add_library(falcon_core ALIAS Falcon::core)
-    find_package(spdlog QUIET)
-    find_package(nlohmann_json QUIET)
-    # 查找门与根 cmake/Dependencies.cmake 同款（HTTP/FTP；WEBDAV 沿用
-    # 同一结果的既有行为——两门全关时不找 curl）
-    if(FALCON_ENABLE_HTTP OR FALCON_ENABLE_FTP)
-        find_package(CURL QUIET)
-    endif()
-    find_package(OpenSSL QUIET)
-endif()
-
-# 故障注入宏与根目录同款触发条件，且必须先于本目录一切 add_library
-# （add_compile_definitions 只作用于其后创建的目标——放晚了会导致
-# falcon_protocols 与 tests 的 injection.hpp 内联布局分叉，ODR 红线）。
-# monorepo 下根目录已在 add_subdirectory 前全局定义，此处跳过以免
-# 重复 -D 令本包全部 TU 重编
-if(NOT TARGET falcon_core
-        AND (FALCON_ENABLE_FAILURE_INJECTION OR FALCON_BUILD_TESTS))
-    add_compile_definitions(FALCON_FAILURE_INJECTION=1)
-endif()
-
-# ============================================================================
-# Protocols library
-# ============================================================================
-
 add_library(falcon_protocols
     src/builtin_protocol_handlers.cpp
     src/segment_downloader.cpp
@@ -144,25 +106,6 @@ add_library(falcon_protocols
     src/http/stream_reader.cpp
     src/http/range_reader.cpp
 )
-
-# DLC-078：legacy 互联实现不再无条件注册进下载协议库。只装下载时整组
-# 缺席；monorepo/daemon 组合显式开启。Falcon::connects 一律不依赖这些源。
-if(FALCON_ENABLE_PROTOCOLS_NET)
-    target_sources(falcon_protocols PRIVATE
-        src/net/device_id.cpp
-        src/net/device_signing_key.cpp
-        src/net/device_group_recovery.cpp
-        src/net/peer_punch.cpp
-        src/net/spake2.cpp
-        src/net/pairing_protocol.cpp
-        src/net/device_group.cpp
-        src/net/device_permission.cpp
-        src/net/group_sync.cpp
-        src/net/group_channel.cpp
-        src/net/permission_sync.cpp
-    )
-    target_compile_definitions(falcon_protocols PUBLIC FALCON_ENABLE_PROTOCOLS_NET=1)
-endif()
 
 add_library(Falcon::protocols ALIAS falcon_protocols)
 
@@ -199,8 +142,8 @@ endif()
 target_link_libraries(falcon_protocols
     PUBLIC
         falcon_core
-        # DLC-107f: pairing/display helpers moved to connects so callers build
-        # without FALCON_ENABLE_PROTOCOLS_NET.
+        # DLC-107f/h: pairing/display helpers and the device wire types
+        # live in connects now.
         Falcon::connects
 )
 
@@ -230,15 +173,6 @@ elseif(OPENSSL_FOUND)
     target_compile_definitions(falcon_protocols PUBLIC FALCON_USE_OPENSSL FALCON_ENABLE_OPENSSL)
 else()
     message(STATUS "OpenSSL not found, TLS support will be disabled")
-endif()
-
-# device_signing_key.cpp 直接 #include <nlohmann/json.hpp>（DDC-001A 持久化
-# 签名密钥记录序列化）。不显式链接就只在发行版把 json.hpp 放 /usr/include 时
-# 侥幸编译过；macOS runner 的 nlohmann-json 由 brew 装到 /opt/homebrew/include，
-# 不经系统 include 路径，缺链接即 file not found（run 48076435580 实证）。
-# 链接后 target 的 include 路径自动带入，Ubuntu 侧原兜底行为不受影响。
-if(FALCON_ENABLE_PROTOCOLS_NET AND TARGET nlohmann_json::nlohmann_json)
-    target_link_libraries(falcon_protocols PRIVATE nlohmann_json::nlohmann_json)
 endif()
 
 # ============================================================================
@@ -337,95 +271,7 @@ if(FALCON_ENABLE_METALINK)
         Metalink::libmetalink)
 endif()
 
-# NAT 端口映射门面（miniupnpc = UPnP IGD + libnatpmp = NAT-PMP）。
-# port_mapper.cpp 无条件编译：库缺失时工厂走返回 nullptr 的 #else 分支
-# （消费方按 nullptr 优雅降级），真库用例运行时 skip。
-if(FALCON_ENABLE_NAT)
-    find_package(miniupnpc CONFIG QUIET)
-    # miniupnpc 兜底（与下方 libnatpmp 同款）：Debian 家族 libminiupnpc-dev
-    # 只有头+库+pkg-config、无 CMake config 包——缺这步 miniupnpc_DIR 恒
-    # NOTFOUND，本地树永远编 nullptr 工厂桩，UPnP 后端只剩 vcpkg/CI 树
-    # 能编译（本地验证盲区，真网关验收无从跑起）
-    if(NOT TARGET miniupnpc::miniupnpc)
-        find_path(MINIUPNPC_INCLUDE_DIR miniupnpc/miniupnpc.h)
-        find_library(MINIUPNPC_LIBRARY NAMES miniupnpc)
-        if(MINIUPNPC_INCLUDE_DIR AND MINIUPNPC_LIBRARY)
-            add_library(miniupnpc::miniupnpc UNKNOWN IMPORTED)
-            set_target_properties(miniupnpc::miniupnpc PROPERTIES
-                IMPORTED_LOCATION "${MINIUPNPC_LIBRARY}"
-                INTERFACE_INCLUDE_DIRECTORIES "${MINIUPNPC_INCLUDE_DIR}")
-        endif()
-    endif()
-    find_path(NATPMP_INCLUDE_DIR natpmp.h)
-    find_library(NATPMP_LIBRARY NAMES natpmp)
-    # libnatpmp 无 config 包（纯 C 库），手工派生 imported target：
-    # 导出闭包需要目标名而非绝对路径（绝对路径导出不可重定位），
-    # 消费方由 FalconConfig 按同一逻辑重建该目标
-    if(NATPMP_INCLUDE_DIR AND NATPMP_LIBRARY AND NOT TARGET natpmp::natpmp)
-        add_library(natpmp::natpmp UNKNOWN IMPORTED)
-        set_target_properties(natpmp::natpmp PROPERTIES
-            IMPORTED_LOCATION "${NATPMP_LIBRARY}"
-            INTERFACE_INCLUDE_DIRECTORIES "${NATPMP_INCLUDE_DIR}")
-    endif()
-    target_sources(falcon_protocols PRIVATE src/net/port_mapper.cpp)
-    if(TARGET miniupnpc::miniupnpc AND TARGET natpmp::natpmp)
-        target_link_libraries(falcon_protocols
-            PRIVATE miniupnpc::miniupnpc natpmp::natpmp)
-        target_compile_definitions(falcon_protocols
-            PRIVATE FALCON_ENABLE_NAT_UPNP FALCON_ENABLE_NAT_NATPMP)
-        set(FALCON_NAT_BACKENDS_ENABLED ON)
-        # 导出闭包引用这两个 imported target，消费方由 FalconConfig 重建；
-        # 本目录创建/找到的 imported target 根目录不可见，只能在这里判定
-        set(FALCON_PACKAGE_NEEDS_MINIUPNPC ON CACHE INTERNAL "consumer needs miniupnpc" FORCE)
-        set(FALCON_PACKAGE_NEEDS_NATPMP ON CACHE INTERNAL "consumer needs libnatpmp" FORCE)
-        if(WIN32)
-            # 两库静态链接时的 Winsock 依赖与 dllexport 抑制宏
-            # （vcpkg usage 要求消费方显式定义 *_STATICLIB）
-            target_link_libraries(falcon_protocols PRIVATE ws2_32 iphlpapi)
-            target_compile_definitions(falcon_protocols
-                PRIVATE NATPMP_STATICLIB MINIUPNP_STATICLIB)
-        endif()
-    else()
-        message(WARNING
-            "NAT port mapping libraries not found "
-            "(miniupnpc target: ${miniupnpc_FOUND}, "
-            "natpmp.h: ${NATPMP_INCLUDE_DIR}, libnatpmp: ${NATPMP_LIBRARY}); "
-            "port mapping backends will report unavailable at runtime")
-    endif()
-endif()
 
-# 设备间加密数据通道（DDC-002b，libdatachannel）。模块可选：库缺失时
-# 整块不出库（消费方降级走中继/轮询面），与 NAT 门面同款「优雅缺席」；
-# 依赖 vcpkg port（Windows/macOS）或源码/发行版自装（Linux CI 以
-# checkout+cmake install 前缀提供）。
-if(FALCON_ENABLE_PROTOCOLS_NET)
-    if(NOT DEFINED FALCON_ENABLE_DATACHANNEL)
-        set(FALCON_ENABLE_DATACHANNEL ON)
-    endif()
-    find_package(LibDataChannel CONFIG QUIET)
-    if(FALCON_ENABLE_DATACHANNEL AND TARGET LibDataChannel::LibDataChannel)
-        target_sources(falcon_protocols PRIVATE src/net/device_channel.cpp)
-        target_link_libraries(falcon_protocols PRIVATE LibDataChannel::LibDataChannel)
-        target_compile_definitions(falcon_protocols PRIVATE FALCON_ENABLE_DATACHANNEL_PLUGIN)
-        set(FALCON_DATACHANNEL_ENABLED ON)
-        # 导出闭包引用 LibDataChannel 的 imported target（vcpkg 形态为
-        # LibDataChannel::LibDataChannel），消费方由 FalconConfig 重建
-        set(FALCON_PACKAGE_NEEDS_DATACHANNEL ON CACHE INTERNAL "consumer needs libdatachannel" FORCE)
-    else()
-        # 缺库（或显式关闭）时出无依赖垫层：group_channel 等模块无条件
-        # 引用 DeviceChannelSession 符号，无垫层则 .so 带未定义引用、
-        # 消费方（falcon-cli 等）链接失败（BUILD-DC-GATE）
-        target_sources(falcon_protocols PRIVATE src/net/device_channel_stub.cpp)
-        if(FALCON_ENABLE_DATACHANNEL)
-            message(WARNING
-                "LibDataChannel not found; device channel (DDC-002b) disabled")
-        endif()
-    endif()
-else()
-    # 显式关闭 legacy 互联实现时清除旧缓存标记，导出闭包不引用该依赖。
-    set(FALCON_PACKAGE_NEEDS_DATACHANNEL OFF CACHE INTERNAL
-        "consumer needs libdatachannel" FORCE)
-endif()
 
 # Thunder protocol
 if(FALCON_ENABLE_THUNDER)
@@ -544,7 +390,7 @@ if(FALCON_PROTOCOLS_STANDALONE)
         set(FALCON_PROTOCOLS_PACKAGE_NEEDS_SPDLOG ON)
     endif()
     set(FALCON_PROTOCOLS_PACKAGE_NEEDS_NLOHMANN_JSON OFF)
-    if(FALCON_ENABLE_PROTOCOLS_NET AND TARGET nlohmann_json::nlohmann_json)
+    if(TARGET nlohmann_json::nlohmann_json)
         set(FALCON_PROTOCOLS_PACKAGE_NEEDS_NLOHMANN_JSON ON)
     endif()
     set(FALCON_PROTOCOLS_PACKAGE_NEEDS_CURL OFF)

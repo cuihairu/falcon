@@ -29,7 +29,7 @@
 
 #include <falcon/connects/identity.hpp>
 #include <falcon/connects/pairing.hpp>
-#include "falcon/protocols/net/pairing_protocol.hpp"
+#include <falcon/connects/device_types.hpp>
 
 #include <cstdint>
 #include <functional>

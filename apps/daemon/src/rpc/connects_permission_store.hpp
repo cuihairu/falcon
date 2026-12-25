@@ -13,7 +13,7 @@
 
 #include <falcon/connects/identity.hpp>
 #include <falcon/connects/permission.hpp>
-#include <falcon/protocols/net/device_permission.hpp>
+#include <falcon/connects/device_types.hpp>
 
 #include <functional>
 #include <map>

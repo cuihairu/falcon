@@ -24,7 +24,6 @@ using json = nlohmann::json;
 using falcon::net::DeviceCapability;
 using falcon::net::DeviceGrant;
 using falcon::net::DeviceGroupState;
-using falcon::net::DevicePermissionStore;
 
 constexpr const char* kCapabilityNames[] = {
     "sync", "file_transfer", "nas_task_manage", "storage_browse",

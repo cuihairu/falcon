@@ -1,7 +1,7 @@
 #pragma once
 
 #include <falcon/download_engine.hpp>
-#include <falcon/protocols/net/device_permission.hpp>  // DeviceCapability（DDC-008b/008c 门）
+#include <falcon/connects/device_types.hpp>  // DeviceCapability（DDC-008b/008c 门）
 
 #include "rpc_dispatch_result.hpp"
 

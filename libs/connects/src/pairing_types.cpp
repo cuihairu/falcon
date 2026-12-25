@@ -2,13 +2,12 @@
  * @file pairing_types.cpp
  * @brief Pairing/display helpers moved out of the legacy net switch (DLC-107f)
  *
- * Declarations stay in falcon/protocols/net/{pairing_protocol,device_id}.hpp;
- * the definitions live here so callers (the daemon) link without
- * FALCON_ENABLE_PROTOCOLS_NET.
+ * Declarations live in <falcon/connects/device_types.hpp>; the definitions
+ * live here so callers (the daemon) no longer depend on the deleted legacy
+ * interconnect implementation.
  */
 
-#include <falcon/protocols/net/device_id.hpp>
-#include <falcon/protocols/net/pairing_protocol.hpp>
+#include <falcon/connects/device_types.hpp>
 
 #include <algorithm>
 #include <cctype>

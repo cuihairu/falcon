@@ -152,39 +152,8 @@ endif()
 
 # NAT 端口映射门面测试：无条件挂载（库缺失时真库用例运行时 skip），
 # 真库宏与库编译定义保持一致（变量来自上级目录 find 结果）
-target_sources(falcon_protocols_tests PRIVATE unit/port_mapper_test.cpp unit/port_mapper_test_part2.cpp)
 # DLC-078：legacy 互联实现关闭时，相关测试源整组不注册，
 # 避免下载独立包在只启用下载能力时仍引用互联符号。
-if(FALCON_ENABLE_PROTOCOLS_NET)
-    # 设备身份（DDC-001）：硬件派生设备码 + 展示码往返
-    target_sources(falcon_protocols_tests PRIVATE unit/device_id_test.cpp)
-    # 独立签名密钥（DDC-001a）：持久化/幂等载入/损坏轮换/克隆不可冒充
-    target_sources(falcon_protocols_tests PRIVATE unit/device_signing_key_test.cpp)
-    # 无可信设备恢复（DDC-013）：邮箱码/自托管口令两路径重建新组 + 恢复零授权
-    target_sources(falcon_protocols_tests PRIVATE unit/device_group_recovery_test.cpp)
-    # UDP 打洞（DDC-002）：载荷/候选清洗/内存 NAT 布双端打洞/真 UDP 回环
-    target_sources(falcon_protocols_tests PRIVATE unit/peer_punch_test.cpp)
-    # SPAKE2 配对（DDC-004）：RFC 9382 向量 + 一次性码编排错误/过期/重放
-    target_sources(falcon_protocols_tests PRIVATE unit/spake2_test.cpp unit/pairing_protocol_test.cpp)
-    # 无主设备组（DDC-007/007a）：成员表复制态收敛 + Ed25519 一次性签名邀请
-    target_sources(falcon_protocols_tests PRIVATE unit/device_group_test.cpp)
-    # 按设备授权（DDC-008）：default-deny 门控 + 版本门复制态
-    target_sources(falcon_protocols_tests PRIVATE unit/device_permission_test.cpp)
-    # 成员变更同步（DDC-007c）：在线广播 + 版本门去重 + 缺口快照补档
-    target_sources(falcon_protocols_tests PRIVATE unit/group_sync_test.cpp)
-    # 授权变更同步（DDC-010 模块级）：撤销传播 + 版本门去重 + 缺口快照补档
-    target_sources(falcon_protocols_tests PRIVATE unit/permission_sync_test.cpp)
-    # 加密数据通道（DDC-002b 模块级）：回环打洞后 DTLS 会话 + 指纹钉死 +
-    # 双向测试消息；LibDataChannel 缺席时同款跳过（库体里模块也未编）
-    if(TARGET LibDataChannel::LibDataChannel)
-        target_sources(falcon_protocols_tests PRIVATE
-            unit/device_channel_test.cpp
-            unit/group_channel_test.cpp
-            unit/permission_channel_test.cpp
-            unit/invite_channel_test.cpp)
-        target_link_libraries(falcon_protocols_tests PRIVATE LibDataChannel::LibDataChannel)
-    endif()
-endif()
 # GCC 老工具链的 std::thread 要 -pthread；裸 pthread 名在 MSVC 是
 # LNK1181 pthread.lib（CI 实证），Threads::Threads 在 Windows 为空
 target_link_libraries(falcon_protocols_tests PRIVATE Threads::Threads)

@@ -28,7 +28,7 @@
 
 #include "rpc/connects_group_store.hpp"
 #include "rpc/connects_permission_store.hpp"
-#include "falcon/protocols/net/device_permission.hpp"
+#include <falcon/connects/device_types.hpp>
 
 #include <cstdint>
 #include <functional>

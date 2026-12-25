@@ -9,7 +9,7 @@
 #include "json_rpc_server_coverage_test_common.hpp"
 #include "rpc/connects_permission_store.hpp"
 
-#include <falcon/protocols/net/device_permission.hpp>
+#include <falcon/connects/device_types.hpp>
 
 #include <map>
 

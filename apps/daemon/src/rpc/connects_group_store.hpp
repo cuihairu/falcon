@@ -13,7 +13,7 @@
 
 #include <falcon/connects/group.hpp>
 #include <falcon/connects/identity.hpp>
-#include <falcon/protocols/net/device_group.hpp>
+#include <falcon/connects/device_types.hpp>
 
 #include <functional>
 #include <map>

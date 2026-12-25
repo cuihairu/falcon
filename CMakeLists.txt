@@ -56,7 +56,6 @@ option(FALCON_ENABLE_BITTORRENT "Enable BitTorrent plugin" ON)
 option(FALCON_ENABLE_SFTP "Enable SFTP plugin" ON)
 option(FALCON_ENABLE_WEBDAV "Enable WebDAV plugin" ON)
 option(FALCON_ENABLE_METALINK "Enable Metalink plugin" ON)
-option(FALCON_ENABLE_NAT "Enable NAT port mapping (UPnP IGD + NAT-PMP)" ON)
 
 # 私有协议插件
 # 包装协议常开（todo LINK-001/005/006）：thunder://、qqdl/flashget 历史链接
@@ -66,12 +65,6 @@ option(FALCON_ENABLE_QQDL "Enable QQDL protocol plugin" ON)
 option(FALCON_ENABLE_FLASHGET "Enable FlashGet protocol plugin" ON)
 option(FALCON_ENABLE_ED2K "Enable ED2K protocol plugin" OFF)
 option(FALCON_ENABLE_HLS "Enable HLS/DASH protocol plugin" OFF)
-# DLC-078：legacy 互联实现（设备身份/配对/组/权限/通道等 net 源）从下载
-# 协议库的可选编译面提供；下载独立包默认不需要它们。monorepo 默认 ON
-# 保持 daemon/swarmd 既有行为，显式 OFF 时关闭依赖这些符号的服务。
-option(FALCON_ENABLE_PROTOCOLS_NET
-    "Compile legacy interconnect implementations in falcon_protocols" ON)
-# DLC-107f/g: neither the daemon nor falcon-swarmd needs the legacy
 # interconnect sources any more (identity/pairing/NAT/groups/permissions moved
 # to Falcon::connects); the switch now only gates the legacy protocol sources
 # and the acceptance drivers that exercise them.
@@ -618,7 +611,6 @@ message(STATUS "  BitTorrent: ${FALCON_ENABLE_BITTORRENT}")
 message(STATUS "  SFTP: ${FALCON_ENABLE_SFTP}")
 message(STATUS "  WebDAV: ${FALCON_ENABLE_WEBDAV}")
 message(STATUS "  Metalink: ${FALCON_ENABLE_METALINK}")
-message(STATUS "  NAT port mapping: ${FALCON_ENABLE_NAT}")
 message(STATUS "")
 message(STATUS "Install Prefix: ${CMAKE_INSTALL_PREFIX}")
 message(STATUS "========================================")

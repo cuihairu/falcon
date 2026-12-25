@@ -141,48 +141,9 @@ if(TARGET CURL::libcurl)
     # 受认证信令缝（DDC-003a）：falcon::net::ISignalingChannel 的 relay
     # 背书实现——只依赖 protocols 的公共头（device_channel.hpp，无
     # libdatachannel 符号），protocols 包缺席时整体不进库
-    # DLC-107g: the relay signalling seam depends on the legacy net sources.
-    if(TARGET falcon_protocols AND FALCON_ENABLE_PROTOCOLS_NET)
-        target_sources(falcon_swarm_client PRIVATE
-            src/client/relay_signaling_channel.cpp
-            src/client/relay_signaling_channel.hpp
-        )
-        target_link_libraries(falcon_swarm_client PUBLIC falcon_protocols)
-    endif()
 else()
     message(STATUS "CURL not found: falcon_swarm_client skipped "
                    "(rendezvous + falcon-swarmd binary still built)")
-endif()
-
-# ============================================================================
-# 跨机打洞验收对端（DDC-002）：持久身份 + rdv 注册/心跳 + relay 受认证
-# 信令互换候选 + PunchSession 真 UDP 打洞。依赖 client（含信令缝）与
-# protocols（peer_punch）——两者缺席即不编（与 client 同守卫链）。
-# ============================================================================
-if(TARGET falcon_swarm_client AND TARGET falcon_protocols AND FALCON_ENABLE_PROTOCOLS_NET)
-    # The acceptance peers/drivers below use POSIX signal/poll primitives and
-    # are exercised by the Linux two-machine acceptance workflow. Keep them
-    # out of MSVC builds.
-    if(NOT WIN32)
-        add_executable(falcon-punch-peer tools/punch_peer_main.cpp)
-        target_link_libraries(falcon-punch-peer PRIVATE falcon_swarm_client)
-        target_compile_features(falcon-punch-peer PRIVATE cxx_std_17)
-
-        add_executable(falcon-channel-driver tools/channel_driver_main.cpp)
-        target_link_libraries(falcon-channel-driver PRIVATE falcon_swarm_client)
-        target_compile_features(falcon-channel-driver PRIVATE cxx_std_17)
-    endif()
-
-    # 邀请入组验收驱动（DDC-007b）：跨机真加密信道（relay 信令 + DTLS）
-    # 走邀请握手三幕剧本（有效入组/烧码复用与新邀请诚实证明）
-    add_executable(falcon-invite-driver tools/invite_driver_main.cpp)
-    target_link_libraries(falcon-invite-driver PRIVATE falcon_swarm_client)
-    target_compile_features(falcon-invite-driver PRIVATE cxx_std_17)
-
-    # 硬件设备码验收工具（DDC-006a）：指纹采集 → 派生身份 → 展示码
-    add_executable(falcon-device-id tools/device_id_main.cpp)
-    target_link_libraries(falcon-device-id PRIVATE falcon_protocols)
-    target_compile_features(falcon-device-id PRIVATE cxx_std_17)
 endif()
 
 # ============================================================================

@@ -12,7 +12,7 @@
 
 #include <falcon/protocols/file_hash.hpp>
 #include "legacy_test_session.hpp"  // FileHasher (final hash reconciliation)
-#include <falcon/protocols/net/device_permission.hpp>  // DDC-008a 授权表门
+#include <falcon/connects/device_types.hpp>  // DDC-008a 授权表门
 
 #include <csignal>
 #include <gtest/gtest.h>

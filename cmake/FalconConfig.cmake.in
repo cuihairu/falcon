@@ -4,6 +4,9 @@ include(CMakeFindDependencyMacro)
 
 # Falcon::core is linked to the independently exported scheduler target.
 find_dependency(FalconScheduler CONFIG)
+# DLC-107f: Falcon::protocols links Falcon::connects (pairing/display helpers
+# and device wire types live there), which is exported as its own package.
+find_dependency(FalconConnects CONFIG)
 
 # 查找依赖
 find_dependency(Threads)

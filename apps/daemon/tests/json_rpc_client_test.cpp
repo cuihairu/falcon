@@ -16,7 +16,7 @@
 #include "legacy_test_session.hpp"
 #include <falcon/download_task.hpp>
 
-#include <falcon/protocols/net/device_permission.hpp>  // DDC-008b/008c 能力门
+#include <falcon/connects/device_types.hpp>  // DDC-008b/008c 能力门
 #include <falcon/detail/injection.hpp>
 
 #include <algorithm>
