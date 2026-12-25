@@ -1917,6 +1917,53 @@ TEST(MainWindowFeatureFlags, PrivateLibraryRoutesGuardedAndLogoutReturnsToDownlo
     MainWindowTestPeer::quit(window);
 }
 
+// UIP-067：上传历史结束时间跨实例/重启保留
+TEST(UploadHistoryStopTime, PersistsAcrossPageInstances)
+{
+    QSettings().remove(QStringLiteral("desktop/uploadStopTimes"));
+    falcon::desktop::UploadPage::Snapshot active;
+    active.id = 909077;
+    active.url = "magnet:?xt=urn:btih:uip067";
+    active.status = falcon::TaskStatus::Completed;
+    active.seeding_active = true;
+    active.upload_active = true;
+    active.seed_uploaded_bytes = 500;
+    active.seeded_seconds = 30.0;
+    falcon::desktop::UploadPage::Snapshot stopped = active;
+    stopped.seeding_active = false;
+    stopped.upload_active = false;
+    stopped.seed_stop_reason = "seed_done";
+
+    {
+        falcon::desktop::UploadPage page(true);
+        page.resize(1000, 600);
+        page.set_tasks({active});
+        page.set_tasks({stopped});
+        EXPECT_TRUE(QSettings().contains(QStringLiteral("desktop/uploadStopTimes")))
+            << "停止时间应落盘";
+    }
+    // A fresh instance (simulating restart) shows the persisted end time.
+    falcon::desktop::UploadPage page(true);
+    page.resize(1000, 600);
+    page.set_tasks({stopped});
+    settle(page);
+    auto* table = page.findChild<QTableWidget*>(QStringLiteral("taskTable"));
+    ASSERT_NE(table, nullptr);
+    int end_column = -1;
+    for (int column = 0; column < table->columnCount(); ++column) {
+        const auto* header = table->horizontalHeaderItem(column);
+        if (header && header->text() == QStringLiteral("结束时间")) end_column = column;
+    }
+    ASSERT_GE(end_column, 0);
+    ASSERT_GE(table->rowCount(), 1);
+    const auto* cell = table->item(0, end_column);
+    ASSERT_NE(cell, nullptr);
+    EXPECT_TRUE(QRegularExpression(QStringLiteral("^\\d{2}-\\d{2} \\d{2}:\\d{2}$"))
+                    .match(cell->text()).hasMatch())
+        << cell->text().toStdString();
+    QSettings().remove(QStringLiteral("desktop/uploadStopTimes"));
+}
+
 TEST(UploadPageSeedColumns, KindSwitchChangesHeadersVisibilityAndRatioProgress)
 {
     falcon::desktop::UploadPage page(false);

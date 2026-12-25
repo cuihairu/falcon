@@ -42,6 +42,8 @@ private:
     void fill_row(int row, const Snapshot& task, bool new_row);
     void show_actions(falcon::TaskId id, const QPoint& pos);
     void request_stop(falcon::TaskId id);
+    /// Persist stop times for the current history set (UIP-067)
+    void persist_stop_times();
     const Snapshot* find_task(falcon::TaskId id) const;
 
     bool history_;

@@ -6,6 +6,7 @@
 
 #include <QComboBox>
 #include <QDateTime>
+#include <QSettings>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFileInfo>
@@ -81,6 +82,14 @@ bool UploadPage::is_history(const Snapshot& t)
 UploadPage::UploadPage(bool history, QWidget* parent)
     : QWidget(parent), history_(history)
 {
+    // Restore persisted stop times so finished rows keep their end time
+    // across restarts (UIP-067).
+    const auto saved_stops =
+        QSettings().value(QStringLiteral("desktop/uploadStopTimes")).toMap();
+    for (auto it = saved_stops.cbegin(); it != saved_stops.cend(); ++it) {
+        observed_stops_.insert(static_cast<falcon::TaskId>(it.key().toULongLong()),
+                               it.value().toString());
+    }
     setProperty("route", history ? "upload-history" : "uploading");
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(24, 22, 24, 24);
@@ -217,11 +226,29 @@ void UploadPage::set_tasks(const std::vector<Snapshot>& tasks)
         const auto it = std::find_if(previous.begin(), previous.end(), [&](const auto& old) {
             return task.id == old.id && task.url == old.url;
         });
-        if (it == previous.end() || is_upload(task)) observed_stops_.remove(task.id);
-        else if (is_upload(*it) && is_history(task))
+        // Only a task that is uploading right now clears its recorded stop
+        // time; entries restored from settings have no `previous` row yet.
+        if (is_upload(task)) {
+            if (observed_stops_.remove(task.id) > 0) persist_stop_times();
+        } else if (it != previous.end() && is_upload(*it) && is_history(task)) {
             observed_stops_[task.id] = QDateTime::currentDateTime().toString("MM-dd HH:mm");
+            persist_stop_times();
+        }
     }
     if (isVisible()) refresh();
+}
+
+void UploadPage::persist_stop_times()
+{
+    // Keep only ids still present in the history set so the stored map cannot
+    // grow without bound.
+    QVariantMap out;
+    for (const auto& task : tasks_) {
+        if (!is_history(task)) continue;
+        if (observed_stops_.contains(task.id))
+            out.insert(QString::number(task.id), observed_stops_.value(task.id));
+    }
+    QSettings().setValue(QStringLiteral("desktop/uploadStopTimes"), out);
 }
 
 void UploadPage::showEvent(QShowEvent* event)
@@ -393,8 +420,19 @@ void UploadPage::fill_row(int row, const Snapshot& t, bool new_row)
     if (history_) {
         set_value(1, protocol(t));
         set_value(3, t.seeded_seconds > 0 ? fmt::duration(static_cast<quint64>(t.seeded_seconds)) : tr("—"));
-        set_value(4, observed_stops_.value(t.id, tr("—")),
-                  observed_stops_.contains(t.id) ? tr("本次运行中观察到的停止时间") : tr("引擎未提供结束时间"));
+        QString end_text = observed_stops_.value(t.id);
+        QString end_hint = end_text.isEmpty() ? QString() : tr("记录的结束时间");
+        if (end_text.isEmpty() && t.seeded_seconds <= 0.0 && t.completed_at.has_value()) {
+            // Plain transfers have no seeding end time; completion is the end.
+            end_text = QDateTime::fromSecsSinceEpoch(
+                           static_cast<qint64>(*t.completed_at)).toString("MM-dd HH:mm");
+            end_hint = tr("下载完成时间");
+        }
+        if (end_text.isEmpty()) {
+            end_text = tr("—");
+            end_hint = tr("引擎未提供结束时间");
+        }
+        set_value(4, end_text, end_hint);
         set_value(5, reason(t));
         return;
     }
