@@ -10,6 +10,7 @@
  * plugin failed.
  */
 
+#include <falcon/drives/market_index.hpp>
 #include <falcon/drives/market_updater.hpp>
 
 #include <nlohmann/json.hpp>
@@ -19,6 +20,7 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #ifdef FALCON_HAS_CURL
 #include <curl/curl.h>
@@ -31,6 +33,14 @@ struct Args {
     std::string plugins_dir;
     std::string quarantine_dir;
     std::string json_path;
+    // Publisher mode (PLUGIN-MARKET-001 slice 3)
+    bool emit_index = false;
+    std::string publisher_id;
+    std::string key_hex;
+    std::string key_file;
+    std::string out_path;
+    std::string url_prefix;
+    std::vector<std::string> adds;  // "name=payload[@version]"
     bool help = false;
 };
 
@@ -40,7 +50,15 @@ void print_usage(std::ostream& os) {
           "  --index         Market index URL (http/https) or local JSON file\n"
           "  --plugins-dir   Directory promoted plugins are placed into\n"
           "  --quarantine    Staging area (default: <plugins-dir>/.quarantine)\n"
-          "  --json          Also write the JSON report to this file\n"
+          "  --json          Also write the JSON report to this file\n\n"
+          "Publisher mode (sign a new index):\n"
+          "  --emit-index    Build and sign an index instead of installing\n"
+          "  --publisher-id  Publisher identity embedded in the index\n"
+          "  --key-hex       64-hex Ed25519 private seed\n"
+          "  --key-file      File containing the 64-hex seed\n"
+          "  --add           name=payload_path[@version], repeatable\n"
+          "  --url-prefix    Prefix for entry URLs (url = prefix + filename)\n"
+          "  --out           Write the signed index here (default: stdout)\n"
           "  -h, --help      Show this help\n";
 }
 
@@ -60,6 +78,22 @@ bool parse_args(int argc, char** argv, Args& args) {
             if (!next(args.quarantine_dir)) return false;
         } else if (a == "--json") {
             if (!next(args.json_path)) return false;
+        } else if (a == "--emit-index") {
+            args.emit_index = true;
+        } else if (a == "--publisher-id") {
+            if (!next(args.publisher_id)) return false;
+        } else if (a == "--key-hex") {
+            if (!next(args.key_hex)) return false;
+        } else if (a == "--key-file") {
+            if (!next(args.key_file)) return false;
+        } else if (a == "--out") {
+            if (!next(args.out_path)) return false;
+        } else if (a == "--url-prefix") {
+            if (!next(args.url_prefix)) return false;
+        } else if (a == "--add") {
+            std::string v;
+            if (!next(v)) return false;
+            args.adds.push_back(std::move(v));
         } else if (a == "-h" || a == "--help") {
             args.help = true;
         } else {
@@ -146,6 +180,80 @@ const char* status_name(falcon::drives::ManifestStatus status) {
 
 } // namespace
 
+/// Publisher mode: build and sign an index document.
+static int run_emit_index(const Args& args) {
+    std::string key = args.key_hex;
+    if (key.empty() && !args.key_file.empty()) {
+        key = read_file(args.key_file);
+        const auto b = key.find_first_not_of(" \t\r\n");
+        const auto e = key.find_last_not_of(" \t\r\n");
+        key = (b == std::string::npos) ? std::string{}
+                                       : key.substr(b, e - b + 1);
+    }
+    if (args.publisher_id.empty() || key.empty() || args.adds.empty()) {
+        std::fprintf(stderr,
+                     "--emit-index requires --publisher-id, --key-hex/--key-file "
+                     "and at least one --add\n");
+        return 2;
+    }
+
+    std::vector<falcon::drives::IndexEntry> entries;
+    for (const std::string& add : args.adds) {
+        const auto eq = add.find('=');
+        if (eq == std::string::npos || eq == 0) {
+            std::fprintf(stderr, "invalid --add (expected name=path[@version]): %s\n",
+                         add.c_str());
+            return 2;
+        }
+        falcon::drives::IndexEntry e;
+        e.name = add.substr(0, eq);
+        std::string rest = add.substr(eq + 1);
+        // Optional "@version" suffix; the tail must start with a digit so a
+        // plain '@' inside a Windows path is never misread.
+        const auto at = rest.rfind('@');
+        if (at != std::string::npos && at + 1 < rest.size() &&
+            rest[at + 1] >= '0' && rest[at + 1] <= '9') {
+            e.version = rest.substr(at + 1);
+            rest = rest.substr(0, at);
+        }
+        if (e.version.empty()) e.version = "1.0.0";
+        e.payload_path = rest;
+        e.license = "Apache-2.0";
+        e.permissions = {"network"};
+        if (!args.url_prefix.empty()) {
+            std::string prefix = args.url_prefix;
+            if (prefix.back() != '/') prefix.push_back('/');
+            const auto slash = rest.find_last_of("/\\");
+            e.url = prefix + (slash == std::string::npos
+                                  ? rest
+                                  : rest.substr(slash + 1));
+        }
+        entries.push_back(std::move(e));
+    }
+
+    falcon::drives::MarketIndexBuilder builder(args.publisher_id);
+    const falcon::drives::IndexResult result = builder.build(entries, key);
+    if (result.status != falcon::drives::ManifestStatus::kOk) {
+        std::fprintf(stderr, "emit-index failed (%s): %s\n",
+                     status_name(result.status), result.message.c_str());
+        return 2;
+    }
+
+    if (args.out_path.empty()) {
+        std::cout << result.index_json << "\n";
+    } else {
+        std::ofstream out(args.out_path, std::ios::binary | std::ios::trunc);
+        if (!out) {
+            std::fprintf(stderr, "cannot write %s\n", args.out_path.c_str());
+            return 2;
+        }
+        out << result.index_json << "\n";
+        std::fprintf(stdout, "index written: %s (public key %s)\n",
+                     args.out_path.c_str(), result.public_key_hex.c_str());
+    }
+    return 0;
+}
+
 int main(int argc, char** argv) {
     Args args;
     if (!parse_args(argc, argv, args)) {
@@ -155,6 +263,9 @@ int main(int argc, char** argv) {
     if (args.help) {
         print_usage(std::cout);
         return 0;
+    }
+    if (args.emit_index) {
+        return run_emit_index(args);
     }
     if (args.index.empty() || args.plugins_dir.empty()) {
         std::fprintf(stderr, "--index and --plugins-dir are required\n");
