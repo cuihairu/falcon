@@ -416,6 +416,8 @@ void MainWindow::sync_account_navigation()
     const bool signed_in = account_client_ && account_client_->is_signed_in();
     top_bar_->set_account_state(enabled, signed_in);
     if (messages_) messages_->set_account_state(enabled, signed_in);
+    if (auto* cross = findChild<proto::CrossDevicePage*>())
+        cross->set_account_state(enabled, signed_in);
     if (signed_in) {
         const auto identity = account_client_->identity();
         const auto name = identity.nickname.isEmpty() ? identity.falcon_id : identity.nickname;
@@ -1812,6 +1814,8 @@ void MainWindow::create_pages()
             this, [this]() { open_show_code_dialog(); });
     connect(cross_device_page, &proto::CrossDevicePage::pair_code_requested,
             this, [this]() { open_pair_code_dialog(); });
+    connect(cross_device_page, &proto::CrossDevicePage::login_requested,
+            this, &MainWindow::open_login_dialog);
     connect(cross_device_page, &proto::CrossDevicePage::airdrop_requested,
             this, [this]() { content_stack_->setCurrentIndex(PAGE_AIRDROP); });
 

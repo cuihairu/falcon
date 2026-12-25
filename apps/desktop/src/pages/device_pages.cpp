@@ -237,6 +237,12 @@ void CrossDevicePage::build_content()
 void CrossDevicePage::on_generate_code() { emit show_code_requested(); }
 void CrossDevicePage::on_pair_clicked() { emit pair_code_requested(); }
 
+void CrossDevicePage::set_account_state(bool enabled, bool signed_in)
+{
+    account_enabled_ = enabled;
+    account_signed_in_ = signed_in;
+}
+
 void CrossDevicePage::on_sync_toggled(bool checked)
 {
     auto* box = qobject_cast<QCheckBox*>(sender());
@@ -244,6 +250,15 @@ void CrossDevicePage::on_sync_toggled(bool checked)
         return;
     }
     const QString key = box->property(kSyncKeyProperty).toString();
+    if (key == QLatin1String("friend_messages") && checked
+        && !(account_enabled_ && account_signed_in_)) {
+        // README: friend-message sync stays off until sign-in plus explicit
+        // opt-in, so revert the switch and surface the login flow.
+        const QSignalBlocker blocker(box);
+        box->setChecked(false);
+        emit login_requested();
+        return;
+    }
     if (!key.isEmpty()) {
         LocalStore::instance().set_sync_enabled(key, checked);
     }

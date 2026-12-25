@@ -39,6 +39,9 @@ public:
     {
         setProperty("externalRemoveHandler", enabled);
     }
+    /// Inject account state (feature gate + sign-in status; UIP-039)
+    void set_account_state(bool enabled, bool signed_in);
+
 
 signals:
     void show_code_requested();
@@ -46,6 +49,8 @@ signals:
     void airdrop_requested();
     /// Remove paired device request carrying device id (UIP-027)
     void remove_device_requested(const QString& device_id);
+    /// Friend-message sync requires sign-in; a logged-out toggle asks to log in
+    void login_requested();
 
 private slots:
     void on_generate_code();
@@ -58,6 +63,8 @@ private:
     QVector<PairedDevice> effective_paired_devices() const;
     QVector<PairedDevice> paired_devices_;
     bool paired_devices_injected_ = false;
+    bool account_enabled_ = true;
+    bool account_signed_in_ = false;
     QString sync_key_for(QObject* sender) const;
 };
 

@@ -2964,6 +2964,40 @@ TEST(CrossDeviceSyncLayout, FirstThreeLabelsOrderedAndOthersCollapsible)
     EXPECT_EQ(texts.value(2), QStringLiteral("跨设备剪贴板"));
 }
 
+// UIP-039：好友消息同步须登录后显式授权
+TEST(CrossDeviceSyncLayout, FriendMessageSyncRequiresSignIn)
+{
+    falcon::desktop::proto::CrossDevicePage page;
+    page.show();
+    settle(page);
+    falcon::desktop::LocalStore::instance().set_sync_enabled(
+        QStringLiteral("friend_messages"), false);
+    page.set_account_state(true, false);
+    int login_emits = 0;
+    QObject::connect(&page, &falcon::desktop::proto::CrossDevicePage::login_requested,
+                     [&login_emits] { ++login_emits; });
+    QCheckBox* toggle = nullptr;
+    for (auto* box : page.findChildren<QCheckBox*>()) {
+        if (box->property("falcon_sync_key").toString() == QStringLiteral("friend_messages")) {
+            toggle = box;
+            break;
+        }
+    }
+    ASSERT_NE(toggle, nullptr) << "好友消息开关必须存在";
+    toggle->setChecked(true);
+    QApplication::processEvents();
+    EXPECT_FALSE(toggle->isChecked()) << "未登录应回退勾选";
+    EXPECT_EQ(login_emits, 1) << "应发一次 login_requested";
+
+    page.set_account_state(true, true);
+    toggle->setChecked(true);
+    QApplication::processEvents();
+    EXPECT_TRUE(toggle->isChecked()) << "登录后可开启";
+    EXPECT_EQ(login_emits, 1);
+    falcon::desktop::LocalStore::instance().set_sync_enabled(
+        QStringLiteral("friend_messages"), false);
+}
+
 TEST(MainWindowFeatureFlags, GlobalSearchFocusShowsEmptyHintAndLinkActionsAndBottomRow)
 {
     falcon::desktop::MainWindow window;
