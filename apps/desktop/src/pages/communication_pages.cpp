@@ -390,7 +390,18 @@ void MessagesPage::refresh_thread()
     transfer->setEnabled(!offline);
     transfer->setVisible(true);
     header->addWidget(transfer);
-    connect(transfer, &QPushButton::clicked, this, &MessagesPage::transfer_requested);
+    connect(transfer, &QPushButton::clicked, this, [this] {
+        // UIP-052: the prototype carries the open conversation into Airdrop
+        // so the receiver is preselected instead of cleared.
+        QString name;
+        for (const auto& user : users_) {
+            if (user.falcon_id == current_) {
+                name = user.nickname;
+                break;
+            }
+        }
+        emit transfer_requested(current_, name);
+    });
     auto* feed = scrolling(thread_);
     auto* area = qobject_cast<QScrollArea*>(thread_->itemAt(1)->widget());
     auto* bar = area->verticalScrollBar();
@@ -542,26 +553,34 @@ void NearbyPage::refresh()
         else falcon_devices.append(item);
     }
     emit candidates_changed(falcon_devices);
-    if (!browse_->isChecked()) {
-        // Discovery off (prototype nearby.js): hide the filter tabs, keep the
-        // refresh button out of reach and show the enable-in-place card.
-        status_->setText(tr("自动发现已关闭"));
-        tabs_container_->setVisible(false);
-        reload_button_->setEnabled(false);
-        show_discovery_off_state();
-        return;
-    }
-    tabs_container_->setVisible(true);
-    reload_button_->setEnabled(true);
     const auto status = browser_->status();
     if (!status.isEmpty() && !browser_->active()) {
         const QSignalBlocker blocker(browse_);
         browse_->setChecked(false);
     }
-    status_->setText(!status.isEmpty() ? status : networks_->count() ?
-        tr("仅浏览所选网络，离开此页时停止发现。") : tr("无可用局域网接口，请连接后刷新。"));
+    if (browse_->isChecked())
+        status_->setText(!status.isEmpty() ? status : networks_->count() ?
+            tr("仅浏览所选网络，离开此页时停止发现。") : tr("无可用局域网接口，请连接后刷新。"));
     const auto devices = effective_paired_devices();
     const auto nodes = LocalStore::instance().nas_nodes();
+    // Discovery off (prototype nearby.js): hide the filter tabs and disable
+    // refresh; the enable-in-place card only replaces an actually empty list,
+    // so injected or ledger rows still render.
+    const bool has_content = !devices.isEmpty() || !nodes.isEmpty()
+        || !falcon_devices.isEmpty() || !storage_devices.isEmpty()
+        || !localsend.isEmpty();
+    if (!browse_->isChecked()) {
+        status_->setText(tr("自动发现已关闭"));
+        tabs_container_->setVisible(false);
+        reload_button_->setEnabled(false);
+        if (!has_content) {
+            show_discovery_off_state();
+            return;
+        }
+    } else {
+        tabs_container_->setVisible(true);
+        reload_button_->setEnabled(true);
+    }
     const int selected = tabs_->checkedId();
     const QStringList labels{tr("全部"), "Falcon", "LocalSend", tr("网络存储")};
     const QList<int> counts{int(devices.size() + nodes.size() + falcon_devices.size() + storage_devices.size() + localsend.size()),

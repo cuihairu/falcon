@@ -1993,7 +1993,27 @@ void MainWindow::create_pages()
     });
     connect(messages_, &MessagesPage::unread_changed, side_bar_, &SideBar::set_unread_count);
     connect(messages_, &MessagesPage::unread_changed, top_bar_, &TopBar::set_unread_count);
-    connect(messages_, &MessagesPage::transfer_requested, this, [this] { content_stack_->setCurrentIndex(PAGE_AIRDROP); });
+    connect(messages_, &MessagesPage::transfer_requested,
+            [this](const QString& id, const QString& name) {
+                // UIP-052: match the open conversation's paired receiver by id/name
+                content_stack_->setCurrentIndex(PAGE_AIRDROP);
+                if (auto* airdrop = findChild<proto::AirdropPage*>()) {
+                    QString matched_id;
+                    for (const auto& d : LocalStore::instance().paired_devices()) {
+                        if ((!id.isEmpty() && d.id == id)
+                            || (!name.isEmpty() && d.name == name)) {
+                            matched_id = d.id;
+                            break;
+                        }
+                    }
+                    airdrop->select_device(matched_id);
+                    if (matched_id.isEmpty() && statusBar()) {
+                        statusBar()->showMessage(
+                            tr("未找到会话好友「%1」对应的已配对设备，请先完成配对。")
+                                .arg(name.isEmpty() ? id : name), 8000);
+                    }
+                }
+            });
     connect(account_client_, &AccountClient::signed_out, messages_, &MessagesPage::reset);
     connect(account_client_, &AccountClient::friends_loaded, this, [this](qint64, const QList<FriendUser>& users) {
         if (!account_client_->is_signed_in()) return;

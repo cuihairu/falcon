@@ -36,8 +36,12 @@ public:
     void record_event(const QString& title, const QString& detail, bool error = false);
     void record_download_error(const QString& name, const QString& reason);
     void reset();
+    /// Currently open conversation (UIP-052)
+    QString current_contact_id() const { return current_; }
 signals:
-    void transfer_requested();
+    /// Send file entry carries the open conversation so the Airdrop page can
+    /// preselect the matching paired receiver (UIP-052)
+    void transfer_requested(const QString& contact_id, const QString& contact_name);
     void unread_changed(int count);
     void login_requested();
     void friends_requested();

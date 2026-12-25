@@ -3026,6 +3026,39 @@ TEST(AirdropSendArea, ReceiverRowsAndSendButtonShareOneCard)
     ASSERT_NE(send, nullptr) << "发送钮应在同一张卡内";
 }
 
+// UIP-052：消息会话「发送文件」预选当前好友的已配对设备
+TEST(MainWindowFeatureFlags, MessagesSendFilePreselectsContactReceiver)
+{
+    falcon::desktop::LocalStore::instance().remove_paired_device(QStringLiteral("dev-msg-1"));
+    falcon::desktop::PairedDevice d;
+    d.id = QStringLiteral("dev-msg-1");
+    d.name = QStringLiteral("会话桌面机");
+    d.platform = QStringLiteral("windows");
+    falcon::desktop::LocalStore::instance().add_paired_device(d);
+    falcon::desktop::MainWindow window;
+    window.show();
+    settle(window);
+    auto* messages = window.findChild<falcon::desktop::MessagesPage*>();
+    ASSERT_NE(messages, nullptr);
+    messages->set_contacts({falcon::desktop::FriendUser{
+        QStringLiteral("dev-msg-1"), QStringLiteral("会话桌面机"), true}});
+    messages->select_contact(QStringLiteral("dev-msg-1"));
+    QApplication::processEvents();
+    QPushButton* send = nullptr;
+    for (auto* button : messages->findChildren<QPushButton*>()) {
+        if (button->text() == QStringLiteral("发送文件")) send = button;
+    }
+    ASSERT_NE(send, nullptr);
+    send->click();
+    QApplication::processEvents();
+    auto* airdrop = window.findChild<falcon::desktop::proto::AirdropPage*>();
+    ASSERT_NE(airdrop, nullptr);
+    EXPECT_EQ(airdrop->selected_device_id(), QStringLiteral("dev-msg-1"))
+        << "跳 Airdrop 应预选当前会话好友的配对设备";
+    ::MainWindowTestPeer::quit(window);
+    falcon::desktop::LocalStore::instance().remove_paired_device(QStringLiteral("dev-msg-1"));
+}
+
 TEST(MainWindowFeatureFlags, AirdropViewAllDevicesNavigatesToNearby)
 {
     falcon::desktop::MainWindow window;
