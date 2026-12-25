@@ -21,6 +21,8 @@ public:
     void refresh_counts();
     /// Inject share-withdraw confirm stub (for UIP-058 tests; default QMessageBox::warning with default No)
     void set_confirm_withdraw_for_test(std::function<bool(const QString& prompt)> handler);
+    /// Visitor preview mode: 0 = own view, 1 = stranger, 2 = local friend (UIP-063)
+    void set_visitor_mode(int mode);
 
 signals:
     void download_requested(const QString& url);
@@ -47,6 +49,7 @@ private:
     QComboBox *category_ = nullptr, *sort_ = nullptr;
     int section_ = 0;
     std::function<bool(const QString&)> confirm_withdraw_handler_;
+    int visitor_ = 0;
 };
 
 } // namespace falcon::desktop

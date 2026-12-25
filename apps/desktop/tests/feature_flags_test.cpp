@@ -3093,6 +3093,62 @@ QPushButton* find_text_button(QWidget* root, const QString& text)
 // UIP-060：资源详情本人/他人分支与信息架构区块
 // UIP-061：主页编辑表单保存读回、他人副行显示 ID
 // UIP-062：目录含本人行（计数/无关注钮）与 searchable 过滤
+// UIP-063：本人主页访客视角切换隐藏编辑入口并只列公开项
+TEST(LibraryProfilePreview, VisitorModeHidesEditAndFiltersItems)
+{
+    QSettings settings;
+    QVariantMap draft = make_library_item(QStringLiteral("own-draft"),
+                                          QStringLiteral("draft.zip"), {});
+    draft.insert(QStringLiteral("state"), QStringLiteral("draft"));
+    QVariantMap hidden = make_library_item(QStringLiteral("own-hidden"),
+                                           QStringLiteral("hidden.zip"), {});
+    hidden.insert(QStringLiteral("listed"), false);
+    settings.setValue(QStringLiteral("library/guest/items"),
+                      QVariantList{draft, hidden,
+                                   make_library_item(QStringLiteral("own-public"),
+                                                     QStringLiteral("public.zip"), {})});
+    falcon::desktop::LibraryPage page;
+    page.show();
+    settle(page);
+    page.open(QStringLiteral("profile"));
+    QApplication::processEvents();
+    auto* preview = page.findChild<QComboBox*>(QStringLiteral("previewAs"));
+    ASSERT_NE(preview, nullptr) << "本人主页应有访客视角下拉";
+    EXPECT_NE(find_text_button(&page, QStringLiteral("编辑主页")), nullptr);
+    EXPECT_NE(find_text_button(&page, QStringLiteral("发布资源")), nullptr);
+    EXPECT_EQ(find_text_button(&page, QStringLiteral("退出预览")), nullptr);
+
+    preview->setCurrentIndex(1);
+    QApplication::processEvents();
+    flush_deferred_delete();
+    EXPECT_EQ(find_text_button(&page, QStringLiteral("编辑主页")), nullptr)
+        << "预览态隐藏编辑主页";
+    EXPECT_EQ(find_text_button(&page, QStringLiteral("发布资源")), nullptr)
+        << "预览态隐藏发布资源";
+    EXPECT_NE(find_text_button(&page, QStringLiteral("退出预览")), nullptr)
+        << "预览态显示退出预览";
+    bool saw_preview_title = false;
+    bool saw_public = false;
+    bool saw_draft = false;
+    for (auto* label : page.findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("访客预览")) saw_preview_title = true;
+        if (label->text() == QStringLiteral("public.zip")) saw_public = true;
+        if (label->text() == QStringLiteral("draft.zip")) saw_draft = true;
+    }
+    EXPECT_TRUE(saw_preview_title) << "预览态标题应改为访客预览";
+    EXPECT_TRUE(saw_public) << "公开项仍可见";
+    EXPECT_FALSE(saw_draft) << "草稿不应出现在访客预览";
+
+    auto* exit = find_text_button(&page, QStringLiteral("退出预览"));
+    ASSERT_NE(exit, nullptr);
+    exit->click();
+    QApplication::processEvents();
+    flush_deferred_delete();
+    EXPECT_NE(find_text_button(&page, QStringLiteral("编辑主页")), nullptr)
+        << "退出预览恢复本人视角";
+    settings.remove(QStringLiteral("library/guest/items"));
+}
+
 TEST(LibraryPeopleDirectory, SelfRowWithCountAndSearchableFilter)
 {
     QSettings settings;

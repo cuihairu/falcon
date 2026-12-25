@@ -142,7 +142,10 @@ void LibraryPage::open(const QString& route, const QString& author, int section)
     const QMap<QString, QString> titles{{"share-management", tr("分享管理")}, {"favorites", tr("我的收藏")},
         {"following", tr("我的关注")}, {"profile", author.isEmpty() ? tr("我的主页") : tr("用户主页")},
         {"catalog", tr("公开资源与用户")}};
-    auto* header = ui::page_header(titles.value(route), this);
+    auto header_title = titles.value(route);
+    if (route == "profile" && author.isEmpty() && visitor_ != 0)
+        header_title = tr("访客预览");
+    auto* header = ui::page_header(header_title, this);
     root_->addLayout(header);
     QStringList tabs;
     if (route == "catalog" || route == "share-management") {
@@ -178,7 +181,16 @@ void LibraryPage::open(const QString& route, const QString& author, int section)
         caption(line, name, author.isEmpty()
                                    ? QSettings().value(scope_ + "bio", tr("还没有填写介绍")).toString()
                                    : tr("ID: %1").arg(author));
-        if (author.isEmpty()) {
+        if (author.isEmpty() && visitor_ == 0) {
+            // Own view offers the perspective preview (prototype #previewAs).
+            auto* preview = new QComboBox(this);
+            preview->setObjectName(QStringLiteral("previewAs"));
+            preview->addItems({tr("本人视角"), tr("陌生人视角"), tr("本地好友")});
+            connect(preview, &QComboBox::currentIndexChanged, this, [this](int index) {
+                visitor_ = index;
+                open(QStringLiteral("profile"));
+            });
+            line->addWidget(preview);
             action(line, tr("编辑主页"), [this] {
                 // Profile form (prototype catalog.js): nickname, website, bio
                 // and the searchable switch, persisted to the profile scope.
@@ -217,6 +229,10 @@ void LibraryPage::open(const QString& route, const QString& author, int section)
                 }
             });
             action(line, tr("发布资源"), [this] { publish({}); }, "primaryButton");
+        } else if (author.isEmpty()) {
+            // Preview hides the edit entries and offers the way back.
+            action(line, tr("退出预览"),
+                   [this] { visitor_ = 0; open(QStringLiteral("profile")); }, "primaryButton");
         } else {
             // Other's profile: primary "message" action, prototype catalog.js.
             action(line, tr("发消息"), [this, author] { emit chat_requested(author); }, "primaryButton");
@@ -386,6 +402,11 @@ void LibraryPage::render()
             } else {
                 if (state != "published" || !item.value("listed").toBool()) continue;
                 if (route_ == "profile" && author != author_) continue;
+                // Visitor preview only shows published, publicly listed items.
+                if (route_ == "profile" && author_.isEmpty() && visitor_ != 0) {
+                    if (state != QLatin1String("published")
+                        || !item.value("listed").toBool()) continue;
+                }
                 if ((route_ == "following" || (route_ == "catalog" && section_ == 2)) && !followed.contains(author)) continue;
             }
             rows.append(item);
@@ -671,6 +692,12 @@ void LibraryPage::detail(const Item& item)
     }
     content->addStretch();
     emit route_changed("resource");
+}
+
+void LibraryPage::set_visitor_mode(int mode)
+{
+    visitor_ = qBound(0, mode, 2);
+    if (!route_.isEmpty()) open(route_, author_, section_);
 }
 
 void LibraryPage::set_confirm_withdraw_for_test(std::function<bool(const QString& prompt)> handler)
