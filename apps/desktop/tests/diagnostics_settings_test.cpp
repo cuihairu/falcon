@@ -1,4 +1,5 @@
 #include "pages/settings_page.hpp"
+#include "widgets/ui_components.hpp"
 #include "pages/download_page.hpp"
 #include "services/diagnostics_store.hpp"
 #include "services/diagnostics_uploader.hpp"
@@ -11,6 +12,8 @@
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
+#include <QGroupBox>
+#include <QLabel>
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -273,6 +276,21 @@ TEST(SettingsPageDiagnostics, ControlsAndReportListRoundTrip) {
     ASSERT_NE(retention, nullptr);
     ASSERT_NE(capacity, nullptr);
     ASSERT_NE(table, nullptr);
+
+    // UIP-025: the diagnostics card is a renamed advanced sub-section whose
+    // rows follow the shared settings-row shape.
+    QGroupBox* diagnostics_card = nullptr;
+    for (auto* group : page.findChildren<QGroupBox*>()) {
+        if (group->title() == QStringLiteral("诊断与崩溃报告")) diagnostics_card = group;
+    }
+    ASSERT_NE(diagnostics_card, nullptr) << "诊断子区应更名为「诊断与崩溃报告」";
+    EXPECT_NE(dynamic_cast<falcon::desktop::ui::SwitchButton*>(crash), nullptr)
+        << "诊断开关应改无文字拨杆";
+    EXPECT_TRUE(crash->text().isEmpty());
+    int row_titles = 0;
+    for (auto* label : diagnostics_card->findChildren<QLabel*>(QStringLiteral("settingsRowTitle")))
+        ++row_titles;
+    EXPECT_GE(row_titles, 3) << "诊断行标题应挂 settingsRowTitle";
 
     EXPECT_TRUE(page.is_diagnostics_crash_collection_enabled());
     EXPECT_TRUE(page.is_diagnostics_stall_monitoring_enabled());

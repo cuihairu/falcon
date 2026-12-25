@@ -1,10 +1,13 @@
 #include "settings_page.hpp"
 
+#include "../widgets/ui_components.hpp"
+
 #include "../services/diagnostics_store.hpp"
 
 #include <QAbstractItemView>
 #include <QCheckBox>
 #include <QFileDialog>
+#include <QFrame>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -165,7 +168,7 @@ void SettingsPage::clear_diagnostics_reports()
 
 QWidget* SettingsPage::create_diagnostics_section_widget()
 {
-    auto* group = new QGroupBox(tr("隐私与诊断"), this);
+    auto* group = new QGroupBox(tr("诊断与崩溃报告"), this);
     auto* layout = new QVBoxLayout(group);
     layout->setSpacing(12);
     layout->setContentsMargins(16, 8, 16, 16);
@@ -173,27 +176,45 @@ QWidget* SettingsPage::create_diagnostics_section_widget()
     auto* hint = new QLabel(
         tr("诊断报告默认只保存在本机。只有在您勾选授权并填写服务地址后，才会发送脱敏摘要；原始转储永不自动发送，导出需单独确认。"),
         group);
-    hint->setObjectName(QStringLiteral("cardInfoLabel"));
+    hint->setObjectName(QStringLiteral("settingsRowDesc"));
     hint->setWordWrap(true);
     layout->addWidget(hint);
 
-    auto add_toggle = [this, layout](const QString& title, const QString& description,
-                                     const char* object_name) -> QCheckBox* {
+    // Rows share the settings-row shape: separator, 13px title, 12px
+    // description, control on the right (same as the other settings cards).
+    const auto add_row = [this, layout](const QString& title, const QString& description) {
+        if (layout->count() > 0) {
+            layout->addSpacing(12);
+            auto* separator = new QFrame(this);
+            separator->setObjectName(QStringLiteral("settingsRowSeparator"));
+            separator->setFixedHeight(1);
+            layout->addWidget(separator);
+            layout->addSpacing(12);
+        }
         auto* row = new QHBoxLayout();
-        auto* text = new QVBoxLayout();
-        text->setSpacing(3);
-        text->addWidget(new QLabel(title, this));
-        auto* detail = new QLabel(description, this);
-        detail->setObjectName(QStringLiteral("cardInfoLabel"));
-        detail->setWordWrap(true);
-        text->addWidget(detail);
-        row->addLayout(text, 1);
-        auto* check = new QCheckBox(this);
-        check->setObjectName(QString::fromLatin1(object_name));
-        check->setAccessibleName(title);
-        row->addWidget(check);
+        row->setSpacing(14);
+        auto* labels = new QVBoxLayout();
+        labels->setSpacing(5);
+        auto* name = new QLabel(title, this);
+        name->setObjectName(QStringLiteral("settingsRowTitle"));
+        labels->addWidget(name);
+        auto* hint = new QLabel(description, this);
+        hint->setObjectName(QStringLiteral("settingsRowDesc"));
+        hint->setWordWrap(true);
+        labels->addWidget(hint);
+        row->addLayout(labels, 1);
         layout->addLayout(row);
-        return check;
+        return row;
+    };
+
+    auto add_toggle = [this, add_row](const QString& title, const QString& description,
+                                      const char* object_name) -> QCheckBox* {
+        auto* row = add_row(title, description);
+        auto* toggle = new ui::SwitchButton(this);
+        toggle->setObjectName(QString::fromLatin1(object_name));
+        toggle->setAccessibleName(title);
+        row->addWidget(toggle, 0, Qt::AlignVCenter);
+        return toggle;
     };
 
     diagnostics_crash_checkbox_ = add_toggle(
@@ -209,17 +230,10 @@ QWidget* SettingsPage::create_diagnostics_section_widget()
         tr("默认关闭。勾选即表示授权向下方服务发送脱敏摘要；原始转储不参与自动发送，可随时撤回。"),
         "diagnosticsAutoSend");
 
-    auto* endpoint_row = new QHBoxLayout();
-    auto* endpoint_text = new QVBoxLayout();
-    endpoint_text->setSpacing(3);
-    endpoint_text->addWidget(new QLabel(tr("诊断服务地址"), group));
-    auto* endpoint_detail = new QLabel(
-        tr("仅上报类型、时间、摘要和采样栈；地址留空或开关关闭时不会外发。"), group);
-    endpoint_detail->setObjectName(QStringLiteral("cardInfoLabel"));
-    endpoint_detail->setWordWrap(true);
-    endpoint_text->addWidget(endpoint_detail);
-    endpoint_row->addLayout(endpoint_text, 1);
-    diagnostics_endpoint_edit_ = new QLineEdit(group);
+    auto* endpoint_row = add_row(
+        tr("诊断服务地址"),
+        tr("仅上报类型、时间、摘要和采样栈；地址留空或开关关闭时不会外发。"));
+    diagnostics_endpoint_edit_ = new QLineEdit(this);
     diagnostics_endpoint_edit_->setObjectName(
         QStringLiteral("diagnosticsEndpoint"));
     diagnostics_endpoint_edit_->setPlaceholderText(
@@ -227,29 +241,23 @@ QWidget* SettingsPage::create_diagnostics_section_widget()
     diagnostics_endpoint_edit_->setClearButtonEnabled(true);
     connect(diagnostics_endpoint_edit_, &QLineEdit::textChanged, this,
             &SettingsPage::settings_changed);
-    endpoint_row->addWidget(diagnostics_endpoint_edit_);
-    layout->addLayout(endpoint_row);
+    endpoint_row->addWidget(diagnostics_endpoint_edit_, 0, Qt::AlignVCenter);
 
-    auto* limits = new QHBoxLayout();
-    auto* retention = new QVBoxLayout();
-    retention->addWidget(new QLabel(tr("报告保留天数"), group));
-    diagnostics_retention_spin_ = new QSpinBox(group);
+    auto* retention_row = add_row(
+        tr("报告保留天数"), tr("超过保留天数的报告在启动时自动清理；0 表示不按天数清理。"));
+    diagnostics_retention_spin_ = new QSpinBox(this);
     diagnostics_retention_spin_->setObjectName(QStringLiteral("diagnosticsRetentionDays"));
     diagnostics_retention_spin_->setRange(0, 365);
     diagnostics_retention_spin_->setSuffix(tr(" 天"));
-    diagnostics_retention_spin_->setToolTip(tr("0 表示不按天数清理"));
-    retention->addWidget(diagnostics_retention_spin_);
-    limits->addLayout(retention);
+    retention_row->addWidget(diagnostics_retention_spin_, 0, Qt::AlignVCenter);
 
-    auto* capacity = new QVBoxLayout();
-    capacity->addWidget(new QLabel(tr("报告容量上限"), group));
-    diagnostics_capacity_spin_ = new QSpinBox(group);
+    auto* capacity_row = add_row(
+        tr("报告容量上限"), tr("超过容量时按时间先后淘汰最旧的报告。"));
+    diagnostics_capacity_spin_ = new QSpinBox(this);
     diagnostics_capacity_spin_->setObjectName(QStringLiteral("diagnosticsCapacityMb"));
     diagnostics_capacity_spin_->setRange(1, 1024);
     diagnostics_capacity_spin_->setSuffix(QStringLiteral(" MB"));
-    capacity->addWidget(diagnostics_capacity_spin_);
-    limits->addLayout(capacity);
-    layout->addLayout(limits);
+    capacity_row->addWidget(diagnostics_capacity_spin_, 0, Qt::AlignVCenter);
 
     diagnostics_table_ = new QTableWidget(group);
     diagnostics_table_->setObjectName(QStringLiteral("diagnosticsTable"));
