@@ -9,6 +9,15 @@
 namespace falcon::desktop {
 namespace {
 
+/// Summary value label by its statsValue property (objectName is summaryValue).
+QLabel* stats_value(DownloadStatsPage& page, const QString& id)
+{
+    for (auto* label : page.findChildren<QLabel*>(QStringLiteral("summaryValue"))) {
+        if (label->property("statsValue").toString() == id) return label;
+    }
+    return nullptr;
+}
+
 TEST(DownloadStatsPageTest, PeriodFiltersCompletedTaskBytesAndProtocolTotals)
 {
     DownloadStatsPage page;
@@ -34,20 +43,24 @@ TEST(DownloadStatsPageTest, PeriodFiltersCompletedTaskBytesAndProtocolTotals)
     unfinished.completed_at = static_cast<std::uint64_t>(now);
 
     page.set_tasks({recent_bt, older_http, unfinished});
-    EXPECT_EQ(page.findChild<QLabel*>(QStringLiteral("totalValue"))->text(),
+    auto* total_label = stats_value(page, QStringLiteral("totalValue"));
+    ASSERT_NE(total_label, nullptr);
+    EXPECT_EQ(total_label->objectName(), QStringLiteral("summaryValue"))
+        << "保留 #summaryValue 才能命中 20px/600 规则";
+    EXPECT_EQ(stats_value(page, QStringLiteral("totalValue"))->text(),
               QStringLiteral("2.0 KB"));
-    EXPECT_EQ(page.findChild<QLabel*>(QStringLiteral("btValue"))->text(),
+    EXPECT_EQ(stats_value(page, QStringLiteral("btValue"))->text(),
               QStringLiteral("2.0 KB"));
-    EXPECT_EQ(page.findChild<QLabel*>(QStringLiteral("directValue"))->text(),
+    EXPECT_EQ(stats_value(page, QStringLiteral("directValue"))->text(),
               QStringLiteral("0 B"));
 
     auto* group = page.findChild<QButtonGroup*>();
     ASSERT_NE(group, nullptr);
     ASSERT_NE(group->button(30), nullptr);
     group->button(30)->click();
-    EXPECT_EQ(page.findChild<QLabel*>(QStringLiteral("totalValue"))->text(),
+    EXPECT_EQ(stats_value(page, QStringLiteral("totalValue"))->text(),
               QStringLiteral("5.0 KB"));
-    EXPECT_EQ(page.findChild<QLabel*>(QStringLiteral("directValue"))->text(),
+    EXPECT_EQ(stats_value(page, QStringLiteral("directValue"))->text(),
               QStringLiteral("3.0 KB"));
 }
 

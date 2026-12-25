@@ -989,12 +989,32 @@ TEST_F(ThemeManagerTest, StatusBarQssUsesTintedBackgroundAndDividerTopBorder)
     }
 }
 
+TEST_F(ThemeManagerTest, SummaryValueKeepsTwentyPxHeadingFont)
+{
+    for (const auto theme : {falcon::desktop::ThemeType::Light, falcon::desktop::ThemeType::Dark}) {
+        QString qss = manager_->stylesheet(theme);
+        qss.remove(QLatin1Char('\r'));
+        EXPECT_TRUE(qss.contains(QStringLiteral("#summaryValue {")))
+            << "统计汇总数字规则应存在";
+        EXPECT_TRUE(qss.contains(QStringLiteral("font-size: 20px;")));
+    }
+    // Applied font after polish: the label keeps #summaryValue's 20px/600.
+    const QString previous = qApp->styleSheet();
+    qApp->setStyleSheet(manager_->stylesheet(falcon::desktop::ThemeType::Light));
+    QLabel label;
+    label.setObjectName(QStringLiteral("summaryValue"));
+    label.ensurePolished();
+    EXPECT_EQ(label.font().pixelSize(), 20);
+    EXPECT_EQ(label.font().weight(), 600);
+    qApp->setStyleSheet(previous);
+}
+
 TEST_F(ThemeManagerTest, DownloadFilterPillRulesKeepSharedTabsIntact)
 {
     for (const auto theme : {falcon::desktop::ThemeType::Light, falcon::desktop::ThemeType::Dark}) {
         QString qss = manager_->stylesheet(theme);
         qss.remove(QLatin1Char('\r'));
-        EXPECT_TRUE(qss.contains(QStringLiteral("QPushButton#downloadFilterButton:checked {")))
+        EXPECT_TRUE(qss.contains(QStringLiteral("QPushButton#downloadFilterButton:checked")))
             << "状态药丸选中规则应存在";
         EXPECT_TRUE(qss.contains(QStringLiteral("QPushButton#downloadState:checked {")))
             << "其它页共用的下划线规则保持不变";

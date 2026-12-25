@@ -36,9 +36,10 @@ QWidget* summary_card(const QString& title, const QString& value_id,
     heading->setObjectName("summaryCaption");
     layout->addWidget(heading);
     *value = new QLabel(QStringLiteral("0 B"), card);
+    // Keep the #summaryValue objectName so the 20px/600 rule applies; the
+    // per-card id lives in the statsValue property (UIP-079).
     (*value)->setObjectName("summaryValue");
     (*value)->setProperty("statsValue", value_id);
-    (*value)->setObjectName(value_id);
     layout->addWidget(*value);
     auto* hint = new QLabel(caption, card);
     hint->setObjectName("cardInfoLabel");
