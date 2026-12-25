@@ -255,7 +255,8 @@ void LibraryPage::open(const QString& route, const QString& author, int section)
     }
     if (!tabs.isEmpty()) {
         auto* group = new QButtonGroup;
-        auto* host = ui::tabs(group, tabs, this);
+        auto* host = ui::tabs(group, tabs, this, false,
+                              "libraryTabBar", "libraryTabButton");
         group->setParent(host);
         group->setObjectName("libraryTabs");
         if (auto* tab = group->button(section_)) tab->setChecked(true);

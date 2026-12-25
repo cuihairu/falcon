@@ -254,12 +254,17 @@ inline QHBoxLayout* page_header(const QString& title, QWidget* parent)
 }
 
 inline QWidget* tabs(QButtonGroup* group, const QStringList& labels, QWidget* parent,
-                     bool segmented = false)
+                     bool segmented = false, const char* host_name = nullptr,
+                     const char* button_name = nullptr)
 {
     auto* host = new QWidget(parent);
     auto* layout = new QHBoxLayout(host);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(4);
+    if (host_name) {
+        host->setObjectName(host_name);
+        host->setAttribute(Qt::WA_StyledBackground, true);
+    }
     if (segmented) {
         host->setObjectName("viewSegmented");
         // 普通 QWidget 不绘制样式表背景，必须显式打开 WA_StyledBackground
@@ -269,7 +274,9 @@ inline QWidget* tabs(QButtonGroup* group, const QStringList& labels, QWidget* pa
         layout->setSpacing(0);
     }
     for (int i = 0; i < labels.size(); ++i) {
-        auto* item = button(labels.at(i), host, segmented ? "viewSegmentButton" : "downloadState");
+        auto* item = button(labels.at(i), host,
+                            button_name ? button_name
+                                        : (segmented ? "viewSegmentButton" : "downloadState"));
         item->setCheckable(true);
         group->addButton(item, i);
         item->setChecked(i == 0);

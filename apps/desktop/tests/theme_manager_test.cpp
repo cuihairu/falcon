@@ -989,6 +989,18 @@ TEST_F(ThemeManagerTest, StatusBarQssUsesTintedBackgroundAndDividerTopBorder)
     }
 }
 
+TEST_F(ThemeManagerTest, LibraryTabBarUsesCapsuleRules)
+{
+    for (const auto theme : {falcon::desktop::ThemeType::Light, falcon::desktop::ThemeType::Dark}) {
+        QString qss = manager_->stylesheet(theme);
+        qss.remove(QLatin1Char('\r'));
+        EXPECT_TRUE(qss.contains(QStringLiteral("QWidget#libraryTabBar {")))
+            << "库页签宿主应有底部分隔线规则";
+        EXPECT_TRUE(qss.contains(QStringLiteral("QPushButton#libraryTabButton:checked {")));
+        EXPECT_FALSE(qss.contains(QStringLiteral("{{accent_soft}}")));
+    }
+}
+
 TEST_F(ThemeManagerTest, SettingsRowsUsePrototypeFontHierarchy)
 {
     for (const auto theme : {falcon::desktop::ThemeType::Light, falcon::desktop::ThemeType::Dark}) {

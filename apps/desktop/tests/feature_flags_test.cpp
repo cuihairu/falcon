@@ -3095,6 +3095,20 @@ QPushButton* find_text_button(QWidget* root, const QString& text)
 // UIP-062：目录含本人行（计数/无关注钮）与 searchable 过滤
 // UIP-063：本人主页访客视角切换隐藏编辑入口并只列公开项
 // UIP-064：分类五项按原型顺序，旧「影音」记录在编辑表单里保留
+// UIP-065：库页签走 .lib-tabs 胶囊宿主/按钮 objectName
+TEST(LibraryTabs, CapsuleTabBarObjectNames)
+{
+    falcon::desktop::LibraryPage page;
+    page.show();
+    settle(page);
+    page.open(QStringLiteral("catalog"));
+    QApplication::processEvents();
+    auto* bar = page.findChild<QWidget*>(QStringLiteral("libraryTabBar"));
+    ASSERT_NE(bar, nullptr) << "页签宿主应为 #libraryTabBar";
+    const auto buttons = bar->findChildren<QPushButton*>(QStringLiteral("libraryTabButton"));
+    EXPECT_EQ(buttons.size(), 3) << "公开目录三个页签都应是 #libraryTabButton";
+}
+
 TEST(LibraryCategories, PrototypeSetAndLegacyValuePreserved)
 {
     QSettings settings;

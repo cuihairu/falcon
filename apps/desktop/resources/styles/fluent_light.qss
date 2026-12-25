@@ -1401,6 +1401,26 @@ QPushButton#downloadState:checked {
     color: {{accent}};
     font-weight: 600;
 }
+
+/* Library tabs: prototype .lib-tabs capsules (accent-soft selected) */
+QWidget#libraryTabBar {
+    border-bottom: 1px solid {{divider}};
+}
+QPushButton#libraryTabButton {
+    min-height: 21px;
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    padding: 6px 12px;
+    color: {{text_secondary}};
+    font-size: {{font_secondary}}px;
+}
+QPushButton#libraryTabButton:hover { background: {{hover_bg}}; }
+QPushButton#libraryTabButton:checked {
+    background: {{accent_soft}};
+    color: {{accent}};
+    font-weight: 600;
+}
 QLabel#cardExtension {
     background: {{accent_soft}};
     color: {{accent}};
