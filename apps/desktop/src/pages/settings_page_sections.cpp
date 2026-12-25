@@ -269,23 +269,24 @@ QWidget* SettingsPage::create_feature_flags_section_widget()
 
 QWidget* SettingsPage::create_clipboard_section_widget()
 {
-    auto* group = new QGroupBox(tr("剪切板监听"), this);
+    auto* group = new QGroupBox(tr("剪贴板监听"), this);
 
     auto* layout = new QVBoxLayout(group);
     layout->setSpacing(0);
     layout->setContentsMargins(16, 8, 16, 16);
 
     clipboard_monitoring_checkbox_ = add_switch_row(
-        this, layout, tr("自动检测剪切板链接"),
-        tr("自动从剪切板检测下载链接（HTTP、FTP、磁力链等）。"));
+        this, layout, tr("自动检测剪贴板链接"),
+        tr("自动识别下载链接（HTTP、FTP、磁力链等）。"));
     connect(clipboard_monitoring_checkbox_, &QCheckBox::toggled, this,
             [this](bool checked) { emit clipboard_monitoring_toggled(checked); });
 
-    auto delay = add_settings_row(this, layout, tr("检测间隔"), tr("避免重复触发"));
+    auto delay = add_settings_row(this, layout, tr("检测间隔"));
     clipboard_delay_spin_ = new QSpinBox(this);
-    clipboard_delay_spin_->setRange(500, 10000);
+    clipboard_delay_spin_->setRange(100, 10000);
     clipboard_delay_spin_->setValue(1000);
-    clipboard_delay_spin_->setSuffix(" ms");
+    // Prototype prints the unit plus the reason right after the number.
+    clipboard_delay_spin_->setSuffix(tr(" ms（避免重复触发）"));
     delay.row->addWidget(clipboard_delay_spin_);
 
     return group;

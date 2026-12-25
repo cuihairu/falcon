@@ -1044,7 +1044,7 @@ void DiscoveryPage::copy_link()
     int row = selected_rows.first().row();
     if (row < current_results_.size()) {
         QApplication::clipboard()->setText(current_results_[row].url);
-        status_label_->setText(tr("已复制到剪切板。"));
+        status_label_->setText(tr("已复制到剪贴板。"));
     }
 }
 

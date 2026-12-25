@@ -312,7 +312,7 @@ private:
     CloudPage* cloud_page_ = nullptr;
     SettingsPage* settings_page_;
 
-    // 剪切板监听
+    // Clipboard monitoring
     ClipboardMonitor* clipboard_monitor_;
 
     // 浏览器扩展 IPC

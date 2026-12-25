@@ -861,6 +861,36 @@ TEST(SettingsFeatureFlags, ViewSegmentedKeepsPrototypeLabels)
 }
 
 // 全局代理改三态分段（隐藏 combo 作模型），手动地址并到一行（UIP-022）
+// 剪贴板页文案统一与检测间隔说明/下限（UIP-024）
+TEST(SettingsFeatureFlags, ClipboardCopyAndDetectionInterval)
+{
+    falcon::desktop::SettingsPage page;
+    settle(page);
+
+    ASSERT_NE(find_settings_card(page, QStringLiteral("检测间隔")), nullptr);
+    EXPECT_EQ(find_settings_card(page, QStringLiteral("检测间隔"))->title(),
+              QStringLiteral("剪贴板监听"));
+    EXPECT_EQ(find_settings_card(page, QStringLiteral("剪切板监听")), nullptr)
+        << "不应再出现「剪切板」错字";
+
+    // Interval: reason printed as a suffix, floor relaxed to 100 ms.
+    auto* card = find_settings_card(page, QStringLiteral("检测间隔"));
+    auto* row = find_settings_row(qobject_cast<QBoxLayout*>(card->layout()),
+                                  QStringLiteral("检测间隔"));
+    ASSERT_NE(row, nullptr);
+    QSpinBox* spin = nullptr;
+    for (int i = 0; i < row->count(); ++i) {
+        if (auto* candidate = qobject_cast<QSpinBox*>(row->itemAt(i)->widget()))
+            spin = candidate;
+    }
+    ASSERT_NE(spin, nullptr);
+    EXPECT_EQ(spin->suffix(), QStringLiteral(" ms（避免重复触发）"));
+    EXPECT_EQ(spin->minimum(), 100);
+    EXPECT_EQ(page.get_clipboard_detection_delay(), 1000);
+    page.set_clipboard_detection_delay(100);
+    EXPECT_EQ(page.get_clipboard_detection_delay(), 100) << "下限应放开到 100ms";
+}
+
 TEST(SettingsFeatureFlags, ProxyModeSegmentedDrivesHiddenCombo)
 {
     falcon::desktop::SettingsPage page;
