@@ -27,6 +27,8 @@
 
 #include "rpc_dispatch_result.hpp"
 
+#include <falcon/connects/identity.hpp>
+#include <falcon/connects/pairing.hpp>
 #include "falcon/protocols/net/pairing_protocol.hpp"
 
 #include <cstdint>
@@ -122,9 +124,8 @@ private:
         std::int64_t created_at = 0;
         std::int64_t expires_at = 0;
         bool confirmed = false;
-        /// DDC-005：应答侧协议交换（SPAKE2 口令 = 本码）。失败即终局
-        ///（PairingExchange 粘性），原因存 last_error 供 pairStatus 回显。
-        std::unique_ptr<falcon::net::PairingExchange> exchange;
+        /// DLC-107b: connects responder state machine (code = shared secret).
+        std::unique_ptr<falcon::connects::PairingResponder> responder;
         std::string last_error;
     };
 

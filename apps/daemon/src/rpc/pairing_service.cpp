@@ -9,6 +9,7 @@
 #include "rpc/pairing_service.hpp"
 
 #include <falcon/connects/identity.hpp>
+#include <falcon/connects/pairing_codec.hpp>
 
 #include <algorithm>
 #include <array>
@@ -117,6 +118,7 @@ std::string normalize_pairing_code(const std::string& input) {
     return out;
 }
 
+
 PairingService::PairingService(std::string store_path, int session_ttl_seconds,
                                std::function<std::int64_t()> now)
     : store_path_(std::move(store_path)),
@@ -208,19 +210,11 @@ RpcDispatchOutcome PairingService::start_pairing(const json& params) {
     s.code = make_pairing_code();
     s.created_at = now_();
     s.expires_at = s.created_at + ttl_seconds_;
-    // DDC-005：同步挂起应答侧协议交换（SPAKE2 口令 = 本码）。scrypt
-    // 拉伸一次 ~60ms，发起会话时的一次性成本。交换自带截止时刻 = 会话 TTL。
-    falcon::net::PairingExchange::Config config;
-    config.code = s.code;
-    config.identity = identity_;
-    config.ttl_seconds = ttl_seconds_;
-    config.now = now_;
-    falcon::net::PairingError proto_err = falcon::net::PairingError::kOk;
-    s.exchange = falcon::net::PairingExchange::responder(config, &proto_err);
-    if (!s.exchange) {
-        return error(-32603, std::string("Pairing protocol init failed: ")
-                                 + falcon::net::pairing_error_message(proto_err));
-    }
+    // DLC-107b: the responder is the connects pairing state machine with the
+    // displayed code as the shared secret. Its clock follows the session TTL.
+    s.responder = std::make_unique<falcon::connects::PairingResponder>(
+        falcon::connects::DeviceIdentity{identity_.public_key, identity_.secret_key},
+        [this] { return now_() * 1000; });
     board_.issue(s.code);  // 码窗准入（TTL / 计次与 NAS 本地流同源）
     session_ = std::make_unique<Session>(std::move(s));
     return json{{"code", session_->code},
@@ -326,7 +320,7 @@ RpcDispatchOutcome PairingService::pair_exchange(const json& params) {
 
     std::lock_guard<std::mutex> lock(mutex_);
     Session* s = live_session_locked();
-    if (!s || !s->exchange) {
+    if (!s || !s->responder) {
         return error(-32000,
                      "No active pairing session; call falcon.pairStart first");
     }
@@ -339,39 +333,40 @@ RpcDispatchOutcome PairingService::pair_exchange(const json& params) {
                                  + falcon::net::pairing_error_message(admit));
     }
 
-    const std::vector<std::vector<uint8_t>> replies = s->exchange->feed(frame);
-    json out_frames = json::array();
-    for (const auto& f : replies) {
-        out_frames.push_back(to_hex(f.data(), f.size()));
+    // Decode the invitation frame; a malformed frame never reaches the state
+    // machine (it would otherwise cost one of the responder's attempts).
+    falcon::connects::PairingInvitation invitation;
+    if (!falcon::connects::decode_pairing_invitation(frame, invitation)) {
+        board_.register_failure(normalized);
+        s->last_error = "malformed pairing frame";
+        return error(-32000, s->last_error);
     }
-    json result{{"frames", out_frames}};
-
-    if (s->exchange->is_finished()) {
-        const falcon::net::PairingResult r = s->exchange->poll();
-        if (r.completed) {
-            // 完成即消费（单次使用）：身份取验签通过的对端公钥，
-            // 不信任任何调用方自报字段。params[1] 自报基址只作寻址
-            // （UI-D2D-001 临时寻址；DDC-002b 设备通道落地后退役），
-            // 不参与身份判定
-            board_.consume(normalized);
-            PairedDevice d;
-            d.id = to_hex(r.peer_public_key.data(), r.peer_public_key.size());
-            d.name = falcon::net::device_display_code(r.peer_public_key);
-            d.paired_at = now_();
-            d.endpoint = param_string(params, 1);
-            const PairedDevice& stored = upsert_device_locked(d);
-            s->confirmed = true;
-            save_locked();
-            result["state"] = "confirmed";
-            result["device"] = device_to_json(stored);
-        } else {
-            board_.register_failure(normalized);  // 防在线猜测：计次锁定
-            s->last_error = falcon::net::pairing_error_message(r.error);
-            return error(-32000, s->last_error);
-        }
-    } else {
-        result["state"] = "pending";
+    falcon::connects::PairingResponse response;
+    falcon::connects::PairingResult pairing_result;
+    const falcon::connects::PairingStatus status = s->responder->respond(
+        invitation, normalize_pairing_code(s->code), response, pairing_result);
+    if (status != falcon::connects::PairingStatus::kOk) {
+        board_.register_failure(normalized);  // 防在线猜测：计次锁定
+        s->last_error = falcon::connects::pairing_status_message(status);
+        return error(-32000, s->last_error);
     }
+    board_.consume(normalized);
+    json result{{"frames", json::array({to_hex(
+        falcon::connects::encode_pairing_response(response).data(), falcon::connects::encode_pairing_response(response).size())})}};
+    // Completion consumes the code once: trust the verified peer key from the
+    // pairing result, never any caller-reported field. params[1] is only a
+    // contact hint, not identity.
+    PairedDevice d;
+    d.id = to_hex(pairing_result.peer_public_key.data(),
+                  pairing_result.peer_public_key.size());
+    d.name = falcon::net::device_display_code(pairing_result.peer_public_key);
+    d.paired_at = now_();
+    d.endpoint = param_string(params, 1);
+    const PairedDevice& stored = upsert_device_locked(d);
+    s->confirmed = true;
+    save_locked();
+    result["state"] = "confirmed";
+    result["device"] = device_to_json(stored);
     return result;
 }
 
@@ -416,82 +411,75 @@ RpcDispatchOutcome PairingService::pair_enter(const json& params) {
     }
     const std::string code = "FLCN-" + body.substr(0, 5) + "-" + body.substr(5, 5);
 
-    falcon::net::PairingExchange::Config config;
-    config.code = code;
-    config.identity = identity;
-    config.ttl_seconds = 120;  // 与码窗同量级；看门狗在泵传输层
-    falcon::net::PairingError err = falcon::net::PairingError::kOk;
-    auto ex = falcon::net::PairingExchange::initiator(config, &err);
-    if (!ex) {
+    // DLC-107b: the initiator is the connects pairing state machine; the
+    // displayed code is the shared secret. One invitation round trip.
+    falcon::connects::PairingInitiator initiator(
+        falcon::connects::DeviceIdentity{identity.public_key, identity.secret_key},
+        std::chrono::milliseconds(120000), [] {
+            return std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count();
+        });
+    falcon::connects::PairingInvitation invitation;
+    falcon::connects::PairingStatus status = initiator.create_invitation(
+        normalize_pairing_code(code), invitation);
+    if (status != falcon::connects::PairingStatus::kOk) {
         return error(-32000, std::string("Pairing handshake failed: ") +
-                                 falcon::net::pairing_error_message(err));
+                                 falcon::connects::pairing_status_message(status));
     }
 
-    // 泵循环：pending 非空即逐帧投对端 falcon.pairExchange，回帧逐枚
-    // feed。正常 3 轮（pA / cA / identityA），上限 16 轮兜协议畸形
-    std::vector<std::vector<uint8_t>> pending = ex->start();
     std::string pump_error;
-    for (int round = 0; round < 16 && !pending.empty(); ++round) {
-        std::vector<std::vector<uint8_t>> replies;
-        bool peer_failed = false;
-        for (const auto& frame : pending) {
-            auto pump_result = pump_(base_url, to_hex(frame.data(), frame.size()));
-            if (const auto* failure = std::get_if<RpcDispatchFailure>(&pump_result)) {
-                pump_error = failure->message;
-                peer_failed = true;
-                break;
-            }
+    {
+        auto pump_result = pump_(base_url, to_hex(falcon::connects::encode_pairing_invitation(invitation).data(),
+                                                  falcon::connects::encode_pairing_invitation(invitation).size()));
+        if (const auto* failure = std::get_if<RpcDispatchFailure>(&pump_result)) {
+            pump_error = failure->message;
+        } else {
             const json& resp = std::get<json>(pump_result);
             if (!resp.is_object()) {
                 pump_error = "Malformed peer pump response";
-                peer_failed = true;
-                break;
-            }
-            // A protocol-level `error` field in pairExchange is part of the
-            // successful state payload. Only the typed RPC result indicates
-            // transport or method failure.
-            for (const auto& h : resp.value("frames", json::array())) {
-                if (!h.is_string()) continue;
-                std::vector<uint8_t> bytes;
-                if (hex_to_bytes(h.get<std::string>(), bytes) && !bytes.empty()) {
-                    replies.push_back(std::move(bytes));
+            } else {
+                falcon::connects::PairingResponse response;
+                bool decoded = false;
+                for (const auto& h : resp.value("frames", json::array())) {
+                    if (!h.is_string()) continue;
+                    std::vector<std::uint8_t> bytes;
+                    if (hex_to_bytes(h.get<std::string>(), bytes)
+                        && falcon::connects::decode_pairing_response(bytes, response)) {
+                        decoded = true;
+                        break;
+                    }
+                }
+                if (!decoded) {
+                    pump_error = "Peer returned no pairing response";
+                } else {
+                    falcon::connects::PairingResult pairing_result;
+                    status = initiator.complete(response, pairing_result);
+                    if (status != falcon::connects::PairingStatus::kOk) {
+                        pump_error = falcon::connects::pairing_status_message(status);
+                    } else {
+                        // Register the verified peer key (never any caller-reported
+                        // field); the peer's base URL is only a contact hint.
+                        PairedDevice d;
+                        d.id = to_hex(pairing_result.peer_public_key.data(),
+                                      pairing_result.peer_public_key.size());
+                        d.name = falcon::net::device_display_code(
+                            pairing_result.peer_public_key);
+                        d.paired_at = now_();
+                        d.endpoint = base_url;
+                        const PairedDevice* stored = nullptr;
+                        {
+                            std::lock_guard<std::mutex> lock(mutex_);
+                            stored = &upsert_device_locked(d);
+                            save_locked();
+                        }
+                        return json{{"state", "completed"},
+                                    {"device", device_to_json(*stored)}};
+                    }
                 }
             }
         }
-        if (peer_failed) {
-            return error(-32000, "Peer pairing failed: " + pump_error);
-        }
-        pending.clear();
-        for (const auto& reply : replies) {
-            auto out = ex->feed(reply);
-            pending.insert(pending.end(), out.begin(), out.end());
-        }
     }
-
-    if (!ex->is_finished()) {
-        return error(-32000, "Pairing stalled: peer exchange did not finish");
-    }
-    const falcon::net::PairingResult r = ex->poll();
-    if (!r.completed) {
-        return error(-32000, std::string("Pairing failed: ") +
-                                 falcon::net::pairing_error_message(r.error));
-    }
-
-    // 本端入册对端身份（id = 验签通过的对端公钥 hex；对端在应答侧
-    // pairExchange 完成时已注册本端公钥——双向台账各记对方）。
-    // endpoint = 本端拨过的对端基址（params[1]，UI-D2D-001 临时寻址）
-    PairedDevice d;
-    d.id = to_hex(r.peer_public_key.data(), r.peer_public_key.size());
-    d.name = falcon::net::device_display_code(r.peer_public_key);
-    d.paired_at = now_();
-    d.endpoint = base_url;
-    const PairedDevice* stored = nullptr;
-    {
-        std::lock_guard<std::mutex> lock(mutex_);
-        stored = &upsert_device_locked(d);
-        save_locked();
-    }
-    return json{{"state", "completed"}, {"device", device_to_json(*stored)}};
+    return error(-32000, "Peer pairing failed: " + pump_error);
 }
 
 nlohmann::json PairingService::cancel_pairing(const json& params) {

@@ -1,6 +1,9 @@
 #include "rpc/json_rpc_server.hpp"
 #include "rpc/browse_service.hpp"  // Web 端目录浏览（todo NAS-011）
-#include "rpc/pairing_service.hpp" // Web 端设备配对（todo NAS-012）
+#include "rpc/pairing_service.hpp"
+
+#include <falcon/connects/pairing.hpp>
+#include <falcon/connects/pairing_codec.hpp> // Web 端设备配对（todo NAS-012）
 #include "rpc/json_rpc_client.hpp" // DDC-004a 发起侧生产同形泵
 #include "rpc/device_connection_service.hpp"  // 设备连接状态（todo DDC-005a）
 #include "rpc/transfer_service.hpp"           // 设备传送（todo DDC-005b）
@@ -1274,54 +1277,31 @@ TEST(JsonRpcServerPairingTest, PairExchangeLoopbackRegistersVerifiedDevice) {
     const std::string code = started["result"]["code"];
 
     // 测试侧发起方：同码 + 固定种子身份
-    falcon::net::PairingExchange::Config icfg;
-    icfg.code = code;
-    icfg.identity = test_initiator_identity(0x5E);
-    falcon::net::PairingError perr = falcon::net::PairingError::kOk;
-    auto initiator = falcon::net::PairingExchange::initiator(icfg, &perr);
-    ASSERT_TRUE(initiator) << falcon::net::pairing_error_message(perr);
+    const auto peer_identity = test_initiator_identity(0x5E);
+    // DLC-107b: connects pairing initiator — one invitation round trip.
+    falcon::connects::PairingInitiator initiator(
+        falcon::connects::DeviceIdentity{peer_identity.public_key,
+                                         peer_identity.secret_key});
+    falcon::connects::PairingInvitation invitation;
+    ASSERT_EQ(initiator.create_invitation(code, invitation),
+              falcon::connects::PairingStatus::kOk);
+    json r1 = call("falcon.pairExchange",
+                   json::array({frames_to_hex(
+                       falcon::connects::encode_pairing_invitation(invitation))}));
+    ASSERT_TRUE(r1.contains("result")) << r1.dump();
+    EXPECT_EQ(r1["result"]["state"], "confirmed");
+    ASSERT_EQ(r1["result"]["frames"].size(), 1u);
 
-    // 泵帧：pA → pB → cA → [cB, identityB] → identityA → 完成
-    auto pump = [&](const std::vector<uint8_t>& frame) {
-        json r = call("falcon.pairExchange",
-                      json::array({frames_to_hex(frame)}));
-        EXPECT_TRUE(r.contains("result")) << r.dump();
-        std::vector<std::vector<uint8_t>> out;
-        for (const auto& h : r["result"]["frames"]) {
-            const std::string hex = h.get<std::string>();
-            std::vector<uint8_t> bytes;
-            for (std::size_t i = 0; i + 1 < hex.size(); i += 2) {
-                bytes.push_back(static_cast<uint8_t>(
-                    std::stoul(hex.substr(i, 2), nullptr, 16)));
-            }
-            out.push_back(std::move(bytes));
-        }
-        return std::make_pair(r["result"], out);
-    };
-
-    const auto start_frames = initiator->start();
-    ASSERT_EQ(start_frames.size(), 1u);
-    auto [r1, p_b] = pump(start_frames[0]);
-    EXPECT_EQ(r1["state"], "pending");
-    ASSERT_EQ(p_b.size(), 1u);
-
-    const auto ca = initiator->feed(p_b[0]);
-    ASSERT_EQ(ca.size(), 1u);
-    auto [r2, cb_idb] = pump(ca[0]);
-    EXPECT_EQ(r2["state"], "pending");
-    ASSERT_EQ(cb_idb.size(), 2u); // cB + identityB
-
-    const auto ida = initiator->feed(cb_idb[0]);
-    ASSERT_EQ(ida.size(), 1u); // identityA
-    auto [r3, done] = pump(ida[0]);
-    EXPECT_EQ(r3["state"], "confirmed");
-    EXPECT_TRUE(done.empty());
-    // 发起侧补喂对端身份帧（先 cB 后 identityB 的既定次序）才算完成
-    const auto tail = initiator->feed(cb_idb[1]);
-    EXPECT_TRUE(tail.empty());
-    ASSERT_TRUE(initiator->poll().completed);
-    EXPECT_EQ(r3["device"]["id"], frames_to_hex(icfg.identity.public_key));
-    EXPECT_NE(std::string(r3["device"]["name"]).find("FLCN-"),
+    // The verified peer key in the ledger matches the initiator's public key.
+    falcon::connects::PairingResponse response;
+    ASSERT_TRUE(falcon::connects::decode_pairing_response(
+        hex_to_frame_bytes(r1["result"]["frames"][0].get<std::string>()), response));
+    falcon::connects::PairingResult pairing_result;
+    EXPECT_EQ(initiator.complete(response, pairing_result),
+              falcon::connects::PairingStatus::kOk);
+    EXPECT_EQ(pairing_result.peer_public_key, response.responder_public_key);
+    EXPECT_EQ(r1["result"]["device"]["id"], frames_to_hex(peer_identity.public_key));
+    EXPECT_NE(std::string(r1["result"]["device"]["name"]).find("FLCN-"),
               std::string::npos);
 
     // 状态面（同一数据源）：session confirmed + 设备入册
@@ -1330,10 +1310,11 @@ TEST(JsonRpcServerPairingTest, PairExchangeLoopbackRegistersVerifiedDevice) {
     EXPECT_EQ(status["result"]["session"]["state"], "confirmed");
     ASSERT_EQ(status["result"]["devices"].size(), 1u);
     EXPECT_EQ(status["result"]["devices"][0]["id"],
-              frames_to_hex(icfg.identity.public_key));
+              frames_to_hex(peer_identity.public_key));
 
     // 单次使用：完成后同码重放被拒并给出原因
-    json replay = call("falcon.pairExchange", json::array({frames_to_hex(start_frames[0])}));
+    json replay = call("falcon.pairExchange", json::array({frames_to_hex(
+        falcon::connects::encode_pairing_invitation(invitation))}));
     ASSERT_TRUE(replay.contains("error"));
     EXPECT_NE(std::string(replay["error"]["message"]).find("already used"),
               std::string::npos);
@@ -1354,46 +1335,28 @@ TEST(JsonRpcServerPairingTest, PairExchangeWrongCodeFailsWithReason) {
         wrong.back() == 'Z' ? 'Y' : 'Z';
     wrong.back() = replacement;
 
-    falcon::net::PairingExchange::Config icfg;
-    icfg.code = wrong;
-    icfg.identity = test_initiator_identity(0x11);
-    falcon::net::PairingError perr = falcon::net::PairingError::kOk;
-    auto initiator = falcon::net::PairingExchange::initiator(icfg, &perr);
-    ASSERT_TRUE(initiator);
-
-    auto pump = [&](const std::vector<uint8_t>& frame) {
-        return rpc_outcome_json(service.pair_exchange(json::array({frames_to_hex(frame)})));
-    };
-    const auto start_frames = initiator->start();
-    ASSERT_EQ(start_frames.size(), 1u);
-    json r1 = pump(start_frames[0]);  // pA 接受（应答方有 pB 可回）
-    ASSERT_TRUE(r1.contains("frames") && r1["frames"].size() == 1u);
-
-    std::vector<uint8_t> p_b;
-    {
-        const std::string hex = r1["frames"][0].get<std::string>();
-        for (std::size_t i = 0; i + 1 < hex.size(); i += 2) {
-            p_b.push_back(static_cast<uint8_t>(
-                std::stoul(hex.substr(i, 2), nullptr, 16)));
-        }
-    }
-    const auto ca = initiator->feed(p_b);
-    ASSERT_EQ(ca.size(), 1u);
-    json r2 = pump(ca[0]);
-    // 应答方验 cA 失败：typed RPC failure + 会话状态保留原因
-    ASSERT_TRUE(r2.contains("error")) << r2.dump();
-    EXPECT_EQ(r2["error"]["code"], -32000);
-    EXPECT_NE(r2["error"]["message"].get<std::string>().find("confirmation"),
-              std::string::npos);
-
-    // 状态面同源：session failed + 原因；设备不入册
-    json status = service.pair_status(json::array());
-    EXPECT_EQ(status["session"]["state"], "failed");
-    EXPECT_EQ(status["session"]["error"], r2["error"]["message"]);
-    EXPECT_EQ(status["devices"].size(), 0u);
+    // DLC-107b: connects initiator with the wrong code must be rejected by the
+    // responder with a typed reason, and nothing is registered.
+    const auto key = test_initiator_identity(0x11);
+    falcon::connects::PairingInitiator initiator(
+        falcon::connects::DeviceIdentity{key.public_key, key.secret_key});
+    falcon::connects::PairingInvitation invitation;
+    ASSERT_EQ(initiator.create_invitation(wrong, invitation),
+              falcon::connects::PairingStatus::kOk);
+    json r1 = rpc_outcome_json(service.pair_exchange(json::array({frames_to_hex(
+        falcon::connects::encode_pairing_invitation(invitation))})));
+    ASSERT_TRUE(r1.contains("error")) << r1.dump();
+    EXPECT_EQ(r1["error"]["code"], -32000);
+    EXPECT_NE(r1["error"]["message"].get<std::string>().find("confirmation"),
+              std::string::npos) << r1.dump();
+    // pairStatus 仍报失败原因且台账为空
+    json status = rpc_outcome_json(service.pair_status(json::array()));
+    ASSERT_TRUE(status.contains("devices"));
+    EXPECT_TRUE(status["devices"].empty());
+    EXPECT_NE(status["session"]["error"].get<std::string>().find("confirmation"),
+              std::string::npos) << status.dump();
 }
 
-/// 过期会话：pairExchange 报清晰原因；重放码被准入闸拦下
 TEST(JsonRpcServerPairingTest, PairExchangeExpiredAndAbsentReasons) {
     auto now = std::make_shared<std::int64_t>(1000);
     falcon::daemon::rpc::PairingService service(
@@ -1647,35 +1610,23 @@ TEST(JsonRpcServerPairingTest, PairExchangeStringErrorBecomesRpcErrorOverHttp) {
     std::string wrong = started["result"]["code"].get<std::string>();
     wrong.back() = wrong.back() == 'Z' ? 'Y' : 'Z';
 
-    falcon::net::PairingExchange::Config icfg;
-    icfg.code = wrong;
-    icfg.identity = test_initiator_identity(0x3C);
-    falcon::net::PairingError perr = falcon::net::PairingError::kOk;
-    auto initiator = falcon::net::PairingExchange::initiator(icfg, &perr);
-    ASSERT_TRUE(initiator);
-    const auto start_frames = initiator->start();
-    ASSERT_EQ(start_frames.size(), 1u);
-    json r1 = call("falcon.pairExchange",
-                   json::array({frames_to_hex(start_frames[0])}));
-    ASSERT_TRUE(r1.contains("result")) << r1.dump();
-
-    // 错码确认：服务层 {state:failed, error:"<字符串>"} → 线上必须是
-    // -32000 + "confirmation" 原文案（此前是 -32603 Internal error）
-    const auto ca = initiator->feed(
-        hex_to_frame_bytes(r1["result"]["frames"][0].get<std::string>()));
-    ASSERT_EQ(ca.size(), 1u);
-    json r2 = call("falcon.pairExchange", json::array({frames_to_hex(ca[0])}));
-    ASSERT_TRUE(r2.contains("error")) << r2.dump();
-    EXPECT_EQ(r2["error"]["code"], -32000);
-    EXPECT_NE(r2["error"]["message"].get<std::string>().find("confirmation"),
-              std::string::npos);
-    // 会话 failed + 原因落在状态面（同一数据源）
-    json status = call("falcon.pairStatus", json::array());
-    ASSERT_TRUE(status.contains("result"));
-    EXPECT_EQ(status["result"]["session"]["state"], "failed");
-    EXPECT_EQ(status["result"]["session"]["error"],
-              r2["error"]["message"]);
+    // DLC-107b: connects initiator with the wrong code — the service-level
+    // {state:failed, error:"<字符串>"} must surface over HTTP as -32000 with
+    // the confirmation-failed wording, not a generic internal error.
+    const auto key = test_initiator_identity(0x3C);
+    falcon::connects::PairingInitiator initiator(
+        falcon::connects::DeviceIdentity{key.public_key, key.secret_key});
+    falcon::connects::PairingInvitation invitation;
+    ASSERT_EQ(initiator.create_invitation(wrong, invitation),
+              falcon::connects::PairingStatus::kOk);
+    json r1 = call("falcon.pairExchange", json::array({frames_to_hex(
+        falcon::connects::encode_pairing_invitation(invitation))}));
+    ASSERT_TRUE(r1.contains("error")) << r1.dump();
+    EXPECT_EQ(r1["error"]["code"], -32000);
+    EXPECT_NE(r1["error"]["message"].get<std::string>().find("confirmation"),
+              std::string::npos) << r1.dump();
 }
+
 
 TEST(JsonRpcServerPairingTest, MethodsListedAndServiceUnavailableError) {
     falcon::DownloadEngine engine;
