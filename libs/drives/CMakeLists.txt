@@ -61,6 +61,16 @@ add_library(falcon_drives
     src/cloud_storage_plugin.cpp
     src/resource_search.cpp
     src/config_manager.cpp
+    src/market_manifest.cpp
+)
+
+# PLUGIN-MARKET-001 (slice 1): manifest signing needs Ed25519 (OpenSSL EVP) and
+# canonical JSON (nlohmann_json). PRIVATE so the facade's dependency profile for
+# other consumers is unchanged.
+target_link_libraries(falcon_drives
+    PRIVATE
+        OpenSSL::Crypto
+        nlohmann_json::nlohmann_json
 )
 
 add_library(Falcon::drives ALIAS falcon_drives)

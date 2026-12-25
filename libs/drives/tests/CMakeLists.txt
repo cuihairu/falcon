@@ -76,6 +76,7 @@ if(FALCON_DRIVES_TEST_SOURCES)
         ${FALCON_DRIVES_TEST_SOURCES}
         unit/abi_host_setup.cpp
         unit/drives_isolation_test.cpp
+        unit/market_manifest_test.cpp
     )
 
     target_link_libraries(falcon_drives_tests
