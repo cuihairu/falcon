@@ -375,24 +375,43 @@ TEST_F(DiscoveryPageTest, ResultRowFollowsHeaderColumnOrder)
     item.type = QStringLiteral("BT");
     item.seeders = 1204;
     item.leechers = 3891;
-    page_->display_results({item});
+    // Second row without swarm counts: the prototype prints an em dash.
+    SearchResultItem bare;
+    bare.title = QStringLiteral("no-swarm.zip");
+    bare.url = QStringLiteral("https://example.com/a.zip");
+    bare.size = QStringLiteral("1.0 MB");
+    bare.source = QStringLiteral("example");
+    bare.type = QStringLiteral("HTTP");
+    page_->display_results({item, bare});
 
     auto* table = page_->findChild<QTableWidget*>(QStringLiteral("taskTable"));
     ASSERT_NE(table, nullptr);
-    ASSERT_EQ(table->rowCount(), 1);
+    ASSERT_EQ(table->rowCount(), 2);
     ASSERT_EQ(table->columnCount(), DiscoveryPage::kResultColumnCount);
-    const auto text = [&](int col) {
-        const auto* cell = table->item(0, col);
+    const auto text = [&](int row, int col) {
+        const auto* cell = table->item(row, col);
         return cell != nullptr ? cell->text() : QString();
     };
-    EXPECT_EQ(text(DiscoveryPage::kResultTitleColumn), item.title);
-    EXPECT_EQ(text(DiscoveryPage::kResultSizeColumn), item.size);
-    EXPECT_EQ(text(DiscoveryPage::kResultSourceColumn), item.source);
-    EXPECT_EQ(text(DiscoveryPage::kResultTypeColumn), item.type);
-    EXPECT_EQ(text(DiscoveryPage::kResultSeedersColumn), QStringLiteral("1.2K"));
-    EXPECT_EQ(text(DiscoveryPage::kResultLeechersColumn), QStringLiteral("3.9K"));
-    EXPECT_NE(table->cellWidget(0, DiscoveryPage::kResultActionColumn), nullptr)
-        << "操作钮必须在末列";
+    EXPECT_EQ(text(0, DiscoveryPage::kResultTitleColumn), item.title);
+    EXPECT_EQ(text(0, DiscoveryPage::kResultSizeColumn), item.size);
+    EXPECT_EQ(text(0, DiscoveryPage::kResultSourceColumn), item.source);
+    EXPECT_EQ(text(0, DiscoveryPage::kResultTypeColumn), item.type);
+    // Counts keep grouping separators, not the old 1.2K abbreviation.
+    EXPECT_EQ(text(0, DiscoveryPage::kResultSeedersColumn), QStringLiteral("1,204"));
+    EXPECT_EQ(text(0, DiscoveryPage::kResultLeechersColumn), QStringLiteral("3,891"));
+    // Missing swarm counts read as an em dash, not a hyphen.
+    EXPECT_EQ(text(1, DiscoveryPage::kResultSeedersColumn), QStringLiteral("—"));
+    EXPECT_EQ(text(1, DiscoveryPage::kResultLeechersColumn), QStringLiteral("—"));
+
+    // One inline small primary action; copying lives in the row context menu.
+    auto* action_cell = table->cellWidget(0, DiscoveryPage::kResultActionColumn);
+    ASSERT_NE(action_cell, nullptr) << "操作钮必须在末列";
+    const auto action_buttons = action_cell->findChildren<QPushButton*>();
+    ASSERT_EQ(action_buttons.size(), 1) << "操作列只留一枚小号主钮";
+    EXPECT_EQ(action_buttons.first()->text(), QStringLiteral("搜资源站"));
+    EXPECT_EQ(action_buttons.first()->property("btnSm").toBool(), true);
+    EXPECT_EQ(action_buttons.first()->objectName(), QStringLiteral("primaryButton"));
+    EXPECT_EQ(table->columnWidth(DiscoveryPage::kResultActionColumn), 100);
 
     // 表头与常量一一对应
     QAbstractItemModel* header_model = table->horizontalHeader()->model();

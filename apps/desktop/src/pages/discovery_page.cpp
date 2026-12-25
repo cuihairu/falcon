@@ -25,6 +25,7 @@
 #include <QProgressBar>
 #include <QApplication>
 #include <QStringList>
+#include <QLocale>
 #include <QStyle>
 #include <QDialog>
 #include <QFormLayout>
@@ -888,7 +889,7 @@ void DiscoveryPage::create_results_table()
     results_table_->setColumnWidth(3, 80);   // 类型
     results_table_->setColumnWidth(4, 80);   // 种子数
     results_table_->setColumnWidth(5, 80);   // 下载中
-    results_table_->setColumnWidth(6, 120);  // 操作
+    results_table_->setColumnWidth(6, 100);  // 操作
 
     // 连接信号
     connect(results_table_, &QTableWidget::cellDoubleClicked, this, &DiscoveryPage::show_item_details);
@@ -974,40 +975,34 @@ void DiscoveryPage::display_results(const QList<SearchResultItem>& results)
             results_table_->setItem(row, kResultLeechersColumn,
                                     new QTableWidgetItem(format_number(item.leechers)));
         } else {
-            results_table_->setItem(row, kResultSeedersColumn, new QTableWidgetItem("-"));
-            results_table_->setItem(row, kResultLeechersColumn, new QTableWidgetItem("-"));
+            const QString placeholder = QStringLiteral("—");
+            results_table_->setItem(row, kResultSeedersColumn,
+                                    new QTableWidgetItem(placeholder));
+            results_table_->setItem(row, kResultLeechersColumn,
+                                    new QTableWidgetItem(placeholder));
         }
 
-        // 操作列添加按钮
+        // Action column: one inline small primary action, prototype
+        // <button class="btn sm primary">. Copy stays available from the row
+        // context menu, so the second inline button is gone.
         auto* operation_widget = new QWidget(this);
         auto* op_layout = new QHBoxLayout(operation_widget);
-        op_layout->setContentsMargins(5, 2, 5, 2);
-        op_layout->setSpacing(5);
+        op_layout->setContentsMargins(4, 2, 4, 2);
+        op_layout->setSpacing(4);
 
-        auto* download_btn = new QPushButton(tr("下载"), operation_widget);
-        download_btn->setCursor(Qt::PointingHandCursor);
-        download_btn->setObjectName("primaryButton");
-        auto* copy_btn = new QPushButton(tr("复制"), operation_widget);
-        copy_btn->setCursor(Qt::PointingHandCursor);
-        copy_btn->setObjectName("toolButton");
+        auto* download_btn = ui::button(tr("搜资源站"), operation_widget, "primaryButton");
+        download_btn->setProperty("btnSm", true);
+        download_btn->style()->unpolish(download_btn);
+        download_btn->style()->polish(download_btn);
 
         op_layout->addWidget(download_btn);
-        op_layout->addWidget(copy_btn);
         op_layout->addStretch();
 
         results_table_->setCellWidget(row, kResultActionColumn, operation_widget);
 
-        // 连接按钮信号（使用行号标识）
         connect(download_btn, &QPushButton::clicked, this, [this, row]() {
             if (row < current_results_.size()) {
                 request_configured_download_for_row(row);
-            }
-        });
-
-        connect(copy_btn, &QPushButton::clicked, this, [this, row]() {
-            if (row < current_results_.size()) {
-                QApplication::clipboard()->setText(current_results_[row].url);
-                status_label_->setText(tr("已复制到剪切板。"));
             }
         });
     }
@@ -1167,12 +1162,8 @@ int DiscoveryPage::add_selected_items(bool start_immediately)
 
 QString DiscoveryPage::format_number(int num) const
 {
-    if (num >= 1000000) {
-        return QString("%1M").arg(num / 1000000.0, 0, 'f', 1);
-    } else if (num >= 1000) {
-        return QString("%1K").arg(num / 1000.0, 0, 'f', 1);
-    }
-    return QString::number(num);
+    // The prototype prints grouped counts (1,204) rather than 1.2K.
+    return QLocale().toString(num);
 }
 
 // ============================================================================
