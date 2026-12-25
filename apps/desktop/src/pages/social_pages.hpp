@@ -90,6 +90,8 @@ signals:
     void chat_requested(const QString& id);
     /// Friend row Send file: request jumping to Airdrop with preselected receiver (id/name, no fake record written; UIP-049)
     void transfer_to_friend_requested(const QString& id, const QString& name);
+    /// Friend name / group member chip click: open the other's profile (UIP-054)
+    void profile_requested(const QString& id);
 
 private slots:
     void on_add_friend();
@@ -133,6 +135,10 @@ public:
     /// 非空且已登录时渲染云端分享组（邀请成员、三类权限、密钥轮换、
     /// 删除组）；为空时维持本地原型口径。
     void set_account_client(falcon::desktop::AccountClient* client);
+
+signals:
+    /// Group member chip click: open the other's profile (UIP-054)
+    void profile_requested(const QString& id);
 
 private slots:
     void on_create_group();

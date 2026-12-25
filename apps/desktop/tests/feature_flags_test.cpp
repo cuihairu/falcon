@@ -3080,6 +3080,73 @@ TEST(LibraryProfilePage, OtherProfileHasPrimaryMessageButtonEmittingAuthor)
     EXPECT_EQ(got, QStringLiteral("author-1"));
 }
 
+// UIP-054：好友昵称/组成员 chip/会话头像三处主页入口可点击且携带解析后的 id
+TEST(SocialPagesProfileEntry, FriendNameMemberChipAndAvatarCarryResolvedIds)
+{
+    falcon::desktop::LocalStore& store = falcon::desktop::LocalStore::instance();
+    store.remove_friend(QStringLiteral("fr-profile-1"));
+    store.remove_share_group(QStringLiteral("grp-profile-1"));
+    falcon::desktop::Friend fr;
+    fr.id = QStringLiteral("fr-profile-1");
+    fr.name = QStringLiteral("好友甲");
+    fr.device_count = 1;
+    ASSERT_TRUE(store.add_friend(fr));
+    falcon::desktop::ShareGroup group;
+    group.id = QStringLiteral("grp-profile-1");
+    group.name = QStringLiteral("测试组");
+    group.members = {QStringLiteral("好友甲")};
+    ASSERT_TRUE(store.add_share_group(group));
+
+    {
+        falcon::desktop::proto::FriendsPage page;
+        page.show();
+        settle(page);
+        QString got;
+        QObject::connect(&page, &falcon::desktop::proto::FriendsPage::profile_requested,
+                         [&got](const QString& id) { got = id; });
+        QPushButton* name_btn = nullptr;
+        for (auto* button : page.findChildren<QPushButton*>(QStringLiteral("profileLinkButton")))
+            name_btn = button;
+        ASSERT_NE(name_btn, nullptr) << "好友昵称应为可点按钮";
+        name_btn->click();
+        EXPECT_EQ(got, QStringLiteral("fr-profile-1"));
+    }
+    {
+        falcon::desktop::proto::ShareGroupsPage page;
+        page.show();
+        settle(page);
+        QString got;
+        QObject::connect(&page, &falcon::desktop::proto::ShareGroupsPage::profile_requested,
+                         [&got](const QString& id) { got = id; });
+        QPushButton* chip = nullptr;
+        for (auto* button : page.findChildren<QPushButton*>(QStringLiteral("memberChip")))
+            chip = button;
+        ASSERT_NE(chip, nullptr) << "组成员 chip 应为可点按钮";
+        chip->click();
+        EXPECT_EQ(got, QStringLiteral("fr-profile-1")) << "chip 应按好友名解析 id";
+    }
+    {
+        falcon::desktop::MessagesPage page;
+        page.show();
+        settle(page);
+        page.set_contacts({falcon::desktop::FriendUser{
+            QStringLiteral("fr-profile-1"), QStringLiteral("好友甲"), true}});
+        page.select_contact(QStringLiteral("fr-profile-1"));
+        QApplication::processEvents();
+        QString got;
+        QObject::connect(&page, &falcon::desktop::MessagesPage::profile_requested,
+                         [&got](const QString& id) { got = id; });
+        QPushButton* avatar = nullptr;
+        for (auto* button : page.findChildren<QPushButton*>(QStringLiteral("avatarPlate")))
+            avatar = button;
+        ASSERT_NE(avatar, nullptr) << "会话头像应可点击";
+        avatar->click();
+        EXPECT_EQ(got, QStringLiteral("fr-profile-1"));
+    }
+    store.remove_friend(QStringLiteral("fr-profile-1"));
+    store.remove_share_group(QStringLiteral("grp-profile-1"));
+}
+
 TEST(MainWindowFeatureFlags, AirdropViewAllDevicesNavigatesToNearby)
 {
     falcon::desktop::MainWindow window;

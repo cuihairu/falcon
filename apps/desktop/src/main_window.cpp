@@ -1911,6 +1911,10 @@ void MainWindow::create_pages()
             this, [this]() { open_pair_code_dialog(); });
 
     auto* share_groups_page = new proto::ShareGroupsPage(this);
+    connect(share_groups_page, &proto::ShareGroupsPage::profile_requested, this,
+            [this](const QString& id) {
+                open_workspace_page(QStringLiteral("profile"), id, 0);
+            });
     share_groups_page->setProperty("route", "share-groups");
     content_stack_->addWidget(share_groups_page);
     share_groups_page->set_account_client(account_client_);
@@ -2068,6 +2072,15 @@ void MainWindow::create_pages()
                                 .arg(name.isEmpty() ? id : name), 8000);
                     }
                 }
+            });
+    connect(friends_page, &proto::FriendsPage::profile_requested, this,
+            [this](const QString& id) {
+                // Others' public profile is viewable without sign-in (UIP-054).
+                open_workspace_page(QStringLiteral("profile"), id, 0);
+            });
+    connect(messages_, &MessagesPage::profile_requested, this,
+            [this](const QString& id) {
+                open_workspace_page(QStringLiteral("profile"), id, 0);
             });
     connect(friends_page, &proto::FriendsPage::chat_requested, this, [this](const QString& id) {
         // UIP-050: synchronously prefill local friends (merging cached cloud contacts) before selecting contact when cloud list has not returned

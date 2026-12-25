@@ -79,7 +79,8 @@ QWidget* profile_stats(QWidget* parent)
 /** 资料行：头像字母 + 名字 + 说明 + 右侧控件 */
 QWidget* person_row(const QString& glyph, const QString& name, const QString& desc,
                     QWidget* right, QWidget* parent, bool large = false,
-                    const QString& avatar_path = QString())
+                    const QString& avatar_path = QString(),
+                    const std::function<void()>& on_profile = {})
 {
     auto* row = new QWidget(parent);
     auto* layout = new QHBoxLayout(row);
@@ -109,13 +110,26 @@ QWidget* person_row(const QString& glyph, const QString& name, const QString& de
 
     auto* text = new QVBoxLayout();
     text->setSpacing(2);
-    auto* name_label = new QLabel(name, row);
-    // 差异 33:好友/成员行名称按原型 .f-info b(13px 正文色、粗体)
-    name_label->setObjectName("rowLabel");
-    QFont name_bold = name_label->font();
-    name_bold.setBold(true);
-    name_label->setFont(name_bold);
-    text->addWidget(name_label);
+    if (on_profile) {
+        // Clickable name: borderless link-style button, same 13px bold look.
+        auto* name_button = new QPushButton(name, row);
+        name_button->setObjectName("profileLinkButton");
+        name_button->setFlat(true);
+        name_button->setCursor(Qt::PointingHandCursor);
+        QFont name_bold = name_button->font();
+        name_bold.setBold(true);
+        name_button->setFont(name_bold);
+        QObject::connect(name_button, &QPushButton::clicked, name_button, on_profile);
+        text->addWidget(name_button, 0, Qt::AlignLeft);
+    } else {
+        auto* name_label = new QLabel(name, row);
+        // 差异 33:好友/成员行名称按原型 .f-info b(13px 正文色、粗体)
+        name_label->setObjectName("rowLabel");
+        QFont name_bold = name_label->font();
+        name_bold.setBold(true);
+        name_label->setFont(name_bold);
+        text->addWidget(name_label);
+    }
     auto* desc_label = new QLabel(desc, row);
     desc_label->setObjectName("summaryCaption");
     text->addWidget(desc_label);
@@ -148,7 +162,8 @@ QString avatar_letter(const QString& name)
  *  原型每卡的「共享：…」范围文本无生产字段（差异 36），g-foot 只挂生产自有
  *  本地 CRUD「删除组」（danger 小钮，同好友页删除例）。 */
 QWidget* group_card(const ShareGroup& group, QObject* receiver, const char* remove_slot,
-                    QWidget* parent)
+                    QWidget* parent,
+                    const std::function<void(const QString&)>& on_member_profile = {})
 {
     auto* card = section_card(QString(), parent, 14);
     auto* layout = qobject_cast<QVBoxLayout*>(card->layout());
@@ -205,9 +220,21 @@ QWidget* group_card(const ShareGroup& group, QObject* receiver, const char* remo
         members_layout->setContentsMargins(0, 12, 0, 12);
         members_layout->setSpacing(6);
         for (const QString& member : group.members) {
-            auto* chip = new QLabel(member, members_row);
+            auto* chip = new QPushButton(member, members_row);
             chip->setObjectName("memberChip");
+            chip->setCursor(Qt::PointingHandCursor);
             members_layout->addWidget(chip);
+            if (on_member_profile) {
+                QObject::connect(chip, &QPushButton::clicked, chip, [member, on_member_profile] {
+                    // Resolve the member to a friend id by name before handing
+                    // it to the profile route (id first, name as fallback).
+                    QString resolved;
+                    for (const auto& friend_item : falcon::desktop::LocalStore::instance().friends()) {
+                        if (friend_item.name == member) { resolved = friend_item.id; break; }
+                    }
+                    on_member_profile(resolved.isEmpty() ? member : resolved);
+                });
+            }
         }
         members_layout->addStretch(1);
         layout->addWidget(members_row);
@@ -740,7 +767,8 @@ void FriendsPage::build_content()
         // 原型 .avatar 首字母头像；在线/离线徽标无生产数据源（差异 31）不复刻
         auto* row = person_row(avatar_letter(friend_item.name), friend_item.name,
                                tr("%1 台设备 · %2").arg(friend_item.device_count).arg(friend_item.note),
-                               actions, friends_card);
+                               actions, friends_card, false, QString(),
+                               [this, id = friend_item.id] { emit profile_requested(id); });
         if (i < friends.size() - 1) {
             row->setObjectName("friendRow");
             row->setAttribute(Qt::WA_StyledBackground, true);
@@ -1083,7 +1111,8 @@ void ShareGroupsPage::build_content()
     auto* grid = new QGridLayout();
     grid->setSpacing(12);
     for (int i = 0; i < groups.size(); ++i) {
-        grid->addWidget(group_card(groups.at(i), this, SLOT(on_remove_group()), groups_card),
+        grid->addWidget(group_card(groups.at(i), this, SLOT(on_remove_group()), groups_card,
+                                    [this](const QString& id) { emit profile_requested(id); }),
                         i / 2, i % 2);
     }
     groups_layout->addLayout(grid);

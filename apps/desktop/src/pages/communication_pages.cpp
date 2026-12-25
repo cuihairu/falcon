@@ -371,7 +371,13 @@ void MessagesPage::refresh_thread()
     bool matched = false;
     for (const auto& user : users_) if (user.falcon_id == current_) {
         matched = true;
-        header->addWidget(ui::file_mark(display_name(user).left(1), this, 36));
+        auto* avatar_button = new QPushButton(display_name(user).left(1), this);
+        avatar_button->setObjectName("avatarPlate");
+        avatar_button->setFixedSize(36, 36);
+        avatar_button->setCursor(Qt::PointingHandCursor);
+        connect(avatar_button, &QPushButton::clicked, this,
+                [this] { emit profile_requested(current_); });
+        header->addWidget(avatar_button);
         auto* name = new ui::ElidedLabel(display_name(user), this);
         name->setObjectName("workspaceStrong");
         header->addWidget(name, 1);

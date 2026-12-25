@@ -43,6 +43,8 @@ signals:
     /// preselect the matching paired receiver (UIP-052)
     void transfer_requested(const QString& contact_id, const QString& contact_name);
     void unread_changed(int count);
+    /// Conversation avatar click: open the contact's profile (UIP-054)
+    void profile_requested(const QString& id);
     void login_requested();
     void friends_requested();
     /// 好友消息提示条「管理同步设备」→ 跨设备页
