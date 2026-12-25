@@ -97,6 +97,7 @@ set(SOURCES
     src/dialogs/flow_dialogs.cpp
     src/dialogs/link_favorites_dialog.cpp
     src/dialogs/file_preview.cpp
+    src/dialogs/plugin_permission_dialog.cpp
     src/utils/deep_link.cpp
     src/utils/clipboard_monitor.cpp
     src/utils/theme_manager.cpp
@@ -123,6 +124,7 @@ set(SOURCES
     src/services/group_key_crypto.cpp
     src/services/secure_secret_store.cpp
     src/services/group_key_service.cpp
+    src/services/market_install_service.cpp
     src/ipc/http_server.cpp
 )
 

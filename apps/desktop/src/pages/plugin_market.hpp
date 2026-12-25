@@ -2,9 +2,14 @@
 
 #include "widgets/ui_components.hpp"
 #include "utils/icon_utils.hpp"
+#include "dialogs/plugin_permission_dialog.hpp"
+#include "services/market_install_service.hpp"
+#include <falcon/drives/market_permissions.hpp>
 #include <falcon/drives/plugin_loader.hpp>
 #include <falcon/storage/storage_presets.hpp>
+#include <QCoreApplication>
 #include <QDesktopServices>
+#include <QFileDialog>
 #include <QMessageBox>
 #include <QUrl>
 #include <QScrollArea>
@@ -81,6 +86,7 @@ private:
                     add_row(name, tr("已加载"), {}, {}, tr("第三方"));
             }
         } else if (tab == ThirdParty) {
+            add_install_action_row();
             for (const auto& plugin : falcon::drives::PluginLoader::instance().loaded_plugins()) {
                 const QString name = QString::fromStdString(plugin);
                 if (name.contains(query, Qt::CaseInsensitive)) add_row(name, tr("本机已加载"), {});
@@ -195,6 +201,97 @@ private:
             row->addWidget(button);
         }
         list_layout_->addWidget(row_widget);
+    }
+
+    /// Signed-index install entry: one action row at the top of the
+    /// ThirdParty tab. The per-plugin permission dialog runs inside the
+    /// updater gate, so denial blocks only that plugin.
+    void add_install_action_row()
+    {
+        auto* card = new QFrame;
+        card->setObjectName("searchFilterCard");
+        auto* layout = new QHBoxLayout(card);
+        layout->setContentsMargins(18, 10, 18, 10);
+        layout->setSpacing(14);
+        auto* labels = new QVBoxLayout;
+        labels->setSpacing(4);
+        labels->addWidget(ui::label(tr("从签名索引安装"), card, "sectionTitle"));
+        auto* info = ui::label(
+            tr("选择经过发布者签名的插件索引文件；每个插件的权限需逐一允许。重启后生效。"),
+            card, "emptyStateBody");
+        info->setWordWrap(true);
+        labels->addWidget(info);
+        layout->addLayout(labels, 1);
+        auto* button = ui::button(tr("选择索引文件…"), card);
+        button->setObjectName("installFromIndexButton");
+        button->setAccessibleName(tr("从签名索引安装插件"));
+        connect(button, &QPushButton::clicked, this,
+                &PluginMarket::install_from_index_file);
+        layout->addWidget(button, 0, Qt::AlignVCenter);
+        rows_->addWidget(card);
+    }
+
+    void install_from_index_file()
+    {
+        const QString path = QFileDialog::getOpenFileName(
+            this, tr("选择签名插件索引"), QString(),
+            tr("Falcon 插件索引 (*.json)"));
+        if (path.isEmpty()) return;
+
+        const QString app_dir = QCoreApplication::applicationDirPath();
+        const std::string plugins_dir =
+            (app_dir + QStringLiteral("/falcon/plugins")).toStdString();
+        const std::string quarantine = plugins_dir + "/.quarantine";
+
+        MarketInstallService service(plugins_dir, quarantine);
+        falcon::drives::MarketPermissionStore store(
+            service.permission_store_path());
+
+        auto gate = [this, &store](
+                        const falcon::drives::MarketPluginEntry& entry,
+                        const std::string& publisher_id) {
+            std::vector<std::string> permissions;
+            permissions.reserve(entry.permissions.size());
+            for (const auto& perm : entry.permissions) {
+                permissions.push_back(perm.name);
+            }
+            if (store.approved(entry.name, publisher_id, permissions)) {
+                return true;
+            }
+            PluginPermissionDialog dialog(
+                QString::fromStdString(entry.name),
+                QString::fromStdString(entry.version),
+                QString::fromStdString(publisher_id),
+                permissions, &store, this);
+            return dialog.exec() == QDialog::Accepted;
+        };
+
+        const MarketInstallOutcome outcome =
+            service.install_from_index(path.toStdString(), gate);
+
+        if (!outcome.index_verified) {
+            QMessageBox::warning(
+                this, tr("索引不可用"),
+                tr("签名索引验证失败（%1）。未安装任何插件。")
+                    .arg(QString::fromStdString(outcome.status)));
+            return;
+        }
+        if (outcome.failures.empty()) {
+            QMessageBox::information(
+                this, tr("安装完成"),
+                tr("已安装 %1 个插件，重启应用后生效。")
+                    .arg(outcome.installed_paths.size()));
+        } else {
+            QStringList lines;
+            for (const auto& failure : outcome.failures) {
+                lines << QString::fromStdString(failure);
+            }
+            QMessageBox::warning(
+                this, tr("部分安装"),
+                tr("已安装 %1 个插件，以下插件被拒绝或失败：\n%2")
+                    .arg(outcome.installed_paths.size())
+                    .arg(lines.join(QLatin1Char('\n'))));
+        }
     }
 
     QFrame* list_card_ = nullptr;
