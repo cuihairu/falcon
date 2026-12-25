@@ -1677,6 +1677,8 @@ void MainWindow::create_pages()
     // 全局代理变更：立即重建应用层 QNetworkProxy
     connect(settings_page_, &SettingsPage::proxy_settings_changed, this,
             [this]() { apply_proxy_settings(); });
+    connect(settings_page_, &SettingsPage::storage_nodes_requested, this,
+            [this]() { side_bar_->activate_devices_page(); });
     connect(settings_page_, &SettingsPage::float_shape_changed, this,
             [this](bool compact) {
                 if (speed_float_) speed_float_->setCompact(compact);

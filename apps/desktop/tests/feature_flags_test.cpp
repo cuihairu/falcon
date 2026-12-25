@@ -745,6 +745,101 @@ TEST(Workspace, SettingsSearchAndDirectNavigation)
     EXPECT_TRUE(search->text().isEmpty());
 }
 
+// A settings row is a QVBoxLayout nested in its card's layout, so membership is
+// recovered by walking the card layout for the row title (UIC-019).
+static QBoxLayout* find_settings_row(QBoxLayout* card_layout, const QString& row_title)
+{
+    if (!card_layout) return nullptr;
+    for (int i = 0; i < card_layout->count(); ++i) {
+        auto* row = qobject_cast<QBoxLayout*>(card_layout->itemAt(i)->layout());
+        if (!row) continue;
+        for (int j = 0; j < row->count(); ++j) {
+            auto* cell = qobject_cast<QBoxLayout*>(row->itemAt(j)->layout());
+            if (!cell) continue;
+            for (int k = 0; k < cell->count(); ++k) {
+                const auto* label = qobject_cast<const QLabel*>(cell->itemAt(k)->widget());
+                if (label && label->text() == row_title) return row;
+            }
+        }
+    }
+    return nullptr;
+}
+
+static QGroupBox* find_settings_card(const falcon::desktop::SettingsPage& page,
+                                    const QString& row_title)
+{
+    for (auto* group : page.findChildren<QGroupBox*>()) {
+        if (find_settings_row(qobject_cast<QBoxLayout*>(group->layout()), row_title))
+            return group;
+    }
+    return nullptr;
+}
+
+static QSpinBox* find_settings_spin(const falcon::desktop::SettingsPage& page,
+                                   const QString& row_title)
+{
+    for (auto* group : page.findChildren<QGroupBox*>()) {
+        auto* row = find_settings_row(qobject_cast<QBoxLayout*>(group->layout()), row_title);
+        if (!row) continue;
+        for (int j = 0; j < row->count(); ++j) {
+            if (auto* spin = qobject_cast<QSpinBox*>(row->itemAt(j)->widget()))
+                return spin;
+        }
+    }
+    return nullptr;
+}
+
+TEST(SettingsFeatureFlags, StorageCardOwnsDownloadDirAndNodeEntry)
+{
+    falcon::desktop::SettingsPage page;
+    settle(page);
+
+    // The download directory and the storage node entry live on the storage
+    // screen; the trash retention stays a Qt extension next to them.
+    ASSERT_NE(find_settings_card(page, QStringLiteral("默认下载目录")), nullptr);
+    EXPECT_EQ(find_settings_card(page, QStringLiteral("默认下载目录"))->title(),
+              QStringLiteral("存储位置"));
+    ASSERT_NE(find_settings_card(page, QStringLiteral("管理存储节点")), nullptr);
+    EXPECT_EQ(find_settings_card(page, QStringLiteral("管理存储节点"))->title(),
+              QStringLiteral("存储位置"));
+    ASSERT_NE(find_settings_card(page, QStringLiteral("文件保留")), nullptr);
+    EXPECT_EQ(find_settings_card(page, QStringLiteral("文件保留"))->title(),
+              QStringLiteral("回收站"));
+
+    // The download limits sit on the download card, the upload limit on the
+    // upload & seeding screen.
+    ASSERT_NE(find_settings_card(page, QStringLiteral("单任务限速")), nullptr);
+    EXPECT_EQ(find_settings_card(page, QStringLiteral("单任务限速"))->title(),
+              QStringLiteral("下载"));
+    ASSERT_NE(find_settings_card(page, QStringLiteral("全局下载限速")), nullptr);
+    EXPECT_EQ(find_settings_card(page, QStringLiteral("全局下载限速"))->title(),
+              QStringLiteral("下载"));
+    ASSERT_NE(find_settings_card(page, QStringLiteral("全局上传限速")), nullptr);
+    EXPECT_EQ(find_settings_card(page, QStringLiteral("全局上传限速"))->title(),
+              QStringLiteral("限速"));
+
+    // Concurrency goes to 99 instead of the hardcoded ten.
+    auto* concurrency = find_settings_spin(page, QStringLiteral("最大并发下载数"));
+    ASSERT_NE(concurrency, nullptr);
+    EXPECT_EQ(concurrency->maximum(), 99);
+    concurrency->setValue(40);
+    EXPECT_EQ(page.get_max_concurrent_downloads(), 40);
+
+    // The storage node entry asks for the device & node screen.
+    int node_emits = 0;
+    QObject::connect(&page, &falcon::desktop::SettingsPage::storage_nodes_requested,
+                     [&node_emits] { ++node_emits; });
+    int entries = 0;
+    for (auto* button : page.findChildren<QPushButton*>()) {
+        if (button->accessibleName() == QStringLiteral("管理存储节点")) {
+            ++entries;
+            button->click();
+        }
+    }
+    EXPECT_EQ(entries, 1) << "存储页应有一枚「设备与节点」入口";
+    EXPECT_EQ(node_emits, 1) << "入口点击应发出 storage_nodes_requested";
+}
+
 TEST(SettingsFeatureFlags, CheckboxesRoundTripAndEmit)
 {
     falcon::desktop::SettingsPage page;

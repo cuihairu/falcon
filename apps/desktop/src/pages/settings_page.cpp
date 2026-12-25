@@ -281,7 +281,7 @@ void SettingsPage::setup_ui()
         {tr("网络连接"), {create_connection_section_widget()}},
         {tr("浏览器与剪贴板"), {create_clipboard_section_widget()}},
         {tr("资源站"), {create_search_engines_section_widget()}},
-        {tr("存储"), {create_trash_section_widget()}},
+        {tr("存储"), {create_storage_paths_section_widget(), create_trash_section_widget()}},
         {tr("通知"), {create_notification_section_widget()}},
         {tr("AI 与 MCP"), {create_ai_mcp_section_widget()}},
         {tr("高级"), {create_advanced_section_widget(), create_diagnostics_section_widget()}},

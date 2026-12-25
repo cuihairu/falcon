@@ -299,26 +299,36 @@ QWidget* SettingsPage::create_download_section_widget()
     layout->setSpacing(0);
     layout->setContentsMargins(16, 8, 16, 16);
 
-    auto dir = add_settings_row(this, layout, tr("默认下载目录"));
-    auto* dir_layout = new QHBoxLayout();
-    dir_layout->setSpacing(8);
-    download_dir_edit_ = new QLineEdit(QDir::homePath() + "/Downloads", this);
-    download_dir_edit_->setReadOnly(true);
-    dir_layout->addWidget(download_dir_edit_, 1);
-
-    // Prototype `.btn.sm`: outlined small button, not the ghost #toolButton.
-    auto* browse_btn = new QPushButton(tr("浏览…"), this);
-    browse_btn->setCursor(Qt::PointingHandCursor);
-    browse_btn->setObjectName("smButton");
-    connect(browse_btn, &QPushButton::clicked, this, &SettingsPage::browse_download_dir);
-    dir_layout->addWidget(browse_btn);
-    dir.row->addLayout(dir_layout, 2);
-
     auto max = add_settings_row(this, layout, tr("最大并发下载数"));
     max_downloads_spin_ = new QSpinBox(this);
-    max_downloads_spin_->setRange(1, 10);
+    max_downloads_spin_->setRange(1, 99);
     max_downloads_spin_->setValue(3);
     max.row->addWidget(max_downloads_spin_);
+
+    // The download limits live with the download card, matching the
+    // prototype; only the upload limit stays on the upload & seeding screen.
+    auto task = add_settings_row(this, layout, tr("单任务限速"),
+                                tr("编辑时输入 KB/s，0 表示不限速。"));
+    task_speed_limit_spin_ = new SpeedLimitSpinBox(this);
+    task_speed_limit_spin_->setObjectName("taskSpeedLimitSpin");
+    task_speed_limit_spin_->setValue(0);
+    task.row->addWidget(task_speed_limit_spin_);
+
+    auto download_limit = add_settings_row(this, layout, tr("全局下载限速"),
+                                           tr("编辑时输入 KB/s，0 表示不限速。"));
+    global_speed_limit_spin_ = new SpeedLimitSpinBox(this);
+    global_speed_limit_spin_->setObjectName("globalSpeedLimitSpin");
+    global_speed_limit_spin_->setValue(0);
+    download_limit.row->addWidget(global_speed_limit_spin_);
+
+    layout->addSpacing(16);
+    auto* desc_label = new QLabel(
+        tr("限速有助于控制带宽占用；全局下载限速对所有下载任务生效。"),
+        this
+    );
+    desc_label->setWordWrap(true);
+    desc_label->setObjectName("cardInfoLabel");
+    layout->addWidget(desc_label);
 
     return group;
 }
@@ -331,19 +341,7 @@ QWidget* SettingsPage::create_speed_limit_section_widget()
     layout->setSpacing(0);
     layout->setContentsMargins(16, 8, 16, 16);
 
-    auto task = add_settings_row(this, layout, tr("单任务限速"), tr("0 = 不限速"));
-    task_speed_limit_spin_ = new SpeedLimitSpinBox(this);
-    task_speed_limit_spin_->setObjectName("taskSpeedLimitSpin");
-    task_speed_limit_spin_->setValue(0);
-    task.row->addWidget(task_speed_limit_spin_);
-
-    auto global = add_settings_row(this, layout, tr("全局限速"), tr("0 = 不限速"));
-    global_speed_limit_spin_ = new SpeedLimitSpinBox(this);
-    global_speed_limit_spin_->setObjectName("globalSpeedLimitSpin");
-    global_speed_limit_spin_->setValue(0);
-    global.row->addWidget(global_speed_limit_spin_);
-
-    auto upload = add_settings_row(this, layout, tr("全局上传限速"), tr("BT/P2P 上传，0 = 不限速"));
+    auto upload = add_settings_row(this, layout, tr("全局上传限速"), tr("编辑时输入 KB/s，0 表示不限速。"));
     global_upload_speed_limit_spin_ = new SpeedLimitSpinBox(this);
     global_upload_speed_limit_spin_->setObjectName("globalUploadSpeedLimitSpin");
     global_upload_speed_limit_spin_->setValue(0);
@@ -351,7 +349,7 @@ QWidget* SettingsPage::create_speed_limit_section_widget()
 
     layout->addSpacing(16);
     auto* desc_label = new QLabel(
-        tr("限速有助于控制带宽占用；全局限速对所有下载任务生效。"),
+        tr("限速有助于控制带宽占用；全局上传限速对所有 BT/P2P 上传生效。"),
         this
     );
     desc_label->setWordWrap(true);
@@ -393,6 +391,42 @@ QWidget* SettingsPage::create_seeding_section_widget()
     desc_label->setWordWrap(true);
     desc_label->setObjectName("cardInfoLabel");
     layout->addWidget(desc_label);
+
+    return group;
+}
+
+QWidget* SettingsPage::create_storage_paths_section_widget()
+{
+    // The prototype keeps the download directory on the storage screen, next to
+    // the entry into the storage node management.
+    auto* group = new QGroupBox(tr("存储位置"), this);
+    auto* layout = new QVBoxLayout(group);
+    layout->setSpacing(0);
+    layout->setContentsMargins(16, 8, 16, 16);
+
+    auto dir = add_settings_row(this, layout, tr("默认下载目录"));
+    auto* dir_layout = new QHBoxLayout();
+    dir_layout->setSpacing(8);
+    download_dir_edit_ = new QLineEdit(QDir::homePath() + "/Downloads", this);
+    download_dir_edit_->setReadOnly(true);
+    dir_layout->addWidget(download_dir_edit_, 1);
+
+    // Prototype `.btn.sm`: outlined small button, not the ghost #toolButton.
+    auto* browse_btn = new QPushButton(tr("浏览…"), this);
+    browse_btn->setCursor(Qt::PointingHandCursor);
+    browse_btn->setObjectName("smButton");
+    connect(browse_btn, &QPushButton::clicked, this, &SettingsPage::browse_download_dir);
+    dir_layout->addWidget(browse_btn);
+    dir.row->addLayout(dir_layout, 2);
+
+    auto nodes = add_settings_row(this, layout, tr("管理存储节点"));
+    auto* nodes_btn = new QPushButton(tr("设备与节点 →"), this);
+    nodes_btn->setCursor(Qt::PointingHandCursor);
+    nodes_btn->setObjectName("smButton");
+    nodes_btn->setAccessibleName(tr("管理存储节点"));
+    connect(nodes_btn, &QPushButton::clicked, this,
+            [this] { emit storage_nodes_requested(); });
+    nodes.row->addWidget(nodes_btn);
 
     return group;
 }

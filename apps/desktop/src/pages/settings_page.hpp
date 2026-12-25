@@ -285,6 +285,8 @@ signals:
      */
     void float_widget_toggled(bool enabled);
     void float_shape_changed(bool compact);
+    /// Storage node management entry on the storage screen
+    void storage_nodes_requested();
 
     /**
      * @brief Signal emitted when the theme mode is selected
@@ -336,6 +338,7 @@ private:
     QWidget* create_speed_limit_section_widget();
     QWidget* create_seeding_section_widget();
     QWidget* create_trash_section_widget();
+    QWidget* create_storage_paths_section_widget();
     QWidget* create_search_engines_section_widget();
     /// 重读 engines.json 重建引擎行（增删改后的单点刷新；勾选态以磁盘为准）
     void rebuild_search_engine_rows();
