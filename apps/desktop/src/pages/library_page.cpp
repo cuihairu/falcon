@@ -8,6 +8,7 @@
 #include <QPlainTextEdit>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QClipboard>
 #include <QDate>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -366,6 +367,35 @@ QWidget* LibraryPage::card(const Item& item, bool compact)
     caption(line, title, field(item, "category") + "  ·  " + (compact ?
         (item.value("listed").toBool() ? tr("公开") : tr("仅自己")) : field(item, "date")));
     if (compact && route_ == "share-management") {
+        // UIP-057: management sub-line "size . scope . state" (prototype catalog.js)
+        const QString scope_key = field(item, "scope");
+        const QString scope_label = scope_key == QLatin1String("link") ? tr("链接")
+            : scope_key == QLatin1String("group") ? tr("分享组")
+            : scope_key == QLatin1String("private") ? tr("仅自己") : tr("公开");
+        const QString until = field(item, "until");
+        const bool expired = field(item, "state") == QLatin1String("published")
+            && !until.isEmpty() && until < QDate::currentDate().toString(Qt::ISODate);
+        const QString state_text = expired ? tr("已过期")
+            : field(item, "state") == QLatin1String("draft") ? tr("草稿")
+            : field(item, "state") == QLatin1String("withdrawn") ? tr("已撤销") : tr("已发布");
+        QStringList sub_parts{scope_label, state_text};
+        if (!field(item, "size").isEmpty()) sub_parts.prepend(field(item, "size"));
+        auto* sub = ui::label(sub_parts.join(QStringLiteral(" · ")), this, "workspaceMeta");
+        sub->setObjectName("shareScopeLine");
+        box->addWidget(sub);
+        // Valid link shares get a copy action; without a filled URL the button
+        // stays disabled with a hint rather than inventing one.
+        if (scope_key == QLatin1String("link")
+            && field(item, "state") == QLatin1String("published")) {
+            const QString url = field(item, "url");
+            auto* copy = ui::button(tr("复制链接"), this, "smButton");
+            copy->setObjectName("copyShareLinkButton");
+            copy->setEnabled(!url.isEmpty());
+            if (url.isEmpty()) copy->setToolTip(tr("先在编辑中填写分享链接"));
+            line->addWidget(copy);
+            connect(copy, &QPushButton::clicked, this,
+                    [this, url] { QGuiApplication::clipboard()->setText(url); });
+        }
         // UIP-058: compact share-management card gets Detail entry; withdraw requires confirm and cleans favorites
         action(line, tr("详情"), [this, item] { detail(item); }, "quietAction");
         action(line, tr("编辑"), [this, item] { edit(item); });

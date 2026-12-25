@@ -3061,6 +3061,44 @@ TEST(MainWindowFeatureFlags, MessagesSendFilePreselectsContactReceiver)
 }
 
 // UIP-053：他人个人主页有 primary「发消息」并携带作者 id
+// UIP-057：分享管理 compact 卡带范围/状态副行与「复制链接」
+TEST(LibraryShareManagement, ScopeLineAndCopyLinkButton)
+{
+    QSettings settings;
+    QVariantList items;
+    QVariantMap link_item;
+    link_item.insert(QStringLiteral("id"), QStringLiteral("share-link-1"));
+    link_item.insert(QStringLiteral("title"), QStringLiteral("release.zip"));
+    link_item.insert(QStringLiteral("category"), QStringLiteral("开发工具"));
+    link_item.insert(QStringLiteral("date"), QStringLiteral("2026-12-25"));
+    link_item.insert(QStringLiteral("state"), QStringLiteral("published"));
+    link_item.insert(QStringLiteral("scope"), QStringLiteral("link"));
+    link_item.insert(QStringLiteral("url"), QStringLiteral("https://example.com/share/release.zip"));
+    link_item.insert(QStringLiteral("listed"), true);
+    items.append(link_item);
+    settings.setValue(QStringLiteral("library/guest/items"), items);
+
+    falcon::desktop::LibraryPage page;
+    page.show();
+    settle(page);
+    page.open(QStringLiteral("share-management"), {}, 1);
+    QApplication::processEvents();
+
+    QPushButton* copy = page.findChild<QPushButton*>(QStringLiteral("copyShareLinkButton"));
+    ASSERT_NE(copy, nullptr) << "有效链接分享应有「复制链接」";
+    EXPECT_TRUE(copy->isEnabled());
+    QGuiApplication::clipboard()->clear();
+    copy->click();
+    EXPECT_EQ(QGuiApplication::clipboard()->text(),
+              QStringLiteral("https://example.com/share/release.zip"));
+
+    auto* sub = page.findChild<QLabel*>(QStringLiteral("shareScopeLine"));
+    ASSERT_NE(sub, nullptr) << "应有范围/状态副行";
+    EXPECT_TRUE(sub->text().contains(QStringLiteral("链接"))) << sub->text().toStdString();
+    EXPECT_TRUE(sub->text().contains(QStringLiteral("已发布"))) << sub->text().toStdString();
+    settings.remove(QStringLiteral("library/guest/items"));
+}
+
 TEST(LibraryProfilePage, OtherProfileHasPrimaryMessageButtonEmittingAuthor)
 {
     falcon::desktop::LibraryPage page;
