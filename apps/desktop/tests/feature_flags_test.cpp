@@ -46,6 +46,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QRect>
 #include <QDialog>
 #include <QKeyEvent>
@@ -3145,6 +3146,26 @@ TEST(SocialPagesProfileEntry, FriendNameMemberChipAndAvatarCarryResolvedIds)
     }
     store.remove_friend(QStringLiteral("fr-profile-1"));
     store.remove_share_group(QStringLiteral("grp-profile-1"));
+}
+
+// UIP-055：会话列表行带最后一条消息时间（未读点前、右对齐次要文字）
+TEST(MessagesThreadSide, ContactRowsShowLastMessageTime)
+{
+    falcon::desktop::MessagesPage page;
+    page.show();
+    settle(page);
+    page.set_contacts({falcon::desktop::FriendUser{
+        QStringLiteral("u1"), QStringLiteral("好友乙"), true}});
+    page.receive(QStringLiteral("u1"), QStringLiteral("hello"));
+    QApplication::processEvents();
+    const QRegularExpression time_pattern(QStringLiteral("^\\d{2}:\\d{2}$"));
+    bool saw_time = false;
+    for (auto* label : page.findChildren<QLabel*>(QStringLiteral("workspaceMeta"))) {
+        if (time_pattern.match(label->text()).hasMatch()) {
+            saw_time = true;
+        }
+    }
+    EXPECT_TRUE(saw_time) << "会话行应有 HH:mm 最后消息时间";
 }
 
 TEST(MainWindowFeatureFlags, AirdropViewAllDevicesNavigatesToNearby)

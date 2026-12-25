@@ -339,6 +339,10 @@ void MessagesPage::refresh_list()
         button->setChecked(id == current_);
         line->addWidget(button, 1);
         connect(button, &QPushButton::clicked, this, [this, id] { select_contact(id); });
+        // Prototype thread-side: last message time sits right before the unread dot.
+        auto* time_label = ui::label(messages.isEmpty() ? QString() : messages.last().time,
+                                     this, "workspaceMeta");
+        line->addWidget(time_label, 0, Qt::AlignRight | Qt::AlignVCenter);
         if (unread_.value(id)) {
             auto* badge = ui::label(QString::number(unread_.value(id)), this, "messageCount");
             badge->setFixedHeight(18);
