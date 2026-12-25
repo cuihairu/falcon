@@ -207,6 +207,15 @@ QMenu* DownloadPage::build_grid_context_menu(const falcon::daemon::rpc::TaskSnap
                     open_task_file(save_path_for_open);
                 });
 
+        // UIP-069: the grid's completed menu was missing the table's
+        // redownload entry; reuse the same action so both menus match.
+        const QString redownload_dir =
+            QFileInfo(save_path_for_open.isEmpty()
+                          ? QString::fromStdString(snapshot.url)
+                          : save_path_for_open).absolutePath();
+        create_redownload_action(menu, QString::fromStdString(snapshot.url),
+                                 redownload_dir);
+
         // UI-DL-006: 重命名（与表格菜单同款；磁盘与任务记录同步）
         const auto rename_task_id = snapshot.id;
         const QString current_name =
@@ -361,6 +370,7 @@ QMenu* DownloadPage::build_grid_context_menu(const falcon::daemon::rpc::TaskSnap
         context_remove_to_trash(static_cast<qulonglong>(id));
     });
 
+    decorate_context_menu(menu_ptr);
     return menu_ptr;
 }
 

@@ -989,6 +989,44 @@ TEST_F(DownloadPageTest, CompletedMenuRedownloadEmitsOriginalUrlAndDir)
     delete menu;
 }
 
+// UIP-069：菜单项挂 14px 图标、删除项带 danger 属性，网格已完成菜单补「重新下载」
+TEST_F(DownloadPageTest, ContextMenusCarryIconsDangerRoleAndGridRedownload)
+{
+    auto completed = snapshots({1});
+    completed[0].output_path = "/tmp/falcon-page-test/kept/file-1.bin";
+    page_->update_tasks(completed);
+    auto* menu = page_->build_task_context_menu(row_of_id(*page_, 1));
+    ASSERT_NE(menu, nullptr);
+    for (auto* action : menu->actions()) {
+        if (action->isSeparator()) continue;
+        EXPECT_FALSE(action->icon().isNull())
+            << action->text().toStdString() << " 应有图标";
+    }
+    const auto* del = action_with_text(*menu, QStringLiteral("删除"));
+    ASSERT_NE(del, nullptr);
+    EXPECT_TRUE(del->property("danger").toBool()) << "删除项应为 danger 色";
+    const auto* purge = action_with_text(*menu, QStringLiteral("彻底删除"));
+    ASSERT_NE(purge, nullptr);
+    EXPECT_TRUE(purge->property("danger").toBool());
+    delete menu;
+
+    // Grid completed menu reuses the table's redownload entry.
+    std::vector<QString> urls;
+    const auto conn = QObject::connect(
+        page_.get(), &DownloadPage::redownload_requested,
+        [&](const QString& url, const QString&) { urls.push_back(url); });
+    auto* grid_menu = page_->build_grid_context_menu(completed[0],
+                                                     QStringLiteral("/tmp/falcon-page-test/kept/file-1.bin"));
+    ASSERT_NE(grid_menu, nullptr);
+    auto* redownload = action_with_text(*grid_menu, QStringLiteral("重新下载"));
+    ASSERT_NE(redownload, nullptr) << "网格已完成菜单须含「重新下载」";
+    redownload->trigger();
+    ASSERT_EQ(urls.size(), 1u);
+    EXPECT_EQ(urls[0], QString::fromStdString(completed[0].url));
+    delete grid_menu;
+    QObject::disconnect(conn);
+}
+
 // 「移动文件到」（UI-RD-002 差异 43）：标签目录项 + 自定义路径…
 // 默认目录（= 当前所在目录）勾选置灰；点「软件」发出 Software 目标；
 // 自定义路径经注入桩取目标后发出，取消不发

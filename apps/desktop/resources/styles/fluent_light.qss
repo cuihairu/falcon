@@ -661,6 +661,10 @@ QMenu::item {
     background: transparent;
 }
 
+QMenu::item[danger="true"] {
+    color: {{danger}};
+}
+
 QMenu::item:selected {
     background-color: rgba(0, 0, 0, 10);
 }

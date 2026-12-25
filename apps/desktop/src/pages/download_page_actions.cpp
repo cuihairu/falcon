@@ -420,6 +420,41 @@ void DownloadPage::show_context_menu(const QPoint& pos)
     delete menu;  // 建时即挂 this，exec 完毕即收（同传输菜单惯例）
 }
 
+void DownloadPage::decorate_context_menu(QMenu* menu)
+{
+    if (!menu) return;
+    // Prototype task-context-menu: every row carries a 14px themed glyph, and
+    // destructive rows use the danger text colour.
+    static const QMap<QString, icons::Id> icons_by_text{
+        {QStringLiteral("暂停下载"), icons::Id::Pause},
+        {QStringLiteral("继续"), icons::Id::Play},
+        {QStringLiteral("停止做种"), icons::Id::Square},
+        {QStringLiteral("打开文件"), icons::Id::File},
+        {QStringLiteral("重新下载"), icons::Id::Refresh},
+        {QStringLiteral("重命名"), icons::Id::File},
+        {QStringLiteral("打开所在文件夹"), icons::Id::FolderOpen},
+        {QStringLiteral("复制链接"), icons::Id::Link},
+        {QStringLiteral("移动到…"), icons::Id::Folder},
+        {QStringLiteral("解压到…"), icons::Id::FolderOpen},
+        {QStringLiteral("发送到设备"), icons::Id::Devices},
+        {QStringLiteral("全选"), icons::Id::CheckCircle},
+        {QStringLiteral("取消全选"), icons::Id::X},
+        {QStringLiteral("详情"), icons::Id::Search},
+    };
+    for (auto* action : menu->actions()) {
+        if (action->isSeparator()) continue;
+        if (action->icon().isNull()) {
+            const auto it = icons_by_text.constFind(action->text());
+            const icons::Id id = it != icons_by_text.cend()
+                ? *it
+                : (action->menu() ? icons::Id::ArrowDown : icons::Id::MoreHorizontal);
+            action->setIcon(icons::themed(id, icons::ColorRole::TextSecondary).pixmap(14, 14));
+        }
+        if (action->text().contains(QStringLiteral("删除")))
+            action->setProperty("danger", true);
+    }
+}
+
 QAction* DownloadPage::create_redownload_action(QMenu& menu, const QString& url,
                                               const QString& output_dir)
 {
@@ -466,6 +501,7 @@ QMenu* DownloadPage::build_task_context_menu(int row)
             tr("彻底删除选中（%1 项）").arg(batch_ids.size()));
         connect(purge_action, &QAction::triggered, this,
                 [this]() { purge_selected_tasks(); });
+        decorate_context_menu(menu);
         return menu;
     }
 
@@ -714,6 +750,7 @@ QMenu* DownloadPage::build_task_context_menu(int row)
         });
     }
 
+    decorate_context_menu(menu);
     return menu;
 }
 
@@ -786,6 +823,7 @@ QMenu* DownloadPage::build_transfer_context_menu(int row)
             [this, transfer_id]() {
                 emit cancel_device_transfer_requested(transfer_id);
             });
+    decorate_context_menu(menu);
     return menu;
 }
 

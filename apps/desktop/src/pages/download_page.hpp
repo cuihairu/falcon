@@ -103,6 +103,8 @@ public:
     /// 「重新下载」动作（UI-DL-008 语义）：沿用原链接与保存目录（auto rename
     /// 不覆盖），经 redownload_requested 出站。批量菜单与已完成行右键菜单
     /// 共用同一装配（UI-RD-002 差异 42），url 为空时置灰。
+    /// Attach prototype 14px icons and danger colouring to context-menu items (UIP-069)
+    void decorate_context_menu(QMenu* menu);
     QAction* create_redownload_action(QMenu& menu, const QString& url,
                                       const QString& output_dir);
     void set_view_mode(DownloadViewMode mode);
