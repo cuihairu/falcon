@@ -10,6 +10,8 @@
 
 #include "rpc/pairing_service.hpp"
 
+#include <falcon/connects/nat.hpp>
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -360,15 +362,41 @@ RpcDispatchOutcome DeviceConnectionService::probe_device(const json& params) {
         relay_in_place = it->second.path == "relay";
     }
 
-    // 网络 I/O 在锁外：探活最长等 probe_timeout_ms_，不得占住状态表
+    // 网络 I/O 在锁外：探活最长等 probe_timeout_ms_，不得占住状态表。
+    // DLC-107c: direct-first / relay-fallback decision goes through the
+    // connects NatFallbackConnector instead of ad-hoc branching.
     std::string reason;
-    const bool ok = udp_echo_probe(host, static_cast<std::uint16_t>(port),
-                                   probe_timeout_ms_, reason);
+    const bool direct_ok = udp_echo_probe(host, static_cast<std::uint16_t>(port),
+                                          probe_timeout_ms_, reason);
+    falcon::connects::NatFallbackConnector connector(
+        falcon::connects::TransportEndpoint{
+            falcon::connects::TransportKind::kDirect,
+            host + ":" + port_str,
+            [&] {
+                return direct_ok
+                    ? falcon::connects::ProbeResult{true, "udp echo ok"}
+                    : falcon::connects::ProbeResult{false, reason};
+            },
+            [](const std::vector<std::uint8_t>&) { return true; }},
+        falcon::connects::TransportEndpoint{
+            falcon::connects::TransportKind::kRelay,
+            "relay",
+            [relay_in_place] {
+                return relay_in_place
+                    ? falcon::connects::ProbeResult{true, "relay channel in place"}
+                    : falcon::connects::ProbeResult{false, "no relay channel"};
+            },
+            [](const std::vector<std::uint8_t>&) { return true; }});
+    const auto delivery = connector.send_once({});
 
     ChannelObservation obs;
-    obs.direct_up = ok;
+    obs.direct_up = delivery.delivered
+        && delivery.transport == falcon::connects::TransportKind::kDirect;
+    obs.reachable = delivery.delivered;
+    obs.using_relay = delivery.delivered
+        && delivery.transport == falcon::connects::TransportKind::kRelay;
     obs.at = now_();
-    obs.detail = reason;
+    obs.detail = obs.direct_up ? "udp echo ok" : reason;
     std::lock_guard<std::mutex> lock(mutex_);
     sync_devices_locked();
     const auto it = entries_.find(id);
@@ -376,10 +404,6 @@ RpcDispatchOutcome DeviceConnectionService::probe_device(const json& params) {
         // 探活期间台账移除了该设备：观察无处安放，如实回未知
         return error(-32000, "Unknown device: " + id);
     }
-    // 失败探活保住中继腿：relay 会话还在位 = 设备仍经中继可达；
-    // 无中继则整设备断开（直连失败不裁掉仅剩的可用路径）
-    obs.reachable = ok || relay_in_place;
-    obs.using_relay = !ok && relay_in_place;
     apply_locked(id, obs, name);
     sweep_locked(now_());
     return entry_to_json(entries_[id], now_());

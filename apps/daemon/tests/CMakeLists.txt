@@ -342,6 +342,7 @@ add_executable(falcon_daemon_rpc_coverage_tests
     json_rpc_server_coverage_test_part3.cpp
     json_rpc_server_strong_identity_test.cpp
     pairing_identity_test.cpp
+    connection_fallback_test.cpp
     account_device_store_test.cpp
     json_rpc_p2sp_integration_test.cpp
 )
