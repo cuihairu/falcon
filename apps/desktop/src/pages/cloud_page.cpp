@@ -474,6 +474,13 @@ void CloudPage::create_file_browser()
     path_layout->addWidget(current_path_edit_);
     layout->addLayout(path_layout);
 
+    // Browse scope heading: the <h3 id="cloudScope"> the prototype puts above
+    // the file table, reusing the app's existing section title style.
+    scope_label_ = new QLabel(right_panel_);
+    scope_label_->setObjectName("sectionTitle");
+    layout->addWidget(scope_label_);
+    set_browse_scope();
+
     // 文件列表
     file_table_ = new QTableWidget(right_panel_);
     file_table_->setColumnCount(kFileColumnCount);
@@ -593,6 +600,7 @@ void CloudPage::connect_to_storage()
     const QString protocol_name = storage_type_combo_->currentText();
     current_config_.name = QString("%1 (%2)").arg(protocol_name, current_config_.endpoint);
     current_config_name_ = current_config_.name;
+    set_browse_scope();
 
     // 使用 StorageService 连接
     if (storage_service_->connect_storage(current_config_)) {
@@ -622,6 +630,7 @@ void CloudPage::disconnect_storage()
 
     file_table_->setRowCount(0);
     current_path_edit_->clear();
+    set_browse_scope();
 
     // 返回空状态
     show_empty_state();
@@ -638,11 +647,32 @@ void CloudPage::refresh_directory()
     storage_service_->list_directory(current_config_name_, current_path_, nullptr);
 }
 
+void CloudPage::reset_browse_scope()
+{
+    if (scope_label_) {
+        scope_label_->setText(tr("全部存储"));
+    }
+}
+
+void CloudPage::set_browse_scope()
+{
+    if (!scope_label_) {
+        return;
+    }
+    if (is_connected_ && !current_config_name_.isEmpty()) {
+        scope_label_->setText(
+            QStringLiteral("%1 · %2").arg(current_config_name_, current_path_));
+    } else {
+        reset_browse_scope();
+    }
+}
+
 void CloudPage::update_file_list(const QString& path)
 {
     // 这个方法现在只更新路径，实际数据通过 list_directory 回调获取
     current_path_ = path;
     current_path_edit_->setText(path);
+    set_browse_scope();
     refresh_directory();
 }
 

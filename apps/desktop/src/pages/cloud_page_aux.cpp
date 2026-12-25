@@ -104,6 +104,10 @@ void CloudPage::create_empty_state()
 
 void CloudPage::show_empty_state()
 {
+    // Returning to the node list restores the whole-storage scope (prototype
+    // cloudScope reset). The connection is still live after returning, so the
+    // connection-derived set_browse_scope() would keep the storage title here.
+    reset_browse_scope();
     if (saved_configs_.isEmpty()) {
         stacked_widget_->setCurrentWidget(empty_state_widget_);
         return;
@@ -533,6 +537,7 @@ void CloudPage::on_storage_connected(const QString& config_name) {
     // 是旧值——挂起上传的 upload_supported 查询按「本次连接」判定；
     // 面板路径两者同值，行为不变）
     current_config_name_ = config_name;
+    set_browse_scope();
     QTimer::singleShot(0, this, [this]() { refresh_saved_configs(); });
 
     // 更新UI状态
@@ -577,6 +582,7 @@ void CloudPage::on_storage_disconnected(const QString& config_name) {
 
     file_table_->setRowCount(0);
     current_path_edit_->clear();
+    set_browse_scope();
 
     // 返回空状态
     show_empty_state();

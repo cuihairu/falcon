@@ -637,6 +637,69 @@ TEST_F(CloudPageExternalUploadTest, FileTableFormatsSizeAndDownloadActionColumn)
               QStringLiteral("movie.bin"));
 }
 
+TEST_F(CloudPageExternalUploadTest, BrowseScopeLabelTracksStoragePathAndNodeReturn)
+{
+    // prototype cloudScope: the file table is headed by the current scope.
+    // The heading reuses the app's section title objectName, so it is looked up
+    // inside the file browser panel (the table's own parent).
+    auto* table_panel = page_->findChild<QTableWidget*>()->parentWidget();
+    auto* scope = table_panel->findChild<QLabel*>(QStringLiteral("sectionTitle"));
+    ASSERT_NE(scope, nullptr) << "file table should be headed by a scope title";
+    EXPECT_EQ(scope->text(), QStringLiteral("全部存储"))
+        << "before entering a storage the scope reads 全部存储";
+
+    MockHttpServer server([](const std::string& method, const std::string&) {
+        if (method == "PROPFIND") {
+            return MockHttpServer::Response{
+                207,
+                R"(<?xml version="1.0" encoding="utf-8"?>"
+                R"(<d:multistatus xmlns:d="DAV:"></d:multistatus>)",
+                {{"Content-Type", "application/xml"}}};
+        }
+        return MockHttpServer::Response{204, ""};
+    });
+    ASSERT_TRUE(server.start());
+
+    CloudStorageConfig config = make_config(
+        "scope-card", "webdav", QString::fromStdString(server.base_url()));
+    config.bucket.clear();
+    page_->open_storage_config(config);
+    ASSERT_TRUE(spin_until([&] {
+        return page_->findChild<QTableWidget*>() != nullptr;
+    })) << "文件表应在进入存储后出现";
+    EXPECT_EQ(scope->text(), QStringLiteral("scope-card · /"))
+        << "进入存储后显示「存储名 · 当前路径」";
+
+    // Double-clicking a directory row navigates; the scope title follows it.
+    RemoteResourceInfo dir;
+    dir.name = QStringLiteral("docs");
+    dir.type = QStringLiteral("directory");
+    dir.modified_time = QStringLiteral("2026-12-25 10:00:00");
+    page_->on_directory_loaded(QStringLiteral("scope-card"), QStringLiteral("/"), {dir});
+    auto* table = page_->findChild<QTableWidget*>();
+    ASSERT_NE(table, nullptr);
+    ASSERT_EQ(table->rowCount(), 1);
+    ASSERT_TRUE(QMetaObject::invokeMethod(table, "cellDoubleClicked",
+        Qt::DirectConnection, Q_ARG(int, 0), Q_ARG(int, 0)));
+    EXPECT_EQ(scope->text(), QStringLiteral("scope-card · /docs"))
+        << "路径变化同步范围标题";
+
+    // 「返回节点」restores the node list and with it the whole-storage scope
+    const auto buttons = page_->findChildren<QPushButton*>();
+    const auto back = std::find_if(buttons.begin(), buttons.end(),
+        [](QPushButton* button) { return button->text() == QStringLiteral("返回节点"); });
+    ASSERT_NE(back, buttons.end()) << "存储面板应有「返回节点」入口";
+    (*back)->click();
+    EXPECT_EQ(scope->text(), QStringLiteral("全部存储"))
+        << "返回存储列表后范围标题复位";
+
+    // Let the pending directory refresh drain and close the mock listener before
+    // the fixture tears the service down, so no async work outlives this test.
+    service_->disconnect_storage(QStringLiteral("scope-card"));
+    spin_until([] { return true; }, 200);
+    server.stop();
+}
+
 } // namespace
 } // namespace falcon::desktop
 

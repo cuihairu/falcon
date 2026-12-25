@@ -150,6 +150,12 @@ private:
     void show_config_panel();
     void show_browser_panel();
 
+    // Browse scope heading (prototype #cloudScope): reads the whole-storage
+    // label while no storage is entered, then "storage name . current path".
+    void set_browse_scope();
+    // Back on the node list: put the scope heading back to the whole-storage label.
+    void reset_browse_scope();
+
     // 更新文件列表
     void update_file_list(const QString& path);
     void update_file_list_with_data(const QList<RemoteResourceInfo>& resources);
@@ -187,6 +193,7 @@ private:
     // 右侧面板 - 文件浏览器
     QWidget* right_panel_;
     QLineEdit* current_path_edit_;
+    QLabel* scope_label_ = nullptr;  // browse scope heading (prototype cloudScope)
     QTableWidget* file_table_;
 
     // 工具栏按钮
