@@ -763,6 +763,32 @@ gtest_discover_tests(falcon_desktop_nas_tests
     DISCOVERY_TIMEOUT 30
 )
 
+# Friend row -> paired receiver match regression (todo UI-SOC-002): id wins,
+# name is a fallback, unmatched never guesses a target. Qt Core only
+# (QString), so plain gtest_main suffices.
+add_executable(falcon_desktop_friend_transfer_tests
+    friend_transfer_test.cpp
+    ../src/services/friend_transfer.cpp
+)
+
+target_link_libraries(falcon_desktop_friend_transfer_tests
+    PRIVATE
+        Qt6::Core
+        GTest::gtest_main
+)
+
+target_include_directories(falcon_desktop_friend_transfer_tests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/..
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+
+target_compile_features(falcon_desktop_friend_transfer_tests PRIVATE cxx_std_17)
+
+gtest_discover_tests(falcon_desktop_friend_transfer_tests
+    DISCOVERY_TIMEOUT 30
+)
+
 # 解压引擎测试（archive_extract）：不依赖页面层；libarchive 未接入时
 # 引擎代码照常编译，用例按 available() 自跳过
 add_executable(falcon_desktop_archive_tests

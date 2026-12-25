@@ -40,6 +40,7 @@
 #include "ipc/http_server.hpp"
 #include "services/download_service.hpp"
 #include "services/download_request_service.hpp"
+#include "services/friend_transfer.hpp"
 #include "services/device_transfer_service.hpp"
 #include "services/download_backend.hpp"
 #include "services/extraction_service.hpp"
@@ -2026,14 +2027,14 @@ void MainWindow::create_pages()
                 // UIP-052: match the open conversation's paired receiver by id/name
                 content_stack_->setCurrentIndex(PAGE_AIRDROP);
                 if (auto* airdrop = findChild<proto::AirdropPage*>()) {
-                    QString matched_id;
+                    // Friend row -> paired receiver: id wins, name is
+                    // only a fallback (UI-SOC-002).
+                    QVector<ReceiverCandidate> candidates;
                     for (const auto& d : LocalStore::instance().paired_devices()) {
-                        if ((!id.isEmpty() && d.id == id)
-                            || (!name.isEmpty() && d.name == name)) {
-                            matched_id = d.id;
-                            break;
-                        }
+                        candidates.push_back({d.id, d.name});
                     }
+                    const QString matched_id =
+                        match_paired_receiver(id, name, candidates);
                     airdrop->select_device(matched_id);
                     if (matched_id.isEmpty() && statusBar()) {
                         statusBar()->showMessage(

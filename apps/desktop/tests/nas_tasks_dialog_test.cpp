@@ -2,13 +2,18 @@
  * @file nas_tasks_dialog_test.cpp
  * @brief NAS task panel regression (todo NAS-014)
  *
- * 钉住设计方向：
- * - 面板只经 INasTaskClient 接口驱动；未授权设备拿到远端的拒绝时，
- *   拒绝文本出现在状态行，列表保持不变（不静默清空、不假成功）
- * - 列表展示 gid/状态/进度；暂停/继续/移除作用于选中项并回传 gid
- * - 动作完成后自动刷新；空列表有空态文案
+ * Pins the design direction:
+ * - The panel is driven only through the INasTaskClient interface; when an
+ *   unauthorized device gets a remote refusal, the refusal text lands in the
+ *   status line and the list is left intact (no silent clearing, no fake
+ *   success).
+ * - The list shows gid/status/progress; pause/resume/remove act on the
+ *   selected entry and pass its gid through.
+ * - Actions trigger an automatic refresh; an empty list shows empty-state
+ *   copy.
  *
- * 自定义 main（QApplication 级，无 gtest_main）；与 device_picker 同口径。
+ * Custom main (QApplication level, no gtest_main); same convention as
+ * device_picker. Falls back to offscreen without a display.
  */
 
 #include "dialogs/nas_tasks_dialog.hpp"
@@ -136,7 +141,7 @@ TEST_F(NasTasksDialogTest, PausePassesSelectedGidAndRefreshes) {
     ASSERT_EQ(client_->calls.size(), 1u);
     EXPECT_EQ(client_->calls.front().first, QStringLiteral("pause"));
     EXPECT_EQ(client_->calls.front().second, QStringLiteral("gid-1"));
-    // 动作完成后自动刷新一次
+    // Actions trigger exactly one automatic refresh.
     EXPECT_GT(client_->list_calls, lists_before);
 }
 
@@ -160,7 +165,7 @@ TEST_F(NasTasksDialogTest, RefusedActionShowsRejectionText) {
         QStringLiteral("-32002")));
     EXPECT_TRUE(status_label()->text().contains(
         QStringLiteral("被拒绝")));
-    // 拒绝不清空任务列表
+    // A refusal must not clear the task list.
     ASSERT_EQ(task_list()->count(), 1);
 }
 
@@ -189,7 +194,7 @@ TEST_F(NasTasksDialogTest, EmptyListShowsEmptyState) {
     ASSERT_EQ(task_list()->count(), 1);
     EXPECT_TRUE(task_list()->item(0)->text().contains(
         QStringLiteral("没有任务")));
-    // 空态项不可选中
+    // The empty-state entry is not selectable.
     EXPECT_FALSE(task_list()->item(0)->flags() & Qt::ItemIsSelectable);
 }
 

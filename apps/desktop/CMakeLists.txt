@@ -128,6 +128,7 @@ set(SOURCES
     src/services/market_install_service.cpp
     src/services/nas_claim_signer.cpp
     src/services/nas_task_client.cpp
+    src/services/friend_transfer.cpp
     src/ipc/http_server.cpp
 )
 

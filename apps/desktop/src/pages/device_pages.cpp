@@ -524,7 +524,7 @@ void NasNodesPage::on_open_tasks_node()
     const QString id = button->property(kIdProperty).toString();
     for (const NasNode& entry : LocalStore::instance().nas_nodes()) {
         if (entry.id == id) {
-            // 主窗口打开节点任务面板（NAS-014）
+            // Open the node task panel (NAS-014)
             emit open_tasks_requested(entry);
             return;
         }

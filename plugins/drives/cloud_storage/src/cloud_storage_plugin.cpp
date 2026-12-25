@@ -1097,7 +1097,7 @@ private:
     std::map<std::string, size_t> quota_info_;
 };
 
-// pCloud 插件实现（HTTP/JSON REST，鉴权用 OAuth token）
+// pCloud plugin: HTTP/JSON REST, authenticated with an OAuth token
 class PcloudPlugin : public LightweightCloudPluginBase {
 public:
     std::string platform_name() const override { return "Pcloud"; }
@@ -1169,8 +1169,10 @@ public:
     }
 protected:
     std::string direct_download_url(const std::string&, const std::string&) const override {
-        // pCloud 分享页（u.pc.cd 短链 / publink show）返回的是 HTML 页面，
-        // 文件实体需经 /getpublinkdownload 或登录态 API 换取，故不产出直链。
+        // pCloud share pages (u.pc.cd short links / publink show) return an
+        // HTML page, not the file body: the direct link requires
+        // /getpublinkdownload or an authenticated API call, so none is
+        // produced here.
         return {};
     }
 
@@ -1191,8 +1193,9 @@ private:
 // ============================================================================
 namespace falcon {
 
-// Nextcloud 插件实现：公共分享链接直接可下载（/download 后缀），
-// 私有文件走 WebDAV（账号+应用密码经宿主 HTTP 面，当前版本仅做分享链接直链）。
+// Nextcloud plugin: public share links download directly (the /download
+// suffix); private files would go through WebDAV (account plus app password
+// over the host HTTP surface), which this version leaves out.
 class NextcloudPlugin : public LightweightCloudPluginBase {
 public:
     std::string platform_name() const override { return "Nextcloud"; }

@@ -689,8 +689,9 @@ void MainWindow::open_nas_tasks_panel(const NasNode& node)
         return;
     }
 
-    // 设备签名身份在分享组页持有的 GroupKeyService 里（UI-SOC-005 从
-    // 安全存储载入）；未登录/未绑定时为空，面板同样给出明确提示。
+    // The device signing identity lives in the ShareGroupsPage-owned
+    // GroupKeyService (loaded from the secure store by UI-SOC-005). It is
+    // empty until sign-in plus device binding, and the panel says so.
     auto* share_groups_page = findChild<proto::ShareGroupsPage*>();
     auto* key_service =
         share_groups_page ? share_groups_page->group_key_service() : nullptr;

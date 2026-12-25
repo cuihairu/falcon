@@ -134,10 +134,12 @@ protected:
     void SetUp() override {
         previous_host_ = falcon::drives::PluginLoader::host_api();
 
-        // 插件实例在创建时通过 falcon::set_cloud_host_api 捕获宿主表；插件
-        // 只按索引创建、从不卸载，所以一旦本用例替换宿主表，之后构造的
-        // CloudStorageManager 会拿到同一个 mock——必须在这里捕获并还原
-        // 插件内部的表槽（先造一个一次性管理器重新写回真宿主表）。
+        // Plugin instances capture the host table through
+        // falcon::set_cloud_host_api at creation time. Plugins are created
+        // by index and never unloaded, so once this case swaps the host
+        // table every later CloudStorageManager sees the same mock. The
+        // teardown must restore the plugin's internal slot by constructing
+        // a throwaway manager with the real host table again.
         falcon::drives::PluginLoader::set_host_api(host_.api());
         manager_ = std::make_unique<falcon::CloudStorageManager>();
 

@@ -2,12 +2,16 @@
  * @file plugin_permission_dialog_test.cpp
  * @brief Permission dialog regression (PLUGIN-MARKET-001)
  *
- * 钉住设计方向：
- * - 展示插件名 / 版本 / 发布者与声明的权限清单（已知权限本地化，未知原样透出）
- * - 「允许并安装」把授权写入共享 store；取消不留任何授权
- * - 授权按 (插件, 发布者) 绑定；权限扩张须重新确认（由 store 覆盖语义保证）
+ * Pins the design direction:
+ * - Shows the plugin name, version, publisher and declared permissions
+ *   (known ones localized, unknown ones passed through verbatim).
+ * - "Allow and install" writes the grant into the shared store; cancel
+ *   leaves no grant behind.
+ * - Grants bind to (plugin, publisher); an expanded permission set requires
+ *   a fresh approval (guaranteed by the store's coverage semantics).
  *
- * 自定义 main（QApplication 级，无 gtest_main）；无显示环境回落 offscreen。
+ * Custom main (QApplication level, no gtest_main); offscreen fallback without
+ * a display.
  */
 
 #include "dialogs/plugin_permission_dialog.hpp"
