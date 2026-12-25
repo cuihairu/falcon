@@ -989,6 +989,25 @@ TEST_F(DownloadPageTest, CompletedMenuRedownloadEmitsOriginalUrlAndDir)
     delete menu;
 }
 
+// UIP-074：下载状态筛选用独立 objectName 的软底药丸，不再占用共享 #downloadState
+TEST_F(DownloadPageTest, StatusFilterUsesSoftPillObjectNames)
+{
+    page_->update_tasks(snapshots({1}));
+    auto* bar = page_->findChild<QWidget*>(QStringLiteral("downloadFilterBar"));
+    ASSERT_NE(bar, nullptr) << "状态筛选容器应为 #downloadFilterBar";
+    const auto buttons = bar->findChildren<QPushButton*>(QStringLiteral("downloadFilterButton"));
+    EXPECT_GE(buttons.size(), 3) << "状态按钮应为 #downloadFilterButton";
+    for (auto* button : buttons) {
+        EXPECT_NE(button->objectName(), QStringLiteral("downloadState"))
+            << "不再占用其它页共用的下划线样式";
+    }
+    bool checked_seen = false;
+    for (auto* button : buttons) {
+        if (button->isChecked()) checked_seen = true;
+    }
+    EXPECT_TRUE(checked_seen) << "应有一个选中状态按钮";
+}
+
 // UIP-072：已完成视图不显示「节点」列，下载中视图才显示
 TEST_F(DownloadPageTest, CompletedViewHidesNodesColumnEvenWithSeeders)
 {

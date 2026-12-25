@@ -1406,6 +1406,23 @@ QPushButton#downloadState:checked {
     font-weight: 600;
 }
 
+/* Download status filter: prototype .state soft pills */
+QPushButton#downloadFilterButton {
+    min-height: 22px;
+    background: transparent;
+    border: none;
+    border-radius: 7px;
+    padding: 4px 10px;
+    color: {{text_secondary}};
+    font-size: 13px;
+}
+QPushButton#downloadFilterButton:hover { background: {{hover_bg}}; }
+QPushButton#downloadFilterButton:checked {
+    background: {{accent_soft}};
+    color: {{accent}};
+    font-weight: 600;
+}
+
 /* Library tabs: prototype .lib-tabs capsules (accent-soft selected) */
 QWidget#libraryTabBar {
     border-bottom: 1px solid {{divider}};

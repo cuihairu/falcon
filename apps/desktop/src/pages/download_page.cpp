@@ -293,13 +293,16 @@ void DownloadPage::create_header_bar()
     header_layout_->addWidget(segmented);
 
     state_bar_ = new QWidget(this);
+    state_bar_->setObjectName("downloadFilterBar");
     auto* bar = new QHBoxLayout(state_bar_);
     bar->setContentsMargins(0, 1, 0, 0);
     bar->setSpacing(4);
     state_buttons_ = new QButtonGroup(this);
     for (int i = 0; i < StateCount; ++i) {
         auto* button = new QPushButton(state_bar_);
-        button->setObjectName("downloadState");
+        // Download-only soft pill (.state); #downloadState stays shared by
+        // the other pages' underline tabs (UIP-074).
+        button->setObjectName("downloadFilterButton");
         button->setCheckable(true);
         button->setCursor(Qt::PointingHandCursor);
         state_buttons_->addButton(button, i);
