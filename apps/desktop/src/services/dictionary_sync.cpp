@@ -1,5 +1,7 @@
 #include "services/dictionary_sync.hpp"
 
+#include <utility>
+
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -140,6 +142,11 @@ void DictionarySyncService::push_snapshot(const QString& device)
     }
 }
 
+void DictionarySyncService::set_merge_authorizer(MergeAuthorizer authorizer)
+{
+    authorizer_ = std::move(authorizer);
+}
+
 void DictionarySyncService::on_frame(const QByteArray& frame)
 {
     if (!enabled()) {
@@ -148,6 +155,12 @@ void DictionarySyncService::on_frame(const QByteArray& frame)
     QString device;
     QVector<DictionaryEntry> entries;
     if (!parse_dict_sync_frame(frame, device, entries)) {
+        return;
+    }
+    // Group-permission gate (UI-SOC-004): a peer without the shared-group
+    // `dictionary` grant must not merge entries, even with the local toggle on.
+    if (authorizer_ && !authorizer_(device)) {
+        emit merge_rejected(device);
         return;
     }
     LocalStore& store = LocalStore::instance();

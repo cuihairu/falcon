@@ -219,6 +219,47 @@ TEST(DictionarySyncTest, MutualSnapshotMergeConverges)
               (QStringList{QStringLiteral("w1"), QStringLiteral("w3")}));
 }
 
+// UI-SOC-004: the shared-group `dictionary` permission gate. A peer the
+// authorizer refuses must not merge entries even with the local toggle on,
+// and the refusal is observable; an approved peer merges normally.
+TEST(DictionarySyncTest, GroupPermissionAuthorizerBlocksUnapprovedPeer)
+{
+    PipeTransport channel;
+    DictionarySyncService receiver;
+    receiver.bind(&channel);
+    set_dictionary_switch(true);
+
+    LocalStore& store = LocalStore::instance();
+    store.save_dictionary_entries({});
+    store.add_dictionary_word(QStringLiteral("本地词"));
+
+    QString rejected_device;
+    QObject::connect(&receiver, &DictionarySyncService::merge_rejected,
+                     [&rejected_device](const QString& device) {
+                         rejected_device = device;
+                     });
+
+    receiver.set_merge_authorizer([](const QString& peer) {
+        return peer == QStringLiteral("trusted");
+    });
+
+    const QByteArray from_stranger = make_dict_sync_frame(
+        QStringLiteral("stranger"),
+        {entry(QStringLiteral("远端词"), true, 500)});
+    channel.deliver(from_stranger);
+    EXPECT_EQ(rejected_device, QStringLiteral("stranger"));
+    EXPECT_EQ(store.dictionary_words(),
+              (QStringList{QStringLiteral("本地词")}));
+
+    rejected_device.clear();
+    const QByteArray from_trusted = make_dict_sync_frame(
+        QStringLiteral("trusted"),
+        {entry(QStringLiteral("远端词"), true, 500)});
+    channel.deliver(from_trusted);
+    EXPECT_TRUE(rejected_device.isEmpty());
+    EXPECT_EQ(store.dictionary_words().count(QStringLiteral("远端词")), 1);
+}
+
 } // namespace falcon::desktop
 
 #include "dictionary_sync_test.moc"

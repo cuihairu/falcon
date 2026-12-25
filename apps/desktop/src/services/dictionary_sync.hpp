@@ -18,6 +18,8 @@
 #include <QObject>
 #include <QString>
 
+#include <functional>
+
 #include "services/file_transfer.hpp"
 #include "services/local_store.hpp"
 
@@ -57,6 +59,13 @@ public:
     /** 开关实时读 LocalStore sync.dictionary——页面开关一落盘即生效 */
     bool enabled() const;
 
+    /** Group-permission authorizer for inbound frames (todo UI-SOC-004).
+     *  The host wires it to the shared-group `dictionary` permission check so
+     *  a peer without the grant cannot merge entries. Unset keeps the
+     *  historical behavior (local toggle only); called on the frame path. */
+    using MergeAuthorizer = std::function<bool(const QString& peer_device)>;
+    void set_merge_authorizer(MergeAuthorizer authorizer);
+
 public slots:
     /** 推送本机词库快照（真值读 LocalStore；开关关 = 不发） */
     void push_snapshot(const QString& device);
@@ -64,11 +73,14 @@ public slots:
 signals:
     /** 入向合并完成（applied = 传入条数）——UI 可刷新 */
     void merged(int applied);
+    /** An inbound frame was refused by the group-permission authorizer. */
+    void merge_rejected(const QString& device);
 
 private:
     void on_frame(const QByteArray& frame);
 
     TransferTransport* transport_ = nullptr;
+    MergeAuthorizer authorizer_;
 };
 
 } // namespace falcon::desktop
