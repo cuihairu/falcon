@@ -38,6 +38,7 @@ option(FALCON_BUILD_TESTS "Build tests" ON)
 option(FALCON_BUILD_EXAMPLES "Build examples" ON)
 option(FALCON_BUILD_CLI "Build CLI tool" ON)
 option(FALCON_BUILD_DAEMON "Build daemon service" ON)
+option(FALCON_BUILD_MARKET_UPDATER "Build standalone market updater" ON)
 # Swarm 目录服务器（P2SP 网络，docs/developer/p2sp-network.md §12 阶段 0）。
 # 依赖 FALCON_BUILD_DAEMON=ON（复用 daemon 包的 falcon_ws_protocol /
 # falcon_daemon_core）；缺 nlohmann_json 或 OpenSSL 时整包优雅跳过
@@ -435,6 +436,12 @@ endif()
 # The daemon's device verifier is independent of the Linux account service.
 if(FALCON_BUILD_ACCOUNTD OR TARGET falcon-daemon)
     add_subdirectory(apps/accountd)
+endif()
+
+# Standalone market updater (PLUGIN-MARKET-001 slice 2): out-of-process
+# fetch -> verify -> install, so the running app never loads fresh libraries.
+if(FALCON_BUILD_MARKET_UPDATER)
+    add_subdirectory(apps/market_updater)
 endif()
 
 if(TARGET falcon-daemon AND TARGET falcon_account_device_client)

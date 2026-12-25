@@ -152,6 +152,7 @@ ManifestStatus verify_manifest(const std::string& json_text, MarketManifest& out
         return ManifestStatus::kBadJson;
     }
     if (!doc.is_object()) return ManifestStatus::kBadJson;
+    try {
     const std::string version_str = doc.value("version", "");
     if (version_str != "1" && version_str != std::to_string(kMarketManifestVersion)) {
         return ManifestStatus::kBadVersion;
@@ -196,6 +197,11 @@ ManifestStatus verify_manifest(const std::string& json_text, MarketManifest& out
         return ManifestStatus::kBadSignature;
     }
     return ManifestStatus::kOk;
+    } catch (const json::exception&) {
+        // Type-mismatched fields (e.g. numeric version in the input file)
+        // must never escape: callers treat any throw as a malformed index.
+        return ManifestStatus::kBadJson;
+    }
 }
 
 MarketInstaller::MarketInstaller(std::string plugin_dir, std::string quarantine_dir)

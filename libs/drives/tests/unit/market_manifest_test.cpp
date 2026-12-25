@@ -149,6 +149,20 @@ TEST(MarketManifest, ValidSignatureAndInstallPromotes)
         (fixture.root / "quarantine" / fixture.payload.filename()).string()));
 }
 
+TEST(MarketManifest, NumericVersionFieldIsMalformedNotFatal)
+{
+    // An index that carries "version" as a JSON number used to escape the
+    // verifier as an uncaught json::type_error, which aborts the caller (and
+    // on Windows debug CRT pops a modal dialog that hangs the process).
+    // A malformed index must instead report kBadJson.
+    Fixture fixture;
+    json doc = json::parse(fixture.manifest.dump());
+    doc["version"] = 1;  // number instead of the contract's string "1"
+    falcon::drives::MarketManifest manifest;
+    EXPECT_EQ(falcon::drives::ManifestStatus::kBadJson,
+              falcon::drives::verify_manifest(doc.dump(), manifest));
+}
+
 TEST(MarketManifest, TamperedSignatureRejected)
 {
     Fixture fixture;

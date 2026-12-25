@@ -62,6 +62,7 @@ add_library(falcon_drives
     src/resource_search.cpp
     src/config_manager.cpp
     src/market_manifest.cpp
+    src/market_updater.cpp
 )
 
 # PLUGIN-MARKET-001 (slice 1): manifest signing needs Ed25519 (OpenSSL EVP) and
