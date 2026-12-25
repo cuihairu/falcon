@@ -1,5 +1,6 @@
 #include "pages/download_stats_page.hpp"
 
+#include <QApplication>
 #include <QButtonGroup>
 #include <QDateTime>
 #include <QLabel>
@@ -62,6 +63,56 @@ TEST(DownloadStatsPageTest, PeriodFiltersCompletedTaskBytesAndProtocolTotals)
               QStringLiteral("5.0 KB"));
     EXPECT_EQ(stats_value(page, QStringLiteral("directValue"))->text(),
               QStringLiteral("3.0 KB"));
+}
+
+// UIP-080：每日柱状图为比例柱——0 值日无柱无轨道，最大值日柱高接近绘图区上限
+TEST(DownloadStatsPageTest, DailyChartBarsAreProportionalWithoutTrack)
+{
+    DownloadStatsPage page;
+    page.resize(900, 600);
+    page.show();
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    auto make = [&](qint64 seconds_ago, quint64 bytes) {
+        falcon::daemon::rpc::TaskSnapshot task;
+        task.status = falcon::TaskStatus::Completed;
+        task.url = "https://example.test/a.bin";
+        task.output_path = "C:/Downloads/a.bin";
+        task.total_bytes = bytes;
+        task.completed_at = static_cast<std::uint64_t>(now - seconds_ago);
+        return task;
+    };
+    // Today has the maximum; yesterday has zero bytes.
+    page.set_tasks({make(60, 4096)});
+    QApplication::processEvents();
+
+    const auto bars = page.findChildren<QWidget*>(QStringLiteral("dailyBar"));
+    ASSERT_GE(bars.size(), 2);
+    int max_height = 0;
+    int zero_height = -1;
+    for (auto* bar : bars) {
+        const auto bytes = bar->property("bytes").toULongLong();
+        if (bytes == 0) zero_height = bar->height();
+        max_height = std::max(max_height, bar->height());
+    }
+    EXPECT_EQ(zero_height, 0) << "0 值日不应画柱";
+    EXPECT_EQ(max_height, 124) << "最大值日柱高应接近绘图区上限";
+    // Pixel check: data bars paint accent pixels, the zero day paints none.
+    bool saw_painted = false;
+    for (auto* bar : bars) {
+        const QImage image = bar->grab().toImage();
+        int painted = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                if (qAlpha(image.pixel(x, y)) != 0) ++painted;
+            }
+        }
+        if (bar->property("bytes").toULongLong() == 0) {
+            EXPECT_EQ(painted, 0) << "0 值日不应有任何柱像素";
+        } else if (painted > 0) {
+            saw_painted = true;
+        }
+    }
+    EXPECT_TRUE(saw_painted) << "有数据日应画出柱";
 }
 
 } // namespace

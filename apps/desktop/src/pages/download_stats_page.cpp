@@ -14,6 +14,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QStringList>
+#include <QPainter>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -21,6 +22,29 @@
 
 namespace falcon::desktop {
 namespace {
+
+/** Daily chart bar: proportional accent column, no track (UIP-080). */
+class DailyBar final : public QWidget
+{
+public:
+    explicit DailyBar(int height, QWidget* parent) : QWidget(parent)
+    {
+        setFixedHeight(height);
+        setFixedWidth(24);
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setPen(Qt::NoPen);
+        QColor fill = palette().color(QPalette::Highlight);
+        if (!fill.isValid()) fill = QColor(0, 120, 212);
+        painter.setBrush(fill);
+        painter.drawRoundedRect(rect(), 4.0, 4.0);
+    }
+};
 
 QWidget* summary_card(const QString& title, const QString& value_id,
                       QLabel** value, const QString& caption,
@@ -243,17 +267,30 @@ void DownloadStatsPage::rebuild_daily_chart(const std::map<QDate, quint64>& dail
         auto* column = new QVBoxLayout();
         column->setContentsMargins(0, 0, 0, 0);
         column->setSpacing(6);
-        auto* bar = new QProgressBar(this);
-        bar->setOrientation(Qt::Vertical);
-        bar->setTextVisible(false);
-        bar->setRange(0, 1000);
-        bar->setValue(static_cast<int>(
-            static_cast<double>(bytes) / static_cast<double>(maximum) * 1000.0));
-        bar->setMinimumHeight(124);
+        // Proportional bar: the drawing area keeps a fixed height but carries
+        // no track, and a zero-value day draws nothing (prototype chart).
+        constexpr int kBarAreaHeight = 124;
+        auto* slot = new QWidget(this);
+        slot->setObjectName("dailyBarSlot");
+        slot->setFixedHeight(kBarAreaHeight);
+        slot->setFixedWidth(24);
+        slot->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        auto* slot_layout = new QVBoxLayout(slot);
+        slot_layout->setContentsMargins(0, 0, 0, 0);
+        slot_layout->setSpacing(0);
+        slot_layout->addStretch(1);
+        const int bar_height = maximum == 0 ? 0
+            : qRound(static_cast<double>(bytes) / static_cast<double>(maximum)
+                     * static_cast<double>(kBarAreaHeight));
+        auto* bar = new DailyBar(bar_height, slot);
+        bar->setObjectName("dailyBar");
         bar->setMaximumWidth(36);
-        bar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        bar->setProperty("bytes", qulonglong(bytes));
+        bar->setProperty("barAreaHeight", kBarAreaHeight);
         bar->setToolTip(tr("%1 · %2").arg(date.toString(Qt::ISODate), fmt::bytes(bytes)));
-        column->addWidget(bar, 1, Qt::AlignHCenter | Qt::AlignBottom);
+        bar->setVisible(bytes > 0);
+        slot_layout->addWidget(bar, 0, Qt::AlignHCenter);
+        column->addWidget(slot, 1, Qt::AlignHCenter | Qt::AlignBottom);
         auto* label = new QLabel(period_days_ == 7
             ? date.toString(QStringLiteral("ddd"))
             : date.toString(QStringLiteral("d")), this);
