@@ -32,6 +32,10 @@ bool is_remote(const std::string& url) {
 MarketUpdater::MarketUpdater(MarketInstaller& installer, MarketFetchFn fetch)
     : installer_(installer), fetch_(std::move(fetch)) {}
 
+void MarketUpdater::set_gate(MarketGateFn gate) {
+    gate_ = std::move(gate);
+}
+
 ManifestStatus MarketUpdater::verify_index(const std::string& index_url) {
     if (!fetch_) return ManifestStatus::kDownloadFailed;
     const std::string text = fetch_(index_url);
@@ -106,6 +110,14 @@ UpdateReport MarketUpdater::run(const std::string& index_url) {
             staged_entry.payload_path = entry.payload_path;
         } else {
             report.failures.push_back(entry.name + ": no payload source");
+            continue;
+        }
+
+        if (gate_ && !gate_(staged_entry, manifest.publisher_id)) {
+            report.failures.push_back(entry.name + ": permission denied");
+            if (fs::path(staged_entry.payload_path).parent_path() == incoming) {
+                fs::remove(staged_entry.payload_path, ec);
+            }
             continue;
         }
 

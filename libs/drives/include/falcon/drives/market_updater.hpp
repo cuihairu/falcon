@@ -29,6 +29,13 @@ namespace falcon::drives {
 /// An empty return means "unavailable" and is reported as a download failure.
 using MarketFetchFn = std::function<std::string(const std::string& url)>;
 
+/// Permission gate consulted per plugin before install. Returning false
+/// denies just that plugin; the run continues with the remaining entries.
+/// The second argument is the verified publisher identity from the index,
+/// so approvals always bind to who signed the plugin.
+using MarketGateFn = std::function<bool(const MarketPluginEntry& entry,
+                                        const std::string& publisher_id)>;
+
 /// Outcome of one updater run.
 struct UpdateReport {
     /// `kOk` when the index was fetched and verified; otherwise the failure
@@ -56,12 +63,18 @@ public:
     /// Fetch and verify the index without installing anything.
     ManifestStatus verify_index(const std::string& index_url);
 
+    /// Install a permission gate (PLUGIN-MARKET-001, slice 4). With no gate
+    /// set, every verified plugin installs — the gate is opt-in so existing
+    /// non-interactive flows keep working.
+    void set_gate(MarketGateFn gate);
+
     /// Fetch, verify and install every plugin listed by the index.
     UpdateReport run(const std::string& index_url);
 
 private:
     MarketInstaller& installer_;
     MarketFetchFn fetch_;
+    MarketGateFn gate_;
 };
 
 } // namespace falcon::drives

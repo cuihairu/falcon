@@ -11,6 +11,7 @@
  */
 
 #include <falcon/drives/market_index.hpp>
+#include <falcon/drives/market_permissions.hpp>
 #include <falcon/drives/market_updater.hpp>
 
 #include <nlohmann/json.hpp>
@@ -41,6 +42,7 @@ struct Args {
     std::string out_path;
     std::string url_prefix;
     std::vector<std::string> adds;  // "name=payload[@version]"
+    bool yes = false;               // approve requested permissions
     bool help = false;
 };
 
@@ -50,7 +52,10 @@ void print_usage(std::ostream& os) {
           "  --index         Market index URL (http/https) or local JSON file\n"
           "  --plugins-dir   Directory promoted plugins are placed into\n"
           "  --quarantine    Staging area (default: <plugins-dir>/.quarantine)\n"
-          "  --json          Also write the JSON report to this file\n\n"
+          "  --json          Also write the JSON report to this file\n"
+          "  --yes           Approve requested permissions and remember the\n"
+          "                grant (<quarantine>/permissions.json); without it,\n"
+          "                only already-approved plugins install\n\n"
           "Publisher mode (sign a new index):\n"
           "  --emit-index    Build and sign an index instead of installing\n"
           "  --publisher-id  Publisher identity embedded in the index\n"
@@ -94,6 +99,8 @@ bool parse_args(int argc, char** argv, Args& args) {
             std::string v;
             if (!next(v)) return false;
             args.adds.push_back(std::move(v));
+        } else if (a == "--yes") {
+            args.yes = true;
         } else if (a == "-h" || a == "--help") {
             args.help = true;
         } else {
@@ -279,6 +286,26 @@ int main(int argc, char** argv) {
     falcon::drives::MarketInstaller installer(args.plugins_dir,
                                               args.quarantine_dir);
     falcon::drives::MarketUpdater updater(installer, make_fetch());
+
+    // Permission gate (PLUGIN-MARKET-001 slice 4): --yes grants and records
+    // each request; otherwise only previously approved (plugin, publisher,
+    // permission-superset) installs pass.
+    falcon::drives::MarketPermissionStore permission_store(
+        args.quarantine_dir + "/permissions.json");
+    updater.set_gate([&](const falcon::drives::MarketPluginEntry& entry,
+                         const std::string& publisher_id) {
+        std::vector<std::string> permissions;
+        permissions.reserve(entry.permissions.size());
+        for (const auto& perm : entry.permissions) {
+            permissions.push_back(perm.name);
+        }
+        if (args.yes) {
+            permission_store.approve(entry.name, publisher_id, permissions);
+            return true;
+        }
+        return permission_store.approved(entry.name, publisher_id, permissions);
+    });
+
     const falcon::drives::UpdateReport report = updater.run(args.index);
 
     nlohmann::json doc;

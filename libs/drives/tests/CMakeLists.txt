@@ -80,6 +80,7 @@ if(FALCON_DRIVES_TEST_SOURCES)
         unit/market_manifest_test.cpp
         unit/market_updater_test.cpp
         unit/market_index_test.cpp
+        unit/market_permissions_test.cpp
     )
 
     target_link_libraries(falcon_drives_tests
