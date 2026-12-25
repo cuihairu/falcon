@@ -1407,7 +1407,7 @@ QPushButton#downloadState:checked {
 }
 
 /* Download status filter: prototype .state soft pills */
-QPushButton#downloadFilterButton {
+QPushButton#downloadFilterButton, QPushButton#libraryCategoryButton {
     min-height: 22px;
     background: transparent;
     border: none;
@@ -1416,8 +1416,8 @@ QPushButton#downloadFilterButton {
     color: {{text_secondary}};
     font-size: 13px;
 }
-QPushButton#downloadFilterButton:hover { background: {{hover_bg}}; }
-QPushButton#downloadFilterButton:checked {
+QPushButton#downloadFilterButton:hover, QPushButton#libraryCategoryButton:hover { background: {{hover_bg}}; }
+QPushButton#downloadFilterButton:checked, QPushButton#libraryCategoryButton:checked {
     background: {{accent_soft}};
     color: {{accent}};
     font-weight: 600;

@@ -81,17 +81,29 @@ MyLibraryPage::MyLibraryPage(QWidget* parent)
 {
     setProperty("route", "my-library");
     set_header(tr("我的资源"), tr("已完成任务按类型自动分类 · 与「已完成」是同一批文件的资源视角"));
-    auto* header = add_header_small_button(tr("刷新"), icons::Id::Refresh);
-    connect(header, &QPushButton::clicked, this, [this] { rebuild(); });
+    // UIP-076: search lives on the header's right side, no refresh button,
+    // and the categories are soft pill buttons carrying their counts.
+    query_ = ui::search_field(tr("搜索资源"), this);
+    query_->setFixedWidth(240);
+    add_header_widget(query_);
 
-    query_ = ui::search_field(tr("搜索我的资源"), this);
-    query_->setMaximumWidth(280);
-    content_layout()->addWidget(query_);
-
+    auto* bar = new QWidget(this);
+    bar->setObjectName(QStringLiteral("libraryCategoryBar"));
+    auto* bar_layout = new QHBoxLayout(bar);
+    bar_layout->setContentsMargins(0, 1, 0, 0);
+    bar_layout->setSpacing(4);
     tabs_ = new QButtonGroup(this);
-    content_layout()->addWidget(
-        ui::tabs(tabs_, {tr("全部"), tr("片库"), tr("软件库"), tr("音乐"), tr("资料"), tr("图片")},
-                 this, true));
+    for (int i = 0; i <= static_cast<int>(LibraryCategory::Image); ++i) {
+        auto* button = new QPushButton(bar);
+        button->setObjectName(QStringLiteral("libraryCategoryButton"));
+        button->setCheckable(true);
+        button->setCursor(Qt::PointingHandCursor);
+        tabs_->addButton(button, i);
+        bar_layout->addWidget(button);
+    }
+    tabs_->button(0)->setChecked(true);
+    bar_layout->addStretch(1);
+    content_layout()->addWidget(bar);
     connect(tabs_, &QButtonGroup::idClicked, this, [this](int id) {
         category_ = id;
         rebuild();
@@ -140,6 +152,9 @@ void MyLibraryPage::update_tasks(const std::vector<falcon::daemon::rpc::TaskSnap
         QCryptographicHash::hash(raw, QCryptographicHash::Sha1).toHex());
     const bool unchanged = (property("fingerprint").toString() == fingerprint);
     completed_ = std::move(next);
+    // Counts follow the unfiltered completed set, so a search term never
+    // shrinks them.
+    update_category_counts();
     if (unchanged) {
         return;
     }
@@ -201,6 +216,27 @@ QWidget* MyLibraryPage::make_row(const falcon::daemon::rpc::TaskSnapshot& task)
     });
     layout->addWidget(star);
     return row;
+}
+
+void MyLibraryPage::update_category_counts()
+{
+    if (!tabs_) return;
+    const int count = static_cast<int>(LibraryCategory::Image) + 1;
+    QVector<int> counts(count, 0);
+    for (const auto& task : completed_) {
+        const QFileInfo info(QString::fromStdString(task.output_path));
+        ++counts[0];
+        const int category =
+            static_cast<int>(library_category_of(info.suffix().toLower()));
+        if (category > 0 && category < count) ++counts[category];
+    }
+    for (int i = 0; i < count; ++i) {
+        auto* button = tabs_->button(i);
+        if (!button) continue;
+        button->setText(QStringLiteral("%1 %2")
+                            .arg(library_category_name(static_cast<LibraryCategory>(i)))
+                            .arg(counts[i]));
+    }
 }
 
 void MyLibraryPage::rebuild()

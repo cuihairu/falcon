@@ -58,6 +58,9 @@ public:
      */
     QPushButton* add_header_small_button(const QString& text, icons::Id icon);
 
+    /** 页头右侧追加任意控件（如搜索框），与按钮同一横向排布 */
+    void add_header_widget(QWidget* widget);
+
     /** 内容区布局：子类往其中 addWidget / addStretch */
     QVBoxLayout* content_layout() const { return content_layout_; }
 

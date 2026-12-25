@@ -142,6 +142,13 @@ QPushButton* ProtoPage::add_header_button(const QString& text, icons::Id icon)
     return button;
 }
 
+void ProtoPage::add_header_widget(QWidget* widget)
+{
+    if (!widget) return;
+    widget->setParent(header_host_);
+    header_top_->addWidget(widget, 0, Qt::AlignTop);
+}
+
 QPushButton* ProtoPage::add_header_small_button(const QString& text, icons::Id icon)
 {
     auto* button = new QPushButton(text, header_host_);

@@ -1686,6 +1686,50 @@ TEST(MainWindowFeatureFlags, CompletionActionLivesInNotificationAndNotifiesByDef
     }
 }
 
+// UIP-076：我的资源页头搜索 + 无刷新钮 + 带计数分类药丸
+TEST(MyLibraryPageHeader, HeaderSearchAndCountedCategoryPills)
+{
+    falcon::desktop::proto::MyLibraryPage page;
+    page.resize(960, 640);
+    falcon::daemon::rpc::TaskSnapshot video;
+    video.id = 2001;
+    video.url = "https://example.com/movie.mp4";
+    video.output_path = "/downloads/movie.mp4";
+    video.status = falcon::TaskStatus::Completed;
+    video.total_bytes = 4096;
+    falcon::daemon::rpc::TaskSnapshot exe = video;
+    exe.id = 2002;
+    exe.url = "https://example.com/setup.exe";
+    exe.output_path = "/downloads/setup.exe";
+    page.update_tasks({video, exe});
+    settle(page);
+
+    auto* search = page.findChild<QLineEdit*>();
+    ASSERT_NE(search, nullptr);
+    EXPECT_EQ(search->placeholderText(), QStringLiteral("搜索资源"));
+    EXPECT_EQ(search->width(), 240) << "搜索框宽约 240";
+    EXPECT_EQ(page.findChildren<QPushButton*>().isEmpty(), false);
+    for (auto* button : page.findChildren<QPushButton*>()) {
+        EXPECT_NE(button->text(), QStringLiteral("刷新")) << "页头不再有刷新钮";
+    }
+    const auto pills =
+        page.findChildren<QPushButton*>(QStringLiteral("libraryCategoryButton"));
+    ASSERT_GE(pills.size(), 6);
+    QStringList texts;
+    for (auto* pill : pills) texts << pill->text();
+    EXPECT_TRUE(texts.contains(QStringLiteral("全部 2"))) << texts.join(",").toStdString();
+    EXPECT_TRUE(texts.contains(QStringLiteral("片库 1"))) << texts.join(",").toStdString();
+    EXPECT_TRUE(texts.contains(QStringLiteral("软件库 1"))) << texts.join(",").toStdString();
+
+    // Counts follow the unfiltered set: searching keeps 全部 2.
+    search->setText(QStringLiteral("movie"));
+    QApplication::processEvents();
+    texts.clear();
+    for (auto* pill : page.findChildren<QPushButton*>(QStringLiteral("libraryCategoryButton")))
+        texts << pill->text();
+    EXPECT_TRUE(texts.contains(QStringLiteral("全部 2"))) << texts.join(",").toStdString();
+}
+
 TEST(MyLibraryPageFingerprint, IdenticalSnapshotsDoNotRebuildRowWidgets)
 {
     QSettings().remove(QStringLiteral("favorites/paths"));

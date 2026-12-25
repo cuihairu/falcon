@@ -48,6 +48,8 @@ signals:
 
 private:
     void rebuild();
+    /// Refresh per-category counts from the unfiltered completed set (UIP-076)
+    void update_category_counts();
     QWidget* make_row(const falcon::daemon::rpc::TaskSnapshot& task);
 
     std::vector<falcon::daemon::rpc::TaskSnapshot> completed_;
