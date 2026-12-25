@@ -9,6 +9,8 @@ falcon/
 ├── libs/
 │   ├── core/       # Core download engine, task model, event system
 │   ├── protocols/  # Standard download protocols and protocol-related implementations
+│   ├── download/   # Download SDK facade: create_download_engine + pluggable output factory
+│   ├── connects/   # Device interconnect SDK: identity, pairing, NAT fallback, groups, permissions
 │   ├── storage/    # Object storage and remote resource browsing
 │   └── drives/     # SPI facade only: loader + pure link/search parsing, no third-party deps
 ├── plugins/
@@ -27,9 +29,18 @@ falcon/
 falcon_protocols  →  falcon_core
 falcon_storage    →  falcon_core
 falcon_drives     →  falcon_core
+falcon_download   →  falcon_protocols → falcon_core
+falcon_connects   (self-contained SDK; OpenSSL only)
+falcon_scheduler  (self-contained; no tasks/protocols/Qt)
 ```
 
-Reverse dependencies are forbidden: `core` does not depend on `protocols/storage/drives`.
+Reverse dependencies are forbidden: `core` does not depend on
+`protocols/storage/drives`. After DLC-107/108 the *interconnect* SDK is
+dependency-directed the same way: `download` must not depend on `connects`
+(directly or transitively), and `connects` does not depend on any
+`core`/`protocols`/`download` target. That rule is machine-enforced by
+`scripts/check_sdk_dependency_direction.py` (CI labels `DLC-108b`), which
+rejects an injected reverse edge instead of only documenting the rule.
 
 The top level also provides a compatibility aggregate target:
 
@@ -109,6 +120,34 @@ The daemon listener accepts raw TCP, parses HTTP, and serves `/jsonrpc` plus Web
 ### L7: P2SP Rendezvous and Data Plane
 
 `falcon-swarmd` is a separate authority, not a daemon plug-in. Its rendezvous state is in-memory node/session/challenge/resource maps (`apps/swarmd/src/rdv/swarm_rdv_state.hpp:3`), served over a self-contained HTTP/WebSocket server (`apps/swarmd/src/rdv/swarm_rpc_server.cpp:295`). The protocol file fixes signed methods, notification names, and error codes (`apps/swarmd/src/common/swarm_protocol.hpp:30`). Clients use a persistent PEM identity (`apps/swarmd/src/client/swarm_key_store.cpp:1`). The daemon's announcer publishes completions and its local HTTP service answers range requests for advertised bytes (`apps/daemon/src/daemon/swarm_announcer.cpp:1`, `apps/daemon/src/daemon/swarm_data_service.cpp:193`). Thus catalog authority and file availability have independent lifecycles.
+
+### DLC architecture acceptance record (DLC-106 / 107 / 108 / 109)
+
+**Delivered today (build + tests green on Windows, Linux and macOS, multi-platform CI):**
+
+| Capability | Evidence (commit / CI) |
+|---|---|
+| Pluggable transfer output (DLC-106d) | `IDownloadOutput` + `DownloadOutputFactory` on `DownloadEngine`; failing injected output fails the task and never publishes. CTest label `DLC-106d` |
+| Device identity callers on connects (DLC-107a) | `PairingService` uses `connects::load_or_create_identity` (restart-stable, rotation on corruption). Commit `170d2023` |
+| Pairing exchange on connects state machine (DLC-107b) | `connects::PairingInitiator/Responder` + shared wire codec; wrong code = typed `-32000`. Commit `204d7dd1` |
+| NAT direct/relay fallback (DLC-107c) | `NatFallbackConnector` decides direct-vs-relay; removal leaves no active channel. Commit `d819fc9d` |
+| Device groups on connects roster (DLC-107d) | signed, sequence-gated records; removed devices cannot rejoin via old-sequence replay. Commit `c3714334` |
+| Device permissions on connects store (DLC-107e) | revocation applies immediately, `check()` denies afterwards. Commit `45e7e747` |
+| daemon decoupled from legacy net switch (DLC-107f) | daemon builds/runs with `FALCON_ENABLE_PROTOCOLS_NET=OFF`, local RPC download OK. Commit `7e6b03dc` |
+| swarmd decoupled from legacy net switch (DLC-107g) | `falcon-swarmd` builds with net OFF; LAN discovery loopback passes. Commit `d0887f49` |
+| Legacy interconnect implementation deleted (DLC-107h) | `libs/protocols/{src,include}/net` and the `FALCON_ENABLE_PROTOCOLS_NET` switch removed; download/connects standalone and joint external consumers build+run. Commit `014ed350` |
+| SDK dependency-direction guard (DLC-108b) | `scripts/check_sdk_dependency_direction.py` (self-test + repo/exports modes, CTest labels `DLC-108b`); removed a stale protocols→connects edge it caught. Commit `fb1c70cb` |
+| Native session execution check (DLC-108c) | every enabled handler proves native factory/generation binding and real loopback terminal state. CTest label `DLC-108c` |
+| Architecture acceptance in CI (DLC-109c) | `cmake-multi-platform.yml` runs the DLC-106d/108a/108b/108c/109a/109b guards on all three platforms with `--no-tests=error`. Commit `752ddec7` |
+
+Commit and report links: the merge chain above lands on `main`; the same guards run in the *CMake Build* workflow (`.github/workflows/cmake-multi-platform.yml`, job *Verify …*), which is the authoritative three-platform acceptance record.
+
+**Experimental / future capabilities (not part of the delivered acceptance):**
+
+- Signed plugin marketplace with publisher keys, install/disable/rollback (`PLUGIN-MARKET-001`, design only).
+- Cloud drive OAuth flows for Google Drive / OneDrive / Dropbox / MEGA / Yandex / Nextcloud (`CLOUD-PLUGIN-ALL-001`, design only).
+- NAT hole-punch real-network validation (`DDC-006b`), deferred on external ingress.
+- P2SP multi-ring discovery (`P2SP-S3-004/005`), deferred on real demand.
 
 ### Configuration and State Matrix
 
