@@ -264,7 +264,7 @@ ctest --test-dir <build-dir> -L "^DLC-011$" --no-tests=error --output-on-failure
 
 #### DLC-107 · 互联模块与下载模块解耦
 
-- [ ] DLC-107a [P1] 将设备身份与签名密钥调用方迁至 connects（无前置）。**验收**　同一设备重启后身份稳定，下载 SDK 不包含设备密钥实现。
+- [x] DLC-107a [P1] 将设备身份与签名密钥调用方迁至 connects（无前置）。**验收**　同一设备重启后身份稳定，下载 SDK 不包含设备密钥实现。 实施与验收：设备身份调用方迁至 connects：PairingService::resolve_identity_locked 改用 connects::load_or_create_identity（store_path + ".identity"，配置作用域持久化 Ed25519），删除硬件派生（DMI/SMBIOS→HKDF）与台账 identity_secret 回落种子两处旧实现；falcon_daemon_rpc 链接 Falcon::connects。新增 identity_key() 测试钩子与 apps/daemon/tests/pairing_identity_test.cpp（挂 falcon_daemon_rpc_coverage_tests）：同台账路径两个实例公钥/私钥逐字节一致（重启稳定、非全零），篡改身份文件后新实例轮换到新公钥。下载 SDK（libs/core + libs/download）不含设备密钥实现——密钥实现只存在于 connects 与 protocols/net（后者由 DLC-107 链后续步骤迁移）。falcon_daemon_rpc_tests 147/147、falcon_daemon_rpc_coverage_tests 124/124 通过。
 - [ ] DLC-107b [P1] 将配对协议调用方迁至 connects（前置 107a）。**验收**　无账号、无下载引擎时可完成配对，错误配对码被拒绝。
 - [ ] DLC-107c [P1] 将打洞与中继回退调用方迁至 connects（前置 107a）。**验收**　模拟直连失败后能切换中继，取消连接不遗留活动通道。
 - [ ] DLC-107d [P1] 将设备组同步与恢复迁至 connects（前置 107b）。**验收**　重启可恢复组成员，已移除设备不能通过旧组通道重新加入。

@@ -8,6 +8,8 @@
 
 #include "rpc/pairing_service.hpp"
 
+#include <falcon/connects/identity.hpp>
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -128,6 +130,7 @@ PairingService::PairingService(std::string store_path, int session_ttl_seconds,
                          .count();
                  }),
       board_(falcon::net::PairingCodeBoard::Policy{ttl_seconds_, 3}, now_) {
+    identity_path_ = store_path_ + ".identity";
     load();
     std::lock_guard<std::mutex> lock(mutex_);
     resolve_identity_locked();
@@ -144,9 +147,6 @@ void PairingService::load() {
         json doc = json::parse(in);
         if (!doc.is_object()) {
             return;  // 形状不符按空台账处理（损坏文件不致命）
-        }
-        if (doc.contains("identity_secret") && doc["identity_secret"].is_string()) {
-            identity_seed_hex_ = doc["identity_secret"].get<std::string>();
         }
         if (!doc.contains("devices") || !doc["devices"].is_array()) {
             return;
@@ -172,9 +172,6 @@ void PairingService::save_locked() {
         std::filesystem::create_directories(path.parent_path(), ec);
     }
     json doc{{"version", 1}, {"devices", json::array()}};
-    if (!identity_seed_hex_.empty()) {
-        doc["identity_secret"] = identity_seed_hex_;
-    }
     for (const auto& d : devices_) {
         doc["devices"].push_back(device_to_json(d));
     }
@@ -184,40 +181,15 @@ void PairingService::save_locked() {
 }
 
 void PairingService::resolve_identity_locked() {
-    // 首选硬件派生身份（device_id：DMI/SMBIOS 元组 → HKDF → Ed25519）
-    falcon::net::DeviceIdentity derived;
-    if (falcon::net::derive_device_identity(derived, nullptr)) {
-        identity_.public_key = derived.public_key;
-        identity_.secret_key = derived.secret_key;
-        return;
+    // DLC-107a: the device identity comes from the connects package — a
+    // per-config persistent Ed25519 identity, stable across restarts, which
+    // replaces both the hardware-derived key and the ad-hoc ledger seed.
+    falcon::connects::IdentityLoadResult result;
+    if (!falcon::connects::load_or_create_identity(identity_path_, result)) {
+        return;  // Crypto failure: keep the zero identity; the exchange fails honestly.
     }
-    // 硬件缺失（VM/容器）：回落台账文件里的随机种子；没有就现场生成
-    // 并落盘（重启稳定 = 同一设备身份）
-    std::vector<uint8_t> seed;
-    if (!identity_seed_hex_.empty() && hex_to_bytes(identity_seed_hex_, seed)
-        && seed.size() == falcon::net::kDeviceSecretBytes) {
-        falcon::net::DeviceIdentity id;
-        std::array<uint8_t, falcon::net::kDeviceSecretBytes> seed_arr{};
-        std::copy(seed.begin(), seed.end(), seed_arr.begin());
-        if (falcon::net::ed25519_keypair_from_seed(seed_arr, id)) {
-            identity_.public_key = id.public_key;
-            identity_.secret_key = id.secret_key;
-            return;
-        }
-    }
-    std::random_device rd;
-    std::array<uint8_t, falcon::net::kDeviceSecretBytes> seed_arr{};
-    for (auto& b : seed_arr) {
-        b = static_cast<uint8_t>(rd() & 0xff);
-    }
-    falcon::net::DeviceIdentity id;
-    if (!falcon::net::ed25519_keypair_from_seed(seed_arr, id)) {
-        return;  // OpenSSL 灾难：identity 留全零，协议面建交换时会失败并显式报错
-    }
-    identity_.public_key = id.public_key;
-    identity_.secret_key = id.secret_key;
-    identity_seed_hex_ = to_hex(seed_arr.data(), seed_arr.size());
-    save_locked();
+    identity_.public_key = result.identity.public_key;
+    identity_.secret_key = result.identity.secret_key;
 }
 
 PairingService::Session* PairingService::live_session_locked() {

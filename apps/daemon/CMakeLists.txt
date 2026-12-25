@@ -124,6 +124,7 @@ if(nlohmann_json_FOUND)
     target_link_libraries(falcon_daemon_rpc
         PUBLIC
             Falcon::core
+            Falcon::connects
             Falcon::protocols
             # Web 端目录浏览（todo NAS-011）：IResourceBrowser/BrowserFactory
             Falcon::storage

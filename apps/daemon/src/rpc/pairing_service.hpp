@@ -139,6 +139,12 @@ private:
     /// 本端 Ed25519 配对身份：优先硬件派生（device_id）；硬件缺失
     ///（VM/容器）回落台账文件里的随机种子，落盘保证重启稳定
     void resolve_identity_locked();
+public:
+    /// The resolved device identity (test seam; DLC-107a restart-stability).
+    [[nodiscard]] falcon::net::PairingIdentityKey identity_key() const {
+        return identity_;
+    }
+private:
 
     std::string store_path_;
     int ttl_seconds_;
@@ -148,7 +154,7 @@ private:
     std::vector<PairedDevice> devices_;
     std::unique_ptr<Session> session_;
     falcon::net::PairingIdentityKey identity_;
-    std::string identity_seed_hex_;  ///< 硬件缺失时的回落种子（hex，落盘）
+    std::string identity_path_;  ///< connects identity file (restart-stable)
     PairPump pump_;                  ///< 发起侧泵缝（DDC-004a；空 = 未接线）
 };
 
