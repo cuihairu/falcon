@@ -634,7 +634,7 @@ TEST_F(ThemeManagerTest, TypographyScaleUsesReadableDesktopSizes)
 
 TEST_F(ThemeManagerTest, EditableControlsShareRoundedCorners)
 {
-    for (const ThemeType theme : {ThemeType::Light, ThemeType::Dark}) {
+    for (const auto theme : {falcon::desktop::ThemeType::Light, falcon::desktop::ThemeType::Dark}) {
         const QString qss = manager_->stylesheet(theme);
         EXPECT_TRUE(qss.contains("QLineEdit,\nQPlainTextEdit,\nQTextEdit {"));
         EXPECT_TRUE(qss.contains("QAbstractSpinBox {"));
@@ -842,7 +842,7 @@ TEST_F(ThemeManagerTest, StatusStyleMapsStatusToSemanticTokens)
 // creation.
 TEST_F(ThemeManagerTest, StatusChipsStyledInBothModes)
 {
-    for (const ThemeType theme : {ThemeType::Light, ThemeType::Dark}) {
+    for (const auto theme : {falcon::desktop::ThemeType::Light, falcon::desktop::ThemeType::Dark}) {
         const QString qss = manager_->stylesheet(theme);
         EXPECT_TRUE(qss.contains(QLatin1String("QLabel#statusChip")));
         for (const char* key : {"running", "done", "warn", "failed"}) {
@@ -859,7 +859,7 @@ TEST_F(ThemeManagerTest, StatusChipsStyledInBothModes)
 // stylesheets, alongside the resolved {{*_soft}} hex-argb plates.
 TEST_F(ThemeManagerTest, StatusBadgesStyledInBothModes)
 {
-    for (const ThemeType theme : {ThemeType::Light, ThemeType::Dark}) {
+    for (const auto theme : {falcon::desktop::ThemeType::Light, falcon::desktop::ThemeType::Dark}) {
         const QString qss = manager_->stylesheet(theme);
         EXPECT_TRUE(qss.contains(QLatin1String("QLabel#cardStatusBadge")))
                 << "theme " << (theme == ThemeType::Light ? "light" : "dark");
@@ -874,7 +874,7 @@ TEST_F(ThemeManagerTest, StatusBadgesStyledInBothModes)
 
 TEST_F(ThemeManagerTest, ActiveBadgeUsesInfoColorAndEtaUsesSecondaryText)
 {
-    for (const ThemeType theme : {ThemeType::Light, ThemeType::Dark}) {
+    for (const auto theme : {falcon::desktop::ThemeType::Light, falcon::desktop::ThemeType::Dark}) {
         qApp->setStyleSheet(manager_->stylesheet(theme));
         QLabel running(QStringLiteral("下载中"));
         running.setObjectName(QStringLiteral("cardStatusBadge"));
@@ -933,6 +933,19 @@ TEST_F(ThemeManagerTest, SectionTitleAndRowLabelHierarchy)
 }
 
 } // namespace
+TEST_F(ThemeManagerTest, StatusBarQssUsesTintedBackgroundAndDividerTopBorder)
+{
+    for (const auto theme : {falcon::desktop::ThemeType::Light, falcon::desktop::ThemeType::Dark}) {
+        const QString qss = manager_->stylesheet(theme);
+        EXPECT_FALSE(qss.contains(QStringLiteral("{{status_bg}}")));
+        EXPECT_FALSE(qss.contains(QStringLiteral("{{window}};")));
+        EXPECT_TRUE(qss.contains(QStringLiteral("#statusBar {")));
+        EXPECT_TRUE(qss.contains(QStringLiteral("border-top: 1px solid")));
+        EXPECT_FALSE(qss.contains(QStringLiteral("background-color: {{window}}")));
+    }
+}
+
+
 } // namespace falcon::desktop
 
 TEST(SpeedFloatWidgetTest, CompactAndDetailBothDockToFlush18x56PillAndRestoreOnExpand)

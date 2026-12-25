@@ -2683,6 +2683,35 @@ TEST(MainWindowToastActions, CompletionAggregatesBatchAndFailureHasViewAction)
     }
 }
 
+TEST(MainWindowFeatureFlags, SidebarRateFooterRightClickLandsOnAppearanceWithFocus)
+{
+    falcon::desktop::MainWindow window;
+    window.show();
+    settle(window);
+    auto* footer = window.findChild<QWidget*>(QStringLiteral("sideBarFooter"));
+    ASSERT_NE(footer, nullptr);
+    QContextMenuEvent ev(QContextMenuEvent::Mouse, QPoint(4, 4));
+    QApplication::sendEvent(footer, &ev);
+    QApplication::processEvents();
+
+    auto* settings = window.findChild<falcon::desktop::SettingsPage*>();
+    ASSERT_NE(settings, nullptr);
+    QPushButton* appearance = nullptr;
+    for (auto* b : settings->findChildren<QPushButton*>("settingsCategory")) {
+        if (b->text() == QStringLiteral("外观")) appearance = b;
+    }
+    ASSERT_NE(appearance, nullptr);
+    EXPECT_TRUE(appearance->isChecked());
+
+    // Currently checked segmented button inside 状态栏位置 row holds focus.
+    bool focused_checked = false;
+    for (auto* b : settings->findChildren<QPushButton*>()) {
+        if (b->isChecked() && b->hasFocus()) focused_checked = true;
+    }
+    EXPECT_TRUE(focused_checked);
+    ::MainWindowTestPeer::quit(window);
+}
+
 int main(int argc, char** argv)
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");

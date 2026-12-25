@@ -46,6 +46,9 @@ public:
     void show_search_engines();
     /// Jump to the Connection category (UIP-004)
     void show_connection_settings();
+    /// Jump to the Appearance category and focus the status position segmented control (UIP-005)
+    void show_appearance_settings();
+    void focus_status_position_buttons();
     void set_clipboard_monitoring_enabled(bool enabled);
     void set_clipboard_detection_delay(int delay_ms);
     void set_cross_device_feature_enabled(bool enabled);
@@ -495,6 +498,7 @@ private:
     QPushButton* apply_button_;
     QPushButton* engines_category_ = nullptr;
     QPushButton* connection_category_ = nullptr;
+    QPushButton* appearance_category_ = nullptr;
     QPushButton* reset_button_;
 };
 

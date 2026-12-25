@@ -226,6 +226,19 @@ void SettingsPage::show_connection_settings()
     if (connection_category_) connection_category_->click();
 }
 
+void SettingsPage::show_appearance_settings()
+{
+    if (appearance_category_) appearance_category_->click();
+}
+
+void SettingsPage::focus_status_position_buttons()
+{
+    if (!status_position_buttons_) return;
+    if (auto* checked = status_position_buttons_->checkedButton()) {
+        checked->setFocus(Qt::OtherFocusReason);
+    }
+}
+
 void SettingsPage::setup_ui()
 {
     auto* main_layout = new QVBoxLayout(this);
@@ -280,6 +293,7 @@ void SettingsPage::setup_ui()
         group->addButton(button, i);
         if (sections[i].first == tr("资源站")) engines_category_ = button;
         if (sections[i].first == tr("网络连接")) connection_category_ = button;
+        if (sections[i].first == tr("外观")) appearance_category_ = button;
         nav->addWidget(button);
         for (auto* card : sections[i].second) scroll_layout->addWidget(card);
     }

@@ -68,6 +68,8 @@ public:
 signals:
     void pageRequested(const QString& key);
     void rateClicked(bool upload);
+    /// Right-click on the sidebar rate footer: open Appearance + status position focus (UIP-005)
+    void appearanceRequested();
     void cloudClicked();
     void discoveryClicked();
     void trashClicked();

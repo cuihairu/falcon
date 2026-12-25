@@ -35,6 +35,8 @@ public:
     void set_engine(bool remote);
     /// Show engine online/offline live dot with the given token color (UIP-004)
     void set_engine_online(bool online, const QColor& color);
+    /// Build the status customization menu (checkable sections + reset) (UIP-005)
+    QMenu* build_customize_menu(QWidget* parent);
     void set_groups_enabled(bool devices, bool account);
 
     // 语义状态徽标(下载中/已完成/暂停/失败,与 QSS chipStatus 属性

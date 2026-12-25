@@ -1045,8 +1045,8 @@ QLabel#sectionTag {
 /* ---------- 8. 状态栏 ---------- */
 
 #statusBar {
-    background-color: {{window}};
-    border-top: 1px solid {{card}};
+    background-color: {{status_bg}};
+    border-top: 1px solid {{divider}};
 }
 
 #statusBarLabel {

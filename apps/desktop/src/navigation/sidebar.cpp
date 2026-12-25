@@ -158,6 +158,12 @@ void SideBar::setup_ui()
     };
     download_rate_ = rate(false);
     upload_rate_ = rate(true);
+    // UIP-005: prototype speed-area context menu opens Appearance with the
+    // status-position segmented control focused (prototype app.js:793).
+    footer_card_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(footer_card_, &QWidget::customContextMenuRequested, this, [this](const QPoint&) {
+        emit appearanceRequested();
+    });
     bottom->addWidget(footer_card_);
     root->addWidget(pinned);
     items_.value("download-card")->setChecked(true);

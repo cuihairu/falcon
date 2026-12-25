@@ -51,6 +51,17 @@ QString render_qss(QString qss, const ThemeTokens& t)
     };
     sub("{{window}}", t.window);
     sub("{{surface}}", t.card);
+    {
+        // UIP-005: prototype "accent 6%" tinted status-bar background,
+        // color-mix(in srgb, accent 6%, window) computed in RGB space.
+        const auto blend = [](int a, int b, double ratio) {
+            return static_cast<int>(a * (1.0 - ratio) + b * ratio + 0.5);
+        };
+        const QColor status_bg(blend(t.window.red(), t.accent.red(), 0.06),
+                               blend(t.window.green(), t.accent.green(), 0.06),
+                               blend(t.window.blue(), t.accent.blue(), 0.06));
+        sub("{{status_bg}}", status_bg);
+    }
     sub("{{card}}", t.card_border);
     sub("{{text}}", t.text);
     sub("{{text_secondary}}", t.text_secondary);

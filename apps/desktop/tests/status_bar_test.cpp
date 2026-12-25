@@ -15,6 +15,7 @@
 
 #include <QApplication>
 #include <QLabel>
+#include <QMenu>
 #include <gtest/gtest.h>
 
 namespace falcon::desktop {
@@ -120,6 +121,23 @@ TEST(StatusBarChips, EngineButtonRequestsConnectionSettingsAndDotFollowsColor)
     bar.set_engine_online(false, QColor("#e5484d"));
     EXPECT_EQ(dot->property("engineStatus").toString(), QStringLiteral("offline"));
     EXPECT_TRUE(dot->styleSheet().contains(QStringLiteral("#e5484d")));
+}
+
+TEST(StatusBarChips, StatusBarUses28pxFormAndCustomContextMenuActions)
+{
+    StatusBar bar;
+    EXPECT_EQ(bar.minimumHeight(), 28);
+    EXPECT_EQ(bar.maximumHeight(), 28);
+    EXPECT_EQ(bar.contextMenuPolicy(), Qt::CustomContextMenu);
+
+    auto* menu = bar.build_customize_menu(&bar);
+    int checked_actions = 0;
+    for (auto* action : menu->actions()) {
+        if (action->isCheckable()) ++checked_actions;
+    }
+    EXPECT_EQ(checked_actions, 7);
+    EXPECT_EQ(menu->actions().last()->text(), QStringLiteral("恢复默认显示"));
+    delete menu;
 }
 
 } // namespace falcon::desktop

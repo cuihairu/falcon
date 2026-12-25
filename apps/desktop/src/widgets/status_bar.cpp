@@ -15,7 +15,7 @@
 namespace falcon::desktop {
 
 namespace {
-constexpr int kStatusBarHeight = 40;
+constexpr int kStatusBarHeight = 28;
 // Chip order matches set_status_chips() parameters and the chipStatus
 // attribute-selector keys in fluent_*.qss.
 constexpr const char* kChipKeys[] = {"running", "done", "warn", "failed"};
@@ -88,28 +88,44 @@ void StatusBar::setup_ui()
     auto* more = item({}, "•••");
     more->setAccessibleName(tr("自定义状态栏"));
     connect(more, &QPushButton::clicked, this, [this, more] {
-        QMenu menu(this);
-        const QStringList keys = {"down", "up", "seed", "shares", "devices", "engine", "states"};
-        const QStringList labels = {tr("下载"), tr("上传"), tr("做种"), tr("分享"),
-                                    tr("设备"), tr("引擎"), tr("任务状态")};
-        for (int i = 0; i < keys.size(); ++i) {
-            auto* action = menu.addAction(labels.at(i));
-            action->setCheckable(true);
-            const auto key = "desktop/status/" + keys.at(i);
-            action->setChecked(QSettings().value(key, i <= 6).toBool());
-            connect(action, &QAction::toggled, this, [this, key](bool enabled) {
-                QSettings().setValue(key, enabled);
-                sync_visibility();
-            });
-        }
-        menu.addSeparator();
-        connect(menu.addAction(tr("恢复默认显示")), &QAction::triggered, this, [this] {
-            QSettings().remove("desktop/status");
-            sync_visibility();
-        });
-        menu.exec(more->mapToGlobal(QPoint(0, 0)));
+        auto* menu = build_customize_menu(this);
+        // UIP-005: pop above the anchor instead of covering the status bar.
+        menu->exec(more->mapToGlobal(QPoint(0, -menu->sizeHint().height())));
+        delete menu;
+    });
+    // UIP-005: right-click anywhere on the status bar reuses the same menu,
+    // anchored above the cursor like the prototype's status context menu.
+    setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(this, &QWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        auto* menu = build_customize_menu(this);
+        menu->exec(mapToGlobal(pos) - QPoint(0, menu->sizeHint().height()));
+        delete menu;
     });
     sync_visibility();
+}
+
+QMenu* StatusBar::build_customize_menu(QWidget* parent)
+{
+    auto* menu = new QMenu(parent);
+    const QStringList keys = {"down", "up", "seed", "shares", "devices", "engine", "states"};
+    const QStringList labels = {tr("下载"), tr("上传"), tr("做种"), tr("分享"),
+                                tr("设备"), tr("引擎"), tr("任务状态")};
+    for (int i = 0; i < keys.size(); ++i) {
+        auto* action = menu->addAction(labels.at(i));
+        action->setCheckable(true);
+        const auto key = "desktop/status/" + keys.at(i);
+        action->setChecked(QSettings().value(key, i <= 6).toBool());
+        connect(action, &QAction::toggled, this, [this, key](bool enabled) {
+            QSettings().setValue(key, enabled);
+            sync_visibility();
+        });
+    }
+    menu->addSeparator();
+    connect(menu->addAction(tr("恢复默认显示")), &QAction::triggered, this, [this] {
+        QSettings().remove("desktop/status");
+        sync_visibility();
+    });
+    return menu;
 }
 
 void StatusBar::set_download_speed(uint64_t bytes_per_second)

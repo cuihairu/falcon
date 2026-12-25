@@ -1261,6 +1261,13 @@ void MainWindow::create_side_bar()
 {
     side_bar_ = new SideBar(this);
     top_bar_->set_sidebar_width(side_bar_->width());
+    connect(side_bar_, &SideBar::appearanceRequested, this, [this] {
+        // UIP-005: speed footer right-click lands on Appearance and focuses
+        // the currently checked status-position segmented button.
+        content_stack_->setCurrentIndex(PAGE_SETTINGS);
+        settings_page_->show_appearance_settings();
+        settings_page_->focus_status_position_buttons();
+    });
     connect(side_bar_, &SideBar::rateClicked, this, &MainWindow::edit_rate_limit);
     connect(side_bar_, &SideBar::pageRequested, this,
             [this](const QString& key) { open_workspace_page(key); });
