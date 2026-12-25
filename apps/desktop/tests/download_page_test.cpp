@@ -989,6 +989,40 @@ TEST_F(DownloadPageTest, CompletedMenuRedownloadEmitsOriginalUrlAndDir)
     delete menu;
 }
 
+// UIP-072：已完成视图不显示「节点」列，下载中视图才显示
+TEST_F(DownloadPageTest, CompletedViewHidesNodesColumnEvenWithSeeders)
+{
+    auto completed = snapshots({1});
+    completed[0].status = falcon::TaskStatus::Completed;
+    completed[0].num_seeders = 12;
+    page_->set_view_mode(DownloadViewMode::Completed);
+    page_->update_tasks(completed);
+    page_->resize(1280, 720);
+    QApplication::processEvents();
+    auto* table = page_->findChild<QTableWidget*>(QStringLiteral("taskTable"));
+    ASSERT_NE(table, nullptr);
+    int nodes_column = -1;
+    for (int column = 0; column < table->columnCount(); ++column) {
+        const auto* header = table->horizontalHeaderItem(column);
+        if (header && header->text() == QStringLiteral("节点")) nodes_column = column;
+    }
+    ASSERT_GE(nodes_column, 0) << "表格应有「节点」列定义";
+    EXPECT_TRUE(table->isColumnHidden(nodes_column)) << "已完成视图节点列应隐藏";
+
+    auto active = snapshots({2});
+    active[0].status = falcon::TaskStatus::Downloading;
+    active[0].num_seeders = 7;
+    page_->set_view_mode(DownloadViewMode::Downloading);
+    // The column needs a >=1040px viewport before the refresh recomputes it.
+    page_->resize(1600, 720);
+    table->setMinimumWidth(1200);
+    QApplication::processEvents();
+    page_->update_tasks(active);
+    QApplication::processEvents();
+    EXPECT_FALSE(table->isColumnHidden(nodes_column))
+        << "下载中视图节点列应显示 (viewport=" << table->viewport()->width() << ")";
+}
+
 // UIP-069：菜单项挂 14px 图标、删除项带 danger 属性，网格已完成菜单补「重新下载」
 TEST_F(DownloadPageTest, ContextMenusCarryIconsDangerRoleAndGridRedownload)
 {

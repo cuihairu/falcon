@@ -1747,7 +1747,11 @@ void DownloadPage::update_empty_state()
             break;
         }
     }
-    task_table_->setColumnHidden(kColNodes, !has_nodes || task_table_->viewport()->width() < 1040);
+    // UIP-072: the completed table stays at the prototype's 7 columns — the
+    // node count column only belongs to the downloading view.
+    task_table_->setColumnHidden(
+        kColNodes, view_mode_ != DownloadViewMode::Downloading || !has_nodes
+                       || task_table_->viewport()->width() < 1040);
     fit_task_table();
     const bool filtered = !text_filter_.isEmpty() ||
         (view_mode_ == DownloadViewMode::Downloading && state_buttons_->checkedId() != All);
