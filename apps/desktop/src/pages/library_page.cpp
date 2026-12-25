@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <QFileInfo>
 #include <QPlainTextEdit>
+#include <QSet>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QClipboard>
@@ -156,13 +157,47 @@ void LibraryPage::open(const QString& route, const QString& author, int section)
         const auto name = author.isEmpty() ? (name_.isEmpty() ? tr("Falcon 用户") : name_) :
                           authors(scope_).value(author, author);
         line->addWidget(ui::file_mark(name.left(1), this, 56));
-        caption(line, name, author.isEmpty() ? QSettings().value(scope_ + "bio", tr("还没有填写介绍")).toString() : author);
+        // Others' sub-line is an explicit ID, never a fabricated bio.
+        caption(line, name, author.isEmpty()
+                                   ? QSettings().value(scope_ + "bio", tr("还没有填写介绍")).toString()
+                                   : tr("ID: %1").arg(author));
         if (author.isEmpty()) {
             action(line, tr("编辑主页"), [this] {
-                bool ok = false;
-                const auto bio = QInputDialog::getMultiLineText(this, tr("编辑主页"), tr("个人介绍"),
-                                      QSettings().value(scope_ + "bio").toString(), &ok);
-                if (ok) { QSettings().setValue(scope_ + "bio", bio.trimmed()); open("profile"); }
+                // Profile form (prototype catalog.js): nickname, website, bio
+                // and the searchable switch, persisted to the profile scope.
+                QDialog dialog(this);
+                dialog.setObjectName("editProfileDialog");
+                dialog.setWindowTitle(tr("编辑主页"));
+                auto* form = new QFormLayout(&dialog);
+                auto* nickname = new QLineEdit(name_, &dialog);
+                nickname->setObjectName("editProfileNickname");
+                auto* site = new QLineEdit(QSettings().value(scope_ + "site").toString(), &dialog);
+                site->setObjectName("editProfileSite");
+                auto* bio = new QPlainTextEdit(QSettings().value(scope_ + "bio").toString(), &dialog);
+                bio->setObjectName("editProfileBio");
+                auto* searchable = new QCheckBox(tr("允许被公开搜索"), &dialog);
+                searchable->setObjectName("editProfileSearchable");
+                searchable->setChecked(QSettings().value(scope_ + "searchable", true).toBool());
+                form->addRow(tr("昵称"), nickname);
+                form->addRow(tr("网站"), site);
+                form->addRow(tr("简介"), bio);
+                form->addRow(QString(), searchable);
+                auto* buttons = new QDialogButtonBox(
+                    QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+                QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+                QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+                form->addRow(buttons);
+                if (dialog.exec() == QDialog::Accepted) {
+                    const auto trimmed = nickname->text().trimmed();
+                    if (!trimmed.isEmpty()) {
+                        name_ = trimmed;
+                        QSettings().setValue(scope_ + "nickname", trimmed);
+                    }
+                    QSettings().setValue(scope_ + "site", site->text().trimmed());
+                    QSettings().setValue(scope_ + "bio", bio->toPlainText().trimmed());
+                    QSettings().setValue(scope_ + "searchable", searchable->isChecked());
+                    open("profile");
+                }
             });
             action(line, tr("发布资源"), [this] { publish({}); }, "primaryButton");
         } else {
@@ -253,10 +288,40 @@ void LibraryPage::render()
             action(line, tr("查看主页"), [this, id] { open("profile", id); });
         }
     } else if (about) {
-        auto* label = ui::label(author_.isEmpty() ? QSettings().value(scope_ + "bio", tr("还没有填写介绍")).toString()
-                                                 : tr("Falcon ID · %1").arg(author_), this);
-        label->setWordWrap(true);
-        list_->addWidget(label);
+        if (author_.isEmpty()) {
+            // Own about: bio, website, ID and the visible-resource/collection
+            // counts computed from items (prototype hero + about).
+            auto* bio_label = ui::label(
+                QSettings().value(scope_ + "bio", tr("还没有填写介绍")).toString(), this);
+            bio_label->setObjectName("profileAboutBio");
+            bio_label->setWordWrap(true);
+            list_->addWidget(bio_label);
+            const QString site = QSettings().value(scope_ + "site").toString();
+            if (!site.isEmpty()) {
+                auto* site_label = ui::label(tr("网站：%1").arg(site), this);
+                site_label->setObjectName("profileAboutSite");
+                site_label->setWordWrap(true);
+                list_->addWidget(site_label);
+            }
+            int resources = 0;
+            QSet<QString> collections;
+            for (const auto& v : QSettings().value(scope_ + "items").toList()) {
+                const auto item = v.toMap();
+                if (field(item, "state") != QLatin1String("published")
+                    || !item.value("listed").toBool()) continue;
+                if (field(item, "author").isEmpty()) ++resources;
+                if (!field(item, "group").isEmpty()) collections.insert(field(item, "group"));
+            }
+            auto* counts_label = ui::label(
+                tr("%1 个可见资源 · %2 个合集").arg(resources).arg(collections.size()), this);
+            counts_label->setObjectName("profileAboutCounts");
+            counts_label->setWordWrap(true);
+            list_->addWidget(counts_label);
+        } else {
+            auto* label = ui::label(tr("Falcon ID · %1").arg(author_), this);
+            label->setWordWrap(true);
+            list_->addWidget(label);
+        }
     } else {
         QList<Item> rows;
         const auto stars = values(scope_ + "stars");

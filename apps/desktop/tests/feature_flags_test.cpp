@@ -49,6 +49,7 @@
 #include <QRegularExpression>
 #include <QRect>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QKeyEvent>
 #include <QScopedPointer>
 #include <QMenu>
@@ -3090,6 +3091,70 @@ QPushButton* find_text_button(QWidget* root, const QString& text)
 } // namespace
 
 // UIP-060：资源详情本人/他人分支与信息架构区块
+// UIP-061：主页编辑表单保存读回、他人副行显示 ID
+TEST(LibraryProfileEdit, FormPersistsAndOthersShowExplicitId)
+{
+    QSettings settings;
+    settings.setValue(QStringLiteral("library/guest/items"),
+                      QVariantList{make_library_item(QStringLiteral("own-9"),
+                                                     QStringLiteral("about-tool.zip"), {})});
+    falcon::desktop::LibraryPage page;
+    page.show();
+    settle(page);
+    page.open(QStringLiteral("profile"));
+    QApplication::processEvents();
+
+    auto* edit_button = find_text_button(&page, QStringLiteral("编辑主页"));
+    ASSERT_NE(edit_button, nullptr);
+    QTimer::singleShot(0, &page, [] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_NE(dialog, nullptr);
+        auto* nickname = dialog->findChild<QLineEdit*>(QStringLiteral("editProfileNickname"));
+        auto* site = dialog->findChild<QLineEdit*>(QStringLiteral("editProfileSite"));
+        auto* bio = dialog->findChild<QPlainTextEdit*>(QStringLiteral("editProfileBio"));
+        auto* searchable = dialog->findChild<QCheckBox*>(QStringLiteral("editProfileSearchable"));
+        ASSERT_NE(nickname, nullptr);
+        ASSERT_NE(site, nullptr);
+        ASSERT_NE(bio, nullptr);
+        ASSERT_NE(searchable, nullptr);
+        nickname->setText(QStringLiteral("新昵称"));
+        site->setText(QStringLiteral("https://me.example"));
+        bio->setPlainText(QStringLiteral("我的介绍"));
+        searchable->setChecked(false);
+        auto* buttons = dialog->findChild<QDialogButtonBox*>();
+        ASSERT_NE(buttons, nullptr);
+        buttons->button(QDialogButtonBox::Save)->click();
+    });
+    edit_button->click();
+    EXPECT_EQ(settings.value(QStringLiteral("library/guest/site")).toString(),
+              QStringLiteral("https://me.example"));
+    EXPECT_EQ(settings.value(QStringLiteral("library/guest/bio")).toString(),
+              QStringLiteral("我的介绍"));
+    EXPECT_FALSE(settings.value(QStringLiteral("library/guest/searchable"), true).toBool());
+    EXPECT_EQ(settings.value(QStringLiteral("library/guest/nickname")).toString(),
+              QStringLiteral("新昵称"));
+
+    // About tab: bio + site + counts line.
+    page.open(QStringLiteral("profile"), {}, 2);
+    QApplication::processEvents();
+    EXPECT_NE(page.findChild<QLabel*>(QStringLiteral("profileAboutBio")), nullptr);
+    EXPECT_NE(page.findChild<QLabel*>(QStringLiteral("profileAboutSite")), nullptr);
+    auto* counts = page.findChild<QLabel*>(QStringLiteral("profileAboutCounts"));
+    ASSERT_NE(counts, nullptr);
+    EXPECT_TRUE(counts->text().contains(QStringLiteral("1 个可见资源"))) << counts->text().toStdString();
+    EXPECT_TRUE(counts->text().contains(QStringLiteral("0 个合集"))) << counts->text().toStdString();
+
+    // Others' sub-line is an explicit ID, not a fabricated bio.
+    page.open(QStringLiteral("profile"), QStringLiteral("author-z"));
+    QApplication::processEvents();
+    bool saw_id = false;
+    for (auto* label : page.findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("ID: author-z")) saw_id = true;
+    }
+    EXPECT_TRUE(saw_id) << "他人副行应显示 ID: author-z";
+    settings.remove(QStringLiteral("library/guest/items"));
+}
+
 TEST(LibraryResourceDetail, OwnAndOtherBranchesAndSections)
 {
     // Own entry: edit action, no star toggle.
