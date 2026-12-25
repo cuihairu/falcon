@@ -95,7 +95,7 @@ QString category_for(const QString& suffix)
     if (QStringList{QStringLiteral("mp4"), QStringLiteral("mkv"), QStringLiteral("avi"),
                     QStringLiteral("mov"), QStringLiteral("webm"), QStringLiteral("mp3"),
                     QStringLiteral("flac"), QStringLiteral("wav")}.contains(ext)) {
-        return QStringLiteral("影音");
+        return QStringLiteral("影视");
     }
     if (QStringList{QStringLiteral("pdf"), QStringLiteral("doc"), QStringLiteral("docx"),
                     QStringLiteral("xls"), QStringLiteral("xlsx"), QStringLiteral("ppt"),
@@ -216,7 +216,7 @@ void DownloadStatsPage::set_tasks(
 
 void DownloadStatsPage::rebuild_list(
     QVBoxLayout* layout, const std::vector<QPair<QString, quint64>>& rows,
-    const QString& empty_text)
+    const QString& empty_text, bool as_share, bool show_bar)
 {
     if (!layout) return;
     ui::clear_layout(layout);
@@ -226,21 +226,35 @@ void DownloadStatsPage::rebuild_list(
         layout->addWidget(empty);
         return;
     }
+    quint64 total = 0;
+    for (const auto& row : rows) total += row.second;
     quint64 maximum = 1;
     for (const auto& row : rows) maximum = std::max(maximum, row.second);
     for (const auto& row : rows) {
         auto* line = new QHBoxLayout();
         auto* label = new QLabel(row.first, this);
+        label->setObjectName("statsRowName");
         line->addWidget(label);
-        auto* bar = new ui::ProgressBar(this);
-        bar->setTextVisible(false);
-        bar->setRange(0, 100);
-        bar->setValue(static_cast<int>(
-            static_cast<double>(row.second) / static_cast<double>(maximum) * 100.0));
-        line->addWidget(bar, 1);
+        if (show_bar) {
+            // Source rows: the bar itself shows the share of the total.
+            auto* bar = new ui::ProgressBar(this);
+            bar->setTextVisible(false);
+            bar->setRange(0, 100);
+            bar->setValue(static_cast<int>(as_share && total
+                ? static_cast<double>(row.second) / static_cast<double>(total) * 100.0
+                : static_cast<double>(row.second) / static_cast<double>(maximum) * 100.0));
+            line->addWidget(bar, 1);
+        }
         auto* value = new QLabel(fmt::bytes(row.second), this);
         value->setObjectName("monoLabel");
         line->addWidget(value);
+        auto* percent = new QLabel(
+            QStringLiteral("%1%").arg(total ? qRound(static_cast<double>(row.second)
+                                                    / static_cast<double>(total) * 100.0)
+                                            : 0),
+            this);
+        percent->setObjectName("statsPercent");
+        line->addWidget(percent);
         layout->addLayout(line);
     }
 }
@@ -335,12 +349,20 @@ void DownloadStatsPage::refresh()
         qMakePair(tr("BT 协议"), bt),
         qMakePair(tr("HTTP / FTP"), direct),
         qMakePair(tr("其他协议"), other_protocol)},
-        tr("所选周期内暂无已完成下载"));
-    std::vector<QPair<QString, quint64>> category_rows;
-    for (const auto& item : categories) category_rows.emplace_back(item.first, item.second);
-    std::sort(category_rows.begin(), category_rows.end(),
-              [](const auto& a, const auto& b) { return a.second > b.second; });
-    rebuild_list(category_layout_, category_rows, tr("暂无可统计的已完成任务"));
+        tr("所选周期内暂无已完成下载"), /*as_share=*/true, /*show_bar=*/true);
+    // Categories are a fixed four-item list (影视/软件/文档/其他) in plain
+    // three columns; empty ones still show 0 B / 0%.
+    std::vector<QPair<QString, quint64>> category_rows{
+        qMakePair(QStringLiteral("影视"), categories.count(QStringLiteral("影视"))
+                                             ? categories.at(QStringLiteral("影视")) : 0),
+        qMakePair(QStringLiteral("软件"), categories.count(QStringLiteral("软件"))
+                                             ? categories.at(QStringLiteral("软件")) : 0),
+        qMakePair(QStringLiteral("文档"), categories.count(QStringLiteral("文档"))
+                                             ? categories.at(QStringLiteral("文档")) : 0),
+        qMakePair(QStringLiteral("其他"), categories.count(QStringLiteral("其他"))
+                                             ? categories.at(QStringLiteral("其他")) : 0)};
+    rebuild_list(category_layout_, category_rows, tr("暂无可统计的已完成任务"),
+                 /*as_share=*/true, /*show_bar=*/false);
 }
 
 } // namespace falcon::desktop

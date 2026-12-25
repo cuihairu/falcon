@@ -31,7 +31,8 @@ private:
     void refresh();
     void rebuild_list(QVBoxLayout* layout,
                       const std::vector<QPair<QString, quint64>>& rows,
-                      const QString& empty_text);
+                      const QString& empty_text, bool as_share = false,
+                      bool show_bar = true);
     void rebuild_daily_chart(const std::map<QDate, quint64>& daily,
                              const QDate& start, const QDate& today);
 

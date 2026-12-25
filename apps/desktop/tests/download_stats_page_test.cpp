@@ -115,5 +115,40 @@ TEST(DownloadStatsPageTest, DailyChartBarsAreProportionalWithoutTrack)
     EXPECT_TRUE(saw_painted) << "有数据日应画出柱";
 }
 
+// UIP-081：来源按占比画条并给百分比列；分类固定四类纯三列
+TEST(DownloadStatsPageTest, SourceSharePercentAndFixedCategories)
+{
+    DownloadStatsPage page;
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    falcon::daemon::rpc::TaskSnapshot bt;
+    bt.status = falcon::TaskStatus::Completed;
+    bt.url = "magnet:?xt=urn:btih:sample";
+    bt.output_path = "C:/Downloads/movie.mp4";
+    bt.total_bytes = 2048;
+    bt.completed_at = static_cast<std::uint64_t>(now);
+    falcon::daemon::rpc::TaskSnapshot http;
+    http.status = falcon::TaskStatus::Completed;
+    http.url = "https://example.test/setup.exe";
+    http.output_path = "C:/Downloads/setup.exe";
+    http.total_bytes = 2048;
+    http.completed_at = static_cast<std::uint64_t>(now);
+    page.set_tasks({bt, http});
+    QApplication::processEvents();
+
+    int half_labels = 0;
+    for (auto* label : page.findChildren<QLabel*>(QStringLiteral("statsPercent"))) {
+        if (label->text() == QStringLiteral("50%")) ++half_labels;
+    }
+    EXPECT_GE(half_labels, 2) << "两条来源各占 50%";
+
+    QStringList names;
+    for (auto* label : page.findChildren<QLabel*>(QStringLiteral("statsRowName")))
+        names << label->text();
+    for (const auto& expected : {QStringLiteral("影视"), QStringLiteral("软件"),
+                                 QStringLiteral("文档"), QStringLiteral("其他")}) {
+        EXPECT_TRUE(names.contains(expected)) << expected.toStdString();
+    }
+}
+
 } // namespace
 } // namespace falcon::desktop
