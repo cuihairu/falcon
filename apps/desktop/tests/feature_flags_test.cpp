@@ -3094,6 +3094,62 @@ QPushButton* find_text_button(QWidget* root, const QString& text)
 // UIP-061：主页编辑表单保存读回、他人副行显示 ID
 // UIP-062：目录含本人行（计数/无关注钮）与 searchable 过滤
 // UIP-063：本人主页访客视角切换隐藏编辑入口并只列公开项
+// UIP-064：分类五项按原型顺序，旧「影音」记录在编辑表单里保留
+TEST(LibraryCategories, PrototypeSetAndLegacyValuePreserved)
+{
+    QSettings settings;
+    settings.setValue(QStringLiteral("library/guest/items"), QVariantList{});
+    falcon::desktop::LibraryPage page;
+    page.show();
+    settle(page);
+    page.open(QStringLiteral("profile"));
+    QApplication::processEvents();
+    auto* publish = find_text_button(&page, QStringLiteral("发布资源"));
+    ASSERT_NE(publish, nullptr);
+    QStringList seen;
+    QTimer::singleShot(0, &page, [&seen] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_NE(dialog, nullptr);
+        QComboBox* category = nullptr;
+        for (auto* combo : dialog->findChildren<QComboBox*>()) {
+            if (combo->findText(QStringLiteral("设计素材")) >= 0) category = combo;
+        }
+        ASSERT_NE(category, nullptr);
+        for (int i = 0; i < category->count(); ++i) seen << category->itemText(i);
+        dialog->reject();
+    });
+    publish->click();
+    EXPECT_EQ(seen, QStringList({QStringLiteral("操作系统"), QStringLiteral("开发工具"),
+                                 QStringLiteral("设计素材"), QStringLiteral("文档"),
+                                 QStringLiteral("其他")}));
+
+    // Legacy record with 影音 keeps its category when reopened for editing.
+    QVariantMap legacy = make_library_item(QStringLiteral("legacy-1"),
+                                           QStringLiteral("old.zip"), {});
+    legacy.insert(QStringLiteral("category"), QStringLiteral("影音"));
+    settings.setValue(QStringLiteral("library/guest/items"), QVariantList{legacy});
+    page.open(QStringLiteral("catalog"));
+    QApplication::processEvents();
+    auto* detail_button = find_text_button(&page, QStringLiteral("详情"));
+    ASSERT_NE(detail_button, nullptr);
+    detail_button->click();
+    QApplication::processEvents();
+    auto* edit_button = find_text_button(&page, QStringLiteral("编辑发布"));
+    ASSERT_NE(edit_button, nullptr);
+    QString legacy_seen;
+    QTimer::singleShot(0, &page, [&legacy_seen] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_NE(dialog, nullptr);
+        for (auto* combo : dialog->findChildren<QComboBox*>()) {
+            if (combo->findText(QStringLiteral("影音")) >= 0) legacy_seen = combo->currentText();
+        }
+        dialog->reject();
+    });
+    edit_button->click();
+    EXPECT_EQ(legacy_seen, QStringLiteral("影音")) << "旧分类应保留不被覆盖";
+    settings.remove(QStringLiteral("library/guest/items"));
+}
+
 TEST(LibraryProfilePreview, VisitorModeHidesEditAndFiltersItems)
 {
     QSettings settings;

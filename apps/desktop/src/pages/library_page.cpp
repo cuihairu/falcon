@@ -61,8 +61,12 @@ void caption(QHBoxLayout* line, const QString& title, const QString& subtitle)
 }
 
 QStringList values(const QString& key) { return QSettings().value(key).toStringList(); }
-QStringList categories() { return {QObject::tr("文档"), QObject::tr("开发工具"), QObject::tr("操作系统"),
-                                   QObject::tr("影音"), QObject::tr("其他")}; }
+QStringList categories()
+{
+    // Prototype catalog.js category set and order.
+    return {QObject::tr("操作系统"), QObject::tr("开发工具"), QObject::tr("设计素材"),
+            QObject::tr("文档"), QObject::tr("其他")};
+}
 QString field(const Item& item, const QString& key) { return item.value(key).toString(); }
 /// Reserved key mapping the local user into the author directory (UIP-062);
 /// records keep the empty-author convention for own entries.
@@ -756,7 +760,12 @@ void LibraryPage::edit(Item record)
     form->addRow(tr("标签"), tags);
     auto* category = new QComboBox;
     category->addItems(categories());
-    category->setCurrentText(field(record, "category"));
+    const QString record_category = field(record, "category");
+    // Records written before the category set changed (e.g. 影音) keep their
+    // value instead of silently snapping to the first entry.
+    if (!record_category.isEmpty() && category->findText(record_category) < 0)
+        category->addItem(record_category);
+    category->setCurrentText(record_category);
     form->addRow(tr("分类"), category);
     auto* group = new QComboBox;
     group->addItem(tr("不加入合集"));
