@@ -348,6 +348,42 @@ jobs:
         working-directory: ${{ steps.strings.outputs.build-output-dir }}
         run: ctest --build-config ${{ matrix.build_type }} -L 'DLC-108a' --output-on-failure --timeout 60 --no-tests=error
 
+      # DLC-109c: replaceable output factory (injectable failing output) must
+      # actually run; an empty or skipped label fails the job.
+      - name: Verify replaceable output factory (DLC-106d)
+        timeout-minutes: 5
+        working-directory: ${{ steps.strings.outputs.build-output-dir }}
+        run: ctest --build-config ${{ matrix.build_type }} -L 'DLC-106d' --output-on-failure --timeout 60 --no-tests=error
+
+      # DLC-109c: native session execution check (generation/cancel/single
+      # terminal state) must actually run; an empty or skipped label fails.
+      - name: Verify native session execution check (DLC-108c)
+        timeout-minutes: 5
+        working-directory: ${{ steps.strings.outputs.build-output-dir }}
+        run: ctest --build-config ${{ matrix.build_type }} -L 'DLC-108c' --output-on-failure --timeout 60 --no-tests=error
+
+      # DLC-109c: mixed-protocol shared budget case must actually run; an empty
+      # or skipped label fails the job.
+      - name: Verify shared budget case (DLC-109a)
+        timeout-minutes: 5
+        working-directory: ${{ steps.strings.outputs.build-output-dir }}
+        run: ctest --build-config ${{ matrix.build_type }} -L 'DLC-109a' --output-on-failure --timeout 60 --no-tests=error
+
+      # DLC-109c: opt-in HTTP performance benchmark stays opt-in in CI and must
+      # not silently skip; an empty label fails the job.
+      - name: Verify opt-in performance benchmark (DLC-109b)
+        timeout-minutes: 5
+        working-directory: ${{ steps.strings.outputs.build-output-dir }}
+        run: ctest --build-config ${{ matrix.build_type }} -L 'DLC-109b' --output-on-failure --timeout 60 --no-tests=error
+
+      # DLC-109c: architecture acceptance in cross-platform CI. The guard and
+      # its negative-control self-test must actually run; zero matches or a
+      # silently skipped label is not acceptable.
+      - name: Verify SDK dependency direction (DLC-108b)
+        timeout-minutes: 5
+        working-directory: ${{ steps.strings.outputs.build-output-dir }}
+        run: ctest --build-config ${{ matrix.build_type }} -L 'DLC-108b' --output-on-failure --timeout 60 --no-tests=error
+
       # DIAG-005: make sure POSIX crash reports are actually generated and
       # symbolized, not merely compiled on Linux/macOS runners.
       - name: Verify POSIX local crash reports
