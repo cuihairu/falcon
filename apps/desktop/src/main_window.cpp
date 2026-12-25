@@ -1867,6 +1867,8 @@ void MainWindow::create_pages()
             });
 
     auto* nas_web_page = new proto::NasWebPage(this);
+    connect(nas_web_page, &proto::NasWebPage::back_to_nodes_requested, this,
+            [this] { content_stack_->setCurrentIndex(PAGE_NAS_NODES); });
     nas_web_page->setProperty("route", "nas-web");
     content_stack_->addWidget(nas_web_page);
 

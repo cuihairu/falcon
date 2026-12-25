@@ -215,6 +215,10 @@ public:
     /// Inject paired device count source for NAS Web overview (UIP-026)
     void set_paired_devices(const QVector<PairedDevice>& devices);
 
+signals:
+    /// Back entry to the NAS nodes page (UIP-043)
+    void back_to_nodes_requested();
+
 private:
     void build_content();
     QVector<PairedDevice> effective_paired_devices() const;

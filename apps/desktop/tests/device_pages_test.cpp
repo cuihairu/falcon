@@ -456,7 +456,7 @@ TEST_F(NasWebPageTest, LocalPreviewFormAndConsoleLauncher)
     refresh_page();
 
     // 页头（title / sub / badge）与通知条
-    EXPECT_NE(find_label(*page_, QStringLiteral("NAS / 路由版 Web 管理")), nullptr);
+    EXPECT_NE(find_label(*page_, QStringLiteral("设备控制台")), nullptr);
     EXPECT_TRUE(has_label_containing(*page_, QStringLiteral("最小集：任务 + 存储 + 配对")));
     EXPECT_TRUE(has_label_containing(*page_, QStringLiteral("本地预览")));
     EXPECT_NE(find_label(*page_, QStringLiteral("Web 端")), nullptr);

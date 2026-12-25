@@ -298,7 +298,9 @@ NasNodesPage::NasNodesPage(QWidget* parent,
                            : QSharedPointer<StorageService>(new StorageService(this)))
 {
     set_header(tr("我的设备"), {});
-    connect(add_header_button(tr("Web 管理")), &QPushButton::clicked, this, &NasNodesPage::web_requested);
+    // Only one primary header action (prototype); the web console entry is a
+    // secondary button.
+    connect(add_header_small_button(tr("Web 管理"), icons::Id::Globe), &QPushButton::clicked, this, &NasNodesPage::web_requested);
     auto* add_button = add_header_button(tr("添加节点"), icons::Id::Plus);
     connect(add_button, &QPushButton::clicked, this, &NasNodesPage::on_add_node_clicked);
     // 真实连接测试回传（NAS-004/005）：结论入 test_results_，卡片状态回显
@@ -380,6 +382,11 @@ void NasNodesPage::build_content()
                 dispatch->setToolTip(tr("向该节点下发下载任务（URL + 保存目录），"
                                         "由节点侧 daemon 执行，桌面退出不中断"));
                 actions->addWidget(dispatch);
+                auto* console = new QPushButton(tr("打开控制台"), actions_row);
+                console->setObjectName("nodeFootButton");
+                console->setProperty(kIdProperty, node.id);
+                connect(console, &QPushButton::clicked, this, &NasNodesPage::web_requested);
+                actions->addWidget(console);
             }
             auto* test = new QPushButton(tr("测试连接"), actions_row);
             test->setObjectName("nodeFootButton");
@@ -1042,9 +1049,11 @@ void AirdropPage::on_send_file_clicked()
 NasWebPage::NasWebPage(QWidget* parent)
     : ProtoPage(parent)
 {
-    set_header(tr("NAS / 路由版 Web 管理"),
+    set_header(tr("设备控制台"),
                tr("最小集：任务 + 存储 + 配对 · 默认只监听局域网（本地预览）。"),
                tr("Web 端"));
+    connect(add_header_small_button(tr("返回我的设备"), icons::Id::ArrowUp), &QPushButton::clicked,
+            this, &NasWebPage::back_to_nodes_requested);
     refresh();
 }
 
