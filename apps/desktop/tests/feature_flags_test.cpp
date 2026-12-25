@@ -2899,6 +2899,37 @@ TEST(MainWindowFeatureFlags, SidebarRateFooterRightClickLandsOnAppearanceWithFoc
     ::MainWindowTestPeer::quit(window);
 }
 
+// UIP-036：自动发现关闭时隐藏筛选、禁用刷新、显示「开启发现」空态卡
+TEST(NearbyPageState, DiscoveryOffHidesTabsDisablesRefreshAndShowsEnableCard)
+{
+    falcon::desktop::NearbyPage page;
+    page.show();
+    settle(page);
+    auto* tabs = page.findChild<QWidget*>(QStringLiteral("nearbyTabsContainer"));
+    ASSERT_NE(tabs, nullptr);
+    auto* reload = page.findChild<QPushButton*>(QStringLiteral("nearbyReloadButton"));
+    ASSERT_NE(reload, nullptr);
+    auto* browse = page.findChild<QCheckBox*>(QStringLiteral("browseNearby"));
+    ASSERT_NE(browse, nullptr);
+    auto* status = page.findChild<QLabel*>(QStringLiteral("nearbyStatus"));
+    ASSERT_NE(status, nullptr);
+
+    // The page starts with discovery off (browse unchecked by default).
+    EXPECT_FALSE(browse->isChecked());
+    EXPECT_FALSE(tabs->isVisible()) << "关闭时应隐藏筛选 tabs";
+    EXPECT_FALSE(reload->isEnabled()) << "关闭时刷新钮禁用";
+    EXPECT_EQ(status->text(), QStringLiteral("自动发现已关闭"));
+    auto* enable = page.findChild<QPushButton*>(QStringLiteral("enableDiscoveryButton"));
+    ASSERT_NE(enable, nullptr) << "结果区应有「开启发现」空态卡按钮";
+    EXPECT_TRUE(enable->isVisible());
+
+    enable->click();
+    QApplication::processEvents();
+    EXPECT_TRUE(browse->isChecked()) << "「开启发现」应勾回自动发现";
+    EXPECT_TRUE(tabs->isVisible()) << "开启时筛选还原";
+    EXPECT_TRUE(reload->isEnabled()) << "开启时刷新钮还原";
+}
+
 TEST(MainWindowFeatureFlags, GlobalSearchFocusShowsEmptyHintAndLinkActionsAndBottomRow)
 {
     falcon::desktop::MainWindow window;

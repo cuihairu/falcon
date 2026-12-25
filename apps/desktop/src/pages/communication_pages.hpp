@@ -100,8 +100,12 @@ private:
     NearbyBrowser* browser_;
     QComboBox* networks_;
     QCheckBox* browse_;
+    QPushButton* reload_button_ = nullptr;
+    QWidget* tabs_container_ = nullptr;
     QLabel* status_;
     QVBoxLayout* devices_;
+    /// Discovery-off empty state: filter hidden, enable-in-place card
+    void show_discovery_off_state();
     QButtonGroup* tabs_;
 };
 } // namespace falcon::desktop

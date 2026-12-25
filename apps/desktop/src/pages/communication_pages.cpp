@@ -425,6 +425,8 @@ NearbyPage::NearbyPage(QWidget* parent) : QWidget(parent)
     manual->setMenu(menu);
     header->addWidget(manual);
     auto* reload = ui::button(tr("刷新"), this, "primaryButton");
+    reload->setObjectName("nearbyReloadButton");
+    reload_button_ = reload;
     browser_ = new NearbyBrowser(this);
     connect(reload, &QPushButton::clicked, this, [this] {
         reload_interfaces();
@@ -439,6 +441,7 @@ NearbyPage::NearbyPage(QWidget* parent) : QWidget(parent)
     auto* info = new QVBoxLayout;
     info->addWidget(ui::label(QSysInfo::machineHostName() + tr(" · 本机"), host, "workspaceStrong"));
     status_ = ui::label({}, host, "workspaceMeta");
+    status_->setObjectName("nearbyStatus");
     status_->setWordWrap(true);
     info->addWidget(status_);
     status->addLayout(info, 1);
@@ -462,12 +465,31 @@ NearbyPage::NearbyPage(QWidget* parent) : QWidget(parent)
     connect(browse_, &QCheckBox::toggled, this, [this](bool on) {
         if (!on) browser_->stop();
         else browser_->start(QNetworkInterface::interfaceFromIndex(networks_->currentData().toInt()));
+        refresh();
     });
     root->addWidget(host);
     tabs_ = new QButtonGroup(this);
-    root->addWidget(ui::tabs(tabs_, {tr("全部"), "Falcon", "LocalSend", tr("网络存储")}, this), 0, Qt::AlignLeft);
+    tabs_container_ = ui::tabs(tabs_, {tr("全部"), "Falcon", "LocalSend", tr("网络存储")}, this);
+    tabs_container_->setObjectName("nearbyTabsContainer");
+    root->addWidget(tabs_container_, 0, Qt::AlignLeft);
     connect(tabs_, &QButtonGroup::idClicked, this, &NearbyPage::refresh);
     devices_ = scrolling(root);
+}
+
+void NearbyPage::show_discovery_off_state()
+{
+    auto* frame = surface(this);
+    devices_->addWidget(frame);
+    auto* box = new QVBoxLayout(frame);
+    box->setContentsMargins(16, 22, 16, 22);
+    box->setSpacing(12);
+    box->addWidget(ui::label(tr("自动发现已关闭"), frame, "workspaceStrong"), 0, Qt::AlignCenter);
+    box->addWidget(ui::label(tr("开启后可发现同一局域网内的 Falcon 与 LocalSend 设备。"),
+                             frame, "workspaceMeta"), 0, Qt::AlignCenter);
+    auto* enable = ui::button(tr("开启发现"), this, "primaryButton");
+    enable->setObjectName("enableDiscoveryButton");
+    connect(enable, &QPushButton::clicked, this, [this] { browse_->setChecked(true); });
+    box->addWidget(enable, 0, Qt::AlignCenter);
 }
 
 void NearbyPage::showEvent(QShowEvent* event)
@@ -520,6 +542,17 @@ void NearbyPage::refresh()
         else falcon_devices.append(item);
     }
     emit candidates_changed(falcon_devices);
+    if (!browse_->isChecked()) {
+        // Discovery off (prototype nearby.js): hide the filter tabs, keep the
+        // refresh button out of reach and show the enable-in-place card.
+        status_->setText(tr("自动发现已关闭"));
+        tabs_container_->setVisible(false);
+        reload_button_->setEnabled(false);
+        show_discovery_off_state();
+        return;
+    }
+    tabs_container_->setVisible(true);
+    reload_button_->setEnabled(true);
     const auto status = browser_->status();
     if (!status.isEmpty() && !browser_->active()) {
         const QSignalBlocker blocker(browse_);
