@@ -125,9 +125,15 @@ void SettingsPage::set_float_size_preset(int preset)
 
 void SettingsPage::set_float_shape_compact(bool compact)
 {
+    // The combo is a hidden data model: a programmatic write must also move the
+    // segmented highlight. The signal blocker below skips the combo -> buttons
+    // sync, so check the button explicitly, like set_task_view_grid does.
+    const int index = compact ? 0 : 1;
+    if (float_shape_buttons_ && float_shape_buttons_->button(index))
+        float_shape_buttons_->button(index)->setChecked(true);
     if (!float_shape_combo_) return;
     const QSignalBlocker block(*float_shape_combo_);
-    float_shape_combo_->setCurrentIndex(compact ? 0 : 1);
+    float_shape_combo_->setCurrentIndex(index);
 }
 
 void SettingsPage::set_float_opacity_percent(int percent)

@@ -493,6 +493,29 @@ TEST(DiagnosticsSettingsPage, ResetToDefaultsEmitsSignalsAndPersistsGeneralAndPl
     EXPECT_EQ(reloaded.value(QStringLiteral("float_policy")).toInt(), 1);
 }
 
+// 形态分段：隐藏 combo 是数据模型，程序化 setter 也要同步高亮（UIP-018）
+TEST(DiagnosticsSettingsPage, FloatShapeSetterKeepsSegmentedHighlightInSync) {
+    falcon::desktop::SettingsPage page;
+
+    QList<QPushButton*> shape_buttons;
+    for (auto* button : page.findChildren<QPushButton*>(QStringLiteral("viewSegmentButton"))) {
+        if (button->text() == QStringLiteral("六边形紧凑")
+            || button->text() == QStringLiteral("长方形详情"))
+            shape_buttons.append(button);
+    }
+    ASSERT_EQ(shape_buttons.size(), 2) << "形态分段应有紧凑/详情两枚按钮";
+
+    page.set_float_shape_compact(true);
+    EXPECT_TRUE(shape_buttons.at(0)->isChecked()) << "紧凑态应高亮六边形紧凑";
+    EXPECT_FALSE(shape_buttons.at(1)->isChecked());
+    EXPECT_TRUE(page.is_float_shape_compact());
+
+    page.set_float_shape_compact(false);
+    EXPECT_FALSE(shape_buttons.at(0)->isChecked());
+    EXPECT_TRUE(shape_buttons.at(1)->isChecked()) << "详情态应高亮长方形详情";
+    EXPECT_FALSE(page.is_float_shape_compact());
+}
+
 int main(int argc, char** argv) {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QTemporaryDir config_root;
