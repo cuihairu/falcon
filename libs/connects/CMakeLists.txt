@@ -13,6 +13,7 @@ find_package(OpenSSL REQUIRED)
 
 add_library(falcon_connects
     src/connects.cpp
+    src/pairing_types.cpp
     src/identity.cpp
     src/discovery.cpp
     src/pairing.cpp
@@ -25,6 +26,11 @@ add_library(falcon_connects
     src/fetch_recovery.cpp
     src/devices/device_directory.cpp
 )
+# DLC-107f: the pairing/display helpers moved here still declare their types in
+# the protocols headers; include that tree privately (no target dependency).
+target_include_directories(falcon_connects PRIVATE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/../protocols/include>)
+
 add_library(Falcon::connects ALIAS falcon_connects)
 set_target_properties(falcon_connects PROPERTIES EXPORT_NAME connects)
 

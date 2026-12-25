@@ -7,6 +7,7 @@
 // ============================================================================
 
 #include "json_rpc_server_coverage_test_common.hpp"
+#include "rpc/connects_permission_store.hpp"
 
 #include <falcon/protocols/net/device_permission.hpp>
 
@@ -20,7 +21,7 @@ constexpr const char* kBoundFingerprint = "0123456789abcdef0123456789abcdef01234
 
 struct StrongIdentityRig {
     falcon::DownloadEngine engine;
-    falcon::net::DevicePermissionStore store;
+    falcon::daemon::rpc::ConnectsPermissionStore store;
     std::unique_ptr<JsonRpcServer> server;
     std::map<std::string, std::string> verified;  // claim 头值 → 指纹
     int verify_calls = 0;

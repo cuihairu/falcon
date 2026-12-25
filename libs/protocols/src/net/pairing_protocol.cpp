@@ -145,28 +145,6 @@ std::int64_t system_now_seconds()
 
 } // namespace
 
-std::string pairing_error_message(PairingError error)
-{
-    switch (error) {
-    case PairingError::kOk: return "ok";
-    case PairingError::kBadCodeFormat: return "pairing code format is invalid";
-    case PairingError::kNoLiveSession: return "no pairing session for this code";
-    case PairingError::kExpired: return "pairing code expired";
-    case PairingError::kAlreadyUsed: return "pairing code already used";
-    case PairingError::kAttemptsExhausted: return "too many failed attempts; code locked";
-    case PairingError::kAbortedByPeer: return "peer aborted the pairing";
-    case PairingError::kBadFrame: return "malformed protocol frame";
-    case PairingError::kBadVersion: return "protocol version mismatch";
-    case PairingError::kWrongState: return "unexpected frame for current pairing state";
-    case PairingError::kReplay: return "pairing session already finished";
-    case PairingError::kInvalidPoint: return "peer share is not a valid curve point";
-    case PairingError::kIdentitySharedSecret: return "shared secret collapsed to identity";
-    case PairingError::kConfirmationFailed: return "key confirmation failed (wrong code?)";
-    case PairingError::kIdentityRejected: return "peer identity signature rejected";
-    case PairingError::kCrypto: return "cryptographic operation failed";
-    }
-    return "unknown pairing error";
-}
 
 std::string normalize_pairing_code(const std::string& typed)
 {
@@ -183,102 +161,6 @@ std::string normalize_pairing_code(const std::string& typed)
 
 // ---------------------------------------------------------------------------
 // PairingCodeBoard
-// ---------------------------------------------------------------------------
-
-PairingCodeBoard::PairingCodeBoard()
-    : PairingCodeBoard(Policy{}, {})
-{
-}
-
-PairingCodeBoard::PairingCodeBoard(Policy policy, std::function<std::int64_t()> now)
-    : policy_(policy), now_(std::move(now))
-{
-    if (!now_) {
-        now_ = system_now_seconds;
-    }
-    if (policy_.ttl_seconds <= 0) {
-        policy_.ttl_seconds = 1;
-    }
-    if (policy_.max_attempts < 0) {
-        policy_.max_attempts = 0;
-    }
-}
-
-void PairingCodeBoard::issue(const std::string& code)
-{
-    const std::string normalized = normalize_pairing_code(code);
-    if (normalized.empty()) {
-        return;
-    }
-    Window window;
-    window.expires_at = now_() + policy_.ttl_seconds;
-    for (auto& entry : windows_) {
-        if (entry.first == normalized) {
-            entry.second = window; // re-issue refreshes the deadline
-            return;
-        }
-    }
-    windows_.emplace_back(normalized, window);
-}
-
-PairingError PairingCodeBoard::admit(const std::string& typed,
-                                     std::string& normalized_out) const
-{
-    const std::string normalized = normalize_pairing_code(typed);
-    if (normalized.empty()) {
-        return PairingError::kBadCodeFormat;
-    }
-    const Window* window = nullptr;
-    for (const auto& entry : windows_) {
-        if (entry.first == normalized) {
-            window = &entry.second;
-            break;
-        }
-    }
-    if (!window) {
-        return PairingError::kNoLiveSession;
-    }
-    if (window->used) {
-        return PairingError::kAlreadyUsed;
-    }
-    if (now_() > window->expires_at) {
-        return PairingError::kExpired;
-    }
-    if (window->failed_attempts >= policy_.max_attempts) {
-        return PairingError::kAttemptsExhausted;
-    }
-    normalized_out = normalized;
-    return PairingError::kOk;
-}
-
-void PairingCodeBoard::consume(const std::string& normalized)
-{
-    const std::string key = normalize_pairing_code(normalized);
-    for (auto& entry : windows_) {
-        if (entry.first == key) {
-            entry.second.used = true;
-            return;
-        }
-    }
-}
-
-void PairingCodeBoard::register_failure(const std::string& normalized)
-{
-    const std::string key = normalize_pairing_code(normalized);
-    for (auto& entry : windows_) {
-        if (entry.first == key) {
-            ++entry.second.failed_attempts;
-            return;
-        }
-    }
-}
-
-bool PairingCodeBoard::is_live(const std::string& normalized) const
-{
-    std::string ignored;
-    return admit(normalized, ignored) == PairingError::kOk;
-}
-
 // ---------------------------------------------------------------------------
 // PairingExchange
 // ---------------------------------------------------------------------------

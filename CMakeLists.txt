@@ -72,10 +72,8 @@ option(FALCON_ENABLE_HLS "Enable HLS/DASH protocol plugin" OFF)
 option(FALCON_ENABLE_PROTOCOLS_NET
     "Compile legacy interconnect implementations in falcon_protocols" ON)
 if(NOT FALCON_ENABLE_PROTOCOLS_NET)
-    if(FALCON_BUILD_DAEMON)
-        message(STATUS "Legacy protocols net sources are disabled; skipping daemon")
-        set(FALCON_BUILD_DAEMON OFF CACHE BOOL "Build daemon service" FORCE)
-    endif()
+    # DLC-107f: the daemon no longer needs the legacy interconnect sources
+    # (identity/pairing/NAT/groups/permissions moved to Falcon::connects).
     if(FALCON_BUILD_SWARMD)
         message(STATUS "Legacy protocols net sources are disabled; skipping swarmd")
         set(FALCON_BUILD_SWARMD OFF CACHE BOOL "Build swarm rendezvous service" FORCE)

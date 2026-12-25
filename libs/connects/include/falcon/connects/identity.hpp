@@ -37,6 +37,10 @@ struct IdentityLoadResult {
  */
 bool load_or_create_identity(const std::string& path, IdentityLoadResult& out);
 
+/// Rebuild an identity from a fixed 32-byte seed (deterministic tests).
+bool identity_from_seed(const std::array<std::uint8_t, kIdentityKeyBytes>& seed,
+                        DeviceIdentity& out);
+
 /// Ed25519 签名（消息任意字节 → 64 字节签名）。
 bool identity_sign(const DeviceIdentity& id, const std::uint8_t* message,
                    std::size_t message_size,

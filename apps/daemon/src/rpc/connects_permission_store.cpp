@@ -2,6 +2,7 @@
 
 #include <cctype>
 #include <chrono>
+#include <random>
 #include <stdexcept>
 
 namespace falcon::daemon::rpc {
@@ -48,6 +49,18 @@ ConnectsPermissionStore::ConnectsPermissionStore(std::function<std::int64_t()> n
                  })
     , roster_(falcon::connects::GroupPublicKey{})
 {
+    // Drop-in for the legacy store: issue with a per-instance random identity
+    // until the owner injects its persistent one via set_identity().
+    std::array<std::uint8_t, 32> seed{};
+    for (auto& byte : seed) {
+        byte = static_cast<std::uint8_t>(std::random_device{}() & 0xff);
+    }
+    falcon::connects::DeviceIdentity identity;
+    if (falcon::connects::identity_from_seed(seed, identity)) {
+        identity_ = identity;
+        roster_ = falcon::connects::GroupRoster(identity.public_key);
+        roster_.bootstrap({identity.public_key});
+    }
 }
 
 void ConnectsPermissionStore::set_identity(falcon::connects::DeviceIdentity identity)

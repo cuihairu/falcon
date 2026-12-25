@@ -130,6 +130,12 @@ bool write_atomic(const std::string& path, const std::string& text) {
 
 }  // namespace
 
+bool identity_from_seed(const std::array<std::uint8_t, kIdentityKeyBytes>& seed,
+                        DeviceIdentity& out) {
+    out.secret_key = seed;
+    return keypair_from_seed(seed, out.public_key);
+}
+
 bool load_or_create_identity(const std::string& path, IdentityLoadResult& out) {
     if (!generate_identity(out.identity)) {
         out.note = "RAND_bytes / keypair generation failed";

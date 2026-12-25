@@ -199,6 +199,9 @@ endif()
 target_link_libraries(falcon_protocols
     PUBLIC
         falcon_core
+        # DLC-107f: pairing/display helpers moved to connects so callers build
+        # without FALCON_ENABLE_PROTOCOLS_NET.
+        Falcon::connects
 )
 
 if(CURL_FOUND)

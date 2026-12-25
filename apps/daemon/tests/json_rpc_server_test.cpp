@@ -1,6 +1,7 @@
 #include "rpc/json_rpc_server.hpp"
 #include "rpc/browse_service.hpp"  // Web 端目录浏览（todo NAS-011）
 #include "rpc/pairing_service.hpp"
+#include "rpc/connects_permission_store.hpp"
 
 #include <falcon/connects/pairing.hpp>
 #include <falcon/connects/pairing_codec.hpp> // Web 端设备配对（todo NAS-012）
@@ -1198,9 +1199,9 @@ namespace {
 falcon::net::PairingIdentityKey test_initiator_identity(uint8_t seed_byte) {
     std::array<uint8_t, 32> seed{};
     seed.fill(seed_byte);
-    falcon::net::DeviceIdentity id;
-    if (!falcon::net::ed25519_keypair_from_seed(seed, id)) {
-        ADD_FAILURE() << "ed25519_keypair_from_seed failed";
+    falcon::connects::DeviceIdentity id;
+    if (!falcon::connects::identity_from_seed(seed, id)) {
+        ADD_FAILURE() << "identity_from_seed failed";
     }
     falcon::net::PairingIdentityKey key;
     key.public_key = id.public_key;
@@ -2705,7 +2706,7 @@ TEST(JsonRpcServerTransferTest, InboundAuthorizerDeniesUngrantedSender) {
     const auto recv_dir = tmp / "received";
     const auto src = make_random_file(tmp / "src", "denied.bin", 64 * 1024);
 
-    falcon::net::DevicePermissionStore grants;  // 空表 = 全部默认拒绝
+    falcon::daemon::rpc::ConnectsPermissionStore grants;  // 空表 = 全部默认拒绝
     falcon::daemon::rpc::TransferService::Config scfg;
     scfg.chunk_size = 16 * 1024;
     falcon::daemon::rpc::TransferService::Config rcfg;
@@ -2748,7 +2749,7 @@ TEST(JsonRpcServerTransferTest, InboundAuthorizerAllowsGrantedSender) {
     const auto src = make_random_file(tmp / "src", "granted.bin", 200 * 1024);
     const std::string expect_sha = file_sha256(src);
 
-    falcon::net::DevicePermissionStore grants;
+    falcon::daemon::rpc::ConnectsPermissionStore grants;
     falcon::daemon::rpc::TransferService::Config scfg;
     scfg.chunk_size = 32 * 1024;
     falcon::daemon::rpc::TransferService::Config rcfg;
@@ -2792,7 +2793,7 @@ TEST(JsonRpcServerTransferTest, InboundAuthorizerRevokedSenderRejectedAgain) {
     const auto recv_dir = tmp / "received";
     const auto src = make_random_file(tmp / "src", "gated.bin", 96 * 1024);
 
-    falcon::net::DevicePermissionStore grants;
+    falcon::daemon::rpc::ConnectsPermissionStore grants;
     falcon::daemon::rpc::TransferService::Config scfg;
     scfg.chunk_size = 16 * 1024;
     falcon::daemon::rpc::TransferService::Config rcfg;
@@ -2870,7 +2871,7 @@ TEST(JsonRpcServerTransferTest, ForgedOfferWithoutGrantRefusedBeforeState) {
     std::filesystem::remove_all(tmp);
     const auto recv_dir = tmp / "received";
 
-    falcon::net::DevicePermissionStore grants;  // 空表
+    falcon::daemon::rpc::ConnectsPermissionStore grants;  // 空表
     falcon::daemon::rpc::TransferService::Config scfg;
     falcon::daemon::rpc::TransferService::Config rcfg;
     rcfg.save_dir = recv_dir.generic_string();
@@ -3279,7 +3280,7 @@ public:
 /// device()）预授哪个家族；browse_service 可空（浏览面用例注入）
 struct CapabilityGateRig {
     falcon::DownloadEngine engine;
-    falcon::net::DevicePermissionStore store;
+    falcon::daemon::rpc::ConnectsPermissionStore store;
     std::unique_ptr<falcon::daemon::rpc::JsonRpcServer> server;
 
     CapabilityGateRig(bool grant_nas, bool grant_browse,
