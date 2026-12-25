@@ -691,7 +691,7 @@ private:
     static std::string cleanup_title(std::string title) {
         const std::vector<std::string> suffixes = {
             "百度网盘", "阿里云盘", "夸克网盘", "腾讯微云", "115网盘",
-            "PikPak", "MEGA", "Google Drive", "OneDrive", "Dropbox"
+            "PikPak", "MEGA", "Google Drive", "OneDrive", "Dropbox", "pCloud", "Nextcloud"
         };
         for (const auto& suffix : suffixes) {
             const size_t pos = title.find(suffix);
@@ -1097,12 +1097,127 @@ private:
     std::map<std::string, size_t> quota_info_;
 };
 
+// pCloud 插件实现（HTTP/JSON REST，鉴权用 OAuth token）
+class PcloudPlugin : public LightweightCloudPluginBase {
+public:
+    std::string platform_name() const override { return "Pcloud"; }
+    std::string platform_display_name() const override { return "pCloud"; }
+    CloudPlatform platform_type() const override { return CloudPlatform::Pcloud; }
+    bool can_handle(const std::string& url) const override {
+        return CloudLinkDetector::detect_platform(url) == CloudPlatform::Pcloud;
+    }
+
+    bool authenticate(const std::string& token) override {
+        if (token.empty()) return false;
+        const auto body = HttpClient::get(
+            "https://api.pcloud.com/userinfo",
+            {{"Authorization", "Bearer " + token}, {"Accept", "application/json"}});
+        if (body.empty()) return false;
+#ifdef HAVE_NLOHMANN_JSON
+        try {
+            const auto payload = json::parse(body);
+            if (!payload.contains("result") || payload.at("result").get<int>() != 0) return false;
+            if (!payload.contains("email")) return false;
+            auth_token_ = token;
+            user_info_.clear();
+            user_info_["email"] = payload.at("email").get<std::string>();
+            if (payload.contains("userid")) user_info_["user_id"] =
+                std::to_string(payload.at("userid").get<long long>());
+            quota_info_.clear();
+            if (payload.contains("usedquota")) quota_info_["used"] = payload.at("usedquota").get<size_t>();
+            if (payload.contains("quota")) quota_info_["total"] = payload.at("quota").get<size_t>();
+            return true;
+        } catch (...) {
+            return false;
+        }
+#else
+        return false;
+#endif
+    }
+
+    std::map<std::string, std::string> get_user_info() override {
+        if (user_info_.empty()) return {{"platform", platform_name()}, {"status", "anonymous"}};
+        return user_info_;
+    }
+
+    std::map<std::string, size_t> get_quota_info() override {
+        return quota_info_.empty() ? std::map<std::string, size_t>{{"used", 0}, {"total", 0}} : quota_info_;
+    }
+
+    std::string get_download_url(const std::string& file_id,
+                                 const CloudDownloadOptions& options = {}) override {
+        const std::string token = options.auth_token.empty() ? auth_token_ : options.auth_token;
+        if (token.empty() || file_id.empty()) return direct_download_url({}, file_id);
+        const auto body = HttpClient::get(
+            "https://api.pcloud.com/getfilelink?fileid=" + url_encode(file_id),
+            {{"Authorization", "Bearer " + token}, {"Accept", "application/json"}});
+#ifdef HAVE_NLOHMANN_JSON
+        try {
+            const auto payload = json::parse(body);
+            if (payload.contains("result") && payload.at("result").get<int>() == 0 &&
+                payload.contains("hosts") && payload.at("hosts").is_array() &&
+                payload.at("hosts").size() > 0 && payload.contains("path")) {
+                return "https://" + payload.at("hosts")[0].get<std::string>() + payload.at("path").get<std::string>();
+            }
+        } catch (...) {
+            return {};
+        }
+#else
+        (void)body;
+#endif
+        return {};
+    }
+protected:
+    std::string direct_download_url(const std::string&, const std::string&) const override {
+        // pCloud 分享页（u.pc.cd 短链 / publink show）返回的是 HTML 页面，
+        // 文件实体需经 /getpublinkdownload 或登录态 API 换取，故不产出直链。
+        return {};
+    }
+
+    std::string resolve_hint() const override {
+        return "pCloud 分享页不是文件实体，需登录态调用 /getpublinkdownload 获取直链";
+    }
+
+private:
+    std::string auth_token_;
+    std::map<std::string, std::string> user_info_;
+    std::map<std::string, size_t> quota_info_;
+};
+
 } // namespace falcon
 
 // ============================================================================
 // SPI 工厂：由 spi_entry.cpp 调用，创建默认插件集合
 // ============================================================================
 namespace falcon {
+
+// Nextcloud 插件实现：公共分享链接直接可下载（/download 后缀），
+// 私有文件走 WebDAV（账号+应用密码经宿主 HTTP 面，当前版本仅做分享链接直链）。
+class NextcloudPlugin : public LightweightCloudPluginBase {
+public:
+    std::string platform_name() const override { return "Nextcloud"; }
+    std::string platform_display_name() const override { return "Nextcloud"; }
+    CloudPlatform platform_type() const override { return CloudPlatform::Nextcloud; }
+    bool can_handle(const std::string& url) const override {
+        return CloudLinkDetector::detect_platform(url) == CloudPlatform::Nextcloud;
+    }
+protected:
+    std::string direct_download_url(const std::string& share_url,
+                                    const std::string& file_id) const override {
+        if (share_url.empty() || file_id.empty()) return {};
+        // Nextcloud public share: appending /download yields the file body directly.
+        std::string base = share_url;
+        const size_t query_pos = base.find('?');
+        if (query_pos != std::string::npos) base.erase(query_pos);
+        while (!base.empty() && base.back() == '/') base.pop_back();
+        if (base.size() >= 9 && base.compare(base.size() - 9, 9, "/download") == 0) return base;
+        return base + "/download";
+    }
+
+    std::string resolve_hint() const override {
+        return "Nextcloud 公共分享链接可直接下载；私有文件需 WebDAV 凭据";
+    }
+};
 
 std::vector<std::unique_ptr<ICloudStoragePlugin>> create_default_cloud_plugins() {
     std::vector<std::unique_ptr<ICloudStoragePlugin>> plugins;
@@ -1118,6 +1233,8 @@ std::vector<std::unique_ptr<ICloudStoragePlugin>> create_default_cloud_plugins()
     plugins.push_back(std::make_unique<OneDrivePlugin>());
     plugins.push_back(std::make_unique<DropboxPlugin>());
     plugins.push_back(std::make_unique<YandexDiskPlugin>());
+    plugins.push_back(std::make_unique<PcloudPlugin>());
+    plugins.push_back(std::make_unique<NextcloudPlugin>());
     return plugins;
 }
 

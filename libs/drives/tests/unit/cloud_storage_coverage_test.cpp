@@ -952,12 +952,12 @@ ICloudStoragePlugin* find_plugin_by_name(CloudStorageManager& manager,
 TEST(CloudStorageCovTest, PluginsAccessorReturnsAllInRegistrationOrder) {
     CloudStorageManager manager;
 
-    ASSERT_EQ(manager.plugins().size(), 12u);
+    ASSERT_EQ(manager.plugins().size(), 14u);
     EXPECT_EQ(manager.plugins().front()->platform_name(), "LanzouCloud");
-    EXPECT_EQ(manager.plugins().back()->platform_name(), "YandexDisk");
+    EXPECT_EQ(manager.plugins().back()->platform_name(), "Nextcloud");
 
     manager.register_plugin(std::make_unique<CovKnownTypePlugin>());
-    ASSERT_EQ(manager.plugins().size(), 13u);
+    ASSERT_EQ(manager.plugins().size(), 15u);
     EXPECT_EQ(manager.plugins().back()->platform_name(), "CovKnown");
 }
 

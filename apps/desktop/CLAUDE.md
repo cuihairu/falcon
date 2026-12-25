@@ -157,7 +157,7 @@ URL 检测器，支持：
 - 标准协议（HTTP/HTTPS/FTP）
 - 磁力链接（Magnet）
 - 私有协议（Thunder/Flashget/ED2K）
-- 云盘链接（13 平台，识别/文件名/展示名全部委托 drives 层
+- 云盘链接（15 平台，识别/文件名/展示名全部委托 drives 层
   `CloudLinkDetector`——UI 侧只保留 UrlProtocol↔CloudPlatform 映射，
   识别规则唯一事实源在 drives）
 

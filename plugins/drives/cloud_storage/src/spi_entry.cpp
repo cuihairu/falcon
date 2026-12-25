@@ -32,7 +32,7 @@ namespace {
 using falcon::abi::copy;
 
 /** 与 create_default_cloud_plugins() 的返回顺序一一对应。 */
-constexpr uint32_t kPluginCount = 12;
+constexpr uint32_t kPluginCount = 14;
 
 uint32_t to_abi_platform(falcon::CloudPlatform platform) {
     switch (platform) {
@@ -49,6 +49,8 @@ uint32_t to_abi_platform(falcon::CloudPlatform platform) {
         case falcon::CloudPlatform::OneDrive:     return FALCON_CLOUD_ONEDRIVE;
         case falcon::CloudPlatform::Dropbox:      return FALCON_CLOUD_DROPBOX;
         case falcon::CloudPlatform::YandexDisk:   return FALCON_CLOUD_YANDEX;
+        case falcon::CloudPlatform::Pcloud:       return FALCON_CLOUD_PCLOUD;
+        case falcon::CloudPlatform::Nextcloud:    return FALCON_CLOUD_NEXTCLOUD;
         default:                                  return FALCON_CLOUD_UNKNOWN;
     }
 }
@@ -214,6 +216,11 @@ uint32_t FALCON_CALL service_plugin_count(void*) {
 
 falcon_drive_plugin* FALCON_CALL service_create_plugin(void*, uint32_t index,
                                                        const falcon_host_api* host) {
+    // 插件内部 HTTP 走进程级宿主表槽位，该槽位在入口宏注入一次；宿主可能在
+    // 运行期换表（或测试注入 mock 宿主），每次创建实例时重新同步，避免新
+    // 实例继续用旧表发请求。
+    if (host) ::falcon::set_cloud_host_api(host);
+
     auto plugins = falcon::create_default_cloud_plugins();
     if (index >= plugins.size()) return nullptr;
 

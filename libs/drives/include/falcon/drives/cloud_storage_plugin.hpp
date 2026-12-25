@@ -48,7 +48,9 @@ enum class CloudPlatform {
     GoogleDrive,     // Google Drive
     OneDrive,        // OneDrive
     Dropbox,         // Dropbox
-    YandexDisk       // Yandex Disk
+    YandexDisk,      // Yandex Disk
+    Pcloud,          // pCloud
+    Nextcloud        // Nextcloud (WebDAV)
 };
 
 /**

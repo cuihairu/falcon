@@ -138,7 +138,9 @@ typedef enum falcon_cloud_platform {
     FALCON_CLOUD_GOOGLE = 10,
     FALCON_CLOUD_ONEDRIVE = 11,
     FALCON_CLOUD_DROPBOX = 12,
-    FALCON_CLOUD_YANDEX = 13
+    FALCON_CLOUD_YANDEX = 13,
+    FALCON_CLOUD_PCLOUD = 14,
+    FALCON_CLOUD_NEXTCLOUD = 15
 } falcon_cloud_platform;
 
 typedef struct falcon_cloud_file {

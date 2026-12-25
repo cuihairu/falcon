@@ -52,6 +52,7 @@ if(FALCON_ENABLE_CLOUD_STORAGE)
         unit/cloud_storage_test.cpp
         unit/cloud_storage_coverage_test.cpp
         unit/cloud_storage_coverage_test_part2.cpp
+        unit/cloud_storage_provider_test.cpp
     )
 endif()
 

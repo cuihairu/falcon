@@ -52,6 +52,9 @@ void CloudLinkDetector::init_patterns() {
         {CloudPlatform::Dropbox, R"(https?://dl\.dropboxusercontent\.com/s/[a-zA-Z0-9]+/[^\s]+)"},
         {CloudPlatform::YandexDisk, R"(https?://disk\.yandex\.ru/d/[a-zA-Z0-9]+/[^\s]+)"},
         {CloudPlatform::YandexDisk, R"(https?://yadi\.sk/d/[a-zA-Z0-9]+/[^\s]+)"},
+        {CloudPlatform::Pcloud, R"(https?://u\.pc\.cd/[a-zA-Z0-9]+)"},
+        {CloudPlatform::Pcloud, R"(https?://my\.pcloud\.com/publink/show\?code=[a-zA-Z0-9_-]+)"},
+        {CloudPlatform::Nextcloud, R"(https?://[^/]+/s/[a-zA-Z0-9]+(/download)?/?$)"},
     };
 
     for (const auto& entry : kPatterns) {
@@ -87,6 +90,8 @@ std::string CloudLinkDetector::platform_display_name(CloudPlatform platform) {
         case CloudPlatform::OneDrive:      return "OneDrive";
         case CloudPlatform::Dropbox:       return "Dropbox";
         case CloudPlatform::YandexDisk:    return "Yandex Disk";
+        case CloudPlatform::Pcloud:        return "pCloud";
+        case CloudPlatform::Nextcloud:     return "Nextcloud";
         default:                           return "Unknown";
     }
 }
@@ -143,6 +148,18 @@ std::string CloudLinkDetector::extract_file_id(const std::string& url, CloudPlat
         }
         case CloudPlatform::YandexDisk: {
             std::regex pattern(R"(/d/([a-zA-Z0-9]+))");
+            std::smatch match;
+            if (std::regex_search(url, match, pattern)) id = match[1].str();
+            break;
+        }
+        case CloudPlatform::Pcloud: {
+            std::regex pattern(R"((?:\.pc\.cd/|[?&]code=)([a-zA-Z0-9_-]+))");
+            std::smatch match;
+            if (std::regex_search(url, match, pattern)) id = match[1].str();
+            break;
+        }
+        case CloudPlatform::Nextcloud: {
+            std::regex pattern(R"(/s/([a-zA-Z0-9]+))");
             std::smatch match;
             if (std::regex_search(url, match, pattern)) id = match[1].str();
             break;

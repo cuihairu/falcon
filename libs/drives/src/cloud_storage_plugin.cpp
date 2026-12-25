@@ -32,6 +32,8 @@ CloudPlatform to_cpp_platform(uint32_t value) {
         case FALCON_CLOUD_ONEDRIVE: return CloudPlatform::OneDrive;
         case FALCON_CLOUD_DROPBOX:  return CloudPlatform::Dropbox;
         case FALCON_CLOUD_YANDEX:   return CloudPlatform::YandexDisk;
+        case FALCON_CLOUD_PCLOUD:   return CloudPlatform::Pcloud;
+        case FALCON_CLOUD_NEXTCLOUD: return CloudPlatform::Nextcloud;
         default:                    return CloudPlatform::Unknown;
     }
 }
