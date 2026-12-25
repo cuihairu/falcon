@@ -761,7 +761,15 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
             params.is_array() && params.size() > 1 && params[1].is_string()
                 ? params[1].get<std::string>()
                 : std::string{};
-        if (!transfer_transport_->accept_inbound(sender, frame)) {
+        // LAN-002: the HTTP layer appends the verified device identity as a
+        // third param when the strong identity gate is set; it binds the
+        // reply route to the ledger instead of the self-reported base.
+        const std::string verified_device =
+            params.is_array() && params.size() > 2 && params[2].is_string()
+                ? params[2].get<std::string>()
+                : std::string{};
+        if (!transfer_transport_->accept_inbound(sender, frame,
+                                                 verified_device)) {
             return DispatchFailure{-32602, "Invalid params: not a transfer frame"};
         }
         return json{{"accepted", true}};

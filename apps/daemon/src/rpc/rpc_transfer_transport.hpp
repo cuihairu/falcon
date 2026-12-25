@@ -69,9 +69,12 @@ public:
 
     /// 入站帧（json_rpc_server falcon.transferFrame 分派）：登记回帧
     /// 路由（transfer id → 发送侧自报基址）后投入站汇。帧形状非法返回
-    /// false（分派层回 -32602）
+    /// false（分派层回 -32602）。verified_device_id 非空时（LAN-002，
+    /// 强身份门验签通过）路由按已验身份绑定：回帧寻址只信台账解析，
+    /// 自报基址不再作为寻址依据。
     bool accept_inbound(const std::string& sender_endpoint,
-                        const std::vector<std::uint8_t>& frame);
+                        const std::vector<std::uint8_t>& frame,
+                        const std::string& verified_device_id = {});
 
     /// 测试缝：该 transfer id 的出站路由是否已登记
     bool has_route(const std::string& id) const;
@@ -80,10 +83,16 @@ private:
     /// true = 帧已交给对端 RPC（result 形状）；false = 无路由/无泵/对端回 error
     bool send_frame(const std::vector<std::uint8_t>& frame);
 
+    struct Route {
+        std::string endpoint;    ///< 对端基址（submit 侧台账或入站自报）
+        std::string device_id;   ///< 已验设备身份（verified=true 时寻址键）
+        bool verified = false;   ///< true = 回帧只信台账解析，不信自报基址
+    };
+
     Deps deps_;
     TransferTransport transport_;
     mutable std::mutex mutex_;
-    std::map<std::string, std::string> routes_;  ///< transfer id → 对端基址
+    std::map<std::string, Route> routes_;  ///< transfer id → 出站路由
 };
 
 } // namespace falcon::daemon::rpc

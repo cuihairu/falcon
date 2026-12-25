@@ -345,6 +345,7 @@ add_executable(falcon_daemon_rpc_coverage_tests
     connection_fallback_test.cpp
     account_device_store_test.cpp
     json_rpc_p2sp_integration_test.cpp
+    transfer_identity_route_test.cpp
 )
 
 target_link_libraries(falcon_daemon_rpc_coverage_tests

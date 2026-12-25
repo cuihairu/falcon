@@ -1193,6 +1193,32 @@ JsonRpcServer::HttpResponse JsonRpcServer::handle_jsonrpc(
             return resp;
         }
 
+        // Trusted transfer interface (LAN-002 prerequisite): with the strong
+        // identity verifier set, falcon.transferFrame must arrive with a
+        // valid signed claim. The verified device fingerprint is appended to
+        // params so the dispatch layer can bind the reply route to the
+        // verified identity instead of the sender's self-reported base.
+        if (method == "falcon.transferFrame") {
+            const auto strong = strong_identity_verifier();
+            if (strong) {
+                std::string identity =
+                    peer_device.empty() ? std::string{} : strong(peer_device);
+                if (account_devices_ && !account_devices_->contains(identity)) {
+                    identity.clear();
+                }
+                if (identity.empty()) {
+                    FALCON_LOG_WARN_STREAM(
+                        "JSON-RPC refused (unauthorized): method=" << method
+                        << " verified_device=<absent>");
+                    resp.body = detail::make_error(
+                        id, -32002,
+                        "Device unauthorized for this operation").dump();
+                    return resp;
+                }
+                if (params.is_array()) params.push_back(identity);
+            }
+        }
+
         auto outcome = dispatch_rpc(method, params);
         if (std::holds_alternative<DispatchFailure>(outcome)) {
             const auto& err = std::get<DispatchFailure>(outcome);

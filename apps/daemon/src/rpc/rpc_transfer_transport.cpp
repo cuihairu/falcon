@@ -32,19 +32,22 @@ void RpcTransferTransport::observe_submit(const std::string& id,
     if (!deps_.resolve_endpoint) return;
     const std::string endpoint = deps_.resolve_endpoint(device_id);
     std::lock_guard<std::mutex> lock(mutex_);
-    routes_[id] = endpoint;
+    routes_[id] = Route{endpoint, {}, false};
 }
 
 bool RpcTransferTransport::accept_inbound(
     const std::string& sender_endpoint,
-    const std::vector<std::uint8_t>& frame) {
+    const std::vector<std::uint8_t>& frame,
+    const std::string& verified_device_id) {
     std::uint8_t type = 0;
     nlohmann::json body;
     std::vector<std::uint8_t> payload;
     if (!parse_transfer_frame(frame, type, body, payload)) return false;
     if (body.is_object() && body.contains("id") && body["id"].is_string()) {
         std::lock_guard<std::mutex> lock(mutex_);
-        routes_[body["id"].get<std::string>()] = sender_endpoint;
+        routes_[body["id"].get<std::string>()] =
+            Route{sender_endpoint, verified_device_id,
+                  !verified_device_id.empty()};
     }
     if (deps_.inbound_sink) deps_.inbound_sink(frame);
     return true;
@@ -73,7 +76,15 @@ bool RpcTransferTransport::send_frame(
         std::lock_guard<std::mutex> lock(mutex_);
         auto it = routes_.find(body["id"].get<std::string>());
         if (it == routes_.end()) return false;
-        endpoint = it->second;
+        // Verified inbound route (LAN-002): the reply goes to the ledger
+        // address of the verified device, never to the self-reported base.
+        if (it->second.verified && !it->second.device_id.empty()) {
+            endpoint = deps_.resolve_endpoint
+                           ? deps_.resolve_endpoint(it->second.device_id)
+                           : std::string{};
+        } else {
+            endpoint = it->second.endpoint;
+        }
     }
     if (endpoint.empty() || !deps_.post_frame) return false;
     const RpcDispatchOutcome response =
