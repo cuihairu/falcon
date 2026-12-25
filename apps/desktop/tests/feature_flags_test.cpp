@@ -715,6 +715,19 @@ TEST(Workspace, ShareManagementScopeUntilAndTabs)
     QSettings().remove(items_key);
 }
 
+TEST(SettingsNavigation, ShowConnectionSettingsChecksConnectionCategory)
+{
+    falcon::desktop::SettingsPage page;
+    settle(page);
+    page.show_connection_settings();
+    QPushButton* connection = nullptr;
+    for (auto* b : page.findChildren<QPushButton*>("settingsCategory")) {
+        if (b->text() == QStringLiteral("网络连接")) connection = b;
+    }
+    ASSERT_NE(connection, nullptr);
+    EXPECT_TRUE(connection->isChecked());
+}
+
 TEST(Workspace, SettingsSearchAndDirectNavigation)
 {
     falcon::desktop::SettingsPage page;

@@ -276,6 +276,12 @@ void MainWindow::setup_ui()
     main_layout->addWidget(status_bar_);
     connect(status_bar_, &StatusBar::rateClicked, this, &MainWindow::edit_rate_limit);
     connect(status_bar_, &StatusBar::pageRequested, this, [this](const QString& key) {
+        // UIP-004: engine entry lands on the Connection settings category.
+        if (key == "settings-connection") {
+            content_stack_->setCurrentIndex(PAGE_SETTINGS);
+            settings_page_->show_connection_settings();
+            return;
+        }
         if (key == "seeding" || key == "active-uploads") open_workspace_page(key);
         else side_bar_->activate_page(key);
     });

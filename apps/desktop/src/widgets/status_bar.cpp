@@ -77,7 +77,14 @@ void StatusBar::setup_ui()
     shares_->setIcon(icons::themed(icons::Id::Link, icons::ColorRole::TextSecondary));
     devices_ = item("devices", tr("我的设备"), "nas-nodes");
     devices_->setIcon(icons::themed(icons::Id::Devices, icons::ColorRole::TextSecondary));
-    engine_ = item("engine", tr("本地引擎"), "settings");
+    engine_ = item("engine", tr("本地引擎"), "settings-connection");
+    // UIP-004: live status dot next to the engine entry, recolored by MainWindow
+    // with the semantic success/danger token of the daemon connection state.
+    engine_dot_ = new QLabel(this);
+    engine_dot_->setObjectName("engineStatusDot");
+    engine_dot_->setText(QStringLiteral("\u25CF"));
+    engine_dot_->setStyleSheet(QStringLiteral("background: transparent; border: none;"));
+    main_layout_->addWidget(engine_dot_);
     auto* more = item({}, "•••");
     more->setAccessibleName(tr("自定义状态栏"));
     connect(more, &QPushButton::clicked, this, [this, more] {
@@ -89,7 +96,7 @@ void StatusBar::setup_ui()
             auto* action = menu.addAction(labels.at(i));
             action->setCheckable(true);
             const auto key = "desktop/status/" + keys.at(i);
-            action->setChecked(QSettings().value(key, i < 6).toBool());
+            action->setChecked(QSettings().value(key, i <= 6).toBool());
             connect(action, &QAction::toggled, this, [this, key](bool enabled) {
                 QSettings().setValue(key, enabled);
                 sync_visibility();
@@ -132,6 +139,14 @@ void StatusBar::set_engine(bool remote)
     engine_->setText(remote ? tr("远程引擎") : tr("本地引擎"));
 }
 
+void StatusBar::set_engine_online(bool online, const QColor& color)
+{
+    engine_dot_->setProperty("engineStatus", online ? "online" : "offline");
+    engine_dot_->setStyleSheet(
+        QStringLiteral("color: %1; background: transparent; border: none; font-size: 9px;")
+            .arg(color.name()));
+}
+
 void StatusBar::set_groups_enabled(bool devices, bool account)
 {
     devices_enabled_ = devices;
@@ -160,7 +175,7 @@ void StatusBar::set_status_chips(int running, int done, int warn, int failed)
         if (counts[i] > 0) {
             status_chips_[i]->setText(
                 QStringLiteral("● %1 %2").arg(names[i]).arg(counts[i]));
-            status_chips_[i]->setVisible(QSettings().value("desktop/status/states", false).toBool());
+            status_chips_[i]->setVisible(QSettings().value("desktop/status/states", true).toBool());
         } else {
             status_chips_[i]->clear();
             status_chips_[i]->hide();

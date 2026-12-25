@@ -97,6 +97,31 @@ TEST(StatusBarChips, ChipHidesAgainWhenCountDropsToZero)
     EXPECT_FALSE(running->isVisible());
 }
 
+TEST(StatusBarChips, EngineButtonRequestsConnectionSettingsAndDotFollowsColor)
+{
+    StatusBar bar;
+    QString page;
+    QObject::connect(&bar, &StatusBar::pageRequested,
+                     [&page](const QString& key) { page = key; });
+    auto* engine = bar.findChild<QPushButton*>("statusAction", Qt::FindDirectChildrenOnly);
+    engine = nullptr;
+    for (auto* b : bar.findChildren<QPushButton*>("statusAction")) {
+        if (b->property("section").toString() == QLatin1String("engine")) engine = b;
+    }
+    ASSERT_NE(engine, nullptr);
+    engine->click();
+    EXPECT_EQ(page, QStringLiteral("settings-connection"));
+
+    auto* dot = bar.findChild<QLabel*>("engineStatusDot");
+    ASSERT_NE(dot, nullptr);
+    bar.set_engine_online(true, QColor("#46a758"));
+    EXPECT_EQ(dot->property("engineStatus").toString(), QStringLiteral("online"));
+    EXPECT_TRUE(dot->styleSheet().contains(QStringLiteral("#46a758")));
+    bar.set_engine_online(false, QColor("#e5484d"));
+    EXPECT_EQ(dot->property("engineStatus").toString(), QStringLiteral("offline"));
+    EXPECT_TRUE(dot->styleSheet().contains(QStringLiteral("#e5484d")));
+}
+
 } // namespace falcon::desktop
 
 // QApplication 级 main（无显示环境回落 offscreen），与 page/theme 测试同口径

@@ -221,6 +221,11 @@ void SettingsPage::show_search_engines()
     if (engines_category_) engines_category_->click();
 }
 
+void SettingsPage::show_connection_settings()
+{
+    if (connection_category_) connection_category_->click();
+}
+
 void SettingsPage::setup_ui()
 {
     auto* main_layout = new QVBoxLayout(this);
@@ -274,6 +279,7 @@ void SettingsPage::setup_ui()
         button->setCheckable(true);
         group->addButton(button, i);
         if (sections[i].first == tr("资源站")) engines_category_ = button;
+        if (sections[i].first == tr("网络连接")) connection_category_ = button;
         nav->addWidget(button);
         for (auto* card : sections[i].second) scroll_layout->addWidget(card);
     }

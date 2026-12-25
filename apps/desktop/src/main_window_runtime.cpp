@@ -1329,6 +1329,13 @@ void MainWindow::on_tasks_refreshed(const std::vector<falcon::daemon::rpc::TaskS
         }
         status_bar_->set_upload_counts(uploading, seeding);
         status_bar_->set_engine(active_daemon_config_ && !daemon_is_loopback());
+        {
+            // UIP-004: dot reflects whether the daemon backend is in use.
+            const auto t = tokens_for(theme_manager_->family(), theme_manager_->current_theme());
+            status_bar_->set_engine_online(
+                active_daemon_config_.has_value(),
+                active_daemon_config_.has_value() ? t.success : t.danger);
+        }
     }
 
     // 维护 id → URL 映射，供错误通知显示文件名

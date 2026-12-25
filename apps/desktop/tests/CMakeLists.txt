@@ -511,8 +511,14 @@ add_executable(falcon_desktop_status_bar_tests
     ../src/widgets/status_bar.cpp
 )
 
+target_include_directories(falcon_desktop_status_bar_tests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/core/include
+)
+
 target_link_libraries(falcon_desktop_status_bar_tests
     PRIVATE
+        falcon_desktop_ui_utilities
         Qt6::Core
         Qt6::Gui
         Qt6::Widgets

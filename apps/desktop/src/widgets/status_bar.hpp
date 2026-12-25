@@ -33,6 +33,8 @@ public:
     void set_task_counts(int downloading, int completed);
     void set_upload_counts(int uploading, int seeding);
     void set_engine(bool remote);
+    /// Show engine online/offline live dot with the given token color (UIP-004)
+    void set_engine_online(bool online, const QColor& color);
     void set_groups_enabled(bool devices, bool account);
 
     // 语义状态徽标(下载中/已完成/暂停/失败,与 QSS chipStatus 属性
@@ -56,6 +58,7 @@ private:
     QPushButton* upload_count_ = nullptr;
     QPushButton* seeding_count_ = nullptr;
     QPushButton* engine_ = nullptr;
+    QLabel* engine_dot_ = nullptr;
     QPushButton* devices_ = nullptr;
     QPushButton* shares_ = nullptr;
     void sync_visibility();

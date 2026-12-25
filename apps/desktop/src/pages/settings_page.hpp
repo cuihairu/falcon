@@ -44,6 +44,8 @@ public:
     ~SettingsPage() override = default;
 
     void show_search_engines();
+    /// Jump to the Connection category (UIP-004)
+    void show_connection_settings();
     void set_clipboard_monitoring_enabled(bool enabled);
     void set_clipboard_detection_delay(int delay_ms);
     void set_cross_device_feature_enabled(bool enabled);
@@ -492,6 +494,7 @@ private:
     // Action buttons
     QPushButton* apply_button_;
     QPushButton* engines_category_ = nullptr;
+    QPushButton* connection_category_ = nullptr;
     QPushButton* reset_button_;
 };
 
