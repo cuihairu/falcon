@@ -860,6 +860,37 @@ TEST(SettingsFeatureFlags, ViewSegmentedKeepsPrototypeLabels)
     ASSERT_NE(alt, view_buttons.end());
 }
 
+// 全局代理改三态分段（隐藏 combo 作模型），手动地址并到一行（UIP-022）
+TEST(SettingsFeatureFlags, ProxyModeSegmentedDrivesHiddenCombo)
+{
+    falcon::desktop::SettingsPage page;
+    settle(page);
+
+    QPushButton* manual = nullptr;
+    for (auto* button : page.findChildren<QPushButton*>()) {
+        if (button->text() == QStringLiteral("手动配置")) {
+            manual = button;
+            break;
+        }
+    }
+    ASSERT_NE(manual, nullptr) << "全局代理应有三态分段按钮";
+    EXPECT_EQ(manual->objectName(), QStringLiteral("viewSegmentButton"));
+
+    // The prototype keeps type/host/port on one row, not three.
+    ASSERT_NE(find_settings_card(page, QStringLiteral("手动代理地址")), nullptr);
+    EXPECT_EQ(find_settings_card(page, QStringLiteral("手动代理地址"))->title(),
+              QStringLiteral("连接"));
+    EXPECT_EQ(find_settings_card(page, QStringLiteral("代理类型")), nullptr)
+        << "代理类型行应已并入手动代理地址行";
+
+    EXPECT_EQ(page.proxy_mode(), 0);
+    manual->click();
+    QApplication::processEvents();
+    EXPECT_EQ(page.proxy_mode(), 2) << "点分段应驱动隐藏 combo";
+    EXPECT_EQ(QSettings().value(QStringLiteral("proxy/mode")).toInt(), 2)
+        << "选择应即时落盘 proxy/mode";
+}
+
 TEST(SettingsFeatureFlags, CheckboxesRoundTripAndEmit)
 {
     falcon::desktop::SettingsPage page;

@@ -562,20 +562,46 @@ QWidget* SettingsPage::create_connection_section_widget()
     };
 
     auto proxy_mode = add_settings_row(this, layout, tr("全局代理"));
+    // The combo stays the data model (persistence keys and proxy_mode() keep
+    // working); the visible control is the prototype segmented bar.
     proxy_mode_combo_ = new QComboBox(this);
     proxy_mode_combo_->addItem(tr("不使用"));
     proxy_mode_combo_->addItem(tr("系统代理"));
     proxy_mode_combo_->addItem(tr("手动配置"));
-    proxy_mode.row->addWidget(proxy_mode_combo_);
+    proxy_mode_combo_->hide();
 
-    auto proxy_type = add_settings_row(this, layout, tr("代理类型"));
+    auto* mode_segments = new QWidget(this);
+    mode_segments->setObjectName("settingsSegmented");
+    mode_segments->setAttribute(Qt::WA_StyledBackground, true);
+    auto* seg_box = new QHBoxLayout(mode_segments);
+    seg_box->setContentsMargins(3, 3, 3, 3);
+    seg_box->setSpacing(0);
+    auto* mode_buttons = new QButtonGroup(mode_segments);
+    const QStringList mode_labels{tr("不使用"), tr("系统代理"), tr("手动配置")};
+    for (int i = 0; i < mode_labels.size(); ++i) {
+        auto* button = new QPushButton(mode_labels.at(i), mode_segments);
+        button->setObjectName("viewSegmentButton");
+        button->setCheckable(true);
+        button->setCursor(Qt::PointingHandCursor);
+        mode_buttons->addButton(button, i);
+        seg_box->addWidget(button);
+        connect(button, &QPushButton::clicked, this,
+                [this, i]() { proxy_mode_combo_->setCurrentIndex(i); });
+    }
+    connect(proxy_mode_combo_, &QComboBox::currentIndexChanged, mode_segments,
+            [mode_buttons](int index) {
+                if (auto* button = mode_buttons->button(index)) button->setChecked(true);
+            });
+    proxy_mode.row->addWidget(mode_segments);
+
+    // Manual address on one line: type + host + port (prototype layout).
+    auto proxy_addr = add_settings_row(this, layout, tr("手动代理地址"));
+    auto* addr_row = new QHBoxLayout;
     proxy_type_combo_ = new QComboBox(this);
     proxy_type_combo_->addItem(QStringLiteral("HTTP"));
     proxy_type_combo_->addItem(QStringLiteral("SOCKS5"));
-    proxy_type.row->addWidget(proxy_type_combo_);
-
-    auto proxy_addr = add_settings_row(this, layout, tr("代理地址"));
-    auto* addr_row = new QHBoxLayout;
+    proxy_type_combo_->setMaximumWidth(110);
+    addr_row->addWidget(proxy_type_combo_);
     proxy_host_edit_ = new QLineEdit(this);
     proxy_host_edit_->setPlaceholderText(tr("主机，如 127.0.0.1"));
     addr_row->addWidget(proxy_host_edit_, 1);
@@ -604,6 +630,9 @@ QWidget* SettingsPage::create_connection_section_widget()
         proxy_mode_combo_->setCurrentIndex(
             qBound(0, settings.value(QStringLiteral("proxy/mode"), 0).toInt(),
                    proxy_mode_combo_->count() - 1));
+        // The restore is signal-blocked, so check the segment explicitly.
+        if (auto* button = mode_buttons->button(proxy_mode_combo_->currentIndex()))
+            button->setChecked(true);
         proxy_type_combo_->setCurrentIndex(
             qBound(0, settings.value(QStringLiteral("proxy/type"), 0).toInt(),
                    proxy_type_combo_->count() - 1));
@@ -638,6 +667,17 @@ QWidget* SettingsPage::create_connection_section_widget()
     connect(proxy_port_spin_, &QSpinBox::editingFinished, this, persist_proxy);
     connect(proxy_user_edit_, &QLineEdit::editingFinished, this, persist_proxy);
     connect(proxy_password_edit_, &QLineEdit::editingFinished, this, persist_proxy);
+
+    // Visible scope notes: say what the setting actually covers today.
+    layout->addSpacing(12);
+    const auto add_note = [this, layout](const QString& text) {
+        auto* note = new QLabel(text, this);
+        note->setObjectName("settingsRowDesc");
+        note->setWordWrap(true);
+        layout->addWidget(note);
+    };
+    add_note(tr("仅作用于 Falcon 应用层网络请求（HTTP/HTTPS 下载与资源站搜索）；局域网发现与 daemon RPC 始终直连。"));
+    add_note(tr("UDP tracker 与 DHT 不经过 HTTP 代理；BitTorrent 需使用 SOCKS5 代理。"));
 
     return group;
 }
