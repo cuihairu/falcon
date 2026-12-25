@@ -3092,6 +3092,55 @@ QPushButton* find_text_button(QWidget* root, const QString& text)
 
 // UIP-060：资源详情本人/他人分支与信息架构区块
 // UIP-061：主页编辑表单保存读回、他人副行显示 ID
+// UIP-062：目录含本人行（计数/无关注钮）与 searchable 过滤
+TEST(LibraryPeopleDirectory, SelfRowWithCountAndSearchableFilter)
+{
+    QSettings settings;
+    settings.setValue(QStringLiteral("library/guest/nickname"), QStringLiteral("新昵称"));
+    settings.setValue(QStringLiteral("library/guest/searchable"), true);
+    settings.setValue(QStringLiteral("library/guest/items"),
+                      QVariantList{make_library_item(QStringLiteral("own-9"),
+                                                     QStringLiteral("about-tool.zip"), {})});
+    falcon::desktop::LibraryPage page;
+    page.show();
+    settle(page);
+    page.open(QStringLiteral("catalog"), {}, 1);
+    QApplication::processEvents();
+    const auto edits = page.findChildren<QLineEdit*>();
+    ASSERT_FALSE(edits.isEmpty());
+    QLineEdit* query = edits.first();
+    query->setText(QStringLiteral("新昵称"));
+    QApplication::processEvents();
+    EXPECT_NE(find_text_button(&page, QStringLiteral("查看主页")), nullptr);
+    EXPECT_EQ(find_text_button(&page, QStringLiteral("关注")), nullptr)
+        << "本人行不显示关注钮";
+    flush_deferred_delete();
+    bool saw_self = false;
+    bool saw_count = false;
+    for (auto* label : page.findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("新昵称")) saw_self = true;
+        if (label->text() == QStringLiteral("1 个可见资源")) saw_count = true;
+    }
+    EXPECT_TRUE(saw_self) << "搜本人昵称应找到本人";
+    EXPECT_TRUE(saw_count) << "人员卡应带可见资源计数";
+
+    settings.setValue(QStringLiteral("library/guest/searchable"), false);
+    settings.sync();
+    query->setText(QString());
+    QApplication::processEvents();
+    query->setText(QStringLiteral("新昵称"));
+    QApplication::processEvents();
+    flush_deferred_delete();
+    saw_self = false;
+    for (auto* label : page.findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("新昵称")) saw_self = true;
+    }
+    EXPECT_FALSE(saw_self) << "searchable=false 应过滤自身于目录列表";
+    settings.remove(QStringLiteral("library/guest/nickname"));
+    settings.remove(QStringLiteral("library/guest/searchable"));
+    settings.remove(QStringLiteral("library/guest/items"));
+}
+
 TEST(LibraryProfileEdit, FormPersistsAndOthersShowExplicitId)
 {
     QSettings settings;

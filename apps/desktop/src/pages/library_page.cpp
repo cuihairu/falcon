@@ -64,9 +64,26 @@ QStringList values(const QString& key) { return QSettings().value(key).toStringL
 QStringList categories() { return {QObject::tr("文档"), QObject::tr("开发工具"), QObject::tr("操作系统"),
                                    QObject::tr("影音"), QObject::tr("其他")}; }
 QString field(const Item& item, const QString& key) { return item.value(key).toString(); }
+/// Reserved key mapping the local user into the author directory (UIP-062);
+/// records keep the empty-author convention for own entries.
+const char* kSelfAuthorKey = "library/self";
+int visible_resource_count(const QString& scope, const QString& author)
+{
+    int count = 0;
+    for (const auto& v : QSettings().value(scope + "items").toList()) {
+        const auto item = v.toMap();
+        if (field(item, "author") != author) continue;
+        if (field(item, "state") != QLatin1String("published")) continue;
+        if (!item.value("listed").toBool()) continue;
+        ++count;
+    }
+    return count;
+}
 QMap<QString, QString> authors(const QString& scope)
 {
     QMap<QString, QString> names;
+    names.insert(QString::fromLatin1(kSelfAuthorKey),
+                 QSettings().value(scope + "nickname", QObject::tr("Falcon 用户")).toString());
     for (const auto& user : LocalStore::instance().friends()) names.insert(user.id, user.name);
     for (const auto& id : values(scope + "following")) {
         if (!names.contains(id)) names.insert(id, id);
@@ -274,8 +291,13 @@ void LibraryPage::render()
     const auto followed = values(scope_ + "following");
     if (people) {
         const auto names = authors(scope_);
+        const bool self_searchable = QSettings().value(scope_ + "searchable", true).toBool();
         for (auto it = names.cbegin(); it != names.cend(); ++it) {
             const auto id = it.key();
+            const bool is_self = id == QLatin1String(kSelfAuthorKey);
+            // Own profile page stays directly reachable; the searchable flag
+            // only removes the directory row (prototype searchable filter).
+            if (is_self && !self_searchable) continue;
             const bool active = followed.contains(id);
             if ((!active && route_ == "following") || !(it.value() + id).contains(term, Qt::CaseInsensitive)) continue;
             auto* box = panel(this);
@@ -283,9 +305,13 @@ void LibraryPage::render()
             auto* line = new QHBoxLayout;
             box->addLayout(line);
             line->addWidget(ui::file_mark(it.value().left(1), this));
-            caption(line, it.value(), id);
-            action(line, active ? tr("取消关注") : tr("关注"), [this, id] { toggle(scope_ + "following", id); }, "quietAction");
-            action(line, tr("查看主页"), [this, id] { open("profile", id); });
+            // Visible-resource count per prototype user card.
+            caption(line, it.value(),
+                    tr("%1 个可见资源").arg(
+                        visible_resource_count(scope_, is_self ? QString() : id)));
+            if (!is_self)
+                action(line, active ? tr("取消关注") : tr("关注"), [this, id] { toggle(scope_ + "following", id); }, "quietAction");
+            action(line, tr("查看主页"), [this, is_self, id] { open("profile", is_self ? QString() : id); });
         }
     } else if (about) {
         if (author_.isEmpty()) {
