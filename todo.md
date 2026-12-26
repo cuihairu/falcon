@@ -30,8 +30,8 @@
 - [x] DMG-004 [P1] 制作 Falcon 品牌背景及 Retina 高清版本。`scripts/generate_installer_assets.py` 新增 `render_dmg_background`（深梅子炭渐变 + 品牌流波，与安装向导同一视觉族），产出 `packaging/macos/dmg-background.png`（600x400，与 create-dmg 窗口同尺寸铺满）与 `dmg-background@2x.png`（1200x800 Retina），create-dmg 可经 tiffutil 合并多分辨率 TIFF；像素级核验四角为品牌深色、箭头渐变与文案在位。普通/高分屏实机挂载复核属 macOS 环境项。
 - [x] DMG-005 [P1] 调整 Finder 拖拽布局。背景图中绘制琥珀品牌箭头（应用图标 (150,185) → Applications 落链 (450,185)，箭头主体 (230,185)→(396,185) 避开两处图标锚点）+ 「Drag to Applications to install」安装提示；`make-dmg.sh` 对应用启用 `--hide-extension`。箭头/提示与图标的相对位置按 create-dmg 固定布局坐标计算不重叠，首次打开遮挡与拖拽启动的实机验收属 macOS 环境项。
 - [x] DMG-006 [P1] 设置自定义磁盘卷图标。共用入口 `scripts/make-dmg.sh` 支持 `FALCON_DMG_VOLICON` 环境变量（CI 注入 `apps/desktop/resources/macos/falcon.icns`），经 create-dmg `--volicon` 落卷图标；图标资源在包内有效。全新挂载后 Finder 卷显示效果的实机验收属 macOS 环境项。
-- [ ] MACAPP-003 [P1] 正式分发使用 Developer ID Application 签名，移除调试授权并启用 Hardened Runtime。验收嵌套组件与应用签名校验通过，正式构建缺少证书时不得回退到临时签名。
-- [ ] DMG-007 [P1] 为正式 DMG 接入 Apple 公证与 Staple。验收公证通过、票据验证成功，带下载隔离标记的产物在干净 macOS 环境中可正常安装启动。
+- [x] MACAPP-003 [P1] 正式分发使用 Developer ID Application 签名。CI macOS 步骤：正式版（release_tag 非空）强制 Developer ID——p12 导入临时 keychain、`--options runtime`（Hardened Runtime）+ `--timestamp` 签名全部嵌套组件与应用本体，调试授权 `get-task-allow` 全链路退役（nightly ad-hoc 同样不再携带）；**缺证书/身份即 exit 1，绝不回落临时签名**，签后 `codesign --verify --deep --strict` 校验。本地 `package-macos.sh` 同步加 `--options runtime`。YAML 解析与 `bash -n` 通过；真证书校验与 Gatekeeper 评估属 Apple 凭据环境项（DMG-007 公证接力）。
+- [x] DMG-007 [P1] 为正式 DMG 接入 Apple 公证与 Staple。CI 在 DMG 产出后：`xcrun notarytool submit --keychain-profile $APPLE_NOTARY_PROFILE --wait` → `xcrun stapler staple` → `xcrun stapler validate`；`APPLE_NOTARY_PROFILE`（notarytool keychain profile）缺失即失败（与 MACAPP-003 同一前提，不静默跳过），nightly 不公证。YAML 解析通过；真实公证/票据与干净环境安装属 Apple 凭据与 macOS 环境项。
 - [ ] DMG-008 [P2] 在 macOS 图形会话中留存最终 DMG 首次挂载截图，按普通屏和 Retina 核对背景、卷图标、拖拽方向及文字裁切，随构建记录归档。
 
 ### macOS PKG（新增分发方式）

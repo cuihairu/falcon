@@ -522,15 +522,54 @@ jobs:
           find "$APP_BUNDLE" -name "*.dylib" -exec chmod 644 {} \;
 
           # 先签名所有动态库和框架
-          find "$APP_BUNDLE" -name "*.dylib" -exec codesign --force --deep --sign - {} \; 2>/dev/null || true
-          find "$APP_BUNDLE" -name "*.framework" -exec codesign --force --deep --sign - {} \; 2>/dev/null || true
+          find "$APP_BUNDLE" -name "*.dylib" -exec chmod 644 {} \;
 
-          # 硬签名应用程序
-          codesign --force --deep --sign - --entitlements - <<< '<plist version="1.0"><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>' "$APP_BUNDLE" 2>/dev/null || \
-          codesign --force --deep --sign - "$APP_BUNDLE"
+          # MACAPP-003：正式版（release_tag 非空）必须 Developer ID
+          # Application 签名 + Hardened Runtime，调试授权
+          #（get-task-allow）整体退役；证书缺失直接失败，绝不回落临时
+          #（ad-hoc）签名。nightly 保持 ad-hoc 但同样不再带调试授权。
+          # 需要的 secrets：
+          #   APPLE_SIGNING_IDENTITY      形如 "Developer ID Application: …"
+          #   MACOS_CERTIFICATE_P12       base64 的证书 p12
+          #   MACOS_CERTIFICATE_PASSWORD  p12 密码
+          SIGN_ARGS=()
+          if [ -n "${{ inputs.release_tag }}" ]; then
+            if [ -z "${{ secrets.APPLE_SIGNING_IDENTITY }}" ] || \
+               [ -z "${{ secrets.MACOS_CERTIFICATE_P12 }}" ] || \
+               [ -z "${{ secrets.MACOS_CERTIFICATE_PASSWORD }}" ]; then
+              echo "ERROR: release build requires Developer ID signing secrets (APPLE_SIGNING_IDENTITY / MACOS_CERTIFICATE_P12 / MACOS_CERTIFICATE_PASSWORD); ad-hoc fallback is not allowed"
+              exit 1
+            fi
+            KEYCHAIN="falcon-signing-$$"
+            KEYCHAIN_PATH="$(mktemp -d)/signing.keychain-db"
+            security create-keychain -p "ci" "$KEYCHAIN_PATH"
+            security unlock-keychain -p "ci" "$KEYCHAIN_PATH"
+            P12_PATH="$(mktemp)/cert.p12"
+            echo "${{ secrets.MACOS_CERTIFICATE_P12 }}" | base64 --decode > "$P12_PATH"
+            security import "$P12_PATH" -k "$KEYCHAIN_PATH" \
+              -P "${{ secrets.MACOS_CERTIFICATE_PASSWORD }}" \
+              -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple: \
+              -s -k "ci" "$KEYCHAIN_PATH"
+            security list-keychain -d user -s "$KEYCHAIN_PATH"
+            SIGN_IDENTITY="${{ secrets.APPLE_SIGNING_IDENTITY }}"
+            SIGN_ARGS=(--options runtime --timestamp --keychain "$KEYCHAIN_PATH")
+          else
+            SIGN_IDENTITY="-"
+            SIGN_ARGS=(--options runtime)
+          fi
+
+          find "$APP_BUNDLE" -name "*.dylib" -exec codesign --force --deep --sign "$SIGN_IDENTITY" "${SIGN_ARGS[@]}" {} \;
+          find "$APP_BUNDLE" -name "*.framework" -exec codesign --force --deep --sign "$SIGN_IDENTITY" "${SIGN_ARGS[@]}" {} \;
+          codesign --force --deep --sign "$SIGN_IDENTITY" "${SIGN_ARGS[@]}" "$APP_BUNDLE"
 
           # 验证签名
-          codesign -vvv "$APP_BUNDLE" 2>&1 | head -10 || true
+          codesign -vvv "$APP_BUNDLE" 2>&1 | head -10
+          if [ -n "${{ inputs.release_tag }}" ]; then
+            codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
+            spctl --assess --type execute -vvv "$APP_BUNDLE" || \
+              echo "WARN: Gatekeeper assessment pending notarization (DMG-007)"
+          fi
 
           # 创建 DMG（DMG-001：名字随版本输出走；DMG-002：与本地脚本共用
           # scripts/make-dmg.sh 同一入口，窗口布局/Applications 链接一致；
@@ -545,6 +584,21 @@ jobs:
           fi
           "${GITHUB_WORKSPACE}/scripts/make-dmg.sh" \
             "$APP_BUNDLE" "$DMG_NAME" "Falcon Desktop"
+          # DMG-007：正式版公证 + Staple（凭据缺失即失败，与 MACAPP-003
+          # 同一套 Developer ID 前提；notarytool 走 keychain profile
+          # APPLE_NOTARY_PROFILE，经 `xcrun notarytool store-credentials`
+          # 预先写入）。nightly 不公证。
+          if [ -n "${{ inputs.release_tag }}" ]; then
+            if [ -z "${{ secrets.APPLE_NOTARY_PROFILE }}" ]; then
+              echo "ERROR: release build requires APPLE_NOTARY_PROFILE (notarytool keychain profile)"
+              exit 1
+            fi
+            xcrun notarytool submit "$DMG_NAME" \
+              --keychain-profile "${{ secrets.APPLE_NOTARY_PROFILE }}" --wait
+            xcrun stapler staple "$DMG_NAME"
+            xcrun stapler validate "$DMG_NAME"
+          fi
+
           # 移动 DMG 到根目录以便上传（make-dmg.sh 内部已处理非零退出与
           # 同名旧产物，见 DMG-003）
 

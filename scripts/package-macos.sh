@@ -292,7 +292,9 @@ install_name_tool -add_rpath "@executable_path/../Frameworks" "$MACOS/$APP_NAME"
 # ============================================================================
 
 log_info "添加临时签名..."
-codesign --force --deep --sign - "$APP_PATH" 2>/dev/null || log_warn "签名失败，继续..."
+# MACAPP-003：本地构建同样启用 Hardened Runtime（不再出现调试授权）；
+# 分发型正式签名在 CI（Developer ID Application + 证书缺失即失败）。
+codesign --force --deep --sign - --options runtime "$APP_PATH" 2>/dev/null || log_warn "签名失败，继续..."
 
 # ============================================================================
 # 创建 DMG
