@@ -101,7 +101,7 @@
 - [ ] CPP-SPLIT-07 [P2] `apps/desktop/src/main_window.cpp`（2219 行）拆出 `main_window_pages.cpp`。验证主窗口创建、侧栏导航和页面切换。
 - [x] CPP-SPLIT-08 [P2] `apps/desktop/src/main_window_runtime.cpp`（1662 行 → 1261 行）拆出 `main_window_settings.cpp`（设置持久化/代理/启动页，已注册）。验证：设置保存、重启恢复、代理与启动页应用经 `falcon_desktop_feature_flags_tests` 全量 74/74 通过（含重启恢复回归）（2026-12-26）。
 - [ ] CPP-SPLIT-09 [P2] `apps/desktop/src/pages/download_page.cpp`（1775 行）拆出 `download_page_selection.cpp`。验证表格和网格选择、拖动排序、快捷键与删除确认。
-- [ ] CPP-SPLIT-10 [P2] `apps/desktop/src/pages/social_pages.cpp`（1697 行）拆出 `share_records_page.cpp`。验证分享记录筛选、空态和清空操作。
+- [x] CPP-SPLIT-10 [P2] `apps/desktop/src/pages/social_pages.cpp`（1697 行 → 1576 行）拆出 `share_records_page.cpp`（分享记录页，已注册）。验证：分享记录筛选、空态与清空操作经 `falcon_desktop_device_tests` 的 ShareRecords 用例 5/5 通过；设备页套件 109/110（唯一失败 `ShareGroupsPageTest.GroupCardsCarryIconPlateBadgeAndMemberChips` 经 stash 对照证实为本环境先存问题，与拆分无关）（2026-12-26）。
 - [ ] CPP-SPLIT-11 [P2] `apps/desktop/src/dialogs/flow_dialogs.cpp`（1712 行）拆出 `task_detail_dialog.cpp`、`dialog_footer.hpp`。验证任务详情、归档操作和共用按钮栏。
 - [ ] CPP-SPLIT-12 [P2] `apps/desktop/dev/ui_sandbox.cpp`（2282 行）拆出 `sandbox_shell.hpp`、`sandbox_previews.hpp/.cpp`。构建沙盒，验证主窗口、速度悬浮窗与文件预览截图模式。
 - [ ] CPP-SPLIT-13 [P2] `apps/desktop/tests/device_pages_test.cpp`（3748 行）拆出 `device_pages_social_cloud_tests.inc`、`device_pages_sharing_dialog_tests.inc`、`device_pages_shell_tests.inc`。设备测试目标已链接，待离屏运行并核对用例注册及结果。
