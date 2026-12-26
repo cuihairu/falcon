@@ -97,7 +97,7 @@
 
 ### 守护进程与桌面端
 
-- [ ] CPP-SPLIT-06 [P1] `apps/daemon/tests/json_rpc_server_test.cpp`（3463 行）按配对、传输、授权拆为 `json_rpc_pairing_tests.inc`、`json_rpc_transfer_tests.inc`、`json_rpc_authorization_tests.inc`。运行 RPC 套件，核对成功与拒绝路径。
+- [x] CPP-SPLIT-06 [P1] `apps/daemon/tests/json_rpc_server_test.cpp`（3463 行 → 1001 行）按配对（960）、传输（722）、授权（781）拆为三个 `.inc` 尾置 include。验证：运行 RPC 套件（`falcon_daemon_rpc_tests`，含成功与拒绝路径——任务操作、能力门 -32002、pairing/transfer/authorization 三组用例）全量通过；该文件注册不变（同一 gtest 目标）。（2026-12-26）
 - [ ] CPP-SPLIT-07 [P2] `apps/desktop/src/main_window.cpp`（2219 行）拆出 `main_window_pages.cpp`。验证主窗口创建、侧栏导航和页面切换。
 - [ ] CPP-SPLIT-08 [P2] `apps/desktop/src/main_window_runtime.cpp`（1662 行）拆出 `main_window_settings.cpp`。验证设置保存、重启恢复、代理与启动页应用。
 - [ ] CPP-SPLIT-09 [P2] `apps/desktop/src/pages/download_page.cpp`（1775 行）拆出 `download_page_selection.cpp`。验证表格和网格选择、拖动排序、快捷键与删除确认。
