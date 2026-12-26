@@ -307,6 +307,30 @@ execute_process(
   OUTPUT_VARIABLE FALCON_BUILD_COMMIT
   OUTPUT_STRIP_TRAILING_WHITESPACE
   ERROR_QUIET
+
+# MACAPP-001/002: a real .app bundle with the Falcon icon and a version that
+# is generated (git describe + short commit), never a hand-written constant.
+if(APPLE)
+    execute_process(
+        COMMAND git describe --tags --always
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        OUTPUT_VARIABLE FALCON_BUNDLE_VERSION
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET)
+    if(NOT FALCON_BUNDLE_VERSION)
+        set(FALCON_BUNDLE_VERSION "${PROJECT_VERSION}")
+    endif()
+    set(FALCON_ICON_FILE "${CMAKE_CURRENT_SOURCE_DIR}/resources/macos/falcon.icns")
+    set_source_files_properties("${FALCON_ICON_FILE}"
+        PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    target_sources(falcon-desktop PRIVATE "${FALCON_ICON_FILE}")
+    set_target_properties(falcon-desktop PROPERTIES
+        MACOSX_BUNDLE TRUE
+        MACOSX_BUNDLE_ICON_FILE falcon.icns
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${FALCON_BUNDLE_VERSION}"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${FALCON_BUILD_COMMIT}"
+    )
+endif()
 )
 if(FALCON_BUILD_COMMIT)
   target_compile_definitions(falcon-desktop PRIVATE

@@ -22,9 +22,9 @@
 
 ### macOS 应用包与 DMG
 
-- [ ] MACAPP-001 [P0] 修复应用图标接入。让 CI 和 `scripts/package-macos.sh` 使用 `apps/desktop/resources/macos/falcon.icns`，移除错误的 `assets/falcon.icns` 引用。验收两种产物的 `CFBundleIconFile` 均指向包内有效资源，Finder 和 Dock 显示 Falcon 图标。
+- [x] MACAPP-001 [P0] 修复应用图标接入。三处修正：`scripts/package-macos.sh` 图标源从错误的 `assets/falcon.icns` 改为 `apps/desktop/resources/macos/falcon.icns`；`apps/desktop/CMakeLists.txt` 新增 `MACOSX_BUNDLE` 属性（`MACOSX_BUNDLE_ICON_FILE falcon.icns`，icns 经 `MACOSX_PACKAGE_LOCATION Resources` 入包，CMake 产物直接成 .app，workflow 首选分支随之激活）；CI fallback 手工打包路径补 `CFBundleIconFile AppIcon.icns` 并复制 icns 到 Resources。验证：plist 模板渲染经 python plistlib 校验、图标文件存在、YAML 解析通过、package-macos.sh `bash -n` 通过；Finder/Dock 显示效果的实机验收属 macOS 环境项。
 - [ ] DMG-001 [P0] 修复 `.github/workflows/nightly-build.yml` 中 DMG 文件名写死为 nightly 的问题。分别用默认值和指定 `release_tag` 构建，确认上传规则各匹配一个对应版本的 DMG。
-- [ ] MACAPP-002 [P1] 统一应用版本信息生成逻辑，移除手写 plist 中固定的 `0.1.0`。验收正式版短版本号与发布版本一致，连续两次 nightly 的构建号可区分，均通过 `plutil -lint`。
+- [x] MACAPP-002 [P1] 统一应用版本信息生成逻辑，移除手写 plist 中固定的 `0.1.0`。CMake 侧 `MACOSX_BUNDLE_SHORT_VERSION_STRING` 取 `git describe --tags --always`（无 tag 回落项目版本）、`MACOSX_BUNDLE_BUNDLE_VERSION` 取 12 位短提交号；CI fallback plist 两个版本键统一取 `steps.version.outputs.display_version`（正式版 = 发布 tag，nightly = `nightly-YYYYMMDD-<shorthash>`，连续两次必然不同）。验证：模板渲染经 python plistlib 校验通过；`plutil -lint` 实机复核属 macOS 环境项。
 - [ ] DMG-002 [P1] 本地脚本与 CI 共用 DMG 制作入口，消除直接调用 `hdiutil` 与 `create-dmg` 的布局差异。挂载两种产物，确认卷名、窗口尺寸、应用位置及 Applications 链接一致。
 - [ ] DMG-003 [P1] 处理 `create-dmg` 非零退出，移除无条件忽略错误的逻辑。模拟失败后残留同名文件，确认不会上传坏包。正常产物须通过镜像校验和只读挂载检查。
 - [ ] DMG-004 [P1] 制作 Falcon 品牌背景及 Retina 高清版本。验收普通与高分屏下背景均铺满目标窗口，标识清晰且无遮挡。

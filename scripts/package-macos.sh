@@ -185,8 +185,9 @@ cat > "$CONTENTS/Info.plist" <<EOF
 EOF
 
 # 复制图标
-if [[ -f "$PROJECT_ROOT/assets/falcon.icns" ]]; then
-    cp "$PROJECT_ROOT/assets/falcon.icns" "$RESOURCES/AppIcon.icns"
+ICON_FILE="$PROJECT_ROOT/apps/desktop/resources/macos/falcon.icns"
+if [[ -f "$ICON_FILE" ]]; then
+    cp "$ICON_FILE" "$RESOURCES/AppIcon.icns"
     /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile AppIcon.icns" "$CONTENTS/Info.plist" 2>/dev/null || true
 fi
 

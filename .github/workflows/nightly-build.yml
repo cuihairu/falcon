@@ -436,8 +436,12 @@ jobs:
             mkdir -p FalconDesktop.app/Contents/Frameworks
             cp falcon-desktop FalconDesktop.app/Contents/MacOS/
 
-            # 创建 Info.plist
-            cat > FalconDesktop.app/Contents/Info.plist << 'EOF'
+            # MACAPP-001: bundle icon from the real resource path
+            cp "${GITHUB_WORKSPACE}/apps/desktop/resources/macos/falcon.icns" \
+              FalconDesktop.app/Contents/Resources/AppIcon.icns
+
+            # 创建 Info.plist（MACAPP-002：版本由构建元数据生成，不再写死）
+            cat > FalconDesktop.app/Contents/Info.plist << EOF
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
@@ -450,10 +454,12 @@ jobs:
             <string>Falcon Desktop</string>
             <key>CFBundleDisplayName</key>
             <string>Falcon Desktop</string>
+            <key>CFBundleIconFile</key>
+            <string>AppIcon.icns</string>
             <key>CFBundleVersion</key>
-            <string>0.1.0</string>
+            <string>${{ steps.version.outputs.display_version }}</string>
             <key>CFBundleShortVersionString</key>
-            <string>0.1.0</string>
+            <string>${{ steps.version.outputs.display_version }}</string>
             <key>CFBundlePackageType</key>
             <string>APPL</string>
             <key>CFBundleSignature</key>
@@ -514,9 +520,11 @@ jobs:
           # 验证签名
           codesign -vvv "$APP_BUNDLE" 2>&1 | head -10 || true
 
-          # 创建 DMG（create-dmg 以非零码退出但 DMG 已产出的抖动常见，
-          # 以产物存在为准）
-          DMG_NAME="falcon-desktop-macos-arm64-nightly.dmg"
+          # 创建 DMG（DMG-001：名字随版本输出走，正式版与 nightly 各得
+          # 一个对应名字的产物；DMG-003：先清同名旧产物防误收，非零退出
+          # 且产物缺席即失败，不再无条件忽略错误）
+          DMG_NAME="falcon-desktop-macos-arm64-${{ steps.version.outputs.version }}.dmg"
+          rm -f "$DMG_NAME"
           create-dmg \
             --volname "Falcon Desktop" \
             --window-pos 200 120 \
@@ -525,10 +533,14 @@ jobs:
             --app-drop-link 450 185 \
             --icon "$APP_BUNDLE" 150 185 \
             "$DMG_NAME" \
-            "$APP_BUNDLE" || true
+            "$APP_BUNDLE"
+          CREATE_DMG_RC=$?
           if [ ! -f "$DMG_NAME" ]; then
-            echo "ERROR: create-dmg did not produce $DMG_NAME"
+            echo "ERROR: create-dmg (rc=$CREATE_DMG_RC) did not produce $DMG_NAME"
             exit 1
+          fi
+          if [ $CREATE_DMG_RC -ne 0 ]; then
+            echo "WARN: create-dmg exited $CREATE_DMG_RC but $DMG_NAME exists; using it"
           fi
 
           # 移动 DMG 到根目录以便上传
