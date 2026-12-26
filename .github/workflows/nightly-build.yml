@@ -605,6 +605,45 @@ jobs:
           # 移动 DMG 到根目录以便上传
           mv "$DMG_NAME" ../../
 
+      - name: Build PKG installer (macOS)
+        if: startsWith(matrix.os, 'macos-')
+        timeout-minutes: 15
+        run: |
+          # MACPKG-001~005：桌面必选 + CLI/daemon 可选组件的 PKG，正式版
+          # 用 Developer ID Installer 签名并公证（凭据缺失即失败，与
+          # MACAPP-003/DMG-007 同一前提）
+          mkdir -p pkg-stage
+          APP_BUNDLE="build-desktop/bin/FalconDesktop.app"
+          [ -d "$APP_BUNDLE" ] || APP_BUNDLE="build-desktop/bin/falcon-desktop.app"
+          cp -R "$APP_BUNDLE" pkg-stage/falcon-desktop.app
+          cp build-desktop/bin/falcon-cli pkg-stage/
+          cp build-desktop/bin/falcon-daemon pkg-stage/
+
+          V="${{ steps.version.outputs.version }}"
+          if [[ "$V" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+            PKG_VERSION="$V"
+            case "$(echo "$V" | tr -cd '.' | wc -c)" in
+              1) PKG_VERSION="$V.0" ;;
+              *) PKG_VERSION="$V" ;;
+            esac
+          else
+            PKG_VERSION="0.1.${{ github.run_number }}"
+          fi
+
+          ARGS=(--version "$V" --pkg-version "$PKG_VERSION" \
+                --stage pkg-stage --out "$PWD")
+          if [ -n "${{ inputs.release_tag }}" ]; then
+            if [ -z "${{ secrets.APPLE_INSTALLER_IDENTITY }}" ] || \
+               [ -z "${{ secrets.APPLE_NOTARY_PROFILE }}" ]; then
+              echo "ERROR: release PKG requires APPLE_INSTALLER_IDENTITY and APPLE_NOTARY_PROFILE"
+              exit 1
+            fi
+            ARGS+=(--sign-identity "${{ secrets.APPLE_INSTALLER_IDENTITY }}" \
+                   --notary-profile "${{ secrets.APPLE_NOTARY_PROFILE }}")
+          fi
+          "${GITHUB_WORKSPACE}/scripts/make-pkg.sh" "${ARGS[@]}"
+          ls -la falcon-desktop-*.pkg
+
       - name: Package (Windows)
         if: matrix.os == 'windows-latest'
         timeout-minutes: 10

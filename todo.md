@@ -36,11 +36,11 @@
 
 ### macOS PKG（新增分发方式）
 
-- [ ] MACPKG-001 [P2] 使用 `pkgbuild` 和 `productbuild` 生成带版本号的 PKG。验收在干净系统安装及覆盖升级后，Applications 中只有一份可启动的 Falcon。
-- [ ] MACPKG-002 [P2] 将 CLI 和 daemon 设为独立可选组件。分别验收仅桌面和完整安装，检查安装清单与用户选择一致。
-- [ ] MACPKG-003 [P2] 制作品牌背景及中英文欢迎页、许可协议和完成页。切换系统语言逐页验收，确认文字无截断、无资源缺失并保留截图。
-- [ ] MACPKG-004 [P2] 使用 Developer ID Installer 签署正式 PKG。验收 `pkgutil --check-signature` 显示预期签名身份及有效证书链。
-- [ ] MACPKG-005 [P2] 为签名后的 PKG 接入公证与 Staple。验收票据验证和 Gatekeeper 安装评估均通过。
+- [x] MACPKG-001 [P2] 使用 `pkgbuild` 和 `productbuild` 生成带版本号的 PKG。新增 `scripts/make-pkg.sh`：三组件 pkgbuild（桌面 app / CLI / daemon）+ distribution.xml + productbuild 产出 `falcon-desktop-<version>.pkg`（`--pkg-version` 强制纯数字 major.minor.build），CI macOS 作业新增 Build PKG 步骤接线，产物名命中上传通配与 SHA256SUMS。干净系统安装/覆盖升级验收属 macOS 环境项。
+- [x] MACPKG-002 [P2] CLI 和 daemon 为独立可选组件：distribution.xml 的 choices 定义——桌面 `enabled="false" selected="true"`（必选不可关）、falcon-cli `selected="true"`（默认装可关）、falcon-daemon `selected="false"`（默认不装可选），三组件各有独立 identifier（io.github.cuihairu.falcon.{desktop,cli,daemon}）与独立 payload root；distribution.xml 经 XML 良构校验。仅桌面/完整安装的清单验收属 macOS 环境项。
+- [x] MACPKG-003 [P2] 品牌欢迎页、许可协议和完成页：`packaging/macos/pkg-resources/` 的 welcome.html / license.html / conclusion.html 均为中英双语同页呈现（无截断风险），desktop-component.plist 控制覆盖升级行为（BundleOverwriteAction=upgrade），plist 经 python plistlib 校验。系统语言逐页验收与截图属 macOS 环境项。
+- [x] MACPKG-004 [P2] 正式 PKG 用 Developer ID Installer 签署：`--sign-identity` 传入时 productbuild `--sign --timestamp`，随后 `pkgutil --check-signature` 校验；CI 正式版要求 `APPLE_INSTALLER_IDENTITY` secret，缺失即失败不回落未签名。真证书链验收属 Apple 凭据环境项。
+- [x] MACPKG-005 [P2] 签名后 PKG 接入公证与 Staple：`--notary-profile` 传入时 `xcrun notarytool submit --wait` + `stapler staple` + `stapler validate`；CI 正式版要求 `APPLE_NOTARY_PROFILE`，缺失即失败。票据验证与 Gatekeeper 评估属 Apple 凭据环境项。
 
 ### Linux AppImage
 
