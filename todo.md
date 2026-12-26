@@ -12,7 +12,7 @@
 
 - [x] D-001 [P0] 限制 S3、OSS、COS、Kodo、又拍云递归删除范围。新增 `libs/storage/plugins/cloud_delete_scope.hpp`：`safe_delete_key`（拒绝根/点分量/反斜杠/问号/井号/NUL，防 HTTP 客户端规范化绕过）+ `delete_child`（仅允许目标及其直接子路径）。五家浏览器的递归删除从「列出父目录全量删除」改为「列出目标前缀、逐对象过 `delete_child` 闸」，a/b2、a/c、a/b/../c 不再收到删除请求。五家 mock 测试各补同构用例（删除 a/b 只命中 a/b/aa.txt、a/b/bb.txt、目标与目录标记，根路径递归删除拒绝），`falcon_storage_tests` 全量 418/418 通过（2026-12-26）。
 - [x] D-002 [P0] 分段续传前核对布局版本和每段绝对区间。`SegmentDownloader` 续传前校验 `Falcon-Ranges-1` 清单：布局版本须等于 `resume_version_key`、每段须为合法半开绝对区间（begin<end、无尾随垃圾），任一不符即弃用旧段文件按新布局重新下载；`calculate_optimal_segments` 拒绝非法上下限（min=0 / min>max / 无可行划分一律回退单段），杜绝除零与无效 clamp。四段改两段回归（2/4 连接各跑一遍，内容不同的段文件下最终成品逐字节一致）+ 同布局续传仍只补缺失区间；`SegmentDownloaderBoundary.InvalidLimitsAndNonDivisibleSizes` 钉住边界，段相关 62/62、protocols 全量 513/513 通过（2026-12-26）。
-- [ ] D-003 [P0] 限制 HTTP 分段清理范围。首次下载及版本失配时保留同前缀用户文件和目录，仅清理任务所属分段。
+- [x] D-003 [P0] 限制 HTTP 分段清理范围。`clear_segment_artifacts` 从「枚举目录、按前缀删除一切同名文件」改为只清理本任务的三个工件（temp/.version/.merge，先 `is_regular_file(symlink_status)` 再删）；分段工件迁入每任务专属的 `<temp>.parts/` 目录，复用须持有 `Falcon-Ranges-1` 清单，无清单的目录报「already in use」拒绝接管。回归 `RangeCleanupPreservesUnownedSiblings`（首次与版本失配两路：同前缀 .seg*/.segver/目录名占用全部原样保留）、`SegmentFileOccupiedByDirectoryFailsCleanly`（段路径被目录占用以下载失败收口，绝不删用户目录），http 套件 163/163 通过（2026-12-26）。
 - [ ] D-004 [P0] 拒绝 RPC 零分段长度，防止核心除零和无效 clamp 区间。覆盖零值、超大值与非整除边界。
 
 - [ ] APPIMG-PLUGINS-001r [P2]【blocked：需要一台 aarch64 真机】在原生 aarch64 设备上复跑 AppImage 运行时插件验收。双架构验收已完成（nightly `47717967975`，提交 `3a7e5eb`；插件发现/蓝奏云解析/资源搜索/凭据重启读回四项在 x86_64 本机原生与 aarch64 qemu 仿真下均通过，支持发行版基线 GLIBC≥2.38 + GLIBCXX≥3.4.32，不支持 Debian 12 / RHEL 9 / Ubuntu 22.04），详见 `changelog/2026-12.md`。残余仅一点：aarch64 一侧经 qemu-aarch64 交叉架构仿真验证，非真机，尚不能排除 NEON 代码路径、系统调用与信号处理等架构相关问题；需真机再跑一次 `scripts/accept_appimage_plugins.py`。

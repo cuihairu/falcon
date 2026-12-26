@@ -72,26 +72,43 @@ void write_partial_version(const std::string& temp_path,
                 << std::quoted(version) << '\n';
 }
 
-void clear_segment_artifacts(const std::string& output_path,
-                             const std::string& temp_path) {
+void clear_segment_artifacts(const std::string& temp_path) {
     std::error_code ec;
-    std::filesystem::remove(temp_path, ec);
-    std::filesystem::remove(temp_path + ".version", ec);
-    std::filesystem::remove(temp_path + ".merge", ec);
-    const std::filesystem::path out(output_path);
-    const std::string prefix = out.filename().string() + ".falcon.tmp.seg";
-    auto dir = out.parent_path();
-    if (dir.empty()) dir = ".";
-    std::filesystem::directory_iterator it(dir, ec);
-    if (ec) return;
-    for (const auto& entry : it) {
-        if (entry.path().filename().string().rfind(prefix, 0) != 0) continue;
-        std::error_code type_ec;
-        if (!entry.is_regular_file(type_ec)) continue;
-        std::error_code rm_ec;
-        std::filesystem::remove(entry.path(), rm_ec);
+    for (const auto& file : {temp_path, temp_path + ".version", temp_path + ".merge"}) {
+        if (std::filesystem::is_regular_file(std::filesystem::symlink_status(file, ec)))
+            std::filesystem::remove(file, ec);
     }
 }
+
+// Legacy sibling .seg* files cannot be attributed to this transfer. Never
+// enumerate or unlink them. Only reuse a directory bearing our range manifest.
+struct RangeWorkspace {
+    std::filesystem::path directory;
+    std::string base;
+
+    RangeWorkspace(const std::string& temp, bool create_parent)
+        : directory(temp + ".parts"), base((directory / "data").string()) {
+        namespace fs = std::filesystem;
+        if (create_parent && !directory.parent_path().empty())
+            fs::create_directories(directory.parent_path());
+        if (fs::create_directory(directory)) return;
+        if (!fs::is_directory(fs::symlink_status(directory)))
+            throw DownloadFailedException("Invalid HTTP segment directory");
+        const auto manifest = base + ".falcon.tmp.segver";
+        std::string header;
+        if (fs::is_regular_file(fs::symlink_status(manifest))) {
+            std::ifstream in(manifest, std::ios::binary);
+            std::getline(in, header);
+        }
+        if (header != "Falcon-Ranges-1")
+            throw DownloadFailedException("HTTP segment directory already in use");
+    }
+
+    ~RangeWorkspace() {
+        std::error_code ec;
+        std::filesystem::remove(directory, ec);  // only succeeds when empty
+    }
+};
 
 }  // namespace
 
@@ -556,9 +573,11 @@ public:
             throw DownloadFailedException("HTTP Range requires a known resource size");
 
         const auto segmented_temp = parameters_.output_path + ".falcon.tmp";
-        if (!partial_version_matches(segmented_temp, parameters_.url,
-                                     parameters_.file_info)) {
-            clear_segment_artifacts(parameters_.output_path, segmented_temp);
+        RangeWorkspace workspace(segmented_temp, parameters_.options.create_directory);
+        const bool resume = parameters_.options.resume_enabled &&
+            partial_version_matches(segmented_temp, parameters_.url, parameters_.file_info);
+        if (!resume) {
+            clear_segment_artifacts(segmented_temp);
         }
         write_partial_version(segmented_temp, parameters_.url,
                               parameters_.file_info);
@@ -571,16 +590,12 @@ public:
         config.max_retries = parameters_.options.max_retries;
         config.retry_delay_ms = parameters_.options.retry_delay_seconds * 1000;
         config.adaptive_sizing = parameters_.options.adaptive_segment_sizing;
-        config.resume_version_key = is_strong_etag(parameters_.file_info.etag)
-            ? parameters_.file_info.etag
-            : (parameters_.file_info.expected_sha256.empty()
-                ? std::string("url:") + parameters_.url
-                : parameters_.file_info.expected_sha256);
+        config.resume_version_key = url_scope_fingerprint(parameters_.url) + ":" +
+                                    strong_content_version(parameters_.file_info);
         SegmentDownloader downloader(
-            parameters_.file_info.total_size,
-            parameters_.options.resume_enabled,
+            parameters_.file_info.total_size, resume,
             parameters_.options.create_directory,
-            parameters_.url, parameters_.output_path, config,
+            parameters_.url, workspace.base, config,
             [&](Bytes downloaded, Bytes total, BytesPerSecond speed) {
                 events.emit(TransferEventKind::Progress, downloaded, total, speed);
             }, segmented_temp);
@@ -665,7 +680,7 @@ public:
             events.emit(TransferEventKind::Verification, actual_size, actual_size, 0,
                         {}, std::nullopt, std::nullopt, std::nullopt, verification);
             if (!hash.valid) {
-                clear_segment_artifacts(parameters_.output_path, segmented_temp);
+                clear_segment_artifacts(segmented_temp);
                 throw DownloadFailedException("HTTP Range SHA-256 verification failed");
             }
         }

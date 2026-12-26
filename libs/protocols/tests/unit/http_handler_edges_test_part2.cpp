@@ -112,6 +112,36 @@ TEST_F(HttpHandlerEdgesTest, DownloadWithoutContentLengthCompletesWithUnknownTot
 // 段文件路径被目录占用:download_segment_curl 打开段文件失败 →
 // 段下载函数返回 false → 重试耗尽 → 分段下载失败收口(FileIOException),
 // 成品绝不发布
+TEST_F(HttpHandlerEdgesTest, RangeCleanupPreservesUnownedSiblings) {
+    TempDir dir;
+    FakeResponse response;
+    response.headers = {{"Accept-Ranges", "bytes"}};
+    response.body = std::string(64 * 1024, 'd');
+    response.support_range = true;
+    server().set_response("/siblings.bin", response);
+    for (bool stale : {false, true}) {
+        const auto out = dir.file(stale ? "old.bin" : "new.bin");
+        const auto temp = out + ".falcon.tmp";
+        if (stale) std::ofstream(temp + ".version") << "stale";
+        for (auto suffix : {".segment-notes", ".seg0", ".seg1.resume", ".segver", ".seg999"})
+            std::ofstream(temp + suffix) << "user-data";
+        ASSERT_TRUE(fs::create_directory(temp + ".seg2"));
+        DownloadOptions options;
+        options.max_connections = 4;
+        options.min_segment_size = 16 * 1024;
+        auto params = streamParameters("siblings", 219, server().url("/siblings.bin"), out, options);
+        params.file_info.total_size = response.body.size();
+        params.file_info.supports_resume = true;
+        params.file_info.etag = "\"new\"";
+        EXPECT_FALSE(runHttpSession(*handler(), params));
+        EXPECT_EQ(readFile(out), response.body);
+        for (auto suffix : {".segment-notes", ".seg0", ".seg1.resume", ".segver", ".seg999"})
+            EXPECT_EQ(readFile(temp + suffix), "user-data");
+        EXPECT_TRUE(fs::is_directory(temp + ".seg2"));
+        EXPECT_FALSE(fs::exists(temp + ".parts"));
+    }
+}
+
 TEST_F(HttpHandlerEdgesTest, SegmentFileOccupiedByDirectoryFailsCleanly) {
     const std::string content(64 * 1024, 'd');
     FakeResponse head;
@@ -128,7 +158,7 @@ TEST_F(HttpHandlerEdgesTest, SegmentFileOccupiedByDirectoryFailsCleanly) {
 
     TempDir dir;
     const std::string out = dir.file("segdir.bin");
-    const std::string seg0 = out + ".falcon.tmp.seg0";
+    const std::string seg0 = out + ".falcon.tmp.parts/data.falcon.tmp.seg0";
 
     // 段 0 路径被空目录占用:修复前的 CI 实证缺陷——恢复检测循环对
     // 段路径 ifstream 打开目录同样成功(glibc fopen 目录不拒),
@@ -139,10 +169,8 @@ TEST_F(HttpHandlerEdgesTest, SegmentFileOccupiedByDirectoryFailsCleanly) {
     std::error_code cd_ec;
     ASSERT_TRUE(fs::create_directories(seg0, cd_ec)) << cd_ec.message();
 
-    // DLC-102c：原生 Range 会话（clear_segment_artifacts 跳过非普通
-    // 文件——目录同样不被吞掉）；段文件打开失败 → 段下载失败 → 重试
-    // 耗尽 → DownloadFailedException（旧路径是 FileIOException——失败
-    // 类型随执行体迁移，成品绝不发布的行为断言原样保留）
+    std::ofstream(out + ".falcon.tmp.parts/data.falcon.tmp.segver", std::ios::binary)
+        << "Falcon-Ranges-1\nold\n0 65536\n";
     auto parameters = streamParameters(
         "http-segdir", 218, server().url("/segdir.bin"), out, options);
     parameters.options.max_connections = 4;
