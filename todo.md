@@ -89,7 +89,7 @@
 
 ### 下载引擎与协议
 
-- [ ] CPP-SPLIT-01 [P1] `libs/protocols/src/pull/segmented_puller.cpp`（1987 行）拆出 `pull_execution.hpp`、`segmented_puller_shards.cpp`。验证择一切源、分片并发、位图恢复和取消发布，检查启用及禁用 CURL 的构建。
+- [x] CPP-SPLIT-01 [P1] `libs/protocols/src/pull/segmented_puller.cpp`（1987 行 → 852 行）拆出 `pull_execution.hpp`、`segmented_puller_shards.cpp`（1030 行，已在 libs/protocols/CMakeLists.txt 注册）。验证：择一切源（pick-one）、分片并发（shards 多源）、位图恢复、取消发布经 `falcon_http_tests` 全量 163/163 通过（含 `SegmentedPullerShardLoopbackTest.ThreeSourceConcurrentBeatsSingleSource` 计时型用例单跑与全量复跑均过，首轮负载抖动非回归）；禁用 CURL 构建（`CMAKE_DISABLE_FIND_PACKAGE_CURL=TRUE` 的 `build-nocurl`）配置 + `falcon_protocols` 构建通过（2026-12-26）。
 - [ ] CPP-SPLIT-02 [P1] `libs/protocols/tests/unit/http_handler_edges_test.cpp`（3022 行）拆出 `http_native_sessions_test.cpp`、`http_publish_barrier_test.cpp`。已核对 65 个用例名称且 HTTP 目标已链接，待直接运行对应套件，核对原生续传和发布屏障结果。
 - [ ] CPP-SPLIT-03 [P1] `libs/protocols/tests/unit/segmented_puller_test.cpp`（1720 行）拆出 `segmented_puller_http_tests.inc`。运行多源回环及分片恢复用例，确认共享夹具与原测试注册一致。
 - [ ] CPP-SPLIT-04 [P1] `libs/protocols/tests/integration/download_integration_test.cpp`（1814 行）拆出 `download_baseline_tests.inc`。构建集成测试，显式启用性能基准并核对各下载模式的结果行。
