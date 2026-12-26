@@ -57,7 +57,9 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(SOURCES
     src/main.cpp
     src/main_window.cpp
+    src/main_window_pages.cpp
     src/main_window_runtime.cpp
+    src/main_window_settings.cpp
     src/services/autostart.cpp
     src/platform/file_manager_entry.hpp
     src/widgets/top_bar.cpp
@@ -70,6 +72,7 @@ set(SOURCES
     src/widgets/tray_menu.cpp
     src/navigation/sidebar.cpp
     src/pages/download_page.cpp
+    src/pages/download_page_selection.cpp
     src/pages/upload_page.cpp
     src/pages/library_page.cpp
     src/pages/my_library_page.cpp
@@ -91,10 +94,12 @@ set(SOURCES
     src/pages/settings_page_ai_mcp.cpp
     src/pages/device_pages.cpp
     src/pages/social_pages.cpp
+    src/pages/share_records_page.cpp
     src/dialogs/add_download_dialog.cpp
     src/dialogs/device_picker_dialog.cpp
     src/dialogs/search_engine_dialog.cpp
     src/dialogs/flow_dialogs.cpp
+    src/dialogs/task_detail_dialog.cpp
     src/dialogs/link_favorites_dialog.cpp
     src/dialogs/file_preview.cpp
     src/dialogs/plugin_permission_dialog.cpp
@@ -461,7 +466,7 @@ if(FALCON_BUILD_UI_SANDBOX)
     set(VCPKG_APPLOCAL_DEPS OFF)
   endif()
   add_executable(falcon-ui-sandbox
-      ${SANDBOX_SOURCES} ${HEADERS} dev/ui_sandbox.cpp ${RESOURCES})
+      ${SANDBOX_SOURCES} ${HEADERS} dev/ui_sandbox.cpp dev/sandbox_previews.cpp ${RESOURCES})
   if(_falcon_external_qt)
     set(VCPKG_APPLOCAL_DEPS "${_falcon_saved_vcpkg_applocal_deps}")
   endif()
