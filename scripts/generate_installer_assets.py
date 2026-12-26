@@ -309,6 +309,89 @@ def render_wix_banner(width: int = 986, height: int = 116) -> Image.Image:
     return canvas.convert("RGB")
 
 
+def render_dmg_background(width: int, height: int) -> Image.Image:
+    """Render the macOS DMG window background (DMG-004/005).
+
+    Matches the create-dmg layout used by scripts/make-dmg.sh (window
+    600x400, app icon at (150,185), Applications drop link at (450,185)):
+    deep plum-charcoal brand gradient with a subtle flowing wave, plus a
+    warm amber arrow pointing from the app icon toward Applications so the
+    drag direction is unmistakable (DMG-005). Everything scales linearly so
+    the same routine renders the Retina @2x variant.
+    """
+    scale = width / 600.0
+    canvas = Image.new("RGB", (width, height))
+    px = canvas.load()
+    for y in range(height):
+        t = y / max(1, height - 1)
+        for x in range(width):
+            cx = lerp_color(
+                lerp_color((34, 21, 32), (23, 16, 24), t),
+                (16, 10, 17),
+                (x / max(1, width - 1)) * 0.35,
+            )
+            px[x, y] = cx
+
+    draw = ImageDraw.Draw(canvas, "RGBA")
+
+    # Flowing wave curves (same family as the wizard hero art)
+    wave = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    wpx = wave.load()
+    for y in range(height):
+        for x in range(width):
+            import math
+            v = (
+                math.sin((x / width) * 6.2 + (y / height) * 2.6) * 0.5
+                + math.sin((x / width) * 11.7 - (y / height) * 4.4) * 0.3
+            )
+            if v > 0.62:
+                glow = min(60, int((v - 0.62) * 220))
+                wpx[x, y] = (255, 150, 90, glow)
+    wave = wave.filter(ImageFilter.GaussianBlur(radius=max(2, int(6 * scale))))
+    canvas = Image.alpha_composite(canvas.convert("RGBA"), wave).convert("RGB")
+
+    draw = ImageDraw.Draw(canvas, "RGBA")
+
+    # Drag arrow (DMG-005): from the app icon toward the drop link, both at
+    # y=185 in the 600x400 window. Amber brand gradient, soft glow.
+    y_arrow = round(185 * scale)
+    x_from = round(230 * scale)
+    x_to = round(370 * scale)
+    arrow_w = max(3, round(5 * scale))
+    for x in range(x_from, x_to):
+        c = lerp_color((255, 192, 106), (255, 106, 61),
+                       (x - x_from) / max(1, x_to - x_from - 1))
+        draw.line([(x, y_arrow - arrow_w), (x, y_arrow + arrow_w)],
+                  fill=(*c, 235), width=1)
+    head = [
+        (x_to, y_arrow - round(14 * scale)),
+        (x_to + round(26 * scale), y_arrow),
+        (x_to, y_arrow + round(14 * scale)),
+    ]
+    draw.polygon(head, fill=(255, 106, 61, 245))
+    # Caption under the arrow
+    font = load_font(["segoeui.ttf", "arial.ttf", "DejaVuSans.ttf"],
+                     max(9, round(12 * scale)))
+    caption = "Drag to Applications to install"
+    try:
+        tw = draw.textlength(caption, font=font)
+    except AttributeError:
+        tw = len(caption) * scale * 6
+    draw.text(
+        (round((x_from + x_to) / 2 - tw / 2), y_arrow + round(26 * scale)),
+        caption, font=font, fill=(235, 226, 228, 255))
+    return canvas
+
+
+DMG_OUT_DIR = REPO_ROOT / "packaging" / "macos"
+
+
+def save_png(img: Image.Image, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    img.save(path, format="PNG")
+    print(f"Generated {path.relative_to(REPO_ROOT)} ({img.width}x{img.height}, {path.stat().st_size} bytes)")
+
+
 def save_bmp(img: Image.Image, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     img.convert("RGB").save(path, format="BMP")
@@ -345,6 +428,11 @@ def main() -> None:
 
     save_bmp(render_wix_dialog(986, 624), WIX_OUT_DIR / "dialog.bmp")
     save_bmp(render_wix_banner(986, 116), WIX_OUT_DIR / "banner.bmp")
+
+    # DMG-004/005: brand background for the macOS DMG window, standard and
+    # Retina (@2x) variants so create-dmg can merge a multi-resolution TIFF.
+    save_png(render_dmg_background(600, 400), DMG_OUT_DIR / "dmg-background.png")
+    save_png(render_dmg_background(1200, 800), DMG_OUT_DIR / "dmg-background@2x.png")
 
     generate_linux_appimage_icons()
 
