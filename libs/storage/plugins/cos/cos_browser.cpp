@@ -5,6 +5,7 @@
  * @date 2025-12-21
  */
 
+#include "../cloud_delete_scope.hpp"
 #include <falcon/storage/cos_browser.hpp>
 #include <falcon/detail/injection.hpp>
 #include <falcon/storage/cloud_url_protocols.hpp>
@@ -777,15 +778,17 @@ bool COSBrowser::create_directory(const std::string& path, [[maybe_unused]] bool
 }
 
 bool COSBrowser::remove(const std::string& path, bool recursive) {
+    if (recursive && !falcon::storage::detail::safe_delete_key(path)) return false;
     std::string url = p_impl_->build_cos_url(p_impl_->cos_url_.bucket, path);
 
     if (recursive) {
         // 递归删除需要先列出所有对象并删除
         ListOptions options;
         options.recursive = true;
-        auto resources = list_directory(path.substr(0, path.find_last_of('/')), options);
+        auto resources = list_directory(path, options);
 
         for (const auto& res : resources) {
+            if (!falcon::storage::detail::delete_child(path, res.path)) continue;
             if (!res.is_directory()) {
                 std::string obj_url = p_impl_->build_cos_url(p_impl_->cos_url_.bucket, res.path);
                 p_impl_->perform_cos_request("DELETE", obj_url);

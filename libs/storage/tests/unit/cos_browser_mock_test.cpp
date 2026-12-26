@@ -316,8 +316,9 @@ TEST(COSBrowserMockTest, RemoveRecursiveDeletesChildrenThenTarget) {
         if (method == "GET" && path.find("list-type=2") != std::string::npos) {
             return MockServer::Response{200,
                 R"({"Contents":[)"
-                R"({"Key":"docs/a.txt","Size":1},)"
-                R"({"Key":"docs/sub/b.txt","Size":2}]})"};
+                R"({"Key":"a/b2/file","Size":1},{"Key":"a/c","Size":1},)"
+                R"({"Key":"a/b/a.txt","Size":1},)"
+                R"({"Key":"a/b/sub/b.txt","Size":2}]})"};
         }
         return MockServer::Response{200, "{}"};
     });
@@ -326,13 +327,14 @@ TEST(COSBrowserMockTest, RemoveRecursiveDeletesChildrenThenTarget) {
     COSBrowser browser;
     ASSERT_TRUE(connect_cos(browser, server->base_url()));
 
-    EXPECT_TRUE(browser.remove("docs", true));
+    EXPECT_TRUE(browser.remove("a/b", true));
 
     const auto deletes = delete_requests(server->requests());
     ASSERT_EQ(deletes.size(), 3u);
-    EXPECT_EQ(deletes[0].second, "/testbucket-12345/docs/a.txt");
-    EXPECT_EQ(deletes[1].second, "/testbucket-12345/docs/sub/b.txt");
-    EXPECT_EQ(deletes[2].second, "/testbucket-12345/docs");
+    EXPECT_EQ(deletes[0].second, "/testbucket-12345/a/b/a.txt");
+    EXPECT_EQ(deletes[1].second, "/testbucket-12345/a/b/sub/b.txt");
+    EXPECT_EQ(deletes[2].second, "/testbucket-12345/a/b");
+    EXPECT_FALSE(browser.remove("/", true));
 }
 
 TEST(COSBrowserMockTest, RenameCopiesThenDeletes) {

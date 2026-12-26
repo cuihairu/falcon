@@ -333,8 +333,9 @@ TEST(KodoBrowserMockTest, RemoveRecursiveDeletesChildrenThenTarget) {
         if (method == "POST" && path == "/list") {
             return MockServer::Response{200,
                 R"({"items":[)"
-                R"({"key":"docs/a.txt","fsize":1},)"
-                R"({"key":"docs/sub/b.txt","fsize":2}]})"};
+                R"({"key":"a/b2/file","fsize":1},{"key":"a/c","fsize":1},)"
+                R"({"key":"a/b/a.txt","fsize":1},)"
+                R"({"key":"a/b/sub/b.txt","fsize":2}]})"};
         }
         return MockServer::Response{200, ""};
     });
@@ -343,10 +344,11 @@ TEST(KodoBrowserMockTest, RemoveRecursiveDeletesChildrenThenTarget) {
     KodoBrowser browser;
     ASSERT_TRUE(connect_kodo(browser, server->base_url()));
 
-    EXPECT_TRUE(browser.remove("docs", true));
+    EXPECT_TRUE(browser.remove("a/b", true));
 
     // 2 个子对象 + 目标自身
     EXPECT_EQ(count_requests(server->requests(), "POST", "/delete"), 3);
+    EXPECT_FALSE(browser.remove("/", true));
 }
 
 TEST(KodoBrowserMockTest, RenameCopiesThenDeletes) {

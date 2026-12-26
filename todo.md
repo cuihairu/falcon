@@ -10,8 +10,51 @@
 
 ## 发布阻塞
 
+- [x] D-001 [P0] 限制 S3、OSS、COS、Kodo、又拍云递归删除范围。新增 `libs/storage/plugins/cloud_delete_scope.hpp`：`safe_delete_key`（拒绝根/点分量/反斜杠/问号/井号/NUL，防 HTTP 客户端规范化绕过）+ `delete_child`（仅允许目标及其直接子路径）。五家浏览器的递归删除从「列出父目录全量删除」改为「列出目标前缀、逐对象过 `delete_child` 闸」，a/b2、a/c、a/b/../c 不再收到删除请求。五家 mock 测试各补同构用例（删除 a/b 只命中 a/b/aa.txt、a/b/bb.txt、目标与目录标记，根路径递归删除拒绝），`falcon_storage_tests` 全量 418/418 通过（2026-12-26）。
+- [ ] D-002 [P0] 分段续传前核对布局版本和每段绝对区间。四段改两段后用内容不同的各段验证最终文件逐字节正确，同布局仍可续传。
+- [ ] D-003 [P0] 限制 HTTP 分段清理范围。首次下载及版本失配时保留同前缀用户文件和目录，仅清理任务所属分段。
+- [ ] D-004 [P0] 拒绝 RPC 零分段长度，防止核心除零和无效 clamp 区间。覆盖零值、超大值与非整除边界。
+
 - [ ] APPIMG-PLUGINS-001r [P2]【blocked：需要一台 aarch64 真机】在原生 aarch64 设备上复跑 AppImage 运行时插件验收。双架构验收已完成（nightly `47717967975`，提交 `3a7e5eb`；插件发现/蓝奏云解析/资源搜索/凭据重启读回四项在 x86_64 本机原生与 aarch64 qemu 仿真下均通过，支持发行版基线 GLIBC≥2.38 + GLIBCXX≥3.4.32，不支持 Debian 12 / RHEL 9 / Ubuntu 22.04），详见 `changelog/2026-12.md`。残余仅一点：aarch64 一侧经 qemu-aarch64 交叉架构仿真验证，非真机，尚不能排除 NEON 代码路径、系统调用与信号处理等架构相关问题；需真机再跑一次 `scripts/accept_appimage_plugins.py`。
 - [ ] RELEASE-RC-001 [P0]【blocked：等待相关 CI 通过并产出同一提交的候选包】完成 Linux、Windows、macOS 发布候选验收。覆盖下载与重启续传、浏览器扩展接管、NAS 下载卷及任务记录重启持久化；记录各平台结果。已有单机 Linux、旧 ARM 候选和 NAS 重启验证不替代同提交三平台验收。
+
+## 跨平台安装包与桌面集成
+
+### macOS 应用包与 DMG
+
+- [ ] MACAPP-001 [P0] 修复应用图标接入。让 CI 和 `scripts/package-macos.sh` 使用 `apps/desktop/resources/macos/falcon.icns`，移除错误的 `assets/falcon.icns` 引用。验收两种产物的 `CFBundleIconFile` 均指向包内有效资源，Finder 和 Dock 显示 Falcon 图标。
+- [ ] DMG-001 [P0] 修复 `.github/workflows/nightly-build.yml` 中 DMG 文件名写死为 nightly 的问题。分别用默认值和指定 `release_tag` 构建，确认上传规则各匹配一个对应版本的 DMG。
+- [ ] MACAPP-002 [P1] 统一应用版本信息生成逻辑，移除手写 plist 中固定的 `0.1.0`。验收正式版短版本号与发布版本一致，连续两次 nightly 的构建号可区分，均通过 `plutil -lint`。
+- [ ] DMG-002 [P1] 本地脚本与 CI 共用 DMG 制作入口，消除直接调用 `hdiutil` 与 `create-dmg` 的布局差异。挂载两种产物，确认卷名、窗口尺寸、应用位置及 Applications 链接一致。
+- [ ] DMG-003 [P1] 处理 `create-dmg` 非零退出，移除无条件忽略错误的逻辑。模拟失败后残留同名文件，确认不会上传坏包。正常产物须通过镜像校验和只读挂载检查。
+- [ ] DMG-004 [P1] 制作 Falcon 品牌背景及 Retina 高清版本。验收普通与高分屏下背景均铺满目标窗口，标识清晰且无遮挡。
+- [ ] DMG-005 [P1] 调整 Finder 拖拽布局，增加指向 Applications 的箭头和安装提示，设置应用扩展名默认隐藏。验收首次打开时图标与文案互不遮挡，拖入 Applications 后能启动。
+- [ ] DMG-006 [P1] 设置自定义磁盘卷图标。验收全新挂载后 Finder 中的卷显示 Falcon 图标。
+- [ ] MACAPP-003 [P1] 正式分发使用 Developer ID Application 签名，移除调试授权并启用 Hardened Runtime。验收嵌套组件与应用签名校验通过，正式构建缺少证书时不得回退到临时签名。
+- [ ] DMG-007 [P1] 为正式 DMG 接入 Apple 公证与 Staple。验收公证通过、票据验证成功，带下载隔离标记的产物在干净 macOS 环境中可正常安装启动。
+- [ ] DMG-008 [P2] 在 macOS 图形会话中留存最终 DMG 首次挂载截图，按普通屏和 Retina 核对背景、卷图标、拖拽方向及文字裁切，随构建记录归档。
+
+### macOS PKG（新增分发方式）
+
+- [ ] MACPKG-001 [P2] 使用 `pkgbuild` 和 `productbuild` 生成带版本号的 PKG。验收在干净系统安装及覆盖升级后，Applications 中只有一份可启动的 Falcon。
+- [ ] MACPKG-002 [P2] 将 CLI 和 daemon 设为独立可选组件。分别验收仅桌面和完整安装，检查安装清单与用户选择一致。
+- [ ] MACPKG-003 [P2] 制作品牌背景及中英文欢迎页、许可协议和完成页。切换系统语言逐页验收，确认文字无截断、无资源缺失并保留截图。
+- [ ] MACPKG-004 [P2] 使用 Developer ID Installer 签署正式 PKG。验收 `pkgutil --check-signature` 显示预期签名身份及有效证书链。
+- [ ] MACPKG-005 [P2] 为签名后的 PKG 接入公证与 Staple。验收票据验证和 Gatekeeper 安装评估均通过。
+
+### Linux AppImage
+
+- [ ] APPIMG-ICON-001 [P1] 将完整的 `apps/desktop/resources/linux/hicolor` 目录打入 AppDir。解包 x86_64 和 aarch64 产物，核对 16 至 512 像素的现有 PNG 及 SVG 均存在，根图标与 `.DirIcon` 链接有效。
+- [ ] APPIMG-I18N-001 [P1] 为 `falcon-desktop.desktop` 补齐简体中文名称、通用名、说明及搜索关键词。验收桌面文件校验通过，中文环境可搜索“下载器”，英文环境保留原文。
+- [ ] APPIMG-I18N-002 [P1] 为 AppStream 元数据补齐简体中文名称、摘要和介绍。验收包内 XML 通过 `appstreamcli` 校验，软件中心中英文展示正确。
+- [ ] APPIMG-SHOT-001 [P2] 正式版 AppStream 的浅色和深色截图固定到对应发布标签或提交。验收两个链接都能加载，主分支更新后旧版本截图保持不变。
+- [ ] APPIMG-UI-001 [P2] 在 GNOME 和 KDE 下验收 AppImage 桌面集成。记录文件管理器、应用菜单、Dock 或任务栏在普通及高 DPI 下的图标截图，注明桌面集成工具及启用状态。
+
+### Windows MSI
+
+- [ ] WINMSI-001 [P1] 在 Windows CI 调用 `build-msi.ps1`，将带版本号的 MSI 纳入构建产物、Nightly 发布附件及校验清单。验收 MSI 与 EXE 可同时下载且校验值正确。
+- [ ] WINMSI-002 [P1] 在独立 Windows 环境执行 MSI 安装、启动、升级和卸载测试。验收升级无重复安装项，卸载后程序文件及快捷方式清理完成，失败时保留安装日志。
+- [ ] WINMSI-003 [P2] 在 100%、150%、200% 缩放下核对 MSI 与 EXE 的品牌图、中文许可页及向导按钮，归档截图并确认无模糊、裁切或重叠。
 
 ## 架构治理
 

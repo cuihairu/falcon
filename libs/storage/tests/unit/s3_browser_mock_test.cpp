@@ -587,7 +587,8 @@ TEST_F(S3BrowserMockTest, RemoveRecursiveDeletesChildrenThenTarget) {
         [](const std::string& method, const std::string& path) {
             if (method == "GET" && path.find("list-type=2") != std::string::npos) {
                 return MockS3Server::Response{200,
-                    listResultXml(objXml("dir/aa.txt") + objXml("dir/bb.txt"))};
+                    listResultXml(objXml("a/b2/file") + objXml("a/c") +
+                                  objXml("a/b/../c") + objXml("a/b/aa.txt") + objXml("a/b/bb.txt"))};
             }
             return defaultReply(method, path);  // DELETE 一律成功
         });
@@ -596,7 +597,7 @@ TEST_F(S3BrowserMockTest, RemoveRecursiveDeletesChildrenThenTarget) {
     S3Browser browser;
     ASSERT_TRUE(connectBrowser(browser));
 
-    EXPECT_TRUE(browser.remove("dir", true));
+    EXPECT_TRUE(browser.remove("a/b", true));
 
     std::vector<std::string> deleted;
     for (auto& [method, path] : server_->requests()) {
@@ -608,10 +609,11 @@ TEST_F(S3BrowserMockTest, RemoveRecursiveDeletesChildrenThenTarget) {
     // （S3 对不存在 key 的 DELETE 也回 2xx，目录标记必须显式补发——
     // RustFS 真面走查实证：只删无斜杠 key 时标记静默残留）
     ASSERT_EQ(deleted.size(), size_t{4});
-    EXPECT_NE(deleted[0].find("dir/bb.txt"), std::string::npos);
-    EXPECT_NE(deleted[1].find("dir/aa.txt"), std::string::npos);
-    EXPECT_NE(deleted[2].find("/" + std::string(kBucket) + "/dir"), std::string::npos);
+    EXPECT_NE(deleted[0].find("a/b/bb.txt"), std::string::npos);
+    EXPECT_NE(deleted[1].find("a/b/aa.txt"), std::string::npos);
+    EXPECT_NE(deleted[2].find("/" + std::string(kBucket) + "/a/b"), std::string::npos);
     EXPECT_EQ(deleted[3].back(), '/');
+    EXPECT_FALSE(browser.remove("/", true));
 }
 
 TEST_F(S3BrowserMockTest, CopyDirectoryMarkerFallsBackToTrailingSlash) {

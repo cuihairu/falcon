@@ -326,10 +326,10 @@ TEST(UpyunBrowserMockTest, RemoveObjectSendsDelete) {
 
 TEST(UpyunBrowserMockTest, RemoveRecursiveDeletesWithoutDoubleSlash) {
     auto server = make_server([](const std::string& method, const std::string& path) {
-        if (method == "GET" && path == "/docs/") {
-            return MockServer::Response{200, "img.png\t200\tF\t1700000000\nsub\t0\tN\t1700000001\n"};
+        if (method == "GET" && path == "/a/b/") {
+            return MockServer::Response{200, "../c\t1\tF\t1700000000\nimg.png\t200\tF\t1700000000\nsub\t0\tN\t1700000001\n"};
         }
-        if (method == "GET" && path == "/docs/sub/") {
+        if (method == "GET" && path == "/a/b/sub/") {
             return MockServer::Response{200, "b.txt\t50\tF\t1700000002\n"};
         }
         return MockServer::Response{200, ""};
@@ -339,15 +339,17 @@ TEST(UpyunBrowserMockTest, RemoveRecursiveDeletesWithoutDoubleSlash) {
     UpyunBrowser browser;
     ASSERT_TRUE(connect_upyun(browser, server->base_url()));
 
-    EXPECT_TRUE(browser.remove("docs", true));
+    EXPECT_TRUE(browser.remove("a/b", true));
 
     // 递归删除：子对象先删、目标最后删；子目录列举返回的 path 已带前导
-    // '/'，再拼 "/" 曾产生 "//docs/..."（真实服务上必然 404）
-    EXPECT_TRUE(has_request(server->requests(), "DELETE", "/docs/sub/b.txt"));
-    EXPECT_TRUE(has_request(server->requests(), "DELETE", "/docs/img.png"));
-    EXPECT_TRUE(has_request(server->requests(), "DELETE", "/docs"));
+    // '/'，再拼 "/" 曾产生 "//a/b/..."（真实服务上必然 404）
+    EXPECT_TRUE(has_request(server->requests(), "DELETE", "/a/b/sub/b.txt"));
+    EXPECT_TRUE(has_request(server->requests(), "DELETE", "/a/b/img.png"));
+    EXPECT_TRUE(has_request(server->requests(), "DELETE", "/a/b"));
     EXPECT_EQ(count_requests(server->requests(), "DELETE"), 3);
     EXPECT_FALSE(any_request_contains(server->requests(), "//"));
+    EXPECT_FALSE(has_request(server->requests(), "DELETE", "/a/c"));
+    EXPECT_FALSE(browser.remove("/", true));
 }
 
 TEST(UpyunBrowserMockTest, RenameCopiesThenDeletes) {

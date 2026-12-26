@@ -5,6 +5,7 @@
  * @date 2025-12-21
  */
 
+#include "../cloud_delete_scope.hpp"
 #include <falcon/storage/upyun_browser.hpp>
 #include <falcon/detail/injection.hpp>
 #include <falcon/storage/cloud_url_protocols.hpp>
@@ -630,6 +631,7 @@ bool UpyunBrowser::create_directory(const std::string& path, bool recursive) {
 }
 
 bool UpyunBrowser::remove(const std::string& path, bool recursive) {
+    if (recursive && !falcon::storage::detail::safe_delete_key(path)) return false;
     std::string uri = path;
     if (uri[0] != '/') {
         uri = "/" + uri;
@@ -639,7 +641,7 @@ bool UpyunBrowser::remove(const std::string& path, bool recursive) {
         // 递归删除需要先列出所有对象并删除
         ListOptions options;
         options.recursive = true;
-        auto resources = list_directory(path.substr(0, path.find_last_of('/')), options);
+        auto resources = list_directory(path, options);
 
         // 从最深的对象开始删除
         std::sort(resources.begin(), resources.end(),
@@ -648,6 +650,7 @@ bool UpyunBrowser::remove(const std::string& path, bool recursive) {
             });
 
         for (const auto& res : resources) {
+            if (!falcon::storage::detail::delete_child(uri, res.path)) continue;
             if (!res.is_directory()) {
                 // 列举路径可能已带前导 '/'（子目录列举），避免拼出 "//"
                 std::string obj_uri = res.path[0] == '/' ? res.path : "/" + res.path;
