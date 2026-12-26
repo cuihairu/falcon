@@ -301,14 +301,9 @@ codesign --force --deep --sign - "$APP_PATH" 2>/dev/null || log_warn "签名失�
 if [[ "$1" == "--dmg" || "$1" == "-d" ]]; then
     log_info "创建 DMG 镜像..."
 
+    # DMG-002：与 CI 共用同一制作入口，窗口布局与内容不再两套
     DMG_PATH="${OUTPUT_DIR}/${DMG_NAME}.dmg"
-
-    # 使用 hdiutil 创建
-    hdiutil create -volname "$APP_NAME" \
-        -srcfolder "$APP_PATH" \
-        -ov -format UDZO \
-        -imagekey zlib-level=9 \
-        "$DMG_PATH"
+    "$PROJECT_ROOT/scripts/make-dmg.sh" "$APP_PATH" "$DMG_PATH" "$APP_NAME"
 
     log_ok "DMG 已创建: $DMG_PATH"
 fi

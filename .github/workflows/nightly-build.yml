@@ -520,28 +520,21 @@ jobs:
           # 验证签名
           codesign -vvv "$APP_BUNDLE" 2>&1 | head -10 || true
 
-          # 创建 DMG（DMG-001：名字随版本输出走，正式版与 nightly 各得
-          # 一个对应名字的产物；DMG-003：先清同名旧产物防误收，非零退出
-          # 且产物缺席即失败，不再无条件忽略错误）
+          # 创建 DMG（DMG-001：名字随版本输出走；DMG-002：与本地脚本共用
+          # scripts/make-dmg.sh 同一入口，窗口布局/Applications 链接一致；
+          # DMG-004/006：品牌背景与卷图标经环境变量注入）
           DMG_NAME="falcon-desktop-macos-arm64-${{ steps.version.outputs.version }}.dmg"
-          rm -f "$DMG_NAME"
-          create-dmg \
-            --volname "Falcon Desktop" \
-            --window-pos 200 120 \
-            --window-size 600 400 \
-            --icon-size 100 \
-            --app-drop-link 450 185 \
-            --icon "$APP_BUNDLE" 150 185 \
-            "$DMG_NAME" \
-            "$APP_BUNDLE"
-          CREATE_DMG_RC=$?
-          if [ ! -f "$DMG_NAME" ]; then
-            echo "ERROR: create-dmg (rc=$CREATE_DMG_RC) did not produce $DMG_NAME"
-            exit 1
+          DMG_BG="${GITHUB_WORKSPACE}/packaging/macos/dmg-background.png"
+          if [ -f "$DMG_BG" ]; then
+            export FALCON_DMG_BACKGROUND="$DMG_BG"
           fi
-          if [ $CREATE_DMG_RC -ne 0 ]; then
-            echo "WARN: create-dmg exited $CREATE_DMG_RC but $DMG_NAME exists; using it"
+          if [ -f "${GITHUB_WORKSPACE}/apps/desktop/resources/macos/falcon.icns" ]; then
+            export FALCON_DMG_VOLICON="${GITHUB_WORKSPACE}/apps/desktop/resources/macos/falcon.icns"
           fi
+          "${GITHUB_WORKSPACE}/scripts/make-dmg.sh" \
+            "$APP_BUNDLE" "$DMG_NAME" "Falcon Desktop"
+          # 移动 DMG 到根目录以便上传（make-dmg.sh 内部已处理非零退出与
+          # 同名旧产物，见 DMG-003）
 
           # 移动 DMG 到根目录以便上传
           mv "$DMG_NAME" ../../
