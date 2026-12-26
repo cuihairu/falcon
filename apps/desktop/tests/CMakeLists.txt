@@ -384,6 +384,7 @@ add_executable(falcon_desktop_page_tests
     tray_status_test.cpp
     autostart_test.cpp
     ../src/pages/download_page.cpp
+    ../src/pages/download_page_selection.cpp
     ../src/pages/download_page_actions.cpp
     ../src/pages/download_page_grid.cpp
     ../src/pages/download_stats_page.cpp
@@ -1053,7 +1054,9 @@ add_executable(falcon_desktop_device_tests
     device_pages_test.cpp
     ../src/pages/device_pages.cpp
     ../src/pages/social_pages.cpp
+    ../src/pages/share_records_page.cpp
     ../src/dialogs/flow_dialogs.cpp
+    ../src/dialogs/task_detail_dialog.cpp
     ../src/dialogs/file_preview.cpp
     ../src/utils/qr_code.cpp
     ../src/utils/quirc/quirc.c
