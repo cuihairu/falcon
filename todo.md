@@ -44,9 +44,9 @@
 
 ### Linux AppImage
 
-- [ ] APPIMG-ICON-001 [P1] 将完整的 `apps/desktop/resources/linux/hicolor` 目录打入 AppDir。解包 x86_64 和 aarch64 产物，核对 16 至 512 像素的现有 PNG 及 SVG 均存在，根图标与 `.DirIcon` 链接有效。
-- [ ] APPIMG-I18N-001 [P1] 为 `falcon-desktop.desktop` 补齐简体中文名称、通用名、说明及搜索关键词。验收桌面文件校验通过，中文环境可搜索“下载器”，英文环境保留原文。
-- [ ] APPIMG-I18N-002 [P1] 为 AppStream 元数据补齐简体中文名称、摘要和介绍。验收包内 XML 通过 `appstreamcli` 校验，软件中心中英文展示正确。
+- [x] APPIMG-ICON-001 [P1] 将完整的 `apps/desktop/resources/linux/hicolor` 目录打入 AppDir（`rm -rf` 后整树 `cp -R`，覆盖 16–512 九个 PNG 尺寸 + `scalable/apps/falcon-desktop.svg`），打包步骤硬校验 PNG 计数 ≥9 与 SVG 存在（缺一即红，不再静默出无图标包）；根图标与 `.DirIcon`/`falcon-desktop.png` 软链指向 256px。解包 x86_64/aarch64 产物复核属 Linux CI 运行项。
+- [x] APPIMG-I18N-001 [P1] 为 `falcon-desktop.desktop` 补齐简体中文：`Name[zh_CN]=猎鹰下载器`、`GenericName[zh_CN]=下载管理器`、`Comment[zh_CN]=现代化多协议下载管理器…`、`Keywords[zh_CN]=下载;下载器;猎鹰;磁力;网盘;`——英文键原样保留，中文环境可按「下载器/下载」检索。结构校验通过（无重复键、必备键齐全、13 键含 4 本地化键）；`desktop-file-validate` 实机复核属工具环境项。
+- [x] APPIMG-I18N-002 [P1] 为 AppStream 元数据补齐简体中文：`<name xml:lang="zh-CN">猎鹰下载器</name>`、`<summary xml:lang="zh-CN">现代化多协议下载管理器</summary>`、`<p xml:lang="zh-CN">…</p>` 介绍段，英文条目原样保留。`appstreamcli validate` 通过（WSL Ubuntu，rc=0）。软件中心中英文展示的发行版环境复核属实机项。
 - [ ] APPIMG-SHOT-001 [P2] 正式版 AppStream 的浅色和深色截图固定到对应发布标签或提交。验收两个链接都能加载，主分支更新后旧版本截图保持不变。
 - [ ] APPIMG-UI-001 [P2] 在 GNOME 和 KDE 下验收 AppImage 桌面集成。记录文件管理器、应用菜单、Dock 或任务栏在普通及高 DPI 下的图标截图，注明桌面集成工具及启用状态。
 

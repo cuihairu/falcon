@@ -1,10 +1,14 @@
 [Desktop Entry]
 Type=Application
 Name=Falcon
+Name[zh_CN]=猎鹰下载器
 GenericName=Download Manager
+GenericName[zh_CN]=下载管理器
 Comment=Modern multi-protocol download manager
+Comment[zh_CN]=现代化多协议下载管理器，支持 HTTP、FTP、BT 与云存储
 Exec=falcon-desktop
 Icon=falcon-desktop
 Terminal=false
 Categories=Network;FileTransfer;
 Keywords=download;falcon;http;bittorrent;
+Keywords[zh_CN]=下载;下载器;猎鹰;磁力;网盘;

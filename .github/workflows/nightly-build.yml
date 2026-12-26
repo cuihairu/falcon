@@ -311,10 +311,22 @@ jobs:
           EOF
           chmod +x FalconDesktop/AppDir/AppRun
 
-          # 应用图标（仓库 assets/falcon.svg 预渲染的 hicolor 256px；
-          # 此前是 touch 占位零字节 png——AppImage 图标一直为空）
-          cp ../../apps/desktop/resources/linux/hicolor/256x256/apps/falcon-desktop.png \
-            FalconDesktop/AppDir/usr/share/icons/hicolor/256x256/apps/falcon-desktop.png
+          # 应用图标（APPIMG-ICON-001：整棵 hicolor 树进包——16..512 PNG
+          # + scalable SVG，桌面环境按尺寸自选；根图标与 .DirIcon 软链
+          # 指向 256px。此前是 touch 占位零字节 png，更早只打 256px）
+          rm -rf FalconDesktop/AppDir/usr/share/icons/hicolor
+          cp -R ../../apps/desktop/resources/linux/hicolor \
+            FalconDesktop/AppDir/usr/share/icons/hicolor
+          ICON_COUNT=$(find FalconDesktop/AppDir/usr/share/icons/hicolor \
+            -name 'falcon-desktop.png' | wc -l)
+          if [ "$ICON_COUNT" -lt 9 ]; then
+            echo "ERROR: expected >= 9 hicolor PNGs in AppDir, found $ICON_COUNT"
+            exit 1
+          fi
+          if [ ! -f FalconDesktop/AppDir/usr/share/icons/hicolor/scalable/apps/falcon-desktop.svg ]; then
+            echo "ERROR: scalable falcon-desktop.svg missing in AppDir"
+            exit 1
+          fi
           ln -sf usr/share/icons/hicolor/256x256/apps/falcon-desktop.png FalconDesktop/AppDir/.DirIcon
           ln -sf usr/share/icons/hicolor/256x256/apps/falcon-desktop.png FalconDesktop/AppDir/falcon-desktop.png
 

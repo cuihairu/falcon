@@ -10,12 +10,18 @@
   <id>io.github.cuihairu.falcon</id>
   <launchable type="desktop-id">falcon-desktop.desktop</launchable>
   <name>Falcon</name>
+  <name xml:lang="zh-CN">猎鹰下载器</name>
   <summary>Modern multi-protocol download manager</summary>
+  <summary xml:lang="zh-CN">现代化多协议下载管理器</summary>
   <description>
     <p>
       Falcon is a desktop download manager that brings HTTP, FTP, SFTP,
       WebDAV and BitTorrent downloads, plus cloud-storage transfers, into
       one Qt-based interface.
+    </p>
+    <p xml:lang="zh-CN">
+      猎鹰是一款桌面下载管理器，将 HTTP、FTP、SFTP、WebDAV 与
+      BitTorrent 下载以及云存储传输整合进同一个 Qt 界面。
     </p>
     <ul>
       <li>HTTP / FTP / SFTP / WebDAV downloads with pause-resume and retry</li>
