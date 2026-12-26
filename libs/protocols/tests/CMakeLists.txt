@@ -203,6 +203,8 @@ if(CURL_FOUND)
 add_executable(falcon_http_tests
     unit/http_handler_test.cpp
     unit/http_handler_edges_test.cpp
+    unit/http_publish_barrier_test.cpp
+    unit/http_native_sessions_test.cpp
     unit/http_handler_edges_test_part2.cpp
     unit/global_speed_limit_test.cpp
     unit/pause_resume_e2e_test.cpp

@@ -2,7 +2,7 @@
  * @file http_handler_edges_test_common.hpp
  * @brief HTTP handler 边缘测试共享前奏（includes / 夹具 / 辅助）
  *
- * 由 http_handler_edges_test.cpp 抽出，供主文件与 _part2 两个 TU 共用；
+ * 供 HTTP 边缘路径、原生会话及发布屏障测试共用；
  * 匿名 namespace 实体在每个 TU 各有一份内部副本。
  * @author Falcon Team
  */
