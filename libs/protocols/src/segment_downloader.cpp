@@ -12,6 +12,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
+#include <sstream>
 #include <system_error>
 
 namespace falcon {
@@ -104,39 +106,19 @@ std::size_t SegmentDownloader::calculate_optimal_segments(
     Bytes file_size,
     const SegmentConfig& config) {
 
-    // Don't split very small files unless max segment size would be exceeded.
-    if (file_size < config.min_file_size && file_size <= config.max_segment_size) {
+    // Invalid limits cannot safely drive division or adaptive clamping.
+    if (!config.min_segment_size || config.min_segment_size > config.max_segment_size ||
+        file_size < config.min_segment_size ||
+        (file_size < config.min_file_size && file_size <= config.max_segment_size)) {
         return 1;
     }
 
-    // Calculate based on file size and segment size constraints
-    std::size_t min_segments =
-        std::max<std::size_t>(1, (file_size + config.max_segment_size - 1) / config.max_segment_size);
-    std::size_t max_segments = file_size / config.min_segment_size;
-
-    // Ensure at least 1 segment
-    min_segments = std::max(min_segments, std::size_t{1});
-    max_segments = std::max(max_segments, std::size_t{1});
-
-    // Use configured connection count if within range
-    if (config.num_connections > 0) {
-        std::size_t segments = config.num_connections;
-        if (segments >= min_segments && segments <= max_segments) {
-            return segments;
-        }
-        // Clamp to valid range
-        return std::clamp(segments, min_segments, max_segments);
-    }
-
-    // Auto-detect: start with min_segments and increase if beneficial
-    // For most cases, 4-8 segments is optimal
-    std::size_t optimal = std::clamp(
-        static_cast<std::size_t>(4),
-        min_segments,
-        std::min(max_segments, static_cast<std::size_t>(8))
-    );
-
-    return optimal;
+    const Bytes lower = 1 + (file_size - 1) / config.max_segment_size;
+    const Bytes upper = file_size / config.min_segment_size;
+    // No partition satisfies both limits. Prefer a single contiguous transfer.
+    if (lower > upper || lower > (std::numeric_limits<std::size_t>::max)()) return 1;
+    const Bytes desired = config.num_connections ? config.num_connections : 4;
+    return static_cast<std::size_t>(std::clamp(desired, lower, upper));
 }
 
 void SegmentDownloader::initialize_segments(Bytes file_size) {
@@ -268,18 +250,62 @@ bool SegmentDownloader::start(SegmentDownloadFunc download_func) {
         }
     }
 
-    // Resume support: detect existing segment files and continue from where we left off
-    const bool resume_enabled = resume_enabled_;
-    if (!resume_enabled) {
-        cleanup_segment_files();
+    // An index is meaningful only in the exact plan that wrote it. Validate
+    // half-open absolute intervals before workers inspect any existing bytes.
+    const std::string manifest = output_path_ + ".falcon.tmp.segver";
+    std::ifstream previous(manifest, std::ios::binary);
+    std::string header, version;
+    std::getline(previous, header);
+    std::getline(previous, version);
+    bool matches = resume_enabled_ && header == "Falcon-Ranges-1" &&
+                   version == config_.resume_version_key;
+    std::size_t recorded = 0;
+    Bytes begin = 0, end = 0;
+    if (header == "Falcon-Ranges-1") {
+        std::string line;
+        while (std::getline(previous, line)) {
+            std::istringstream range(line);
+            if (!(range >> begin >> end) || range.peek() != EOF || begin >= end) {
+                matches = false;
+                break;
+            }
+            if (recorded >= segments_.size() || begin != segments_[recorded]->start ||
+                end != segments_[recorded]->end + 1) matches = false;
+            ++recorded;
+        }
+    }
+    matches = matches && previous.eof() && !previous.bad() && recorded == segments_.size();
+    previous.close();
+
+    if (!matches) {
+        // Workers independently probe the file tail. Never proceed with an
+        // incompatible segment left in place, even if unlink failed.
+        for (std::size_t i = 0; i < (std::max)(recorded, segments_.size()); ++i) {
+            const auto path = get_segment_path(i);
+            for (const auto& file : {path, path + ".resume"}) {
+                const auto status = std::filesystem::symlink_status(file);
+                if (!std::filesystem::exists(status)) continue;
+                if (!std::filesystem::is_regular_file(status) ||
+                    !remove_segment_file_with_retry(file))
+                    throw FileIOException("Cannot reset stale segment: " + file);
+            }
+        }
+        std::ofstream out(manifest, std::ios::binary | std::ios::trunc);
+        out << "Falcon-Ranges-1\n" << config_.resume_version_key << '\n';
+        for (const auto& segment : segments_)
+            out << segment->start << ' ' << segment->end + 1 << '\n';
+        out.close();
+        if (!out) throw FileIOException("Cannot save segment layout");
     } else {
         // DLC-105b: aggregate written intervals under shared resume interval contract (by real segment file lengths),
         // version-mismatched or corrupt segments do not inherit progress; written and verified semantics separated.
         std::vector<ByteInterval> written;
         for (auto& segment : segments_) {
             const std::string segment_path = get_segment_path(segment->index);
-            std::error_code reg_ec;
-            if (!std::filesystem::is_regular_file(segment_path, reg_ec)) continue;
+            const auto status = std::filesystem::symlink_status(segment_path);
+            if (!std::filesystem::exists(status)) continue;
+            if (!std::filesystem::is_regular_file(status))
+                throw FileIOException("Invalid segment file: " + segment_path);
             std::ifstream file(segment_path, std::ios::binary | std::ios::ate);
             if (!file.is_open()) continue;
             auto sz = file.tellg();
@@ -294,40 +320,22 @@ bool SegmentDownloader::start(SegmentDownloadFunc download_func) {
                                segment->start + std::min<Bytes>(downloaded, segment->size())});
         }
 
-        std::string sidecar_version;
-        {
-            std::ifstream vf(output_path_ + ".falcon.tmp.segver");
-            std::getline(vf, sidecar_version);
-        }
-        // missing .segver sidecar means version already verified by caller (e.g. HTTP Range .version);
-        // Only an explicit existing record that mismatches current version key invalidates version.
-        const std::string effective_recorded = sidecar_version.empty()
-            ? config_.resume_version_key : sidecar_version;
         auto plan = reconcile_resume_intervals(
-            file_size_, file_size_, config_.resume_version_key, effective_recorded,
-            written, {});
-        if (!plan.version_valid) {
-            cleanup_segment_files();
-        } else {
-            auto valid_ranges = plan.written_only;
-            valid_ranges.insert(valid_ranges.end(), plan.verified.begin(), plan.verified.end());
-            for (auto& segment : segments_) {
-                const Bytes b0 = segment->start;
-                const Bytes e0 = segment->start + segment->size();
-                Bytes covered = 0;
-                for (const auto& iv : valid_ranges) {
-                    const Bytes l = (std::max)(b0, iv.begin);
-                    const Bytes r = (std::min)(e0, iv.end);
-                    if (r > l) covered += (r - l);
-                }
-                segment->downloaded.store(covered);
-                if (covered >= segment->size()) {
-                    segment->completed.store(true);
-                }
+            file_size_, file_size_, config_.resume_version_key, version, written, {});
+        auto valid_ranges = plan.written_only;
+        valid_ranges.insert(valid_ranges.end(), plan.verified.begin(), plan.verified.end());
+        for (auto& segment : segments_) {
+            const Bytes b0 = segment->start;
+            const Bytes e0 = segment->start + segment->size();
+            Bytes covered = 0;
+            for (const auto& iv : valid_ranges) {
+                const Bytes l = (std::max)(b0, iv.begin);
+                const Bytes r = (std::min)(e0, iv.end);
+                if (r > l) covered += (r - l);
             }
-            if (!config_.resume_version_key.empty()) {
-                std::ofstream vf(output_path_ + ".falcon.tmp.segver", std::ios::trunc);
-                vf << config_.resume_version_key << '\n';
+            segment->downloaded.store(covered);
+            if (covered >= segment->size()) {
+                segment->completed.store(true);
             }
         }
     }

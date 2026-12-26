@@ -113,6 +113,25 @@ TEST(SegmentDownloaderTest, CalculateOptimalSegments) {
     EXPECT_GE(SegmentDownloader::calculate_optimal_segments(100 * 1024 * 1024, {}), 4);
 }
 
+TEST(SegmentDownloaderBoundary, InvalidLimitsAndNonDivisibleSizes) {
+    SegmentConfig c;
+    c.min_file_size = 0;
+    c.min_segment_size = 0;
+    EXPECT_EQ(SegmentDownloader::calculate_optimal_segments(1024, c), 1u);
+    c.min_segment_size = 10;
+    c.max_segment_size = 0;
+    EXPECT_EQ(SegmentDownloader::calculate_optimal_segments(1024, c), 1u);
+    c.max_segment_size = 9;
+    EXPECT_EQ(SegmentDownloader::calculate_optimal_segments(1024, c), 1u);
+    c.max_segment_size = 10;
+    EXPECT_EQ(SegmentDownloader::calculate_optimal_segments(11, c), 1u);
+    c.num_connections = 0;
+    EXPECT_EQ(SegmentDownloader::calculate_optimal_segments(100, c), 10u);
+    c.max_segment_size = (std::numeric_limits<std::size_t>::max)();
+    c.num_connections = 1;
+    EXPECT_EQ(SegmentDownloader::calculate_optimal_segments(c.max_segment_size, c), 1u);
+}
+
 TEST(SegmentDownloaderTest, SegmentStructure) {
     Segment seg(0, 100, 199);
 
@@ -750,6 +769,9 @@ TEST(SegmentDownloaderResume, ResumePartialDownload) {
 
     const std::string output_path = make_unique_temp_path("falcon_test_resume.bin");
 
+    config.adaptive_sizing = false;
+    std::ofstream(output_path + ".falcon.tmp.segver", std::ios::binary)
+        << "Falcon-Ranges-1\n\n0 2560\n2560 5120\n5120 7680\n7680 10240\n";
     // Create partial segment files
     for (std::size_t i = 0; i < 4; ++i) {
         std::string segment_path = output_path + ".falcon.tmp.seg" + std::to_string(i);
@@ -831,6 +853,9 @@ TEST(SegmentDownloaderIntegrity, OversizedSegmentFileIsDiscardedAndHealed) {
         std::vector<char> data(bytes, static_cast<char>(idx));
         seg.write(data.data(), static_cast<std::streamsize>(data.size()));
     };
+    config.adaptive_sizing = false;
+    std::ofstream(output_path + ".falcon.tmp.segver", std::ios::binary)
+        << "Falcon-Ranges-1\n\n0 2560\n2560 5120\n5120 7680\n7680 10240\n";
     seed(0, 3072);  // 超尺寸：不可信
     seed(1, 512);
     seed(2, 512);
@@ -872,6 +897,8 @@ TEST(SegmentDownloaderIntegrity, CorruptAppendIsDetectedAndHealed) {
 
     // 预置部分数据，迫使首次尝试走续传路径
     {
+        std::ofstream(output_path + ".falcon.tmp.segver", std::ios::binary)
+            << "Falcon-Ranges-1\n\n0 10240\n";
         std::ofstream seg(output_path + ".falcon.tmp.seg0", std::ios::binary);
         std::vector<char> data(512, '\0');
         seg.write(data.data(), static_cast<std::streamsize>(data.size()));

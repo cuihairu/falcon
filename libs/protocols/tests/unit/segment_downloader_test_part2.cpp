@@ -470,6 +470,8 @@ TEST(SegmentDownloaderEdges, ResumeMarksFullSegmentComplete) {
     config.adaptive_sizing = false;  // 等分：4 × 2560
 
     const std::string output_path = make_unique_temp_path("falcon_test_seg_resume_full.bin");
+    std::ofstream(output_path + ".falcon.tmp.segver", std::ios::binary)
+        << "Falcon-Ranges-1\n\n0 2560\n2560 5120\n5120 7680\n7680 10240\n";
     seed_segment_file(output_path, 0, 2560, '\xAA');  // 段 0 恰好整段
     seed_segment_file(output_path, 1, 512, '\xBB');   // 其余部分
 
@@ -499,6 +501,8 @@ TEST(SegmentDownloaderEdges, ResumeAllCompleteSkipsDownload) {
     config.adaptive_sizing = false;  // 等分：4 × 2560
 
     const std::string output_path = make_unique_temp_path("falcon_test_seg_resume_all.bin");
+    std::ofstream(output_path + ".falcon.tmp.segver", std::ios::binary)
+        << "Falcon-Ranges-1\n\n0 2560\n2560 5120\n5120 7680\n7680 10240\n";
     for (std::size_t i = 0; i < 4; ++i) {
         seed_segment_file(output_path, i, 2560, static_cast<char>(i + 1));
     }

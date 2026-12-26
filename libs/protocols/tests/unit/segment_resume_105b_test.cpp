@@ -42,7 +42,38 @@ SegmentConfig make_cfg() {
     return c;
 }
 
+void seed_layout(const std::string& base, const std::string& version) {
+    write_file(base + ".falcon.tmp.segver", "Falcon-Ranges-1\n" + version +
+               "\n0 262144\n262144 524288\n524288 786432\n786432 1048576\n");
+}
+
 } // namespace
+
+TEST(SegmentResumeContract105bTest, ChangedLayoutCannotReuseOldSegmentIndices) {
+    const size_t quarter = 256 * 1024;
+    const auto body = std::string(quarter, 'A') + std::string(quarter, 'B') +
+                      std::string(quarter, 'C') + std::string(quarter, 'D');
+    const auto base = (std::filesystem::temp_directory_path() /
+        ("falcon-layout-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))).string();
+    for (int connections : {2, 4}) {
+        auto cfg = make_cfg();
+        cfg.num_connections = connections;
+        cfg.adaptive_sizing = connections == 4;
+        seed_layout(base, cfg.resume_version_key);
+        for (size_t i = 0; i < 4; ++i)
+            write_file(base + ".falcon.tmp.seg" + std::to_string(i), body.substr(i * quarter, quarter));
+        SegmentDownloader dl(body.size(), true, true, "http://local/test", base, cfg, {}, base + ".merged");
+        ASSERT_TRUE(dl.start([&](const std::string&, Bytes start, Bytes end,
+                                 const std::string& path, std::atomic<bool>&, std::atomic<Bytes>&) {
+            std::ofstream f(path, std::ios::binary | std::ios::app);
+            f << body.substr(start, end - start + 1);
+            return f.good();
+        }));
+        EXPECT_EQ(read_bin(base + ".merged"), body);
+        EXPECT_FALSE(std::filesystem::exists(base + ".falcon.tmp.seg3"));
+        std::filesystem::remove(base + ".merged");
+    }
+}
 
 TEST(SegmentResumeContract105bTest, RestartFetchesOnlyMissingIntervalsWithoutOverestimating) {
     const size_t kSeg = 256 * 1024;
@@ -54,6 +85,7 @@ TEST(SegmentResumeContract105bTest, RestartFetchesOnlyMissingIntervalsWithoutOve
 
     // pre-fill segment files: seg0 complete, seg1 only 60 KiB written (shorter than 256 KiB segment), seg2 missing, seg3 oversized corrupt
     auto cfg = make_cfg();
+    seed_layout(seg_base, cfg.resume_version_key);
     write_file(seg_base + ".falcon.tmp.seg0", body.substr(0, kSeg));
     write_file(seg_base + ".falcon.tmp.seg1", body.substr(kSeg, 60 * 1024));
     write_file(seg_base + ".falcon.tmp.seg3", std::string(kSeg + 500, 'x'));
@@ -116,10 +148,7 @@ TEST(SegmentResumeContract105bTest, VersionMismatchDiscardsAllPriorSegmentFiles)
     auto cfg = make_cfg();
 
     write_file(seg_base + ".falcon.tmp.seg0", body.substr(0, kSeg));
-    {
-        std::ofstream vf(seg_base + ".falcon.tmp.segver", std::ios::trunc);
-        vf << "old-etag-other-content\n";
-    }
+    seed_layout(seg_base, "old-etag-other-content");
 
     std::atomic<Bytes> first_progress{std::numeric_limits<Bytes>::max()};
     SegmentDownloader dl(body.size(), true, true, "http://local/test", seg_base, cfg,
