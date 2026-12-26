@@ -52,7 +52,7 @@
 
 ### Windows MSI
 
-- [ ] WINMSI-001 [P1] 在 Windows CI 调用 `build-msi.ps1`，将带版本号的 MSI 纳入构建产物、Nightly 发布附件及校验清单。验收 MSI 与 EXE 可同时下载且校验值正确。
+- [x] WINMSI-001 [P1] 在 Windows CI 调用 `build-msi.ps1`（WiX v5 CLI，缺失自动 `dotnet tool install`）。nightly-build.yml 新增 `Build MSI installer (WiX)` 步骤（Inno 之后、冒烟之前）：共用同一份暂存载荷，`MsiVersion` 按规则生成——正式版取 tag 数字部分（两段补 `.0`），nightly 用 `0.1.<run_number>` 保证 ProductVersion 单调递增合法；产物名 `falcon-desktop-<version>-x64.msi` 同时命中上传通配 `falcon-desktop-*<version>*` 与 `SHA256SUMS` 的 `falcon-desktop-*` 规则，MSI 与 EXE 可同时下载且校验值入清单。YAML 解析通过；MSI 产物实机冒烟属 WINMSI-002。
 - [ ] WINMSI-002 [P1] 在独立 Windows 环境执行 MSI 安装、启动、升级和卸载测试。验收升级无重复安装项，卸载后程序文件及快捷方式清理完成，失败时保留安装日志。
 - [ ] WINMSI-003 [P2] 在 100%、150%、200% 缩放下核对 MSI 与 EXE 的品牌图、中文许可页及向导按钮，归档截图并确认无模糊、裁切或重叠。
 

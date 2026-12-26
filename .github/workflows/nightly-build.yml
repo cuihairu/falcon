@@ -664,6 +664,42 @@ jobs:
           }
           Get-ChildItem -Filter 'falcon-desktop-setup-*.exe' | Select-Object Name, Length
 
+      - name: Build MSI installer (WiX)
+        if: matrix.os == 'windows-latest'
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          # WINMSI-001：EXE（Inno）与 MSI（WiX）双产物共用同一份暂存载荷。
+          $stageDir = Join-Path $PWD 'build-desktop\bin\Release\falcon-desktop'
+          if (-not (Test-Path (Join-Path $stageDir 'falcon-desktop.exe'))) {
+            Write-Error "staging dir missing falcon-desktop.exe: $stageDir"
+            exit 1
+          }
+          # MSI ProductVersion 必须纯数字 major.minor.build：正式版取 tag
+          # 的数字部分（两段补 .0），nightly 用 run_number 保证单调递增。
+          $v = "${{ steps.version.outputs.version }}"
+          if ($v -match '^\d+\.\d+(\.\d+)?$') {
+            $msiVersion = $v
+            if (($msiVersion -split '\.').Count -eq 2) { $msiVersion = "$msiVersion.0" }
+          } else {
+            $msiVersion = "0.1.${{ github.run_number }}"
+          }
+          & powershell -NoProfile -ExecutionPolicy Bypass `
+            -File 'packaging\windows\wix\build-msi.ps1' `
+            -AppVersion $v `
+            -MsiVersion $msiVersion `
+            -StageDir $stageDir `
+            -OutDir $PWD
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "build-msi.ps1 failed with exit $LASTEXITCODE"
+            exit 1
+          }
+          # 产物名匹配上传通配 falcon-desktop-*<version>* 与 SHA256SUMS
+          # 的 falcon-desktop-* 全匹配规则
+          $msi = Get-ChildItem -Filter 'falcon-desktop-*-x64.msi'
+          if (-not $msi) { Write-Error "MSI not produced"; exit 1 }
+          $msi | Select-Object Name, Length
+
       - name: Smoke test installer (install / start / uninstall)
         if: matrix.os == 'windows-latest'
         timeout-minutes: 10
