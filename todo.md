@@ -93,7 +93,7 @@
 - [ ] CPP-SPLIT-02 [P1] `libs/protocols/tests/unit/http_handler_edges_test.cpp`（3022 行）拆出 `http_native_sessions_test.cpp`、`http_publish_barrier_test.cpp`。已核对 65 个用例名称且 HTTP 目标已链接，待直接运行对应套件，核对原生续传和发布屏障结果。
 - [x] CPP-SPLIT-03 [P1] `libs/protocols/tests/unit/segmented_puller_test.cpp`（1720 行 → 492 行 + `segmented_puller_http_tests.inc` 尾置 include）。验证：多源回环及分片恢复用例全过（`falcon_http_tests` 全量 163/163，含 `SegmentedPullerShardLoopbackTest` 系列）；共享夹具（PipeTransport 式 loopback、夹具对象）与原测试注册（同一 gtest 目标、`falcon_http_tests` 源列表不变）一致（2026-12-26）。
 - [x] CPP-SPLIT-04 [P1] `libs/protocols/tests/integration/download_integration_test.cpp`（1814 行 → 1359 行 + `download_baseline_tests.inc` 尾置 include）。验证：集成测试目标（`falcon_integration_tests`）构建通过；`FALCON_RUN_DOWNLOAD_BENCHMARK=1` 显式启用性能基准后 `DownloadBaselineTest.RecordsSinglePickOneAndShardedPathsAcrossEgressModes` 通过，stream/ranges/pick-one/shards 四模式的 plan/execution 结果行全部落出（SHA-256 36/36 一致）；套件 3/3 通过、外部环境依赖用例按既有 skip 语义跳过（2026-12-26）。
-- [ ] CPP-SPLIT-05 [P1] `libs/protocols/tests/unit/ed2k_peer_client_test.cpp`（2917 行）拆出 `ed2k_discovery_tests.inc`、`ed2k_web_resume_tests.inc`。在启用 ED2K 的 POSIX 构建中验证服务器发现、Kad、Web 源和续传，Windows 目标不编译此文件。
+- [x] CPP-SPLIT-05 [P1] `libs/protocols/tests/unit/ed2k_peer_client_test.cpp`（2917 行 → 1314 行 + `ed2k_discovery_tests.inc`、`ed2k_web_resume_tests.inc` 尾置 include）。验证：启用 ED2K 的 POSIX（WSL Ubuntu，Ninja Debug，`build-wsl-ed2k2`）构建通过，服务器发现 / Kad / Web 源 / 续传相关 `Ed2k*` 套件 49/49 通过；Windows 目标经既有 `if(UNIX)/elseif(WIN32)` 分支不编译该文件（改用 `ed2k_transfer_session_windows_test.cpp`），Windows 侧构建与运行不受影响（2026-12-26）。
 
 ### 守护进程与桌面端
 
