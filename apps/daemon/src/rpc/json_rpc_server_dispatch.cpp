@@ -1,3 +1,4 @@
+#include <limits>
 #include "json_rpc_server.hpp"
 #include "application/download_task_service.hpp"
 #include "json_rpc_server_detail.hpp"
@@ -919,7 +920,9 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
                     return DispatchFailure{-32602, "Invalid value for option: min-split-size"};
                 }
                 auto v = falcon::parse_size_with_suffix(o["min-split-size"].get<std::string>());
-                if (!v) return DispatchFailure{-32602, "Invalid value for option: min-split-size"};
+                if (!v || *v == 0 || *v > (std::numeric_limits<std::size_t>::max)()) {
+                    return DispatchFailure{-32602, "Invalid value for option: min-split-size"};
+                }
                 options.min_segment_size = static_cast<std::size_t>(*v);
             }
             if (o.contains("max-download-limit")) {

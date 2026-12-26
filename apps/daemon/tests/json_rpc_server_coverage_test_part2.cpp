@@ -272,6 +272,8 @@ TEST_F(JsonRpcCoverageTest, AddUriMinSplitSizeAndCheckCertificateOptions) {
     // 裸后缀与溢出；check-certificate 拒绝其余字面量与数字
     for (const auto& [key, bad] :
          {std::pair<const char*, json>{"min-split-size", json(5)},
+          {"min-split-size", json("0")},
+          {"min-split-size", json("0M")},
           {"min-split-size", json("abc")},
           {"min-split-size", json("12abc")},
           {"min-split-size", json("M")},
