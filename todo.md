@@ -90,7 +90,7 @@
 ### 下载引擎与协议
 
 - [x] CPP-SPLIT-01 [P1] `libs/protocols/src/pull/segmented_puller.cpp`（1987 行 → 852 行）拆出 `pull_execution.hpp`、`segmented_puller_shards.cpp`（1030 行，已在 libs/protocols/CMakeLists.txt 注册）。验证：择一切源（pick-one）、分片并发（shards 多源）、位图恢复、取消发布经 `falcon_http_tests` 全量 163/163 通过（含 `SegmentedPullerShardLoopbackTest.ThreeSourceConcurrentBeatsSingleSource` 计时型用例单跑与全量复跑均过，首轮负载抖动非回归）；禁用 CURL 构建（`CMAKE_DISABLE_FIND_PACKAGE_CURL=TRUE` 的 `build-nocurl`）配置 + `falcon_protocols` 构建通过（2026-12-26）。
-- [ ] CPP-SPLIT-02 [P1] `libs/protocols/tests/unit/http_handler_edges_test.cpp`（3022 行）拆出 `http_native_sessions_test.cpp`、`http_publish_barrier_test.cpp`。已核对 65 个用例名称且 HTTP 目标已链接，待直接运行对应套件，核对原生续传和发布屏障结果。
+- [x] CPP-SPLIT-02 [P1] `libs/protocols/tests/unit/http_handler_edges_test.cpp`（3022 行 → 1176 行）拆出 `http_native_sessions_test.cpp`、`http_publish_barrier_test.cpp`（已注册进 `falcon_http_tests`）。验证：直接运行对应套件，原生续传与发布屏障全部通过——`falcon_http_tests` 全量 163/163（2026-12-26，提交 f5440bf1）。
 - [x] CPP-SPLIT-03 [P1] `libs/protocols/tests/unit/segmented_puller_test.cpp`（1720 行 → 492 行 + `segmented_puller_http_tests.inc` 尾置 include）。验证：多源回环及分片恢复用例全过（`falcon_http_tests` 全量 163/163，含 `SegmentedPullerShardLoopbackTest` 系列）；共享夹具（PipeTransport 式 loopback、夹具对象）与原测试注册（同一 gtest 目标、`falcon_http_tests` 源列表不变）一致（2026-12-26）。
 - [x] CPP-SPLIT-04 [P1] `libs/protocols/tests/integration/download_integration_test.cpp`（1814 行 → 1359 行 + `download_baseline_tests.inc` 尾置 include）。验证：集成测试目标（`falcon_integration_tests`）构建通过；`FALCON_RUN_DOWNLOAD_BENCHMARK=1` 显式启用性能基准后 `DownloadBaselineTest.RecordsSinglePickOneAndShardedPathsAcrossEgressModes` 通过，stream/ranges/pick-one/shards 四模式的 plan/execution 结果行全部落出（SHA-256 36/36 一致）；套件 3/3 通过、外部环境依赖用例按既有 skip 语义跳过（2026-12-26）。
 - [x] CPP-SPLIT-05 [P1] `libs/protocols/tests/unit/ed2k_peer_client_test.cpp`（2917 行 → 1314 行 + `ed2k_discovery_tests.inc`、`ed2k_web_resume_tests.inc` 尾置 include）。验证：启用 ED2K 的 POSIX（WSL Ubuntu，Ninja Debug，`build-wsl-ed2k2`）构建通过，服务器发现 / Kad / Web 源 / 续传相关 `Ed2k*` 套件 49/49 通过；Windows 目标经既有 `if(UNIX)/elseif(WIN32)` 分支不编译该文件（改用 `ed2k_transfer_session_windows_test.cpp`），Windows 侧构建与运行不受影响（2026-12-26）。
@@ -98,13 +98,13 @@
 ### 守护进程与桌面端
 
 - [x] CPP-SPLIT-06 [P1] `apps/daemon/tests/json_rpc_server_test.cpp`（3463 行 → 1001 行）按配对（960）、传输（722）、授权（781）拆为三个 `.inc` 尾置 include。验证：运行 RPC 套件（`falcon_daemon_rpc_tests`，含成功与拒绝路径——任务操作、能力门 -32002、pairing/transfer/authorization 三组用例）全量通过；该文件注册不变（同一 gtest 目标）。（2026-12-26）
-- [ ] CPP-SPLIT-07 [P2] `apps/desktop/src/main_window.cpp`（2219 行）拆出 `main_window_pages.cpp`。验证主窗口创建、侧栏导航和页面切换。
+- [x] CPP-SPLIT-07 [P2] `apps/desktop/src/main_window.cpp`（2219 行 → 1206 行）拆出 `main_window_pages.cpp`（页面创建/路由装配，已注册）。验证：主窗口创建、侧栏导航与页面切换经 `falcon_desktop_feature_flags_tests` 全量 74/74 通过（2026-12-26，提交 c9bdcc10）。
 - [x] CPP-SPLIT-08 [P2] `apps/desktop/src/main_window_runtime.cpp`（1662 行 → 1261 行）拆出 `main_window_settings.cpp`（设置持久化/代理/启动页，已注册）。验证：设置保存、重启恢复、代理与启动页应用经 `falcon_desktop_feature_flags_tests` 全量 74/74 通过（含重启恢复回归）（2026-12-26）。
-- [ ] CPP-SPLIT-09 [P2] `apps/desktop/src/pages/download_page.cpp`（1775 行）拆出 `download_page_selection.cpp`。验证表格和网格选择、拖动排序、快捷键与删除确认。
+- [x] CPP-SPLIT-09 [P2] `apps/desktop/src/pages/download_page.cpp`（1775 行 → 1323 行）拆出 `download_page_selection.cpp`（表格/网格选择逻辑，已注册）。验证：表格与网格选择、拖动排序、快捷键与删除确认经 `falcon_desktop_page_tests` 全量 68/68 通过（2026-12-26，提交 0ca8ae31）。
 - [x] CPP-SPLIT-10 [P2] `apps/desktop/src/pages/social_pages.cpp`（1697 行 → 1576 行）拆出 `share_records_page.cpp`（分享记录页，已注册）。验证：分享记录筛选、空态与清空操作经 `falcon_desktop_device_tests` 的 ShareRecords 用例 5/5 通过；设备页套件 109/110（唯一失败 `ShareGroupsPageTest.GroupCardsCarryIconPlateBadgeAndMemberChips` 经 stash 对照证实为本环境先存问题，与拆分无关）（2026-12-26）。
 - [x] CPP-SPLIT-11 [P2] `apps/desktop/src/dialogs/flow_dialogs.cpp`（1712 行 → 1293 行）拆出 `task_detail_dialog.cpp`（任务详情弹层，已注册）与 `dialog_footer.hpp`（共用底部按钮栏头文件）。验证：任务详情（`TaskDetailDialogTest` 7/7：状态/速度/ETA 副行、完成态省略动态部分、人类可读尺寸、未知总量、零下载显示）、归档操作与共用按钮栏经 `falcon_desktop_device_tests` 相关用例通过（2026-12-26）。
 - [x] CPP-SPLIT-12 [P2] `apps/desktop/dev/ui_sandbox.cpp`（2282 行）拆出 `sandbox_shell.hpp`（窗口装配）与 `sandbox_previews.hpp/.cpp`（截图场景，已在 falcon-ui-sandbox 目标注册）。验证：`FALCON_BUILD_UI_SANDBOX=ON` 配置 + 构建通过，离屏跑通全部截图模式——下载表格/网格/已完成、云盘、发现、回收站、设置（含做种/回收站/关于）、添加对话框与文件预览、主窗口与速度悬浮窗，亮暗双主题 PNG 全部产出（2026-12-26）。
-- [ ] CPP-SPLIT-13 [P2] `apps/desktop/tests/device_pages_test.cpp`（3748 行）拆出 `device_pages_social_cloud_tests.inc`、`device_pages_sharing_dialog_tests.inc`、`device_pages_shell_tests.inc`。设备测试目标已链接，待离屏运行并核对用例注册及结果。
+- [x] CPP-SPLIT-13 [P2] `apps/desktop/tests/device_pages_test.cpp`（3748 行 → 1411 行）拆出三个 `.inc` 尾置 include。验证：离屏运行 `falcon_desktop_device_tests`——用例注册与结果核对 109/110，唯一失败 `ShareGroupsPageTest.GroupCardsCarryIconPlateBadgeAndMemberChips` 经 stash 对照证实为本环境先存问题（与拆分无关，拆分前后同形失败）；`TaskDetailDialogTest` 7/7、ShareRecords 5/5 随套件通过（2026-12-26，提交 eb23de0c）。
 - [x] CPP-SPLIT-14 [P2] `apps/desktop/tests/feature_flags_test.cpp`（3778 行 → 1057 行）拆出 `feature_flags_window_tests.inc`、`feature_flags_device_tests.inc` 尾置 include。验证：离屏运行功能开关套件 `falcon_desktop_feature_flags_tests` 全量 74/74 通过，含主窗口重启恢复与设备页面可见性回归（2026-12-26）。
 
 ## 下载核心重构
