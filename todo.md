@@ -103,7 +103,7 @@
 - [ ] CPP-SPLIT-09 [P2] `apps/desktop/src/pages/download_page.cpp`（1775 行）拆出 `download_page_selection.cpp`。验证表格和网格选择、拖动排序、快捷键与删除确认。
 - [x] CPP-SPLIT-10 [P2] `apps/desktop/src/pages/social_pages.cpp`（1697 行 → 1576 行）拆出 `share_records_page.cpp`（分享记录页，已注册）。验证：分享记录筛选、空态与清空操作经 `falcon_desktop_device_tests` 的 ShareRecords 用例 5/5 通过；设备页套件 109/110（唯一失败 `ShareGroupsPageTest.GroupCardsCarryIconPlateBadgeAndMemberChips` 经 stash 对照证实为本环境先存问题，与拆分无关）（2026-12-26）。
 - [x] CPP-SPLIT-11 [P2] `apps/desktop/src/dialogs/flow_dialogs.cpp`（1712 行 → 1293 行）拆出 `task_detail_dialog.cpp`（任务详情弹层，已注册）与 `dialog_footer.hpp`（共用底部按钮栏头文件）。验证：任务详情（`TaskDetailDialogTest` 7/7：状态/速度/ETA 副行、完成态省略动态部分、人类可读尺寸、未知总量、零下载显示）、归档操作与共用按钮栏经 `falcon_desktop_device_tests` 相关用例通过（2026-12-26）。
-- [ ] CPP-SPLIT-12 [P2] `apps/desktop/dev/ui_sandbox.cpp`（2282 行）拆出 `sandbox_shell.hpp`、`sandbox_previews.hpp/.cpp`。构建沙盒，验证主窗口、速度悬浮窗与文件预览截图模式。
+- [x] CPP-SPLIT-12 [P2] `apps/desktop/dev/ui_sandbox.cpp`（2282 行）拆出 `sandbox_shell.hpp`（窗口装配）与 `sandbox_previews.hpp/.cpp`（截图场景，已在 falcon-ui-sandbox 目标注册）。验证：`FALCON_BUILD_UI_SANDBOX=ON` 配置 + 构建通过，离屏跑通全部截图模式——下载表格/网格/已完成、云盘、发现、回收站、设置（含做种/回收站/关于）、添加对话框与文件预览、主窗口与速度悬浮窗，亮暗双主题 PNG 全部产出（2026-12-26）。
 - [ ] CPP-SPLIT-13 [P2] `apps/desktop/tests/device_pages_test.cpp`（3748 行）拆出 `device_pages_social_cloud_tests.inc`、`device_pages_sharing_dialog_tests.inc`、`device_pages_shell_tests.inc`。设备测试目标已链接，待离屏运行并核对用例注册及结果。
 - [ ] CPP-SPLIT-14 [P2] `apps/desktop/tests/feature_flags_test.cpp`（3778 行）拆出 `feature_flags_window_tests.inc`、`feature_flags_device_tests.inc`。离屏运行功能开关套件，核对主窗口重启和设备页面可见性。
 
