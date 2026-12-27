@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="warm" data-mode="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Falcon · fnOS NAS 设计原型</title>
+<style>
+  :root {
+    --window: #eef1f5; --card: #ffffff; --card-2: #f7f9fc; --border: #d9dee6;
+    --text: #1f2733; --text-2: #56607a; --text-3: #93a0b5;
+    --accent: #c2410c; --accent-2: #9a3412; --accent-text: #ffffff;
+    --accent-soft: rgba(194, 65, 12, .08);
+    --ok: #15803d; --warn: #b45309; --err: #b91c1c; --info: #1d4ed8;
+    --fnos-bar: #1c2536; --fnos-bar-text: #e8edf6;
+    --radius: 10px;
+  }
+  :root[data-mode="dark"] {
+    --window: #10141b; --card: #1a202c; --card-2: #232b38; --border: #344054;
+    --text: #eef2f8; --text-2: #aab6c8; --text-3: #6b7a90;
+    --accent: #ffa07a; --accent-2: #ffb28c; --accent-text: #27140a;
+    --accent-soft: rgba(255, 160, 122, .14);
+    --ok: #34d399; --warn: #fbbf24; --err: #f87171; --info: #93c5fd;
+    --fnos-bar: #0b0f16; --fnos-bar-text: #dbe4f0;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; color: var(--text);
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "PingFang SC", sans-serif;
+    background:
+      radial-gradient(1200px 600px at 15% -10%, #dfe9f7 0%, transparent 60%),
+      radial-gradient(900px 500px at 110% 10%, #e9e2f7 0%, transparent 55%),
+      var(--window);
+  }
+  :root[data-mode="dark"] body {
+    background:
+      radial-gradient(1200px 600px at 15% -10%, #182236 0%, transparent 60%),
+      radial-gradient(900px 500px at 110% 10%, #1e1a2e 0%, transparent 55%),
+      var(--window);
+  }
+  .proto-bar {
+    display: flex; align-items: center; gap: 10px; padding: 6px 16px;
+    font-size: 12px; color: var(--text-2); background: rgba(255,255,255,.55);
+    border-bottom: 1px solid var(--border);
+  }
+  :root[data-mode="dark"] .proto-bar { background: rgba(0,0,0,.25); }
+  .proto-bar strong { color: var(--text); }
+  .proto-bar .spacer { flex: 1; }
+  .proto-bar button {
+    font: inherit; padding: 3px 10px; border-radius: 7px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--card); color: var(--text);
+  }
+  .proto-bar button:hover { border-color: var(--accent); color: var(--accent); }
+
+  /* fnOS 顶栏 */
+  .fnos-top {
+    display: flex; align-items: center; gap: 16px; padding: 0 20px; height: 46px;
+    background: var(--fnos-bar); color: var(--fnos-bar-text);
+  }
+  .fnos-top .logo { font-weight: 700; letter-spacing: .5px; }
+  .fnos-top .logo span { color: #4cc2ff; }
+  .fnos-top .spacer { flex: 1; }
+  .fnos-top .pill {
+    font-size: 12px; padding: 3px 10px; border-radius: 999px;
+    background: rgba(255,255,255,.1);
+  }
+  .fnos-top .avatar {
+    width: 26px; height: 26px; border-radius: 50%; background: #4cc2ff; color: #0b1420;
+    display: grid; place-items: center; font-size: 12px; font-weight: 700;
+  }
+
+  /* 桌面上的窗口 */
+  .desktop { padding: 26px 18px; display: flex; justify-content: center; }
+  .win {
+    width: min(1040px, 100%); background: var(--card); border: 1px solid var(--border);
+    border-radius: 14px; overflow: hidden;
+    box-shadow: 0 18px 50px rgba(15, 23, 42, .16);
+  }
+  .win-title {
+    display: flex; align-items: center; gap: 10px; padding: 10px 14px;
+    background: var(--card-2); border-bottom: 1px solid var(--border);
+  }
+  .win-dots { display: flex; gap: 6px; }
+  .win-dots i { width: 11px; height: 11px; border-radius: 50%; display: block; }
+  .win-dots i:nth-child(1) { background: #ff5f57; }
+  .win-dots i:nth-child(2) { background: #febc2e; }
+  .win-dots i:nth-child(3) { background: #28c840; }
+  .win-title .title { font-weight: 600; }
+  .win-title .spacer { flex: 1; }
+  .conn { font-size: 12px; display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); }
+  .conn .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
+  .conn.on .dot { background: var(--ok); }
+  .conn.on { color: var(--ok); }
+
+  .tabs { display: flex; gap: 2px; padding: 0 10px; background: var(--card); border-bottom: 1px solid var(--border); }
+  .tabs button {
+    font: inherit; padding: 10px 16px; border: 0; background: transparent; cursor: pointer;
+    color: var(--text-2); border-bottom: 2px solid transparent; margin-bottom: -1px;
+  }
+  .tabs button:disabled { opacity: .4; cursor: default; }
+  .tabs button.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+  .win-body { padding: 16px; }
+
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+    margin-bottom: 14px; overflow: hidden;
+  }
+  .card > h2 {
+    margin: 0; font-size: 14px; padding: 10px 14px; border-bottom: 1px solid var(--border);
+    background: var(--card-2); font-weight: 600;
+  }
+  .card .body { padding: 14px; }
+
+  button.btn {
+    font: inherit; padding: 8px 14px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--card); color: var(--text);
+  }
+  button.btn:hover { border-color: var(--accent); color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  button.primary:hover { background: var(--accent-2); color: var(--accent-text); }
+  button.sm { padding: 4px 10px; font-size: 12px; }
+  .addrow, .browrow, .pairrow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  input[type=text], input[type=password], select {
+    font: inherit; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--card); color: var(--text);
+  }
+  .addrow .url { flex: 1; min-width: 240px; }
+  .addrow .dir { width: 180px; }
+  .muted { color: var(--text-3); font-size: 12px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+  th { font-size: 12px; color: var(--text-2); font-weight: 600; background: var(--card-2); }
+  tr:last-child td { border-bottom: 0; }
+  td.name { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .progress { display: flex; align-items: center; gap: 8px; }
+  .bar { flex: 1; min-width: 70px; height: 6px; border-radius: 4px; background: var(--border); overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--accent); }
+  .pct { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; width: 46px; }
+  .tag { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); }
+  .tag.active { color: var(--info); border-color: color-mix(in srgb, var(--info) 45%, transparent); background: color-mix(in srgb, var(--info) 10%, transparent); }
+  .tag.paused { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+  .tag.done { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); background: color-mix(in srgb, var(--ok) 10%, transparent); }
+  .ops { display: flex; gap: 6px; flex-wrap: wrap; }
+  .stats { display: flex; gap: 18px; padding: 10px 14px; border-top: 1px solid var(--border); background: var(--card-2); font-size: 12px; color: var(--text-2); flex-wrap: wrap; }
+  .stats b { color: var(--text); font-variant-numeric: tabular-nums; }
+
+  .login { max-width: 420px; margin: 28px auto; text-align: center; }
+  .login h3 { margin: 0 0 6px; font-size: 17px; }
+  .login p { margin: 0 0 16px; color: var(--text-2); font-size: 13px; }
+  .login .row { display: flex; gap: 8px; }
+  .login input { flex: 1; }
+  .pair-code {
+    font: 700 26px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 4px;
+    padding: 10px 18px; border: 1px dashed var(--accent); border-radius: 10px;
+    color: var(--accent); background: var(--accent-soft);
+  }
+  .pairpanel { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  .toast {
+    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+    background: var(--text); color: var(--window); padding: 8px 16px; border-radius: 999px;
+    font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .2s;
+  }
+  .toast.show { opacity: .95; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<!-- 评审工具条（非产品 UI） -->
+<div class="proto-bar">
+  <strong>fnOS (NAS) · Falcon Web 控制台设计原型</strong>
+  <span>对应 daemon 内嵌 <code>GET /web</code>（todo NAS-010）在 fnOS 中的呈现</span>
+  <span class="spacer"></span>
+  <button id="modeBtn">切换深色</button>
+</div>
+
+<div class="fnos-top">
+  <span class="logo">fn<span>OS</span></span>
+  <span class="pill">应用中心 · Falcon 下载</span>
+  <span class="spacer"></span>
+  <span class="pill">存储 4.2 / 8 TB</span>
+  <span class="avatar">C</span>
+</div>
+
+<div class="desktop">
+  <div class="win">
+    <div class="win-title">
+      <div class="win-dots"><i></i><i></i><i></i></div>
+      <span class="title">Falcon 下载控制台</span>
+      <span class="spacer"></span>
+      <span class="conn" id="conn"><span class="dot"></span><span id="connText">未连接</span></span>
+      <button class="btn sm hidden" id="logoutBtn">断开</button>
+    </div>
+
+    <nav class="tabs" role="tablist">
+      <button class="active" data-tab="tasks" role="tab">任务</button>
+      <button data-tab="browse" role="tab" id="browseTab" disabled>文件浏览</button>
+      <button data-tab="pair" role="tab" id="pairTab" disabled>设备配对</button>
+    </nav>
+
+    <div class="win-body">
+      <!-- 未连接：RPC 口令 -->
+      <section class="screen" id="loginScreen">
+        <div class="login">
+          <h3>连接到 Falcon Daemon</h3>
+          <p>输入 daemon 的 RPC 口令（<code>rpc.secret</code>）。页面本身不含口令，认证走 JSON-RPC token。</p>
+          <div class="row">
+            <input type="password" id="token" placeholder="RPC 口令">
+            <button class="btn primary" id="connectBtn">连接</button>
+          </div>
+          <div class="muted" id="loginMsg" style="margin-top:10px">daemon 地址：同源 <code>/jsonrpc</code></div>
+        </div>
+      </section>
+
+      <!-- 任务 -->
+      <section class="screen hidden" id="tasks">
+        <div class="card">
+          <h2>添加任务</h2>
+          <div class="body">
+            <div class="addrow">
+              <input class="url" id="addUrl" type="text" placeholder="https://example.com/file.zip">
+              <input class="dir" id="addDir" type="text" value="/downloads">
+              <button class="btn primary" id="addBtn">添加任务</button>
+            </div>
+            <div class="muted" id="addMsg" style="margin-top:8px"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>任务列表</h2>
+          <table>
+            <thead><tr><th>任务</th><th style="width:170px">进度</th><th style="width:110px">速度</th><th style="width:86px">状态</th><th style="width:150px">操作</th></tr></thead>
+            <tbody id="taskBody">
+              <tr data-state="active">
+                <td class="name">ubuntu-24.04.1-desktop-amd64.iso</td>
+                <td><div class="progress"><div class="bar"><i style="width:62.4%"></i></div><span class="pct">62.4%</span></div></td>
+                <td class="mono">1.20 MB/s</td>
+                <td><span class="tag active">下载中</span></td>
+                <td><div class="ops"><button class="btn sm" data-op="pause">暂停</button><button class="btn sm" data-op="remove">移除</button></div></td>
+              </tr>
+              <tr data-state="active">
+                <td class="name">family-photos-2026.zip</td>
+                <td><div class="progress"><div class="bar"><i style="width:12.8%"></i></div><span class="pct">12.8%</span></div></td>
+                <td class="mono">640 KB/s</td>
+                <td><span class="tag active">下载中</span></td>
+                <td><div class="ops"><button class="btn sm" data-op="pause">暂停</button><button class="btn sm" data-op="remove">移除</button></div></td>
+              </tr>
+              <tr data-state="paused">
+                <td class="name">openwrt-23.05-squashfs.img.gz</td>
+                <td><div class="progress"><div class="bar"><i style="width:34.1%"></i></div><span class="pct">34.1%</span></div></td>
+                <td class="mono">—</td>
+                <td><span class="tag paused">已暂停</span></td>
+                <td><div class="ops"><button class="btn sm primary" data-op="unpause">继续</button><button class="btn sm" data-op="remove">移除</button></div></td>
+              </tr>
+            </tbody>
+          </table>
+          <div class="stats">
+            <span>整体下载 <b>1.84 MB/s</b></span>
+            <span>整体上传 <b>0 B/s</b></span>
+            <span>活动 <b>2</b> · 等待 <b>1</b> · 已停止 <b>3</b></span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 文件浏览 -->
+      <section class="screen hidden" id="browse">
+        <div class="card">
+          <h2>文件浏览</h2>
+          <div class="body">
+            <div class="browrow">
+              <label class="muted" for="browseSrc">位置</label>
+              <select id="browseSrc">
+                <option>下载目录</option>
+                <option>fnOS · 存储池 1</option>
+                <option>fnOS · 存储池 2</option>
+              </select>
+              <span class="mono muted" id="browsePath">/downloads</span>
+              <button class="btn sm" id="upBtn">上级</button>
+              <button class="btn sm" id="refreshBtn">刷新</button>
+            </div>
+          </div>
+          <table>
+            <thead><tr><th>名称</th><th style="width:90px">类型</th><th style="width:110px">大小</th><th style="width:170px">修改时间</th></tr></thead>
+            <tbody id="browseBody">
+              <tr><td class="name">ubuntu-24.04.1-desktop-amd64.iso</td><td>文件</td><td class="mono">5.9 GB</td><td class="mono">2026-12-27 09:12</td></tr>
+              <tr><td class="name">debian-12.7.0-netinst.iso</td><td>文件</td><td class="mono">628 MB</td><td class="mono">2026-12-27 09:14</td></tr>
+              <tr><td class="name">archive</td><td>目录</td><td class="mono">—</td><td class="mono">2026-12-26 18:40</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 设备配对 -->
+      <section class="screen hidden" id="pair">
+        <div class="card">
+          <h2>设备配对</h2>
+          <div class="body">
+            <div class="pairpanel">
+              <button class="btn primary" id="pairStart">发起配对</button>
+              <button class="btn sm hidden" id="pairCancel">取消配对</button>
+              <span class="pair-code hidden" id="pairCode">ABC-123</span>
+              <span class="muted" id="pairState">点击发起配对，生成一次性配对码</span>
+            </div>
+          </div>
+          <table>
+            <thead><tr><th>已配对设备</th><th style="width:190px">配对时间</th><th style="width:120px">操作</th></tr></thead>
+            <tbody id="pairBody">
+              <tr><td class="name">Falcon 桌面 · 书房 PC</td><td class="mono">2026-12-20 21:08</td><td><button class="btn sm">解除</button></td></tr>
+              <tr><td class="name">Falcon 手机 · Android</td><td class="mono">2026-12-18 12:31</td><td><button class="btn sm">解除</button></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  "use strict";
+  var root = document.documentElement;
+  var modeBtn = document.getElementById("modeBtn");
+  modeBtn.addEventListener("click", function () {
+    var dark = root.getAttribute("data-mode") === "dark";
+    root.setAttribute("data-mode", dark ? "light" : "dark");
+    modeBtn.textContent = dark ? "切换深色" : "切换浅色";
+  });
+
+  var toast = document.getElementById("toast");
+  var toastTimer = null;
+  function showToast(msg) {
+    toast.textContent = msg;
+    toast.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toast.classList.remove("show"); }, 1800);
+  }
+
+  var connected = false;
+  var tabs = document.querySelectorAll(".tabs button");
+  var loginScreen = document.getElementById("loginScreen");
+  var conn = document.getElementById("conn");
+  var connText = document.getElementById("connText");
+  var logoutBtn = document.getElementById("logoutBtn");
+  var browseTab = document.getElementById("browseTab");
+  var pairTab = document.getElementById("pairTab");
+  var screens = ["tasks", "browse", "pair"];
+
+  function show(id) {
+    screens.forEach(function (s) {
+      document.getElementById(s).classList.toggle("hidden", s !== id);
+    });
+    loginScreen.classList.toggle("hidden", connected);
+  }
+  function activate(tabName) {
+    tabs.forEach(function (x) { x.classList.toggle("active", x.getAttribute("data-tab") === tabName); });
+    show(tabName);
+  }
+
+  document.getElementById("connectBtn").addEventListener("click", function () {
+    if (!document.getElementById("token").value.trim()) {
+      document.getElementById("loginMsg").textContent = "请输入 RPC 口令";
+      return;
+    }
+    connected = true;
+    conn.classList.add("on");
+    connText.textContent = "已连接";
+    logoutBtn.classList.remove("hidden");
+    browseTab.disabled = false;
+    pairTab.disabled = false;
+    activate("tasks");
+    showToast("已连接");
+  });
+  logoutBtn.addEventListener("click", function () {
+    connected = false;
+    conn.classList.remove("on");
+    connText.textContent = "未连接";
+    logoutBtn.classList.add("hidden");
+    browseTab.disabled = true;
+    pairTab.disabled = true;
+    tabs.forEach(function (x) { x.classList.toggle("active", x.getAttribute("data-tab") === "tasks"); });
+    show(null);
+  });
+
+  tabs.forEach(function (t) {
+    t.addEventListener("click", function () {
+      if (t.disabled) return;
+      activate(t.getAttribute("data-tab"));
+    });
+  });
+
+  // 添加任务（演示）
+  document.getElementById("addBtn").addEventListener("click", function () {
+    var url = document.getElementById("addUrl").value.trim();
+    var msg = document.getElementById("addMsg");
+    if (!url) { msg.textContent = "请输入下载链接"; return; }
+    var name = url.split("/").pop() || "download.bin";
+    var tbody = document.getElementById("taskBody");
+    var tr = document.createElement("tr");
+    tr.setAttribute("data-state", "active");
+    tr.innerHTML =
+      '<td class="name"></td>' +
+      '<td><div class="progress"><div class="bar"><i style="width:0%"></i></div><span class="pct">0.0%</span></div></td>' +
+      '<td class="mono">—</td><td><span class="tag active">下载中</span></td>' +
+      '<td><div class="ops"><button class="btn sm" data-op="pause">暂停</button><button class="btn sm" data-op="remove">移除</button></div></td>';
+    tr.querySelector(".name").textContent = name;
+    tbody.appendChild(tr);
+    document.getElementById("addUrl").value = "";
+    msg.textContent = "已添加任务（演示）：" + name;
+    showToast("已添加任务");
+  });
+
+  document.getElementById("taskBody").addEventListener("click", function (ev) {
+    var btn = ev.target.closest("button[data-op]");
+    if (!btn) return;
+    var tr = btn.closest("tr");
+    var op = btn.getAttribute("data-op");
+    var tag = tr.querySelector(".tag");
+    if (op === "pause") {
+      tr.setAttribute("data-state", "paused");
+      tag.className = "tag paused"; tag.textContent = "已暂停";
+      tr.querySelector(".ops").innerHTML =
+        '<button class="btn sm primary" data-op="unpause">继续</button>' +
+        '<button class="btn sm" data-op="remove">移除</button>';
+      tr.querySelector("td.mono").textContent = "—";
+      showToast("已暂停");
+    } else if (op === "unpause") {
+      tr.setAttribute("data-state", "active");
+      tag.className = "tag active"; tag.textContent = "下载中";
+      tr.querySelector(".ops").innerHTML =
+        '<button class="btn sm" data-op="pause">暂停</button>' +
+        '<button class="btn sm" data-op="remove">移除</button>';
+      tr.querySelector("td.mono").textContent = "1.20 MB/s";
+      showToast("已继续");
+    } else if (op === "remove") {
+      tr.parentNode.removeChild(tr);
+      showToast("已移除");
+    }
+  });
+
+  // 文件浏览（演示）
+  document.getElementById("upBtn").addEventListener("click", function () {
+    var p = document.getElementById("browsePath");
+    var parts = p.textContent.split("/").filter(Boolean);
+    if (parts.length <= 1) { showToast("已在根目录"); return; }
+    parts.pop();
+    p.textContent = "/" + parts.join("/");
+  });
+  document.getElementById("refreshBtn").addEventListener("click", function () {
+    showToast("已刷新");
+  });
+
+  // 配对（演示）
+  var pairTimer = null;
+  var pairCode = document.getElementById("pairCode");
+  var pairState = document.getElementById("pairState");
+  var pairCancel = document.getElementById("pairCancel");
+  document.getElementById("pairStart").addEventListener("click", function () {
+    if (pairTimer) return;
+    var code = "";
+    var alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    for (var i = 0; i < 6; i++) {
+      if (i === 3) code += "-";
+      code += alphabet[Math.floor(Math.random() * alphabet.length)];
+    }
+    pairCode.textContent = code;
+    pairCode.classList.remove("hidden");
+    pairCancel.classList.remove("hidden");
+    pairState.textContent = "请在另一台设备输入配对码 · 剩余 300 秒";
+    var left = 300;
+    pairTimer = setInterval(function () {
+      left--;
+      if (left <= 0) {
+        clearInterval(pairTimer); pairTimer = null;
+        pairCode.classList.add("hidden");
+        pairCancel.classList.add("hidden");
+        pairState.textContent = "配对码已过期，请重新发起";
+        return;
+      }
+      pairState.textContent = "请在另一台设备输入配对码 · 剩余 " + left + " 秒";
+    }, 1000);
+  });
+  pairCancel.addEventListener("click", function () {
+    if (pairTimer) { clearInterval(pairTimer); pairTimer = null; }
+    pairCode.classList.add("hidden");
+    pairCancel.classList.add("hidden");
+    pairState.textContent = "已取消配对";
+  });
+
+  show(null);
+})();
+</script>
+</body>
+</html>

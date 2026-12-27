@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="warm" data-mode="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Falcon · OpenWrt LuCI 设计原型</title>
+<style>
+  :root {
+    --window: #f6f4f1; --card: #ffffff; --card-2: #faf8f5; --border: #dcd7d1;
+    --text: #292524; --text-2: #57534e; --text-3: #a8a29e;
+    --accent: #c2410c; --accent-2: #9a3412; --accent-text: #ffffff;
+    --accent-soft: rgba(194, 65, 12, .08);
+    --ok: #15803d; --warn: #b45309; --err: #b91c1c; --info: #1d4ed8;
+    --radius: 10px;
+  }
+  :root[data-mode="dark"] {
+    --window: #16120f; --card: #221c16; --card-2: #2d2620; --border: #4e453c;
+    --text: #f7f2ec; --text-2: #bcb2a6; --text-3: #756c62;
+    --accent: #ffa07a; --accent-2: #ffb28c; --accent-text: #27140a;
+    --accent-soft: rgba(255, 160, 122, .14);
+    --ok: #34d399; --warn: #fbbf24; --err: #f87171; --info: #93c5fd;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--window); color: var(--text);
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "PingFang SC", sans-serif;
+  }
+  .proto-bar {
+    position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 10px;
+    padding: 8px 16px; background: var(--card); border-bottom: 1px solid var(--border);
+    font-size: 12px; color: var(--text-2);
+  }
+  .proto-bar strong { color: var(--text); }
+  .proto-bar .spacer { flex: 1; }
+  .proto-bar button {
+    font: inherit; padding: 4px 10px; border-radius: 7px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--card-2); color: var(--text);
+  }
+  .proto-bar button:hover { border-color: var(--accent); color: var(--accent); }
+  .luci-header {
+    background: var(--accent); color: var(--accent-text);
+    padding: 10px 20px; display: flex; align-items: baseline; gap: 14px;
+  }
+  .luci-header .brand { font-weight: 700; font-size: 16px; }
+  .luci-header .crumb { font-size: 12px; opacity: .85; }
+  .tabs { display: flex; gap: 2px; padding: 0 16px; background: var(--card); border-bottom: 1px solid var(--border); }
+  .tabs button {
+    font: inherit; padding: 10px 16px; border: 0; background: transparent; cursor: pointer;
+    color: var(--text-2); border-bottom: 2px solid transparent; margin-bottom: -1px;
+  }
+  .tabs button.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+  main { max-width: 1120px; margin: 0 auto; padding: 18px 16px 40px; }
+  .screen { display: none; }
+  .screen.active { display: block; }
+
+  .statbar {
+    display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px;
+  }
+  .stat {
+    background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 10px 14px; min-width: 132px; flex: 1;
+  }
+  .stat .k { font-size: 12px; color: var(--text-2); }
+  .stat .v { font-size: 18px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .stat .v.ok { color: var(--ok); }
+  .stat .sub { font-size: 12px; color: var(--text-3); }
+
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+    margin-bottom: 14px; overflow: hidden;
+  }
+  .card > h2 {
+    margin: 0; font-size: 14px; padding: 10px 14px; border-bottom: 1px solid var(--border);
+    background: var(--card-2); font-weight: 600;
+  }
+  .card .body { padding: 14px; }
+  .addrow { display: flex; gap: 8px; flex-wrap: wrap; }
+  .addrow input {
+    font: inherit; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--card); color: var(--text);
+  }
+  .addrow input.url { flex: 1; min-width: 260px; }
+  .addrow input.out { width: 180px; }
+
+  button.btn {
+    font: inherit; padding: 8px 14px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--card); color: var(--text);
+  }
+  button.btn:hover { border-color: var(--accent); color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  button.primary:hover { background: var(--accent-2); color: var(--accent-text); }
+  button.sm { padding: 4px 10px; font-size: 12px; }
+
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+  th { font-size: 12px; color: var(--text-2); font-weight: 600; background: var(--card-2); }
+  tr:last-child td { border-bottom: 0; }
+  td.name { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+  .muted { color: var(--text-3); font-size: 12px; }
+
+  .progress { display: flex; align-items: center; gap: 8px; }
+  .bar { flex: 1; min-width: 80px; height: 6px; border-radius: 4px; background: var(--border); overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--accent); }
+  .pct { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; width: 48px; }
+
+  .tag { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); }
+  .tag.active { color: var(--info); border-color: color-mix(in srgb, var(--info) 45%, transparent); background: color-mix(in srgb, var(--info) 10%, transparent); }
+  .tag.paused { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+  .tag.done { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); background: color-mix(in srgb, var(--ok) 10%, transparent); }
+  .ops { display: flex; gap: 6px; flex-wrap: wrap; }
+
+  .formgrid { display: grid; grid-template-columns: 220px 1fr; gap: 0; }
+  .formgrid .row { display: contents; }
+  .formgrid .label { padding: 10px 12px; border-bottom: 1px solid var(--border); color: var(--text-2); font-size: 13px; }
+  .formgrid .field { padding: 8px 12px; border-bottom: 1px solid var(--border); }
+  .formgrid .row:last-child .label, .formgrid .row:last-child .field { border-bottom: 0; }
+  .formgrid input[type=text], .formgrid input[type=password], .formgrid input[type=number], .formgrid select {
+    font: inherit; padding: 7px 9px; border: 1px solid var(--border); border-radius: 7px;
+    background: var(--card); color: var(--text); width: 100%; max-width: 420px;
+  }
+  .formgrid .hint { font-size: 12px; color: var(--text-3); margin-top: 4px; }
+  .switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+  .switch input { accent-color: var(--accent); width: 16px; height: 16px; }
+  .luci-actions { display: flex; gap: 8px; padding: 12px 14px; background: var(--card-2); border-top: 1px solid var(--border); }
+  pre.log {
+    margin: 0; padding: 12px 14px; max-height: 180px; overflow: auto;
+    font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text-2);
+    white-space: pre-wrap; word-break: break-all;
+  }
+  .toast {
+    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+    background: var(--text); color: var(--window); padding: 8px 16px; border-radius: 999px;
+    font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .2s;
+  }
+  .toast.show { opacity: .95; }
+  @media (max-width: 720px) {
+    .formgrid { grid-template-columns: 1fr; }
+    .formgrid .label { border-bottom: 0; padding-bottom: 0; }
+  }
+</style>
+</head>
+<body>
+
+<!-- 评审工具条（非产品 UI） -->
+<div class="proto-bar">
+  <strong>OpenWrt · Falcon LuCI 设计原型</strong>
+  <span>对应 <code>packaging/openwrt/</code> 的 CBI 设置页 + 传输面板</span>
+  <span class="spacer"></span>
+  <button id="modeBtn">切换深色</button>
+</div>
+
+<header class="luci-header">
+  <span class="brand">OpenWrt</span>
+  <span class="crumb">管理 → 服务 → Falcon 下载</span>
+</header>
+
+<nav class="tabs" role="tablist">
+  <button class="active" data-tab="panel" role="tab">传输面板</button>
+  <button data-tab="settings" role="tab">服务设置</button>
+</nav>
+
+<main>
+  <!-- ================= 传输面板 ================= -->
+  <section class="screen active" id="panel">
+    <div class="statbar">
+      <div class="stat">
+        <div class="k">服务状态</div>
+        <div class="v ok">● 运行中</div>
+        <div class="sub">falcon-daemon · PID 2048</div>
+      </div>
+      <div class="stat">
+        <div class="k">下载速度</div>
+        <div class="v" id="dl">1.84 MB/s</div>
+        <div class="sub">2 个活动任务</div>
+      </div>
+      <div class="stat">
+        <div class="k">上传速度</div>
+        <div class="v" id="ul">0 B/s</div>
+        <div class="sub">共享未开启</div>
+      </div>
+      <div class="stat">
+        <div class="k">任务队列</div>
+        <div class="v">2 / 1 / 5</div>
+        <div class="sub">活动 · 等待 · 已停止</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>添加下载</h2>
+      <div class="body">
+        <div class="addrow">
+          <input class="url" id="addUrl" type="text" placeholder="http:// https:// ftp:// sftp:// magnet:">
+          <input class="out" id="addOut" type="text" placeholder="文件名（可选）">
+          <button class="btn primary" id="addBtn">添加任务</button>
+        </div>
+        <div class="muted" id="addMsg" style="margin-top:8px">目标目录取自「服务设置 → 下载目录」：/mnt/downloads</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>任务列表</h2>
+      <table>
+        <thead>
+          <tr><th>名称</th><th style="width:180px">进度</th><th style="width:110px">速度</th><th style="width:92px">状态</th><th style="width:150px">操作</th></tr>
+        </thead>
+        <tbody id="tasks">
+          <tr data-state="active">
+            <td class="name" title="/mnt/downloads/ubuntu-24.04.1-desktop-amd64.iso">ubuntu-24.04.1-desktop-amd64.iso</td>
+            <td><div class="progress"><div class="bar"><i style="width:62.4%"></i></div><span class="pct">62.4%</span></div></td>
+            <td class="mono">1.20 MB/s</td>
+            <td><span class="tag active">下载中</span></td>
+            <td><div class="ops"><button class="btn sm" data-op="pause">暂停</button><button class="btn sm" data-op="remove">移除</button></div></td>
+          </tr>
+          <tr data-state="active">
+            <td class="name" title="/mnt/downloads/large-archive.tar.zst">large-archive.tar.zst</td>
+            <td><div class="progress"><div class="bar"><i style="width:12.8%"></i></div><span class="pct">12.8%</span></div></td>
+            <td class="mono">640 KB/s</td>
+            <td><span class="tag active">下载中</span></td>
+            <td><div class="ops"><button class="btn sm" data-op="pause">暂停</button><button class="btn sm" data-op="remove">移除</button></div></td>
+          </tr>
+          <tr data-state="paused">
+            <td class="name" title="/mnt/downloads/openwrt-23.05-squashfs.img.gz">openwrt-23.05-squashfs.img.gz</td>
+            <td><div class="progress"><div class="bar"><i style="width:34.1%"></i></div><span class="pct">34.1%</span></div></td>
+            <td class="mono">—</td>
+            <td><span class="tag paused">已暂停</span></td>
+            <td><div class="ops"><button class="btn sm primary" data-op="unpause">继续</button><button class="btn sm" data-op="remove">移除</button></div></td>
+          </tr>
+          <tr data-state="done">
+            <td class="name" title="/mnt/downloads/debian-12.7.0-netinst.iso">debian-12.7.0-netinst.iso</td>
+            <td><div class="progress"><div class="bar"><i style="width:100%"></i></div><span class="pct">100%</span></div></td>
+            <td class="mono">—</td>
+            <td><span class="tag done">已完成</span></td>
+            <td><div class="ops"><button class="btn sm" data-op="remove">移除</button></div></td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="body muted" id="emptyHint" hidden>没有传输任务</div>
+    </div>
+
+    <div class="card">
+      <h2>最近日志</h2>
+      <pre class="log" id="log">2026-12-27 09:12:04 INFO  falcon-daemon started (pid 2048)
+2026-12-27 09:12:05 INFO  RPC listening on 127.0.0.1:6800
+2026-12-27 09:12:31 INFO  task 1001 created: ubuntu-24.04.1-desktop-amd64.iso
+2026-12-27 09:12:31 INFO  task 1002 created: large-archive.tar.zst
+2026-12-27 09:13:02 WARN  task 1003 paused by user
+2026-12-27 09:14:10 INFO  task 1000 completed: debian-12.7.0-netinst.iso</pre>
+    </div>
+  </section>
+
+  <!-- ================= 服务设置 ================= -->
+  <section class="screen" id="settings">
+    <div class="card">
+      <h2>服务设置</h2>
+      <div class="body" style="padding:0">
+        <div class="formgrid">
+          <div class="row">
+            <div class="label">启用服务</div>
+            <div class="field"><label class="switch"><input type="checkbox" checked> 开机启动 falcon-daemon</label></div>
+          </div>
+          <div class="row">
+            <div class="label">RPC 监听地址</div>
+            <div class="field">
+              <select>
+                <option selected>127.0.0.1（仅本机）</option>
+                <option>0.0.0.0（所有接口）</option>
+                <option>::（IPv6 所有接口）</option>
+              </select>
+              <div class="hint">监听 0.0.0.0 会暴露到局域网，请务必同时设置 RPC 密钥。</div>
+            </div>
+          </div>
+          <div class="row">
+            <div class="label">RPC 端口</div>
+            <div class="field"><input type="number" value="6800" min="1" max="65535"></div>
+          </div>
+          <div class="row">
+            <div class="label">RPC 密钥</div>
+            <div class="field">
+              <input type="password" value="change-me-please">
+              <div class="hint">作为 JSON-RPC 的 token 校验；MCP 端点未配置密钥时整体拒绝。</div>
+            </div>
+          </div>
+          <div class="row">
+            <div class="label">允许跨域访问</div>
+            <div class="field"><label class="switch"><input type="checkbox"> 回显 Access-Control-Allow-Origin: *</label></div>
+          </div>
+          <div class="row">
+            <div class="label">下载目录</div>
+            <div class="field">
+              <input type="text" value="/mnt/downloads">
+              <div class="hint">新增任务默认保存位置，按任务以 dir 选项传给 daemon。</div>
+            </div>
+          </div>
+          <div class="row">
+            <div class="label">任务数据库路径</div>
+            <div class="field"><input type="text" value="/mnt/downloads/tasks.db"></div>
+          </div>
+          <div class="row">
+            <div class="label">并发任务数</div>
+            <div class="field"><input type="number" value="3" min="1" max="16"></div>
+          </div>
+          <div class="row">
+            <div class="label">全局下载限速</div>
+            <div class="field">
+              <input type="text" value="0">
+              <div class="hint">字节/秒；0 表示不限速。</div>
+            </div>
+          </div>
+          <div class="row">
+            <div class="label">启用 MCP 端点</div>
+            <div class="field">
+              <label class="switch"><input type="checkbox"> 在 /mcp 暴露 MCP 工具（AI host 接入）</label>
+              <div class="hint">需先配置 RPC 密钥；开启后 AI host 可经 falcon-mcp 控制下载。</div>
+            </div>
+          </div>
+          <div class="row">
+            <div class="label">日志文件</div>
+            <div class="field"><input type="text" value="/var/log/falcon-daemon.log"></div>
+          </div>
+        </div>
+      </div>
+      <div class="luci-actions">
+        <button class="btn primary" id="saveBtn">保存并应用</button>
+        <button class="btn">恢复默认</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  "use strict";
+  var root = document.documentElement;
+  var modeBtn = document.getElementById("modeBtn");
+  modeBtn.addEventListener("click", function () {
+    var dark = root.getAttribute("data-mode") === "dark";
+    root.setAttribute("data-mode", dark ? "light" : "dark");
+    modeBtn.textContent = dark ? "切换深色" : "切换浅色";
+  });
+
+  // tabs
+  var tabs = document.querySelectorAll(".tabs button");
+  var screens = document.querySelectorAll(".screen");
+  tabs.forEach(function (t) {
+    t.addEventListener("click", function () {
+      tabs.forEach(function (x) { x.classList.remove("active"); });
+      t.classList.add("active");
+      screens.forEach(function (s) { s.classList.remove("active"); });
+      document.getElementById(t.getAttribute("data-tab")).classList.add("active");
+    });
+  });
+
+  var toast = document.getElementById("toast");
+  var toastTimer = null;
+  function showToast(msg) {
+    toast.textContent = msg;
+    toast.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toast.classList.remove("show"); }, 1800);
+  }
+
+  // 添加任务（演示）
+  document.getElementById("addBtn").addEventListener("click", function () {
+    var url = document.getElementById("addUrl").value.trim();
+    var msg = document.getElementById("addMsg");
+    if (!url) { msg.textContent = "请输入下载链接"; return; }
+    var out = document.getElementById("addOut").value.trim();
+    var name = out || url.split("/").pop() || "download.bin";
+    var tbody = document.getElementById("tasks");
+    var tr = document.createElement("tr");
+    tr.setAttribute("data-state", "active");
+    tr.innerHTML =
+      '<td class="name"></td>' +
+      '<td><div class="progress"><div class="bar"><i style="width:0%"></i></div><span class="pct">0.0%</span></div></td>' +
+      '<td class="mono">—</td><td><span class="tag active">下载中</span></td>' +
+      '<td><div class="ops"><button class="btn sm" data-op="pause">暂停</button><button class="btn sm" data-op="remove">移除</button></div></td>';
+    tr.querySelector(".name").textContent = name;
+    tr.querySelector(".name").title = url;
+    tbody.appendChild(tr);
+    document.getElementById("addUrl").value = "";
+    document.getElementById("addOut").value = "";
+    msg.textContent = "已添加任务（演示）：" + name;
+    showToast("已添加任务");
+  });
+
+  // 任务操作（演示）
+  function setTag(tr, cls, text) {
+    var tag = tr.querySelector(".tag");
+    tag.className = "tag " + cls;
+    tag.textContent = text;
+  }
+  document.getElementById("tasks").addEventListener("click", function (ev) {
+    var btn = ev.target.closest("button[data-op]");
+    if (!btn) return;
+    var tr = btn.closest("tr");
+    var op = btn.getAttribute("data-op");
+    if (op === "pause") {
+      tr.setAttribute("data-state", "paused");
+      setTag(tr, "paused", "已暂停");
+      var ops = tr.querySelector(".ops");
+      ops.innerHTML = '<button class="btn sm primary" data-op="unpause">继续</button><button class="btn sm" data-op="remove">移除</button>';
+      tr.querySelector("td.mono").textContent = "—";
+      showToast("已暂停");
+    } else if (op === "unpause") {
+      tr.setAttribute("data-state", "active");
+      setTag(tr, "active", "下载中");
+      var ops2 = tr.querySelector(".ops");
+      ops2.innerHTML = '<button class="btn sm" data-op="pause">暂停</button><button class="btn sm" data-op="remove">移除</button>';
+      tr.querySelector("td.mono").textContent = "1.20 MB/s";
+      showToast("已继续");
+    } else if (op === "remove") {
+      tr.parentNode.removeChild(tr);
+      showToast("已移除");
+    }
+    if (!document.querySelector("#tasks tr")) {
+      document.getElementById("emptyHint").hidden = false;
+    }
+  });
+
+  document.getElementById("saveBtn").addEventListener("click", function () {
+    showToast("已保存（演示）");
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 # Falcon UI · ui-next 设计原型
 
-2026-12-15 桌面版审查 · [问题与验收条件](review.md) · [逐屏标注图](review.html)（本地打开，可切换浅色和深色）· [Qt 逐屏核对](qt-parity.zh.md)（43 屏 × apps/desktop）
+2026-12-15 桌面版审查 · [问题与验收条件](review.md) · [逐屏标注图](review.html)（本地打开，可切换浅色和深色）· [Qt 逐屏核对](qt-parity.zh.md)（43 屏 × apps/desktop）· 端侧原型：[OpenWrt](openwrt.html) · [fnOS（NAS）](fnos.html) · [macOS 菜单栏](macos-menubar.html)
 
 > 本目录是**当前唯一保留的新一版设计**，供逐屏审查。它把「本机 Falcon 现有界面」与「跨设备 / 账号 / 分享 / NAS 规划」合并成一套可交互原型。
 >
@@ -167,11 +167,24 @@
 - 主题、导航和页面范围已按上文设计落地；账号与分享等页面的联网能力仍受服务端接口限制，见仓库根目录 `README_CURRENT.md`。
 - 生产界面尚未完成用户视觉验收，顶栏全局搜索与原型的差异仍列在仓库根目录 `todo.md`。
 
+## 端侧界面原型（OpenWrt / fnOS / macOS 菜单栏）
+
+桌面版原型（`index.html`，含 Windows 系统托盘屏）之外，新增三份独立平台原型，复用同一套暖橙主题 token 与浅/深色切换，平台 chrome 各自贴合：
+
+- `openwrt.html` — **OpenWrt LuCI 原型**：对应 `packaging/openwrt/` 的 LuCI 界面。两个标签页：**传输面板**（服务状态/全局统计、添加下载、任务列表、最近日志，对应 `status.htm`）与**服务设置**（启用服务、RPC 监听地址/端口/密钥、允许跨域、下载目录、任务数据库路径、并发任务数、全局下载限速、启用 MCP 端点、日志文件，对应 CBI `falcon.lua`）。任务操作（暂停/继续/移除）与添加任务可点击演示。
+- `fnos.html` — **fnOS (NAS) Web 控制台原型**：对应 daemon 内嵌 `GET /web`（todo NAS-010）在 fnOS 网页桌面里的呈现。窗口内四个状态：**连接**（RPC 口令）、**任务**（添加 URL+目录、任务列表、统计）、**文件浏览**（位置选择/上级/刷新 + 列表）、**设备配对**（发起配对 + 一次性配对码 + 已配对设备）；未连接时文件浏览/设备配对标签禁用，连接后可切换。
+- `macos-menubar.html` — **macOS 菜单栏（NSStatusItem）原型**：桌面主原型只做了 Windows 系统托盘，此页补 macOS 端侧常驻入口。单击菜单栏图标展开 NSMenu（显示/隐藏主界面、新建下载 ⌘N、全部暂停、继续已暂停、展示传送码、悬浮速度窗三态子菜单、开机自动启动、设置 ⌘,、退出 ⌘Q）；图标状态（空闲/下载中进度环/已暂停/有完成，模板图像随菜单栏反白）；「在菜单栏显示速度」开关；macOS 与 Windows 托盘关键差异对照表（入口/交互/图标/菜单/开机自启/资源管理器入口/悬浮速度窗）。原 Windows 托盘屏末尾的「不出 macOS 图」备注已改为指向本页。
+
+> NAS 端本期只做 fnOS；群晖 DSM / 威联通 QTS 等同类界面留待后续（它们同样走 `GET /web` 控制台 + Docker 镜像，结构可复用）。
+
 ## 文件
 
 ```
 ui-next/
-├── index.html   # 原型入口（43 屏 + 审查工具条 + 模拟窗口壳）
+├── index.html   # 桌面原型入口（43 屏 + 审查工具条 + 模拟窗口壳）
+├── openwrt.html # OpenWrt LuCI 原型（传输面板 + 服务设置）
+├── fnos.html    # fnOS NAS Web 控制台原型（连接/任务/文件浏览/设备配对）
+├── macos-menubar.html # macOS 菜单栏（NSStatusItem）原型
 ├── styles.css   # 14 套主题变量（7 主题色 × 2 模式）+ 组件样式
 ├── app.js       # 主题切换 / 导航 / 轻交互 / 截图导出参数
 ├── catalog.js   # 我的关注 / 我的收藏 / 公开目录等数据渲染
