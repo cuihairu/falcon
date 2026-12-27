@@ -178,9 +178,16 @@ public:
     void on_file_info(falcon::TaskId task_id, const falcon::FileInfo& info) override {
         if (!verbose_) return;
 
-        std::cout << "\n" << term::cyan("FileInfo [Task " + std::to_string(task_id) + "]:")
-                  << "\n  Size: " << format_size(info.total_size)
-                  << "\n  Type: " << info.content_type << "\n";
+        // Emit the whole report in a single insertion: the engine logger also
+        // writes INFO lines to stdout from the download worker thread, and a
+        // chained sequence of << calls could be split mid-line (observed as a
+        // log line landing between "Size: " and the value). One composed
+        // string in one << is atomic against other writers' insertions.
+        std::ostringstream block;
+        block << "\n" << term::cyan("FileInfo [Task " + std::to_string(task_id) + "]:")
+              << "\n  Size: " << format_size(info.total_size)
+              << "\n  Type: " << info.content_type << "\n";
+        std::cout << block.str() << std::flush;
     }
 
 private:
