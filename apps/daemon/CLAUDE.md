@@ -332,7 +332,7 @@ falcon-mcp [OPTIONS]
 | `falcon_pair_start` / `falcon_pair_status` / `falcon_pair_enter` | `falcon.pairStart` / `falcon.pairStatus` / `falcon.pairEnter`（DDC-005c：薄直通，业务错误与 JSON-RPC 同码同文案 → isError） | — |
 | `falcon_connection_status` / `falcon_connection_probe` | `falcon.connectionStatus`（可选 `device_id` 过滤）/ `falcon.connectionProbe`（`host`+整数 `port` 1-65535，越界报协议 -32602） | `readOnlyHint:true` |
 | `falcon_transfer_submit` / `falcon_transfer_status` / `falcon_transfer_cancel` | `falcon.transferSubmit`（`device_id`+`path`）/ `falcon.transferStatus`（可选 `transfer_id` 过滤）/ `falcon.transferCancel`（DDC-005c；未知 id/通道未绑定 → isError） | `transfer_cancel` 带 `destructiveHint:true` |
-| `falcon_search` | `falcon.search`（`query` 必填 + options 白名单 `category/limit/min_seeds/page/sort_by/sort_desc`；返回结构化候选 `{title,url,size,type,seeds,peers,source,confidence,hash,publish_date}`；daemon `search.enabled=false` 时 isError「Search service unavailable」，零外网请求） | `readOnlyHint:true`、`openWorldHint:true` |
+| `falcon_search` | `falcon.search`（`query` 必填 + options 白名单 `scopes/category/limit/min_seeds/page/sort_by/sort_desc`；`scopes` 选 `["network","local","cloud"]` 子集、默认 `["network"]`，结果带 `scope` 字段标明来源：network=engines.json 外网资源站、local=SQLite 任务历史、cloud=browse.storages 云盘根目录深度受限；daemon `search.enabled=false` 时 isError「Search service unavailable」，零外网请求） | `readOnlyHint:true`、`openWorldHint:true` |
 
 - **stdio 薄壳 `falcon-mcp`**（阶段 2 增量 2，2026-10-08 落地）：独立小
   二进制，stdin 逐行 MCP JSON-RPC → POST `/mcp` → stdout 逐行响应；

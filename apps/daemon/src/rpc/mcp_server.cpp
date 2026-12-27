@@ -361,6 +361,19 @@ RpcDispatchOutcome translate_tool_call(const std::string& tool, const json& args
                 throw_invalid("Invalid params: 'sort_desc' must be a boolean");
             options["sort_desc"] = *it;
         }
+        if (auto it = args.find("scopes"); it != args.end()) {
+            if (!it->is_array())
+                throw_invalid("Invalid params: 'scopes' must be an array");
+            for (const auto& s : *it) {
+                if (!s.is_string() || (s.get<std::string>() != "network" &&
+                                       s.get<std::string>() != "local" &&
+                                       s.get<std::string>() != "cloud"))
+                    throw_invalid(
+                        "Invalid params: 'scopes' must be a subset of "
+                        "[\"network\",\"local\",\"cloud\"]");
+            }
+            options["scopes"] = *it;
+        }
         return dispatch("falcon.search",
                         json::array({keyword, std::move(options)}));
     }
@@ -897,7 +910,18 @@ nlohmann::json mcp_tools_manifest() {
              [&] {
                  json p = json::object();
                  p["query"] = prop("string", "Search keyword.");
-                 json limit = prop("integer", "Maximum number of results (default 50).");
+                 json scopes = json::object();
+                 scopes["type"] = "array";
+                 scopes["items"] = json{{"type", "string"},
+                                        {"enum", json::array({"network", "local", "cloud"})}};
+                 scopes["description"] =
+                     "Search domains to query (default [\"network\"]). "
+                     "network = external resource sites (engines.json); "
+                     "local = download task history; cloud = configured cloud "
+                     "storages (browse.storages). Each result carries a scope "
+                     "field naming its origin.";
+                 p["scopes"] = std::move(scopes);
+                 json limit = prop("integer", "Maximum results per domain (default 50).");
                  limit["minimum"] = 1;
                  limit["maximum"] = 500;
                  p["limit"] = std::move(limit);

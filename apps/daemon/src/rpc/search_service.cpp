@@ -1,6 +1,6 @@
 /**
  * @file search_service.cpp
- * @brief 资源搜索服务实现（drives ResourceSearchManager 薄封装）
+ * @brief 多域资源搜索服务实现（network/local/cloud 统一分发）
  * @author Falcon Team
  * @date 2026-12-27
  */
@@ -8,13 +8,22 @@
 #include "search_service.hpp"
 
 #include <falcon/drives/resource_search.hpp>
+#include <falcon/event_listener.hpp>  // falcon::to_string(TaskStatus)
+
+#include "browse_service.hpp"
+#include "storage/task_storage.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <filesystem>
 
 namespace falcon::daemon::rpc {
 namespace {
 
-/// 单个 SearchResult → JSON 对象（字段名与 MCP 工具 schema 一致）
-nlohmann::json result_to_json(const falcon::search::SearchResult& r) {
+/// 单个网络域 SearchResult → JSON 对象（字段名与 MCP 工具 schema 一致）
+nlohmann::json network_result_to_json(const falcon::search::SearchResult& r) {
     return nlohmann::json{
+        {"scope", "network"},
         {"title", r.title},
         {"url", r.url},
         {"source", r.source},
@@ -26,6 +35,18 @@ nlohmann::json result_to_json(const falcon::search::SearchResult& r) {
         {"hash", r.hash},
         {"publish_date", r.publish_date},
     };
+}
+
+/// 大小写不敏感子串匹配（本地/云盘域的轻量关键词过滤）
+bool icontains(const std::string& haystack, const std::string& needle) {
+    if (needle.empty()) return true;
+    auto lower = [](unsigned char c) { return std::tolower(c); };
+    return std::search(haystack.begin(), haystack.end(),
+                       needle.begin(), needle.end(),
+                       [&](char a, char b) {
+                           return lower(static_cast<unsigned char>(a)) ==
+                                  lower(static_cast<unsigned char>(b));
+                       }) != haystack.end();
 }
 
 /// options 可选整数字段读取（缺失用默认；类型错/越界报 -32602）
@@ -60,10 +81,78 @@ bool read_opt_string(const nlohmann::json& opts, const char* key,
 
 } // namespace
 
-SearchService::SearchService(std::string engines_path)
-    : engines_path_(std::move(engines_path)) {}
+SearchService::SearchService(std::string engines_path,
+                             falcon::daemon::TaskStorage* task_storage,
+                             BrowseService* browse_service)
+    : engines_path_(std::move(engines_path)),
+      task_storage_(task_storage),
+      browse_service_(browse_service) {}
 
 SearchService::~SearchService() = default;
+
+nlohmann::json SearchService::search_local(const std::string& keyword,
+                                           int limit) {
+    nlohmann::json out = nlohmann::json::array();
+    if (!task_storage_) return out;  // local 域后端未注入（无 SQLite）
+
+    falcon::daemon::TaskQueryOptions q;  // 无状态过滤，内存按关键词筛
+    for (const auto& rec : task_storage_->list_tasks(q)) {
+        const std::string filename =
+            std::filesystem::path(rec.output_path).filename().generic_string();
+        if (!icontains(rec.url, keyword) && !icontains(filename, keyword) &&
+            !icontains(rec.output_path, keyword)) {
+            continue;
+        }
+        out.push_back(nlohmann::json{
+            {"scope", "local"},
+            {"title", filename.empty() ? rec.url : filename},
+            {"url", rec.url},
+            {"path", rec.output_path},
+            {"status", falcon::to_string(rec.status)},
+            {"size", rec.total_bytes},
+            {"downloaded", rec.downloaded_bytes},
+            {"progress", rec.progress},
+        });
+        if (limit > 0 && static_cast<int>(out.size()) >= limit) break;
+    }
+    return out;
+}
+
+nlohmann::json SearchService::search_cloud(const std::string& keyword,
+                                           int limit) {
+    nlohmann::json out = nlohmann::json::array();
+    if (!browse_service_) return out;  // cloud 域后端未注入
+
+    const nlohmann::json storages =
+        browse_service_->list_storages(nlohmann::json::array());
+    if (!storages.is_array()) return out;
+    for (const auto& storage : storages) {
+        if (!storage.contains("name") || !storage.at("name").is_string()) continue;
+        const std::string name = storage.at("name").get<std::string>();
+        // 深度受限：只列根目录匹配（云存储无服务端搜索，递归每层一个 list
+        // 请求会拖垮搜索）
+        auto outcome = browse_service_->list_storage_dir(
+            nlohmann::json::array({name, "/"}));
+        if (!std::holds_alternative<nlohmann::json>(outcome)) continue;  // 该存储列表失败跳过
+        const auto& result = std::get<nlohmann::json>(outcome);
+        if (!result.contains("entries") || !result.at("entries").is_array()) continue;
+        for (const auto& entry : result.at("entries")) {
+            if (!entry.contains("name") || !entry.at("name").is_string()) continue;
+            const std::string entry_name = entry.at("name").get<std::string>();
+            if (!icontains(entry_name, keyword)) continue;
+            out.push_back(nlohmann::json{
+                {"scope", "cloud"},
+                {"title", entry_name},
+                {"storage", name},
+                {"path", "/" + entry_name},
+                {"type", entry.value("type", "file")},
+                {"size", entry.value("size", 0)},
+            });
+            if (limit > 0 && static_cast<int>(out.size()) >= limit) return out;
+        }
+    }
+    return out;
+}
 
 RpcDispatchOutcome SearchService::search(const nlohmann::json& params) {
     // params = [keyword, options?]（token 已由分发层剥离）
@@ -72,56 +161,92 @@ RpcDispatchOutcome SearchService::search(const nlohmann::json& params) {
         return RpcDispatchFailure{
             -32602, "falcon.search requires params [keyword, options?]"};
     }
+    const std::string keyword = params.at(0).get<std::string>();
 
-    falcon::search::SearchQuery query;
-    query.keyword = params.at(0).get<std::string>();
-
+    // 查询域：默认 ["network"]；子集校验，未知域报 -32602
+    std::vector<std::string> scopes{"network"};
+    nlohmann::json opts = nlohmann::json::object();
+    long long limit = 50;
     if (params.size() == 2) {
-        const auto& opts = params.at(1);
+        opts = params.at(1);
         if (!opts.is_object()) {
             return RpcDispatchFailure{-32602, "falcon.search options must be an object"};
         }
         std::string error;
-        long long limit = static_cast<long long>(query.limit);
-        long long min_seeds = query.min_seeds;
-        long long page = query.page;
-        if (!read_opt_int(opts, "limit", limit, 1, 500, error) ||
-            !read_opt_int(opts, "min_seeds", min_seeds, 0, 1000000, error) ||
-            !read_opt_int(opts, "page", page, 1, 100000, error) ||
-            !read_opt_string(opts, "category", query.category, error) ||
-            !read_opt_string(opts, "sort_by", query.sort_by, error)) {
+        if (!read_opt_int(opts, "limit", limit, 1, 500, error)) {
             return RpcDispatchFailure{-32602, error};
         }
-        if (opts.contains("sort_desc")) {
-            if (!opts.at("sort_desc").is_boolean()) {
-                return RpcDispatchFailure{-32602, "option 'sort_desc' must be a boolean"};
+        if (opts.contains("scopes")) {
+            const auto& sc = opts.at("scopes");
+            if (!sc.is_array()) {
+                return RpcDispatchFailure{-32602, "option 'scopes' must be an array"};
             }
-            query.sort_desc = opts.at("sort_desc").get<bool>();
+            scopes.clear();
+            for (const auto& s : sc) {
+                if (!s.is_string() || (s.get<std::string>() != "network" &&
+                                       s.get<std::string>() != "local" &&
+                                       s.get<std::string>() != "cloud")) {
+                    return RpcDispatchFailure{
+                        -32602,
+                        "option 'scopes' must be a subset of "
+                        "[\"network\",\"local\",\"cloud\"]"};
+                }
+                scopes.push_back(s.get<std::string>());
+            }
+            if (scopes.empty()) {
+                return RpcDispatchFailure{-32602, "option 'scopes' must not be empty"};
+            }
         }
-        // 未显式 sort_by 时 sort_desc 无意义（沿用门面默认降序），保持现状
-        query.limit = static_cast<size_t>(limit);
-        query.min_seeds = static_cast<int>(min_seeds);
-        query.page = static_cast<int>(page);
-    }
-
-    std::vector<falcon::search::SearchResult> results;
-    {
-        // 加载配置与搜索全程串行：resource_search 插件句柄复用、并发安全
-        // 不由门面保证（与 BrowseService 浏览器实例同款纪律）
-        std::lock_guard<std::mutex> lock(mutex_);
-        falcon::search::ResourceSearchManager manager;
-        if (!manager.load_config(engines_path_)) {
-            return RpcDispatchFailure{
-                -32603,
-                "Search unavailable: failed to load engines config '" +
-                    engines_path_ +
-                    "' (resource_search plugin missing or config invalid)"};
-        }
-        results = manager.search_all(query);
     }
 
     nlohmann::json out = nlohmann::json::array();
-    for (const auto& r : results) out.push_back(result_to_json(r));
+    const int per_scope = static_cast<int>(limit);
+    for (const auto& scope : scopes) {
+        if (scope == "local") {
+            for (const auto& item : search_local(keyword, per_scope)) out.push_back(item);
+        } else if (scope == "cloud") {
+            for (const auto& item : search_cloud(keyword, per_scope)) out.push_back(item);
+        } else {  // network
+            falcon::search::SearchQuery query;
+            query.keyword = keyword;
+            query.limit = static_cast<size_t>(per_scope);
+            // 透传可选网络域过滤项
+            std::string error;
+            long long min_seeds = query.min_seeds;
+            long long page = query.page;
+            if (!read_opt_int(opts, "min_seeds", min_seeds, 0, 1000000, error) ||
+                !read_opt_int(opts, "page", page, 1, 100000, error) ||
+                !read_opt_string(opts, "category", query.category, error) ||
+                !read_opt_string(opts, "sort_by", query.sort_by, error)) {
+                return RpcDispatchFailure{-32602, error};
+            }
+            if (opts.contains("sort_desc")) {
+                if (!opts.at("sort_desc").is_boolean()) {
+                    return RpcDispatchFailure{-32602, "option 'sort_desc' must be a boolean"};
+                }
+                query.sort_desc = opts.at("sort_desc").get<bool>();
+            }
+            query.min_seeds = static_cast<int>(min_seeds);
+            query.page = static_cast<int>(page);
+
+            std::vector<falcon::search::SearchResult> results;
+            {
+                // 加载配置与搜索全程串行：resource_search 插件句柄复用、
+                // 并发安全不由门面保证（与 BrowseService 浏览器实例同款纪律）
+                std::lock_guard<std::mutex> lock(mutex_);
+                falcon::search::ResourceSearchManager manager;
+                if (!manager.load_config(engines_path_)) {
+                    return RpcDispatchFailure{
+                        -32603,
+                        "Search unavailable: failed to load engines config '" +
+                            engines_path_ +
+                            "' (resource_search plugin missing or config invalid)"};
+                }
+                results = manager.search_all(query);
+            }
+            for (const auto& r : results) out.push_back(network_result_to_json(r));
+        }
+    }
     return out;
 }
 

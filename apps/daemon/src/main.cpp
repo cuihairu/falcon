@@ -664,14 +664,17 @@ int main(int argc, char* argv[]) {
 
         // 资源搜索（falcon.search）：仅在 search.enabled=true 时装配注入，
         // 默认关不向第三方搜索站发任何外网请求。engines_path 缺省 = 配置
-        // 目录 engines.json（与桌面发现页同一份）。须活到 RPC 服务停止。
+        // 目录 engines.json（与桌面发现页同一份）。本地域后端用任务历史
+        // （task_storage，无 SQLite 时为空该域返回空集）、云盘域后端用
+        // BrowseService（已配置存储）。须活到 RPC 服务停止。
         std::unique_ptr<falcon::daemon::rpc::SearchService> search_service;
         if (search_config.enabled) {
             const std::string engines_path = search_config.engines_path.empty()
                 ? falcon::daemon::get_default_config_dir() + "/engines.json"
                 : search_config.engines_path;
             search_service =
-                std::make_unique<falcon::daemon::rpc::SearchService>(engines_path);
+                std::make_unique<falcon::daemon::rpc::SearchService>(
+                    engines_path, task_storage.get(), &browse_service);
         }
 
         // Web 端设备配对（todo NAS-012）：配对码会话 + 已配对设备台账

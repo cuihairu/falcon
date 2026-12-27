@@ -2,19 +2,27 @@
 
 /**
  * @file search_service.hpp
- * @brief 资源搜索服务（falcon.search 扩展方法）
+ * @brief 多域资源搜索服务（falcon.search 扩展方法）
  *
- * 背靠 drives ResourceSearchManager（dlopen 的 resource_search 插件 +
- * engines.json 引擎配置，与桌面发现页同一数据面），向 JSON-RPC 与 MCP
- * （falcon_search 工具薄翻译）暴露结构化候选：标题 / 下载链接 / 大小 /
- * 种子数 / 类型 / 来源 / 置信度。AI host 拿到候选后自行挑选并走
- * falcon_add_download 完成下载闭环。
+ * 统一搜索面，按可选 scope 分发到三类后端，每个结果带 scope 字段标明
+ * 来源，AI host 拿到候选后走 falcon_add_download（网络/云盘 URL）或
+ * 直接定位本地成品：
+ * - **network**：drives ResourceSearchManager（dlopen 的 resource_search
+ *   插件 + engines.json 引擎配置，与桌面发现页同一数据面）——外网资源站。
+ *   唯一产生外网请求的域。
+ * - **local**：TaskStorage（SQLite 任务历史）按关键词匹配 URL 与输出
+ *   文件名——「找已下载的东西」，零外网请求。
+ * - **cloud**：BrowseService 已配置存储（daemon.json browse.storages 的
+ *   webdav/s3/sftp/smb）根目录（深度受限）按文件名匹配——云存储无服务端
+ *   搜索，只能列目录匹配。
  *
- * 外呼第三方搜索站的行为仅在 daemon.json "search"."enabled"=true 时装配
- * （默认关，不产生任何外网请求）；未注入时报 -32603，与 browse 等同语义。
- * 所有入口线程安全（RPC 工作线程并发调用）：加载配置与搜索全程一把互斥
- * 串行——resource_search 插件句柄复用、并发安全不由门面保证（与
- * BrowseService 浏览器实例同款纪律）。
+ * 开关模型：daemon.json "search"."enabled"（默认 false）是总闸——关闭时
+ * falcon.search 报 -32603，全程零外网请求；开启时经 options.scopes
+ * （默认 ["network"]）选择本次查询的域。本地/云盘域后端（TaskStorage /
+ * BrowseService）由 main 一并注入，缺失时该域返回空集（不炸整单）。
+ * 所有入口线程安全：network 域 load_config + search_all 一把互斥串行
+ * （resource_search 插件句柄复用、并发安全不由门面保证，与 BrowseService
+ * 浏览器实例同款纪律）。
  *
  * @author Falcon Team
  * @date 2026-12-27
@@ -26,29 +34,46 @@
 
 #include <mutex>
 #include <string>
+#include <vector>
+
+namespace falcon::daemon {
+class TaskStorage;
+}
 
 namespace falcon::daemon::rpc {
+
+class BrowseService;
 
 class SearchService {
 public:
     /// @param engines_path engines.json 路径（~ 已展开；与桌面发现页同一份）
-    explicit SearchService(std::string engines_path);
+    /// @param task_storage 本地域后端（任务历史；空 = local 域不可用）
+    /// @param browse_service 云盘域后端（已配置存储；空 = cloud 域不可用）
+    SearchService(std::string engines_path,
+                  falcon::daemon::TaskStorage* task_storage = nullptr,
+                  BrowseService* browse_service = nullptr);
     ~SearchService();
 
     SearchService(const SearchService&) = delete;
     SearchService& operator=(const SearchService&) = delete;
 
     /// falcon.search params = [keyword, options?]
-    /// options 可选键：category(string) / limit(int>0) / min_seeds(int>=0) /
+    /// options 可选键：scopes(string 数组，"network"|"local"|"cloud" 子集，
+    /// 默认 ["network"]) / category / limit(int>0) / min_seeds(int>=0) /
     /// page(int>0) / sort_by("size"|"seeds"|"date") / sort_desc(bool)。
-    /// 返回结果对象数组：{title,url,source,size,type,seeds,peers,confidence,
-    /// hash,publish_date}。参数形状错误 / 引擎配置缺失或非法 / 插件未加载 →
+    /// 返回结果对象数组，各对象含 scope 字段（"network"|"local"|"cloud"）
+    /// 与域对应字段。参数形状错误 / 网络域引擎配置缺失或非法 →
     /// RpcDispatchFailure。
     RpcDispatchOutcome search(const nlohmann::json& params);
 
 private:
+    nlohmann::json search_local(const std::string& keyword, int limit);
+    nlohmann::json search_cloud(const std::string& keyword, int limit);
+
     std::string engines_path_;
-    std::mutex mutex_;  ///< 串行化「load_config + search_all」（插件句柄复用）
+    falcon::daemon::TaskStorage* task_storage_ = nullptr;  // local scope
+    BrowseService* browse_service_ = nullptr;              // cloud scope
+    std::mutex mutex_;  ///< 串行化 network 域「load_config + search_all」
 };
 
 } // namespace falcon::daemon::rpc

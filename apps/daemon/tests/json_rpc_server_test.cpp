@@ -1,6 +1,7 @@
 #include "rpc/json_rpc_server.hpp"
 #include "rpc/browse_service.hpp"  // Web 端目录浏览（todo NAS-011）
 #include "rpc/search_service.hpp"  // falcon.search
+#include "storage/task_storage.hpp"  // falcon.search local 域（任务历史）
 #include "rpc/pairing_service.hpp"
 #include "rpc/connects_permission_store.hpp"
 
@@ -329,6 +330,87 @@ TEST(JsonRpcServerTest, SearchValidationAndUnavailableWithBadEnginesConfig) {
         EXPECT_EQ(std::get<JsonRpcServer::DispatchFailure>(outcome).code, -32602)
             << bad.dump();
     }
+}
+
+TEST(JsonRpcServerTest, SearchScopesValidation) {
+    using falcon::daemon::rpc::JsonRpcServer;
+    falcon::DownloadEngine engine;
+    falcon::daemon::rpc::SearchService search("/nonexistent-engines.json");
+    JsonRpcServer server(&engine, {});
+    server.set_search_service(&search);
+
+    // scopes 形状/取值错误 → -32602：非数组 / 空数组 / 未知域
+    for (const auto& bad : {json::array({"kw", json{{"scopes", "network"}}}),
+                            json::array({"kw", json{{"scopes", json::array()}}}),
+                            json::array({"kw", json{{"scopes", json::array({"ftp"})}}}),
+                            json::array({"kw", json{{"scopes", json::array({42})}}})}) {
+        auto outcome = server.dispatch_rpc("falcon.search", bad);
+        ASSERT_TRUE(std::holds_alternative<JsonRpcServer::DispatchFailure>(outcome))
+            << bad.dump();
+        EXPECT_EQ(std::get<JsonRpcServer::DispatchFailure>(outcome).code, -32602)
+            << bad.dump();
+    }
+}
+
+TEST(JsonRpcServerTest, SearchLocalScopeMatchesTaskHistory) {
+    using falcon::daemon::rpc::JsonRpcServer;
+    falcon::DownloadEngine engine;
+
+    // 内存 TaskStorage 塞两条任务历史：一条命中关键词、一条不命中
+    falcon::daemon::TaskStorageConfig scfg;
+    falcon::daemon::TaskStorage storage(scfg);
+    ASSERT_TRUE(storage.initialize());
+    falcon::daemon::TaskRecord hit;
+    hit.url = "http://example.com/ubuntu-24.04.iso";
+    hit.output_path = "/downloads/ubuntu-24.04.iso";
+    hit.status = falcon::TaskStatus::Completed;
+    hit.total_bytes = 4096;
+    hit.downloaded_bytes = 4096;
+    hit.progress = 1.0;
+    ASSERT_NE(storage.create_task(hit), falcon::INVALID_TASK_ID);
+    falcon::daemon::TaskRecord miss;
+    miss.url = "http://example.com/readme.txt";
+    miss.output_path = "/downloads/readme.txt";
+    miss.status = falcon::TaskStatus::Completed;
+    ASSERT_NE(storage.create_task(miss), falcon::INVALID_TASK_ID);
+
+    falcon::daemon::rpc::SearchService search("/nonexistent-engines.json",
+                                              &storage, nullptr);
+    JsonRpcServer server(&engine, {});
+    server.set_search_service(&search);
+
+    auto outcome = server.dispatch_rpc(
+        "falcon.search",
+        json::array({"ubuntu", json{{"scopes", json::array({"local"})}}}));
+    ASSERT_TRUE(std::holds_alternative<json>(outcome)) << outcome.index();
+    const auto& arr = std::get<json>(outcome);
+    ASSERT_EQ(arr.size(), 1u) << arr.dump();
+    EXPECT_EQ(arr.at(0).at("scope"), "local");
+    EXPECT_NE(arr.at(0).at("title").get<std::string>().find("ubuntu"),
+              std::string::npos);
+    EXPECT_EQ(arr.at(0).at("status"), "Completed");
+
+    // 不命中关键词 → 空集
+    auto none = server.dispatch_rpc(
+        "falcon.search",
+        json::array({"no-such-keyword-xyz", json{{"scopes", json::array({"local"})}}}));
+    ASSERT_TRUE(std::holds_alternative<json>(none));
+    EXPECT_TRUE(std::get<json>(none).empty());
+}
+
+TEST(JsonRpcServerTest, SearchCloudScopeEmptyWithoutBrowseService) {
+    using falcon::daemon::rpc::JsonRpcServer;
+    falcon::DownloadEngine engine;
+    // 不注入 BrowseService：cloud 域优雅返回空集（不炸整单、零请求）
+    falcon::daemon::rpc::SearchService search("/nonexistent-engines.json",
+                                              nullptr, nullptr);
+    JsonRpcServer server(&engine, {});
+    server.set_search_service(&search);
+    auto outcome = server.dispatch_rpc(
+        "falcon.search",
+        json::array({"kw", json{{"scopes", json::array({"cloud"})}}}));
+    ASSERT_TRUE(std::holds_alternative<json>(outcome));
+    EXPECT_TRUE(std::get<json>(outcome).empty());
 }
 
 TEST(JsonRpcServerTest, MulticallKeepsPerMethodFailureSeparateFromSuccess) {

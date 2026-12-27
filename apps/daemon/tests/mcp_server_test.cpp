@@ -1001,6 +1001,34 @@ TEST(McpServerHttpTest, SearchToolRejectsBadOptionTypes) {
     }
 }
 
+TEST(McpServerHttpTest, SearchToolScopesTranslation) {
+    falcon::DownloadEngine engine;
+    auto server = make_server(engine);  // search 未注入（search.enabled=false）
+    std::string sid = open_session(server->port(), kSecret);
+
+    // 合法 scopes 子集 → 通过翻译层校验，到达 falcon.search（未注入 → isError
+    // 「Search service unavailable」，证明 scopes 透传成功而非 -32602）
+    json ok = call_tool(server->port(), kSecret, sid, "falcon_search",
+                        json{{"query", "ubuntu"},
+                             {"scopes", json::array({"local", "cloud"})}});
+    EXPECT_EQ(ok.at("isError"), true);
+    EXPECT_NE(ok.at("content").at(0).at("text").get<std::string>().find(
+                  "Search service unavailable"),
+              std::string::npos);
+
+    // 非法 scopes（未知域 / 非数组）→ 协议错误 -32602
+    for (const auto& args : {json{{"query", "x"}, {"scopes", json::array({"ftp"})}},
+                             json{{"query", "x"}, {"scopes", "local"}}}) {
+        auto resp = mcp_request(
+            server->port(), "POST", kSecret, sid,
+            rpc_body(13, "tools/call",
+                     json{{"name", "falcon_search"}, {"arguments", args}}).dump());
+        ASSERT_TRUE(resp.has_value());
+        EXPECT_EQ(json::parse(resp->body).at("error").at("code"), -32602)
+            << args.dump();
+    }
+}
+
 
 // ---- 设备面工具（DDC-005c）：与 JSON-RPC 同 dispatch 面的一致性 ----
 // 服务接线同 daemon main.cpp（set_*_service 裸指针登记，start 后接线
