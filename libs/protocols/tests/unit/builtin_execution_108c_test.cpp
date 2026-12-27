@@ -240,7 +240,11 @@ private:
         FD_ZERO(&fds);
         FD_SET(listener, &fds);
         timeval tv{timeout_ms / 1000, (timeout_ms % 1000) * 1000};
-        if (::select(0, &fds, nullptr, nullptr, &tv) <= 0) return kInvalidSocket108c;
+        // nfds must be listener + 1: select(0, ...) never inspects our fd_set
+        // and returns immediately on Linux, so the passive data connection was
+        // never accepted and the server replied 426 Data timeout.
+        if (::select(static_cast<int>(listener + 1), &fds, nullptr, nullptr, &tv) <= 0)
+            return kInvalidSocket108c;
         return ::accept(listener, nullptr, nullptr);
     }
 
