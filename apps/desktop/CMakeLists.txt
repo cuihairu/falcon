@@ -306,7 +306,7 @@ execute_process(
   WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
   OUTPUT_VARIABLE FALCON_BUILD_COMMIT
   OUTPUT_STRIP_TRAILING_WHITESPACE
-  ERROR_QUIET
+  ERROR_QUIET)
 
 # MACAPP-001/002: a real .app bundle with the Falcon icon and a version that
 # is generated (git describe + short commit), never a hand-written constant.
@@ -331,7 +331,6 @@ if(APPLE)
         MACOSX_BUNDLE_BUNDLE_VERSION "${FALCON_BUILD_COMMIT}"
     )
 endif()
-)
 if(FALCON_BUILD_COMMIT)
   target_compile_definitions(falcon-desktop PRIVATE
     FALCON_BUILD_COMMIT="${FALCON_BUILD_COMMIT}"

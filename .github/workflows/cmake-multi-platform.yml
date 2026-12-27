@@ -583,6 +583,23 @@ jobs:
         run: |
           choco install cmake ninja curl -y
 
+      # macos runners ship ~14 GB disks; on a vcpkg cache miss the source
+      # build of the manifest fills the disk mid-configure (observed twice in
+      # a row on macos-15 as "No space left on device", which also destroyed
+      # the runner's own log pages). Drop preinstalled toolchains this job
+      # never uses (iOS simulators, Android SDK, .NET) before vcpkg starts.
+      - name: Free disk space (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 5
+        run: |
+          df -h / || true
+          sudo rm -rf /Library/Developer/CoreSimulator || true
+          sudo rm -rf /Users/runner/Library/Android/sdk || true
+          sudo rm -rf /usr/local/share/dotnet || true
+          rm -rf "$HOME/.dotnet" || true
+          brew cleanup --prune=all 2>/dev/null || true
+          df -h /
+
       - name: Setup vcpkg (Unix)
         if: runner.os != 'Windows'
         timeout-minutes: 10

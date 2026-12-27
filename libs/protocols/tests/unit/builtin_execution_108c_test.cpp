@@ -568,6 +568,19 @@ TEST(BuiltinExecution108cTest, EveryEnabledHandlerNativeFactoryBindsGeneration) 
         params.generation = 108;
         params.url = probe_url;
         params.options.max_retries = 0;
+#ifndef FALCON_USE_LIBTORRENT
+        if (name == "bittorrent") {
+            // DLC-104h capability contract for the libtorrent-disabled build:
+            // the factory must throw UnsupportedProtocolException explicitly
+            // and never fall back to the legacy download path. An enabled
+            // handler reporting unavailability this way is a valid build
+            // configuration, not a fake pass.
+            EXPECT_THROW(registry.create_native_session(probe_url, params, name),
+                         falcon::UnsupportedProtocolException)
+                << "BT factory without libtorrent backend must report explicit unavailability: " << name;
+            continue;
+        }
+#endif
         std::unique_ptr<falcon::TransferSession> session;
         ASSERT_NO_THROW(session = registry.create_native_session(probe_url, params, name))
             << "启用处理器缺少可用后端会话（缺约定后端不得算通过）: " << name;
@@ -743,14 +756,26 @@ TEST(BuiltinExecution108cTest, LocalFailureAndCancelSessionsSingleTerminalNoFake
                 std::to_string(closed_loopback_port_108c()) + "/announce";
             auto run = start_managed_task(registry, url, base_options_108c(5, 0), "bt");
             ASSERT_NE(run, nullptr);
+#ifdef FALCON_USE_LIBTORRENT
             for (int i = 0; i < 100 && run->task->status() == TaskStatus::Pending; ++i) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
             }
             run->manager->cancel_task(run->task->id());
             ASSERT_TRUE(run->task->wait_for(std::chrono::seconds(20)))
-                << "BT 会话取消后未收口（缺 libtorrent 后端按失败收口不符合取消契约）";
+                << "BT session did not settle after cancel";
             EXPECT_EQ(run->task->status(), TaskStatus::Cancelled)
-                << "BT 取消状态非 Cancelled: " << run->task->error_message();
+                << "BT cancel status is not Cancelled: " << run->task->error_message();
+#else
+            // libtorrent-disabled build (DLC-104h): the native factory throws
+            // at session creation, so the task fails fast with the backend
+            // reason — there is no live session for a cancel to act on.
+            ASSERT_TRUE(run->task->wait_for(std::chrono::seconds(20)))
+                << "BT task without libtorrent backend did not fail within the timeout";
+            EXPECT_EQ(run->task->status(), TaskStatus::Failed)
+                << "Backend-less BT task must be Failed, never a fake completion: " << run->task->error_message();
+            EXPECT_NE(run->task->error_message().find("libtorrent"), std::string::npos)
+                << "Failure reason must name the missing libtorrent backend: " << run->task->error_message();
+#endif
             check_single_terminal_clean(*run);
             stop_managed_task(*run);
             ++checked;

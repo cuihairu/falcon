@@ -370,6 +370,9 @@ if(FALCON_BUILD_TESTS AND NOT FALCON_BUILD_DESKTOP AND
         apps/desktop/src
         apps/daemon/src
         libs/protocols/tests/unit
+        # DLC-104k: download_backend_test.cpp includes the test-only legacy
+        # session harness, which lives outside the installed headers.
+        libs/core/tests/support
     )
     target_link_libraries(falcon_desktop_backend_headless_tests PRIVATE
         Falcon::download

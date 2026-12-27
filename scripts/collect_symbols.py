@@ -123,22 +123,26 @@ def walk_candidates(root: Path, suffix: str):
                 yield Path(current) / name
 
 
-def copy_retried(source: Path, target: Path, attempts: int = 10,
+def copy_retried(source: Path, target: Path, attempts: int = 14,
                 delay: float = 2.0) -> None:
     """Copy a file that a sibling build process may still hold open.
 
-    On Windows MSBuild/vctip keep .pdb handles for a few seconds after the
-    build step exits, so the first CopyFile2 fails with WinError 32. Retrying
-    keeps the symbol archive complete instead of failing the whole job.
+    On Windows MSBuild/mspdbsrv and Defender can keep .pdb handles for tens
+    of seconds after the build step exits, so the first CopyFile2 fails with
+    WinError 32. A fixed 10x2s retry (~20s) was observed to be too short on
+    loaded runners; use capped exponential backoff (~3 minutes total) so the
+    symbol archive stays complete instead of failing the whole job.
     """
     last_error: Exception | None = None
+    wait = delay
     for attempt in range(attempts):
         try:
             shutil.copy2(source, target)
             return
         except PermissionError as error:
             last_error = error
-            time.sleep(delay)
+            time.sleep(wait)
+            wait = min(wait * 1.5, 30.0)
     raise RuntimeError(
         f"cannot copy {source}: still locked by another process "
         f"({last_error})"
