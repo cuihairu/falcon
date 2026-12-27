@@ -3,6 +3,7 @@
 #include "application/download_task_service.hpp"
 #include "json_rpc_server_detail.hpp"
 #include "browse_service.hpp"  // falcon.listDir 族（NAS-011）
+#include "search_service.hpp"  // falcon.search
 #include "pairing_service.hpp" // falcon.pair* 族（NAS-012）
 #include "device_connection_service.hpp"  // falcon.connection* 族（DDC-005a）
 #include "transfer_service.hpp"  // falcon.transfer* 族（DDC-005b）
@@ -94,6 +95,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
             "falcon.transferStatus",
             "falcon.transferCancel",
             "falcon.transferFrame",
+            "falcon.search",
             "system.listMethods",
             "system.multicall",
         });
@@ -688,6 +690,15 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         if (method == "falcon.listDir") return browse_service_->list_downloads_dir(params);
         if (method == "falcon.listStorages") return browse_service_->list_storages(params);
         return browse_service_->list_storage_dir(params);
+    }
+
+    if (method == "falcon.search") {
+        // 资源搜索：服务由 main 在 search.enabled=true 时注入——未注入
+        //（默认关）时报 -32603，不向第三方搜索站发任何外网请求
+        if (!search_service_) {
+            return DispatchFailure{-32603, "Search service unavailable"};
+        }
+        return search_service_->search(params);
     }
 
     if (method == "falcon.pairStart" || method == "falcon.pairStatus"

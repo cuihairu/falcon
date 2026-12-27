@@ -26,7 +26,7 @@
 4. **任务持久化**：SQLite 状态/进度实时落库，停机保存、重启恢复
 5. **多客户端支持**：无状态 HTTP 请求，天然支持多客户端并发
 6. **MCP 工具面**：同端口 `/mcp` 端点（Model Context Protocol，Streamable
-   HTTP，默认关），21 个下载/设备工具暴露给 AI host（Claude Desktop/Code、Cursor
+   HTTP，默认关），22 个下载/设备/搜索工具暴露给 AI host（Claude Desktop/Code、Cursor
    等），Bearer 鉴权 + 会话管理，`tools/call` 翻译到既有 Falcon RPC；
    另附 stdio 薄壳 `falcon-mcp`（stdin/stdout 行协议转发 `/mcp`，供假设
    stdio 传输的 AI 编码工具接入）；`GET /mcp` SSE 通知流推送任务状态/进度
@@ -332,6 +332,7 @@ falcon-mcp [OPTIONS]
 | `falcon_pair_start` / `falcon_pair_status` / `falcon_pair_enter` | `falcon.pairStart` / `falcon.pairStatus` / `falcon.pairEnter`（DDC-005c：薄直通，业务错误与 JSON-RPC 同码同文案 → isError） | — |
 | `falcon_connection_status` / `falcon_connection_probe` | `falcon.connectionStatus`（可选 `device_id` 过滤）/ `falcon.connectionProbe`（`host`+整数 `port` 1-65535，越界报协议 -32602） | `readOnlyHint:true` |
 | `falcon_transfer_submit` / `falcon_transfer_status` / `falcon_transfer_cancel` | `falcon.transferSubmit`（`device_id`+`path`）/ `falcon.transferStatus`（可选 `transfer_id` 过滤）/ `falcon.transferCancel`（DDC-005c；未知 id/通道未绑定 → isError） | `transfer_cancel` 带 `destructiveHint:true` |
+| `falcon_search` | `falcon.search`（`query` 必填 + options 白名单 `category/limit/min_seeds/page/sort_by/sort_desc`；返回结构化候选 `{title,url,size,type,seeds,peers,source,confidence,hash,publish_date}`；daemon `search.enabled=false` 时 isError「Search service unavailable」，零外网请求） | `readOnlyHint:true`、`openWorldHint:true` |
 
 - **stdio 薄壳 `falcon-mcp`**（阶段 2 增量 2，2026-10-08 落地）：独立小
   二进制，stdin 逐行 MCP JSON-RPC → POST `/mcp` → stdout 逐行响应；

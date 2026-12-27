@@ -70,6 +70,7 @@ struct AllConfigs {
     falcon::daemon::P2spConfig p2sp;
     falcon::daemon::BrowseConfig browse;
     falcon::daemon::AccountGateConfig account;
+    falcon::daemon::SearchConfig search;
     std::string task_db_path;
     bool enable_rpc = false;
     bool run_as_daemon = false;
@@ -79,7 +80,8 @@ falcon::daemon::ConfigLoadResult load(const std::string& path, AllConfigs& c) {
     return falcon::daemon::apply_config_file(path, c.rpc, c.daemon,
                                              c.task_db_path, c.enable_rpc,
                                              c.run_as_daemon, c.download,
-                                             c.p2sp, c.browse, c.account);
+                                             c.p2sp, c.browse, c.account,
+                                             c.search);
 }
 
 TEST(ConfigTest, ApplyFullConfig) {
@@ -268,6 +270,63 @@ TEST(ConfigTest, BrowseStoragesNotArrayFails) {
     ASSERT_FALSE(result.ok);
     EXPECT_NE(result.error.find("'browse.storages' must be an array"),
               std::string::npos);
+}
+
+TEST(ConfigTest, SearchSectionParsesEnabledAndEnginesPath) {
+    const TempFile file(write_config(R"({
+        "search": { "enabled": true, "engines_path": "/etc/falcon/engines.json" }
+    })"));
+
+    AllConfigs c;
+    const auto result = load(file.path, c);
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_TRUE(c.search.enabled);
+    EXPECT_EQ(c.search.engines_path, "/etc/falcon/engines.json");
+}
+
+TEST(ConfigTest, SearchSectionAbsentKeepsDefaults) {
+    const TempFile file(write_config(R"({ "rpc": { "enabled": true } })"));
+
+    AllConfigs c;
+    const auto result = load(file.path, c);
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_FALSE(c.search.enabled);
+    EXPECT_TRUE(c.search.engines_path.empty());
+}
+
+TEST(ConfigTest, SearchSectionNotObjectFails) {
+    const TempFile file(write_config(R"({ "search": 42 })"));
+
+    AllConfigs c;
+    const auto result = load(file.path, c);
+    ASSERT_FALSE(result.ok);
+    EXPECT_NE(result.error.find("'search' section must be an object"),
+              std::string::npos);
+}
+
+TEST(ConfigTest, SearchSectionEnabledTypeMismatchFails) {
+    const TempFile file(write_config(R"({
+        "search": { "enabled": "yes" }
+    })"));
+
+    AllConfigs c;
+    const auto result = load(file.path, c);
+    ASSERT_FALSE(result.ok);
+}
+
+TEST(ConfigTest, SearchSectionUnknownKeyWarns) {
+    const TempFile file(write_config(R"({
+        "search": { "enabled": true, "bogus": 1 }
+    })"));
+
+    AllConfigs c;
+    const auto result = load(file.path, c);
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_TRUE(c.search.enabled);
+    bool warned = false;
+    for (const auto& w : result.warnings)
+        if (w.find("bogus") != std::string::npos) warned = true;
+    EXPECT_TRUE(warned);
 }
 
 TEST(ConfigTest, DownloadSectionOptionalSemantics) {

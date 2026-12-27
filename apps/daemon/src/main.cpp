@@ -10,6 +10,7 @@
 
 #include "rpc/json_rpc_server.hpp"
 #include "rpc/browse_service.hpp"
+#include "rpc/search_service.hpp"
 #include "rpc/pairing_service.hpp"
 #include "rpc/json_rpc_client.hpp"
 #include "rpc/device_connection_service.hpp"
@@ -140,6 +141,7 @@ int main(int argc, char* argv[]) {
     falcon::daemon::P2spConfig p2sp_config;
     falcon::daemon::BrowseConfig browse_config;
     falcon::daemon::AccountGateConfig account_gate_config;
+    falcon::daemon::SearchConfig search_config;
 #ifdef FALCON_HAS_ACCOUNT
     // Strong identity verifier: the rpc_server callback keeps a raw pointer
     // to it once installed, so it must outlive the server.
@@ -181,7 +183,7 @@ int main(int argc, char* argv[]) {
                 auto result = falcon::daemon::apply_config_file(
                     path, rpc_config, daemon_config, task_db_path,
                     enable_rpc, run_as_daemon, download_config, p2sp_config,
-                    browse_config, account_gate_config);
+                    browse_config, account_gate_config, search_config);
                 if (!result.ok) {
                     std::cerr << "Error loading config file: " << result.error << "\n";
                     return 1;
@@ -660,6 +662,18 @@ int main(int argc, char* argv[]) {
                 : browse_config.downloads_dir,
             std::move(browse_defs));
 
+        // 资源搜索（falcon.search）：仅在 search.enabled=true 时装配注入，
+        // 默认关不向第三方搜索站发任何外网请求。engines_path 缺省 = 配置
+        // 目录 engines.json（与桌面发现页同一份）。须活到 RPC 服务停止。
+        std::unique_ptr<falcon::daemon::rpc::SearchService> search_service;
+        if (search_config.enabled) {
+            const std::string engines_path = search_config.engines_path.empty()
+                ? falcon::daemon::get_default_config_dir() + "/engines.json"
+                : search_config.engines_path;
+            search_service =
+                std::make_unique<falcon::daemon::rpc::SearchService>(engines_path);
+        }
+
         // Web 端设备配对（todo NAS-012）：配对码会话 + 已配对设备台账
         // 落在 daemon 所在机器的配置目录（falcon-pairing.json）
         falcon::daemon::rpc::PairingService pairing_service(
@@ -795,6 +809,10 @@ int main(int argc, char* argv[]) {
             rpc_server->set_trash_store(&trash_store);
             // falcon.listDir / listStorages / listStorageDir（NAS-011）
             rpc_server->set_browse_service(&browse_service);
+            // falcon.search：仅 search.enabled=true 时注入（未注入报 -32603）
+            if (search_service) {
+                rpc_server->set_search_service(search_service.get());
+            }
             // falcon.pairStart / pairStatus / pairConfirm / pairCancel /
             // pairRemoveDevice（NAS-012）
             rpc_server->set_pairing_service(&pairing_service);
@@ -947,13 +965,14 @@ int main(int argc, char* argv[]) {
                 falcon::daemon::BrowseConfig new_browse = browse_config;
                 falcon::daemon::AccountGateConfig new_account_gate =
                     account_gate_config;
+                falcon::daemon::SearchConfig new_search = search_config;
                 std::string new_task_db = task_db_path;
                 bool new_enable_rpc = enable_rpc;
                 bool new_run_as_daemon = run_as_daemon;
                 const auto result = falcon::daemon::apply_config_file(
                     active_conf_path, new_rpc, new_daemon, new_task_db,
                     new_enable_rpc, new_run_as_daemon, new_download, new_p2sp,
-                    new_browse, new_account_gate);
+                    new_browse, new_account_gate, new_search);
                 if (!result.ok) {
                     FALCON_LOG_WARN_STREAM("Config reload failed, keeping current config: "
                                          << result.error);

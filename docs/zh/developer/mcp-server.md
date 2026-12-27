@@ -101,7 +101,7 @@ FlowDown 的方向：**让 AI 调用外部工具**。falcon 的方向相反：**
 
 ---
 
-## 3. 工具清单（阶段 1 十个 + 阶段 2 增量 1 三个 + DDC-005c 设备面八个 = 21 个，映射既有 daemon RPC）
+## 3. 工具清单（阶段 1 十个 + 阶段 2 增量 1 三个 + DDC-005c 设备面八个 + 资源搜索一个 = 22 个，映射既有 daemon RPC）
 
 命名 `falcon_` 前缀，参数/返回 JSON Schema 全部显式（`additionalProperties: false`）。
 映射列是既有 Falcon RPC 方法——MCP 层是**薄适配**，不新写业务逻辑。

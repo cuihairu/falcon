@@ -49,6 +49,8 @@ if(nlohmann_json_FOUND)
         src/rpc/web_console_assets.hpp
         src/rpc/browse_service.cpp
         src/rpc/browse_service.hpp
+        src/rpc/search_service.cpp
+        src/rpc/search_service.hpp
         src/rpc/pairing_service.cpp
         src/rpc/pairing_service.hpp
         src/rpc/device_registry_service.cpp
@@ -130,6 +132,9 @@ if(nlohmann_json_FOUND)
             Falcon::protocols
             # Web 端目录浏览（todo NAS-011）：IResourceBrowser/BrowserFactory
             Falcon::storage
+            # 资源搜索（falcon.search）：ResourceSearchManager SPI 门面
+            # （无第三方依赖；实际 provider 由 resource_search 插件 dlopen）
+            Falcon::drives
             nlohmann_json::nlohmann_json
             falcon_ws_protocol
             falcon_daemon_core

@@ -90,6 +90,16 @@ struct BrowseConfig {
     std::vector<BrowseStorageEntry> storages;  ///< 已配置存储（缺 name/type 的条目告警跳过）
 };
 
+/// 资源搜索配置（daemon.json 的 "search" 节）。
+/// 整节缺省 = 搜索关闭（falcon.search 报 -32603，不向第三方搜索站发
+/// 任何外网请求）；enabled=true 才装配 SearchService 并注入 RPC。
+/// engines_path 指向 engines.json（与桌面发现页同格式），空 = 默认
+/// 配置目录下的 engines.json。变化需重启
+struct SearchConfig {
+    bool enabled = false;       ///< 搜索开关（默认关）
+    std::string engines_path;   ///< engines.json 路径（空=默认；"~/" 展开）
+};
+
 /// 强身份门配置（daemon.json 的 "account" 节，ACC-SRV-006）。
 /// 整节缺省 = 门不设岗（自报 `X-Falcon-Device` 照旧）；`url` 与
 /// `service_token` 都非空才装配生产验签器。变化需重启
@@ -115,6 +125,7 @@ struct AccountGateConfig {
  * - storage: task_db_path
  * - download: max_concurrent_tasks / max_overall_speed_limit
  * - mcp: enabled
+ * - search: enabled / engines_path
  * - p2sp: share{enabled/mode/one_way/ttl_s/hash_delay_s/announce_mirrors} +
  *         rendezvous{host/port/server_token/group_token/advertise_addr/advertise_direct}
  * - account: url / service_token / timeout_ms（强身份门，ACC-SRV-006）
@@ -131,6 +142,7 @@ struct AccountGateConfig {
  * @param p2sp_config P2SP 共享/接入参数（就地更新，默认缺省 = 共享关）
  * @param browse_config Web 端目录浏览参数（就地更新，todo NAS-011）
  * @param account_gate_config 强身份门参数（就地更新，ACC-SRV-006）
+ * @param search_config 资源搜索参数（就地更新）
  * @return ConfigLoadResult 加载结果；warnings 含未知键提示
  */
 ConfigLoadResult apply_config_file(const std::string& path,
@@ -142,7 +154,8 @@ ConfigLoadResult apply_config_file(const std::string& path,
                                    DownloadConfig& download_config,
                                    P2spConfig& p2sp_config,
                                    BrowseConfig& browse_config,
-                                   AccountGateConfig& account_gate_config);
+                                   AccountGateConfig& account_gate_config,
+                                   SearchConfig& search_config);
 
 /**
  * @brief 展开 "~/" 前缀为用户主目录（无前缀时原样返回）

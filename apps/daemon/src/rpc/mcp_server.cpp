@@ -334,6 +334,36 @@ RpcDispatchOutcome translate_tool_call(const std::string& tool, const json& args
     if (tool == "falcon_transfer_cancel")
         return dispatch("falcon.transferCancel",
                         json::array({require_string("transfer_id")}));
+    if (tool == "falcon_search") {
+        // falcon.search 的薄翻译：keyword 必填，可选过滤项组成 options 对象。
+        // 搜索未启用（daemon.json search.enabled=false）时由 falcon.search
+        // 侧报业务错误（isError），不向第三方搜索站发任何请求。
+        const std::string keyword = require_string("query");
+        if (keyword.empty())
+            throw_invalid("Invalid params: 'query' must be a non-empty string");
+        json options = json::object();
+        for (const auto& key : {"category", "sort_by"}) {
+            if (auto it = args.find(key); it != args.end()) {
+                if (!it->is_string())
+                    throw_invalid(std::string("Invalid params: '") + key + "' must be a string");
+                options[key] = *it;
+            }
+        }
+        for (const auto& key : {"limit", "min_seeds", "page"}) {
+            if (auto it = args.find(key); it != args.end()) {
+                if (!it->is_number_integer())
+                    throw_invalid(std::string("Invalid params: '") + key + "' must be an integer");
+                options[key] = *it;
+            }
+        }
+        if (auto it = args.find("sort_desc"); it != args.end()) {
+            if (!it->is_boolean())
+                throw_invalid("Invalid params: 'sort_desc' must be a boolean");
+            options["sort_desc"] = *it;
+        }
+        return dispatch("falcon.search",
+                        json::array({keyword, std::move(options)}));
+    }
 
     // 兜底（handle_request 已先验白名单，正常到不了这里）
     throw_invalid("Unknown tool: " + tool);
@@ -351,7 +381,7 @@ bool is_known_tool(const std::string& name) {
         "falcon_pair_status",       "falcon_pair_enter",
         "falcon_connection_status", "falcon_connection_probe",
         "falcon_transfer_submit",   "falcon_transfer_status",
-        "falcon_transfer_cancel"};
+        "falcon_transfer_cancel",   "falcon_search"};
     return kTools.count(name) != 0;
 }
 
@@ -856,6 +886,38 @@ nlohmann::json mcp_tools_manifest() {
                   {"readOnlyHint", false},
                   {"destructiveHint", true},
                   {"openWorldHint", false}}),
+
+        tool("falcon_search",
+             "Search resource sites for downloadable content by keyword. Returns "
+             "an array of candidates with title, url (magnet/http/torrent), "
+             "size (bytes), type, seeds, peers, source and confidence. Pick a "
+             "candidate and pass its url to falcon_add_download to fetch it. "
+             "Requires search.enabled=true in the daemon config; otherwise "
+             "returns an error and no external request is made.",
+             [&] {
+                 json p = json::object();
+                 p["query"] = prop("string", "Search keyword.");
+                 json limit = prop("integer", "Maximum number of results (default 50).");
+                 limit["minimum"] = 1;
+                 limit["maximum"] = 500;
+                 p["limit"] = std::move(limit);
+                 json min_seeds = prop("integer", "Minimum seed count filter (default 0).");
+                 min_seeds["minimum"] = 0;
+                 p["min_seeds"] = std::move(min_seeds);
+                 p["category"] = prop("string", "Category filter (site-specific).");
+                 json sort_by = json::object();
+                 sort_by["type"] = "string";
+                 sort_by["enum"] = json::array({"size", "seeds", "date"});
+                 sort_by["description"] = "Sort field (default confidence).";
+                 p["sort_by"] = std::move(sort_by);
+                 p["sort_desc"] = prop("boolean", "Sort descending (default true).");
+                 json page = prop("integer", "Result page (default 1).");
+                 page["minimum"] = 1;
+                 p["page"] = std::move(page);
+                 return p;
+             }(),
+             json::array({"query"}),
+             json{{"title", "Search resources"}, {"readOnlyHint", true}, {"openWorldHint", true}}),
     });
 }
 

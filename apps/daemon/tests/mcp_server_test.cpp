@@ -791,7 +791,7 @@ TEST(McpServerHttpTest, UnknownMethodReturns32601) {
 TEST(McpToolsManifestTest, ManifestSchemaShape) {
     json tools = falcon::daemon::rpc::mcp_tools_manifest();
     ASSERT_TRUE(tools.is_array());
-    ASSERT_EQ(tools.size(), 21u);
+    ASSERT_EQ(tools.size(), 22u);
 
     std::set<std::string> names;
     for (const auto& t : tools) {
@@ -823,7 +823,7 @@ TEST(McpToolsManifestTest, ManifestSchemaShape) {
         "falcon_pair_status",       "falcon_pair_enter",
         "falcon_connection_status", "falcon_connection_probe",
         "falcon_transfer_submit",   "falcon_transfer_status",
-        "falcon_transfer_cancel"};
+        "falcon_transfer_cancel",   "falcon_search"};
     EXPECT_EQ(names, kExpected);
 
     // 破坏性标注：remove / pause_all / transfer_cancel
@@ -863,7 +863,7 @@ TEST(McpServerHttpTest, ToolsListReturnsManifestOverHttp) {
     EXPECT_EQ(resp->status, 200);
     json body = json::parse(resp->body);
     ASSERT_TRUE(body.at("result").at("tools").is_array());
-    EXPECT_EQ(body.at("result").at("tools").size(), 21u);
+    EXPECT_EQ(body.at("result").at("tools").size(), 22u);
 }
 
 // ---- tools/call 翻译层 ----
@@ -949,6 +949,56 @@ TEST(McpServerHttpTest, AddOptionWhitelistAndConflictsSurfaceAsIsError) {
             .dump());
     ASSERT_TRUE(shape.has_value());
     EXPECT_EQ(json::parse(shape->body).at("error").at("code"), -32602);
+}
+
+// ---- 资源搜索工具（falcon_search）：薄翻译 + 默认关零外网请求 ----
+
+TEST(McpServerHttpTest, SearchToolReportsUnavailableWhenNotInjected) {
+    falcon::DownloadEngine engine;
+    // make_server 不注入 SearchService（等价 daemon search.enabled=false），
+    // falcon.search 报 -32603 → MCP isError；全程零外网请求
+    auto server = make_server(engine);
+    std::string sid = open_session(server->port(), kSecret);
+    json result = call_tool(server->port(), kSecret, sid, "falcon_search",
+                            json{{"query", "ubuntu iso"}});
+    EXPECT_EQ(result.at("isError"), true);
+    const std::string text = result.at("content").at(0).at("text").get<std::string>();
+    EXPECT_NE(text.find("Error(-32603)"), std::string::npos);
+    EXPECT_NE(text.find("Search service unavailable"), std::string::npos);
+    EXPECT_FALSE(result.contains("structuredContent"));
+}
+
+TEST(McpServerHttpTest, SearchToolRequiresQuery) {
+    falcon::DownloadEngine engine;
+    auto server = make_server(engine);
+    std::string sid = open_session(server->port(), kSecret);
+    for (const auto& args : {json::object(), json{{"query", ""}},
+                             json{{"query", 42}}}) {
+        auto resp = mcp_request(
+            server->port(), "POST", kSecret, sid,
+            rpc_body(13, "tools/call",
+                     json{{"name", "falcon_search"}, {"arguments", args}}).dump());
+        ASSERT_TRUE(resp.has_value());
+        EXPECT_EQ(json::parse(resp->body).at("error").at("code"), -32602)
+            << args.dump();
+    }
+}
+
+TEST(McpServerHttpTest, SearchToolRejectsBadOptionTypes) {
+    falcon::DownloadEngine engine;
+    auto server = make_server(engine);
+    std::string sid = open_session(server->port(), kSecret);
+    for (const auto& args : {json{{"query", "x"}, {"limit", "abc"}},
+                             json{{"query", "x"}, {"min_seeds", 1.5}},
+                             json{{"query", "x"}, {"sort_desc", "yes"}}}) {
+        auto resp = mcp_request(
+            server->port(), "POST", kSecret, sid,
+            rpc_body(13, "tools/call",
+                     json{{"name", "falcon_search"}, {"arguments", args}}).dump());
+        ASSERT_TRUE(resp.has_value());
+        EXPECT_EQ(json::parse(resp->body).at("error").at("code"), -32602)
+            << args.dump();
+    }
 }
 
 

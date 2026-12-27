@@ -44,6 +44,7 @@ class DeviceConnectionService;
 class TransferService;
 class RpcTransferTransport;
 class AccountDeviceStore;
+class SearchService;
 
 struct JsonRpcServerConfig {
     uint16_t listen_port = 6800;
@@ -104,6 +105,11 @@ public:
     /// 设备台账的 falcon.pair* 五方法。未注入时五方法报 -32603；
     /// 生命周期由调用方管理（main 持有）。
     void set_pairing_service(PairingService* service);
+
+    /// 注入资源搜索服务（falcon.search）：drives ResourceSearchManager
+    /// 薄封装。未注入时该方法报 -32603（search.enabled=false 或未配置
+    /// engines.json）；生命周期由调用方管理（main 持有）。
+    void set_search_service(SearchService* service);
 
     /// 注入设备连接状态服务（todo DDC-005a）：在线/直连/中继/断开的
     /// falcon.connectionStatus / falcon.connectionProbe / connectionCheck。
@@ -236,6 +242,7 @@ private:
     std::mutex task_file_mutex_;
     BrowseService* browse_service_ = nullptr;
     PairingService* pairing_service_ = nullptr;
+    SearchService* search_service_ = nullptr;
     DeviceConnectionService* device_connection_service_ = nullptr;
     TransferService* transfer_service_ = nullptr;
     RpcTransferTransport* transfer_transport_ = nullptr;

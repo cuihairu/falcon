@@ -1,5 +1,6 @@
 #include "rpc/json_rpc_server.hpp"
 #include "rpc/browse_service.hpp"  // Web 端目录浏览（todo NAS-011）
+#include "rpc/search_service.hpp"  // falcon.search
 #include "rpc/pairing_service.hpp"
 #include "rpc/connects_permission_store.hpp"
 
@@ -281,6 +282,53 @@ TEST(JsonRpcServerTest, DispatchOutcomePreservesErrorFieldInSwarmPayload) {
     auto outcome = server.dispatch_rpc("falcon.swarm.status", json::array());
     ASSERT_TRUE(std::holds_alternative<json>(outcome));
     EXPECT_EQ(std::get<json>(outcome)["error"], "provider diagnostic");
+}
+
+TEST(JsonRpcServerTest, SearchUnavailableWhenServiceNotInjected) {
+    using falcon::daemon::rpc::JsonRpcServer;
+    falcon::DownloadEngine engine;
+    JsonRpcServer server(&engine, {});  // search.enabled=false：未注入
+    auto outcome = server.dispatch_rpc(
+        "falcon.search", json::array({"ubuntu iso"}));
+    ASSERT_TRUE(std::holds_alternative<JsonRpcServer::DispatchFailure>(outcome));
+    const auto& failure = std::get<JsonRpcServer::DispatchFailure>(outcome);
+    EXPECT_EQ(failure.code, -32603);
+    EXPECT_NE(failure.message.find("Search service unavailable"), std::string::npos);
+}
+
+TEST(JsonRpcServerTest, SearchValidationAndUnavailableWithBadEnginesConfig) {
+    using falcon::daemon::rpc::JsonRpcServer;
+    falcon::DownloadEngine engine;
+    // 指向不存在的 engines.json：插件的 load_config 必然失败，
+    // 全程零外网请求即可断言服务的优雅失败与参数形状校验
+    falcon::daemon::rpc::SearchService search(
+        (std::filesystem::temp_directory_path() / "falcon-search-no-such-engines.json")
+            .generic_string());
+    JsonRpcServer server(&engine, {});
+    server.set_search_service(&search);
+
+    // engines 配置不可用 → -32603（优雅失败，不崩溃不发起请求）
+    {
+        auto outcome = server.dispatch_rpc("falcon.search", json::array({"kw"}));
+        ASSERT_TRUE(std::holds_alternative<JsonRpcServer::DispatchFailure>(outcome));
+        const auto& failure = std::get<JsonRpcServer::DispatchFailure>(outcome);
+        EXPECT_EQ(failure.code, -32603);
+        EXPECT_NE(failure.message.find("Search unavailable"), std::string::npos);
+    }
+
+    // 参数形状错误 → -32602：空 params / 空 keyword / 非对象 options /
+    // 非整数 limit / 越界 limit
+    for (const auto& bad : {json::array(),
+                            json::array({""}),
+                            json::array({"kw", 42}),
+                            json::array({"kw", json{{"limit", "abc"}}}),
+                            json::array({"kw", json{{"limit", 0}}})}) {
+        auto outcome = server.dispatch_rpc("falcon.search", bad);
+        ASSERT_TRUE(std::holds_alternative<JsonRpcServer::DispatchFailure>(outcome))
+            << bad.dump();
+        EXPECT_EQ(std::get<JsonRpcServer::DispatchFailure>(outcome).code, -32602)
+            << bad.dump();
+    }
 }
 
 TEST(JsonRpcServerTest, MulticallKeepsPerMethodFailureSeparateFromSuccess) {

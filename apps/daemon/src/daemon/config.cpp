@@ -102,7 +102,8 @@ ConfigLoadResult apply_config_file(const std::string& path,
                                    DownloadConfig& download_config,
                                    P2spConfig& p2sp_config,
                                    BrowseConfig& browse_config,
-                                   AccountGateConfig& account_gate_config) {
+                                   AccountGateConfig& account_gate_config,
+                                   SearchConfig& search_config) {
     ConfigLoadResult result;
 
     std::ifstream in(path);
@@ -125,7 +126,7 @@ ConfigLoadResult apply_config_file(const std::string& path,
 
     // 允许的节与各节键集合（未知键告警不失败——向前兼容）
     const std::string known_sections[] = {"rpc", "daemon", "storage", "download", "mcp",
-                                          "p2sp", "browse", "account"};
+                                          "search", "p2sp", "browse", "account"};
 
     for (auto it = root.begin(); it != root.end(); ++it) {
         bool known = false;
@@ -229,6 +230,21 @@ ConfigLoadResult apply_config_file(const std::string& path,
         }
         warn_unknown_keys(mcp, {"enabled"}, "mcp", result.warnings);
         if (!read_key(mcp, "enabled", rpc_config.mcp_enabled, result.error)) return result;
+    }
+
+    // 资源搜索（默认关）：enabled=true 才装配 SearchService 注入 RPC；
+    // engines_path 缺省 = 配置目录 engines.json（与桌面发现页同一份）
+    if (root.contains("search")) {
+        const auto& search = root.at("search");
+        if (!search.is_object()) {
+            result.error = "'search' section must be an object";
+            return result;
+        }
+        warn_unknown_keys(search, {"enabled", "engines_path"}, "search", result.warnings);
+        if (!read_key(search, "enabled", search_config.enabled, result.error)) return result;
+        if (!read_path_key(search, "engines_path", search_config.engines_path, result.error)) {
+            return result;
+        }
     }
 
     // P2SP 共享与 Rendezvous 接入（§16.5）：share.* 可 SIGHUP 热更，

@@ -6,7 +6,8 @@ Status: **Phase 2 implemented** (closed out 2026-10-08: increment 1 global-optio
 seeding tools, increment 2 stdio thin shell (`falcon-mcp`), increment 3
 progress subscription (`GET /mcp` SSE notification stream); unit tests + real-binary
 smoke tests closed out; **2026-12-05 DDC-005c**: device-face tools added — pairing,
-connection status and transfer, 8 tools (manifest now 21 total), JSON-RPC parity
+connection status and transfer, 8 tools; **2026-12-27**: resource search tool
+`falcon_search` added (manifest now 22 total), JSON-RPC parity
 pinned by tests. For the Phase 2 reconciliation see §8, the Phase 1
 reconciliation is kept as an archive).
 Research reference: [Lakr233/FlowDown](https://github.com/Lakr233/FlowDown)
@@ -132,7 +133,7 @@ host, and falcon stays a pure tool surface.
 
 ---
 
-## 3. Tool List (Phase 1: Ten + Phase 2 Increment 1: Three + DDC-005c Device Face: Eight = 21, Mapped to the Existing daemon RPC)
+## 3. Tool List (Phase 1: Ten + Phase 2 Increment 1: Three + DDC-005c Device Face: Eight + Resource Search: One = 22, Mapped to the Existing daemon RPC)
 
 Named with the `falcon_` prefix; parameter/return JSON Schemas are all explicit
 (`additionalProperties: false`). The mapping column lists the native Falcon

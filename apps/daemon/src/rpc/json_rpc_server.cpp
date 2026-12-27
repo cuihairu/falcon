@@ -338,6 +338,10 @@ void JsonRpcServer::set_pairing_service(PairingService* service) {
     pairing_service_ = service;
 }
 
+void JsonRpcServer::set_search_service(SearchService* service) {
+    search_service_ = service;
+}
+
 void JsonRpcServer::set_device_connection_service(
     DeviceConnectionService* service) {
     device_connection_service_ = service;
