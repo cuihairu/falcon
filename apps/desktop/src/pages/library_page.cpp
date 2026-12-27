@@ -11,6 +11,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QClipboard>
+#include <QGuiApplication>
 #include <QDate>
 #include <QDialog>
 #include <QDialogButtonBox>
