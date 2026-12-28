@@ -81,7 +81,7 @@ checks, staging and removal of installed files, a separate updater executable, p
 storage/gating, and a desktop install flow for local signed indexes. Remote catalog
 browsing and the end-to-end desktop install/update UX are still open. The proposed
 catalog, package schema, trust model and phased acceptance criteria are in the
-[plugin catalog design](../design/plugin-marketplace.zh.md). Newly downloaded native
+[plugin catalog design](https://github.com/cuihairu/falcon/blob/main/docs/design/plugin-marketplace.zh.md). Newly downloaded native
 libraries are staged for a later process start rather than loaded into the running
 process.
 

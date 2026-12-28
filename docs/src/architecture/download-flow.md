@@ -49,4 +49,4 @@ Pending → Downloading → Completed
               └→ Cancelled
 ```
 
-实际状态变化还受协议准备、重试和持久化恢复路径影响。异步监听器的完成顺序及 daemon 恢复/停机一致性属于持续治理项，见[架构评审](../../design/architecture-review-2026-12-27.md)。
+实际状态变化还受协议准备、重试和持久化恢复路径影响。异步监听器的完成顺序及 daemon 恢复/停机一致性属于持续治理项，见[架构评审](https://github.com/cuihairu/falcon/blob/main/docs/design/architecture-review-2026-12-27.md)。

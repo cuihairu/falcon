@@ -72,7 +72,7 @@ void falcon_plugin_set_host(const falcon_host_api* host);
 
 仓库已经包含签名 manifest 校验、包哈希与 ABI 检查、暂存与安装文件移除、独立 updater
 可执行程序、权限存储与门控，以及针对本地签名索引的桌面安装流程。远程目录浏览和桌面
-端到端安装/更新流程仍待完成。目录、包格式、信任模型和分阶段验收见[插件目录设计](../../design/plugin-marketplace.zh.md)。新下载的原生库会暂存到后续进程启动时使用，不会热加载进当前进程。
+端到端安装/更新流程仍待完成。目录、包格式、信任模型和分阶段验收见[插件目录设计](https://github.com/cuihairu/falcon/blob/main/docs/design/plugin-marketplace.zh.md)。新下载的原生库会暂存到后续进程启动时使用，不会热加载进当前进程。
 
 ### 稳定性规则
 
