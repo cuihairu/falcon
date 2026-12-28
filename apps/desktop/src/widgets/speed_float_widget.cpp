@@ -223,7 +223,7 @@ class SpeedFloatDockPill final : public QWidget
 public:
     explicit SpeedFloatDockPill(QWidget* parent = nullptr) : QWidget(parent)
     {
-        setFixedSize(18, 56);
+        setFixedSize(kDockSliverWidth, 56);
         setAttribute(Qt::WA_StyledBackground, false);
         setToolTip(tr("Expand speed float"));
     }
@@ -311,6 +311,7 @@ void SpeedFloatWidget::setup_ui()
     add_shadow(compact_button_, 9);
     dock_pill_ = new SpeedFloatDockPill(this);
     dock_pill_->installEventFilter(this);
+    canvas->addWidget(dock_pill_, 0, Qt::AlignLeft | Qt::AlignTop);
     dock_pill_->hide();
     connect(compact_button_, &QToolButton::toggled, this, [this] { refresh_display(); });
     canvas->addWidget(compact_button_);
@@ -432,6 +433,7 @@ void SpeedFloatWidget::apply_family(ThemeFamily family)
 void SpeedFloatWidget::update_stats(const Stats& stats)
 {
     stats_ = stats;
+    if (dock_side_) update_dock_pill_content();
     refresh_display();
 }
 
@@ -630,8 +632,8 @@ bool SpeedFloatWidget::finish_drag()
     if (moved) {
         keep_on_screen();
         // 贴边自动收起：落点贴近屏幕边缘时收缩为窄条胶囊
-        update_dock_state();
         emit position_changed(pos());
+        update_dock_state(true);
     }
     return moved;
 }
@@ -651,13 +653,13 @@ void SpeedFloatWidget::update_dock_pill_content()
     dock_pill_->set_data(text, active, tokens_);
 }
 
-void SpeedFloatWidget::update_dock_state()
+void SpeedFloatWidget::update_dock_state(bool after_drag)
 {
     // Positional hover test instead of QWidget::underMouse(): the latter is a
     // cached flag that stays stale after programmatic moves on some platforms
     // (offscreen/QPA), while the pill must follow the pointer's real location.
     const bool pointer_on_widget = frameGeometry().contains(QCursor::pos());
-    if (pressed_ || pointer_on_widget || !isVisible()) {
+    if (pressed_ || (!after_drag && pointer_on_widget) || !isVisible()) {
         return;  // do not change geometry under drag or cursor
     }
     if (!edge_dock_enabled_) {
@@ -685,8 +687,9 @@ void SpeedFloatWidget::update_dock_state()
         return;
     }
 
+    if (side == dock_side_) return;
+    hide_hover_detail();
     update_dock_pill_content();
-    auto* canvas = qobject_cast<QVBoxLayout*>(layout());
     if (dock_side_ == 0) {
         // Record original form and geometry before docking
         pre_dock_compact_ = compact_;
@@ -694,42 +697,32 @@ void SpeedFloatWidget::update_dock_state()
         has_pre_dock_geometry_ = true;
     }
     dock_side_ = side;
+    const QSize pill_size = dock_pill_->size();
+    const int target_y = qBound(area.top(), y(), qMax(area.top(), area.bottom() - pill_size.height() + 1));
+    const QPoint target(side == 1 ? area.left() : area.right() - pill_size.width() + 1, target_y);
+    // 松手后窄条可能出现在指针下方，布局产生的 Enter 不能立即撤销停靠。
+    wait_for_dock_leave_ = after_drag && QRect(target, pill_size).contains(QCursor::pos());
 
     if (compact_button_) compact_button_->hide();
     if (card_) card_->hide();
-    if (dock_pill_) {
-        dock_pill_->setFixedSize(18, 56);
-        if (canvas) {
-            canvas->setContentsMargins(0, 0, 0, 0);
-            canvas->setSpacing(0);
-            canvas->addWidget(dock_pill_, 0, Qt::AlignLeft | Qt::AlignTop);
-        }
-        dock_pill_->show();
-        dock_pill_->raise();
-    }
-    setMinimumSize(18, 56);
-    setMaximumSize(18, 56);
-    resize(18, 56);
-    const int target_y = qBound(area.top(), y(), qMax(area.top(), area.bottom() - 56 + 1));
-    move(side == 1 ? area.left() : area.right() - 18 + 1, target_y);
+    layout()->setContentsMargins(0, 0, 0, 0);
+    dock_pill_->show();
+    layout()->activate();
+    move(target);
 }
 
 void SpeedFloatWidget::expand_from_dock()
 {
     if (dock_side_ == 0) return;
     dock_side_ = 0;
+    wait_for_dock_leave_ = false;
     const bool pre_compact = pre_dock_compact_;
     const QRect pre_geom = pre_dock_geometry_;
     const bool have_geom = has_pre_dock_geometry_;
     has_pre_dock_geometry_ = false;
 
     if (dock_pill_) dock_pill_->hide();
-    if (auto* canvas = qobject_cast<QVBoxLayout*>(layout())) {
-        canvas->setContentsMargins(kShadowPadding, kShadowPadding, kShadowPadding, kShadowPadding);
-        canvas->setAlignment(Qt::Alignment());
-    }
-    setMinimumSize(0, 0);
-    setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+    layout()->setContentsMargins(kShadowPadding, kShadowPadding, kShadowPadding, kShadowPadding);
     compact_ = pre_compact;
     if (card_) card_->setVisible(!pre_compact);
     if (compact_button_) compact_button_->setVisible(pre_compact);
@@ -859,7 +852,8 @@ void SpeedFloatWidget::restyle_hover_popup()
 bool SpeedFloatWidget::eventFilter(QObject* watched, QEvent* event)
 {
     if (watched == dock_pill_ && dock_pill_) {
-        if (event->type() == QEvent::Enter || event->type() == QEvent::MouseButtonPress) {
+        if ((event->type() == QEvent::Enter && !wait_for_dock_leave_) ||
+            event->type() == QEvent::MouseButtonPress) {
             expand_from_dock();
             return true;
         }
@@ -928,6 +922,8 @@ void SpeedFloatWidget::mouseReleaseEvent(QMouseEvent* event)
 void SpeedFloatWidget::enterEvent(QEnterEvent* event)
 {
     QWidget::enterEvent(event);
+    // A queued Enter can still refer to the full window before it shrank.
+    if (wait_for_dock_leave_ || (dock_side_ && !frameGeometry().contains(QCursor::pos()))) return;
     // 贴边窄条悬停展开为完整胶囊；随后按设置弹出任务明细
     expand_from_dock();
     show_hover_detail();
@@ -936,6 +932,7 @@ void SpeedFloatWidget::enterEvent(QEnterEvent* event)
 void SpeedFloatWidget::leaveEvent(QEvent* event)
 {
     QWidget::leaveEvent(event);
+    wait_for_dock_leave_ = false;
     hide_hover_detail();
     // 离开后延迟重新判定贴边（光标可能短暂穿过阴影留白）
     QTimer::singleShot(250, this, [this] {
@@ -960,7 +957,7 @@ void SpeedFloatWidget::showEvent(QShowEvent* event)
     }
     sync_layout_size();
     // 恢复上次的贴边位（位置由宿主在启动时还原，此处补停靠形态）
-    QTimer::singleShot(0, this, &SpeedFloatWidget::update_dock_state);
+    QTimer::singleShot(0, this, [this] { update_dock_state(); });
 }
 
 } // namespace falcon::desktop

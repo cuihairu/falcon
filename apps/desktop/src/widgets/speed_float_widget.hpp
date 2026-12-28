@@ -145,7 +145,7 @@ private:
     void restyle();
     void sync_layout_size();
     /// 贴边收起：按当前位置判定/应用停靠（0=不贴边 1=左 2=右）
-    void update_dock_state();
+    void update_dock_state(bool after_drag = false);
     /// 从贴边窄条展开为完整胶囊（悬停/拖动开始时；side 保持传入值）
     void expand_from_dock();
     void update_dock_pill_content();
@@ -176,6 +176,7 @@ private:
     // ui-next：悬停任务明细 / 贴边自动收起（默认开，设置页可关）
     bool hover_detail_enabled_ = true;
     bool edge_dock_enabled_ = true;
+    bool wait_for_dock_leave_ = false;
     int dock_side_ = 0;      // 0 = undocked, 1 = left edge, 2 = right edge
     SpeedFloatDockPill* dock_pill_ = nullptr;
     bool pre_dock_compact_ = true;
