@@ -171,8 +171,8 @@
 
 桌面版原型（`index.html`，含 Windows 系统托盘屏）之外，新增三份独立平台原型，复用同一套暖橙主题 token 与浅/深色切换，平台 chrome 各自贴合：
 
-- `openwrt.html` — **OpenWrt LuCI 原型**：对应 `packaging/openwrt/` 的 LuCI 界面。两个标签页：**传输面板**（服务状态/全局统计、添加下载、任务列表、最近日志，对应 `status.htm`）与**服务设置**（启用服务、RPC 监听地址/端口/密钥、允许跨域、下载目录、任务数据库路径、并发任务数、全局下载限速、启用 MCP 端点、日志文件，对应 CBI `falcon.lua`）。任务操作（暂停/继续/移除）与添加任务可点击演示。
-- `fnos.html` — **fnOS (NAS) Web 控制台原型**：对应 daemon 内嵌 `GET /web`（todo NAS-010）在 fnOS 网页桌面里的呈现。窗口内四个状态：**连接**（RPC 口令）、**任务**（添加 URL+目录、任务列表、统计）、**文件浏览**（位置选择/上级/刷新 + 列表）、**设备配对**（发起配对 + 一次性配对码 + 已配对设备）；未连接时文件浏览/设备配对标签禁用，连接后可切换。
+- `openwrt.html` — **OpenWrt LuCI 原型**（逐行对照 `packaging/openwrt/` 的真实源码，见文件头注释）：左侧菜单「系统 → 服务 → Falcon 下载」两屏。**服务设置**复刻 CBI `model/cbi/falcon.lua` 的 11 个字段与全部默认值（启用服务 / RPC 监听地址 / RPC 端口 / RPC 密钥（password 不回显）/ 允许跨域 / 下载目录 `/mnt/downloads` / 任务数据库路径 `/etc/falcon/tasks.db` / 并发任务数 / 全局下载限速 / 启用 MCP 端点 / 日志文件）与「保存并应用 · 保存 · 复位」操作条；**传输面板**复刻 `view/falcon/status.htm`（服务状态 + 全局统计、添加下载、任务列表、最近日志，5 秒轮询）。每块带小标注指到背后的 UCI 键或 `falcon.task.*` 方法。
+- `fnos.html` — **fnOS (NAS) 原型**：两屏，均取自真实链路。**部署方式**取自 `apps/daemon/docker/README.md` + `docker-compose.yml`（Docker 应用 → Compose 粘贴 compose；端口 `6800:6800`；卷 `./config` + `./downloads`；`FALCON_RPC_SECRET` 必填、`PUID/PGID` 对齐宿主账号；`.fpk` 为 roadmap）；**控制台**是 daemon 内嵌 `GET /web` 页面（`web_console_assets.cpp`）在 NAS 浏览器里的原样呈现——口令卡 → 连接后任务表（活动给暂停、暂停/等待给继续、历史条目走 `falcon.history.remove`）/ 统计行 / 目录浏览（下载目录 + 已配置存储）/ 设备配对，2 秒轮询；「断开」回到未连接态。
 - `macos-menubar.html` — **macOS 菜单栏（NSStatusItem）原型**：桌面主原型只做了 Windows 系统托盘，此页补 macOS 端侧常驻入口。单击菜单栏图标展开 NSMenu（显示/隐藏主界面、新建下载 ⌘N、全部暂停、继续已暂停、展示传送码、悬浮速度窗三态子菜单、开机自动启动、设置 ⌘,、退出 ⌘Q）；图标状态（空闲/下载中进度环/已暂停/有完成，模板图像随菜单栏反白）；「在菜单栏显示速度」开关；macOS 与 Windows 托盘关键差异对照表（入口/交互/图标/菜单/开机自启/资源管理器入口/悬浮速度窗）。原 Windows 托盘屏末尾的「不出 macOS 图」备注已改为指向本页。
 
 > NAS 端本期只做 fnOS；群晖 DSM / 威联通 QTS 等同类界面留待后续（它们同样走 `GET /web` 控制台 + Docker 镜像，结构可复用）。
@@ -182,8 +182,8 @@
 ```
 ui-next/
 ├── index.html   # 桌面原型入口（43 屏 + 审查工具条 + 模拟窗口壳）
-├── openwrt.html # OpenWrt LuCI 原型（传输面板 + 服务设置）
-├── fnos.html    # fnOS NAS Web 控制台原型（连接/任务/文件浏览/设备配对）
+├── openwrt.html # OpenWrt LuCI 原型（服务设置 CBI 11 字段 + 传输面板，对照 packaging/openwrt/）
+├── fnos.html    # fnOS 原型（Docker Compose 部署 + 内嵌 GET /web 控制台）
 ├── macos-menubar.html # macOS 菜单栏（NSStatusItem）原型
 ├── styles.css   # 14 套主题变量（7 主题色 × 2 模式）+ 组件样式
 ├── app.js       # 主题切换 / 导航 / 轻交互 / 截图导出参数

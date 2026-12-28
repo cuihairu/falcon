@@ -3,493 +3,437 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Falcon · fnOS NAS 设计原型</title>
+<title>Falcon · fnOS (NAS) 设计原型</title>
+<!--
+  Design prototype for Falcon on fnOS.
+
+  On fnOS there are exactly two real surfaces, and this page reproduces both
+  from the shipped sources instead of inventing a NAS shell:
+
+    1. Deployment — apps/daemon/docker/README.md + docker-compose.yml.
+       fnOS has no native .fpk yet: the path is Docker app → Compose → paste
+       the compose file, port 6800, volumes ./config + ./downloads.
+       (.fpk is roadmap, wraps this same image.)
+
+    2. The console — the daemon's embedded GET /web page
+       (apps/daemon/src/rpc/web_console_assets.cpp). Whatever the NAS vendor,
+       the user opens http://<nas-ip>:6800/web in a browser and this page is
+       what loads. The layout, labels, colours, polling interval and per-row
+       buttons below are taken from that file.
+
+  The small "src" chips are annotations pointing at the JSON-RPC method each
+  block is backed by; they are not part of the shipped page.
+-->
 <style>
   :root {
-    --window: #eef1f5; --card: #ffffff; --card-2: #f7f9fc; --border: #d9dee6;
-    --text: #1f2733; --text-2: #56607a; --text-3: #93a0b5;
+    --window: #f6f4f1; --card: #ffffff; --card-2: #faf8f5; --border: #dcd7d1;
+    --text: #292524; --text-2: #57534e; --text-3: #a8a29e;
     --accent: #c2410c; --accent-2: #9a3412; --accent-text: #ffffff;
     --accent-soft: rgba(194, 65, 12, .08);
     --ok: #15803d; --warn: #b45309; --err: #b91c1c; --info: #1d4ed8;
-    --fnos-bar: #1c2536; --fnos-bar-text: #e8edf6;
     --radius: 10px;
   }
   :root[data-mode="dark"] {
-    --window: #10141b; --card: #1a202c; --card-2: #232b38; --border: #344054;
-    --text: #eef2f8; --text-2: #aab6c8; --text-3: #6b7a90;
+    --window: #16120f; --card: #221c16; --card-2: #2d2620; --border: #4e453c;
+    --text: #f7f2ec; --text-2: #bcb2a6; --text-3: #756c62;
     --accent: #ffa07a; --accent-2: #ffb28c; --accent-text: #27140a;
     --accent-soft: rgba(255, 160, 122, .14);
     --ok: #34d399; --warn: #fbbf24; --err: #f87171; --info: #93c5fd;
-    --fnos-bar: #0b0f16; --fnos-bar-text: #dbe4f0;
   }
+
   * { box-sizing: border-box; }
   body {
-    margin: 0; min-height: 100vh; color: var(--text);
+    margin: 0; background: var(--window); color: var(--text);
     font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "PingFang SC", sans-serif;
-    background:
-      radial-gradient(1200px 600px at 15% -10%, #dfe9f7 0%, transparent 60%),
-      radial-gradient(900px 500px at 110% 10%, #e9e2f7 0%, transparent 55%),
-      var(--window);
-  }
-  :root[data-mode="dark"] body {
-    background:
-      radial-gradient(1200px 600px at 15% -10%, #182236 0%, transparent 60%),
-      radial-gradient(900px 500px at 110% 10%, #1e1a2e 0%, transparent 55%),
-      var(--window);
   }
   .proto-bar {
-    display: flex; align-items: center; gap: 10px; padding: 6px 16px;
-    font-size: 12px; color: var(--text-2); background: rgba(255,255,255,.55);
-    border-bottom: 1px solid var(--border);
+    position: sticky; top: 0; z-index: 40; display: flex; align-items: center; gap: 10px;
+    padding: 8px 16px; background: var(--card); border-bottom: 1px solid var(--border);
+    font-size: 12px; color: var(--text-2);
   }
-  :root[data-mode="dark"] .proto-bar { background: rgba(0,0,0,.25); }
   .proto-bar strong { color: var(--text); }
   .proto-bar .spacer { flex: 1; }
   .proto-bar button {
-    font: inherit; padding: 3px 10px; border-radius: 7px; cursor: pointer;
-    border: 1px solid var(--border); background: var(--card); color: var(--text);
+    font: inherit; padding: 4px 10px; border-radius: 7px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--card-2); color: var(--text);
   }
-  .proto-bar button:hover { border-color: var(--accent); color: var(--accent); }
-
-  /* fnOS 顶栏 */
-  .fnos-top {
-    display: flex; align-items: center; gap: 16px; padding: 0 20px; height: 46px;
-    background: var(--fnos-bar); color: var(--fnos-bar-text);
-  }
-  .fnos-top .logo { font-weight: 700; letter-spacing: .5px; }
-  .fnos-top .logo span { color: #4cc2ff; }
-  .fnos-top .spacer { flex: 1; }
-  .fnos-top .pill {
-    font-size: 12px; padding: 3px 10px; border-radius: 999px;
-    background: rgba(255,255,255,.1);
-  }
-  .fnos-top .avatar {
-    width: 26px; height: 26px; border-radius: 50%; background: #4cc2ff; color: #0b1420;
-    display: grid; place-items: center; font-size: 12px; font-weight: 700;
+  .screen { display: none; }
+  .screen.active { display: block; }
+  .legend { font-size: 12px; color: var(--text-2); max-width: 1180px; margin: 0 auto; padding: 0 16px; }
+  .legend code, .doc code { background: var(--card-2); border: 1px solid var(--border); border-radius: 4px;
+                              padding: 1px 5px; font-size: 11px; }
+  .src {
+    display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 999px;
+    font: 600 10px/1.7 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--accent-2); background: var(--accent-soft); border: 1px solid var(--border);
+    vertical-align: middle; white-space: nowrap;
   }
 
-  /* 桌面上的窗口 */
-  .desktop { padding: 26px 18px; display: flex; justify-content: center; }
-  .win {
-    width: min(1040px, 100%); background: var(--card); border: 1px solid var(--border);
-    border-radius: 14px; overflow: hidden;
-    box-shadow: 0 18px 50px rgba(15, 23, 42, .16);
+  /* ---- browser frame (what the NAS browser shows) ---- */
+  .browser {
+    margin: 18px auto 40px; max-width: 1180px; border: 1px solid var(--border);
+    border-radius: 12px; overflow: hidden; box-shadow: 0 12px 34px rgba(0,0,0,.16);
+    background: var(--card-2);
   }
-  .win-title {
-    display: flex; align-items: center; gap: 10px; padding: 10px 14px;
-    background: var(--card-2); border-bottom: 1px solid var(--border);
+  .browser-bar { display: flex; align-items: center; gap: 10px; padding: 8px 14px;
+                 background: var(--card); border-bottom: 1px solid var(--border); }
+  .browser-bar .dots { display: flex; gap: 6px; }
+  .browser-bar .dots i { width: 10px; height: 10px; border-radius: 50%; background: var(--border); display: block; }
+  .browser-bar .nav { display: flex; gap: 6px; color: var(--text-3); font-size: 12px; }
+  .urlbar {
+    flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px;
+    background: var(--window); border: 1px solid var(--border); border-radius: 999px;
+    padding: 5px 12px; font-size: 12px; color: var(--text-2);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   }
-  .win-dots { display: flex; gap: 6px; }
-  .win-dots i { width: 11px; height: 11px; border-radius: 50%; display: block; }
-  .win-dots i:nth-child(1) { background: #ff5f57; }
-  .win-dots i:nth-child(2) { background: #febc2e; }
-  .win-dots i:nth-child(3) { background: #28c840; }
-  .win-title .title { font-weight: 600; }
-  .win-title .spacer { flex: 1; }
-  .conn { font-size: 12px; display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); }
-  .conn .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
-  .conn.on .dot { background: var(--ok); }
-  .conn.on { color: var(--ok); }
+  .urlbar .lock { color: var(--text-3); }
+  .browser-bar .tab { font-size: 11px; color: var(--text-3); white-space: nowrap; }
 
-  .tabs { display: flex; gap: 2px; padding: 0 10px; background: var(--card); border-bottom: 1px solid var(--border); }
-  .tabs button {
-    font: inherit; padding: 10px 16px; border: 0; background: transparent; cursor: pointer;
-    color: var(--text-2); border-bottom: 2px solid transparent; margin-bottom: -1px;
-  }
-  .tabs button:disabled { opacity: .4; cursor: default; }
-  .tabs button.active { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
-  .win-body { padding: 16px; }
+  /* ---- the console page itself (web_console_assets.cpp) ---- */
+  .console { background: #14161a; color: #e6e6e6; }
+  .console header { display: flex; align-items: baseline; gap: 12px; padding: 14px 20px;
+                    background: #1d2026; border-bottom: 1px solid #2a2e36; }
+  .console header h1 { font-size: 18px; margin: 0; font-weight: 600; }
+  .console .conn-state { font-size: 13px; color: #9aa2af; }
+  .console .conn-state.ok { color: #46a758; }
+  .console .conn-state.err { color: #e5484d; }
+  .console header .spacer { flex: 1; }
+  .console main { padding: 16px 20px; max-width: 960px; margin: 0 auto; }
+  .console .card { background: #1d2026; border: 1px solid #2a2e36; border-radius: 8px;
+                  padding: 14px; margin-bottom: 14px; }
+  .console .card.nested { margin: 14px 0 0; }
+  .console label { font-size: 13px; color: #9aa2af; }
+  .console input, .console select { background: #14161a; color: #e6e6e6; border: 1px solid #2a2e36;
+                                    border-radius: 6px; padding: 7px 10px; font-size: 14px; }
+  .console select { padding: 7px 10px; }
+  .console button { background: #3b6ef5; color: #fff; border: 0; border-radius: 6px;
+                   padding: 7px 14px; font-size: 14px; cursor: pointer; }
+  .console button.ghost { background: transparent; color: #9aa2af; border: 1px solid #2a2e36; }
+  .console button.act { padding: 3px 8px; font-size: 12px; margin-left: 4px; }
+  .console button:disabled { opacity: .45; cursor: default; }
+  .console .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .console .row.grow input { flex: 1 1 240px; }
+  .console .msg { font-size: 12px; margin-top: 8px; }
+  .console .muted { color: #9aa2af; }
+  .console .err { color: #e5484d; }
+  .console .ok { color: #46a758; }
+  .console table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .console th, .console td { text-align: left; padding: 7px 8px; border-bottom: 1px solid #2a2e36;
+                             vertical-align: top; }
+  .console th { color: #9aa2af; font-weight: 500; white-space: nowrap; }
+  .console .bar { background: #2a2e36; border-radius: 4px; height: 6px; width: 120px;
+                  display: inline-block; vertical-align: middle; margin-right: 6px; overflow: hidden; }
+  .console .bar > i { background: #3b6ef5; border-radius: 4px; height: 6px; display: block; }
+  .console .dlink { color: #7aa2ff; text-decoration: none; }
+  .console .dlink:hover { text-decoration: underline; }
+  .console #stats, .console .stats { font-size: 12px; color: #9aa2af; margin-top: 10px; }
+  .console .pair-code { font-size: 20px; font-weight: 600; letter-spacing: 3px;
+                        font-family: ui-monospace, monospace; }
+  .console footer { padding: 10px 20px; font-size: 12px; color: #6b7280; }
 
-  .card {
-    background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
-    margin-bottom: 14px; overflow: hidden;
-  }
-  .card > h2 {
-    margin: 0; font-size: 14px; padding: 10px 14px; border-bottom: 1px solid var(--border);
-    background: var(--card-2); font-weight: 600;
-  }
-  .card .body { padding: 14px; }
-
-  button.btn {
-    font: inherit; padding: 8px 14px; border-radius: 8px; cursor: pointer;
-    border: 1px solid var(--border); background: var(--card); color: var(--text);
-  }
-  button.btn:hover { border-color: var(--accent); color: var(--accent); }
-  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
-  button.primary:hover { background: var(--accent-2); color: var(--accent-text); }
-  button.sm { padding: 4px 10px; font-size: 12px; }
-  .addrow, .browrow, .pairrow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  input[type=text], input[type=password], select {
-    font: inherit; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
-    background: var(--card); color: var(--text);
-  }
-  .addrow .url { flex: 1; min-width: 240px; }
-  .addrow .dir { width: 180px; }
-  .muted { color: var(--text-3); font-size: 12px; }
-  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
-
-  table { width: 100%; border-collapse: collapse; }
-  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
-  th { font-size: 12px; color: var(--text-2); font-weight: 600; background: var(--card-2); }
-  tr:last-child td { border-bottom: 0; }
-  td.name { max-width: 340px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .progress { display: flex; align-items: center; gap: 8px; }
-  .bar { flex: 1; min-width: 70px; height: 6px; border-radius: 4px; background: var(--border); overflow: hidden; }
-  .bar > i { display: block; height: 100%; background: var(--accent); }
-  .pct { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; width: 46px; }
-  .tag { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); }
-  .tag.active { color: var(--info); border-color: color-mix(in srgb, var(--info) 45%, transparent); background: color-mix(in srgb, var(--info) 10%, transparent); }
-  .tag.paused { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); }
-  .tag.done { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, transparent); background: color-mix(in srgb, var(--ok) 10%, transparent); }
-  .ops { display: flex; gap: 6px; flex-wrap: wrap; }
-  .stats { display: flex; gap: 18px; padding: 10px 14px; border-top: 1px solid var(--border); background: var(--card-2); font-size: 12px; color: var(--text-2); flex-wrap: wrap; }
-  .stats b { color: var(--text); font-variant-numeric: tabular-nums; }
-
-  .login { max-width: 420px; margin: 28px auto; text-align: center; }
-  .login h3 { margin: 0 0 6px; font-size: 17px; }
-  .login p { margin: 0 0 16px; color: var(--text-2); font-size: 13px; }
-  .login .row { display: flex; gap: 8px; }
-  .login input { flex: 1; }
-  .pair-code {
-    font: 700 26px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 4px;
-    padding: 10px 18px; border: 1px dashed var(--accent); border-radius: 10px;
-    color: var(--accent); background: var(--accent-soft);
-  }
-  .pairpanel { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
-  .toast {
-    position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
-    background: var(--text); color: var(--window); padding: 8px 16px; border-radius: 999px;
-    font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .2s;
-  }
-  .toast.show { opacity: .95; }
-  .hidden { display: none !important; }
+  /* ---- deployment panel ---- */
+  .doc { max-width: 1180px; margin: 18px auto 40px; background: var(--card); border: 1px solid var(--border);
+        border-radius: 12px; padding: 20px 24px; }
+  .doc h2 { font-size: 17px; margin: 0 0 6px; }
+  .doc h3 { font-size: 14px; margin: 22px 0 8px; }
+  .doc p { margin: 6px 0; font-size: 13px; color: var(--text-2); }
+  .doc pre { background: var(--card-2); border: 1px solid var(--border); border-radius: 8px;
+             padding: 12px 14px; overflow: auto; font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+             color: var(--text); }
+  .doc table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 8px 0; }
+  .doc th, .doc td { text-align: left; border-bottom: 1px solid var(--border); padding: 8px 10px;
+                    vertical-align: top; }
+  .doc th { color: var(--text-2); font-weight: 600; }
+  .steps { display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
+  .step { flex: 1 1 210px; background: var(--card-2); border: 1px solid var(--border); border-radius: 10px;
+         padding: 12px 14px; }
+  .step b { display: block; margin-bottom: 4px; color: var(--text); }
+  .step span { font-size: 12px; color: var(--text-2); }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+         border: 1px solid var(--border); background: var(--card-2); color: var(--text-2); }
+  .tag.now { color: var(--ok); border-color: var(--ok); }
+  .tag.plan { color: var(--warn); border-color: var(--warn); }
 </style>
 </head>
 <body>
 
-<!-- 评审工具条（非产品 UI） -->
 <div class="proto-bar">
-  <strong>fnOS (NAS) · Falcon Web 控制台设计原型</strong>
-  <span>对应 daemon 内嵌 <code>GET /web</code>（todo NAS-010）在 fnOS 中的呈现</span>
+  <strong>fnOS (NAS) · Falcon 设计原型</strong>
+  <span>复刻真实链路：Docker Compose 部署 → 浏览器打开 daemon 内嵌 <code>GET /web</code> 控制台</span>
   <span class="spacer"></span>
-  <button id="modeBtn">切换深色</button>
+  <a href="#" id="to-deploy" style="color:var(--accent);text-decoration:none">部署方式</a>
+  <a href="#" id="to-connected" style="color:var(--accent);text-decoration:none">已连接</a>
+  <button id="mode-btn">切换深浅色</button>
 </div>
 
-<div class="fnos-top">
-  <span class="logo">fn<span>OS</span></span>
-  <span class="pill">应用中心 · Falcon 下载</span>
-  <span class="spacer"></span>
-  <span class="pill">存储 4.2 / 8 TB</span>
-  <span class="avatar">C</span>
-</div>
+<!-- ============ SCREEN 1 · 部署方式 ============ -->
+<section class="screen" id="screen-deploy">
+  <div class="doc">
+    <h2>fnOS 上的部署方式</h2>
+    <p>fnOS 基于 Debian 12，Docker / Compose 是一等公民。当前没有 .fpk 原生包，装法是「Docker 应用 → Compose → 粘贴
+      <code>apps/daemon/docker/docker-compose.yml</code>」；.fpk 只是同一镜像的封装层（<code>fnpack --template docker</code>），属 roadmap。</p>
 
-<div class="desktop">
-  <div class="win">
-    <div class="win-title">
-      <div class="win-dots"><i></i><i></i><i></i></div>
-      <span class="title">Falcon 下载控制台</span>
-      <span class="spacer"></span>
-      <span class="conn" id="conn"><span class="dot"></span><span id="connText">未连接</span></span>
-      <button class="btn sm hidden" id="logoutBtn">断开</button>
+    <div class="steps">
+      <div class="step"><b>1 · Docker 应用 → Compose</b><span>在 fnOS 应用中心打开 Docker，进入 Compose，粘贴仓库里的 compose 文件</span></div>
+      <div class="step"><b>2 · 填 .env</b><span><code>FALCON_RPC_SECRET</code> 必填；<code>PUID</code>/<code>PGID</code> 对齐宿主账号，否则任务库写不进去</span></div>
+      <div class="step"><b>3 · Compose up</b><span>端口 6800 映射到本机；<code>./config</code> 与 <code>./downloads</code> 挂成卷，升级镜像不动数据</span></div>
+      <div class="step"><b>4 · 浏览器打开</b><span><code>http://&lt;NAS-IP&gt;:6800/web</code> —— daemon 内嵌的 Web 控制台</span></div>
     </div>
 
-    <nav class="tabs" role="tablist">
-      <button class="active" data-tab="tasks" role="tab">任务</button>
-      <button data-tab="browse" role="tab" id="browseTab" disabled>文件浏览</button>
-      <button data-tab="pair" role="tab" id="pairTab" disabled>设备配对</button>
-    </nav>
+    <h3>compose 关键项（原文摘录）</h3>
+    <table>
+      <tr><th style="width:22%">项</th><th>值</th><th style="width:34%">为什么</th></tr>
+      <tr><td><code>ports</code></td><td><code>6800:6800</code></td><td>JSON-RPC 端口。不对外网暴露；secret 门对非回环监听是强制的</td></tr>
+      <tr><td><code>environment</code></td><td><code>FALCON_RPC_SECRET</code>（必填）、<code>PUID</code>/<code>PGID</code> 默认 1000</td><td>口令经 compose 写进配置文件，避免留在 <code>docker inspect</code>；PUID/PGID 让入口脚本对齐 bind mount 所有权并降权（固定非 root 会写不了宿主属主文件）</td></tr>
+      <tr><td><code>volumes</code></td><td><code>./config:/config</code>、<code>./downloads:/downloads</code></td><td>任务库与成品都落卷上，容器升级不碰数据</td></tr>
+      <tr><td><code>command</code></td><td><code>--no-conf --task-db /config/tasks.db --working-dir /downloads --enable-rpc --rpc-listen-host 0.0.0.0 --rpc-listen-port 6800 --rpc-secret $FALCON_RPC_SECRET</code></td><td>下载落在 /downloads 卷，而不是容器工作目录 /config</td></tr>
+      <tr><td><code>healthcheck</code></td><td>30s 一次的 bash <code>/dev/tcp</code> 探测</td><td>只探 TCP 通不通；probe 必须显式调 bash，dash 不支持 <code>/dev/tcp</code></td></tr>
+    </table>
 
-    <div class="win-body">
-      <!-- 未连接：RPC 口令 -->
-      <section class="screen" id="loginScreen">
-        <div class="login">
-          <h3>连接到 Falcon Daemon</h3>
-          <p>输入 daemon 的 RPC 口令（<code>rpc.secret</code>）。页面本身不含口令，认证走 JSON-RPC token。</p>
+    <h3>包形态进度</h3>
+    <p>
+      <span class="tag now">当前</span> Docker 镜像（amd64 + arm64，nightly 出 tar 供离线 <code>docker load</code>）&nbsp;&nbsp;
+      <span class="tag plan">roadmap</span> fnOS <code>.fpk</code> 封装（fnpack --template docker）→ 提交社区应用市场
+    </p>
+  </div>
+</section>
+
+<!-- ============ SCREEN 2 & 3 · 内嵌控制台 ============ -->
+<section class="screen active" id="screen-console">
+  <div class="browser">
+    <div class="browser-bar">
+      <span class="dots"><i></i><i></i><i></i></span>
+      <span class="nav">← → ↻</span>
+      <span class="urlbar"><span class="lock">🔓</span>http://192.168.31.10:6800/web</span>
+      <span class="tab">Falcon 下载控制台</span>
+    </div>
+
+    <div class="console">
+      <header>
+        <h1>Falcon 下载控制台</h1>
+        <span class="conn-state" id="conn-state">未连接</span>
+        <span class="spacer"></span>
+        <button class="ghost" id="logout-btn" hidden>断开</button>
+      </header>
+
+      <main>
+        <div class="card" id="login-card">
           <div class="row">
-            <input type="password" id="token" placeholder="RPC 口令">
-            <button class="btn primary" id="connectBtn">连接</button>
+            <label for="token">RPC 口令</label>
+            <input id="token" type="password" placeholder="daemon rpc.secret" style="width:260px">
+            <button id="connect-btn">连接</button>
+            <span class="err msg" id="login-msg"></span>
+            <span class="src">POST /jsonrpc falcon.daemon.stats</span>
           </div>
-          <div class="muted" id="loginMsg" style="margin-top:10px">daemon 地址：同源 <code>/jsonrpc</code></div>
-        </div>
-      </section>
-
-      <!-- 任务 -->
-      <section class="screen hidden" id="tasks">
-        <div class="card">
-          <h2>添加任务</h2>
-          <div class="body">
-            <div class="addrow">
-              <input class="url" id="addUrl" type="text" placeholder="https://example.com/file.zip">
-              <input class="dir" id="addDir" type="text" value="/downloads">
-              <button class="btn primary" id="addBtn">添加任务</button>
-            </div>
-            <div class="muted" id="addMsg" style="margin-top:8px"></div>
-          </div>
+          <div class="msg muted">口令即 daemon 的 <code>rpc.secret</code>（compose 里的 <code>FALCON_RPC_SECRET</code>）；
+            页面本身不含口令，认证走每次请求的 <code>token:</code> 参数。</div>
         </div>
 
-        <div class="card">
-          <h2>任务列表</h2>
-          <table>
-            <thead><tr><th>任务</th><th style="width:170px">进度</th><th style="width:110px">速度</th><th style="width:86px">状态</th><th style="width:150px">操作</th></tr></thead>
-            <tbody id="taskBody">
-              <tr data-state="active">
-                <td class="name">ubuntu-24.04.1-desktop-amd64.iso</td>
-                <td><div class="progress"><div class="bar"><i style="width:62.4%"></i></div><span class="pct">62.4%</span></div></td>
-                <td class="mono">1.20 MB/s</td>
-                <td><span class="tag active">下载中</span></td>
-                <td><div class="ops"><button class="btn sm" data-op="pause">暂停</button><button class="btn sm" data-op="remove">移除</button></div></td>
-              </tr>
-              <tr data-state="active">
-                <td class="name">family-photos-2026.zip</td>
-                <td><div class="progress"><div class="bar"><i style="width:12.8%"></i></div><span class="pct">12.8%</span></div></td>
-                <td class="mono">640 KB/s</td>
-                <td><span class="tag active">下载中</span></td>
-                <td><div class="ops"><button class="btn sm" data-op="pause">暂停</button><button class="btn sm" data-op="remove">移除</button></div></td>
-              </tr>
-              <tr data-state="paused">
-                <td class="name">openwrt-23.05-squashfs.img.gz</td>
-                <td><div class="progress"><div class="bar"><i style="width:34.1%"></i></div><span class="pct">34.1%</span></div></td>
-                <td class="mono">—</td>
-                <td><span class="tag paused">已暂停</span></td>
-                <td><div class="ops"><button class="btn sm primary" data-op="unpause">继续</button><button class="btn sm" data-op="remove">移除</button></div></td>
-              </tr>
-            </tbody>
+        <div class="card" id="app-card" hidden>
+          <div class="row grow">
+            <label for="add-url">URL</label>
+            <input id="add-url" placeholder="https://example.com/file.zip">
+            <label for="add-dir">目录</label>
+            <input id="add-dir" value="/downloads" style="flex:0 0 180px">
+            <button id="add-btn">添加任务</button>
+            <span class="src">falcon.task.create</span>
+          </div>
+          <div class="msg muted" id="add-msg">已添加任务 3f2c9a1e</div>
+
+          <table style="margin-top:12px">
+            <thead><tr><th>任务</th><th>状态</th><th>进度</th><th>速度</th><th>操作</th></tr></thead>
+            <tbody id="task-body"></tbody>
           </table>
-          <div class="stats">
-            <span>整体下载 <b>1.84 MB/s</b></span>
-            <span>整体上传 <b>0 B/s</b></span>
-            <span>活动 <b>2</b> · 等待 <b>1</b> · 已停止 <b>3</b></span>
-          </div>
-        </div>
-      </section>
+          <div class="stats" id="stats">全局：活跃 2 · 等待 1 · 已停止 3 · 速度 1.80 MB/s</div>
 
-      <!-- 文件浏览 -->
-      <section class="screen hidden" id="browse">
-        <div class="card">
-          <h2>文件浏览</h2>
-          <div class="body">
-            <div class="browrow">
-              <label class="muted" for="browseSrc">位置</label>
-              <select id="browseSrc">
+          <div class="card nested">
+            <div class="row">
+              <label for="browse-src">位置</label>
+              <select id="browse-src" style="min-width:210px">
                 <option>下载目录</option>
-                <option>fnOS · 存储池 1</option>
-                <option>fnOS · 存储池 2</option>
+                <option>nas-pool1（webdav）</option>
+                <option>minio-backup（s3）</option>
               </select>
-              <span class="mono muted" id="browsePath">/downloads</span>
-              <button class="btn sm" id="upBtn">上级</button>
-              <button class="btn sm" id="refreshBtn">刷新</button>
+              <span class="muted" id="browse-path">/downloads/movies</span>
+              <button class="ghost" id="browse-up">上级</button>
+              <button class="ghost" id="browse-refresh">刷新</button>
+              <span class="err msg" id="browse-msg"></span>
             </div>
+            <div class="msg muted"><span class="src">falcon.listDir / falcon.listStorages / falcon.listStorageDir</span></div>
+            <table style="margin-top:10px">
+              <thead><tr><th>名称</th><th>类型</th><th>大小</th><th>修改时间</th></tr></thead>
+              <tbody id="browse-body"></tbody>
+            </table>
           </div>
-          <table>
-            <thead><tr><th>名称</th><th style="width:90px">类型</th><th style="width:110px">大小</th><th style="width:170px">修改时间</th></tr></thead>
-            <tbody id="browseBody">
-              <tr><td class="name">ubuntu-24.04.1-desktop-amd64.iso</td><td>文件</td><td class="mono">5.9 GB</td><td class="mono">2026-12-27 09:12</td></tr>
-              <tr><td class="name">debian-12.7.0-netinst.iso</td><td>文件</td><td class="mono">628 MB</td><td class="mono">2026-12-27 09:14</td></tr>
-              <tr><td class="name">archive</td><td>目录</td><td class="mono">—</td><td class="mono">2026-12-26 18:40</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
 
-      <!-- 设备配对 -->
-      <section class="screen hidden" id="pair">
-        <div class="card">
-          <h2>设备配对</h2>
-          <div class="body">
-            <div class="pairpanel">
-              <button class="btn primary" id="pairStart">发起配对</button>
-              <button class="btn sm hidden" id="pairCancel">取消配对</button>
-              <span class="pair-code hidden" id="pairCode">ABC-123</span>
-              <span class="muted" id="pairState">点击发起配对，生成一次性配对码</span>
+          <div class="card nested">
+            <div class="row">
+              <label>设备配对</label>
+              <button id="pair-start">发起配对</button>
+              <button class="ghost" id="pair-cancel" hidden>取消配对</button>
+              <span class="pair-code" id="pair-code">7F3K-Q9D2</span>
+              <span class="muted" id="pair-state">等待对端确认 · 剩余 214s</span>
+              <span class="err msg" id="pair-msg"></span>
             </div>
+            <div class="msg muted"><span class="src">falcon.pairStart / falcon.pairStatus / falcon.pairRemoveDevice</span></div>
+            <table style="margin-top:10px">
+              <thead><tr><th>已配对设备</th><th>配对时间</th><th>操作</th></tr></thead>
+              <tbody id="pair-body"></tbody>
+            </table>
           </div>
-          <table>
-            <thead><tr><th>已配对设备</th><th style="width:190px">配对时间</th><th style="width:120px">操作</th></tr></thead>
-            <tbody id="pairBody">
-              <tr><td class="name">Falcon 桌面 · 书房 PC</td><td class="mono">2026-12-20 21:08</td><td><button class="btn sm">解除</button></td></tr>
-              <tr><td class="name">Falcon 手机 · Android</td><td class="mono">2026-12-18 12:31</td><td><button class="btn sm">解除</button></td></tr>
-            </tbody>
-          </table>
         </div>
-      </section>
+      </main>
+
+      <footer>由节点侧 Falcon Daemon 提供 · 页面不含口令，认证走 RPC token</footer>
     </div>
   </div>
-</div>
+</section>
 
-<div class="toast" id="toast"></div>
+<p class="legend">
+  控制台由 <code>apps/daemon/src/rpc/web_console_assets.cpp</code> 内嵌、经 <code>GET /web</code> 提供，2 秒轮询一次；
+  上表按钮语义与该文件一致：活动/等待任务给「暂停」，暂停/等待给「继续」，完成或失败的历史条目走
+  <code>falcon.history.remove</code>，活动任务「移除」= <code>falcon.task.cancel</code> + 清记录（列表上即消失）。
+  未连接时只显示口令卡（任务/浏览/配对整体隐藏），点「断开」回到该状态。
+</p>
 
 <script>
 (function () {
   "use strict";
-  var root = document.documentElement;
-  var modeBtn = document.getElementById("modeBtn");
-  modeBtn.addEventListener("click", function () {
-    var dark = root.getAttribute("data-mode") === "dark";
-    root.setAttribute("data-mode", dark ? "light" : "dark");
-    modeBtn.textContent = dark ? "切换深色" : "切换浅色";
+
+  // ---- theme toggle ----
+  document.getElementById("mode-btn").addEventListener("click", function () {
+    var root = document.documentElement;
+    root.setAttribute("data-mode", root.getAttribute("data-mode") === "dark" ? "light" : "dark");
   });
 
-  var toast = document.getElementById("toast");
-  var toastTimer = null;
-  function showToast(msg) {
-    toast.textContent = msg;
-    toast.classList.add("show");
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { toast.classList.remove("show"); }, 1800);
-  }
-
-  var connected = false;
-  var tabs = document.querySelectorAll(".tabs button");
-  var loginScreen = document.getElementById("loginScreen");
-  var conn = document.getElementById("conn");
-  var connText = document.getElementById("connText");
-  var logoutBtn = document.getElementById("logoutBtn");
-  var browseTab = document.getElementById("browseTab");
-  var pairTab = document.getElementById("pairTab");
-  var screens = ["tasks", "browse", "pair"];
-
-  function show(id) {
+  // ---- screen switching ----
+  var screens = ["deploy", "console"];
+  function show(which) {
     screens.forEach(function (s) {
-      document.getElementById(s).classList.toggle("hidden", s !== id);
+      document.getElementById("screen-" + s).classList.toggle("active", s === which);
     });
-    loginScreen.classList.toggle("hidden", connected);
   }
-  function activate(tabName) {
-    tabs.forEach(function (x) { x.classList.toggle("active", x.getAttribute("data-tab") === tabName); });
-    show(tabName);
+  document.getElementById("to-deploy").addEventListener("click", function (e) { e.preventDefault(); show("deploy"); });
+  document.getElementById("to-connected").addEventListener("click", function (e) { e.preventDefault(); show("console"); });
+
+  // ---- helpers mirroring web_console_assets.cpp ----
+  function bytes(n) {
+    n = Number(n) || 0;
+    var u = ["B", "KB", "MB", "GB", "TB"], i = 0;
+    while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+    return n.toFixed(n >= 100 || i === 0 ? 0 : 1) + " " + u[i];
+  }
+  function esc(s) {
+    var d = document.createElement("div");
+    d.textContent = s == null ? "" : String(s);
+    return d.innerHTML;
   }
 
-  document.getElementById("connectBtn").addEventListener("click", function () {
-    if (!document.getElementById("token").value.trim()) {
-      document.getElementById("loginMsg").textContent = "请输入 RPC 口令";
-      return;
+  var tasks = [
+    { gid: "3f2c9a1e", name: "ubuntu-24.04-desktop-amd64.iso", dir: "/downloads/os",
+      status: "active", totalLength: 1819043840, completedLength: 734003200, downloadSpeed: 1887436 },
+    { gid: "7b81d0f4", name: "falcon-cli-macos.tar.xz", dir: "/downloads/releases",
+      status: "active", totalLength: 7340032, completedLength: 5242880, downloadSpeed: 696320 },
+    { gid: "9a04e2c7", name: "dataset-2026-12.parquet", dir: "/downloads/data",
+      status: "waiting", totalLength: 20971520, completedLength: 0, downloadSpeed: 0 },
+    { gid: "c1e5b8a0", name: "movie-2025-final.mkv", dir: "/downloads/movies",
+      status: "paused", totalLength: 9437184000, completedLength: 2684354560, downloadSpeed: 0 },
+    { gid: "d27f04c9", name: "bad-link.zip", dir: "/downloads",
+      status: "error", errorMessage: "404: file not found",
+      totalLength: 0, completedLength: 0, downloadSpeed: 0 }
+  ];
+
+  function statusText(t, status) {
+    var m = { active: "下载中", waiting: "等待中", paused: "已暂停",
+              complete: "已完成", error: "失败", removed: "已移除" };
+    var label = m[status] || status;
+    return status === "error" && t.errorMessage
+        ? '<span class="err">' + esc(label) + ": " + esc(t.errorMessage) + "</span>"
+        : esc(label);
+  }
+  function speedOf(t) {
+    return t.status === "active" ? bytes(t.downloadSpeed) + "/s" : "—";
+  }
+  function rowOf(t) {
+    var total = Number(t.totalLength) || 0;
+    var done = Number(t.completedLength) || 0;
+    var pct = total > 0 ? Math.round(done * 100 / total) : 0;
+    var row = "<tr>";
+    row += "<td><b>" + esc(t.name || t.gid) + "</b>"
+         + '<div class="muted">' + esc(t.gid) + "</div>"
+         + '<div class="muted">' + esc(t.dir || "") + "</div></td>";
+    row += "<td>" + statusText(t, t.status) + "</td>";
+    row += '<td><span class="bar"><i style="width:' + pct + '%"></i></span>'
+         + pct + '% <span class="muted">(' + bytes(done) + " / " + bytes(total) + ")</span></td>";
+    row += "<td>" + esc(speedOf(t)) + "</td>";
+    row += "<td>";
+    if (t.status === "active" || t.status === "waiting") {
+      row += '<button class="act ghost" data-a="pause" data-g="' + esc(t.gid) + '">暂停</button>';
     }
-    connected = true;
-    conn.classList.add("on");
-    connText.textContent = "已连接";
-    logoutBtn.classList.remove("hidden");
-    browseTab.disabled = false;
-    pairTab.disabled = false;
-    activate("tasks");
-    showToast("已连接");
-  });
-  logoutBtn.addEventListener("click", function () {
-    connected = false;
-    conn.classList.remove("on");
-    connText.textContent = "未连接";
-    logoutBtn.classList.add("hidden");
-    browseTab.disabled = true;
-    pairTab.disabled = true;
-    tabs.forEach(function (x) { x.classList.toggle("active", x.getAttribute("data-tab") === "tasks"); });
-    show(null);
-  });
-
-  tabs.forEach(function (t) {
-    t.addEventListener("click", function () {
-      if (t.disabled) return;
-      activate(t.getAttribute("data-tab"));
-    });
-  });
-
-  // 添加任务（演示）
-  document.getElementById("addBtn").addEventListener("click", function () {
-    var url = document.getElementById("addUrl").value.trim();
-    var msg = document.getElementById("addMsg");
-    if (!url) { msg.textContent = "请输入下载链接"; return; }
-    var name = url.split("/").pop() || "download.bin";
-    var tbody = document.getElementById("taskBody");
-    var tr = document.createElement("tr");
-    tr.setAttribute("data-state", "active");
-    tr.innerHTML =
-      '<td class="name"></td>' +
-      '<td><div class="progress"><div class="bar"><i style="width:0%"></i></div><span class="pct">0.0%</span></div></td>' +
-      '<td class="mono">—</td><td><span class="tag active">下载中</span></td>' +
-      '<td><div class="ops"><button class="btn sm" data-op="pause">暂停</button><button class="btn sm" data-op="remove">移除</button></div></td>';
-    tr.querySelector(".name").textContent = name;
-    tbody.appendChild(tr);
-    document.getElementById("addUrl").value = "";
-    msg.textContent = "已添加任务（演示）：" + name;
-    showToast("已添加任务");
-  });
-
-  document.getElementById("taskBody").addEventListener("click", function (ev) {
-    var btn = ev.target.closest("button[data-op]");
-    if (!btn) return;
-    var tr = btn.closest("tr");
-    var op = btn.getAttribute("data-op");
-    var tag = tr.querySelector(".tag");
-    if (op === "pause") {
-      tr.setAttribute("data-state", "paused");
-      tag.className = "tag paused"; tag.textContent = "已暂停";
-      tr.querySelector(".ops").innerHTML =
-        '<button class="btn sm primary" data-op="unpause">继续</button>' +
-        '<button class="btn sm" data-op="remove">移除</button>';
-      tr.querySelector("td.mono").textContent = "—";
-      showToast("已暂停");
-    } else if (op === "unpause") {
-      tr.setAttribute("data-state", "active");
-      tag.className = "tag active"; tag.textContent = "下载中";
-      tr.querySelector(".ops").innerHTML =
-        '<button class="btn sm" data-op="pause">暂停</button>' +
-        '<button class="btn sm" data-op="remove">移除</button>';
-      tr.querySelector("td.mono").textContent = "1.20 MB/s";
-      showToast("已继续");
-    } else if (op === "remove") {
-      tr.parentNode.removeChild(tr);
-      showToast("已移除");
+    if (t.status === "paused" || t.status === "waiting") {
+      row += '<button class="act ghost" data-a="unpause" data-g="' + esc(t.gid) + '">继续</button>';
     }
-  });
-
-  // 文件浏览（演示）
-  document.getElementById("upBtn").addEventListener("click", function () {
-    var p = document.getElementById("browsePath");
-    var parts = p.textContent.split("/").filter(Boolean);
-    if (parts.length <= 1) { showToast("已在根目录"); return; }
-    parts.pop();
-    p.textContent = "/" + parts.join("/");
-  });
-  document.getElementById("refreshBtn").addEventListener("click", function () {
-    showToast("已刷新");
-  });
-
-  // 配对（演示）
-  var pairTimer = null;
-  var pairCode = document.getElementById("pairCode");
-  var pairState = document.getElementById("pairState");
-  var pairCancel = document.getElementById("pairCancel");
-  document.getElementById("pairStart").addEventListener("click", function () {
-    if (pairTimer) return;
-    var code = "";
-    var alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    for (var i = 0; i < 6; i++) {
-      if (i === 3) code += "-";
-      code += alphabet[Math.floor(Math.random() * alphabet.length)];
+    if (t.status !== "removed") {
+      var stopped = (t.status === "complete" || t.status === "error") ? "1" : "0";
+      row += '<button class="act ghost" data-a="remove" data-stopped="' + stopped
+           + '" data-g="' + esc(t.gid) + '">移除</button>';
     }
-    pairCode.textContent = code;
-    pairCode.classList.remove("hidden");
-    pairCancel.classList.remove("hidden");
-    pairState.textContent = "请在另一台设备输入配对码 · 剩余 300 秒";
-    var left = 300;
-    pairTimer = setInterval(function () {
-      left--;
-      if (left <= 0) {
-        clearInterval(pairTimer); pairTimer = null;
-        pairCode.classList.add("hidden");
-        pairCancel.classList.add("hidden");
-        pairState.textContent = "配对码已过期，请重新发起";
-        return;
-      }
-      pairState.textContent = "请在另一台设备输入配对码 · 剩余 " + left + " 秒";
-    }, 1000);
-  });
-  pairCancel.addEventListener("click", function () {
-    if (pairTimer) { clearInterval(pairTimer); pairTimer = null; }
-    pairCode.classList.add("hidden");
-    pairCancel.classList.add("hidden");
-    pairState.textContent = "已取消配对";
-  });
+    return row + "</td></tr>";
+  }
 
-  show(null);
+  document.getElementById("task-body").innerHTML = tasks.length
+    ? tasks.map(rowOf).join("")
+    : '<tr><td colspan="5" class="muted">暂无任务</td></tr>';
+
+  // directory listing rows (renderBrowse)
+  var entries = [
+    { name: "os", type: "dir", size: 0, mtime: 0 },
+    { name: "releases", type: "dir", size: 0, mtime: 0 },
+    { name: "ubuntu-24.04-desktop-amd64.iso.part", type: "file", size: 734003200, mtime: 0 },
+    { name: "falcon-cli-macos.tar.xz", type: "file", size: 7340032, mtime: 0 },
+    { name: ".falcon-tmp", type: "dir", size: 0, mtime: 0 }
+  ];
+  document.getElementById("browse-body").innerHTML = entries.length
+    ? entries.map(function (e) {
+        var nameCell = e.type === "dir"
+          ? '<a href="#" class="dlink" data-d="' + esc(e.name) + '">' + esc(e.name) + "</a>"
+          : esc(e.name);
+        return "<tr><td>" + nameCell + "</td><td>" + (e.type === "dir" ? "目录" : "文件")
+             + "</td><td>" + (e.type === "dir" ? "—" : bytes(e.size))
+             + '</td><td class="muted">2026/12/28 09:41:36</td></tr>';
+      }).join("")
+    : '<tr><td colspan="4" class="muted">空目录</td></tr>';
+
+  // paired devices (renderPairing)
+  var devices = [
+    { name: "MacBook Air · 书房", id: "fb31…c9", paired_at: 0 },
+    { name: "iPhone · 客厅", id: "8a02…5d", paired_at: 0 }
+  ];
+  document.getElementById("pair-body").innerHTML = devices.length
+    ? devices.map(function (d) {
+        return "<tr><td><b>" + esc(d.name) + "</b><div class='muted'>" + esc(d.id)
+             + "</div></td><td class='muted'>2026/12/27 21:04:12</td>"
+             + '<td><button class="act ghost" data-p="' + esc(d.id) + '">移除</button></td></tr>';
+      }).join("")
+    : '<tr><td colspan="3" class="muted">暂无已配对设备</td></tr>';
+
+  // ---- connect / logout state machine ----
+  function connected(on) {
+    document.getElementById("login-card").hidden = on;
+    document.getElementById("app-card").hidden = !on;
+    document.getElementById("logout-btn").hidden = !on;
+    var state = document.getElementById("conn-state");
+    state.textContent = on ? "已连接" : "未连接";
+    state.className = "conn-state" + (on ? " ok" : "");
+  }
+  document.getElementById("connect-btn").addEventListener("click", function () {
+    connected(true);
+    document.getElementById("login-msg").textContent = "";
+  });
+  document.getElementById("logout-btn").addEventListener("click", function () { connected(false); });
+  document.getElementById("token").addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter") connected(true);
+  });
 })();
 </script>
 </body>
