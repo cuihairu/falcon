@@ -22,7 +22,7 @@ namespace falcon::desktop::ui {
  * @brief iOS 风格胶囊开关（原型 .switch），是 QCheckBox 的直接替换：
  * 成员类型/信号/isChecked/setChecked 全部兼容，仅外观改为
  * 「轨道 + 圆形拨钮」。颜色取自 widget 调色板（应用主题映射
- * Highlight=accent、HighlightedText=accent_text、Mid=divider），
+ * Highlight=accent、HighlightedText=accent_text、WindowText=关态拨钮），
  * 主题切换经 PaletteChange 自动重绘。
  */
 class SwitchButton final : public QCheckBox {
@@ -44,37 +44,43 @@ public:
         const int text_w = text().isEmpty()
             ? 0
             : fontMetrics().horizontalAdvance(text()) + 8;
-        return {kTrackW + text_w, qMax(kTrackH, fontMetrics().height())};
+        return {kIndicatorW + text_w, qMax(kTrackH + 2 * kFocusMargin, fontMetrics().height())};
     }
 
     QSize minimumSizeHint() const override { return sizeHint(); }
 
 protected:
+    bool hitButton(const QPoint& pos) const override { return rect().contains(pos); }
+
     void paintEvent(QPaintEvent*) override
     {
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         const qreal top = (height() - kTrackH) / 2.0;
-        const QRectF track(0, top, kTrackW, kTrackH);
+        const QRectF track(kFocusMargin, top, kTrackW, kTrackH);
         const auto accent = palette().color(QPalette::Highlight);
         const auto accent_text = palette().color(QPalette::HighlightedText);
-        const auto off_track = palette().color(QPalette::Mid);
-        const auto off_knob = palette().color(QPalette::Base);
-        // 轨道
-        p.setPen(Qt::NoPen);
-        QColor track_color = isChecked() ? accent : off_track;
-        if (!isEnabled()) track_color.setAlphaF(0.45f);
-        p.setBrush(track_color);
-        p.drawRoundedRect(track, kTrackH / 2.0, kTrackH / 2.0);
+        const auto ink = palette().color(QPalette::WindowText);
+        p.save();
+        if (!isEnabled()) p.setOpacity(0.55);
+        // 关态用文字色的浅底和描边，避免卡片色与分隔线色过近时拨钮消失。
+        QColor fill = ink;
+        fill.setAlphaF(0.09f);
+        QColor outline = ink;
+        outline.setAlphaF(0.55f);
+        p.setPen(isChecked() ? QPen(Qt::NoPen) : QPen(outline, 1));
+        p.setBrush(isChecked() ? accent : fill);
+        const auto body = isChecked() ? track : track.adjusted(0.5, 0.5, -0.5, -0.5);
+        p.drawRoundedRect(body, body.height() / 2, body.height() / 2);
         // 拨钮（右 = 开，左 = 关）
-        const qreal d = kTrackH - 4;
-        const qreal x = isChecked() ? track.right() - d - 2 : track.left() + 2;
-        QColor knob_color = isChecked() ? accent_text : off_knob;
-        if (!isEnabled()) knob_color.setAlphaF(0.7f);
-        p.setBrush(knob_color);
-        p.drawEllipse(QRectF(x, top + 2, d, d));
-        // 焦点框（键盘可达性）
-        if (hasFocus()) {
+        const qreal d = kTrackH - 6;
+        const qreal x = isChecked() ? track.right() - d - 3 : track.left() + 3;
+        p.setPen(Qt::NoPen);
+        p.setBrush(isChecked() ? accent_text : ink);
+        p.drawEllipse(QRectF(x, top + 3, d, d));
+        p.restore();
+        // 为键盘焦点环预留完整空间，避免外扩的圆弧被控件边缘裁成四段。
+        if (hasFocus() && window()->testAttribute(Qt::WA_KeyboardFocusChange)) {
             p.setPen(QPen(palette().color(QPalette::Highlight), 1));
             p.setBrush(Qt::NoBrush);
             p.drawRoundedRect(track.adjusted(-2, -2, 2, 2),
@@ -84,7 +90,7 @@ protected:
         if (!text().isEmpty()) {
             p.setPen(palette().color(isEnabled() ? QPalette::WindowText
                                                  : QPalette::PlaceholderText));
-            p.drawText(QRect(kTrackW + 8, 0, width() - kTrackW - 8, height()),
+            p.drawText(QRect(kIndicatorW + 8, 0, width() - kIndicatorW - 8, height()),
                        Qt::AlignVCenter | Qt::AlignLeft, text());
         }
     }
@@ -92,6 +98,8 @@ protected:
 private:
     static constexpr int kTrackW = 38;
     static constexpr int kTrackH = 20;
+    static constexpr int kFocusMargin = 3;
+    static constexpr int kIndicatorW = kTrackW + 2 * kFocusMargin;
 };
 
 class ElidedLabel final : public QLabel {
