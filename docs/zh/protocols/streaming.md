@@ -73,17 +73,17 @@ falcon-cli "https://example.com/manifest.mpd" -o video.mp4
 当前公共头文件没有把 `HlsOptions` / `DashOptions` 作为独立稳定 API 暴露出来；选轨字段放在统一的 `falcon::DownloadOptions`（`hls_quality`、`dash_video_quality`、`dash_audio_quality`）中。更保守的写法是使用统一下载入口：
 
 ```cpp
-#include <falcon/download_engine.hpp>
+#include <falcon/download.hpp>
 #include <falcon/download_options.hpp>
 
 int main() {
-    falcon::DownloadEngine engine;
+    auto engine = falcon::create_download_engine();
 
     falcon::DownloadOptions options;
     options.output_filename = "video.mp4";
     options.headers["Authorization"] = "Bearer TOKEN";
 
-    auto task = engine.add_task(
+    auto task = engine->add_task(
         "https://example.com/playlist.m3u8",
         options
     );
@@ -92,7 +92,7 @@ int main() {
         return 1;
     }
 
-    engine.start_task(task->id());
+    engine->start_task(task->id());
     task->wait();
     return 0;
 }

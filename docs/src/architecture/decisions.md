@@ -1,147 +1,35 @@
 # 架构决策
 
-本文记录当前代码中已经体现出来、后续开发应继续遵守的架构决策。它不是一次性路线图，而是用于避免文档和实现再次漂移的约束清单。
+本文记录从当前代码可确认的边界，供实现和文档保持一致。未实现的方向应维护在 `todo.md` 或设计提案中，不在这里写成已交付能力。
 
-## ADR-001：核心库不依赖具体协议实现
+## ADR-001：核心与协议实现分层
 
-决策：
+`Falcon::core` 定义任务、注册表和执行契约，不实现 HTTP、FTP 或 BitTorrent。`Falcon::protocols` 提供仓内协议实现；`Falcon::download` 提供默认工厂并装配构建启用的协议。只使用 core 的宿主必须自行注册协议。
 
-`libfalcon-core` 只定义 `IProtocolHandler`、`ProtocolRegistry` 和任务/事件抽象，不 include 或链接 HTTP、FTP、BT 等具体实现。
+## ADR-002：任务与执行尝试分开
 
-原因：
+`add_task()` 创建逻辑任务，`start_task(id)` 才提交执行。一次传输尝试有单独的 `TransferSession` 生命周期，并带执行代次。协议会话创建失败时任务明确失败，不回退到旧下载虚函数。
 
-- 核心 API 更稳定。
-- 上层可以按需组合协议能力。
-- 协议依赖如 libcurl、OpenSSL、libssh 不会污染核心库。
+## ADR-003：应用状态经适配层表达
 
-影响：
+core 任务状态和事件供 CLI、daemon、desktop 等入口消费。RPC JSON、SQLite 记录和 UI 模型由各自适配层转换；任何一层的字段名或状态文本都不自动成为 core 序列化契约。回调线程由具体事件分发路径决定，UI 更新必须回到 UI 线程。
 
-- 内置协议注册必须由应用入口显式调用 `falcon::register_builtin_protocol_handlers()` 完成（不再使用弱符号隐式覆盖）。
-- 新协议应放在 `libfalcon-protocols` 或独立能力模块，而不是放进 core。
+## ADR-004：三种不同扩展形态
 
-## ADR-002：任务创建和任务启动分离
+- `libs/protocols/plugins/` 是随主构建编译的 C++ 协议源码，不是可独立下载的二进制插件包。
+- `libs/storage/plugins/` 是随 `falcon_storage` 构建的 C++ resource browser provider，通过 `BrowserFactory` 使用。
+- `plugins/drives/` 中的 provider 使用 `falcon/abi/drive_api.h` 定义的 C ABI，由 drives 插件加载器加载。
 
-决策：
+不能因为目录名都带 `plugins` 就认为它们共享 ABI、版本策略或安装机制。drives 的 C ABI 也不等于通用下载 SDK ABI。
 
-`DownloadEngine::add_task()` 只创建任务并加入 `TaskManager`，下载由 `start_task(id)` 触发。
+## ADR-005：业务能力由宿主选择组合
 
-原因：
+普通下载依赖 download/core/protocols。设备连接、对象存储浏览、网盘、搜索、账号或 Swarm 等能力由相应应用或服务按需组合，不应成为每个嵌入式下载宿主的隐含依赖。构建选项开启某能力，也不表示相关远端服务已部署或授权策略已配置。
 
-- 上层可以先批量创建任务，再决定启动顺序。
-- 更容易实现暂停队列、优先级和持久化恢复。
-- RPC/UI 可以在启动前补充或展示任务信息。
+## ADR-006：能力状态以实际构建和运行配置为准
 
-影响：
+协议或模块可用性同时受 CMake option、依赖发现、target 构建、运行时注册与服务配置影响。用户文档不得只根据源码目录推断“已支持”。报告默认值时应对照根 CMake；报告某个发行包时应检查该包自己的配置和运行时能力。
 
-- 文档和示例必须同时展示 `add_task()` 和 `start_task()`。
-- 不应再使用历史设计稿里的 `startDownload()` 作为当前 API。
+## ADR-007：应用间共享代码下沉到库
 
-## ADR-003：事件回调是跨入口统一反馈机制
-
-决策：
-
-任务状态、进度、错误和完成结果通过 `IEventListener` / `EventDispatcher` 反馈。
-
-原因：
-
-- CLI、Daemon、Desktop 可以共享同一套下载核心。
-- 上层入口可以自行决定展示方式。
-- 协议 handler 不需要知道 UI、RPC 或终端细节。
-
-影响：
-
-- 回调不保证发生在 UI 线程。
-- 桌面端必须切回 Qt UI 线程后再更新控件。
-- 协议实现应避免直接打印用户可见输出。
-
-## ADR-004：三轨扩展边界（编译期内置 / in-tree 静态插件 / C11 稳定 ABI 动态插件）
-
-决策：
-
-- 传输协议（`libfalcon-protocols`，含 `libs/protocols/plugins` 下 ftp/bittorrent/sftp/webdav 等 in-tree 静态子库）与对象存储浏览（`libfalcon-storage`）是编译期集成的 C++ 扩展，经 `IProtocolHandler` / `IResourceBrowser` 进入进程，且必须由应用入口显式注册。
-- 网盘与云存储（`libfalcon-drives` + `plugins/drives`）采用 `libs/core/include/falcon/abi/drive_api.h` 定义的 C11 稳定 ABI，支持动态 `MODULE` 插件加载（`PluginLoader` + 版本校验 + `extension(id)`）。
-- 应用间共享件（JSON-RPC 客户端、WebSocket 帧协议、`DaemonManager`）既不是协议也不是插件，统一放在 `libs/common`；回收站暂存随上游落在 `libs/task_files`，见 ADR-008。
-
-原因：
-
-- 传输协议与基础存储需要与核心引擎紧密协同，编译期集成可减少跨边界开销。
-- 网盘/搜索/配置等厂商适配变化频繁且依赖重（curl/SQLite/OpenSSL/JSON），通过 C11 ABI 隔离可保持 `falcon_drives` 门面零第三方依赖。
-- 三轨同名的“插件”目录容易让人误以为共享一套 ABI，显式命名可以避免后续协作者按错误的边界扩展。
-
-影响：
-
-- 新增内置协议：在 `libs/protocols` 实现，由应用入口调用
-  `DownloadEngine::register_builtin_handlers(falcon::register_builtin_protocol_handlers)`
-  注册；`falcon_core` 不再提供弱符号桩或自动装载。
-- 新增网盘/搜索能力：优先遵循 `drive_api.h` C11 ABI 接入 `plugins/drives`。
-- 新增跨应用共享件：落在 `libs/common`（ADR-008），不要放进任一 `apps/` 的内部目录。
-
-## ADR-005：对象存储、网盘和搜索不进入 core
-
-决策：
-
-对象存储浏览放在 `libfalcon-storage`，网盘和资源搜索放在 `libfalcon-drives`。
-
-原因：
-
-- 这些能力通常依赖厂商 API、账号态、认证和页面解析。
-- 它们的变更频率高于下载任务模型。
-- core 应保持通用下载引擎定位。
-
-影响：
-
-- `core` 不应新增云厂商、搜索站点、分享链平台的专属类型。
-- 上层应用需要组合 `storage` 或 `drives` 才能获得这些能力。
-
-## ADR-006：使用 Falcon 原生 JSON-RPC
-
-HTTP 和 WebSocket 共享 Falcon 方法表、认证和错误语义。任务 ID 通过 GID 表示。客户端用 system.listMethods 获取支持的方法，不能依赖其他下载器的方法名或别名。协议示例见 [RPC 与 IPC](rpc-ipc.md)。
-
-## ADR-007：构建结果是功能可用性的权威来源
-
-决策：
-
-协议或能力是否可用，由 CMake feature、依赖发现、target 链接和运行时注册共同决定。
-
-原因：
-
-- 代码库中存在的插件目录可能默认关闭。
-- 依赖缺失会导致 feature 在配置阶段被关闭。
-- 某些实现处于迁移或实验状态。
-
-影响：
-
-- 用户文档应写“默认启用”“可选实现”“当前关闭”等状态。
-- 测试应显式声明对应 feature 前提。
-- 调试时优先检查 `get_supported_protocols()` 和 CMake summary。
-
-## ADR-008：应用共享件下沉 `libs/common`，应用之间零源码耦合
-
-决策：
-
-`apps/daemon`、`apps/desktop`、`apps/swarmd` 之间不得直接编译或 include 对方的源码目录。
-被两个及以上应用使用的 RPC 客户端、WebSocket 帧协议和 `DaemonManager`，
-统一放在 `libs/common`，以普通 CMake target 形式被链接：
-
-| Target | 内容 |
-|--------|------|
-| `Falcon::ws_protocol` | RFC 6455 帧编解码（零第三方依赖） |
-| `Falcon::daemon_core` | 守护化、信号、pid 文件、停机排水 |
-
-| `Falcon::rpc_client` | JSON-RPC 客户端、任务快照转换、WS 事件流客户端 |
-
-原因：
-
-- 旧形态下 `apps/daemon` 直接编译 `../desktop/src/services/trash_store.cpp`，桌面端又反向
-  `#include <rpc/json_rpc_client.hpp>` 吃 daemon 内部目录；任一侧重构都会打断另一侧。
-- 同一批 `.cpp` 曾在 `falcon_daemon_rpc` 与 `falcon_daemon_rpc_client` 里各编一遍，
-  修一处漏一处。
-- 共享件放在 `apps/` 之间会通过源码路径把两个应用耦合成事实上的单体。
-
-影响：
-
-- 新增跨应用共享能力先进 `libs/`，禁止 `../<other-app>/src` 形式的 include。
-- `libs/common` 随应用交付，不提供独立 vcpkg 端口形态；其 target 挂根部 `FalconTargets`
-  导出集，并用 `EXPORT_NAME` 暴露 `Falcon::rpc_client` 等短名（与 `Falcon::core` 同款）。
-- 第三方依赖（curl、nlohmann_json）只出现在这四个 target 内，`falcon_drives` 门面的
-  零第三方依赖约束不受影响。
+跨多个应用复用的实现应位于 `libs/` 中的库或明确的服务接口，应用不应直接 include/编译另一个 `apps/*/src` 的内部实现。`libs/common` 和 `libs/task_files` 各自只承担其已定义的共享职责，不代表所有跨应用耦合都已清理；尚存依赖继续记录为开放工作。

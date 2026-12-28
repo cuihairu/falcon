@@ -432,7 +432,9 @@ void MainWindow::create_pages()
             [this](bool enabled) {
                 const bool applied = platform::set_file_manager_entry_enabled(enabled);
                 if (!applied) {
-                    settings_page_->set_file_manager_entry_enabled(false);
+                    settings_page_->set_file_manager_entry_enabled(platform::file_manager_entry_enabled());
+                    QMessageBox::warning(this, tr("此电脑"),
+                        tr("无法更新「设备和驱动器」中的 Falcon 入口，请检查当前用户的注册表和快捷方式权限。"));
                     return;
                 }
                 QSettings settings;

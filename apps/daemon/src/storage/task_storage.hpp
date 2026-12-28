@@ -8,6 +8,7 @@
 #pragma once
 
 #include <falcon/types.hpp>
+#include <falcon/download_task.hpp>
 #include <falcon/download_options.hpp>
 #include <falcon/event_listener.hpp>
 
@@ -18,6 +19,8 @@
 #include <chrono>
 #include <optional>
 #include <functional>
+#include <map>
+#include <unordered_set>
 
 // Forward declaration to avoid SQLite header dependency in public API
 struct sqlite3;
@@ -28,6 +31,9 @@ namespace falcon::daemon {
  * @brief Persisted task record
  */
 struct TaskRecord {
+    TaskGeneration generation = 0;
+    std::uint64_t revision = 0;
+    bool run_requested = false;
     TaskId id = INVALID_TASK_ID;                ///< Task ID
     std::string url;                            ///< Download URL
     std::string output_path;                    ///< Output file path
@@ -77,11 +83,24 @@ struct SchemaMigrationStep {
 /**
  * @brief Query options for listing tasks
  */
+struct TaskQueryMetrics {
+    std::size_t candidates = 0;
+    std::size_t returned = 0;
+    int vm_steps = 0;
+};
+
 struct TaskQueryOptions {
     std::optional<TaskStatus> status_filter;    ///< Filter by status
     int limit = 0;                              ///< Max results (0 = unlimited)
     int offset = 0;                             ///< Offset for pagination
-    bool order_by_created_desc = true;          ///< Order by creation time descending
+    bool order_by_created_desc = true;
+    std::vector<TaskStatus> statuses;
+    std::unordered_set<TaskId> exclude_ids;
+    std::optional<TaskId> after_id;            ///< Stable ascending keyset pagination
+    std::string keyword;
+    bool include_options = true;
+    bool require_complete = false;
+    TaskQueryMetrics* metrics = nullptr;          ///< Order by creation time descending
 };
 
 /**
@@ -94,6 +113,30 @@ struct TaskQueryOptions {
  */
 class TaskStorage {
 public:
+    static constexpr int schema_version = 4;
+    struct Changes {
+        bool gap = false;
+        std::uint64_t cursor = 0;
+        std::vector<TaskId> ids;
+    };
+    Changes changes_since(std::uint64_t cursor) const;
+    std::map<TaskStatus, std::size_t> count_by_status(
+        const std::unordered_set<TaskId>& exclude_ids) const;
+    bool clear_finished();
+    struct FileChange {
+        TaskId id;
+        std::string source;
+        std::string target;
+        Bytes size;
+    };
+    /// A change is durable before the filesystem is touched. Finishing changes
+    /// only the path and revision, never an unrelated progress or option field.
+    bool begin_file_change(const FileChange& change);
+    bool finish_file_change(const FileChange& change, bool moved);
+    std::vector<FileChange> pending_file_changes() const;
+    enum class CommitResult { Applied, Superseded, Missing, Failed };
+    /// Atomically commit a complete observation, including error and byte counts.
+    CommitResult commit_checkpoint(const TaskSnapshot& snapshot);
     /**
      * @brief Construct a new Task Storage object
      * @param config Storage configuration

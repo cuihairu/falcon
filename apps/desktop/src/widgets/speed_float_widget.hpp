@@ -68,9 +68,9 @@ public:
 
     /// 家族切换时刷新配色(tokens_for 按家族色板取值,与 apply_theme 对称)
     void apply_family(ThemeFamily family);
-    /// Dock side (0 = undocked, 1 = left screen edge, 2 = right screen edge)
+    /// Dock side (0 = undocked, 1 = left, 2 = right, 3 = top)
     int dock_side() const { return dock_side_; }
-    /// The 18x56 self-painted dock pill widget (or nullptr before init)
+    /// The self-painted dock pill (horizontal at the top).
     QWidget* dock_pill_widget() const;
     /// Public wrapper to evaluate edge dock immediately (also used by tests)
     void refresh_edge_dock() { update_dock_state(); }
@@ -144,7 +144,7 @@ private:
     bool finish_drag();
     void restyle();
     void sync_layout_size();
-    /// 贴边收起：按当前位置判定/应用停靠（0=不贴边 1=左 2=右）
+    /// 贴边收起：按当前位置判定/应用停靠（0=不贴边 1=左 2=右 3=顶）
     void update_dock_state(bool after_drag = false);
     /// 从贴边窄条展开为完整胶囊（悬停/拖动开始时；side 保持传入值）
     void expand_from_dock();
@@ -152,6 +152,7 @@ private:
     /// 悬停任务明细弹层
     void show_hover_detail();
     void hide_hover_detail();
+    void schedule_hover_leave();
     void restyle_hover_popup();
 
     ThemeType theme_ = ThemeType::Dark;
@@ -177,7 +178,7 @@ private:
     bool hover_detail_enabled_ = true;
     bool edge_dock_enabled_ = true;
     bool wait_for_dock_leave_ = false;
-    int dock_side_ = 0;      // 0 = undocked, 1 = left edge, 2 = right edge
+    int dock_side_ = 0;
     SpeedFloatDockPill* dock_pill_ = nullptr;
     bool pre_dock_compact_ = true;
     QRect pre_dock_geometry_;

@@ -220,6 +220,7 @@ public:
     }
 
     bool start_task(TaskId id, TaskPriority priority) {
+        if (draining_) return false;
         auto task = get_task(id);
         if (!task || task->is_active() || task->is_finished()) {
             return false;
@@ -233,8 +234,7 @@ public:
         }
 
         task->set_priority(priority);
-        enqueue_task(id, priority);
-        return true;
+        return enqueue_task(id, priority);
     }
 
     bool remove_task(TaskId id) {
@@ -359,6 +359,29 @@ public:
 
         // 取消任务
         return task->cancel();
+    }
+
+    std::vector<TaskId> drain_for_shutdown(std::chrono::milliseconds timeout) {
+        const auto deadline = std::chrono::steady_clock::now() + timeout;
+        {
+            std::lock_guard<std::mutex> lock(queue_mutex_);
+            draining_ = true;
+            for (auto& entry : queued_tasks_) entry.second.handle.cancel();
+            queued_tasks_.clear();
+        }
+        // Do not wait inside pause_and_wait(): an in-flight output commit
+        // could otherwise consume the entire deadline before the timed wait.
+        // The worker publishes Paused after unwinding its write barrier.
+        for (const auto& task : get_all_tasks()) {
+            if (task->is_finished() || task->status() == TaskStatus::Paused) continue;
+            task->request_pause();
+            if (task->status() == TaskStatus::Pending) {
+                task->apply_pause_if_requested(task->generation());
+            }
+        }
+        std::unique_lock<std::mutex> lock(queue_mutex_);
+        idle_.wait_until(lock, deadline, [this] { return attempts_.empty(); });
+        return {attempts_.begin(), attempts_.end()};
     }
 
     void pause_all() {
@@ -824,15 +847,25 @@ private:
             std::lock_guard<std::mutex> lock(queue_mutex_);
             auto it = queued_tasks_.find(id);
             if (it == queued_tasks_.end() || it->second.sequence != sequence) return;
+            attempts_.insert(id);
             queued_tasks_.erase(it);
         }
+        struct FinishAttempt {
+            Impl& owner;
+            TaskId id;
+            ~FinishAttempt() {
+                std::lock_guard<std::mutex> lock(owner.queue_mutex_);
+                owner.attempts_.erase(owner.attempts_.find(id));
+                if (owner.attempts_.empty()) owner.idle_.notify_all();
+            }
+        } finish{*this, id};
 
         auto task = get_task(id);
         if (!task || task->is_finished() || task->is_active() ||
             task->status() != TaskStatus::Pending) return;
 
-        const auto generation = task->begin_attempt();
-        if (!task->set_status(generation, TaskStatus::Downloading)) return;
+        TaskGeneration generation{};
+        if (!task->begin_scheduled_attempt(generation)) return;
         task->mark_started();
         try {
             auto handler = task->get_handler();
@@ -916,8 +949,7 @@ private:
                         if (task->generation() != generation) return false;
                         // DLC-104i: when task is Pending (not yet in new generation session->run),
                         // can only be a late callback from previous generation session; current generation already set Downloading before run.
-                        if (task->status() == TaskStatus::Pending &&
-                            event.kind != TransferEventKind::Cancelled) return false;
+                        if (task->status() == TaskStatus::Pending) return false;
                         // DLC-103f: once cancel_and_wait() has drained the
                         // attempt barrier, the cancel owns the outcome — a
                         // terminal event the session emits afterwards is
@@ -1026,9 +1058,8 @@ private:
                 task->set_error(event.generation, event.value);
                 task->set_status(event.generation, TaskStatus::Failed);
                 break;
-                            case TransferEventKind::Paused:
-                    task->apply_pause_if_requested(event.generation);
-                    break;
+            case TransferEventKind::Paused:
+                task->apply_pause_if_requested(event.generation);
                 break;
             case TransferEventKind::Cancelled:
                 task->set_status(event.generation, TaskStatus::Cancelled);
@@ -1085,13 +1116,15 @@ private:
         });
     }
 
-    void enqueue_task(TaskId id, TaskPriority priority) {
+    bool enqueue_task(TaskId id, TaskPriority priority) {
         std::lock_guard<std::mutex> lock(queue_mutex_);
+        if (draining_) return false;
         const auto sequence = ++queue_sequence_;
         auto it = queued_tasks_.find(id);
         if (it != queued_tasks_.end()) it->second.handle.cancel();
         queued_tasks_.insert_or_assign(id, QueuedTask{sequence, priority, {}});
         schedule_task_locked(id, sequence, priority);
+        return true;
     }
 
     [[nodiscard]] bool is_task_enqueued(TaskId id) const {
@@ -1129,6 +1162,10 @@ private:
     mutable std::mutex queue_mutex_;
     std::unordered_map<TaskId, QueuedTask> queued_tasks_;
     std::uint64_t queue_sequence_ = 0;
+    std::condition_variable idle_;
+    // A fast resume can overlap the previous attempt's cleanup.
+    std::unordered_multiset<TaskId> attempts_;
+    std::atomic<bool> draining_{false};
     std::unique_ptr<scheduler::Scheduler> scheduler_;
     std::shared_ptr<DataFlowBudget> flow_budget_;
     std::shared_ptr<PendingWriteBudget> write_budget_;

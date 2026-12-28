@@ -7,10 +7,10 @@
  */
 
 #include "discovery_page.hpp"
-#include "../services/search_engine_catalog.hpp"
-#include "../services/search_service.hpp"
-#include "../utils/icon_utils.hpp"
-#include "../utils/elevation.hpp"
+#include "services/search_engine_catalog.hpp"
+#include "services/search_service.hpp"
+#include "utils/icon_utils.hpp"
+#include "utils/elevation.hpp"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>

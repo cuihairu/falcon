@@ -222,6 +222,10 @@ public:
      */
     void pause_all();
 
+    /// Stop accepting scheduled work, pause outstanding tasks and wait for
+    /// actual session exits. On timeout return the task IDs still unwinding.
+    [[nodiscard]] std::vector<TaskId> drain_for_shutdown(std::chrono::milliseconds timeout);
+
     /**
      * @brief 恢复所有任务
      */

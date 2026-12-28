@@ -246,6 +246,7 @@ set(HEADERS
     src/services/nearby_browser.hpp
     src/services/lan_resource_policy.hpp
     src/widgets/ui_components.hpp
+    src/widgets/mcp_config_preview.hpp
     src/utils/ui_fonts.hpp
     src/pages/cloud_page.hpp
     src/pages/discovery_page.hpp

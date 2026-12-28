@@ -139,9 +139,9 @@ The root `CMakeLists.txt` currently exposes these common options:
 | `FALCON_ENABLE_HTTP` | `ON` | Enable the HTTP/HTTPS plugin |
 | `FALCON_ENABLE_FTP` | `ON` | Enable the FTP plugin |
 | `FALCON_ENABLE_BITTORRENT` | `ON` | Enable the BitTorrent plugin |
-| `FALCON_ENABLE_THUNDER` | `OFF` | Enable the Thunder plugin |
-| `FALCON_ENABLE_QQDL` | `OFF` | Enable the QQ Whirlwind plugin |
-| `FALCON_ENABLE_FLASHGET` | `OFF` | Enable the FlashGet plugin |
+| `FALCON_ENABLE_THUNDER` | `ON` | Enable the Thunder plugin |
+| `FALCON_ENABLE_QQDL` | `ON` | Enable the QQ Whirlwind plugin |
+| `FALCON_ENABLE_FLASHGET` | `ON` | Enable the FlashGet plugin |
 | `FALCON_ENABLE_ED2K` | `OFF` | Enable the ED2K plugin |
 | `FALCON_ENABLE_HLS` | `OFF` | Enable the HLS/DASH plugin |
 

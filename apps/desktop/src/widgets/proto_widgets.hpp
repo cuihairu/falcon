@@ -14,7 +14,7 @@
 
 #pragma once
 
-#include "../utils/icon_utils.hpp"
+#include "utils/icon_utils.hpp"
 
 #include <QWidget>
 

@@ -77,6 +77,10 @@ bool TaskManager::cancel_task(TaskId id) {
     return impl_->cancel_task(id);
 }
 
+std::vector<TaskId> TaskManager::drain_for_shutdown(std::chrono::milliseconds timeout) {
+    return impl_->drain_for_shutdown(timeout);
+}
+
 void TaskManager::pause_all() {
     impl_->pause_all();
 }

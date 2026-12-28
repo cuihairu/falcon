@@ -1,75 +1,14 @@
-# Falcon 使用示例
+# Falcon C++ 示例
 
-本目录包含 `libfalcon` 核心库的使用示例代码。
+[示例构建定义](CMakeLists.txt)提供三个可执行目标。从仓库根目录执行以下命令，运行时按生成器选择 `bin` 或 `bin/Release`。
 
----
-
-## 示例列表
-
-| 文件 | 说明 |
-|------|------|
-| `simple_download.cpp` | 基础下载示例（单文件） |
-| `batch_download.cpp` | 批量下载示例 |
-| `progress_listener.cpp` | 自定义进度监听器 |
-| `plugin_custom.cpp` | 自定义协议插件 |
-
----
-
-## 编译与运行
-
-### 编译示例
-
-```bash
-cmake -B build -S . -DFALCON_BUILD_EXAMPLES=ON
-cmake --build build
+```sh
+cmake -S . -B build-examples -DFALCON_BUILD_EXAMPLES=ON -DFALCON_BUILD_DESKTOP=OFF
+cmake --build build-examples --config Release --target simple_download test_http_download aria2_style_download
 ```
 
-### 运行示例
+- [simple_download](simple_download.cpp) 接收一个 URL，演示注册内置协议、启动任务和监听事件。
+- [test_http_download](test_http_download.cpp) 演示 HTTP 下载路径。
+- [aria2_style_download](aria2_style_download.cpp) 使用 Falcon 的 C++ 库，名称指示例风格。外部控制以 [Falcon 原生 JSON-RPC](../docs/design/rpc-contracts.md) 为准。
 
-```bash
-# 简单下载
-./build/bin/simple_download https://example.com/file.zip
-
-# 批量下载
-./build/bin/batch_download urls.txt
-
-# 自定义监听器
-./build/bin/progress_listener https://example.com/large_file.tar.gz
-```
-
----
-
-## 示例代码概览
-
-### simple_download.cpp（待实现）
-
-```cpp
-#include <falcon/download_engine.hpp>
-#include <iostream>
-
-int main(int argc, char* argv[]) {
-    if (argc < 2) {
-        std::cerr << "Usage: " << argv[0] << " <URL>\n";
-        return 1;
-    }
-
-    falcon::DownloadEngine engine;
-    falcon::DownloadOptions options;
-    options.output_directory = "./downloads";
-
-    auto task = engine.start_download(argv[1], options);
-    task->wait();
-
-    if (task->status() == falcon::TaskStatus::Completed) {
-        std::cout << "Download completed: " << task->output_path() << "\n";
-        return 0;
-    } else {
-        std::cerr << "Download failed\n";
-        return 1;
-    }
-}
-```
-
----
-
-**下一步**：实现完整的示例代码，配合核心库开发同步更新。
+这些示例直接链接 core 和 protocols 并显式注册处理器。新项目建议参考[独立下载 SDK 消费工程](../libs/download/tests/consumer/)，链接 `Falcon::download` 并调用 `falcon::create_download_engine()`。

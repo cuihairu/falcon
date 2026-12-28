@@ -78,7 +78,7 @@ struct FileInfo {
 ## Listener example
 
 ```cpp
-#include <falcon/falcon.hpp>
+#include <falcon/download.hpp>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
@@ -121,16 +121,16 @@ public:
 ## Integrating with the engine
 
 ```cpp
-falcon::DownloadEngine engine;
+auto engine = falcon::create_download_engine();
 ConsoleListener listener;
 
-engine.add_listener(&listener);
+engine->add_listener(&listener);
 
-auto task = engine.add_task("https://example.com/file.zip");
+auto task = engine->add_task("https://example.com/file.zip");
 if (task) {
-    engine.start_task(task->id());
+    engine->start_task(task->id());
     task->wait();
 }
 
-engine.remove_listener(&listener);
+engine->remove_listener(&listener);
 ```

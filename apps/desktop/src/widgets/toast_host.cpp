@@ -5,7 +5,7 @@
 
 #include "toast_host.hpp"
 
-#include "../utils/icon_utils.hpp"
+#include "utils/icon_utils.hpp"
 
 #include <QHBoxLayout>
 #include <QPushButton>

@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -70,6 +71,7 @@ public:
 private:
     void load();
     bool save_locked() const;
+    int purge_locked(const std::function<bool(const TrashEntry&)>& matches);
     TrashEntry* find_locked(std::uint64_t id);
 
     std::string store_dir_;

@@ -139,9 +139,9 @@ cmake --build build --config Release
 | `FALCON_ENABLE_HTTP` | `ON` | 启用 HTTP/HTTPS 插件 |
 | `FALCON_ENABLE_FTP` | `ON` | 启用 FTP 插件 |
 | `FALCON_ENABLE_BITTORRENT` | `ON` | 启用 BitTorrent 插件 |
-| `FALCON_ENABLE_THUNDER` | `OFF` | 启用迅雷插件 |
-| `FALCON_ENABLE_QQDL` | `OFF` | 启用 QQ 旋风插件 |
-| `FALCON_ENABLE_FLASHGET` | `OFF` | 启用快车插件 |
+| `FALCON_ENABLE_THUNDER` | `ON` | 启用迅雷插件 |
+| `FALCON_ENABLE_QQDL` | `ON` | 启用 QQ 旋风插件 |
+| `FALCON_ENABLE_FLASHGET` | `ON` | 启用快车插件 |
 | `FALCON_ENABLE_ED2K` | `OFF` | 启用 ED2K 插件 |
 | `FALCON_ENABLE_HLS` | `OFF` | 启用 HLS/DASH 插件 |
 

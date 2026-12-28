@@ -109,12 +109,12 @@ FlowDown 的方向：**让 AI 调用外部工具**。falcon 的方向相反：**
 | 工具 | 参数（要点） | 返回要点 | 映射 |
 |---|---|---|---|
 | `falcon_add_download` | `urls[]`（必填）、`output_dir?`、`filename?`、`options?`（proxy/limit/retry/seed 等 Falcon 选项白名单） | `gid`、`task_id` | `falcon.task.create` |
-| `falcon_list_tasks` | `status?`（active/waiting/stopped/all）、`offset?`、`limit?` | 快照数组（gid/状态/进度/速度/尺寸/输出路径） | `tellActive`+`tellWaiting`+`tellStopped` 聚合 |
-| `falcon_get_task` | `gid`（必填）、`keys?` | 单任务全量快照（含 BT 做种扩展字段） | `falcon.task.get` |
+| `falcon_list_tasks` | `status?`（active/waiting/stopped/all）、`offset?`、`limit?` | 快照数组（gid/状态/进度/速度/尺寸/输出路径） | `falcon.task.active`+`falcon.task.waiting`+`falcon.task.stopped` 聚合 |
+| `falcon_get_task` | `gid`（必填） | 单任务全量快照（含 BT 做种扩展字段） | `falcon.task.get` |
 | `falcon_pause_task` | `gid` | `gid` | `falcon.task.pause` |
 | `falcon_resume_task` | `gid` | `gid` | `falcon.task.resume` |
 | `falcon_remove_task` | gid | gid | falcon.task.cancel |
-| `falcon_pause_all` / `falcon_resume_all` | 无 | `OK` | `pauseAll`/`unpauseAll` |
+| `falcon_pause_all` / `falcon_resume_all` | 无 | `OK` | `falcon.task.pauseAll`/`falcon.task.resumeAll` |
 | `falcon_get_global_stats` | 无 | 活跃/等待/暂停计数、上传/下载速度 | `falcon.daemon.stats` |
 | `falcon_get_task_files` | `gid` | 文件清单（路径/长度/完成片段） | `falcon.task.files` |
 
@@ -122,7 +122,7 @@ FlowDown 的方向：**让 AI 调用外部工具**。falcon 的方向相反：**
 
 | 工具 | 说明 | 映射 |
 |---|---|---|
-| `falcon_set_global_option` / `falcon_get_global_option` | 全局限速/并发等 | `changeGlobalOption`/`getGlobalOption`（**已实现，2026-10-08 增量 1**——键位白名单不在 MCP 层重复，daemon 侧业务错误经 isError 映射） |
+| `falcon_set_global_option` / `falcon_get_global_option` | 全局限速/并发等 | `falcon.daemon.configure`/`falcon.daemon.options`（**已实现，2026-10-08 增量 1**——键位白名单不在 MCP 层重复，daemon 侧业务错误经 isError 映射） |
 | `falcon_stop_seeding` | BT 手动停止做种 | `falcon.stopSeeding`（**已实现，2026-10-08 增量 1**——code 1/2 → isError） |
 | `falcon_pair_start` / `falcon_pair_status` / `falcon_pair_enter` | 配对：签发一次性码 / 读会话与设备台账 / 手输对端码（+ 对端 RPC 基址） | `falcon.pairStart` / `falcon.pairStatus` / `falcon.pairEnter`（**已实现，2026-12-05 DDC-005c**——薄直通；业务错误 -32000/-32602 与 JSON-RPC 直调同码同文案映射 isError） |
 | `falcon_connection_status` / `falcon_connection_probe` | 设备连接状态（online direct/relay/offline，可带 `device_id` 过滤）/ UDP 回声探活 `host:port` | `falcon.connectionStatus` / `falcon.connectionProbe`（**已实现，2026-12-05 DDC-005c**） |
@@ -213,8 +213,8 @@ FlowDown 的方向：**让 AI 调用外部工具**。falcon 的方向相反：**
 - **协议版本**：支持 `2025-06-18`（默认）与 `2025-03-26`；客户端声明的更高版本
   回退默认版本。
 - **`falcon_list_tasks` 聚合形态**：`status=waiting|stopped` 走 Falcon
-  `(offset, limit)` 分页；`all`（默认）= `tellActive`（全量）+ `tellWaiting(0,100000)`
-  + `tellStopped(0,100000)` 三队列合并后统一切片——Falcon 的三个 tell* 队列没有
+  `(offset, limit)` 分页；`all`（默认）= `falcon.task.active`（全量）+ `falcon.task.waiting(0,100000)`
+  + `falcon.task.stopped(0,100000)` 三队列合并后统一切片——Falcon 的三个任务列表没有
   贯通的分页游标，聚合只能在翻译层切。
 - **鉴权基线**：`mcp.enabled` 且**未配 `rpc.secret` 时 `/mcp` 整体 403**（§5
   「未配 secret 拒绝一切请求」的落地形态）；配了 secret 走

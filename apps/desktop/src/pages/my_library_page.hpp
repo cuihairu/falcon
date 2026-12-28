@@ -13,7 +13,7 @@
 
 #pragma once
 
-#include "../widgets/proto_page.hpp"
+#include <QWidget>
 
 #include <rpc/rpc_snapshots.hpp>
 
@@ -22,6 +22,8 @@
 #include <vector>
 
 class QLineEdit;
+class QLabel;
+class QScrollArea;
 class QVBoxLayout;
 
 namespace falcon::desktop::proto {
@@ -33,7 +35,7 @@ enum class LibraryCategory { All = 0, Video, Software, Music, Docs, Image };
 LibraryCategory library_category_of(const QString& suffix);
 QString library_category_name(LibraryCategory category);
 
-class MyLibraryPage final : public ProtoPage
+class MyLibraryPage final : public QWidget
 {
     Q_OBJECT
 public:
@@ -47,6 +49,8 @@ signals:
     void play_requested(const QString& path);
 
 private:
+    void changeEvent(QEvent* event) override;
+    void refresh_empty_icon();
     void rebuild();
     /// Refresh per-category counts from the unfiltered completed set (UIP-076)
     void update_category_counts();
@@ -55,6 +59,11 @@ private:
     std::vector<falcon::daemon::rpc::TaskSnapshot> completed_;
     QButtonGroup* tabs_ = nullptr;
     QLineEdit* query_ = nullptr;
+    QScrollArea* scroll_ = nullptr;
+    QWidget* empty_ = nullptr;
+    QLabel* empty_icon_ = nullptr;
+    QLabel* empty_title_ = nullptr;
+    QLabel* empty_body_ = nullptr;
     QVBoxLayout* list_ = nullptr;
     int category_ = 0;
 };

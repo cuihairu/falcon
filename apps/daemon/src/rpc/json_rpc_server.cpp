@@ -1,5 +1,6 @@
 #include "json_rpc_server.hpp"
 #include "application/download_task_service.hpp"
+#include "application/task_file_repository.hpp"
 
 #include "json_rpc_server_detail.hpp"
 
@@ -26,6 +27,7 @@
 #include <chrono>
 #include <cstring>
 #include <iomanip>
+#include <limits>
 #include <optional>
 #include <random>
 #include <sstream>
@@ -46,7 +48,8 @@
 #else
 #include <arpa/inet.h>
 #include <netinet/in.h>
-#include <sys/select.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
@@ -76,50 +79,75 @@ static int socket_shutdown(int fd) { return ::shutdown(fd, SHUT_RDWR); }
 static void ensure_winsock_started() {}
 #endif
 
-/// 等 fd 可读，最长 timeout_ms：1 = 可读，0 = 超时，<0 = 出错。
-/// 会话循环用它做 stop_requested_ 的周期检查——只靠 stop() 里的
-/// shutdown 唤醒 recv 存在竞态（会话尚未注册到 ws_clients_ 时会被漏掉，
-/// 该线程就一直阻塞在 recv 上，stop() 的 join 跟着挂死）。
-static int wait_readable_ms(int fd, int timeout_ms) {
-    fd_set rfds;
-    FD_ZERO(&rfds);
-    FD_SET(fd, &rfds);
-    timeval tv{};
-    tv.tv_sec = timeout_ms / 1000;
-    tv.tv_usec = (timeout_ms % 1000) * 1000;
+using Clock = std::chrono::steady_clock;
+
+static bool make_nonblocking(int fd) {
 #ifdef _WIN32
-    return ::select(0, &rfds, nullptr, nullptr, &tv);
+    u_long mode = 1;
+    return ioctlsocket(static_cast<SOCKET>(fd), FIONBIO, &mode) == 0;
 #else
-    return ::select(fd + 1, &rfds, nullptr, nullptr, &tv);
+#ifdef SO_NOSIGPIPE
+    const int on = 1;
+    if (::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on)) != 0) return false;
+#endif
+    const int flags = ::fcntl(fd, F_GETFL);
+    return flags >= 0 && ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
 #endif
 }
 
-struct ScopedFd {
-    int fd = -1;
-    ~ScopedFd() {
-        if (fd >= 0) {
-            socket_close(fd);
-        }
+static bool retry_io() {
+#ifdef _WIN32
+    const auto error = WSAGetLastError();
+    return error == WSAEWOULDBLOCK || error == WSAEINTR;
+#else
+    return errno == EWOULDBLOCK || errno == EAGAIN || errno == EINTR;
+#endif
+}
+
+// Nonblocking I/O plus one absolute deadline per request/response prevents
+// a peer from extending its slot indefinitely by dripping individual bytes.
+static int wait_socket(int fd, bool write, int timeout_ms) {
+#ifdef _WIN32
+    fd_set fds;
+    FD_ZERO(&fds);
+    FD_SET(static_cast<SOCKET>(fd), &fds);
+    timeval tv{timeout_ms / 1000, (timeout_ms % 1000) * 1000};
+    return ::select(0, write ? nullptr : &fds, write ? &fds : nullptr, nullptr, &tv);
+#else
+    pollfd item{fd, static_cast<short>(write ? POLLOUT : POLLIN), 0};
+    return ::poll(&item, 1, timeout_ms);
+#endif
+}
+
+static bool wait_until_ready(int fd, bool write, Clock::time_point deadline) {
+    while (Clock::now() < deadline) {
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            deadline - Clock::now()).count();
+        const int n = wait_socket(fd, write, static_cast<int>(
+            std::clamp<std::int64_t>(ms, 1, 1000)));
+        if (n > 0) return true;
+        if (n < 0 && !retry_io()) return false;
     }
-    ScopedFd(const ScopedFd&) = delete;
-    ScopedFd& operator=(const ScopedFd&) = delete;
-    ScopedFd() = default;
-    explicit ScopedFd(int f) : fd(f) {}
-    ScopedFd(ScopedFd&& other) noexcept : fd(other.fd) { other.fd = -1; }
-    ScopedFd& operator=(ScopedFd&& other) noexcept {
-        if (this != &other) {
-            if (fd >= 0) socket_close(fd);
-            fd = other.fd;
-            other.fd = -1;
-        }
-        return *this;
+    return false;
+}
+
+static bool send_all(int fd, const std::string& data, std::chrono::milliseconds timeout) {
+    const auto deadline = Clock::now() + timeout;
+    std::size_t off = 0;
+    while (off < data.size()) {
+        if (!wait_until_ready(fd, true, deadline)) return false;
+        const int length = static_cast<int>(std::min<std::size_t>(data.size() - off, 65536));
+#ifdef MSG_NOSIGNAL
+        const auto n = ::send(fd, data.data() + off, length, MSG_NOSIGNAL);
+#else
+        const auto n = ::send(fd, data.data() + off, length, 0);
+#endif
+        if (n < 0 && retry_io()) continue;
+        if (n <= 0) return false;
+        off += static_cast<std::size_t>(n);
     }
-    int release() noexcept {
-        const int owned_fd = fd;
-        fd = -1;
-        return owned_fd;
-    }
-};
+    return true;
+}
 
 static std::optional<std::size_t> parse_content_length(const std::unordered_map<std::string, std::string>& headers) {
     auto it = headers.find("content-length");
@@ -137,11 +165,45 @@ static std::optional<std::size_t> parse_content_length(const std::unordered_map<
 
 } // namespace
 
-/// 每连接写互斥（WebSocket 与 MCP SSE 订阅者共用同一形状）。
-/// 广播线程与该连接的会话线程经 shared_ptr 共享，
-/// 保证注销后仍在途的广播发送可以安全完成。
-struct StreamClientState {
-    std::mutex send_mutex;
+// Only the session worker touches its socket. Publishers enqueue immutable
+// frames, so a stale broadcast snapshot can never write to a reused descriptor.
+class StreamClientState {
+public:
+    explicit StreamClientState(std::size_t limit) : limit_(limit) {}
+
+    void enqueue(const std::shared_ptr<const std::string>& bytes) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (overflow_) return;
+        if (bytes->size() > limit_ - queued_ || outbox_.size() >= 1024) {
+            overflow_ = true;
+            return;
+        }
+        outbox_.push_back(bytes);
+        queued_ += bytes->size();
+    }
+
+    bool flush(int fd, std::chrono::milliseconds timeout) {
+        // Bound one turn so traffic in the other direction keeps flowing.
+        for (int count = 0; count < 32; ++count) {
+            std::shared_ptr<const std::string> item;
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (overflow_) return false;
+                if (outbox_.empty()) return true;
+                item = std::move(outbox_.front());
+                queued_ -= item->size();
+                outbox_.pop_front();
+            }
+            if (!send_all(fd, *item, timeout)) return false;
+        }
+        return true;
+    }
+
+private:
+    std::mutex mutex_;
+    std::size_t limit_, queued_ = 0;
+    bool overflow_ = false;
+    std::deque<std::shared_ptr<const std::string>> outbox_;
 };
 
 namespace {
@@ -304,6 +366,8 @@ JsonRpcServer::JsonRpcServer(falcon::DownloadEngine* engine,
       task_query_service_(engine ? std::make_unique<falcon::daemon::application::TaskQueryService>(
                                       *engine, storage)
                                 : nullptr),
+      task_files_(engine ? std::make_unique<falcon::TaskFileService>(
+          *engine, application::make_file_repository(*engine, storage)) : nullptr),
       config_(config),
       auth_secret_(config.secret),
       auth_allow_origin_all_(config.allow_origin_all),
@@ -327,7 +391,7 @@ void JsonRpcServer::set_swarm_share_handler(
 }
 
 void JsonRpcServer::set_trash_store(falcon::TrashStore* store) {
-    trash_store_ = store;
+    if (task_files_) task_files_->set_trash_store(store);
 }
 
 void JsonRpcServer::set_browse_service(BrowseService* service) {
@@ -380,13 +444,13 @@ namespace {
 /// swarm/pair/transfer/trash/connection 不在门内。
 std::optional<falcon::net::DeviceCapability> capability_for_method(
     const std::string& method) {
-    static const std::array<const char*, 20> kNasTaskOps = {
+    static const char* const kNasTaskOps[] = {
         "falcon.task.create",           "falcon.task.setPriority",
         "falcon.task.files",         "falcon.task.options",
         "falcon.task.sources",          "falcon.task.pause",
         "falcon.task.pauseAll",         "falcon.history.clear",
         "falcon.task.cancel",           "falcon.history.remove",
-        "falcon.task.active",       "falcon.task.get",
+        "falcon.task.active",       "falcon.task.get", "falcon.task.sync",
         "falcon.task.stopped",      "falcon.task.waiting",
         "falcon.task.resume",          "falcon.task.resumeAll",
         "falcon.moveTask",        "falcon.renameTask",
@@ -440,6 +504,9 @@ bool JsonRpcServer::start() {
         return true;
     }
 
+    if (!config_.max_connections || !config_.max_request_bytes ||
+        !config_.max_subscription_bytes || config_.request_timeout.count() <= 0 ||
+        config_.write_timeout.count() <= 0) return false;
     stop_requested_ = false;
     ensure_winsock_started();
 
@@ -489,7 +556,7 @@ bool JsonRpcServer::start() {
 
     if (::falcon::detail::inject_failure(
             ::falcon::detail::InjectPoint::RpcServerListen) ||
-        ::listen(listen_fd_, 128) < 0) {
+        ::listen(listen_fd_, 128) < 0 || !make_nonblocking(listen_fd_)) {
         FALCON_LOG_ERROR_STREAM("listen() failed: " << std::strerror(errno));
         socket_close(listen_fd_);
         listen_fd_ = -1;
@@ -501,7 +568,6 @@ bool JsonRpcServer::start() {
     event_bridge_->set_progress_interval(config_.progress_push_interval);
     engine_->add_listener(event_bridge_.get());
 
-    accept_thread_ = std::thread([this] { accept_loop(); });
     // 每次 start() 生成新的会话 id（falcon.daemon.session 返回值）
     {
         std::random_device rd;
@@ -511,6 +577,7 @@ bool JsonRpcServer::start() {
         oss << std::hex << std::setw(16) << std::setfill('0') << value;
         session_id_ = oss.str();
     }
+    accept_thread_ = std::thread([this] { accept_loop(); });
     FALCON_LOG_INFO_STREAM("JSON-RPC server listening on " << config_.bind_address << ":" << config_.listen_port);
     return true;
 }
@@ -524,77 +591,107 @@ void JsonRpcServer::stop() {
         event_bridge_->detach();
     }
 
-    // 唤醒阻塞在 recv 的 WebSocket 会话线程（长连接不会因 listen fd 关闭而断开）
-    std::vector<int> ws_fds;
     {
-        std::lock_guard<std::mutex> lock(ws_clients_mutex_);
-        ws_fds.reserve(ws_clients_.size());
-        for (const auto& [fd, state] : ws_clients_) {
-            ws_fds.push_back(fd);
-        }
+        // Closing and erasing also take this mutex. A descriptor cannot be
+        // recycled between taking the snapshot and issuing shutdown.
+        std::lock_guard<std::mutex> lock(worker_threads_mutex_);
+        for (const int fd : connections_) socket_shutdown(fd);
     }
-    for (int fd : ws_fds) {
-        socket_shutdown(fd);
-    }
-
-    // MCP SSE 流会话同样阻塞在 recv，单独唤醒
-    std::vector<int> sse_fds;
-    {
-        std::lock_guard<std::mutex> lock(sse_clients_mutex_);
-        sse_fds.reserve(sse_clients_.size());
-        for (const auto& [fd, state] : sse_clients_) {
-            sse_fds.push_back(fd);
-        }
-    }
-    for (int fd : sse_fds) {
-        socket_shutdown(fd);
-    }
-
+    connection_ready_.notify_all();
+    if (listen_fd_ >= 0) socket_shutdown(listen_fd_);
+    if (accept_thread_.joinable()) accept_thread_.join();
     if (listen_fd_ >= 0) {
-        socket_shutdown(listen_fd_);
         socket_close(listen_fd_);
         listen_fd_ = -1;
     }
-
-    if (accept_thread_.joinable()) {
-        accept_thread_.join();
-    }
-
     std::vector<std::thread> workers;
     {
         std::lock_guard<std::mutex> lock(worker_threads_mutex_);
         workers.swap(worker_threads_);
     }
-    for (auto& t : workers) {
-        if (t.joinable()) t.join();
-    }
-
-    // 会话线程已全部退出，注册表应已清空；兜底释放
+    for (auto& worker : workers) worker.join();
     event_bridge_.reset();
 }
 
+JsonRpcServer::ConnectionStats JsonRpcServer::connection_stats() const {
+    std::lock_guard<std::mutex> lock(worker_threads_mutex_);
+    return {connections_.size(), worker_threads_.size(), rejected_connections_};
+}
+
 void JsonRpcServer::accept_loop() {
-    while (!stop_requested_.load()) {
+    while (!stop_requested_) {
+        if (wait_socket(listen_fd_, false, 50) <= 0) continue;
         sockaddr_in client_addr{};
         socket_len_t len = sizeof(client_addr);
-        int client_fd = ::accept(listen_fd_, reinterpret_cast<sockaddr*>(&client_addr), &len);
-        if (client_fd < 0) {
-            if (stop_requested_.load()) break;
+        const int fd = ::accept(listen_fd_, reinterpret_cast<sockaddr*>(&client_addr), &len);
+        if (fd < 0) continue;
+        std::lock_guard<std::mutex> lock(worker_threads_mutex_);
+        if (stop_requested_ || connections_.size() >= config_.max_connections ||
+            !make_nonblocking(fd)) {
+            ++rejected_connections_;
+            socket_close(fd);
             continue;
         }
-
-        std::lock_guard<std::mutex> lock(worker_threads_mutex_);
-        worker_threads_.emplace_back([this, client_fd] { handle_connection(client_fd); });
+        try {
+            // Reuse workers for short connections. Grow only up to the
+            // observed high-water mark, bounded by max_connections.
+            if (connections_.size() == worker_threads_.size()) {
+                worker_threads_.emplace_back([this] { worker_loop(); });
+            }
+            connections_.insert(fd);
+            pending_connections_.push_back(fd);
+        } catch (const std::exception&) {
+            connections_.erase(fd);
+            ++rejected_connections_;
+            socket_close(fd);
+            continue;
+        }
+        connection_ready_.notify_one();
     }
 }
 
-static bool recv_into(int fd, std::string& buf, std::size_t want_at_least, std::size_t max_bytes) {
+void JsonRpcServer::worker_loop() {
+    std::unique_lock<std::mutex> lock(worker_threads_mutex_);
+    for (;;) {
+        connection_ready_.wait(lock, [this] {
+            return stop_requested_.load() || !pending_connections_.empty();
+        });
+        if (pending_connections_.empty()) return;
+        const int fd = pending_connections_.front();
+        pending_connections_.pop_front();
+        lock.unlock();
+        try {
+            if (!stop_requested_) handle_connection(fd);
+        } catch (const std::exception&) {
+            FALCON_LOG_WARN_STREAM("RPC request aborted");
+        } catch (...) {
+            FALCON_LOG_WARN_STREAM("RPC worker caught unknown exception");
+        }
+        {
+            std::lock_guard<std::mutex> ws(ws_clients_mutex_);
+            ws_clients_.erase(fd);
+        }
+        {
+            std::lock_guard<std::mutex> sse(sse_clients_mutex_);
+            sse_clients_.erase(fd);
+        }
+        lock.lock();
+        connections_.erase(fd);
+        socket_close(fd);
+    }
+}
+
+static bool recv_into(int fd, std::string& buf, std::size_t want_at_least,
+                      std::size_t max_bytes, Clock::time_point deadline) {
     while (buf.size() < want_at_least) {
         if (buf.size() >= max_bytes) {
             return false;
         }
         char tmp[4096];
-        recv_send_size_t n = ::recv(fd, tmp, sizeof(tmp), 0);
+        if (!wait_until_ready(fd, false, deadline)) return false;
+        const auto count = static_cast<int>(std::min(sizeof(tmp), max_bytes - buf.size()));
+        recv_send_size_t n = ::recv(fd, tmp, count, 0);
+        if (n < 0 && retry_io()) continue;
         if (n <= 0) {
             return false;
         }
@@ -603,16 +700,18 @@ static bool recv_into(int fd, std::string& buf, std::size_t want_at_least, std::
     return true;
 }
 
-static std::optional<JsonRpcServer::HttpRequest> read_http_request(int fd) {
+static std::optional<JsonRpcServer::HttpRequest> read_http_request(
+    int fd, const JsonRpcServerConfig& config) {
+    const auto deadline = Clock::now() + config.request_timeout;
     std::string buf;
-    if (!recv_into(fd, buf, 1, 1024 * 1024)) {
+    if (!recv_into(fd, buf, 1, 1024 * 1024, deadline)) {
         return std::nullopt;
     }
 
     const std::string sep = "\r\n\r\n";
     std::size_t header_end = buf.find(sep);
     while (header_end == std::string::npos) {
-        if (!recv_into(fd, buf, buf.size() + 1, 1024 * 1024)) {
+        if (!recv_into(fd, buf, buf.size() + 1, 1024 * 1024, deadline)) {
             return std::nullopt;
         }
         header_end = buf.find(sep);
@@ -649,36 +748,21 @@ static std::optional<JsonRpcServer::HttpRequest> read_http_request(int fd) {
     std::size_t content_length = 0;
     if (auto cl = parse_content_length(req.headers)) {
         content_length = *cl;
+        if (content_length > config.max_request_bytes ||
+            content_length > std::numeric_limits<std::size_t>::max() - body_start) return std::nullopt;
+    } else if (req.headers.count("content-length")) {
+        return std::nullopt;
     }
 
     const std::size_t already = buf.size() - body_start;
     if (already < content_length) {
-        if (!recv_into(fd, buf, body_start + content_length, 1024 * 1024 + content_length)) {
+        if (!recv_into(fd, buf, body_start + content_length, body_start + content_length, deadline)) {
             return std::nullopt;
         }
     }
 
     req.body = buf.substr(body_start, content_length);
     return req;
-}
-
-static bool send_all(int fd, const std::string& data) {
-    std::size_t off = 0;
-    while (off < data.size()) {
-        recv_send_size_t n = 0;
-#ifdef _WIN32
-        const auto remaining = static_cast<int>(data.size() - off);
-        n = ::send(fd, data.data() + off, remaining, 0);
-#else
-        const auto remaining = data.size() - off;
-        n = ::send(fd, data.data() + off, remaining, 0);
-#endif
-        if (n <= 0) {
-            return false;
-        }
-        off += static_cast<std::size_t>(n);
-    }
-    return true;
 }
 
 static std::string format_http_response(const JsonRpcServer::HttpResponse& resp) {
@@ -693,9 +777,7 @@ static std::string format_http_response(const JsonRpcServer::HttpResponse& resp)
 }
 
 void JsonRpcServer::handle_connection(int client_fd) {
-    ScopedFd fd(client_fd);
-
-    auto req = read_http_request(fd.fd);
+    auto req = read_http_request(client_fd, config_);
     if (!req) {
         return;
     }
@@ -703,7 +785,7 @@ void JsonRpcServer::handle_connection(int client_fd) {
     // WebSocket 升级：接管连接进入事件流会话循环（与 HTTP
     // JSON-RPC 同端口同路径，如 ws://host:6800/jsonrpc）
     if (is_websocket_upgrade(*req)) {
-        handle_websocket(fd.release(), *req);
+        handle_websocket(client_fd, *req);
         return;
     }
 
@@ -711,13 +793,13 @@ void JsonRpcServer::handle_connection(int client_fd) {
     // 与 WS 同端口不同路径；准入校验（403/401/404）在 handle_mcp_sse 内
     // 经 McpServer 完成，错误形状照常回发。
     if (config_.mcp_enabled && req->method == "GET" && req->path == "/mcp") {
-        handle_mcp_sse(fd.release(), *req);
+        handle_mcp_sse(client_fd, *req);
         return;
     }
 
     auto resp = handle_http_request(*req);
     const std::string out = format_http_response(resp);
-    send_all(fd.fd, out);
+    send_all(client_fd, out, config_.write_timeout);
 }
 
 bool JsonRpcServer::is_websocket_upgrade(const HttpRequest& req) const {
@@ -733,27 +815,17 @@ bool JsonRpcServer::is_websocket_upgrade(const HttpRequest& req) const {
 
 bool JsonRpcServer::ws_send_frame(int client_fd, std::uint8_t opcode,
                                   const std::string& payload) {
-    std::shared_ptr<StreamClientState> state;
-    {
-        std::lock_guard<std::mutex> lock(ws_clients_mutex_);
-        auto it = ws_clients_.find(client_fd);
-        if (it == ws_clients_.end()) return false;
-        state = it->second;
-    }
-    std::lock_guard<std::mutex> send_lock(state->send_mutex);
-    return send_all(client_fd, ws_encode_frame(opcode, payload));
+    return send_all(client_fd, ws_encode_frame(opcode, payload), config_.write_timeout);
 }
 
 void JsonRpcServer::handle_websocket(int client_fd, const HttpRequest& req) {
-    ScopedFd fd(client_fd);
-
     // 仅 /jsonrpc 与 / 提供 WebSocket 升级（与 HTTP JSON-RPC 端点一致）
     if (req.path != "/" && req.path != "/jsonrpc") {
         HttpResponse resp;
         resp.status_code = 404;
         resp.status_text = "Not Found";
         resp.body = R"({"error":"not found"})";
-        send_all(fd.fd, format_http_response(resp));
+        send_all(client_fd, format_http_response(resp), config_.write_timeout);
         return;
     }
 
@@ -769,33 +841,37 @@ void JsonRpcServer::handle_websocket(int client_fd, const HttpRequest& req) {
         oss << "Access-Control-Allow-Origin: *\r\n";
     }
     oss << "\r\n";
-    if (!send_all(fd.fd, oss.str())) {
+    if (!send_all(client_fd, oss.str(), config_.write_timeout)) {
         return;
     }
 
-    // 注册为订阅者；连接 fd 的注销统一由本线程完成（广播失败只 shutdown
-    // 唤醒本线程，避免跨线程 close 引发 fd 复用竞争）
-    auto state = std::make_shared<StreamClientState>();
+    // The worker unregisters the subscriber before closing the descriptor.
+    auto state = std::make_shared<StreamClientState>(config_.max_subscription_bytes);
     {
         std::lock_guard<std::mutex> lock(ws_clients_mutex_);
-        ws_clients_[fd.fd] = state;
+        ws_clients_[client_fd] = state;
     }
 
     WsFrameParser parser;
     bool disconnect = false;
+    std::optional<Clock::time_point> frame_deadline;
     char tmp[4096];
     while (!stop_requested_.load() && !disconnect) {
-        // 500ms 周期醒来检查 stop_requested_（不依赖 shutdown 唤醒的时序）
-        const int ready = wait_readable_ms(fd.fd, 500);
+        if (frame_deadline && Clock::now() >= *frame_deadline) break;
+        if (!state->flush(client_fd, config_.write_timeout)) break;
+        const int ready = wait_socket(client_fd, false, 20);
         if (ready == 0) continue;
         if (ready < 0) break;
-        recv_send_size_t n = ::recv(fd.fd, tmp, sizeof(tmp), 0);
+        recv_send_size_t n = ::recv(client_fd, tmp, sizeof(tmp), 0);
+        if (n < 0 && retry_io()) continue;
         if (n <= 0) break;
 
         parser.feed(tmp, static_cast<std::size_t>(n));
+        if (!parser.incomplete()) frame_deadline.reset();
+        else if (!frame_deadline) frame_deadline = Clock::now() + config_.request_timeout;
         if (parser.error()) {
             // 协议违规：按 RFC 6455 以 1002 关闭
-            ws_send_frame(fd.fd, WS_OP_CLOSE,
+            ws_send_frame(client_fd, WS_OP_CLOSE,
                           std::string("\x03\xEA", 2));
             break;
         }
@@ -807,20 +883,20 @@ void JsonRpcServer::handle_websocket(int client_fd, const HttpRequest& req) {
                     // WS 上的 JSON-RPC 与 HTTP 走同一分发路径（含 token
                     // 校验与 DDC-008b/008c 能力门）；设备身份以升级握手
                     // 请求头为准
-                    if (!ws_send_frame(fd.fd, WS_OP_TEXT,
+                    if (!ws_send_frame(client_fd, WS_OP_TEXT,
                                        handle_jsonrpc(msg.payload, ws_peer)
                                            .body)) {
                         disconnect = true;
                     }
                     break;
                 case WS_OP_PING:
-                    if (!ws_send_frame(fd.fd, WS_OP_PONG, msg.payload)) {
+                    if (!ws_send_frame(client_fd, WS_OP_PONG, msg.payload)) {
                         disconnect = true;
                     }
                     break;
                 case WS_OP_CLOSE:
                     // 回应关闭帧后结束会话
-                    ws_send_frame(fd.fd, WS_OP_CLOSE, msg.payload);
+                    ws_send_frame(client_fd, WS_OP_CLOSE, msg.payload);
                     disconnect = true;
                     break;
                 default:
@@ -830,15 +906,9 @@ void JsonRpcServer::handle_websocket(int client_fd, const HttpRequest& req) {
         }
     }
 
-    {
-        std::lock_guard<std::mutex> lock(ws_clients_mutex_);
-        ws_clients_.erase(fd.fd);
-    }
 }
 
 void JsonRpcServer::handle_mcp_sse(int client_fd, const HttpRequest& req) {
-    ScopedFd fd(client_fd);
-
     // 准入校验经 McpServer（与 POST/DELETE 同语义：未配 secret 403 /
     // Bearer 失败 401 / 会话缺失或过期 404）；错误形状照常回发
     McpServer::Request mreq;
@@ -857,7 +927,7 @@ void JsonRpcServer::handle_mcp_sse(int client_fd, const HttpRequest& req) {
         resp.headers["Server"] = "falcon-daemon";
         resp.headers["Content-Type"] = "application/json";
         resp.headers["Connection"] = "close";
-        send_all(fd.fd, format_http_response(resp));
+        send_all(client_fd, format_http_response(resp), config_.write_timeout);
         return;
     }
 
@@ -871,16 +941,15 @@ void JsonRpcServer::handle_mcp_sse(int client_fd, const HttpRequest& req) {
         oss << "Access-Control-Allow-Origin: *\r\n";
     }
     oss << "\r\n: falcon mcp stream\r\n\r\n";
-    if (!send_all(fd.fd, oss.str())) {
+    if (!send_all(client_fd, oss.str(), config_.write_timeout)) {
         return;
     }
 
-    // 注册为订阅者；连接 fd 的注销统一由本线程完成（广播失败只 shutdown
-    // 唤醒本线程，避免跨线程 close 引发 fd 复用竞争）——与 WS 会话同一纪律
-    auto state = std::make_shared<StreamClientState>();
+    // The worker unregisters the subscriber before closing the descriptor.
+    auto state = std::make_shared<StreamClientState>(config_.max_subscription_bytes);
     {
         std::lock_guard<std::mutex> lock(sse_clients_mutex_);
-        sse_clients_[fd.fd] = state;
+        sse_clients_[client_fd] = state;
     }
 
     // SSE 是单向流：客户端协议上不发送数据。阻塞 recv 只为感知对端
@@ -888,18 +957,15 @@ void JsonRpcServer::handle_mcp_sse(int client_fd, const HttpRequest& req) {
     // 字节忽略。
     char tmp[256];
     while (!stop_requested_.load()) {
-        // 500ms 周期醒来检查 stop_requested_
-        const int ready = wait_readable_ms(fd.fd, 500);
+        if (!state->flush(client_fd, config_.write_timeout)) break;
+        const int ready = wait_socket(client_fd, false, 20);
         if (ready == 0) continue;
         if (ready < 0) break;
-        recv_send_size_t n = ::recv(fd.fd, tmp, sizeof(tmp), 0);
+        recv_send_size_t n = ::recv(client_fd, tmp, sizeof(tmp), 0);
+        if (n < 0 && retry_io()) continue;
         if (n <= 0) break;
     }
 
-    {
-        std::lock_guard<std::mutex> lock(sse_clients_mutex_);
-        sse_clients_.erase(fd.fd);
-    }
 }
 
 void JsonRpcServer::broadcast_notification(const std::string& method,
@@ -913,35 +979,16 @@ void JsonRpcServer::broadcast_notification(const std::string& method,
     body += params_json;
     body += "}";
 
-    const std::string frame = ws_encode_frame(WS_OP_TEXT, body);
-    // SSE 帧：同一 JSON-RPC 通知信封装进 data 行
-    const std::string sse_line = "data: " + body + "\n\n";
-
-    // 快照后逐连接发送，避免持注册锁做 I/O
-    std::vector<std::pair<int, std::shared_ptr<StreamClientState>>> snapshot;
+    const auto frame = std::make_shared<const std::string>(ws_encode_frame(WS_OP_TEXT, body));
+    const auto line = std::make_shared<const std::string>("data: " + body + "\n\n");
+    // Enqueue only. The subscriber's worker owns all socket I/O.
     {
         std::lock_guard<std::mutex> lock(ws_clients_mutex_);
-        snapshot.assign(ws_clients_.begin(), ws_clients_.end());
+        for (const auto& client : ws_clients_) client.second->enqueue(frame);
     }
-    for (const auto& [fd, state] : snapshot) {
-        std::lock_guard<std::mutex> send_lock(state->send_mutex);
-        if (!send_all(fd, frame)) {
-            // 发送失败说明对端已断：shutdown 唤醒阻塞在 recv 的会话线程，
-            // 由其完成注销与 fd 关闭
-            socket_shutdown(fd);
-        }
-    }
-
-    std::vector<std::pair<int, std::shared_ptr<StreamClientState>>> sse_snapshot;
     {
         std::lock_guard<std::mutex> lock(sse_clients_mutex_);
-        sse_snapshot.assign(sse_clients_.begin(), sse_clients_.end());
-    }
-    for (const auto& [fd, state] : sse_snapshot) {
-        std::lock_guard<std::mutex> send_lock(state->send_mutex);
-        if (!send_all(fd, sse_line)) {
-            socket_shutdown(fd);
-        }
+        for (const auto& client : sse_clients_) client.second->enqueue(line);
     }
 }
 

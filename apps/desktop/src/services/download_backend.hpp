@@ -43,8 +43,7 @@ public:
     virtual bool pause_task(falcon::TaskId id) = 0;
     virtual bool resume_task(falcon::TaskId id) = 0;
     /// 取消活动/暂停中的任务（回收到终态，使 remove_task 可以移除）。
-    /// 仅进程内后端支持；默认实现为无操作（daemon 的 falcon.task.cancel
-    /// 本就对活动任务生效，无需此步）。
+    /// 两种标准后端都支持取消。取消后任务保留在历史中，再次移除删除记录。
     virtual bool cancel_task(falcon::TaskId id) {
         (void)id;
         return false;
@@ -107,10 +106,9 @@ public:
         return "move is not supported by this backend";
     }
 
-    // ---- 回收站（todo UI-DL-011，可选能力）：daemon 后端经 falcon.trash*
-    // 族 RPC 操作 daemon 所在机器的暂存区；进程内后端不支持（false/空
-    // 缺省），DownloadService 相应走本地 trash_store_ 路径
-    /// 远端回收站是否可用（决定 service 的路由分支）
+    /// In-process adapters borrow the service-owned trash store until stop.
+    /// Remote adapters keep all mutations on the daemon host.
+    virtual void set_local_trash_store(falcon::TrashStore*) {}
     virtual bool trash_available() { return false; }
     /// 软删除：daemon 侧取消（如活动）+ 移除任务 + 成品移入回收站 +
     /// 记录删除。false = 失败（任务仍在列表，可重试）。

@@ -7,9 +7,9 @@
  */
 
 #include "cloud_page.hpp"
-#include "../services/storage_service.hpp"
-#include "../utils/icon_utils.hpp"
-#include "../utils/elevation.hpp"
+#include "services/storage_service.hpp"
+#include "utils/icon_utils.hpp"
+#include "utils/elevation.hpp"
 #include <falcon/storage/resource_browser.hpp>
 #include <falcon/storage/storage_presets.hpp>
 

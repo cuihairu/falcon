@@ -35,6 +35,7 @@ DownloadService::DownloadService(std::unique_ptr<IDownloadBackend> backend,
 {
     if (!trash_dir.empty()) {
         trash_store_ = std::make_unique<TrashStore>(std::move(trash_dir));
+        backend_->set_local_trash_store(trash_store_.get());
     }
 }
 
@@ -45,6 +46,7 @@ DownloadService::~DownloadService()
     // 销毁，必须保证此后后端线程不再进入 request_refresh）。
     // set_wake_callback 返回后保证无在途调用。
     backend_->set_wake_callback({});
+    backend_->set_local_trash_store(nullptr);
 }
 
 void DownloadService::start(int poll_interval_ms)

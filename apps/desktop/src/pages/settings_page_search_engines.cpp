@@ -7,9 +7,9 @@
 
 #include "settings_page.hpp"
 
-#include "../dialogs/search_engine_dialog.hpp"
-#include "../services/search_engine_catalog.hpp"
-#include "../widgets/ui_components.hpp"
+#include "dialogs/search_engine_dialog.hpp"
+#include "services/search_engine_catalog.hpp"
+#include "widgets/ui_components.hpp"
 
 #include <QFontMetrics>
 #include <QFrame>

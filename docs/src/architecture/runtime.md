@@ -1,92 +1,44 @@
 # 运行时入口
 
-Falcon 的核心能力通过多个入口暴露。不同入口共享 `DownloadEngine`、协议处理器和事件系统，但各自负责不同的交互方式。
+Falcon 通过 CLI、daemon 和桌面应用提供不同交互入口。需要本机下载时，这些入口可以使用相同的 C++ 下载引擎工厂；远程桌面模式由 daemon 所在主机执行任务，桌面端经 RPC 访问远端状态。具体服务是否启动取决于构建和运行配置。
 
 ## CLI
 
-`falcon-cli` 面向命令行下载场景。
-
-主要职责：
-
-- 解析命令行参数和配置文件。
-- 创建 `DownloadEngine` 和 `DownloadOptions`。
-- 通过 `IEventListener` 渲染单任务或多任务进度。
-- 处理 `SIGINT`/`SIGTERM`，中断时调用 `cancel_all()`。
-- 支持批量 URL、代理、输出目录、并发数等常用选项。
-
-CLI 不直接实现协议下载逻辑，而是把 URL 和选项交给核心引擎。
+`falcon-cli` 解析命令行参数与配置，构造下载任务并调用引擎。终端进度和信号处理属于 CLI；协议实现不直接负责终端输出。
 
 ## Daemon
 
-`falcon-daemon` 面向后台运行和远程控制。
-
-主要组件：
-
-| 组件 | 职责 |
-|------|------|
-| `DaemonManager` | 跨平台守护化、PID 文件、信号处理、Windows Service 支持 |
-| `TaskStorage` | 任务存储和恢复 |
-| `JsonRpcServer` | 通过 HTTP JSON-RPC 接收控制请求 |
-| `XmlRpcServer` | 兼容 XML-RPC 控制接口 |
-| `WebSocketServer` | 推送或实时交互能力 |
-
-Daemon 持有 `DownloadEngine`，RPC 层只负责协议解析、权限校验和方法分发。具体下载仍由 core/protocols 完成。
+`falcon-daemon` 持有下载引擎，并可提供任务持久化、HTTP JSON-RPC、WebSocket 事件和 MCP 等入口。RPC 负责认证、请求校验、方法分发及结果映射；文件传输仍由 daemon 主机上的下载引擎与协议实现执行。存储或扩展服务并非所有部署都必须开启。
 
 ## Desktop
 
-`apps/desktop` 是 Qt6 桌面应用。
-
-主要职责：
-
-- 管理主窗口、侧边栏、顶部栏、状态栏和页面栈。
-- 通过 `DownloadPage` 展示任务列表和进度。
-- 通过 `SettingsPage` 管理运行时设置。
-- 监听剪贴板 URL，并弹出添加下载对话框。
-- 提供系统托盘、主题切换和窗口控制。
-- 启动本地 IPC 服务接收浏览器扩展请求。
-
-桌面端的 `MainWindow` 实现了 `IEventListener`，从下载引擎接收事件后更新 UI。由于事件可能来自非 UI 线程，UI 更新需要遵守 Qt 线程模型。
+`apps/desktop` 使用 Qt 展示任务和配置，并通过 backend 访问任务。local backend 在桌面进程内访问本地引擎；remote backend 访问远程 daemon，任务执行和输出文件由远端主机管理。界面层负责把后台通知安全地切回 Qt UI 线程。
 
 ## Browser Extension
 
-浏览器扩展位于 `apps/browser_extension`。
-
-设计定位：
-
-- 在浏览器侧捕获或提交下载 URL。
-- 通过本地 HTTP/IPC 发送给桌面端。
-- 不直接链接 C++ 库，也不承担下载调度。
-
-典型链路：
+`apps/browser_extension` 捕获或提交浏览器中的下载请求，按配置通过桌面 IPC 的 `/v1/add` 或直接通过 Daemon JSON-RPC 的 `falcon.task.create` 提交。扩展本身不链接 C++ 下载库，也不负责传输调度。
 
 ```text
-Browser Extension
-  |
-  | 本地 IPC/HTTP
-  v
-Desktop HttpIpcServer
-  |
-  | 转换为 IncomingDownloadRequest
-  v
-MainWindow / DownloadPage
-  |
-  | add_task + start_task
-  v
-DownloadEngine
+Browser Extension → Desktop IPC → Desktop → 所选下载后端
+Browser Extension → Daemon JSON-RPC → Daemon engine
 ```
+
+## 任务生命周期
+
+1. 宿主通过 `DownloadEngine::add_task()` 创建任务；调用 `start_task(id)` 后才提交执行。
+2. core 根据 URL 从已注册协议中选择实现，并由协议创建本次执行所用的 `TransferSession`。
+3. Scheduler 管理执行工作；会话通过受约束的输出、预算、取消和事件接口与 core 协作。
+4. RPC、UI 和 CLI 将核心状态映射为各自的表示。daemon 持久化和恢复由服务层编排，不由协议 handler 负责。
+
+原生会话创建失败会作为任务执行失败处理。旧 handler API 仍在公共接口中供兼容使用，但 TaskManager 不会静默回退到旧下载入口。
 
 ## 入口选择
 
-| 场景 | 推荐入口 |
-|------|----------|
-| 脚本、CI、服务器一次性下载 | CLI |
-| 长期后台运行、远程控制、RPC 集成 | Daemon |
-| 桌面交互、剪贴板监听、浏览器集成 | Desktop |
-| 在其他 C++ 程序内复用下载能力 | 直接链接 `Falcon::core` 和所需能力库 |
+| 用途 | 入口 |
+|---|---|
+| 脚本或交互式命令行下载 | CLI |
+| 后台任务、远程控制或服务集成 | Daemon RPC |
+| 桌面交互与浏览器请求接管 | Desktop + Browser Extension |
+| C++ 产品复用下载能力 | `Falcon::download`，或按需组合 core/protocols |
 
-## 横切关注点
-
-- 配置：应用层负责读取和保存配置，核心层只接收明确的 `EngineConfig` 和 `DownloadOptions`。
-- 日志：核心和协议层可以记录运行日志，但不决定用户界面呈现。
-- 错误：核心/协议层抛异常或发事件，上层入口负责转成终端输出、RPC 错误或 UI 提示。
-- 并发：任务并发由 `TaskManager` 控制，协议内部可以实现连接级并发，但应尊重 `DownloadOptions` 和全局限制。
+Falcon 当前公开下载库是 C++ API。移动端语言绑定、iOS/Android/HarmonyOS 系统后台传输适配、SDK 功能策略层和播放器随机读取数据源属于规划；现有库边界有助于后续适配，但不等于这些平台已支持。

@@ -32,9 +32,9 @@
 
 #ifdef FALCON_HAS_SQLITE3
 #include "storage/task_storage.hpp"
-#include "storage/task_storage_listener.hpp"
-#include <falcon/task_files/trash_store.hpp>
+#include "storage/task_checkpoint_writer.hpp"
 #endif
+#include <falcon/task_files/trash_store.hpp>
 
 #include <atomic>
 #include <cstdlib>
@@ -356,23 +356,13 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        // Create download engine
-        auto engine_owner = falcon::create_download_engine();
-        falcon::DownloadEngine& engine = *engine_owner;
-
-        // 应用配置文件的下载参数（引擎运行时可调，SIGHUP 重载同样走这里）
-        if (download_config.max_concurrent_tasks) {
-            engine.set_max_concurrent_tasks(*download_config.max_concurrent_tasks);
-        }
-        if (download_config.max_overall_speed_limit) {
-            engine.set_global_speed_limit(*download_config.max_overall_speed_limit);
-        }
-
-        // HTTP 数据面统一走 V1（libcurl）；任务恢复沿用同一续传布局。
-
+#ifdef FALCON_HAS_SQLITE3
+        // Segment-store callbacks can outlive the RPC server during unwinding.
+        std::unique_ptr<falcon::daemon::TaskStorage> task_storage;
+#endif
+        falcon::EngineConfig engine_config;
         // Initialize task storage if SQLite3 is available
 #ifdef FALCON_HAS_SQLITE3
-        std::unique_ptr<falcon::daemon::TaskStorage> task_storage;
         falcon::daemon::TaskStorageConfig storage_config;
         if (task_db_path.empty()) {
             storage_config.db_path = falcon::daemon::get_default_config_dir() + "/tasks.db";
@@ -389,15 +379,31 @@ int main(int argc, char* argv[]) {
         }
 
         task_storage = std::make_unique<falcon::daemon::TaskStorage>(storage_config);
+        std::shared_ptr<falcon::daemon::TaskCheckpointWriter> checkpoints;
         if (task_storage->initialize()) {
-            FALCON_LOG_INFO_STREAM("Task storage initialized: " << task_storage->get_db_path());
+            checkpoints = std::make_shared<falcon::daemon::TaskCheckpointWriter>(*task_storage);
+            engine_config.checkpoint_sink = checkpoints;
+        } else {
+            FALCON_LOG_WARN_STREAM("Failed to initialize task storage: " << task_storage->get_last_error());
+            task_storage.reset();
+        }
+#endif
+        // Create download engine
+        auto engine_owner = falcon::create_download_engine(engine_config);
+        falcon::DownloadEngine& engine = *engine_owner;
 
-            // 引擎任务 id 计数器越过持久化记录的最大 id：RPC 按任务 id 写库，
-            // 若重启后计数器从 1 重新开始，新任务会改写同 id 的历史记录
-            if (auto max_id = task_storage->get_max_task_id()) {
-                engine.set_next_task_id(*max_id);
-            }
+        // 应用配置文件的下载参数（引擎运行时可调，SIGHUP 重载同样走这里）
+        if (download_config.max_concurrent_tasks) {
+            engine.set_max_concurrent_tasks(*download_config.max_concurrent_tasks);
+        }
+        if (download_config.max_overall_speed_limit) {
+            engine.set_global_speed_limit(*download_config.max_overall_speed_limit);
+        }
 
+        // HTTP 数据面统一走 V1（libcurl）；任务恢复沿用同一续传布局。
+
+#ifdef FALCON_HAS_SQLITE3
+        if (task_storage) {
             // P2SP-S3-2 分片位图接缝（p2sp-segmented-pull.md §4）：protocols 层
             // 不链 daemon 存储（依赖方向单向），位图落库经此接缝反注册到
             // TaskStorage。任务键 = 数值 TaskId 的字符串形态（恢复的任务保留
@@ -431,41 +437,7 @@ int main(int argc, char* argv[]) {
                 };
             engine.set_segment_bitmap_store(std::move(segment_store));
 
-            falcon::daemon::TaskRecoveryService recovery(engine, *task_storage);
-            const auto result = recovery.recover();
-            FALCON_LOG_INFO_STREAM("Task recovery: " << result.restored << "/"
-                << result.stored << " restored, " << result.terminal_skipped
-                << " terminal skipped, " << result.started << " restarted, "
-                << result.paused << " paused");
-            for (const auto id : result.restore_failures) {
-                FALCON_LOG_WARN_STREAM("Could not restore persisted task " << id);
-            }
-            for (const auto id : result.start_failures) {
-                FALCON_LOG_WARN_STREAM("Could not restart persisted task " << id);
-            }
-        } else {
-            FALCON_LOG_WARN_STREAM("Failed to initialize task storage: " << task_storage->get_last_error());
-            task_storage.reset();
         }
-
-        // 持久化监听器：状态变更实时落库，进度按 1 秒节流落库。
-        // 声明在 task_storage 之后，逆序析构时先于 storage 销毁。
-        std::unique_ptr<falcon::daemon::TaskStorageListener> task_listener;
-        if (task_storage) {
-            task_listener = std::make_unique<falcon::daemon::TaskStorageListener>(task_storage.get());
-            engine.add_listener(task_listener.get());
-        }
-
-        // 事件分发器以裸指针持有监听者且 worker 线程存活到引擎析构，
-        // 摘除是注册方责任：监听者对象先死而引擎后死时，引擎停机派发的
-        // 尾部事件会回调悬垂指针（停机事件密度下实测 SIGSEGV）。RAII
-        // 覆盖全部退出路径（正常停机/RPC 启动失败/异常）；未注册时为
-        // nullptr，remove_listener 对空指针安全
-        struct ListenerDetacher {
-            falcon::DownloadEngine& engine;
-            falcon::IEventListener* listener;
-            ~ListenerDetacher() { engine.remove_listener(listener); }
-        } listener_detacher{engine, task_listener.get()};
 #else
         FALCON_LOG_INFO_STREAM("Task persistence disabled (SQLite3 not available)");
 #endif
@@ -600,24 +572,51 @@ int main(int argc, char* argv[]) {
             return true;
         };
 
+#ifdef FALCON_HAS_SQLITE3
+        // A session can finish inside the first scheduler turn. Register all
+        // listeners, bitmap stores and optional source providers before that.
+        if (task_storage) {
+            falcon::daemon::TaskRecoveryService recovery(engine, *task_storage);
+            auto result = recovery.restore();
+            recovery.schedule(result);
+            FALCON_LOG_INFO_STREAM("Task recovery: " << result.restored << "/"
+                << result.stored << " restored, " << result.terminal_skipped
+                << " terminal skipped, " << result.started << " restarted, "
+                << result.paused << " paused");
+            for (const auto id : result.unresolved_files) {
+                FALCON_LOG_ERROR_STREAM("Inspect task_file_operations for task " << id
+                    << " and reconcile its source and target before restarting");
+            }
+            for (const auto id : result.restore_failures) {
+                FALCON_LOG_WARN_STREAM("Could not restore persisted task " << id);
+            }
+            for (const auto id : result.start_failures) {
+                FALCON_LOG_WARN_STREAM("Could not restart persisted task " << id);
+            }
+        }
+#endif
+
         // 停机排水：暂停（而非取消）所有任务并等待引擎安静。
         // 取消会把任务落库为 Cancelled 导致重启后不再恢复；
         // 暂停则让未完成任务以可恢复状态（Paused/Downloading）入库。
         auto drain_engine = [&engine]() {
             FALCON_LOG_INFO_STREAM("Shutting down...");
-            engine.pause_all();
-            for (int i = 0; i < 50 && engine.get_active_task_count() > 0; ++i) {
-                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            for (const auto id : engine.drain_for_shutdown(std::chrono::seconds(5))) {
+                FALCON_LOG_ERROR_STREAM("Task " << id
+                    << " still unwinding at shutdown deadline. Check the saved bytes before resuming.");
             }
-            // 活动任务归零后再收尾，避免进程退出留在未完成状态。
         };
 
 #ifdef FALCON_HAS_SQLITE3
-        // shutdown() 返回后监听器不再访问 storage，之后可安全析构 task_storage。
-        // 坏库降级路径 task_storage 已 reset，listener 未创建，停机回调必须判空
-        // ——否则空 unique_ptr 裸调 shutdown() 使 daemon 停机挂死/崩溃
-        auto stop_persistence = [&task_listener]() {
-            if (task_listener) task_listener->shutdown();
+        auto stop_persistence = [&checkpoints]() {
+            if (!checkpoints) return;
+            if (!checkpoints->drain(std::chrono::seconds(5))) {
+                FALCON_LOG_ERROR_STREAM("Incomplete persistence. Check the task database before restart.");
+                for (const auto id : checkpoints->outstanding()) {
+                    FALCON_LOG_ERROR_STREAM("Check task " << id << " against its last durable checkpoint");
+                }
+            }
+            checkpoints->shutdown();
         };
 #else
         auto stop_persistence = []() {};
@@ -674,7 +673,13 @@ int main(int argc, char* argv[]) {
                 : search_config.engines_path;
             search_service =
                 std::make_unique<falcon::daemon::rpc::SearchService>(
-                    engines_path, task_storage.get(), &browse_service);
+                    engines_path,
+#ifdef FALCON_HAS_SQLITE3
+                    task_storage.get(),
+#else
+                    nullptr,
+#endif
+                    &browse_service);
         }
 
         // Web 端设备配对（todo NAS-012）：配对码会话 + 已配对设备台账

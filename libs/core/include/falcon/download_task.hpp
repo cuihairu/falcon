@@ -46,6 +46,14 @@ struct TaskSnapshot {
     std::optional<VerificationInfo> verification;
 };
 
+/// Called in task mutation order. Only enqueue the owned value here. The
+/// callback must not re-enter the engine, perform I/O, or wait for a consumer.
+class ITaskCheckpointSink {
+public:
+    virtual ~ITaskCheckpointSink() = default;
+    virtual void enqueue(TaskSnapshot snapshot, bool progress_only) noexcept = 0;
+};
+
 /// Download task class representing a single download operation
 class DownloadTask : public std::enable_shared_from_this<DownloadTask> {
 public:
@@ -223,11 +231,20 @@ public:
     /// Set event listener
     void set_listener(IEventListener* listener);
 
+    /// Bind before publishing a new task to its host.
+    void bind_checkpoint_sink(const std::shared_ptr<ITaskCheckpointSink>& sink,
+                              const NodeId& node);
+    /// Only valid on a newly reconstructed, unstarted task.
+    bool restore_checkpoint(const TaskSnapshot& snapshot);
+
     /// Update task status (internal)
     void set_status(TaskStatus new_status);
 
     /// Start a new execution attempt and return its generation token.
     [[nodiscard]] TaskGeneration begin_attempt();
+    /// Atomically claim a queued task. A concurrent pause/cancel owns the
+    /// transition if it got to the task first.
+    bool begin_scheduled_attempt(TaskGeneration& generation);
     [[nodiscard]] TaskGeneration generation() const;
 
     /// Generation-aware callback entry points. Stale attempts return false.
@@ -265,6 +282,10 @@ public:
     [[nodiscard]] TaskSnapshot snapshot(const NodeId& node_id) const;
 
 private:
+    TaskSnapshot snapshot_locked(const NodeId& node) const;
+    void checkpoint_locked(bool progress_only = false) const;
+    std::weak_ptr<ITaskCheckpointSink> checkpoint_sink_;
+    NodeId checkpoint_node_;
     TaskId id_;
     std::string url_;
     DownloadOptions options_;
@@ -276,6 +297,8 @@ private:
     std::atomic<Bytes> downloaded_bytes_{0};
     std::atomic<BytesPerSecond> current_speed_{0};
     std::atomic<TaskPriority> priority_{TaskPriority::Normal};
+    bool between_attempts_ = false;
+    bool restored_ = false;
     TaskGeneration generation_ = 0; // guarded by mutex_
     std::uint64_t revision_ = 0;    // guarded by mutex_
 

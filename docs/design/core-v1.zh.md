@@ -94,8 +94,8 @@
 | 范围 | 当前基础 | 首版调整 |
 |---|---|---|
 | 桌面导航 | [设置页](../../apps/desktop/src/pages/settings_page_sections.cpp)有独立显示开关 | 用有效会话控制账号分组。隔空传送保留在跨设备入口，登录后增加好友目标 |
-| 已配对设备 | [设备组](../../libs/protocols/include/falcon/protocols/net/device_group.hpp)独立记录成员 | 登录或退出不改变组、授权、同步开关和游标。禁止批量绑定或上传配对表 |
-| 设备身份 | [现有设备 ID](../../libs/protocols/include/falcon/protocols/net/device_id.hpp)优先从硬件派生 | 新配置使用随机密钥。身份失效时重新配对。登录或换号不得静默替换密钥 |
+| 已配对设备 | [设备组](../../libs/connects/include/falcon/connects/group.hpp)独立记录成员 | 登录或退出不改变组、授权、同步开关和游标。禁止批量绑定或上传配对表 |
+| 设备身份 | [现有设备 ID](../../libs/connects/include/falcon/connects/identity.hpp)优先从硬件派生 | 新配置使用随机密钥。身份失效时重新配对。登录或换号不得静默替换密钥 |
 | 账号服务 | [账号接口](account-service.md)与[桌面客户端](../../apps/desktop/src/services/account_client.hpp) | 保留已有账号、好友和显式绑定。注册默认关闭，设备清单与会话分开查询 |
 
 详细流程见[跨设备与同步](function-plans/03-devices.zh.md#f09)和[账号与分享](function-plans/05-social.zh.md#f16)。尚需单独确定同一设备能否绑定多个账号和离线撤销冲突处理。换号不得隐式转移或新增绑定。

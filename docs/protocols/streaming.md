@@ -34,17 +34,17 @@ falcon-cli "https://example.com/playlist.m3u8" \
 The current public headers do not expose `HlsOptions` / `DashOptions` as stable APIs, so the conservative approach is the unified download entry point:
 
 ```cpp
-#include <falcon/download_engine.hpp>
+#include <falcon/download.hpp>
 #include <falcon/download_options.hpp>
 
 int main() {
-    falcon::DownloadEngine engine;
+    auto engine = falcon::create_download_engine();
 
     falcon::DownloadOptions options;
     options.output_filename = "video.mp4";
     options.headers["Authorization"] = "Bearer TOKEN";
 
-    auto task = engine.add_task(
+    auto task = engine->add_task(
         "https://example.com/playlist.m3u8",
         options
     );
@@ -53,7 +53,7 @@ int main() {
         return 1;
     }
 
-    engine.start_task(task->id());
+    engine->start_task(task->id());
     task->wait();
     return 0;
 }

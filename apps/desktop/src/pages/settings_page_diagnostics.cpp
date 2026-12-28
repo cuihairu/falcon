@@ -1,8 +1,8 @@
 #include "settings_page.hpp"
 
-#include "../widgets/ui_components.hpp"
+#include "widgets/ui_components.hpp"
 
-#include "../services/diagnostics_store.hpp"
+#include "services/diagnostics_store.hpp"
 
 #include <QAbstractItemView>
 #include <QCheckBox>

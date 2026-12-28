@@ -17,8 +17,8 @@
 #include <QGridLayout>
 #include <QSharedPointer>
 
-#include "../services/search_engine_catalog.hpp"
-#include "../services/search_service.hpp"
+#include "services/search_engine_catalog.hpp"
+#include "services/search_service.hpp"
 
 namespace falcon::desktop {
 

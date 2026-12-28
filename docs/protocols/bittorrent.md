@@ -1,6 +1,6 @@
 # BitTorrent Protocol
 
-The Falcon codebase includes a BitTorrent plugin that handles magnet links and `.torrent` files. libtorrent owns the data plane, and the top-level CMake build enables the plugin by default (it degrades gracefully with a WARNING when libtorrent is missing).
+The Falcon codebase includes a BitTorrent handler for magnet links and `.torrent` files. The root CMake build enables it by default and requires OpenSSL. When libtorrent-rasterbar is found, the handler uses it for the data plane; without it, CMake reports a limited fallback. The fallback is not feature-equivalent to the libtorrent backend.
 
 ## Enabling the plugin
 
@@ -36,16 +36,16 @@ falcon-cli "file:///path/to/file.torrent"
 The public headers do not currently expose `BittorrentOptions` as a stable API, so use the unified download entry point:
 
 ```cpp
-#include <falcon/download_engine.hpp>
+#include <falcon/download.hpp>
 #include <falcon/download_options.hpp>
 
 int main() {
-    falcon::DownloadEngine engine;
+    auto engine = falcon::create_download_engine();
 
     falcon::DownloadOptions options;
     options.output_directory = "./downloads";
 
-    auto task = engine.add_task(
+    auto task = engine->add_task(
         "magnet:?xt=urn:btih:HASH&dn=Example",
         options
     );
@@ -54,7 +54,7 @@ int main() {
         return 1;
     }
 
-    engine.start_task(task->id());
+    engine->start_task(task->id());
     task->wait();
     return 0;
 }

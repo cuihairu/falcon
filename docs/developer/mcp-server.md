@@ -142,12 +142,12 @@ RPC methods; the MCP layer is a **thin adapter** and writes no new business logi
 | Tool | Parameters (key points) | Return key points | Mapping |
 |---|---|---|---|
 | `falcon_add_download` | `urls[]` (required), `output_dir?`, `filename?`, `options?` (a whitelist of Falcon keys such as proxy/limit/retry/seed) | `gid`, `task_id` | `falcon.task.create` |
-| `falcon_list_tasks` | `status?` (active/waiting/stopped/all), `offset?`, `limit?` | Snapshot array (gid/status/progress/speed/size/output path) | `tellActive`+`tellWaiting`+`tellStopped` aggregation |
-| `falcon_get_task` | `gid` (required), `keys?` | Full snapshot of a single task (including BT seeding extension fields) | `falcon.task.get` |
+| `falcon_list_tasks` | `status?` (active/waiting/stopped/all), `offset?`, `limit?` | Snapshot array (gid/status/progress/speed/size/output path) | `falcon.task.active`+`falcon.task.waiting`+`falcon.task.stopped` aggregation |
+| `falcon_get_task` | `gid` (required) | Full snapshot of a single task (including BT seeding extension fields) | `falcon.task.get` |
 | `falcon_pause_task` | `gid` | `gid` | `falcon.task.pause` |
 | `falcon_resume_task` | `gid` | `gid` | `falcon.task.resume` |
 | `falcon_remove_task` | gid | gid | falcon.task.cancel |
-| `falcon_pause_all` / `falcon_resume_all` | none | `OK` | `pauseAll`/`unpauseAll` |
+| `falcon_pause_all` / `falcon_resume_all` | none | `OK` | `falcon.task.pauseAll`/`falcon.task.resumeAll` |
 | `falcon_get_global_stats` | none | Active/waiting/paused counts, upload/download speed | `falcon.daemon.stats` |
 | `falcon_get_task_files` | `gid` | File list (path/length/completed portion) | `falcon.task.files` |
 
@@ -155,7 +155,7 @@ Phase 2 additions (dependent on Phase 1 stabilizing; not in the first batch):
 
 | Tool | Description | Mapping |
 |---|---|---|
-| `falcon_set_global_option` / `falcon_get_global_option` | Global speed limit/concurrency etc. | `changeGlobalOption`/`getGlobalOption` (**implemented, 2026-10-08 increment 1**: the key whitelist is not duplicated at the MCP layer; daemon-side business errors are mapped through isError) |
+| `falcon_set_global_option` / `falcon_get_global_option` | Global speed limit/concurrency etc. | `falcon.daemon.configure`/`falcon.daemon.options` (**implemented, 2026-10-08 increment 1**: the key whitelist is not duplicated at the MCP layer; daemon-side business errors are mapped through isError) |
 | `falcon_stop_seeding` | Manually stop BT seeding | `falcon.stopSeeding` (**implemented, 2026-10-08 increment 1**: code 1/2 → isError) |
 | `falcon_pair_start` / `falcon_pair_status` / `falcon_pair_enter` | Pairing: issue a one-time code / read session + device ledger / enter the peer's code (+ peer RPC base URL) | `falcon.pairStart` / `falcon.pairStatus` / `falcon.pairEnter` (**implemented, 2026-12-05 DDC-005c**: thin pass-through; business errors `-32000`/`-32602` surface as isError with the identical code and message as direct JSON-RPC) |
 | `falcon_connection_status` / `falcon_connection_probe` | Device connection: per-device state (online direct/relay/offline) with optional `device_id` filter / UDP echo probe of `host:port` | `falcon.connectionStatus` / `falcon.connectionProbe` (**implemented, 2026-12-05 DDC-005c**) |
@@ -274,8 +274,8 @@ disclosed honestly (everything not listed matches item by item):
 - **Protocol version**: supports `2025-06-18` (default) and `2025-03-26`; a higher
   version declared by the client falls back to the default version.
 - **`falcon_list_tasks` aggregation shape**: `status=waiting|stopped` uses Falcon's
-  native `(offset, limit)` pagination; `all` (default) = `tellActive` (full) +
-  `tellWaiting(0,100000)` + `tellStopped(0,100000)`, the three queues merged and
+  native `(offset, limit)` pagination; `all` (default) = `falcon.task.active` (full) +
+  `falcon.task.waiting(0,100000)` + `falcon.task.stopped(0,100000)`, the three queues merged and
   then sliced uniformly; Falcon's three tell* queues have no unified pagination
   cursor, so the aggregation can only be sliced at the translation layer.
 - **Auth baseline**: with `mcp.enabled` and **no `rpc.secret` configured, `/mcp` is

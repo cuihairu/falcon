@@ -25,7 +25,7 @@
 #include <QGroupBox>
 #include <QLabel>
 #include <QLineEdit>
-#include <QPlainTextEdit>
+#include <QTextEdit>
 #include <QPushButton>
 #include <QSettings>
 #include <QMessageBox>
@@ -76,7 +76,7 @@ TEST(AiMcpSettingsPage, SectionAndControlsExist) {
     EXPECT_NE(page.findChild<QLineEdit*>(QStringLiteral("mcpEndpoint")), nullptr);
     EXPECT_NE(page.findChild<QLineEdit*>(QStringLiteral("mcpSecretEcho")), nullptr);
     EXPECT_NE(page.findChild<QComboBox*>(QStringLiteral("mcpClientCombo")), nullptr);
-    EXPECT_NE(page.findChild<QPlainTextEdit*>(QStringLiteral("mcpConfigPreview")), nullptr);
+    EXPECT_NE(page.findChild<QTextEdit*>(QStringLiteral("mcpConfigPreview")), nullptr);
     EXPECT_NE(page.findChild<QPushButton*>(QStringLiteral("mcpTestConnection")), nullptr);
     EXPECT_NE(page.findChild<QLabel*>(QStringLiteral("mcpTestResult")), nullptr);
 }
@@ -139,7 +139,7 @@ TEST(AiMcpSettingsPage, ConfigPreviewFollowsClientSelection) {
     page.set_daemon_rpc_url(QStringLiteral("http://127.0.0.1:6800/jsonrpc"));
 
     auto* combo = page.findChild<QComboBox*>(QStringLiteral("mcpClientCombo"));
-    auto* preview = page.findChild<QPlainTextEdit*>(QStringLiteral("mcpConfigPreview"));
+    auto* preview = page.findChild<QTextEdit*>(QStringLiteral("mcpConfigPreview"));
     ASSERT_NE(combo, nullptr);
     ASSERT_NE(preview, nullptr);
     ASSERT_EQ(combo->count(), 4);

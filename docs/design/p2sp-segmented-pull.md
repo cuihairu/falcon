@@ -4,11 +4,11 @@
 > 上位设计：[P2SP 网络](../zh/developer/p2sp-network.md)（下称 P2SP 设计）——
 > §6.3 消费端强制校验、§10.3 by-sha256 数据服务（Range 已预留）、§10.4 源零特权、
 > §12 分期里程碑、§13 红线与缓办表。
-> 范围行：todo.md P2SP-S3-000..005。本文与 account-service.md 互不重叠。
+> P2SP-S3-000～003 的交付记录见 [features.md](../../features.md)。004～005 的启动条件见 [todo.md](../../todo.md#可选增强与后续平台)。
 
 ## 0. 目标与边界
 
-**一句话**：在**进程内 V1 libcurl 数据面**上加「同一 sha256 多源」能力——先多源择一（S3-1），再真分片并发（S3-2），再分片级换源与动态加入源（S3-3）。今日现状：单 V1 libcurl 引擎，`http_handler.cpp:160-170` 的分段判定（`use_segments`）只对**同一 URL** 开多连接，多源聚合不存在——这正是 P2SP 设计 §17「multi-source mirror segmentation / segment-level source switching are not enabled today」的未启用项，本文将其启用。
+HTTP 多源拉取已有多源择一、分片并发、分片失败重派和动态加源路径。任务需显式启用 `pull_multi_source`，并具备已知长度、预期 SHA-256 与至少两个不同来源。局域网发现与多群组隔离另行规划。
 
 **边界（拍板）**：
 

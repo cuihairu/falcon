@@ -7,7 +7,7 @@
 
 #include "sidebar.hpp"
 
-#include "../utils/icon_utils.hpp"
+#include "utils/icon_utils.hpp"
 
 #include <QSettings>
 #include <QShowEvent>

@@ -23,8 +23,8 @@ features:
     details: Built on a C++17 event-driven architecture with multi-threaded chunked downloads, resumable transfers, and configurable concurrency control.
   - title: Multiple Entry Points
     details: The repository contains the core libraries, a CLI, a daemon, a desktop app, and a browser extension, so you can combine them to fit your scenario.
-  - title: Plugin-Based
-    details: Protocol handlers are organized as independent plugins, making it easy to add new protocols and keep implementation complexity isolated.
+  - title: Extensible by Build
+    details: Built-in transfer protocols are compiled into the protocols library and enabled by CMake options. The drives C ABI is a separate plugin boundary; it is not a runtime ABI for transfer protocols.
   - title: Easy to Integrate
     details: The libfalcon core libraries let you reuse the download capability in other C++ projects.
   - title: Open Source
@@ -75,58 +75,35 @@ falcon-cli https://example.com/file.zip --proxy http://127.0.0.1:7890
 
 ### C++ API
 
+Link `Falcon::download` and use the default factory. Pass a URL as the first argument.
+
 ```cpp
-#include <falcon/falcon.hpp>
+#include <falcon/download.hpp>
 
-int main() {
-    falcon::DownloadEngine engine;
-
-    falcon::DownloadOptions options;
-    options.max_connections = 5;
-
-    auto task = engine.add_task(
-        "https://example.com/file.zip",
-        options
-    );
-
-    if (task) {
-        engine.start_task(task->id());
-        task->wait();
-    }
-    return 0;
+int main(int argc, char** argv) {
+    if (argc != 2) return 2;
+    auto engine = falcon::create_download_engine();
+    if (!engine->is_url_supported(argv[1])) return 3;
+    auto task = engine->add_task(argv[1]);
+    if (!task || !engine->start_task(task->id())) return 4;
+    task->wait();
+    return task->status() == falcon::TaskStatus::Completed ? 0 : 1;
 }
 ```
 
-## Project Structure
+## Project structure
 
-```
-falcon/
-├── libs/
-│   ├── core/                # Core download engine, task model, event system
-│   ├── protocols/           # Standard download protocols
-│   ├── storage/             # Object storage and resource browsing
-│   └── drives/              # Cloud drive and share-link capabilities
-├── apps/
-│   ├── desktop/             # Desktop application
-│   ├── browser_extension/   # Browser extension
-│   ├── cli/                 # Command-line tool
-│   ├── daemon/              # Background daemon
-│   └── swarmd/              # P2SP rendezvous service
-└── docs/                    # Project documentation
+```text
+Desktop (local), CLI, Daemon
+    └── Falcon::download
+        └── Falcon::protocols ──→ Falcon::core ──→ Falcon::scheduler
+        └──────────────────────→ Falcon::core
+
+Desktop (remote) → RPC client → Daemon → engine / SQLite
+Device features  → Falcon::connects
 ```
 
-## Protocol Support
-
-| Protocol | Status | Notes |
-|----------|--------|-------|
-| HTTP/HTTPS | Enabled | Resumable and chunked downloads |
-| FTP/FTPS | Enabled | Active/passive modes |
-| BitTorrent | Enabled | libtorrent-based, with seeding, DHT, and NAT port mapping |
-| ED2K | Optional | Link parsing in the codebase, usually off in default builds; **download not marked as supported until the eMule link acceptance passes** |
-| Thunder | Enabled by default | Classic `thunder://` links: parsing wired into the shared entry, download acceptance-verified on the CLI, daemon, and desktop entries |
-| QQ Whirlwind | Enabled by default | Wrapped links wired into the shared entry, verified against a local source; GID-only links report the discontinued resolver service |
-| FlashGet | Enabled by default | `flashget://` / `fg://` wired into the shared entry, query params preserved byte-exact; verified against a local source |
-| HLS/DASH | Optional | Implemented in the codebase, usually off in default builds |
+[Architecture](./developer/architecture) · [Protocols and build options](./protocols/) · [C++ API](./api/)
 
 ## Contributing
 

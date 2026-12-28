@@ -62,21 +62,21 @@ public:
 ### Basic example
 
 ```cpp
-#include <falcon/falcon.hpp>
+#include <falcon/download.hpp>
 
 int main() {
-    falcon::DownloadEngine engine;
+    auto engine = falcon::create_download_engine();
 
     falcon::DownloadOptions options;
     options.output_directory = "./downloads";
     options.max_connections = 4;
 
-    auto task = engine.add_task("https://example.com/file.zip", options);
+    auto task = engine->add_task("https://example.com/file.zip", options);
     if (!task) {
         return 1;
     }
 
-    engine.start_task(task->id());
+    engine->start_task(task->id());
     task->wait();
     return 0;
 }
@@ -85,21 +85,21 @@ int main() {
 ### Multiple tasks
 
 ```cpp
-falcon::DownloadEngine engine;
+auto engine = falcon::create_download_engine();
 falcon::DownloadOptions options;
 options.max_connections = 3;
 
-auto tasks = engine.add_tasks({
+auto tasks = engine->add_tasks({
     "https://example.com/file1.zip",
     "https://example.com/file2.zip",
     "https://example.com/file3.zip",
 }, options);
 
 for (const auto& task : tasks) {
-    engine.start_task(task->id());
+    engine->start_task(task->id());
 }
 
-engine.wait_all();
+engine->wait_all();
 ```
 
 ## DownloadOptions
@@ -179,7 +179,7 @@ falcon::EngineConfig config;
 config.max_concurrent_tasks = 3;
 config.global_speed_limit = 10 * 1024 * 1024;
 
-falcon::DownloadEngine engine(config);
+auto engine = falcon::create_download_engine(config);
 ```
 
 ## DownloadTask
@@ -214,8 +214,8 @@ public:
 ### Example
 
 ```cpp
-auto task = engine.add_task("https://example.com/file.zip");
-engine.start_task(task->id());
+auto task = engine->add_task("https://example.com/file.zip");
+engine->start_task(task->id());
 
 task->wait();
 

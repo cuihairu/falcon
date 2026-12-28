@@ -11,20 +11,20 @@ hero:
   actions:
     - theme: brand
       text: 快速开始
-      link: /guide/getting-started
+      link: /zh/guide/getting-started
     - theme: alt
       text: 项目介绍
-      link: /guide/
+      link: /zh/guide/
 
 features:
   - title: 多协议支持
-    details: 传输核心默认启用 HTTP/HTTPS、FTP、SFTP、WebDAV、Metalink 与 BitTorrent，另提供迅雷、QQ 旋风、快车、ED2K、HLS/DASH 等可选兼容插件。迅雷默认开启：经典 thunder:// 链接解码后委托共用下载入口，下载已在 CLI、daemon、桌面三入口验收。
+    details: 根构建默认启用 HTTP/HTTPS、FTP、SFTP、WebDAV、Metalink、BitTorrent、迅雷、QQ 旋风和快车。ED2K 与 HLS/DASH 默认关闭。实际可用协议取决于构建依赖。
   - title: 事件驱动引擎
     details: 基于 C++17 事件驱动架构，支持多线程分块下载、断点续传和可配置并发控制。
   - title: 多入口形态
     details: 仓库内包含核心库、CLI、Daemon、桌面端和浏览器扩展，便于按场景组合使用。
   - title: 插件化
-    details: 协议处理器作为独立插件组织，便于扩展新协议并隔离实现复杂度。
+    details: 内置传输协议由 CMake 构建选项控制并编入 protocols 库。drives C ABI 属于独立的网盘插件边界，不是传输协议的通用运行时插件 ABI。
   - title: 易于集成
     details: 提供 libfalcon 核心库，可在其他 C++ 项目中复用下载能力。
   - title: 开源许可
@@ -72,58 +72,35 @@ falcon-cli https://example.com/file.zip --proxy http://127.0.0.1:7890
 
 ### C++ API
 
+链接 `Falcon::download`，使用默认工厂创建引擎。以下示例接收 URL 作为第一个参数。
+
 ```cpp
-#include <falcon/falcon.hpp>
+#include <falcon/download.hpp>
 
-int main() {
-    falcon::DownloadEngine engine;
-
-    falcon::DownloadOptions options;
-    options.max_connections = 5;
-
-    auto task = engine.add_task(
-        "https://example.com/file.zip",
-        options
-    );
-
-    if (task) {
-        engine.start_task(task->id());
-        task->wait();
-    }
-    return 0;
+int main(int argc, char** argv) {
+    if (argc != 2) return 2;
+    auto engine = falcon::create_download_engine();
+    if (!engine->is_url_supported(argv[1])) return 3;
+    auto task = engine->add_task(argv[1]);
+    if (!task || !engine->start_task(task->id())) return 4;
+    task->wait();
+    return task->status() == falcon::TaskStatus::Completed ? 0 : 1;
 }
 ```
 
 ## 项目结构
 
-```
-falcon/
-├── libs/
-│   ├── core/                # 核心下载引擎、任务模型、事件系统
-│   ├── protocols/           # 标准下载协议
-│   ├── storage/             # 对象存储与资源浏览
-│   └── drives/              # 网盘与分享链能力
-├── apps/
-│   ├── desktop/             # 桌面应用
-│   ├── browser_extension/   # 浏览器扩展
-│   ├── cli/                 # 命令行工具
-│   ├── daemon/              # 后台守护进程
-│   └── swarmd/              # P2SP 集会服务
-└── docs/                    # 项目文档
+```text
+Desktop (local), CLI, Daemon
+    └── Falcon::download
+        └── Falcon::protocols ──→ Falcon::core ──→ Falcon::scheduler
+        └──────────────────────→ Falcon::core
+
+Desktop (remote) → RPC client → Daemon → engine / SQLite
+Device features  → Falcon::connects
 ```
 
-## 协议支持
-
-| 协议 | 状态 | 说明 |
-|------|------|------|
-| HTTP/HTTPS | 已启用 | 断点续传、分块下载 |
-| FTP/FTPS | 已启用 | 主动/被动模式 |
-| BitTorrent | 已启用 | 基于 libtorrent，做种、DHT、NAT 端口映射 |
-| ED2K | 可选实现 | 链接解析在代码库内，默认构建通常关闭；**通过 eMule 链接验收前不标注支持下载** |
-| 迅雷 | 默认启用 | 经典 `thunder://` 链接：解析接入共用入口，下载在 CLI/daemon/桌面三入口验收 |
-| QQ旋风 | 可选实现 | 链接解析在代码库内，默认构建通常关闭；下载路径待验收 |
-| 快车 | 可选实现 | 链接解析在代码库内，默认构建通常关闭；下载路径待验收 |
-| HLS/DASH | 可选实现 | 代码库内有实现，默认构建通常关闭 |
+[架构设计](./developer/architecture) · [协议与构建选项](./protocols/) · [C++ 接口](./api/)
 
 ## 贡献
 

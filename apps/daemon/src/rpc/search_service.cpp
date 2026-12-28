@@ -93,16 +93,17 @@ SearchService::~SearchService() = default;
 nlohmann::json SearchService::search_local(const std::string& keyword,
                                            int limit) {
     nlohmann::json out = nlohmann::json::array();
+#ifdef FALCON_HAS_SQLITE3
     if (!task_storage_) return out;  // local 域后端未注入（无 SQLite）
 
-    falcon::daemon::TaskQueryOptions q;  // 无状态过滤，内存按关键词筛
+    falcon::daemon::TaskQueryOptions q;
+    q.keyword = keyword;
+    q.limit = limit;
+    q.include_options = false;
+    q.require_complete = true;
     for (const auto& rec : task_storage_->list_tasks(q)) {
         const std::string filename =
             std::filesystem::path(rec.output_path).filename().generic_string();
-        if (!icontains(rec.url, keyword) && !icontains(filename, keyword) &&
-            !icontains(rec.output_path, keyword)) {
-            continue;
-        }
         out.push_back(nlohmann::json{
             {"scope", "local"},
             {"title", filename.empty() ? rec.url : filename},
@@ -115,6 +116,10 @@ nlohmann::json SearchService::search_local(const std::string& keyword,
         });
         if (limit > 0 && static_cast<int>(out.size()) >= limit) break;
     }
+#else
+    (void)keyword;
+    (void)limit;
+#endif
     return out;
 }
 

@@ -13,7 +13,7 @@
 #include <QLabel>
 #include <QList>
 
-#include "../services/global_search_service.hpp"
+#include "services/global_search_service.hpp"
 
 class QListWidget;
 class QLabel;

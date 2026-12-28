@@ -1,72 +1,12 @@
 # 扩展点
 
-Falcon 当前的扩展方式以 C++ 接口和 CMake feature 为主。这里的“插件”指进程内协议处理器或资源浏览器，不代表已经稳定承诺外部动态插件 ABI。
-
 ## 协议处理器
 
-新增下载协议时，实现 `IProtocolHandler`：
-
-```cpp
-class MyProtocolHandler final : public falcon::IProtocolHandler {
-public:
-    std::string protocol_name() const override;
-    std::vector<std::string> supported_schemes() const override;
-    bool can_handle(const std::string& url) const override;
-    falcon::FileInfo get_file_info(const std::string& url,
-                                   const falcon::DownloadOptions& options) override;
-    void download(falcon::DownloadTask::Ptr task,
-                  falcon::IEventListener* listener) override;
-    void pause(falcon::DownloadTask::Ptr task) override;
-    void resume(falcon::DownloadTask::Ptr task,
-                falcon::IEventListener* listener) override;
-    void cancel(falcon::DownloadTask::Ptr task) override;
-};
-```
-
-最低要求：
-
-- `protocol_name()` 必须稳定且唯一。
-- `supported_schemes()` 应列出可直接通过 scheme 匹配的 URL。
-- `can_handle()` 应覆盖特殊 URL、文件后缀、私有编码链接等非标准识别逻辑。
-- `download()` 接收已有 `DownloadTask::Ptr`，不要自行创建新的 task。
-- 状态、进度、错误和完成结果应通过 task 和 listener 回传。
+新协议实现 `ITransferProtocol`，通过 `DownloadEngine::register_protocol(...)` 注册。协议声明 scheme、URL 匹配和文件信息查询，为每次尝试创建对应的 `TransferSession`。执行通过会话参数中的事件出口、写屏障、预算和取消接口与引擎交互。
 
 ## 注册方式
 
-当前有两种注册路径：
-
-- 通过 `DownloadEngine::register_handler()` 手动注册自定义 handler。
-- 通过 `libfalcon-protocols` 的 `register_builtin_protocol_handlers()` 在应用入口显式注册内置 handler（`DownloadEngine::register_builtin_handlers(...)`）。
-
-内置 handler 受 CMake 开关控制，例如：
-
-```bash
-cmake -B build -S . \
-  -DFALCON_ENABLE_HTTP=ON \
-  -DFALCON_ENABLE_FTP=ON \
-  -DFALCON_ENABLE_BITTORRENT=ON
-```
-
-如果 handler 依赖 libcurl、OpenSSL、libssh 等外部库，CMake 配置阶段会检查依赖是否存在。依赖缺失时，对应 feature 可能被关闭。
-
-## 协议委托
-
-部分私有协议不会直接下载文件，而是解析出真实 HTTP/FTP URL 后委托给其他 handler。为此，核心库提供了可选扩展接口 `protocol_handler_extension.hpp`：
-
-```cpp
-class IProtocolHandlerWithRegistry {
-public:
-    virtual void set_protocol_registry(ProtocolRegistry* registry) = 0;
-};
-```
-
-`DownloadEngine` 加载 handler 后会尝试设置 `ProtocolRegistry`，支持该扩展的 handler 可以在内部二次路由。
-
-适用场景：
-
-- Thunder、QQDL、FlashGet 这类私有编码协议。
-- ED2K 或 HLS 中需要复用 HTTP/FTP 下载能力的场景。
-- 不希望私有协议实现直接依赖某个具体 handler 类时。
+默认工厂会注册内置处理器。手动装配引擎可调用 `register_builtin_handlers`，使用原有 handler 时还需提供可创建会话的实现。TaskManager 不会回落到旧 download 虚函数。
 
 ## 对象存储浏览器
 
@@ -105,5 +45,5 @@ IResourceBrowser
 
 - 不要让 `core` 直接 include 某个具体协议、对象存储或网盘实现。
 - 不要把 UI、RPC、CLI 参数解析逻辑写进 handler。
-- 不要把外部动态插件 ABI 当作稳定能力暴露给用户，当前代码还没有形成这层兼容承诺。
+- 不要把 drives 的 C ABI 误写成通用协议插件 ABI 或下载 SDK ABI。它只覆盖 `plugins/drives` 所定义的服务。
 - 不要在新文档里使用旧接口名，例如 `startDownload()`、`protocol()`、`loadPlugin()`，除非代码中真的存在对应公共 API。

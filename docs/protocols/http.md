@@ -57,10 +57,10 @@ falcon-cli https://example.com/file.zip \
 The current public API configures HTTP downloads through `DownloadOptions`; it does not expose a separate `HttpOptions` struct.
 
 ```cpp
-#include <falcon/falcon.hpp>
+#include <falcon/download.hpp>
 
 int main() {
-    falcon::DownloadEngine engine;
+    auto engine = falcon::create_download_engine();
 
     falcon::DownloadOptions options;
     options.max_connections = 5;
@@ -74,12 +74,12 @@ int main() {
     options.verify_ssl = true;
     options.resume_enabled = true;
 
-    auto task = engine.add_task("https://example.com/file.zip", options);
+    auto task = engine->add_task("https://example.com/file.zip", options);
     if (!task) {
         return 1;
     }
 
-    engine.start_task(task->id());
+    engine->start_task(task->id());
     task->wait();
     return 0;
 }

@@ -2,18 +2,13 @@
 
 # Falcon Node Mutual Discovery and Resource Sharing: Rendezvous Service Design (P2SP Sharing Network)
 
-> [!NOTE]
-> This document is design material; none of its content has yet entered the public API. It carries forward the roadmap discussion of the "P2SP Sharing Network Route Discussion (Project Memo)" in `todo.md`, advancing it into a design that can guide implementation.
+## Current implementation
 
-> **Status**: Stage 0 implemented (2026-09-25, `falcon-swarmd` package; see that package's CLAUDE.md);
-> **Stage 1 implemented** (2026-10-09, §16, daemon announce/query/RPC/e2e iron rules);
-> **Stage 2's discovery/announce/data-service foundation remains** (2026-10-10, §17: inbound data service, query plane, NAT filtering);
-> Stage 3 not started.
->
-> **Engine note**: the former multi-source engine and its mirror bridge have been
-> removed. The download data plane is now the single V1 libcurl engine with no version switch:
-> multi-source mirror segmentation and segment-level source switching are **not enabled today**
-> (a possible future enhancement on the V1 path).
+Self-hosted swarmd provides source lookup. The daemon can announce and serve files. HTTP multi-source pull is off by default. Enabling `pull_multi_source` also requires a known length, expected SHA-256 and at least two distinct sources. The engine can select a source or split ranges by size, reassign failed ranges and verify the final file. Sharing requires separate configuration. Managed multi-tenant authorization is planned.
+
+## Historical design record
+
+The following sections describe earlier milestones. References to disabled segmentation predate the HTTP session integration with `SegmentedPuller` and no longer describe the current engine.
 
 ## 1. Problem Statement and Goals
 

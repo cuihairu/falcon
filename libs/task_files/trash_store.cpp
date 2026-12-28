@@ -298,8 +298,18 @@ std::optional<std::string> TrashStore::restore(std::uint64_t id)
         restored = final_target->string();
     }
 
-    entries_.erase(entries_.begin() + (entry - entries_.data()));
-    save_locked();
+    const auto index = entry - entries_.data();
+    auto saved = *entry;
+    entries_.erase(entries_.begin() + index);
+    if (!save_locked()) {
+        if (saved.file_in_trash && !move_file(restored, saved.trash_file_path)) {
+            // Report failure even if the compensating move could not finish.
+            // Preserve the actual location for a retry in this session.
+            saved.trash_file_path = restored;
+        }
+        entries_.insert(entries_.begin() + index, std::move(saved));
+        return std::nullopt;
+    }
     return restored;
 }
 
@@ -310,46 +320,44 @@ bool TrashStore::purge(std::uint64_t id)
     if (!entry) {
         return false;
     }
-    if (entry->file_in_trash && !falcon::detail::remove_output_file(entry->trash_file_path).empty()) {
-        return false;
+    return purge_locked([id](const auto& e) { return e.id == id; }) == 1;
+}
+
+int TrashStore::purge_locked(const std::function<bool(const TrashEntry&)>& matches)
+{
+    // Persist the selected removals before unlinking anything. An unwritable
+    // manifest must leave every file and entry available for retry.
+    std::vector<TrashEntry> retained, selected;
+    for (const auto& e : entries_) (matches(e) ? selected : retained).push_back(e);
+    if (selected.empty()) return 0;
+    entries_.swap(retained);
+    if (!save_locked()) {
+        entries_.swap(retained);
+        return 0;
     }
-    entries_.erase(entries_.begin() + (entry - entries_.data()));
-    save_locked();
-    return true;
+    int removed = 0;
+    for (auto& e : selected) {
+        if (e.file_in_trash && !falcon::detail::remove_output_file(e.trash_file_path).empty())
+            entries_.push_back(std::move(e));
+        else ++removed;
+    }
+    if (static_cast<std::size_t>(removed) != selected.size() && !save_locked()) return 0;
+    return removed;
 }
 
 int TrashStore::clear()
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    const auto first_kept = std::remove_if(entries_.begin(), entries_.end(), [](const TrashEntry& entry) {
-        return !entry.file_in_trash || falcon::detail::remove_output_file(entry.trash_file_path).empty();
-    });
-    const auto removed = static_cast<int>(entries_.end() - first_kept);
-    if (removed > 0) {
-        entries_.erase(first_kept, entries_.end());
-        save_locked();
-    }
-    return removed;
+    return purge_locked([](const auto&) { return true; });
 }
 
 int TrashStore::purge_expired(int days, std::int64_t now_epoch_seconds)
 {
-    if (days <= 0) {
-        return 0;
-    }
+    if (days <= 0) return 0;
     const std::int64_t cutoff = now_epoch_seconds
         - static_cast<std::int64_t>(days) * 24 * 3600;
     std::lock_guard<std::mutex> lock(mutex_);
-    const auto first_kept = std::remove_if(entries_.begin(), entries_.end(), [cutoff](const TrashEntry& entry) {
-        return entry.deleted_at <= cutoff &&
-               (!entry.file_in_trash || falcon::detail::remove_output_file(entry.trash_file_path).empty());
-    });
-    const auto removed = static_cast<int>(entries_.end() - first_kept);
-    if (removed > 0) {
-        entries_.erase(first_kept, entries_.end());
-        save_locked();
-    }
-    return removed;
+    return purge_locked([cutoff](const auto& e) { return e.deleted_at <= cutoff; });
 }
 
 } // namespace falcon

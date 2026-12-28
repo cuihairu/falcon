@@ -18,7 +18,7 @@
 #include <QStackedWidget>
 #include <QSharedPointer>
 #include <QStringList>
-#include "../services/storage_service.hpp"
+#include "services/storage_service.hpp"
 
 namespace falcon::desktop {
 

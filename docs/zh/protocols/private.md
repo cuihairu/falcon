@@ -1,16 +1,16 @@
 # 私有协议
 
-Falcon 代码库中包含迅雷、QQ 旋风、快车、电驴、HLS/DASH 五个可选协议插件的实现。迅雷默认开启——其经典 `thunder://` 路径已接入共用下载入口，并在 CLI、daemon、桌面三入口通过下载验收；其余四个插件在顶层 CMake 中默认是关闭的。
+根构建默认启用迅雷、QQ 旋风和快车。包装链接解码后交给对应的传输协议，实际下载依赖原始地址可用。电驴与 HLS/DASH 默认关闭。
 
 ## 支持范围
 
 | 协议 | 常见 scheme | 默认构建 | 下载状态 |
 |------|------|------|------|
 | 迅雷 | `thunder://`、`thunderxl://` | 开启 | `thunder://` 经典链接（Base64 `AA..ZZ`）：已在 CLI/daemon/桌面三入口验收，签名 URL 参数逐字节穿透；`thunderxl://` 复杂私有载荷明确报「不支持」 |
-| QQ 旋风 | `qqlink://`、`qqdl://` | 关闭 | 链接解析已交付；下载路径待验收 |
-| 快车 | `flashget://`、`fg://` | 关闭 | 链接解析已交付；下载路径待验收 |
-| 电驴 | `ed2k://` | 关闭 | 链接解析已交付；**通过 eMule 链接验收前不标注支持下载** |
-| HLS/DASH | `.m3u8` / `.mpd` 播放列表链接 | 关闭 | 已实现，待验收 |
+| QQ 旋风 | `qqlink://`、`qqdl://` | 开启 | 包装链接已通过本地源验证 |
+| 快车 | `flashget://`、`fg://` | 开启 | 包装链接已通过本地源验证 |
+| 电驴 | `ed2k://` | 关闭 | 支持文件链接的 peer 和网页源路径，取决于可用来源 |
+| HLS/DASH | `.m3u8` / `.mpd` 播放列表链接 | 关闭 | 有清单下载实现，范围见[流媒体协议](streaming.md) |
 
 如果你希望在当前构建中启用它们，需要在配置阶段显式打开对应开关：
 
@@ -44,12 +44,12 @@ falcon-cli "ed2k://file|example.zip|1048576|A1B2C3D4E5F6789012345678901234AB|/"
 对调用方来说，私有协议的入口仍然是统一的 `add_task()`：
 
 ```cpp
-#include <falcon/falcon.hpp>
+#include <falcon/download.hpp>
 
 int main() {
-    falcon::DownloadEngine engine;
+    auto engine = falcon::create_download_engine();
 
-    auto task = engine.add_task(
+    auto task = engine->add_task(
         "thunder://QUFodHRwOi8vZXhhbXBsZS5jb20vZmlsZS56aXAuWg=="
     );
 
@@ -57,7 +57,7 @@ int main() {
         return 1;
     }
 
-    engine.start_task(task->id());
+    engine->start_task(task->id());
     task->wait();
     return 0;
 }

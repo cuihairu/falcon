@@ -10,9 +10,8 @@
 #include "rpc_transfer_transport.hpp"  // falcon.transferFrame 入站（UI-D2D-001）
 
 #include <falcon/logger.hpp>
-#include <falcon/detail/remove_output_file.hpp>
+#include <falcon/task_files/task_file_service.hpp>
 #include <falcon/protocols/builtin_handlers.hpp>
-#include <falcon/protocols/fs_rename.hpp>
 
 #include <falcon/task_files/trash_store.hpp>
 
@@ -34,6 +33,20 @@ namespace falcon::daemon::rpc {
 
 using json = nlohmann::json;
 
+namespace {
+RpcDispatchFailure file_failure(const FileError& error) {
+    switch (error.kind) {
+        case FileFailure::Invalid: return {1, error.message};
+        case FileFailure::Missing: return {2, error.message};
+        case FileFailure::Busy: return {3, error.message};
+        case FileFailure::Disk: return {4, error.message};
+        case FileFailure::Persistence: return {-32000, error.message};
+        case FileFailure::Unavailable: return {-32603, error.message};
+    }
+    return {-32603, "File operation failed"};
+}
+} // namespace
+
 JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
     const std::string& method, nlohmann::json params) {
     // MCP tools/call 翻译层与 JSON-RPC 共用的方法分发（原 handle_jsonrpc 内联
@@ -54,6 +67,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
             "falcon.daemon.shutdown",
             "falcon.task.get",
             "falcon.task.active",
+            "falcon.task.sync",
             "falcon.task.waiting",
             "falcon.task.stopped",
             "falcon.task.files",
@@ -137,7 +151,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
             if (protocol.protocol == "hls" && protocol.compiled_in) hls_compiled = true;
             if (protocol.protocol == "dash" && protocol.compiled_in) dash_compiled = true;
         }
-        json features = json::array({"jsonrpc", "asyncdns", "https"});
+        json features = json::array({"jsonrpc", "asyncdns", "https", "deferred-start", "task-sync-v1"});
         if (hls_compiled) {
             features.push_back("hls-master-playlist");
             features.push_back("extensionless-playlist");
@@ -160,51 +174,11 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
     }
 
     if (method == "falcon.task.pauseAll" || method == "falcon.task.resumeAll") {
-#ifdef FALCON_HAS_SQLITE3
-        std::vector<falcon::TaskId> affected;
-        if (storage_) {
-            // pause 对 Downloading 任务经 handler 异步生效，回读有竞态；
-            // 先收集受影响任务，操作后按任务状态直接落目标状态
-            if (method == "falcon.task.pauseAll") {
-                for (const auto& t : engine_->get_active_tasks()) {
-                    if (t) affected.push_back(t->id());
-                }
-            } else {
-                for (const auto& t :
-                     engine_->get_tasks_by_status(falcon::TaskStatus::Paused)) {
-                    if (t) affected.push_back(t->id());
-                }
-            }
+        const auto command = method == "falcon.task.pauseAll" ?
+            TaskCommandKind::Pause : TaskCommandKind::Resume;
+        if (const auto error = task_service_->control_all(command)) {
+            return DispatchFailure{-32000, error->message};
         }
-#endif
-        if (method == "falcon.task.pauseAll") {
-            engine_->pause_all();
-        } else {
-            engine_->resume_all();
-        }
-#ifdef FALCON_HAS_SQLITE3
-        if (storage_) {
-            if (method == "falcon.task.pauseAll") {
-                for (auto id : affected) {
-                    if (!storage_->update_status(id, TaskStatus::Paused)) {
-                        return DispatchFailure{-32000,
-                            "Pause applied in memory, but persistence failed; restart may recover the previous states"};
-                    }
-                }
-            } else {
-                // 恢复经任务队列重新入队，RPC 返回时通常为 Pending，
-                // 后续状态变化由持久化监听器异步修正
-                for (auto id : affected) {
-                    if (auto t = engine_->get_task(id)) {
-                        if (!storage_->update_status(id, t->status())) {
-                            return DispatchFailure{-32000,
-                                "Resume applied in memory, but persistence failed; restart may recover the previous states"};
-                        }
-                    }
-                }
-            }
-        }
-#endif
         return "OK";
     }
 
@@ -219,21 +193,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
     }
 
     if (method == "falcon.history.clear") {
-        std::lock_guard<std::mutex> lock(task_file_mutex_);
-#ifdef FALCON_HAS_SQLITE3
-        if (storage_) {
-            for (auto status : {falcon::TaskStatus::Completed, falcon::TaskStatus::Failed,
-                                falcon::TaskStatus::Cancelled}) {
-                for (const auto& record : storage_->get_tasks_by_status(status)) {
-                    if (!storage_->delete_task(record.id)) {
-                        return DispatchFailure{-32000,
-                            "Purge partially changed storage; remaining engine tasks were retained"};
-                    }
-                }
-            }
-        }
-#endif
-        engine_->remove_finished_tasks();
+        if (auto error = task_files_->clear_history()) return file_failure(*error);
         return "OK";
     }
 
@@ -303,308 +263,36 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         return detail::task_id_to_gid(*tid);
     }
 
-    if (method == "falcon.renameTask") {
-        std::lock_guard<std::mutex> lock(task_file_mutex_);
-        // Falcon 扩展：params = [gid, newFilename]——重命名已完成任务的
-        // 成品文件（todo UI-DL-006）。磁盘改名（sharing violation 重试）
-        // 与任务记录路径同步更新，重启保持。仅收已完成任务。
-        // 错误码约定：1 = 非法文件名/目标已存在，2 = gid 不存在，
-        // 3 = 任务未完成，4 = 磁盘改名失败
+    if (method == "falcon.renameTask" || method == "falcon.moveTask") {
         if (!params.is_array() || params.size() != 2 ||
             !params[0].is_string() || !params[1].is_string()) {
             return DispatchFailure{-32602, "Invalid params"};
         }
         const auto tid = detail::gid_to_task_id(params[0].get<std::string>());
-        if (!tid) {
-            return DispatchFailure{2, "Task not found"};
-        }
-        const std::string new_filename = params[1].get<std::string>();
-        if (new_filename.empty() ||
-            new_filename.find('/') != std::string::npos ||
-            new_filename.find('\\') != std::string::npos) {
-            return DispatchFailure{1, "Invalid filename"};
-        }
-
-        // 当前成品路径：引擎内存态优先，storage 记录回落（重启后只有记录）
-        std::string current_path;
-        auto task = engine_->get_task(*tid);
-        if (task) {
-            current_path = task->output_path();
-        }
-#ifdef FALCON_HAS_SQLITE3
-        std::optional<TaskRecord> record;
-        if ((!task || current_path.empty()) && storage_) {
-            record = storage_->get_task(*tid);
-            if (record && current_path.empty()) {
-                current_path = record->output_path;
-            }
-        }
-#endif
-        if (current_path.empty()) {
-            return DispatchFailure{2, "Task not found"};
-        }
-
-        if (task && task->status() != falcon::TaskStatus::Completed) {
-            return DispatchFailure{3, "Task is not completed"};
-        }
-        if (!task) {
-#ifdef FALCON_HAS_SQLITE3
-            if (!record || record->status != falcon::TaskStatus::Completed) {
-                return DispatchFailure{3, "Task is not completed"};
-            }
-#endif
-        }
-
-        const std::filesystem::path current(current_path);
-        const std::filesystem::path target = current.parent_path() / new_filename;
-        if (target == current ||
-            std::filesystem::exists(std::filesystem::symlink_status(target))) {
-            return DispatchFailure{1, "Invalid filename or target already exists"};
-        }
-        const auto renamed = falcon::protocols::detail::rename_with_retry(current, target);
-        if (!renamed.ok) {
-            return DispatchFailure{4, renamed.error};
-        }
-
-        // 双源同步：引擎内存路径 + storage 记录（engine_ids 内的任务同样
-        // 有记录——addUri 落库路径写显式 id）
-        if (task) {
-            task->set_output_path(target.string());
-        }
-#ifdef FALCON_HAS_SQLITE3
-        if (storage_) {
-            if (auto stored = storage_->get_task(*tid)) {
-                stored->output_path = target.string();
-                (void)storage_->update_task(*tid, *stored);
-            }
-        }
-#endif
+        if (!tid) return DispatchFailure{2, "Task not found"};
+        if (auto error = task_files_->relocate(*tid, params[1].get<std::string>(),
+                                               method == "falcon.moveTask"))
+            return file_failure(*error);
         return detail::task_id_to_gid(*tid);
     }
 
-    if (method == "falcon.moveTask") {
-        std::lock_guard<std::mutex> lock(task_file_mutex_);
-        // Falcon 扩展：params = [gid, targetDir]——移动已完成任务的成品
-        // 文件到目标目录（todo UI-DL-009）。rename 优先，跨卷（EXDEV/
-        // ERROR_NOT_SAME_DEVICE）走 copy+删除 回退（move_with_fallback）；
-        // 目标目录不存在时创建；绝不覆盖既有文件；磁盘移动与任务记录
-        // 路径同步更新，重启保持。仅收已完成任务。路径以 daemon 所在
-        // 机器为准。错误码约定：1 = 非法目标目录/目标已存在，
-        // 2 = gid 不存在，3 = 任务未完成，4 = 磁盘移动失败
-        if (!params.is_array() || params.size() != 2 ||
-            !params[0].is_string() || !params[1].is_string()) {
-            return DispatchFailure{-32602, "Invalid params"};
-        }
-        const auto tid = detail::gid_to_task_id(params[0].get<std::string>());
-        if (!tid) {
-            return DispatchFailure{2, "Task not found"};
-        }
-        const std::string target_dir = params[1].get<std::string>();
-        if (target_dir.empty()) {
-            return DispatchFailure{1, "Invalid target directory"};
-        }
-
-        // 当前成品路径：引擎内存态优先，storage 记录回落（重启后只有记录）
-        std::string current_path;
-        auto task = engine_->get_task(*tid);
-        if (task) {
-            current_path = task->output_path();
-        }
-#ifdef FALCON_HAS_SQLITE3
-        std::optional<TaskRecord> record;
-        if ((!task || current_path.empty()) && storage_) {
-            record = storage_->get_task(*tid);
-            if (record && current_path.empty()) {
-                current_path = record->output_path;
-            }
-        }
-#endif
-        if (current_path.empty()) {
-            return DispatchFailure{2, "Task not found"};
-        }
-
-        if (task && task->status() != falcon::TaskStatus::Completed) {
-            return DispatchFailure{3, "Task is not completed"};
-        }
-        if (!task) {
-#ifdef FALCON_HAS_SQLITE3
-            if (!record || record->status != falcon::TaskStatus::Completed) {
-                return DispatchFailure{3, "Task is not completed"};
-            }
-#endif
-        }
-
-        const std::filesystem::path current(current_path);
-        const std::filesystem::path target =
-            std::filesystem::path(target_dir) / current.filename();
-        // 同目录移动同样命中 exists 检查（target == current 且在盘上）
-        if (std::filesystem::exists(std::filesystem::symlink_status(target))) {
-            return DispatchFailure{1, "Invalid target directory or target already exists"};
-        }
-        std::error_code mkdir_ec;
-        std::filesystem::create_directories(target.parent_path(), mkdir_ec);
-        if (mkdir_ec) {
-            return DispatchFailure{1, "Invalid target directory: " + mkdir_ec.message()};
-        }
-        const auto moved = falcon::protocols::detail::move_with_fallback(current, target);
-        if (!moved.ok) {
-            // 失败收口：源文件原地完好（copy 成功但源删除失败时目标已在、
-            // 源还在），任务路径不得更新
-            return DispatchFailure{4, moved.error};
-        }
-
-        // 双源同步：引擎内存路径 + storage 记录
-        if (task) {
-            task->set_output_path(target.string());
-        }
-#ifdef FALCON_HAS_SQLITE3
-        if (storage_) {
-            if (auto stored = storage_->get_task(*tid)) {
-                stored->output_path = target.string();
-                (void)storage_->update_task(*tid, *stored);
-            }
-        }
-#endif
-        return detail::task_id_to_gid(*tid);
-    }
-
-    // ---- 回收站族（todo UI-DL-011）：软删除/还原/到期清理，路径以
-    // daemon 所在机器为准。store 未注入（无 sqlite 或未接线）报 -32603。
-    // 条目 id = 原任务 id，RPC 侧一律以 gid 十六进制串传递
-    if (method.rfind("falcon.trash", 0) == 0) {
-        if (!trash_store_) {
-            return DispatchFailure{-32603, "Trash store unavailable"};
-        }
-    }
+    if (method.rfind("falcon.trash", 0) == 0 && !task_files_->has_trash())
+        return DispatchFailure{-32603, "Trash store unavailable"};
 
     if (method == "falcon.trashTask" || method == "falcon.purgeTask") {
-        std::lock_guard<std::mutex> lock(task_file_mutex_);
-        const bool permanent = method == "falcon.purgeTask";
-        // params = [gid]——任务移出列表进回收站：活动任务先取消，仅
-        // Completed 且成品在位才把文件移入回收站目录（取消/失败半成品
-        // 只记录不移动），storage 记录删除。错误码：2 = gid 不存在，
-        // 3 = 引擎移除失败（任务仍在列表可重试）
         if (!params.is_array() || params.size() != 1 || !params[0].is_string()) {
             return DispatchFailure{-32602, "Invalid params"};
         }
         const auto tid = detail::gid_to_task_id(params[0].get<std::string>());
-        if (!tid) {
-            return DispatchFailure{2, "Task not found"};
-        }
-        auto task = engine_->get_task(*tid);
-#ifdef FALCON_HAS_SQLITE3
-        std::optional<TaskRecord> record;
-        if (storage_) {
-            record = storage_->get_task(*tid);
-        }
-#else
-        std::optional<TaskRecord> record;
-#endif
-        if (!task && !record) {
-            return DispatchFailure{2, "Task not found"};
-        }
-
-        // 条目元数据：引擎内存态优先，storage 记录回落
-        falcon::TrashEntry entry;
-        entry.id = static_cast<std::uint64_t>(*tid);
-        bool was_active = false;
-        falcon::TaskStatus status = falcon::TaskStatus::Cancelled;
-        if (task) {
-            entry.url = task->url();
-            entry.output_path = task->output_path();
-            entry.total_bytes = static_cast<std::uint64_t>(task->total_bytes());
-            status = task->status();
-            was_active = !task->is_finished();
-        }
-#ifdef FALCON_HAS_SQLITE3
-        if (record) {
-            if (entry.url.empty()) entry.url = record->url;
-            if (entry.output_path.empty()) entry.output_path = record->output_path;
-            if (entry.total_bytes == 0) {
-                entry.total_bytes = static_cast<std::uint64_t>(record->total_bytes);
-            }
-            if (!task) status = record->status;
-        }
-#endif
-        if (permanent) {
-            if (task && (task->get_seed_info().seeding_active ||
-                         (was_active && !engine_->cancel_task(*tid) && !task->is_finished()))) {
-                return DispatchFailure{3, "Stop the task or seeding before deleting it"};
-            }
-            if (status == falcon::TaskStatus::Completed) {
-                const auto error = falcon::detail::remove_output_file(entry.output_path);
-                if (!error.empty()) {
-                    return DispatchFailure{4, error};
-                }
-            }
-#ifdef FALCON_HAS_SQLITE3
-            if (record && !storage_->delete_task(*tid)) {
-                return DispatchFailure{-32000,
-                    "Output file was deleted, but stored task removal failed; task record was retained"};
-            }
-#endif
-            if (task && !engine_->remove_task(*tid)) {
-#ifdef FALCON_HAS_SQLITE3
-                if (record && storage_->create_task(*record) != *tid) {
-                    return DispatchFailure{-32000,
-                        "Output file was deleted; engine removal and stored record compensation failed"};
-                }
-#endif
-                return DispatchFailure{3,
-                    "Output file was deleted; task removal failed and stored record was restored when available"};
-            }
-            return detail::task_id_to_gid(*tid);
-        }
-        entry.file_name = std::filesystem::path(entry.output_path).filename().string();
-        if (status == falcon::TaskStatus::Completed) {
-            entry.status = "completed";
-        } else if (status == falcon::TaskStatus::Failed) {
-            entry.status = "failed";
-        } else {
-            entry.status = "cancelled";
-        }
-
-        // 先登记回收站，再移除引擎和存储记录。任何前置失败均保留可见
-        // 任务/记录；删除后续步骤失败时尝试还原回收站条目与文件。
-        entry.deleted_at = std::chrono::duration_cast<std::chrono::seconds>(
-                               std::chrono::system_clock::now().time_since_epoch())
-                               .count();
-        std::string move_file;
-        std::error_code file_ec;
-        if (entry.status == "completed" && !entry.output_path.empty()
-            && std::filesystem::is_regular_file(entry.output_path, file_ec)) {
-            move_file = entry.output_path;
-        }
-        if (!trash_store_->add(entry, move_file)) {
-            return DispatchFailure{-32000,
-                "Could not persist trash entry; task remains available"};
-        }
-
-        if (task) {
-            if (was_active) {
-                (void)engine_->cancel_task(*tid);
-            }
-            if (!engine_->remove_task(*tid)) {
-                const auto restored = trash_store_->restore(entry.id);
-                return DispatchFailure{3, restored
-                    ? "Failed to remove task; trash entry was rolled back"
-                    : "Failed to remove task and trash rollback failed; entry remains recoverable"};
-            }
-        }
-#ifdef FALCON_HAS_SQLITE3
-        if (record && !storage_->delete_task(*tid)) {
-            const auto restored = trash_store_->restore(entry.id);
-            return DispatchFailure{-32000, restored
-                ? "Failed to remove stored task; trash entry was rolled back"
-                : "Failed to remove stored task and trash rollback failed; entry remains recoverable"};
-        }
-#endif
+        if (!tid) return DispatchFailure{2, "Task not found"};
+        if (auto error = task_files_->dispose(*tid, method == "falcon.purgeTask"))
+            return file_failure(*error);
         return detail::task_id_to_gid(*tid);
     }
 
     if (method == "falcon.trashList") {
         // params = []——回收站条目快照（id/gid/元数据/暂存路径/删除时刻）
-        auto entries = trash_store_->list();
+        auto entries = task_files_->list_trash();
         json out = json::array();
         for (const auto& e : entries) {
             out.push_back(json{
@@ -633,7 +321,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         if (!tid) {
             return DispatchFailure{2, "Trash entry not found"};
         }
-        auto restored = trash_store_->restore(static_cast<std::uint64_t>(*tid));
+        auto restored = task_files_->restore_trash(*tid);
         if (!restored) {
             return DispatchFailure{2, "Could not restore trash entry"};
         }
@@ -647,7 +335,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
             return DispatchFailure{-32602, "Invalid params"};
         }
         const auto tid = detail::gid_to_task_id(params[0].get<std::string>());
-        if (!tid || !trash_store_->purge(static_cast<std::uint64_t>(*tid))) {
+        if (!tid || !task_files_->purge_trash(*tid)) {
             return DispatchFailure{2, "Trash entry not found"};
         }
         return true;
@@ -655,7 +343,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
 
     if (method == "falcon.trashClear") {
         // params = []——清空回收站全部条目与文件，返回清除条数
-        return trash_store_->clear();
+        return task_files_->clear_trash();
     }
 
     if (method == "falcon.swarm.status") {
@@ -829,40 +517,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
     }
 
     if (method == "falcon.daemon.stats") {
-        auto tasks = engine_->get_all_tasks();
-        std::size_t active = 0, waiting = 0, stopped = 0;
-        for (const auto& t : tasks) {
-            if (!t) continue;
-            switch (t->status()) {
-                case falcon::TaskStatus::Downloading:
-                case falcon::TaskStatus::Preparing:
-                    active++;
-                    break;
-                case falcon::TaskStatus::Pending:
-                case falcon::TaskStatus::Paused:
-                    waiting++;
-                    break;
-                case falcon::TaskStatus::Completed:
-                case falcon::TaskStatus::Failed:
-                case falcon::TaskStatus::Cancelled:
-                    stopped++;
-                    break;
-            }
-        }
-
-#ifdef FALCON_HAS_SQLITE3
-        // 重启后终态历史只存在于 storage（引擎恢复时跳过终态），
-        // 计数需合并 storage 独有记录，与 tell* 视图保持一致
-        if (storage_) {
-            waiting += detail::storage_extra_records(
-                storage_, tasks, {falcon::TaskStatus::Pending, falcon::TaskStatus::Paused}).size();
-            stopped += detail::storage_extra_records(
-                storage_, tasks,
-                {falcon::TaskStatus::Completed, falcon::TaskStatus::Failed,
-                 falcon::TaskStatus::Cancelled}).size();
-        }
-#endif
-
+        const auto [active, waiting, stopped] = task_query_service_->counts();
         json out;
         out["downloadSpeed"] = std::to_string(engine_->get_total_speed());
         out["uploadSpeed"] = "0";
@@ -881,8 +536,14 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         const std::string url = uris[0].get<std::string>();
 
         falcon::DownloadOptions options;
+        bool start_immediately = true;
         if (params.size() >= 2 && params[1].is_object()) {
             const auto& o = params[1];
+            if (o.contains("start-immediately")) {
+                auto start = detail::parse_bool_option(o["start-immediately"]);
+                if (!start) return DispatchFailure{-32602, "Invalid value for option: start-immediately"};
+                start_immediately = *start;
+            }
             if (o.contains("dir") && o["dir"].is_string()) options.output_directory = o["dir"].get<std::string>();
             if (o.contains("out") && o["out"].is_string()) options.output_filename = o["out"].get<std::string>();
             if (o.contains("user-agent") && o["user-agent"].is_string()) options.user_agent = o["user-agent"].get<std::string>();
@@ -1110,7 +771,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
             }
         }
 
-        const auto outcome = task_service_->create_task(url, options);
+        const auto outcome = task_service_->create_task(url, options, start_immediately);
         if (const auto* error = std::get_if<falcon::daemon::application::TaskApplicationError>(&outcome)) {
             const int code = error->kind == falcon::daemon::application::TaskApplicationErrorKind::UnsupportedUrl
                                  ? 1
@@ -1221,66 +882,58 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
         return out;
     }
 
-    if (method == "falcon.task.waiting") {
-        if (!params.is_array() || params.size() < 2) {
+    if (method == "falcon.task.waiting" || method == "falcon.task.stopped") {
+        if (!params.is_array() || params.size() < 2) return DispatchFailure{-32602, "Invalid params"};
+        int offset, num;
+        try {
+            auto number = [](const json& n) {
+                return n.is_number_integer() ? n.get<int>() : std::stoi(n.get<std::string>());
+            };
+            offset = number(params[0]);
+            num = number(params[1]);
+        } catch (const std::exception&) {
             return DispatchFailure{-32602, "Invalid params"};
         }
-        const int offset = params[0].is_number_integer() ? params[0].get<int>() : std::stoi(params[0].get<std::string>());
-        const int num = params[1].is_number_integer() ? params[1].get<int>() : std::stoi(params[1].get<std::string>());
-
-        std::vector<json> items;
-        auto tasks = engine_->get_all_tasks();
-        for (const auto& t : tasks) {
-            if (!t) continue;
-            if (t->status() == falcon::TaskStatus::Pending ||
-                t->status() == falcon::TaskStatus::Paused) {
-                items.push_back(detail::task_to_status_json(t->snapshot(engine_->node_id())));
-            }
-        }
-#ifdef FALCON_HAS_SQLITE3
-        if (storage_) {
-            for (const auto& record : detail::storage_extra_records(
-                     storage_, tasks,
-                     {falcon::TaskStatus::Pending, falcon::TaskStatus::Paused})) {
-                items.push_back(detail::task_to_status_json(
-                    falcon::daemon::application::task_snapshot_from_record(
-                        record, engine_->node_id())));
-            }
-        }
-#endif
-        return detail::paginate_items(items, offset, num);
+        json items = json::array();
+        for (const auto& task : task_query_service_->list(
+                 method == "falcon.task.stopped", offset, num))
+            items.push_back(detail::task_to_status_json(task));
+        return items;
     }
 
-    if (method == "falcon.task.stopped") {
-        if (!params.is_array() || params.size() < 2) {
-            return DispatchFailure{-32602, "Invalid params"};
+    if (method == "falcon.task.sync") {
+        if (!params.is_array() || params.size() != 1 || !params[0].is_object())
+            return DispatchFailure{-32602, "Invalid sync request"};
+        const auto& p = params[0];
+        application::SyncRequest request;
+        std::string session;
+        try {
+            session = p.value("session", "");
+            request.full = p.value("full", false);
+            request.after = p.value("after", TaskId{});
+            request.cursor = p.value("cursor", std::uint64_t{});
+            request.until = p.value("until", std::uint64_t{});
+            request.limit = p.value("limit", std::size_t{128});
+        } catch (const json::exception&) {
+            return DispatchFailure{-32602, "Invalid sync request"};
         }
-        const int offset = params[0].is_number_integer() ? params[0].get<int>() : std::stoi(params[0].get<std::string>());
-        const int num = params[1].is_number_integer() ? params[1].get<int>() : std::stoi(params[1].get<std::string>());
-
-        std::vector<json> items;
-        auto tasks = engine_->get_all_tasks();
-        for (const auto& t : tasks) {
-            if (!t) continue;
-            if (t->status() == falcon::TaskStatus::Completed ||
-                t->status() == falcon::TaskStatus::Failed ||
-                t->status() == falcon::TaskStatus::Cancelled) {
-                items.push_back(detail::task_to_status_json(t->snapshot(engine_->node_id())));
-            }
+        if (!request.limit || request.limit > 512)
+            return DispatchFailure{-32602, "Invalid sync limit"};
+        if ((!request.full || request.after) && session != session_id_)
+            return json{{"reset", true}, {"session", session_id_}};
+        for (;;) {
+            const auto page = task_query_service_->sync(request);
+            json out{{"session", session_id_}, {"reset", page.reset}, {"more", page.more},
+                     {"cursor", page.cursor}, {"until", page.until}, {"after", page.after},
+                     {"tasks", json::array()}, {"deleted", json::array()}};
+            for (const auto& row : page.tasks)
+                out["tasks"].push_back(detail::task_to_status_json(row));
+            for (const auto id : page.deleted)
+                out["deleted"].push_back(detail::task_id_to_gid(id));
+            if (out.dump().size() <= 900 * 1024) return out;
+            if (request.limit == 1) return DispatchFailure{-32000, "Task exceeds sync frame size"};
+            request.limit /= 2;
         }
-#ifdef FALCON_HAS_SQLITE3
-        if (storage_) {
-            for (const auto& record : detail::storage_extra_records(
-                     storage_, tasks,
-                     {falcon::TaskStatus::Completed, falcon::TaskStatus::Failed,
-                      falcon::TaskStatus::Cancelled})) {
-                items.push_back(detail::task_to_status_json(
-                    falcon::daemon::application::task_snapshot_from_record(
-                        record, engine_->node_id())));
-            }
-        }
-#endif
-        return detail::paginate_items(items, offset, num);
     }
 
     if (method == "falcon.history.remove") {
@@ -1292,39 +945,7 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
             return DispatchFailure{2, "Task not found"};
         }
 
-        std::lock_guard<std::mutex> lock(task_file_mutex_);
-        const auto task = engine_->get_task(*tid);
-        if (task && !task->is_finished()) {
-            return DispatchFailure{1, "Task cannot be removed while active"};
-        }
-#ifdef FALCON_HAS_SQLITE3
-        std::optional<TaskRecord> record;
-        if (storage_) {
-            record = storage_->get_task(*tid);
-            if (record && !storage_->delete_task(*tid)) {
-                return DispatchFailure{-32000, "Failed to delete stored task; engine state was retained"};
-            }
-        }
-        const bool existed = static_cast<bool>(task) || record.has_value();
-#else
-        const bool existed = static_cast<bool>(task);
-#endif
-        if (!existed) {
-            return DispatchFailure{2, "Task not found"};
-        }
-#ifdef FALCON_HAS_SQLITE3
-        if (task && !engine_->remove_task(*tid)) {
-            if (record && storage_->create_task(*record) != *tid) {
-                return DispatchFailure{-32000,
-                    "Engine task removal failed and stored record compensation failed"};
-            }
-            return DispatchFailure{1, "Task removal failed; stored record was restored"};
-        }
-#else
-        if (task && !engine_->remove_task(*tid)) {
-            return DispatchFailure{1, "Task cannot be removed while active"};
-        }
-#endif
+        if (auto error = task_files_->remove_history(*tid)) return file_failure(*error);
         return "OK";
     }
 

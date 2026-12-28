@@ -10,7 +10,7 @@
 
 #pragma once
 
-#include "../utils/theme_tokens.hpp"
+#include "utils/theme_tokens.hpp"
 
 #include <QElapsedTimer>
 #include <QFrame>

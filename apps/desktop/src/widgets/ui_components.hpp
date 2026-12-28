@@ -9,6 +9,7 @@
 #include <QHBoxLayout>
 #include <QLineEdit>
 #include <QEvent>
+#include <QFocusEvent>
 #include <QLabel>
 #include <QPainter>
 #include <QPainterPath>
@@ -30,14 +31,12 @@ public:
     explicit SwitchButton(const QString& text = {}, QWidget* parent = nullptr)
         : QCheckBox(text, parent)
     {
+        setProperty("drawsOwnFocusRing", true);
         setCursor(Qt::PointingHandCursor);
     }
 
     explicit SwitchButton(QWidget* parent)
-        : QCheckBox(parent)
-    {
-        setCursor(Qt::PointingHandCursor);
-    }
+        : SwitchButton(QString(), parent) {}
 
     QSize sizeHint() const override
     {
@@ -51,6 +50,21 @@ public:
 
 protected:
     bool hitButton(const QPoint& pos) const override { return rect().contains(pos); }
+
+    void focusInEvent(QFocusEvent* event) override
+    {
+        keyboard_focus_ = event->reason() == Qt::TabFocusReason ||
+                          event->reason() == Qt::BacktabFocusReason ||
+                          event->reason() == Qt::ShortcutFocusReason;
+        QCheckBox::focusInEvent(event);
+    }
+
+    void mousePressEvent(QMouseEvent* event) override
+    {
+        keyboard_focus_ = false;
+        update();
+        QCheckBox::mousePressEvent(event);
+    }
 
     void paintEvent(QPaintEvent*) override
     {
@@ -80,7 +94,7 @@ protected:
         p.drawEllipse(QRectF(x, top + 3, d, d));
         p.restore();
         // 为键盘焦点环预留完整空间，避免外扩的圆弧被控件边缘裁成四段。
-        if (hasFocus() && window()->testAttribute(Qt::WA_KeyboardFocusChange)) {
+        if (hasFocus() && keyboard_focus_) {
             p.setPen(QPen(palette().color(QPalette::Highlight), 1));
             p.setBrush(Qt::NoBrush);
             p.drawRoundedRect(track.adjusted(-2, -2, 2, 2),
@@ -96,6 +110,7 @@ protected:
     }
 
 private:
+    bool keyboard_focus_ = false;
     static constexpr int kTrackW = 38;
     static constexpr int kTrackH = 20;
     static constexpr int kFocusMargin = 3;

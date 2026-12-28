@@ -97,53 +97,13 @@ File → Settings → Build, Execution, Deployment → CMake
 
 ## Project Architecture
 
-### Monorepo Layout
+1. Call `add_task` to create a task and `start_task` to enqueue it. TaskManager delegates work to Scheduler.
+2. The registry selects a protocol. Each attempt creates a TransferSession with flow, bandwidth and write budgets.
+3. Session events carry an attempt generation and sequence. Asynchronous listeners have separate ordering and shutdown constraints. Durable state and recovery are still under review.
+4. The local desktop backend reads the engine. Remote tasks and files stay on the daemon host. The desktop reads snapshots over WebSocket RPC. SQLite, MCP and Swarm integration depend on the daemon configuration.
 
-```
-falcon/
-├── libs/
-│   ├── core/                  # Core download engine
-│   ├── protocols/             # Standard download protocols
-│   ├── storage/               # Object storage and resource browsing
-│   └── drives/                # Cloud drives and cloud storage
-├── apps/
-│   ├── cli/                   # Command-line tool
-│   ├── daemon/                # Background daemon
-│   ├── swarmd/                # P2SP rendezvous service
-│   └── desktop/               # Qt6 desktop application
-└── docs/                      # Documentation
-```
 
-### Library Dependencies
-
-```
-falcon_protocols  →  falcon_core
-falcon_storage    →  falcon_core
-falcon_drives     →  falcon_core
-```
-
-Reverse dependencies are forbidden: `core` does not depend on `protocols/storage/drives`.
-
-### Core Components
-
-| Component | Library | Responsibility |
-|-----------|---------|----------------|
-| `DownloadEngine` | core | Download engine core |
-| `TaskManager` | core | Task manager |
-| `ProtocolRegistry` | core | Protocol handler registration and routing |
-| `IProtocolHandler` | core | Protocol handler interface |
-| `HttpHandler` | protocols | HTTP/HTTPS protocol |
-| `SegmentDownloader` | protocols | Multi-threaded segmented downloads |
-| `S3Browser` | storage | S3 resource browsing |
-| `CloudStorageManager` | drives | Legacy abstraction for cloud drives and share links |
-
-::: tip Full architecture
-See the [architecture design document](./architecture.md) for more details.
-:::
-
-### Source-Layer Glossary
-
-The [source-layer glossary](./glossary.md) defines the seven runtime layers with source anchors; the [Chinese version](/zh/developer/glossary) is its synchronized translation.
+[Library dependencies](./architecture)
 
 ## Coding Standards
 
@@ -234,11 +194,11 @@ The project uses the **Google Test** framework:
 
 ```cpp
 #include <gtest/gtest.h>
-#include <falcon/download_engine.hpp>
+#include <falcon/download.hpp>
 
 TEST(DownloadEngineTest, AddTask) {
-    falcon::DownloadEngine engine;
-    auto task = engine.add_task("https://example.com/file.zip");
+    auto engine = falcon::create_download_engine();
+    auto task = engine->add_task("https://example.com/file.zip");
     EXPECT_NE(task, nullptr);
 }
 ```
@@ -280,65 +240,7 @@ See the [testing document](./testing.md) for more details.
 
 ## Plugin Development
 
-### Creating a New Protocol Plugin
-
-1. **Define the plugin interface**:
-
-```cpp
-// plugins/myprotocol/myprotocol_plugin.hpp
-#pragma once
-#include <falcon/protocol_handler.hpp>
-
-class MyProtocolPlugin : public IProtocolHandler {
-public:
-    std::string protocol_name() const override { return "myproto"; }
-
-    std::vector<std::string> supported_schemes() const override {
-        return {"myproto"};
-    }
-
-    bool can_handle(const std::string& url) const override {
-        return url.find("myproto://") == 0;
-    }
-
-    FileInfo get_file_info(const std::string& url,
-                           const DownloadOptions& options) override;
-
-    void download(DownloadTask::Ptr task,
-                  IEventListener* listener) override;
-
-    void pause(DownloadTask::Ptr task) override;
-    void resume(DownloadTask::Ptr task, IEventListener* listener) override;
-    void cancel(DownloadTask::Ptr task) override;
-};
-```
-
-2. **Implement the plugin logic**:
-
-```cpp
-// plugins/myprotocol/myprotocol_plugin.cpp
-#include "myprotocol_plugin.hpp"
-
-void MyProtocolPlugin::download(DownloadTask::Ptr task,
-                                IEventListener* listener) {
-
-    // Parse the URL
-    // Establish the connection
-    // Download the data
-    // Report progress
-}
-```
-
-3. **Register the handler**:
-
-```cpp
-falcon::DownloadEngine engine;
-engine.register_handler(std::make_unique<MyProtocolPlugin>());
-```
-
-::: tip Full plugin development guide
-See the [plugin development document](./plugins.md) for more details.
-:::
+For new protocols see [session integration](./plugins) and the [extension API](../api/plugins). Drive modules have a separate C ABI.
 
 ## Desktop Application Development
 

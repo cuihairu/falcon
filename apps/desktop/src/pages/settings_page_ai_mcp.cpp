@@ -18,7 +18,8 @@
  */
 
 #include "settings_page.hpp"
-#include "../widgets/ui_components.hpp"
+#include "widgets/mcp_config_preview.hpp"
+#include "widgets/ui_components.hpp"
 
 #include <daemon/daemon.hpp>
 #include <rpc/json_rpc_client.hpp>
@@ -27,7 +28,9 @@
 
 #include <QClipboard>
 #include <QFile>
-#include <QFontDatabase>
+#include <QDialog>
+#include <QScreen>
+#include <QTimer>
 #include <QFormLayout>
 #include <QFutureWatcher>
 #include <QGroupBox>
@@ -46,6 +49,22 @@
 
 namespace falcon::desktop {
 namespace {
+
+QPushButton* config_copy_button(ui::McpConfigPreview* preview)
+{
+    auto* button = new QPushButton(QObject::tr("复制配置"), preview->parentWidget());
+    auto* reset = new QTimer(button);
+    reset->setSingleShot(true);
+    const auto restore = [button] { button->setText(QObject::tr("复制配置")); };
+    QObject::connect(reset, &QTimer::timeout, button, restore);
+    QObject::connect(preview, &QTextEdit::textChanged, button, restore);
+    QObject::connect(button, &QPushButton::clicked, preview, [preview, button, reset] {
+        QGuiApplication::clipboard()->setText(preview->toPlainText());
+        button->setText(QObject::tr("已复制"));
+        reset->start(1500);
+    });
+    return button;
+}
 
 /// daemon.json 路径（与 apps/daemon 的 get_default_config_file() 同源：
 /// 配置目录 + /daemon.json）
@@ -160,20 +179,23 @@ void SettingsPage::update_mcp_config_preview()
             "--rpc-url %1 --secret \"%2\"").arg(base, secret_ph);
         break;
     case 3: // 通用 MCP 客户端（Streamable HTTP 直连，经 Bearer 鉴权）
-        text = QStringLiteral(
-            "{\n  \"name\": \"falcon\",\n  \"transport\": \"streamable-http\",\n"
-            "  \"url\": \"%1\",\n  \"headers\": {\n"
-            "    \"Authorization\": \"Bearer %2\"\n  }\n}").arg(mcp_endpoint(), secret_ph);
+        text = QString::fromStdString(nlohmann::ordered_json{
+            {"name", "falcon"}, {"transport", "streamable-http"},
+            {"url", mcp_endpoint().toStdString()},
+            {"headers", {{"Authorization", "Bearer " + secret_ph.toStdString()}}}
+        }.dump(4));
         break;
     default: // Claude Desktop / Cursor（stdio 包装器，JSON 同构）
-        text = QStringLiteral(
-            "{\n  \"mcpServers\": {\n    \"falcon\": {\n"
-            "      \"command\": \"falcon-mcp\",\n"
-            "      \"args\": [\"--rpc-url\", \"%1\", \"--secret\", \"%2\"]\n"
-            "    }\n  }\n}").arg(base, secret_ph);
+        nlohmann::ordered_json config;
+        config["mcpServers"]["falcon"] = {
+            {"command", "falcon-mcp"},
+            {"args", {"--rpc-url", base.toStdString(), "--secret", secret_ph.toStdString()}}
+        };
+        text = QString::fromStdString(config.dump(4));
         break;
     }
-    mcp_config_preview_->setPlainText(text);
+    const bool json = mcp_client_combo_->currentIndex() != 1;
+    mcp_config_preview_->set_config(text, json);
 }
 
 void SettingsPage::on_mcp_test_connection()
@@ -294,17 +316,38 @@ QWidget* SettingsPage::create_ai_mcp_section_widget()
     mcp_client_combo_->addItems({tr("Claude Desktop"), tr("Claude Code"),
                                  tr("Cursor"), tr("通用 MCP 客户端")});
     client_layout->addWidget(mcp_client_combo_, 1);
-    auto* copy_button = new QPushButton(tr("复制配置"), client_row);
-    copy_button->setObjectName("quietAction");
-    client_layout->addWidget(copy_button);
     form->addRow(new QLabel(tr("客户端接入"), group), client_row);
 
-    mcp_config_preview_ = new QPlainTextEdit(group);
+    mcp_config_preview_ = new ui::McpConfigPreview(group, true);
     mcp_config_preview_->setObjectName("mcpConfigPreview");
-    mcp_config_preview_->setReadOnly(true);
-    mcp_config_preview_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    mcp_config_preview_->setFixedHeight(96);
-    form->addRow(QString(), mcp_config_preview_);
+    auto* toolbar = new QHBoxLayout;
+    auto* format = new QLabel(group);
+    const auto update_format = [this, format] {
+        format->setText(mcp_client_combo_->currentIndex() == 1 ? tr("命令行") : tr("JSON 配置"));
+    };
+    update_format();
+    connect(mcp_client_combo_, &QComboBox::currentIndexChanged, format, update_format);
+    toolbar->addWidget(format, 1);
+    auto* expand = new QPushButton(tr("放大查看"), group);
+    expand->setObjectName("quietAction");
+    toolbar->addWidget(expand);
+    toolbar->addWidget(config_copy_button(mcp_config_preview_));
+    form->addRow(toolbar);
+    form->addRow(mcp_config_preview_);
+    connect(expand, &QPushButton::clicked, this, [this, format] {
+        QDialog dialog(this, Qt::Dialog | Qt::WindowMaximizeButtonHint | Qt::WindowCloseButtonHint);
+        dialog.setWindowTitle(mcp_client_combo_->currentText() + " · " + format->text());
+        auto* box = new QVBoxLayout(&dialog);
+        auto* preview = new ui::McpConfigPreview(&dialog);
+        preview->set_config(mcp_config_preview_->toPlainText(), mcp_client_combo_->currentIndex() != 1);
+        auto* actions = new QHBoxLayout;
+        actions->addWidget(new QLabel(dialog.windowTitle(), &dialog), 1);
+        actions->addWidget(config_copy_button(preview));
+        box->addLayout(actions);
+        box->addWidget(preview, 1);
+        dialog.resize(QSize(920, 620).boundedTo(screen()->availableGeometry().size() * 0.9));
+        dialog.exec();
+    });
 
     // 21 个工具（与 apps/daemon/src/rpc/mcp_server.cpp 的 kTools 白名单一致：
     // 任务与下载 10、全局设置与做种 3、设备与传送 8）
@@ -344,10 +387,6 @@ QWidget* SettingsPage::create_ai_mcp_section_widget()
             });
     connect(mcp_client_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, [this](int) { update_mcp_config_preview(); });
-    connect(copy_button, &QPushButton::clicked, this, [this, copy_button] {
-        QGuiApplication::clipboard()->setText(mcp_config_preview_->toPlainText());
-        copy_button->setText(tr("已复制示例"));
-    });
     connect(mcp_test_button_, &QPushButton::clicked,
             this, &SettingsPage::on_mcp_test_connection);
 

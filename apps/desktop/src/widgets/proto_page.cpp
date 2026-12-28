@@ -6,7 +6,7 @@
 #include "proto_page.hpp"
 
 #include "proto_widgets.hpp"
-#include "../utils/elevation.hpp"
+#include "utils/elevation.hpp"
 
 #include <QLabel>
 #include <QPushButton>

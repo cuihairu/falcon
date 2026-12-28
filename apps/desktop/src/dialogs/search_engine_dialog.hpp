@@ -7,7 +7,7 @@
 
 #pragma once
 
-#include "../services/search_engine_catalog.hpp"
+#include "services/search_engine_catalog.hpp"
 
 #include <QDialog>
 

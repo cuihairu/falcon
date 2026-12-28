@@ -83,21 +83,21 @@ falcon-cli -i urls.txt -j 3
 ### Using the C++ API
 
 ```cpp
-#include <falcon/falcon.hpp>
+#include <falcon/download.hpp>
 
 int main() {
-    falcon::DownloadEngine engine;
+    auto engine = falcon::create_download_engine();
 
     falcon::DownloadOptions options;
     options.max_connections = 5;
 
-    auto task = engine.add_task(
+    auto task = engine->add_task(
         "https://example.com/file.zip",
         options
     );
 
     if (task) {
-        engine.start_task(task->id());
+        engine->start_task(task->id());
         task->wait();
     }
     return 0;

@@ -1,7 +1,7 @@
 #include "widgets/ui_components.hpp"
 #include "download_stats_page.hpp"
 
-#include "../utils/format_utils.hpp"
+#include "utils/format_utils.hpp"
 
 #include <QButtonGroup>
 #include <QDate>

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <functional>
 #include <string>
@@ -230,6 +231,8 @@ inline std::optional<std::uint64_t> parse_size_with_suffix(const std::string& te
     return value * multiplier;
 }
 
+class ITaskCheckpointSink;
+
 /// Global engine configuration
 struct EngineConfig {
     /// Stable ID of the owning node. Empty generates an ID for this engine instance.
@@ -262,6 +265,9 @@ struct EngineConfig {
 
     /// Log level: 0=off, 1=error, 2=warn, 3=info, 4=debug, 5=trace
     int log_level = 3;
+
+    /// Optional persistence channel independent of application notifications.
+    std::shared_ptr<ITaskCheckpointSink> checkpoint_sink;
 };
 
 }  // namespace falcon

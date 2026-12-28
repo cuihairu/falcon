@@ -7,7 +7,7 @@
 
 #include "top_bar.hpp"
 
-#include "../utils/icon_utils.hpp"
+#include "utils/icon_utils.hpp"
 
 #include <QHBoxLayout>
 #include <QVBoxLayout>

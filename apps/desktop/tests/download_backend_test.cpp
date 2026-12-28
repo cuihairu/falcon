@@ -5,6 +5,7 @@
 // - InProcessBackend × 默认引擎：拒绝不支持 URL、快照/统计查询不崩溃
 
 #include "services/download_backend.hpp"
+#include "services/task_snapshot_cache.hpp"
 #include "scripted_http_server.hpp"
 
 #include "rpc/json_rpc_server.hpp"
@@ -13,6 +14,7 @@
 #include <nlohmann/json.hpp>
 
 #include <falcon/download_engine.hpp>
+#include <falcon/protocols/builtin_handlers.hpp>
 #include <falcon/download_task.hpp>
 #include <falcon/file_hash.hpp>
 #include "legacy_test_session.hpp"
@@ -917,4 +919,158 @@ TEST_F(DownloadBackendTest, DaemonAddUriAutoFileRenamingMapped) {
     auto task2 = engine_.get_task(result2.id);
     ASSERT_TRUE(task2);
     EXPECT_FALSE(task2->options().auto_file_renaming);
+}
+
+TEST_F(DownloadBackendTest, LocalAndRemoteDeferredStartFilesTrashAndFailuresMatch) {
+    namespace fs = std::filesystem;
+    using Status = falcon::TaskStatus;
+    falcon::testscripts::ScriptedHttpServer http;
+    http.start();
+    engine_.register_builtin_handlers(falcon::register_builtin_protocol_handlers);
+    auto local = make_inprocess_backend();
+    for (const bool remote : {false, true}) {
+        SCOPED_TRACE(remote ? "daemon" : "in-process");
+        auto& backend = remote ? *daemon_backend_ : *local;
+        const auto dir = fs::path(::testing::TempDir()) /
+            ("falcon-dual-" + std::to_string(
+                std::chrono::steady_clock::now().time_since_epoch().count()));
+        ASSERT_TRUE(fs::create_directories(dir));
+        falcon::TrashStore trash((dir / "trash").string());
+        falcon::TrashStore unavailable((dir / "blocker" / "trash").string());
+        std::ofstream(dir / "blocker") << "occupied";
+        auto use_store = [&](falcon::TrashStore* store) {
+            if (remote) server_->set_trash_store(store);
+            else backend.set_local_trash_store(store);
+        };
+        use_store(&unavailable);
+        const std::string path = remote ? "/remote" : "/local";
+        falcon::testscripts::FakeResponse response;
+        response.body = "same contract";
+        http.set_response(path, response);
+        falcon::DownloadOptions opts;
+        opts.output_directory = dir.string();
+        opts.output_filename = "output.bin";
+        const auto result = backend.add_task(http.url(path), opts, false);
+        ASSERT_TRUE(result.ok) << result.error;
+        const auto id = result.id;
+        auto status = [&]() -> std::optional<Status> {
+            for (const auto& t : backend.fetch_tasks())
+                if (t.id == id) return t.status;
+            return std::nullopt;
+        };
+        ASSERT_EQ(status(), Status::Paused);
+        EXPECT_EQ(http.count_requests(path, "GET"), 0u);
+        EXPECT_FALSE(backend.trash_task(id));
+        ASSERT_EQ(status(), Status::Paused);
+        EXPECT_FALSE(fs::exists(dir / opts.output_filename));
+        ASSERT_TRUE(backend.resume_task(id));
+        for (int n = 0; n < 500 && status() != Status::Completed; ++n)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        ASSERT_EQ(status(), Status::Completed);
+        ASSERT_EQ(http.count_requests(path, "GET"), 1u);
+        EXPECT_FALSE(backend.rename_task(id, "blocker").empty());
+        EXPECT_FALSE(backend.rename_task(id, "../no.bin").empty());
+        EXPECT_FALSE(backend.move_task(id, (dir / "blocker").string()).empty());
+        EXPECT_FALSE(backend.trash_task(id));
+        EXPECT_EQ(status(), Status::Completed);
+        ASSERT_TRUE(fs::is_regular_file(dir / opts.output_filename));
+        use_store(&trash);
+        ASSERT_TRUE(backend.rename_task(id, "renamed.bin").empty());
+        ASSERT_TRUE(backend.move_task(id, (dir / "moved").string()).empty());
+        const auto file = dir / "moved" / "renamed.bin";
+        ASSERT_TRUE(fs::is_regular_file(file));
+        ASSERT_TRUE(backend.trash_task(id));
+        EXPECT_FALSE(status().has_value());
+        EXPECT_FALSE(fs::exists(file));
+        ASSERT_EQ(backend.trash_list().size(), 1u);
+        EXPECT_FALSE(backend.trash_task(id));
+        const auto blocker = dir / "trash" / "trash.json.tmp";
+        ASSERT_TRUE(fs::create_directory(blocker));
+        EXPECT_FALSE(backend.trash_restore(id));
+        EXPECT_FALSE(backend.trash_purge(id));
+        EXPECT_FALSE(fs::exists(file));
+        ASSERT_EQ(backend.trash_list().size(), 1u);
+        ASSERT_TRUE(fs::remove(blocker));
+        ASSERT_TRUE(backend.trash_restore(id).has_value());
+        EXPECT_FALSE(backend.trash_restore(id).has_value());
+        EXPECT_FALSE(backend.trash_purge(id));
+        EXPECT_EQ(fs::file_size(file), response.body.size());
+        EXPECT_TRUE(backend.trash_list().empty());
+        EXPECT_FALSE(backend.remove_task(id));
+        use_store(nullptr);
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+    }
+}
+
+TEST_F(DownloadBackendTest, IncrementalSyncReplaysMovesDeletionsAndGapsWithoutPublishingPartialPages) {
+    using Status = falcon::TaskStatus;
+    using Error = falcon::daemon::rpc::JsonRpcError;
+    TaskSnapshotCache cache;
+    falcon::DownloadOptions opts;
+    opts.output_directory = test_output_directory();
+    const auto first = engine_.add_task("test://sync-a", opts);
+    const auto second = engine_.add_task("test://sync-b", opts);
+    ASSERT_TRUE(first && second);
+    std::size_t calls = 0;
+    bool fail_next_page = false, stop_after_page = false;
+    auto call = [&](const std::string& method, json params, Error*) -> std::optional<json> {
+        if (stop_after_page) return std::nullopt;
+        params[0]["limit"] = 1;
+        auto outcome = server_->dispatch_rpc(method, params);
+        if (!std::holds_alternative<json>(outcome)) return std::nullopt;
+        auto page = std::get<json>(outcome);
+        if (++calls == 1) {
+            // Page one already captured A. Move A and B while scanning.
+            EXPECT_TRUE(engine_.pause_task(first->id()));
+            EXPECT_TRUE(engine_.pause_task(second->id()));
+        }
+        if (fail_next_page) stop_after_page = true;
+        return page;
+    };
+    auto rows = cache.refresh(call);
+    ASSERT_EQ(rows.size(), 2u);
+    EXPECT_EQ(rows[0].status, Status::Paused);
+    EXPECT_EQ(rows[1].status, Status::Paused);
+    const auto initial = calls;
+    EXPECT_EQ(cache.refresh(call).size(), 2u);
+    EXPECT_EQ(calls, initial + 1);
+    ASSERT_TRUE(engine_.cancel_task(first->id()));
+    ASSERT_TRUE(engine_.remove_task(first->id()));
+    ASSERT_TRUE(engine_.cancel_task(second->id()));
+    fail_next_page = true;
+    EXPECT_THROW(cache.refresh(call), std::runtime_error);
+    ASSERT_EQ(cache.current().size(), 2u);
+    EXPECT_EQ(cache.current().front().status, Status::Paused);
+    fail_next_page = stop_after_page = false;
+    rows = cache.refresh(call);
+    ASSERT_EQ(rows.size(), 1u);
+    EXPECT_EQ(rows[0].id, second->id());
+    EXPECT_EQ(rows[0].status, Status::Cancelled);
+    // A repeated wake with no revision change is a no-op.
+    EXPECT_EQ(cache.refresh(call).size(), 1u);
+    server_->stop();
+    ASSERT_TRUE(engine_.remove_task(second->id()));
+    ASSERT_TRUE(server_->start());
+    EXPECT_TRUE(cache.refresh(call).empty());
+}
+
+TEST_F(DownloadBackendTest, LegacyPartialSnapshotAndDuplicateRowsDoNotCorruptCache) {
+    TaskSnapshotCache cache;
+    bool fail = false;
+    auto call = [&](const std::string& method, json, falcon::daemon::rpc::JsonRpcError* error)
+            -> std::optional<json> {
+        if (method == "falcon.task.sync") {
+            error->code = -32601;
+            return std::nullopt;
+        }
+        if (method == "falcon.task.stopped")
+            return fail ? std::nullopt : std::optional<json>{json::array()};
+        if (fail) return json::array();
+        return json::array({json{{"gid", "0000000000000001"}, {"status", "paused"}}});
+    };
+    EXPECT_EQ(cache.refresh(call).size(), 1u);
+    fail = true;
+    EXPECT_THROW(cache.refresh(call), std::runtime_error);
+    EXPECT_EQ(cache.current().size(), 1u);
 }

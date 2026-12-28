@@ -97,53 +97,13 @@ File → Settings → Build, Execution, Deployment → CMake
 
 ## 项目架构
 
-### Monorepo 结构
+1. `add_task` 创建任务，`start_task` 提交队列。TaskManager 通过独立的 Scheduler 调度。
+2. 注册表匹配协议，执行器为本次尝试创建 TransferSession。会话使用数据流、带宽与写入预算，通过事件报告结果。
+3. 事件带有执行代次与序号。会话内的检查不能保证异步监听器一定按同一顺序完成。持久化、重启和停机顺序仍在治理。
+4. 桌面本地后端直接读取引擎。远程模式由目标主机维护任务和文件，客户端通过 WebSocket RPC 获取快照。Daemon 可启用 SQLite、MCP 和 Swarm 服务。
 
-```
-falcon/
-├── libs/
-│   ├── core/                  # 核心下载引擎
-│   ├── protocols/             # 标准下载协议
-│   ├── storage/               # 对象存储与资源浏览
-│   └── drives/                # 网盘与云存储
-├── apps/
-│   ├── cli/                   # 命令行工具
-│   ├── daemon/                # 后台守护进程
-│   ├── swarmd/                # P2SP 集会服务
-│   └── desktop/               # Qt6 桌面应用
-└── docs/                      # 文档
-```
 
-### 库依赖关系
-
-```
-falcon_protocols  →  falcon_core
-falcon_storage    →  falcon_core
-falcon_drives     →  falcon_core
-```
-
-禁止反向依赖：`core` 不依赖 `protocols/storage/drives`。
-
-### 核心组件
-
-| 组件 | 库 | 职责 |
-|------|------|------|
-| `DownloadEngine` | core | 下载引擎核心 |
-| `TaskManager` | core | 任务管理器 |
-| `ProtocolRegistry` | core | 协议处理器注册与路由 |
-| `IProtocolHandler` | core | 协议处理器接口 |
-| `HttpHandler` | protocols | HTTP/HTTPS 协议 |
-| `SegmentDownloader` | protocols | 多线程分段下载 |
-| `S3Browser` | storage | S3 资源浏览 |
-| `CloudStorageManager` | drives | 网盘与分享链相关旧抽象 |
-
-::: tip 详细架构
-请查看 [架构设计文档](./architecture.md) 了解更多细节。
-:::
-
-### 源码分层术语表
-
-[源码分层术语表](./glossary.md)以源码锚点定义七个运行时层；[英文版](/developer/glossary)是同步译文。
+[架构与依赖](./architecture)
 
 ## 代码规范
 
@@ -234,11 +194,11 @@ find . -name "*.cpp" -o -name "*.hpp" | xargs clang-format -i
 
 ```cpp
 #include <gtest/gtest.h>
-#include <falcon/download_engine.hpp>
+#include <falcon/download.hpp>
 
 TEST(DownloadEngineTest, AddTask) {
-    falcon::DownloadEngine engine;
-    auto task = engine.add_task("https://example.com/file.zip");
+    auto engine = falcon::create_download_engine();
+    auto task = engine->add_task("https://example.com/file.zip");
     EXPECT_NE(task, nullptr);
 }
 ```
@@ -280,65 +240,7 @@ ctest --test-dir build --output-on-failure
 
 ## 插件开发
 
-### 创建新协议插件
-
-1. **定义插件接口**:
-
-```cpp
-// plugins/myprotocol/myprotocol_plugin.hpp
-#pragma once
-#include <falcon/protocol_handler.hpp>
-
-class MyProtocolPlugin : public IProtocolHandler {
-public:
-    std::string protocol_name() const override { return "myproto"; }
-
-    std::vector<std::string> supported_schemes() const override {
-        return {"myproto"};
-    }
-
-    bool can_handle(const std::string& url) const override {
-        return url.find("myproto://") == 0;
-    }
-
-    FileInfo get_file_info(const std::string& url,
-                           const DownloadOptions& options) override;
-
-    void download(DownloadTask::Ptr task,
-                  IEventListener* listener) override;
-
-    void pause(DownloadTask::Ptr task) override;
-    void resume(DownloadTask::Ptr task, IEventListener* listener) override;
-    void cancel(DownloadTask::Ptr task) override;
-};
-```
-
-2. **实现插件逻辑**:
-
-```cpp
-// plugins/myprotocol/myprotocol_plugin.cpp
-#include "myprotocol_plugin.hpp"
-
-void MyProtocolPlugin::download(DownloadTask::Ptr task,
-                                IEventListener* listener) {
-
-    // 解析 URL
-    // 建立连接
-    // 下载数据
-    // 通知进度
-}
-```
-
-3. **注册处理器**:
-
-```cpp
-falcon::DownloadEngine engine;
-engine.register_handler(std::make_unique<MyProtocolPlugin>());
-```
-
-::: tip 详细插件开发
-请查看 [插件开发文档](./plugins.md) 了解更多细节。
-:::
+新增传输协议请先阅读[会话接入](./plugins)与[扩展 API](../api/plugins)。网盘动态库有独立的 C ABI。
 
 ## 桌面应用开发
 

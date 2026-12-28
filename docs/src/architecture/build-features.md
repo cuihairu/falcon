@@ -10,6 +10,9 @@ Falcon 的模块和协议能力由 CMake 选项、依赖发现和 target 链接�
 | `FALCON_BUILD_EXAMPLES` | `ON` | 构建 `examples/` |
 | `FALCON_BUILD_CLI` | `ON` | 构建 `falcon-cli` |
 | `FALCON_BUILD_DAEMON` | `ON` | 构建 `falcon-daemon` |
+| `FALCON_BUILD_MARKET_UPDATER` | `ON` | 独立插件更新程序 |
+| `FALCON_BUILD_SWARMD` | `ON` | 依赖 Daemon 构建 |
+| `FALCON_BUILD_ACCOUNTD` | `OFF` | Linux 账号服务 |
 | `FALCON_BUILD_DESKTOP` | `ON` | 构建 Qt6 桌面端 |
 | `FALCON_USE_SYSTEM_LIBS` | `OFF` | 使用系统库而不是 vcpkg |
 | `FALCON_USE_STATIC_LIBS` | `OFF` | 静态链接依赖 |
@@ -22,12 +25,13 @@ Falcon 的模块和协议能力由 CMake 选项、依赖发现和 target 链接�
 |------|--------|----------|------|
 | `FALCON_ENABLE_HTTP` | `ON` | libcurl | HTTP/HTTPS handler |
 | `FALCON_ENABLE_FTP` | `ON` | libcurl | FTP handler |
-| `FALCON_ENABLE_BITTORRENT` | `OFF` | OpenSSL | BitTorrent/Magnet handler |
-| `FALCON_ENABLE_SFTP` | `OFF` | libssh | SFTP handler |
-| `FALCON_ENABLE_METALINK` | `OFF` | 待迁移 | 当前配置中会被禁用 |
-| `FALCON_ENABLE_THUNDER` | `OFF` | 协议实现 | Thunder handler |
-| `FALCON_ENABLE_QQDL` | `OFF` | 协议实现 | QQDL handler |
-| `FALCON_ENABLE_FLASHGET` | `OFF` | 协议实现 | FlashGet handler |
+| `FALCON_ENABLE_BITTORRENT` | `ON` | OpenSSL；检测到时使用 libtorrent-rasterbar | 启用 BitTorrent handler；缺少 libtorrent 时使用受限/实验实现，不等同于完整 libtorrent 数据面 |
+| `FALCON_ENABLE_SFTP` | `ON` | libssh2 | 按依赖启用 |
+| `FALCON_ENABLE_WEBDAV` | `ON` | libcurl | WebDAV 传输，独立于目录浏览 |
+| `FALCON_ENABLE_METALINK` | `ON` | 仓内实现及其构建依赖 | Metalink handler |
+| `FALCON_ENABLE_THUNDER` | `ON` | 协议实现 | Thunder handler |
+| `FALCON_ENABLE_QQDL` | `ON` | 协议实现 | QQDL handler |
+| `FALCON_ENABLE_FLASHGET` | `ON` | 协议实现 | FlashGet handler |
 | `FALCON_ENABLE_ED2K` | `OFF` | 协议实现 | ED2K handler |
 | `FALCON_ENABLE_HLS` | `OFF` | 可选 JSON/媒体处理能力 | HLS/DASH handler |
 
@@ -53,7 +57,7 @@ Falcon 的模块和协议能力由 CMake 选项、依赖发现和 target 链接�
 | `nlohmann_json` | JSON-RPC 必需。缺失时 daemon target 会被跳过 |
 | `SQLite3` | 任务持久化。缺失时 storage 子 target 和持久化能力关闭 |
 
-JSON-RPC target 链接 `Falcon::protocols`，因此 daemon 会获得当前构建中已启用的协议 handler。
+Daemon 的实际协议集合由它装配的下载引擎和本次构建启用的 handler 决定。不要从某一个 RPC target 的链接关系推断 daemon 功能；检查 CMake summary 和运行时能力。
 
 ## Desktop 依赖
 
@@ -65,9 +69,10 @@ JSON-RPC target 链接 `Falcon::protocols`，因此 daemon 会获得当前构建
 | `Qt6::Widgets` | 桌面 UI |
 | `Qt6::Network` | 本地 IPC 和网络辅助 |
 | `Qt6::Concurrent` | 并发辅助 |
+| `Qt6::Svg`、`Qt6::Multimedia`、Qt6Keychain | 图形、媒体和凭据集成 |
 | `Qt6::LinguistTools` | 可选翻译工具 |
 
-桌面端当前链接 `Falcon::core`、`Falcon::protocols` 和 `Falcon::storage`。
+桌面端存在本地引擎 backend 和远程 daemon backend。其实际链接库随构建配置变化；不要把某一种 backend 的依赖图当成所有桌面运行模式的调用路径。
 
 ## 推荐构建组合
 

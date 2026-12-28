@@ -36,8 +36,6 @@ if(nlohmann_json_FOUND)
     # ============================================================================
 
     add_library(falcon_daemon_rpc STATIC
-        src/application/download_task_service.cpp
-        src/application/download_task_service.hpp
         src/rpc/json_rpc_server.cpp
         src/rpc/json_rpc_server.hpp
         src/rpc/json_rpc_server_detail.hpp
@@ -83,6 +81,8 @@ if(nlohmann_json_FOUND)
             src/storage/task_storage.hpp
             src/storage/task_storage_listener.cpp
             src/storage/task_storage_listener.hpp
+            src/storage/task_checkpoint_writer.cpp
+            src/storage/task_checkpoint_writer.hpp
         )
 
         target_link_libraries(falcon_daemon_storage
@@ -110,11 +110,16 @@ if(nlohmann_json_FOUND)
     endif()
 
     add_library(falcon_daemon_application STATIC
+        src/application/task_file_repository.cpp
+        src/application/task_file_repository.hpp
+        src/application/task_query_service.cpp
+        src/application/download_task_service.cpp
+        src/application/download_task_service.hpp
         src/daemon/daemon_lifecycle.cpp
         src/daemon/daemon_lifecycle.hpp
         src/daemon/task_recovery_service.hpp
     )
-    target_link_libraries(falcon_daemon_application PUBLIC Falcon::core)
+    target_link_libraries(falcon_daemon_application PUBLIC Falcon::core falcon_task_files)
     target_include_directories(falcon_daemon_application PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_compile_features(falcon_daemon_application PRIVATE cxx_std_17)
@@ -127,6 +132,7 @@ if(nlohmann_json_FOUND)
 
     target_link_libraries(falcon_daemon_rpc
         PUBLIC
+            falcon_daemon_application
             Falcon::core
             Falcon::connects
             Falcon::protocols

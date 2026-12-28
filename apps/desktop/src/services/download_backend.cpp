@@ -6,13 +6,14 @@
  */
 
 #include "download_backend.hpp"
+#include "task_snapshot_cache.hpp"
 
 #include <rpc/websocket_rpc_client.hpp>
 
 #include <falcon/download_engine.hpp>
 #include <falcon/task_control_service.hpp>
 #include <falcon/download.hpp>
-#include <falcon/protocols/fs_rename.hpp>
+#include <falcon/task_files/task_file_service.hpp>
 
 #include <algorithm>
 #include <cstdio>
@@ -45,65 +46,11 @@ falcon::DownloadOptions with_seed_defaults(const falcon::DownloadOptions& option
     return out;
 }
 
-// ============================================================================
-// 成品重命名（todo UI-DL-006，进程内后端用）
-// ============================================================================
-
-/// 校验新文件名并拼出同目录目标路径：非空、不含路径分隔符、不与目标同名、
-/// 目标不存在（绝不覆盖既有文件）。非法/已存在返回空 path。
-std::filesystem::path rename_target_path(const std::string& current_path,
-                                         const std::string& new_filename) {
-    if (new_filename.empty() ||
-        new_filename.find('/') != std::string::npos ||
-        new_filename.find('\\') != std::string::npos) {
-        return {};
-    }
-    const std::filesystem::path current(current_path);
-    const std::filesystem::path target = current.parent_path() / new_filename;
-    if (target == current || std::filesystem::exists(std::filesystem::symlink_status(target))) {
-        return {};
-    }
-    return target;
-}
-
-// ============================================================================
-// 成品移动（todo UI-DL-009，进程内后端用）
-// ============================================================================
-
-/// 校验移动目标：源文件在、目标目录可拼出、目标文件不存在（绝不覆盖）。
-/// 非法/已存在返回空 path；成功时已创建目标目录（含中间目录）。
-std::filesystem::path move_target_path(const std::string& current_path,
-                                       const std::string& target_dir) {
-    if (target_dir.empty()) {
-        return {};
-    }
-    const std::filesystem::path current(current_path);
-    std::error_code exists_ec;
-    if (!std::filesystem::is_regular_file(current, exists_ec) || exists_ec) {
-        return {};
-    }
-    const std::filesystem::path target =
-        std::filesystem::path(target_dir) / current.filename();
-    if (std::filesystem::exists(std::filesystem::symlink_status(target))) {
-        return {};
-    }
-    std::error_code mkdir_ec;
-    std::filesystem::create_directories(target.parent_path(), mkdir_ec);
-    if (mkdir_ec) {
-        return {};
-    }
-    return target;
-}
-
-// ============================================================================
-// InProcessBackend
-// ============================================================================
-
 class InProcessBackend final : public IDownloadBackend {
 public:
     InProcessBackend()
         : engine_(falcon::create_download_engine()),
-          task_controls_(*engine_) {
+          task_controls_(*engine_), files_(*engine_) {
         // TaskManager 后台清理默认每 60s 擦除终态任务（daemon 有 SQLite
         // 落库不受影响），桌面进程内后端直接读引擎内存——不关掉的话
         // 下载完成的任务一分钟后就从列表里蒸发。设为极大值等效禁用，
@@ -115,15 +62,27 @@ public:
                            const falcon::DownloadOptions& options,
                            bool start_immediately) override {
         AddTaskResult result;
-        auto task = engine_->add_task(
-            url, with_seed_defaults(options, seed_ratio_default_, seed_time_default_));
+        falcon::DownloadTask::Ptr task;
+        try {
+            task = engine_->add_task(
+                url, with_seed_defaults(options, seed_ratio_default_, seed_time_default_));
+        } catch (const std::exception& e) {
+            result.error = e.what();
+            return result;
+        }
         if (!task) {
             result.error = "URL is not supported";
             return result;
         }
         result.id = task->id();
         if (start_immediately) {
-            (void)engine_->start_task(result.id);
+            if (!engine_->start_task(result.id)) {
+                engine_->discard_unstarted_task(result.id);
+                result.error = "Could not start download task";
+                return result;
+            }
+        } else {
+            engine_->pause_task(result.id);
         }
         result.ok = true;
         return result;
@@ -144,7 +103,12 @@ public:
         return task_controls_.execute(id, falcon::TaskCommandKind::Cancel) ==
                falcon::TaskControlResult::Applied;
     }
-    bool remove_task(falcon::TaskId id) override { return engine_->remove_task(id); }
+    bool remove_task(falcon::TaskId id) override {
+        const auto task = engine_->get_task(id);
+        if (!task) return false;
+        if (!task->is_finished()) return cancel_task(id);
+        return !files_.remove_history(id);
+    }
 
     std::size_t remove_finished_tasks() override {
         return engine_->remove_finished_tasks();
@@ -177,49 +141,27 @@ public:
         return true;
     }
 
-    std::string rename_task(falcon::TaskId id,
-                            const std::string& new_filename) override {
-        const auto task = engine_->get_task(id);
-        if (!task || task->status() != falcon::TaskStatus::Completed) {
-            return "task not found or not completed";
-        }
-        // 进程内后端：磁盘改名 + 引擎内存路径同步（发布改名重试 helper，
-        // Windows sharing violation 是 transient——见 fs_rename.hpp）
-        const auto current = task->output_path();
-        const auto target = rename_target_path(current, new_filename);
-        if (target.empty()) {
-            return "invalid filename or target already exists";
-        }
-        const auto result = falcon::protocols::detail::rename_with_retry(
-            std::filesystem::path(current), target);
-        if (!result.ok) {
-            return result.error;
-        }
-        task->set_output_path(target.string());
-        return {};
+    std::string rename_task(falcon::TaskId id, const std::string& filename) override {
+        auto error = files_.relocate(id, filename, false);
+        return error ? error->message : std::string{};
     }
-
-    std::string move_task(falcon::TaskId id,
-                          const std::string& target_dir) override {
-        const auto task = engine_->get_task(id);
-        if (!task || task->status() != falcon::TaskStatus::Completed) {
-            return "task not found or not completed";
-        }
-        // 进程内后端：磁盘移动（rename 优先，跨卷 copy+删除 回退）+ 引擎
-        // 内存路径同步——见 fs_rename.hpp；失败时源文件原地完好
-        const auto current = task->output_path();
-        const auto target = move_target_path(current, target_dir);
-        if (target.empty()) {
-            return "invalid target directory or target already exists";
-        }
-        const auto result = falcon::protocols::detail::move_with_fallback(
-            std::filesystem::path(current), target);
-        if (!result.ok) {
-            return result.error;
-        }
-        task->set_output_path(target.string());
-        return {};
+    std::string move_task(falcon::TaskId id, const std::string& directory) override {
+        auto error = files_.relocate(id, directory, true);
+        return error ? error->message : std::string{};
     }
+    void set_local_trash_store(TrashStore* store) override { files_.set_trash_store(store); }
+    bool trash_available() override { return files_.has_trash(); }
+    bool trash_task(falcon::TaskId id) override { return !files_.dispose(id, false); }
+    std::string purge_remote_task(falcon::TaskId id) override {
+        const auto error = files_.dispose(id, true);
+        return error ? error->message : std::string{};
+    }
+    std::vector<TrashEntry> trash_list() override { return files_.list_trash(); }
+    std::optional<std::string> trash_restore(falcon::TaskId id) override {
+        return files_.restore_trash(id);
+    }
+    bool trash_purge(falcon::TaskId id) override { return files_.purge_trash(id); }
+    int trash_clear() override { return files_.clear_trash(); }
 
     std::vector<falcon::daemon::rpc::TaskSnapshot> fetch_tasks() override {
         std::vector<falcon::daemon::rpc::TaskSnapshot> out;
@@ -264,6 +206,7 @@ public:
 private:
     std::unique_ptr<falcon::DownloadEngine> engine_;
     falcon::TaskControlService task_controls_;
+    falcon::TaskFileService files_;
     double seed_ratio_default_ = 1.0;
     std::size_t seed_time_default_ = 0;
 };
@@ -372,11 +315,26 @@ public:
                            const falcon::DownloadOptions& options,
                            bool start_immediately) override {
         AddTaskResult result;
-        (void)start_immediately;  // falcon.task.create 默认即启动
         falcon::daemon::rpc::JsonRpcError err;
         const auto filled = with_seed_defaults(options, seed_ratio_default_,
                                                seed_time_default_);
-        auto gid = client_.add_uri({url}, options_to_rpc(filled), &err);
+        auto rpc_options = options_to_rpc(filled);
+        if (!start_immediately) {
+            // Older daemons ignore unknown options and would start immediately.
+            const auto version = client_.call("falcon.daemon.version",
+                                              nlohmann::json::array(), &err);
+            if (!version || !version->contains("enabledFeatures") ||
+                !(*version)["enabledFeatures"].is_array() ||
+                std::none_of((*version)["enabledFeatures"].begin(),
+                             (*version)["enabledFeatures"].end(),
+                             [](const auto& f) { return f == "deferred-start"; })) {
+                result.error = err.message.empty()
+                    ? "Daemon does not support deferred start" : err.message;
+                return result;
+            }
+            rpc_options["start-immediately"] = "false";
+        }
+        auto gid = client_.add_uri({url}, rpc_options, &err);
         if (!gid) {
             result.error = err.message.empty() ? "addUri failed" : err.message;
             return result;
@@ -401,9 +359,20 @@ public:
         return static_cast<bool>(client_.unpause(gid_for(id), &err));
     }
 
-    bool remove_task(falcon::TaskId id) override {
+    bool cancel_task(falcon::TaskId id) override {
         falcon::daemon::rpc::JsonRpcError err;
         return static_cast<bool>(client_.remove(gid_for(id), &err));
+    }
+
+    bool remove_task(falcon::TaskId id) override {
+        falcon::daemon::rpc::JsonRpcError err;
+        const auto gid = gid_for(id);
+        const auto task = client_.call("falcon.task.get", nlohmann::json::array({gid}), &err);
+        if (!task || !task->is_object()) return false;
+        const auto state = task->value("status", "");
+        if (state == "complete" || state == "error" || state == "removed")
+            return client_.remove_download_result(gid, &err);
+        return cancel_task(id);
     }
 
     std::size_t remove_finished_tasks() override {
@@ -536,22 +505,9 @@ public:
     }
 
     std::vector<falcon::daemon::rpc::TaskSnapshot> fetch_tasks() override {
-        std::vector<falcon::daemon::rpc::TaskSnapshot> out;
-        falcon::daemon::rpc::JsonRpcError err;
-
-        if (auto active = client_.tell_active(&err)) {
-            auto snaps = falcon::daemon::rpc::snapshots_from_status_array(*active);
-            out.insert(out.end(), snaps.begin(), snaps.end());
-        }
-        if (auto waiting = client_.tell_waiting(&err)) {
-            auto snaps = falcon::daemon::rpc::snapshots_from_status_array(*waiting);
-            out.insert(out.end(), snaps.begin(), snaps.end());
-        }
-        if (auto stopped = client_.tell_stopped(&err)) {
-            auto snaps = falcon::daemon::rpc::snapshots_from_status_array(*stopped);
-            out.insert(out.end(), snaps.begin(), snaps.end());
-        }
-        return out;
+        return cache_.refresh([this](const auto& method, auto params, auto* error) {
+            return client_.call(method, std::move(params), error);
+        });
     }
 
     std::optional<falcon::daemon::rpc::GlobalStats> fetch_stats() override {
@@ -566,6 +522,7 @@ public:
 private:
     // WebSocket 单连接承载全部 RPC（请求/响应 + 通知）；断线下次 call 自动重连
     falcon::daemon::rpc::WebSocketRpcClient client_;
+    TaskSnapshotCache cache_;
     std::mutex dispatch_mutex_;  // wake_callback_ 与通知分发互斥
     std::function<void()> wake_callback_;
     double seed_ratio_default_ = 1.0;

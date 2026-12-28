@@ -191,21 +191,12 @@ inline json download_options_to_json(const falcon::DownloadOptions& options) {
     return out;
 }
 
-// 任务列表 的 offset/num 分页语义
-inline json paginate_items(const std::vector<json>& items, int offset, int num) {
-    json out = json::array();
-    const int start = std::max(0, offset);
-    const int end = std::min<int>(static_cast<int>(items.size()), start + std::max(0, num));
-    for (int i = start; i < end; ++i) {
-        out.push_back(items[static_cast<std::size_t>(i)]);
-    }
-    return out;
-}
-
 inline json task_to_status_json(const falcon::TaskSnapshot& task) {
     json out;
     out["gid"] = task_id_to_gid(task.key.task_id);
     out["status"] = rpc_status_from_task(task);
+    out["generation"] = std::to_string(task.generation);
+    out["revision"] = std::to_string(task.revision);
     // Falcon 扩展字段：桌面客户端用它还原任务列表
     out["priority"] = static_cast<int>(task.priority);
     out["totalLength"] = std::to_string(task.total_bytes);
@@ -269,30 +260,6 @@ inline json task_to_status_json(const falcon::TaskSnapshot& task) {
     }
     return out;
 }
-
-#ifdef FALCON_HAS_SQLITE3
-// 收集 storage 中存在、但引擎当前不持有的记录（典型场景：重启后
-// 终态任务只保留在数据库中，引擎恢复时跳过终态）。引擎内任务以
-// 内存状态为准，通过 engine_ids 去重避免同一任务重复出现。
-inline std::vector<TaskRecord> storage_extra_records(
-    TaskStorage* storage,
-    const std::vector<falcon::DownloadTask::Ptr>& engine_tasks,
-    const std::vector<falcon::TaskStatus>& statuses) {
-    std::unordered_set<falcon::TaskId> engine_ids;
-    for (const auto& task : engine_tasks) {
-        if (task) engine_ids.insert(task->id());
-    }
-    std::vector<TaskRecord> out;
-    for (auto status : statuses) {
-        for (auto& record : storage->get_tasks_by_status(status)) {
-            if (engine_ids.count(record.id) == 0) {
-                out.push_back(std::move(record));
-            }
-        }
-    }
-    return out;
-}
-#endif
 
 inline json make_error(const json& id, int code, std::string message) {
     return json{

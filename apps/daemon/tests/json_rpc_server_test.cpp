@@ -352,6 +352,7 @@ TEST(JsonRpcServerTest, SearchScopesValidation) {
     }
 }
 
+#ifdef FALCON_HAS_SQLITE3
 TEST(JsonRpcServerTest, SearchLocalScopeMatchesTaskHistory) {
     using falcon::daemon::rpc::JsonRpcServer;
     falcon::DownloadEngine engine;
@@ -397,6 +398,19 @@ TEST(JsonRpcServerTest, SearchLocalScopeMatchesTaskHistory) {
     ASSERT_TRUE(std::holds_alternative<json>(none));
     EXPECT_TRUE(std::get<json>(none).empty());
 }
+
+#else
+TEST(JsonRpcServerTest, LocalSearchWithoutDatabaseReturnsEmpty) {
+    falcon::DownloadEngine engine;
+    falcon::daemon::rpc::SearchService search("/nonexistent-engines.json", nullptr, nullptr);
+    falcon::daemon::rpc::JsonRpcServer server(&engine, {});
+    server.set_search_service(&search);
+    auto result = server.dispatch_rpc("falcon.search",
+        json::array({"test", json{{"scopes", json::array({"local"})}}}));
+    ASSERT_TRUE(std::holds_alternative<json>(result));
+    EXPECT_EQ(std::get<json>(result), json::array());
+}
+#endif
 
 TEST(JsonRpcServerTest, SearchCloudScopeEmptyWithoutBrowseService) {
     using falcon::daemon::rpc::JsonRpcServer;

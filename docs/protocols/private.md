@@ -9,8 +9,8 @@ The Falcon codebase contains implementations of five private-protocol plugins: T
 | Thunder | `thunder://`, `thunderxl://` | On | `thunder://` classic links (Base64 `AA..ZZ`): acceptance-verified on CLI/daemon/desktop, signed-URL params pass through byte-exact; `thunderxl://` complex private payloads are rejected with a clear error |
 | QQ Xuanfeng | `qqlink://`, `qqdl://` | On | Wrapped links wired into the shared entry: GID-form links with an explicit original-site URL download locally; GID-only links report the discontinued offline resolver service |
 | FlashGet | `flashget://`, `fg://` | On | Paired `[FLASHGET]` markers stripped, query params preserved byte-exact; verified through the shared entry against a local source |
-| ED2K | `ed2k://` | Off | Link parsing shipped; **not marked as download-capable until the eMule link acceptance passes** |
-| HLS/DASH | `.m3u8` / `.mpd` playlist links | Off | Implemented, pending acceptance |
+| ED2K | `ed2k://` | Off | File links can use available peers or web sources |
+| HLS/DASH | `.m3u8` / `.mpd` playlist links | Off | See [streaming protocols](streaming.md) for supported manifests |
 
 To enable the remaining optional plugins in the current build, turn on the corresponding switches explicitly at configure time:
 
@@ -44,12 +44,12 @@ falcon-cli "ed2k://file|example.zip|1048576|A1B2C3D4E5F6789012345678901234AB|/"
 For callers, the entry point for private protocols is still the unified `add_task()`:
 
 ```cpp
-#include <falcon/falcon.hpp>
+#include <falcon/download.hpp>
 
 int main() {
-    falcon::DownloadEngine engine;
+    auto engine = falcon::create_download_engine();
 
-    auto task = engine.add_task(
+    auto task = engine->add_task(
         "thunder://QUFodHRwOi8vZXhhbXBsZS5jb20vZmlsZS56aXAuWg=="
     );
 
@@ -57,7 +57,7 @@ int main() {
         return 1;
     }
 
-    engine.start_task(task->id());
+    engine->start_task(task->id());
     task->wait();
     return 0;
 }

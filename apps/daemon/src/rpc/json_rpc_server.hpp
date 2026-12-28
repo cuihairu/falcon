@@ -9,6 +9,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <set>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -31,6 +34,7 @@ namespace falcon::daemon::application {
 
 namespace falcon {
     class TrashStore;
+    class TaskFileService;
 }
 
 namespace falcon::daemon::rpc {
@@ -55,6 +59,11 @@ struct JsonRpcServerConfig {
     bool mcp_enabled = false;
     /// Falcon 扩展通知 falcon.onProgress 的每任务推送节流间隔
     std::chrono::milliseconds progress_push_interval{1000};
+    std::size_t max_connections = 32;
+    std::chrono::milliseconds request_timeout{10000};
+    std::chrono::milliseconds write_timeout{3000};
+    std::size_t max_request_bytes = 16u << 20;
+    std::size_t max_subscription_bytes = 256u << 10;
 };
 
 class JsonRpcServer {
@@ -75,6 +84,10 @@ public:
 
     bool start();
     void stop();
+    struct ConnectionStats {
+        std::size_t active, workers, rejected;
+    };
+    ConnectionStats connection_stats() const;
 
     uint16_t port() const noexcept { return config_.listen_port; }
 
@@ -193,6 +206,7 @@ private:
     bool auth_allow_origin_all() const;
 
     void accept_loop();
+    void worker_loop();
     void handle_connection(int client_fd);
 
     HttpResponse handle_http_request(const HttpRequest& req);
@@ -204,21 +218,20 @@ private:
     /// GET 请求是否为 WebSocket 升级（Upgrade: websocket + Sec-WebSocket-Key）
     bool is_websocket_upgrade(const HttpRequest& req) const;
     /// 完成 RFC 6455 握手并进入会话循环，直到对端关闭或服务器停止。
-    /// 连接 fd 的所有权由本函数接管（返回后由 ScopedFd 关闭）。
     void handle_websocket(int client_fd, const HttpRequest& req);
     /// 向单个已注册的 WebSocket 连接发送一帧（串行化于该连接的写互斥）
     bool ws_send_frame(int client_fd, std::uint8_t opcode,
                        const std::string& payload);
     /// GET /mcp：MCP SSE 通知流。先经 McpServer::validate_sse_request
     /// 准入（403/401/404 错误形状照常回发），通过后写流式响应头并
-    /// 注册进 sse_clients_，阻塞等对端断开或服务器停止。连接 fd 的
-    /// 所有权由本函数接管（返回后由 ScopedFd 关闭）。
+    /// 注册进 sse_clients_，阻塞等对端断开或服务器停止。
     void handle_mcp_sse(int client_fd, const HttpRequest& req);
 
     falcon::DownloadEngine* engine_ = nullptr;
     TaskStorage* storage_ = nullptr;
     std::unique_ptr<falcon::daemon::application::DownloadTaskService> task_service_;
     std::unique_ptr<falcon::daemon::application::TaskQueryService> task_query_service_;
+    std::unique_ptr<falcon::TaskFileService> task_files_;
     JsonRpcServerConfig config_;
     // 认证配置的运行时视图（update_auth 热更目标；启动值来自 config_）
     mutable std::mutex auth_mutex_;
@@ -238,8 +251,6 @@ private:
     // 强身份门的「本机设备表」模式：强验签识别调用方，能力面按本表
     // 放行（同一强验签者判 falcon.accountBind/Unbind/Devices）
     AccountDeviceStore* account_devices_ = nullptr;
-    falcon::TrashStore* trash_store_ = nullptr;
-    std::mutex task_file_mutex_;
     BrowseService* browse_service_ = nullptr;
     PairingService* pairing_service_ = nullptr;
     SearchService* search_service_ = nullptr;
@@ -250,17 +261,21 @@ private:
 
     std::atomic<bool> stop_requested_{false};
     std::thread accept_thread_;
-    std::mutex worker_threads_mutex_;
+    mutable std::mutex worker_threads_mutex_;
+    std::condition_variable connection_ready_;
+    std::set<int> connections_; // Includes incomplete requests and upgrades.
+    std::deque<int> pending_connections_;
+    std::size_t rejected_connections_ = 0;
     std::vector<std::thread> worker_threads_;
 
     // 订阅者注册表（WS 与 MCP SSE 各一张，同一状态形状）：fd → 每连接
-    // 写互斥。广播线程与连接线程共享；持 shared_ptr 使广播快照在连接
+    // 有界通知队列。广播线程与连接线程共享；持 shared_ptr 使广播快照在连接
     // 注销后仍可安全完成发送。
     std::mutex ws_clients_mutex_;
     std::map<int, std::shared_ptr<StreamClientState>> ws_clients_;
 
     // MCP SSE 订阅者（GET /mcp 通知流）；生命周期纪律与 WS 一致：
-    // 广播失败只 shutdown 唤醒会话线程，注销由会话线程自身完成。
+    // 队列溢出由会话线程断开，注销后由工作线程关闭套接字。
     std::mutex sse_clients_mutex_;
     std::map<int, std::shared_ptr<StreamClientState>> sse_clients_;
 

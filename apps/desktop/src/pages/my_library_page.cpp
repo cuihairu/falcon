@@ -5,9 +5,10 @@
 
 #include "my_library_page.hpp"
 
-#include "../utils/format_utils.hpp"
-#include "../widgets/proto_widgets.hpp"
-#include "../widgets/ui_components.hpp"
+#include "utils/format_utils.hpp"
+#include "utils/elevation.hpp"
+#include "utils/icon_utils.hpp"
+#include "widgets/ui_components.hpp"
 
 #include <QDateTime>
 #include <QDesktopServices>
@@ -15,6 +16,7 @@
 #include <QHBoxLayout>
 #include <QStyle>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QCryptographicHash>
 #include <QSettings>
 #include <QUrl>
@@ -82,15 +84,19 @@ QString library_category_name(LibraryCategory category)
 }
 
 MyLibraryPage::MyLibraryPage(QWidget* parent)
-    : ProtoPage(parent)
+    : QWidget(parent)
 {
     setProperty("route", "my-library");
-    set_header(tr("我的资源"), tr("已完成任务按类型自动分类 · 与「已完成」是同一批文件的资源视角"));
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(24, 22, 24, 24);
+    root->setSpacing(14);
+    auto* header = ui::page_header(tr("我的资源"), this);
     // UIP-076: search lives on the header's right side, no refresh button,
     // and the categories are soft pill buttons carrying their counts.
     query_ = ui::search_field(tr("搜索资源"), this);
     query_->setFixedWidth(240);
-    add_header_widget(query_);
+    header->addWidget(query_);
+    root->addLayout(header);
 
     auto* bar = new QWidget(this);
     bar->setObjectName(QStringLiteral("libraryCategoryBar"));
@@ -108,21 +114,63 @@ MyLibraryPage::MyLibraryPage(QWidget* parent)
     }
     tabs_->button(0)->setChecked(true);
     bar_layout->addStretch(1);
-    content_layout()->addWidget(bar);
+    root->addWidget(bar);
     connect(tabs_, &QButtonGroup::idClicked, this, [this](int id) {
         category_ = id;
         rebuild();
     });
     connect(query_, &QLineEdit::textChanged, this, [this](const QString&) { rebuild(); });
 
-    auto* host = new QWidget(this);
+    scroll_ = new QScrollArea(this);
+    scroll_->setFrameShape(QFrame::NoFrame);
+    scroll_->setWidgetResizable(true);
+    scroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto* host = new QWidget;
+    scroll_->setWidget(host);
+    scroll_->viewport()->setAutoFillBackground(false);
+    host->setAutoFillBackground(false);
     list_ = new QVBoxLayout(host);
     list_->setContentsMargins(0, 0, 0, 0);
-    list_->setSpacing(8);
-    content_layout()->addWidget(host);
-    content_layout()->addStretch(1);
+    list_->setAlignment(Qt::AlignTop);
+    root->addWidget(scroll_, 1);
 
+    empty_ = new QWidget(this);
+    empty_->setObjectName("summaryCard");
+    empty_->setAttribute(Qt::WA_StyledBackground);
+    elevation::apply(empty_, elevation::Level::Popover);
+    auto* layout = new QVBoxLayout(empty_);
+    layout->setContentsMargins(24, 36, 24, 36);
+    layout->setSpacing(12);
+    layout->addStretch();
+    empty_icon_ = new QLabel(empty_);
+    empty_icon_->setObjectName("emptyStateGlyph");
+    empty_icon_->setFixedSize(54, 54);
+    empty_icon_->setAlignment(Qt::AlignCenter);
+    layout->addWidget(empty_icon_, 0, Qt::AlignHCenter);
+    empty_title_ = ui::label({}, empty_, "emptyStateTitle");
+    empty_body_ = ui::label({}, empty_, "emptyStateBody");
+    empty_body_->setWordWrap(true);
+    for (auto* label : {empty_title_, empty_body_}) {
+        label->setAlignment(Qt::AlignCenter);
+        layout->addWidget(label);
+    }
+    layout->addStretch();
+    root->addWidget(empty_, 1);
+
+    update_category_counts();
     rebuild();
+}
+
+void MyLibraryPage::refresh_empty_icon()
+{
+    const auto icon = query_->text().trimmed().isEmpty() ? icons::Id::Folder : icons::Id::Search;
+    empty_icon_->setPixmap(icons::themed(icon, icons::ColorRole::Accent).pixmap(26, 26));
+}
+
+void MyLibraryPage::changeEvent(QEvent* event)
+{
+    QWidget::changeEvent(event);
+    if (empty_icon_ && event->type() == QEvent::StyleChange) refresh_empty_icon();
 }
 
 void MyLibraryPage::update_tasks(const std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks)
@@ -184,7 +232,8 @@ QWidget* MyLibraryPage::make_row(const falcon::daemon::rpc::TaskSnapshot& task)
 
     auto* text = new QVBoxLayout;
     text->setSpacing(2);
-    auto* name = ui::label(info.fileName(), row, "sectionTitle");
+    auto* name = new ui::ElidedLabel(info.fileName(), row);
+    name->setObjectName("sectionTitle");
     text->addWidget(name);
     QString meta = fmt::bytes(task.total_bytes) + QStringLiteral(" · ")
         + library_category_name(category) + QStringLiteral(" · ") + source_host(task.url);
@@ -193,7 +242,8 @@ QWidget* MyLibraryPage::make_row(const falcon::daemon::rpc::TaskSnapshot& task)
             QDateTime::fromSecsSinceEpoch(static_cast<qint64>(*task.completed_at))
                 .toString("MM-dd HH:mm"));
     }
-    auto* meta_label = ui::label(meta, row, "workspaceMeta");
+    auto* meta_label = new ui::ElidedLabel(meta, row);
+    meta_label->setObjectName("workspaceMeta");
     text->addWidget(meta_label);
     layout->addLayout(text, 1);
 
@@ -257,7 +307,6 @@ void MyLibraryPage::rebuild()
     ui::clear_layout(list_);
     const QString term = query_ ? query_->text().trimmed() : QString();
     const auto favorites = favorite_paths();
-    int shown = 0;
     std::vector<falcon::daemon::rpc::TaskSnapshot> rows;
     for (const auto& task : completed_) {
         const QFileInfo info(QString::fromStdString(task.output_path));
@@ -266,6 +315,8 @@ void MyLibraryPage::rebuild()
         if (!term.isEmpty() && !info.fileName().contains(term, Qt::CaseInsensitive)) continue;
         rows.push_back(task);
     }
+    empty_->setVisible(rows.empty());
+    scroll_->setVisible(!rows.empty());
     if (!rows.empty()) {
         // One shared section card; a divider separates rows but never trails
         // the last one (prototype .section-card rows).
@@ -282,17 +333,20 @@ void MyLibraryPage::rebuild()
                 card_layout->addWidget(divider);
             }
             card_layout->addWidget(make_row(rows[i]));
-            ++shown;
         }
         list_->addWidget(card);
-    }
-    if (!shown) {
-        auto* empty = ui::label(term.isEmpty() && category_ == 0
-            ? tr("暂无已完成任务。完成的下载会按类型自动归入片库 / 软件库 / 音乐 / 资料 / 图片。")
-            : tr("没有匹配的资源"),
-            this, "emptyStateBody");
-        empty->setWordWrap(true);
-        list_->addWidget(empty, 0, Qt::AlignCenter);
+    } else {
+        refresh_empty_icon();
+        if (!term.isEmpty()) {
+            empty_title_->setText(tr("没有匹配的资源"));
+            empty_body_->setText(tr("换个关键词，或清空搜索框查看当前分类。"));
+        } else if (category_ != 0) {
+            empty_title_->setText(tr("此分类暂无资源"));
+            empty_body_->setText(tr("选择「全部」查看其他已下载的文件。"));
+        } else {
+            empty_title_->setText(tr("还没有资源"));
+            empty_body_->setText(tr("下载完成后，文件会按类型自动归类到这里。"));
+        }
     }
 }
 

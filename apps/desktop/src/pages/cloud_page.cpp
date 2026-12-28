@@ -6,11 +6,11 @@
  */
 
 #include "cloud_page.hpp"
-#include "../services/storage_service.hpp"
-#include "../utils/elevation.hpp"
-#include "../utils/icon_utils.hpp"
-#include "../utils/format_utils.hpp"
-#include "../widgets/ui_components.hpp"
+#include "services/storage_service.hpp"
+#include "utils/elevation.hpp"
+#include "utils/icon_utils.hpp"
+#include "utils/format_utils.hpp"
+#include "widgets/ui_components.hpp"
 #include <falcon/storage/resource_browser.hpp>
 #include <falcon/storage/storage_presets.hpp>
 

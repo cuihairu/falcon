@@ -93,9 +93,12 @@ void MainWindow::load_settings()
         settings.value("cross_device_feature_enabled", true).toBool();
     const bool account_feature =
         settings.value("account_feature_enabled", true).toBool();
-    const bool file_manager_entry =
-        settings.value("file_manager_entry_enabled",
-                       platform::file_manager_entry_enabled()).toBool();
+    bool file_manager_entry = platform::file_manager_entry_enabled();
+    const bool requested = settings.value("file_manager_entry_enabled", file_manager_entry).toBool();
+    if (platform::file_manager_entry_supported() && requested != file_manager_entry &&
+        platform::set_file_manager_entry_enabled(requested)) {
+        file_manager_entry = requested;
+    }
     settings_page_->set_cross_device_feature_enabled(cross_device_feature);
     settings_page_->set_account_feature_enabled(account_feature);
     settings_page_->set_file_manager_entry_enabled(file_manager_entry);

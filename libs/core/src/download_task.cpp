@@ -151,7 +151,7 @@ bool DownloadTask::cancel() {
         std::lock_guard<std::mutex> lock(mutex_);
         handler = handler_;
     }
-    // DLC-104i: native session cancel only via generation cancel predicate (cancellation_requested_) and
+    // DLC-104i: native session cancel only via generation cancel predicate (cancel_requested_) and
     // drained write barrier; no longer calls legacy handler->cancel.
     if (handler && !dynamic_cast<ITransferSessionProvider*>(handler.get())) {
         handler->cancel(shared_from_this());
@@ -207,18 +207,22 @@ bool DownloadTask::set_status(TaskGeneration generation, TaskStatus new_status) 
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (generation != generation_) return false;
+        if (between_attempts_ && new_status != TaskStatus::Paused &&
+            !(new_status == TaskStatus::Cancelled && cancel_requested_.load())) return false;
         old_status = status_.load();
+        if (old_status == TaskStatus::Paused && pause_requested_.load() &&
+            (new_status == TaskStatus::Completed || new_status == TaskStatus::Failed)) return false;
         if (!TaskStateMachine::can_transition(old_status, new_status)) return false;
+        if (new_status == TaskStatus::Completed) {
+            const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count();
+            std::int64_t expected = 0;
+            completed_at_epoch_.compare_exchange_strong(expected, now);
+        }
         status_.store(new_status);
         ++revision_;
+        checkpoint_locked();
         listener = listener_;
-    }
-
-    if (new_status == TaskStatus::Completed) {
-        const auto now = std::chrono::duration_cast<std::chrono::seconds>(
-            std::chrono::system_clock::now().time_since_epoch()).count();
-        std::int64_t expected = 0;
-        completed_at_epoch_.compare_exchange_strong(expected, now);
     }
 
     if (listener) listener->on_status_changed(id_, old_status, new_status);
@@ -245,12 +249,15 @@ void DownloadTask::update_progress(Bytes downloaded, Bytes total,
         ++revision_;
         listener = listener_;
         const bool final_update = total > 0 && downloaded >= total;
-        notify = listener && (final_update ||
+        notify = (listener || !checkpoint_sink_.expired()) && (final_update ||
             last_progress_time_ - last_on_progress_ >=
                 std::chrono::milliseconds(options_.progress_interval_ms));
-        if (notify) last_on_progress_ = last_progress_time_;
+        if (notify) {
+            last_on_progress_ = last_progress_time_;
+            checkpoint_locked(true);
+        }
     }
-    if (notify) listener->on_progress(get_progress_info());
+    if (notify && listener) listener->on_progress(get_progress_info());
 }
 
 bool DownloadTask::update_progress(TaskGeneration generation, Bytes downloaded,
@@ -259,7 +266,7 @@ bool DownloadTask::update_progress(TaskGeneration generation, Bytes downloaded,
     bool notify = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (generation != generation_ || status_.load() == TaskStatus::Paused ||
+        if (generation != generation_ || between_attempts_ || status_.load() == TaskStatus::Paused ||
             TaskStateMachine::is_terminal(status_.load())) return false;
         downloaded_bytes_.store(downloaded);
         total_bytes_.store(total);
@@ -268,12 +275,15 @@ bool DownloadTask::update_progress(TaskGeneration generation, Bytes downloaded,
         ++revision_;
         listener = listener_;
         const bool final_update = total > 0 && downloaded >= total;
-        notify = listener && (final_update ||
+        notify = (listener || !checkpoint_sink_.expired()) && (final_update ||
             last_progress_time_ - last_on_progress_ >=
                 std::chrono::milliseconds(options_.progress_interval_ms));
-        if (notify) last_on_progress_ = last_progress_time_;
+        if (notify) {
+            last_on_progress_ = last_progress_time_;
+            checkpoint_locked(true);
+        }
     }
-    if (!notify) return true;
+    if (!notify || !listener) return true;
 
     // progress_interval_ms 消费点：on_progress 按任务间隔节流下发。
     // V1 curl 回调与 V2 每 recv 块都直打此咽喉，不节流即事件风暴；
@@ -302,7 +312,7 @@ void DownloadTask::set_output_path(const std::string& path) {
 
 bool DownloadTask::set_output_path(TaskGeneration generation, const std::string& path) {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (generation != generation_ || status_.load() == TaskStatus::Paused ||
+    if (generation != generation_ || between_attempts_ || status_.load() == TaskStatus::Paused ||
         TaskStateMachine::is_terminal(status_.load())) return false;
     output_path_ = path;
     ++revision_;
@@ -315,6 +325,7 @@ void DownloadTask::set_error(const std::string& message) {
         std::lock_guard<std::mutex> lock(mutex_);
         error_message_ = message;
         ++revision_;
+        checkpoint_locked();
         listener = listener_;
     }
     if (listener) listener->on_error(id_, message);
@@ -324,10 +335,11 @@ bool DownloadTask::set_error(TaskGeneration generation, const std::string& messa
     IEventListener* listener = nullptr;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (generation != generation_ || status_.load() == TaskStatus::Paused ||
+        if (generation != generation_ || between_attempts_ || status_.load() == TaskStatus::Paused ||
             TaskStateMachine::is_terminal(status_.load())) return false;
         error_message_ = message;
         ++revision_;
+        checkpoint_locked();
         listener = listener_;
     }
     if (listener) listener->on_error(id_, message);
@@ -347,6 +359,7 @@ bool DownloadTask::apply_pause_if_requested(TaskGeneration generation) {
         }
         status_.store(TaskStatus::Paused);
         ++revision_;
+        checkpoint_locked();
         listener = listener_;
     }
     if (listener) listener->on_status_changed(id_, old_status, TaskStatus::Paused);
@@ -365,7 +378,9 @@ bool DownloadTask::prepare_restart_from_pause() {
         pause_requested_.store(false);
         old_status = status_.load();
         status_.store(TaskStatus::Pending);
+        between_attempts_ = true;
         ++revision_;
+        checkpoint_locked();
         listener = listener_;
     }
     if (listener) listener->on_status_changed(id_, old_status, TaskStatus::Pending);
@@ -378,10 +393,29 @@ TaskGeneration DownloadTask::begin_attempt() {
         throw std::overflow_error("task generation exhausted");
     }
     ++generation_;
+    between_attempts_ = false;
     ++revision_;
     error_message_.clear();
     pause_requested_.store(false);
     return generation_;
+}
+
+bool DownloadTask::begin_scheduled_attempt(TaskGeneration& generation) {
+    IEventListener* listener = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (status_ != TaskStatus::Pending || cancel_requested_ ||
+            pause_requested_ || generation_ >= INT64_MAX) return false;
+        generation = ++generation_;
+        between_attempts_ = false;
+        error_message_.clear();
+        status_ = TaskStatus::Downloading;
+        ++revision_;
+        checkpoint_locked();
+        listener = listener_;
+    }
+    if (listener) listener->on_status_changed(id_, TaskStatus::Pending, TaskStatus::Downloading);
+    return true;
 }
 
 TaskGeneration DownloadTask::generation() const {
@@ -434,6 +468,38 @@ ProgressInfo DownloadTask::get_progress_info() const {
 
 TaskSnapshot DownloadTask::snapshot(const NodeId& node_id) const {
     std::lock_guard<std::mutex> lock(mutex_);
+    return snapshot_locked(node_id);
+}
+
+void DownloadTask::bind_checkpoint_sink(const std::shared_ptr<ITaskCheckpointSink>& sink,
+                                        const NodeId& node) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    checkpoint_sink_ = sink;
+    checkpoint_node_ = node;
+}
+
+void DownloadTask::checkpoint_locked(bool progress_only) const {
+    if (auto sink = checkpoint_sink_.lock()) {
+        sink->enqueue(snapshot_locked(checkpoint_node_), progress_only);
+    }
+}
+
+bool DownloadTask::restore_checkpoint(const TaskSnapshot& saved) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (restored_ || generation_ != 0 || status_ != TaskStatus::Pending ||
+        saved.key.task_id != id_ || TaskStateMachine::is_terminal(saved.status) ||
+        saved.generation >= static_cast<TaskGeneration>(INT64_MAX) ||
+        saved.revision >= static_cast<std::uint64_t>(INT64_MAX)) return false;
+    restored_ = true;
+    generation_ = saved.generation;
+    revision_ = saved.revision;
+    downloaded_bytes_ = saved.downloaded_bytes;
+    total_bytes_ = saved.total_bytes;
+    status_ = saved.status == TaskStatus::Paused ? TaskStatus::Paused : TaskStatus::Pending;
+    return true;
+}
+
+TaskSnapshot DownloadTask::snapshot_locked(const NodeId& node_id) const {
     TaskSnapshot view;
     view.key = TaskKey{node_id, id_};
     view.generation = generation_;
@@ -464,6 +530,7 @@ SeedInfo DownloadTask::get_seed_info() const {
 void DownloadTask::update_seed_info(const SeedInfo& info) {
     std::lock_guard<std::mutex> lock(mutex_);
     seed_info_ = info;
+    ++revision_;
 }
 
 PeerCounts DownloadTask::get_peer_counts() const {
@@ -474,6 +541,7 @@ PeerCounts DownloadTask::get_peer_counts() const {
 void DownloadTask::update_peer_counts(const PeerCounts& counts) {
     std::lock_guard<std::mutex> lock(mutex_);
     peer_counts_ = counts;
+    ++revision_;
 }
 
 std::optional<VerificationInfo> DownloadTask::get_verification() const {
@@ -484,6 +552,7 @@ std::optional<VerificationInfo> DownloadTask::get_verification() const {
 void DownloadTask::update_verification(const VerificationInfo& info) {
     std::lock_guard<std::mutex> lock(mutex_);
     verification_ = info;
+    ++revision_;
 }
 
 void DownloadTask::clear_verification() {

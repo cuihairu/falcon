@@ -988,10 +988,10 @@ TEST(TaskStorageSchemaTest, FreshDatabaseRecordsCurrentVersion) {
     TaskStorage storage(cfg);
     ASSERT_TRUE(storage.initialize());
 
-    EXPECT_EQ(1, storage.get_schema_version());
+    EXPECT_EQ(TaskStorage::schema_version, storage.get_schema_version());
 
     const auto history = storage.schema_migrations();
-    ASSERT_EQ(1u, history.size());
+    ASSERT_EQ(static_cast<std::size_t>(TaskStorage::schema_version), history.size());
     EXPECT_EQ(1, history.front().to_version);
     EXPECT_GT(history.front().applied_at, 0);
     // 迁移历史必须能说明这一步做了什么（schema_meta.description 非空）
@@ -1000,7 +1000,7 @@ TEST(TaskStorageSchemaTest, FreshDatabaseRecordsCurrentVersion) {
     std::remove(path.c_str());
 }
 
-/// 迁移前就有 tasks 表的老库：初始化应补建 schema_meta、把版本登记为 1，
+/// 迁移前就有 tasks 表的老库：初始化应补建 schema_meta、逐步升级版本，
 /// 并且不动既有数据行。
 TEST(TaskStorageSchemaTest, LegacyDatabaseGetsVersionRecordedWithoutLosingRows) {
     const auto path = temp_db_path("legacy");
@@ -1013,8 +1013,8 @@ TEST(TaskStorageSchemaTest, LegacyDatabaseGetsVersionRecordedWithoutLosingRows) 
     ASSERT_TRUE(storage.initialize());
 
     // 版本补录成功
-    EXPECT_EQ(1, storage.get_schema_version());
-    ASSERT_EQ(1u, storage.schema_migrations().size());
+    EXPECT_EQ(TaskStorage::schema_version, storage.get_schema_version());
+    ASSERT_EQ(static_cast<std::size_t>(TaskStorage::schema_version), storage.schema_migrations().size());
 
     // 老数据仍在（迁移只补 schema_meta，不重建 tasks）
     const auto row = storage.get_task(7);
@@ -1033,7 +1033,7 @@ TEST(TaskStorageSchemaTest, ReopeningIsIdempotent) {
         cfg.db_path = path;
         TaskStorage first(cfg);
         ASSERT_TRUE(first.initialize());
-        EXPECT_EQ(1, first.get_schema_version());
+        EXPECT_EQ(TaskStorage::schema_version, first.get_schema_version());
     }
 
     // 第二次打开
@@ -1042,9 +1042,9 @@ TEST(TaskStorageSchemaTest, ReopeningIsIdempotent) {
         cfg.db_path = path;
         TaskStorage second(cfg);
         ASSERT_TRUE(second.initialize());
-        EXPECT_EQ(1, second.get_schema_version());
-        // 仍然只有一条版本记录（INSERT OR IGNORE + 跳过已应用步骤）
-        EXPECT_EQ(1u, second.schema_migrations().size());
+        EXPECT_EQ(TaskStorage::schema_version, second.get_schema_version());
+        // 每个版本仍然只有一条记录（INSERT OR IGNORE + 跳过已应用步骤）
+        EXPECT_EQ(static_cast<std::size_t>(TaskStorage::schema_version), second.schema_migrations().size());
     }
 
     std::remove(path.c_str());

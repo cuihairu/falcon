@@ -37,6 +37,10 @@
 #endif
 
 #include <atomic>
+#include <algorithm>
+#include <future>
+#include <iostream>
+#include <sqlite3.h>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -934,4 +938,89 @@ TEST_F(JsonRpcStorageTest, TrashStoreFailureKeepsTaskAndStorageRecord) {
     EXPECT_TRUE(storage_->task_exists(id));
     EXPECT_EQ(store.size(), 0u);
     std::filesystem::remove(blocker);
+}
+
+TEST(TaskQueryScaleTest, StableHundredThousandRowHistoryDuringConcurrentProgress) {
+    namespace fs = std::filesystem;
+    using Clock = std::chrono::steady_clock;
+    using Store = falcon::daemon::TaskStorage;
+    using Query = falcon::daemon::TaskQueryOptions;
+    using Server = falcon::daemon::rpc::JsonRpcServer;
+    struct Temp {
+        fs::path path = fs::temp_directory_path() / ("falcon-history-" +
+            std::to_string(Clock::now().time_since_epoch().count()));
+        ~Temp() { std::error_code ec; fs::remove_all(path, ec); }
+    } temp;
+    ASSERT_TRUE(fs::create_directories(temp.path));
+    falcon::daemon::TaskStorageConfig config;
+    config.db_path = (temp.path / "history.db").string();
+    Store db(config);
+    ASSERT_TRUE(db.initialize());
+    sqlite3* raw = nullptr;
+    ASSERT_EQ(sqlite3_open(config.db_path.c_str(), &raw), SQLITE_OK);
+    std::unique_ptr<sqlite3, decltype(&sqlite3_close)> conn(raw, sqlite3_close);
+    // Deliberately tie creation timestamps across all three terminal states.
+    ASSERT_EQ(sqlite3_exec(raw, R"sql(
+        WITH RECURSIVE ids(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n<100000)
+        INSERT INTO tasks(id,url,output_path,status,created_at,updated_at)
+            SELECT n,'test://source/'||n,'/data/item-'||n,4+(n%3),101,101 FROM ids;
+        INSERT INTO tasks(id,url,output_path,status,created_at,updated_at)
+            VALUES(100001,'test://other','/data/other',2,0,0);
+    )sql", nullptr, nullptr, nullptr), SQLITE_OK);
+    falcon::DownloadEngine engine;
+    Server server(&engine, {}, &db);
+    auto active = std::async(std::launch::async, [&] {
+        std::vector<long long> latency;
+        for (int i = 1; i <= 250; ++i) {
+            const auto t = Clock::now();
+            if (!db.update_progress(100001, i, 0.25, 100, 1000)) break;
+            latency.push_back(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-t).count());
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        return latency;
+    });
+    Query query;
+    query.include_options = false;
+    query.statuses = {falcon::TaskStatus::Completed, falcon::TaskStatus::Failed,
+                      falcon::TaskStatus::Cancelled};
+    query.limit = 100;
+    falcon::daemon::TaskQueryMetrics metrics;
+    query.metrics = &metrics;
+    std::vector<long long> latency;
+    std::size_t serialized = 0;
+    for (const auto offset : {0, 50000, 99900}) {
+        query.offset = offset;
+        const auto start = Clock::now();
+        const auto page = db.list_tasks(query);
+        const auto us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-start).count();
+        ASSERT_EQ(page.size(), 100u);
+        EXPECT_EQ(page.front().id, 100000u - static_cast<unsigned>(offset));
+        EXPECT_EQ(metrics.candidates, static_cast<std::size_t>(offset + 100));
+        std::cout << "History offset=" << offset << " candidates=" << metrics.candidates
+                  << " rows=" << metrics.returned << " VM=" << metrics.vm_steps
+                  << " query_us=" << us << '\n';
+    }
+    for (int offset = 0; offset < 100000; offset += 2000) {
+        const auto t = Clock::now();
+        auto result = server.dispatch_rpc("falcon.task.stopped", nlohmann::json::array({offset, 2000}));
+        latency.push_back(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-t).count());
+        ASSERT_TRUE(std::holds_alternative<nlohmann::json>(result));
+        const auto& items = std::get<nlohmann::json>(result);
+        ASSERT_EQ(items.size(), 2000u);
+        for (const auto& item : items) {
+            ASSERT_EQ(std::stoull(item.at("gid").get<std::string>(), nullptr, 16), 100000u - serialized);
+            ++serialized;
+        }
+    }
+    EXPECT_EQ(serialized, 100000u);
+    const auto stats = server.dispatch_rpc("falcon.daemon.stats", nlohmann::json::array());
+    ASSERT_TRUE(std::holds_alternative<nlohmann::json>(stats));
+    EXPECT_EQ(std::get<nlohmann::json>(stats).at("numStopped"), "100000");
+    auto writes = active.get();
+    ASSERT_EQ(writes.size(), 250u);
+    std::sort(writes.begin(), writes.end());
+    std::sort(latency.begin(), latency.end());
+    std::cout << "History serialized=" << serialized << " page=2000 page_p95_us="
+              << latency[47] << " writes=" << writes.size() << " write_p95_us="
+              << writes[237] << " write_max_us=" << writes.back() << '\n';
 }

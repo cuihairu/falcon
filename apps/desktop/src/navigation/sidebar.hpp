@@ -15,7 +15,7 @@
 
 #include <QHash>
 
-#include "../utils/icon_utils.hpp"
+#include "utils/icon_utils.hpp"
 
 namespace falcon::desktop {
 

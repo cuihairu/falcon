@@ -203,6 +203,10 @@ private:
         task->set_output_reservation(OutputReservation::acquire(
             out_path.string(), options.overwrite_existing));
 
+        if (config_.checkpoint_sink) {
+            task->bind_checkpoint_sink(config_.checkpoint_sink, task_manager_.node_id());
+        }
+
         // 添加到任务管理器
         task_manager_.add_task(task, TaskPriority::Normal);
 
@@ -289,6 +293,10 @@ public:
 
     bool cancel_task(TaskId id) {
         return task_manager_.cancel_task(id);
+    }
+
+    std::vector<TaskId> drain_for_shutdown(std::chrono::milliseconds timeout) {
+        return task_manager_.drain_for_shutdown(timeout);
     }
 
     void pause_all() {
@@ -563,6 +571,10 @@ bool DownloadEngine::resume_task(TaskId id) {
 
 bool DownloadEngine::cancel_task(TaskId id) {
     return impl_->cancel_task(id);
+}
+
+std::vector<TaskId> DownloadEngine::drain_for_shutdown(std::chrono::milliseconds timeout) {
+    return impl_->drain_for_shutdown(timeout);
 }
 
 void DownloadEngine::pause_all() {

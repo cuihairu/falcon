@@ -12,6 +12,9 @@
 #include <nlohmann/json.hpp>
 
 #include <mutex>
+#include <array>
+#include <cstring>
+#include <stdexcept>
 #include <sstream>
 #include <iomanip>
 #include <cstdint>
@@ -22,7 +25,7 @@ namespace falcon::daemon {
 
 // SQL schema version — the version this binary migrates a database TO.
 // Bump together with a new trailing entry in schema_steps().
-constexpr int SCHEMA_VERSION = 1;
+constexpr int SCHEMA_VERSION = TaskStorage::schema_version;
 
 // SQL statements
 constexpr const char* CREATE_TASKS_TABLE = R"sql(
@@ -175,6 +178,37 @@ const std::vector<SchemaStep>& schema_steps() {
                  && exec_on(db, CREATE_INDEX_CREATED, err)
                  && exec_on(db, CREATE_PULL_SEGMENTS_TABLE, err);
          }},
+        {1, "task generation, revision and queued run intent",
+         [](sqlite3* db) {
+             std::string err;
+             return exec_on(db, "ALTER TABLE tasks ADD COLUMN generation INTEGER NOT NULL DEFAULT 0;"
+                                "ALTER TABLE tasks ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;"
+                                "ALTER TABLE tasks ADD COLUMN run_requested INTEGER NOT NULL DEFAULT 0;",
+                            err);
+         }},
+        {2, "durable output rename and move intents",
+         [](sqlite3* db) {
+             std::string err;
+             return exec_on(db, R"sql(
+                 CREATE TABLE IF NOT EXISTS task_file_operations (
+                     task_id INTEGER PRIMARY KEY, source TEXT NOT NULL,
+                     target TEXT NOT NULL, size INTEGER NOT NULL);
+                 CREATE TRIGGER IF NOT EXISTS protect_pending_output
+                 BEFORE DELETE ON tasks WHEN EXISTS (
+                     SELECT 1 FROM task_file_operations WHERE task_id=OLD.id)
+                 BEGIN SELECT RAISE(ABORT,'unresolved output operation'); END;
+             )sql", err);
+         }},
+        {3, "stable task list indexes for history and waiting pages",
+         [](sqlite3* db) {
+             std::string err;
+             return exec_on(db, R"sql(
+                 CREATE INDEX IF NOT EXISTS idx_tasks_stopped ON tasks(created_at DESC, id DESC)
+                     WHERE status IN (4,5,6);
+                 CREATE INDEX IF NOT EXISTS idx_tasks_waiting ON tasks(created_at DESC, id DESC)
+                     WHERE status IN (0,3);
+             )sql", err);
+         }},
     };
     return steps;
 }
@@ -202,6 +236,27 @@ public:
             last_error_ = sqlite3_errmsg(db_);
             sqlite3_close(db_);
             db_ = nullptr;
+            return false;
+        }
+
+        // The connection is serialized by mutex_. The hook records only
+        // invalidations, never data. A rolled-back write can therefore cause
+        // an extra read, but cannot leak an uncommitted version.
+        sqlite3_update_hook(db_, [](void* ctx, int, const char*, const char* table,
+                                     sqlite3_int64 id) {
+            if (std::strcmp(table, "tasks") != 0) return;
+            auto& self = *static_cast<Impl*>(ctx);
+            self.changes_[self.cursor_++ % self.changes_.size()] = static_cast<TaskId>(id);
+        }, this);
+        if (sqlite3_create_function(db_, "falcon_visible", 1, SQLITE_UTF8, this,
+                [](sqlite3_context* c, int, sqlite3_value** args) {
+                    auto& self = *static_cast<Impl*>(sqlite3_user_data(c));
+                    ++self.candidates_;
+                    const auto id = static_cast<TaskId>(sqlite3_value_int64(args[0]));
+                    sqlite3_result_int(c, self.excluded_.count(id) ? 0 : 1);
+                }, nullptr, nullptr) != SQLITE_OK) {
+            last_error_ = sqlite3_errmsg(db_);
+            close();
             return false;
         }
 
@@ -254,14 +309,14 @@ public:
             ? R"sql(
             INSERT INTO tasks (id, url, output_path, status, progress, total_bytes,
                                downloaded_bytes, speed, error_message, options_json,
-                               created_at, updated_at, completed_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                               created_at, updated_at, completed_at, generation, revision, run_requested)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         )sql"
             : R"sql(
             INSERT INTO tasks (url, output_path, status, progress, total_bytes,
                                downloaded_bytes, speed, error_message, options_json,
-                               created_at, updated_at, completed_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                               created_at, updated_at, completed_at, generation, revision, run_requested)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         )sql";
 
         sqlite3_stmt* stmt = nullptr;
@@ -293,6 +348,9 @@ public:
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 record.completed_at->time_since_epoch()).count() : 0);
 
+        sqlite3_bind_int64(stmt, bind_index++, static_cast<sqlite3_int64>(record.generation));
+        sqlite3_bind_int64(stmt, bind_index++, static_cast<sqlite3_int64>(record.revision));
+        sqlite3_bind_int(stmt, bind_index++, record.run_requested);
         rc = sqlite3_step(stmt);
         sqlite3_finalize(stmt);
 
@@ -313,7 +371,7 @@ public:
         const char* sql = R"sql(
             SELECT id, url, output_path, status, progress, total_bytes,
                    downloaded_bytes, speed, error_message, options_json,
-                   created_at, updated_at, completed_at
+                   created_at, updated_at, completed_at, generation, revision, run_requested
             FROM tasks WHERE id = ?;
         )sql";
 
@@ -387,6 +445,73 @@ public:
         return sqlite3_changes(db_) > 0;
     }
 
+    bool begin_file_change(const FileChange& change) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!db_ || change.source.empty() || change.target.empty() ||
+            change.source == change.target) return false;
+        return change_row(R"sql(
+            INSERT INTO task_file_operations(task_id,source,target,size)
+            SELECT id,?2,?3,?4 FROM tasks WHERE id=?1 AND output_path=?2 AND status=?5
+        )sql", change);
+    }
+
+    bool finish_file_change(const FileChange& change, bool moved) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!db_ || !exec_sql("BEGIN IMMEDIATE")) return false;
+        if ((!moved || change_row(R"sql(
+                UPDATE tasks SET output_path=?3, revision=revision+1,
+                    updated_at=CAST(strftime('%s','now') AS INTEGER)*1000
+                WHERE id=?1 AND output_path=?2 AND status=?5
+            )sql", change)) && change_row(R"sql(
+                DELETE FROM task_file_operations WHERE task_id=?1 AND
+                    source=?2 AND target=?3 AND size=?4
+            )sql", change) && exec_sql("COMMIT")) return true;
+        sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr);
+        return false;
+    }
+
+    std::vector<FileChange> pending_file_changes() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        std::vector<FileChange> changes;
+        sqlite3_stmt* stmt = nullptr;
+        if (!db_ || sqlite3_prepare_v2(db_,
+                "SELECT task_id,source,target,size FROM task_file_operations ORDER BY task_id",
+                -1, &stmt, nullptr) != SQLITE_OK) {
+            throw std::runtime_error("Unable to read task file operation journal");
+        }
+        std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> guard(stmt, sqlite3_finalize);
+        int rc;
+        while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+            changes.push_back({static_cast<TaskId>(sqlite3_column_int64(stmt, 0)),
+                reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1)),
+                reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2)),
+                static_cast<Bytes>(sqlite3_column_int64(stmt, 3))});
+        }
+        if (rc != SQLITE_DONE) throw std::runtime_error("Incomplete task file operation journal");
+        return changes;
+    }
+
+private:
+    bool change_row(const char* sql, const FileChange& change) {
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+            last_error_ = sqlite3_errmsg(db_);
+            return false;
+        }
+        std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> guard(stmt, sqlite3_finalize);
+        sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(change.id));
+        sqlite3_bind_text(stmt, 2, change.source.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, 3, change.target.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(stmt, 4, static_cast<sqlite3_int64>(change.size));
+        if (sqlite3_bind_parameter_count(stmt) >= 5)
+            sqlite3_bind_int(stmt, 5, static_cast<int>(TaskStatus::Completed));
+        const int rc = sqlite3_step(stmt);
+        if (rc == SQLITE_DONE && sqlite3_changes(db_) == 1) return true;
+        last_error_ = rc == SQLITE_DONE ? "Stale file operation" : sqlite3_errmsg(db_);
+        return false;
+    }
+
+public:
     bool delete_task(TaskId id) {
         std::lock_guard<std::mutex> lock(mutex_);
 
@@ -431,42 +556,108 @@ public:
         return exists;
     }
 
+    Changes changes_since(std::uint64_t cursor) const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        Changes out;
+        out.cursor = cursor_;
+        if (cursor > cursor_ || cursor_ - cursor > changes_.size()) {
+            out.gap = true;
+            return out;
+        }
+        for (; cursor < cursor_; ++cursor) out.ids.push_back(changes_[cursor % changes_.size()]);
+        return out;
+    }
+
+    bool clear_finished() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return db_ && exec_sql("DELETE FROM tasks WHERE status IN (4,5,6)");
+    }
+
+    std::map<TaskStatus, std::size_t> count_by_status(
+        const std::unordered_set<TaskId>& excluded) const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        excluded_ = excluded;
+        std::map<TaskStatus, std::size_t> counts;
+        const char* sql = excluded.empty()
+            ? "SELECT status, count(*) FROM tasks GROUP BY status"
+            : "SELECT status, count(*) FROM tasks WHERE falcon_visible(id) GROUP BY status";
+        sqlite3_stmt* stmt = nullptr;
+        if (!db_ || sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK)
+            throw std::runtime_error("Cannot query task counts");
+        std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> guard(stmt, sqlite3_finalize);
+        int rc;
+        while ((rc = sqlite3_step(stmt)) == SQLITE_ROW)
+            counts[static_cast<TaskStatus>(sqlite3_column_int(stmt, 0))] =
+                static_cast<std::size_t>(sqlite3_column_int64(stmt, 1));
+        if (rc != SQLITE_DONE) throw std::runtime_error("Incomplete task counts");
+        return counts;
+    }
+
     std::vector<TaskRecord> list_tasks(const TaskQueryOptions& options) const {
         std::lock_guard<std::mutex> lock(mutex_);
-
         std::vector<TaskRecord> results;
-        if (!db_) return results;
-
-        std::ostringstream sql;
-        sql << "SELECT id, url, output_path, status, progress, total_bytes, "
-            << "downloaded_bytes, speed, error_message, options_json, "
-            << "created_at, updated_at, completed_at FROM tasks";
-
-        if (options.status_filter.has_value()) {
-            sql << " WHERE status = " << static_cast<int>(*options.status_filter);
-        }
-
-        sql << " ORDER BY created_at " << (options.order_by_created_desc ? "DESC" : "ASC");
-
-        if (options.limit > 0) {
-            sql << " LIMIT " << options.limit;
-            if (options.offset > 0) {
-                sql << " OFFSET " << options.offset;
-            }
-        }
-
-        sqlite3_stmt* stmt = nullptr;
-        int rc = sqlite3_prepare_v2(db_, sql.str().c_str(), -1, &stmt, nullptr);
-        if (rc != SQLITE_OK) {
-            last_error_ = sqlite3_errmsg(db_);
+        if (!db_) {
+            if (options.require_complete) throw std::runtime_error("Task database unavailable");
             return results;
         }
-
-        while (sqlite3_step(stmt) == SQLITE_ROW) {
-            results.push_back(parse_task_record(stmt));
+        candidates_ = 0;
+        excluded_ = options.exclude_ids;
+        std::ostringstream sql;
+        sql << "SELECT id,url,output_path,status,progress,total_bytes,"
+            << "downloaded_bytes,speed,error_message,"
+            << (options.include_options ? "options_json" : "NULL")
+            << ",created_at,updated_at,completed_at,generation,revision,run_requested"
+            << " FROM tasks";
+        // SQLite can otherwise choose idx_tasks_status and sort all matching
+        // rows into a temporary B-tree even for LIMIT 1. Match the exact
+        // partial-index predicates from the v4 migration.
+        if (!options.after_id && config_.auto_create_tables) {
+            if (options.statuses == std::vector<TaskStatus>{
+                    TaskStatus::Completed, TaskStatus::Failed, TaskStatus::Cancelled})
+                sql << " INDEXED BY idx_tasks_stopped";
+            else if (options.statuses == std::vector<TaskStatus>{TaskStatus::Pending, TaskStatus::Paused})
+                sql << " INDEXED BY idx_tasks_waiting";
         }
-
-        sqlite3_finalize(stmt);
+        sql << " WHERE 1";
+        if (options.status_filter) sql << " AND status=" << static_cast<int>(*options.status_filter);
+        if (!options.statuses.empty()) {
+            sql << " AND status IN (";
+            bool first = true;
+            for (const auto status : options.statuses) {
+                if (!first) sql << ',';
+                sql << static_cast<int>(status);
+                first = false;
+            }
+            sql << ')';
+        }
+        if (options.after_id) sql << " AND id>" << *options.after_id;
+        if (!options.keyword.empty())
+            sql << " AND (instr(lower(url),lower(?1)) OR instr(lower(output_path),lower(?1)))";
+        if (!excluded_.empty() || options.metrics) sql << " AND falcon_visible(id)";
+        if (options.after_id) sql << " ORDER BY id ASC";
+        else sql << (options.order_by_created_desc ? " ORDER BY created_at DESC,id DESC"
+                                                   : " ORDER BY created_at ASC,id ASC");
+        if (options.limit > 0) sql << " LIMIT " << options.limit;
+        else if (options.offset > 0) sql << " LIMIT -1";
+        if (options.offset > 0) sql << " OFFSET " << options.offset;
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(db_, sql.str().c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+            last_error_ = sqlite3_errmsg(db_);
+            if (options.require_complete) throw std::runtime_error("Cannot prepare task list");
+            return {};
+        }
+        std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> guard(stmt, sqlite3_finalize);
+        if (!options.keyword.empty())
+            sqlite3_bind_text(stmt, 1, options.keyword.c_str(), -1, SQLITE_TRANSIENT);
+        int rc;
+        while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) results.push_back(parse_task_record(stmt));
+        if (rc != SQLITE_DONE) {
+            last_error_ = sqlite3_errmsg(db_);
+            if (options.require_complete) throw std::runtime_error("Incomplete task list");
+            return {};
+        }
+        if (options.metrics) *options.metrics = {candidates_, results.size(),
+            sqlite3_stmt_status(stmt, SQLITE_STMTSTATUS_VM_STEP, 0)};
         return results;
     }
 
@@ -485,7 +676,7 @@ public:
         const char* sql = R"sql(
             SELECT id, url, output_path, status, progress, total_bytes,
                    downloaded_bytes, speed, error_message, options_json,
-                   created_at, updated_at, completed_at
+                   created_at, updated_at, completed_at, generation, revision, run_requested
             FROM tasks WHERE status IN (?, ?);
         )sql";
 
@@ -611,6 +802,71 @@ public:
         }
 
         return sqlite3_changes(db_) > 0;
+    }
+
+    CommitResult commit_checkpoint(const TaskSnapshot& view) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!db_ || view.generation > INT64_MAX || view.revision > INT64_MAX) {
+            last_error_ = "Invalid checkpoint version or unavailable database";
+            return CommitResult::Failed;
+        }
+        // Do not replace path/options here. A file operation may already have
+        // committed a rename while a terminal observation was in flight.
+        constexpr auto sql = R"sql(
+            UPDATE tasks SET generation=?1, revision=?2, status=?3, progress=?4,
+                downloaded_bytes=?5, total_bytes=?6, speed=?7, error_message=?8,
+                updated_at=?9, completed_at=?10, run_requested=?11
+            WHERE id=?12 AND (generation < ?1 OR (generation=?1 AND revision < ?2))
+        )sql";
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+            last_error_ = sqlite3_errmsg(db_);
+            return CommitResult::Failed;
+        }
+        const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        const bool complete = view.status == TaskStatus::Completed;
+        const bool run = view.status == TaskStatus::Pending ||
+                         view.status == TaskStatus::Downloading ||
+                         view.status == TaskStatus::Preparing;
+        sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(view.generation));
+        sqlite3_bind_int64(stmt, 2, static_cast<sqlite3_int64>(view.revision));
+        sqlite3_bind_int(stmt, 3, static_cast<int>(view.status));
+        sqlite3_bind_double(stmt, 4, complete ? 1.0 : view.progress);
+        sqlite3_bind_int64(stmt, 5, static_cast<sqlite3_int64>(view.downloaded_bytes));
+        sqlite3_bind_int64(stmt, 6, static_cast<sqlite3_int64>(view.total_bytes));
+        sqlite3_bind_int64(stmt, 7, static_cast<sqlite3_int64>(view.speed));
+        sqlite3_bind_text(stmt, 8, view.error_message.c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_int64(stmt, 9, now);
+        sqlite3_bind_int64(stmt, 10, complete ? now : 0);
+        sqlite3_bind_int(stmt, 11, run);
+        sqlite3_bind_int64(stmt, 12, static_cast<sqlite3_int64>(view.key.task_id));
+        const auto rc = sqlite3_step(stmt);
+        sqlite3_finalize(stmt);
+        if (rc != SQLITE_DONE) {
+            last_error_ = sqlite3_errmsg(db_);
+            return CommitResult::Failed;
+        }
+        if (sqlite3_changes(db_) != 0) return CommitResult::Applied;
+        if (sqlite3_prepare_v2(db_, "SELECT generation, revision FROM tasks WHERE id=?",
+                               -1, &stmt, nullptr) != SQLITE_OK) {
+            last_error_ = sqlite3_errmsg(db_);
+            return CommitResult::Failed;
+        }
+        sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(view.key.task_id));
+        const auto found = sqlite3_step(stmt);
+        const auto generation = found == SQLITE_ROW ? sqlite3_column_int64(stmt, 0) : 0;
+        const auto revision = found == SQLITE_ROW ? sqlite3_column_int64(stmt, 1) : 0;
+        sqlite3_finalize(stmt);
+        if (found == SQLITE_DONE) return CommitResult::Missing;
+        if (found == SQLITE_ROW &&
+            (generation > static_cast<sqlite3_int64>(view.generation) ||
+             (generation == static_cast<sqlite3_int64>(view.generation) &&
+              revision >= static_cast<sqlite3_int64>(view.revision)))) {
+            return CommitResult::Superseded;
+        }
+        last_error_ = "Checkpoint rejected by storage";
+        return CommitResult::Failed;
     }
 
     bool update_status(TaskId id, TaskStatus status, const std::string& error_message) {
@@ -765,11 +1021,12 @@ private:
             if (target <= current) continue;       // 已应用过，跳过
             if (target > SCHEMA_VERSION) break;    // 程序比库旧，不降级
 
-            if (step.apply && !step.apply(db_)) {
-                if (last_error_.empty()) last_error_ = "migration step failed";
-                return false;
-            }
-            if (!record_version(db_, target, step.description, last_error_)) {
+            if (!exec_sql("BEGIN IMMEDIATE;")) return false;
+            if ((step.apply && !step.apply(db_)) ||
+                !record_version(db_, target, step.description, last_error_) ||
+                !exec_sql("COMMIT;")) {
+                if (last_error_.empty()) last_error_ = sqlite3_errmsg(db_);
+                sqlite3_exec(db_, "ROLLBACK;", nullptr, nullptr, nullptr);
                 return false;
             }
         }
@@ -922,6 +1179,10 @@ public:
         const char* err = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
         if (err) record.error_message = err;
 
+        record.generation = static_cast<TaskGeneration>(sqlite3_column_int64(stmt, 13));
+        record.revision = static_cast<std::uint64_t>(sqlite3_column_int64(stmt, 14));
+        record.run_requested = sqlite3_column_int(stmt, 15) != 0;
+
         // Parse options JSON
         const char* opts_json = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
         if (opts_json) {
@@ -1069,6 +1330,10 @@ public:
         }
     }
 
+    std::array<TaskId, 8192> changes_{};
+    std::uint64_t cursor_ = 0;
+    mutable std::unordered_set<TaskId> excluded_;
+    mutable std::size_t candidates_ = 0;
     TaskStorageConfig config_;
     sqlite3* db_;
     mutable std::mutex mutex_;
@@ -1091,8 +1356,31 @@ bool TaskStorage::is_ready() const { return impl_->is_ready(); }
 TaskId TaskStorage::create_task(const TaskRecord& record) { return impl_->create_task(record); }
 std::optional<TaskRecord> TaskStorage::get_task(TaskId id) const { return impl_->get_task(id); }
 bool TaskStorage::update_task(TaskId id, const TaskRecord& record) { return impl_->update_task(id, record); }
+bool TaskStorage::begin_file_change(const FileChange& change) {
+    return impl_->begin_file_change(change);
+}
+
+bool TaskStorage::finish_file_change(const FileChange& change, bool moved) {
+    return impl_->finish_file_change(change, moved);
+}
+
+std::vector<TaskStorage::FileChange> TaskStorage::pending_file_changes() const {
+    return impl_->pending_file_changes();
+}
+
 bool TaskStorage::delete_task(TaskId id) { return impl_->delete_task(id); }
 bool TaskStorage::task_exists(TaskId id) const { return impl_->task_exists(id); }
+
+TaskStorage::Changes TaskStorage::changes_since(std::uint64_t cursor) const {
+    return impl_->changes_since(cursor);
+}
+
+std::map<TaskStatus, std::size_t> TaskStorage::count_by_status(
+    const std::unordered_set<TaskId>& exclude_ids) const {
+    return impl_->count_by_status(exclude_ids);
+}
+
+bool TaskStorage::clear_finished() { return impl_->clear_finished(); }
 
 std::vector<TaskRecord> TaskStorage::list_tasks(const TaskQueryOptions& options) const {
     return impl_->list_tasks(options);
@@ -1119,6 +1407,10 @@ std::optional<TaskId> TaskStorage::get_max_task_id() const {
 bool TaskStorage::update_progress(TaskId id, Bytes downloaded_bytes, double progress,
                                   BytesPerSecond speed, Bytes total_bytes) {
     return impl_->update_progress(id, downloaded_bytes, progress, speed, total_bytes);
+}
+
+TaskStorage::CommitResult TaskStorage::commit_checkpoint(const TaskSnapshot& snapshot) {
+    return impl_->commit_checkpoint(snapshot);
 }
 
 bool TaskStorage::update_status(TaskId id, TaskStatus status, const std::string& error_message) {

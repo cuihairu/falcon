@@ -17,7 +17,7 @@
 
 #include <cstddef>
 
-#include "../utils/url_detector.hpp"
+#include "utils/url_detector.hpp"
 
 namespace falcon::desktop {
 

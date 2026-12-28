@@ -7,15 +7,15 @@
 #include "flow_dialogs.hpp"
 
 #include "file_preview.hpp"
-#include "../services/account_client.hpp"
-#include "../services/extraction_service.hpp"
-#include "../services/local_store.hpp"
-#include "../services/nearby_browser.hpp"
-#include "../widgets/proto_widgets.hpp"
-#include "../utils/format_utils.hpp"
-#include "../utils/icon_utils.hpp"
-#include "../utils/qr_code.hpp"
-#include "../utils/status_style.hpp"
+#include "services/account_client.hpp"
+#include "services/extraction_service.hpp"
+#include "services/local_store.hpp"
+#include "services/nearby_browser.hpp"
+#include "widgets/proto_widgets.hpp"
+#include "utils/format_utils.hpp"
+#include "utils/icon_utils.hpp"
+#include "utils/qr_code.hpp"
+#include "utils/status_style.hpp"
 
 #include <QLabel>
 #include <QLineEdit>

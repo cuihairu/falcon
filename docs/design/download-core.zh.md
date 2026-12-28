@@ -2,7 +2,7 @@
 
 [整体架构](architecture.zh.md) · 跨设备协作由应用层组合下载引擎与 `Falcon::connects`，本机下载无需互联库。
 
-**2026-12-18 · 设计与实现跟踪稿**　本稿区分当前源码实现与 TODO 中的后续工作；已落地接口和能力以源码为准。
+[完成记录](../../features.md#下载核心重构) · [当前治理任务](../../todo.md#架构治理) · [SDK 提案](sdk-platform.zh.md)
 
 要查看当前可独立安装的库、链接依赖和拆库建议，请先读[下载库分层与独立使用](download-libraries.zh.md)。
 
@@ -16,9 +16,9 @@
 |---|---|---|
 | 创建 | [DownloadEngine](../../libs/core/src/download_engine.cpp) 通过注册表选处理器，分配或恢复任务 ID，设置输出路径并持有 `OutputReservation`；预留检查目标冲突并创建同目录 `.falcon.tmp`，再交给任务管理器 | 一个任务持有目标写入权；移除、回收或引擎关闭后释放预留，临时数据可留给恢复流程；最终发布仍由后续统一提交阶段负责 |
 | 定位写入、范围登记与恢复对账 | [PositionedOutput](../../libs/core/include/falcon/positioned_output.hpp) 对临时文件执行线程安全的 offset 写入，并合并已写区间；`written_bytes()` 只计算唯一字节，不把文件已有长度/预分配空间当作进度。[SegmentStore](../../libs/core/include/falcon/segment_store.hpp) 将已完成范围的提交固定为“写数据 → 文件 durable flush → 持久化范围记录”。P2SP 恢复还需同时验证内容版本、范围计划与临时文件长度，任一已登记范围未被文件覆盖就整体清除位图 | 协议会话可将乱序分片写入同一临时输出；恢复元数据不能领先于数据。已接入 P2SP 多源分片路径；后续 DLC-048 再统一其他下载路径 |
-| 调度 | [TaskManager](../../libs/core/src/task_manager_impl.hpp) 按优先级入队；handler 实现 `ITransferSessionProvider` 时优先创建原生会话，未迁移的执行模式由 provider 返回空会话并暂走 handler 路径；原生会话通过代次事件门和写屏障回报状态 | 任务并发与单任务连接数分别控制；会话暂停收尾不得覆盖已排队的新代次 |
+| 调度 | [TaskManager](../../libs/core/src/task_manager_impl.hpp) 按优先级入队；每次尝试由注册表中的 `ITransferProtocol` 或 handler 的 `ITransferSessionProvider` 创建会话。缺少 provider、返回空会话或创建异常均使本次尝试失败，不回退到旧 `download()`；原生会话通过代次事件门和写屏障回报状态 | 任务并发与单任务连接数分别控制；会话暂停收尾不得覆盖已排队的新代次 |
 | HTTP 选路 | [HttpHandler](../../libs/protocols/plugins/http/http_handler.cpp) 获取文件信息并调用 [TransferPlanner](../../libs/protocols/include/falcon/pull/transfer_planner.hpp)，再选择多源、单源范围或单流 | 默认关闭多源；规划器纯函数返回执行方式和原因，单源分段要求启用续传、服务端支持、长度超过最小分段值且连接数大于 1 |
-| HLS 执行 | [HlsTransferSession](../../libs/protocols/plugins/hls/hls_transfer_session.cpp) 下载并轮询播放清单，按媒体序列增量调度片段，允许片段并发返回；结束后按清单顺序合并并通过 `OutputCommitter` 发布 | 直播清单按目标时长轮询；暂停/取消会停止当前请求并阻止下一次清单请求。当前只接 HLS `.m3u8`，DASH、加密密钥、跨重启断点续传仍未实现 |
+| HLS 执行 | [HlsTransferSession](../../libs/protocols/plugins/hls/hls_transfer_session.cpp) 下载并轮询播放清单，按媒体序列增量调度片段，允许片段并发返回；结束后按清单顺序合并并通过 `OutputCommitter` 发布 | 直播清单按目标时长轮询；暂停/取消会停止当前请求并阻止下一次清单请求。HLS 处理 `.m3u8`，DASH 点播由[独立处理器](../../libs/protocols/plugins/dash/dash_plugin.cpp)处理。两者受同一构建开关控制，默认关闭 |
 | HTTP 连续流 | [StreamReader](../../libs/protocols/include/falcon/http/stream_reader.hpp) 按顺序把传输块交给输出 sink；禁用续传、单连接、非 P2SP 下载由原生 `HttpStreamTransferSession` 执行，并经统一预算、写屏障、完整性验证和 `OutputCommitter` 发布 | 不要求预先知道 Content-Length；Range、多连接和 P2SP 不走该执行器 |
 | HTTP 范围读取 | [RangeReader](../../libs/protocols/include/falcon/http/range_reader.hpp) 将半开区间转成 HTTP Range，并在写入前校验 206、Content-Range 起止与总长及正文长度 | 错位、越界、截断或超长响应不能进入输出；续传收到 200 不追加正文。跨进程复用 HTTP 断点要求同 URL、同长度且匹配强 ETag 或预期 SHA-256；Last-Modified/文件时间不能证明内容身份 |
 | 完整性判定 | [verify_download_integrity](../../libs/protocols/src/file_hash.cpp) 统一检查普通文件、预期长度和摘要，并只在有预期摘要且匹配时发布 Passed 验证快照 | 长度或摘要错误不能发布成品；没有预期摘要时结果可完成但不能标记为已验证，且会清除陈旧验证状态 |
@@ -50,17 +50,17 @@
 | 可寻址分片 | 稳定版本的 HTTP 文件、可信镜像、已持有内容的节点 | 统一调度半开区间 [起点, 终点)，HTTP 适配器转换为含末字节的 Range |
 | 协议自主管理 | BT 的 piece 与 peer 调度、HLS 播放清单和媒体段 | 保留协议原生恢复与校验语义，向核心报告进度和结果，避免二次拆分 |
 
-## 3. 首版预留的接口
+## 3. 已有执行接口与待扩展边界
 
-| 建议接口 | 输入与输出 | 接入时机 |
-|---|---|---|
-| SourceProvider | 输入内容标识与来源策略，输出有时效的候选源、能力和来源类型 | 先包装已有镜像与 swarm 注入，后续接 DHT、局域网缓存、PCDN |
-| TransferPlanner | 输入探测结果、用户策略和可用预算，输出执行方式、校验要求及降级条件 | 先提取 HttpHandler 的决策，保持原默认值 |
-| TransferSession | 接收执行代次、取消信号和预算，通过单一事件出口报告进度、错误、可恢复状态及可选 peer/做种遥测 | 以新会话接口直接替换旧 handler，协议只报告结果；session 仅依赖独立值类型，不接触 `DownloadTask` |
-| SegmentStore | 按任务、内容版本与区间记录已写入和已验证状态，恢复时核对实际文件 | 统一新格式，位图是区间记录的一种实现 |
-| OutputCommitter | 负责目标冲突检查、校验结果、最终发布与重启对账 | 先覆盖普通文件，目录和媒体组合输出保留各自提交规则 |
+| 接口 | 当前职责 |
+|---|---|
+| [DownloadOptions / EngineConfig](../../libs/core/include/falcon/download_options.hpp) | 任务选项、实例级输出工厂、候选源和分片存储注入 |
+| [TransferPlanner](../../libs/protocols/include/falcon/pull/transfer_planner.hpp) | 根据来源与协议条件组织执行计划 |
+| [TransferSession](../../libs/core/include/falcon/transfer_session.hpp) | 单次执行的参数、预算、取消、写屏障和事件出口 |
+| [SegmentStore](../../libs/core/include/falcon/segment_store.hpp) | 已登记区间和恢复所需信息 |
+| [OutputCommitter](../../libs/core/include/falcon/output_committer.hpp) | 普通文件发布与重启恢复 |
 
-按新接口直接重构并更新所有调用方。当前 [C++17](../../libs/core/CMakeLists.txt) 是源码现状，语言标准按工具链与实现需要选择。内部无 API、ABI、插件或旧数据格式兼容要求。外部控制统一使用 [Falcon RPC](rpc-contracts.md)。
+进一步统一任务意图、持久化版本和系统后台执行时要覆盖已有存储读取。外部控制使用 [Falcon RPC](rpc-contracts.md)。下面列出设计约束，仍需专项回归的部分见[运行时复审](architecture-review-2026-12-27.md)。
 
 ## 4. 任务一致性与故障处理
 
@@ -90,7 +90,7 @@ daemon 使用持久化记录恢复，嵌入式 SDK 可提供自己的存储实�
 | 本机直接下载 | 本机 | 本机 | 默认路径 |
 | 切换到 NAS 创建任务 | NAS | NAS | 远程控制，任务归 NAS，断线不能改为本机执行 |
 | 从已有副本取数 | 持有副本的节点只提供已有数据 | 下载目标 | 复用多源路径，设备可达不代表有权读取 |
-| 多设备协助同一任务 | 获得授权的设备分别代取区间 | 唯一目标节点 | 未来增加分片租约、结果回传与撤销，先限可信设备组 |
+| 多设备协助同一任务 | 获得授权的设备分别代取区间 | 唯一目标节点 | 已有租约与结果回传实验，产品接入仍需授权与真实网络验证 |
 | 任务接力 | 新执行节点接管后请求剩余数据 | 新目标 | 单独设计执行权交接、断点搬迁和旧端停写，切换界面不触发接力 |
 
 **协作示例**　电脑 A 要保存文件，手机 B 有独立网络。A 确认 B 已授权代取，并检查流量、电量和用户设置。A 为 B 分配包含任务代次、内容标识、范围和过期时间的租约，B 只返回对应数据。A 核对范围、租约和可用摘要后写入。B 断线则过期重派，旧结果丢弃。首轮仅支持来源允许转交且有可信内容摘要的资源，不传递浏览器 Cookie 或账户令牌。
@@ -115,17 +115,10 @@ daemon 使用持久化记录恢复，嵌入式 SDK 可提供自己的存储实�
 
 详见[资源服务协议](resource-provider-protocol.zh.md)和[激励与结算](incentives-future.zh.md)。首版不采集结算凭证，不要求用户注册，不将好友关系作为来源可信度。
 
-## 7. 重构顺序与验收
+## 7. 回归入口与下一步
 
-| 阶段 | 交付内容 | 通过条件 |
-|---|---|---|
-| 0 记录基线 | 固定测试源、内容摘要、网络和磁盘条件，记录现有三条 HTTP 路径 | 默认配置不触发多源。对比冷启动、续传、小文件、大文件与并发队列 |
-| 1 提取计划 | 以新计划与会话接口替换分散的选路逻辑 | 选路结果可解释。未知长度、单一来源、无摘要、忽略 Range 和版本变化均有覆盖 |
-| 2 统一收尾 | 统一执行代次、断点检查和提交，移除重复状态机 | 暂停与完成竞争、断电、磁盘满、重复回调和校验失败均不误报成功。新格式重启后能正确恢复 |
-| 3 统一预算 | 将单源与多源纳入同一预算，按实测调整并发 | 多任务无长期饥饿，慢盘下队列有界，协议自主管理路径不被重复分段 |
-| 4 试验设备代取 | 显式开启，先两台设备，再扩大到组内多台 | 覆盖同出口、独立出口、断线、撤权、迟到片和错误片。关闭功能后无需改账号或迁移任务 |
-| 5 按需扩展 | 分别试验新传输、发现、缓存与供给插件 | 每项可独立关闭。没有账号、发现服务或付费插件时普通下载仍可完成 |
+DLC 系列实现和验收见[完成记录](../../features.md#下载核心重构)。[HTTP 复测](../performance/http-baseline-post-refactor-2026-12.md)、[应用切换验收](../performance/app-switch-acceptance-2026-12.md)和[设备代取评估](../performance/delegated-fetch-assessment-2026-12.md)保留原始测试条件。后续优先检查状态提交、恢复与停机，再推进跨平台接入。
 
-**回归入口**　[引擎测试](../../libs/core/tests/unit/download_engine_test.cpp)、[HTTP 边界测试](../../libs/protocols/tests/unit/http_handler_edges_test.cpp)、[单源分段测试](../../libs/protocols/tests/unit/segment_downloader_test.cpp)、[多源拉取测试](../../libs/protocols/tests/unit/segmented_puller_test.cpp)。上述验收是待验证目标。
+**回归入口**　[引擎测试](../../libs/core/tests/unit/download_engine_test.cpp)、[HTTP 边界测试](../../libs/protocols/tests/unit/http_handler_edges_test.cpp)、[单源分段测试](../../libs/protocols/tests/unit/segment_downloader_test.cpp)、[多源拉取测试](../../libs/protocols/tests/unit/segmented_puller_test.cpp)。
 
 **性能记录**　同一资源、缓存状态和并发条件下重复对照，记录完成时间中位数与 P95、有效字节每秒、重传比例、CPU、峰值内存、磁盘写入量和恢复后重复下载量。分别测试低延迟局域网、高延迟丢包、限速源和慢磁盘。根据基线确定回归阈值，不预设协议升级或增加设备一定提速。

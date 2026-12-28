@@ -4,6 +4,9 @@
 // 关闭帧与停机清理。
 
 #include "rpc/json_rpc_server.hpp"
+#ifdef FALCON_HAS_SQLITE3
+#include "storage/task_checkpoint_writer.hpp"
+#endif
 #include "rpc/websocket_frame.hpp"
 
 #include <falcon/download_engine.hpp>
@@ -942,3 +945,131 @@ TEST(WsServerTest, WsNotificationAfterEngineRemovalDegradesToGidOnly) {
     EXPECT_EQ((*complete)["params"][0]["gid"], (*started)["params"][0]["gid"]);
     EXPECT_FALSE((*complete)["params"][0].contains("status"));
 }
+
+namespace {
+using RpcServer = falcon::daemon::rpc::JsonRpcServer;
+using RpcConfig = falcon::daemon::rpc::JsonRpcServerConfig;
+
+int raw_connection(uint16_t port) {
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(port);
+    ::inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr);
+    int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+        socket_close(fd);
+        return -1;
+    }
+    set_recv_timeout_ms(fd, 2000);
+    return fd;
+}
+
+template <typename Check>
+bool eventually_true(Check check) {
+    for (int i = 0; i < 500; ++i) {
+        if (check()) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(4));
+    }
+    return check();
+}
+
+TEST(RpcConnectionTest, ReusesSlotsRejectsOverflowAndInterruptsPartialRequests) {
+    DownloadEngine engine;
+    RpcConfig cfg;
+    cfg.listen_port = 0;
+    cfg.max_connections = 2;
+    cfg.request_timeout = std::chrono::seconds(30);
+    cfg.write_timeout = std::chrono::milliseconds(500);
+    RpcServer server(&engine, cfg);
+    ASSERT_TRUE(server.start());
+    for (int i = 0; i < 300; ++i) {
+        ScopedFd client(raw_connection(server.port()));
+        ASSERT_GE(client.fd, 0);
+        ASSERT_TRUE(send_all(client.fd, "GET /jsonrpc HTTP/1.1\r\nHost: localhost\r\n\r\n"));
+        char buf[2048];
+        ASSERT_GT(::recv(client.fd, buf, sizeof(buf), 0), 0);
+    }
+    ASSERT_TRUE(eventually_true([&] { return server.connection_stats().active == 0; }));
+    EXPECT_LE(server.connection_stats().workers, cfg.max_connections);
+    EXPECT_EQ(server.connection_stats().rejected, 0u);
+    ScopedFd head(raw_connection(server.port()));
+    ScopedFd body(raw_connection(server.port()));
+    ASSERT_TRUE(send_all(head.fd, "POST /jsonrpc HTTP/1.1\r\nHost: "));
+    ASSERT_TRUE(send_all(body.fd, "POST /jsonrpc HTTP/1.1\r\nContent-Length: 99\r\n\r\n{"));
+    ASSERT_TRUE(eventually_true([&] { return server.connection_stats().active == 2; }));
+    ScopedFd overflow(raw_connection(server.port()));
+    ASSERT_GE(overflow.fd, 0);
+    ASSERT_TRUE(eventually_true([&] { return server.connection_stats().rejected == 1; }));
+    auto before = std::chrono::steady_clock::now();
+    server.stop();
+    EXPECT_LT(std::chrono::steady_clock::now() - before, cfg.write_timeout);
+    EXPECT_EQ(server.connection_stats().active, 0u);
+    EXPECT_EQ(server.connection_stats().workers, 0u);
+}
+
+TEST(RpcConnectionTest, TimesOutIncompleteHeadersAndBodiesBeforeShutdown) {
+    DownloadEngine engine;
+    RpcConfig cfg;
+    cfg.listen_port = 0;
+    cfg.request_timeout = std::chrono::milliseconds(200);
+    RpcServer server(&engine, cfg);
+    ASSERT_TRUE(server.start());
+    ScopedFd header(raw_connection(server.port()));
+    ScopedFd body(raw_connection(server.port()));
+    ASSERT_TRUE(send_all(header.fd, "POST "));
+    ASSERT_TRUE(send_all(body.fd, "POST /jsonrpc HTTP/1.1\r\nContent-Length: 99\r\n\r\n{"));
+    ASSERT_TRUE(eventually_true([&] { return server.connection_stats().active == 2; }));
+    EXPECT_TRUE(eventually_true([&] { return server.connection_stats().active == 0; }));
+}
+
+TEST(RpcConnectionTest, StalledSubscriberCannotBlockDurableStateOrShutdown) {
+    EngineConfig config;
+#ifdef FALCON_HAS_SQLITE3
+    falcon::daemon::TaskStorageConfig db_config;
+    db_config.db_path = ":memory:";
+    falcon::daemon::TaskStorage db(db_config);
+    ASSERT_TRUE(db.initialize());
+    auto writer = std::make_shared<falcon::daemon::TaskCheckpointWriter>(db);
+    config.checkpoint_sink = writer;
+#endif
+    DownloadEngine engine(config);
+    engine.register_handler(std::make_unique<BlockingHandler>());
+    RpcConfig cfg;
+    cfg.listen_port = 0;
+    cfg.write_timeout = std::chrono::milliseconds(500);
+    cfg.max_subscription_bytes = 65536;
+    RpcServer server(&engine, cfg);
+    ASSERT_TRUE(server.start());
+    WsTestClient stalled;
+    ASSERT_TRUE(stalled.connect(server.port()));
+    ASSERT_TRUE(wait_registered(&server, 1u));
+    const std::string payload = "[\"" + std::string(32768, 'a') + "\"]";
+    for (unsigned i = 0; i < 512; ++i) server.broadcast_notification("load", payload);
+#ifdef FALCON_HAS_SQLITE3
+    auto task = engine.add_task("https://example.com/slow-reader.bin");
+    ASSERT_TRUE(task);
+    falcon::daemon::TaskRecord rec;
+    rec.id = task->id();
+    rec.url = task->url();
+    rec.status = TaskStatus::Pending;
+    rec.output_path = task->output_path();
+    ASSERT_EQ(db.create_task(rec), rec.id);
+    task->set_error("local failure");
+    task->set_status(TaskStatus::Failed);
+    EXPECT_TRUE(writer->drain(std::chrono::seconds(2)));
+    ASSERT_TRUE(db.get_task(rec.id));
+    EXPECT_EQ(db.get_task(rec.id)->status, TaskStatus::Failed);
+    EXPECT_EQ(db.get_task(rec.id)->error_message, "local failure");
+#endif
+    EXPECT_TRUE(eventually_true([&] { return server.websocket_client_count() == 0; }));
+    WsTestClient healthy;
+    ASSERT_TRUE(healthy.connect(server.port()));
+    ASSERT_TRUE(wait_registered(&server, 1u));
+    server.broadcast_notification("healthy", "[]");
+    EXPECT_TRUE(healthy.read_notification("healthy", 2000).has_value());
+    auto before = std::chrono::steady_clock::now();
+    server.stop();
+    EXPECT_LT(std::chrono::steady_clock::now() - before, cfg.write_timeout);
+}
+} // namespace

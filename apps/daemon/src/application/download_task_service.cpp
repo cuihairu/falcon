@@ -14,7 +14,7 @@ DownloadTaskService::DownloadTaskService(DownloadEngine& engine,
     : engine_(engine), storage_(storage), controls_(engine) {}
 
 CreateTaskOutcome DownloadTaskService::create_task(
-    const std::string& url, const DownloadOptions& options) {
+    const std::string& url, const DownloadOptions& options, bool start_immediately) {
     auto task = engine_.add_task(url, options);
     if (!task) {
         return TaskApplicationError{TaskApplicationErrorKind::UnsupportedUrl,
@@ -25,6 +25,8 @@ CreateTaskOutcome DownloadTaskService::create_task(
     if (storage_) {
         TaskRecord record;
         record.id = task->id();
+        record.run_requested = start_immediately;
+        record.revision = task->snapshot(engine_.node_id()).revision;
         record.url = task->url();
         record.output_path = task->output_path();
         record.status = task->status();
@@ -48,7 +50,18 @@ CreateTaskOutcome DownloadTaskService::create_task(
     }
 #endif
 
-    if (!engine_.start_task(task->id())) {
+    bool persistence_failed = false;
+    if (!start_immediately) {
+        if (engine_.pause_task(task->id())) {
+#ifdef FALCON_HAS_SQLITE3
+            persistence_failed = storage_ && !persist_current(task->id());
+#endif
+            if (!persistence_failed) return task->id();
+        }
+    } else if (engine_.start_task(task->id())) {
+        return task->id();
+    }
+    {
         const bool cancelled = engine_.cancel_task(task->id());
         const bool removed = cancelled && engine_.remove_task(task->id());
         bool record_removed = true;
@@ -63,17 +76,41 @@ CreateTaskOutcome DownloadTaskService::create_task(
             }
         }
 #endif
-        std::string message = "Could not start download task";
+        std::string message = persistence_failed ? "Could not persist suspended task"
+                                                 : "Could not start download task";
         if (!removed) message += "; engine rollback failed";
         if (!record_removed && record_marked_cancelled) {
             message += "; cancelled history was retained for recovery";
         } else if (!record_removed) {
             message += "; storage may still recover the previous state";
         }
-        return TaskApplicationError{TaskApplicationErrorKind::StartFailed,
+        return TaskApplicationError{persistence_failed ? TaskApplicationErrorKind::PersistenceFailed
+                                                       : TaskApplicationErrorKind::StartFailed,
                                     std::move(message)};
     }
-    return task->id();
+}
+
+#ifdef FALCON_HAS_SQLITE3
+bool DownloadTaskService::persist_current(TaskId id) {
+    const auto view = engine_.get_task_snapshot(id);
+    if (!view) return false;
+    const auto result = storage_->commit_checkpoint(*view);
+    return result == TaskStorage::CommitResult::Applied ||
+           result == TaskStorage::CommitResult::Superseded;
+}
+#endif
+
+std::optional<TaskControlError> DownloadTaskService::control_all(TaskCommandKind command) {
+    std::optional<TaskControlError> failure;
+    for (const auto& task : engine_.get_all_tasks()) {
+        if (!task || task->is_finished()) continue;
+        if ((command == TaskCommandKind::Resume) != (task->status() == TaskStatus::Paused)) continue;
+        const auto outcome = control_task(task->id(), command);
+        if (const auto* error = std::get_if<TaskControlError>(&outcome)) {
+            if (error->kind == TaskControlErrorKind::PersistenceFailed) failure = *error;
+        }
+    }
+    return failure;
 }
 
 TaskControlOutcome DownloadTaskService::control_task(
@@ -86,26 +123,20 @@ TaskControlOutcome DownloadTaskService::control_task(
         return TaskControlError{TaskControlErrorKind::Rejected,
                                 "Unsupported task control command"};
     }
-    TaskStatus persisted_status = TaskStatus::Pending;
     const char* rejected_message = "Task control failed";
     const char* persistence_message = "Task control applied in memory, but persistence failed; restart may recover the previous state";
     switch (command) {
         case TaskCommandKind::Pause:
             rejected_message = "Pause failed";
             persistence_message = "Task paused in memory, but persistence failed; restart may recover the previous state";
-            persisted_status = TaskStatus::Paused;
             break;
         case TaskCommandKind::Resume:
             rejected_message = "Resume failed";
             persistence_message = "Task resumed in memory, but persistence failed; restart may recover the previous state";
-            if (const auto task = engine_.get_task(id)) {
-                persisted_status = task->status();
-            }
             break;
         case TaskCommandKind::Cancel:
             rejected_message = "Remove failed";
             persistence_message = "Task cancelled in memory, but persistence failed; restart may recover the previous state";
-            persisted_status = TaskStatus::Cancelled;
             break;
         default:
             return TaskControlError{TaskControlErrorKind::Rejected,
@@ -115,7 +146,7 @@ TaskControlOutcome DownloadTaskService::control_task(
         return TaskControlError{TaskControlErrorKind::Rejected, rejected_message};
     }
 #ifdef FALCON_HAS_SQLITE3
-    if (storage_ && !storage_->update_status(id, persisted_status)) {
+    if (storage_ && !persist_current(id)) {
         return TaskControlError{TaskControlErrorKind::PersistenceFailed,
                                 persistence_message};
     }
@@ -147,6 +178,8 @@ TaskSnapshot task_snapshot_from_record(const TaskRecord& record,
                                       const NodeId& node_id) {
     TaskSnapshot snapshot;
     snapshot.key = TaskKey{node_id, record.id};
+    snapshot.generation = record.generation;
+    snapshot.revision = record.revision;
     snapshot.url = record.url;
     snapshot.status = record.status;
     snapshot.priority = TaskPriority::Normal;

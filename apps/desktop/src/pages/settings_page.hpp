@@ -23,6 +23,7 @@
 #include <QTableWidget>
 
 namespace falcon::desktop {
+namespace ui { class McpConfigPreview; }
 
 class UpdateChecker;
 
@@ -401,7 +402,7 @@ private:
     QLineEdit* mcp_endpoint_edit_ = nullptr;
     QLineEdit* mcp_secret_echo_ = nullptr;
     QComboBox* mcp_client_combo_ = nullptr;
-    QPlainTextEdit* mcp_config_preview_ = nullptr;
+    ui::McpConfigPreview* mcp_config_preview_ = nullptr;
     QPushButton* mcp_test_button_ = nullptr;
     QLabel* mcp_test_result_ = nullptr;
     /// 由 daemon RPC URL 推导 MCP 端点（去 /jsonrpc 尾，接 /mcp）

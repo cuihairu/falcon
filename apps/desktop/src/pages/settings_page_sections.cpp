@@ -7,10 +7,10 @@
 
 #include "settings_page.hpp"
 
-#include "../services/extraction_service.hpp"
-#include "../services/update_checker.hpp"
-#include "../utils/theme_manager.hpp"
-#include "../widgets/ui_components.hpp"
+#include "services/extraction_service.hpp"
+#include "services/update_checker.hpp"
+#include "utils/theme_manager.hpp"
+#include "widgets/ui_components.hpp"
 
 #include <QButtonGroup>
 #include <QDir>
@@ -210,10 +210,10 @@ QWidget* SettingsPage::create_general_section_widget()
     close_to_tray_checkbox_ = add_switch_row(this, layout, tr("关闭时最小化到托盘"));
 
 #ifdef Q_OS_WIN
-    // 在“此电脑”中显示 Falcon（命名空间扩展，仅 Windows）
+    // 在“此电脑”中显示 Falcon（仅 Windows）
     file_manager_entry_checkbox_ = add_switch_row(
         this, layout, tr("在“此电脑”中显示 Falcon"),
-        tr("仅 Windows · 命名空间扩展"));
+        tr("从「此电脑」的「设备和驱动器」打开「我的资源」"));
     connect(file_manager_entry_checkbox_, &QCheckBox::toggled, this,
             [this](bool checked) { emit file_manager_entry_toggled(checked); });
 #endif
@@ -595,34 +595,43 @@ QWidget* SettingsPage::create_connection_section_widget()
             });
     proxy_mode.row->addWidget(mode_segments);
 
-    // Manual address on one line: type + host + port (prototype layout).
-    auto proxy_addr = add_settings_row(this, layout, tr("手动代理地址"));
-    auto* addr_row = new QHBoxLayout;
+    // Multi-field rows use the full card width, including at the minimum window size.
+    auto add_proxy_fields = [this, layout](const QString& title) {
+        auto section = add_settings_row(this, layout, title);
+        section.labels->setSpacing(8);
+        auto* fields = new QHBoxLayout;
+        fields->setSpacing(12);
+        section.labels->addLayout(fields);
+        return fields;
+    };
+    auto* addr_row = add_proxy_fields(tr("手动代理地址"));
     proxy_type_combo_ = new QComboBox(this);
     proxy_type_combo_->addItem(QStringLiteral("HTTP"));
     proxy_type_combo_->addItem(QStringLiteral("SOCKS5"));
-    proxy_type_combo_->setMaximumWidth(110);
+    proxy_type_combo_->setAccessibleName(tr("代理协议"));
+    proxy_type_combo_->setMinimumWidth(104);
     addr_row->addWidget(proxy_type_combo_);
     proxy_host_edit_ = new QLineEdit(this);
+    proxy_host_edit_->setAccessibleName(tr("代理主机"));
     proxy_host_edit_->setPlaceholderText(tr("主机，如 127.0.0.1"));
     addr_row->addWidget(proxy_host_edit_, 1);
     proxy_port_spin_ = new QSpinBox(this);
     proxy_port_spin_->setRange(0, 65535);
     proxy_port_spin_->setSpecialValueText(tr("端口"));
-    proxy_port_spin_->setMaximumWidth(110);
+    proxy_port_spin_->setAccessibleName(tr("代理端口"));
+    proxy_port_spin_->setMinimumWidth(96);
     addr_row->addWidget(proxy_port_spin_);
-    proxy_addr.row->addLayout(addr_row, 1);
 
-    auto proxy_auth = add_settings_row(this, layout, tr("代理认证"));
-    auto* auth_row = new QHBoxLayout;
+    auto* auth_row = add_proxy_fields(tr("代理认证"));
     proxy_user_edit_ = new QLineEdit(this);
+    proxy_user_edit_->setAccessibleName(tr("代理用户名"));
     proxy_user_edit_->setPlaceholderText(tr("用户名（可选）"));
     auth_row->addWidget(proxy_user_edit_, 1);
     proxy_password_edit_ = new QLineEdit(this);
+    proxy_password_edit_->setAccessibleName(tr("代理密码"));
     proxy_password_edit_->setEchoMode(QLineEdit::Password);
     proxy_password_edit_->setPlaceholderText(tr("密码（可选）"));
     auth_row->addWidget(proxy_password_edit_, 1);
-    proxy_auth.row->addLayout(auth_row, 1);
 
     // 初始恢复（自持久化键空间 proxy/*；阻断信号避免恢复即回写）
     {

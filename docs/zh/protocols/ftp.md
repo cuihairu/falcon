@@ -41,10 +41,10 @@ falcon-cli ftp://ftp.example.com/file.zip --proxy socks5://proxy:1080
 当前公共 API 不暴露独立的 `FtpOptions` 结构体，常用方式仍是 URL 加 `DownloadOptions`。
 
 ```cpp
-#include <falcon/falcon.hpp>
+#include <falcon/download.hpp>
 
 int main() {
-    falcon::DownloadEngine engine;
+    auto engine = falcon::create_download_engine();
 
     falcon::DownloadOptions options;
     options.output_directory = "./downloads";
@@ -52,7 +52,7 @@ int main() {
     options.resume_enabled = true;
     options.timeout_seconds = 30;
 
-    auto task = engine.add_task(
+    auto task = engine->add_task(
         "ftp://user:password@ftp.example.com/file.zip",
         options
     );
@@ -61,7 +61,7 @@ int main() {
         return 1;
     }
 
-    engine.start_task(task->id());
+    engine->start_task(task->id());
     task->wait();
     return 0;
 }

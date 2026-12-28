@@ -224,11 +224,11 @@ Sample output:
 ### Basic Usage
 
 ```cpp
-#include <falcon/falcon.hpp>
+#include <falcon/download.hpp>
 
 int main() {
     // Create the download engine
-    falcon::DownloadEngine engine;
+    auto engine = falcon::create_download_engine();
 
     // Configure download options
     falcon::DownloadOptions options;
@@ -236,12 +236,12 @@ int main() {
     options.output_directory = "./downloads";
     options.speed_limit = 1024 * 1024;  // 1MB/s
 
-    auto task = engine.add_task("https://example.com/file.zip", options);
+    auto task = engine->add_task("https://example.com/file.zip", options);
     if (!task) {
         return 1;
     }
 
-    engine.start_task(task->id());
+    engine->start_task(task->id());
 
     // Wait for the download to finish
     task->wait();
@@ -257,7 +257,7 @@ int main() {
 ### Event Listening
 
 ```cpp
-#include <falcon/falcon.hpp>
+#include <falcon/download.hpp>
 
 class MyEventListener : public falcon::IEventListener {
 public:
@@ -276,20 +276,20 @@ public:
 };
 
 int main() {
-    falcon::DownloadEngine engine;
+    auto engine = falcon::create_download_engine();
 
     MyEventListener listener;
     falcon::DownloadOptions options;
-    engine.add_listener(&listener);
+    engine->add_listener(&listener);
 
-    auto task = engine.add_task("https://example.com/file.zip", options);
+    auto task = engine->add_task("https://example.com/file.zip", options);
     if (!task) {
         return 1;
     }
 
-    engine.start_task(task->id());
+    engine->start_task(task->id());
     task->wait();
-    engine.remove_listener(&listener);
+    engine->remove_listener(&listener);
     return 0;
 }
 ```
@@ -297,11 +297,11 @@ int main() {
 ### Multi-Task Downloads
 
 ```cpp
-#include <falcon/falcon.hpp>
+#include <falcon/download.hpp>
 #include <vector>
 
 int main() {
-    falcon::DownloadEngine engine;
+    auto engine = falcon::create_download_engine();
 
     falcon::DownloadOptions options;
     options.max_connections = 3;
@@ -312,14 +312,14 @@ int main() {
         "https://example.com/file3.zip",
     };
 
-    auto tasks = engine.add_tasks(urls, options);
+    auto tasks = engine->add_tasks(urls, options);
 
     for (const auto& task : tasks) {
-        engine.start_task(task->id());
+        engine->start_task(task->id());
     }
 
     // Wait for all downloads to finish
-    engine.wait_all();
+    engine->wait_all();
 
     return 0;
 }
@@ -328,22 +328,22 @@ int main() {
 ### Resume
 
 ```cpp
-#include <falcon/falcon.hpp>
+#include <falcon/download.hpp>
 
 int main() {
-    falcon::DownloadEngine engine;
+    auto engine = falcon::create_download_engine();
 
     falcon::DownloadOptions options;
     options.resume_enabled = true;
     options.output_filename = "file.zip";
     options.output_directory = "./downloads";
 
-    auto task = engine.add_task("https://example.com/file.zip", options);
+    auto task = engine->add_task("https://example.com/file.zip", options);
     if (!task) {
         return 1;
     }
 
-    engine.start_task(task->id());
+    engine->start_task(task->id());
     task->wait();
     return 0;
 }

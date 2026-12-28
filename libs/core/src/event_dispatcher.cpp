@@ -93,6 +93,15 @@ public:
             {
                 std::unique_lock<std::mutex> lock(queue_mutex_);
 
+                // Only replace adjacent progress, never cross a status/error
+                // boundary. The durable channel is independent of this queue.
+                if (event->type == EventType::Progress && !event_queue_.empty() &&
+                    event_queue_.back()->type == EventType::Progress &&
+                    event_queue_.back()->task_id == event->task_id) {
+                    event_queue_.back() = std::move(event);
+                    return true;
+                }
+
                 // 检查队列大小
                 if (event_queue_.size() >= config_.max_queue_size) {
                     ++dropped_count_;
@@ -161,6 +170,9 @@ public:
 private:
     void worker_loop() {
         while (running_) {
+            // The listener registry already serializes callbacks. Serialize
+            // dequeue as well so a later worker cannot overtake its predecessor.
+            std::unique_lock<std::mutex> delivery(delivery_mutex_);
             std::shared_ptr<EventData> event;
 
             {
@@ -227,6 +239,7 @@ private:
     std::atomic<bool> running_;
 
     // 事件队列
+    std::mutex delivery_mutex_;
     mutable std::mutex queue_mutex_;
     std::queue<std::shared_ptr<EventData>> event_queue_;
     std::condition_variable cv_;

@@ -5,10 +5,10 @@
 
 #include "social_pages.hpp"
 
-#include "../services/account_client.hpp"
-#include "../services/local_store.hpp"
-#include "../widgets/proto_widgets.hpp"
-#include "../widgets/ui_components.hpp"
+#include "services/account_client.hpp"
+#include "services/local_store.hpp"
+#include "widgets/proto_widgets.hpp"
+#include "widgets/ui_components.hpp"
 
 #include <QCheckBox>
 #include <QComboBox>

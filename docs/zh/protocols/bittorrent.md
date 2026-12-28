@@ -1,6 +1,6 @@
 # BitTorrent 协议
 
-Falcon 代码库中包含 BitTorrent 插件实现，可处理 Magnet 链接和 `.torrent` 文件；数据面由 libtorrent 承担，顶层 CMake 默认启用（缺 libtorrent 时以 WARNING 优雅降级）。
+Falcon 代码库中包含 BitTorrent handler，可处理 Magnet 链接和 `.torrent` 文件。根 CMake 默认启用且要求 OpenSSL；找到 libtorrent-rasterbar 时由其承载数据面，缺失时会提示并使用受限实现，功能不等价。
 
 ## 启用方式
 
@@ -36,16 +36,15 @@ falcon-cli "file:///path/to/file.torrent"
 当前公共头文件没有把 `BittorrentOptions` 作为稳定 API 暴露出来，因此推荐先使用统一下载入口：
 
 ```cpp
-#include <falcon/download_engine.hpp>
-#include <falcon/download_options.hpp>
+#include <falcon/download.hpp>
 
 int main() {
-    falcon::DownloadEngine engine;
+    auto engine = falcon::create_download_engine();
 
     falcon::DownloadOptions options;
     options.output_directory = "./downloads";
 
-    auto task = engine.add_task(
+    auto task = engine->add_task(
         "magnet:?xt=urn:btih:HASH&dn=Example",
         options
     );
@@ -54,7 +53,7 @@ int main() {
         return 1;
     }
 
-    engine.start_task(task->id());
+    engine->start_task(task->id());
     task->wait();
     return 0;
 }

@@ -80,15 +80,7 @@ falcon-cli https://example.com/file.zip --proxy http://proxy:8080
 
 ### Q: 支持哪些协议？
 
-A: Falcon 支持：
-- HTTP/HTTPS
-- FTP/FTPS
-- BitTorrent (Magnet, .torrent)
-- 迅雷（经典 `thunder://`）——下载已在 CLI/daemon/桌面三入口验收，默认开启
-- ED2K——链接解析已交付；通过 eMule 链接验收前不标注支持下载
-- QQ旋风 (qqlink://)——链接解析已交付；下载路径待验收
-- 快车 (flashget://)——链接解析已交付；下载路径待验收
-- HLS/DASH——插件已实现，待验收
+根构建默认开启 HTTP/HTTPS、FTP/FTPS、SFTP、WebDAV、BitTorrent、Metalink 和迅雷、QQ 旋风、快车包装链接。包装链接需要可访问的原始地址。ED2K 和 HLS/DASH 默认关闭。实际可用范围取决于构建依赖和协议注册结果。
 
 详见 [协议支持](/zh/protocols/)。
 

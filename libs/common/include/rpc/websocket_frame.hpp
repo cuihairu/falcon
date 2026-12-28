@@ -64,6 +64,7 @@ public:
 
     /// 协议错误（非法操作码 / 超长消息 / 分片序列错误），之后应关闭连接
     bool error() const { return error_; }
+    bool incomplete() const noexcept { return fragmented_ || !buffer_.empty(); }
 
 private:
     /// 尝试从 buffer_ 头部解析一帧；数据不足时返回 false

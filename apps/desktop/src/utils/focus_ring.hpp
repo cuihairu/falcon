@@ -22,7 +22,7 @@ class FocusRing final : public QWidget {
 public:
     static QWidget* target(QWidget* w)
     {
-        if (!w || w->isWindow()) return nullptr;
+        if (!w || w->isWindow() || w->property("drawsOwnFocusRing").toBool()) return nullptr;
         if (qobject_cast<QLineEdit*>(w)) {
             auto* parent = w->parentWidget();
             if (qobject_cast<QAbstractSpinBox*>(parent) || qobject_cast<QComboBox*>(parent))

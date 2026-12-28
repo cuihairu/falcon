@@ -8,8 +8,8 @@
 
 #include "trash_page.hpp"
 
-#include "../utils/icon_utils.hpp"
-#include "../utils/elevation.hpp"
+#include "utils/icon_utils.hpp"
+#include "utils/elevation.hpp"
 
 #include <QDateTime>
 #include <QEvent>

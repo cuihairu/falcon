@@ -80,15 +80,7 @@ falcon-cli https://example.com/file.zip --proxy http://proxy:8080
 
 ### Q: Which protocols are supported?
 
-A: Falcon supports:
-- HTTP/HTTPS
-- FTP/FTPS
-- BitTorrent (Magnet, .torrent)
-- Thunder (classic `thunder://`) — download acceptance-verified on CLI/daemon/desktop, enabled by default
-- ED2K — link parsing shipped; download not marked as supported until the eMule link acceptance passes
-- QQ Whirlwind (qqlink://) — enabled by default; wrapped links download through the shared entry (GID-only links report the discontinued resolver service)
-- FlashGet (flashget://) — enabled by default; `flashget://` / `fg://` download through the shared entry with query params preserved byte-exact
-- HLS/DASH — plugin shipped, pending acceptance
+The root build enables HTTP/HTTPS, FTP/FTPS, SFTP, WebDAV, BitTorrent, Metalink and wrapped Thunder, QQDL and FlashGet links by default. Wrapped links need a reachable original URL. ED2K and HLS/DASH default to off. Availability depends on the build dependencies and registered protocols.
 
 See [Protocol Support](/protocols/) for details.
 
