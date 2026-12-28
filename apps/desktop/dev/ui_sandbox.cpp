@@ -445,7 +445,7 @@ int main(int argc, char** argv)
             {"download-card", shell.download}, {"download-table", shell.download},
             {"completed", shell.download}, {"recycle", shell.trash}, {"uploading", uploads},
             {"upload-history", history}, {"download-stats", stats},
-            {"discovery", shell.stack->widget(2)}, {"cloud", shell.cloud},
+            {"discovery", shell.stack->widget(2)}, {"sniff", shell.stack->widget(5)}, {"cloud", shell.cloud},
             {"settings", shell.stack->widget(4)}, {"cross-device", new proto::CrossDevicePage},
             {"nas-nodes", new proto::NasNodesPage}, {"nas-web", new proto::NasWebPage},
             {"airdrop", new proto::AirdropPage}, {"account", new proto::AccountPage},
@@ -547,7 +547,7 @@ int main(int argc, char** argv)
         // 主题切换后「折叠再展开」一次,让箭头 pixmap 按当前主题色重绘
         // (icons::themed 取调用时刻的主题 token)。
         shell.root->resize(1120, 720);
-        go(QStringLiteral("资源发现"));
+        go(QStringLiteral("资源搜索"));
         auto* engines_summary =
             shell.root->findChild<QPushButton*>(QStringLiteral("engineSummary"));
         if (engines_summary == nullptr) {
@@ -1465,7 +1465,7 @@ int main(int argc, char** argv)
         shell.download->toggle_display_style();
         go(QStringLiteral("云盘空间"));
         snap("cloud_" + suffix);
-        go(QStringLiteral("资源发现"));
+        go(QStringLiteral("资源搜索"));
         snap("discovery_" + suffix);
         go(QStringLiteral("回收站"));
         snap("trash_" + suffix);

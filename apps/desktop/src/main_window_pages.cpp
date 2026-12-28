@@ -938,6 +938,10 @@ void MainWindow::create_pages()
             });
     auto* lan_resources = new LanResourcesPage(this);
     content_stack_->addWidget(lan_resources);
+    auto* sniff = new SniffResourcesPage(this);
+    content_stack_->addWidget(sniff);
+    connect(sniff, &SniffResourcesPage::direct_download_requested,
+            this, &MainWindow::on_direct_download_requested);
     connect(lan_resources, &LanResourcesPage::download_requested, this,
             [this](const QString& url) { show_add_download_dialog(UrlDetector::parse_url(url), nullptr); });
     connect(lan_resources, &LanResourcesPage::locate_requested, download_page_,

@@ -530,6 +530,8 @@ Shell build_shell()
     stack->addWidget(discovery);  // 2
     stack->addWidget(trash);      // 3
     stack->addWidget(settings);   // 4
+    auto* sniff = new SniffResourcesPage;
+    stack->addWidget(sniff);      // 5
     body->addWidget(stack, 1);
     root_layout->addLayout(body, 1);
 
@@ -549,6 +551,9 @@ Shell build_shell()
                      stack, [stack] { stack->setCurrentIndex(1); });
     QObject::connect(side_bar, &SideBar::discoveryClicked,
                      stack, [stack] { stack->setCurrentIndex(2); });
+    QObject::connect(side_bar, &SideBar::pageRequested, stack, [stack, sniff](const QString& route) {
+        if (route == "sniff") stack->setCurrentWidget(sniff);
+    });
     QObject::connect(side_bar, &SideBar::trashClicked,
                      stack, [stack] { stack->setCurrentIndex(3); });
     QObject::connect(side_bar, &SideBar::settingsClicked,

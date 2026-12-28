@@ -106,7 +106,8 @@ void SideBar::setup_ui()
     add_item(shares_group_, "share-records", tr("分享记录"), Id::History, &SideBar::shareRecordsClicked);
 
     auto* space = add_section("space", tr("发现与空间"), false);
-    add_item(space, "discovery", tr("资源发现"), Id::Compass, &SideBar::discoveryClicked);
+    add_item(space, "discovery", tr("资源搜索"), Id::Search, &SideBar::discoveryClicked);
+    add_item(space, "sniff", tr("资源嗅探"), Id::Compass);
     add_item(space, "cloud", tr("云盘空间"), Id::Cloud, &SideBar::cloudClicked);
 
     device_group_ = add_section("devices", tr("设备与节点"), false);

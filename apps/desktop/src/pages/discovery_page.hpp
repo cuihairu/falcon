@@ -14,7 +14,6 @@
 #include <QComboBox>
 #include <QFrame>
 #include <QLabel>
-#include <QTabWidget>
 #include <QGridLayout>
 #include <QSharedPointer>
 
@@ -43,11 +42,6 @@ public:
     /// 把一组搜索结果写进结果表（perform_search 回调同路径；sandbox/测试
     /// 注入演示结果不跑网络搜索）
     void display_results(const QList<SearchResultItem>& results);
-
-    /// Switch to the local resource-sniffer tab (SNIFF-008).
-    void show_sniff_resources();
-    /// Rebuild the sniffer table from the local cookie-free inbox.
-    void refresh_sniff_resources();
 
     /// 原型 `discovery` 屏列序：标题/大小/来源/类型/做种/下载/操作（列序
     /// 写表/读行共用同一组下标，改列序只改此处与表头）
@@ -103,7 +97,6 @@ private slots:
 private:
     void setup_ui();
     QWidget* create_page_hero();
-    QWidget* create_sniff_resources_page();
     QWidget* create_search_bar();
     QWidget* create_filter_bar();
     // 原型 .segmented 分段控件：外观走 QSS（#viewSegmented / #viewSegmentButton，
@@ -125,8 +118,6 @@ private:
     QString format_number(int num) const;
 
     // 控件
-    QTabWidget* tabs_ = nullptr;
-    QWidget* sniff_page_ = nullptr;
     QWidget* search_bar_;
     QWidget* filter_bar_;
 
@@ -174,6 +165,22 @@ private:
 
     // 搜索服务
     QSharedPointer<SearchService> search_service_;
+};
+
+class SniffResourcesPage final : public QWidget
+{
+    Q_OBJECT
+public:
+    explicit SniffResourcesPage(QWidget* parent = nullptr);
+
+signals:
+    void direct_download_requested(const QString& url, bool start_immediately);
+
+protected:
+    void showEvent(QShowEvent* event) override;
+
+private:
+    void refresh_sniff_resources();
 };
 
 } // namespace falcon::desktop

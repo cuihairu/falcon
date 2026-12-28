@@ -491,25 +491,24 @@ TEST_F(DiscoveryPageTest, DestroyingSearchServiceDropsLateWorkerResult)
     EXPECT_FALSE(error_emitted);
 }
 
-TEST_F(DiscoveryPageTest, SniffResourcesLiveInIndependentTabWithFilters)
+TEST_F(DiscoveryPageTest, SniffResourcesHaveIndependentPageWithFilters)
 {
     write_sniff_history();
-    page_->show_sniff_resources();
+    SniffResourcesPage sniff;
+    sniff.show();
     QApplication::processEvents();
 
-    auto* tabs = page_->findChild<QTabWidget*>(QStringLiteral("discoveryTabs"));
-    ASSERT_NE(tabs, nullptr);
-    ASSERT_EQ(tabs->count(), 2);
-    EXPECT_EQ(tabs->tabText(1), QStringLiteral("资源嗅探"));
-    EXPECT_EQ(tabs->currentIndex(), 1);
+    EXPECT_EQ(page_->findChild<QTabWidget*>(QStringLiteral("discoveryTabs")), nullptr);
+    EXPECT_EQ(page_->findChild<QTableWidget*>(QStringLiteral("sniffTable")), nullptr);
+    EXPECT_EQ(sniff.property("route").toString(), QStringLiteral("sniff"));
 
-    auto* table = page_->findChild<QTableWidget*>(QStringLiteral("sniffTable"));
+    auto* table = sniff.findChild<QTableWidget*>(QStringLiteral("sniffTable"));
     ASSERT_NE(table, nullptr);
     ASSERT_EQ(table->rowCount(), 2);
 
-    auto* source = page_->findChild<QLineEdit*>(QStringLiteral("sniffSourceFilter"));
-    auto* type = page_->findChild<QComboBox*>(QStringLiteral("sniffTypeFilter"));
-    auto* min_size = page_->findChild<QLineEdit*>(QStringLiteral("sniffMinSize"));
+    auto* source = sniff.findChild<QLineEdit*>(QStringLiteral("sniffSourceFilter"));
+    auto* type = sniff.findChild<QComboBox*>(QStringLiteral("sniffTypeFilter"));
+    auto* min_size = sniff.findChild<QLineEdit*>(QStringLiteral("sniffMinSize"));
     ASSERT_NE(source, nullptr);
     ASSERT_NE(type, nullptr);
     ASSERT_NE(min_size, nullptr);
@@ -534,10 +533,11 @@ TEST_F(DiscoveryPageTest, SniffResourcesLiveInIndependentTabWithFilters)
 TEST_F(DiscoveryPageTest, SniffResourcesRetryAndRemoveSelectedRows)
 {
     write_sniff_history();
-    page_->show_sniff_resources();
+    SniffResourcesPage sniff;
+    sniff.show();
     QApplication::processEvents();
 
-    auto* table = page_->findChild<QTableWidget*>(QStringLiteral("sniffTable"));
+    auto* table = sniff.findChild<QTableWidget*>(QStringLiteral("sniffTable"));
     ASSERT_NE(table, nullptr);
     ASSERT_EQ(table->rowCount(), 2);
     table->selectRow(0);
@@ -545,21 +545,21 @@ TEST_F(DiscoveryPageTest, SniffResourcesRetryAndRemoveSelectedRows)
 
     QString retried;
     bool started_immediately = false;
-    QObject::connect(page_.get(), &DiscoveryPage::direct_download_requested,
-                     page_.get(),
+    QObject::connect(&sniff, &SniffResourcesPage::direct_download_requested,
+                     &sniff,
                      [&](const QString& url, bool start) {
                          retried = url;
                          started_immediately = start;
                      });
 
-    auto* retry = page_->findChild<QPushButton*>(QStringLiteral("sniffRetryButton"));
+    auto* retry = sniff.findChild<QPushButton*>(QStringLiteral("sniffRetryButton"));
     ASSERT_NE(retry, nullptr);
     retry->click();
     QApplication::processEvents();
     EXPECT_EQ(retried, QStringLiteral("https://alpha.example/clip.mp4"));
     EXPECT_TRUE(started_immediately);
 
-    auto* remove = page_->findChild<QPushButton*>(QStringLiteral("sniffRemoveButton"));
+    auto* remove = sniff.findChild<QPushButton*>(QStringLiteral("sniffRemoveButton"));
     ASSERT_NE(remove, nullptr);
     remove->click();
     QApplication::processEvents();
@@ -571,14 +571,15 @@ TEST_F(DiscoveryPageTest, SniffResourcesRetryAndRemoveSelectedRows)
 TEST_F(DiscoveryPageTest, SniffResourcesClearHistoryRemovesAllRows)
 {
     write_sniff_history();
-    page_->show_sniff_resources();
+    SniffResourcesPage sniff;
+    sniff.show();
     QApplication::processEvents();
 
-    auto* table = page_->findChild<QTableWidget*>(QStringLiteral("sniffTable"));
+    auto* table = sniff.findChild<QTableWidget*>(QStringLiteral("sniffTable"));
     ASSERT_NE(table, nullptr);
     ASSERT_EQ(table->rowCount(), 2);
 
-    auto* clear = page_->findChild<QPushButton*>(QStringLiteral("sniffClearButton"));
+    auto* clear = sniff.findChild<QPushButton*>(QStringLiteral("sniffClearButton"));
     ASSERT_NE(clear, nullptr);
     clear->click();
     QApplication::processEvents();

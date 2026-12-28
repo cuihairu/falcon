@@ -114,25 +114,17 @@ void DiscoveryPage::search_keyword(const QString& keyword)
 
 void DiscoveryPage::setup_ui()
 {
-    auto* main_layout = new QVBoxLayout(this);
-    main_layout->setContentsMargins(24, 22, 24, 24);
-    main_layout->setSpacing(14);
-
-    tabs_ = new QTabWidget(this);
-    tabs_->setObjectName(QStringLiteral("discoveryTabs"));
-
-    auto* search_page = new QWidget(tabs_);
-    auto* search_layout = new QVBoxLayout(search_page);
-    search_layout->setContentsMargins(0, 0, 0, 0);
+    setProperty("route", QStringLiteral("discovery"));
+    auto* search_layout = new QVBoxLayout(this);
+    search_layout->setContentsMargins(24, 22, 24, 24);
     search_layout->setSpacing(14);
-
     search_layout->addWidget(create_page_hero());
 
     // 搜索输入/排序与大小过滤两行同包在一张卡里（原型 ui-next .section-card：
     // 白底 + 描边 + 卡圆角，两行间距 12px）；控件本身仍分两行构建。
     // 独立 objectName 而非复用 summaryCard：后者带 :hover 提亮，原型
     // section-card 无悬停态，照搬会给整片搜索区制造原型没有的反馈。
-    auto* search_card = new QWidget(search_page);
+    auto* search_card = new QWidget(this);
     search_card->setObjectName("searchFilterCard");
     search_card->setAttribute(Qt::WA_StyledBackground, true);
     // 原型 .section-card 带 var(--shadow)；引擎折叠区同一条规则，两卡一致
@@ -160,16 +152,6 @@ void DiscoveryPage::setup_ui()
     // 创建状态栏
     auto* status_bar = create_status_bar();
     search_layout->addWidget(status_bar);
-
-    tabs_->addTab(search_page, tr("资源搜索"));
-    sniff_page_ = create_sniff_resources_page();
-    tabs_->addTab(sniff_page_, tr("资源嗅探"));
-    main_layout->addWidget(tabs_);
-
-    connect(tabs_, &QTabWidget::currentChanged, this,
-            [this](int index) {
-                if (tabs_->widget(index) == sniff_page_) refresh_sniff_resources();
-            });
 }
 
 QWidget* DiscoveryPage::create_page_hero()
@@ -182,7 +164,7 @@ QWidget* DiscoveryPage::create_page_hero()
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(12);
 
-    auto* title = new QLabel(tr("资源发现"), hero);
+    auto* title = new QLabel(tr("资源搜索"), hero);
     title->setObjectName("pageTitle");
     layout->addWidget(title);
     layout->addStretch(1);
@@ -191,10 +173,6 @@ QWidget* DiscoveryPage::create_page_hero()
     catalog->setObjectName("downloadBatchButton");
     connect(catalog, &QPushButton::clicked, this, &DiscoveryPage::catalog_requested);
     layout->insertWidget(1, catalog);
-    auto* sniff = new QPushButton(tr("资源嗅探"), hero);
-    sniff->setObjectName("downloadBatchButton");
-    connect(sniff, &QPushButton::clicked, this, &DiscoveryPage::show_sniff_resources);
-    layout->insertWidget(2, sniff);
     manage->setObjectName("downloadBatchButton");
     manage->setCursor(Qt::PointingHandCursor);
     connect(manage, &QPushButton::clicked, this,
@@ -204,37 +182,34 @@ QWidget* DiscoveryPage::create_page_hero()
     return hero;
 }
 
-void DiscoveryPage::show_sniff_resources()
+SniffResourcesPage::SniffResourcesPage(QWidget* parent)
+    : QWidget(parent)
 {
-    if (!tabs_ || !sniff_page_) return;
-    tabs_->setCurrentWidget(sniff_page_);
-    refresh_sniff_resources();
-}
-
-QWidget* DiscoveryPage::create_sniff_resources_page()
-{
-    auto* page = new QWidget(tabs_);
-    page->setObjectName(QStringLiteral("sniffResourcesPage"));
-    auto* root = new QVBoxLayout(page);
-    root->setContentsMargins(0, 0, 0, 0);
+    setObjectName(QStringLiteral("sniffResourcesPage"));
+    setProperty("route", QStringLiteral("sniff"));
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(24, 22, 24, 24);
     root->setSpacing(12);
+    auto* title = new QLabel(tr("资源嗅探"), this);
+    title->setObjectName("pageTitle");
+    root->addWidget(title);
 
-    auto* hint = new QLabel(tr("浏览器扩展主动发送到 Falcon 的资源会保存在本机。这里的记录不包含 Cookie，也不代表任务已创建。"), page);
+    auto* hint = new QLabel(tr("浏览器扩展主动发送到 Falcon 的资源会保存在本机。这里的记录不包含 Cookie，也不代表任务已创建。"), this);
     hint->setObjectName(QStringLiteral("sniffHint"));
     hint->setWordWrap(true);
     root->addWidget(hint);
 
     auto* filters = new QHBoxLayout;
-    auto* source = new QLineEdit(page);
+    auto* source = new QLineEdit(this);
     source->setObjectName(QStringLiteral("sniffSourceFilter"));
     source->setPlaceholderText(tr("按来源筛选"));
-    auto* type = new QComboBox(page);
+    auto* type = new QComboBox(this);
     type->setObjectName(QStringLiteral("sniffTypeFilter"));
     type->addItems({tr("全部类型"), tr("视频"), tr("音频"), tr("图片"), tr("文档"), tr("其他")});
-    auto* min_size = new QLineEdit(page);
+    auto* min_size = new QLineEdit(this);
     min_size->setObjectName(QStringLiteral("sniffMinSize"));
     min_size->setPlaceholderText(tr("最小字节数"));
-    auto* max_size = new QLineEdit(page);
+    auto* max_size = new QLineEdit(this);
     max_size->setObjectName(QStringLiteral("sniffMaxSize"));
     max_size->setPlaceholderText(tr("最大字节数"));
     filters->addWidget(source, 1);
@@ -243,7 +218,7 @@ QWidget* DiscoveryPage::create_sniff_resources_page()
     filters->addWidget(max_size);
     root->addLayout(filters);
 
-    auto* table = new QTableWidget(page);
+    auto* table = new QTableWidget(this);
     table->setObjectName(QStringLiteral("sniffTable"));
     table->setColumnCount(5);
     table->setHorizontalHeaderLabels({tr("资源"), tr("来源"), tr("类型"), tr("大小"), tr("发现时间")});
@@ -255,7 +230,7 @@ QWidget* DiscoveryPage::create_sniff_resources_page()
     table->setSelectionMode(QAbstractItemView::ExtendedSelection);
     root->addWidget(table, 1);
 
-    auto* status = new QLabel(page);
+    auto* status = new QLabel(this);
     status->setObjectName(QStringLiteral("sniffStatus"));
     root->addWidget(status);
 
@@ -281,24 +256,24 @@ QWidget* DiscoveryPage::create_sniff_resources_page()
     };
 
     auto* actions = new QHBoxLayout;
-    auto* open = new QPushButton(tr("打开资源"), page);
+    auto* open = new QPushButton(tr("打开资源"), this);
     open->setObjectName(QStringLiteral("sniffOpenButton"));
-    auto* retry = new QPushButton(tr("重试选中项"), page);
+    auto* retry = new QPushButton(tr("重试选中项"), this);
     retry->setObjectName(QStringLiteral("sniffRetryButton"));
-    auto* remove = new QPushButton(tr("清理选中项"), page);
+    auto* remove = new QPushButton(tr("清理选中项"), this);
     remove->setObjectName(QStringLiteral("sniffRemoveButton"));
-    auto* clear_history = new QPushButton(tr("清空记录"), page);
+    auto* clear_history = new QPushButton(tr("清空记录"), this);
     clear_history->setObjectName(QStringLiteral("sniffClearButton"));
-    connect(open, &QPushButton::clicked, page, [selected_urls]() {
+    connect(open, &QPushButton::clicked, this, [selected_urls]() {
         const auto urls = selected_urls();
         if (!urls.isEmpty()) QDesktopServices::openUrl(QUrl(urls.first()));
     });
-    connect(retry, &QPushButton::clicked, page, [this, selected_urls, status]() {
+    connect(retry, &QPushButton::clicked, this, [this, selected_urls, status]() {
         const auto urls = selected_urls();
         for (const auto& url : urls) emit direct_download_requested(url, true);
         status->setText(tr("已重新发送 %1 项到下载").arg(urls.size()));
     });
-    connect(remove, &QPushButton::clicked, page, [this, selected_keys, status]() {
+    connect(remove, &QPushButton::clicked, this, [this, selected_keys, status]() {
         const auto keys = selected_keys();
         if (keys.isEmpty()) return;
         QSettings settings;
@@ -310,7 +285,7 @@ QWidget* DiscoveryPage::create_sniff_resources_page()
         status->setText(tr("已清理 %1 条记录").arg(keys.size()));
         refresh_sniff_resources();
     });
-    connect(clear_history, &QPushButton::clicked, page, [this, status]() {
+    connect(clear_history, &QPushButton::clicked, this, [this, status]() {
         QSettings().remove(QLatin1String(kSniffSettingsKey));
         status->setText(tr("已清空资源嗅探记录"));
         refresh_sniff_resources();
@@ -330,12 +305,15 @@ QWidget* DiscoveryPage::create_sniff_resources_page()
             [this](const QString&) { refresh_sniff_resources(); });
     connect(max_size, &QLineEdit::textChanged, this,
             [this](const QString&) { refresh_sniff_resources(); });
-
-    refresh_sniff_resources();
-    return page;
 }
 
-void DiscoveryPage::refresh_sniff_resources()
+void SniffResourcesPage::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    refresh_sniff_resources();
+}
+
+void SniffResourcesPage::refresh_sniff_resources()
 {
     auto* table = findChild<QTableWidget*>(QStringLiteral("sniffTable"));
     auto* status = findChild<QLabel*>(QStringLiteral("sniffStatus"));
