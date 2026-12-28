@@ -42,7 +42,7 @@ done
     exit 2
 }
 
-for cmd in pkgbuild productbuild; do
+for cmd in pkgbuild productbuild pkgutil; do
     command -v "$cmd" >/dev/null 2>&1 || {
         echo "ERROR: $cmd not found (requires macOS)" >&2; exit 1; }
 done
@@ -67,13 +67,20 @@ RESOURCES="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../packaging/macos/pkg-
 # ---------------------------------------------------------------------------
 # Component packages
 # ---------------------------------------------------------------------------
+# The app gets its own payload root too: pkgbuild's --filter is an EXCLUDE
+# filter, so a regex meant to drop the sibling binaries (MACPKG-002) also
+# removed *.app from the BOM. pkgbuild then cannot resolve the component
+# plist's RootRelativeBundlePath against an empty BOM and fails with the
+# opaque "Can't find . in bom file". Staging the app alone keeps the
+# component intact and needs no filter at all.
+DESKTOP_ROOT="$WORK/desktop-root"; mkdir -p "$DESKTOP_ROOT"
+cp -R "$APP_BUNDLE" "$DESKTOP_ROOT/falcon-desktop.app"
 echo ">>> component: desktop app"
-pkgbuild --root "$STAGE" \
+pkgbuild --root "$DESKTOP_ROOT" \
     --install-location "/Applications" \
     --component-plist "$RESOURCES/desktop-component.plist" \
     --identifier io.github.cuihairu.falcon.desktop \
     --version "$PKG_VERSION" \
-    --filter "\.app$|falcon-cli|falcon-daemon" \
     "$WORK/desktop.pkg"
 
 # CLI and daemon each get their own payload root so they can be toggled
@@ -95,6 +102,32 @@ pkgbuild --root "$DAEMON_ROOT" \
     --identifier io.github.cuihairu.falcon.daemon \
     --version "$PKG_VERSION" \
     "$WORK/daemon.pkg"
+
+# ---------------------------------------------------------------------------
+# Payload sanity check: a component whose content was filtered/omitted from the
+# BOM only surfaces as an opaque pkgbuild error, so verify what actually landed.
+# ---------------------------------------------------------------------------
+echo ">>> verify component payloads"
+verify_payload() {
+  local pkg="$1" needle="$2" files
+  files="$(pkgutil --payload-files "$pkg" 2>/dev/null)" || {
+    echo "ERROR: cannot list payload of $(basename "$pkg")" >&2
+    exit 1
+  }
+  [[ -n "$files" ]] || {
+    echo "ERROR: $(basename "$pkg") has an empty payload (BOM missing $needle)" >&2
+    exit 1
+  }
+  grep -q "$needle" <<<"$files" || {
+    echo "ERROR: $(basename "$pkg") payload does not contain $needle" >&2
+    exit 1
+  }
+  echo "    $(basename "$pkg"): $(grep -c . <<<"$files") entries, $needle present"
+}
+
+verify_payload "$WORK/desktop.pkg" 'falcon-desktop\.app/Contents/Info\.plist'
+verify_payload "$WORK/cli.pkg" 'falcon-cli$'
+verify_payload "$WORK/daemon.pkg" 'falcon-daemon$'
 
 # ---------------------------------------------------------------------------
 # Distribution definition: desktop always on, CLI/daemon as choices
@@ -142,6 +175,9 @@ if [[ -n "$SIGN_IDENTITY" ]]; then
 fi
 productbuild "${BUILD_ARGS[@]}" "$OUT_PKG"
 
+# The merged installer must actually carry the app payload: a dropped
+# component would otherwise install cleanly but silently ship nothing.
+verify_payload "$OUT_PKG" 'falcon-desktop\.app/Contents/Info\.plist'
 if [[ -n "$SIGN_IDENTITY" ]]; then
     echo ">>> verifying installer signature"
     pkgutil --check-signature "$OUT_PKG"
