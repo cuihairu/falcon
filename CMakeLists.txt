@@ -545,6 +545,23 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(SDK-001.PublicHeaderSelfTest
                          SDK-001.PublicHeaderBoundaryClean
         PROPERTIES LABELS SDK-001)
+    add_test(NAME SDK-010.ApiCompatibilitySelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_api_compatibility.py"
+                --self-test)
+    add_test(NAME SDK-010.ApiBaselineClean
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_api_compatibility.py"
+                --check-baseline "${CMAKE_CURRENT_SOURCE_DIR}"
+                --baseline "${CMAKE_CURRENT_SOURCE_DIR}/docs/design/sdk-api-baseline.json")
+    add_test(NAME SDK-010.LegacyExamplesCompile
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_api_compatibility.py"
+                --compile-examples-from-source "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(SDK-010.ApiCompatibilitySelfTest
+                         SDK-010.ApiBaselineClean
+                         SDK-010.LegacyExamplesCompile
+        PROPERTIES LABELS SDK-010)
 endif()
 
 # daemon / CLI 对账号与 swarm 客户端的依赖已移至各自 CMakeLists 显式声明

@@ -27,6 +27,8 @@ target_link_libraries(sdk_minimal_http PRIVATE Falcon::download)
 - 设备互联与账号目标（`falcon_connects`、`falcon_account_device_client`、`falcon_swarm_client`）
 - 任务文件与资源/市场目标（`falcon_task_files`、`falcon_drives`）
 
+公共 API 的版本兼容规则（允许追加、禁止删除或改签名、基线比对与历史示例编译回归）见 [SDK API 兼容规则](sdk-api-compatibility.zh.md)。
+
 自动守卫：
 
 - `scripts/check_sdk_dependency_direction.py`（DLC-108b）：校验 `falcon_download` 不传递依赖 `falcon_connects` 等；
