@@ -42,7 +42,7 @@
 | MED-003 | P0 | 版本化内容清单，拒绝范围重叠、缺口及过期版本。**已交付（2026-12-29）**：`VersionedManifestCatalog` 与 8 项单测，见下文「MED-003 版本化清单目录」。 |
 | MED-004 | P0 | 校验来源与分块，错误块不能交给播放器或公告。**已交付（2026-12-29）**：`ChunkVerifier` 与 8 项单测，见下文「MED-004 分块校验闸门」。 |
 | MED-005 | P0 | 内存和磁盘缓存索引，崩溃重启不暴露半写块。**已交付（2026-12-29）**：`IndexedByteCache` 与 8 项单测，见下文「MED-005 缓存索引与恢复」。 |
-| MED-006 | P0 | 按播放截止时间调度，后台下载并发时测量首帧和卡顿。 |
+| MED-006 | P0 | 按播放截止时间调度，后台下载并发时测量首帧和卡顿。**已交付（2026-12-29）**：`PlaybackDeadlineScheduler` 与 7 项模拟并发压力单测，见下文「MED-006 截止时间调度与遥测」。 |
 | MED-007 | P0 | 账号与应用隔离，拒绝未获授权的读取及上传。 |
 | MED-008 | P1 | 提取 Swarm 客户端，独立宿主无须嵌入 Daemon。 |
 | MED-009 | P1 | 仅共享已验证且获准的部分区间，淘汰时撤回公告。 |
@@ -114,5 +114,14 @@
 - `recover()` 按行重放日志并截断无换行的撕裂尾行（`truncated_tail_bytes`），丢弃校验失败行（`rejected_records`），再逐块复核磁盘文件长度与 SHA-256；任何缺失、缩短或损坏块都不会进入已验证视图，`has_verified_chunk` 同时检查索引与磁盘文件。
 
 验证：`libs/media/tests/unit/indexed_byte_cache_test.cpp` 8/8（暂存不可见、坏摘要撤销、pin/unpin 重开保持、撕裂尾行截断、截断块文件不暴露、坏校验行拒绝、多块隔离），媒体开启构建 `MED-001..MED-005` 42/42 通过，媒体关闭基线守卫 clean。诚实边界：日志为本机简单追加索引，不含配额、淘汰策略或跨机器共享；这些属于 MED-014 等后续任务。
+
+## MED-006 截止时间调度与遥测（2026-12-29）
+
+`falcon/media/playback_scheduler.hpp` 新增 `PlaybackDeadlineScheduler`：
+
+- `decide(manifest, tick)` 根据播放游标、请求偏移、已缓冲字节、帧截止时间和后台下载并发估算（`background_bytes_per_tick`）裁决 `FetchCurrentHole` / `FetchLookahead` / `DeferToBackground` / `Prefetch` / `None`；当前缺块始终最高优先，后台负载过大或缓冲余量不足时标记 `deadline_at_risk` 并把本次取块预算提到完整 `deadline_ms`，预取让位于播放。
+- `record_stall_start` / `record_frame_arrival` 以注入时钟记录 `PlaybackTelemetry`（首帧相对会话启动耗时、帧数、卡顿次数、累计与最大卡顿时长），重复卡顿开始不重复计数。
+
+验证：`libs/media/tests/unit/playback_scheduler_test.cpp` 7/7，包含确定性 40 tick 轻/重后台并发模拟（背景 0 vs 8192 字节/tick，比较截止时间风险计数并测量首帧与 20 ms 卡顿），媒体开启构建 `MED-001..MED-006` 49/49 通过，媒体关闭基线守卫 clean。诚实边界：并发压力与首帧/卡顿为确定性模拟测量，不等于真实播放器解码或真实网络拥塞下的实测值。
 
 执行状态见[媒体专项](../../todo.md#媒体与内容分发规划)。最小验证以获准的普通 HTTP 点播文件为范围，直播、系统后台传输和跨应用共享分别验收。
