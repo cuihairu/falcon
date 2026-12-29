@@ -1168,7 +1168,47 @@ endif()
 
 # DLC-104k: test-only legacy session harness lives outside installed headers
 get_property(_test_include_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+get_target_property(_qt_core_type Qt6::Core TYPE)
+if(WIN32 AND _qt_core_type STREQUAL "SHARED_LIBRARY")
+    # Discovery runs the executable during the build. Stage one shared runtime
+    # before linking any test, even when falcon-desktop itself isn't built.
+    set(_test_bin "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+    if(CMAKE_CONFIGURATION_TYPES)
+        string(APPEND _test_bin "/$<CONFIG>")
+    endif()
+    set(_test_runtime)
+    foreach(_module Core Gui Widgets Network Concurrent Svg Multimedia Test)
+        list(APPEND _test_runtime "$<TARGET_FILE:Qt6::${_module}>")
+    endforeach()
+    if(TARGET Qt6Keychain::Qt6Keychain)
+        list(APPEND _test_runtime "$<TARGET_FILE:Qt6Keychain::Qt6Keychain>")
+    endif()
+    add_custom_target(falcon_desktop_test_runtime
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${_test_bin}/platforms"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_test_runtime} "${_test_bin}"
+        VERBATIM)
+    foreach(_plugin QOffscreenIntegrationPlugin QWindowsIntegrationPlugin)
+        if(TARGET Qt6::${_plugin})
+            add_custom_command(TARGET falcon_desktop_test_runtime POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "$<TARGET_FILE:Qt6::${_plugin}>" "${_test_bin}/platforms"
+                VERBATIM)
+        endif()
+    endforeach()
+    if(DEFINED VCPKG_INSTALLED_DIR AND NOT VCPKG_APPLOCAL_DEPS)
+        add_custom_command(TARGET falcon_desktop_test_runtime POST_BUILD
+            COMMAND ${CMAKE_COMMAND}
+                "-DVCPKG_RUNTIME_BIN=${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/$<$<CONFIG:Debug>:debug/>bin"
+                "-DDESTINATION=${_test_bin}"
+                "-DFALCON_EXTERNAL_QT=${_falcon_external_qt}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/../cmake/copy_vcpkg_runtime.cmake"
+            VERBATIM)
+    endif()
+endif()
 foreach(_tt IN LISTS _test_include_targets)
+    if(TARGET falcon_desktop_test_runtime)
+        add_dependencies(${_tt} falcon_desktop_test_runtime)
+    endif()
     target_include_directories(${_tt} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/core/tests/support")
 endforeach()
 
