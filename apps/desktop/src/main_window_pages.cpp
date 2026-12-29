@@ -337,8 +337,9 @@ void MainWindow::create_pages()
                 top_bar_->reopen_search_popup();
             });
 
-    // 发现页面
+    // 发现页面（UI-RD-003：旧 discovery 入口默认进入资源搜索，并与 sniff 路由并列）
     discovery_page_ = new DiscoveryPage(this);
+    discovery_page_->setProperty("route", "discovery");
     content_stack_->addWidget(discovery_page_);
     connect(discovery_page_, &DiscoveryPage::configured_download_requested,
             this, &MainWindow::on_configured_download_requested);

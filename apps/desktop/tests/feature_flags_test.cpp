@@ -1039,6 +1039,7 @@ TEST(SettingsFeatureFlags, SearchEngineGlobalSettingsControlsPersist)
 
 #include "feature_flags_window_tests.inc"
 #include "feature_flags_device_tests.inc"
+#include "ui_rd003_window_tests.inc"
 int main(int argc, char** argv)
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");

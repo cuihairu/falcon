@@ -136,7 +136,8 @@
       </details>
       <details class="nav-group" data-group="space">
         <summary class="g-title">发现与空间<svg viewBox="0 0 24 24" class="ico"><use href="#i-chevron-right"/></svg></summary>
-        <div class="nav-item" data-screen="discovery"><svg viewBox="0 0 24 24" class="ico"><use href="#i-compass"/></svg>资源发现</div>
+        <div class="nav-item" data-screen="discovery"><svg viewBox="0 0 24 24" class="ico"><use href="#i-search"/></svg>资源搜索</div>
+        <div class="nav-item" data-screen="sniff"><svg viewBox="0 0 24 24" class="ico"><use href="#i-compass"/></svg>资源嗅探</div>
         <div class="nav-item" data-screen="cloud"><svg viewBox="0 0 24 24" class="ico"><use href="#i-cloud"/></svg>云盘空间</div>
       </details>
       <details class="nav-group" data-group="devices">
@@ -330,10 +331,10 @@
         <div class="notice"><span class="ni"><svg viewBox="0 0 24 24" class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>与「已完成」是同一批文件的两种视图：已完成按任务记录，我的资源按类型自动分类（片库 / 软件库 / 音乐 / 资料 / 图片，按扩展名与内容探测，规则后续可在设置中自定义）。片库与音乐可直接播放（复用播放器设置）；星标进入「我的收藏」（本地文件类收藏）。</div></div>
       </section>
 
-      <!-- ===== 资源发现 ===== -->
+      <!-- ===== 资源搜索 ===== -->
       <section class="screen" data-screen="discovery">
         <div class="page-head">
-          <h1>资源发现</h1><button class="btn sm" data-go="catalog">公开资源与用户</button><div class="spacer"></div><button class="btn sm" data-go="settings" data-anchor="engines">管理资源站</button>
+          <h1>资源搜索</h1><button class="btn sm" data-go="catalog">公开资源与用户</button><div class="spacer"></div><button class="btn sm" data-go="settings" data-anchor="engines">管理资源站</button>
         </div>
         <div class="section-card">
           <div class="row wrap">
@@ -379,6 +380,35 @@
               <tr><td class="fname">Falcon_User_Guide_2026.pdf</td><td>18.4 MB</td><td>文档站</td><td>HTTP</td><td>—</td><td>—</td><td><button class="btn sm primary">下载</button></td></tr>
             </tbody>
           </table>
+        </div>
+      </section>
+
+      <!-- ===== 资源嗅探 ===== -->
+      <section class="screen" data-screen="sniff">
+        <div class="page-head">
+          <h1>资源嗅探</h1>
+        </div>
+        <div class="notice"><span class="ni"><svg viewBox="0 0 24 24" class="ico" style="width:16px;height:16px"><use href="#i-info"/></svg></span><div>浏览器扩展主动发送到 Falcon 的资源会保存在本机。这里的记录不包含 Cookie，也不代表任务已创建。</div></div>
+        <div class="section-card">
+          <div class="row wrap">
+            <input class="input" id="sniffSourceFilter" style="flex:1;min-width:180px" placeholder="按来源筛选" aria-label="按来源筛选">
+            <select class="input" id="sniffTypeFilter" aria-label="资源类型"><option>全部类型</option><option>视频</option><option>音频</option><option>图片</option><option>文档</option><option>其他</option></select>
+            <input class="input" id="sniffMinSize" style="width:110px" placeholder="最小字节数" aria-label="最小字节数">
+            <input class="input" id="sniffMaxSize" style="width:110px" placeholder="最大字节数" aria-label="最大字节数">
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="tbl" id="sniffTable">
+            <thead><tr><th>资源</th><th>来源</th><th>类型</th><th>大小</th><th>发现时间</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="row wrap" style="margin-top:12px">
+          <span class="muted tiny" id="sniffStatus"></span><div class="spacer"></div>
+          <button class="btn sm" id="sniffOpenButton">打开资源</button>
+          <button class="btn sm" id="sniffRetryButton">重试选中项</button>
+          <button class="btn sm ghost" id="sniffRemoveButton">清理选中项</button>
+          <button class="btn sm ghost" id="sniffClearButton">清空记录</button>
         </div>
       </section>
 

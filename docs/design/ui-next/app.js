@@ -696,6 +696,84 @@
     url.value = 'https://example.com/'+b.closest('tr').cells[0].textContent;
     updateLink(); showScreen('add-task');
   });
+  // 资源嗅探（与 Qt SniffResourcesPage 同构：筛选 / 选中 / 打开 / 重试 / 清理 / 清空）
+  (function setupSniff() {
+    const sniff = screen('sniff');
+    const tbody = $('tbody',$('#sniffTable'));
+    const status = $('#sniffStatus');
+    const source = $('#sniffSourceFilter');
+    const type = $('#sniffTypeFilter');
+    const min_size = $('#sniffMinSize');
+    const max_size = $('#sniffMaxSize');
+    let rows = [
+      {name:'ubuntu-24.04.3-desktop-amd64.iso',source:'Ubuntu 官方',type:'文档',bytes:6114654208,size:'5.7 GB',time:'2026-12-29 10:12',url:'https://example.com/ubuntu-24.04.3-desktop-amd64.iso'},
+      {name:'Falcon_User_Guide_2026.pdf',source:'文档站',type:'文档',bytes:19293798,size:'18.4 MB',time:'2026-12-29 09:44',url:'https://example.com/Falcon_User_Guide_2026.pdf'},
+      {name:'season-01.m3u8',source:'视频站',type:'视频',bytes:779304960,size:'743.9 MB',time:'2026-12-28 21:06',url:'https://example.com/season-01.m3u8'}
+    ];
+    function render() {
+      tbody.innerHTML = '';
+      rows.forEach(r => {
+        const tr = document.createElement('tr');
+        tr.dataset.key = r.url;
+        [r.name,r.source,r.type,r.size,r.time].forEach(text => {
+          const td = document.createElement('td');
+          td.textContent = text;
+          tr.append(td);
+        });
+        tr.onclick = () => tr.classList.toggle('selected');
+        tbody.append(tr);
+      });
+      applyFilters();
+    }
+    function applyFilters() {
+      const q = source.value.trim().toLowerCase();
+      const t = type.value;
+      const min = Number(min_size.value);
+      const max = Number(max_size.value);
+      let visible = 0;
+      all('tr',tbody).forEach((tr,i) => {
+        const r = rows[i];
+        if (!r) return;
+        const ok = (!q || r.source.toLowerCase().includes(q)) &&
+                   (t === '全部类型' || r.type === t) &&
+                   (!Number.isFinite(min) || min <= 0 || r.bytes >= min) &&
+                   (!Number.isFinite(max) || max <= 0 || r.bytes <= max);
+        tr.hidden = !ok;
+        if (ok) visible++;
+      });
+      status.textContent = visible ? '共 ' + visible + ' 条嗅探记录' : '暂无匹配的嗅探记录';
+    }
+    function selectedRows() {
+      const keys = new Set(all('tr.selected',tbody).map(tr => tr.dataset.key));
+      return rows.filter(r => keys.has(r.url));
+    }
+    $('#sniffOpenButton').onclick = () => {
+      const picked = selectedRows();
+      if (picked.length) status.textContent = '已打开：' + picked[0].name;
+    };
+    $('#sniffRetryButton').onclick = () => {
+      const picked = selectedRows();
+      picked.forEach(r => tasks.push({name:r.name,size:r.size,speed:0,progress:0,origin:0,p2p:0,state:'下载中'}));
+      renderQueue();
+      status.textContent = picked.length ? '已重新发送 ' + picked.length + ' 项到下载' : '请先选中要重试的资源';
+    };
+    $('#sniffRemoveButton').onclick = () => {
+      const keys = new Set(selectedRows().map(r => r.url));
+      rows = rows.filter(r => !keys.has(r.url));
+      render();
+      status.textContent = keys.size ? '已清理 ' + keys.size + ' 条记录' : '请先选中要清理的记录';
+    };
+    $('#sniffClearButton').onclick = () => {
+      rows = [];
+      render();
+      status.textContent = '已清空资源嗅探记录';
+    };
+    [source,type,min_size,max_size].forEach(el => {
+      el.oninput = applyFilters;
+      el.onchange = applyFilters;
+    });
+    render();
+  })();
   const cloud = screen('cloud');
   function browse(name) {
     $('#cloudScope').textContent = name || '全部存储';

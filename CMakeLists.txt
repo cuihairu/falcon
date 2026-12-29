@@ -473,6 +473,17 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(ARCH027.CmakeDependencyDirectionSelfTest
                          ARCH027.CmakeDependencyDirectionClean
         PROPERTIES LABELS ARCH-027)
+    add_test(NAME UI-RD-003.NavigationParitySelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_ui_rd003_navigation_parity.py"
+                --self-test)
+    add_test(NAME UI-RD-003.NavigationParityClean
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_ui_rd003_navigation_parity.py"
+                --repo "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(UI-RD-003.NavigationParitySelfTest
+                         UI-RD-003.NavigationParityClean
+        PROPERTIES LABELS UI-RD-003)
 endif()
 
 # daemon / CLI 对账号与 swarm 客户端的依赖已移至各自 CMakeLists 显式声明

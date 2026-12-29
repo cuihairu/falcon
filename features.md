@@ -475,6 +475,8 @@
 
 ## 桌面界面
 
+- [x] UI-RD-003 [P1] 调整“发现与空间”导航层级。Qt 侧栏（`apps/desktop/src/navigation/sidebar.cpp`）将「资源搜索」（`discovery`、`Id::Search`）与「资源嗅探」（`sniff`、`Id::Compass`）并列为「发现与空间」二级菜单，移除「资源发现」中间层及三级入口；`DiscoveryPage` 保留「公开资源与用户」「管理资源站」并显式声明 `route="discovery"`，`SniffResourcesPage` 保持 `route="sniff"` 的独立状态与操作，`MainWindow::open_workspace_page` 可直接路由两页。同步更新 `docs/design/ui-next/index.html`（二级菜单图标/文案、discovery 屏标题改「资源搜索」、新增 `data-screen="sniff"` 独立屏与筛选/打开/重试/清理/清空控件）、`app.js`（`setupSniff` 与既有 `NAV_ALIAS`/键盘导航）、`styles.css` 与 `README.zh.md`/`qt-parity.zh.md` 一致性文档。验证：新增 `scripts/check_ui_rd003_navigation_parity.py` + 2 项 CTest（自测允许 1/1、禁止 5/5，仓库检查 clean），新增 `apps/desktop/tests/ui_rd003_window_tests.inc` 2 项 Qt 回归（并列层级/图标/选中态/信号、discovery↔sniff 路由切换与窄窗口可用性）；本地 VS2026 Ninja Release `falcon_desktop_feature_flags_tests` 76/76、`falcon_desktop_discovery_tests` 18/18、CTest `UI-RD-003|DiscoveryPageTest|UIRD003Navigation` 22/22 通过，`node --check app.js` 通过（2026-12-29）。
+
 <details>
 <summary>UI-RD-002 已完成的实现核对（100 项）</summary>
 

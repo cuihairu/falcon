@@ -853,7 +853,7 @@ hr.soft { border: 0; border-top: 1px solid var(--divider); margin: 14px 0; }
 .ctx-row-head { color: var(--text-2); font-size: 11px; border-bottom: 1px solid var(--divider); }
 .ctx-row { border-bottom: 1px solid var(--divider); }
 .ctx-row:last-of-type { border-bottom: 0; }
-.ctx-row.selected { background: var(--accent-soft); }
+.ctx-row.selected, .tbl tbody tr.selected { background: var(--accent-soft); }
 .ctx-name { display: flex; align-items: center; gap: 9px; min-width: 0; }
 .ctx-name b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ext-badge { flex: none; font-size: 9px; font-weight: 800; padding: 3px 4px; border-radius: 4px; background: var(--info-soft, #e7f0ff); color: var(--info); }
