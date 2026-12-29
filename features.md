@@ -26,6 +26,7 @@
 - [BitTorrent 分享与上传](#bittorrent-分享与上传)（1 项）
 - [附近设备与局域网发现](#附近设备与局域网发现)（2 项）
 - [资源嗅探、媒体下载与网络诊断](#资源嗅探、媒体下载与网络诊断)（10 项）
+- [开发者工具加速探索](#开发者工具加速探索)（1 项）
 - [可选增强与后续平台](#可选增强与后续平台)（4 项）
 
 ## NAS 部署补记
@@ -745,6 +746,10 @@
 - [x] SNIFF-010 [P3] 评估隔离环境下的授权 HTTPS 调试代理集成，默认关闭。验收信任范围、协议兼容性、敏感字段脱敏、超时停止及异常退出后的配置恢复。已完成策略与生命周期评估：新增 `scripts/evaluate_https_debug_proxy.py`，Python 3.13.14 自测 13/13 通过；证据见 `docs/performance/https-debug-proxy-assessment-2026-12.csv` 与 `docs/performance/https-debug-proxy-assessment-2026-12.md`。结论：不内置代理、不修改系统全局信任库，仅在隔离测试环境复用用户已授权的调试代理；真实代理集成启用前仍需在隔离环境复核运行时行为。
 
 </details>
+
+## 开发者工具加速探索
+
+- [x] DEVACC-001 [P2] 诊断 pip、npm、APT 已批准镜像，在 vcpkg 记录固定资产基线。验证单次配置可撤回、版本和校验不变、凭据不外发。新增 `docs/performance/devacc-approved-mirrors.json`（schema v1：pip/npm/apt/vcpkg 批准主机和 vcpkg-tool 冻结版本/ SHA-256）、`scripts/verify_devacc_mirrors.py`（`--self-test` 与只读 `--check --repo`，单次镜像覆盖仅返回子进程环境变量副本，不改用户或全局配置；凭据检测与 URL 脱敏；版本/校验漂移、未批准主机与凭据外发一律拒绝）和诊断基线 `docs/performance/devacc-mirror-baseline.json`。实测自测 allow 4/4、forbid 8/8（含单次配置不污染原环境、批准主机精确/后缀匹配、三种凭据形式、版本与哈希漂移、空批准列表），本机 vcpkg-tool 版本与 SHA-256 与冻结基线一致、`configured_mirrors=0`、`errors=[]`；根 `CMakeLists.txt` 新增 2 项 CTest，带与不带 `VCPKG_ROOT` 均 2/2 通过，连同 MED-001 守卫 4/4 通过。边界：只读诊断与环境变量级可撤回覆盖，不写入 pip/npm/apt/vcpkg 配置文件（2026-12-30）。
 
 ## 公共 SDK 与私有网络规划
 

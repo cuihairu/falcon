@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "task": "DEVACC-001",
+  "baseline_file": "docs/performance/devacc-approved-mirrors.json",
+  "vcpkg_tool": {
+    "checked": true,
+    "version": "2026-11-30-43a535d19973ad34883828ded8ccac274e6905ed",
+    "sha256": "7c4019759e715731e068fe689b91e3c95c0dd2d3e64da80300c0e90cc3ca565b",
+    "note": "hash and version match frozen baseline"
+  },
+  "single_shot_config": "env-only child process override; no user or global config files modified",
+  "diagnostics": [],
+  "errors": []
+}

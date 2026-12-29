@@ -651,6 +651,17 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(MED-001.LayerSelfTest
                          MED-001.LayerBoundaryClean
         PROPERTIES LABELS MED-001)
+    add_test(NAME DEVACC-001.MirrorSelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_devacc_mirrors.py"
+                --self-test)
+    add_test(NAME DEVACC-001.MirrorBaselineClean
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_devacc_mirrors.py"
+                --check --repo "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(DEVACC-001.MirrorSelfTest
+                         DEVACC-001.MirrorBaselineClean
+        PROPERTIES LABELS DEVACC-001)
     add_test(NAME SDK-006.DisabledModuleSelfTest
         COMMAND ${Python3_EXECUTABLE}
                 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_disabled_modules.py"
