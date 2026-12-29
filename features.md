@@ -741,6 +741,7 @@
 
 ## 公共 SDK 与私有网络规划
 
+- [x] SDK-003 [P0] 编译裁剪，最小包不链接未选网络和媒体依赖。新增 `scripts/verify_sdk_build_trimming.py`：解析 Ninja `CXX_STATIC_LIBRARY_LINKER` 规则与独立消费工程链接行，校验实际编入的 SDK 对象不含未选协议（FTP/BT/SFTP/WebDAV/Metalink/HLS/DASH/ED2K/包装协议）、媒体/缓存/设备/守护进程模块，并禁止 Qt、Daemon、`falcon_connects`、libssh2、libtorrent、libsmb2、expat、SQLite 进入消费链接。实测 Windows MSVC Ninja Release 最小 HTTP 构建（`FALCON_ENABLE_HTTP=ON`，其余协议与桌面/Daemon/CLI 全 OFF）：`falcon_download.lib` 1 对象、`falcon_protocols.lib` 13 对象、`falcon_core.lib` 22 对象、`falcon_scheduler.lib` 1 对象，消费程序链接行仅含上述四个 Falcon 库与 CURL/OpenSSL/spdlog/fmt/系统库，运行输出 `MOB-001 SDK minimal consumer OK; protocols=1`。脚本自测允许 2/2、禁止 7/7，新增 2 项 CTest，连同 SDK-012/MOB-001/UI-RD-003 8/8 通过（2026-12-29）。
 - [x] SDK-012 [P1] 在无源码树环境构建并运行第三方消费工程。新增 `scripts/verify_sdk_out_of_tree_consumer.py`：把 `examples/sdk_minimal_http` 复制到独立临时目录（不含任何 Falcon 源码树路径或 `add_subdirectory`），仅通过 `CMAKE_PREFIX_PATH` 指向安装前缀完成 configure/build/run，并校验安装包的 `FalconConfig.cmake`、`FalconTargets.cmake`、公共头与真实 `sdk_link_closure.txt`。实测 Windows MSVC Ninja Release：源码树外消费工程输出 `MOB-001 SDK minimal consumer OK; protocols=1`，闭包干净；脚本自测允许 1/1、禁止 4/4，新增 2 项 CTest，连同 `MOB-001`/`UI-RD-003` 6/6 通过（2026-12-29）。
 
 ## 移动端与跨平台下载 SDK（iOS、Android、HarmonyOS）
