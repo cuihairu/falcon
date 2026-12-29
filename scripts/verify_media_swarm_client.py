@@ -1,0 +1,415 @@
+#!/usr/bin/env python3
+"""MED-008: standalone media Swarm client boundary + independent-host runtime.
+
+Modes:
+  --self-test                              checker allow/forbid unit tests
+  --check --repo <root>                    static boundary and wire parity
+  --runtime --repo <root> --install-prefix <prefix> --build-dir <dir>
+                                           build an out-of-tree consumer linking
+                                           only Falcon::media_swarm_client and
+                                           exercise it against a loopback HTTP
+                                           rendezvous mock with real Ed25519
+                                           signature verification
+"""
+import argparse
+import hashlib
+import http.server
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+SWARM_FILES = (
+    "libs/media/include/falcon/media/media_swarm_client.hpp",
+    "libs/media/src/media_swarm_client.cpp",
+    "libs/media/include/falcon/media/media_swarm_transport.hpp",
+    "libs/media/src/media_swarm_curl_transport.cpp",
+)
+FORBIDDEN_TOKENS = (
+    "falcon/daemon/", "falcon/http/", "falcon/rpc/", "falcon/drives/",
+    "falcon_connects/", "apps/swarmd", "apps/daemon", "falcon_ws_protocol",
+    "falcon_daemon_core", "Falcon::core", "QObject", "QWidget",
+)
+WIRE_METHODS = (
+    "falcon.swarm.register", "falcon.swarm.heartbeat", "falcon.swarm.announce",
+    "falcon.swarm.retract", "falcon.swarm.query", "falcon.swarm.unsubscribe",
+)
+LINK_FORBIDDEN = (
+    "falcon_core", "falcon_daemon", "falcon_ws_protocol", "falcon_swarm_",
+    "Qt6", "falcon-desktop", "falcon_connects",
+)
+
+CONSUMER_CMAKE = """cmake_minimum_required(VERSION 3.15)
+project(media_swarm_standalone LANGUAGES CXX)
+find_package(Falcon CONFIG REQUIRED)
+add_executable(media_swarm_standalone main.cpp)
+target_link_libraries(media_swarm_standalone PRIVATE Falcon::media_swarm_client)
+target_compile_features(media_swarm_standalone PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(media_swarm_standalone PRIVATE /utf-8)
+endif()
+"""
+
+CONSUMER_CPP = r"""#include <falcon/media/content_manifest.hpp>
+#include <falcon/media/media_swarm_client.hpp>
+#include <falcon/media/media_swarm_transport.hpp>
+#include <iostream>
+#include <string>
+
+int main(int argc, char** argv) {
+    if (argc < 2) return 2;
+    using namespace falcon::media;
+    MediaSwarmCurlOptions opt;
+    opt.base_url = argv[1];
+    const auto transport = make_curl_media_swarm_transport(opt);
+    const auto identity = generate_media_swarm_identity();
+    if (!identity.valid()) return 3;
+    MediaSwarmClient client(MediaSwarmConfig{}, identity, transport);
+    if (!client.register_session().ok()) return 4;
+    if (client.session() != "s-standalone") return 5;
+
+    const std::string digest(64, 'a');
+    nlohmann::json result;
+    if (!client.query_sources(digest, &result).ok()) return 6;
+
+    ContentManifest manifest;
+    manifest.issuer = "issuer";
+    manifest.content_id = "standalone-content";
+    manifest.version = 1;
+    manifest.total_size = 4;
+    manifest.expires_at_epoch = 1'800'000'000;
+    manifest.chunks = {{0, 0, 4, digest}};
+    constexpr std::uint64_t kNow = 1'700'000'000;
+
+    int denied = 0;
+    if (client.announce_chunk(manifest, 0, false, true, kNow).code !=
+        kMediaSwarmGateDenied) return 7;
+    ++denied;
+    if (client.announce_chunk(manifest, 0, true, false, kNow).code !=
+        kMediaSwarmGateDenied) return 8;
+    ++denied;
+    if (client.announce_chunk(manifest, 0, true, true, 1'900'000'000).code !=
+        kMediaSwarmGateDenied) return 9;
+    ++denied;
+    if (client.announce_chunk(manifest, 1, true, true, kNow).code !=
+        kMediaSwarmGateDenied) return 10;
+    ++denied;
+
+    result = nlohmann::json::object();
+    if (!client.announce_chunk(manifest, 0, true, true, kNow, &result).ok()) return 11;
+    if (result.value("accepted", 0) != 1) return 12;
+    result = nlohmann::json::object();
+    if (!client.retract_chunk(digest, &result).ok()) return 13;
+    if (result.value("removed", 0) != 1) return 14;
+    if (!client.heartbeat().ok()) return 15;
+    if (!client.unsubscribe().ok()) return 16;
+    if (!client.session().empty()) return 17;
+    std::cout << "{\"registered\":true,\"denied_without_rpc\":" << denied
+              << ",\"announce_accepted\":1,\"retracted\":1,\"session_cleared\":true}\n";
+    return 0;
+}
+"""
+
+
+def canonical_json(obj: dict) -> str:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def verify_signature(pubkey_hex: str, params: dict, sig_hex: str,
+                     method: str, secret_field: str,
+                     tmp_dir: Path, tag: str) -> bool:
+    if not re.fullmatch(r"[0-9a-f]{88}", pubkey_hex or ""):
+        if os.environ.get("MED008_DEBUG") == "1":
+            print("MED008_DEBUG bad pubkey:", repr(pubkey_hex))
+        return False
+    if not re.fullmatch(r"[0-9a-f]{128}", sig_hex or ""):
+        if os.environ.get("MED008_DEBUG") == "1":
+            print("MED008_DEBUG bad sig:", repr(sig_hex))
+        return False
+    unsigned = dict(params)
+    unsigned.pop(secret_field, None)
+    payload = (method + "\n" + params.get("nonce", "") + "\n" +
+               hashlib.sha256(canonical_json(unsigned).encode("utf-8")).hexdigest())
+    der = tmp_dir / f"{tag}.der"
+    pem = tmp_dir / f"{tag}.pem"
+    msg = tmp_dir / f"{tag}.bin"
+    sig = tmp_dir / f"{tag}.sig"
+    der.write_bytes(bytes.fromhex(pubkey_hex))
+    msg.write_bytes(payload.encode("utf-8"))
+    sig.write_bytes(bytes.fromhex(sig_hex))
+    conv = subprocess.run(["openssl", "pkey", "-pubin", "-inform", "DER",
+                           "-in", str(der), "-out", str(pem)],
+                          capture_output=True, check=False)
+    if conv.returncode != 0:
+        return False
+    check = subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin",
+                            "-inkey", str(pem), "-rawin", "-in", str(msg),
+                            "-sigfile", str(sig)],
+                           capture_output=True, check=False)
+    if check.returncode != 0 and os.environ.get("MED008_DEBUG") == "1":
+        print("MED008_DEBUG verify failed:", method, repr(payload),
+              canonical_json(unsigned), check.stderr.decode("utf-8", "replace"))
+    return check.returncode == 0
+
+
+class RendezvousMock(http.server.BaseHTTPRequestHandler):
+    calls: list[dict] = []
+    tmp_dir: Path = Path(".")
+    failures: list[str] = []
+    expected_pubkey: str = ""
+
+    def log_message(self, fmt, *args):
+        return
+
+    def do_POST(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        body = self.rfile.read(length)
+        try:
+            request = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self.fail("bad JSON request")
+            return
+        method = request.get("method", "")
+        params = request.get("params", {})
+        self.calls.append({"method": method, "params": params})
+        result = {}
+        if method == "falcon.swarm.register":
+            if not type(self).expected_pubkey:
+                type(self).expected_pubkey = params.get("pubkey", "")
+            if "challenge_sig" in params:
+                if not verify_signature(params.get("pubkey", ""), params,
+                                        params["challenge_sig"], method,
+                                        "challenge_sig", self.tmp_dir, "reg"):
+                    self.fail("register step2 Ed25519 signature rejected")
+                    return
+                result = {"session": "s-standalone", "heartbeat_interval_s": 30}
+            else:
+                result = {"challenge": "challenge-mock"}
+        elif method in ("falcon.swarm.announce", "falcon.swarm.retract"):
+            pubkey = type(self).expected_pubkey
+            if not verify_signature(pubkey, params, params.get("sig", ""),
+                                    method, "sig", self.tmp_dir,
+                                    method.rsplit(".", 1)[-1]):
+                self.fail(f"{method} Ed25519 signature rejected")
+                return
+            result = ({"accepted": 1, "rejected": 0} if "announce" in method
+                      else {"removed": 1, "unknown": 0})
+        elif method == "falcon.swarm.query":
+            result = {"sha256": params.get("sha256"), "sources": []}
+        elif method in ("falcon.swarm.heartbeat", "falcon.swarm.unsubscribe"):
+            result = {}
+        else:
+            self.fail(f"unexpected method {method}")
+            return
+        if params.get("session") not in (None, "s-standalone") and \
+                method != "falcon.swarm.register":
+            self.fail("unexpected session")
+            return
+        response = json.dumps({"jsonrpc": "2.0", "id": request.get("id"),
+                               "result": result}).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(response)))
+        self.end_headers()
+        self.wfile.write(response)
+
+    def fail(self, message: str):
+        self.failures.append(message)
+        response = json.dumps({"jsonrpc": "2.0", "id": 0,
+                               "error": {"code": -32005,
+                                         "message": message}}).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(response)))
+        self.end_headers()
+        self.wfile.write(response)
+
+
+def check_repo(repo: Path) -> list[str]:
+    errors: list[str] = []
+    texts = {}
+    for rel in SWARM_FILES:
+        path = repo / rel
+        if not path.is_file():
+            errors.append(f"missing media swarm client file: {rel}")
+            continue
+        text = path.read_text(encoding="utf-8")
+        texts[rel] = text
+        for token in FORBIDDEN_TOKENS:
+            if token in text:
+                errors.append(f"{rel} leaks forbidden dependency token '{token}'")
+    media_cmake = (repo / "libs/media/CMakeLists.txt").read_text(encoding="utf-8")
+    for token in ("falcon_ws_protocol", "falcon_daemon_core", "Falcon::core",
+                  "Qt6", "apps/swarmd", "apps/daemon"):
+        if token in media_cmake:
+            errors.append(f"libs/media/CMakeLists.txt leaks '{token}'")
+    if "add_library(falcon_media_swarm_client" not in media_cmake:
+        errors.append("falcon_media_swarm_client target missing")
+    if "LABELS MED-008" not in media_cmake:
+        errors.append("MED-008 GTest target missing")
+
+    wire_header = (repo / "apps/swarmd/src/common/swarm_protocol.hpp").read_text(
+        encoding="utf-8")
+    client_header = texts.get(SWARM_FILES[0], "")
+    for method in WIRE_METHODS:
+        if method not in wire_header:
+            errors.append(f"wire method missing from swarmd protocol: {method}")
+        if method not in client_header:
+            errors.append(f"wire method missing from media client: {method}")
+    return errors
+
+
+def self_test() -> int:
+    allow = {"libs/media/src/media_swarm_client.cpp":
+             "#include <falcon/media/swarm_source.hpp>\n"
+             "#include <nlohmann/json.hpp>\n"}
+    assert not [t for t in FORBIDDEN_TOKENS if t in allow[
+        "libs/media/src/media_swarm_client.cpp"]], "allow fixture must pass"
+    forbids = [
+        "#include <falcon/daemon/daemon.hpp>",
+        "#include <falcon_ws_protocol/frame.hpp>",
+        "target_link_libraries(... falcon_daemon_core)",
+        "#include <QObject>",
+        "apps/swarmd/src/client/swarm_client.hpp",
+    ]
+    for i, text in enumerate(forbids):
+        assert any(tok in text for tok in FORBIDDEN_TOKENS), \
+            f"forbid fixture {i} must fail"
+    assert canonical_json({"b": 1, "a": 2}) == '{"a":2,"b":1}'
+    print(f"MED-008 swarm client self-test: allow 1/1, forbid {len(forbids)}/{len(forbids)}")
+    return 0
+
+
+def runtime(repo: Path, install_prefix: Path, build_dir: Path,
+            extra_cmake: list[str]) -> int:
+    install_prefix = install_prefix.resolve()
+    if not (install_prefix / "lib/cmake/Falcon/FalconConfig.cmake").is_file():
+        print(f"MED-008 runtime FAILED: missing FalconConfig.cmake in {install_prefix}")
+        return 1
+    build_dir = build_dir.resolve()
+    if build_dir.exists():
+        shutil.rmtree(build_dir, ignore_errors=True)
+    src_dir = build_dir / "consumer"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    (src_dir / "CMakeLists.txt").write_text(CONSUMER_CMAKE, encoding="utf-8")
+    (src_dir / "main.cpp").write_text(CONSUMER_CPP, encoding="utf-8")
+
+    configure = ["cmake", "-S", str(src_dir), "-B", str(build_dir),
+                 "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+                 f"-DCMAKE_PREFIX_PATH={install_prefix.as_posix()}"]
+    configure.extend(extra_cmake)
+    out = subprocess.run(configure, capture_output=True, text=True, errors="replace", check=False)
+    if out.returncode != 0:
+        print("MED-008 consumer configure FAILED:\n" + out.stdout[-3000:] +
+              out.stderr[-3000:])
+        return 1
+    built = subprocess.run(["cmake", "--build", str(build_dir)],
+                           capture_output=True, text=True, errors="replace", check=False)
+    if built.returncode != 0:
+        print("MED-008 consumer build FAILED:\n" + built.stdout[-3000:] +
+              built.stderr[-3000:])
+        return 1
+
+    ninja_text = (build_dir / "build.ninja").read_text(encoding="utf-8",
+                                                       errors="replace")
+    link_lines = [line for line in ninja_text.splitlines()
+                  if "media_swarm_standalone" in line and
+                  ("LINK_LIBRARIES" in line or " -o " in line or ".lib" in line)]
+    link_blob = "\n".join(link_lines)
+    leaked = [tok for tok in LINK_FORBIDDEN if tok in link_blob]
+    if leaked:
+        print(f"MED-008 consumer link closure FAILED: {leaked}")
+        return 1
+
+    exe_candidates = [build_dir / "media_swarm_standalone.exe",
+                      build_dir / "media_swarm_standalone"]
+    exe = next((p for p in exe_candidates if p.is_file()), None)
+    if exe is None:
+        print("MED-008 runtime FAILED: standalone executable not found")
+        return 1
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix="med008-"))
+    RendezvousMock.calls = []
+    RendezvousMock.failures = []
+    RendezvousMock.tmp_dir = tmp_dir
+    RendezvousMock.expected_pubkey = ""
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), RendezvousMock)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        run = subprocess.run([str(exe), f"http://127.0.0.1:{port}"],
+                             capture_output=True, text=True, errors="replace", timeout=30,
+                             check=False)
+        summary = None
+        for line in run.stdout.splitlines():
+            if line.startswith("{"):
+                summary = json.loads(line)
+        expected_methods = [
+            "falcon.swarm.register", "falcon.swarm.register",
+            "falcon.swarm.query", "falcon.swarm.announce",
+            "falcon.swarm.retract", "falcon.swarm.heartbeat",
+            "falcon.swarm.unsubscribe",
+        ]
+        observed_methods = [c["method"] for c in RendezvousMock.calls]
+        assert run.returncode == 0, (
+            f"consumer exited {run.returncode}: {run.stdout} {run.stderr} "
+            f"calls={observed_methods} failures={RendezvousMock.failures}")
+        assert summary == {"registered": True, "denied_without_rpc": 4,
+                           "announce_accepted": 1, "retracted": 1,
+                           "session_cleared": True}, summary
+        assert observed_methods == expected_methods, observed_methods
+        assert RendezvousMock.failures == [], RendezvousMock.failures
+        assert "s-standalone" in str(RendezvousMock.calls)
+        first_pubkey = RendezvousMock.calls[0]["params"]["pubkey"]
+        assert all(c["params"].get("pubkey", first_pubkey) == first_pubkey
+                   for c in RendezvousMock.calls)
+    finally:
+        server.shutdown()
+        server.server_close()
+    print("MED-008 standalone host runtime: clean "
+          "(7 RPC calls, 4 gated without RPC, Ed25519 verified, link closure clean)")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--runtime", action="store_true")
+    parser.add_argument("--repo", type=Path)
+    parser.add_argument("--install-prefix", type=Path)
+    parser.add_argument("--build-dir", type=Path)
+    parser.add_argument("--cmake-arg", action="append", default=[])
+    args = parser.parse_args()
+    if args.self_test:
+        return self_test()
+    if not args.repo:
+        parser.error("--repo required")
+    repo = args.repo.resolve()
+    if args.check:
+        errors = check_repo(repo)
+        if errors:
+            print("MED-008 swarm client boundaries FAILED:")
+            for err in errors:
+                print(f"  - {err}")
+            return 1
+        print("MED-008 swarm client boundaries: clean")
+        if not args.runtime:
+            return 0
+    if args.runtime:
+        if not args.install_prefix or not args.build_dir:
+            parser.error("--runtime requires --install-prefix and --build-dir")
+        return runtime(repo, args.install_prefix, args.build_dir,
+                       args.cmake_arg)
+    parser.error("specify --self-test, --check or --runtime")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

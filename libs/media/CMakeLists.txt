@@ -4,6 +4,8 @@ project(libfalcon-media VERSION 0.1.0 LANGUAGES CXX)
 # MED-001: optional layered media contract. Disabled by default so the base
 # package builds without any media objects, headers or link dependencies.
 find_package(OpenSSL QUIET)
+find_package(nlohmann_json QUIET)
+find_package(CURL QUIET)
 
 add_library(falcon_media
     src/chunk_verifier.cpp
@@ -29,6 +31,30 @@ if(OpenSSL_FOUND AND TARGET OpenSSL::Crypto)
     target_compile_definitions(falcon_media PRIVATE FALCON_MEDIA_OPENSSL=1)
 endif()
 
+# MED-008: standalone Swarm client for independent media hosts. No daemon,
+# rendezvous server, WebSocket protocol or Qt dependency.
+if(OpenSSL_FOUND AND TARGET OpenSSL::Crypto AND nlohmann_json_FOUND)
+    set(_media_swarm_sources src/media_swarm_client.cpp)
+    if(TARGET CURL::libcurl)
+        list(APPEND _media_swarm_sources src/media_swarm_curl_transport.cpp)
+    endif()
+    add_library(falcon_media_swarm_client STATIC ${_media_swarm_sources})
+    add_library(Falcon::media_swarm_client ALIAS falcon_media_swarm_client)
+    set_target_properties(falcon_media_swarm_client PROPERTIES EXPORT_NAME media_swarm_client)
+    target_compile_features(falcon_media_swarm_client PUBLIC cxx_std_17)
+    target_include_directories(falcon_media_swarm_client PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:include>
+    )
+    target_link_libraries(falcon_media_swarm_client
+        PUBLIC falcon_media nlohmann_json::nlohmann_json OpenSSL::Crypto
+    )
+    target_compile_definitions(falcon_media_swarm_client PRIVATE FALCON_MEDIA_SWARM_OPENSSL=1)
+    if(TARGET CURL::libcurl)
+        target_link_libraries(falcon_media_swarm_client PRIVATE CURL::libcurl)
+    endif()
+endif()
+
 include(GNUInstallDirs)
 install(TARGETS falcon_media EXPORT FalconTargets
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
@@ -36,6 +62,14 @@ install(TARGETS falcon_media EXPORT FalconTargets
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
     INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
 )
+if(TARGET falcon_media_swarm_client)
+    install(TARGETS falcon_media_swarm_client EXPORT FalconTargets
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+        INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+    )
+endif()
 install(DIRECTORY include/falcon/media
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/falcon
 )
@@ -106,5 +140,16 @@ if(FALCON_BUILD_TESTS)
         )
         target_compile_features(falcon_media_access_tests PRIVATE cxx_std_17)
         gtest_discover_tests(falcon_media_access_tests PROPERTIES LABELS MED-007)
+
+        if(TARGET falcon_media_swarm_client)
+            add_executable(falcon_media_swarm_client_tests
+                tests/unit/media_swarm_client_test.cpp
+            )
+            target_link_libraries(falcon_media_swarm_client_tests
+                PRIVATE falcon_media_swarm_client GTest::gtest_main
+            )
+            target_compile_features(falcon_media_swarm_client_tests PRIVATE cxx_std_17)
+            gtest_discover_tests(falcon_media_swarm_client_tests PROPERTIES LABELS MED-008)
+        endif()
     endif()
 endif()

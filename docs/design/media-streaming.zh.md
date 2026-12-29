@@ -44,7 +44,7 @@
 | MED-005 | P0 | 内存和磁盘缓存索引，崩溃重启不暴露半写块。**已交付（2026-12-29）**：`IndexedByteCache` 与 8 项单测，见下文「MED-005 缓存索引与恢复」。 |
 | MED-006 | P0 | 按播放截止时间调度，后台下载并发时测量首帧和卡顿。**已交付（2026-12-29）**：`PlaybackDeadlineScheduler` 与 7 项模拟并发压力单测，见下文「MED-006 截止时间调度与遥测」。 |
 | MED-007 | P0 | 账号与应用隔离，拒绝未获授权的读取及上传。**已交付（2026-12-29）**：`MediaAccessRegistry` 与 7 项隔离单测，见下文「MED-007 账号与应用隔离」。 |
-| MED-008 | P1 | 提取 Swarm 客户端，独立宿主无须嵌入 Daemon。 |
+| MED-008 | P1 | 提取 Swarm 客户端，独立宿主无须嵌入 Daemon。**已交付（2026-12-30）**：独立目标 `Falcon::media_swarm_client`、注入式传输与可选 libcurl 传输、真 Ed25519 验签回环验收，见下文「MED-008 独立 Swarm 客户端」。 |
 | MED-009 | P1 | 仅共享已验证且获准的部分区间，淘汰时撤回公告。 |
 | MED-010 | P1 | CDN、源站及节点选择，慢节点或断线时验证回源。 |
 | MED-011 | P1 | 连续跳转及预取取消，迟到回调不能错位。 |
@@ -129,5 +129,13 @@
 `falcon/media/media_access_policy.hpp` 新增 `MediaAccessRegistry`：授权按 `(tenant_id, account_id, app_id, content_id)` 四元组精确登记，`may_read` / `may_upload` / `may_share_to_swarm` 独立裁决。空身份字段、空 `content_id`、含 `*` 的通配内容与零过期时间均在登记时拒绝；查询对跨租户、跨账号、跨应用、跨内容、过期授权和撤销授权分别返回 `NoMatchingGrant` / `ExpiredGrant` / `NoReadGrant` / `NoUploadGrant` / `NoShareGrant` / `InvalidIdentity`。支持单内容撤销与按账号跨应用级联撤销。
 
 验证：`libs/media/tests/unit/media_access_policy_test.cpp` 7/7，媒体开启构建 `MED-001..MED-007` 56/56 通过，媒体关闭基线守卫 clean。诚实边界：注册表为进程内授权裁决，真实账号体系令牌校验与服务端策略下发仍属 SDK 授权任务（SDK-013～SDK-019）。
+
+## MED-008 独立 Swarm 客户端（2026-12-30）
+
+`falcon/media/media_swarm_client.hpp` 提供与 rendezvous 线协议兼容的独立客户端：`MediaSwarmIdentity` / `generate_media_swarm_identity()`（OpenSSL EVP Ed25519）、两步 challenge 注册、`heartbeat` / `unsubscribe` / `query_sources` / `announce_chunk` / `retract_chunk`，签名 payload 为 `method + "\n" + nonce + "\n" + sha256_hex(canonical_params)`。传输由 `MediaSwarmTransport` 注入，可选 `<falcon/media/media_swarm_transport.hpp>` 提供 libcurl HTTP 实现，宿主也可替换自有传输并完全避开 libcurl。`announce_chunk` 在发 RPC 前调用 `may_announce_chunk()` 闸门，未验证、未授权、过期或与清单摘要不符的分块一律不发往网络；服务端错误码、传输失败与非法 JSON 分别显式传播。
+
+构建目标 `falcon_media_swarm_client`（`Falcon::media_swarm_client`）只在媒体开启且 OpenSSL/nlohmann_json 可用时构造，仅依赖 `falcon_media`、`nlohmann_json`、`OpenSSL::Crypto` 与可选 `CURL::libcurl`，不链接 daemon、rendezvous 服务、WebSocket 协议层、核心引擎或 Qt。
+
+验证：`libs/media/tests/unit/media_swarm_client_test.cpp` 7/7（真实 Ed25519 验签、注册两步挑战、未注册拒绝、摘要格式、公告闸门、服务端错误/传输失败/坏 JSON、撤回与注销清会话、会话过期重注册）；`scripts/verify_media_swarm_client.py` 自测 allow 1/1、forbid 5/5，静态边界与线协议一致性 clean；独立源码树外消费工程仅链接 `Falcon::media_swarm_client`，对 Python 回环 HTTP rendezvous 完成 7 次 RPC（4 次闸门拦截不产生 HTTP 请求），服务端用 OpenSSL 逐条验签，链接闭包无 daemon/core/Qt/swarmd 目标。诚实边界：客户端仅覆盖 JSON-RPC 查询与公告基本链路，不含 WebSocket 增量通知订阅、relay 数据面与真实多机 Swarm 部署；这些仍属后续项。
 
 执行状态见[媒体专项](../../todo.md#媒体与内容分发规划)。最小验证以获准的普通 HTTP 点播文件为范围，直播、系统后台传输和跨应用共享分别验收。

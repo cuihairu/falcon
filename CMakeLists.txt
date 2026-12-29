@@ -662,6 +662,17 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(DEVACC-001.MirrorSelfTest
                          DEVACC-001.MirrorBaselineClean
         PROPERTIES LABELS DEVACC-001)
+    add_test(NAME MED-008.SwarmClientSelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_media_swarm_client.py"
+                --self-test)
+    add_test(NAME MED-008.SwarmClientBoundaryClean
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_media_swarm_client.py"
+                --check --repo "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(MED-008.SwarmClientSelfTest
+                         MED-008.SwarmClientBoundaryClean
+        PROPERTIES LABELS MED-008)
     add_test(NAME SDK-006.DisabledModuleSelfTest
         COMMAND ${Python3_EXECUTABLE}
                 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_disabled_modules.py"
@@ -798,7 +809,8 @@ if(CURL_FOUND AND (
     FALCON_ENABLE_WEBDAV OR
     FALCON_ENABLE_RESOURCE_BROWSER OR
     FALCON_ENABLE_CLOUD_STORAGE OR
-    FALCON_ENABLE_RESOURCE_SEARCH
+    FALCON_ENABLE_RESOURCE_SEARCH OR
+    FALCON_ENABLE_MEDIA
 ))
     set(FALCON_PACKAGE_NEEDS_CURL ON)
 endif()
