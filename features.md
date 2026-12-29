@@ -95,6 +95,7 @@
 - [x] ARCH-016 [P1] SQLite 文件操作日志在磁盘变更前登记源、目标和字节数。提交失败时补偿，启动时只核对唯一匹配的成品。`CheckpointTest` 覆盖数据库拒写、回滚受阻、移动前后中断与重新启动。
 - [x] ARCH-017 [P1] 批量控制进入 `DownloadTaskService`，文件、回收站、历史变更由 `TaskFileService` 统一处理，RPC 负责参数与错误映射。WSL Ubuntu 下 RPC 和 MCP 套件 159 项、RPC 存储 28 项通过，包含回收站失败保留活动任务。
 - [x] ARCH-019 [P1] 桌面两种后端复用文件操作服务，远程端先确认 Daemon 支持暂不启动。`LocalAndRemoteDeferredStartFilesTrashAndFailuresMatch` 覆盖两端延迟启动、请求次数、冲突、软删除、还原、清单拒写与重试，桌面无界面套件 19 项通过。
+- [x] ARCH-020 [P1] 桌面任务增量同步与失败处理。新增 `TaskSnapshotCache`（`apps/desktop/src/services/task_snapshot_cache.hpp`）与 daemon `falcon.task.sync`（`TaskQueryService::sync` + `changes_since` 变更游标）：全量按 `after` 键逐页扫描后回放变更窗口，按 `session`/`cursor`/`until` 补齐变更、删除与断线缺口；任一次请求失败、跨请求状态迁移或帧大小超限时抛错并保留最后一次完整快照，绝不发布部分页或把缺页变成删除。不支持 `falcon.task.sync` 的旧 daemon 回落到分页 `falcon.task.active/waiting/stopped` 全量扫描。回归 `DownloadBackendTest.IncrementalSyncReplaysMovesDeletionsAndGapsWithoutPublishingPartialPages`（跨页暂停迁移、部分页失败、重复唤醒无操作、daemon 停机重连后删除一致）+ `LegacyPartialSnapshotAndDuplicateRowsDoNotCorruptCache`（旧 daemon 回落与部分失败），本地 VS2026 Ninja Release 编译 `falcon_desktop_backend_tests` 并运行 2/2 通过（2026-12-29）。
 
 - [x] ARCH-011 [P0] 任务按执行代次和状态版本提交，单项及批量控制与引擎共用 SQLite 条件写入。`CheckpointTest.LateAndDuplicateObservationsCannotReplaceCancellation` 覆盖暂停、恢复、旧代、重复事件、取消和重开数据库。
 - [x] ARCH-012 [P0] 关键状态从任务锁内送往独立写入队列，普通进度按任务合并。`CheckpointTest` 在外部队列满载时验证交错错误和终态，触发器拒绝写入时保留失败编号。
