@@ -15,6 +15,7 @@ add_library(falcon_media
     src/playback_policy.cpp
     src/playback_scheduler.cpp
     src/random_access_reader.cpp
+    src/source_arbiter.cpp
     src/swarm_source.cpp
     src/versioned_manifest_catalog.cpp
 )
@@ -143,6 +144,15 @@ if(FALCON_BUILD_TESTS)
         )
         target_compile_features(falcon_media_access_tests PRIVATE cxx_std_17)
         gtest_discover_tests(falcon_media_access_tests PROPERTIES LABELS MED-007)
+
+        add_executable(falcon_media_source_arbiter_tests
+            tests/unit/source_arbiter_test.cpp
+        )
+        target_link_libraries(falcon_media_source_arbiter_tests
+            PRIVATE falcon_media GTest::gtest_main
+        )
+        target_compile_features(falcon_media_source_arbiter_tests PRIVATE cxx_std_17)
+        gtest_discover_tests(falcon_media_source_arbiter_tests PROPERTIES LABELS MED-010)
 
         if(TARGET falcon_media_swarm_client)
             add_executable(falcon_media_swarm_client_tests
