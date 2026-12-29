@@ -66,7 +66,7 @@
 | 43 | 附近设备 | `NearbyPage` | ⚠ | 真实发现已上线；缺「小米互传」筛选（实验性插件，远期，可接受） |
 | 10 | 跨设备 | `CrossDevicePage` | ✅ | 同步内容含「好友消息」开关（默认关，LocalStore `sync/friend_messages`） |
 | 11 | 我的设备 | `NasNodesPage` | ✅ | |
-| 29 | NAS Web 管理 | `NasWebPage` | ✅ | |
+| 29 | NAS Web 管理 | `NasWebPage` | ✅ | [飞牛 fnOS](index.html?screen=nas-web&device=fnos) 和 [OpenWrt](index.html?screen=nas-web) 的新控制台待实机核对。 |
 | — | （原型无） | `LanResourcesPage` 局域网资源 | — | Qt 独有；原型归属待定 |
 
 ### 账号与社交

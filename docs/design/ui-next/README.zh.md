@@ -213,9 +213,23 @@
 - [服务设置](openwrt.html?page=settings) 将 11 个 UCI 字段分成服务与存储、传输限制、连接与访问三组。[设置截图](previews/openwrt-settings.png) 展示分组。保存后可继续检查，应用前确认服务影响。密钥仅模拟是否已设置，不保存或回显，留空覆盖会提示清除。
 - [运行日志](openwrt.html?page=logs) 可筛选最近 25 条系统日志。指定日志文件后提示新日志的去向。[RPC 连接失败](openwrt.html?scenario=error) 显示未知数据和重试入口，[空队列](openwrt.html?scenario=empty) 显示新建任务入口。
 
+### 飞牛 fnOS
+
+[独立原型](fnos.html) 和[我的设备 → 飞牛 NAS → 打开控制台](index.html?screen=nas-web&device=fnos) 共用同一个页面。PC 窗口使用左侧导航，[手机预览](previews/fnos-mobile.png) 将导航移到顶部。选择「已连接」恢复示例任务，其他场景可检查首次使用和断线处理。所有数据仅用于本页演示。
+
+| 入口 | 验收操作 |
+| --- | --- |
+| [下载任务](fnos.html) · [截图](previews/fnos-tasks.png) | 按状态或文件名筛选。点文件名查看编号和进度，点保存路径进入对应目录。暂停、继续和取消后核对速度和任务数。 |
+| [历史记录](fnos.html?page=records) | 点击「定位」高亮已完成文件。失败任务显示原因。移除记录后文件仍可从目录找到。 |
+| [文件浏览](fnos.html?page=files) · [截图](previews/fnos-files.png) | 在下载目录中逐级进入子目录，用「下载到此处」预填保存位置。切换 WebDAV 后只提供浏览。 |
+| [设备配对](fnos.html?page=pair) · [截图](previews/fnos-pair.png) | 发起配对，测试取消、超时、模拟对端确认和移除。示例配对码仅在当前页面有效。 |
+| [首次部署](fnos.html?scenario=deploy) · [截图](previews/fnos-deploy.png) | 核对 Docker Compose 的配置、目录映射与端口，从指南进入[首次连接](fnos.html?scenario=login)。只输入演示口令 `falcon`。 |
+| [连接中断](fnos.html?scenario=offline) · [空队列](fnos.html?scenario=empty) | 断线时隐藏任务并提供重连。空队列可直接添加任务。输入不存在的文件名时可清除筛选。 |
+
+设计对照 `apps/daemon/docker/docker-compose.yml` 和 `apps/daemon/src/rpc/web_console_assets.cpp` 的 `GET /web` 控制台。原型没有发起 RPC 请求、轮询、配对或部署，演示的桌面窗口不代表已发布 fnOS 原生应用。
+
 ### 其他平台
 
-- `fnos.html` — **fnOS (NAS) 原型**：两屏，均取自真实链路。**部署方式**取自 `apps/daemon/docker/README.md` + `docker-compose.yml`（Docker 应用 → Compose 粘贴 compose；端口 `6800:6800`；卷 `./config` + `./downloads`；`FALCON_RPC_SECRET` 必填、`PUID/PGID` 对齐宿主账号；`.fpk` 为 roadmap）；**控制台**是 daemon 内嵌 `GET /web` 页面（`web_console_assets.cpp`）在 NAS 浏览器里的原样呈现——口令卡 → 连接后任务表（活动给暂停、暂停/等待给继续、历史条目走 `falcon.history.remove`）/ 统计行 / 目录浏览（下载目录 + 已配置存储）/ 设备配对，2 秒轮询；「断开」回到未连接态。
 - [macOS 菜单栏原型](macos-menubar.html) · [状态截图](previews/macos-menubar.png)。点击空闲、下载中、已暂停、已完成，检查顶栏鹰标、圆形进度环和角标。图标固定为 19 × 19，速度文字独立排布。单击鹰标打开菜单，暂停、继续和速度开关可操作，按 Esc 收起。其余菜单项仅演示入口。
 
 > NAS 端本期只做 fnOS；群晖 DSM / 威联通 QTS 等同类界面留待后续（它们同样走 `GET /web` 控制台 + Docker 镜像，结构可复用）。
@@ -227,8 +241,8 @@ ui-next/
 ├── index.html   # 桌面原型入口（44 屏 + 审查工具条 + 模拟窗口壳）
 ├── linux-desktop.html / .css / .js # Linux 桌面与状态菜单
 ├── openwrt.html / .css / .js # LuCI 传输面板、服务设置与日志
-├── platform.css # Linux 与 OpenWrt 共享样式
-├── fnos.html    # fnOS 原型（Docker Compose 部署 + 内嵌 GET /web 控制台）
+├── platform.css # Linux、OpenWrt 与 fnOS 共享样式
+├── fnos.html / .css / .js # 飞牛 NAS 控制台与 Docker Compose 部署指南
 ├── macos-menubar.html # macOS 菜单栏（NSStatusItem）原型
 ├── experience.css  # 桌面队列、文件定位、偏好设置和模板预览样式
 ├── styles.css   # 14 套主题变量（7 主题色 × 2 模式）+ 组件样式

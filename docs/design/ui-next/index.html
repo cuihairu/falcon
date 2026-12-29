@@ -509,7 +509,7 @@
 
         <div class="node-grid">
           <div class="node-card"><div class="n-top"><div class="n-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-devices"/></svg></div><div><div class="n-name">本机 · Windows</div><div class="n-sub">当前设备 · Falcon 0.1.0</div></div><div class="right"><span class="tag ok">在线</span></div></div><div class="n-foot"><div class="spacer"></div><button class="btn sm" data-go="cross-device">配对与同步</button></div></div>
-          <div class="node-card"><div class="n-top"><div class="n-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-server"/></svg></div><div><div class="n-name">飞牛 NAS · 书房</div><div class="n-sub">fnOS · 192.168.1.20</div></div><div class="right"><span class="tag ok">在线</span></div></div><div class="caps"><span class="tag">WebDAV</span><span class="tag gray">SMB3</span><span class="tag gray">原生包</span></div><div class="n-foot"><button class="btn sm" data-go="cloud">浏览文件</button><div class="spacer"></div><span class="muted tiny">可存储文件</span></div></div>
+          <div class="node-card"><div class="n-top"><div class="n-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-server"/></svg></div><div><div class="n-name">飞牛 NAS · 书房</div><div class="n-sub">fnOS · 192.168.1.20</div></div><div class="right"><span class="tag ok">在线</span></div></div><div class="caps"><span class="tag">WebDAV</span><span class="tag gray">SMB3</span><span class="tag gray">Docker</span></div><div class="n-foot"><button class="btn sm" data-go="nas-web" data-device="fnos">打开控制台</button><button class="btn sm" data-go="cloud">浏览文件</button></div></div>
           <div class="node-card"><div class="n-top"><div class="n-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-server"/></svg></div><div><div class="n-name">OpenWrt 路由</div><div class="n-sub">iStoreOS · 192.168.1.1</div></div><div class="right"><span class="tag ok">在线</span></div></div><div class="caps"><span class="tag">LuCI</span><span class="tag gray">JSON-RPC</span><span class="tag gray">原生包</span></div><div class="n-foot"><button class="btn sm" data-go="nas-web">打开控制台</button><div class="spacer"></div><span class="muted tiny">可远程下载</span></div></div>
           <div class="node-card"><div class="n-top"><div class="n-ico"><svg viewBox="0 0 24 24" class="ico" style="width:18px;height:18px"><use href="#i-cloud"/></svg></div><div><div class="n-name">群晖 DS220+</div><div class="n-sub">DSM · 内网穿透</div></div><div class="right"><span class="tag warn">离线</span></div></div><div class="caps"><span class="tag gray">WebDAV</span><span class="tag gray">SFTP</span></div><div class="n-foot"><button class="btn sm">重连</button><div class="spacer"></div><button class="btn sm ghost danger">移到回收站</button></div></div>
         </div>
@@ -1027,8 +1027,9 @@
 
       <!-- ===== 设备控制台界面 ===== -->
       <section class="screen" data-screen="nas-web">
-        <div class="page-head"><h1>设备控制台</h1><span class="muted">OpenWrt 路由 · 192.168.1.1 · 离线预览</span><div class="spacer"></div><a class="btn sm" href="openwrt.html" target="_blank">独立预览 ↗</a><button class="btn sm" data-go="nas-nodes">返回我的设备</button></div>
-        <iframe id="routerConsole" loading="lazy" title="OpenWrt LuCI · Falcon 下载" src="openwrt.html"></iframe>
+        <div class="page-head"><h1>设备控制台</h1><span class="muted" id="consoleTitle"></span><div class="spacer"></div><a class="btn sm" id="consoleLink" href="openwrt.html" target="_blank">独立预览 ↗</a><button class="btn sm" data-go="nas-nodes">返回我的设备</button></div>
+        <iframe id="fnosConsole" class="device-console" hidden loading="lazy" data-name="飞牛 NAS · 书房 · 192.168.1.20" title="飞牛 fnOS · Falcon 下载" src="fnos.html"></iframe>
+        <iframe id="routerConsole" class="device-console" data-name="OpenWrt 路由 · 192.168.1.1" loading="lazy" title="OpenWrt LuCI · Falcon 下载" src="openwrt.html"></iframe>
       </section>
 
       <!-- ===== Windows 系统托盘（仅 Windows；macOS 为菜单栏另一套） ===== -->

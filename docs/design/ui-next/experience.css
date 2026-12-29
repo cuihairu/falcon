@@ -98,7 +98,7 @@
   [data-screen=completed] td:last-child { white-space:nowrap; }
 }
 
-#routerConsole { display:block; width:100%; height:max(430px,calc(100vh - 225px)); border:1px solid var(--border); border-radius:12px; }
+.device-console { display:block; width:100%; height:max(430px,calc(100vh - 225px)); border:1px solid var(--border); border-radius:12px; }
 
 /* Empty queues keep the page title and remove controls that need existing rows. */
 .screen.no-tasks { height:100%; }

@@ -1,440 +1,157 @@
-<!DOCTYPE html>
-<html lang="zh-CN" data-theme="warm" data-mode="light">
+<!doctype html>
+<html lang="zh-CN" data-mode="light">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Falcon · fnOS (NAS) 设计原型</title>
-<!--
-  Design prototype for Falcon on fnOS.
-
-  On fnOS there are exactly two real surfaces, and this page reproduces both
-  from the shipped sources instead of inventing a NAS shell:
-
-    1. Deployment — apps/daemon/docker/README.md + docker-compose.yml.
-       fnOS has no native .fpk yet: the path is Docker app → Compose → paste
-       the compose file, port 6800, volumes ./config + ./downloads.
-       (.fpk is roadmap, wraps this same image.)
-
-    2. The console — the daemon's embedded GET /web page
-       (apps/daemon/src/rpc/web_console_assets.cpp). Whatever the NAS vendor,
-       the user opens http://<nas-ip>:6800/web in a browser and this page is
-       what loads. The layout, labels, colours, polling interval and per-row
-       buttons below are taken from that file.
-
-  The small "src" chips are annotations pointing at the JSON-RPC method each
-  block is backed by; they are not part of the shipped page.
--->
-<style>
-  :root {
-    --window: #f6f4f1; --card: #ffffff; --card-2: #faf8f5; --border: #dcd7d1;
-    --text: #292524; --text-2: #57534e; --text-3: #a8a29e;
-    --accent: #c2410c; --accent-2: #9a3412; --accent-text: #ffffff;
-    --accent-soft: rgba(194, 65, 12, .08);
-    --ok: #15803d; --warn: #b45309; --err: #b91c1c; --info: #1d4ed8;
-    --radius: 10px;
-  }
-  :root[data-mode="dark"] {
-    --window: #16120f; --card: #221c16; --card-2: #2d2620; --border: #4e453c;
-    --text: #f7f2ec; --text-2: #bcb2a6; --text-3: #756c62;
-    --accent: #ffa07a; --accent-2: #ffb28c; --accent-text: #27140a;
-    --accent-soft: rgba(255, 160, 122, .14);
-    --ok: #34d399; --warn: #fbbf24; --err: #f87171; --info: #93c5fd;
-  }
-
-  * { box-sizing: border-box; }
-  body {
-    margin: 0; background: var(--window); color: var(--text);
-    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "PingFang SC", sans-serif;
-  }
-  .proto-bar {
-    position: sticky; top: 0; z-index: 40; display: flex; align-items: center; gap: 10px;
-    padding: 8px 16px; background: var(--card); border-bottom: 1px solid var(--border);
-    font-size: 12px; color: var(--text-2);
-  }
-  .proto-bar strong { color: var(--text); }
-  .proto-bar .spacer { flex: 1; }
-  .proto-bar button {
-    font: inherit; padding: 4px 10px; border-radius: 7px; cursor: pointer;
-    border: 1px solid var(--border); background: var(--card-2); color: var(--text);
-  }
-  .screen { display: none; }
-  .screen.active { display: block; }
-  .legend { font-size: 12px; color: var(--text-2); max-width: 1180px; margin: 0 auto; padding: 0 16px; }
-  .legend code, .doc code { background: var(--card-2); border: 1px solid var(--border); border-radius: 4px;
-                              padding: 1px 5px; font-size: 11px; }
-  .src {
-    display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 999px;
-    font: 600 10px/1.7 ui-monospace, SFMono-Regular, Menlo, monospace;
-    color: var(--accent-2); background: var(--accent-soft); border: 1px solid var(--border);
-    vertical-align: middle; white-space: nowrap;
-  }
-
-  /* ---- browser frame (what the NAS browser shows) ---- */
-  .browser {
-    margin: 18px auto 40px; max-width: 1180px; border: 1px solid var(--border);
-    border-radius: 12px; overflow: hidden; box-shadow: 0 12px 34px rgba(0,0,0,.16);
-    background: var(--card-2);
-  }
-  .browser-bar { display: flex; align-items: center; gap: 10px; padding: 8px 14px;
-                 background: var(--card); border-bottom: 1px solid var(--border); }
-  .browser-bar .dots { display: flex; gap: 6px; }
-  .browser-bar .dots i { width: 10px; height: 10px; border-radius: 50%; background: var(--border); display: block; }
-  .browser-bar .nav { display: flex; gap: 6px; color: var(--text-3); font-size: 12px; }
-  .urlbar {
-    flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px;
-    background: var(--window); border: 1px solid var(--border); border-radius: 999px;
-    padding: 5px 12px; font-size: 12px; color: var(--text-2);
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  }
-  .urlbar .lock { color: var(--text-3); }
-  .browser-bar .tab { font-size: 11px; color: var(--text-3); white-space: nowrap; }
-
-  /* ---- the console page itself (web_console_assets.cpp) ---- */
-  .console { background: #14161a; color: #e6e6e6; }
-  .console header { display: flex; align-items: baseline; gap: 12px; padding: 14px 20px;
-                    background: #1d2026; border-bottom: 1px solid #2a2e36; }
-  .console header h1 { font-size: 18px; margin: 0; font-weight: 600; }
-  .console .conn-state { font-size: 13px; color: #9aa2af; }
-  .console .conn-state.ok { color: #46a758; }
-  .console .conn-state.err { color: #e5484d; }
-  .console header .spacer { flex: 1; }
-  .console main { padding: 16px 20px; max-width: 960px; margin: 0 auto; }
-  .console .card { background: #1d2026; border: 1px solid #2a2e36; border-radius: 8px;
-                  padding: 14px; margin-bottom: 14px; }
-  .console .card.nested { margin: 14px 0 0; }
-  .console label { font-size: 13px; color: #9aa2af; }
-  .console input, .console select { background: #14161a; color: #e6e6e6; border: 1px solid #2a2e36;
-                                    border-radius: 6px; padding: 7px 10px; font-size: 14px; }
-  .console select { padding: 7px 10px; }
-  .console button { background: #3b6ef5; color: #fff; border: 0; border-radius: 6px;
-                   padding: 7px 14px; font-size: 14px; cursor: pointer; }
-  .console button.ghost { background: transparent; color: #9aa2af; border: 1px solid #2a2e36; }
-  .console button.act { padding: 3px 8px; font-size: 12px; margin-left: 4px; }
-  .console button:disabled { opacity: .45; cursor: default; }
-  .console .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  .console .row.grow input { flex: 1 1 240px; }
-  .console .msg { font-size: 12px; margin-top: 8px; }
-  .console .muted { color: #9aa2af; }
-  .console .err { color: #e5484d; }
-  .console .ok { color: #46a758; }
-  .console table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  .console th, .console td { text-align: left; padding: 7px 8px; border-bottom: 1px solid #2a2e36;
-                             vertical-align: top; }
-  .console th { color: #9aa2af; font-weight: 500; white-space: nowrap; }
-  .console .bar { background: #2a2e36; border-radius: 4px; height: 6px; width: 120px;
-                  display: inline-block; vertical-align: middle; margin-right: 6px; overflow: hidden; }
-  .console .bar > i { background: #3b6ef5; border-radius: 4px; height: 6px; display: block; }
-  .console .dlink { color: #7aa2ff; text-decoration: none; }
-  .console .dlink:hover { text-decoration: underline; }
-  .console #stats, .console .stats { font-size: 12px; color: #9aa2af; margin-top: 10px; }
-  .console .pair-code { font-size: 20px; font-weight: 600; letter-spacing: 3px;
-                        font-family: ui-monospace, monospace; }
-  .console footer { padding: 10px 20px; font-size: 12px; color: #6b7280; }
-
-  /* ---- deployment panel ---- */
-  .doc { max-width: 1180px; margin: 18px auto 40px; background: var(--card); border: 1px solid var(--border);
-        border-radius: 12px; padding: 20px 24px; }
-  .doc h2 { font-size: 17px; margin: 0 0 6px; }
-  .doc h3 { font-size: 14px; margin: 22px 0 8px; }
-  .doc p { margin: 6px 0; font-size: 13px; color: var(--text-2); }
-  .doc pre { background: var(--card-2); border: 1px solid var(--border); border-radius: 8px;
-             padding: 12px 14px; overflow: auto; font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
-             color: var(--text); }
-  .doc table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 8px 0; }
-  .doc th, .doc td { text-align: left; border-bottom: 1px solid var(--border); padding: 8px 10px;
-                    vertical-align: top; }
-  .doc th { color: var(--text-2); font-weight: 600; }
-  .steps { display: flex; gap: 10px; flex-wrap: wrap; margin: 12px 0; }
-  .step { flex: 1 1 210px; background: var(--card-2); border: 1px solid var(--border); border-radius: 10px;
-         padding: 12px 14px; }
-  .step b { display: block; margin-bottom: 4px; color: var(--text); }
-  .step span { font-size: 12px; color: var(--text-2); }
-  .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
-         border: 1px solid var(--border); background: var(--card-2); color: var(--text-2); }
-  .tag.now { color: var(--ok); border-color: var(--ok); }
-  .tag.plan { color: var(--warn); border-color: var(--warn); }
-</style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>飞牛 fnOS · Falcon 下载</title>
+<link rel="stylesheet" href="platform.css">
+<link rel="stylesheet" href="fnos.css">
 </head>
 <body>
-
-<div class="proto-bar">
-  <strong>fnOS (NAS) · Falcon 设计原型</strong>
-  <span>复刻真实链路：Docker Compose 部署 → 浏览器打开 daemon 内嵌 <code>GET /web</code> 控制台</span>
-  <span class="spacer"></span>
-  <a href="#" id="to-deploy" style="color:var(--accent);text-decoration:none">部署方式</a>
-  <a href="#" id="to-connected" style="color:var(--accent);text-decoration:none">已连接</a>
-  <button id="mode-btn">切换深浅色</button>
-</div>
-
-<!-- ============ SCREEN 1 · 部署方式 ============ -->
-<section class="screen" id="screen-deploy">
-  <div class="doc">
-    <h2>fnOS 上的部署方式</h2>
-    <p>fnOS 基于 Debian 12，Docker / Compose 是一等公民。当前没有 .fpk 原生包，装法是「Docker 应用 → Compose → 粘贴
-      <code>apps/daemon/docker/docker-compose.yml</code>」；.fpk 只是同一镜像的封装层（<code>fnpack --template docker</code>），属 roadmap。</p>
-
-    <div class="steps">
-      <div class="step"><b>1 · Docker 应用 → Compose</b><span>在 fnOS 应用中心打开 Docker，进入 Compose，粘贴仓库里的 compose 文件</span></div>
-      <div class="step"><b>2 · 填 .env</b><span><code>FALCON_RPC_SECRET</code> 必填；<code>PUID</code>/<code>PGID</code> 对齐宿主账号，否则任务库写不进去</span></div>
-      <div class="step"><b>3 · Compose up</b><span>端口 6800 映射到本机；<code>./config</code> 与 <code>./downloads</code> 挂成卷，升级镜像不动数据</span></div>
-      <div class="step"><b>4 · 浏览器打开</b><span><code>http://&lt;NAS-IP&gt;:6800/web</code> —— daemon 内嵌的 Web 控制台</span></div>
-    </div>
-
-    <h3>compose 关键项（原文摘录）</h3>
-    <table>
-      <tr><th style="width:22%">项</th><th>值</th><th style="width:34%">为什么</th></tr>
-      <tr><td><code>ports</code></td><td><code>6800:6800</code></td><td>JSON-RPC 端口。不对外网暴露；secret 门对非回环监听是强制的</td></tr>
-      <tr><td><code>environment</code></td><td><code>FALCON_RPC_SECRET</code>（必填）、<code>PUID</code>/<code>PGID</code> 默认 1000</td><td>口令经 compose 写进配置文件，避免留在 <code>docker inspect</code>；PUID/PGID 让入口脚本对齐 bind mount 所有权并降权（固定非 root 会写不了宿主属主文件）</td></tr>
-      <tr><td><code>volumes</code></td><td><code>./config:/config</code>、<code>./downloads:/downloads</code></td><td>任务库与成品都落卷上，容器升级不碰数据</td></tr>
-      <tr><td><code>command</code></td><td><code>--no-conf --task-db /config/tasks.db --working-dir /downloads --enable-rpc --rpc-listen-host 0.0.0.0 --rpc-listen-port 6800 --rpc-secret $FALCON_RPC_SECRET</code></td><td>下载落在 /downloads 卷，而不是容器工作目录 /config</td></tr>
-      <tr><td><code>healthcheck</code></td><td>30s 一次的 bash <code>/dev/tcp</code> 探测</td><td>只探 TCP 通不通；probe 必须显式调 bash，dash 不支持 <code>/dev/tcp</code></td></tr>
-    </table>
-
-    <h3>包形态进度</h3>
-    <p>
-      <span class="tag now">当前</span> Docker 镜像（amd64 + arm64，nightly 出 tar 供离线 <code>docker load</code>）&nbsp;&nbsp;
-      <span class="tag plan">roadmap</span> fnOS <code>.fpk</code> 封装（fnpack --template docker）→ 提交社区应用市场
-    </p>
-  </div>
-</section>
-
-<!-- ============ SCREEN 2 & 3 · 内嵌控制台 ============ -->
-<section class="screen active" id="screen-console">
-  <div class="browser">
-    <div class="browser-bar">
-      <span class="dots"><i></i><i></i><i></i></span>
-      <span class="nav">← → ↻</span>
-      <span class="urlbar"><span class="lock">🔓</span>http://192.168.31.10:6800/web</span>
-      <span class="tab">Falcon 下载控制台</span>
-    </div>
-
-    <div class="console">
-      <header>
-        <h1>Falcon 下载控制台</h1>
-        <span class="conn-state" id="conn-state">未连接</span>
-        <span class="spacer"></span>
-        <button class="ghost" id="logout-btn" hidden>断开</button>
-      </header>
-
-      <main>
-        <div class="card" id="login-card">
-          <div class="row">
-            <label for="token">RPC 口令</label>
-            <input id="token" type="password" placeholder="daemon rpc.secret" style="width:260px">
-            <button id="connect-btn">连接</button>
-            <span class="err msg" id="login-msg"></span>
-            <span class="src">POST /jsonrpc falcon.daemon.stats</span>
-          </div>
-          <div class="msg muted">口令即 daemon 的 <code>rpc.secret</code>（compose 里的 <code>FALCON_RPC_SECRET</code>）；
-            页面本身不含口令，认证走每次请求的 <code>token:</code> 参数。</div>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M3 16v3q0 2 2 2h14q2 0 2-2v-3"/></symbol>
+  <symbol id="history" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l3 2"/></symbol>
+  <symbol id="folder" viewBox="0 0 24 24"><path d="M2 7V5a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2ZM2 10h20"/></symbol>
+  <symbol id="devices" viewBox="0 0 24 24"><rect x="2" y="4" width="14" height="11" rx="2"/><path d="M9 15v4m-4 0h7"/><rect x="15" y="9" width="7" height="12" rx="1.5" fill="var(--paper)"/><path d="M18 18h1"/></symbol>
+  <symbol id="guide" viewBox="0 0 24 24"><path d="M5 19V5q0-2 2-2h12v14H7a2 2 0 1 0 0 4h12m-1-4v4M9 8h6m-6 4h4"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+  <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3m-9 0 1 15h10l1-15m-8 5v5m4-5v5"/></symbol>
+  <symbol id="nas" viewBox="0 0 100 84">
+    <defs>
+      <linearGradient id="case" x2=".25" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#c1cee0"/></linearGradient>
+      <linearGradient id="side" x2="0" y2="1"><stop stop-color="#90a6c3"/><stop offset="1" stop-color="#566e92"/></linearGradient>
+    </defs>
+    <ellipse cx="51" cy="76" rx="43" ry="5" fill="#1a3750" opacity=".14"/>
+    <path d="M10 22Q10 19 15 16L36 6Q38 5 43 5H86Q93 5 93 12V58Q93 63 89 65L70 75Q66 77 60 77Z" fill="url(#side)"/>
+    <path d="M12 19 36 6Q38 5 43 5H86Q90 5 91 8L68 20Z" fill="#e2ecfa"/>
+    <rect x="10" y="17" width="61" height="60" rx="7" fill="url(#case)"/>
+    <rect x="15" y="22" width="43" height="50" rx="4" fill="#394960"/>
+    <path d="M18 25H35V69H18ZM38 25H55V69H38Z" fill="#65788f"/>
+    <path d="M20 60H33V65H20ZM40 60H53V65H40Z" fill="#34465d"/>
+    <path d="M22 29h8v2h-8zm20 0h8v2h-8z" fill="#7af3c3"/>
+    <circle cx="64" cy="28" r="2.5" fill="#15ac80"/><rect x="62" y="57" width="4" height="10" rx="1.5" fill="#6b7d9c"/>
+  </symbol>
+</svg>
+<header class="review">
+  <strong>飞牛 fnOS · Falcon 原型</strong><span class="muted">离线模拟，不连接 NAS</span>
+  <label class="push">预览场景<select id="scene">
+    <option value="connected">已连接</option><option value="login">首次连接</option><option value="offline">连接中断</option><option value="empty">空队列</option><option value="deploy">首次部署</option>
+  </select></label>
+  <button id="mode">切换深色</button>
+</header>
+<main>
+  <div class="window">
+    <header class="title flex">
+      <img src="falcon.svg" width="28" height="28" alt=""><strong>Falcon 下载</strong>
+      <span class="tag">fnOS</span>
+      <span class="push" id="status" role="status"></span>
+      <button id="disconnect">断开</button>
+    </header>
+    <div class="layout">
+      <aside>
+        <nav aria-label="功能">
+          <button data-page="tasks"><svg><use href="#download"/></svg>下载任务<span id="total" class="push"></span></button>
+          <button data-page="records"><svg><use href="#history"/></svg>历史记录</button>
+          <button data-page="files"><svg><use href="#folder"/></svg>文件浏览</button>
+          <button data-page="pair"><svg><use href="#devices"/></svg>设备配对</button>
+        </nav>
+        <div class="machine">
+          <svg aria-hidden="true"><use href="#nas"/></svg>
+          <strong>书房 · 飞牛 NAS</strong>
+          <small>192.168.1.20:6800</small>
         </div>
-
-        <div class="card" id="app-card" hidden>
-          <div class="row grow">
-            <label for="add-url">URL</label>
-            <input id="add-url" placeholder="https://example.com/file.zip">
-            <label for="add-dir">目录</label>
-            <input id="add-dir" value="/downloads" style="flex:0 0 180px">
-            <button id="add-btn">添加任务</button>
-            <span class="src">falcon.task.create</span>
+        <button data-page="deploy"><svg><use href="#guide"/></svg>部署指南</button>
+      </aside>
+      <div class="content">
+        <section id="transfer">
+          <div class="flex heading">
+            <h1 id="taskTitle">下载任务</h1>
+            <span id="rate"></span>
+            <button class="action primary push" id="newTask">＋ 新建下载</button>
           </div>
-          <div class="msg muted" id="add-msg">已添加任务 3f2c9a1e</div>
-
-          <table style="margin-top:12px">
-            <thead><tr><th>任务</th><th>状态</th><th>进度</th><th>速度</th><th>操作</th></tr></thead>
-            <tbody id="task-body"></tbody>
-          </table>
-          <div class="stats" id="stats">全局：活跃 2 · 等待 1 · 已停止 3 · 速度 1.80 MB/s</div>
-
-          <div class="card nested">
-            <div class="row">
-              <label for="browse-src">位置</label>
-              <select id="browse-src" style="min-width:210px">
-                <option>下载目录</option>
-                <option>nas-pool1（webdav）</option>
-                <option>minio-backup（s3）</option>
-              </select>
-              <span class="muted" id="browse-path">/downloads/movies</span>
-              <button class="ghost" id="browse-up">上级</button>
-              <button class="ghost" id="browse-refresh">刷新</button>
-              <span class="err msg" id="browse-msg"></span>
-            </div>
-            <div class="msg muted"><span class="src">falcon.listDir / falcon.listStorages / falcon.listStorageDir</span></div>
-            <table style="margin-top:10px">
-              <thead><tr><th>名称</th><th>类型</th><th>大小</th><th>修改时间</th></tr></thead>
-              <tbody id="browse-body"></tbody>
-            </table>
+          <div class="tools flex">
+            <div class="flex" id="filters" role="group" aria-label="任务状态"></div>
+            <label class="flex push"><svg><use href="#search"/></svg><input type="search" id="query" aria-label="搜索任务" placeholder="搜索任务"></label>
           </div>
-
-          <div class="card nested">
-            <div class="row">
-              <label>设备配对</label>
-              <button id="pair-start">发起配对</button>
-              <button class="ghost" id="pair-cancel" hidden>取消配对</button>
-              <span class="pair-code" id="pair-code">7F3K-Q9D2</span>
-              <span class="muted" id="pair-state">等待对端确认 · 剩余 214s</span>
-              <span class="err msg" id="pair-msg"></span>
-            </div>
-            <div class="msg muted"><span class="src">falcon.pairStart / falcon.pairStatus / falcon.pairRemoveDevice</span></div>
-            <table style="margin-top:10px">
-              <thead><tr><th>已配对设备</th><th>配对时间</th><th>操作</th></tr></thead>
-              <tbody id="pair-body"></tbody>
-            </table>
+          <div id="headings" class="grid"><span>文件名 / 保存目录</span><span>进度</span><span>状态</span><span>操作</span></div>
+          <div id="items"></div>
+          <div class="empty" id="blank" hidden>
+            <svg><use href="#download"/></svg><h2></h2><p></p><button class="action"></button>
           </div>
-        </div>
-      </main>
-
-      <footer>由节点侧 Falcon Daemon 提供 · 页面不含口令，认证走 RPC token</footer>
+        </section>
+        <section id="files" hidden>
+          <div class="flex heading"><h1>文件浏览</h1><button class="action push" id="useDir">下载到此处</button></div>
+          <div class="flex tools">
+            <select id="source" aria-label="存储位置"><option value="local">下载目录</option><option value="shared">家庭共享 · WebDAV</option></select>
+            <button id="up">上一级</button><button class="push" id="refresh">↻ 刷新</button>
+          </div>
+          <div class="flex" id="crumbs" aria-label="当前目录"></div>
+          <div id="entries"></div>
+          <p class="note" id="fileNote" role="status"></p>
+        </section>
+        <section id="pair" hidden>
+          <div class="flex heading"><h1>设备配对</h1><button class="action primary push" id="startPair">＋ 配对设备</button></div>
+          <p class="note">在另一台设备的 Falcon 中输入配对码，确认后即可在这里管理该设备。</p>
+          <div id="session" hidden>
+            <small>演示配对码</small><strong id="code"></strong><p id="remaining"></p>
+            <div class="flex"><button class="action" id="cancelPair">取消配对</button><button class="action primary" id="approve">模拟对端确认</button></div>
+          </div>
+          <h2 id="pairedCount"></h2>
+          <div id="devicesList"></div>
+          <p id="pairNote" role="status"></p>
+        </section>
+        <section id="deploy" hidden>
+          <div class="flex heading"><h1>部署指南</h1><button class="action push" id="back"></button></div>
+          <p class="note">在飞牛 Docker 应用中使用 Compose 部署 Falcon。下面的步骤只演示配置，不会创建容器。</p>
+          <ol class="guide">
+            <li><h2>准备镜像与配置</h2><p>从仓库根目录构建镜像，将镜像导入 NAS 后，在 Docker → Compose 新建项目。使用仓库的 Compose 文件，导入本地镜像时移除 build 段。</p>
+              <pre>docker build -f apps/daemon/docker/Dockerfile -t falcon-daemon:local .</pre>
+              <a href="../../../apps/daemon/docker/docker-compose.yml" download>下载 Compose 模板 ↓</a>
+            </li>
+            <li><h2>核对目录与权限</h2><p>在项目环境中设置 FALCON_RPC_SECRET，并将 PUID、PGID 对应到拥有这两个目录的 NAS 用户和组。</p>
+              <div class="mapping"><span>NAS 项目目录</span><span>容器内路径</span><code>./downloads</code><code>/downloads</code><code>./config</code><code>/config</code></div>
+            </li>
+            <li><h2>启动后打开控制台</h2><p>映射端口 6800:6800，启动项目后在局域网内访问下方示例地址，换成你的 NAS 地址。</p>
+              <code>http://192.168.1.20:6800/web</code>
+            </li>
+          </ol>
+          <button class="action primary" id="finish"></button>
+        </section>
+      </div>
     </div>
+    <section class="auth" hidden>
+      <svg aria-hidden="true"><use href="#nas"/></svg>
+      <h1 id="authTitle"></h1>
+      <p id="message"></p>
+      <form id="login" autocomplete="off">
+        <label>RPC 口令<input type="password" id="token" required placeholder="请输入演示口令 falcon" autocomplete="new-password"></label>
+        <small>仅限演示，请勿输入真实口令。</small>
+        <p id="error" role="alert"></p>
+        <button class="action primary">连接 NAS</button>
+      </form>
+      <button class="action primary" id="retry">重新连接</button>
+      <button id="help">查看部署指南</button>
+    </section>
   </div>
-</section>
-
-<p class="legend">
-  控制台由 <code>apps/daemon/src/rpc/web_console_assets.cpp</code> 内嵌、经 <code>GET /web</code> 提供，2 秒轮询一次；
-  上表按钮语义与该文件一致：活动/等待任务给「暂停」，暂停/等待给「继续」，完成或失败的历史条目走
-  <code>falcon.history.remove</code>，活动任务「移除」= <code>falcon.task.cancel</code> + 清记录（列表上即消失）。
-  未连接时只显示口令卡（任务/浏览/配对整体隐藏），点「断开」回到该状态。
-</p>
-
-<script>
-(function () {
-  "use strict";
-
-  // ---- theme toggle ----
-  document.getElementById("mode-btn").addEventListener("click", function () {
-    var root = document.documentElement;
-    root.setAttribute("data-mode", root.getAttribute("data-mode") === "dark" ? "light" : "dark");
-  });
-
-  // ---- screen switching ----
-  var screens = ["deploy", "console"];
-  function show(which) {
-    screens.forEach(function (s) {
-      document.getElementById("screen-" + s).classList.toggle("active", s === which);
-    });
-  }
-  document.getElementById("to-deploy").addEventListener("click", function (e) { e.preventDefault(); show("deploy"); });
-  document.getElementById("to-connected").addEventListener("click", function (e) { e.preventDefault(); show("console"); });
-
-  // ---- helpers mirroring web_console_assets.cpp ----
-  function bytes(n) {
-    n = Number(n) || 0;
-    var u = ["B", "KB", "MB", "GB", "TB"], i = 0;
-    while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
-    return n.toFixed(n >= 100 || i === 0 ? 0 : 1) + " " + u[i];
-  }
-  function esc(s) {
-    var d = document.createElement("div");
-    d.textContent = s == null ? "" : String(s);
-    return d.innerHTML;
-  }
-
-  var tasks = [
-    { gid: "3f2c9a1e", name: "ubuntu-24.04-desktop-amd64.iso", dir: "/downloads/os",
-      status: "active", totalLength: 1819043840, completedLength: 734003200, downloadSpeed: 1887436 },
-    { gid: "7b81d0f4", name: "falcon-cli-macos.tar.xz", dir: "/downloads/releases",
-      status: "active", totalLength: 7340032, completedLength: 5242880, downloadSpeed: 696320 },
-    { gid: "9a04e2c7", name: "dataset-2026-12.parquet", dir: "/downloads/data",
-      status: "waiting", totalLength: 20971520, completedLength: 0, downloadSpeed: 0 },
-    { gid: "c1e5b8a0", name: "movie-2025-final.mkv", dir: "/downloads/movies",
-      status: "paused", totalLength: 9437184000, completedLength: 2684354560, downloadSpeed: 0 },
-    { gid: "d27f04c9", name: "bad-link.zip", dir: "/downloads",
-      status: "error", errorMessage: "404: file not found",
-      totalLength: 0, completedLength: 0, downloadSpeed: 0 }
-  ];
-
-  function statusText(t, status) {
-    var m = { active: "下载中", waiting: "等待中", paused: "已暂停",
-              complete: "已完成", error: "失败", removed: "已移除" };
-    var label = m[status] || status;
-    return status === "error" && t.errorMessage
-        ? '<span class="err">' + esc(label) + ": " + esc(t.errorMessage) + "</span>"
-        : esc(label);
-  }
-  function speedOf(t) {
-    return t.status === "active" ? bytes(t.downloadSpeed) + "/s" : "—";
-  }
-  function rowOf(t) {
-    var total = Number(t.totalLength) || 0;
-    var done = Number(t.completedLength) || 0;
-    var pct = total > 0 ? Math.round(done * 100 / total) : 0;
-    var row = "<tr>";
-    row += "<td><b>" + esc(t.name || t.gid) + "</b>"
-         + '<div class="muted">' + esc(t.gid) + "</div>"
-         + '<div class="muted">' + esc(t.dir || "") + "</div></td>";
-    row += "<td>" + statusText(t, t.status) + "</td>";
-    row += '<td><span class="bar"><i style="width:' + pct + '%"></i></span>'
-         + pct + '% <span class="muted">(' + bytes(done) + " / " + bytes(total) + ")</span></td>";
-    row += "<td>" + esc(speedOf(t)) + "</td>";
-    row += "<td>";
-    if (t.status === "active" || t.status === "waiting") {
-      row += '<button class="act ghost" data-a="pause" data-g="' + esc(t.gid) + '">暂停</button>';
-    }
-    if (t.status === "paused" || t.status === "waiting") {
-      row += '<button class="act ghost" data-a="unpause" data-g="' + esc(t.gid) + '">继续</button>';
-    }
-    if (t.status !== "removed") {
-      var stopped = (t.status === "complete" || t.status === "error") ? "1" : "0";
-      row += '<button class="act ghost" data-a="remove" data-stopped="' + stopped
-           + '" data-g="' + esc(t.gid) + '">移除</button>';
-    }
-    return row + "</td></tr>";
-  }
-
-  document.getElementById("task-body").innerHTML = tasks.length
-    ? tasks.map(rowOf).join("")
-    : '<tr><td colspan="5" class="muted">暂无任务</td></tr>';
-
-  // directory listing rows (renderBrowse)
-  var entries = [
-    { name: "os", type: "dir", size: 0, mtime: 0 },
-    { name: "releases", type: "dir", size: 0, mtime: 0 },
-    { name: "ubuntu-24.04-desktop-amd64.iso.part", type: "file", size: 734003200, mtime: 0 },
-    { name: "falcon-cli-macos.tar.xz", type: "file", size: 7340032, mtime: 0 },
-    { name: ".falcon-tmp", type: "dir", size: 0, mtime: 0 }
-  ];
-  document.getElementById("browse-body").innerHTML = entries.length
-    ? entries.map(function (e) {
-        var nameCell = e.type === "dir"
-          ? '<a href="#" class="dlink" data-d="' + esc(e.name) + '">' + esc(e.name) + "</a>"
-          : esc(e.name);
-        return "<tr><td>" + nameCell + "</td><td>" + (e.type === "dir" ? "目录" : "文件")
-             + "</td><td>" + (e.type === "dir" ? "—" : bytes(e.size))
-             + '</td><td class="muted">2026/12/28 09:41:36</td></tr>';
-      }).join("")
-    : '<tr><td colspan="4" class="muted">空目录</td></tr>';
-
-  // paired devices (renderPairing)
-  var devices = [
-    { name: "MacBook Air · 书房", id: "fb31…c9", paired_at: 0 },
-    { name: "iPhone · 客厅", id: "8a02…5d", paired_at: 0 }
-  ];
-  document.getElementById("pair-body").innerHTML = devices.length
-    ? devices.map(function (d) {
-        return "<tr><td><b>" + esc(d.name) + "</b><div class='muted'>" + esc(d.id)
-             + "</div></td><td class='muted'>2026/12/27 21:04:12</td>"
-             + '<td><button class="act ghost" data-p="' + esc(d.id) + '">移除</button></td></tr>';
-      }).join("")
-    : '<tr><td colspan="3" class="muted">暂无已配对设备</td></tr>';
-
-  // ---- connect / logout state machine ----
-  function connected(on) {
-    document.getElementById("login-card").hidden = on;
-    document.getElementById("app-card").hidden = !on;
-    document.getElementById("logout-btn").hidden = !on;
-    var state = document.getElementById("conn-state");
-    state.textContent = on ? "已连接" : "未连接";
-    state.className = "conn-state" + (on ? " ok" : "");
-  }
-  document.getElementById("connect-btn").addEventListener("click", function () {
-    connected(true);
-    document.getElementById("login-msg").textContent = "";
-  });
-  document.getElementById("logout-btn").addEventListener("click", function () { connected(false); });
-  document.getElementById("token").addEventListener("keydown", function (ev) {
-    if (ev.key === "Enter") connected(true);
-  });
-})();
-</script>
+</main>
+<dialog id="create">
+  <form id="add">
+    <h2>新建下载</h2>
+    <label>下载链接<input id="url" required placeholder="https:// 或 magnet:" maxlength="2048" autocomplete="off"></label>
+    <label>保存目录<input id="dir" required pattern="/.*" placeholder="/downloads"></label>
+    <p class="muted">填写容器内路径。默认的 /downloads 对应 NAS 项目中的 ./downloads。</p>
+    <div class="flex"><button type="button" class="action push" id="cancel">取消</button><button class="action primary">添加任务</button></div>
+  </form>
+</dialog>
+<dialog id="detail" aria-labelledby="detailTitle">
+  <form method="dialog">
+    <h2 id="detailTitle">任务详情</h2><dl></dl>
+    <button class="action primary push">关闭</button>
+  </form>
+</dialog>
+<dialog id="confirm">
+  <form method="dialog"><h2></h2><p></p><div class="flex"><button value="no" class="action push">取消</button><button value="yes" class="action primary">确认移除</button></div></form>
+</dialog>
+<script src="fnos.js"></script>
 </body>
 </html>

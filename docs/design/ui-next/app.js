@@ -43,14 +43,24 @@
 
   // 主题模式：light / dark / system（跟随系统深色偏好）
   var modePref = "light";
-  document.getElementById('routerConsole').onload = () => applyMode();
+  const consoles = document.querySelectorAll('.device-console');
+  for(const frame of consoles)frame.onload = () => applyMode();
+  function selectConsole(device) {
+    const selected = document.getElementById(device === 'fnos' ? 'fnosConsole' : 'routerConsole');
+    for(const frame of consoles)frame.hidden = frame !== selected;
+    document.getElementById('consoleTitle').textContent = selected.dataset.name+' · 离线预览';
+    document.getElementById('consoleLink').href = selected.getAttribute('src')+'?mode='+root.dataset.mode;
+  }
   var mediaDark = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
   function applyMode() {
     var effective = modePref === "system"
       ? (mediaDark && mediaDark.matches ? "dark" : "light")
       : modePref;
     root.setAttribute("data-mode", effective);
-    document.getElementById('routerConsole').contentWindow.postMessage({falconMode:effective},'*');
+    for(const frame of consoles){
+      frame.contentWindow.postMessage({falconMode:effective},'*');
+      if(!frame.hidden)document.getElementById('consoleLink').href = frame.getAttribute('src')+'?mode='+effective;
+    }
   }
   function setMode(mode) {
     modePref = mode;
@@ -712,7 +722,8 @@
   var NAV_ALIAS = { "catalog":"discovery", "resource":"discovery", "download-table": "download-card", "nas-web": "nas-nodes", "mcp-activity": "settings" };
   function navKeyFor(name) { return NAV_ALIAS[name] || name; }
 
-  function showScreen(name, fromNav) {
+  function showScreen(name, fromNav, device) {
+    if(name==='nas-web')selectConsole(device);
     if (!signedIn && privateScreens.has(name) && !(name==='profile' && catalog.isPublicProfile())) {
       name='login';
     }
@@ -1370,7 +1381,7 @@
   document.querySelectorAll("[data-go]").forEach(function (el) {
     el.addEventListener("click", function () {
       var name = el.getAttribute("data-go");
-      showScreen(name);
+      showScreen(name,true,el.dataset.device);
       // 若带 data-anchor，跳转后滚动到目标分区
       var anchor = el.getAttribute("data-anchor");
       if (anchor === "engines") selectGroup($("#engines"));
@@ -2122,7 +2133,7 @@
   updateAccountUI();
   previewCompleted();
   var initialScreen = params.get("screen");
-  showScreen(initialScreen==='seeding'?'uploading':initialScreen || view);
+  showScreen(initialScreen==='seeding'?'uploading':initialScreen || view,true,params.get('device'));
   const initialGroup=groups.find(g=>g.id&&g.id===params.get('anchor'));
   if(initialGroup)selectGroup(initialGroup);
   scenario.onchange();
