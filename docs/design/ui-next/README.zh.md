@@ -189,7 +189,7 @@
 
 - `openwrt.html` — **OpenWrt LuCI 原型**（逐行对照 `packaging/openwrt/` 的真实源码，见文件头注释）：左侧菜单「系统 → 服务 → Falcon 下载」两屏。**服务设置**复刻 CBI `model/cbi/falcon.lua` 的 11 个字段与全部默认值（启用服务 / RPC 监听地址 / RPC 端口 / RPC 密钥（password 不回显）/ 允许跨域 / 下载目录 `/mnt/downloads` / 任务数据库路径 `/etc/falcon/tasks.db` / 并发任务数 / 全局下载限速 / 启用 MCP 端点 / 日志文件）与「保存并应用 · 保存 · 复位」操作条；**传输面板**复刻 `view/falcon/status.htm`（服务状态 + 全局统计、添加下载、任务列表、最近日志，5 秒轮询）。每块带小标注指到背后的 UCI 键或 `falcon.task.*` 方法。
 - `fnos.html` — **fnOS (NAS) 原型**：两屏，均取自真实链路。**部署方式**取自 `apps/daemon/docker/README.md` + `docker-compose.yml`（Docker 应用 → Compose 粘贴 compose；端口 `6800:6800`；卷 `./config` + `./downloads`；`FALCON_RPC_SECRET` 必填、`PUID/PGID` 对齐宿主账号；`.fpk` 为 roadmap）；**控制台**是 daemon 内嵌 `GET /web` 页面（`web_console_assets.cpp`）在 NAS 浏览器里的原样呈现——口令卡 → 连接后任务表（活动给暂停、暂停/等待给继续、历史条目走 `falcon.history.remove`）/ 统计行 / 目录浏览（下载目录 + 已配置存储）/ 设备配对，2 秒轮询；「断开」回到未连接态。
-- `macos-menubar.html` — **macOS 菜单栏（NSStatusItem）原型**：桌面主原型只做了 Windows 系统托盘，此页补 macOS 端侧常驻入口。单击菜单栏图标展开 NSMenu（显示/隐藏主界面、新建下载 ⌘N、全部暂停、继续已暂停、展示传送码、悬浮速度窗三态子菜单、开机自动启动、设置 ⌘,、退出 ⌘Q）；图标状态（空闲/下载中进度环/已暂停/有完成，模板图像随菜单栏反白）；「在菜单栏显示速度」开关；macOS 与 Windows 托盘关键差异对照表（入口/交互/图标/菜单/开机自启/资源管理器入口/悬浮速度窗）。原 Windows 托盘屏末尾的「不出 macOS 图」备注已改为指向本页。
+- [macOS 菜单栏原型](macos-menubar.html) · [状态截图](previews/macos-menubar.png)。点击空闲、下载中、已暂停、已完成，检查顶栏鹰标、圆形进度环和角标。图标固定为 19 × 19，速度文字独立排布。单击鹰标打开菜单，暂停、继续和速度开关可操作，按 Esc 收起。其余菜单项仅演示入口。
 
 > NAS 端本期只做 fnOS；群晖 DSM / 威联通 QTS 等同类界面留待后续（它们同样走 `GET /web` 控制台 + Docker 镜像，结构可复用）。
 
