@@ -601,6 +601,27 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(PLUGCAT-006.PublisherSelfTest
                          PLUGCAT-006.PlatformMatrixClean
         PROPERTIES LABELS PLUGCAT-006)
+    add_test(NAME MED-024.ExampleSelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_media_modes.py"
+                self-test)
+    add_test(NAME MED-024.ExampleReportClean
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_media_modes.py"
+                check-report --report
+                "${CMAKE_CURRENT_SOURCE_DIR}/docs/performance/media-mode-comparison.json")
+    set_tests_properties(MED-024.ExampleSelfTest
+                         MED-024.ExampleReportClean
+        PROPERTIES LABELS MED-024)
+    if(FALCON_ENABLE_MEDIA AND FALCON_BUILD_EXAMPLES)
+        add_test(NAME MED-024.ExampleDemoRun
+            COMMAND ${Python3_EXECUTABLE}
+                    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_media_modes.py"
+                    run-demo --demo $<TARGET_FILE:media_modes_demo>
+                    --output "${CMAKE_CURRENT_BINARY_DIR}/media-mode-comparison.json"
+                    --platform local --commit local)
+        set_tests_properties(MED-024.ExampleDemoRun PROPERTIES LABELS MED-024)
+    endif()
     add_test(NAME SDK-001.PublicHeaderSelfTest
         COMMAND ${Python3_EXECUTABLE}
                 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_public_headers.py"

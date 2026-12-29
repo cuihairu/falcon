@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "task": "MED-024",
+  "platform": "windows-x86_64",
+  "commit": "local",
+  "measured_at": "2026-12-29T22:41:59Z",
+  "profiles": [
+    {
+      "profile": "video",
+      "total_bytes": 32768,
+      "chunk_count": 8,
+      "modes": [
+        {
+          "mode": "direct",
+          "upstream_requests": 16,
+          "upstream_bytes": 65536,
+          "cache_hit_bytes": 0,
+          "swarm_bytes": 0,
+          "coalesced_waiters": 0,
+          "cross_app_denials": 0,
+          "quota_used_bytes": 0
+        },
+        {
+          "mode": "cache",
+          "upstream_requests": 8,
+          "upstream_bytes": 32768,
+          "cache_hit_bytes": 32768,
+          "swarm_bytes": 0,
+          "coalesced_waiters": 0,
+          "cross_app_denials": 0,
+          "quota_used_bytes": 32768
+        },
+        {
+          "mode": "swarm",
+          "upstream_requests": 8,
+          "upstream_bytes": 32768,
+          "cache_hit_bytes": 0,
+          "swarm_bytes": 32768,
+          "coalesced_waiters": 8,
+          "cross_app_denials": 1,
+          "quota_used_bytes": 0
+        }
+      ]
+    },
+    {
+      "profile": "music",
+      "total_bytes": 8192,
+      "chunk_count": 4,
+      "modes": [
+        {
+          "mode": "direct",
+          "upstream_requests": 8,
+          "upstream_bytes": 16384,
+          "cache_hit_bytes": 0,
+          "swarm_bytes": 0,
+          "coalesced_waiters": 0,
+          "cross_app_denials": 0,
+          "quota_used_bytes": 0
+        },
+        {
+          "mode": "cache",
+          "upstream_requests": 4,
+          "upstream_bytes": 8192,
+          "cache_hit_bytes": 8192,
+          "swarm_bytes": 0,
+          "coalesced_waiters": 0,
+          "cross_app_denials": 0,
+          "quota_used_bytes": 8192
+        },
+        {
+          "mode": "swarm",
+          "upstream_requests": 4,
+          "upstream_bytes": 8192,
+          "cache_hit_bytes": 0,
+          "swarm_bytes": 8192,
+          "coalesced_waiters": 4,
+          "cross_app_denials": 1,
+          "quota_used_bytes": 0
+        }
+      ]
+    }
+  ]
+}

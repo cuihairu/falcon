@@ -192,4 +192,8 @@
 
 `falcon/media/private_swarm_isolation.hpp` 新增 `PrivateSwarmIsolationGate`：按精确 `(tenant, app, swarm)` 作用域与十六进制编码隔离键登记/解析已验证分块公告，公告须经 MED-001 `may_announce_chunk()` 与 MED-007 `check_share()`，解析须经 MED-007 `check_read()`；同摘要跨应用、跨租户、跨 Swarm 均返回 `no_scoped_source`，同 `(tenant, swarm)` 节点不得绑定两个应用。验证：`libs/media/tests/unit/private_swarm_isolation_test.cpp` 8/8（`MED-023` 标签），媒体开启构建联合 119/119 通过。契约与诚实边界见 `docs/design/private-swarm-isolation.zh.md`。
 
+## MED-024 独立视频与音乐集成示例（2026-12-30）
+
+`examples/media_playback_modes/media_modes_demo.cpp` 与 `scripts/verify_media_modes.py` 提供直连、已验证缓存回放、按应用作用域隔离的 Swarm 协作三种模式的确定性对比，覆盖 video 与 music 两个 profile；实测 Windows 报告见 `docs/performance/media-mode-comparison.json`。验证：`ctest -L MED-024` 3/3（自测 allow 1/1、forbid 6/6、示例运行与报告守卫）。契约与诚实边界见 `docs/design/media-playback-modes-example.zh.md`。
+
 执行状态见[媒体专项](../../todo.md#媒体与内容分发规划)。最小验证以获准的普通 HTTP 点播文件为范围，直播、系统后台传输和跨应用共享分别验收。

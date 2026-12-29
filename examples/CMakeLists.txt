@@ -80,6 +80,23 @@ target_link_libraries(sdk_mobile_capabilities PRIVATE Falcon::download)
 target_compile_features(sdk_mobile_capabilities PRIVATE cxx_std_17)
 falcon_write_sdk_link_closure(sdk_mobile_capabilities)
 
+# MED-024: independent video/music integration example comparing direct,
+# cached and collaborative (app-scoped Swarm) delivery modes.
+if(TARGET Falcon::media)
+    add_executable(media_modes_demo media_playback_modes/media_modes_demo.cpp)
+    target_link_libraries(media_modes_demo PRIVATE Falcon::media)
+    target_compile_features(media_modes_demo PRIVATE cxx_std_17)
+    if(MSVC)
+        target_compile_options(media_modes_demo PRIVATE /W4)
+    else()
+        target_compile_options(media_modes_demo PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    install(TARGETS media_modes_demo
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+        COMPONENT examples
+    )
+endif()
+
 # Install examples
 install(TARGETS simple_download test_http_download aria2_style_download
         sdk_c_abi_example sdk_minimal_http sdk_mobile_capabilities
