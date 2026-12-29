@@ -343,6 +343,14 @@ add_test_compile_options(falcon_device_authorization_tests)
 add_test_includes(falcon_device_authorization_tests)
 gtest_discover_tests(falcon_device_authorization_tests PROPERTIES LABELS SDK-016)
 
+add_executable(falcon_content_authorization_tests
+    unit/content_authorization_test.cpp
+)
+target_link_libraries(falcon_content_authorization_tests PRIVATE falcon_core GTest::gtest_main)
+add_test_compile_options(falcon_content_authorization_tests)
+add_test_includes(falcon_content_authorization_tests)
+gtest_discover_tests(falcon_content_authorization_tests PROPERTIES LABELS SDK-017)
+
 if(FALCON_ENABLE_HOST_SQLITE AND TARGET falcon_host_sqlite_store)
     add_executable(falcon_sqlite_host_task_store_tests
         unit/sqlite_host_task_store_test.cpp
