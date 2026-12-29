@@ -271,6 +271,14 @@ add_test_compile_options(falcon_execution_backend_tests)
 add_test_includes(falcon_execution_backend_tests)
 gtest_discover_tests(falcon_execution_backend_tests PROPERTIES LABELS MOB-002)
 
+add_executable(falcon_external_task_link_tests
+    unit/external_task_link_test.cpp
+)
+target_link_libraries(falcon_external_task_link_tests PRIVATE falcon_core GTest::gtest_main)
+add_test_compile_options(falcon_external_task_link_tests)
+add_test_includes(falcon_external_task_link_tests)
+gtest_discover_tests(falcon_external_task_link_tests PROPERTIES LABELS MOB-003)
+
 gtest_discover_tests(falcon_core_tests
     TEST_FILTER "NativeRegistryFactory104jTest.*"
     PROPERTIES LABELS DLC-104j)
