@@ -263,6 +263,14 @@ add_test_compile_options(falcon_output_committer_tests)
 add_test_includes(falcon_output_committer_tests)
 gtest_discover_tests(falcon_output_committer_tests PROPERTIES LABELS DLC-045)
 
+add_executable(falcon_execution_backend_tests
+    unit/execution_backend_test.cpp
+)
+target_link_libraries(falcon_execution_backend_tests PRIVATE falcon_core GTest::gtest_main)
+add_test_compile_options(falcon_execution_backend_tests)
+add_test_includes(falcon_execution_backend_tests)
+gtest_discover_tests(falcon_execution_backend_tests PROPERTIES LABELS MOB-002)
+
 gtest_discover_tests(falcon_core_tests
     TEST_FILTER "NativeRegistryFactory104jTest.*"
     PROPERTIES LABELS DLC-104j)
