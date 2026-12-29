@@ -131,6 +131,7 @@ struct BlockingWriteState {
     std::condition_variable changed;
     bool write_started = false;
     bool release_write = false;
+    bool publish_inside = false;
     std::atomic<int> executions{0};
     std::vector<TaskGeneration> generations;
 };
@@ -156,11 +157,12 @@ public:
         }
 
         if (run_number == 1) {
-            writes.write([state = state_] {
+            writes.write([state = state_, &events] {
                 std::unique_lock<std::mutex> lock(state->mutex);
                 state->write_started = true;
                 state->changed.notify_all();
                 state->changed.wait(lock, [&] { return state->release_write; });
+                if (state->publish_inside) events.emit(TransferEventKind::Completed, 1, 1);
             });
         }
 
@@ -309,6 +311,32 @@ TEST(TaskManagerTransferSessionTest, SessionExceptionUsesTheSameFailureEventPath
     EXPECT_EQ(task->status(), TaskStatus::Failed);
     EXPECT_EQ(task->error_message(), "session failure");
     EXPECT_EQ(task->downloaded_bytes(), 8U);
+}
+
+TEST(TaskManagerTransferSessionTest, ShutdownPreservesCompletionInsideWriteBarrier) {
+    TaskManagerConfig config;
+    config.cleanup_interval = std::chrono::seconds{0};
+    TaskManager manager(config);
+    manager.start();
+    auto state = std::make_shared<BlockingWriteState>();
+    state->publish_inside = true;
+    auto task = std::make_shared<DownloadTask>(33, "memory://publish", DownloadOptions{});
+    task->set_handler(std::make_shared<BlockingWriteHandler>(state, false));
+    ASSERT_EQ(manager.add_task(task), 33U);
+    ASSERT_TRUE(manager.start_task(33));
+    {
+        std::unique_lock<std::mutex> lock(state->mutex);
+        EXPECT_TRUE(state->changed.wait_for(lock, std::chrono::seconds{2},
+                                            [&] { return state->write_started; }));
+    }
+    EXPECT_FALSE(manager.drain_for_shutdown(std::chrono::milliseconds{10}).empty());
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        state->release_write = true;
+    }
+    state->changed.notify_all();
+    EXPECT_TRUE(manager.drain_for_shutdown(std::chrono::seconds{2}).empty());
+    EXPECT_EQ(task->status(), TaskStatus::Completed);
 }
 
 TEST(TaskManagerTransferSessionTest, PauseDrainsWritesAndResumeStartsANewGeneration) {

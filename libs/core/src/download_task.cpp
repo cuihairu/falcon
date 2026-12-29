@@ -70,6 +70,12 @@ bool DownloadTask::is_finished() const noexcept {
            s == TaskStatus::Cancelled;
 }
 
+void DownloadTask::request_pause() noexcept {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (write_barrier_) write_barrier_->close_for_pause();
+    pause_requested_.store(true);
+}
+
 bool DownloadTask::pause() {
     TaskStatus current = status_.load();
     if (current != TaskStatus::Downloading && current != TaskStatus::Preparing && current != TaskStatus::Pending) {
@@ -120,7 +126,12 @@ bool DownloadTask::resume() {
     pause_requested_.store(false);
 
     if (handler_) {
-        handler_->resume(shared_from_this(), listener_);
+        std::shared_ptr<IEventListener> listener;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            listener = listener_;
+        }
+        handler_->resume(shared_from_this(), listener.get());
     } else {
         // No handler, directly set status back to downloading
         set_status(TaskStatus::Downloading);
@@ -194,7 +205,12 @@ std::shared_ptr<IProtocolHandler> DownloadTask::get_handler() const {
 
 void DownloadTask::set_listener(IEventListener* listener) {
     std::lock_guard<std::mutex> lock(mutex_);
-    listener_ = listener;
+    listener_ = std::shared_ptr<IEventListener>(std::shared_ptr<void>{}, listener);
+}
+
+void DownloadTask::set_scoped_listener(std::shared_ptr<IEventListener> listener) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    listener_ = std::move(listener);
 }
 
 void DownloadTask::set_status(TaskStatus new_status) {
@@ -203,7 +219,7 @@ void DownloadTask::set_status(TaskStatus new_status) {
 
 bool DownloadTask::set_status(TaskGeneration generation, TaskStatus new_status) {
     TaskStatus old_status;
-    IEventListener* listener = nullptr;
+    std::shared_ptr<IEventListener> listener;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (generation != generation_) return false;
@@ -238,7 +254,7 @@ bool DownloadTask::set_status(TaskGeneration generation, TaskStatus new_status) 
 
 void DownloadTask::update_progress(Bytes downloaded, Bytes total,
                                    BytesPerSecond speed) {
-    IEventListener* listener = nullptr;
+    std::shared_ptr<IEventListener> listener;
     bool notify = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -262,7 +278,7 @@ void DownloadTask::update_progress(Bytes downloaded, Bytes total,
 
 bool DownloadTask::update_progress(TaskGeneration generation, Bytes downloaded,
                                    Bytes total, BytesPerSecond speed) {
-    IEventListener* listener = nullptr;
+    std::shared_ptr<IEventListener> listener;
     bool notify = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -294,14 +310,15 @@ bool DownloadTask::update_progress(TaskGeneration generation, Bytes downloaded,
 }
 
 void DownloadTask::set_file_info(const FileInfo& info) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    file_info_ = info;
-    total_bytes_.store(info.total_size);
-    ++revision_;
-
-    if (listener_) {
-        listener_->on_file_info(id_, info);
+    std::shared_ptr<IEventListener> listener;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        file_info_ = info;
+        total_bytes_.store(info.total_size);
+        ++revision_;
+        listener = listener_;
     }
+    if (listener) listener->on_file_info(id_, info);
 }
 
 void DownloadTask::set_output_path(const std::string& path) {
@@ -320,7 +337,7 @@ bool DownloadTask::set_output_path(TaskGeneration generation, const std::string&
 }
 
 void DownloadTask::set_error(const std::string& message) {
-    IEventListener* listener = nullptr;
+    std::shared_ptr<IEventListener> listener;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         error_message_ = message;
@@ -332,7 +349,7 @@ void DownloadTask::set_error(const std::string& message) {
 }
 
 bool DownloadTask::set_error(TaskGeneration generation, const std::string& message) {
-    IEventListener* listener = nullptr;
+    std::shared_ptr<IEventListener> listener;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (generation != generation_ || between_attempts_ || status_.load() == TaskStatus::Paused ||
@@ -348,7 +365,7 @@ bool DownloadTask::set_error(TaskGeneration generation, const std::string& messa
 
 bool DownloadTask::apply_pause_if_requested(TaskGeneration generation) {
     TaskStatus old_status;
-    IEventListener* listener = nullptr;
+    std::shared_ptr<IEventListener> listener;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (generation != generation_ || !pause_requested_.load() ||
@@ -368,7 +385,7 @@ bool DownloadTask::apply_pause_if_requested(TaskGeneration generation) {
 
 bool DownloadTask::prepare_restart_from_pause() {
     TaskStatus old_status;
-    IEventListener* listener = nullptr;
+    std::shared_ptr<IEventListener> listener;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (status_.load() != TaskStatus::Paused) return false;
@@ -401,7 +418,7 @@ TaskGeneration DownloadTask::begin_attempt() {
 }
 
 bool DownloadTask::begin_scheduled_attempt(TaskGeneration& generation) {
-    IEventListener* listener = nullptr;
+    std::shared_ptr<IEventListener> listener;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (status_ != TaskStatus::Pending || cancel_requested_ ||

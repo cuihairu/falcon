@@ -210,6 +210,16 @@ public:
         return true;
     }
 
+    void close_for_pause() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        closed_ = true;
+    }
+
+    bool publishing() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return active_writes_ != 0;
+    }
+
     void pause_and_wait() {
         std::unique_lock<std::mutex> lock(mutex_);
         if (!cancelled_) closed_ = true;

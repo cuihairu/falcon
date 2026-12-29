@@ -926,7 +926,9 @@ private:
                             return false;
                         if (task->cancellation_requested() &&
                             event.kind != TransferEventKind::Cancelled) return false;
-                        if (task->pause_requested() &&
+                        // A pause closes admission, but an already admitted
+                        // publication must still be able to commit its terminal event.
+                        if (task->pause_requested() && !writes->publishing() &&
                             (event.kind == TransferEventKind::Progress ||
                              event.kind == TransferEventKind::Telemetry ||
                              event.kind == TransferEventKind::Verification ||

@@ -176,7 +176,7 @@ public:
     [[nodiscard]] bool is_finished() const noexcept;
     [[nodiscard]] bool cancellation_requested() const noexcept { return cancel_requested_.load(); }
     [[nodiscard]] bool pause_requested() const noexcept { return pause_requested_.load(); }
-    void request_pause() noexcept { pause_requested_.store(true); }
+    void request_pause() noexcept;
     /// Atomically performs still-pause-requested and generation unchanged -> set Paused (DLC-104i guard against old generation overwriting new Pending)
     bool apply_pause_if_requested(TaskGeneration generation);
     /// Atomically performs Paused -> Pending and clears pause_requested (DLC-104i fast resume)
@@ -230,6 +230,7 @@ public:
 
     /// Set event listener
     void set_listener(IEventListener* listener);
+    void set_scoped_listener(std::shared_ptr<IEventListener> listener);
 
     /// Bind before publishing a new task to its host.
     void bind_checkpoint_sink(const std::shared_ptr<ITaskCheckpointSink>& sink,
@@ -315,7 +316,7 @@ private:
 
     std::shared_ptr<IProtocolHandler> handler_;
     std::shared_ptr<TransferWriteBarrier> write_barrier_;
-    IEventListener* listener_ = nullptr;
+    std::shared_ptr<IEventListener> listener_;
 
     mutable std::mutex mutex_;
     std::condition_variable cv_;

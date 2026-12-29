@@ -9,6 +9,7 @@
 #include <falcon/event_listener.hpp>
 
 #include <mutex>
+#include <future>
 #include <vector>
 
 namespace falcon::detail {
@@ -23,6 +24,9 @@ public:
     std::size_t tracked_count() const;
 
 private:
+    // Every callback copies an alias of this lease under the task mutex.
+    std::shared_ptr<void> lease_;
+    std::future<void> drained_;
     mutable std::mutex mutex_;
     std::vector<std::weak_ptr<DownloadTask>> bound_tasks_;
 };

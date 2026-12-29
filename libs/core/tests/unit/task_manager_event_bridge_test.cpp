@@ -149,6 +149,26 @@ TEST(TaskManagerEventBridgeTest, ForwardsProgressErrorAndFileInfoOnlyWhileDispat
     dispatcher.remove_listener(&listener);
 }
 
+TEST(TaskListenerRegistryTest, DetachWaitsForCallbackAlreadyInFlight) {
+    struct Blocking final : RecordingListener {
+        std::promise<void> entered, release;
+        void on_error(falcon::TaskId, const std::string&) override {
+            entered.set_value();
+            release.get_future().wait_for(std::chrono::seconds(3));
+        }
+    } listener;
+    falcon::detail::TaskListenerRegistry registry;
+    auto task = make_task(22);
+    registry.attach(&listener, task);
+    auto notify = std::async(std::launch::async, [&] { task->set_error("error"); });
+    ASSERT_EQ(listener.entered.get_future().wait_for(std::chrono::seconds(2)), std::future_status::ready);
+    auto detach = std::async(std::launch::async, [&] { registry.detach_all(); });
+    EXPECT_EQ(detach.wait_for(std::chrono::milliseconds(50)), std::future_status::timeout);
+    listener.release.set_value();
+    notify.get();
+    detach.get();
+}
+
 TEST(TaskListenerRegistryTest, DetachAllPreventsLateCallbacksAndTracksWeakTasks) {
     falcon::detail::TaskListenerRegistry registry;
     RecordingListener listener;
