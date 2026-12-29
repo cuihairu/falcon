@@ -60,6 +60,7 @@ add_library(falcon_core
     src/trust_profile.cpp
     src/tenant_quota_ledger.cpp
     src/provider_isolation.cpp
+    src/developer_console.cpp
     src/session_roles.cpp
     src/bandwidth_budget.cpp
     src/data_flow_budget.cpp

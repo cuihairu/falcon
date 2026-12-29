@@ -385,6 +385,14 @@ gtest_discover_tests(falcon_provider_isolation_tests
     PROPERTIES LABELS PLUGCAT-009
     ENVIRONMENT "FALCON_IPC_CHILD_EXE=$<TARGET_FILE:falcon_provider_isolation_tests>")
 
+add_executable(falcon_developer_console_tests
+    unit/developer_console_test.cpp
+)
+target_link_libraries(falcon_developer_console_tests PRIVATE falcon_core GTest::gtest_main)
+add_test_compile_options(falcon_developer_console_tests)
+add_test_includes(falcon_developer_console_tests)
+gtest_discover_tests(falcon_developer_console_tests PROPERTIES LABELS SDK-020)
+
 if(FALCON_ENABLE_HOST_SQLITE AND TARGET falcon_host_sqlite_store)
     add_executable(falcon_sqlite_host_task_store_tests
         unit/sqlite_host_task_store_test.cpp
