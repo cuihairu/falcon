@@ -9,7 +9,7 @@ else()
     set(FALCON_DOWNLOAD_EXPORT_SET FalconTargets)
 endif()
 
-add_library(falcon_download src/download.cpp)
+add_library(falcon_download src/download.cpp src/sdk_abi.cpp)
 add_library(Falcon::download ALIAS falcon_download)
 set_target_properties(falcon_download PROPERTIES EXPORT_NAME download)
 target_include_directories(falcon_download
@@ -19,6 +19,12 @@ target_include_directories(falcon_download
 )
 target_compile_features(falcon_download PUBLIC cxx_std_17)
 target_link_libraries(falcon_download PUBLIC Falcon::core Falcon::protocols)
+
+# MOB-006: shared builds export the C ABI symbols explicitly; static builds
+# keep FALCON_SDK_API empty so no dllimport is required by C consumers.
+if(BUILD_SHARED_LIBS)
+    target_compile_definitions(falcon_download PUBLIC FALCON_SDK_SHARED PRIVATE FALCON_SDK_BUILDING)
+endif()
 
 include(GNUInstallDirs)
 install(TARGETS falcon_download

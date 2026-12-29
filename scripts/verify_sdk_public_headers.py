@@ -20,6 +20,7 @@ import tempfile
 from pathlib import Path
 
 PUBLIC_HEADERS = (
+    "falcon/abi/sdk_abi.h",
     "falcon/capability_query.hpp",
     "falcon/download.hpp",
     "falcon/download_engine.hpp",

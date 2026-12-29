@@ -251,6 +251,11 @@ if(FALCON_BUILD_TESTS)
         target_link_libraries(falconnects_collaboration_tests PRIVATE Falcon::connects GTest::gtest_main)
         gtest_discover_tests(falconnects_collaboration_tests PROPERTIES LABELS DLC-094)
 
+        add_executable(falcon_sdk_c_abi_tests
+            libs/download/tests/sdk_c_abi_test.cpp)
+        target_link_libraries(falcon_sdk_c_abi_tests PRIVATE Falcon::download GTest::gtest_main)
+        gtest_discover_tests(falcon_sdk_c_abi_tests PROPERTIES LABELS MOB-006)
+
         add_executable(falcon_download_tests
             libs/download/tests/default_download_test.cpp
             libs/download/tests/output_factory_test.cpp
@@ -606,6 +611,17 @@ if(Python3_Interpreter_FOUND)
                          SDK-010.ApiBaselineClean
                          SDK-010.LegacyExamplesCompile
         PROPERTIES LABELS SDK-010)
+    add_test(NAME MOB-006.CAbiSelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_c_abi.py"
+                --self-test)
+    add_test(NAME MOB-006.CAbiStaticGuards
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_c_abi.py"
+                --repo "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(MOB-006.CAbiSelfTest
+                         MOB-006.CAbiStaticGuards
+        PROPERTIES LABELS MOB-006)
     add_test(NAME SDK-006.DisabledModuleSelfTest
         COMMAND ${Python3_EXECUTABLE}
                 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_disabled_modules.py"
@@ -658,7 +674,16 @@ endif()
 
 # 示例代码（可选）
 if(FALCON_BUILD_EXAMPLES)
+    enable_language(C)
     add_subdirectory(examples)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME MOB-006.CAbiRuntime
+            COMMAND ${Python3_EXECUTABLE}
+                    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_c_abi.py"
+                    --run-example $<TARGET_FILE:sdk_c_abi_example>
+                    --work-dir "${CMAKE_CURRENT_BINARY_DIR}/mob006-runtime")
+        set_tests_properties(MOB-006.CAbiRuntime PROPERTIES LABELS MOB-006)
+    endif()
 endif()
 
 # ============================================================================

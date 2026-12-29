@@ -27,7 +27,7 @@ target_link_libraries(sdk_minimal_http PRIVATE Falcon::download)
 - 设备互联与账号目标（`falcon_connects`、`falcon_account_device_client`、`falcon_swarm_client`）
 - 任务文件与资源/市场目标（`falcon_task_files`、`falcon_drives`）
 
-公共 API 的版本兼容规则（允许追加、禁止删除或改签名、基线比对与历史示例编译回归）见 [SDK API 兼容规则](sdk-api-compatibility.zh.md)；实例配置的未知字段、冲突与缺失依赖诊断见 [SDK 实例配置与诊断](sdk-instance-config.zh.md)；逐层能力查询与任务准入见 [SDK 分层能力查询](sdk-capability-query.zh.md)；禁用模块的零活动验证见 [禁用模块隔离](sdk-disabled-module-isolation.zh.md)；官方网络阻断与自有源下载见 [阻断官方网络](sdk-official-network-blocked.zh.md)；发现/下载/公告/上传角色分离见 [会话角色分离](sdk-session-roles.zh.md)；多实例隔离见 [多实例配置隔离](sdk-multi-instance-isolation.zh.md)；CLI/daemon/桌面三入口同用例验收见 [统一下载契约](sdk-unified-download-contract.zh.md)；移动端最小与扩展协议构建配置见 [移动端协议配置](sdk-mobile-protocol-configs.zh.md)；包体积、冷启动、内存与传输基准见 [SDK 构建组合基准](sdk-build-benchmarks.zh.md)。
+公共 API 的版本兼容规则（允许追加、禁止删除或改签名、基线比对与历史示例编译回归）见 [SDK API 兼容规则](sdk-api-compatibility.zh.md)；实例配置的未知字段、冲突与缺失依赖诊断见 [SDK 实例配置与诊断](sdk-instance-config.zh.md)；逐层能力查询与任务准入见 [SDK 分层能力查询](sdk-capability-query.zh.md)；禁用模块的零活动验证见 [禁用模块隔离](sdk-disabled-module-isolation.zh.md)；官方网络阻断与自有源下载见 [阻断官方网络](sdk-official-network-blocked.zh.md)；发现/下载/公告/上传角色分离见 [会话角色分离](sdk-session-roles.zh.md)；多实例隔离见 [多实例配置隔离](sdk-multi-instance-isolation.zh.md)；CLI/daemon/桌面三入口同用例验收见 [统一下载契约](sdk-unified-download-contract.zh.md)；移动端最小与扩展协议构建配置见 [移动端协议配置](sdk-mobile-protocol-configs.zh.md)；包体积、冷启动、内存与传输基准见 [SDK 构建组合基准](sdk-build-benchmarks.zh.md)；版本化 C11 ABI 契约见 [版本化 C ABI](sdk-c-abi.zh.md)。
 
 自动守卫：
 
@@ -96,5 +96,6 @@ python3 scripts/verify_sdk_minimal_consumer.py --closure <consumer-build>/sdk_li
 ## 5. 未决与后续
 
 - 交叉编译工具链（Android NDK / Xcode / HarmonyOS SDK）与真机验证属于 MOB-011/012/013，本机不具备环境，保持“未验证”。
-- 版本化 C ABI（MOB-006）与移动端执行后端（MOB-002/003）尚未完成；本页仅约束现有 C++ 公共下载 API 的依赖边界。
+- 版本化 C ABI（MOB-006）已交付，契约、结构体演进、UTF-8、内存所有权与回调注销规则见 `docs/design/sdk-c-abi.zh.md`；移动端执行后端（MOB-002/003）尚未完成。
+- 本页的公共头白名单新增 `<falcon/abi/sdk_abi.h>`，其消费侧链接闭包与最小 SDK 一致（仅 `Falcon::download` 闭包，不含 Qt/Daemon/RPC）。
 - 平台最低系统版本为拟定基线，待各端工具链就绪后以实测结果修订。
