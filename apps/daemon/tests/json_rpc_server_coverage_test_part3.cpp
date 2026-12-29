@@ -84,9 +84,9 @@ TEST_F(JsonRpcCoverageTest, GlobalOptionValueParseExceptionPath) {
 }
 
 /// HTTP 层解析容错的参数变体（分支覆盖批次 A9）：缺 Content-Length 头
-/// → parse_content_length 走「头不存在返回 nullopt」侧（非数字值走
-/// catch 侧，由 GarbageContentLengthFallsBackToZero 覆盖），body 按
-/// 0 字节 → JSON 解析空串 → -32700
+/// → parse_content_length 走「头不存在返回 nullopt」侧，body 按 0 字节
+/// → JSON 解析空串 → -32700；非数字值走 catch 侧，由
+/// GarbageContentLengthGetsNoResponse 覆盖（帧长非法，直接拒绝不回响应）
 TEST_F(JsonRpcCoverageTest, ContentLengthMissingHeaderParsesAsEmptyBody) {
     start_server();
     auto resp = raw_request(port(),

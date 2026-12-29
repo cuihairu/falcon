@@ -231,7 +231,7 @@ TEST_F(JsonRpcCoverageTest, TruncatedBodyGetsNoResponse) {
     }
 }
 
-TEST_F(JsonRpcCoverageTest, GarbageContentLengthFallsBackToZero) {
+TEST_F(JsonRpcCoverageTest, GarbageContentLengthGetsNoResponse) {
     start_server();
     json req = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "falcon.daemon.version"}, {"params", json::array()}};
     const std::string body = req.dump();
@@ -240,13 +240,12 @@ TEST_F(JsonRpcCoverageTest, GarbageContentLengthFallsBackToZero) {
     http += "Content-Length: not-a-number\r\n\r\n";
     http += body;
 
+    // An unparseable Content-Length makes the HTTP framing invalid; the server
+    // drops the connection instead of treating the body as empty.
     auto resp = raw_request(port(), http);
-    ASSERT_TRUE(resp.has_value());
-    auto body_out = extract_body(*resp);
-    ASSERT_TRUE(body_out.has_value());
-    auto parsed = json::parse(*body_out);
-    // Body was ignored (content length unparseable -> 0) -> empty body -> parse error.
-    EXPECT_EQ(parsed["error"]["code"], -32700);
+    if (resp.has_value()) {
+        EXPECT_EQ(resp->size(), std::size_t{0});
+    }
 }
 
 TEST_F(JsonRpcCoverageTest, ResponseIncludesServerHeaders) {
