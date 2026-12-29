@@ -24,7 +24,8 @@
 | [下载列表](index.html?screen=download-table&mode=dark) | 勾选一个下载中和一个失败任务，切换卡片后暂停所选。点击红色错误说明，可切换超时、磁盘不足、认证失效三种场景。 |
 | [资源站](index.html?screen=settings&anchor=engines) | 关闭最后一个站点，返回搜索页查看引导。展开高级配置可模拟读写失败，或移除、重新添加预置站点。站点改动会保存在当前浏览器中。 |
 | [已完成](index.html?screen=completed) 和 [我的资源](index.html?screen=my-library) | 比较两个同名 ZIP 的目录，打开文件夹预览并复制路径。点「•••」可查看详情或进入模拟发布。 |
-| [关于与更新](index.html?screen=settings&anchor=aboutSettings) · [截图](previews/about.png) | 复制桌面端、核心、Qt 运行库版本及平台。展开「更多组件版本与许可」查看示例依赖。协议链接打开 GitHub，检查更新仅在本地模拟。 |
+| [软件更新](index.html?screen=settings&anchor=updateSettings) · [截图](previews/updates.png) | 手动检查更新，切换渠道后核对提示。关闭自动检查会禁用检测周期。检查结果仅在本地模拟。 |
+| [关于 Falcon](index.html?screen=settings&anchor=aboutSettings) · [截图](previews/about.png) | 复制桌面端、核心、Qt 运行库版本及平台。展开「更多组件版本与许可」查看示例依赖。协议链接打开 GitHub。 |
 | [网络连接](index.html?screen=settings&anchor=connectionSettings) 和 [AI 与 MCP](index.html?screen=settings&anchor=aiMcpSettings) | 切换手动代理检查草稿。选「访问令牌未配置」跳转网络设置，填入模拟值后返回。放大 JSON 并复制模板，检查不含行号和输入的密钥。 |
 | [新建下载](index.html?screen=add-task) | 修改高级选项后折叠，查看已改项数。创建任务后点文件名核对进度与保存路径。 |
 
@@ -93,7 +94,7 @@
 | 4 | 资源搜索 / 资源嗅探 | 「发现与空间」下并列的两个二级入口：资源搜索保留关键词 + 大小筛选 + 相关度排序 + 一键下载（已启用资源站默认折叠为图标）、「公开资源与用户」与「管理资源站」；资源嗅探展示浏览器扩展发送的本机记录，支持筛选、打开、重试、清理与清空 |
 | 5 | 云盘空间 | S3/COS 与 NAS 连接卡、文件列表 |
 | 6 | 回收站 | 7 天保留期、还原/彻底删除 |
-| 7 | 偏好设置 | 6 组共 15 个入口，支持按内容搜索。具体分组见[桌面体验改进与验收](qt-ux-plan.zh.md#ui-ux-004)。资源站自动保存，手动代理与后台服务按需显示相关字段。 |
+| 7 | 偏好设置 | 6 组共 16 个入口，支持按内容搜索。具体分组见[桌面体验改进与验收](qt-ux-plan.zh.md#ui-ux-004)。资源站自动保存，手动代理与后台服务按需显示相关字段。 |
 | 8 | 添加下载任务（弹层） | URL / 保存 / 高级（连接数、做种、UA、Referer、Cookie） |
 
 **跨设备与节点（物） / 账号与分享（人）**

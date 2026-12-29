@@ -803,7 +803,7 @@
           <details class="mcp-tool-details"><summary>查看 21 个工具的范围</summary><div><span>任务与下载 <b>10</b></span><span>全局设置与做种 <b>3</b></span><span>设备与传送 <b>8</b></span></div><p class="muted tiny">删除任务、暂停全部等高风险工具带有 destructiveHint，由 AI 客户端请求用户确认。</p></details>
         </div>
         <div class="section-card" id="aboutSettings">
-          <h3>关于与更新</h3>
+          <h3>关于 Falcon</h3>
           <div class="about-brand">
             <svg viewBox="0 0 1024 1024" aria-hidden="true"><use href="#i-falcon"/></svg>
             <div><h4>Falcon</h4><p class="muted">桌面版 <span id="desktopVersion">0.1.0</span></p></div>
@@ -833,13 +833,27 @@
             </details>
             <a href="https://github.com/cuihairu/falcon/blob/main/THIRD-PARTY-NOTICES.md" target="_blank" rel="noopener noreferrer">查看第三方版权与许可声明 ↗</a>
           </div>
-          <div class="about-update">
-            <div class="about-update-head"><h4>软件更新</h4><button class="btn sm" id="checkUpdates">检查更新</button></div>
-            <p id="updateStatus" class="about-caption" role="status">仅演示检查流程，不会下载或安装更新。</p>
-            <div class="setting-row">自动检查更新<button class="switch on" id="autoUpdate" aria-controls="updateInterval" data-sw></button></div>
-            <div class="setting-row">更新渠道<select class="input" id="updateChannel" aria-label="更新渠道"><option>稳定版 · Release</option><option>开发版 · 每日构建</option></select></div>
-            <div class="setting-row">检测周期<select class="input" id="updateInterval" aria-label="检测周期"><option>每天</option><option>每 3 天</option><option>每周</option></select></div>
+        </div>
+        <div class="section-card" id="updateSettings">
+          <h3>软件更新</h3>
+          <div class="update-summary">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-refresh"/></svg>
+            <div>
+              <h4>当前版本 <span id="updateVersion"></span></h4>
+              <p id="updateStatus" role="status">尚未检查更新</p>
+            </div>
+            <button class="btn primary" id="checkUpdates">检查更新</button>
           </div>
+          <div class="setting-row">
+            <div class="s-label">更新渠道<div id="channelHint" class="s-desc"></div></div>
+            <select class="input" id="updateChannel" aria-label="更新渠道" aria-describedby="channelHint"><option>稳定版 · Release</option><option>开发版 · 每日构建</option></select>
+          </div>
+          <div class="setting-row">
+            <div class="s-label">自动检查更新<div class="s-desc">关闭后仍可手动检查</div></div>
+            <button class="switch on" id="autoUpdate" aria-label="自动检查更新" aria-controls="updateInterval" data-sw></button>
+          </div>
+          <div class="setting-row">检测周期<select class="input" id="updateInterval" aria-label="检测周期"><option>每天</option><option>每 3 天</option><option>每周</option></select></div>
+          <p class="update-note">原型仅模拟检查结果，不会联网、下载或安装更新。</p>
         </div>
       </section>
 

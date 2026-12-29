@@ -975,10 +975,10 @@
     ['文件管理',storage,playTab],
     ['资源发现',original[3],original[1]],
     ['系统集成',notification,aiMcp,features],
-    ['应用',advanced,$('#aboutSettings')]
+    ['应用',advanced,$('#updateSettings'),$('#aboutSettings')]
   ];
   const groups=sections.flatMap(([, ...items])=>items);
-  const settingTabs=groups.map(g=>button(g===aiMcp?'AI 与 MCP':$('h3',g).textContent.split(/[（ (]/)[0],()=>selectGroup(g,true),''));
+  const settingTabs=groups.map(g=>button($('h3',g).textContent.trim(),()=>selectGroup(g,true),''));
   sections.forEach(([title,...items])=>{
     const block=document.createElement('div');
     const label=document.createElement('b');
@@ -1000,7 +1000,11 @@
       settingTabs[i].setAttribute('aria-pressed',String(!g.hidden));
     });
     if(group&&!settings.hidden&&settings.classList.contains('active')){
-      settingTabs[groups.indexOf(group)].scrollIntoView({block:'nearest',inline:'nearest'});
+      const tab=settingTabs[groups.indexOf(group)];
+      const block=tab.parentElement;
+      // Keep neighboring entries visible when opening a short settings group.
+      const target=block.offsetHeight<=rail.clientHeight-searchSettings.offsetHeight?block:tab;
+      target.scrollIntoView({block:'nearest',inline:'nearest'});
     }
   }
   searchSettings.oninput=()=>{
@@ -1532,13 +1536,18 @@
   const checkUpdates=$('#checkUpdates');
   const updateChannel=$('#updateChannel');
   const updateStatus=$('#updateStatus');
-  updateChannel.onchange=()=>{updateStatus.textContent='当前渠道尚未检查更新。';};
+  $('#updateVersion').textContent=$('#desktopVersion').textContent;
+  updateChannel.onchange=()=>{
+    $('#channelHint').textContent=updateChannel.selectedIndex===0?'适合日常使用':'提前体验新功能，可能不够稳定';
+    updateStatus.textContent='当前渠道尚未检查更新';
+  };
+  updateChannel.onchange();
   checkUpdates.onclick=()=>{
     checkUpdates.disabled=updateChannel.disabled=true;
-    updateStatus.textContent='正在检查更新（模拟）…';
+    updateStatus.textContent='正在检查更新…';
     setTimeout(()=>{
       checkUpdates.disabled=updateChannel.disabled=false;
-      updateStatus.textContent=updateChannel.value+' · 暂无可用更新（模拟结果，未联网）';
+      updateStatus.textContent=updateChannel.value+' · 暂无可用更新（模拟结果）';
     },600);
   };
   $('#copyMcpEndpoint').onclick=()=>copyText($('#mcpEndpoint').value,$('#copyMcpEndpoint'),'已复制');

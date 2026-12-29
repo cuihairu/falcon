@@ -119,7 +119,7 @@
 .seed-choices small { flex:none; color:var(--text-2); }
 
 /* About and updates */
-.about-brand,.about-update-head,.about-license { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.about-brand,.update-summary,.about-license { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
 .about-brand { padding:6px 0 16px; }
 .about-brand svg { width:48px; height:48px; color:var(--accent); }
 .about-brand h4 { font-size:22px; line-height:1.2; }
@@ -129,8 +129,8 @@
 .about-versions dt,.about-caption,.about-license small { color:var(--text-2); font-size:12px; }
 .about-versions dd { font-size:14px; margin:5px 0 0; font-weight:600; font-variant-numeric:tabular-nums; }
 .about-caption { margin-top:8px; line-height:1.6; }
-.about-licenses,.about-update { margin-top:18px; padding-top:16px; border-top:1px solid var(--divider); }
-.about-licenses h4,.about-update h4 { font-size:15px; }
+.about-licenses { margin-top:18px; padding-top:16px; border-top:1px solid var(--divider); }
+.about-licenses h4,.update-summary h4 { font-size:15px; }
 .about-licenses h4 { margin-bottom:8px; }
 .about-license { padding-block:7px; font-size:13px; row-gap:4px; }
 .about-license b { min-width:130px; }
@@ -140,4 +140,10 @@
 .about-dependencies[open] { padding-bottom:10px; }
 .about-dependencies .about-license b { min-width:155px; }
 .about-licenses > a { display:inline-block; margin-top:6px; }
+.update-summary { padding:18px; border-radius:10px; background:var(--window); margin:16px 0 8px; }
+.update-summary svg { width:32px; height:32px; color:var(--accent); }
+#updateStatus,.update-note { font-size:13px; color:var(--text-2); line-height:1.6; margin-top:4px; }
+#checkUpdates { margin-left:auto; min-height:34px; }
+#updateSettings .setting-row { min-height:66px; }
 #updateInterval:disabled { opacity:.6; }
+.update-note { margin-top:12px; font-size:12px; }
