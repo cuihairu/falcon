@@ -162,4 +162,10 @@
 
 验证：`libs/media/tests/unit/http_range_session_test.cpp` 3/3（缺 URL、零长度与溢出 Range、会话 ID 更新与计数初态）；`scripts/verify_media_swarm_client.py` 扩展 Python 回环代理与独立源码树外消费工程，实测 `HEAD` → `Range: bytes=0-63` / `bytes=1000-1127` 两次 206 → `bytes=4096-4111` 触发 416 → 会话过期后 401，状态序列与返回体长度全部匹配，并与 9 次真 Ed25519 验签 Swarm RPC、4 次零 HTTP 闸门拦截及链接闭包 clean 同时通过；媒体开启构建 `MED-001..MED-012` 标签 93/93 通过，含新增 `MED-012.HttpRangeSelfTest` 与 `MED-012.HttpRangeStaticGuard`。诚实边界：代理为本地 Python 回环 mock，验证的是协议与状态机契约，不是真实 CDN/播放器会话隧道；与 `SeekPrefetchCoordinator` 的真实请求取消联动仍属 MED-013 范围。
 
+## MED-013 播放与下载缺块合并（2026-12-30）
+
+`falcon/media/chunk_request_coalescer.hpp` 新增 `ChunkRequestCoalescer`：按 `(content_id, content_version, chunk_index)` 合并 `ChunkRequestor::Playback` 与 `ChunkRequestor::Download` 对同一缺块的需求。首个请求成为 leader 并调用注入式 `FetchFn` 向上游取一次；在途同键请求登记为等待者阻塞在同一条件变量上，成功后共享同一字节结果，失败则共享同一错误且不缓存；成功的字节结果进入有界缓存（默认 64 项）以覆盖播放先行、下载随后请求同一块的顺序重复，宿主在块淘汰或版本变更时调用 `invalidate()` 强制重取。`cancel()` 中止在途 leader 并唤醒全部等待者返回 `cancelled`，后续需求可发起新一次上游请求；`upstream_request_count`、`coalesced_waiter_count`、`cache_hit_count` 与 `participants` 提供可观测证据。
+
+验证：`libs/media/tests/unit/chunk_request_coalescer_test.cpp` 7/7（顺序播放+下载单次上游、8 线程播放/下载并发单次上游、不同分块/版本/内容不合并、取消后重试、上游失败共享与重试、缓存失效与上限淘汰、5 键 50 线程压力每键仅 1 次上游），媒体开启构建 `MED-001..MED-013` 标签 100/100 通过。诚实边界：合并发生在同一 `ChunkRequestCoalescer` 实例内，多进程或多实例部署需外部去重；本组件不直接取消底层 HTTP Range 连接，leader 取消后由注入式 `FetchFn` 负责中止实际请求。
+
 执行状态见[媒体专项](../../todo.md#媒体与内容分发规划)。最小验证以获准的普通 HTTP 点播文件为范围，直播、系统后台传输和跨应用共享分别验收。
