@@ -10,7 +10,7 @@
 
 当前仓库已有 `plugins/drives` 的 C ABI、签名索引及 package 校验、独立 updater、权限存储/门控和桌面端本地签名索引安装流程。updater 可获取索引与包；桌面端还没有面向远程目录的完整浏览与一键安装产品路径。当前安装流程要求重启后使用新插件。
 
-现有实现有三处限制，以下章节描述目标行为。
+现有实现有三处限制，以下章节描述目标行为。目录与发布条目的可演进 schema v2 见 [PLUGCAT-001 插件目录 Schema](plugin-catalog-schema.zh.md)（参考实现 `scripts/falcon_plugin_catalog.py`）。
 
 - [验签实现](../../libs/drives/src/market_manifest.cpp)使用清单携带的公钥，单凭签名通过无法确认发布者身份。远程目录需从独立配置的信任根验证发布者与密钥的绑定。
 - [权限存储](../../libs/drives/src/market_permissions.cpp)按插件、发布者 ID 和权限集合判断。远程授权还需区分目录与经验证的签名身份，不能仅凭同名 ID 继承。

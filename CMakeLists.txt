@@ -528,6 +528,12 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(SDK-009.PresetSelfTest
                          SDK-009.PresetCombinationsClean
         PROPERTIES LABELS SDK-009)
+    add_test(NAME PLUGCAT-001.CatalogSchemaSelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/falcon_plugin_catalog.py"
+                self-test)
+    set_tests_properties(PLUGCAT-001.CatalogSchemaSelfTest
+        PROPERTIES LABELS PLUGCAT-001)
 endif()
 
 # daemon / CLI 对账号与 swarm 客户端的依赖已移至各自 CMakeLists 显式声明

@@ -70,7 +70,6 @@
 
 [设计与交付阶段](docs/design/plugin-marketplace.zh.md)。已有 drives C ABI、签名 manifest/artifact 校验、updater、权限门控和桌面本地索引安装。剩余工作是远程目录产品流程、发布者/信任治理与生命周期验收。统一 package/catalog 流程不合并插件类型 ABI；传输协议和 storage provider 仍需单独接口设计。native 进程内插件的签名和授权提示不构成沙箱。
 
-- [ ] PLUGCAT-001 [P1] 定义可演进的 signed catalog/release schema。覆盖 plugin type、唯一 ID、publisher/key ID、ABI/Falcon 版本范围、平台/架构、依赖、权限、许可、artifact URL/长度/SHA-256、channel、撤销和未知关键字段策略；canonical 编码签名。不支持的 schema 版本、错误类型、未知关键权限、重复 ID 和不兼容 artifact 均有拒绝用例。
 - [ ] PLUGCAT-002 [P1] 为 drives 插件增加桌面远程 catalog 浏览。可添加/移除官方或自建 catalog trust root，查看搜索结果、兼容状态与原因、发布者、版本、许可、权限、更新说明和安装后重启要求。目录签名失败或过期时界面明确报告并禁止安装。
 - [ ] PLUGCAT-003 [P1] 将桌面“一键安装”接入独立 updater。开放远程安装前完成 PLUGCAT-001、002、004。updater 独立核对用户确认的目录、版本和包摘要，变化时重新确认。选中兼容 drives release 后，经用户确认调用 updater 下载到隔离区、验证签名/摘要/ABI/平台/权限并原子暂存；失败保持活动版本且不执行插件代码。完成后提示重启，再读回实际加载版本与失败诊断。继续支持本地离线签名 catalog。
 - [ ] PLUGCAT-004 [P1] 验证目录信任根对发布者和签名密钥的授权。同名发布者换用未授权密钥、跨目录同名插件均不得继承既有授权。完成 trust root 轮换、撤销和离线缓存策略。仅接受由现有可信根授权的后继密钥；测试生效重叠期、旧密钥撤销、撤销版本拒绝、网络不可达、catalog 过期和系统时钟异常。过期或未知密钥不得静默放行。
