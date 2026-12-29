@@ -55,6 +55,8 @@ add_library(falcon_core
     src/segment_store.cpp
     src/task_control_service.cpp
     src/task_manager.cpp
+    src/task_manager_event_bridge.cpp
+    src/task_manager_listener_registry.cpp
     src/thread_pool.cpp
     src/protocol_registry.cpp
     src/event_dispatcher.cpp

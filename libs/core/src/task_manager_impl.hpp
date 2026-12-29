@@ -19,6 +19,8 @@
 #include <random>
 
 #include "task_manager_persist_helpers.hpp"
+#include "task_manager_event_bridge.hpp"
+#include "task_manager_listener_registry.hpp"
 
 namespace falcon {
 
@@ -29,7 +31,6 @@ class TaskManager::Impl : public IEventListener {
 public:
     Impl(const TaskManagerConfig& config, EventDispatcher* event_dispatcher)
         : config_(config)
-        , event_dispatcher_(event_dispatcher)
         , node_id_(config.node_id.empty() ? generate_node_id() : config.node_id)
         , max_concurrent_tasks_(std::max<size_t>(1, config.max_concurrent_tasks))
         , flow_budget_(std::make_shared<DataFlowBudget>(
@@ -42,6 +43,8 @@ public:
                        std::max<std::size_t>(1, config.max_buffered_write_bytes) - 1)))
         , bandwidth_budget_(std::make_shared<BandwidthBudget>(0, 1024 * 1024))
         , running_(false)
+        , event_bridge_(event_dispatcher, active_tasks_, active_mutex_,
+                        [this](TaskId id) { return get_task(id); })
         , state_pool_(1) {}
 
     ~Impl() {
@@ -49,28 +52,14 @@ public:
         unbind_all_task_listeners();
     }
 
-    /// 注入 this 作为任务 listener，并登记弱引用。cleanup_finished_tasks
-    /// 会把终态任务移出 tasks_，但宿主可能通过 get_task/get_all_tasks 仍
-    /// 持有其 Ptr；因此需独立跟踪所有绑定过的任务，析构时逐一解绑。
+    /// 注入 this 作为任务 listener，并登记弱引用（职责委托给独立注册表）。
     void bind_task_listener(const DownloadTask::Ptr& task) {
-        task->set_listener(this);
-        std::lock_guard<std::mutex> lock(listener_registry_mutex_);
-        listener_bound_tasks_.push_back(task);
+        listener_registry_.attach(this, task);
     }
 
-    /// 解绑所有任务的 listener 回调：宿主保留的 DownloadTask::Ptr 可能活得
-    /// 比 TaskManager 久，若 listener_ 仍指向已析构的 Impl，后续
-    /// set_status/set_error 会造成悬垂调用。stop() 已 join 全部工作线程并
-    /// 排空线程池，此处同时释放所有外部仍持有的输出路径预留。
+    /// 解绑所有任务的 listener 回调，避免宿主保留的 Ptr 触发悬垂调用。
     void unbind_all_task_listeners() {
-        std::lock_guard<std::mutex> lock(listener_registry_mutex_);
-        for (auto& weak_task : listener_bound_tasks_) {
-            if (auto task = weak_task.lock()) {
-                task->set_listener(nullptr);
-                task->set_output_reservation({});
-            }
-        }
-        listener_bound_tasks_.clear();
+        listener_registry_.detach_all();
     }
 
     void start() {
@@ -704,60 +693,21 @@ public:
         return running_;
     }
 
-    // IEventListener 实现
-    void on_status_changed(TaskId task_id, TaskStatus old_status, TaskStatus new_status) {
-        auto is_active_status = [](TaskStatus s) {
-            return s == TaskStatus::Downloading || s == TaskStatus::Preparing;
-        };
-
-        // 更新活动任务列表
-        if (is_active_status(new_status) && !is_active_status(old_status)) {
-            std::lock_guard<std::mutex> lock(active_mutex_);
-            active_tasks_.insert(task_id);
-        } else if (!is_active_status(new_status) && is_active_status(old_status)) {
-            std::lock_guard<std::mutex> lock(active_mutex_);
-            active_tasks_.erase(task_id);
-        }
-
-        // 分发事件
-        if (event_dispatcher_) {
-            event_dispatcher_->dispatch_status_changed(task_id, old_status, new_status);
-        }
-
-        // 任务完成时分发完成事件
-        if (new_status == TaskStatus::Completed && event_dispatcher_) {
-            auto task = get_task(task_id);
-            if (task) {
-                event_dispatcher_->dispatch_completed(
-                    task_id,
-                    task->output_path(),
-                    task->total_bytes(),
-                    task->elapsed()
-                );
-            }
-        }
-
+    // IEventListener 实现——事件分发与活动集合维护委托给独立事件桥
+    void on_status_changed(TaskId task_id, TaskStatus old_status, TaskStatus new_status) override {
+        event_bridge_.on_status_changed(task_id, old_status, new_status);
     }
 
-    void on_progress(const ProgressInfo& progress) {
-        // 分发进度事件
-        if (event_dispatcher_) {
-            event_dispatcher_->dispatch_progress(progress.task_id, progress);
-        }
+    void on_progress(const ProgressInfo& progress) override {
+        event_bridge_.on_progress(progress);
     }
 
-    void on_error(TaskId task_id, const std::string& error_message) {
-        // 分发错误事件
-        if (event_dispatcher_) {
-            event_dispatcher_->dispatch_error(task_id, error_message);
-        }
+    void on_error(TaskId task_id, const std::string& error_message) override {
+        event_bridge_.on_error(task_id, error_message);
     }
 
-    void on_file_info(TaskId task_id, const FileInfo& info) {
-        // 分发文件信息事件
-        if (event_dispatcher_) {
-            event_dispatcher_->dispatch_file_info(task_id, info);
-        }
+    void on_file_info(TaskId task_id, const FileInfo& info) override {
+        event_bridge_.on_file_info(task_id, info);
     }
 
     BytesPerSecond query_speed_limit(TaskId task_id) override {
@@ -1144,7 +1094,6 @@ private:
     TaskManagerConfig config_;
     /// 保护 config_.state_file 的并发读写（set_state_file vs 异步保存）
     mutable std::mutex state_file_mutex_;
-    EventDispatcher* event_dispatcher_;
     NodeId node_id_;
     std::atomic<size_t> max_concurrent_tasks_{1};
     /// 引擎全局限速原子（DownloadEngine::Impl 持有，非拥有）
@@ -1155,8 +1104,7 @@ private:
     std::unordered_map<TaskId, DownloadTask::Ptr> tasks_;
 
     // 所有注入过本 Impl 作为 listener 的任务（弱引用，不延长生命周期）
-    std::mutex listener_registry_mutex_;
-    std::vector<std::weak_ptr<DownloadTask>> listener_bound_tasks_;
+    detail::TaskListenerRegistry listener_registry_;
 
     // 任务队列
     mutable std::mutex queue_mutex_;
@@ -1185,6 +1133,9 @@ private:
 
     // 工作线程
     std::atomic<bool> running_;
+    /// Event-facing responsibilities extracted from Impl; references the
+    /// active set and mutex declared above.
+    detail::TaskManagerEventBridge event_bridge_;
     std::thread cleanup_thread_;
 
     // Async state saving (must be destroyed before other members)
