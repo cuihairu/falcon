@@ -10,6 +10,7 @@
 #include <atomic>
 #include <chrono>
 #include <memory>
+#include <future>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -31,7 +32,8 @@ public:
 
     std::string name() const override { return name_; }
     bool is_available() override { return true; }
-    int get_delay() const override { return 0; }
+    int get_delay() const override { return dispatch_delay; }
+    int dispatch_delay = 0;
 
     std::vector<SearchResult> search(const SearchQuery& query) override {
         ++calls;
@@ -91,6 +93,22 @@ TEST(ResourceSearchDeadlineTest, OverallTimeoutKeepsFastResults) {
     EXPECT_FALSE(failures.empty());
 }
 
+TEST(ResourceSearchDeadlineTest, SlowFirstProviderDoesNotHideReadyResults) {
+    ResourceSearchManager manager;
+    manager.set_search_concurrency(2);
+    manager.register_provider(std::make_unique<FakeProvider>(
+        "slow", std::chrono::milliseconds(1500), false));
+    manager.register_provider(std::make_unique<FakeProvider>(
+        "fast", std::chrono::milliseconds(0), false));
+    SearchQuery query;
+    query.keyword = "ubuntu";
+    query.limit = 10;
+    query.overall_timeout_ms = 150;
+    const auto rows = manager.search_all(query);
+    ASSERT_EQ(rows.size(), 1u);
+    EXPECT_EQ(rows.front().title, "fast");
+}
+
 TEST(ResourceSearchDeadlineTest, CancelStopsDispatchBeforeProvidersRun) {
     auto cancel = std::make_shared<std::atomic<bool>>(true);
     ResourceSearchManager manager;
@@ -108,6 +126,28 @@ TEST(ResourceSearchDeadlineTest, CancelStopsDispatchBeforeProvidersRun) {
     EXPECT_TRUE(manager.search_all(query).empty());
     EXPECT_EQ(provider->calls.load(), 0);
     EXPECT_FALSE(failures.empty());
+}
+
+TEST(ResourceSearchDeadlineTest, CancellationInterruptsDelayBeforeNextProvider) {
+    ResourceSearchManager manager;
+    auto first = std::make_unique<FakeProvider>("first", std::chrono::milliseconds(0), false);
+    auto second = std::make_unique<FakeProvider>("second", std::chrono::milliseconds(0), false);
+    first->dispatch_delay = 2000;
+    auto* started = first.get();
+    auto* queued = second.get();
+    manager.register_provider(std::move(first));
+    manager.register_provider(std::move(second));
+    SearchQuery query;
+    query.cancel = std::make_shared<std::atomic<bool>>(false);
+    auto search = std::async(std::launch::async, [&] { return manager.search_all(query); });
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!started->calls.load() && std::chrono::steady_clock::now() < deadline)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    EXPECT_EQ(started->calls.load(), 1);
+    query.cancel->store(true);
+    EXPECT_EQ(search.wait_for(std::chrono::milliseconds(500)), std::future_status::ready);
+    search.get();
+    EXPECT_EQ(queued->calls.load(), 0);
 }
 
 TEST(ResourceSearchDeadlineTest, PartialProviderFailureKeepsHealthyResultsAndLimit) {

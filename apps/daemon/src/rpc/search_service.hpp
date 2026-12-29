@@ -83,7 +83,7 @@ public:
 
     /// 外部共享取消标志（在途搜索任务安全持有引用）
     void set_cancel_flag(std::shared_ptr<std::atomic<bool>> flag) {
-        cancel_flag_ = std::move(flag);
+        std::atomic_store(&cancel_flag_, std::move(flag));
     }
 
 private:
@@ -94,7 +94,7 @@ private:
     std::string engines_path_;
     falcon::daemon::TaskStorage* task_storage_ = nullptr;  // local scope
     BrowseService* browse_service_ = nullptr;              // cloud scope
-    std::mutex mutex_;  ///< 串行化 network 域「load_config + search_all」
+    std::timed_mutex mutex_;  ///< 串行化 network 域「load_config + search_all」
     std::shared_ptr<std::atomic<bool>> cancel_flag_;
 };
 

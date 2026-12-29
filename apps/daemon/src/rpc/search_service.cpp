@@ -234,16 +234,14 @@ RpcDispatchOutcome SearchService::search(const nlohmann::json& params,
             *deadline - std::chrono::steady_clock::now()).count();
         return left > 0 ? left : 0;
     };
-    auto local_cancel = std::make_shared<std::atomic<bool>>(false);
+    const auto cancel = std::atomic_load(&cancel_flag_);
     auto stopped = [&]() {
-        if (cancel_flag_ && cancel_flag_->load(std::memory_order_relaxed)) {
+        if (cancel && cancel->load(std::memory_order_relaxed)) {
             telemetry->cancelled = true;
-            local_cancel->store(true, std::memory_order_relaxed);
             return true;
         }
         if (deadline && remaining_ms() == 0) {
             telemetry->timed_out = true;
-            local_cancel->store(true, std::memory_order_relaxed);
             return true;
         }
         return false;
@@ -281,14 +279,7 @@ RpcDispatchOutcome SearchService::search(const nlohmann::json& params,
             }
             query.min_seeds = static_cast<int>(min_seeds);
             query.page = static_cast<int>(page);
-            const auto left = remaining_ms();
-            if (deadline) {
-                query.overall_timeout_ms = static_cast<int>(left);
-                query.timeout_seconds = std::max(1, static_cast<int>((left + 999) / 1000));
-                query.cancel = local_cancel;
-            } else if (cancel_flag_) {
-                query.cancel = cancel_flag_;
-            }
+            query.cancel = cancel;
             std::vector<std::string> provider_errors;
             query.failed_providers = &provider_errors;
 
@@ -296,7 +287,13 @@ RpcDispatchOutcome SearchService::search(const nlohmann::json& params,
             {
                 // 加载配置与搜索全程串行：resource_search 插件句柄复用、
                 // 并发安全不由门面保证（与 BrowseService 浏览器实例同款纪律）
-                std::lock_guard<std::mutex> lock(mutex_);
+                std::unique_lock<std::timed_mutex> lock(mutex_, std::defer_lock);
+                if (!cancel && !deadline) lock.lock();
+                while (!lock.owns_lock() && !stopped()) {
+                    lock.try_lock_for(std::chrono::milliseconds(
+                        deadline ? std::min<long long>(remaining_ms(), 20) : 20));
+                }
+                if (stopped()) break;
                 falcon::search::ResourceSearchManager manager;
                 if (!manager.load_config(engines_path_)) {
                     const std::string msg =
@@ -305,6 +302,16 @@ RpcDispatchOutcome SearchService::search(const nlohmann::json& params,
                         "' (resource_search plugin missing or config invalid)";
                     telemetry->scope_errors.push_back("network: " + msg);
                     continue;  // 部分失败：其他范围的结果仍应返回
+                }
+                if (stopped()) break;
+                if (deadline) {
+                    const auto left = remaining_ms();
+                    if (left <= 0) {
+                        telemetry->timed_out = true;
+                        break;
+                    }
+                    query.overall_timeout_ms = static_cast<int>(left);
+                    query.timeout_seconds = static_cast<int>((left + 999) / 1000);
                 }
                 results = manager.search_all(query);
             }
@@ -315,6 +322,7 @@ RpcDispatchOutcome SearchService::search(const nlohmann::json& params,
             for (const auto& r : results) out.push_back(network_result_to_json(r));
         }
     }
+    stopped();
     telemetry->serialized = out.size();
     finish_telemetry();
     if (out.empty() && !telemetry->scope_errors.empty()) {

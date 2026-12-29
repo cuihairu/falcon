@@ -285,6 +285,7 @@ std::vector<SearchResult> ResourceSearchManager::search_all(const SearchQuery& q
         slots->cv.notify_one();
     };
 
+    int previous_delay = 0;
     for (auto& provider : p_impl->providers_) {
         if (stopped()) {
             if (query.failed_providers) {
@@ -293,20 +294,23 @@ std::vector<SearchResult> ResourceSearchManager::search_all(const SearchQuery& q
             break;
         }
         if (provider->is_available()) {
+            const auto next = std::chrono::steady_clock::now() +
+                              std::chrono::milliseconds(previous_delay);
+            while (!stopped() && std::chrono::steady_clock::now() < next) {
+                auto wake = has_deadline ? std::min(next, deadline) : next;
+                if (query.cancel) wake = std::min(wake, std::chrono::steady_clock::now() +
+                                                        std::chrono::milliseconds(20));
+                std::this_thread::sleep_until(wake);
+            }
+            if (stopped()) break;
             {
                 std::unique_lock<std::mutex> lock(slots->mutex);
-                if (has_deadline) {
-                    const auto ms = remaining_ms();
-                    if (ms <= 0 ||
-                        !slots->cv.wait_for(lock, std::chrono::milliseconds(ms),
-                            [&slots, limit] { return slots->inflight < limit; })) {
-                        break;
-                    }
-                } else {
-                    slots->cv.wait(lock, [&slots, limit] {
-                        return slots->inflight < limit;
-                    });
+                while (slots->inflight >= limit && !stopped()) {
+                    if (!has_deadline && !query.cancel) slots->cv.wait(lock);
+                    else slots->cv.wait_for(lock, std::chrono::milliseconds(
+                        has_deadline ? std::min<long long>(remaining_ms(), 20) : 20));
                 }
+                if (stopped()) break;
                 ++slots->inflight;
             }
             std::future<std::vector<SearchResult>> future;
@@ -332,59 +336,30 @@ std::vector<SearchResult> ResourceSearchManager::search_all(const SearchQuery& q
             }
             futures.push_back(std::move(future));
             weights.push_back(ranking_weight(provider->weight()));
-            const int delay = provider->get_delay();
-            if (delay > 0) {
-                const auto wait_ms = has_deadline
-                    ? std::min<long long>(delay, remaining_ms()) : delay;
-                if (wait_ms > 0) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(wait_ms));
-                }
-            }
+            previous_delay = provider->get_delay();
         }
     }
 
-    // std::async 的 future 析构会阻塞等待在途任务：超时/取消时把剩余
-    // future 交给后台回收线程，避免已超时搜索仍被最慢站点拖住。
-    auto detach_pending = [&](std::size_t from) {
-        if (from >= futures.size()) return;
-        std::vector<std::future<std::vector<SearchResult>>> pending;
-        pending.reserve(futures.size() - from);
-        for (std::size_t j = from; j < futures.size(); ++j) {
-            pending.push_back(std::move(futures[j]));
-        }
-        std::thread([pending = std::move(pending)]() mutable {
-            for (auto& future : pending) {
-                try { future.get(); } catch (...) {}
-            }
-        }).detach();
-    };
-
+    // Wait for the batch, then inspect every future, including those after a
+    // slow provider. Only unfinished work is handed to the background reaper.
     std::vector<std::pair<SearchResult, double>> collected;
-    std::size_t consumed = 0;
+    std::vector<std::future<std::vector<SearchResult>>> pending;
     for (size_t i = 0; i < futures.size(); ++i) {
-        if (query.cancel && query.cancel->load(std::memory_order_relaxed)) {
-            if (query.failed_providers) {
-                query.failed_providers->push_back("search cancelled");
+        if (!query.cancel) {
+            if (has_deadline) futures[i].wait_until(deadline);
+            else futures[i].wait();
+        } else {
+            while (!stopped()) {
+                const auto interval = has_deadline ? std::min<long long>(remaining_ms(), 20) : 20;
+                if (futures[i].wait_for(std::chrono::milliseconds(interval)) ==
+                    std::future_status::ready) break;
             }
-            detach_pending(i);
-            break;
+        }
+        if (futures[i].wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
+            pending.push_back(std::move(futures[i]));
+            continue;
         }
         try {
-            bool ready = true;
-            if (has_deadline) {
-                const auto ms = remaining_ms();
-                ready = ms > 0 &&
-                    futures[i].wait_for(std::chrono::milliseconds(ms)) ==
-                        std::future_status::ready;
-                if (!ready) {
-                    if (query.failed_providers) {
-                        query.failed_providers->push_back("provider timed out");
-                    }
-                    detach_pending(i);
-                    break;
-                }
-            }
-            consumed = i + 1;
             auto results = futures[i].get();
             for (auto& result : results) {
                 collected.emplace_back(std::move(result), weights[i]);
@@ -394,7 +369,15 @@ std::vector<SearchResult> ResourceSearchManager::search_all(const SearchQuery& q
             if (query.failed_providers) query.failed_providers->push_back(e.what());
         }
     }
-    detach_pending(consumed);
+    if (!pending.empty()) {
+        if (query.failed_providers) {
+            query.failed_providers->push_back(query.cancel && query.cancel->load()
+                ? "search cancelled" : "provider timed out");
+        }
+        std::thread([pending = std::move(pending)]() mutable {
+            for (auto& f : pending) f.wait();
+        }).detach();
+    }
 
     std::unordered_set<std::string> seen_keys;
     std::vector<std::pair<SearchResult, double>> unique_results;
