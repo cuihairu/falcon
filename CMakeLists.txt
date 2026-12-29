@@ -555,6 +555,17 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(SDK-023.BenchmarkSelfTest
                          SDK-023.BenchmarkReportClean
         PROPERTIES LABELS SDK-023)
+    add_test(NAME SDK-024.PlatformMatrixSelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_platform_matrix.py"
+                --self-test)
+    add_test(NAME SDK-024.PlatformMatrixClean
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_platform_matrix.py"
+                --repo "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(SDK-024.PlatformMatrixSelfTest
+                         SDK-024.PlatformMatrixClean
+        PROPERTIES LABELS SDK-024)
     add_test(NAME PLUGCAT-001.CatalogSchemaSelfTest
         COMMAND ${Python3_EXECUTABLE}
                 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/falcon_plugin_catalog.py"

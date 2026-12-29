@@ -1,0 +1,117 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-29",
+  "state_definitions": {
+    "compile_verified": "本机或 CI 实际完成该平台对应工具链的配置与编译；不代表样例运行或真机可用",
+    "sample_run_verified": "实际在该平台构建并运行了独立公共头 SDK 消费样例或核心/daemon 测试；不代表真机验证",
+    "device_verified": "在目标真机或目标系统图形/沙箱会话中完成安装、运行与权限行为验收",
+    "untested": "当前环境缺少对应工具链、系统或真机，保持未测，不作为支持承诺"
+  },
+  "platforms": [
+    {
+      "platform": "Windows",
+      "architecture": "x86_64",
+      "toolchain": "MSVC 19.51 / Ninja Release",
+      "compile_verified": true,
+      "sample_run_verified": true,
+      "device_verified": false,
+      "evidence": [
+        "docs/performance/sdk-build-benchmarks.json",
+        "docs/performance/mob010-protocol-configs.json",
+        "docs/performance/sdk-preset-lite-manifest.json",
+        "docs/design/sdk-unified-download-contract.zh.md"
+      ],
+      "untested_items": [
+        "Windows ARM64 交叉编译",
+        "MSI 安装包内 SDK 消费",
+        "真机功耗与长时间后台行为"
+      ]
+    },
+    {
+      "platform": "Linux",
+      "architecture": "x86_64",
+      "toolchain": "GCC 13.3 C++17",
+      "compile_verified": true,
+      "sample_run_verified": true,
+      "device_verified": false,
+      "evidence": [
+        "docs/design/sdk-platform-matrix.zh.md"
+      ],
+      "untested_items": [
+        "ARM64/aarch64 真机",
+        "AppImage 内 SDK 消费",
+        "当前提交上的 Linux 独立消费样例复测"
+      ]
+    },
+    {
+      "platform": "macOS",
+      "architecture": "x86_64",
+      "toolchain": "Apple Clang C++17（拟基线 macOS 12+）",
+      "compile_verified": false,
+      "sample_run_verified": false,
+      "device_verified": false,
+      "evidence": [],
+      "untested_items": [
+        "编译（CI runner 容量未获取）",
+        "双架构产物与代码签名",
+        "DMG 内 SDK 消费与真机沙箱下载"
+      ]
+    },
+    {
+      "platform": "macOS",
+      "architecture": "arm64",
+      "toolchain": "Apple Clang C++17（拟基线 macOS 12+）",
+      "compile_verified": false,
+      "sample_run_verified": false,
+      "device_verified": false,
+      "evidence": [],
+      "untested_items": [
+        "arm64 编译与样例运行",
+        "双架构产物与代码签名",
+        "真机沙箱下载"
+      ]
+    },
+    {
+      "platform": "Android",
+      "architecture": "arm64-v8a",
+      "toolchain": "Android API 24+，NDK r26+（拟定）",
+      "compile_verified": false,
+      "sample_run_verified": false,
+      "device_verified": false,
+      "evidence": [],
+      "untested_items": [
+        "NDK 交叉编译与 AAR",
+        "JNI/Kotlin 示例",
+        "Android 真机后台执行与权限"
+      ]
+    },
+    {
+      "platform": "iOS",
+      "architecture": "arm64",
+      "toolchain": "iOS 15+，Xcode 15+（拟定）",
+      "compile_verified": false,
+      "sample_run_verified": false,
+      "device_verified": false,
+      "evidence": [],
+      "untested_items": [
+        "XCFramework 构建与 Swift 示例",
+        "真机与模拟器沙箱下载",
+        "后台 URLSession 行为"
+      ]
+    },
+    {
+      "platform": "HarmonyOS",
+      "architecture": "arm64-v8a",
+      "toolchain": "HarmonyOS API 10+，DevEco/Native C++（拟定）",
+      "compile_verified": false,
+      "sample_run_verified": false,
+      "device_verified": false,
+      "evidence": [],
+      "untested_items": [
+        "Native C++ 交叉编译与 HAR",
+        "ArkTS 绑定示例",
+        "真机 request.agent 与前后台限制"
+      ]
+    }
+  ]
+}
