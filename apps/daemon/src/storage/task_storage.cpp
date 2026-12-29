@@ -238,6 +238,60 @@ public:
         close();
     }
 
+    // Each serialized option owns fresh references. Discard them if writing
+    // the task fails, and retire the previous ones only after SQLite commits.
+    struct PendingCredentials {
+        TaskCredentialStore& store;
+        std::vector<std::string> refs;
+
+        std::string add(const std::string& kind, const std::string& owner,
+                        const std::string& value) {
+            auto ref = store.store(kind, owner, value);
+            if (!ref.empty()) refs.push_back(ref);
+            return ref;
+        }
+        ~PendingCredentials() {
+            for (const auto& ref : refs) store.erase(ref);
+        }
+    };
+
+    // Temporary triggers capture exactly the rows affected by bulk deletions.
+    // Rollback also rolls back the queue. Never resolve a secret to delete it.
+    bool track_retired_credentials() {
+        return exec_sql(R"sql(
+            CREATE TEMP TABLE retired_options (options_json TEXT);
+            CREATE TEMP TRIGGER retire_deleted AFTER DELETE ON main.tasks
+            WHEN OLD.options_json LIKE '%cred:%'
+            BEGIN INSERT INTO retired_options VALUES(OLD.options_json); END;
+            CREATE TEMP TRIGGER retire_updated AFTER UPDATE OF options_json ON main.tasks
+            WHEN OLD.options_json LIKE '%cred:%' AND OLD.options_json IS NOT NEW.options_json
+            BEGIN INSERT INTO retired_options VALUES(OLD.options_json); END;
+        )sql");
+    }
+
+    void release_retired_credentials() {
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(db_, "SELECT options_json FROM retired_options", -1,
+                               &stmt, nullptr) != SQLITE_OK) return;
+        std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> guard(stmt, sqlite3_finalize);
+        int rc;
+        while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+            const auto* raw = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+            if (!raw) continue;
+            const auto options = nlohmann::json::parse(raw, nullptr, false);
+            if (!options.is_object()) continue;
+            auto erase = [this](const nlohmann::json& ref) {
+                if (ref.is_string()) credentials_->erase(ref.get<std::string>());
+            };
+            auto proxy = options.find(TaskCredentialStore::kProxyPasswordRefField);
+            if (proxy != options.end()) erase(*proxy);
+            auto headers = options.find(TaskCredentialStore::kHeaderRefsField);
+            if (headers != options.end() && headers->is_object())
+                for (const auto& ref : *headers) erase(ref);
+        }
+        if (rc == SQLITE_DONE) exec_sql("DELETE FROM retired_options");
+    }
+
     /// Migrate plaintext secrets from legacy `options_json` into the
     /// controlled store. Idempotent: only rows still carrying plaintext or
     /// unregistered headers are rewritten.
@@ -264,13 +318,14 @@ public:
         for (const auto& row : rows) {
             auto options = nlohmann::json::parse(row.raw, nullptr, false);
             if (options.is_discarded() || !options.is_object()) continue;
+            PendingCredentials pending{*credentials_, {}};
             bool changed = false;
             if (options.contains("proxy_password") && options["proxy_password"].is_string()) {
                 const auto password = options["proxy_password"].get<std::string>();
                 options.erase("proxy_password");
                 if (!password.empty()) {
                     const std::string owner = options.value("proxy_username", std::string{});
-                    const auto ref = credentials_->store("proxy_password", owner, password);
+                    const auto ref = pending.add("proxy_password", owner, password);
                     if (ref.empty()) return false;
                     options["proxy_password_ref"] = ref;
                 }
@@ -281,7 +336,7 @@ public:
                 nlohmann::json refs = nlohmann::json::object();
                 for (auto it = options["headers"].begin(); it != options["headers"].end(); ++it) {
                     if (TaskCredentialStore::is_sensitive_header(it.key()) && it.value().is_string()) {
-                        const auto ref = credentials_->store("header", it.key(),
+                        const auto ref = pending.add("header", it.key(),
                                                              it.value().get<std::string>());
                         if (ref.empty()) return false;
                         refs[it.key()] = ref;
@@ -304,6 +359,7 @@ public:
             const int rc = sqlite3_step(upd);
             sqlite3_finalize(upd);
             if (rc != SQLITE_DONE) return false;
+            pending.refs.clear();
         }
         return true;
     }
@@ -366,7 +422,7 @@ public:
         // Credentials are stored separately from task rows so options_json
         // never carries plaintext secrets. Migration must succeed before the
         // storage is marked ready.
-        if (!credentials_->initialize() || !migrate_credentials()) {
+        if (!credentials_->initialize() || !migrate_credentials() || !track_retired_credentials()) {
             close();
             return false;
         }
@@ -385,7 +441,14 @@ public:
         if (!db_) return INVALID_TASK_ID;
 
         // Serialize options to JSON
-        nlohmann::json options_json = serialize_options(record.options);
+        PendingCredentials pending{*credentials_, {}};
+        std::string options_json;
+        try {
+            options_json = serialize_options(record.options, pending).dump();
+        } catch (const std::exception& e) {
+            last_error_ = e.what();
+            return INVALID_TASK_ID;
+        }
 
         auto created_ts = std::chrono::duration_cast<std::chrono::milliseconds>(
             record.created_at.time_since_epoch()).count();
@@ -432,7 +495,7 @@ public:
         sqlite3_bind_int64(stmt, bind_index++, static_cast<sqlite3_int64>(record.downloaded_bytes));
         sqlite3_bind_int64(stmt, bind_index++, static_cast<sqlite3_int64>(record.speed));
         sqlite3_bind_text(stmt, bind_index++, record.error_message.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(stmt, bind_index++, options_json.dump().c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, bind_index++, options_json.c_str(), -1, SQLITE_TRANSIENT);
         // 三个时间戳必须走递增的 bind_index——显式 id 变体比自增变体多占一个
         // 参数位，固定下标会把 created_ts 绑到 options_json 上、completed_at
         // （第 13 个占位符）完全漏绑成 NULL（重启后 completedAt 字段丢失）。
@@ -456,6 +519,7 @@ public:
             return INVALID_TASK_ID;
         }
 
+        pending.refs.clear();
         TaskId id = static_cast<TaskId>(sqlite3_last_insert_rowid(db_));
         return id;
     }
@@ -482,11 +546,11 @@ public:
         sqlite3_bind_int64(stmt, 1, static_cast<sqlite3_int64>(id));
 
         std::optional<TaskRecord> result;
+        std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> guard(stmt, sqlite3_finalize);
         if (sqlite3_step(stmt) == SQLITE_ROW) {
             result = parse_task_record(stmt);
         }
 
-        sqlite3_finalize(stmt);
         return result;
     }
 
@@ -495,7 +559,14 @@ public:
 
         if (!db_) return false;
 
-        nlohmann::json options_json = serialize_options(record.options);
+        PendingCredentials pending{*credentials_, {}};
+        std::string options_json;
+        try {
+            options_json = serialize_options(record.options, pending).dump();
+        } catch (const std::exception& e) {
+            last_error_ = e.what();
+            return false;
+        }
 
         auto updated_ts = std::chrono::duration_cast<std::chrono::milliseconds>(
             record.updated_at.time_since_epoch()).count();
@@ -527,7 +598,7 @@ public:
         sqlite3_bind_int64(stmt, 6, static_cast<sqlite3_int64>(record.downloaded_bytes));
         sqlite3_bind_int64(stmt, 7, static_cast<sqlite3_int64>(record.speed));
         sqlite3_bind_text(stmt, 8, record.error_message.c_str(), -1, SQLITE_TRANSIENT);
-        sqlite3_bind_text(stmt, 9, options_json.dump().c_str(), -1, SQLITE_TRANSIENT);
+        sqlite3_bind_text(stmt, 9, options_json.c_str(), -1, SQLITE_TRANSIENT);
         sqlite3_bind_int64(stmt, 10, updated_ts);
         sqlite3_bind_int64(stmt, 11, completed_ts);
         sqlite3_bind_int(stmt, 12,
@@ -543,7 +614,10 @@ public:
             return false;
         }
 
-        return sqlite3_changes(db_) > 0;
+        if (!sqlite3_changes(db_)) return false;
+        pending.refs.clear();
+        release_retired_credentials();
+        return true;
     }
 
     bool begin_file_change(const FileChange& change) {
@@ -635,7 +709,9 @@ public:
             return false;
         }
 
-        return sqlite3_changes(db_) > 0;
+        if (!sqlite3_changes(db_)) return false;
+        release_retired_credentials();
+        return true;
     }
 
     bool task_exists(TaskId id) const {
@@ -671,7 +747,9 @@ public:
 
     bool clear_finished() {
         std::lock_guard<std::mutex> lock(mutex_);
-        return db_ && exec_sql("DELETE FROM tasks WHERE status IN (4,5,6)");
+        if (!db_ || !exec_sql("DELETE FROM tasks WHERE status IN (4,5,6)")) return false;
+        release_retired_credentials();
+        return true;
     }
 
     std::map<TaskStatus, std::size_t> count_by_status(
@@ -791,11 +869,11 @@ public:
         sqlite3_bind_int(stmt, 1, static_cast<int>(TaskStatus::Preparing));
         sqlite3_bind_int(stmt, 2, static_cast<int>(TaskStatus::Downloading));
 
+        std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> guard(stmt, sqlite3_finalize);
         while (sqlite3_step(stmt) == SQLITE_ROW) {
             results.push_back(parse_task_record(stmt));
         }
 
-        sqlite3_finalize(stmt);
         return results;
     }
 
@@ -1084,6 +1162,7 @@ public:
             return 0;
         }
 
+        release_retired_credentials();
         return deleted;
     }
 
@@ -1092,7 +1171,9 @@ public:
 
         if (!db_) return false;
 
-        return exec_sql("DELETE FROM tasks;");
+        if (!exec_sql("DELETE FROM tasks;")) return false;
+        release_retired_credentials();
+        return true;
     }
 
     bool vacuum() {
@@ -1321,7 +1402,7 @@ public:
         return record;
     }
 
-    nlohmann::json serialize_options(const DownloadOptions& opts) const {
+    nlohmann::json serialize_options(const DownloadOptions& opts, PendingCredentials& pending) const {
         nlohmann::json j;
 
         j["max_connections"] = opts.max_connections;
@@ -1337,7 +1418,7 @@ public:
         j["proxy_type"] = opts.proxy_type;
         j["proxy_username"] = opts.proxy_username;
         if (!opts.proxy_password.empty()) {
-            const auto ref = credentials_->store("proxy_password", opts.proxy_username,
+            const auto ref = pending.add("proxy_password", opts.proxy_username,
                                                  opts.proxy_password);
             if (ref.empty()) throw std::runtime_error("Failed to store task proxy credential");
             j[TaskCredentialStore::kProxyPasswordRefField] = ref;
@@ -1362,7 +1443,7 @@ public:
             nlohmann::json header_refs = nlohmann::json::object();
             for (const auto& [name, value] : opts.headers) {
                 if (TaskCredentialStore::is_sensitive_header(name)) {
-                    const auto ref = credentials_->store("header", name, value);
+                    const auto ref = pending.add("header", name, value);
                     if (ref.empty()) throw std::runtime_error("Failed to store task header credential");
                     header_refs[name] = ref;
                 } else {

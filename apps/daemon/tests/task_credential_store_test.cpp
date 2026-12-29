@@ -82,6 +82,29 @@ TaskRecord make_record(const std::string& password, const std::string& auth) {
 
 } // namespace
 
+TEST(TaskCredentialStoreTest, RetiresOnlySecretsOfCommittedChanges) {
+    TempDir dir;
+    TaskStorageConfig config;
+    config.db_path = (dir.path / "tasks.db").string();
+    TaskStorage storage(config);
+    ASSERT_TRUE(storage.initialize());
+    auto record = make_record("first", "Bearer A");
+    record.id = 17;
+    ASSERT_EQ(storage.create_task(record), 17u);
+    EXPECT_EQ(storage.create_task(record), falcon::INVALID_TASK_ID);
+    EXPECT_EQ(storage.credential_store()->size(), 2u);
+    record.options.proxy_password = "second";
+    ASSERT_TRUE(storage.update_task(17, record));
+    EXPECT_EQ(storage.credential_store()->size(), 2u);
+    EXPECT_EQ(storage.get_task(17)->options.proxy_password, "second");
+    ASSERT_TRUE(storage.delete_task(17));
+    EXPECT_EQ(storage.credential_store()->size(), 0u);
+    record.status = falcon::TaskStatus::Completed;
+    ASSERT_EQ(storage.create_task(record), 17u);
+    ASSERT_TRUE(storage.clear_finished());
+    EXPECT_EQ(storage.credential_store()->size(), 0u);
+}
+
 TEST(TaskCredentialStoreTest, NewTaskStoresCredentialsByReference) {
     TempDir dir;
     const auto db_path = dir.path / "tasks.db";

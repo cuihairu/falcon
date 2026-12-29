@@ -4,6 +4,7 @@
 
 #include <falcon/output_committer.hpp>
 #include "application/download_task_service.hpp"
+#include "storage/task_credential_store.hpp"
 
 #include <exception>
 #include <unordered_set>
@@ -43,7 +44,12 @@ TaskRecoveryResult TaskRecoveryService::restore() {
         unresolved.insert(change.id);
     }
 
-    const auto records = storage_.list_tasks();
+    // Terminal records need no secrets. Resolve active credentials separately
+    // so a revoked reference cannot abort recovery of unrelated tasks.
+    TaskQueryOptions query;
+    query.include_options = false;
+    query.require_complete = true;
+    const auto records = storage_.list_tasks(query);
     result.stored = records.size();
     for (const auto& record : records) {
         if (unresolved.count(record.id)) continue;
@@ -81,12 +87,20 @@ TaskRecoveryResult TaskRecoveryService::restore() {
         try {
             // Acquire the reservation for the actual persisted output, even
             // when an earlier run renamed the file or changed its directory.
-            auto options = record.options;
+            const auto full = storage_.get_task(record.id);
+            if (!full) {
+                result.restore_failures.push_back(record.id);
+                continue;
+            }
+            auto options = full->options;
             if (!record.output_path.empty()) {
                 options.output_directory = ".";
                 options.output_filename = record.output_path;
             }
             task = engine_.add_task_as_id(record.id, record.url, options);
+        } catch (const MissingTaskCredential&) {
+            result.restore_failures.push_back(record.id);
+            continue;
         } catch (const std::exception&) {
             // A stale or unsupported persisted URL must not prevent other
             // otherwise recoverable tasks from being restored.

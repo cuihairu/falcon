@@ -4,6 +4,15 @@
 #include <falcon/protocols/fs_rename.hpp>
 
 #include <filesystem>
+#ifdef _WIN32
+#include <windows.h>
+#elif defined(__linux__)
+#include <sys/syscall.h>
+#include <unistd.h>
+#include <fcntl.h>
+#elif defined(__APPLE__)
+#include <stdio.h>
+#endif
 #include <utility>
 
 namespace falcon {
@@ -23,6 +32,37 @@ bool TaskFileService::has_trash() const {
 }
 
 namespace {
+// Reserve the destination as part of the move, including on rollback.
+void rename_exclusive(const fs::path& from, const fs::path& to, std::error_code& ec) {
+#ifdef _WIN32
+    if (!MoveFileExW(from.c_str(), to.c_str(), 0))
+        ec.assign(GetLastError(), std::system_category());
+#else
+#if defined(__linux__) && defined(SYS_renameat2) && defined(RENAME_NOREPLACE)
+    if (::syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(),
+                  RENAME_NOREPLACE) == 0) return;
+    if (errno != ENOSYS && errno != EINVAL && errno != EOPNOTSUPP) {
+        ec.assign(errno, std::generic_category());
+        return;
+    }
+#elif defined(__APPLE__) && defined(RENAME_EXCL)
+    if (::renamex_np(from.c_str(), to.c_str(), RENAME_EXCL) == 0) return;
+    if (errno != ENOTSUP) {
+        ec.assign(errno, std::generic_category());
+        return;
+    }
+#endif
+    // Regular files only. If unlink fails, retain both names for recovery.
+    fs::create_hard_link(from, to, ec);
+    if (!ec) fs::remove(from, ec);
+#endif
+}
+
+auto move_exclusive(const fs::path& from, const fs::path& to) {
+    return protocols::detail::move_with_fallback_fn(rename_exclusive, from, to,
+        protocols::detail::default_publish_retry_delays_ms());
+}
+
 bool absent(const fs::path& path) {
     std::error_code ec;
     const auto status = fs::symlink_status(path, ec);
@@ -74,15 +114,15 @@ FileResult TaskFileService::relocate(TaskId id, const std::string& destination, 
         return FileError{FileFailure::Persistence, "Cannot record output operation; file unchanged"};
     }
 
-    const auto result = move ? protocols::detail::move_with_fallback(source, target)
-                             : protocols::detail::rename_with_retry(source, target);
+    const auto result = move_exclusive(source, target);
     if (!result.ok) {
-        if (record && (!absent(target) || !history_.finish(change, false))) return pending_change();
+        const bool conflict = result.ec == std::errc::file_exists;
+        if (record && ((!conflict && !absent(target)) || !history_.finish(change, false))) return pending_change();
         return FileError{FileFailure::Disk, result.error};
     }
     if (record && !history_.finish(change, true)) {
         // Never overwrite a newly created file at the original location.
-        if (absent(source) && protocols::detail::move_with_fallback(target, source).ok) {
+        if (absent(source) && move_exclusive(target, source).ok) {
             if (!history_.finish(change, false)) return pending_change();
             return FileError{FileFailure::Persistence,
                 "Could not update task output; file returned to original location"};

@@ -456,6 +456,46 @@ TEST_F(CheckpointTest, SnapshotAtCapacityPreservesOnlyRunnableIntentAndShutdownW
     EXPECT_EQ(engine.get_task(paused)->status(), Status::Paused);
 }
 
+TEST_F(CheckpointTest, RecoveryIsolatesMissingCredentials) {
+    {
+        Storage db(config);
+        ASSERT_TRUE(db.initialize());
+        auto row = record(203, Status::Paused, "test://missing");
+        row.options.proxy_password = "test-password";
+        ASSERT_EQ(db.create_task(row), row.id);
+        ASSERT_EQ(db.create_task(record(204, Status::Paused, "test://healthy")), 204u);
+    }
+    config.credential_store_path = (dir / "empty.db").string();
+    Storage db(config);
+    ASSERT_TRUE(db.initialize());
+    falcon::DownloadEngine engine;
+    engine.register_handler(std::make_unique<TestProtocolHandler>());
+    auto result = Recovery(engine, db).restore();
+    EXPECT_EQ(result.restore_failures, (std::vector<falcon::TaskId>{203}));
+    EXPECT_EQ(result.restored, 1u);
+    EXPECT_NE(engine.get_task(204), nullptr);
+}
+
+TEST_F(CheckpointTest, RelocationNeverReplacesFileCreatedAfterValidation) {
+    Storage db(config);
+    ASSERT_TRUE(db.initialize());
+    auto row = record(205, Status::Completed, "test://conflict");
+    std::ofstream(row.output_path) << "source";
+    ASSERT_EQ(db.create_task(row), row.id);
+    falcon::DownloadEngine engine;
+    auto repo = falcon::daemon::application::make_file_repository(engine, &db);
+    repo.begin = [begin = repo.begin](const falcon::FileChange& change) {
+        if (!begin(change)) return false;
+        std::ofstream(change.target) << "other";
+        return true;
+    };
+    falcon::TaskFileService files(engine, std::move(repo));
+    EXPECT_TRUE(files.relocate(row.id, "other.bin", false).has_value());
+    EXPECT_TRUE(std::filesystem::exists(row.output_path));
+    EXPECT_EQ(std::filesystem::file_size(dir / "other.bin"), 5u);
+    EXPECT_TRUE(db.pending_file_changes().empty());
+}
+
 TEST_F(CheckpointTest, FileChangeDatabaseFailureRestoresOutputAndDoesNotReportSuccess) {
     Storage db(config);
     ASSERT_TRUE(db.initialize());
