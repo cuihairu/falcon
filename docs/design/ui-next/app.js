@@ -1524,7 +1524,7 @@
     catch{btn.textContent='复制不可用，请手动复制';}
   }
   $('#copyVersions').onclick=()=>{
-    const lines=['Falcon 桌面版 '+$('#desktopVersion').textContent];
+    const lines=['Falcon 桌面版 '+$('#desktopVersion').textContent,'构建平台 '+$('#buildPlatform').textContent];
     for(const pair of all('.about-versions > div')){
       lines.push($('dt',pair).textContent+' '+$('dd',pair).textContent);
     }

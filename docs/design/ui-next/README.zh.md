@@ -25,7 +25,7 @@
 | [资源站](index.html?screen=settings&anchor=engines) | 关闭最后一个站点，返回搜索页查看引导。展开高级配置可模拟读写失败，或移除、重新添加预置站点。站点改动会保存在当前浏览器中。 |
 | [已完成](index.html?screen=completed) 和 [我的资源](index.html?screen=my-library) | 比较两个同名 ZIP 的目录，打开文件夹预览并复制路径。点「•••」可查看详情或进入模拟发布。 |
 | [软件更新](index.html?screen=settings&anchor=updateSettings) · [截图](previews/updates.png) | 手动检查更新，切换渠道后核对提示。关闭自动检查会禁用检测周期。检查结果仅在本地模拟。 |
-| [关于 Falcon](index.html?screen=settings&anchor=aboutSettings) · [截图](previews/about.png) | 复制桌面端、核心、Qt 运行库版本及平台。展开「更多组件版本与许可」查看示例依赖。协议链接打开 GitHub。 |
+| [关于 Falcon](index.html?screen=settings&anchor=aboutSettings) · [截图](previews/about.png) | 查看编译版本、提交号和带时区的编译日期，复制时一并包含平台、核心与 Qt 编译和运行库版本。展开「更多组件版本与许可」查看示例依赖。协议链接打开 GitHub。 |
 | [网络连接](index.html?screen=settings&anchor=connectionSettings) 和 [AI 与 MCP](index.html?screen=settings&anchor=aiMcpSettings) | 切换手动代理检查草稿。选「访问令牌未配置」跳转网络设置，填入模拟值后返回。放大 JSON 并复制模板，检查不含行号和输入的密钥。 |
 | [新建下载](index.html?screen=add-task) | 修改高级选项后折叠，查看已改项数。创建任务后点文件名核对进度与保存路径。 |
 

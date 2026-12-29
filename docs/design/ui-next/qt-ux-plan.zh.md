@@ -72,9 +72,10 @@ Qt 实机、系统缩放、高对比度及跨屏体验仍需后续验收。原�
 
 ### 关于 Falcon
 
-[关于页](index.html?screen=settings&anchor=aboutSettings)展示应用、核心、Qt 运行库、构建平台和开源协议。复制版本信息只包含前四项，不包含目录、设备标识或凭据。
+[关于页](index.html?screen=settings&anchor=aboutSettings)展示应用、编译版本与日期、构建提交、平台、核心、Qt 编译与运行库版本以及开源协议。「复制版本信息」保留构建信息与时区，不包含目录、设备标识或凭据。
 
-- 原型使用本次 Windows x64 示例构建。迁移到 Qt 时分别读取应用版本、核心的 `falcon::VERSION_STRING` 和 Qt 的 `qVersion()`，不要写死示例值。编译版本与运行库不一致时分别标注。
+- 原型使用本次 Windows x64 示例构建。迁移到 Qt 时分别读取应用版本、核心的 `falcon::VERSION_STRING` 和 Qt 的 `qVersion()`，不要写死示例值。Qt 编译版本读取 `QT_VERSION_STR`，与运行库版本分行展示。
+- Windows 示例的编译版本使用 EXE 文件版本与构建类型，提交号使用该文件嵌入的短哈希。编译日期采用该样本的 PE 链接时间（UTC+8）。正式版应在构建时注入可验证的构建时间和提交号，缺失时显示「未知」。避免使用文件修改时间、运行时间或当前工作区的 HEAD。
 - 项目协议和第三方声明分别链接至 [LICENSE](../../../LICENSE) 和 [THIRD-PARTY-NOTICES.md](../../../THIRD-PARTY-NOTICES.md)。Qt Core 与 Widgets 的许可选项取自 Qt 模块 SPDX 清单。其余示例依赖取自本次 vcpkg 安装的包清单，正式版应按实际随包组件提供版本和声明。
 - 验收时搜索 OpenSSL 确认列表展开，复制版本并比对构建信息。搜索「更新渠道」应单独命中软件更新页。
 
