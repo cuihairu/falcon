@@ -10,6 +10,16 @@
       "decl:private: void refill_locked(Clock::time_point now) const;",
       "decl:void set_rate(BytesPerSecond rate);"
     ],
+    "libs/core/include/falcon/capability_query.hpp": [
+      "decl:const CapabilityDecision& decision() const noexcept;",
+      "decl:const InstanceConfigCapabilities& build_capabilities() const noexcept;",
+      "decl:const char* capability_layer_name(CapabilityLayer layer) noexcept;",
+      "decl:public: explicit CapabilityDeniedException(CapabilityDecision decision);",
+      "enum:Build",
+      "enum:Effective",
+      "enum:InstancePolicy",
+      "enum:TaskAuthorization"
+    ],
     "libs/core/include/falcon/crash_reporter.hpp": [
       "decl:bool cleanup_crash_reports(const std::filesystem::path& directory, int retention_days, int max_total_mb, std::string* error = nullptr);",
       "decl:bool install_crash_reporter(const CrashReporterConfig& config, std::string* error = nullptr);",
@@ -43,6 +53,7 @@
       "decl:explicit DownloadEngine(const EngineConfig& config);",
       "decl:public: DownloadEngine();",
       "decl:std::optional<TaskSnapshot> get_task_snapshot(TaskId id) const;",
+      "decl:std::shared_ptr<const CapabilityPolicy> capability_policy() const;",
       "decl:std::size_t get_active_task_count() const;",
       "decl:std::size_t get_max_concurrent_tasks() const;",
       "decl:std::size_t get_total_task_count() const;",
@@ -62,6 +73,7 @@
       "decl:void register_protocol(std::unique_ptr<ITransferProtocol> protocol);",
       "decl:void remove_listener(IEventListener* listener);",
       "decl:void resume_all();",
+      "decl:void set_capability_policy(std::shared_ptr<const CapabilityPolicy> policy);",
       "decl:void set_cleanup_interval(std::chrono::seconds interval);",
       "decl:void set_global_speed_limit(BytesPerSecond bytes_per_second);",
       "decl:void set_global_upload_speed_limit(BytesPerSecond bytes_per_second);",
@@ -165,6 +177,12 @@
     ],
     "libs/core/include/falcon/exceptions.hpp": [],
     "libs/core/include/falcon/falcon.hpp": [],
+    "libs/core/include/falcon/instance_config.hpp": [
+      "decl:bool ok() const noexcept;",
+      "decl:std::vector<std::string> errors() const;",
+      "enum:Error",
+      "enum:Warning"
+    ],
     "libs/core/include/falcon/logger.hpp": [
       "decl:const std::shared_ptr<spdlog::logger>& falcon_logger();",
       "decl:log_debug(format_log_message(format, std::forward<Args>(args)...));",

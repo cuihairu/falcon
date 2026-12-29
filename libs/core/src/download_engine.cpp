@@ -16,6 +16,7 @@
 #include <falcon/bandwidth_budget.hpp>
 #include <algorithm>
 #include <filesystem>
+#include <mutex>
 
 // 临时日志宏
 #define LOG_ERROR(msg) falcon::log_error(msg)
@@ -102,11 +103,47 @@ public:
         event_dispatcher_.stop();
     }
 
+    void check_task_capability(const std::string& url,
+                               const std::string& protocol_hint) const {
+        std::shared_ptr<const CapabilityPolicy> policy;
+        {
+            std::lock_guard<std::mutex> lock(capability_policy_mutex_);
+            policy = capability_policy_;
+        }
+        if (!policy) return;
+        const auto decision = policy->authorize_task_url(url, protocol_hint);
+        if (!decision.allowed) {
+            throw CapabilityDeniedException(decision);
+        }
+    }
+
+    void set_capability_policy(std::shared_ptr<const CapabilityPolicy> policy) {
+        std::lock_guard<std::mutex> lock(capability_policy_mutex_);
+        capability_policy_ = std::move(policy);
+    }
+
+    std::shared_ptr<const CapabilityPolicy> capability_policy() const {
+        std::lock_guard<std::mutex> lock(capability_policy_mutex_);
+        return capability_policy_;
+    }
+
+    CapabilityDecision query_capability(
+        const CapabilityRequest& request,
+        const std::set<std::string>& task_grants) const {
+        auto policy = capability_policy();
+        if (!policy) {
+            return CapabilityDecision{true, CapabilityLayer::Effective, "allowed",
+                                      "no capability policy installed"};
+        }
+        return policy->query(request, task_grants);
+    }
+
     DownloadTask::Ptr add_task(const std::string& url,
                                const DownloadOptions& options) {
         if (url.empty()) {
             throw InvalidURLException("Empty URL");
         }
+        check_task_capability(url, options.protocol_hint);
 
         // 查找协议处理器
         auto* handler = protocol_registry_.get_handler_for_url(url, options.protocol_hint);
@@ -125,6 +162,7 @@ public:
         if (url.empty()) {
             throw InvalidURLException("Empty URL");
         }
+        check_task_capability(url, options.protocol_hint);
 
         auto* handler = protocol_registry_.get_handler_for_url(url, options.protocol_hint);
         if (!handler && !protocol_registry_.has_native_protocol_for_url(url, options.protocol_hint)) {
@@ -480,6 +518,8 @@ private:
     std::atomic<BytesPerSecond> global_speed_limiter_;
     std::atomic<BytesPerSecond> global_upload_speed_limiter_;
     std::atomic<TaskId> next_task_id_;
+    mutable std::mutex capability_policy_mutex_;
+    std::shared_ptr<const CapabilityPolicy> capability_policy_;
 };
 
 // DownloadEngine 实现
@@ -612,6 +652,21 @@ std::vector<std::string> DownloadEngine::get_supported_protocols() const {
 
 bool DownloadEngine::is_url_supported(const std::string& url) const {
     return impl_->is_url_supported(url);
+}
+
+void DownloadEngine::set_capability_policy(
+    std::shared_ptr<const CapabilityPolicy> policy) {
+    impl_->set_capability_policy(std::move(policy));
+}
+
+std::shared_ptr<const CapabilityPolicy> DownloadEngine::capability_policy() const {
+    return impl_->capability_policy();
+}
+
+CapabilityDecision DownloadEngine::query_capability(
+    const CapabilityRequest& request,
+    const std::set<std::string>& task_grants) const {
+    return impl_->query_capability(request, task_grants);
 }
 
 void DownloadEngine::add_listener(IEventListener* listener) {

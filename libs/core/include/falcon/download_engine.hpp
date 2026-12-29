@@ -1,5 +1,6 @@
 #pragma once
 
+#include <falcon/capability_query.hpp>
 #include <falcon/download_options.hpp>
 #include <falcon/download_task.hpp>
 #include <falcon/event_listener.hpp>
@@ -10,6 +11,7 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -168,6 +170,17 @@ public:
 
     /// Check if a URL is supported
     [[nodiscard]] bool is_url_supported(const std::string& url) const;
+
+    /// Install a layered capability authority consulted by every task admission
+    /// entry point and by query_capability(). nullptr removes the policy.
+    void set_capability_policy(std::shared_ptr<const CapabilityPolicy> policy);
+    [[nodiscard]] std::shared_ptr<const CapabilityPolicy> capability_policy() const;
+
+    /// Query a capability through build / instance-policy / task-authorization
+    /// layers, returning the first denying layer and its reason.
+    [[nodiscard]] CapabilityDecision query_capability(
+        const CapabilityRequest& request,
+        const std::set<std::string>& task_grants = {}) const;
 
     // === Event Handling ===
 

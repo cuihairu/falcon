@@ -23,5 +23,5 @@
 ## 3. 验证记录（2026-12-29）
 
 * `libs/core/tests/unit/instance_config_test.cpp` 6 项测试：合法配置应用、未知字段路径、预算/开关冲突、构建与运行时缺失依赖、能力开启后的 `node_id` 约束、非法 JSON/数值不污染 `EngineConfig`。`InstanceConfigTest.*` 6/6；`falcon_core_tests` 414/414。
-* 新增公共头已加入 `SDK-001` 白名单，安装前缀 11/11 公共头仅凭 `-I<install>/include` 自包含编译通过；`SDK-010` 基线检查 clean。
-* `SDK-010|SDK-001|SDK-003|SDK-009|SDK-012|PLUGCAT-001|MOB-001|UI-RD-003|InstanceConfigTest` 共 22/22 通过。
+* 新增公共头已加入 `SDK-001` 白名单，安装前缀公共头仅凭 `-I<install>/include` 自包含编译通过；`SDK-010` 基线检查 clean。
+* SDK/MOB/PLUGCAT/UI-RD 守卫连同 `InstanceConfigTest`、`CapabilityQueryTest` 共 26/26 通过。

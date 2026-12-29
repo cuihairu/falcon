@@ -49,6 +49,7 @@ endfunction()
 add_executable(falcon_core_tests
     unit/download_options_test.cpp
     unit/instance_config_test.cpp
+    unit/capability_query_test.cpp
     unit/resume_interval_contract_test.cpp
     unit/download_task_test.cpp
     unit/task_manager_test.cpp
