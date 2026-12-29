@@ -484,6 +484,17 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(UI-RD-003.NavigationParitySelfTest
                          UI-RD-003.NavigationParityClean
         PROPERTIES LABELS UI-RD-003)
+    add_test(NAME MOB-001.SdkBoundarySelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_minimal_consumer.py"
+                --self-test)
+    add_test(NAME MOB-001.SdkBoundaryClean
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_minimal_consumer.py"
+                --repo "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(MOB-001.SdkBoundarySelfTest
+                         MOB-001.SdkBoundaryClean
+        PROPERTIES LABELS MOB-001)
 endif()
 
 # daemon / CLI 对账号与 swarm 客户端的依赖已移至各自 CMakeLists 显式声明

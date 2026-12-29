@@ -739,6 +739,10 @@
 
 </details>
 
+## 移动端与跨平台下载 SDK（iOS、Android、HarmonyOS）
+
+- [x] MOB-001 [P0] 确立 SDK 依赖边界与平台支持矩阵（衔接 ARCH-027）。新增独立消费工程 `examples/sdk_minimal_http`（只 `#include <falcon/download.hpp>`、只链接 `Falcon::download`，配置期输出含 `LINK_ONLY` 展开的 `sdk_link_closure.txt`）与 `docs/design/sdk-platform-matrix.zh.md`（Windows/Linux/macOS/Android/iOS/HarmonyOS 架构、拟定最低系统版本、协议组合、依赖与诚实标注的未验证项）。实测最小 HTTP 构建安装（仅 `FALCON_ENABLE_HTTP=ON`）后，独立 CMake 消费工程配置、构建并运行通过（`MOB-001 SDK minimal consumer OK; protocols=1`）；真实链接闭包为 `Falcon::download → Falcon::protocols → Falcon::core → Falcon::scheduler(link-only)` 加 CURL/OpenSSL/spdlog/fmt/Threads/系统库，不含 Qt、Daemon、RPC、设备互联、任务文件或 drives。新增 `scripts/verify_sdk_minimal_consumer.py` 与 2 项 CTest（自测允许 3/3、禁止 8/8，仓库与真实闭包检查 clean）；`ctest -R "MOB-001|UI-RD-003|ARCH026|ARCH027|DLC108b"` 10/10 通过。Android NDK / Xcode / HarmonyOS 工具链与真机均未在本机验证，矩阵中保持「未验证」（2026-12-29）。
+
 ## 可选增强与后续平台
 
 <details>
