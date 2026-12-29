@@ -29,7 +29,9 @@ enum class ByteReadStatus {
 struct ByteReadRequest {
     ByteOffset offset = 0;
     ByteCount max_bytes = 0;
+    /// Relative millisecond budget for this call; 0 means no wait allowed.
     DeadlineMs deadline_ms = 0;
+    /// Read generation; cancel_pending_reads(g) cancels generations <= g.
     std::uint64_t generation = 0;
     std::uint64_t expected_version = 0;
 };

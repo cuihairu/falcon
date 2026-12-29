@@ -38,7 +38,7 @@
 | 编号 | 优先级 | 交付与验收 |
 |---|---|---|
 | MED-001 | P0 | 分清 Stream 读取、Cache 存储、Content 清单、Media 播放策略和 Swarm 来源。关闭媒体后基础包可独立构建。**已交付（2026-12-29）**：可选 `libs/media` 五层契约库与静态边界守卫，见下文「MED-001 分层落地」。 |
-| MED-002 | P0 | 随机读取接口覆盖短读、取消、超时、EOF 和并发关闭。 |
+| MED-002 | P0 | 随机读取接口覆盖短读、取消、超时、EOF 和并发关闭。**已交付（2026-12-29）**：`falcon/media/random_access_reader.hpp` 的 `RandomAccessReader` 与 9 项脚本化单测，见下文「MED-002 随机读取语义」。 |
 | MED-003 | P0 | 版本化内容清单，拒绝范围重叠、缺口及过期版本。 |
 | MED-004 | P0 | 校验来源与分块，错误块不能交给播放器或公告。 |
 | MED-005 | P0 | 内存和磁盘缓存索引，崩溃重启不暴露半写块。 |
@@ -76,6 +76,16 @@
 
 守卫 `scripts/verify_media_layer_boundaries.py` 校验五层 include 方向矩阵、禁止传输/宿主令牌泄漏、基础预设（`sdk-lite`/`mob-lite`/`mob-extended`）不启用媒体，并在 `FALCON_ENABLE_MEDIA=OFF` 且 `FALCON_ENABLE_HLS=OFF` 的基础构建 Ninja 规则中验证零媒体对象与零链接引用。实测：`falcon_media_tests` 7/7、守卫自测 allow 1/1 forbid 7/7；媒体关闭基线构建与媒体开启最小构建守卫各 2/2，相关回归 37/37。
 
-诚实边界：本项交付的是分层契约、清单/策略/公告裁决与基础包独立构建能力；真实 HTTP Range 随机读取、缓存索引持久化、播放器代理与 Swarm 取块分别属于 MED-002/005/012/023 等后续任务，尚未实现或真机验收。
+诚实边界：本项交付的是分层契约、清单/策略/公告裁决与基础包独立构建能力；缓存索引持久化、播放器代理与 Swarm 取块分别属于 MED-005/012/023 等后续任务，尚未实现或真机验收。
+
+## MED-002 随机读取语义（2026-12-29）
+
+`falcon/media/random_access_reader.hpp` 新增 `RandomAccessReader`（实现 `IByteSource`），对上游按偏移补读短读并归一结果，状态边界明确：
+
+- **短读 / 超时 / EOF**：同一次 `read_at` 内连续合并上游 `ShortRead`；按总长度裁剪请求，`offset >= total_size` 返回 `Eof`；相对毫秒预算用于本次调用（`0` 表示不允许等待），预算耗尽时已有部分字节返回 `ShortRead`，零字节返回 `Timeout`，`max_short_read_attempts` 防止无限补读。
+- **代次取消与并发关闭**：`cancel_pending_reads(g)` 取消 `generation <= g` 的读取；`close()` 使在途与后续读取返回 `Cancelled`。上游返回后再次检查取消/关闭/版本门限，取消或关闭之后到达的迟到字节一律丢弃，不交给调用方。
+- **版本变更**：`expected_version` 不匹配或上游报 `VersionChanged` 时透传 `observed_version`。
+
+验证：`libs/media/tests/unit/random_access_reader_test.cpp` 9/9（脚本化上游 + 可注入时钟 + 多线程并发关闭），媒体开启构建的 `MED-001|MED-002` 共 18/18 通过，媒体关闭基线分层守卫 clean。诚实边界：本项验证的是读取器状态机与生命周期契约；真实 HTTP Range 传输、缓存与播放器代理仍属后续任务。
 
 执行状态见[媒体专项](../../todo.md#媒体与内容分发规划)。最小验证以获准的普通 HTTP 点播文件为范围，直播、系统后台传输和跨应用共享分别验收。
