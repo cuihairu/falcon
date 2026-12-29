@@ -79,6 +79,7 @@
       "decl:void set_cleanup_interval(std::chrono::seconds interval);",
       "decl:void set_global_speed_limit(BytesPerSecond bytes_per_second);",
       "decl:void set_global_upload_speed_limit(BytesPerSecond bytes_per_second);",
+      "decl:void set_log_level(int level);",
       "decl:void set_max_concurrent_tasks(std::size_t max_tasks);",
       "decl:void set_next_task_id(TaskId last_id);",
       "decl:void set_output_factory(DownloadOutputFactory factory);",

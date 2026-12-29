@@ -197,6 +197,10 @@ public:
     /// Get current configuration
     [[nodiscard]] const EngineConfig& config() const noexcept;
 
+    /// Update this instance's log level without changing the process-wide
+    /// logger (SDK-011 multi-instance isolation).
+    void set_log_level(int level);
+
     /// Set global speed limit
     /// @param bytes_per_second Speed limit (0 = unlimited)
     void set_global_speed_limit(BytesPerSecond bytes_per_second);

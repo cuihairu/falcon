@@ -74,9 +74,9 @@ public:
         , global_upload_speed_limiter_(0)
         , next_task_id_(1) {
 
-        // Apply global log level
-        falcon::set_log_level(config_.log_level);
-
+        // SDK-011: log level is instance configuration only; never mutate the
+        // process-wide logger from one engine's constructor, otherwise creating
+        // or destroying an instance changes another instance's environment.
         if (config_.global_speed_limit > 0) {
             FALCON_LOG_INFO_STREAM("Global speed limit: "
                 << format_bytes(config_.global_speed_limit) << "/s");
@@ -399,7 +399,12 @@ public:
         return config_;
     }
 
+    void set_log_level(int level) {
+        config_.log_level = level;
+    }
+
     void set_global_speed_limit(BytesPerSecond bytes_per_second) {
+        config_.global_speed_limit = bytes_per_second;
         const auto old_limit = global_speed_limiter_.exchange(bytes_per_second);
         bandwidth_budget_->set_rate(bytes_per_second);
 
@@ -420,6 +425,7 @@ public:
     }
 
     void set_max_concurrent_tasks(std::size_t max_tasks) {
+        config_.max_concurrent_tasks = max_tasks;
         task_manager_.set_max_concurrent_tasks(max_tasks);
     }
 
@@ -679,6 +685,10 @@ void DownloadEngine::remove_listener(IEventListener* listener) {
 
 const EngineConfig& DownloadEngine::config() const noexcept {
     return impl_->config();
+}
+
+void DownloadEngine::set_log_level(int level) {
+    impl_->set_log_level(level);
 }
 
 void DownloadEngine::set_global_speed_limit(BytesPerSecond bytes_per_second) {
