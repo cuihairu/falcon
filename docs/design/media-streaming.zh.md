@@ -39,7 +39,7 @@
 |---|---|---|
 | MED-001 | P0 | 分清 Stream 读取、Cache 存储、Content 清单、Media 播放策略和 Swarm 来源。关闭媒体后基础包可独立构建。**已交付（2026-12-29）**：可选 `libs/media` 五层契约库与静态边界守卫，见下文「MED-001 分层落地」。 |
 | MED-002 | P0 | 随机读取接口覆盖短读、取消、超时、EOF 和并发关闭。**已交付（2026-12-29）**：`falcon/media/random_access_reader.hpp` 的 `RandomAccessReader` 与 9 项脚本化单测，见下文「MED-002 随机读取语义」。 |
-| MED-003 | P0 | 版本化内容清单，拒绝范围重叠、缺口及过期版本。 |
+| MED-003 | P0 | 版本化内容清单，拒绝范围重叠、缺口及过期版本。**已交付（2026-12-29）**：`VersionedManifestCatalog` 与 8 项单测，见下文「MED-003 版本化清单目录」。 |
 | MED-004 | P0 | 校验来源与分块，错误块不能交给播放器或公告。 |
 | MED-005 | P0 | 内存和磁盘缓存索引，崩溃重启不暴露半写块。 |
 | MED-006 | P0 | 按播放截止时间调度，后台下载并发时测量首帧和卡顿。 |
@@ -87,5 +87,14 @@
 - **版本变更**：`expected_version` 不匹配或上游报 `VersionChanged` 时透传 `observed_version`。
 
 验证：`libs/media/tests/unit/random_access_reader_test.cpp` 9/9（脚本化上游 + 可注入时钟 + 多线程并发关闭），媒体开启构建的 `MED-001|MED-002` 共 18/18 通过，媒体关闭基线分层守卫 clean。诚实边界：本项验证的是读取器状态机与生命周期契约；真实 HTTP Range 传输、缓存与播放器代理仍属后续任务。
+
+## MED-003 版本化清单目录（2026-12-29）
+
+`falcon/media/versioned_manifest_catalog.hpp` 新增 `VersionedManifestCatalog`，在 `validate_content_manifest` 的边界/摘要校验之上维护 `(content_id, version)` 目录：
+
+- 注册时拒绝范围重叠、缺口、越界、重复索引、空摘要与过期清单；拒绝旧版本回滚（`OlderVersion`）、同版本内容被篡改（`VersionConflict`，按 `manifest_fingerprint` 检测）及同一 `content_id` 换发行方（`IssuerMismatch`）；相同清单重复注册幂等。
+- 查询 `find_manifest` / `latest_version` / `is_version_current` 只返回未过期版本；过期版本自动从有效视图消失，不同 `content_id` 相互隔离。
+
+验证：`libs/media/tests/unit/versioned_manifest_catalog_test.cpp` 8/8，媒体开启构建 `MED-001|MED-002|MED-003` 共 26/26 通过，媒体关闭基线守卫 clean。诚实边界：指纹仅用于同版本内容一致性检测，不是加密签名；发行方真实签名与证书链仍属平台授权范围。
 
 执行状态见[媒体专项](../../todo.md#媒体与内容分发规划)。最小验证以获准的普通 HTTP 点播文件为范围，直播、系统后台传输和跨应用共享分别验收。

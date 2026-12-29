@@ -8,6 +8,7 @@ add_library(falcon_media
     src/playback_policy.cpp
     src/random_access_reader.cpp
     src/swarm_source.cpp
+    src/versioned_manifest_catalog.cpp
 )
 add_library(Falcon::media ALIAS falcon_media)
 set_target_properties(falcon_media PROPERTIES EXPORT_NAME media)
@@ -50,5 +51,14 @@ if(FALCON_BUILD_TESTS)
         )
         target_compile_features(falcon_media_random_access_tests PRIVATE cxx_std_17)
         gtest_discover_tests(falcon_media_random_access_tests PROPERTIES LABELS MED-002)
+
+        add_executable(falcon_media_manifest_tests
+            tests/unit/versioned_manifest_catalog_test.cpp
+        )
+        target_link_libraries(falcon_media_manifest_tests
+            PRIVATE falcon_media GTest::gtest_main
+        )
+        target_compile_features(falcon_media_manifest_tests PRIVATE cxx_std_17)
+        gtest_discover_tests(falcon_media_manifest_tests PROPERTIES LABELS MED-003)
     endif()
 endif()
