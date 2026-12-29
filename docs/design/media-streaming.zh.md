@@ -47,7 +47,7 @@
 | MED-008 | P1 | 提取 Swarm 客户端，独立宿主无须嵌入 Daemon。**已交付（2026-12-30）**：独立目标 `Falcon::media_swarm_client`、注入式传输与可选 libcurl 传输、真 Ed25519 验签回环验收，见下文「MED-008 独立 Swarm 客户端」。 |
 | MED-009 | P1 | 仅共享已验证且获准的部分区间，淘汰时撤回公告。**已交付（2026-12-30）**：`PartialShareManager` 与 6 项闸门/撤回单测，见下文「MED-009 部分区间共享与撤回」。 |
 | MED-010 | P1 | CDN、源站及节点选择，慢节点或断线时验证回源。**已交付（2026-12-30）**：`MediaSourceArbiter` 与 9 项选择/回源单测，见下文「MED-010 源选择与回源」。 |
-| MED-011 | P1 | 连续跳转及预取取消，迟到回调不能错位。 |
+| MED-011 | P1 | 连续跳转及预取取消，迟到回调不能错位。**已交付（2026-12-30）**：`SeekPrefetchCoordinator` 与 8 项代次/并发迟到回调单测，见下文「MED-011 连续跳转与迟到回调」。 |
 | MED-012 | P1 | 回环代理验证 HEAD、Range、206、416 及会话过期。 |
 | MED-013 | P1 | 播放与下载合并相同缺块，验证只向上游请求一次。 |
 | MED-014 | P1 | 配额、离线固定与淘汰，验证空间不足时的明确返回。 |
@@ -149,5 +149,11 @@
 `falcon/media/source_arbiter.hpp` 新增 `MediaSourceArbiter`：登记 Cache/CDN/Origin/SwarmNode 候选（授权、可用、过期、基础延迟与吞吐），按 `authorized && available && !expired && !demoted` 过滤，以 EWMA 延迟 + 按分块字节估算的传输时长 + 角色偏好评分选择最优源（本地已验证缓存优先，小分块倾向低延迟 CDN，大分块倾向高吞吐节点）。`record_outcome` 依据实测延迟/字节更新 EWMA，并把慢响应（超过 `slow_threshold_ms`）、断线或超时/连续失败的非源站降权；此后 `select` 明确回退到 Origin，返回 `origin_fallback=true` 与 `SlowSource`/`Disconnect`/`Timeout`/`SourceUnavailable` 原因，快速成功后可解除降权恢复该源。
 
 验证：`libs/media/tests/unit/source_arbiter_test.cpp` 9/9（缓存优先、CDN 与节点按分块大小切换、慢响应/断线/超时回源、快速成功恢复、非法/过期候选过滤、无可用源拒绝），媒体开启构建 `MED-001..MED-010` 标签 80/80 通过，独立宿主安装前缀回环 HTTP 运行时与链接闭包复核 clean。诚实边界：评分与延迟为注入式测量，不是真实 CDN 网络或多机 Swarm 实测；真实网络切换仍属 MED-012/013 范围。
+
+## MED-011 连续跳转与迟到回调（2026-12-30）
+
+`falcon/media/seek_prefetch_coordinator.hpp` 新增 `SeekPrefetchCoordinator`：每次跳转递增代次、按 `prefetch_window_bytes` 划定 `[start, end)` 窗口并取消旧代次全部预取票据；`issue_prefetch` 只为当前代次且位于窗口内的区间发票据，`complete_prefetch` 同时校验票据有效性、代次、窗口、未取消状态与长度，任何迟到、重复或错位回调都被丢弃并计数，绝不交付播放器或写入缓存。`cancel_all` 使当前代次失效；同偏移重复跳转保持幂等；状态访问与回调均受同一互斥量保护。
+
+验证：`libs/media/tests/unit/seek_prefetch_coordinator_test.cpp` 8/8（连续跳转取消旧票据、同代次越窗回调丢弃、窗口内按票据一次性交付、cancel_all 与新代次恢复、幂等跳转、50 次快速跳转仅最后代次有效、越界跳转拒绝、多线程迟到回调零错位交付），媒体开启构建 `MED-001..MED-011` 标签 88/88 通过。诚实边界：协调器管理代次与交付闸门，尚未接入真实 HTTP Range 请求取消或播放器回调栈；这些属 MED-012/013 范围。
 
 执行状态见[媒体专项](../../todo.md#媒体与内容分发规划)。最小验证以获准的普通 HTTP 点播文件为范围，直播、系统后台传输和跨应用共享分别验收。
