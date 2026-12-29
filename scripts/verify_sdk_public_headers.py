@@ -27,6 +27,7 @@ PUBLIC_HEADERS = (
     "falcon/download_task.hpp",
     "falcon/event_listener.hpp",
     "falcon/falcon.hpp",
+    "falcon/instance_config.hpp",
     "falcon/protocol_handler.hpp",
     "falcon/transfer_protocol.hpp",
     "falcon/types.hpp",

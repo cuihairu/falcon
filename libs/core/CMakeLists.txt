@@ -43,6 +43,7 @@ endif()
 
 add_library(falcon_core
     src/download_engine.cpp
+    src/instance_config.cpp
     src/bandwidth_budget.cpp
     src/data_flow_budget.cpp
     src/logger.cpp
@@ -112,6 +113,11 @@ if(WIN32)
     target_link_libraries(falcon_core PUBLIC ws2_32)
     # DIAG-003: StackWalk64/SymFromAddr need dbghelp for Windows stack samples.
     target_link_libraries(falcon_core PRIVATE dbghelp)
+endif()
+
+if(nlohmann_json_FOUND AND TARGET nlohmann_json::nlohmann_json)
+    target_link_libraries(falcon_core PRIVATE nlohmann_json::nlohmann_json)
+    target_compile_definitions(falcon_core PRIVATE FALCON_USE_NLOHMANN_JSON)
 endif()
 
 if(spdlog_FOUND)
