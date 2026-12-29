@@ -45,8 +45,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from falcon_catalog_trust import (
+    TrustError,
     authorize_catalog,
     generate_keypair,
+    parse_iso,
     raw_public_key_hex,
     sign_ed25519_hex,
 )
@@ -65,11 +67,14 @@ from falcon_plugin_catalog import (
     parse_semver,
     select_releases,
     validate_catalog,
+    verify_ed25519_hex,
     version_satisfies,
 )
 
 MANIFEST_SCHEMA_VERSION = 1
 MATRIX_SCHEMA_VERSION = 1
+PROTOCOL_ABI_MAJOR = 1
+PROTOCOL_REVIEW_SCHEMA_VERSION = 1
 PLATFORM_IDS = (
     "windows-x86_64", "windows-arm64",
     "linux-x86_64", "linux-arm64",
@@ -338,6 +343,50 @@ def check_dependencies(catalog: dict) -> list[str]:
     return sorted(set(errors))
 
 
+def validate_protocol_review(review, rel: dict, catalog: dict,
+                             trust_root_ok: bool) -> list[str]:
+    """Validate a signed PLUGCAT-007 ABI/security review bound to one release."""
+    errors: list[str] = []
+    rid = rel.get("release_id", "?")
+    if not isinstance(review, dict):
+        return [f"bad_abi_review:{rid}"]
+    if not trust_root_ok:
+        errors.append(f"trust_root_required_for_protocol:{rid}")
+    if review.get("schema_version") != PROTOCOL_REVIEW_SCHEMA_VERSION:
+        errors.append(f"bad_abi_review_schema:{rid}")
+    if review.get("task") != "PLUGCAT-007":
+        errors.append(f"bad_abi_review_task:{rid}")
+    if not isinstance(review.get("review_id"), str) or not review["review_id"].strip():
+        errors.append(f"missing_review_id:{rid}")
+    if review.get("status") != "approved":
+        errors.append(f"review_not_approved:{rid}")
+    if review.get("abi_major") != PROTOCOL_ABI_MAJOR:
+        errors.append(f"review_abi_mismatch:{rid}")
+    if review.get("release_id") != rid:
+        errors.append(f"review_release_mismatch:{rid}")
+    expected_sha = rel.get("artifact", {}).get("sha256", "")
+    if not HEX64.match(str(review.get("provider_sha256", ""))) or \
+            review.get("provider_sha256") != expected_sha:
+        errors.append(f"review_sha256_mismatch:{rid}")
+    if not isinstance(review.get("reviewer"), str) or not review["reviewer"].strip():
+        errors.append(f"missing_reviewer:{rid}")
+    try:
+        parse_iso(str(review.get("approved_at", "")), "bad_approved_at")
+    except TrustError:
+        errors.append(f"bad_approved_at:{rid}")
+    signature = review.get("signature")
+    pub = catalog.get("publisher", {}).get("public_key", "")
+    if not isinstance(signature, str) or not re.match(r"^[0-9a-f]{128}$", signature):
+        errors.append(f"bad_abi_review_signature:{rid}")
+    elif not HEX64.match(str(pub)):
+        errors.append(f"bad_catalog_publisher_key:{rid}")
+    else:
+        unsigned = {k: v for k, v in review.items() if k != "signature"}
+        if not verify_ed25519_hex(pub, canonical_bytes(unsigned), signature):
+            errors.append(f"abi_review_signature_invalid:{rid}")
+    return errors
+
+
 def verify(args) -> int:
     catalog_path = Path(args.catalog)
     report = {
@@ -380,9 +429,11 @@ def verify(args) -> int:
     canonical_ok = raw.rstrip(b"\r\n") == canonical_bytes(doc)
     check("canonical", [] if canonical_ok else ["non_canonical_catalog"])
 
+    trust_root_ok = False
     if args.trust_root:
         decision = authorize_catalog(doc, load_json(Path(args.trust_root)), now=args.now)
-        check("trust_root", [] if decision["allowed"] else [decision["reason_code"]])
+        trust_root_ok = bool(decision["allowed"])
+        check("trust_root", [] if trust_root_ok else [decision["reason_code"]])
     else:
         report["checks"]["trust_root"] = {"status": "skipped", "reason_code": "", "details": []}
 
@@ -435,6 +486,27 @@ def verify(args) -> int:
     check("license", license_errors)
     check("platform", platform_errors)
     check("release_notes", notes_errors)
+
+    protocol_releases = [r for r in releases
+                         if isinstance(r, dict) and r.get("plugin_type") == "protocol"]
+    if protocol_releases:
+        review = None
+        if args.abi_review_approved:
+            try:
+                review = load_json(Path(args.abi_review_approved))
+            except PublishError as e:
+                check("protocol_abi_review", [e.code])
+                review = None
+        if review is not None:
+            review_errors: list[str] = []
+            for rel in protocol_releases:
+                review_errors.extend(
+                    validate_protocol_review(review, rel, doc, trust_root_ok))
+            check("protocol_abi_review", review_errors)
+        elif "protocol_abi_review" not in report["checks"]:
+            check("protocol_abi_review",
+                  [f"protocol_abi_review_required:{r.get('release_id', '?')}"
+                   for r in protocol_releases])
 
     if not schema_errors:
         dep_errors = check_dependencies(doc)
@@ -878,6 +950,144 @@ def validate_matrix(matrix, *, require_all: bool = False) -> list[str]:
     return errors
 
 
+def protocol_gate_self_test() -> int:
+    """PLUGCAT-007: verify protocol releases cannot bypass ABI/security review."""
+    allowed = 0
+    forbidden = 0
+    with tempfile.TemporaryDirectory(prefix="plugcat007-") as tmp:
+        root = Path(tmp)
+        priv, pub = generate_keypair(root, "publisher")
+        trust_root = make_trust_root(root, pub)
+        artifacts = root / "artifacts"
+        artifacts.mkdir()
+        payload = artifacts / "protocol.mem-1.0.0.falcon"
+        payload.write_bytes(b"PLUGCAT-007 minimal provider binary")
+
+        manifest = make_manifest()
+        rel = manifest["releases"][0]
+        rel.update({
+            "release_id": "protocol.mem@1.0.0",
+            "plugin_type": "protocol",
+            "plugin_id": "protocol.mem",
+            "version": "1.0.0",
+            "artifact_name": payload.name,
+            "artifact_url": "https://plugins.falcon.example/protocol.mem-1.0.0.falcon",
+            "release_notes": "ABI v1 protocol provider under review",
+        })
+        manifest_path = root / "manifest.json"
+        write_json(manifest_path, manifest)
+        catalog_path = root / "catalog.json"
+        report_path = root / "report.json"
+        rc = _run_cli(["package", "--manifest", str(manifest_path),
+                       "--artifact", str(payload), "--private-key", str(priv),
+                       "--catalog-out", str(catalog_path),
+                       "--trust-root", str(trust_root),
+                       "--now", "2026-12-29T00:00:00Z"])
+        if rc != 0:
+            raise AssertionError("failed to build protocol catalog fixture")
+        catalog = load_json(catalog_path)
+        digest = catalog["releases"][0]["artifact"]["sha256"]
+
+        review = {
+            "schema_version": PROTOCOL_REVIEW_SCHEMA_VERSION,
+            "task": "PLUGCAT-007",
+            "review_id": "abi-review-2026-12-30-001",
+            "status": "approved",
+            "abi_major": PROTOCOL_ABI_MAJOR,
+            "release_id": "protocol.mem@1.0.0",
+            "provider_sha256": digest,
+            "reviewer": "abi-review-board",
+            "approved_at": "2026-12-30T00:00:00Z",
+        }
+        approved_path = root / "approved.json"
+
+        def run_verify(*extra: str) -> int:
+            if report_path.is_file():
+                report_path.unlink()
+            return _run_cli(["verify", "--catalog", str(catalog_path),
+                             "--artifact-dir", str(artifacts),
+                             "--trust-root", str(trust_root),
+                             "--report", str(report_path),
+                             "--now", "2026-12-30T00:00:00Z", *extra])
+
+        def expect_forbid(name: str, rc_value: int, expected_prefix: str) -> None:
+            nonlocal forbidden
+            if rc_value == 0:
+                raise AssertionError(f"forbid case '{name}' unexpectedly passed")
+            report = load_json(report_path) if report_path.is_file() else {}
+            reason = str(report.get("reason_code", ""))
+            if not reason.startswith(expected_prefix):
+                raise AssertionError(
+                    f"forbid case '{name}' got {reason!r}, expected {expected_prefix!r}")
+            forbidden += 1
+
+        expect_forbid("missing_review", run_verify(),
+                      "protocol_abi_review:protocol_abi_review_required")
+
+        unsigned = dict(review)
+        write_json(approved_path, unsigned)
+        expect_forbid("unsigned_review",
+                      run_verify("--abi-review-approved", str(approved_path)),
+                      "protocol_abi_review:bad_abi_review_signature")
+
+        generate_keypair(root, "untrusted-reviewer")
+        wrong_key = dict(review)
+        wrong_sig = sign_ed25519_hex(root / "untrusted-reviewer.pem",
+                                     canonical_bytes(wrong_key))
+        wrong_key["signature"] = wrong_sig
+        write_json(approved_path, wrong_key)
+        expect_forbid("untrusted_review_signature",
+                      run_verify("--abi-review-approved", str(approved_path)),
+                      "protocol_abi_review:abi_review_signature_invalid")
+
+        accepted = dict(review)
+        accepted["signature"] = sign_ed25519_hex(priv, canonical_bytes(accepted))
+        write_json(approved_path, accepted)
+        if run_verify("--abi-review-approved", str(approved_path)) != 0:
+            raise AssertionError("valid signed ABI review unexpectedly rejected")
+        allowed += 1
+
+        bad_sha = dict(accepted)
+        bad_sha.pop("signature")
+        bad_sha["provider_sha256"] = "0" * 64
+        bad_sha["signature"] = sign_ed25519_hex(priv, canonical_bytes(bad_sha))
+        write_json(approved_path, bad_sha)
+        expect_forbid("review_sha_mismatch",
+                      run_verify("--abi-review-approved", str(approved_path)),
+                      "protocol_abi_review:review_sha256_mismatch")
+
+        bad_abi = dict(accepted)
+        bad_abi.pop("signature")
+        bad_abi["abi_major"] = 2
+        bad_abi["signature"] = sign_ed25519_hex(priv, canonical_bytes(bad_abi))
+        write_json(approved_path, bad_abi)
+        expect_forbid("review_abi_mismatch",
+                      run_verify("--abi-review-approved", str(approved_path)),
+                      "protocol_abi_review:review_abi_mismatch")
+
+        bad_status = dict(accepted)
+        bad_status.pop("signature")
+        bad_status["status"] = "pending"
+        bad_status["signature"] = sign_ed25519_hex(priv, canonical_bytes(bad_status))
+        write_json(approved_path, bad_status)
+        expect_forbid("review_not_approved",
+                      run_verify("--abi-review-approved", str(approved_path)),
+                      "protocol_abi_review:review_not_approved")
+
+        if report_path.is_file():
+            report_path.unlink()
+        rc_no_root = _run_cli(["verify", "--catalog", str(catalog_path),
+                               "--artifact-dir", str(artifacts),
+                               "--abi-review-approved", str(approved_path),
+                               "--report", str(report_path)])
+        expect_forbid("review_without_trust_root", rc_no_root,
+                      "protocol_abi_review:trust_root_required_for_protocol")
+
+    print(f"PLUGCAT-007 protocol gate self-test: allow {allowed}/{allowed}, "
+          f"forbid {forbidden}/{forbidden}")
+    return 0
+
+
 def check_matrix(args) -> int:
     matrix = load_json(Path(args.matrix))
     errors = validate_matrix(matrix, require_all=True)
@@ -914,6 +1124,7 @@ def main() -> int:
     p.add_argument("--falcon-version", default="1.0.0")
     p.add_argument("--channel", default="stable")
     p.add_argument("--expect-release")
+    p.add_argument("--abi-review-approved")
     p.add_argument("--report")
     p.add_argument("--now", default="2026-12-29T00:00:00Z")
     p.set_defaults(func=verify)
@@ -944,7 +1155,9 @@ def main() -> int:
     p.set_defaults(func=check_matrix)
 
     p = sub.add_parser("self-test")
-    p.set_defaults(func=lambda _args: self_test())
+    p.add_argument("--protocol-gate", action="store_true")
+    p.set_defaults(func=lambda args: protocol_gate_self_test() if args.protocol_gate
+                   else self_test())
 
     args = parser.parse_args()
     try:

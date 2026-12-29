@@ -97,6 +97,48 @@ if(TARGET Falcon::media)
     )
 endif()
 
+# PLUGCAT-007: independent C11 dynamic protocol provider and host verifier.
+# No Falcon C++ library is linked into either binary; the host loads the
+# provider at runtime and validates the pure C11 ABI contract.
+add_library(protocol_provider_minimal MODULE
+    protocol_provider_minimal/minimal_provider.c)
+set_target_properties(protocol_provider_minimal PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+    PREFIX ""
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/plugins"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/plugins")
+target_include_directories(protocol_provider_minimal PRIVATE
+    "${PROJECT_SOURCE_DIR}/libs/core/include")
+target_compile_definitions(protocol_provider_minimal PRIVATE
+    FALCON_PP_SHARED FALCON_PP_BUILDING)
+if(MSVC)
+    target_compile_options(protocol_provider_minimal PRIVATE /W4)
+else()
+    target_compile_options(protocol_provider_minimal PRIVATE
+        -Wall -Wextra -Wpedantic -pedantic-errors)
+endif()
+
+add_executable(protocol_provider_host_verify
+    protocol_provider_minimal/host_verify.c)
+set_target_properties(protocol_provider_host_verify PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF)
+target_include_directories(protocol_provider_host_verify PRIVATE
+    "${PROJECT_SOURCE_DIR}/libs/core/include")
+if(NOT WIN32)
+    target_link_libraries(protocol_provider_host_verify PRIVATE ${CMAKE_DL_LIBS})
+endif()
+add_dependencies(protocol_provider_host_verify protocol_provider_minimal)
+if(MSVC)
+    target_compile_options(protocol_provider_host_verify PRIVATE /W4)
+else()
+    target_compile_options(protocol_provider_host_verify PRIVATE
+        -Wall -Wextra -Wpedantic -pedantic-errors)
+endif()
+
 # Install examples
 install(TARGETS simple_download test_http_download aria2_style_download
         sdk_c_abi_example sdk_minimal_http sdk_mobile_capabilities

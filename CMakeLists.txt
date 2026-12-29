@@ -601,6 +601,12 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(PLUGCAT-006.PublisherSelfTest
                          PLUGCAT-006.PlatformMatrixClean
         PROPERTIES LABELS PLUGCAT-006)
+    add_test(NAME PLUGCAT-007.PublisherProtocolGateSelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/falcon_plugin_publish.py"
+                self-test --protocol-gate)
+    set_tests_properties(PLUGCAT-007.PublisherProtocolGateSelfTest
+        PROPERTIES LABELS PLUGCAT-007)
     add_test(NAME MED-024.ExampleSelfTest
         COMMAND ${Python3_EXECUTABLE}
                 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_media_modes.py"
@@ -771,6 +777,13 @@ endif()
 if(FALCON_BUILD_EXAMPLES)
     enable_language(C)
     add_subdirectory(examples)
+    if(TARGET protocol_provider_host_verify)
+        add_test(NAME PLUGCAT-007.MinimalProviderSelfTest
+            COMMAND $<TARGET_FILE:protocol_provider_host_verify>
+                    $<TARGET_FILE:protocol_provider_minimal>)
+        set_tests_properties(PLUGCAT-007.MinimalProviderSelfTest
+            PROPERTIES LABELS PLUGCAT-007)
+    endif()
     if(Python3_Interpreter_FOUND)
         add_test(NAME MOB-006.CAbiRuntime
             COMMAND ${Python3_EXECUTABLE}
