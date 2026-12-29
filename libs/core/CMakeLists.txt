@@ -54,6 +54,7 @@ add_library(falcon_core
     src/sdk_app_registry.cpp
     src/signed_grant.cpp
     src/tenant_scoped_index.cpp
+    src/device_authorization.cpp
     src/session_roles.cpp
     src/bandwidth_budget.cpp
     src/data_flow_budget.cpp
