@@ -622,6 +622,17 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(MOB-006.CAbiSelfTest
                          MOB-006.CAbiStaticGuards
         PROPERTIES LABELS MOB-006)
+    add_test(NAME SDK-022.ExamplesSelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_language_examples.py"
+                --self-test)
+    add_test(NAME SDK-022.ExamplesPortabilityClean
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_language_examples.py"
+                --repo "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(SDK-022.ExamplesSelfTest
+                         SDK-022.ExamplesPortabilityClean
+        PROPERTIES LABELS SDK-022)
     add_test(NAME SDK-006.DisabledModuleSelfTest
         COMMAND ${Python3_EXECUTABLE}
                 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_disabled_modules.py"
@@ -683,6 +694,14 @@ if(FALCON_BUILD_EXAMPLES)
                     --run-example $<TARGET_FILE:sdk_c_abi_example>
                     --work-dir "${CMAKE_CURRENT_BINARY_DIR}/mob006-runtime")
         set_tests_properties(MOB-006.CAbiRuntime PROPERTIES LABELS MOB-006)
+    endif()
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME SDK-022.ExamplesRuntime
+            COMMAND ${Python3_EXECUTABLE}
+                    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_language_examples.py"
+                    --run-build "${CMAKE_CURRENT_BINARY_DIR}"
+                    --work-dir "${CMAKE_CURRENT_BINARY_DIR}/sdk022-runtime")
+        set_tests_properties(SDK-022.ExamplesRuntime PROPERTIES LABELS SDK-022)
     endif()
 endif()
 

@@ -43,8 +43,46 @@ else()
     target_compile_options(sdk_c_abi_example PRIVATE -Wall -Wextra -Wpedantic -pedantic-errors)
 endif()
 
+# SDK-022: in-tree mirrors of the three standalone language/mobile consumers.
+# Each links ONLY Falcon::download and writes sdk_link_closure.txt for auditing.
+function(falcon_write_sdk_link_closure target)
+    set(_queue Falcon::download)
+    set(_seen "")
+    while(_queue)
+        list(POP_FRONT _queue _item)
+        if(_item IN_LIST _seen OR NOT TARGET "${_item}")
+            continue()
+        endif()
+        list(APPEND _seen "${_item}")
+        get_target_property(_deps "${_item}" INTERFACE_LINK_LIBRARIES)
+        if(_deps)
+            foreach(_dep IN LISTS _deps)
+                if(_dep MATCHES "^\\$<LINK_ONLY:([^>]+)>$")
+                    list(APPEND _queue "${CMAKE_MATCH_1}")
+                elseif(NOT _dep MATCHES "^\\$<")
+                    list(APPEND _queue "${_dep}")
+                endif()
+            endforeach()
+        endif()
+    endwhile()
+    string(REPLACE ";" "\n" _closure_text "${_seen}")
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/${target}_link_closure.txt" "${_closure_text}\n")
+endfunction()
+falcon_write_sdk_link_closure(sdk_c_abi_example)
+
+add_executable(sdk_minimal_http sdk_minimal_http/main.cpp)
+target_link_libraries(sdk_minimal_http PRIVATE Falcon::download)
+target_compile_features(sdk_minimal_http PRIVATE cxx_std_17)
+falcon_write_sdk_link_closure(sdk_minimal_http)
+
+add_executable(sdk_mobile_capabilities sdk_mobile_capabilities/main.cpp)
+target_link_libraries(sdk_mobile_capabilities PRIVATE Falcon::download)
+target_compile_features(sdk_mobile_capabilities PRIVATE cxx_std_17)
+falcon_write_sdk_link_closure(sdk_mobile_capabilities)
+
 # Install examples
-install(TARGETS simple_download test_http_download aria2_style_download sdk_c_abi_example
+install(TARGETS simple_download test_http_download aria2_style_download
+        sdk_c_abi_example sdk_minimal_http sdk_mobile_capabilities
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
     COMPONENT examples
 )

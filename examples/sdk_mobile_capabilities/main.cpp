@@ -47,6 +47,7 @@ std::string protocol_of_url(const std::string& url) {
     if (scheme == "ftp" || scheme == "ftps") return "ftp";
     if (scheme == "dav" || scheme == "davs") return "webdav";
     if (scheme == "meta4" || scheme == "metalink") return "metalink";
+    if (scheme == "magnet") return "bittorrent";
     return scheme;
 }
 
