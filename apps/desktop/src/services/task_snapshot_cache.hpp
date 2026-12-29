@@ -3,6 +3,7 @@
 #include <rpc/json_rpc_client.hpp>
 #include <rpc/rpc_snapshots.hpp>
 
+#include <cstdio>
 #include <functional>
 #include <map>
 #include <stdexcept>
@@ -121,6 +122,22 @@ private:
                 if (page->size() < 128) break;
                 offset += page->size();
             }
+        }
+        // Legacy group requests are not one snapshot. A task can move into
+        // a group we already read, or shift across a pagination boundary.
+        for (const auto& [id, previous] : rows_) {
+            if (all.count(id)) continue;
+            char gid[32];
+            std::snprintf(gid, sizeof(gid), "%016llx", static_cast<unsigned long long>(id));
+            Error lookup_error;
+            auto status = call("falcon.task.get", Json::array({gid}), &lookup_error);
+            if (!status) {
+                if (lookup_error.code == 2) continue; // Explicitly not found.
+                fail();
+            }
+            auto row = daemon::rpc::snapshot_from_status_json(*status);
+            if (!row || row->id != id) fail();
+            all[id] = std::move(row);
         }
         publish(all, true);
         initialized_ = false;

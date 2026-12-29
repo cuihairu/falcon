@@ -151,7 +151,11 @@ public:
     }
     void set_local_trash_store(TrashStore* store) override { files_.set_trash_store(store); }
     bool trash_available() override { return files_.has_trash(); }
-    bool trash_task(falcon::TaskId id) override { return !files_.dispose(id, false); }
+    bool trash_task(falcon::TaskId id) override { return trash_task_error(id).empty(); }
+    std::string trash_task_error(falcon::TaskId id) override {
+        const auto error = files_.dispose(id, false);
+        return error ? error->message : std::string{};
+    }
     std::string purge_remote_task(falcon::TaskId id) override {
         const auto error = files_.dispose(id, true);
         return error ? error->message : std::string{};
@@ -453,11 +457,12 @@ public:
         return {};
     }
 
-    bool trash_task(falcon::TaskId id) override {
+    bool trash_task(falcon::TaskId id) override { return trash_task_error(id).empty(); }
+    std::string trash_task_error(falcon::TaskId id) override {
         falcon::daemon::rpc::JsonRpcError err;
-        return static_cast<bool>(client_.call("falcon.trashTask",
-                                              nlohmann::json::array({gid_for(id)}),
-                                              &err));
+        if (client_.call("falcon.trashTask", nlohmann::json::array({gid_for(id)}), &err))
+            return {};
+        return err.message.empty() ? "Failed to move task to trash" : err.message;
     }
 
     std::vector<TrashEntry> trash_list() override {

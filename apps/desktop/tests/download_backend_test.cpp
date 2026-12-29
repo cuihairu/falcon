@@ -1055,6 +1055,31 @@ TEST_F(DownloadBackendTest, IncrementalSyncReplaysMovesDeletionsAndGapsWithoutPu
     EXPECT_TRUE(cache.refresh(call).empty());
 }
 
+TEST_F(DownloadBackendTest, LegacyScanConfirmsMissingRowsAcrossGroupTransitions) {
+    TaskSnapshotCache cache;
+    int round = 0;
+    auto call = [&](const std::string& method, json, falcon::daemon::rpc::JsonRpcError* error)
+            -> std::optional<json> {
+        if (method == "falcon.task.sync") {
+            error->code = -32601;
+            return std::nullopt;
+        }
+        if (method == "falcon.task.waiting" && !round)
+            return json::array({json{{"gid", "0000000000000001"}, {"status", "paused"}}});
+        if (method == "falcon.task.get") {
+            if (round == 1) return json{{"gid", "0000000000000001"}, {"status", "active"}};
+            error->code = 2;
+            return std::nullopt;
+        }
+        return json::array();
+    };
+    EXPECT_EQ(cache.refresh(call).size(), 1u);
+    ++round;
+    EXPECT_EQ(cache.refresh(call).size(), 1u);
+    ++round;
+    EXPECT_TRUE(cache.refresh(call).empty());
+}
+
 TEST_F(DownloadBackendTest, LegacyPartialSnapshotAndDuplicateRowsDoNotCorruptCache) {
     TaskSnapshotCache cache;
     bool fail = false;

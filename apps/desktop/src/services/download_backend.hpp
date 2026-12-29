@@ -116,6 +116,9 @@ public:
         (void)id;
         return false;
     }
+    virtual std::string trash_task_error(falcon::TaskId id) {
+        return trash_task(id) ? std::string{} : "Failed to move task to trash";
+    }
     virtual std::vector<TrashEntry> trash_list() { return {}; }
     /// 恢复：返回恢复后的实际路径；条目不存在返回 nullopt
     virtual std::optional<std::string> trash_restore(falcon::TaskId id) {

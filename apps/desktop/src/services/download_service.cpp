@@ -245,11 +245,12 @@ void DownloadService::remove_task_to_trash(falcon::TaskId id)
 {
     enqueue([this, id]() {
         if (backend_->trash_available()) {
-            // daemon 模式（todo UI-DL-011）：软删除在 daemon 侧执行——
-            // 取消（如活动）+ 移除任务 + 成品移入暂存区 + 记录删除，
-            // 条目与文件都在 daemon 所在机器
-            if (backend_->trash_task(id)) {
-                emit trash_changed();
+            try {
+                const auto error = backend_->trash_task_error(id);
+                if (error.empty()) emit trash_changed();
+                else emit trash_operation_failed(QString::fromStdString(error));
+            } catch (const std::exception& e) {
+                emit trash_operation_failed(QString::fromUtf8(e.what()));
             }
             return;
         }
@@ -294,7 +295,8 @@ void DownloadService::remove_task_to_trash(falcon::TaskId id)
             (void)backend_->cancel_task(id);
         }
         if (!backend_->remove_task(id)) {
-            return; // 移除失败不入回收站（任务仍在列表，用户可重试）
+            emit trash_operation_failed(tr("无法移除任务，请稍后重试。"));
+            return;
         }
 
         entry.deleted_at = now_epoch_seconds();
@@ -306,7 +308,8 @@ void DownloadService::remove_task_to_trash(falcon::TaskId id)
             move_file = entry.output_path;
         }
         if (!trash_store_->add(std::move(entry), move_file)) {
-            qWarning() << "trash: failed to add entry for task" << id;
+            emit trash_operation_failed(tr("任务已移除，但无法写入回收站记录。"));
+            return;
         }
         emit trash_changed();
     });

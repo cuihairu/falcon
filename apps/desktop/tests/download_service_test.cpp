@@ -83,6 +83,11 @@ public:
         remote_purge_.set_value(id);
         return "Remote deletion failed";
     }
+    std::string trash_error_;
+    std::string trash_task_error(falcon::TaskId id) override {
+        if (!trash_error_.empty()) return trash_error_;
+        return IDownloadBackend::trash_task_error(id);
+    }
     bool trash_task(falcon::TaskId id) override {
         trash_task_ids_.push_back(id);
         return true;
@@ -197,6 +202,26 @@ TEST_F(DownloadServicePurgeTest, PurgeActiveTaskCancelsBeforeRemove)
 
     EXPECT_EQ(backend->cancel_ids_, std::vector<falcon::TaskId>{42});
     EXPECT_EQ(backend->remove_ids_, std::vector<falcon::TaskId>{42});
+}
+
+TEST_F(DownloadServicePurgeTest, TrashFailureReportsBackendReason)
+{
+    auto backend = std::make_unique<FakeBackend>(
+        std::vector<rpc::TaskSnapshot>{make_completed(42, file_)});
+    backend->remote_trash_ = true;
+    backend->trash_error_ = "Manifest is not writable";
+    std::promise<QString> failure;
+    auto result = failure.get_future();
+    DownloadService service(std::move(backend), trash_dir_);
+    QObject::connect(&service, &DownloadService::trash_operation_failed, &service,
+                     [&](const QString& message) { failure.set_value(message); },
+                     Qt::DirectConnection);
+    service.start(60000);
+    service.remove_task_to_trash(42);
+    const auto status = result.wait_for(std::chrono::seconds(3));
+    service.stop();
+    ASSERT_EQ(status, std::future_status::ready);
+    EXPECT_EQ(result.get(), QStringLiteral("Manifest is not writable"));
 }
 
 TEST_F(DownloadServicePurgeTest, RemotePurgeLeavesLocalFileWithSamePathUntouched)

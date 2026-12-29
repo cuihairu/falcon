@@ -226,8 +226,8 @@ void MainWindow::save_settings() const
     QSettings settings;
     settings.beginGroup("desktop");
     settings.setValue("clipboard_monitoring_enabled", settings_page_->is_clipboard_monitoring_enabled());
-    settings.setValue("file_manager_entry_enabled",
-                      settings_page_->is_file_manager_entry_enabled());
+    // Only a successful user toggle writes file_manager_entry_enabled.
+    // A temporary Explorer registration failure must not overwrite intent.
     settings.setValue("clipboard_detection_delay_ms", settings_page_->get_clipboard_detection_delay());
     settings.setValue("default_download_dir", settings_page_->get_default_download_dir());
     settings.setValue("max_concurrent_downloads", settings_page_->get_max_concurrent_downloads());
