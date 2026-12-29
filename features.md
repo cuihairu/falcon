@@ -757,6 +757,7 @@
 
 ## 插件目录与按需安装
 
+- [x] PLUGCAT-004 [P1] 验证目录信任根对发布者和签名密钥的授权。新增 `scripts/falcon_catalog_trust.py`（信任根 schema v1 + Node Ed25519 真签名根文档）、`authorize_catalog()` / `select_authorized_releases()` / `make_cache()` 与 `authorize`/`cache`/`select` CLI：先验签 PLUGCAT-001 目录，再按 `(catalog_id, publisher_id, key_id, public_key)` 与有效窗口/撤销状态/后继轮换裁决；离线缓存恢复必须以当前信任根重新裁决，撤销密钥不可被旧缓存绕过；目录过期、时钟异常、未知密钥一律显式拒绝。验证：真签名自检 allow 6/6、forbid 13/13（覆盖同名发布者未授权密钥、跨目录同名插件、重叠期、前驱撤销、轮换空档、撤销版本、离线无缓存/过期缓存、根签名篡改、时钟异常）及 CLI 离线往返，新增 CTest `PLUGCAT-004.TrustRootSelfTest`。规则见 `docs/design/plugin-catalog-trust.zh.md`（2026-12-29）。
 - [x] PLUGCAT-001 [P1] 定义可演进的 signed catalog/release schema。新增 `docs/design/plugin-catalog-schema.zh.md` 与参考实现 `scripts/falcon_plugin_catalog.py`：schema v2 覆盖 plugin type、唯一 `release_id` 与 `(plugin_id, version)`、publisher/key ID、ABI 与 Falcon 语义版本范围、平台/架构、依赖、权限白名单、SPDX 许可、artifact URL/长度/SHA-256、channel、撤销列表与 `critical_fields` 未知关键字段策略；canonical UTF-8 紧凑 JSON + Ed25519 验签（Node 内置 crypto），提供 `validate`/`canonical`/`select` 命令并支持已撤销与不兼容条目排除。自测允许 3/3、拒绝 19/19（含真实签名往返与篡改拒绝），新增 CTest `PLUGCAT-001.CatalogSchemaSelfTest`，与 SDK/MOB/UI-RD 新增测试共 11/11 通过（2026-12-29）。
 
 ## 移动端与跨平台下载 SDK（iOS、Android、HarmonyOS）

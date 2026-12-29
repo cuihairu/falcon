@@ -63,4 +63,4 @@
 
 - PLUGCAT-002：桌面浏览 `select` 结果并展示兼容原因、发布者、许可、权限与更新说明。
 - PLUGCAT-003/006：updater 依据 `artifact.length` + `sha256` 在隔离区校验，失败保持活动版本。
-- PLUGCAT-004：trust root 对 `publisher.id` / `key_id` 的授权与轮换、撤销在目录验签之后叠加。
+- PLUGCAT-004：trust root 对 `publisher.id` / `key_id` 的授权与轮换、撤销在目录验签之后叠加；规则与自测见 [目录信任根授权](plugin-catalog-trust.zh.md)。

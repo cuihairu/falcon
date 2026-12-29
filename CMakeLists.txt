@@ -561,6 +561,12 @@ if(Python3_Interpreter_FOUND)
                 self-test)
     set_tests_properties(PLUGCAT-001.CatalogSchemaSelfTest
         PROPERTIES LABELS PLUGCAT-001)
+    add_test(NAME PLUGCAT-004.TrustRootSelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/falcon_catalog_trust.py"
+                self-test)
+    set_tests_properties(PLUGCAT-004.TrustRootSelfTest
+        PROPERTIES LABELS PLUGCAT-004)
     add_test(NAME SDK-001.PublicHeaderSelfTest
         COMMAND ${Python3_EXECUTABLE}
                 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_public_headers.py"
