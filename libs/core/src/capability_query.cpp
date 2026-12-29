@@ -69,12 +69,34 @@ std::string capability_for_url(const std::string& url,
     return "protocol:" + scheme;
 }
 
+std::string capability_host(const std::string& url) {
+    const auto scheme_end = url.find("://");
+    if (scheme_end == std::string::npos) return {};
+    std::size_t begin = scheme_end + 3;
+    const auto userinfo_end = url.find('@', begin);
+    if (userinfo_end != std::string::npos) begin = userinfo_end + 1;
+    std::size_t end = begin;
+    while (end < url.size() && url[end] != '/' && url[end] != ':' &&
+           url[end] != '?' && url[end] != '#') {
+        ++end;
+    }
+    return to_lower(url.substr(begin, end - begin));
+}
+
 CapabilityPolicy::CapabilityPolicy(InstanceConfigCapabilities build,
                                    std::set<std::string> disabled_capabilities,
                                    bool require_task_authorization)
+    : CapabilityPolicy(std::move(build), std::move(disabled_capabilities),
+                       require_task_authorization, CapabilityNetworkPolicy{}) {}
+
+CapabilityPolicy::CapabilityPolicy(InstanceConfigCapabilities build,
+                                   std::set<std::string> disabled_capabilities,
+                                   bool require_task_authorization,
+                                   CapabilityNetworkPolicy network)
     : build_(std::move(build)),
       disabled_(std::move(disabled_capabilities)),
-      require_task_authorization_(require_task_authorization) {}
+      require_task_authorization_(require_task_authorization),
+      network_(std::move(network)) {}
 
 const InstanceConfigCapabilities& CapabilityPolicy::build_capabilities() const noexcept {
     return build_;
@@ -114,6 +136,21 @@ CapabilityDecision CapabilityPolicy::query(
     if (set_allows(disabled_, capability)) {
         return deny(CapabilityLayer::InstancePolicy, "policy_disabled",
                     "capability '" + capability + "' is disabled by instance policy");
+    }
+    if (network_.block_official_network && !request.url.empty()) {
+        const std::string host = capability_host(request.url);
+        bool host_allowed = false;
+        for (const auto& allowed : network_.allowed_hosts) {
+            if (to_lower(allowed) == host) {
+                host_allowed = true;
+                break;
+            }
+        }
+        if (!host_allowed) {
+            return deny(CapabilityLayer::InstancePolicy, "official_network_blocked",
+                        "host '" + host +
+                            "' is outside the self-owned source allowlist");
+        }
     }
 
     // Layer 3: per-task authorization.

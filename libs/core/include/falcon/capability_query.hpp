@@ -33,6 +33,15 @@ struct CapabilityDecision {
     std::string message;
 };
 
+/// Host-level network policy applied when a URL is evaluated. When
+/// block_official_network is set, only allowed_hosts (case-insensitive exact
+/// hostnames) may be used for task URLs; all other hosts are rejected before
+/// any handler or socket is created.
+struct CapabilityNetworkPolicy {
+    bool block_official_network = false;
+    std::set<std::string> allowed_hosts;
+};
+
 /// Exception raised when a task is submitted for a denied capability.
 /// Carries the full layered decision so RPC/UI can surface the exact layer.
 class CapabilityDeniedException : public FalconException {
@@ -54,6 +63,13 @@ public:
         std::set<std::string> disabled_capabilities = {},
         bool require_task_authorization = false);
 
+    /// Overload with host-level official-network blocking; the 3-argument
+    /// constructor remains intact for API compatibility.
+    CapabilityPolicy(InstanceConfigCapabilities build,
+                     std::set<std::string> disabled_capabilities,
+                     bool require_task_authorization,
+                     CapabilityNetworkPolicy network);
+
     [[nodiscard]] const InstanceConfigCapabilities& build_capabilities() const noexcept;
     [[nodiscard]] CapabilityDecision query(
         const CapabilityRequest& request,
@@ -68,9 +84,11 @@ private:
     InstanceConfigCapabilities build_;
     std::set<std::string> disabled_;
     bool require_task_authorization_;
+    CapabilityNetworkPolicy network_;
 };
 
 [[nodiscard]] std::string capability_for_url(const std::string& url,
                                              const std::string& protocol_hint = {});
+[[nodiscard]] std::string capability_host(const std::string& url);
 
 }  // namespace falcon

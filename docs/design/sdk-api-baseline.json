@@ -11,10 +11,12 @@
       "decl:void set_rate(BytesPerSecond rate);"
     ],
     "libs/core/include/falcon/capability_query.hpp": [
+      "decl:CapabilityPolicy(InstanceConfigCapabilities build, std::set<std::string> disabled_capabilities, bool require_task_authorization, CapabilityNetworkPolicy network);",
       "decl:const CapabilityDecision& decision() const noexcept;",
       "decl:const InstanceConfigCapabilities& build_capabilities() const noexcept;",
       "decl:const char* capability_layer_name(CapabilityLayer layer) noexcept;",
       "decl:public: explicit CapabilityDeniedException(CapabilityDecision decision);",
+      "decl:std::string capability_host(const std::string& url);",
       "enum:Build",
       "enum:Effective",
       "enum:InstancePolicy",

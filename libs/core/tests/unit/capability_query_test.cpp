@@ -119,6 +119,23 @@ TEST(CapabilityQueryTest, EngineAdmissionEnforcesPolicyEvenWithHandlerRegistered
     ASSERT_NE(engine.add_task("memory://payload"), nullptr);
 }
 
+TEST(CapabilityQueryTest, NetworkPolicyBlocksHostsOutsideAllowlist) {
+    InstanceConfigCapabilities build;
+    build.enabled_protocols = {"http", "https"};
+    falcon::CapabilityNetworkPolicy network;
+    network.block_official_network = true;
+    network.allowed_hosts = {"127.0.0.1"};
+    CapabilityPolicy policy(build, {}, false, network);
+
+    const auto allowed = policy.authorize_task_url("http://127.0.0.1:8080/payload", "");
+    EXPECT_TRUE(allowed.allowed);
+    const auto blocked = policy.authorize_task_url("https://api.example.com/update", "");
+    EXPECT_FALSE(blocked.allowed);
+    EXPECT_EQ(blocked.denied_by, CapabilityLayer::InstancePolicy);
+    EXPECT_EQ(blocked.reason_code, "official_network_blocked");
+    EXPECT_EQ(capability_host("HTTPS://u:p@API.Example.COM/a"), "api.example.com");
+}
+
 TEST(CapabilityQueryTest, TaskAuthorizationGrantsCannotElevateDisabledCapabilities) {
     InstanceConfigCapabilities build;
     build.enabled_protocols = {"memory"};

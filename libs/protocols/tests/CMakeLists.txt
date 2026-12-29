@@ -215,6 +215,7 @@ add_executable(falcon_http_tests
     unit/http_range_reader_test.cpp
 )
 target_sources(falcon_http_tests PRIVATE unit/http_native_paths_079_test.cpp)
+target_sources(falcon_http_tests PRIVATE unit/sdk007_official_network_blocked_test.cpp)
 
 
 target_link_libraries(falcon_http_tests
@@ -485,6 +486,10 @@ if(TARGET falcon_http_tests)
     gtest_discover_tests(falcon_http_tests
         TEST_FILTER "SegmentedPullerShardLoopbackTest.MissingTempDiscardsBitmap:SegmentedPullerShardLoopbackTest.TruncatedTempDiscardsWholeBitmap:SegmentedPullerShardLoopbackTest.InvalidBitmapIsDiscardedAndRepulled:SegmentedPullerShardLoopbackTest.SameSizeNewDigestDoesNotReuseOldBitmap"
         PROPERTIES LABELS DLC-043
+    )
+    gtest_discover_tests(falcon_http_tests
+        TEST_FILTER "Sdk007OfficialNetworkBlockedTest.*"
+        PROPERTIES LABELS SDK-007
     )
 endif()
 
