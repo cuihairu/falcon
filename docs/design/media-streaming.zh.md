@@ -37,7 +37,7 @@
 
 | 编号 | 优先级 | 交付与验收 |
 |---|---|---|
-| MED-001 | P0 | 分清 Stream 读取、Cache 存储、Content 清单、Media 播放策略和 Swarm 来源。关闭媒体后基础包可独立构建。 |
+| MED-001 | P0 | 分清 Stream 读取、Cache 存储、Content 清单、Media 播放策略和 Swarm 来源。关闭媒体后基础包可独立构建。**已交付（2026-12-29）**：可选 `libs/media` 五层契约库与静态边界守卫，见下文「MED-001 分层落地」。 |
 | MED-002 | P0 | 随机读取接口覆盖短读、取消、超时、EOF 和并发关闭。 |
 | MED-003 | P0 | 版本化内容清单，拒绝范围重叠、缺口及过期版本。 |
 | MED-004 | P0 | 校验来源与分块，错误块不能交给播放器或公告。 |
@@ -61,5 +61,21 @@
 | MED-022 | P2 | NAS 远程读取，验证断线恢复与权限收回。 |
 | MED-023 | P2 | 私有 Swarm 验证多应用同摘要隔离。 |
 | MED-024 | P2 | 提供独立视频与音乐集成示例，比较直连、缓存、协作三种模式。 |
+
+## MED-001 分层落地（2026-12-29）
+
+新增默认关闭的 `FALCON_ENABLE_MEDIA` 构建开关与可选库 `libs/media`（`Falcon::media`），把五类职责落到彼此独立的头/实现：
+
+| 层 | 文件 | 职责与禁止依赖 |
+|---|---|---|
+| Stream 读取 | `falcon/media/byte_source.hpp` | `IByteSource::read_at` 按偏移/截止时间/代次读取，区分 `ShortRead`/`Unavailable`/`Timeout`/`Cancelled`/`Eof`/`VersionChanged`；不依赖其他四层 |
+| Content 清单 | `falcon/media/content_manifest.hpp` | 版本化分块清单与 `validate_content_manifest`（身份、有效期、重叠、缺口、越界、重复索引、空摘要）；不依赖其他四层 |
+| Cache 存储 | `falcon/media/cache_store.hpp` | `IByteCacheStore` 只接受按 `(content_id, version, chunk_index)` 键入的已验证分块与 pin/unpin；仅依赖 Content 清单类型 |
+| Swarm 来源 | `falcon/media/swarm_source.hpp` | `ISwarmChunkSource` 与 `may_announce_chunk`：已验证 + 已授权 + 未过期 + 清单摘要一致才可公告；仅依赖 Content 清单类型 |
+| Media 播放策略 | `falcon/media/playback_policy.hpp` | `priority_for_offset`（当前缺块/预看/预取）与 `select_chunk_source`（清单有效 → 授权 → 缓存 → 源站 → 已验证节点）；仅依赖 Stream 截止时间类型与清单，不持有任何层实现 |
+
+守卫 `scripts/verify_media_layer_boundaries.py` 校验五层 include 方向矩阵、禁止传输/宿主令牌泄漏、基础预设（`sdk-lite`/`mob-lite`/`mob-extended`）不启用媒体，并在 `FALCON_ENABLE_MEDIA=OFF` 且 `FALCON_ENABLE_HLS=OFF` 的基础构建 Ninja 规则中验证零媒体对象与零链接引用。实测：`falcon_media_tests` 7/7、守卫自测 allow 1/1 forbid 7/7；媒体关闭基线构建与媒体开启最小构建守卫各 2/2，相关回归 37/37。
+
+诚实边界：本项交付的是分层契约、清单/策略/公告裁决与基础包独立构建能力；真实 HTTP Range 随机读取、缓存索引持久化、播放器代理与 Swarm 取块分别属于 MED-002/005/012/023 等后续任务，尚未实现或真机验收。
 
 执行状态见[媒体专项](../../todo.md#媒体与内容分发规划)。最小验证以获准的普通 HTTP 点播文件为范围，直播、系统后台传输和跨应用共享分别验收。

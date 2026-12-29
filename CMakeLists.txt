@@ -66,6 +66,8 @@ option(FALCON_ENABLE_QQDL "Enable QQDL protocol plugin" ON)
 option(FALCON_ENABLE_FLASHGET "Enable FlashGet protocol plugin" ON)
 option(FALCON_ENABLE_ED2K "Enable ED2K protocol plugin" OFF)
 option(FALCON_ENABLE_HLS "Enable HLS/DASH protocol plugin" OFF)
+# MED-001: 独立可选的五层媒体契约库；默认关闭，保证基础包无媒体对象/依赖
+option(FALCON_ENABLE_MEDIA "Enable layered media streaming contract (MED-001)" OFF)
 # interconnect sources any more (identity/pairing/NAT/groups/permissions moved
 # to Falcon::connects); the switch now only gates the legacy protocol sources
 # and the acceptance drivers that exercise them.
@@ -300,6 +302,9 @@ set(FALCON_PACKAGE_NEEDS_SQLITE3 OFF CACHE INTERNAL "consumer needs sqlite3" FOR
 add_subdirectory(libs/scheduler)
 add_subdirectory(libs/connects)
 add_subdirectory(libs/core)
+if(FALCON_ENABLE_MEDIA)
+    add_subdirectory(libs/media)
+endif()
 add_subdirectory(libs/protocols)
 add_subdirectory(libs/download)
 add_subdirectory(libs/storage)
@@ -455,6 +460,7 @@ if(FALCON_BUILD_MARKET_UPDATER)
     add_subdirectory(apps/market_updater)
 endif()
 
+find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
     add_test(NAME ARCH026.ClientDependencyDirectionSelfTest
         COMMAND ${Python3_EXECUTABLE}
@@ -633,6 +639,18 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(SDK-022.ExamplesSelfTest
                          SDK-022.ExamplesPortabilityClean
         PROPERTIES LABELS SDK-022)
+    add_test(NAME MED-001.LayerSelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_media_layer_boundaries.py"
+                --self-test)
+    add_test(NAME MED-001.LayerBoundaryClean
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_media_layer_boundaries.py"
+                --repo "${CMAKE_CURRENT_SOURCE_DIR}"
+                --build-dir "${CMAKE_CURRENT_BINARY_DIR}")
+    set_tests_properties(MED-001.LayerSelfTest
+                         MED-001.LayerBoundaryClean
+        PROPERTIES LABELS MED-001)
     add_test(NAME SDK-006.DisabledModuleSelfTest
         COMMAND ${Python3_EXECUTABLE}
                 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_disabled_modules.py"

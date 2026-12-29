@@ -92,6 +92,7 @@
 
 ## 架构治理
 
+- [x] MED-001 [P0] 分清 Stream 读取、Cache 存储、Content 清单、Media 播放策略和 Swarm 来源；关闭媒体后基础包可独立构建。新增默认关闭的 `FALCON_ENABLE_MEDIA` 与可选库 `libs/media`（`Falcon::media`）：`byte_source.hpp`（`IByteSource` 短读/超时/取消/EOF/版本变更语义）、`content_manifest.hpp`（版本化分块清单与重叠/缺口/越界/重复索引/空摘要/过期校验）、`cache_store.hpp`（按内容+版本+块索引的已验证分块存储与 pin）、`swarm_source.hpp`（已验证+已授权+未过期+摘要一致的公告资格）、`playback_policy.hpp`（当前缺块/预看/预取优先级与缓存→源站→已验证节点裁决），五层 include 方向受显式约束。新增 `scripts/verify_media_layer_boundaries.py`（方向矩阵、禁止传输/宿主令牌、基础预设媒体开关、Ninja 媒体对象/链接引用检查）与 2 项 CTest；实测 `falcon_media_tests` 7/7、守卫自测 allow 1/1 forbid 7/7，媒体关闭基线构建与媒体开启最小构建守卫均 2/2，相关回归 37/37。契约与诚实边界见 `docs/design/media-streaming.zh.md`（2026-12-29）。
 - [x] ARCH-016 [P1] SQLite 文件操作日志在磁盘变更前登记源、目标和字节数。提交失败时补偿，启动时只核对唯一匹配的成品。`CheckpointTest` 覆盖数据库拒写、回滚受阻、移动前后中断与重新启动。
 - [x] ARCH-017 [P1] 批量控制进入 `DownloadTaskService`，文件、回收站、历史变更由 `TaskFileService` 统一处理，RPC 负责参数与错误映射。WSL Ubuntu 下 RPC 和 MCP 套件 159 项、RPC 存储 28 项通过，包含回收站失败保留活动任务。
 - [x] ARCH-019 [P1] 桌面两种后端复用文件操作服务，远程端先确认 Daemon 支持暂不启动。`LocalAndRemoteDeferredStartFilesTrashAndFailuresMatch` 覆盖两端延迟启动、请求次数、冲突、软删除、还原、清单拒写与重试，桌面无界面套件 19 项通过。
