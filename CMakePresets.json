@@ -74,6 +74,60 @@
       "displayName": "Ninja Release",
       "inherits": "base-release",
       "generator": "Ninja"
+    },
+    {
+      "name": "sdk-lite",
+      "displayName": "SDK Lite (HTTP/HTTPS only)",
+      "generator": "Ninja",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "FALCON_BUILD_DAEMON": "OFF",
+        "FALCON_BUILD_DESKTOP": "OFF",
+        "FALCON_BUILD_CLI": "OFF",
+        "FALCON_BUILD_SWARMD": "OFF",
+        "FALCON_BUILD_EXAMPLES": "OFF",
+        "FALCON_BUILD_TESTS": "OFF",
+        "FALCON_ENABLE_HTTP": "ON",
+        "FALCON_ENABLE_FTP": "OFF",
+        "FALCON_ENABLE_BITTORRENT": "OFF",
+        "FALCON_ENABLE_SFTP": "OFF",
+        "FALCON_ENABLE_WEBDAV": "OFF",
+        "FALCON_ENABLE_METALINK": "OFF",
+        "FALCON_ENABLE_THUNDER": "OFF",
+        "FALCON_ENABLE_QQDL": "OFF",
+        "FALCON_ENABLE_FLASHGET": "OFF",
+        "FALCON_ENABLE_ED2K": "OFF",
+        "FALCON_ENABLE_HLS": "OFF",
+        "FALCON_ENABLE_RESOURCE_BROWSER": "OFF",
+        "FALCON_ENABLE_CLOUD_STORAGE": "OFF",
+        "FALCON_ENABLE_RESOURCE_SEARCH": "OFF",
+        "FALCON_ENABLE_CONFIG_MANAGER": "OFF"
+      }
+    },
+    {
+      "name": "sdk-extended",
+      "displayName": "SDK Extended (HTTP + FTP/WebDAV/Metalink + browser)",
+      "inherits": "sdk-lite",
+      "cacheVariables": {
+        "FALCON_ENABLE_FTP": "ON",
+        "FALCON_ENABLE_WEBDAV": "ON",
+        "FALCON_ENABLE_METALINK": "ON",
+        "FALCON_ENABLE_RESOURCE_BROWSER": "ON"
+      }
+    },
+    {
+      "name": "sdk-full",
+      "displayName": "SDK Full (all applications and default plugins)",
+      "generator": "Ninja",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "FALCON_BUILD_DAEMON": "ON",
+        "FALCON_BUILD_DESKTOP": "ON",
+        "FALCON_BUILD_CLI": "ON",
+        "FALCON_ENABLE_HTTP": "ON",
+        "FALCON_ENABLE_RESOURCE_SEARCH": "ON",
+        "FALCON_ENABLE_CONFIG_MANAGER": "ON"
+      }
     }
   ]
 }

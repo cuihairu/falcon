@@ -48,6 +48,14 @@ target_link_libraries(sdk_minimal_http PRIVATE Falcon::download)
 
 ## 3. 协议与构建组合
 
+[`CMakePresets.json`](../../CMakePresets.json) 定义三组可复现预设，`scripts/generate_sdk_build_manifest.py` 从实际 Ninja 构建规则与消费链接闭包生成 JSON 清单（参见 [sdk-preset-lite-manifest.json](../performance/sdk-preset-lite-manifest.json)）：
+
+| 预设 | 说明 | 验证状态 |
+|---|---|---|
+| `sdk-lite` | 仅 HTTP/HTTPS，关闭 Daemon/Desktop/CLI/其他协议与浏览器 | ✅ 本机 Windows MSVC Ninja Release 构建 + 安装 + 源码树外消费运行，清单已归档 |
+| `sdk-extended` | 继承 `sdk-lite`，开启 FTP/WebDAV/Metalink 与资源浏览器 | ⚠ 预设与守卫已验证，未生成独立清单 |
+| `sdk-full` | 全部应用与默认插件 | ⚠ 树内全量构建验证，未生成独立清单 |
+
 | 组合 | 编译开关 | 默认 | 依赖增量 | 验证状态 |
 |---|---|---|---|---|
 | Lite（最小 HTTP/HTTPS） | `FALCON_ENABLE_HTTP=ON`，其余协议 OFF | 构建配置决定 | `Falcon::core`、`Falcon::protocols`、`Falcon::scheduler`（link-only）、CURL/OpenSSL（若启用） | ✅ 独立消费工程构建并运行 |

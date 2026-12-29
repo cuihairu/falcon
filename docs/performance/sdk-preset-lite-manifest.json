@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "preset": "sdk-lite",
+  "options": {
+    "FALCON_BUILD_ACCOUNTD": "OFF",
+    "FALCON_BUILD_CLI": "OFF",
+    "FALCON_BUILD_DAEMON": "OFF",
+    "FALCON_BUILD_DESKTOP": "OFF",
+    "FALCON_BUILD_EXAMPLES": "OFF",
+    "FALCON_BUILD_MARKET_UPDATER": "ON",
+    "FALCON_BUILD_SWARMD": "OFF",
+    "FALCON_BUILD_TESTS": "OFF",
+    "FALCON_ENABLE_BITTORRENT": "OFF",
+    "FALCON_ENABLE_CLOUD_STORAGE": "OFF",
+    "FALCON_ENABLE_CONFIG_MANAGER": "OFF",
+    "FALCON_ENABLE_COVERAGE": "OFF",
+    "FALCON_ENABLE_ED2K": "OFF",
+    "FALCON_ENABLE_FAILURE_INJECTION": "OFF",
+    "FALCON_ENABLE_FLASHGET": "OFF",
+    "FALCON_ENABLE_FTP": "OFF",
+    "FALCON_ENABLE_HLS": "OFF",
+    "FALCON_ENABLE_HTTP": "ON",
+    "FALCON_ENABLE_METALINK": "OFF",
+    "FALCON_ENABLE_QQDL": "OFF",
+    "FALCON_ENABLE_RESOURCE_BROWSER": "OFF",
+    "FALCON_ENABLE_RESOURCE_SEARCH": "OFF",
+    "FALCON_ENABLE_SANITIZERS": "OFF",
+    "FALCON_ENABLE_SFTP": "OFF",
+    "FALCON_ENABLE_STORAGE_COS": "ON",
+    "FALCON_ENABLE_STORAGE_KODO": "ON",
+    "FALCON_ENABLE_STORAGE_OSS": "ON",
+    "FALCON_ENABLE_STORAGE_S3": "ON",
+    "FALCON_ENABLE_STORAGE_SFTP": "ON",
+    "FALCON_ENABLE_STORAGE_SMB": "ON",
+    "FALCON_ENABLE_STORAGE_UPYUN": "ON",
+    "FALCON_ENABLE_THUNDER": "OFF",
+    "FALCON_ENABLE_WEBDAV": "OFF",
+    "FALCON_USE_STATIC_LIBS": "OFF",
+    "FALCON_USE_SYSTEM_LIBS": "OFF"
+  },
+  "libraries": {
+    "falcon_download.lib": {
+      "object_count": 1,
+      "objects": [
+        "libs/download/CMakeFiles/falcon_download.dir/src/download.cpp.obj"
+      ]
+    },
+    "falcon_protocols.lib": {
+      "object_count": 13,
+      "objects": [
+        "libs/protocols/plugins/http/CMakeFiles/falcon_plugin_http.dir/http_handler.cpp.obj",
+        "libs/protocols/CMakeFiles/falcon_protocols.dir/src/builtin_protocol_handlers.cpp.obj",
+        "libs/protocols/CMakeFiles/falcon_protocols.dir/src/segment_downloader.cpp.obj",
+        "libs/protocols/CMakeFiles/falcon_protocols.dir/src/incremental_download.cpp.obj",
+        "libs/protocols/CMakeFiles/falcon_protocols.dir/src/incremental_download_core.cpp.obj",
+        "libs/protocols/CMakeFiles/falcon_protocols.dir/src/file_hash.cpp.obj",
+        "libs/protocols/CMakeFiles/falcon_protocols.dir/src/host_api.cpp.obj",
+        "libs/protocols/CMakeFiles/falcon_protocols.dir/src/pull/segmented_puller.cpp.obj",
+        "libs/protocols/CMakeFiles/falcon_protocols.dir/src/pull/segmented_puller_shards.cpp.obj",
+        "libs/protocols/CMakeFiles/falcon_protocols.dir/src/pull/range_plan.cpp.obj",
+        "libs/protocols/CMakeFiles/falcon_protocols.dir/src/pull/transfer_planner.cpp.obj",
+        "libs/protocols/CMakeFiles/falcon_protocols.dir/src/http/stream_reader.cpp.obj",
+        "libs/protocols/CMakeFiles/falcon_protocols.dir/src/http/range_reader.cpp.obj"
+      ]
+    },
+    "falcon_core.lib": {
+      "object_count": 22,
+      "objects": [
+        "libs/core/CMakeFiles/falcon_core.dir/src/download_engine.cpp.obj",
+        "libs/core/CMakeFiles/falcon_core.dir/src/bandwidth_budget.cpp.obj",
+        "libs/core/CMakeFiles/falcon_core.dir/src/data_flow_budget.cpp.obj",
+        "libs/core/CMakeFiles/falcon_core.dir/src/logger.cpp.obj",
+        "libs/core/CMakeFiles/falcon_core.dir/src/download_task.cpp.obj",
+        "libs/core/CMakeFiles/falcon_core.dir/src/output_reservation.cpp.obj",
+        "libs/core/CMakeFiles/falcon_core.dir/src/output_committer.cpp.obj",
+        "libs/core/CMakeFiles/falcon_core.dir/src/pending_write_budget.cpp.obj",
+        "libs/core/CMakeFiles/falcon_core.dir/src/download_output.cpp.obj",
+        "libs/core/CMakeFiles/falcon_core.dir/src/positioned_output.cpp.obj",
+        "libs/core/CMakeFiles/falcon_core.dir/src/segment_store.cpp.obj",
+        "libs/core/CMakeFiles/falcon_core.dir/src/task_control_service.cpp.obj",
+        "libs/core/CMakeFiles/falcon_core.dir/src/task_manager.cpp.obj",
+        "libs/core/CMakeFiles/falcon_core.dir/src/task_manager_event_bridge.cpp.obj",
+        "libs/core/CMakeFiles/falcon_core.dir/src/task_manager_listener_registry.cpp.obj",
+        "libs/core/CMakeFiles/falcon_core.dir/src/thread_pool.cpp.obj",
+        "libs/core/CMakeFiles/falcon_core.dir/src/protocol_registry.cpp.obj",
+        "libs/core/CMakeFiles/falcon_core.dir/src/event_dispatcher.cpp.obj",
+        "libs/core/CMakeFiles/falcon_core.dir/src/password_manager.cpp.obj",
+        "libs/core/CMakeFiles/falcon_core.dir/src/thread_watchdog.cpp.obj",
+        "libs/core/CMakeFiles/falcon_core.dir/src/crash_reporter.cpp.obj",
+        "libs/core/CMakeFiles/falcon_core.dir/src/version.cpp.obj"
+      ]
+    },
+    "falcon_scheduler.lib": {
+      "object_count": 1,
+      "objects": [
+        "libs/scheduler/CMakeFiles/falcon_scheduler.dir/src/scheduler.cpp.obj"
+      ]
+    }
+  },
+  "link_closure": [
+    "Falcon::download",
+    "Falcon::core",
+    "Falcon::protocols",
+    "Threads::Threads",
+    "Falcon::scheduler",
+    "spdlog::spdlog",
+    "OpenSSL::Crypto",
+    "OpenSSL::SSL",
+    "CURL::libcurl_shared",
+    "fmt::fmt"
+  ],
+  "trimming_check": "clean"
+}

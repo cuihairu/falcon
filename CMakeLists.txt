@@ -517,6 +517,17 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(SDK-003.TrimmingSelfTest
                          SDK-003.BuildOptionGuardsClean
         PROPERTIES LABELS SDK-003)
+    add_test(NAME SDK-009.PresetSelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/generate_sdk_build_manifest.py"
+                --self-test)
+    add_test(NAME SDK-009.PresetCombinationsClean
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/generate_sdk_build_manifest.py"
+                --repo "${CMAKE_CURRENT_SOURCE_DIR}" --check-presets)
+    set_tests_properties(SDK-009.PresetSelfTest
+                         SDK-009.PresetCombinationsClean
+        PROPERTIES LABELS SDK-009)
 endif()
 
 # daemon / CLI 对账号与 swarm 客户端的依赖已移至各自 CMakeLists 显式声明
