@@ -31,6 +31,8 @@ SWARM_FILES = (
     "libs/media/src/media_swarm_curl_transport.cpp",
     "libs/media/include/falcon/media/partial_share_manager.hpp",
     "libs/media/src/partial_share_manager.cpp",
+    "libs/media/include/falcon/media/http_range_session.hpp",
+    "libs/media/src/http_range_session.cpp",
 )
 FORBIDDEN_TOKENS = (
     "falcon/daemon/", "falcon/http/", "falcon/rpc/", "falcon/drives/",
@@ -59,6 +61,7 @@ endif()
 
 CONSUMER_CPP = r"""#include <falcon/media/chunk_verifier.hpp>
 #include <falcon/media/content_manifest.hpp>
+#include <falcon/media/http_range_session.hpp>
 #include <falcon/media/media_access_policy.hpp>
 #include <falcon/media/media_swarm_client.hpp>
 #include <falcon/media/media_swarm_transport.hpp>
@@ -138,12 +141,43 @@ int main(int argc, char** argv) {
     if (!manager.active_ranges().empty()) return 19;
     if (manager.retracted_count() != 1) return 20;
 
-    if (!client.heartbeat().ok()) return 21;
-    if (!client.unsubscribe().ok()) return 22;
-    if (!client.session().empty()) return 23;
+    // MED-012: HEAD, Range/206, 416 and session expiry against loopback proxy.
+    MediaHttpSessionConfig http_cfg;
+    http_cfg.base_url = argv[1];
+    http_cfg.session_id = "media-session-1";
+    MediaHttpRangeSession session(http_cfg);
+    const auto head = session.head();
+    if (!head.ok() || head.total_size != 4096 || !head.accept_ranges ||
+        head.etag != "media-etag-1") {
+        std::cerr << "HEAD diag: status=" << head.status_code
+                  << " size=" << head.total_size
+                  << " accept_ranges=" << head.accept_ranges
+                  << " etag=" << head.etag
+                  << " reason=" << head.reason << "\n";
+        return 21;
+    }
+    const auto range0 = session.get_range({0, 64});
+    if (range0.status != MediaHttpStatus::Partial206 ||
+        range0.offset != 0 || range0.total_size != 4096 ||
+        range0.bytes.size() != 64) return 22;
+    const auto range_mid = session.get_range({1000, 128});
+    if (range_mid.status != MediaHttpStatus::Partial206 ||
+        range_mid.offset != 1000 || range_mid.bytes.size() != 128) return 23;
+    const auto range416 = session.get_range({4096, 16});
+    if (range416.status != MediaHttpStatus::RangeNotSatisfiable416 ||
+        range416.total_size != 4096) return 24;
+    const auto expired = session.get_range({0, 32});
+    if (expired.status != MediaHttpStatus::SessionExpired ||
+        session.expired_session_count() != 1) return 25;
+
+    if (!client.heartbeat().ok()) return 26;
+    if (!client.unsubscribe().ok()) return 27;
+    if (!client.session().empty()) return 28;
     std::cout << "{\"registered\":true,\"denied_without_rpc\":" << denied
               << ",\"announce_accepted\":1,\"retracted\":1,"
-              << "\"partial_share_evicted\":1,\"session_cleared\":true}\n";
+              << "\"partial_share_evicted\":1,"
+              << "\"http_head\":1,\"http_206\":2,\"http_416\":1,"
+              << "\"session_expired\":1,\"session_cleared\":true}\n";
     return 0;
 }
 """
@@ -195,9 +229,62 @@ class RendezvousMock(http.server.BaseHTTPRequestHandler):
     tmp_dir: Path = Path(".")
     failures: list[str] = []
     expected_pubkey: str = ""
+    session_expired: bool = False
+    http_events: list[dict] = []
+    asset_payload = bytes((i * 31 + 7) % 256 for i in range(4096))
 
     def log_message(self, fmt, *args):
         return
+
+    def do_HEAD(self):
+        self.http_events.append({"method": "HEAD", "path": self.path})
+        if not self.asset_session_ok():
+            return
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(self.asset_payload)))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("ETag", '"media-etag-1"')
+        self.end_headers()
+
+    def do_GET(self):
+        self.http_events.append({"method": "GET", "path": self.path,
+                                 "range": self.headers.get("Range", "")})
+        if not self.asset_session_ok():
+            return
+        size = len(self.asset_payload)
+        range_hdr = self.headers.get("Range", "")
+        if not range_hdr.startswith("bytes="):
+            self.send_response(200)
+            self.send_header("Content-Length", str(size))
+            self.end_headers()
+            self.wfile.write(self.asset_payload)
+            return
+        start_s, end_s = range_hdr[len("bytes="):].split("-", 1)
+        start = int(start_s)
+        if start >= size:
+            # Expire session only after the 416 probe so subsequent reads
+            # verify session-expiry handling.
+            type(self).session_expired = True
+            self.send_response(416)
+            self.send_header("Content-Range", f"bytes */{size}")
+            self.end_headers()
+            return
+        end = min(int(end_s), size - 1)
+        chunk = self.asset_payload[start:end + 1]
+        self.send_response(206)
+        self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.send_header("Content-Length", str(len(chunk)))
+        self.end_headers()
+        self.wfile.write(chunk)
+
+    def asset_session_ok(self) -> bool:
+        if type(self).session_expired or \
+                self.headers.get("X-Falcon-Session") != "media-session-1":
+            self.send_response(401)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return False
+        return True
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length", "0"))
@@ -287,6 +374,8 @@ def check_repo(repo: Path) -> list[str]:
         errors.append("MED-008 GTest target missing")
     if "LABELS MED-009" not in media_cmake:
         errors.append("MED-009 GTest target missing")
+    if "src/http_range_session.cpp" not in media_cmake:
+        errors.append("MED-012 HTTP range session source missing")
 
     wire_header = (repo / "apps/swarmd/src/common/swarm_protocol.hpp").read_text(
         encoding="utf-8")
@@ -373,6 +462,8 @@ def runtime(repo: Path, install_prefix: Path, build_dir: Path,
     RendezvousMock.failures = []
     RendezvousMock.tmp_dir = tmp_dir
     RendezvousMock.expected_pubkey = ""
+    RendezvousMock.session_expired = False
+    RendezvousMock.http_events = []
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), RendezvousMock)
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -395,11 +486,16 @@ def runtime(repo: Path, install_prefix: Path, build_dir: Path,
         observed_methods = [c["method"] for c in RendezvousMock.calls]
         assert run.returncode == 0, (
             f"consumer exited {run.returncode}: {run.stdout} {run.stderr} "
-            f"calls={observed_methods} failures={RendezvousMock.failures}")
+            f"calls={observed_methods} failures={RendezvousMock.failures} "
+            f"http_events={RendezvousMock.http_events}")
         assert summary == {"registered": True, "denied_without_rpc": 4,
                            "announce_accepted": 1, "retracted": 1,
                            "partial_share_evicted": 1,
+                           "http_head": 1, "http_206": 2, "http_416": 1,
+                           "session_expired": 1,
                            "session_cleared": True}, summary
+        assert [e["method"] for e in RendezvousMock.http_events] == [
+            "HEAD", "GET", "GET", "GET", "GET"], RendezvousMock.http_events
         assert observed_methods == expected_methods, observed_methods
         assert RendezvousMock.failures == [], RendezvousMock.failures
         assert "s-standalone" in str(RendezvousMock.calls)
@@ -409,9 +505,9 @@ def runtime(repo: Path, install_prefix: Path, build_dir: Path,
     finally:
         server.shutdown()
         server.server_close()
-    print("MED-008/009 standalone host runtime: clean "
+    print("MED-008/009/012 standalone host runtime: clean "
           "(9 RPC calls, 4 gated without RPC, partial-share eviction retracted, "
-          "Ed25519 verified, link closure clean)")
+          "HEAD/Range/206/416/401 verified, Ed25519 verified, link closure clean)")
     return 0
 
 

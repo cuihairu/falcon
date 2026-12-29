@@ -673,6 +673,17 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(MED-008.SwarmClientSelfTest
                          MED-008.SwarmClientBoundaryClean
         PROPERTIES LABELS MED-008)
+    add_test(NAME MED-012.HttpRangeSelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_media_swarm_client.py"
+                --self-test)
+    add_test(NAME MED-012.HttpRangeStaticGuard
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_media_swarm_client.py"
+                --check --repo "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(MED-012.HttpRangeSelfTest
+                         MED-012.HttpRangeStaticGuard
+        PROPERTIES LABELS MED-012)
     add_test(NAME SDK-006.DisabledModuleSelfTest
         COMMAND ${Python3_EXECUTABLE}
                 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_disabled_modules.py"

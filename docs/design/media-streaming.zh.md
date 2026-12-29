@@ -48,7 +48,7 @@
 | MED-009 | P1 | 仅共享已验证且获准的部分区间，淘汰时撤回公告。**已交付（2026-12-30）**：`PartialShareManager` 与 6 项闸门/撤回单测，见下文「MED-009 部分区间共享与撤回」。 |
 | MED-010 | P1 | CDN、源站及节点选择，慢节点或断线时验证回源。**已交付（2026-12-30）**：`MediaSourceArbiter` 与 9 项选择/回源单测，见下文「MED-010 源选择与回源」。 |
 | MED-011 | P1 | 连续跳转及预取取消，迟到回调不能错位。**已交付（2026-12-30）**：`SeekPrefetchCoordinator` 与 8 项代次/并发迟到回调单测，见下文「MED-011 连续跳转与迟到回调」。 |
-| MED-012 | P1 | 回环代理验证 HEAD、Range、206、416 及会话过期。 |
+| MED-012 | P1 | 回环代理验证 HEAD、Range、206、416 及会话过期。**已交付（2026-12-30）**：`MediaHttpRangeSession` 与 3 项单测 + 独立宿主回环代理验收，见下文「MED-012 HTTP Range 会话验证」。 |
 | MED-013 | P1 | 播放与下载合并相同缺块，验证只向上游请求一次。 |
 | MED-014 | P1 | 配额、离线固定与淘汰，验证空间不足时的明确返回。 |
 | MED-015 | P1 | 记录首帧、重缓冲、跳转耗时、回源量和缓存命中，不记录凭据。 |
@@ -148,12 +148,18 @@
 
 `falcon/media/source_arbiter.hpp` 新增 `MediaSourceArbiter`：登记 Cache/CDN/Origin/SwarmNode 候选（授权、可用、过期、基础延迟与吞吐），按 `authorized && available && !expired && !demoted` 过滤，以 EWMA 延迟 + 按分块字节估算的传输时长 + 角色偏好评分选择最优源（本地已验证缓存优先，小分块倾向低延迟 CDN，大分块倾向高吞吐节点）。`record_outcome` 依据实测延迟/字节更新 EWMA，并把慢响应（超过 `slow_threshold_ms`）、断线或超时/连续失败的非源站降权；此后 `select` 明确回退到 Origin，返回 `origin_fallback=true` 与 `SlowSource`/`Disconnect`/`Timeout`/`SourceUnavailable` 原因，快速成功后可解除降权恢复该源。
 
-验证：`libs/media/tests/unit/source_arbiter_test.cpp` 9/9（缓存优先、CDN 与节点按分块大小切换、慢响应/断线/超时回源、快速成功恢复、非法/过期候选过滤、无可用源拒绝），媒体开启构建 `MED-001..MED-010` 标签 80/80 通过，独立宿主安装前缀回环 HTTP 运行时与链接闭包复核 clean。诚实边界：评分与延迟为注入式测量，不是真实 CDN 网络或多机 Swarm 实测；真实网络切换仍属 MED-012/013 范围。
+验证：`libs/media/tests/unit/source_arbiter_test.cpp` 9/9（缓存优先、CDN 与节点按分块大小切换、慢响应/断线/超时回源、快速成功恢复、非法/过期候选过滤、无可用源拒绝），媒体开启构建 `MED-001..MED-010` 标签 80/80 通过，独立宿主安装前缀回环 HTTP 运行时与链接闭包复核 clean。诚实边界：评分与延迟为注入式测量，不是真实 CDN 网络或多机 Swarm 实测；真实网络切换仍属 MED-013 及后续部署范围。
 
 ## MED-011 连续跳转与迟到回调（2026-12-30）
 
 `falcon/media/seek_prefetch_coordinator.hpp` 新增 `SeekPrefetchCoordinator`：每次跳转递增代次、按 `prefetch_window_bytes` 划定 `[start, end)` 窗口并取消旧代次全部预取票据；`issue_prefetch` 只为当前代次且位于窗口内的区间发票据，`complete_prefetch` 同时校验票据有效性、代次、窗口、未取消状态与长度，任何迟到、重复或错位回调都被丢弃并计数，绝不交付播放器或写入缓存。`cancel_all` 使当前代次失效；同偏移重复跳转保持幂等；状态访问与回调均受同一互斥量保护。
 
-验证：`libs/media/tests/unit/seek_prefetch_coordinator_test.cpp` 8/8（连续跳转取消旧票据、同代次越窗回调丢弃、窗口内按票据一次性交付、cancel_all 与新代次恢复、幂等跳转、50 次快速跳转仅最后代次有效、越界跳转拒绝、多线程迟到回调零错位交付），媒体开启构建 `MED-001..MED-011` 标签 88/88 通过。诚实边界：协调器管理代次与交付闸门，尚未接入真实 HTTP Range 请求取消或播放器回调栈；这些属 MED-012/013 范围。
+验证：`libs/media/tests/unit/seek_prefetch_coordinator_test.cpp` 8/8（连续跳转取消旧票据、同代次越窗回调丢弃、窗口内按票据一次性交付、cancel_all 与新代次恢复、幂等跳转、50 次快速跳转仅最后代次有效、越界跳转拒绝、多线程迟到回调零错位交付），媒体开启构建 `MED-001..MED-011` 标签 88/88 通过。诚实边界：协调器管理代次与交付闸门，尚未接入真实 HTTP Range 请求取消或播放器回调栈；这些属 MED-013 范围。
+
+## MED-012 HTTP Range 会话验证（2026-12-30）
+
+`falcon/media/http_range_session.hpp` 新增 `MediaHttpRangeSession`（`MediaHttpSessionConfig`、`MediaHeadInfo`、`MediaRangeRequest`、`MediaRangeResult`、`MediaHttpStatus`），在 libcurl 可用时编入独立目标 `Falcon::media_swarm_client`，不依赖 Daemon、Qt 或核心引擎。`head()` 使用 `X-Falcon-Session` 请求头，读取 `Content-Length`、`Accept-Ranges` 和规范化 `ETag`（剥离 RFC 9110 的 `W/` 前缀与成对引号）；`get_range()` 给 `CURLOPT_RANGE` 传原始 `start-end` 字节规格（由 libcurl 补 `bytes=` 前缀），只接受 `200` 或 `206` 且 206 的 `Content-Range` 起止、总量与返回字节数必须完全匹配，416 解析 `bytes */total` 得到完整文件长度，401/403 记为 `SessionExpired` 并累加过期计数，绝不把过期响应或错误区间当成有效数据。
+
+验证：`libs/media/tests/unit/http_range_session_test.cpp` 3/3（缺 URL、零长度与溢出 Range、会话 ID 更新与计数初态）；`scripts/verify_media_swarm_client.py` 扩展 Python 回环代理与独立源码树外消费工程，实测 `HEAD` → `Range: bytes=0-63` / `bytes=1000-1127` 两次 206 → `bytes=4096-4111` 触发 416 → 会话过期后 401，状态序列与返回体长度全部匹配，并与 9 次真 Ed25519 验签 Swarm RPC、4 次零 HTTP 闸门拦截及链接闭包 clean 同时通过；媒体开启构建 `MED-001..MED-012` 标签 93/93 通过，含新增 `MED-012.HttpRangeSelfTest` 与 `MED-012.HttpRangeStaticGuard`。诚实边界：代理为本地 Python 回环 mock，验证的是协议与状态机契约，不是真实 CDN/播放器会话隧道；与 `SeekPrefetchCoordinator` 的真实请求取消联动仍属 MED-013 范围。
 
 执行状态见[媒体专项](../../todo.md#媒体与内容分发规划)。最小验证以获准的普通 HTTP 点播文件为范围，直播、系统后台传输和跨应用共享分别验收。

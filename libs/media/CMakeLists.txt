@@ -41,7 +41,10 @@ if(OpenSSL_FOUND AND TARGET OpenSSL::Crypto AND nlohmann_json_FOUND)
         src/partial_share_manager.cpp
     )
     if(TARGET CURL::libcurl)
-        list(APPEND _media_swarm_sources src/media_swarm_curl_transport.cpp)
+        list(APPEND _media_swarm_sources
+            src/media_swarm_curl_transport.cpp
+            src/http_range_session.cpp
+        )
     endif()
     add_library(falcon_media_swarm_client STATIC ${_media_swarm_sources})
     add_library(Falcon::media_swarm_client ALIAS falcon_media_swarm_client)
@@ -182,6 +185,17 @@ if(FALCON_BUILD_TESTS)
             )
             target_compile_features(falcon_media_partial_share_tests PRIVATE cxx_std_17)
             gtest_discover_tests(falcon_media_partial_share_tests PROPERTIES LABELS MED-009)
+
+            if(TARGET CURL::libcurl)
+                add_executable(falcon_media_http_range_tests
+                    tests/unit/http_range_session_test.cpp
+                )
+                target_link_libraries(falcon_media_http_range_tests
+                    PRIVATE falcon_media_swarm_client GTest::gtest_main
+                )
+                target_compile_features(falcon_media_http_range_tests PRIVATE cxx_std_17)
+                gtest_discover_tests(falcon_media_http_range_tests PROPERTIES LABELS MED-012)
+            endif()
         endif()
     endif()
 endif()
