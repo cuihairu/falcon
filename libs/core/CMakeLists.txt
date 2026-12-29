@@ -50,6 +50,7 @@ add_library(falcon_core
     src/download_target.cpp
     src/host_task_store.cpp
     src/app_lifecycle_policy.cpp
+    src/resource_policy.cpp
     src/session_roles.cpp
     src/bandwidth_budget.cpp
     src/data_flow_budget.cpp
