@@ -166,9 +166,9 @@ if(nlohmann_json_FOUND)
     target_compile_features(falcon_daemon_rpc PRIVATE cxx_std_17)
 
     # swarm_announcer 挂可执行目标而非 falcon_daemon_core——真实网关依赖
-    # falcon_swarm_client（CURL），core 库保持零 CURL 依赖；falcon_swarm_client
-    # 可用时由根 CMakeLists（swarmd add_subdirectory 之后）补链 + 定义
-    # FALCON_HAS_SWARM（编译顺序：本目录先于 swarmd，target 届时尚不存在）
+    # falcon_swarm_client（CURL），core 库保持零 CURL 依赖；两个复用客户端
+    # 由 libs/clients 提前声明，本目标在此显式链接并按可用性定义能力宏
+    # （ARCH-026；关闭账号或 swarm 时无隐式链接/宏）。
     # swarm_data_service（P2SP 阶段 2 增量 1，§10.3 入站只读 HTTP 数据服务）
     # 同挂可执行目标：零外部依赖（仅 POSIX/Winsock socket），随 daemon 启动；
     # 与 swarm_announcer 一起构成 P2SP 数据面（公告 + 服务）。
@@ -198,6 +198,16 @@ if(nlohmann_json_FOUND)
     if(TARGET falcon_daemon_storage)
         target_link_libraries(falcon-daemon PRIVATE falcon_daemon_storage)
         target_compile_definitions(falcon-daemon PRIVATE FALCON_HAS_SQLITE3)
+    endif()
+
+    # 显式声明跨应用复用客户端（ARCH-026）
+    if(TARGET falcon_account_device_client)
+        target_link_libraries(falcon-daemon PRIVATE falcon_account_device_client)
+        target_compile_definitions(falcon-daemon PRIVATE FALCON_HAS_ACCOUNT=1)
+    endif()
+    if(TARGET falcon_swarm_client)
+        target_link_libraries(falcon-daemon PRIVATE falcon_swarm_client)
+        target_compile_definitions(falcon-daemon PRIVATE FALCON_HAS_SWARM=1)
     endif()
 
     # Optional: spdlog for logging

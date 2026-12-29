@@ -24,25 +24,9 @@ if(NOT TARGET CURL::libcurl)
     return()
 endif()
 
-# daemon 强身份门的生产装配（ACC-SRV-006）：本地验签 + lookup 客户端只依赖
-# libcurl/OpenSSL/nlohmann，不链 Drogon——falcon-daemon 事后直接链它，
-# 不被拖进账号服务框架
-add_library(falcon_account_device_client STATIC
-    src/device_attestation_verifier.cpp
-    src/device_attestation_http.cpp
-    src/device_claim_wire.cpp
-    src/device_claim_verifier.cpp
-    src/attested_device.cpp
-    src/crypto_util.cpp
-    src/jwt.cpp
-)
-target_compile_features(falcon_account_device_client PUBLIC cxx_std_17)
-target_include_directories(falcon_account_device_client PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/src
-    ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(falcon_account_device_client
-    PUBLIC OpenSSL::Crypto nlohmann_json::nlohmann_json CURL::libcurl
-)
+# 复用客户端 falcon_account_device_client（ Falcon::account_client）已由
+# libs/clients/CMakeLists.txt 在 apps/ 之前独立声明；本目录只负责 accountd
+# 服务本体与测试（ARCH-026）。
 
 if(NOT FALCON_BUILD_ACCOUNTD)
     return()

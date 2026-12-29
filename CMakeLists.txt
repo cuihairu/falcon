@@ -303,6 +303,9 @@ if(TARGET nlohmann_json::nlohmann_json AND (FALCON_BUILD_DAEMON OR FALCON_BUILD_
     add_subdirectory(libs/task_files)
 endif()
 add_subdirectory(libs/common)
+# 跨应用复用客户端（账号设备客户端 / swarm 客户端）：早于所有 apps/ 声明，
+# 消费端显式链接与定义能力宏（ARCH-026）。
+add_subdirectory(libs/clients)
 
 # Drives SPI 插件：第三方依赖（curl/SQLite3/OpenSSL/json）只在这些独立
 # MODULE 目标内链接；门面 libs/drives 保持零第三方依赖。
@@ -447,26 +450,22 @@ if(FALCON_BUILD_MARKET_UPDATER)
     add_subdirectory(apps/market_updater)
 endif()
 
-if(TARGET falcon-daemon AND TARGET falcon_account_device_client)
-    target_link_libraries(falcon-daemon PRIVATE falcon_account_device_client)
-    target_compile_definitions(falcon-daemon PRIVATE FALCON_HAS_ACCOUNT=1)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME ARCH026.ClientDependencyDirectionSelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_shared_client_dependencies.py"
+                --self-test)
+    add_test(NAME ARCH026.ClientDependencyDirectionClean
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_shared_client_dependencies.py"
+                --repo "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(ARCH026.ClientDependencyDirectionSelfTest
+                         ARCH026.ClientDependencyDirectionClean
+        PROPERTIES LABELS ARCH-026)
 endif()
 
-# daemon P2SP 公告网关接线（falcon-daemon add_subdirectory 先于 swarmd，
-# 届时 falcon_swarm_client 尚不存在——事后在此补链 + 定义；缺 CURL 时
-# client target 不存在，daemon 侧 swarm_announcer.cpp 走 #else 空实现）
-if(TARGET falcon-daemon AND TARGET falcon_swarm_client)
-    target_link_libraries(falcon-daemon PRIVATE falcon_swarm_client)
-    target_compile_definitions(falcon-daemon PRIVATE FALCON_HAS_SWARM=1)
-endif()
-
-# CLI P2SP 单发公告接线（§16.5，与 daemon 同款事后补链形态；缺 CURL 时
-# client target 不存在，main.cpp 走 #else WARN 形态，--swarm-server 解析
-# 仍生效但公告禁用）
-if(TARGET falcon-cli AND TARGET falcon_swarm_client)
-    target_link_libraries(falcon-cli PRIVATE falcon_swarm_client)
-    target_compile_definitions(falcon-cli PRIVATE FALCON_HAS_SWARM=1)
-endif()
+# daemon / CLI 对账号与 swarm 客户端的依赖已移至各自 CMakeLists 显式声明
+# （ARCH-026）；此处仅保留 e2e 测试装配（需要 falcon-swarmd 二进制路径）。
 
 # daemon swarm e2e 接线（§16.6 真二进制验收）：falcon-swarmd + 两个
 # falcon-daemon 回环。与 FALCON_HAS_SWARM 同款事后补链形态——daemon tests

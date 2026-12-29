@@ -26,6 +26,13 @@ target_link_libraries(falcon-cli
         Falcon::protocols
 )
 
+# P2SP 单发公告复用客户端（ARCH-026）：显式声明依赖与能力宏，
+# 关闭 swarm / 缺 CURL 时 main.cpp 走 #else WARN 形态（无隐式链接）
+if(TARGET falcon_swarm_client)
+    target_link_libraries(falcon-cli PRIVATE falcon_swarm_client)
+    target_compile_definitions(falcon-cli PRIVATE FALCON_HAS_SWARM=1)
+endif()
+
 # Link nlohmann_json if available
 find_package(nlohmann_json QUIET)
 if(nlohmann_json_FOUND)
