@@ -6,7 +6,7 @@
 
 ## 1. 依赖边界
 
-公共入口为安装后的 `<falcon/download.hpp>` 与 CMake 目标 `Falcon::download`（由 `FalconConfig.cmake` 导出）。最小 HTTP 消费工程见 [`examples/sdk_minimal_http`](../../examples/sdk_minimal_http)，只写：
+公共入口为安装后的 `<falcon/download.hpp>` 与 CMake 目标 `Falcon::download`（由 `FalconConfig.cmake` 导出）。公共 API 与内部实现边界由 `scripts/verify_sdk_public_headers.py` 守卫：消费工程只直接 `#include <falcon/...>` 白名单公共头，公共头不得引用 `../src/`、`falcon/daemon/`、`falcon/rpc/`、`falcon/drives/` 或 `falconnects/`，且全部公共头在仅有 `-I<install>/include`（MSVC 加 `/utf-8`）条件下自包含编译通过；`*_impl.hpp` 仅留在 `libs/*/src/` 不安装（`falcon/detail/` 仅允许被已安装头间接包含，不作为消费方直接入口）。最小 HTTP 消费工程见 [`examples/sdk_minimal_http`](../../examples/sdk_minimal_http)，只写：
 
 ```cmake
 find_package(Falcon CONFIG REQUIRED)

@@ -534,6 +534,17 @@ if(Python3_Interpreter_FOUND)
                 self-test)
     set_tests_properties(PLUGCAT-001.CatalogSchemaSelfTest
         PROPERTIES LABELS PLUGCAT-001)
+    add_test(NAME SDK-001.PublicHeaderSelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_public_headers.py"
+                --self-test)
+    add_test(NAME SDK-001.PublicHeaderBoundaryClean
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_public_headers.py"
+                --repo "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(SDK-001.PublicHeaderSelfTest
+                         SDK-001.PublicHeaderBoundaryClean
+        PROPERTIES LABELS SDK-001)
 endif()
 
 # daemon / CLI 对账号与 swarm 客户端的依赖已移至各自 CMakeLists 显式声明
