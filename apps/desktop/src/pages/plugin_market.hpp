@@ -4,6 +4,7 @@
 #include "utils/icon_utils.hpp"
 #include "dialogs/plugin_permission_dialog.hpp"
 #include "services/market_install_service.hpp"
+#include "pages/remote_catalog_page.hpp"
 #include <falcon/drives/market_permissions.hpp>
 #include <falcon/drives/plugin_loader.hpp>
 #include <falcon/storage/storage_presets.hpp>
@@ -11,6 +12,8 @@
 #include <QDesktopServices>
 #include <QFileDialog>
 #include <QMessageBox>
+#include <QNetworkAccessManager>
+#include <QSysInfo>
 #include <QUrl>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -35,7 +38,8 @@ public:
         tabs_ = new QButtonGroup(this);
         // ui-next：「已安装」为首 tab（管理优先，VS Code 式）
         root->addWidget(ui::tabs(tabs_, {tr("已安装"), tr("网盘"), tr("对象存储"),
-                                        tr("官方浏览器扩展"), tr("第三方插件")}, this),
+                                        tr("官方浏览器扩展"), tr("第三方插件"),
+                                        tr("远程目录")}, this),
                         0, Qt::AlignLeft);
         scroll_ = new QScrollArea(this);
         scroll_->setObjectName("gridScrollArea");
@@ -59,15 +63,37 @@ protected:
     }
 
 private:
-    enum Tab { Installed, Drives, ObjectStorage, Browsers, ThirdParty };
+    enum Tab { Installed, Drives, ObjectStorage, Browsers, ThirdParty, RemoteCatalog };
 
     void refresh()
     {
         ui::clear_layout(rows_);
         list_card_ = nullptr;
         list_layout_ = nullptr;
+        remote_catalog_page_ = nullptr;
         const auto query = search_->text().trimmed();
         const int tab = tabs_->checkedId();
+        if (tab == RemoteCatalog) {
+            if (!remote_catalog_page_) {
+                const QString app_dir = QCoreApplication::applicationDirPath();
+                const std::string plugins_dir =
+                    (app_dir + QStringLiteral("/falcon/plugins")).toStdString();
+                const std::string trust_store =
+                    plugins_dir + "/.catalog-trust-roots.json";
+                if (!network_) network_ = new QNetworkAccessManager(this);
+                remote_catalog_page_ = new RemoteCatalogPage(
+                    trust_store, desktop_catalog_platform(),
+#ifdef FALCON_VERSION_STRING
+                    FALCON_VERSION_STRING,
+#else
+                    "0.1.0",
+#endif
+                    1u, make_qt_catalog_fetch(network_), current_iso_now(), this);
+                rows_->addWidget(remote_catalog_page_);
+            }
+            rows_->addStretch();
+            return;
+        }
         if (tab == Installed) {
             // 已安装 = 内置能力（不可卸载）+ 本机已加载的第三方插件。
             // 引擎暂无插件停用/卸载接口，故仅展示来源徽标与加载状态。
@@ -296,6 +322,8 @@ private:
 
     QFrame* list_card_ = nullptr;
     QVBoxLayout* list_layout_ = nullptr;
+    RemoteCatalogPage* remote_catalog_page_ = nullptr;
+    QNetworkAccessManager* network_ = nullptr;
 
     const std::vector<falcon::StoragePreset> presets_ = falcon::storage_presets();
     std::function<void(const QString&)> configure_;

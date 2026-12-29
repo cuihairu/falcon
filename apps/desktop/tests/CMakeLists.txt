@@ -1167,6 +1167,35 @@ if(WIN32)
 endif()
 
 # DLC-104k: test-only legacy session harness lives outside installed headers
+# PLUGCAT-002 远程 catalog trust root 与签名目录浏览测试
+add_executable(falcon_desktop_remote_catalog_tests
+    remote_catalog_browser_test.cpp
+    ../src/services/remote_catalog_browser.cpp
+)
+target_link_libraries(falcon_desktop_remote_catalog_tests
+    PRIVATE
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Widgets
+        Qt6::Network
+        nlohmann_json::nlohmann_json
+        Falcon::core
+        OpenSSL::Crypto
+        GTest::gtest
+        Threads::Threads
+)
+target_include_directories(falcon_desktop_remote_catalog_tests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/..
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/core/include
+)
+target_compile_features(falcon_desktop_remote_catalog_tests PRIVATE cxx_std_17)
+gtest_discover_tests(falcon_desktop_remote_catalog_tests
+    PROPERTIES LABELS PLUGCAT-002
+    DISCOVERY_TIMEOUT 30
+)
+
 get_property(_test_include_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 get_target_property(_qt_core_type Qt6::Core TYPE)
 if(WIN32 AND _qt_core_type STREQUAL "SHARED_LIBRARY")
