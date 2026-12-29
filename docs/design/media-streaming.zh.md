@@ -40,7 +40,7 @@
 | MED-001 | P0 | 分清 Stream 读取、Cache 存储、Content 清单、Media 播放策略和 Swarm 来源。关闭媒体后基础包可独立构建。**已交付（2026-12-29）**：可选 `libs/media` 五层契约库与静态边界守卫，见下文「MED-001 分层落地」。 |
 | MED-002 | P0 | 随机读取接口覆盖短读、取消、超时、EOF 和并发关闭。**已交付（2026-12-29）**：`falcon/media/random_access_reader.hpp` 的 `RandomAccessReader` 与 9 项脚本化单测，见下文「MED-002 随机读取语义」。 |
 | MED-003 | P0 | 版本化内容清单，拒绝范围重叠、缺口及过期版本。**已交付（2026-12-29）**：`VersionedManifestCatalog` 与 8 项单测，见下文「MED-003 版本化清单目录」。 |
-| MED-004 | P0 | 校验来源与分块，错误块不能交给播放器或公告。 |
+| MED-004 | P0 | 校验来源与分块，错误块不能交给播放器或公告。**已交付（2026-12-29）**：`ChunkVerifier` 与 8 项单测，见下文「MED-004 分块校验闸门」。 |
 | MED-005 | P0 | 内存和磁盘缓存索引，崩溃重启不暴露半写块。 |
 | MED-006 | P0 | 按播放截止时间调度，后台下载并发时测量首帧和卡顿。 |
 | MED-007 | P0 | 账号与应用隔离，拒绝未获授权的读取及上传。 |
@@ -96,5 +96,14 @@
 - 查询 `find_manifest` / `latest_version` / `is_version_current` 只返回未过期版本；过期版本自动从有效视图消失，不同 `content_id` 相互隔离。
 
 验证：`libs/media/tests/unit/versioned_manifest_catalog_test.cpp` 8/8，媒体开启构建 `MED-001|MED-002|MED-003` 共 26/26 通过，媒体关闭基线守卫 clean。诚实边界：指纹仅用于同版本内容一致性检测，不是加密签名；发行方真实签名与证书链仍属平台授权范围。
+
+## MED-004 分块校验闸门（2026-12-29）
+
+`falcon/media/chunk_verifier.hpp` 新增 `ChunkVerifier` 与 `sha256_hex`（有 OpenSSL 时启用，缺失时返回空串并显式拒绝 `DigestUnavailable`）：
+
+- `verify()` 依次检查清单有效性/未过期、内容与版本匹配、来源是否在授权集合、分块索引、偏移与字节长度、预期摘要存在及 SHA-256 一致，返回具体 `ChunkRejectReason`（`InvalidManifest`/`ExpiredManifest`/`UnknownChunk`/`SourceNotAuthorized`/`WrongLength`/`DigestMismatch`/`DigestUnavailable`/`MissingExpectedDigest`）。
+- `submit()` 仅对完全通过的分块登记「已验证」；任何拒绝都会撤销该分块先前的验证状态并累加拒绝计数。`is_deliverable_to_player()` 与 `may_announce()` 只检查已验证且未过期的分块，公告还需显式分享授权，因此错误块既不交给播放器，也不进入节点公告。
+
+验证：`libs/media/tests/unit/chunk_verifier_test.cpp` 8/8（含 SHA-256 已知向量、摘要篡改撤销、错误长度/未授权来源/过期清单/身份不匹配），媒体开启构建 `MED-001..MED-004` 34/34 通过，媒体关闭基线守卫 clean。诚实边界：校验对象是已提交的分块字节与来源标识，真实网络传输与播放器会话代理仍属 MED-012 等后续任务。
 
 执行状态见[媒体专项](../../todo.md#媒体与内容分发规划)。最小验证以获准的普通 HTTP 点播文件为范围，直播、系统后台传输和跨应用共享分别验收。
