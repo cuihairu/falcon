@@ -3,6 +3,7 @@
 #include <falcon/capability_query.hpp>
 #include <falcon/download_options.hpp>
 #include <falcon/download_task.hpp>
+#include <falcon/event_dispatcher.hpp>
 #include <falcon/event_listener.hpp>
 #include <falcon/protocol_handler.hpp>
 #include <falcon/transfer_protocol.hpp>
@@ -191,6 +192,16 @@ public:
     /// Remove an event listener
     /// @param listener Listener pointer
     void remove_listener(IEventListener* listener);
+
+    /// MOB-009: route listener callbacks through the host's own thread/queue
+    /// instead of the internal event dispatcher worker. nullptr restores the
+    /// default behavior. The executor must preserve submission order; call
+    /// drain_event_callbacks() before destroying the host's executor thread.
+    void set_event_callback_executor(EventCallbackExecutor executor);
+
+    /// MOB-009: wait until all callbacks already posted to the host executor
+    /// have completed (safe to call before tearing down the host thread).
+    void drain_event_callbacks();
 
     // === Configuration ===
 

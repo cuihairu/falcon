@@ -63,6 +63,7 @@ add_executable(falcon_core_tests
     unit/transfer_protocol_test.cpp
     unit/protocol_handler_extension_test.cpp
     unit/event_dispatcher_test.cpp
+    unit/event_callback_executor_test.cpp
     unit/download_engine_test.cpp
     unit/mixed_protocol_budget_stress_test.cpp
     unit/download_engine_api_test.cpp

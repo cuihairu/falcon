@@ -141,6 +141,19 @@ struct CustomEvent : public EventData {
 using EventHandler = std::function<void(std::shared_ptr<EventData>)>;
 
 /**
+ * @brief 宿主指定的事件回调执行器（MOB-009）
+ *
+ * 接收一个无参可调用对象，由宿主投递到自己的线程（例如 UI 消息队列/主线程
+ * run loop）执行。执行器必须保留提交顺序（同任务事件顺序依赖 FIFO）；默认
+ * 为空时回调仍在分发器内部工作线程执行，保持既有行为。
+ *
+ * 回调内不得调用 remove_listener / clear_listeners / set_callback_executor /
+ * stop（会与在途回调排空互等）；宿主销毁执行器线程前应先调用 drain_callbacks()
+ * 或 stop(true)。
+ */
+using EventCallbackExecutor = std::function<void(std::function<void()> callback)>;
+
+/**
  * @brief 事件分发器配置
  */
 struct EventDispatcherConfig {
@@ -196,6 +209,17 @@ public:
      * @brief 清空所有监听器
      */
     void clear_listeners();
+
+    /**
+     * @brief 设置宿主回调执行器；nullptr 恢复默认内部工作线程回调。
+     * 切换前会排空旧执行器的在途回调。
+     */
+    void set_callback_executor(EventCallbackExecutor executor);
+
+    /**
+     * @brief 等待所有已投递的宿主回调执行完毕。
+     */
+    void drain_callbacks();
 
     /**
      * @brief 获取监听器数量

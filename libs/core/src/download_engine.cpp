@@ -395,6 +395,14 @@ public:
         event_dispatcher_.remove_listener(listener);
     }
 
+    void set_event_callback_executor(EventCallbackExecutor executor) {
+        event_dispatcher_.set_callback_executor(std::move(executor));
+    }
+
+    void drain_event_callbacks() {
+        event_dispatcher_.drain_callbacks();
+    }
+
     const EngineConfig& config() const noexcept {
         return config_;
     }
@@ -681,6 +689,14 @@ void DownloadEngine::add_listener(IEventListener* listener) {
 
 void DownloadEngine::remove_listener(IEventListener* listener) {
     impl_->remove_listener(listener);
+}
+
+void DownloadEngine::set_event_callback_executor(EventCallbackExecutor executor) {
+    impl_->set_event_callback_executor(std::move(executor));
+}
+
+void DownloadEngine::drain_event_callbacks() {
+    impl_->drain_event_callbacks();
 }
 
 const EngineConfig& DownloadEngine::config() const noexcept {

@@ -7,9 +7,23 @@
 
 #include <falcon/event_dispatcher.hpp>
 #include <algorithm>
+#include <condition_variable>
 #include <stdexcept>
+#include <utility>
 
 namespace falcon {
+
+namespace {
+
+// Guards reentrant shutdown/removal calls made from inside a callback.
+thread_local bool tls_in_event_callback = false;
+
+struct ListenerEntry {
+    IEventListener* listener = nullptr;
+    std::shared_ptr<std::atomic<bool>> active;
+};
+
+} // namespace
 
 /**
  * @brief 事件分发器实现类
@@ -23,19 +37,19 @@ public:
         , dropped_count_(0) {}
 
     ~Impl() {
-        // 先摘全部监听者再停线程：clear 与在途回调互斥（回调全程持
-        // listeners_mutex_），返回后队列残留事件的处理将打到空表——
-        // 调用方漏摘的监听者指针不再被触碰（纵深防御；正常路径仍应
-        // 在监听者对象析构前 remove_listener，本防护只覆盖「监听者
-        // 比 dispatcher 长寿」的顺序）
-        clear_listeners();
+        // Deactivate listeners first so already-posted host callbacks become
+        // no-ops, then drain them before the dispatcher stops.
+        deactivate_all_listeners();
+        set_callback_executor(nullptr);
         stop(false);
     }
 
     void start() {
-        if (running_) return;
-
-        running_ = true;
+        {
+            std::lock_guard<std::mutex> lock(queue_mutex_);
+            if (running_) return;
+            running_ = true;
+        }
 
         if (config_.enable_async_dispatch) {
             // 启动工作线程
@@ -87,8 +101,17 @@ public:
 
         if (!config_.enable_async_dispatch) {
             // 同步模式下立即处理（不入队）
+            {
+                std::lock_guard<std::mutex> lock(queue_mutex_);
+                ++processing_events_;
+            }
             process_event(event);
             ++processed_count_;
+            {
+                std::lock_guard<std::mutex> lock(queue_mutex_);
+                --processing_events_;
+            }
+            drained_cv_.notify_all();
         } else {
             {
                 std::unique_lock<std::mutex> lock(queue_mutex_);
@@ -119,30 +142,70 @@ public:
 
     void dispatch_sync(std::shared_ptr<EventData> event) {
         if (!event) return;
+        {
+            std::lock_guard<std::mutex> lock(queue_mutex_);
+            ++processing_events_;
+        }
         process_event(event);
         ++processed_count_;
+        {
+            std::lock_guard<std::mutex> lock(queue_mutex_);
+            --processing_events_;
+        }
+        drained_cv_.notify_all();
     }
 
     void add_listener(IEventListener* listener) {
         if (!listener) return;
 
         std::lock_guard<std::mutex> lock(listeners_mutex_);
-        listeners_.push_back(listener);
+        listeners_.push_back(ListenerEntry{listener,
+            std::make_shared<std::atomic<bool>>(true)});
     }
 
     void remove_listener(IEventListener* listener) {
         if (!listener) return;
 
-        std::lock_guard<std::mutex> lock(listeners_mutex_);
-        listeners_.erase(
-            std::remove(listeners_.begin(), listeners_.end(), listener),
-            listeners_.end()
-        );
+        {
+            std::lock_guard<std::mutex> lock(listeners_mutex_);
+            listeners_.erase(
+                std::remove_if(listeners_.begin(), listeners_.end(),
+                    [&](const ListenerEntry& e) {
+                        if (e.listener == listener) {
+                            e.active->store(false);
+                            return true;
+                        }
+                        return false;
+                    }),
+                listeners_.end()
+            );
+        }
+        if (!tls_in_event_callback && has_callback_executor()) drain_callbacks();
     }
 
     void clear_listeners() {
-        std::lock_guard<std::mutex> lock(listeners_mutex_);
-        listeners_.clear();
+        deactivate_all_listeners();
+        if (!tls_in_event_callback && has_callback_executor()) drain_callbacks();
+    }
+
+    void set_callback_executor(EventCallbackExecutor executor) {
+        if (tls_in_event_callback) return;
+        drain_callbacks();
+        std::lock_guard<std::mutex> lock(queue_mutex_);
+        executor_ = std::move(executor);
+    }
+
+    void drain_callbacks() {
+        if (tls_in_event_callback) return;
+        std::unique_lock<std::mutex> lock(queue_mutex_);
+        // A dispatcher that was never started (or was stopped without
+        // wait_for_completion) has no worker to consume event_queue_; waiting
+        // for it to empty would deadlock on destruction (e.g.
+        // EventDispatcherTest.DropWhenNotRunning).
+        drained_cv_.wait(lock, [this] {
+            return pending_callbacks_ == 0 && processing_events_ == 0 &&
+                   (!running_ || event_queue_.empty());
+        });
     }
 
     size_t get_listener_count() const {
@@ -184,24 +247,44 @@ private:
                 if (!event_queue_.empty()) {
                     event = event_queue_.front();
                     event_queue_.pop();
+                    ++processing_events_;
                 }
             }
 
             if (event) {
                 process_event(event);
                 ++processed_count_;
+                {
+                    std::lock_guard<std::mutex> lock(queue_mutex_);
+                    --processing_events_;
+                }
+                drained_cv_.notify_all();
             }
         }
     }
 
-    void process_event(std::shared_ptr<EventData> event) {
-        if (!event) return;
-
+    void deactivate_all_listeners() {
         std::lock_guard<std::mutex> lock(listeners_mutex_);
+        for (auto& entry : listeners_) entry.active->store(false);
+        listeners_.clear();
+    }
 
-        for (auto* listener : listeners_) {
-            if (!listener) continue;
+    bool has_callback_executor() {
+        std::lock_guard<std::mutex> lock(queue_mutex_);
+        return static_cast<bool>(executor_);
+    }
 
+    static void invoke_listeners(
+        const std::vector<ListenerEntry>& snapshot,
+        const std::shared_ptr<EventData>& event) {
+        struct CallbackScope {
+            CallbackScope() { tls_in_event_callback = true; }
+            ~CallbackScope() { tls_in_event_callback = false; }
+        } scope;
+
+        for (const auto& entry : snapshot) {
+            if (!entry.listener || !entry.active->load()) continue;
+            auto* listener = entry.listener;
             switch (event->type) {
                 case EventType::StatusChanged: {
                     auto* e = static_cast<StatusChangedEvent*>(event.get());
@@ -235,6 +318,49 @@ private:
         }
     }
 
+    void process_event(std::shared_ptr<EventData> event) {
+        if (!event) return;
+
+        EventCallbackExecutor executor;
+        std::vector<ListenerEntry> snapshot;
+        {
+            std::lock_guard<std::mutex> lock(listeners_mutex_);
+            std::lock_guard<std::mutex> queue_lock(queue_mutex_);
+            executor = executor_;
+            if (executor) {
+                snapshot = listeners_;
+                ++pending_callbacks_;
+            }
+        }
+        if (!executor) {
+            // Default path: invoke under listeners_mutex_ so remove_listener()
+            // drains any in-flight callback before returning.
+            std::lock_guard<std::mutex> lock(listeners_mutex_);
+            invoke_listeners(listeners_, event);
+            return;
+        }
+        try {
+            executor([this, event, snapshot = std::move(snapshot)]() mutable {
+                try {
+                    invoke_listeners(snapshot, event);
+                } catch (...) {
+                    // Host callback failures never propagate into the executor.
+                }
+                {
+                    std::lock_guard<std::mutex> lock(queue_mutex_);
+                    --pending_callbacks_;
+                }
+                drained_cv_.notify_all();
+            });
+        } catch (...) {
+            {
+                std::lock_guard<std::mutex> lock(queue_mutex_);
+                --pending_callbacks_;
+            }
+            drained_cv_.notify_all();
+        }
+    }
+
     EventDispatcherConfig config_;
     std::atomic<bool> running_;
 
@@ -249,7 +375,14 @@ private:
 
     // 监听器列表
     mutable std::mutex listeners_mutex_;
-    std::vector<IEventListener*> listeners_;
+    std::vector<ListenerEntry> listeners_;
+
+    // 宿主回调执行器与在途回调计数（MOB-009）；状态与 queue_mutex_ 共用，
+    // 使 drain_callbacks() 能在一个条件变量上同时等待队列与已投递回调。
+    std::condition_variable drained_cv_;
+    EventCallbackExecutor executor_;
+    std::uint64_t pending_callbacks_ = 0;
+    std::uint64_t processing_events_ = 0;
 
     // 统计信息
     std::atomic<uint64_t> processed_count_;
@@ -272,6 +405,14 @@ void EventDispatcher::remove_listener(IEventListener* listener) {
 
 void EventDispatcher::clear_listeners() {
     impl_->clear_listeners();
+}
+
+void EventDispatcher::set_callback_executor(EventCallbackExecutor executor) {
+    impl_->set_callback_executor(std::move(executor));
+}
+
+void EventDispatcher::drain_callbacks() {
+    impl_->drain_callbacks();
 }
 
 size_t EventDispatcher::get_listener_count() const {
