@@ -57,6 +57,7 @@ add_library(falcon_core
     src/device_authorization.cpp
     src/content_authorization.cpp
     src/revocation_degradation.cpp
+    src/trust_profile.cpp
     src/session_roles.cpp
     src/bandwidth_budget.cpp
     src/data_flow_budget.cpp
