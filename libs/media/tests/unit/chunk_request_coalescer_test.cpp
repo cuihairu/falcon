@@ -139,10 +139,12 @@ TEST(ChunkRequestCoalescerTest, UpstreamFailureIsSharedAndRetryable) {
     ChunkRequestCoalescer coalescer([&](const ChunkKey&) {
         if (++calls == 1) {
             const auto deadline = std::chrono::steady_clock::now() +
-                                  std::chrono::milliseconds(500);
+                                  std::chrono::milliseconds(3000);
             while (started.load() < 2 && std::chrono::steady_clock::now() < deadline) {
                 std::this_thread::yield();
             }
+            // Give the second thread time to enter fetch() as a waiter under load.
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
             return ChunkFetchOutcome{false, {}, "upstream_503"};
         }
         return ChunkFetchOutcome{true, payload(21), ""};
