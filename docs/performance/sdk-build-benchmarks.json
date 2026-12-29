@@ -1,0 +1,267 @@
+{
+  "schema_version": 1,
+  "configs": {
+    "mob-lite": {
+      "preset": "mob-lite",
+      "options": {
+        "FALCON_BUILD_CLI": "OFF",
+        "FALCON_BUILD_DAEMON": "OFF",
+        "FALCON_BUILD_DESKTOP": "OFF",
+        "FALCON_BUILD_SWARMD": "OFF",
+        "FALCON_ENABLE_FTP": "OFF",
+        "FALCON_ENABLE_HTTP": "ON",
+        "FALCON_ENABLE_METALINK": "OFF",
+        "FALCON_ENABLE_WEBDAV": "OFF"
+      },
+      "expected_protocols": [
+        "http"
+      ],
+      "protocols": [
+        "http"
+      ],
+      "url_checks": [
+        {
+          "url": "http://127.0.0.1:1/fixture.bin",
+          "protocol": "http",
+          "supported": true,
+          "error": ""
+        },
+        {
+          "url": "https://127.0.0.1:1/fixture.bin",
+          "protocol": "http",
+          "supported": true,
+          "error": ""
+        },
+        {
+          "url": "ftp://127.0.0.1:1/fixture.bin",
+          "protocol": "ftp",
+          "supported": false,
+          "error": "Unsupported protocol: No handler for URL: ftp://127.0.0.1:1/fixture.bin"
+        },
+        {
+          "url": "dav://127.0.0.1:1/fixture.bin",
+          "protocol": "webdav",
+          "supported": false,
+          "error": "Unsupported protocol: No handler for URL: dav://127.0.0.1:1/fixture.bin"
+        },
+        {
+          "url": "metalink://127.0.0.1:1/fixture.meta4",
+          "protocol": "metalink",
+          "supported": false,
+          "error": "Unsupported protocol: No handler for URL: metalink://127.0.0.1:1/fixture.meta4"
+        },
+        {
+          "url": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+          "protocol": "",
+          "supported": false,
+          "error": "Unsupported protocol: No handler for URL: magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"
+        },
+        {
+          "url": "ed2k://|file|fixture.bin|1|0123456789abcdef0123456789abcdef|/",
+          "protocol": "ed2k",
+          "supported": false,
+          "error": "Unsupported protocol: No handler for URL: ed2k://|file|fixture.bin|1|0123456789abcdef0123456789abcdef|/"
+        },
+        {
+          "url": "sftp://127.0.0.1:1/fixture.bin",
+          "protocol": "sftp",
+          "supported": false,
+          "error": "Unsupported protocol: No handler for URL: sftp://127.0.0.1:1/fixture.bin"
+        }
+      ],
+      "link_closure": [
+        "Falcon::download",
+        "Falcon::core",
+        "Falcon::protocols",
+        "Threads::Threads",
+        "Falcon::scheduler",
+        "nlohmann_json::nlohmann_json",
+        "spdlog::spdlog",
+        "OpenSSL::Crypto",
+        "OpenSSL::SSL",
+        "CURL::libcurl_shared",
+        "fmt::fmt"
+      ],
+      "object_counts": {
+        "falcon_download.lib": 1,
+        "falcon_protocols.lib": 13,
+        "falcon_core.lib": 25,
+        "falcon_scheduler.lib": 1
+      },
+      "artifact_sizes": {
+        "falcon_core.lib": 15146900,
+        "falcon_download.lib": 87548,
+        "falcon_protocols.lib": 10763070,
+        "falcon_scheduler.lib": 426124,
+        "sdk_mobile_capabilities.exe": 643584
+      },
+      "trimming_check": "clean",
+      "benchmarks": {
+        "package_sizes": {
+          "falcon_download.lib": 87548,
+          "falcon_protocols.lib": 10763070,
+          "falcon_core.lib": 15146900,
+          "falcon_scheduler.lib": 426124,
+          "public_headers_total": 140014,
+          "public_header_count": 52,
+          "sdk_mobile_capabilities.exe": 643584,
+          "sdk_transfer_bench.exe": 643072
+        },
+        "cold_start": {
+          "runs": 7,
+          "elapsed_ms_median": 52.581,
+          "elapsed_ms_p95": 57.811,
+          "peak_working_set_kb_median": 9736,
+          "peak_working_set_kb_max": 9768
+        },
+        "transfer": {
+          "runs": 3,
+          "payload_bytes": 8388608,
+          "sha256": "277c17f61e8cc5b27a5f5648f204532e3aa02fadeea49f92b46e192c743c1173",
+          "elapsed_ms_median": 93.659,
+          "throughput_mbps_median": 85.416,
+          "peak_working_set_kb_median": 11632
+        }
+      }
+    },
+    "mob-extended": {
+      "preset": "mob-extended",
+      "options": {
+        "FALCON_BUILD_CLI": "OFF",
+        "FALCON_BUILD_DAEMON": "OFF",
+        "FALCON_BUILD_DESKTOP": "OFF",
+        "FALCON_BUILD_SWARMD": "OFF",
+        "FALCON_ENABLE_FTP": "ON",
+        "FALCON_ENABLE_HTTP": "ON",
+        "FALCON_ENABLE_METALINK": "ON",
+        "FALCON_ENABLE_WEBDAV": "ON"
+      },
+      "expected_protocols": [
+        "ftp",
+        "http",
+        "metalink",
+        "webdav"
+      ],
+      "protocols": [
+        "ftp",
+        "http",
+        "metalink",
+        "webdav"
+      ],
+      "url_checks": [
+        {
+          "url": "http://127.0.0.1:1/fixture.bin",
+          "protocol": "http",
+          "supported": true,
+          "error": ""
+        },
+        {
+          "url": "https://127.0.0.1:1/fixture.bin",
+          "protocol": "http",
+          "supported": true,
+          "error": ""
+        },
+        {
+          "url": "ftp://127.0.0.1:1/fixture.bin",
+          "protocol": "ftp",
+          "supported": true,
+          "error": ""
+        },
+        {
+          "url": "dav://127.0.0.1:1/fixture.bin",
+          "protocol": "webdav",
+          "supported": true,
+          "error": ""
+        },
+        {
+          "url": "metalink://127.0.0.1:1/fixture.meta4",
+          "protocol": "metalink",
+          "supported": true,
+          "error": ""
+        },
+        {
+          "url": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+          "protocol": "",
+          "supported": false,
+          "error": "Unsupported protocol: No handler for URL: magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"
+        },
+        {
+          "url": "ed2k://|file|fixture.bin|1|0123456789abcdef0123456789abcdef|/",
+          "protocol": "ed2k",
+          "supported": false,
+          "error": "Unsupported protocol: No handler for URL: ed2k://|file|fixture.bin|1|0123456789abcdef0123456789abcdef|/"
+        },
+        {
+          "url": "sftp://127.0.0.1:1/fixture.bin",
+          "protocol": "sftp",
+          "supported": false,
+          "error": "Unsupported protocol: No handler for URL: sftp://127.0.0.1:1/fixture.bin"
+        }
+      ],
+      "link_closure": [
+        "Falcon::download",
+        "Falcon::core",
+        "Falcon::protocols",
+        "Threads::Threads",
+        "Falcon::scheduler",
+        "nlohmann_json::nlohmann_json",
+        "spdlog::spdlog",
+        "OpenSSL::Crypto",
+        "OpenSSL::SSL",
+        "CURL::libcurl_shared",
+        "Falcon::falcon_plugin_ftp",
+        "Falcon::falcon_plugin_webdav",
+        "Falcon::libmetalink",
+        "fmt::fmt",
+        "expat::expat"
+      ],
+      "object_counts": {
+        "falcon_download.lib": 1,
+        "falcon_protocols.lib": 14,
+        "falcon_core.lib": 25,
+        "falcon_scheduler.lib": 1
+      },
+      "artifact_sizes": {
+        "falcon_core.lib": 15147000,
+        "falcon_download.lib": 87552,
+        "falcon_plugin_ftp.lib": 1099772,
+        "falcon_plugin_webdav.lib": 1227324,
+        "falcon_protocols.lib": 12425374,
+        "falcon_scheduler.lib": 426128,
+        "libmetalink.lib": 219892,
+        "sdk_mobile_capabilities.exe": 796672
+      },
+      "trimming_check": "clean",
+      "benchmarks": {
+        "package_sizes": {
+          "falcon_download.lib": 87552,
+          "falcon_protocols.lib": 12425374,
+          "falcon_core.lib": 15147000,
+          "falcon_scheduler.lib": 426128,
+          "falcon_plugin_ftp.lib": 1099772,
+          "falcon_plugin_webdav.lib": 1227324,
+          "libmetalink.lib": 219892,
+          "public_headers_total": 140014,
+          "public_header_count": 52,
+          "sdk_mobile_capabilities.exe": 796672,
+          "sdk_transfer_bench.exe": 796672
+        },
+        "cold_start": {
+          "runs": 7,
+          "elapsed_ms_median": 52.1,
+          "elapsed_ms_p95": 59.384,
+          "peak_working_set_kb_median": 9904,
+          "peak_working_set_kb_max": 9912
+        },
+        "transfer": {
+          "runs": 3,
+          "payload_bytes": 8388608,
+          "sha256": "277c17f61e8cc5b27a5f5648f204532e3aa02fadeea49f92b46e192c743c1173",
+          "elapsed_ms_median": 103.273,
+          "throughput_mbps_median": 77.464,
+          "peak_working_set_kb_median": 11804
+        }
+      }
+    }
+  }
+}

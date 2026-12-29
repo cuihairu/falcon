@@ -27,7 +27,7 @@ target_link_libraries(sdk_minimal_http PRIVATE Falcon::download)
 - 设备互联与账号目标（`falcon_connects`、`falcon_account_device_client`、`falcon_swarm_client`）
 - 任务文件与资源/市场目标（`falcon_task_files`、`falcon_drives`）
 
-公共 API 的版本兼容规则（允许追加、禁止删除或改签名、基线比对与历史示例编译回归）见 [SDK API 兼容规则](sdk-api-compatibility.zh.md)；实例配置的未知字段、冲突与缺失依赖诊断见 [SDK 实例配置与诊断](sdk-instance-config.zh.md)；逐层能力查询与任务准入见 [SDK 分层能力查询](sdk-capability-query.zh.md)；禁用模块的零活动验证见 [禁用模块隔离](sdk-disabled-module-isolation.zh.md)；官方网络阻断与自有源下载见 [阻断官方网络](sdk-official-network-blocked.zh.md)；发现/下载/公告/上传角色分离见 [会话角色分离](sdk-session-roles.zh.md)；多实例隔离见 [多实例配置隔离](sdk-multi-instance-isolation.zh.md)；CLI/daemon/桌面三入口同用例验收见 [统一下载契约](sdk-unified-download-contract.zh.md)；移动端最小与扩展协议构建配置见 [移动端协议配置](sdk-mobile-protocol-configs.zh.md)。
+公共 API 的版本兼容规则（允许追加、禁止删除或改签名、基线比对与历史示例编译回归）见 [SDK API 兼容规则](sdk-api-compatibility.zh.md)；实例配置的未知字段、冲突与缺失依赖诊断见 [SDK 实例配置与诊断](sdk-instance-config.zh.md)；逐层能力查询与任务准入见 [SDK 分层能力查询](sdk-capability-query.zh.md)；禁用模块的零活动验证见 [禁用模块隔离](sdk-disabled-module-isolation.zh.md)；官方网络阻断与自有源下载见 [阻断官方网络](sdk-official-network-blocked.zh.md)；发现/下载/公告/上传角色分离见 [会话角色分离](sdk-session-roles.zh.md)；多实例隔离见 [多实例配置隔离](sdk-multi-instance-isolation.zh.md)；CLI/daemon/桌面三入口同用例验收见 [统一下载契约](sdk-unified-download-contract.zh.md)；移动端最小与扩展协议构建配置见 [移动端协议配置](sdk-mobile-protocol-configs.zh.md)；包体积、冷启动、内存与传输基准见 [SDK 构建组合基准](sdk-build-benchmarks.zh.md)。
 
 自动守卫：
 

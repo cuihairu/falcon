@@ -544,6 +544,17 @@ if(Python3_Interpreter_FOUND)
                          MOB-010.ProtocolConfigsPresetsClean
                          MOB-010.ProtocolConfigsReportClean
         PROPERTIES LABELS MOB-010)
+    add_test(NAME SDK-023.BenchmarkSelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/benchmark_sdk_builds.py"
+                --self-test)
+    add_test(NAME SDK-023.BenchmarkReportClean
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/benchmark_sdk_builds.py"
+                --check-report "${CMAKE_CURRENT_SOURCE_DIR}/docs/performance/sdk-build-benchmarks.json")
+    set_tests_properties(SDK-023.BenchmarkSelfTest
+                         SDK-023.BenchmarkReportClean
+        PROPERTIES LABELS SDK-023)
     add_test(NAME PLUGCAT-001.CatalogSchemaSelfTest
         COMMAND ${Python3_EXECUTABLE}
                 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/falcon_plugin_catalog.py"
