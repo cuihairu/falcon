@@ -295,6 +295,14 @@ add_test_compile_options(falcon_host_task_store_tests)
 add_test_includes(falcon_host_task_store_tests)
 gtest_discover_tests(falcon_host_task_store_tests PROPERTIES LABELS MOB-005)
 
+add_executable(falcon_app_lifecycle_policy_tests
+    unit/app_lifecycle_policy_test.cpp
+)
+target_link_libraries(falcon_app_lifecycle_policy_tests PRIVATE falcon_core GTest::gtest_main)
+add_test_compile_options(falcon_app_lifecycle_policy_tests)
+add_test_includes(falcon_app_lifecycle_policy_tests)
+gtest_discover_tests(falcon_app_lifecycle_policy_tests PROPERTIES LABELS MOB-007)
+
 if(FALCON_ENABLE_HOST_SQLITE AND TARGET falcon_host_sqlite_store)
     add_executable(falcon_sqlite_host_task_store_tests
         unit/sqlite_host_task_store_test.cpp
