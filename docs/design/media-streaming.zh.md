@@ -184,4 +184,8 @@
 
 `falcon/media/adaptive_stream_catalog.hpp` 新增 `AdaptiveStreamCatalog`：按 `(format, content_id, manifest_id, manifest_version, bitrate_bps, chunk_version, chunk_index)` 生成十六进制编码的隔离 `cache_key` 与 MED-013 `ChunkKey`，拒绝旧清单版本、未知变体和越界分片；分片准入前仍调用 MED-007 `MediaAccessRegistry` 的 `check_read`/`check_share`，不绕过原授权流程。验证：`libs/media/tests/unit/adaptive_stream_catalog_test.cpp` 8/8（`MED-020` 标签），媒体开启构建联合 103/103 通过。契约与诚实边界见 `docs/design/adaptive-stream-isolation.zh.md`。
 
+## MED-021 下一首预加载与切歌释放（2026-12-30）
+
+`falcon/media/next_track_prefetch.hpp` 新增 `NextTrackPrefetchCoordinator`：仅预加载队列中的下一首，按 `prefetch:<track>` 在 MED-014 `MediaQuotaManager` 中预留有界配额；切歌或替换队列时递增代次、释放全部过期预加载读取与配额并丢弃在途过期取块，成功后由 `take_prefetched()` 转移配额所有权。验证：`libs/media/tests/unit/next_track_prefetch_test.cpp` 8/8（`MED-021` 标签），媒体开启构建联合 111/111 通过。契约与诚实边界见 `docs/design/next-track-prefetch.zh.md`。
+
 执行状态见[媒体专项](../../todo.md#媒体与内容分发规划)。最小验证以获准的普通 HTTP 点播文件为范围，直播、系统后台传输和跨应用共享分别验收。
