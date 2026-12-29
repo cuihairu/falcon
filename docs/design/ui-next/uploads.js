@@ -2,7 +2,7 @@
 (() => {
   const $ = s => document.querySelector(s);
   const dialog = $('#uploadDialog');
-  const resources = [
+  const sampleResources = [
     {id:'debian', name:'debian-12.8.0-amd64-netinst.iso', type:'BT', rate:1229, cap:2048, peers:6, mb:1095, size:672, time:'3 小时 12 分', goal:2},
     {resourceId:'ubuntu',name:'ubuntu-24.04.3-desktop-amd64.iso', type:'P2SP', rate:768, cap:1024, peers:4, mb:436, time:'28 分', partial:true},
     {resourceId:'fedora',name:'fedora-workstation-live.x86_64.iso', type:'BT', rate:384, cap:0, peers:2, mb:185, time:'16 分', partial:true},
@@ -11,7 +11,14 @@
     {id:'arch', name:'archlinux-x86_64.iso', type:'BT', size:1225, cap:0, result:'达到分享率'},
     {name:'blender-4.3-windows-x64.zip', type:'BT', rate:0, cap:0, peers:0, mb:428, size:340, time:'6 小时 20 分', goal:3}
   ];
-  const history = [
+  // The empty preview still has completed files available for manual seeding.
+  function previewResources(){
+    if(!$('#emptyDemo').checked)return sampleResources;
+    return sampleResources.filter(r=>r.id).map(({id,name,type,size,cap})=>
+      ({id,name,type,size,cap,result:'未做种'}));
+  }
+  let resources=previewResources();
+  const sampleHistory = [
     ['archlinux-x86_64.iso','BT',2450,'5 小时 18 分','达到分享率',0],
     ['Falcon_User_Guide.pdf','P2SP',18.4,'42 秒','传输完成',0],
     ['kubuntu-24.04-desktop.iso','BT',3860,'9 小时 42 分','手动停止',1],
@@ -20,6 +27,11 @@
     ['textures-pack.zip','P2SP',725,'1 小时 8 分','传输完成',12]
   ].map(([name,type,mb,time,result,days],i)=>({name,type,mb,time,result,
     end:new Date(Date.now()-days*86400000-(i+1)*1200000)}));
+  let history=$('#emptyDemo').checked?sampleHistory.slice():sampleHistory;
+  document.addEventListener('queue-preview',()=>{
+    resources=previewResources();
+    history=$('#emptyDemo').checked?sampleHistory.slice():sampleHistory;
+  });
   let globalCap = 0;
   const speed = kb => kb>=1024 ? (kb/1024).toFixed(2).replace(/0$/,'')+' MB/s' : kb+' KB/s';
   const volume = mb => mb>=1024 ? (mb/1024).toFixed(2)+' GB' : mb+' MB';
@@ -69,6 +81,19 @@
     target.tabIndex=-1;
     target.focus({preventScroll:true});
   }
+  $('#chooseSeed').onclick=()=>{
+    const candidates=resources.filter(r=>r.id&&r.result);
+    open('选择文件做种','<p>仅显示已完成且当前没有做种的 BT 文件。</p><div class="seed-choices"></div>');
+    const choices=dialog.querySelector('.seed-choices');
+    for(const row of candidates){
+      const pick=action(row.name,()=>{dialog.close();start(row);},'btn');
+      const size=document.createElement('small');
+      size.textContent=volume(row.size);
+      pick.append(size);
+      choices.append(pick);
+    }
+    if(!candidates.length)choices.textContent='暂无可做种的文件';
+  };
   function start(row) {
     const ratio=Number($('#seedRatio').value);
     const goal=Number.isFinite(ratio)&&ratio>0?ratio:1;
@@ -212,6 +237,18 @@
   }
   function draw(state,data) {
     const {page,past,filter,query}=state;
+    if(!past){
+      const empty=!data.length;
+      page.classList.toggle('no-tasks',empty);
+      if($('#emptyDemo').checked&&page.classList.contains('active')){
+        $('#screens').value=empty?'empty-upload':'uploading';
+      }
+      $('#emptyUploads').hidden=!empty;
+      if(empty){
+        page.querySelector('.upl-results').replaceChildren();
+        return;
+      }
+    }
     const seeds=!past&&kind.value===seedKind;
     if(state.cap)state.cap.textContent='全局限速 · '+limit(globalCap);
     const base=data.filter(r=>r.name.toLowerCase().includes(query.value.trim().toLowerCase())&&
@@ -227,7 +264,7 @@
     }
     const out=page.querySelector('.upl-results');
     if(!rows.length){
-      out.innerHTML=`<div class="blank"><strong>${data.length?'没有匹配的资源':past?'暂无上传记录':'暂无上传任务'}</strong></div>`;
+      out.innerHTML=`<div class="blank"><strong>${data.length?'没有匹配的资源':'暂无上传记录'}</strong></div>`;
       if(data.length) out.firstChild.append(action('清除筛选',()=>{
         if(!past)return reset();
         state.filter='全部';query.value='';render();

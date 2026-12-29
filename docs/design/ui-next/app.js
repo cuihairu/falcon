@@ -80,7 +80,8 @@
   const screen = name => $('.screen[data-screen="' + name + '"]');
   const picker = $('#screens');
   const emptyDemo = $('#emptyDemo');
-  const tasks = [
+  emptyDemo.checked=new URLSearchParams(location.search).get('empty')==='1';
+  const sampleTasks = [
     {name:'ubuntu-24.04.3-desktop-amd64.iso', size:'5.7 GB', speed:10.7, progress:57, origin:1949.4, p2p:1299.6, state:'下载中', src:{mirror:3,peer:7,dht:2}},
     {name:'fedora-workstation-live.x86_64.iso', size:'2.7 GB', speed:3.9, progress:35, origin:189, p2p:756, state:'下载中', src:{mirror:1,peer:4,dht:1}},
     {name:'movie-2026.mkv', size:'4.2 GB', speed:8.2, progress:41, origin:1200, p2p:522, state:'下载中', src:{mirror:2,peer:5,dht:1}, playable:'38:12'},
@@ -91,9 +92,9 @@
   let filter = '';
   let status = '全部';
   // The same identity is kept when a partial download is removed and restored.
-  tasks[0].resourceId='ubuntu';
-  tasks[1].resourceId='fedora';
-  const queueTasks = () => emptyDemo.checked ? [] : tasks;
+  sampleTasks[0].resourceId='ubuntu';
+  sampleTasks[1].resourceId='fedora';
+  let tasks=emptyDemo.checked?[]:sampleTasks;
   const matches = (name, term) => name.toLowerCase().includes(term.trim().toLowerCase());
   function button(text, action, cls = 'btn sm') {
     const b = document.createElement('button');
@@ -299,7 +300,7 @@
     for(const [state,title] of changes){
       const subset=list.filter(t=>state==='失败'?failureFor(t)===failures.timeout:
         t.state===state||(state==='下载中'&&t.state==='排队'));
-      if(subset.length) controls.append(button(title+(selected.size?'所选':visible.length===queueTasks().length?'全部':'筛选结果')+' ('+subset.length+')',()=>{
+      if(subset.length) controls.append(button(title+(selected.size?'所选':visible.length===tasks.length?'全部':'筛选结果')+' ('+subset.length+')',()=>{
         subset.forEach(t=>t.state=state==='下载中'?'已暂停':'下载中');
         selected.clear();
         renderQueue();
@@ -387,7 +388,7 @@
     $('.m-foot button[title]',detail).hidden=t.state==='已完成';
   }
   function renderQueue() {
-    const data = queueTasks();
+    const data = tasks;
     const capacity=Math.max(1,Number($('#maxActive').value)||3);
     let slots=capacity;
     for(const task of data){
@@ -416,7 +417,21 @@
     for (const panel of all('.queue')) {
       const page = panel.closest('.screen');
       const cards = panel.dataset.view === 'card';
+      page.classList.toggle('no-tasks',!data.length);
+      if(emptyDemo.checked&&page.classList.contains('active')){
+        picker.value=data.length?page.dataset.screen:'empty-download';
+      }
       $('.filter',page).value = filter;
+      if(!data.length){
+        panel.className='queue';
+        if(!$('.transfer-empty',panel)){
+          panel.replaceChildren($('#emptyDownloads').content.cloneNode(true));
+          $('.primary',panel).onclick=()=>{showScreen('add-task');url.focus();};
+          $('.search-sites',panel).onclick=()=>{showScreen('discovery');query.focus();};
+        }
+        $('.primary',panel).disabled=blocked();
+        continue;
+      }
       all('.segmented button',page).forEach(b => b.classList.toggle('active',b.dataset.go === page.dataset.screen));
       const states = $('.states',page);
       states.replaceChildren();
@@ -431,9 +446,8 @@
       panel.className = 'queue ' + (cards ? 'task-grid' : 'table-wrap');
       if (!visible.length) {
         panel.className = 'queue blank';
-        panel.innerHTML = data.length ? '<strong>没有匹配的任务</strong>' :
-          '<svg viewBox="0 0 24 24" class="ico"><use href="#i-download"/></svg><strong>还没有下载任务</strong>在顶部粘贴链接并按回车，或点击「新建下载」';
-        if (data.length) panel.append(button('清除筛选', clearFilters));
+        panel.innerHTML='<strong>没有匹配的任务</strong>';
+        panel.append(button('清除筛选',clearFilters));
         continue;
       }
       if (!cards) panel.innerHTML = '<table class="tbl"><thead><tr><th>文件名与来源</th><th>进度与大小</th><th>速度与剩余时间</th><th>状态</th><th>操作</th></tr></thead><tbody></tbody></table>';
@@ -494,7 +508,16 @@
   function clearFilters() { filter = ''; status = '全部'; renderQueue(); }
   all('.filter').forEach(input => input.oninput = () => { filter = input.value; renderQueue(); });
   $('#maxActive').onchange=()=>{if($('#maxActive').reportValidity())renderQueue();};
-  emptyDemo.onchange = () => { clearFilters(); showScreen(view); };
+  function previewQueues(target){
+    if(emptyDemo.checked&&scenario.value==='sendFailed')resetScenario();
+    tasks=emptyDemo.checked?[]:sampleTasks;
+    detailTask=null;
+    selected.clear();
+    document.dispatchEvent(new Event('queue-preview'));
+    clearFilters();
+    showScreen(target);
+  }
+  emptyDemo.onchange=()=>previewQueues(screen('uploading').classList.contains('active')?'uploading':view);
 
   const trash = screen('recycle');
   const bin = $('tbody',trash);
@@ -519,7 +542,6 @@
     const name = row.cells[0].textContent;
     if (b.textContent === '还原') {
       tasks.push(removed.get(row) || {name, size:row.cells[1].textContent, speed:0, progress:0, state:'已暂停'});
-      emptyDemo.checked = false;
       clearFilters();
     } else if (!confirm('永久删除 '+name+'？此操作无法还原。')) return;
     removed.delete(row);
@@ -536,7 +558,7 @@
   renderQueue();
 
   document.addEventListener('open-download',e=>{
-    const task=queueTasks().find(t=>t.resourceId===e.detail);
+    const task=tasks.find(t=>t.resourceId===e.detail);
     if(!task)return;
     filter=task.name;
     status='全部';
@@ -593,7 +615,6 @@
       return;
     }
     tasks.unshift({name,url:url.value.trim(),directory:dest.value,size:'待获取',speed:0,progress:0,state:'下载中'});
-    emptyDemo.checked = false;
     url.value = '';
     updateLink();
     clearFilters();
@@ -620,7 +641,7 @@
       },'btn sm ghost'));
       return;
     }
-    const files = queueTasks().map(t => [t.name,view]);
+    const files = tasks.map(t => [t.name,view]);
     for (const key of ['completed','cloud']) all('tbody .fname',screen(key)).forEach(cell => files.push([cell.textContent,key]));
     let lastKey;
     for (const [name,key] of files.filter(([name]) => matches(name,q))) {
@@ -697,6 +718,9 @@
     if (current!==name && $('.modal',target) && fromNav !== false) previous.push(current);
     if (!$('.modal',target)) previous.length = 0;
     picker.value = name;
+    if(emptyDemo.checked&&target.classList.contains('no-tasks')&&$('.queue',target)){
+      picker.value='empty-download';
+    }
     if (name === 'download-card' || name === 'download-table') {
       view = name;
       all('#viewModeSeg button',settings).forEach((b,i)=>b.classList.toggle('active',i===Number(view==='download-table')));
@@ -1255,7 +1279,21 @@
     const title = name === 'download-card' || name === 'download-table' ? '下载中 · '+(name===view?'卡片':'列表') : $('h1',s).textContent;
     picker.add(new Option((i+1)+'  '+title,name));
   });
-  picker.onchange = () => showScreen(picker.value);
+  const emptyOptions=document.createElement('optgroup');
+  emptyOptions.label='空状态预览';
+  emptyOptions.append(new Option('下载任务 · 空状态','empty-download'),new Option('上传任务 · 空状态','empty-upload'));
+  picker.append(emptyOptions);
+  picker.onchange=()=>{
+    if(!picker.value.startsWith('empty-')){
+      if(emptyDemo.checked&&['download-card','download-table','uploading'].includes(picker.value)){
+        emptyDemo.checked=false;
+        return previewQueues(picker.value);
+      }
+      return showScreen(picker.value);
+    }
+    emptyDemo.checked=true;
+    previewQueues(picker.value==='empty-upload'?'uploading':view);
+  };
   $('#backToDownloads').onclick = () => showScreen(view,false);
   all('#statsPeriod button').forEach(b=>b.onclick=()=>{
     all('#statsPeriod button').forEach(x=>x.classList.toggle('active',x===b));

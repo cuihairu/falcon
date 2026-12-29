@@ -97,3 +97,23 @@
   [data-screen=completed] .fname { max-width:16vw; }
   [data-screen=completed] td:last-child { white-space:nowrap; }
 }
+
+/* Empty queues keep the page title and remove controls that need existing rows. */
+.screen.no-tasks { height:100%; }
+.no-tasks > :is(.states,.toolbar), .no-tasks .page-head > :not(h1) { display:none; }
+.transfer-empty {
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  text-align:center; padding:32px 20px 48px; color:var(--text);
+  background:var(--card); border:1px solid var(--divider); border-radius:14px;
+  min-height:clamp(340px,calc(100vh - 265px),600px);
+}
+.export-clean .transfer-empty { min-height:clamp(340px,calc(100vh - 175px),650px); }
+.transfer-empty > svg { width:190px; max-width:70%; color:var(--accent); margin-bottom:18px; }
+.transfer-empty h2 { font-size:20px; font-weight:650; }
+.transfer-empty p { margin-top:9px; line-height:1.75; font-size:14px; color:var(--text-2); text-wrap:balance; }
+.empty-actions { display:flex; justify-content:center; flex-wrap:wrap; gap:12px; margin-top:24px; }
+.empty-actions .btn { min-height:38px; padding-inline:18px; gap:7px; }
+.empty-actions .ico { width:17px; height:17px; }
+.seed-choices { display:grid; gap:8px; margin-top:16px; }
+.seed-choices .btn { text-align:left; white-space:normal; overflow-wrap:anywhere; justify-content:space-between; gap:16px; padding:12px; }
+.seed-choices small { flex:none; color:var(--text-2); }

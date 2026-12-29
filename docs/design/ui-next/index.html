@@ -15,6 +15,19 @@
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <g id="i-falcon"><g transform="translate(1024,0) scale(-1,1)"><path d="M935.338667 381.994667C925.184 339.2 854.485333 294.186667 810.666667 298.666667c3.328-16-68.48-70.826667-82.517334-79.36C653.653333 173.866667 560.853333 128.853333 469.333333 128c-181.333333-1.706667-260.693333 135.338667-298.666666 172.16-23.168 22.485333-58.496 55.466667-85.333334 83.84h85.333334c-22.656 38.186667-93.994667 121.813333-85.333334 213.333333 36.48-48.853333 61.354667-58.666667 91.306667-72.021333C121.386667 691.498667 197.376 853.333333 298.666667 896c-11.989333-53.333333-13.354667-144 0-170.666667 51.328 86.826667 164.48 148.48 213.333333 170.666667 0-90.666667-9.344-203.178667 42.666667-298.666667 33.706667-61.866667 102.656-128 170.666666-128h170.666667c9.344 12.672 21.333333 21.333333 42.666667 42.666667 0-30.677333 2.816-58.154667 2.005333-85.333333a229.973333 229.973333 0 0 0-5.333333-44.672z m-311.338667-36.309334c-36.48 0-62.677333-23.04-69.333333-47.018666-9.173333-10.154667-35.498667-28.330667-42.666667-42.666667 18.346667 17.322667 154.666667 42.666667 170.666667 42.666667 0 22.656-9.344 47.018667-58.666667 47.018666z" fill="currentColor"/></g></g>
 <defs>
+  <g id="transfer-tray" stroke-linecap="round" stroke-linejoin="round">
+    <ellipse cx="100" cy="111" rx="63" ry="6" fill="currentColor" opacity=".09"/>
+    <circle cx="100" cy="62" r="54" fill="currentColor" opacity=".07"/>
+    <path d="M22 77q-13-33 30-33M148 65q34 2 32-26" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 6" opacity=".5"/>
+    <g stroke="currentColor" stroke-width="2" fill="none">
+      <circle cx="22" cy="80" r="3" opacity=".7"/><path d="M179 25v10m-5-5h10M49 22v6m-3-3h6"/>
+      <path d="M48 83l15-26q2-4 8-4h58q6 0 8 4l15 26v16q0 8-8 8H56q-8 0-8-8Z" fill="var(--card)"/>
+      <path d="M48 83h31l6 9h30l6-9h31v16q0 8-8 8H56q-8 0-8-8Z" fill="currentColor" fill-opacity=".15"/>
+    </g>
+    <circle cx="100" cy="46" r="29" fill="currentColor" stroke="var(--card)" stroke-width="4"/>
+  </g>
+  <path id="transfer-arrow" d="M100 32v27m-11-11 11 11 11-11" fill="none" stroke="var(--accent-text)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+
   <g id="i-message" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
     <path d="M7 3.5h10a5 5 0 0 1 5 5v5a5 5 0 0 1-5 5h-6L5 22v-4a5 5 0 0 1-3-4.5v-5a5 5 0 0 1 5-5Z"/>
     <path d="M8 11h.01M12 11h.01M16 11h.01" stroke-width="2.4" stroke-linecap="round"/>
@@ -72,7 +85,7 @@
       <button data-mode="system">跟随系统</button>
     </span>
   </div>
-  <select id="screens" aria-label="逐屏预览"></select><label><input type="checkbox" id="emptyDemo"> 空队列</label><select id="scenario" aria-label="预览场景"><option value="">正常运行</option><option value="offline">引擎断开</option><option value="disk">磁盘不足</option><option value="denied">权限不足</option><option value="sendFailed">设备发送失败</option><option value="done">下载完成</option></select><a href="review.html" target="_blank">原版对照 ↗</a>
+  <select id="screens" aria-label="逐屏预览"></select><label title="下载和上传均从空队列开始，取消勾选可恢复示例任务"><input type="checkbox" id="emptyDemo"> 空队列演示</label><select id="scenario" aria-label="预览场景"><option value="">正常运行</option><option value="offline">引擎断开</option><option value="disk">磁盘不足</option><option value="denied">权限不足</option><option value="sendFailed">设备发送失败</option><option value="done">下载完成</option></select><a href="review.html" target="_blank">原版对照 ↗</a>
   <div class="spacer"></div>
   <span class="scale-note">1120 × 720</span>
 </div>
@@ -1351,6 +1364,15 @@
           <div class="spacer"></div>
           <input class="input" type="search" placeholder="搜索资源名称" aria-label="搜索上传任务">
         </div>
+        <div class="transfer-empty" id="emptyUploads" hidden>
+          <svg viewBox="0 0 200 124" aria-hidden="true"><use href="#transfer-tray"/><use href="#transfer-arrow" transform="rotate(180 100 46)"/></svg>
+          <h2>还没有上传任务</h2>
+          <p>选择已完成的 BT 文件开始做种。下载时产生的上传也会显示在这里。</p>
+          <div class="empty-actions">
+            <button class="btn primary" id="chooseSeed"><svg class="ico" viewBox="0 0 24 24"><use href="#i-upload"/></svg>选择文件做种</button>
+            <button class="btn" data-go="upload-history"><svg class="ico" viewBox="0 0 24 24"><use href="#i-history"/></svg>上传历史</button>
+          </div>
+        </div>
         <div class="upl-results"></div>
       </section>
       <section class="screen upl" data-screen="upload-history">
@@ -1420,6 +1442,17 @@
     <footer><button class="btn" type="button" data-close-engine>取消</button><button class="btn primary" type="submit">保存引擎</button></footer>
   </form>
 </dialog>
+<template id="emptyDownloads">
+  <div class="transfer-empty">
+    <svg viewBox="0 0 200 124" aria-hidden="true"><use href="#transfer-tray"/><use href="#transfer-arrow"/></svg>
+    <h2>还没有下载任务</h2>
+    <p>在顶部搜索框粘贴下载地址或磁力链接，按回车即可新建任务。</p>
+    <div class="empty-actions">
+      <button class="btn primary"><svg class="ico" viewBox="0 0 24 24"><use href="#i-plus"/></svg>新建下载</button>
+      <button class="btn search-sites"><svg class="ico" viewBox="0 0 24 24"><use href="#i-globe"/></svg>资源搜索</button>
+    </div>
+  </div>
+</template>
 <dialog id="uploadDialog" aria-labelledby="uploadTitle"></dialog>
 <dialog id="actionBox" aria-labelledby="actionTitle"><header><h2 id="actionTitle"></h2><button class="btn sm ghost" onclick="this.closest('dialog').close()">关闭</button></header><p></p><div class="fields"></div><footer></footer></dialog>
 <dialog id="libraryEditor" class="library" aria-labelledby="editorTitle"></dialog>
