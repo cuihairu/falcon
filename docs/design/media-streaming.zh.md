@@ -41,7 +41,7 @@
 | MED-002 | P0 | 随机读取接口覆盖短读、取消、超时、EOF 和并发关闭。**已交付（2026-12-29）**：`falcon/media/random_access_reader.hpp` 的 `RandomAccessReader` 与 9 项脚本化单测，见下文「MED-002 随机读取语义」。 |
 | MED-003 | P0 | 版本化内容清单，拒绝范围重叠、缺口及过期版本。**已交付（2026-12-29）**：`VersionedManifestCatalog` 与 8 项单测，见下文「MED-003 版本化清单目录」。 |
 | MED-004 | P0 | 校验来源与分块，错误块不能交给播放器或公告。**已交付（2026-12-29）**：`ChunkVerifier` 与 8 项单测，见下文「MED-004 分块校验闸门」。 |
-| MED-005 | P0 | 内存和磁盘缓存索引，崩溃重启不暴露半写块。 |
+| MED-005 | P0 | 内存和磁盘缓存索引，崩溃重启不暴露半写块。**已交付（2026-12-29）**：`IndexedByteCache` 与 8 项单测，见下文「MED-005 缓存索引与恢复」。 |
 | MED-006 | P0 | 按播放截止时间调度，后台下载并发时测量首帧和卡顿。 |
 | MED-007 | P0 | 账号与应用隔离，拒绝未获授权的读取及上传。 |
 | MED-008 | P1 | 提取 Swarm 客户端，独立宿主无须嵌入 Daemon。 |
@@ -105,5 +105,14 @@
 - `submit()` 仅对完全通过的分块登记「已验证」；任何拒绝都会撤销该分块先前的验证状态并累加拒绝计数。`is_deliverable_to_player()` 与 `may_announce()` 只检查已验证且未过期的分块，公告还需显式分享授权，因此错误块既不交给播放器，也不进入节点公告。
 
 验证：`libs/media/tests/unit/chunk_verifier_test.cpp` 8/8（含 SHA-256 已知向量、摘要篡改撤销、错误长度/未授权来源/过期清单/身份不匹配），媒体开启构建 `MED-001..MED-004` 34/34 通过，媒体关闭基线守卫 clean。诚实边界：校验对象是已提交的分块字节与来源标识，真实网络传输与播放器会话代理仍属 MED-012 等后续任务。
+
+## MED-005 缓存索引与恢复（2026-12-29）
+
+`falcon/media/indexed_byte_cache.hpp` 新增 `IndexedByteCache`（实现 `IByteCacheStore`）：
+
+- 写入先落 `<encoded-key>.part` 暂存文件；`commit_verified_chunk` 核验长度与 SHA-256 后才重命名为 `<encoded-key>.chunk` 并追加带 FNV-1a 校验的 `cache-index.journal` 行（`V`/`P`/`U` 分别记录验证、pin、unpin）。暂存摘要不符则删除暂存并返回失败，`abort_write` 可主动撤销。
+- `recover()` 按行重放日志并截断无换行的撕裂尾行（`truncated_tail_bytes`），丢弃校验失败行（`rejected_records`），再逐块复核磁盘文件长度与 SHA-256；任何缺失、缩短或损坏块都不会进入已验证视图，`has_verified_chunk` 同时检查索引与磁盘文件。
+
+验证：`libs/media/tests/unit/indexed_byte_cache_test.cpp` 8/8（暂存不可见、坏摘要撤销、pin/unpin 重开保持、撕裂尾行截断、截断块文件不暴露、坏校验行拒绝、多块隔离），媒体开启构建 `MED-001..MED-005` 42/42 通过，媒体关闭基线守卫 clean。诚实边界：日志为本机简单追加索引，不含配额、淘汰策略或跨机器共享；这些属于 MED-014 等后续任务。
 
 执行状态见[媒体专项](../../todo.md#媒体与内容分发规划)。最小验证以获准的普通 HTTP 点播文件为范围，直播、系统后台传输和跨应用共享分别验收。

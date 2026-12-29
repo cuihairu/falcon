@@ -8,6 +8,7 @@ find_package(OpenSSL QUIET)
 add_library(falcon_media
     src/chunk_verifier.cpp
     src/content_manifest.cpp
+    src/indexed_byte_cache.cpp
     src/playback_policy.cpp
     src/random_access_reader.cpp
     src/swarm_source.cpp
@@ -76,5 +77,14 @@ if(FALCON_BUILD_TESTS)
         )
         target_compile_features(falcon_media_chunk_verifier_tests PRIVATE cxx_std_17)
         gtest_discover_tests(falcon_media_chunk_verifier_tests PROPERTIES LABELS MED-004)
+
+        add_executable(falcon_media_cache_tests
+            tests/unit/indexed_byte_cache_test.cpp
+        )
+        target_link_libraries(falcon_media_cache_tests
+            PRIVATE falcon_media GTest::gtest_main
+        )
+        target_compile_features(falcon_media_cache_tests PRIVATE cxx_std_17)
+        gtest_discover_tests(falcon_media_cache_tests PROPERTIES LABELS MED-005)
     endif()
 endif()
