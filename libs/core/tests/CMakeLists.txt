@@ -375,6 +375,16 @@ add_test_compile_options(falcon_tenant_quota_tests)
 add_test_includes(falcon_tenant_quota_tests)
 gtest_discover_tests(falcon_tenant_quota_tests PROPERTIES LABELS SDK-021)
 
+add_executable(falcon_provider_isolation_tests
+    unit/provider_isolation_test.cpp
+)
+target_link_libraries(falcon_provider_isolation_tests PRIVATE falcon_core GTest::gtest)
+add_test_compile_options(falcon_provider_isolation_tests)
+add_test_includes(falcon_provider_isolation_tests)
+gtest_discover_tests(falcon_provider_isolation_tests
+    PROPERTIES LABELS PLUGCAT-009
+    ENVIRONMENT "FALCON_IPC_CHILD_EXE=$<TARGET_FILE:falcon_provider_isolation_tests>")
+
 if(FALCON_ENABLE_HOST_SQLITE AND TARGET falcon_host_sqlite_store)
     add_executable(falcon_sqlite_host_task_store_tests
         unit/sqlite_host_task_store_test.cpp
