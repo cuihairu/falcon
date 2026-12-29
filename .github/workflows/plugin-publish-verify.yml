@@ -1,0 +1,90 @@
+name: Plugin Publish Verify (PLUGCAT-006)
+
+on:
+  push:
+    branches: ["main", "develop"]
+    paths:
+      - 'scripts/falcon_plugin_publish.py'
+      - 'scripts/falcon_plugin_catalog.py'
+      - 'scripts/falcon_catalog_trust.py'
+      - '.github/workflows/plugin-publish-verify.yml'
+  pull_request:
+    branches: ["main"]
+    paths:
+      - 'scripts/falcon_plugin_publish.py'
+      - 'scripts/falcon_plugin_catalog.py'
+      - 'scripts/falcon_catalog_trust.py'
+      - '.github/workflows/plugin-publish-verify.yml'
+  workflow_dispatch:
+
+jobs:
+  publisher-tool:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x86_64
+          - os: ubuntu-latest
+            platform: linux-x86_64
+          - os: macos-latest
+            platform: macos-x86_64
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Publisher tool self-test
+        run: python scripts/falcon_plugin_publish.py self-test
+
+      - name: Package and verify platform release sample
+        shell: bash
+        env:
+          PUBLISH_PLATFORM: ${{ matrix.platform }}
+          GITHUB_SHA_VALUE: ${{ github.sha }}
+          GITHUB_RUN_ID_VALUE: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p plugcat006-artifacts
+          python - <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, "scripts")
+          from falcon_plugin_publish import generate_keypair, make_manifest, make_trust_root, write_json
+          root = Path("plugcat006-artifacts")
+          priv, pub = generate_keypair(root, "publisher")
+          trust_root = make_trust_root(root, pub)
+          write_json(root / "manifest.json", make_manifest())
+          (root / "publisher.pem").write_bytes(priv.read_bytes())
+          (root / "trust-root.json").write_bytes(trust_root.read_bytes())
+          PY
+          printf 'PLUGCAT-006 platform payload for %s\n' "${PUBLISH_PLATFORM}" > plugcat006-artifacts/drives.example-1.2.3.falcon
+          python scripts/falcon_plugin_publish.py package \
+            --manifest plugcat006-artifacts/manifest.json \
+            --artifact plugcat006-artifacts/drives.example-1.2.3.falcon \
+            --private-key plugcat006-artifacts/publisher.pem \
+            --catalog-out plugcat006-artifacts/catalog.json \
+            --trust-root plugcat006-artifacts/trust-root.json \
+            --now 2026-12-29T00:00:00Z
+          python scripts/falcon_plugin_publish.py verify \
+            --catalog plugcat006-artifacts/catalog.json \
+            --artifact-dir plugcat006-artifacts \
+            --trust-root plugcat006-artifacts/trust-root.json \
+            --platform "${PUBLISH_PLATFORM}" \
+            --expect-release drives.example@1.2.3 \
+            --report plugcat006-artifacts/report.json \
+            --now 2026-12-29T00:00:00Z
+
+      - name: Upload platform verification report
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin-publish-report-${{ matrix.platform }}
+          path: plugcat006-artifacts/report.json

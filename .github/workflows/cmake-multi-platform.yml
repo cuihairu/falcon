@@ -334,6 +334,42 @@ jobs:
         # hang, listener never up) and burned the 15 min budget (run 48241418737).
         run: ctest --build-config ${{ matrix.build_type }} --output-on-failure --timeout 120 --no-tests=error --parallel 4
 
+      # PLUGCAT-006: run the publisher packaging/verification tool self-test and
+      # the C++ lifecycle guard tests on Windows, Linux and macOS; only one
+      # matrix leg per OS records the shared platform matrix to avoid races.
+      - name: Verify plugin publish & lifecycle (PLUGCAT-006)
+        if: (runner.os == 'Linux' && matrix.c_compiler == 'gcc' && matrix.build_type == 'Release') || runner.os != 'Linux'
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            PY=python
+            PLATFORM=windows-x86_64
+          elif [ "${{ runner.os }}" = "macOS" ]; then
+            PY=python3
+            PLATFORM=macos-x86_64
+          else
+            PY=python3
+            PLATFORM=linux-x86_64
+          fi
+          "$PY" scripts/falcon_plugin_publish.py platform-verify \
+            --test-dir "${{ steps.strings.outputs.build-output-dir }}" \
+            --build-config "${{ matrix.build_type }}" \
+            --platform "$PLATFORM" \
+            --commit "${{ github.sha }}" \
+            --run-id "${{ github.run_id }}" \
+            --report "${{ steps.strings.outputs.build-output-dir }}/plugin-publish-report.json" \
+            --matrix-out docs/design/plugin-publish-platform-matrix.json
+
+      - name: Upload plugin publish evidence (PLUGCAT-006)
+        if: (runner.os == 'Linux' && matrix.c_compiler == 'gcc' && matrix.build_type == 'Release') || runner.os != 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin-publish-evidence-${{ runner.os }}
+          path: |
+            docs/design/plugin-publish-platform-matrix.json
+            ${{ steps.strings.outputs.build-output-dir }}/plugin-publish-report.json
+
       # DLC-068: ensure the POSIX ED2K TransferSession loopback cases are
       # actually discovered and executed, not merely skipped by an empty
       # label set. They are registered only when ED2K is enabled on UNIX.

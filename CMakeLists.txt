@@ -589,6 +589,12 @@ if(Python3_Interpreter_FOUND)
                 self-test)
     set_tests_properties(PLUGCAT-004.TrustRootSelfTest
         PROPERTIES LABELS PLUGCAT-004)
+    add_test(NAME PLUGCAT-006.PublisherSelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/falcon_plugin_publish.py"
+                self-test)
+    set_tests_properties(PLUGCAT-006.PublisherSelfTest
+        PROPERTIES LABELS PLUGCAT-006)
     add_test(NAME SDK-001.PublicHeaderSelfTest
         COMMAND ${Python3_EXECUTABLE}
                 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_public_headers.py"
