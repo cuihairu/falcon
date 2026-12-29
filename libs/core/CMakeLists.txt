@@ -47,6 +47,7 @@ add_library(falcon_core
     src/capability_query.cpp
     src/execution_backend.cpp
     src/external_task_link.cpp
+    src/download_target.cpp
     src/session_roles.cpp
     src/bandwidth_budget.cpp
     src/data_flow_budget.cpp
