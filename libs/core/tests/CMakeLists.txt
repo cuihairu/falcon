@@ -351,6 +351,14 @@ add_test_compile_options(falcon_content_authorization_tests)
 add_test_includes(falcon_content_authorization_tests)
 gtest_discover_tests(falcon_content_authorization_tests PROPERTIES LABELS SDK-017)
 
+add_executable(falcon_revocation_degradation_tests
+    unit/revocation_degradation_test.cpp
+)
+target_link_libraries(falcon_revocation_degradation_tests PRIVATE falcon_core GTest::gtest_main)
+add_test_compile_options(falcon_revocation_degradation_tests)
+add_test_includes(falcon_revocation_degradation_tests)
+gtest_discover_tests(falcon_revocation_degradation_tests PROPERTIES LABELS SDK-018)
+
 if(FALCON_ENABLE_HOST_SQLITE AND TARGET falcon_host_sqlite_store)
     add_executable(falcon_sqlite_host_task_store_tests
         unit/sqlite_host_task_store_test.cpp
