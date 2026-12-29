@@ -32,6 +32,37 @@ Browser Extension → Daemon JSON-RPC → Daemon engine
 
 原生会话创建失败会作为任务执行失败处理。旧 handler API 仍在公共接口中供兼容使用，但 TaskManager 不会静默回退到旧下载入口。
 
+## 状态所有权、事件顺序与启停
+
+### 状态所有权
+
+| 状态 | 所有者 | 边界与持久化 |
+|---|---|---|
+| `DownloadTask` / `TaskStatus` / 进度 | core `TaskManager::Impl` | 任务对象由引擎持有；文件状态快照由 `save_state/load_state` 全量读写（v5 携带共享检查点 v1） |
+| 活动任务集合与事件分发 | `detail::TaskManagerEventBridge` | 维护 `active_tasks_` 并转发 `EventDispatcher`；生命周期由 `detail::TaskListenerRegistry` 管理，析构时逐一解绑防止迟到回调 |
+| 持久化任务记录与检查点版本 | daemon `TaskStorage` | SQLite `schema_meta` v5；`(generation, revision)` 单调比较，凭据只存受控引用（ARCH-022/024） |
+| 启动意图与恢复 | daemon `TaskRecoveryService` | 读取 SQLite 记录，先解决未决文件改名/移动，再按 `run_requested` 与状态决定重启或暂停；终态任务不重启 |
+| 桌面任务列表缓存 | desktop `TaskSnapshotCache` | 保留最后一次完整快照，按 `falcon.task.sync` 版本补齐变更/删除/断线缺口（ARCH-020） |
+
+### 事件顺序
+
+1. 协议会话产生 `ProgressInfo` / 状态变更，经 `TaskListenerRegistry` 绑定的回调进入 `TaskManagerEventBridge`。
+2. 事件桥先更新活动集合，再经 `EventDispatcher` 同步分发给监听器；`Completed` 事件在 `get_task()` 成功取得输出路径、总长度和耗时后派发一次，重复 `Completed→Completed` 不重复触发。
+3. daemon 侧 `TaskCheckpointWriter` 与 UI 通知队列分离：检查点按变更顺序串行提交 SQLite，进度按 1 秒节流并可合并；状态变更作为屏障不被进度合并吞掉。
+4. 检查点应用采用共享 `(generation, revision)` 字典序，旧于或等于当前版本的观测被忽略；桌面同步按版本补齐，重复通知幂等。
+5. 监听器回调可能来自工作线程；桌面 UI 必须在 Qt 线程消费快照，慢 UI 不阻塞关键状态提交。
+
+### 启停顺序
+
+- **Daemon 启动**：加载配置 → 打开 `TaskStorage` 并迁移 schema → 启动下载引擎 → `TaskRecoveryService::restore()` 解决未决文件意图并恢复可续传任务 → `schedule()` 仅启动明确具备启动意图的任务 → 启动 RPC / WebSocket / MCP。
+- **Daemon 停止**：停止接收新请求 → 停止引擎与恢复调度 → 排空 `TaskCheckpointWriter` 队列 → 关闭存储与凭据库。
+- **桌面本地后端**：创建进程内引擎并绑定 `TaskSnapshotCache`，退出时解绑所有任务监听器并释放输出路径预留。
+- **桌面远程后端**：连接 daemon RPC，依赖 WebSocket 事件触发刷新，不直接读写远端任务存储；连接断开时保留最后完整快照，重连后按版本补齐缺口。
+
+## 双后端契约
+
+桌面 local/remote 后端由统一行为契约约束（详见[桌面下载后端](./desktop-backend-decoupling.md)）：创建但暂不启动、文件操作与回收站、失败补偿、断线重连和部分列表请求失败在两端行为一致。公共 `falcon_task_files` 服务承载文件与回收站语义，远程端在发起文件操作前确认 daemon 能力；local 后端在 daemon 未启动时可延迟启动，远程端不隐式启动本地引擎。
+
 ## 入口选择
 
 | 用途 | 入口 |

@@ -462,6 +462,17 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(ARCH026.ClientDependencyDirectionSelfTest
                          ARCH026.ClientDependencyDirectionClean
         PROPERTIES LABELS ARCH-026)
+    add_test(NAME ARCH027.CmakeDependencyDirectionSelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_cmake_dependency_direction.py"
+                --self-test)
+    add_test(NAME ARCH027.CmakeDependencyDirectionClean
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_cmake_dependency_direction.py"
+                --repo "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(ARCH027.CmakeDependencyDirectionSelfTest
+                         ARCH027.CmakeDependencyDirectionClean
+        PROPERTIES LABELS ARCH-027)
 endif()
 
 # daemon / CLI 对账号与 swarm 客户端的依赖已移至各自 CMakeLists 显式声明
