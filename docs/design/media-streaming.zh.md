@@ -43,7 +43,7 @@
 | MED-004 | P0 | 校验来源与分块，错误块不能交给播放器或公告。**已交付（2026-12-29）**：`ChunkVerifier` 与 8 项单测，见下文「MED-004 分块校验闸门」。 |
 | MED-005 | P0 | 内存和磁盘缓存索引，崩溃重启不暴露半写块。**已交付（2026-12-29）**：`IndexedByteCache` 与 8 项单测，见下文「MED-005 缓存索引与恢复」。 |
 | MED-006 | P0 | 按播放截止时间调度，后台下载并发时测量首帧和卡顿。**已交付（2026-12-29）**：`PlaybackDeadlineScheduler` 与 7 项模拟并发压力单测，见下文「MED-006 截止时间调度与遥测」。 |
-| MED-007 | P0 | 账号与应用隔离，拒绝未获授权的读取及上传。 |
+| MED-007 | P0 | 账号与应用隔离，拒绝未获授权的读取及上传。**已交付（2026-12-29）**：`MediaAccessRegistry` 与 7 项隔离单测，见下文「MED-007 账号与应用隔离」。 |
 | MED-008 | P1 | 提取 Swarm 客户端，独立宿主无须嵌入 Daemon。 |
 | MED-009 | P1 | 仅共享已验证且获准的部分区间，淘汰时撤回公告。 |
 | MED-010 | P1 | CDN、源站及节点选择，慢节点或断线时验证回源。 |
@@ -123,5 +123,11 @@
 - `record_stall_start` / `record_frame_arrival` 以注入时钟记录 `PlaybackTelemetry`（首帧相对会话启动耗时、帧数、卡顿次数、累计与最大卡顿时长），重复卡顿开始不重复计数。
 
 验证：`libs/media/tests/unit/playback_scheduler_test.cpp` 7/7，包含确定性 40 tick 轻/重后台并发模拟（背景 0 vs 8192 字节/tick，比较截止时间风险计数并测量首帧与 20 ms 卡顿），媒体开启构建 `MED-001..MED-006` 49/49 通过，媒体关闭基线守卫 clean。诚实边界：并发压力与首帧/卡顿为确定性模拟测量，不等于真实播放器解码或真实网络拥塞下的实测值。
+
+## MED-007 账号与应用隔离（2026-12-29）
+
+`falcon/media/media_access_policy.hpp` 新增 `MediaAccessRegistry`：授权按 `(tenant_id, account_id, app_id, content_id)` 四元组精确登记，`may_read` / `may_upload` / `may_share_to_swarm` 独立裁决。空身份字段、空 `content_id`、含 `*` 的通配内容与零过期时间均在登记时拒绝；查询对跨租户、跨账号、跨应用、跨内容、过期授权和撤销授权分别返回 `NoMatchingGrant` / `ExpiredGrant` / `NoReadGrant` / `NoUploadGrant` / `NoShareGrant` / `InvalidIdentity`。支持单内容撤销与按账号跨应用级联撤销。
+
+验证：`libs/media/tests/unit/media_access_policy_test.cpp` 7/7，媒体开启构建 `MED-001..MED-007` 56/56 通过，媒体关闭基线守卫 clean。诚实边界：注册表为进程内授权裁决，真实账号体系令牌校验与服务端策略下发仍属 SDK 授权任务（SDK-013～SDK-019）。
 
 执行状态见[媒体专项](../../todo.md#媒体与内容分发规划)。最小验证以获准的普通 HTTP 点播文件为范围，直播、系统后台传输和跨应用共享分别验收。
