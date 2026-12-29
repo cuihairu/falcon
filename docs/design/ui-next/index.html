@@ -28,6 +28,24 @@
   </g>
   <path id="transfer-arrow" d="M100 32v27m-11-11 11 11 11-11" fill="none" stroke="var(--accent-text)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
 
+  <!-- Windows tray samples share the same 32-unit artwork at 16 and 32 px. -->
+  <g id="win-idle"><image href="falcon.svg" width="32" height="32"/></g>
+  <g id="win-badge">
+    <use href="#win-idle"/>
+    <circle cx="22" cy="22" r="9" fill="currentColor" stroke="#fff" stroke-width="2"/>
+  </g>
+  <g id="win-downloading">
+    <use href="#win-badge" color="#1463d6"/>
+    <path d="M22 16.8v10m-4.5-4.4 4.5 4.5 4.5-4.5" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <g id="win-paused">
+    <use href="#win-badge" color="#f5ad29"/>
+    <path d="M19.5 17.5v9m5-9v9" stroke="#422400" stroke-width="3"/>
+  </g>
+  <g id="win-done">
+    <use href="#win-badge" color="#098448"/>
+    <path d="M17.6 22.2l3.1 3.1 5.8-6.3" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
   <g id="i-message" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
     <path d="M7 3.5h10a5 5 0 0 1 5 5v5a5 5 0 0 1-5 5h-6L5 22v-4a5 5 0 0 1-3-4.5v-5a5 5 0 0 1 5-5Z"/>
     <path d="M8 11h.01M12 11h.01M16 11h.01" stroke-width="2.4" stroke-linecap="round"/>
@@ -1028,22 +1046,24 @@
               <div class="tb-right">
                 <div class="tb-time">13:41<br>2026/11/26</div>
                 <div class="tray-anchor">
-                  <div class="tray-icon"><span><img width="22" height="22" class="brand-icon" src="falcon.svg" alt=""></span><i class="tray-dot"></i></div>
-                  <div class="tray-menu">
-                    <div class="tm-head"><b>Falcon</b><span>5 个任务 · 22.8 MB/s</span></div>
+                  <button class="tray-icon" aria-expanded="true" aria-controls="winTrayMenu" aria-label="预览托盘菜单">
+                    <svg viewBox="0 0 32 32" aria-hidden="true"><use href="#win-downloading"/></svg>
+                  </button>
+                  <div class="tray-menu" id="winTrayMenu">
+                    <div class="tm-head"><b>Falcon</b><span role="status"></span></div>
                     <div class="tm-item">显示 / 隐藏主界面<kbd>左键单击</kbd></div>
                     <div class="tm-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-plus"/></svg>新建下载<kbd>Ctrl N</kbd></div>
-                    <div class="tm-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-pause"/></svg>全部暂停（2）</div>
-                    <div class="tm-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-play"/></svg>继续已暂停任务（1）</div>
+                    <button class="tm-item" id="winPause"><svg viewBox="0 0 24 24" class="ico"><use href="#i-pause"/></svg>全部暂停</button>
+                    <button class="tm-item" id="winResume"><svg viewBox="0 0 24 24" class="ico"><use href="#i-play"/></svg>继续已暂停任务</button>
                     <div class="tm-sep"></div>
                     <div class="tm-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-qr"/></svg>展示传送码</div>
-                    <div class="tm-item tm-parent"><svg viewBox="0 0 24 24" class="ico"><use href="#i-bolt"/></svg>悬浮速度窗<span class="tm-arrow">›</span></div>
-                    <div class="tm-sub">
-                      <div class="tm-item">永久关闭</div>
-                      <div class="tm-item checked">总显示</div>
-                      <div class="tm-item">仅下载时显示</div>
+                    <button class="tm-item tm-parent" aria-expanded="false" aria-controls="trayFloatOptions"><svg viewBox="0 0 24 24" class="ico"><use href="#i-bolt"/></svg>悬浮速度窗<span class="tm-arrow">›</span></button>
+                    <div class="tm-sub" id="trayFloatOptions" hidden>
+                      <button class="tm-item">永久关闭</button>
+                      <button class="tm-item checked">总显示</button>
+                      <button class="tm-item">仅下载时显示</button>
                     </div>
-                    <div class="tm-item checked"><svg viewBox="0 0 24 24" class="ico"><use href="#i-check"/></svg>开机自动启动</div>
+                    <div class="tm-item checked">开机自动启动</div>
                     <div class="tm-sep"></div>
                     <div class="tm-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-settings"/></svg>设置</div>
                     <div class="tm-item"><svg viewBox="0 0 24 24" class="ico"><use href="#i-close"/></svg>退出 Falcon</div>
@@ -1051,19 +1071,19 @@
                 </div>
               </div>
             </div>
-            <div class="muted tiny" style="margin-top:10px">左键单击显示 / 隐藏主界面，右键展开菜单；下载中图标显示进度环与速度角标，完成时仅角标提示、不弹窗。「悬浮速度窗」为三态子菜单：永久关闭 / 总显示 / 仅下载时显示，与「偏好设置 → 悬浮速度窗」联动（默认总显示；仅下载时显示 = 无下载中任务时自动隐藏，新任务开始自动出现）。</div>
+            <div class="muted tiny" style="margin-top:10px">右键点击托盘鹰标预览菜单，悬停查看任务数量和速度。下载进度在悬浮速度窗中显示。</div>
           </div>
 
           <div class="tray-side">
             <div class="section-card">
               <h3>图标状态</h3>
-              <div class="tray-states">
-                <div><div class="ts-ico idle"><img width="22" height="22" class="brand-icon" src="falcon.svg" alt=""></div><span>空闲</span></div>
-                <div><div class="ts-ico active"><img width="22" height="22" class="brand-icon" src="falcon.svg" alt=""></div><span>下载中</span></div>
-                <div><div class="ts-ico paused"><img width="22" height="22" class="brand-icon" src="falcon.svg" alt=""></div><span>暂停</span></div>
-                <div><div class="ts-ico done"><img width="22" height="22" class="brand-icon" src="falcon.svg" alt=""></div><span>有完成</span></div>
+              <div class="tray-states" role="group" aria-label="预览 Windows 托盘状态">
+                <button data-tray="idle"><svg viewBox="0 0 32 32" aria-hidden="true"><use href="#win-idle"/></svg>空闲</button>
+                <button data-tray="downloading"><svg viewBox="0 0 32 32" aria-hidden="true"><use href="#win-downloading"/></svg>下载中</button>
+                <button data-tray="paused"><svg viewBox="0 0 32 32" aria-hidden="true"><use href="#win-paused"/></svg>已暂停</button>
+                <button data-tray="done"><svg viewBox="0 0 32 32" aria-hidden="true"><use href="#win-done"/></svg>已完成</button>
               </div>
-              <div class="muted tiny" style="margin-top:10px">常驻、状态一眼可见、不打断当前工作。</div>
+              <div class="muted tiny" style="margin-top:10px">点击状态，在任务栏预览 16 × 16 图标。</div>
             </div>
             <div class="section-card">
               <h3>悬浮速度窗 · 六边形紧凑形态</h3>

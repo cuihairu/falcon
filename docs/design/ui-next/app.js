@@ -1813,6 +1813,63 @@
   }
 
 
+  // Preview states are local to this screen and leave the download queue intact.
+  const trayIcon=$('.tray-icon');
+  const trayMenu=$('#winTrayMenu');
+  const floatMenu=$('#trayFloatOptions');
+  const floatEntry=$('.tm-parent',trayMenu);
+  const traySummary={
+    idle:'空闲 · 暂无下载任务',
+    downloading:'2 个任务下载中 · 22.8 MB/s',
+    paused:'2 个任务已暂停',
+    done:'2 个任务已完成'
+  };
+  function previewTray(state){
+    $('use',trayIcon).setAttribute('href','#win-'+state);
+    trayIcon.title='Falcon · '+traySummary[state];
+    trayIcon.setAttribute('aria-label',trayIcon.title+'，预览菜单');
+    $('.tm-head span',trayMenu).textContent=traySummary[state];
+    for(const b of all('[data-tray]'))b.setAttribute('aria-pressed',String(b.dataset.tray===state));
+    $('#winPause').disabled=state!=='downloading';
+    $('#winResume').disabled=state!=='paused';
+  }
+  for(const b of all('[data-tray]'))b.onclick=()=>previewTray(b.dataset.tray);
+  $('#winPause').onclick=()=>previewTray('paused');
+  $('#winResume').onclick=()=>previewTray('downloading');
+  previewTray('downloading');
+  function showFloatMenu(open){
+    floatMenu.hidden=!open;
+    floatEntry.setAttribute('aria-expanded',String(open));
+  }
+  function showTrayMenu(open){
+    trayMenu.hidden=!open;
+    trayIcon.setAttribute('aria-expanded',String(open));
+    showFloatMenu(false);
+  }
+  trayIcon.onclick=()=>showTrayMenu(trayMenu.hidden);
+  trayIcon.oncontextmenu=e=>{e.preventDefault();showTrayMenu(true);};
+  floatEntry.onclick=()=>showFloatMenu(floatMenu.hidden);
+  const floatModes=all('button',$('.segmented',floatWin));
+  const trayModes=all('button',floatMenu);
+  function markTrayMode(index){
+    trayModes.forEach((b,i)=>{
+      b.classList.toggle('checked',i===index);
+      b.setAttribute('aria-pressed',String(i===index));
+    });
+  }
+  trayModes.forEach((b,i)=>b.onclick=()=>{
+    floatModes[i].click();
+    showFloatMenu(false);
+    floatEntry.focus();
+  });
+  floatModes.forEach((b,i)=>b.addEventListener('click',()=>markTrayMode(i)));
+  markTrayMode(floatModes.findIndex(b=>b.classList.contains('active')));
+  document.addEventListener('keydown',e=>{
+    if(e.key!=='Escape'||!screen('tray-windows').classList.contains('active'))return;
+    if(!floatMenu.hidden){showFloatMenu(false);floatEntry.focus();}
+    else if(!trayMenu.hidden){showTrayMenu(false);trayIcon.focus();}
+  });
+
   /* ---------- 紧凑悬浮窗：与 Qt SpeedCapsule 同几何的单体胶囊 ----------
      六边形与速度条共用一条外轮廓；水位 = 51-50p 的正弦波（50ms 相位
      步进 2π/64，与 Qt wave_ 定时器一致）；展开宽 max(130, 82+文本宽)。
