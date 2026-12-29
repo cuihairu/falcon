@@ -8,6 +8,7 @@
 #pragma once
 
 #include <falcon/protocol_handler.hpp>
+#include <atomic>
 #include <string>
 #include <vector>
 #include <memory>
@@ -48,6 +49,9 @@ struct SearchQuery {
     std::string sort_by;         // 排序字段（size/seeds/date）
     bool sort_desc = true;       // 是否降序
     int timeout_seconds = 30;    // 单站请求超时（<=0 由 manager 用全局值补）
+    int overall_timeout_ms = 0;  // 整次搜索墙钟上限（<=0 不限）
+    std::shared_ptr<std::atomic<bool>> cancel;  // 可选共享取消标志（在途任务安全持有）
+    std::vector<std::string>* failed_providers = nullptr; // 可选部分失败收集
 };
 
 /**

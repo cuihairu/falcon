@@ -62,6 +62,7 @@ if(FALCON_ENABLE_RESOURCE_SEARCH)
         unit/resource_search_test.cpp
         unit/resource_search_coverage_test.cpp
         unit/resource_search_coverage_test_part2.cpp
+        unit/resource_search_deadline_test.cpp
     )
 endif()
 

@@ -201,7 +201,7 @@ public:
                 SearchEngineConfig config = engine_from_abi(raw.items[i]);
                 engine_configs_[config.name] = config;
                 if (config.enabled) {
-                    providers_.push_back(std::make_unique<PluginSearchProvider>(
+                    providers_.push_back(std::make_shared<PluginSearchProvider>(
                         service_, std::move(config)));
                 }
             }
@@ -212,7 +212,7 @@ public:
         return true;
     }
 
-    std::vector<std::unique_ptr<ISearchProvider>> providers_;
+    std::vector<std::shared_ptr<ISearchProvider>> providers_;
     std::map<std::string, SearchEngineConfig> engine_configs_;
     int global_delay_ms_ = 2000;
     int search_concurrency_ = 3;
@@ -228,7 +228,10 @@ ResourceSearchManager::ResourceSearchManager()
 ResourceSearchManager::~ResourceSearchManager() = default;
 
 void ResourceSearchManager::register_provider(std::unique_ptr<ISearchProvider> provider) {
-    if (provider) p_impl->providers_.push_back(std::move(provider));
+    if (provider) {
+        p_impl->providers_.push_back(
+            std::shared_ptr<ISearchProvider>(std::move(provider)));
+    }
 }
 
 bool ResourceSearchManager::load_config(const std::string& config_file) {
@@ -249,59 +252,149 @@ std::vector<SearchResult> ResourceSearchManager::search_all(const SearchQuery& q
                 ? p_impl->request_timeout_seconds_ : 30;
     }
 
-    // 并发闸：同时最多 limit 个 provider 在途，其余排队等空位
+    // 整次搜索的墙钟上限与取消标志：超时/取消时保留已到结果，不再等待慢站。
+    const bool has_deadline = query.overall_timeout_ms > 0;
+    const auto deadline = std::chrono::steady_clock::now() +
+        std::chrono::milliseconds(query.overall_timeout_ms > 0
+                                      ? query.overall_timeout_ms : 0);
+    auto remaining_ms = [&]() -> long long {
+        if (!has_deadline) return -1;
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+            deadline - std::chrono::steady_clock::now()).count();
+        return left > 0 ? left : 0;
+    };
+    auto stopped = [&]() {
+        return (query.cancel && query.cancel->load(std::memory_order_relaxed)) ||
+               (has_deadline && remaining_ms() == 0);
+    };
+
+    // 并发闸：同时最多 limit 个 provider 在途，其余排队等空位。
+    // 槽位状态用 shared_ptr 持有，避免超时提前返回后仍在途的 provider
+    // 回调访问已析构的栈变量。
     const int limit =
         p_impl->search_concurrency_ > 0 ? p_impl->search_concurrency_ : 1;
-    std::mutex slot_mutex;
-    std::condition_variable slot_cv;
-    int inflight = 0;
-    auto release_slot = [&slot_mutex, &slot_cv, &inflight]() {
-        std::lock_guard<std::mutex> lock(slot_mutex);
-        --inflight;
-        slot_cv.notify_one();
+    struct SlotState {
+        std::mutex mutex;
+        std::condition_variable cv;
+        int inflight = 0;
+    };
+    auto slots = std::make_shared<SlotState>();
+    auto release_slot = [slots]() {
+        std::lock_guard<std::mutex> lock(slots->mutex);
+        --slots->inflight;
+        slots->cv.notify_one();
     };
 
     for (auto& provider : p_impl->providers_) {
+        if (stopped()) {
+            if (query.failed_providers) {
+                query.failed_providers->push_back("search cancelled or timed out");
+            }
+            break;
+        }
         if (provider->is_available()) {
             {
-                std::unique_lock<std::mutex> lock(slot_mutex);
-                slot_cv.wait(lock, [&inflight, limit] { return inflight < limit; });
-                ++inflight;
+                std::unique_lock<std::mutex> lock(slots->mutex);
+                if (has_deadline) {
+                    const auto ms = remaining_ms();
+                    if (ms <= 0 ||
+                        !slots->cv.wait_for(lock, std::chrono::milliseconds(ms),
+                            [&slots, limit] { return slots->inflight < limit; })) {
+                        break;
+                    }
+                } else {
+                    slots->cv.wait(lock, [&slots, limit] {
+                        return slots->inflight < limit;
+                    });
+                }
+                ++slots->inflight;
             }
             std::future<std::vector<SearchResult>> future;
+            auto provider_ptr = provider;
+            auto provider_query = effective_query;
+            provider_query.failed_providers = nullptr;
             try {
                 future = std::async(
                     std::launch::async,
-                    [&provider, &effective_query, &release_slot]() {
+                    [provider_ptr, provider_query, release_slot]() {
                         // provider 抛异常也要归还并发槽位
                         struct SlotGuard {
-                            decltype(release_slot)& release;
+                            decltype(release_slot) release;
                             ~SlotGuard() { release(); }
                         } guard{release_slot};
-                        return provider->search(effective_query);
+                        return provider_ptr->search(provider_query);
                     });
             } catch (const std::exception& e) {
                 release_slot(); // 线程没能起来，归还槽位避免后续排队死等
                 FALCON_LOG_ERROR_STREAM("Search dispatch failed: " << e.what());
+                if (query.failed_providers) query.failed_providers->push_back(e.what());
                 continue;
             }
             futures.push_back(std::move(future));
             weights.push_back(ranking_weight(provider->weight()));
-            std::this_thread::sleep_for(std::chrono::milliseconds(provider->get_delay()));
+            const int delay = provider->get_delay();
+            if (delay > 0) {
+                const auto wait_ms = has_deadline
+                    ? std::min<long long>(delay, remaining_ms()) : delay;
+                if (wait_ms > 0) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(wait_ms));
+                }
+            }
         }
     }
 
+    // std::async 的 future 析构会阻塞等待在途任务：超时/取消时把剩余
+    // future 交给后台回收线程，避免已超时搜索仍被最慢站点拖住。
+    auto detach_pending = [&](std::size_t from) {
+        if (from >= futures.size()) return;
+        std::vector<std::future<std::vector<SearchResult>>> pending;
+        pending.reserve(futures.size() - from);
+        for (std::size_t j = from; j < futures.size(); ++j) {
+            pending.push_back(std::move(futures[j]));
+        }
+        std::thread([pending = std::move(pending)]() mutable {
+            for (auto& future : pending) {
+                try { future.get(); } catch (...) {}
+            }
+        }).detach();
+    };
+
     std::vector<std::pair<SearchResult, double>> collected;
+    std::size_t consumed = 0;
     for (size_t i = 0; i < futures.size(); ++i) {
+        if (query.cancel && query.cancel->load(std::memory_order_relaxed)) {
+            if (query.failed_providers) {
+                query.failed_providers->push_back("search cancelled");
+            }
+            detach_pending(i);
+            break;
+        }
         try {
+            bool ready = true;
+            if (has_deadline) {
+                const auto ms = remaining_ms();
+                ready = ms > 0 &&
+                    futures[i].wait_for(std::chrono::milliseconds(ms)) ==
+                        std::future_status::ready;
+                if (!ready) {
+                    if (query.failed_providers) {
+                        query.failed_providers->push_back("provider timed out");
+                    }
+                    detach_pending(i);
+                    break;
+                }
+            }
+            consumed = i + 1;
             auto results = futures[i].get();
             for (auto& result : results) {
                 collected.emplace_back(std::move(result), weights[i]);
             }
         } catch (const std::exception& e) {
             FALCON_LOG_ERROR_STREAM("Search error: " << e.what());
+            if (query.failed_providers) query.failed_providers->push_back(e.what());
         }
     }
+    detach_pending(consumed);
 
     std::unordered_set<std::string> seen_keys;
     std::vector<std::pair<SearchResult, double>> unique_results;

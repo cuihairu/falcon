@@ -283,6 +283,7 @@ if(SQLite3_FOUND AND TARGET falcon_daemon_storage)
     find_package(Threads REQUIRED)
     add_executable(falcon_daemon_rpc_storage_tests
         json_rpc_storage_test.cpp
+        search_service_test.cpp
     )
 
     target_link_libraries(falcon_daemon_rpc_storage_tests
