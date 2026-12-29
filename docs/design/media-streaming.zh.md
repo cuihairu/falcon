@@ -188,4 +188,8 @@
 
 `falcon/media/next_track_prefetch.hpp` 新增 `NextTrackPrefetchCoordinator`：仅预加载队列中的下一首，按 `prefetch:<track>` 在 MED-014 `MediaQuotaManager` 中预留有界配额；切歌或替换队列时递增代次、释放全部过期预加载读取与配额并丢弃在途过期取块，成功后由 `take_prefetched()` 转移配额所有权。验证：`libs/media/tests/unit/next_track_prefetch_test.cpp` 8/8（`MED-021` 标签），媒体开启构建联合 111/111 通过。契约与诚实边界见 `docs/design/next-track-prefetch.zh.md`。
 
+## MED-023 私有 Swarm 多应用同摘要隔离（2026-12-30）
+
+`falcon/media/private_swarm_isolation.hpp` 新增 `PrivateSwarmIsolationGate`：按精确 `(tenant, app, swarm)` 作用域与十六进制编码隔离键登记/解析已验证分块公告，公告须经 MED-001 `may_announce_chunk()` 与 MED-007 `check_share()`，解析须经 MED-007 `check_read()`；同摘要跨应用、跨租户、跨 Swarm 均返回 `no_scoped_source`，同 `(tenant, swarm)` 节点不得绑定两个应用。验证：`libs/media/tests/unit/private_swarm_isolation_test.cpp` 8/8（`MED-023` 标签），媒体开启构建联合 119/119 通过。契约与诚实边界见 `docs/design/private-swarm-isolation.zh.md`。
+
 执行状态见[媒体专项](../../todo.md#媒体与内容分发规划)。最小验证以获准的普通 HTTP 点播文件为范围，直播、系统后台传输和跨应用共享分别验收。

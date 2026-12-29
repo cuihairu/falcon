@@ -16,6 +16,7 @@ add_library(falcon_media
     src/media_access_policy.cpp
     src/media_quota_manager.cpp
     src/next_track_prefetch.cpp
+    src/private_swarm_isolation.cpp
     src/playback_policy.cpp
     src/playback_scheduler.cpp
     src/playback_telemetry.cpp
@@ -216,6 +217,15 @@ if(FALCON_BUILD_TESTS)
         )
         target_compile_features(falcon_media_prefetch_tests PRIVATE cxx_std_17)
         gtest_discover_tests(falcon_media_prefetch_tests PROPERTIES LABELS MED-021)
+
+        add_executable(falcon_media_private_swarm_tests
+            tests/unit/private_swarm_isolation_test.cpp
+        )
+        target_link_libraries(falcon_media_private_swarm_tests
+            PRIVATE falcon_media GTest::gtest_main
+        )
+        target_compile_features(falcon_media_private_swarm_tests PRIVATE cxx_std_17)
+        gtest_discover_tests(falcon_media_private_swarm_tests PROPERTIES LABELS MED-023)
 
         if(TARGET falcon_media_swarm_client)
             add_executable(falcon_media_swarm_client_tests
