@@ -11,10 +11,11 @@
 #include <thread>
 
 int main(int argc, char** argv) {
-    if (argc != 4) {
-        std::cerr << "usage: falcon_desktop_app_switch_consumer <url> <output-dir> <sha256>\n";
+    if (argc != 4 && argc != 5) {
+        std::cerr << "usage: falcon_desktop_app_switch_consumer <url> <output-dir> <sha256> [resume]\n";
         return 2;
     }
+    const bool resume = argc == 5 && std::string(argv[4]) == "resume";
 
     const std::string url = argv[1];
     const std::filesystem::path output_dir = argv[2];
@@ -24,7 +25,7 @@ int main(int argc, char** argv) {
     falcon::DownloadOptions options;
     options.output_directory = output_dir.string();
     options.output_filename = "fixture.bin";
-    options.resume_enabled = false;
+    options.resume_enabled = resume;
     options.max_connections = 1;
     options.pull_multi_source = false;
     options.expected_sha256 = expected_sha256;
