@@ -21,7 +21,7 @@ ABI 兼容（结构体布局、虚函数表顺序、C ABI）另由版本发布�
 
 * 先剥离注释与 `[[...]]` 属性，再按行提取函数/方法声明，归一化空白为单空格，记为 `decl:<声明>`；
 * 提取 `enum class` 的枚举常量名，记为 `enum:<名称>`；
-* 结果写入 `docs/design/sdk-api-baseline.json`（`schema_version: 1`），覆盖 35 个头文件、335 个符号，其中包括 `create_download_engine()` 两个重载。
+* 结果写入 `docs/design/sdk-api-baseline.json`（`schema_version: 1`），覆盖 36 个头文件、342 个符号，其中包括 `create_download_engine()` 两个重载。
 
 校验时只检查基线中的符号是否仍存在于当前公共头（允许新增），任何删除或签名变更都会以非零码失败并列出前 5 个缺失符号。
 
@@ -52,6 +52,6 @@ CTest 注册三项：`SDK-010.ApiCompatibilitySelfTest`、`SDK-010.ApiBaselineCl
 ## 5. 验证记录（2026-12-29）
 
 * 脚本自测：allow 2/2，forbid 3/3（删除方法、签名变更、删除枚举值），并额外校验 `[[nodiscard]]` 属性剥离；
-* 基线检查：35 个头文件、335 个符号，clean；
+* 基线检查：36 个头文件、342 个符号，clean；
 * 历史示例编译：针对 `sdk-lite` 安装前缀 3/3；针对源码头镜像前缀 3/3；
 * 与 `SDK-001.PublicHeaderSelfTest`、`SDK-001.PublicHeaderBoundaryClean` 及既有 SDK/MOB/PLUGCAT/UI-RD 守卫一并回归通过。

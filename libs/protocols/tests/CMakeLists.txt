@@ -216,6 +216,10 @@ add_executable(falcon_http_tests
 )
 target_sources(falcon_http_tests PRIVATE unit/http_native_paths_079_test.cpp)
 target_sources(falcon_http_tests PRIVATE unit/sdk007_official_network_blocked_test.cpp)
+target_sources(falcon_http_tests PRIVATE unit/sdk008_download_only_no_listener_test.cpp)
+if(WIN32)
+    target_link_libraries(falcon_http_tests PRIVATE iphlpapi)
+endif()
 
 
 target_link_libraries(falcon_http_tests
@@ -490,6 +494,10 @@ if(TARGET falcon_http_tests)
     gtest_discover_tests(falcon_http_tests
         TEST_FILTER "Sdk007OfficialNetworkBlockedTest.*"
         PROPERTIES LABELS SDK-007
+    )
+    gtest_discover_tests(falcon_http_tests
+        TEST_FILTER "Sdk008DownloadOnlyTest.*"
+        PROPERTIES LABELS SDK-008
     )
 endif()
 

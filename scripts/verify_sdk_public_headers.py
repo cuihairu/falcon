@@ -30,6 +30,7 @@ PUBLIC_HEADERS = (
     "falcon/falcon.hpp",
     "falcon/instance_config.hpp",
     "falcon/protocol_handler.hpp",
+    "falcon/session_roles.hpp",
     "falcon/transfer_protocol.hpp",
     "falcon/types.hpp",
 )

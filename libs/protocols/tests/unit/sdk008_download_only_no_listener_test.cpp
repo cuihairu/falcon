@@ -1,0 +1,171 @@
+// SDK-008: separate discovery / download / announce / upload switches;
+// download-only must not open any listening socket while downloading from a
+// self-owned HTTP source.
+
+#include <falcon/download_engine.hpp>
+#include <falcon/protocols/builtin_handlers.hpp>
+#include <falcon/session_roles.hpp>
+
+#include "scripted_http_server.hpp"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <iphlpapi.h>
+#else
+#include <dirent.h>
+#include <unistd.h>
+#include <cstdio>
+#endif
+
+namespace {
+
+using falcon::testscripts::FakeResponse;
+using falcon::testscripts::ScriptedHttpServer;
+
+int listening_sockets_for_current_pid() {
+#ifdef _WIN32
+    const DWORD pid = GetCurrentProcessId();
+    int count = 0;
+    DWORD size = 0;
+    if (GetExtendedTcpTable(nullptr, &size, FALSE, AF_INET,
+                            TCP_TABLE_OWNER_PID_LISTENER, 0) == ERROR_INSUFFICIENT_BUFFER) {
+        std::vector<unsigned char> buf(size);
+        auto* table = reinterpret_cast<MIB_TCPTABLE_OWNER_PID*>(buf.data());
+        if (GetExtendedTcpTable(table, &size, FALSE, AF_INET,
+                                TCP_TABLE_OWNER_PID_LISTENER, 0) == NO_ERROR) {
+            for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+                if (table->table[i].dwOwningPid == pid &&
+                    table->table[i].dwState == MIB_TCP_STATE_LISTEN) {
+                    ++count;
+                }
+            }
+        }
+    }
+    size = 0;
+    if (GetExtendedTcpTable(nullptr, &size, FALSE, AF_INET6,
+                            TCP_TABLE_OWNER_PID_LISTENER, 0) == ERROR_INSUFFICIENT_BUFFER) {
+        std::vector<unsigned char> buf(size);
+        auto* table = reinterpret_cast<MIB_TCP6TABLE_OWNER_PID*>(buf.data());
+        if (GetExtendedTcpTable(table, &size, FALSE, AF_INET6,
+                                TCP_TABLE_OWNER_PID_LISTENER, 0) == NO_ERROR) {
+            for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+                if (table->table[i].dwOwningPid == pid &&
+                    table->table[i].dwState == MIB_TCP_STATE_LISTEN) {
+                    ++count;
+                }
+            }
+        }
+    }
+    return count;
+#else
+    std::vector<std::string> inodes;
+    if (DIR* dir = opendir("/proc/self/fd")) {
+        while (dirent* e = readdir(dir)) {
+            const std::string path = "/proc/self/fd/" + std::string(e->d_name);
+            char target[256];
+            const ssize_t n = readlink(path.c_str(), target, sizeof(target) - 1);
+            if (n > 0) {
+                target[n] = '\0';
+                const std::string s(target);
+                const auto p = s.find("socket:[");
+                if (p != std::string::npos) {
+                    const auto end = s.find(']', p);
+                    if (end != std::string::npos) inodes.push_back(s.substr(p + 8, end - p - 8));
+                }
+            }
+        }
+        closedir(dir);
+    }
+    int count = 0;
+    for (const char* file : {"/proc/net/tcp", "/proc/net/tcp6"}) {
+        if (FILE* fp = std::fopen(file, "r")) {
+            char line[512];
+            while (std::fgets(line, sizeof(line), fp)) {
+                std::string row(line);
+                if (row.find(" 0A ") == std::string::npos) continue;
+                const auto last_colon = row.rfind(':');
+                if (last_colon == std::string::npos) continue;
+                const std::string inode = row.substr(last_colon + 1);
+                if (std::find(inodes.begin(), inodes.end(), inode) != inodes.end()) ++count;
+            }
+            std::fclose(fp);
+        }
+    }
+    return count;
+#endif
+}
+
+TEST(Sdk008DownloadOnlyTest, DownloadingWithOnlyDownloadRoleOpensNoListener) {
+    ScriptedHttpServer server;
+    server.start();
+    const std::string body(8 * 1024 + 19, 'D');
+    FakeResponse resp;
+    resp.body = body;
+    resp.support_range = true;
+    server.set_response("/download-only.bin", resp);
+
+    falcon::InstanceConfigCapabilities build;
+    build.enabled_protocols = {"http", "https"};
+    build.p2p_enabled = true;
+    const falcon::SessionRoles roles{false, true, false, false};
+    EXPECT_FALSE(falcon::session_role_listening_required(roles));
+    EXPECT_TRUE(falcon::validate_session_roles(roles, build).ok());
+    auto policy = falcon::make_session_role_policy(roles, build);
+
+    const int before = listening_sockets_for_current_pid();
+    const auto out_dir = std::filesystem::temp_directory_path() / "sdk008-download-only";
+    std::filesystem::create_directories(out_dir);
+    const auto out_path = out_dir / "download-only.bin";
+    std::error_code ec;
+    std::filesystem::remove(out_path, ec);
+
+    {
+        falcon::DownloadEngine engine;
+        engine.set_capability_policy(policy);
+        engine.register_builtin_handlers(falcon::register_builtin_protocol_handlers);
+        for (auto role : {falcon::SessionRole::Discovery,
+                          falcon::SessionRole::Announce,
+                          falcon::SessionRole::Upload}) {
+            const auto decision = engine.query_capability(
+                falcon::CapabilityRequest{falcon::session_role_capability(role)});
+            EXPECT_FALSE(decision.allowed);
+            EXPECT_EQ(decision.reason_code, "policy_disabled");
+        }
+
+        falcon::DownloadOptions options;
+        options.output_directory = out_dir.string();
+        options.output_filename = out_path.filename().string();
+        options.overwrite_existing = true;
+        const auto task = engine.add_task(server.url("/download-only.bin"), options);
+        ASSERT_NE(task, nullptr);
+        ASSERT_TRUE(engine.start_task(task->id()));
+        ASSERT_TRUE(task->wait_for(std::chrono::seconds(10)));
+        EXPECT_EQ(task->status(), falcon::TaskStatus::Completed);
+        EXPECT_EQ(task->downloaded_bytes(), body.size());
+        std::ifstream in(out_path, std::ios::binary);
+        const std::string saved((std::istreambuf_iterator<char>(in)),
+                                std::istreambuf_iterator<char>());
+        EXPECT_EQ(saved, body);
+        EXPECT_EQ(listening_sockets_for_current_pid(), before)
+            << "download-only instance opened a listening socket";
+        (void)engine.drain_for_shutdown(std::chrono::milliseconds(50));
+    }
+    EXPECT_EQ(listening_sockets_for_current_pid(), before);
+    std::filesystem::remove(out_path, ec);
+    std::filesystem::remove(out_dir, ec);
+    server.stop();
+}
+
+}  // namespace

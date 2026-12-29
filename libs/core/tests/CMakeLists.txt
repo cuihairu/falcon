@@ -51,6 +51,7 @@ add_executable(falcon_core_tests
     unit/instance_config_test.cpp
     unit/capability_query_test.cpp
     unit/disabled_module_isolation_test.cpp
+    unit/session_roles_test.cpp
     unit/resume_interval_contract_test.cpp
     unit/download_task_test.cpp
     unit/task_manager_test.cpp

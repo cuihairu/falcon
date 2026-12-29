@@ -283,6 +283,15 @@
       "enum:AfterRangeRegistered",
       "enum:BeforeDataWrite"
     ],
+    "libs/core/include/falcon/session_roles.hpp": [
+      "decl:bool session_role_listening_required(const SessionRoles& roles) noexcept;",
+      "decl:const char* session_role_name(SessionRole role) noexcept;",
+      "decl:std::string session_role_capability(SessionRole role);",
+      "enum:Announce",
+      "enum:Discovery",
+      "enum:Download",
+      "enum:Upload"
+    ],
     "libs/core/include/falcon/task_checkpoint.hpp": [],
     "libs/core/include/falcon/task_control_service.hpp": [
       "decl:TaskControlResult execute(TaskId id, TaskCommandKind command);",

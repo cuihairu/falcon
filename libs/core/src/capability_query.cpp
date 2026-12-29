@@ -133,7 +133,9 @@ CapabilityDecision CapabilityPolicy::query(
     }
 
     // Layer 2: instance policy; supports exact and prefix wildcard deny rules.
-    if (set_allows(disabled_, capability)) {
+    const bool download_role_denied =
+        capability == "role.download" && set_allows(disabled_, "protocol:*");
+    if (download_role_denied || set_allows(disabled_, capability)) {
         return deny(CapabilityLayer::InstancePolicy, "policy_disabled",
                     "capability '" + capability + "' is disabled by instance policy");
     }
@@ -154,7 +156,10 @@ CapabilityDecision CapabilityPolicy::query(
     }
 
     // Layer 3: per-task authorization.
-    if (require_task_authorization_ && !set_allows(task_grants, capability)) {
+    const bool download_role_authorized =
+        capability == "role.download" && set_allows(task_grants, "protocol:*");
+    if (require_task_authorization_ && !download_role_authorized &&
+        !set_allows(task_grants, capability)) {
         return deny(CapabilityLayer::TaskAuthorization, "not_authorized",
                     "task is not authorized for capability '" + capability + "'");
     }
