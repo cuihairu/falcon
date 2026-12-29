@@ -43,12 +43,14 @@
 
   // 主题模式：light / dark / system（跟随系统深色偏好）
   var modePref = "light";
+  document.getElementById('routerConsole').onload = () => applyMode();
   var mediaDark = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
   function applyMode() {
     var effective = modePref === "system"
       ? (mediaDark && mediaDark.matches ? "dark" : "light")
       : modePref;
     root.setAttribute("data-mode", effective);
+    document.getElementById('routerConsole').contentWindow.postMessage({falconMode:effective},'*');
   }
   function setMode(mode) {
     modePref = mode;
@@ -513,11 +515,15 @@
     tasks=emptyDemo.checked?[]:sampleTasks;
     detailTask=null;
     selected.clear();
+    previewCompleted();
     document.dispatchEvent(new Event('queue-preview'));
     clearFilters();
     showScreen(target);
   }
-  emptyDemo.onchange=()=>previewQueues(screen('uploading').classList.contains('active')?'uploading':view);
+  emptyDemo.onchange=()=>{
+    const current=$('.screen.active').dataset.screen;
+    previewQueues(['uploading','completed'].includes(current)?current:view);
+  };
 
   const trash = screen('recycle');
   const bin = $('tbody',trash);
@@ -718,6 +724,7 @@
     if (current!==name && $('.modal',target) && fromNav !== false) previous.push(current);
     if (!$('.modal',target)) previous.length = 0;
     picker.value = name;
+    if(name==='completed'&&target.classList.contains('no-tasks'))picker.value='empty-completed';
     if(emptyDemo.checked&&target.classList.contains('no-tasks')&&$('.queue',target)){
       picker.value='empty-download';
     }
@@ -760,7 +767,8 @@
   }
 
   const completed = screen('completed');
-  const completedFiles=all('tbody tr',completed).map(row=>{
+  const completedRows=all('tbody tr',completed);
+  const completedFiles=completedRows.map(row=>{
     const [file,size,source,date,,folder]=row.cells;
     return {name:file.textContent,size:size.textContent,ai:file.dataset.ai,
       origin:Number(source.dataset.origin),p2p:Number(source.dataset.p2p),
@@ -828,6 +836,18 @@
     $('input',completed).value = q;
     filterTable(completed,q);
   }
+  function previewCompleted(rows=emptyDemo.checked?[]:completedRows){
+    const empty=!rows.length;
+    $('tbody',completed).replaceChildren(...rows);
+    completed.classList.toggle('no-tasks',empty);
+    $('#emptyCompleted').hidden=!empty;
+    $('.table-wrap',completed).hidden=empty;
+    $('input',completed).value='';
+    if(!empty)filterCompleted('');
+    else if($('.no-results',completed))$('.no-results',completed).hidden=true;
+  }
+  $('#completedAdd').onclick=()=>{showScreen('add-task');url.focus();};
+  $('#completedQueue').onclick=()=>showScreen(view);
   $('input',completed).oninput = e => filterCompleted(e.target.value);
   $('#completedMenu').onclick = () => showScreen('completed-context-menu');
   const discovery = screen('discovery');
@@ -1093,7 +1113,10 @@
       disk:['默认磁盘空间不足 · 新任务需要其他保存位置','更换目录',()=>chooseFolder(directory)],
       denied:['当前设备没有任务控制权限 · 仅可查看','查看设备',()=>showScreen('cross-device')],
       sendFailed:['设备发送失败 · 接收方已离线','查看任务',()=>$('.nav-item[data-screen="uploading"]').click()],
-      done:['下载完成 · linuxmint-22-cinnamon.iso','查看文件',()=>{filterCompleted('linuxmint');showScreen('completed');resetScenario();}]
+      done:['下载完成 · linuxmint-22-cinnamon.iso','查看文件',()=>{
+        if(emptyDemo.checked)previewCompleted(completedRows.filter(row=>row.cells[0].textContent==='linuxmint-22-cinnamon.iso'));
+        filterCompleted('linuxmint');showScreen('completed');resetScenario();
+      }]
     };
     const active=cases[scenario.value];
     banner.hidden=!active||(scenario.value==='done'&&!$('#notifyDone').classList.contains('on'));
@@ -1102,6 +1125,7 @@
     $('.app').classList.toggle('unavailable',blocked());
     for(const el of all('#sideRates button,#statusDownload,[data-status="上传"],#capEntry,.limit')) el.disabled=blocked();
     for(const el of all('.upl,.screen[data-screen=recycle]')) el.inert=blocked();
+    $('#completedAdd').disabled=blocked();
     $('#startTask').disabled=blocked()||!link.test(url.value.trim());
     $('#engineMode').textContent=scenario.value==='offline'?'已断开':scenario.value==='denied'?'只读':daemonMode.classList.contains('on')?'远程引擎':'本机引擎';
     renderQueue();
@@ -1287,20 +1311,32 @@
     const title = name === 'download-card' || name === 'download-table' ? '下载中 · '+(name===view?'卡片':'列表') : $('h1',s).textContent;
     picker.add(new Option((i+1)+'  '+title,name));
   });
+  const platforms=document.createElement('optgroup');
+  platforms.label='独立平台原型';
+  for(const [name,title] of [['linux-desktop','Linux · 8 种桌面'],['macos-menubar','macOS 菜单栏'],['openwrt','OpenWrt · LuCI'],['fnos','fnOS · NAS']]){
+    platforms.append(new Option(title,name+'.html'));
+  }
+  picker.append(platforms);
   const emptyOptions=document.createElement('optgroup');
   emptyOptions.label='空状态预览';
-  emptyOptions.append(new Option('下载任务 · 空状态','empty-download'),new Option('上传任务 · 空状态','empty-upload'));
+  emptyOptions.append(new Option('下载任务 · 空状态','empty-download'),new Option('上传任务 · 空状态','empty-upload'),new Option('已完成 · 空状态','empty-completed'));
   picker.append(emptyOptions);
   picker.onchange=()=>{
+    if(platforms.contains(picker.selectedOptions[0])){
+      const platform=picker.value;
+      picker.value=$('.screen.active').dataset.screen;
+      location.assign(platform+'?mode='+root.dataset.mode);
+      return;
+    }
     if(!picker.value.startsWith('empty-')){
-      if(emptyDemo.checked&&['download-card','download-table','uploading'].includes(picker.value)){
+      if(emptyDemo.checked&&['download-card','download-table','uploading','completed'].includes(picker.value)){
         emptyDemo.checked=false;
         return previewQueues(picker.value);
       }
       return showScreen(picker.value);
     }
     emptyDemo.checked=true;
-    previewQueues(picker.value==='empty-upload'?'uploading':view);
+    previewQueues(picker.value==='empty-upload'?'uploading':picker.value==='empty-completed'?'completed':view);
   };
   $('#backToDownloads').onclick = () => showScreen(view,false);
   all('#statsPeriod button').forEach(b=>b.onclick=()=>{
@@ -2084,6 +2120,7 @@
   });
   setupNearby(showScreen);
   updateAccountUI();
+  previewCompleted();
   var initialScreen = params.get("screen");
   showScreen(initialScreen==='seeding'?'uploading':initialScreen || view);
   const initialGroup=groups.find(g=>g.id&&g.id===params.get('anchor'));

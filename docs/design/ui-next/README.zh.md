@@ -2,7 +2,7 @@
 
 [2026-12-29 Qt 桌面体验改进与验收](qt-ux-plan.zh.md) · [实施待办](../../../todo.md#桌面界面)
 
-2026-12-15 桌面版审查 · [问题与验收条件](review.md) · [逐屏标注图](review.html)（本地打开，可切换浅色和深色）· [Qt 逐屏核对](qt-parity.zh.md)（43 屏 × apps/desktop）· 端侧原型：[OpenWrt](openwrt.html) · [fnOS（NAS）](fnos.html) · [macOS 菜单栏](macos-menubar.html)
+2026-12-15 桌面版审查 · [问题与验收条件](review.md) · [逐屏标注图](review.html)（本地打开，可切换浅色和深色）· [Qt 逐屏核对](qt-parity.zh.md)（43 屏 × apps/desktop）· 端侧原型：[Linux 桌面](linux-desktop.html) · [OpenWrt](openwrt.html) · [fnOS（NAS）](fnos.html) · [macOS 菜单栏](macos-menubar.html)
 
 > 本目录是**当前唯一保留的新一版设计**，供逐屏审查。它把「本机 Falcon 现有界面」与「跨设备 / 账号 / 分享 / NAS 规划」合并成一套可交互原型。
 >
@@ -13,13 +13,14 @@
 
 ## 怎么审查
 
-双击 `index.html` 预览新版。顶栏选屏器覆盖全部 44 屏，选屏器底部另有「下载任务 · 空状态」和「上传任务 · 空状态」。勾选「空队列演示」可从当前任务页开始，取消勾选可恢复示例队列。点「原版对照」查看审查时的历史截图。任务使用示例数据，导航分组、状态栏位置和显示项目等偏好保存在当前浏览器中，不会发起真实下载、传送或登录。
+双击 `index.html` 预览新版。顶栏选屏器覆盖全部 44 屏，选屏器底部另有下载任务、上传任务和已完成三种空状态。勾选「空队列演示」可从当前任务页开始，取消勾选可恢复示例队列。点「原版对照」查看审查时的历史截图。任务使用示例数据，导航分组、状态栏位置和显示项目等偏好保存在当前浏览器中，不会发起真实下载、传送或登录。
 
 本轮桌面体验改动可从下列入口复查。请在本地浏览器中打开原型，旧截图仍保留作对照。
 
 | 入口 | 操作与预期 |
 |---|---|
 | [下载任务空状态](index.html?screen=download-card&empty=1) · [截图](previews/empty-download.png) | 在卡片或列表中点击「新建下载」，添加一条链接后只显示这条任务。移除最后一条后恢复空状态。 |
+| [已完成空状态](index.html?screen=completed&empty=1) · [截图](previews/empty-completed.png) | 检查「新建下载」「查看下载任务」，再用「下载完成 → 查看文件」预览首条完成记录。 |
 | [上传任务空状态](index.html?screen=uploading&empty=1&mode=dark) · [截图](previews/empty-upload.png) | 点击「选择文件做种」，从已完成的 BT 文件中选择一项，确认后显示「等待连接」。停止最后一个任务后可查看上传历史。 |
 | [下载列表](index.html?screen=download-table&mode=dark) | 勾选一个下载中和一个失败任务，切换卡片后暂停所选。点击红色错误说明，可切换超时、磁盘不足、认证失效三种场景。 |
 | [资源站](index.html?screen=settings&anchor=engines) | 关闭最后一个站点，返回搜索页查看引导。展开高级配置可模拟读写失败，或移除、重新添加预置站点。站点改动会保存在当前浏览器中。 |
@@ -183,11 +184,37 @@
 - 主题、导航和页面范围已按上文设计落地；账号与分享等页面的联网能力仍受服务端接口限制，见仓库根目录 `README_CURRENT.md`。
 - 生产界面尚未完成用户视觉验收，顶栏全局搜索与原型的差异仍列在仓库根目录 `todo.md`。
 
-## 端侧界面原型（OpenWrt / fnOS / macOS 菜单栏）
+## 端侧界面原型
 
-桌面版原型（`index.html`，含 Windows 系统托盘屏）之外，新增三份独立平台原型，复用同一套暖橙主题 token 与浅/深色切换，平台 chrome 各自贴合：
+主原型选屏器的「独立平台原型」可打开 Linux、macOS、OpenWrt 和 fnOS。以下页面使用示例数据，可直接在本地打开。
 
-- `openwrt.html` — **OpenWrt LuCI 原型**（逐行对照 `packaging/openwrt/` 的真实源码，见文件头注释）：左侧菜单「系统 → 服务 → Falcon 下载」两屏。**服务设置**复刻 CBI `model/cbi/falcon.lua` 的 11 个字段与全部默认值（启用服务 / RPC 监听地址 / RPC 端口 / RPC 密钥（password 不回显）/ 允许跨域 / 下载目录 `/mnt/downloads` / 任务数据库路径 `/etc/falcon/tasks.db` / 并发任务数 / 全局下载限速 / 启用 MCP 端点 / 日志文件）与「保存并应用 · 保存 · 复位」操作条；**传输面板**复刻 `view/falcon/status.htm`（服务状态 + 全局统计、添加下载、任务列表、最近日志，5 秒轮询）。每块带小标注指到背后的 UCI 键或 `falcon.task.*` 方法。
+### Linux 桌面
+
+[交互原型](linux-desktop.html) 可切换桌面、明暗主题、状态图标支持和四种任务状态。点鹰标打开任务菜单，试试暂停、继续、新建、隐藏与恢复。关闭「支持状态图标」后，主窗口保留任务控制，点关闭可取消、最小化或退出。切换桌面保留队列，切换任务场景会重新加载示例。
+
+| 桌面 | 布局重点 | 预览 |
+| --- | --- | --- |
+| [Ubuntu GNOME](linux-desktop.html?desktop=ubuntu) | 顶部指示器与左侧 Dock | [截图](previews/linux-ubuntu.png) |
+| [GNOME](linux-desktop.html?desktop=gnome&mode=dark) | 无托盘时从窗口控制任务 | [截图](previews/linux-gnome.png) |
+| [Kubuntu · Plasma](linux-desktop.html?desktop=plasma) | 浮动底栏与独立系统托盘 | [截图](previews/linux-plasma.png) |
+| [Xubuntu · Xfce](linux-desktop.html?desktop=xfce) | 紧凑顶栏与底部启动栏 | [截图](previews/linux-xfce.png) |
+| [Ubuntu MATE](linux-desktop.html?desktop=mate) | 顶栏状态菜单与底栏窗口列表 | [截图](previews/linux-mate.png) |
+| [Ubuntu Cinnamon](linux-desktop.html?desktop=cinnamon&mode=dark) | 底部任务列表与通知区 | [截图](previews/linux-cinnamon.png) |
+| [Lubuntu · LXQt](linux-desktop.html?desktop=lxqt) | 紧凑底栏与文字任务按钮 | [截图](previews/linux-lxqt.png) |
+| [深度桌面 DDE](linux-desktop.html?desktop=dde) | 居中 Dock 与右侧状态菜单 | [截图](previews/linux-dde.png) |
+
+布局参考 [Ubuntu 桌面变体](https://ubuntu.com/desktop/flavours) 与 [GNOME 活动概览](https://help.gnome.org/gnome-help/shell-introduction.html)。这些都是设计预设。迁移时根据 [Qt 系统托盘可用性](https://doc.qt.io/qt-6/qsystemtrayicon.html) 判断入口是否存在，验证不同扩展下的点击与恢复行为。
+
+### OpenWrt LuCI
+
+[独立原型](openwrt.html) 与[我的设备里的路由器控制台](index.html?screen=nas-web) 共用同一页。设计对应仓库 packaging/openwrt 下的 LuCI 控制器、CBI 设置和状态视图。入口为「服务 → Falcon 下载」。默认演示已启用状态，[服务停用](openwrt.html?scenario=stopped) 对应初装配置。切换场景会重置示例，刷新时间、传输、保存与重启均在本页模拟。
+
+- [传输面板](previews/openwrt-panel.png) 支持新建、按文件名和状态筛选、暂停、继续与确认移除。[手机布局](previews/openwrt-mobile.png) 将表格转为纵向任务卡片。等待数包含暂停，累计停止包含成功、失败和取消。当前 daemon 的全局上传速度固定返回 0。
+- [服务设置](openwrt.html?page=settings) 将 11 个 UCI 字段分成服务与存储、传输限制、连接与访问三组。[设置截图](previews/openwrt-settings.png) 展示分组。保存后可继续检查，应用前确认服务影响。密钥仅模拟是否已设置，不保存或回显，留空覆盖会提示清除。
+- [运行日志](openwrt.html?page=logs) 可筛选最近 25 条系统日志。指定日志文件后提示新日志的去向。[RPC 连接失败](openwrt.html?scenario=error) 显示未知数据和重试入口，[空队列](openwrt.html?scenario=empty) 显示新建任务入口。
+
+### 其他平台
+
 - `fnos.html` — **fnOS (NAS) 原型**：两屏，均取自真实链路。**部署方式**取自 `apps/daemon/docker/README.md` + `docker-compose.yml`（Docker 应用 → Compose 粘贴 compose；端口 `6800:6800`；卷 `./config` + `./downloads`；`FALCON_RPC_SECRET` 必填、`PUID/PGID` 对齐宿主账号；`.fpk` 为 roadmap）；**控制台**是 daemon 内嵌 `GET /web` 页面（`web_console_assets.cpp`）在 NAS 浏览器里的原样呈现——口令卡 → 连接后任务表（活动给暂停、暂停/等待给继续、历史条目走 `falcon.history.remove`）/ 统计行 / 目录浏览（下载目录 + 已配置存储）/ 设备配对，2 秒轮询；「断开」回到未连接态。
 - [macOS 菜单栏原型](macos-menubar.html) · [状态截图](previews/macos-menubar.png)。点击空闲、下载中、已暂停、已完成，检查顶栏鹰标、圆形进度环和角标。图标固定为 19 × 19，速度文字独立排布。单击鹰标打开菜单，暂停、继续和速度开关可操作，按 Esc 收起。其余菜单项仅演示入口。
 
@@ -198,7 +225,9 @@
 ```
 ui-next/
 ├── index.html   # 桌面原型入口（44 屏 + 审查工具条 + 模拟窗口壳）
-├── openwrt.html # OpenWrt LuCI 原型（服务设置 CBI 11 字段 + 传输面板，对照 packaging/openwrt/）
+├── linux-desktop.html / .css / .js # Linux 桌面与状态菜单
+├── openwrt.html / .css / .js # LuCI 传输面板、服务设置与日志
+├── platform.css # Linux 与 OpenWrt 共享样式
 ├── fnos.html    # fnOS 原型（Docker Compose 部署 + 内嵌 GET /web 控制台）
 ├── macos-menubar.html # macOS 菜单栏（NSStatusItem）原型
 ├── experience.css  # 桌面队列、文件定位、偏好设置和模板预览样式

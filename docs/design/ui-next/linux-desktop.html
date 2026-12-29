@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN" data-mode="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Falcon · Linux 桌面原型</title>
+<link rel="stylesheet" href="platform.css">
+<link rel="stylesheet" href="linux-desktop.css">
+</head>
+<body>
+<header class="review">
+  <img src="falcon.svg" width="25" alt=""><strong>Falcon · Linux 桌面原型</strong>
+  <label>桌面环境<select id="desktop"></select></label>
+  <label class="push"><input type="checkbox" id="available">支持状态图标</label>
+  <button id="mode">切换深色</button>
+  <a href="index.html">完整原型 ↗</a>
+</header>
+<main>
+  <div class="scene">
+    <div class="panel flex">
+      <b id="launcher"></b><button id="task" class="flex"><img src="falcon.svg" width="20" alt="">Falcon</button>
+      <span id="workspaces" aria-hidden="true">●　○　○</span>
+      <div class="system flex push">
+        <button id="indicator" aria-expanded="true" aria-controls="popup"><img src="falcon.svg" alt=""><span class="status"></span></button>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8Q12 0 22 8L12 21Z" fill="currentColor"/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 9H6L12 4V20L6 15H2Z" fill="currentColor"/><path d="M15 8Q19 12 15 16M18 5Q25 12 18 19" stroke-width="2" stroke="currentColor" fill="none"/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="18" height="12" rx="2" stroke="currentColor" stroke-width="2" fill="none"/><path d="M5 9h11v6H5zM21 10h2v4h-2z" fill="currentColor"/></svg>
+        <strong id="clock">13:41</strong>
+      </div>
+    </div>
+    <div class="dock">
+      <a href="index.html?screen=completed" title="查看已完成文件"><svg viewBox="0 0 36 36"><path d="M2 6H15L19 10H34V31H2Z" fill="#ab5631"/><rect x="4" y="11" width="28" height="17" rx="2" fill="#fff"/><rect x="2" y="14" width="32" height="17" rx="3" fill="#f7a950"/></svg></a>
+      <button id="dockApp" title="打开 Falcon"><img src="falcon.svg" width="36" alt="Falcon"></button>
+      <a href="index.html?screen=settings" title="偏好设置"><svg viewBox="0 0 36 36"><rect x="1" y="1" width="34" height="34" rx="8" fill="#778395"/><path d="M8 11H28M8 18H28M8 25H28" stroke="white" stroke-width="2.5"/><path d="M14 8V14M23 15V21M12 22V28" stroke="#fff" stroke-width="4"/></svg></a>
+    </div>
+    <div class="workspace">
+      <section class="app-window">
+        <header class="title flex"><img src="falcon.svg" alt="" width="23"><strong>Falcon</strong>
+          <div class="controls flex push"><button id="minimize" aria-label="最小化">−</button><button id="maximize" aria-label="最大化或还原">□</button><button id="close" aria-label="关闭窗口">×</button></div>
+        </header>
+        <div class="tools flex">
+          <div><h2>下载任务</h2><small id="summary" role="status"></small></div>
+          <button id="batch" class="action push"></button>
+          <button class="action primary add">＋ 新建下载</button>
+        </div>
+        <div id="queue"></div>
+        <div class="fallback" hidden>当前桌面未提供状态图标。可最小化窗口，关闭时会询问是否退出。</div>
+        <footer class="flex"><a href="index.html?screen=completed">已完成</a><a href="index.html?screen=uploading">上传任务</a><a href="index.html?screen=settings" class="push">偏好设置</a></footer>
+      </section>
+      <button id="restore" hidden><img src="falcon.svg" width="54" alt=""><span>打开 Falcon</span></button>
+      <aside id="popup">
+        <div class="popup-head flex"><img src="falcon.svg" width="30" alt=""><div><strong>Falcon</strong><div id="menuSummary"></div></div></div>
+        <button id="showApp">隐藏主窗口</button>
+        <button class="add">新建下载</button>
+        <hr>
+        <button id="pause">全部暂停</button><button id="resume">继续已暂停任务</button>
+        <hr>
+        <a href="index.html?screen=completed">查看已完成文件</a>
+        <a href="index.html?screen=settings">偏好设置</a>
+        <hr>
+        <button id="quit">退出 Falcon</button>
+      </aside>
+    </div>
+  </div>
+  <section class="caption flex">
+    <div><h1 id="desktopName"></h1><p id="description"></p></div>
+    <div id="states" class="flex push" role="group" aria-label="任务场景">
+      <button data-state="idle">空闲</button><button data-state="active">下载中</button><button data-state="paused">已暂停</button><button data-state="done">已完成</button>
+    </div>
+  </section>
+</main>
+<dialog id="exitDialog">
+  <form method="dialog"><h2>退出 Falcon？</h2><p>退出后将停止本次模拟传输。也可以最小化窗口，让任务继续运行。</p>
+    <div class="flex"><button class="action" value="cancel">取消</button><button class="action push" value="min">最小化</button><button class="action primary" value="exit">退出</button></div>
+  </form>
+</dialog>
+<dialog id="addDialog">
+  <form id="create"><h2>新建下载</h2><label>下载链接<input type="url" id="url" placeholder="https://…" required></label><small>仅添加到当前预览，不会联网。</small>
+    <div class="flex"><button class="action push" type="button" id="cancel">取消</button><button class="action primary" type="submit">添加任务</button></div>
+  </form>
+</dialog>
+<script src="linux-desktop.js"></script>
+</body>
+</html>

@@ -1,466 +1,117 @@
-<!DOCTYPE html>
-<html lang="zh-CN" data-theme="warm" data-mode="light">
+<!doctype html>
+<html lang="zh-CN" data-mode="light">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Falcon · OpenWrt LuCI 设计原型</title>
-<!--
-  Design prototype for the Falcon LuCI app (packaging/openwrt/).
-
-  This page reproduces the two real screens that the shipped luci-app-falcon
-  renders, using the labels, fields, defaults and behaviours taken straight
-  from the Lua sources:
-
-    · Settings page    usr/lib/lua/luci/model/cbi/falcon.lua
-    · Transfer panel   usr/lib/lua/luci/view/falcon/status.htm
-    · Menu/routing     usr/lib/lua/luci/controller/falcon.lua
-    · Service          etc/init.d/falcon (procd) + etc/config/falcon (UCI)
-
-  The LuCI framework layout (dark top bar, left menu, cbi-section fieldsets,
-  striped tables, cbi-button actions) is reproduced faithfully; the exact
-  palette comes from whichever LuCI theme the router has installed, so the
-  device frame below is drawn against the Stock/Bootstrap theme as reference.
-
-  The small "src" chips are annotations: they point at the UCI key or JSON-RPC
-  call each block is really backed by. They are not part of the shipped UI.
--->
-<style>
-  :root {
-    --window: #f6f4f1; --card: #ffffff; --card-2: #faf8f5; --border: #dcd7d1;
-    --text: #292524; --text-2: #57534e; --text-3: #a8a29e;
-    --accent: #c2410c; --accent-2: #9a3412; --accent-text: #ffffff;
-    --accent-soft: rgba(194, 65, 12, .08);
-    --ok: #15803d; --warn: #b45309; --err: #b91c1c; --info: #1d4ed8;
-    --radius: 10px;
-  }
-  :root[data-mode="dark"] {
-    --window: #16120f; --card: #221c16; --card-2: #2d2620; --border: #4e453c;
-    --text: #f7f2ec; --text-2: #bcb2a6; --text-3: #756c62;
-    --accent: #ffa07a; --accent-2: #ffb28c; --accent-text: #27140a;
-    --accent-soft: rgba(255, 160, 122, .14);
-    --ok: #34d399; --warn: #fbbf24; --err: #f87171; --info: #93c5fd;
-  }
-
-  /* ---- LuCI chrome (Stock/Bootstrap reference rendering) ---- */
-  :root {
-    --luci-topbar: #3b4148;
-    --luci-topbar-fg: #e8eaed;
-    --luci-accent: #4f8cc9;
-    --luci-side: #f2f3f5;
-    --luci-side-active: #e4e8ee;
-    --luci-page: #ffffff;
-    --luci-border: #d9dce1;
-    --luci-fg: #33383f;
-    --luci-fg-2: #6b7280;
-    --luci-btn: #f7f8fa;
-    --luci-btn-border: #c8ccd3;
-    --luci-tr-odd: #f7f9fb;
-  }
-  :root[data-mode="dark"] {
-    --luci-topbar: #22262c;
-    --luci-topbar-fg: #d7dbe0;
-    --luci-accent: #6ea8dc;
-    --luci-side: #26292e;
-    --luci-side-active: #31353c;
-    --luci-page: #1b1e22;
-    --luci-border: #363b42;
-    --luci-fg: #d7dbe0;
-    --luci-fg-2: #8d949c;
-    --luci-btn: #2c3036;
-    --luci-btn-border: #454b54;
-    --luci-tr-odd: #20242a;
-  }
-
-  * { box-sizing: border-box; }
-  body {
-    margin: 0; background: var(--window); color: var(--text);
-    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "PingFang SC", sans-serif;
-  }
-  .proto-bar {
-    position: sticky; top: 0; z-index: 40; display: flex; align-items: center; gap: 10px;
-    padding: 8px 16px; background: var(--card); border-bottom: 1px solid var(--border);
-    font-size: 12px; color: var(--text-2);
-  }
-  .proto-bar strong { color: var(--text); }
-  .proto-bar .spacer { flex: 1; }
-  .proto-bar a { color: var(--accent); text-decoration: none; }
-  .proto-bar button {
-    font: inherit; padding: 4px 10px; border-radius: 7px; cursor: pointer;
-    border: 1px solid var(--border); background: var(--card-2); color: var(--text);
-  }
-
-  /* ---- device frame ---- */
-  .device {
-    margin: 18px auto 40px; max-width: 1180px; border: 1px solid var(--border);
-    border-radius: 12px; overflow: hidden; box-shadow: 0 12px 34px rgba(0,0,0,.16);
-    background: var(--luci-page);
-  }
-  .device-top {
-    background: var(--luci-topbar); color: var(--luci-topbar-fg);
-    display: flex; align-items: center; gap: 14px; padding: 9px 14px;
-  }
-  .device-top .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; }
-  .device-top .brand svg { width: 20px; height: 20px; }
-  .device-top .title { font-size: 13px; color: #b9bfc7; }
-  .device-top .right { margin-left: auto; display: flex; gap: 12px; font-size: 12px; color: #9aa1a9; }
-  .device-top .right span { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 18px; }
-  .device-body { display: grid; grid-template-columns: 210px 1fr; min-height: 560px; }
-
-  .luci-side { background: var(--luci-side); border-right: 1px solid var(--luci-border); padding: 10px 0; font-size: 13px; }
-  .luci-side .node { padding: 7px 14px; color: var(--luci-fg); cursor: default; }
-  .luci-side .node.parent { font-weight: 600; }
-  .luci-side .node.parent::after { content: " ▾"; color: var(--luci-fg-2); }
-  .luci-side .child { padding: 6px 14px 6px 26px; color: var(--luci-fg-2); }
-  .luci-side .child.active { background: var(--luci-side-active); color: var(--luci-accent); font-weight: 600; box-shadow: inset 3px 0 0 var(--luci-accent); }
-  .luci-side .sep { height: 1px; background: var(--luci-border); margin: 10px 0; }
-
-  .luci-main { padding: 16px 22px 26px; background: var(--luci-page); color: var(--luci-fg); }
-  .luci-main h2 { font-size: 21px; margin: 0 0 4px; font-weight: 400; }
-  .luci-main .note { color: var(--luci-fg-2); font-size: 12px; margin: 0 0 16px; }
-  fieldset.cbi-section { border: 1px solid var(--luci-border); border-radius: 4px; margin: 0 0 16px; padding: 0; }
-  fieldset.cbi-section > legend { font-weight: 600; font-size: 14px; padding: 0 6px; margin-left: 6px; }
-  .cbi-body { padding: 6px 14px 14px; }
-
-  .row { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px dashed var(--luci-border); }
-  .row:last-child { border-bottom: 0; }
-  .row label { flex: 0 0 220px; font-size: 13px; color: var(--luci-fg); }
-  .row .desc { flex: 1 1 auto; color: var(--luci-fg-2); font-size: 12px; }
-  .row .ctrl { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; }
-  .row select, .row input[type=text], .row input[type=number] {
-    font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--luci-btn-border);
-    border-radius: 3px; background: var(--luci-btn); color: var(--luci-fg); min-width: 190px;
-  }
-  .row input[type=password] { min-width: 190px; }
-  .row input[type=checkbox] { width: 16px; height: 16px; }
-  .cbi-button {
-    font: inherit; font-size: 13px; padding: 6px 14px; border-radius: 3px; cursor: pointer;
-    border: 1px solid var(--luci-btn-border); background: var(--luci-btn); color: var(--luci-fg);
-  }
-  .cbi-button-apply { background: var(--luci-accent); border-color: var(--luci-accent); color: #fff; font-weight: 600; }
-  .cbi-button-action { padding: 4px 10px; font-size: 12px; }
-  .cbi-actions { display: flex; gap: 8px; align-items: center; padding: 12px 14px; border-top: 1px solid var(--luci-border); }
-  .cbi-actions .hint { color: var(--luci-fg-2); font-size: 12px; margin-left: auto; }
-
-  table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  table.table th { text-align: left; font-weight: 600; color: var(--luci-fg); border-bottom: 2px solid var(--luci-border); padding: 8px; }
-  table.table td { padding: 8px; border-bottom: 1px solid var(--luci-border); vertical-align: middle; }
-  table.table tbody tr:nth-child(odd) { background: var(--luci-tr-odd); }
-  .muted { color: var(--luci-fg-2); }
-  .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .err { color: #d64545; }
-  pre.log { margin: 0; padding: 10px 12px; background: var(--luci-tr-odd); border-radius: 3px;
-            font: 12px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-            color: var(--luci-fg); white-space: pre-wrap; max-height: 260px; overflow: auto; }
-  .progress { display: inline-block; vertical-align: middle; width: 130px; height: 6px; border-radius: 3px;
-              background: var(--luci-border); margin-right: 8px; overflow: hidden; }
-  .progress > i { display: block; height: 100%; background: var(--luci-accent); }
-
-  .src {
-    display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 999px;
-    font: 600 10px/1.7 ui-monospace, SFMono-Regular, Menlo, monospace;
-    color: var(--accent-2); background: var(--accent-soft); border: 1px solid var(--border);
-    vertical-align: middle; white-space: nowrap;
-  }
-  .legend { font-size: 12px; color: var(--text-2); max-width: 1180px; margin: 0 auto; padding: 0 16px; }
-  .legend code { background: var(--card-2); border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; font-size: 11px; }
-  .screen { display: none; }
-  .screen.active { display: block; }
-  @media (max-width: 860px) { .device-body { grid-template-columns: 1fr; } .luci-side { display: none; } }
-</style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenWrt · Falcon 下载</title>
+<link rel="stylesheet" href="platform.css">
+<link rel="stylesheet" href="openwrt.css">
 </head>
 <body>
-
-<div class="proto-bar">
-  <strong>OpenWrt · Falcon LuCI 设计原型</strong>
-  <span>复刻 <code>packaging/openwrt/</code> 的真实界面：CBI 设置页 + 传输面板</span>
-  <span class="spacer"></span>
-  <button id="mode-btn">切换深浅色</button>
-</div>
-
-<div class="device">
-  <div class="device-top">
-    <div class="brand">
-      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 3h13l3 3v15H4z" stroke="currentColor" stroke-width="1.6"/><path d="M8 9h8M8 13h8M8 17h5" stroke="currentColor" stroke-width="1.6"/></svg>
-      <span>OpenWrt</span>
-    </div>
-    <div class="title" id="crumb">系统 → 服务 → Falcon 下载</div>
-    <div class="right"><span title="搜索">⌕</span><span title="帮助">?</span><span title="退出">⏻</span></div>
+<!-- Offline proposal for packaging/openwrt/usr/lib/lua/luci/{controller,model/cbi,view}/falcon.
+     No requests, credentials, persistent settings or filesystem operations. -->
+<header class="review">
+  <strong>Falcon · OpenWrt 原型</strong><span class="muted">本地模拟，不连接路由器</span>
+  <label class="push">预览场景<select id="scenario"><option value="running">正常运行</option><option value="stopped">服务停用</option><option value="error">RPC 连接失败</option><option value="empty">空队列</option></select></label>
+  <button id="mode-btn">切换深色</button>
+</header>
+<div class="luci"><div class="frame flex">
+  <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M5 6v12M27 6v12M5 16h22q3 0 3 3v6H2v-6q0-3 3-3Z" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/><path d="M7 21h3m3 0h3m3 0h3" stroke="currentColor" stroke-width="2"/></svg>
+  <strong>OpenWrt</strong><span>LuCI</span><span class="crumb">服务　 /　 Falcon 下载</span>
+  <span class="push" id="host">路由器 · OpenWrt</span>
+</div></div>
+<main class="frame">
+  <div class="heading flex">
+    <img src="falcon.svg" width="40" height="40" alt="">
+    <h1>Falcon 下载</h1>
+    <span id="service" role="status"></span>
+    <button class="action primary push" id="newTask">＋ 新建任务</button>
   </div>
-
-  <div class="device-body">
-    <nav class="luci-side">
-      <div class="node parent">系统</div>
-      <div class="child">系统</div>
-      <div class="child">管理权</div>
-      <div class="node parent">网络</div>
-      <div class="child">接口</div>
-      <div class="child">无线</div>
-      <div class="node parent">服务</div>
-      <div class="child">网络共享</div>
-      <div class="child active" id="nav-settings">Falcon 下载</div>
-      <div class="child active" id="nav-panel">传输面板</div>
-      <div class="sep"></div>
-      <div class="node parent">状态</div>
-      <div class="child">概览</div>
-    </nav>
-
-    <div class="luci-main">
-      <!-- ============== SCREEN 1 · 设置页 (model/cbi/falcon.lua) ============== -->
-      <section class="screen active" id="screen-settings">
-        <h2>Falcon 下载</h2>
-        <p class="note">Falcon 是一个多协议下载引擎（HTTP/FTP/SFTP/WebDAV/Metalink），提供 Falcon JSON-RPC 接口。保存并应用后服务自动重启。</p>
-
-        <fieldset class="cbi-section">
-          <legend>服务设置</legend>
-          <div class="cbi-body">
-            <div class="row">
-              <label>启用服务</label>
-              <span class="desc">禁用即停止后台进程，配置保留。</span>
-              <span class="ctrl"><input type="checkbox" checked><span class="src">UCI falcon.falcon.enabled</span></span>
-            </div>
-            <div class="row">
-              <label>RPC 监听地址</label>
-              <span class="desc">开放到局域网即允许其他设备访问 JSON-RPC 端口。</span>
-              <span class="ctrl">
-                <select>
-                  <option selected>仅本机 (127.0.0.1)</option>
-                  <option>局域网 (0.0.0.0)</option>
-                  <option>全部 (IPv6 + IPv4)</option>
-                </select>
-                <span class="src">rpc_listen_host</span>
-              </span>
-            </div>
-            <div class="row">
-              <label>RPC 端口</label><span class="desc"></span>
-              <span class="ctrl"><input type="text" value="6800"><span class="src">rpc_port</span></span>
-            </div>
-            <div class="row">
-              <label>RPC 密钥</label>
-              <span class="desc">留空 = 不鉴权（仅建议本机监听时使用）。密码输入框不回显已保存值；保存时留空则清除已有密钥。</span>
-              <span class="ctrl"><input type="password" placeholder="留空表示清除已保存的密钥"><span class="src">rpc_secret (password)</span></span>
-            </div>
-            <div class="row">
-              <label>允许跨域访问</label>
-              <span class="desc">允许任意 Origin 的 Web 页面调用 RPC。</span>
-              <span class="ctrl"><input type="checkbox"><span class="src">allow_origin_all</span></span>
-            </div>
-            <div class="row">
-              <label>下载目录</label>
-              <span class="desc">新任务的默认保存目录（按任务传给 falcon.task.create 的 dir 选项，目录不存在时会自动创建）。路由器 /var 是内存盘，不要放在那里。</span>
-              <span class="ctrl"><input type="text" value="/mnt/downloads"><span class="src">download_dir</span></span>
-            </div>
-            <div class="row">
-              <label>任务数据库路径</label>
-              <span class="desc">任务状态持久化（SQLite），需在可写且掉电不丢的分区。</span>
-              <span class="ctrl"><input type="text" value="/etc/falcon/tasks.db"><span class="src">task_db_path</span></span>
-            </div>
-            <div class="row">
-              <label>并发任务数</label><span class="desc"></span>
-              <span class="ctrl"><input type="number" value="5" min="1"><span class="src">max_concurrent</span></span>
-            </div>
-            <div class="row">
-              <label>全局下载限速（字节/秒）</label>
-              <span class="desc">0 = 不限速。</span>
-              <span class="ctrl"><input type="number" value="0" min="0"><span class="src">speed_limit</span></span>
-            </div>
-            <div class="row">
-              <label>启用 MCP 端点</label>
-              <span class="desc">AI 宿主（Claude Desktop 等）可通过 /mcp 端点驱动下载。</span>
-              <span class="ctrl"><input type="checkbox"><span class="src">mcp_enabled</span></span>
-            </div>
-            <div class="row">
-              <label>日志文件</label>
-              <span class="desc">留空则输出到系统日志（状态页的“最近日志”读 logread）；指定文件后日志不再进 syslog。</span>
-              <span class="ctrl"><input type="text" value="" placeholder="留空 = 系统日志"><span class="src">log_file</span></span>
-            </div>
-          </div>
-          <div class="cbi-actions">
-            <button class="cbi-button cbi-button-apply" type="button">保存并应用</button>
-            <button class="cbi-button" type="button">保存</button>
-            <button class="cbi-button" type="button">复位</button>
-            <span class="hint">保存并应用会重启 falcon 服务（procd restart）</span>
-          </div>
-        </fieldset>
-      </section>
-
-      <!-- ============== SCREEN 2 · 传输面板 (view/falcon/status.htm) ============== -->
-      <section class="screen" id="screen-panel">
-        <h2>Falcon 传输面板</h2>
-        <p class="note">每 5 秒刷新一次：<code>admin/services/falcon/api/status</code> 汇总服务状态、全局统计与活动任务。</p>
-
-        <div style="margin-bottom:12px">
-          <span id="fsvc" style="font-weight:bold">服务运行中</span>
-          <span id="fglob" class="muted" style="margin-left:14px">全局: ↓1.20 MB/s ↑0 · 活动 2 / 等待 1 / 已完成 3</span>
+  <nav class="flex" aria-label="Falcon 功能">
+    <button data-page="panel" id="nav-panel">传输面板</button>
+    <button data-page="settings" id="nav-settings">服务设置<span id="pending" hidden></span></button>
+    <button data-page="logs">运行日志</button>
+    <button class="refresh push" id="refresh">↻ 刷新</button>
+  </nav>
+  <div id="notice" class="flex" role="status" hidden><span></span><button class="action push" id="recover"></button></div>
+  <section id="screen-panel">
+    <div class="stats">
+      <div><span>下载速度</span><b id="down"></b></div>
+      <div><span>上传速度</span><b id="up"></b></div>
+      <div><span>活动 / 等待</span><b id="counts"></b></div>
+      <div><span>累计停止</span><b id="stopped"></b></div>
+    </div>
+    <div class="surface">
+      <div class="toolbar flex">
+        <h2>任务列表</h2>
+        <div class="filters flex" aria-label="筛选任务">
+          <button data-filter="all">全部</button><button data-filter="active">下载中</button><button data-filter="waiting">等待中</button><button data-filter="paused">已暂停</button>
         </div>
-        <p id="ferr" class="err" style="margin:0 0 12px"></p>
-
-        <fieldset class="cbi-section" id="faddcard">
-          <legend>添加下载</legend>
-          <div class="cbi-body">
-            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-              <input type="text" id="furl" style="flex:1;min-width:20em"
-                     placeholder="http:// https://  ftp:// sftp:// magnet:">
-              <input type="text" id="fout" style="width:14em" placeholder="文件名（可选）">
-              <button type="button" class="cbi-button cbi-button-apply" id="fadd">添加任务</button>
-              <span class="src">POST api/add → falcon.task.create</span>
-            </div>
-            <p id="faddmsg" class="muted" style="margin:8px 0 0">已添加任务 3f2c…</p>
-          </div>
-        </fieldset>
-
-        <fieldset class="cbi-section">
-          <legend>任务列表</legend>
-          <div class="cbi-body">
-            <table class="table" id="ftasks">
-              <thead><tr>
-                <th>名称</th><th style="width:9em">进度</th><th style="width:9em">速度</th>
-                <th style="width:6em">状态</th><th style="width:11em">操作</th>
-              </tr></thead>
-              <tbody id="ftbody"></tbody>
-            </table>
-            <p id="fempty" class="muted" style="margin:8px 0 0">没有传输任务</p>
-            <p class="muted" style="margin:6px 0 0;font-size:12px">
-              列表来自 <code>falcon.task.active</code> + <code>falcon.task.waiting</code>；已完成任务不在其中（终态只留在任务数据库，需桌面端查看）。
-            </p>
-          </div>
-        </fieldset>
-
-        <fieldset class="cbi-section">
-          <legend>最近日志</legend>
-          <div class="cbi-body">
-            <pre class="log" id="flog">Jan 12 09:41:13 openwrt falcon-daemon[2147]: [INFO] task 3f2c9a1e started url=https://example.com/ubuntu-24.04.iso
-Jan 12 09:41:19 openwrt falcon-daemon[2147]: [INFO] task 3f2c9a1e speed=1.20 MB/s (6 segments)
-Jan 12 09:41:25 openwrt falcon-daemon[2147]: [WARN] segment 4 retrying (timeout, attempt 2/5)
-Jan 12 09:41:31 openwrt falcon-daemon[2147]: [INFO] task 7b81d0f4 started url=https://example.com/falcon-cli-macos.tar.xz
-Jan 12 09:41:36 openwrt falcon-daemon[2147]: [INFO] task 9a04e2c7 started url=ftp://ftp.example.org/releases/falcon.tar.gz
-Jan 12 09:41:41 openwrt falcon-daemon[2147]: [WARN] magnet link requires BT support (bittorrent disabled in this build)</pre>
-            <span class="src" style="margin-left:0">logread -e falcon | tail -n 25</span>
-          </div>
-        </fieldset>
-      </section>
+        <input type="search" id="search" aria-label="搜索文件名" placeholder="搜索文件名" class="push">
+      </div>
+      <div class="grid labels"><span>文件名</span><span>下载进度</span><span>下载 / 上传</span><span>状态</span><span>操作</span></div>
+      <div id="tasks"></div>
+      <div class="blank" id="empty" hidden><h2></h2><p></p><button class="action"></button></div>
+      <div class="path flex"><span>新任务保存到</span><code id="directory"></code><button class="link push" id="changePath">更改目录</button></div>
     </div>
-  </div>
-</div>
-
-<p class="legend">
-  真实界面由 <code>luci-app-falcon</code> 提供，左侧菜单「系统 → 服务 → Falcon 下载」进入设置页，二级页「传输面板」查看任务。
-  本页复刻的是 LuCI 框架布局（顶栏 + 左侧菜单 + CBI 设置区 + 表格）；配色取自 Stock/Bootstrap 主题作参照，实际颜色随路由上安装的 LuCI 主题（Stock / Argon / iStore 等）变化。
-  标注中的 <code>UCI …</code> 对应 <code>etc/config/falcon</code> 配置项，<code>falcon.task.*</code> 对应守护进程 JSON-RPC 方法。
-</p>
-
-<script>
-(function () {
-  "use strict";
-
-  // ---- theme toggle ----
-  var modeBtn = document.getElementById("mode-btn");
-  modeBtn.addEventListener("click", function () {
-    var root = document.documentElement;
-    root.setAttribute("data-mode", root.getAttribute("data-mode") === "dark" ? "light" : "dark");
-  });
-
-  // ---- the two LuCI screens ----
-  var navSettings = document.getElementById("nav-settings");
-  var navPanel = document.getElementById("nav-panel");
-  var crumb = document.getElementById("crumb");
-
-  function show(which) {
-    var settings = which === "settings";
-    document.getElementById("screen-settings").classList.toggle("active", settings);
-    document.getElementById("screen-panel").classList.toggle("active", !settings);
-    navSettings.classList.toggle("active", settings);
-    navPanel.classList.toggle("active", !settings);
-    crumb.textContent = settings ? "系统 → 服务 → Falcon 下载" : "系统 → 服务 → Falcon 下载 → 传输面板";
-  }
-  navSettings.addEventListener("click", function () { show("settings"); });
-  navPanel.addEventListener("click", function () { show("panel"); });
-
-  // ---- transfer panel rows (mirrors renderRow() in status.htm) ----
-  var tasks = [
-    { gid: "3f2c9a1e", name: "ubuntu-24.04-desktop-amd64.iso", status: "active",
-      completed: 734003200, total: 1819043840, speed: 1258291 },
-    { gid: "7b81d0f4", name: "falcon-cli-macos.tar.xz", status: "active",
-      completed: 5242880, total: 7340032, speed: 524288 },
-    { gid: "9a04e2c7", name: "falcon.tar.gz", status: "waiting",
-      completed: 0, total: 20971520, speed: 0 }
-  ];
-
-  function fmtBytes(n) {
-    if (!n || n <= 0) return "0";
-    var u = ["B", "KB", "MB", "GB", "TB"], i = 0;
-    while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
-    return (i === 0 ? n : n.toFixed(1)) + " " + u[i];
-  }
-  function fmtSpeed(n) { return n > 0 ? fmtBytes(n) + "/s" : "—"; }
-  function fmtPct(done, total) {
-    if (!total || total <= 0) return "—";
-    return (100 * done / total).toFixed(1) + "%";
-  }
-  function statusLabel(s) {
-    return { active: "下载中", waiting: "已暂停", paused: "已暂停",
-             complete: "已完成", error: "已失败" }[s] || s;
-  }
-  function btn(label, op) {
-    var b = document.createElement("button");
-    b.className = "cbi-button cbi-button-action";
-    b.type = "button";
-    b.textContent = label;
-    b.addEventListener("click", function () { control(op, this, b); });
-    return b;
-  }
-
-  var tbody = document.getElementById("ftbody");
-  tasks.forEach(function (t) {
-    var tr = document.createElement("tr");
-
-    var tdName = document.createElement("td");
-    tdName.textContent = t.name;
-    tdName.title = t.gid;
-    tr.appendChild(tdName);
-
-    var tdProg = document.createElement("td");
-    tdProg.className = "num";
-    var bar = document.createElement("span");
-    bar.className = "progress";
-    var fill = document.createElement("i");
-    fill.style.width = (t.total ? (100 * t.completed / t.total) : 0) + "%";
-    bar.appendChild(fill);
-    tdProg.appendChild(bar);
-    tdProg.appendChild(document.createTextNode(
-      fmtPct(t.completed, t.total) + " (" + fmtBytes(t.completed) + " / " + fmtBytes(t.total) + ")"));
-    tr.appendChild(tdProg);
-
-    var tdSpd = document.createElement("td");
-    tdSpd.className = "num";
-    tdSpd.textContent = (t.speed > 0 ? fmtSpeed(t.speed) + " ↑" + fmtSpeed(0) : "—");
-    tr.appendChild(tdSpd);
-
-    var tdSt = document.createElement("td");
-    tdSt.textContent = statusLabel(t.status);
-    tr.appendChild(tdSt);
-
-    var tdOp = document.createElement("td");
-    var paused = (t.status === "waiting" || t.status === "paused");
-    tdOp.appendChild(btn(paused ? "继续" : "暂停", paused ? "unpause" : "pause"));
-    tdOp.appendChild(document.createTextNode(" "));
-    tdOp.appendChild(btn("删除", "remove"));
-    tr.appendChild(tdOp);
-
-    tbody.appendChild(tr);
-  });
-  document.getElementById("fempty").style.display = tasks.length ? "none" : "";
-
-  // pause / unpause / remove on one task (POST api/control)
-  function control(op, el) {
-    el.disabled = true;
-    el.textContent = op === "remove" ? "删除中…" : "处理中…";
-  }
-
-  document.getElementById("fadd").addEventListener("click", function () {
-    document.getElementById("faddmsg").textContent = "已添加任务（演示）：" +
-      document.getElementById("furl").value;
-  });
-})();
-</script>
+    <p class="foot">等待数包含已暂停任务。累计停止包括完成、取消和失败的任务。</p>
+  </section>
+  <section id="screen-settings" hidden>
+    <form id="settings" autocomplete="off">
+      <div class="config-grid">
+        <div>
+          <fieldset class="surface"><legend>服务与存储</legend>
+            <label class="toggle">启用服务<input type="checkbox" name="enabled"></label>
+            <label>下载目录<input name="download_dir" required pattern="/.*"><small>用于新任务，建议选择已挂载的持久存储。</small></label>
+            <label>任务数据库路径<input name="task_db_path" required pattern="/.+"><small>选择可写、断电后仍保留的目录。</small></label>
+            <label>日志文件<input name="log_file" placeholder="留空使用系统日志" pattern="/.+"><small>指定文件后，系统日志页不会收到新的服务日志。</small></label>
+            <p id="pathWarning" class="warning" hidden>当前路径可能位于内存盘，重启后文件可能丢失。</p>
+          </fieldset>
+          <fieldset class="surface"><legend>传输限制</legend>
+            <div class="fields">
+              <label>并发任务数<input type="number" min="0" step="1" required name="max_concurrent"></label>
+              <label>全局下载限速（字节/秒）<input type="number" min="0" step="1" required name="speed_limit"><small>0 表示不限速</small></label>
+            </div>
+          </fieldset>
+        </div>
+        <fieldset class="surface"><legend>连接与访问</legend>
+          <label>RPC 监听地址<select name="rpc_listen_host"><option value="127.0.0.1">仅本机 · 127.0.0.1</option><option value="0.0.0.0">全部 IPv4 接口 · 0.0.0.0</option><option value="::">IPv6 通配地址 · ::</option></select></label>
+          <label>RPC 端口<input name="rpc_port" type="number" min="1" max="65535" step="1" required></label>
+          <label>RPC 密钥<input name="rpc_secret" type="password" placeholder="仅用于模拟，请勿填写真实密钥" autocomplete="new-password"><small id="keyHelp"></small></label>
+          <p id="keyWarning" class="warning" hidden>监听外部接口且未设置密钥，请核对访问范围。</p>
+          <label class="toggle">允许任意来源跨域访问<input type="checkbox" name="allow_origin_all"></label>
+          <small>允许任意来源的网页向 RPC 接口发送跨域请求。</small>
+          <label class="toggle">启用 MCP 端点<input type="checkbox" name="mcp_enabled"></label>
+          <small>供外部 AI 客户端使用，访问路径为 /mcp。</small>
+        </fieldset>
+      </div>
+      <div class="savebar flex">
+        <span id="changes" role="status"></span>
+        <button type="button" class="action push" id="reset">复位</button>
+        <button type="button" class="action" id="save">保存</button>
+        <button type="submit" class="action primary" id="apply">保存并应用</button>
+      </div>
+    </form>
+  </section>
+  <section id="screen-logs" class="surface" hidden>
+    <div class="toolbar flex"><h2>最近日志</h2><small>系统日志 · 最近 25 条</small><input class="push" id="logSearch" type="search" placeholder="筛选日志" aria-label="筛选日志"></div>
+    <p class="warning" hidden id="logWarning"></p>
+    <pre id="logs" tabindex="0"></pre>
+  </section>
+  <div class="sync flex"><span id="lastRefresh"></span><label class="flex push"><input type="checkbox" id="poll" checked>每 5 秒刷新</label></div>
+</main>
+<dialog id="addDialog">
+  <form id="fadd">
+    <h2>新建任务</h2>
+    <label>下载链接<input type="text" id="furl" required maxlength="2048" autocomplete="off" placeholder="https://、ftp://、sftp:// 或 magnet:"></label>
+    <label>文件名（可选）<input id="fout" maxlength="255" placeholder="默认使用原文件名"></label>
+    <p class="muted">保存到 <code id="targetPath"></code></p>
+    <div class="flex"><button type="button" class="action push" id="cancelAdd">取消</button><button class="action primary" type="submit">添加任务</button></div>
+  </form>
+</dialog>
+<dialog id="confirm">
+  <form method="dialog"><h2></h2><p></p><div class="flex"><button class="action push" value="cancel">取消</button><button class="action primary" value="yes"></button></div></form>
+</dialog>
+<script src="openwrt.js"></script>
 </body>
 </html>

@@ -112,6 +112,7 @@
   }
   function syncCompleted(row) {
     const cell=$('[data-seed="'+row.id+'"]');
+    if(!cell)return; // A local seed can exist without a visible download history entry.
     const label=row.result?(row.result==='未做种'?'开始做种':'重新做种'):row.paused?'继续做种':row.live?'做种中':'等待连接';
     const button=action(label,()=>{
       if(row.result) return start(row);
