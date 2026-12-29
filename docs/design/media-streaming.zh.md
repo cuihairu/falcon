@@ -174,4 +174,10 @@
 
 验证：`libs/media/tests/unit/media_quota_manager_test.cpp` 8/8（容量记账、空间不足零副作用明确返回、LRU 淘汰与 touch 排序、离线固定不被淘汰并报告固定阻塞量、解除固定后可淘汰、非法请求零副作用、显式 LRU 淘汰保护固定项、容量收缩尊重固定下限），媒体开启构建 `MED-001..MED-014` 标签 108/108 通过。诚实边界：本组件是缓存配额裁决原语，尚未接入 `IndexedByteCache` 的真实磁盘容量探测与淘汰回调（属后续集成范围）。
 
+## MED-015 凭据无关的播放遥测（2026-12-30）
+
+`falcon/media/playback_telemetry.hpp` 新增 `MediaPlaybackTelemetry` 与 `MediaPlaybackMetrics`：记录首帧耗时 `first_frame_ms`、重缓冲 `rebuffer_count`/`total_ms`/`max_ms`、跳转 `seek_count`/`total_ms`/`max_ms`、按 `ChunkSourceKind` 统计的缓存命中字节、回源字节、Swarm 字节、缓存未命中字节、`origin_fallback_count` 与 `cache_hit_ratio()`。接口只接受数值时长/字节与受约束的 `ChunkSourceKind` 枚举，不接受 URL、请求头或任意字符串；`export_json()` 输出固定数值模式，并在检测到 `token`/`password`/`authorization`/`cookie`/`bearer`/`http(s)://` 等凭据类文本时返回空串（fail closed）。
+
+验证：`libs/media/tests/unit/playback_telemetry_test.cpp` 7/7（首帧与重置、重缓冲、跳转、回源与命中比、空指标、纯数值 JSON 导出与凭据扫描、凭据检测正反例），媒体开启构建 `MED-001..MED-015` 标签 115/115 通过。诚实边界：凭据防护基于禁止自由文本输入与关键字 fail-closed 扫描，不替代完整日志脱敏审计；真实播放器与网络事件源接入仍属后续集成范围。
+
 执行状态见[媒体专项](../../todo.md#媒体与内容分发规划)。最小验证以获准的普通 HTTP 点播文件为范围，直播、系统后台传输和跨应用共享分别验收。

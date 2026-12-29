@@ -16,6 +16,7 @@ add_library(falcon_media
     src/media_quota_manager.cpp
     src/playback_policy.cpp
     src/playback_scheduler.cpp
+    src/playback_telemetry.cpp
     src/random_access_reader.cpp
     src/seek_prefetch_coordinator.cpp
     src/source_arbiter.cpp
@@ -186,6 +187,15 @@ if(FALCON_BUILD_TESTS)
         )
         target_compile_features(falcon_media_quota_tests PRIVATE cxx_std_17)
         gtest_discover_tests(falcon_media_quota_tests PROPERTIES LABELS MED-014)
+
+        add_executable(falcon_media_telemetry_tests
+            tests/unit/playback_telemetry_test.cpp
+        )
+        target_link_libraries(falcon_media_telemetry_tests
+            PRIVATE falcon_media GTest::gtest_main
+        )
+        target_compile_features(falcon_media_telemetry_tests PRIVATE cxx_std_17)
+        gtest_discover_tests(falcon_media_telemetry_tests PROPERTIES LABELS MED-015)
 
         if(TARGET falcon_media_swarm_client)
             add_executable(falcon_media_swarm_client_tests
