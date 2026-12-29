@@ -34,7 +34,10 @@ endif()
 # MED-008: standalone Swarm client for independent media hosts. No daemon,
 # rendezvous server, WebSocket protocol or Qt dependency.
 if(OpenSSL_FOUND AND TARGET OpenSSL::Crypto AND nlohmann_json_FOUND)
-    set(_media_swarm_sources src/media_swarm_client.cpp)
+    set(_media_swarm_sources
+        src/media_swarm_client.cpp
+        src/partial_share_manager.cpp
+    )
     if(TARGET CURL::libcurl)
         list(APPEND _media_swarm_sources src/media_swarm_curl_transport.cpp)
     endif()
@@ -150,6 +153,15 @@ if(FALCON_BUILD_TESTS)
             )
             target_compile_features(falcon_media_swarm_client_tests PRIVATE cxx_std_17)
             gtest_discover_tests(falcon_media_swarm_client_tests PROPERTIES LABELS MED-008)
+
+            add_executable(falcon_media_partial_share_tests
+                tests/unit/partial_share_manager_test.cpp
+            )
+            target_link_libraries(falcon_media_partial_share_tests
+                PRIVATE falcon_media_swarm_client GTest::gtest_main
+            )
+            target_compile_features(falcon_media_partial_share_tests PRIVATE cxx_std_17)
+            gtest_discover_tests(falcon_media_partial_share_tests PROPERTIES LABELS MED-009)
         endif()
     endif()
 endif()

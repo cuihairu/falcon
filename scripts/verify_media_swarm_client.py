@@ -29,6 +29,8 @@ SWARM_FILES = (
     "libs/media/src/media_swarm_client.cpp",
     "libs/media/include/falcon/media/media_swarm_transport.hpp",
     "libs/media/src/media_swarm_curl_transport.cpp",
+    "libs/media/include/falcon/media/partial_share_manager.hpp",
+    "libs/media/src/partial_share_manager.cpp",
 )
 FORBIDDEN_TOKENS = (
     "falcon/daemon/", "falcon/http/", "falcon/rpc/", "falcon/drives/",
@@ -55,9 +57,12 @@ if(MSVC)
 endif()
 """
 
-CONSUMER_CPP = r"""#include <falcon/media/content_manifest.hpp>
+CONSUMER_CPP = r"""#include <falcon/media/chunk_verifier.hpp>
+#include <falcon/media/content_manifest.hpp>
+#include <falcon/media/media_access_policy.hpp>
 #include <falcon/media/media_swarm_client.hpp>
 #include <falcon/media/media_swarm_transport.hpp>
+#include <falcon/media/partial_share_manager.hpp>
 #include <iostream>
 #include <string>
 
@@ -73,7 +78,8 @@ int main(int argc, char** argv) {
     if (!client.register_session().ok()) return 4;
     if (client.session() != "s-standalone") return 5;
 
-    const std::string digest(64, 'a');
+    const std::string digest =
+        "88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589";
     nlohmann::json result;
     if (!client.query_sources(digest, &result).ok()) return 6;
 
@@ -106,11 +112,38 @@ int main(int argc, char** argv) {
     result = nlohmann::json::object();
     if (!client.retract_chunk(digest, &result).ok()) return 13;
     if (result.value("removed", 0) != 1) return 14;
-    if (!client.heartbeat().ok()) return 15;
-    if (!client.unsubscribe().ok()) return 16;
-    if (!client.session().empty()) return 17;
+
+    // MED-009: verified + authorized partial range, retracted on eviction.
+    // Only chunk 0 of the 8-byte manifest is verified/announced: a partial range.
+    const ContentManifest partial = manifest;
+    ChunkVerifier verifier({"origin"});
+    ChunkSubmission submission;
+    submission.content_id = partial.content_id;
+    submission.version = partial.version;
+    submission.chunk_index = 0;
+    submission.offset = 0;
+    submission.source_id = "origin";
+    submission.bytes = {'a', 'b', 'c', 'd'};
+    if (!verifier.submit(partial, submission, kNow).ok()) return 15;
+    MediaAccessRegistry access;
+    const MediaIdentity media_identity{"tenant", "account", "app"};
+    if (!access.grant(media_identity,
+                      {"standalone-content", true, false, true,
+                       partial.expires_at_epoch})) return 16;
+    PartialShareManager manager(client);
+    const auto decision = manager.announce_range(partial, 0, media_identity,
+                                                 verifier, access, kNow);
+    if (!decision.ok()) return 17;
+    if (manager.evict_oldest(1) != 1) return 18;
+    if (!manager.active_ranges().empty()) return 19;
+    if (manager.retracted_count() != 1) return 20;
+
+    if (!client.heartbeat().ok()) return 21;
+    if (!client.unsubscribe().ok()) return 22;
+    if (!client.session().empty()) return 23;
     std::cout << "{\"registered\":true,\"denied_without_rpc\":" << denied
-              << ",\"announce_accepted\":1,\"retracted\":1,\"session_cleared\":true}\n";
+              << ",\"announce_accepted\":1,\"retracted\":1,"
+              << "\"partial_share_evicted\":1,\"session_cleared\":true}\n";
     return 0;
 }
 """
@@ -252,6 +285,8 @@ def check_repo(repo: Path) -> list[str]:
         errors.append("falcon_media_swarm_client target missing")
     if "LABELS MED-008" not in media_cmake:
         errors.append("MED-008 GTest target missing")
+    if "LABELS MED-009" not in media_cmake:
+        errors.append("MED-009 GTest target missing")
 
     wire_header = (repo / "apps/swarmd/src/common/swarm_protocol.hpp").read_text(
         encoding="utf-8")
@@ -353,6 +388,7 @@ def runtime(repo: Path, install_prefix: Path, build_dir: Path,
         expected_methods = [
             "falcon.swarm.register", "falcon.swarm.register",
             "falcon.swarm.query", "falcon.swarm.announce",
+            "falcon.swarm.retract", "falcon.swarm.announce",
             "falcon.swarm.retract", "falcon.swarm.heartbeat",
             "falcon.swarm.unsubscribe",
         ]
@@ -362,6 +398,7 @@ def runtime(repo: Path, install_prefix: Path, build_dir: Path,
             f"calls={observed_methods} failures={RendezvousMock.failures}")
         assert summary == {"registered": True, "denied_without_rpc": 4,
                            "announce_accepted": 1, "retracted": 1,
+                           "partial_share_evicted": 1,
                            "session_cleared": True}, summary
         assert observed_methods == expected_methods, observed_methods
         assert RendezvousMock.failures == [], RendezvousMock.failures
@@ -372,8 +409,9 @@ def runtime(repo: Path, install_prefix: Path, build_dir: Path,
     finally:
         server.shutdown()
         server.server_close()
-    print("MED-008 standalone host runtime: clean "
-          "(7 RPC calls, 4 gated without RPC, Ed25519 verified, link closure clean)")
+    print("MED-008/009 standalone host runtime: clean "
+          "(9 RPC calls, 4 gated without RPC, partial-share eviction retracted, "
+          "Ed25519 verified, link closure clean)")
     return 0
 
 

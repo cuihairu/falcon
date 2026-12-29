@@ -45,7 +45,7 @@
 | MED-006 | P0 | 按播放截止时间调度，后台下载并发时测量首帧和卡顿。**已交付（2026-12-29）**：`PlaybackDeadlineScheduler` 与 7 项模拟并发压力单测，见下文「MED-006 截止时间调度与遥测」。 |
 | MED-007 | P0 | 账号与应用隔离，拒绝未获授权的读取及上传。**已交付（2026-12-29）**：`MediaAccessRegistry` 与 7 项隔离单测，见下文「MED-007 账号与应用隔离」。 |
 | MED-008 | P1 | 提取 Swarm 客户端，独立宿主无须嵌入 Daemon。**已交付（2026-12-30）**：独立目标 `Falcon::media_swarm_client`、注入式传输与可选 libcurl 传输、真 Ed25519 验签回环验收，见下文「MED-008 独立 Swarm 客户端」。 |
-| MED-009 | P1 | 仅共享已验证且获准的部分区间，淘汰时撤回公告。 |
+| MED-009 | P1 | 仅共享已验证且获准的部分区间，淘汰时撤回公告。**已交付（2026-12-30）**：`PartialShareManager` 与 6 项闸门/撤回单测，见下文「MED-009 部分区间共享与撤回」。 |
 | MED-010 | P1 | CDN、源站及节点选择，慢节点或断线时验证回源。 |
 | MED-011 | P1 | 连续跳转及预取取消，迟到回调不能错位。 |
 | MED-012 | P1 | 回环代理验证 HEAD、Range、206、416 及会话过期。 |
@@ -137,5 +137,11 @@
 构建目标 `falcon_media_swarm_client`（`Falcon::media_swarm_client`）只在媒体开启且 OpenSSL/nlohmann_json 可用时构造，仅依赖 `falcon_media`、`nlohmann_json`、`OpenSSL::Crypto` 与可选 `CURL::libcurl`，不链接 daemon、rendezvous 服务、WebSocket 协议层、核心引擎或 Qt。
 
 验证：`libs/media/tests/unit/media_swarm_client_test.cpp` 7/7（真实 Ed25519 验签、注册两步挑战、未注册拒绝、摘要格式、公告闸门、服务端错误/传输失败/坏 JSON、撤回与注销清会话、会话过期重注册）；`scripts/verify_media_swarm_client.py` 自测 allow 1/1、forbid 5/5，静态边界与线协议一致性 clean；独立源码树外消费工程仅链接 `Falcon::media_swarm_client`，对 Python 回环 HTTP rendezvous 完成 7 次 RPC（4 次闸门拦截不产生 HTTP 请求），服务端用 OpenSSL 逐条验签，链接闭包无 daemon/core/Qt/swarmd 目标。诚实边界：客户端仅覆盖 JSON-RPC 查询与公告基本链路，不含 WebSocket 增量通知订阅、relay 数据面与真实多机 Swarm 部署；这些仍属后续项。
+
+## MED-009 部分区间共享与撤回（2026-12-30）
+
+`falcon/media/partial_share_manager.hpp` 新增 `PartialShareManager`：仅在清单有效且未过期、`ChunkVerifier::may_announce` 已验证、`MediaAccessRegistry::check_share` 明确授权、且策略允许部分区间时，才通过 `MediaSwarmClient::announce_chunk` 公告该分块的精确 `[offset, offset+length)` 与分块 SHA-256（绝不把整文件内容摘要当成部分区间摘要）。公告成功后登记活动区间与 LRU 序号；`retract_range`（缓存淘汰）、`evict_oldest`（容量淘汰）、`sweep_expired_or_revoked`（过期/失去验证/撤销分享授权）均主动调用 `retract_chunk` 撤回公告。撤回 RPC 失败时保留活动条目并累计失败计数以供重试，不误报已撤回。
+
+验证：`libs/media/tests/unit/partial_share_manager_test.cpp` 6/6（未验证/未授权/禁用部分区间/过期/越界零 RPC 拒绝、仅公告已验证分块摘要、单区间与 LRU 淘汰撤回、过期/撤销/验签撤销清扫、撤回失败保留重试）；`scripts/verify_media_swarm_client.py` 的独立源码树外消费工程增加真实 HTTP 部分区间公告与淘汰撤回（共 9 次 RPC，服务端 OpenSSL 逐条验签），自测与静态边界 clean；媒体开启构建 `MED-001..MED-009` 标签 71/71 通过。诚实边界：淘汰触发由宿主调用，尚未接入 `IndexedByteCache` 的真实淘汰回调或真实多节点 swarmd；这部分集成仍属 MED-014/后续部署范围。
 
 执行状态见[媒体专项](../../todo.md#媒体与内容分发规划)。最小验证以获准的普通 HTTP 点播文件为范围，直播、系统后台传输和跨应用共享分别验收。
