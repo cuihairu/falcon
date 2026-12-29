@@ -495,6 +495,17 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(MOB-001.SdkBoundarySelfTest
                          MOB-001.SdkBoundaryClean
         PROPERTIES LABELS MOB-001)
+    add_test(NAME SDK-012.OutOfTreeSelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_out_of_tree_consumer.py"
+                --self-test)
+    add_test(NAME SDK-012.ConsumerPortabilityClean
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_out_of_tree_consumer.py"
+                --repo "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(SDK-012.OutOfTreeSelfTest
+                         SDK-012.ConsumerPortabilityClean
+        PROPERTIES LABELS SDK-012)
 endif()
 
 # daemon / CLI 对账号与 swarm 客户端的依赖已移至各自 CMakeLists 显式声明
