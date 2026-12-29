@@ -562,6 +562,33 @@ if(Python3_Interpreter_FOUND)
                          SDK-010.ApiBaselineClean
                          SDK-010.LegacyExamplesCompile
         PROPERTIES LABELS SDK-010)
+    add_test(NAME SDK-006.DisabledModuleSelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_disabled_modules.py"
+                --self-test)
+    add_test(NAME SDK-006.DisabledModuleStaticGuards
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_disabled_modules.py"
+                --repo "${CMAKE_CURRENT_SOURCE_DIR}")
+    if(TARGET falcon_core_tests)
+        add_test(NAME SDK-006.DisabledModuleRuntimeProbe
+            COMMAND ${CMAKE_COMMAND} -E env
+                "FALCON_SDK006_REPORT=${CMAKE_CURRENT_BINARY_DIR}/sdk006-report.json"
+                $<TARGET_FILE:falcon_core_tests>
+                --gtest_filter=DisabledModuleIsolationTest.*)
+        add_test(NAME SDK-006.DisabledModuleReportClean
+            COMMAND ${Python3_EXECUTABLE}
+                    "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_disabled_modules.py"
+                    --report "${CMAKE_CURRENT_BINARY_DIR}/sdk006-report.json")
+        set_tests_properties(SDK-006.DisabledModuleRuntimeProbe
+                             SDK-006.DisabledModuleReportClean
+            PROPERTIES LABELS SDK-006)
+        set_tests_properties(SDK-006.DisabledModuleReportClean
+            PROPERTIES DEPENDS SDK-006.DisabledModuleRuntimeProbe)
+    endif()
+    set_tests_properties(SDK-006.DisabledModuleSelfTest
+                         SDK-006.DisabledModuleStaticGuards
+        PROPERTIES LABELS SDK-006)
 endif()
 
 # daemon / CLI 对账号与 swarm 客户端的依赖已移至各自 CMakeLists 显式声明
