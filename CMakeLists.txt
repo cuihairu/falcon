@@ -593,7 +593,13 @@ if(Python3_Interpreter_FOUND)
         COMMAND ${Python3_EXECUTABLE}
                 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/falcon_plugin_publish.py"
                 self-test)
+    add_test(NAME PLUGCAT-006.PlatformMatrixClean
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/falcon_plugin_publish.py"
+                check-matrix --matrix
+                "${CMAKE_CURRENT_SOURCE_DIR}/docs/design/plugin-publish-platform-matrix.json")
     set_tests_properties(PLUGCAT-006.PublisherSelfTest
+                         PLUGCAT-006.PlatformMatrixClean
         PROPERTIES LABELS PLUGCAT-006)
     add_test(NAME SDK-001.PublicHeaderSelfTest
         COMMAND ${Python3_EXECUTABLE}

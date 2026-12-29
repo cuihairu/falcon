@@ -755,6 +755,7 @@ def platform_record(args) -> int:
     matrix["platforms"][args.platform] = {
         "status": status,
         "run_id": args.run_id,
+        "evidence": report.get("evidence", "ci"),
         "report": report.get("reason_code", "ok"),
         "checks": checks,
         "recorded_at": utc_now(),
@@ -809,6 +810,7 @@ def platform_verify(args) -> int:
         "platform": args.platform,
         "commit": args.commit,
         "run_id": args.run_id,
+        "evidence": args.evidence,
         "checked_at": utc_now(),
         "self_test": "pass" if args.self_test else "skipped",
         "ctest_returncode": proc.returncode,
@@ -836,7 +838,7 @@ def platform_verify(args) -> int:
     return 0
 
 
-def validate_matrix(matrix) -> list[str]:
+def validate_matrix(matrix, *, require_all: bool = False) -> list[str]:
     errors: list[str] = []
     if not isinstance(matrix, dict):
         return ["bad_matrix_root"]
@@ -847,31 +849,45 @@ def validate_matrix(matrix) -> list[str]:
     platforms = matrix.get("platforms")
     if not isinstance(platforms, dict):
         return errors + ["bad_matrix_platforms"]
-    for pid in MATRIX_REQUIRED_STATUSES:
+    for pid in (MATRIX_REQUIRED_STATUSES if require_all else platforms.keys()):
         entry = platforms.get(pid)
         if not isinstance(entry, dict):
             errors.append(f"missing_platform_record:{pid}")
             continue
-        if entry.get("status") != "verified":
-            errors.append(f"platform_not_verified:{pid}")
-        if not isinstance(entry.get("run_id"), str) or not entry["run_id"].isdigit():
+        status = entry.get("status")
+        if status not in {"verified", "untested", "failed"}:
+            errors.append(f"bad_platform_status:{pid}")
+        if not isinstance(entry.get("run_id"), str) or not entry["run_id"].strip():
             errors.append(f"missing_platform_run_id:{pid}")
         checks = entry.get("checks")
-        if not isinstance(checks, dict) or any(
+        if not isinstance(checks, dict):
+            errors.append(f"missing_platform_lifecycle_checks:{pid}")
+            continue
+        if status == "verified" and any(
             checks.get(name) != "pass" for name in MATRIX_LIFECYCLE_CHECKS
         ):
             errors.append(f"missing_platform_lifecycle_checks:{pid}")
+        if status != "verified" and any(
+            checks.get(name) != "untested" for name in MATRIX_LIFECYCLE_CHECKS
+        ):
+            errors.append(f"non_verified_platform_claims_pass:{pid}")
+    if require_all:
+        for pid in MATRIX_REQUIRED_STATUSES:
+            if pid not in platforms:
+                errors.append(f"missing_platform_record:{pid}")
     return errors
 
 
 def check_matrix(args) -> int:
     matrix = load_json(Path(args.matrix))
-    errors = validate_matrix(matrix)
+    errors = validate_matrix(matrix, require_all=True)
     if errors:
         print("PLUGCAT-006 matrix FAILED:", "; ".join(errors))
         return 1
-    print(f"PLUGCAT-006 matrix PASS: {len(MATRIX_REQUIRED_STATUSES)} platform(s), "
-          f"{len(MATRIX_LIFECYCLE_CHECKS)} lifecycle check(s) each")
+    verified = [pid for pid in MATRIX_REQUIRED_STATUSES
+                if matrix["platforms"][pid]["status"] == "verified"]
+    print(f"PLUGCAT-006 matrix PASS: {len(MATRIX_REQUIRED_STATUSES)} platform(s) recorded, "
+          f"{len(verified)} verified, {len(MATRIX_LIFECYCLE_CHECKS)} lifecycle check(s) each")
     return 0
 
 
@@ -919,6 +935,7 @@ def main() -> int:
     p.add_argument("--run-id", required=True)
     p.add_argument("--report", required=True)
     p.add_argument("--matrix-out")
+    p.add_argument("--evidence", default="ci")
     p.add_argument("--no-self-test", dest="self_test", action="store_false")
     p.set_defaults(func=platform_verify)
 

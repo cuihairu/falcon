@@ -23,7 +23,9 @@
 
 ## 验证
 
-`scripts/falcon_plugin_publish.py self-test`（CTest `PLUGCAT-006.PublisherSelfTest`）：真 Ed25519 密钥与信任根往返 allow 1/1；forbid 14/14 覆盖同长度篡改工件、截断工件、损坏伴随文件、目录签名篡改、非规范 JSON、未授权签发密钥、主机 ABI 不兼容、未解析依赖、依赖环、非 SPDX 许可、空发布说明、平台/架构不匹配、manifest 非法 ABI 与不完整平台矩阵。
+`scripts/falcon_plugin_publish.py self-test`（CTest `PLUGCAT-006.PublisherSelfTest`）：真 Ed25519 密钥与信任根往返 allow 1/1；forbid 14/14 覆盖同长度篡改工件、截断工件、损坏伴随文件、目录签名篡改、非规范 JSON、未授权签发密钥、主机 ABI 不兼容、未解析依赖、依赖环、非 SPDX 许可、空发布说明、平台/架构不匹配、manifest 非法 ABI 与不完整平台矩阵。`PLUGCAT-006.PlatformMatrixClean` 校验机器可读矩阵 `docs/design/plugin-publish-platform-matrix.json` 的三平台记录与六项生命周期字段，不把 `untested` 当作通过。
+
+当前矩阵实测状态：`windows-x86_64` 为 `verified`（本地 Windows MSVC Ninja Release 真签名打包/校验自测与 `ctest -L PLUGCAT-005|PLUGCAT-006` 11/11，证据 `evidence=local`）；`linux-x86_64` 与 `macos-x86_64` 为 `untested`（`ci_runner_queued`，对应 CI 运行 `52624083478` 仍在 GitHub Actions 排队，尚未取得真实三平台证据）。CI 一旦在 Linux/macOS 完成 `platform-verify`，按 `platform-record` 回填后即可将对应状态更新为 `verified` 并归档 PLUGCAT-006。
 
 ## 诚实边界
 
