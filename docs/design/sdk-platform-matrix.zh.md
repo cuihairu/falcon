@@ -27,7 +27,7 @@ target_link_libraries(sdk_minimal_http PRIVATE Falcon::download)
 - 设备互联与账号目标（`falcon_connects`、`falcon_account_device_client`、`falcon_swarm_client`）
 - 任务文件与资源/市场目标（`falcon_task_files`、`falcon_drives`）
 
-公共 API 的版本兼容规则（允许追加、禁止删除或改签名、基线比对与历史示例编译回归）见 [SDK API 兼容规则](sdk-api-compatibility.zh.md)；实例配置的未知字段、冲突与缺失依赖诊断见 [SDK 实例配置与诊断](sdk-instance-config.zh.md)；逐层能力查询与任务准入见 [SDK 分层能力查询](sdk-capability-query.zh.md)；禁用模块的零活动验证见 [禁用模块隔离](sdk-disabled-module-isolation.zh.md)；官方网络阻断与自有源下载见 [阻断官方网络](sdk-official-network-blocked.zh.md)；发现/下载/公告/上传角色分离见 [会话角色分离](sdk-session-roles.zh.md)；多实例隔离见 [多实例配置隔离](sdk-multi-instance-isolation.zh.md)；CLI/daemon/桌面三入口同用例验收见 [统一下载契约](sdk-unified-download-contract.zh.md)。
+公共 API 的版本兼容规则（允许追加、禁止删除或改签名、基线比对与历史示例编译回归）见 [SDK API 兼容规则](sdk-api-compatibility.zh.md)；实例配置的未知字段、冲突与缺失依赖诊断见 [SDK 实例配置与诊断](sdk-instance-config.zh.md)；逐层能力查询与任务准入见 [SDK 分层能力查询](sdk-capability-query.zh.md)；禁用模块的零活动验证见 [禁用模块隔离](sdk-disabled-module-isolation.zh.md)；官方网络阻断与自有源下载见 [阻断官方网络](sdk-official-network-blocked.zh.md)；发现/下载/公告/上传角色分离见 [会话角色分离](sdk-session-roles.zh.md)；多实例隔离见 [多实例配置隔离](sdk-multi-instance-isolation.zh.md)；CLI/daemon/桌面三入口同用例验收见 [统一下载契约](sdk-unified-download-contract.zh.md)；移动端最小与扩展协议构建配置见 [移动端协议配置](sdk-mobile-protocol-configs.zh.md)。
 
 自动守卫：
 
@@ -57,6 +57,8 @@ target_link_libraries(sdk_minimal_http PRIVATE Falcon::download)
 | `sdk-lite` | 仅 HTTP/HTTPS，关闭 Daemon/Desktop/CLI/其他协议与浏览器 | ✅ 本机 Windows MSVC Ninja Release 构建 + 安装 + 源码树外消费运行，清单已归档 |
 | `sdk-extended` | 继承 `sdk-lite`，开启 FTP/WebDAV/Metalink 与资源浏览器 | ⚠ 预设与守卫已验证，未生成独立清单 |
 | `sdk-full` | 全部应用与默认插件 | ⚠ 树内全量构建验证，未生成独立清单 |
+| `mob-lite` | 继承 `sdk-lite`，面向移动端的仅 HTTP/HTTPS 配置 | ✅ 本机 Windows MSVC Ninja Release 构建 + 安装 + 能力探针运行，产物大小已归档（MOB-010） |
+| `mob-extended` | 继承 `mob-lite`，加 FTP/WebDAV/Metalink | ✅ 本机 Windows MSVC Ninja Release 构建 + 安装 + 能力探针运行，产物大小已归档（MOB-010） |
 
 | 组合 | 编译开关 | 默认 | 依赖增量 | 验证状态 |
 |---|---|---|---|---|
@@ -74,7 +76,7 @@ python3 scripts/verify_sdk_minimal_consumer.py --self-test
 python3 scripts/verify_sdk_minimal_consumer.py --repo .
 
 # 真实独立安装 + 消费工程（Windows/MSVC 需先进入 VS 开发环境）
-cmake --build <build> --target falcon_download
+cmake --build <build>
 cmake --install <build> --prefix <prefix>
 cmake -S examples/sdk_minimal_http -B <consumer-build> -DCMAKE_PREFIX_PATH=<prefix>
 cmake --build <consumer-build>

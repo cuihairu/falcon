@@ -528,6 +528,22 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(SDK-009.PresetSelfTest
                          SDK-009.PresetCombinationsClean
         PROPERTIES LABELS SDK-009)
+    add_test(NAME MOB-010.ProtocolConfigsSelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_mobile_protocol_configs.py"
+                --self-test)
+    add_test(NAME MOB-010.ProtocolConfigsPresetsClean
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_mobile_protocol_configs.py"
+                --check-presets "${CMAKE_CURRENT_SOURCE_DIR}/CMakePresets.json")
+    add_test(NAME MOB-010.ProtocolConfigsReportClean
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_mobile_protocol_configs.py"
+                --check-report "${CMAKE_CURRENT_SOURCE_DIR}/docs/performance/mob010-protocol-configs.json")
+    set_tests_properties(MOB-010.ProtocolConfigsSelfTest
+                         MOB-010.ProtocolConfigsPresetsClean
+                         MOB-010.ProtocolConfigsReportClean
+        PROPERTIES LABELS MOB-010)
     add_test(NAME PLUGCAT-001.CatalogSchemaSelfTest
         COMMAND ${Python3_EXECUTABLE}
                 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/falcon_plugin_catalog.py"
