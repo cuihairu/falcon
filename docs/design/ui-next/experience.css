@@ -117,3 +117,27 @@
 .seed-choices { display:grid; gap:8px; margin-top:16px; }
 .seed-choices .btn { text-align:left; white-space:normal; overflow-wrap:anywhere; justify-content:space-between; gap:16px; padding:12px; }
 .seed-choices small { flex:none; color:var(--text-2); }
+
+/* About and updates */
+.about-brand,.about-update-head,.about-license { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.about-brand { padding:6px 0 16px; }
+.about-brand svg { width:48px; height:48px; color:var(--accent); }
+.about-brand h4 { font-size:22px; line-height:1.2; }
+.about-brand p { margin-top:3px; font-size:13px; }
+#aboutSettings .btn { min-height:32px; margin-left:auto; }
+.about-versions { display:grid; grid-template-columns:repeat(auto-fit,minmax(138px,1fr)); gap:14px; padding:14px 16px; background:var(--window); border-radius:10px; }
+.about-versions dt,.about-caption,.about-license small { color:var(--text-2); font-size:12px; }
+.about-versions dd { font-size:14px; margin:5px 0 0; font-weight:600; font-variant-numeric:tabular-nums; }
+.about-caption { margin-top:8px; line-height:1.6; }
+.about-licenses,.about-update { margin-top:18px; padding-top:16px; border-top:1px solid var(--divider); }
+.about-licenses h4,.about-update h4 { font-size:15px; }
+.about-licenses h4 { margin-bottom:8px; }
+.about-license { padding-block:7px; font-size:13px; row-gap:4px; }
+.about-license b { min-width:130px; }
+.about-license :is(a,small) { margin-left:auto; }
+.about-licenses a { color:var(--accent); font-size:13px; text-underline-offset:3px; }
+.about-dependencies summary { font-size:13px; cursor:pointer; padding-block:8px; font-weight:600; }
+.about-dependencies[open] { padding-bottom:10px; }
+.about-dependencies .about-license b { min-width:155px; }
+.about-licenses > a { display:inline-block; margin-top:6px; }
+#updateInterval:disabled { opacity:.6; }

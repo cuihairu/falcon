@@ -975,7 +975,7 @@
     ['文件管理',storage,playTab],
     ['资源发现',original[3],original[1]],
     ['系统集成',notification,aiMcp,features],
-    ['应用',advanced,original[7]]
+    ['应用',advanced,$('#aboutSettings')]
   ];
   const groups=sections.flatMap(([, ...items])=>items);
   const settingTabs=groups.map(g=>button(g===aiMcp?'AI 与 MCP':$('h3',g).textContent.split(/[（ (]/)[0],()=>selectGroup(g,true),''));
@@ -1006,6 +1006,10 @@
   searchSettings.oninput=()=>{
     const hits=groups.filter((g,i)=>{
       const match=matches(g.textContent,searchSettings.value);
+      if(g.id==='aboutSettings'&&searchSettings.value.trim()){
+        const dependencies=$('.about-dependencies',g);
+        dependencies.open=matches(dependencies.textContent,searchSettings.value);
+      }
       settingTabs[i].hidden=!match;
       return match;
     });
@@ -1515,6 +1519,28 @@
     try{await navigator.clipboard.writeText(text);btn.textContent=success;}
     catch{btn.textContent='复制不可用，请手动复制';}
   }
+  $('#copyVersions').onclick=()=>{
+    const lines=['Falcon 桌面版 '+$('#desktopVersion').textContent];
+    for(const pair of all('.about-versions > div')){
+      lines.push($('dt',pair).textContent+' '+$('dd',pair).textContent);
+    }
+    copyText(lines.join('\n'),$('#copyVersions'),'已复制版本信息');
+  };
+  $('#autoUpdate').addEventListener('click',()=>{
+    $('#updateInterval').disabled=!$('#autoUpdate').classList.contains('on');
+  });
+  const checkUpdates=$('#checkUpdates');
+  const updateChannel=$('#updateChannel');
+  const updateStatus=$('#updateStatus');
+  updateChannel.onchange=()=>{updateStatus.textContent='当前渠道尚未检查更新。';};
+  checkUpdates.onclick=()=>{
+    checkUpdates.disabled=updateChannel.disabled=true;
+    updateStatus.textContent='正在检查更新（模拟）…';
+    setTimeout(()=>{
+      checkUpdates.disabled=updateChannel.disabled=false;
+      updateStatus.textContent=updateChannel.value+' · 暂无可用更新（模拟结果，未联网）';
+    },600);
+  };
   $('#copyMcpEndpoint').onclick=()=>copyText($('#mcpEndpoint').value,$('#copyMcpEndpoint'),'已复制');
   $('#expandConfig').onclick=()=>{
     $('pre',configDialog).replaceChildren(...Array.from($('#mcpConfig').childNodes,n=>n.cloneNode(true)));
