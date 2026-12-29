@@ -143,4 +143,17 @@ if(FALCON_DRIVES_TEST_SOURCES)
     gtest_discover_tests(falcon_drives_tests
         PROPERTIES ENVIRONMENT
                    "FALCON_PLUGIN_DIR=${FALCON_PLUGIN_DIR_FOR_TESTS}")
+
+    # PLUGCAT-005: isolated lifecycle protection tests without plugin DLL loading.
+    add_executable(falcon_plugin_lifecycle_tests
+        unit/plugin_lifecycle_guard_test.cpp
+    )
+    target_link_libraries(falcon_plugin_lifecycle_tests
+        PRIVATE falcon_drives GTest::gtest_main
+    )
+    target_compile_features(falcon_plugin_lifecycle_tests PRIVATE cxx_std_17)
+    add_test_compile_options(falcon_plugin_lifecycle_tests)
+    add_test_includes(falcon_plugin_lifecycle_tests)
+    gtest_discover_tests(falcon_plugin_lifecycle_tests
+        PROPERTIES LABELS PLUGCAT-005)
 endif()
