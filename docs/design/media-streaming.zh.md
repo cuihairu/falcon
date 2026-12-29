@@ -168,4 +168,10 @@
 
 验证：`libs/media/tests/unit/chunk_request_coalescer_test.cpp` 7/7（顺序播放+下载单次上游、8 线程播放/下载并发单次上游、不同分块/版本/内容不合并、取消后重试、上游失败共享与重试、缓存失效与上限淘汰、5 键 50 线程压力每键仅 1 次上游），媒体开启构建 `MED-001..MED-013` 标签 100/100 通过。诚实边界：合并发生在同一 `ChunkRequestCoalescer` 实例内，多进程或多实例部署需外部去重；本组件不直接取消底层 HTTP Range 连接，leader 取消后由注入式 `FetchFn` 负责中止实际请求。
 
+## MED-014 配额、离线固定与淘汰（2026-12-30）
+
+`falcon/media/media_quota_manager.hpp` 新增 `MediaQuotaManager`：按字节容量管理缓存分配，支持 `pin()` / `unpin()` 离线固定、`touch()` 更新 LRU 顺序、`evict_lru(target)` 显式淘汰与 `set_capacity()` 容量收缩。`reserve()` 先做无副作用的淘汰可行性预演：仅当淘汰最旧未固定分配后能满足新请求时才执行淘汰并分配；否则返回 `MediaQuotaReservation{granted=false, decision=InsufficientSpace, required_bytes, available_bytes, pinned_bytes, used_bytes, evicted_owners}`，明确告知空间不足原因且零淘汰、零分配。容量收缩低于已固定总量时返回 `pinned_limit_exceeded` 并保持原容量。
+
+验证：`libs/media/tests/unit/media_quota_manager_test.cpp` 8/8（容量记账、空间不足零副作用明确返回、LRU 淘汰与 touch 排序、离线固定不被淘汰并报告固定阻塞量、解除固定后可淘汰、非法请求零副作用、显式 LRU 淘汰保护固定项、容量收缩尊重固定下限），媒体开启构建 `MED-001..MED-014` 标签 108/108 通过。诚实边界：本组件是缓存配额裁决原语，尚未接入 `IndexedByteCache` 的真实磁盘容量探测与淘汰回调（属后续集成范围）。
+
 执行状态见[媒体专项](../../todo.md#媒体与内容分发规划)。最小验证以获准的普通 HTTP 点播文件为范围，直播、系统后台传输和跨应用共享分别验收。

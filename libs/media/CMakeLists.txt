@@ -13,6 +13,7 @@ add_library(falcon_media
     src/content_manifest.cpp
     src/indexed_byte_cache.cpp
     src/media_access_policy.cpp
+    src/media_quota_manager.cpp
     src/playback_policy.cpp
     src/playback_scheduler.cpp
     src/random_access_reader.cpp
@@ -176,6 +177,15 @@ if(FALCON_BUILD_TESTS)
         )
         target_compile_features(falcon_media_chunk_coalescer_tests PRIVATE cxx_std_17)
         gtest_discover_tests(falcon_media_chunk_coalescer_tests PROPERTIES LABELS MED-013)
+
+        add_executable(falcon_media_quota_tests
+            tests/unit/media_quota_manager_test.cpp
+        )
+        target_link_libraries(falcon_media_quota_tests
+            PRIVATE falcon_media GTest::gtest_main
+        )
+        target_compile_features(falcon_media_quota_tests PRIVATE cxx_std_17)
+        gtest_discover_tests(falcon_media_quota_tests PROPERTIES LABELS MED-014)
 
         if(TARGET falcon_media_swarm_client)
             add_executable(falcon_media_swarm_client_tests
