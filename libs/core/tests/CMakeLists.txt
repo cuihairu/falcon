@@ -327,6 +327,14 @@ add_test_compile_options(falcon_signed_grant_tests)
 add_test_includes(falcon_signed_grant_tests)
 gtest_discover_tests(falcon_signed_grant_tests PROPERTIES LABELS SDK-014)
 
+add_executable(falcon_tenant_scoped_index_tests
+    unit/tenant_scoped_index_test.cpp
+)
+target_link_libraries(falcon_tenant_scoped_index_tests PRIVATE falcon_core GTest::gtest_main)
+add_test_compile_options(falcon_tenant_scoped_index_tests)
+add_test_includes(falcon_tenant_scoped_index_tests)
+gtest_discover_tests(falcon_tenant_scoped_index_tests PROPERTIES LABELS SDK-015)
+
 if(FALCON_ENABLE_HOST_SQLITE AND TARGET falcon_host_sqlite_store)
     add_executable(falcon_sqlite_host_task_store_tests
         unit/sqlite_host_task_store_test.cpp
