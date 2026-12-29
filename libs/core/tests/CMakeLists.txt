@@ -52,6 +52,7 @@ add_executable(falcon_core_tests
     unit/download_task_test.cpp
     unit/task_manager_test.cpp
     unit/task_manager_persistence_test.cpp
+    unit/task_checkpoint_file_conformance_test.cpp
     unit/thread_pool_test.cpp
     unit/protocol_registry_test.cpp
     unit/transfer_protocol_test.cpp

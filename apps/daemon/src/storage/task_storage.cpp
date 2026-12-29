@@ -8,6 +8,7 @@
 #include "task_storage.hpp"
 #include "task_credential_store.hpp"
 #include <falcon/logger.hpp>
+#include <falcon/task_checkpoint.hpp>
 
 #include <sqlite3.h>
 #include <nlohmann/json.hpp>
@@ -210,6 +211,12 @@ const std::vector<SchemaStep>& schema_steps() {
                      WHERE status IN (0,3);
              )sql", err);
          }},
+        {4, "shared checkpoint priority field (ARCH-024)",
+         [](sqlite3* db) {
+             std::string err;
+             return exec_on(db,
+                 "ALTER TABLE tasks ADD COLUMN priority INTEGER NOT NULL DEFAULT 1;", err);
+         }},
     };
     return steps;
 }
@@ -394,14 +401,16 @@ public:
             ? R"sql(
             INSERT INTO tasks (id, url, output_path, status, progress, total_bytes,
                                downloaded_bytes, speed, error_message, options_json,
-                               created_at, updated_at, completed_at, generation, revision, run_requested)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                               created_at, updated_at, completed_at, generation, revision, run_requested,
+                               priority)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         )sql"
             : R"sql(
             INSERT INTO tasks (url, output_path, status, progress, total_bytes,
                                downloaded_bytes, speed, error_message, options_json,
-                               created_at, updated_at, completed_at, generation, revision, run_requested)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                               created_at, updated_at, completed_at, generation, revision, run_requested,
+                               priority)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         )sql";
 
         sqlite3_stmt* stmt = nullptr;
@@ -436,6 +445,9 @@ public:
         sqlite3_bind_int64(stmt, bind_index++, static_cast<sqlite3_int64>(record.generation));
         sqlite3_bind_int64(stmt, bind_index++, static_cast<sqlite3_int64>(record.revision));
         sqlite3_bind_int(stmt, bind_index++, record.run_requested);
+        sqlite3_bind_int(stmt, bind_index++,
+                         static_cast<int>(falcon::recover_checkpoint_priority(
+                             static_cast<int>(record.priority))));
         rc = sqlite3_step(stmt);
         sqlite3_finalize(stmt);
 
@@ -495,7 +507,8 @@ public:
             UPDATE tasks SET
                 url = ?, output_path = ?, status = ?, progress = ?,
                 total_bytes = ?, downloaded_bytes = ?, speed = ?,
-                error_message = ?, options_json = ?, updated_at = ?, completed_at = ?
+                error_message = ?, options_json = ?, updated_at = ?, completed_at = ?,
+                priority = ?
             WHERE id = ?;
         )sql";
 
@@ -517,7 +530,10 @@ public:
         sqlite3_bind_text(stmt, 9, options_json.dump().c_str(), -1, SQLITE_TRANSIENT);
         sqlite3_bind_int64(stmt, 10, updated_ts);
         sqlite3_bind_int64(stmt, 11, completed_ts);
-        sqlite3_bind_int64(stmt, 12, static_cast<sqlite3_int64>(id));
+        sqlite3_bind_int(stmt, 12,
+                         static_cast<int>(falcon::recover_checkpoint_priority(
+                             static_cast<int>(record.priority))));
+        sqlite3_bind_int64(stmt, 13, static_cast<sqlite3_int64>(id));
 
         rc = sqlite3_step(stmt);
         sqlite3_finalize(stmt);
@@ -691,7 +707,7 @@ public:
         sql << "SELECT id,url,output_path,status,progress,total_bytes,"
             << "downloaded_bytes,speed,error_message,"
             << (options.include_options ? "options_json" : "NULL")
-            << ",created_at,updated_at,completed_at,generation,revision,run_requested"
+            << ",created_at,updated_at,completed_at,generation,revision,run_requested,priority"
             << " FROM tasks";
         // SQLite can otherwise choose idx_tasks_status and sort all matching
         // rows into a temporary B-tree even for LIMIT 1. Match the exact
@@ -891,12 +907,15 @@ public:
 
     CommitResult commit_checkpoint(const TaskSnapshot& view) {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (!db_ || view.generation > INT64_MAX || view.revision > INT64_MAX) {
+        if (!db_ || view.generation > INT64_MAX || view.revision > INT64_MAX ||
+            static_cast<int>(view.status) < falcon::kCheckpointStatusMin ||
+            static_cast<int>(view.status) > falcon::kCheckpointStatusMax) {
             last_error_ = "Invalid checkpoint version or unavailable database";
             return CommitResult::Failed;
         }
         // Do not replace path/options here. A file operation may already have
         // committed a rename while a terminal observation was in flight.
+        // Ordering uses the shared (generation, revision) checkpoint rule.
         constexpr auto sql = R"sql(
             UPDATE tasks SET generation=?1, revision=?2, status=?3, progress=?4,
                 downloaded_bytes=?5, total_bytes=?6, speed=?7, error_message=?8,
@@ -945,9 +964,11 @@ public:
         sqlite3_finalize(stmt);
         if (found == SQLITE_DONE) return CommitResult::Missing;
         if (found == SQLITE_ROW &&
-            (generation > static_cast<sqlite3_int64>(view.generation) ||
-             (generation == static_cast<sqlite3_int64>(view.generation) &&
-              revision >= static_cast<sqlite3_int64>(view.revision)))) {
+            !falcon::checkpoint_is_newer(
+                view.generation, view.revision,
+                static_cast<falcon::TaskGeneration>(
+                    generation < 0 ? 0 : generation),
+                static_cast<std::uint64_t>(revision < 0 ? 0 : revision))) {
             return CommitResult::Superseded;
         }
         last_error_ = "Checkpoint rejected by storage";
@@ -1267,6 +1288,8 @@ public:
         record.generation = static_cast<TaskGeneration>(sqlite3_column_int64(stmt, 13));
         record.revision = static_cast<std::uint64_t>(sqlite3_column_int64(stmt, 14));
         record.run_requested = sqlite3_column_int(stmt, 15) != 0;
+        record.priority = falcon::recover_checkpoint_priority(
+            sqlite3_column_int(stmt, 16));
 
         // Parse options JSON
         const char* opts_json = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));

@@ -1,6 +1,7 @@
 #include <falcon/task_manager.hpp>
 #include <falcon/event_dispatcher.hpp>
 #include <falcon/protocol_handler.hpp>
+#include <falcon/task_checkpoint.hpp>
 #include "internal/thread_pool.hpp"
 #include <algorithm>
 #include <fstream>
@@ -28,20 +29,11 @@ bool read_int(std::istream& in, Int& out) {
 }
 
 TaskPriority sanitize_priority_for_restore(int priority_int) {
-    if (priority_int < static_cast<int>(TaskPriority::Low) ||
-        priority_int > static_cast<int>(TaskPriority::Critical)) {
-        return TaskPriority::Normal;
-    }
-    return static_cast<TaskPriority>(priority_int);
+    return recover_checkpoint_priority(priority_int);
 }
 
 TaskStatus sanitize_status_for_restore(TaskStatus status) {
-    // Change active statuses to Paused for safety
-    // This prevents auto-starting downloads when loading from state
-    if (status == TaskStatus::Downloading || status == TaskStatus::Preparing) {
-        return TaskStatus::Paused;
-    }
-    return status;
+    return recover_checkpoint_status(static_cast<int>(status));
 }
 
 /**

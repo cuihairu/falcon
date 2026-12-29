@@ -45,6 +45,7 @@ struct TaskRecord {
     Bytes downloaded_bytes = 0;                 ///< Downloaded bytes
     BytesPerSecond speed = 0;                   ///< Current download speed
     std::string error_message;                  ///< Error message if failed
+    TaskPriority priority = TaskPriority::Normal; ///< Shared checkpoint priority
     DownloadOptions options;                    ///< Download options
     std::chrono::system_clock::time_point created_at{};   ///< Creation time
     std::chrono::system_clock::time_point updated_at{};   ///< Last update time
@@ -116,7 +117,7 @@ struct TaskQueryOptions {
  */
 class TaskStorage {
 public:
-    static constexpr int schema_version = 4;
+    static constexpr int schema_version = 5;
     struct Changes {
         bool gap = false;
         std::uint64_t cursor = 0;

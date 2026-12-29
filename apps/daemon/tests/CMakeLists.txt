@@ -258,6 +258,7 @@ if(SQLite3_FOUND AND TARGET falcon_daemon_storage)
         task_storage_test.cpp
         task_storage_listener_test.cpp
         task_credential_store_test.cpp
+        task_checkpoint_sqlite_conformance_test.cpp
     )
 
     target_link_libraries(falcon_daemon_storage_tests
@@ -270,6 +271,7 @@ if(SQLite3_FOUND AND TARGET falcon_daemon_storage)
     target_include_directories(falcon_daemon_storage_tests
         PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/../src
+            ${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/core/tests/support
     )
 
     target_compile_features(falcon_daemon_storage_tests PRIVATE cxx_std_17)

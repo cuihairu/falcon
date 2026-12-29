@@ -522,7 +522,8 @@ public:
             return false;
         }
 
-        file << kTaskManagerStateMagic << " " << kTaskManagerStateVersion << "\n";
+        file << kTaskManagerStateMagic << " " << kTaskManagerStateVersion << " "
+             << kTaskCheckpointVersion << "\n";
 
         // 保存任务状态
         std::lock_guard<std::mutex> lock(tasks_mutex_);
@@ -599,6 +600,17 @@ public:
         int version = 0;
         if (!(file >> version) || version < 1 || version > kTaskManagerStateVersion) {
             return false;
+        }
+        // v5 起在头部携带共享检查点契约版本；旧档省略该字段，按 v1 契约读取。
+        const auto checkpoint_pos = file.tellg();
+        int checkpoint_version = kTaskCheckpointVersion;
+        if (file >> checkpoint_version) {
+            if (checkpoint_version != kTaskCheckpointVersion) {
+                return false;
+            }
+        } else {
+            file.clear();
+            file.seekg(checkpoint_pos);
         }
 
         // Clear existing state
