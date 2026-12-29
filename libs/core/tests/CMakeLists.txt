@@ -393,6 +393,14 @@ add_test_compile_options(falcon_developer_console_tests)
 add_test_includes(falcon_developer_console_tests)
 gtest_discover_tests(falcon_developer_console_tests PROPERTIES LABELS SDK-020)
 
+add_executable(falcon_sdk_contract_tests
+    unit/sdk_contract_suite_test.cpp
+)
+target_link_libraries(falcon_sdk_contract_tests PRIVATE falcon_core GTest::gtest_main)
+add_test_compile_options(falcon_sdk_contract_tests)
+add_test_includes(falcon_sdk_contract_tests)
+gtest_discover_tests(falcon_sdk_contract_tests PROPERTIES LABELS MOB-017)
+
 if(FALCON_ENABLE_HOST_SQLITE AND TARGET falcon_host_sqlite_store)
     add_executable(falcon_sqlite_host_task_store_tests
         unit/sqlite_host_task_store_test.cpp
