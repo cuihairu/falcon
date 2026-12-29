@@ -20,6 +20,7 @@
 #ifdef FALCON_HAS_SQLITE3
 #include "storage/task_storage.hpp"
 #endif
+#include "storage/task_credential_store.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -49,6 +50,7 @@ RpcDispatchFailure file_failure(const FileError& error) {
 
 JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
     const std::string& method, nlohmann::json params) {
+    try {
     // MCP tools/call 翻译层与 JSON-RPC 共用的方法分发（原 handle_jsonrpc 内联
     // lambda 提取）：token 容错剥离后按方法分发；业务错误以
     // {"error":{code,message}} 形状返回，由调用方决定映射为
@@ -950,6 +952,11 @@ JsonRpcServer::DispatchOutcome JsonRpcServer::dispatch_rpc(
     }
 
     return DispatchFailure{-32601, "Method not found"};
+    } catch (const falcon::daemon::MissingTaskCredential& error) {
+        // Revoked or missing credential references must be actionable by RPC
+        // clients rather than aborting the connection with an unhandled error.
+        return DispatchFailure{-32021, error.what()};
+    }
 }
 
 } // namespace falcon::daemon::rpc

@@ -27,6 +27,8 @@ struct sqlite3;
 
 namespace falcon::daemon {
 
+class TaskCredentialStore;
+
 /**
  * @brief Persisted task record
  */
@@ -66,6 +68,7 @@ struct PullSegmentRow {
  */
 struct TaskStorageConfig {
     std::string db_path = ":memory:";           ///< Database file path (default: in-memory)
+    std::string credential_store_path;          ///< Controlled credential DB; empty = <db_path>.credentials.db (or in-memory when db_path is ":memory:")
     bool auto_create_tables = true;             ///< Automatically create tables on init
     bool enable_wal_mode = true;                ///< Enable Write-Ahead Logging for better performance
     int busy_timeout_ms = 5000;                 ///< SQLite busy timeout
@@ -167,6 +170,9 @@ public:
      * @return true if ready
      */
     bool is_ready() const;
+
+    /// Controlled credential store backing `*_ref` fields in options_json.
+    std::shared_ptr<TaskCredentialStore> credential_store() const;
 
     // === CRUD Operations ===
 

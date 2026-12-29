@@ -6,6 +6,7 @@
  */
 
 #include "task_storage.hpp"
+#include "task_credential_store.hpp"
 #include <falcon/logger.hpp>
 
 #include <sqlite3.h>
@@ -218,10 +219,86 @@ const std::vector<SchemaStep>& schema_steps() {
  */
 class TaskStorage::Impl {
 public:
-    explicit Impl(const TaskStorageConfig& config) : config_(config), db_(nullptr) {}
+    explicit Impl(const TaskStorageConfig& config) : config_(config), db_(nullptr) {
+        std::string cred_path = config.credential_store_path;
+        if (cred_path.empty() && config.db_path != ":memory:") {
+            cred_path = config.db_path + ".credentials.db";
+        }
+        credentials_ = std::make_shared<TaskCredentialStore>(std::move(cred_path));
+    }
 
     ~Impl() {
         close();
+    }
+
+    /// Migrate plaintext secrets from legacy `options_json` into the
+    /// controlled store. Idempotent: only rows still carrying plaintext or
+    /// unregistered headers are rewritten.
+    bool migrate_credentials() {
+        constexpr const char* kSelect = R"sql(
+            SELECT id, options_json FROM tasks
+             WHERE options_json IS NOT NULL
+               AND (options_json LIKE '%proxy_password%' OR options_json LIKE '%headers%');
+        )sql";
+        sqlite3_stmt* stmt = nullptr;
+        if (sqlite3_prepare_v2(db_, kSelect, -1, &stmt, nullptr) != SQLITE_OK) return false;
+        struct LegacyRow {
+            TaskId id;
+            std::string raw;
+        };
+        std::vector<LegacyRow> rows;
+        while (sqlite3_step(stmt) == SQLITE_ROW) {
+            const auto* text = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+            if (text) rows.push_back({static_cast<TaskId>(sqlite3_column_int64(stmt, 0)),
+                                      std::string(text, static_cast<std::size_t>(sqlite3_column_bytes(stmt, 1)))});
+        }
+        sqlite3_finalize(stmt);
+
+        for (const auto& row : rows) {
+            auto options = nlohmann::json::parse(row.raw, nullptr, false);
+            if (options.is_discarded() || !options.is_object()) continue;
+            bool changed = false;
+            if (options.contains("proxy_password") && options["proxy_password"].is_string()) {
+                const auto password = options["proxy_password"].get<std::string>();
+                options.erase("proxy_password");
+                if (!password.empty()) {
+                    const std::string owner = options.value("proxy_username", std::string{});
+                    const auto ref = credentials_->store("proxy_password", owner, password);
+                    if (ref.empty()) return false;
+                    options["proxy_password_ref"] = ref;
+                }
+                changed = true;
+            }
+            if (options.contains("headers") && options["headers"].is_object()) {
+                nlohmann::json safe = nlohmann::json::object();
+                nlohmann::json refs = nlohmann::json::object();
+                for (auto it = options["headers"].begin(); it != options["headers"].end(); ++it) {
+                    if (TaskCredentialStore::is_sensitive_header(it.key()) && it.value().is_string()) {
+                        const auto ref = credentials_->store("header", it.key(),
+                                                             it.value().get<std::string>());
+                        if (ref.empty()) return false;
+                        refs[it.key()] = ref;
+                    } else {
+                        safe[it.key()] = it.value();
+                    }
+                }
+                options.erase("headers");
+                if (!safe.empty()) options["headers"] = safe;
+                if (!refs.empty()) options["header_refs"] = refs;
+                changed = true;
+            }
+            if (!changed) continue;
+            sqlite3_stmt* upd = nullptr;
+            const auto dumped = options.dump();
+            if (sqlite3_prepare_v2(db_, "UPDATE tasks SET options_json=? WHERE id=?;", -1,
+                                   &upd, nullptr) != SQLITE_OK) return false;
+            sqlite3_bind_text(upd, 1, dumped.c_str(), -1, SQLITE_TRANSIENT);
+            sqlite3_bind_int64(upd, 2, static_cast<sqlite3_int64>(row.id));
+            const int rc = sqlite3_step(upd);
+            sqlite3_finalize(upd);
+            if (rc != SQLITE_DONE) return false;
+        }
+        return true;
     }
 
     bool initialize() {
@@ -277,6 +354,14 @@ public:
                 close();
                 return false;
             }
+        }
+
+        // Credentials are stored separately from task rows so options_json
+        // never carries plaintext secrets. Migration must succeed before the
+        // storage is marked ready.
+        if (!credentials_->initialize() || !migrate_credentials()) {
+            close();
+            return false;
         }
 
         return true;
@@ -1189,6 +1274,8 @@ public:
             try {
                 auto json = nlohmann::json::parse(opts_json);
                 record.options = deserialize_options(json);
+            } catch (const MissingTaskCredential&) {
+                throw;  // Surface revocable credential failures to the caller.
             } catch (const std::exception& e) {
                 FALCON_LOG_WARN_STREAM("Failed to parse options JSON: " << e.what());
             }
@@ -1226,7 +1313,14 @@ public:
         j["proxy"] = opts.proxy;
         j["proxy_type"] = opts.proxy_type;
         j["proxy_username"] = opts.proxy_username;
-        j["proxy_password"] = opts.proxy_password;
+        if (!opts.proxy_password.empty()) {
+            const auto ref = credentials_->store("proxy_password", opts.proxy_username,
+                                                 opts.proxy_password);
+            if (ref.empty()) throw std::runtime_error("Failed to store task proxy credential");
+            j[TaskCredentialStore::kProxyPasswordRefField] = ref;
+        } else {
+            j["proxy_password"] = "";
+        }
         j["verify_ssl"] = opts.verify_ssl;
         j["referer"] = opts.referer;
         j["cookie_file"] = opts.cookie_file;
@@ -1241,7 +1335,19 @@ public:
         j["file_allocation"] = opts.file_allocation;
 
         if (!opts.headers.empty()) {
-            j["headers"] = opts.headers;
+            nlohmann::json safe_headers = nlohmann::json::object();
+            nlohmann::json header_refs = nlohmann::json::object();
+            for (const auto& [name, value] : opts.headers) {
+                if (TaskCredentialStore::is_sensitive_header(name)) {
+                    const auto ref = credentials_->store("header", name, value);
+                    if (ref.empty()) throw std::runtime_error("Failed to store task header credential");
+                    header_refs[name] = ref;
+                } else {
+                    safe_headers[name] = value;
+                }
+            }
+            if (!safe_headers.empty()) j["headers"] = safe_headers;
+            if (!header_refs.empty()) j[TaskCredentialStore::kHeaderRefsField] = header_refs;
         }
 
         // P2SP 共享三态（§16.5）：缺省空串不落列——旧档回读零变化
@@ -1280,7 +1386,14 @@ public:
         if (j.contains("proxy")) opts.proxy = j["proxy"].get<std::string>();
         if (j.contains("proxy_type")) opts.proxy_type = j["proxy_type"].get<std::string>();
         if (j.contains("proxy_username")) opts.proxy_username = j["proxy_username"].get<std::string>();
-        if (j.contains("proxy_password")) opts.proxy_password = j["proxy_password"].get<std::string>();
+        if (j.contains(TaskCredentialStore::kProxyPasswordRefField)) {
+            const auto ref = j[TaskCredentialStore::kProxyPasswordRefField].get<std::string>();
+            auto secret = credentials_->load(ref);
+            if (!secret) throw MissingTaskCredential(ref, "proxy_password");
+            opts.proxy_password = std::move(*secret);
+        } else if (j.contains("proxy_password")) {
+            opts.proxy_password = j["proxy_password"].get<std::string>();
+        }
         if (j.contains("verify_ssl")) opts.verify_ssl = j["verify_ssl"];
         if (j.contains("referer")) opts.referer = j["referer"].get<std::string>();
         if (j.contains("cookie_file")) opts.cookie_file = j["cookie_file"].get<std::string>();
@@ -1297,6 +1410,14 @@ public:
         if (j.contains("headers")) {
             for (auto& [k, v] : j["headers"].items()) {
                 opts.headers[k] = v.get<std::string>();
+            }
+        }
+        if (j.contains(TaskCredentialStore::kHeaderRefsField)) {
+            for (auto& [k, v] : j[TaskCredentialStore::kHeaderRefsField].items()) {
+                const auto ref = v.get<std::string>();
+                auto secret = credentials_->load(ref);
+                if (!secret) throw MissingTaskCredential(ref, "header:" + k);
+                opts.headers[k] = std::move(*secret);
             }
         }
 
@@ -1328,6 +1449,7 @@ public:
             sqlite3_close(db_);
             db_ = nullptr;
         }
+        if (credentials_) credentials_->close();
     }
 
     std::array<TaskId, 8192> changes_{};
@@ -1336,6 +1458,7 @@ public:
     mutable std::size_t candidates_ = 0;
     TaskStorageConfig config_;
     sqlite3* db_;
+    std::shared_ptr<TaskCredentialStore> credentials_;
     mutable std::mutex mutex_;
     mutable std::string last_error_;
 };
@@ -1352,6 +1475,9 @@ TaskStorage& TaskStorage::operator=(TaskStorage&&) noexcept = default;
 
 bool TaskStorage::initialize() { return impl_->initialize(); }
 bool TaskStorage::is_ready() const { return impl_->is_ready(); }
+std::shared_ptr<TaskCredentialStore> TaskStorage::credential_store() const {
+    return impl_->credentials_;
+}
 
 TaskId TaskStorage::create_task(const TaskRecord& record) { return impl_->create_task(record); }
 std::optional<TaskRecord> TaskStorage::get_task(TaskId id) const { return impl_->get_task(id); }

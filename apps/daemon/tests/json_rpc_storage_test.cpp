@@ -10,6 +10,7 @@
 #include "rpc/json_rpc_server.hpp"
 #include <falcon/task_files/trash_store.hpp>
 #include "storage/task_storage.hpp"
+#include "storage/task_credential_store.hpp"
 
 #include <csignal>
 #include <gtest/gtest.h>
@@ -1023,4 +1024,54 @@ TEST(TaskQueryScaleTest, StableHundredThousandRowHistoryDuringConcurrentProgress
     std::cout << "History serialized=" << serialized << " page=2000 page_p95_us="
               << latency[47] << " writes=" << writes.size() << " write_p95_us="
               << writes[237] << " write_max_us=" << writes.back() << '\n';
+}
+
+TEST(TaskCredentialRpcTest, MissingCredentialReferenceReturnsStructuredError) {
+    namespace fs = std::filesystem;
+    using Store = falcon::daemon::TaskStorage;
+    using Server = falcon::daemon::rpc::JsonRpcServer;
+    using Failure = falcon::daemon::rpc::RpcDispatchFailure;
+    struct Temp {
+        fs::path path = fs::temp_directory_path() / ("falcon-cred-rpc-" +
+            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        Temp() { fs::create_directories(path); }
+        ~Temp() { std::error_code ec; fs::remove_all(path, ec); }
+    } temp;
+    falcon::daemon::TaskStorageConfig config;
+    config.db_path = (temp.path / "tasks.db").string();
+    Store db(config);
+    ASSERT_TRUE(db.initialize());
+    falcon::daemon::TaskRecord record;
+    record.id = 77;
+    record.url = "test://cred-rpc";
+    record.status = falcon::TaskStatus::Completed;
+    record.options.proxy_password = "FICTIONAL-RPC-SECRET-2b9e";
+    ASSERT_EQ(db.create_task(record), 77u);
+
+    sqlite3* raw = nullptr;
+    ASSERT_EQ(sqlite3_open(config.db_path.c_str(), &raw), SQLITE_OK);
+    std::unique_ptr<sqlite3, decltype(&sqlite3_close)> conn(raw, sqlite3_close);
+    sqlite3_stmt* stmt = nullptr;
+    ASSERT_EQ(sqlite3_prepare_v2(raw, "SELECT options_json FROM tasks WHERE id=77;", -1,
+                                 &stmt, nullptr), SQLITE_OK);
+    ASSERT_EQ(sqlite3_step(stmt), SQLITE_ROW);
+    const auto options = nlohmann::json::parse(
+        reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0)));
+    sqlite3_finalize(stmt);
+    const auto ref = options.at("proxy_password_ref").get<std::string>();
+    EXPECT_EQ(options.dump().find("FICTIONAL-RPC-SECRET-2b9e"), std::string::npos);
+
+    falcon::DownloadEngine engine;
+    Server server(&engine, {}, &db);
+    const auto options_request = nlohmann::json::array({"000000000000004d"});
+    auto before = server.dispatch_rpc("falcon.task.options", options_request);
+    ASSERT_TRUE(std::holds_alternative<nlohmann::json>(before));
+    EXPECT_EQ(std::get<nlohmann::json>(before).at("all-proxy-passwd"), "FICTIONAL-RPC-SECRET-2b9e");
+
+    ASSERT_TRUE(db.credential_store()->erase(ref));
+    auto result = server.dispatch_rpc("falcon.task.options", options_request);
+    ASSERT_TRUE(std::holds_alternative<Failure>(result));
+    const auto& failure = std::get<Failure>(result);
+    EXPECT_EQ(failure.code, -32021);
+    EXPECT_NE(failure.message.find(ref), std::string::npos) << failure.message;
 }
