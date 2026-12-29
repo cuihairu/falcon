@@ -44,6 +44,9 @@ struct ChunkKey {
                content_version == other.content_version &&
                chunk_index == other.chunk_index;
     }
+    bool operator!=(const ChunkKey& other) const {
+        return !(*this == other);
+    }
 };
 
 struct ChunkFetchOutcome {

@@ -8,6 +8,7 @@ find_package(nlohmann_json QUIET)
 find_package(CURL QUIET)
 
 add_library(falcon_media
+    src/adaptive_stream_catalog.cpp
     src/chunk_request_coalescer.cpp
     src/chunk_verifier.cpp
     src/content_manifest.cpp
@@ -196,6 +197,15 @@ if(FALCON_BUILD_TESTS)
         )
         target_compile_features(falcon_media_telemetry_tests PRIVATE cxx_std_17)
         gtest_discover_tests(falcon_media_telemetry_tests PROPERTIES LABELS MED-015)
+
+        add_executable(falcon_media_adaptive_tests
+            tests/unit/adaptive_stream_catalog_test.cpp
+        )
+        target_link_libraries(falcon_media_adaptive_tests
+            PRIVATE falcon_media GTest::gtest_main
+        )
+        target_compile_features(falcon_media_adaptive_tests PRIVATE cxx_std_17)
+        gtest_discover_tests(falcon_media_adaptive_tests PROPERTIES LABELS MED-020)
 
         if(TARGET falcon_media_swarm_client)
             add_executable(falcon_media_swarm_client_tests

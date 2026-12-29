@@ -180,4 +180,8 @@
 
 验证：`libs/media/tests/unit/playback_telemetry_test.cpp` 7/7（首帧与重置、重缓冲、跳转、回源与命中比、空指标、纯数值 JSON 导出与凭据扫描、凭据检测正反例），媒体开启构建 `MED-001..MED-015` 标签 115/115 通过。诚实边界：凭据防护基于禁止自由文本输入与关键字 fail-closed 扫描，不替代完整日志脱敏审计；真实播放器与网络事件源接入仍属后续集成范围。
 
+## MED-020 HLS/DASH 清单、码率与分片版本隔离（2026-12-30）
+
+`falcon/media/adaptive_stream_catalog.hpp` 新增 `AdaptiveStreamCatalog`：按 `(format, content_id, manifest_id, manifest_version, bitrate_bps, chunk_version, chunk_index)` 生成十六进制编码的隔离 `cache_key` 与 MED-013 `ChunkKey`，拒绝旧清单版本、未知变体和越界分片；分片准入前仍调用 MED-007 `MediaAccessRegistry` 的 `check_read`/`check_share`，不绕过原授权流程。验证：`libs/media/tests/unit/adaptive_stream_catalog_test.cpp` 8/8（`MED-020` 标签），媒体开启构建联合 103/103 通过。契约与诚实边界见 `docs/design/adaptive-stream-isolation.zh.md`。
+
 执行状态见[媒体专项](../../todo.md#媒体与内容分发规划)。最小验证以获准的普通 HTTP 点播文件为范围，直播、系统后台传输和跨应用共享分别验收。
