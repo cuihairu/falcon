@@ -85,7 +85,7 @@
     {name:'fedora-workstation-live.x86_64.iso', size:'2.7 GB', speed:3.9, progress:35, origin:189, p2p:756, state:'下载中', src:{mirror:1,peer:4,dht:1}},
     {name:'movie-2026.mkv', size:'4.2 GB', speed:8.2, progress:41, origin:1200, p2p:522, state:'下载中', src:{mirror:2,peer:5,dht:1}, playable:'38:12'},
     {name:'source-code.tar.gz', size:'463.5 MB', speed:0, progress:72, origin:333.72, p2p:0, state:'已暂停', ai:'Claude Desktop'},
-    {name:'season-01.m3u8', size:'743.9 MB', speed:0, progress:12, origin:89.268, p2p:0, state:'失败'}
+    {name:'season-01.m3u8', size:'743.9 MB', speed:0, progress:12, origin:89.268, p2p:0, state:'失败',failure:'timeout'}
   ];
   let view = 'download-card';
   let filter = '';
@@ -246,26 +246,60 @@
       ['取消'],['移到回收站',()=>{for(const t of list) if(tasks.includes(t)) removeTask(t);},'danger']
     ]);
   }
+  const failures={
+    timeout:{title:'连接超时',reason:'服务器连接超时，请检查网络后重试。',action:'重试'},
+    space:{title:'磁盘空间不足',reason:'磁盘空间不足，请选择其他保存目录。',action:'更改目录'},
+    auth:{title:'认证失效',reason:'站点认证已失效，请更新凭据。',action:'更新凭据'}
+  };
+  const failureFor=t=>t.state==='失败'?failures[t.failure]:null;
+  function actionLabel(t){
+    return failureFor(t)?.action||(['下载中','排队'].includes(t.state)?'暂停':'继续');
+  }
+  function runTaskAction(t){
+    const issue=failureFor(t);
+    if(issue===failures.space){
+      const path={value:t.directory||'/home/Downloads'};
+      chooseFolder(path,value=>{t.directory=value;toggleTask(t);});
+    }else if(issue===failures.auth){
+      promptActions('更新凭据','仅模拟重新授权，无需输入真实账号或密码。',[
+        ['取消'],['模拟授权并重试',()=>toggleTask(t),'primary']
+      ]);
+    }else toggleTask(t);
+  }
   function taskMenu(t){
-    const failed=t.state==='失败';
+    const issue=failureFor(t);
     const actions=[['下载来源',()=>{box.close();openSources(t);}]];
-    if(!blocked()) actions.push(['移到回收站',()=>{requestRemoval([t]);return false;},'danger']);
-    if(!blocked()) actions.push([failed?'重试':['下载中','排队'].includes(t.state)?'暂停':'继续',()=>toggleTask(t),'primary']);
-    promptActions(failed?'连接超时':'任务操作',t.name+(failed?' · 服务器未及时响应，已保留下载进度。请检查网络后重试。':' · '+t.state),actions);
+    if(!blocked()){
+      actions.push(['移到回收站',()=>{requestRemoval([t]);return false;},'danger']);
+      actions.push([actionLabel(t),()=>{box.close();runTaskAction(t);return false;},'primary']);
+    }
+    const fields=promptActions(issue?.title||'任务操作',t.name+' · '+(issue?.reason||t.state),actions);
+    if(issue&&!blocked()){
+      const label=document.createElement('label');
+      label.textContent='模拟失败原因 ';
+      const choice=document.createElement('select');
+      choice.className='input';
+      for(const [key,value] of Object.entries(failures))choice.add(new Option(value.title,key));
+      choice.value=t.failure;
+      choice.onchange=()=>{t.failure=choice.value;renderQueue();taskMenu(t);};
+      label.append(choice);
+      fields.append(label);
+    }
   }
   function bulk(page,visible){
     const controls=$('.batch',page);
     controls.replaceChildren();
     const list=selected.size?[...selected]:visible;
     if(!list.length) return;
-    controls.append(button(selected.size?'取消选择 '+selected.size:'全选',()=>{
+    controls.append(button(selected.size?'取消选择 ('+selected.size+')':'全选 ('+visible.length+')',()=>{
       if(selected.size) selected.clear(); else visible.forEach(t=>selected.add(t));
       renderQueue();
     },'btn sm ghost'));
     if(blocked())return;
     for(const [state,title] of changes){
-      const subset=list.filter(t=>t.state===state || (state==='下载中' && t.state==='排队'));
-      if(subset.length) controls.append(button(title+' '+subset.length,()=>{
+      const subset=list.filter(t=>state==='失败'?failureFor(t)===failures.timeout:
+        t.state===state||(state==='下载中'&&t.state==='排队'));
+      if(subset.length) controls.append(button(title+(selected.size?'所选':visible.length===queueTasks().length?'全部':'筛选结果')+' ('+subset.length+')',()=>{
         subset.forEach(t=>t.state=state==='下载中'?'已暂停':'下载中');
         selected.clear();
         renderQueue();
@@ -309,6 +343,49 @@
     renderQueue();
   }
 
+  all('.density').forEach(select=>select.onchange=()=>{
+    all('.density').forEach(other=>other.value=select.value);
+    document.body.classList.toggle('compact-tasks',select.value==='compact');
+  });
+  let detailTask;
+  function taskTitle(t) {
+    const link=button('',()=>{detailTask=t;showScreen('task-detail');},'task-name');
+    link.title=t.name;
+    // Keep the extension visible even when the version string is longer than the row.
+    const tail=t.name.match(/(?:[-_]v?\d[\w.-]{1,16}|[-_](?:amd64|x86_64|arm64)[\w.-]{1,12}|\.tar\.\w+|\.[^.]{1,8})$/i)?.[0]||'';
+    const stem=document.createElement('span');
+    stem.textContent=t.name.slice(0,t.name.length-tail.length);
+    const suffix=document.createElement('span');
+    suffix.className='suffix';
+    suffix.textContent=tail;
+    link.append(stem,suffix);
+    return link;
+  }
+  function renderDetail(t){
+    const detail=screen('task-detail');
+    $('#detailName').textContent=t.name;
+    $('#detailStatus').textContent=[t.state,t.progress+'%',t.live&&!blocked()?formatSpeed(t.live):'',eta(t)&&!blocked()?eta(t):'',failureFor(t)?.reason].filter(Boolean).join(' · ');
+    $('#detailProgress').style.width=t.progress+'%';
+    const fields=$('#taskFields');
+    fields.replaceChildren();
+    const source=t.src;
+    for(const [label,value] of [
+      ['文件大小',t.size==='待获取'?'等待元数据':t.size],
+      ['已下载',formatVolume((t.origin||0)+(t.p2p||0))],
+      ['保存路径',(t.directory||'/home/Downloads').replace(/\/$/,'')+'/'+t.name],
+      ['下载链接',t.url||'未记录'],
+      ['连接来源',t.state==='下载中'&&source&&!blocked()?'镜像 '+source.mirror+' / Peer '+source.peer+' / DHT '+source.dht:'暂无活动连接'],
+      ...(t.completedAt?[['完成时间',t.completedAt]]:[]),['校验','未设置'],['创建渠道',t.ai?'AI · '+t.ai:'手动添加']
+    ]){
+      const row=document.createElement('div');
+      const key=document.createElement('span');
+      key.className='muted tiny';key.textContent=label;
+      const val=document.createElement('b');val.textContent=value;
+      row.append(key,val);fields.append(row);
+    }
+    $('[data-go="mcp-activity"]',detail).hidden=!t.ai;
+    $('.m-foot button[title]',detail).hidden=t.state==='已完成';
+  }
   function renderQueue() {
     const data = queueTasks();
     const capacity=Math.max(1,Number($('#maxActive').value)||3);
@@ -359,31 +436,38 @@
         if (data.length) panel.append(button('清除筛选', clearFilters));
         continue;
       }
-      if (!cards) panel.innerHTML = '<table class="tbl"><thead><tr><th>文件名</th><th>大小</th><th>进度</th><th>速度</th><th>状态</th><th>操作</th></tr></thead><tbody></tbody></table>';
+      if (!cards) panel.innerHTML = '<table class="tbl"><thead><tr><th>文件名与来源</th><th>进度与大小</th><th>速度与剩余时间</th><th>状态</th><th>操作</th></tr></thead><tbody></tbody></table>';
       for (const t of visible) {
         const item = document.createElement(cards ? 'article' : 'tr');
         const speed = t.state !== '下载中' ? '—' : blocked()?'—':t.live ? formatSpeed(t.live) : '连接中';
         const volume=t.progress?formatVolume(t.origin+t.p2p)+' / '+t.size:t.size;
         const remaining=blocked()?'':eta(t);
         const progress = '<div class="progress"><i style="width:'+t.progress+'%"></i></div>';
-        const label = t.state === '失败' ? '连接超时' : t.state;
-        const badge = '<span class="tag '+(t.state==='失败'?'err':t.state==='已暂停'?'gray':'info')+'">'+label+'</span>';
+        const badge = '<span class="tag '+(t.state==='失败'?'err':t.state==='已暂停'?'gray':'info')+'">'+t.state+'</span>';
         const aiBadge = t.ai ? '<span class="tag ai" title="由 '+t.ai+' 通过 MCP 创建">AI · '+t.ai+'</span>' : '';
         const srcInfo = t.state==='下载中'&&!blocked()&&t.live&&t.src ? (t.src.mirror+t.src.peer+t.src.dht)+' 连接 · 镜像 '+t.src.mirror+' / Peer '+t.src.peer+' / DHT '+t.src.dht : '';
         const playBtn = t.playable ? '<button type="button" class="btn sm play-btn" title="边下边播 · 已缓冲到 '+t.playable+'"><svg viewBox="0 0 24 24" class="ico" style="width:14px;height:14px"><use href="#i-play"/></svg>播放</button>' : '';
-        if (cards) {
-          item.className = 'task-card';
-          item.innerHTML = '<div class="file-line"><span class="ext"></span><strong></strong></div>'+
-            '<div class="task-meta"><b>'+t.progress+'%</b><span>'+volume+'</span><span>'+speed+'</span>'+(srcInfo?'<span class="conn">'+srcInfo+'</span>':'')+'</div>'+
-            progress+'<div class="task-foot">'+badge+aiBadge+playBtn+'<div class="spacer"></div></div>';
-          $('.ext',item).textContent = t.name.split('.').pop().slice(0,4).toUpperCase();
-          $('strong',item).textContent = t.name;
-        } else {
-          item.innerHTML = '<td class="fname"></td><td>'+volume+'</td><td>'+t.progress+'%'+progress+'</td><td>'+speed+'<br><small>'+remaining+(srcInfo?(remaining?' · ':'')+srcInfo:'')+'</small></td><td>'+badge+'</td><td>'+playBtn+'</td>';
-          item.cells[0].textContent = t.name;
-          if (t.ai) item.cells[0].insertAdjacentHTML('beforeend',aiBadge);
+        const meter='<div class="task-meta"><b>'+t.progress+'%</b><span>'+volume+'</span></div>'+progress;
+        const timing='<div class="timing">'+speed+'<small>'+remaining+'</small></div>';
+        const file='<div class="file-line">'+(cards?'<span class="ext"></span>':'')+'</div><div class="task-source"></div>';
+        if(cards){
+          item.className='task-card';
+          item.innerHTML=file+meter+'<div class="task-foot">'+badge+timing+'<div class="spacer"></div>'+playBtn+'</div>';
+          $('.ext',item).textContent=t.name.split('.').pop().slice(0,4).toUpperCase();
+        }else{
+          item.innerHTML='<td class="fname">'+file+'</td><td>'+meter+'</td><td>'+timing+'</td><td>'+badge+'</td><td>'+playBtn+'</td>';
         }
-        const actions = cards ? $('.task-foot',item) : item.cells[5];
+        $('.file-line',item).append(taskTitle(t));
+        const info=$('.task-source',item);
+        info.append(sourceButton(t));
+        if(t.ai)info.insertAdjacentHTML('beforeend',aiBadge);
+        if(srcInfo)info.append(srcInfo);
+        if(t.state==='失败'){
+          const error=button(failureFor(t).reason,()=>taskMenu(t),'failure-note');
+          error.title='查看错误与恢复方式';
+          info.prepend(error);
+        }
+        const actions=cards?$('.task-foot',item):item.cells[4];
         const pb=$('.play-btn',item);
         if(pb)pb.onclick=e=>{e.stopPropagation();playStream(t);};
         const check=document.createElement('input');
@@ -395,21 +479,9 @@
           renderQueue();
           all('input[type=checkbox]',panel)[visible.indexOf(t)]?.focus({preventScroll:true});
         };
-        (cards?$('.file-line',item):item.cells[0]).prepend(check);
+        $('.file-line',item).prepend(check);
         item.classList.toggle('picked',check.checked);
-        if(cards&&remaining) {
-          const time=document.createElement('small');
-          time.textContent=remaining;
-          actions.prepend(time);
-          $('.tag',item).hidden=true;
-        }
-        if(t.state==='失败'){
-          const error=button('连接超时 ⓘ',()=>taskMenu(t),'tag err');
-          error.title='查看错误原因与恢复方式';
-          $('.tag',item).replaceWith(error);
-        }
-        actions.append(sourceButton(t));
-        const action=button(t.state==='失败'?'重试':['下载中','排队'].includes(t.state)?'暂停':'继续',()=>toggleTask(t));
+        const action=button(actionLabel(t),()=>runTaskAction(t));
         action.disabled=blocked();
         const more=button('•••',()=>taskMenu(t),'btn sm ghost');
         more.setAttribute('aria-label','更多操作 · '+t.name);
@@ -474,6 +546,13 @@
   const url = $('#url');
   const filename = $('.form-grid input', screen('add-task'));
   const link = /^(https?:\/\/|ftps?:\/\/|magnet:\?)\S+/i;
+  const optionFields=all('#taskOptions input,#taskOptions textarea');
+  optionFields.forEach(field=>field.setAttribute('aria-label',field.previousElementSibling.textContent));
+  function countOptions(){
+    const count=optionFields.filter(field=>!field.hidden&&field.value!==field.defaultValue).length;
+    $('#optionCount').textContent=count?'已修改 '+count+' 项':'使用默认值';
+  }
+  $('#taskOptions').oninput=countOptions;
   function updateLink() {
     const address = url.value.trim();
     const bt = /^magnet:/i.test(address) || /\.torrent($|\?)/i.test(address);
@@ -481,6 +560,7 @@
     all('details .form-grid > *',screen('add-task')).forEach((el,i) => {
       el.hidden = i >= 2 && (i < 6 ? !bt : bt);
     });
+    countOptions();
     $('#startTask').disabled = blocked() || !link.test(address);
   }
   url.oninput = updateLink;
@@ -512,7 +592,7 @@
       ]);
       return;
     }
-    tasks.unshift({name,directory:dest.value,size:'待获取',speed:0,progress:0,state:'下载中'});
+    tasks.unshift({name,url:url.value.trim(),directory:dest.value,size:'待获取',speed:0,progress:0,state:'下载中'});
     emptyDemo.checked = false;
     url.value = '';
     updateLink();
@@ -621,6 +701,7 @@
       view = name;
       all('#viewModeSeg button',settings).forEach((b,i)=>b.classList.toggle('active',i===Number(view==='download-table')));
     }
+    if(name==='task-detail')renderDetail(detailTask||tasks[0]||completedFiles[0]);
     if (name==='add-task' && current!=='add-task') updateLink();
     if(name==='settings' && current!=='settings')selectGroup(groups[0]);
     if (name==='show-code') newCode();
@@ -655,12 +736,55 @@
   }
 
   const completed = screen('completed');
-  for (const cell of all('[data-origin]',completed)) {
-    const task = {name:cell.parentElement.cells[0].textContent, origin:Number(cell.dataset.origin), p2p:Number(cell.dataset.p2p)};
-    const link = sourceButton(task);
-    link.textContent = task.origin && task.p2p ? '原站 + P2P' : task.origin ? '原站' : 'P2P';
-    cell.append(link);
+  const completedFiles=all('tbody tr',completed).map(row=>{
+    const [file,size,source,date,,folder]=row.cells;
+    return {name:file.textContent,size:size.textContent,ai:file.dataset.ai,
+      origin:Number(source.dataset.origin),p2p:Number(source.dataset.p2p),
+      completedAt:date.textContent,directory:folder.textContent,progress:100,state:'已完成'};
+  });
+  function folderLabel(path){
+    const parts=path.split('/');
+    let label=parts.pop();
+    while(parts.length&&completedFiles.some(t=>t.directory!==path&&t.directory.endsWith('/'+label))){
+      label=parts.pop()+'/'+label;
+    }
+    return label;
   }
+  function showFolder(file){
+    const path=file.directory+'/'+file.name;
+    promptActions('打开文件夹 · 原型预览',path,[
+      ['关闭'],['复制文件路径',()=>{
+        const copy=$('footer .primary',box);
+        copyText(path,copy,'已复制');
+        return false;
+      },'primary']
+    ]);
+  }
+  all('tbody tr',completed).forEach((row,index)=>{
+    const task=completedFiles[index];
+    const [file,,source,,,folder,actions]=row.cells;
+    file.replaceChildren(taskTitle(task));
+    if(task.ai){
+      file.title='AI · '+task.ai;
+      file.classList.add('ai-file');
+    }
+    const link=sourceButton(task);
+    link.textContent=task.origin&&task.p2p?'原站 + P2P':task.origin?'原站':'P2P';
+    source.append(link);
+    folder.textContent=folderLabel(task.directory);
+    folder.title=task.directory;
+    const more=button('•••',()=>{
+      promptActions('文件操作',task.directory+'/'+task.name,[
+        ['关闭'],['查看详情',()=>{detailTask=task;showScreen('task-detail');}],
+        ['发布',()=>{
+          box.close();
+          document.dispatchEvent(new CustomEvent('publish-file',{detail:{file:task.name,size:task.size,directory:task.directory}}));
+        }]
+      ]);
+    },'btn sm ghost');
+    more.setAttribute('aria-label','更多操作 · '+task.name+' · '+task.directory);
+    actions.append(button('打开文件夹',()=>showFolder(task)),more);
+  });
   function filterTable(page,q) {
     const rows = all('tbody tr',page);
     rows.forEach(row => row.hidden = !matches(row.cells[0].textContent,q));
@@ -686,12 +810,12 @@
   const query = $('input',discovery);
   function discover() {
     query.value = searchInput.value;
-    filterTable(discovery,query.value);
+    searchSites.click();
     showScreen('discovery');
   }
   $('.btn.primary',discovery).onclick = () => filterTable(discovery,query.value);
-  query.onkeydown = e => { if (e.key==='Enter') filterTable(discovery,query.value); };
-  $('.btn.ghost',discovery).onclick = () => { query.value=''; filterTable(discovery,''); };
+  query.onkeydown = e => { if (e.key==='Enter') searchSites.click(); };
+  $('.btn.ghost',discovery).onclick = () => { query.value=''; searchSites.click(); };
   all('tbody button',discovery).forEach(b => b.onclick = () => {
     url.value = 'https://example.com/'+b.closest('tr').cells[0].textContent;
     updateLink(); showScreen('add-task');
@@ -821,9 +945,26 @@
   capRow.innerHTML='全局上传限速<button id="capEntry" class="btn sm">不限速</button>';
   $('h3',original[4]).after(capRow);
   const aiMcp=$('#aiMcpSettings',settings);
-  const groups=[original[0],general,features,floatWin,original[2],playTab,original[4],original[5],original[1],original[3],storage,notification,aiMcp,advanced,original[7]];
+  const sections=[
+    ['个性化',original[0],general,floatWin],
+    ['下载与传输',original[2],original[4],original[5]],
+    ['文件管理',storage,playTab],
+    ['资源发现',original[3],original[1]],
+    ['系统集成',notification,aiMcp,features],
+    ['应用',advanced,original[7]]
+  ];
+  const groups=sections.flatMap(([, ...items])=>items);
+  const settingTabs=groups.map(g=>button(g===aiMcp?'AI 与 MCP':$('h3',g).textContent.split(/[（ (]/)[0],()=>selectGroup(g,true),''));
+  sections.forEach(([title,...items])=>{
+    const block=document.createElement('div');
+    const label=document.createElement('b');
+    label.textContent=title;
+    block.append(label,...items.map(g=>settingTabs[groups.indexOf(g)]));
+    tabs.append(block);
+  });
   pane.append(...groups,noSettings);
   function selectGroup(group,keepSearch=false) {
+    if(group)$('#content').scrollTop=0;
     if(!keepSearch){
       searchSettings.value='';
       noSettings.hidden=true;
@@ -831,15 +972,17 @@
     }
     groups.forEach((g,i) => {
       g.hidden = group !== g;
-      tabs.children[i].classList.toggle('active',!g.hidden);
-      tabs.children[i].setAttribute('aria-pressed',String(!g.hidden));
+      settingTabs[i].classList.toggle('active',!g.hidden);
+      settingTabs[i].setAttribute('aria-pressed',String(!g.hidden));
     });
+    if(group&&!settings.hidden&&settings.classList.contains('active')){
+      settingTabs[groups.indexOf(group)].scrollIntoView({block:'nearest',inline:'nearest'});
+    }
   }
-  groups.forEach(g => tabs.append(button(g===aiMcp?'AI 与 MCP':$('h3',g).textContent.split(/[（ (]/)[0],()=>selectGroup(g,true),'')));
   searchSettings.oninput=()=>{
     const hits=groups.filter((g,i)=>{
       const match=matches(g.textContent,searchSettings.value);
-      tabs.children[i].hidden=!match;
+      settingTabs[i].hidden=!match;
       return match;
     });
     noSettings.hidden=!!hits.length;
@@ -892,14 +1035,17 @@
   new ResizeObserver(fadeNav).observe(scrollNav);
   const directory=$('input',folder);
   const dest=all('.form-grid input',screen('add-task'))[1];
-  function chooseFolder(input) {
+  function chooseFolder(input,onChosen) {
     const edit=document.createElement('input');
     edit.className='input';
     edit.value=input.value;
     edit.setAttribute('aria-label','保存路径');
     promptActions('选择保存目录','输入原型中的模拟路径，不会访问本机文件。',[['取消'],['使用此目录',()=>{
-      if(!edit.value.trim())return false;
+      if(!edit.value.trim()||onChosen&&edit.value.trim()===input.value){
+        edit.setCustomValidity('请选择新的保存目录');edit.reportValidity();return false;
+      }
       input.value=edit.value.trim();
+      onChosen?.(input.value);
       if(input===directory)dest.value=input.value;
       if(scenario.value==='disk'&&input.value!=='/home/cui/Downloads')resetScenario();
     },'primary']]).append(edit,button('备用磁盘 · 充足',()=>edit.value='/mnt/data/Downloads'));
@@ -1170,6 +1316,14 @@
     }
     sw.addEventListener('click',()=>sw.setAttribute('aria-checked',String(sw.classList.toggle('on'))));
   });
+  const proxyButtons=all('#proxyMode button');
+  proxyButtons.forEach((b,i)=>{
+    b.setAttribute('aria-pressed',String(i===0));
+    b.onclick=()=>{
+      $('#manualProxy').hidden=i!==2;
+      proxyButtons.forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
+    };
+  });
   const daemonMode = $('#connectionSettings [data-sw]');
   daemonMode.addEventListener('click', () => {
     scenario.onchange();
@@ -1192,9 +1346,52 @@
     cursor:'{\n  "mcpServers": {\n    "falcon": {\n      "command": "falcon-mcp",\n      "args": ["--rpc-url", "http://127.0.0.1:6800", "--secret", "<你的 RPC 密钥>"]\n    }\n  }\n}',
     http:'{\n  "name": "falcon",\n  "transport": "streamable-http",\n  "url": "http://127.0.0.1:6800/mcp",\n  "headers": {\n    "Authorization": "Bearer <你的 RPC 密钥>"\n  }\n}'
   };
+  const rpcKey=$('#rpcKey');
+  const rpcAddress=$('#rpcAddress');
+  const configDialog=$('#configDialog');
+  let template='';
   function renderMcpConfig(){
-    $('#mcpConfig').textContent=mcpHostConfigs[mcpHost];
+    const address=rpcAddress.value.trim();
+    const valid=/^(?:[a-z0-9.-]+|\[[0-9a-f:]+\]):[1-9]\d{0,4}$/i.test(address)&&URL.canParse('http://'+address);
+    rpcAddress.setAttribute('aria-invalid',String(!valid));
+    $('#rpcError').hidden=valid;
+    $('#copyMcpConfig').disabled=$('#expandConfig').disabled=!valid;
+    $('#copyMcpEndpoint').textContent='复制';
     all('[data-mcp-host]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mcpHost===mcpHost)));
+    if(!valid){
+      $('#mcpEndpoint').value='';
+      $('#mcpConfig').textContent='请先修正 RPC 地址。';
+      template='';
+      return;
+    }
+    const base='http://'+address;
+    $('#mcpEndpoint').value=base+'/mcp';
+    const json=mcpHost!=='code';
+    template=json?JSON.stringify(JSON.parse(mcpHostConfigs[mcpHost]),null,2):mcpHostConfigs[mcpHost];
+    template=template.replace('http://127.0.0.1:6800',()=>json?JSON.stringify(base).slice(1,-1):base);
+    const pre=$('#mcpConfig');
+    pre.replaceChildren();
+    template.split('\n').forEach((line,index)=>{
+      if(index)pre.append('\n');
+      const row=document.createElement('span');
+      row.className='code-line';
+      row.dataset.line=index+1;
+      if(!json)row.textContent=line;
+      else{
+        let offset=0;
+        for(const token of line.matchAll(/"(?:[^"\\]|\\.)*"/g)){
+          row.append(line.slice(offset,token.index));
+          const span=document.createElement('span');
+          span.textContent=token[0];
+          offset=token.index+token[0].length;
+          span.className=line[offset]===':'?'json-key':'json-value';
+          row.append(span);
+        }
+        row.append(line.slice(offset));
+      }
+      pre.append(row);
+    });
+    $('#copyMcpConfig').textContent='复制模板';
   }
   all('[data-mcp-host]').forEach(b=>b.onclick=()=>{mcpHost=b.dataset.mcpHost;renderMcpConfig();});
   function renderMcpState(){
@@ -1210,6 +1407,8 @@
     if(!mcpDaemon){
       tone='warn';title='Daemon 未连接';meta='MCP 仅由常驻 falcon-daemon 提供，进程内引擎不暴露端点';
       notice='请先在「网络连接」启用并连接 Daemon。当前页面仅展示配置结构。';
+    }else if(!template){
+      title='RPC 地址无效';tone='err';meta='请填写正确的主机与端口。';
     }else if(mcpDesired!==mcpActive){
       tone='warn';title='配置已保存 · 待重启';meta='目标：'+(mcpDesired?'开启':'关闭')+' · 当前：'+(mcpActive?'运行中':'未运行');
       notice=mcpDesired?'重启 falcon-daemon 后才会接受 /mcp 连接；当前仍未开启。':'重启 falcon-daemon 后停止 MCP；当前已有连接仍按运行中状态展示。';
@@ -1224,8 +1423,16 @@
     $('#mcpStatusMeta').textContent=meta;
     mcpNotice.hidden=!notice;
     mcpNotice.textContent=notice;
-    $('#mcpTest').disabled=!mcpDaemon||!mcpActive;
-    $('#copyMcpEndpoint').disabled=!mcpDaemon;
+    $('#rpcFields').hidden=!mcpDaemon;
+    if(!mcpDaemon||!mcpSecret||!template){
+      mcpNotice.hidden=false;
+      mcpNotice.append(button('前往网络连接',()=>{
+        selectGroup($('#connectionSettings'));
+        (!mcpDaemon?daemonMode:!template?rpcAddress:rpcKey).focus();
+      }));
+    }
+    $('#mcpTest').disabled=!mcpDaemon||!mcpActive||!template;
+    $('#copyMcpEndpoint').disabled=!mcpDaemon||!template;
   }
   function resetMcpFeedback(){
     mcpTestResult.textContent='';
@@ -1238,9 +1445,16 @@
       'no-daemon':[false,false,false,true],'no-secret':[true,true,true,false]
     };
     [mcpDesired,mcpActive,mcpDaemon,mcpSecret]=states[mcpPreview.value];
+    rpcKey.value=mcpSecret?'prototype-only':'';
     daemonMode.classList.toggle('on',mcpDaemon);
     daemonMode.setAttribute('aria-checked',String(mcpDaemon));
     resetMcpFeedback();renderMcpState();scenario.onchange();
+  };
+  rpcAddress.oninput=()=>{renderMcpConfig();renderMcpState();resetMcpFeedback();};
+  rpcKey.oninput=()=>{
+    mcpSecret=!!rpcKey.value.trim();
+    resetMcpFeedback();renderMcpState();
+    if(mcpActive&&mcpDesired)mcpPreview.value=mcpSecret?'running':'no-secret';
   };
   mcpEnabled.onclick=()=>{
     mcpDesired=!mcpDesired;
@@ -1259,12 +1473,18 @@
     mcpTestResult.className='mcp-test-result '+(ok?'ok':'err');
     $('#mcpLastCheck').textContent=ok?'刚刚自检通过 · 演示':'刚刚自检失败 · 演示';
   };
-  async function copyMcpText(text,btn,success){
+  async function copyText(text,btn,success){
     try{await navigator.clipboard.writeText(text);btn.textContent=success;}
     catch{btn.textContent='复制不可用，请手动复制';}
   }
-  $('#copyMcpEndpoint').onclick=()=>copyMcpText($('#mcpEndpoint').value,$('#copyMcpEndpoint'),'已复制');
-  $('#copyMcpConfig').onclick=()=>copyMcpText(mcpHostConfigs[mcpHost],$('#copyMcpConfig'),'已复制示例');
+  $('#copyMcpEndpoint').onclick=()=>copyText($('#mcpEndpoint').value,$('#copyMcpEndpoint'),'已复制');
+  $('#expandConfig').onclick=()=>{
+    $('pre',configDialog).replaceChildren(...Array.from($('#mcpConfig').childNodes,n=>n.cloneNode(true)));
+    $('#copyLargeConfig').textContent='复制模板';
+    configDialog.showModal();
+  };
+  $('#closeConfig').onclick=()=>configDialog.close();
+  for(const b of all('#copyMcpConfig,#copyLargeConfig'))b.onclick=()=>copyText(template,b,'已复制');
   all('#mcpActivityFilters button').forEach(b=>b.onclick=()=>{
     const kind=b.dataset.activityFilter;
     all('#mcpActivityFilters button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
@@ -1294,43 +1514,138 @@
   const engineDialog = $('#engineDialog');
   const engineForm = $('#engineForm');
   const engineStoreKey = 'falcon.ui-next.customEngines';
-  let customEngineData = [];
-  try { customEngineData = JSON.parse(localStorage.getItem(engineStoreKey) || '[]'); } catch { customEngineData = []; }
-  function saveEngines() { try { localStorage.setItem(engineStoreKey,JSON.stringify(customEngineData)); } catch {} }
-  function renderCustomEngines() {
-    customEngines.replaceChildren();
-    customEngineData.forEach((engine,index)=>{
-      const row=document.createElement('div'); row.className='setting-row custom-engine-row';
-      const info=document.createElement('div'); info.className='s-label';
-      const name=document.createElement('b'); name.textContent=engine.name;
-      const desc=document.createElement('div'); desc.className='s-desc mono'; desc.textContent=engine.url+' · '+engine.format.toUpperCase()+' · 权重 '+engine.weight;
-      info.append(name,desc);
-      const controls=document.createElement('div'); controls.className='s-ctrl';
-      const toggle=document.createElement('button'); toggle.className='switch'+(engine.enabled?' on':''); toggle.type='button'; toggle.setAttribute('role','switch'); toggle.setAttribute('aria-checked',String(engine.enabled)); toggle.setAttribute('aria-label','启用'+engine.name);
-      toggle.onclick=()=>{engine.enabled=!engine.enabled;saveEngines();renderCustomEngines();};
-      const edit=button('编辑',()=>openEngineEditor(index),'btn sm ghost');
-      const remove=button('删除',()=>{customEngineData.splice(index,1);saveEngines();renderCustomEngines();},'btn sm ghost');
-      controls.append(toggle,edit,remove); row.append(info,controls); customEngines.append(row);
+  const presets=[
+    ['TorrentGalaxy','torrentgalaxy.to',1],['1337x','1337x.to',0.9],
+    ['ThePirateBay','apibay.org',1],['EZTV','eztv.re',0.8],['MagnetDL','magnetdl.com',0.85]
+  ].map(([name,domain,weight])=>({name,domain,weight,preset:true,enabled:true,format:domain==='apibay.org'?'json':'html'}));
+  const siteKey='falcon.ui-next.searchSites';
+  const siteScenario=$('#engineScenario');
+  const feedback=$('#engineFeedback');
+  const searchSites=$('.btn.primary',discovery);
+  let sites=[];
+  let readFailed=false;
+  const domainOf=site=>site.preset?site.domain:new URL(site.url).host;
+  function readSites(){
+    try{
+      const saved=localStorage.getItem(siteKey);
+      const list=saved===null?[...presets,...JSON.parse(localStorage.getItem(engineStoreKey)||'[]')]:JSON.parse(saved);
+      if(!Array.isArray(list)||list.some(s=>!s.name||!domainOf(s)||typeof s.enabled!=='boolean'||typeof s.format!=='string'))throw Error();
+      sites=list;
+      readFailed=siteScenario.value==='read';
+    }catch{readFailed=true;}
+    renderSites();
+  }
+  function retryRead(){siteScenario.value='';readSites();}
+  function saveSites(next){
+    try{
+      if(siteScenario.value==='write')throw Error();
+      localStorage.setItem(siteKey,JSON.stringify(next));
+    }catch{
+      feedback.textContent='无法写入本地存储，已保留原设置。';
+      feedback.append(button('重试',()=>saveSites(next)));
+      return false;
+    }
+    sites=next;
+    renderSites();
+    feedback.textContent='已自动保存到此浏览器 · 仅用于原型';
+    return true;
+  }
+  function manageSites(){
+    showScreen('settings');
+    selectGroup($('#engines'));
+  }
+  function renderSites(){
+    const list=readFailed?[]:sites;
+    const enabled=list.filter(s=>s.enabled);
+    const count=readFailed?'无法读取资源站配置':!list.length?'尚未添加资源站':'已启用 '+enabled.length+' / '+list.length+' 个站点';
+    $('#engineCount').textContent=$('.es-text b',engineSummary).textContent=count;
+    $('.es-text .tiny',engineSummary).textContent=enabled.map(s=>s.name).join(' · ');
+    const grid=$('.engine-grid',engineSection);
+    const recovery=$('#engineRecovery');
+    const choices=$('#presetChoices');
+    const rules=$('#engineRules');
+    for(const node of [grid,recovery,choices,rules,customEngines])node.replaceChildren();
+    feedback.textContent=readFailed?'读取失败，原配置未改动。':'站点更改自动保存到此浏览器 · 原型不联网';
+    if(readFailed)feedback.append(button('重试',retryRead));
+    $('#addEngine').disabled=readFailed;
+    searchSites.disabled=!enabled.length;
+    engineSection.hidden=!enabled.length;
+    recovery.hidden=!!enabled.length;
+    $('.table-wrap',discovery).hidden=!enabled.length;
+    if(enabled.length)filterTable(discovery,query.value);
+    else{
+      const empty=$('.no-results',discovery);
+      if(empty)empty.hidden=true;
+      recovery.append(count,button(readFailed?'重试':list.length?'管理并启用':'添加资源站',readFailed?retryRead:manageSites));
+    }
+    if(readFailed)return;
+    for(const preset of presets){
+      if(!sites.some(s=>s.preset&&s.domain===preset.domain)){
+        choices.append(button('添加 '+preset.name+' · '+preset.domain,()=>saveSites([...sites,{...preset,enabled:false}])));
+      }
+    }
+    sites.forEach((site,index)=>{
+      const row=document.createElement('div');
+      row.className='setting-row custom-engine-row';
+      row.innerHTML='<div class="s-label"><b></b><div class="s-desc"></div></div><div class="s-ctrl"></div>';
+      $('b',row).textContent=site.name;
+      $('.s-desc',row).textContent=domainOf(site)+(site.preset?' · 预置':'');
+      const controls=$('.s-ctrl',row);
+      const toggle=button('',()=>{
+        if(saveSites(sites.map(s=>s===site?{...s,enabled:!site.enabled}:s))){
+          $('.switch',customEngines.children[index]).focus({preventScroll:true});
+        }
+      },'switch'+(site.enabled?' on':''));
+      toggle.setAttribute('role','switch');
+      toggle.setAttribute('aria-checked',String(site.enabled));
+      toggle.setAttribute('aria-label','启用 '+site.name);
+      controls.append(site.enabled?'已启用':'已关闭',toggle);
+      if(!site.preset)controls.append(button('编辑',()=>openEngineEditor(index),'btn sm ghost'));
+      customEngines.append(row);
+      const rule=document.createElement('div');
+      rule.className='setting-row';
+      rule.append(site.name+' · '+site.format.toUpperCase()+' · 权重 '+site.weight,button('移除',()=>{
+        promptActions('移除资源站',site.name+' · '+domainOf(site),[
+          ['取消'],['移除',()=>{saveSites(sites.filter(s=>s!==site));},'danger']
+        ]);
+      },'btn sm ghost'));
+      rules.append(rule);
+      if(!site.enabled)return;
+      const card=button('',()=>{manageSites();toggle.focus();},'engine-card');
+      card.innerHTML='<b class="e-name"></b><span class="e-url"></span><span class="muted tiny">管理站点 →</span>';
+      $('b',card).textContent=site.name;
+      $('.e-url',card).textContent=domainOf(site);
+      grid.append(card);
     });
   }
+  $('#viewEnginePath').onclick=()=>promptActions('配置位置','config/search_engines.json · 原型仅预览路径，不访问本机文件。',[['关闭']]);
+  siteScenario.onchange=readSites;
   function openEngineEditor(index=-1) {
+    $('#engineSaveError').hidden=true;
     engineForm.reset(); engineForm.elements.weight.value='1';
     $('#engineDialogTitle').textContent=index<0?'添加自定义引擎':'编辑自定义引擎';
-    if(index>=0){const e=customEngineData[index]; for(const key of ['name','url','format','weight','enabled']) engineForm.elements[key].type==='checkbox' ? engineForm.elements[key].checked=e[key] : engineForm.elements[key].value=e[key];}
+    if(index>=0){const e=sites[index]; for(const key of ['name','url','format','weight','enabled']) engineForm.elements[key].type==='checkbox' ? engineForm.elements[key].checked=e[key] : engineForm.elements[key].value=e[key];}
     engineForm.dataset.editIndex=String(index); engineDialog.showModal();
   }
   $('#addEngine').onclick=()=>openEngineEditor();
   all('[data-close-engine]').forEach(b=>b.onclick=()=>engineDialog.close());
   engineForm.onsubmit=e=>{
     e.preventDefault(); const data=new FormData(engineForm); const url=String(data.get('url')).trim();
-    if(!url.includes('{query}')){engineForm.elements.url.setCustomValidity('搜索地址必须包含 {query} 占位符');engineForm.elements.url.reportValidity();return;}
+    if(!URL.canParse(url)||!/^https?:\/\//i.test(url)||!url.includes('{query}')){engineForm.elements.url.setCustomValidity('请输入含 {query} 的 HTTP 或 HTTPS 地址');engineForm.elements.url.reportValidity();return;}
     engineForm.elements.url.setCustomValidity('');
     const item={name:String(data.get('name')).trim(),url,format:String(data.get('format')),weight:Number(data.get('weight')),enabled:engineForm.elements.enabled.checked};
-    const index=Number(engineForm.dataset.editIndex); if(index<0) customEngineData.push(item); else customEngineData[index]=item;
-    saveEngines();renderCustomEngines();engineDialog.close();
+    if(!item.name){engineForm.elements.name.focus();return;}
+    const index=Number(engineForm.dataset.editIndex);
+    const next=sites.slice();
+    if(index<0)next.push(item);else next[index]=item;
+    if(saveSites(next))engineDialog.close();
+    else{
+      $('#engineSaveError').hidden=false;
+      $('#engineSaveError').textContent='保存失败，请检查本地存储后重试。';
+    }
   };
   engineForm.elements.url.oninput=()=>engineForm.elements.url.setCustomValidity('');
-  renderCustomEngines();
+  readSites();
   // 分段按钮组内单选（外观主题色预览等）
   document.querySelectorAll(".segmented").forEach(function (seg) {
     seg.addEventListener("click", function (e) {
@@ -1546,23 +1861,54 @@
     const page = screen('my-library');
     if (!page) return;
     const cats = $('#libCats', page), search = $('#libSearch', page);
-    const rows = all('.lib-row', page);
-    function apply() {
-      const key = (cats.querySelector('[aria-pressed="true"]') || {}).textContent || '全部';
-      const cat = key.replace(/\s*\d+\s*$/, '');
-      const q = search.value.trim().toLowerCase();
-      rows.forEach(r => {
-        const matchCat = cat === '全部' || r.dataset.cat === cat;
-        const matchQ = !q || r.textContent.toLowerCase().includes(q);
-        r.hidden = !(matchCat && matchQ);
-      });
+    function categoryFor(name){
+      if(/\.(zip|rar|7z|tar(\.(gz|bz2|xz|zst))?|tgz|gz)$/i.test(name))return '压缩包';
+      if(/\.(iso|dmg|img|vhdx?)$/i.test(name))return '镜像';
+      if(/\.(pdf|txt|docx?)$/i.test(name))return '资料';
+      return '其他';
     }
+    for(const file of completedFiles){
+      const row=document.createElement('div');
+      row.className='row lib-row';
+      row.dataset.cat=categoryFor(file.name);
+      row.dataset.directory=file.directory;
+      row.innerHTML='<span class="ext"></span><div><b></b><div class="muted tiny"></div></div><div class="spacer"></div><button class="btn sm ghost">打开文件夹</button><button class="btn sm ghost lib-star" aria-pressed="false" title="收藏">☆</button>';
+      $('.ext',row).textContent=file.name.split('.').pop().toUpperCase();
+      $('b',row).append(taskTitle(file));
+      $('.muted',row).textContent=[file.size,row.dataset.cat,folderLabel(file.directory),file.ai,file.completedAt+' 完成'].filter(Boolean).join(' · ');
+      $('#libRows').append(row);
+    }
+    const rows=all('.lib-row',page);
+    const empty=document.createElement('p');
+    empty.textContent='没有匹配的资源 ';
+    empty.append(button('清除筛选',()=>{search.value='';cats.firstChild.click();}));
+    $('#libRows').after(empty);
+    cats.replaceChildren();
+    for(const label of ['全部',...new Set(rows.map(r=>r.dataset.cat))]){
+      const tab=button(label,null,'state');
+      tab.dataset.cat=label;
+      tab.setAttribute('aria-pressed',String(label==='全部'));
+      cats.append(tab);
+    }
+    function apply(){
+      const cat=$('[aria-pressed=true]',cats).dataset.cat;
+      const found=rows.filter(r=>matches($('b',r).textContent,search.value));
+      const inCategory=(r,key)=>key==='全部'||r.dataset.cat===key;
+      for(const tab of cats.children){
+        tab.textContent=tab.dataset.cat+' '+found.filter(r=>inCategory(r,tab.dataset.cat)).length;
+      }
+      rows.forEach(r=>r.hidden=!found.includes(r)||!inCategory(r,cat));
+      empty.hidden=rows.some(r=>!r.hidden);
+    }
+    apply();
     all('button', cats).forEach(b => b.onclick = () => {
       all('button', cats).forEach(x => x.setAttribute('aria-pressed', String(x === b)));
       apply();
     });
     search.oninput = apply;
     rows.forEach(r => {
+      const file={name:$('b',r).textContent,directory:r.dataset.directory||'/home/Downloads'};
+      $('.ghost:not(.lib-star)',r).onclick=()=>showFolder(file);
       const play = $('.play-btn', r);
       if (play) play.onclick = () => window.demoToast && window.demoToast('<span class="t-ico ok"><svg viewBox="0 0 24 24" class="ico"><use href="#i-play"/></svg></span><div class="t-main"><b>本地播放</b><small>' + $('b', r).textContent + ' · 调用系统默认播放器（原型演示）</small></div>');
       const star = $('.lib-star', r);
@@ -1610,6 +1956,7 @@
   updateAccountUI();
   var initialScreen = params.get("screen");
   showScreen(initialScreen==='seeding'?'uploading':initialScreen || view);
-  if(params.get('anchor')==='aiMcpSettings')selectGroup(aiMcp);
+  const initialGroup=groups.find(g=>g.id&&g.id===params.get('anchor'));
+  if(initialGroup)selectGroup(initialGroup);
   scenario.onchange();
 })();

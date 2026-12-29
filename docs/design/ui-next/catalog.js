@@ -260,13 +260,13 @@ function setupCatalog({screen,showScreen,message,download}) {
       go('share-management',{tab:'资源合集'});
     });
   }
-  const files=Array.from(screen('completed').querySelectorAll('tbody tr'),tr=>({file:tr.cells[0].textContent,size:tr.cells[1].textContent}));
+  const files=Array.from(screen('completed').querySelectorAll('tbody tr'),tr=>({file:tr.cells[0].textContent,size:tr.cells[1].textContent,directory:tr.cells[5].title}));
   function publish(id,source){
     const existing=entries.find(x=>x.id===id&&mine(x));
     const r=existing||{scope:'private',sets:[],category:'其他',tags:'',...source};
-    const choices=[...(r.file?[r]:[]),...files.filter(x=>x.file!==r.file)];
+    const choices=[...(r.file?[r]:[]),...files.filter(x=>x.file!==r.file||x.directory!==r.directory)];
     dialog(existing?'编辑发布':'发布资源',`
-      <label>选择已完成文件<select class="input" name="pick">${option('','请选择',null)}${choices.map((x,i)=>option(String(i),x.file,r.file===x.file?String(i):null)).join('')}</select></label>
+      <label>选择已完成文件<select class="input" name="pick">${option('','请选择',null)}${choices.map((x,i)=>option(String(i),x.file+(x.directory?' · '+x.directory:''),r===x?String(i):null)).join('')}</select></label>
       <label>或从本机选择<input type="file" name="local"></label>
       ${field('title','资源名称',r.title||r.file,'required maxlength="100"')}
       <label>分类<select class="input" name="category">${options(categories,r.category)}</select></label>
@@ -380,11 +380,6 @@ function setupCatalog({screen,showScreen,message,download}) {
     const b=document.createElement('button');
     b.className='lib-title';b.textContent=id;b.title='查看个人主页';b.onclick=()=>profile(id);
     el.replaceChildren(b);
-  });
-  screen('completed').querySelectorAll('tbody tr').forEach((tr,i)=>{
-    const b=document.createElement('button');
-    b.className='btn sm ghost';b.textContent='发布';b.onclick=()=>publish('',files[i]);
-    tr.lastElementChild.append(b);
   });
   screen('cloud').querySelectorAll('tbody tr').forEach(tr=>{
     const b=document.createElement('button');
