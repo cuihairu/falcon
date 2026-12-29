@@ -139,6 +139,48 @@ else()
         -Wall -Wextra -Wpedantic -pedantic-errors)
 endif()
 
+# PLUGCAT-008: independent C11 dynamic storage/resource-browser provider.
+add_library(resource_browser_provider_minimal MODULE
+    resource_browser_provider_minimal/minimal_provider.c)
+set_target_properties(resource_browser_provider_minimal PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+    PREFIX ""
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/plugins"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/plugins")
+target_include_directories(resource_browser_provider_minimal PRIVATE
+    "${PROJECT_SOURCE_DIR}/libs/core/include")
+target_compile_definitions(resource_browser_provider_minimal PRIVATE
+    FALCON_RB_SHARED FALCON_RB_BUILDING)
+if(MSVC)
+    target_compile_options(resource_browser_provider_minimal PRIVATE /W4)
+else()
+    target_compile_options(resource_browser_provider_minimal PRIVATE
+        -Wall -Wextra -Wpedantic -pedantic-errors)
+endif()
+
+add_executable(resource_browser_provider_host_verify
+    resource_browser_provider_minimal/host_verify.c)
+set_target_properties(resource_browser_provider_host_verify PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF)
+target_include_directories(resource_browser_provider_host_verify PRIVATE
+    "${PROJECT_SOURCE_DIR}/libs/core/include")
+if(NOT WIN32)
+    target_link_libraries(resource_browser_provider_host_verify
+        PRIVATE ${CMAKE_DL_LIBS})
+endif()
+add_dependencies(resource_browser_provider_host_verify
+    resource_browser_provider_minimal)
+if(MSVC)
+    target_compile_options(resource_browser_provider_host_verify PRIVATE /W4)
+else()
+    target_compile_options(resource_browser_provider_host_verify PRIVATE
+        -Wall -Wextra -Wpedantic -pedantic-errors)
+endif()
+
 # Install examples
 install(TARGETS simple_download test_http_download aria2_style_download
         sdk_c_abi_example sdk_minimal_http sdk_mobile_capabilities

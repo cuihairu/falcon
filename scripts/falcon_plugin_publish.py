@@ -74,7 +74,12 @@ from falcon_plugin_catalog import (
 MANIFEST_SCHEMA_VERSION = 1
 MATRIX_SCHEMA_VERSION = 1
 PROTOCOL_ABI_MAJOR = 1
+RESOURCE_BROWSER_ABI_MAJOR = 1
 PROTOCOL_REVIEW_SCHEMA_VERSION = 1
+ABI_REVIEW_TASKS = {
+    "protocol": ("PLUGCAT-007", PROTOCOL_ABI_MAJOR),
+    "resource_browser": ("PLUGCAT-008", RESOURCE_BROWSER_ABI_MAJOR),
+}
 PLATFORM_IDS = (
     "windows-x86_64", "windows-arm64",
     "linux-x86_64", "linux-arm64",
@@ -345,22 +350,23 @@ def check_dependencies(catalog: dict) -> list[str]:
 
 def validate_protocol_review(review, rel: dict, catalog: dict,
                              trust_root_ok: bool) -> list[str]:
-    """Validate a signed PLUGCAT-007 ABI/security review bound to one release."""
+    """Validate a signed ABI/security review bound to one native provider release."""
     errors: list[str] = []
     rid = rel.get("release_id", "?")
+    task, abi_major = ABI_REVIEW_TASKS[rel["plugin_type"]]
     if not isinstance(review, dict):
         return [f"bad_abi_review:{rid}"]
     if not trust_root_ok:
         errors.append(f"trust_root_required_for_protocol:{rid}")
     if review.get("schema_version") != PROTOCOL_REVIEW_SCHEMA_VERSION:
         errors.append(f"bad_abi_review_schema:{rid}")
-    if review.get("task") != "PLUGCAT-007":
+    if review.get("task") != task:
         errors.append(f"bad_abi_review_task:{rid}")
     if not isinstance(review.get("review_id"), str) or not review["review_id"].strip():
         errors.append(f"missing_review_id:{rid}")
     if review.get("status") != "approved":
         errors.append(f"review_not_approved:{rid}")
-    if review.get("abi_major") != PROTOCOL_ABI_MAJOR:
+    if review.get("abi_major") != abi_major:
         errors.append(f"review_abi_mismatch:{rid}")
     if review.get("release_id") != rid:
         errors.append(f"review_release_mismatch:{rid}")
@@ -488,7 +494,7 @@ def verify(args) -> int:
     check("release_notes", notes_errors)
 
     protocol_releases = [r for r in releases
-                         if isinstance(r, dict) and r.get("plugin_type") == "protocol"]
+                         if isinstance(r, dict) and r.get("plugin_type") in ABI_REVIEW_TASKS]
     if protocol_releases:
         review = None
         if args.abi_review_approved:
@@ -1088,6 +1094,99 @@ def protocol_gate_self_test() -> int:
     return 0
 
 
+def resource_browser_gate_self_test() -> int:
+    """PLUGCAT-008: storage browser releases require a signed PLUGCAT-008 ABI review."""
+    allowed = 0
+    forbidden = 0
+    with tempfile.TemporaryDirectory(prefix="plugcat008-") as tmp:
+        root = Path(tmp)
+        priv, pub = generate_keypair(root, "publisher")
+        trust_root = make_trust_root(root, pub)
+        artifacts = root / "artifacts"
+        artifacts.mkdir()
+        payload = artifacts / "browser.memfs-1.0.0.falcon"
+        payload.write_bytes(b"PLUGCAT-008 minimal resource browser binary")
+
+        manifest = make_manifest()
+        rel = manifest["releases"][0]
+        rel.update({
+            "release_id": "browser.memfs@1.0.0",
+            "plugin_type": "resource_browser",
+            "plugin_id": "browser.memfs",
+            "version": "1.0.0",
+            "artifact_name": payload.name,
+            "artifact_url": "https://plugins.falcon.example/browser.memfs-1.0.0.falcon",
+            "release_notes": "C11 resource browser provider under ABI review",
+        })
+        manifest_path = root / "manifest.json"
+        write_json(manifest_path, manifest)
+        catalog_path = root / "catalog.json"
+        report_path = root / "report.json"
+        if _run_cli(["package", "--manifest", str(manifest_path),
+                     "--artifact", str(payload), "--private-key", str(priv),
+                     "--catalog-out", str(catalog_path),
+                     "--trust-root", str(trust_root),
+                     "--now", "2026-12-29T00:00:00Z"]) != 0:
+            raise AssertionError("failed to build resource browser catalog fixture")
+        catalog = load_json(catalog_path)
+        digest = catalog["releases"][0]["artifact"]["sha256"]
+
+        review = {
+            "schema_version": PROTOCOL_REVIEW_SCHEMA_VERSION,
+            "task": "PLUGCAT-008",
+            "review_id": "abi-review-2026-12-30-002",
+            "status": "approved",
+            "abi_major": RESOURCE_BROWSER_ABI_MAJOR,
+            "release_id": "browser.memfs@1.0.0",
+            "provider_sha256": digest,
+            "reviewer": "abi-review-board",
+            "approved_at": "2026-12-30T00:00:00Z",
+        }
+        approved_path = root / "approved.json"
+
+        def run_verify(*extra: str) -> int:
+            if report_path.is_file():
+                report_path.unlink()
+            return _run_cli(["verify", "--catalog", str(catalog_path),
+                             "--artifact-dir", str(artifacts),
+                             "--trust-root", str(trust_root),
+                             "--report", str(report_path),
+                             "--now", "2026-12-30T00:00:00Z", *extra])
+
+        def expect_forbid(name: str, rc_value: int, expected: str) -> None:
+            nonlocal forbidden
+            if rc_value == 0:
+                raise AssertionError(f"forbid case '{name}' unexpectedly passed")
+            report = load_json(report_path) if report_path.is_file() else {}
+            reason = str(report.get("reason_code", ""))
+            if not reason.startswith(expected):
+                raise AssertionError(
+                    f"forbid case '{name}' got {reason!r}, expected {expected!r}")
+            forbidden += 1
+
+        expect_forbid("missing_review", run_verify(),
+                      "protocol_abi_review:protocol_abi_review_required")
+
+        wrong_task = dict(review)
+        wrong_task["task"] = "PLUGCAT-007"
+        wrong_task["signature"] = sign_ed25519_hex(priv, canonical_bytes(wrong_task))
+        write_json(approved_path, wrong_task)
+        expect_forbid("wrong_abi_review_task",
+                      run_verify("--abi-review-approved", str(approved_path)),
+                      "protocol_abi_review:bad_abi_review_task")
+
+        accepted = dict(review)
+        accepted["signature"] = sign_ed25519_hex(priv, canonical_bytes(accepted))
+        write_json(approved_path, accepted)
+        if run_verify("--abi-review-approved", str(approved_path)) != 0:
+            raise AssertionError("valid PLUGCAT-008 ABI review unexpectedly rejected")
+        allowed += 1
+
+    print(f"PLUGCAT-008 resource browser gate self-test: allow {allowed}/{allowed}, "
+          f"forbid {forbidden}/{forbidden}")
+    return 0
+
+
 def check_matrix(args) -> int:
     matrix = load_json(Path(args.matrix))
     errors = validate_matrix(matrix, require_all=True)
@@ -1156,7 +1255,9 @@ def main() -> int:
 
     p = sub.add_parser("self-test")
     p.add_argument("--protocol-gate", action="store_true")
+    p.add_argument("--storage-gate", action="store_true")
     p.set_defaults(func=lambda args: protocol_gate_self_test() if args.protocol_gate
+                   else resource_browser_gate_self_test() if args.storage_gate
                    else self_test())
 
     args = parser.parse_args()

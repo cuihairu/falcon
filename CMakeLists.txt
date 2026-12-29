@@ -784,6 +784,19 @@ if(FALCON_BUILD_EXAMPLES)
         set_tests_properties(PLUGCAT-007.MinimalProviderSelfTest
             PROPERTIES LABELS PLUGCAT-007)
     endif()
+    if(TARGET resource_browser_provider_host_verify)
+        add_test(NAME PLUGCAT-008.MinimalProviderSelfTest
+            COMMAND $<TARGET_FILE:resource_browser_provider_host_verify>
+                    $<TARGET_FILE:resource_browser_provider_minimal>)
+        set_tests_properties(PLUGCAT-008.MinimalProviderSelfTest
+            PROPERTIES LABELS PLUGCAT-008)
+    endif()
+    add_test(NAME PLUGCAT-008.PublisherStorageGateSelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/falcon_plugin_publish.py"
+                self-test --storage-gate)
+    set_tests_properties(PLUGCAT-008.PublisherStorageGateSelfTest
+        PROPERTIES LABELS PLUGCAT-008)
     if(Python3_Interpreter_FOUND)
         add_test(NAME MOB-006.CAbiRuntime
             COMMAND ${Python3_EXECUTABLE}

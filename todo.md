@@ -82,7 +82,6 @@
 - [ ] PLUGCAT-002 [P1] 为 drives 插件增加桌面远程 catalog 浏览。可添加/移除官方或自建 catalog trust root，查看搜索结果、兼容状态与原因、发布者、版本、许可、权限、更新说明和安装后重启要求。目录签名失败或过期时界面明确报告并禁止安装。
 - [ ] PLUGCAT-003 [P1] 将桌面“一键安装”接入独立 updater。开放远程安装前完成 PLUGCAT-001、002、004。updater 独立核对用户确认的目录、版本和包摘要，变化时重新确认。选中兼容 drives release 后，经用户确认调用 updater 下载到隔离区、验证签名/摘要/ABI/平台/权限并原子暂存；失败保持活动版本且不执行插件代码。完成后提示重启，再读回实际加载版本与失败诊断。继续支持本地离线签名 catalog。
 - [ ] PLUGCAT-006 [P1]【blocked：Linux/macOS GitHub Actions runner 长期排队，仅 Windows 本地实测通过；待三平台 CI 证据回填后归档】提供发布者打包与校验工具及平台 CI。验证 schema、签名、artifact hash、ABI、依赖、许可、平台/架构和发布说明；为 Windows/Linux/macOS 记录安装、升级、失败恢复、回滚、签名和重启生效结果。
-- [ ] PLUGCAT-008 [P2] 单独设计 storage/resource-browser provider ABI。定义列举、元数据、认证 secret、分页/取消、错误、宿主网络能力和生命周期；用独立 provider 消费工程验证。不得直接分发依赖当前 C++ `IResourceBrowser` ABI 的动态库。
 - [ ] PLUGCAT-009 [P2] 为不完全信任的 native provider 设计进程外 host/IPC 与平台 sandbox 矩阵。覆盖文件范围、网络出口、权限拒绝、超时、崩溃恢复、资源上限和协议版本；未具备隔离的系统不能标为 sandbox 支持。
 
 ## 公共 SDK 与私有网络规划
