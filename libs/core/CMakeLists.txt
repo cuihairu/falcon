@@ -48,6 +48,7 @@ add_library(falcon_core
     src/execution_backend.cpp
     src/external_task_link.cpp
     src/download_target.cpp
+    src/host_task_store.cpp
     src/session_roles.cpp
     src/bandwidth_budget.cpp
     src/data_flow_budget.cpp
@@ -166,6 +167,37 @@ install(DIRECTORY include/falcon
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
     FILES_MATCHING PATTERN "*.hpp" PATTERN "*.h"
 )
+
+# MOB-005: optional SQLite backend for daemon-independent host persistence.
+# Disabled by default so SDK-lite and minimal mobile builds never pull SQLite.
+option(FALCON_ENABLE_HOST_SQLITE "Build optional SQLite host task store (MOB-005)" OFF)
+if(FALCON_ENABLE_HOST_SQLITE)
+    find_package(SQLite3 REQUIRED)
+    if(TARGET SQLite::SQLite3 OR TARGET SQLite3::SQLite3)
+        add_library(falcon_host_sqlite_store STATIC src/sqlite_host_task_store.cpp)
+        add_library(Falcon::host_sqlite_store ALIAS falcon_host_sqlite_store)
+        set_target_properties(falcon_host_sqlite_store PROPERTIES EXPORT_NAME host_sqlite_store)
+        target_compile_features(falcon_host_sqlite_store PUBLIC cxx_std_17)
+        target_include_directories(falcon_host_sqlite_store PUBLIC
+            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+            $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+        )
+        target_link_libraries(falcon_host_sqlite_store PUBLIC falcon_core)
+        if(TARGET SQLite::SQLite3)
+            target_link_libraries(falcon_host_sqlite_store PUBLIC SQLite::SQLite3)
+        else()
+            target_link_libraries(falcon_host_sqlite_store PUBLIC SQLite3::SQLite3)
+        endif()
+        install(TARGETS falcon_host_sqlite_store EXPORT ${FALCON_CORE_EXPORT_SET}
+            LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+            ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+            RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+            INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+        )
+    else()
+        message(WARNING "FALCON_ENABLE_HOST_SQLITE=ON but no SQLite3 imported target found")
+    endif()
+endif()
 
 # 独立形态专属：每包 Config（monorepo 树内根目录负责 FalconConfig）
 if(FALCON_CORE_EXPORT_SET STREQUAL "FalconCoreTargets")

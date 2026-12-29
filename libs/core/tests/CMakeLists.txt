@@ -287,6 +287,25 @@ add_test_compile_options(falcon_download_target_tests)
 add_test_includes(falcon_download_target_tests)
 gtest_discover_tests(falcon_download_target_tests PROPERTIES LABELS MOB-004)
 
+add_executable(falcon_host_task_store_tests
+    unit/host_task_store_test.cpp
+)
+target_link_libraries(falcon_host_task_store_tests PRIVATE falcon_core GTest::gtest_main)
+add_test_compile_options(falcon_host_task_store_tests)
+add_test_includes(falcon_host_task_store_tests)
+gtest_discover_tests(falcon_host_task_store_tests PROPERTIES LABELS MOB-005)
+
+if(FALCON_ENABLE_HOST_SQLITE AND TARGET falcon_host_sqlite_store)
+    add_executable(falcon_sqlite_host_task_store_tests
+        unit/sqlite_host_task_store_test.cpp
+    )
+    target_link_libraries(falcon_sqlite_host_task_store_tests
+        PRIVATE falcon_host_sqlite_store GTest::gtest_main)
+    add_test_compile_options(falcon_sqlite_host_task_store_tests)
+    add_test_includes(falcon_sqlite_host_task_store_tests)
+    gtest_discover_tests(falcon_sqlite_host_task_store_tests PROPERTIES LABELS MOB-005)
+endif()
+
 gtest_discover_tests(falcon_core_tests
     TEST_FILTER "NativeRegistryFactory104jTest.*"
     PROPERTIES LABELS DLC-104j)
