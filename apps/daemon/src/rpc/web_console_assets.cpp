@@ -20,107 +20,194 @@ std::string web_console_html() {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Falcon 下载控制台</title>
 <style>
-  :root { color-scheme: light dark; }
-  body { font-family: system-ui, sans-serif; margin: 0; background: #14161a;
-         color: #e6e6e6; }
-  header { display: flex; align-items: baseline; gap: 12px; padding: 14px 20px;
-           background: #1d2026; border-bottom: 1px solid #2a2e36; }
-  header h1 { font-size: 18px; margin: 0; }
-  #conn-state { font-size: 13px; color: #9aa2af; }
-  main { padding: 16px 20px; max-width: 960px; margin: 0 auto; }
-  .card { background: #1d2026; border: 1px solid #2a2e36; border-radius: 8px;
-          padding: 14px; margin-bottom: 14px; }
-  label { font-size: 13px; color: #9aa2af; }
-  input { background: #14161a; color: #e6e6e6; border: 1px solid #2a2e36;
-          border-radius: 6px; padding: 7px 10px; font-size: 14px; }
-  button { background: #3b6ef5; color: #fff; border: 0; border-radius: 6px;
-           padding: 7px 14px; font-size: 14px; cursor: pointer; }
-  button.ghost { background: transparent; color: #9aa2af;
-                 border: 1px solid #2a2e36; }
-  button.act { padding: 3px 8px; font-size: 12px; margin-left: 4px; }
-  button:disabled { opacity: .45; cursor: default; }
-  #login-row { display: flex; gap: 8px; align-items: center; }
-  #login-msg { font-size: 13px; color: #e5484d; margin-left: 8px; }
-  #add-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-  #add-row input { flex: 1 1 240px; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid #2a2e36;
-           vertical-align: top; }
-  th { color: #9aa2af; font-weight: 500; white-space: nowrap; }
-  .bar { background: #2a2e36; border-radius: 4px; height: 6px; width: 120px;
-         display: inline-block; vertical-align: middle; margin-right: 6px; }
-  .bar > div { background: #3b6ef5; border-radius: 4px; height: 6px; }
-  .muted { color: #9aa2af; }
-  .err { color: #e5484d; }
-  .ok { color: #46a758; }
-  #stats { font-size: 12px; color: #9aa2af; margin-top: 10px; }
-  #browse-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  #browse-row select { background: #14161a; color: #e6e6e6;
-                       border: 1px solid #2a2e36; border-radius: 6px;
-                       padding: 7px 10px; font-size: 14px; }
-  #browse-path { font-size: 13px; color: #9aa2af; word-break: break-all; }
-  .dlink { color: #7aa2ff; text-decoration: none; }
-  .dlink:hover { text-decoration: underline; }
-  #pair-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  #pair-code { font-size: 20px; font-weight: 600; letter-spacing: 3px;
-               font-family: ui-monospace, monospace; }
-  .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
-  .tab { background: transparent; color: #9aa2af; border: 1px solid #2a2e36; }
-  .tab.active { background: #3b6ef5; color: #fff; border-color: #3b6ef5; }
-  .notice { font-size: 12px; color: #9aa2af; border-left: 3px solid #3b6ef5;
-            padding: 6px 10px; margin-bottom: 12px; }
-  .blank { color: #9aa2af; font-size: 13px; padding: 10px 0; }
-  footer { padding: 10px 20px; font-size: 12px; color: #6b7280; }
+  :root {
+    color-scheme:light dark;
+    --bg:#e1edff; --paper:#fff; --rail:#f3f7fe; --line:#dce5f0; --ink:#192941;
+    --muted:#52657d; --blue:#265bd2; --tint:#e1ecff; --ok:#137859; --red:#bc3344;
+  }
+  @media(prefers-color-scheme:dark) {
+    :root {
+      --bg:#101929; --paper:#1e293b; --rail:#192333; --line:#35445b; --ink:#edf3ff;
+      --muted:#afbed4; --blue:#9ec4ff; --tint:#293f62; --ok:#73e5bb; --red:#ff95a2;
+    }
+  }
+  * { box-sizing:border-box; }
+  [hidden] { display:none!important; }
+  body { margin:0; font:14px/1.55 system-ui,sans-serif; font-variant-numeric:tabular-nums;
+         color:var(--ink); background:linear-gradient(145deg,var(--bg),var(--tint)) fixed; }
+  main { margin:4vh auto; width:min(1160px,94%); background:var(--paper); border-radius:16px;
+         box-shadow:0 15px 48px #152d5624; overflow:hidden; }
+  header,.tools,#add-row,#browse-row,#pair-row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  header { border-bottom:1px solid var(--line); padding:14px 22px; }
+  header svg { width:28px; height:28px; }
+  h1,h2,h3,p { margin:0; }
+  h1 { font-size:17px; }
+  h2 { font-size:21px; }
+  h3 { font-size:17px; }
+  #conn-state { margin-left:auto; font-size:13px; overflow-wrap:anywhere; }
+  #conn-state.ok::before { content:"●"; padding-right:6px; font-size:11px; }
+  input,button,select { color:inherit; background:var(--paper); border:1px solid var(--line);
+    font:inherit; min-width:0; max-width:100%; padding:8px 11px; border-radius:8px; }
+  button,select { cursor:pointer; }
+  button { font-size:13px; font-weight:550; white-space:nowrap; }
+  button:not(.ghost,.tab) { background:#265bd2; border-color:transparent; color:#fff; }
+  button:hover:enabled { filter:brightness(.93); border-color:var(--blue); }
+  button:disabled { opacity:.55; cursor:default; }
+  :focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+  #login-card { width:min(390px,100%); margin:auto; padding:62px 22px; }
+  #login-row { display:grid; gap:10px; }
+  #login-row p { margin-bottom:10px; }
+  #login-msg:empty,#add-msg:empty { display:none; }
+  #app-card { display:grid; grid-template-columns:186px minmax(0,1fr); min-height:480px; }
+  .tabs { background:var(--rail); display:flex; flex-direction:column; padding:20px 12px; gap:5px; }
+  .tab { display:flex; gap:12px; align-items:center; font-size:14px; background:none;
+         border-color:transparent; padding:11px 14px; color:var(--muted); }
+  .tab svg { width:18px; height:18px; stroke:currentColor; stroke-width:1.8; fill:none;
+             stroke-linecap:round; stroke-linejoin:round; }
+  .tab.active { color:var(--blue); background:var(--tint); font-weight:650; }
+  .content { min-width:0; padding:24px; }
+  .tools,#add-row,#browse-row,#pair-row { margin-bottom:16px; }
+  #add-row { background:var(--rail); padding:14px; border-radius:10px; }
+  #add-url { flex:2 1 200px; }
+  #add-dir { flex:1 1 140px; }
+  #add-msg { margin-bottom:12px; }
+  #search { margin-left:auto; width:185px; }
+  #stats,.muted,.blank,#console-boundary { color:var(--muted); font-size:13px; }
+  #stats { margin-left:auto; }
+  #console-boundary { border-top:1px solid var(--line); padding:12px 22px; font-size:12px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th,td { text-align:left; padding:14px 9px; overflow-wrap:anywhere; }
+  th { background:var(--rail); color:var(--muted); font-weight:500; padding-block:9px; }
+  tr + tr { border-top:1px solid var(--line); }
+  th:last-child,td:last-child { text-align:right; }
+  .transfer td:first-child { width:34%; }
+  .transfer td:nth-child(3) { width:23%; }
+  .transfer td:last-child { width:145px; }
+  .transfer b { font-size:14px; }
+  .transfer .muted { font-size:12px; }
+  .transfer [data-state=active] { color:var(--blue); }
+  .transfer [data-state=complete] { color:var(--ok); }
+  .transfer [data-state=paused],.transfer [data-state=waiting] { color:var(--muted); }
+  .act { padding:5px 7px; margin:2px 0 2px 4px; }
+  [data-a=remove],[data-p] { color:var(--muted); border-color:transparent; }
+  [data-a=remove]:hover,[data-p]:hover { color:var(--red); border-color:var(--red)!important; }
+  progress { display:block; width:100%; height:6px; margin:6px 0; border:0; border-radius:8px;
+             overflow:hidden; appearance:none; background:var(--line); }
+  progress::-webkit-progress-bar { background:var(--line); }
+  progress::-webkit-progress-value { background:var(--blue); }
+  progress::-moz-progress-bar { background:var(--blue); }
+  .err { color:var(--red); }
+  .ok { color:var(--ok); }
+  .blank { text-align:center; padding:58px 8px; }
+  .blank strong { display:block; margin-bottom:4px; font-size:16px; color:var(--ink); }
+  .blank svg { width:48px; height:48px; margin-bottom:8px; color:var(--blue); }
+  td[colspan]:only-child { text-align:center; color:var(--muted); padding:26px 0; }
+  #login-msg { margin-top:12px; }
+  #add-msg,#login-msg,.err { overflow-wrap:anywhere; }
+  #add-row:not([hidden]) + #add-msg { margin-top:6px; }
+  #add-row:not([hidden]) ~ #tasks-card #task-empty { display:none; }
+  .blank button { margin:14px auto 0; display:block; }
+  #browse-path { overflow-wrap:anywhere; }
+  .dlink { color:var(--blue); text-underline-offset:3px; }
+  #pair-code { font:600 21px monospace; color:var(--blue); letter-spacing:3px; }
+  #pair-row,#browse-row { padding:14px; background:var(--rail); border-radius:10px; }
+  @media(max-width:980px) {
+    main { margin:0; width:100%; border-radius:0; min-height:100vh; }
+    #app-card { display:block; min-height:0; }
+    .tabs { flex-direction:row; padding:8px; }
+    .tab { flex:1; justify-content:center; padding:9px 4px; }
+    .content { padding:18px; }
+  }
+  @media(max-width:720px) {
+    .tab svg,.transfer thead { display:none; }
+    .tab { font-size:13px; }
+    header { padding:12px; gap:6px; }
+    h1 { font-size:15px; }
+    h2 { font-size:18px; }
+    .content { padding:15px 12px; }
+    #stats { margin:0; flex-basis:100%; }
+    #add-row { display:grid; grid-template-columns:auto minmax(0,1fr); }
+    #add-btn { grid-column:1/-1; }
+    #search { width:100px; flex:1; }
+    .transfer,.transfer tbody { display:block; }
+    .transfer tr { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; padding:14px 0; }
+    .transfer tr td:nth-child(n) { display:block; width:auto; padding:0; }
+    .transfer td:nth-child(2),.transfer td:nth-child(4) { text-align:right; max-width:34vw; }
+    .transfer td:last-child { grid-column:1/-1; }
+    .act { padding:8px 10px; }
+    th,td { padding:9px 4px; }
+    #browse-table th:nth-child(2),#browse-table td:nth-child(2) { display:none; }
+  }
 </style>
 </head>
 <body>
+<main>
 <header>
+  <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#265bd2"/><path d="M16 6v14m-6-6 6 6 6-6M7 22v3h18v-3" stroke="#fff" fill="none" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/></svg>
   <h1>Falcon 下载控制台</h1>
-  <span id="conn-state">未连接</span>
-  <span style="flex:1"></span>
-  <button id="reconnect-btn" class="ghost" hidden>重新连接</button>
+  <span id="conn-state" role="status">未连接</span>
+  <button id="reconnect-btn" hidden>重新连接</button>
   <button id="logout-btn" class="ghost" hidden>断开</button>
 </header>
-<main>
-  <div class="card" id="login-card">
+  <div id="login-card">
     <div id="login-row">
+      <h2>连接下载服务</h2>
+      <p class="muted" id="host"></p>
       <label for="token">RPC 口令</label>
-      <input id="token" type="password" placeholder="daemon rpc.secret"
-             autocomplete="current-password">
+      <input id="token" type="password" placeholder="请输入节点的 RPC 口令" autocomplete="off">
       <button id="connect-btn">连接</button>
-      <span id="login-msg"></span>
     </div>
+    <p id="login-msg" class="err" role="alert"></p>
   </div>
-  <div class="card" id="app-card" hidden>
-    <div class="tabs" id="console-tabs" role="tablist">
-      <button type="button" class="tab active" data-screen="tasks">下载任务</button>
-      <button type="button" class="tab" data-screen="history">历史记录</button>
-      <button type="button" class="tab" data-screen="browse">文件浏览</button>
-      <button type="button" class="tab" data-screen="pair">设备配对</button>
+  <div id="app-card" hidden>
+    <nav class="tabs" id="console-tabs" aria-label="控制台">
+      <button class="tab active" data-screen="tasks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v13m-5-5 5 5 5-5M3 16v5h18v-5"/></svg>下载任务</button>
+      <button class="tab" data-screen="history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l3 2"/></svg>历史记录</button>
+      <button class="tab" data-screen="browse"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h7l3 3h10v12H2ZM2 11h20"/></svg>文件浏览</button>
+      <button class="tab" data-screen="pair"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15H2V4h14v3M9 15v4m-4 0h7M15 9h7v12h-7Z"/></svg>设备配对</button>
+    </nav>
+    <div class="content">
+    <div class="tools">
+      <h2 id="heading">下载任务</h2>
+      <div id="stats"></div>
+      <button id="new-task" aria-expanded="false" aria-controls="add-row">＋ 新建下载</button>
     </div>
-    <div class="notice" id="console-boundary">下载任务 / 历史记录 / 文件浏览 / 设备配对由节点真实 RPC 提供；部署指南（Docker Compose 首次部署）与 OpenWrt LuCI 11 项 UCI 服务设置、运行日志为原型演示内容，本控制台不写入设备配置。</div>
-    <div id="add-row">
-      <label for="add-url">URL</label>
-      <input id="add-url" placeholder="https://example.com/file.zip">
+    <form id="add-row" hidden>
+      <label for="add-url">链接</label>
+      <input id="add-url" required placeholder="https:// 或 magnet:" autocomplete="off">
       <label for="add-dir">目录</label>
-      <input id="add-dir" value="/downloads" style="flex:0 0 180px">
+      <input id="add-dir" value="/downloads">
       <button id="add-btn">添加任务</button>
+    </form>
+    <div id="add-msg" role="status"></div>
+    <div id="filters" class="tools">
+      <select id="state-filter" aria-label="按状态筛选"></select>
+      <input id="search" type="search" aria-label="搜索已加载的任务" placeholder="搜索已加载的任务">
     </div>
-    <span id="add-msg" class="muted" style="font-size:12px"></span>
-    <table id="task-table" style="margin-top:12px">
-      <thead><tr><th>任务</th><th>状态</th><th>进度</th><th>速度</th><th>操作</th></tr></thead>
-      <tbody id="task-body"></tbody>
-    </table>
-    <div id="stats"></div>
-    <div class="card" id="history-card" style="margin-top:14px" hidden>
-      <h3>历史记录</h3>
-      <table id="history-table" style="margin-top:10px">
-        <thead><tr><th>任务</th><th>状态</th><th>进度</th><th>速度</th><th>操作</th></tr></thead>
+    <div id="tasks-card">
+      <table id="task-table" class="transfer">
+        <thead><tr><th>文件 / 目录</th><th>状态</th><th>进度</th><th>速度</th><th>操作</th></tr></thead>
+        <tbody id="task-body"></tbody>
+      </table>
+      <div class="blank" id="task-empty" hidden>
+        <svg aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
+          <path d="M24 6v21m-8-8 8 8 8-8M6 29l6-14h3m18 0h3l6 14v11H6V29h11l3 5h8l3-5h11"/>
+        </svg>
+        <strong>暂无下载任务（空队列）</strong>添加链接后，节点将在后台下载文件。
+        <button id="first-task">新建下载</button>
+      </div>
+    </div>
+    <div id="history-card" hidden>
+      <table id="history-table" class="transfer">
+        <thead><tr><th>文件 / 目录</th><th>状态</th><th>进度</th><th>速度</th><th>操作</th></tr></thead>
         <tbody id="history-body"></tbody>
       </table>
-      <div class="blank" id="history-empty" hidden>暂无历史记录</div>
+      <div class="blank" id="history-empty" hidden>
+        <strong>暂无历史记录</strong>下载完成或停止后，任务会显示在这里。
+      </div>
     </div>
-    <div class="card" id="browse-card" style="margin-top:14px" hidden>
+    <div class="blank" id="no-match" hidden>没有匹配的任务<button id="reset-filter" class="ghost">清除筛选</button></div>
+    <div id="browse-card" hidden>
       <div id="browse-row">
         <label for="browse-src">位置</label>
         <select id="browse-src"></select>
@@ -134,9 +221,9 @@ std::string web_console_html() {
         <tbody id="browse-body"></tbody>
       </table>
     </div>
-    <div class="card" id="pair-card" style="margin-top:14px" hidden>
+    <div id="pair-card" hidden>
       <div id="pair-row">
-        <label>设备配对</label>
+        <span class="muted">在另一台设备上输入配对码并确认。</span>
         <button id="pair-start">发起配对</button>
         <button id="pair-cancel" class="ghost" hidden>取消配对</button>
         <span id="pair-code"></span>
@@ -148,9 +235,10 @@ std::string web_console_html() {
         <tbody id="pair-body"></tbody>
       </table>
     </div>
+    </div>
   </div>
+  <footer id="console-boundary">此控制台不写入设备配置。Docker Compose 部署请在 NAS 上管理，OpenWrt 服务设置和日志请在 LuCI 中查看。</footer>
 </main>
-<footer>由节点侧 Falcon Daemon 提供 · 页面不含口令，认证走 RPC token</footer>
 <script>
 (function () {
   'use strict';
@@ -158,14 +246,24 @@ std::string web_console_html() {
   var timer = null;
   var $ = function (id) { return document.getElementById(id); };
 
+  var session = new AbortController();
+  var screen = 'tasks';
+  var rows = { tasks: null, history: null };
+  var pollId = 0;
+  var browseId = 0;
+  var pairId = 0;
+  $('host').textContent = location.host;
+
   function rpc(method, params) {
+    var signal = session.signal;
     var body = { jsonrpc: '2.0', id: 'web', method: method,
                  params: ['token:' + token].concat(params || []) };
     return fetch('/jsonrpc', {
-      method: 'POST',
+      method: 'POST', signal: signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body)
     }).then(function (r) { return r.json(); }).then(function (j) {
+      if (signal.aborted) throw new DOMException('Disconnected', 'AbortError');
       if (j.error) { throw new Error(j.error.message || ('错误码 ' + j.error.code)); }
       return j.result;
     });
@@ -181,13 +279,23 @@ std::string web_console_html() {
   function esc(s) {
     var d = document.createElement('div');
     d.textContent = s == null ? '' : String(s);
-    return d.innerHTML;
+    return d.innerHTML.replace(/"/g, '&quot;');
+  }
+
+  var labels = { active: '下载中', waiting: '等待中', paused: '已暂停',
+                 complete: '已完成', error: '失败', removed: '已移除' };
+
+  function firstFile(t) {
+    return (t.files || []).find(function (f) { return f && f.path; });
+  }
+
+  function taskName(t) {
+    var file = firstFile(t);
+    return (file && file.path.split(/[\\/]/).filter(Boolean).pop()) || String(t.gid);
   }
 
   function statusText(t, status) {
-    var m = { active: '下载中', waiting: '等待中', paused: '已暂停',
-              complete: '已完成', error: '失败', removed: '已移除' };
-    var label = m[status] || status;
+    var label = labels[status] || status;
     return status === 'error' && t.errorMessage
         ? '<span class="err">' + esc(label) + ': ' + esc(t.errorMessage) + '</span>'
         : esc(label);
@@ -201,20 +309,18 @@ std::string web_console_html() {
   function rowOf(t) {
     var total = Number(t.totalLength) || 0;
     var done = Number(t.completedLength) || 0;
-    var pct = total > 0 ? Math.round(done * 100 / total) : 0;
-    var name = '';
-    if (t.files && t.files.length > 0) {
-      var p = t.files[0].path || '';
-      name = p.split('/').filter(Boolean).pop() || p;
-    }
+    var pct = total > 0 ? Math.min(100, Math.max(0, Math.round(done * 100 / total))) : 0;
+    var file = firstFile(t);
+    var name = taskName(t);
+    var dir = t.dir || (file ? file.path.slice(0, -name.length) : '');
     var row = '<tr>';
-    row += '<td><b>' + esc(name || t.gid) + '</b>'
-        + '<div class="muted">' + esc(t.gid) + '</div>'
-        + '<div class="muted">' + esc(t.dir || '') + '</div></td>';
-    row += '<td>' + statusText(t, t.status) + '</td>';
-    row += '<td><span class="bar"><div style="width:' + pct + '%"></div></span>'
-        + pct + '% <span class="muted">(' + bytes(done) + ' / ' + bytes(total)
-        + ')</span></td>';
+    row += '<td><b>' + esc(name) + '</b>'
+        + '<div class="muted">' + esc(dir) + '</div>'
+        + '<div class="muted">ID ' + esc(t.gid) + '</div></td>';
+    row += '<td data-state="' + esc(t.status) + '">' + statusText(t, t.status) + '</td>';
+    row += '<td>' + (total > 0 ? pct + '%' : '大小未知')
+        + '<progress max="100" aria-label="下载进度" value="' + pct + '"></progress>'
+        + '<span class="muted">' + bytes(done) + (total > 0 ? ' / ' + bytes(total) : '') + '</span></td>';
     row += '<td>' + esc(speedOf(t)) + '</td>';
     row += '<td>';
     if (t.status === 'active' || t.status === 'waiting') {
@@ -236,51 +342,96 @@ std::string web_console_html() {
     return row;
   }
 
-  function renderError(e) {
-    $('conn-state').textContent = '连接断开：' + e.message;
-    $('conn-state').className = 'err';
-    $('reconnect-btn').hidden = false;
+  function renderTasks() {
+    if (screen !== 'tasks' && screen !== 'history') return;
+    var list = rows[screen];
+    var key = screen === 'tasks' ? 'task' : 'history';
+    var state = $('state-filter').value;
+    var query = $('search').value.trim().toLowerCase();
+    var shown = (list || []).filter(function (t) {
+      return (!state || t.status === state) &&
+        (!query || taskName(t).toLowerCase().includes(query) || String(t.gid).toLowerCase().includes(query));
+    });
+    $('filters').hidden = !list || !list.length;
+    updateAddButton();
+    $(key + '-table').hidden = !shown.length;
+    $(key + '-empty').hidden = !list || !!list.length;
+    $('no-match').hidden = !list || !list.length || !!shown.length;
+    var body = $(key + '-body');
+    var html = shown.map(rowOf).join('');
+    if (body.rendered === html) return;
+    body.rendered = html;
+    var focused = body.contains(document.activeElement) ? document.activeElement.dataset : null;
+    body.innerHTML = html;
+    if (focused) {
+      var replacement = Array.from(body.querySelectorAll('button')).find(function (b) {
+        return b.dataset.g === focused.g && b.dataset.a === focused.a;
+      });
+      if (replacement) replacement.focus({preventScroll:true});
+    }
+  }
+
+  function resetSession() {
     stopPolling();
+    session.abort();
+    session = new AbortController();
+    ++pollId;
+    ++browseId;
+    ++pairId;
+  }
+
+  function renderError(e) {
+    if (e.name === 'AbortError') return;
+    resetSession();
+    $('conn-state').textContent = '连接中断';
+    $('conn-state').className = 'err';
+    $('login-msg').textContent = '无法读取节点状态，请重新连接或断开后更换口令。';
+    $('app-card').hidden = true;
+    $('login-card').hidden = false;
+    $('login-row').hidden = true;
+    $('reconnect-btn').hidden = false;
   }
 
   function refresh() {
+    stopPolling();
+    var id = ++pollId;
     var stopped = rpc('falcon.task.stopped', [0, 50]);
     var waiting = rpc('falcon.task.waiting', [0, 50]);
     var active = rpc('falcon.task.active', []);
     var stat = rpc('falcon.daemon.stats', []);
     Promise.all([active, waiting, stopped, stat]).then(function (r) {
-      var activeRows = r[0].concat(r[1]).map(rowOf);
-      var historyRows = r[2].map(rowOf);
-      $('task-body').innerHTML = activeRows.length
-          ? activeRows.join('')
-          : '<tr><td colspan="5" class="muted">暂无下载任务（空队列）</td></tr>';
-      $('history-body').innerHTML = historyRows.length
-          ? historyRows.join('')
-          : '<tr><td colspan="5" class="muted">暂无历史记录</td></tr>';
-      $('history-empty').hidden = historyRows.length > 0;
-      $('stats').textContent = '全局：活跃 ' + r[3].numActive + ' · 等待 '
-          + r[3].numWaiting + ' · 已停止 ' + r[3].numStopped + ' · 速度 '
-          + bytes(r[3].downloadSpeed) + '/s';
-      $('conn-state').textContent = '已连接';
-      $('conn-state').className = 'ok';
-      $('reconnect-btn').hidden = true;
-      loadPairing();  // 配对状态随 2s 轮询刷新（对端确认来自外部 RPC）
-    }).catch(renderError);
-  }
-
-  function startPolling() {
-    stopPolling();
-    timer = setInterval(refresh, 2000);
-    refresh();
+      if (id !== pollId) return;
+      rows.tasks = r[0].concat(r[1]);
+      rows.history = r[2];
+      renderTasks();
+      $('stats').textContent = '活动 ' + r[3].numActive + ' · 等待 ' + r[3].numWaiting + ' · 已停止 ' + r[3].numStopped
+          + ' · ↓ ' + bytes(r[3].downloadSpeed) + '/s';
+      if (screen === 'pair') loadPairing();
+      timer = setTimeout(refresh, 2000);
+    }).catch(function (e) { if (id === pollId) renderError(e); });
   }
 
   function stopPolling() {
-    if (timer) { clearInterval(timer); timer = null; }
+    if (timer) { clearTimeout(timer); timer = null; }
   }
 
   function logout() {
-    stopPolling();
+    resetSession();
     token = '';
+    rows = { tasks: null, history: null };
+    $('task-body').rendered = $('history-body').rendered = null;
+    ['token', 'add-url', 'search'].forEach(function (key) { $(key).value = ''; });
+    $('add-dir').value = '/downloads';
+    $('add-btn').disabled = false;
+    ['stats','add-msg','login-msg','pair-code','pair-state','pair-msg','browse-path','browse-msg',
+     'task-body','history-body','pair-body','browse-body','browse-src'].forEach(function (key) {
+      $(key).textContent = '';
+    });
+    browse = { src: '', path: '/' };
+    $('login-row').hidden = false;
+    $('pair-start').hidden = false;
+    $('pair-cancel').hidden = true;
+    selectScreen('tasks');
     $('app-card').hidden = true;
     $('logout-btn').hidden = true;
     $('reconnect-btn').hidden = true;
@@ -289,37 +440,63 @@ std::string web_console_html() {
     $('conn-state').className = '';
   }
 
-  function connect() {
-    token = $('token').value;
+  function connect(retry) {
+    if ($('connect-btn').disabled) return;
+    if (!retry) token = $('token').value;
+    $('token').value = '';
     $('login-msg').textContent = '';
-    rpc('falcon.daemon.stats', []).then(function (s) {
+    $('token').disabled = $('connect-btn').disabled = $('reconnect-btn').disabled = true;
+    rpc('falcon.daemon.stats', []).then(function () {
       $('login-card').hidden = true;
       $('app-card').hidden = false;
       $('logout-btn').hidden = false;
-      $('stats').textContent = '全局：活跃 ' + s.numActive + ' · 等待 '
-          + s.numWaiting + ' · 已停止 ' + s.numStopped;
-      startPolling();
+      $('reconnect-btn').hidden = true;
+      $('conn-state').textContent = '已连接';
+      $('conn-state').className = 'ok';
+      $('add-btn').disabled = false;
+      refresh();
       loadSources();
       loadBrowse();
-      loadPairing();
     }).catch(function (e) {
-      token = '';
-      $('login-msg').textContent = '认证失败：' + e.message;
+      if (e.name === 'AbortError') return;
+      logout();
+      $('login-msg').textContent = '连接失败，请检查节点地址和 RPC 口令。';
+    }).finally(function () {
+      $('token').disabled = $('connect-btn').disabled = $('reconnect-btn').disabled = false;
     });
   }
 
-  function addTask() {
+  function updateAddButton() {
+    var open = !$('add-row').hidden;
+    $('new-task').setAttribute('aria-expanded', String(open));
+    $('new-task').textContent = open ? '收起' : '＋ 新建下载';
+    $('new-task').hidden = screen !== 'tasks' || (!open && !!rows.tasks && !rows.tasks.length);
+  }
+
+  function toggleAdd(open) {
+    $('add-row').hidden = !open;
+    updateAddButton();
+    $('add-msg').textContent = '';
+    if (open) $('add-url').focus();
+  }
+
+  function addTask(ev) {
+    ev.preventDefault();
+    if ($('add-btn').disabled) return;
     var url = $('add-url').value.trim();
     if (!url) { $('add-msg').textContent = 'URL 不能为空'; return; }
     var dir = $('add-dir').value.trim();
     var opts = dir ? { dir: dir } : {};
+    $('add-btn').disabled = true;
     rpc('falcon.task.create', [[url], opts]).then(function (gid) {
+      toggleAdd(false);
       $('add-msg').textContent = '已添加任务 ' + gid;
+      if (screen === 'tasks') clearFilter();
       $('add-url').value = '';
       refresh();
     }).catch(function (e) {
-      $('add-msg').textContent = '添加失败：' + e.message;
-    });
+      if (e.name !== 'AbortError') $('add-msg').textContent = '添加失败：' + e.message;
+    }).finally(function () { $('add-btn').disabled = false; });
   }
 
   function onTableClick(ev) {
@@ -331,6 +508,8 @@ std::string web_console_html() {
         : action === 'unpause' ? 'falcon.task.resume'
         : btn.getAttribute('data-stopped') === '1'
             ? 'falcon.history.remove' : 'falcon.task.cancel';
+    if (action === 'remove' && !window.confirm(method === 'falcon.history.remove'
+        ? '从历史记录中移除此任务？' : '取消下载并移除这条记录？')) return;
     var call = rpc(method, [gid]);
     if (method === 'falcon.task.cancel') {
       // remove 只把任务挪进停止态（status=removed 仍占列表），
@@ -339,7 +518,9 @@ std::string web_console_html() {
         return rpc('falcon.history.remove', [removedGid]);
       });
     }
-    call.then(refresh).catch(renderError);
+    call.then(refresh).catch(function (e) {
+      if (e.name !== 'AbortError') $('add-msg').textContent = '任务操作失败：' + e.message;
+    });
   }
 
   function fmtTime(v) {
@@ -373,14 +554,19 @@ std::string web_console_html() {
   }
 
   function loadBrowse() {
+    var id = ++browseId;
+    $('browse-body').textContent = '';
+    $('browse-path').textContent = browse.path;
+    $('browse-up').disabled = browse.path === '/';
     var call = browse.src === ''
         ? rpc('falcon.listDir', [browse.path])
         : rpc('falcon.listStorageDir', [browse.src, browse.path]);
     call.then(function (data) {
+      if (id !== browseId) return;
       renderBrowse(data);
       $('browse-msg').textContent = '';
     }).catch(function (e) {
-      $('browse-msg').textContent = '浏览失败：' + e.message;
+      if (id === browseId) $('browse-msg').textContent = '浏览失败：' + e.message;
     });
   }
 
@@ -398,6 +584,12 @@ std::string web_console_html() {
         o.textContent = s.name + '（' + s.type + '）';
         sel.appendChild(o);
       });
+      sel.value = browse.src;
+      if (sel.selectedIndex < 0) {
+        sel.value = '';
+        browse = {src:'', path:'/'};
+        loadBrowse();
+      }
     }).catch(function () { /* 浏览服务未注入时下拉留空，不阻断任务面 */ });
   }
 
@@ -450,34 +642,37 @@ std::string web_console_html() {
   }
 
   function loadPairing() {
+    var id = ++pairId;
     rpc('falcon.pairStatus', []).then(function (data) {
+      if (id !== pairId) return;
       renderPairing(data);
       $('pair-msg').textContent = '';
     }).catch(function (e) {
-      $('pair-msg').textContent = '配对状态获取失败：' + e.message;
+      if (id === pairId) $('pair-msg').textContent = '配对状态获取失败：' + e.message;
     });
   }
 
   function startPairing() {
     $('pair-msg').textContent = '';
     rpc('falcon.pairStart', []).then(loadPairing).catch(function (e) {
-      $('pair-msg').textContent = '发起失败：' + e.message;
+      if (e.name !== 'AbortError') $('pair-msg').textContent = '发起失败：' + e.message;
     });
   }
 
   function cancelPairing() {
     $('pair-msg').textContent = '';
     rpc('falcon.pairCancel', []).then(loadPairing).catch(function (e) {
-      $('pair-msg').textContent = '取消失败：' + e.message;
+      if (e.name !== 'AbortError') $('pair-msg').textContent = '取消失败：' + e.message;
     });
   }
 
   function onPairClick(ev) {
     var btn = ev.target.closest('button[data-p]');
     if (!btn) return;
+    if (!window.confirm('移除此配对设备？')) return;
     rpc('falcon.pairRemoveDevice', [btn.getAttribute('data-p')])
         .then(loadPairing).catch(function (e) {
-          $('pair-msg').textContent = '移除失败：' + e.message;
+          if (e.name !== 'AbortError') $('pair-msg').textContent = '移除失败：' + e.message;
         });
   }
 
@@ -486,43 +681,53 @@ std::string web_console_html() {
   $('pair-body').addEventListener('click', onPairClick);
 
   // UI-UX-010：与 fnOS 原型四屏对齐（全部由真实 RPC 驱动）
-  var screens = ['tasks', 'history', 'browse', 'pair'];
-  function selectScreen(next) {
-    for (var i = 0; i < screens.length; i++) {
-      var name = screens[i];
-      var selected = name === next;
-      var el = $(name === 'tasks' ? 'app-card' : name + '-card');
-      if (el) {
-        if (name === 'tasks') {
-          $('add-row').hidden = !selected;
-          $('task-table').hidden = !selected;
-          $('stats').hidden = !selected;
-        } else {
-          el.hidden = !selected;
-        }
-      }
-    }
-    var tabs = document.querySelectorAll('#console-tabs button[data-screen]');
-    for (var j = 0; j < tabs.length; j++) {
-      tabs[j].className = tabs[j].getAttribute('data-screen') === next
-          ? 'tab active' : 'tab';
-    }
+  function clearFilter() {
+    $('state-filter').value = '';
+    $('search').value = '';
+    renderTasks();
   }
-  var tab_buttons = document.querySelectorAll('#console-tabs button[data-screen]');
-  for (var k = 0; k < tab_buttons.length; k++) {
-    tab_buttons[k].addEventListener('click', function () {
-      selectScreen(this.getAttribute('data-screen'));
-    });
-  }
-  selectScreen('tasks');
 
-  $('connect-btn').addEventListener('click', connect);
-  $('reconnect-btn').addEventListener('click', connect);
+  function selectScreen(next) {
+    screen = next;
+    var transfer = next === 'tasks' || next === 'history';
+    document.querySelectorAll('#console-tabs button').forEach(function (tab) {
+      var name = tab.dataset.screen;
+      var selected = name === next;
+      $(name + '-card').hidden = !selected;
+      tab.classList.toggle('active', selected);
+      tab.setAttribute('aria-pressed', String(selected));
+      if (selected) $('heading').textContent = tab.textContent;
+    });
+    toggleAdd(false);
+    $('stats').hidden = next !== 'tasks';
+    $('add-msg').hidden = !transfer;
+    $('filters').hidden = $('no-match').hidden = true;
+    if (transfer) {
+      var states = next === 'tasks' ? ['active','waiting','paused'] : ['complete','error','removed'];
+      var sel = $('state-filter');
+      sel.replaceChildren(new Option('全部状态', ''));
+      states.forEach(function (key) { sel.add(new Option(labels[key], key)); });
+      clearFilter();
+    }
+    if (next === 'pair') loadPairing();
+  }
+  $('console-tabs').addEventListener('click', function (ev) {
+    var tab = ev.target.closest('button[data-screen]');
+    if (tab && tab.dataset.screen !== screen) selectScreen(tab.dataset.screen);
+  });
+  selectScreen('tasks');
+  $('state-filter').addEventListener('change', renderTasks);
+  $('search').addEventListener('input', renderTasks);
+  $('reset-filter').addEventListener('click', clearFilter);
+  $('new-task').addEventListener('click', function () { toggleAdd($('add-row').hidden); });
+  $('first-task').addEventListener('click', function () { toggleAdd(true); });
+  $('connect-btn').addEventListener('click', function () { connect(false); });
+  $('reconnect-btn').addEventListener('click', function () { connect(true); });
   $('token').addEventListener('keydown', function (ev) {
-    if (ev.key === 'Enter') connect();
+    if (ev.key === 'Enter') connect(false);
   });
   $('logout-btn').addEventListener('click', logout);
-  $('add-btn').addEventListener('click', addTask);
+  $('add-row').addEventListener('submit', addTask);
   $('task-body').addEventListener('click', onTableClick);
   $('history-body').addEventListener('click', onTableClick);
 })();

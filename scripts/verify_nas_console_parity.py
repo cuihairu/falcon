@@ -72,8 +72,13 @@ def check(files: dict[pathlib.Path, str]) -> None:
     for token in ("data-screen=\"tasks\"", "data-screen=\"history\"",
                   "data-screen=\"browse\"", "data-screen=\"pair\"",
                   "console-boundary", "reconnect-btn", "history-body",
+                  'id="state-filter"', 'id="search"', 'id="no-match"',
                   "暂无下载任务（空队列）", "Docker Compose"):
         require(token in web, f"Daemon console missing {token}")
+    require(web.count("暂无历史记录") == 1,
+            "Daemon console must show the empty history message only once")
+    require(re.search(r"\[hidden\]\s*\{[^}]*display\s*:\s*none\s*!important", web) is not None,
+            "Responsive layout must respect hidden panels")
     for method in REAL_RPC_METHODS:
         require(f"'{method}'" in web, f"Daemon console missing real RPC method {method}")
     require("rpc('falcon.uci.set'" not in web and "falcon.compose.deploy" not in web,
@@ -99,6 +104,9 @@ def self_test(repo: pathlib.Path) -> None:
         (STATUS, lambda s: s.replace('id="flogsearch"', 'id="unused"')),
         (DAEMON_WEB, lambda s: s.replace("'falcon.task.stopped'", "'falcon.task.unknown'")),
         (DAEMON_WEB, lambda s: s.replace("暂无下载任务（空队列）", "rpc('falcon.uci.set', [])")),
+        (DAEMON_WEB, lambda s: s.replace("暂无历史记录", "暂无历史记录 暂无历史记录")),
+        (DAEMON_WEB, lambda s: s.replace("[hidden]", "[data-hidden]")),
+        (DAEMON_WEB, lambda s: s.replace('id="state-filter"', 'id="unused"')),
     ]
     for path, mutate in mutations:
         candidate = dict(base)
@@ -108,7 +116,7 @@ def self_test(repo: pathlib.Path) -> None:
         except AssertionError:
             continue
         raise AssertionError(f"forbid: mutation #{mutations.index((path, mutate)) + 1} of {path} was not detected")
-    print("UI-UX-010 self-test: allow 1/1, forbid 6/6 OK")
+    print(f"UI-UX-010 self-test: allow 1/1, forbid {len(mutations)}/{len(mutations)} OK")
 
 
 def main() -> int:

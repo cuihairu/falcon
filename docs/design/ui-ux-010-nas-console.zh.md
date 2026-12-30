@@ -33,8 +33,16 @@ Qt-free 事实源 `apps/desktop/src/services/nas_console_policy.{hpp,cpp}`：
 - `apps/daemon/src/rpc/web_console_assets.cpp`：下载任务 / 历史记录 / 文件浏览 / 设备配对四屏，`历史记录` 独立渲染 `falcon.task.stopped`；空队列与 RPC 断线重连显式提示；`console-boundary` 明示 Docker Compose 首次部署与 OpenWrt UCI/LuCI 日志为演示/设备侧能力，不写入设备配置，也不发明 `falcon.uci.set` / 部署 RPC。
 - `apps/desktop/src/pages/device_pages.cpp`：`NasWebPage` 按 `classify()` 生成 OpenWrt LuCI 面板或 Falcon 节点 `/web` 控制台入口，并展示真实链路与演示边界卡；不伪造任务统计或进度条。
 
+### 浏览器布局与交互
+
+- [正式控制台空队列截图](ui-next/previews/daemon-web-empty.png) 来自 Windows 本机构建的 `falcon-daemon.exe`。桌面使用左侧导航，窄窗口使用顶部导航，明暗主题跟随系统。
+- 下载任务和历史记录分别按状态、文件名或任务编号筛选。筛选仅作用于已加载的数据。当前请求加载全部活动任务、前 50 条等待任务和前 50 条历史记录。无记录、没有匹配结果和连接中断分别提供不同的提示与恢复路径。
+- 在任务页展开新建下载，切换到其他页面时自动收起。移除任务、历史记录或配对设备前请求确认。目录列表只接受最近一次导航请求的结果。
+- 口令提交后清空输入框。暂时断线时隐藏控制台，可以重新连接。主动断开时清除本页口令、表格和配对信息，取消未完成的请求。
+
 ## 验证
 
-- Qt-free 策略 `NasConsolePolicyTest` 4 项；Qt `NasWebPageTest.ConsoleKindAndBoundaryMatchesRealRpc` 1 项；daemon `JsonRpcServerPairingTest.WebConsoleScreensMatchFnosRealRpcBoundary` 1 项；契约脚本 `scripts/verify_nas_console_parity.py` 2 项（自测 allow 1/1、forbid 6/6；仓库检查 11 字段 / 3 组 / 10 真实 RPC 方法 / 诚实边界）。
+- Qt-free 策略 `NasConsolePolicyTest` 4 项；Qt `NasWebPageTest.ConsoleKindAndBoundaryMatchesRealRpc` 1 项；daemon `JsonRpcServerPairingTest.WebConsoleScreensMatchFnosRealRpcBoundary` 1 项；契约脚本 `scripts/verify_nas_console_parity.py` 2 项（自测 allow 1/1、forbid 9/9；仓库检查 11 字段 / 3 组 / 10 真实 RPC 方法 / 诚实边界）。
 - `ctest -L UI-UX-010` 8/8；设备与控制台联合 33/33；内联 JS `node --check` 两份均通过。
-- 真实 OpenWrt 路由器与飞牛 NAS 实机部署/点击验收仍依赖对应设备；未在本机以实机浏览器验证。
+- 2026-12-31 在 Windows 上用 Chrome 连接本机 daemon，使用临时任务库和回环 HTTP 服务完成 4 KiB 文件下载。检查了错误口令、空状态、历史筛选、浏览目录、断线重连及请求返回前退出。320、390、760、980、1200 像素宽度下逐页检查，四个页面均无横向溢出。
+- 本机验证没有覆盖真实飞牛 NAS、OpenWrt 路由器或跨设备配对。实机验收继续跟踪 UI-RD-002。
