@@ -5,11 +5,15 @@
 
 #include "my_library_page.hpp"
 
+#include "services/completed_file_policy.hpp"
 #include "utils/format_utils.hpp"
 #include "utils/elevation.hpp"
 #include "utils/icon_utils.hpp"
 #include "widgets/ui_components.hpp"
 
+#include <QApplication>
+#include <QClipboard>
+#include <algorithm>
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QFileInfo>
@@ -56,19 +60,21 @@ QString source_host(const std::string& url)
 
 LibraryCategory library_category_of(const QString& suffix)
 {
-    static const QSet<QString> video{
-        "mp4", "mkv", "avi", "mov", "wmv", "flv", "ts", "m3u8", "webm", "rmvb", "mpg", "m4v"};
-    static const QSet<QString> software{
-        "exe", "msi", "dmg", "pkg", "deb", "rpm", "apk", "appimage"};
-    static const QSet<QString> music{
-        "mp3", "flac", "aac", "wav", "ogg", "m4a", "ape", "wma"};
-    static const QSet<QString> image{
-        "jpg", "jpeg", "png", "gif", "webp", "psd", "svg", "bmp", "heic", "tiff"};
-    if (video.contains(suffix)) return LibraryCategory::Video;
-    if (software.contains(suffix)) return LibraryCategory::Software;
-    if (music.contains(suffix)) return LibraryCategory::Music;
-    if (image.contains(suffix)) return LibraryCategory::Image;
-    return LibraryCategory::Docs;
+    using completed_file_policy::Kind;
+    switch (completed_file_policy::kind_of(suffix.toStdString())) {
+    case Kind::Video: return LibraryCategory::Video;
+    case Kind::Software: return LibraryCategory::Software;
+    case Kind::Music: return LibraryCategory::Music;
+    case Kind::Image: return LibraryCategory::Image;
+    case Kind::Archive: return LibraryCategory::Archive;
+    case Kind::DiskImage: return LibraryCategory::DiskImage;
+    default: return LibraryCategory::Docs;
+    }
+}
+
+LibraryCategory library_category_for_path(const QString& path)
+{
+    return library_category_of(QFileInfo(path).fileName());
 }
 
 QString library_category_name(LibraryCategory category)
@@ -79,6 +85,8 @@ QString library_category_name(LibraryCategory category)
     case LibraryCategory::Music: return QObject::tr("音乐");
     case LibraryCategory::Docs: return QObject::tr("资料");
     case LibraryCategory::Image: return QObject::tr("图片");
+    case LibraryCategory::Archive: return QObject::tr("压缩包");
+    case LibraryCategory::DiskImage: return QObject::tr("镜像");
     default: return QObject::tr("全部");
     }
 }
@@ -104,7 +112,7 @@ MyLibraryPage::MyLibraryPage(QWidget* parent)
     bar_layout->setContentsMargins(0, 1, 0, 0);
     bar_layout->setSpacing(4);
     tabs_ = new QButtonGroup(this);
-    for (int i = 0; i <= static_cast<int>(LibraryCategory::Image); ++i) {
+    for (int i = 0; i <= static_cast<int>(LibraryCategory::DiskImage); ++i) {
         auto* button = new QPushButton(bar);
         button->setObjectName(QStringLiteral("libraryCategoryButton"));
         button->setCheckable(true);
@@ -188,8 +196,9 @@ void MyLibraryPage::update_tasks(const std::vector<falcon::daemon::rpc::TaskSnap
     const QString term = query_ ? query_->text().trimmed() : QString();
     QStringList sig;
     for (const auto& task : next) {
-        const QFileInfo info(QString::fromStdString(task.output_path));
-        const auto category = library_category_of(info.suffix().toLower());
+        const QString path = QString::fromStdString(task.output_path);
+        const QFileInfo info(path);
+        const auto category = library_category_for_path(path);
         if (category_ != 0 && static_cast<int>(category) != category_) continue;
         if (!term.isEmpty() && !info.fileName().contains(term, Qt::CaseInsensitive)) continue;
         sig << QStringLiteral("%1|%2|%3|%4|%5")
@@ -220,7 +229,12 @@ QWidget* MyLibraryPage::make_row(const falcon::daemon::rpc::TaskSnapshot& task)
     const QString path = QString::fromStdString(task.output_path);
     const QFileInfo info(path);
     const QString suffix = info.suffix().toLower();
-    const auto category = library_category_of(suffix);
+    const auto category = library_category_for_path(path);
+    std::vector<std::string> all_paths;
+    all_paths.reserve(completed_.size());
+    for (const auto& item : completed_) all_paths.push_back(item.output_path);
+    const QString shown_name = QString::fromStdString(
+        completed_file_policy::display_name(task.output_path, all_paths));
 
     auto* row = new QWidget(this);
     row->setObjectName("libraryRow");
@@ -232,11 +246,15 @@ QWidget* MyLibraryPage::make_row(const falcon::daemon::rpc::TaskSnapshot& task)
 
     auto* text = new QVBoxLayout;
     text->setSpacing(2);
-    auto* name = new ui::ElidedLabel(info.fileName(), row);
+    auto* name = new ui::ElidedLabel(shown_name, row);
     name->setObjectName("sectionTitle");
+    name->setToolTip(path);  // 完整路径可查阅
     text->addWidget(name);
     QString meta = fmt::bytes(task.total_bytes) + QStringLiteral(" · ")
         + library_category_name(category) + QStringLiteral(" · ") + source_host(task.url);
+    if (task.seeding_active || task.upload_active) {
+        meta += tr(" · 做种中");
+    }
     if (task.completed_at) {
         meta += tr(" · %1 完成").arg(
             QDateTime::fromSecsSinceEpoch(static_cast<qint64>(*task.completed_at))
@@ -256,11 +274,20 @@ QWidget* MyLibraryPage::make_row(const falcon::daemon::rpc::TaskSnapshot& task)
     }
 
     auto* locate = ui::button(tr("打开文件夹"), row, "libraryGhostAction");
+    locate->setToolTip(tr("打开文件夹：%1").arg(QFileInfo(path).absolutePath()));
     connect(locate, &QPushButton::clicked, this, [path] {
         // QDesktopServices 打开所在目录（Explorer/Finder 选中由平台决定）
         QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
     });
     layout->addWidget(locate);
+
+    auto* copy_path = ui::button(tr("复制路径"), row, "libraryGhostAction");
+    copy_path->setObjectName(QStringLiteral("copyLibraryPathButton"));
+    copy_path->setToolTip(path);
+    connect(copy_path, &QPushButton::clicked, this, [path] {
+        if (auto* clipboard = QApplication::clipboard()) clipboard->setText(path);
+    });
+    layout->addWidget(copy_path);
 
     const bool favorited = favorite_paths().contains(path);
     auto* star = ui::button(favorited ? tr("★") : tr("☆"), row, "libraryStarButton");
@@ -283,13 +310,12 @@ QWidget* MyLibraryPage::make_row(const falcon::daemon::rpc::TaskSnapshot& task)
 void MyLibraryPage::update_category_counts()
 {
     if (!tabs_) return;
-    const int count = static_cast<int>(LibraryCategory::Image) + 1;
+    const int count = static_cast<int>(LibraryCategory::DiskImage) + 1;
     QVector<int> counts(count, 0);
     for (const auto& task : completed_) {
-        const QFileInfo info(QString::fromStdString(task.output_path));
         ++counts[0];
-        const int category =
-            static_cast<int>(library_category_of(info.suffix().toLower()));
+        const int category = static_cast<int>(
+            library_category_for_path(QString::fromStdString(task.output_path)));
         if (category > 0 && category < count) ++counts[category];
     }
     for (int i = 0; i < count; ++i) {
@@ -309,12 +335,22 @@ void MyLibraryPage::rebuild()
     const auto favorites = favorite_paths();
     std::vector<falcon::daemon::rpc::TaskSnapshot> rows;
     for (const auto& task : completed_) {
-        const QFileInfo info(QString::fromStdString(task.output_path));
-        const auto category = library_category_of(info.suffix().toLower());
+        const QString path = QString::fromStdString(task.output_path);
+        const QFileInfo info(path);
+        const auto category = library_category_for_path(path);
         if (category_ != 0 && static_cast<int>(category) != category_) continue;
         if (!term.isEmpty() && !info.fileName().contains(term, Qt::CaseInsensitive)) continue;
         rows.push_back(task);
     }
+    // 已完成按完成时间倒序（同秒按任务 ID 稳定回退），并保留做种状态展示
+    std::stable_sort(rows.begin(), rows.end(),
+                     [](const falcon::daemon::rpc::TaskSnapshot& a,
+                        const falcon::daemon::rpc::TaskSnapshot& b) {
+                         const qint64 ta = a.completed_at ? *a.completed_at : 0;
+                         const qint64 tb = b.completed_at ? *b.completed_at : 0;
+                         if (ta != tb) return ta > tb;
+                         return a.id > b.id;
+                     });
     empty_->setVisible(rows.empty());
     scroll_->setVisible(!rows.empty());
     if (!rows.empty()) {

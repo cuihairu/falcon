@@ -9,6 +9,7 @@
 #include "services/task_order.hpp"
 #include "services/task_visibility.hpp"
 #include "services/download_queue_policy.hpp"
+#include "services/completed_file_policy.hpp"
 #include "utils/icon_utils.hpp"
 #include "utils/elevation.hpp"
 #include "utils/status_style.hpp"
@@ -16,6 +17,7 @@
 #include "widgets/ui_components.hpp"
 
 #include <QButtonGroup>
+#include <QHBoxLayout>
 #include <QSignalBlocker>
 #include <QCheckBox>
 #include <QHeaderView>
@@ -228,17 +230,35 @@ void DownloadPage::create_empty_state()
     empty_state_body_->setWordWrap(true);
     layout->addWidget(empty_state_body_);
 
+    empty_state_actions_ = new QHBoxLayout();
+    empty_state_actions_->setSpacing(10);
+    empty_state_actions_->setContentsMargins(0, 0, 0, 0);
+    empty_state_actions_->addStretch(1);
     empty_state_button_ = new QPushButton(tr("清除筛选"), empty_state_widget_);
-    empty_state_button_->hide();
     empty_state_button_->setObjectName("primaryButton");
     empty_state_button_->setCursor(Qt::PointingHandCursor);
-    empty_state_button_->setMinimumWidth(160);
+    empty_state_button_->setMinimumWidth(140);
+    empty_state_actions_->addWidget(empty_state_button_);
+    empty_state_secondary_button_ = new QPushButton(tr("查看下载任务"), empty_state_widget_);
+    empty_state_secondary_button_->setObjectName("secondaryButton");
+    empty_state_secondary_button_->setCursor(Qt::PointingHandCursor);
+    empty_state_secondary_button_->setMinimumWidth(140);
+    empty_state_actions_->addWidget(empty_state_secondary_button_);
+    empty_state_actions_->addStretch(1);
+    empty_state_secondary_button_->hide();
     connect(empty_state_button_, &QPushButton::clicked, this, [this]() {
-        state_buttons_->button(All)->setChecked(true);
-        if (text_filter_.isEmpty()) rerender();
-        else set_text_filter({});
+        if (empty_state_button_->text() == tr("清除筛选")) {
+            state_buttons_->button(All)->setChecked(true);
+            if (text_filter_.isEmpty()) rerender();
+            else set_text_filter({});
+        } else {
+            emit new_task_requested();
+        }
     });
-    layout->addWidget(empty_state_button_, 0, Qt::AlignHCenter);
+    connect(empty_state_secondary_button_, &QPushButton::clicked, this, [this]() {
+        set_view_mode(DownloadViewMode::Downloading);
+    });
+    layout->addLayout(empty_state_actions_, 0);
     layout->addStretch(1);
 }
 
@@ -463,8 +483,8 @@ void DownloadPage::update_header_for_mode()
     const bool downloads = view_mode_ == DownloadViewMode::Downloading;
     grid_view_button_->parentWidget()->setVisible(downloads);
     // 下载中工具栏与 ui-next 原型保持一致，只保留筛选、统计和视图切换。
-    // 文件操作属于已完成文件的上下文动作，不在下载中状态占用工具栏空间。
-    more_button_->setVisible(completed);
+    // 文件操作属于已完成文件的右键上下文动作；空态下按 UI-UX-003 隐藏工具栏按钮。
+    more_button_->setVisible(false);
     more_button_->setText(completed ? tr("文件操作") : QStringLiteral("⋯"));
     more_button_->setAccessibleName(completed ? tr("文件操作") : tr("更多任务操作"));
     more_button_->setToolTip(more_button_->accessibleName());
@@ -909,6 +929,23 @@ bool DownloadPage::should_show(const falcon::daemon::rpc::TaskSnapshot& snapshot
     return false;
 }
 
+QString DownloadPage::completed_display_name(const TaskRecord& record) const
+{
+    if (view_mode_ != DownloadViewMode::Completed ||
+        record.snapshot.output_path.empty()) {
+        return record.filename;
+    }
+    std::vector<std::string> all_paths;
+    all_paths.reserve(task_records_.size());
+    for (const auto& item : task_records_) {
+        if (!item.snapshot.output_path.empty()) {
+            all_paths.push_back(item.snapshot.output_path);
+        }
+    }
+    return QString::fromStdString(completed_file_policy::display_name(
+        record.snapshot.output_path, all_paths));
+}
+
 QString DownloadPage::filename_display_text(const TaskRecord& record,
                                             bool compact) const
 {
@@ -916,8 +953,9 @@ QString DownloadPage::filename_display_text(const TaskRecord& record,
         record.error_text.toStdString(),
         record.snapshot.downloaded_bytes > 0u &&
             record.snapshot.total_bytes > record.snapshot.downloaded_bytes);
+    const QString display_name = completed_display_name(record);
     QString shown = QString::fromStdString(queue_policy::compact_label(
-        record.filename.toStdString(),
+        display_name.toStdString(),
         compact ? queue_policy::Density::Compact : queue_policy::Density::Comfortable,
         34u));
     if (!failure.empty() && view_mode_ == DownloadViewMode::Downloading) {
@@ -932,10 +970,19 @@ QString DownloadPage::filename_tooltip_text(const TaskRecord& record) const
         record.error_text.toStdString(),
         record.snapshot.downloaded_bytes > 0u &&
             record.snapshot.total_bytes > record.snapshot.downloaded_bytes);
-    return record.filename + QStringLiteral("\n") + source_type(record.snapshot) +
-           QStringLiteral("\n") + QString::fromStdString(record.snapshot.url) +
-           (failure.empty() ? QString() : QStringLiteral("\n") +
-                                             QString::fromStdString(failure));
+    QString tooltip = completed_display_name(record) + QStringLiteral("\n") +
+                      source_type(record.snapshot) + QStringLiteral("\n") +
+                      QString::fromStdString(record.snapshot.url);
+    if (view_mode_ == DownloadViewMode::Completed &&
+        !record.snapshot.output_path.empty()) {
+        // 完整路径可查阅（与我的资源页同口径）
+        tooltip += QStringLiteral("\n") +
+                   QString::fromStdString(record.snapshot.output_path);
+    }
+    if (!failure.empty()) {
+        tooltip += QStringLiteral("\n") + QString::fromStdString(failure);
+    }
+    return tooltip;
 }
 
 void DownloadPage::sync_task_row(const TaskRecord& record)
@@ -1129,15 +1176,25 @@ QWidget* DownloadPage::task_actions(const TaskRecord& record, QWidget* parent)
     actions->setSpacing(4);
     actions->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     if (completed) {
-        auto* folder = new QToolButton(host);
+        const QString folder_path = QFileInfo(record.save_path).absolutePath();
+        auto* folder = ui::button(tr("打开文件夹"), host, "libraryGhostAction");
         folder->setObjectName("openCompletedButton");
-        folder->setIcon(icons::themed(icons::Id::FolderOpen, icons::ColorRole::TextSecondary));
-        folder->setAutoRaise(true);
-        folder->setToolTip(tr("打开所在文件夹"));
-        connect(folder, &QToolButton::clicked, this, [this, id] {
+        folder->setToolTip(tr("打开文件夹：%1").arg(folder_path));
+        connect(folder, &QPushButton::clicked, this, [this, id] {
             if (const auto* current = record_by_id(id)) open_task_folder(current->save_path);
         });
         actions->addWidget(folder);
+        auto* copy_path = ui::button(tr("复制路径"), host, "libraryGhostAction");
+        copy_path->setObjectName("copyCompletedPathButton");
+        copy_path->setToolTip(record.save_path);
+        connect(copy_path, &QPushButton::clicked, this, [this, id] {
+            if (const auto* current = record_by_id(id)) {
+                if (auto* clipboard = QApplication::clipboard()) {
+                    clipboard->setText(current->save_path);
+                }
+            }
+        });
+        actions->addWidget(copy_path);
         auto* publish = ui::button(tr("发布"), host, "quietAction");
         publish->setEnabled(!record.save_path.isEmpty());
         connect(publish, &QPushButton::clicked, this, [this, id] {
@@ -1416,9 +1473,39 @@ void DownloadPage::update_empty_state()
         kColNodes, view_mode_ != DownloadViewMode::Downloading || !has_nodes
                        || task_table_->viewport()->width() < 1040);
     fit_task_table();
+    const bool completed_view = view_mode_ == DownloadViewMode::Completed;
+    bool has_completed_records = false;
+    if (completed_view) {
+        for (const auto& record : task_records_) {
+            if (task_visibility::visible_in_completed(record.snapshot.status)) {
+                has_completed_records = true;
+                break;
+            }
+        }
+    }
     const bool filtered = !text_filter_.isEmpty() ||
         (view_mode_ == DownloadViewMode::Downloading && state_buttons_->checkedId() != All);
-    empty_state_button_->setVisible(filtered);
+    // UI-UX-003：已完成空状态隐藏筛选框与文件操作，只留「新建下载」/「查看下载任务」；
+    // 有记录但筛选无结果时保留筛选框并提供「清除筛选」。
+    const bool completed_blank = completed_view && !has_completed_records;
+    filter_edit_->setVisible(!completed_blank);
+    more_button_->setVisible(!completed_blank && completed_view);
+    empty_state_button_->setVisible(!has_rows);
+    empty_state_secondary_button_->setVisible(completed_blank && !has_rows);
+    if (completed_blank && !has_rows) {
+        empty_state_title_->setText(tr("暂无完成记录"));
+        empty_state_body_->setText(tr("下载完成后，可以在这里查看文件、打开所在文件夹或开始做种。"));
+        empty_state_button_->setText(tr("新建下载"));
+        empty_state_button_->setToolTip(tr("新建下载"));
+    } else if (completed_view && !has_rows && filtered) {
+        empty_state_title_->setText(tr("没有匹配的任务"));
+        empty_state_body_->setText(tr("请调整文件名筛选条件，或清除筛选查看全部完成记录。"));
+        empty_state_button_->setText(tr("清除筛选"));
+        empty_state_button_->setToolTip(tr("清除筛选"));
+    } else {
+        empty_state_button_->setText(tr("清除筛选"));
+        empty_state_button_->setToolTip(tr("清除筛选"));
+    }
     if (!has_rows && filtered) {
         empty_state_title_->setText(tr("没有匹配的任务"));
         empty_state_body_->setText(tr("请调整任务名称或状态筛选条件。"));

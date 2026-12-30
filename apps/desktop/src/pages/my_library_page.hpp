@@ -29,10 +29,14 @@ class QVBoxLayout;
 namespace falcon::desktop::proto {
 
 /// 资源分类（与 ui-next 类目标签一致；索引即筛选 id）
-enum class LibraryCategory { All = 0, Video, Software, Music, Docs, Image };
+enum class LibraryCategory {
+    All = 0, Video, Software, Music, Docs, Image, Archive, DiskImage
+};
 
-/// 按扩展名归类（后缀小写、不带点）
+/// 按扩展名归类（兼容多段扩展名；参数可为后缀或完整文件名）
 LibraryCategory library_category_of(const QString& suffix);
+/// 按完整文件路径归类（含多段扩展名，如 .tar.gz / .zip.001 / .iso）
+LibraryCategory library_category_for_path(const QString& path);
 QString library_category_name(LibraryCategory category);
 
 class MyLibraryPage final : public QWidget

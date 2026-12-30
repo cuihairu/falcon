@@ -348,6 +348,8 @@ private:
     QWidget* empty_state_widget_ = nullptr;
     QLabel* empty_state_icon_ = nullptr;
     QPushButton* empty_state_button_ = nullptr;
+    QPushButton* empty_state_secondary_button_ = nullptr;
+    QHBoxLayout* empty_state_actions_ = nullptr;
     QLabel* empty_state_title_ = nullptr;
     QLabel* empty_state_body_ = nullptr;
 
@@ -404,6 +406,7 @@ private:
     };
     QList<BatchAction> batch_actions_;
     void run_batch(Batch action);
+    QString completed_display_name(const TaskRecord& record) const;
     QString filename_display_text(const TaskRecord& record, bool compact) const;
     QString filename_tooltip_text(const TaskRecord& record) const;
     int row_height_for_current_density() const;

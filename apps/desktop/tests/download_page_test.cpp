@@ -194,10 +194,12 @@ TEST_F(DownloadPageTest, QuickActionsMatchTaskAndRefreshWithoutReplacingCard)
     ASSERT_EQ(table->rowCount(), 1);
     auto* completed_actions = table->cellWidget(0, 6);
     ASSERT_NE(completed_actions, nullptr);
-    auto* open_folder = completed_actions->findChild<QToolButton*>(
+    // UI-UX-003：与「我的资源」统一「打开文件夹」表达，并附完整文件夹 tooltip
+    auto* open_folder = completed_actions->findChild<QPushButton*>(
         QStringLiteral("openCompletedButton"));
     ASSERT_NE(open_folder, nullptr);
-    EXPECT_EQ(open_folder->toolTip(), QStringLiteral("打开所在文件夹"));
+    EXPECT_EQ(open_folder->text(), QStringLiteral("打开文件夹"));
+    EXPECT_TRUE(open_folder->toolTip().startsWith(QStringLiteral("打开文件夹：")));
     auto* publish = completed_actions->findChild<QPushButton*>("quietAction");
     ASSERT_NE(publish, nullptr);
     QString published_file;

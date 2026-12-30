@@ -23,6 +23,7 @@ add_executable(falcon_desktop_backend_tests
     trash_store_test.cpp
     search_engine_catalog_test.cpp
     resource_site_policy_test.cpp
+    completed_file_policy_test.cpp
     download_service_test.cpp
     ../src/services/download_backend.cpp
     ../src/services/download_service.cpp
@@ -704,6 +705,46 @@ target_compile_features(falcon_desktop_resource_site_tests PRIVATE cxx_std_17)
 gtest_discover_tests(falcon_desktop_resource_site_tests
     DISCOVERY_TIMEOUT 30
     PROPERTIES LABELS UI-UX-002
+)
+
+# UI-UX-003 完成后找文件回归：多段扩展名分类、同名异目录消歧、
+# 完成时间排序/做种保留、复制路径与空态两按钮契约。
+add_executable(falcon_desktop_completed_file_tests
+    completed_file_page_test.cpp
+)
+
+target_link_libraries(falcon_desktop_completed_file_tests
+    PRIVATE
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Widgets
+        Qt6::Network
+        Qt6::Concurrent
+        Qt6::Svg
+        GTest::gtest
+        Threads::Threads
+        falcon_desktop_window_lib
+        OpenSSL::Crypto
+        Qt6Keychain::Qt6Keychain
+)
+if(WIN32)
+    target_link_libraries(falcon_desktop_completed_file_tests PRIVATE dwmapi)
+endif()
+
+target_compile_definitions(falcon_desktop_completed_file_tests PRIVATE
+    FALCON_DESKTOP_TESTING=1)
+
+target_include_directories(falcon_desktop_completed_file_tests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/..
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+
+target_compile_features(falcon_desktop_completed_file_tests PRIVATE cxx_std_17)
+
+gtest_discover_tests(falcon_desktop_completed_file_tests
+    DISCOVERY_TIMEOUT 30
+    PROPERTIES LABELS UI-UX-003
 )
 
 # 「发送到其他设备」目标设备选择回归测试（QApplication 级，todo UI-D2D-001）：
