@@ -713,6 +713,17 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(DEVACC-001.MirrorSelfTest
                          DEVACC-001.MirrorBaselineClean
         PROPERTIES LABELS DEVACC-001)
+    add_test(NAME UI-UX-010.ConsoleParitySelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_nas_console_parity.py"
+                --self-test)
+    add_test(NAME UI-UX-010.ConsoleParityClean
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_nas_console_parity.py"
+                --repo "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(UI-UX-010.ConsoleParitySelfTest
+                         UI-UX-010.ConsoleParityClean
+        PROPERTIES LABELS UI-UX-010)
     add_test(NAME MED-008.SwarmClientSelfTest
         COMMAND ${Python3_EXECUTABLE}
                 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_media_swarm_client.py"

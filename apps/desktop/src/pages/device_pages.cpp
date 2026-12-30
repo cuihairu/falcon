@@ -6,6 +6,7 @@
 #include "device_pages.hpp"
 
 #include "services/local_store.hpp"
+#include "services/nas_console_policy.hpp"
 #include "widgets/proto_widgets.hpp"
 #include "widgets/ui_components.hpp"
 
@@ -25,6 +26,7 @@
 #include <QSet>
 #include <QSysInfo>
 #include <QUrl>
+#include <algorithm>
 
 namespace falcon::desktop::proto {
 namespace {
@@ -1132,7 +1134,11 @@ void NasWebPage::build_content()
     content->addWidget(tasks);
 
     for (const NasNode& node : nodes) {
-        if (node.protocol.compare(QStringLiteral("FalconDaemon"), Qt::CaseInsensitive) != 0) {
+        const auto kind = nas_console_policy::classify(node.protocol.toStdString(),
+                                                       node.endpoint.toStdString());
+        const bool is_daemon = node.protocol.compare(QStringLiteral("FalconDaemon"),
+                                                     Qt::CaseInsensitive) == 0;
+        if (kind != nas_console_policy::ConsoleKind::OpenWrtLuCI && !is_daemon) {
             continue;
         }
         QUrl url = QUrl::fromUserInput(node.endpoint.trimmed());
@@ -1140,23 +1146,64 @@ void NasWebPage::build_content()
                                     url.scheme() != QStringLiteral("https"))) {
             continue;
         }
-        auto path = url.path();
-        if (path.endsWith(QStringLiteral("/jsonrpc/"))) {
-            path.chop(1);
+        if (kind == nas_console_policy::ConsoleKind::OpenWrtLuCI) {
+            url.setPath(QStringLiteral("/cgi-bin/luci/admin/services/falcon/panel"));
+        } else {
+            auto path = url.path();
+            if (path.endsWith(QStringLiteral("/jsonrpc/"))) path.chop(1);
+            if (path.endsWith(QStringLiteral("/jsonrpc"))) {
+                path.chop(8);
+            } else if (path.endsWith('/')) {
+                path.chop(1);
+            }
+            url.setPath(path + QStringLiteral("/web"));
         }
-        if (path.endsWith(QStringLiteral("/jsonrpc"))) {
-            path.chop(8);
-        } else if (path.endsWith('/')) {
-            path.chop(1);
-        }
-        url.setPath(path + QStringLiteral("/web"));
         url.setUserInfo(QString());
         url.setQuery(QString());
         url.setFragment(QString());
+        std::string normalized;
+        if (!nas_console_policy::validate_console_endpoint(url.toString().toStdString(),
+                                                           &normalized)) {
+            continue;
+        }
+        const QString kind_label =
+            kind == nas_console_policy::ConsoleKind::OpenWrtLuCI ? tr("OpenWrt LuCI")
+                                                                 : tr("Falcon 节点");
+        auto* badge = new QLabel(QStringLiteral("%1 · %2").arg(kind_label, tr("真实 RPC")), tasks);
+        badge->setObjectName(QStringLiteral("nasConsoleKindBadge"));
+        tasks->layout()->addWidget(badge);
+        const QUrl safe_url = QUrl::fromUserInput(QString::fromStdString(normalized));
         auto* open = new QPushButton(tr("打开 %1 的 Web 控制台").arg(node.name), tasks);
-        connect(open, &QPushButton::clicked, this, [url]() { QDesktopServices::openUrl(url); });
+        connect(open, &QPushButton::clicked, this,
+                [safe_url]() { QDesktopServices::openUrl(safe_url); });
         tasks->layout()->addWidget(open);
     }
+
+    // UI-UX-010：真实链路与原型演示边界，桌面端不伪造设备侧配置写入
+    auto* boundary = section_card(tr("控制台真实链路与演示边界"), this);
+    boundary->setObjectName(QStringLiteral("nasConsoleBoundary"));
+    auto* boundary_layout = qobject_cast<QVBoxLayout*>(boundary->layout());
+    const auto uci_fields = nas_console_policy::uci_fields();
+    const auto uci_groups = nas_console_policy::uci_groups();
+    QStringList group_labels;
+    for (const auto& group : uci_groups) {
+        const int count = static_cast<int>(
+            std::count_if(uci_fields.begin(), uci_fields.end(),
+                          [&group](const nas_console_policy::UciField& field) {
+                              return field.group == group;
+                          }));
+        group_labels << QString::fromStdString(group) + QStringLiteral(" %1").arg(count);
+    }
+    boundary_layout->addWidget(new QLabel(
+        tr("真实 RPC：下载任务 / 历史记录 / 文件浏览 / 设备配对（节点控制台侧执行）。"), boundary));
+    boundary_layout->addWidget(new QLabel(
+        tr("OpenWrt LuCI 服务设置：%1 共 %2 个 UCI 字段；请在设备 LuCI 页面读写，桌面端不写入设备配置。")
+            .arg(group_labels.join(QStringLiteral(" · ")))
+            .arg(uci_fields.size()), boundary));
+    boundary_layout->addWidget(new QLabel(
+        tr("运行日志筛选随设备日志源提供；Docker Compose 首次部署仅为静态说明，不创建容器。"),
+        boundary));
+    content->addWidget(boundary);
 }
 
 } // namespace falcon::desktop::proto

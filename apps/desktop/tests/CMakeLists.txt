@@ -152,6 +152,20 @@ gtest_discover_tests(falcon_desktop_tray_exit_dialog_tests
     PROPERTIES LABELS UI-UX-009
 )
 
+# UI-UX-010 Qt-free OpenWrt LuCI / fnOS 控制台契约单测
+add_executable(falcon_desktop_nas_console_tests
+    nas_console_policy_test.cpp
+)
+target_link_libraries(falcon_desktop_nas_console_tests
+    PRIVATE falcon_desktop_common_services GTest::gtest_main Threads::Threads)
+target_include_directories(falcon_desktop_nas_console_tests
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_compile_features(falcon_desktop_nas_console_tests PRIVATE cxx_std_17)
+gtest_discover_tests(falcon_desktop_nas_console_tests
+    DISCOVERY_TIMEOUT 30
+    PROPERTIES LABELS UI-UX-010
+)
+
 # UrlDetector 测试：网盘识别规则唯一事实源在 drives 层 CloudLinkDetector，
 # 本 target 钉住迁移后的 UI 侧行为（识别/优先级/文件名格式/展示名目录）。
 # deep_link：falcon:// 深链参数解码（FullyDecoded 回归，LINK-007）。
@@ -1316,6 +1330,7 @@ add_executable(falcon_desktop_device_tests
 
 target_link_libraries(falcon_desktop_device_tests
     PRIVATE
+        falcon_desktop_common_services
         falcon_desktop_ui_utilities
         falcon_desktop_archive_services
         falcon_desktop_sync_services
@@ -1344,8 +1359,13 @@ target_include_directories(falcon_desktop_device_tests
 target_compile_features(falcon_desktop_device_tests PRIVATE cxx_std_17)
 
 gtest_discover_tests(falcon_desktop_device_tests
+    TEST_FILTER "-NasWebPageTest.ConsoleKindAndBoundaryMatchesRealRpc"
     DISCOVERY_TIMEOUT 30
 )
+gtest_discover_tests(falcon_desktop_device_tests
+    TEST_FILTER "NasWebPageTest.ConsoleKindAndBoundaryMatchesRealRpc"
+    DISCOVERY_TIMEOUT 30
+    PROPERTIES LABELS UI-UX-010)
 
 # AccountClient 回环测试（ACC-SRV-004）：QCoreApplication 事件循环 + 真实
 # QTcpServer 假 accountd + 真实 QNetworkAccessManager，覆盖注册/会话/资料/

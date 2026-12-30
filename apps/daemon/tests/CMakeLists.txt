@@ -85,7 +85,11 @@ target_include_directories(falcon_daemon_config_tests
 target_compile_features(falcon_daemon_config_tests PRIVATE cxx_std_17)
 
 include(GoogleTest)
-gtest_discover_tests(falcon_daemon_rpc_tests)
+gtest_discover_tests(falcon_daemon_rpc_tests
+    TEST_FILTER "-JsonRpcServerPairingTest.WebConsoleScreensMatchFnosRealRpcBoundary")
+gtest_discover_tests(falcon_daemon_rpc_tests
+    TEST_FILTER "JsonRpcServerPairingTest.WebConsoleScreensMatchFnosRealRpcBoundary"
+    PROPERTIES LABELS UI-UX-010)
 gtest_discover_tests(falcon_daemon_config_tests)
 
 add_executable(falcon_daemon_task_snapshot_tests

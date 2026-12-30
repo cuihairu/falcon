@@ -140,6 +140,10 @@ function api_status()
 		status = (code == 0) and "running" or "stopped",
 		tasks = {},
 	}
+	-- UI-UX-010: 真实 UCI 值，供面板显示「新任务保存到」与跳转设置页
+	local uci = uci_falcon()
+	out.download_dir = sanitize(uci:get("falcon", "falcon", "download_dir")
+		or "/mnt/downloads", 255)
 
 	if out.status == "running" then
 		local stat, err = rpc("falcon.daemon.stats")

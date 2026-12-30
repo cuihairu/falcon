@@ -2,9 +2,16 @@
 
 <%
 local api = luci.dispatcher.build_url("admin/services/falcon/api")
+local settings = luci.dispatcher.build_url("admin/services/falcon")
 %>
 
-<h2 name="content"><%=translate("Falcon 传输面板")%></h2>
+<h2 name="content"><%=translate("Falcon 下载")%></h2>
+
+<div class="falcon-cbi" id="fnav" style="display:flex;gap:0.5em;flex-wrap:wrap;margin-bottom:1em">
+	<button type="button" class="cbi-button cbi-button-apply" data-tab="panel" id="ftab-panel"><%=translate("传输面板")%></button>
+	<a class="cbi-button" href="<%=settings%>" id="ftab-settings"><%=translate("服务设置")%></a>
+	<button type="button" class="cbi-button" data-tab="logs" id="ftab-logs"><%=translate("运行日志")%></button>
+</div>
 
 <div class="falcon-cbi" style="margin-bottom:1em">
 	<div style="display:flex;gap:1.5em;flex-wrap:wrap;align-items:baseline">
@@ -12,6 +19,15 @@ local api = luci.dispatcher.build_url("admin/services/falcon/api")
 		<span id="fglob" style="color:#888"></span>
 	</div>
 	<p id="ferr" style="color:#c00;margin:0.4em 0 0"></p>
+	<button type="button" class="cbi-button" id="fretry" hidden><%=translate("重新连接")%></button>
+</div>
+
+<div id="fpanel">
+<div class="falcon-cbi" id="fstats" style="display:flex;gap:1.2em;flex-wrap:wrap;margin-bottom:1em">
+	<span><%=translate("下载速度")%> <b id="fdown">—</b></span>
+	<span><%=translate("上传速度")%> <b id="fup">—</b></span>
+	<span><%=translate("活动 / 等待")%> <b id="fcounts">—</b></span>
+	<span><%=translate("累计停止")%> <b id="fstopped">—</b></span>
 </div>
 
 <fieldset class="cbi-section" id="faddcard">
@@ -30,21 +46,40 @@ local api = luci.dispatcher.build_url("admin/services/falcon/api")
 
 <fieldset class="cbi-section">
 	<legend><%=translate("任务列表")%></legend>
+	<div style="display:flex;gap:0.5em;flex-wrap:wrap;align-items:center;margin-bottom:0.5em">
+		<button type="button" class="cbi-button" data-filter="all"><%=translate("全部")%></button>
+		<button type="button" class="cbi-button" data-filter="active"><%=translate("下载中")%></button>
+		<button type="button" class="cbi-button" data-filter="waiting"><%=translate("等待中")%></button>
+		<button type="button" class="cbi-button" data-filter="paused"><%=translate("已暂停")%></button>
+		<input type="search" id="fsearch" style="flex:1;min-width:12em"
+			placeholder="<%=translate("搜索文件名")%>" />
+	</div>
 	<table class="table" id="ftasks" style="width:100%">
 		<thead><tr>
 			<th><%=translate("名称")%></th>
-			<th style="width:9em"><%=translate("进度")%></th>
-			<th style="width:7em"><%=translate("速度")%></th>
+			<th style="width:11em"><%=translate("进度")%></th>
+			<th style="width:8em"><%=translate("下载 / 上传")%></th>
 			<th style="width:6em"><%=translate("状态")%></th>
 			<th style="width:12em"><%=translate("操作")%></th>
 		</tr></thead>
 		<tbody id="ftbody"></tbody>
 	</table>
 	<p id="fempty" style="color:#888"><%=translate("没有传输任务")%></p>
+	<div style="display:flex;gap:0.5em;align-items:baseline;margin-top:0.6em">
+		<span style="color:#888"><%=translate("新任务保存到")%></span>
+		<code id="fdir">/mnt/downloads</code>
+		<a class="cbi-button" href="<%=settings%>" id="fchangedir"><%=translate("更改目录")%></a>
+	</div>
 </fieldset>
+</div>
 
-<fieldset class="cbi-section">
+<fieldset class="cbi-section" id="flogcard" hidden>
 	<legend><%=translate("最近日志")%></legend>
+	<div style="display:flex;gap:0.5em;flex-wrap:wrap;align-items:center;margin-bottom:0.5em">
+		<span style="color:#888"><%=translate("系统日志 · 最近 25 条")%></span>
+		<input type="search" id="flogsearch" style="flex:1;min-width:12em"
+			placeholder="<%=translate("筛选日志")%>" />
+	</div>
 	<pre id="flog" style="white-space:pre-wrap;max-height:16em;overflow:auto;margin:0.5em 0"></pre>
 </fieldset>
 
@@ -56,6 +91,9 @@ local api = luci.dispatcher.build_url("admin/services/falcon/api")
 
 	var $ = function (id) { return document.getElementById(id); };
 	var inflight = false;
+	var filter = "all";
+	var tasks = [];
+	var logs = [];
 
 	function fmtBytes(n) {
 		if (!n || n <= 0) return "0";
@@ -74,7 +112,7 @@ local api = luci.dispatcher.build_url("admin/services/falcon/api")
 	function statusLabel(s) {
 		return {
 			active: "<%=translate("下载中")%>",
-			waiting: "<%=translate("已暂停")%>",
+			waiting: "<%=translate("等待中")%>",
 			paused: "<%=translate("已暂停")%>",
 			complete: "<%=translate("已完成")%>",
 			error: "<%=translate("已失败")%>"
@@ -105,7 +143,7 @@ local api = luci.dispatcher.build_url("admin/services/falcon/api")
 
 		var tdSpd = document.createElement("td");
 		tdSpd.textContent = (t.speed > 0 || t.upload > 0)
-			? fmtSpeed(t.speed) + " ↑" + fmtSpeed(t.upload)
+			? fmtSpeed(t.speed) + " / ↑" + fmtSpeed(t.upload)
 			: "—";
 		tr.appendChild(tdSpd);
 
@@ -125,32 +163,61 @@ local api = luci.dispatcher.build_url("admin/services/falcon/api")
 		return tr;
 	}
 
+	function renderTasks() {
+		var query = ($("fsearch").value || "").trim().toLowerCase();
+		var shown = tasks.filter(function (t) {
+			if (filter === "active" && t.status !== "active") return false;
+			if (filter === "waiting" && t.status !== "waiting") return false;
+			if (filter === "paused" && t.status !== "paused") return false;
+			if (query && (t.name || "").toLowerCase().indexOf(query) < 0) return false;
+			return true;
+		});
+		var tbody = $("ftbody");
+		while (tbody.firstChild) tbody.removeChild(tbody.firstChild);
+		for (var i = 0; i < shown.length; i++) {
+			tbody.appendChild(renderRow(shown[i]));
+		}
+		$("fempty").textContent = tasks.length === 0
+			? "<%=translate("当前没有传输任务")%>"
+			: "<%=translate("没有匹配的任务")%>";
+		$("fempty").style.display = shown.length ? "none" : "";
+	}
+
+	function renderLogs() {
+		var query = ($("flogsearch").value || "").trim().toLowerCase();
+		var shown = logs.filter(function (line) {
+			return !query || line.toLowerCase().indexOf(query) >= 0;
+		});
+		$("flog").textContent = shown.length ? shown.join("\n")
+			: "<%=translate("（暂无日志）")%>";
+	}
+
 	function render(data) {
 		$("fsvc").textContent = data.status === "running"
 			? "<%=translate("服务运行中")%>"
 			: "<%=translate("服务已停止")%>";
-		$("ferr").textContent = data.rpc_error || "";
+		var rpcError = data.rpc_error || "";
+		$("ferr").textContent = rpcError;
+		$("fretry").hidden = !rpcError;
 
 		var g = data.global;
+		$("fdown").textContent = g ? fmtSpeed(g.download_speed) : "—";
+		$("fup").textContent = g ? fmtSpeed(g.upload_speed) : "—";
+		$("fcounts").textContent = g ? (g.num_active + " / " + g.num_waiting) : "—";
+		$("fstopped").textContent = g ? String(g.num_stopped) : "—";
 		$("fglob").textContent = g
 			? "<%=translate("全局")%>: ↓" + fmtSpeed(g.download_speed) +
 			  " ↑" + fmtSpeed(g.upload_speed) + " · " +
 			  "<%=translate("活动")%> " + g.num_active + " / " +
 			  "<%=translate("等待")%> " + g.num_waiting + " / " +
-			  "<%=translate("已完成")%> " + g.num_stopped
+			  "<%=translate("累计停止")%> " + g.num_stopped
 			: "";
 
-		var tbody = $("ftbody");
-		while (tbody.firstChild) tbody.removeChild(tbody.firstChild);
-		var tasks = data.tasks || [];
-		for (var i = 0; i < tasks.length; i++) {
-			tbody.appendChild(renderRow(tasks[i]));
-		}
-		$("fempty").style.display = tasks.length ? "none" : "";
-
-		var logs = data.log || [];
-		$("flog").textContent = logs.length ? logs.join("\n")
-			: "<%=translate("（暂无日志）")%>";
+		if (data.download_dir) $("fdir").textContent = data.download_dir;
+		tasks = data.tasks || [];
+		renderTasks();
+		logs = data.log || [];
+		renderLogs();
 	}
 
 	function refresh() {
@@ -161,6 +228,8 @@ local api = luci.dispatcher.build_url("admin/services/falcon/api")
 			.then(function (d) { render(d); })
 			.catch(function () {
 				$("fsvc").textContent = "<%=translate("读取失败")%>";
+				$("ferr").textContent = "<%=translate("状态接口请求失败，请重试")%>";
+				$("fretry").hidden = false;
 			})
 			.then(function () { inflight = false; });
 	}
@@ -183,6 +252,34 @@ local api = luci.dispatcher.build_url("admin/services/falcon/api")
 			if (!r.ok) alert(r.error || "<%=translate("操作失败")%>");
 			refresh();
 		});
+	}
+
+	function selectTab(next) {
+		$("fpanel").hidden = next !== "panel";
+		$("flogcard").hidden = next !== "logs";
+		$("ftab-panel").className = next === "panel"
+			? "cbi-button cbi-button-apply" : "cbi-button";
+		$("ftab-logs").className = next === "logs"
+			? "cbi-button cbi-button-apply" : "cbi-button";
+	}
+
+	$("ftab-panel").addEventListener("click", function () { selectTab("panel"); });
+	$("ftab-logs").addEventListener("click", function () { selectTab("logs"); });
+	$("fretry").addEventListener("click", refresh);
+	$("fsearch").addEventListener("input", renderTasks);
+	$("flogsearch").addEventListener("input", renderLogs);
+	for (var i = 0; i < document.querySelectorAll("[data-filter]").length; i++) {
+		(function (btn) {
+			btn.addEventListener("click", function () {
+				filter = btn.getAttribute("data-filter");
+				for (var j = 0; j < document.querySelectorAll("[data-filter]").length; j++) {
+					var other = document.querySelectorAll("[data-filter]")[j];
+					other.className = other === btn
+						? "cbi-button cbi-button-apply" : "cbi-button";
+				}
+				renderTasks();
+			});
+		})(document.querySelectorAll("[data-filter]")[i]);
 	}
 
 	$("fadd").addEventListener("submit", function (ev) {

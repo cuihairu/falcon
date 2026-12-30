@@ -64,6 +64,12 @@ std::string web_console_html() {
   #pair-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   #pair-code { font-size: 20px; font-weight: 600; letter-spacing: 3px;
                font-family: ui-monospace, monospace; }
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  .tab { background: transparent; color: #9aa2af; border: 1px solid #2a2e36; }
+  .tab.active { background: #3b6ef5; color: #fff; border-color: #3b6ef5; }
+  .notice { font-size: 12px; color: #9aa2af; border-left: 3px solid #3b6ef5;
+            padding: 6px 10px; margin-bottom: 12px; }
+  .blank { color: #9aa2af; font-size: 13px; padding: 10px 0; }
   footer { padding: 10px 20px; font-size: 12px; color: #6b7280; }
 </style>
 </head>
@@ -72,6 +78,7 @@ std::string web_console_html() {
   <h1>Falcon 下载控制台</h1>
   <span id="conn-state">未连接</span>
   <span style="flex:1"></span>
+  <button id="reconnect-btn" class="ghost" hidden>重新连接</button>
   <button id="logout-btn" class="ghost" hidden>断开</button>
 </header>
 <main>
@@ -85,6 +92,13 @@ std::string web_console_html() {
     </div>
   </div>
   <div class="card" id="app-card" hidden>
+    <div class="tabs" id="console-tabs" role="tablist">
+      <button type="button" class="tab active" data-screen="tasks">下载任务</button>
+      <button type="button" class="tab" data-screen="history">历史记录</button>
+      <button type="button" class="tab" data-screen="browse">文件浏览</button>
+      <button type="button" class="tab" data-screen="pair">设备配对</button>
+    </div>
+    <div class="notice" id="console-boundary">下载任务 / 历史记录 / 文件浏览 / 设备配对由节点真实 RPC 提供；部署指南（Docker Compose 首次部署）与 OpenWrt LuCI 11 项 UCI 服务设置、运行日志为原型演示内容，本控制台不写入设备配置。</div>
     <div id="add-row">
       <label for="add-url">URL</label>
       <input id="add-url" placeholder="https://example.com/file.zip">
@@ -98,7 +112,15 @@ std::string web_console_html() {
       <tbody id="task-body"></tbody>
     </table>
     <div id="stats"></div>
-    <div class="card" id="browse-card" style="margin-top:14px">
+    <div class="card" id="history-card" style="margin-top:14px" hidden>
+      <h3>历史记录</h3>
+      <table id="history-table" style="margin-top:10px">
+        <thead><tr><th>任务</th><th>状态</th><th>进度</th><th>速度</th><th>操作</th></tr></thead>
+        <tbody id="history-body"></tbody>
+      </table>
+      <div class="blank" id="history-empty" hidden>暂无历史记录</div>
+    </div>
+    <div class="card" id="browse-card" style="margin-top:14px" hidden>
       <div id="browse-row">
         <label for="browse-src">位置</label>
         <select id="browse-src"></select>
@@ -112,7 +134,7 @@ std::string web_console_html() {
         <tbody id="browse-body"></tbody>
       </table>
     </div>
-    <div class="card" id="pair-card" style="margin-top:14px">
+    <div class="card" id="pair-card" style="margin-top:14px" hidden>
       <div id="pair-row">
         <label>设备配对</label>
         <button id="pair-start">发起配对</button>
@@ -217,6 +239,7 @@ std::string web_console_html() {
   function renderError(e) {
     $('conn-state').textContent = '连接断开：' + e.message;
     $('conn-state').className = 'err';
+    $('reconnect-btn').hidden = false;
     stopPolling();
   }
 
@@ -226,14 +249,21 @@ std::string web_console_html() {
     var active = rpc('falcon.task.active', []);
     var stat = rpc('falcon.daemon.stats', []);
     Promise.all([active, waiting, stopped, stat]).then(function (r) {
-      var rows = r[0].concat(r[1], r[2]).map(rowOf);
-      $('task-body').innerHTML = rows.length
-          ? rows.join('') : '<tr><td colspan="5" class="muted">暂无任务</td></tr>';
+      var activeRows = r[0].concat(r[1]).map(rowOf);
+      var historyRows = r[2].map(rowOf);
+      $('task-body').innerHTML = activeRows.length
+          ? activeRows.join('')
+          : '<tr><td colspan="5" class="muted">暂无下载任务（空队列）</td></tr>';
+      $('history-body').innerHTML = historyRows.length
+          ? historyRows.join('')
+          : '<tr><td colspan="5" class="muted">暂无历史记录</td></tr>';
+      $('history-empty').hidden = historyRows.length > 0;
       $('stats').textContent = '全局：活跃 ' + r[3].numActive + ' · 等待 '
           + r[3].numWaiting + ' · 已停止 ' + r[3].numStopped + ' · 速度 '
           + bytes(r[3].downloadSpeed) + '/s';
       $('conn-state').textContent = '已连接';
       $('conn-state').className = 'ok';
+      $('reconnect-btn').hidden = true;
       loadPairing();  // 配对状态随 2s 轮询刷新（对端确认来自外部 RPC）
     }).catch(renderError);
   }
@@ -253,6 +283,7 @@ std::string web_console_html() {
     token = '';
     $('app-card').hidden = true;
     $('logout-btn').hidden = true;
+    $('reconnect-btn').hidden = true;
     $('login-card').hidden = false;
     $('conn-state').textContent = '未连接';
     $('conn-state').className = '';
@@ -454,13 +485,46 @@ std::string web_console_html() {
   $('pair-cancel').addEventListener('click', cancelPairing);
   $('pair-body').addEventListener('click', onPairClick);
 
+  // UI-UX-010：与 fnOS 原型四屏对齐（全部由真实 RPC 驱动）
+  var screens = ['tasks', 'history', 'browse', 'pair'];
+  function selectScreen(next) {
+    for (var i = 0; i < screens.length; i++) {
+      var name = screens[i];
+      var selected = name === next;
+      var el = $(name === 'tasks' ? 'app-card' : name + '-card');
+      if (el) {
+        if (name === 'tasks') {
+          $('add-row').hidden = !selected;
+          $('task-table').hidden = !selected;
+          $('stats').hidden = !selected;
+        } else {
+          el.hidden = !selected;
+        }
+      }
+    }
+    var tabs = document.querySelectorAll('#console-tabs button[data-screen]');
+    for (var j = 0; j < tabs.length; j++) {
+      tabs[j].className = tabs[j].getAttribute('data-screen') === next
+          ? 'tab active' : 'tab';
+    }
+  }
+  var tab_buttons = document.querySelectorAll('#console-tabs button[data-screen]');
+  for (var k = 0; k < tab_buttons.length; k++) {
+    tab_buttons[k].addEventListener('click', function () {
+      selectScreen(this.getAttribute('data-screen'));
+    });
+  }
+  selectScreen('tasks');
+
   $('connect-btn').addEventListener('click', connect);
+  $('reconnect-btn').addEventListener('click', connect);
   $('token').addEventListener('keydown', function (ev) {
     if (ev.key === 'Enter') connect();
   });
   $('logout-btn').addEventListener('click', logout);
   $('add-btn').addEventListener('click', addTask);
   $('task-body').addEventListener('click', onTableClick);
+  $('history-body').addEventListener('click', onTableClick);
 })();
 </script>
 </body>

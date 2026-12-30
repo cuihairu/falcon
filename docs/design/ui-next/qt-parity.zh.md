@@ -9,7 +9,7 @@
 
 ## 总览
 
-- 44 屏中：✅ 35 · ⚠ 7 · ❌ 0 · 🔵 2（mcp-activity、AI 任务标记有意不做）；`UI-UX-004`、`UI-UX-007`～`UI-UX-009` 已落地，剩余差异登记为 `UI-UX-010` 及实机/视觉验收项
+- 44 屏中：✅ 35 · ⚠ 7 · ❌ 0 · 🔵 2（mcp-activity、AI 任务标记有意不做）；`UI-UX-004`、`UI-UX-007`～`UI-UX-010` 已落地，剩余差异为实机/视觉验收项
 - 首轮 4 处骨架级不一致（导航分组、顶栏入口、「此电脑」路由、我的资源页）**已全部落地**
 - Qt 独有多出：局域网资源页、DispatchTaskDialog、FilePreviewWidget、设置诊断卡
 
@@ -66,7 +66,7 @@
 | 43 | 附近设备 | `NearbyPage` | ⚠ | 真实发现已上线；缺「小米互传」筛选（实验性插件，远期，可接受） |
 | 10 | 跨设备 | `CrossDevicePage` | ✅ | 同步内容含「好友消息」开关（默认关，LocalStore `sync/friend_messages`） |
 | 11 | 我的设备 | `NasNodesPage` | ✅ | |
-| 29 | NAS Web 管理 | `NasWebPage` | ⚠ | [飞牛 fnOS](index.html?screen=nas-web&device=fnos) 与 [OpenWrt](index.html?screen=nas-web) 新控制台已拆分多页/场景，Qt 仍为旧两屏；登记为 `UI-UX-010`。 |
+| 29 | NAS Web 管理 | `NasWebPage` + 节点侧 LuCI / daemon Web 控制台 | ⚠ | `UI-UX-010` 已落地：OpenWrt LuCI 11 个 UCI 字段按三组、状态页四卡/筛选/日志筛选/空队列与 RPC 失败重试；daemon Web 控制台对齐 fnOS 下载任务/历史记录/文件浏览/设备配对四屏真实 RPC，并明示 Docker Compose 与 UCI 写入为演示/设备侧能力。真实 OpenWrt 路由器与飞牛 NAS 实机浏览器验收仍待设备环境。 |
 | — | （原型无） | `LanResourcesPage` 局域网资源 | — | Qt 独有；原型归属待定 |
 
 ### 账号与社交

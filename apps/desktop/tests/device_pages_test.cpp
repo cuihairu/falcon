@@ -497,6 +497,27 @@ TEST_F(NasWebPageTest, LocalPreviewFormAndConsoleLauncher)
     EXPECT_TRUE(page_->findChildren<QProgressBar*>().isEmpty());
 }
 
+TEST_F(NasWebPageTest, ConsoleKindAndBoundaryMatchesRealRpc)
+{
+    // UI-UX-010：按真实协议分类控制台入口，明确真实 RPC 与演示边界
+    NasNode rt = make_node("rt1", "OpenWrtLuCI");
+    rt.online = true;
+    ASSERT_TRUE(LocalStore::instance().add_nas_node(rt));
+    refresh_page();
+
+    EXPECT_NE(find_label(*page_, QStringLiteral("OpenWrt LuCI · 真实 RPC")), nullptr);
+    EXPECT_NE(find_button(*page_, QStringLiteral("打开 rt1 的 Web 控制台")), nullptr);
+    EXPECT_TRUE(has_label_containing(*page_, QStringLiteral("服务与存储 4")));
+    EXPECT_TRUE(has_label_containing(*page_, QStringLiteral("传输限制 2")));
+    EXPECT_TRUE(has_label_containing(*page_, QStringLiteral("连接与访问 5")));
+    EXPECT_TRUE(has_label_containing(*page_, QStringLiteral("共 11 个 UCI 字段")));
+    EXPECT_TRUE(has_label_containing(*page_, QStringLiteral("不写入设备配置")));
+    EXPECT_TRUE(has_label_containing(*page_, QStringLiteral("不创建容器")));
+    // 仍不伪造设备侧任务统计/进度条
+    EXPECT_EQ(find_label(*page_, QStringLiteral("下载任务")), nullptr);
+    EXPECT_TRUE(page_->findChildren<QProgressBar*>().isEmpty());
+}
+
 // ============================================================
 // UI-SEND-001：隔空传送可选接收设备——传输请求只发给选中的接收方
 // ============================================================

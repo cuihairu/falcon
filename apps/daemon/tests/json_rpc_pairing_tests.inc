@@ -666,6 +666,23 @@ TEST(JsonRpcServerPairingTest, WebConsoleHtmlContainsPairingCard) {
     EXPECT_NE(html.find("falcon.pairStart"), std::string::npos);
 }
 
+// UI-UX-010: 与 fnOS 原型四屏对齐，仅暴露真实 RPC 并明示演示边界
+TEST(JsonRpcServerPairingTest, WebConsoleScreensMatchFnosRealRpcBoundary) {
+    const std::string html = falcon::daemon::rpc::web_console_html();
+    for (const char* token : {
+             "data-screen=\"tasks\"", "data-screen=\"history\"",
+             "data-screen=\"browse\"", "data-screen=\"pair\"",
+             "console-boundary", "reconnect-btn", "history-body",
+             "falcon.task.active", "falcon.task.waiting", "falcon.task.stopped",
+             "falcon.listDir", "falcon.listStorages", "falcon.listStorageDir",
+             "falcon.pairStatus", "falcon.pairStart", "falcon.pairCancel",
+             "falcon.pairRemoveDevice", "不写入设备配置"}) {
+        EXPECT_NE(html.find(token), std::string::npos) << "missing: " << token;
+    }
+    EXPECT_EQ(html.find("falcon.uci.set"), std::string::npos);
+    EXPECT_EQ(html.find("falcon.compose.deploy"), std::string::npos);
+}
+
 // ---- 设备连接状态（todo DDC-005a）：falcon.connection* 两方法 ----------
 
 namespace {
