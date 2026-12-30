@@ -477,23 +477,60 @@ bool ProviderIpcHost::Impl::spawn(std::string& error) {
     argv.push_back(const_cast<char*>(executable.c_str()));
     for (const auto& arg : args) argv.push_back(const_cast<char*>(arg.c_str()));
     argv.push_back(nullptr);
+    // A close-on-exec status pipe lets the parent distinguish a successful
+    // exec (EOF) from a failed one (errno written by the child).
+    int exec_status[2] = {-1, -1};
+    if (::pipe(exec_status) != 0) {
+        error = "pipe_creation_failed";
+        ::close(to_child[0]); ::close(to_child[1]);
+        ::close(from_child[0]); ::close(from_child[1]);
+        return false;
+    }
+    if (::fcntl(exec_status[1], F_SETFD, FD_CLOEXEC) != 0) {
+        error = "pipe_creation_failed";
+        ::close(exec_status[0]); ::close(exec_status[1]);
+        ::close(to_child[0]); ::close(to_child[1]);
+        ::close(from_child[0]); ::close(from_child[1]);
+        return false;
+    }
     const pid_t pid = ::fork();
     if (pid < 0) {
         error = "fork_failed";
+        ::close(exec_status[0]); ::close(exec_status[1]);
         ::close(to_child[0]); ::close(to_child[1]);
         ::close(from_child[0]); ::close(from_child[1]);
         return false;
     }
     if (pid == 0) {
+        ::close(exec_status[0]);
         ::dup2(to_child[0], STDIN_FILENO);
         ::dup2(from_child[1], STDOUT_FILENO);
         ::close(to_child[0]); ::close(to_child[1]);
         ::close(from_child[0]); ::close(from_child[1]);
         ::execv(executable.c_str(), argv.data());
+        const int exec_errno = errno;
+        ssize_t ignored = ::write(exec_status[1], &exec_errno, sizeof(exec_errno));
+        (void)ignored;
         ::_exit(127);
     }
+    ::close(exec_status[1]);
+    int exec_errno = 0;
+    ssize_t got = -1;
+    while (true) {
+        got = ::read(exec_status[0], &exec_errno, sizeof(exec_errno));
+        if (got >= 0 || errno != EINTR) break;
+    }
+    ::close(exec_status[0]);
     ::close(to_child[0]);
     ::close(from_child[1]);
+    if (got > 0) {
+        int status = 0;
+        ::waitpid(pid, &status, 0);
+        ::close(to_child[1]);
+        ::close(from_child[0]);
+        error = "create_process_failed";
+        return false;
+    }
     pipe_to_child = to_child[1];
     pipe_from_child = from_child[0];
     child_pid = pid;

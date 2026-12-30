@@ -12,14 +12,17 @@
 
 #include <gtest/gtest.h>
 
+#include <QAction>
 #include <QApplication>
 #include <QClipboard>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QPushButton>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTableWidget>
+#include <QToolButton>
 
 #include <string>
 #include <vector>
@@ -151,6 +154,63 @@ TEST(CompletedFilePageTest, DownloadPageCompletedEmptyStateHasOnlyTwoActions) {
     EXPECT_EQ(page.view_mode(), DownloadViewMode::Downloading);
 }
 
+TEST(CompletedFilePageTest, EmptyDownloadQueueOffersNewDownloadAndResourceSearch) {
+    DownloadPage page;
+    page.resize(1120, 720);
+    page.show();
+    QApplication::processEvents();
+    page.set_view_mode(DownloadViewMode::Downloading);
+    page.update_tasks({});
+    QApplication::processEvents();
+
+    auto* title = page.findChild<QLabel*>("emptyStateTitle");
+    ASSERT_NE(title, nullptr);
+    EXPECT_EQ(title->text(), QStringLiteral("还没有下载任务"));
+    for (const char* name : {"downloadFilter", "downloadFilterBar", "downloadBatchButton",
+                             "viewSegmented"}) {
+        const auto* toolbar = page.findChild<QWidget*>(name);
+        ASSERT_NE(toolbar, nullptr) << name;
+        EXPECT_TRUE(toolbar->isHidden()) << name;
+    }
+    auto* primary = find_button(page, "primaryButton");
+    auto* secondary = find_button(page, "secondaryButton");
+    ASSERT_NE(primary, nullptr);
+    ASSERT_NE(secondary, nullptr);
+    EXPECT_EQ(primary->text(), QStringLiteral("新建下载"));
+    EXPECT_EQ(secondary->text(), QStringLiteral("资源搜索"));
+    EXPECT_FALSE(secondary->isHidden());
+
+    int new_task_count = 0;
+    int discovery_count = 0;
+    QObject::connect(&page, &DownloadPage::new_task_requested,
+                     [&]() { ++new_task_count; });
+    QObject::connect(&page, &DownloadPage::discovery_requested,
+                     [&]() { ++discovery_count; });
+    primary->click();
+    secondary->click();
+    EXPECT_EQ(new_task_count, 1);
+    EXPECT_EQ(discovery_count, 1);
+
+    // With a task present, a non-matching filter keeps the toolbar and offers
+    // only "Clear Filter" to recover.
+    auto downloading = completed_task(3u, "/home/Downloads/x.zip", 1000);
+    downloading.status = falcon::TaskStatus::Downloading;
+    page.update_tasks({downloading});
+    QApplication::processEvents();
+    page.set_text_filter(QStringLiteral("not-present"));
+    QApplication::processEvents();
+    EXPECT_FALSE(page.findChild<QLineEdit*>("downloadFilter")->isHidden());
+    EXPECT_FALSE(page.findChild<QWidget*>("downloadFilterBar")->isHidden());
+    EXPECT_EQ(title->text(), QStringLiteral("没有匹配的任务"));
+    EXPECT_EQ(primary->text(), QStringLiteral("清除筛选"));
+    EXPECT_TRUE(secondary->isHidden());
+    primary->click();
+    QApplication::processEvents();
+    auto* table = page.findChild<QTableWidget*>();
+    ASSERT_NE(table, nullptr);
+    EXPECT_GE(table->rowCount(), 1);
+}
+
 TEST(CompletedFilePageTest, DownloadPageFilteredCompletedEmptyKeepsFilterAndClear) {
     DownloadPage page;
     page.resize(1120, 720);
@@ -200,10 +260,18 @@ TEST(CompletedFilePageTest, DownloadPageCompletedActionsSharePathAndFolderLabels
     auto* folder = find_button(page, "openCompletedButton");
     ASSERT_NE(folder, nullptr);
     EXPECT_EQ(folder->text(), QStringLiteral("打开文件夹"));
+    EXPECT_GE(folder->minimumWidth(), 105);
     EXPECT_TRUE(folder->toolTip().contains(QStringLiteral("/home/Downloads")));
-    auto* copy_path = find_button(page, "copyCompletedPathButton");
+
+    auto* more = page.findChild<QToolButton*>("completedMoreButton");
+    ASSERT_NE(more, nullptr);
+    ASSERT_NE(more->menu(), nullptr);
+    auto* copy_path = page.findChild<QAction*>("copyCompletedPathAction");
     ASSERT_NE(copy_path, nullptr);
     EXPECT_EQ(copy_path->toolTip(), QStringLiteral("/home/Downloads/mint.iso"));
+    auto* publish = page.findChild<QAction*>("publishCompletedAction");
+    ASSERT_NE(publish, nullptr);
+    EXPECT_EQ(publish->text(), QStringLiteral("发布"));
 }
 
 } // namespace

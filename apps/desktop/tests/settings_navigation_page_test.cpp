@@ -19,6 +19,8 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -201,6 +203,42 @@ TEST(SettingsNavigationPageTest, SwitchingEntriesKeepsNetworkAndUpdateDrafts)
     ASSERT_TRUE(page.navigate_to_setting(QStringLiteral("软件更新")));
     EXPECT_EQ(page.get_update_channel(), 1);
     EXPECT_EQ(page.get_update_interval_days(), 3);
+}
+
+TEST(SettingsNavigationPageTest, NarrowWindowRailScrollsAndKeepsSelectedEntryVisible)
+{
+    falcon::desktop::SettingsPage page;
+    page.resize(960, 520);
+    page.show();
+    QApplication::processEvents();
+
+    auto* nav_scroll = page.findChild<QScrollArea*>("settingsNavScroll");
+    ASSERT_NE(nav_scroll, nullptr);
+    EXPECT_GT(nav_scroll->verticalScrollBar()->maximum(), 0);
+    const auto fully_visible = [&](QWidget* widget) {
+        const QPoint top_left =
+            nav_scroll->viewport()->mapFromGlobal(widget->mapToGlobal(QPoint(0, 0)));
+        return nav_scroll->viewport()->rect().contains(QRect(top_left, widget->size()));
+    };
+
+    auto* about = category_button(page, QStringLiteral("关于 Falcon"));
+    ASSERT_NE(about, nullptr);
+    EXPECT_FALSE(fully_visible(about));
+
+    ASSERT_TRUE(page.navigate_to_setting(QStringLiteral("关于 Falcon")));
+    QApplication::processEvents();
+    EXPECT_TRUE(about->isChecked());
+    EXPECT_TRUE(fully_visible(about)) << "selected entry must be fully visible after navigation";
+
+    const auto buttons = page.findChildren<QPushButton*>("settingsCategory");
+    ASSERT_EQ(buttons.size(), 16);
+    for (auto* button : buttons) {
+        nav_scroll->ensureWidgetVisible(button);
+        QApplication::processEvents();
+        EXPECT_TRUE(fully_visible(button)) << button->text().toStdString();
+        button->click();
+        EXPECT_TRUE(button->isChecked());
+    }
 }
 
 int main(int argc, char** argv)

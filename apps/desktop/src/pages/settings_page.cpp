@@ -307,14 +307,28 @@ void SettingsPage::setup_ui()
     columns->setSpacing(24);
     main_layout->addLayout(columns, 1);
     auto* rail = new QWidget(this);
-    rail->setFixedWidth(148);
+    rail->setFixedWidth(168);
     columns->addWidget(rail);
-    auto* nav = new QVBoxLayout(rail);
+    auto* rail_layout = new QVBoxLayout(rail);
+    rail_layout->setContentsMargins(0, 0, 0, 0);
+    rail_layout->setSpacing(8);
+    auto* search = ui::search_field(tr("搜索设置"), rail);
+    rail_layout->addWidget(search);
+
+    // F-04: the 16 category entries exceed the height of a narrow window.
+    // Give the left rail its own scroll area so every entry stays reachable
+    // without overlapping or clipping "About Falcon".
+    auto* nav_scroll = new QScrollArea(rail);
+    nav_scroll->setObjectName("settingsNavScroll");
+    nav_scroll->setWidgetResizable(true);
+    nav_scroll->setFrameShape(QFrame::NoFrame);
+    nav_scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    nav_scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    auto* nav_content = new QWidget(nav_scroll);
+    auto* nav = new QVBoxLayout(nav_content);
     nav->setContentsMargins(0, 0, 0, 0);
     nav->setSpacing(4);
-    auto* search = ui::search_field(tr("搜索设置"), rail);
-    nav->addWidget(search);
-    nav->addSpacing(8);
+    rail_layout->addWidget(nav_scroll, 1);
     auto* group = new QButtonGroup(rail);
     auto* scroll_area = new QScrollArea(this);
     scroll_area->setObjectName("gridScrollArea");
@@ -336,13 +350,13 @@ void SettingsPage::setup_ui()
         const auto title = QString::fromStdString(entry.title);
         if (entry.group != last_group) {
             last_group = entry.group;
-            auto* header = ui::label(QString::fromStdString(entry.group), rail, "groupTitle");
+            auto* header = ui::label(QString::fromStdString(entry.group), nav_content, "groupTitle");
             header->setObjectName("settingsGroupLabel");
             header->setProperty("settingGroup", QString::fromStdString(entry.group));
             nav->addWidget(header);
             group_labels << header;
         }
-        auto* button = ui::button(title, rail, "settingsCategory");
+        auto* button = ui::button(title, nav_content, "settingsCategory");
         button->setCheckable(true);
         button->setToolTip(QString::fromStdString(
             settings_navigation_policy::display_label(entry)));
@@ -431,14 +445,27 @@ void SettingsPage::setup_ui()
         }
         empty->setVisible(!any);
         scroll_area->verticalScrollBar()->setValue(0);
+        const int checked = group->checkedId();
+        if (checked >= 0 && group->button(checked)->isVisible()) {
+            nav_scroll->ensureWidgetVisible(group->button(checked));
+        } else if (any) {
+            for (int i = 0; i < static_cast<int>(entries.size()); ++i) {
+                if (group->button(i)->isVisible()) {
+                    nav_scroll->ensureWidgetVisible(group->button(i));
+                    break;
+                }
+            }
+        }
     };
     connect(group, &QButtonGroup::idClicked, this, [=](int id) {
         search->clear();
         filter();
+        if (id >= 0) nav_scroll->ensureWidgetVisible(group->button(id));
         if (id >= 0 && id < cards_by_entry.size() && !cards_by_entry[id].isEmpty())
             scroll_area->ensureWidgetVisible(cards_by_entry[id].first());
     });
     connect(search, &QLineEdit::textChanged, this, filter);
+    nav_scroll->setWidget(nav_content);
     group->button(0)->setChecked(true);
     filter();
     scroll_area->setWidget(scroll_content);

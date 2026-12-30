@@ -423,6 +423,82 @@ TEST(ToastHostActions, ActionButtonRunsCallbackAndClosesOnlyItsCard)
     EXPECT_EQ(host.card_at(0)->findChild<QLabel*>(QStringLiteral("toastTitleLabel"))->text(), QStringLiteral("keep"));
 }
 
+TEST(ToastHostStack, StackedActionCardsReflowToContentHeight)
+{
+    QWidget parent;
+    parent.resize(1120, 720);
+    parent.show();
+    falcon::desktop::ToastHost host(&parent);
+    host.set_timeout_ms_for_test(60000);
+    QApplication::processEvents();
+
+    const auto make_actions = []() {
+        return QVector<falcon::desktop::ToastAction>{
+            falcon::desktop::ToastAction{QStringLiteral("打开文件"), []() {}},
+            falcon::desktop::ToastAction{QStringLiteral("打开文件夹"), []() {}},
+        };
+    };
+    const auto verify = [&](int expected_count, const char* stage) {
+        QApplication::processEvents();
+        ASSERT_EQ(host.card_count(), expected_count) << stage;
+        int previous_bottom = -1;
+        for (int i = 0; i < expected_count; ++i) {
+            auto* card = host.card_at(i);
+            ASSERT_NE(card, nullptr) << stage;
+            EXPECT_GE(card->height(), card->sizeHint().height() - 2)
+                << stage << " card " << i << " height " << card->height()
+                << " hint " << card->sizeHint().height();
+            const QRect card_abs(card->mapToGlobal(QPoint(0, 0)), card->size());
+            const QRect host_abs(host.mapToGlobal(QPoint(0, 0)), host.size());
+            EXPECT_TRUE(host_abs.contains(card_abs)) << stage << " card " << i
+                << " host=" << host.width() << "x" << host.height()
+                << " card_y=" << card_abs.top() << " card_h=" << card->height()
+                << " card_hint=" << card->sizeHint().height();
+            EXPECT_GE(card_abs.top(), previous_bottom) << stage << " card " << i
+                << " host=" << host.width() << "x" << host.height()
+                << " card_y=" << card_abs.top() << " card_h=" << card->height();
+            previous_bottom = card_abs.bottom();
+            auto* msg = card->findChild<QLabel*>(QStringLiteral("toastMessageLabel"));
+            auto* bar = card->findChild<QProgressBar*>(QStringLiteral("toastCountdownBar"));
+            ASSERT_NE(msg, nullptr);
+            ASSERT_NE(bar, nullptr);
+            EXPECT_TRUE(card->rect().contains(msg->geometry())) << stage << " message " << i;
+            EXPECT_GE(bar->y(), msg->geometry().bottom()) << stage << " countdown " << i;
+            for (auto* btn : card->findChildren<QPushButton*>(QStringLiteral("toastActionButton"))) {
+                EXPECT_TRUE(card->rect().contains(btn->geometry()))
+                    << stage << " action " << btn->text().toStdString();
+                EXPECT_GE(bar->y(), btn->geometry().bottom())
+                    << stage << " countdown over action " << btn->text().toStdString();
+            }
+        }
+        EXPECT_EQ(host.x(), parent.width() - host.width() - 24);
+        EXPECT_EQ(host.y(), parent.height() - host.height() - 24);
+    };
+
+    host.show_toast(QStringLiteral("下载完成"),
+                    QStringLiteral("falcon-1.0.0-beta-windows-x86_64.zip 已保存至下载目录"),
+                    false, make_actions());
+    verify(1, "single");
+
+    host.show_toast(QStringLiteral("下载失败"),
+                    QStringLiteral("网络连接被重置，请检查代理设置后重试本次下载任务"),
+                    true, make_actions());
+    verify(2, "two stacked");
+
+    QEventLoop interval;
+    QTimer::singleShot(500, &interval, &QEventLoop::quit);
+    interval.exec();
+    host.show_toast(QStringLiteral("磁盘空间不足"),
+                    QStringLiteral("剩余空间低于本次下载所需容量，建议清理后继续"),
+                    true, make_actions());
+    verify(3, "three stacked after interval");
+
+    auto* middle_close = host.card_at(1)->findChild<QPushButton*>(QStringLiteral("toastCloseButton"));
+    ASSERT_NE(middle_close, nullptr);
+    middle_close->click();
+    verify(2, "after closing middle card");
+}
+
 TEST(MainWindowToastActions, CompletionAggregatesBatchAndFailureHasViewAction)
 {
     QSettings().setValue(QStringLiteral("desktop/notifications_enabled"), true);

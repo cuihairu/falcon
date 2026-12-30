@@ -20,6 +20,7 @@
 #include <rpc/rpc_snapshots.hpp>
 
 #include <QAbstractItemView>
+#include <QAction>
 #include <QApplication>
 #include <QClipboard>
 #include <QFileInfo>
@@ -200,12 +201,16 @@ TEST_F(DownloadPageTest, QuickActionsMatchTaskAndRefreshWithoutReplacingCard)
     ASSERT_NE(open_folder, nullptr);
     EXPECT_EQ(open_folder->text(), QStringLiteral("打开文件夹"));
     EXPECT_TRUE(open_folder->toolTip().startsWith(QStringLiteral("打开文件夹：")));
-    auto* publish = completed_actions->findChild<QPushButton*>("quietAction");
+    EXPECT_GE(open_folder->minimumWidth(), 105);
+    auto* more = completed_actions->findChild<QToolButton*>("completedMoreButton");
+    ASSERT_NE(more, nullptr);
+    ASSERT_NE(more->menu(), nullptr);
+    auto* publish = completed_actions->findChild<QAction*>("publishCompletedAction");
     ASSERT_NE(publish, nullptr);
     QString published_file;
     QObject::connect(page_.get(), &DownloadPage::publish_requested,
                      [&](const QString& file) { published_file = file; });
-    publish->click();
+    publish->trigger();
     EXPECT_TRUE(published_file.endsWith("file-77.bin"));
 
     page_->set_view_mode(DownloadViewMode::Downloading);
@@ -234,6 +239,46 @@ TEST_F(DownloadPageTest, QuickActionsMatchTaskAndRefreshWithoutReplacingCard)
     EXPECT_TRUE(check->isChecked());
     EXPECT_EQ(toggle->text(), QStringLiteral("重试"));
     EXPECT_EQ(card->findChild<QPushButton*>("taskToggle")->text(), QStringLiteral("重试"));
+}
+
+TEST_F(DownloadPageTest, CompletedActionsStayReadableAcrossThreeWindowWidths)
+{
+    page_->show();
+    page_->update_tasks(snapshots({91}));
+    auto* table = page_->findChild<QTableWidget*>("taskTable");
+    ASSERT_NE(table, nullptr);
+
+    for (const QSize& size : {QSize(960, 640), QSize(1120, 720), QSize(1440, 900)}) {
+        page_->resize(size);
+        QApplication::processEvents();
+        ASSERT_EQ(table->rowCount(), 1);
+        auto* actions = table->cellWidget(0, 6);
+        ASSERT_NE(actions, nullptr);
+        auto* folder = actions->findChild<QPushButton*>("openCompletedButton");
+        ASSERT_NE(folder, nullptr);
+        EXPECT_GE(folder->minimumWidth(), 105);
+        EXPECT_GE(folder->width(), 105) << "window " << size.width();
+        auto* more = actions->findChild<QToolButton*>("completedMoreButton");
+        ASSERT_NE(more, nullptr);
+        EXPECT_TRUE(more->isVisible());
+        ASSERT_NE(more->menu(), nullptr);
+        const auto menu_texts = more->menu()->actions();
+        ASSERT_EQ(menu_texts.size(), 2);
+        EXPECT_EQ(menu_texts.at(0)->text(), QStringLiteral("复制路径"));
+        EXPECT_EQ(menu_texts.at(1)->text(), QStringLiteral("发布"));
+        EXPECT_GE(table->horizontalHeader()->sectionSize(6),
+                  folder->width() + more->width() + 4)
+            << "window " << size.width();
+    }
+
+    auto* actions = table->cellWidget(0, 6);
+    ASSERT_NE(actions, nullptr);
+    auto* copy_path = actions->findChild<QAction*>("copyCompletedPathAction");
+    ASSERT_NE(copy_path, nullptr);
+    copy_path->trigger();
+    if (auto* clipboard = QApplication::clipboard()) {
+        EXPECT_TRUE(clipboard->text().endsWith("file-91.bin"));
+    }
 }
 
 TEST_F(DownloadPageTest, CheckedBatchIsSharedAcrossViewsAndScopedToVisibleTasks)

@@ -270,6 +270,7 @@ void ToastHost::remove_card_at(int index)
     cards_.erase(cards_.begin() + index);
     if (entry && entry->frame) {
         if (entry->ticker) entry->ticker->stop();
+        if (auto* v = qobject_cast<QVBoxLayout*>(layout())) v->removeWidget(entry->frame);
         entry->frame->hide();
         entry->frame->deleteLater();
     }
@@ -288,7 +289,8 @@ void ToastHost::remove_card(QWidget* frame)
 
 void ToastHost::relayout_cards()
 {
-    if (auto* v = qobject_cast<QVBoxLayout*>(layout())) {
+    auto* v = qobject_cast<QVBoxLayout*>(layout());
+    if (v) {
         for (auto& s : cards_) {
             if (s->frame && v->indexOf(s->frame) < 0) v->addWidget(s->frame);
         }
@@ -298,12 +300,23 @@ void ToastHost::relayout_cards()
         hide();
         return;
     }
+    // Lock each card to its own content height before sizing the host. A plain
+    // adjustSize() lets QVBoxLayout shrink Maximum-policy cards to share the
+    // previous host height, clipping wrapped text and action buttons.
+    int total_height = 0;
     for (auto& s : cards_) {
-        if (s->frame) s->frame->setFixedWidth(kCardWidth);
+        if (!s->frame) continue;
+        s->frame->setFixedWidth(kCardWidth);
+        if (auto* card_layout = s->frame->layout()) card_layout->activate();
+        const int card_height = qMax(1, s->frame->sizeHint().height());
+        s->frame->setFixedHeight(card_height);
+        total_height += card_height;
     }
-    adjustSize();
+    const int spacing = v ? v->spacing() : 0;
+    total_height += spacing * (static_cast<int>(cards_.size()) - 1);
+    if (v) v->activate();
     setFixedWidth(kCardWidth);
-    resize(kCardWidth, qMax(height(), 10));
+    resize(kCardWidth, qMax(total_height, 10));
     reposition();
 }
 
@@ -311,7 +324,6 @@ void ToastHost::reposition()
 {
     QWidget* p = parentWidget();
     if (!p) return;
-    adjustSize();
     const int h = height();
     move(qMax(0, p->width() - width() - kMarginRight),
          qMax(0, p->height() - h - kMarginBottom));

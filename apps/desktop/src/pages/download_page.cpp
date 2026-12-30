@@ -256,7 +256,11 @@ void DownloadPage::create_empty_state()
         }
     });
     connect(empty_state_secondary_button_, &QPushButton::clicked, this, [this]() {
-        set_view_mode(DownloadViewMode::Downloading);
+        if (empty_state_secondary_button_->text() == tr("资源搜索")) {
+            emit discovery_requested();
+        } else {
+            set_view_mode(DownloadViewMode::Downloading);
+        }
     });
     layout->addLayout(empty_state_actions_, 0);
     layout->addStretch(1);
@@ -1179,31 +1183,45 @@ QWidget* DownloadPage::task_actions(const TaskRecord& record, QWidget* parent)
         const QString folder_path = QFileInfo(record.save_path).absolutePath();
         auto* folder = ui::button(tr("打开文件夹"), host, "libraryGhostAction");
         folder->setObjectName("openCompletedButton");
+        folder->setMinimumWidth(105);
         folder->setToolTip(tr("打开文件夹：%1").arg(folder_path));
         connect(folder, &QPushButton::clicked, this, [this, id] {
             if (const auto* current = record_by_id(id)) open_task_folder(current->save_path);
         });
         actions->addWidget(folder);
-        auto* copy_path = ui::button(tr("复制路径"), host, "libraryGhostAction");
-        copy_path->setObjectName("copyCompletedPathButton");
+
+        auto* more = new QToolButton(host);
+        more->setObjectName("completedMoreButton");
+        more->setIcon(icons::themed(icons::Id::MoreHorizontal, icons::ColorRole::TextSecondary));
+        more->setToolTip(tr("更多操作"));
+        more->setAccessibleName(more->toolTip());
+        more->setFixedSize(26, 26);
+        more->setIconSize(QSize(15, 15));
+        more->setCursor(Qt::PointingHandCursor);
+        more->setPopupMode(QToolButton::InstantPopup);
+        auto* menu = new QMenu(more);
+        menu->setObjectName("completedMoreMenu");
+        auto* copy_path = menu->addAction(tr("复制路径"));
+        copy_path->setObjectName("copyCompletedPathAction");
         copy_path->setToolTip(record.save_path);
-        connect(copy_path, &QPushButton::clicked, this, [this, id] {
+        connect(copy_path, &QAction::triggered, this, [this, id] {
             if (const auto* current = record_by_id(id)) {
                 if (auto* clipboard = QApplication::clipboard()) {
                     clipboard->setText(current->save_path);
                 }
             }
         });
-        actions->addWidget(copy_path);
-        auto* publish = ui::button(tr("发布"), host, "quietAction");
+        auto* publish = menu->addAction(tr("发布"));
+        publish->setObjectName("publishCompletedAction");
         publish->setEnabled(!record.save_path.isEmpty());
-        connect(publish, &QPushButton::clicked, this, [this, id] {
+        connect(publish, &QAction::triggered, this, [this, id] {
             if (const auto* current = record_by_id(id)) {
                 const auto path = current->save_path;
                 emit publish_requested(path);
             }
         });
-        actions->addWidget(publish);
+        more->setMenu(menu);
+        actions->addWidget(more);
         return host;
     }
     auto* source = ui::button(tr("来源"), host, "sourceAction");
@@ -1424,7 +1442,7 @@ void DownloadPage::fit_task_table()
     width_for(kColSpeed, completed ? 117 : compact ? 100 : 108);
     width_for(kColStatus, compact ? 84 : 100);
     width_for(kColSeed, compact ? 96 : 115);
-    width_for(kColAction, completed ? 100 : 141);
+    width_for(kColAction, completed ? 148 : 141);
     width_for(kColExtra, compact ? 96 : 137);
     width_for(kColNodes, 115);
     width_for(kColSource, 92);
@@ -1488,23 +1506,43 @@ void DownloadPage::update_empty_state()
     // UI-UX-003：已完成空状态隐藏筛选框与文件操作，只留「新建下载」/「查看下载任务」；
     // 有记录但筛选无结果时保留筛选框并提供「清除筛选」。
     const bool completed_blank = completed_view && !has_completed_records;
-    filter_edit_->setVisible(!completed_blank);
+    // F-03: an unfiltered empty download queue has no rows to filter, sort, or
+    // inspect, so hide the toolbar and offer "New Download" / "Resource Search".
+    const bool downloading_view = view_mode_ == DownloadViewMode::Downloading;
+    const bool blank_downloads = downloading_view && !has_rows && !filtered;
+    filter_edit_->setVisible(!completed_blank && !blank_downloads);
+    state_bar_->setVisible(downloading_view && !blank_downloads);
+    stats_button_->setVisible(downloading_view && !blank_downloads);
+    grid_view_button_->parentWidget()->setVisible(downloading_view && !blank_downloads);
     more_button_->setVisible(!completed_blank && completed_view);
     empty_state_button_->setVisible(!has_rows);
-    empty_state_secondary_button_->setVisible(completed_blank && !has_rows);
+    empty_state_secondary_button_->setVisible(!has_rows && (completed_blank || blank_downloads));
     if (completed_blank && !has_rows) {
         empty_state_title_->setText(tr("暂无完成记录"));
         empty_state_body_->setText(tr("下载完成后，可以在这里查看文件、打开所在文件夹或开始做种。"));
         empty_state_button_->setText(tr("新建下载"));
         empty_state_button_->setToolTip(tr("新建下载"));
+        empty_state_secondary_button_->setText(tr("查看下载任务"));
+        empty_state_secondary_button_->setToolTip(tr("查看下载任务"));
+    } else if (blank_downloads) {
+        empty_state_title_->setText(tr("还没有下载任务"));
+        empty_state_body_->setText(tr("在顶部搜索框粘贴下载地址或磁力链接，按回车即可新建任务。"));
+        empty_state_button_->setText(tr("新建下载"));
+        empty_state_button_->setToolTip(tr("新建下载"));
+        empty_state_secondary_button_->setText(tr("资源搜索"));
+        empty_state_secondary_button_->setToolTip(tr("资源搜索"));
     } else if (completed_view && !has_rows && filtered) {
         empty_state_title_->setText(tr("没有匹配的任务"));
         empty_state_body_->setText(tr("请调整文件名筛选条件，或清除筛选查看全部完成记录。"));
         empty_state_button_->setText(tr("清除筛选"));
         empty_state_button_->setToolTip(tr("清除筛选"));
+        empty_state_secondary_button_->setText(tr("查看下载任务"));
+        empty_state_secondary_button_->setToolTip(tr("查看下载任务"));
     } else {
         empty_state_button_->setText(tr("清除筛选"));
         empty_state_button_->setToolTip(tr("清除筛选"));
+        empty_state_secondary_button_->setText(tr("查看下载任务"));
+        empty_state_secondary_button_->setToolTip(tr("查看下载任务"));
     }
     if (!has_rows && filtered) {
         empty_state_title_->setText(tr("没有匹配的任务"));

@@ -141,9 +141,14 @@ UploadPage::UploadPage(bool history, QWidget* parent)
         connect(protocol_, &QComboBox::currentIndexChanged, this, &UploadPage::refresh);
         filters->addWidget(protocol_);
         clear_ = ui::button(tr("清除筛选"), this, "quietAction");
+        clear_->setObjectName("uploadClearFilters");
         connect(clear_, &QPushButton::clicked, this, [this] { reset_filters(); });
         filters->addWidget(clear_);
         filters->addStretch();
+    } else {
+        clear_ = ui::button(tr("清除筛选"), this, "quietAction");
+        clear_->setObjectName("uploadClearFilters");
+        connect(clear_, &QPushButton::clicked, this, [this] { reset_filters(); });
     }
     query_ = ui::search_field(tr("搜索资源名称"), this);
     query_->setFixedWidth(190);
@@ -170,11 +175,11 @@ UploadPage::UploadPage(bool history, QWidget* parent)
         : QStringList{tr("资源名称"), tr("上传速度"), tr("已上传"), tr("连接数"), tr("状态"), tr("操作"),
                       tr("分享率·目标"), tr("做种时长")});
     const QList<int> widths = history ? QList<int>{76, 96, 126, 136, 135}
-                                      : QList<int>{126, 94, 80, 108, 126};
+                                      : QList<int>{126, 88, 72, 96, 156};
     for (int i = 0; i < widths.size(); ++i) table_->setColumnWidth(i + 1, widths[i]);
     if (!history) {
-        table_->setColumnWidth(6, 160);
-        table_->setColumnWidth(7, 110);
+        table_->setColumnWidth(6, 140);
+        table_->setColumnWidth(7, 100);
     }
     connect(table_, &QTableWidget::cellDoubleClicked, this, [this](int row, int) {
         if (const auto* task = find_task(table_->item(row, 0)->data(Qt::UserRole).toULongLong())) {
@@ -347,16 +352,17 @@ void UploadPage::refresh()
     if (!history_) {
         for (int i = 0; i < labels_.size(); ++i)
             tabs_->button(i)->setText(labels_[i] + " " + QString::number(counts[i]));
-        clear_->setVisible(filter != All || !search.isEmpty() ||
-                           kind_->currentIndex() || protocol_->currentIndex());
     }
+    const bool filtered = !search.isEmpty() || filter != All ||
+                          (kind_ && (kind_->currentIndex() || protocol_->currentIndex()));
+    if (clear_) clear_->setVisible(filtered);
     table_->setRowCount(row);
     table_->setVisible(row > 0);
     empty_->setVisible(row == 0);
-    const bool filtered = !search.isEmpty() || filter != All ||
-                          (kind_ && (kind_->currentIndex() || protocol_->currentIndex()));
     const auto empty_state = upload_empty_policy::make_state(history_, filtered);
-    filter_bar_->setVisible(empty_state.show_filters);
+    // Show the filter bar whenever records exist or a filter is active.
+    // Only a genuinely empty, unfiltered queue hides the filters.
+    filter_bar_->setVisible(row > 0 || filtered || empty_state.show_filters);
     empty_title_->setText(QString::fromStdString(empty_state.title));
     empty_detail_->setText(QString::fromStdString(empty_state.detail));
     empty_primary_->setText(QString::fromStdString(empty_state.primary_action));
@@ -460,6 +466,12 @@ void UploadPage::fill_row(int row, const Snapshot& t, bool new_row)
             actions->setContentsMargins(0, 0, 0, 0);
             actions->setSpacing(2);
             actions->setAlignment(Qt::AlignVCenter | Qt::AlignLeft);
+            auto* pause = ui::button(tr("暂停"), controls, "quietAction");
+            pause->setObjectName("uploadInlinePause");
+            pause->setToolTip(tr("停止做种"));
+            connect(pause, &QPushButton::clicked, this, [this, id = t.id] { request_stop(id); });
+            pause->setVisible(t.seeding_active);
+            actions->addWidget(pause);
             auto* details = ui::button(tr("详情"), controls);
             connect(details, &QPushButton::clicked, this, [this, id = t.id] {
                 if (const auto* current = find_task(id)) {

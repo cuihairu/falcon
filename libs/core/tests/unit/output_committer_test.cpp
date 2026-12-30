@@ -285,15 +285,35 @@ TEST(OutputCommitterTest, CommitFailsWhenSourceCannotBeOpenedForDurableFlush)
     const auto source = dir.path / "result.tmp";
     const auto destination = dir.path / "result.bin";
     write(source, "read-only payload");
+#ifdef _WIN32
     fs::permissions(source, fs::perms::owner_read, fs::perm_options::replace);
+#else
+    // POSIX durable flush opens the intent with O_RDONLY, so deny all bits
+    // instead of leaving owner_read intact.
+    fs::permissions(source, fs::perms::none, fs::perm_options::replace);
+#endif
+
+    // Elevated accounts (for example root in a Linux CI container) bypass
+    // permission checks; skip instead of asserting a denial that cannot occur.
+    {
+        std::ifstream probe(source, std::ios::binary);
+        if (probe.good()) {
+            fs::permissions(source,
+                            fs::perms::owner_read | fs::perms::owner_write,
+                            fs::perm_options::replace);
+            GTEST_SKIP() << "Current user bypasses source permission denial";
+        }
+    }
 
     std::string error;
     EXPECT_FALSE(falcon::OutputCommitter::commit(source.string(),
                                                  destination.string(), &error));
     EXPECT_NE(error.find("Cannot open commit intent for durable flush"),
               std::string::npos);
-    fs::permissions(source, fs::perms::owner_read | fs::perms::owner_write,
-                    fs::perm_options::replace);
+    if (fs::exists(source)) {
+        fs::permissions(source, fs::perms::owner_read | fs::perms::owner_write,
+                        fs::perm_options::replace);
+    }
 }
 
 TEST(OutputCommitterTest, CommitFailsWhenIntentTempPathIsOccupied)

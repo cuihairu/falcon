@@ -166,6 +166,8 @@ signals:
     void stats_requested();
     void publish_requested(const QString& file_path);
     void new_task_requested();
+    /// Empty download queue "Resource Search" entry navigates to the discovery page.
+    void discovery_requested();
     void remove_task_requested(falcon::TaskId id);
     /// 彻底删除（已完成视图表格/卡片菜单）：永久删除文件与记录，不进回收站
     void purge_task_requested(falcon::TaskId id);

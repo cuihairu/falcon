@@ -7,8 +7,10 @@
 #include <gtest/gtest.h>
 
 #include <QApplication>
+#include <QComboBox>
 #include <QCoreApplication>
 #include <QDialog>
+#include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -16,6 +18,7 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QTableWidget>
 #include <QTimer>
 #include <QWidget>
 
@@ -188,6 +191,81 @@ TEST(UploadEmptyPageTest, SeedChooserWithoutCandidatesStatesLimitationHonestly)
     primary->click();
     EXPECT_TRUE(dialog_seen);
     EXPECT_EQ(chosen, 0u);
+}
+
+TEST(UploadEmptyPageTest, RecordsKeepFilterBarAndExecutableActionsVisible)
+{
+    falcon::desktop::UploadPage page(false);
+    page.show();
+    auto seed = make_task(3u, "magnet:?xt=urn:btih:abc",
+                          falcon::TaskStatus::Downloading, true, 2048u);
+    seed.seeding_active = true;
+    page.set_tasks({seed});
+
+    auto* filter_bar = page.findChild<QWidget*>("uploadFilterBar");
+    auto* query = page.findChild<QLineEdit*>("downloadFilter");
+    auto* table = page.findChild<QTableWidget*>("taskTable");
+    auto* clear = page.findChild<QPushButton*>("uploadClearFilters");
+    ASSERT_NE(filter_bar, nullptr);
+    ASSERT_NE(query, nullptr);
+    ASSERT_NE(table, nullptr);
+    ASSERT_NE(clear, nullptr);
+    EXPECT_TRUE(filter_bar->isVisible());
+    EXPECT_TRUE(query->isVisible());
+    EXPECT_FALSE(clear->isVisible());
+    EXPECT_EQ(table->rowCount(), 1);
+    ASSERT_NE(table->cellWidget(0, 5), nullptr);
+    EXPECT_NE(table->cellWidget(0, 5)->findChild<QPushButton*>("uploadInlinePause"),
+              nullptr);
+
+    auto* header = table->horizontalHeader();
+    int visible_columns = 0;
+    for (int col = 0; col < table->columnCount(); ++col) {
+        if (!table->isColumnHidden(col)) ++visible_columns;
+    }
+    EXPECT_EQ(visible_columns, 6);
+    EXPECT_EQ(header->count(), table->columnCount());
+    EXPECT_EQ(header->model()->headerData(0, Qt::Horizontal).toString(),
+              QStringLiteral("资源名称"));
+}
+
+TEST(UploadEmptyPageTest, HistoryWithRecordsKeepsSearchAndClearFilter)
+{
+    falcon::desktop::UploadPage page(true);
+    page.show();
+    auto done = make_task(4u, "magnet:?xt=urn:btih:def",
+                          falcon::TaskStatus::Completed, false, 4096u);
+    done.seed_uploaded_bytes = 1024u;
+    done.seed_stop_reason = "limit_reached";
+    done.completed_at = 1700000000u;
+    page.set_tasks({done});
+
+    auto* filter_bar = page.findChild<QWidget*>("uploadFilterBar");
+    auto* query = page.findChild<QLineEdit*>("downloadFilter");
+    auto* clear = page.findChild<QPushButton*>("uploadClearFilters");
+    auto* table = page.findChild<QTableWidget*>("taskTable");
+    ASSERT_NE(filter_bar, nullptr);
+    ASSERT_NE(query, nullptr);
+    ASSERT_NE(clear, nullptr);
+    ASSERT_NE(table, nullptr);
+    EXPECT_TRUE(filter_bar->isVisible());
+    EXPECT_TRUE(query->isVisible());
+    EXPECT_FALSE(clear->isVisible());
+    EXPECT_EQ(table->rowCount(), 1);
+    EXPECT_FALSE(table->item(0, 4)->text().isEmpty());
+    EXPECT_NE(table->item(0, 4)->text(), QStringLiteral("—"));
+
+    query->setText(QStringLiteral("找不到的名称"));
+    EXPECT_TRUE(clear->isVisible());
+    EXPECT_EQ(table->rowCount(), 0);
+    EXPECT_EQ(page.findChild<QLabel*>("uploadEmptyTitle")->text(),
+              QStringLiteral("没有匹配的资源"));
+
+    clear->click();
+    EXPECT_TRUE(query->text().isEmpty());
+    EXPECT_TRUE(filter_bar->isVisible());
+    EXPECT_EQ(table->rowCount(), 1);
+    EXPECT_FALSE(clear->isVisible());
 }
 
 int main(int argc, char** argv)
