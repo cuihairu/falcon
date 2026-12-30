@@ -9,7 +9,7 @@
 
 ## 总览
 
-- 44 屏中：✅ 33 · ⚠ 9 · ❌ 0 · 🔵 2（mcp-activity、AI 任务标记有意不做）；`UI-UX-007`～`UI-UX-008` 已落地，剩余差异登记为 `UI-UX-009`～`UI-UX-010`
+- 44 屏中：✅ 35 · ⚠ 7 · ❌ 0 · 🔵 2（mcp-activity、AI 任务标记有意不做）；`UI-UX-004`、`UI-UX-007`～`UI-UX-009` 已落地，剩余差异登记为 `UI-UX-010` 及实机/视觉验收项
 - 首轮 4 处骨架级不一致（导航分组、顶栏入口、「此电脑」路由、我的资源页）**已全部落地**
 - Qt 独有多出：局域网资源页、DispatchTaskDialog、FilePreviewWidget、设置诊断卡
 
@@ -104,15 +104,15 @@
 | 通知 | 通知 | ✅ | 错误提醒 + 前台时仅应用内提醒（两层模型互斥规则）落地 |
 | 高级 | 高级（诊断卡并入） | ✅ | 诊断子区更名「诊断与崩溃报告」；开关改无文字拨杆、行样式与其它设置卡统一（settingsRowTitle/settingsRowSeparator） |
 | AI 与 MCP | AI 与 MCP | ✅ | |
-| 软件更新 | 关于与更新 | ⚠ | 检查更新、渠道和周期已有，待拆成独立页（`UI-UX-004`） |
-| 关于 Falcon | 关于与更新 | ⚠ | 仅有当前版本，待补编译版本与日期、提交号、平台、核心与 Qt 版本、复制和许可信息（`UI-UX-004`） |
+| 软件更新 | 软件更新 | ✅ | `UI-UX-004` 已拆为独立入口：当前版本、检查结果、渠道、自动检查与周期（关闭自动检查后周期禁用、仍可手动检查） |
+| 关于 Falcon | 关于 Falcon | ✅ | `UI-UX-004` 已落地：构建日期/提交号注入、平台、核心与 Qt 编译/运行版本、时区与 Apache 2.0 许可，复制前隐私守卫拒绝路径/设备标识/凭据 |
 
 ### 系统集成与弹层
 
 | 屏 | 原型 | Qt 实现 | 状态 | 差异 |
 |---|---|---|---|---|
 | 30 | [Windows 系统托盘](index.html?screen=tray-windows) | `tray_menu.cpp` + `tray_status.cpp` + `tray_badge_policy` | ⚠ | `UI-UX-007` 已落地：32 单位内嵌徽标（中心 22、半径 9、白环 2）与原型配色/字形修复 16/20/24/32 像素裁切，菜单头四态摘要与暂停/继续按真实快照同步。Windows 真任务栏与高分屏目视验收仍归 `UI-RD-002`。 |
-| — | [Linux 桌面](linux-desktop.html) | main_window_runtime.cpp 中的系统托盘与关闭事件 | ⚠ | 8 种桌面布局与无托盘退出确认待实机核对。登记为 `UI-UX-009`。 |
+| — | [Linux 桌面](linux-desktop.html) | `main_window_runtime.cpp` 关闭事件 + `linux_tray_exit_policy` + `tray_exit_dialog` | ⚠ | `UI-UX-009` 无托盘退出确认已落地：仅配置了「关闭到托盘」且托盘不可用时弹「退出 Falcon？」三选一（取消/最小化/退出），默认取消，最小化保持任务运行，退出才保存设置并接受关闭；8 种桌面（GNOME/KDE/XFCE/MATE/Cinnamon/Plasma/LXQt/Ubuntu）状态图标与菜单实机布局仍依赖 Linux 图形会话验收。 |
 | — | [macOS 菜单栏](macos-menubar.html) | 现有 Qt 托盘共用实现 | ⚠ | 原型为单色鹰标，下载进度环保持正圆，暂停与完成用不同角标。速度文字独立排布，待 macOS 实机验证。 |
 | 31 | 悬浮窗 · 长方形详情 | `SpeedFloatWidget` 详情形态 | ✅ | 悬停任务明细弹出层（任务名+进度条+速度，最多 5 条 + 溢出计数） |
 | 32 | 悬浮窗 · 六边形紧凑 | `SpeedFloatWidget` 紧凑形态 | ✅ | 贴边收缩窄条（18px + 阴影边距，悬停/拖动即展开，右缘保持） |

@@ -30,6 +30,7 @@
 #include "services/nas_claim_signer.hpp"
 #include "services/group_key_service.hpp"
 #include "utils/clipboard_monitor.hpp"
+#include "utils/tray_exit_dialog.hpp"
 #include "utils/url_detector.hpp"
 #include "utils/theme_manager.hpp"
 #include "utils/status_style.hpp"
@@ -899,16 +900,40 @@ void MainWindow::on_close_requested()
     close();
 }
 
+std::function<falcon::desktop::linux_tray_exit_policy::Choice(QWidget*)>
+    MainWindow::exit_confirmation_hook_;
+
 void MainWindow::closeEvent(QCloseEvent* event)
 {
-    // General settings: minimize to tray on close (default on and tray visible); otherwise save Apply-type settings and exit
+    // General settings: minimize to tray on close (default on and tray visible).
     const QSettings settings;
     const bool close_to_tray =
         settings.value(QStringLiteral("general/close_to_tray"), true).toBool();
-    if (close_to_tray && system_tray_ && system_tray_->isVisible()) {
-        if (event) event->ignore();
-        hide();
-        return;
+    if (close_to_tray) {
+        const bool tray_available = QSystemTrayIcon::isSystemTrayAvailable() &&
+                                    system_tray_ && system_tray_->isVisible();
+        if (tray_available) {
+            if (event) event->ignore();
+            hide();
+            return;
+        }
+        // UI-UX-009：配置了「关闭到托盘」但桌面无可用状态图标（如未启用扩展的
+        // GNOME）时，不得静默退出或假装隐藏到托盘；交由用户三选一。
+        const auto choice = exit_confirmation_hook_
+                                ? exit_confirmation_hook_(this)
+                                : confirm_exit_without_tray(this);
+        switch (choice) {
+            case linux_tray_exit_policy::Choice::Cancel:
+                if (event) event->ignore();
+                return;
+            case linux_tray_exit_policy::Choice::Minimize:
+                // 最小化窗口但保持任务运行；不调用 save_settings 的退出分支
+                if (event) event->ignore();
+                hide();
+                return;
+            case linux_tray_exit_policy::Choice::Exit:
+                break;
+        }
     }
     save_settings();
     if (event) event->accept();

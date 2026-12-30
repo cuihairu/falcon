@@ -107,6 +107,7 @@ gtest_discover_tests(falcon_desktop_backend_tests
                ENVIRONMENT "FALCON_PLUGIN_DIR=${CMAKE_BINARY_DIR}/falcon/plugins"
 )
 
+
 # UI-UX-008 Qt-free 上传空态策略单测
 add_executable(falcon_desktop_upload_policy_tests
     upload_empty_policy_test.cpp
@@ -119,6 +120,36 @@ target_compile_features(falcon_desktop_upload_policy_tests PRIVATE cxx_std_17)
 gtest_discover_tests(falcon_desktop_upload_policy_tests
     DISCOVERY_TIMEOUT 30
     PROPERTIES LABELS UI-UX-008
+)
+
+# UI-UX-009 Qt-free 无托盘退出确认策略单测
+add_executable(falcon_desktop_linux_tray_exit_tests
+    linux_tray_exit_policy_test.cpp
+)
+target_link_libraries(falcon_desktop_linux_tray_exit_tests
+    PRIVATE falcon_desktop_common_services GTest::gtest_main Threads::Threads)
+target_include_directories(falcon_desktop_linux_tray_exit_tests
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_compile_features(falcon_desktop_linux_tray_exit_tests PRIVATE cxx_std_17)
+gtest_discover_tests(falcon_desktop_linux_tray_exit_tests
+    DISCOVERY_TIMEOUT 30
+    PROPERTIES LABELS UI-UX-009
+)
+
+# UI-UX-009 三选一对话框（QApplication + offscreen，自定义 main）
+add_executable(falcon_desktop_tray_exit_dialog_tests
+    tray_exit_dialog_test.cpp
+    ../src/utils/tray_exit_dialog.cpp
+)
+target_link_libraries(falcon_desktop_tray_exit_dialog_tests
+    PRIVATE falcon_desktop_common_services
+           Qt6::Core Qt6::Gui Qt6::Widgets GTest::gtest Threads::Threads)
+target_include_directories(falcon_desktop_tray_exit_dialog_tests
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_compile_features(falcon_desktop_tray_exit_dialog_tests PRIVATE cxx_std_17)
+gtest_discover_tests(falcon_desktop_tray_exit_dialog_tests
+    DISCOVERY_TIMEOUT 30
+    PROPERTIES LABELS UI-UX-009
 )
 
 # UrlDetector 测试：网盘识别规则唯一事实源在 drives 层 CloudLinkDetector，
@@ -626,7 +657,14 @@ target_include_directories(falcon_desktop_feature_flags_tests
 target_compile_features(falcon_desktop_feature_flags_tests PRIVATE cxx_std_17)
 
 gtest_discover_tests(falcon_desktop_feature_flags_tests
+    TEST_FILTER "-MainWindowNoTrayExitTest.*"
     DISCOVERY_TIMEOUT 30
+)
+
+gtest_discover_tests(falcon_desktop_feature_flags_tests
+    TEST_FILTER "MainWindowNoTrayExitTest.*"
+    DISCOVERY_TIMEOUT 30
+    PROPERTIES LABELS UI-UX-009
 )
 
 # DIAG-004 隐私与诊断设置回归：本地策略持久化、报告治理与设置页控件。

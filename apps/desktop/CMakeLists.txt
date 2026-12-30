@@ -105,6 +105,7 @@ set(SOURCES
     src/dialogs/plugin_permission_dialog.cpp
     src/dialogs/nas_tasks_dialog.cpp
     src/utils/deep_link.cpp
+    src/utils/tray_exit_dialog.cpp
     src/utils/clipboard_monitor.cpp
     src/utils/theme_manager.cpp
     src/utils/single_instance.cpp
@@ -229,6 +230,8 @@ add_library(falcon_desktop_common_services STATIC
     src/services/tray_badge_policy.hpp
     src/services/upload_empty_policy.cpp
     src/services/upload_empty_policy.hpp
+    src/services/linux_tray_exit_policy.cpp
+    src/services/linux_tray_exit_policy.hpp
     src/services/task_order.cpp
     src/services/task_order.hpp
 )
@@ -275,6 +278,7 @@ set(HEADERS
     src/dialogs/link_favorites_dialog.hpp
     src/dialogs/file_preview.hpp
     src/utils/deep_link.hpp
+    src/utils/tray_exit_dialog.hpp
     src/utils/clipboard_monitor.hpp
     src/utils/theme_manager.hpp
     src/utils/theme_tokens.hpp

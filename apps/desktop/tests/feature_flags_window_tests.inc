@@ -96,6 +96,11 @@ public:
     {
         falcon::desktop::MainWindow::notification_sound_hook_ = std::move(hook);
     }
+    static void set_exit_confirmation_hook(
+        std::function<falcon::desktop::linux_tray_exit_policy::Choice(QWidget*)> hook)
+    {
+        falcon::desktop::MainWindow::exit_confirmation_hook_ = std::move(hook);
+    }
     static QString current_toast_title(falcon::desktop::MainWindow& window)
     {
         if (!window.toast_host_ || !window.toast_host_->isVisible()) return QString();
@@ -471,6 +476,50 @@ TEST(MainWindowFeatureFlags, CloseEventRespectsCloseToTrayAndSavesOnRealClose)
         MainWindowTestPeer::dispatch_close_event(window, real_close);
         EXPECT_TRUE(real_close.isAccepted()) << "close_to_tray=false 时关闭事件须 accept";
     }
+    QSettings().setValue(QStringLiteral("general/close_to_tray"), true);
+    MainWindowTestPeer::quit(window);
+}
+
+// UI-UX-009：配置「关闭到托盘」但桌面无可用托盘时，关闭事件必须走三选一确认
+TEST(MainWindowNoTrayExitTest, ConfirmCancelMinimizeAndExit)
+{
+    using Choice = falcon::desktop::linux_tray_exit_policy::Choice;
+    QSettings().setValue(QStringLiteral("general/close_to_tray"), true);
+    falcon::desktop::MainWindow window;
+    window.show();
+    settle(window);
+    MainWindowTestPeer::set_tray_visible(window, false);
+
+    Choice next = Choice::Cancel;
+    int confirmations = 0;
+    MainWindowTestPeer::set_exit_confirmation_hook([&](QWidget*) {
+        ++confirmations;
+        return next;
+    });
+
+    // 取消：不关闭主窗
+    next = Choice::Cancel;
+    QCloseEvent cancel_event;
+    MainWindowTestPeer::dispatch_close_event(window, cancel_event);
+    EXPECT_FALSE(cancel_event.isAccepted());
+    EXPECT_TRUE(window.isVisible());
+
+    // 最小化：隐藏主窗但保持任务运行（关闭事件 ignore，不 accept）
+    next = Choice::Minimize;
+    QCloseEvent minimize_event;
+    MainWindowTestPeer::dispatch_close_event(window, minimize_event);
+    EXPECT_FALSE(minimize_event.isAccepted());
+    EXPECT_FALSE(window.isVisible());
+
+    // 退出：明确确认后才真正 accept 并保存设置
+    window.show();
+    next = Choice::Exit;
+    QCloseEvent exit_event;
+    MainWindowTestPeer::dispatch_close_event(window, exit_event);
+    EXPECT_TRUE(exit_event.isAccepted());
+    EXPECT_EQ(confirmations, 3);
+
+    MainWindowTestPeer::set_exit_confirmation_hook(nullptr);
     QSettings().setValue(QStringLiteral("general/close_to_tray"), true);
     MainWindowTestPeer::quit(window);
 }

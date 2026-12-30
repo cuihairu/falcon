@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "widgets/tray_status.hpp"
+#include "services/linux_tray_exit_policy.hpp"
 
 #ifdef FALCON_DESKTOP_TESTING
 // 真 MainWindow 级回归测试的测试入口（tests/feature_flags_test.cpp，
@@ -349,6 +350,8 @@ private:
     /// Open task detail dialog for failed toast View action (records lastDetailOpenedTaskId)
     void open_task_detail_snapshot(const falcon::daemon::rpc::TaskSnapshot& snap);
     static std::function<void()> notification_sound_hook_;
+    /// UI-UX-009：无系统托盘时的退出确认入口（测试可注入，避免模态框挂起）
+    static std::function<linux_tray_exit_policy::Choice(QWidget*)> exit_confirmation_hook_;
 
     // 下载服务（worker 线程 + 后端抽象）
     DownloadService* download_service_;
