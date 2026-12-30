@@ -20,7 +20,10 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSettings>
+#include <QSpinBox>
 #include <QToolButton>
+#include <QTemporaryDir>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -112,5 +115,53 @@ TEST(AddDownloadDialogTest, AdvancedOptionsStartCollapsedAndCanBeExpanded)
     EXPECT_FALSE(fields->isHidden());
 }
 
+TEST(AddDownloadDialogTest, CollapsedAdvancedToggleShowsChangedCount)
+{
+    UrlInfo info;
+    AddDownloadDialog dialog(info);
+    auto* options = dialog.findChild<QWidget*>(QStringLiteral("advancedOptions"));
+    ASSERT_NE(options, nullptr);
+    auto* toggle = options->findChild<QToolButton*>();
+    ASSERT_NE(toggle, nullptr);
+    EXPECT_EQ(toggle->text(), QStringLiteral("高级选项"));
+
+    auto* fields = options->findChild<QWidget*>(QStringLiteral("advancedOptionsFields"));
+    ASSERT_NE(fields, nullptr);
+    auto* connections = fields->findChild<QSpinBox*>();
+    ASSERT_NE(connections, nullptr);
+    connections->setValue(8);
+    EXPECT_EQ(toggle->text(), QStringLiteral("高级选项 · 已改 1 项"));
+
+    auto* referrer = fields->findChild<QLineEdit*>();
+    ASSERT_NE(referrer, nullptr);
+    for (auto* edit : fields->findChildren<QLineEdit*>()) {
+        if (edit->placeholderText().startsWith(QStringLiteral("https://"))) {
+            referrer = edit;
+            break;
+        }
+    }
+    referrer->setText(QStringLiteral("https://example.com/"));
+    EXPECT_EQ(toggle->text(), QStringLiteral("高级选项 · 已改 2 项"));
+
+    // 收起后仍保留改动计数
+    toggle->setChecked(false);
+    EXPECT_TRUE(fields->isHidden());
+    EXPECT_EQ(toggle->text(), QStringLiteral("高级选项 · 已改 2 项"));
+}
+
 }  // namespace
 }  // namespace falcon::desktop
+
+int main(int argc, char** argv)
+{
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+    QApplication app(argc, argv);
+    QTemporaryDir config;
+    if (!config.isValid()) return 1;
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, config.path());
+    QApplication::setOrganizationName(QStringLiteral("falcon"));
+    QApplication::setApplicationName(QStringLiteral("falcon-add-dialog-test"));
+    ::testing::InitGoogleTest(&argc, argv);
+    return RUN_ALL_TESTS();
+}

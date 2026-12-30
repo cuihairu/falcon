@@ -31,7 +31,7 @@
 | 1 | 下载中 · 卡片 | `DownloadPage` 网格视图 | ✅ | 卡片 meta 行内联连接来源（`cardConn`，N 连接 · Tracker/Peer/DHT/PEX，仅下载中）；「播放」按钮已加（边下边播） |
 | 2 | 下载中 · 列表 | `DownloadPage` 表格视图 | ✅ | 连接来源并入**速度列副行**（`conn_info_text` 与卡片共用）；引擎无「镜像」计数，其位置由 Tracker 承担（已定稿口径） |
 | 3 | 任务右键菜单 | `download_page_actions.cpp` | ✅ | 文案已统一为「收藏至我的收藏」 |
-| 4 | 文件详情 | `TaskDetailDialog` | ✅ | 「连接来源」区块（种子/连接/DHT/Tracker/PEX 分项）；Qt 多出文件预览与解压（超前） |
+| 4 | 文件详情 | `TaskDetailDialog` + `download_dialog_policy` | ✅ | 「连接来源」区块（种子/连接/DHT/Tracker/PEX 分项）；`UI-UX-005` 已区分「未设置校验 / 等待元数据 / 校验中 / 通过 / 失败」，详情头按文件名·状态·速度·剩余排序；Qt 多出文件预览与解压 |
 | 5 | 已完成 | `DownloadPage` 完成视图 | ✅ | [无记录时的引导](index.html?screen=completed&empty=1) 为新增设计，待 Qt 核对。 |
 | 6 | 我的资源 | `MyLibraryPage` | ✅ | 分类/搜索/播放/星标/打开文件夹全落地 |
 | 27 | 已完成右键菜单 | `download_page_actions.cpp` 完成态 | ✅ | 文案已统一 |

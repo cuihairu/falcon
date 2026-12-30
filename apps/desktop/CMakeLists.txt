@@ -234,6 +234,8 @@ add_library(falcon_desktop_common_services STATIC
     src/services/linux_tray_exit_policy.hpp
     src/services/nas_console_policy.cpp
     src/services/nas_console_policy.hpp
+    src/services/download_dialog_policy.cpp
+    src/services/download_dialog_policy.hpp
     src/services/task_order.cpp
     src/services/task_order.hpp
 )

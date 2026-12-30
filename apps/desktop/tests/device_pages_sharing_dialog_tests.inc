@@ -558,6 +558,48 @@ TEST(TaskDetailDialogTest, VerificationCellShowsInProgressProtocolState)
     EXPECT_TRUE(saw_in_progress);
 }
 
+TEST(TaskDetailDialogTest, VerificationDistinguishesUnsetAwaitingMetadataAndFailure)
+{
+    auto snapshot = detail_snapshot();
+    snapshot.verification.reset();
+    proto::TaskDetailDialog unset_dialog(snapshot, nullptr);
+    bool saw_unset = false;
+    for (const QLabel* label : unset_dialog.findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("未设置校验")) saw_unset = true;
+    }
+    EXPECT_TRUE(saw_unset);
+
+    auto waiting = snapshot;
+    waiting.status = falcon::TaskStatus::Pending;
+    waiting.total_bytes = 0;
+    waiting.downloaded_bytes = 0;
+    proto::TaskDetailDialog waiting_dialog(waiting, nullptr);
+    bool saw_awaiting = false;
+    for (const QLabel* label : waiting_dialog.findChildren<QLabel*>()) {
+        if (label->text() == QStringLiteral("等待元数据")) saw_awaiting = true;
+    }
+    EXPECT_TRUE(saw_awaiting);
+
+    falcon::daemon::rpc::TaskSnapshot::VerificationSnapshot failed;
+    failed.algorithm = "sha-256";
+    failed.expected = "aabbcc";
+    failed.calculated = "ddeeff";
+    failed.status =
+        falcon::daemon::rpc::TaskSnapshot::VerificationSnapshot::Status::Failed;
+    auto bad = snapshot;
+    bad.verification = failed;
+    proto::TaskDetailDialog failed_dialog(bad, nullptr);
+    bool saw_failed = false;
+    for (const QLabel* label : failed_dialog.findChildren<QLabel*>()) {
+        if (label->text().contains(QStringLiteral("sha-256 · 失败")) &&
+            label->text().contains(QStringLiteral("期望 aabbcc")) &&
+            label->text().contains(QStringLiteral("实际 ddeeff"))) {
+            saw_failed = true;
+        }
+    }
+    EXPECT_TRUE(saw_failed);
+}
+
 // 底部主次（原型屏21）：「完成」持主色，「添加到云盘」退为朴素样式
 TEST(TaskDetailDialogTest, FooterPrimaryIsDone)
 {

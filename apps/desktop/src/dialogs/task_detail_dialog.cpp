@@ -3,6 +3,7 @@
 
 #include "file_preview.hpp"
 #include "services/account_client.hpp"
+#include "services/download_dialog_policy.hpp"
 #include "services/extraction_service.hpp"
 #include "services/local_store.hpp"
 #include "services/nearby_browser.hpp"
@@ -130,12 +131,16 @@ QString peers_cell_text(const falcon::daemon::rpc::TaskSnapshot& snapshot)
 }
 
 /** 详情格文本:文件校验"sha-256 · 通过/失败" + 校验值(通过=期望一致
- *  取其一;失败=期望/实际分行);协议层未发布(无校验源/旧 daemon)返回
- *  占位符"—"(todo UI-DL-005) */
+ *  取其一;失败=期望/实际分行);协议层未发布时区分「未设置校验」与
+ *  「等待元数据」，不再一律用"—"掩盖状态（UI-UX-005） */
 QString verification_cell_text(const falcon::daemon::rpc::TaskSnapshot& snapshot)
 {
     if (!snapshot.verification.has_value()) {
-        return QStringLiteral("—");
+        const bool metadata_known = snapshot.total_bytes > 0 ||
+                                    snapshot.downloaded_bytes > 0 ||
+                                    snapshot.status == falcon::TaskStatus::Completed;
+        return QString::fromStdString(download_dialog_policy::verification_label(
+            download_dialog_policy::verification_state(false, metadata_known, "")));
     }
     const auto& v = *snapshot.verification;
     const QString algo = QString::fromStdString(v.algorithm);

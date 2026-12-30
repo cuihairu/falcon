@@ -72,6 +72,8 @@ void AddDownloadDialog::set_default_connections(int count)
 {
     if (connections_spin_) {
         connections_spin_->setValue(count);
+        advanced_baseline_ = current_advanced_options();
+        refresh_advanced_toggle();
     }
 }
 
@@ -84,6 +86,8 @@ void AddDownloadDialog::set_seed_defaults(double ratio, std::size_t minutes)
         seed_time_spin_->setValue(
             static_cast<int>(minutes > 525600 ? 525600 : minutes));
     }
+    advanced_baseline_ = current_advanced_options();
+    refresh_advanced_toggle();
 }
 
 //==============================================================================
@@ -142,6 +146,8 @@ void AddDownloadDialog::set_request_referrer(const QString& referrer)
 {
     if (referrer_edit_) {
         referrer_edit_->setText(referrer);
+        advanced_baseline_ = current_advanced_options();
+        refresh_advanced_toggle();
     }
 }
 
@@ -156,6 +162,8 @@ void AddDownloadDialog::set_request_user_agent(const QString& user_agent)
         return;
     }
     user_agent_edit_->setText(trimmed);
+    advanced_baseline_ = current_advanced_options();
+    refresh_advanced_toggle();
 }
 
 void AddDownloadDialog::set_request_cookies(const QString& cookies)
@@ -164,6 +172,29 @@ void AddDownloadDialog::set_request_cookies(const QString& cookies)
         return;
     }
     cookies_edit_->setPlainText(cookies);
+    advanced_baseline_ = current_advanced_options();
+    refresh_advanced_toggle();
+}
+
+download_dialog_policy::AdvancedOptions AddDownloadDialog::current_advanced_options() const
+{
+    download_dialog_policy::AdvancedOptions options;
+    if (connections_spin_) options.connections = connections_spin_->value();
+    if (seed_ratio_spin_) options.seed_ratio = seed_ratio_spin_->value();
+    if (seed_time_spin_) options.seed_time_minutes = seed_time_spin_->value();
+    if (user_agent_edit_) options.user_agent = user_agent_edit_->text().toStdString();
+    if (referrer_edit_) options.referrer = referrer_edit_->text().toStdString();
+    if (cookies_edit_) options.cookies = cookies_edit_->toPlainText().toStdString();
+    return options;
+}
+
+void AddDownloadDialog::refresh_advanced_toggle()
+{
+    if (!advanced_toggle_) return;
+    const int changed = download_dialog_policy::changed_count(
+        current_advanced_options(), advanced_baseline_);
+    advanced_toggle_->setText(QString::fromStdString(
+        download_dialog_policy::advanced_toggle_label(changed)));
 }
 
 //==============================================================================
@@ -367,6 +398,7 @@ QWidget* AddDownloadDialog::create_options_section_widget()
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(8);
     auto* toggle = new QToolButton(group);
+    advanced_toggle_ = toggle;
     toggle->setText(tr("高级选项"));
     toggle->setCheckable(true);
     toggle->setChecked(false);
@@ -435,6 +467,22 @@ QWidget* AddDownloadDialog::create_options_section_widget()
     cookies_edit_->setMaximumBlockCount(50);
     cookies_edit_->setFixedHeight(72);
     form->addRow(cookie_label, cookies_edit_);
+
+    // UI-UX-005：收起时按实际改动项数提示，不把默认值当成已改
+    advanced_baseline_ = current_advanced_options();
+    refresh_advanced_toggle();
+    connect(connections_spin_, qOverload<int>(&QSpinBox::valueChanged),
+            this, &AddDownloadDialog::refresh_advanced_toggle);
+    connect(seed_ratio_spin_, qOverload<double>(&QDoubleSpinBox::valueChanged),
+            this, &AddDownloadDialog::refresh_advanced_toggle);
+    connect(seed_time_spin_, qOverload<int>(&QSpinBox::valueChanged),
+            this, &AddDownloadDialog::refresh_advanced_toggle);
+    connect(user_agent_edit_, &QLineEdit::textChanged,
+            this, &AddDownloadDialog::refresh_advanced_toggle);
+    connect(referrer_edit_, &QLineEdit::textChanged,
+            this, &AddDownloadDialog::refresh_advanced_toggle);
+    connect(cookies_edit_, &QPlainTextEdit::textChanged,
+            this, &AddDownloadDialog::refresh_advanced_toggle);
 
     return group;
 }

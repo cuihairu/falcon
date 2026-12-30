@@ -36,7 +36,6 @@
 
 [Qt 桌面体验改进与验收](docs/design/ui-next/qt-ux-plan.zh.md) · [交互原型](docs/design/ui-next/index.html)。先验证原型，再迁移 Qt 并记录验收证据。参见[已完成空状态](docs/design/ui-next/index.html?screen=completed&empty=1)、[Linux 桌面](docs/design/ui-next/linux-desktop.html)、[OpenWrt LuCI](docs/design/ui-next/openwrt.html) 和[飞牛 fnOS](docs/design/ui-next/fnos.html) 的交互演示。
 
-- [ ] UI-UX-005 [P2] [新建下载和文件详情](docs/design/ui-next/qt-ux-plan.zh.md#ui-ux-005)。统一高级选项与任务进度摘要。
 - [ ] UI-UX-006 [P2] [视觉规范与跨页验收](docs/design/ui-next/qt-ux-plan.zh.md#ui-ux-006)。核对不同主题、窗口尺寸、缩放和键盘焦点。
 
 - [ ] UI-RD-002 [P1]【blocked：等待用户视觉验收】完成桌面 UI 与当前原型的用户验收。`docs/design/ui-next/index.html` 是当前视觉基准；生产页面实现与运行状态仍须由用户核对，发现差异继续登记为具体任务，不以主题色或编译通过替代视觉验收。

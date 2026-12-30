@@ -17,7 +17,10 @@
 
 #include <cstddef>
 
+class QToolButton;
+
 #include "utils/url_detector.hpp"
+#include "services/download_dialog_policy.hpp"
 
 namespace falcon::desktop {
 
@@ -105,6 +108,8 @@ private:
     QWidget* create_options_section_widget();
     QLayout* create_button_layout();
     void on_url_edited(const QString& text);
+    download_dialog_policy::AdvancedOptions current_advanced_options() const;
+    void refresh_advanced_toggle();
 
     // URL Info
     UrlInfo url_info_;
@@ -131,6 +136,8 @@ private:
     QPlainTextEdit* cookies_edit_;
     QPushButton* start_button_;
     QPushButton* cancel_button_;
+    QToolButton* advanced_toggle_ = nullptr;
+    download_dialog_policy::AdvancedOptions advanced_baseline_;
 };
 
 } // namespace falcon::desktop

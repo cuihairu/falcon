@@ -166,6 +166,39 @@ gtest_discover_tests(falcon_desktop_nas_console_tests
     PROPERTIES LABELS UI-UX-010
 )
 
+# UI-UX-005 Qt-free 新建下载与文件详情策略单测
+add_executable(falcon_desktop_download_dialog_tests
+    download_dialog_policy_test.cpp
+)
+target_link_libraries(falcon_desktop_download_dialog_tests
+    PRIVATE falcon_desktop_common_services GTest::gtest_main Threads::Threads)
+target_include_directories(falcon_desktop_download_dialog_tests
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_compile_features(falcon_desktop_download_dialog_tests PRIVATE cxx_std_17)
+gtest_discover_tests(falcon_desktop_download_dialog_tests
+    DISCOVERY_TIMEOUT 30
+    PROPERTIES LABELS UI-UX-005
+)
+
+# UI-UX-005 新建下载弹层 Qt 回归（高级选项收起改动计数；自定义 main）
+add_executable(falcon_desktop_add_dialog_tests
+    add_download_dialog_test.cpp
+    ../src/dialogs/add_download_dialog.cpp
+    ../src/utils/url_detector.cpp
+)
+target_link_libraries(falcon_desktop_add_dialog_tests
+    PRIVATE falcon_desktop_common_services
+           Falcon::drives
+           Qt6::Core Qt6::Gui Qt6::Widgets
+           GTest::gtest Threads::Threads)
+target_include_directories(falcon_desktop_add_dialog_tests
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_compile_features(falcon_desktop_add_dialog_tests PRIVATE cxx_std_17)
+gtest_discover_tests(falcon_desktop_add_dialog_tests
+    DISCOVERY_TIMEOUT 30
+    PROPERTIES LABELS UI-UX-005
+)
+
 # UrlDetector 测试：网盘识别规则唯一事实源在 drives 层 CloudLinkDetector，
 # 本 target 钉住迁移后的 UI 侧行为（识别/优先级/文件名格式/展示名目录）。
 # deep_link：falcon:// 深链参数解码（FullyDecoded 回归，LINK-007）。
@@ -459,7 +492,6 @@ add_executable(falcon_desktop_page_tests
     download_page_test.cpp
     download_queue_policy_test.cpp
     download_stats_page_test.cpp
-    add_download_dialog_test.cpp
     file_preview_test.cpp
     tray_status_test.cpp
     autostart_test.cpp
