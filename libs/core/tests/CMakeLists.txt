@@ -160,6 +160,7 @@ gtest_discover_tests(falcon_transfer_session_tests PROPERTIES LABELS DLC-023)
 
 add_executable(falcon_task_manager_transfer_session_tests
     unit/task_manager_transfer_session_test.cpp
+    unit/task_manager_session_edges_test.cpp
 )
 target_link_libraries(falcon_task_manager_transfer_session_tests PRIVATE falcon_core GTest::gtest_main)
 add_test_compile_options(falcon_task_manager_transfer_session_tests)

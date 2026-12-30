@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -87,6 +88,29 @@ TEST_F(SegmentStoreTest, RangeRegistrationHappensAfterDurableData) {
     EXPECT_EQ(records.front().offset, 2U);
     EXPECT_EQ(records.front().length, 4U);
     EXPECT_EQ(contents(), "..DATA..");
+}
+
+TEST_F(SegmentStoreTest, SuccessfulCommitRegistersRangeAndRejectsInvalidRanges) {
+    std::vector<SegmentRangeRecord> persisted;
+    SegmentStore store(path_,
+                       [&](const auto& record) {
+                           persisted.push_back(record);
+                           return true;
+                       },
+                       {});
+
+    EXPECT_THROW(store.commit_range(0, 0, "empty"), std::invalid_argument);
+    EXPECT_THROW(store.commit_range(UINT64_MAX, 4, "overflow"),
+                 std::invalid_argument);
+
+    store.write_at(2, "DATA", 4);
+    ASSERT_TRUE(store.commit_range(2, 4, "source-ok"));
+    ASSERT_EQ(persisted.size(), 1U);
+    const auto ranges = store.committed_ranges();
+    ASSERT_EQ(ranges.size(), 1U);
+    EXPECT_EQ(ranges.front().offset, 2U);
+    EXPECT_EQ(ranges.front().length, 4U);
+    EXPECT_EQ(ranges.front().source, "source-ok");
 }
 
 } // namespace

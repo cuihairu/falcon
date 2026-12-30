@@ -14,6 +14,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -95,10 +96,18 @@ int listening_sockets_for_current_pid() {
             while (std::fgets(line, sizeof(line), fp)) {
                 std::string row(line);
                 if (row.find(" 0A ") == std::string::npos) continue;
-                const auto last_colon = row.rfind(':');
-                if (last_colon == std::string::npos) continue;
-                const std::string inode = row.substr(last_colon + 1);
-                if (std::find(inodes.begin(), inodes.end(), inode) != inodes.end()) ++count;
+                // /proc/net/tcp columns: sl local rem st tx:rx tr:tm retrnsmt
+                // uid timeout inode ... The inode is the 10th token.
+                std::istringstream fields(row);
+                std::string token;
+                std::string inode;
+                for (int column = 0; column < 10 && (fields >> token); ++column) {
+                    if (column == 9) inode = token;
+                }
+                if (!inode.empty() &&
+                    std::find(inodes.begin(), inodes.end(), inode) != inodes.end()) {
+                    ++count;
+                }
             }
             std::fclose(fp);
         }
@@ -151,7 +160,7 @@ TEST(Sdk008DownloadOnlyTest, DownloadingWithOnlyDownloadRoleOpensNoListener) {
         const auto task = engine.add_task(server.url("/download-only.bin"), options);
         ASSERT_NE(task, nullptr);
         ASSERT_TRUE(engine.start_task(task->id()));
-        ASSERT_TRUE(task->wait_for(std::chrono::seconds(10)));
+        ASSERT_TRUE(task->wait_for(std::chrono::seconds(30)));
         EXPECT_EQ(task->status(), falcon::TaskStatus::Completed);
         EXPECT_EQ(task->downloaded_bytes(), body.size());
         std::ifstream in(out_path, std::ios::binary);

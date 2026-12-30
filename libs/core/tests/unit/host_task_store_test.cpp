@@ -173,5 +173,69 @@ TEST(HostTaskStoreTest, EraseAndFlushDurableAreClean) {
     EXPECT_STREQ(store.backend_name(), "memory");
 }
 
+class FailingStore final : public IHostTaskStore {
+public:
+    explicit FailingStore(bool fail_flush) : fail_flush_(fail_flush) {}
+    [[nodiscard]] const char* backend_name() const noexcept override {
+        return "failing-store";
+    }
+    bool load(std::vector<HostTaskRecord>& out, std::string& error) override {
+        return inner_.load(out, error);
+    }
+    bool save(const HostTaskRecord& record, std::string& error) override {
+        if (fail_save_) {
+            error = "save_failed";
+            return false;
+        }
+        return inner_.save(record, error);
+    }
+    bool erase(TaskId task_id, std::string& error) override {
+        return inner_.erase(task_id, error);
+    }
+    bool flush_durable(std::string& error) override {
+        if (fail_flush_) {
+            error = "flush_failed";
+            return false;
+        }
+        return inner_.flush_durable(error);
+    }
+    bool fail_save_ = false;
+    bool fail_flush_;
+    MemoryHostTaskStore inner_;
+};
+
+TEST(HostTaskStoreTest, RecoveryActionNamesAndReadinessGuards) {
+    EXPECT_STREQ(host_recovery_action_name(HostRecoveryAction::Skip), "skip");
+    EXPECT_STREQ(host_recovery_action_name(HostRecoveryAction::Start), "start");
+    EXPECT_STREQ(host_recovery_action_name(HostRecoveryAction::ResumePaused),
+                 "resume_paused");
+    EXPECT_STREQ(host_recovery_action_name(HostRecoveryAction::RestoreTerminal),
+                 "restore_terminal");
+    EXPECT_STREQ(host_recovery_action_name(HostRecoveryAction::MigratedTerminal),
+                 "migrated_terminal");
+    EXPECT_STREQ(host_recovery_action_name(static_cast<HostRecoveryAction>(99)),
+                 "unknown");
+
+    const auto record = make_record(900, TaskStatus::Downloading, true);
+    EXPECT_EQ(classify_host_recovery(record, false, true).reason_code,
+              "listeners_not_registered");
+    EXPECT_EQ(classify_host_recovery(record, true, false).reason_code,
+              "dependencies_not_ready");
+}
+
+TEST(HostTaskStoreTest, RecoverySurfacesSaveAndFlushFailures) {
+    FailingStore save_failure(false);
+    save_failure.fail_save_ = true;
+    std::string error;
+    ASSERT_TRUE(save_failure.inner_.save(
+        make_record(901, TaskStatus::Downloading, false, false, 1), error)) << error;
+    const auto save_outcome = HostTaskRecovery::recover(save_failure, true, true);
+    EXPECT_EQ(save_outcome.error, "save_failed");
+
+    FailingStore flush_failure(true);
+    const auto flush_outcome = HostTaskRecovery::recover(flush_failure, true, true);
+    EXPECT_EQ(flush_outcome.error, "flush_failed");
+}
+
 } // namespace
 } // namespace falcon

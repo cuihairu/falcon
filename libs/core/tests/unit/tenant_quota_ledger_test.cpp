@@ -11,8 +11,11 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <limits>
+#include <sstream>
 #include <string>
+#include <vector>
 
 namespace falcon {
 namespace {
@@ -243,6 +246,140 @@ TEST(TenantQuotaLedgerTest, TornJournalTailTruncatesAndRebuildsAcrossReopen) {
     EXPECT_EQ(reopened2.snapshot(s, 140).devices, 0u);
     EXPECT_EQ(reopened2.snapshot(s, 140).concurrent_tasks, 0u);
     EXPECT_EQ(reopened2.snapshot(s, 140).traffic_bytes, 600u);
+}
+
+std::uint64_t fnv1a(const std::string& text) {
+    std::uint64_t hash = 14695981039346656037ULL;
+    for (unsigned char c : text) {
+        hash ^= c;
+        hash *= 1099511628211ULL;
+    }
+    return hash;
+}
+
+TEST(TenantQuotaLedgerTest, UnopenableJournalDeniesMutations) {
+    QuotaFixture f;
+    const auto journal = f.state_dir / "quota-ledger.journal";
+    {
+        TenantQuotaLedger seed(f.state_dir);
+        std::string error;
+        ASSERT_TRUE(seed.set_policy(QuotaFixture::policy(), error)) << error;
+        ASSERT_TRUE(seed.register_device(QuotaFixture::scope(), "dev-1", 100).allowed);
+    }
+    std::filesystem::permissions(journal, std::filesystem::perms::owner_read,
+                                 std::filesystem::perm_options::replace);
+    TenantQuotaLedger ledger(f.state_dir);
+    std::string error;
+    ASSERT_TRUE(ledger.set_policy(QuotaFixture::policy(), error)) << error;
+    const auto s = QuotaFixture::scope();
+    EXPECT_EQ(ledger.unregister_device(s, "dev-1", 110).reason_code,
+              "quota_journal_open_failed");
+    EXPECT_EQ(ledger.reserve(QuotaFixture::request(s, "dev-1", "t1", 10, 120)).reason_code,
+              "quota_journal_open_failed");
+    std::filesystem::permissions(journal,
+                                 std::filesystem::perms::owner_read |
+                                     std::filesystem::perms::owner_write,
+                                 std::filesystem::perm_options::replace);
+}
+
+TEST(TenantQuotaLedgerTest, UppercaseHexJournalLineIsReplayed) {
+    QuotaFixture f;
+    const std::string body =
+        "V1|0000000000000001|RESERVE|"
+        "74656E616E742D61|6170702D31|737761726D2D31|6465762D31|4445562D31|"
+        "0000000000000064|0000000000000064";
+    std::ostringstream checksum;
+    checksum << std::hex << std::uppercase << std::setw(16) << std::setfill('0')
+             << fnv1a(body);
+    {
+        std::ofstream out(f.state_dir / "quota-ledger.journal",
+                          std::ios::binary | std::ios::trunc);
+        out << body << "|" << checksum.str() << "\n";
+    }
+    TenantQuotaLedger ledger(f.state_dir);
+    EXPECT_EQ(ledger.torn_tail_bytes(), 0u);
+    const auto s = QuotaFixture::scope();
+    EXPECT_EQ(ledger.snapshot(s, 110).traffic_bytes, 100u);
+    EXPECT_EQ(ledger.snapshot(s, 110).concurrent_tasks, 1u);
+}
+
+TEST(TenantQuotaLedgerTest, JournallessLedgerReservesAndReleasesWithoutPersistence) {
+    TenantQuotaLedger ledger;
+    std::string error;
+    ASSERT_TRUE(ledger.set_policy(QuotaFixture::policy(), error)) << error;
+    const auto s = QuotaFixture::scope();
+    ASSERT_TRUE(ledger.register_device(s, "dev-1", 100).allowed);
+    auto reserved = ledger.reserve(QuotaFixture::request(s, "dev-1", "t1", 10, 100));
+    EXPECT_TRUE(reserved.allowed) << reserved.reason_code;
+    EXPECT_EQ(reserved.reason_code, "ok");
+    EXPECT_TRUE(ledger.release(s, "t1", 110).allowed);
+}
+
+TEST(TenantQuotaLedgerTest, ExpiredWindowResetsBeforeNewReservation) {
+    QuotaFixture f;
+    TenantQuotaLedger ledger(f.state_dir);
+    std::string error;
+    ASSERT_TRUE(ledger.set_policy(QuotaFixture::policy(), error)) << error;
+    const auto s = QuotaFixture::scope();
+    ASSERT_TRUE(ledger.register_device(s, "dev-1", 100).allowed);
+    ASSERT_TRUE(ledger.reserve(QuotaFixture::request(s, "dev-1", "t1", 50, 100)).allowed);
+    EXPECT_EQ(ledger.snapshot(s, 200).traffic_bytes, 50u);
+    // Window is 600 seconds: epoch 701 starts a fresh window.
+    auto reserved = ledger.reserve(QuotaFixture::request(s, "dev-1", "t2", 10, 701));
+    EXPECT_TRUE(reserved.allowed) << reserved.reason_code;
+    EXPECT_EQ(reserved.usage.traffic_bytes, 10u);
+    EXPECT_EQ(reserved.usage.window_start_epoch, 701u);
+}
+
+TEST(TenantQuotaLedgerTest, ReleaseDeniesWhenJournalBecomesUnwritable) {
+    QuotaFixture f;
+    TenantQuotaLedger ledger(f.state_dir);
+    std::string error;
+    ASSERT_TRUE(ledger.set_policy(QuotaFixture::policy(), error)) << error;
+    const auto s = QuotaFixture::scope();
+    ASSERT_TRUE(ledger.register_device(s, "dev-1", 100).allowed);
+    ASSERT_TRUE(ledger.reserve(QuotaFixture::request(s, "dev-1", "t1", 10, 100)).allowed);
+
+    const auto journal = f.state_dir / "quota-ledger.journal";
+    std::filesystem::permissions(journal, std::filesystem::perms::owner_read,
+                                 std::filesystem::perm_options::replace);
+    const auto released = ledger.release(s, "t1", 110);
+    EXPECT_FALSE(released.allowed);
+    EXPECT_EQ(released.reason_code, "quota_journal_open_failed");
+    std::filesystem::permissions(journal,
+                                 std::filesystem::perms::owner_read |
+                                     std::filesystem::perms::owner_write,
+                                 std::filesystem::perm_options::replace);
+}
+
+TEST(TenantQuotaLedgerTest, ValidChecksumJournalLinesWithBadFieldsAreDiscarded) {
+    const auto checksummed = [](const std::string& body) {
+        std::ostringstream checksum;
+        checksum << std::hex << std::setw(16) << std::setfill('0') << fnv1a(body);
+        return body + "|" + checksum.str() + "\n";
+    };
+    const std::vector<std::string> malformed = {
+        // Short sequence fails parse_hex64 directly.
+        "V1|1|RESERVE|74656E616E742D61|6170702D31|"
+        "737761726D2D31|6465762D31|7461|0000000000000001|0000000000000064",
+        // Odd-length hex scope fails unhex_text directly.
+        "V1|0000000000000001|RESERVE|7|6170702D31|"
+        "737761726D2D31|6465762D31|7461|0000000000000001|0000000000000064",
+        // Short byte/epoch field fails inside the compound decode condition.
+        "V1|0000000000000001|RESERVE|74656E616E742D61|"
+        "6170702D31|737761726D2D31|6465762D31|7461|1|0000000000000064",
+    };
+    for (const auto& body : malformed) {
+        QuotaFixture f;
+        {
+            std::ofstream out(f.state_dir / "quota-ledger.journal",
+                              std::ios::binary | std::ios::trunc);
+            out << checksummed(body);
+        }
+        TenantQuotaLedger ledger(f.state_dir);
+        EXPECT_GT(ledger.torn_tail_bytes(), 0u) << body;
+        EXPECT_EQ(ledger.snapshot(QuotaFixture::scope(), 110).traffic_bytes, 0u);
+    }
 }
 
 } // namespace

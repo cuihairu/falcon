@@ -180,5 +180,21 @@ TEST(TenantScopedIndexTest, DigestUpdateMovesEntryWithinSameScopeOnly) {
     EXPECT_EQ(index.resource_count(), 1u);
 }
 
+TEST(TenantScopedIndexTest, SameScopePredicateAndInvalidScopeErrors) {
+    const TenantScope a{"tenant-a", "app-1", "swarm-1"};
+    const TenantScope b{"tenant-a", "app-1", "swarm-2"};
+    EXPECT_TRUE(same_tenant_scope(a, a));
+    EXPECT_FALSE(same_tenant_scope(a, b));
+
+    TenantScopedIndex index;
+    std::string error;
+    EXPECT_FALSE(index.unregister_node({}, "node-1", error));
+    EXPECT_EQ(error, "invalid_tenant_scope");
+    EXPECT_FALSE(index.publish_resource({}, make_resource("r1", kSharedDigest), error));
+    EXPECT_EQ(error, "invalid_tenant_scope");
+    EXPECT_FALSE(index.revoke_resource({}, "r1", error));
+    EXPECT_EQ(error, "invalid_tenant_scope");
+}
+
 } // namespace
 } // namespace falcon

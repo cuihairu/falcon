@@ -379,5 +379,115 @@ TEST(ExternalTaskLinkTest, JournalOpenFailureAndUppercaseChecksumDecode) {
     EXPECT_EQ(recovered.torn_tail_bytes(), 0u);
 }
 
+TEST(ExternalTaskLinkTest, BoundExternalCompletionAndCancelledIntentAreReconciled) {
+    TempJournal tmp("mob003-bound-completion");
+    ExternalTaskLinkStore store(tmp.path);
+    ASSERT_TRUE(store.record_pending_bind(
+        302, ExecutionBackendKind::SystemTransferAgent, SystemAgentMode::SystemOwned,
+        "agent-302", 2, ExternalLinkUserIntent::Run));
+    ASSERT_TRUE(store.bind_external_id(302, "ext-302", 2));
+    const auto completed = store.reconcile([](const ExternalTaskLink&) {
+        return ExternalTaskObservation{true, true, 2048};
+    });
+    ASSERT_EQ(completed.size(), 1u);
+    EXPECT_EQ(completed[0].action, ReconcileDecision::Action::AdoptExternalCompletion);
+    EXPECT_EQ(completed[0].reason_code, "external_completed");
+    ExternalTaskLink link;
+    ASSERT_TRUE(store.get(302, link));
+    EXPECT_EQ(link.state, ExternalLinkState::Completed);
+
+    ASSERT_TRUE(store.record_pending_bind(
+        303, ExecutionBackendKind::SystemTransferAgent, SystemAgentMode::SystemOwned,
+        "agent-303", 2, ExternalLinkUserIntent::Run));
+    ASSERT_TRUE(store.bind_external_id(303, "ext-303", 2));
+    ASSERT_TRUE(store.update_user_intent(303, ExternalLinkUserIntent::Cancelled, 2));
+    const auto ignored = store.reconcile([](const ExternalTaskLink&) {
+        return ExternalTaskObservation{true, true, 128};
+    });
+    ASSERT_EQ(ignored.size(), 2u);
+    EXPECT_EQ(ignored[1].action, ReconcileDecision::Action::Keep);
+    EXPECT_EQ(ignored[1].reason_code, "user_cancelled");
+}
+
+TEST(ExternalTaskLinkTest, UppercaseHexFieldsAndMalformedJournalLines) {
+    auto checksummed = [](const std::string& body) {
+        std::uint64_t hash = 14695981039346656037ULL;
+        for (unsigned char c : body) {
+            hash ^= c;
+            hash *= 1099511628211ULL;
+        }
+        std::ostringstream out;
+        out << std::uppercase << std::hex << std::setw(16) << std::setfill('0')
+            << hash;
+        return body + "|" + out.str() + "\n";
+    };
+    const std::string prefix = "V1|";
+    const std::string suffix = "|0000000000000001|0|0|0000000000000001|0000000000000000";
+
+    TempJournal upper_tmp("mob003-upper-fields");
+    {
+        std::ofstream out(upper_tmp.path, std::ios::binary);
+        out << checksummed(prefix +
+                           "00000000000000CD|0|0|6E61746976652D323035|" +
+                           suffix);
+    }
+    ExternalTaskLinkStore upper(upper_tmp.path);
+    EXPECT_TRUE(upper.has(205));
+    EXPECT_EQ(upper.torn_tail_bytes(), 0u);
+    ExternalTaskLink link;
+    ASSERT_TRUE(upper.get(205, link));
+    EXPECT_EQ(link.backend_session_id, "native-205");
+
+    const std::vector<std::string> bad_bodies = {
+        prefix + "ZZZZ|0|0|6e61746976652d323035|" + suffix,
+        prefix + "0000000000000001|0|0|ZZZZ|" + suffix,
+        prefix + "0000000000000001|notanumber|0|6e61746976652d323035|" + suffix,
+        prefix + "0000000000000001|99|0|6e61746976652d323035|" + suffix,
+    };
+    for (const auto& body : bad_bodies) {
+        TempJournal bad_tmp("mob003-bad-line");
+        {
+            std::ofstream out(bad_tmp.path, std::ios::binary);
+            out << checksummed(body);
+        }
+        ExternalTaskLinkStore store(bad_tmp.path);
+        EXPECT_TRUE(store.all().empty()) << body;
+        EXPECT_GT(store.torn_tail_bytes(), 0u) << body;
+    }
+}
+
+TEST(ExternalTaskLinkTest, ReconcileBoundLinkWithCancelledIntentIgnoresCompletion) {
+    TempJournal tmp("mob003-bound-cancelled-completion");
+    auto checksummed = [](const std::string& body) {
+        std::uint64_t hash = 14695981039346656037ULL;
+        for (unsigned char c : body) {
+            hash ^= c;
+            hash *= 1099511628211ULL;
+        }
+        std::ostringstream out;
+        out << std::uppercase << std::hex << std::setw(16) << std::setfill('0')
+            << hash;
+        return body + "|" + out.str() + "\n";
+    };
+    // Bound state with Cancelled user intent can only arrive from a replayed
+    // journal record written before the cancellation state transition.
+    const std::string body =
+        "V1|0000000000000131|1|2|6167656E74|657874|"
+        "0000000000000002|2|1|0000000000000002|0000000000000000";
+    {
+        std::ofstream out(tmp.path, std::ios::binary);
+        out << checksummed(body);
+    }
+    ExternalTaskLinkStore store(tmp.path);
+    ASSERT_EQ(store.torn_tail_bytes(), 0u);
+    ASSERT_TRUE(store.has(305));
+    const auto decisions = store.reconcile([](const ExternalTaskLink&) {
+        return ExternalTaskObservation{true, true, 128};
+    });
+    ASSERT_EQ(decisions.size(), 1u);
+    EXPECT_EQ(decisions[0].action, ReconcileDecision::Action::PreserveNewState);
+    EXPECT_EQ(decisions[0].reason_code, "cancelled_ignores_completion");
+}
+
 } // namespace
 } // namespace falcon

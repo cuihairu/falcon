@@ -216,5 +216,19 @@ TEST(DeviceAuthorizationTest, InvalidRegistrationNeverCreatesDevice) {
     EXPECT_EQ(auth.events().size(), 1u);
 }
 
+TEST(DeviceAuthorizationTest, UnknownDeviceAndMissingActorRevokeFailures) {
+    DeviceAuthorization auth;
+    std::string error;
+    EXPECT_FALSE(auth.revoke_device("missing", "admin", "reason", 100, error));
+    EXPECT_EQ(error, "unknown_device");
+
+    ASSERT_TRUE(auth.register_device(make_device("dev-x"), "admin", error)) << error;
+    EXPECT_FALSE(auth.revoke_device("dev-x", "", "reason", 100, error));
+    EXPECT_EQ(error, "missing_actor");
+
+    EXPECT_STREQ(device_access_event_kind_name(
+                     static_cast<DeviceAccessEventKind>(99)), "unknown");
+}
+
 } // namespace
 } // namespace falcon

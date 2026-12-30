@@ -307,5 +307,99 @@ TEST(SdkContractSuiteTest, ParserCoversEscapesUnicodeNumbersAndMalformedInputs) 
     }
 }
 
+TEST(SdkContractSuiteTest, RejectsUnknownEnumValuesAndInvalidEvidenceCharacters) {
+    std::string error;
+    SdkContractMatrix matrix;
+    EXPECT_EQ(contract_status_name(static_cast<ContractStatus>(99)), "unknown");
+    EXPECT_EQ(contract_platform_name(static_cast<ContractPlatform>(99)), "unknown");
+
+    EXPECT_FALSE(matrix.record(result(static_cast<ContractPlatform>(99), kFirstCase,
+                                      ContractStatus::Untested), error));
+    EXPECT_EQ(error, "unknown_platform");
+    EXPECT_FALSE(matrix.record(result(ContractPlatform::DesktopWindows, kFirstCase,
+                                      static_cast<ContractStatus>(99)), error));
+    EXPECT_EQ(error, "unknown_status");
+    EXPECT_FALSE(matrix.record(result(ContractPlatform::DesktopWindows, kFirstCase,
+                                      ContractStatus::Pass, {}, "ci:falcon!run1"), error));
+    EXPECT_EQ(error, "pass_requires_real_evidence:" + std::string(kFirstCase));
+}
+
+TEST(SdkContractSuiteTest, JsonEscapeAndAsciiUnicodeEscapeRoundTrip) {
+    std::string error;
+    SdkContractMatrix matrix;
+    const std::string reason = std::string("\"\\\b\f\n\r\t") + '\x01' + " ascii=\\u0041";
+    ASSERT_TRUE(matrix.record(result(ContractPlatform::DesktopWindows, kFirstCase,
+                                     ContractStatus::Unsupported, reason), error))
+        << error;
+    const std::string json = matrix.export_json();
+    EXPECT_NE(json.find("\\u0001"), std::string::npos);
+    EXPECT_TRUE(validate_sdk_contract_json(json, error)) << error;
+    EXPECT_NE(json.find("ascii="), std::string::npos);
+}
+
+TEST(SdkContractSuiteTest, ValidationRejectsMalformedStructureAndFieldValues) {
+    std::string error;
+    std::vector<std::string> ids;
+    for (const auto& item : sdk_contract_cases()) ids.push_back(item.id);
+    ASSERT_EQ(ids.size(), 7u);
+
+    auto case_object = [](const std::string& id) {
+        return "{\"id\": \"" + id + "\", \"title\": \"t\", "
+               "\"required_capability\": \"c\"}";
+    };
+    auto cases_array = [&](const std::vector<std::string>& objects) {
+        std::string out = "\"cases\": [";
+        for (std::size_t i = 0u; i < objects.size(); ++i) {
+            if (i != 0u) out += ", ";
+            out += objects[i];
+        }
+        return out + "],\n  ";
+    };
+    auto document = [](const std::string& cases, const std::string& results) {
+        return "{\n  \"schema_version\": 1,\n  " + cases + "\"results\": " + results + "\n}\n";
+    };
+    auto check = [&](const std::string& text, const std::string& expected) {
+        EXPECT_FALSE(validate_sdk_contract_json(text, error)) << text;
+        EXPECT_EQ(error, expected) << text;
+    };
+
+    std::vector<std::string> objects;
+    for (const auto& id : ids) objects.push_back(case_object(id));
+    const std::string valid_cases = cases_array(objects);
+    EXPECT_TRUE(validate_sdk_contract_json(document(valid_cases, "[]"), error)) << error;
+
+    check("   ", "unexpected_end");
+    check("{\"schema_version\": 1, \"results\": []}", "missing_field:cases");
+    check(document(cases_array({}), "[]"), "invalid_cases");
+
+    auto malformed = objects;
+    malformed[0] = "1";
+    check(document(cases_array(malformed), "[]"), "invalid_case_definition");
+
+    malformed = objects;
+    malformed[0] = case_object("MOB017.NOT_A_CASE");
+    check(document(cases_array(malformed), "[]"), "unknown_case_definition");
+
+    malformed = objects;
+    malformed[1] = malformed[0];
+    check(document(cases_array(malformed), "[]"), "duplicate_case_definition");
+
+    check(document(valid_cases, "1"), "invalid_results");
+    check(document(valid_cases, "[1]"), "result_must_be_object");
+
+    const std::string result_prefix =
+        "{\n  \"schema_version\": 1,\n  " + valid_cases +
+        "\"results\": [{\"platform\": \"android\", ";
+    check(result_prefix + "\"case_id\": \"MOB017.STALE_EVENTS\"}]}",
+          "missing_field:status");
+    check(result_prefix + "\"case_id\": \"MOB017.UNKNOWN\", \"status\": \"untested\"}]}",
+          "unknown_case");
+    check(result_prefix + "\"case_id\": \"MOB017.STALE_EVENTS\", \"status\": \"bogus\"}]}",
+          "unknown_status");
+    check(result_prefix + "\"case_id\": \"MOB017.STALE_EVENTS\", "
+                          "\"status\": \"unsupported\"}]}",
+          "reason_code_required");
+}
+
 } // namespace
 } // namespace falcon

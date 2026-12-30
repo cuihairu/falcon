@@ -104,6 +104,23 @@ void append_journal_line(const std::string& path, std::uint64_t sequence,
 
 } // namespace
 
+TEST(DeveloperConsoleTest, JournalReplayRejectsBadMemberScopeFields) {
+    ConsoleFixture f("bad-member-scope");
+    const auto journal = (f.dir / "developer-console.journal").string();
+    append_journal_line(journal, 1u, "BOOTSTRAP", "org-a", "owner-1", "owner-1",
+                        hex_text("Owner One") + "|O|A");
+    append_journal_line(journal, 2u, "MEMBER_ADD", "org-a", "owner-1", "member-1",
+                        hex_text("Member One") + "|V|A");
+    append_journal_line(journal, 3u, "MEMBER_GRANT", "org-a", "owner-1",
+                        "member-1", "zz|zz");
+    falcon::DeveloperConsole console(f.path());
+    EXPECT_GT(console.torn_tail_bytes(), 0u) << console.torn_tail_bytes();
+    EXPECT_EQ(console.member_count(), 2u);
+    const auto* member = console.find_member("member-1", "org-a");
+    ASSERT_NE(member, nullptr);
+    EXPECT_TRUE(member->app_scopes.empty());
+}
+
 TEST(DeveloperConsoleTest, BootstrapOnceAndRoleHierarchy) {
     ConsoleFixture f("bootstrap");
     falcon::DeveloperConsole console(f.path());
@@ -471,6 +488,7 @@ TEST(DeveloperConsoleTest, JournalReplayRejectsMalformedEvents) {
     const std::vector<Case> invalid_events = {
         {"BOOTSTRAP", "zz|owner|active"},
         {"BOOTSTRAP", "|owner|active"},
+        {"BOOTSTRAP", "zz|O|A"},
         {"SCOPE_UPSERT", "61|62|0000000000000001|active|disabled"},
         {"APP_CREATE", "zz|0000000000000001|"},
         {"APP_STATUS", "disabled"},
@@ -493,4 +511,56 @@ TEST(DeveloperConsoleTest, JournalReplayRejectsMalformedEvents) {
         EXPECT_TRUE(console.audit_events().empty()) << item.kind;
         EXPECT_EQ(console.audit_events().size(), 0u);
     }
+}
+
+TEST(DeveloperConsoleTest, JournalOpenFailureAndUppercaseChecksumTail) {
+    ConsoleFixture f("journal-open");
+    std::filesystem::create_directories(f.dir / "developer-console.journal");
+    falcon::DeveloperConsole console(f.path());
+    std::string error;
+    EXPECT_FALSE(bootstrap(console, "org-a", error));
+    EXPECT_EQ(error, "journal_open_failed");
+
+    ConsoleFixture upper("upper-checksum");
+    const std::string body =
+        "V1|0000000000000001|" + hex_text("BOOTSTRAP") + "|" +
+        hex_text("org-a") + "|" + hex_text("owner-1") + "|" +
+        hex_text("owner-1") + "|" + hex_text("owner|O|active") +
+        "|0000000000000064";
+    std::ostringstream checksum;
+    checksum << std::uppercase << std::hex << std::setw(16) << std::setfill('0')
+             << fnv1a(body);
+    {
+        std::ofstream out(upper.dir / "developer-console.journal",
+                          std::ios::binary | std::ios::trunc);
+        out << body << "|" << checksum.str() << "\n";
+    }
+    falcon::DeveloperConsole upper_console(upper.path());
+    EXPECT_GT(upper_console.torn_tail_bytes(), 0u);
+    EXPECT_TRUE(upper_console.audit_events().empty());
+}
+
+TEST(DeveloperConsoleTest, RoleChangeAndScopeNotAllowedForApp) {
+    ConsoleFixture f("role-change");
+    falcon::DeveloperConsole console(f.path());
+    std::string error;
+    ASSERT_TRUE(bootstrap(console, "org-a", error)) << error;
+    ASSERT_TRUE(console.add_member(member("owner-2", "org-a",
+                                          falcon::ConsoleRole::Owner),
+                                   "owner-1", "org-a", 100u, error)) << error;
+    ASSERT_TRUE(console.set_member_role("owner-1", "org-a",
+                                        falcon::ConsoleRole::Admin,
+                                        "owner-2", "org-a", 110u, error)) << error;
+    const auto* owner = console.find_member("owner-1", "org-a");
+    ASSERT_NE(owner, nullptr);
+    EXPECT_EQ(owner->role, falcon::ConsoleRole::Admin);
+
+    ASSERT_TRUE(console.upsert_scope(scope("scope-1", "audience-1"),
+                                     "owner-2", "org-a", 120u, error)) << error;
+    ASSERT_TRUE(console.create_app(app("app-1", "org-a", {}),
+                                   "owner-2", "org-a", 130u, error)) << error;
+    falcon::ConsoleGrantSpec spec;
+    EXPECT_FALSE(console.issue_grant_spec("owner-2", "app-1", "scope-1", 60u,
+                                          "owner-2", "org-a", 140u, spec, error));
+    EXPECT_EQ(error, "scope_not_allowed_for_app");
 }

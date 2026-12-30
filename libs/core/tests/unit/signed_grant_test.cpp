@@ -220,5 +220,67 @@ TEST(SignedGrantTest, MissingExpectedAudienceIsRejected) {
     EXPECT_EQ(error, "missing_expected_audience");
 }
 
+TEST(SignedGrantTest, UppercaseHexPayloadAndInvalidIssuerAndExpiredKey) {
+    std::string error;
+    EXPECT_TRUE(sign_signed_grant_payload("", kSeedHex).empty());
+    EXPECT_TRUE(sign_signed_grant_payload("payload", "").empty());
+
+    SignedGrantVerifier verifier;
+    GrantIssuerKey invalid;
+    EXPECT_FALSE(verifier.add_issuer(invalid, error));
+    EXPECT_EQ(error, "invalid_issuer");
+
+    GrantIssuerKey expired = invalid;
+    expired.issuer = "control-plane";
+    expired.public_key_hex = kPubHex;
+    expired.valid_from_epoch = 0;
+    expired.valid_until_epoch = 1500;
+    ASSERT_TRUE(verifier.add_issuer(expired, error)) << error;
+    const auto doc = sign_claim(make_claim());
+    SignedGrantClaim out;
+    EXPECT_FALSE(verifier.verify(doc, "sdk-runtime", 1600, out, error));
+    EXPECT_EQ(error, "issuer_key_expired");
+    EXPECT_EQ(verifier.issuer_count(), 1u);
+
+    // Uppercase hex in the timestamp field and in the public key/signature.
+    std::string payload = doc.payload;
+    const std::size_t bar = payload.rfind('|', payload.rfind('|') - 1);
+    payload.replace(bar + 1, 16, "00000000000003E8");
+    const std::string signature = sign_signed_grant_payload(payload, kSeedHex);
+    ASSERT_FALSE(signature.empty());
+    auto upper = [](std::string text) {
+        for (char& c : text) {
+            if (c >= 'a' && c <= 'f') c = static_cast<char>(c - 'a' + 'A');
+        }
+        return text;
+    };
+    EXPECT_TRUE(verify_signed_grant_signature(payload, upper(kPubHex),
+                                              upper(signature)));
+    ASSERT_TRUE(decode_signed_grant_payload(payload, out));
+    EXPECT_EQ(out.issued_at_epoch, 1000u);
+
+    SignedGrantClaim missing_nonce;
+    EXPECT_FALSE(decode_signed_grant_payload(
+        "V1|636F6E74726F6C2D706C616E65|6170702D31|73646B2D72756E74696D65|"
+        "646F776E6C6F6164|6F72672D41||00000000000003E8|00000000000007D0",
+        missing_nonce));
+}
+
+TEST(SignedGrantTest, ExpiredNonceIsReplacedByLaterClaimWithSameNonce) {
+    std::string error;
+    auto verifier = make_verifier(error);
+    auto first = make_claim("reuse-nonce");
+    first.expires_at_epoch = 1200;
+    const auto first_doc = sign_claim(first);
+    SignedGrantClaim out;
+    ASSERT_TRUE(verifier.verify(first_doc, "sdk-runtime", 1000, out, error)) << error;
+
+    auto second = make_claim("reuse-nonce");
+    second.issued_at_epoch = 1300;
+    second.expires_at_epoch = 2500;
+    const auto second_doc = sign_claim(second);
+    ASSERT_TRUE(verifier.verify(second_doc, "sdk-runtime", 1301, out, error)) << error;
+}
+
 } // namespace
 } // namespace falcon

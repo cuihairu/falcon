@@ -12,6 +12,12 @@
 #include <string>
 #include <vector>
 
+#if defined(_WIN32)
+#  include <windows.h>
+#else
+#  include <unistd.h>
+#endif
+
 namespace {
 
 std::string child_executable() {
@@ -232,9 +238,209 @@ TEST(ProviderIsolationTest, OversizedFrameRejectedWithZeroForwarding) {
     host.stop();
 }
 
+TEST(ProviderIsolationTest, StartValidatesExecutableAndProcessCreation) {
+    falcon::ProviderIpcHost host(test_policy(""));
+    std::string error;
+    EXPECT_FALSE(host.start("", {}, error));
+    EXPECT_EQ(error, "missing_child_executable");
+
+    const auto missing = std::filesystem::temp_directory_path() /
+                         "falcon-nonexistent-provider-child.exe";
+    EXPECT_FALSE(host.start(missing.string(), {}, error));
+    EXPECT_EQ(error, "create_process_failed");
+}
+
+TEST(ProviderIsolationTest, ProtocolVersionAndInFlightLimitsAreEnforced) {
+    const std::string exe = child_executable();
+    ASSERT_FALSE(exe.empty());
+    auto policy = test_policy("");
+    policy.protocol_version = 2u;
+    falcon::ProviderIpcHost unsupported(policy);
+    std::string error;
+    ASSERT_TRUE(unsupported.start(exe, {"--provider-child"}, error)) << error;
+    EXPECT_EQ(unsupported.request(falcon::kIpcPing, "").reason_code,
+              "unsupported_ipc_version");
+    unsupported.stop();
+
+    auto busy_policy = test_policy("");
+    busy_policy.max_in_flight = 0u;
+    falcon::ProviderIpcHost busy(busy_policy);
+    ASSERT_TRUE(busy.start(exe, {"--provider-child"}, error)) << error;
+    EXPECT_EQ(busy.request(falcon::kIpcPing, "").reason_code,
+              "too_many_in_flight");
+    busy.stop();
+}
+
+TEST(ProviderIsolationTest, ChildDeniesAndMissingPathsAndUnknownRequests) {
+    const std::string exe = child_executable();
+    ASSERT_FALSE(exe.empty());
+    const auto temp = std::filesystem::temp_directory_path() /
+                      "falcon-plugcat009-child-scope";
+    std::filesystem::create_directories(temp);
+    const auto missing = temp / "does-not-exist.txt";
+
+    auto policy = test_policy(temp.string());
+    policy.timeout_ms = 2000u;
+    // The child is given a different root so its own allowlist rejects a
+    // request that the host allowlist accepted.
+    falcon::ProviderIpcHost host(policy);
+    std::string error;
+    ASSERT_TRUE(host.start(exe, {"--provider-child",
+                                 (temp.parent_path() / "other-root").string()},
+                           error)) << error;
+
+    const auto child_denied = host.request(falcon::kIpcOpenFile,
+                                           (temp / "allowed.txt").string());
+    EXPECT_FALSE(child_denied.ok);
+    EXPECT_EQ(child_denied.reason_code, "child_file_denied");
+
+    falcon::ProviderIpcHost matching_host(policy);
+    ASSERT_TRUE(matching_host.start(exe, {"--provider-child", temp.string()}, error))
+        << error;
+    const auto child_missing = matching_host.request(falcon::kIpcOpenFile,
+                                                     missing.string());
+    EXPECT_FALSE(child_missing.ok);
+    EXPECT_EQ(child_missing.reason_code, "child_file_missing");
+    matching_host.stop();
+
+    auto network_policy = test_policy("");
+    network_policy.allowed_network_hosts = {"evil.example"};
+    falcon::ProviderIpcHost network_host(network_policy);
+    ASSERT_TRUE(network_host.start(exe, {"--provider-child"}, error)) << error;
+    const auto network_denied = network_host.request(
+        falcon::kIpcHttpGet, "https://evil.example/file");
+    EXPECT_FALSE(network_denied.ok);
+    EXPECT_EQ(network_denied.reason_code, "child_network_denied");
+    network_host.stop();
+    host.stop();
+}
+
+TEST(ProviderIsolationTest, UnknownRequestKindAndSlowResponseAreHandled) {
+    const std::string exe = child_executable();
+    ASSERT_FALSE(exe.empty());
+    auto policy = test_policy("");
+    policy.timeout_ms = 1000u;
+    falcon::ProviderIpcHost host(policy);
+    std::string error;
+    ASSERT_TRUE(host.start(exe, {"--provider-child"}, error)) << error;
+
+    const auto unknown = host.request(99u, "");
+    EXPECT_FALSE(unknown.ok);
+    EXPECT_EQ(unknown.reason_code, "unknown_request_kind");
+    host.stop();
+
+    auto slow_policy = test_policy("");
+    slow_policy.timeout_ms = 7000u;
+    falcon::ProviderIpcHost slow(slow_policy);
+    ASSERT_TRUE(slow.start(exe, {"--provider-child"}, error)) << error;
+    const auto late = slow.request(falcon::kIpcSleep, "");
+    EXPECT_TRUE(late.ok) << late.reason_code;
+    EXPECT_EQ(late.payload, "late");
+    slow.stop();
+}
+
+void write_child_stdout(const std::string& bytes) {
+#if defined(_WIN32)
+    DWORD written = 0;
+    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), bytes.data(),
+              static_cast<DWORD>(bytes.size()), &written, nullptr);
+#else
+    (void)::write(STDOUT_FILENO, bytes.data(), bytes.size());
+#endif
+}
+
+std::string read_child_stdin() {
+    char buf[4096];
+#if defined(_WIN32)
+    DWORD got = 0;
+    if (!ReadFile(GetStdHandle(STD_INPUT_HANDLE), buf, sizeof(buf), &got, nullptr)) {
+        return {};
+    }
+    return std::string(buf, got);
+#else
+    const ssize_t got = ::read(STDIN_FILENO, buf, sizeof(buf));
+    return got > 0 ? std::string(buf, static_cast<std::size_t>(got)) : std::string();
+#endif
+}
+
+int run_malformed_child_mode(const std::string& mode) {
+    if (mode == "--provider-child-oversized") {
+        std::string frame = falcon::encode_ipc_frame(1u, falcon::kIpcPong, 1u, "");
+        // Frame header advertises 100000 payload bytes, above the host limit.
+        frame[12] = static_cast<char>(0xA0);
+        frame[13] = static_cast<char>(0x86);
+        frame[14] = static_cast<char>(0x01);
+        frame[15] = 0;
+        write_child_stdout(frame);
+        return 0;
+    }
+    if (mode == "--provider-child-bad-crc") {
+        std::string frame = falcon::encode_ipc_frame(1u, falcon::kIpcPong, 1u, "x");
+        frame.back() ^= 0x01;
+        write_child_stdout(frame);
+        return 0;
+    }
+    if (mode == "--provider-child-bad-version") {
+        write_child_stdout(falcon::encode_ipc_frame(2u, falcon::kIpcPong, 1u, ""));
+        return 0;
+    }
+    if (mode == "--provider-child-wrong-sequence") {
+        const std::string request = read_child_stdin();
+        std::uint16_t version = 0;
+        std::uint8_t kind = 0;
+        std::uint32_t sequence = 0;
+        std::string payload;
+        if (!falcon::decode_ipc_frame(request, version, kind, sequence, payload)) {
+            return 5;
+        }
+        write_child_stdout(falcon::encode_ipc_frame(1u, falcon::kIpcPong,
+                                                    sequence + 7u, "pong"));
+        return 0;
+    }
+    return 6;
+}
+
+TEST(ProviderIsolationTest, PathAllowlistHandlesTrailingDotDotSegment) {
+    // A literal ".." inside a filename is not a parent-directory traversal,
+    // while a final "/.." segment must be rejected by the allowlist guard.
+    EXPECT_TRUE(falcon::path_in_allowlist("/data/file..", {"/data"}));
+    EXPECT_TRUE(falcon::path_in_allowlist("/data/file..txt", {"/data"}));
+    EXPECT_FALSE(falcon::path_in_allowlist("/data/..", {"/data"}));
+}
+
+TEST(ProviderIsolationTest, ReaderAndHostRejectMalformedResponseFrames) {
+    const std::string exe = child_executable();
+    ASSERT_FALSE(exe.empty());
+
+    for (const char* mode : {"--provider-child-oversized",
+                             "--provider-child-bad-crc",
+                             "--provider-child-bad-version"}) {
+        falcon::ProviderIpcHost host(test_policy(""));
+        std::string error;
+        ASSERT_TRUE(host.start(exe, {mode}, error)) << error;
+        const auto response = host.request(falcon::kIpcPing, "");
+        EXPECT_FALSE(response.ok) << mode;
+        EXPECT_EQ(response.reason_code, "provider_crashed_restarted") << mode;
+        EXPECT_EQ(response.restart_count, 1u) << mode;
+        host.stop();
+    }
+
+    falcon::ProviderIpcHost host(test_policy(""));
+    std::string error;
+    ASSERT_TRUE(host.start(exe, {"--provider-child-wrong-sequence"}, error)) << error;
+    const auto response = host.request(falcon::kIpcPing, "");
+    EXPECT_FALSE(response.ok);
+    EXPECT_EQ(response.reason_code, "ipc_sequence_mismatch");
+    EXPECT_EQ(host.restart_count(), 0u);
+    host.stop();
+}
+
 int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "--provider-child") {
         return falcon::run_provider_ipc_child(argc - 1, argv + 1);
+    }
+    if (argc > 1 && std::string(argv[1]).rfind("--provider-child-", 0) == 0) {
+        return run_malformed_child_mode(argv[1]);
     }
     ::testing::InitGoogleTest(&argc, argv);
     return RUN_ALL_TESTS();

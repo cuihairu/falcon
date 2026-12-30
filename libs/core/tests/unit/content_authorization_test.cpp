@@ -309,5 +309,73 @@ TEST(ContentAuthorizationTest, DigestAndRequestIdentityAreValidated) {
         req).reason_code, "invalid_tenant_scope");
 }
 
+TEST(ContentAuthorizationTest, UnknownActionAndValidationErrorBranches) {
+    EXPECT_STREQ(content_access_action_name(static_cast<ContentAccessAction>(99)),
+                 "unknown");
+    EXPECT_STREQ(content_access_audience(static_cast<ContentAccessAction>(99)),
+                 "content:unknown");
+
+    ContentAuthorizationService service;
+    std::string error;
+    setup(service, error);
+    auto invalid = make_grant(kScopeA, ContentAccessAction::Read);
+    invalid.content_id.clear();
+    EXPECT_FALSE(service.grant_action(invalid, error));
+    EXPECT_EQ(error, "invalid_content_grant");
+    auto extra = make_grant(kScopeA, ContentAccessAction::Read, 2);
+    extra.content_id = "content-extra";
+    ASSERT_TRUE(service.grant_action(extra, error)) << error;
+    EXPECT_FALSE(service.grant_action(extra, error));
+    EXPECT_EQ(error, "duplicate_content_grant");
+
+    EXPECT_FALSE(service.revoke_action({}, "content-1", ContentAccessAction::Read,
+                                       "admin", "reason", 1100, error));
+    EXPECT_EQ(error, "invalid_tenant_scope");
+    EXPECT_FALSE(service.revoke_action(kScopeA, "content-1", ContentAccessAction::Read,
+                                       "", "reason", 1100, error));
+    EXPECT_EQ(error, "missing_actor");
+    EXPECT_FALSE(service.revoke_action(kScopeA, "missing-content",
+                                       ContentAccessAction::Read, "admin",
+                                       "reason", 1100, error));
+    EXPECT_EQ(error, "unknown_grant");
+    EXPECT_EQ(service.active_grant_count(), 4u);
+}
+
+TEST(ContentAuthorizationTest, UnknownDeviceEarlyGrantAndDiscoveryRangeDenials) {
+    ContentAuthorizationService service;
+    std::string error;
+    setup(service, error);
+
+    auto request = make_request(ContentAccessAction::Read);
+    request.device_id.clear();
+    EXPECT_EQ(service.authorize(
+                  sign(make_claim(ContentAccessAction::Read, "device-a", "tenant-a", "r1")),
+                  request).reason_code,
+              "invalid_request");
+
+    request = make_request(ContentAccessAction::Read);
+    request.device_id = "device-unknown";
+    EXPECT_EQ(service.authorize(
+                  sign(make_claim(ContentAccessAction::Read, "device-unknown",
+                                  "tenant-a", "r2")),
+                  request).reason_code,
+              "unknown_device");
+
+    request = make_request(ContentAccessAction::Read, kScopeA, 1024, 512, 4096, 400);
+    EXPECT_EQ(service.authorize(
+                  sign(make_claim(ContentAccessAction::Read, "device-a", "tenant-a",
+                                  "r3", 300, 600)),
+                  request).reason_code,
+              "action_grant_not_yet_valid");
+
+    request = make_request(ContentAccessAction::Discover, kScopeA, 0, 0, 4096, 1200);
+    request.offset = 1;
+    EXPECT_EQ(service.authorize(
+                  sign(make_claim(ContentAccessAction::Discover, "device-a",
+                                  "tenant-a", "d1")),
+                  request).reason_code,
+              "invalid_discovery_request");
+}
+
 } // namespace
 } // namespace falcon

@@ -259,5 +259,20 @@ TEST(RevocationDegradationTest, StandaloneSurvivesAllManagedRevocations) {
     EXPECT_TRUE(standalone.standalone_preserved);
 }
 
+TEST(RevocationDegradationTest, ChannelNamesAndInvalidTenantRevocation) {
+    EXPECT_STREQ(fetch_channel_name(FetchChannel::Managed), "managed");
+    EXPECT_STREQ(fetch_channel_name(FetchChannel::Standalone), "standalone");
+    EXPECT_STREQ(fetch_channel_name(FetchChannel::Denied), "denied");
+    EXPECT_STREQ(fetch_channel_name(static_cast<FetchChannel>(99)), "unknown");
+
+    ContentAuthorizationService authorization;
+    RevocationDegradationController controller(authorization);
+    std::string error;
+    EXPECT_FALSE(controller.revoke_tenant("", "admin", "reason", 100, error));
+    EXPECT_EQ(error, "invalid_revocation");
+    EXPECT_FALSE(controller.revoke_tenant("tenant-a", "", "reason", 100, error));
+    EXPECT_EQ(error, "invalid_revocation");
+}
+
 } // namespace
 } // namespace falcon

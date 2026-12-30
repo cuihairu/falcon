@@ -7,6 +7,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <string>
@@ -504,6 +505,16 @@ TEST(ExecutionBackendTest, CoversAllEnumNamesAndRouterCapabilityRejections) {
     EXPECT_EQ(native.capability(static_cast<ExecutionCapability>(255)).allowed, false);
     EXPECT_NE(native.capability(static_cast<ExecutionCapability>(255)).message.find("unknown"),
               std::string::npos);
+}
+
+TEST(ExecutionBackendTest, NativeDescriptorAndUnwiredHookErrors) {
+    NativeExecutionBackend native({});
+    EXPECT_EQ(native.descriptor().kind, ExecutionBackendKind::NativeEngine);
+    EXPECT_FALSE(native.create({}).ok);
+    EXPECT_FALSE(native.query("s1").ok);
+    EXPECT_FALSE(native.pause("s1").ok);
+    EXPECT_FALSE(native.resume("s1").ok);
+    EXPECT_FALSE(native.cancel("s1").ok);
 }
 
 } // namespace

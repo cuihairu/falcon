@@ -175,3 +175,139 @@ TEST(OutputCommitterTest, DurableFlushFailureKeepsSourceAndPublishesNothing)
     EXPECT_EQ(read(source), "payload");
     EXPECT_FALSE(fs::exists(destination));
 }
+
+TEST(OutputCommitterTest, RejectsEmptyPathsAndMissingOrNonRegularSource)
+{
+    std::string error;
+    EXPECT_FALSE(falcon::OutputCommitter::commit("", "dest.bin", &error));
+    EXPECT_EQ(error, "Output commit paths must not be empty");
+    EXPECT_FALSE(falcon::OutputCommitter::commit("source.tmp", "", &error));
+    EXPECT_EQ(error, "Output commit paths must not be empty");
+    EXPECT_FALSE(falcon::OutputCommitter::commit("missing.tmp", "dest.bin", &error));
+    EXPECT_EQ(error, "Output commit source is missing or not a regular file");
+
+    TempDir dir;
+    EXPECT_FALSE(falcon::OutputCommitter::commit(dir.path.string(), "dest.bin", &error));
+    EXPECT_EQ(error, "Output commit source is missing or not a regular file");
+}
+
+TEST(OutputCommitterTest, CrossDirectoryCopyFailureLeavesOriginalIntact)
+{
+    TempDir dir;
+    const auto source = dir.path / "result.tmp";
+    const auto destination = dir.path / "missing_dir" / "result.bin";
+    write(source, "payload");
+    std::string error;
+    EXPECT_FALSE(falcon::OutputCommitter::commit(source.string(), destination.string(), &error));
+    EXPECT_NE(error.find("Cannot stage output"), std::string::npos);
+    EXPECT_EQ(read(source), "payload");
+}
+
+TEST(OutputCommitterTest, CommitFailsWhenIntentPathIsOccupiedByDirectory)
+{
+    TempDir dir;
+    const auto source = dir.path / "result.tmp";
+    const auto destination = dir.path / "result.bin";
+    write(source, "payload");
+    fs::create_directory(destination.string() + ".falcon.commit");
+    std::string error;
+    EXPECT_FALSE(falcon::OutputCommitter::commit(source.string(), destination.string(), &error));
+    EXPECT_NE(error.find("Atomic output rename failed"), std::string::npos);
+    EXPECT_EQ(read(source), "payload");
+}
+
+TEST(OutputCommitterTest, RecoverRejectsMissingMalformedAndConflictingIntents)
+{
+    TempDir dir;
+    const auto source = dir.path / "result.tmp";
+    const auto destination = dir.path / "result.bin";
+    const auto intent = fs::path(destination.string() + ".falcon.commit");
+    std::string error;
+    EXPECT_FALSE(falcon::OutputCommitter::recover(destination.string(), &error));
+    EXPECT_EQ(error, "No pending output commit intent");
+
+    write(source, "payload");
+    write(destination, "existing");
+    const auto source_size = fs::file_size(source);
+    const auto source_modified = static_cast<std::int64_t>(
+        fs::last_write_time(source).time_since_epoch().count());
+
+    // Extra trailing line makes the intent invalid.
+    write(intent, source.string() + "\n" + destination.string() + "\n" +
+                  std::to_string(source_size) + "\n" +
+                  std::to_string(source_modified) + "\n0\n0\n0\nextra\n");
+    EXPECT_FALSE(falcon::OutputCommitter::recover(destination.string(), &error));
+    EXPECT_EQ(error, "Invalid output commit intent");
+
+    // A directory cannot be a pending commit source.
+    const auto source_dir = dir.path / "source_dir";
+    fs::create_directory(source_dir);
+    write(intent, source_dir.string() + "\n" + destination.string() + "\n0\n0\n0\n0\n0\n");
+    EXPECT_FALSE(falcon::OutputCommitter::recover(destination.string(), &error));
+    EXPECT_EQ(error, "Pending output commit source is not a regular file");
+
+    // Source changed after the intent was written.
+    write(intent, source.string() + "\n" + destination.string() + "\n" +
+                  std::to_string(source_size + 100) + "\n" +
+                  std::to_string(source_modified) + "\n1\n0\n0\n");
+    EXPECT_FALSE(falcon::OutputCommitter::recover(destination.string(), &error));
+    EXPECT_EQ(error, "Pending output commit source changed after intent was written");
+
+    // Destination appeared after an intent that expected no destination.
+    write(intent, source.string() + "\n" + destination.string() + "\n" +
+                  std::to_string(source_size) + "\n" +
+                  std::to_string(source_modified) + "\n0\n0\n0\n");
+    EXPECT_FALSE(falcon::OutputCommitter::recover(destination.string(), &error));
+    EXPECT_EQ(error, "Destination changed after output commit intent was written");
+
+    // Neither staged source nor destination exists anymore.
+    fs::remove(source);
+    fs::remove(destination);
+    EXPECT_FALSE(falcon::OutputCommitter::recover(destination.string(), &error));
+    EXPECT_EQ(error, "Pending output commit source and destination are both unavailable");
+}
+
+TEST(OutputCommitterTest, CompleteRejectsNonEmptyIntentDirectory)
+{
+    TempDir dir;
+    const auto destination = dir.path / "result.bin";
+    const auto intent = fs::path(destination.string() + ".falcon.commit");
+    fs::create_directory(intent);
+    write(intent / "child", "data");
+    std::string error;
+    EXPECT_FALSE(falcon::OutputCommitter::complete(destination.string(), &error));
+    EXPECT_FALSE(error.empty());
+}
+
+TEST(OutputCommitterTest, CommitFailsWhenSourceCannotBeOpenedForDurableFlush)
+{
+    TempDir dir;
+    const auto source = dir.path / "result.tmp";
+    const auto destination = dir.path / "result.bin";
+    write(source, "read-only payload");
+    fs::permissions(source, fs::perms::owner_read, fs::perm_options::replace);
+
+    std::string error;
+    EXPECT_FALSE(falcon::OutputCommitter::commit(source.string(),
+                                                 destination.string(), &error));
+    EXPECT_NE(error.find("Cannot open commit intent for durable flush"),
+              std::string::npos);
+    fs::permissions(source, fs::perms::owner_read | fs::perms::owner_write,
+                    fs::perm_options::replace);
+}
+
+TEST(OutputCommitterTest, CommitFailsWhenIntentTempPathIsOccupied)
+{
+    TempDir dir;
+    const auto source = dir.path / "result.tmp";
+    const auto destination = dir.path / "result.bin";
+    write(source, "payload");
+    const auto intent_tmp = fs::path(destination.string() + ".falcon.commit.tmp");
+    fs::create_directory(intent_tmp);
+    write(intent_tmp / "child", "occupied");
+
+    std::string error;
+    EXPECT_FALSE(falcon::OutputCommitter::commit(source.string(),
+                                                 destination.string(), &error));
+    EXPECT_NE(error.find("Cannot create output commit intent"), std::string::npos);
+}

@@ -46,6 +46,11 @@ std::string read_file(const std::filesystem::path& path) {
                        std::istreambuf_iterator<char>());
 }
 
+void write_file(const std::filesystem::path& path, const std::string& content) {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << content;
+}
+
 class MockHostAuthority final : public ITargetAuthority {
 public:
     bool authorized = true;
@@ -323,6 +328,7 @@ class ConfigurableAuthority final : public ITargetAuthority {
 public:
     TargetCapabilities caps{true, true, true};
     bool allow_authorize = true;
+    bool empty_staged = false;
     std::filesystem::path staged;
     [[nodiscard]] bool authorize(const DownloadTarget&, std::string& reason) const override {
         if (!allow_authorize) { reason = "denied_by_policy"; return false; }
@@ -333,6 +339,7 @@ public:
     }
     [[nodiscard]] std::filesystem::path staging_path(
         const DownloadTarget&, const std::filesystem::path& root) const override {
+        if (empty_staged) return {};
         return staged.empty() ? root / "custom.part" : staged;
     }
     DownloadPublishResult publish(const std::filesystem::path&,
@@ -414,6 +421,118 @@ TEST(DownloadTargetTest, FactoryRejectsInvalidAuthorityCapabilitiesAndStagingRoo
     const auto valid = make_download_target_sink(target, authority, tmp.path / "stage");
     EXPECT_NE(valid.sink, nullptr);
     EXPECT_TRUE(valid.reason_code.empty());
+}
+
+TEST(DownloadTargetTest, WriteBoundsAndClosedSinkAreEnforced) {
+    TempRoot tmp("write-bounds");
+    auto authority = std::make_shared<DefaultTargetAuthority>();
+    DownloadTarget target;
+    target.kind = DownloadTargetKind::FilePath;
+    target.path = tmp.path / "out.bin";
+    target.expected_size = 4;
+    const auto creation = make_download_target_sink(target, authority, tmp.path / "stage");
+    ASSERT_NE(creation.sink, nullptr) << creation.reason_code;
+
+    EXPECT_THROW(creation.sink->write_at(UINT64_MAX - 2, "abc", 3),
+                 std::runtime_error);
+    EXPECT_THROW(creation.sink->write_at(2, "abc", 3), std::runtime_error);
+    creation.sink->write_at(0, "ab", 2);
+
+    creation.sink->abort();
+    EXPECT_THROW(creation.sink->write_at(0, "x", 1), std::runtime_error);
+    EXPECT_THROW(creation.sink->flush_durable(), std::runtime_error);
+    EXPECT_EQ(creation.sink->publish().reason_code, "sink_aborted");
+
+    target.expected_size = 2;
+    const auto staged = authority->staging_path(target, tmp.path / "stage");
+    const auto second = make_download_target_sink(target, authority, tmp.path / "stage");
+    ASSERT_NE(second.sink, nullptr) << second.reason_code;
+    second.sink->write_at(0, "ab", 2);
+    std::filesystem::permissions(staged, std::filesystem::perms::owner_read,
+                                 std::filesystem::perm_options::replace);
+    EXPECT_EQ(second.sink->publish().reason_code, "flush_failed");
+    std::filesystem::permissions(staged,
+                                 std::filesystem::perms::owner_read |
+                                     std::filesystem::perms::owner_write,
+                                 std::filesystem::perm_options::replace);
+}
+
+TEST(DownloadTargetTest, DefaultAuthorityReplacesExistingTargetViaCopyFallback) {
+    TempRoot tmp("replace-fallback");
+    const auto staged = tmp.path / "staged.bin";
+    const auto final_path = tmp.path / "final.bin";
+    write_file(staged, "new content");
+    write_file(final_path, "old content");
+
+    DefaultTargetAuthority authority;
+    DownloadTarget target;
+    target.kind = DownloadTargetKind::FilePath;
+    target.path = final_path;
+    target.allow_replace = true;
+    const auto result = authority.publish(staged, target);
+    EXPECT_TRUE(result.ok) << result.reason_code;
+    EXPECT_EQ(read_file(final_path), "new content");
+    EXPECT_FALSE(std::filesystem::exists(staged));
+}
+
+TEST(DownloadTargetTest, EmptyStagingPathIsRejected) {
+    TempRoot tmp("empty-staging");
+    DownloadTarget target;
+    target.kind = DownloadTargetKind::FilePath;
+    target.path = tmp.path / "final.bin";
+    auto authority = std::make_shared<ConfigurableAuthority>();
+    authority->empty_staged = true;
+    const auto creation = make_download_target_sink(target, authority, tmp.path / "stage");
+    EXPECT_EQ(creation.reason_code, "invalid_staging_path");
+    EXPECT_EQ(creation.sink, nullptr);
+}
+
+TEST(DownloadTargetTest, DefaultAuthorityStagingPathCoversUnknownTargetKind) {
+    DefaultTargetAuthority authority;
+    DownloadTarget target;
+    target.kind = static_cast<DownloadTargetKind>(255);
+    std::string reason;
+    EXPECT_FALSE(authority.authorize(target, reason));
+    EXPECT_EQ(reason, "unknown_target_kind");
+    const auto staged = authority.staging_path(target, "/tmp/stage");
+    EXPECT_EQ(staged.parent_path(), std::filesystem::path("/tmp/stage"));
+    EXPECT_EQ(staged.extension(), ".part");
+    EXPECT_NE(staged.filename().string().find("falcon-stage-"), std::string::npos);
+}
+
+TEST(DownloadTargetTest, StagingParentUnderRegularFileIsRejected) {
+    TempRoot tmp("staging-parent-file");
+    DownloadTarget target;
+    target.kind = DownloadTargetKind::FilePath;
+    target.path = tmp.path / "final.bin";
+
+    const auto blocker = tmp.path / "blocker";
+    write_file(blocker, "not a directory");
+
+    auto authority = std::make_shared<ConfigurableAuthority>();
+    authority->staged = blocker / "nested" / "custom.part";
+    const auto creation = make_download_target_sink(target, authority, tmp.path / "stage");
+    EXPECT_EQ(creation.reason_code, "staging_dir_failed");
+    EXPECT_EQ(creation.sink, nullptr);
+}
+
+TEST(DownloadTargetTest, SequentialSinkReportsWriteAndFlushFailures) {
+    TempRoot tmp("sequential-failures");
+    DownloadTarget target;
+    target.kind = DownloadTargetKind::FilePath;
+    target.path = tmp.path / "final.bin";
+
+    const auto staged = tmp.path / "stage" / "custom.part";
+    std::filesystem::create_directories(staged);
+    write_file(staged / "blocker", "keep directory non-empty");
+
+    auto authority = std::make_shared<ConfigurableAuthority>();
+    authority->caps = {false, true, true};
+    authority->staged = staged;
+    const auto creation = make_download_target_sink(target, authority, tmp.path / "stage");
+    ASSERT_NE(creation.sink, nullptr) << creation.reason_code;
+    EXPECT_THROW(creation.sink->write_at(0, "ab", 2), std::runtime_error);
+    EXPECT_THROW(creation.sink->flush_durable(), std::runtime_error);
 }
 
 } // namespace

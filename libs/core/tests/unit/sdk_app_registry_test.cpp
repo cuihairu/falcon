@@ -11,6 +11,8 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
+#include <sstream>
 #include <string>
 
 namespace falcon {
@@ -225,6 +227,99 @@ TEST(SdkAppRegistryTest, CorruptedChecksumRejectsTailAndKeepsPriorEvents) {
     SdkAppRegistry reopened(journal.path);
     EXPECT_EQ(reopened.torn_tail_bytes(), 0u);
     EXPECT_EQ(reopened.audit_events("app-8").size(), 2u);
+}
+
+std::uint64_t fnv1a(const std::string& text) {
+    std::uint64_t hash = 14695981039346656037ULL;
+    for (unsigned char c : text) {
+        hash ^= c;
+        hash *= 1099511628211ULL;
+    }
+    return hash;
+}
+
+std::string checksummed(const std::string& body) {
+    std::ostringstream out;
+    out << std::hex << std::uppercase << std::setw(16) << std::setfill('0')
+        << fnv1a(body);
+    return body + "|" + out.str() + "\n";
+}
+
+TEST(SdkAppRegistryTest, EventNamesAndRecordListingCoverEveryKind) {
+    EXPECT_STREQ(sdk_app_event_kind_name(SdkAppEventKind::Registered), "registered");
+    EXPECT_STREQ(sdk_app_event_kind_name(SdkAppEventKind::Disabled), "disabled");
+    EXPECT_STREQ(sdk_app_event_kind_name(SdkAppEventKind::Reenabled), "reenabled");
+    EXPECT_STREQ(sdk_app_event_kind_name(SdkAppEventKind::OrganizationChanged),
+                 "organization_changed");
+    EXPECT_STREQ(sdk_app_event_kind_name(static_cast<SdkAppEventKind>(99)), "unknown");
+
+    SdkAppRegistry registry;
+    std::string error;
+    ASSERT_TRUE(registry.register_app(make_app("app-a", "org-a"), "admin", 1, error));
+    ASSERT_TRUE(registry.register_app(make_app("app-b", "org-b"), "admin", 2, error));
+    const auto apps = registry.apps();
+    ASSERT_EQ(apps.size(), 2u);
+    EXPECT_EQ(apps[0].app_id, "app-a");
+    EXPECT_EQ(apps[1].app_id, "app-b");
+}
+
+TEST(SdkAppRegistryTest, MissingActorsAndUnknownOrEmptyOrganizationsAreRejected) {
+    SdkAppRegistry registry;
+    std::string error;
+    ASSERT_TRUE(registry.register_app(make_app("app-x", "org-a"), "admin", 1, error));
+    EXPECT_FALSE(registry.set_disabled("missing", true, "ops", 2, "", error));
+    EXPECT_EQ(error, "unknown_app");
+    EXPECT_FALSE(registry.set_disabled("app-x", true, "", 2, "", error));
+    EXPECT_EQ(error, "missing_actor");
+    EXPECT_FALSE(registry.change_organization("missing", "org-b", "ops", 2, "", error));
+    EXPECT_EQ(error, "unknown_app");
+    EXPECT_FALSE(registry.change_organization("app-x", "org-b", "", 2, "", error));
+    EXPECT_EQ(error, "missing_actor");
+    EXPECT_FALSE(registry.change_organization("app-x", "", "ops", 2, "", error));
+    EXPECT_EQ(error, "invalid_organization");
+}
+
+TEST(SdkAppRegistryTest, UnopenableJournalReportsAppendFailure) {
+    const auto path = std::filesystem::temp_directory_path() /
+                      "falcon-missing-sdk013-dir" / "journal.audit";
+    SdkAppRegistry registry(path);
+    std::string error;
+    EXPECT_FALSE(registry.register_app(make_app("app-z", "org-a"), "admin", 1, error));
+    EXPECT_EQ(error, "audit_journal_open_failed");
+    EXPECT_EQ(registry.audit_events().size(), 0u);
+}
+
+TEST(SdkAppRegistryTest, UppercaseHexAndMalformedDecodedFieldsAreHandled) {
+    TempJournal journal("uppercase-hex");
+    {
+        std::ofstream out(journal.path, std::ios::binary | std::ios::trunc);
+        // Uppercase hex digits in sequence, ids, timestamps and checksum.
+        out << checksummed("V1|0000000000000001|4150502D55|0||"
+                           "6F72672D41|61646D696E||0000000000000064|"
+                           "0000000000000001|0");
+        // Valid FNV checksum but non-numeric kind and status.
+        out << checksummed("V1|0000000000000002|4150502D56|notanumber||"
+                           "6F72672D41|61646D696E||0000000000000064|"
+                           "0000000000000002|notastatus");
+    }
+    SdkAppRegistry recovered(journal.path);
+    EXPECT_EQ(recovered.audit_events().size(), 1u);
+    EXPECT_GT(recovered.torn_tail_bytes(), 0u);
+    SdkAppRecord record;
+    ASSERT_TRUE(recovered.get("APP-U", record));
+    EXPECT_EQ(record.organization_id, "org-A");
+    EXPECT_EQ(record.updated_at_epoch, 100u);
+
+    TempJournal bad_hex_journal("bad-hex");
+    {
+        std::ofstream out(bad_hex_journal.path, std::ios::binary | std::ios::trunc);
+        out << checksummed("V1|0000000000000001|ZZZZ|0||"
+                           "6F72672D41|61646D696E||0000000000000064|"
+                           "0000000000000001|0");
+    }
+    SdkAppRegistry bad_hex(bad_hex_journal.path);
+    EXPECT_EQ(bad_hex.audit_events().size(), 0u);
+    EXPECT_GT(bad_hex.torn_tail_bytes(), 0u);
 }
 
 } // namespace

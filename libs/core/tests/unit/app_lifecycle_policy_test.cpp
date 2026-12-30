@@ -280,5 +280,97 @@ TEST(AppLifecyclePolicyTest, EnumNamesAndUserResumeRestorePendingState) {
     EXPECT_EQ(error, "disk_full");
 }
 
+class FailingFlushHostTaskStore final : public IHostTaskStore {
+public:
+    [[nodiscard]] const char* backend_name() const noexcept override {
+        return "failing-flush";
+    }
+    bool load(std::vector<HostTaskRecord>& out, std::string& error) override {
+        return inner_.load(out, error);
+    }
+    bool save(const HostTaskRecord& record, std::string& error) override {
+        return inner_.save(record, error);
+    }
+    bool erase(TaskId task_id, std::string& error) override {
+        return inner_.erase(task_id, error);
+    }
+    bool flush_durable(std::string& error) override {
+        error = "durable_flush_failed";
+        return false;
+    }
+    MemoryHostTaskStore inner_;
+};
+
+class FailingLoadHostTaskStore final : public IHostTaskStore {
+public:
+    [[nodiscard]] const char* backend_name() const noexcept override {
+        return "failing-load";
+    }
+    bool load(std::vector<HostTaskRecord>&, std::string& error) override {
+        error = "load_failed";
+        return false;
+    }
+    bool save(const HostTaskRecord&, std::string&) override { return false; }
+    bool erase(TaskId, std::string&) override { return false; }
+    bool flush_durable(std::string& error) override {
+        error = "load_failed";
+        return false;
+    }
+};
+
+TEST(AppLifecyclePolicyTest, UnstoredActiveTaskBudgetExpiryAndTerminationAreCheckpointed) {
+    MemoryHostTaskStore store;
+    ExternalTaskLinkStore links(TempJournal("unstored").path);
+    AppLifecycleController controller(store, links);
+
+    const auto created = controller.on_event(
+        {AppLifecycleState::Background, 1000, 0, false}, {777});
+    ASSERT_EQ(created.size(), 1u);
+    EXPECT_EQ(created[0].action, LifecycleAction::PauseAndCheckpoint);
+    EXPECT_EQ(created[0].reason_code, "background_policy_paused");
+    std::vector<HostTaskRecord> records;
+    std::string error;
+    ASSERT_TRUE(store.load(records, error));
+    ASSERT_EQ(records.size(), 1u);
+    EXPECT_EQ(records[0].checkpoint.task_id, 777u);
+
+    controller.mark_user_paused(777);
+    const auto budget = controller.on_event(
+        {AppLifecycleState::ExecutionBudgetExpired, 1100, 0, false}, {777});
+    ASSERT_EQ(budget.size(), 1u);
+    EXPECT_EQ(budget[0].action, LifecycleAction::Skip);
+    EXPECT_EQ(budget[0].reason_code, "user_paused_kept_paused");
+
+    controller.mark_user_resumed(777);
+    const auto terminated = controller.on_event(
+        {AppLifecycleState::ProcessTerminated, 1200, 0, false}, {777});
+    ASSERT_EQ(terminated.size(), 1u);
+    EXPECT_EQ(terminated[0].action, LifecycleAction::PauseAndCheckpoint);
+    EXPECT_EQ(terminated[0].reason_code, "unscheduled_exit_checkpoint");
+}
+
+TEST(AppLifecyclePolicyTest, StoreSaveFlushAndRebindLoadFailuresAreReported) {
+    ExternalTaskLinkStore links(TempJournal("store-failures").path);
+
+    FailingSaveHostTaskStore save_failure;
+    seed_active(save_failure.inner_, 301);
+    AppLifecycleController save_controller(save_failure, links);
+    EXPECT_TRUE(save_controller.on_event(
+        {AppLifecycleState::ProcessTerminated, 1000, 0, false}, {301}).empty());
+    EXPECT_EQ(save_controller.last_error(), "checkpoint_save_failed");
+
+    FailingFlushHostTaskStore flush_failure;
+    seed_active(flush_failure.inner_, 302);
+    AppLifecycleController flush_controller(flush_failure, links);
+    EXPECT_TRUE(flush_controller.on_event(
+        {AppLifecycleState::ProcessTerminated, 1000, 0, false}, {302}).empty());
+    EXPECT_EQ(flush_controller.last_error(), "durable_flush_failed");
+
+    FailingLoadHostTaskStore load_failure;
+    AppLifecycleController load_controller(load_failure, links);
+    EXPECT_TRUE(load_controller.rebind_after_restart({}).empty());
+    EXPECT_EQ(load_controller.last_error(), "load_failed");
+}
+
 } // namespace
 } // namespace falcon
