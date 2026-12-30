@@ -27,10 +27,10 @@
 ## 跨平台安装包与桌面集成
 
 - [ ] APPIMG-PLUGINS-001r [P2]【blocked：原生 aarch64 设备】真机运行 `scripts/accept_appimage_plugins.py`，验证插件发现、蓝奏云解析、资源搜索、凭据重启读回。已有 nightly 47717967975 的 x86_64 原生和 aarch64 仿真证据见[变更记录](changelog/2026-12.md)，真机仍需单独验收。
-- [ ] DMG-008 [P2] 在 macOS 图形会话中留存最终 DMG 首次挂载截图，按普通屏和 Retina 核对背景、卷图标、拖拽方向及文字裁切，随构建记录归档。
-- [ ] APPIMG-UI-001 [P2] 在 GNOME 和 KDE 下验收 AppImage 桌面集成。记录文件管理器、应用菜单、Dock 或任务栏在普通及高 DPI 下的图标截图，注明桌面集成工具及启用状态。
-- [ ] WINMSI-002 [P1] 在独立 Windows 环境执行 MSI 安装、启动、升级和卸载测试。验收升级无重复安装项，卸载后程序文件及快捷方式清理完成，失败时保留安装日志。
-- [ ] WINMSI-003 [P2] 在 100%、150%、200% 缩放下核对 MSI 与 EXE 的品牌图、中文许可页及向导按钮，归档截图并确认无模糊、裁切或重叠。
+- [ ] DMG-008 [P2]【blocked：本机为 Windows，缺少 macOS 图形会话与 DMG 挂载环境】在 macOS 图形会话中留存最终 DMG 首次挂载截图，按普通屏和 Retina 核对背景、卷图标、拖拽方向及文字裁切，随构建记录归档。
+- [ ] APPIMG-UI-001 [P2]【blocked：缺少 GNOME/KDE 图形桌面与 AppImage 运行环境】在 GNOME 和 KDE 下验收 AppImage 桌面集成。记录文件管理器、应用菜单、Dock 或任务栏在普通及高 DPI 下的图标截图，注明桌面集成工具及启用状态。
+- [ ] WINMSI-002 [P1]【blocked：需要独立干净 Windows 环境；本机缺少 Inno Setup 编译器 ISCC，无法同时验收 EXE/MSI 升级卸载】在独立 Windows 环境执行 MSI 安装、启动、升级和卸载测试。验收升级无重复安装项，卸载后程序文件及快捷方式清理完成，失败时保留安装日志。
+- [ ] WINMSI-003 [P2]【blocked：缺少 Inno Setup 编译器与 100/150/200% 缩放安装向导图形截图环境；本机仅具备 WiX CLI 与品牌位图资源】在 100%、150%、200% 缩放下核对 MSI 与 EXE 的品牌图、中文许可页及向导按钮，归档截图并确认无模糊、裁切或重叠。
 
 ## 桌面界面
 
@@ -88,25 +88,25 @@
 
 ### P1 宿主接口、语言绑定与构建
 
-- [ ] MOB-011 [P1] Android NDK 交叉编译并提供 JNI/Kotlin 示例。构建 arm64-v8a AAR，在 Android 宿主中验证 HTTPS 下载、暂停恢复、回调和资源释放，记录 NDK 与 API 版本。
-- [ ] MOB-012 [P1] iOS 交叉编译并提供 Swift 接入示例。为真机和模拟器构建 XCFramework，分别验证链接、沙箱下载、任务控制与回调，记录 Xcode 和部署版本。
-- [ ] MOB-013 [P1] HarmonyOS Native C++ 交叉编译并提供 ArkTS 绑定示例。验证 HAR 集成、沙箱下载、异步回调和销毁，记录 SDK、API 版本及目标架构。
+- [ ] MOB-011 [P1]【blocked：本机无 Android SDK/NDK 与 arm64-v8a 真机（见 `docs/design/sdk-platform-matrix.zh.md`）】Android NDK 交叉编译并提供 JNI/Kotlin 示例。构建 arm64-v8a AAR，在 Android 宿主中验证 HTTPS 下载、暂停恢复、回调和资源释放，记录 NDK 与 API 版本。
+- [ ] MOB-012 [P1]【blocked：本机无 Xcode、iOS 真机与模拟器】iOS 交叉编译并提供 Swift 接入示例。为真机和模拟器构建 XCFramework，分别验证链接、沙箱下载、任务控制与回调，记录 Xcode 和部署版本。
+- [ ] MOB-013 [P1]【blocked：本机无 HarmonyOS SDK/DevEco 与目标设备】HarmonyOS Native C++ 交叉编译并提供 ArkTS 绑定示例。验证 HAR 集成、沙箱下载、异步回调和销毁，记录 SDK、API 版本及目标架构。
 
 ### P2 系统后台执行与跨端验收
 
-- [ ] MOB-014 [P2] Android 后台执行适配。按系统版本与任务类型选择 UIDT、WorkManager 等机制，验证系统停止任务、网络约束变化、通知取消及重新调度后的状态一致性。
-- [ ] MOB-015 [P2] iOS 接入后台 URLSession。使用稳定会话标识重建关联，验证后台完成、系统重新唤起、临时文件发布与重复回调，单独记录用户强制退出时的系统行为。
-- [ ] MOB-016 [P2] HarmonyOS 接入 request.agent。按目标 API 版本验证沙箱与用户文件的前后台限制，覆盖任务查询、暂停恢复、取消、进程重启对账及不支持组合的提示。
-- [ ] MOB-018 [P2] 建立移动端体积与功耗基线并优化。固定设备、网络、文件与协议组合，对比包体积、峰值内存、吞吐、唤醒次数和耗电，记录优化前后数据与回归阈值。
+- [ ] MOB-014 [P2]【blocked：依赖 MOB-011 Android 宿主与真机】Android 后台执行适配。按系统版本与任务类型选择 UIDT、WorkManager 等机制，验证系统停止任务、网络约束变化、通知取消及重新调度后的状态一致性。
+- [ ] MOB-015 [P2]【blocked：依赖 MOB-012 iOS 宿主与真机】iOS 接入后台 URLSession。使用稳定会话标识重建关联，验证后台完成、系统重新唤起、临时文件发布与重复回调，单独记录用户强制退出时的系统行为。
+- [ ] MOB-016 [P2]【blocked：依赖 MOB-013 HarmonyOS 宿主与真机】HarmonyOS 接入 request.agent。按目标 API 版本验证沙箱与用户文件的前后台限制，覆盖任务查询、暂停恢复、取消、进程重启对账及不支持组合的提示。
+- [ ] MOB-018 [P2]【blocked：需要固定移动端真机与功耗测量环境】建立移动端体积与功耗基线并优化。固定设备、网络、文件与协议组合，对比包体积、峰值内存、吞吐、唤醒次数和耗电，记录优化前后数据与回归阈值。
 
 ## 媒体与内容分发规划
 
 [媒体方案](docs/design/media-streaming.zh.md)。先验证源站随机读取和完整性，再接播放器。节点协作依赖 SDK-008、SDK-015～018 或等效自建授权能力。移动端适配复用 MOB-006～013。
 
-- [ ] MED-016 [P2] FFmpeg 适配，验证头尾索引和跳转。
-- [ ] MED-017 [P2] Android Media3 适配，真机验证读取、取消和关闭。
-- [ ] MED-018 [P2] iOS AVFoundation 适配，按格式记录支持范围。
-- [ ] MED-019 [P2] HarmonyOS 播放器适配，验证宿主生命周期。
+- [ ] MED-016 [P2]【blocked：本机无 FFmpeg/libavformat 工具链】FFmpeg 适配，验证头尾索引和跳转。
+- [ ] MED-017 [P2]【blocked：需要 Android 真机与 Media3 宿主】Android Media3 适配，真机验证读取、取消和关闭。
+- [ ] MED-018 [P2]【blocked：需要 iOS 真机与 AVFoundation 宿主】iOS AVFoundation 适配，按格式记录支持范围。
+- [ ] MED-019 [P2]【blocked：需要 HarmonyOS 真机与播放器宿主】HarmonyOS 播放器适配，验证宿主生命周期。
 
 ## 开发者工具加速探索
 
