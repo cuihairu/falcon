@@ -399,6 +399,7 @@ QWidget* AddDownloadDialog::create_options_section_widget()
     layout->setSpacing(8);
     auto* toggle = new QToolButton(group);
     advanced_toggle_ = toggle;
+    toggle->setObjectName("advancedOptionsToggle");
     toggle->setText(tr("高级选项"));
     toggle->setCheckable(true);
     toggle->setChecked(false);

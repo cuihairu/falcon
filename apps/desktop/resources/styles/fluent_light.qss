@@ -93,6 +93,7 @@ QPushButton#primaryButton {
     border: none;
     border-radius: {{radius_control}}px;
     padding: {{pad_control_y}}px {{pad_control_x}}px;
+    min-height: 32px;
     font-weight: 600;
 }
 
@@ -157,6 +158,24 @@ QToolButton#cardActionButton:pressed {
 QPushButton#rowActionButton:disabled,
 QToolButton#cardActionButton:disabled {
     background: transparent;
+}
+
+/* 高级选项展开钮:可点击区不小于 32px */
+QToolButton#advancedOptionsToggle {
+    background: transparent;
+    border: none;
+    border-radius: {{radius_small}}px;
+    color: {{text}};
+    padding: 4px 8px;
+    min-height: 32px;
+}
+
+QToolButton#advancedOptionsToggle:hover {
+    background-color: rgba(0, 0, 0, 10);
+}
+
+QToolButton#advancedOptionsToggle:focus {
+    border-color: {{accent}};
 }
 
 QPushButton#trashRestoreButton {
@@ -511,7 +530,7 @@ QComboBox QAbstractItemView {
 }
 
 QComboBox QAbstractItemView::item {
-    min-height: 28px;
+    min-height: 32px;
     padding: 4px 10px;
     border-radius: {{radius_small}}px;
 }
@@ -685,7 +704,7 @@ QMenu#trayMenu {
 }
 
 QMenu#trayMenu::item {
-    min-height: 30px;
+    min-height: 32px;
     padding: 6px 14px 6px 12px;
     margin: 1px 2px;
     border-radius: {{radius_small}}px;
@@ -944,7 +963,7 @@ QPushButton#navSection, QPushButton#transferRate, QPushButton#statusAction {
     border-radius: 6px;
     padding: 0 8px;
     color: {{text_secondary}};
-    min-height: 29px;
+    min-height: 32px;
     font-size: 12px;
     text-align: left;
 }
@@ -953,7 +972,7 @@ QPushButton#navTab {
     color: {{text}};
 }
 QPushButton#navSection {
-    min-height: 30px;
+    min-height: 32px;
     padding: 4px 8px 0 6px;
     font-size: 14px;
     font-weight: 600;
@@ -992,7 +1011,7 @@ QPushButton#navTab {
     background: transparent;
     border: 1px solid transparent;
     border-radius: 8px;
-    min-height: 30px;
+    min-height: 32px;
     padding: 0 10px;
     text-align: left;
 }

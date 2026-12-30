@@ -199,6 +199,52 @@ gtest_discover_tests(falcon_desktop_add_dialog_tests
     PROPERTIES LABELS UI-UX-005
 )
 
+# UI-UX-006 Qt-free 视觉规范策略单测
+add_executable(falcon_desktop_visual_policy_tests
+    visual_spec_policy_test.cpp
+)
+target_link_libraries(falcon_desktop_visual_policy_tests
+    PRIVATE falcon_desktop_common_services GTest::gtest_main Threads::Threads)
+target_include_directories(falcon_desktop_visual_policy_tests
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_compile_features(falcon_desktop_visual_policy_tests PRIVATE cxx_std_17)
+gtest_discover_tests(falcon_desktop_visual_policy_tests
+    DISCOVERY_TIMEOUT 30
+    PROPERTIES LABELS UI-UX-006
+)
+
+# UI-UX-006 跨主题/缩放离屏视觉规范审计（100/125/150/200% 四档）
+add_executable(falcon_desktop_visual_spec_tests
+    visual_spec_audit_test.cpp
+    ../resources.qrc
+)
+target_link_libraries(falcon_desktop_visual_spec_tests
+    PRIVATE
+        Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::Svg
+        GTest::gtest Threads::Threads
+        falcon_desktop_window_lib
+        OpenSSL::Crypto
+        Qt6Keychain::Qt6Keychain
+)
+if(WIN32)
+    target_link_libraries(falcon_desktop_visual_spec_tests PRIVATE dwmapi)
+endif()
+target_compile_definitions(falcon_desktop_visual_spec_tests PRIVATE
+    FALCON_DESKTOP_TESTING=1)
+target_include_directories(falcon_desktop_visual_spec_tests
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/.. ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_compile_features(falcon_desktop_visual_spec_tests PRIVATE cxx_std_17)
+foreach(_pair "100:1.00" "125:1.25" "150:1.50" "200:2.00")
+    string(REPLACE ":" ";" _parts "${_pair}")
+    list(GET _parts 0 _scale)
+    list(GET _parts 1 _factor)
+    add_test(NAME UI-UX-006.VisualAuditScale${_scale}
+        COMMAND falcon_desktop_visual_spec_tests)
+    set_tests_properties(UI-UX-006.VisualAuditScale${_scale}
+        PROPERTIES LABELS UI-UX-006
+                   ENVIRONMENT "QT_SCALE_FACTOR=${_factor};FALCON_AUDIT_SCALE_PERCENT=${_scale}")
+endforeach()
+
 # UrlDetector 测试：网盘识别规则唯一事实源在 drives 层 CloudLinkDetector，
 # 本 target 钉住迁移后的 UI 侧行为（识别/优先级/文件名格式/展示名目录）。
 # deep_link：falcon:// 深链参数解码（FullyDecoded 回归，LINK-007）。
