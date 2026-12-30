@@ -2,7 +2,7 @@
 
 [2026-12-29 Qt 桌面体验改进与验收](qt-ux-plan.zh.md) · [实施待办](../../../todo.md#桌面界面)
 
-2026-12-15 桌面版审查 · [问题与验收条件](review.md) · [逐屏标注图](review.html)（本地打开，可切换浅色和深色）· [Qt 逐屏核对](qt-parity.zh.md)（43 屏 × apps/desktop）· 端侧原型：[Linux 桌面](linux-desktop.html) · [OpenWrt](openwrt.html) · [fnOS（NAS）](fnos.html) · [macOS 菜单栏](macos-menubar.html)
+2026-12-15 桌面版审查 · [问题与验收条件](review.md) · [逐屏标注图](review.html)（本地打开，可切换浅色和深色）· [Qt 逐屏复核](qt-visual-audit.zh.md)（64 项） · [历史实现记录](qt-parity.zh.md)· 端侧原型：[Linux 桌面](linux-desktop.html) · [OpenWrt](openwrt.html) · [fnOS（NAS）](fnos.html) · [macOS 菜单栏](macos-menubar.html)
 
 > 本目录是**当前唯一保留的新一版设计**，供逐屏审查。它把「本机 Falcon 现有界面」与「跨设备 / 账号 / 分享 / NAS 规划」合并成一套可交互原型。
 >

@@ -36,8 +36,13 @@
 
 [Qt 桌面体验改进与验收](docs/design/ui-next/qt-ux-plan.zh.md) · [交互原型](docs/design/ui-next/index.html)。先验证原型，再迁移 Qt 并记录验收证据。参见[已完成空状态](docs/design/ui-next/index.html?screen=completed&empty=1)、[Linux 桌面](docs/design/ui-next/linux-desktop.html)、[OpenWrt LuCI](docs/design/ui-next/openwrt.html) 和[飞牛 fnOS](docs/design/ui-next/fnos.html) 的交互演示。
 
-- [ ] UI-RD-002 [P1]【blocked：等待用户视觉验收】完成桌面 UI 与当前原型的用户验收。`docs/design/ui-next/index.html` 是当前视觉基准；生产页面实现与运行状态仍须由用户核对，发现差异继续登记为具体任务，不以主题色或编译通过替代视觉验收。
-  - [ ] C 视觉验收：在相同窗口尺寸和数据状态下核对下载、云盘、设置等主页面，确认是否接受当前界面及剩余差异。8 种 Linux 桌面（GNOME/KDE/XFCE/MATE/Cinnamon/Plasma/LXQt/Ubuntu）的状态图标与菜单布局实机核对（`UI-UX-009` 的无托盘退出确认已落地，实机视觉部分并入本项）与 OpenWrt 路由器 / 飞牛 fnOS 实机浏览器验收（`UI-UX-010` 真实链路已对齐）同样依赖对应设备与图形会话。
+- [ ] UI-RD-002 [P1] 完成桌面 UI 与当前原型的视觉验收。以 `docs/design/ui-next/index.html` 为基准，按[64 项逐屏复核](docs/design/ui-next/qt-visual-audit.zh.md)逐项修复并复测，最终由用户验收。
+  - [ ] F-01 上传任务和历史在有记录时保留筛选、搜索，表头与数据列对齐。
+  - [ ] F-02 已完成列表的打开目录、复制路径与发布在三档窗口下均能辨认。
+  - [ ] F-03 下载空队列提供新建下载和资源搜索，仅筛选无匹配时显示清除筛选。
+  - [ ] F-04 偏好设置分类独立滚动，最小窗口下 16 个入口均可完整显示。
+  - [ ] F-05 多条带操作的通知叠放时不裁切标题、正文和按钮。
+  - [ ] C 视觉验收：在相同窗口尺寸和数据状态下核对下载、云盘、设置等主页面，确认是否接受当前界面及剩余差异。8 种 Linux 桌面（Ubuntu GNOME/GNOME/Plasma/Xfce/MATE/Cinnamon/LXQt/DDE）的状态图标与菜单布局实机核对（`UI-UX-009` 的无托盘退出确认已落地，实机视觉部分并入本项）与 OpenWrt 路由器 / 飞牛 fnOS 实机浏览器验收（`UI-UX-010` 真实链路已对齐）同样依赖对应设备与图形会话。
     - [ ] 统计来源精度：当前 RPC/引擎快照不能拆分 BT peer 与 webseed 的实际字节，也没有按原网站统计的字节字段；统计页已如实显示协议分类和限制说明。原型中的“原站 vs P2P 实际来源字节分布”需等底层提供可核对的计量字段后实现，不能用协议推断替代真实来源流量。
   - [ ] 机器对照轮发现差异 31：好友行在线状态徽标——云端好友现按账号服务端最近 5 分钟的有效会话活动展示真实在线/离线；本地 `LocalStore::Friend` 行仍无 presence 来源，需本地好友与账号身份关联后才能同样展示。云端链路由 accountd `GET /friends` + 会话鉴权心跳提供，覆盖 UI-SOC-001 云端视图。
   - [ ] 机器对照轮发现差异 37：组内设备跨源构成——UI-SOC-003 已让云端组页展示账号服务端的成员及其已绑定设备清单；尚未将这些设备与本机配对设备、NAS 节点合并进原型的「组内设备」同一节，也未按首个组名调整节标题。完整跨源视图仍需协调本地 daemon/NAS 设备来源与云端组 roster，保留为差异。
