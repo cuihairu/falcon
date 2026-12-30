@@ -12,6 +12,7 @@
 
 #include "widgets/tray_status.hpp"
 
+#include "services/tray_badge_policy.hpp"
 #include "utils/format_utils.hpp"
 
 #include <QApplication>
@@ -24,11 +25,12 @@ namespace falcon::desktop {
 
 namespace {
 
-/// 徽标配色：状态色 + 白环（在深色任务栏底色上与白字一并保证可读性）
-constexpr auto kBadgeDownload = "#3b82f6";
-constexpr auto kBadgePaused = "#f59e0b";
-constexpr auto kBadgeCompleted = "#22c55e";
+/// 徽标配色（对齐 ui-next 屏 30 的 32 单位内嵌徽标）
+constexpr auto kBadgeDownload = "#1463d6";
+constexpr auto kBadgePaused = "#f5ad29";
+constexpr auto kBadgeCompleted = "#098448";
 constexpr auto kRingColor = "#ffffff";
+constexpr auto kPausedGlyph = "#422400";
 
 /// Base artwork: the Falcon app mark used by the window and application icon.
 QPixmap base_logo_pixmap(int size_px)
@@ -52,62 +54,66 @@ void paint_badge(QPainter* painter, TrayActivity activity, int size_px)
     }
     const auto badge_color = tray_badge_color(activity);
     const auto ring_color = QColor::fromString(kRingColor);
-    const auto glyph_color = ring_color;
+    const auto glyph_color = activity == TrayActivity::Paused
+                                 ? QColor::fromString(kPausedGlyph)
+                                 : ring_color;
 
-    // 徽标几何：右下角，直径约 0.41 边长，中心落在 0.86 边长处
+    // UI-UX-007：32 单位内嵌徽标（中心 22/32，半径 9/32，白环 2/32），
+    // 外缘恰好落在画布右下边界内，不再出现 16/20/24/32 像素裁切。
+    const auto geo = tray_badge_policy::geometry();
     const double side = static_cast<double>(size_px);
-    const double radius = 0.205 * side;
-    const double cx = 0.86 * side;
-    const double cy = 0.86 * side;
+    const double radius = geo.radius_ratio * side;
+    const double cx = geo.center_ratio * side;
+    const double cy = geo.center_ratio * side;
     const QRectF badge(QRectF(cx - radius, cy - radius, radius * 2, radius * 2));
 
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing, true);
 
-    // 白色描边环：徽标底色在深色任务栏上仍与底图分离
     QPen ring(ring_color);
-    ring.setWidthF(0.02 * side);
+    ring.setWidthF(geo.ring_width_ratio * side);
     painter->setPen(ring);
     painter->setBrush(QBrush(badge_color));
     painter->drawEllipse(badge);
     painter->setPen(QPen(Qt::NoPen));
     painter->setBrush(QBrush(glyph_color));
 
-    // 字形按徽标半径归一化，避免不同边长下字形比例走样
+    // 字形按徽标半径 u=9 归一化，与原型 32 单位路径同构
     const double u = radius;
     switch (activity) {
         case TrayActivity::Downloading: {
-            // 下载箭头：竖杆 + 下三角头
-            const QRectF shaft(cx - 0.11 * u, cy - 0.55 * u, 0.22 * u, 0.5 * u);
-            painter->drawRoundedRect(shaft, 0.03 * u, 0.03 * u);
-            QPainterPath head;
-            head.moveTo(cx - 0.37 * u, cy - 0.075 * u);
-            head.lineTo(cx + 0.37 * u, cy - 0.075 * u);
-            head.lineTo(cx, cy + 0.43 * u);
-            head.closeSubpath();
-            painter->fillPath(head, painter->brush());
+            QPen glyph(glyph_color, (2.8 / 9.0) * u, Qt::SolidLine,
+                       Qt::RoundCap, Qt::RoundJoin);
+            painter->setPen(glyph);
+            painter->setBrush(Qt::NoBrush);
+            painter->drawLine(QPointF(cx, cy - (5.2 / 9.0) * u),
+                             QPointF(cx, cy + (4.8 / 9.0) * u));
+            painter->drawLine(QPointF(cx - 0.5 * u, cy - (0.4 / 9.0) * u),
+                             QPointF(cx, cy + 0.5 * u));
+            painter->drawLine(QPointF(cx, cy + 0.5 * u),
+                             QPointF(cx + 0.5 * u, cy - (0.4 / 9.0) * u));
             break;
         }
         case TrayActivity::Paused: {
-            // 暂停双条
-            const double bar_w = 0.16 * u;
-            const double half = 0.24 * u;
-            const QRectF bars(cx - half - bar_w, cy - 0.4 * u, half * 2, 0.8 * u);
-            painter->drawRoundedRect(QRectF(bars.x(), bars.y(), bar_w, bars.height()),
-                                     0.03 * u, 0.03 * u);
-            painter->drawRoundedRect(QRectF(bars.x() + half, bars.y(), bar_w, bars.height()),
-                                     0.03 * u, 0.03 * u);
+            QPen glyph(glyph_color, (3.0 / 9.0) * u, Qt::SolidLine,
+                       Qt::SquareCap, Qt::BevelJoin);
+            painter->setPen(glyph);
+            painter->setBrush(Qt::NoBrush);
+            painter->drawLine(QPointF(cx - (2.5 / 9.0) * u, cy - 0.5 * u),
+                             QPointF(cx - (2.5 / 9.0) * u, cy + 0.5 * u));
+            painter->drawLine(QPointF(cx + (2.5 / 9.0) * u, cy - 0.5 * u),
+                             QPointF(cx + (2.5 / 9.0) * u, cy + 0.5 * u));
             break;
         }
         case TrayActivity::Completed: {
-            // 完成对勾
-            const QPen check(painter->brush(), 0.175 * u, Qt::SolidLine,
-                             Qt::RoundCap, Qt::RoundJoin);
-            painter->setPen(check);
-            painter->drawLine(QPointF(cx - 0.43 * u, cy + 0.05 * u),
-                             QPointF(cx - 0.1 * u, cy + 0.38 * u));
-            painter->drawLine(QPointF(cx - 0.1 * u, cy + 0.38 * u),
-                             QPointF(cx + 0.43 * u, cy - 0.3 * u));
+            QPen glyph(glyph_color, (2.8 / 9.0) * u, Qt::SolidLine,
+                       Qt::RoundCap, Qt::RoundJoin);
+            painter->setPen(glyph);
+            painter->setBrush(Qt::NoBrush);
+            painter->drawLine(QPointF(cx - (4.4 / 9.0) * u, cy + (0.2 / 9.0) * u),
+                             QPointF(cx - (1.3 / 9.0) * u, cy + (3.3 / 9.0) * u));
+            painter->drawLine(QPointF(cx - (1.3 / 9.0) * u, cy + (3.3 / 9.0) * u),
+                             QPointF(cx + 0.5 * u, cy - (3.0 / 9.0) * u));
             break;
         }
         case TrayActivity::Idle:
@@ -210,6 +216,54 @@ QString tray_tooltip_text(const std::vector<falcon::daemon::rpc::TaskSnapshot>& 
 
     return QCoreApplication::translate("TrayStatus", "Falcon 下载器 · %1%2")
         .arg(tray_activity_label(activity), count);
+}
+
+QString tray_status_summary(const std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks,
+                            std::uint64_t download_speed)
+{
+    const TrayActivity activity = tray_activity(tasks);
+    int active = 0;
+    int paused = 0;
+    int completed = 0;
+    for (const auto& snap : tasks) {
+        switch (snap.status) {
+            case falcon::TaskStatus::Pending:
+            case falcon::TaskStatus::Preparing:
+            case falcon::TaskStatus::Downloading:
+                ++active;
+                break;
+            case falcon::TaskStatus::Paused:
+                ++paused;
+                break;
+            case falcon::TaskStatus::Completed:
+                ++completed;
+                break;
+            default:
+                break;
+        }
+    }
+    tray_badge_policy::State state = tray_badge_policy::State::Idle;
+    int count = 0;
+    QString speed;
+    switch (activity) {
+        case TrayActivity::Downloading:
+            state = tray_badge_policy::State::Downloading;
+            count = active;
+            speed = fmt::speed(download_speed);
+            break;
+        case TrayActivity::Paused:
+            state = tray_badge_policy::State::Paused;
+            count = paused;
+            break;
+        case TrayActivity::Completed:
+            state = tray_badge_policy::State::Completed;
+            count = completed;
+            break;
+        case TrayActivity::Idle:
+            break;
+    }
+    return QString::fromStdString(tray_badge_policy::summary(
+        state, count, speed.toStdString()));
 }
 
 QIcon tray_icon(TrayActivity activity, int size_px)

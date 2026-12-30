@@ -111,7 +111,7 @@
 
 | 屏 | 原型 | Qt 实现 | 状态 | 差异 |
 |---|---|---|---|---|
-| 30 | [Windows 系统托盘](index.html?screen=tray-windows) | `tray_menu.cpp` + `tray_status.cpp` | ⚠ | Qt 四态和悬浮窗三态子菜单已有。现有 Qt 角标中心位于边长的 86%，半径为 20.5%，超出画布。迁移时将角标与描边完整放入图标，核对 16、20、24、32 像素的蓝色向下箭头、暂停双竖线和完成对勾。速度放在悬停提示和菜单中。登记为 `UI-UX-007`。 |
+| 30 | [Windows 系统托盘](index.html?screen=tray-windows) | `tray_menu.cpp` + `tray_status.cpp` + `tray_badge_policy` | ⚠ | `UI-UX-007` 已落地：32 单位内嵌徽标（中心 22、半径 9、白环 2）与原型配色/字形修复 16/20/24/32 像素裁切，菜单头四态摘要与暂停/继续按真实快照同步。Windows 真任务栏与高分屏目视验收仍归 `UI-RD-002`。 |
 | — | [Linux 桌面](linux-desktop.html) | main_window_runtime.cpp 中的系统托盘与关闭事件 | ⚠ | 8 种桌面布局与无托盘退出确认待实机核对。登记为 `UI-UX-009`。 |
 | — | [macOS 菜单栏](macos-menubar.html) | 现有 Qt 托盘共用实现 | ⚠ | 原型为单色鹰标，下载进度环保持正圆，暂停与完成用不同角标。速度文字独立排布，待 macOS 实机验证。 |
 | 31 | 悬浮窗 · 长方形详情 | `SpeedFloatWidget` 详情形态 | ✅ | 悬停任务明细弹出层（任务名+进度条+速度，最多 5 条 + 溢出计数） |

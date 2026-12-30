@@ -49,6 +49,10 @@ QString tray_activity_label(TrayActivity activity);
 QString tray_tooltip_text(const std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks,
                           std::uint64_t download_speed = 0);
 
+/// 托盘菜单头状态摘要（UI-UX-007：空闲/下载中/已暂停/已完成，与原型同口径）
+QString tray_status_summary(const std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks,
+                            std::uint64_t download_speed = 0);
+
 /// Tray icon built from the Falcon app logo and a status badge.
 /// size_px controls the rendered edge length.
 QIcon tray_icon(TrayActivity activity, int size_px = 128);

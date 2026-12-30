@@ -225,6 +225,8 @@ add_library(falcon_desktop_common_services STATIC
     src/services/about_version_policy.hpp
     src/services/mcp_template_policy.cpp
     src/services/mcp_template_policy.hpp
+    src/services/tray_badge_policy.cpp
+    src/services/tray_badge_policy.hpp
     src/services/task_order.cpp
     src/services/task_order.hpp
 )

@@ -27,6 +27,7 @@ add_executable(falcon_desktop_backend_tests
     settings_navigation_policy_test.cpp
     about_version_policy_test.cpp
     mcp_template_policy_test.cpp
+    tray_badge_policy_test.cpp
     download_service_test.cpp
     ../src/services/download_backend.cpp
     ../src/services/download_service.cpp
@@ -79,7 +80,7 @@ gtest_discover_tests(falcon_desktop_single_instance_tests DISCOVERY_TIMEOUT 30)
 # 测试二进制在 bin/ 下找不到构建树 falcon/plugins 的 .so，加载失败会让
 # 依赖插件加载的用例报 load_config=false）
 gtest_discover_tests(falcon_desktop_backend_tests
-    TEST_FILTER "*-DownloadBackendTest.DaemonNativeTaskLifecycleKeepsGid"
+    TEST_FILTER "-DownloadBackendTest.DaemonNativeTaskLifecycleKeepsGid-TrayBadgePolicyTest.*"
     DISCOVERY_TIMEOUT 30
     PROPERTIES ENVIRONMENT
                "FALCON_PLUGIN_DIR=${CMAKE_BINARY_DIR}/falcon/plugins"
@@ -96,6 +97,13 @@ gtest_discover_tests(falcon_desktop_backend_tests
     TEST_FILTER "SettingsNavigationPolicyTest.*:AboutVersionPolicyTest.*:McpTemplatePolicyTest.*"
     DISCOVERY_TIMEOUT 30
     PROPERTIES LABELS UI-UX-004
+               ENVIRONMENT "FALCON_PLUGIN_DIR=${CMAKE_BINARY_DIR}/falcon/plugins"
+)
+
+gtest_discover_tests(falcon_desktop_backend_tests
+    TEST_FILTER "TrayBadgePolicyTest.*"
+    DISCOVERY_TIMEOUT 30
+    PROPERTIES LABELS UI-UX-007
                ENVIRONMENT "FALCON_PLUGIN_DIR=${CMAKE_BINARY_DIR}/falcon/plugins"
 )
 
@@ -408,6 +416,7 @@ add_executable(falcon_desktop_page_tests
     ../src/dialogs/file_preview.cpp
     ../src/widgets/task_table_widget.cpp
     ../src/widgets/tray_status.cpp
+    ../src/widgets/tray_menu.cpp
     ../src/services/autostart.cpp
     ../resources.qrc
 )
@@ -439,9 +448,17 @@ target_include_directories(falcon_desktop_page_tests
 target_compile_features(falcon_desktop_page_tests PRIVATE cxx_std_17)
 
 gtest_discover_tests(falcon_desktop_page_tests
+    TEST_FILTER "-TrayBadgeTest.*:TrayIconTest.*:TrayStatusSummaryTest.*:TrayMenuPreviewTest.*"
     DISCOVERY_TIMEOUT 30
     PROPERTIES ENVIRONMENT
                "FALCON_PLUGIN_DIR=${CMAKE_BINARY_DIR}/falcon/plugins"
+)
+
+gtest_discover_tests(falcon_desktop_page_tests
+    TEST_FILTER "TrayBadgeTest.*:TrayIconTest.*:TrayStatusSummaryTest.*:TrayMenuPreviewTest.*"
+    DISCOVERY_TIMEOUT 30
+    PROPERTIES LABELS UI-UX-007
+               ENVIRONMENT "FALCON_PLUGIN_DIR=${CMAKE_BINARY_DIR}/falcon/plugins"
 )
 
 # 发现页搜索区控件形态回归（UI-RD-002 差异 9/10/11）：搜索行与大小

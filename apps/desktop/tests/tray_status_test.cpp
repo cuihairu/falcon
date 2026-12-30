@@ -12,9 +12,13 @@
  */
 
 #include "widgets/tray_status.hpp"
+#include "widgets/tray_menu.hpp"
 
+#include <QAction>
 #include <QColor>
 #include <QImage>
+#include <QLabel>
+#include <QMenu>
 #include <QPixmap>
 #include <QString>
 #include <QVector>
@@ -89,11 +93,11 @@ TEST(TrayBadgeTest, BadgeColorsPinned)
 {
     EXPECT_FALSE(tray_badge_color(TrayActivity::Idle).isValid());
     EXPECT_EQ(tray_badge_color(TrayActivity::Downloading),
-              QColor::fromString(QStringLiteral("#3b82f6")));
+              QColor::fromString(QStringLiteral("#1463d6")));
     EXPECT_EQ(tray_badge_color(TrayActivity::Paused),
-              QColor::fromString(QStringLiteral("#f59e0b")));
+              QColor::fromString(QStringLiteral("#f5ad29")));
     EXPECT_EQ(tray_badge_color(TrayActivity::Completed),
-              QColor::fromString(QStringLiteral("#22c55e")));
+              QColor::fromString(QStringLiteral("#098448")));
 }
 
 /// 徽标色像素计数：渲染产物中确实出现该状态色（欧氏距离阈值容忍 AA 边缘）
@@ -120,18 +124,46 @@ TEST(TrayIconTest, IconsRenderAndBadgeColorAppears)
         TrayActivity activity;
         QColor color;
     } cases[] = {
-        {TrayActivity::Downloading, QColor::fromString(QStringLiteral("#3b82f6"))},
-        {TrayActivity::Paused, QColor::fromString(QStringLiteral("#f59e0b"))},
-        {TrayActivity::Completed, QColor::fromString(QStringLiteral("#22c55e"))},
+        {TrayActivity::Downloading, QColor::fromString(QStringLiteral("#1463d6"))},
+        {TrayActivity::Paused, QColor::fromString(QStringLiteral("#f5ad29"))},
+        {TrayActivity::Completed, QColor::fromString(QStringLiteral("#098448"))},
     };
     for (const auto& item : cases) {
         const QIcon icon = tray_icon(item.activity, 64);
         ASSERT_FALSE(icon.isNull());
         const QImage image = icon.pixmap(64, 64).toImage().convertToFormat(
             QImage::Format_ARGB32);
-        // 徽标直径 0.41*64 ≈ 26px，扣除白色环/字形后面积仍应有百像素级
-        EXPECT_GT(pixels_near(image, item.color, 30), 80)
+        // 内嵌徽标直径 18/32*64 = 36px，扣除白环/字形后仍应有数百像素
+        EXPECT_GT(pixels_near(image, item.color, 30), 120)
             << "activity=" << static_cast<int>(item.activity);
+    }
+}
+
+TEST(TrayIconTest, InsetBadgeNeverClipsAtTraySizes)
+{
+    const QColor blue = QColor::fromString(QStringLiteral("#1463d6"));
+    for (int size : {16, 20, 24, 32}) {
+        const QImage image = tray_icon(TrayActivity::Downloading, size)
+                                 .pixmap(size, size)
+                                 .toImage()
+                                 .convertToFormat(QImage::Format_ARGB32);
+        ASSERT_EQ(image.width(), size);
+        ASSERT_EQ(image.height(), size);
+        EXPECT_EQ(image.pixelColor(size - 1, size - 1).alpha(), 0)
+            << "右下角不应被斜出徽标覆盖, size=" << size;
+        int badge_pixels = 0;
+        int clipped_badge_pixels = 0;
+        for (int y = 0; y < size; ++y) {
+            for (int x = 0; x < size; ++x) {
+                if (pixels_near(image.copy(x, y, 1, 1), blue, 30) > 0) {
+                    ++badge_pixels;
+                    // 徽标底色不能贴到最右或最下边一列（白环位于 [31/32, 1.0]）
+                    if (x == size - 1 || y == size - 1) ++clipped_badge_pixels;
+                }
+            }
+        }
+        EXPECT_GT(badge_pixels, 3) << "徽标必须可见, size=" << size;
+        EXPECT_EQ(clipped_badge_pixels, 0) << "徽标不得被画布裁切, size=" << size;
     }
 }
 
@@ -141,9 +173,9 @@ TEST(TrayIconTest, IdleIconCarriesNoBadgeColor)
                              .pixmap(64, 64)
                              .toImage()
                              .convertToFormat(QImage::Format_ARGB32);
-    EXPECT_LT(pixels_near(image, QColor::fromString(QStringLiteral("#3b82f6")), 30), 10);
-    EXPECT_LT(pixels_near(image, QColor::fromString(QStringLiteral("#f59e0b")), 30), 10);
-    EXPECT_LT(pixels_near(image, QColor::fromString(QStringLiteral("#22c55e")), 30), 10);
+    EXPECT_LT(pixels_near(image, QColor::fromString(QStringLiteral("#1463d6")), 30), 10);
+    EXPECT_LT(pixels_near(image, QColor::fromString(QStringLiteral("#f5ad29")), 30), 10);
+    EXPECT_LT(pixels_near(image, QColor::fromString(QStringLiteral("#098448")), 30), 10);
 }
 
 TEST(TrayIconTest, IdleIconUsesFalconAppLogo)
@@ -203,6 +235,72 @@ TEST(TrayTooltipTest, TooltipCarriesStateLabelAndCounts)
 
     EXPECT_TRUE(tray_tooltip_text({make_snap(falcon::TaskStatus::Completed)})
                     .contains(QStringLiteral("有完成")));
+}
+
+TEST(TrayStatusSummaryTest, MenuSummaryMatchesPrototypeFourStates)
+{
+    EXPECT_EQ(tray_status_summary({}), QStringLiteral("空闲 · 暂无下载任务"));
+    const std::vector<TaskSnapshot> downloading{
+        make_snap(falcon::TaskStatus::Downloading),
+        make_snap(falcon::TaskStatus::Pending),
+    };
+    const auto active_summary = tray_status_summary(downloading, 23878u * 1024u);
+    EXPECT_TRUE(active_summary.startsWith(QStringLiteral("2 个任务下载中 · ")))
+        << active_summary.toStdString();
+    EXPECT_TRUE(active_summary.contains(QStringLiteral("MB/s")));
+    EXPECT_EQ(tray_status_summary({make_snap(falcon::TaskStatus::Paused),
+                                   make_snap(falcon::TaskStatus::Paused)}, 4096u),
+              QStringLiteral("2 个任务已暂停"));
+    EXPECT_EQ(tray_status_summary({make_snap(falcon::TaskStatus::Completed),
+                                   make_snap(falcon::TaskStatus::Completed)}, 4096u),
+              QStringLiteral("2 个任务已完成"));
+}
+
+TEST(TrayMenuPreviewTest, SummaryAndPauseResumeActionsSyncWithState)
+{
+    std::vector<TaskSnapshot> tasks{make_snap(falcon::TaskStatus::Downloading),
+                                    make_snap(falcon::TaskStatus::Downloading)};
+    std::uint64_t speed = 23878u * 1024u;
+    TrayMenuHooks hooks;
+    hooks.summary = [&]() { return tray_status_summary(tasks, speed); };
+    hooks.task_action_counts = [&]() {
+        int active = 0;
+        int paused = 0;
+        for (const auto& snap : tasks) {
+            if (snap.status == falcon::TaskStatus::Downloading ||
+                snap.status == falcon::TaskStatus::Preparing) ++active;
+            else if (snap.status == falcon::TaskStatus::Paused) ++paused;
+        }
+        return qMakePair(active, paused);
+    };
+    QMenu menu;
+    build_tray_menu(&menu, hooks, true, true);
+    // build_tray_menu creates a child QMenu; the first trayMenu is a child of menu
+    auto* tray_menu = menu.findChild<QMenu*>(QStringLiteral("trayMenu"));
+    ASSERT_NE(tray_menu, nullptr);
+    auto* summary = tray_menu->findChild<QLabel*>(QStringLiteral("trayMenuSummary"));
+    ASSERT_NE(summary, nullptr);
+    QAction* pause_all = nullptr;
+    QAction* resume = nullptr;
+    for (auto* action : tray_menu->actions()) {
+        if (action->text().startsWith(QStringLiteral("全部暂停"))) pause_all = action;
+        if (action->text().startsWith(QStringLiteral("继续已暂停任务"))) resume = action;
+    }
+    ASSERT_NE(pause_all, nullptr);
+    ASSERT_NE(resume, nullptr);
+
+    QMetaObject::invokeMethod(tray_menu, "aboutToShow", Qt::DirectConnection);
+    EXPECT_TRUE(summary->text().startsWith(QStringLiteral("2 个任务下载中 · ")));
+    EXPECT_TRUE(pause_all->isEnabled());
+    EXPECT_FALSE(resume->isEnabled());
+
+    tasks = {make_snap(falcon::TaskStatus::Paused),
+             make_snap(falcon::TaskStatus::Paused)};
+    QMetaObject::invokeMethod(tray_menu, "aboutToShow", Qt::DirectConnection);
+    EXPECT_EQ(summary->text(), QStringLiteral("2 个任务已暂停"));
+    EXPECT_FALSE(pause_all->isEnabled());
+    EXPECT_TRUE(resume->isEnabled());
+    EXPECT_TRUE(resume->text().contains(QStringLiteral("（2）")));
 }
 
 }  // namespace

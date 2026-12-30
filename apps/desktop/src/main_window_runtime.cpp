@@ -12,6 +12,7 @@
 #include "widgets/speed_float_widget.hpp"
 #include "widgets/toast_host.hpp"
 #include "widgets/tray_menu.hpp"
+#include "widgets/tray_status.hpp"
 #include "navigation/sidebar.hpp"
 #include "pages/download_page.hpp"
 #include "pages/communication_pages.hpp"
@@ -466,9 +467,9 @@ void MainWindow::setup_system_tray()
     };
     hooks.quit = [this]() { on_tray_quit_clicked(); };
     hooks.summary = [this]() {
-        return tr("%1 个任务 · %2")
-            .arg(latest_stats_.active_tasks)
-            .arg(fmt::speed(static_cast<std::uint64_t>(latest_stats_.download_speed)));
+        return tray_status_summary(
+            latest_task_snapshots_,
+            static_cast<std::uint64_t>(latest_stats_.download_speed));
     };
 
     bool float_enabled = true;
