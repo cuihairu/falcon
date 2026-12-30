@@ -1,6 +1,6 @@
 /**
  * @file remote_catalog_browser.hpp
- * @brief PLUGCAT-002 Qt-free remote catalog trust-root manager and browser
+ * @brief PLUGCAT-002/003 Qt-free remote catalog trust-root manager and browser
  *
  * Manages official/custom catalog trust roots and verifies remote signed
  * catalogs against them before any release is shown as installable. Trust
@@ -19,7 +19,7 @@
 #include <string>
 #include <vector>
 
-namespace falcon::desktop {
+namespace falcon::drives {
 
 struct CatalogTrustRoot {
     std::string root_id;
@@ -85,6 +85,9 @@ struct CatalogBrowseResult {
 
 std::string catalog_browse_status_name(CatalogBrowseResult::Status status);
 
+/// Catalog platform token for the current build ("windows-x86_64", ...).
+std::string current_catalog_platform();
+
 /// Verify and canonicalize Ed25519 raw public key (64 hex) / signature (128 hex).
 bool catalog_verify_ed25519(const std::string& canonical_payload,
                             const std::string& public_key_hex,
@@ -112,6 +115,9 @@ public:
     [[nodiscard]] const std::vector<CatalogTrustRoot>& trust_roots() const noexcept {
         return roots_;
     }
+    [[nodiscard]] const std::string& trust_store_path() const noexcept {
+        return trust_store_path_;
+    }
 
     /// Parse, signature-verify and persist a new trust root document.
     bool add_trust_root(const std::string& root_json,
@@ -135,4 +141,4 @@ private:
     bool save(std::string& error) const;
 };
 
-} // namespace falcon::desktop
+} // namespace falcon::drives

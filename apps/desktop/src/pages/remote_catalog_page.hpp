@@ -9,11 +9,14 @@
  */
 #pragma once
 
-#include "services/remote_catalog_browser.hpp"
+#include <falcon/drives/catalog_release_installer.hpp>
+#include <falcon/drives/remote_catalog_browser.hpp>
 #include "widgets/ui_components.hpp"
 
 #include <QComboBox>
+#include <QDir>
 #include <QEventLoop>
+#include <QFile>
 #include <QFileDialog>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -23,6 +26,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QProcess>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QTimer>
@@ -30,12 +34,20 @@
 #include <QVBoxLayout>
 #include <QWidget>
 
+#include <chrono>
 #include <ctime>
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include <string>
 
 namespace falcon::desktop {
+
+using falcon::drives::CatalogBrowseResult;
+using falcon::drives::CatalogReleaseView;
+using falcon::drives::CatalogTrustRoot;
+using falcon::drives::RemoteCatalogBrowser;
+using falcon::drives::catalog_browse_status_name;
 
 inline std::string desktop_catalog_platform()
 {
@@ -71,18 +83,24 @@ class RemoteCatalogPage final : public QWidget {
 public:
     using FetchFn = RemoteCatalogBrowser::FetchFn;
 
+    using InstallHandler = std::function<void(const falcon::drives::CatalogInstallConfirmation&)>;
+
     RemoteCatalogPage(std::string trust_store_path,
                       std::string platform,
                       std::string falcon_version,
                       std::uint32_t abi_version,
                       FetchFn fetch,
                       std::string now_iso,
+                      InstallHandler install_handler = {},
+                      std::string updater_exe = {},
                       QWidget* parent = nullptr)
         : QWidget(parent),
           browser_(std::move(trust_store_path), std::move(fetch), std::move(now_iso)),
           platform_(std::move(platform)),
           falcon_version_(std::move(falcon_version)),
-          abi_version_(abi_version)
+          abi_version_(abi_version),
+          install_handler_(std::move(install_handler)),
+          updater_exe_(std::move(updater_exe))
     {
         setObjectName("remoteCatalogPage");
         auto* root = new QVBoxLayout(this);
@@ -171,6 +189,7 @@ public:
     CatalogBrowseResult browse_url(const QString& url_text)
     {
         const std::string url = url_text.toStdString();
+        current_catalog_url_ = url;
         const CatalogBrowseResult result =
             browser_.browse(url, platform_, falcon_version_, abi_version_);
         render_result(result);
@@ -179,6 +198,30 @@ public:
 
     [[nodiscard]] const RemoteCatalogBrowser& browser() const noexcept {
         return browser_;
+    }
+
+    [[nodiscard]] std::string trust_store_path() const noexcept {
+        return browser_.trust_store_path();
+    }
+
+    [[nodiscard]] falcon::drives::CatalogInstallConfirmation build_confirmation(
+        const CatalogReleaseView& rel) const
+    {
+        falcon::drives::CatalogInstallConfirmation confirmation;
+        confirmation.confirmation_id =
+            rel.release_id + "-" + rel.artifact_sha256.substr(0, 12) + "-" +
+            std::to_string(static_cast<std::uint64_t>(
+                std::chrono::steady_clock::now().time_since_epoch().count()));
+        confirmation.catalog_url = current_catalog_url_;
+        confirmation.catalog_id = rel.catalog_id;
+        confirmation.release_id = rel.release_id;
+        confirmation.plugin_id = rel.plugin_id;
+        confirmation.version = rel.version;
+        confirmation.artifact_url = rel.artifact_url;
+        confirmation.artifact_sha256 = rel.artifact_sha256;
+        confirmation.artifact_length = rel.artifact_length;
+        confirmation.permissions = rel.permissions;
+        return confirmation;
     }
 
 private:
@@ -318,11 +361,7 @@ private:
                 install->setObjectName(QStringLiteral("remoteInstall_") +
                                        QString::fromStdString(rel.release_id));
                 connect(install, &QPushButton::clicked, this, [this, rel] {
-                    QMessageBox::information(
-                        this, tr("安装入口"),
-                        tr("目录 %1 的版本 %2 已通过签名与兼容性验证；实际下载与隔离区安装由 PLUGCAT-003 独立 updater 执行。")
-                            .arg(QString::fromStdString(rel.catalog_id))
-                            .arg(QString::fromStdString(rel.release_id)));
+                    confirm_and_install(rel);
                 });
                 layout->addWidget(install);
             }
@@ -330,10 +369,97 @@ private:
         }
     }
 
+    void confirm_and_install(const CatalogReleaseView& rel)
+    {
+        QString permissions;
+        for (const auto& p : rel.permissions) {
+            if (!permissions.isEmpty()) permissions += QStringLiteral(", ");
+            permissions += QString::fromStdString(p);
+        }
+        QMessageBox dialog(this);
+        dialog.setWindowTitle(tr("确认安装插件"));
+        dialog.setText(tr("目录 %1 的版本 %2 已通过签名与兼容性验证。确认安装在隔离区校验并由独立 updater 暂存？")
+                           .arg(QString::fromStdString(rel.catalog_id))
+                           .arg(QString::fromStdString(rel.release_id)));
+        dialog.setDetailedText(
+            tr("插件：%1 %2\n发布者：%3\nSHA-256：%4\n长度：%5 字节\n权限：%6\n安装后重启：%7\n工件：%8")
+                .arg(QString::fromStdString(rel.plugin_id))
+                .arg(QString::fromStdString(rel.version))
+                .arg(QString::fromStdString(rel.publisher_id))
+                .arg(QString::fromStdString(rel.artifact_sha256))
+                .arg(rel.artifact_length)
+                .arg(permissions.isEmpty() ? tr("无") : permissions)
+                .arg(rel.restart_required ? tr("是") : tr("否"))
+                .arg(QString::fromStdString(rel.artifact_url)));
+        dialog.setStandardButtons(QMessageBox::Ok | QMessageBox::Cancel);
+        if (dialog.exec() != QMessageBox::Ok) return;
+
+        const auto confirmation = build_confirmation(rel);
+        if (install_handler_) {
+            install_handler_(confirmation);
+            return;
+        }
+        if (updater_exe_.empty()) {
+            QMessageBox::warning(this, tr("缺少 updater"),
+                                 tr("未找到 falcon-market-updater，安装已取消。"));
+            return;
+        }
+        const QString confirmation_path =
+            QDir::tempPath() + QStringLiteral("/falcon-confirm-") +
+            QString::fromStdString(confirmation.confirmation_id) +
+            QStringLiteral(".json");
+        {
+            std::ofstream out(confirmation_path.toStdString(), std::ios::binary | std::ios::trunc);
+            if (!out) {
+                QMessageBox::warning(this, tr("无法保存确认"), tr("无法写入确认文件。"));
+                return;
+            }
+            out << falcon::drives::serialize_confirmation(confirmation);
+        }
+        auto* process = new QProcess(this);
+        QStringList arguments{
+            QStringLiteral("--install-release"),
+            QStringLiteral("--catalog"), QString::fromStdString(current_catalog_url_),
+            QStringLiteral("--trust-roots"), QString::fromStdString(trust_store_path()),
+            QStringLiteral("--confirmation"), confirmation_path,
+            QStringLiteral("--plugins-dir"),
+            QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("falcon/plugins")),
+            QStringLiteral("--falcon-version"), QString::fromStdString(falcon_version_),
+            QStringLiteral("--now"), QString::fromStdString(current_iso_now()),
+        };
+        connect(process, &QProcess::finished, this,
+                [this, process, confirmation_path, rel](int code, QProcess::ExitStatus) {
+                    const QString output = QString::fromUtf8(process->readAllStandardOutput());
+                    QFile::remove(confirmation_path);
+                    process->deleteLater();
+                    if (code == 0) {
+                        QMessageBox::information(
+                            this, tr("安装完成"),
+                            tr("版本 %1 已通过校验并暂存，重启应用后生效。\n%2")
+                                .arg(QString::fromStdString(rel.version)).arg(output));
+                    } else {
+                        QMessageBox::warning(
+                            this, tr("安装失败"),
+                            tr("活动版本未改变，插件代码未执行（退出码 %1）。\n%2")
+                                .arg(code).arg(output));
+                    }
+                });
+        process->start(QString::fromStdString(updater_exe_), arguments);
+        if (!process->waitForStarted(3000)) {
+            QFile::remove(confirmation_path);
+            process->deleteLater();
+            QMessageBox::warning(this, tr("无法启动 updater"),
+                                 tr("独立 updater 启动失败，活动版本未改变。"));
+        }
+    }
+
     RemoteCatalogBrowser browser_;
     std::string platform_;
     std::string falcon_version_;
     std::uint32_t abi_version_;
+    InstallHandler install_handler_;
+    std::string updater_exe_;
+    std::string current_catalog_url_;
     QVBoxLayout* roots_list_ = nullptr;
     QVBoxLayout* results_layout_ = nullptr;
     QLineEdit* url_edit_ = nullptr;

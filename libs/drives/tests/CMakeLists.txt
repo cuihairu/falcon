@@ -156,4 +156,17 @@ if(FALCON_DRIVES_TEST_SOURCES)
     add_test_includes(falcon_plugin_lifecycle_tests)
     gtest_discover_tests(falcon_plugin_lifecycle_tests
         PROPERTIES LABELS PLUGCAT-005)
+
+    # PLUGCAT-003: independent signed catalog release updater tests.
+    add_executable(falcon_catalog_install_tests
+        unit/catalog_release_installer_test.cpp
+    )
+    target_link_libraries(falcon_catalog_install_tests
+        PRIVATE falcon_drives GTest::gtest_main
+    )
+    target_compile_features(falcon_catalog_install_tests PRIVATE cxx_std_17)
+    add_test_compile_options(falcon_catalog_install_tests)
+    add_test_includes(falcon_catalog_install_tests)
+    gtest_discover_tests(falcon_catalog_install_tests
+        PROPERTIES LABELS PLUGCAT-003)
 endif()

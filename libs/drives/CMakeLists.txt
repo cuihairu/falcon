@@ -66,6 +66,8 @@ add_library(falcon_drives
     src/market_index.cpp
     src/market_permissions.cpp
     src/plugin_lifecycle_guard.cpp
+    src/remote_catalog_browser.cpp
+    src/catalog_release_installer.cpp
 )
 
 # PLUGIN-MARKET-001 (slice 1): manifest signing needs Ed25519 (OpenSSL EVP) and

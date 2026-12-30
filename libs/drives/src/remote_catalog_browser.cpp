@@ -3,7 +3,7 @@
  * @brief PLUGCAT-002 remote catalog trust-root manager and browser
  */
 
-#include "remote_catalog_browser.hpp"
+#include "falcon/drives/remote_catalog_browser.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -20,7 +20,7 @@
 #include <sstream>
 #include <tuple>
 
-namespace falcon::desktop {
+namespace falcon::drives {
 namespace {
 
 using Json = nlohmann::json;
@@ -709,6 +709,28 @@ std::string catalog_browse_status_name(CatalogBrowseResult::Status status) {
     return "unknown";
 }
 
+std::string current_catalog_platform() {
+#if defined(_WIN32) || defined(_WIN64)
+#  if defined(_M_ARM64)
+    return "windows-arm64";
+#  else
+    return "windows-x86_64";
+#  endif
+#elif defined(__APPLE__)
+#  if defined(__aarch64__) || defined(__arm64__)
+    return "macos-arm64";
+#  else
+    return "macos-x86_64";
+#  endif
+#else
+#  if defined(__aarch64__) || defined(__arm64__)
+    return "linux-arm64";
+#  else
+    return "linux-x86_64";
+#  endif
+#endif
+}
+
 bool catalog_verify_ed25519(const std::string& canonical_payload,
                             const std::string& public_key_hex,
                             const std::string& signature_hex) {
@@ -1021,4 +1043,4 @@ CatalogBrowseResult RemoteCatalogBrowser::browse(const std::string& catalog_url,
     return result;
 }
 
-} // namespace falcon::desktop
+} // namespace falcon::drives

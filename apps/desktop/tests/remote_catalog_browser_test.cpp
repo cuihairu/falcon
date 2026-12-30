@@ -4,7 +4,7 @@
  */
 
 #include "pages/remote_catalog_page.hpp"
-#include "services/remote_catalog_browser.hpp"
+#include <falcon/drives/remote_catalog_browser.hpp>
 
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
@@ -21,7 +21,9 @@
 #include <sstream>
 #include <string>
 
-namespace falcon::desktop {
+using falcon::desktop::RemoteCatalogPage;
+
+namespace falcon::drives {
 namespace {
 
 using Json = nlohmann::json;
@@ -475,7 +477,7 @@ TEST(RemoteCatalogBrowserTest, WidgetRendersCatalogAndDisablesInstallOnBadSignat
 }
 
 } // namespace
-} // namespace falcon::desktop
+} // namespace falcon::drives
 
 int main(int argc, char** argv) {
     qputenv("QT_QPA_PLATFORM", "offscreen");

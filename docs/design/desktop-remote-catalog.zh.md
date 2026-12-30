@@ -4,11 +4,11 @@
 
 在桌面「插件市场 → 远程目录」中管理官方或自建 catalog trust root，浏览远程签名目录并以明确原因呈现兼容状态、发布者、版本、许可、权限、更新说明与安装后重启要求。目录签名失败、过期、时钟异常、发布者/密钥未获授权或密钥被撤销时，界面明确报告原因并**禁止安装**（不产生可安装条目）。
 
-本任务只覆盖**浏览、信任根管理与安装门禁展示**；实际下载、隔离区校验、原子暂存与 DLL 加载由 `PLUGCAT-003` 独立 updater 承担，因此界面上的安装按钮仅提示入口，不直接执行安装。信任根与目录 URL 由用户添加，不预置未经核验的官方根。
+本任务覆盖**浏览、信任根管理与安装门禁展示**；实际下载、隔离区校验与原子暂存由 `PLUGCAT-003` 独立 updater 承担，真实 DLL 加载由宿主完成。信任根与目录 URL 由用户添加，不预置未经核验的官方根。
 
 ## 实现结构
 
-* `apps/desktop/src/services/remote_catalog_browser.hpp/.cpp`（Qt-free 服务）
+* `libs/drives/include/falcon/drives/remote_catalog_browser.hpp` / `src/remote_catalog_browser.cpp`（Qt-free 服务，PLUGCAT-003 起由桌面与独立 updater 共用）
   * `CatalogTrustRoot` / `CatalogReleaseView` / `CatalogBrowseResult`：信任根、发布视图与状态（`Ok` / `FetchFailed` / `InvalidDocument` / `InvalidSignature` / `Expired` / `ClockAnomaly` / `UntrustedPublisher` / `RevokedKey`）。
   * `catalog_canonical_json()`：按 UTF-8 键序输出紧凑 JSON，拒绝浮点等非规范数字，与 `scripts/falcon_plugin_catalog.py` 的 `canonical_bytes()` 对齐。
   * `catalog_verify_ed25519()`：OpenSSL `EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519)` 真验签（32 字节原始公钥 + 64 字节签名）。
@@ -19,8 +19,8 @@
 
 * `apps/desktop/src/pages/remote_catalog_page.hpp`（Qt 页面）
   * 信任根列表与官方/自建添加、移除入口；URL 浏览输入；状态横幅；发布卡片逐项展示发布者、版本、许可、权限、更新说明、兼容原因与重启要求。
-  * 仅在 `result.install_allowed() && release.compatible` 时显示安装入口；签名/有效期失败时显示 `安装已禁止` 且不渲染安装按钮。
-  * 生产环境注入 `make_qt_catalog_fetch()`（`QNetworkAccessManager`，10 秒超时，仅接受 HTTP 200），测试注入内存 `FetchFn`。
+  * 仅在 `result.install_allowed() && release.compatible` 时显示安装入口（PLUGCAT-003 起弹出确认对话框并启动独立 updater）；签名/有效期失败时显示 `安装已禁止` 且不渲染安装按钮。
+  * 生产环境注入 `make_qt_catalog_fetch()`（`QNetworkAccessManager`，10 秒超时，仅接受 HTTP 200），测试注入内存 `FetchFn` 与 `InstallHandler`。
 
 * `apps/desktop/src/pages/plugin_market.hpp`：新增「远程目录」标签页，按 `QSysInfo` 与 `FALCON_VERSION_STRING` 注入当前平台/版本与 ABI 1。
 

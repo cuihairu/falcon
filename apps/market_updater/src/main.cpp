@@ -10,13 +10,16 @@
  * plugin failed.
  */
 
+#include <falcon/drives/catalog_release_installer.hpp>
 #include <falcon/drives/market_index.hpp>
 #include <falcon/drives/market_permissions.hpp>
 #include <falcon/drives/market_updater.hpp>
+#include <falcon/drives/remote_catalog_browser.hpp>
 
 #include <nlohmann/json.hpp>
 
 #include <cstdio>
+#include <ctime>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -43,6 +46,14 @@ struct Args {
     std::string url_prefix;
     std::vector<std::string> adds;  // "name=payload[@version]"
     bool yes = false;               // approve requested permissions
+    bool install_release = false;   // PLUGCAT-003 signed catalog release mode
+    bool readback = false;          // PLUGCAT-003 active version readback
+    std::string catalog;
+    std::string trust_roots;
+    std::string confirmation;
+    std::string plugin_id;
+    std::string falcon_version;
+    std::string now;
     bool help = false;
 };
 
@@ -64,7 +75,17 @@ void print_usage(std::ostream& os) {
           "  --add           name=payload_path[@version], repeatable\n"
           "  --url-prefix    Prefix for entry URLs (url = prefix + filename)\n"
           "  --out           Write the signed index here (default: stdout)\n"
-          "  -h, --help      Show this help\n";
+          "  -h, --help      Show this help\n\n"
+          "PLUGCAT-003 signed catalog release install:\n"
+          "  --install-release  Verify and install one user-confirmed drives release\n"
+          "  --catalog          Signed catalog URL or local JSON file\n"
+          "  --trust-roots      Persisted trust root store JSON\n"
+          "  --confirmation     Confirmation JSON produced by the desktop UI\n"
+          "  --falcon-version   Host Falcon version (semver)\n"
+          "  --now              ISO-8601 evaluation clock (optional)\n\n"
+          "PLUGCAT-003 active version readback:\n"
+          "  --readback         Read back installed active version and diagnostics\n"
+          "  --plugin-id        Plugin identifier\n";
 }
 
 bool parse_args(int argc, char** argv, Args& args) {
@@ -101,6 +122,22 @@ bool parse_args(int argc, char** argv, Args& args) {
             args.adds.push_back(std::move(v));
         } else if (a == "--yes") {
             args.yes = true;
+        } else if (a == "--install-release") {
+            args.install_release = true;
+        } else if (a == "--readback") {
+            args.readback = true;
+        } else if (a == "--catalog") {
+            if (!next(args.catalog)) return false;
+        } else if (a == "--trust-roots") {
+            if (!next(args.trust_roots)) return false;
+        } else if (a == "--confirmation") {
+            if (!next(args.confirmation)) return false;
+        } else if (a == "--plugin-id") {
+            if (!next(args.plugin_id)) return false;
+        } else if (a == "--falcon-version") {
+            if (!next(args.falcon_version)) return false;
+        } else if (a == "--now") {
+            if (!next(args.now)) return false;
         } else if (a == "-h" || a == "--help") {
             args.help = true;
         } else {
@@ -165,6 +202,45 @@ falcon::drives::MarketFetchFn make_fetch() {
 #endif
         return read_file(url);
     };
+}
+
+falcon::drives::CatalogFetchFn make_catalog_fetch() {
+    return [](const std::string& url,
+              std::string& body,
+              std::string& error) {
+#ifdef FALCON_HAS_CURL
+        if (is_remote(url)) {
+            body = curl_get(url);
+            if (body.empty()) {
+                error = "remote_fetch_failed";
+                return false;
+            }
+            return true;
+        }
+#endif
+        std::ifstream in(url, std::ios::binary);
+        if (!in.is_open()) {
+            error = "local_file_unreadable";
+            return false;
+        }
+        std::ostringstream ss;
+        ss << in.rdbuf();
+        body = ss.str();
+        return true;
+    };
+}
+
+std::string current_now_iso() {
+    const std::time_t now = std::time(nullptr);
+    std::tm utc{};
+#ifdef _WIN32
+    gmtime_s(&utc, &now);
+#else
+    gmtime_r(&now, &utc);
+#endif
+    char buf[32] = {};
+    std::strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &utc);
+    return std::string(buf);
 }
 
 const char* status_name(falcon::drives::ManifestStatus status) {
@@ -261,6 +337,102 @@ static int run_emit_index(const Args& args) {
     return 0;
 }
 
+/// PLUGCAT-003: independent install of one user-confirmed signed catalog release.
+static int run_install_release(const Args& args) {
+    if (args.catalog.empty() || args.trust_roots.empty() ||
+        args.plugins_dir.empty() || args.confirmation.empty()) {
+        std::fprintf(stderr,
+                     "--install-release requires --catalog, --trust-roots, "
+                     "--confirmation and --plugins-dir\n");
+        return 2;
+    }
+    std::string quarantine = args.quarantine_dir;
+    if (quarantine.empty()) quarantine = args.plugins_dir + "/.quarantine";
+    const std::string now = args.now.empty() ? current_now_iso() : args.now;
+
+    const auto fetch = make_catalog_fetch();
+    falcon::drives::RemoteCatalogBrowser browser(args.trust_roots, fetch, now);
+    std::string load_error;
+    if (!browser.load(load_error)) {
+        std::fprintf(stderr, "trust root store rejected: %s\n", load_error.c_str());
+        return 2;
+    }
+    falcon::drives::CatalogReleaseInstaller installer(
+        browser, fetch, args.plugins_dir, quarantine, now, args.falcon_version);
+
+    std::string parse_error;
+    falcon::drives::CatalogInstallConfirmation confirmation;
+    if (!falcon::drives::parse_confirmation(read_file(args.confirmation),
+                                            confirmation, parse_error)) {
+        std::fprintf(stderr, "invalid confirmation: %s\n", parse_error.c_str());
+        return 2;
+    }
+    if (confirmation.catalog_url != args.catalog) {
+        std::fprintf(stderr, "confirmation catalog differs from --catalog\n");
+        return 2;
+    }
+    std::string confirm_error;
+    if (!installer.confirm(confirmation, confirm_error)) {
+        std::fprintf(stderr, "confirmation rejected: %s\n", confirm_error.c_str());
+        return 2;
+    }
+    const auto outcome = installer.install(confirmation.confirmation_id);
+    nlohmann::json doc;
+    doc["status"] = falcon::drives::catalog_install_status_name(outcome.status);
+    doc["reason_code"] = outcome.reason_code;
+    doc["message"] = outcome.message;
+    doc["live_path"] = outcome.live_path;
+    doc["active_version"] = outcome.active_version;
+    doc["restart_required"] = outcome.restart_required;
+    doc["diagnostic_path"] = outcome.diagnostic_path;
+    const std::string text = doc.dump(2);
+    std::cout << text << "\n";
+    if (!args.json_path.empty()) {
+        std::ofstream out(args.json_path, std::ios::trunc);
+        out << text << "\n";
+    }
+    if (outcome.status == falcon::drives::CatalogInstallStatus::Ok) return 0;
+    if (outcome.status == falcon::drives::CatalogInstallStatus::CatalogRejected ||
+        outcome.status == falcon::drives::CatalogInstallStatus::ConfirmationChanged ||
+        outcome.status == falcon::drives::CatalogInstallStatus::ConfirmationRequired ||
+        outcome.status == falcon::drives::CatalogInstallStatus::IncompatibleRelease ||
+        outcome.status == falcon::drives::CatalogInstallStatus::ReleaseNotFound) {
+        return 2;
+    }
+    return 1;
+}
+
+/// PLUGCAT-003: read back the active version and failure diagnostics after restart.
+static int run_readback(const Args& args) {
+    if (args.plugin_id.empty() || args.plugins_dir.empty()) {
+        std::fprintf(stderr, "--readback requires --plugin-id and --plugins-dir\n");
+        return 2;
+    }
+    std::string quarantine = args.quarantine_dir;
+    if (quarantine.empty()) quarantine = args.plugins_dir + "/.quarantine";
+    const std::string now = args.now.empty() ? current_now_iso() : args.now;
+    falcon::drives::RemoteCatalogBrowser browser(args.trust_roots, {}, now);
+    falcon::drives::CatalogReleaseInstaller installer(
+        browser, {}, args.plugins_dir, quarantine, now, args.falcon_version);
+    std::string version;
+    std::string diagnostic;
+    const bool ok = installer.readback_active_version(args.plugin_id, {},
+                                                      version, diagnostic);
+    nlohmann::json doc;
+    doc["plugin_id"] = args.plugin_id;
+    doc["ok"] = ok;
+    doc["version"] = version;
+    doc["diagnostic"] = diagnostic;
+    doc["diagnostic_path"] = installer.diagnostic_path();
+    const std::string text = doc.dump(2);
+    std::cout << text << "\n";
+    if (!args.json_path.empty()) {
+        std::ofstream out(args.json_path, std::ios::trunc);
+        out << text << "\n";
+    }
+    return ok ? 0 : 1;
+}
+
 int main(int argc, char** argv) {
     Args args;
     if (!parse_args(argc, argv, args)) {
@@ -273,6 +445,12 @@ int main(int argc, char** argv) {
     }
     if (args.emit_index) {
         return run_emit_index(args);
+    }
+    if (args.install_release) {
+        return run_install_release(args);
+    }
+    if (args.readback) {
+        return run_readback(args);
     }
     if (args.index.empty() || args.plugins_dir.empty()) {
         std::fprintf(stderr, "--index and --plugins-dir are required\n");

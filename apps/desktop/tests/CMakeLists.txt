@@ -1170,7 +1170,6 @@ endif()
 # PLUGCAT-002 远程 catalog trust root 与签名目录浏览测试
 add_executable(falcon_desktop_remote_catalog_tests
     remote_catalog_browser_test.cpp
-    ../src/services/remote_catalog_browser.cpp
 )
 target_link_libraries(falcon_desktop_remote_catalog_tests
     PRIVATE
@@ -1179,7 +1178,7 @@ target_link_libraries(falcon_desktop_remote_catalog_tests
         Qt6::Widgets
         Qt6::Network
         nlohmann_json::nlohmann_json
-        Falcon::core
+        Falcon::drives
         OpenSSL::Crypto
         GTest::gtest
         Threads::Threads

@@ -459,8 +459,20 @@ endif()
 if(FALCON_BUILD_MARKET_UPDATER)
     add_subdirectory(apps/market_updater)
 endif()
-
 find_package(Python3 COMPONENTS Interpreter QUIET)
+if(FALCON_BUILD_TESTS AND Python3_EXECUTABLE AND TARGET falcon-market-updater)
+    add_test(NAME PLUGCAT-003.UpdaterCliSelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_catalog_release_install.py"
+                --self-test)
+    add_test(NAME PLUGCAT-003.UpdaterCliIntegration
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_catalog_release_install.py"
+                --updater $<TARGET_FILE:falcon-market-updater>)
+    set_tests_properties(PLUGCAT-003.UpdaterCliSelfTest
+                         PLUGCAT-003.UpdaterCliIntegration
+        PROPERTIES LABELS PLUGCAT-003)
+endif()
 if(Python3_Interpreter_FOUND)
     add_test(NAME ARCH026.ClientDependencyDirectionSelfTest
         COMMAND ${Python3_EXECUTABLE}

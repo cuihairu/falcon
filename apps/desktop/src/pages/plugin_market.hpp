@@ -11,6 +11,7 @@
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QMessageBox>
 #include <QNetworkAccessManager>
 #include <QSysInfo>
@@ -81,6 +82,16 @@ private:
                 const std::string trust_store =
                     plugins_dir + "/.catalog-trust-roots.json";
                 if (!network_) network_ = new QNetworkAccessManager(this);
+                QString updater_exe = app_dir + QStringLiteral("/falcon-market-updater");
+#ifdef _WIN32
+                updater_exe += QStringLiteral(".exe");
+#endif
+                if (!QFileInfo::exists(updater_exe)) {
+                    updater_exe = app_dir + QStringLiteral("/../falcon-market-updater");
+#ifdef _WIN32
+                    updater_exe += QStringLiteral(".exe");
+#endif
+                }
                 remote_catalog_page_ = new RemoteCatalogPage(
                     trust_store, desktop_catalog_platform(),
 #ifdef FALCON_VERSION_STRING
@@ -88,7 +99,9 @@ private:
 #else
                     "0.1.0",
 #endif
-                    1u, make_qt_catalog_fetch(network_), current_iso_now(), this);
+                    1u, make_qt_catalog_fetch(network_), current_iso_now(),
+                    {}, QFileInfo::exists(updater_exe) ? updater_exe.toStdString() : std::string(),
+                    this);
                 rows_->addWidget(remote_catalog_page_);
             }
             rows_->addStretch();

@@ -131,7 +131,6 @@ set(SOURCES
     src/services/secure_secret_store.cpp
     src/services/group_key_service.cpp
     src/services/market_install_service.cpp
-    src/services/remote_catalog_browser.cpp
     src/services/nas_claim_signer.cpp
     src/services/nas_task_client.cpp
     src/services/friend_transfer.cpp
