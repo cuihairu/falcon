@@ -403,5 +403,108 @@ TEST(ExecutionBackendTest, RouterRejectsInvalidDescriptorAndUnregisteredBackend)
               "session_not_found");
 }
 
+TEST(ExecutionBackendTest, CoversAllEnumNamesAndRouterCapabilityRejections) {
+    EXPECT_STREQ(execution_backend_kind_name(ExecutionBackendKind::NativeEngine),
+                 "native_engine");
+    EXPECT_STREQ(execution_backend_kind_name(ExecutionBackendKind::SystemTransferAgent),
+                 "system_transfer_agent");
+    EXPECT_STREQ(execution_backend_kind_name(ExecutionBackendKind::RemoteDaemon),
+                 "remote_daemon");
+    EXPECT_STREQ(execution_backend_kind_name(static_cast<ExecutionBackendKind>(255)),
+                 "unknown");
+
+    EXPECT_STREQ(system_agent_mode_name(SystemAgentMode::None), "none");
+    EXPECT_STREQ(system_agent_mode_name(SystemAgentMode::AppScheduled), "app_scheduled");
+    EXPECT_STREQ(system_agent_mode_name(SystemAgentMode::SystemOwned), "system_owned");
+    EXPECT_STREQ(system_agent_mode_name(static_cast<SystemAgentMode>(255)), "unknown");
+
+    EXPECT_STREQ(execution_capability_name(ExecutionCapability::Create), "create");
+    EXPECT_STREQ(execution_capability_name(ExecutionCapability::Query), "query");
+    EXPECT_STREQ(execution_capability_name(ExecutionCapability::Pause), "pause");
+    EXPECT_STREQ(execution_capability_name(ExecutionCapability::Resume), "resume");
+    EXPECT_STREQ(execution_capability_name(ExecutionCapability::Cancel), "cancel");
+    EXPECT_STREQ(execution_capability_name(ExecutionCapability::DeferredStart),
+                 "deferred_start");
+    EXPECT_STREQ(execution_capability_name(static_cast<ExecutionCapability>(255)),
+                 "unknown");
+
+    EXPECT_STREQ(execution_status_name(ExecutionStatus::Created), "created");
+    EXPECT_STREQ(execution_status_name(ExecutionStatus::Running), "running");
+    EXPECT_STREQ(execution_status_name(ExecutionStatus::Paused), "paused");
+    EXPECT_STREQ(execution_status_name(ExecutionStatus::Completed), "completed");
+    EXPECT_STREQ(execution_status_name(ExecutionStatus::Cancelled), "cancelled");
+    EXPECT_STREQ(execution_status_name(ExecutionStatus::Failed), "failed");
+    EXPECT_STREQ(execution_status_name(static_cast<ExecutionStatus>(255)), "unknown");
+
+    ExecutionBackendRouter router;
+    auto backend = std::make_shared<MockExecutionBackend>(
+        full_descriptor(ExecutionBackendKind::NativeEngine));
+    ASSERT_TRUE(router.register_backend(backend));
+    EXPECT_EQ(router.find_backend(ExecutionBackendKind::NativeEngine),
+              backend);
+    EXPECT_EQ(router.find_backend(ExecutionBackendKind::RemoteDaemon),
+              nullptr);
+    EXPECT_TRUE(router.capability(ExecutionBackendKind::NativeEngine,
+                                  ExecutionCapability::Create).allowed);
+    EXPECT_EQ(router.query(ExecutionBackendKind::RemoteDaemon, "s1").reason_code,
+              "backend_not_registered");
+    EXPECT_EQ(router.pause(ExecutionBackendKind::RemoteDaemon, "s1").reason_code,
+              "backend_not_registered");
+    EXPECT_EQ(router.resume(ExecutionBackendKind::RemoteDaemon, "s1").reason_code,
+              "backend_not_registered");
+    EXPECT_EQ(router.cancel(ExecutionBackendKind::RemoteDaemon, "s1").reason_code,
+              "backend_not_registered");
+    EXPECT_EQ(router.resume(ExecutionBackendKind::NativeEngine, "").reason_code,
+              "invalid_session");
+    EXPECT_EQ(router.pause(ExecutionBackendKind::NativeEngine, "").reason_code,
+              "invalid_session");
+    EXPECT_EQ(router.cancel(ExecutionBackendKind::NativeEngine, "").reason_code,
+              "invalid_session");
+
+    backend->deny(ExecutionCapability::Create, "create_denied");
+    backend->deny(ExecutionCapability::Query, "query_denied");
+    backend->deny(ExecutionCapability::Pause, "pause_denied");
+    backend->deny(ExecutionCapability::Cancel, "cancel_denied");
+    EXPECT_EQ(router.create(ExecutionBackendKind::NativeEngine, make_request(true))
+                  .reason_code,
+              "unsupported_capability");
+    EXPECT_EQ(router.query(ExecutionBackendKind::NativeEngine, "s1").reason_code,
+              "unsupported_capability");
+    EXPECT_EQ(router.pause(ExecutionBackendKind::NativeEngine, "s1").reason_code,
+              "unsupported_capability");
+    EXPECT_EQ(router.cancel(ExecutionBackendKind::NativeEngine, "s1").reason_code,
+              "unsupported_capability");
+
+    NativeExecutionBackend::ControlHooks hooks;
+    const auto ok_result = [](const std::string&) {
+        ExecutionBackendResult result;
+        result.ok = true;
+        return result;
+    };
+    hooks.query = ok_result;
+    hooks.pause = ok_result;
+    hooks.resume = ok_result;
+    hooks.cancel = [](const std::string&) {
+        ExecutionBackendResult result;
+        result.ok = true;
+        return result;
+    };
+    hooks.create = [](const ExecutionBackendRequest&) {
+        ExecutionBackendResult result;
+        result.ok = true;
+        return result;
+    };
+    NativeExecutionBackend native(std::move(hooks));
+    const ExecutionBackendRequest request = make_request(true);
+    EXPECT_TRUE(native.create(request).ok);
+    EXPECT_TRUE(native.query("s1").ok);
+    EXPECT_TRUE(native.pause("s1").ok);
+    EXPECT_TRUE(native.resume("s1").ok);
+    EXPECT_TRUE(native.cancel("s1").ok);
+    EXPECT_EQ(native.capability(static_cast<ExecutionCapability>(255)).allowed, false);
+    EXPECT_NE(native.capability(static_cast<ExecutionCapability>(255)).message.find("unknown"),
+              std::string::npos);
+}
+
 } // namespace
 } // namespace falcon

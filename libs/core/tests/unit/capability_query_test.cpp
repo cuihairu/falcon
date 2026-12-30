@@ -147,5 +147,28 @@ TEST(CapabilityQueryTest, TaskAuthorizationGrantsCannotElevateDisabledCapabiliti
               CapabilityLayer::Build);
 }
 
+TEST(CapabilityQueryTest, BuildGatesMediaAndSqliteAndNormalizesScheme) {
+    InstanceConfigCapabilities build;
+    build.enabled_protocols = {"http"};
+    build.media_enabled = false;
+    build.sqlite_persistence = false;
+    CapabilityPolicy policy(build, {}, false);
+
+    EXPECT_EQ(policy.build_capabilities().enabled_protocols, build.enabled_protocols);
+    EXPECT_FALSE(policy.build_capabilities().media_enabled);
+    EXPECT_STREQ(capability_layer_name(static_cast<CapabilityLayer>(999)), "unknown");
+    EXPECT_EQ(capability_for_url("@@HTTP://example.com/file"), "protocol:http");
+
+    const auto media = policy.query(CapabilityRequest{"media"});
+    EXPECT_FALSE(media.allowed);
+    EXPECT_EQ(media.denied_by, CapabilityLayer::Build);
+    EXPECT_EQ(media.reason_code, "not_compiled");
+
+    const auto sqlite = policy.query(CapabilityRequest{"persistence.sqlite"});
+    EXPECT_FALSE(sqlite.allowed);
+    EXPECT_EQ(sqlite.denied_by, CapabilityLayer::Build);
+    EXPECT_EQ(sqlite.reason_code, "not_compiled");
+}
+
 }  // namespace
 }  // namespace falcon

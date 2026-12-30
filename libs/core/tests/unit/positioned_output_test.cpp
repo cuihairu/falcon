@@ -3,11 +3,13 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <limits>
 #include <string>
+#include <vector>
 
 namespace falcon {
 namespace {
@@ -58,6 +60,19 @@ TEST_F(PositionedOutputTest, RejectsInvalidRangesWithoutChangingProgress) {
                  std::overflow_error);
     EXPECT_THROW(output.write_at(0, nullptr, 1), std::invalid_argument);
     EXPECT_EQ(output.written_bytes(), 0U);
+}
+
+TEST_F(PositionedOutputTest, VectorOverloadWritesBytesAtOffset) {
+    {
+        PositionedOutput output(path_);
+        const std::vector<std::uint8_t> bytes = {'W', 'X', 'Y', 'Z'};
+        output.write_at(2, bytes);
+        EXPECT_EQ(output.written_bytes(), 4U);
+    }
+
+    std::ifstream input(path_, std::ios::binary);
+    const std::string contents((std::istreambuf_iterator<char>(input)), {});
+    EXPECT_EQ(contents.substr(0, 6), "..WXYZ");
 }
 
 } // namespace

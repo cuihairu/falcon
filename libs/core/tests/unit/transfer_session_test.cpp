@@ -1,7 +1,12 @@
 #include <falcon/transfer_session.hpp>
 
+#if FALCON_FAILURE_INJECTION
+#include <falcon/detail/injection.hpp>
+#endif
+
 #include <gtest/gtest.h>
 
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -128,6 +133,47 @@ TEST(TransferSessionTest, EventGateRejectsAnotherAttemptAndKeepsConcurrentDelive
     first.join();
     second.join();
     EXPECT_EQ(delivered, (std::vector<std::uint64_t>{1, 2}));
+}
+
+TEST(TransferSessionTest, GateClearsTerminalFlagOnDeferredRejectAndRecoversAfterThrow) {
+    const TaskKey key{"node-a", 81};
+    int accept_calls = 0;
+    bool throw_once = true;
+    std::vector<std::uint64_t> delivered;
+    TransferEventGate gate(key, 3, [&](const TransferEvent& event) {
+        if (throw_once) {
+            throw_once = false;
+            throw std::runtime_error("host callback failed");
+        }
+        delivered.push_back(event.sequence);
+    }, [&](const TransferEvent&) {
+        // Accept on admission; reject the same terminal event during drain.
+        return ++accept_calls != 2;
+    });
+
+    TransferEventEmitter emitter(key, 3, gate);
+    // The second call to accept_ rejects the terminal event during drain.
+    EXPECT_TRUE(emitter.emit(TransferEventKind::Completed, 8, 8));
+    EXPECT_TRUE(delivered.empty());
+    EXPECT_EQ(accept_calls, 2);
+
+    // Next progress event is admitted and its forwarding failure is rethrown,
+    // but the gate resets dispatching_ so later events are still delivered.
+    EXPECT_THROW(emitter.emit(TransferEventKind::Progress, 4, 8, 1),
+                 std::runtime_error);
+    EXPECT_TRUE(emitter.emit(TransferEventKind::Completed, 8, 8));
+    EXPECT_EQ(delivered, (std::vector<std::uint64_t>{3}));
+
+    MemoryTransferSession session(TransferSessionParameters{});
+    EXPECT_FALSE(session.capabilities().per_flow_budget);
+
+#if FALCON_FAILURE_INJECTION
+    TransferWriteBarrier barrier;
+    int commits = 0;
+    falcon::detail::ScopedInjection delay(falcon::detail::InjectPoint::TransferWriteDelay);
+    EXPECT_TRUE(barrier.write([&] { ++commits; }));
+    EXPECT_EQ(commits, 1);
+#endif
 }
 
 } // namespace

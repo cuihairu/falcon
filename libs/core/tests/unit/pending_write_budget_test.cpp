@@ -47,3 +47,25 @@ TEST(PendingWriteBudgetTest, OversizedCancelledAndTimedOutRequestsUseNoBytes)
     EXPECT_EQ(budget.used_bytes(), 0u);
     EXPECT_EQ(budget.peak_bytes(), 0u);
 }
+
+TEST(PendingWriteBudgetTest, ReservationMoveAssignmentAndInvalidLimits)
+{
+    EXPECT_THROW(falcon::PendingWriteBudget(0, 0), std::invalid_argument);
+    EXPECT_THROW(falcon::PendingWriteBudget(16, 16), std::invalid_argument);
+
+    falcon::PendingWriteBudget budget(100, 40);
+    auto first = budget.reserve(60, 10ms);
+    auto second = budget.reserve(40, 10ms);
+    ASSERT_TRUE(first);
+    ASSERT_TRUE(second);
+    EXPECT_TRUE(static_cast<bool>(*first));
+    EXPECT_EQ(budget.used_bytes(), 100u);
+    EXPECT_TRUE(budget.reads_paused());
+
+    *first = std::move(*second);
+    EXPECT_FALSE(static_cast<bool>(*second));
+    EXPECT_EQ(budget.used_bytes(), 40u);
+    EXPECT_FALSE(budget.reads_paused());
+    first->reset();
+    EXPECT_EQ(budget.used_bytes(), 0u);
+}

@@ -9,8 +9,11 @@
 
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <set>
+#include <sstream>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -60,6 +63,43 @@ bool bootstrap(falcon::DeveloperConsole& console, const std::string& org,
                std::string& error) {
     return console.bootstrap(member("owner-1", org, falcon::ConsoleRole::Owner),
                              org, 100u, error);
+}
+
+std::string hex_text(const std::string& raw) {
+    static constexpr char kDigits[] = "0123456789abcdef";
+    std::string out;
+    for (unsigned char c : raw) {
+        out.push_back(kDigits[c >> 4]);
+        out.push_back(kDigits[c & 0x0f]);
+    }
+    return out;
+}
+
+std::string hex64(std::uint64_t value) {
+    std::ostringstream out;
+    out << std::hex << std::setw(16) << std::setfill('0') << value;
+    return out.str();
+}
+
+std::uint64_t fnv1a(const std::string& text) {
+    std::uint64_t hash = 14695981039346656037ULL;
+    for (unsigned char c : text) {
+        hash ^= c;
+        hash *= 1099511628211ULL;
+    }
+    return hash;
+}
+
+void append_journal_line(const std::string& path, std::uint64_t sequence,
+                         const std::string& kind, const std::string& org,
+                         const std::string& actor, const std::string& target,
+                         const std::string& detail) {
+    const std::string body =
+        "V1|" + hex64(sequence) + "|" + hex_text(kind) + "|" + hex_text(org) +
+        "|" + hex_text(actor) + "|" + hex_text(target) + "|" +
+        hex_text(detail) + "|" + hex64(100u + sequence);
+    std::ofstream out(path, std::ios::binary | std::ios::app);
+    out << body << "|" << hex64(fnv1a(body)) << "\n";
 }
 
 } // namespace
@@ -339,4 +379,118 @@ TEST(DeveloperConsoleTest, AuditEventsReplayedInSequence) {
     EXPECT_EQ(events[0].sequence, 1u);
     EXPECT_EQ(events[2].sequence, 3u);
     EXPECT_EQ(events[2].reason_code, "ok");
+}
+
+TEST(DeveloperConsoleTest, EnumNamesAndActorAuthorizationErrors) {
+    EXPECT_EQ(falcon::console_role_name(falcon::ConsoleRole::Owner), "owner");
+    EXPECT_EQ(falcon::console_role_name(falcon::ConsoleRole::Admin), "admin");
+    EXPECT_EQ(falcon::console_role_name(falcon::ConsoleRole::Viewer), "viewer");
+    EXPECT_EQ(falcon::console_role_name(static_cast<falcon::ConsoleRole>(255)), "unknown");
+    EXPECT_EQ(falcon::console_status_name(falcon::ConsoleStatus::Active), "active");
+    EXPECT_EQ(falcon::console_status_name(falcon::ConsoleStatus::Disabled), "disabled");
+
+    ConsoleFixture f("actor-errors");
+    falcon::DeveloperConsole console(f.path());
+    std::string error;
+    EXPECT_FALSE(console.upsert_scope(scope("content:read", "content:read"),
+                                      "ghost", "org-a", 110u, error));
+    EXPECT_EQ(error, "unknown_actor");
+    ASSERT_TRUE(bootstrap(console, "org-a", error));
+    EXPECT_EQ(console.find_scope("missing"), nullptr);
+    ASSERT_TRUE(console.upsert_scope(scope("content:read", "content:read"),
+                                     "owner-1", "org-a", 110u, error));
+    ASSERT_TRUE(console.add_member(member("viewer-1", "org-a",
+                                          falcon::ConsoleRole::Viewer),
+                                   "owner-1", "org-a", 115u, error));
+    ASSERT_TRUE(console.set_member_status("viewer-1", "org-a",
+                                          falcon::ConsoleStatus::Disabled,
+                                          "owner-1", "org-a", 116u, error));
+    EXPECT_FALSE(console.upsert_scope(scope("content:write", "content:write"),
+                                      "viewer-1", "org-a", 117u, error));
+    EXPECT_EQ(error, "actor_disabled");
+}
+
+TEST(DeveloperConsoleTest, PublicApiRejectsInvalidTargetsAndScopeStates) {
+    ConsoleFixture f("api-errors");
+    falcon::DeveloperConsole console(f.path());
+    std::string error;
+    falcon::ConsoleMember bad_owner = member("owner-1", "org-a",
+                                             falcon::ConsoleRole::Viewer);
+    EXPECT_FALSE(console.bootstrap(bad_owner, "org-a", 100u, error));
+    EXPECT_EQ(error, "invalid_bootstrap_owner");
+    ASSERT_TRUE(bootstrap(console, "org-a", error));
+
+    auto bad_scope = scope("", "content:read");
+    EXPECT_FALSE(console.upsert_scope(bad_scope, "owner-1", "org-a", 105u, error));
+    EXPECT_EQ(error, "invalid_scope");
+    ASSERT_TRUE(console.upsert_scope(scope("content:read", "content:read"),
+                                     "owner-1", "org-a", 110u, error));
+    ASSERT_TRUE(console.create_app(app("app-1", "org-a", {"content:read"}),
+                                   "owner-1", "org-a", 120u, error));
+    ASSERT_TRUE(console.add_member(member("viewer-1", "org-a",
+                                          falcon::ConsoleRole::Viewer),
+                                   "owner-1", "org-a", 125u, error));
+    EXPECT_FALSE(console.add_member(member("viewer-1", "org-a",
+                                           falcon::ConsoleRole::Viewer),
+                                    "owner-1", "org-a", 126u, error));
+    EXPECT_EQ(error, "duplicate_member");
+
+    EXPECT_FALSE(console.grant_member_scope("ghost", "app-1", "content:read",
+                                            "owner-1", "org-a", 130u, error));
+    EXPECT_EQ(error, "unknown_member");
+    EXPECT_FALSE(console.grant_member_scope("viewer-1", "missing", "content:read",
+                                            "owner-1", "org-a", 130u, error));
+    EXPECT_EQ(error, "unknown_or_disabled_app");
+    EXPECT_FALSE(console.grant_member_scope("viewer-1", "app-1", "scope:other",
+                                            "owner-1", "org-a", 130u, error));
+    EXPECT_EQ(error, "scope_not_allowed_for_app");
+    EXPECT_FALSE(console.revoke_member_scope("ghost", "app-1", "content:read",
+                                             "owner-1", "org-a", 130u, error));
+    EXPECT_EQ(error, "unknown_member");
+
+    falcon::ConsoleGrantSpec spec;
+    EXPECT_FALSE(console.issue_grant_spec("viewer-1", "app-1", "scope:other",
+                                          60u, "owner-1", "org-a", 140u,
+                                          spec, error));
+    EXPECT_EQ(error, "unknown_scope");
+    auto disabled_scope = scope("content:read", "content:read");
+    disabled_scope.status = falcon::ConsoleStatus::Disabled;
+    ASSERT_TRUE(console.upsert_scope(disabled_scope,
+                                     "owner-1", "org-a", 141u, error));
+    EXPECT_FALSE(console.issue_grant_spec("viewer-1", "app-1", "content:read",
+                                          60u, "owner-1", "org-a", 143u,
+                                          spec, error));
+    EXPECT_EQ(error, "scope_disabled");
+}
+
+TEST(DeveloperConsoleTest, JournalReplayRejectsMalformedEvents) {
+    struct Case {
+        std::string kind;
+        std::string detail;
+    };
+    const std::vector<Case> invalid_events = {
+        {"BOOTSTRAP", "zz|owner|active"},
+        {"BOOTSTRAP", "|owner|active"},
+        {"SCOPE_UPSERT", "61|62|0000000000000001|active|disabled"},
+        {"APP_CREATE", "zz|0000000000000001|"},
+        {"APP_STATUS", "disabled"},
+        {"APP_SCOPES", "zz"},
+        {"MEMBER_ADD", "zz|viewer|active"},
+        {"MEMBER_ROLE", "viewer"},
+        {"MEMBER_STATUS", "disabled"},
+        {"MEMBER_GRANT", "zz|zz"},
+        {"MEMBER_REVOKE", "zz|zz"},
+        {"UNKNOWN_EVENT", ""},
+    };
+    int index = 0;
+    for (const auto& item : invalid_events) {
+        ConsoleFixture f("replay-" + std::to_string(index++));
+        append_journal_line((f.dir / "developer-console.journal").string(),
+                            1u, item.kind, "org-a", "owner-1", "target-1",
+                            item.detail);
+        falcon::DeveloperConsole console(f.path());
+        EXPECT_GT(console.torn_tail_bytes(), 0u) << item.kind;
+        EXPECT_TRUE(console.audit_events().empty()) << item.kind;
+        EXPECT_EQ(console.audit_events().size(), 0u);
+    }
 }

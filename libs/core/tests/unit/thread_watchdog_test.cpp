@@ -2,9 +2,17 @@
 
 #include <falcon/thread_watchdog.hpp>
 
+#include <atomic>
 #include <chrono>
+#include <future>
 #include <string>
+#include <thread>
 #include <vector>
+
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 
 using namespace std::chrono_literals;
 
@@ -111,6 +119,27 @@ TEST(ThreadWatchdogTest, ResetBaselineDropsPendingStallEvent) {
     watchdog.heartbeat();
     EXPECT_TRUE(watchdog.take_events().empty());
     watchdog.stop();
+}
+
+TEST(ThreadWatchdogTest, DefaultStackSamplerHandlesInvalidAndLiveThreadIds) {
+    EXPECT_TRUE(falcon::default_thread_stack_sampler(0).empty());
+
+#ifdef _WIN32
+    std::promise<void> ready;
+    std::atomic<bool> release{false};
+    std::thread worker([&] {
+        ready.set_value();
+        while (!release.load()) std::this_thread::sleep_for(1ms);
+    });
+    ready.get_future().wait();
+    const auto native_id = static_cast<std::uint64_t>(
+        ::GetThreadId(worker.native_handle()));
+    const auto frames = falcon::default_thread_stack_sampler(native_id);
+    EXPECT_NO_THROW(falcon::default_thread_stack_sampler(native_id));
+    release.store(true);
+    worker.join();
+    EXPECT_FALSE(frames.empty());
+#endif
 }
 
 TEST(ThemeSwitchTimerTest, RecordsPaletteAndStylesheetStages) {

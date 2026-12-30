@@ -319,5 +319,102 @@ TEST(DownloadTargetTest, AbortPreservesExistingTargetAndMissingAuthorityDenies) 
               "host_authority_required");
 }
 
+class ConfigurableAuthority final : public ITargetAuthority {
+public:
+    TargetCapabilities caps{true, true, true};
+    bool allow_authorize = true;
+    std::filesystem::path staged;
+    [[nodiscard]] bool authorize(const DownloadTarget&, std::string& reason) const override {
+        if (!allow_authorize) { reason = "denied_by_policy"; return false; }
+        return true;
+    }
+    [[nodiscard]] TargetCapabilities capabilities(const DownloadTarget&) const override {
+        return caps;
+    }
+    [[nodiscard]] std::filesystem::path staging_path(
+        const DownloadTarget&, const std::filesystem::path& root) const override {
+        return staged.empty() ? root / "custom.part" : staged;
+    }
+    DownloadPublishResult publish(const std::filesystem::path&,
+                                  const DownloadTarget&) override {
+        return {true, "published", ""};
+    }
+};
+
+TEST(DownloadTargetTest, KindNamesIdentityAndDefaultAuthorityRejections) {
+    EXPECT_STREQ(download_target_kind_name(DownloadTargetKind::FilePath), "file_path");
+    EXPECT_STREQ(download_target_kind_name(DownloadTargetKind::AuthorizedUri), "authorized_uri");
+    EXPECT_STREQ(download_target_kind_name(DownloadTargetKind::FileDescriptor), "file_descriptor");
+    EXPECT_STREQ(download_target_kind_name(static_cast<DownloadTargetKind>(255)), "unknown");
+
+    DefaultTargetAuthority authority;
+    std::string reason;
+    DownloadTarget empty_path;
+    empty_path.kind = DownloadTargetKind::FilePath;
+    EXPECT_FALSE(authority.authorize(empty_path, reason));
+    EXPECT_EQ(reason, "empty_target_path");
+    DownloadTarget unknown_target;
+    unknown_target.kind = static_cast<DownloadTargetKind>(255);
+    EXPECT_FALSE(authority.authorize(unknown_target, reason));
+    EXPECT_EQ(reason, "unknown_target_kind");
+    const auto unknown_caps = authority.capabilities(unknown_target);
+    EXPECT_FALSE(unknown_caps.random_write);
+    EXPECT_FALSE(unknown_caps.seekable);
+    EXPECT_TRUE(unknown_caps.stage_and_publish);
+
+    DownloadTarget uri_target;
+    uri_target.kind = DownloadTargetKind::AuthorizedUri;
+    uri_target.uri = "content://downloads/1";
+    uri_target.authorization_token = "token-a";
+    EXPECT_FALSE(authority.authorize(uri_target, reason));
+    EXPECT_EQ(reason, "host_authority_required");
+    const auto uri_stage = authority.staging_path(uri_target, "/tmp/stage");
+    EXPECT_NE(uri_stage.filename().string().find(".part"), std::string::npos);
+
+    DownloadTarget fd_target;
+    fd_target.kind = DownloadTargetKind::FileDescriptor;
+    fd_target.file_descriptor = 42;
+    fd_target.authorization_token = "token-b";
+    EXPECT_FALSE(authority.authorize(fd_target, reason));
+    EXPECT_EQ(reason, "host_authority_required");
+    EXPECT_NE(authority.staging_path(fd_target, "/tmp/stage"), uri_stage);
+    EXPECT_FALSE(authority.publish("/tmp/stage/f.part", uri_target).ok);
+    EXPECT_EQ(authority.publish("/tmp/stage/f.part", uri_target).reason_code,
+              "host_authority_required");
+}
+
+TEST(DownloadTargetTest, FactoryRejectsInvalidAuthorityCapabilitiesAndStagingRoot) {
+    TempRoot tmp("factory-errors");
+    DownloadTarget target;
+    target.kind = DownloadTargetKind::FilePath;
+    target.path = tmp.path / "final.bin";
+
+    EXPECT_EQ(make_download_target_sink(target, nullptr, tmp.path / "stage").reason_code,
+              "missing_authority");
+
+    auto authority = std::make_shared<ConfigurableAuthority>();
+    authority->allow_authorize = false;
+    EXPECT_EQ(make_download_target_sink(target, authority, tmp.path / "stage").reason_code,
+              "denied_by_policy");
+    authority->allow_authorize = true;
+
+    authority->caps = {false, false, false};
+    EXPECT_EQ(make_download_target_sink(target, authority, tmp.path / "stage").reason_code,
+              "staging_unsupported");
+    authority->caps = {true, false, true};
+    EXPECT_EQ(make_download_target_sink(target, authority, tmp.path / "stage").reason_code,
+              "inconsistent_capabilities");
+    authority->caps = {true, true, true};
+
+    const std::filesystem::path blocked_root = tmp.path / "file-not-dir";
+    { std::ofstream out(blocked_root); out << "x"; }
+    EXPECT_EQ(make_download_target_sink(target, authority, blocked_root / "stage").reason_code,
+              "staging_dir_failed");
+    authority->staged = "";
+    const auto valid = make_download_target_sink(target, authority, tmp.path / "stage");
+    EXPECT_NE(valid.sink, nullptr);
+    EXPECT_TRUE(valid.reason_code.empty());
+}
+
 } // namespace
 } // namespace falcon

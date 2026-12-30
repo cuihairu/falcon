@@ -226,7 +226,7 @@ target_link_libraries(falcon_data_flow_budget_tests PRIVATE falcon_core GTest::g
 add_test_compile_options(falcon_data_flow_budget_tests)
 add_test_includes(falcon_data_flow_budget_tests)
 gtest_discover_tests(falcon_data_flow_budget_tests
-    TEST_FILTER "DataFlowBudgetTest.Enforces*:DataFlowBudgetTest.Cancellation*:DataFlowBudgetTest.Invalid*"
+    TEST_FILTER "DataFlowBudgetTest.Enforces*:DataFlowBudgetTest.Cancellation*:DataFlowBudgetTest.Invalid*:DataFlowBudgetTest.Rejects*:DataFlowBudgetTest.LeaseMove*:DataFlowBudgetTest.Timeout*"
     PROPERTIES LABELS DLC-050)
 
 add_executable(falcon_data_flow_fairness_tests

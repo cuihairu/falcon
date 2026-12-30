@@ -77,5 +77,13 @@ TEST(SessionRolesTest, IndividualRoleIsolationAndDownloadDisabled) {
               1u);
 }
 
+TEST(SessionRolesTest, UnknownRoleFallsBackToUnknownNameAndCapability) {
+    const auto invalid = static_cast<SessionRole>(99);
+    EXPECT_STREQ(session_role_name(invalid), "unknown");
+    EXPECT_EQ(session_role_capability(invalid), "role.unknown");
+    EXPECT_STREQ(session_role_name(SessionRole::Discovery), "discovery");
+    EXPECT_STREQ(session_role_name(SessionRole::Upload), "upload");
+}
+
 }  // namespace
 }  // namespace falcon

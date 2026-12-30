@@ -42,6 +42,8 @@ TEST_F(OutputReservationTest, ExclusiveReservationPreservesExistingFinalFile) {
 
     auto first = OutputReservation::acquire(final_path.string(), true);
     ASSERT_NE(first, nullptr);
+    EXPECT_EQ(first->final_path(), final_path.string());
+    EXPECT_EQ(first->temporary_path(), final_path.string() + ".falcon.tmp");
     EXPECT_TRUE(std::filesystem::is_regular_file(first->temporary_path()));
     EXPECT_THROW(OutputReservation::acquire(final_path.string(), true), FileIOException);
 
@@ -103,6 +105,21 @@ TEST_F(OutputReservationTest, SkipsTempPrecreateWhenCommitIntentPending) {
         EXPECT_FALSE(std::filesystem::exists(target + ".falcon.tmp"));
     }
     EXPECT_FALSE(std::filesystem::exists(target + ".falcon.tmp"));
+}
+
+TEST_F(OutputReservationTest, RejectsInvalidDirectoryAndNonRegularFinalPath) {
+    const auto missing_dir = (directory_ / "does-not-exist" / "target.bin").string();
+    EXPECT_THROW(OutputReservation::acquire(missing_dir, false), FileIOException);
+
+    const auto directory_target = (directory_ / "directory-as-file").string();
+    std::filesystem::create_directories(directory_target);
+    EXPECT_THROW(OutputReservation::acquire(directory_target, true), FileIOException);
+}
+
+TEST_F(OutputReservationTest, RejectsTemporaryPathThatCannotBeCreated) {
+    const auto target = (directory_ / "conflicting-temp.bin").string();
+    std::filesystem::create_directories(target + ".falcon.tmp");
+    EXPECT_THROW(OutputReservation::acquire(target, false), FileIOException);
 }
 }  // namespace
 }  // namespace falcon

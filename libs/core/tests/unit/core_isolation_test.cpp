@@ -5,6 +5,10 @@
 #include <falcon/exceptions.hpp>
 #include <falcon/protocol_registry.hpp>
 
+#if FALCON_FAILURE_INJECTION
+#include <falcon/detail/injection.hpp>
+#endif
+
 #include <gtest/gtest.h>
 
 TEST(CoreIsolationTest, ProtocolRegistryWorksWithoutProtocols) {
@@ -62,4 +66,30 @@ TEST(CoreIsolationTest, ProtocolRegistrySupportsManualRegistration) {
 TEST(CoreIsolationTest, DownloadEngineStartsWithEmptyRegistryWithoutProtocols) {
     falcon::DownloadEngine engine;
     EXPECT_TRUE(engine.get_supported_protocols().empty());
+
+    // With no capability policy installed, capability checks are permissive.
+    EXPECT_EQ(engine.capability_policy(), nullptr);
+    const auto decision = engine.query_capability({"protocol:http"});
+    EXPECT_TRUE(decision.allowed);
+    EXPECT_EQ(decision.reason_code, "allowed");
+    EXPECT_EQ(decision.message, "no capability policy installed");
+    EXPECT_STREQ(falcon::to_string(static_cast<falcon::TaskPriority>(99)), "Unknown");
+    EXPECT_STREQ(falcon::TaskCancelledException().what(), "Task was cancelled");
 }
+
+#if FALCON_FAILURE_INJECTION
+TEST(CoreIsolationTest, InjectionHitCountTracksInjectedFailures) {
+    using falcon::detail::InjectPoint;
+    using falcon::detail::ScopedInjection;
+    using falcon::detail::inject_failure;
+    using falcon::detail::injection_hit_count;
+
+    const auto before = injection_hit_count(InjectPoint::OutputCommitFlush);
+    {
+        ScopedInjection injection(InjectPoint::OutputCommitFlush);
+        EXPECT_TRUE(inject_failure(InjectPoint::OutputCommitFlush));
+    }
+    EXPECT_FALSE(inject_failure(InjectPoint::OutputCommitFlush));
+    EXPECT_EQ(injection_hit_count(InjectPoint::OutputCommitFlush), before + 1);
+}
+#endif

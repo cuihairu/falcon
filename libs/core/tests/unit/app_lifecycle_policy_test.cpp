@@ -216,5 +216,69 @@ TEST(AppLifecyclePolicyTest, CheckpointUpdatesRejectStaleGeneration) {
     EXPECT_EQ(records[0].generation, 3u);
 }
 
+class FailingSaveHostTaskStore final : public IHostTaskStore {
+public:
+    [[nodiscard]] const char* backend_name() const noexcept override {
+        return "failing-save";
+    }
+    bool load(std::vector<HostTaskRecord>& out, std::string& error) override {
+        return inner_.load(out, error);
+    }
+    bool save(const HostTaskRecord&, std::string& error) override {
+        error = "disk_full";
+        return false;
+    }
+    bool erase(TaskId task_id, std::string& error) override {
+        return inner_.erase(task_id, error);
+    }
+    bool flush_durable(std::string& error) override {
+        return inner_.flush_durable(error);
+    }
+    MemoryHostTaskStore inner_;
+};
+
+TEST(AppLifecyclePolicyTest, EnumNamesAndUserResumeRestorePendingState) {
+    EXPECT_STREQ(app_lifecycle_state_name(AppLifecycleState::Foreground), "foreground");
+    EXPECT_STREQ(app_lifecycle_state_name(AppLifecycleState::Background), "background");
+    EXPECT_STREQ(app_lifecycle_state_name(AppLifecycleState::ExecutionBudgetExpired),
+                 "execution_budget_expired");
+    EXPECT_STREQ(app_lifecycle_state_name(AppLifecycleState::ProcessTerminated),
+                 "process_terminated");
+    EXPECT_STREQ(app_lifecycle_state_name(static_cast<AppLifecycleState>(255)), "unknown");
+
+    EXPECT_STREQ(lifecycle_action_name(LifecycleAction::Continue), "continue");
+    EXPECT_STREQ(lifecycle_action_name(LifecycleAction::SaveCheckpoint), "save_checkpoint");
+    EXPECT_STREQ(lifecycle_action_name(LifecycleAction::PauseAndCheckpoint),
+                 "pause_and_checkpoint");
+    EXPECT_STREQ(lifecycle_action_name(LifecycleAction::Resume), "resume");
+    EXPECT_STREQ(lifecycle_action_name(LifecycleAction::SuspendForSystemOwnership),
+                 "suspend_for_system_ownership");
+    EXPECT_STREQ(lifecycle_action_name(LifecycleAction::Skip), "skip");
+    EXPECT_STREQ(lifecycle_action_name(static_cast<LifecycleAction>(255)), "unknown");
+
+    MemoryHostTaskStore store;
+    ExternalTaskLinkStore links(TempJournal("resume").path);
+    AppLifecycleController controller(store, links);
+    seed_active(store, 110);
+    controller.mark_user_paused(110);
+    EXPECT_TRUE(controller.is_user_paused(110));
+    controller.mark_user_resumed(110);
+    EXPECT_FALSE(controller.is_user_paused(110));
+
+    std::string error;
+    std::vector<HostTaskRecord> records;
+    ASSERT_TRUE(store.load(records, error));
+    ASSERT_EQ(records.size(), 1u);
+    EXPECT_EQ(records[0].checkpoint.status, TaskStatus::Pending);
+    EXPECT_FALSE(records[0].user_paused);
+    EXPECT_TRUE(records[0].run_requested);
+    EXPECT_EQ(records[0].revision, 3u);
+
+    FailingSaveHostTaskStore failing;
+    AppLifecycleController failing_controller(failing, links);
+    EXPECT_FALSE(failing_controller.update_checkpoint(111, 128, 1, error));
+    EXPECT_EQ(error, "disk_full");
+}
+
 } // namespace
 } // namespace falcon

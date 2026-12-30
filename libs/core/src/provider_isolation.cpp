@@ -510,14 +510,35 @@ void ProviderIpcHost::Impl::kill_and_cleanup() {
     if (running) {
 #if defined(_WIN32)
         if (child_process != nullptr) {
-            TerminateProcess(child_process, 1u);
-            WaitForSingleObject(child_process, 2000u);
+            // Request a graceful exit so the child can flush state before
+            // falling back to forced termination.
+            const std::string frame = encode_ipc_frame(1u, kIpcShutdown, 0u, "");
+            DWORD written = 0;
+            WriteFile(pipe_to_child, frame.data(),
+                      static_cast<DWORD>(frame.size()), &written, nullptr);
+            if (WaitForSingleObject(child_process, 500u) == WAIT_TIMEOUT) {
+                TerminateProcess(child_process, 1u);
+                WaitForSingleObject(child_process, 2000u);
+            }
         }
 #else
         if (child_pid > 0) {
-            ::kill(child_pid, SIGKILL);
-            int status = 0;
-            ::waitpid(child_pid, &status, 0);
+            const std::string frame = encode_ipc_frame(1u, kIpcShutdown, 0u, "");
+            (void)::write(pipe_to_child, frame.data(), frame.size());
+            bool exited = false;
+            for (int i = 0; i < 50; ++i) {
+                int status = 0;
+                if (::waitpid(child_pid, &status, WNOHANG) == child_pid) {
+                    exited = true;
+                    break;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            if (!exited) {
+                ::kill(child_pid, SIGKILL);
+                int status = 0;
+                ::waitpid(child_pid, &status, 0);
+            }
             child_pid = -1;
         }
 #endif

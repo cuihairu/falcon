@@ -241,5 +241,71 @@ TEST(SdkContractSuiteTest, ValidationRejectsDuplicatePlatformCasePairs) {
     EXPECT_EQ(error, "duplicate_result");
 }
 
+TEST(SdkContractSuiteTest, ParserCoversEscapesUnicodeNumbersAndMalformedInputs) {
+    std::string error;
+    SdkContractMatrix empty;
+    const std::string base = empty.export_json();
+    const std::string results_marker = "\"results\": [";
+    const std::size_t at = base.find(results_marker);
+    ASSERT_NE(at, std::string::npos);
+    const std::string prefix = base.substr(0u, at);
+
+    auto with_results = [&](const std::string& results) {
+        return prefix + "\"results\": " + results + "\n}\n";
+    };
+
+    const std::string escaped =
+        "{\"platform\": \"android\", \"case_id\": \"MOB017.STALE_EVENTS\", "
+        "\"status\": \"unsupported\", "
+        "\"reason_code\": \"A\\u00e9\\u4E2d\\uD83D\\uDE00\\t\\n\\r\\b\\f\\\"\\\\\\/\"}";
+    EXPECT_TRUE(validate_sdk_contract_json(with_results("[" + escaped + "]"), error))
+        << error;
+
+    // Cover empty containers, booleans, null and numeric grammar in JSON.
+    // Unknown root fields reach check_allowed_keys only after successful parsing.
+    EXPECT_FALSE(validate_sdk_contract_json(
+        prefix + "\"results\": [], \"extra_empty\": {}, \"extra_bool\": true,"
+        " \"extra_false\": false, \"extra_null\": null,"
+        " \"extra_num\": -12.5e+2\n}\n", error));
+    EXPECT_EQ(error, "unknown_field:extra_bool");
+    EXPECT_FALSE(validate_sdk_contract_json(
+        prefix + "\"results\": [], \"bad_num\": 01\n}\n", error));
+    EXPECT_FALSE(validate_sdk_contract_json(
+        prefix + "\"results\": [], \"bad_num\": 1.\n}\n", error));
+    EXPECT_FALSE(validate_sdk_contract_json(
+        prefix + "\"results\": [], \"bad_num\": 1e\n}\n", error));
+    EXPECT_FALSE(validate_sdk_contract_json(
+        prefix + "\"results\": [], \"bad_num\": -\n}\n", error));
+    EXPECT_FALSE(validate_sdk_contract_json("[]", error));
+    EXPECT_EQ(error, "root_must_be_object");
+
+    const std::vector<std::string> malformed = {
+        "{\"a\" 1}",
+        "{\"a\":}",
+        "{\"a\": 1,}",
+        "{\"a\": 1 \"b\": 2}",
+        "{\"a\": [1,}",
+        "{\"a\": [1 2]}",
+        "{\"a\": \"raw\nnewline\"}",
+        "{\"a\": \"\\x\"}",
+        "{\"a\": \"\\u12\"}",
+        "{\"a\": \"\\uZZZZ\"}",
+        "{\"a\": \"\\uD800\"}",
+        "{\"a\": \"\\uDC00\"}",
+        "{\"a\": \"\\uD800\\u0041\"}",
+        "{\"a\": \"\\uD800\\uDC00",
+        "{\"a\": \"unterminated",
+        "{\"a\": \"\\",
+        "tru",
+        "fals",
+        "nul",
+        "@",
+    };
+    for (const auto& input : malformed) {
+        EXPECT_FALSE(validate_sdk_contract_json(input, error)) << input;
+        EXPECT_FALSE(error.empty()) << input;
+    }
+}
+
 } // namespace
 } // namespace falcon

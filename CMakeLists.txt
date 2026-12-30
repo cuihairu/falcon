@@ -6,42 +6,42 @@ project(Falcon
     LANGUAGES CXX
 )
 
-# Windows 资源编译（falcon-desktop 的 app.rc：图标 + VERSIONINFO）。
-# 不启用 RC 时 .rc 源文件被静默忽略——nightly exe PE 解析实证零资源段
-# （图标与版本信息均未编入），此行是接线真正生效的前提。
+# Windows resource compilation (falcon-desktop app.rc: icon + VERSIONINFO).
+# Without RC enabled, .rc sources are silently ignored and the nightly exe PE
+# has no resource section (neither icon nor version info embedded).
 if(WIN32)
     enable_language(RC)
 endif()
 
 # ============================================================================
-# 全局设置
+# Global settings
 # ============================================================================
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# 输出目录
+# Output directories
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 
-# 使 IDE 支持文件夹组织
+# Enable folder organization in IDEs
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
 # ============================================================================
-# 用户可配置选项
+# User-configurable options
 # ============================================================================
 
-# 构建选项
+# Build options
 option(FALCON_BUILD_TESTS "Build tests" ON)
 option(FALCON_BUILD_EXAMPLES "Build examples" ON)
 option(FALCON_BUILD_CLI "Build CLI tool" ON)
 option(FALCON_BUILD_DAEMON "Build daemon service" ON)
 option(FALCON_BUILD_MARKET_UPDATER "Build standalone market updater" ON)
-# Swarm 目录服务器（P2SP 网络，docs/developer/p2sp-network.md §12 阶段 0）。
-# 依赖 FALCON_BUILD_DAEMON=ON（复用 daemon 包的 falcon_ws_protocol /
-# falcon_daemon_core）；缺 nlohmann_json 或 OpenSSL 时整包优雅跳过
+# Swarm rendezvous service (P2SP network, docs/developer/p2sp-network.md section 12 phase 0).
+# Requires FALCON_BUILD_DAEMON=ON (reuses falcon_ws_protocol and falcon_daemon_core
+# from the daemon package); gracefully skipped when nlohmann_json or OpenSSL is missing.
 option(FALCON_BUILD_SWARMD "Build swarm rendezvous service (falcon-swarmd)" ON)
 option(FALCON_BUILD_ACCOUNTD "Build Linux account service (falcon-accountd)" OFF)
 if(FALCON_BUILD_ACCOUNTD AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -50,7 +50,7 @@ if(FALCON_BUILD_ACCOUNTD AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 option(FALCON_BUILD_DESKTOP "Build desktop GUI application" ON)
 
-# 插件开关
+# Plugin switches
 option(FALCON_ENABLE_HTTP "Enable HTTP/HTTPS plugin" ON)
 option(FALCON_ENABLE_FTP "Enable FTP plugin" ON)
 option(FALCON_ENABLE_BITTORRENT "Enable BitTorrent plugin" ON)
@@ -58,26 +58,28 @@ option(FALCON_ENABLE_SFTP "Enable SFTP plugin" ON)
 option(FALCON_ENABLE_WEBDAV "Enable WebDAV plugin" ON)
 option(FALCON_ENABLE_METALINK "Enable Metalink plugin" ON)
 
-# 私有协议插件
-# 包装协议常开（todo LINK-001/005/006）：thunder://、qqdl/flashget 历史链接
-# 要经桌面/CLI/daemon 共用的任务入口下载，故进默认构建；新包装协议仍按可选。
+# Proprietary protocol plugins
+# Legacy wrapper protocols stay enabled (todo LINK-001/005/006): thunder://,
+# qqdl/flashget links share the desktop/CLI/daemon task entry point, so they
+# are part of the default build; new wrapper protocols remain optional.
 option(FALCON_ENABLE_THUNDER "Enable Thunder protocol plugin" ON)
 option(FALCON_ENABLE_QQDL "Enable QQDL protocol plugin" ON)
 option(FALCON_ENABLE_FLASHGET "Enable FlashGet protocol plugin" ON)
 option(FALCON_ENABLE_ED2K "Enable ED2K protocol plugin" OFF)
 option(FALCON_ENABLE_HLS "Enable HLS/DASH protocol plugin" OFF)
-# MED-001: 独立可选的五层媒体契约库；默认关闭，保证基础包无媒体对象/依赖
+# MED-001: optional standalone five-layer media contract library; OFF by
+# default so the base package has no media objects or dependencies
 option(FALCON_ENABLE_MEDIA "Enable layered media streaming contract (MED-001)" OFF)
 # interconnect sources any more (identity/pairing/NAT/groups/permissions moved
 # to Falcon::connects); the switch now only gates the legacy protocol sources
 # and the acceptance drivers that exercise them.
 
 
-# Storage/Drives 功能开关
+# Storage/Drives feature switches
 option(FALCON_ENABLE_RESOURCE_BROWSER "Enable resource browser functionality" ON)
-# Per-provider browser switches（vcpkg feature 映射面，见
-# docs/developer/packaging.md §5.2）；仅 RESOURCE_BROWSER
-# 生效时有效，默认 ON 保持现行为
+# Per-provider browser switches (vcpkg feature mapping, see
+# docs/developer/packaging.md section 5.2); take effect only when
+# RESOURCE_BROWSER is ON, default ON preserves current behavior
 option(FALCON_ENABLE_STORAGE_S3 "Enable S3 resource browser" ON)
 option(FALCON_ENABLE_STORAGE_OSS "Enable Aliyun OSS resource browser" ON)
 option(FALCON_ENABLE_STORAGE_COS "Enable Tencent COS resource browser" ON)
@@ -89,25 +91,26 @@ option(FALCON_ENABLE_CLOUD_STORAGE "Enable cloud storage plugins" ON)
 option(FALCON_ENABLE_RESOURCE_SEARCH "Enable resource search functionality" ON)
 option(FALCON_ENABLE_CONFIG_MANAGER "Enable encrypted config manager (SQLite3)" ON)
 
-# 依赖管理
+# Dependency management
 option(FALCON_USE_SYSTEM_LIBS "Use system libraries instead of vcpkg" OFF)
 option(FALCON_USE_STATIC_LIBS "Link dependencies statically" OFF)
 
-# 开发选项
+# Development options
 option(FALCON_ENABLE_COVERAGE "Enable code coverage" OFF)
 option(FALCON_ENABLE_SANITIZERS "Enable sanitizers (ASan, UBSan)" OFF)
-# 故障注入点（falcon::detail::inject_failure）：构建测试时自动开启，
-# 生产构建（FALCON_BUILD_TESTS=OFF）恒为常量 false，编译器完全消除
+# Failure injection points (falcon::detail::inject_failure): enabled automatically
+# for test builds; production builds (FALCON_BUILD_TESTS=OFF) compile to constant
+# false and are fully optimized away.
 option(FALCON_ENABLE_FAILURE_INJECTION "Enable failure injection points" OFF)
 
-# 全局编译定义必须在 add_subdirectory 之前设置，保证所有包一致
-# （该宏影响 falcon::detail::injection.hpp 的内联定义，跨 TU 必须同布局）
+# Global compile definitions must be set before add_subdirectory so all packages
+# agree (the macro affects inline definitions in injection.hpp across TUs).
 if(FALCON_ENABLE_FAILURE_INJECTION OR FALCON_BUILD_TESTS)
     add_compile_definitions(FALCON_FAILURE_INJECTION=1)
 endif()
 
 # ============================================================================
-# 编译器警告与标准
+# Compiler warnings and language standard
 # ============================================================================
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -118,13 +121,13 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         -Wconversion
         -Wsign-conversion
         -Wformat=2
-        # C++ 专属开关按语言限定：vendored C 库（third_party/libmetalink）
-        # 编译时这两个选项会产生 "valid for C++/ObjC++ but not for C" 告警
+        # C++-only switches are gated by language: vendored C libraries
+        # (third_party/libmetalink) warn "valid for C++/ObjC++ but not for C".
         $<$<COMPILE_LANGUAGE:CXX>:-Wnon-virtual-dtor>
         $<$<COMPILE_LANGUAGE:CXX>:-Woverloaded-virtual>
     )
 
-    # 代码覆盖率支持 (GCC/Clang)
+    # Code coverage support (GCC/Clang)
     if(FALCON_ENABLE_COVERAGE)
         add_compile_options(--coverage -g -O0)
         add_link_options(--coverage)
@@ -140,26 +143,26 @@ elseif(MSVC)
         /W4
         /permissive-
         /Zc:__cplusplus
-        # 源码/执行字符集统一 UTF-8（与 GCC/Clang 默认对齐）。全库中文
-        # 注释/字面量无 BOM，MSVC 默认按 locale 代码页解码，zh-CN CP936
-        # 双字节配对可吞换行/引号产生 C4819/C2001 类红面
+        # Unify source/execution charset to UTF-8 (matching GCC/Clang defaults).
+        # UTF-8 sources without BOM decoded by MSVC locale code page (CP936)
+        # can swallow newlines/quotes and trigger C4819/C2001 errors.
         /utf-8
     )
 
-    # MSVC 不原生支持代码覆盖率，需要使用 OpenCppCoverage 等工具
+    # MSVC has no native code coverage; external tools like OpenCppCoverage are needed
     if(FALCON_ENABLE_COVERAGE)
         message(WARNING "Code coverage on MSVC requires external tools like OpenCppCoverage")
     endif()
 endif()
 
 # ============================================================================
-# 依赖查找
+# Dependency lookup
 # ============================================================================
 
 include(cmake/Dependencies.cmake)
 
 # ============================================================================
-# 测试
+# Tests
 # ============================================================================
 
 if(FALCON_BUILD_TESTS)
@@ -186,69 +189,69 @@ if(FALCON_BUILD_TESTS)
         target_link_libraries(falcon_scheduler_shutdown_tests PRIVATE Falcon::scheduler GTest::gtest_main)
         gtest_discover_tests(falcon_scheduler_shutdown_tests PROPERTIES LABELS DLC-015)
 
-        # DLC-070：connects 独立入口生命周期回归。
+        # DLC-070: standalone connects entry-point lifecycle regression.
         add_executable(falconnects_tests libs/connects/tests/connects_test.cpp)
         target_link_libraries(falconnects_tests PRIVATE Falcon::connects GTest::gtest_main)
         gtest_discover_tests(falconnects_tests PROPERTIES LABELS DLC-070)
 
-        # DLC-071：设备身份与设备目录（内部模块测试用 PRIVATE include 路径）。
+        # DLC-071: device identity and catalog (internal module tests use PRIVATE include path).
         add_executable(falconnects_identity_tests libs/connects/tests/identity_test.cpp)
         target_include_directories(falconnects_identity_tests PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/libs/connects/src)
         target_link_libraries(falconnects_identity_tests PRIVATE Falcon::connects GTest::gtest_main)
         gtest_discover_tests(falconnects_identity_tests PROPERTIES LABELS DLC-071)
 
-        # DLC-072：设备发现与候选端点管理。
+        # DLC-072: device discovery and candidate endpoint management.
         add_executable(falconnects_discovery_tests libs/connects/tests/discovery_test.cpp)
         target_link_libraries(falconnects_discovery_tests PRIVATE Falcon::connects GTest::gtest_main)
         gtest_discover_tests(falconnects_discovery_tests PROPERTIES LABELS DLC-072)
 
-        # DLC-073：无账号配对与信任建立。
+        # DLC-073: accountless pairing and trust establishment.
         add_executable(falconnects_pairing_tests libs/connects/tests/pairing_test.cpp)
         target_link_libraries(falconnects_pairing_tests PRIVATE Falcon::connects GTest::gtest_main)
         gtest_discover_tests(falconnects_pairing_tests PROPERTIES LABELS DLC-073)
 
-        # DLC-074：设备通道与直接连接回环。
+        # DLC-074: device channel and direct connection loopback.
         add_executable(falconnects_channel_tests libs/connects/tests/channel_test.cpp)
         target_link_libraries(falconnects_channel_tests PRIVATE Falcon::connects GTest::gtest_main)
         gtest_discover_tests(falconnects_channel_tests PROPERTIES LABELS DLC-074)
 
-        # DLC-075：NAT 探测与中继回退。
+        # DLC-075: NAT probing and relay fallback.
         add_executable(falconnects_nat_tests libs/connects/tests/nat_test.cpp)
         target_link_libraries(falconnects_nat_tests PRIVATE Falcon::connects GTest::gtest_main)
         gtest_discover_tests(falconnects_nat_tests PROPERTIES LABELS DLC-075)
 
-        # DLC-076：组成员与撤销传播。
+        # DLC-076: group membership and revocation propagation.
         add_executable(falconnects_group_tests libs/connects/tests/group_test.cpp)
         target_link_libraries(falconnects_group_tests PRIVATE Falcon::connects GTest::gtest_main)
         gtest_discover_tests(falconnects_group_tests PROPERTIES LABELS DLC-076)
 
-        # DLC-077：能力授权与权限同步。
+        # DLC-077: capability authorization and permission sync.
         add_executable(falconnects_permission_tests libs/connects/tests/permission_test.cpp)
         target_link_libraries(falconnects_permission_tests PRIVATE Falcon::connects GTest::gtest_main)
         gtest_discover_tests(falconnects_permission_tests PROPERTIES LABELS DLC-077)
 
-        # DLC-090：受授权的单区间代取。
+        # DLC-090: authorized single-range delegation fetch.
         add_executable(falconnects_delegation_tests libs/connects/tests/delegation_test.cpp)
         target_link_libraries(falconnects_delegation_tests PRIVATE Falcon::connects GTest::gtest_main)
         gtest_discover_tests(falconnects_delegation_tests PROPERTIES LABELS DLC-090)
 
-        # DLC-091：代取租约过期与续期。
+        # DLC-091: delegation lease expiry and renewal.
         add_executable(falconnects_delegation_renewal_tests libs/connects/tests/delegation_renewal_test.cpp)
         target_link_libraries(falconnects_delegation_renewal_tests PRIVATE Falcon::connects GTest::gtest_main)
         gtest_discover_tests(falconnects_delegation_renewal_tests PROPERTIES LABELS DLC-091)
 
-        # DLC-092：代取结果去重。
+        # DLC-092: delegation result deduplication.
         add_executable(falconnects_fetch_result_tests libs/connects/tests/fetch_result_test.cpp)
         target_link_libraries(falconnects_fetch_result_tests PRIVATE Falcon::connects GTest::gtest_main)
         gtest_discover_tests(falconnects_fetch_result_tests PROPERTIES LABELS DLC-092)
 
-        # DLC-093：崩溃后租约失效与未持久化区间重派。
+        # DLC-093: lease invalidation after crash and unpersisted range redispatch.
         add_executable(falconnects_fetch_recovery_tests libs/connects/tests/fetch_recovery_test.cpp)
         target_link_libraries(falconnects_fetch_recovery_tests PRIVATE Falcon::connects GTest::gtest_main)
         gtest_discover_tests(falconnects_fetch_recovery_tests PROPERTIES LABELS DLC-093)
 
-        # DLC-094：协作收益与降级评估（计时模型默认 opt-in）。
+        # DLC-094: collaboration benefit and degradation evaluation (timing model is opt-in).
         add_executable(falconnects_collaboration_tests libs/connects/tests/collaboration_benchmark_test.cpp)
         target_link_libraries(falconnects_collaboration_tests PRIVATE Falcon::connects GTest::gtest_main)
         gtest_discover_tests(falconnects_collaboration_tests PROPERTIES LABELS DLC-094)
@@ -285,14 +288,14 @@ if(FALCON_BUILD_TESTS)
 endif()
 
 # ============================================================================
-# 子项目
+# Subprojects
 # ============================================================================
 
-# 核心库（拆分为四个独立包）
-# 导出闭包重建标志的消费方重置：必须在 add_subdirectory 之前（子包 CMakeLists
-# 在链接发生时 FORCE 置 ON，根目录在 configure_package_config_file 时读取）。
-# 目录作用域的 imported target（子目录 find_package 创建的）根不可见，
-# 存在性判定只能放在创建它的包 CMakeLists 里。
+# Core library (split into four independent packages)
+# Reset the exported-closure rebuild flag for consumers before add_subdirectory
+# (subpackage CMakeLists FORCE it ON at link time; root reads it in configure_package_config_file).
+# Directory-scoped imported targets created by find_package in subdirectories
+# are invisible at root; existence checks belong in the creating package.
 set(FALCON_PACKAGE_NEEDS_MINIUPNPC OFF CACHE INTERNAL "consumer needs miniupnpc" FORCE)
 set(FALCON_PACKAGE_NEEDS_NATPMP OFF CACHE INTERNAL "consumer needs libnatpmp" FORCE)
 set(FALCON_PACKAGE_NEEDS_LIBSSH2 OFF CACHE INTERNAL "consumer needs libssh2" FORCE)
@@ -313,17 +316,17 @@ if(TARGET nlohmann_json::nlohmann_json AND (FALCON_BUILD_DAEMON OR FALCON_BUILD_
     add_subdirectory(libs/task_files)
 endif()
 add_subdirectory(libs/common)
-# 跨应用复用客户端（账号设备客户端 / swarm 客户端）：早于所有 apps/ 声明，
-# 消费端显式链接与定义能力宏（ARCH-026）。
+# Cross-app shared clients (account/device client and swarm client): declared before all apps/,
+# consumers link explicitly and define capability macros (ARCH-026).
 add_subdirectory(libs/clients)
 
-# Drives SPI 插件：第三方依赖（curl/SQLite3/OpenSSL/json）只在这些独立
-# MODULE 目标内链接；门面 libs/drives 保持零第三方依赖。
+# Drives SPI plugins: third-party dependencies (curl/SQLite3/OpenSSL/json) are linked
+# only inside these MODULE targets; the facade libs/drives stays free of third-party deps.
 add_subdirectory(plugins/drives)
 
-# 兼容性聚合 target
-# 保留给历史用法，内部应用和测试应优先按需链接各子库，
-# 以避免无关模块被隐式带入最终链接图。
+# Compatibility aggregate target
+# Kept for legacy usage; internal apps and tests should link required sublibraries directly
+# to avoid pulling unrelated modules into the final link graph.
 add_library(falcon INTERFACE)
 add_library(Falcon::falcon ALIAS falcon)
 target_link_libraries(falcon
@@ -360,12 +363,12 @@ if(FALCON_BUILD_TESTS)
     endif()
 endif()
 
-# CLI 工具（可选）
+# CLI tool (optional)
 if(FALCON_BUILD_CLI)
     add_subdirectory(apps/cli)
 endif()
 
-# Daemon 服务（可选）
+# Daemon service (optional)
 if(FALCON_BUILD_DAEMON)
     add_subdirectory(apps/daemon)
 endif()
@@ -403,9 +406,9 @@ if(FALCON_BUILD_TESTS AND NOT FALCON_BUILD_DESKTOP AND
     gtest_discover_tests(falcon_desktop_backend_headless_tests DISCOVERY_TIMEOUT 30)
 endif()
 
-# DLC-082：桌面进程内后端下载固定文件并验摘要的可执行烟测。与 Qt 桌面
-# 开关解耦，只依赖桌面后端纯 C++ 适配器与 daemon RPC，可在 build-msvc
-# 这类既有依赖前缀中直接构建，避免为新构建目录重复触发 vcpkg install。
+# DLC-082: executable smoke test for in-process desktop backend downloading a fixed file
+# and checking its digest. Decoupled from the Qt desktop switch; depends only on the pure C++
+# backend adapter and daemon RPC, so it builds in existing prefixes like build-msvc without re-running vcpkg install.
 if(FALCON_BUILD_TESTS AND TARGET falcon_daemon_rpc AND TARGET Falcon::protocols)
     add_executable(falcon_desktop_app_switch_consumer
         apps/desktop/tests/app_switch_consumer.cpp
@@ -444,7 +447,7 @@ if(Python3_Interpreter_FOUND AND TARGET falcon-cli AND TARGET falcon-daemon)
     set_tests_properties(DLC106h.AppSwitchConsistency PROPERTIES LABELS DLC-106h RUN_SERIAL TRUE)
 endif()
 
-# Swarm 目录服务器（可选；依赖 daemon 包的 falcon_ws_protocol/falcon_daemon_core）
+# Swarm rendezvous service (optional; requires falcon_ws_protocol/falcon_daemon_core from daemon package)
 if(FALCON_BUILD_DAEMON AND FALCON_BUILD_SWARMD)
     add_subdirectory(apps/swarmd)
 endif()
@@ -507,6 +510,12 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(UI-RD-003.NavigationParitySelfTest
                          UI-RD-003.NavigationParityClean
         PROPERTIES LABELS UI-RD-003)
+    add_test(NAME CORE-COVERAGE.SelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_core_coverage.py"
+                --self-test)
+    set_tests_properties(CORE-COVERAGE.SelfTest
+        PROPERTIES LABELS CORE-COVERAGE)
     add_test(NAME MOB-001.SdkBoundarySelfTest
         COMMAND ${Python3_EXECUTABLE}
                 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_sdk_minimal_consumer.py"
@@ -818,13 +827,13 @@ if(Python3_Interpreter_FOUND)
         PROPERTIES LABELS SDK-006)
 endif()
 
-# daemon / CLI 对账号与 swarm 客户端的依赖已移至各自 CMakeLists 显式声明
-# （ARCH-026）；此处仅保留 e2e 测试装配（需要 falcon-swarmd 二进制路径）。
+# daemon/CLI dependencies on account and swarm clients moved to their own CMakeLists (ARCH-026);
+# only e2e test wiring remains here (requires the falcon-swarmd binary path).
 
-# daemon swarm e2e 接线（§16.6 真二进制验收）：falcon-swarmd + 两个
-# falcon-daemon 回环。与 FALCON_HAS_SWARM 同款事后补链形态——daemon tests
-# 子目录先于 swarmd 处理，target 注册时链接与宏尚不可用。缺任一 target
-# （无 CURL / swarmd 未构建 / 测试关闭）时 e2e 保持 disabled 模式（单 skip 占位）
+# daemon swarm e2e wiring (section 16.6 real-binary acceptance): falcon-swarmd + two
+# falcon-daemon loopback. Same post-hoc link pattern as FALCON_HAS_SWARM: daemon tests
+# are processed before swarmd, so links and macros are unavailable at target registration. If any target
+# is missing (no CURL / swarmd not built / tests off), e2e stays disabled (single skip placeholder).
 if(TARGET falcon_daemon_swarm_e2e_tests AND TARGET falcon_swarm_client
         AND TARGET falcon-swarmd AND TARGET falcon-daemon)
     target_link_libraries(falcon_daemon_swarm_e2e_tests PRIVATE falcon_swarm_client)
@@ -834,12 +843,12 @@ if(TARGET falcon_daemon_swarm_e2e_tests AND TARGET falcon_swarm_client
         FALCON_SWARM_E2E_ENABLED=1)
 endif()
 
-# Desktop 应用（可选）
+# Desktop application (optional)
 if(FALCON_BUILD_DESKTOP)
     add_subdirectory(apps/desktop)
 endif()
 
-# 示例代码（可选）
+# Example code (optional)
 if(FALCON_BUILD_EXAMPLES)
     enable_language(C)
     add_subdirectory(examples)
@@ -882,12 +891,12 @@ if(FALCON_BUILD_EXAMPLES)
 endif()
 
 # ============================================================================
-# 安装配置
+# Installation configuration
 # ============================================================================
 
 include(GNUInstallDirs)
 
-# 导出目标配置
+# Exported target configuration
 # Collect internal plugin targets for export
 set(FALCON_PLUGIN_EXPORT_TARGETS)
 if(TARGET falcon_plugin_ftp)
@@ -925,7 +934,7 @@ install(EXPORT FalconTargets
     DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Falcon
 )
 
-# 生成配置文件
+# Generate configuration files
 include(CMakePackageConfigHelpers)
 
 set(FALCON_PACKAGE_NEEDS_SPDLOG OFF)
@@ -958,11 +967,11 @@ elseif(OPENSSL_FOUND)
     set(FALCON_PACKAGE_NEEDS_OPENSSL ON)
 endif()
 
-# sqlite3 标志由 libfalcon-drives 在链接点打标（其 find_package 的结果
-# 目录作用域内，根目录 SQLite3_FOUND 不可见），见 drives CMakeLists
+# sqlite3 flags are tagged by libfalcon-drives at the link point (its find_package results
+# are directory-scoped, so root SQLite3_FOUND is invisible); see drives CMakeLists
 
-# vendored libmetalink 的 PRIVATE 静态依赖 expat：libmetalink 是普通（非
-# imported）目标，根目录可见，可在此判定
+# vendored libmetalink's PRIVATE static dependency expat: libmetalink is a normal (non-imported)
+# target visible at root, so it can be checked here
 set(FALCON_PACKAGE_NEEDS_EXPAT OFF)
 if(TARGET libmetalink)
     set(FALCON_PACKAGE_NEEDS_EXPAT ON)
@@ -987,7 +996,7 @@ install(FILES
 )
 
 # ============================================================================
-# 项目总结
+# Project summary
 # ============================================================================
 
 message(STATUS "========================================")

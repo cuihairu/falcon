@@ -209,3 +209,70 @@ TEST(CrashReporterTest, CleanupAppliesRetentionAndCapacity) {
 
     fs::remove_all(dir, ec);
 }
+
+TEST(CrashReporterTest, CleanupRejectsNonDirectoryAndIgnoresNonCrashFiles) {
+    const auto base = fs::temp_directory_path() /
+        ("falcon-crash-cleanup-edges-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::error_code ec;
+    fs::create_directories(base, ec);
+    ASSERT_TRUE(fs::is_directory(base));
+
+    const auto regular = base / "notes.txt";
+    {
+        std::ofstream out(regular);
+        out << "not a report\n";
+    }
+    std::string error;
+    EXPECT_FALSE(falcon::cleanup_crash_reports(regular, 1, 1, &error));
+    EXPECT_NE(error.find("not a directory"), std::string::npos);
+
+    // These names are deliberately excluded from retention cleanup.
+    const auto stall = base / "stall-summary.json";
+    const auto exported = base / "exported-report.json";
+    const auto unrelated = base / "unrelated.json";
+    const auto empty = base / "empty.json";
+    const auto dump = base / "sample.dmp";
+    for (const auto& path : {stall, exported, unrelated, empty, dump}) {
+        std::ofstream out(path, std::ios::binary);
+        if (path == unrelated) out << "{\"notes\": true}\n";
+        else if (path != empty) out << "{\"schema\": \"falcon-posix-crash/1\"}\n";
+    }
+    ASSERT_TRUE(falcon::cleanup_crash_reports(base, 1, 1, &error)) << error;
+    EXPECT_TRUE(fs::exists(stall));
+    EXPECT_TRUE(fs::exists(exported));
+    EXPECT_TRUE(fs::exists(unrelated));
+    EXPECT_TRUE(fs::exists(empty));
+    EXPECT_TRUE(fs::exists(dump));
+
+    fs::remove_all(base, ec);
+}
+
+#if defined(_WIN32) && FALCON_FAILURE_INJECTION
+TEST(CrashReporterTest, WindowsMinidumpRequestAndExceptionFilterDoNotCrashProcess) {
+    const fs::path handler = fs::path(FALCON_CRASH_HANDLER_PATH).make_preferred();
+    if (!fs::exists(handler)) GTEST_SKIP() << "Crash handler binary is unavailable";
+
+    const auto dir = fs::temp_directory_path() /
+        ("falcon-crash-hook-test-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    falcon::CrashReporterConfig config;
+    config.handler_path = handler;
+    config.report_directory = dir;
+    config.process_name = "hook-probe";
+
+    std::string error;
+    ASSERT_TRUE(falcon::install_crash_reporter(config, &error)) << error;
+    falcon::detail::crash_exception_filter_for_test();
+    falcon::detail::request_minidump_for_test(/*use_missing_handler=*/true);
+    falcon::detail::request_minidump_for_test();
+    falcon::shutdown_crash_reporter();
+
+    const auto dumps = dumps_in(dir);
+    ASSERT_FALSE(dumps.empty());
+    EXPECT_EQ(dumps.front().extension(), ".dmp");
+    fs::remove_all(dir, ec);
+}
+#endif

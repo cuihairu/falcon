@@ -476,7 +476,15 @@ TEST(MainWindowToastActions, CompletionAggregatesBatchAndFailureHasViewAction)
         QApplication::processEvents();
         EXPECT_EQ(MainWindowTestPeer::toast_cards(window), 0);
 
-        // Batch completion of 3 tasks -> 1 aggregated card with total size and View Completed action
+        // Batch completion of 3 tasks -> 1 aggregated card with total size and View Completed action.
+        // Re-seed snapshots immediately before the synchronous completion burst: DownloadService polls
+        // the daemon in the background and on_tasks_refreshed replaces latest_task_snapshots_.
+        MainWindowTestPeer::seed_snapshots(window, {
+            mk_snap(8801, "/tmp/one.iso", 2048),
+            mk_snap(8802, "/tmp/two.iso", 2048),
+            mk_snap(8803, "/tmp/three.iso", 2048),
+            mk_snap(8804, "/tmp/fail.iso", 512)
+        });
         window.set_toast_batch_interval_for_test(120);
         MainWindowTestPeer::complete_task(window, 8801, QStringLiteral("/tmp/one.iso"), 3);
         MainWindowTestPeer::complete_task(window, 8802, QStringLiteral("/tmp/two.iso"), 3);
@@ -510,7 +518,7 @@ TEST(MainWindowToastActions, CompletionAggregatesBatchAndFailureHasViewAction)
         QApplication::processEvents();
         int fail_cards = MainWindowTestPeer::toast_cards(window);
         ASSERT_GE(fail_cards, 1);
-        // Find card with a View (查看) action button
+        // Find the card with a View action button
         QPushButton* view_btn = nullptr;
         QWidget* fail_card = nullptr;
         for (int i = 0; i < MainWindowTestPeer::toast_cards(window); ++i) {
@@ -566,7 +574,7 @@ TEST(MainWindowFeatureFlags, SidebarRateFooterRightClickLandsOnAppearanceWithFoc
     ASSERT_NE(appearance, nullptr);
     EXPECT_TRUE(appearance->isChecked());
 
-    // Currently checked segmented button inside 状态栏位置 row holds focus.
+    // Currently checked segmented button inside the status-bar position row holds focus.
     bool focused_checked = false;
     for (auto* b : settings->findChildren<QPushButton*>()) {
         if (b->isChecked() && b->hasFocus()) focused_checked = true;
@@ -575,7 +583,7 @@ TEST(MainWindowFeatureFlags, SidebarRateFooterRightClickLandsOnAppearanceWithFoc
     ::MainWindowTestPeer::quit(window);
 }
 
-// UIP-036：自动发现关闭时隐藏筛选、禁用刷新、显示「开启发现」空态卡
+// UIP-036: when auto-discovery is off, hide filters, disable refresh, and show the enable-discovery empty card
 TEST(NearbyPageState, DiscoveryOffHidesTabsDisablesRefreshAndShowsEnableCard)
 {
     falcon::desktop::NearbyPage page;
@@ -606,7 +614,7 @@ TEST(NearbyPageState, DiscoveryOffHidesTabsDisablesRefreshAndShowsEnableCard)
     EXPECT_TRUE(reload->isEnabled()) << "开启时刷新钮还原";
 }
 
-// UIP-038：同步项前三行原型顺序，其余项默认折叠在「其他同步选项」
+// UIP-038: first three sync rows follow prototype order; the rest collapse under other sync options
 TEST(CrossDeviceSyncLayout, FirstThreeLabelsOrderedAndOthersCollapsible)
 {
     falcon::desktop::proto::CrossDevicePage page;
@@ -640,7 +648,7 @@ TEST(CrossDeviceSyncLayout, FirstThreeLabelsOrderedAndOthersCollapsible)
     EXPECT_EQ(texts.value(2), QStringLiteral("跨设备剪贴板"));
 }
 
-// UIP-039：好友消息同步须登录后显式授权
+// UIP-039: friend message sync requires explicit authorization after login
 TEST(CrossDeviceSyncLayout, FriendMessageSyncRequiresSignIn)
 {
     falcon::desktop::proto::CrossDevicePage page;
@@ -674,8 +682,8 @@ TEST(CrossDeviceSyncLayout, FriendMessageSyncRequiresSignIn)
         QStringLiteral("friend_messages"), false);
 }
 
-// UIP-042：附近设备卡头「查看全部设备 ›」导航到 nearby 页
-// UIP-042：接收方单选行与发送钮合并在同一张「发送文件」卡
+// UIP-042: nearby-device card header 'view all devices' navigates to the nearby page
+// UIP-042: recipient radio row and send button are merged in one send-file card
 TEST(AirdropSendArea, ReceiverRowsAndSendButtonShareOneCard)
 {
     falcon::desktop::proto::AirdropPage page;
@@ -702,7 +710,7 @@ TEST(AirdropSendArea, ReceiverRowsAndSendButtonShareOneCard)
     ASSERT_NE(send, nullptr) << "发送钮应在同一张卡内";
 }
 
-// UIP-052：消息会话「发送文件」预选当前好友的已配对设备
+// UIP-052: conversation send-file preselects the current friend's paired device
 TEST(MainWindowFeatureFlags, MessagesSendFilePreselectsContactReceiver)
 {
     falcon::desktop::LocalStore::instance().remove_paired_device(QStringLiteral("dev-msg-1"));
@@ -735,8 +743,8 @@ TEST(MainWindowFeatureFlags, MessagesSendFilePreselectsContactReceiver)
     falcon::desktop::LocalStore::instance().remove_paired_device(QStringLiteral("dev-msg-1"));
 }
 
-// UIP-053：他人个人主页有 primary「发消息」并携带作者 id
-// UIP-057：分享管理 compact 卡带范围/状态副行与「复制链接」
+// UIP-053: another user's profile has a primary message button carrying the author id
+// UIP-057: share management compact card carries scope/status subtitle and copy-link action
 namespace {
 QVariantMap make_library_item(const QString& id, const QString& title,
                               const QString& author, const QString& url = {})
@@ -764,12 +772,12 @@ QPushButton* find_text_button(QWidget* root, const QString& text)
 }
 } // namespace
 
-// UIP-060：资源详情本人/他人分支与信息架构区块
-// UIP-061：主页编辑表单保存读回、他人副行显示 ID
-// UIP-062：目录含本人行（计数/无关注钮）与 searchable 过滤
-// UIP-063：本人主页访客视角切换隐藏编辑入口并只列公开项
-// UIP-064：分类五项按原型顺序，旧「影音」记录在编辑表单里保留
-// UIP-065：库页签走 .lib-tabs 胶囊宿主/按钮 objectName
+// UIP-060: resource detail owner/visitor branches and information-architecture sections
+// UIP-061: profile edit form saves and reads back; visitor subtitle shows the ID
+// UIP-062: catalog includes own row (count / no follow button) and searchable filtering
+// UIP-063: visitor-view toggle hides edit entry and lists only public items on own profile
+// UIP-064: five categories in prototype order; legacy AV records keep their category in the edit form
+// UIP-065: library tabs use .lib-tabs capsule host / button objectName
 TEST(LibraryTabs, CapsuleTabBarObjectNames)
 {
     falcon::desktop::LibraryPage page;
@@ -811,7 +819,7 @@ TEST(LibraryCategories, PrototypeSetAndLegacyValuePreserved)
                                  QStringLiteral("设计素材"), QStringLiteral("文档"),
                                  QStringLiteral("其他")}));
 
-    // Legacy record with 影音 keeps its category when reopened for editing.
+    // Legacy record with the old AV category keeps its category when reopened for editing.
     QVariantMap legacy = make_library_item(QStringLiteral("legacy-1"),
                                            QStringLiteral("old.zip"), {});
     legacy.insert(QStringLiteral("category"), QStringLiteral("影音"));
@@ -1129,7 +1137,7 @@ TEST(LibraryProfilePage, OtherProfileHasPrimaryMessageButtonEmittingAuthor)
     EXPECT_EQ(got, QStringLiteral("author-1"));
 }
 
-// UIP-054：好友昵称/组成员 chip/会话头像三处主页入口可点击且携带解析后的 id
+// UIP-054: friend nickname / group-member chip / conversation avatar are clickable profile entries carrying resolved ids
 TEST(SocialPagesProfileEntry, FriendNameMemberChipAndAvatarCarryResolvedIds)
 {
     falcon::desktop::LocalStore& store = falcon::desktop::LocalStore::instance();
@@ -1196,7 +1204,7 @@ TEST(SocialPagesProfileEntry, FriendNameMemberChipAndAvatarCarryResolvedIds)
     store.remove_share_group(QStringLiteral("grp-profile-1"));
 }
 
-// UIP-055：会话列表行带最后一条消息时间（未读点前、右对齐次要文字）
+// UIP-055: conversation list row shows last message time (before unread dot, right-aligned secondary text)
 TEST(MessagesThreadSide, ContactRowsShowLastMessageTime)
 {
     falcon::desktop::MessagesPage page;

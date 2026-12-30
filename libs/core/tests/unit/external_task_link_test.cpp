@@ -11,6 +11,8 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
+#include <sstream>
 #include <string>
 
 namespace falcon {
@@ -230,6 +232,151 @@ TEST(ExternalTaskLinkTest, TornJournalTailIsTruncatedAndHealthyRecordsSurvive) {
     ASSERT_TRUE(reopened.get(107, link));
     EXPECT_EQ(link.state, ExternalLinkState::Completed);
     EXPECT_EQ(link.observed_bytes, 2048u);
+}
+
+TEST(ExternalTaskLinkTest, EnumNamesAndRejectedTransitionsAreReported) {
+    EXPECT_STREQ(external_link_state_name(ExternalLinkState::PendingBind), "pending_bind");
+    EXPECT_STREQ(external_link_state_name(ExternalLinkState::Bound), "bound");
+    EXPECT_STREQ(external_link_state_name(ExternalLinkState::Completed), "completed");
+    EXPECT_STREQ(external_link_state_name(ExternalLinkState::Cancelled), "cancelled");
+    EXPECT_STREQ(external_link_state_name(ExternalLinkState::Orphaned), "orphaned");
+    EXPECT_STREQ(external_link_state_name(static_cast<ExternalLinkState>(255)), "unknown");
+
+    EXPECT_STREQ(external_link_intent_name(ExternalLinkUserIntent::Run), "run");
+    EXPECT_STREQ(external_link_intent_name(ExternalLinkUserIntent::Paused), "paused");
+    EXPECT_STREQ(external_link_intent_name(ExternalLinkUserIntent::Cancelled), "cancelled");
+    EXPECT_STREQ(external_link_intent_name(static_cast<ExternalLinkUserIntent>(255)), "unknown");
+
+    TempJournal tmp("mob003-invalid");
+    ExternalTaskLinkStore store(tmp.path);
+    EXPECT_FALSE(store.has(201));
+    EXPECT_FALSE(store.record_pending_bind(
+        INVALID_TASK_ID, ExecutionBackendKind::NativeEngine, SystemAgentMode::None,
+        "native-201", 1, ExternalLinkUserIntent::Run));
+    EXPECT_EQ(store.last_error(), "invalid_pending_bind");
+    EXPECT_FALSE(store.record_pending_bind(
+        201, ExecutionBackendKind::NativeEngine, SystemAgentMode::None,
+        "", 1, ExternalLinkUserIntent::Run));
+    EXPECT_EQ(store.last_error(), "invalid_pending_bind");
+    EXPECT_FALSE(store.bind_external_id(201, "", 1));
+    EXPECT_EQ(store.last_error(), "invalid_external_id");
+    EXPECT_FALSE(store.bind_external_id(201, "ext-201", 1));
+    EXPECT_EQ(store.last_error(), "unknown_task");
+    EXPECT_FALSE(store.update_user_intent(201, ExternalLinkUserIntent::Paused, 1));
+    EXPECT_EQ(store.last_error(), "unknown_task");
+    EXPECT_FALSE(store.observe_external_completion(201, "ext-201", 1, 64));
+    EXPECT_EQ(store.last_error(), "unknown_task");
+    EXPECT_TRUE(store.all().empty());
+
+    ASSERT_TRUE(store.record_pending_bind(
+        201, ExecutionBackendKind::NativeEngine, SystemAgentMode::None,
+        "native-201", 4, ExternalLinkUserIntent::Run));
+    EXPECT_TRUE(store.has(201));
+    EXPECT_EQ(store.all().size(), 1u);
+    EXPECT_FALSE(store.record_pending_bind(
+        201, ExecutionBackendKind::NativeEngine, SystemAgentMode::None,
+        "native-201", 3, ExternalLinkUserIntent::Run));
+    EXPECT_EQ(store.last_error(), "stale_generation");
+    EXPECT_FALSE(store.bind_external_id(201, "ext-201", 3));
+    EXPECT_EQ(store.last_error(), "stale_generation");
+    EXPECT_FALSE(store.update_user_intent(201, ExternalLinkUserIntent::Paused, 3));
+    EXPECT_EQ(store.last_error(), "stale_generation");
+    ASSERT_TRUE(store.bind_external_id(201, "ext-201", 4));
+    EXPECT_FALSE(store.observe_external_completion(201, "ext-201", 3, 64));
+    EXPECT_EQ(store.last_error(), "generation_mismatch");
+
+    const auto no_probe = store.reconcile({});
+    ASSERT_EQ(no_probe.size(), 1u);
+    EXPECT_EQ(no_probe[0].action, ReconcileDecision::Action::Keep);
+    EXPECT_EQ(no_probe[0].reason_code, "no_probe");
+
+    ASSERT_TRUE(store.update_user_intent(201, ExternalLinkUserIntent::Cancelled, 4));
+    EXPECT_FALSE(store.update_user_intent(201, ExternalLinkUserIntent::Run, 4));
+    EXPECT_EQ(store.last_error(), "terminal_state_preserved");
+    EXPECT_FALSE(store.record_pending_bind(
+        201, ExecutionBackendKind::NativeEngine, SystemAgentMode::None,
+        "native-201", 5, ExternalLinkUserIntent::Run));
+    EXPECT_EQ(store.last_error(), "terminal_link_preserved");
+    EXPECT_FALSE(store.bind_external_id(201, "ext-201", 5));
+    EXPECT_EQ(store.last_error(), "newer_state_preserved");
+    EXPECT_FALSE(store.observe_external_completion(201, "", 4, 64));
+    EXPECT_EQ(store.last_error(), "cancelled_by_user");
+
+    const auto missing = store.reconcile([](const ExternalTaskLink&) {
+        return ExternalTaskObservation{false, false, 0};
+    });
+    ASSERT_EQ(missing.size(), 1u);
+    EXPECT_EQ(missing[0].reason_code, "user_cancelled");
+}
+
+TEST(ExternalTaskLinkTest, ReconcilePendingMissingAndBoundCompletedWithCancelledIntent) {
+    TempJournal tmp("mob003-reconcile-edges");
+    ExternalTaskLinkStore store(tmp.path);
+    ASSERT_TRUE(store.record_pending_bind(
+        202, ExecutionBackendKind::SystemTransferAgent, SystemAgentMode::SystemOwned,
+        "agent-202", 2, ExternalLinkUserIntent::Run));
+    const auto cleared = store.reconcile([](const ExternalTaskLink&) {
+        return ExternalTaskObservation{false, false, 0};
+    });
+    ASSERT_EQ(cleared.size(), 1u);
+    EXPECT_EQ(cleared[0].action, ReconcileDecision::Action::ClearStale);
+    EXPECT_EQ(cleared[0].reason_code, "external_task_missing_before_bind");
+    ExternalTaskLink link;
+    ASSERT_TRUE(store.get(202, link));
+    EXPECT_EQ(link.state, ExternalLinkState::Orphaned);
+
+    ASSERT_TRUE(store.record_pending_bind(
+        203, ExecutionBackendKind::SystemTransferAgent, SystemAgentMode::SystemOwned,
+        "agent-203", 2, ExternalLinkUserIntent::Run));
+    const auto completed = store.reconcile([](const ExternalTaskLink&) {
+        return ExternalTaskObservation{true, true, 4096};
+    });
+    ASSERT_EQ(completed.size(), 2u);
+    EXPECT_EQ(completed[0].action, ReconcileDecision::Action::Keep);
+    EXPECT_EQ(completed[0].reason_code, "already_orphaned");
+    EXPECT_EQ(completed[1].action, ReconcileDecision::Action::AdoptExternalCompletion);
+    EXPECT_EQ(completed[1].reason_code, "external_completed_before_bind_writeback");
+
+    ASSERT_TRUE(store.record_pending_bind(
+        204, ExecutionBackendKind::NativeEngine, SystemAgentMode::None,
+        "native-204", 1, ExternalLinkUserIntent::Run));
+    ASSERT_TRUE(store.bind_external_id(204, "ext-204", 1));
+    ASSERT_TRUE(store.update_user_intent(204, ExternalLinkUserIntent::Cancelled, 1));
+    const auto ignored = store.reconcile([](const ExternalTaskLink&) {
+        return ExternalTaskObservation{true, true, 128};
+    });
+    ASSERT_EQ(ignored.size(), 3u);
+    EXPECT_EQ(ignored[0].reason_code, "already_orphaned");
+    EXPECT_EQ(ignored[1].reason_code, "external_completed");
+    EXPECT_EQ(ignored[2].action, ReconcileDecision::Action::Keep);
+    EXPECT_EQ(ignored[2].reason_code, "user_cancelled");
+}
+
+TEST(ExternalTaskLinkTest, JournalOpenFailureAndUppercaseChecksumDecode) {
+    TempJournal tmp("mob003-journal-err");
+    const std::filesystem::path missing_dir =
+        tmp.path.parent_path() / ("mob003-missing-dir-" + tmp.path.filename().string());
+    ExternalTaskLinkStore store(missing_dir / "links.journal");
+    EXPECT_FALSE(store.record_pending_bind(
+        205, ExecutionBackendKind::NativeEngine, SystemAgentMode::None,
+        "native-205", 1, ExternalLinkUserIntent::Run));
+    EXPECT_EQ(store.last_error(), "journal_open_failed");
+
+    // A valid journal line with an uppercase FNV checksum must decode cleanly.
+    const std::string body = "V1|00000000000000cd|0|0|6e61746976652d323035||0000000000000001|0|0|0000000000000001|0000000000000000";
+    std::uint64_t hash = 14695981039346656037ULL;
+    for (unsigned char c : body) {
+        hash ^= c;
+        hash *= 1099511628211ULL;
+    }
+    std::ostringstream upper;
+    upper << std::uppercase << std::hex << std::setw(16) << std::setfill('0') << hash;
+    std::ofstream out(tmp.path, std::ios::binary);
+    out << body << "|" << upper.str() << "\n";
+    out.close();
+    ExternalTaskLinkStore recovered(tmp.path);
+    EXPECT_TRUE(recovered.has(205));
+    EXPECT_EQ(recovered.torn_tail_bytes(), 0u);
 }
 
 } // namespace

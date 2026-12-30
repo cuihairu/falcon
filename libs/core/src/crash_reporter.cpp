@@ -431,4 +431,26 @@ bool cleanup_crash_reports(const fs::path& directory,
     return true;
 }
 
+#if defined(_WIN32) && FALCON_FAILURE_INJECTION
+namespace detail {
+void request_minidump_for_test(bool use_missing_handler) {
+    const auto saved = g_config.handler_path;
+    if (use_missing_handler) {
+        g_config.handler_path = saved.parent_path() / "falcon-missing-handler.exe";
+    }
+    request_minidump();
+    g_config.handler_path = saved;
+}
+void crash_exception_filter_for_test() {
+    // Chain to a real system filter only when an actual exception occurs;
+    // pass nullptr pointers with the previous filter temporarily detached.
+    // The test hook runs on the test thread while no crash is in flight.
+    const auto previous = g_previous_filter;
+    g_previous_filter = nullptr;
+    (void)exception_filter(nullptr);
+    g_previous_filter = previous;
+}
+}  // namespace detail
+#endif
+
 }  // namespace falcon

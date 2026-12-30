@@ -1,12 +1,16 @@
 /**
  * @file password_manager.cpp
- * @brief 密码管理器实现
+ * @brief Password manager implementation
  * @author Falcon Team
  * @date 2025-12-21
  */
 
 #include <falcon/password_manager.hpp>
 #include <falcon/logger.hpp>
+
+#if FALCON_FAILURE_INJECTION
+#include <falcon/detail/injection.hpp>
+#endif
 #include <iostream>
 #include <chrono>
 #include <random>
@@ -19,7 +23,7 @@
 #include <cstdint>
 
 #ifdef _WIN32
-// Windows 头文件定义了 min/max 宏，会影响 std::min/std::max
+// Windows headers define min/max macros that conflict with std::min/std::max
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -42,18 +46,25 @@ namespace falcon {
 
 namespace {
 
-// ---- 主密码派生参数 -------------------------------------------------------
-// PBKDF2-HMAC-SHA256，迭代次数取 OWASP 2023 建议下限（600k 对多数密码足够；
-// 这里用 210k 以兼顾弱硬件启动延迟，仍比原先单轮 SHA-256 强 5 个数量级）。
+// ---- Master password derivation parameters --------------------------------
+// PBKDF2-HMAC-SHA256 iteration count: OWASP 2023 recommends 600k for most
+// passwords; 210k keeps startup latency acceptable on weaker hardware while
+// remaining orders of magnitude stronger than the old single-round SHA-256.
 constexpr std::uint32_t kPbkdf2Iterations = 210000;
 constexpr std::size_t kKeyLen = 32;
 
-// 文件格式：4 字节 magic + 1 字节版本 + 4 字节迭代次数（大端）+ 32 salt + 32 hash。
-// 旧版本（无 magic，裸 64 字节 salt+hash）继续可读，验证成功即原地迁移。
+// File format: 4-byte magic + 1-byte version + 4-byte big-endian iteration
+// count + 32-byte salt + 32-byte hash. The legacy format (no magic, raw
+// 64-byte salt+hash) stays readable and is migrated in place on verification.
 constexpr char kHashMagic[4] = {'F', 'P', 'W', '2'};
 constexpr std::uint8_t kHashVersion = 1;
 
 bool random_bytes(unsigned char* out, size_t len) {
+#if FALCON_FAILURE_INJECTION
+    if (falcon::detail::inject_failure(falcon::detail::InjectPoint::PasswordRandomSalt)) {
+        return false;
+    }
+#endif
 #if FALCON_PASSWORD_USE_OPENSSL
     return RAND_bytes(out, static_cast<int>(len)) == 1;
 #else
@@ -83,19 +94,25 @@ void hash_32(const unsigned char* data, size_t len, unsigned char out[32]) {
 #endif
 }
 
-/// 用 PBKDF2-HMAC-SHA256 从主密码 + 盐派生 32 字节密钥。
-/// OpenSSL 可用时走标准实现；否则退回实现一套 self-contained PBKDF2（见下），
-/// 保证无 OpenSSL 构建也不至于退化为单轮哈希。
+/// Derive a 32-byte key from the master password and salt using PBKDF2-HMAC-SHA256.
+/// Use OpenSSL when available; otherwise fall back to a self-contained PBKDF2
+/// implementation (below) so builds without OpenSSL do not degrade to a single hash round.
 bool derive_key_pbkdf2(const std::string& password,
                        const unsigned char salt[32],
                        unsigned char out[kKeyLen]) {
+#if FALCON_FAILURE_INJECTION
+    if (falcon::detail::inject_failure(falcon::detail::InjectPoint::PasswordDeriveKey)) {
+        return false;
+    }
+#endif
 #if FALCON_PASSWORD_USE_OPENSSL
     return PKCS5_PBKDF2_HMAC(password.data(), static_cast<int>(password.size()),
                              salt, 32, static_cast<int>(kPbkdf2Iterations),
                              EVP_sha256(), static_cast<int>(kKeyLen), out) == 1;
 #else
-    // 无 OpenSSL 回退：用 std::hash 拼不出密码学强度，这里明确地实现一个
-    // HMAC-SHA256 + PBKDF2。SHA-256 用最小可移植实现，避免整包 TLS 依赖。
+    // OpenSSL-free fallback: std::hash cannot provide cryptographic strength,
+    // so implement HMAC-SHA256 + PBKDF2 explicitly. SHA-256 uses a minimal
+    // portable implementation to avoid pulling in the full TLS dependency.
     struct Sha256 {
         std::uint32_t h[8] = {0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
                               0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u};
@@ -175,7 +192,7 @@ bool derive_key_pbkdf2(const std::string& password,
     const unsigned char* pw = reinterpret_cast<const unsigned char*>(password.data());
     const int pwlen = static_cast<int>(password.size());
     unsigned char u[32], t[32];
-    for (std::uint32_t block = 1; block <= 1; ++block) {  // dkLen=32 只需 1 块
+    for (std::uint32_t block = 1; block <= 1; ++block) {  // dkLen=32 requires only one block
         unsigned char msg[36];
         std::memcpy(msg, salt, 32);
         msg[32] = static_cast<unsigned char>(block >> 24);
@@ -205,17 +222,17 @@ std::string password_hash_path() {
 } // namespace
 
 /**
- * @brief 密码管理器实现细节
+ * @brief Password manager implementation details
  */
 class PasswordManager::Impl {
 public:
     Impl() : is_locked_(true), timeout_seconds_(300), last_access_time_(0) {
-        // 尝试从文件加载主密码哈希
+        // Try to load the master password hash from disk.
         load_master_password_hash();
     }
 
     ~Impl() {
-        // 保存主密码哈希
+        // Persist the master password hash.
         save_master_password_hash();
     }
 
@@ -225,21 +242,21 @@ public:
             return false;
         }
 
-        // 生成随机盐
+        // Generate a random salt.
         unsigned char salt[32];
         if (!random_bytes(salt, sizeof(salt))) {
             log_error("生成随机盐失败");
             return false;
         }
 
-        // 用 PBKDF2-HMAC-SHA256 派生密钥（带 210k 工作因子）
+        // Derive the key with PBKDF2-HMAC-SHA256 (210k work factor).
         unsigned char hash[kKeyLen];
         if (!derive_key_pbkdf2(password, salt, hash)) {
             log_error("主密码派生失败");
             return false;
         }
 
-        // 存储盐、派生密钥与新格式标记
+        // Store the salt, derived key, and new-format marker.
         memcpy(salt_, salt, 32);
         memcpy(password_hash_, hash, kKeyLen);
         iterations_ = kPbkdf2Iterations;
@@ -264,7 +281,8 @@ public:
 
         unsigned char hash[kKeyLen];
         if (legacy_hash_) {
-            // 旧格式：单轮 SHA256(salt||password)，保持可读直到用户重设密码
+            // Legacy format: single-round SHA256(salt||password), kept readable
+            // until the user resets the password.
             unsigned char hash_input[32 + 1024];
             size_t pw_len = std::min(password.size(), sizeof(hash_input) - 32);
             std::memcpy(hash_input, salt_, 32);
@@ -276,12 +294,13 @@ public:
             }
         }
 
-        // 比较
+        // Compare derived hashes.
         if (memcmp(hash, password_hash_, kKeyLen) != 0) {
             return false;
         }
 
-        // 旧格式验证成功 → 借此明文密码透明迁移到 PBKDF2（复用同一 salt）
+        // A successful legacy verification lets us transparently migrate to
+        // PBKDF2 using the now-available plaintext password and the same salt.
         if (legacy_hash_) {
             unsigned char new_hash[kKeyLen];
             if (derive_key_pbkdf2(password, salt_, new_hash)) {
@@ -325,7 +344,7 @@ public:
             return false;
         }
 
-        // 检查超时
+        // Check the idle timeout.
         if (timeout_seconds_ > 0) {
             auto now = std::chrono::duration_cast<std::chrono::seconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count();
@@ -355,12 +374,12 @@ public:
             return password_callback_();
         }
 
-        // 默认控制台输入
+        // Default to console input.
         std::cout << prompt;
         std::cout.flush();
 
 #ifdef _WIN32
-        // Windows 实现
+        // Windows implementation
         HANDLE hStdin = GetStdHandle(STD_INPUT_HANDLE);
         DWORD mode = 0;
         GetConsoleMode(hStdin, &mode);
@@ -372,7 +391,7 @@ public:
         SetConsoleMode(hStdin, mode);
         std::cout << std::endl;
 #else
-        // Unix/Linux 实现
+        // Unix/Linux implementation
         termios oldt, newt;
         tcgetattr(STDIN_FILENO, &oldt);
         newt = oldt;
@@ -382,7 +401,7 @@ public:
         std::string password;
         std::getline(std::cin, password);
 
-        // 恢复回显
+        // Restore terminal echo.
         tcsetattr(STDIN_FILENO, TCSANOW, &oldt);
         std::cout << std::endl;
 #endif
@@ -403,7 +422,7 @@ public:
 
         int score = 0;
 
-        // 长度评分
+        // Length score
         if (password.length() >= 8) score += 20;
         if (password.length() >= 12) score += 20;
         if (password.length() >= 16) score += 20;
@@ -497,7 +516,7 @@ private:
         std::ifstream file(password_hash_path(), std::ios::binary);
         if (!file.is_open()) return;
 
-        // 先读 4 字节判别新旧格式
+        // Read the first 4 bytes to distinguish the new and legacy formats.
         char probe[4] = {};
         file.read(probe, 4);
         const bool is_new_format =
@@ -508,7 +527,7 @@ private:
             std::uint8_t ib[4] = {};
             file.read(reinterpret_cast<char*>(&version), 1);
             file.read(reinterpret_cast<char*>(ib), 4);
-            if (version != kHashVersion) return;  // 未来版本：安全起见拒绝
+            if (version != kHashVersion) return;  // Reject unknown future versions for safety
             iterations_ = (std::uint32_t(ib[0])<<24) | (std::uint32_t(ib[1])<<16) |
                           (std::uint32_t(ib[2])<<8)  | std::uint32_t(ib[3]);
             if (iterations_ == 0) return;
@@ -517,7 +536,8 @@ private:
             has_password_ = file.gcount() == static_cast<std::streamsize>(kKeyLen);
             legacy_hash_ = false;
         } else {
-            // 旧格式：文件头就是 32 字节盐，接着 32 字节哈希
+            // Legacy format: the file starts with 32 bytes of salt followed by
+            // 32 bytes of hash.
             std::memcpy(salt_, probe, 4);
             file.read((char*)salt_ + 4, 28);
             file.read((char*)password_hash_, 32);
@@ -529,8 +549,9 @@ private:
 
     void save_master_password_hash() {
         if (!has_password_) return;
-        // 旧格式文件保持原样，避免写出「新格式头 + 旧算法哈希」的坏文件；
-        // 迁移只在 verify_master_password 用明文密码成功重派生时发生。
+        // Leave legacy files untouched to avoid writing a corrupt mix of a new
+        // format header with an old-algorithm hash. Migration happens only when
+        // verify_master_password successfully re-derives with the plaintext password.
         if (legacy_hash_) return;
 
         const std::string file_path = password_hash_path();
@@ -541,7 +562,7 @@ private:
         std::ofstream file(file_path, std::ios::binary | std::ios::trunc);
         if (!file.is_open()) return;
 
-        // 一律写新格式（若来自旧格式，用户下次 set/verify 后即完成迁移）
+        // Always write the new format (legacy entries migrate on the next set/verify).
         file.write(kHashMagic, sizeof(kHashMagic));
         const std::uint8_t version = kHashVersion;
         file.write(reinterpret_cast<const char*>(&version), 1);
@@ -565,7 +586,7 @@ private:
     bool has_password_ = false;
 };
 
-// PasswordManager 公共接口实现
+// PasswordManager public interface implementation
 PasswordManager::PasswordManager() : p_impl_(std::make_unique<Impl>()) {}
 
 PasswordManager::~PasswordManager() = default;

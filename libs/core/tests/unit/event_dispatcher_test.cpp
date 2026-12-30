@@ -7,7 +7,9 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <mutex>
+#include <stdexcept>
 
 namespace {
 
@@ -57,9 +59,9 @@ private:
     std::condition_variable cv;
 };
 
-// 队列满测试用：阻塞 worker 线程，使队列无法被排空，从而使丢弃计数
-// 不依赖线程调度速度（macOS runner 上 worker 可在 100 次 dispatch 内
-// 排空全部事件，原用例dropped 恒 0 而偶发红）
+// For the queue-full test: block the worker thread so the queue cannot drain,
+// making the drop count independent of scheduler speed (on macOS runners the
+// worker could drain all 100 dispatches, leaving dropped == 0 and flaking).
 class BlockingProgressListener final : public falcon::IEventListener {
 public:
     void on_status_changed(falcon::TaskId, falcon::TaskStatus, falcon::TaskStatus) override {}
@@ -160,7 +162,7 @@ TEST(EventDispatcherTest, AsyncDispatchDeliversEvents) {
     EXPECT_GE(dispatcher.get_processed_count(), 2u);
 }
 
-// 新增：多线程并发事件分发测试
+// Added: multi-threaded concurrent event dispatch test
 TEST(EventDispatcherTest, ConcurrentDispatch) {
     falcon::EventDispatcherConfig config;
     config.enable_async_dispatch = true;
@@ -194,7 +196,7 @@ TEST(EventDispatcherTest, ConcurrentDispatch) {
         t.join();
     }
 
-    // 等待所有事件被处理
+    // Wait for all events to be processed
     EXPECT_TRUE(listener.wait_for_total(thread_count * events_per_thread,
                                         std::chrono::milliseconds(5000)));
     dispatcher.stop(true);
@@ -202,8 +204,8 @@ TEST(EventDispatcherTest, ConcurrentDispatch) {
     EXPECT_EQ(dispatcher.get_dropped_count(), 0u);
 }
 
-// 新增：队列满时的事件处理。阻塞 worker 使队列必然饱和，避免依赖
-// 调度速度；先释放再用 stop(true) 排空残留，确保 worker 不悬挂
+// Added: queue-full handling. Block the worker to force saturation without
+// relying on scheduler speed; release it and drain with stop(true) so no worker hangs.
 TEST(EventDispatcherTest, QueueFullHandling) {
     falcon::EventDispatcherConfig config;
     config.enable_async_dispatch = true;
@@ -225,8 +227,8 @@ TEST(EventDispatcherTest, QueueFullHandling) {
     const bool entered = listener.wait_until_entered(std::chrono::seconds(2));
     EXPECT_TRUE(entered);
     if (entered) {
-        // 首笔已被 worker 取出并在监听器中阻塞；随后 20 笔中恰 10 笔入队、
-        // 10 笔被丢弃
+        // The first event is picked up by the worker and blocks in the listener; of the
+        // next 20 events, exactly 10 are queued and 10 are dropped.
         EXPECT_EQ(dispatcher.get_queue_size(), 0u);
         for (int i = 1; i <= 20; ++i) {
             info.task_id = static_cast<falcon::TaskId>(i);
@@ -244,7 +246,7 @@ TEST(EventDispatcherTest, QueueFullHandling) {
     }
 }
 
-// 新增：多监听器测试
+// Added: multiple listeners test
 TEST(EventDispatcherTest, MultipleListeners) {
     falcon::EventDispatcherConfig config;
     config.enable_async_dispatch = false;
@@ -271,7 +273,7 @@ TEST(EventDispatcherTest, MultipleListeners) {
         );
     }
 
-    // 所有监听器都应该收到事件
+    // Every listener should receive the event
     for (const auto& listener : listeners) {
         EXPECT_TRUE(listener->wait_for_total(event_count,
                                             std::chrono::milliseconds(500)));
@@ -280,7 +282,7 @@ TEST(EventDispatcherTest, MultipleListeners) {
     dispatcher.stop();
 }
 
-// 新增：移除监听器测试
+// Added: listener removal test
 TEST(EventDispatcherTest, RemoveListener) {
     falcon::EventDispatcherConfig config;
     config.enable_async_dispatch = false;
@@ -294,20 +296,20 @@ TEST(EventDispatcherTest, RemoveListener) {
     dispatcher.add_listener(listener2.get());
     dispatcher.start();
 
-    // 发送事件
+    // Dispatch an event
     dispatcher.dispatch_status_changed(
         1,
         falcon::TaskStatus::Pending,
         falcon::TaskStatus::Downloading
     );
 
-    // 等待事件被处理
+    // Wait for the event to be processed
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
-    // 移除一个监听器
+    // Remove one listener
     dispatcher.remove_listener(listener1.get());
 
-    // 发送更多事件
+    // Dispatch more events
     for (int i = 0; i < 10; ++i) {
         dispatcher.dispatch_status_changed(
             static_cast<falcon::TaskId>(i + 2),
@@ -318,16 +320,16 @@ TEST(EventDispatcherTest, RemoveListener) {
 
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
-    // listener1 应该只收到第一个事件
+    // listener1 should only receive the first event
     EXPECT_EQ(listener1->status_changed.load(), 1);
 
-    // listener2 应该收到所有事件
+    // listener2 should receive all events
     EXPECT_EQ(listener2->status_changed.load(), 11);
 
     dispatcher.stop();
 }
 
-// 新增：错误事件测试
+// Added: error event test
 TEST(EventDispatcherTest, ErrorEventDispatch) {
     falcon::EventDispatcherConfig config;
     config.enable_async_dispatch = true;
@@ -350,7 +352,7 @@ TEST(EventDispatcherTest, ErrorEventDispatch) {
     dispatcher.stop(true);
 }
 
-// 新增：性能测试
+// Added: performance test
 TEST(EventDispatcherTest, PerformanceHighThroughput) {
     falcon::EventDispatcherConfig config;
     config.enable_async_dispatch = true;
@@ -379,23 +381,23 @@ TEST(EventDispatcherTest, PerformanceHighThroughput) {
     auto end = std::chrono::high_resolution_clock::now();
     auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
 
-    // 应该快速完成（< 1秒）
+    // Should complete quickly (< 1 second)
     EXPECT_LT(duration.count(), 1000);
 
     dispatcher.stop(true);
 
-    // 应该处理了大量事件
+    // Should have processed a large number of events
     EXPECT_GT(dispatcher.get_processed_count(), 0u);
 }
 
 //==============================================================================
-// 批次 S：dispatch_sync / clear_listeners / get_listener_count / is_running
-//（四个公开方法此前全库零调用——既有 DispatchSyncDoesNotQueue 实测的是
-// 关闭异步后 dispatch() 的同步路径，并非 dispatch_sync 方法本身）
+// Batch S: dispatch_sync / clear_listeners / get_listener_count / is_running
+// (These four public methods had zero callers before; the existing
+// DispatchSyncDoesNotQueue tested the sync path of dispatch(), not dispatch_sync itself.)
 //==============================================================================
 
-// dispatch_sync 不经队列、不看 running_：未 start 时也在调用线程内
-// 直接派发给全部监听器
+// dispatch_sync bypasses the queue and ignores running_: even before start() it
+// dispatches directly to all listeners on the calling thread
 TEST(EventDispatcherTest, DispatchSyncDeliversImmediatelyWithoutStart) {
     falcon::EventDispatcherConfig config;
     config.enable_async_dispatch = false;
@@ -463,5 +465,44 @@ TEST(EventDispatcherTest, IsRunningReflectsLifecycle) {
 
     dispatcher.stop(true);
     EXPECT_FALSE(dispatcher.is_running());
+}
+
+TEST(EventDispatcherTest, ErrorFileInfoCustomEventsAndThrowingExecutor) {
+    falcon::EventDispatcherConfig config;
+    config.enable_async_dispatch = false;
+    falcon::EventDispatcher dispatcher(config);
+    CountingListener listener;
+    dispatcher.add_listener(&listener);
+    dispatcher.start();
+
+    falcon::FileInfo info;
+    info.url = "https://example.com/file.bin";
+    info.filename = "file.bin";
+    dispatcher.dispatch_error(3, "network down");
+    dispatcher.dispatch_file_info(3, info);
+    dispatcher.dispatch_custom("custom.event", "payload");
+    EXPECT_GE(listener.errors.load(), 1);
+    EXPECT_EQ(dispatcher.get_processed_count(), 3u);
+
+    // A throwing host executor must not leak pending callbacks or escape.
+    dispatcher.set_callback_executor([](std::function<void()>) {
+        throw std::runtime_error("executor unavailable");
+    });
+    dispatcher.dispatch_status_changed(3, falcon::TaskStatus::Pending,
+                                       falcon::TaskStatus::Downloading);
+    dispatcher.drain_callbacks();
+    dispatcher.stop(true);
+}
+
+TEST(EventDispatcherTest, DefaultListenerQueriesAndUnknownStatusName) {
+    falcon::IEventListener listener;
+    EXPECT_EQ(listener.query_speed_limit(123), 0u);
+    const auto budgets = listener.query_transfer_budgets(123);
+    EXPECT_TRUE(budgets.flow_budget == nullptr);
+    EXPECT_TRUE(budgets.bandwidth_budget == nullptr);
+    EXPECT_STREQ(falcon::to_string(static_cast<falcon::TaskStatus>(999)), "Unknown");
+    falcon::SpeedLimitEvent speed_event(1, 100, 200);
+    EXPECT_EQ(speed_event.current_speed, 100u);
+    EXPECT_EQ(speed_event.limit, 200u);
 }
 

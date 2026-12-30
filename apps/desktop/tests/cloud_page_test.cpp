@@ -111,10 +111,10 @@ TEST(PluginMarketTest, InstalledRowsUseSoftCapsuleSourceTags)
 
     bool bracketed = false;
     for (auto* label : page.findChildren<QLabel*>()) {
-        if (label->text().contains(QLatin1Char('〔')))
+        if (label->text().contains(QLatin1Char(0x3014)))
             bracketed = true;
     }
-    EXPECT_FALSE(bracketed) << "〔〕灰字徽标应已移除";
+    EXPECT_FALSE(bracketed) << "Bracketed gray capsule badges should have been removed";
 }
 
 // Spin on the event loop until pred() holds (same approach as storage_service_test).

@@ -158,4 +158,44 @@ TEST(InstanceConfigTest, InvalidJsonAndValuesDoNotMutateEngineConfig) {
     EXPECT_FALSE(validation.errors().empty());
 }
 
+TEST(InstanceConfigTest, RejectsMalformedSectionTypesAndWarnsOnLargeBurst) {
+    const auto non_object = validate_instance_config("[1, 2, 3]", lite_capabilities());
+    EXPECT_FALSE(non_object.ok());
+    EXPECT_TRUE(has_code(non_object, "invalid_value"));
+
+    const auto v = validate_instance_config(R"({
+        "max_concurrent_tasks": "three",
+        "node_id": 17,
+        "enabled_protocols": "http",
+        "persistence": 5,
+        "network": [],
+        "p2p": "off",
+        "media": null,
+        "global_speed_limit": 10,
+        "global_speed_burst": 100000
+    })", lite_capabilities());
+    EXPECT_FALSE(v.ok());
+    EXPECT_TRUE(has_code(v, "invalid_value", "/max_concurrent_tasks"));
+    EXPECT_TRUE(has_code(v, "invalid_value", "/node_id"));
+    EXPECT_TRUE(has_code(v, "invalid_value", "/enabled_protocols"));
+    EXPECT_TRUE(has_code(v, "invalid_value", "/persistence"));
+    EXPECT_TRUE(has_code(v, "invalid_value", "/network"));
+    EXPECT_TRUE(has_code(v, "invalid_value", "/p2p"));
+    EXPECT_TRUE(has_code(v, "invalid_value", "/media"));
+
+    bool warned = false;
+    for (const auto& d : v.diagnostics) {
+        if (d.code == "burst_very_large" &&
+            d.severity == ConfigDiagnostic::Severity::Warning &&
+            d.path == "/global_speed_burst") {
+            warned = true;
+        }
+    }
+    EXPECT_TRUE(warned);
+
+    const auto bad_protocol = validate_instance_config(
+        R"({"enabled_protocols": [42, "http"]})", lite_capabilities());
+    EXPECT_TRUE(has_code(bad_protocol, "invalid_value", "/enabled_protocols/0"));
+}
+
 }  // namespace

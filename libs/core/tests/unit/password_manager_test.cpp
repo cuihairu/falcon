@@ -8,9 +8,20 @@
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <sstream>
 #include <string>
 #include <thread>
+#include <vector>
+
+#if __has_include(<openssl/sha.h>)
+#include <openssl/sha.h>
+#define FALCON_TEST_HAS_OPENSSL_SHA 1
+#endif
+
+#if FALCON_FAILURE_INJECTION
+#include <falcon/detail/injection.hpp>
+#endif
 
 #if defined(_WIN32)
 #include <direct.h>
@@ -133,7 +144,7 @@ TEST(PasswordManagerTest, PersistsToHomeDirectory) {
 }
 
 //==============================================================================
-// 密码强度测试
+// Password strength tests
 //==============================================================================
 
 TEST(PasswordStrengthTest, EmptyPassword) {
@@ -195,7 +206,7 @@ TEST(PasswordStrengthTest, VeryLongPassword) {
 }
 
 //==============================================================================
-// 密码生成测试
+// Password generation tests
 //==============================================================================
 
 TEST(PasswordGenerationTest, DefaultLength) {
@@ -268,7 +279,7 @@ TEST(PasswordGenerationTest, AllCharTypes) {
 }
 
 //==============================================================================
-// 密码回调测试
+// Password callback tests
 //==============================================================================
 
 TEST(PasswordCallbackTest, SetAndGetCallback) {
@@ -329,14 +340,14 @@ TEST(PasswordCallbackTest, ConfirmWithMismatch) {
 }
 
 //==============================================================================
-// 超时测试
+// Timeout tests
 //==============================================================================
 
 TEST(PasswordTimeoutTest, SetTimeout) {
     falcon::PasswordManager pm;
 
     pm.set_timeout(60);
-    // 设置超时不会失败，只是验证
+    // Setting the timeout never fails; this only verifies the API
 }
 
 TEST(PasswordTimeoutTest, TimeoutZeroNeverExpires) {
@@ -346,14 +357,14 @@ TEST(PasswordTimeoutTest, TimeoutZeroNeverExpires) {
     falcon::PasswordManager pm;
     EXPECT_TRUE(pm.set_master_password("GoodPass1!"));
 
-    pm.set_timeout(0);  // 永不过时
+    pm.set_timeout(0);  // Never expires
 
     EXPECT_TRUE(pm.is_unlocked());
 
-    // 等待一小段时间
+    // Wait briefly
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
-    // 应该仍然解锁
+    // Should remain unlocked
     EXPECT_TRUE(pm.is_unlocked());
 }
 
@@ -364,19 +375,19 @@ TEST(PasswordTimeoutTest, ShortTimeout) {
     falcon::PasswordManager pm;
     EXPECT_TRUE(pm.set_master_password("GoodPass1!"));
 
-    pm.set_timeout(1);  // 1 秒超时
+    pm.set_timeout(1);  // 1-second timeout
 
     EXPECT_TRUE(pm.is_unlocked());
 
-    // 等待超过超时时间
+    // Wait longer than the timeout
     std::this_thread::sleep_for(std::chrono::seconds(2));
 
-    // 应该自动锁定
+    // Should auto-lock
     EXPECT_FALSE(pm.is_unlocked());
 }
 
 //==============================================================================
-// 边界条件测试
+// Boundary condition tests
 //==============================================================================
 
 TEST(PasswordBoundary, SetPasswordExactly8Chars) {
@@ -402,7 +413,7 @@ TEST(PasswordBoundary, SetPasswordVeryLong) {
 
     falcon::PasswordManager pm;
     std::string very_long(2000, 'A');
-    very_long += "1!";  // 确保符合强度要求
+    very_long += "1!";  // Ensure the strength requirements are met
 
     EXPECT_TRUE(pm.set_master_password(very_long));
     EXPECT_TRUE(pm.verify_master_password(very_long));
@@ -449,13 +460,13 @@ TEST(PasswordBoundary, MultipleLockUnlock) {
 }
 
 //==============================================================================
-// 特殊字符测试
+// Special character tests
 //==============================================================================
 
 TEST(PasswordSpecial, UnicodeCharacters) {
     falcon::PasswordManager pm;
 
-    // Unicode 字符密码
+    // Unicode password
     std::string unicode_pass = "Password123!中文";
     int strength = pm.check_password_strength(unicode_pass);
     EXPECT_GT(strength, 0);
@@ -478,7 +489,7 @@ TEST(PasswordSpecial, SpacesInPassword) {
 }
 
 //==============================================================================
-// 并发测试
+// Concurrency tests
 //==============================================================================
 
 TEST(PasswordConcurrency, MultipleManagers) {
@@ -492,31 +503,92 @@ TEST(PasswordConcurrency, MultipleManagers) {
         EXPECT_TRUE(pm1.set_master_password("GoodPass1!"));
         EXPECT_TRUE(pm1.has_master_password());
 
-        // pm2 应该能看到相同的密码
+        // pm2 should see the same password
         EXPECT_TRUE(pm2.has_master_password());
         EXPECT_TRUE(pm2.verify_master_password("GoodPass1!"));
     }
 }
 
 //==============================================================================
-// 密码持久化测试
+// Password persistence tests
 //==============================================================================
 
 TEST(PasswordPersistence, LoadExistingHash) {
     auto home = unique_temp_dir("falcon_pw_load_");
     ScopedEnvVar scoped_home("HOME", home.string());
 
-    // 创建密码管理器并设置密码
+    // Create a password manager and set the master password
     {
         falcon::PasswordManager pm;
         EXPECT_TRUE(pm.set_master_password("PersistPass1!"));
     }
 
-    // 新实例应该能加载密码
+    // A new instance should load the password
     falcon::PasswordManager pm2;
     EXPECT_TRUE(pm2.has_master_password());
     EXPECT_TRUE(pm2.verify_master_password("PersistPass1!"));
     EXPECT_FALSE(pm2.verify_master_password("WrongPass!"));
+}
+
+#if FALCON_FAILURE_INJECTION
+TEST(PasswordManagerInjectionTest, SaltAndDerivationFailuresAreReported) {
+    auto home = unique_temp_dir("falcon_pw_inject_");
+    ScopedEnvVar scoped_home("HOME", home.string());
+    using falcon::detail::InjectPoint;
+    using falcon::detail::ScopedInjection;
+
+    {
+        ScopedInjection injection(InjectPoint::PasswordRandomSalt);
+        falcon::PasswordManager pm;
+        EXPECT_FALSE(pm.set_master_password("InjectedSalt123!"));
+    }
+    {
+        ScopedInjection injection(InjectPoint::PasswordDeriveKey);
+        falcon::PasswordManager pm;
+        EXPECT_FALSE(pm.set_master_password("InjectedDerive123!"));
+    }
+    falcon::PasswordManager pm;
+    EXPECT_TRUE(pm.set_master_password("HealthyPass123!"));
+    EXPECT_TRUE(pm.verify_master_password("HealthyPass123!"));
+}
+#endif
+
+TEST(PasswordPersistence, LegacyHashIsVerifiedAndMigratedToPbkdf2) {
+#if defined(FALCON_TEST_HAS_OPENSSL_SHA)
+    auto home = unique_temp_dir("falcon_pw_legacy_");
+    ScopedEnvVar scoped_home("HOME", home.string());
+    const auto hash_path = home / ".falcon" / ".password_hash";
+    ASSERT_TRUE(std::filesystem::create_directories(hash_path.parent_path()));
+
+    const std::string password = "LegacyPass123!";
+    const std::vector<unsigned char> salt(32, 0x5A);
+    std::vector<unsigned char> input(salt.begin(), salt.end());
+    input.insert(input.end(), password.begin(), password.end());
+    unsigned char digest[SHA256_DIGEST_LENGTH] = {};
+    SHA256(input.data(), input.size(), digest);
+
+    {
+        std::ofstream out(hash_path, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(salt.data()),
+                  static_cast<std::streamsize>(salt.size()));
+        out.write(reinterpret_cast<const char*>(digest), SHA256_DIGEST_LENGTH);
+    }
+
+    falcon::PasswordManager pm;
+    ASSERT_TRUE(pm.has_master_password());
+    EXPECT_TRUE(pm.verify_master_password(password));
+    EXPECT_FALSE(pm.verify_master_password("WrongLegacyPass!"));
+
+    std::ifstream migrated(hash_path, std::ios::binary);
+    char magic[4] = {};
+    migrated.read(magic, sizeof(magic));
+    EXPECT_EQ(std::string(magic, sizeof(magic)), "FPW2");
+
+    falcon::PasswordManager pm2;
+    EXPECT_TRUE(pm2.verify_master_password(password));
+#else
+    GTEST_SKIP() << "OpenSSL SHA-256 is required to synthesize a legacy hash";
+#endif
 }
 
 TEST(PasswordPersistence, ChangePassword) {
@@ -528,20 +600,20 @@ TEST(PasswordPersistence, ChangePassword) {
         EXPECT_TRUE(pm.set_master_password("OldPass123!"));
         EXPECT_TRUE(pm.verify_master_password("OldPass123!"));
 
-        // 更改密码
+        // Change the password
         EXPECT_TRUE(pm.set_master_password("NewPass456!"));
         EXPECT_TRUE(pm.verify_master_password("NewPass456!"));
         EXPECT_FALSE(pm.verify_master_password("OldPass123!"));
     }
 
-    // 新实例应该使用新密码
+    // A new instance should use the new password
     falcon::PasswordManager pm2;
     EXPECT_TRUE(pm2.verify_master_password("NewPass456!"));
     EXPECT_FALSE(pm2.verify_master_password("OldPass123!"));
 }
 
 //==============================================================================
-// 生成密码唯一性测试
+// Generated password uniqueness test
 //==============================================================================
 
 TEST(PasswordGenerationUniqueness, DifferentPasswords) {
@@ -552,7 +624,7 @@ TEST(PasswordGenerationUniqueness, DifferentPasswords) {
         passwords.push_back(pm.generate_password(16));
     }
 
-    // 所有生成的密码应该不同（极小概率重复）
+    // All generated passwords should differ (tiny chance of collision)
     std::set<std::string> unique(passwords.begin(), passwords.end());
     EXPECT_EQ(unique.size(), 10u);
 }
@@ -564,17 +636,17 @@ TEST(PasswordGenerationUniqueness, UniqueWithDifferentParams) {
     auto p2 = pm.generate_password(16, false, false);
     auto p3 = pm.generate_password(16, false, true);
 
-    // 参数不同，密码应该不同
+    // Different parameters should produce different passwords
     EXPECT_NE(p1, p2);
     EXPECT_NE(p2, p3);
 }
 
 //==============================================================================
-// 批次 S：HOME 兜底 / 控制台分支 / 极短生成
+// Batch S: HOME fallback / console branch / very short generation
 //==============================================================================
 
-/// 临时切换进程工作目录（析构恢复）；构造失败（current_path/chdir 报错）
-/// 时 ok() 为 false 且析构不动作
+/// Temporarily switch the process working directory (restored on destruction);
+/// if construction fails (current_path/chdir error), ok() is false and destruction is a no-op
 class ScopedChdir {
 public:
     explicit ScopedChdir(const std::filesystem::path& dir) {
@@ -610,8 +682,8 @@ private:
     bool ok_ = false;
 };
 
-// password_hash_path 在 HOME 为空时返回相对路径 ".falcon/.password_hash"
-// ——哈希文件落在当前工作目录下
+// password_hash_path returns the relative path ".falcon/.password_hash" when HOME is empty
+// -- the hash file lands in the current working directory
 TEST(PasswordManagerFallback, HashFallsBackToCwdWhenHomeEmpty) {
     auto sandbox = unique_temp_dir("falcon_pw_cwd_");
     ScopedEnvVar scoped_home("HOME", "");
@@ -629,8 +701,8 @@ TEST(PasswordManagerFallback, HashFallsBackToCwdWhenHomeEmpty) {
     std::filesystem::remove_all(sandbox, ec);
 }
 
-// 无回调时走控制台分支：tcgetattr/tcsetattr 对非 tty 的失败被忽略，
-// getline 从替换后的 cin 缓冲读取（POSIX termios 分支整体覆盖）
+// With no callback, the console branch runs: tcgetattr/tcsetattr failures on a
+// non-tty are ignored, and getline reads the redirected cin buffer (POSIX termios branch)
 TEST(PasswordManagerFallback, PromptWithoutCallbackReadsStdin) {
     falcon::PasswordManager pm;
 
@@ -642,7 +714,7 @@ TEST(PasswordManagerFallback, PromptWithoutCallbackReadsStdin) {
     EXPECT_EQ(result, "typed-secret");
 }
 
-// length=1 时 required_sets 第二轮入口即命中"已达长度"break
+// With length=1, the second required_sets iteration hits the "length reached" break
 TEST(PasswordManagerFallback, LengthOneStopsFillingRequiredSets) {
     falcon::PasswordManager pm;
 
@@ -653,5 +725,5 @@ TEST(PasswordManagerFallback, LengthOneStopsFillingRequiredSets) {
 }
 
 //==============================================================================
-// 主函数
+// Main function
 //==============================================================================

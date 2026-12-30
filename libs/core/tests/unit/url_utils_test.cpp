@@ -106,7 +106,7 @@ TEST_F(UrlUtilsTest, IsValidUrlRelativePath) {
 }
 
 //==============================================================================
-// 私有协议方案测试
+// Custom protocol scheme tests
 //==============================================================================
 
 TEST(PrivateProtocolSchemes, ExtractSchemeThunder) {
@@ -142,7 +142,7 @@ TEST(PrivateProtocolSchemes, IsValidUrlED2K) {
 }
 
 //==============================================================================
-// URL 解码测试
+// URL decoding tests
 //==============================================================================
 
 // Disabled: url_decode not available in UrlUtils
@@ -189,7 +189,7 @@ TEST(PrivateProtocolSchemes, IsValidUrlED2K) {
 // }
 
 //==============================================================================
-// URL 编码测试
+// URL encoding tests
 //==============================================================================
 
 // TEST(UrlEncoding, EncodeSimpleString) {
@@ -224,7 +224,7 @@ TEST(PrivateProtocolSchemes, IsValidUrlED2K) {
 // }
 
 //==============================================================================
-// URL 参数解析测试
+// URL query parameter parsing tests
 //==============================================================================
 
 // Disabled: parse_query_params not available in UrlUtils
@@ -250,7 +250,7 @@ TEST(PrivateProtocolSchemes, IsValidUrlED2K) {
 // }
 
 //==============================================================================
-// URL 边界条件测试
+// URL boundary condition tests
 //==============================================================================
 
 TEST(UrlBoundary, VeryLongUrl) {
@@ -287,8 +287,14 @@ TEST(UrlBoundary, UrlWithFragment) {
     EXPECT_TRUE(UrlUtils::is_valid_url(url));
 }
 
+TEST(UrlBoundary, InvalidSchemeCharactersAndFilenameFallback) {
+    EXPECT_EQ(UrlUtils::extract_scheme("bad scheme:payload"), "");
+    EXPECT_EQ(UrlUtils::extract_scheme("valid+scheme:payload"), "valid+scheme");
+    EXPECT_EQ(UrlUtils::extract_filename("https://example.com//"), "download");
+}
+
 //==============================================================================
-// 文件名提取增强测试
+// Enhanced filename extraction tests
 //==============================================================================
 
 TEST(FilenameExtraction, ExtractFilenameWithoutExtension) {
@@ -314,5 +320,5 @@ TEST(FilenameExtraction, ExtractFilenameWithSpecialCharacters) {
 }
 
 //==============================================================================
-// 主函数
+// Main function
 //==============================================================================

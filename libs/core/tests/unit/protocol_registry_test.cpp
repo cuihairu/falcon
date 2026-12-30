@@ -1,6 +1,7 @@
 // Falcon Protocol Registry Unit Tests
 
 #include <falcon/protocol_registry.hpp>
+#include <falcon/exceptions.hpp>
 
 #include <gtest/gtest.h>
 
@@ -63,7 +64,10 @@ TEST(ProtocolRegistryTest, RegisterGet) {
         "foo", std::vector<std::string>{"foo"}, "foo://"));
 
     EXPECT_EQ(manager.handler_count(), 1u);
-    EXPECT_NE(manager.get_handler("foo"), nullptr);
+    auto* handler = manager.get_handler("foo");
+    ASSERT_NE(handler, nullptr);
+    EXPECT_FALSE(handler->supports_resume());
+    EXPECT_EQ(handler->priority(), 0);
     EXPECT_EQ(manager.supported_protocols(), (std::vector<std::string>{"foo"}));
     EXPECT_EQ(manager.supported_schemes(), (std::vector<std::string>{"foo"}));
 
@@ -126,7 +130,7 @@ TEST(ProtocolRegistryTest, GetPluginByUrlFallsBackToCanHandle) {
     EXPECT_EQ(chosen->protocol_name(), "custom");
 }
 
-// 新增：注册多个插件
+// Added: register multiple plugins
 TEST(ProtocolRegistryTest, RegisterMultiplePlugins) {
     falcon::ProtocolRegistry manager;
 
@@ -144,7 +148,7 @@ TEST(ProtocolRegistryTest, RegisterMultiplePlugins) {
     EXPECT_NE(manager.get_handler("bt"), nullptr);
 }
 
-// 新增：重复注册同一插件
+// Added: register the same plugin twice
 TEST(ProtocolRegistryTest, RegisterDuplicatePlugin) {
     falcon::ProtocolRegistry manager;
 
@@ -154,7 +158,7 @@ TEST(ProtocolRegistryTest, RegisterDuplicatePlugin) {
     auto* first = manager.get_handler("http");
     ASSERT_NE(first, nullptr);
 
-    // 尝试注册同名插件
+    // Try to register a plugin with the same name
     manager.register_handler(std::make_unique<DummyProtocolHandler>(
         "http", std::vector<std::string>{"http"}, "http://"));
 
@@ -164,7 +168,7 @@ TEST(ProtocolRegistryTest, RegisterDuplicatePlugin) {
     EXPECT_NE(second, nullptr);
 }
 
-// 新增：获取不存在的插件
+// Added: fetch a non-existent plugin
 TEST(ProtocolRegistryTest, GetNonExistentPlugin) {
     falcon::ProtocolRegistry manager;
 
@@ -172,7 +176,7 @@ TEST(ProtocolRegistryTest, GetNonExistentPlugin) {
     EXPECT_EQ(manager.get_handler_for_url("nonexistent://test"), nullptr);
 }
 
-// 空指针注册防御：静默忽略而非解引用崩溃
+// Null-pointer registration guard: ignore silently instead of crashing
 TEST(ProtocolRegistryTest, RegisterNullHandlerIsIgnored) {
     falcon::ProtocolRegistry manager;
 
@@ -189,7 +193,7 @@ TEST(ProtocolRegistryTest, RegisterNullHandlerIsIgnored) {
 //     // ProtocolRegistry doesn't provide unload functionality
 // }
 
-// 新增：支持的协议列表
+// Added: supported protocols list
 TEST(ProtocolRegistryTest, SupportedProtocolsList) {
     falcon::ProtocolRegistry manager;
 
@@ -205,7 +209,7 @@ TEST(ProtocolRegistryTest, SupportedProtocolsList) {
     EXPECT_TRUE(std::find(protocols.begin(), protocols.end(), std::string("ftp")) != protocols.end());
 }
 
-// 新增：支持的 URL schemes
+// Added: supported URL schemes
 TEST(ProtocolRegistryTest, SupportedSchemesList) {
     falcon::ProtocolRegistry manager;
 
@@ -222,7 +226,7 @@ TEST(ProtocolRegistryTest, SupportedSchemesList) {
     EXPECT_TRUE(std::find(schemes.begin(), schemes.end(), std::string("ftp")) != schemes.end());
 }
 
-// 新增：URL 路由到正确的插件
+// Added: route a URL to the correct plugin
 TEST(ProtocolRegistryTest, RouteUrlToCorrectPlugin) {
     falcon::ProtocolRegistry manager;
 
@@ -244,28 +248,28 @@ TEST(ProtocolRegistryTest, RouteUrlToCorrectPlugin) {
     EXPECT_EQ(ftp_plugin->protocol_name(), "ftp");
 }
 
-// 新增：无效 URL 处理
+// Added: invalid URL handling
 TEST(ProtocolRegistryTest, HandleInvalidUrl) {
     falcon::ProtocolRegistry manager;
 
     manager.register_handler(std::make_unique<DummyProtocolHandler>(
         "http", std::vector<std::string>{"http"}, "http://"));
 
-    // 空 URL
+    // Empty URL
     EXPECT_EQ(manager.get_handler_for_url(""), nullptr);
 
-    // 无协议 URL
+    // URL without a scheme
     EXPECT_EQ(manager.get_handler_for_url("example.com/file.zip"), nullptr);
 
-    // 不支持的协议
+    // Unsupported protocol
     EXPECT_EQ(manager.get_handler_for_url("unsupported://test"), nullptr);
 }
 
-// 新增：插件优先级测试
+// Added: plugin priority tests
 TEST(ProtocolRegistryTest, PluginPriority) {
     falcon::ProtocolRegistry manager;
 
-    // 创建一个能处理多种协议的插件
+    // Create a plugin that handles multiple protocols
     class UniversalHandler final : public falcon::IProtocolHandler {
     public:
         [[nodiscard]] std::string protocol_name() const override { return "universal"; }
@@ -295,7 +299,7 @@ TEST(ProtocolRegistryTest, PluginPriority) {
     EXPECT_EQ(plugin->protocol_name(), "universal");
 }
 
-// 新增：并发插件注册
+// Added: concurrent plugin registration
 TEST(ProtocolRegistryTest, ConcurrentPluginRegistration) {
     falcon::ProtocolRegistry manager;
 
@@ -324,7 +328,7 @@ TEST(ProtocolRegistryTest, ConcurrentPluginRegistration) {
 //     // ProtocolRegistry doesn't provide unload functionality
 // }
 
-// 新增：插件信息查询
+// Added: plugin info query
 TEST(ProtocolRegistryTest, PluginInformation) {
     falcon::ProtocolRegistry manager;
 
@@ -345,23 +349,23 @@ TEST(ProtocolRegistryTest, PluginInformation) {
     EXPECT_FALSE(plugin->can_handle("ftp://example.com"));
 }
 
-// 新增：边界条件 - 空协议名
+// Added: boundary case - empty protocol name
 TEST(ProtocolRegistryTest, EmptyProtocolName) {
     falcon::ProtocolRegistry manager;
 
     auto plugin = std::make_unique<DummyProtocolHandler>(
         "", std::vector<std::string>{}, "");
 
-    // 尝试注册空协议名插件
+    // Try to register a plugin with an empty protocol name
     manager.register_handler(std::move(plugin));
 
-    // 记录当前行为：注册表按原样存储，可用空名取回
+    // Document current behavior: the registry stores it as-is and can fetch it by empty name
     auto* retrieved = manager.get_handler("");
     EXPECT_NE(retrieved, nullptr);
     EXPECT_FALSE(retrieved->can_handle("http://example.com"));
 }
 
-// 新增：特殊字符在协议名中
+// Added: special characters in protocol names
 TEST(ProtocolRegistryTest, SpecialCharactersInProtocol) {
     falcon::ProtocolRegistry manager;
 
@@ -373,7 +377,7 @@ TEST(ProtocolRegistryTest, SpecialCharactersInProtocol) {
     EXPECT_EQ(plugin->protocol_name(), "my-custom.protocol");
 }
 
-// 新增：大小写敏感性测试
+// Added: case-sensitivity tests
 TEST(ProtocolRegistryTest, CaseSensitivity) {
     falcon::ProtocolRegistry manager;
 
@@ -383,12 +387,12 @@ TEST(ProtocolRegistryTest, CaseSensitivity) {
     auto* upper = manager.get_handler("HTTP");
     EXPECT_NE(upper, nullptr);
 
-    // 验证大小写敏感性：小写 "http" 不匹配大写注册名
+    // Verify case sensitivity: lowercase "http" does not match an uppercase registration
     auto* lower = manager.get_handler("http");
     EXPECT_EQ(lower, nullptr);
 }
 
-// 新增：大量插件注册压力测试
+// Added: stress test registering many plugins
 TEST(ProtocolRegistryTest, ManyPluginsStressTest) {
     falcon::ProtocolRegistry manager;
 
@@ -403,10 +407,92 @@ TEST(ProtocolRegistryTest, ManyPluginsStressTest) {
 
     EXPECT_EQ(manager.handler_count(), plugin_count);
 
-    // 验证所有插件都能正确获取
+    // Verify every plugin can be retrieved correctly
     for (int i = 0; i < plugin_count; ++i) {
         auto* plugin = manager.get_handler("plugin_" + std::to_string(i));
         ASSERT_NE(plugin, nullptr);
         EXPECT_EQ(plugin->protocol_name(), "plugin_" + std::to_string(i));
     }
+}
+
+TEST(ProtocolRegistryTest, NativeFactoryHintsReplacementAndErrorPaths) {
+    falcon::ProtocolRegistry registry;
+
+    // Invalid registrations are ignored.
+    registry.register_session_factory({});
+    falcon::NativeProtocolRegistration no_factory;
+    no_factory.protocol_name = "noop";
+    registry.register_session_factory(no_factory);
+    EXPECT_FALSE(registry.has_native_protocol_for_url("noop://example/file"));
+
+    int replacement_generation = 0;
+    auto make_entry = [&](int generation) {
+        falcon::NativeProtocolRegistration entry;
+        entry.protocol_name = "hls";
+        entry.supported_schemes = {"http", "https"};
+        entry.can_handle = [](const std::string&) { return true; };
+        entry.create_session = [&, generation](const falcon::TransferSessionParameters&)
+            -> std::unique_ptr<falcon::TransferSession> {
+            replacement_generation = generation;
+            return nullptr;
+        };
+        return entry;
+    };
+    registry.register_session_factory(make_entry(1));
+    registry.register_session_factory(make_entry(2));
+    EXPECT_TRUE(registry.has_native_protocol_for_url("https://example/a.m3u8", "hls"));
+    EXPECT_TRUE(registry.has_native_protocol_for_url("https://example/a", "m3u8"));
+    EXPECT_THROW(
+        registry.create_native_session("https://example/a", {}, "hls"),
+        falcon::UnsupportedProtocolException);
+    EXPECT_EQ(replacement_generation, 2);
+
+    falcon::NativeProtocolRegistration dash;
+    dash.protocol_name = "dash";
+    dash.supported_schemes = {"http", "https"};
+    dash.can_handle = [](const std::string&) { return true; };
+    dash.create_session = [](const falcon::TransferSessionParameters&)
+        -> std::unique_ptr<falcon::TransferSession> { return nullptr; };
+    registry.register_session_factory(dash);
+    EXPECT_TRUE(registry.has_native_protocol_for_url("https://example/a", "dash"));
+    EXPECT_TRUE(registry.has_native_protocol_for_url("https://example/a", "mpd"));
+
+    auto protocols = registry.supported_protocols();
+    EXPECT_NE(std::find(protocols.begin(), protocols.end(), "hls"), protocols.end());
+    EXPECT_NE(std::find(protocols.begin(), protocols.end(), "dash"), protocols.end());
+
+    // URL-extension routing and the no-factory error use strict matchers.
+    falcon::ProtocolRegistry strict;
+    falcon::NativeProtocolRegistration hls_only;
+    hls_only.protocol_name = "hls";
+    hls_only.can_handle = [](const std::string& url) {
+        return url.find(".m3u8") != std::string::npos;
+    };
+    hls_only.create_session = [](const falcon::TransferSessionParameters&)
+        -> std::unique_ptr<falcon::TransferSession> { return nullptr; };
+    strict.register_session_factory(hls_only);
+    falcon::NativeProtocolRegistration dash_only;
+    dash_only.protocol_name = "dash";
+    dash_only.can_handle = [](const std::string& url) {
+        return url.find(".mpd") != std::string::npos;
+    };
+    dash_only.create_session = [](const falcon::TransferSessionParameters&)
+        -> std::unique_ptr<falcon::TransferSession> { return nullptr; };
+    strict.register_session_factory(dash_only);
+    EXPECT_TRUE(strict.has_native_protocol_for_url("https://example/a.m3u8"));
+    EXPECT_TRUE(strict.has_native_protocol_for_url("https://example/a.mpd"));
+    EXPECT_FALSE(strict.has_native_protocol_for_url("https://example/plain.bin"));
+    EXPECT_THROW(
+        strict.create_native_session("https://example/plain.bin", {}),
+        falcon::UnsupportedProtocolException);
+
+    // DASH manifest handler routing wins over a generic HTTP handler.
+    falcon::ProtocolRegistry handlers;
+    handlers.register_handler(std::make_unique<DummyProtocolHandler>(
+        "http", std::vector<std::string>{"http", "https"}, "https://"));
+    handlers.register_handler(std::make_unique<DummyProtocolHandler>(
+        "dash", std::vector<std::string>{"http", "https"}, "https://"));
+    auto* handler = handlers.get_handler_for_url("https://example/stream.mpd");
+    ASSERT_NE(handler, nullptr);
+    EXPECT_EQ(handler->protocol_name(), "dash");
 }

@@ -1,14 +1,14 @@
 #pragma once
 
-// 故障注入框架（测试专用）。
+// Failure injection framework (test-only).
 //
-// FALCON_FAILURE_INJECTION 未定义（生产构建）时 inject_failure 恒为
-// constexpr false，`if (inject_failure(...) || 真实调用)` 被编译器完全
-// 折叠为 `if (真实调用)`，零运行时开销、零代码膨胀。
+// Without FALCON_FAILURE_INJECTION (production builds) inject_failure is
+// constexpr false, so `if (inject_failure(...) || real_call)` folds to
+// `if (real_call)` with zero runtime overhead and zero code bloat.
 //
-// 测试构建（FALCON_BUILD_TESTS=ON 自动定义）下用 set_injection /
-// ScopedInjection 置位后，下一次对应注入点检查返回 true，命中产品代码
-// 既有的失败防御分支。掩码全部原子操作，产品代码可在任意线程查询。
+// In test builds (automatically defined when FALCON_BUILD_TESTS=ON), set_injection /
+// ScopedInjection makes the next check at the matching point return true, hitting
+// existing defensive failure branches. The mask uses atomic operations and can be queried from any thread.
 
 #include <atomic>
 #include <cstddef>
@@ -20,81 +20,84 @@
 
 namespace falcon::detail {
 
-// 注入点注册表：新增注入点在此追加，掩码上限 64 个
+// Injection point registry: append new points here; the mask holds at most 64.
 enum class InjectPoint : uint32_t {
-    // file_hash：calculate（内存一次性哈希）EVP 防御
+    // file_hash: calculate (in-memory one-shot hash) EVP defenses
     FileHashCalcCtxNew,
     FileHashCalcDigestInit,
     FileHashCalcDigestUpdate,
     FileHashCalcDigestFinal,
-    // file_hash：calculate_streaming（分块流式哈希）EVP 防御
+    // file_hash: calculate_streaming (chunked hash) EVP defenses
     FileHashStreamCtxNew,
     FileHashStreamDigestInit,
     FileHashStreamDigestUpdate,
     FileHashStreamDigestFinal,
-    // libcurl 句柄创建（storage 浏览器/资源搜索 WebCrawler 等共用一点：
-    // 各测试互不并发、作用域互斥，误伤不存在）
+    // libcurl handle creation (shared by storage browsers / WebCrawler;
+    // tests are serialized by scoped injection, so no cross-test interference)
     CurlEasyInit,
-    // config_manager：AES-256-GCM 加密 EVP 防御
+    // config_manager: AES-256-GCM encryption EVP defenses
     ConfigEncryptCtxNew,
     ConfigEncryptInit,
     ConfigEncryptUpdate,
     ConfigEncryptFinal,
-    // config_manager：AES-256-GCM 解密 EVP 防御
+    // config_manager: AES-256-GCM decryption EVP defenses
     ConfigDecryptCtxNew,
     ConfigDecryptInit,
     ConfigDecryptSetTag,
     ConfigDecryptUpdate,
-    // upyun：请求签名（MD5 + HMAC-MD5）防御链
+    // upyun: request signature (MD5 + HMAC-MD5) defense chain
     UpyunSigCtxNew,
     UpyunSigDigestInit,
     UpyunSigDigestUpdate,
     UpyunSigDigestFinal,
     UpyunSigHmacNull,
-    // cos：请求签名（SHA-256）防御链
+    // cos: request signature (SHA-256) defense chain
     CosShaCtxNew,
     CosShaDigestInit,
     CosShaDigestUpdate,
     CosShaDigestFinal,
-    // DHT：UDP socket 创建失败
+    // DHT: UDP socket creation failure
     DhtSocketCreate,
-    // JSON-RPC 服务器：监听 socket 创建 / listen 失败
+    // JSON-RPC server: listening socket creation / listen failure
     RpcServerSocket,
     RpcServerListen,
-    // WebSocket RPC 客户端：send_all 失败（握手发送与请求帧发送共用）
+    // WebSocket RPC client: send_all failure (shared by handshake and request frames)
     WsClientSendFail,
-    // incremental_download：calculateHash EVP 防御
+    // incremental_download: calculateHash EVP defenses
     IncrementalHashInit,
     IncrementalHashUpdate,
     IncrementalHashFinal,
-    // daemon 守护化：fork / setsid 失败（回环上 fork 恒成功、setsid
-    // 在有控制终端的会话首进程才失败，均不可自然构造）
+    // daemon daemonization: fork / setsid failure (fork always succeeds on loopback; setsid
+    // only fails for a session leader with a controlling terminal, so neither can be triggered naturally)
     DaemonizeForkFail,
     DaemonizeSetsidFail,
     DaemonizeFork2Fail,
-    // falcon-swarmd 服务器：监听 socket 创建 / listen 失败（回环上
-    // 端口 0 绑定恒成功；形态对齐既有 RpcServerSocket/Listen）
+    // falcon-swarmd server: listening socket creation / listen failure (binding port 0
+    // always succeeds on loopback; mirrors RpcServerSocket/Listen)
     SwarmRdvSocket,
     SwarmRdvListen,
-    // falcon-swarmd：Ed25519 签名/验签 EVP 防御链（创建类注入短路
-    // 真实创建防泄漏，遵循批次 Z 形态；回环上密钥合法时 EVP 恒成功）
+    // falcon-swarmd: Ed25519 sign/verify EVP defense chain (creation-point injections
+    // short-circuit real creation to avoid leaks; EVP always succeeds with valid keys on loopback)
     SwarmSignCtxNew,
     SwarmSign,
     SwarmVerifyCtxNew,
     SwarmVerify,
-    // OutputCommitter：模拟目标卷耐久刷新失败（磁盘满/设备错误）
+    // OutputCommitter: simulate durable flush failure on the target volume (disk full / device error)
     OutputCommitFlush,
-    // TransferWriteBarrier：测试时延迟写提交以模拟慢盘
+    // TransferWriteBarrier: delay write commits in tests to simulate a slow disk
     TransferWriteDelay,
+    // password_manager：random_bytes and PBKDF2 derivation failure paths
+    PasswordRandomSalt,
+    PasswordDeriveKey,
 };
 
 enum class PublishTestPoint {
     BeforeBarrier,
     InsideBarrier,
     AfterCommitBeforeTerminalEvent,
-    /// 多源择一/分片的「校验完成、发布开始」缝（DLC-103d/103e）：
-    /// 此处已持有整文件摘要，可精确断言「取消后禁止发布」而不必依赖
-    /// 响应侧的分块慢发把取消夹在校验与发布之间。
+    /// Seam between verification completion and publish start for multi-source/sharded downloads (DLC-103d/103e):
+    /// the full-file digest is already known here, so cancellation-before-publish can be
+    /// asserted deterministically without relying on slow chunked responses to interleave cancel.
     PrePublish,
 };
 
@@ -125,7 +128,7 @@ inline constexpr void visit_publish_test_point(PublishTestPoint) {}
 
 #if FALCON_FAILURE_INJECTION
 
-// 注入点掩码上限（与 InjectPoint 注册表注释一致）
+// Injection mask capacity (matches the InjectPoint registry comment)
 inline constexpr size_t kInjectPointCap = 64;
 
 inline std::atomic<uint64_t>& injection_mask() {
@@ -133,9 +136,9 @@ inline std::atomic<uint64_t>& injection_mask() {
     return mask;
 }
 
-// 命中计数观测表：注入命中时按点累加，测试用 wait_for 锚定
-// 「注入已被命中 N 次」的确定性事件。静态存储期零初始化（atomic
-// 对象表示全零即值 0）。生产构建下整个分支被剔除，无此表。
+// Hit-count observation table: incremented per injection hit, allowing tests to
+// wait deterministically for N hits. Static storage zero-initializes the atomic
+// counters (all-zero representation equals 0). Excluded entirely in production builds.
 inline std::atomic<uint32_t>& injection_hit_slot(InjectPoint point) {
     static std::atomic<uint32_t> hits[kInjectPointCap];
     return hits[static_cast<size_t>(point)];
@@ -163,7 +166,7 @@ inline void set_injection(InjectPoint point, bool enabled) {
     }
 }
 
-// RAII：构造置位、析构清除，异常安全
+// RAII: sets the injection on construction, clears it on destruction (exception-safe)
 class ScopedInjection {
 public:
     explicit ScopedInjection(InjectPoint point) : point_(point) {
@@ -177,11 +180,11 @@ private:
     InjectPoint point_;
 };
 
-#else  // 生产构建：常量 false，编译器消除
+#else  // Production build: constant false, optimized away
 
 inline constexpr bool inject_failure(InjectPoint) { return false; }
 inline void set_injection(InjectPoint, bool) {}
-// 与测试分支对齐的空访问器：生产构建注入永不命中，计数恒 0
+// No-op accessors matching the test branch: injections never hit and counts stay 0 in production
 inline constexpr uint32_t injection_hit_count(InjectPoint) { return 0; }
 
 class ScopedInjection {

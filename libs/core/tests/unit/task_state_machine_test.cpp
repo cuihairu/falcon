@@ -59,6 +59,8 @@ TEST(TaskStateMachineTest, FailureCanBeResetForANewAttempt) {
     task->set_status(TaskStatus::Failed);
     task->set_status(TaskStatus::Pending);
     EXPECT_EQ(task->status(), TaskStatus::Pending);
+    EXPECT_FALSE(TaskStateMachine::can_transition(
+        static_cast<TaskStatus>(99), TaskStatus::Pending));
 }
 
 } // namespace
