@@ -61,8 +61,9 @@ add_executable(falcon_protocols_tests
     unit/builtin_execution_108c_test.cpp
     unit/fs_rename_test.cpp
     unit/coverage_supplement_test.cpp
-    # DLC-104a：DecodedLinkTransferSession 委托契约核对
+    # DLC-104a: DecodedLinkTransferSession delegation contract check
     unit/decoded_link_session_test.cpp
+    unit/winsock_test_environment.cpp
 )
 
 # Conditional plugin tests
@@ -74,15 +75,15 @@ if(FALCON_ENABLE_BITTORRENT)
     target_sources(falcon_protocols_tests PRIVATE unit/pex_protocol_test.cpp)
     target_sources(falcon_protocols_tests PRIVATE unit/bencode_edge_test.cpp)
     target_sources(falcon_protocols_tests PRIVATE unit/seed_policy_test.cpp)
-    # libtorrent session 数据面做种 e2e（非 libtorrent 构建下编译为 skip 占位）
+    # libtorrent session data-plane seeding e2e (skip placeholder when built without libtorrent)
     target_sources(falcon_protocols_tests PRIVATE unit/bittorrent_seeding_test.cpp)
-    # libtorrent 模式 DHT 会话配置 + 回环 bootstrap（非 libtorrent 构建下编译为 skip 占位）
+    # libtorrent-mode DHT session setup + loopback bootstrap (skip placeholder without libtorrent)
     target_sources(falcon_protocols_tests PRIVATE unit/bittorrent_dht_test.cpp)
-    # 插件符号（BencodeValue、create_bittorrent_handler 等）在插件静态库中
+    # Plugin symbols (BencodeValue, create_bittorrent_handler, etc.) live in the plugin static lib
     target_link_libraries(falcon_protocols_tests PRIVATE falcon_plugin_bittorrent)
-    # 与库一致的编译定义，供配置相关的测试条件使用
+    # Match the library's compile definitions for config-dependent test conditions
     target_compile_definitions(falcon_protocols_tests PRIVATE FALCON_ENABLE_BT_PLUGIN)
-    # dht_node.hpp 是插件私有头（不在公共 include 目录），直接引用插件源目录
+    # dht_node.hpp is a private plugin header, so include the plugin source directory directly
     target_include_directories(falcon_protocols_tests
                                PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../plugins/bittorrent)
 endif()
@@ -108,7 +109,7 @@ if(FALCON_ENABLE_ED2K)
             unit/ed2k_transfer_session_windows_test.cpp
         )
     endif()
-    # 插件头是私有的（不在公共 include 目录），直接引用插件源目录
+    # Plugin headers are private, so include the plugin source directory directly
     target_include_directories(falcon_protocols_tests
                                PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../plugins/ed2k)
 endif()
@@ -142,7 +143,7 @@ if(FALCON_ENABLE_QQDL)
                                PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../plugins/qqdl)
 endif()
 
-# Metalink 解析单测(handler e2e 挂到下方 falcon_http_tests 定义之后)
+# Metalink parsing unit test (handler e2e is attached after falcon_http_tests below)
 if(FALCON_ENABLE_METALINK)
     target_sources(falcon_protocols_tests PRIVATE
         unit/metalink_parse_test.cpp
@@ -150,17 +151,17 @@ if(FALCON_ENABLE_METALINK)
     target_compile_definitions(falcon_protocols_tests PRIVATE FALCON_ENABLE_METALINK_PLUGIN)
 endif()
 
-# NAT 端口映射门面测试：无条件挂载（库缺失时真库用例运行时 skip），
-# 真库宏与库编译定义保持一致（变量来自上级目录 find 结果）
-# DLC-078：legacy 互联实现关闭时，相关测试源整组不注册，
-# 避免下载独立包在只启用下载能力时仍引用互联符号。
-# GCC 老工具链的 std::thread 要 -pthread；裸 pthread 名在 MSVC 是
-# LNK1181 pthread.lib（CI 实证），Threads::Threads 在 Windows 为空
+# NAT port-mapping facade test: always registered (real-library cases skip at runtime),
+# Keep the real-library macro consistent with the library definitions (from parent find results)
+# DLC-078: when the legacy interconnect implementation is off, omit its test sources,
+# so a download-only standalone package does not reference interconnect symbols.
+# Older GCC toolchains need -pthread for std::thread; the bare pthread name on MSVC is
+# LNK1181 pthread.lib (CI evidence); Threads::Threads is empty on Windows
 target_link_libraries(falcon_protocols_tests PRIVATE Threads::Threads)
 if(FALCON_NAT_BACKENDS_ENABLED)
     target_compile_definitions(falcon_protocols_tests PRIVATE
         FALCON_ENABLE_NAT_UPNP FALCON_ENABLE_NAT_NATPMP)
-    # UPnP 用例直调 upnpDiscover（无 IGD 探测），测试侧显式链接
+    # UPnP cases call upnpDiscover directly (no IGD discovery), so link explicitly in tests
     target_link_libraries(falcon_protocols_tests PRIVATE miniupnpc::miniupnpc)
 endif()
 
@@ -259,7 +260,7 @@ target_include_directories(falcon_http_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../plugins/http
 )
 
-# Metalink handler e2e:复用共享可编程 HTTP 服务器基建与 HttpHandler
+# Metalink handler e2e: reuse the shared programmable HTTP server harness and HttpHandler
 if(FALCON_ENABLE_METALINK)
     target_sources(falcon_http_tests PRIVATE unit/metalink_handler_test.cpp)
     target_sources(falcon_http_tests PRIVATE unit/metalink_manifest_session_test.cpp)
@@ -390,12 +391,12 @@ gtest_discover_tests(falcon_protocols_tests
     TEST_FILTER "FileIntegrityTest.*"
     PROPERTIES LABELS DLC-044
 )
-# DLC-104a：DecodedLinkTransferSession 委托契约核对
+# DLC-104a: DecodedLinkTransferSession delegation contract checks
 gtest_discover_tests(falcon_protocols_tests
     TEST_FILTER "DecodedLinkSessionContractTest.*"
     PROPERTIES LABELS DLC-104a
 )
-# DLC-108c：启用处理器真实原生会话执行检查（代次/取消/单次终态 + 反例自证）
+# DLC-108c: real native session checks for enabled handlers (generation/cancel/single terminal + negative proof)
 gtest_discover_tests(falcon_protocols_tests
     TEST_FILTER "BuiltinExecution108cTest.*"
     DISCOVERY_TIMEOUT 30
@@ -566,7 +567,7 @@ if(TARGET falcon_integration_tests)
         TEST_FILTER "MixedProtocolBudget109aTest.*"
         PROPERTIES LABELS DLC-109a
     )
-    # DLC-109b：耗时基准 opt-in，显式 FALCON_RUN_DOWNLOAD_BENCHMARK=1 运行时执行并落 CSV
+    # DLC-109b: opt-in timing benchmark, runs and writes CSV only with FALCON_RUN_DOWNLOAD_BENCHMARK=1
     add_test(NAME DLC109b.HttpPerfVsPreRefactorBaseline
         COMMAND falcon_integration_tests
             --gtest_filter=DownloadBaselineTest.RecordsSinglePickOneAndShardedPathsAcrossEgressModes)
@@ -582,7 +583,7 @@ if(TARGET falcon_http_tests AND FALCON_ENABLE_ED2K AND FALCON_ENABLE_HTTP AND CU
 endif()
 
 if(TARGET falcon_protocols_tests AND FALCON_ENABLE_THUNDER AND FALCON_ENABLE_QQDL AND FALCON_ENABLE_FLASHGET)
-    # DLC-104l：同一进程连续执行三个包装插件完整套件并重复（进程内 --gtest_repeat=10）
+    # DLC-104l: run three wrapper plugin suites in one process repeatedly (--gtest_repeat=10)
     add_test(NAME DLC104l.WrapperSuitesInProcessRepeat
         COMMAND falcon_protocols_tests
             --gtest_filter=ThunderPluginTest.*:ThunderNativeDelegationTest.*:QQDLPluginTest.*:QQDLNativeDelegationTest.*:FlashGetPluginTest.*:FlashGetNativeDelegationTest.*

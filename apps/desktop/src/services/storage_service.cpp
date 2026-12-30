@@ -1,6 +1,6 @@
 /**
  * @file storage_service.cpp
- * @brief 云存储服务桥接层实现 - 连接 Desktop UI 与 libfalcon-storage
+ * @brief Cloud storage service bridge between the Desktop UI and libfalcon-storage
  * @author Falcon Team
  * @date 2025-12-21
  */
@@ -14,12 +14,16 @@
 #include <QThread>
 #include <QMutexLocker>
 #include <QMutex>
+#include <QFuture>
+#include <QPointer>
 #include <QDir>
 #include <QDateTime>
 #include <QSet>
 #include <QtConcurrent>
+#include <algorithm>
 #include <deque>
 #include <functional>
+#include <vector>
 #include <chrono>
 
 #include <falcon/storage/resource_browser.hpp>
@@ -27,13 +31,13 @@
 namespace falcon::desktop {
 
 // ============================================================================
-// 类型转换辅助函数
+// Type conversion helpers
 // ============================================================================
 
 namespace {
 
 /**
- * @brief 将 libfalcon::RemoteResource 转换为 Qt::RemoteResourceInfo
+ * @brief Convert libfalcon::RemoteResource to Qt::RemoteResourceInfo
  */
 RemoteResourceInfo to_qt_resource_info(const falcon::RemoteResource& resource) {
     RemoteResourceInfo info;
@@ -42,7 +46,7 @@ RemoteResourceInfo to_qt_resource_info(const falcon::RemoteResource& resource) {
     info.path = QString::fromStdString(resource.path);
     info.size = static_cast<qint64>(resource.size);
 
-    // 转换资源类型
+    // Map the resource type
     switch (resource.type) {
         case falcon::ResourceType::File:
             info.type = "file";
@@ -67,7 +71,7 @@ RemoteResourceInfo to_qt_resource_info(const falcon::RemoteResource& resource) {
 }
 
 /**
- * @brief 判断是否为 WebDAV 族协议（WebDavBrowser 承接的网盘/端点）
+ * @brief Check whether a protocol belongs to the WebDAV family (handled by WebDavBrowser)
  */
 bool is_webdav_protocol(const QString& protocol) {
     return protocol == "webdav" || protocol == "dav" ||
@@ -75,29 +79,29 @@ bool is_webdav_protocol(const QString& protocol) {
 }
 
 /**
- * @brief 将 Qt::CloudStorageConfig 转换为 libfalcon 连接选项
+ * @brief Convert Qt::CloudStorageConfig into libfalcon connection options
  */
 std::map<std::string, std::string> to_connection_options(const CloudStorageConfig& config) {
     std::map<std::string, std::string> options;
 
     if (is_webdav_protocol(config.protocol)) {
-        // WebDAV/网盘：Access Key 字段复用为用户名，Secret Key 为密码
+        // WebDAV / cloud drives: reuse Access Key as username and Secret Key as password
         options["username"] = config.access_key.toStdString();
         options["password"] = config.secret_key.toStdString();
         return options;
     }
 
     if (config.protocol.compare(QStringLiteral("sftp"), Qt::CaseInsensitive) == 0) {
-        // SFTP：Access Key 字段复用为用户名，Secret Key 为密码（可空走
-        // 本机默认密钥回落）；本机私钥路径暂无节点字段，走浏览器默认探测
+        // SFTP: reuse Access Key as username and Secret Key as password (empty falls back
+        // to the local default key); no node field for a private key path yet, so the browser probes defaults
         options["username"] = config.access_key.toStdString();
         options["password"] = config.secret_key.toStdString();
         return options;
     }
 
     if (config.protocol.compare(QStringLiteral("smb"), Qt::CaseInsensitive) == 0) {
-        // SMB：Access Key 字段复用为用户名，Secret Key 为密码，Region
-        // 字段复用为域（domain;user 形态的域部分，可空）
+        // SMB: reuse Access Key as username and Secret Key as password; Region
+        // is reused as the domain (the domain;user part, may be empty)
         options["username"] = config.access_key.toStdString();
         options["password"] = config.secret_key.toStdString();
         options["domain"] = config.region.toStdString();
@@ -133,24 +137,49 @@ struct StorageService::Impl {
         qint64 created_at_ms = 0;
     };
 
-    // 配置和连接状态
+    // Configuration and connection state
     QMap<QString, CloudStorageConfig> configs;
     std::map<QString, std::shared_ptr<falcon::IResourceBrowser>> browsers;
     QMap<QString, bool> connected;
     QMutex mutex;
-    // 浏览器操作串行化：一个浏览器实例持一个 curl 句柄，两个 worker
-    // 并发跑同一句柄是未定义行为（连接成功后 list_directory 与挂起上传
-    // 同帧发车即触发 CURLE_FAILED_INIT/段错误——UI-CLOUD-004 实证）。
-    // 锁序恒 browser_mutex → mutex，无反序
+    // Serialize browser operations: one browser instance owns one curl handle, so two workers
+    // using it concurrently is undefined behavior (list_directory and a pending upload launched
+    // in the same frame after connect triggered CURLE_FAILED_INIT / segfault, cf. UI-CLOUD-004).
+    // Lock order is always browser_mutex -> mutex, never the reverse
     QMutex browser_mutex;
 
-    // 当前路径缓存
+    // Current path cache
     QMap<QString, QString> current_paths;
     QMap<QString, SearchIndexSnapshot> search_indices;
     QMap<QString, quint64> search_index_generations;
 
+    // Background workers hold raw Impl pointers; track their futures so the
+    // service destructor can drain them before mutexes and browsers are torn down.
+    QMutex worker_futures_mutex;
+    std::vector<QFuture<void>> worker_futures;
+
+    void track_worker(QFuture<void> future) {
+        QMutexLocker locker(&worker_futures_mutex);
+        worker_futures.erase(
+            std::remove_if(worker_futures.begin(), worker_futures.end(),
+                           [](const QFuture<void>& f) { return f.isFinished(); }),
+            worker_futures.end());
+        worker_futures.push_back(std::move(future));
+    }
+
+    void wait_for_workers() {
+        std::vector<QFuture<void>> pending;
+        {
+            QMutexLocker locker(&worker_futures_mutex);
+            pending.swap(worker_futures);
+        }
+        for (auto& future : pending) {
+            future.waitForFinished();
+        }
+    }
+
     /**
-     * @brief 获取或创建指定配置的浏览器
+     * @brief Get or create the browser for a configuration
      */
     std::shared_ptr<falcon::IResourceBrowser> get_browser(const QString& config_name) {
         QMutexLocker locker(&mutex);
@@ -164,7 +193,7 @@ struct StorageService::Impl {
     }
 
     /**
-     * @brief 生成连接 URL
+     * @brief Build the connection URL
      */
     std::string build_connection_url(const CloudStorageConfig& config) {
         std::string proto = config.protocol.toStdString();
@@ -181,8 +210,8 @@ struct StorageService::Impl {
             return "upyun://" + config.bucket.toStdString();
         }
 
-        // SFTP：endpoint 即完整 URL（sftp://[user[:pass]@]host[:port]/base；
-        // 裸 host:port 形态补 sftp:// 前缀），供 SftpUrlParser 解析
+        // SFTP: endpoint is the full URL (sftp://[user[:pass]@]host[:port]/base;
+        // bare host:port gets an sftp:// prefix) for SftpUrlParser
         if (proto == "sftp") {
             std::string ep = config.endpoint.toStdString();
             if (ep.empty()) {
@@ -194,9 +223,9 @@ struct StorageService::Impl {
             return "sftp://" + ep;
         }
 
-        // SMB：endpoint 即完整 URL（smb://[domain;][user[:pass]@]
-        // host[:port]/share[/path]；裸 host[:port][/share] 形态补 smb://
-        // 前缀），供 SmbUrlParser 解析
+        // SMB: endpoint is the full URL (smb://[domain;][user[:pass]@]
+        // host[:port]/share[/path]; bare host[:port][/share] gets an smb://
+        // prefix) for SmbUrlParser
         if (proto == "smb") {
             std::string ep = config.endpoint.toStdString();
             if (ep.empty()) {
@@ -208,8 +237,8 @@ struct StorageService::Impl {
             return "smb://" + ep;
         }
 
-        // WebDAV 族：endpoint 即完整端点（预设模板/http(s):// 均可），
-        // 统一改写为 dav/davs scheme 供 WebDavUrlParser 解析
+        // WebDAV family: endpoint is the full endpoint (preset template or http(s)://),
+        // rewritten to dav/davs scheme for WebDavUrlParser
         if (is_webdav_protocol(config.protocol)) {
             std::string ep = config.endpoint.toStdString();
             if (ep.empty()) {
@@ -233,14 +262,14 @@ struct StorageService::Impl {
 };
 
 // ============================================================================
-// StorageService 实现
+// StorageService implementation
 // ============================================================================
 
 StorageService::StorageService(QObject* parent)
     : QObject(parent)
     , p_impl_(QSharedPointer<Impl>::create()) {
 
-    // 加载已保存的配置
+    // Load saved configurations
     auto configs = load_configs();
     for (const auto& config : configs) {
         p_impl_->configs[config.name] = config;
@@ -248,7 +277,12 @@ StorageService::StorageService(QObject* parent)
     }
 }
 
-StorageService::~StorageService() = default;
+StorageService::~StorageService()
+{
+    // Wait for in-flight background workers before p_impl_ is released: they lock
+    // Impl mutexes and touch browser handles owned by Impl.
+    p_impl_->wait_for_workers();
+}
 
 bool StorageService::connect_storage(const CloudStorageConfig& config) {
     {
@@ -256,7 +290,7 @@ bool StorageService::connect_storage(const CloudStorageConfig& config) {
         p_impl_->configs[config.name] = config;
     }
 
-    // 创建浏览器实例
+    // Create a browser instance
     auto browser = falcon::BrowserFactory::create_browser(config.protocol.toStdString());
     if (!browser) {
         emit error(config.name,
@@ -265,7 +299,7 @@ bool StorageService::connect_storage(const CloudStorageConfig& config) {
     }
     auto shared_browser = std::shared_ptr<falcon::IResourceBrowser>(std::move(browser));
 
-    // 构建连接 URL
+    // Build the connection URL
     std::string url = p_impl_->build_connection_url(config);
     if (url.empty()) {
         emit error(config.name,
@@ -273,10 +307,10 @@ bool StorageService::connect_storage(const CloudStorageConfig& config) {
         return false;
     }
 
-    // 转换连接选项
+    // Convert connection options
     auto options = to_connection_options(config);
 
-    // 超时后只丢弃结果；worker 自持浏览器与参数，不触碰调用栈数据。
+    // On timeout only the result is discarded; the worker owns its browser and arguments
     const auto outcome = detail::run_connection_attempt(
         [shared_browser, url, options]() {
             return shared_browser->connect(url, options);
@@ -293,7 +327,7 @@ bool StorageService::connect_storage(const CloudStorageConfig& config) {
         return false;
     }
 
-    // 保存浏览器实例
+    // Store the browser instance
     {
         QMutexLocker locker(&p_impl_->mutex);
         p_impl_->browsers[config.name] = std::move(shared_browser);
@@ -308,7 +342,7 @@ bool StorageService::connect_storage(const CloudStorageConfig& config) {
 }
 
 void StorageService::test_connection(const CloudStorageConfig& config) {
-    // 纯探测：独立浏览器实例（不注册、不入配置表），探活自带超时防吊死
+    // Pure probe: a standalone browser instance (not registered, not in the config map),
     auto browser = falcon::BrowserFactory::create_browser(config.protocol.toStdString());
     if (!browser) {
         emit connection_tested(config.name, QStringLiteral("failed"),
@@ -339,8 +373,8 @@ void StorageService::test_connection(const CloudStorageConfig& config) {
             return shared_browser->connect(url, options);
         }, std::chrono::seconds(30));
 
-    // 探活请求带 10s 超时，此 30s 上限仅为兜底。超时只丢弃结果，
-    // worker 可在独立持有的 browser 上安全完成。
+    // Probe requests carry a 10s timeout; this 30s cap is only a safety net.
+    // On timeout the result is discarded and the worker finishes safely on its own browser.
     if (!outcome.completed) {
         emit connection_tested(config.name, QStringLiteral("unreachable"),
             tr("Connection timed out"));
@@ -394,13 +428,13 @@ void StorageService::disconnect_storage(const QString& config_name) {
     }
 
     if (browser) {
-        QtConcurrent::run([browser]() {
+        p_impl_->track_worker(QtConcurrent::run([browser]() {
             try {
                 browser->disconnect();
             } catch (...) {
-                // 忽略断开连接时的错误
+                // Ignore errors raised while disconnecting
             }
-        });
+        }));
     }
 
     emit disconnected(config_name);
@@ -431,7 +465,7 @@ void StorageService::save_config(const CloudStorageConfig& config) {
     QSettings settings;
     settings.beginGroup("CloudStorage");
 
-    // 获取现有配置列表
+    // Get the list of configurations
     QList<QVariantMap> config_list;
     QByteArray array_data = settings.value("configs").toByteArray();
     if (!array_data.isEmpty()) {
@@ -444,7 +478,7 @@ void StorageService::save_config(const CloudStorageConfig& config) {
         }
     }
 
-    // 添加或更新配置
+    // Add or update a configuration
     QVariantMap config_map;
     config_map["name"] = config.name;
     config_map["protocol"] = config.protocol;
@@ -454,7 +488,7 @@ void StorageService::save_config(const CloudStorageConfig& config) {
     config_map["region"] = config.region;
     config_map["bucket"] = config.bucket;
 
-    // 检查是否已存在
+    // Check whether it already exists
     bool found = false;
     for (auto& item : config_list) {
         if (item["name"].toString() == config.name) {
@@ -467,7 +501,7 @@ void StorageService::save_config(const CloudStorageConfig& config) {
         config_list.append(config_map);
     }
 
-    // 保存
+    // Persist
     QJsonArray array;
     for (const auto& item : config_list) {
         array.append(QJsonObject::fromVariantMap(item));
@@ -475,7 +509,7 @@ void StorageService::save_config(const CloudStorageConfig& config) {
     settings.setValue("configs", QJsonDocument(array).toJson());
     settings.endGroup();
 
-    // 更新内存中的配置
+    // Update the in-memory configuration
     p_impl_->configs[config.name] = config;
 }
 
@@ -514,7 +548,7 @@ QList<CloudStorageConfig> StorageService::load_configs() {
 }
 
 void StorageService::remove_config(const QString& name) {
-    // 断开连接
+    // Disconnect
     if (is_connected(name)) {
         disconnect_storage(name);
     }
@@ -524,7 +558,7 @@ void StorageService::remove_config(const QString& name) {
         p_impl_->configs.remove(name);
     }
 
-    // 从设置中移除
+    // Remove from settings
     QSettings settings;
     settings.beginGroup("CloudStorage");
     QByteArray array_data = settings.value("configs").toByteArray();
@@ -547,23 +581,28 @@ void StorageService::remove_config(const QString& name) {
 
 void StorageService::list_directory(const QString& config_name, const QString& path,
                                    ResourceListCallback callback) {
-    // 在后台线程执行
-    QtConcurrent::run([this, config_name, path, callback]() {
-        auto browser = p_impl_->get_browser(config_name);
+    // Run in the background thread. Capture Impl and QObject via QPointer so
+    // destruction cannot race with an in-flight worker.
+    Impl* impl = p_impl_.data();
+    QPointer<StorageService> self(this);
+    p_impl_->track_worker(QtConcurrent::run([impl, self, config_name, path, callback]() {
+        auto browser = impl->get_browser(config_name);
         if (!browser) {
             if (callback) {
                 callback({});
             }
-            emit error(config_name, tr("Browser not connected"));
+            if (self) {
+                emit self->error(config_name, QObject::tr("Browser not connected"));
+            }
             return;
         }
 
         try {
-            // 转换路径
+            // Convert the path
             std::string std_path = path.toStdString();
 
-            // 列出目录（浏览器句柄串行化，见 browser_mutex 注释）
-            QMutexLocker browser_lock(&p_impl_->browser_mutex);
+            // List the directory (browser handle serialized, see browser_mutex)
+            QMutexLocker browser_lock(&impl->browser_mutex);
             falcon::ListOptions options;
             options.show_hidden = false;
             options.sort_by = "name";
@@ -571,7 +610,7 @@ void StorageService::list_directory(const QString& config_name, const QString& p
             std::vector<falcon::RemoteResource> resources =
                 browser->list_directory(std_path, options);
 
-            // 转换为 Qt 类型
+            // Convert to Qt types
             QList<RemoteResourceInfo> qt_resources;
             qt_resources.reserve(resources.size());
 
@@ -579,23 +618,27 @@ void StorageService::list_directory(const QString& config_name, const QString& p
                 qt_resources.append(to_qt_resource_info(res));
             }
 
-            // 更新当前路径
+            // Update the current path
             {
-                QMutexLocker locker(&p_impl_->mutex);
-                p_impl_->current_paths[config_name] = path;
+                QMutexLocker locker(&impl->mutex);
+                impl->current_paths[config_name] = path;
             }
 
             if (callback) {
                 callback(qt_resources);
             }
 
-            emit directory_loaded(config_name, path, qt_resources);
+            if (self) {
+                emit self->directory_loaded(config_name, path, qt_resources);
+            }
 
         } catch (const std::exception& e) {
             QString error_msg = QString::fromStdString(e.what());
-            emit error(config_name, error_msg);
+            if (self) {
+                emit self->error(config_name, error_msg);
+            }
         }
-    });
+    }));
 }
 
 std::shared_ptr<std::atomic_bool> StorageService::search_directory_tree(
@@ -900,7 +943,7 @@ QMap<QString, quint64> StorageService::get_quota_info(const QString& config_name
 
 void StorageService::request_download(const QString& config_name, const QString& remote_path,
                                      const QString& local_path) {
-    // 构建下载 URL
+    // Build the download URL
     CloudStorageConfig config = p_impl_->configs[config_name];
 
     QString url;
@@ -915,7 +958,7 @@ void StorageService::request_download(const QString& config_name, const QString&
     } else if (config.protocol == "upyun") {
         url = QString("upyun://%1%2").arg(config.bucket, remote_path);
     } else if (is_webdav_protocol(config.protocol)) {
-        // WebDAV/网盘：端点 + 远端路径（dav(s):// scheme 由数据面插件承接）
+        // WebDAV / cloud drives: endpoint + remote path (dav(s):// handled by the data-plane plugin)
         url = QString::fromStdString(p_impl_->build_connection_url(config)) +
               remote_path;
     } else {
@@ -933,55 +976,59 @@ bool StorageService::upload_supported(const QString& config_name) const
 
 void StorageService::upload_file(const QString& config_name, const QString& local_path,
                                  const QString& remote_path, UploadCallback callback) {
-    // 在后台线程执行上传（todo UI-CLOUD-002/003：S3/WebDAV 浏览器已接
-    // 写面——browser->upload_file 真实 PUT；未接能力的协议保持
-    // UI-CLOUD-001 的明确「不支持」回报，零网络副作用）
-    QtConcurrent::run([this, config_name, local_path, remote_path, callback]() {
-        auto browser = p_impl_->get_browser(config_name);
+    // Run the upload on a background thread (todo UI-CLOUD-002/003: S3/WebDAV browsers
+    // implement browser->upload_file with a real PUT; protocols without write support
+    // keep the explicit unsupported report from UI-CLOUD-001 with zero network side effects)
+    Impl* impl = p_impl_.data();
+    QPointer<StorageService> self(this);
+    p_impl_->track_worker(QtConcurrent::run(
+        [impl, self, config_name, local_path, remote_path, callback]() {
+        auto browser = impl->get_browser(config_name);
         if (!browser) {
-            if (callback) {
-                QMetaObject::invokeMethod(this, [callback]() {
-                    callback(false, QObject::tr("Browser not connected"));
+            const QString message = QObject::tr("Browser not connected");
+            if (callback && self) {
+                QMetaObject::invokeMethod(self, [callback, message]() {
+                    callback(false, message);
                 }, Qt::QueuedConnection);
             }
-            emit error(config_name, QObject::tr("Browser not connected"));
+            if (self) emit self->error(config_name, message);
             return;
         }
 
         if (!browser->supports_upload()) {
             const QString message = QObject::tr(
                 "Upload is not supported by the current storage interface");
-            if (callback) {
-                QMetaObject::invokeMethod(this, [callback, message]() {
+            if (callback && self) {
+                QMetaObject::invokeMethod(self, [callback, message]() {
                     callback(false, message);
                 }, Qt::QueuedConnection);
             }
-            emit error(config_name, message);
+            if (self) emit self->error(config_name, message);
             return;
         }
 
         const bool ok = [&]() {
-            QMutexLocker browser_lock(&p_impl_->browser_mutex);
+            QMutexLocker browser_lock(&impl->browser_mutex);
             return browser->upload_file(local_path.toStdString(),
                                         remote_path.toStdString());
         }();
         if (!ok) {
             const QString message = QObject::tr("Upload failed");
-            if (callback) {
-                QMetaObject::invokeMethod(this, [callback, message]() {
+            if (callback && self) {
+                QMetaObject::invokeMethod(self, [callback, message]() {
                     callback(false, message);
                 }, Qt::QueuedConnection);
             }
-            emit error(config_name, message);
+            if (self) emit self->error(config_name, message);
             return;
         }
-        invalidate_search_index(config_name);
-        if (callback) {
-            QMetaObject::invokeMethod(this, [callback]() {
+        if (self) self->invalidate_search_index(config_name);
+        if (callback && self) {
+            QMetaObject::invokeMethod(self, [callback]() {
                 callback(true, {});
             }, Qt::QueuedConnection);
         }
-    });
+    }));
 }
 
 } // namespace falcon::desktop

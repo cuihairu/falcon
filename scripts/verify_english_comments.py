@@ -22,7 +22,8 @@ import sys
 CJK = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
 QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
 COMMENT_START = re.compile(r"(//|/\*|\*|#|--)")
-CODE_SUFFIXES = {".cpp", ".hpp", ".h", ".c", ".cc", ".py", ".cmake", ".js", ".lua", ".txt"}
+CODE_SUFFIXES = {".cpp", ".hpp", ".h", ".c", ".cc", ".py", ".cmake", ".js", ".lua",
+                 ".txt", ".inc", ".qss"}
 
 
 def comment_text(line: str, suffix: str) -> str | None:
@@ -88,7 +89,8 @@ def check_files(repo: pathlib.Path, files: list[str]) -> list[str]:
 def check_diff(repo: pathlib.Path, base: str) -> list[str]:
     diff = subprocess.check_output(
         ["git", "diff", "--unified=0", f"{base}...HEAD", "--", "*.cpp", "*.hpp",
-         "*.h", "*.c", "*.cc", "*.py", "*.cmake", "*.js", "*.lua", "*.txt"],
+         "*.h", "*.c", "*.cc", "*.py", "*.cmake", "*.js", "*.lua", "*.txt",
+         "*.inc", "*.qss"],
         cwd=repo, text=True)
     violations: list[str] = []
     current = ""

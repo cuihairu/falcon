@@ -738,10 +738,22 @@ if(Python3_Interpreter_FOUND)
     set(_english_comment_guard_files
         "${CMAKE_CURRENT_SOURCE_DIR}/apps/desktop/CMakeLists.txt"
         "${CMAKE_CURRENT_SOURCE_DIR}/apps/desktop/tests/CMakeLists.txt"
+        "${CMAKE_CURRENT_SOURCE_DIR}/apps/desktop/resources/styles/fluent_dark.qss"
+        "${CMAKE_CURRENT_SOURCE_DIR}/apps/desktop/resources/styles/fluent_light.qss"
         "${CMAKE_CURRENT_SOURCE_DIR}/apps/desktop/src/services/visual_spec_policy.hpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/apps/desktop/src/services/visual_spec_policy.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/apps/desktop/src/services/storage_service.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/apps/desktop/tests/autostart_test.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/apps/desktop/tests/cloud_page_test.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/apps/desktop/tests/device_pages_sharing_dialog_tests.inc"
+        "${CMAKE_CURRENT_SOURCE_DIR}/apps/desktop/tests/storage_service_test.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/apps/desktop/tests/theme_manager_test.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/apps/desktop/tests/visual_spec_audit_test.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/apps/desktop/tests/visual_spec_policy_test.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/apps/daemon/src/rpc/json_rpc_server.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/protocols/plugins/webdav/webdav_plugin.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/protocols/tests/CMakeLists.txt"
+        "${CMAKE_CURRENT_SOURCE_DIR}/libs/storage/plugins/kodo/kodo_browser.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_todo_blockers.py"
         "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_english_comments.py")
     add_test(NAME COMMENT-LANG.GuardSelfTest

@@ -1,20 +1,25 @@
 /**
  * @file cloud_page_test.cpp
- * @brief CloudPage 外部携带上传回归测试（todo UI-CLOUD-004）
+ * @brief Regression tests for CloudPage external carried uploads and plugin market tabs
+ *        (todo UI-CLOUD-004).
  *
- * 钉住「任务菜单/文件详情 → 添加到云盘」链路（begin_external_upload）：
- * - 未连接时文件挂起，连接后确认目标再上传，
- *   完成回调刷新目录——远端结果（列表中的对象）在页面上可见
- * - 目标存储不支持上传（OSS）时保持挂起 + 零 PUT（状态栏提示，无弹窗）
+ * Covers the "task menu / file details -> add to cloud" flow (begin_external_upload):
+ * - While disconnected the file is pending; after connecting, the target is confirmed
+ *   before upload, and the completion callback refreshes the directory so the remote
+ *   object becomes visible in the file table.
+ * - For a storage backend that does not support uploads (OSS), the file stays pending
+ *   with zero PUT requests (status bar hint, no modal dialog).
  *
- * 服务层上传语义（体逐字节/NUL 安全/鉴权）已由
- * falcon_desktop_storage_tests 与 falcon_storage_tests 覆盖，本层只钉
- * 页面接线与时机（确认后才开始、刷新可见）。成功路径全走回环
- * MockHttpServer（storage 包共享基建），不出网。注入式构造
- * CloudPage(parent, service) 隔离 QSettings 配置面。
+ * Service-layer upload semantics (byte/NUL-safe body, auth) are covered by
+ * falcon_desktop_storage_tests and falcon_storage_tests. This suite pins only the
+ * page wiring and timing (upload starts after confirmation, refresh makes the result
+ * visible). Successful paths use the loopback MockHttpServer shared by the storage
+ * package and never reach the network. The injected CloudPage(parent, service)
+ * constructor isolates the QSettings surface.
  *
- * 自定义 main（QApplication 级，无 gtest_main）；offscreen 回落，
- * app name 与生产隔离（load_configs 读不到真实用户配置）。
+ * Uses a custom main (QApplication level, no gtest_main) with an offscreen fallback;
+ * the application name is isolated from production so load_configs cannot read real
+ * user settings.
  */
 
 #include "pages/cloud_page.hpp"
@@ -61,8 +66,16 @@ TEST(PluginMarketTest, OfficialExtensionsFilterByBrowserAndUseSeparatePackages)
     auto* search = page.findChild<QLineEdit*>();
     ASSERT_NE(tabs, nullptr);
     ASSERT_NE(search, nullptr);
-    ASSERT_NE(tabs->button(2), nullptr);
-    tabs->button(2)->click();
+    // Select the browser-extension tab by label: tab ids shift when new tabs are added.
+    QAbstractButton* browser_tab = nullptr;
+    for (auto* button : tabs->buttons()) {
+        if (button->text() == QStringLiteral("官方浏览器扩展")) {
+            browser_tab = button;
+            break;
+        }
+    }
+    ASSERT_NE(browser_tab, nullptr);
+    browser_tab->click();
     auto downloads = [&] {
         QApplication::processEvents();
         QStringList urls;
@@ -84,7 +97,7 @@ TEST(PluginMarketTest, OfficialExtensionsFilterByBrowserAndUseSeparatePackages)
     EXPECT_EQ(downloads().size(), 2);
 }
 
-// 来源徽标是原型同款软底胶囊（UIP-011），不再是「〔内置〕」灰字
+// Source badges are soft capsule tags matching the prototype (UIP-011), not gray bracket text.
 TEST(PluginMarketTest, InstalledRowsUseSoftCapsuleSourceTags)
 {
     PluginMarket page([](const QString&) { ADD_FAILURE(); }, nullptr);
@@ -104,7 +117,7 @@ TEST(PluginMarketTest, InstalledRowsUseSoftCapsuleSourceTags)
     EXPECT_FALSE(bracketed) << "〔〕灰字徽标应已移除";
 }
 
-// 事件循环自旋等待（storage_service_test 同口径：processEvents 驱动）
+// Spin on the event loop until pred() holds (same approach as storage_service_test).
 bool spin_until(const std::function<bool()>& pred, int timeout_ms = 5000)
 {
     QElapsedTimer timer;
@@ -133,9 +146,10 @@ CloudStorageConfig make_config(const QString& name, const QString& protocol,
     return config;
 }
 
-/// 本地待上传文件真实落盘（含 NUL）。文件名必须按用例区分：两用例经
-/// gtest_discover_tests 各自一进程并发跑，共享 /tmp 固定名会互相覆盖
-/// 在途上传文件，体逐字节断言偶发假红（2026-12-03 压测 8/12 复现实证）
+/// Write a real local upload payload (may contain NUL). File names must be unique per
+/// test: gtest_discover_tests runs each case in its own concurrent process, so a shared
+/// fixed /tmp name caused in-flight uploads to overwrite each other and byte-exact body
+/// assertions to fail intermittently (reproduced 8/12 in the 2026-12-03 stress run).
 QString write_temp_file(const QString& file_name, const std::string& payload)
 {
     std::error_code ec;
@@ -151,7 +165,7 @@ QString write_temp_file(const QString& file_name, const std::string& payload)
     return QString::fromStdString(path.string());
 }
 
-/// 页面上的状态文本（status_label_ 私有，按 QLabel 全文扫描）
+/// Status text shown on the page (status_label_ is private, so scan all QLabel texts).
 QStringList page_labels(const CloudPage& page)
 {
     QStringList texts;
@@ -162,7 +176,7 @@ QStringList page_labels(const CloudPage& page)
     return texts;
 }
 
-/// 表格首行名称（空表返回空串）
+/// Name of the first table row (empty string when the table has no rows).
 QString first_row_name(const CloudPage& page)
 {
     const auto* table = page.findChild<QTableWidget*>();
@@ -173,12 +187,14 @@ QString first_row_name(const CloudPage& page)
     return item != nullptr ? item->text() : QString();
 }
 
-/// 卡面逐行分类探针（UI-RD-002 差异 65 像素核验用）。
+/// Per-row color classifier for card bands (UI-RD-002 diff 65 pixel verification).
 ///
-/// 每行在三类令牌里取命中像素最多者作为该行角色（文字等非令牌像素不参与
-/// 竞争，故表头文字行仍归入 card_hover），再按连续同色段折叠成带。
-/// d31 教训（同一轮把表头下分隔线误认成卡顶边）：不按「第一条全幅描边行
-/// = 卡顶」的位置假设配角色，先读连续段的起止，再回推边线含义。
+/// Each row takes the token with the most matching pixels as its role (non-token pixels
+/// such as text do not compete, so header text rows remain card_hover), then consecutive
+/// rows with the same role are folded into bands.
+/// Lesson from d31 (a header separator was mistaken for the card top border): do not
+/// assign roles by assuming "the first full-width border row is the card top"; read the
+/// start/end of each contiguous run first, then infer the meaning of the border.
 struct CardBand {
     QRgb color = qRgba(0, 0, 0, 0);
     int first_row = -1;
@@ -210,7 +226,8 @@ std::vector<CardBand> card_row_bands(const QImage& image, const QRgb* tokens,
                 best_hits = hits;
             }
         }
-        // 只认占该行过半的主导令牌：文字/空白混排行不构成带
+        // Only accept a dominant token covering more than half the row; mixed
+        // text/whitespace rows do not form a band.
         roles[y] = best_hits >= half ? best : -1;
     }
     std::vector<CardBand> bands;
@@ -264,7 +281,8 @@ protected:
 TEST_F(CloudPageExternalUploadTest, ExternalUploadWaitsForConfirmationAndShowsRemoteResult)
 {
     static const std::string payload = std::string("bin\0ary!", 8);
-    // 列表（连接时与上传完成后的刷新）返回刚上传的对象：表内容即远端结果
+    // The directory listing (on connect and on post-upload refresh) returns the
+    // uploaded object, so the table content is the remote result.
     static const std::string kListBody =
         R"({"Contents":[{"Key":"falcon-cloud-page-up1.bin","Size":)" +
         std::to_string(payload.size()) +
@@ -280,7 +298,8 @@ TEST_F(CloudPageExternalUploadTest, ExternalUploadWaitsForConfirmationAndShowsRe
     });
     ASSERT_TRUE(server.start());
 
-    // 未连接先挂起：页面出现「待上传」提示，零网络请求
+    // While disconnected the upload is pending: show the "pending upload" hint with
+    // zero network requests.
     const QString local = write_temp_file("falcon-cloud-page-up1.bin", payload);
     ASSERT_FALSE(local.isEmpty());
     page_->begin_external_upload(local);
@@ -296,9 +315,10 @@ TEST_F(CloudPageExternalUploadTest, ExternalUploadWaitsForConfirmationAndShowsRe
     }
     confirm_upload();
 
-    // 上传回调里「上传完成」标签会被 refresh_directory 同帧覆盖为
-    // 「加载中...」（setText 与 refresh 同栈），标签不可观测；钉稳定证据：
-    // PUT 已发车 + 完成回调刷新目录后表格出现远端对象（可看到远端结果）
+    // The "upload complete" status label is overwritten in the same frame by
+    // refresh_directory ("loading..."), so the label is not observable. Pin stable
+    // evidence instead: the PUT was issued and the table shows the remote object
+    // after the completion callback refreshes the directory.
     ASSERT_TRUE(spin_until([&] {
         for (const auto& [method, path] : server.requests()) {
             if (method == "PUT"
@@ -309,7 +329,7 @@ TEST_F(CloudPageExternalUploadTest, ExternalUploadWaitsForConfirmationAndShowsRe
         return false;
     })) << "确认目标后上传并刷新目录";
 
-    // 请求面钉路径与体逐字节（含 NUL）
+    // Pin the request path and byte-exact body (including NUL)
     const auto reqs = server.requests();
     const auto bodies = server.bodies();
     ASSERT_EQ(reqs.size(), bodies.size());
@@ -330,7 +350,7 @@ TEST_F(CloudPageExternalUploadTest, ExternalUploadWaitsForConfirmationAndShowsRe
 
 TEST_F(CloudPageExternalUploadTest, ExternalUploadOnUnsupportedStorageStaysPendingWithoutPut)
 {
-    // OSS 无上传能力：挂起保持 + 零 PUT + 提示（无弹窗无 error 信号）
+    // OSS has no upload capability: stays pending + zero PUT + status hint (no modal, no error signal)
     MockHttpServer server([](const std::string&, const std::string&) {
         return MockHttpServer::Response{200, "{}"};
     });
@@ -394,8 +414,8 @@ TEST_F(CloudPageExternalUploadTest, ExternalUploadOnUnsupportedStorageStaysPendi
 
 TEST_F(CloudPageExternalUploadTest, OpenStorageConfigConnectsAndListsRemoteDirectory)
 {
-    // todo NAS-008 验收面：以节点换算的配置直连（open_storage_config）
-    // → 浏览器面板出现该节点远端根目录内容；面板字段按配置回填。
+    // todo NAS-008 acceptance: connect directly with a config derived from a node (open_storage_config)
+    // -> the browser panel shows the remote root of that node; panel fields are filled from the config.
     MockHttpServer server([](const std::string& method, const std::string& path) {
         if (method == "PROPFIND" && path == "/") {
             const std::string body =
@@ -422,12 +442,12 @@ TEST_F(CloudPageExternalUploadTest, OpenStorageConfigConnectsAndListsRemoteDirec
     config.bucket.clear();
     page_->open_storage_config(config);
 
-    // 远端根目录内容进表（打开对应远端目录的稳定证据）
+    // Remote root contents appear in the table (stable evidence the remote directory opened)
     EXPECT_TRUE(spin_until([&] {
         return first_row_name(*page_) == "falcon-nas-dav.bin";
     })) << "打开目录后云盘页必须列出该节点远端根目录内容";
 
-    // 面板字段按配置回填（用户所见即本次连接所用）
+    // Panel fields are filled from the config (what the user sees is what is used to connect)
     QString edits;
     for (const auto* edit : page_->findChildren<QLineEdit*>()) {
         edits += edit->text() + QChar(';');
@@ -437,10 +457,10 @@ TEST_F(CloudPageExternalUploadTest, OpenStorageConfigConnectsAndListsRemoteDirec
     EXPECT_EQ(error_count_, 0);
 }
 
-// UI-RD-002 差异 65：文件表与下载/发现/回收站同款 #taskTable 卡面。
-// 原型 cloud 屏文件表包在 .table-wrap（白卡 + 描边 + 11px 圆角）里；
-// 此前 file_table_ 无 objectName，落回通用 QTableWidget 规则（透明无描边），
-// 文件表裸贴在页面底色上。objectName 在构造期即设，不依赖连接态。
+// UI-RD-002 diff 65: the file table uses the same #taskTable card surface as
+// downloads / discovery / recycle bin. The prototype wraps it in .table-wrap
+// (white card + border + 11px radius); without an objectName, file_table_ fell back
+// to the generic transparent QTableWidget rule. The name is set at construction time,
 TEST_F(CloudPageExternalUploadTest, FileTableUsesTaskTableCardSurface)
 {
     const auto tables =
@@ -459,20 +479,21 @@ TEST_F(CloudPageExternalUploadTest, FileTableUsesTaskTableCardSurface)
     };
     EXPECT_EQ(header_text(0), QStringLiteral("文件名"));
     EXPECT_EQ(header_text(1), QStringLiteral("大小"));
-    // 差异 66：原型列序 文件名/大小/存储位置/上传时间/操作
+    // independent of connection state.
+    // Diff 66: prototype column order is Name / Size / Storage / Uploaded / Actions
     EXPECT_EQ(header_text(2), QStringLiteral("存储位置"));
     EXPECT_EQ(header_text(3), QStringLiteral("上传时间"));
     EXPECT_EQ(header_text(4), QStringLiteral("操作"));
-    // 表头未被显式隐藏（父面板在连接前 hide，isVisible 继承父可见性，
-    // 故用 isHidden 只查自身 hidden 标志）——原型 .tbl th 有 card_hover
-    // 表头带，不能隐藏表头。
+    // The header is not explicitly hidden (the parent panel is hidden before connect;
+    // isVisible inherits parent visibility, so isHidden checks only the local flag).
+    // The prototype .tbl th has a card_hover header band, so the header must stay visible.
     EXPECT_FALSE(table->horizontalHeader()->isHidden())
         << "原型 .tbl th 有 card_hover 表头带,不能隐藏表头";
 }
 
-// UI-RD-002 差异 66：文件表列序按原型 文件名/大小/存储位置/上传时间/操作——
-// 存储位置列（当前连接配置名）在上传时间列（远端时间戳）之前；文件夹标记
-// 走文件名格数据位，不灭于列序调整。
+// UI-RD-002 diff 66: file table column order matches the prototype:
+// Name / Size / Storage / Uploaded / Actions - Storage (current config name) precedes
+// Uploaded (remote timestamp); folder markers live in item data so reordering cannot break them.
 TEST_F(CloudPageExternalUploadTest, FileTableFollowsPrototypeColumnOrder)
 {
     MockHttpServer server([](const std::string& method, const std::string& path) {
@@ -517,14 +538,14 @@ TEST_F(CloudPageExternalUploadTest, FileTableFollowsPrototypeColumnOrder)
         << "上传时间列（第 4 列）应是远端时间戳，而非配置名";
 }
 
-// UI-RD-002 差异 65 像素核验：#taskTable 卡面在真实渲染下必须出现（白卡 +
-// 描边 + card_hover 表头带），与下载/发现/回收站同款。文件表只在连接后才
-// 出现（浏览器面板），沙箱无此档位 → 回环 WebDAV 空根目录 + 应用 QSS +
-// QWidget::grab 出真实像素，亮/暗两主题逐带核对。
+// UI-RD-002 diff 65 pixel check: the #taskTable card surface must appear in real
+// rendering (white card + border + card_hover header band), matching downloads /
+// discovery / recycle bin. The file table appears only after connecting, so the
+// sandbox uses a loopback WebDAV empty root + QSS + QWidget::grab to capture real
 TEST_F(CloudPageExternalUploadTest, FileTableCardSurfaceRendersAsTaskTable)
 {
-    // 空目录：无行分隔线，卡带结构恰好五带（顶边/表头带/分隔线/白体/底边），
-    // 探针不带位置假设即可逐段核对
+    // pixels and checks every band in both light and dark themes. An empty directory has
+    // no row separators: exactly five bands (top border / header / separator / body / bottom),
     MockHttpServer server([](const std::string& method, const std::string&) {
         if (method == "PROPFIND") {
             return MockHttpServer::Response{
@@ -545,7 +566,8 @@ TEST_F(CloudPageExternalUploadTest, FileTableCardSurfaceRendersAsTaskTable)
         return page_->findChild<QTableWidget*>() != nullptr;
     })) << "连接后应出现文件表";
 
-    // 令牌取自同一来源（tokens_for），不手抄 hex
+    // which the probe verifies without position assumptions.
+    // Tokens come from tokens_for, never hand-copied hex.
     const auto light = tokens_for(ThemeType::Light);
     const auto dark = tokens_for(ThemeType::Dark);
     struct Case {
@@ -704,7 +726,7 @@ TEST_F(CloudPageExternalUploadTest, BrowseScopeLabelTracksStoragePathAndNodeRetu
     EXPECT_EQ(scope->text(), QStringLiteral("scope-card · /docs"))
         << "路径变化同步范围标题";
 
-    // 「返回节点」restores the node list and with it the whole-storage scope
+    // "Back to nodes" restores the node list and with it the whole-storage scope
     const auto buttons = page_->findChildren<QPushButton*>();
     const auto back = std::find_if(buttons.begin(), buttons.end(),
         [](QPushButton* button) { return button->text() == QStringLiteral("返回节点"); });
@@ -727,7 +749,7 @@ int main(int argc, char** argv)
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication app(argc, argv);
-    // 与生产 app name 隔离：CloudPage load_configs 读不到真实用户配置
+    // Isolate the application name from production so load_configs cannot read real user settings
     QApplication::setOrganizationName(QStringLiteral("falcon"));
     QApplication::setApplicationName(QStringLiteral("falcon-cloud-page-test"));
     ::testing::InitGoogleTest(&argc, argv);

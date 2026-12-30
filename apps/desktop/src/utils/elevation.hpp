@@ -1,23 +1,16 @@
 /**
  * @file elevation.hpp
- * @brief Elevation shadow system (QGraphicsDropShadowEffect, theme-synced)
+ * @brief Elevation tier system (themed surface/border, theme-synced)
  *
- * QSS has no box-shadow, so the ui-next prototype's depth tiers are
- * reproduced with per-widget QGraphicsDropShadowEffect attached through
- * elevation::apply(). The shadow geometry (blur/offset) is fixed per
- * tier; the color comes from ThemeTokens::shadow_* and is re-set on
- * every theme change by ThemeManager::apply_stylesheet() calling
- * elevation::sync_all() -- callers never need to restyle anything.
+ * QSS has no box-shadow, and QGraphicsDropShadowEffect produced a square
+ * gray fringe below rounded cards. elevation::apply() therefore marks each
+ * widget with a tier property and enables WA_StyledBackground, leaving the
+ * rounded themed surface/border to express depth. ThemeManager::apply_stylesheet()
+ * calls elevation::sync_all() on every theme change so callers never need
+ * to restyle anything.
  *
- * Tier geometry (UI-ELEVATION-001 fourth-round visibility retune):
- *   - Card:    blur 18, dy 3  -- cards / banners / empty states
- *   - Raised:  blur 36, dy 10 -- floating interactive surfaces
- *   - Popover: blur 56, dy 16 -- popovers
- *
- * Note: only child widgets can carry the effect. Top-level frameless
- * windows (speed float) render shadows inside their own opaque rect, so
- * their Popover-tier card paints the shadow against the window's own
- * background rather than the desktop.
+ * Tiers: Card (cards / banners / empty states), Raised (floating interactive
+ * surfaces), Popover (popovers).
  *
  * @author Falcon Team
  * @date 2026-12-05

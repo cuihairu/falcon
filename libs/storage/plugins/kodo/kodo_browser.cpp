@@ -1,6 +1,6 @@
 /**
  * @file kodo_browser.cpp
- * @brief 七牛云Kodo资源浏览器实现
+ * @brief Qiniu Kodo resource browser implementation
  * @author Falcon Team
  * @date 2025-12-21
  */
@@ -32,15 +32,15 @@ using json = nlohmann::json;
 
 namespace falcon {
 
-// KodoUrlParser 实现
+// KodoUrlParser implementation
 KodoUrl KodoUrlParser::parse(const std::string& url) {
     using namespace cloud;
 
     KodoUrl kodo_url;
 
-    // 检查支持的协议（qn:// 与 kodo/qiniu 同义——can_handle 与
-    // get_supported_protocols 均承诺接受，parse 拒绝会把
-    // std::invalid_argument 直接抛出 connect() 公共 API）
+    // Check supported protocols (qn:// is synonymous with kodo/qiniu: both can_handle
+    // and get_supported_protocols accept it, so a parse rejection would leak
+    // std::invalid_argument out of the public connect() API)
     std::string_view protocol;
     if (starts_with_protocol(url, PROTOCOL_KODO)) {
         protocol = PROTOCOL_KODO;
@@ -53,7 +53,7 @@ KodoUrl KodoUrlParser::parse(const std::string& url) {
             "Invalid Kodo URL: missing kodo:// or qiniu:// or qn:// protocol");
     }
 
-    // 使用协议常量自动计算偏移量，无需魔法数字！
+    // Derive the offset from the protocol constant instead of a magic number
     size_t bucket_start = protocol.size();
     if (url.size() == bucket_start) {
         throw std::invalid_argument("Invalid Kodo URL: missing bucket");
@@ -71,18 +71,22 @@ KodoUrl KodoUrlParser::parse(const std::string& url) {
 }
 
 /**
- * @brief Kodo浏览器实现细节
+ * @brief KodoBrowser implementation details
  */
 class KodoBrowser::Impl {
 public:
     Impl() {
-        // 注入命中时短路真实调用，避免已创建句柄在 throw 路径泄漏
+        // Short-circuit the real call on injection to avoid leaking a created handle on throw
         curl_ = detail::inject_failure(detail::InjectPoint::CurlEasyInit)
                     ? nullptr
                     : curl_easy_init();
         if (!curl_) {
             throw std::runtime_error("Failed to initialize CURL");
         }
+        // Bound metadata requests so an unreachable DNS/endpoint fails fast
+        // instead of blocking workers indefinitely (curl has no default timeout).
+        curl_easy_setopt(curl_, CURLOPT_CONNECTTIMEOUT_MS, 5000L);
+        curl_easy_setopt(curl_, CURLOPT_TIMEOUT_MS, 15000L);
     }
 
     ~Impl() {
@@ -92,8 +96,8 @@ public:
     }
 
     std::string build_api_url(const std::string& path) {
-        // 自定义 endpoint（携带 scheme，如 Mock/私有化网关）优先于官方域名；
-        // rs/rsf 两个 API 由路径区分，共用同一 endpoint
+        // A custom endpoint (with scheme, e.g. mock or private gateway) overrides the official domain;
+        // rs and rsf APIs are distinguished by path and share the same endpoint
         if (config_.endpoint.rfind("http://", 0) == 0 ||
             config_.endpoint.rfind("https://", 0) == 0) {
             std::string url = config_.endpoint;
@@ -106,7 +110,7 @@ public:
             return url;
         }
 
-        // 七牛API基础URL
+        // Qiniu API base URL
         std::string url = config_.use_https ? "https://" : "http://";
         url += "rs.qbox.me";
 
@@ -121,7 +125,7 @@ public:
     }
 
     std::string build_rsf_url(const std::string& path) {
-        // 自定义 endpoint 优先（同 build_api_url）
+        // Custom endpoint takes precedence (same as build_api_url)
         if (config_.endpoint.rfind("http://", 0) == 0 ||
             config_.endpoint.rfind("https://", 0) == 0) {
             std::string url = config_.endpoint;
@@ -134,7 +138,7 @@ public:
             return url;
         }
 
-        // 七牛RSF API基础URL（用于列举）
+        // Qiniu RSF API base URL (used for listing)
         std::string url = config_.use_https ? "https://" : "http://";
         url += "rsf.qbox.me";
 
@@ -149,14 +153,14 @@ public:
     }
 
     std::string encode_base64_url(const std::string& str) {
-        // Base64 URL安全编码
+        // Base64 URL-safe encoding
         if (str.length() > static_cast<std::size_t>(INT_MAX)) {
             FALCON_LOG_ERROR_STREAM("Base64 输入过大，无法传递给 OpenSSL BIO_write");
             return "";
         }
         BIO* b64 = BIO_new(BIO_f_base64());
-        // 输出不含换行（默认会在尾部追加 '\n'，拼进 URL 后 curl 报
-        // "bad/illegal format"，连接探测从未成功过）
+        // No trailing newline (by default BIO appends '\n', which makes curl report
+        // "bad/illegal format" when concatenated into a URL)
         BIO_set_flags(b64, BIO_FLAGS_BASE64_NO_NL);
         BIO* bmem = BIO_new(BIO_s_mem());
         b64 = BIO_push(b64, bmem);
@@ -169,7 +173,7 @@ public:
         std::string result(bptr->data, bptr->length);
         BIO_free_all(b64);
 
-        // 移除填充并替换字符
+        // Strip padding and translate characters
         while (!result.empty() && result.back() == '=') {
             result.pop_back();
         }
@@ -180,14 +184,14 @@ public:
     }
 
     std::string generate_qiniu_token(const std::string& url, const std::string& body = "") {
-        // 生成七牛认证token
+        // Generate the Qiniu authorization token
         std::string timestamp = std::to_string(time(nullptr));
         std::string nonce = generate_random_string(16);
 
-        // 构建待签名字符串
+        // Build the string to sign
         std::string sign_str = url + "\n" + body;
 
-        // HMAC-SHA1签名
+        // HMAC-SHA1 signature
         unsigned char hmac[EVP_MAX_MD_SIZE];
         unsigned int hmac_len;
         if (config_.secret_key.length() > static_cast<std::size_t>(INT_MAX)) {
@@ -198,7 +202,7 @@ public:
              (unsigned char*)sign_str.c_str(), sign_str.length(),
              hmac, &hmac_len);
 
-        // Base64编码签名
+        // Base64-encode the signature
         BIO* b64 = BIO_new(BIO_f_base64());
         BIO* bmem = BIO_new(BIO_s_mem());
         b64 = BIO_push(b64, bmem);
@@ -215,7 +219,7 @@ public:
         std::string encoded_sign(bptr->data, bptr->length - 1);
         BIO_free_all(b64);
 
-        // 构建token
+        // Assemble the token
         std::string token = "Qiniu " + config_.access_key + ":" + encoded_sign;
         return token;
     }
@@ -231,10 +235,10 @@ public:
         curl_easy_setopt(curl_, CURLOPT_URL, url.c_str());
         curl_easy_setopt(curl_, CURLOPT_CUSTOMREQUEST, method.c_str());
 
-        // 生成认证token
+        // Generate the authorization token
         std::string token = generate_qiniu_token(url, body);
 
-        // 设置请求头
+        // Set request headers
         curl_slist* header_list = nullptr;
         std::string auth_header = "Authorization: " + token;
         header_list = curl_slist_append(header_list, auth_header.c_str());
@@ -244,15 +248,19 @@ public:
             curl_easy_setopt(curl_, CURLOPT_HTTPHEADER, header_list);
         }
 
-        // 设置请求体（handle 复用：空 body 请求清除先前残留）
+        // Request body (handle reuse: clear leftovers on empty-body requests).
+        // An explicit zero POSTFIELDSIZE keeps GET/stat requests from being sent
+        // as an unterminated chunked body (which hangs on HTTP proxies).
         curl_easy_setopt(curl_, CURLOPT_POSTFIELDS,
                          body.empty() ? nullptr : body.c_str());
+        curl_easy_setopt(curl_, CURLOPT_POSTFIELDSIZE,
+                         static_cast<long>(body.size()));
 
         std::string response;
         curl_easy_setopt(curl_, CURLOPT_WRITEFUNCTION, WriteCallback);
         curl_easy_setopt(curl_, CURLOPT_WRITEDATA, &response);
 
-        // 响应头回传
+        // Return response headers
         std::map<std::string, std::string> header_map;
         curl_easy_setopt(curl_, CURLOPT_HEADERFUNCTION, HeaderCallback);
         curl_easy_setopt(curl_, CURLOPT_HEADERDATA, &header_map);
@@ -267,8 +275,8 @@ public:
             *response_headers = std::move(header_map);
         }
 
-        // HTTP 层失败（4xx/5xx）同样视为请求失败：七牛删除/复制成功返回
-        // 200 + 空 body，成功与否不能只看 body 非空
+        // Treat HTTP 4xx/5xx as failure: Qiniu delete/copy return 200 with an empty body
+        // on success, so a non-empty body is not a valid success criterion
         long status = 0;
         curl_easy_getinfo(curl_, CURLINFO_RESPONSE_CODE, &status);
         const bool request_ok = (res == CURLE_OK) && status >= 200 && status < 400;
@@ -304,7 +312,7 @@ public:
 
         if (obj.contains("putTime")) {
             int64_t put_time = obj["putTime"];
-            time_t timestamp = put_time / 10000; // 转换为秒
+            time_t timestamp = put_time / 10000; // Convert to seconds
             res.modified_time = std::to_string(timestamp);
         }
 
@@ -391,7 +399,7 @@ public:
     static size_t HeaderCallback(void* contents, size_t size, size_t nmemb, void* userp) {
         auto* headers = static_cast<std::map<std::string, std::string>*>(userp);
         std::string line(static_cast<char*>(contents), size * nmemb);
-        // 去掉行终止符
+        // Strip line terminators
         while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) {
             line.pop_back();
         }
@@ -399,7 +407,7 @@ public:
         if (colon != std::string::npos && colon > 0) {
             std::string key = line.substr(0, colon);
             std::string value = line.substr(colon + 1);
-            // 值前导空白剔除（HTTP 允许 ": value"）
+            // Trim leading whitespace from values (HTTP allows ": value")
             size_t begin = value.find_first_not_of(" \t");
             value = (begin == std::string::npos) ? "" : value.substr(begin);
             (*headers)[key] = value;
@@ -413,7 +421,7 @@ public:
     std::string current_path_;
 };
 
-// KodoBrowser 公共接口实现
+// KodoBrowser public interface implementation
 KodoBrowser::KodoBrowser() : p_impl_(std::make_unique<Impl>()) {}
 
 KodoBrowser::~KodoBrowser() = default;
@@ -434,10 +442,10 @@ bool KodoBrowser::can_handle(const std::string& url) const {
 
 bool KodoBrowser::connect(const std::string& url,
                          const std::map<std::string, std::string>& options) {
-    // 解析Kodo URL
+    // Parse the Kodo URL
     p_impl_->kodo_url_ = KodoUrlParser::parse(url);
 
-    // 设置认证信息
+    // Set credentials
     auto it = options.find("access_key");
     if (it != options.end()) {
         p_impl_->config_.access_key = it->second;
@@ -463,18 +471,18 @@ bool KodoBrowser::connect(const std::string& url,
         p_impl_->config_.endpoint = it->second;
     }
 
-    // 测试连接
+    // Probe the connection
     std::string test_url = p_impl_->build_api_url("stat/" +
         p_impl_->encode_base64_url(p_impl_->kodo_url_.bucket + ":test"));
     bool ok = false;
     p_impl_->perform_kodo_request("GET", test_url, "", false, nullptr, &ok);
 
-    // 七牛API即使对象不存在也返回JSON，所以只要请求成功就算连接可用
+    // Qiniu returns JSON even for missing objects, so a successful request means reachable
     return ok;
 }
 
 void KodoBrowser::disconnect() {
-    // Kodo是无状态协议
+    // Kodo is stateless
 }
 
 std::vector<RemoteResource> KodoBrowser::list_directory(
@@ -483,11 +491,11 @@ std::vector<RemoteResource> KodoBrowser::list_directory(
 
     std::vector<RemoteResource> resources;
 
-    // 构建列举请求
+    // Build the list request
     std::string list_url = p_impl_->build_rsf_url("list");
     std::string bucket_encoded = p_impl_->encode_base64_url(p_impl_->kodo_url_.bucket);
 
-    // 构建请求体
+    // Build the request body
     json request_body = {
         {"bucket", bucket_encoded}
     };
@@ -514,7 +522,7 @@ std::vector<RemoteResource> KodoBrowser::list_directory(
         return resources;
     }
 
-    // 解析响应
+    // Parse the response
 #ifndef FALCON_BROWSER_NO_JSON
     try {
         json json_response = json::parse(response);
@@ -528,8 +536,8 @@ std::vector<RemoteResource> KodoBrowser::list_directory(
             }
         }
 
-        // 处理目录（需要根据key的/分隔符判断）：先收集再插入——
-        // 边遍历边向同一 vector 插入会因扩容/位移产生悬垂迭代
+        // Handle directories (detected by '/' in the key): collect first, then insert -
+        // inserting into the same vector while iterating can invalidate iterators on reallocation
         if (options.recursive) {
             std::vector<std::string> dir_names;
             std::map<std::string, bool> seen;
@@ -559,7 +567,7 @@ std::vector<RemoteResource> KodoBrowser::list_directory(
     }
 #endif
 
-    // 排序
+    // Sort
     p_impl_->sort_resources(resources, options);
 
     return resources;
@@ -568,7 +576,7 @@ std::vector<RemoteResource> KodoBrowser::list_directory(
 RemoteResource KodoBrowser::get_resource_info(const std::string& path) {
     RemoteResource info;
 
-    // 使用stat API获取对象信息
+    // Fetch object metadata via the stat API
     std::string entry = p_impl_->kodo_url_.bucket + ":" + path;
     std::string entry_encoded = p_impl_->encode_base64_url(entry);
     std::string url = p_impl_->build_api_url("stat/" + entry_encoded);
@@ -608,13 +616,13 @@ RemoteResource KodoBrowser::get_resource_info(const std::string& path) {
 
 bool KodoBrowser::create_directory(const std::string& path, bool recursive) {
     (void)recursive;
-    // 七牛云没有真正的目录概念，可以通过创建空对象模拟目录
+    // Qiniu has no real directories; an empty object simulates one
     std::string dir_path = path;
     if (dir_path.empty() || dir_path.back() != '/') {
         dir_path += "/";
     }
 
-    // 创建一个空对象作为目录标识
+    // Create an empty object as the directory marker
     std::string url = p_impl_->build_rsf_url("put");
     json request_body = {
         {"bucket", p_impl_->kodo_url_.bucket},
@@ -622,9 +630,9 @@ bool KodoBrowser::create_directory(const std::string& path, bool recursive) {
         {"overwrite", true}
     };
 
-    // 七牛需要生成上传token，这里简化处理
+    // Qiniu normally requires an upload token; simplified here
     std::string body = request_body.dump();
-    // 七牛建目录成功返回 200 + 空 body，按请求结果判定
+    // Directory creation returns 200 + empty body, so judge by request status
     bool ok = false;
     p_impl_->perform_kodo_request("POST", url, body, true, nullptr, &ok);
 
@@ -636,7 +644,7 @@ bool KodoBrowser::remove(const std::string& path, bool recursive) {
     std::string url = p_impl_->build_api_url("delete");
 
     if (recursive) {
-        // 递归删除需要先列出所有对象并删除
+        // Recursive delete first lists all objects and deletes them
         ListOptions options;
         options.recursive = true;
         auto resources = list_directory(path, options);
@@ -654,13 +662,13 @@ bool KodoBrowser::remove(const std::string& path, bool recursive) {
         }
     }
 
-    // 删除指定路径
+    // Delete the given path
     json delete_body = {
         {"bucket", p_impl_->kodo_url_.bucket},
         {"key", path}
     };
     std::string body = delete_body.dump();
-    // 删除成功返回 200 + 空 body，按请求结果判定
+    // Delete returns 200 + empty body, so judge by request status
     bool ok = false;
     p_impl_->perform_kodo_request("POST", url, body, false, nullptr, &ok);
 
@@ -668,7 +676,7 @@ bool KodoBrowser::remove(const std::string& path, bool recursive) {
 }
 
 bool KodoBrowser::rename(const std::string& old_path, const std::string& new_path) {
-    // 七牛云不支持直接重命名，需要复制然后删除
+    // Qiniu has no direct rename; copy then delete
     if (copy(old_path, new_path)) {
         return remove(old_path);
     }
@@ -714,7 +722,7 @@ std::string KodoBrowser::get_root_path() {
 std::map<std::string, uint64_t> KodoBrowser::get_quota_info() {
     std::map<std::string, uint64_t> quota;
 
-    // 七牛云需要通过空间统计API获取配额信息
+    // Qiniu quota information comes from the bucket statistics API
     std::string url = p_impl_->build_api_url("v2/domain/" + p_impl_->kodo_url_.bucket);
     std::string response = p_impl_->perform_kodo_request("GET", url);
 

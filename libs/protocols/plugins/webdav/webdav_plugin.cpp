@@ -1,20 +1,20 @@
 /// @file webdav_plugin.cpp
-/// WebDAV 协议处理器（libcurl 数据面）。
+/// WebDAV protocol handler (libcurl data plane).
 ///
-/// dav:// → http://、davs:// → https:// scheme 重写后交 libcurl；认证经
-/// CURLOPT_USERNAME/PASSWORD + CURLOPT_HTTPAUTH(CURLAUTH_ANY)——Basic 与
-/// Digest 由 libcurl 按 401 挑战协商。userinfo percent-decode；path 保持
-/// percent-encoded 原样（curl 原样发送、服务器解码）。断点续传经
-/// CURLOPT_RESUME_FROM_LARGE（`.falcon.tmp` 尺寸即续传起点）；curl 自带
-/// Range 防护：带 Range 的请求被服务器以 200/416 应答时 CURLE_RANGE_ERROR
-/// ——续传响应未带 Content-Range 绝不接续，成品不可能混合新旧内容。
-/// timeout_seconds 语义与 http_handler 同契约（B6 P0 教训）：下载数据面
-/// 映射 LOW_SPEED 停滞看门狗（低于 1 B/s 持续该秒数才中止；0 = 关），
-/// **绝不映射 CURLOPT_TIMEOUT**（总时长硬帽，默认 30s 会杀死一切慢而
-/// 健康的真实下载）；HEAD 探测保持 CURLOPT_TIMEOUT（探测应秒级完成）。
-/// 暂停/取消语义与 FtpHandler 同约定：progress_callback 查任务状态返回 1
-/// → CURLE_ABORTED_BY_CALLBACK，download 静默 return（保留 .falcon.tmp
-/// 断点，绝不抛异常——worker 的 catch 会把 Paused 覆写成 Failed）。
+/// dav:// -> http:// and davs:// -> https:// are rewritten for libcurl; auth uses
+/// CURLOPT_USERNAME/PASSWORD + CURLOPT_HTTPAUTH(CURLAUTH_ANY) - Basic and
+/// Digest are negotiated by libcurl on 401 challenges. userinfo is percent-decoded; path stays
+/// percent-encoded (curl sends it verbatim, the server decodes it). Resume uses
+/// CURLOPT_RESUME_FROM_LARGE (the `.falcon.tmp` size is the resume offset); curl guards
+/// Range itself: a Range request answered with 200/416 yields CURLE_RANGE_ERROR,
+/// so responses lacking Content-Range are never resumed and fresh/old data cannot mix.
+/// timeout_seconds follows the http_handler contract (B6 P0 lesson): the download data plane
+/// maps it to the LOW_SPEED stall watchdog (abort below 1 B/s for that many seconds; 0 = off),
+/// **never CURLOPT_TIMEOUT** (a hard total-time cap; the default 30s kills slow but
+/// healthy real downloads); HEAD probes keep CURLOPT_TIMEOUT (probes should finish in seconds).
+/// Pause/cancel follows FtpHandler: progress_callback checks task state and returns 1
+/// -> CURLE_ABORTED_BY_CALLBACK; download returns quietly (keeping the .falcon.tmp
+/// resume point and never throwing, since the worker catch would overwrite Paused with Failed).
 
 #include "webdav_handler.hpp"
 #include <falcon/detail/injection.hpp>
@@ -47,7 +47,7 @@
 namespace falcon::protocols {
 namespace {
 
-/// RFC 3986 percent-decode（'+' 不作空格——URL userinfo 语义）
+/// RFC 3986 percent-decode ('+' is not a space - URL userinfo semantics)
 std::string percent_decode(const std::string& s) {
     auto hex_value = [](char c) -> int {
         if (c >= '0' && c <= '9') return c - '0';
@@ -154,12 +154,14 @@ static void apply_dav_curl_options(CURL* curl,
     if (!endpoint.user.empty()) {
         curl_easy_setopt(curl, CURLOPT_USERNAME, endpoint.user.c_str());
         curl_easy_setopt(curl, CURLOPT_PASSWORD, endpoint.password.c_str());
-        // Basic 与 Digest 由 libcurl 按 401 挑战协商（CURLAUTH_ANY）
+        // Basic and Digest are negotiated by libcurl on 401 challenges (CURLAUTH_ANY)
         curl_easy_setopt(curl, CURLOPT_HTTPAUTH, CURLAUTH_ANY);
     }
 
     if (!options.proxy.empty()) {
         curl_easy_setopt(curl, CURLOPT_PROXY, options.proxy.c_str());
+        // An explicit task proxy must not be bypassed by NO_PROXY from the environment.
+        curl_easy_setopt(curl, CURLOPT_NOPROXY, "");
     }
 
     if (!options.proxy_username.empty()) {
@@ -353,8 +355,8 @@ public:
             curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &context);
             curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
             apply_dav_curl_options(curl, options, endpoint);
-            // Session 由共享令牌桶实施可动态更新的任务速率；避免 curl 的
-            // 静态接收限速与同一预算重复叠加。
+            // The Session enforces dynamically updated rates via a shared token bucket; avoid
+            // double-applying curl's static receive limit to the same budget.
             curl_easy_setopt(curl, CURLOPT_MAX_RECV_SPEED_LARGE,
                              static_cast<curl_off_t>(0));
             if (start_offset > 0) {
@@ -463,9 +465,9 @@ FileInfo WebdavHandler::get_file_info(const std::string& url, const DownloadOpti
     const auto endpoint = detail::parse_dav_url(url, options);
     const std::string http_url = detail::to_http_url(endpoint);
 
-    // 注入命中时短路真实调用，避免已创建句柄在 throw 路径泄漏
-    // 注入点全限定：webdav_handler.hpp 的 detail::（WebdavEndpoint 等）
-    // 占住了 falcon::protocols::detail，限定查找不会落到 falcon::detail
+    // Short-circuit the real call on injection to avoid leaking a created handle on throw
+    // Fully qualify the injection point: detail:: in webdav_handler.hpp (WebdavEndpoint etc.)
+    // occupies falcon::protocols::detail, so qualified lookup will not reach falcon::detail
     CURL* curl = falcon::detail::inject_failure(
                      falcon::detail::InjectPoint::CurlEasyInit)
                      ? nullptr
@@ -477,7 +479,7 @@ FileInfo WebdavHandler::get_file_info(const std::string& url, const DownloadOpti
     curl_easy_setopt(curl, CURLOPT_URL, http_url.c_str());
     curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);
     curl_easy_setopt(curl, CURLOPT_HEADER, 0L);
-    // HEAD 探测保持总帽语义（探测应秒级完成；与 http_handler HEAD 同款）
+    // HEAD probe keeps the total-time cap (probes should finish in seconds, like http_handler HEAD)
     if (options.timeout_seconds > 0) {
         curl_easy_setopt(curl, CURLOPT_TIMEOUT,
                          static_cast<long>(options.timeout_seconds));
@@ -506,7 +508,7 @@ FileInfo WebdavHandler::get_file_info(const std::string& url, const DownloadOpti
     FileInfo info;
     info.url = url;
     info.total_size = cl > 0 ? static_cast<Bytes>(cl) : 0;
-    info.supports_resume = true; // curl Range 防护兜底；WebDAV 服务器普遍支持
+    info.supports_resume = true; // curl Range guard fallback; WebDAV servers generally support it
 
     curl_easy_cleanup(curl);
     return info;
@@ -551,7 +553,7 @@ void WebdavHandler::download(DownloadTask::Ptr task, IEventListener* listener) {
             throw FileIOException("Failed to open file: " + temp_path);
         }
 
-        // 注入命中时短路真实调用，避免已创建句柄在 throw 路径泄漏
+        // Short-circuit the real call on injection to avoid leaking a created handle on throw
         CURL* curl = falcon::detail::inject_failure(
                          falcon::detail::InjectPoint::CurlEasyInit)
             ? nullptr
@@ -580,10 +582,10 @@ void WebdavHandler::download(DownloadTask::Ptr task, IEventListener* listener) {
             curl_easy_setopt(curl, CURLOPT_RESUME_FROM_LARGE, static_cast<curl_off_t>(start_offset));
         }
 
-        // timeout_seconds 是停滞超时（aria2 --timeout 同语义）：低于
-        // 1 B/s 持续该秒数才中止——绝不映射 CURLOPT_TIMEOUT（整传输
-        // 硬上限，默认 30s 会杀死一切慢而健康的真实下载，B6 P0 教训）。
-        // 0 = 关停滞看门狗（契约见 download_options.hpp）
+        // timeout_seconds is a stall timeout (aria2 --timeout semantics): abort below
+        // 1 B/s for that many seconds - never CURLOPT_TIMEOUT (a hard cap over the whole
+        // transfer; the default 30s kills slow but healthy downloads, B6 P0 lesson).
+        // 0 = disable the stall watchdog (contract in download_options.hpp)
         if (options.timeout_seconds > 0) {
             curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
             curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME,
@@ -600,11 +602,11 @@ void WebdavHandler::download(DownloadTask::Ptr task, IEventListener* listener) {
             return;
         }
 
-        // 未开 FAILONERROR：4xx/5xx 也走 CURLE_OK——不查状态码就会把
-        // 错误页 body 改名成成品。>=400 一律按失败收口，残量留给重试。
+        // Without FAILONERROR, 4xx/5xx also yield CURLE_OK - skipping status check would
+        // rename an error page into the final file. Treat >=400 as failure and leave bytes for retry.
         if (res == CURLE_OK && response_code < 400) {
-            // Windows 杀毒/索引对刚写完文件的瞬时句柄占用值得重试而不
-            // 是直接判失败（数据已完整落盘）
+            // Windows antivirus/indexer briefly holding a just-written file deserves a retry
+            // rather than immediate failure (the data is already fully on disk)
             const auto rr = detail::rename_with_retry(
                 temp_path, task->output_path());
             if (!rr.ok) {
@@ -681,7 +683,7 @@ WebdavEndpoint parse_dav_url(const std::string& url,
     std::string host;
     std::uint16_t port = 0;
     if (!hostpart.empty() && hostpart[0] == '[') {
-        // RFC 3986：[IPv6-literal] 与可选 ]:port
+        // RFC 3986: [IPv6-literal] with optional ]:port
         const std::size_t close = hostpart.find(']');
         if (close == std::string::npos) {
             throw InvalidURLException("WebDAV URL has malformed IPv6 literal: " +
@@ -727,14 +729,14 @@ WebdavEndpoint parse_dav_url(const std::string& url,
     endpoint.port = port;
     endpoint.user = percent_decode(user);
     endpoint.password = percent_decode(password);
-    endpoint.path = path; // 保持 percent-encoded 原样交 curl
+    endpoint.path = path; // Keep percent-encoded verbatim for curl
     return endpoint;
 }
 
 std::string to_http_url(const WebdavEndpoint& endpoint) {
     std::string out = endpoint.secure ? "https://" : "http://";
     if (endpoint.host.find(':') != std::string::npos) {
-        out += '[' + endpoint.host + ']'; // IPv6 字面量保持 [..] 形态
+        out += '[' + endpoint.host + ']'; // Keep IPv6 literal in [..] form
     } else {
         out += endpoint.host;
     }

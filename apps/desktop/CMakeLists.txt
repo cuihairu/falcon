@@ -618,6 +618,8 @@ if(NOT APPLE)
       endforeach()
       add_custom_command(TARGET falcon-desktop POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:falcon-desktop>/platforms"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:falcon-desktop>/imageformats"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:falcon-desktop>/iconengines"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
           ${_falcon_qt_runtime} "$<TARGET_FILE_DIR:falcon-desktop>"
         COMMENT "Copying external Qt runtime DLLs..."
@@ -629,6 +631,19 @@ if(NOT APPLE)
               "$<TARGET_FILE:Qt6::${_plugin}>"
               "$<TARGET_FILE_DIR:falcon-desktop>/platforms"
             COMMENT "Copying Qt platform plugins..."
+          )
+        endif()
+      endforeach()
+      foreach(_plugin QSvgPlugin QSvgIconPlugin)
+        if(TARGET Qt6::${_plugin})
+          set(_falcon_plugin_dir "$<TARGET_FILE_DIR:falcon-desktop>/imageformats")
+          if(_plugin STREQUAL "QSvgIconPlugin")
+            set(_falcon_plugin_dir "$<TARGET_FILE_DIR:falcon-desktop>/iconengines")
+          endif()
+          add_custom_command(TARGET falcon-desktop POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+              "$<TARGET_FILE:Qt6::${_plugin}>" "${_falcon_plugin_dir}"
+            COMMENT "Copying Qt SVG plugins..."
           )
         endif()
       endforeach()

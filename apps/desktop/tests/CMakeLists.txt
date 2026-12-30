@@ -486,6 +486,9 @@ target_include_directories(falcon_desktop_storage_tests
 )
 
 target_compile_features(falcon_desktop_storage_tests PRIVATE cxx_std_17)
+target_compile_definitions(falcon_desktop_storage_tests PRIVATE
+    $<$<BOOL:${FALCON_ENABLE_STORAGE_SFTP}>:FALCON_ENABLE_STORAGE_SFTP>
+    $<$<BOOL:${FALCON_ENABLE_STORAGE_SMB}>:FALCON_ENABLE_STORAGE_SMB>)
 
 gtest_discover_tests(falcon_desktop_storage_tests
     DISCOVERY_TIMEOUT 30
@@ -1556,6 +1559,8 @@ if(WIN32 AND _qt_core_type STREQUAL "SHARED_LIBRARY")
     endif()
     add_custom_target(falcon_desktop_test_runtime
         COMMAND ${CMAKE_COMMAND} -E make_directory "${_test_bin}/platforms"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${_test_bin}/imageformats"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${_test_bin}/iconengines"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_test_runtime} "${_test_bin}"
         VERBATIM)
     foreach(_plugin QOffscreenIntegrationPlugin QWindowsIntegrationPlugin)
@@ -1563,6 +1568,18 @@ if(WIN32 AND _qt_core_type STREQUAL "SHARED_LIBRARY")
             add_custom_command(TARGET falcon_desktop_test_runtime POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_if_different
                     "$<TARGET_FILE:Qt6::${_plugin}>" "${_test_bin}/platforms"
+                VERBATIM)
+        endif()
+    endforeach()
+    foreach(_plugin QSvgPlugin QSvgIconPlugin)
+        if(TARGET Qt6::${_plugin})
+            set(_plugin_dir "${_test_bin}/imageformats")
+            if(_plugin STREQUAL "QSvgIconPlugin")
+                set(_plugin_dir "${_test_bin}/iconengines")
+            endif()
+            add_custom_command(TARGET falcon_desktop_test_runtime POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                    "$<TARGET_FILE:Qt6::${_plugin}>" "${_plugin_dir}"
                 VERBATIM)
         endif()
     endforeach()

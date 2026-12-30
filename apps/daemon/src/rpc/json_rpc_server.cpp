@@ -22,6 +22,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <cerrno>
 #include <chrono>
@@ -119,23 +120,28 @@ static int wait_socket(int fd, bool write, int timeout_ms) {
 #endif
 }
 
-static bool wait_until_ready(int fd, bool write, Clock::time_point deadline) {
+static bool wait_until_ready(int fd, bool write, Clock::time_point deadline,
+                             const std::atomic<bool>* stop_flag = nullptr) {
     while (Clock::now() < deadline) {
+        if (stop_flag != nullptr && stop_flag->load()) {
+            return false;
+        }
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
             deadline - Clock::now()).count();
         const int n = wait_socket(fd, write, static_cast<int>(
-            std::clamp<std::int64_t>(ms, 1, 1000)));
+            std::clamp<std::int64_t>(ms, 1, 100)));
         if (n > 0) return true;
         if (n < 0 && !retry_io()) return false;
     }
     return false;
 }
 
-static bool send_all(int fd, const std::string& data, std::chrono::milliseconds timeout) {
+static bool send_all(int fd, const std::string& data, std::chrono::milliseconds timeout,
+                     const std::atomic<bool>* stop_flag = nullptr) {
     const auto deadline = Clock::now() + timeout;
     std::size_t off = 0;
     while (off < data.size()) {
-        if (!wait_until_ready(fd, true, deadline)) return false;
+        if (!wait_until_ready(fd, true, deadline, stop_flag)) return false;
         const int length = static_cast<int>(std::min<std::size_t>(data.size() - off, 65536));
 #ifdef MSG_NOSIGNAL
         const auto n = ::send(fd, data.data() + off, length, MSG_NOSIGNAL);
@@ -160,7 +166,7 @@ static std::optional<std::size_t> parse_content_length(const std::unordered_map<
 }
 
 // ---------------------------------------------------------------------------
-// WebSocket 订阅者状态与事件桥
+// WebSocket subscriber state and event bridge
 // ---------------------------------------------------------------------------
 
 } // namespace
@@ -208,7 +214,7 @@ private:
 
 namespace {
 
-/// 通知包含任务 GID 与进度快照。
+/// Notifications carry the task GID and a progress snapshot.
 static json notification_entry(const falcon::TaskSnapshot& task) {
     json entry;
     entry["gid"] = detail::task_id_to_gid(task.key.task_id);
@@ -221,10 +227,10 @@ static json notification_entry(const falcon::TaskSnapshot& task) {
 
 } // namespace
 
-// 引擎事件 → WebSocket JSON-RPC 通知桥。
-// 回调来自 EventDispatcher 线程；detach() 后（停机）所有事件被丢弃，
-// 与 TaskStorageListener 相同的 mutex + 空指针检查模式。
-// engine 指针与 server 生命周期一致（构造后不变），无需随 mutex 保护。
+// Bridge engine events to WebSocket JSON-RPC notifications.
+// Callbacks arrive on the EventDispatcher thread; after detach() (shutdown) all events are dropped,
+// using the same mutex + null-check pattern as TaskStorageListener.
+// The engine pointer has the same lifetime as the server (immutable after construction), so no mutex is needed.
 class RpcEventBridge final : public falcon::IEventListener {
 public:
     RpcEventBridge(JsonRpcServer* server, falcon::DownloadEngine* engine)
@@ -252,7 +258,7 @@ public:
         const char* method = nullptr;
         switch (new_status) {
             case falcon::TaskStatus::Downloading:
-                // 下载真正开始（含从 Paused 恢复）；Preparing 归入 active 但不算 Start
+                // Download actually started (including resume from Paused); Preparing counts as active but not Start
                 if (old_status == falcon::TaskStatus::Pending ||
                     old_status == falcon::TaskStatus::Preparing ||
                     old_status == falcon::TaskStatus::Paused) {
@@ -276,7 +282,7 @@ public:
         }
         if (!method) return;
 
-        // 进度快照取自引擎当前内存态；任务可能已被移除（退化为仅 gid）
+        // Progress snapshot comes from live engine state; the task may already be removed (degrading to gid only)
         json params = json::array();
         if (auto task = engine_->get_task(task_id)) {
             params.push_back(notification_entry(task->snapshot(engine_->node_id())));
@@ -297,7 +303,7 @@ public:
         {
             std::lock_guard<std::mutex> lock(mutex_);
             if (!server_) return;
-            // 进度按任务节流推送。
+            // Progress is pushed with per-task throttling.
             auto [it, inserted] =
                 last_progress_push_.try_emplace(info.task_id, now);
             if (!inserted) {
@@ -329,7 +335,7 @@ private:
     }
 
     std::mutex mutex_;
-    JsonRpcServer* server_ = nullptr; // mutex_ 保护
+    JsonRpcServer* server_ = nullptr; // Guarded by mutex_
     falcon::DownloadEngine* engine_ = nullptr;
     std::chrono::milliseconds progress_interval_{1000};
     std::unordered_map<falcon::TaskId, std::chrono::steady_clock::time_point>
@@ -354,7 +360,7 @@ struct JsonRpcServer::HttpResponse {
     std::string body;
 };
 
-// 构造/析构放在 RpcEventBridge 完整定义之后（unique_ptr 成员析构需要完整类型）
+// Constructor/destructor defined after RpcEventBridge (unique_ptr member needs a complete type)
 JsonRpcServer::JsonRpcServer(falcon::DownloadEngine* engine,
                                JsonRpcServerConfig config,
                                TaskStorage* storage)
@@ -372,8 +378,8 @@ JsonRpcServer::JsonRpcServer(falcon::DownloadEngine* engine,
       auth_secret_(config.secret),
       auth_allow_origin_all_(config.allow_origin_all),
       mcp_(std::make_unique<McpServer>()) {
-    // config_ 仅作启动快照（监听地址/端口等不可热更项）；
-    // secret/allow_origin_all 经 update_auth 热更，读取一律走带锁访问器
+    // config_ is a startup snapshot only (listen address/port and other non-hot-reloadable fields);
+    // secret/allow_origin_all are hot-reloaded by update_auth; always read via locked accessors
 }
 
 void JsonRpcServer::set_shutdown_handler(std::function<void()> handler) {
@@ -438,10 +444,10 @@ void JsonRpcServer::set_account_device_store(AccountDeviceStore* store) {
 
 namespace {
 
-/// 能力门方法家族（DDC-008b/008c）：返回该方法所属的能力面（无门面
-/// 方法返回空）。任务管理面 = 远程任务的增删改查/详情/整理；存储浏览
-/// 面 = 下载目录与已配置存储的列表浏览。版本/统计/会话/停机与
-/// swarm/pair/transfer/trash/connection 不在门内。
+/// Capability-gate method families (DDC-008b/008c): return the capability surface a method belongs to
+/// (empty for ungated methods). Task management = remote task CRUD/details/organization;
+/// storage browsing = download directory and configured storage listing. Version/stats/session/shutdown and
+/// swarm/pair/transfer/trash/connection are outside the gate.
 std::optional<falcon::net::DeviceCapability> capability_for_method(
     const std::string& method) {
     static const char* const kNasTaskOps[] = {
@@ -467,7 +473,7 @@ std::optional<falcon::net::DeviceCapability> capability_for_method(
     return std::nullopt;
 }
 
-/// 调用方自报设备 id（HTTP 头键已由请求解析归一小写）；缺头 = 空
+/// Caller-reported device id (HTTP header names are lowercased by request parsing); missing header = empty
 std::string caller_device_header(const JsonRpcServer::HttpRequest& req) {
     const auto it = req.headers.find("x-falcon-device");
     return it == req.headers.end() ? std::string{} : it->second;
@@ -563,12 +569,12 @@ bool JsonRpcServer::start() {
         return false;
     }
 
-    // 事件桥：引擎状态/进度 → WebSocket 通知广播（与 accept 线程同生命周期）
+    // Event bridge: engine state/progress -> WebSocket notification broadcast (same lifetime as accept thread)
     event_bridge_ = std::make_unique<RpcEventBridge>(this, engine_);
     event_bridge_->set_progress_interval(config_.progress_push_interval);
     engine_->add_listener(event_bridge_.get());
 
-    // 每次 start() 生成新的会话 id（falcon.daemon.session 返回值）
+    // Each start() generates a new session id (returned by falcon.daemon.session)
     {
         std::random_device rd;
         const std::uint64_t value =
@@ -585,7 +591,7 @@ bool JsonRpcServer::start() {
 void JsonRpcServer::stop() {
     stop_requested_ = true;
 
-    // 先摘除事件桥：之后引擎事件不再进入广播路径
+    // Detach the event bridge first so engine events no longer enter the broadcast path
     if (event_bridge_) {
         engine_->remove_listener(event_bridge_.get());
         event_bridge_->detach();
@@ -682,13 +688,14 @@ void JsonRpcServer::worker_loop() {
 }
 
 static bool recv_into(int fd, std::string& buf, std::size_t want_at_least,
-                      std::size_t max_bytes, Clock::time_point deadline) {
+                      std::size_t max_bytes, Clock::time_point deadline,
+                      const std::atomic<bool>* stop_flag = nullptr) {
     while (buf.size() < want_at_least) {
         if (buf.size() >= max_bytes) {
             return false;
         }
         char tmp[4096];
-        if (!wait_until_ready(fd, false, deadline)) return false;
+        if (!wait_until_ready(fd, false, deadline, stop_flag)) return false;
         const auto count = static_cast<int>(std::min(sizeof(tmp), max_bytes - buf.size()));
         recv_send_size_t n = ::recv(fd, tmp, count, 0);
         if (n < 0 && retry_io()) continue;
@@ -701,17 +708,18 @@ static bool recv_into(int fd, std::string& buf, std::size_t want_at_least,
 }
 
 static std::optional<JsonRpcServer::HttpRequest> read_http_request(
-    int fd, const JsonRpcServerConfig& config) {
+    int fd, const JsonRpcServerConfig& config,
+    const std::atomic<bool>* stop_flag = nullptr) {
     const auto deadline = Clock::now() + config.request_timeout;
     std::string buf;
-    if (!recv_into(fd, buf, 1, 1024 * 1024, deadline)) {
+    if (!recv_into(fd, buf, 1, 1024 * 1024, deadline, stop_flag)) {
         return std::nullopt;
     }
 
     const std::string sep = "\r\n\r\n";
     std::size_t header_end = buf.find(sep);
     while (header_end == std::string::npos) {
-        if (!recv_into(fd, buf, buf.size() + 1, 1024 * 1024, deadline)) {
+        if (!recv_into(fd, buf, buf.size() + 1, 1024 * 1024, deadline, stop_flag)) {
             return std::nullopt;
         }
         header_end = buf.find(sep);
@@ -756,7 +764,8 @@ static std::optional<JsonRpcServer::HttpRequest> read_http_request(
 
     const std::size_t already = buf.size() - body_start;
     if (already < content_length) {
-        if (!recv_into(fd, buf, body_start + content_length, body_start + content_length, deadline)) {
+        if (!recv_into(fd, buf, body_start + content_length, body_start + content_length,
+                       deadline, stop_flag)) {
             return std::nullopt;
         }
     }
@@ -777,21 +786,21 @@ static std::string format_http_response(const JsonRpcServer::HttpResponse& resp)
 }
 
 void JsonRpcServer::handle_connection(int client_fd) {
-    auto req = read_http_request(client_fd, config_);
+    auto req = read_http_request(client_fd, config_, &stop_requested_);
     if (!req) {
         return;
     }
 
-    // WebSocket 升级：接管连接进入事件流会话循环（与 HTTP
-    // JSON-RPC 同端口同路径，如 ws://host:6800/jsonrpc）
+    // WebSocket upgrade: take over the connection into the event stream loop (same port and
+    // path as HTTP JSON-RPC, e.g. ws://host:6800/jsonrpc)
     if (is_websocket_upgrade(*req)) {
         handle_websocket(client_fd, *req);
         return;
     }
 
-    // MCP SSE 通知流（GET /mcp）：接管连接进入流循环（阶段 2 增量 3）。
-    // 与 WS 同端口不同路径；准入校验（403/401/404）在 handle_mcp_sse 内
-    // 经 McpServer 完成，错误形状照常回发。
+    // MCP SSE notification stream (GET /mcp): take over the connection into the stream loop.
+    // Same port as WS, different path; admission checks (403/401/404) run inside handle_mcp_sse
+    // via McpServer, with error responses sent as usual.
     if (config_.mcp_enabled && req->method == "GET" && req->path == "/mcp") {
         handle_mcp_sse(client_fd, *req);
         return;
@@ -799,7 +808,7 @@ void JsonRpcServer::handle_connection(int client_fd) {
 
     auto resp = handle_http_request(*req);
     const std::string out = format_http_response(resp);
-    send_all(client_fd, out, config_.write_timeout);
+    send_all(client_fd, out, config_.write_timeout, &stop_requested_);
 }
 
 bool JsonRpcServer::is_websocket_upgrade(const HttpRequest& req) const {
@@ -819,7 +828,7 @@ bool JsonRpcServer::ws_send_frame(int client_fd, std::uint8_t opcode,
 }
 
 void JsonRpcServer::handle_websocket(int client_fd, const HttpRequest& req) {
-    // 仅 /jsonrpc 与 / 提供 WebSocket 升级（与 HTTP JSON-RPC 端点一致）
+    // Only /jsonrpc and / offer WebSocket upgrades (same as HTTP JSON-RPC endpoints)
     if (req.path != "/" && req.path != "/jsonrpc") {
         HttpResponse resp;
         resp.status_code = 404;
@@ -830,7 +839,7 @@ void JsonRpcServer::handle_websocket(int client_fd, const HttpRequest& req) {
     }
 
     const std::string key = req.headers.at("sec-websocket-key");
-    // 会话期设备身份（DDC-008b/008c 能力门）：升级握手请求头一次定格
+    // Session device identity (DDC-008b/008c capability gate): frozen from the upgrade handshake headers
     const std::string ws_peer = caller_device_header(req);
     std::ostringstream oss;
     oss << "HTTP/1.1 101 Switching Protocols\r\n"
@@ -870,7 +879,7 @@ void JsonRpcServer::handle_websocket(int client_fd, const HttpRequest& req) {
         if (!parser.incomplete()) frame_deadline.reset();
         else if (!frame_deadline) frame_deadline = Clock::now() + config_.request_timeout;
         if (parser.error()) {
-            // 协议违规：按 RFC 6455 以 1002 关闭
+            // Protocol violation: close with 1002 per RFC 6455
             ws_send_frame(client_fd, WS_OP_CLOSE,
                           std::string("\x03\xEA", 2));
             break;
@@ -880,9 +889,9 @@ void JsonRpcServer::handle_websocket(int client_fd, const HttpRequest& req) {
             switch (msg.opcode) {
                 case WS_OP_TEXT:
                 case WS_OP_BINARY:
-                    // WS 上的 JSON-RPC 与 HTTP 走同一分发路径（含 token
-                    // 校验与 DDC-008b/008c 能力门）；设备身份以升级握手
-                    // 请求头为准
+                    // JSON-RPC over WS uses the same dispatch path as HTTP (including token
+                    // checks and the DDC-008b/008c capability gate); device identity comes from the
+                    // upgrade handshake headers
                     if (!ws_send_frame(client_fd, WS_OP_TEXT,
                                        handle_jsonrpc(msg.payload, ws_peer)
                                            .body)) {
@@ -895,7 +904,7 @@ void JsonRpcServer::handle_websocket(int client_fd, const HttpRequest& req) {
                     }
                     break;
                 case WS_OP_CLOSE:
-                    // 回应关闭帧后结束会话
+                    // End the session after replying with a close frame
                     ws_send_frame(client_fd, WS_OP_CLOSE, msg.payload);
                     disconnect = true;
                     break;
@@ -909,8 +918,8 @@ void JsonRpcServer::handle_websocket(int client_fd, const HttpRequest& req) {
 }
 
 void JsonRpcServer::handle_mcp_sse(int client_fd, const HttpRequest& req) {
-    // 准入校验经 McpServer（与 POST/DELETE 同语义：未配 secret 403 /
-    // Bearer 失败 401 / 会话缺失或过期 404）；错误形状照常回发
+    // Admission checks via McpServer (same as POST/DELETE: 403 when no secret configured /
+    // 401 on Bearer failure / 404 for missing or expired session); error responses sent as usual
     McpServer::Request mreq;
     mreq.method = req.method;
     for (const auto& [key, value] : req.headers)
@@ -931,8 +940,8 @@ void JsonRpcServer::handle_mcp_sse(int client_fd, const HttpRequest& req) {
         return;
     }
 
-    // 流式响应头（无 Content-Length；SSE 单向服务器→客户端）。注释行
-    // 让客户端与测试在首个通知到达前即可确认流已开通。
+    // Streaming response headers (no Content-Length; SSE is server->client only). The comment line
+    // lets clients and tests confirm the stream is open before the first notification arrives.
     std::ostringstream oss;
     oss << "HTTP/1.1 200 OK\r\n"
         << "Content-Type: text/event-stream\r\n"
@@ -952,9 +961,9 @@ void JsonRpcServer::handle_mcp_sse(int client_fd, const HttpRequest& req) {
         sse_clients_[client_fd] = state;
     }
 
-    // SSE 是单向流：客户端协议上不发送数据。阻塞 recv 只为感知对端
-    // 断开（EOF/ECONNRESET）与 stop()（shutdown 唤醒）；收到的任何
-    // 字节忽略。
+    // SSE is unidirectional: clients send no data. Blocking recv only detects peer
+    // disconnect (EOF/ECONNRESET) and stop() (woken by shutdown); any bytes
+    // received are ignored.
     char tmp[256];
     while (!stop_requested_.load()) {
         if (!state->flush(client_fd, config_.write_timeout)) break;
@@ -970,7 +979,7 @@ void JsonRpcServer::handle_mcp_sse(int client_fd, const HttpRequest& req) {
 
 void JsonRpcServer::broadcast_notification(const std::string& method,
                                            const std::string& params_json) {
-    // JSON-RPC 通知：无 id 字段
+    // JSON-RPC notification: no id field
     std::string body;
     body.reserve(40 + method.size() + params_json.size());
     body += "{\"jsonrpc\":\"2.0\",\"method\":\"";
@@ -1022,8 +1031,8 @@ JsonRpcServer::HttpResponse JsonRpcServer::handle_http_request(const HttpRequest
         return resp;
     }
 
-    // MCP Streamable HTTP 端点（/mcp）：mcp_enabled 启动期配置只读，
-    // 无需加锁。DELETE 也由该端点消费，故在非 POST 判定之前分流。
+    // MCP Streamable HTTP endpoint (/mcp): mcp_enabled is startup-only and read-only,
+    // so no lock is needed. DELETE is also consumed here, so dispatch it before the non-POST check.
     if (req.path == "/mcp") {
         if (!config_.mcp_enabled) {
             resp.status_code = 404;
@@ -1038,9 +1047,9 @@ JsonRpcServer::HttpResponse JsonRpcServer::handle_http_request(const HttpRequest
             mreq.headers[key] = value;
         McpServer::Response mresp = mcp_->handle_request(
             mreq, auth_secret(),
-            // 异常边界对齐 handle_jsonrpc：dispatch 内部运行时失败（如
-            // 协议无 handler 抛 UnsupportedProtocolException）以 -32603
-            // 返回，绝不让异常逃进连接线程（terminate 整个进程）。
+            // Exception boundary aligned with handle_jsonrpc: runtime failures inside dispatch (e.g.
+            // UnsupportedProtocolException when a protocol has no handler) return -32603
+            // and never escape into the connection thread (which would terminate the process).
             [this](const std::string& m, nlohmann::json p) -> RpcDispatchOutcome {
                 try {
                     return dispatch_rpc(m, std::move(p));
@@ -1065,9 +1074,9 @@ JsonRpcServer::HttpResponse JsonRpcServer::handle_http_request(const HttpRequest
         return resp;
     }
 
-    // 内嵌 Web 控制台（GET /web，todo NAS-010）：页面壳公开（不含任何
-    // 密钥），认证完全走 JSON-RPC 的 token 闸门。POST 到此路径不走本分支
-    // （下方 POST-only 检查后按路径 404）。
+    // Embedded web console (GET /web, todo NAS-010): the page shell is public (contains no
+    // secrets), and authentication relies entirely on JSON-RPC's token gate. POST to this path
+    // skips this branch (the POST-only check below returns 404 by path).
     if (req.method == "GET" && (req.path == "/web" || req.path == "/web/")) {
         resp.headers["Content-Type"] = "text/html; charset=utf-8";
         resp.headers["Cache-Control"] = "no-store";
@@ -1111,7 +1120,7 @@ JsonRpcServer::HttpResponse JsonRpcServer::handle_jsonrpc(
     resp.status_code = 200;
     resp.status_text = "OK";
 
-    // 认证配置可被 SIGHUP 重载热更：请求内固定一份快照，保证一致性
+    // Auth config can be hot-reloaded by SIGHUP: pin one snapshot per request for consistency
     const std::string auth_secret = this->auth_secret();
 
     json id = nullptr;
@@ -1132,9 +1141,9 @@ JsonRpcServer::HttpResponse JsonRpcServer::handle_jsonrpc(
         }
 
         // RPC authentication: first param "token:<secret>"
-        // falcon.pairExchange 免 token（DDC-004a）：发起侧泵不持有对端
-        // 凭据，授权 = 一次性码知识 + 应答侧码窗锁定，且 hex 帧不会
-        // 含 ":" 形态冲突；既有 HTTP 测试仍带 token，这里顺手剥掉
+        // falcon.pairExchange is token-exempt (DDC-004a): the initiator pump has no peer
+        // credentials; authorization = one-time code knowledge + responder code-window lock, and hex frames
+        // cannot collide with ':' shapes; existing HTTP tests still send a token, which we strip here
         if (method == "falcon.pairExchange") {
             const json* p0 = params.is_array() && !params.empty() ? &params[0] : nullptr;
             if (p0 && p0->is_string() && p0->get<std::string>().rfind("token:", 0) == 0) {
@@ -1146,9 +1155,9 @@ JsonRpcServer::HttpResponse JsonRpcServer::handle_jsonrpc(
         }
 
 
-        // 按设备能力门（DDC-008b/008c）：设岗后任务管理/存储浏览两家族
-        // 在 token 闸门之后查调用方设备授权。缺头与未获准同形拒绝并记
-        // 审计日志（-32002；MCP 翻译层不经此路径，见 set_capability_gate）
+        // Device capability gate (DDC-008b/008c): once armed, task management and storage browsing
+        // check caller device authorization after the token gate. Missing and denied headers are rejected
+        // identically with an audit log (-32002; the MCP translation layer bypasses this path, see set_capability_gate)
         {
             std::function<bool(const std::string&, falcon::net::DeviceCapability)>
                 gate;
@@ -1158,18 +1167,18 @@ JsonRpcServer::HttpResponse JsonRpcServer::handle_jsonrpc(
             }
             const auto needed = capability_for_method(method);
             if (gate && needed) {
-                // 强身份门（ACC-SRV-006）：设岗时自报值不再可信——头值
-                // 须经账号服务验签，授权表按验签后的指纹查；拒绝先于
-                // 任何验签网络调用（能力面外的方法不付这份开销）
+                // Strong identity gate (ACC-SRV-006): when armed, self-reported values are not trusted - header values
+                // must be verified by the account service and the ACL is keyed by the verified fingerprint;
+                // rejections precede any verification network call (methods outside the gate pay no such cost)
                 const StrongIdentityVerifier strong = strong_identity_verifier();
                 std::string identity = peer_device;
                 if (strong) {
                     identity = peer_device.empty() ? std::string{}
                                                    : strong(peer_device);
                 }
-                // 本机设备表模式（ACC-SRV-006）：验签通过后还须在本机
-                // 绑定表里（falcon.accountBind 登记；换机后本机仅认自己
-                // 登记的设备），授权表在此模式下不作判据
+                // Local device table mode (ACC-SRV-006): after signature verification the device must also be in
+                // the local binding table (registered via falcon.accountBind; after a machine swap only locally
+                // registered devices are accepted), so the ACL is not used in this mode
                 if (strong && account_devices_ &&
                     !account_devices_->contains(identity)) {
                     identity.clear();
@@ -1187,9 +1196,9 @@ JsonRpcServer::HttpResponse JsonRpcServer::handle_jsonrpc(
             }
         }
 
-        // 账号设备表面（ACC-SRV-006）：falcon.accountBind / accountUnbind /
-        // accountDevices 只认签名声明验出的 daemon id（验签者与能力门同源，
-        // 均在 token 闸门内）
+        // Account device surface (ACC-SRV-006): falcon.accountBind / accountUnbind /
+        // accountDevices only accept the daemon id extracted from a signed claim (same verifier as the
+        // capability gate, both inside the token gate)
         if (method == "falcon.accountBind" || method == "falcon.accountUnbind" ||
             method == "falcon.accountDevices") {
             const auto strong = strong_identity_verifier();
@@ -1280,11 +1289,11 @@ JsonRpcServer::HttpResponse JsonRpcServer::handle_jsonrpc(
         resp.body = detail::make_result(id, std::get<json>(outcome)).dump();
         return resp;
     } catch (const json::parse_error& e) {
-        // -32700 专属于请求体不是合法 JSON 的情形
+        // -32700 is reserved for a request body that is not valid JSON
         resp.body = detail::make_error(id, -32700, std::string("Parse error: ") + e.what()).dump();
         return resp;
     } catch (const std::exception& e) {
-        // dispatch 内部的运行时失败（如输出目录不可写）是服务端错误，不是解析错误
+        // Runtime failures inside dispatch (e.g. unwritable output directory) are server errors, not parse errors
         resp.body = detail::make_error(id, -32603, std::string("Internal error: ") + e.what()).dump();
         return resp;
     }

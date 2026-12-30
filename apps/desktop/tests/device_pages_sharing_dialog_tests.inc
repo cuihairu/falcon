@@ -1,5 +1,5 @@
 // ============================================================
-// 分享组页：.group-card 卡片形态（图标盘 + 活跃徽标 + 成员 chips）
+// Share groups page: .group-card layout (icon plate + active badge + member chips)
 // ============================================================
 
 class ShareGroupsPageTest : public ::testing::Test {
@@ -49,8 +49,8 @@ protected:
 
 TEST_F(ShareGroupsPageTest, GroupCardsCarryIconPlateBadgeAndMemberChips)
 {
-    // 原型 .group-card：.g-ico 图标盘（#nodeIconBox）+「活跃」tag.ok 徽标 +
-    // 成员 chips（.chip → #memberChip）；两卡共 6 枚 chip
+    // Prototype .group-card: .g-ico icon plate (#nodeIconBox) + "active" tag.ok badge +
+    // member chips (.chip -> #memberChip); 6 chips across the two cards
     const auto plates = page_->findChildren<QLabel*>(QStringLiteral("nodeIconBox"));
     ASSERT_EQ(plates.size(), 2);
     bool has_active_badge = false;
@@ -61,14 +61,16 @@ TEST_F(ShareGroupsPageTest, GroupCardsCarryIconPlateBadgeAndMemberChips)
         }
     }
     EXPECT_TRUE(has_active_badge);
-    const auto chips = page_->findChildren<QLabel*>(QStringLiteral("memberChip"));
+    // UIP-054 made member chips clickable profile entries (QPushButton), while
+    // keeping the prototype's .chip / #memberChip styling.
+    const auto chips = page_->findChildren<QPushButton*>(QStringLiteral("memberChip"));
     ASSERT_EQ(chips.size(), 6);
 }
 
 TEST_F(ShareGroupsPageTest, RemoveButtonIsSmallDangerFormPerCard)
 {
-    // 删除钮走 .btn.sm 形态（#smButton）+ dangerRole（同好友页删除例），
-    // 每卡一枚且携带组 id
+    // Remove buttons use .btn.sm form (#smButton) with dangerRole (same as friends page),
+    // one per card, each carrying the group id
     int found = 0;
     for (auto* button : page_->findChildren<QPushButton*>()) {
         if (button->text() == QStringLiteral("删除组")) {
@@ -83,7 +85,8 @@ TEST_F(ShareGroupsPageTest, RemoveButtonIsSmallDangerFormPerCard)
 
 TEST_F(ShareGroupsPageTest, SectionTitlePlainAndDeviceTitleCarriesGroupName)
 {
-    // 原型组节 h3 只有「我的分享组」（无计数后缀）；设备节标题带首个组名
+    // Prototype group section h3 is plain "My Share Groups" (no count suffix);
+    // the device section title includes the first group name
     bool has_plain_groups_title = false;
     bool has_device_title = false;
     for (auto* label : page_->findChildren<QLabel*>()) {
@@ -100,8 +103,8 @@ TEST_F(ShareGroupsPageTest, SectionTitlePlainAndDeviceTitleCarriesGroupName)
 
 TEST_F(ShareGroupsPageTest, NoMergedStatCardRowsRemain)
 {
-    // 旧形态（stat_card 合并行「%1 · %2 名成员 · %3 台设备」+ 创建于 …）
-    // 应整体消失：组名不再与成员数同串出现
+    // The legacy merged stat_card row ("%1 · %2 members · %3 devices" + created ...)
+    // must be gone: the group name no longer shares a string with the member count
     for (auto* label : page_->findChildren<QLabel*>()) {
         if (label->text().contains(QStringLiteral("家庭共享"))) {
             EXPECT_EQ(label->text().indexOf(QStringLiteral("名成员")), -1);
@@ -111,7 +114,7 @@ TEST_F(ShareGroupsPageTest, NoMergedStatCardRowsRemain)
 }
 
 // ============================================================
-// 分享记录页：节头两行 + .segmented 分段选择（并列分段非下拉）
+// Share records page: two-line section header + .segmented selector (side-by-side, not a dropdown)
 // ============================================================
 
 class ShareRecordsPageTest : public ::testing::Test {
@@ -133,7 +136,8 @@ protected:
             record.created_at = 1760000000;
             return record;
         };
-        // 2 条单次（好友直传/一次性码）+ 1 条分组（分组同步：命中分组轴过滤）
+        // 2 one-shot records (direct friend / one-time code) + 1 grouped record
+        // (group sync: matches the group-axis filter)
         store.add_share_record(make_record("sr-1", "安装包.zip", "zhang",
                                            "好友直传", "completed"));
         store.add_share_record(make_record("sr-2", "sample.bin", "一次性码",
@@ -153,8 +157,9 @@ protected:
 
 TEST_F(ShareRecordsPageTest, SectionHeaderConstantTitleCountCaptionAndSegmented)
 {
-    // 原型节头：h3 恒为「全部记录」（不随筛选改名）+ 副行真实条数 + 右端
-    // .segmented 分段（#viewSegmented，3 枚 checkable #viewSegmentButton）
+    // Prototype header: h3 stays "All Records" (does not change with filter) +
+    // subtitle with the real row count + right-hand
+    // .segmented control (#viewSegmented, 3 checkable #viewSegmentButton buttons)
     bool has_title = false;
     bool has_caption = false;
     for (auto* label : page_->findChildren<QLabel*>()) {
@@ -210,9 +215,9 @@ TEST_F(ShareRecordsPageTest, RecordTableShowsFileDetailsAndSemanticBadges)
 
 TEST_F(ShareRecordsPageTest, SegmentedClickRefiltersTableRows)
 {
-    // 点第 2 段（单次传送）→ 表只剩非分组记录 2 行；再点第 3 段 → 只剩分组 1 行。
-    // clear_content 走 deleteLater（proto_page.cpp）：offscreen 无事件循环，
-    // refresh 后显式冲掉待删控件，findChildren 只见活控件
+    // Click segment 2 (one-shot) -> only 2 non-group rows; click segment 3 -> 1 group row.
+    // clear_content uses deleteLater (proto_page.cpp): offscreen has no event loop,
+    // so flush deferred deletes after refresh; findChildren then sees only live widgets
     auto* segmented = page_->findChild<QWidget*>(QStringLiteral("viewSegmented"));
     ASSERT_NE(segmented, nullptr);
     auto buttons = segmented->findChildren<QPushButton*>(
@@ -239,8 +244,9 @@ TEST_F(ShareRecordsPageTest, SegmentedClickRefiltersTableRows)
 
 TEST_F(ShareRecordsPageTest, SegmentedHelperAlignsToCurrentModelIndex)
 {
-    // 共享 helper 初建即对齐 model 当前档（model 可能已在非 0 档，
-    // 如 refresh 恢复筛选）：高亮不残留第 0 段；点击回写 model
+    // The shared helper starts aligned with the current model segment (which may
+    // already be non-zero, e.g. after refresh restores a filter): no stale
+    // segment-0 highlight; clicking writes back to the model
     QComboBox model;
     model.addItem(QStringLiteral("a"));
     model.addItem(QStringLiteral("b"));
@@ -262,7 +268,7 @@ TEST_F(ShareRecordsPageTest, SegmentedHelperAlignsToCurrentModelIndex)
 
 TEST_F(ShareRecordsPageTest, NoMergedCountTitleRemains)
 {
-    // 旧形态节标题「%1 · %2 条」应消失：标题不再同时含「·」与「条」
+    // The legacy "%1 · %2 items" section title must be gone: no combined count suffix
     for (auto* label : page_->findChildren<QLabel*>()) {
         const QString text = label->text();
         EXPECT_TRUE(text.indexOf(QStringLiteral("·")) == -1
@@ -272,7 +278,7 @@ TEST_F(ShareRecordsPageTest, NoMergedCountTitleRemains)
 }
 
 // ============================================================
-// UI-SEND-002：一次性会话接收方——码连接、到期失效、不生成好友关系
+// UI-SEND-002: one-time session receiver - code connect, expiry, no friendship created
 // ============================================================
 
 class OneTimeSessionTest : public ::testing::Test {
@@ -311,8 +317,8 @@ protected:
         return LocalStore::instance().one_time_sessions().size();
     }
 
-    /// refresh 后冲 DeferredDelete（clear_content 走 deleteLater，offscreen
-    /// 无事件循环不自动执行——上一版失效控件会污染 findChildren）
+    /// Flush DeferredDelete after refresh (clear_content uses deleteLater; offscreen
+    /// does not run the event loop automatically, so stale widgets pollute findChildren)
     static void flush_deferred_deletes()
     {
         QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
@@ -326,23 +332,23 @@ TEST_F(OneTimeSessionTest, ReceiverConnectsWithoutLoginAndWithoutRelations)
     LocalStore& store = LocalStore::instance();
     ASSERT_TRUE(store.friends().isEmpty());
     ASSERT_TRUE(store.paired_devices().isEmpty());
-    EXPECT_FALSE(store.profile().logged_in);  // 未登录
+    EXPECT_FALSE(store.profile().logged_in);  // Not logged in
 
     const QString code = page_->issue_session_code();
     ASSERT_EQ(code.size(), 7);  // xxx xxx
     ASSERT_TRUE(store.verify_code(code, QStringLiteral("session")));
     const int before = session_count();
 
-    // 接收方经码接通：返回对方标识，只落一次性会话记录
+    // Receiver connects via code: returns the peer id and records only a one-time session
     ASSERT_EQ(page_->connect_session_by_code(code),
               QStringLiteral("一次性会话对方"));
     ASSERT_EQ(session_count(), before + 1);
 
-    // 一码一次：同一码二次连接必败，记录不再增加
+    // One code, one use: a second connect with the same code fails and adds no record
     EXPECT_TRUE(page_->connect_session_by_code(code).isEmpty());
     EXPECT_EQ(session_count(), before + 1);
 
-    // 不生成好友 / 配对关系
+    // No friendship or pairing relationship is created
     EXPECT_TRUE(store.friends().isEmpty());
     EXPECT_TRUE(store.paired_devices().isEmpty());
 }
@@ -352,11 +358,12 @@ TEST_F(OneTimeSessionTest, ExpiredOrWrongPurposeCodeCannotConnect)
     LocalStore& store = LocalStore::instance();
     const int before = session_count();
 
-    // 到期失效：ttl=0 出码即过期
+    // Expiry: ttl=0 makes the code expire immediately
     const QString expired = store.issue_code(QStringLiteral("session"), 0);
     EXPECT_TRUE(page_->connect_session_by_code(expired).isEmpty());
 
-    // 用途隔离：配对码接不进会话；会话码也进不了配对路径（不生成关系）
+    // Purpose isolation: pairing codes cannot join a session, and session codes cannot
+    // enter the pairing flow (no relationship created)
     const QString pair_code = store.issue_code(QStringLiteral("airdrop"), 120);
     EXPECT_TRUE(page_->connect_session_by_code(pair_code).isEmpty());
     const QString session_code = page_->issue_session_code();
@@ -410,7 +417,8 @@ TEST(DispatchTaskDialogTest, DispatchEmitsUrlAndDirectory)
                          directory = d;
                      });
 
-    // URL 字段按占位文本定位，保存目录字段按默认值（NAS 镜像下载卷约定）
+    // Locate the URL field by placeholder text and the save-dir field by its default
+    // value (NAS mirror download volume convention)
     QLineEdit* url_edit = nullptr;
     QLineEdit* dir_edit = nullptr;
     for (auto* edit : dialog.findChildren<QLineEdit*>()) {
@@ -438,15 +446,15 @@ TEST(DispatchTaskDialogTest, DispatchEmitsUrlAndDirectory)
     EXPECT_EQ(emits, 1);
     EXPECT_EQ(url, QStringLiteral("https://example.com/a.zip"));
     EXPECT_EQ(directory, QStringLiteral("/downloads"));
-    // 确认后对话框收尾（accept）
+    // Dialog closes with accept after confirmation
     EXPECT_EQ(dialog.result(), static_cast<int>(QDialog::Accepted));
 }
 
 namespace {
 
-// 详情弹层夹具：下载中、有真实读数（速度/大小/已下载均为整 MB，期望
-// 文案可手算）；extraction 传 nullptr（非压缩包路径本就不建解压节，
-// 同时覆盖空服务容忍）
+// Details dialog fixture: downloading with real figures (speed/size/downloaded are
+// whole MB so expected copy can be computed by hand); extraction is nullptr
+// (non-archive paths build no extraction section, also covering null-service tolerance)
 falcon::daemon::rpc::TaskSnapshot detail_snapshot()
 {
     falcon::daemon::rpc::TaskSnapshot snapshot;
@@ -461,7 +469,7 @@ falcon::daemon::rpc::TaskSnapshot detail_snapshot()
 
 } // namespace
 
-// 副标题带任务语境（原型屏21）：文件名 · 状态 · 速度 · 剩余
+// Subtitle carries task context (prototype screen 21): name · status · speed · ETA
 TEST(TaskDetailDialogTest, SubLineCarriesStatusSpeedAndEta)
 {
     const falcon::daemon::rpc::TaskSnapshot snapshot = detail_snapshot();
@@ -471,11 +479,12 @@ TEST(TaskDetailDialogTest, SubLineCarriesStatusSpeedAndEta)
     EXPECT_TRUE(sub->text().contains(QStringLiteral("UGitSetup(1).exe")));
     EXPECT_TRUE(sub->text().contains(QStringLiteral("下载中")));
     EXPECT_TRUE(sub->text().contains(QStringLiteral("1.0 MB/s")));
-    // 9 MB 余量 @ 1 MB/s = 9 秒（fmt:: 中文紧凑格式，与表格速度列一致）
+    // 9 MB remaining @ 1 MB/s = 9 seconds (fmt:: compact format, matching the speed column)
     EXPECT_TRUE(sub->text().contains(QStringLiteral("剩余 9秒")));
 }
 
-// 完成/暂停没有瞬时速度可报：动态段整体省略，只留 名字 · 状态
+// Completed/paused tasks have no instantaneous speed: omit the dynamic segment
+// entirely, leaving only name · status
 TEST(TaskDetailDialogTest, SubLineOmitsDynamicPartsWhenCompleted)
 {
     falcon::daemon::rpc::TaskSnapshot snapshot = detail_snapshot();
@@ -489,8 +498,8 @@ TEST(TaskDetailDialogTest, SubLineOmitsDynamicPartsWhenCompleted)
     EXPECT_FALSE(sub->text().contains(QStringLiteral("剩余")));
 }
 
-// 数量格人类可读（原型「380.9 MB」「47.3 MB（12%）」），不再是裸字节数；
-// 未知大小显示「—」占位
+// Count cells are human-readable (prototype "380.9 MB", "47.3 MB (12%)"), not raw bytes;
+// unknown sizes show the "—" placeholder
 TEST(TaskDetailDialogTest, DetailCellsUseHumanReadableSizes)
 {
     const falcon::daemon::rpc::TaskSnapshot snapshot = detail_snapshot();
@@ -508,7 +517,7 @@ TEST(TaskDetailDialogTest, DetailCellsUseHumanReadableSizes)
     EXPECT_TRUE(saw_total);
     EXPECT_TRUE(saw_downloaded);
 
-    // 大小未知（total=0）：两格都是「—」，且不出现误导性的 0%
+    // Unknown size (total=0): both cells show "—" with no misleading 0%
     falcon::daemon::rpc::TaskSnapshot unknown = detail_snapshot();
     unknown.total_bytes = 0;
     unknown.downloaded_bytes = 0;
@@ -600,7 +609,8 @@ TEST(TaskDetailDialogTest, VerificationDistinguishesUnsetAwaitingMetadataAndFail
     EXPECT_TRUE(saw_failed);
 }
 
-// 底部主次（原型屏21）：「完成」持主色，「添加到云盘」退为朴素样式
+// Footer hierarchy (prototype screen 21): "Done" uses the primary style,
+// "Add to Cloud" falls back to a plain style
 TEST(TaskDetailDialogTest, FooterPrimaryIsDone)
 {
     const falcon::daemon::rpc::TaskSnapshot snapshot = detail_snapshot();

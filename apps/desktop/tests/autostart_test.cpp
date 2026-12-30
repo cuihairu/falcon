@@ -1,17 +1,18 @@
 /**
  * @file autostart_test.cpp
- * @brief 开机自启动开关回归（todo UI-TRAY-002）
+ * @brief Autostart toggle regression tests (todo UI-TRAY-002).
  *
- * 钉住契约（Linux XDG 分支，XDG_CONFIG_HOME 隔离进临时目录）：
- * - 启用 → 注册本体存在且 Exec 为带引号路径；停用 → 注册本体消失
- * - 未注册时停用幂等成功
- * - 含空格路径的引号往返
- * - 命令形态 = 带引号的绝对路径；program 空串回落当前进程
+ * Pins the Linux XDG contract (XDG_CONFIG_HOME isolated into a temp dir):
+ * - Enabling creates the desktop entry with a quoted Exec path; disabling removes it.
+ * - Disabling when unregistered is idempotent.
+ * - Quoting round-trips for paths containing spaces.
+ * - Command form is a quoted absolute path; an empty program falls back to the
+ *   current process path.
  *
- * Windows 注册面（autostart_win.hpp）不经本测试——由真实 Windows 主机上
- * 的独立探针执行（见 todo UI-TRAY-002 验收行）。
+ * The Windows registry surface (autostart_win.hpp) is not exercised here; it is
+ * verified by the dedicated host probe (see the UI-TRAY-002 acceptance line).
  *
- * 与 download_page_test.cpp 同一 main（QApplication offscreen 回落）。
+ * Shares main() with download_page_test.cpp (QApplication offscreen fallback).
  */
 
 #include "services/autostart.hpp"
@@ -32,6 +33,12 @@ class AutostartTest : public ::testing::Test {
 protected:
     void SetUp() override
     {
+#ifdef Q_OS_WIN
+        // This suite covers the XDG desktop-entry surface only. Querying or
+        // mutating the real HKCU Run key here would depend on (and disturb) the
+        // host user's autostart state; the Windows probe covers that surface.
+        GTEST_SKIP() << "Linux XDG autostart surface; Windows registry is covered by the host probe";
+#endif
         if (qEnvironmentVariableIsSet("XDG_CONFIG_HOME")) {
             saved_xdg_ = qEnvironmentVariable("XDG_CONFIG_HOME");
         }
@@ -63,7 +70,7 @@ TEST_F(AutostartTest, RoundTripEnableDisable)
         true, QStringLiteral("/opt/falcon bin/falcon-desktop"), &error))
         << error.toStdString();
     EXPECT_TRUE(autostart::enabled());
-    // 路径含空格必须保持引号（否则 autostart .desktop 的 Exec 断裂）
+    // Paths with spaces must stay quoted (otherwise the .desktop Exec line breaks).
     EXPECT_EQ(autostart::registered_command(),
               QStringLiteral("\"/opt/falcon bin/falcon-desktop\""));
 
@@ -94,7 +101,7 @@ TEST_F(AutostartTest, QuotedCommandWrapsProgramPath)
 {
     EXPECT_EQ(autostart::quoted_command(QStringLiteral("/usr/local/bin/falcon-desktop")),
               QStringLiteral("\"/usr/local/bin/falcon-desktop\""));
-    // program 为空回落当前进程（offscreen 测试主程序自身路径）
+    // An empty program falls back to the current process path (the offscreen test binary).
     const QString fallback = autostart::quoted_command(QString());
     EXPECT_FALSE(fallback.isEmpty());
     EXPECT_EQ(fallback, QStringLiteral("\"%1\"")

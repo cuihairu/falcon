@@ -1,20 +1,20 @@
 /**
  * @file storage_service_test.cpp
- * @brief StorageService 单测（云存储桥接层，零测模块补缺）
+ * @brief StorageService unit tests (cloud storage bridge layer)
  *
- * 网络红线纪律：成功路径全部经回环 MockHttpServer（libs/
- * libfalcon-storage 测试共享基建）；失败路径用 http://127.0.0.1:1
- * （回环连接拒绝，秒级失败，不出网）——与 storage 包 browser mock
- * 测试同口径。
+ * Network red line: all success paths go through loopback MockHttpServer (shared
+ * harness in libs/libfalcon-storage tests); failure paths use http://127.0.0.1:1
+ * (loopback connection refused, fails in seconds, no external network) - same as the storage
+ * package browser mock tests.
  *
- * 线程语义：list_directory 回调在 QtConcurrent worker 线程直调
- * （QMutex 编组）；upload_file 回调恒经 QueuedConnection 回主线程；
- * worker 线程 emit 的信号经 context-object connect 排队送达，
- * spin_until（processEvents 驱动）收割——waitFor* 家族同线程必死锁
- * （ipc_server_test 文件头纪律沿用）。
+ * Threading: list_directory callbacks are invoked directly on the QtConcurrent worker thread
+ * (marshaled via QMutex); upload_file callbacks always return to the main thread via QueuedConnection;
+ * signals emitted from worker threads are delivered queued via context-object connect,
+ * and drained by spin_until (processEvents driven) - waitFor* on the same thread deadlocks
+ * (same discipline as ipc_server_test).
  *
- * QSettings 隔离：IniFormat UserScope 重定向到临时目录 + 每用例
- * clear()，配置持久化用例（跨实例 round-trip）不污染真实用户配置。
+ * QSettings isolation: IniFormat UserScope redirected to a temp dir + clear() per test
+ * so persistence round-trip cases never pollute real user settings.
  * @author Falcon Team
  * @date 2026-09-30
  */
@@ -45,7 +45,7 @@ using falcon::desktop::CloudStorageConfig;
 using falcon::desktop::RemoteResourceInfo;
 using falcon::desktop::StorageService;
 
-// 事件循环自旋等待（沿 ipc_server_test 口径：等待必须 processEvents 驱动）
+// Spin on the event loop (same as ipc_server_test: waits must be processEvents driven)
 bool spin_until(const std::function<bool()>& pred, int timeout_ms = 5000)
 {
     QElapsedTimer timer;
@@ -75,7 +75,7 @@ CloudStorageConfig make_config(const QString& name, const QString& protocol,
     return config;
 }
 
-// worker 线程直调回调的编组结果（list_directory 族）
+// Marshaled result of a worker-thread direct callback (list_directory family)
 struct ListOutcome {
     QMutex mutex;
     bool invoked = false;
@@ -87,11 +87,11 @@ class StorageServiceTest : public ::testing::Test
 protected:
     void SetUp() override
     {
-        QSettings settings; // 隔离目录内的 Ini（见 main）
+        QSettings settings; // Ini inside the isolated dir (see main)
         settings.clear();
 
         service = std::make_unique<StorageService>();
-        // fixture 非 QObject：connect 必须 QObject:: 限定（静态成员查找）
+        // Fixture is not a QObject: qualify connect as QObject:: (static member lookup)
         QObject::connect(service.get(), &StorageService::connected, service.get(),
                 [this](const QString& name) {
                     last_connected_name = name;
@@ -132,7 +132,7 @@ protected:
 
     std::unique_ptr<StorageService> service;
 
-    // 信号观测（全部经排队/直连送达主线程，spin 收割）
+    // Signal observations (all delivered to the main thread queued/direct, drained by spin)
     int connected_count = 0;
     int disconnected_count = 0;
     int error_count = 0;
@@ -172,7 +172,7 @@ TEST(StorageConnectionRunnerTest, LateWorkerCompletionIsSafeAndDiscarded)
     EXPECT_TRUE(completed->load(std::memory_order_acquire));
 }
 
-// ---------- 配置持久化 ----------
+// ---------- Configuration persistence ----------
 
 TEST_F(StorageServiceTest, ConfigRoundTripAcrossInstances)
 {
@@ -181,7 +181,7 @@ TEST_F(StorageServiceTest, ConfigRoundTripAcrossInstances)
     service->save_config(a);
     service->save_config(b);
 
-    // 新实例从持久化装载（ctor load_configs）
+    // A fresh instance loads persisted configs (ctor load_configs)
     StorageService reloaded;
     const QList<CloudStorageConfig> configs = reloaded.load_configs();
     ASSERT_EQ(configs.size(), 2);
@@ -197,7 +197,7 @@ TEST_F(StorageServiceTest, ConfigRoundTripAcrossInstances)
     }
     ASSERT_NE(primary, nullptr);
     ASSERT_NE(backup, nullptr);
-    // is_connected 持久化位不因 save 而虚标（fresh save 恒 false）
+    // is_connected must not be falsely set by save (fresh save is always false)
     EXPECT_EQ(primary->protocol.toStdString(), "s3");
     EXPECT_EQ(primary->bucket.toStdString(), "media");
     EXPECT_EQ(primary->endpoint.toStdString(), "http://minio.local:9000");
@@ -213,7 +213,7 @@ TEST_F(StorageServiceTest, SaveConfigUpdatesInPlaceByName)
 {
     service->save_config(make_config("same", "s3", "old-bucket"));
     service->save_config(make_config("other", "oss", "kept"));
-    // 同名再存 = 原位更新，不是追加
+    // Saving the same name updates in place rather than appending
     service->save_config(make_config("same", "cos", "new-bucket"));
 
     const QList<CloudStorageConfig> configs = service->load_configs();
@@ -240,7 +240,7 @@ TEST_F(StorageServiceTest, RemoveConfigDeletesOnlyNamedEntry)
     EXPECT_EQ(after.first().name.toStdString(), "b");
 }
 
-// ---------- 连接管理 ----------
+// ---------- Connection management ----------
 
 TEST_F(StorageServiceTest, FreshServiceHasNoConnections)
 {
@@ -250,8 +250,8 @@ TEST_F(StorageServiceTest, FreshServiceHasNoConnections)
 
 TEST_F(StorageServiceTest, ConnectUnsupportedProtocolFailsWithError)
 {
-    // 未注册协议不在 BrowserFactory 注册表内：create_browser 空指针收口
-    // （webdav/dav/davs/webdavs 已注册为 WebDAV 浏览器，不再当未知协议）
+    // Unregistered protocol is absent from BrowserFactory: create_browser returns null
+    // (webdav/dav/davs/webdavs are registered as WebDAV browsers, not unknown protocols)
     const bool ok = service->connect_storage(make_config("dav", "no-such-cloud"));
     EXPECT_FALSE(ok);
     EXPECT_FALSE(service->is_connected("dav"));
@@ -265,7 +265,7 @@ TEST_F(StorageServiceTest, ConnectUnsupportedProtocolFailsWithError)
 
 TEST_F(StorageServiceTest, ConnectUnreachableEndpointFailsCleanly)
 {
-    // 回环端口 1：连接拒绝秒级失败（不出网），失败路径全链
+    // Loopback port 1: refused instantly (no external network), full failure path
     const bool ok = service->connect_storage(
         make_config("dead", "s3", "bucket-x", "http://127.0.0.1:1"));
     EXPECT_FALSE(ok);
@@ -278,9 +278,12 @@ TEST_F(StorageServiceTest, ConnectUnreachableEndpointFailsCleanly)
 
 TEST_F(StorageServiceTest, TestConnectionSftpUnreachableClassified)
 {
-    // SFTP 节点探活（NAS-007）：URL 组装（endpoint 缺 scheme 补
-    // sftp://）→ BrowserFactory 建真实 SftpBrowser → 回环拒绝按
-    // Unreachable 细分回显。回环端口 1 秒级失败，不出网。
+#ifndef FALCON_ENABLE_STORAGE_SFTP
+    GTEST_SKIP() << "SFTP browser is disabled in this build";
+#endif
+    // SFTP node probe (NAS-007): URL assembly (prepend sftp:// when endpoint lacks a scheme),
+    // BrowserFactory creates a real SftpBrowser -> loopback refusal classified as
+    // Unreachable. Loopback port 1 fails in seconds with no external network.
     CloudStorageConfig config;
     config.name = QStringLiteral("boxesftp");
     config.protocol = QStringLiteral("sftp");
@@ -296,10 +299,13 @@ TEST_F(StorageServiceTest, TestConnectionSftpUnreachableClassified)
 
 TEST_F(StorageServiceTest, TestConnectionSmbUnreachableClassified)
 {
-    // SMB 节点探活（NAS-006）：URL 组装（endpoint 已带 scheme 直通）
-    // → BrowserFactory 建真实 SmbBrowser → 回环拒绝按 Unreachable
-    // 细分回显。endpoint 须含共享名（SMB 语义：缺共享名快速失败报
-    // Failed 而非 Unreachable）。回环端口 1 秒级失败，不出网。
+#ifndef FALCON_ENABLE_STORAGE_SMB
+    GTEST_SKIP() << "SMB browser is disabled in this build";
+#endif
+    // SMB node probe (NAS-006): URL assembly (endpoint with scheme passes through)
+    // -> BrowserFactory creates a real SmbBrowser -> loopback refusal classified as Unreachable
+    // Endpoint must include a share name (SMB semantics: missing share fails fast as
+    // Failed, not Unreachable). Loopback port 1 fails in seconds with no external network.
     CloudStorageConfig config;
     config.name = QStringLiteral("boxsmb");
     config.protocol = QStringLiteral("smb");
@@ -316,7 +322,7 @@ TEST_F(StorageServiceTest, TestConnectionSmbUnreachableClassified)
 TEST_F(StorageServiceTest, ConnectSucceedsAgainstLoopbackMock)
 {
     MockHttpServer server([](const std::string&, const std::string&) {
-        return MockHttpServer::Response{200, "{}"}; // test_connection: 非空响应即成功
+        return MockHttpServer::Response{200, "{}"}; // test_connection: non-empty response counts as success
     });
     ASSERT_TRUE(server.start());
 
@@ -329,7 +335,7 @@ TEST_F(StorageServiceTest, ConnectSucceedsAgainstLoopbackMock)
     EXPECT_EQ(last_connected_name.toStdString(), "mock-s3");
     EXPECT_EQ(error_count, 0);
 
-    // 连接探测真实到达回环服务器（GET ?max-keys=1）
+    // The connection probe actually reached the loopback server (GET ?max-keys=1)
     const auto reqs = server.requests();
     ASSERT_FALSE(reqs.empty());
     EXPECT_EQ(reqs.front().first, "GET");
@@ -355,7 +361,7 @@ TEST_F(StorageServiceTest, DisconnectClearsStateAndEmits)
 
 TEST_F(StorageServiceTest, DisconnectUnknownNameStillEmits)
 {
-    // 未连接/不存在的名字断开：无条件发 disconnected 信号（幂等语义）
+    // Disconnecting an unknown/unconnected name: always emits disconnected (idempotent semantics)
     service->disconnect_storage("ghost");
     EXPECT_EQ(disconnected_count, 1);
     EXPECT_EQ(last_disconnected_name.toStdString(), "ghost");
@@ -377,7 +383,7 @@ TEST_F(StorageServiceTest, RemoveConfigOnConnectedAlsoDisconnects)
     EXPECT_TRUE(service->load_configs().isEmpty());
 }
 
-// ---------- 无 browser 守卫路径 ----------
+// ---------- Guards with no browser ----------
 
 TEST_F(StorageServiceTest, ListDirectoryWithoutBrowserInvokesEmptyCallbackAndError)
 {
@@ -434,7 +440,7 @@ TEST_F(StorageServiceTest, ResourceOperationsWithoutBrowserReturnDefaults)
     EXPECT_TRUE(service->get_quota_info("nobody").isEmpty());
 }
 
-// ---------- 下载 URL 构造（纯信号，离线） ----------
+// ---------- Download URL construction (signal-only, offline) ----------
 
 TEST_F(StorageServiceTest, RequestDownloadBuildsProtocolUrls)
 {
@@ -447,9 +453,9 @@ TEST_F(StorageServiceTest, RequestDownloadBuildsProtocolUrls)
         {"oss", "oss://media/data/a.bin"},
         {"cos", "cos://media/data/a.bin"},
         {"kodo", "kodo://media/data/a.bin"},
-        {"qiniu", "kodo://media/data/a.bin"}, // qiniu 归一到 kodo scheme
+        {"qiniu", "kodo://media/data/a.bin"}, // qiniu normalizes to kodo scheme
         {"upyun", "upyun://media/data/a.bin"},
-        {"foobar", "foobar://media/data/a.bin"}, // 未知协议按 scheme 直拼
+        {"foobar", "foobar://media/data/a.bin"}, // unknown protocol uses scheme verbatim
     };
     for (const Row& row : rows) {
         service->save_config(make_config(QString("cfg-") + row.protocol, row.protocol, "media"));
@@ -460,7 +466,7 @@ TEST_F(StorageServiceTest, RequestDownloadBuildsProtocolUrls)
         download_requested_count = 0;
     }
 
-    // WebDAV 族：endpoint 改写 dav(s):// 后拼远端路径（WebDavUrlParser 数据面）
+    // WebDAV family: endpoint rewritten to dav(s):// plus remote path (WebDavUrlParser data plane)
     service->save_config(
         make_config("cfg-webdav-ep", "webdav", "testbucket", "http://media:5005/dav"));
     service->request_download("cfg-webdav-ep", "/data/a.bin", "/tmp/out.bin");
@@ -469,11 +475,11 @@ TEST_F(StorageServiceTest, RequestDownloadBuildsProtocolUrls)
     EXPECT_EQ(last_download_local.toStdString(), "/tmp/out.bin");
 }
 
-// ---------- 回环 mock 上的目录列举 ----------
+// ---------- Directory listing against loopback mock ----------
 
 TEST_F(StorageServiceTest, ListDirectoryMapsContentsAndFiltersHidden)
 {
-    // Contents 三项：两可见一隐藏；name=basename、path=key、size 直传
+    // Three Contents entries: two visible, one hidden; name=basename, path=key, size passed through
     static const std::string kListBody = R"({"Contents":[
         {"Key":"docs/readme.md","Size":100,"LastModified":"2026-01-01T00:00:00Z","ETag":"\"e1\""},
         {"Key":"data.csv","Size":2048,"LastModified":"2026-01-02T00:00:00Z","ETag":"\"e2\""},
@@ -506,7 +512,7 @@ TEST_F(StorageServiceTest, ListDirectoryMapsContentsAndFiltersHidden)
         QMutexLocker lock(&outcome->mutex);
         resources = outcome->resources;
     }
-    // show_hidden=false（桥接层固定）+ name 升序
+    // show_hidden=false (fixed by bridge layer) + ascending name order
     ASSERT_EQ(resources.size(), 2);
     EXPECT_EQ(resources[0].name.toStdString(), "data.csv");
     EXPECT_EQ(resources[0].path.toStdString(), "data.csv");
@@ -518,12 +524,12 @@ TEST_F(StorageServiceTest, ListDirectoryMapsContentsAndFiltersHidden)
     EXPECT_EQ(resources[1].size, qint64(100));
     EXPECT_EQ(resources[1].type.toStdString(), "file");
 
-    // directory_loaded 信号与回调同源（worker emit → 排队送达）
+    // directory_loaded signal and callback share the same source (worker emit -> queued delivery)
     EXPECT_TRUE(spin_until([&] { return directory_loaded_count > 0; }));
     EXPECT_EQ(last_loaded_path.toStdString(), "/");
     EXPECT_EQ(last_loaded_resources.size(), 2);
 
-    // 请求真实到达回环服务器且带 ListObjectsV2 标记
+    // Request reached the loopback server with the ListObjectsV2 marker
     bool saw_list = false;
     for (const auto& [method, path] : server.requests()) {
         if (path.find("list-type=2") != std::string::npos) {
@@ -536,8 +542,8 @@ TEST_F(StorageServiceTest, ListDirectoryMapsContentsAndFiltersHidden)
 
 TEST_F(StorageServiceTest, UploadWithoutRemoteWriteReportsUnsupported)
 {
-    // 无上传能力的浏览器走 OSS（endpoint 选项回环可达；S3 已在
-    // UI-CLOUD-002 接入写面，不再充当「不支持」样本）
+    // OSS represents a browser without upload support (loopback endpoint; S3 already
+    // gained write support in UI-CLOUD-002 and is no longer the unsupported sample)
     MockHttpServer server([](const std::string&, const std::string&) {
         return MockHttpServer::Response{200, "{}"};
     });
@@ -546,8 +552,8 @@ TEST_F(StorageServiceTest, UploadWithoutRemoteWriteReportsUnsupported)
         make_config("ossbox", "oss", "testbucket", QString::fromStdString(server.base_url()))));
     EXPECT_FALSE(service->upload_supported("ossbox"));
 
-    // todo UI-CLOUD-001：本地文件真实存在 + 已连接浏览器，未写远端必须明确
-    // 报告失败/不支持（旧占位硬编码回报成功并刷新目录）。回调经 QueuedConnection。
+    // todo UI-CLOUD-001: with a real local file and connected browser, an unwritten remote must
+    // explicitly report failure/unsupported (the old stub hardcoded success and refreshed). Callback via QueuedConnection.
     QTemporaryDir src_dir;
     const QString src = src_dir.filePath("falcon-up-src.bin");
     {
@@ -574,9 +580,9 @@ TEST_F(StorageServiceTest, UploadWithoutRemoteWriteReportsUnsupported)
     EXPECT_EQ(last_error_name.toStdString(), "ossbox");
     EXPECT_EQ(last_error_message.toStdString(),
               "Upload is not supported by the current storage interface");
-    // 未写远端 = 不发假刷新信号（旧占位成功路径会 emit directory_loaded）
+    // No remote write = no fake refresh signal (the old stub emitted directory_loaded)
     EXPECT_EQ(directory_loaded_count, 0);
-    // 远端零写入：回环服务器不得收到任何上传请求
+    // Zero remote writes: the loopback server must receive no upload requests
     for (const auto& [method, path] : server.requests()) {
         EXPECT_NE(method, "PUT") << path;
     }
@@ -584,9 +590,9 @@ TEST_F(StorageServiceTest, UploadWithoutRemoteWriteReportsUnsupported)
 
 TEST_F(StorageServiceTest, UploadUploadsFileThroughS3AndListsBack)
 {
-    // todo UI-CLOUD-002 验收面：服务层真实上传 → PUT 体逐字节等于本地
-    // 文件（含 NUL）→ 重新列目录读回该对象（size 一致）。回调经
-    // QueuedConnection，零 error 信号。
+    // todo UI-CLOUD-002 acceptance: real service upload -> PUT body byte-exact to local
+    // file (including NUL) -> re-list the directory to read back that object (same size). Callback via
+    // QueuedConnection, zero error signals.
     static const std::string payload = std::string("bin\0ary!", 8);
     static const std::string kListBody =
         R"({"Contents":[{"Key":"docs/falcon-up.bin","Size":)" +
@@ -630,7 +636,7 @@ TEST_F(StorageServiceTest, UploadUploadsFileThroughS3AndListsBack)
     EXPECT_TRUE(success);
     EXPECT_TRUE(message.isEmpty());
 
-    // PUT 体逐字节等于本地文件（CURLOPT_POSTFIELDSIZE 钉住 NUL 安全）
+    // PUT body byte-exact to local file (CURLOPT_POSTFIELDSIZE pins NUL safety)
     bool saw_put = false;
     const auto reqs = server.requests();
     const auto bodies = server.bodies();
@@ -646,10 +652,10 @@ TEST_F(StorageServiceTest, UploadUploadsFileThroughS3AndListsBack)
     }
     EXPECT_TRUE(saw_put) << "服务层上传必须发出真实 PUT";
 
-    // 成功路径零 error 信号
+    // Zero error signals on the success path
     EXPECT_EQ(error_count, 0);
 
-    // 重新列目录读回：上传对象以 name/path/size 出现
+    // Re-list readback: the uploaded object appears with name/path/size
     auto outcome = std::make_shared<ListOutcome>();
     service->list_directory("s3up", "docs",
                             [outcome](const QList<RemoteResourceInfo>& resources) {
@@ -674,9 +680,9 @@ TEST_F(StorageServiceTest, UploadUploadsFileThroughS3AndListsBack)
 
 TEST_F(StorageServiceTest, UploadUploadsFileThroughWebDavAndListsBack)
 {
-    // todo UI-CLOUD-003 验收面：WebDAV 服务层真实 PUT（体逐字节含 NUL）
-    // → 重新列目录（PROPFIND）读回该对象。endpoint 改写 dav:// scheme，
-    // 凭据走 access/secret 字段复用（username/password）。
+    // todo UI-CLOUD-003 acceptance: real WebDAV service PUT (byte-exact body including NUL)
+    // -> re-list (PROPFIND) to read back the object. Endpoint rewritten to dav:// scheme,
+    // credentials reuse access/secret fields (username/password).
     static const std::string payload = std::string("bin\0ary!", 8);
     MockHttpServer server([&](const std::string& method, const std::string& path) {
         if (method == "PUT") {
@@ -729,8 +735,8 @@ TEST_F(StorageServiceTest, UploadUploadsFileThroughWebDavAndListsBack)
     EXPECT_TRUE(spin_until([&] { return invoked; }));
     EXPECT_TRUE(success);
 
-    // PUT 体逐字节等于本地文件（POSTFIELDSIZE 钉住 NUL 安全）；路径无
-    // base_path 前缀（endpoint 直连根）
+    // PUT body byte-exact to local file (POSTFIELDSIZE pins NUL safety); path has no
+    // base_path prefix (endpoint connects directly to root)
     bool saw_put = false;
     const auto reqs = server.requests();
     const auto bodies = server.bodies();
@@ -745,7 +751,7 @@ TEST_F(StorageServiceTest, UploadUploadsFileThroughWebDavAndListsBack)
     EXPECT_TRUE(saw_put) << "服务层上传必须发出真实 PUT";
     EXPECT_EQ(error_count, 0);
 
-    // 重新列目录读回：上传对象以 name/path/size 出现
+    // Re-list readback: the uploaded object appears with name/path/size
     auto outcome = std::make_shared<ListOutcome>();
     service->list_directory("davup", "/",
                             [outcome](const QList<RemoteResourceInfo>& resources) {
@@ -768,11 +774,11 @@ TEST_F(StorageServiceTest, UploadUploadsFileThroughWebDavAndListsBack)
     EXPECT_EQ(resources[0].size, static_cast<qint64>(payload.size()));
 }
 
-// ---------- 连接测试细分（NAS-004/005）----------
+// ---------- Connection test classification (NAS-004/005) ----------
 
 TEST_F(StorageServiceTest, TestConnectionClassifiesS3Outcomes)
 {
-    // 成功：200 探活；认证失败：403；不可达：闭端口——三态可区分
+    // Success: 200 probe; auth failure: 403; unreachable: closed port - three distinct states
     MockHttpServer ok_server([](const std::string&, const std::string&) {
         return MockHttpServer::Response{200, "{}"};
     });
@@ -800,7 +806,7 @@ TEST_F(StorageServiceTest, TestConnectionClassifiesS3Outcomes)
 
 TEST_F(StorageServiceTest, TestConnectionClassifiesWebDavOutcomes)
 {
-    // 成功：207 multistatus；认证失败：401（凭据被拒）
+    // Success: 207 multistatus; auth failure: 401 (credentials rejected)
     MockHttpServer ok_server([](const std::string& method, const std::string&) {
         if (method == "PROPFIND") {
             return MockHttpServer::Response{
@@ -833,7 +839,7 @@ TEST_F(StorageServiceTest, TestConnectionClassifiesWebDavOutcomes)
 
 TEST_F(StorageServiceTest, TestConnectionUnsupportedProtocolAndMissingBucketFail)
 {
-    // 非浏览器工厂协议：failed（零网络）；S3 缺 Bucket：failed（零网络）
+    // Non-browser-factory protocol: failed (zero network); S3 without bucket: failed (zero network)
     service->test_connection(make_config("probe-smb", "smb", "share"));
     EXPECT_TRUE(spin_until([&] { return last_tested_status == "failed"; }));
 
@@ -845,7 +851,7 @@ TEST_F(StorageServiceTest, TestConnectionUnsupportedProtocolAndMissingBucketFail
 
 TEST_F(StorageServiceTest, TestConnectionIsPureProbeAndLeavesNoRegistryState)
 {
-    // 纯探测：不注册浏览器、不入配置表、不触发 connected/error 信号
+    // Pure probe: no browser registration, no config entry, no connected/error signals
     MockHttpServer server([](const std::string&, const std::string&) {
         return MockHttpServer::Response{200, "{}"};
     });
@@ -860,11 +866,42 @@ TEST_F(StorageServiceTest, TestConnectionIsPureProbeAndLeavesNoRegistryState)
     EXPECT_FALSE(service->is_connected("probe-only"));
 }
 
+TEST_F(StorageServiceTest, DestroyDrainsInFlightListDirectoryWorkers)
+{
+    // A slow loopback PROPFIND keeps the QtConcurrent list_directory worker
+    // holding Impl::browser_mutex. Destroying StorageService while that worker
+    // is active must wait for it; otherwise Impl mutexes are destroyed locked
+    // ("QMutex: destroying locked mutex" and heap corruption at process exit).
+    std::atomic<int> propfind_count{0};
+    MockHttpServer server([&propfind_count](const std::string& method, const std::string&) {
+        if (method == "PROPFIND") {
+            ++propfind_count;
+            QThread::msleep(60);
+            return MockHttpServer::Response{
+                207,
+                R"(<?xml version="1.0" encoding="utf-8"?><d:multistatus xmlns:d="DAV:"></d:multistatus>)",
+                {{"Content-Type", "application/xml"}}};
+        }
+        return MockHttpServer::Response{204, ""};
+    });
+    ASSERT_TRUE(server.start());
+
+    ASSERT_TRUE(service->connect_storage(make_config(
+        "teardown-dav", "webdav", "testbucket",
+        QString::fromStdString(server.base_url()))));
+    service->list_directory(QStringLiteral("teardown-dav"), QStringLiteral("/"), nullptr);
+    // Tear down immediately without waiting for directory_loaded so the worker
+    // is still inside the PROPFIND handler when ~StorageService runs.
+    service.reset();
+    EXPECT_GE(propfind_count.load(), 2);
+    server.stop();
+}
+
 int main(int argc, char** argv)
 {
-    // QSettings 隔离：IniFormat UserScope 重定向临时目录（main 存活期），
-    // 组织/应用名在首个 QSettings 构造之前设定——StorageService 构造
-    // 函数里 load_configs 就会读配置，晚了重定向不生效
+    // QSettings isolation: IniFormat UserScope redirected to a temp dir (alive for main's lifetime),
+    // org/app names set before the first QSettings construction - StorageService's constructor
+    // calls load_configs, so setting them later would have no effect
     static QTemporaryDir settings_dir;
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings_dir.path());
     QSettings::setDefaultFormat(QSettings::IniFormat);

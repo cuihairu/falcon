@@ -4,22 +4,22 @@
           text-secondary {{text_secondary}} · text-disabled {{text_disabled}}
           accent {{accent}} (hover {{accent_hover}} / pressed {{accent_pressed}})
           divider {{card}} · hover rgba(0,0,0,10) · danger {{danger}}
-   设计语言与文档站同源「warm console」:暖石中性底 + falcon 橙
-   单强调;对比度基线 WCAG AA({{accent}} 于亮底 4.8:1,白字于其上 5.0:1)。
-   形状刻度(单一规则,全表执行):
-     按钮/输入 8px · 卡片/面板(组框/菜单/Hero/任务卡) 12px
-     · 小件(工具钮/行内钮/菜单项/提示/导航段) 4px · 条形(进度/滚动)
-     高度半圆
-   字体:Windows 优先使用 Segoe UI 系统字体,中文缺字时回落系统中文字体;
-   其他平台保留随应用分发的 Noto Sans SC 回落。
-   字号刻度(全表仅此六档):
+   Design language shared with the docs site ('warm console'): warm-stone neutral base + falcon orange
+   single accent; contrast baseline WCAG AA ({{accent}} on light base 4.8:1, white text on accent 5.0:1).
+   Shape scale (single rule applied throughout the sheet):
+     Buttons / inputs 8px · cards / panels (group box / menu / hero / task card) 12px
+     · Small parts (tool buttons / inline buttons / menu items / tooltips / nav segments) 4px · bars (progress / scroll)
+     full-height pills
+   Font: on Windows prefer Segoe UI and fall back to the system CJK font for missing glyphs;
+   other platforms keep the bundled Noto Sans SC fallback.
+   Font size scale (only these six steps in the sheet):
      12 caption · 14 secondary · 15 body · 16 heading · 20 title · 24 display
-   与 fluent_dark.qss 严格成对:新增/删除规则必须同步两份。
+   Kept strictly in sync with fluent_dark.qss: adding or removing rules must update both files.
    ============================================================ */
 
-/* ---------- 0. 通用基底 ----------
-   QWidget 不设背景:容器透明继承父级,白卡片上不再出现灰色块;
-   背景只在窗口根与明确的表面类控件上给出。 */
+/* ---------- 0. Common base ----------
+   QWidget has no background: containers inherit transparency, so no gray blocks appear on white cards;
+   Backgrounds are set only on the window root and explicit surface widgets. */
 QWidget {
     color: {{text}};
     font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI Variable Text", "Segoe UI",
@@ -56,9 +56,9 @@ QLineEdit#profileIdEdit {
                  "Noto Sans SC", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", monospace;
 }
 
-/* ---------- 1. 控件通用 ---------- */
+/* ---------- 1. Common widgets ---------- */
 
-/* 次级按钮(细边框、白底) */
+/* Secondary button (thin border, white surface) */
 QPushButton {
     background-color: {{surface}};
     color: {{text}};
@@ -86,7 +86,7 @@ QPushButton:disabled {
     border-color: {{card}};
 }
 
-/* 主按钮:每组操作唯一 accent 实底 */
+/* Primary button: one solid accent per action group */
 QPushButton#primaryButton {
     background-color: {{accent}};
     color: {{accent_text}};
@@ -110,14 +110,14 @@ QPushButton#primaryButton:disabled {
     color: {{text_disabled}};
 }
 
-/* 行内小号主钮：原型 .btn.sm.primary（接受请求等行内动作） */
+/* Small inline primary button: prototype .btn.sm.primary (inline actions such as accepting requests) */
 QPushButton#primaryButton[btnSm="true"] {
     border-radius: {{radius_small}}px;
     padding: 4px 10px;
     font-size: {{font_secondary}}px;
 }
 
-/* ghost 工具钮:透明底,悬停浅灰 */
+/* Ghost tool button: transparent surface, light gray on hover */
 QPushButton#toolButton {
     background: transparent;
     border: none;
@@ -135,7 +135,7 @@ QPushButton#toolButton:pressed {
     background-color: rgba(0, 0, 0, 18);
 }
 
-/* 表格行内图标钮 / 卡片操作钮 */
+/* In-table icon button / card action button */
 QPushButton#rowActionButton,
 QToolButton#cardActionButton {
     background: transparent;
@@ -160,7 +160,7 @@ QToolButton#cardActionButton:disabled {
     background: transparent;
 }
 
-/* 高级选项展开钮:可点击区不小于 32px */
+/* Advanced options toggle: clickable area at least 32px */
 QToolButton#advancedOptionsToggle {
     background: transparent;
     border: none;
@@ -207,8 +207,8 @@ QPushButton#trashPurgeButton:hover {
     background: {{hover_bg}};
 }
 
-/* 页头「清空回收站」：原型 .btn.sm.danger（卡面底+描边+危险字色，
-   hover 落 .btn:hover 的 --hover-bg）。 */
+/* Header 'Empty Recycle Bin': prototype .btn.sm.danger (card surface + border + danger text,
+   hover uses --hover-bg from .btn:hover). */
 QPushButton#trashClearButton {
     background: {{surface}};
     border: 1px solid {{card}};
@@ -221,8 +221,8 @@ QPushButton#trashClearButton:hover {
     background: {{hover_bg}};
 }
 
-/* 节点卡徽标：原型 .node-card 内的 .tag 徽标（状态 ok/warn + 能力 gray）。
-   底色走语义软底 alpha 31（= .tag.* 的 .12，两模式同值，见 theme_tokens）。 */
+/* Node card badge: .tag inside prototype .node-card (status ok/warn + capability gray).
+   Background uses semantic soft tint alpha 31 (= .tag.* .12, same in both themes, see theme_tokens). */
 QLabel#nodeTag {
     background-color: {{hover_bg}};
     border-radius: 9px;
@@ -246,7 +246,7 @@ QLabel#nodeTag[tagRole="warn"] {
     color: {{warn}};
 }
 
-/* 图标板：原型 .n-ico（34×34，accent-soft 底，accent 图标） */
+/* Icon plate: prototype .n-ico (34x34, accent-soft surface, accent icon) */
 QLabel#aIconBox {
     background-color: {{accent_soft}};
     border-radius: 10px;
@@ -257,7 +257,7 @@ QLabel#nodeIconBox {
     border-radius: 9px;
 }
 
-/* 头像盘：原型 .avatar（36×36 圆形 accent-soft 底 + accent 字） */
+/* Avatar plate: prototype .avatar (36x36 circular accent-soft surface + accent letter) */
 QLabel#avatarPlate {
     background-color: {{accent_soft}};
     border-radius: 18px;
@@ -266,13 +266,13 @@ QLabel#avatarPlate {
     font-weight: 600;
 }
 
-/* 资料行大号头像盘：原型 .avatar.lg（60×60 圆 + 24px 字） */
+/* Large profile avatar: prototype .avatar.lg (60x60 circle + 24px letter) */
 QLabel#avatarPlate[avatarLg="true"] {
     border-radius: 30px;
     font-size: 24px;
 }
 
-/* 资料统计条：原型 .profile-stats（border-top 分隔 + accent 数字列） */
+/* Profile stats row: prototype .profile-stats (border-top divider + accent number column) */
 #profileStats {
     border-top: 1px solid {{divider}};
 }
@@ -283,7 +283,7 @@ QLabel#avatarPlate[avatarLg="true"] {
     font-weight: 700;
 }
 
-/* 步骤流程芯片：原型 .flow .step（同卡底描边小芯片 + 12px 字） */
+/* Flow step chip: prototype .flow .step (card-surface bordered small chip + 12px text) */
 #flowStep {
     background-color: {{surface}};
     border: 1px solid {{divider}};
@@ -301,12 +301,12 @@ QLabel#avatarPlate[avatarLg="true"] {
     font-size: {{font_secondary}}px;
 }
 
-/* 好友/请求行分隔线：原型 .friend-row（border-bottom，末行除外由调用方控制） */
+/* Friend/request row divider: prototype .friend-row (border-bottom; caller suppresses last row) */
 #friendRow {
     border-bottom: 1px solid {{divider}};
 }
 
-/* 成员 chip：原型 .chip（hover-bg 底 + divider 描边 + 胶囊圆角） */
+/* Member chip: prototype .chip (hover-bg surface + divider border + pill radius) */
 QLabel#memberChip {
     background-color: {{hover_bg}};
     border: 1px solid {{divider}};
@@ -316,10 +316,10 @@ QLabel#memberChip {
     padding: 3px 9px;
 }
 
-/* 节点卡底部操作钮：原型 .btn.sm（卡面底 + 描边小钮）。
-   dangerRole=true 的移除钮走 .btn.ghost.danger（透明底无边框 danger 字），
-   hover 落 danger 软底（.btn.ghost 在级联中压过 .btn:hover，原型 hover
-   无底色；这里给软底是生产侧可发现性兜底，见回收站 trashPurgeButton 同例）。 */
+/* Node card footer action button: prototype .btn.sm (card surface + bordered small button).
+   Remove buttons with dangerRole=true use .btn.ghost.danger (transparent, borderless, danger text),
+   hover uses the danger soft tint (.btn.ghost overrides .btn:hover in the cascade; the
+   prototype has no hover tint; this tint improves production discoverability, cf. trashPurgeButton). */
 QPushButton#nodeFootButton, QPushButton#smButton {
     background-color: {{surface}};
     border: 1px solid {{divider}};
@@ -349,7 +349,7 @@ QPushButton#nodeFootButton[dangerRole="true"]:hover, QPushButton#smButton[danger
     background-color: {{danger_soft}};
 }
 
-/* 窗口控制钮:圆角胶囊按钮(与全局 8px 圆角语言统一,不再贴边直角) */
+/* Window control buttons: rounded pills (consistent with the global 8px radius language) */
 QPushButton#windowButton,
 QPushButton#closeButton {
     background: transparent;
@@ -377,7 +377,7 @@ QPushButton#closeButton:pressed {
     icon: url(:/icons/x-on-light.svg);
 }
 
-/* ---------- 2. 输入控件 ---------- */
+/* ---------- 2. Input widgets ---------- */
 
 QLineEdit,
 QPlainTextEdit,
@@ -509,8 +509,8 @@ QComboBox::drop-down {
     width: 24px;
 }
 
-/* 关键：::drop-down 一旦带样式，未声明的 ::down-arrow 会被整个吞掉
-   （下拉箭头消失）。图标为按家族×主题预着色的 SVG，着色同 text_secondary。 */
+/* Important: once ::drop-down is styled, an undeclared ::down-arrow is swallowed entirely
+   (the dropdown arrow disappears). Icons are pre-tinted SVGs per family/theme like text_secondary. */
 QComboBox::down-arrow {
     image: url({{combo_arrow}});
     width: 12px;
@@ -601,9 +601,9 @@ QCheckBox::indicator {
     height: 16px;
 }
 
-/* 指示器 = qrc SVG 变体（Qt QSS 不支持 data: URI，2026-10-04 B23 根因；
-   路径是 {{checkbox_*}} 占位符，ThemeManager 按家族×主题填入 12 枚预生成
-   变体之一——几何同形，着色取家族色板） */
+/* Indicators = qrc SVG variants (Qt QSS does not support data: URIs, root cause of B23 on 2026-10-04;
+   paths use {{checkbox_*}} placeholders; ThemeManager fills one of 12 pre-generated
+   variants by family/theme - identical geometry, colors from the family palette) */
 QCheckBox::indicator:unchecked {
     image: url({{checkbox_unchecked}});
 }
@@ -664,7 +664,7 @@ QFrame#settingsRowSeparator {
     border: none;
 }
 
-/* ---------- 3. 菜单与提示 ---------- */
+/* ---------- 3. Menus and tooltips ---------- */
 
 QMenu {
     background-color: {{surface}};
@@ -740,7 +740,7 @@ QToolTip {
     font-size: 12px;
 }
 
-/* ---------- 4. 表格与滚动条 ---------- */
+/* ---------- 4. Tables and scrollbars ---------- */
 
 QTableWidget, QTableView {
     background-color: transparent;
@@ -819,7 +819,7 @@ QLabel#tableBadge[badgeRole="muted"] {
     color: {{text_secondary}};
 }
 
-/* 插件市场来源胶囊（原型 .tag）：软底 + 同色字，复用既有软底 token */
+/* Plugin market source capsule (prototype .tag): soft tint + matching text, reusing soft tint tokens */
 QLabel#pluginTag {
     border-radius: 10px;
     font-size: {{font_caption}}px;
@@ -903,7 +903,7 @@ QScrollBar::add-page, QScrollBar::sub-page {
     background: transparent;
 }
 
-/* ---------- 5. 进度指示 ---------- */
+/* ---------- 5. Progress indicators ---------- */
 
 QProgressBar {
     background-color: {{track}};
@@ -919,14 +919,14 @@ QProgressBar::chunk {
     border-radius: 2px;
 }
 
-/* 进度条不承载文字(对齐原型 .mini-progress 5px 圆角槽),数值走 tooltip */
+/* Progress bars carry no text (matching prototype .mini-progress 5px rounded track); value in tooltip */
 #taskProgressBar, #cardProgressBar {
     background: transparent;
     min-height: 5px;
     border: none;
 }
 
-/* ---------- 6. 顶栏 ---------- */
+/* ---------- 6. Top bar ---------- */
 
 #topBar {
     background-color: {{window}};
@@ -944,7 +944,7 @@ QProgressBar::chunk {
     font-weight: 700;
 }
 
-/* ---------- 7. 侧栏 ---------- */
+/* ---------- 7. Sidebar ---------- */
 
 #sideBar {
     background-color: {{window}};
@@ -1031,8 +1031,8 @@ QPushButton#navTab:checked {
     font-weight: 600;
 }
 
-/* 侧栏导航的选中态按原型只保留 accent-soft 底色。点击后不叠加
-   通用 QPushButton 焦点边框，避免主菜单出现额外的外围色圈。 */
+/* Sidebar selected state keeps only the accent-soft tint per prototype. Do not add
+   the generic QPushButton focus border on click, which would add an extra outer ring. */
 QPushButton#navTab:focus,
 QPushButton#navTab:checked:focus {
     border-color: transparent;
@@ -1046,10 +1046,10 @@ QLabel#navBadge {
     font-weight: 600;
 }
 
-/* 差异 33:节头/行标签从 #sectionLabel 拆出。11px/600 灰小字只留给
-   真·caption(侧栏分组/提示条),不再兼任节头与行标签——原先节头标题
-   比自身 12px 副行还小、层级倒置。节头按原型 .section-card h3
-   14px/700 正文色；行标签按 .f-info b/.s-label 13px 正文色。 */
+/* Diff 33: section headers / row labels split out from #sectionLabel. 11px/600 gray caption
+   is reserved for true captions (sidebar groups / hint bars), not headers or row labels -
+   previously section headings were smaller than their 12px subtitle, inverting hierarchy.
+   Section headers use prototype .section-card h3 14px/700 body color; row labels use .f-info b/.s-label 13px body color. */
 QLabel#sectionLabel {
     background: transparent;
     color: {{text_secondary}};
@@ -1092,7 +1092,7 @@ QLabel#sectionTag {
     padding: 0;
 }
 
-/* ---------- 8. 状态栏 ---------- */
+/* ---------- 8. Status bar ---------- */
 
 #statusBar {
     background-color: {{status_bg}};
@@ -1105,8 +1105,8 @@ QLabel#sectionTag {
     font-size: 12px;
 }
 
-/* 语义状态徽标(UI-ELEVATION-001):主界面常驻语义色消费点,● 前缀
-   与计数随 chipStatus 属性着色(accent/success/warn/danger token)。 */
+/* Semantic status badge (UI-ELEVATION-001): persistent semantic color consumer, dot prefix
+   and count tinted by the chipStatus property (accent/success/warn/danger tokens). */
 QLabel#statusChip {
     background: {{surface_deep}};
     border-radius: 9px;
@@ -1131,7 +1131,7 @@ QLabel#statusChip[chipStatus="failed"] {
     color: {{danger}};
 }
 
-/* ---------- 9. 下载页 ---------- */
+/* ---------- 9. Downloads page ---------- */
 
 #downloadHero {
     background-color: {{surface}};
@@ -1227,29 +1227,29 @@ QPushButton#navTab:focus {
     border-radius: {{radius_card}}px;
 }
 
-/* 卡片悬停微亮底(UI-ELEVATION-001):统计/空态/通知卡同款 */
+/* Subtle card hover highlight (UI-ELEVATION-001): same as stats / empty / notice cards */
 #summaryCard:hover {
     background-color: {{card_hover}};
 }
 
-/* 搜索区的静态容器卡(原型 .section-card):与 summaryCard 同款白底/描边/
-   卡圆角,但没有 :hover 提亮——原型该卡无悬停态,整片搜索区不该跟着亮。 */
+/* Static container card for the search area (prototype .section-card): same white surface / border /
+   radius as summaryCard, but no :hover highlight - the prototype has no hover state for this card. */
 #searchFilterCard {
     background-color: {{surface}};
     border: 1px solid {{card}};
     border-radius: {{radius_card}}px;
 }
 
-/* 已启用资源站折叠区(原型 .engine-section):摘要行是整行可点的按钮,展开区
-   默认隐藏——不能用 checkable QGroupBox 顶替,它 unchecked 只禁用子控件、
-   不隐藏内容,会把「默认折叠」做成「默认展开」。 */
+/* Enabled resource-site collapsible section (prototype .engine-section): the summary row is a
+   full-row clickable button and the detail area is hidden by default. A checkable QGroupBox
+   cannot replace it: unchecked only disables children without hiding them, turning collapsed into expanded. */
 #engineSection {
     background-color: {{surface}};
     border: 1px solid {{card}};
     border-radius: {{radius_card}}px;
 }
 
-/* 摘要行(原型 .engine-summary):透明底、整行可点、悬停提亮 */
+/* Summary row (prototype .engine-summary): transparent, full-row clickable, highlight on hover */
 #engineSummary {
     background-color: transparent;
     border: none;
@@ -1266,7 +1266,7 @@ QPushButton#navTab:focus {
     border-radius: 10px;
 }
 
-/* 地球图标盘(原型 .es-ico 34×34 r9 accent-soft)与行内小件:均透明继承 */
+/* Globe icon plate (prototype .es-ico 34x34 r9 accent-soft) and inline bits: transparent inheritance */
 #engineSummaryIco {
     background-color: {{accent_soft}};
     border: none;
@@ -1294,7 +1294,7 @@ QPushButton#navTab:focus {
     font-size: {{font_secondary}}px;
 }
 
-/* 展开区(原型 .engine-detail):与摘要行之间一条分隔线 */
+/* Detail area (prototype .engine-detail): one divider line below the summary row */
 #engineDetail {
     background: transparent;
     border-top: 1px solid {{card}};
@@ -1313,8 +1313,8 @@ QPushButton#navTab:focus {
     font-size: {{font_secondary}}px;
 }
 
-/* 引擎卡(原型 .engine-card)。原型 hover 还带 translateY(-1px) 抬升,Qt 无
-   等价 transform,只保留 accent 描边提亮。 */
+/* Engine card (prototype .engine-card). The prototype also lifts via translateY(-1px) on hover;
+   Qt has no equivalent transform, so only the accent border highlight is kept. */
 #engineCard {
     background-color: {{surface}};
     border: 1px solid {{card}};
@@ -1347,7 +1347,7 @@ QPushButton#navTab:focus {
     font-size: {{font_secondary}}px;
 }
 
-/* 已启用 tag:与语义徽标同款 success 软底(alpha 31 = .tag.ok 的 .12) */
+/* Enabled tag: same success soft tint as semantic badges (alpha 31 = .tag.ok .12) */
 #engineCardTag {
     background-color: {{success_soft}};
     border-radius: 9px;
@@ -1364,7 +1364,7 @@ QPushButton#navTab:focus {
     font-weight: 600;
 }
 
-/* 统计数字 display 档(UI-ELEVATION-001):统计卡的数值位,28px 粗体 */
+/* Display stat number (UI-ELEVATION-001): numeric slot on stat cards, 28px bold */
 #statValue {
     background: transparent;
     color: {{text}};
@@ -1372,8 +1372,8 @@ QPushButton#navTab:focus {
     font-weight: 700;
 }
 
-/* 详情弹层值行(UI-RD-002 024):原型 .detail-grid b 继承 --text 正文色,
-   12.5px/600;标签行走 #summaryCaption(灰小字) */
+/* Details dialog value row (UI-RD-002 024): prototype .detail-grid b inherits --text body color,
+   12.5px/600; label row uses #summaryCaption (small gray text) */
 #infoValue {
     background: transparent;
     color: {{text}};
@@ -1503,9 +1503,9 @@ QLabel#rowPercent, QLabel#cardPercent { font-size: 12px; font-weight: 600; color
     font-size: 12px;
 }
 
-/* 网格卡状态徽标:taskStatus 动态属性(utils/status_style 产出)决定
-   语义色与同色软底;idle 无属性规则走下面的中性默认。胶囊底 = 语义色
-   低 alpha 软底(hex-argb 直替,亮 0.08 / 暗 0.14)。 */
+/* Grid card status badge: the taskStatus dynamic property (from utils/status_style) selects
+   semantic color and matching soft tint; idle has no property rule and falls back to the neutral
+   default below. Pill surface = low-alpha semantic tint (hex-argb: light 0.08 / dark 0.14). */
 QLabel#cardStatusBadge {
     border-radius: 9px;
     padding: 2px 7px;
@@ -1518,7 +1518,7 @@ QLabel#cardStatusBadge {
 QLabel#cardStatusBadge[taskStatus="eta"] {
     background-color: transparent;
     padding: 0;
-    font-weight: 600;
+    font-weight: 400;
 }
 
 QLabel#cardStatusBadge[taskStatus="done"] {
@@ -1590,14 +1590,14 @@ QScrollArea#gridScrollArea > QWidget > QWidget {
     font-size: 14px;
 }
 
-/* 空态图标盘(UI-ELEVATION-001):accent-soft 软底圆角盘 */
+/* Empty-state icon plate (UI-ELEVATION-001): accent-soft rounded surface */
 #emptyStateGlyph {
     background-color: {{accent_soft}};
     border: none;
     border-radius: 14px;
 }
 
-/* ---------- 10. 节标题(卡片内小节) ---------- */
+/* ---------- 10. Section titles (subsections inside cards) ---------- */
 
 #sectionTitle {
     background: transparent;
@@ -1606,7 +1606,7 @@ QScrollArea#gridScrollArea > QWidget > QWidget {
     font-weight: 700;
 }
 
-/* ---------- 11. 通用杂项 ---------- */
+/* ---------- 11. Miscellaneous ---------- */
 
 #separatorLine {
     background-color: {{card}};

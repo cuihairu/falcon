@@ -1,16 +1,16 @@
 /**
  * @file theme_manager_test.cpp
- * @brief ThemeManager 家族切换回归测试
+ * @brief ThemeManager family-switch regression tests
  *
- * 钉住 set_family() 的完整契约（todo UI 层）：QSS / QPalette / 图标 token
- * （checkbox 家族变体）/ 悬浮速度窗随家族一致变化 + 样式表缓存失效 +
- * family_changed 信号语义（实际变化才发、与 theme_changed 正交）。
+ * Pins the full set_family() contract (todo UI layer): QSS / QPalette / icon tokens
+ * (checkbox family variants) / floating speed window change consistently with the family +
+ * stylesheet cache invalidation + family_changed signal semantics (only on real change, orthogonal to theme_changed).
  *
- * 断言色值全部取自 theme_tokens.hpp 的 tokens_for()（家族×主题唯一事实源），
- * 不手抄 hex——token 表改动自动跟随，测试只锁「家族间必须互斥」的语义。
+ * All asserted colors come from tokens_for() in theme_tokens.hpp (single source of truth for family x theme),
+ * never hardcoded hex - the tests follow token changes and only pin that families are mutually exclusive.
  *
- * 自定义 main（QApplication 级，无 gtest_main）；与 clipboard 测试同口径：
- * 无显示环境自动回落 offscreen（QPalette/QStyle/QSS 渲染均可用）。
+ * Custom main (QApplication level, no gtest_main); same as clipboard tests:
+ * falls back to offscreen when no display is available (QPalette/QStyle/QSS rendering all work).
  */
 
 #include "utils/icon_utils.hpp"
@@ -222,7 +222,7 @@ protected:
 
     void TearDown() override
     {
-        // 清掉 apply_stylesheet 打到 qApp 的全局样式，防渗到同进程其他用例
+        // Clear the global stylesheet applied to qApp so it does not leak into other cases in this process
         manager_.reset();
         qApp->setStyleSheet(QString());
     }
@@ -230,9 +230,9 @@ protected:
     std::unique_ptr<ThemeManager> manager_;
 };
 
-// QSS 随家族一致变化：每个家族的亮/暗样式表都必须命中本家族的
-// window/accent token 与 checkbox 图标家族变体，且不得混入其他家族的
-// window/accent（Cold/Graphite 切换后混合主题正是本回归的靶点）。
+// QSS follows the family: each family's light/dark stylesheet must contain its own
+// window/accent tokens and checkbox icon variant, with no tokens from other families
+// (mixed themes after Cold/Graphite switching are exactly the regression targeted here).
 TEST_F(ThemeManagerTest, StylesheetFollowsFamily)
 {
     for (const ThemeFamily family : kAllFamilies) {
@@ -243,7 +243,7 @@ TEST_F(ThemeManagerTest, StylesheetFollowsFamily)
         const ThemeTokens light_tokens = tokens_for(family, ThemeType::Light);
         const ThemeTokens dark_tokens = tokens_for(family, ThemeType::Dark);
 
-        // 本家族 token 全命中（QSS 底色 + 强调色 + 图标 token 家族变体路径）
+        // All tokens of this family are present (QSS base + accent + icon variant path)
         EXPECT_TRUE(light.contains(light_tokens.window.name()))
             << "light QSS misses " << family_key(family).toStdString() << " window "
             << light_tokens.window.name().toStdString();
@@ -261,7 +261,7 @@ TEST_F(ThemeManagerTest, StylesheetFollowsFamily)
                                        .arg(family_key(family))))
             << "dark QSS misses " << family_key(family).toStdString() << " checkbox variant";
 
-        // 其他家族 token 不得泄漏（模板已核实不含这些 hex 字面量）
+        // No tokens from other families may leak (templates verified free of those hex literals)
         for (const ThemeFamily other : kAllFamilies) {
             if (other == family) {
                 continue;
@@ -308,17 +308,17 @@ TEST_F(ThemeManagerTest, PrototypePaletteKeysAndResources)
     }
 }
 
-// 缓存失效：set_family 必须作废两份主题缓存。回归点在「切回原家族」——
-// 若漏清缓存，切回 Warm 后 stylesheet(Light) 会返回上次 Cold 渲染串。
+// Cache invalidation: set_family must discard both theme caches. Regression point is switching back -
+// if a cache is missed, stylesheet(Light) after switching back to Warm returns the stale Cold render.
 TEST_F(ThemeManagerTest, SetFamilyInvalidatesCache)
 {
-    // 预热缓存（默认 Warm）：两份主题各渲染一次
+    // Warm the cache (default Warm): render both themes once
     const QString warm_light = manager_->stylesheet(ThemeType::Light);
     manager_->set_theme(ThemeType::Dark);
     const QString warm_dark = manager_->stylesheet(ThemeType::Dark);
     manager_->set_theme(ThemeType::Light);
 
-    // 切到 Cold：缓存必须重渲为 Cold 家族
+    // Switch to Cold: caches must re-render with the Cold family
     manager_->set_family(ThemeFamily::Cold);
     const QString cold_light = manager_->stylesheet(ThemeType::Light);
     const QString cold_dark = manager_->stylesheet(ThemeType::Dark);
@@ -327,7 +327,7 @@ TEST_F(ThemeManagerTest, SetFamilyInvalidatesCache)
     EXPECT_TRUE(cold_light.contains(tokens_for(ThemeFamily::Cold, ThemeType::Light).window.name()));
     EXPECT_TRUE(cold_dark.contains(tokens_for(ThemeFamily::Cold, ThemeType::Dark).window.name()));
 
-    // 切回 Warm：Cold 渲染串不得从缓存复活
+    // Switch back to Warm: the Cold render must not resurrect from cache
     manager_->set_family(ThemeFamily::Warm);
     const QString back_light = manager_->stylesheet(ThemeType::Light);
     EXPECT_TRUE(back_light.contains(tokens_for(ThemeFamily::Warm, ThemeType::Light).window.name()));
@@ -335,8 +335,8 @@ TEST_F(ThemeManagerTest, SetFamilyInvalidatesCache)
     EXPECT_EQ(back_light, warm_light);
 }
 
-// 信号契约：family_changed 仅在实际变化时发射、载荷为新家族；
-// 同值幂等；家族切换不得触碰 theme_changed（正交）。
+// Signal contract: family_changed fires only on a real change, carrying the new family;
+// same-value calls are idempotent; family switches must not emit theme_changed (orthogonal).
 TEST_F(ThemeManagerTest, FamilyChangedSignalContract)
 {
     int family_changes = 0;
@@ -355,7 +355,7 @@ TEST_F(ThemeManagerTest, FamilyChangedSignalContract)
     EXPECT_EQ(last_payload, ThemeFamily::Cold);
     EXPECT_EQ(manager_->family(), ThemeFamily::Cold);
 
-    // 同家族重设：幂等，不重发
+    // Re-setting the same family: idempotent, no re-emit
     manager_->set_family(ThemeFamily::Cold);
     EXPECT_EQ(family_changes, 1);
 
@@ -363,15 +363,15 @@ TEST_F(ThemeManagerTest, FamilyChangedSignalContract)
     EXPECT_EQ(family_changes, 2);
     EXPECT_EQ(last_payload, ThemeFamily::Warm);
 
-    // 家族切换不动主题类型：全程无 theme_changed
+    // Family switching does not change theme type: no theme_changed throughout
     EXPECT_EQ(theme_changes, 0);
 }
 
-// QPalette 融合随家族一致变化：apply_stylesheet 后应用调色板的
-// Window/Highlight/Text 必须等于当前家族×主题的 token。
+// QPalette fusion follows the family: after apply_stylesheet the application palette's
+// Window/Highlight/Text must equal the current family x theme tokens.
 TEST_F(ThemeManagerTest, PaletteFollowsFamily)
 {
-    // QColor 经 name() 比对（gtest 无法流式打印 QColor，QString 可）
+    // Compare QColor via name() (gtest cannot stream QColor, but can stream QString)
     manager_->set_theme(ThemeType::Light);
 
     manager_->set_family(ThemeFamily::Cold);
@@ -386,25 +386,25 @@ TEST_F(ThemeManagerTest, PaletteFollowsFamily)
     EXPECT_EQ(QApplication::palette().color(QPalette::Text).name(),
               tokens_for(ThemeFamily::Graphite, ThemeType::Light).text.name());
 
-    // 暗色主题同轨：palette 与 QSS 同源 token
+    // Dark theme on the same track: palette and QSS share the same tokens
     manager_->set_theme(ThemeType::Dark);
     EXPECT_EQ(QApplication::palette().color(QPalette::Window).name(),
               tokens_for(ThemeFamily::Graphite, ThemeType::Dark).window.name());
     EXPECT_EQ(QApplication::palette().color(QPalette::Highlight).name(),
               tokens_for(ThemeFamily::Graphite, ThemeType::Dark).accent.name());
 
-    // Fusion 基座（token 融合的载体）：app QSS 生效期间 qApp->style() 是
-    // QStyleSheetStyle 包装层（objectName 为空），清掉后暴露的基样式
-    // 必须是 Fusion
+    // Fusion base (carrier of token fusion): while app QSS is active, qApp->style() is a
+    // QStyleSheetStyle wrapper (empty objectName); after clearing it, the exposed base style
+    // must be Fusion
     qApp->setStyleSheet(QString());
     EXPECT_EQ(QString::compare(qApp->style()->objectName(), QStringLiteral("fusion"),
                                Qt::CaseInsensitive),
               0);
 }
 
-// 悬浮速度窗随家族一致变化：按生产接线（main_window_runtime.cpp：
-// family_changed → apply_family）连接后，浮窗局部 QSS 的强调色/分隔线
-// 必须逐家族切换，且不串入其他家族或另一主题的强调色。
+// Floating speed window follows the family: with production wiring (main_window_runtime.cpp:
+// family_changed -> apply_family), the window's local QSS accent/divider
+// must switch per family without leaking accents from another family or theme.
 TEST_F(ThemeManagerTest, FloatWidgetFollowsFamily)
 {
     SpeedFloatWidget float_widget;
@@ -426,23 +426,23 @@ TEST_F(ThemeManagerTest, FloatWidgetFollowsFamily)
     sheet = float_widget.styleSheet();
     EXPECT_TRUE(sheet.contains(tokens_for(ThemeFamily::Graphite, ThemeType::Light).accent.name()));
     EXPECT_FALSE(sheet.contains(tokens_for(ThemeFamily::Cold, ThemeType::Light).accent.name()));
-    // 家族切换不动主题类型：Light 主题下浮窗不得串入 Dark 家族强调色
+    // Family switching does not change theme type: under Light the window must not pick up Dark accents
     EXPECT_FALSE(sheet.contains(tokens_for(ThemeFamily::Graphite, ThemeType::Dark).accent.name()));
 }
 
-// 迟到控件必须显式读当前家族：family_changed 在控件创建/连接之前发射时
-// （MainWindow 构造期 set_family 先于 setup_speed_float），信号不会回溯投递，
-// 新控件 family_ 恒为默认 Warm。模拟该时序：先 set_family(Cold) 再建浮窗、
-// 仅按生产路径喂 apply_theme + apply_family(manager->family())，浮窗必须显示
-// Cold 强调色而非 Warm——钉住「初始化须显式喂当前家族」这条不变量，防回归成
-// 永远暖橙的悬浮窗（本仓 2026-12-01 实证缺陷）。
+// Late-created widgets must read the current family explicitly: when family_changed fired before
+// widget creation/connection (MainWindow calls set_family before setup_speed_float), the signal is not replayed,
+// so the new widget's family_ defaults to Warm. Reproduce that order: set_family(Cold), then create the window,
+// feed only apply_theme + apply_family(manager->family()) as production does; the window must show
+// Cold rather than Warm accents - pinning the invariant that initialization must explicitly feed the current
+// family, preventing regression to a permanently warm-orange window (observed 2026-12-01).
 TEST_F(ThemeManagerTest, LateWidgetReadsCurrentFamily)
 {
-    // 构造期家族已是 Cold（信号已发射，此刻无浮窗接收）
+    // Family is already Cold at construction (signal fired with no window listening)
     manager_->set_theme(ThemeType::Light);
     manager_->set_family(ThemeFamily::Cold);
 
-    // 生产接线顺序：apply_theme 后补 apply_family(manager->family())
+    // Production wiring order: apply_theme followed by apply_family(manager->family())
     SpeedFloatWidget float_widget;
     float_widget.apply_theme(ThemeType::Light);
     float_widget.apply_family(manager_->family());
@@ -453,7 +453,7 @@ TEST_F(ThemeManagerTest, LateWidgetReadsCurrentFamily)
     EXPECT_FALSE(sheet.contains(tokens_for(ThemeFamily::Warm, ThemeType::Light).accent.name()));
 }
 
-// 家族×主题×模式名映射：非空且两两互异（设置页下拉唯一文案）
+// Family x theme x mode name mapping: non-empty and pairwise distinct (unique settings dropdown labels)
 TEST_F(ThemeManagerTest, NameMappingsDistinct)
 {
     for (const ThemeFamily family : kAllFamilies) {
@@ -471,8 +471,8 @@ TEST_F(ThemeManagerTest, NameMappingsDistinct)
               ThemeManager::mode_name(ThemeMode::System));
 }
 
-// set_theme_mode 解析语义：显式浅色/深色直接生效，跟随系统按
-// detect_system_theme() 解析（环境无关地与探测结果对账）。
+// set_theme_mode parsing: explicit light/dark apply directly; follow-system resolves via
+// detect_system_theme() (reconciled with the probe result regardless of environment).
 TEST_F(ThemeManagerTest, SetThemeModeResolves)
 {
     int theme_changes = 0;
@@ -494,7 +494,7 @@ TEST_F(ThemeManagerTest, SetThemeModeResolves)
     EXPECT_EQ(manager_->current_theme(), ThemeManager::detect_system_theme());
 }
 
-// toggle_theme 翻转 + theme_changed 每次实际翻转都发射
+// toggle_theme flips and emits theme_changed on every real flip
 TEST_F(ThemeManagerTest, ToggleThemeEmitsOnChange)
 {
     manager_->set_theme(ThemeType::Light);
@@ -696,53 +696,39 @@ TEST_F(ThemeManagerTest, EditableControlsShareRoundedCorners)
 // recolors it on theme switches without touching geometry.
 TEST_F(ThemeManagerTest, ElevationRecolorsOnThemeSwitch)
 {
+    // QGraphicsDropShadowEffect caused a square gray fringe below rounded cards,
+    // so elevation::apply() now uses a themed surface/border treatment and clears
+    // any raster effect while keeping the tier property for theme sync.
     QWidget carrier;
     const ThemeTokens light = tokens_for(ThemeFamily::Warm, ThemeType::Light);
     const ThemeTokens dark = tokens_for(ThemeFamily::Warm, ThemeType::Dark);
 
     elevation::apply(&carrier, elevation::Level::Card);
-    auto* effect = qobject_cast<QGraphicsDropShadowEffect*>(carrier.graphicsEffect());
-    ASSERT_NE(effect, nullptr);
     EXPECT_EQ(carrier.property("falconElevationLevel").toInt(),
               static_cast<int>(elevation::Level::Card));
-    // Prototype .q-swatch drag ghost geometry "0 2px 12px" scaled ~1.5x
-    // at the two-layer --shadow composite alpha (fourth-round visibility
-    // retune: the literal tier read as flat in real screenshots).
-    EXPECT_EQ(effect->blurRadius(), 18);
-    EXPECT_EQ(effect->yOffset(), 3);
-    EXPECT_EQ(effect->xOffset(), 0);
-    EXPECT_EQ(effect->color(), light.shadow_card);
+    EXPECT_TRUE(carrier.testAttribute(Qt::WA_StyledBackground));
+    EXPECT_EQ(carrier.graphicsEffect(), nullptr);
 
-    elevation::sync_all(dark);
-    EXPECT_EQ(effect->color(), dark.shadow_card);
-    // Geometry is tier-fixed, recoloring must not drift it.
-    EXPECT_EQ(effect->blurRadius(), 18);
-    EXPECT_EQ(effect->yOffset(), 3);
-
-    // Remaining tiers carry their own geometry and token slot.
     QWidget raised_widget;
     elevation::apply(&raised_widget, elevation::Level::Raised);
-    auto* raised_effect =
-        qobject_cast<QGraphicsDropShadowEffect*>(raised_widget.graphicsEffect());
-    ASSERT_NE(raised_effect, nullptr);
-    // Prototype .modal "0 24px 60px" condensed for in-window heroes.
-    EXPECT_EQ(raised_effect->blurRadius(), 36);
-    EXPECT_EQ(raised_effect->yOffset(), 10);
-    EXPECT_EQ(raised_effect->color(), dark.shadow_raised);
+    EXPECT_EQ(raised_widget.property("falconElevationLevel").toInt(),
+              static_cast<int>(elevation::Level::Raised));
+    EXPECT_EQ(raised_widget.graphicsEffect(), nullptr);
 
     QWidget pop_widget;
     elevation::apply(&pop_widget, elevation::Level::Popover);
-    auto* pop_effect =
-        qobject_cast<QGraphicsDropShadowEffect*>(pop_widget.graphicsEffect());
-    ASSERT_NE(pop_effect, nullptr);
-    // Prototype --shadow-pop "0 12px 40px" scaled up.
-    EXPECT_EQ(pop_effect->blurRadius(), 56);
-    EXPECT_EQ(pop_effect->yOffset(), 16);
-    EXPECT_EQ(pop_effect->color(), dark.shadow_pop);
+    EXPECT_EQ(pop_widget.property("falconElevationLevel").toInt(),
+              static_cast<int>(elevation::Level::Popover));
+    EXPECT_EQ(pop_widget.graphicsEffect(), nullptr);
 
+    elevation::sync_all(dark);
     elevation::sync_all(light);
-    EXPECT_EQ(pop_effect->color(), light.shadow_pop);
-    EXPECT_EQ(raised_effect->color(), light.shadow_raised);
+    EXPECT_EQ(carrier.property("falconElevationLevel").toInt(),
+              static_cast<int>(elevation::Level::Card));
+    EXPECT_EQ(raised_widget.property("falconElevationLevel").toInt(),
+              static_cast<int>(elevation::Level::Raised));
+    EXPECT_EQ(pop_widget.property("falconElevationLevel").toInt(),
+              static_cast<int>(elevation::Level::Popover));
 }
 
 // Semantic tokens (UI-ELEVATION-001): success/warn take the prototype
@@ -772,7 +758,7 @@ TEST_F(ThemeManagerTest, SemanticTokensVaryByMode)
     // --accent-soft plate at 0.08/0.14). The family is exactly the consumed
     // members (success/warn/danger; info is delegate-only and replaced in
     // QSS never). warn_soft rejoined when node cards grew .tag.warn chips
-    // (UI-RD-002 差异 19); it must not silently disappear again.
+    // (UI-RD-002 diff 19); it must not silently disappear again.
     const QColor* const light_softs[] = {&light_warm.success_soft,
                                          &light_warm.warn_soft,
                                          &light_warm.danger_soft};
@@ -937,11 +923,11 @@ TEST_F(ThemeManagerTest, ActiveBadgeUsesInfoColorAndEtaUsesSecondaryText)
     }
 }
 
-// 差异 33(UI-RD-002):节头/行标签字号层级。原型 .section-card h3
-// 14px/700 正文色、.s-label/.f-info b 13px 正文色、副行 12px 灰小字;
-// 修复前节头与行标签共用 #sectionLabel(11px/600 灰),节头比自身 12px
-// 副行还小。这里把真实样式表应用到真实组件,按字体度量断言三档层级
-// (字符串包含断言无法证明层级,必须看渲染后的 font)。
+// Diff 33 (UI-RD-002): section header / row label font hierarchy. Prototype .section-card h3
+// is 14px/700 body color, .s-label/.f-info b 13px body color, subtitle 12px gray caption;
+// before the fix headers and row labels shared #sectionLabel (11px/600 gray), making headers smaller
+// than their own 12px subtitle. Here the real stylesheet is applied to real widgets and the three-tier
+// hierarchy is asserted from font metrics (substring checks cannot prove hierarchy).
 TEST_F(ThemeManagerTest, SectionTitleAndRowLabelHierarchy)
 {
     qApp->setStyleSheet(manager_->stylesheet(ThemeType::Light));
@@ -972,7 +958,7 @@ TEST_F(ThemeManagerTest, SectionTitleAndRowLabelHierarchy)
     EXPECT_EQ(title->font().weight(), QFont::Bold);
     EXPECT_EQ(label->font().pixelSize(), tokens.type.base);
     EXPECT_EQ(caption->font().pixelSize(), 12);
-    // 层级:节头 > 副行(修复前 11px < 12px,倒置)
+    // Hierarchy: header > subtitle (previously 11px < 12px, inverted)
     EXPECT_GT(title->font().pixelSize(), caption->font().pixelSize());
 }
 
@@ -1140,9 +1126,9 @@ TEST(SpeedFloatWidgetTest, CompactAndDetailBothDockToFlush18x56PillAndRestoreOnE
 
 int main(int argc, char** argv)
 {
-    // 与 clipboard 测试同口径：优先环境给出的真实平台（xvfb-run 的 xcb /
-    // 桌面会话）；无显示环境回落 offscreen——QPalette/QStyle/QSS 渲染在
-    // offscreen 均可用。
+    // Same as clipboard tests: prefer the real platform from the environment (xvfb-run xcb /
+    // desktop session); fall back to offscreen with no display - QPalette/QStyle/QSS rendering
+    // works under offscreen.
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM") &&
         qEnvironmentVariableIsEmpty("DISPLAY") &&
         qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")) {
