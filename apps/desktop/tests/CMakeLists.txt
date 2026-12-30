@@ -1,12 +1,12 @@
-# Falcon Desktop 测试
+# Falcon Desktop tests
 #
-# - backend tests：纯 C++，不依赖 Qt。覆盖 IDownloadBackend 两个实现：
-#   - DaemonRpcBackend × 真实 JsonRpcServer 回环
-#   - InProcessBackend 基础行为
-# - url tests：UrlDetector 回归（依赖 Qt6::Core 的 QString/QRegularExpression；
-#   网盘识别规则已迁移到 drives 层 CloudLinkDetector，这里钉住 UI 侧行为）
+# - backend tests: pure C++, no Qt. Cover both IDownloadBackend implementations:
+#   - DaemonRpcBackend with a real JsonRpcServer loopback
+#   - InProcessBackend base behavior
+# - url tests: UrlDetector regression (uses Qt6::Core QString/QRegularExpression;
+#   cloud-link detection rules live in drives::CloudLinkDetector; this pins UI-side behavior)
 #
-# Qt 服务层（DownloadService）随桌面应用在 CI 的 Qt6 job 中编译验证。
+# The Qt service layer (DownloadService) is compiled in the CI Qt6 job together with the desktop app.
 
 find_package(GTest QUIET)
 if(NOT GTest_FOUND)
@@ -33,9 +33,9 @@ add_executable(falcon_desktop_backend_tests
     ../src/services/download_service.cpp
 )
 
-# 测试 harness 直接使用真实 JsonRpcServer：其符号在 falcon_daemon_rpc 中
-# （含客户端库同源文件，静态库按需拉入成员，无重复定义冲突）
-# download_service.cpp 是 QObject（Q_OBJECT，AUTOMOC 处理）：补 Qt6::Core
+# The test harness uses the real JsonRpcServer: its symbols live in falcon_daemon_rpc
+# (which shares sources with the client library; static archives pull only needed members, no duplicate definitions)
+# download_service.cpp is a QObject (Q_OBJECT, handled by AUTOMOC): add Qt6::Core
 target_link_libraries(falcon_desktop_backend_tests
     PRIVATE
     Falcon::download
@@ -76,9 +76,9 @@ target_link_libraries(falcon_desktop_single_instance_tests PRIVATE
 target_compile_features(falcon_desktop_single_instance_tests PRIVATE cxx_std_17)
 gtest_discover_tests(falcon_desktop_single_instance_tests DISCOVERY_TIMEOUT 30)
 
-# 网盘插件在构建树的位置随套件注入（PluginLoader 只搜 exe 旁/安装前缀；
-# 测试二进制在 bin/ 下找不到构建树 falcon/plugins 的 .so，加载失败会让
-# 依赖插件加载的用例报 load_config=false）
+# The cloud plugin location in the build tree is injected by the suite (PluginLoader only searches next to the exe / install prefix;
+# test binaries under bin/ cannot find build-tree falcon/plugins .so files, and a load failure causes
+# plugin-dependent cases to report load_config=false)
 gtest_discover_tests(falcon_desktop_backend_tests
     TEST_FILTER "-DownloadBackendTest.DaemonNativeTaskLifecycleKeepsGid-TrayBadgePolicyTest.*"
     DISCOVERY_TIMEOUT 30
@@ -108,7 +108,7 @@ gtest_discover_tests(falcon_desktop_backend_tests
 )
 
 
-# UI-UX-008 Qt-free 上传空态策略单测
+# UI-UX-008 Qt-free upload empty-state policy unit tests
 add_executable(falcon_desktop_upload_policy_tests
     upload_empty_policy_test.cpp
 )
@@ -122,7 +122,7 @@ gtest_discover_tests(falcon_desktop_upload_policy_tests
     PROPERTIES LABELS UI-UX-008
 )
 
-# UI-UX-009 Qt-free 无托盘退出确认策略单测
+# UI-UX-009 Qt-free no-tray exit confirmation policy unit tests
 add_executable(falcon_desktop_linux_tray_exit_tests
     linux_tray_exit_policy_test.cpp
 )
@@ -136,7 +136,7 @@ gtest_discover_tests(falcon_desktop_linux_tray_exit_tests
     PROPERTIES LABELS UI-UX-009
 )
 
-# UI-UX-009 三选一对话框（QApplication + offscreen，自定义 main）
+# UI-UX-009 three-choice dialog (QApplication + offscreen, custom main)
 add_executable(falcon_desktop_tray_exit_dialog_tests
     tray_exit_dialog_test.cpp
     ../src/utils/tray_exit_dialog.cpp
@@ -152,7 +152,7 @@ gtest_discover_tests(falcon_desktop_tray_exit_dialog_tests
     PROPERTIES LABELS UI-UX-009
 )
 
-# UI-UX-010 Qt-free OpenWrt LuCI / fnOS 控制台契约单测
+# UI-UX-010 Qt-free OpenWrt LuCI / fnOS console contract unit tests
 add_executable(falcon_desktop_nas_console_tests
     nas_console_policy_test.cpp
 )
@@ -166,7 +166,7 @@ gtest_discover_tests(falcon_desktop_nas_console_tests
     PROPERTIES LABELS UI-UX-010
 )
 
-# UI-UX-005 Qt-free 新建下载与文件详情策略单测
+# UI-UX-005 Qt-free new-download and file-detail policy unit tests
 add_executable(falcon_desktop_download_dialog_tests
     download_dialog_policy_test.cpp
 )
@@ -180,7 +180,7 @@ gtest_discover_tests(falcon_desktop_download_dialog_tests
     PROPERTIES LABELS UI-UX-005
 )
 
-# UI-UX-005 新建下载弹层 Qt 回归（高级选项收起改动计数；自定义 main）
+# UI-UX-005 new-download dialog Qt regression (collapsed advanced change count; custom main)
 add_executable(falcon_desktop_add_dialog_tests
     add_download_dialog_test.cpp
     ../src/dialogs/add_download_dialog.cpp
@@ -199,7 +199,7 @@ gtest_discover_tests(falcon_desktop_add_dialog_tests
     PROPERTIES LABELS UI-UX-005
 )
 
-# UI-UX-006 Qt-free 视觉规范策略单测
+# UI-UX-006 Qt-free visual spec policy unit tests
 add_executable(falcon_desktop_visual_policy_tests
     visual_spec_policy_test.cpp
 )
@@ -213,7 +213,7 @@ gtest_discover_tests(falcon_desktop_visual_policy_tests
     PROPERTIES LABELS UI-UX-006
 )
 
-# UI-UX-006 跨主题/缩放离屏视觉规范审计（100/125/150/200% 四档）
+# UI-UX-006 cross-theme/scale offscreen visual spec audit (100/125/150/200%)
 add_executable(falcon_desktop_visual_spec_tests
     visual_spec_audit_test.cpp
     ../resources.qrc
@@ -245,9 +245,9 @@ foreach(_pair "100:1.00" "125:1.25" "150:1.50" "200:2.00")
                    ENVIRONMENT "QT_SCALE_FACTOR=${_factor};FALCON_AUDIT_SCALE_PERCENT=${_scale}")
 endforeach()
 
-# UrlDetector 测试：网盘识别规则唯一事实源在 drives 层 CloudLinkDetector，
-# 本 target 钉住迁移后的 UI 侧行为（识别/优先级/文件名格式/展示名目录）。
-# deep_link：falcon:// 深链参数解码（FullyDecoded 回归，LINK-007）。
+# UrlDetector tests: the single source of truth for cloud-link rules is drives::CloudLinkDetector;
+# this target pins the migrated UI-side behavior (detection/priority/filename formatting/display-name directory).
+# deep_link: falcon:// deep-link parameter decoding (FullyDecoded regression, LINK-007).
 add_executable(falcon_desktop_url_tests
     url_detector_test.cpp
     deep_link_test.cpp
@@ -276,8 +276,8 @@ gtest_discover_tests(falcon_desktop_url_tests
     DISCOVERY_TIMEOUT 30
 )
 
-# 任务手动排序算法测试（纯 C++，无 Qt 依赖）：拖拽排序的核心语义
-# （可见子集换位/未知任务排尾/序列化容错）全部在这层钉住。
+# Manual task ordering tests (pure C++, no Qt): core semantics of drag-and-drop ordering
+# (visible-subset swap / unknown tasks last / serialization tolerance) are pinned here.
 add_executable(falcon_desktop_order_tests
     task_order_test.cpp
 )
@@ -303,8 +303,8 @@ gtest_discover_tests(falcon_desktop_order_tests
     DISCOVERY_TIMEOUT 30
 )
 
-# 任务两视图可见性判定测试（纯 C++ 头文件内联函数，无 Qt 依赖）：
-# Failed 归入下载中视图的语义（失败任务可重试，不得凭空消失）在这层钉住。
+# Two-view task visibility tests (pure C++ header inline functions, no Qt):
+# pins that Failed tasks belong to the downloading view (retryable, never silently disappear).
 add_executable(falcon_desktop_visibility_tests
     task_visibility_test.cpp
 )
@@ -329,9 +329,9 @@ gtest_discover_tests(falcon_desktop_visibility_tests
     DISCOVERY_TIMEOUT 30
 )
 
-# 检查更新版本比较测试（静态纯函数，零网络）：check_for_updates() 本体
-# 访问真实 GitHub API（外网红线），本 target 只钉可离线测试面
-# is_newer_tag_version 全语义 + current_version 单一事实源。
+# Update version comparison tests (static pure functions, zero network): check_for_updates() itself
+# hits the real GitHub API (network red line); this target pins only the offline-testable surface:
+# full is_newer_tag_version semantics + single source of truth for current_version.
 add_executable(falcon_desktop_update_tests
     update_checker_test.cpp
     ../src/services/update_checker.cpp
@@ -359,9 +359,9 @@ gtest_discover_tests(falcon_desktop_update_tests
     DISCOVERY_TIMEOUT 30
 )
 
-# IPC 服务器回环测试（真实 QTcpServer/QTcpSocket 全链）：自动化 09-19 批次
-# 的离屏 + curl 手工冒烟，并把「/v1/add 先应答再派发」修复钉成回归用例。
-# 自定义 main（QCoreApplication 事件循环驱动，无 gtest_main）。
+# IPC server loopback tests (real QTcpServer/QTcpSocket chain): 09-19 automation batch
+# offscreen + curl smoke, pinning the '/v1/add responds before dispatch' fix as a regression case.
+# Custom main (driven by QCoreApplication event loop, no gtest_main).
 add_executable(falcon_desktop_ipc_tests
     ipc_server_test.cpp
     ../src/ipc/http_server.cpp
@@ -387,10 +387,10 @@ gtest_discover_tests(falcon_desktop_ipc_tests
     DISCOVERY_TIMEOUT 30
 )
 
-# ClipboardMonitor 测试（QApplication 级测试基建首发）：QClipboard 需要平台层
-# 支撑，验证以 xvfb-run（xcb）为准；无显示环境 main 内自动回落 offscreen
-# （进程内剪贴板往返 + changed 信号在 offscreen 均可用——探针实证）。
-# 自定义 main（QApplication + 平台选择，无 gtest_main）。
+# ClipboardMonitor tests (first QApplication-level test base): QClipboard requires a platform
+# plugin, so verification uses xvfb-run (xcb); without a display, main falls back to offscreen
+# (in-process clipboard round-trip and the changed signal both work on offscreen, verified by probe).
+# Custom main (QApplication + platform selection, no gtest_main).
 add_executable(falcon_desktop_clipboard_tests
     clipboard_monitor_test.cpp
     ../src/utils/clipboard_monitor.cpp
@@ -419,11 +419,11 @@ gtest_discover_tests(falcon_desktop_clipboard_tests
     DISCOVERY_TIMEOUT 30
 )
 
-# StorageService 测试（QCoreApplication 级）：网络成功路径全走回环
-# MockHttpServer（storage 包共享基建），失败路径 127.0.0.1:1 回环连接拒绝
-# 对话框 → 下载引擎选项映射回归（UI-DL-001 / UI-RD-002 差异 44 接线面）：
-# 保存路径/文件名/UA 从 AddDownloadDialog 落到 DownloadOptions，回环
-# MockHttpServer 承接请求并断言 UA 头 + 落盘文件。单栏引擎，不出网。
+# StorageService tests (QCoreApplication level): success paths use the loopback
+# MockHttpServer (shared storage test base); failure paths use 127.0.0.1:1 connection refused
+# Dialog -> download engine option mapping regression (UI-DL-001 / UI-RD-002 diff 44 wiring):
+# save path / filename / UA flow from AddDownloadDialog into DownloadOptions; loopback
+# MockHttpServer serves the request and asserts the UA header + written file. Single-column engine, no external network.
 add_executable(falcon_desktop_add_task_tests
     add_download_task_from_dialog_test.cpp
     download_request_service_test.cpp
@@ -435,6 +435,7 @@ add_executable(falcon_desktop_add_task_tests
 target_link_libraries(falcon_desktop_add_task_tests
     PRIVATE
         falcon_desktop_ui_utilities
+        falcon_desktop_common_services
         Qt6::Core
         Qt6::Gui
         Qt6::Widgets
@@ -461,8 +462,8 @@ gtest_discover_tests(falcon_desktop_add_task_tests
     PROPERTIES QT_QPA_PLATFORM offscreen
 )
 
-# 失败路径 127.0.0.1:1 回环连接拒绝——不出网。自定义 main（QSettings
-# 隔离到临时目录 + QCoreApplication）。
+# Failure path uses 127.0.0.1:1 connection refused -- no external network. Custom main (QSettings
+# isolated in a temp directory + QCoreApplication).
 add_executable(falcon_desktop_storage_tests
     storage_service_test.cpp
     ../src/services/storage_service.cpp
@@ -490,12 +491,12 @@ gtest_discover_tests(falcon_desktop_storage_tests
     DISCOVERY_TIMEOUT 30
 )
 
-# ThemeManager 家族切换回归测试（QApplication 级）：钉 set_family() 契约
-# ——QSS/QPalette/图标 checkbox 家族变体/悬浮速度窗随家族一致变化 +
-# 样式表缓存失效 + family_changed 信号语义（与 theme_changed 正交）。
-# resources.qrc 进 sources 由 AUTORCC 编入（stylesheet() 走 qrc 加载，
-# 与主程序同源样式）。自定义 main（QApplication + offscreen 回落，
-# 无 gtest_main）。
+# ThemeManager family-switch regression tests (QApplication level): pin the set_family() contract
+# -- QSS/QPalette/icon checkbox family variants/floating speed widget change consistently +
+# stylesheet cache invalidation + family_changed signal semantics (orthogonal to theme_changed).
+# resources.qrc in sources is compiled by AUTORCC (stylesheet() loads via qrc,
+# same styles as the app). Custom main (QApplication + offscreen fallback,
+# no gtest_main).
 add_executable(falcon_desktop_theme_tests
     theme_manager_test.cpp
     ../src/utils/theme_manager.cpp
@@ -518,8 +519,8 @@ target_include_directories(falcon_desktop_theme_tests
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/..
         ${CMAKE_CURRENT_SOURCE_DIR}/../src
-        # status_style.hpp 直接引用 <falcon/event_listener.hpp>(桌面主目标
-        # 经 falcon_daemon_rpc_client 传递获得,本测试目标不链接故显式补)
+        # status_style.hpp directly includes <falcon/event_listener.hpp> (the main desktop target
+        # gets it transitively via falcon_daemon_rpc_client; this test target does not link that, so add it explicitly)
         ${CMAKE_CURRENT_SOURCE_DIR}/../../../libs/core/include
 )
 
@@ -529,11 +530,11 @@ gtest_discover_tests(falcon_desktop_theme_tests
     DISCOVERY_TIMEOUT 30
 )
 
-# DownloadPage 多选批量动作回归测试（QApplication 级，todo UI-DL-007）：
-# 钉住已完成视图多选契约——视图切换联动选择模式、快照刷新按任务 id
+# DownloadPage multi-select batch action regression tests (QApplication level, todo UI-DL-007):
+# pin completed-view multi-select contract -- view switches update selection mode, snapshot refresh preserves selection by task id,
 
-# 保持选择、批量删除只发选中项、全选覆盖全部可见行。自定义 main
-# （QApplication + offscreen 回落，无 gtest_main）。
+# batch delete emits only selected items, select-all covers all visible rows. Custom main
+# (QApplication + offscreen fallback, no gtest_main).
 add_executable(falcon_desktop_page_tests
     download_page_test.cpp
     download_queue_policy_test.cpp
@@ -598,10 +599,10 @@ gtest_discover_tests(falcon_desktop_page_tests
                ENVIRONMENT "FALCON_PLUGIN_DIR=${CMAKE_BINARY_DIR}/falcon/plugins"
 )
 
-# 发现页搜索区控件形态回归（UI-RD-002 差异 9/10/11）：搜索行与大小
-# 过滤行同包一张静态卡；排序/单位是 #viewSegmented 分段控件，数据仍由
-# 隐藏 QComboBox 承载且双向同步。自定义 main（QApplication + offscreen，
-# XDG_CONFIG_HOME 指向临时目录隔离 engines.json 落盘）。
+# Discovery page search-area widget regression (UI-RD-002 diffs 9/10/11): search row and size
+# filter row share one static card; sort/unit use #viewSegmented, with data still carried by
+# a hidden QComboBox kept in two-way sync. Custom main (QApplication + offscreen,
+# XDG_CONFIG_HOME pointed at a temp dir to isolate engines.json writes).
 add_executable(falcon_desktop_discovery_tests
     discovery_page_test.cpp
     ../src/pages/discovery_page.cpp
@@ -638,10 +639,10 @@ gtest_discover_tests(falcon_desktop_discovery_tests
     DISCOVERY_TIMEOUT 30
 )
 
-# 回收站页控件形态回归（UI-RD-002 006-recycle 屏机器对照）：首列列名
-# 「标题」、文件名 DemiBold、页头清空钮 .btn.sm.danger 形态（#trashClearButton）、
-# 页头描述随保留天数设置动态生成、行内钮 entryId 契约。自定义 main
-# （QApplication + offscreen，XDG_CONFIG_HOME 指向临时目录隔离 QSettings 落盘）。
+# Trash page widget regression (UI-RD-002 006-recycle screen comparison): first column header
+# '标题', filename DemiBold, header clear button in .btn.sm.danger style (#trashClearButton),
+# header description derived from retention-days setting, inline button entryId contract. Custom main
+# (QApplication + offscreen, XDG_CONFIG_HOME pointed at a temp dir to isolate QSettings writes).
 add_executable(falcon_desktop_trash_page_tests
     trash_page_test.cpp
     ../src/pages/trash_page.cpp
@@ -672,9 +673,9 @@ gtest_discover_tests(falcon_desktop_trash_page_tests
     DISCOVERY_TIMEOUT 30
 )
 
-# StatusBar 语义状态徽标回归测试（UI-ELEVATION-001 三轮）：零计数隐藏、
-# 非零显示带 ●/计数、chipStatus 四键与 QSS 属性选择器一一对应。
-# 自定义 main（QApplication + offscreen 回落）。
+# StatusBar semantic status badge regression tests (UI-ELEVATION-001 round 3): hidden at zero,
+# shown with dot/count when non-zero, four chipStatus keys map 1:1 to QSS attribute selectors.
+# Custom main (QApplication + offscreen fallback).
 add_executable(falcon_desktop_status_bar_tests
     status_bar_test.cpp
     ../src/widgets/status_bar.cpp
@@ -735,8 +736,8 @@ if(WIN32)
     target_link_libraries(falcon_desktop_feature_flags_tests PRIVATE dwmapi)
 endif()
 
-# MainWindow 里 friend 测试入口由该宏门控（主程序不含）；测试 TU 必须与
-# 对象库同宏编译，否则 friend 不可见
+# The friend test entry in MainWindow is gated by this macro (absent in production); test TUs must be compiled
+# with the same macro as the object library, otherwise friend access is invisible
 target_compile_definitions(falcon_desktop_feature_flags_tests PRIVATE
     FALCON_DESKTOP_TESTING=1)
 
@@ -759,8 +760,8 @@ gtest_discover_tests(falcon_desktop_feature_flags_tests
     PROPERTIES LABELS UI-UX-009
 )
 
-# DIAG-004 隐私与诊断设置回归：本地策略持久化、报告治理与设置页控件。
-# 复用整个桌面窗口库，QSettings/QStandardPaths 隔离到临时目录。
+# DIAG-004 privacy and diagnostics settings regression: local policy persistence, report governance, and settings widgets.
+# Reuses the whole desktop window library; QSettings/QStandardPaths isolated to a temp directory.
 add_executable(falcon_desktop_diagnostics_tests
     diagnostics_settings_test.cpp
 )
@@ -798,9 +799,9 @@ gtest_discover_tests(falcon_desktop_diagnostics_tests
     DISCOVERY_TIMEOUT 30
 )
 
-# AI 与 MCP 设置区块回归：控件就位、daemon.json 读写补丁（保留其余键）、
-# MCP 地址推导、客户端配置预览、密钥密码回显、daemon 未启用状态文案。
-# APPDATA/HOME 隔离到临时目录，不碰真实用户配置。
+# AI and MCP settings section regression: widgets in place, daemon.json read/write patch (preserving other keys),
+# MCP URL derivation, client config preview, secret/password echo, and daemon-disabled status text.
+# APPDATA/HOME isolated to a temp directory; never touches real user config.
 add_executable(falcon_desktop_ai_mcp_settings_tests
     settings_page_ai_mcp_test.cpp
 )
@@ -838,8 +839,8 @@ gtest_discover_tests(falcon_desktop_ai_mcp_settings_tests
     DISCOVERY_TIMEOUT 30
 )
 
-# UI-UX-002 资源站与资源搜索回归：设置页四态摘要、启停自动保存、
-# 写失败回滚与重试、读失败保留原文件、候选模板确认与发现页返回同步。
+# UI-UX-002 resource site and search regression: four-state settings summary, auto-save on toggle,
+# write-failure rollback and retry, read-failure preserves original file, candidate template confirmation, and discovery return sync.
 add_executable(falcon_desktop_resource_site_tests
     resource_site_settings_test.cpp
 )
@@ -878,8 +879,8 @@ gtest_discover_tests(falcon_desktop_resource_site_tests
     PROPERTIES LABELS UI-UX-002
 )
 
-# UI-UX-003 完成后找文件回归：多段扩展名分类、同名异目录消歧、
-# 完成时间排序/做种保留、复制路径与空态两按钮契约。
+# UI-UX-003 completed-file discovery regression: multi-suffix classification, same-name different-directory disambiguation,
+# completion-time ordering/seeding retention, copy-path, and two-button empty-state contract.
 add_executable(falcon_desktop_completed_file_tests
     completed_file_page_test.cpp
 )
@@ -918,7 +919,7 @@ gtest_discover_tests(falcon_desktop_completed_file_tests
     PROPERTIES LABELS UI-UX-003
 )
 
-# UI-UX-004 设置导航 / 软件更新与关于分屏 / 网络与 MCP 回归
+# UI-UX-004 settings navigation / software update & about split / network & MCP regression
 add_executable(falcon_desktop_settings_navigation_tests
     settings_navigation_page_test.cpp
 )
@@ -957,7 +958,7 @@ gtest_discover_tests(falcon_desktop_settings_navigation_tests
     PROPERTIES LABELS UI-UX-004
 )
 
-# UI-UX-008 上传任务与上传历史空状态回归
+# UI-UX-008 upload task and upload history empty-state regression
 add_executable(falcon_desktop_upload_empty_tests
     upload_empty_page_test.cpp
 )
@@ -996,9 +997,9 @@ gtest_discover_tests(falcon_desktop_upload_empty_tests
     PROPERTIES LABELS UI-UX-008
 )
 
-# 「发送到其他设备」目标设备选择回归测试（QApplication 级，todo UI-D2D-001）：
-# 钉住设计方向——在线可选、离线置灰带原因、空态禁用文案、全量替换后
-# 仍在线者保持选中。自定义 main（QApplication + offscreen 回落）。
+# 'Send to another device' target-device selection regression (QApplication level, todo UI-D2D-001):
+# pins the design direction -- online selectable, offline disabled with reason, empty-state disabled text,
+# still-online devices stay selected after full replacement. Custom main (QApplication + offscreen fallback).
 add_executable(falcon_desktop_device_picker_tests
     device_picker_dialog_test.cpp
     ../src/dialogs/device_picker_dialog.cpp
@@ -1025,10 +1026,10 @@ gtest_discover_tests(falcon_desktop_device_picker_tests
     DISCOVERY_TIMEOUT 30
 )
 
-# 签名插件市场权限对话与安装接缝回归测试（PLUGIN-MARKET-001 权限界面）：
-# 对话框渲染/授权落盘/取消不授权 + Qt-free 安装服务（本地签名索引经
-# MarketIndexBuilder 构建，gate 接缝驱动允许/拒绝）。自定义 main
-#（QApplication + offscreen 回落）。
+# Signed plugin marketplace permission dialog and install seam regression (PLUGIN-MARKET-001 permission UI):
+# dialog rendering / grant persistence / cancel-without-grant + Qt-free install service (local signed index built with
+# MarketIndexBuilder, gate seam drives allow/deny). Custom main
+# (QApplication + offscreen fallback).
 find_package(OpenSSL REQUIRED)
 add_executable(falcon_desktop_market_tests
     plugin_permission_dialog_test.cpp
@@ -1060,10 +1061,10 @@ gtest_discover_tests(falcon_desktop_market_tests
     DISCOVERY_TIMEOUT 30
 )
 
-# NAS 任务面板与设备签名声明回归测试（todo NAS-014）：声明线协议
-#（Ed25519/sha256/单次 nonce，按 daemon 强身份门语义本地验证）+
-# 任务面板行为（INasTaskClient 假替身：列表/暂停带 gid/拒绝文案/空态）。
-# 自定义 main（QApplication + offscreen 回落）。
+# NAS task panel and device signed-claim regression (todo NAS-014): claim wire protocol
+# (Ed25519/sha256/single-use nonce, verified locally against daemon strong-identity gate semantics) +
+# task panel behavior (INasTaskClient fake: list / pause with gid / rejection text / empty state).
+# Custom main (QApplication + offscreen fallback).
 find_package(OpenSSL REQUIRED)
 add_executable(falcon_desktop_nas_tests
     nas_claim_signer_test.cpp
@@ -1123,8 +1124,8 @@ gtest_discover_tests(falcon_desktop_friend_transfer_tests
     DISCOVERY_TIMEOUT 30
 )
 
-# 解压引擎测试（archive_extract）：不依赖页面层；libarchive 未接入时
-# 引擎代码照常编译，用例按 available() 自跳过
+# Extraction engine tests (archive_extract): independent of the page layer; when libarchive is absent,
+# engine code still compiles and cases self-skip via available()
 add_executable(falcon_desktop_archive_tests
     archive_extract_test.cpp
 )
@@ -1146,7 +1147,7 @@ target_include_directories(falcon_desktop_archive_tests
         ${CMAKE_CURRENT_SOURCE_DIR}/../src
 )
 
-# UI-SEND-003：设备间分块传输引擎（docs/design/device-transfer.md）
+# UI-SEND-003: chunked device-to-device transfer engine (docs/design/device-transfer.md)
 add_executable(falcon_desktop_transfer_tests
     file_transfer_test.cpp
 )
@@ -1169,9 +1170,9 @@ gtest_discover_tests(falcon_desktop_transfer_tests
     DISCOVERY_TIMEOUT 30
 )
 
-# ClipboardSyncService 测试（UI-SYNC-001，docs/design/device-transfer.md 4e）：
-# 各端独立内存剪贴板 + 内存双工管道，开关走真实 LocalStore（XDG_CONFIG_HOME
-# 隔离进临时目录）——文本过线 / 开关即停（出向+入向双门）/ 回环抑制 / 上限门
+# ClipboardSyncService tests (UI-SYNC-001, docs/design/device-transfer.md 4e):
+# per-end in-memory clipboard + in-memory duplex pipe, toggle via real LocalStore (XDG_CONFIG_HOME
+# isolated in a temp dir) -- text over the wire / immediate stop on toggle (both directions) / loop suppression / size gate
 add_executable(falcon_desktop_clipboard_sync_tests
     clipboard_sync_test.cpp
 )
@@ -1197,8 +1198,8 @@ gtest_discover_tests(falcon_desktop_clipboard_sync_tests
     DISCOVERY_TIMEOUT 30
 )
 
-# DownloadHistorySyncService 测试（UI-SYNC-002，docs/design/device-transfer.md 4f）：
-# 帧往返 / 合并去重（键 (task_id, device)）/ 新者胜 / 来源设备分行 / 开关双向门
+# DownloadHistorySyncService tests (UI-SYNC-002, docs/design/device-transfer.md 4f):
+# frame round-trip / merge dedup (key (task_id, device)) / newer wins / source device on separate line / bidirectional toggle gate
 add_executable(falcon_desktop_task_sync_tests
     task_history_sync_test.cpp
 )
@@ -1223,9 +1224,9 @@ gtest_discover_tests(falcon_desktop_task_sync_tests
     DISCOVERY_TIMEOUT 30
 )
 
-# DictionarySyncService 测试（UI-SYNC-003，docs/design/device-transfer.md 4g）：
-# 真词库增删（墓碑保留行）/ 帧往返含墓碑 / 条目级时钟合并 / 开关双向门 /
-# 双端收敛（互推一次词面一致，已删词不复活）
+# DictionarySyncService tests (UI-SYNC-003, docs/design/device-transfer.md 4g):
+# real dictionary add/delete (tombstone rows retained) / frame round-trip with tombstones / entry-level clock merge / bidirectional toggle gate /
+# two-end convergence (one mutual push yields identical terms, deleted words do not resurrect)
 add_executable(falcon_desktop_dict_sync_tests
     dictionary_sync_test.cpp
 )
@@ -1250,9 +1251,9 @@ gtest_discover_tests(falcon_desktop_dict_sync_tests
     DISCOVERY_TIMEOUT 30
 )
 
-# PhraseSyncService 测试（UI-SYNC-004，docs/design/device-transfer.md 4h）：
-# 增/改/删生命周期（id 跨修改稳定）/ 帧往返 / 时钟合并三操作 / 传播门
-# 关闭保留本机数据 / 两端收敛
+# PhraseSyncService tests (UI-SYNC-004, docs/design/device-transfer.md 4h):
+# add/update/delete lifecycle (stable id across updates) / frame round-trip / clock merge of three ops / propagation gate
+# disabling keeps local data / two-end convergence
 add_executable(falcon_desktop_phrase_sync_tests
     phrase_sync_test.cpp
 )
@@ -1277,8 +1278,8 @@ gtest_discover_tests(falcon_desktop_phrase_sync_tests
     DISCOVERY_TIMEOUT 30
 )
 
-# LAN-005：局域网资源可见性策略与本地发布/撤权持久化。
-# 复用真实 LocalStore（XDG_CONFIG_HOME 隔离到临时目录），不接远程任务控制。
+# LAN-005: LAN resource visibility policy and local publish/revoke persistence.
+# Reuses real LocalStore (XDG_CONFIG_HOME isolated to a temp dir); no remote task control.
 add_executable(falcon_desktop_lan_resource_tests
     lan_resource_policy_test.cpp
 )
@@ -1301,10 +1302,10 @@ gtest_discover_tests(falcon_desktop_archive_tests
     DISCOVERY_TIMEOUT 30
 )
 
-# ExtractionService 语义测试（todo F-DL-EXTRACT）：白名单/默认落点/
-# 自动解压覆盖优先级 + 同包 busy 防并发（真实 zip 现场造，作业收口
-# 走事件循环自旋等待）。自定义 main（QCoreApplication，无 gtest_main）；
-# libarchive 未接入时纯语义用例照跑，作业类用例按 available() 自跳过
+# ExtractionService semantic tests (todo F-DL-EXTRACT): allowlist / default destination /
+# auto-extract override precedence + per-archive busy guard against concurrency (real zip created on the fly; job completion
+# waited on by spinning the event loop). Custom main (QCoreApplication, no gtest_main);
+# when libarchive is absent, pure semantic cases still run and job cases self-skip via available()
 add_executable(falcon_desktop_extraction_tests
     extraction_service_test.cpp
 )
@@ -1333,15 +1334,17 @@ gtest_discover_tests(falcon_desktop_extraction_tests
     DISCOVERY_TIMEOUT 30
 )
 
-# CloudPage 外部携带上传回归测试（QApplication 级，todo UI-CLOUD-004）：
-# 「添加到云盘」链路——挂起 → 连接自动发车 → 完成刷新目录远端结果可见；
-# 不支持上传的存储（OSS）保持挂起零 PUT。注入式 StorageService + 回环
-# MockHttpServer（storage 包共享基建），不出网。自定义 main（QApplication
-# + offscreen 回落，app name 与生产隔离）。
+# CloudPage external carry-upload regression (QApplication level, todo UI-CLOUD-004):
+# 'Add to cloud' chain -- pending -> auto-dispatch on connect -> completion refreshes directory with remote results;
+# storages without upload support (OSS) stay pending with zero PUTs. Injected StorageService + loopback
+# MockHttpServer (shared storage test base), no external network. Custom main (QApplication
+# + offscreen fallback, app name isolated from production).
 add_executable(falcon_desktop_cloud_page_tests
     cloud_page_test.cpp
     ../src/pages/cloud_page.cpp
     ../src/pages/cloud_page_aux.cpp
+    ../src/dialogs/plugin_permission_dialog.cpp
+    ../src/services/market_install_service.cpp
     ../src/services/storage_service.cpp
     ../src/utils/theme_manager.cpp
     ../src/utils/theme_tokens.hpp
@@ -1358,6 +1361,7 @@ target_link_libraries(falcon_desktop_cloud_page_tests
         Qt6::Core
         Qt6::Gui
         Qt6::Widgets
+        Qt6::Network
         Qt6::Concurrent
         Qt6::Svg
         Falcon::storage
@@ -1379,10 +1383,10 @@ gtest_discover_tests(falcon_desktop_cloud_page_tests
     DISCOVERY_TIMEOUT 30
 )
 
-# NasNodesPage 节点卡「打开目录」回归测试（todo NAS-008）：
-# 节点卡 → browse_node_requested 信号 + CloudStorageConfig 换算钉住；
-# LocalStore 落盘随 XDG_CONFIG_HOME 进临时目录，与真实配置隔离。
-# 自定义 main（QApplication + offscreen 回落，app name 与生产隔离）。
+# NasNodesPage node card 'Open directory' regression (todo NAS-008):
+# node card -> browse_node_requested signal + CloudStorageConfig mapping pinned;
+# LocalStore writes follow XDG_CONFIG_HOME into a temp dir, isolated from real config.
+# Custom main (QApplication + offscreen fallback, app name isolated from production).
 add_executable(falcon_desktop_device_tests
     device_pages_test.cpp
     ../src/pages/device_pages.cpp
@@ -1445,9 +1449,9 @@ gtest_discover_tests(falcon_desktop_device_tests
     DISCOVERY_TIMEOUT 30
     PROPERTIES LABELS UI-UX-010)
 
-# AccountClient 回环测试（ACC-SRV-004）：QCoreApplication 事件循环 + 真实
-# QTcpServer 假 accountd + 真实 QNetworkAccessManager，覆盖注册/会话/资料/
-# 设备/换邮箱的 REST 契约与本地凭据落盘。自定义 main（无 gtest_main）。
+# AccountClient loopback tests (ACC-SRV-004): QCoreApplication event loop + real
+# QTcpServer fake accountd + real QNetworkAccessManager, covering register/session/profile/
+# device/change-email REST contracts and local credential persistence. Custom main (no gtest_main).
 add_executable(falcon_desktop_account_tests
     account_client_test.cpp
     ../src/services/account_client.cpp
@@ -1506,7 +1510,7 @@ if(WIN32)
 endif()
 
 # DLC-104k: test-only legacy session harness lives outside installed headers
-# PLUGCAT-002 远程 catalog trust root 与签名目录浏览测试
+# PLUGCAT-002 remote catalog trust root and signed catalog browsing tests
 add_executable(falcon_desktop_remote_catalog_tests
     remote_catalog_browser_test.cpp
 )

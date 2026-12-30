@@ -735,6 +735,26 @@ if(Python3_Interpreter_FOUND)
     set_tests_properties(TODO-BLOCKERS.GuardSelfTest
                          TODO-BLOCKERS.GuardClean
         PROPERTIES LABELS TODO-BLOCKERS)
+    set(_english_comment_guard_files
+        "${CMAKE_CURRENT_SOURCE_DIR}/apps/desktop/CMakeLists.txt"
+        "${CMAKE_CURRENT_SOURCE_DIR}/apps/desktop/tests/CMakeLists.txt"
+        "${CMAKE_CURRENT_SOURCE_DIR}/apps/desktop/src/services/visual_spec_policy.hpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/apps/desktop/src/services/visual_spec_policy.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/apps/desktop/tests/visual_spec_audit_test.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/apps/desktop/tests/visual_spec_policy_test.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_todo_blockers.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_english_comments.py")
+    add_test(NAME COMMENT-LANG.GuardSelfTest
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_english_comments.py"
+                --self-test --self-test-files ${_english_comment_guard_files})
+    add_test(NAME COMMENT-LANG.GuardClean
+        COMMAND ${Python3_EXECUTABLE}
+                "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_english_comments.py"
+                --files ${_english_comment_guard_files})
+    set_tests_properties(COMMENT-LANG.GuardSelfTest
+                         COMMENT-LANG.GuardClean
+        PROPERTIES LABELS COMMENT-LANG)
     add_test(NAME MED-008.SwarmClientSelfTest
         COMMAND ${Python3_EXECUTABLE}
                 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/verify_media_swarm_client.py"

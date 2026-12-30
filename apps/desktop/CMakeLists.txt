@@ -7,19 +7,19 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 
-# macOS 特定设置
+# macOS-specific settings
 if(APPLE)
   set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version" FORCE)
 endif()
 
-# Windows 特定设置(见下方 add_executable 之后的 WIN32_EXECUTABLE 修正)
+# Windows-specific settings (see the WIN32_EXECUTABLE fix after add_executable below)
 
-# 修复 vcpkg freetype BZip2 依赖问题
-# freetype 引用了 BZip2::BZip2 但 vcpkg bzip2 没有提供该目标
-# 必须在 find_package(Qt6) 之前设置，因为 Qt6 依赖 harfbuzz -> freetype -> bzip2
+# Fix the vcpkg freetype BZip2 dependency issue
+# freetype references BZip2::BZip2, but vcpkg bzip2 does not provide that target
+# Must be set before find_package(Qt6), since Qt6 depends on harfbuzz -> freetype -> bzip2
 if(NOT TARGET BZip2::BZip2)
   if(EXISTS "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/lib/libbz2.a")
-    # 手动创建 BZip2::BZip2 目标
+    # Manually create the BZip2::BZip2 target
     add_library(BZip2::BZip2 STATIC IMPORTED GLOBAL)
     set_target_properties(BZip2::BZip2 PROPERTIES
       IMPORTED_LOCATION "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/lib/libbz2.a"
@@ -28,8 +28,8 @@ if(NOT TARGET BZip2::BZip2)
   endif()
 endif()
 
-# 查找 Qt6(Svg 为 REQUIRED:内嵌 SVG 图标系统经 QSvgRenderer 渲染,
-# 缺依赖在 configure 期报错好过运行时图标全空)
+# Find Qt6 (Svg is REQUIRED: the embedded SVG icon system renders via QSvgRenderer;
+# failing at configure time is better than blank icons at runtime)
 find_package(Qt6 REQUIRED COMPONENTS Core Widgets Network Concurrent Svg Multimedia)
 find_package(Qt6Keychain REQUIRED CONFIG)
 find_package(Qt6 OPTIONAL_COMPONENTS LinguistTools)
@@ -50,10 +50,10 @@ if(LibArchive_FOUND)
     message(STATUS "Found LibArchive: archive extraction enabled")
 endif()
 
-# 设置输出目录
+# Set output directories
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
-# 源文件
+# Source files
 set(SOURCES
     src/main.cpp
     src/main_window.cpp
@@ -110,7 +110,7 @@ set(SOURCES
     src/utils/theme_manager.cpp
     src/utils/single_instance.cpp
     src/utils/qr_code.cpp
-    # vendored quirc（QR 解码，UI-SEND-007；ISC，见 utils/quirc/README.md）
+    # Vendored quirc (QR decoding, UI-SEND-007; ISC, see utils/quirc/README.md)
     src/utils/quirc/quirc.c
     src/utils/quirc/identify.c
     src/utils/quirc/decode.c
@@ -145,8 +145,8 @@ else()
     list(APPEND SOURCES src/platform/portable/file_manager_entry.cpp)
 endif()
 
-# 设备传输与同步服务是生产程序和多组回归测试共用的实现。
-# 单独编译为内部库，避免每个测试目标重新编译同一批 QObject/存储代码。
+# Device transfer and sync services are shared by the production app and several regression suites.
+# Build them as an internal library so test targets do not recompile the same QObject/storage code.
 add_library(falcon_desktop_sync_services STATIC
     src/services/file_transfer.cpp
     src/services/file_transfer.hpp
@@ -175,7 +175,7 @@ target_link_libraries(falcon_desktop_sync_services PUBLIC
 )
 target_compile_features(falcon_desktop_sync_services PUBLIC cxx_std_17)
 
-# 页面、对话框与多个小型测试目标共享这些基础实现。
+# Pages, dialogs, and several small test targets share these base implementations.
 add_library(falcon_desktop_ui_utilities STATIC
     src/utils/elevation.cpp
     src/utils/elevation.hpp
@@ -193,7 +193,7 @@ target_link_libraries(falcon_desktop_ui_utilities PUBLIC
     Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Svg Falcon::drives)
 target_compile_features(falcon_desktop_ui_utilities PUBLIC cxx_std_17)
 
-# 解压实现由应用与测试共用，可选 libarchive 能力在此统一配置。
+# Extraction is shared by the app and tests; optional libarchive support is configured here.
 add_library(falcon_desktop_archive_services STATIC
     src/services/archive_extract.cpp
     src/services/archive_extract.hpp
@@ -212,7 +212,7 @@ if(LibArchive_FOUND)
     target_link_libraries(falcon_desktop_archive_services PUBLIC LibArchive::LibArchive)
 endif()
 
-# 纯领域服务在生产程序与隔离单测间共享同一编译目标。
+# Pure domain services are shared between the production app and isolated unit tests via one target.
 add_library(falcon_desktop_common_services STATIC
     src/services/search_engine_catalog.cpp
     src/services/search_engine_catalog.hpp
@@ -251,7 +251,7 @@ target_sources(falcon_desktop_ui_utilities PRIVATE
     src/widgets/proto_widgets.cpp
     src/widgets/proto_widgets.hpp)
 
-# 头文件
+# Header files
 set(HEADERS
     src/main_window.hpp
     src/widgets/top_bar.hpp
@@ -301,25 +301,25 @@ set(HEADERS
     src/ipc/http_server.hpp
 )
 
-# UI 文件（如果使用 Qt Designer）
+# UI files (if Qt Designer is used)
 set(UI_FILES
-    # 暂时手动编码，不使用 .ui 文件
+    # Currently hand-coded; no .ui files are used
 )
 
-# 资源文件
+# Resource files
 set(RESOURCES
     resources.qrc
 )
 
-# Windows 资源文件（图标、版本信息）。RC 语言在顶层 CMakeLists 的 WIN32
-# 分支 enable_language(RC)——未启用时 .rc 被静默忽略（nightly 零资源段教训）
+# Windows resource file (icon, version info). The RC language is enabled in the top-level
+# CMakeLists WIN32 branch via enable_language(RC); otherwise .rc is silently ignored (nightly had an empty resource section)
 if(WIN32 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/resources/windows/app.rc")
   list(APPEND SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/resources/windows/app.rc")
 endif()
 
-# 创建可执行文件(resources.qrc 进 sources 由 AUTORCC 编入——资源必须在
-# add_executable 之后再挂:此前 qt_add_resources 在此之前调用是无效调用,
-# 资源从未进过二进制,运行时 QSS/图标读取全部落空)
+# Create the executable (resources.qrc in sources is compiled by AUTORCC; resources must be
+# attached after add_executable: calling qt_add_resources earlier was a no-op,
+# resources never entered the binary, so QSS/icons failed to load at runtime)
 set(_falcon_saved_vcpkg_applocal_deps "${VCPKG_APPLOCAL_DEPS}")
 if(_falcon_external_qt)
   # vcpkg's automatic scan resolves Qt imports to its own Qt build even when
@@ -370,12 +370,12 @@ if(_falcon_external_qt)
   set(VCPKG_APPLOCAL_DEPS "${_falcon_saved_vcpkg_applocal_deps}")
 endif()
 
-# Windows GUI 子系统(启动不弹控制台终端)。此前顶部 set(WIN32_EXECUTABLE
-# TRUE) 的变量名是错的——CMake 读取的变量是 CMAKE_WIN32_EXECUTABLE,
-# 普通变量 WIN32_EXECUTABLE(与 target 属性同名)从不被读取,exe 一直以
-# CONSOLE 子系统链接,启动先弹终端再出 GUI(nightly PE Subsystem=3 实证)。
-# 置 target 属性后 Qt6::Core 自动挂接 Qt6::QtMain 完成 main→WinMain 转发。
-# 沙盒 falcon-ui-sandbox 是开发工具,保留控制台打印截图路径,不置此属性。
+# Windows GUI subsystem (no console window on launch). The earlier top-level set(WIN32_EXECUTABLE
+# TRUE) used the wrong variable name: CMake reads CMAKE_WIN32_EXECUTABLE,
+# while a plain WIN32_EXECUTABLE variable (same name as the target property) is never read, so the exe linked as
+# CONSOLE and opened a terminal before the GUI (confirmed by nightly PE Subsystem=3).
+# Setting the target property lets Qt6::Core attach Qt6::QtMain for main->WinMain forwarding.
+# The falcon-ui-sandbox dev tool keeps the console to print screenshot paths and does not set this property.
 if(WIN32)
   set_target_properties(falcon-desktop PROPERTIES WIN32_EXECUTABLE TRUE)
 endif()
@@ -388,12 +388,12 @@ if (Qt6LinguistTools_FOUND)
     qt_add_translations(falcon-desktop TS_FILES ${TRANSLATION_TS_FILES})
 endif()
 
-# 包含目录
+# Include directories
 target_include_directories(falcon-desktop PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
-# 链接库
+# Link libraries
 target_link_libraries(falcon-desktop PRIVATE
     falcon_desktop_common_services
     falcon_desktop_ui_utilities
@@ -416,39 +416,39 @@ target_link_libraries(falcon-desktop PRIVATE
     falcon_task_files
 )
 
-# macOS/Windows 静态 Qt 的 Multimedia FFmpeg 插件被静态链接进 exe（插件
-# 注册机制），它把 ffmpeg 依赖以裸库名（-lavformat / avformat.lib）导出、
-# 不带路径；vcpkg 装的静态 ffmpeg 在 installed <triplet>/lib 里，但该目录
-# 不在裸名搜索路径上 → CI macos 实证 `ld: library 'avformat' not found`
-# （ubuntu 不中招：apt Qt 的插件运行时加载，不进链接行）。把 vcpkg
-# installed lib 目录挂进本 target 的链接搜索路径即可解析裸名。
+# On macOS/Windows, static Qt's Multimedia FFmpeg plugin is linked into the exe (plugin
+# registration mechanism), exporting ffmpeg dependencies as bare library names (-lavformat / avformat.lib)
+# without paths; vcpkg's static ffmpeg lives in installed/<triplet>/lib, which is not
+# on the bare-name search path -> macOS CI proved `ld: library 'avformat' not found`
+# (Ubuntu is unaffected: apt Qt loads the plugin at runtime). Adding the vcpkg
+# installed lib directory to this target's link search path resolves those bare names.
 if(DEFINED VCPKG_INSTALLED_DIR)
     target_link_directories(falcon-desktop PRIVATE
         "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/lib"
     )
 endif()
 
-# daemon RPC 后端（JSON-RPC 客户端 + aria2 快照转换）。
-# 快照服务层的基础类型（TaskSnapshot 等）定义在该库中，为硬依赖。
+# Daemon RPC backend (JSON-RPC client + aria2 snapshot conversion).
+# Base types of the snapshot service layer (TaskSnapshot, etc.) are defined here and are a hard dependency.
 if(NOT TARGET falcon_daemon_rpc_client)
     message(FATAL_ERROR
         "falcon-desktop requires falcon_daemon_rpc_client (needs nlohmann_json + CURL). "
         "Keep FALCON_BUILD_DAEMON=ON or install the missing dependencies.")
 endif()
 target_link_libraries(falcon-desktop PRIVATE falcon_daemon_rpc_client falcon_task_files)
-# settings_page_ai_mcp.cpp 读 daemon.json 需要 falcon::daemon::get_default_config_dir()，
-# 符号在 libs/common 的 falcon_daemon_core（alias Falcon::daemon_core）里。
+# settings_page_ai_mcp.cpp reads daemon.json and needs falcon::daemon::get_default_config_dir(),
+# defined in libs/common's falcon_daemon_core (alias Falcon::daemon_core).
 target_link_libraries(falcon-desktop PRIVATE Falcon::daemon_core)
 
 if(WIN32)
   target_link_libraries(falcon-desktop PRIVATE dwmapi)
 endif()
 
-# 主窗口对象库（测试用）：除 main.cpp 外的全部应用源码编成静态库，供
-# 「真 MainWindow」级回归测试（tests/ 的 falcon_desktop_feature_flags_tests
-# 跨进程重启用例，F-FLAG-001）整窗链接。资源随库编入（AUTORCC），测试
-# 二进制与主程序读同一份 QSS/图标，不再在测试里另列源文件清单。
-# 必须早于 add_subdirectory(tests)：tests 在 configure 期就链接本 target。
+# Main window object library (for tests): all application sources except main.cpp form a static library
+# for real MainWindow-level regression tests (falcon_desktop_feature_flags_tests in tests/,
+# cross-process restart case, F-FLAG-001). Resources are compiled into the library (AUTORCC), so tests
+# read the same QSS/icons as the app without duplicating source lists in test targets.
+# Must precede add_subdirectory(tests): tests link this target at configure time.
 if(FALCON_BUILD_TESTS)
     set(DESKTOP_WINDOW_SOURCES ${SOURCES})
     list(REMOVE_ITEM DESKTOP_WINDOW_SOURCES src/main.cpp)
@@ -483,13 +483,13 @@ if(FALCON_BUILD_TESTS)
         falcon_daemon_rpc_client
         Falcon::daemon_core
     )
-    # 仅测试构建暴露 friend 测试入口；主程序不含
+    # Expose friend test entry points only in test builds; the production app excludes them
     target_compile_definitions(falcon_desktop_window_lib PRIVATE
         FALCON_DESKTOP_TESTING=1)
     target_compile_features(falcon_desktop_window_lib PRIVATE cxx_std_17)
 endif()
 
-# 后端层测试（纯 C++，无需 Qt；见 tests/CMakeLists.txt）
+# Backend-layer tests (pure C++, no Qt; see tests/CMakeLists.txt)
 if(FALCON_BUILD_TESTS)
     if(_falcon_external_qt)
         # All desktop test executables share the bin directory with the app.
@@ -504,14 +504,14 @@ if(FALCON_BUILD_TESTS)
     endif()
 endif()
 
-# 离屏 UI 截图沙盒（默认 OFF，见 dev/ui_sandbox.cpp）：无显示环境下
-# QT_QPA_PLATFORM=offscreen 渲染各页面并保存 png，供设计验收/视觉回归
+# Offscreen UI screenshot sandbox (OFF by default, see dev/ui_sandbox.cpp): without a display,
+# QT_QPA_PLATFORM=offscreen renders each page to PNG for design review / visual regression
 option(FALCON_BUILD_UI_SANDBOX "Build offscreen UI screenshot sandbox" OFF)
 if(FALCON_BUILD_UI_SANDBOX)
   set(SANDBOX_SOURCES ${SOURCES})
   list(REMOVE_ITEM SANDBOX_SOURCES src/main.cpp)
-  # resources.qrc 进 sources 交给 AUTORCC(与主程序同源样式/图标;
-  # qrc 已不引用构建产物 .qm,无 translations 构建顺序耦合)
+  # resources.qrc in sources is handled by AUTORCC (same styles/icons as the app;
+  # qrc no longer references build-generated .qm files, so there is no translations ordering dependency)
   set(_falcon_saved_vcpkg_applocal_deps "${VCPKG_APPLOCAL_DEPS}")
   if(_falcon_external_qt)
     # As with falcon-desktop, prevent vcpkg's automatic scanner from copying
@@ -555,7 +555,7 @@ if(FALCON_BUILD_UI_SANDBOX)
   endif()
 endif()
 
-# 安装目标（macOS 使用手动打包，跳过 install）
+# Install targets (macOS uses manual packaging and skips install)
 if(NOT APPLE)
   install(TARGETS falcon-desktop
       RUNTIME DESTINATION bin
@@ -563,15 +563,42 @@ if(NOT APPLE)
       ARCHIVE DESTINATION lib
   )
 
-  # Windows: 自动复制依赖 DLL
+  # Windows: automatically copy dependent DLLs
   if(WIN32)
     include(GNUInstallDirs)
 
-    # 使用 windeployqt 自动复制 Qt DLL 和依赖
-    find_program(WINDEPLOYQT_EXECUTABLE windeployqt HINTS ${Qt6_DIR}/../../../bin)
+    # Prefer the windeployqt shipped with the selected Qt6 installation; other Qt distributions on PATH
+    # (for example vcpkg's Qt6 tools) look for the wrong Qt6Multimedia.dll and fail deployment.
+    # A normal variable overrides any cached find_program result, ensuring it always matches Qt6_DIR.
+    get_filename_component(_falcon_qt_bin "${Qt6_DIR}/../../../bin" ABSOLUTE)
+    if(EXISTS "${_falcon_qt_bin}/windeployqt.exe")
+        set(WINDEPLOYQT_EXECUTABLE "${_falcon_qt_bin}/windeployqt.exe")
+    elseif(EXISTS "${_falcon_qt_bin}/windeployqt6.exe")
+        set(WINDEPLOYQT_EXECUTABLE "${_falcon_qt_bin}/windeployqt6.exe")
+    else()
+        find_program(WINDEPLOYQT_EXECUTABLE NAMES windeployqt windeployqt6)
+    endif()
 
-    if(WINDEPLOYQT_EXECUTABLE)
-      # 构建后自动运行 windeployqt
+    # With a hybrid external Qt + vcpkg Qt6Keychain setup, windeployqt resolves lowercase qt6*
+    # add-on DLLs against the Qt bin directory (where qt6keychain.dll is absent) and aborts.
+    # For that combination, copy the selected Qt runtime DLLs and platform plugins explicitly, matching the test runtime.
+    set(_falcon_windeployqt_hybrid FALSE)
+    if(_falcon_external_qt AND TARGET Qt6Keychain::Qt6Keychain)
+      get_target_property(_falcon_keychain_dll Qt6Keychain::Qt6Keychain IMPORTED_LOCATION_RELEASE)
+      if(NOT _falcon_keychain_dll)
+        get_target_property(_falcon_keychain_dll Qt6Keychain::Qt6Keychain IMPORTED_LOCATION)
+      endif()
+      if(_falcon_keychain_dll)
+        get_filename_component(_falcon_keychain_name "${_falcon_keychain_dll}" NAME)
+        get_filename_component(_falcon_keychain_dir "${_falcon_keychain_dll}" DIRECTORY)
+        if(_falcon_keychain_name MATCHES "^qt6" AND NOT _falcon_keychain_dir STREQUAL _falcon_qt_bin)
+          set(_falcon_windeployqt_hybrid TRUE)
+        endif()
+      endif()
+    endif()
+
+    if(WINDEPLOYQT_EXECUTABLE AND NOT _falcon_windeployqt_hybrid)
+      # Run windeployqt after linking
       add_custom_command(TARGET falcon-desktop POST_BUILD
         COMMAND ${WINDEPLOYQT_EXECUTABLE}
           --force
@@ -582,11 +609,34 @@ if(NOT APPLE)
           $<TARGET_FILE:falcon-desktop>
         COMMENT "Running windeployqt to copy Qt DLLs..."
       )
+    elseif(_falcon_windeployqt_hybrid)
+      set(_falcon_qt_runtime)
+      foreach(_module Core Gui Widgets Network Concurrent Svg Multimedia)
+        if(TARGET Qt6::${_module})
+          list(APPEND _falcon_qt_runtime "$<TARGET_FILE:Qt6::${_module}>")
+        endif()
+      endforeach()
+      add_custom_command(TARGET falcon-desktop POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:falcon-desktop>/platforms"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          ${_falcon_qt_runtime} "$<TARGET_FILE_DIR:falcon-desktop>"
+        COMMENT "Copying external Qt runtime DLLs..."
+      )
+      foreach(_plugin QOffscreenIntegrationPlugin QWindowsIntegrationPlugin)
+        if(TARGET Qt6::${_plugin})
+          add_custom_command(TARGET falcon-desktop POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+              "$<TARGET_FILE:Qt6::${_plugin}>"
+              "$<TARGET_FILE_DIR:falcon-desktop>/platforms"
+            COMMENT "Copying Qt platform plugins..."
+          )
+        endif()
+      endforeach()
     else()
       message(WARNING "windeployqt not found. Qt DLLs will not be copied automatically.")
     endif()
 
-    # 复制 vcpkg 的运行时 DLL
+    # Copy vcpkg runtime DLLs
     if(DEFINED VCPKG_INSTALLED_DIR)
       # When Qt comes from a separate Qt installation (for example C:/Qt),
       # do not overwrite its Qt DLLs with vcpkg's Qt build. Mixing Qt patch
@@ -613,7 +663,7 @@ if(NOT APPLE)
         )
       endif()
 
-      # 安装 release runtime DLLs without replacing an externally selected Qt.
+      # Install release runtime DLLs without replacing an externally selected Qt.
       file(GLOB _falcon_vcpkg_runtime_dlls
         "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin/*.dll")
       if(_falcon_external_qt)
@@ -627,8 +677,8 @@ if(NOT APPLE)
   endif()
 endif()
 
-# Linux 桌面集成（应用图标 + 启动器入口；hicolor PNG 由 assets/falcon.svg
-# 渲染提交，尺寸 16..512）。AppImage nightly 亦从仓库同名路径取 256px 图标。
+# Linux desktop integration (app icon + launcher entry; hicolor PNGs are rendered from assets/falcon.svg
+# and committed at sizes 16..512). AppImage nightly also takes the 256px icon from the same repo path.
 if(UNIX AND NOT APPLE)
   include(GNUInstallDirs)
   install(FILES resources/linux/falcon-desktop.desktop

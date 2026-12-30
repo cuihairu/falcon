@@ -1,6 +1,6 @@
 /**
  * @file visual_spec_policy.hpp
- * @brief UI-UX-006 Qt-free 视觉规范审计策略（对比度、点击区、排版、缩放）
+ * @brief UI-UX-006 Qt-free visual spec audit policy (contrast, hit area, typography, scaling)
  */
 
 #pragma once
@@ -33,21 +33,21 @@ struct ContrastPair {
     double min_ratio = 4.5;
 };
 
-/// 交互控件最小点击区（逻辑像素）
+/// Minimum interactive hit area in logical pixels
 int min_interactive_height();
 
-/// 正文 WCAG AA 对比度基线与图形元素基线
+/// WCAG AA contrast baselines for text and UI graphics
 double min_text_contrast();
 double min_ui_contrast();
 
-/// 交付排版刻度（title=20 为紧凑布局的有意取舍，统计数字 display=24）
+/// Shipped typography scale (title=20 is an intentional compact-layout trade-off; display=24 for statistics)
 const TypographySpec& shipped_typography();
 bool validate_typography(const TypographySpec& spec = shipped_typography());
 
-/// 需要审计的缩放档位（%）
+/// Scale percentages covered by the audit
 const std::vector<int>& audit_scale_percents();
 
-/// WCAG 2.1 相对亮度对比度（1.0–21.0）
+/// WCAG 2.1 relative-luminance contrast ratio (1.0-21.0)
 double contrast_ratio(const Rgb& foreground, const Rgb& background);
 bool audit_contrast(const std::vector<ContrastPair>& pairs,
                     std::vector<std::string>* failures = nullptr);

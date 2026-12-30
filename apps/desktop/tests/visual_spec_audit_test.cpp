@@ -1,6 +1,6 @@
 /**
  * @file visual_spec_audit_test.cpp
- * @brief UI-UX-006 视觉规范跨主题/缩放/点击区/键盘焦点离屏审计
+ * @brief UI-UX-006 offscreen visual spec audit across themes, scales, hit areas, and keyboard focus
  */
 #include "dialogs/add_download_dialog.hpp"
 #include "pages/settings_page.hpp"
@@ -60,14 +60,15 @@ TEST(VisualSpecAuditTest, AllFourteenThemeCombinationsPassContrastAndQssHygiene)
             EXPECT_TRUE(failures.empty());
 
             QString qss = manager.stylesheet(mode);
-            // 去掉 QSS 注释后再检查未解析占位符（注释里含 {{checkbox_*}} 示例）
+            // Strip QSS comments before checking for unresolved placeholders
+            // (comments contain {{checkbox_*}} examples).
             QRegularExpression comment(QStringLiteral(R"(/\*.*?\*/)"),
                                        QRegularExpression::DotMatchesEverythingOption);
             qss.remove(comment);
             EXPECT_FALSE(qss.contains(QStringLiteral("{{")))
-                << "未解析 QSS token, family=" << f;
+                << "unresolved QSS token, family=" << f;
             EXPECT_TRUE(qss.contains(QStringLiteral(":focus")))
-                << "缺少键盘焦点规则, family=" << f;
+                << "missing keyboard focus rule, family=" << f;
             EXPECT_TRUE(qss.contains(QStringLiteral("min-height: 32px;")));
             EXPECT_FALSE(qss.contains(QStringLiteral("min-height: 28px;")));
             EXPECT_FALSE(qss.contains(QStringLiteral("min-height: 29px;")));
@@ -100,7 +101,7 @@ TEST(VisualSpecAuditTest, PrimaryInteractiveControlsMeetMinimumHitArea)
         if (button->isVisible() && !button->text().isEmpty()) {
             ++checked;
             EXPECT_GE(button->sizeHint().height(), 20)
-                << "紧凑标签按钮允许低于 32，但不得退化为空高度";
+                << "compact tab buttons may stay below 32px but must not collapse to zero height";
         }
     }
     EXPECT_GT(checked, 0);

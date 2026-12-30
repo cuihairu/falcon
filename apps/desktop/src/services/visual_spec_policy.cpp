@@ -1,6 +1,6 @@
 /**
  * @file visual_spec_policy.cpp
- * @brief UI-UX-006 Qt-free 视觉规范审计策略实现
+ * @brief UI-UX-006 Qt-free visual spec audit policy implementation
  */
 
 #include "visual_spec_policy.hpp"
@@ -37,8 +37,8 @@ const TypographySpec& shipped_typography()
 
 bool validate_typography(const TypographySpec& spec)
 {
-    // 规范建议：文件名/正文 14–15、辅助 12–13、标题 22–24 或统计 24；
-    // 页面标题 20 是紧凑窗口下的有意取舍，因此在 20–24 区间校验。
+    // Spec suggests 14-15 for filenames/body, 12-13 for captions, and 22-24 for headings/statistics;
+    // a 20px page title is an intentional compact-window trade-off, so accept 20-24 here.
     return spec.caption >= 12 && spec.caption <= 13 &&
            spec.secondary >= 14 && spec.secondary <= 15 &&
            spec.base >= 14 && spec.base <= 15 &&
