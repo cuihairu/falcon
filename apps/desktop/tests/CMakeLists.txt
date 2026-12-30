@@ -378,6 +378,7 @@ gtest_discover_tests(falcon_desktop_theme_tests
 # （QApplication + offscreen 回落，无 gtest_main）。
 add_executable(falcon_desktop_page_tests
     download_page_test.cpp
+    download_queue_policy_test.cpp
     download_stats_page_test.cpp
     add_download_dialog_test.cpp
     file_preview_test.cpp
@@ -387,6 +388,7 @@ add_executable(falcon_desktop_page_tests
     ../src/pages/download_page_selection.cpp
     ../src/pages/download_page_actions.cpp
     ../src/pages/download_page_grid.cpp
+    ../src/services/download_queue_policy.cpp
     ../src/pages/download_stats_page.cpp
     ../src/dialogs/add_download_dialog.cpp
     ../src/dialogs/link_favorites_dialog.cpp

@@ -8,6 +8,7 @@
 #include "download_page.hpp"
 #include "services/task_order.hpp"
 #include "services/task_visibility.hpp"
+#include "services/download_queue_policy.hpp"
 #include "utils/icon_utils.hpp"
 #include "utils/elevation.hpp"
 #include "utils/status_style.hpp"
@@ -32,6 +33,7 @@
 #include <QUrl>
 #include <QSet>
 #include <QStringList>
+#include <set>
 #include <QSettings>
 #include <QMessageBox>
 #include <QPushButton>
@@ -322,6 +324,16 @@ void DownloadPage::create_header_bar()
         rerender();
     });
     bar->addWidget(select_tasks_);
+    density_button_ = new QPushButton(tr("紧凑"), state_bar_);
+    density_button_->setObjectName("downloadDensityButton");
+    density_button_->setAccessibleName(tr("切换列表密度"));
+    density_button_->setCheckable(true);
+    connect(density_button_, &QPushButton::clicked, this, [this] {
+        set_row_density(row_density_ == queue_policy::Density::Compact
+                            ? queue_policy::Density::Comfortable
+                            : queue_policy::Density::Compact);
+    });
+    bar->addWidget(density_button_);
     const auto add_action = [&](Batch type, const QString& title) {
         auto* button = ui::button(title, state_bar_);
         button->setProperty("action", static_cast<int>(type));
@@ -677,7 +689,7 @@ void DownloadPage::append_device_transfer_rows()
             state_buttons_->checkedId() != (row.status == "queued" ? Queued : Running)) continue;
         const int r = task_table_->rowCount();
         task_table_->insertRow(r);
-        task_table_->setRowHeight(r, kRowHeight);
+        task_table_->setRowHeight(r, row_height_for_current_density());
 
         // 标题（不带任务 UserRole——右键菜单据此走传输分支）
         const QString device_tag = row.device_id.left(8);
@@ -736,6 +748,49 @@ void DownloadPage::append_device_transfer_rows()
     }
 }
 
+void DownloadPage::set_row_density(queue_policy::Density density)
+{
+    if (row_density_ == density) return;
+    row_density_ = density;
+    if (density_button_) {
+        density_button_->setChecked(density == queue_policy::Density::Compact);
+        density_button_->setText(density == queue_policy::Density::Compact
+                                     ? tr("舒适") : tr("紧凑"));
+    }
+    rerender();
+    // 既有行的高度只在插入时设定，切换密度时必须重算全部可见行，
+    // 否则从紧凑切回舒适仍停留在 42px（行内容与密度策略不一致）。
+    for (auto it = row_by_task_id_.cbegin(); it != row_by_task_id_.cend(); ++it) {
+        task_table_->setRowHeight(it.value(), row_height_for_current_density());
+    }
+    for (auto it = transfer_id_by_row_.cbegin(); it != transfer_id_by_row_.cend(); ++it) {
+        task_table_->setRowHeight(it.key(), row_height_for_current_density());
+    }
+}
+
+int DownloadPage::row_height_for_current_density() const
+{
+    const bool compact = queue_policy::prefer_compact_layout(
+        task_table_->viewport()->width(), row_density_);
+    return compact ? 42
+                   : (view_mode_ == DownloadViewMode::Completed ? 53 : kRowHeight);
+}
+
+namespace {
+
+queue_policy::RowStatus policy_status(falcon::TaskStatus status) {
+    switch (status) {
+        case falcon::TaskStatus::Preparing: return queue_policy::RowStatus::Preparing;
+        case falcon::TaskStatus::Downloading: return queue_policy::RowStatus::Downloading;
+        case falcon::TaskStatus::Paused: return queue_policy::RowStatus::Paused;
+        case falcon::TaskStatus::Failed: return queue_policy::RowStatus::Failed;
+        case falcon::TaskStatus::Completed: return queue_policy::RowStatus::Completed;
+        default: return queue_policy::RowStatus::Other;
+    }
+}
+
+} // namespace
+
 void DownloadPage::update_filters()
 {
     if (view_mode_ != DownloadViewMode::Downloading) return;
@@ -753,29 +808,47 @@ void DownloadPage::update_filters()
         button->setVisible(i != Queued || counts[i] || button->isChecked());
     }
     // Filtered-out tasks must never be targets of subsequent bulk actions.
-    for (auto it = checked_tasks_.begin(); it != checked_tasks_.end();) {
-        if (!row_by_task_id_.contains(*it)) it = checked_tasks_.erase(it);
-        else ++it;
+    std::vector<queue_policy::Row> rows;
+    rows.reserve(static_cast<std::size_t>(row_by_task_id_.size()));
+    for (auto it = row_by_task_id_.cbegin(); it != row_by_task_id_.cend(); ++it) {
+        const auto* record = record_by_id(it.key());
+        if (record == nullptr) continue;
+        queue_policy::Row row;
+        row.id = static_cast<std::uint64_t>(it.key());
+        row.status = policy_status(record->snapshot.status);
+        row.filename = record->filename.toStdString();
+        row.failure_reason = record->error_text.toStdString();
+        row.has_checkpoint = record->snapshot.downloaded_bytes > 0u &&
+                             record->snapshot.total_bytes > record->snapshot.downloaded_bytes;
+        rows.push_back(std::move(row));
     }
-    select_tasks_->setVisible(!row_by_task_id_.isEmpty());
-    select_tasks_->setText(checked_tasks_.isEmpty() ? tr("全选")
-        : tr("取消选择 %1").arg(checked_tasks_.size()));
+    std::set<std::uint64_t> selected;
+    for (const auto id : checked_tasks_) selected.insert(static_cast<std::uint64_t>(id));
+    const auto pruned = queue_policy::prune_selection(selected, rows);
+    checked_tasks_.clear();
+    for (const auto id : pruned) checked_tasks_.insert(static_cast<qulonglong>(id));
+    selected = pruned;
+
+    const bool has_selection = !selected.empty();
+    select_tasks_->setVisible(!rows.empty());
+    select_tasks_->setText(has_selection
+        ? tr("取消选择 %1").arg(selected.size())
+        : tr("全选"));
+    select_tasks_->setToolTip(has_selection
+        ? tr("当前已勾选 %1 项，整批动作仅作用于可操作任务").arg(selected.size())
+        : tr("勾选当前筛选下的全部任务；未勾选时动作作用于整批可操作任务"));
+    const auto action_count_map = queue_policy::action_counts(rows, selected);
     for (auto& action : batch_actions_) {
+        const auto policy_action =
+            action.type == Batch::Pause   ? queue_policy::Action::Pause
+            : action.type == Batch::Resume ? queue_policy::Action::Resume
+            : action.type == Batch::Retry  ? queue_policy::Action::Retry
+                                           : queue_policy::Action::Remove;
+        const auto ids = queue_policy::actionable_ids(rows, selected, policy_action);
         action.ids.clear();
-        for (auto it = row_by_task_id_.cbegin(); it != row_by_task_id_.cend(); ++it) {
-            if (!checked_tasks_.isEmpty() && !checked_tasks_.contains(it.key())) continue;
-            const auto* record = record_by_id(it.key());
-            if (!record) continue;
-            const auto status = record->snapshot.status;
-            if ((action.type == Batch::Pause && (status == falcon::TaskStatus::Downloading ||
-                                                status == falcon::TaskStatus::Preparing)) ||
-                (action.type == Batch::Resume && status == falcon::TaskStatus::Paused) ||
-                (action.type == Batch::Retry && status == falcon::TaskStatus::Failed) ||
-                (action.type == Batch::Remove && !checked_tasks_.isEmpty())) {
-                action.ids.append(record->snapshot.id);
-            }
-        }
+        for (const auto id : ids) action.ids.append(static_cast<falcon::TaskId>(id));
         action.button->setText(action.title + " " + QString::number(action.ids.size()));
+        action.button->setToolTip(tr("实际可操作 %1 项").arg(action.ids.size()));
         action.button->setVisible(!action.ids.isEmpty());
     }
 }
@@ -785,6 +858,12 @@ void DownloadPage::set_task_checked(qulonglong id, bool checked)
     if (!row_by_task_id_.contains(id) || checked_tasks_.contains(id) == checked) return;
     if (checked) checked_tasks_.insert(id);
     else checked_tasks_.remove(id);
+    // 列表与卡片共用 checked_tasks_：卡片勾选/取消时同步表格行复选框，
+    // 避免切到列表视图后视觉勾选与实际批量目标不一致。
+    const QSignalBlocker blocker(task_table_);
+    if (auto* item = task_table_->item(row_by_task_id_.value(id), kColFilename)) {
+        item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
+    }
     update_filters();
 }
 
@@ -830,6 +909,35 @@ bool DownloadPage::should_show(const falcon::daemon::rpc::TaskSnapshot& snapshot
     return false;
 }
 
+QString DownloadPage::filename_display_text(const TaskRecord& record,
+                                            bool compact) const
+{
+    const std::string failure = queue_policy::failure_summary(
+        record.error_text.toStdString(),
+        record.snapshot.downloaded_bytes > 0u &&
+            record.snapshot.total_bytes > record.snapshot.downloaded_bytes);
+    QString shown = QString::fromStdString(queue_policy::compact_label(
+        record.filename.toStdString(),
+        compact ? queue_policy::Density::Compact : queue_policy::Density::Comfortable,
+        34u));
+    if (!failure.empty() && view_mode_ == DownloadViewMode::Downloading) {
+        shown += QStringLiteral("\n") + QString::fromStdString(failure);
+    }
+    return shown;
+}
+
+QString DownloadPage::filename_tooltip_text(const TaskRecord& record) const
+{
+    const std::string failure = queue_policy::failure_summary(
+        record.error_text.toStdString(),
+        record.snapshot.downloaded_bytes > 0u &&
+            record.snapshot.total_bytes > record.snapshot.downloaded_bytes);
+    return record.filename + QStringLiteral("\n") + source_type(record.snapshot) +
+           QStringLiteral("\n") + QString::fromStdString(record.snapshot.url) +
+           (failure.empty() ? QString() : QStringLiteral("\n") +
+                                             QString::fromStdString(failure));
+}
+
 void DownloadPage::sync_task_row(const TaskRecord& record)
 {
     const qulonglong key = static_cast<qulonglong>(record.snapshot.id);
@@ -866,16 +974,19 @@ void DownloadPage::sync_task_row(const TaskRecord& record)
             it.value() += 1;
         }
     }
-    task_table_->setRowHeight(row, view_mode_ == DownloadViewMode::Completed ? 53 : 56);
+    const bool compact = queue_policy::prefer_compact_layout(
+        task_table_->viewport()->width(), row_density_);
+    task_table_->setRowHeight(row, row_height_for_current_density());
     row_by_task_id_.insert(key, row);
 
-    // 文件名
-    auto* name_item = new QTableWidgetItem(record.filename);
+    // 文件名（窄窗保留后缀；失败原因贴近文件名，来源放次级 tooltip）
+    auto* name_item = new QTableWidgetItem(filename_display_text(record, compact));
     if (view_mode_ == DownloadViewMode::Downloading) {
         name_item->setCheckState(checked_tasks_.contains(key) ? Qt::Checked : Qt::Unchecked);
         name_item->setFlags(name_item->flags() | Qt::ItemIsUserCheckable);
     }
     name_item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    name_item->setToolTip(filename_tooltip_text(record));
 
     name_item->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(key));
     task_table_->setItem(row, 0, name_item);
@@ -1090,8 +1201,10 @@ void DownloadPage::update_row_texts(int row, const TaskRecord& record)
     const int pct = qBound(0, qRound(snap.progress * 100.0), 100);
 
     if (auto* name_item = task_table_->item(row, 0)) {
-        name_item->setText(record.filename);
-        name_item->setToolTip(record.filename);
+        const bool compact = queue_policy::prefer_compact_layout(
+            task_table_->viewport()->width(), row_density_);
+        name_item->setText(filename_display_text(record, compact));
+        name_item->setToolTip(filename_tooltip_text(record));
     }
     if (auto* size_item = task_table_->item(row, 2)) {
         size_item->setText(view_mode_ == DownloadViewMode::Downloading

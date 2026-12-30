@@ -11,6 +11,7 @@
 #include "services/extraction_service.hpp"
 #include "services/task_order.hpp"
 #include "services/task_visibility.hpp"
+#include "services/download_queue_policy.hpp"
 #include "utils/icon_utils.hpp"
 #include "utils/elevation.hpp"
 #include "utils/status_style.hpp"
@@ -557,7 +558,10 @@ void DownloadPage::update_task_card(QWidget* card, const TaskRecord& record)
     check->setChecked(checked_tasks_.contains(snap.id));
     const auto suffix = QFileInfo(record.filename).suffix().left(4).toUpper();
     card->findChild<QLabel*>("cardExtension")->setText(suffix.isEmpty() ? tr("文件") : suffix);
-    static_cast<ui::ElidedLabel*>(card->findChild<QLabel*>("cardFileName"))->set_value(record.filename);
+    auto* name = static_cast<ui::ElidedLabel*>(card->findChild<QLabel*>("cardFileName"));
+    name->set_value(record.filename);
+    // 卡片与列表共用同一失败说明口径；详细错误贴近文件名，不只在状态角标里。
+    name->setToolTip(filename_tooltip_text(record));
     static_cast<ui::ElidedLabel*>(card->findChild<QLabel*>("cardVolume"))->set_value(volume_text(record));
 
     auto* progress = static_cast<ui::ProgressBar*>(card->findChild<QProgressBar*>());
@@ -584,8 +588,15 @@ void DownloadPage::update_task_card(QWidget* card, const TaskRecord& record)
         status->style()->unpolish(status);
         status->style()->polish(status);
     }
-    status->setText(remaining.isEmpty() ? status_text(record) : remaining);
-    status->setToolTip(record.error_text);
+    const std::string failure = queue_policy::failure_summary(
+        record.error_text.toStdString(),
+        snap.downloaded_bytes > 0u && snap.total_bytes > snap.downloaded_bytes);
+    status->setText(remaining.isEmpty()
+                        ? (failure.empty() ? status_text(record)
+                                           : QString::fromStdString(failure))
+                        : remaining);
+    status->setToolTip(failure.empty() ? record.error_text
+                                       : QString::fromStdString(failure));
     if (auto* button = card->findChild<QPushButton*>("taskToggle")) {
         button->setVisible(active || snap.status == falcon::TaskStatus::Paused ||
                            snap.status == falcon::TaskStatus::Failed);

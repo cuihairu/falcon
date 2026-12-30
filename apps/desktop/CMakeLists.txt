@@ -124,6 +124,7 @@ set(SOURCES
     src/services/localsend_transfer_service.cpp
     src/services/download_request_service.cpp
     src/services/download_request_options.cpp
+    src/services/download_queue_policy.cpp
     src/services/device_transfer_service.cpp
     src/services/update_checker.cpp
     src/services/account_client.cpp

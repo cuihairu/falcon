@@ -25,6 +25,7 @@
 
 #include <rpc/rpc_snapshots.hpp>
 #include "services/device_transfer_types.hpp"
+#include "services/download_queue_policy.hpp"
 
 #include <functional>
 #include <vector>
@@ -72,6 +73,12 @@ class DownloadPage : public QWidget
 public:
     explicit DownloadPage(QWidget* parent = nullptr);
     ~DownloadPage() override;
+
+    /// UI-UX-001 list density toggle (comfortable / compact for narrow windows).
+    void set_row_density(queue_policy::Density density);
+    [[nodiscard]] queue_policy::Density row_density() const noexcept {
+        return row_density_;
+    }
 
     /// 全量替换任务快照并刷新显示（DownloadService 每个轮询周期调用）
     void update_tasks(const std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks);
@@ -383,6 +390,8 @@ private:
     QWidget* state_bar_ = nullptr;
     QButtonGroup* state_buttons_ = nullptr;
     QPushButton* select_tasks_ = nullptr;
+    QPushButton* density_button_ = nullptr;
+    queue_policy::Density row_density_ = queue_policy::Density::Comfortable;
     QSet<qulonglong> checked_tasks_;
     void update_filters();
     void set_task_checked(qulonglong id, bool checked);
@@ -395,6 +404,9 @@ private:
     };
     QList<BatchAction> batch_actions_;
     void run_batch(Batch action);
+    QString filename_display_text(const TaskRecord& record, bool compact) const;
+    QString filename_tooltip_text(const TaskRecord& record) const;
+    int row_height_for_current_density() const;
     QWidget* task_actions(const TaskRecord& record, QWidget* parent);
     void show_source(qulonglong id, const QPoint& position);
     void show_task_menu(qulonglong id, const QPoint& position);
