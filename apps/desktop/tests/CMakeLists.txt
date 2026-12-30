@@ -22,6 +22,7 @@ add_executable(falcon_desktop_backend_tests
     download_backend_test.cpp
     trash_store_test.cpp
     search_engine_catalog_test.cpp
+    resource_site_policy_test.cpp
     download_service_test.cpp
     ../src/services/download_backend.cpp
     ../src/services/download_service.cpp
@@ -663,6 +664,46 @@ target_compile_features(falcon_desktop_ai_mcp_settings_tests PRIVATE cxx_std_17)
 
 gtest_discover_tests(falcon_desktop_ai_mcp_settings_tests
     DISCOVERY_TIMEOUT 30
+)
+
+# UI-UX-002 资源站与资源搜索回归：设置页四态摘要、启停自动保存、
+# 写失败回滚与重试、读失败保留原文件、候选模板确认与发现页返回同步。
+add_executable(falcon_desktop_resource_site_tests
+    resource_site_settings_test.cpp
+)
+
+target_link_libraries(falcon_desktop_resource_site_tests
+    PRIVATE
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Widgets
+        Qt6::Network
+        Qt6::Concurrent
+        Qt6::Svg
+        GTest::gtest
+        Threads::Threads
+        falcon_desktop_window_lib
+        OpenSSL::Crypto
+        Qt6Keychain::Qt6Keychain
+)
+if(WIN32)
+    target_link_libraries(falcon_desktop_resource_site_tests PRIVATE dwmapi)
+endif()
+
+target_compile_definitions(falcon_desktop_resource_site_tests PRIVATE
+    FALCON_DESKTOP_TESTING=1)
+
+target_include_directories(falcon_desktop_resource_site_tests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/..
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+
+target_compile_features(falcon_desktop_resource_site_tests PRIVATE cxx_std_17)
+
+gtest_discover_tests(falcon_desktop_resource_site_tests
+    DISCOVERY_TIMEOUT 30
+    PROPERTIES LABELS UI-UX-002
 )
 
 # 「发送到其他设备」目标设备选择回归测试（QApplication 级，todo UI-D2D-001）：

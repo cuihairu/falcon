@@ -54,6 +54,8 @@ public:
     static constexpr int kResultLeechersColumn = 5;
     static constexpr int kResultActionColumn = 6;
 protected:
+    // 返回本页时同步 engines.json 摘要、展开列表与搜索入口
+    void showEvent(QShowEvent* event) override;
     // 引擎卡网格按页宽自适应（原型 auto-fill），宽度变化时重排
     void resizeEvent(QResizeEvent* event) override;
 

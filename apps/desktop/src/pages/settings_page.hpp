@@ -9,7 +9,10 @@
 
 #include <QWidget>
 
+#include <functional>
 #include <string>
+#include <vector>
+#include "services/resource_site_policy.hpp"
 #include <QCheckBox>
 #include <QDoubleSpinBox>
 #include <QSpinBox>
@@ -45,6 +48,10 @@ public:
     ~SettingsPage() override = default;
 
     void show_search_engines();
+    /// UI-UX-002: inject candidate site templates (purpose + destination);
+    /// production ships none by default so no third-party site is bundled.
+    void set_candidate_sites(
+        const std::vector<resource_site_policy::CandidateSite>& candidates);
     /// Jump to the Connection category (UIP-004)
     void show_connection_settings();
     /// Jump to the Appearance category and focus the status position segmented control (UIP-005)
@@ -343,6 +350,13 @@ private:
     QWidget* create_search_engines_section_widget();
     /// 重读 engines.json 重建引擎行（增删改后的单点刷新；勾选态以磁盘为准）
     void rebuild_search_engine_rows();
+    void set_resource_site_feedback(const QString& text,
+                                    bool allow_retry = false,
+                                    std::function<void()> retry = {});
+    void refresh_resource_site_summary(bool loaded,
+                                       const std::vector<CatalogEngine>& engines);
+    QWidget* create_search_engine_rules_host();
+    void rebuild_candidate_site_rows();
     void on_edit_search_engine(const QString& name);
     void on_delete_search_engine(const QString& name);
     void on_add_search_engine();
@@ -367,6 +381,14 @@ private:
 
     // 资源搜索引擎行容器（engines.json 的只读投影 + 增删改入口）
     QWidget* search_engine_rows_host_ = nullptr;
+    QLabel* resource_site_summary_ = nullptr;
+    QLabel* resource_site_summary_detail_ = nullptr;
+    QLabel* resource_site_feedback_ = nullptr;
+    QPushButton* resource_site_retry_ = nullptr;
+    QWidget* resource_site_advanced_ = nullptr;
+    QWidget* candidate_site_rows_host_ = nullptr;
+    std::vector<resource_site_policy::CandidateSite> candidate_sites_;
+    std::function<void()> resource_site_retry_action_;
     std::string search_config_path_;
 
     // Clipboard settings

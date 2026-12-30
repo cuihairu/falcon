@@ -215,6 +215,8 @@ endif()
 add_library(falcon_desktop_common_services STATIC
     src/services/search_engine_catalog.cpp
     src/services/search_engine_catalog.hpp
+    src/services/resource_site_policy.cpp
+    src/services/resource_site_policy.hpp
     src/services/task_order.cpp
     src/services/task_order.hpp
 )

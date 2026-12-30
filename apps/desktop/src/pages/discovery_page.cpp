@@ -7,6 +7,7 @@
  */
 
 #include "discovery_page.hpp"
+#include "services/resource_site_policy.hpp"
 #include "services/search_engine_catalog.hpp"
 #include "services/search_service.hpp"
 #include "utils/icon_utils.hpp"
@@ -479,6 +480,13 @@ QWidget* DiscoveryPage::make_segmented(QComboBox* model, const QStringList& labe
     return container;
 }
 
+void DiscoveryPage::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    // 从设置页返回时同步摘要、展开列表与搜索入口；关键词与筛选条件保持在控件中。
+    refresh_engines_section();
+}
+
 void DiscoveryPage::resizeEvent(QResizeEvent* event)
 {
     QWidget::resizeEvent(event);
@@ -697,15 +705,22 @@ void DiscoveryPage::refresh_engines_section()
     SearchEngineCatalog catalog;
     const bool loaded = catalog.load();
     const auto& all = catalog.engines();
-    int enabled = 0;
-    for (const auto& engine : all) {
-        if (engine.enabled) ++enabled;
-    }
-    // 摘要行副标题：原型「5 个站点 · 搜索时并发请求」
+    const auto summary = resource_site_policy::make_summary(loaded, all);
+    // 摘要行副标题与设置页、原型四态口径统一；部分启用沿用既有摘要文案
     if (engines_subtitle_) {
-        engines_subtitle_->setText(loaded
-            ? tr("%1 个站点 · 搜索时并发请求").arg(enabled)
-            : tr("配置不可读"));
+        engines_subtitle_->setText(
+            summary.state == resource_site_policy::ConfigState::PartialEnabled
+                ? tr("%1 个站点 · 搜索时并发请求").arg(summary.enabled)
+                : QString::fromStdString(summary.title));
+    }
+    // 搜索入口与摘要同步：无启用站点或读取失败时禁用搜索按钮并解释原因
+    if (search_button_) {
+        const bool searchable =
+            summary.state == resource_site_policy::ConfigState::PartialEnabled;
+        search_button_->setEnabled(searchable);
+        search_button_->setToolTip(
+            searchable ? tr("向已启用的资源站发起搜索")
+                       : QString::fromStdString(summary.detail));
     }
 
     // 清空网格
@@ -718,10 +733,13 @@ void DiscoveryPage::refresh_engines_section()
     }
     engines_grid_columns_ = 0;
 
-    if (!loaded || enabled == 0) {
+    if (!loaded || summary.enabled == 0) {
         if (engines_grid_) engines_grid_->hide();
         if (engines_empty_) {
-            engines_empty_->setText(tr("未启用任何资源站。请在设置页「资源站」页签添加并启用搜索引擎。"));
+            engines_empty_->setText(
+                QString::fromStdString(summary.title) + QStringLiteral("\n") +
+                QString::fromStdString(summary.action_label) +
+                QStringLiteral("：") + QString::fromStdString(summary.detail));
             engines_empty_->show();
         }
         return;

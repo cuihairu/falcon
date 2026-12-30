@@ -36,7 +36,6 @@
 
 [Qt 桌面体验改进与验收](docs/design/ui-next/qt-ux-plan.zh.md) · [交互原型](docs/design/ui-next/index.html)。先验证原型，再迁移 Qt 并记录验收证据。参见[已完成空状态](docs/design/ui-next/index.html?screen=completed&empty=1)、[Linux 桌面](docs/design/ui-next/linux-desktop.html)、[OpenWrt LuCI](docs/design/ui-next/openwrt.html) 和[飞牛 fnOS](docs/design/ui-next/fnos.html) 的交互演示。
 
-- [ ] UI-UX-002 [P1] [资源站与资源搜索](docs/design/ui-next/qt-ux-plan.zh.md#ui-ux-002)。同步启停开关、统计与保存反馈，区分空配置、全关闭和读取失败。
 - [ ] UI-UX-003 [P1] [完成后找文件](docs/design/ui-next/qt-ux-plan.zh.md#ui-ux-003)。统一文件定位入口，支持压缩包和镜像分类。
 - [ ] UI-UX-004 [P1] [偏好设置、网络与 MCP](docs/design/ui-next/qt-ux-plan.zh.md#ui-ux-004)。按需展开字段，打通服务配置与模板复制流程。
 - [ ] UI-UX-005 [P2] [新建下载和文件详情](docs/design/ui-next/qt-ux-plan.zh.md#ui-ux-005)。统一高级选项与任务进度摘要。
