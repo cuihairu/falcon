@@ -107,6 +107,20 @@ gtest_discover_tests(falcon_desktop_backend_tests
                ENVIRONMENT "FALCON_PLUGIN_DIR=${CMAKE_BINARY_DIR}/falcon/plugins"
 )
 
+# UI-UX-008 Qt-free 上传空态策略单测
+add_executable(falcon_desktop_upload_policy_tests
+    upload_empty_policy_test.cpp
+)
+target_link_libraries(falcon_desktop_upload_policy_tests
+    PRIVATE falcon_desktop_common_services GTest::gtest_main Threads::Threads)
+target_include_directories(falcon_desktop_upload_policy_tests
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+target_compile_features(falcon_desktop_upload_policy_tests PRIVATE cxx_std_17)
+gtest_discover_tests(falcon_desktop_upload_policy_tests
+    DISCOVERY_TIMEOUT 30
+    PROPERTIES LABELS UI-UX-008
+)
+
 # UrlDetector 测试：网盘识别规则唯一事实源在 drives 层 CloudLinkDetector，
 # 本 target 钉住迁移后的 UI 侧行为（识别/优先级/文件名格式/展示名目录）。
 # deep_link：falcon:// 深链参数解码（FullyDecoded 回归，LINK-007）。
@@ -811,6 +825,45 @@ target_compile_features(falcon_desktop_settings_navigation_tests PRIVATE cxx_std
 gtest_discover_tests(falcon_desktop_settings_navigation_tests
     DISCOVERY_TIMEOUT 30
     PROPERTIES LABELS UI-UX-004
+)
+
+# UI-UX-008 上传任务与上传历史空状态回归
+add_executable(falcon_desktop_upload_empty_tests
+    upload_empty_page_test.cpp
+)
+
+target_link_libraries(falcon_desktop_upload_empty_tests
+    PRIVATE
+        Qt6::Core
+        Qt6::Gui
+        Qt6::Widgets
+        Qt6::Network
+        Qt6::Concurrent
+        Qt6::Svg
+        GTest::gtest
+        Threads::Threads
+        falcon_desktop_window_lib
+        OpenSSL::Crypto
+        Qt6Keychain::Qt6Keychain
+)
+if(WIN32)
+    target_link_libraries(falcon_desktop_upload_empty_tests PRIVATE dwmapi)
+endif()
+
+target_compile_definitions(falcon_desktop_upload_empty_tests PRIVATE
+    FALCON_DESKTOP_TESTING=1)
+
+target_include_directories(falcon_desktop_upload_empty_tests
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/..
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+
+target_compile_features(falcon_desktop_upload_empty_tests PRIVATE cxx_std_17)
+
+gtest_discover_tests(falcon_desktop_upload_empty_tests
+    DISCOVERY_TIMEOUT 30
+    PROPERTIES LABELS UI-UX-008
 )
 
 # 「发送到其他设备」目标设备选择回归测试（QApplication 级，todo UI-D2D-001）：

@@ -38,7 +38,6 @@
 
 - [ ] UI-UX-005 [P2] [新建下载和文件详情](docs/design/ui-next/qt-ux-plan.zh.md#ui-ux-005)。统一高级选项与任务进度摘要。
 - [ ] UI-UX-006 [P2] [视觉规范与跨页验收](docs/design/ui-next/qt-ux-plan.zh.md#ui-ux-006)。核对不同主题、窗口尺寸、缩放和键盘焦点。
-- [ ] UI-UX-008 [P2] [上传任务与上传历史空状态](docs/design/ui-next/index.html?screen=uploading&empty=1)。原型 `698e4df0` 区分空队列与筛选无结果，空上传队列提供「选择文件做种」并从已完成 BT 文件中选择后进入「等待连接」，停止最后任务后可进入上传历史；Qt `UploadPage` 目前仅有文字提示，缺直达做种入口与历史空态引导。
 - [ ] UI-UX-009 [P2] [Linux 桌面托盘布局与无托盘退出确认](docs/design/ui-next/linux-desktop.html)。原型 `22e5fc0b` 覆盖 8 种桌面（GNOME/KDE/XFCE/MATE/Cinnamon/Plasma/LXQt/Ubuntu）的状态图标与菜单布局，并在无系统托盘时给出退出确认；需核对 `main_window_runtime.cpp` 托盘与关闭事件，实机验收依赖 Linux 图形会话。
 - [ ] UI-UX-010 [P2] [OpenWrt LuCI 与飞牛 fnOS 设备控制台对齐](docs/design/ui-next/openwrt.html) / [fnOS](docs/design/ui-next/fnos.html)。原型 `22e5fc0b`、`79236f7d` 将 OpenWrt 服务设置按 11 个 UCI 字段分三组并补运行日志筛选、RPC 失败与空队列场景，fnOS 拆为下载任务、历史记录、文件浏览、设备配对、Docker Compose 首次部署与断线重连/空队列；Qt `NasWebPage` 与 `web_console_assets.cpp` 仍是旧两屏控制台，且原型未发起真实 RPC，迁移须区分真实链路与演示。
 

@@ -6,7 +6,12 @@
 
 #include <QComboBox>
 #include <QDateTime>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QListWidget>
+#include <QPushButton>
 #include <QSettings>
+#include <QVBoxLayout>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFileInfo>
@@ -107,16 +112,22 @@ UploadPage::UploadPage(bool history, QWidget* parent)
     layout->addLayout(header);
     labels_ = history ? QStringList{tr("全部"), "BT", "P2SP"}
                       : QStringList{tr("全部"), tr("正在上传"), tr("等待连接"), tr("已暂停"), tr("失败")};
+    filter_bar_ = new QWidget(this);
+    filter_bar_->setObjectName("uploadFilterBar");
+    auto* bar_layout = new QVBoxLayout(filter_bar_);
+    bar_layout->setContentsMargins(0, 0, 0, 0);
+    bar_layout->setSpacing(8);
+    layout->addWidget(filter_bar_);
     auto* filters = new QHBoxLayout;
     tabs_ = new QButtonGroup(this);
     filters->addWidget(ui::tabs(tabs_, labels_, this, history));
     connect(tabs_, &QButtonGroup::idClicked, this, &UploadPage::refresh);
     filters->addStretch();
-    layout->addLayout(filters);
+    bar_layout->addLayout(filters);
     if (!history) {
         filters = new QHBoxLayout;
         filters->setSpacing(8);
-        layout->addLayout(filters);
+        bar_layout->addLayout(filters);
         filters->addWidget(ui::label(tr("类型"), this));
         kind_ = new QComboBox(this);
         kind_->setObjectName("workspaceCombo");
@@ -172,14 +183,46 @@ UploadPage::UploadPage(bool history, QWidget* parent)
         }
     });
     layout->addWidget(table_, 1);
-    empty_ = ui::label({}, this, "workspaceEmpty");
-    empty_->setAlignment(Qt::AlignCenter);
-    empty_->setWordWrap(true);
+    // UI-UX-008: 空队列与筛选无结果分开呈现，空上传队列直达做种候选与上传历史
+    empty_ = new QWidget(this);
+    empty_->setObjectName("uploadEmptyState");
+    auto* empty_layout = new QVBoxLayout(empty_);
+    empty_layout->setAlignment(Qt::AlignCenter);
+    empty_layout->setSpacing(10);
+    empty_title_ = ui::label({}, empty_, "workspaceStrong");
+    empty_title_->setObjectName("uploadEmptyTitle");
+    empty_title_->setAlignment(Qt::AlignCenter);
+    empty_detail_ = ui::label({}, empty_, "workspaceMeta");
+    empty_detail_->setObjectName("uploadEmptyDetail");
+    empty_detail_->setAlignment(Qt::AlignCenter);
+    empty_detail_->setWordWrap(true);
+    auto* empty_actions = new QHBoxLayout;
+    empty_actions->setAlignment(Qt::AlignCenter);
+    empty_primary_ = ui::button({}, empty_, "primaryButton");
+    empty_primary_->setObjectName("uploadEmptyPrimary");
+    empty_secondary_ = ui::button({}, empty_, "quietAction");
+    empty_secondary_->setObjectName("uploadEmptySecondary");
+    empty_actions->addWidget(empty_primary_);
+    empty_actions->addWidget(empty_secondary_);
+    empty_layout->addWidget(empty_title_);
+    empty_layout->addWidget(empty_detail_);
+    empty_layout->addLayout(empty_actions);
     empty_->setMinimumHeight(188);
     empty_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     layout->addWidget(empty_, 1);
+    connect(empty_primary_, &QPushButton::clicked,
+            this, &UploadPage::on_empty_primary_clicked);
+    connect(empty_secondary_, &QPushButton::clicked, this, [this] {
+        if (history_) emit show_uploads_requested();
+        else emit show_history_requested();
+    });
     layout->addStretch(0);
     refresh();
+}
+
+void UploadPage::set_seed_candidates(const std::vector<Snapshot>& all_tasks)
+{
+    seed_candidates_ = all_tasks;
 }
 
 void UploadPage::set_seed_ratio_target(double target)
@@ -312,9 +355,59 @@ void UploadPage::refresh()
     empty_->setVisible(row == 0);
     const bool filtered = !search.isEmpty() || filter != All ||
                           (kind_ && (kind_->currentIndex() || protocol_->currentIndex()));
-    empty_->setText(filtered ? tr("没有匹配的资源，试试其他筛选条件。")
-             : history_ ? tr("还没有上传记录。做种结束后，可以在这里查看上传量和结束原因。")
-                        : tr("暂无上传任务。下载时向其他节点上传或完成后做种的资源会显示在这里。"));
+    const auto empty_state = upload_empty_policy::make_state(history_, filtered);
+    filter_bar_->setVisible(empty_state.show_filters);
+    empty_title_->setText(QString::fromStdString(empty_state.title));
+    empty_detail_->setText(QString::fromStdString(empty_state.detail));
+    empty_primary_->setText(QString::fromStdString(empty_state.primary_action));
+    empty_primary_->setVisible(empty_state.show_primary);
+    empty_secondary_->setText(QString::fromStdString(empty_state.secondary_action));
+    empty_secondary_->setVisible(empty_state.show_secondary);
+}
+
+void UploadPage::on_empty_primary_clicked()
+{
+    if (history_) {
+        emit show_uploads_requested();
+        return;
+    }
+    const auto& source = seed_candidates_.empty() ? tasks_ : seed_candidates_;
+    std::vector<const Snapshot*> candidates;
+    for (const auto& task : source) {
+        if (upload_empty_policy::is_bt_seed_candidate(
+                task.url, task.status == falcon::TaskStatus::Completed,
+                task.seed_total_size > 0u)) {
+            candidates.push_back(&task);
+        }
+    }
+    QDialog dialog(this, Qt::Dialog | Qt::WindowCloseButtonHint);
+    dialog.setWindowTitle(tr("选择文件做种"));
+    auto* box = new QVBoxLayout(&dialog);
+    box->addWidget(ui::label(
+        tr("从已完成的 BT 任务中选择文件。生产引擎在下载完成后按做种策略自动启动做种，"
+           "不伪造「等待连接」状态。"), &dialog));
+    auto* list = new QListWidget(&dialog);
+    list->setObjectName("seedCandidateList");
+    for (const auto* task : candidates) {
+        auto* item = new QListWidgetItem(filename(*task), list);
+        item->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(task->id));
+    }
+    box->addWidget(list, 1);
+    auto* hint = ui::label(
+        candidates.empty() ? tr("当前没有可重新做种的已完成 BT 任务。") : QString(),
+        &dialog, "workspaceMeta");
+    hint->setObjectName("seedCandidateHint");
+    hint->setWordWrap(true);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
+    box->addWidget(hint);
+    box->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(list, &QListWidget::itemActivated, &dialog, [this, &dialog](QListWidgetItem* item) {
+        emit seed_requested(static_cast<falcon::TaskId>(item->data(Qt::UserRole).toULongLong()));
+        dialog.accept();
+    });
+    dialog.resize(460, 260);
+    dialog.exec();
 }
 
 void UploadPage::fill_row(int row, const Snapshot& t, bool new_row)

@@ -924,6 +924,9 @@ void MainWindow::on_tasks_refreshed(const std::vector<falcon::daemon::rpc::TaskS
     latest_task_snapshots_ = tasks;
     upload_page_->set_tasks(tasks);
     upload_history_page_->set_tasks(tasks);
+    // UI-UX-008: 空上传队列的「选择文件做种」候选来自全量已完成 BT 任务
+    upload_page_->set_seed_candidates(tasks);
+    upload_history_page_->set_seed_candidates(tasks);
     if (download_stats_page_) {
         download_stats_page_->set_tasks(tasks);
     }

@@ -9,7 +9,7 @@
 
 ## 总览
 
-- 44 屏中：✅ 32 · ⚠ 10 · ❌ 0 · 🔵 2（mcp-activity、AI 任务标记有意不做）；新增差异已登记为 `UI-UX-007`～`UI-UX-010`
+- 44 屏中：✅ 33 · ⚠ 9 · ❌ 0 · 🔵 2（mcp-activity、AI 任务标记有意不做）；`UI-UX-007`～`UI-UX-008` 已落地，剩余差异登记为 `UI-UX-009`～`UI-UX-010`
 - 首轮 4 处骨架级不一致（导航分组、顶栏入口、「此电脑」路由、我的资源页）**已全部落地**
 - Qt 独有多出：局域网资源页、DispatchTaskDialog、FilePreviewWidget、设置诊断卡
 
@@ -40,8 +40,8 @@
 
 | 屏 | 原型 | Qt 实现 | 状态 | 差异 |
 |---|---|---|---|---|
-| 35 | 上传任务 | `UploadPage(false)` | ⚠ | 原型新增空队列「选择文件做种」与「等待连接」，登记为 `UI-UX-008`。 |
-| 36 | 上传历史 | `UploadPage(true)` | ⚠ | 空历史引导与停止最后任务后的入口待对齐，登记为 `UI-UX-008`。 |
+| 35 | 上传任务 | `UploadPage(false)` + `upload_empty_policy` | ⚠ | `UI-UX-008` 已落地空队列「选择文件做种」（已完成 BT 候选）与「查看上传历史」；引擎无按需启动做种 RPC，不伪造「等待连接」，与原型仍有能力边界差异。 |
+| 36 | 上传历史 | `UploadPage(true)` + `upload_empty_policy` | ✅ | 空历史直达「查看上传任务」，停止最后做种任务后可进入（`UI-UX-008`）。 |
 | 37 | 分享管理 | `LibraryPage` route | ✅ | |
 | 17 | 隔空传送 | `AirdropPage` | ✅ | |
 | 18 | 分享组 | `ShareGroupsPage` | ✅ | |

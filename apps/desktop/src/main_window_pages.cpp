@@ -732,6 +732,15 @@ void MainWindow::create_pages()
         connect(page, &UploadPage::limit_requested, this, [this] { edit_rate_limit(true); });
         connect(page, &UploadPage::stop_requested, download_page_, &DownloadPage::stop_seeding_requested);
         connect(page, &UploadPage::details_requested, download_page_, &DownloadPage::file_details_requested);
+        connect(page, &UploadPage::show_history_requested, this,
+                [this] { open_workspace_page(QStringLiteral("upload-history")); });
+        connect(page, &UploadPage::show_uploads_requested, this,
+                [this] { open_workspace_page(QStringLiteral("uploading")); });
+        connect(page, &UploadPage::seed_requested, this, [this](falcon::TaskId) {
+            notify_user(tr("选择文件做种"),
+                        tr("生产引擎在下载完成后按做种策略自动启动做种；"
+                           "当前没有按需启动做种的 RPC，可在文件详情查看任务。"));
+        });
     }
 
     library_ = new LibraryPage(this);
