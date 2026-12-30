@@ -7,6 +7,7 @@
 
 #include "settings_page.hpp"
 #include "widgets/ui_components.hpp"
+#include <services/settings_navigation_policy.hpp>
 #include <QScrollBar>
 
 #include <QVBoxLayout>
@@ -18,8 +19,28 @@
 #include <QMessageBox>
 #include <QDir>
 #include <QSettings>
+#include <QSignalBlocker>
+#include <QSet>
+#include <QVector>
 
 namespace falcon::desktop {
+namespace {
+
+/// 设置行的控件由 add_settings_row 以 SettingsPage 为 QWidget 父对象创建，
+/// 但归属卡片布局；按布局树收集才能覆盖行标题与说明的内容搜索。
+template <typename T>
+void collect_layout_widgets(QLayout* layout, QList<T*>* out)
+{
+    if (!layout) return;
+    for (int i = 0; i < layout->count(); ++i) {
+        auto* item = layout->itemAt(i);
+        if (!item) continue;
+        if (auto* widget = qobject_cast<T*>(item->widget())) out->append(widget);
+        if (auto* child = item->layout()) collect_layout_widgets<T>(child, out);
+    }
+}
+
+} // namespace
 
 //==============================================================================
 // Constructor / Destructor
@@ -239,6 +260,41 @@ void SettingsPage::focus_status_position_buttons()
     }
 }
 
+QStringList SettingsPage::setting_groups() const
+{
+    QStringList out;
+    for (const auto& group : settings_navigation_policy::groups())
+        out << QString::fromStdString(group);
+    return out;
+}
+
+QStringList SettingsPage::setting_entries() const
+{
+    QStringList out;
+    for (const auto& entry : settings_navigation_policy::entries())
+        out << QString::fromStdString(entry.title);
+    return out;
+}
+
+bool SettingsPage::navigate_to_setting(const QString& query)
+{
+    settings_navigation_policy::Entry entry;
+    if (settings_navigation_policy::resolve(query.trimmed().toStdString(), &entry)) {
+        const auto title = QString::fromStdString(entry.title);
+        for (auto* button : findChildren<QPushButton*>("settingsCategory")) {
+            if (button->text() == title) {
+                button->click();
+                return true;
+            }
+        }
+    }
+    auto* search = findChild<QLineEdit*>("downloadFilter");
+    if (!search) return false;
+    search->setText(query.trimmed());
+    return !settings_navigation_policy::filter(query.trimmed().toStdString()).empty() ||
+           !search->text().isEmpty();
+}
+
 void SettingsPage::setup_ui()
 {
     auto* main_layout = new QVBoxLayout(this);
@@ -268,34 +324,59 @@ void SettingsPage::setup_ui()
     auto* scroll_layout = new QVBoxLayout(scroll_content);
     scroll_layout->setSpacing(14);
     scroll_layout->setContentsMargins(0, 0, 0, 0);
-    // ui-next 14 组顺序：外观 / 常规 / 悬浮速度窗 / 下载 / 播放 / 上传与做种 /
-    // 网络连接 / 浏览器与剪贴板 / 资源站 / 存储 / 通知 / AI 与 MCP / 高级 / 关于与更新
-    const QList<QPair<QString, QList<QWidget*>>> sections = {
-        {tr("外观"), {create_appearance_section_widget()}},
-        {tr("常规"), {create_general_section_widget()}},
-        {tr("功能开关"), {create_feature_flags_section_widget()}},
-        {tr("悬浮速度窗"), {create_float_widget_section_widget()}},
-        {tr("下载"), {create_download_section_widget(), create_completion_action_section_widget()}},
-        {tr("播放"), {create_playback_section_widget()}},
-        {tr("上传与做种"), {create_speed_limit_section_widget(), create_seeding_section_widget()}},
-        {tr("网络连接"), {create_connection_section_widget()}},
-        {tr("浏览器与剪贴板"), {create_clipboard_section_widget()}},
-        {tr("资源站"), {create_search_engines_section_widget()}},
-        {tr("存储"), {create_storage_paths_section_widget(), create_trash_section_widget()}},
-        {tr("通知"), {create_notification_section_widget()}},
-        {tr("AI 与 MCP"), {create_ai_mcp_section_widget()}},
-        {tr("高级"), {create_advanced_section_widget(), create_diagnostics_section_widget()}},
-        {tr("关于与更新"), {create_about_section_widget()}}
-    };
-    for (int i = 0; i < sections.size(); ++i) {
-        auto* button = ui::button(sections[i].first, rail, "settingsCategory");
+
+    // UI-UX-004: 六组、16 个入口由 settings_navigation_policy 统一索引；
+    // 「关于与更新」拆成「软件更新」和「关于 Falcon」两个独立入口。
+    const auto& entries = settings_navigation_policy::entries();
+    QVector<QList<QWidget*>> cards_by_entry(static_cast<int>(entries.size()));
+    QList<QLabel*> group_labels;
+    std::string last_group;
+    for (int i = 0; i < static_cast<int>(entries.size()); ++i) {
+        const auto& entry = entries[i];
+        const auto title = QString::fromStdString(entry.title);
+        if (entry.group != last_group) {
+            last_group = entry.group;
+            auto* header = ui::label(QString::fromStdString(entry.group), rail, "groupTitle");
+            header->setObjectName("settingsGroupLabel");
+            header->setProperty("settingGroup", QString::fromStdString(entry.group));
+            nav->addWidget(header);
+            group_labels << header;
+        }
+        auto* button = ui::button(title, rail, "settingsCategory");
         button->setCheckable(true);
+        button->setToolTip(QString::fromStdString(
+            settings_navigation_policy::display_label(entry)));
         group->addButton(button, i);
-        if (sections[i].first == tr("资源站")) engines_category_ = button;
-        if (sections[i].first == tr("网络连接")) connection_category_ = button;
-        if (sections[i].first == tr("外观")) appearance_category_ = button;
+        if (title == tr("资源站")) engines_category_ = button;
+        if (title == tr("网络连接")) connection_category_ = button;
+        if (title == tr("外观")) appearance_category_ = button;
         nav->addWidget(button);
-        for (auto* card : sections[i].second) scroll_layout->addWidget(card);
+
+        QList<QWidget*>& cards = cards_by_entry[i];
+        if (title == tr("外观")) cards << create_appearance_section_widget();
+        else if (title == tr("常规")) cards << create_general_section_widget();
+        else if (title == tr("悬浮速度窗")) cards << create_float_widget_section_widget();
+        else if (title == tr("下载")) cards << create_download_section_widget()
+                                           << create_completion_action_section_widget();
+        else if (title == tr("上传与做种")) cards << create_speed_limit_section_widget()
+                                                 << create_seeding_section_widget();
+        else if (title == tr("网络连接")) cards << create_connection_section_widget();
+        else if (title == tr("存储")) cards << create_storage_paths_section_widget()
+                                           << create_trash_section_widget();
+        else if (title == tr("播放")) cards << create_playback_section_widget();
+        else if (title == tr("资源站")) cards << create_search_engines_section_widget();
+        else if (title == tr("浏览器与剪贴板")) cards << create_clipboard_section_widget();
+        else if (title == tr("通知")) cards << create_notification_section_widget();
+        else if (title == tr("AI 与 MCP")) cards << create_ai_mcp_section_widget();
+        else if (title == tr("功能开关")) cards << create_feature_flags_section_widget();
+        else if (title == tr("高级")) cards << create_advanced_section_widget()
+                                           << create_diagnostics_section_widget();
+        else if (title == tr("软件更新")) cards << create_software_update_section_widget();
+        else if (title == tr("关于 Falcon")) cards << create_about_section_widget();
+        for (auto* card : cards) {
+            card->setProperty("settingEntry", title);
+            scroll_layout->addWidget(card);
+        }
     }
     nav->addStretch();
     scroll_layout->addStretch();
@@ -303,28 +384,60 @@ void SettingsPage::setup_ui()
     scroll_layout->insertWidget(0, empty);
     const auto filter = [=] {
         const auto term = search->text().trimmed();
+        QSet<QString> matched_titles;
+        if (!term.isEmpty()) {
+            for (const auto& entry : settings_navigation_policy::filter(term.toStdString()))
+                matched_titles.insert(QString::fromStdString(entry.title));
+        }
         bool any = false;
-        for (int i = 0; i < sections.size(); ++i) {
+        for (int i = 0; i < static_cast<int>(entries.size()); ++i) {
+            const auto title = QString::fromStdString(entries[i].title);
             bool match = false;
-            for (auto* card : sections[i].second) {
-                bool show = group->checkedId() == i;
-                if (!term.isEmpty()) {
-                    show = sections[i].first.contains(term, Qt::CaseInsensitive);
-                    for (auto* label : card->findChildren<QLabel*>())
-                        show |= label->text().contains(term, Qt::CaseInsensitive);
-                    for (auto* option : card->findChildren<QAbstractButton*>())
-                        show |= option->text().contains(term, Qt::CaseInsensitive);
+            if (term.isEmpty()) {
+                match = group->checkedId() == i;
+            } else {
+                match = matched_titles.contains(title);
+                if (!match) {
+                    QList<QLabel*> labels;
+                    QList<QAbstractButton*> options;
+                    for (auto* card : cards_by_entry[i]) {
+                        collect_layout_widgets<QLabel>(card->layout(), &labels);
+                        collect_layout_widgets<QAbstractButton>(card->layout(), &options);
+                    }
+                    for (auto* label : labels)
+                        match |= label->text().contains(term, Qt::CaseInsensitive);
+                    for (auto* option : options)
+                        match |= option->text().contains(term, Qt::CaseInsensitive);
                 }
-                card->setVisible(show);
-                match |= show;
+            }
+            for (auto* card : cards_by_entry[i]) {
+                card->setVisible(match);
+                any |= match;
             }
             group->button(i)->setVisible(term.isEmpty() || match);
-            any |= match;
+        }
+        for (auto* header : group_labels) {
+            bool visible = term.isEmpty();
+            if (!visible) {
+                const auto group_name = header->property("settingGroup").toString().toStdString();
+                for (int i = 0; i < static_cast<int>(entries.size()); ++i) {
+                    if (group->button(i)->isVisible() && entries[i].group == group_name) {
+                        visible = true;
+                        break;
+                    }
+                }
+            }
+            header->setVisible(visible);
         }
         empty->setVisible(!any);
         scroll_area->verticalScrollBar()->setValue(0);
     };
-    connect(group, &QButtonGroup::idClicked, this, [=] { search->clear(); filter(); });
+    connect(group, &QButtonGroup::idClicked, this, [=](int id) {
+        search->clear();
+        filter();
+        if (id >= 0 && id < cards_by_entry.size() && !cards_by_entry[id].isEmpty())
+            scroll_area->ensureWidgetVisible(cards_by_entry[id].first());
+    });
     connect(search, &QLineEdit::textChanged, this, filter);
     group->button(0)->setChecked(true);
     filter();

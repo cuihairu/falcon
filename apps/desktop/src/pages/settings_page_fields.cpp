@@ -259,6 +259,7 @@ void SettingsPage::set_check_updates_on_startup_enabled(bool enabled)
 {
     if (check_updates_on_startup_checkbox_) {
         check_updates_on_startup_checkbox_->setChecked(enabled);
+        sync_update_interval_enabled();
     }
 }
 

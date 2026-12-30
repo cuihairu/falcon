@@ -57,6 +57,12 @@ public:
     /// Jump to the Appearance category and focus the status position segmented control (UIP-005)
     void show_appearance_settings();
     void focus_status_position_buttons();
+    /// UI-UX-004: six groups / 16 entries with search and direct navigation
+    QStringList setting_groups() const;
+    QStringList setting_entries() const;
+    bool navigate_to_setting(const QString& query);
+    QString about_version_text() const;
+    bool copy_about_version_info();
     void set_clipboard_monitoring_enabled(bool enabled);
     void set_clipboard_detection_delay(int delay_ms);
     void set_cross_device_feature_enabled(bool enabled);
@@ -368,7 +374,9 @@ private:
     QWidget* create_notification_section_widget();
     QWidget* create_float_widget_section_widget();
     QWidget* create_appearance_section_widget();
+    QWidget* create_software_update_section_widget();
     QWidget* create_about_section_widget();
+    void sync_update_interval_enabled();
     QWidget* create_diagnostics_section_widget();
     /// ui-next 独立组：播放 / 高级
     QWidget* create_playback_section_widget();
@@ -425,6 +433,8 @@ private:
     QLineEdit* mcp_secret_echo_ = nullptr;
     QComboBox* mcp_client_combo_ = nullptr;
     ui::McpConfigPreview* mcp_config_preview_ = nullptr;
+    QLabel* mcp_template_label_ = nullptr;
+    QPushButton* mcp_goto_network_button_ = nullptr;
     QPushButton* mcp_test_button_ = nullptr;
     QLabel* mcp_test_result_ = nullptr;
     /// 由 daemon RPC URL 推导 MCP 端点（去 /jsonrpc 尾，接 /mcp）
@@ -512,13 +522,15 @@ private:
     QSpinBox* diagnostics_capacity_spin_ = nullptr;
     QTableWidget* diagnostics_table_ = nullptr;
 
-    // About & update settings
+    // Software update & About Falcon (UI-UX-004: split into two entries)
     QPushButton* check_updates_button_;
     QLabel* update_result_label_;
     QCheckBox* check_updates_on_startup_checkbox_;
     QComboBox* update_channel_combo_;
     QComboBox* update_interval_combo_;
     UpdateChecker* update_checker_;
+    QLabel* about_version_text_ = nullptr;
+    QLabel* about_copy_feedback_ = nullptr;
 
     // Action buttons
     QPushButton* apply_button_;

@@ -9,21 +9,28 @@
 
 #include "services/extraction_service.hpp"
 #include "services/update_checker.hpp"
+#include "services/about_version_policy.hpp"
 #include "utils/theme_manager.hpp"
 #include "widgets/ui_components.hpp"
 
+#include <falcon/version.hpp>
 #include <QButtonGroup>
+#include <QClipboard>
+#include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QFrame>
 #include <QGroupBox>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLocale>
 #include <QPainter>
 #include <QPushButton>
 #include <QSettings>
+#include <QSysInfo>
 #include <QValidator>
 #include <QVBoxLayout>
 
@@ -548,6 +555,21 @@ QWidget* SettingsPage::create_connection_section_widget()
     daemon_secret_edit_->setPlaceholderText(tr("token 密钥（可选）"));
     daemon_secret.row->addWidget(daemon_secret_edit_, 1);
 
+    // UI-UX-004: MCP 前置条件未满足时的返回入口
+    auto* mcp_return = new QPushButton(tr("返回 AI 与 MCP"), this);
+    mcp_return->setObjectName("networkGoAiMcp");
+    mcp_return->setCursor(Qt::PointingHandCursor);
+    connect(mcp_return, &QPushButton::clicked, this, [this] {
+        navigate_to_setting(QStringLiteral("AI 与 MCP"));
+    });
+    auto* mcp_return_row = new QHBoxLayout;
+    mcp_return_row->addStretch(1);
+    mcp_return_row->addWidget(mcp_return);
+    layout->addLayout(mcp_return_row);
+    connect(daemon_enabled_checkbox_, &QCheckBox::toggled, this,
+            [mcp_return](bool on) { mcp_return->setVisible(!on); });
+    mcp_return->setVisible(!daemon_enabled_checkbox_->isChecked());
+
     // ---- 全局代理（ui-next：不使用 / 系统代理 / 手动配置） ----
     // 硬规则：局域网发现与 daemon RPC 始终直连；UDP tracker / DHT 不走
     // HTTP 代理，BT 代理需 SOCKS5。应用层代理由 MainWindow 立即重建。
@@ -918,15 +940,25 @@ QWidget* SettingsPage::create_float_widget_section_widget()
     return group;
 }
 
-QWidget* SettingsPage::create_about_section_widget()
+void SettingsPage::sync_update_interval_enabled()
 {
-    auto* group = new QGroupBox(tr("关于与更新"), this);
+    const bool auto_on = check_updates_on_startup_checkbox_ &&
+                         check_updates_on_startup_checkbox_->isChecked();
+    if (update_interval_combo_) update_interval_combo_->setEnabled(auto_on);
+    if (check_updates_button_ && update_checker_ && !update_checker_->checking())
+        check_updates_button_->setEnabled(true);
+}
+
+QWidget* SettingsPage::create_software_update_section_widget()
+{
+    auto* group = new QGroupBox(tr("软件更新"), this);
+    group->setObjectName("softwareUpdateSection");
 
     auto* layout = new QVBoxLayout(group);
     layout->setSpacing(0);
     layout->setContentsMargins(16, 8, 16, 16);
 
-    // 版本行：当前版本 + 检查按钮
+    // 版本行：当前版本 + 手动检查按钮
     auto version = add_settings_row(this, layout, tr("当前版本"),
                                     UpdateChecker::current_version());
     check_updates_button_ = new QPushButton(tr("检查更新"), this);
@@ -936,7 +968,7 @@ QWidget* SettingsPage::create_about_section_widget()
 
     // 检查结果（链接跳 GitHub 发布页——无自更新，aria2 同姿态）
     update_result_label_ = new QLabel(tr("尚未检查更新。"), this);
-    update_result_label_->setObjectName("cardInfoLabel");
+    update_result_label_->setObjectName("updateResult");
     update_result_label_->setWordWrap(true);
     update_result_label_->setTextInteractionFlags(Qt::TextBrowserInteraction);
     update_result_label_->setOpenExternalLinks(true);
@@ -948,16 +980,24 @@ QWidget* SettingsPage::create_about_section_widget()
 
     auto channel = add_settings_row(this, layout, tr("更新渠道"));
     update_channel_combo_ = new QComboBox(this);
+    update_channel_combo_->setObjectName("updateChannel");
     update_channel_combo_->addItem(tr("稳定版（Release）"), 0);
     update_channel_combo_->addItem(tr("开发版（每日构建）"), 1);
     channel.row->addWidget(update_channel_combo_);
 
     auto interval = add_settings_row(this, layout, tr("检测周期"));
     update_interval_combo_ = new QComboBox(this);
+    update_interval_combo_->setObjectName("updateInterval");
     update_interval_combo_->addItem(tr("每天"), 1);
     update_interval_combo_->addItem(tr("每 3 天"), 3);
     update_interval_combo_->addItem(tr("每 7 天"), 7);
     interval.row->addWidget(update_interval_combo_);
+
+    auto* interval_note = new QLabel(
+        tr("关闭自动检查后检测周期不可修改，仍可随时手动检查。"), this);
+    interval_note->setObjectName("cardInfoLabel");
+    interval_note->setWordWrap(true);
+    layout->addWidget(interval_note);
 
     layout->addSpacing(16);
 
@@ -968,6 +1008,10 @@ QWidget* SettingsPage::create_about_section_widget()
 
     // 页面内自持一个检查器（MainWindow 另持一个做启动静默检查）
     update_checker_ = new UpdateChecker(this);
+    connect(check_updates_on_startup_checkbox_, &QCheckBox::toggled,
+            this, &SettingsPage::sync_update_interval_enabled);
+    connect(update_channel_combo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, [this](int) { update_result_label_->setText(tr("尚未检查更新。")); });
     connect(check_updates_button_, &QPushButton::clicked, this, [this]() {
         if (update_checker_->checking()) {
             return;
@@ -997,8 +1041,83 @@ QWidget* SettingsPage::create_about_section_widget()
         check_updates_button_->setText(tr("检查更新"));
         update_result_label_->setText(tr("检查失败：%1").arg(reason));
     });
+    sync_update_interval_enabled();
 
     return group;
+}
+
+QWidget* SettingsPage::create_about_section_widget()
+{
+    auto* group = new QGroupBox(tr("关于 Falcon"), this);
+    group->setObjectName("aboutSection");
+
+    auto* layout = new QVBoxLayout(group);
+    layout->setSpacing(0);
+    layout->setContentsMargins(16, 8, 16, 16);
+
+    about_version_policy::VersionInfo info;
+    const auto app_version = QCoreApplication::applicationVersion().trimmed();
+    info.desktop_version = (app_version.isEmpty() ? UpdateChecker::current_version()
+                                                  : app_version).toStdString();
+    info.build_version = UpdateChecker::current_version().toStdString();
+#ifdef FALCON_BUILD_DATE
+    info.build_date = QStringLiteral(FALCON_BUILD_DATE).toStdString();
+#endif
+    info.build_commit = UpdateChecker::build_commit().toStdString();
+    info.platform = (QSysInfo::prettyProductName() + QStringLiteral(" / ") +
+                     QGuiApplication::platformName()).toStdString();
+    info.core_version = QString::fromLatin1(falcon::VERSION_STRING).toStdString();
+    info.qt_compiled_version = QString::fromLatin1(QT_VERSION_STR).toStdString();
+    info.qt_runtime_version = QString::fromLatin1(qVersion()).toStdString();
+    info.timezone = QDateTime::currentDateTime().timeZone().id().toStdString();
+
+    about_version_text_ = new QLabel(
+        QString::fromStdString(about_version_policy::format_version_info(info)), group);
+    about_version_text_->setObjectName("aboutVersionText");
+    about_version_text_->setWordWrap(true);
+    about_version_text_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->addWidget(about_version_text_);
+
+    auto* actions = new QHBoxLayout;
+    auto* copy = new QPushButton(tr("复制版本信息"), group);
+    copy->setObjectName("copyVersionInfo");
+    copy->setCursor(Qt::PointingHandCursor);
+    actions->addWidget(copy);
+    about_copy_feedback_ = new QLabel(group);
+    about_copy_feedback_->setObjectName("aboutCopyFeedback");
+    about_copy_feedback_->setWordWrap(true);
+    actions->addWidget(about_copy_feedback_, 1);
+    layout->addLayout(actions);
+    connect(copy, &QPushButton::clicked, this, &SettingsPage::copy_about_version_info);
+
+    auto* notices = new QLabel(
+        tr("本项目采用 Apache License 2.0，详见仓库根目录 LICENSE 与 THIRD-PARTY-NOTICES.md。"
+           "复制内容保留构建信息与时区，不含目录、设备标识或凭据。"), group);
+    notices->setObjectName("cardInfoLabel");
+    notices->setWordWrap(true);
+    layout->addSpacing(12);
+    layout->addWidget(notices);
+
+    return group;
+}
+
+QString SettingsPage::about_version_text() const
+{
+    return about_version_text_ ? about_version_text_->text() : QString();
+}
+
+bool SettingsPage::copy_about_version_info()
+{
+    const auto text = about_version_text();
+    if (!about_version_policy::is_safe_version_text(text.toStdString())) {
+        if (about_copy_feedback_)
+            about_copy_feedback_->setText(tr("版本信息未通过隐私检查，未复制。"));
+        return false;
+    }
+    if (auto* clipboard = QGuiApplication::clipboard()) clipboard->setText(text);
+    if (about_copy_feedback_)
+        about_copy_feedback_->setText(tr("已复制版本信息。"));
+    return true;
 }
 
 QWidget* SettingsPage::create_appearance_section_widget()

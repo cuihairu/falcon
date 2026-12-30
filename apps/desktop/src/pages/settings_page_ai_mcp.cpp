@@ -18,6 +18,7 @@
  */
 
 #include "settings_page.hpp"
+#include "services/mcp_template_policy.hpp"
 #include "widgets/mcp_config_preview.hpp"
 #include "widgets/ui_components.hpp"
 
@@ -44,13 +45,15 @@
 #include <QtConcurrent/QtConcurrent>
 
 #include <filesystem>
+#include <functional>
 #include <fstream>
 #include <sstream>
 
 namespace falcon::desktop {
 namespace {
 
-QPushButton* config_copy_button(ui::McpConfigPreview* preview)
+QPushButton* config_copy_button(ui::McpConfigPreview* preview,
+                                 std::function<QString()> secret_provider = {})
 {
     auto* button = new QPushButton(QObject::tr("复制配置"), preview->parentWidget());
     auto* reset = new QTimer(button);
@@ -58,8 +61,15 @@ QPushButton* config_copy_button(ui::McpConfigPreview* preview)
     const auto restore = [button] { button->setText(QObject::tr("复制配置")); };
     QObject::connect(reset, &QTimer::timeout, button, restore);
     QObject::connect(preview, &QTextEdit::textChanged, button, restore);
-    QObject::connect(button, &QPushButton::clicked, preview, [preview, button, reset] {
-        QGuiApplication::clipboard()->setText(preview->toPlainText());
+    QObject::connect(button, &QPushButton::clicked, preview, [preview, button, reset, secret_provider] {
+        const auto text = preview->toPlainText();
+        const auto secret = secret_provider ? secret_provider() : QString();
+        if (!mcp_template_policy::copy_is_clean(text.toStdString(), secret.toStdString())) {
+            button->setText(QObject::tr("复制被拒绝"));
+            reset->start(1500);
+            return;
+        }
+        QGuiApplication::clipboard()->setText(text);
         button->setText(QObject::tr("已复制"));
         reset->start(1500);
     });
@@ -162,6 +172,7 @@ void SettingsPage::refresh_ai_mcp_status()
         mcp_secret_echo_->setPlaceholderText(tr("未配置 RPC 密钥"));
     }
     if (mcp_test_button_) mcp_test_button_->setEnabled(daemon_on);
+    if (mcp_goto_network_button_) mcp_goto_network_button_->setVisible(!daemon_on);
     update_mcp_config_preview();
 }
 
@@ -196,6 +207,11 @@ void SettingsPage::update_mcp_config_preview()
     }
     const bool json = mcp_client_combo_->currentIndex() != 1;
     mcp_config_preview_->set_config(text, json);
+    if (mcp_template_label_) {
+        mcp_template_label_->setText(QString::fromStdString(
+            mcp_template_policy::template_notice(
+                mcp_template_policy::has_placeholder(text.toStdString()))));
+    }
 }
 
 void SettingsPage::on_mcp_test_connection()
@@ -284,6 +300,16 @@ QWidget* SettingsPage::create_ai_mcp_section_widget()
     mcp_status_label_->setProperty("class", "emptyStateBody");
     layout->addWidget(mcp_status_label_);
 
+    mcp_goto_network_button_ = new QPushButton(tr("前往网络连接"), group);
+    mcp_goto_network_button_->setObjectName("mcpGoNetwork");
+    mcp_goto_network_button_->setCursor(Qt::PointingHandCursor);
+    connect(mcp_goto_network_button_, &QPushButton::clicked,
+            this, &SettingsPage::show_connection_settings);
+    auto* shortcuts = new QHBoxLayout;
+    shortcuts->addWidget(mcp_goto_network_button_);
+    shortcuts->addStretch(1);
+    layout->addLayout(shortcuts);
+
     auto* form = new QFormLayout;
     form->setSpacing(12);
     form->setLabelAlignment(Qt::AlignRight);
@@ -327,14 +353,20 @@ QWidget* SettingsPage::create_ai_mcp_section_widget()
     };
     update_format();
     connect(mcp_client_combo_, &QComboBox::currentIndexChanged, format, update_format);
-    toolbar->addWidget(format, 1);
+    toolbar->addWidget(format);
+    mcp_template_label_ = new QLabel(group);
+    mcp_template_label_->setObjectName("mcpTemplateBadge");
+    toolbar->addWidget(mcp_template_label_, 1);
     auto* expand = new QPushButton(tr("放大查看"), group);
     expand->setObjectName("quietAction");
     toolbar->addWidget(expand);
-    toolbar->addWidget(config_copy_button(mcp_config_preview_));
+    const auto secret_provider = [this] {
+        return daemon_secret_edit_ ? daemon_secret_edit_->text() : QString();
+    };
+    toolbar->addWidget(config_copy_button(mcp_config_preview_, secret_provider));
     form->addRow(toolbar);
     form->addRow(mcp_config_preview_);
-    connect(expand, &QPushButton::clicked, this, [this, format] {
+    connect(expand, &QPushButton::clicked, this, [this, format, secret_provider] {
         QDialog dialog(this, Qt::Dialog | Qt::WindowMaximizeButtonHint | Qt::WindowCloseButtonHint);
         dialog.setWindowTitle(mcp_client_combo_->currentText() + " · " + format->text());
         auto* box = new QVBoxLayout(&dialog);
@@ -342,7 +374,7 @@ QWidget* SettingsPage::create_ai_mcp_section_widget()
         preview->set_config(mcp_config_preview_->toPlainText(), mcp_client_combo_->currentIndex() != 1);
         auto* actions = new QHBoxLayout;
         actions->addWidget(new QLabel(dialog.windowTitle(), &dialog), 1);
-        actions->addWidget(config_copy_button(preview));
+        actions->addWidget(config_copy_button(preview, secret_provider));
         box->addLayout(actions);
         box->addWidget(preview, 1);
         dialog.resize(QSize(920, 620).boundedTo(screen()->availableGeometry().size() * 0.9));

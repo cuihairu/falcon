@@ -36,9 +36,12 @@
 
 [Qt 桌面体验改进与验收](docs/design/ui-next/qt-ux-plan.zh.md) · [交互原型](docs/design/ui-next/index.html)。先验证原型，再迁移 Qt 并记录验收证据。参见[已完成空状态](docs/design/ui-next/index.html?screen=completed&empty=1)、[Linux 桌面](docs/design/ui-next/linux-desktop.html)、[OpenWrt LuCI](docs/design/ui-next/openwrt.html) 和[飞牛 fnOS](docs/design/ui-next/fnos.html) 的交互演示。
 
-- [ ] UI-UX-004 [P1] [偏好设置、网络与 MCP](docs/design/ui-next/qt-ux-plan.zh.md#ui-ux-004)。按需展开字段，打通服务配置与模板复制流程。
 - [ ] UI-UX-005 [P2] [新建下载和文件详情](docs/design/ui-next/qt-ux-plan.zh.md#ui-ux-005)。统一高级选项与任务进度摘要。
 - [ ] UI-UX-006 [P2] [视觉规范与跨页验收](docs/design/ui-next/qt-ux-plan.zh.md#ui-ux-006)。核对不同主题、窗口尺寸、缩放和键盘焦点。
+- [ ] UI-UX-007 [P1] [Windows 系统托盘状态角标与预览同步](docs/design/ui-next/qt-parity.zh.md#系统集成与弹层)。原型 `71e94575` 已改为 32 单位内嵌徽标（蓝色向下箭头、琥珀暂停双竖线、绿色完成对勾），示例与 16 px 任务栏预览共用字形并联动暂停/继续与悬浮窗三态；Qt 现有角标中心位于边长 86%、半径 20.5%，超出画布导致 16/20/24/32 像素裁切，需把角标与描边完整放入图标并补齐状态摘要与预览动作同步。
+- [ ] UI-UX-008 [P2] [上传任务与上传历史空状态](docs/design/ui-next/index.html?screen=uploading&empty=1)。原型 `698e4df0` 区分空队列与筛选无结果，空上传队列提供「选择文件做种」并从已完成 BT 文件中选择后进入「等待连接」，停止最后任务后可进入上传历史；Qt `UploadPage` 目前仅有文字提示，缺直达做种入口与历史空态引导。
+- [ ] UI-UX-009 [P2] [Linux 桌面托盘布局与无托盘退出确认](docs/design/ui-next/linux-desktop.html)。原型 `22e5fc0b` 覆盖 8 种桌面（GNOME/KDE/XFCE/MATE/Cinnamon/Plasma/LXQt/Ubuntu）的状态图标与菜单布局，并在无系统托盘时给出退出确认；需核对 `main_window_runtime.cpp` 托盘与关闭事件，实机验收依赖 Linux 图形会话。
+- [ ] UI-UX-010 [P2] [OpenWrt LuCI 与飞牛 fnOS 设备控制台对齐](docs/design/ui-next/openwrt.html) / [fnOS](docs/design/ui-next/fnos.html)。原型 `22e5fc0b`、`79236f7d` 将 OpenWrt 服务设置按 11 个 UCI 字段分三组并补运行日志筛选、RPC 失败与空队列场景，fnOS 拆为下载任务、历史记录、文件浏览、设备配对、Docker Compose 首次部署与断线重连/空队列；Qt `NasWebPage` 与 `web_console_assets.cpp` 仍是旧两屏控制台，且原型未发起真实 RPC，迁移须区分真实链路与演示。
 
 - [ ] UI-RD-002 [P1]【blocked：等待用户视觉验收】完成桌面 UI 与当前原型的用户验收。`docs/design/ui-next/index.html` 是当前视觉基准；生产页面实现与运行状态仍须由用户核对，发现差异继续登记为具体任务，不以主题色或编译通过替代视觉验收。
   - [ ] C 视觉验收：在相同窗口尺寸和数据状态下核对下载、云盘、设置等主页面，确认是否接受当前界面及剩余差异。

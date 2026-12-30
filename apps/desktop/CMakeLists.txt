@@ -219,6 +219,12 @@ add_library(falcon_desktop_common_services STATIC
     src/services/resource_site_policy.hpp
     src/services/completed_file_policy.cpp
     src/services/completed_file_policy.hpp
+    src/services/settings_navigation_policy.cpp
+    src/services/settings_navigation_policy.hpp
+    src/services/about_version_policy.cpp
+    src/services/about_version_policy.hpp
+    src/services/mcp_template_policy.cpp
+    src/services/mcp_template_policy.hpp
     src/services/task_order.cpp
     src/services/task_order.hpp
 )
@@ -342,6 +348,10 @@ if(FALCON_BUILD_COMMIT)
     FALCON_BUILD_COMMIT="${FALCON_BUILD_COMMIT}"
   )
 endif()
+string(TIMESTAMP FALCON_BUILD_DATE "%Y-%m-%d" UTC)
+target_compile_definitions(falcon-desktop PRIVATE
+  FALCON_BUILD_DATE="${FALCON_BUILD_DATE}"
+)
 if(_falcon_external_qt)
   set(VCPKG_APPLOCAL_DEPS "${_falcon_saved_vcpkg_applocal_deps}")
 endif()
