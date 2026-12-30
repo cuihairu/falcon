@@ -72,7 +72,7 @@
 
 [设计与交付阶段](docs/design/plugin-marketplace.zh.md)。已有 drives C ABI、签名 manifest/artifact 校验、updater、权限门控和桌面本地索引安装。剩余工作是远程目录产品流程、发布者/信任治理与生命周期验收。统一 package/catalog 流程不合并插件类型 ABI；传输协议和 storage provider 仍需单独接口设计。native 进程内插件的签名和授权提示不构成沙箱。
 
-- [ ] PLUGCAT-006 [P1]【blocked：Linux/macOS GitHub Actions runner 长期排队，仅 Windows 本地实测通过；待三平台 CI 证据回填后归档】提供发布者打包与校验工具及平台 CI。验证 schema、签名、artifact hash、ABI、依赖、许可、平台/架构和发布说明；为 Windows/Linux/macOS 记录安装、升级、失败恢复、回滚、签名和重启生效结果。
+- [ ] PLUGCAT-006 [P1]【blocked：macOS GitHub Actions runner 长期排队；运行 52624083581（提交 f623e31f）已获 ubuntu-latest 与 windows-latest 两项 publisher-tool 成功证据，macos-latest 仍 queued，待 macOS CI 证据回填后归档】提供发布者打包与校验工具及平台 CI。验证 schema、签名、artifact hash、ABI、依赖、许可、平台/架构和发布说明；为 Windows/Linux/macOS 记录安装、升级、失败恢复、回滚、签名和重启生效结果。
 
 ## 公共 SDK 与私有网络规划
 
