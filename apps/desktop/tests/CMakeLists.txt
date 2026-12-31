@@ -58,6 +58,10 @@ target_include_directories(falcon_desktop_backend_tests
 )
 
 target_compile_features(falcon_desktop_backend_tests PRIVATE cxx_std_17)
+if(TARGET falcon_drive_resource_search)
+    # TemplateFeedsRealManager loads the real plugin even in a target-only build.
+    add_dependencies(falcon_desktop_backend_tests falcon_drive_resource_search)
+endif()
 
 include(GoogleTest)
 
@@ -889,6 +893,8 @@ gtest_discover_tests(falcon_desktop_resource_site_tests
 # completion-time ordering/seeding retention, copy-path, and two-button empty-state contract.
 add_executable(falcon_desktop_completed_file_tests
     completed_file_page_test.cpp
+    batch_download_dialog_test.cpp
+    media_index_test.cpp
 )
 
 target_link_libraries(falcon_desktop_completed_file_tests
@@ -965,8 +971,11 @@ gtest_discover_tests(falcon_desktop_settings_navigation_tests
 )
 
 # UI-UX-008 upload task and upload history empty-state regression
+# resources.qrc is compiled by AUTORCC so ThemeManager can load the real QSS in
+# the empty-state visual-weight regression.
 add_executable(falcon_desktop_upload_empty_tests
     upload_empty_page_test.cpp
+    ../resources.qrc
 )
 
 target_link_libraries(falcon_desktop_upload_empty_tests

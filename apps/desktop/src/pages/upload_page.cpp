@@ -188,12 +188,20 @@ UploadPage::UploadPage(bool history, QWidget* parent)
         }
     });
     layout->addWidget(table_, 1);
-    // UI-UX-008: 空队列与筛选无结果分开呈现，空上传队列直达做种候选与上传历史
+    // UI-UX-008: separate an empty queue from a filter with no matches; a blank
+    // upload queue offers direct access to seed candidates and upload history
     empty_ = new QWidget(this);
     empty_->setObjectName("uploadEmptyState");
     auto* empty_layout = new QVBoxLayout(empty_);
     empty_layout->setAlignment(Qt::AlignCenter);
     empty_layout->setSpacing(10);
+    empty_glyph_ = new QLabel(empty_);
+    empty_glyph_->setObjectName("uploadEmptyGlyph");
+    empty_glyph_->setFixedSize(54, 54);
+    empty_glyph_->setAlignment(Qt::AlignCenter);
+    empty_glyph_->setPixmap(
+        icons::themed(icons::Id::Upload, icons::ColorRole::Accent).pixmap(26, 26));
+    empty_layout->addWidget(empty_glyph_, 0, Qt::AlignHCenter);
     empty_title_ = ui::label({}, empty_, "workspaceStrong");
     empty_title_->setObjectName("uploadEmptyTitle");
     empty_title_->setAlignment(Qt::AlignCenter);
@@ -205,8 +213,13 @@ UploadPage::UploadPage(bool history, QWidget* parent)
     empty_actions->setAlignment(Qt::AlignCenter);
     empty_primary_ = ui::button({}, empty_, "primaryButton");
     empty_primary_->setObjectName("uploadEmptyPrimary");
+    empty_primary_->setIcon(
+        icons::themed(icons::Id::Upload, icons::ColorRole::AccentText));
+    empty_primary_->setIconSize(QSize(14, 14));
     empty_secondary_ = ui::button({}, empty_, "quietAction");
     empty_secondary_->setObjectName("uploadEmptySecondary");
+    empty_secondary_->setIcon(icons::themed(icons::Id::History, icons::ColorRole::Text));
+    empty_secondary_->setIconSize(QSize(14, 14));
     empty_actions->addWidget(empty_primary_);
     empty_actions->addWidget(empty_secondary_);
     empty_layout->addWidget(empty_title_);
@@ -359,6 +372,12 @@ void UploadPage::refresh()
     table_->setRowCount(row);
     table_->setVisible(row > 0);
     empty_->setVisible(row == 0);
+    if (row == 0) {
+        // QLabel caches its pixmap, so re-fetch it when the page is shown after
+        // a theme switch to keep the glyph in sync with the active accent token.
+        empty_glyph_->setPixmap(
+            icons::themed(icons::Id::Upload, icons::ColorRole::Accent).pixmap(26, 26));
+    }
     const auto empty_state = upload_empty_policy::make_state(history_, filtered);
     // Show the filter bar whenever records exist or a filter is active.
     // Only a genuinely empty, unfiltered queue hides the filters.

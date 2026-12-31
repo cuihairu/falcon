@@ -21,7 +21,8 @@ public:
     using Snapshot = falcon::daemon::rpc::TaskSnapshot;
     explicit UploadPage(bool history, QWidget* parent = nullptr);
     void set_tasks(const std::vector<Snapshot>& tasks);
-    /// UI-UX-008: 全量任务快照用于空态「选择文件做种」的已完成 BT 候选
+    /// UI-UX-008: full task snapshot used to find completed BT seed candidates
+    /// for the empty-state "Choose file to seed" action
     void set_seed_candidates(const std::vector<Snapshot>& all_tasks);
     void set_limit(int kb_per_second);
     /// Target share ratio for seeding ratio progress (UIP-066; default 1.0)
@@ -34,7 +35,8 @@ signals:
     void limit_requested();
     void stop_requested(falcon::TaskId id);
     void details_requested(const Snapshot& task);
-    /// UI-UX-008: 从空态选择已完成 BT 文件做种（宿主如实告知引擎能力边界）
+    /// UI-UX-008: a completed BT file was chosen for seeding from the empty state;
+    /// the host reports the engine capability boundary honestly
     void seed_requested(falcon::TaskId id);
     void show_history_requested();
     void show_uploads_requested();
@@ -66,6 +68,7 @@ private:
     QLineEdit* query_;
     QWidget* filter_bar_ = nullptr;
     QWidget* empty_ = nullptr;
+    QLabel* empty_glyph_ = nullptr;
     QLabel* empty_title_ = nullptr;
     QLabel* empty_detail_ = nullptr;
     QPushButton* empty_primary_ = nullptr;

@@ -3,10 +3,14 @@
  * @brief UI-UX-008 Qt integration for upload/history empty states
  */
 #include "pages/upload_page.hpp"
+#include "utils/icon_utils.hpp"
+#include "utils/theme_manager.hpp"
+#include "utils/theme_tokens.hpp"
 
 #include <gtest/gtest.h>
 
 #include <QApplication>
+#include <QPalette>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDialog>
@@ -72,6 +76,48 @@ TEST(UploadEmptyPageTest, EmptyUploadQueueOffersSeedAndHistoryActions)
                      &page, [&] { ++history_navigations; });
     secondary->click();
     EXPECT_EQ(history_navigations, 1);
+}
+
+TEST(UploadEmptyPageTest, EmptyUploadStateShowsGlyphAndPrimaryActionIcons)
+{
+    using namespace falcon::desktop;
+    ThemeManager manager;
+    manager.set_theme(ThemeType::Light);
+    manager.apply_stylesheet();
+    UploadPage page(false);
+    page.show();
+    page.set_tasks({});
+    QApplication::processEvents();
+
+    auto* glyph = page.findChild<QLabel*>("uploadEmptyGlyph");
+    auto* primary = button(page, "uploadEmptyPrimary");
+    auto* secondary = button(page, "uploadEmptySecondary");
+    ASSERT_NE(glyph, nullptr);
+    ASSERT_NE(primary, nullptr);
+    ASSERT_NE(secondary, nullptr);
+    EXPECT_EQ(glyph->pixmap().toImage(),
+              icons::themed(icons::Id::Upload, icons::ColorRole::Accent)
+                  .pixmap(26, 26)
+                  .toImage());
+    EXPECT_EQ(primary->icon().pixmap(14, 14).toImage(),
+              icons::themed(icons::Id::Upload, icons::ColorRole::AccentText)
+                  .pixmap(14, 14)
+                  .toImage());
+    EXPECT_EQ(secondary->icon().pixmap(14, 14).toImage(),
+              icons::themed(icons::Id::History, icons::ColorRole::Text)
+                  .pixmap(14, 14)
+                  .toImage());
+
+    for (const auto theme : {ThemeType::Light, ThemeType::Dark}) {
+        manager.set_theme(theme);
+        manager.apply_stylesheet();
+        const auto sheet = manager.stylesheet(theme);
+        EXPECT_TRUE(sheet.contains(QStringLiteral("QPushButton#uploadEmptyPrimary {")));
+        EXPECT_TRUE(sheet.contains(QStringLiteral("#emptyStateGlyph, #uploadEmptyGlyph {")));
+        EXPECT_EQ(primary->palette().color(QPalette::Button),
+                  tokens_for(ThemeFamily::Warm, theme).accent);
+    }
+    qApp->setStyleSheet(QString());
 }
 
 TEST(UploadEmptyPageTest, HistoryEmptyPointsBackToUploads)

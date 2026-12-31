@@ -115,6 +115,21 @@ QPushButton#primaryButton:disabled {
     color: {{text_disabled}};
 }
 
+/* Upload empty state primary action mirrors #primaryButton visual weight */
+QPushButton#uploadEmptyPrimary {
+    background-color: {{accent}};
+    color: {{accent_text}};
+    border: none;
+    border-radius: {{radius_control}}px;
+    padding: {{pad_control_y}}px {{pad_control_x}}px;
+    min-height: 18px;
+    font-size: 13px;
+    font-weight: 600;
+}
+QPushButton#uploadEmptyPrimary:hover { background-color: {{accent_hover}}; }
+QPushButton#uploadEmptyPrimary:pressed { background-color: {{accent_pressed}}; }
+QPushButton#uploadEmptyPrimary:disabled { background-color: {{input_bg}}; color: {{text_disabled}}; }
+
 /* Small inline primary button: prototype .btn.sm.primary (inline actions such as accepting requests) */
 QPushButton#primaryButton[btnSm="true"] {
     border-radius: {{radius_small}}px;
@@ -1613,7 +1628,7 @@ QScrollArea#gridScrollArea > QWidget > QWidget {
 }
 
 /* Empty-state icon plate (UI-ELEVATION-001): accent-soft rounded surface */
-#emptyStateGlyph {
+#emptyStateGlyph, #uploadEmptyGlyph {
     background-color: {{accent_soft}};
     border: none;
     border-radius: 14px;
