@@ -12,16 +12,16 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #ifdef _WIN32
 #include <windows.h>
 #include <tlhelp32.h>
-#else
-#include <filesystem>
 #endif
 
 namespace falcon {
@@ -43,13 +43,32 @@ int thread_count() {
     CloseHandle(snap);
     return count;
 #else
+    // /proc/self/task only exists on Linux; report unavailable on platforms
+    // without procfs instead of throwing from directory_iterator.
+    std::error_code ec;
     int count = 0;
-    for (const auto& e : std::filesystem::directory_iterator("/proc/self/task")) {
-        (void)e;
+    for (std::filesystem::directory_iterator it("/proc/self/task", ec), end;
+         !ec && it != end; it.increment(ec)) {
         ++count;
     }
-    return count;
+    return ec ? -1 : count;
 #endif
+}
+
+TEST(DisabledModuleIsolationTest, ThreadCounterIsSafeWithoutProcfs) {
+#ifndef _WIN32
+    std::error_code ec;
+    const bool has_procfs = std::filesystem::is_directory("/proc/self/task", ec) && !ec;
+#else
+    const bool has_procfs = true;
+#endif
+    int count = -1;
+    EXPECT_NO_THROW(count = thread_count());
+    if (has_procfs) {
+        EXPECT_GT(count, 0);
+    } else {
+        EXPECT_EQ(count, -1);
+    }
 }
 
 class CountingCheckpointSink final : public ITaskCheckpointSink {
