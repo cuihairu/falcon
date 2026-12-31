@@ -16,6 +16,7 @@
 
 #include "pages/download_page.hpp"
 #include "dialogs/link_favorites_dialog.hpp"
+#include "utils/icon_utils.hpp"
 
 #include <rpc/rpc_snapshots.hpp>
 
@@ -136,6 +137,45 @@ TEST_F(DownloadPageTest, EmptyStateCardFillsAvailableContentHeight)
     const QWidget* card = title->parentWidget();
     EXPECT_EQ(card->height(), stack->currentWidget()->height());
     EXPECT_GE(card->height(), 300);
+}
+
+TEST_F(DownloadPageTest, EmptyStatesUseViewSpecificGlyphsAndActionIcons)
+{
+    page_->resize(1120, 720);
+    page_->show();
+    auto* glyph = page_->findChild<QLabel*>(QStringLiteral("emptyStateGlyph"));
+    auto* primary = page_->findChild<QPushButton*>(QStringLiteral("primaryButton"));
+    auto* secondary = page_->findChild<QPushButton*>(QStringLiteral("secondaryButton"));
+    ASSERT_NE(glyph, nullptr);
+    ASSERT_NE(primary, nullptr);
+    ASSERT_NE(secondary, nullptr);
+
+    const auto check = icons::themed(icons::Id::CheckCircle, icons::ColorRole::Accent)
+                           .pixmap(26, 26)
+                           .toImage();
+    const auto download = icons::themed(icons::Id::Download, icons::ColorRole::Accent)
+                              .pixmap(26, 26)
+                              .toImage();
+    const auto plus = icons::themed(icons::Id::Plus, icons::ColorRole::AccentText);
+    const auto search = icons::themed(icons::Id::Search, icons::ColorRole::Text);
+    const auto queue_icon = icons::themed(icons::Id::Download, icons::ColorRole::Text);
+
+    page_->set_view_mode(DownloadViewMode::Completed);
+    QApplication::processEvents();
+    EXPECT_EQ(glyph->pixmap().toImage(), check)
+        << "completed empty state must use a completion glyph";
+    EXPECT_EQ(primary->text(), QStringLiteral("新建下载"));
+    EXPECT_EQ(primary->icon().pixmap(14, 14).toImage(), plus.pixmap(14, 14).toImage());
+    EXPECT_EQ(secondary->text(), QStringLiteral("查看下载任务"));
+    EXPECT_EQ(secondary->icon().pixmap(14, 14).toImage(),
+              queue_icon.pixmap(14, 14).toImage());
+
+    page_->set_view_mode(DownloadViewMode::Downloading);
+    QApplication::processEvents();
+    EXPECT_EQ(glyph->pixmap().toImage(), download)
+        << "blank download queue must keep the download glyph";
+    EXPECT_EQ(secondary->text(), QStringLiteral("资源搜索"));
+    EXPECT_EQ(secondary->icon().pixmap(14, 14).toImage(), search.pixmap(14, 14).toImage());
 }
 
 TEST_F(DownloadPageTest, GridReflowsOnResizeWithoutReplacingCards)

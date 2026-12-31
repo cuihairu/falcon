@@ -1461,9 +1461,15 @@ void DownloadPage::update_empty_state()
     // Guard title/body pointers because construction may call this before they exist.
     if (empty_state_title_) {
         // Re-fetch the icon pixmap (QLabel caches a rendered snapshot; theme switches
-        // recolor it on the next refresh through this function).
+        // recolor it on the next refresh through this function). The completed empty
+        // state uses a check glyph instead of the generic download icon.
+        const auto glyph = view_mode_ == DownloadViewMode::Completed
+            ? icons::Id::CheckCircle
+            : view_mode_ == DownloadViewMode::Sharing
+                ? icons::Id::Upload
+                : icons::Id::Download;
         empty_state_icon_->setPixmap(
-            icons::themed(icons::Id::Download, icons::ColorRole::Accent).pixmap(26, 26));
+            icons::themed(glyph, icons::ColorRole::Accent).pixmap(26, 26));
         if (view_mode_ == DownloadViewMode::Completed) {
             empty_state_title_->setText(tr("还没有已完成的任务"));
             empty_state_body_->setText(tr("完成的下载会出现在这里，可重新下载或打开文件目录。"));
@@ -1552,6 +1558,19 @@ void DownloadPage::update_empty_state()
         empty_state_title_->setText(tr("没有匹配的任务"));
         empty_state_body_->setText(tr("请调整任务名称或状态筛选条件。"));
     }
+    const auto primary_icon = empty_state_button_->text() == tr("新建下载")
+        ? icons::themed(icons::Id::Plus, icons::ColorRole::AccentText)
+        : QIcon();
+    empty_state_button_->setIcon(primary_icon);
+    empty_state_button_->setIconSize(primary_icon.isNull() ? QSize() : QSize(14, 14));
+    const auto secondary_icon = empty_state_secondary_button_->text() == tr("资源搜索")
+        ? icons::themed(icons::Id::Search, icons::ColorRole::Text)
+        : empty_state_secondary_button_->text() == tr("查看下载任务")
+            ? icons::themed(icons::Id::Download, icons::ColorRole::Text)
+            : QIcon();
+    empty_state_secondary_button_->setIcon(secondary_icon);
+    empty_state_secondary_button_->setIconSize(
+        secondary_icon.isNull() ? QSize() : QSize(14, 14));
     if (!has_rows) {
         content_stack_->setCurrentWidget(empty_page_);
     } else if (display_style_ == TaskDisplayStyle::Grid) {
