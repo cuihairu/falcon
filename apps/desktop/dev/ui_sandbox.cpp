@@ -1481,7 +1481,8 @@ int main(int argc, char** argv)
                 tag = "settings_trash";
             } else if (title.contains(QString::fromUtf8("资源搜索"))) {
                 tag = "settings_search";
-            } else if (title.contains(QString::fromUtf8("关于与更新"))) {
+            } else if (title.contains(QString::fromUtf8("关于 Falcon")) ||
+                       title.contains(QString::fromUtf8("关于与更新"))) {
                 tag = "settings_about";
             } else {
                 continue;

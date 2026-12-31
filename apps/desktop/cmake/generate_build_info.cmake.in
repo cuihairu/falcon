@@ -1,0 +1,18 @@
+# Runs at build time to refresh the commit/date baked into the Falcon desktop binary.
+execute_process(
+  COMMAND git rev-parse --short=12 HEAD
+  WORKING_DIRECTORY "@FALCON_SOURCE_ROOT@"
+  OUTPUT_VARIABLE FALCON_BUILD_COMMIT
+  OUTPUT_STRIP_TRAILING_WHITESPACE
+  ERROR_QUIET)
+string(TIMESTAMP FALCON_BUILD_DATE "%Y-%m-%d" UTC)
+
+set(_content "#pragma once\n")
+if(FALCON_BUILD_COMMIT)
+  string(APPEND _content "#define FALCON_BUILD_COMMIT \"${FALCON_BUILD_COMMIT}\"\n")
+endif()
+string(APPEND _content "#define FALCON_BUILD_DATE \"${FALCON_BUILD_DATE}\"\n")
+file(WRITE "@FALCON_BUILD_INFO_TMP@" "${_content}")
+execute_process(
+  COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+          "@FALCON_BUILD_INFO_TMP@" "@FALCON_BUILD_INFO_HEADER@")

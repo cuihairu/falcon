@@ -351,7 +351,9 @@ target_include_directories(falcon_desktop_update_tests
     PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/..
         ${CMAKE_CURRENT_SOURCE_DIR}/../src
+        "${CMAKE_CURRENT_BINARY_DIR}/../generated"
 )
+add_dependencies(falcon_desktop_update_tests falcon_build_info)
 
 target_compile_features(falcon_desktop_update_tests PRIVATE cxx_std_17)
 

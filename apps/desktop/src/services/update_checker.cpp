@@ -7,6 +7,10 @@
 
 #include "update_checker.hpp"
 
+#if __has_include("falcon_build_info.hpp")
+#  include "falcon_build_info.hpp"
+#endif
+
 #include <falcon/version.hpp>
 
 #include <QJsonDocument>

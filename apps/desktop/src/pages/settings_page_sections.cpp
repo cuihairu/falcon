@@ -10,8 +10,13 @@
 #include "services/extraction_service.hpp"
 #include "services/update_checker.hpp"
 #include "services/about_version_policy.hpp"
+#include "utils/icon_utils.hpp"
 #include "utils/theme_manager.hpp"
 #include "widgets/ui_components.hpp"
+
+#if __has_include("falcon_build_info.hpp")
+#  include "falcon_build_info.hpp"
+#endif
 
 #include <falcon/version.hpp>
 #include <QButtonGroup>
@@ -1052,8 +1057,8 @@ QWidget* SettingsPage::create_about_section_widget()
     group->setObjectName("aboutSection");
 
     auto* layout = new QVBoxLayout(group);
-    layout->setSpacing(0);
-    layout->setContentsMargins(16, 8, 16, 16);
+    layout->setSpacing(10);
+    layout->setContentsMargins(16, 12, 16, 16);
 
     about_version_policy::VersionInfo info;
     const auto app_version = QCoreApplication::applicationVersion().trimmed();
@@ -1071,31 +1076,113 @@ QWidget* SettingsPage::create_about_section_widget()
     info.qt_runtime_version = QString::fromLatin1(qVersion()).toStdString();
     info.timezone = QDateTime::currentDateTime().timeZone().id().toStdString();
 
+    // Keep the canonical plain-text version summary as the copy payload and
+    // privacy-guard input; the visible card renders structured rows below.
     about_version_text_ = new QLabel(
         QString::fromStdString(about_version_policy::format_version_info(info)), group);
     about_version_text_->setObjectName("aboutVersionText");
     about_version_text_->setWordWrap(true);
     about_version_text_->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    layout->addWidget(about_version_text_);
+    about_version_text_->hide();
 
-    auto* actions = new QHBoxLayout;
+    auto* brand_row = new QHBoxLayout;
+    brand_row->setSpacing(12);
+    auto* logo = new QLabel(group);
+    logo->setObjectName("aboutBrandLogo");
+    logo->setFixedSize(40, 40);
+    logo->setAlignment(Qt::AlignCenter);
+    logo->setPixmap(icons::themed(icons::Id::FalconGlyph, icons::ColorRole::Accent)
+                        .pixmap(32, 32));
+    brand_row->addWidget(logo, 0, Qt::AlignVCenter);
+
+    auto* brand_texts = new QVBoxLayout;
+    brand_texts->setSpacing(2);
+    auto* brand_title = new QLabel(QStringLiteral("Falcon"), group);
+    brand_title->setObjectName("aboutBrandTitle");
+    auto* brand_sub = new QLabel(
+        tr("桌面版 %1 · %2").arg(QString::fromStdString(info.desktop_version),
+                              QString::fromStdString(info.platform)), group);
+    brand_sub->setObjectName("aboutBrandSubtitle");
+    brand_sub->setWordWrap(true);
+    brand_texts->addWidget(brand_title);
+    brand_texts->addWidget(brand_sub);
+    brand_row->addLayout(brand_texts, 1);
+
     auto* copy = new QPushButton(tr("复制版本信息"), group);
     copy->setObjectName("copyVersionInfo");
     copy->setCursor(Qt::PointingHandCursor);
-    actions->addWidget(copy);
+    brand_row->addWidget(copy, 0, Qt::AlignVCenter);
+    layout->addLayout(brand_row);
+
     about_copy_feedback_ = new QLabel(group);
     about_copy_feedback_->setObjectName("aboutCopyFeedback");
     about_copy_feedback_->setWordWrap(true);
-    actions->addWidget(about_copy_feedback_, 1);
-    layout->addLayout(actions);
+    layout->addWidget(about_copy_feedback_);
+
+    auto* versions = new QGridLayout;
+    versions->setObjectName("aboutVersionGrid");
+    versions->setHorizontalSpacing(16);
+    versions->setVerticalSpacing(6);
+    const QVector<QPair<QString, QString>> rows{
+        {tr("编译版本"), QString::fromStdString(info.build_version)},
+        {tr("构建提交"), QString::fromStdString(info.build_commit)},
+        {tr("编译日期 (UTC)"), QString::fromStdString(info.build_date)},
+        {tr("核心版本"), tr("Falcon Core %1").arg(QString::fromStdString(info.core_version))},
+        {tr("Qt 编译版本"), QString::fromStdString(info.qt_compiled_version)},
+        {tr("Qt 运行库版本"), QString::fromStdString(info.qt_runtime_version)},
+        {tr("时区"), QString::fromStdString(info.timezone)},
+    };
+    for (int i = 0; i < rows.size(); ++i) {
+        auto* key = new QLabel(rows[i].first, group);
+        key->setObjectName("aboutVersionKey");
+        auto* value = new QLabel(rows[i].second, group);
+        value->setObjectName("aboutVersionValue");
+        value->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        value->setWordWrap(true);
+        versions->addWidget(key, i, 0, Qt::AlignTop | Qt::AlignLeft);
+        versions->addWidget(value, i, 1, Qt::AlignTop | Qt::AlignLeft);
+    }
+    versions->setColumnStretch(1, 1);
+    layout->addLayout(versions);
     connect(copy, &QPushButton::clicked, this, &SettingsPage::copy_about_version_info);
+
+    auto* license_title = new QLabel(tr("开源协议与第三方声明"), group);
+    license_title->setObjectName("aboutLicensesTitle");
+    layout->addSpacing(6);
+    layout->addWidget(license_title);
+
+    const QVector<QPair<QString, QString>> licenses{
+        {QStringLiteral("Falcon"), tr("Apache License 2.0")},
+        {QStringLiteral("Qt Core / Widgets"), tr("LGPL v3、GPL v2、GPL v3 或商业许可")},
+        {QStringLiteral("quirc"), tr("ISC · 二维码识别")},
+        {QStringLiteral("libarchive"), tr("BSD-2-Clause · 压缩包解压（可选）")},
+    };
+    for (const auto& entry : licenses) {
+        auto* license_row = new QHBoxLayout;
+        license_row->setSpacing(12);
+        auto* name = new QLabel(entry.first, group);
+        name->setObjectName("aboutLicenseName");
+        auto* text = new QLabel(entry.second, group);
+        text->setObjectName("aboutLicenseText");
+        text->setWordWrap(true);
+        license_row->addWidget(name, 0, Qt::AlignTop | Qt::AlignLeft);
+        license_row->addWidget(text, 1, Qt::AlignTop | Qt::AlignLeft);
+        layout->addLayout(license_row);
+    }
+
+    auto* notices_link = new QLabel(
+        tr("<a href=\"https://github.com/cuihairu/falcon/blob/main/THIRD-PARTY-NOTICES.md\">"
+           "查看第三方版权与许可声明 ↗</a>"), group);
+    notices_link->setObjectName("aboutNoticesLink");
+    notices_link->setOpenExternalLinks(true);
+    layout->addWidget(notices_link);
 
     auto* notices = new QLabel(
         tr("本项目采用 Apache License 2.0，详见仓库根目录 LICENSE 与 THIRD-PARTY-NOTICES.md。"
            "复制内容保留构建信息与时区，不含目录、设备标识或凭据。"), group);
     notices->setObjectName("cardInfoLabel");
     notices->setWordWrap(true);
-    layout->addSpacing(12);
+    layout->addSpacing(6);
     layout->addWidget(notices);
 
     return group;

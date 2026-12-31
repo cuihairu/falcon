@@ -19,6 +19,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
@@ -203,6 +204,47 @@ TEST(SettingsNavigationPageTest, SwitchingEntriesKeepsNetworkAndUpdateDrafts)
     ASSERT_TRUE(page.navigate_to_setting(QStringLiteral("软件更新")));
     EXPECT_EQ(page.get_update_channel(), 1);
     EXPECT_EQ(page.get_update_interval_days(), 3);
+}
+
+TEST(SettingsNavigationPageTest, AboutCardRendersStructuredVersionAndLicenseRows) {
+    falcon::desktop::SettingsPage page;
+    page.resize(1120, 720);
+    page.show();
+    QApplication::processEvents();
+    ASSERT_TRUE(page.navigate_to_setting(QStringLiteral("关于 Falcon")));
+    QApplication::processEvents();
+
+    auto* about = page.findChild<QGroupBox*>("aboutSection");
+    ASSERT_NE(about, nullptr);
+    EXPECT_NE(about->findChild<QLabel*>("aboutBrandLogo"), nullptr);
+    EXPECT_NE(about->findChild<QLabel*>("aboutBrandTitle"), nullptr);
+    EXPECT_NE(about->findChild<QLabel*>("aboutLicensesTitle"), nullptr);
+    EXPECT_NE(about->findChild<QLabel*>("aboutNoticesLink"), nullptr);
+    EXPECT_EQ(about->findChildren<QLabel*>("aboutVersionKey").size(), 7);
+    EXPECT_EQ(about->findChildren<QLabel*>("aboutVersionValue").size(), 7);
+    EXPECT_EQ(about->findChildren<QLabel*>("aboutLicenseName").size(), 4);
+    EXPECT_EQ(about->findChildren<QLabel*>("aboutLicenseText").size(), 4);
+
+    const auto keys = about->findChildren<QLabel*>("aboutVersionKey");
+    const auto values = about->findChildren<QLabel*>("aboutVersionValue");
+    QStringList key_texts;
+    QString value_by_key;
+    for (int i = 0; i < keys.size(); ++i) {
+        key_texts << keys[i]->text();
+        if (keys[i]->text().contains(QStringLiteral("构建提交"))) {
+            value_by_key = values[i]->text();
+        }
+        if (keys[i]->text().contains(QStringLiteral("编译日期"))) {
+            EXPECT_TRUE(QRegularExpression(QStringLiteral("^\\d{4}-\\d{2}-\\d{2}$"))
+                            .match(values[i]->text()).hasMatch())
+                << values[i]->text().toStdString();
+        }
+    }
+    EXPECT_TRUE(key_texts.contains(QStringLiteral("构建提交")));
+    EXPECT_TRUE(key_texts.contains(QStringLiteral("Qt 编译版本")));
+    EXPECT_TRUE(key_texts.contains(QStringLiteral("Qt 运行库版本")));
+    EXPECT_FALSE(value_by_key.isEmpty());
+    EXPECT_NE(value_by_key, QStringLiteral("未知"));
 }
 
 TEST(SettingsNavigationPageTest, NarrowWindowRailScrollsAndKeepsSelectedEntryVisible)

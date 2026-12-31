@@ -327,12 +327,22 @@ if(_falcon_external_qt)
   set(VCPKG_APPLOCAL_DEPS OFF)
 endif()
 add_executable(falcon-desktop ${SOURCES} ${HEADERS} ${UI_FILES} ${RESOURCES})
-execute_process(
-  COMMAND git rev-parse --short=12 HEAD
-  WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-  OUTPUT_VARIABLE FALCON_BUILD_COMMIT
-  OUTPUT_STRIP_TRAILING_WHITESPACE
-  ERROR_QUIET)
+
+# Generate commit/date at build time (not configure time) so the About card
+# always reflects the binary actually built, even after new commits.
+set(FALCON_SOURCE_ROOT "${CMAKE_SOURCE_DIR}")
+set(FALCON_BUILD_INFO_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+set(FALCON_BUILD_INFO_HEADER "${FALCON_BUILD_INFO_DIR}/falcon_build_info.hpp")
+set(FALCON_BUILD_INFO_TMP "${FALCON_BUILD_INFO_DIR}/falcon_build_info.hpp.tmp")
+set(FALCON_BUILD_INFO_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/generate_build_info.cmake")
+configure_file(
+  "${CMAKE_CURRENT_SOURCE_DIR}/cmake/generate_build_info.cmake.in"
+  "${FALCON_BUILD_INFO_SCRIPT}" @ONLY)
+add_custom_target(falcon_build_info ALL
+  COMMAND "${CMAKE_COMMAND}" -P "${FALCON_BUILD_INFO_SCRIPT}"
+  BYPRODUCTS "${FALCON_BUILD_INFO_HEADER}"
+  COMMENT "Generating Falcon build metadata"
+  VERBATIM)
 
 # MACAPP-001/002: a real .app bundle with the Falcon icon and a version that
 # is generated (git describe + short commit), never a hand-written constant.
@@ -350,6 +360,12 @@ if(APPLE)
     set_source_files_properties("${FALCON_ICON_FILE}"
         PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     target_sources(falcon-desktop PRIVATE "${FALCON_ICON_FILE}")
+    execute_process(
+        COMMAND git rev-parse --short=12 HEAD
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        OUTPUT_VARIABLE FALCON_BUILD_COMMIT
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET)
     set_target_properties(falcon-desktop PROPERTIES
         MACOSX_BUNDLE TRUE
         MACOSX_BUNDLE_ICON_FILE falcon.icns
@@ -357,15 +373,8 @@ if(APPLE)
         MACOSX_BUNDLE_BUNDLE_VERSION "${FALCON_BUILD_COMMIT}"
     )
 endif()
-if(FALCON_BUILD_COMMIT)
-  target_compile_definitions(falcon-desktop PRIVATE
-    FALCON_BUILD_COMMIT="${FALCON_BUILD_COMMIT}"
-  )
-endif()
-string(TIMESTAMP FALCON_BUILD_DATE "%Y-%m-%d" UTC)
-target_compile_definitions(falcon-desktop PRIVATE
-  FALCON_BUILD_DATE="${FALCON_BUILD_DATE}"
-)
+target_include_directories(falcon-desktop PRIVATE "${FALCON_BUILD_INFO_DIR}")
+add_dependencies(falcon-desktop falcon_build_info)
 if(_falcon_external_qt)
   set(VCPKG_APPLOCAL_DEPS "${_falcon_saved_vcpkg_applocal_deps}")
 endif()
@@ -460,7 +469,9 @@ if(FALCON_BUILD_TESTS)
     )
     target_include_directories(falcon_desktop_window_lib PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
+        "${FALCON_BUILD_INFO_DIR}"
     )
+    add_dependencies(falcon_desktop_window_lib falcon_build_info)
     target_link_libraries(falcon_desktop_window_lib PUBLIC
         falcon_desktop_common_services
         falcon_desktop_ui_utilities
@@ -524,7 +535,9 @@ if(FALCON_BUILD_UI_SANDBOX)
     set(VCPKG_APPLOCAL_DEPS "${_falcon_saved_vcpkg_applocal_deps}")
   endif()
   target_include_directories(falcon-ui-sandbox PRIVATE
-      ${CMAKE_CURRENT_SOURCE_DIR}/src)
+      ${CMAKE_CURRENT_SOURCE_DIR}/src
+      "${FALCON_BUILD_INFO_DIR}")
+  add_dependencies(falcon-ui-sandbox falcon_build_info)
   target_link_libraries(falcon-ui-sandbox PRIVATE
       falcon_desktop_common_services
       falcon_desktop_ui_utilities
