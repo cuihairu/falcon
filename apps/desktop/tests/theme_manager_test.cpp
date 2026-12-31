@@ -30,6 +30,7 @@
 #include <QComboBox>
 #include <QEnterEvent>
 #include <QCursor>
+#include <QEventLoop>
 #include <QGuiApplication>
 #include <QMouseEvent>
 #include <QProgressBar>
@@ -43,7 +44,12 @@
 #include <QFontMetrics>
 #include <QPalette>
 #include <QPushButton>
+#include <QProxyStyle>
 #include <QStyle>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
+#include <QTimer>
 #include <QToolButton>
 #include <QVariant>
 #include <gtest/gtest.h>
@@ -294,7 +300,15 @@ TEST_F(ThemeManagerTest, PrototypePaletteKeysAndResources)
     EXPECT_EQ(theme_family_count, 7);
     EXPECT_EQ(theme_family_from_key("unknown"), ThemeFamily::Warm);
     manager_->set_family(ThemeFamily::Warm);
-    QPointer<QStyle> style = qApp->style();
+    const auto proxy_depth = [](const QStyle* style) {
+        int depth = 0;
+        while (auto* proxy = dynamic_cast<const QProxyStyle*>(style)) {
+            ++depth;
+            style = proxy->baseStyle();
+            if (depth > 16) break;
+        }
+        return depth;
+    };
     for (const auto& sample : added) {
         const auto family = theme_family_from_key(QLatin1String(sample.key));
         EXPECT_STREQ(theme_family_keys[static_cast<int>(family)], sample.key);
@@ -309,7 +323,13 @@ TEST_F(ThemeManagerTest, PrototypePaletteKeysAndResources)
             EXPECT_EQ(qApp->palette().color(QPalette::Highlight).name(), accent);
             EXPECT_TRUE(QFile::exists(tokens.checkbox_checked));
             EXPECT_TRUE(QFile::exists(tokens.checkbox_unchecked));
-            EXPECT_EQ(style.data(), qApp->style());
+            // The popup proxy is reinstalled between stylesheet layers on a
+            // theme switch, but its Fusion identity must remain intact.
+            const auto* popup_proxy = ComboPopupStyle::installed_instance();
+            ASSERT_NE(popup_proxy, nullptr);
+            EXPECT_EQ(popup_proxy->objectName(), QStringLiteral("fusion"));
+            EXPECT_LE(proxy_depth(qApp->style()), 3)
+                << "theme switches must not stack extra style proxies";
         }
     }
 }
@@ -997,8 +1017,18 @@ TEST_F(ThemeManagerTest, ComboPopupStyleSuppressesNativeSquarePanel)
     combo.addItems({QStringLiteral("A"), QStringLiteral("B"), QStringLiteral("C"),
                     QStringLiteral("D"), QStringLiteral("E"), QStringLiteral("F")});
     host.show();
+    host.raise();
+    host.activateWindow();
+    // On Windows the combo popup is revealed by a QRollEffect animation, so
+    // synchronous processEvents() observes an invisible container. Let the
+    // event loop run until the popup is actually shown.
+    QEventLoop host_loop;
+    QTimer::singleShot(200, &host_loop, &QEventLoop::quit);
+    host_loop.exec();
     combo.showPopup();
-    QApplication::processEvents();
+    QEventLoop popup_loop;
+    QTimer::singleShot(500, &popup_loop, &QEventLoop::quit);
+    popup_loop.exec();
     QWidget* popup = nullptr;
     for (QWidget* top : QApplication::topLevelWidgets()) {
         if (top->isVisible() && ComboPopupStyle::is_combo_popup_container(top)) {
@@ -1013,6 +1043,26 @@ TEST_F(ThemeManagerTest, ComboPopupStyleSuppressesNativeSquarePanel)
     const QColor interior = shot.pixelColor(shot.width() / 2, shot.height() / 2);
     EXPECT_EQ(corner, interior)
         << "native square panel border still visible at popup corner";
+
+    // On Windows the popup container is a QFrame whose paintEvent invokes
+    // CE_ShapedFrame; QStyleSheetStyle forwards it to the base proxy. Pin that
+    // the base proxy paints nothing there even in offscreen test runs.
+    QImage frame_image(popup->size(), QImage::Format_ARGB32);
+    frame_image.fill(Qt::transparent);
+    {
+        QPainter painter(&frame_image);
+        QStyleOptionFrame option;
+        option.initFrom(popup);
+        option.rect = popup->rect();
+        QApplication::style()->drawControl(QStyle::CE_ShapedFrame, &option, &painter, popup);
+    }
+    EXPECT_EQ(qAlpha(frame_image.pixel(0, 0)), 0)
+        << "CE_ShapedFrame must not paint a square border on the popup container";
+#ifdef Q_OS_WIN
+    const auto hwnd = reinterpret_cast<HWND>(popup->winId());
+    EXPECT_EQ(GetClassLongPtrW(hwnd, GCL_STYLE) & CS_DROPSHADOW, 0L)
+        << "rectangular native drop shadow must not surround the rounded popup";
+#endif
     combo.hidePopup();
 }
 

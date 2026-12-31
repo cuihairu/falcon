@@ -283,9 +283,6 @@ void ThemeManager::apply_stylesheet()
         qApp->style()->objectName().compare(QLatin1String("fusion"), Qt::CaseInsensitive) != 0) {
         qApp->setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
     }
-    // Install the combo popup proxy once so styled QComboBox popups never gain
-    // the native square panel behind their rounded stylesheet border.
-    ComboPopupStyle::install();
     const ThemeTokens tokens = tokens_for(current_family_, current_theme_);
     icons::set_current_theme(current_theme_);
     icons::set_current_family(current_family_);
@@ -293,7 +290,13 @@ void ThemeManager::apply_stylesheet()
     switch_timer_.mark_palette_done();
     semantic::set_current_tokens(tokens);
     const auto sheet = stylesheet(current_theme_);
-    if (qApp->styleSheet() != sheet) qApp->setStyleSheet(sheet);
+    if (qApp->styleSheet() != sheet) {
+        // Reset to a clean Fusion base before Qt rebuilds QStyleSheetStyle so
+        // the popup proxy is installed exactly once between the stylesheet layers.
+        qApp->setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
+        qApp->setStyleSheet(sheet);
+        ComboPopupStyle::install();
+    }
     switch_timer_.mark_stylesheet_done();
     // Elevation shadows live outside QSS (no box-shadow support); recolor
     // every widget registered via elevation::apply() to the new tokens.
