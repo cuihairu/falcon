@@ -14,17 +14,20 @@
  */
 
 #include "utils/icon_utils.hpp"
+#include "utils/combo_popup_style.hpp"
 #include "utils/theme_manager.hpp"
 #include "utils/theme_tokens.hpp"
 #include "utils/elevation.hpp"
 #include "utils/status_style.hpp"
 #include "widgets/proto_widgets.hpp"
 #include "widgets/speed_float_widget.hpp"
+#include "widgets/status_bar.hpp"
 #include "utils/ui_fonts.hpp"
 #include <QWindow>
 #include <QScreen>
 
 #include <QApplication>
+#include <QComboBox>
 #include <QEnterEvent>
 #include <QCursor>
 #include <QGuiApplication>
@@ -33,7 +36,9 @@
 #include <QFrame>
 #include <QGraphicsDropShadowEffect>
 #include <QFile>
+#include <QImage>
 #include <QLabel>
+#include <QPainter>
 #include <QFont>
 #include <QPalette>
 #include <QPushButton>
@@ -973,6 +978,82 @@ TEST_F(ThemeManagerTest, StatusBarQssUsesTintedBackgroundAndDividerTopBorder)
         EXPECT_TRUE(qss.contains(QStringLiteral("border-top: 1px solid")));
         EXPECT_FALSE(qss.contains(QStringLiteral("background-color: {{window}}")));
     }
+}
+
+TEST_F(ThemeManagerTest, ComboPopupStyleSuppressesNativeSquarePanel)
+{
+    manager_->apply_stylesheet();
+    auto* style = ComboPopupStyle::installed_instance();
+    ASSERT_NE(style, nullptr);
+    EXPECT_EQ(style->objectName(), QStringLiteral("fusion"));
+    QWidget plain;
+    EXPECT_FALSE(ComboPopupStyle::is_combo_popup_container(&plain));
+
+    // Render an actual combo popup and check that no native gray square border
+    // surrounds the rounded QComboBox QAbstractItemView rule.
+    QWidget host;
+    QComboBox combo(&host);
+    combo.addItems({QStringLiteral("A"), QStringLiteral("B"), QStringLiteral("C"),
+                    QStringLiteral("D"), QStringLiteral("E"), QStringLiteral("F")});
+    host.show();
+    combo.showPopup();
+    QApplication::processEvents();
+    QWidget* popup = nullptr;
+    for (QWidget* top : QApplication::topLevelWidgets()) {
+        if (top->isVisible() && ComboPopupStyle::is_combo_popup_container(top)) {
+            popup = top;
+            break;
+        }
+    }
+    ASSERT_NE(popup, nullptr);
+    const QImage shot = popup->grab().toImage();
+    ASSERT_FALSE(shot.isNull());
+    const QColor corner = shot.pixelColor(0, 0);
+    const QColor interior = shot.pixelColor(shot.width() / 2, shot.height() / 2);
+    EXPECT_EQ(corner, interior)
+        << "native square panel border still visible at popup corner";
+    combo.hidePopup();
+}
+
+TEST_F(ThemeManagerTest, StatusBarActionsHaveSymmetricVerticalClearance)
+{
+    for (const auto theme : {ThemeType::Light, ThemeType::Dark}) {
+        const QString qss = manager_->stylesheet(theme);
+        EXPECT_FALSE(qss.contains(QStringLiteral(
+            "QPushButton#navSection, QPushButton#transferRate, QPushButton#statusAction {")));
+        const int start = qss.indexOf(QStringLiteral("QPushButton#statusAction {"));
+        ASSERT_NE(start, -1);
+        const int end = qss.indexOf(QLatin1Char('}'), start);
+        ASSERT_NE(end, -1);
+        const QString block = qss.mid(start, end - start);
+        EXPECT_TRUE(block.contains(QStringLiteral("min-height: 20px;")));
+        EXPECT_FALSE(block.contains(QStringLiteral("min-height: 32px;")));
+    }
+}
+
+TEST_F(ThemeManagerTest, StatusBarEntriesHaveSymmetricClearanceInside28pxBar)
+{
+    manager_->set_theme(ThemeType::Light);
+    manager_->apply_stylesheet();
+
+    StatusBar bar;
+    bar.set_status_chips(2, 1, 0, 0);
+    bar.show();
+    QApplication::processEvents();
+    EXPECT_EQ(bar.height(), 28);
+
+    const auto actions = bar.findChildren<QPushButton*>("statusAction");
+    ASSERT_FALSE(actions.isEmpty());
+    int checked = 0;
+    for (const QPushButton* action : actions) {
+        if (!action->isVisible()) continue;
+        ++checked;
+        EXPECT_EQ(action->y(), 4) << action->text().toStdString();
+        EXPECT_EQ(action->height(), 20) << action->text().toStdString();
+        EXPECT_EQ(bar.height() - action->y() - action->height(), 4)
+            << action->text().toStdString();
+    }
+    EXPECT_GE(checked, 5);
 }
 
 TEST_F(ThemeManagerTest, SummaryValueKeepsTwentyPxHeadingFont)

@@ -39,7 +39,10 @@ void StatusBar::setup_ui()
     setObjectName("statusBar");
 
     main_layout_ = new QHBoxLayout(this);
-    main_layout_->setContentsMargins(16, 4, 16, 4);
+    // Zero vertical margins with centered alignment give every status entry
+    // balanced clearance inside the fixed 28px bar.
+    main_layout_->setContentsMargins(16, 0, 16, 0);
+    main_layout_->setAlignment(Qt::AlignVCenter);
     main_layout_->setSpacing(3);
     const auto item = [this](const QString& key, const QString& label, const QString& page = {}) {
         auto* button = new QPushButton(label, this);
@@ -61,9 +64,9 @@ void StatusBar::setup_ui()
     seeding_count_ = item("seed", tr("做种 0"), "seeding");
     connect(speed_label_, &QPushButton::clicked, this, [this] { emit rateClicked(false); });
     connect(upload_speed_, &QPushButton::clicked, this, [this] { emit rateClicked(true); });
-    // 语义状态徽标:常驻消费点,success/warn/danger/accent 在主界面始终
-    // 有落点。属性在创建期设定(QSS 属性选择器按 polish 时属性匹配),
-    // 零计数徽标隐藏,空会话状态栏保持干净。
+    // Semantic status badges keep success/warn/danger/accent tokens present on
+    // the main window. Attributes are set at construction so QSS attribute
+    // selectors match on polish; zero-count chips stay hidden.
     for (int i = 0; i < 4; ++i) {
         status_chips_[i] = new QLabel(this);
         status_chips_[i]->setObjectName("statusChip");

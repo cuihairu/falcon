@@ -1,6 +1,6 @@
 /**
  * @file theme_manager.cpp
- * @brief 主题管理器实现
+ * @brief ThemeManager implementation
  * @author Falcon Team
  * @date 2026-09-17
  */
@@ -8,6 +8,7 @@
 #include "theme_manager.hpp"
 
 #include "theme_tokens.hpp"
+#include "combo_popup_style.hpp"
 #include "elevation.hpp"
 #include "focus_ring.hpp"
 #include "status_style.hpp"
@@ -32,17 +33,16 @@ QString load_qss(const QString& qrc_path)
 {
     QFile file(qrc_path);
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        qWarning("ThemeManager: 无法读取样式表 %s", qPrintable(qrc_path));
+        qWarning("ThemeManager: cannot load stylesheet %s", qPrintable(qrc_path));
         return QString();
     }
     return QString::fromUtf8(file.readAll());
 }
 
 /**
- * fluent_*.qss 是 {{token}} 占位符模板,按 token 集逐项填充为可用的
- * 样式表。占位符名与 ThemeTokens 字段的对应关系见 theme_tokens.hpp
- * 字段注释(注意:{{surface}} 是卡片底 t.card,{{card}} 是卡片描边
- * t.card_border——占位符命名沿模板改造前的任务书)。
+ * fluent_*.qss files are {{token}} placeholder templates resolved from the
+ * ThemeTokens fields (see theme_tokens.hpp). Note that {{surface}} maps to
+ * t.card and {{card}} maps to t.card_border, kept for template compatibility.
  */
 QString render_qss(QString qss, const ThemeTokens& t)
 {
@@ -89,17 +89,16 @@ QString render_qss(QString qss, const ThemeTokens& t)
     qss.replace(QLatin1String("{{success_soft}}"), t.success_soft.name(QColor::HexArgb));
     qss.replace(QLatin1String("{{warn_soft}}"), t.warn_soft.name(QColor::HexArgb));
     qss.replace(QLatin1String("{{danger_soft}}"), t.danger_soft.name(QColor::HexArgb));
-    // 形状参数:数值裸替换。占位符只给数值,px 单位留在 QSS 模板侧——
-    // Qt QSS 长度值必须带单位,裸数字可能解析失败,故模板写成
-    // `border-radius: {{radius_card}}px`。
+    // Shape values are substituted as bare numbers; the px unit stays in the
+    // QSS template because Qt QSS length values require a unit.
     auto subn = [&qss](const char* placeholder, int value) {
         qss.replace(QLatin1String(placeholder), QString::number(value));
     };
     subn("{{radius_card}}", t.shape.radius_card);
     subn("{{radius_control}}", t.shape.radius_control);
     subn("{{radius_small}}", t.shape.radius_small);
-    // 排版/间距刻度:数值来自 ThemeTypography/ThemeSpacing(原型 styles.css
-    // 逐值搬运),px 单位留在 QSS 模板侧。
+    // Typography and spacing values come from ThemeTypography/ThemeSpacing,
+    // with the px unit kept in the QSS template.
     subn("{{font_base}}", t.type.base);
     subn("{{font_secondary}}", t.type.secondary);
     subn("{{font_caption}}", t.type.caption);
@@ -108,8 +107,8 @@ QString render_qss(QString qss, const ThemeTokens& t)
     subn("{{font_display}}", t.type.display);
     subn("{{pad_control_y}}", t.spacing.control_pad_y);
     subn("{{pad_control_x}}", t.spacing.control_pad_x);
-    // 资源路径占位符:checkbox 图标按家族×主题挑选 qrc 里的预生成 SVG
-    // 变体(12 枚;几何同形,着色走家族色板)。
+    // Resource paths select pre-generated SVG checkbox variants per family
+    // and theme (12 variants; identical geometry, family-palette tinting).
     qss.replace(QLatin1String("{{checkbox_checked}}"), t.checkbox_checked);
     qss.replace(QLatin1String("{{checkbox_unchecked}}"), t.checkbox_unchecked);
     qss.replace(QLatin1String("{{combo_arrow}}"), t.combo_arrow);
@@ -117,8 +116,8 @@ QString render_qss(QString qss, const ThemeTokens& t)
 }
 
 /**
- * 未被 QSS 覆盖的原生部件(原生菜单箭头、对话框按钮、滚动细节)
- * 融合同一套 token,避免与 QSS 混绘两套配色。
+ * Native widgets not covered by QSS (menu arrows, dialog buttons, scroll
+ * details) share the same token palette to avoid mixed color schemes.
  */
 QPalette palette_for(const ThemeTokens& t)
 {
@@ -153,17 +152,14 @@ QPalette palette_for(const ThemeTokens& t)
 
 ThemeManager::ThemeManager(QObject* parent)
     : QObject(parent)
-    // 默认态 = 产品默认(Warm + 亮色):current_theme_ 与 current_mode_ 保持
-    // 一致(旧值 Dark 与 Light 模式自相矛盾——全新安装未走 MainWindow
-    // set_theme_mode 前,独立构造/单测的 ThemeManager 会报 Dark 主题 +
-    // Light 模式)。MainWindow 构造器随后按 QSettings 重设,本默认仅作
-    // 无外部设置的兜底。
+    // Default to the product default (Warm + Light) so current_theme_ and
+    // current_mode_ agree before MainWindow applies QSettings.
     , current_theme_(ThemeType::Light)
     , current_family_(ThemeFamily::Warm)
     , current_mode_(ThemeMode::Light)
 {
-    // 跟随系统模式:平台主题变化经 ThemeChange 事件到达(安装在 qApp 的
-    // 事件过滤器,eventFilter 只在 mode == System 时重解析,否则零开销)。
+    // In System mode, platform theme changes arrive as ThemeChange events via
+    // the qApp event filter; other modes skip re-resolution.
     if (QApplication* app = qApp) {
         app->installEventFilter(this);
         connect(app, &QApplication::focusChanged, this,
@@ -205,7 +201,7 @@ void ThemeManager::toggle_theme()
 void ThemeManager::set_theme_mode(ThemeMode mode)
 {
     current_mode_ = mode;
-    // 解析出目标主题;与当前主题一致时不重渲(避免跟随系统启动时重复应用)
+    // Resolve the target theme and skip re-application when unchanged.
     const ThemeType resolved =
         mode == ThemeMode::System ? detect_system_theme()
                                   : (mode == ThemeMode::Dark ? ThemeType::Dark
@@ -218,14 +214,14 @@ void ThemeManager::set_theme_mode(ThemeMode mode)
 ThemeType ThemeManager::detect_system_theme()
 {
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
-    // Qt 6.5+ 平台 colorScheme(Windows/macOS 系统暗色开关、Linux 主题)。
+    // Qt 6.5+ exposes the platform colorScheme (Windows/macOS/Linux).
     const QStyleHints* hints = QGuiApplication::styleHints();
     if (hints && hints->colorScheme() == Qt::ColorScheme::Dark) {
         return ThemeType::Dark;
     }
     return ThemeType::Light;
 #else
-    // Qt < 6.5 无 colorScheme:回退到系统窗口底色亮度(融合调色板形态)。
+    // Qt < 6.5 has no colorScheme: fall back to the system window luminance.
     return QApplication::palette().color(QPalette::Window).lightness() < 128
         ? ThemeType::Dark
         : ThemeType::Light;
@@ -236,8 +232,8 @@ bool ThemeManager::eventFilter(QObject* watched, QEvent* event)
 {
     Q_UNUSED(watched)
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
-    // 系统主题变化:仅跟随系统模式下重解析并应用(set_theme 写入
-    // current_theme_ 先于 apply_stylesheet,同值判定天然防重入)。
+    // System theme change: only re-resolve in System mode; set_theme updates
+    // current_theme_ before apply_stylesheet so equal-value checks avoid recursion.
     if (event && event->type() == QEvent::ThemeChange &&
         current_mode_ == ThemeMode::System) {
         const ThemeType detected = detect_system_theme();
@@ -255,7 +251,7 @@ void ThemeManager::set_family(ThemeFamily family)
     if (!changed && !qApp->styleSheet().isEmpty() &&
         qApp->styleSheet() == stylesheet(current_theme_)) return;
     current_family_ = family;
-    // 缓存按主题各存一份,家族切换后必须作废重渲
+    // Drop both theme caches when the family changes.
     light_cache_.clear();
     dark_cache_.clear();
     apply_stylesheet();
@@ -266,8 +262,7 @@ void ThemeManager::set_family(ThemeFamily family)
 
 QString ThemeManager::stylesheet(ThemeType theme) const
 {
-    // 缓存按主题各存一份;set_family 家族切换时已作废,故缓存恒对应
-    // current_family_ 当前值。
+    // One cache per theme; set_family() clears them on family changes.
     const char* qrc_path = theme == ThemeType::Light
                                ? ":/styles/fluent_light.qss"
                                : ":/styles/fluent_dark.qss";
@@ -281,13 +276,16 @@ QString ThemeManager::stylesheet(ThemeType theme) const
 void ThemeManager::apply_stylesheet()
 {
     switch_timer_.begin();
-    // Fusion 基座:跨平台一致的控件绘制,未覆盖细节吃 QPalette(token 融合)
+    // Fusion base: consistent cross-platform widget rendering with QPalette tokens.
     // With QSS installed Qt exposes an unnamed QStyleSheetStyle proxy.
     // Reinstalling Fusion here would repolish every widget twice.
     if (qApp->styleSheet().isEmpty() &&
         qApp->style()->objectName().compare(QLatin1String("fusion"), Qt::CaseInsensitive) != 0) {
         qApp->setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
     }
+    // Install the combo popup proxy once so styled QComboBox popups never gain
+    // the native square panel behind their rounded stylesheet border.
+    ComboPopupStyle::install();
     const ThemeTokens tokens = tokens_for(current_family_, current_theme_);
     icons::set_current_theme(current_theme_);
     icons::set_current_family(current_family_);

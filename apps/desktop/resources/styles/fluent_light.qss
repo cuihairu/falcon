@@ -957,13 +957,26 @@ QProgressBar::chunk {
     border: none;
 }
 
-QPushButton#navSection, QPushButton#transferRate, QPushButton#statusAction {
+QPushButton#navSection, QPushButton#transferRate {
     background: transparent;
     border: none;
     border-radius: 6px;
     padding: 0 8px;
     color: {{text_secondary}};
     min-height: 32px;
+    font-size: 12px;
+    text-align: left;
+}
+
+/* Status bar entries sit inside a 28px bar: keep them shorter than the bar so
+   text and icons have symmetric vertical clearance instead of hugging the bottom. */
+QPushButton#statusAction {
+    background: transparent;
+    border: none;
+    border-radius: 5px;
+    padding: 0 8px;
+    color: {{text_secondary}};
+    min-height: 20px;
     font-size: 12px;
     text-align: left;
 }
