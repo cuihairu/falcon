@@ -37,9 +37,9 @@ namespace {
 using falcon::testscripts::FakeResponse;
 using falcon::testscripts::ScriptedHttpServer;
 
-#ifdef _WIN32
 using ListeningEndpoints = std::set<std::string>;
 
+#ifdef _WIN32
 // Compare listening endpoints rather than raw row counts: Windows can report
 // duplicate or transient listener rows for the same PID under parallel load.
 ListeningEndpoints listening_endpoints_for_current_pid() {
@@ -86,8 +86,10 @@ ListeningEndpoints listening_endpoints_for_current_pid() {
     return endpoints;
 }
 #else
-int listening_sockets_for_current_pid() {
-    std::vector<std::string> inodes;
+// Key Linux listeners by socket inode so duplicate table rows cannot be
+// mistaken for additional listening sockets.
+ListeningEndpoints listening_endpoints_for_current_pid() {
+    std::set<std::string> inodes;
     if (DIR* dir = opendir("/proc/self/fd")) {
         while (dirent* e = readdir(dir)) {
             const std::string path = "/proc/self/fd/" + std::string(e->d_name);
@@ -99,13 +101,13 @@ int listening_sockets_for_current_pid() {
                 const auto p = s.find("socket:[");
                 if (p != std::string::npos) {
                     const auto end = s.find(']', p);
-                    if (end != std::string::npos) inodes.push_back(s.substr(p + 8, end - p - 8));
+                    if (end != std::string::npos) inodes.insert(s.substr(p + 8, end - p - 8));
                 }
             }
         }
         closedir(dir);
     }
-    int count = 0;
+    ListeningEndpoints endpoints;
     for (const char* file : {"/proc/net/tcp", "/proc/net/tcp6"}) {
         if (FILE* fp = std::fopen(file, "r")) {
             char line[512];
@@ -120,17 +122,16 @@ int listening_sockets_for_current_pid() {
                 for (int column = 0; column < 10 && (fields >> token); ++column) {
                     if (column == 9) inode = token;
                 }
-                if (!inode.empty() &&
-                    std::find(inodes.begin(), inodes.end(), inode) != inodes.end()) {
-                    ++count;
+                if (!inode.empty() && inodes.count(inode) > 0u) {
+                    endpoints.insert(inode + " " + row);
                 }
             }
             std::fclose(fp);
         }
     }
-    return count;
-#endif
+    return endpoints;
 }
+#endif
 
 TEST(Sdk008DownloadOnlyTest, DownloadingWithOnlyDownloadRoleOpensNoListener) {
     ScriptedHttpServer server;
@@ -149,11 +150,7 @@ TEST(Sdk008DownloadOnlyTest, DownloadingWithOnlyDownloadRoleOpensNoListener) {
     EXPECT_TRUE(falcon::validate_session_roles(roles, build).ok());
     auto policy = falcon::make_session_role_policy(roles, build);
 
-#ifdef _WIN32
     const auto before = listening_endpoints_for_current_pid();
-#else
-    const int before = listening_sockets_for_current_pid();
-#endif
     const auto out_dir = std::filesystem::temp_directory_path() / "sdk008-download-only";
     std::filesystem::create_directories(out_dir);
     const auto out_path = out_dir / "download-only.bin";
@@ -187,7 +184,6 @@ TEST(Sdk008DownloadOnlyTest, DownloadingWithOnlyDownloadRoleOpensNoListener) {
         const std::string saved((std::istreambuf_iterator<char>(in)),
                                 std::istreambuf_iterator<char>());
         EXPECT_EQ(saved, body);
-#ifdef _WIN32
         const auto after = listening_endpoints_for_current_pid();
         if (after != before) {
             std::fprintf(stderr, "SDK-008 listener endpoints before=%zu after=%zu\n",
@@ -200,17 +196,9 @@ TEST(Sdk008DownloadOnlyTest, DownloadingWithOnlyDownloadRoleOpensNoListener) {
             }
         }
         EXPECT_EQ(after, before) << "download-only instance opened a listening socket";
-#else
-        EXPECT_EQ(listening_sockets_for_current_pid(), before)
-            << "download-only instance opened a listening socket";
-#endif
         (void)engine.drain_for_shutdown(std::chrono::milliseconds(50));
     }
-#ifdef _WIN32
     EXPECT_EQ(listening_endpoints_for_current_pid(), before);
-#else
-    EXPECT_EQ(listening_sockets_for_current_pid(), before);
-#endif
     std::filesystem::remove(out_path, ec);
     std::filesystem::remove(out_dir, ec);
     server.stop();
