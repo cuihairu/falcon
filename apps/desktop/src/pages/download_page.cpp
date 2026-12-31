@@ -49,14 +49,14 @@ namespace falcon::desktop {
 
 namespace {
 constexpr int kRowHeight = 56;
-// 空态卡最小展示高度（用户 bug 反馈：自然高度 ~90px 塌缩挤压，给足 ≥200px）
+// Minimum empty-state card height: natural height (~90px) collapsed under resizing.
 constexpr int kEmptyStateMinHeight = 232;
 
-// 表格列索引（与 create_task_table 的表头顺序对齐）：
-// 下载中视图隐藏「做种」（本视图恒空），已完成视图隐藏「进度」「速度」「状态」
-// （恒 100%/—/已完成，见 update_column_visibility）
-// 追加列 kColExtra：下载中显示「来源」（URL 派生域名），已完成显示「保存位置」，
-// 列名与内容随视图切换；追加在末尾保证原 0-6 列索引不变，拖拽/右键/持久化不受影响。
+// Table column indices (aligned with create_task_table header order):
+// Downloading hides the seeding column (always empty there); completed hides
+// progress, speed and status (constant 100%/—/Completed; see update_column_visibility).
+// Extra column kColExtra shows the URL host while downloading and the save location
+// when completed; appended at the end so indices 0-6 stay stable for drag/context/persistence.
 enum StateFilter { All, Running, Queued, Paused, Failed, StateCount };
 
 StateFilter state_for(falcon::TaskStatus status)
@@ -77,12 +77,12 @@ constexpr int kColStatus = 4;
 constexpr int kColSeed = 5;
 constexpr int kColAction = 6;
 constexpr int kColExtra = 7;
-// 追加列 kColNodes（todo UI-DL-004）：协议层节点计数（种子/连接），
-// 仅 BT 等多源协议有值——单源协议恒空值；继续追加在末尾保索引稳定
+// Extra column kColNodes (todo UI-DL-004): protocol-level seed/peer counts,
+// populated only for multi-source protocols; appended last to keep indices stable.
 constexpr int kColNodes = 8;
 constexpr int kColSource = 9;
 
-/// 边下边播可播类型（视频/音频后缀，与我的资源页分类同口径）
+/// Playable suffixes for streaming preview (shared with the My Resources page).
 bool stream_playable(const QString& path)
 {
     const auto suffix = QFileInfo(path).suffix().toLower();
@@ -137,7 +137,7 @@ DownloadPage::DownloadPage(QWidget* parent)
     , header_layout_(nullptr)
     , more_button_(nullptr)
     , task_table_(nullptr)
-    // 默认卡片视图（B15：首次/无记录进卡片；手动切换经 QSettings 记忆）
+    // Default to card view (B15); explicit switching is persisted through QSettings.
     , display_style_(TaskDisplayStyle::Grid)
     , grid_container_(nullptr)
     , grid_scroll_area_(nullptr)
@@ -164,11 +164,11 @@ void DownloadPage::setup_ui()
     create_task_grid();
     install_task_shortcuts();
 
-    // 内容区三页栈（空态/表格/网格）：三态恒占同一 stretch=1 区域，
-    // 有无任务页面占用体积一致——空态卡片填满内容区，避免卡片过短；
-    // 表格 stretch=1，任务出现/清空时内容区高度不跳变。
-    // 表格/网格页必须由 stack 全高承载：无 stretch 时 QScrollArea
-    // 初始 sizeHint 近 0，网格视口被压扁卡片裁剪（2026-09-17 教训）
+    // The content stack (empty/table/grid) always occupies the same stretch=1 area,
+    // so switching between empty and populated states never changes the area height.
+    // The table uses stretch=1 to keep the content height stable across task changes.
+    // Table/grid pages must fill the stack height: without stretch, QScrollArea's
+    // initial sizeHint is near zero and the grid viewport gets clipped.
     content_stack_ = new QStackedWidget(this);
     empty_page_ = new QWidget(content_stack_);
     auto* empty_layout = new QVBoxLayout(empty_page_);
@@ -194,8 +194,8 @@ void DownloadPage::create_empty_state()
 {
     empty_state_widget_ = new QWidget(this);
     empty_state_widget_->setObjectName("summaryCard");
-    // 空态卡填满任务内容区，避免 232px 的最小高度在 720px 窗口中显得过小；
-    // 较矮窗口仍保留足够高度，内部内容通过对称 stretch 保持垂直居中。
+    // The empty-state card fills the task area so the 232px minimum looks balanced at 720p;
+    // shorter windows keep enough height, with symmetric stretch centering the content.
     empty_state_widget_->setMinimumHeight(kEmptyStateMinHeight);
     empty_state_widget_->setSizePolicy(QSizePolicy::Expanding,
                                        QSizePolicy::Expanding);
@@ -205,12 +205,12 @@ void DownloadPage::create_empty_state()
     layout->setContentsMargins(24, 36, 24, 36);
     layout->setSpacing(12);
     layout->addStretch(1);
-    // 不在 layout 层设 AlignCenter：会给标签按 sizeHint 紧凑宽度分配，
-    // 开了 wordWrap 的正文立即缩成窄列三行折行。标签各自内部居中 +
-    // layout 默认横向撑满，正文按卡片全宽折行（正常单行）
+    // Do not set AlignCenter on the layout: it shrinks labels to their sizeHint width,
+    // causing wrapped body text to collapse into a narrow column. Center each label internally
+    // and let the layout expand horizontally so body text wraps across the full card width.
 
-    // 空态升级(UI-ELEVATION-001)：accent-soft 圆角图标盘，不再裸文字。
-    // themed 图标每次取色走当前 token（盘底色走 QSS {{accent_soft}}）
+    // UI-ELEVATION-001: rounded accent-soft icon disc instead of bare text.
+    // Themed icons resolve current tokens; the disc uses QSS {{accent_soft}}.
     empty_state_icon_ = new QLabel(empty_state_widget_);
     empty_state_icon_->setObjectName("emptyStateGlyph");
     empty_state_icon_->setFixedSize(54, 54);
@@ -377,14 +377,14 @@ void DownloadPage::create_task_table()
     new ui::TableCorners(task_table_);
     task_table_->setColumnCount(10);
     task_table_->setHorizontalHeaderLabels({
-        tr("标题"),       // 原型 ui-next 列名（原「文件名」）
+        tr("标题"),       // ui-next prototype column label
         tr("进度"),
         tr("大小"),
-        tr("速度/剩余"),  // 下载中=速度·剩余时间，已完成时表头切为「完成时间」
+        tr("速度/剩余"),  // speed/ETA while downloading; switches to completion time
         tr("状态"),
         tr("做种"),
         tr("操作"),
-        tr("来源"),       // 追加列，下载中=来源域名，已完成时表头切为「保存位置」
+        tr("来源"),       // extra column; switches to save location when completed
         tr("节点"),
         tr("下载来源")
     });
@@ -399,15 +399,15 @@ void DownloadPage::create_task_table()
     task_table_->verticalHeader()->setVisible(false);
     task_table_->horizontalHeader()->setStretchLastSection(false);
     task_table_->horizontalHeader()->setHighlightSections(false);
-    // 表头与内容统一左对齐(扫描友好,表头不与内容错位)
+    // Left-align both header and cells so they never drift apart.
     task_table_->horizontalHeader()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
 
-    // 启用右键菜单
+    // Enable the context menu.
     task_table_->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(task_table_, &QTableWidget::customContextMenuRequested,
             this, &DownloadPage::show_context_menu);
 
-    // B18: 已完成任务双击 = 打开文件（迅雷语义；下载中视图双击无动作不变）
+    // B18: double-clicking a completed task opens the file; downloading rows stay inert.
     connect(task_table_, &QTableWidget::cellDoubleClicked, this,
             [this](int row, int) {
                 if (view_mode_ != DownloadViewMode::Completed) {
@@ -418,13 +418,13 @@ void DownloadPage::create_task_table()
                 }
             });
 
-    // 拖拽排序：落定换位 + 会话期间挂起快照刷新
+    // Drag reorder: apply the swap and suspend snapshot refresh during the session.
     connect(task_table_, &TaskTableWidget::reorderRequested,
             this, &DownloadPage::on_table_reorder);
     connect(task_table_, &TaskTableWidget::dragSessionChanged,
             this, &DownloadPage::on_drag_session);
 
-    // 调整视觉顺序，保留拖拽和任务更新使用的逻辑列索引。
+    // Reorder visual columns while keeping logical indices used by drag and task updates.
     auto* header = task_table_->horizontalHeader();
     const int column_order[] = {kColFilename, kColSize, kColProgress, kColSource, kColSpeed,
                                 kColStatus, kColSeed, kColExtra, kColNodes, kColAction};
@@ -440,7 +440,7 @@ void DownloadPage::create_task_table()
     });
     task_table_->setObjectName("taskTable");
 
-    // 初始列显隐(构造默认视图 Downloading → 隐藏做种列)
+    // Initial visibility (default Downloading view hides the seeding column).
     update_column_visibility();
 }
 
@@ -466,15 +466,15 @@ void DownloadPage::set_view_mode(DownloadViewMode mode)
     grid_view_button_->setChecked(display_style_ == TaskDisplayStyle::Grid);
     table_view_button_->setChecked(display_style_ == TaskDisplayStyle::Table);
     update_header_for_mode();
-    // 列显隐随视图切换（重插行之前生效，避免错误列闪现）
+    // Update column visibility before reinserting rows to avoid a brief wrong-column flash.
     update_column_visibility();
 
-    // 清空并按新过滤条件重新加载任务
+    // Clear and reload rows under the active filter.
     task_table_->setRowCount(0);
     row_by_task_id_.clear();
     rerender();
 
-    // 视图模式实际变化时同步侧栏高亮。
+    // Sync sidebar highlight when the view mode actually changes.
     if (changed) {
         emit view_mode_changed(mode);
     }
@@ -486,8 +486,8 @@ void DownloadPage::update_header_for_mode()
     const bool sharing = view_mode_ == DownloadViewMode::Sharing;
     const bool downloads = view_mode_ == DownloadViewMode::Downloading;
     grid_view_button_->parentWidget()->setVisible(downloads);
-    // 下载中工具栏与 ui-next 原型保持一致，只保留筛选、统计和视图切换。
-    // 文件操作属于已完成文件的右键上下文动作；空态下按 UI-UX-003 隐藏工具栏按钮。
+    // Keep the downloading toolbar aligned with ui-next: filter, stats and view switch.
+    // File operations live in the completed context menu; hide the toolbar button when empty.
     more_button_->setVisible(false);
     more_button_->setText(completed ? tr("文件操作") : QStringLiteral("⋯"));
     more_button_->setAccessibleName(completed ? tr("文件操作") : tr("更多任务操作"));
@@ -508,7 +508,7 @@ QString DownloadPage::filename_for(const falcon::daemon::rpc::TaskSnapshot& snap
             return name;
         }
     }
-    // 回退：从 URL 取最后一段（去掉查询串）
+    // Fallback: take the last URL path segment without the query string.
     const QString url = QString::fromStdString(snapshot.url);
     const int slash = url.lastIndexOf('/');
     QString name = (slash >= 0 && slash < url.length() - 1) ? url.mid(slash + 1) : url;
@@ -521,19 +521,19 @@ QString DownloadPage::filename_for(const falcon::daemon::rpc::TaskSnapshot& snap
 
 void DownloadPage::update_tasks(const std::vector<falcon::daemon::rpc::TaskSnapshot>& tasks)
 {
-    // 拖拽会话期间挂起刷新：行被重建会使落点行号失真，
-    // 会话结束（on_drag_session false）时补刷最后一份快照
+    // Suspend refresh during drag: rebuilding rows invalidates the drop target row,
+    // then flush the latest snapshot once the drag session ends.
     if (drag_active_) {
         pending_tasks_ = tasks;
         has_pending_tasks_ = true;
         return;
     }
 
-    // UI-DL-007：刷新前按 id 记录选中——行重建/移位后选择模型索引失效，
-    // 验收要求「列表刷新后按任务 ID 保持选择」；已消失的任务自然落选
+    // UI-DL-007: remember selection by id before refresh because row rebuilds invalidate indices,
+    // preserving selection by task id; vanished tasks naturally drop out.
     const auto keep_selected_ids = selected_task_ids();
 
-    // 重建记录表：不再存在的任务随之消失
+    // Rebuild the record table; removed tasks disappear.
     QHash<qulonglong, TaskRecord> fresh;
     fresh.reserve(static_cast<int>(tasks.size()) * 2);
     for (const auto& snap : tasks) {
@@ -551,7 +551,7 @@ void DownloadPage::update_tasks(const std::vector<falcon::daemon::rpc::TaskSnaps
     }
     task_records_ = std::move(fresh);
 
-    // 删除已消失任务的行
+    // Remove rows of vanished tasks.
     QSet<qulonglong> live_keys;
     for (auto it = task_records_.cbegin(); it != task_records_.cend(); ++it) {
         live_keys.insert(it.key());
@@ -573,12 +573,12 @@ void DownloadPage::update_tasks(const std::vector<falcon::daemon::rpc::TaskSnaps
 
     rerender();
 
-    // 选中按 id 还原（行序变化不破坏选择；消失任务跳过）
+    // Restore selection by id (row reordering is safe; vanished tasks are skipped).
     if (!keep_selected_ids.isEmpty() && task_table_->selectionModel()) {
         task_table_->selectionModel()->clearSelection();
-        // 差异 42：程序化重选不设 current，右键菜单「命中选中行进批量
-        // 菜单」判定与用户点选不一致；先把 current 设到首个仍在的还原行，
-        // 再逐行补选（setCurrentCell 会清空选择，顺序不可颠倒）
+        // Difference 42: programmatic reselect without current breaks the context-menu
+        // batch-action check; set current to the first restored row first,
+        // then reselect each row (setCurrentCell clears selection, so order matters).
         for (const auto id : keep_selected_ids) {
             const auto it = row_by_task_id_.constFind(static_cast<qulonglong>(id));
             if (it != row_by_task_id_.constEnd()) {
@@ -600,8 +600,8 @@ void DownloadPage::update_tasks(const std::vector<falcon::daemon::rpc::TaskSnaps
 
 void DownloadPage::rerender()
 {
-    // 合成传输行先擦再挂：任务行的插入点计算只看任务行号表，传输行
-    // 在场会让中间插入落到传输行之后
+    // Remove synthetic transfer rows before insertion: task insertion relies on task row indices,
+    // and trailing transfer rows would push middle inserts down.
     remove_device_transfer_rows();
     rebuild_display_positions();
 
@@ -614,7 +614,7 @@ void DownloadPage::rerender()
         sync_task_row(record);
     }
 
-    // 刷新可见行的动态列（大小/速度/状态/进度）
+    // Refresh dynamic columns of visible rows (size/speed/status/progress).
     for (auto it = row_by_task_id_.cbegin(); it != row_by_task_id_.cend(); ++it) {
         const auto* record = record_by_id(it.key());
         if (record) {
@@ -633,11 +633,11 @@ void DownloadPage::rerender()
     }
     update_column_visibility();
 
-    // 设备间传输行挂在任务表尾部（todo UI-D2D-001；任务行就位后再插，
-    // 行号表互不干扰）
+    // Append device-transfer rows at the end (todo UI-D2D-001) after task rows settle,
+    // so the two row-index maps stay independent.
     append_device_transfer_rows();
 
-    // 如果是网格视图，刷新网格显示
+    // Refresh the grid view when it is active.
     if (display_style_ == TaskDisplayStyle::Grid) {
         sync_task_grid();
     }
@@ -648,7 +648,7 @@ void DownloadPage::update_device_transfers(
     const std::vector<DeviceTransferSnapshot>& transfers)
 {
     device_transfers_ = transfers;
-    // 重挂走 rerender：先擦旧传输行再按当前视图/过滤追加（任务行不动）
+    // Reattach via rerender: erase old transfer rows and reappend for the active view/filter.
     rerender();
 }
 
@@ -686,7 +686,7 @@ void DownloadPage::remove_device_transfer_rows()
     if (transfer_id_by_row_.isEmpty()) {
         return;
     }
-    // 从大到小删行，行号不漂移；任务行号表不受影响（传输行恒在尾部）
+    // Delete rows bottom-up to avoid index drift; task row indices stay stable.
     QList<int> rows = transfer_id_by_row_.keys();
     std::sort(rows.begin(), rows.end(), std::greater<int>());
     for (const int row : rows) {
@@ -703,8 +703,8 @@ void DownloadPage::append_device_transfer_rows()
     for (const auto& row : device_transfers_) {
         const bool active = row.status == QStringLiteral("queued")
                             || row.status == QStringLiteral("sending");
-        // 活动行归「下载中」视图、终态行归「已完成」视图（todo 语义：
-        // 进度在下载列表以「设备间传输」类别展示）
+        // Active rows belong to Downloading and terminal rows to Completed
+        // (progress appears under the device-transfer category in the download list).
         const bool visible = view_mode_ == DownloadViewMode::Downloading
             ? active
             : view_mode_ == DownloadViewMode::Completed && !active;
@@ -715,14 +715,14 @@ void DownloadPage::append_device_transfer_rows()
         task_table_->insertRow(r);
         task_table_->setRowHeight(r, row_height_for_current_density());
 
-        // 标题（不带任务 UserRole——右键菜单据此走传输分支）
+        // Title (no task UserRole so the context menu takes the transfer branch).
         const QString device_tag = row.device_id.left(8);
         auto* name_item = new QTableWidgetItem(row.name);
         name_item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         name_item->setToolTip(tr("设备间传输 · 对端 %1").arg(device_tag));
         task_table_->setItem(r, 0, name_item);
 
-        // 进度（活动行 = 已确认字节口径；终态满格）
+        // Progress (confirmed bytes for active rows; full for terminal rows).
         const int pct = row.size > 0
                             ? static_cast<int>(qMin<quint64>(
                                   100, row.transferred * 100 / row.size))
@@ -737,7 +737,7 @@ void DownloadPage::append_device_transfer_rows()
         progress_bar->setTextVisible(false);
         progress_bar->setObjectName("taskProgressBar");
         progress_bar->setFixedHeight(5);
-        // 与任务行同列同形态:仅进度条,百分比进 tooltip
+        // Same column and shape as task rows: bar only, percentage in tooltip.
         progress_bar->setToolTip(QString::number(pct) + QLatin1Char('%'));
         progress_layout->addWidget(progress_bar, 1);
         task_table_->setCellWidget(r, 1, progress_widget);
@@ -758,14 +758,14 @@ void DownloadPage::append_device_transfer_rows()
         }
         task_table_->setItem(r, 4, status_item);
 
-        task_table_->setItem(r, 5, new QTableWidgetItem(QString()));  // 做种
+        task_table_->setItem(r, 5, new QTableWidgetItem(QString()));  // Seeding
         auto* extra_item = new QTableWidgetItem(tr("设备间传输"));
         extra_item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         extra_item->setToolTip(tr("对端设备 %1").arg(row.device_id));
         task_table_->setItem(r, kColExtra, extra_item);
         task_table_->setItem(r, kColNodes, new QTableWidgetItem(QString()));
 
-        // 操作列：留空（取消走右键菜单）
+        // Action column left empty (cancel lives in the context menu).
         task_table_->setCellWidget(r, 6, new QWidget(this));
 
         transfer_id_by_row_.insert(r, row.id);
@@ -782,8 +782,8 @@ void DownloadPage::set_row_density(queue_policy::Density density)
                                      ? tr("舒适") : tr("紧凑"));
     }
     rerender();
-    // 既有行的高度只在插入时设定，切换密度时必须重算全部可见行，
-    // 否则从紧凑切回舒适仍停留在 42px（行内容与密度策略不一致）。
+    // Existing row heights are set on insertion; density changes must recompute every visible row,
+    // otherwise switching back from compact leaves rows at 42px.
     for (auto it = row_by_task_id_.cbegin(); it != row_by_task_id_.cend(); ++it) {
         task_table_->setRowHeight(it.value(), row_height_for_current_density());
     }
@@ -882,8 +882,8 @@ void DownloadPage::set_task_checked(qulonglong id, bool checked)
     if (!row_by_task_id_.contains(id) || checked_tasks_.contains(id) == checked) return;
     if (checked) checked_tasks_.insert(id);
     else checked_tasks_.remove(id);
-    // 列表与卡片共用 checked_tasks_：卡片勾选/取消时同步表格行复选框，
-    // 避免切到列表视图后视觉勾选与实际批量目标不一致。
+    // Table and cards share checked_tasks_: card toggles sync the table row checkboxes,
+    // keeping visual state aligned with actual batch targets after switching views.
     const QSignalBlocker blocker(task_table_);
     if (auto* item = task_table_->item(row_by_task_id_.value(id), kColFilename)) {
         item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
@@ -912,7 +912,7 @@ void DownloadPage::run_batch(Batch type)
 
 bool DownloadPage::should_show(const falcon::daemon::rpc::TaskSnapshot& snapshot) const
 {
-    // 顶栏搜索框过滤(单点入口:表格与网格视图共用本谓词)
+    // Top-bar search filtering (single predicate shared by table and grid views).
     if (!text_filter_.isEmpty()
             && !filename_for(snapshot).contains(text_filter_, Qt::CaseInsensitive)) {
         return false;
@@ -920,8 +920,8 @@ bool DownloadPage::should_show(const falcon::daemon::rpc::TaskSnapshot& snapshot
 
     switch (view_mode_) {
         case DownloadViewMode::Downloading:
-            // Failed 归入下载中视图（语义见 services/task_visibility.hpp）：
-            // 失败任务可「继续」重试，两个视图都不可见 = 凭空消失
+            // Failed tasks stay in Downloading (see services/task_visibility.hpp):
+            // they can be resumed, so hiding them from both views would make them vanish.
             return task_visibility::visible_in_downloading(snapshot.status) &&
                    (state_buttons_->checkedId() == All ||
                     state_buttons_->checkedId() == state_for(snapshot.status));
@@ -979,7 +979,7 @@ QString DownloadPage::filename_tooltip_text(const TaskRecord& record) const
                       QString::fromStdString(record.snapshot.url);
     if (view_mode_ == DownloadViewMode::Completed &&
         !record.snapshot.output_path.empty()) {
-        // 完整路径可查阅（与我的资源页同口径）
+        // Full path available in tooltip (same as My Resources).
         tooltip += QStringLiteral("\n") +
                    QString::fromStdString(record.snapshot.output_path);
     }
@@ -999,12 +999,12 @@ void DownloadPage::sync_task_row(const TaskRecord& record)
     }
 
     if (row_by_task_id_.contains(key)) {
-        return;  // 行已存在，动态列由 rerender 统一更新
+        return;  // Row already exists; rerender updates dynamic columns.
     }
 
-    // 按显示顺序定位插入点——task_records_ 是 QHash 无序遍历,
-    // 直接 append 会让行序随机(每次全量重建都可能变化)。
-    // 排序键 = (order 位置, id)：未入 order 的任务排最后,之间按 id 升序
+    // Locate the insertion point by display order: task_records_ is an unordered QHash,
+    // so plain append would produce random row order on each rebuild.
+    // Sort key = (order position, id): tasks absent from order go last, ascending by id.
     const int kUnknownPos = std::numeric_limits<int>::max();
     const int key_pos = display_pos_.value(key, kUnknownPos);
     int row = task_table_->rowCount();
@@ -1019,7 +1019,7 @@ void DownloadPage::sync_task_row(const TaskRecord& record)
         row = std::min(row, it.value());
     }
     task_table_->insertRow(row);
-    // 中间插入把后续行往下推,既有行号同步 +1(与 remove_task_row 的 -1 对称)
+    // A middle insert shifts later rows down by one (symmetric with remove_task_row).
     for (auto it = row_by_task_id_.begin(); it != row_by_task_id_.end(); ++it) {
         if (it.value() >= row) {
             it.value() += 1;
@@ -1030,7 +1030,7 @@ void DownloadPage::sync_task_row(const TaskRecord& record)
     task_table_->setRowHeight(row, row_height_for_current_density());
     row_by_task_id_.insert(key, row);
 
-    // 文件名（窄窗保留后缀；失败原因贴近文件名，来源放次级 tooltip）
+    // Filename (keep suffix in narrow windows; failure reason near it, source in tooltip).
     auto* name_item = new QTableWidgetItem(filename_display_text(record, compact));
     if (view_mode_ == DownloadViewMode::Downloading) {
         name_item->setCheckState(checked_tasks_.contains(key) ? Qt::Checked : Qt::Unchecked);
@@ -1063,18 +1063,18 @@ void DownloadPage::sync_task_row(const TaskRecord& record)
         task_table_->setCellWidget(row, kColSource, source);
     }
 
-    // 大小
+    // Size
     auto* size_item = new QTableWidgetItem(record.size_text);
     size_item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     task_table_->setItem(row, 2, size_item);
 
-    // 速度（下载中=速度·剩余时间，已完成=完成时刻；表头随视图切换）
+    // Speed/ETA while downloading, completion time when completed.
     auto* speed_item = new QTableWidgetItem(speed_display_text(record.snapshot));
     speed_item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     speed_item->setToolTip(speed_display_tooltip(record.snapshot));
     task_table_->setItem(row, 3, speed_item);
 
-    // 状态
+    // Status
     auto* status_item = new QTableWidgetItem(record.status_text);
     status_item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     // Semantic status color (UI-ELEVATION-001); the raw status rides
@@ -1086,23 +1086,26 @@ void DownloadPage::sync_task_row(const TaskRecord& record)
                          QBrush(semantic::status_color(record.snapshot.status)));
     task_table_->setItem(row, 4, status_item);
 
-    // 做种(状态 · ratio · 时长;上传/下载量收进 tooltip)
+    // Seeding (status · ratio · duration; uploaded/downloaded bytes in tooltip).
     auto* seed_item = new QTableWidgetItem(seed_column_text(record.snapshot));
     seed_item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    if (!seed_item->text().isEmpty()) {
+        seed_item->setToolTip(seed_column_tooltip(record.snapshot));
+    }
     task_table_->setItem(row, 5, seed_item);
 
-    // 追加列：下载中=来源域名，已完成=保存位置（表头随视图切换）
+    // Extra column: URL host while downloading, save location when completed.
     auto* extra_item = new QTableWidgetItem(extra_column_text(record.snapshot));
     extra_item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     extra_item->setToolTip(extra_item->text());
     task_table_->setItem(row, kColExtra, extra_item);
 
-    // 追加列：协议层节点计数（种子 · 连接；单源协议恒空值）
+    // Extra column: protocol node counts (seeds · connections; empty for single-source).
     auto* nodes_item = new QTableWidgetItem(node_column_text(record.snapshot));
     nodes_item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     task_table_->setItem(row, kColNodes, nodes_item);
 
-    // 操作按钮(图标化;暂停⇄继续按状态切换,click 统一走状态分发)
+    // Action buttons (iconic; pause/resume follows status, click dispatches by state).
     task_table_->setCellWidget(row, kColAction, task_actions(record, task_table_));
 }
 
@@ -1229,14 +1232,14 @@ QWidget* DownloadPage::task_actions(const TaskRecord& record, QWidget* parent)
         show_source(id, source->mapToGlobal(source->rect().bottomLeft()));
     });
     actions->addWidget(source);
-    // ui-next 边下边播：下载中的音视频任务行内「播放」（受设置页
-    // 「播放 · 边下边播」开关约束；半成品文件交给外部播放器）
+    // ui-next streaming preview: inline Play for downloading media tasks (gated by the
+    // settings toggle; partial files are handed to an external player).
     const bool active = record.snapshot.status == falcon::TaskStatus::Downloading
                         || record.snapshot.status == falcon::TaskStatus::Preparing;
     if (active
         && QSettings().value(QStringLiteral("playback/stream_enabled"), true).toBool()
         && stream_playable(QString::fromStdString(record.snapshot.output_path))) {
-        // Prototype .btn.sm.play-btn: 14px icon plus the word 播放.
+        // Prototype .btn.sm.play-btn: 14px icon plus the word Play.
         auto* play = ui::button(tr("播放"), host, "smButton");
         play->setIcon(icons::themed(icons::Id::Play, icons::ColorRole::AccentText));
         play->setIconSize(QSize(14, 14));
@@ -1299,7 +1302,7 @@ void DownloadPage::update_row_texts(int row, const TaskRecord& record)
             QString speed = active ? format_speed(snap.speed) : speed_display_text(snap);
             const auto remaining = remaining_time_text(snap);
             if (active && !remaining.isEmpty()) speed += "\n" + remaining;
-            // ui-next 表格速度单元格副行：连接来源（N 连接 · Tracker/Peer/DHT/PEX）
+            // ui-next speed-cell subtitle: connection sources (N connections · Tracker/Peer/DHT/PEX).
             if (active) {
                 if (const QString conn = conn_info_text(snap); !conn.isEmpty()) {
                     speed += "\n" + conn;
@@ -1370,7 +1373,7 @@ void DownloadPage::remove_task_row(qulonglong key)
 void DownloadPage::set_task_order(const std::vector<falcon::TaskId>& order)
 {
     task_order_ = order;
-    // 启动时装载可能早于首份快照(此时无行可排),rerender 时自然生效
+    // Startup load may precede the first snapshot; rerender applies the order naturally.
     if (task_table_ && task_table_->rowCount() > 0) {
         rebuild_table_rows();
     }
@@ -1395,8 +1398,8 @@ void DownloadPage::rebuild_display_positions()
 
 void DownloadPage::rebuild_table_rows()
 {
-    // 全量重插(与 set_view_mode 同款模式)——就地移动行的方案对
-    // cellWidget(进度条/操作钮)搬迁过于侵入,收益不成比例
+    // Full row reinsertion (same as set_view_mode): in-place widget migration for
+    // cell widgets (progress bars/action buttons) would be too invasive for the gain.
     task_table_->setRowCount(0);
     row_by_task_id_.clear();
     rerender();
@@ -1409,13 +1412,13 @@ void DownloadPage::update_column_visibility()
     }
     const bool completed = (view_mode_ == DownloadViewMode::Completed);
     const bool sharing = (view_mode_ == DownloadViewMode::Sharing);
-    // UI-DL-007：已完成视图开放多选/全选（批量删除/彻底删除只作用于选中项），
-    // Ctrl+A 原生生效；下载中视图保持单选（启停/取消按单任务语义）
+    // UI-DL-007: completed view enables multi-select/select-all for batch actions,
+    // with native Ctrl+A; downloading stays single-select for per-task actions.
     task_table_->setSelectionMode(completed ? QAbstractItemView::ExtendedSelection
                                             : QAbstractItemView::SingleSelection);
-    // 已完成视图：进度（恒 100%）与状态（visible_in_completed 只收
-    // Completed，状态恒「已完成」）都是无信息量噪音 → 隐藏；
-    // 下载中视图：做种列恒空（做种任务只出现在已完成视图）→ 隐藏
+    // Completed view: progress (always 100%) and status (visible_in_completed only yields
+    // Completed) carry no information, so hide both;
+    // Downloading: the seeding column is always empty, so hide it.
     task_table_->setColumnHidden(kColProgress, completed || sharing);
     task_table_->setColumnHidden(kColStatus, completed);
     task_table_->setColumnHidden(kColSeed, !(completed || sharing));
@@ -1425,6 +1428,7 @@ void DownloadPage::update_column_visibility()
     task_table_->horizontalHeaderItem(kColSpeed)->setText(
         completed ? tr("完成时间") : sharing ? tr("上传速度") : tr("速度"));
     task_table_->horizontalHeaderItem(kColExtra)->setText(completed ? tr("保存位置") : tr("来源"));
+    task_table_->horizontalHeaderItem(kColSource)->setText(tr("来源"));
 }
 
 void DownloadPage::fit_task_table()
@@ -1438,14 +1442,14 @@ void DownloadPage::fit_task_table()
             task_table_->setColumnWidth(column, target);
     };
     width_for(kColProgress, compact ? 78 : 96);
-    width_for(kColSize, completed ? 90 : compact ? 135 : 155);
-    width_for(kColSpeed, completed ? 117 : compact ? 100 : 108);
+    width_for(kColSize, completed ? (compact ? 70 : 90) : compact ? 135 : 155);
+    width_for(kColSpeed, completed ? (compact ? 100 : 117) : compact ? 100 : 108);
     width_for(kColStatus, compact ? 84 : 100);
-    width_for(kColSeed, compact ? 96 : 115);
-    width_for(kColAction, completed ? 148 : 141);
-    width_for(kColExtra, compact ? 96 : 137);
+    width_for(kColSeed, completed ? (compact ? 84 : 115) : compact ? 96 : 115);
+    width_for(kColAction, completed ? (compact ? 140 : 148) : 141);
+    width_for(kColExtra, completed ? (compact ? 84 : 137) : compact ? 96 : 137);
     width_for(kColNodes, 115);
-    width_for(kColSource, 92);
+    width_for(kColSource, completed ? (compact ? 64 : 92) : 92);
     const int other_width = header->length() - header->sectionSize(kColFilename);
     constexpr int min_title_width = 160;
     width_for(kColFilename, std::max(min_title_width, width - other_width));
@@ -1453,11 +1457,11 @@ void DownloadPage::fit_task_table()
 
 void DownloadPage::update_empty_state()
 {
-    // 空态文案按视图区分（用户 bug 反馈：两个 tab 共用「还没有任务」）。
-    // 构造早期 empty_state_title_ 尚未建立，title/body 指针判空兜底。
+    // Empty-state copy differs per view (bug fix: both tabs previously said the same thing).
+    // Guard title/body pointers because construction may call this before they exist.
     if (empty_state_title_) {
-        // 图标盘重取 pixmap（QLabel 存的是渲染快照；主题切换后经本函数
-        // 随下一轮刷新换色）
+        // Re-fetch the icon pixmap (QLabel caches a rendered snapshot; theme switches
+        // recolor it on the next refresh through this function).
         empty_state_icon_->setPixmap(
             icons::themed(icons::Id::Download, icons::ColorRole::Accent).pixmap(26, 26));
         if (view_mode_ == DownloadViewMode::Completed) {
@@ -1472,7 +1476,7 @@ void DownloadPage::update_empty_state()
         }
     }
 
-    // 三页栈互斥切换（页由 setup_ui 构建完成后才可达——构造早期防御）
+    // Mutually exclusive stack switching (defensive during early construction).
     if (!content_stack_) {
         return;
     }
@@ -1503,8 +1507,8 @@ void DownloadPage::update_empty_state()
     }
     const bool filtered = !text_filter_.isEmpty() ||
         (view_mode_ == DownloadViewMode::Downloading && state_buttons_->checkedId() != All);
-    // UI-UX-003：已完成空状态隐藏筛选框与文件操作，只留「新建下载」/「查看下载任务」；
-    // 有记录但筛选无结果时保留筛选框并提供「清除筛选」。
+    // UI-UX-003: completed empty state hides filter and file actions, keeping New Download only;
+    // when records exist but the filter matches none, keep the filter with a Clear action.
     const bool completed_blank = completed_view && !has_completed_records;
     // F-03: an unfiltered empty download queue has no rows to filter, sort, or
     // inspect, so hide the toolbar and offer "New Download" / "Resource Search".

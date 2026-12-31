@@ -40,6 +40,7 @@
 #include <QLabel>
 #include <QPainter>
 #include <QFont>
+#include <QFontMetrics>
 #include <QPalette>
 #include <QPushButton>
 #include <QStyle>
@@ -1054,6 +1055,41 @@ TEST_F(ThemeManagerTest, StatusBarEntriesHaveSymmetricClearanceInside28pxBar)
             << action->text().toStdString();
     }
     EXPECT_GE(checked, 5);
+}
+
+TEST_F(ThemeManagerTest, CompletedRowActionHasConsistentHeightInBothThemes)
+{
+    for (const auto theme : {ThemeType::Light, ThemeType::Dark}) {
+        const QString qss = manager_->stylesheet(theme);
+        const int start = qss.indexOf(QStringLiteral("QPushButton#openCompletedButton {"));
+        ASSERT_NE(start, -1);
+        const int end = qss.indexOf(QLatin1Char('}'), start);
+        ASSERT_NE(end, -1);
+        const QString block = qss.mid(start, end - start);
+        EXPECT_TRUE(block.contains(QStringLiteral("min-height: 26px;")));
+        EXPECT_FALSE(block.contains(QStringLiteral("padding: 4px 8px;")));
+    }
+
+    manager_->set_theme(ThemeType::Light);
+    manager_->apply_stylesheet();
+    QWidget host;
+    host.setFixedHeight(42);
+    QPushButton button(QStringLiteral("打开文件夹"), &host);
+    button.setObjectName(QStringLiteral("openCompletedButton"));
+    host.show();
+    QApplication::processEvents();
+    EXPECT_LE(button.minimumSizeHint().height(), 28);
+    EXPECT_GE(button.height(), button.minimumSizeHint().height());
+}
+
+TEST_F(ThemeManagerTest, OffscreenFontsRenderChineseGlyphs)
+{
+    if (QGuiApplication::platformName() != QLatin1String("offscreen")) {
+        GTEST_SKIP() << "bundled CJK glyphs are only required for offscreen rendering";
+    }
+    const QFontMetrics metrics(QGuiApplication::font());
+    EXPECT_TRUE(metrics.inFont(QChar(0x5B8C))) << "offscreen UI audits need bundled CJK glyphs";
+    EXPECT_TRUE(metrics.inFont(QChar(0x6210)));
 }
 
 TEST_F(ThemeManagerTest, SummaryValueKeepsTwentyPxHeadingFont)

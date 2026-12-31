@@ -39,15 +39,18 @@ void StatusBar::setup_ui()
     setObjectName("statusBar");
 
     main_layout_ = new QHBoxLayout(this);
-    // Zero vertical margins with centered alignment give every status entry
-    // balanced clearance inside the fixed 28px bar.
-    main_layout_->setContentsMargins(16, 0, 16, 0);
+    // A 1px top offset compensates for the 1px top divider so centered entries
+    // keep symmetric 4px clearance inside the fixed 28px bar.
+    main_layout_->setContentsMargins(16, 1, 16, 0);
     main_layout_->setAlignment(Qt::AlignVCenter);
     main_layout_->setSpacing(3);
     const auto item = [this](const QString& key, const QString& label, const QString& page = {}) {
         auto* button = new QPushButton(label, this);
         button->setObjectName("statusAction");
         button->setProperty("section", key);
+        // Pin the height so font-metric differences never shift the 4px
+        // vertical clearance inside the fixed 28px bar.
+        button->setFixedHeight(20);
         button->setCursor(Qt::PointingHandCursor);
         if (!page.isEmpty()) connect(button, &QPushButton::clicked, this, [this, page] {
             emit pageRequested(page);

@@ -1435,6 +1435,11 @@ QPushButton#libraryGhostAction:hover, QPushButton#libraryStarButton:hover {
 QPushButton#libraryStarButton[favorited="true"] {
     color: {{accent}};
 }
+/* Completed-table row action: pin the height so compact rows never squeeze it. */
+QPushButton#openCompletedButton {
+    min-height: 26px;
+    padding: 0 8px;
+}
 QPushButton#quietAction:focus, QPushButton#sourceAction:focus { border-color: {{accent}}; }
 QPushButton#downloadState {
     min-height: 21px;

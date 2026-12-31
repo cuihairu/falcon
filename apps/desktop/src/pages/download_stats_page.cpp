@@ -305,10 +305,15 @@ void DownloadStatsPage::rebuild_daily_chart(const std::map<QDate, quint64>& dail
         bar->setVisible(bytes > 0);
         slot_layout->addWidget(bar, 0, Qt::AlignHCenter);
         column->addWidget(slot, 1, Qt::AlignHCenter | Qt::AlignBottom);
+        static const QStringList kChineseWeekdays = {
+            tr("周一"), tr("周二"), tr("周三"), tr("周四"),
+            tr("周五"), tr("周六"), tr("周日")
+        };
         auto* label = new QLabel(period_days_ == 7
-            ? date.toString(QStringLiteral("ddd"))
+            ? kChineseWeekdays.at(date.dayOfWeek() - 1)
             : date.toString(QStringLiteral("d")), this);
         label->setObjectName("cardInfoLabel");
+        label->setProperty("chartDayLabel", true);
         label->setAlignment(Qt::AlignCenter);
         label->setToolTip(date.toString(Qt::ISODate));
         column->addWidget(label);
@@ -350,7 +355,7 @@ void DownloadStatsPage::refresh()
         qMakePair(tr("HTTP / FTP"), direct),
         qMakePair(tr("其他协议"), other_protocol)},
         tr("所选周期内暂无已完成下载"), /*as_share=*/true, /*show_bar=*/true);
-    // Categories are a fixed four-item list (影视/软件/文档/其他) in plain
+    // Categories are a fixed four-item list (video/software/document/other) in plain
     // three columns; empty ones still show 0 B / 0%.
     std::vector<QPair<QString, quint64>> category_rows{
         qMakePair(QStringLiteral("影视"), categories.count(QStringLiteral("影视"))

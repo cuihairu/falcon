@@ -2,16 +2,16 @@
 #include <QTemporaryDir>
 /**
  * @file download_page_test.cpp
- * @brief DownloadPage 多选批量动作回归测试（todo UI-DL-007）
+ * @brief DownloadPage multi-select batch action regressions (todo UI-DL-007)
  *
- * 钉住已完成视图的多选契约：
- * - 视图切换联动选择模式（已完成 = ExtendedSelection，下载中 = SingleSelection）
- * - 快照刷新后按任务 id 保持选择（行移位/新增不破坏，消失任务自然落选）
- * - 批量删除只发选中项的信号（未选中项零副作用）
- * - 全选覆盖当前视图全部行
+ * Pins the completed-view multi-select contract:
+ * - View switching drives selection mode (Completed = ExtendedSelection, Downloading = SingleSelection)
+ * - Selection is preserved by task id across snapshot refreshes
+ * - Batch delete emits only for selected rows
+ * - Select all covers every visible row
  *
- * 自定义 main（QApplication 级，无 gtest_main）；与 clipboard/theme 测试
- * 同口径：无显示环境自动回落 offscreen。
+ * Custom QApplication-level main (no gtest_main); like clipboard/theme tests,
+ * it falls back to offscreen when no display is available.
  */
 
 #include "pages/download_page.hpp"
@@ -46,7 +46,7 @@
 namespace falcon::desktop {
 namespace {
 
-/// 构造已完成态快照（completed 视图只收 Completed，见 task_visibility）
+/// Build a completed snapshot (completed view only accepts Completed; see task_visibility).
 falcon::daemon::rpc::TaskSnapshot make_completed(falcon::TaskId id)
 {
     falcon::daemon::rpc::TaskSnapshot snap;
@@ -74,14 +74,14 @@ protected:
     {
         page_ = std::make_unique<DownloadPage>();
         page_->resize(800, 600);
-        // 多选只作用于表格视图（网格卡片无选中模型）；默认卡片视图先切表
+        // Multi-select only applies to the table view; switch out of the default card view first.
         page_->set_display_style(TaskDisplayStyle::Table);
         page_->set_view_mode(DownloadViewMode::Completed);
     }
 
     void TearDown() override { page_.reset(); }
 
-    /// 按任务 id 选中一行（Select|Rows，与还原路径同 API）
+    /// Select a row by task id (Select|Rows, matching the restore path).
     void select_id(falcon::TaskId id)
     {
         auto* table = page_->findChild<QTableWidget*>("taskTable");
@@ -99,8 +99,8 @@ protected:
         FAIL() << "task id " << id << " not in table";
     }
 
-    /// 设备间传输行定位（todo UI-D2D-001）：合成行标题不带任务 UserRole，
-    /// 故「第一列无 UserRole」即传输行的判定口径（同右键菜单分支）
+    /// Locate a synthetic device-transfer row (todo UI-D2D-001): its title has no task UserRole,
+    /// so a first column without UserRole identifies it (same rule as the context menu).
     int find_transfer_row(const QString& name) const
     {
         auto* table = page_->findChild<QTableWidget*>("taskTable");
@@ -140,8 +140,8 @@ TEST_F(DownloadPageTest, EmptyStateCardFillsAvailableContentHeight)
 
 TEST_F(DownloadPageTest, GridReflowsOnResizeWithoutReplacingCards)
 {
-    // 网格只在「下载中」视图可用（已完成视图固定表格，与原型一致），
-    // 故先切视图再切显示样式，并用活跃任务填卡。
+    // Grid view is only available in Downloading (Completed is table-only, matching the prototype),
+    // so switch the view first, then the display style, and populate with active tasks.
     page_->set_view_mode(DownloadViewMode::Downloading);
     page_->set_display_style(TaskDisplayStyle::Grid);
     page_->resize(1600, 600);
@@ -195,7 +195,7 @@ TEST_F(DownloadPageTest, QuickActionsMatchTaskAndRefreshWithoutReplacingCard)
     ASSERT_EQ(table->rowCount(), 1);
     auto* completed_actions = table->cellWidget(0, 6);
     ASSERT_NE(completed_actions, nullptr);
-    // UI-UX-003：与「我的资源」统一「打开文件夹」表达，并附完整文件夹 tooltip
+    // UI-UX-003: match My Resources' Open Folder wording and provide the full folder tooltip
     auto* open_folder = completed_actions->findChild<QPushButton*>(
         QStringLiteral("openCompletedButton"));
     ASSERT_NE(open_folder, nullptr);
@@ -252,6 +252,8 @@ TEST_F(DownloadPageTest, CompletedActionsStayReadableAcrossThreeWindowWidths)
         page_->resize(size);
         QApplication::processEvents();
         ASSERT_EQ(table->rowCount(), 1);
+        EXPECT_FALSE(table->horizontalScrollBar()->isVisible())
+            << "completed columns must fit the viewport at width " << size.width();
         auto* actions = table->cellWidget(0, 6);
         ASSERT_NE(actions, nullptr);
         auto* folder = actions->findChild<QPushButton*>("openCompletedButton");
@@ -344,7 +346,7 @@ TEST_F(DownloadPageTest, TableKeepsTitleReadableAndReordersVisualColumnsOnly)
     EXPECT_EQ(table->item(0, 0)->text(), QStringLiteral("file-1.bin"));
 }
 
-// 视图切换联动选择模式：已完成 = 多选（Ctrl+A 原生生效），下载中 = 单选
+// View switching drives selection mode: Completed = multi-select, Downloading = single-select
 TEST_F(DownloadPageTest, SelectionModeFollowsView)
 {
     auto* table = page_->findChild<QTableWidget*>("taskTable");
@@ -358,14 +360,14 @@ TEST_F(DownloadPageTest, SelectionModeFollowsView)
     EXPECT_EQ(table->selectionMode(), QAbstractItemView::ExtendedSelection);
 }
 
-// 已完成视图隐藏「状态」列（列 4 = DownloadPage::kColStatus 布局契约）：
-// visible_in_completed 只收 Completed，状态恒「已完成」= 无信息量噪音，
-// 与恒 100% 的进度列同一判据；下载中视图保持可见
+// Completed view hides the status column (index 4 = kColStatus layout contract):
+// visible_in_completed only yields Completed, so status is constant noise,
+// same rationale as the constant 100% progress column; visible while downloading
 TEST_F(DownloadPageTest, StatusColumnHiddenOnlyInCompletedView)
 {
     auto* table = page_->findChild<QTableWidget*>("taskTable");
     ASSERT_NE(table, nullptr);
-    EXPECT_TRUE(table->isColumnHidden(4));  // SetUp 已切到已完成视图
+    EXPECT_TRUE(table->isColumnHidden(4));  // SetUp already switched to Completed
 
     page_->set_view_mode(DownloadViewMode::Downloading);
     EXPECT_FALSE(table->isColumnHidden(4));
@@ -416,8 +418,8 @@ TEST_F(DownloadPageTest, SharingViewShowsLiveUploadRateForActiveAndSeedingTasks)
     EXPECT_TRUE(found_seeding);
 }
 
-// 快照刷新后按任务 id 保持选择：行序变化（新任务插入 + 重排）不破坏
-// 选中集合；已消失任务自然落选（验收「列表刷新后按任务 ID 保持选择」）
+// Selection is preserved by task id across refreshes despite row reordering,
+// while vanished tasks naturally drop out.
 TEST_F(DownloadPageTest, SelectionPreservedByTaskIdAcrossRefresh)
 {
     page_->update_tasks(snapshots({1, 2, 3}));
@@ -425,22 +427,22 @@ TEST_F(DownloadPageTest, SelectionPreservedByTaskIdAcrossRefresh)
     select_id(3);
     EXPECT_EQ(page_->selected_task_ids().size(), 2);
 
-    // 刷新一：任务 4 新增且行序重排——1、3 都还在，选择集合原样保持
+    // Refresh 1: task 4 is added and rows reorder; tasks 1 and 3 remain selected.
     page_->update_tasks(snapshots({4, 2, 3, 1}));
     const auto kept = page_->selected_task_ids();
     ASSERT_EQ(kept.size(), 2);
     EXPECT_TRUE(kept.contains(1));
     EXPECT_TRUE(kept.contains(3));
 
-    // 刷新二：任务 1 消失——落选，3 保持
+    // Refresh 2: task 1 disappears and drops out; task 3 stays selected.
     page_->update_tasks(snapshots({4, 2, 3}));
     const auto after_drop = page_->selected_task_ids();
     ASSERT_EQ(after_drop.size(), 1);
     EXPECT_TRUE(after_drop.contains(3));
 }
 
-// 批量删除只影响选中项：未选中的任务零信号（验收「批量动作只影响选中项」）。
-// 直接连接同步收集（同线程直连，无需事件循环/QSignalSpy）
+// Batch delete only affects selected items: unselected tasks emit no signals.
+// Direct connection collects signals synchronously without an event loop.
 TEST_F(DownloadPageTest, BatchRemoveEmitsOnlySelectedIds)
 {
     page_->update_tasks(snapshots({1, 2, 3}));
@@ -459,7 +461,7 @@ TEST_F(DownloadPageTest, BatchRemoveEmitsOnlySelectedIds)
     EXPECT_EQ(removed[1], falcon::TaskId{3});
 }
 
-// 批量彻底删除（无确认入口，菜单路径挂确认包装）同样只发选中项
+// Batch purge (no confirmation entry here) likewise emits only selected ids.
 TEST_F(DownloadPageTest, BatchPurgeEmitsOnlySelectedIds)
 {
     page_->update_tasks(snapshots({5, 6}));
@@ -476,7 +478,7 @@ TEST_F(DownloadPageTest, BatchPurgeEmitsOnlySelectedIds)
     EXPECT_EQ(purged[0], falcon::TaskId{6});
 }
 
-// 全选覆盖当前视图全部行；清空后再全选可恢复
+// Select all covers every visible row; clear then select all restores them.
 TEST_F(DownloadPageTest, SelectAllCoversAllVisibleRows)
 {
     page_->update_tasks(snapshots({7, 8, 9}));
@@ -490,26 +492,26 @@ TEST_F(DownloadPageTest, SelectAllCoversAllVisibleRows)
     EXPECT_TRUE(ids.contains(9));
 }
 
-// ---- 链接收藏库（todo UI-DL-010）：查看/移除/再次打开/重启保持 ----
+// ---- Link favorites (todo UI-DL-010): view/remove/reopen/restart persistence ----
 
 class LinkFavoritesTest : public ::testing::Test {
 protected:
     void SetUp() override
     {
-        // 测试组织/应用名在 main() 隔离（falcon-page-test.conf），不污染
-        // 用户配置；每个用例先清空收藏，用例间互不可见
+        // Test organization/app name are isolated in main() (falcon-page-test.conf), so user
+        // settings stay untouched; each test clears favorites first.
         LinkFavoritesDialog::save_favorites({});
     }
 };
 
-// 重启保持：存取走 QSettings 同键，新实例（跨实例）读回全量列表
+// Restart persistence: QSettings uses the same key, so a new instance reads the full list.
 TEST_F(LinkFavoritesTest, FavoritesPersistAcrossInstances)
 {
     LinkFavoritesDialog::save_favorites(
         {QStringLiteral("https://a.example/1.bin"),
          QStringLiteral("https://b.example/2.bin")});
 
-    // 新实例 = 模拟重启后的第一次「查看」
+    // New instance simulates the first View after restart.
     LinkFavoritesDialog dialog;
     ASSERT_EQ(dialog.load_favorites().size(), 2);
     auto* list = dialog.findChild<QListWidget*>();
@@ -519,7 +521,7 @@ TEST_F(LinkFavoritesTest, FavoritesPersistAcrossInstances)
     EXPECT_EQ(list->item(1)->text(), QStringLiteral("https://b.example/2.bin"));
 }
 
-// 移除：选中行移除后立即落盘，再开实例不再出现
+// Remove: the selected row is persisted immediately and absent in a new instance.
 TEST_F(LinkFavoritesTest, RemoveSelectedPersistsImmediately)
 {
     LinkFavoritesDialog::save_favorites(
@@ -537,7 +539,7 @@ TEST_F(LinkFavoritesTest, RemoveSelectedPersistsImmediately)
     EXPECT_TRUE(LinkFavoritesDialog::load_favorites()
                     .contains(QStringLiteral("https://b.example/2.bin")));
 
-    // 新实例查看 = 移除已持久化
+    // View in a new instance confirms removal was persisted.
     LinkFavoritesDialog reopened;
     auto* reopened_list = reopened.findChild<QListWidget*>();
     ASSERT_NE(reopened_list, nullptr);
@@ -546,8 +548,8 @@ TEST_F(LinkFavoritesTest, RemoveSelectedPersistsImmediately)
               QStringLiteral("https://b.example/2.bin"));
 }
 
-// 再次打开：选中项发 redownload_requested（空目录=默认下载目录），
-// 与 UI-DL-008 重新下载同链路
+// Reopen: the selected item emits redownload_requested (empty dir = default download dir),
+// sharing the UI-DL-008 redownload path.
 TEST_F(LinkFavoritesTest, RedownloadEmitsRequestForSelection)
 {
     LinkFavoritesDialog::save_favorites(
@@ -558,7 +560,7 @@ TEST_F(LinkFavoritesTest, RedownloadEmitsRequestForSelection)
     ASSERT_NE(list, nullptr);
     list->setCurrentRow(0);
 
-    // 手动捕获（测试 target 不链 Qt6::Test，不用 QSignalSpy）
+    // Manual capture (this test target does not link Qt6::Test, so no QSignalSpy).
     QString captured_url, captured_dir;
     int emissions = 0;
     QObject::connect(&dialog, &LinkFavoritesDialog::redownload_requested,
@@ -574,7 +576,7 @@ TEST_F(LinkFavoritesTest, RedownloadEmitsRequestForSelection)
     EXPECT_EQ(captured_dir, QString());
 }
 
-// 入口去重：同一链接重复收藏只落一条（add_favorite 返回值如实上报）
+// Deduplication: favoriting the same link twice stores one entry (add_favorite reports this).
 TEST_F(LinkFavoritesTest, AddFavoriteDeduplicates)
 {
     EXPECT_TRUE(LinkFavoritesDialog::add_favorite(
@@ -586,16 +588,16 @@ TEST_F(LinkFavoritesTest, AddFavoriteDeduplicates)
     ASSERT_EQ(favorites.size(), 1);
     EXPECT_EQ(favorites.front(), QStringLiteral("https://a.example/1.bin"));
 
-    // 页面静态入口与对话框静态方法同路（菜单 lambda 走的就是它）
+    // The page's static entry uses the same method as the dialog (and the menu lambda).
     DownloadPage::add_link_favorite(QStringLiteral("https://c.example/3.bin"));
     EXPECT_TRUE(LinkFavoritesDialog::load_favorites()
                     .contains(QStringLiteral("https://c.example/3.bin")));
 }
 
-// ---- 任务菜单快捷键（todo UI-DL-012）：菜单项与快捷键共用实现 ----
+// ---- Task menu shortcuts (todo UI-DL-012): menu items and shortcuts share code ----
 
-// 快捷键装配：表格与卡片两视图各 4 键（Ctrl+P/Ctrl+C/Ctrl+E/Return），
-// 菜单里标注的快捷键在菜单关闭后同样生效
+// Shortcut setup: four keys in both table and card views (Ctrl+P/Ctrl+C/Ctrl+E/Return),
+// shortcuts shown in the menu also work after the menu closes.
 TEST_F(DownloadPageTest, ShortcutsRegisteredForBothViews)
 {
     const auto shortcuts = page_->findChildren<QShortcut*>();
@@ -621,8 +623,8 @@ TEST_F(DownloadPageTest, ShortcutsRegisteredForBothViews)
     }
 }
 
-// 暂停/继续共用实现与菜单状态分支同语义：下载中/准备中→暂停，
-// 暂停/失败→继续，其余状态无动作
+// Pause/resume shares the menu state semantics: downloading/preparing -> pause,
+// paused/failed -> resume; other states do nothing.
 TEST_F(DownloadPageTest, PauseResumeSharesMenuBranches)
 {
     std::vector<falcon::TaskId> paused, resumed;
@@ -635,7 +637,7 @@ TEST_F(DownloadPageTest, PauseResumeSharesMenuBranches)
     page_->pause_or_resume_task(2, falcon::TaskStatus::Preparing);
     page_->pause_or_resume_task(3, falcon::TaskStatus::Paused);
     page_->pause_or_resume_task(4, falcon::TaskStatus::Failed);
-    // 排队/终态无动作
+    // No action for queued/terminal states.
     page_->pause_or_resume_task(5, falcon::TaskStatus::Pending);
     page_->pause_or_resume_task(6, falcon::TaskStatus::Completed);
 
@@ -647,7 +649,7 @@ TEST_F(DownloadPageTest, PauseResumeSharesMenuBranches)
     EXPECT_EQ(resumed[1], falcon::TaskId{4});
 }
 
-// 复制链接共用实现：进剪贴板；空串忽略
+// Copy link shares the implementation: copy to clipboard; ignore empty strings.
 TEST_F(DownloadPageTest, CopyUrlViaSharedAction)
 {
     QApplication::clipboard()->clear();
@@ -660,7 +662,7 @@ TEST_F(DownloadPageTest, CopyUrlViaSharedAction)
     EXPECT_TRUE(QApplication::clipboard()->text().isEmpty());
 }
 
-// 「当前任务」解析·表格路径：跟随选中行
+// Current task resolution (table path): follows the selected row.
 TEST_F(DownloadPageTest, CurrentRecordFollowsTableSelection)
 {
     page_->update_tasks(snapshots({11, 12}));
@@ -672,17 +674,17 @@ TEST_F(DownloadPageTest, CurrentRecordFollowsTableSelection)
     EXPECT_EQ(current->snapshot.id, falcon::TaskId{12});
 }
 
-// 「当前任务」解析·卡片路径：卡片聚焦（FocusIn）后跟踪该卡片
+// Current task resolution (card path): follows the focused card after FocusIn.
 TEST_F(DownloadPageTest, CurrentRecordFollowsFocusedCard)
 {
-    // 卡片路径只在「下载中」视图存在；已完成视图固定表格。
+    // Card path only exists in Downloading; Completed is table-only.
     page_->set_view_mode(DownloadViewMode::Downloading);
     auto active = snapshots({13});
     active.front().status = falcon::TaskStatus::Downloading;
     page_->update_tasks(active);
     page_->set_display_style(TaskDisplayStyle::Grid);
 
-    // 找到 taskId==13 的卡片，直接投递 FocusIn（真实路径 = 点击聚焦）
+    // Find the card for taskId==13 and deliver FocusIn (real path = click to focus).
     QWidget* card = nullptr;
     const auto cards = page_->findChildren<QWidget*>();
     for (auto* w : cards) {
@@ -704,7 +706,7 @@ TEST_F(DownloadPageTest, CurrentRecordFollowsFocusedCard)
 }
 
 // ==========================================================================
-// 设备间传输合成行（todo UI-D2D-001）
+// Synthetic device-transfer rows (todo UI-D2D-001)
 // ==========================================================================
 
 namespace {
@@ -726,8 +728,8 @@ DeviceTransferSnapshot make_transfer(const QString& id, const QString& direction
 
 } // namespace
 
-// 活动行归「下载中」、终态行归「已完成」：进度出现在下载列表的
-// 「设备间传输」类别下（用户验收点）；方向 × 状态的状态文案与判定面一致
+// Active rows go to Downloading and terminal rows to Completed, so progress appears under
+// the device-transfer category; status text matches the direction x state matrix.
 TEST_F(DownloadPageTest, DeviceTransferRowsFollowViewAndStatus)
 {
     page_->set_device_transfer_enabled(true);
@@ -747,16 +749,16 @@ TEST_F(DownloadPageTest, DeviceTransferRowsFollowViewAndStatus)
                       QStringLiteral("refused"), 1000, 0),
     });
 
-    // 「已完成」视图：终态传输行 + 任务行
+    // Completed view: terminal transfer rows + task rows.
     auto* table = page_->findChild<QTableWidget*>("taskTable");
     ASSERT_NE(table, nullptr);
-    EXPECT_EQ(table->rowCount(), 4);  // 1 任务 + 3 终态
+    EXPECT_EQ(table->rowCount(), 4);  // 1 task + 3 terminal rows
     const int done_row = find_transfer_row(QStringLiteral("file-t-done.bin"));
     ASSERT_GE(done_row, 0);
     EXPECT_FALSE(table->item(done_row, 0)->data(Qt::UserRole).isValid());
     EXPECT_EQ(table->item(done_row, 4)->text(), QStringLiteral("已发送"));
     EXPECT_EQ(table->item(done_row, 7)->text(), QStringLiteral("设备间传输"));
-    // 进度列仅进度条（原型 mini-progress）：数值挂 tooltip，无百分比文字
+    // Progress column has a bar only (prototype mini-progress): value in tooltip, no text.
     auto* done_bar = table->cellWidget(done_row, 1)
                          ? table->cellWidget(done_row, 1)
                                ->findChild<QProgressBar*>("taskProgressBar")
@@ -775,15 +777,15 @@ TEST_F(DownloadPageTest, DeviceTransferRowsFollowViewAndStatus)
         find_transfer_row(QStringLiteral("file-t-refused.bin"));
     ASSERT_GE(refused_row, 0);
     EXPECT_EQ(table->item(refused_row, 4)->text(), QStringLiteral("对方拒绝"));
-    // 大小列与非拒收的同尺寸行一致（格式化经同一入口），速度列始终为占位
+    // Size column uses the same formatter as normal rows; speed is always a placeholder.
     const int done_size_text_row = done_row;
     EXPECT_EQ(table->item(refused_row, 2)->text(),
               table->item(done_size_text_row, 2)->text());
     EXPECT_EQ(table->item(refused_row, 3)->text(), QStringLiteral("—"));
 
-    // 「下载中」视图：活动传输行带实时进度
+    // Downloading view: active transfer rows carry live progress.
     page_->set_view_mode(DownloadViewMode::Downloading);
-    // 任务行（Completed）被视图过滤，剩下 3 条活动传输行
+    // Completed task rows are filtered out, leaving 3 active transfer rows.
     EXPECT_EQ(table->rowCount(), 3);
     const int sending_row =
         find_transfer_row(QStringLiteral("file-t-sending.bin"));
@@ -794,7 +796,7 @@ TEST_F(DownloadPageTest, DeviceTransferRowsFollowViewAndStatus)
                                   ->findChild<QProgressBar*>("taskProgressBar")
                             : nullptr;
     ASSERT_NE(sending_bar, nullptr);
-    // 550/1000 → 55（向下取整），数值挂 tooltip
+    // 550/1000 -> 55 (floor), value in tooltip.
     EXPECT_EQ(sending_bar->value(), 55);
     EXPECT_EQ(sending_bar->toolTip(), QStringLiteral("55%"));
     const int queued_row =
@@ -807,7 +809,7 @@ TEST_F(DownloadPageTest, DeviceTransferRowsFollowViewAndStatus)
     EXPECT_EQ(table->item(recv_active, 4)->text(), QStringLiteral("接收中"));
 }
 
-// 传输行在任务快照全量重建 / 视图切换后自动重挂（合成行不丢）
+// Transfer rows reattach after full snapshot rebuilds and view switches.
 TEST_F(DownloadPageTest, DeviceTransferRowsReappliedAfterTaskRefresh)
 {
     page_->update_tasks(snapshots({40}));
@@ -820,18 +822,18 @@ TEST_F(DownloadPageTest, DeviceTransferRowsReappliedAfterTaskRefresh)
     page_->set_view_mode(DownloadViewMode::Downloading);
     EXPECT_GE(find_transfer_row(QStringLiteral("file-t-active.bin")), 0);
 
-    // update_tasks 会整表重建：传输行必须重新挂上
+    // update_tasks rebuilds the whole table: transfer rows must reattach.
     page_->update_tasks(snapshots({40, 41, 42}));
     EXPECT_GE(find_transfer_row(QStringLiteral("file-t-active.bin")), 0);
 
-    // 视图往返（rerender 两条路径）也不丢
+    // Round-trip view switches (both rerender paths) keep them.
     page_->set_view_mode(DownloadViewMode::Completed);
     EXPECT_EQ(find_transfer_row(QStringLiteral("file-t-active.bin")), -1);
     page_->set_view_mode(DownloadViewMode::Downloading);
     EXPECT_GE(find_transfer_row(QStringLiteral("file-t-active.bin")), 0);
 }
 
-// 传输行右键「取消传输」：发 cancel 信号，携带该行传输 id（无任务 id）
+// Transfer row context menu Cancel emits the transfer id (no task id).
 TEST_F(DownloadPageTest, TransferContextMenuCancelEmitsSignal)
 {
     page_->set_view_mode(DownloadViewMode::Downloading);
@@ -851,12 +853,12 @@ TEST_F(DownloadPageTest, TransferContextMenuCancelEmitsSignal)
                      page_.get(),
                      [&sent](const QString& path) { sent << path; });
 
-    // 装配与弹出分离：测试直接查装配出的动作，不必真弹菜单
-    // （QMenu::exec 在无头测试里起嵌套循环，offscreen 下拉会挂住）
+    // Assembly and popup are separate: tests inspect actions without popping the menu,
+    // because QMenu::exec starts a nested loop that hangs under offscreen.
     auto* menu = page_->build_transfer_context_menu(row);
     ASSERT_NE(menu, nullptr);
     const auto actions = menu->actions();
-    ASSERT_EQ(static_cast<int>(actions.size()), 1);  // 传输行只有取消一项
+    ASSERT_EQ(static_cast<int>(actions.size()), 1);  // Transfer rows only have the Cancel action
     auto* cancel_action = actions.value(0);
     ASSERT_EQ(cancel_action->text(), QStringLiteral("取消传输"));
     EXPECT_TRUE(cancel_action->isEnabled());
@@ -865,10 +867,10 @@ TEST_F(DownloadPageTest, TransferContextMenuCancelEmitsSignal)
 
     ASSERT_EQ(cancelled.size(), 1);
     EXPECT_EQ(cancelled.first(), QStringLiteral("t-cancel-me"));
-    EXPECT_TRUE(sent.isEmpty());  // 传输行走传输分支，不触达任务动作
+    EXPECT_TRUE(sent.isEmpty());  // Transfer rows take the transfer branch, not task actions
 }
 
-// 终态传输行：「取消传输」置灰（daemon 侧同语义——终态无可取消的动作）
+// Terminal transfer rows: Cancel is disabled (same as daemon semantics).
 TEST_F(DownloadPageTest, TransferContextMenuCancelDisabledForTerminal)
 {
     page_->update_device_transfers({
@@ -888,12 +890,12 @@ TEST_F(DownloadPageTest, TransferContextMenuCancelDisabledForTerminal)
     delete menu;
 }
 
-// 「发送到其他设备」由 daemon 模式开关门控，启用后发的是成品路径信号
+// Send to Another Device is gated by daemon mode and emits the finished file path.
 TEST_F(DownloadPageTest, SendToDeviceActionGatedByDaemonMode)
 {
     const QString save_path = QStringLiteral("/tmp/falcon-page-test/file-40.bin");
 
-    // 进程内引擎模式（开关默认关）：菜单里不出现该项
+    // In-process engine mode (default off): the action is absent from the menu.
     {
         QMenu scratch(page_.get());
         EXPECT_EQ(page_->append_send_to_device_action(scratch, save_path),
@@ -901,7 +903,7 @@ TEST_F(DownloadPageTest, SendToDeviceActionGatedByDaemonMode)
         EXPECT_EQ(static_cast<int>(scratch.actions().size()), 0);
     }
 
-    // daemon 模式：动作挂上，触发后发的是成品文件路径
+    // Daemon mode: the action appears and emits the finished file path.
     page_->set_device_transfer_enabled(true);
     QStringList sent;
     QObject::connect(page_.get(), &DownloadPage::send_to_device_requested,
@@ -920,11 +922,11 @@ TEST_F(DownloadPageTest, SendToDeviceActionGatedByDaemonMode)
     EXPECT_EQ(sent.first(), save_path);
 }
 
-// ---- 任务右键菜单（ui-next task-context-menu / completed-context-menu 对照轮）----
-// 装配/exec 分离（同 build_transfer_context_menu 惯例）：测试直查动作，
-// 不 exec（无头环境 exec 起嵌套循环会挂住）
+// ---- Task context menus (ui-next task-context-menu / completed-context-menu) ----
+// Assembly/exec separation (same as build_transfer_context_menu): tests inspect actions,
+// avoiding exec (nested loop hangs in headless environments).
 
-/// 按任务 id 求行号（select_id 同口径：第一列 UserRole）
+/// Find the row for a task id (same rule as select_id: first column UserRole).
 int row_of_id(DownloadPage& page, falcon::TaskId id)
 {
     auto* table = page.findChild<QTableWidget*>("taskTable");
@@ -938,7 +940,7 @@ int row_of_id(DownloadPage& page, falcon::TaskId id)
     return -1;
 }
 
-/// 菜单内按文本找动作（子菜单不展开，只查顶层）
+/// Find a menu action by text (top level only; submenus are not expanded).
 QAction* action_with_text(const QMenu& menu, const QString& text)
 {
     for (auto* action : menu.actions()) {
@@ -949,8 +951,8 @@ QAction* action_with_text(const QMenu& menu, const QString& text)
     return nullptr;
 }
 
-// 下载中菜单：「暂停下载」逐字对齐原型；无完成态项；「彻底删除」置灰
-// （原型下载中菜单同款禁用）；「删除」不带「任务」后缀
+// Downloading menu: Pause matches the prototype; no completed items; Purge disabled
+// (as in the prototype); Delete has no Task suffix.
 TEST_F(DownloadPageTest, DownloadingMenuPauseDownloadLabelAndPurgeDisabled)
 {
     page_->set_view_mode(DownloadViewMode::Downloading);
@@ -966,7 +968,7 @@ TEST_F(DownloadPageTest, DownloadingMenuPauseDownloadLabelAndPurgeDisabled)
     const auto* pause = action_with_text(*menu, QStringLiteral("暂停下载"));
     ASSERT_NE(pause, nullptr);
     EXPECT_TRUE(pause->isEnabled());
-    EXPECT_EQ(action_with_text(*menu, QStringLiteral("暂停")), nullptr);  // 旧短标签不再并存
+    EXPECT_EQ(action_with_text(*menu, QStringLiteral("暂停")), nullptr);  // Old short label no longer coexists
     EXPECT_EQ(action_with_text(*menu, QStringLiteral("打开文件")), nullptr);
     const auto* del = action_with_text(*menu, QStringLiteral("删除"));
     ASSERT_NE(del, nullptr);
@@ -977,8 +979,8 @@ TEST_F(DownloadPageTest, DownloadingMenuPauseDownloadLabelAndPurgeDisabled)
     delete menu;
 }
 
-// 已完成单选菜单：完成态项齐（打开文件/重命名/全选 Ctrl A），「删除」
-// 与「彻底删除」均可用（原型完成态可直接彻底删除）
+// Completed single-selection menu: full completed items (Open/Rename/Select All Ctrl+A),
+// with both Delete and Purge enabled (matching the prototype).
 TEST_F(DownloadPageTest, CompletedSingleMenuCarriesSelectAllAndEnabledPurge)
 {
     page_->update_tasks(snapshots({1}));
@@ -998,9 +1000,9 @@ TEST_F(DownloadPageTest, CompletedSingleMenuCarriesSelectAllAndEnabledPurge)
     delete menu;
 }
 
-// 「重新下载」行右键（UI-RD-002 差异 42）：已完成行菜单含此项——发出
-// 原链接 + 原保存目录（UI-DL-008 语义，MainWindow 同名不覆盖）；下载中行
-// 不出该项。
+// Redownload (UI-RD-002 difference 42): completed row menu includes it and emits
+// the original URL + save directory (UI-DL-008); downloading rows omit it.
+// Downloading rows omit this action.
 TEST_F(DownloadPageTest, CompletedMenuRedownloadEmitsOriginalUrlAndDir)
 {
     auto completed = snapshots({1});
@@ -1036,7 +1038,7 @@ TEST_F(DownloadPageTest, CompletedMenuRedownloadEmitsOriginalUrlAndDir)
     delete menu;
 }
 
-// UIP-074：下载状态筛选用独立 objectName 的软底药丸，不再占用共享 #downloadState
+// UIP-074: status filter pills use their own objectName instead of shared #downloadState.
 TEST_F(DownloadPageTest, StatusFilterUsesSoftPillObjectNames)
 {
     page_->update_tasks(snapshots({1}));
@@ -1055,7 +1057,7 @@ TEST_F(DownloadPageTest, StatusFilterUsesSoftPillObjectNames)
     EXPECT_TRUE(checked_seen) << "应有一个选中状态按钮";
 }
 
-// UIP-072：已完成视图不显示「节点」列，下载中视图才显示
+// UIP-072: the node count column is hidden in Completed and shown in Downloading.
 TEST_F(DownloadPageTest, CompletedViewHidesNodesColumnEvenWithSeeders)
 {
     auto completed = snapshots({1});
@@ -1089,7 +1091,7 @@ TEST_F(DownloadPageTest, CompletedViewHidesNodesColumnEvenWithSeeders)
         << "下载中视图节点列应显示 (viewport=" << table->viewport()->width() << ")";
 }
 
-// UIP-069：菜单项挂 14px 图标、删除项带 danger 属性，网格已完成菜单补「重新下载」
+// UIP-069: 14px menu icons, danger attribute on delete, Redownload in completed grid menu.
 TEST_F(DownloadPageTest, ContextMenusCarryIconsDangerRoleAndGridRedownload)
 {
     auto completed = snapshots({1});
@@ -1127,9 +1129,9 @@ TEST_F(DownloadPageTest, ContextMenusCarryIconsDangerRoleAndGridRedownload)
     QObject::disconnect(conn);
 }
 
-// 「移动文件到」（UI-RD-002 差异 43）：标签目录项 + 自定义路径…
-// 默认目录（= 当前所在目录）勾选置灰；点「软件」发出 Software 目标；
-// 自定义路径经注入桩取目标后发出，取消不发
+// Move File To (UI-RD-002 difference 43): labeled directory items + custom path...
+// Current directory is checked and disabled; Software emits the Software target;
+// custom path emits the injected target, while cancel emits nothing.
 TEST_F(DownloadPageTest, MoveMenuUsesLabeledDirsAndCustomPath)
 {
     auto completed = snapshots({1});
@@ -1179,7 +1181,7 @@ TEST_F(DownloadPageTest, MoveMenuUsesLabeledDirsAndCustomPath)
     ASSERT_NE(software, nullptr);
     ASSERT_NE(iso, nullptr);
     ASSERT_NE(custom, nullptr);
-    // 标签 + 路径副行（原型「软件 /Downloads/Software」形态）
+    // Label + path subtitle (prototype 'Software /Downloads/Software' shape).
     EXPECT_TRUE(software->text().contains(QStringLiteral("/data/downloads/Software")));
     EXPECT_TRUE(iso->text().contains(QStringLiteral("/data/downloads/ISO")));
     EXPECT_TRUE(default_dir->isCheckable());
@@ -1198,7 +1200,7 @@ TEST_F(DownloadPageTest, MoveMenuUsesLabeledDirsAndCustomPath)
     ASSERT_EQ(moved.size(), size_t{2});
     EXPECT_EQ(moved.back(), QStringLiteral("/mnt/custom"));
 
-    picker_result.clear(); // 取消
+    picker_result.clear(); // cancel
     custom->trigger();
     EXPECT_EQ(moved.size(), size_t{2}) << "取消自定义路径不得发出移动";
 
@@ -1219,8 +1221,8 @@ int index_of_text(const QMenu& menu, const QString& text)
 }
 }  // namespace
 
-// 差异 42：已完成行菜单按原型顺序 彻底删除 → 移动文件到 → 复制下载链接
-// （下载中行保持原序），表格与卡片两视图一致；设置变化在装配期一次生效
+// Difference 42: completed row menu order is Purge -> Move File To -> Copy Link
+// (downloading keeps its original order), consistent in table and card views.
 TEST_F(DownloadPageTest, CompletedMenuOrdersPurgeMoveThenCopy)
 {
     auto completed = snapshots({1});
@@ -1249,7 +1251,7 @@ TEST_F(DownloadPageTest, CompletedMenuOrdersPurgeMoveThenCopy)
               index_of_text(*grid_menu, QStringLiteral("复制下载链接")));
     delete grid_menu;
 
-    // 下载中行：复制链接仍在彻底删除之前（原序不动）
+    // Downloading rows: Copy Link still precedes Purge (original order).
     auto active = snapshots({2});
     active[0].status = falcon::TaskStatus::Downloading;
     page_->set_display_style(TaskDisplayStyle::Table);
@@ -1262,14 +1264,14 @@ TEST_F(DownloadPageTest, CompletedMenuOrdersPurgeMoveThenCopy)
     delete table_menu;
 }
 
-// 差异 42：已完成多选真值下，未命中批量分支的行菜单底部（删除之后）出
-// 「取消全选」，触发即清空选择——原型 ctx-menu 末项契约
+// Difference 42: with multi-selection active, non-batch row menus append
+// Clear Selection at the bottom, matching the prototype context-menu tail contract.
 TEST_F(DownloadPageTest, CompletedMultiSelectionMenuOffersClearSelectionAtEnd)
 {
     page_->set_view_mode(DownloadViewMode::Completed);
     page_->set_display_style(TaskDisplayStyle::Table);
     page_->update_tasks(snapshots({1, 2, 3}));
-    // 行 1 不在选中集、2/3 选中：右键行 1 不命中批量分支，但选中数是多选真值
+    // Row 1 is unselected while 2/3 are selected: right-click on row 1 takes the single path
     select_id(2);
     select_id(3);
     ASSERT_EQ(page_->selected_task_ids().size(), 2);
@@ -1288,8 +1290,8 @@ TEST_F(DownloadPageTest, CompletedMultiSelectionMenuOffersClearSelectionAtEnd)
     delete menu;
 }
 
-// 已完成多选批量菜单：全选 / 取消全选（原型多选态契约）/ 删除选中 / 彻底
-// 删除选中；触发「取消全选」清空选择，「全选」恢复全量
+// Completed multi-select batch menu: Select All / Clear Selection / Delete Selected /
+// Purge Selected; Clear Selection empties and Select All restores the selection.
 TEST_F(DownloadPageTest, CompletedBatchMenuOffersClearSelection)
 {
     page_->update_tasks(snapshots({1, 2, 3}));
@@ -1402,7 +1404,7 @@ TEST_F(DownloadPageTest, ContextDeleteUsesCheckedSetWithConfirmation)
 } // namespace
 } // namespace falcon::desktop
 
-// QApplication 级 main（无显示环境回落 offscreen），与 theme/clipboard 测试同口径
+// QApplication-level main (offscreen fallback), same as theme/clipboard tests.
 int main(int argc, char** argv)
 {
     qputenv("QT_QPA_PLATFORM", "offscreen");

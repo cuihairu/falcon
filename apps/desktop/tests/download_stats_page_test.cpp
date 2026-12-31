@@ -65,7 +65,7 @@ TEST(DownloadStatsPageTest, PeriodFiltersCompletedTaskBytesAndProtocolTotals)
               QStringLiteral("3.0 KB"));
 }
 
-// UIP-080：每日柱状图为比例柱——0 值日无柱无轨道，最大值日柱高接近绘图区上限
+// UIP-080: proportional daily bars, no bar/track for zero days, max fills the plot area.
 TEST(DownloadStatsPageTest, DailyChartBarsAreProportionalWithoutTrack)
 {
     DownloadStatsPage page;
@@ -115,7 +115,7 @@ TEST(DownloadStatsPageTest, DailyChartBarsAreProportionalWithoutTrack)
     EXPECT_TRUE(saw_painted) << "有数据日应画出柱";
 }
 
-// UIP-081：来源按占比画条并给百分比列；分类固定四类纯三列
+// UIP-081: source share bars with percentage column; four fixed categories in three columns.
 TEST(DownloadStatsPageTest, SourceSharePercentAndFixedCategories)
 {
     DownloadStatsPage page;
@@ -147,6 +147,36 @@ TEST(DownloadStatsPageTest, SourceSharePercentAndFixedCategories)
     for (const auto& expected : {QStringLiteral("影视"), QStringLiteral("软件"),
                                  QStringLiteral("文档"), QStringLiteral("其他")}) {
         EXPECT_TRUE(names.contains(expected)) << expected.toStdString();
+    }
+}
+
+TEST(DownloadStatsPageTest, SevenDayChartUsesChineseWeekdayLabels)
+{
+    DownloadStatsPage page;
+    page.resize(900, 600);
+    page.show();
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    falcon::daemon::rpc::TaskSnapshot task;
+    task.status = falcon::TaskStatus::Completed;
+    task.url = "https://example.test/a.bin";
+    task.output_path = "C:/Downloads/a.bin";
+    task.total_bytes = 4096;
+    task.completed_at = static_cast<std::uint64_t>(now);
+    page.set_tasks({task});
+    QApplication::processEvents();
+
+    const QStringList weekdays = {QStringLiteral("周一"), QStringLiteral("周二"),
+                                  QStringLiteral("周三"), QStringLiteral("周四"),
+                                  QStringLiteral("周五"), QStringLiteral("周六"),
+                                  QStringLiteral("周日")};
+    QStringList labels;
+    for (auto* label : page.findChildren<QLabel*>()) {
+        if (label->property("chartDayLabel").toBool()) labels << label->text();
+    }
+    ASSERT_EQ(labels.size(), 7);
+    for (const auto& label : labels) {
+        EXPECT_TRUE(weekdays.contains(label)) << label.toStdString();
+        EXPECT_FALSE(label.contains(QLatin1Char(' '))) << label.toStdString();
     }
 }
 
